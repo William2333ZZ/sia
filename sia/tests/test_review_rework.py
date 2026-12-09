@@ -200,6 +200,38 @@ class ReadFromTheDefinition(unittest.TestCase):
         self.assertNotIn("change-note", out["next"]["prompt"])
         self.assertNotIn("code-review", out["next"]["prompt"])
 
+    def test_done_cannot_bypass_a_failed_review(self):
+        run = Run(line())
+        to_review(run)
+        run.give("review", {"verdict": "fail", "report": "bad"})
+        out = run.give("design", {"done": "fixed"})
+        self.assertEqual(out["done"]["ok"], False)
+
+    def test_done_without_any_verdict_at_the_review_station_is_not_a_pass(self):
+        run = Run(line())
+        to_review(run)
+        out = run.give("review", {"done": "ok"})
+        self.assertEqual(out["done"]["ok"], False)
+
+    def test_reject_to_on_a_non_review_node_is_rejected(self):
+        with self.assertRaises(definition.DefinitionError):
+            definition.check_executable(line(deliver={"reject_to": "design", "max_reworks": 1}))
+        definition.check_executable(line())
+
+    def test_decide_refuses_reject_to_on_a_non_review_node(self):
+        with self.assertRaises(definition.DefinitionError):
+            workflow.decide({"request": "x", "history": []}, line(deliver={"reject_to": "design", "max_reworks": 1}))
+
+    def test_message_path_refuses_it_with_exit_code_2(self):
+        import io
+        from sia import orchestrate
+        obj = copy.deepcopy(RAW)
+        next(n for n in obj["nodes"] if n["id"] == "deliver").update({"reject_to": "design", "max_reworks": 1})
+        err = io.StringIO()
+        code = orchestrate.main(["x"], io.StringIO(json.dumps({"request": "r", "history": [], "definition": obj})),
+                                io.StringIO(), err)
+        self.assertEqual(code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

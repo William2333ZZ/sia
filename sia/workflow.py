@@ -82,7 +82,7 @@ def brief(r: roledef.Role) -> str:
 ROLE_BRIEF = {n: brief(r) for n, r in ROLES.items()}
 
 # 默认定义：现有流程的前半段“动手→交审→审查”。审查判定、退回、收尾、交决定方仍在下面的现有代码里（续单见 #36）；
-# 含 id 为 review、角色为把关方的节点的定义，审查结果交给现有的判定代码。
+# 只有默认定义里 Station 标了 reviews 的节点，审查结果才交给现有的判定代码（不按节点 id 或角色名认）。
 DEFAULT_DEFINITION = definition.parse({
     "name": "默认：动手→交审→审查",
     "nodes": [
@@ -311,7 +311,7 @@ def _walk(defn, h: list[dict], item: dict | None) -> _State:
             r = e.get("result") if isinstance(e.get("result"), dict) else {}
             if _pre_request(cur.role if cur.role == REVIEWER else IMPLEMENTER, r, item):
                 pass
-            elif cur.reviews and cur is not legacy:
+            elif cur.reviews and cur is not legacy and (cur.reject_to or r.get("verdict")):
                 _review_step(defn, cur, st, e, r)
             else:
                 given = _artifacts(cur, r)
@@ -346,6 +346,7 @@ def _advance(defn, h, item, request) -> dict | None:
 
 def decide(msg: dict, defn=None) -> dict:
     defn = defn or DEFAULT_DEFINITION
+    definition.check_executable(defn)
     item, request = msg.get("item"), msg.get("request", "")
     # 以提问结束的那一轮不算；回答交回后同一会话的那一轮才算。
     h = [e for e in (msg.get("history") or []) if "question" not in e]
@@ -413,6 +414,11 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
             # 最近一次审查没通过，动手方没修复、没再交审查就报 done：不能当作通过收尾。
             return _next(REVIEWER, "wrapup:fail",
                          WRAPUP.format(verdict="不通过（最近一次审查未通过，动手方没有修复或再交审查就收尾了）"), True)
+        if ok and not legacy:
+            st = _walk(defn, h, item)
+            open_ = [n for n in defn.nodes if n.kind == "agent" and n.reviews and n.reject_to and n.id not in st.done]
+            if open_:  # 定义里的审查站还没判通过，done 不能绕过它
+                return _done(False, f"评审节点 {open_[0].id} 还没有判定通过，不能以通过收尾。")
         if any(e.get("role") == REVIEWER for e in h):
             return _next(REVIEWER, "wrapup:" + ("ok" if ok else "fail"),
                          _wrapup_prompt("通过，动手方已收尾" if ok else "动手方放弃了", ok), True)

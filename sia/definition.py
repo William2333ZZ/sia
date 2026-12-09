@@ -247,6 +247,14 @@ def downstream(defn: Definition, nid: str) -> set:
     return {nid} | {n.id for n in defn.nodes if nid in _ancestors(nodes, n.id)}
 
 
+def check_executable(defn: Definition) -> None:
+    """运行时只按审查类的站（Station 的 reviews）退回：别的节点写了 reject_to / max_reworks 就明确报错，不静默忽略。"""
+    bad = [n.id for n in defn.nodes if (n.reject_to or n.max_reworks) and not n.reviews]
+    if bad:
+        raise DefinitionError(f"节点 {', '.join(bad)} 写了 reject_to / max_reworks，但它不是审查类的站（Station 的 reviews），"
+                              "运行时不会按它退回")
+
+
 def check_roles_wired(defn: Definition, path: str) -> None:
     """同目录有同名角色文件（foo.json 配 foo.roles.json）、而智能体节点没写 brief 时报错：
     角色文件还没接进 workflow，这样跑起来智能体只拿到角色名、拿不到角色提示词（静默失效）。"""
