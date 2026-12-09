@@ -4,7 +4,7 @@
 
 ## 字段
 
-一份 Order 是一个 JSON 对象，下面九个字段都必须出现（可以是空的），不能有别的字段。
+一份 Order 是一个 JSON 对象，下面九个字段都必须出现（可以是空的），另有一个可选的 `source`，不能有别的字段。
 
 | 字段 | 内容 |
 | --- | --- |
@@ -12,11 +12,12 @@
 | `qa` | 问答记录 `[{question, answer, status}]`。status 取 `answered`（已答，必须有 answer）、`inferred`（推断，写进摘要请对方确认）、`pending`（待答）。 |
 | `deliverable` | 要交什么。 |
 | `out_of_scope` | 不含什么，字符串列表。 |
-| `acceptance` | 验收条件，字符串列表，写成能观察到的结果。 |
+| `acceptance` | 验收条件，字符串列表，写成能观察到的结果。`judge` 只挡最明显的空话（见下），不判断“可观察”，那由写的人负责。 |
 | `line` | 选的 Line `{name, reason}`；没有合适的 Line 写 `null`。 |
 | `depends_on` | 前置依赖 `[{ref, landed, evidence}]`。`landed` 必须明确写 `true` 或 `false`。 |
 | `references` | 引用的别的工作项 `[{ref, content}]`，`content` 是抄进来的内容。 |
-| `status` | `draft`、`ready` 或 `blocked`。 |
+| `status` | `draft`、`ready` 或 `blocked`。选活 Run 只能写 `draft`。 |
+| `source`（可选） | 来源：`requester`（有 Requester 的需求，缺省）或 `picking`（选活 Run 自提）。来源是 `picking` 时，`raw_request` 固定写成“选活 Run 自提：goal.md 第三节第 2 条”（格式固定为“第N节第M条”或“附录第M条”，紧跟在 goal.md 后）并照抄那一条原文，`judge` 检查这个格式。 |
 
 `order.load(路径)` 从文件读出，缺字段、类型不对时报 `OrderError` 并列出缺什么；`order.check_format(对象)` 只返回问题列表。
 
@@ -29,10 +30,18 @@
 | `no_deliverable` | 没写要交什么。 |
 | `no_acceptance` | 验收条件缺失（空，或只有空白）。 |
 | `pending_question` | `qa` 里还有待答问题。 |
-| `uncopied_reference` | 原话、问答、要交什么、不含什么、验收条件里写了 `#编号`，或 `references` 列了某项（`ref` 写 `10` 或 `#10` 都算同一编号），但没有把它的内容抄进 `references`。接单的站读不到那张单。 |
+| `uncopied_reference` | 原话、问答、要交什么、不含什么、验收条件、`line.reason`、`depends_on` 的 `evidence` 里写了 `#编号`，或 `references` 列了某项（`ref` 写 `10` 或 `#10` 都算同一编号），但没有把它的内容抄进 `references`。接单的站读不到那张单。 |
 | `dependency_unconfirmed` | 写了前置依赖，但没写明它是否已换上（`landed` 缺失或为 `null`）。 |
 | `dependency_not_landed` | 依赖明确写了还没换上。 |
 | `no_line` | 没选 Line、选的 Line 不存在，或没写理由。 |
+| `thin_deliverable` | `deliverable` 少于 10 个字。 |
+| `thin_acceptance` | `acceptance` 里有一条少于 6 个字。只挡最明显的空话；“做得好”这类够长但不可观察的，`judge` 判断不了。 |
+| `placeholder_reference` | `references` 里某项的 `content` 少于 10 个字，像占位（“略”“同上”）。 |
+| `status_blocked` | `status` 是 `blocked`：草稿自己标明被卡住了。 |
+| `picking_not_draft` | 来源是 `picking` 却写了 `ready`。 |
+| `no_goal_ref` | 来源是 `picking`，但 `raw_request` 没有 goal.md 的节/条号。 |
 | `bad_format` | 字段缺失或类型不对。 |
+
+**`judge` 查不了的：** 对文档和决定的引用（如“按 docs/agents/decision-policy.md 规则 B 办”）有没有抄内容；验收条件是不是“可观察”；`out_of_scope` 是否写了（格式允许空，选活的规矩要求写）。这几条由写草稿的人（选活 Run）负责。
 
 这一步只判断，不派单：由 Intake 真正派单、内核的收件与答复通道是 #178 的后续步骤。

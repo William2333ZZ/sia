@@ -41,7 +41,8 @@ SIA 选下一件事时读这份文档（规矩见 [选活的规矩](agents/picki
 ### 2. SIA 自己分诊后续单
 
 - 已有：收尾提示里让实例提改进、给分诊建议，标 ready-for-agent 要决定方批准（`sia/workflow.py`）；标签说明在 `docs/agents/triage-labels.md`；Order 可派判据 `sia/order.py` 的 `judge`。
-- 没有：`docs/agents/decision-policy.md` 不存在，“哪些例外才上交给人”没有成文；没有按它自动分诊的代码。
+- 已有：`docs/agents/decision-policy.md` 已成文（规则 A 到 M，其中规则 L 是必须上交给人的类别），案例数据在 `sia/tests/decision_cases.json`，由 `sia/tests/test_decision_policy.py` 核对；分诊角色说明在 `docs/agents/triage-role.md`。
+- 没有：按这些规则自动分诊的代码（`sia/` 里除测试外查不到引用 decision-policy 的代码）。
 
 ### 3. SIA 自己选下一件事
 
