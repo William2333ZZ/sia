@@ -29,7 +29,7 @@
 | `no_deliverable` | 没写要交什么。 |
 | `no_acceptance` | 验收条件缺失（空，或只有空白）。 |
 | `pending_question` | `qa` 里还有待答问题。 |
-| `uncopied_reference` | 原话、问答、要交什么、不含什么、验收条件里写了（`10` 与 `#10` 视为同一编号） `#编号`，或 `references` 列了某项，但没有把它的内容抄进 `references`。接单的站读不到那张单。 |
+| `uncopied_reference` | 原话、问答、要交什么、不含什么、验收条件里写了 `#编号`，或 `references` 列了某项（`ref` 写 `10` 或 `#10` 都算同一编号），但没有把它的内容抄进 `references`。接单的站读不到那张单。 |
 | `dependency_unconfirmed` | 写了前置依赖，但没写明它是否已换上（`landed` 缺失或为 `null`）。 |
 | `dependency_not_landed` | 依赖明确写了还没换上。 |
 | `no_line` | 没选 Line、选的 Line 不存在，或没写理由。 |

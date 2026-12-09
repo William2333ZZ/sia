@@ -239,6 +239,27 @@ class CliTest(unittest.TestCase):
         self.assertIn(order.NO_ACCEPTANCE, r.stdout)
         self.assertIn(order.NO_LINE, r.stdout)
 
+    def test_doc_says_root_and_python3(self):
+        text = (SIA.parent / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
+        self.assertIn("python3 -m sia.order", text)
+        self.assertNotIn("`python -m sia.order", text)
+        self.assertIn("仓库根目录", text)
+        self.assertIn("还不能派：", text)
+
+    def test_outside_root_has_no_not_dispatchable_marker(self):
+        import os
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "draft.json"
+            p.write_text("{}", encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            r = subprocess.run([sys.executable, "-m", "sia.order", str(p)], capture_output=True, text=True,
+                               cwd=d, env=env)
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("还不能派：", r.stdout)
+        self.assertIn("No module named", r.stderr)
+
     def test_unreadable_file(self):
         self.assertEqual(self._run("{not json").returncode, 2)
 
