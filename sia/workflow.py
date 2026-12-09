@@ -126,8 +126,29 @@ def _skill_only(e: dict) -> bool:
 
 def _conclusion(e: dict) -> bool:
     """把关方的一次审查结论：审查轮，或请求技能之后（step 为 skill:/work）的回复；只请求技能的轮、收尾轮、内核记录都不算。"""
-    return (e.get("role") == REVIEWER and not e.get("kernel") and not str(e.get("step", "")).startswith("wrapup")
-            and not _skill_only(e))
+    return _review_turn(e) and not _skill_only(e) and not _amend_only(e)
+
+
+def _review_turn(e: dict) -> bool:
+    """把关方在审查阶段（非收尾）的一轮。"""
+    return e.get("role") == REVIEWER and not e.get("kernel") and not str(e.get("step", "")).startswith("wrapup")
+
+
+def _round_start(e: dict) -> bool:
+    """新一轮审查开始的标志：动手方出场，或重新建了审查副本。"""
+    return e.get("role") == IMPLEMENTER or e.get("kernel") == "review_copy"
+
+
+def _amend_request(r: dict, item: dict | None) -> dict | None:
+    if isinstance(r.get("amend"), dict) and item:
+        return _kernel("amend", "amend", issue=item["number"], body=r["amend"].get("body"),
+                       reason=r["amend"].get("reason"))
+    return None
+
+
+def _amend_only(e: dict) -> bool:
+    r = e.get("result") if isinstance(e.get("result"), dict) else {}
+    return isinstance(r.get("amend"), dict) and "verdict" not in r
 
 
 def _prior_reports(h: list[dict]) -> list[str]:
@@ -193,9 +214,8 @@ def _pre_request(role: str, r: dict, item: dict | None) -> dict | None:
     if isinstance(r.get("submit_tickets"), dict):
         t = r["submit_tickets"]
         return _kernel("submit_tickets", "submit-tickets", parent=t.get("parent"), tickets=t.get("tickets"))
-    if isinstance(r.get("amend"), dict) and item:
-        return _kernel("amend", "amend", issue=item["number"], body=r["amend"].get("body"),
-                       reason=r["amend"].get("reason"))
+    if _amend_request(r, item):
+        return _amend_request(r, item)
     if isinstance(r.get("open_pr"), dict):
         return _kernel("open_pr", "open-pr", title=r["open_pr"].get("title"), body=r["open_pr"].get("body"))
     return None
@@ -275,7 +295,7 @@ def decide(msg: dict, defn=None) -> dict:
     definition.check_executable(defn)
     item, request = msg.get("item"), msg.get("request", "")
     # 以提问结束的那一轮不算；回答交回后同一会话的那一轮才算。
-    h = [e for e in (msg.get("history") or []) if "question" not in e]
+    h = _merge_rewrites([e for e in (msg.get("history") or []) if "question" not in e])
     work = _work(request, item, defn)
     if not h:
         return _enter(defn, _current(defn, set()), item, request, h, {})
@@ -354,7 +374,41 @@ def _bad_note(r: dict) -> list[str]:
     return change_note.problems(r.get("change_note") or "")
 
 
+INHERITED = ("verdict", "report", "followups", "followups_title")
+
+
+def _merge_rewrites(h: list[dict]) -> list[dict]:
+    """把关方被要求重写变更说明后，重写那一轮的结果没写的 verdict / report / followups 沿用原来的通过结论（#154）。
+    重写时明确改成不通过的，就是不通过，不沿用任何东西。一轮新的审查（动手方出场或重新建审查副本）开始后不再沿用。"""
+    out, pending = [], None
+    for e in h:
+        res = e.get("result") if isinstance(e.get("result"), dict) else {}
+        if _round_start(e):
+            pending = None
+        elif _conclusion(e):  # 技能请求、只带 amend 的轮不是结论，原来的通过仍等着
+            if pending is not None and res.get("verdict", "pass") == "pass":
+                res = {**{k: pending[k] for k in INHERITED if k in pending and k not in res}, **res}
+                e = {**e, "result": res}
+            pending = res if res.get("verdict") == "pass" and _bad_note(res) else None
+        out.append(e)
+    return out
+
+
+def _note_tries(h: list[dict]) -> int:
+    """本轮审查里，判通过但变更说明不合格的次数（含第一次）。"""
+    n = 0
+    for e in reversed(h):
+        if _round_start(e):
+            break
+        res = e.get("result") if isinstance(e.get("result"), dict) else {}
+        if _conclusion(e) and res.get("verdict") == "pass" and _bad_note(res):
+            n += 1
+    return n
+
+
 def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
+    if "verdict" not in r and _amend_request(r, item):
+        return _amend_request(r, item)
     if "verdict" not in r:
         req = _skill_request(REVIEWER, r)
         if req:  # 只请求技能的审查轮不是审查结论：不算不通过，但连续请求有上限
@@ -366,14 +420,20 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
         bad = _bad_note(r)
         if bad:
             # 通过的判定必须带格式合格的变更说明；不合格就退回把关方重写（#66）。
-            tries = sum(1 for e in h if e.get("step") == "review" and (e.get("result") or {}).get("verdict") == "pass"
-                        and _bad_note(e.get("result") or {}))
+            # tries 含第一次判通过：第 k 次退回重写（k ≤ MAX_NOTE_RETRIES）；重写后仍不合格、已退回 MAX 次就收尾。
+            tries = _note_tries(h)
             if tries > MAX_NOTE_RETRIES:
                 return _next(REVIEWER, "wrapup:fail", _wrapup_prompt(
-                    f"不通过：把关方连续 {tries} 次没写出格式合格的变更说明", False), True)
+                    f"不通过：变更说明已退回重写 {MAX_NOTE_RETRIES} 次，仍不合格", False), True)
             return _next(REVIEWER, "review",
-                         "你判定通过，但变更说明不合格，请改好后重新写 .sia/result.json：\n- " + "\n- ".join(bad)
-                         + "\n同时重写把关区根目录的 change-note.md，并把同样的全文放进 result.json 的 change_note 字段。\n"
+                         f"你判定通过，但变更说明不合格（第 {tries} 次退回重写，最多 {MAX_NOTE_RETRIES} 次）：\n- "
+                         + "\n- ".join(bad)
+                         + "\n请改好后重新写 .sia/result.json（原来的 verdict / report / followups 我们保留，不用重写；"
+                         "你写了的键以新写的为准，只想改结论就明确写新的 verdict）。同时重写把关区根目录的 change-note.md，"
+                         "并把同样的全文放进 result.json 的 change_note 字段。\n"
+                         "如果问题出在工作项本身（例如验收条件有误），也可以改走别的路：写 "
+                         "{\"amend\": {\"body\": \"...\", \"reason\": \"...\"}} 修改任务单，"
+                         "或把要问决定方的问题写进 .sia/question.md 后结束本轮。\n"
                          + change_note.TEMPLATE, True)
         return _next(IMPLEMENTER, "work", "把关方审查通过。怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR），"
                                           "完成后写 {\"done\": \"结论\"}。", True)

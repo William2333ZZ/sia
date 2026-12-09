@@ -50,6 +50,15 @@ class ChangeNoteFormat(unittest.TestCase):
     def test_cost_is_not_allowed(self):
         self.assertTrue(change_note.problems(SAMPLE + "\n花费 $3\n"))
 
+    def test_template_copied_verbatim_fails(self):
+        self.assertTrue(change_note.problems(change_note.TEMPLATE))
+
+    def test_cost_check_only_fires_on_an_actual_amount(self):
+        for ok in ("本版把花费统计的说明改清楚了。", "这一步花了不少功夫，没花钱。", "USD 字段没有改。", "花费 3 秒", "花了 3 秒跑完测试", "花费 12 分钟", "花了 2 轮才修好", "返回一个 2 元组。", "3 元素的列表"):
+            self.assertEqual(change_note.problems(SAMPLE.replace("给 sia versions", ok + "给 sia versions")), [], ok)
+        for bad in ("花了 5 美元", "花费：3 元", "3 块钱", "¥5", "约 $2.5", "USD 12", "12 USD"):
+            self.assertTrue(change_note.problems(SAMPLE + "\n" + bad + "\n"), bad)
+
     def test_versions_still_gets_one_sentence_from_sample(self):
         self.assertEqual(commands._one_line(SAMPLE), "给 sia versions 加了按工作项汇总的数据来源。")
 
