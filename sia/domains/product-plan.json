@@ -1,0 +1,5 @@
+{
+  "name": "产品方案",
+  "说明": "只有数据的领域：把需求定成方案并交付。Line 文件在 sia/definitions/ 下。",
+  "lines": {"product-delivery": "product-delivery.json"}
+}
