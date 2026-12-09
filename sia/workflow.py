@@ -36,7 +36,7 @@ MAX_NOTE_RETRIES = 2
 
 MAX_RETURNS = 2      # 审查不通过时最多退回动手方修复几次
 MAX_IDLE_TURNS = 2   # 实例连续几轮没说下一步就收尾，免得空转烧钱
-MAX_SKILL_REQUESTS = 3  # 把关方在收尾阶段连续请求技能最多几次，超过按不通过收尾
+MAX_SKILL_REQUESTS = 3  # 把关方在审查阶段、收尾阶段各自连续请求技能最多几次，超过按不通过收尾
 REVIEW_COPY = "copy"
 
 PROTOCOL = """\
@@ -117,12 +117,24 @@ def _work(request: str, item: dict | None, defn=None) -> str:
     return domain.brief(request)
 
 
+def _skill_only(e: dict) -> bool:
+    """这一轮只请求了技能、没给结论。"""
+    r = e.get("result") if isinstance(e.get("result"), dict) else {}
+    return isinstance(r.get("skill"), str) and "verdict" not in r
+
+
+def _conclusion(e: dict) -> bool:
+    """把关方的一次审查结论：审查轮，或请求技能之后（step 为 skill:/work）的回复；只请求技能的轮、收尾轮、内核记录都不算。"""
+    return (e.get("role") == REVIEWER and not e.get("kernel") and not str(e.get("step", "")).startswith("wrapup")
+            and not _skill_only(e))
+
+
 def _prior_reports(h: list[dict]) -> list[str]:
     """前几次审查里把关方自己写的不通过结论原文（不含动手方的任何输出）。"""
     out = []
     for e in h:
         res = e.get("result") if isinstance(e.get("result"), dict) else {}
-        if e.get("step") == "review" and e.get("role") == REVIEWER and res.get("verdict") != "pass":
+        if _conclusion(e) and res.get("verdict") != "pass":
             out.append(str(res.get("report") or e.get("output", "")))
     return out
 
@@ -313,7 +325,7 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
     if "done" in r or "give_up" in r:
         ok = "done" in r
         summary = str(r.get("done") if ok else r.get("give_up"))
-        reviews = [e for e in h if e.get("step") == "review"]
+        reviews = [e for e in h if _conclusion(e) or e.get("step") == "review"]
         if ok and reviews and (reviews[-1].get("result") or {}).get("verdict") != "pass":
             # 最近一次审查没通过，动手方没修复、没再交审查就报 done：不能当作通过收尾。
             return _next(REVIEWER, "wrapup:fail",
@@ -337,6 +349,13 @@ def _bad_note(r: dict) -> list[str]:
 
 
 def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
+    if "verdict" not in r:
+        req = _skill_request(REVIEWER, r)
+        if req:  # 只请求技能的审查轮不是审查结论：不算不通过，但连续请求有上限
+            if _skill_streak(h, REVIEWER) > MAX_SKILL_REQUESTS:
+                return _next(REVIEWER, "wrapup:fail",
+                             _wrapup_prompt(f"不通过，把关方审查时连续请求技能超过 {MAX_SKILL_REQUESTS} 次", False), True)
+            return req
     if r.get("verdict") == "pass":
         bad = _bad_note(r)
         if bad:
@@ -352,7 +371,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
                          + change_note.TEMPLATE, True)
         return _next(IMPLEMENTER, "work", "把关方审查通过。怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR），"
                                           "完成后写 {\"done\": \"结论\"}。", True)
-    fails = sum(1 for e in h if e.get("step") == "review" and (e.get("result") or {}).get("verdict") != "pass")
+    fails = sum(1 for e in h if _conclusion(e) and (e.get("result") or {}).get("verdict") != "pass")
     if fails > MAX_RETURNS:
         return _next(REVIEWER, "wrapup:fail",
                      _wrapup_prompt(f"不通过，已到退回上限（{MAX_RETURNS} 次）", False), True)
@@ -365,7 +384,7 @@ def _pending_followups(h: list[dict]) -> dict | None:
     """把关方判通过时带的 followups 合成一张 issue（只提一次）；没有或已提过就返回 None。"""
     res: dict = {}
     for e in h:
-        if e.get("step") == "review" and (e.get("result") or {}).get("verdict") == "pass":
+        if _conclusion(e) and (e.get("result") or {}).get("verdict") == "pass":
             res = e.get("result") or {}
     items = res.get("followups")
     items = [f for f in items if isinstance(f, dict) and f.get("title")] if isinstance(items, list) else []
@@ -378,12 +397,14 @@ def _pending_followups(h: list[dict]) -> dict | None:
 
 
 def _skill_streak(h: list[dict], role: str) -> int:
-    """末尾连续有几轮是该角色请求技能（不管请求是否被接受）。"""
+    """末尾连续有几轮是该角色请求技能（不管请求是否被接受）；进了收尾阶段只从 wrapup: 那一轮开始数。"""
     n = 0
     for e in reversed(h):
-        if e.get("role") != role or not isinstance((e.get("result") or {}).get("skill"), str):
+        if e.get("role") != role or not _skill_only(e):
             break
         n += 1
+        if e.get("step", "").startswith("wrapup:"):
+            break
     return n
 
 

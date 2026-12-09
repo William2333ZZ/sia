@@ -126,8 +126,10 @@ class GoldenTable(unittest.TestCase):
 
 def _latest_review(h):
     """最近一次审查的记录：以 step==review 的记录为准（和 workflow._implementer 一致），没有则 None。
-    技能请求等 step 不是 review 的把关方记录不算。"""
-    recs = [e for e in h if e.get("step") == "review"]
+    请求技能之后（step 为 skill:/work）给出结论的把关方记录也算。"""
+    recs = [e for e in h if e.get("step") == "review"
+            or (e.get("role") == gen.REV and not e.get("kernel") and not str(e.get("step", "")).startswith("wrapup")
+                and "verdict" in (e.get("result") or {}))]
     return recs[-1] if recs else None
 
 
@@ -168,7 +170,7 @@ class ReviewInvariants(unittest.TestCase):
 
     def test_loops_containing_pass_end_in_wrapup_fail(self):
         for k in (2, 3):
-            for writes in itertools.product(gen.REVIEW_WRITES, repeat=k):
+            for writes in itertools.product(gen.LOOP_WRITES, repeat=k):
                 if any(w != "pass" for w in writes):
                     self.drive(writes)
 
@@ -178,6 +180,11 @@ class ReviewInvariants(unittest.TestCase):
             self.assertEqual(self.drive((w,)), exact, w)
         # pass,fail 交替：每两轮才算一次退回，同样不多不少
         self.assertEqual(self.drive(("pass", "fail")), 2 * exact - 1)
+
+    def test_review_skill_only_loops_hit_the_streak_cap_not_the_return_limit(self):
+        for w in gen.REVIEW_SKILL_WRITES:
+            # 只请求技能的轮次不算退回：前面 3 次 decide 是开场，之后只数连续请求
+            self.assertEqual(self.drive((w,)), 3 + workflow.MAX_SKILL_REQUESTS + 1, w)
 
     def test_done_after_non_pass_review_is_wrapup_fail(self):
         n = 0
