@@ -85,11 +85,33 @@ class BootstrapCheck(unittest.TestCase):
         self.assertIn("bootstrap-check", commands.COMMANDS)
         out, code = bc.run()
         self.assertEqual(code, 1)  # 仓库里还有查不了的条件
-        for cid in ("B1.1", "B1.2", "B2.1", "B3.1", "B3.2"):
+        for cid in ("B1.1", "B1.2", "B2.1", "B2.7", "B3.1", "B3.2"):
             self.assertIn(f"{cid}：满足", out)
         self.assertNotIn("B2.2", out)  # 已作废（#341），不再检查
-        self.assertIn("B2.6：查不了——还没有自动检查；清单“现在”写的是：不满足（回填，非自动检查）", out)
-        self.assertIn("B1.3：查不了——还没有自动检查；清单“现在”写的是：满足（回填，非自动检查）", out)
+        self.assertIn("B2.6：查不了——还没有自动检查；清单记录的“现在”是：不满足（清单记录，非自动检查）", out)
+        self.assertIn("B1.3：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
+        self.assertNotIn("回填", out)
+        self.assertNotIn("写的是", out)
+
+    def test_b2_7_checks_repo_and_reports_missing(self):
+        bench = self.dir / "sia" / "tests" / "triage_bench"
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)
+        bench.mkdir(parents=True)
+        (bench / "p.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.UNKNOWN)  # 现场里只有 sia/，不是“不满足”
+        (self.dir / "docs" / "research").mkdir(parents=True)
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)  # 没有报告
+        report = self.dir / "docs" / "research" / "triage-bench-1.md"
+        report.write_text("没有口径", encoding="utf-8")
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)
+        report.write_text("一致率 80%", encoding="utf-8")
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.OK)
+
+    def test_unknown_recorded_state_is_not_echoed(self):
+        out, _ = bc.run_text("- **B1.1 甲。** 现在：查不了（缺）\n", "t", checks={})
+        self.assertNotIn("写的是", out)
+        self.assertNotIn("回填", out)
+        self.assertIn("B1.1：查不了——还没有自动检查", out)
 
     def test_recorded_now_only_for_unchecked(self):
         self.assertEqual(bc.recorded_now("- **B1.1 甲。** 现在：满足（x）\n- **B1.2 乙。** 无\n"), {"B1.1": "满足"})

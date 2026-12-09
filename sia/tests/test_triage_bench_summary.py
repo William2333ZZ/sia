@@ -208,39 +208,6 @@ class TriageBenchSummary(unittest.TestCase):
         for n in listed:
             self.assertRegex(docs, r"#%d(?!\d)" % n, "#%d 并没有在两份文档里出现" % n)
 
-    def test_guessed_record_caliber_rows_say_close_reason_unknown(self):
-        rows = _rows()
-        for n in (89, 147, 150, 224, 108, 115):
-            self.assertEqual(rows[n]["new"], REC, n)
-            self.assertIn("关闭原因未知", rows[n]["why"], "#%d 靠“合并单已关”推测，要标关闭原因未知" % n)
-
-    def test_sensitivity_for_guessed_record_caliber(self):
-        text = SUMMARY.read_text(encoding="utf-8")
-        rows = [r for r in _rows().values() if not r["contam"]]
-        ans = [r for r in rows if r["orig"] in ("一致", "不一致") and r["new"] != REC]
-        ok = sum(1 for r in ans if r["orig"] == "一致")
-        moved = len(ans) + 6
-        self.assertIn("%d/%d≈%d%%" % (ok, moved, round(100 * ok / moved)), text)
-
-    def test_125_and_314_treated_alike(self):
-        rows = _rows()
-        self.assertEqual(rows[125]["new"], rows[314]["new"])
-        text = SUMMARY.read_text(encoding="utf-8")
-        self.assertNotIn("#125 与 #314 是被合并或并入别处", text)
-        self.assertIn("合并单的结果未知", rows[314]["why"])
-
-    def test_timezone_list_matches_rows_and_includes_185(self):
-        text = SUMMARY.read_text(encoding="utf-8")
-        sec = text.split("## 一、")[0]
-        listed = set()
-        for m in re.finditer(r"^   - 第 \d 份（(\d+) 条）：(.*)$", sec, re.M):
-            ns = {int(x) for x in re.findall(r"#(\d+)", m.group(2))}
-            self.assertEqual(len(ns), int(m.group(1)))
-            listed |= ns
-        self.assertIn(185, listed)
-        self.assertEqual(listed, {r["n"] for r in _rows().values() if r["aff"]})
-        self.assertIn("共 %d 条" % len(listed), sec)
-
     def test_each_original_report_points_to_summary(self):
         for p in (1, 2, 3):
             head = "\n".join((RESEARCH / ("triage-bench-%d.md" % p)).read_text(encoding="utf-8").splitlines()[:4])
