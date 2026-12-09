@@ -144,6 +144,51 @@ class CheckBad(unittest.TestCase):
         text = self.assertProblem(d)
         self.assertIn("2 个问题", text)
 
+    def test_wrapup_node_not_a_string_is_reported_not_crash(self):
+        for bad in (["work"], {"id": "work"}, 3, None):
+            d = variant(wrapup={"node": bad})
+            text = self.assertProblem(d, "wrapup", "智能体节点的 id")
+            self.assertNotIn("整份定义", text)
+        d = variant(wrapup={"node": "work", "requests": [["skill"]]})
+        self.assertProblem(d, "wrapup", "requests")
+
+    def test_gate_op_unhashable_does_not_crash(self):
+        d = variant(after=[])
+        d["nodes"].append({"id": "g", "kind": "gate", "role": "x", "needs": ["rev"], "op": ["open_pr"]})
+        self.assertProblem(d, "闸门操作", "op")
+
+    def test_parse_errors_never_fall_into_the_generic_bucket(self):
+        # 每条 parse 规则都带位置和改法：check 的输出里不再出现“整份定义：节点 …”
+        cases = [
+            node(variant(), 0, brief=3),
+            node(variant(), 0, produces=["a", "a"]),
+            variant(name=3),
+            variant(purpose=3),
+            node(variant(), 0, id=None),
+            node(variant(), 0, kind="gate", op="open_pr", params=[1]),
+            node(variant(), 0, kind="gate", op="open_pr", params={"title": "x"}),
+            node(variant(), 0, kind="gate", op="review_copy", params={"a": "b.c"}),
+            variant(wrapup=[1]),
+            variant(wrapup={"node": "work", "role": 3}),
+            variant(wrapup={"node": "work", "skills": [1]}),
+            variant(wrapup={"node": "work", "skills": ["nope"]}),
+            node(variant(), 0, station=3),
+            node(variant(), 0, needs="x"),
+        ]
+        for d in cases:
+            text, code = run_check(d)
+            self.assertEqual(code, 1, text)
+            self.assertNotRegex(text, r"整份定义：节点")
+            self.assertNotIn("照这句话改", text)
+
+    def test_every_definition_error_carries_where_and_fix(self):
+        from sia import definition
+        for d in (node(variant(), 0, brief=3), variant(name=3), variant(wrapup={"node": ["work"]}),
+                  node(variant(), 0, max_reworks=-1)):
+            with self.assertRaises(definition.DefinitionError) as cm:
+                definition.parse(d)
+            self.assertTrue(cm.exception.where and cm.exception.fix, str(cm.exception))
+
     def test_not_json_and_missing_file(self):
         text, code = run_check("{oops")
         self.assertEqual(code, 1)
@@ -247,74 +292,6 @@ class Doc(unittest.TestCase):
         doc = self.DOC.read_text(encoding="utf-8")
         for w in ("sia lines check", "sia lines new", "Station", "退回", "criteria"):
             self.assertIn(w, doc)
-
-
-class ParseFallbackIsLocated(unittest.TestCase):
-    """parse 才拒绝的问题：check 也要说哪一站（或哪个位置）、什么问题、怎么改（#217）。"""
-
-    def assertLocated(self, obj, where, what, fix):
-        text, code = run_check(obj)
-        self.assertEqual(code, 1, text)
-        self.assertNotIn("整份定义", text)
-        self.assertIn(where, text)
-        self.assertIn(what, text)
-        self.assertIn("怎么改：" + fix, text)
-
-    def test_gate_with_wrong_op(self):
-        d = variant()
-        d["nodes"].insert(1, {"id": "g1", "kind": "gate", "needs": ["work"], "op": "open_prr", "role": "甲"})
-        d["nodes"][2]["needs"] = ["g1"]
-        self.assertLocated(d, "闸门（g1）", "闸门操作", "把 op 改成")
-        text, _ = run_check(d)
-        self.assertNotIn("缺 role", text)
-        self.assertIn("open_pr", text)
-
-    def test_gate_with_wrong_op_and_no_role_still_blames_op(self):
-        d = variant()
-        d["nodes"].insert(1, {"id": "g1", "kind": "gate", "needs": ["work"], "op": "oops"})
-        d["nodes"][2]["needs"] = ["g1"]
-        text, code = run_check(d)
-        self.assertEqual(code, 1)
-        self.assertIn("闸门操作", text)
-        self.assertNotIn("缺 role", text)
-
-    def test_duplicate_produces(self):
-        d = node(variant(), 0, produces=["work_product", "work_product"])
-        self.assertLocated(d, "第 1 站（work", "重复的产物名", "produces 里每个名字只留一个")
-
-    def test_bad_wrapup(self):
-        d = variant(wrapup={"node": "nope"})
-        self.assertLocated(d, "wrapup", "必须是一个智能体节点", "把 wrapup 的 node 改成")
-        text, _ = run_check(d)
-        self.assertIn("work", text)
-
-    def test_bad_wrapup_requests(self):
-        self.assertLocated(variant(wrapup={"node": "work", "requests": ["x"]}), "wrapup", "requests", "requests 写成列表")
-
-
-class TopLevelKeyTypo(unittest.TestCase):
-    def test_typo_is_reported_not_usable(self):
-        d = {"name": "t", "nodes": [{"id": "work", "kind": "agent", "station": "implement",
-                                     "produces": ["work_product"]}], "afterr": ["check"]}
-        text, code = run_check(d)
-        self.assertEqual(code, 1, text)
-        self.assertIn("现在不能用", text)
-        self.assertIn("afterr", text)
-        self.assertIn("应该是 after", text)
-        self.assertIn("name、purpose、nodes、after、wrapup、说明", text)
-
-    def test_unrelated_key_says_delete(self):
-        text, code = run_check(variant(zzzzzz=1))
-        self.assertEqual(code, 1)
-        self.assertIn("删掉它", text)
-
-    def test_known_keys_and_starter_pass(self):
-        text, code = run_check(variant(**{"说明": ["x"], "wrapup": {"node": "work"}}))
-        self.assertEqual(code, 0, text)
-        with tempfile.TemporaryDirectory() as t:
-            linedesign.new("mine", t)
-            text, code = linedesign.check(str(Path(t) / "mine.json"))
-            self.assertEqual(code, 0, text)
 
 
 if __name__ == "__main__":

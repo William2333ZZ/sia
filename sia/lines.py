@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from sia import definition, domain, role as roledef, station as stationlib
+from sia import definition, role as roledef, station as stationlib
 
 DEFINITIONS_DIR = Path(__file__).parent / "definitions"
 DEFAULT_KEY = "default"
@@ -177,30 +177,11 @@ def _users(lines: dict) -> dict:
 def render_all() -> str:
     lib, lib_problem = _library()
     lines = _load_lines()
-    out = [f"现在有 {len(lines)} 条 Line，Station 库里有 {len(lib)} 个 Station。", ""]
-    groups, claimed = [], set()
-    try:
-        for dname, d in domain.all_domains().items():
-            keys = []
-            for path in d.lines().values():
-                key = DEFAULT_KEY if path is None else path.stem
-                if key in lines and key not in claimed:
-                    keys.append(key)
-                    claimed.add(key)
-            groups.append((f"【领域：{dname}】", keys))
-    except domain.DomainError as e:
-        out.append(f"⚠ 领域读不了：{e}")
-    rest = [k for k in lines if k not in claimed]
-    if rest:
-        groups.append(("【没有归到任何领域的 Line】", rest))
-    for title, keys in groups:
-        out.append(title)
-        for key in keys:
-            line = lines[key]
-            out.append(f"\n{key}（{line['file']}）：{line['name']}\n  用途：{_purpose(line, lib)}\n"
-                       f"  一共 {_station_count(line)} 站")
-            out.extend(f"  ⚠ 这条 Line 的定义有问题：{pr}" for pr in line["problems"])
-        out.append("")
+    out = [f"现在有 {len(lines)} 条 Line，Station 库里有 {len(lib)} 个 Station。", "", "【Line】"]
+    for key, line in lines.items():
+        out.append(f"\n{key}（{line['file']}）：{line['name']}\n  用途：{_purpose(line, lib)}\n"
+                   f"  一共 {_station_count(line)} 站")
+        out.extend(f"  ⚠ 这条 Line 的定义有问题：{pr}" for pr in line["problems"])
     out.append("\n【Station 库】")
     if lib_problem:
         out.append(f"⚠ {lib_problem}")
