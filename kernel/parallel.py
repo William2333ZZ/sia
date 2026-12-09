@@ -21,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import agents, filelock, gates, kernels, limits, login_check, publish, version_flow, workflow_host
+from kernel import agents, filelock, gates, kernels, limits, login_check, picking, publish, version_flow, workflow_host
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -255,7 +255,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                 dm.report(gates.text(g))
                 k.record.event("dispatch_paused", None, program=g.program, gate=g.kind, reason=g.why)
             for program in reopened:
-                dm.report(f"{agents.plain(program)} 恢复派活了。")
+                dm.report(gates.resumed_text(program))
                 k.record.event("dispatch_resumed", None, program=program)
             if closed:
                 busy = {a["slot"] for a in k._attempts() if "slot" in a
@@ -281,6 +281,15 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
             else:
                 github_error = ""
                 next_look = time.monotonic() + ITEM_POLL_SECONDS
+            if item is None and not github_error:
+                # 队列空、又有空工位：该选活就起一次选活 Run，照样占一个工位（kernel/picking.py，ADR-0024）。
+                a = picking.maybe_start(k, cfg, gh, dm, taken)
+                if a is not None:
+                    kernels.stamp(k, a)
+                    workers[a["id"]] = _spawn(k, a["id"], "start")
+                    touched.append(a["id"])
+                    started = True
+                    next_look = 0.0
             if item is not None:
                 k.record.event("work_picked", None, issue=item["number"])
                 a = k._new_attempt(f"#{item['number']} {item['title']}", cfg, item)

@@ -48,6 +48,7 @@ KERNEL_VISIBLE = (
     "docs/adr/0018-each-attempt-is-a-pr-on-a-separate-live-branch.md",
     "docs/adr/0019-kernel-copies-travel-with-each-run.md",
     "docs/adr/0020-plan-usage-not-dollars.md", "docs/adr/0021-dispatch-gates-not-a-total-budget.md",
+    "docs/adr/0024-sia-picks-its-own-work-when-idle.md",
     "docs/research/lauren-tan-engineering-philosophy.md",
     "docs/research/claude-code-measurements.md",
     "docs/research/codex-measurements.md",
