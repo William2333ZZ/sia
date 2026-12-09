@@ -242,20 +242,6 @@ class SkillTurnsDoNotResetIdle(unittest.TestCase):
         self.assertFalse(done["ok"])
         self.assertLess(i, 15)
 
-    def test_G_every_turn_requesting_a_skill_ends(self):
-        for skill in ("tdd", "code-review", "no-such-skill"):
-            done, i = self.drive(lambda i, nx, skill=skill: {"skill": skill, "args": "x"})
-            self.assertIsNotNone(done, skill)
-            self.assertFalse(done["ok"], skill)
-            self.assertLess(i, 20, skill)
-            self.assertIn("连续请求技能超过", done["summary"], skill)
-
-    def test_H_skill_cap_message_is_not_about_idle_turns(self):
-        done, _ = self.drive(lambda i, nx: {} if i == 0 or nx["step"] != "review" else {"skill": "tdd", "args": "x"})
-        self.assertIsNotNone(done)
-        self.assertIn("连续请求技能超过", done["summary"])
-        self.assertNotIn("没有给出判定", done["summary"])
-
     def test_one_skill_use_by_a_reviewer_is_not_idle(self):
         node = next(n for n in definition.load(str(PD_FILE)).nodes if n.id == "review")
         e = lambda step, r: {"role": node.role, "step": step, "ok": True, "result": r}

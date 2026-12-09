@@ -51,7 +51,7 @@ class RejectTarget(unittest.TestCase):
         self.rejects([n("a"), n("b", ["a"], reject_to="a", max_reworks=-1)], "max_reworks")
         self.rejects([n("a"), n("b", ["a"], reject_to="a", max_reworks=True)], "max_reworks")
         self.rejects([n("a", produces=["x", "x"])], "重复的产物名")
-        self.rejects([{"id": "g", "kind": "gate", "role": "甲", "op": "review_copy", "reject_to": "g"}], "不支持的字段")
+        self.rejects([{"id": "g", "kind": "gate", "role": "甲", "op": "review_copy", "reject_to": "g"}], "不认识的字段")
 
 
 class ShippedExamples(unittest.TestCase):
