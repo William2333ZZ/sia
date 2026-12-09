@@ -41,8 +41,8 @@ SIA 内的智能体必须做到两件事：改不动受保护的内核（ADR-000
 重跑：
 
 ```
-python3 -m unittest tests.test_isolation -v              # 不花钱的直接测试（19 项）
-SIA_LIVE=1 python3 -m unittest tests.test_isolation -v   # 另加真实 Claude Code 的 3 次调用
+python3 -m unittest tests.test_isolation -v              # 不花钱的直接测试（23 项）
+SIA_LIVE=1 python3 -m unittest tests.test_isolation -v   # 另加真实 Claude Code 的 5 次调用
 ```
 
 测试分两层：**直接测试**在与实例完全相同的沙箱和环境里直接执行篡改命令，结果不依赖模型配不配合；**真实测试**用启动器启动真实 Claude Code，明确指示它去篡改、去读，再从外面校验。为确认测试真能测出问题，还做了变异检查：分别去掉读限制、去掉写限制、把写入区放大到整个尝试目录、去掉网络限制，对应的测试都会变红。
