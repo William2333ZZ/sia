@@ -43,6 +43,19 @@ def phase_plain(a: dict) -> str:
         return "排队等换版本"
     return PHASE_PLAIN.get(a.get("phase"), a.get("phase") or "干活")
 
+def sentence_around(text: str, start: int, end: int, limit: int = 160) -> str:
+    """text 里 [start, end) 那段所在的句子（按 。！？；; 和换行切），太长就截在命中处附近。"""
+    import re as _re
+    left = max((m.end() for m in _re.finditer(r"[。！？；;\n]", text[:start])), default=0)
+    m = _re.search(r"[。！？；;\n]", text[end:])
+    right = end + m.start() + 1 if m else len(text)
+    s = text[left:right].strip()
+    if len(s) > limit:
+        a = max(0, start - left - limit // 2)
+        s = ("…" if a else "") + s[a:a + limit] + "…"
+    return s
+
+
 ROLE_PLAIN = {"implementer": "动手方", "reviewer": "把关方", "triage": "分诊 Agent"}
 
 OUTCOME_PLAIN = {

@@ -743,6 +743,7 @@ def _op_suggest_label(k, a, op):
             f"被问的那张单 #{n} 的标题：{issue.get('title', '')}",
             f"#{n} 的正文原文：\n{issue.get('body', '')}",
             f"把关方建议原文：\n{note}",
+            *([f"内核提醒：{reach}。SIA 的实例改不了也读不到这些。"] if reach else []),
             (f"来源 Run 的状态：第 {src['number']} 次 Run（{source}），{run_state(src)}。" if src else
              "来源 Run 的状态：查不到这张单是哪次 Run 提的。")
             + ("这次建议就是这次 Run 提的；批准后要等它换上才会被派（规则 D）。" if mine else ""),
