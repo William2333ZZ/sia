@@ -54,8 +54,8 @@ python3 -m unittest discover -s sia -t .
 用户敲 `sia <词> ...`，`<词>` 不是内核自带的命令时，内核在沙箱里运行**运行版本**的 `sia/commands.py`
 （约定见 [ADR-0015](docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md)）：
 
-- **命令写在哪**：在 `sia/commands.py` 的 `COMMANDS` 里登记一个函数 `(args, data) -> 退出码`，
-  它往标准输出写的就是用户看到的。内核自带的命令（`sia --help` 里那些）优先，同名的登记了也不会被运行。
+- **命令写在哪**：在 `sia/commands.py` 里写一个函数 `(args, data) -> 退出码`，用 `@command("名字")` 装饰器登记进 `COMMANDS`
+  （不要手写改 `COMMANDS`），它往标准输出写的就是用户看到的。内核自带的命令（`sia --help` 里那些）优先，同名的登记了也不会被运行。
 - **数据从哪来**：只从参数 `data`。它是内核经只读查询接口取的数据，例如 `data["versions"]`
   （每项有 `version`、`installed_at`、`summary`、`cost_usd`、`current`）。命令读不到内核存储，
   也写不了版本库；需要别的数据，提内核变更申请。
