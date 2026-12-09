@@ -46,6 +46,7 @@ FROZEN = (
     "kernel/kernel_line.py",
     "kernel/kernel_approval.py",
     "kernel/kernel_summary.py",
+    "kernel/kernel_flow.py",
     ".github/",
     # 什么算 Kernel 文件
     "kernel/ownership.py",

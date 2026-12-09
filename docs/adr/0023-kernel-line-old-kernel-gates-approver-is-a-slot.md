@@ -1,7 +1,8 @@
 # ADR-0023：SIA 经受保护的 Kernel Line 改自己的 Kernel；正在运行的旧 Kernel 把关，批准人是一个可以换的位置
 
 状态：**已采用，分期落地**（2026-12-09，决定方代理审过；批准方式按用户的答复改写，见第 5 条）。
-第 0 期里不需要用户的部分已经实现但还没有接进正在运行的流程，见“已实现的部分与接入清单”。
+2026-12-10 已经接进正在运行的流程，**默认关着**，见“已接入的样子：默认行为和要显式打开的东西”。
+接入时实测出一件事，改了第 2 条：沙箱里的进程不能再起沙箱，所以候选没法在沙箱里演练，要运行候选代码的检查都挪到了批准之后。
 依据、逐步流程、漏洞评估和给用户的操作步骤见 `docs/research/kernel-line-design.md`。
 
 ## 背景
@@ -19,7 +20,8 @@
 - 一次 Run 要么走 SIA Line（改 `sia/` 和文档，照旧），要么走 Kernel Line（只改 Kernel 文件）。两种路径混在一个候选里就拒绝。
   判断用现有的 `ownership.is_kernel()`。
 - Kernel Line 的产物不是版本库里的一版，而是 GitHub 上一个目标分支为 `master` 的 PR，来源分支 `kernel/<Run 编号>`。
-- 下文的“旧 Kernel”指正在运行的那一份（`kernels.current()`）。候选 Kernel 的代码在人批准之前，**从不在沙箱之外运行**。
+- 下文的“旧 Kernel”指正在运行的那一份（`kernels.current()`）。候选 Kernel 的代码在批准之前，**一行都不运行**
+  （不在沙箱外，也不在沙箱里；原因见第 2 条）。
 
 ### 2. 每一步谁做、用什么凭据
 
@@ -28,11 +30,18 @@
 | 实现区放一份旧 Kernel 的完整源码，实例在里面改、把关方审 | 实例（在现有沙箱里） | 只有模型的登录。没有 GitHub，没有 Kernel 存储 |
 | 结束实例，把候选冻结进 Kernel 存储，记下树的指纹 | 旧 Kernel | 无 |
 | 静态把关：路径、永不可改清单、测试没被动过、没有新增危险能力 | 旧 Kernel（不运行候选的任何代码） | 无 |
-| 全量检查：旧 Kernel 自己那份 `tests/` 跑候选的 `kernel/`；候选 Kernel 跑一遍假 Run；旧 Kernel 读得回候选写下的状态 | 旧 Kernel 启动，在沙箱里跑，不联网 | 无（不给模型登录，不给 GitHub） |
 | 推分支、开 PR；PR 正文里的事实由旧 Kernel 写；把候选和摘要交到“等批准” | 旧 Kernel | Kernel 现有的 GitHub 登录（用户本人的账号，管理员） |
 | 批准 | **批准人**（第 5 条）：现在是决定方代理，在沙箱之外显式运行一条命令 | 无。批准记在 Kernel 存储里，不经 GitHub |
-| 核对批准、合并、取回、再把一次关、滚动换上 | 旧 Kernel（以当时正在运行的那一份为准） | 同上（合并）；换上只动本机的 Kernel 存储 |
+| 核对批准和指纹、再把一次关 | 旧 Kernel（以当时正在运行的那一份为准） | 无 |
+| 运行候选的代码做三项检查：走过去再走回来（候选完整做一次假 Run，旧 Kernel 读得回它写下的状态）；现有的测试跑候选；候选新加的测试 | 旧 Kernel 启动，**在沙箱外**跑（假智能体、假 GitHub） | 进程是用户的系统身份：这一步之前必须已经批准 |
+| 三项全过：合并 PR、把候选存进 Kernel 存储、滚动换上；有一项没过：关掉 PR，什么都不换 | 旧 Kernel | Kernel 现有的 GitHub 登录（合并）；换上只动本机的 Kernel 存储 |
 | 试用期看护，出问题自动回到上一份好的 | 看护程序（独立的小程序，不属于任何一份候选） | 无 |
+
+**为什么检查在批准之后（2026-12-10 实测）：** 原设计是批准之前在沙箱里把候选跑一遍。实测：macOS 上已经在沙箱里的进程
+再起沙箱会被拒绝（`sandbox_apply: Operation not permitted`；外层规则里只要有一条“不许”就这样，只有外层什么都不拦时才行）。
+而 Kernel 做一次 Run 要给实例起沙箱，大部分测试也要。所以候选在沙箱里既做不了演练，也跑不了大部分测试。
+两条路里选了保守的一条：批准之前不运行候选的任何代码，只做静态把关；要运行候选的检查放在批准之后、换上之前。
+批准的意思因此是：“这棵树可以在这台机器上运行；检查全过就换上。”
 
 ### 3. 永不可自改清单由旧 Kernel 把守，候选不检查自己
 
@@ -41,7 +50,8 @@
   - `FROZEN`：永远不许经这条 Line 改的路径。加载时断言 `ALLOW` 和 `FROZEN` 不相交。
 - 判定时用的名单和代码，取自正在运行的旧 Kernel 的存储副本（`<主目录>/kernel/kernels/<编号>/`），实例读不到也写不了。
   候选里那份 `kernel_line.py` 不被读取，更不被运行。
-- 把两次关：交审之后一次；人批准之后、换上之前，由**当时正在运行**的 Kernel 再来一次（中间可能换过 Kernel、收紧过名单）。
+- 把三次关：交审之后一次；批准之后、运行候选的代码之前一次；换上之前拿着锁再一次。后两次用**当时正在运行**的 Kernel 的名单
+  （等批准期间 Kernel 换过，候选直接作废，要重做）。
 - `FROZEN` 至少包括（全表见说明文档）：
   - 这条 Line 的关口、名单和批准：`kernel/kernel_line.py`、`kernel/kernel_approval.py`、`kernel/kernel_summary.py`、`.github/`；
   - 什么算 Kernel 文件：`kernel/ownership.py`、`kernel/boundaries.py`；
@@ -113,7 +123,9 @@ GitHub 不许批准自己开的 PR；就算能批，也分不出是代理批的�
 
 - 必须全部为真的检查是固定的六项（`kernel_approval.REQUIRED_EVIDENCE`）：静态把关、旧测试跑候选、新加的测试、候选做完一次演练、走过去再走回来、看护程序在位。
 - 静态把关是其中一项，所以它只对 `ALLOW` 白名单内的改动生效；碰了 `FROZEN` 的过不了把关，永远不会被自动批准。
-- 六项里现在只有静态把关、走过去再走回来、看护程序三样有实现。另外三样没接上之前，就算配置写了 `checks`，结果也是每次都退回 `coordinator`。
+- **`checks` 档现在走不通，配置写了也每次都退回 `coordinator`。** 六项里有四项要运行候选的代码，而运行候选的代码要先批准
+  （第 2 条）：`checks` 档等于“没人批准就在沙箱外运行候选”。要让它走通，得先有一个能安全地把候选跑起来的地方
+  （另一个系统用户、虚拟机，或者一套允许沙箱里再起沙箱的办法）。这是放宽权限，要用户本人定，不是换个配置就行。
 - 决定方代理否决过的那棵树，`checks` 档不会再批。
 
 **GitHub 上现在没有硬关口。** 2026-12-09 实测：Kernel 用的是用户本人的登录（管理员，权限含 `repo`、`workflow`），仓库是免费套餐的私有仓库，
@@ -161,41 +173,75 @@ GitHub 不许批准自己开的 PR；就算能批，也分不出是代理批的�
 - **可选的加固，随时可以做**：升级成“用户本人在 GitHub 上点批准”（分支保护加机器人账号，步骤在说明文档第五节）。
 - `FROZEN` 不随分期变。
 
-## 已实现的部分与接入清单（2026-12-09）
+## 已接入的样子：默认行为和要显式打开的东西（2026-12-10）
 
-已实现，都有测试，**都还没有接进正在运行的流程**：
+**换上这份 Kernel 之后，什么都不写，行为和以前完全一样**：碰了 Kernel 文件的候选照旧被拒，没有新的 Run 种类，
+派活循环只多写一个心跳文件、多读两个通常不存在的文件。
+
+要让 SIA 能改自己的 Kernel，决定方代理要显式做四件事，缺一件都不会发生：
+
+1. 内核配置里写 `"kernel_line": {"enabled": true}`。
+2. 正在运行的 Kernel 要在 Kernel 存储里（用过一次 `sia switch-kernel` 就在；正式运行已经是）。
+3. 给工作项打上 `kernel-line` 标签，并照常批准这个工作项。实例没有 GitHub 登录，打不了标签。
+4. 看护程序要在位：`python3 -m guard install --home <主目录>`，再加载定时任务（改系统设置，由人或外部会话做）。
+   不在位时批准照记，但不换上，等它在位（`"require_guard": false` 可以关掉这一条，不建议）。
+
+之后每个改动，决定方代理要：看摘要（`sia kernel-pending`，或 GitHub 上那个 PR），再运行
+`sia approve-kernel <Run> <指纹>` 或 `sia reject-kernel <Run> <指纹> "原因"`。指纹要亲手写上。
+
+`kernel_line` 一节能写的项（写错任何一项，整条 Line 当没开，并说明怎么改）：
+
+| 项 | 默认 | 意思 |
+|---|---|---|
+| `enabled` | `false` | 开不开这条 Line |
+| `approver` | `"coordinator"` | 批准人档位。`shadow`：照旧等人批，另记一笔“只看检查会不会批”。`checks`：现在走不通（第 5 条） |
+| `publish` | `true` | 配了 GitHub 发布时，等批准前推 `kernel/<Run>` 分支并对 `base_branch` 开 PR，换上前合并。写 `false` 只在本机换 |
+| `base_branch` / `branch_prefix` | `"master"` / `"kernel/"` | PR 的目标分支；来源分支的前缀 |
+| `max_waiting` | `1` | 同时最多几个候选等批准；满了，新的 Kernel Line Run 开工就结束，不花用量 |
+| `per_day` | `3` | 24 小时里最多交几个候选去等批准 |
+| `require_guard` | `true` | 看护程序不在位就不换上 |
+| `checks_timeout_seconds` | `3600` | 批准之后的每一项检查最多跑多久 |
+| `suite_names` | `[]` | 只跑这些名字开头的现有测试。给测试和演练用；写了它，摘要和记录里会写明“只跑了一部分” |
+
+各部分在哪：
 
 | 东西 | 在哪 | 测试 |
 |---|---|---|
-| 名单与静态把关 | `kernel/kernel_line.py`：`ALLOW_EDIT`、`ALLOW_NEW`、`FROZEN`、`PINNED`、`load_rules()`、`gate()` | `tests/test_kernel_line.py` |
-| 看护程序 | `guard/logic.py`（判断，纯函数）、`guard/__main__.py`（读文件、动进程的薄壳） | `tests/test_guard.py` |
-| 走过去再走回来 | `kernel/roundtrip_check.py`，可独立运行：`python3 -m kernel.roundtrip_check --old <根> --new <根>` | `tests/test_roundtrip_check.py` |
-| 批准记录与三档批准人 | `kernel/kernel_approval.py`：`fingerprint()`、`submit()`、`give_verdict()`、`decide()`、`agreement()`、`mode_from()` | `tests/test_kernel_approval.py` |
-| 给批准方看的摘要 | `kernel/kernel_summary.py`：`write()`（动了什么、指纹、把关结论现算；实例的话只进最下面的引用块） | `tests/test_kernel_summary.py` |
-| 归属登记 | `kernel/ownership.py`：`KERNEL_DIRS` 加了 `guard/`、`.github/`；`KERNEL_VISIBLE` 加了本 ADR 和说明文档 | `tests/test_seed_project.py` |
+| 整条流程（分流、冻结、把关、等批准、批准后的检查、PR、换上） | `kernel/kernel_flow.py` | `tests/test_kernel_flow.py` |
+| 名单与静态把关 | `kernel/kernel_line.py` | `tests/test_kernel_line.py` |
+| 批准记录与三档批准人 | `kernel/kernel_approval.py` | `tests/test_kernel_approval.py` |
+| 给批准方看的摘要 | `kernel/kernel_summary.py` | `tests/test_kernel_summary.py` |
+| 走过去再走回来 | `kernel/roundtrip_check.py` | `tests/test_roundtrip_check.py` |
+| 看护程序 | `guard/logic.py`、`guard/__main__.py` | `tests/test_guard.py` |
+| 派活循环的心跳 | `kernel/parallel.py` | `tests/test_heartbeat.py` |
+
+八个接入点的结局：
+
+1. **心跳**：已接。`kernel/parallel.py` 每一轮更新 `<主目录>/kernel/state/dispatcher-heartbeat`，正常停下时删掉。
+   不并行时走的 `kernel/workflow_host.py` 那条派活路不写心跳。
+2. **分流、冻结、把关**：已接。`version_flow.prepare()` 末尾和 `drive()` 开头各一行，转到 `kernel_flow`。
+   把关没过直接拒绝，不交回动手方重做（SIA Line 碰了 Kernel 文件会交回一次，这里没有）。
+3. **分支、PR、合并**：已接，没有改 `kernel/github_channel.py`（它已有开 PR、合并、关 PR；git 操作在 `kernel_flow` 里）。
+   PR 是在 `base_branch` 的头上加一个只带这次改动的提交。`base_branch` 上这些文件和正在运行的 Kernel 里的不一样就不推、不合
+   （说明 master 和正在运行的 Kernel 不是同一份）。合并之后**不**取回再比一遍：换上的是批准的那棵树本身。
+4. **等批准、告警**：已接，没有改 `kernel/decision.py`。Run 停在“等决定方”（`sia status` 里看得到原因和命令），
+   但**不进** `sia inbox` 的待办：分诊 Agent 能替人答待办，批准 Kernel 改动不能让它够得着。
+   看护程序的告警由派活循环转进决定方的报告（`reports.md`）。
+5. **配置和命令**：已接。配置由 `kernel_flow.settings()` 读（和选活一样，各模块读自己的那一节），没有改 `kernel/limits.py`。
+   命令：`sia kernel-pending`、`sia approve-kernel`、`sia reject-kernel`。记批准仍只有 `kernel_approval` 那一个入口。
+6. **换 Kernel 的命令**：已接。`sia switch-kernel` 的输出里说明看护程序在不在位；`sia switch-kernel --good` 回到看护程序记下的最近一份好的。
+7. **旧测试跑候选**：已接，但在批准之后、沙箱之外（第 2 条）。没有做“旧 Kernel 基准对比”：在沙箱外全量本来就该全过，
+   所以规矩是 `bin/test` 全部通过。
+8. **安装看护程序**：代码已有，**没有替任何人装**。加载定时任务是改系统设置，要人或外部会话做。
+   `.github/CODEOWNERS` 等用户定了仓库设置再加。
 
 和设计稿不同的地方：
 
 - 名单分成了四份：允许改的现有文件、允许新建的文件、永不可改、必须逐字节不变（现有测试、夹具和假件）。
-- 新加的测试文件只查“只导入标准库、`kernel`、`tests`”，不查危险调用：测试本来就要开文件、起进程，而且在沙箱里跑。
+- 新加的测试文件只查“只导入标准库、`kernel`、`tests`”，不查危险调用：测试本来就要开文件、起进程。
+  它们在批准之后才运行，而且是在沙箱外运行。
 - 看护程序回退时不结束新 Kernel 开工的 Run，只在告警里说明；要全部停下由人用硬停机。
-
-接入点（别的会话正在改这些文件，这一轮一行没动；等它们合并后再接）：
-
-1. **已接（`tests/test_heartbeat.py`）。** `kernel/parallel.py` 的派活循环每一轮更新一次 `<主目录>/kernel/state/dispatcher-heartbeat` 的修改时间，
-   正常停下（`sia stop`、做完）时删掉它；被杀掉或崩掉时文件留着，看护程序过一阵就看得出来。
-   没接的：不并行时走的 `kernel/workflow_host.py` 那条派活路不写心跳（没有文件，看护程序就不看心跳）。
-2. `kernel/version_flow.py`（或新的 Kernel Line 流程）：按 Order 分流到 Kernel Line；实现区用 Kernel 存储副本的完整拷贝；
-   冻结候选时只带 `kernel_line.files()` 列出的文件；调用 `kernel_line.gate(正在运行的那份的根, 候选)`；
-   在沙箱里调用 `roundtrip_check.check()`（它现在不自带沙箱）。
-3. `kernel/github_channel.py`：推 `kernel/<Run>` 分支、对 `master` 开 PR 和合并（现在只对 `sia-live` 做）。
-4. `kernel/decision.py`：Run 停在“等批准”，派活循环定时用 `kernel_approval.decide()` 看结果；看护程序的告警进决定方的待办（现在只写 `<主目录>/kernel/guard/ALERT.md`）。
-5. 配置读取（`kernel/limits.py`）：`kernel_line` 一节——批准人档位（现在由 `kernel_approval.mode_from()` 从原始配置里读，等接入时挪过去）、每天最多开几个 Kernel Line 的 PR。
-   `kernel/cli.py`：`sia approve-kernel` / `sia reject-kernel` 子命令，转到 `kernel_approval` 现有的命令行入口。
-6. `kernel/kernels.py`：`sia switch-kernel` 的输出里说明试用期；`--back` 之外加“回到最近一份好的”（读看护程序的 `state.json`）。
-7. `kernel/candidate_checks.py` 的同类检查器：旧测试 × 候选 Kernel 的全量跑法（基准对比）还没做，等“全量在沙箱里能过多少”的实测。
-8. 安装：`python3 guard install --home <主目录>`，再加载定时任务（改系统设置，由人或外部会话做；`guard launchd` 只打印配置）。
-   `.github/CODEOWNERS` 等用户定了仓库设置再加。
+- 实现区是 Kernel 存储副本的拷贝，里面的 `sia/` 是种子那一份，不是 SIA 现在的运行版本。实例只是拿它当参照，动了就算“两种路径混在一起”被拒。
 
 ## 为什么
 
@@ -235,3 +281,5 @@ GitHub 不许批准自己开的 PR；就算能批，也分不出是代理批的�
 8. 旧 Kernel 自己的把关代码有漏洞时，名单形同虚设。
 9. 沙箱被攻破（实例逃出来）不在这份设计的防守范围内，那是 ADR-0006 的事。
 10. 用户的 GitHub 账号被盗；另一位协作者（xshi0035）有推送权，他是否该留着还没有定。
+11. **批准之后的检查是在沙箱外运行候选的代码。** 进程是用户的系统身份，读得到钥匙串和 Kernel 存储。批准人按下批准，就是同意这棵树在这台机器上运行；静态把关是这之前唯一的一道关，而它是启发式的（第 7 条）。新加的测试文件不查危险调用，所以批准人要看的重点就是新加的测试文件。
+12. **`checks` 档现在没有办法安全地走通**（第 5 条）。用户说的“换前检查可以批准”要落地，得先解决“没批准的候选在哪里安全地跑”。

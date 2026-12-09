@@ -38,8 +38,8 @@ class Facts(Case):
         s = self.text(home="/h")
         self.assertIn("a-0137", s)
         self.assertIn(fp[:12], s)
-        self.assertIn(f"python3 -m kernel.kernel_approval approve a-0137 {fp[:12]} --home /h", s)
-        self.assertIn(f"python3 -m kernel.kernel_approval reject a-0137 {fp[:12]} --home /h", s)
+        self.assertIn(f"sia --home /h approve-kernel a-0137 {fp[:12]}", s)
+        self.assertIn(f"sia --home /h reject-kernel a-0137 {fp[:12]}", s)
 
     def test_lists_what_was_edited_and_what_is_new(self):
         write(self.cand, {"tests/test_new.py": NEW_TEST, "kernel/query.py": QUERY + "\n\ndef one():\n    return 1\n"})
@@ -71,7 +71,7 @@ class Checks(Case):
         s = self.text(evidence={"gate": True, "old_tests": True, "new_tests": "yes", "roundtrip": False})
         for label in kernel_summary.LABELS.values():
             self.assertIn(label, s)
-        self.assertIn("新加的检查：没过", s)       # "yes" 不是 True
+        self.assertIn("新加的检查：不算通过——yes", s)       # "yes" 不是 True
         self.assertIn("走过去再走回来：没过", s)
         self.assertIn("新 Kernel 完整做一次演练：没跑", s)   # 没给就是没跑
         self.assertIn("看护程序：不在位", s)
@@ -81,6 +81,12 @@ class Checks(Case):
         write(self.cand, {"kernel/launcher.py": "X = 1\n"})
         s = self.text(evidence=ALL)   # 调用方说把关过了，摘要自己再算一遍
         self.assertIn("静态把关：没过", s)
+        self.assertIn("自动检查不会放行", s)
+
+    def test_a_check_that_ran_but_does_not_count_is_quoted_and_never_passes(self):
+        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        s = self.text(evidence={**ALL, "old_tests": "只跑了一部分（tests.test_filelock，3 项），不算数"})
+        self.assertIn("现有的检查跑新 Kernel：不算通过——只跑了一部分（tests.test_filelock，3 项），不算数", s)
         self.assertIn("自动检查不会放行", s)
 
     def test_all_passed(self):

@@ -31,7 +31,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from kernel import claude_login, kernels, launcher, own_commands, publish, version_flow
+from kernel import claude_login, kernel_flow, kernels, launcher, own_commands, publish, version_flow
 from kernel.supervisor import Kernel
 
 
@@ -64,12 +64,20 @@ def main(argv: list[str]) -> int:
     sk = sub.add_parser("switch-kernel", help="换内核（决定方用；能滚动就不停工，否则排空）")
     sk.add_argument("version", nargs="?", help="内核仓库里的版本（标签或提交），例如 seed-launch-7")
     sk.add_argument("--back", action="store_true", help="回到上一份内核")
+    sk.add_argument("--good", action="store_true", help="回到看护程序记下的最近一份好的内核")
     sk.add_argument("--repo", help="从哪个 git 仓库取内核（第一次之后记住）")
     for name, text_help in (("answer", "回答"), ("accept", "说明（可以不写）"), ("reject", "不批准的原因")):
         sp = sub.add_parser(name)
         sp.add_argument("number", type=int, help="待办的项号（sia inbox 里的）")
         # 文字在内核里核对（回答和不批准必须写），这样漏写时给的是大白话，不是用法提示。
         sp.add_argument("text", nargs="?", default="", help=text_help)
+    # Kernel Line（ADR-0023）：批准人按指纹批准或否掉 SIA 对自己 Kernel 的改动。指纹要亲手写上。
+    sub.add_parser("kernel-pending", help="看等批准的 Kernel 改动和它们的摘要")
+    for name, note_help in (("approve-kernel", "说明（可以不写）"), ("reject-kernel", "否掉的原因")):
+        sp = sub.add_parser(name)
+        sp.add_argument("run", help="Run 的编号，例如 a-0137")
+        sp.add_argument("fingerprint", help="摘要里的指纹（至少前 12 位）")
+        sp.add_argument("text", nargs="?", default="", help=note_help)
     handed = own_commands.handoff(argv, sub.choices)  # 内核自带的命令先认，其余交给 SIA
     if handed is not None:
         return handed
@@ -88,7 +96,11 @@ def main(argv: list[str]) -> int:
             env.setdefault(name, env.get(name.lower()) or launcher.PROXY_URL)
         code, report = claude_login.run(kernel.kernel_dir, str(launcher.claude_binary()), env)
     elif args.cmd == "switch-kernel":
-        code, report = kernels.switch(kernel, args.version, args.back, args.repo)
+        code, report = kernels.switch(kernel, args.version, args.back, args.repo, good=args.good)
+    elif args.cmd == "kernel-pending":
+        code, report = kernel_flow.command(kernel, args.cmd, None, None, "")
+    elif args.cmd in ("approve-kernel", "reject-kernel"):
+        code, report = kernel_flow.command(kernel, args.cmd, args.run, args.fingerprint, args.text)
     elif args.cmd == "rollback":
         code, report = version_flow.rollback(kernel, args.version)
     elif args.cmd == "publish":

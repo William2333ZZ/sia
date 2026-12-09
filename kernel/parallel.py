@@ -21,7 +21,8 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import agents, filelock, gates, kernels, limits, login_check, picking, publish, version_flow, workflow_host
+from kernel import (agents, filelock, gates, kernel_flow, kernels, limits, login_check, picking, publish, version_flow,
+                    workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -214,7 +215,8 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                 break
             if a["id"] in workers or a["id"] in adopted:
                 continue
-            answered = a["status"] == "waiting" and not dm.open_items(a["id"])
+            answered = (a["status"] == "waiting" and not dm.open_items(a["id"])
+                        and not kernel_flow.holding(k, a))  # 等批准的 Kernel 改动：有了结论才接着做（ADR-0023）
             if a["id"] in resume or (gh is not None and answered):
                 if a["id"] in resume:
                     resume.remove(a["id"])
@@ -231,6 +233,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
             workflow_host.catch_up(k)  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
             if gh is not None:
                 picking.catch_up(k, gh, dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
+                kernel_flow.catch_up(k, dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
         login_ok = True
         if gh is not None and free > 0 and look:
             # 派新 Run 前的登录自检（#22）：登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。

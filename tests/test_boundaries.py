@@ -46,7 +46,9 @@ PROCESS_STARTERS = {
     "kernel/kernels.py": "在沙箱外对决定方指定的内核仓库运行 git（取出内核版本存进内核存储），"
                          "换内核时用同一条命令行从新内核重新启动派活进程（ADR-0019）",
     "kernel/roundtrip_check.py": "在一次性的主目录里轮流运行新旧两份 Kernel 的 bin/sia（假智能体、假 GitHub）；"
-                                 "候选 Kernel 还没被批准时，调用方要把整个检查放进沙箱（ADR-0023）",
+                                 "沙箱里起不了沙箱，所以只在候选 Kernel 被批准之后由 kernel_flow 调用（ADR-0023）",
+    "kernel/kernel_flow.py": "候选 Kernel 被批准之后、换上之前，在沙箱外对它跑三项检查（走过去再走回来、bin/test）；"
+                             "批准之前不运行候选的任何代码（ADR-0023）",
     "kernel/claude_login.py": "用户本人运行 `sia claude-login` 时，在伪终端里运行 claude setup-token（#22）",
     "kernel/login_check.py": "派活前的登录自检：经 launcher 的沙箱参数做一次极小的 Claude 调用，"
                              "在沙箱外对 SIA 专用登录运行 codex login status（#22）",

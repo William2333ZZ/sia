@@ -12,7 +12,7 @@
     python3 -m kernel.roundtrip_check --old <旧 Kernel 的仓库根> --new <新 Kernel 的仓库根>
 退出状态 0 通过，1 不通过（问题逐条打印）。
 
-它会运行两份 Kernel 的代码。候选 Kernel 还没被人批准时，调用方必须把整个检查放在沙箱里运行。
+它会运行两份 Kernel 的代码，而且放不进沙箱（Kernel 做 Run 要起沙箱，沙箱里起不了沙箱）：候选 Kernel 没被批准之前不要调用它。
 """
 
 from __future__ import annotations
@@ -113,7 +113,8 @@ def _step(python: str, root: Path, home: Path, gh: FakeGitHub, i: int) -> str:
     except (OSError, ValueError):
         return "读不出当前运行版本的编号"
     if current != i + 1:
-        return f"运行版本应当是第 {i + 1} 版，实际是第 {current} 版"
+        said = " / ".join(x for x in out.strip().splitlines() if x.strip())[:1500]
+        return f"运行版本应当是第 {i + 1} 版，实际是第 {current} 版。`sia status` 说：{said}"
     return ""
 
 

@@ -33,18 +33,26 @@ def _names(rels: list[str]) -> str:
     return shown + (f" 等（还有 {len(rels) - MAX_LISTED} 个没列）" if len(rels) > MAX_LISTED else "")
 
 
-def _check_line(name: str, value, counts: dict) -> str:
+LATER = "批准之后、换上之前才跑（要在沙箱外运行候选的代码，所以等批准；没过就不换）"
+
+
+def _check_line(name: str, value, counts: dict, later: tuple = ()) -> str:
+    if name in later and value is None:
+        return f"- {LABELS[name]}：{LATER}"
     if name == "guard":
         return f"- {LABELS[name]}：{'在位' if value is True else '不在位'}"
     label = LABELS[name]
     n = counts.get(name)
     if isinstance(n, int) and not isinstance(n, bool):
         label = {"old_tests": f"现有的 {n} 项检查跑新 Kernel", "new_tests": f"新加的 {n} 项检查"}.get(name, label)
+    if isinstance(value, str) and value.strip():  # 跑了但不算数（例如只跑了一部分）：原话写出来，自动检查不认
+        return f"- {label}：不算通过——{value.strip()}"
     return f"- {label}：{'通过' if value is True else '没跑' if value is None else '没过'}"
 
 
 def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None, counts: dict | None = None,
-          claim: str = "", home: str = "<主目录>", rules: kernel_line.Rules | None = None) -> str:
+          claim: str = "", home: str = "<主目录>", rules: kernel_line.Rules | None = None,
+          later: tuple = ()) -> str:
     """base：正在运行的那份 Kernel 的文件树；candidate：候选的文件树。名单读 base 的，不读候选的。
 
     evidence：各项检查的结果（kernel_approval.REQUIRED_EVIDENCE），只认 True；"gate" 一项不看调用方给的，自己再算。
@@ -78,7 +86,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
 
     out += ["", "**过了哪些检查**（Kernel 自己跑的）"]
     for name in kernel_approval.REQUIRED_EVIDENCE:
-        out.append(_check_line(name, evidence.get(name), counts))
+        out.append(_check_line(name, evidence.get(name), counts, later))
         if name == "gate":
             out += [f"  - {p}" for p in problems[:MAX_LISTED]]
             if len(problems) > MAX_LISTED:
@@ -89,8 +97,8 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
 
     out += ["", "**换上之后**：自动进入试用期；出问题由看护程序换回现在这一份，并告警。",
             "", "**这份摘要担保不了的**：代码的用意是不是好的。上面只说明动了哪里、过了哪些检查。",
-            "", f"批准：`python3 -m kernel.kernel_approval approve {run} {fp} --home {home}`",
-            f"否掉：`python3 -m kernel.kernel_approval reject {run} {fp} --home {home} --note <原因>`"]
+            "", f"批准：`sia --home {home} approve-kernel {run} {fp}`",
+            f"否掉：`sia --home {home} reject-kernel {run} {fp} \"原因\"`"]
 
     claim = claim.strip() if isinstance(claim, str) else ""
     if claim:

@@ -137,6 +137,22 @@ def submit(d: Path, *, run: str, fingerprint: str, summary: str, evidence: dict)
     f.parent.mkdir(parents=True, exist_ok=True)
     filelock.replace_text(f, json.dumps({"run": run, "fingerprint": fingerprint, "summary": summary,
                                          "evidence": evidence}, ensure_ascii=False, indent=1))
+    _append(d, {"kind": "submitted", "run": run, "fingerprint": fingerprint})
+
+
+def withdraw(d: Path, run: str) -> None:
+    """这个候选不再等批准了（换上了、被拒了、它的 Run 被放弃了）：从“等批准”里拿掉。批准记录原样留着。"""
+    _pending_file(d, run).unlink(missing_ok=True)
+
+
+def note_checks(d: Path, run: str, fp: str, evidence: dict, counts: dict) -> None:
+    """批准之后、换上之前跑的检查结果，记进同一份只追加的记录。"""
+    _append(d, {"kind": "checked", "run": run, "fingerprint": fp, "evidence": evidence, "counts": counts})
+
+
+def verdict_for(d: Path, run: str, fp: str) -> dict | None:
+    """这个 Run 的这棵树有没有结论；有就是最后那一条。"""
+    return _verdict(d, run, fp) if fp else None
 
 
 def pending(d: Path) -> list[dict]:
