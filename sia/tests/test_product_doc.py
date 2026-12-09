@@ -40,6 +40,20 @@ class ProductDoc(unittest.TestCase):
         used = {(n, s) for n, s in found if n == "lines" and s in LINES_SUBCOMMANDS}
         self.assertEqual(used, {("lines", "check"), ("lines", "new")})
 
+    def test_order_judge_not_listed_as_working(self):
+        # 真实入口没有命令调用 Order 判断，不能写在“已经能用”里
+        self.assertNotIn("order", commands.COMMANDS)
+        status = self.text.partition("## 三、现在做到哪了")[2]
+        working = status.partition("### 已经能用")[2].partition("###")[0]
+        unwired = status.partition("### 做了但还没接上实际运行")[2].partition("###")[0]
+        self.assertNotIn("Order", working)
+        self.assertIn("sia.order.judge", unwired)
+
+    def test_limit_overrun_disclosed(self):
+        self.assertNotIn("不会悄悄超支", self.text)
+        self.assertIn("留出余量", self.text.partition("### Kernel")[0])
+        self.assertIn("留出余量", self.text.partition("### Kernel")[2])
+
     def test_product_delivery_stations_are_real(self):
         text, code = lines.render_one("product-delivery")
         self.assertEqual(code, 0)
