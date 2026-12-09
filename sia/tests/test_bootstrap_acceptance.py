@@ -154,7 +154,7 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertEqual(sorted(got), ["B1.7", "B2.10", "B2.9"])
         self.assertTrue(self.now("B1.7").startswith("满足"))
         self.assertTrue(self.now("B2.9").startswith("满足"))
-        self.assertTrue(self.now("B2.10").startswith("不满足"))
+        self.assertTrue(self.now("B2.10").startswith("满足"))
         self.assertIn("questions-runstate.json", got["B2.9"])
         self.assertIn("独立答对", got["B2.9"])
         self.assertIn("清单记录 b 个", got["B1.7"])

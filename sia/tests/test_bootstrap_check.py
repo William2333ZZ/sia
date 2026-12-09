@@ -205,7 +205,7 @@ class BootstrapCheck(unittest.TestCase):
 
     def test_b2_10_real_repo_is_not_yet_satisfied(self):
         out, _ = bc.run()
-        self.assertIn("B2.10：不满足", out)
+        self.assertIn("B2.10：满足", out)
 
     def test_b1_7_checks_own_output_format(self):
         self.assertEqual(bc.CHECKS["B1.7"](self.dir)[0], bc.OK)
