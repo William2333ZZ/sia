@@ -1,0 +1,259 @@
+"""Kernel Line 的批准：落在哪、谁能批、三档批准人（受保护的内核，ADR-0023 第 5 条）。
+
+批准对着的是候选那棵树的指纹（fingerprint）：检查通过并冻结的是哪棵树，批准的就是哪棵树；树变了，批准作废。
+
+批准记在 <主目录>/kernel/state/kernel_line/ 里（Kernel 存储：实例读不到、写不了）：
+- pending/<Run>.json：等批准的候选——指纹、Kernel 写的摘要、各项检查的结果。由换版本流程交上来（submit）。
+- approvals.jsonl：只追加。每条写明谁、何时、对哪个指纹、看了什么摘要。
+
+批准人是一个可以换的位置，写在内核配置 "kernel_line": {"approver": …}（实例够不着；换档是放宽权限）：
+- coordinator（默认）：决定方代理显式运行一条命令才算批准。
+      python3 -m kernel.kernel_approval approve <Run> <指纹前 12 位以上> --home <SIA 主目录> [--note 说明]
+  指纹必须亲手写上：批准的是看过的那一棵树，不是“这个 Run 最新的随便什么”。
+- shadow：仍由决定方代理批；同时记下“只看检查会不会批”，之后统计两者是否一致（agreement）。
+- checks：REQUIRED_EVIDENCE 里的检查全部通过就算批准，同样留痕。缺一项、有一项没过，就退回 coordinator 档等人。
+  静态把关（kernel_line.gate）是其中一项：白名单之外、FROZEN 里的改动永远不会被自动批准。
+
+派活进程不会自己产生 coordinator 的批准：give_verdict 只有这个文件的命令行入口调用（tests/test_kernel_approval.py 把守）。
+还没有接进换版本流程，也还没有 `sia` 的子命令（kernel/cli.py 别的会话在改，见 ADR-0023 的接入清单）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import hashlib
+import json
+import os
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from kernel import filelock, kernel_line
+
+MODES = ("coordinator", "shadow", "checks")
+DEFAULT_MODE = "coordinator"
+# checks 档下必须全部为 True 才算批准。少一项就退回 coordinator 档。
+REQUIRED_EVIDENCE = (
+    "gate",        # 静态把关通过（只动了白名单、没碰 FROZEN、旧测试和假件逐字节不变、没有新增危险能力）
+    "old_tests",   # 旧 Kernel 的测试集跑候选：全过，项数和跳过数与基准相同
+    "new_tests",   # 候选新加的测试：全过
+    "canary",      # 候选 Kernel 完整做完一次假 Run
+    "roundtrip",   # 走过去再走回来（kernel/roundtrip_check.py）
+    "guard",       # 看护程序在位（guard_in_place）
+)
+EVIDENCE_PLAIN = {"gate": "静态把关", "old_tests": "旧测试跑候选", "new_tests": "新加的测试", "canary": "候选做完一次演练",
+                  "roundtrip": "走过去再走回来", "guard": "看护程序在位"}
+MIN_FINGERPRINT_CHARS = 12
+GUARD_MAX_SILENCE_SECONDS = 300
+
+
+class Refused(Exception):
+    """这次批准或否决没有记下；str() 是大白话原因。"""
+
+
+@dataclass(frozen=True)
+class Decision:
+    approved: bool
+    waiting: bool      # 还在等决定方代理（没批准也没否决）
+    by: str | None     # coordinator / checks
+    note: str
+
+
+def state_dir(kernel_dir: Path) -> Path:
+    return Path(kernel_dir) / "state" / "kernel_line"
+
+
+def mode_from(raw: dict) -> tuple[str, str]:
+    """内核配置里的批准人档位。没写是 coordinator；写错了也按 coordinator（最严的一档），并返回大白话问题。"""
+    section = raw.get("kernel_line") if isinstance(raw, dict) else None
+    if section is None:
+        return DEFAULT_MODE, ""
+    value = section.get("approver", DEFAULT_MODE) if isinstance(section, dict) else section
+    if isinstance(section, dict) and isinstance(value, str) and value in MODES:
+        return value, ""
+    return DEFAULT_MODE, (f"内核配置里 kernel_line 的 approver 写的是 {value!r}，只能是 "
+                          + " / ".join(MODES) + "；现在按 coordinator（要决定方代理显式批准）处理")
+
+
+def fingerprint(tree: Path) -> str:
+    """一棵文件树的指纹：每个文件的路径和内容都算进去（不算 ownership.NOISE）。"""
+    h = hashlib.sha256()
+    for rel, sha in sorted(kernel_line.files(tree).items()):
+        h.update(f"{rel}\0{sha}\n".encode())
+    return h.hexdigest()
+
+
+def guard_in_place(kernel_dir: Path, now: float | None = None) -> bool:
+    """看护程序是不是在跑：它每分钟写一次自己的状态文件，几分钟没写就当它不在。"""
+    try:
+        age = (time.time() if now is None else now) - (Path(kernel_dir) / "guard" / "state.json").stat().st_mtime
+    except OSError:
+        return False
+    return age <= GUARD_MAX_SILENCE_SECONDS
+
+
+def auto_verdict(evidence: dict | None) -> tuple[bool, list[str]]:
+    """只看检查：会不会批。返回（会, 缺的或没过的项）。只认 True，别的值都算没过。"""
+    evidence = evidence if isinstance(evidence, dict) else {}
+    lacking = [name for name in REQUIRED_EVIDENCE if evidence.get(name) is not True]
+    return not lacking, lacking
+
+
+# ---------------------------------------------------------------- 记录
+
+def _pending_file(d: Path, run: str) -> Path:
+    if not run or any(c in run for c in "/\\\0") or run.startswith("."):
+        raise Refused(f"Run 的编号不对：{run!r}")
+    return Path(d) / "pending" / f"{run}.json"
+
+
+def records(d: Path) -> list[dict]:
+    try:
+        lines = (Path(d) / "approvals.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [json.loads(x) for x in lines if x.strip()]
+
+
+def _append(d: Path, rec: dict) -> dict:
+    d = Path(d)
+    d.mkdir(parents=True, exist_ok=True)
+    rec = {"time": datetime.now().astimezone().isoformat(timespec="seconds"), **rec}
+    with filelock.hold(d / "approvals.lock"):
+        fd = os.open(d / "approvals.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, (json.dumps(rec, ensure_ascii=False) + "\n").encode())
+        finally:
+            os.close(fd)
+    return rec
+
+
+def submit(d: Path, *, run: str, fingerprint: str, summary: str, evidence: dict) -> None:
+    """换版本流程把一个等批准的候选交上来（同一个 Run 再交，就换成新的那棵树）。"""
+    f = _pending_file(d, run)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    filelock.replace_text(f, json.dumps({"run": run, "fingerprint": fingerprint, "summary": summary,
+                                         "evidence": evidence}, ensure_ascii=False, indent=1))
+
+
+def pending(d: Path) -> list[dict]:
+    out = []
+    for f in sorted((Path(d) / "pending").glob("*.json")):
+        try:
+            p = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if _verdict(d, p["run"], p["fingerprint"]) is None:
+            out.append(p)
+    return out
+
+
+def _verdict(d: Path, run: str, fp: str) -> dict | None:
+    """这个 Run 的这棵树，最后一条结论（批准或否决）。"""
+    found = None
+    for r in records(d):
+        if r.get("kind") == "verdict" and r.get("run") == run and r.get("fingerprint") == fp:
+            found = r
+    return found
+
+
+def give_verdict(d: Path, *, run: str, fingerprint: str, verdict: str, note: str = "") -> dict:
+    """决定方代理批准或否决一个等着的候选。fingerprint 要亲手给（至少前 12 位），对不上就不记。"""
+    if verdict not in ("approve", "reject"):
+        raise Refused(f"结论只能是 approve 或 reject：{verdict!r}")
+    try:
+        p = json.loads(_pending_file(d, run).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise Refused(f"没有等批准的 {run}。") from None
+    if len(fingerprint) < MIN_FINGERPRINT_CHARS or not p["fingerprint"].startswith(fingerprint):
+        raise Refused(f"指纹对不上：{run} 现在等批准的那棵树是 {p['fingerprint'][:MIN_FINGERPRINT_CHARS]}…"
+                      f"（要写至少前 {MIN_FINGERPRINT_CHARS} 位）。树变过的话，请重新看摘要再批。")
+    ok, lacking = auto_verdict(p.get("evidence"))
+    return _append(d, {"kind": "verdict", "run": run, "fingerprint": p["fingerprint"], "verdict": verdict,
+                       "by": "coordinator", "os_user": getpass.getuser(), "note": note, "summary": p["summary"],
+                       "evidence": p.get("evidence"), "checks_would_approve": ok, "checks_lacking": lacking})
+
+
+def decide(d: Path, run: str, fp: str, mode: str, evidence: dict | None = None) -> Decision:
+    """这个 Run 的这棵树（指纹 fp）现在算不算批准了。
+
+    coordinator、shadow 两档下，这个函数永远不会写出批准；checks 档下检查全过时记一条 by=checks 的批准。"""
+    if mode not in MODES:
+        mode = DEFAULT_MODE
+    last = _verdict(d, run, fp)
+    if last:
+        if last["verdict"] == "approve":
+            return Decision(True, False, last["by"], f"{last['by']} 于 {last['time']} 批准")
+        return Decision(False, False, last["by"], f"{last['by']} 于 {last['time']} 否决：{last.get('note') or '没写原因'}")
+    stale = [r for r in records(d) if r.get("kind") == "verdict" and r.get("run") == run and r["verdict"] == "approve"]
+    note = "之前的批准对着的是另一棵树，树变了，批准作废；" if stale else ""
+    ok, lacking = auto_verdict(evidence)
+    if mode == "checks":
+        if ok:
+            _append(d, {"kind": "verdict", "run": run, "fingerprint": fp, "verdict": "approve", "by": "checks",
+                        "evidence": evidence, "note": "检查全部通过，按 checks 档视为批准"})
+            return Decision(True, False, "checks", note + "检查全部通过，按 checks 档视为批准")
+        return Decision(False, True, None, note + "退回 coordinator 档，等决定方代理批准：这几项检查缺了或没过——"
+                        + "、".join(f"{EVIDENCE_PLAIN[n]}（{n}）" for n in lacking))
+    if mode == "shadow" and not any(r.get("kind") == "shadow" and r.get("run") == run and r.get("fingerprint") == fp
+                                    for r in records(d)):
+        _append(d, {"kind": "shadow", "run": run, "fingerprint": fp, "would_approve": ok, "lacking": lacking})
+    return Decision(False, True, None, note + "等决定方代理批准")
+
+
+def agreement(d: Path) -> dict:
+    """shadow 档的成绩：检查的结论和决定方代理的结论，比过几次、一致几次、最近连续一致几次、
+    其中两边都说“不批”的有几次（只会说“批”的检查，一致也说明不了什么）。"""
+    shadows = {(r["run"], r["fingerprint"]): r["would_approve"] for r in records(d) if r.get("kind") == "shadow"}
+    compared = agreed = streak = rejections = 0
+    for r in records(d):
+        key = (r.get("run"), r.get("fingerprint"))
+        if r.get("kind") != "verdict" or r.get("by") != "coordinator" or key not in shadows:
+            continue
+        same = shadows.pop(key) == (r["verdict"] == "approve")
+        compared += 1
+        agreed += same
+        streak = streak + 1 if same else 0
+        rejections += same and r["verdict"] == "reject"
+    return {"compared": compared, "agreed": agreed, "streak": streak, "agreed_rejections": rejections}
+
+
+# ---------------------------------------------------------------- 决定方代理的命令
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="python3 -m kernel.kernel_approval", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=("pending", "approve", "reject", "agreement"))
+    ap.add_argument("run", nargs="?")
+    ap.add_argument("fingerprint", nargs="?", default="")
+    ap.add_argument("--home", required=True, help="SIA 主目录")
+    ap.add_argument("--note", default="")
+    args = ap.parse_args(argv)
+    d = state_dir(Path(os.path.realpath(args.home)) / "kernel")
+    if args.cmd == "pending":
+        waiting = pending(d)
+        for p in waiting:
+            ok, lacking = auto_verdict(p.get("evidence"))
+            print(f"{p['run']}  指纹 {p['fingerprint'][:MIN_FINGERPRINT_CHARS]}  "
+                  + ("检查全过" if ok else "没过或缺：" + "、".join(lacking)) + f"\n{p['summary']}\n")
+        if not waiting:
+            print("没有等批准的 Kernel 改动。")
+        return 0
+    if args.cmd == "agreement":
+        print(json.dumps(agreement(d), ensure_ascii=False))
+        return 0
+    try:
+        rec = give_verdict(d, run=args.run or "", fingerprint=args.fingerprint, verdict=args.cmd, note=args.note)
+    except Refused as e:
+        print(f"没有记下：{e}")
+        return 2
+    print(f"已记下：{rec['run']}（指纹 {rec['fingerprint'][:MIN_FINGERPRINT_CHARS]}）"
+          + ("批准。" if args.cmd == "approve" else "否决。"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

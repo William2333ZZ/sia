@@ -1,0 +1,414 @@
+"""看护程序（ADR-0023 第 6 条；guard/）。
+
+上半是判断逻辑（纯函数），下半是真正读文件、动进程的薄壳：用假的主目录和假的 Kernel 副本，不碰正式运行。
+一条命令重跑：python3 -m unittest tests.test_guard -v
+"""
+
+from __future__ import annotations
+
+import ast
+import fcntl
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from guard import logic
+
+REPO = Path(__file__).resolve().parent.parent
+GUARD = REPO / "guard"
+NOW = 1_800_000_000.0
+
+
+def obs(current="k2", **over) -> dict:
+    base = {"current": current, "stored": ["k1", "k2", "k3"], "dispatcher_alive": True, "reexec_pending_age": None,
+            "heartbeat_age": None, "runs": []}
+    return {**base, **over}
+
+
+def run(number: int, kernel: str, status: str, phase: str = "done") -> dict:
+    return {"number": number, "kernel": kernel, "status": status, "phase": phase}
+
+
+def on_probation(since: float = NOW, after: int = 10) -> dict:
+    state, _ = logic.tick(logic.new_state(), obs("k1", runs=[run(after, "k1", "succeeded")]), since - 10)
+    state, _ = logic.tick(state, obs("k2", runs=[run(after, "k1", "succeeded")]), since)
+    return state
+
+
+def kinds(actions: list[dict]) -> list[str]:
+    return [a["do"] for a in actions]
+
+
+class Probation(unittest.TestCase):
+    def test_first_look_adopts_the_running_kernel_as_good(self):
+        state, actions = logic.tick(logic.new_state(), obs("k1"), NOW)
+        self.assertEqual((state["good"], state["probation"]), ("k1", None))
+        self.assertEqual(kinds(actions), ["log"])
+
+    def test_nothing_in_use_means_nothing_to_do(self):
+        state, actions = logic.tick(logic.new_state(), obs(None), NOW)
+        self.assertEqual((state, actions), (logic.new_state(), []))
+
+    def test_a_switch_starts_probation_with_the_last_good_one_as_fallback(self):
+        state = on_probation()
+        self.assertEqual(state["good"], "k1")
+        self.assertEqual(state["probation"], {"kernel": "k2", "fallback": "k1", "since": NOW, "after": 10})
+
+    def test_a_healthy_kernel_stays_on_probation_until_it_has_earned_it(self):
+        state = on_probation()
+        state, actions = logic.tick(state, obs(runs=[run(11, "k2", "succeeded")] * 4), NOW + 60)
+        self.assertEqual((state["good"], actions), ("k1", []))
+        state, actions = logic.tick(state, obs(runs=[run(n, "k2", "succeeded") for n in range(11, 16)]), NOW + 120)
+        self.assertEqual((state["good"], state["probation"]), ("k2", None))
+        self.assertEqual(kinds(actions), ["log"])
+
+    def test_time_alone_is_not_enough_one_run_must_have_succeeded(self):
+        state = on_probation()
+        day = logic.DEFAULTS["pass_seconds"]
+        state, _ = logic.tick(state, obs(), NOW + day + 1)
+        self.assertEqual(state["good"], "k1")
+        state, _ = logic.tick(state, obs(runs=[run(11, "k2", "succeeded")]), NOW + day + 2)
+        self.assertEqual(state["good"], "k2")
+
+    def test_a_run_that_only_finished_a_segment_does_not_count(self):
+        state = on_probation()
+        state, _ = logic.tick(state, obs(runs=[run(n, "k2", "succeeded", "verify") for n in range(11, 20)]), NOW + 5)
+        self.assertEqual(state["good"], "k1")
+
+    def test_going_back_by_hand_ends_probation_quietly(self):
+        state, actions = logic.tick(on_probation(), obs("k1"), NOW + 5)
+        self.assertEqual((state["good"], state["probation"], kinds(actions)), ("k1", None, ["log"]))
+
+    def test_a_second_switch_during_probation_still_falls_back_to_the_last_good_one(self):
+        state, _ = logic.tick(on_probation(), obs("k3"), NOW + 5)
+        self.assertEqual((state["probation"]["kernel"], state["probation"]["fallback"]), ("k3", "k1"))
+
+
+class Trouble(unittest.TestCase):
+    def assertRolledBack(self, state: dict, actions: list[dict], why: str) -> None:
+        self.assertEqual(kinds(actions), ["rollback", "restart_dispatcher", "alert"])
+        self.assertEqual((actions[0]["from"], actions[0]["to"]), ("k2", "k1"))
+        self.assertEqual(actions[1]["kernel"], "k1")
+        self.assertIn(why, actions[2]["text"])
+        self.assertEqual((state["good"], state["probation"], state["seen"]), ("k1", None, "k1"))
+        self.assertEqual(state["tripped"]["kernel"], "k2")
+
+    def test_new_kernel_never_came_up_after_the_dispatcher_switched_to_it(self):
+        grace = logic.DEFAULTS["grace_seconds"]
+        state = on_probation()
+        waiting = obs(dispatcher_alive=False, reexec_pending_age=grace - 1)
+        same, actions = logic.tick(state, waiting, NOW + 1)
+        self.assertEqual((same["probation"], actions), (state["probation"], []))
+        state, actions = logic.tick(state, {**waiting, "reexec_pending_age": grace}, NOW + 2)
+        self.assertRolledBack(state, actions, "没有起来")
+
+    def test_a_dispatcher_that_is_simply_not_running_is_left_alone(self):
+        # 人自己停了派活（没有“换过去没起来”的痕迹，也没有心跳文件）：不是 Kernel 的错。
+        state, actions = logic.tick(on_probation(), obs(dispatcher_alive=False), NOW + 9999)
+        self.assertEqual(actions, [])
+
+    def test_stale_heartbeat_means_dead_or_hung(self):
+        stale = logic.DEFAULTS["heartbeat_stale_seconds"]
+        for alive in (True, False):
+            with self.subTest(alive=alive):
+                state, actions = logic.tick(on_probation(), obs(dispatcher_alive=alive, heartbeat_age=stale - 1), NOW + 1)
+                self.assertEqual(actions, [])
+                state, actions = logic.tick(state, obs(dispatcher_alive=alive, heartbeat_age=stale), NOW + 2)
+                self.assertRolledBack(state, actions, "心跳")
+
+    def test_first_runs_all_failing_trips_it(self):
+        state = on_probation()
+        two = [run(11, "k2", "failed"), run(12, "k2", "failed"), run(13, "k2", "running", "work")]
+        state, actions = logic.tick(state, obs(runs=two), NOW + 1)
+        self.assertEqual(actions, [])
+        state, actions = logic.tick(state, obs(runs=[*two[:2], run(13, "k2", "failed")]), NOW + 2)
+        self.assertRolledBack(state, actions, "3 次")
+
+    def test_one_success_among_the_failures_is_enough_to_stay(self):
+        runs = [run(11, "k2", "failed"), run(12, "k2", "succeeded"), run(13, "k2", "failed"), run(14, "k2", "failed")]
+        state, actions = logic.tick(on_probation(), obs(runs=runs), NOW + 1)
+        self.assertEqual(actions, [])
+
+    def test_runs_of_other_kernels_and_older_runs_do_not_count(self):
+        runs = [run(8, "k2", "failed"), run(9, "k2", "failed"), run(10, "k2", "failed"),  # 试用期之前
+                run(11, "k1", "failed"), run(12, "k1", "failed"), run(13, "k1", "failed"),  # 旧 Kernel 的 Run
+                run(14, "k2", "stopped"), run(15, "k2", "abandoned"), run(16, "k2", "limit_reached")]
+        state, actions = logic.tick(on_probation(), obs(runs=runs), NOW + 1)
+        self.assertEqual(actions, [])
+
+    def test_without_a_stored_fallback_it_only_alerts_once(self):
+        state = on_probation()
+        bad = obs(stored=["k2"], heartbeat_age=99999)
+        state, actions = logic.tick(state, bad, NOW + 1)
+        self.assertEqual(kinds(actions), ["alert"])
+        self.assertIn("回不去", actions[0]["text"])
+        state, actions = logic.tick(state, bad, NOW + 2)
+        self.assertEqual(actions, [])
+
+    def test_a_good_kernel_is_not_watched_after_probation(self):
+        state, _ = logic.tick(logic.new_state(), obs("k1"), NOW)
+        state, actions = logic.tick(state, obs("k1", heartbeat_age=99999, dispatcher_alive=False), NOW + 1)
+        self.assertEqual(actions, [])
+
+    def test_switching_to_the_tripped_kernel_again_is_a_new_probation(self):
+        state = on_probation()
+        state, _ = logic.tick(state, obs(heartbeat_age=99999), NOW + 1)
+        state, _ = logic.tick(state, obs("k1"), NOW + 2)
+        state, actions = logic.tick(state, obs("k2"), NOW + 3)
+        self.assertEqual(state["probation"]["kernel"], "k2")
+        self.assertEqual(actions[0]["do"], "log")
+
+
+def iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone(timedelta(hours=8))).isoformat(timespec="seconds")
+
+
+class ReadingTheRecord(unittest.TestCase):
+    def test_reexec_without_a_following_start_is_pending(self):
+        events = [{"time": iso(NOW - 900), "event": "serve_started"},
+                  {"time": iso(NOW - 600), "event": "dispatcher_reexec", "kernel": "k2"}]
+        self.assertAlmostEqual(logic.reexec_pending_age(events, "k2", NOW), 600, delta=1)
+        self.assertIsNone(logic.reexec_pending_age(events, "k3", NOW))
+        events.append({"time": iso(NOW - 590), "event": "serve_started"})
+        self.assertIsNone(logic.reexec_pending_age(events, "k2", NOW))
+
+    def test_unreadable_times_are_treated_as_long_ago(self):
+        events = [{"time": "不是时间", "event": "dispatcher_reexec", "kernel": "k2"}]
+        self.assertGreater(logic.reexec_pending_age(events, "k2", NOW), 10 ** 6)
+
+
+class Targets(unittest.TestCase):
+    PS = ["  101 /usr/bin/python3 /h/kernel/kernels/k1/bin/sia --home /h serve",
+          "  102 /usr/bin/python3 -I -c boot /h/kernel/kernels/k1 /h a-0001 run",
+          "  103 /usr/bin/python3 /x/bin/sia --home /other serve",
+          "  104 /usr/bin/python3 /h/kernel/guard stop --home /h",
+          "  105 /usr/bin/sandbox-exec -p (allow file-read* (subpath \"/h/work/a-0001\")) claude",
+          "  106 vim /h2/notes"]
+
+    def test_only_processes_of_this_home_and_never_the_guard_itself(self):
+        rows = logic.parse_ps(self.PS)
+        attempts = [{"id": "a-0001", "status": "running", "supervisor_pid": 102, "agent_pgid": 105},
+                    {"id": "a-0002", "status": "running", "supervisor_pid": 106, "agent_pgid": 999},  # 进程号被别人用了
+                    {"id": "a-0003", "status": "succeeded", "supervisor_pid": 103, "agent_pgid": None}]
+        t = logic.stop_targets(attempts, rows, "/h", self_pid=104)
+        self.assertEqual(t, {"pids": [101, 102], "pgids": [105]})
+
+    def test_dispatchers_are_the_serve_processes_of_this_home(self):
+        self.assertEqual(logic.dispatcher_pids(logic.parse_ps(self.PS), "/h", self_pid=104), [101])
+
+
+class StandsAlone(unittest.TestCase):
+    def test_guard_imports_nothing_but_the_standard_library(self):
+        for f in sorted(GUARD.glob("*.py")):
+            for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                         else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+                for name in names:
+                    top = name.split(".")[0]
+                    self.assertTrue(top in sys.stdlib_module_names or top == "logic",
+                                    f"{f.name} 导入了 {name}：看护程序不能依赖任何一份 Kernel 的代码")
+
+
+# ====================================================================== 薄壳：假的主目录
+
+STUB = """#!/usr/bin/env python3
+import sys, time, pathlib
+home = pathlib.Path(sys.argv[sys.argv.index("--home") + 1])
+with open(home / "started.log", "a") as f:
+    f.write(pathlib.Path(__file__).resolve().parent.parent.name + " " + " ".join(sys.argv[1:]) + "\\n")
+time.sleep(30)
+"""
+
+
+class FakeHome:
+    def __init__(self) -> None:
+        self.path = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-guard-")))
+        self.kernel = self.path / "kernel"
+        for kid in ("k1", "k2"):
+            (self.kernel / "kernels" / kid / "bin").mkdir(parents=True)
+            (self.kernel / "kernels" / kid / "bin" / "sia").write_text(STUB)
+        (self.kernel / "records").mkdir()
+        (self.kernel / "state" / "attempts").mkdir(parents=True)
+        self.set_current("k1", None)
+
+    def set_current(self, current: str, previous: str | None) -> None:
+        (self.kernel / "kernels" / "current.json").write_text(
+            json.dumps({"current": current, "previous": previous, "repo": "/somewhere"}))
+
+    def current(self) -> dict:
+        return json.loads((self.kernel / "kernels" / "current.json").read_text())
+
+    def event(self, kind: str, ago: float, **details) -> None:
+        with open(self.kernel / "records" / "events.jsonl", "a") as f:
+            f.write(json.dumps({"time": iso(time.time() - ago), "event": kind, "attempt": None, **details}) + "\n")
+
+    def events(self, kind: str) -> list[dict]:
+        f = self.kernel / "records" / "events.jsonl"
+        lines = f.read_text().splitlines() if f.exists() else []
+        return [e for e in map(json.loads, lines) if e["event"] == kind]
+
+    def attempt(self, number: int, **fields) -> None:
+        a = {"id": f"a-{number:04d}", "number": number, "status": "running", "phase": "work", **fields}
+        (self.kernel / "state" / "attempts" / f"{a['id']}.json").write_text(json.dumps(a))
+
+    def guard(self, *args: str, program: Path = GUARD) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(program), *args, "--home", str(self.path)],
+                              capture_output=True, text=True, timeout=60)
+
+    def state(self) -> dict:
+        return json.loads((self.kernel / "guard" / "state.json").read_text())
+
+    def started(self) -> list[str]:
+        f = self.path / "started.log"
+        return f.read_text().splitlines() if f.exists() else []
+
+
+class Shell(unittest.TestCase):
+    def setUp(self) -> None:
+        self.home = FakeHome()
+        self.addCleanup(shutil.rmtree, self.home.path, ignore_errors=True)
+        self.addCleanup(self._kill_strays)
+
+    def _kill_strays(self) -> None:
+        subprocess.run(["pkill", "-9", "-f", str(self.home.path)], capture_output=True)
+
+    def tick(self) -> subprocess.CompletedProcess:
+        r = self.home.guard("tick")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r
+
+    def wait_for(self, cond, what: str, timeout: float = 15) -> None:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if cond():
+                return
+            time.sleep(0.1)
+        self.fail(f"等不到：{what}")
+
+    def test_first_tick_adopts_the_current_kernel(self):
+        self.tick()
+        self.assertEqual(self.home.state()["good"], "k1")
+        self.assertEqual(self.home.current()["current"], "k1")
+
+    def test_a_kernel_that_never_came_up_is_rolled_back_and_the_dispatcher_restarted(self):
+        self.tick()
+        self.home.set_current("k2", "k1")
+        self.home.event("dispatcher_reexec", ago=600, kernel="k2", why="rolling")
+        r = self.tick()
+        cur = self.home.current()
+        self.assertEqual((cur["current"], cur["previous"]), ("k1", "k2"))
+        self.assertEqual(cur["repo"], "/somewhere")  # 别的字段原样留着
+        self.assertEqual(cur["guard"]["rolled_back_from"], "k2")
+        self.wait_for(lambda: self.home.started() == ["k1 --home " + str(self.home.path) + " serve"], "从好的那份重新启动派活")
+        rolled = self.home.events("guard_rolled_back")
+        self.assertEqual((rolled[0]["kernel"], rolled[0]["previous"]), ("k1", "k2"))
+        alert = (self.home.kernel / "guard" / "ALERT.md").read_text()
+        self.assertIn("k2", alert)
+        self.assertIn("没有起来", alert)
+        self.assertIn("没有起来", r.stdout)
+        # 再看一眼：已经回去了，不再动
+        self.tick()
+        self.assertEqual(len(self.home.events("guard_rolled_back")), 1)
+        self.assertEqual(len(self.home.started()), 1)
+
+    def test_a_kernel_that_came_up_is_left_alone(self):
+        self.tick()
+        self.home.set_current("k2", "k1")
+        self.home.event("dispatcher_reexec", ago=600, kernel="k2", why="rolling")
+        self.home.event("serve_started", ago=599)
+        with open(self.home.kernel / "supervisor.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.tick()
+        self.assertEqual(self.home.current()["current"], "k2")
+        self.assertEqual(self.home.state()["probation"]["kernel"], "k2")
+        self.assertEqual(self.home.started(), [])
+
+    def test_failing_runs_roll_back_and_replace_the_running_dispatcher(self):
+        self.tick()
+        self.home.set_current("k2", "k1")
+        old = subprocess.Popen([sys.executable, str(self.home.kernel / "kernels" / "k2" / "bin" / "sia"),
+                                "--home", str(self.home.path), "serve"])
+        self.addCleanup(lambda: (old.kill(), old.wait()))
+        self.wait_for(lambda: len(self.home.started()) == 1, "旧的派活进程起来")
+        self.tick()  # 进入试用期
+        for n in (1, 2, 3):
+            self.home.attempt(n, kernel="k2", status="failed", phase="done")
+        self.tick()
+        self.assertEqual(self.home.current()["current"], "k1")
+        self.assertIsNotNone(old.wait(timeout=20))  # 跑着坏 Kernel 的派活进程被结束
+        self.wait_for(lambda: len(self.home.started()) == 2, "从好的那份重新启动派活")
+        self.assertTrue(self.home.started()[1].startswith("k1 "))
+
+    def test_someone_else_switching_in_the_meantime_wins(self):
+        # 看护程序要回退的那一刻，当前那份已经不是它以为的那份：不动。
+        self.tick()
+        self.home.set_current("k2", "k1")
+        self.tick()
+        state = self.home.state()
+        self.home.set_current("k1", "k2")
+        from guard import __main__ as shell
+        done = shell.apply_rollback(shell.Paths(self.home.path), {"do": "rollback", "from": "k2", "to": "k1", "why": "x"})
+        self.assertFalse(done)
+        self.assertNotIn("guard", self.home.current())
+        self.assertEqual(state["probation"]["kernel"], "k2")
+
+    def test_hard_stop_ends_everything_of_this_home_without_any_kernel_code(self):
+        sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
+        dispatcher = subprocess.Popen([*sleeper, "bin/sia", "--home", str(self.home.path), "serve"])
+        worker = subprocess.Popen([*sleeper, str(self.home.path), "a-0001", "run"])
+        agent = subprocess.Popen([*sleeper, str(self.home.path / "work")], start_new_session=True)
+        stubborn = subprocess.Popen([sys.executable, "-c",
+                                     "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(120)",
+                                     str(self.home.path), "a-0002", "run"])
+        bystander = subprocess.Popen(sleeper)
+        procs = (dispatcher, worker, agent, stubborn, bystander)
+        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in procs if p.poll() is None])
+        time.sleep(0.5)
+        self.home.attempt(1, supervisor_pid=worker.pid, agent_pgid=agent.pid)
+        self.home.attempt(2, supervisor_pid=stubborn.pid, agent_pgid=None)
+        self.home.attempt(3, supervisor_pid=bystander.pid, agent_pgid=bystander.pid, status="succeeded")
+        shutil.rmtree(self.home.kernel / "kernels")  # 一份 Kernel 都没有，照样停得下来
+        r = self.home.guard("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for p in (dispatcher, worker, agent, stubborn):
+            self.assertIsNotNone(p.wait(timeout=5))
+        self.assertEqual(stubborn.returncode, -signal.SIGKILL)
+        self.assertIsNone(bystander.poll())
+        self.assertIn("4", r.stdout)
+
+    def test_install_puts_a_standalone_copy_in_the_home_and_it_runs_from_there(self):
+        r = self.home.guard("install")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        installed = self.home.kernel / "guard"
+        self.assertEqual(sorted(p.name for p in installed.glob("*.py")), ["__init__.py", "__main__.py", "logic.py"])
+        r = subprocess.run([sys.executable, str(installed), "tick", "--home", str(self.home.path)],
+                           capture_output=True, text=True, cwd="/", env={"PATH": "/usr/bin:/bin"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.home.state()["good"], "k1")
+        r = subprocess.run([sys.executable, str(installed), "status", "--home", str(self.home.path)],
+                           capture_output=True, text=True, cwd="/")
+        self.assertIn("k1", r.stdout)
+
+    def test_launchd_prints_a_job_that_ticks_every_minute_and_loads_nothing(self):
+        r = self.home.guard("launchd")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for needle in ("<plist", "StartInterval", "<integer>60</integer>", "tick", str(self.home.path)):
+            self.assertIn(needle, r.stdout)
+
+    def test_a_broken_current_file_is_reported_not_crashed_on(self):
+        (self.home.kernel / "kernels" / "current.json").write_text("{坏的")
+        r = self.home.guard("tick")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
