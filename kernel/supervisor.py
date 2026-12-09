@@ -37,11 +37,12 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, launcher, limits
+from kernel import agents, launcher, limits, version_flow
 from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration, usd
 
 REPO = Path(__file__).resolve().parent.parent
-# SIA 可改部分的代码。任务单 #13（版本库）之后改为"当前运行版本"所在的位置。
+# 种子的 SIA 可改部分。版本库还是空的时候，内核把它存成第 1 版（kernel/version_flow.py）；
+# 之后编排方案一律从版本库里的当前运行版本（防砖化检查时是候选版本）运行。
 DEFAULT_SIA_CODE_DIR = REPO / "sia"
 
 ORCHESTRATOR_TIMEOUT_SECONDS = 60
@@ -160,10 +161,10 @@ class Kernel:
              "reason": "", "spent_usd": "0", "active_seconds": 0.0, "resumes": 0, "calls": [],
              "history": [], "supervisor_pid": None, "agent_pgid": None,
              "workspace": str(self.home / "work" / attempt_id)}
-        for zone in ("impl", "review"):
-            (Path(a["workspace"]) / zone).mkdir(parents=True)
         self.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"])
-        return self._drive(a, cfg, adapter)
+        version_flow.prepare(self, a, cfg)  # 实现区 = 当前运行版本的全新副本
+        self._save(a)
+        return version_flow.drive(self, a, cfg, adapter)
 
     def resume(self) -> tuple[int, str]:
         try:
@@ -175,7 +176,7 @@ class Kernel:
             return EXIT_REFUSED, str(e)
         a["resumes"] += 1
         self.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
-        return self._drive(a, cfg, adapter)
+        return version_flow.drive(self, a, cfg, adapter)
 
     def abandon(self) -> tuple[int, str]:
         self._recover()
@@ -289,7 +290,7 @@ class Kernel:
                                "seconds": round(seconds, 2), "max_budget_usd": str(budget)})
             if ending not in ("stopped", "time_limit"):
                 # 被叫停或被时长上限打断的调用只记账，不交给编排方案；续做时重做这一步。
-                a["history"].append({"role": role, "ok": ending == "ok", "output": result.output})
+                _ctx(a)["history"].append({"role": role, "ok": ending == "ok", "output": result.output})
             self._save(a)
             self.record.event("call_finished", a["id"], role=role, outcome=ending,
                               cost_usd=str(result.cost_usd), seconds=round(seconds, 2),
@@ -336,7 +337,7 @@ class Kernel:
         run_dir = self.home / "run" / a["id"]
         seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
         state = run_dir / f"{seq:03d}-{role}"
-        inst = launcher.Instance(role, Path(a["workspace"]), state)
+        inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), state)
         launcher.prepare_state(inst)
         return inst
 
@@ -405,11 +406,15 @@ class Kernel:
     def _ask_orchestrator(self, a: dict, cfg: limits.KernelConfig, time_left) -> tuple[dict | None, str]:
         inst = self._new_instance(a, launcher.ORCHESTRATOR)
         code_root = inst.state_dir / "code"
-        shutil.copytree(cfg.sia_code_dir or DEFAULT_SIA_CODE_DIR, code_root / "sia",
-                        ignore=shutil.ignore_patterns("__pycache__"))
+        src = Path(_ctx(a).get("code_dir") or cfg.sia_code_dir or DEFAULT_SIA_CODE_DIR)
+        if src.is_dir():  # 候选版本可能把自己的代码删光了：那就给空目录，让它照常失败
+            shutil.copytree(src, code_root / "sia", ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            (code_root / "sia").mkdir(parents=True)
         boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
                 "runpy.run_module('sia.orchestrate', run_name='__main__')")
-        request = json.dumps({"request": a["request"], "history": a["history"]}, ensure_ascii=False)
+        ctx = _ctx(a)
+        request = json.dumps({"request": ctx["request"], "history": ctx["history"]}, ensure_ascii=False)
         kind, stdout, code = self._run_process(a, inst, [sys.executable, "-I", "-c", boot, str(code_root)],
                                                request, ORCHESTRATOR_TIMEOUT_SECONDS, time_left)
         if kind in ("stopped", "time_limit"):
@@ -426,6 +431,11 @@ class Kernel:
         if isinstance(step, dict) and isinstance(step.get("done"), dict):
             return step, ""
         return None, "编排方案给出的下一步格式不对，或者指定了不存在的角色。"
+
+
+def _ctx(a: dict) -> dict:
+    """这一段用哪份需求、历史、现场和代码：防砖化检查时是检查用的那份（kernel/version_flow.py）。"""
+    return a["check"] if a.get("phase") == "check" else a
 
 
 def _role(role: str) -> str:

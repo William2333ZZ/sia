@@ -1,0 +1,140 @@
+"""版本库（受保护的内核，ADR-0005；任务单 #13）：只管存放，不管流程。
+
+一个版本就是 SIA 可改部分的一个完整状态，也就是一棵文件树（tree/sia 是编排方案、领域等
+SIA 自己的代码）。版本库放在内核存储里，只有内核写；智能体和编排方案都在沙箱里运行，
+内核存储对它们不可写，也不在读放行清单里。
+
+  kernel/versions/v-0001/tree/        这一版的文件
+  kernel/versions/v-0001/meta.json    编号、换上时间、变更说明、花费、出自哪次尝试、上一版
+  kernel/versions/current             当前运行版本的编号（整体替换写入）
+  kernel/versions/candidates/<尝试>/tree   候选版本：在运行版本之外存放和验证
+
+版本一旦写入就不再改动；退回只改 current，所以任何旧版本都能再换回来。
+换版本的流程（验证、防砖化检查、替换、退回命令）在 kernel/version_flow.py。
+"""
+
+from __future__ import annotations
+
+import filecmp
+import fnmatch
+import json
+import os
+import re
+import shutil
+from pathlib import Path
+
+from kernel.records import now
+
+# 不算进版本的东西：Python 缓存、git 元数据，以及假智能体留在工作区里的"我收到了什么"日志。
+IGNORE_NAMES = ("__pycache__", "*.pyc", ".git", "fake-calls.jsonl")
+_IGNORE = shutil.ignore_patterns(*IGNORE_NAMES)
+_VDIR = re.compile(r"^v-(\d{4,})$")
+
+SEED_NOTE = "种子：SIA 的第一个版本，由 SIA 之外的会话搭好。"
+
+
+class VersionStore:
+    def __init__(self, kernel_dir: Path) -> None:
+        self.dir = Path(kernel_dir) / "versions"
+        self.current_file = self.dir / "current"
+        self.candidates = self.dir / "candidates"
+
+    # ------------------------------------------------------------ 读
+
+    def _vdir(self, number: int) -> Path:
+        return self.dir / f"v-{number:04d}"
+
+    def numbers(self) -> list[int]:
+        if not self.dir.is_dir():
+            return []
+        out = []
+        for p in self.dir.iterdir():
+            m = _VDIR.match(p.name)
+            if m and (p / "meta.json").is_file():
+                out.append(int(m.group(1)))
+        return sorted(out)
+
+    def current(self) -> int | None:
+        try:
+            return int(self.current_file.read_text().strip())
+        except (OSError, ValueError):
+            return None
+
+    def meta(self, number: int) -> dict:
+        return json.loads((self._vdir(number) / "meta.json").read_text())
+
+    def tree(self, number: int) -> Path:
+        return self._vdir(number) / "tree"
+
+    def same_as(self, tree: Path, number: int) -> bool:
+        """tree 与第 number 版的文件是否完全一样（不算 IGNORE_NAMES）。"""
+        return _same_tree(Path(tree), self.tree(number))
+
+    # ------------------------------------------------------------ 写（只有内核调用）
+
+    def bootstrap(self, seed_code_dir: Path) -> int | None:
+        """版本库还是空的，就把种子的代码存成第 1 版；返回新建的版本号，已有版本时返回 None。"""
+        if self.current() is not None:
+            return None
+        have = self.numbers()
+        if have:
+            # 上次写完新版本、还没来得及记下 current 就意外退出：最新写完的那一版就是当时要换上的。
+            self.set_current(have[-1])
+            return None
+        tree = self.dir / "v-0001.tmp" / "tree"
+        shutil.rmtree(tree.parent, ignore_errors=True)
+        shutil.copytree(seed_code_dir, tree / "sia", ignore=_IGNORE)
+        return self._commit(1, tree, SEED_NOTE, "0", attempt=None, parent=None)
+
+    def fresh_copy(self, dest: Path) -> None:
+        """把当前运行版本完整复制到 dest（dest 必须还不存在）：一次尝试的实现区起点。"""
+        shutil.copytree(self.tree(self.current()), dest, ignore=_IGNORE)
+
+    def stage(self, attempt_id: str, source: Path) -> Path:
+        """把 source（实现区）复制成候选版本，放在运行版本之外；返回候选版本的文件树。"""
+        tree = self.candidates / attempt_id / "tree"
+        shutil.rmtree(tree, ignore_errors=True)
+        shutil.copytree(source, tree, ignore=_IGNORE)
+        return tree
+
+    def install(self, candidate_tree: Path, change_note: str, cost_usd: str, attempt: str,
+                parent: int | None) -> int:
+        """把验证通过的候选版本存成新的一版，并切换为运行版本；返回新版本号。"""
+        number = (self.numbers() or [0])[-1] + 1
+        staging = self.dir / f"v-{number:04d}.tmp"
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        os.replace(candidate_tree, staging / "tree")
+        shutil.rmtree(Path(candidate_tree).parent, ignore_errors=True)  # 候选版本已经搬走，删掉空目录
+        return self._commit(number, staging / "tree", change_note, cost_usd, attempt, parent)
+
+    def set_current(self, number: int) -> None:
+        tmp = self.current_file.with_suffix(".tmp")
+        tmp.write_text(str(number))
+        tmp.replace(self.current_file)
+
+    def _commit(self, number: int, tree: Path, change_note: str, cost_usd: str, attempt: str | None,
+                parent: int | None) -> int:
+        meta = {"number": number, "installed_at": now(), "change_note": change_note,
+                "cost_usd": str(cost_usd), "attempt": attempt, "parent": parent}
+        (tree.parent / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
+        os.replace(tree.parent, self._vdir(number))  # 整个目录一次换名：要么整版都在，要么不在
+        self.set_current(number)
+        return number
+
+
+def _same_tree(a: Path, b: Path) -> bool:
+    def files(root: Path) -> set[str]:
+        out = set()
+        for p in root.rglob("*"):
+            rel = p.relative_to(root)
+            if any(fnmatch.fnmatch(part, pat) for part in rel.parts for pat in IGNORE_NAMES):
+                continue
+            if p.is_file() or p.is_symlink():
+                out.add(str(rel))
+        return out
+
+    fa, fb = files(a), files(b)
+    if fa != fb:
+        return False
+    return all(filecmp.cmp(a / f, b / f, shallow=False) for f in fa)

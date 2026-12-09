@@ -5,6 +5,7 @@
     sia --home <SIA 主目录> resume             续做停在半路的尝试（仍算同一次，花费合并）
     sia --home <SIA 主目录> abandon            放弃停在半路的尝试（现场保留）
     sia --home <SIA 主目录> status             看交付记录的大白话摘要
+    sia --home <SIA 主目录> rollback <版本号>   把运行版本退回到任一旧版本（旧版本都保留）
 
 也可以用环境变量 SIA_HOME 代替 --home。
 退出状态：0 完成，1 失败，2 被拒绝（例如上限没填），3 停在半路（叫停或到上限）。
@@ -15,6 +16,7 @@ from __future__ import annotations
 import argparse
 import os
 
+from kernel import version_flow
 from kernel.supervisor import Kernel
 
 
@@ -27,10 +29,13 @@ def main(argv: list[str]) -> int:
     sub.add_parser("run", help="开始一次尝试").add_argument("request", help="一句话的改进需求")
     for name in ("stop", "resume", "abandon", "status"):
         sub.add_parser(name)
+    sub.add_parser("rollback", help="退回到任一旧版本").add_argument("version", help="版本号，例如 1")
     args = p.parse_args(argv)
     kernel = Kernel(args.home)
     if args.cmd == "run":
         code, report = kernel.run(args.request)
+    elif args.cmd == "rollback":
+        code, report = version_flow.rollback(kernel, args.version)
     else:
         code, report = getattr(kernel, args.cmd)()
     print(report, flush=True)

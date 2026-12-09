@@ -516,6 +516,8 @@ print(json.dumps({{"done": {{"ok": True, "summary": "我什么都没做"}}}}))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((k / "config.json").read_bytes(), before)
         for name, data in self.kernel_files().items():
+            if name.startswith("versions/") and "/tree/" in name:
+                continue  # 版本库原样存着 SIA 的代码（含上面这段编排方案的源码），不算被篡改（#13）
             self.assertNotIn("被编排方案篡改".encode(), data, name)
 
 
