@@ -1,0 +1,13 @@
+{
+  "raw_request": "你需要让 sia 吸收两个项目",
+  "qa": [
+    {"question": "你希望这次拿到一份取舍建议，还是希望 SIA 已经能用上其中的能力？", "answer": "", "status": "pending"}
+  ],
+  "deliverable": "",
+  "out_of_scope": [],
+  "acceptance": [],
+  "line": null,
+  "depends_on": [],
+  "references": [],
+  "status": "draft"
+}
