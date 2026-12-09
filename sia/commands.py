@@ -220,18 +220,6 @@ def show_board(args, data):
     return 0
 
 
-@command("lines")
-def show_lines(args, data):
-    """用大白话讲现有的 Line 和 Station：不带名字列全部，带名字讲清一条 Line。只读。"""
-    from sia import lines
-    if not args:
-        print(lines.render_all())
-        return 0
-    text, code = lines.render_one(" ".join(args))
-    print(text)
-    return code
-
-
 def main(message):
     """按 argv 的第一个词找命令并运行它，返回退出码。"""
     if not isinstance(message, dict):
