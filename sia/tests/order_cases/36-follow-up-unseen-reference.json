@@ -1,0 +1,11 @@
+{
+  "raw_request": "补读源码，按 #85 里说的范围来",
+  "qa": [],
+  "deliverable": "按 #85 的范围补读 Orca 和 LoopForge 的源码并写出发现。",
+  "out_of_scope": ["不含 #36 已交的取舍建议"],
+  "acceptance": ["发现覆盖 #85 列出的每一项"],
+  "line": {"name": "default", "reason": "成果是仓库里的文档"},
+  "depends_on": [{"ref": "#36", "landed": true, "evidence": "研究记录已合并"}],
+  "references": [{"ref": "#36", "content": "#36 已把“吸收”界定为学习可用做法，交了取舍建议。"}],
+  "status": "draft"
+}
