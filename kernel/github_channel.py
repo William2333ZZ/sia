@@ -7,7 +7,7 @@
 两种实现：
 - fake：假的 GitHub，issue 和 PR 存在内核存储里的一个 JSON 文件（kernel/state/fake-github.json），
   SIA 的智能体和编排方案都写不到那里。测试和"不花钱"的演练用它。
-- gh：真实 GitHub（ADR-0010：第一版直接用本机已登录的 gh；任务单 #15）。内核在沙箱外运行 gh，
+- gh：真实 GitHub（ADR-0010：第一版直接用本机已登录的 gh）。内核在沙箱外运行 gh，
   只操作配置里写明的那一个仓库。开 PR 这一版不做（发布到 GitHub 另见任务单 #28），收到就用大白话拒绝。
 
 配置（内核配置 config.json）："github": {"kind": "fake"} 或 {"kind": "gh", "repo": "所有者/仓库"}。
@@ -136,8 +136,8 @@ class GhGitHub:
 
     def __init__(self, repo: str, gh: str | None = None) -> None:
         if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
-            raise ConfigError("内核配置里的 GitHub 仓库要写成 \"所有者/仓库\"，例如 \"github\": "
-                              "{\"kind\": \"gh\", \"repo\": \"William2333ZZ/sia\"}。")
+            raise ConfigError("内核配置里的 GitHub 仓库要写成 \"所有者/仓库\"："
+                              "\"github\": {\"kind\": \"gh\", \"repo\": \"所有者/仓库\"}。")
         self.repo = repo
         self.gh = gh or GH_BIN
         if not self.gh:
@@ -185,7 +185,7 @@ class GhGitHub:
         try:
             out = self._run("issue", "view", str(int(number)), "--json", self.FIELDS)
         except ConfigError as e:
-            if "Could not resolve" in str(e) or "not found" in str(e).lower():
+            if "Could not resolve to an issue" in str(e) or "issue not found" in str(e).lower():
                 return None
             raise
         return self._issue(json.loads(out))

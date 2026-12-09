@@ -1,4 +1,4 @@
-"""接入真实运行所需的内核部分（任务单 #15），只用假智能体，不花钱：
+"""接入真实运行所需的内核部分，只用假智能体，不花钱：
 
 - 真实决定方通道（"decision_maker": {"kind": "cli"}）：实例提问、或要决定方批准时，尝试停在"等决定方"，
   不计时长、不花钱；决定方用 `sia inbox` 看、逐项答复；`sia resume` 后回答交回同一会话，已做过的事不重做。
@@ -22,14 +22,16 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from decimal import Decimal
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from kernel import agents, launcher, limits, supervisor  # noqa: E402
-from kernel.github_channel import GhGitHub  # noqa: E402
+from kernel import agents, decision, launcher, limits, supervisor, workflow_host  # noqa: E402
+from kernel.github_channel import FakeGitHub, GhGitHub  # noqa: E402
+from kernel.records import Record  # noqa: E402
 from tests.test_orchestration import Home, implementer_ok  # noqa: E402
 
 SPEC = {"title": "hello 命令的规格", "body": "验收条件：运行 hello 输出 hi。"}
@@ -63,6 +65,7 @@ class DecisionMakerOnTheCommandLine(Case):
         self.config(impl)
         n = self.home.file_and_approve()
         out = self.sia("serve", expect=3)
+        paused_wall = time.monotonic()
         self.assertIn("等决定方", out)
         self.assertIn("sia inbox", out)
         a = self.home.attempts()[0]
@@ -82,13 +85,13 @@ class DecisionMakerOnTheCommandLine(Case):
         reply = self.sia("answer", "1", "要，输出\"你好\"。", expect=0)
         self.assertIn("sia resume", reply)
         self.assertEqual(self.sia("inbox", expect=0).strip(), "没有等你回答或批准的事。")
-        started = time.monotonic()
         out = self.sia("resume", expect=0)
-        resume_wall = time.monotonic() - started
+        since_pause = time.monotonic() - paused_wall
         self.assertIn(f"已关闭 #{n}", out)  # serve 开始的工作项，续做完照样收尾
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "succeeded")
-        self.assertLess(a["active_seconds"] - waited_at, resume_wall)
+        # 停下以后墙钟至少走了 2 秒（上面的 sleep）加几条命令；计时只多了续做那一段。
+        self.assertLess(a["active_seconds"] - waited_at, since_pause - 2)
         self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
         impl_calls = [c for c in self.home.calls() if c["role"] == "implementer"]
         asked, answered = impl_calls[0], impl_calls[1]
@@ -135,13 +138,91 @@ class DecisionMakerOnTheCommandLine(Case):
         self.config(implementer_ok(extra_first=[{"ask": "要不要做？"}]))
         self.home.file_and_approve()
         self.sia("serve", expect=3)
+        self.assertEqual(len(self.inbox()), 1)
         self.sia("abandon", expect=0)
         self.assertEqual(self.home.attempts()[0]["status"], "abandoned")
+        # 放弃了的尝试，它的问题不再挂在待办里，也不能再答。
+        self.assertEqual(self.sia("inbox", expect=0).strip(), "没有等你回答或批准的事。")
+        self.assertIn("没有等你处理的第 1 项", self.sia("answer", "1", "做", expect=2))
 
     def test_fake_decision_maker_has_no_inbox(self):
         self.home.config(implementer=implementer_ok())
         self.assertIn("假决定方", self.sia("inbox", expect=0))
         self.assertIn("假决定方", self.sia("answer", "1", "x", expect=2))
+
+
+class StubKernel:
+    """只够内核操作用的内核：GitHub 和决定方由测试给。"""
+
+    def __init__(self, root: Path) -> None:
+        self.kernel_dir = root
+        self.record = Record(root)
+        self.saved = 0
+
+    def _save(self, a: dict) -> None:
+        self.saved += 1
+
+
+class FlakyGitHub(FakeGitHub):
+    """第 fail_on 次建 issue 时出一次错（像网络断了），之后正常。"""
+
+    def __init__(self, store: Path, fail_on: int) -> None:
+        super().__init__(store)
+        self.creates, self.fail_on = 0, fail_on
+
+    def create_issue(self, *args, **kw) -> int:
+        self.creates += 1
+        if self.creates == self.fail_on:
+            raise limits.ConfigError("GitHub 暂时连不上")
+        return super().create_issue(*args, **kw)
+
+
+class KernelOpsRecoverWithoutRedoing(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.k = StubKernel(self.root / "kernel")
+        self.gh = FlakyGitHub(self.root / "gh", fail_on=2)
+        self.dm = decision.FakeDecisionMaker({}, self.k.kernel_dir)
+        for name, value in (("channel", self.gh), ("decision_maker", self.dm)):
+            patcher = unittest.mock.patch.object(workflow_host, name, lambda k, v=value: v)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_tickets_created_before_a_failure_are_not_created_again(self):
+        a = {"id": "a-0001", "phase": "work", "history": []}
+        op = {"op": "submit_tickets", "parent": 7, "tickets": [
+            {"key": "a", "title": "第一张", "body": "做 a"},
+            {"key": "b", "title": "第二张", "body": "做 b", "blocked_by": ["a"]}]}
+        first = workflow_host.kernel_op(self.k, a, op)
+        self.assertFalse(first["ok"])
+        self.assertIn("GitHub 暂时连不上", first["output"])
+        self.assertGreater(self.k.saved, 0)  # 建好的第一张一建好就存下了
+        again = workflow_host.kernel_op(self.k, a, op)
+        self.assertTrue(again["ok"], again["output"])
+        self.assertEqual(sorted(i["title"] for i in self.gh.list_issues()), ["第一张", "第二张"])
+        self.assertEqual(again["data"]["issues"]["b"], 2)
+        self.assertEqual(self.gh.get_issue(2)["blocked_by"], [1])
+
+    def test_check_phase_never_touches_github_or_the_decision_maker(self):
+        a = {"id": "a-0001", "phase": "check", "check": {"history": []}}
+        out = workflow_host.kernel_op(self.k, a, {"op": "file_issue", "title": "t", "body": "b"})
+        self.assertFalse(out["ok"])
+        self.assertIn("防砖化检查期间", out["output"])
+        self.assertEqual(self.gh.list_issues(), [])
+        a["check"]["history"].append({"role": "implementer", "question": "要不要问人？", "session": ""})
+        step = workflow_host.pending_resume(self.k, a)
+        self.assertIn("防砖化检查", step["prompt"])
+        self.assertFalse((self.k.kernel_dir / "channel" / "decision-log.jsonl").exists())
+
+    def test_a_github_failure_while_settling_is_reported_plainly(self):
+        n = self.gh.create_issue("x", "y")
+        self.gh.close = lambda *a, **kw: (_ for _ in ()).throw(limits.ConfigError("GitHub 暂时连不上"))
+        workflow_host.Items(self.k.kernel_dir).set_approved(n, True)
+        a = {"id": "a-0001", "status": "succeeded", "reason": "做完了", "item": {"number": n}}
+        text = workflow_host.settle_item(self.k, a, "")
+        self.assertIn("没能关掉", text)
+        self.assertFalse(workflow_host.Items(self.k.kernel_dir).get(n).get("approved"))
 
 
 # ====================================================================== 记录与小修

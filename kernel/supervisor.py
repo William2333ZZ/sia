@@ -251,6 +251,11 @@ class Kernel:
         except Refused as e:
             return EXIT_REFUSED, str(e)
         self.record.event("abandon_requested", a["id"])
+        if a["status"] == "waiting":
+            try:
+                workflow_host.decision_maker(self).withdraw(a["id"])
+            except limits.ConfigError:
+                pass  # 决定方通道配置坏了也照样放弃；没有通道就没有待办
         self._finish(a, "abandoned", "决定方选择放弃这次尝试；现场原样保留，没有删除。")
         return EXIT_OK, attempt_text(a)
 
@@ -451,7 +456,7 @@ class Kernel:
         """在沙箱里运行一个进程，边等边看叫停、时长上限和超时。
 
         返回 (结局, 标准输出, 退出码)；结局是 finished / stopped / time_limit / timeout。"""
-        log_dir = self.runs_dir / a["id"]
+        log_dir = Path(a.get("log_dir") or self.runs_dir / a["id"])  # 早于过程记录的尝试没有 log_dir
         log_dir.mkdir(parents=True, exist_ok=True)
         seq = len(list(log_dir.glob("*.out"))) + 1
         out_file = log_dir / f"{seq:03d}-{inst.role}.out"

@@ -4,7 +4,7 @@
 输入只从 SIA 写不到的位置进入（内核存储或内核配置）。
 
 两种实现，在内核配置里选：
-- {"kind": "cli"}：真实决定方，经命令行（任务单 #15）。要问或要批准时，内核把事项用大白话记进
+- {"kind": "cli"}：真实决定方，经命令行。要问或要批准时，内核把事项用大白话记进
   待办（kernel/channel/inbox.json），抛出 Waiting；总控把这次尝试停在"等决定方"，进程退出，
   不计时长、不花钱。决定方用 `sia inbox` 看待办，用 `sia answer`、`sia accept`、`sia reject` 逐项
   答复，再用 `sia resume` 让尝试接着做：内核在同一处重新问，这次拿到答复，回答交回同一会话。
@@ -65,14 +65,14 @@ class FakeDecisionMaker(_Channel):
         self.state.write_text(json.dumps(used))
         return script[i] if i < len(script) else None
 
-    def ask(self, question: str, context: str, key: str = "") -> str:
+    def ask(self, question: str, context: str, key: str) -> str:
         answer = self._next("answers")
         if answer is None:
             answer = self.spec.get("default_answer", DEFAULT_ANSWER)
         self._log(kind="question", context=context, question=question, answer=answer)
         return str(answer)
 
-    def approve(self, what: str, content: str, key: str = "") -> tuple[bool, str]:
+    def approve(self, what: str, content: str, key: str) -> tuple[bool, str]:
         verdict = self._next("approvals")
         if isinstance(verdict, dict):
             ok, note = bool(verdict.get("approve")), str(verdict.get("note", ""))
@@ -83,6 +83,9 @@ class FakeDecisionMaker(_Channel):
 
     def open_items(self, attempt: str | None = None) -> list[dict]:
         return []
+
+    def withdraw(self, attempt: str) -> None:
+        pass  # 假决定方当场作答，没有待办可撤
 
     def inbox_text(self) -> str:
         return "现在用的是假决定方（内核配置 \"decision_maker\": {\"kind\": \"fake\"}），它当场作答，没有待办。"
@@ -123,18 +126,29 @@ class CommandLineDecisionMaker(_Channel):
         verb = "回答" if kind == "question" else "批准"
         raise Waiting(f"SIA 在等决定方{verb}第 {item['number']} 项：{brief(_headline(item), 120)}")
 
-    def ask(self, question: str, context: str, key: str = "") -> str:
+    def ask(self, question: str, context: str, key: str) -> str:
         item = self._settled(key, "question", {"question": question, "context": context,
                                                 "attempt": key.split(":")[0]})
         return item["answer"]
 
-    def approve(self, what: str, content: str, key: str = "") -> tuple[bool, str]:
+    def approve(self, what: str, content: str, key: str) -> tuple[bool, str]:
         item = self._settled(key, "approval", {"what": what, "content": content, "attempt": key.split(":")[0]})
         return bool(item["approved"]), item.get("note", "")
 
     def open_items(self, attempt: str | None = None) -> list[dict]:
         return [i for i in self._load()["items"]
                 if i["status"] == "open" and (attempt is None or i.get("attempt") == attempt)]
+
+    def withdraw(self, attempt: str) -> None:
+        """尝试被放弃：它还没答复的待办撤下，不再显示、也不能再答。"""
+        data = self._load()
+        gone = [i for i in data["items"] if i["status"] == "open" and i.get("attempt") == attempt]
+        if not gone:
+            return
+        for i in gone:
+            i.update(status="withdrawn", withdrawn_at=now())
+        self._write(data)
+        self._log(kind="withdrawn", attempt=attempt, numbers=[i["number"] for i in gone])
 
     def inbox_text(self) -> str:
         items = self.open_items()
