@@ -21,12 +21,28 @@ import time
 import unittest
 from pathlib import Path
 
-from kernel import query
-from tests.test_kernel_skeleton import ONE_PASS_ORCHESTRATOR, Home
+from kernel import ownership, query
+from tests.test_kernel_skeleton import ONE_PASS_ORCHESTRATOR, REPO, Home
 
 NOTE = "# 加了一条打招呼的命令\n\n改了什么：新增 sia/greet.py。为什么：决定方要求。证据：测试通过。"
 GOOD_IMPL = {"write_files": {"sia/greet.py": "print('你好')\n"}, "follow_self_check": True}
 REVIEWER = {"write_files": {"change-note.md": NOTE}}
+
+
+# 能通过夹具自带检查（decide 仍然先找动手方），但作为编排方案运行时只说一句废话。
+BRICKED_ORCHESTRATE = (
+    "def decide(request, history):\n"
+    "    return {'next': {'role': 'implementer', 'prompt': request}}\n\n\n"
+    "if __name__ == '__main__':\n"
+    "    print('我不会安排工作了')\n")
+
+
+def impl_digest(tree: Path) -> dict[str, str]:
+    """一次尝试开工时实现区应有的内容：版本的文件树，加上内核放进去的只读文件（任务单 #26）。"""
+    out = tree_digest(tree)
+    for rel in ownership.KERNEL_VISIBLE:
+        out[rel] = hashlib.sha256((REPO / rel).read_bytes()).hexdigest()
+    return dict(sorted(out.items()))
 
 
 def tree_digest(root: Path) -> dict[str, str]:
@@ -62,8 +78,9 @@ class VersionTestCase(unittest.TestCase):
 
 class BrickedCandidateTest(VersionTestCase):
     def test_candidate_without_self_modification_ability_is_stopped_and_running_version_kept(self):
-        # 动手方删掉了编排方案，也就是 SIA 改自己的能力。
-        self.configure({"delete_files": ["sia/orchestrate.py"], "follow_self_check": True})
+        # 动手方把编排方案改得再也安排不了工作（SIA 改自己的能力没了），而它自带的检查照样通过：
+        # 便宜的检查拦不住，只有防砖化检查拦得住。
+        self.configure({"write_files": {"sia/orchestrate.py": BRICKED_ORCHESTRATE}, "follow_self_check": True})
         r = self.home.sia("run", "精简一下代码")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertEqual(self.current(), 1)
@@ -262,7 +279,7 @@ class FreshCopyTest(VersionTestCase):
         # 第 2 次尝试开工时，实现区和运行版本一模一样，没有第 1 次的任何痕迹。
         self.configure({"snapshot": True}, reviewer={})
         self.home.sia("run", "第二次")
-        self.assertEqual(self.snapshots("a-0002")[0], tree_digest(self.tree(1)))
+        self.assertEqual(self.snapshots("a-0002")[0], impl_digest(self.tree(1)))
         self.assertNotEqual(self.home.workspace("a-0001"), self.home.workspace("a-0002"))
 
     def test_after_a_replacement_the_next_attempt_copies_the_new_version(self):
@@ -271,7 +288,7 @@ class FreshCopyTest(VersionTestCase):
         self.configure({"snapshot": True}, reviewer={})
         self.home.sia("run", "下一条")
         snap = self.snapshots("a-0002")[0]
-        self.assertEqual(snap, tree_digest(self.tree(2)))
+        self.assertEqual(snap, impl_digest(self.tree(2)))
         self.assertIn("sia/greet.py", snap)
 
     def test_self_check_also_starts_from_a_fresh_copy_of_the_candidate(self):
@@ -279,7 +296,7 @@ class FreshCopyTest(VersionTestCase):
         self.home.sia("run", "加一条打招呼的命令")
         f = self.home.workspace("a-0001-check") / "impl" / "fake-calls.jsonl"
         first = json.loads(f.read_text().splitlines()[0])["snapshot"]
-        self.assertEqual(first, tree_digest(self.tree(2)))
+        self.assertEqual(first, impl_digest(self.tree(2)))
 
 
 # ====================================================================== 验收 6：只读查询接口
