@@ -147,13 +147,33 @@ class Items:
             self._write(data)
 
 
-def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None) -> None:
-    """决定方已经批准：锁定当前内容、记为已批准、标 ready-for-agent。"""
+NOTE_SECTION = "## 决定方批准时的说明"
+
+
+def with_note(body: str, note: str, by: str = "决定方") -> str:
+    """把批准时的说明原样接在正文末尾一节里。说明为空、或这段已经在（重做时）就原样返回。"""
+    note = (note or "").strip()
+    if not note:
+        return body
+    section = f"{NOTE_SECTION}\n\n{note}\n\n（{by}批准这张单时写的；收窄范围、补充事实都以这一节为准。）"
+    if section in body:
+        return body
+    return f"{body.rstrip()}\n\n{section}"
+
+
+def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None, note: str = "", by: str = "决定方") -> None:
+    """决定方已经批准：锁定当前内容、记为已批准、标 ready-for-agent。
+    批准时写了说明的，先把说明写进正文末尾一节"决定方批准时的说明"再锁定：动手方和把关方只看锁定的正文，
+    读不到工作项上的评论（正式运行 #357、#358、#363：说明写在评论里，没到动手方手上）。"""
     issue = gh.get_issue(n)
+    body = with_note(issue["body"], note, by)
+    if body != issue["body"]:
+        gh.edit_body(n, body)
     items = Items(k.kernel_dir)
-    version = items.lock(n, issue["title"], issue["body"], why)
+    version = items.lock(n, issue["title"], body, why)
     items.set_approved(n, True)
     k.record.event("item_locked", attempt, issue=n, version=version, reason=why)
+    _warn_kernel_reach(k, attempt, n, body, "锁定")
     gh.add_label(n, READY)
     k.record.event("item_approved", attempt, issue=n)
 
@@ -463,6 +483,32 @@ def _sources_text(k, n: int) -> str:
     return "\n".join(lines)
 
 
+REACH_WORDS = re.compile(r"内核的?源码|读(?:取)?内核|kernel source|真实的?入口")
+KERNEL_DIR_WORD = re.compile(r"(?<![\w./-])(?:kernel|bin|tests)/(?![\w.-])")
+
+
+def kernel_reach(text: str) -> str:
+    """#379：正文（验收条件）要求改受保护路径、或要读内核源码、在真实入口下确认的，大白话说出来；没有返回空串。
+    SIA 的实例改不了也读不到这些，这种单做下去多半白费一个 Run。只提醒决定方，不自动改。"""
+    parts = []
+    paths = kernel_paths(text) + [m for m in KERNEL_DIR_WORD.findall(text or "")]
+    if paths:
+        parts.append(f"正文要求改受保护的路径（{'、'.join(dict.fromkeys(paths[:8]))}）")
+    words = list(dict.fromkeys(REACH_WORDS.findall(text or "")))
+    if words:
+        parts.append(f"正文要求读内核源码或在真实入口下确认（{'、'.join(words)}）")
+    return "；".join(parts)
+
+
+def _warn_kernel_reach(k, attempt: str | None, n: int, body: str, when: str) -> None:
+    warn = kernel_reach(body)
+    if not warn:
+        return
+    k.record.event("kernel_reach_flagged", attempt, issue=n, when=when, warning=warn)
+    decision_maker(k).report(f"#{n}（{when}时内核提醒）：{warn}。SIA 的实例改不了也读不到这些；"
+                             "如果这确实要内核配合，请改单或转成内核的事（只提醒，内核没有改这张单）。")
+
+
 KERNEL_PATH = re.compile(r"[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+|[A-Za-z0-9_\-]+\.(?:py|md|json|sh|toml)")
 
 
@@ -586,7 +632,8 @@ def _op_submit_spec(k, a, op):
         version = items.lock(n, title, body, "决定方批准规格")
         k.record.event("item_locked", a["id"], issue=n, version=version, reason="决定方批准规格")
     return ok, {"issue": n, "approved": ok, "note": note}, \
-        (f"规格 #{n} 经决定方批准，已锁定。" if ok else f"决定方没有批准规格 #{n}：{note}")
+        (f"规格 #{n} 经决定方批准，已锁定。" + (f"决定方的说明：{note}" if (note or "").strip() else "")
+         if ok else f"决定方没有批准规格 #{n}：{note}")
 
 
 def _op_submit_tickets(k, a, op):
@@ -620,7 +667,8 @@ def _op_submit_tickets(k, a, op):
         for key, *_ in plan:
             _approve_and_lock(k, gh, keys[key], "决定方批准任务单", a["id"])
     return ok, {"issues": keys, "approved": ok, "note": note}, \
-        (f"任务单 {listing.replace(chr(10), '、')} 经决定方批准，已锁定。" if ok
+        (f"任务单 {listing.replace(chr(10), '、')} 经决定方批准，已锁定。"
+         + (f"决定方的说明：{note}" if (note or "").strip() else "") if ok
          else f"决定方没有批准任务单：{note}")
 
 
@@ -643,19 +691,30 @@ def _op_amend(k, a, op):
     if not ok:
         k.record.event("amend_rejected", a["id"], issue=n, reason=reason, note=note)
         return False, {"issue": n, "approved": False, "note": note}, f"决定方没有批准对 #{n} 的修改：{note}"
+    body = with_note(body, note)  # 决定方批准修改时的说明也成为任务单的一部分（正式运行 a-0157 / #363）
     gh.edit_body(n, body)
     gh.comment(n, f"锁定后修改，理由：{reason}（已经决定方重新批准）")
     version = Items(k.kernel_dir).lock(n, gh.get_issue(n)["title"], body, reason)
     k.record.event("item_locked", a["id"], issue=n, version=version, reason=reason)
+    _warn_kernel_reach(k, a["id"], n, body, "重新锁定")
     if c.get("item") and c["item"]["number"] == n:
         c["item"]["body"] = body
-    return True, {"issue": n, "approved": True, "version": version}, f"#{n} 的修改经决定方重新批准，已重新锁定。"
+    return True, {"issue": n, "approved": True, "version": version, "note": note, "rereview": True}, (
+        f"#{n} 的修改经决定方重新批准，已重新锁定（第 {version} 版）。"
+        + (f"\n决定方批准时的说明（原样，也已写进锁定的正文）：\n{note}" if (note or "").strip() else "")
+        + f"\n下一步：把关方按新锁定的正文，用 code-review 重新审查审查副本并给出判定；"
+          "改单之后没有重新审查并判定通过，内核不认这次完成。")
 
 
 def _op_file_issue(k, a, op):
     n = channel(k).create_issue(_text(op, "title", 300), _text(op, "body"), labels=("needs-triage",))
     if a.get("phase", "work") == "work":  # 防砖化检查做题时提的不算
         Items(k.kernel_dir).set_source(n, a["id"])  # 这次 Run 结束（换上）之前不派它（#100）
+        warn = kernel_reach(_text(op, "body"))
+        if warn:
+            _once(k, a, "reach", lambda: channel(k).comment(n, f"内核提醒：{warn}。SIA 的实例改不了也读不到这些，"
+                                                            "批准前请决定方看一眼（只提醒，内核不改这张单）。"))
+            _warn_kernel_reach(k, a["id"], n, _text(op, "body"), "提出后续单")
     return True, {"issue": n}, f"已提交 #{n}，等待分诊。"
 
 
@@ -668,7 +727,7 @@ def _op_suggest_label(k, a, op):
     if gh.get_issue(n) is None:
         raise OpError(f"#{n} 不存在")
     _once(k, a, "comment", lambda: gh.comment(n, f"把关方的分诊建议：{label}。{note}"))
-    applied = True
+    applied, dm_note = True, ""
     if label == READY:
         # 第一级闸门期间，改成 ready-for-agent 必须经决定方批准（或分诊 Agent 代批，ADR-0022）。
         key = _key(a, "label")
@@ -678,6 +737,7 @@ def _op_suggest_label(k, a, op):
         src = next((o for o in k._attempts() if o["id"] == source), None)
         landscape, open_items = _landscape(k, source, n)
         touched = kernel_paths(note)
+        reach = kernel_reach(issue.get("body", ""))  # #379：正文要求改受保护路径或读内核源码的，提醒决定方
         matter = "\n\n".join([
             "问题类别：批不批（把关方建议把这张后续单标成 ready-for-agent；由内核标明）。",
             f"被问的那张单 #{n} 的标题：{issue.get('title', '')}",
@@ -691,18 +751,22 @@ def _op_suggest_label(k, a, op):
         escalate = ("要批准的工作项不是这次 Run 提的，由人决定" if not mine else
                     f"把关方建议里写明会动内核的文件（{'、'.join(touched[:5])}），由人决定" if touched else "")
         applied, dm_note = decision_maker(k).approve(
-            "把工作项标成 ready-for-agent", f"#{n}：{note}", key, attempt=a, issue=n, escalate=escalate,
+            "把工作项标成 ready-for-agent", f"#{n}：{note}" + (f"\n⚠ 内核提醒：{reach}" if reach else ""),
+            key, attempt=a, issue=n, escalate=escalate,
             screen=f"{issue.get('title', '')}\n{note}", matter=matter, open_items=open_items)
         _once(k, a, "trace", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
         if applied:
-            _approve_and_lock(k, gh, n, "决定方批准分诊建议", a["id"])
+            dm = decision_maker(k)
+            by = "分诊 Agent（代决定方）" if hasattr(dm, "decided_by") and dm.decided_by(key) == "triage" else "决定方"
+            _approve_and_lock(k, gh, n, "决定方批准分诊建议", a["id"], note=dm_note, by=by)
         else:
             k.record.event("label_rejected", a["id"], issue=n, label=label, note=dm_note)
             _settle_rejected(k, a, n, key)
     else:
         gh.add_label(n, label)
-    return True, {"issue": n, "label": label, "applied": applied}, \
-        f"#{n} 的分诊建议 {label} " + ("已生效。" if applied else "未获决定方批准，没有生效。")
+    return True, {"issue": n, "label": label, "applied": applied, "note": dm_note}, \
+        f"#{n} 的分诊建议 {label} " + ("已生效。" if applied else "未获决定方批准，没有生效。") \
+        + (f"决定方的说明：{dm_note}" if (dm_note or "").strip() else "")
 
 
 def _settle_rejected(k, a: dict, n: int, key: str) -> None:
@@ -871,9 +935,16 @@ def done_gate(k, a: dict) -> str:
     if c["history"][last_copy]["data"].get("digest") != now_digest:
         return "把关方审查之后实现区又改过，改过的内容没有经过审查；内核不认这次完成，按失败收尾。"
     # 只认把关方在这次审查副本之后、用 code-review 开始的那一轮写下的判定（不认收尾时随口写的）。
-    verdicts = [h["result"].get("verdict") for h in c["history"][last_copy + 1:]
+    # 任务单在审查之后改过（amend 获批、重新锁定）：之前的判定对的是旧任务单，要按新正文重新判定。
+    amends = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "amend" and h.get("ok")
+              and (h.get("data") or {}).get("approved")]
+    since = max(last_copy, amends[-1] if amends else -1)
+    verdicts = [h["result"].get("verdict") for h in c["history"][since + 1:]
                 if h.get("role") == "reviewer" and h.get("skill") == "code-review"
                 and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
+    if (not verdicts or verdicts[-1] != "pass") and amends and amends[-1] > last_copy:
+        return ("任务单改过并重新锁定之后，把关方没有按新锁定的正文用 code-review 重新审查并判定通过；"
+                "内核不认这次完成，按失败收尾。")
     if not verdicts or verdicts[-1] != "pass":
         return "把关方没有用 code-review 在审查副本上判定通过；内核不认这次完成，按失败收尾。"
     return ""

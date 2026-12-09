@@ -193,7 +193,8 @@ class MovedOthersLines(Case):
 
     def setup_moving(self, reviewer_confirms: bool) -> None:
         moved = {"sia/shared.py": "A = 2\n", "sia/moved.py": "B = 1\n"}
-        two = impl_writes({"sia/shared.py": "A = 2\n"}, sleep=2)
+        # 第 2 项要在第 1 项换上之后才交：两项的时间差留足（机器挤时 2 秒不够，全量里出现过）。
+        two = impl_writes({"sia/shared.py": "A = 2\n"}, sleep=8)
         two["when_prompt"] = {"合并冲突": impl_writes(moved), "别人的改动不见了": impl_writes(moved)}
         review = reviewer_note(2)
         if reviewer_confirms:
@@ -243,7 +244,7 @@ class MergedChecksFail(Case):
                        "    def test_flag_absent(self):\n"
                        "        self.assertIsNone(importlib.util.find_spec('sia.flag'))\n")
         self.home.setup({1: impl_writes({"sia/flag.py": "VALUE = 1\n"}, sleep=0.3),
-                         2: impl_writes({"sia/tests/test_flag_absent.py": test_absent}, sleep=2.5)}, parallel=2)
+                         2: impl_writes({"sia/tests/test_flag_absent.py": test_absent}, sleep=8)}, parallel=2)
         self.approve(2)
         self.serve()
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
@@ -266,7 +267,7 @@ class MergedChecksFail(Case):
                        "    def test_flag_absent(self):\n"
                        "        self.assertIsNone(importlib.util.find_spec('sia.flag'))\n")
         test_present = test_absent.replace("assertIsNone", "assertIsNotNone")
-        two = impl_writes({"sia/tests/test_flag_absent.py": test_absent}, sleep=2.5)
+        two = impl_writes({"sia/tests/test_flag_absent.py": test_absent}, sleep=8)  # 同上：等第 1 项换上
         two["when_prompt"] = {"合并后的检查没过": impl_writes({"sia/tests/test_flag_absent.py": test_present})}
         self.home.setup({1: impl_writes({"sia/flag.py": "VALUE = 1\n"}, sleep=0.3), 2: two}, parallel=2)
         self.approve(2)
