@@ -118,7 +118,8 @@ class OneAtATime(Case):
 
 class QuotaHit(Case):
     def test_a_quota_hit_pauses_that_program_and_everything_resumes_by_itself(self):
-        resets = int(time.time() + 5)
+        # 重置时间留足：两次 serve 加上中间的核对要在它之前做完。机器挤时 5 秒不够（全量里出现过）。
+        resets = int(time.time() + 20)
         impl = impl_writes({"sia/x.py": "X = 1\n"})
         impl["turns"][0].update(quota=True, plan={"windows": {"five_hour": 100}, "resets_at": resets,
                                                   "status": "rejected"})
