@@ -102,7 +102,7 @@ class VersionStore:
         return tree
 
     def install(self, candidate_tree: Path, change_note: str, cost_usd: str, attempt: str,
-                parent: int | None) -> int:
+                parent: int | None, self_check: bool = True) -> int:
         """把验证通过的候选版本存成新的一版，并切换为运行版本；返回新版本号。"""
         number = (self.numbers() or [0])[-1] + 1
         staging = self.dir / f"v-{number:04d}.tmp"
@@ -110,15 +110,16 @@ class VersionStore:
         staging.mkdir(parents=True)
         os.replace(candidate_tree, staging / "tree")
         shutil.rmtree(Path(candidate_tree).parent, ignore_errors=True)  # 候选版本已经搬走，删掉空目录
-        return self._commit(number, staging / "tree", change_note, cost_usd, attempt, parent)
+        return self._commit(number, staging / "tree", change_note, cost_usd, attempt, parent, self_check)
 
     def set_current(self, number: int) -> None:
         filelock.replace_text(self.current_file, str(number))
 
     def _commit(self, number: int, tree: Path, change_note: str, cost_usd: str, attempt: str | None,
-                parent: int | None) -> int:
+                parent: int | None, self_check: bool = True) -> int:
+        # self_check：换上前做没做防砖化检查（只动研究记录的版本不做，#90）。
         meta = {"number": number, "installed_at": now(), "change_note": change_note,
-                "cost_usd": str(cost_usd), "attempt": attempt, "parent": parent}
+                "cost_usd": str(cost_usd), "attempt": attempt, "parent": parent, "self_check": self_check}
         (tree.parent / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
         os.replace(tree.parent, self._vdir(number))  # 整个目录一次换名：要么整版都在，要么不在
         self.set_current(number)
