@@ -147,11 +147,30 @@ class Items:
             self._write(data)
 
 
-def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None) -> None:
-    """决定方已经批准：锁定当前内容、记为已批准、标 ready-for-agent。"""
+NOTE_SECTION = "## 决定方批准时的说明"
+
+
+def with_note(body: str, note: str, by: str = "决定方") -> str:
+    """把批准时的说明原样接在正文末尾一节里。说明为空、或这段已经在（重做时）就原样返回。"""
+    note = (note or "").strip()
+    if not note:
+        return body
+    section = f"{NOTE_SECTION}\n\n{note}\n\n（{by}批准这张单时写的；收窄范围、补充事实都以这一节为准。）"
+    if section in body:
+        return body
+    return f"{body.rstrip()}\n\n{section}"
+
+
+def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None, note: str = "", by: str = "决定方") -> None:
+    """决定方已经批准：锁定当前内容、记为已批准、标 ready-for-agent。
+    批准时写了说明的，先把说明写进正文末尾一节"决定方批准时的说明"再锁定：动手方和把关方只看锁定的正文，
+    读不到工作项上的评论（正式运行 #357、#358、#363：说明写在评论里，没到动手方手上）。"""
     issue = gh.get_issue(n)
+    body = with_note(issue["body"], note, by)
+    if body != issue["body"]:
+        gh.edit_body(n, body)
     items = Items(k.kernel_dir)
-    version = items.lock(n, issue["title"], issue["body"], why)
+    version = items.lock(n, issue["title"], body, why)
     items.set_approved(n, True)
     k.record.event("item_locked", attempt, issue=n, version=version, reason=why)
     gh.add_label(n, READY)
@@ -695,7 +714,9 @@ def _op_suggest_label(k, a, op):
             screen=f"{issue.get('title', '')}\n{note}", matter=matter, open_items=open_items)
         _once(k, a, "trace", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
         if applied:
-            _approve_and_lock(k, gh, n, "决定方批准分诊建议", a["id"])
+            dm = decision_maker(k)
+            by = "分诊 Agent（代决定方）" if hasattr(dm, "decided_by") and dm.decided_by(key) == "triage" else "决定方"
+            _approve_and_lock(k, gh, n, "决定方批准分诊建议", a["id"], note=dm_note, by=by)
         else:
             k.record.event("label_rejected", a["id"], issue=n, label=label, note=dm_note)
             _settle_rejected(k, a, n, key)

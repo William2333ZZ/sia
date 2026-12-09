@@ -516,6 +516,18 @@ class TriageLeavesPickingAlone(Case):
                 self.assertEqual(self.home.approved(), set())
 
 
+class ApprovalNoteBecomesPartOfTheItem(Case):
+    def test_the_note_given_on_accept_is_locked_into_the_drafts_body(self):
+        self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数")), {"max_empty_rounds": 1}, decision=CLI)
+        self.serve()
+        n = self.home.inbox()[0]["number"]
+        self.assertEqual(self.home.sia("accept", str(n), "只改 hello，不动帮助文字").returncode, 0)
+        self.home.sia("serve", "--until-idle", timeout=300)
+        lock = workflow_host.Items(self.home.kernel).get(1)["lock"]
+        self.assertIn("## 决定方批准时的说明\n\n只改 hello，不动帮助文字", lock["body"])
+        self.assertEqual(self.home.issues()[1]["body"], lock["body"])
+
+
 class SameLimitsAsAnyRun(Case):
     def test_a_picking_run_is_charged_and_stopped_by_the_per_run_limit(self):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"), cost=9.0),
