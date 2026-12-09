@@ -1,6 +1,7 @@
 """第二条 Line（product-delivery）从 Order 走到 Deliverable（#199）：用可重放的假智能体历史，
 经真实入口（python3 -m sia.orchestrate --definition）逐轮推进，不碰内核。"""
 
+import dataclasses
 import json
 import subprocess
 import sys
@@ -101,7 +102,7 @@ class OrderToDeliverable(unittest.TestCase):
         done, turns = replay({**HAPPY, "review": [{}]})
         self.assertFalse(done["ok"])
         self.assertNotIn("deliver", steps(turns))
-        self.assertLessEqual(len(turns), 2 + workflow.MAX_IDLE_TURNS)
+        self.assertLessEqual(len(turns), 3 + workflow.MAX_IDLE_TURNS)  # 前两站 + 评审首轮 + 被催的轮次
 
     def test_a_reviewer_giving_up_ends_the_run(self):
         done, _ = replay({**HAPPY, "review": [{"give_up": "拿不到材料"}]})
@@ -164,6 +165,126 @@ class RoleDefinitionsAreWired(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("p.roles.json", r.stderr)
         self.assertIn(DESIGN, r.stderr)
+
+
+class IdleCountAndMessages(unittest.TestCase):
+    """#214：空转只数被催过的轮次；提示语分“缺判定”和“缺产物”。"""
+
+    def test_verdict_given_but_artifact_missing_says_so(self):
+        done, turns = replay({**HAPPY, "review": [{"verdict": "pass", "report": "ok"}, {}]})
+        self.assertFalse(done["ok"])
+        self.assertIn("已给出判定", done["summary"])
+        self.assertIn("补交产物", done["summary"])
+        self.assertNotIn("没有给出判定", done["summary"])
+
+    def test_no_verdict_says_missing_verdict(self):
+        done, _ = replay({**HAPPY, "review": [{}]})
+        self.assertIn("没有给出判定", done["summary"])
+
+    def test_skill_turns_do_not_count_as_idle(self):
+        node = next(n for n in definition.load(str(PD_FILE)).nodes if n.id == "review")
+        e = lambda step, r: {"role": node.role, "step": step, "ok": True, "result": r}
+        # 评审首轮、请求技能、技能执行（步骤名 work）：没有一轮是回应催促的
+        self.assertFalse(workflow._stalled([e("review", {}), e("review", {"skill": "tdd"}), e("work", {})], node))
+        self.assertFalse(workflow._stalled([e("review", {}), e("review", {})], node))  # 只被催过一次
+        self.assertTrue(workflow._stalled([e("review", {}), e("review", {}), e("review", {})], node))
+
+
+class SkillTurnsDoNotResetIdle(unittest.TestCase):
+    def drive(self, script, n=30):
+        defn = definition.load(str(PD_FILE))
+        h = [{"role": CLARIFY, "step": "clarify", "ok": True, "result": art(requirement="r")},
+             {"role": DESIGN, "step": "design", "ok": True, "result": art(design="d")}]
+        for i in range(n):
+            out = workflow.decide({"request": ORDER, "history": h}, defn)
+            if "done" in out:
+                return out["done"], i
+            nx = out["next"]
+            h.append({"role": nx["role"], "step": nx["step"], "ok": True, "result": script(i, nx)})
+        return None, n
+
+    def test_verdict_then_skill_then_idle_still_says_verdict_given(self):
+        def script(i, nx):
+            if i == 0:
+                return {"verdict": "pass", "report": "ok"}
+            if nx["step"].startswith("skill:"):
+                return {}
+            return {"skill": "tdd", "args": "x"} if i == 1 else {}
+        done, _ = self.drive(script)
+        self.assertIsNotNone(done)
+        self.assertIn("已给出判定", done["summary"])
+
+    def test_endless_skill_requests_still_end_as_idle(self):
+        def script(i, nx):
+            if nx["step"].startswith("skill:") or nx["step"] == "work":
+                return {}
+            return {} if i % 3 == 0 else {"skill": "tdd", "args": "x"}
+        done, _ = self.drive(script)
+        self.assertIsNotNone(done)
+        self.assertFalse(done["ok"])
+
+
+    def test_F_only_skill_requests_end_as_idle(self):
+        def script(i, nx):
+            return {"skill": "tdd", "args": "x"} if nx["step"] == "review" else {}
+        done, i = self.drive(script)
+        self.assertIsNotNone(done)
+        self.assertFalse(done["ok"])
+        self.assertLess(i, 15)
+
+    def test_C_rejected_skill_then_idle_work_turns_end_as_idle(self):
+        def script(i, nx):
+            if nx["step"] == "review" and i % 2 == 1:
+                return {"skill": "code-review", "args": "x"}  # 不归评审，会被拒
+            return {}
+        done, i = self.drive(script)
+        self.assertIsNotNone(done)
+        self.assertFalse(done["ok"])
+        self.assertLess(i, 15)
+
+    def test_one_skill_use_by_a_reviewer_is_not_idle(self):
+        node = next(n for n in definition.load(str(PD_FILE)).nodes if n.id == "review")
+        e = lambda step, r: {"role": node.role, "step": step, "ok": True, "result": r}
+        self.assertFalse(workflow._stalled([e("review", {}), e("review", {"skill": "tdd"}), e("skill:tdd", {})], node))
+
+
+class MessageDefinitionNeedsBriefOrRoles(unittest.TestCase):
+    def run_entry(self, obj):
+        return subprocess.run([sys.executable, "-m", "sia.orchestrate"],
+                              input=json.dumps({"request": ORDER, "history": [], "definition": obj}),
+                              capture_output=True, text=True, cwd=ROOT)
+
+    def test_bare_nodes_without_roles_are_refused(self):
+        r = self.run_entry(json.loads(PD_FILE.read_text(encoding="utf-8")))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("没写 brief", r.stderr)
+
+    def test_nodes_with_brief_run(self):
+        obj = {"name": "x", "nodes": [{"id": "a", "kind": "agent", "role": "甲", "brief": "说明", "produces": ["o"]}]}
+        self.assertEqual(self.run_entry(obj).returncode, 0)
+
+
+class DeliverableIsExplicit(unittest.TestCase):
+    def test_product_delivery_names_deliver(self):
+        self.assertEqual(definition.load(str(PD_FILE)).deliverable, "deliver")
+
+    def test_line_without_deliverable_field_appends_nothing(self):
+        done, _ = replay(HAPPY, dataclasses.replace(definition.load(str(PD_FILE)), deliverable=""))
+        self.assertTrue(done["ok"])
+        self.assertNotIn("Deliverable", done["summary"])
+        done, _ = replay(HAPPY)
+        self.assertIn("Deliverable", done["summary"])
+
+    def test_deliverable_must_be_a_produced_tail(self):
+        obj = json.loads(PD_FILE.read_text(encoding="utf-8"))
+        for bad in ("review", "nope", 3):
+            with self.assertRaises(definition.DefinitionError):
+                definition.parse({**obj, "deliverable": bad})
+
+    def test_intake_order_has_no_deliverable_suffix(self):
+        d = definition.load(str(ROOT / "sia" / "definitions" / "intake-order.json"))
+        self.assertEqual(d.deliverable, "")
+        self.assertEqual(workflow._deliverable(d, {"review": {"verdict": "pass"}}), "")
 
 
 class DefaultLineIsUntouched(unittest.TestCase):
