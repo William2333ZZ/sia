@@ -203,19 +203,21 @@ class Command(unittest.TestCase):
         self.assertEqual(out.count('class="sample"'), 9)  # 示例：1 等回答 + 4 在做 + 3 做完 + 额度
 
     def test_version_without_number_does_not_say_none(self):
-        from sia import commands
         for v in ({"summary": "x"}, {"version": None}, {"version": ""}, {"version": True}):
-            self.assertNotIn("None", commands._version_name(v))
+            with self.subTest(version=v):
+                out = run_entry("board", versions=[v]).stdout
+                self.assertIn("版本号暂时读不到", out)
+                self.assertNotIn("None", out)
 
     def test_only_integer_versions_are_named(self):
-        from sia import commands
         for n in (2, "2", " 3 "):
-            self.assertEqual(commands._version_name({"version": n}), f"第 {int(n)} 版")
+            with self.subTest(number=n):
+                out = run_entry("board", versions=[{"version": n}]).stdout
+                self.assertIn(f"第 {int(n)} 版", out)
         for n in ("v2", 2.0, "2.0", "²", "-1", [2], {}):
-            self.assertIn("版本号暂时读不到", commands._version_name({"version": n}), repr(n))
-        out = run_entry("board", versions=[{"summary": "x"}]).stdout
-        self.assertNotIn("None", out)
-        self.assertIn("版本号暂时读不到", out)
+            with self.subTest(number=n):
+                out = run_entry("board", versions=[{"version": n}]).stdout
+                self.assertIn("版本号暂时读不到", out)
         self.assertNotIn("None", run_entry("versions", versions=[{"summary": "x"}]).stdout)
 
     def test_sia_board_outputs_page_with_real_versions_as_done(self):
