@@ -99,13 +99,22 @@ class BootstrapCheck(unittest.TestCase):
         bench.mkdir(parents=True)
         (bench / "p.json").write_text("{}", encoding="utf-8")
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.UNKNOWN)  # 现场里只有 sia/，不是“不满足”
-        (self.dir / "docs" / "research").mkdir(parents=True)
+        (self.dir / "docs").mkdir()
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)  # 完整仓库里整个 docs/research/ 被删
+        (self.dir / "docs" / "research").mkdir()
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)  # 没有报告
         report = self.dir / "docs" / "research" / "triage-bench-1.md"
         report.write_text("没有口径", encoding="utf-8")
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)
         report.write_text("一致率 80%", encoding="utf-8")
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.OK)
+
+    def test_b2_7_git_marker_means_full_repo(self):
+        bench = self.dir / "sia" / "tests" / "triage_bench"
+        bench.mkdir(parents=True)
+        (bench / "p.json").write_text("{}", encoding="utf-8")
+        (self.dir / ".git").mkdir()
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)
 
     def test_unknown_recorded_state_is_not_echoed(self):
         out, _ = bc.run_text("- **B1.1 甲。** 现在：查不了（缺）\n", "t", checks={})
