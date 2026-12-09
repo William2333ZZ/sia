@@ -235,6 +235,23 @@ class Review(unittest.TestCase):
         self.assertIn("不作为阻断理由", p)
         self.assertNotIn("轮", p)
 
+    def test_reviewer_brief_draws_the_fail_line(self):
+        for text in (workflow.ROLE_BRIEF[REV],
+                     decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"))["next"]["prompt"]):
+            self.assertIn("判 fail 只能基于两类理由", text)
+            self.assertIn("没有满足任务单写明的验收条件", text)
+            self.assertIn("会让结果出错", text)
+            self.assertIn("标明属于第 1 类还是第 2 类", text)
+            self.assertIn("一律记进 followups，不作为不通过的理由", text)
+            self.assertIn("不借复审扩大范围", text)
+            self.assertIn("amend", text)
+
+    def test_review_station_states_the_line(self):
+        from sia import station
+        crit = " ".join(station.default_library()["review"].criteria)
+        self.assertIn("followups", crit)
+        self.assertIn("会让结果出错", crit)
+
 
 class Ending(unittest.TestCase):
     def test_done_without_any_review_ends_directly(self):
