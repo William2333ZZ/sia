@@ -11,7 +11,8 @@
 - line：选的 Line {"name", "reason"}，没有合适的 Line 就写 null；
 - depends_on：前置依赖 [{"ref", "landed", "evidence"}]；landed 是 true / false，必须明确写出（null 表示没写明）；
 - references：引用的别的工作项 [{"ref", "content"}]，content 是把内容抄进来的正文；
-- status：状态，"draft" / "ready" / "blocked"。
+- status：状态，"draft" / "ready" / "blocked"；
+- source：来源（可选，缺省按 "requester"）："requester"（有 Requester 的需求）或 "picking"（选活 Run 自提，#289）。
 
 读取时报缺什么、类型对不对（check_format）。能不能派由 judge 回答：不能派时列出每一条原因（Reason）。
 本模块只判断，不派单：真正由 Intake 派单是 #178 的后续步骤。
@@ -27,6 +28,11 @@ STATUSES = ("draft", "ready", "blocked")
 QA_STATUSES = ("answered", "inferred", "pending")
 FIELDS = ("raw_request", "qa", "deliverable", "out_of_scope", "acceptance", "line", "depends_on", "references",
           "status")
+OPTIONAL_FIELDS = ("source",)
+SOURCES = ("requester", "picking")
+MIN_DELIVERABLE = 10  # 字
+MIN_ACCEPTANCE = 6  # 字，每一条
+MIN_REF_CONTENT = 10  # 字
 
 # 不能派的原因代码
 NO_DELIVERABLE = "no_deliverable"
@@ -36,6 +42,12 @@ UNCOPIED_REFERENCE = "uncopied_reference"
 DEPENDENCY_UNCONFIRMED = "dependency_unconfirmed"
 DEPENDENCY_NOT_LANDED = "dependency_not_landed"
 NO_LINE = "no_line"
+THIN_DELIVERABLE = "thin_deliverable"
+THIN_ACCEPTANCE = "thin_acceptance"
+PLACEHOLDER_REFERENCE = "placeholder_reference"
+STATUS_BLOCKED = "status_blocked"
+PICKING_NOT_DRAFT = "picking_not_draft"
+NO_GOAL_REF = "no_goal_ref"
 BAD_FORMAT = "bad_format"
 
 # 命令行退出码：Python 自己不会用 3（找不到模块、读不了脚本是 1 或 2），所以 3 只可能是“不能派”。
@@ -45,6 +57,7 @@ EXIT_NOT_DISPATCHABLE = 3
 NOT_DISPATCHABLE_HEADER = "还不能派："
 
 _REF = re.compile(r"#\d+")
+_GOAL_ITEM = re.compile(r"第\s*[一二三四五六七八九十0-9]+\s*[节条]|附录")
 
 
 def _norm_ref(ref: str) -> str:
@@ -91,7 +104,7 @@ def check_format(obj) -> list:
     if not isinstance(obj, dict):
         return ["Order 必须是一个 JSON 对象"]
     out = [f"缺字段 {k}" for k in FIELDS if k not in obj]
-    out += [f"不支持的字段 {k}" for k in sorted(set(obj) - set(FIELDS))]
+    out += [f"不支持的字段 {k}" for k in sorted(set(obj) - set(FIELDS) - set(OPTIONAL_FIELDS))]
 
     def bad(k, why):
         out.append(f"{k} {why}")
@@ -104,6 +117,8 @@ def check_format(obj) -> list:
             bad(k, "必须是字符串列表")
     if "status" in obj and obj["status"] not in STATUSES:
         bad("status", f"必须是 {'、'.join(STATUSES)} 之一")
+    if "source" in obj and obj["source"] not in SOURCES:
+        bad("source", f"必须是 {'、'.join(SOURCES)} 之一")
     if "qa" in obj:
         qa = obj["qa"]
         if not isinstance(qa, list):
@@ -166,9 +181,25 @@ def judge(obj, lines: set | None = None) -> Judgement:
 
     if not _is_text(obj.get("deliverable") if isinstance(obj.get("deliverable"), str) else ""):
         reasons.append(Reason(NO_DELIVERABLE, "没写要交什么"))
+    elif len(obj["deliverable"].strip()) < MIN_DELIVERABLE:
+        reasons.append(Reason(THIN_DELIVERABLE, f"要交什么太短（少于 {MIN_DELIVERABLE} 个字），写具体些"))
     acc = obj.get("acceptance")
     if not (_is_strs(acc) and any(x.strip() for x in acc)):
         reasons.append(Reason(NO_ACCEPTANCE, "验收条件缺失：没写怎么算做成"))
+    else:
+        for x in acc:
+            if x.strip() and len(x.strip()) < MIN_ACCEPTANCE:
+                reasons.append(Reason(THIN_ACCEPTANCE,
+                                      f"验收条件“{x.strip()}”太短（少于 {MIN_ACCEPTANCE} 个字），写成能观察到的结果"))
+
+    if obj.get("status") == "blocked":
+        reasons.append(Reason(STATUS_BLOCKED, "状态是 blocked：草稿自己标明被卡住了，不能派"))
+    if obj.get("source") == "picking":
+        if obj.get("status") == "ready":
+            reasons.append(Reason(PICKING_NOT_DRAFT, "选活 Run 自提的单只能写 draft，不能写 ready（批准由决定方做）"))
+        rr = obj.get("raw_request")
+        if not (isinstance(rr, str) and "goal.md" in rr and _GOAL_ITEM.search(rr)):
+            reasons.append(Reason(NO_GOAL_REF, "选活自提的单，raw_request 要写“选活 Run 自提：goal.md <节/条号>”并照抄那一条原文"))
 
     for q in obj.get("qa") if isinstance(obj.get("qa"), list) else []:
         if isinstance(q, dict) and q.get("status") == "pending":
@@ -178,8 +209,17 @@ def judge(obj, lines: set | None = None) -> Judgement:
     refs = obj.get("references") if isinstance(obj.get("references"), list) else []
     refs = [r for r in refs if isinstance(r, dict) and isinstance(r.get("ref"), str)]
     copied = {_norm_ref(r["ref"]) for r in refs if _is_text(r.get("content"))}
+    for r in refs:
+        if _is_text(r.get("content")) and len(r["content"].strip()) < MIN_REF_CONTENT:
+            reasons.append(Reason(PLACEHOLDER_REFERENCE,
+                                  f"引用 {r['ref']} 的内容太短（少于 {MIN_REF_CONTENT} 个字），像占位，请真的抄进来"))
     mentioned: list[str] = []
     texts = [obj.get("raw_request"), obj.get("deliverable")]
+    if isinstance(obj.get("line"), dict):
+        texts.append(obj["line"].get("reason"))
+    for d in obj.get("depends_on") if isinstance(obj.get("depends_on"), list) else []:
+        if isinstance(d, dict):
+            texts.append(d.get("evidence"))
     for k in ("out_of_scope", "acceptance"):
         v = obj.get(k)
         texts += v if isinstance(v, list) else []
