@@ -249,5 +249,73 @@ class Doc(unittest.TestCase):
             self.assertIn(w, doc)
 
 
+class ParseFallbackIsLocated(unittest.TestCase):
+    """parse 才拒绝的问题：check 也要说哪一站（或哪个位置）、什么问题、怎么改（#217）。"""
+
+    def assertLocated(self, obj, where, what, fix):
+        text, code = run_check(obj)
+        self.assertEqual(code, 1, text)
+        self.assertNotIn("整份定义", text)
+        self.assertIn(where, text)
+        self.assertIn(what, text)
+        self.assertIn("怎么改：" + fix, text)
+
+    def test_gate_with_wrong_op(self):
+        d = variant()
+        d["nodes"].insert(1, {"id": "g1", "kind": "gate", "needs": ["work"], "op": "open_prr", "role": "甲"})
+        d["nodes"][2]["needs"] = ["g1"]
+        self.assertLocated(d, "闸门（g1）", "闸门操作", "把 op 改成")
+        text, _ = run_check(d)
+        self.assertNotIn("缺 role", text)
+        self.assertIn("open_pr", text)
+
+    def test_gate_with_wrong_op_and_no_role_still_blames_op(self):
+        d = variant()
+        d["nodes"].insert(1, {"id": "g1", "kind": "gate", "needs": ["work"], "op": "oops"})
+        d["nodes"][2]["needs"] = ["g1"]
+        text, code = run_check(d)
+        self.assertEqual(code, 1)
+        self.assertIn("闸门操作", text)
+        self.assertNotIn("缺 role", text)
+
+    def test_duplicate_produces(self):
+        d = node(variant(), 0, produces=["work_product", "work_product"])
+        self.assertLocated(d, "第 1 站（work", "重复的产物名", "produces 里每个名字只留一个")
+
+    def test_bad_wrapup(self):
+        d = variant(wrapup={"node": "nope"})
+        self.assertLocated(d, "wrapup", "必须是一个智能体节点", "把 wrapup 的 node 改成")
+        text, _ = run_check(d)
+        self.assertIn("work", text)
+
+    def test_bad_wrapup_requests(self):
+        self.assertLocated(variant(wrapup={"node": "work", "requests": ["x"]}), "wrapup", "requests", "requests 写成列表")
+
+
+class TopLevelKeyTypo(unittest.TestCase):
+    def test_typo_is_reported_not_usable(self):
+        d = {"name": "t", "nodes": [{"id": "work", "kind": "agent", "station": "implement",
+                                     "produces": ["work_product"]}], "afterr": ["check"]}
+        text, code = run_check(d)
+        self.assertEqual(code, 1, text)
+        self.assertIn("现在不能用", text)
+        self.assertIn("afterr", text)
+        self.assertIn("应该是 after", text)
+        self.assertIn("name、purpose、nodes、after、wrapup、说明", text)
+
+    def test_unrelated_key_says_delete(self):
+        text, code = run_check(variant(zzzzzz=1))
+        self.assertEqual(code, 1)
+        self.assertIn("删掉它", text)
+
+    def test_known_keys_and_starter_pass(self):
+        text, code = run_check(variant(**{"说明": ["x"], "wrapup": {"node": "work"}}))
+        self.assertEqual(code, 0, text)
+        with tempfile.TemporaryDirectory() as t:
+            linedesign.new("mine", t)
+            text, code = linedesign.check(str(Path(t) / "mine.json"))
+            self.assertEqual(code, 0, text)
+
+
 if __name__ == "__main__":
     unittest.main()

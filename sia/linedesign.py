@@ -218,6 +218,33 @@ def _roles_problems(obj, path: Path) -> list:
     return out
 
 
+_TOP_KEYS = ("name", "purpose", "nodes", "after", "wrapup", "说明")
+
+
+def _top_key_problems(obj) -> list:
+    out = []
+    for k in obj if isinstance(obj, dict) else ():
+        if k not in _TOP_KEYS:
+            close = difflib.get_close_matches(str(k), _TOP_KEYS, n=1, cutoff=0.5)
+            hint = f"是不是写错了？应该是 {close[0]}，改成它" if close else "删掉它"
+            out.append((f"顶层的“{k}”", "不是认识的键，运行时会被悄悄忽略", f"{hint}（认的键：{'、'.join(_TOP_KEYS)}）"))
+    return out
+
+
+def _parse_problem(obj, e: definition.DefinitionError) -> tuple:
+    """parse 的拒绝：带了位置和改法的照着报，没带的原话当一条报。"""
+    fix = e.fix or "照这句话改；还不清楚就看 docs/line-designer.md"
+    if e.where:
+        return (e.where, str(e), fix)
+    if e.node:
+        by_id = {r["id"]: r for r in obj["nodes"] if isinstance(r, dict) and isinstance(r.get("id"), str)}
+        order = [{"id": i, "kind": r.get("kind")} for i, r in by_id.items()]
+        ordered, left = definition.order_by_needs(order, lambda n: n["id"],
+                                                  lambda n: [d for d in lines._strs(by_id[n["id"]], "needs") if d in by_id])
+        return (_label(ordered + left, e.node, by_id.get(e.node, {})), str(e), fix)
+    return ("整份定义", str(e), fix)
+
+
 def check(path: str):
     """(文字, 退出码)：0 能用，1 有问题，2 读不到文件。"""
     p = Path(path)
@@ -231,14 +258,14 @@ def check(path: str):
     except (OSError, ValueError) as e:
         return (f"{p.name} 现在不能用，有 1 个问题：\n\n1. 整份定义：文件不是合法的 JSON（{e}）\n"
                 "   怎么改：看错误里的行、列，常见是漏了逗号、引号或括号。"), 1
-    probs = _problems(obj, lib, p) + _roles_problems(obj, p)
+    probs = _problems(obj, lib, p) + _top_key_problems(obj) + _roles_problems(obj, p)
     if not probs:  # 查不出，但 parse 或运行时的另外几项检查还拒绝：原话当一条报
         try:
             d = definition.parse(obj, lib)
             definition.check_executable(d)
             definition.check_roles_wired(d, str(p))
         except definition.DefinitionError as e:
-            probs.append(("整份定义", str(e), "照这句话改；还不清楚就看 docs/line-designer.md"))
+            probs.append(_parse_problem(obj, e))
     if probs:
         out = [f"{p.name} 现在不能用，有 {len(probs)} 个问题：", ""]
         for i, (where, what, fix) in enumerate(probs, 1):

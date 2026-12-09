@@ -73,7 +73,12 @@ _FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject
 
 
 class DefinitionError(ValueError):
-    pass
+    """node：出问题的节点 id；where：不属于某个节点时的位置（如 wrapup）；fix：具体怎么改。
+    sia lines check 靠这三项把 parse 的拒绝讲成“哪一站、什么问题、怎么改”，规则只在 parse 里写一遍。"""
+
+    def __init__(self, msg: str, node: str = "", fix: str = "", where: str = ""):
+        super().__init__(msg)
+        self.node, self.fix, self.where = node, fix, where
 
 
 @dataclass(frozen=True)
@@ -145,6 +150,10 @@ def parse(obj, library: dict | None = None) -> Definition:
         kind = raw.get("kind")
         if kind not in KINDS:
             raise DefinitionError(f"{where}的 kind 未知：{kind!r}（只有 {', '.join(KINDS)}）")
+        op = raw.get("op", "")
+        if kind == "gate" and op not in GATE_OPS:
+            raise DefinitionError(f"{where}的闸门操作 {op!r} 不支持：只支持 {', '.join(sorted(GATE_OPS))}", nid,
+                                  f"把 op 改成 {' 或 '.join(repr(k) for k in sorted(GATE_OPS))}")
         role = raw.get("role")
         reviews = False
         sname = raw.get("station", "")
@@ -159,13 +168,10 @@ def parse(obj, library: dict | None = None) -> Definition:
             role = role if role is not None else st.role
             reviews = st.reviews
         if not isinstance(role, str) or not role:
-            raise DefinitionError(f"{where}缺 role")
+            raise DefinitionError(f"{where}缺 role", nid, "给它写上 \"role\"（闸门必写；智能体节点也可以改为引用 station）")
         extra = set(raw) - _FIELDS[kind]
         if extra:
             raise DefinitionError(f"{where}（{kind}）有不支持的字段：{', '.join(sorted(extra))}")
-        op = raw.get("op", "")
-        if kind == "gate" and op not in GATE_OPS:
-            raise DefinitionError(f"{where}的闸门操作 {op!r} 不支持：只支持 {', '.join(sorted(GATE_OPS))}")
         params = _params(raw, where, op) if kind == "gate" else ()
         brief = raw.get("brief", "")
         if not isinstance(brief, str):
@@ -175,7 +181,9 @@ def parse(obj, library: dict | None = None) -> Definition:
         if extra_criteria and not sname:
             raise DefinitionError(f"{where}写了 criteria，但没引用 Station：Line 只能给某一站加要求")
         if len(set(produces)) != len(produces):
-            raise DefinitionError(f"{where}声明了重复的产物名")
+            dup = sorted({x for x in produces if produces.count(x) > 1})
+            raise DefinitionError(f"{where}声明了重复的产物名：{'、'.join(dup)}", nid,
+                                  f"produces 里每个名字只留一个（重复的：{'、'.join(dup)}）")
         reject_to = raw.get("reject_to", "")
         max_reworks = raw.get("max_reworks", 0)
         if not isinstance(reject_to, str):
@@ -249,24 +257,28 @@ def _wrapup(raw, nodes: dict):
     if raw is None:
         return None
     if not isinstance(raw, dict) or set(raw) - {"node", "role", "requests", "skills"}:
-        raise DefinitionError("wrapup 必须是只带 node、role、requests、skills 的对象")
+        raise DefinitionError("wrapup 必须是只带 node、role、requests、skills 的对象", where="wrapup",
+                              fix="wrapup 写成对象，只留 node、role、requests、skills 这几个键，其余删掉")
     nid = raw.get("node")
     if nid not in nodes or nodes[nid].kind != "agent":
-        raise DefinitionError(f"wrapup 的 node {nid!r} 必须是一个智能体节点")
+        raise DefinitionError(f"wrapup 的 node {nid!r} 必须是一个智能体节点", where="wrapup",
+                              fix=f"把 wrapup 的 node 改成某个智能体节点的 id（现有：{'、'.join(k for k, v in nodes.items() if v.kind == 'agent')}）")
     role = raw.get("role", nodes[nid].role)
     if not isinstance(role, str) or not role:
-        raise DefinitionError("wrapup 的 role 必须是非空字符串")
+        raise DefinitionError("wrapup 的 role 必须是非空字符串", where="wrapup", fix="role 写成非空的角色名，或删掉它沿用该节点的角色")
     reqs = raw.get("requests", list(WRAPUP_REQUESTS))
     if not isinstance(reqs, list) or set(reqs) - set(WRAPUP_REQUESTS):
-        raise DefinitionError(f"wrapup 的 requests 只能取 {', '.join(WRAPUP_REQUESTS)}")
+        raise DefinitionError(f"wrapup 的 requests 只能取 {', '.join(WRAPUP_REQUESTS)}", where="wrapup",
+                              fix=f"requests 写成列表，里面只放 {'、'.join(WRAPUP_REQUESTS)}")
     skills = raw.get("skills")
     if skills is not None and (not isinstance(skills, list) or not all(isinstance(k, str) and k for k in skills)):
-        raise DefinitionError("wrapup 的 skills 必须是技能名列表")
+        raise DefinitionError("wrapup 的 skills 必须是技能名列表", where="wrapup", fix="skills 写成技能名的列表")
     if skills:
         known = rolelib.skill_roles(rolelib.load(str(Path(__file__).parent / "definitions" / "default.roles.json")))
         bad = [k for k in skills if k not in known]
         if bad:
-            raise DefinitionError(f"wrapup 的 skills 里有不存在的技能：{', '.join(bad)}（可选：{', '.join(sorted(known))}）")
+            raise DefinitionError(f"wrapup 的 skills 里有不存在的技能：{', '.join(bad)}（可选：{', '.join(sorted(known))}）", where="wrapup",
+                              fix=f"skills 里只留可选的技能：{'、'.join(sorted(known))}")
     return Wrapup(nid, role, tuple(reqs), None if skills is None else tuple(skills))
 
 
