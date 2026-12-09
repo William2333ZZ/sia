@@ -87,6 +87,20 @@ def _kill_group(pgid: int | None, sig: int) -> None:
         pass
 
 
+def _with_answers(a: dict, prompt: str) -> str:
+    """决定方在这次 Run 里的答复，附在之后给动手方和把关方的每一份材料后面（原文），两方看到的是同一份。
+    防砖化检查做题时不附（那是另一道题）。把答复交回提问的那一方的那一次本身就是答复，不重复附。"""
+    answers = a.get("answers") or []
+    if not answers or a.get("phase", "work") != "work" or prompt.startswith("决定方的回答："):
+        return prompt
+    lines = ["", "", "【内核附上：决定方在这次 Run 里的答复（原文，动手方和把关方看到的是同一份；以此为准）】"]
+    for i, x in enumerate(answers, 1):
+        who = "动手方" if x.get("role") == "implementer" else "把关方"
+        lines.append(f"{i}. {who}问：{x['question']}")
+        lines.append(f"   决定方答：{x['answer']}")
+    return prompt + "\n".join(lines)
+
+
 class Kernel:
     def __init__(self, home: Path) -> None:
         self.home = Path(os.path.realpath(home))
@@ -455,12 +469,21 @@ class Kernel:
         # 有尝试在做、停着或已经做成的，不算排队（做成的 issue 已关掉，但批准记录还在）。
         taken = {a["item"]["number"] for a in attempts if a.get("item")
                  and (a["status"] == "running" or a["status"] in PENDING or a["status"] == "succeeded")}
-        queued = sorted(int(n) for n, item in workflow_host.Items(self.kernel_dir).load().items()
-                        if item.get("approved") and int(n) not in taken)
+        items = workflow_host.Items(self.kernel_dir).load()
+        queued, held = [], []
+        for n, item in sorted(items.items(), key=lambda kv: int(kv[0])):
+            if not item.get("approved") or int(n) in taken:
+                continue
+            state, src = workflow_host.source_state(self, item)
+            (held if state == "waiting" else queued).append((int(n), src))
         line = f"工位：{busy} 个在忙，共 {parallel} 个。"
         if queued:
-            return line + f"排队等工位的已批准工作项 {len(queued)} 项：" + "、".join(f"#{n}" for n in queued) + "。"
-        return line + "队列里没有排着的工作项。"
+            line += f"排队等工位的已批准工作项 {len(queued)} 项：" + "、".join(f"#{n}" for n, _ in queued) + "。"
+        elif not held:
+            line += "队列里没有排着的工作项。"
+        if held:  # 后续工作项：等提出它的那次 Run 换上再派（#100）
+            line += "等来源 Run 换上的：" + "、".join(f"#{n}（等第 {src['number']} 次尝试换上）" for n, src in held) + "。"
+        return line
 
     def _pending(self, number: int | None = None, one: bool = False) -> dict:
         """停在半路的尝试。number：指定第几次；one：不指定时只许有一次（并行时可能停着好几次）。"""
@@ -761,6 +784,7 @@ class Kernel:
                           max_budget_usd=str(budget), prompt=brief(prompt),
                           resume=resume["session"] if resume else None)
         started = time.monotonic()
+        prompt = _with_answers(a, prompt)
         try:
             argv = adapter.argv(inst, prompt, budget, resume["session"] if resume else None)
         except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动：不启动，按报错收尾

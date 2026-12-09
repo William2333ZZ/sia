@@ -28,6 +28,7 @@ class VersionInfo:
     summary: str        # 变更说明摘要（第一行有内容的话，最多 80 字）
     cost_usd: str       # 这一版花了多少美元（含防砖化检查），十进制字符串
     current: bool       # 是否为当前运行版本
+    self_check: bool = True  # 换上前做没做防砖化检查（只动研究记录的版本不做，#90）
 
 
 def _summary(note: str) -> str:
@@ -46,6 +47,6 @@ def versions(home) -> tuple[VersionInfo, ...]:
     for n in store.numbers():
         m = store.meta(n)
         out.append(VersionInfo(n, str(m["installed_at"]), _summary(str(m.get("change_note", ""))),
-                               str(m.get("cost_usd", "0")), n == current))
+                               str(m.get("cost_usd", "0")), n == current, bool(m.get("self_check", True))))
     return tuple(out)
 
