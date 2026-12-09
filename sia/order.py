@@ -162,20 +162,28 @@ def judge(obj, lines: set | None = None) -> Judgement:
             reasons.append(Reason(PENDING_QUESTION, f"有待答问题：{q.get('question', '')}"))
 
     # 引用了别的工作项（#编号），却没把内容抄进来：动手方读不到那张单
-    copied = {r["ref"].strip() for r in obj.get("references", []) if isinstance(obj.get("references"), list)
-              and isinstance(r, dict) and isinstance(r.get("ref"), str) and _is_text(r.get("content"))}
+    refs = obj.get("references") if isinstance(obj.get("references"), list) else []
+
+    def norm(x: str) -> str:
+        x = x.strip()
+        return "#" + x.lstrip("#").strip() if re.fullmatch(r"#?\s*\d+", x) else x
+    copied = {norm(r["ref"]) for r in refs
+              if isinstance(r, dict) and isinstance(r.get("ref"), str) and _is_text(r.get("content"))}
     mentioned: list[str] = []
-    texts = [obj.get("deliverable")]
+    texts = [obj.get("raw_request"), obj.get("deliverable")]
     for k in ("out_of_scope", "acceptance"):
         v = obj.get(k)
         texts += v if isinstance(v, list) else []
+    for q in obj.get("qa") if isinstance(obj.get("qa"), list) else []:
+        if isinstance(q, dict):
+            texts += [q.get("question"), q.get("answer")]
     for t in texts:
         for m in _REF.findall(t if isinstance(t, str) else ""):
             if m not in mentioned:
                 mentioned.append(m)
-    for r in obj.get("references", []) if isinstance(obj.get("references"), list) else []:
-        if isinstance(r, dict) and isinstance(r.get("ref"), str) and r["ref"].strip() not in mentioned:
-            mentioned.append(r["ref"].strip())
+    for r in refs:
+        if isinstance(r, dict) and isinstance(r.get("ref"), str) and norm(r["ref"]) not in mentioned:
+            mentioned.append(norm(r["ref"]))
     for m in mentioned:
         if m not in copied:
             reasons.append(Reason(UNCOPIED_REFERENCE, f"引用了{m}，但没把它的内容抄进来（接单的站读不到那张单）"))

@@ -95,6 +95,21 @@ class NotDispatchable(unittest.TestCase):
             self.assertIn(order.UNCOPIED_REFERENCE, j.codes(), refs)
             self.assertIn("#10", j.explain())
 
+    def test_bad_references_report_bad_format_not_crash(self):
+        for bad in (None, 5, "#10", {"ref": "#10"}, [None], [{"ref": 3}]):
+            j = judge({**GOOD, "references": bad})
+            self.assertIn(order.BAD_FORMAT, j.codes(), bad)
+
+    def test_reference_number_matches_without_hash(self):
+        self.assertTrue(judge({**GOOD, "references": [{"ref": "10", "content": "#10 加了命令"}]}).ok)
+
+    def test_raw_request_and_qa_mentions_are_checked(self):
+        j = judge({**GOOD, "raw_request": "照 #77 的做"})
+        self.assertIn(order.UNCOPIED_REFERENCE, j.codes())
+        for q, a in (("像 #88 吗？", "像"), ("q", "同 #89")):
+            qa = [{"question": q, "answer": a, "status": "answered"}]
+            self.assertIn(order.UNCOPIED_REFERENCE, judge({**GOOD, "qa": qa}).codes())
+
     def test_reference_listed_but_unused_text_without_content(self):
         o = {**GOOD, "references": [{"ref": "#7", "content": ""}]}
         self.assertEqual(judge(o).codes(), [order.UNCOPIED_REFERENCE])
