@@ -77,8 +77,8 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
         if st.same_as(candidate, a["base_version"]):
             shutil.rmtree(candidate.parent)
             a["phase"] = "done"
-            kernel._save(a)
             kernel.record.event("no_candidate", a["id"], version=a["base_version"])
+            kernel._finish(a, "succeeded", a["reason"])
             return code, (text + f"\n实现区和运行版本相比没有任何改动，所以没有候选版本；"
                                  f"运行版本保持不变，仍是第 {a['base_version']} 版。")
         note = _read_note(ws / "review" / CHANGE_NOTE)

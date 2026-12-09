@@ -24,6 +24,7 @@ STATUS_PLAIN = {
     "succeeded": "已完成",
     "failed": "失败",
     "abandoned": "已放弃",
+    "waiting": "在等决定方回答或批准（`sia inbox` 查看），等待期间不计时长、不花钱",
 }
 
 ROLE_PLAIN = {"implementer": "动手方", "reviewer": "把关方"}
@@ -94,9 +95,14 @@ def attempt_text(a: dict) -> str:
     if a["calls"]:
         lines.append(f"- 智能体一共被调用 {len(a['calls'])} 次：")
         for i, c in enumerate(a["calls"], 1):
+            over = (Decimal(c["cost_usd"]) - Decimal(c["max_budget_usd"])) if c.get("max_budget_usd") else 0
             lines.append(f"  {i}. {ROLE_PLAIN.get(c['role'], c['role'])}：{OUTCOME_PLAIN[c['outcome']]}，"
-                         f"花了 {usd(c['cost_usd'])}，用时 {duration(c['seconds'])}")
+                         f"花了 {usd(c['cost_usd'])}，用时 {duration(c['seconds'])}"
+                         + (f"，模型 {c['model']}" if c.get("model") else "")
+                         + (f"（超出这次调用的预算 {usd(over)}，已照实计入）" if over > 0 else ""))
     else:
         lines.append("- 智能体还没有被调用过。")
     lines.append(f"- 现场（工作区）保留在：{a['workspace']}")
+    if a.get("log_dir"):
+        lines.append(f"- 过程记录（每次运行的完整输出，含工具调用）在：{a['log_dir']}")
     return "\n".join(lines)

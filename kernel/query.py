@@ -14,8 +14,7 @@ SIA 的代码在沙箱里运行，碰不到内核的 Python 对象：SIA 自己�
 
 from __future__ import annotations
 
-import json as _json
-from dataclasses import asdict as _asdict, dataclass as _dataclass
+from dataclasses import dataclass as _dataclass
 from pathlib import Path as _Path
 
 from kernel import versions as _versions
@@ -50,7 +49,3 @@ def versions(home) -> tuple[VersionInfo, ...]:
                                str(m.get("cost_usd", "0")), n == current))
     return tuple(out)
 
-
-def as_json(home) -> str:
-    """同上，以 JSON 文本给出（交给沙箱里的进程用）。"""
-    return _json.dumps([_asdict(v) for v in versions(home)], ensure_ascii=False)
