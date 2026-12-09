@@ -6,9 +6,8 @@ import itertools
 import json
 import re
 import unittest
-from unittest.mock import patch
 
-from sia import domain, workflow
+from sia import workflow
 from sia.tests import gen_decide_golden as gen
 
 # 请求键出现在行首的“- {”、或“、{”“或 {”“写 {”“：{”之后；[{"key" 之类的字段名不算。
@@ -43,26 +42,15 @@ class RequestKeyCoverage(unittest.TestCase):
 class GoldenTable(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.routes = gen.build()
+        cls.routes, cls.prompts = gen.build()
 
     def test_routes_are_up_to_date(self):
-        try:
-            saved = json.loads(gen.ROUTES_FILE.read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError) as exc:
-            self.fail(f"无法读取路由表（{exc}）。运行 {gen.REGENERATE}")
-        self.assertEqual(self.routes, saved,
-                         f"确认路由变化符合预期后，运行 {gen.REGENERATE}")
+        self.assertEqual(self.routes, json.loads(gen.ROUTES_FILE.read_text(encoding="utf-8")),
+                         "路由变了：确认是有意的行为变化后运行 python3 -m sia.tests.gen_decide_golden")
 
-    def test_independent_prompt_edits_keep_the_committed_routes_current(self):
-        start_history, start_item = gen.cases()["start/item"]
-        wrap_history, wrap_item = gen.cases()["wrapup/ok/enter"]
-        brief = domain.brief
-        with patch.object(domain, "brief", lambda request: brief(request) + "\n领域说明补充。"):
-            self.assertIn("领域说明补充。", gen.decide(start_history, start_item)["next"]["prompt"])
-            self.assertEqual(gen.build(), self.routes)
-            with patch.object(workflow, "WRAPUP", workflow.WRAPUP + "\n收尾说明补充。"):
-                self.assertIn("收尾说明补充。", gen.decide(wrap_history, wrap_item)["next"]["prompt"])
-                self.assertEqual(gen.build(), self.routes)
+    def test_prompts_are_up_to_date(self):
+        self.assertEqual(self.prompts, json.loads(gen.PROMPTS_FILE.read_text(encoding="utf-8")),
+                         "提示词措辞变了：运行 python3 -m sia.tests.gen_decide_golden")
 
     def test_routes_do_not_contain_prompts(self):
         self.assertNotIn("prompt", json.dumps(self.routes))
@@ -125,9 +113,10 @@ class GoldenTable(unittest.TestCase):
 
 
 def _latest_review(h):
-    """最近一次审查的记录：以 step==review 的记录为准（和 workflow._implementer 一致），没有则 None。
-    技能请求等 step 不是 review 的把关方记录不算。"""
-    recs = [e for e in h if e.get("step") == "review"]
+    """最近一次审查结论的记录：把关方在非收尾轮给出的结论（有 verdict，或不是纯技能请求），没有则 None。
+    只请求技能的轮不算结论。"""
+    recs = [e for e in h if e.get("role") == gen.REV and not str(e.get("step", "")).startswith("wrapup")
+            and ("verdict" in (e.get("result") or {}) or not isinstance((e.get("result") or {}).get("skill"), str))]
     return recs[-1] if recs else None
 
 
@@ -140,7 +129,7 @@ class ReviewInvariants(unittest.TestCase):
         上界由 MAX_RETURNS 推出：每轮审查最多 3 次 decide（给把关方、给动手方、review_copy），
         写法每循环一遍至少有一条不通过，要 MAX_RETURNS+1 条才收尾，最后一次 decide 给出 wrapup:fail。"""
         h, i, calls = [], 0, 0
-        bound = 3 * (workflow.MAX_RETURNS + 1) * len(writes) + 1
+        bound = (3 * (workflow.MAX_RETURNS + 1) + 2 * (workflow.MAX_SKILL_REQUESTS + 1)) * len(writes) + 1
         while calls < bound:
             out = gen.decide(h, gen.ITEM)
             calls += 1
@@ -169,12 +158,15 @@ class ReviewInvariants(unittest.TestCase):
     def test_loops_containing_pass_end_in_wrapup_fail(self):
         for k in (2, 3):
             for writes in itertools.product(gen.REVIEW_WRITES, repeat=k):
-                if any(w != "pass" for w in writes):
+                # 只有 pass 和请求技能的循环没有不通过，不会走到 wrapup:fail（pass 由动手方收尾）
+                if any(w != "pass" and w not in gen.REVIEW_SKILL_WRITES for w in writes):
                     self.drive(writes)
 
     def test_return_limit_is_exact(self):
         exact = 3 * (workflow.MAX_RETURNS + 1) + 1
         for w in gen.NO_PASS_WRITES:
+            if w in gen.REVIEW_SKILL_WRITES:
+                continue  # 请求技能不算退回，有各自的连续上限（见 test_workflow）
             self.assertEqual(self.drive((w,)), exact, w)
         # pass,fail 交替：每两轮才算一次退回，同样不多不少
         self.assertEqual(self.drive(("pass", "fail")), 2 * exact - 1)
@@ -193,14 +185,14 @@ class ReviewInvariants(unittest.TestCase):
             n += 1
             checked.add(cid)
             self.assertEqual(gen.decide(h, item).get("next", {}).get("step"), "wrapup:fail", cid)
-        self.assertGreater(n, 60)
-        for w in ("empty", "report_only", "bad_skill"):
+        self.assertGreater(n, 50)
+        for w in ("empty", "report_only"):
             self.assertIn(f"review/first/{w}/impl=done", checked)
         # 技能请求之后的 done 看的仍是 step==review 那条记录：先 pass 后请求技能，不是 fail
         self.assertNotIn("review/first/pass/impl=done", checked)
 
     def test_review_matrix_is_present(self):
-        r = gen.build()
+        r = gen.build()[0]
         for s in ("first", "after1", "at_cap"):
             for w in gen.REVIEW_WRITES:
                 self.assertIn(f"review/{s}/{w}", r)

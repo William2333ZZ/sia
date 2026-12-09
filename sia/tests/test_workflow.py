@@ -66,6 +66,52 @@ class Review(unittest.TestCase):
         hist.append(call(REV, {"skill": "retro"}, step="skill:retro"))
         self.assertFalse(decide(*hist)["done"]["ok"])
 
+    def test_review_round_skill_request_is_not_a_failure(self):
+        nxt = decide(call(REV, {"skill": "code-review"}, step="review"))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "skill:code-review"))
+        self.assertTrue(nxt["prompt"].startswith("/mattpocock-skills:code-review"))
+
+    def test_review_round_skill_requests_do_not_use_up_returns(self):
+        h = [call(REV, {"skill": "code-review"}, step="review") for _ in range(workflow.MAX_RETURNS + 1)]
+        h = h[:workflow.MAX_SKILL_REQUESTS]
+        self.assertEqual(decide(*h)["next"]["step"], "skill:code-review")
+
+    def test_review_round_skill_requests_are_capped(self):
+        h = [call(REV, {"skill": "code-review"}, step="review")] + \
+            [call(REV, {"skill": "code-review"}, step="skill:code-review")
+             for _ in range(workflow.MAX_SKILL_REQUESTS)]
+        self.assertEqual(decide(*h)["next"]["step"], "wrapup:fail")
+
+    def test_pass_given_in_a_skill_round_counts_as_the_latest_review(self):
+        h = [call(REV, {"skill": "code-review"}, step="review"),
+             call(REV, {"verdict": "pass"}, step="skill:code-review"), call(IMPL, {"done": "好了"})]
+        self.assertEqual(decide(*h)["next"]["step"], "wrapup:ok")
+
+    def test_verdict_fail_with_skill_key_still_counts_as_a_return(self):
+        fails = [call(REV, {"verdict": "fail", "skill": "retro"}, step="review")
+                 for _ in range(workflow.MAX_RETURNS + 1)]
+        self.assertEqual(decide(*fails)["next"]["step"], "wrapup:fail")
+
+    def test_re_review_carries_report_written_in_a_skill_round(self):
+        h = [call(REV, {"skill": "code-review"}, step="review"),
+             call(REV, {"verdict": "fail", "report": "技能轮里的问题ZZZ"}, step="skill:code-review"),
+             call(IMPL, {"handoff": "review"}, step="fix"), kernel("review_copy")]
+        self.assertIn("技能轮里的问题ZZZ", decide(*h)["next"]["prompt"])
+
+    def test_reviewer_artifact_node_in_a_custom_flow_is_not_a_failed_review(self):
+        from sia import definition
+        d = definition.parse({"nodes": [
+            {"id": "inspect", "kind": "agent", "role": REV, "produces": ["notes"]},
+            {"id": "finish", "kind": "agent", "role": IMPL, "needs": ["inspect"]}]})
+        h = [call(REV, {"artifacts": {"notes": "n"}}, step="inspect"), call(IMPL, {"done": "好了"}, step="finish")]
+        nxt = workflow.decide({"request": "x", "history": h}, d)["next"]
+        self.assertEqual(nxt["step"], "wrapup:ok")
+
+    def test_streak_counts_only_from_the_wrapup_round(self):
+        h = [call(REV, {"skill": "x"}, step="review") for _ in range(workflow.MAX_SKILL_REQUESTS)]
+        h.append(call(REV, {"skill": "retro"}, step="wrapup:ok"))
+        self.assertIn("/mattpocock-skills:retro", decide(*h)["next"]["prompt"])
+
     def test_wrapup_rejected_skill_requests_also_count(self):
         hist = [call(REV, step="wrapup:ok")] + [call(REV, {"skill": "tdd"}, step="work")
                                                   for _ in range(workflow.MAX_SKILL_REQUESTS + 1)]

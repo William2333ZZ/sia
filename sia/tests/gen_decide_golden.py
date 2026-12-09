@@ -1,7 +1,8 @@
 """生成 decide 特征表（#63 / #80）：python3 -m sia.tests.gen_decide_golden
 
-decide_golden.json 记录每个用例的路由（role/step/continue、内核 op 与字段、done）。
-提示词的协议键和关键内容由测试直接检查，独立的措辞改动可以各自合并。
+输出两张表，分开存，改措辞的 diff 不会淹没路由变化：
+- decide_golden.json：每个用例的路由（role/step/continue、内核 op 与字段、done）。这张表的 diff 就是行为变化清单。
+- decide_prompts.json：每个用例提示词的 sha256 前 12 位。只有措辞（含 domain.brief、PROTOCOL、WRAPUP）变时才动。
 
 请求键不是自动从 PROTOCOL 生成的：REQUESTS / REVIEWER_REQUESTS 是手写的，
 test_decide_golden.py 把它们和 workflow.PROTOCOL / WRAPUP 里解析出的键对照；PROTOCOL 加新键而这里没跟上，测试会失败。
@@ -10,16 +11,15 @@ test_decide_golden.py 把它们和 workflow.PROTOCOL / WRAPUP 里解析出的键
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from sia import workflow
 
 HERE = Path(__file__).resolve().parent
-ROUTES_FILE = HERE / "decide_golden.json"
-REGENERATE = "python3 -m sia.tests.gen_decide_golden"
+ROUTES_FILE, PROMPTS_FILE = HERE / "decide_golden.json", HERE / "decide_prompts.json"
 IMPL, REV = workflow.IMPLEMENTER, workflow.REVIEWER
 ITEM = {"number": 80, "title": "示例工作项", "body": "验收：示例"}
 
@@ -248,7 +248,13 @@ def cases():
 
 
 def build():
-    return {cid: route(decide(history, item)) for cid, (history, item) in cases().items()}
+    routes, prompts = {}, {}
+    for cid, (history, item) in cases().items():
+        out = decide(history, item)
+        routes[cid] = route(out)
+        if "next" in out:
+            prompts[cid] = hashlib.sha256(out["next"]["prompt"].encode()).hexdigest()[:12]
+    return routes, prompts
 
 
 def dumps(obj):
@@ -256,9 +262,7 @@ def dumps(obj):
 
 
 if __name__ == "__main__":
-    routes = build()
-    with TemporaryDirectory(dir=HERE) as tmp:
-        staged = Path(tmp) / ROUTES_FILE.name
-        staged.write_text(dumps(routes), encoding="utf-8")
-        staged.replace(ROUTES_FILE)
-    print(f"{len(routes)} 个路由用例")
+    r, p = build()
+    ROUTES_FILE.write_text(dumps(r), encoding="utf-8")
+    PROMPTS_FILE.write_text(dumps(p), encoding="utf-8")
+    print(f"{len(r)} 个用例，{len(p)} 条提示词哈希")
