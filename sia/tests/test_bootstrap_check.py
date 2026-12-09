@@ -87,7 +87,8 @@ class BootstrapCheck(unittest.TestCase):
         self.assertEqual(code, 1)  # 仓库里还有查不了的条件
         for cid in ("B1.1", "B1.2", "B2.1", "B3.1", "B3.2"):
             self.assertIn(f"{cid}：满足", out)
-        self.assertIn("B2.2：不满足", out)
+        self.assertNotIn("B2.2", out)  # 已作废（#341），不再检查
+        self.assertIn("B2.6：查不了", out)
         self.assertIn("B1.3：查不了", out)
 
     def test_missing_file_is_unknown_but_missing_token_is_fail(self):
