@@ -18,9 +18,7 @@ DEFAULT_FILE = "默认 Line，写在代码里，没有定义文件"
 DEFAULT_PURPOSE = "把工作项做成实现区里的改动，交给把关方审查，通过后由内核检查并换上新版本。"
 
 # 站与站之间传递的东西叫什么（产物的“种类”名）；不认识的原样显示。
-_KINDS = {"request": "需求", "work_product": "成果", "verdict": "审查结论", "check_report": "检查报告",
-          "installed_version": "换上的新版本", "requirement": "需求定稿", "design": "设计",
-          "review": "审查意见", "delivery": "交付汇总", "analysis": "分析", "order": "可派的 Order"}
+_KINDS = definition.KIND_NAMES
 
 
 # 角色名对照术语表：默认 Line 的角色是 implementer、reviewer，讲给人听用中文；别的角色名原样显示。

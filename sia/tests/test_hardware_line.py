@@ -81,13 +81,12 @@ class HardwareDomain(unittest.TestCase):
         self.assertEqual(code, 0, one)
         self.assertIn("硬件方案评审", one)
 
-    def test_designer_check_only_complains_about_known_frictions(self):
-        # docs/research/line-designer-friction.md：check 不认 deliverable、也不认角色文件已接入运行时；
-        # 除这两类外不应有别的问题。
-        text, _ = linedesign.check(str(FILE))
-        self.assertIn("“deliverable”：不是认识的键", text)
-        self.assertEqual(text.count("没写 brief"), 4)
-        self.assertIn("有 5 个问题", text)
+    def test_designer_check_passes(self):
+        # deliverable 是认识的键；站写了 role 且有角色文件时不要求 brief（#237、#240）
+        text, code = linedesign.check(str(FILE))
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("不是认识的键", text)
+        self.assertNotIn("没写 brief", text)
 
     def test_default_domain_untouched(self):
         self.assertEqual(list(domain.get(domain.NAME).lines()), ["default"])
