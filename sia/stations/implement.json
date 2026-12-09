@@ -1,7 +1,7 @@
 {
   "name": "implement",
-  "purpose": "把工作项做成实现区里的改动，附上证明改动有效的测试，并提交到实现区的 git。",
-  "criteria": ["改动满足工作项的验收条件", "改动带有能证明它有效的测试", "改动已提交到实现区的 git"],
+  "purpose": "把工作项做成实现区里的改动。",
+  "criteria": ["改动满足工作项的验收条件"],
   "runner": "agent",
   "agents": [{"role": "implementer", "skills": ["grill-with-docs", "to-spec", "to-tickets", "implement", "tdd", "diagnosing-bugs", "pr"]}],
   "inputs": ["request"],

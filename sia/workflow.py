@@ -24,7 +24,7 @@ import json
 import re
 from pathlib import Path
 
-from sia import change_note, definition, domain
+from sia import change_note, definition, domain, station
 from sia import role as roledef
 
 PLUGIN = "mattpocock-skills"
@@ -92,12 +92,21 @@ ROLE_BRIEF = {n: brief(r) for n, r in ROLES.items()}
 
 # 默认定义：现有流程的前半段“动手→交审→审查”。审查判定、退回、收尾、交决定方仍在下面的现有代码里（续单见 #36）；
 # 只有默认 Line 本身（DEFAULT_DEFINITION）的审查站走现有的判定代码；别的定义哪怕站也叫 review，都按定义判定。
+# 默认 Line（改软件）自己加在 implement、review 两站上的要求；Station 里只留任何 Line 复用都成立的通用层（#190）。
+DEFAULT_WORK_CRITERIA = ["改动带有能证明它有效的测试", "改动已提交到实现区的 git"]
+DEFAULT_REVIEW_CRITERIA = [
+    "只有两类理由可判不通过（没满足验收条件、会让结果出错），不通过时结论标明属于哪一类",
+    "其余发现（更严谨、相邻情形、原有毛病、测试辅助代码盲区）记进 followups，不作为不通过的理由",
+    "复审只核对前一次不通过的理由是否解决及修复是否引入这两类问题，不扩大范围",
+    "认为验收条件本身不够时用 amend 或向决定方提问，不用不通过来补"]
 DEFAULT_DEFINITION = definition.parse({
     "name": "默认：动手→交审→审查",
     "nodes": [
-        {"id": "work", "kind": "agent", "station": "implement", "brief": ROLE_BRIEF[IMPLEMENTER]},
+        {"id": "work", "kind": "agent", "station": "implement", "brief": ROLE_BRIEF[IMPLEMENTER],
+         "criteria": DEFAULT_WORK_CRITERIA},
         {"id": "review-copy", "kind": "gate", "role": IMPLEMENTER, "needs": ["work"], "op": "review_copy"},
-        {"id": "review", "kind": "agent", "station": "review", "needs": ["review-copy"]},
+        {"id": "review", "kind": "agent", "station": "review", "needs": ["review-copy"],
+         "criteria": DEFAULT_REVIEW_CRITERIA},
     ],
     "after": ["check", "install"],  # 检查、换上由内核做（见 sia/stations/）
     "wrapup": {"node": "review", "role": REVIEWER},  # 审查通过后由把关方收尾；收尾里请求什么都行
@@ -379,6 +388,10 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
         return _next(REVIEWER, "review", _review_prompt(item, _work(request, item, defn), h), False)
     work = _work(request, item, defn)
     brief = node.brief or f"你的角色：{node.role}。"
+    st_def = station.default_library().get(node.station)
+    if st_def is not None and defn is not DEFAULT_DEFINITION:  # 默认 Line 拿到的说明不变；合格标准 = Station 的通用层 + 这条 Line 加的（#190）
+        brief += "\n\n这一站的合格标准：\n" + "\n".join(
+            f"- {c}" for c, _ in definition.effective_criteria(st_def, node.criteria))
     upstream = [f"- {name}（来自 {src}）：{val}" for src in node.needs for name, val in arts.get(src, {}).items()]
     prompt = f"{brief}\n\n要做的工作：\n{work}"
     if upstream:
