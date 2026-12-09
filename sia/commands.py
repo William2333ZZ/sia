@@ -30,7 +30,7 @@ def _when(text):
         t = datetime.fromisoformat(text)
         if t.tzinfo is not None and len(text) > 10:
             t = t.astimezone()
-    except (TypeError, ValueError, OverflowError, OSError):
+    except (ValueError, OverflowError, OSError):
         return "时间不详"
     if len(text) <= 10:
         return f"{t.year}年{t.month}月{t.day}日"
@@ -39,7 +39,7 @@ def _when(text):
 
 def _money(text):
     try:
-        amount = Decimal(str(text))
+        amount = Decimal(text)
     except InvalidOperation:
         return "花费不详"
     if not amount.is_finite() or amount < 0:
@@ -54,21 +54,47 @@ def _money(text):
         return "花费不详"
 
 
-def _version_number(v):
+def _version_number(n):
     """版本号只认整数（含纯数字字符串）；其他一律是 None。"""
-    n = v.get("version")
     if isinstance(n, bool):
         return None
     if isinstance(n, int):
         return n
     if isinstance(n, str) and n.strip().isascii() and n.strip().isdigit():
-        return int(n.strip())
+        try:
+            return int(n.strip())
+        except ValueError:
+            return None
     return None
+
+
+def _read_data(data):
+    """整理命令共用的版本数据，保留无法列出的条目数。"""
+    if not isinstance(data, dict):
+        data = {}
+    raw_versions = data.get("versions")
+    if raw_versions is None:
+        raw_versions = []
+    if not isinstance(raw_versions, list):
+        return {**data, "versions": [], "bad_version_count": None}
+
+    versions = []
+    for raw in raw_versions:
+        if not isinstance(raw, dict):
+            continue
+        installed_at = raw.get("installed_at")
+        summary = raw.get("summary")
+        versions.append({**raw,
+                         "version": _version_number(raw.get("version")),
+                         "installed_at": installed_at if isinstance(installed_at, str) else "",
+                         "summary": "" if summary is None else str(summary),
+                         "cost_usd": str(raw.get("cost_usd"))})
+    return {**data, "versions": versions, "bad_version_count": len(raw_versions) - len(versions)}
 
 
 def _version_name(v):
     """“第 N 版”；版本号不是整数时说读不到，不把 None、英文之类带到界面上。"""
-    n = _version_number(v)
+    n = v["version"]
     return "版本号暂时读不到的一版" if n is None else f"第 {n} 版"
 
 
@@ -76,10 +102,10 @@ def _newest_first(versions):
     """按换上的时间从新到旧排；时间读不到的按版本号，再读不到的排最后。"""
     def key(v):
         try:
-            stamp = datetime.fromisoformat(v.get("installed_at")).timestamp()
-        except (TypeError, ValueError, OverflowError, OSError):
+            stamp = datetime.fromisoformat(v["installed_at"]).timestamp()
+        except (ValueError, OverflowError, OSError):
             stamp = float("-inf")
-        n = _version_number(v)
+        n = v["version"]
         number = n if n is not None else float("-inf")
         return (stamp, number)
     return sorted(versions, key=key, reverse=True)
@@ -104,7 +130,6 @@ def _one_line(text, limit=60):
     优先级：“改了什么”小节（标题行写了“改了什么：xxx”取 xxx，否则取小节第一行正文，
     小节下没正文就退回第一行正文）> 别处行首写的“改了什么：xxx” > 第一行正文 > 第一个标题。
     """
-    text = text if isinstance(text, str) else ("" if text is None else str(text))
     items = []  # (是不是标题, 清理后的文字)
     for raw in text.splitlines():
         if _is_table(raw):
@@ -147,21 +172,27 @@ def _one_line(text, limit=60):
 @command("versions")
 def list_versions(args, data):
     """用大白话列出所有版本，标出正在运行的那一版。"""
-    versions = data.get("versions")
-    versions = [v for v in versions if isinstance(v, dict)] if isinstance(versions, list) else []
-    if not versions:
+    versions = data["versions"]
+    bad_count = data["bad_version_count"]
+    if bad_count is None:
+        print("SIA 的版本列表格式不对，没法列出来。")
+        return 0
+    total = len(versions) + bad_count
+    if not total:
         print("SIA 还没有任何版本。")
         return 0
-    print(f"SIA 一共有 {len(versions)} 个版本：")
+    print(f"SIA 一共有 {total} 个版本{'：' if versions else '。'}")
+    if bad_count:
+        print(f"有 {bad_count} 条版本信息格式不对，没法列出来。")
     flagged = [v for v in versions if v.get("current")]
     running = flagged[-1] if flagged else None
     for v in versions:
         mark = "（现在正在运行的就是这一版）" if v is running else ""
         print(f"\n{_version_name(v)}{mark}\n"
-              f"  换上的时间：{_when(v.get('installed_at'))}\n"
-              f"  这一版改了什么：{_one_line(v.get('summary'))}\n"
-              f"  这一版{_money(v.get('cost_usd'))}")
-    if running is None:
+              f"  换上的时间：{_when(v['installed_at'])}\n"
+              f"  这一版改了什么：{_one_line(v['summary'])}\n"
+              f"  这一版{_money(v['cost_usd'])}")
+    if running is None and not bad_count:
         print("\n目前没有正在运行的版本。")
     return 0
 
@@ -171,10 +202,8 @@ def show_board(args, data):
     """输出看板页面（HTML）。内核还没开放进展数据，先用示例数据，做完的里并入真实版本。"""
     from sia.ui import board
     shown = board.sample_board()
-    versions = data.get("versions")
-    versions = [v for v in versions if isinstance(v, dict)] if isinstance(versions, list) else []
-    shown["done"] = [{"name": _version_name(v), "summary": _one_line(v.get("summary"))}
-                     for v in _newest_first(versions)] + shown["done"]
+    shown["done"] = [{"name": _version_name(v), "summary": _one_line(v["summary"])}
+                     for v in _newest_first(data["versions"])] + shown["done"]
     print(board.render(shown))
     return 0
 
@@ -192,8 +221,7 @@ def main(message):
         print(f"没有“{name}”这个命令。\n"
               f"SIA 自己的命令：{have}。内核自带的命令见 `sia --help`。")
         return 2
-    data = message.get("data")
-    return run(args, data if isinstance(data, dict) else {})
+    return run(args, _read_data(message.get("data")))
 
 
 if __name__ == "__main__":

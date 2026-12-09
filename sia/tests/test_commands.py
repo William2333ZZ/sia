@@ -55,7 +55,7 @@ BAD_DATA = [{}, None, [], "坏", 7, {"versions": None}, {"versions": "坏"}, {"v
 
 
 class EveryCommandSurvivesBadData(unittest.TestCase):
-    """ADR-0013：“数据格式出错时给一句大白话”由这项检查把守，新登记的命令自动被覆盖。"""
+    """给每条登记的命令喂坏数据，检查它仍能正常退出并输出内容。"""
 
     def test_every_registered_command_survives_bad_data(self):
         from sia import commands
@@ -67,6 +67,7 @@ class EveryCommandSurvivesBadData(unittest.TestCase):
                     self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                     self.assertNotIn("Traceback", r.stdout + r.stderr)
                     self.assertEqual(r.stderr, "")
+                    self.assertTrue(r.stdout.strip())
                     self.assertNotIn("None", r.stdout)
 
 
@@ -100,6 +101,24 @@ class VersionsCommand(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertIn("还没有任何版本", r.stdout)
         self.assertEqual(r.stderr, "")
+
+    def test_bad_version_entries_are_counted_and_reported(self):
+        for versions, total, bad_count in [([None], 1, 1), ([{"version": 1}, "坏", 3], 3, 2)]:
+            with self.subTest(versions=versions):
+                r = run_with(versions)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(f"SIA 一共有 {total} 个版本", r.stdout)
+                self.assertIn(f"有 {bad_count} 条版本信息格式不对，没法列出来。", r.stdout)
+                self.assertNotIn("还没有任何版本", r.stdout)
+                self.assertNotIn("没有正在运行的版本", r.stdout)
+                self.assertEqual("第 1 版" in r.stdout, total > bad_count)
+
+    def test_bad_versions_container_is_reported(self):
+        r = run_with("坏")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("版本列表格式不对，没法列出来。", r.stdout)
+        self.assertNotIn("还没有任何版本", r.stdout)
+        self.assertNotIn("一共有", r.stdout)
 
     def test_summary_becomes_one_plain_sentence(self):
         cases = {

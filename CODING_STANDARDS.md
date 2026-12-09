@@ -60,7 +60,7 @@ python3 -m unittest discover -s sia -t .
   也写不了版本库；需要别的数据，提内核变更申请。
 - 每条命令在 `sia/tests/` 里有检查；`sia/tests/test_commands.py` 会把每条登记的命令按内核的方式跑一遍。
   命令默认 30 秒内要做完，输出不超过 1 MB。
-- 数据格式出错时命令不崩、给一句大白话：由 `sia/tests/test_commands.py` 的 `EveryCommandSurvivesBadData` 对每条登记的命令喂坏数据把守，不用另外记。
+- 数据格式出错时命令不崩、给一句大白话。`sia/tests/test_commands.py` 的 `EveryCommandSurvivesBadData` 检查每条登记的命令遇到坏数据仍正常退出并输出内容，`VersionsCommand` 检查版本列表的提示和计数。
 
 ## 已经由程序把守的
 
