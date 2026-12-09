@@ -212,11 +212,11 @@ def judge(obj, lines: set | None = None) -> Judgement:
 
 
 def main(argv: list | None = None) -> int:
-    """命令行入口：python -m sia.order 草稿.json。可派退出 0，不能派退出 1（逐条列原因），读不了退出 2。"""
+    """命令行入口（须在仓库根目录运行）：python3 -m sia.order 草稿.json。可派退出 0，不能派退出 1（逐条列原因），读不了退出 2。"""
     import sys
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1:
-        print("用法：python -m sia.order <Order 草稿.json>", file=sys.stderr)
+        print("用法（在仓库根目录）：python3 -m sia.order <Order 草稿.json>", file=sys.stderr)
         return 2
     try:
         with open(args[0], encoding="utf-8") as f:

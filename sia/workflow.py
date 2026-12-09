@@ -167,7 +167,7 @@ def _amend_request(r: dict, item: dict | None) -> dict | None:
 
 def _amend_only(e: dict) -> bool:
     r = e.get("result") if isinstance(e.get("result"), dict) else {}
-    return isinstance(r.get("amend"), dict)  # 带 verdict 的、没有任务单的，也是被退回重写的一轮，不是结论
+    return isinstance(r.get("amend"), dict) and "verdict" not in r
 
 
 def _prior_reports(h: list[dict]) -> list[str]:
@@ -626,22 +626,7 @@ def _note_tries(h: list[dict]) -> int:
     return n
 
 
-def _bad_amend(r: dict, item: dict | None) -> dict | None:
-    """把关方的 amend 写得没法生效（和 verdict 一起写，或没有任务单可改）：退回把关方重写，不当成不通过。"""
-    if not isinstance(r.get("amend"), dict):
-        return None
-    if "verdict" in r:
-        why = "你同时写了 amend 和 verdict，只能选一个：要改任务单就只写 amend，要给结论就只写 verdict。"
-    elif not item:
-        why = "这次没有任务单可改，amend 不会生效；要问决定方请把问题写进 .sia/question.md，否则请直接给 verdict。"
-    else:
-        return None
-    return _next(REVIEWER, "review", f"你这一轮的 .sia/result.json 没有生效：{why}\n请重新写。", True)
-
-
 def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
-    if _bad_amend(r, item):
-        return _bad_amend(r, item)
     if "verdict" not in r and _amend_request(r, item):
         return _amend_request(r, item)
     if "verdict" not in r:
@@ -666,10 +651,9 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
                          + "\n请改好后重新写 .sia/result.json（原来的 verdict / report / followups 我们保留，不用重写；"
                          "你写了的键以新写的为准，只想改结论就明确写新的 verdict）。同时重写把关区根目录的 change-note.md，"
                          "并把同样的全文放进 result.json 的 change_note 字段。\n"
-                         + ("如果问题出在工作项本身（例如验收条件有误），也可以改走别的路：写 "
-                            "{\"amend\": {\"body\": \"...\", \"reason\": \"...\"}} 修改任务单，"
-                            "或把要问决定方的问题写进 .sia/question.md 后结束本轮。\n" if item else
-                            "如果问题出在需求本身，把要问决定方的问题写进 .sia/question.md 后结束本轮。\n")
+                         "如果问题出在工作项本身（例如验收条件有误），也可以改走别的路：写 "
+                         "{\"amend\": {\"body\": \"...\", \"reason\": \"...\"}} 修改任务单，"
+                         "或把要问决定方的问题写进 .sia/question.md 后结束本轮。\n"
                          + change_note.TEMPLATE, True)
         return _next(IMPLEMENTER, "work", "把关方审查通过。怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR），"
                                           "完成后写 {\"done\": \"结论\"}。", True)
