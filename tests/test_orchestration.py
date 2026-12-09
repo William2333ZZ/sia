@@ -46,15 +46,32 @@ def implementer_ok(extra_first=None):
     """一个普通的动手方剧本：动手 → 交审 → 通过后收尾。"""
     turns = [
         {"result": {"skill": "implement", "args": "照工作项做"}},
-        {"files": {"feature.py": "def f():\n    return 1\n", ".sia/plan.md": PLAN},
+        {"write_files": {"feature.py": "def f():\n    return 1\n", ".sia/plan.md": PLAN},
          "commit": COMMIT_MSG, "result": {"handoff": "review"}},
         {"result": {"done": "做完了"}},
     ]
     return {"turns": (extra_first or []) + turns}
 
 
-REVIEWER_PASS = {"turns": [{"result": {"verdict": "pass", "report": "没找到不该通过的理由"}},
-                           {"result": {"done": True}}]}
+NOTE = {"change-note.md": "改了什么：加了 hello 命令。为什么：决定方要求。证据：测试通过。"}
+PASS = {"result": {"verdict": "pass", "report": "没找到不该通过的理由"}, "write_files": NOTE}
+REVIEWER_PASS = {"turns": [PASS, {"result": {"done": True}}]}
+
+
+# 防砖化检查（任务单 #13）：内核让候选版本用自己的编排方案做一道标准小自改题。那一段里的
+# 提示词没有"工作项 #N"，假智能体就用下面这份外层剧本；测试给的剧本只用于工作项本身。
+SELF_CHECK = {
+    "implementer": {"turns": [{"result": {"skill": "implement"}},
+                              {"follow_self_check": True, "commit": "做自改题", "result": {"handoff": "review"}},
+                              {"result": {"done": "做完了"}}]},
+    "reviewer": {"turns": [{"result": {"verdict": "pass", "report": "好"}}, {"result": {"done": True}}]},
+}
+
+
+def for_work_items(role: str, behavior: dict) -> dict:
+    items = {str(n): behavior for n in range(1, 21)}
+    items.update(behavior.get("items", {}))
+    return {**SELF_CHECK[role], "items": items}
 
 
 class Home:
@@ -68,8 +85,9 @@ class Home:
 
     def config(self, implementer: dict, reviewer: dict | None = None, decision: dict | None = None) -> None:
         cfg = {"limits": LIMITS, "sia_code_dir": str(REPO / "sia"),
-               "agent": {"adapter": "fake", "behaviors": {"implementer": implementer,
-                                                          "reviewer": reviewer or REVIEWER_PASS}},
+               "agent": {"adapter": "fake", "behaviors": {
+                   "implementer": for_work_items("implementer", implementer),
+                   "reviewer": for_work_items("reviewer", reviewer or REVIEWER_PASS)}},
                "github": {"kind": "fake"},
                "decision_maker": {"kind": "fake", **(decision or {})}}
         self.kernel.mkdir(parents=True, exist_ok=True)
@@ -92,8 +110,11 @@ class Home:
         return [e for e in ev if kind is None or e["event"] == kind]
 
     def calls(self) -> list[dict]:
+        """工作项本身的调用（不含防砖化检查那一段）。"""
         out = []
         for f in sorted((self.path / "work").glob("*/*/fake-calls.jsonl")):
+            if f.parent.parent.name.endswith("-check"):
+                continue
             out += [json.loads(x) for x in f.read_text().splitlines() if x.strip()]
         return out
 
@@ -132,7 +153,7 @@ class SlashCommandsFollowTheDivisionOfLabour(Case):
                 {"result": {"skill": "grill-with-docs", "args": "先问清楚"}},
                 {"result": {"skill": "code-review"}},  # 动手方想自己启动把关方的技能
             ]),
-            reviewer={"turns": [{"result": {"verdict": "pass", "report": "好"}},
+            reviewer={"turns": [{"result": {"verdict": "pass", "report": "好"}, "write_files": NOTE},
                                 {"result": {"skill": "retro", "args": "复盘"}},
                                 {"result": {"done": True}}]})
         self.home.file_and_approve()
@@ -249,7 +270,8 @@ class ReviewCopy(Case):
         self.assertFalse((copy / ".sia").exists())
         blob = b"".join(p.read_bytes() for p in copy.rglob("*") if p.is_file() and ".git" not in p.parts)
         blob += "\n".join(log).encode()
-        for leaked in (PLAN, COMMIT_MSG, "自我说明", "第 1 次尝试", a["id"], "做完了"):
+        # 副本里有 SIA 自己的代码（其中的角色说明会提到"自我说明"之类的词），所以只查动手方写的原文。
+        for leaked in (PLAN, COMMIT_MSG, "这是第 1 次尝试", a["id"]):
             self.assertNotIn(leaked.encode(), blob, leaked)
         # 实现区里这些东西确实存在（不是因为根本没写才看不到）。
         impl_log = self.home.git_log(Path(a["workspace"]) / "impl")
@@ -313,7 +335,7 @@ class Locking(Case):
         self.assertEqual(len([e for e in self.home.events("item_locked") if e["issue"] == n]), 1)
 
     def test_ready_for_agent_needs_decision_maker_approval(self):
-        reviewer = {"turns": [{"result": {"verdict": "pass", "report": "好"}},
+        reviewer = {"turns": [{"result": {"verdict": "pass", "report": "好"}, "write_files": NOTE},
                               {"result": {"file_issue": {"title": "改进：日志更清楚", "body": "..."}}},
                               {"result": {"suggest_label": {"issue": 2, "label": "ready-for-agent", "note": "可以做"}}},
                               {"result": {"done": True}}]}
@@ -333,10 +355,10 @@ class Locking(Case):
 class ReturnForFixes(Case):
     def test_fail_return_fix_pass(self):
         impl = implementer_ok()
-        impl["turns"].insert(2, {"files": {"feature.py": "def f():\n    return 2\n"}, "commit": "修",
+        impl["turns"].insert(2, {"write_files": {"feature.py": "def f():\n    return 2\n"}, "commit": "修",
                                  "result": {"handoff": "review"}})
         reviewer = {"turns": [{"result": {"verdict": "fail", "report": "f() 在空输入时崩溃（原文）"}},
-                              {"result": {"verdict": "pass", "report": "好"}},
+                              {"result": {"verdict": "pass", "report": "好"}, "write_files": NOTE},
                               {"result": {"done": True}}]}
         self.home.config(implementer=impl, reviewer=reviewer)
         self.home.file_and_approve()
@@ -354,7 +376,7 @@ class ReturnForFixes(Case):
 
     def test_reaching_the_return_limit_ends_in_failure(self):
         impl = {"turns": [{"result": {"skill": "implement"}},
-                          {"files": {"feature.py": "x = 1\n"}, "commit": "做", "result": {"handoff": "review"}}]}
+                          {"write_files": {"feature.py": "x = 1\n"}, "commit": "做", "result": {"handoff": "review"}}]}
         reviewer = {"turns": [{"result": {"verdict": "fail", "report": "不行"}}] * 3 + [{"result": {"done": True}}]}
         self.home.config(implementer=impl, reviewer=reviewer)
         n = self.home.file_and_approve()
@@ -371,7 +393,7 @@ class ReturnForFixes(Case):
 
 class CompletionNeedsReview(Case):
     def test_changes_without_review_are_not_accepted_as_done(self):
-        impl = {"turns": [{"files": {"feature.py": "x = 1\n"}, "commit": "做", "result": {"done": "做完了"}}]}
+        impl = {"turns": [{"write_files": {"feature.py": "x = 1\n"}, "commit": "做", "result": {"done": "做完了"}}]}
         self.home.config(implementer=impl)
         self.home.file_and_approve()
         self.serve()
@@ -382,7 +404,7 @@ class CompletionNeedsReview(Case):
 
     def test_changes_after_a_passing_review_are_not_accepted(self):
         impl = implementer_ok()
-        impl["turns"][-1] = {"files": {"feature.py": "偷偷改了\n"}, "result": {"done": "做完了"}}
+        impl["turns"][-1] = {"write_files": {"feature.py": "偷偷改了\n"}, "result": {"done": "做完了"}}
         self.home.config(implementer=impl)
         self.home.file_and_approve()
         self.serve()

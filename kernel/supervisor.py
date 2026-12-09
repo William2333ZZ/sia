@@ -39,11 +39,12 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, launcher, limits, workflow_host
+from kernel import agents, launcher, limits, version_flow, workflow_host
 from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration, usd
 
 REPO = Path(__file__).resolve().parent.parent
-# SIA 可改部分的代码。任务单 #13（版本库）之后改为"当前运行版本"所在的位置。
+# 种子的 SIA 可改部分。版本库还是空的时候，内核把它存成第 1 版（kernel/version_flow.py）；
+# 之后编排方案一律从版本库里的当前运行版本（防砖化检查时是候选版本）运行。
 DEFAULT_SIA_CODE_DIR = REPO / "sia"
 
 ORCHESTRATOR_TIMEOUT_SECONDS = 60
@@ -180,12 +181,11 @@ class Kernel:
              "reason": "", "spent_usd": "0", "active_seconds": 0.0, "resumes": 0, "calls": [],
              "history": [], "supervisor_pid": None, "agent_pgid": None, "item": item,
              "workspace": str(self.home / "work" / attempt_id)}
-        for zone in ("impl", "review"):
-            (Path(a["workspace"]) / zone).mkdir(parents=True)
-        workflow_host.prepare_workspace(self, a)
         self.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"],
                           item=item["number"] if item else None)
-        return self._drive(a, cfg, adapter)
+        version_flow.prepare(self, a, cfg)  # 实现区 = 当前运行版本的全新副本
+        self._save(a)
+        return version_flow.drive(self, a, cfg, adapter)
 
     def resume(self) -> tuple[int, str]:
         try:
@@ -197,7 +197,7 @@ class Kernel:
             return EXIT_REFUSED, str(e)
         a["resumes"] += 1
         self.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
-        return self._drive(a, cfg, adapter)
+        return version_flow.drive(self, a, cfg, adapter)
 
     def abandon(self) -> tuple[int, str]:
         self._recover()
@@ -257,6 +257,7 @@ class Kernel:
 
     def _drive(self, a: dict, cfg: limits.KernelConfig, adapter) -> tuple[int, str]:
         self.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
+        workflow_host.ensure_workspace(self, a)  # 记下实现区的基线（审查副本与"完成"核对都以它为起点）
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, self._on_signal)
         a.update(status="running", reason="", supervisor_pid=os.getpid())
@@ -306,7 +307,7 @@ class Kernel:
                     self.record.event("done_refused", a["id"], reason=gate)
                 break
             if "kernel" in step:
-                a["history"].append(workflow_host.kernel_op(self, a, step["kernel"]))
+                _ctx(a)["history"].append(workflow_host.kernel_op(self, a, step["kernel"]))
                 self._save(a)
                 continue
             budget = money_left()
@@ -328,7 +329,7 @@ class Kernel:
                 entry = {"step": step["next"].get("step", ""), "role": role, "ok": ending == "ok",
                          "output": result.output}
                 entry.update(workflow_host.after_call(self, a, role, ending, result.session_id, inst_dir))
-                a["history"].append(entry)
+                _ctx(a)["history"].append(entry)
             self._save(a)
             self.record.event("call_finished", a["id"], role=role, outcome=ending,
                               cost_usd=str(result.cost_usd), seconds=round(seconds, 2),
@@ -375,7 +376,7 @@ class Kernel:
         run_dir = self.home / "run" / a["id"]
         seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
         state = run_dir / f"{seq:03d}-{role}"
-        inst = launcher.Instance(role, Path(a["workspace"]), state)
+        inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), state)
         launcher.prepare_state(inst)
         return inst
 
@@ -431,8 +432,9 @@ class Kernel:
     def _call_agent(self, a: dict, adapter: agents.Adapter, role: str, prompt: str, budget: Decimal,
                     cfg: limits.KernelConfig, time_left, resume: dict | None = None
                     ) -> tuple[str, agents.CallOutcome, float, Path]:
-        if resume:  # 续接会话：复用同一个实例状态目录（会话记录在那里）
-            inst = launcher.Instance(role, Path(a["workspace"]), Path(resume["state_dir"]))
+        if resume:  # 续接会话：复用同一个实例状态目录，只保留会话记录，其余照样清掉重建（#23）
+            inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), Path(resume["state_dir"]))
+            launcher.prepare_state(inst, keep_session=resume["session"])
         else:
             inst = self._new_instance(a, role)
         self.record.event("call_started", a["id"], role=role, adapter=adapter.name,
@@ -450,8 +452,11 @@ class Kernel:
     def _ask_orchestrator(self, a: dict, cfg: limits.KernelConfig, time_left) -> tuple[dict | None, str]:
         inst = self._new_instance(a, launcher.ORCHESTRATOR)
         code_root = inst.state_dir / "code"
-        shutil.copytree(cfg.sia_code_dir or DEFAULT_SIA_CODE_DIR, code_root / "sia",
-                        ignore=shutil.ignore_patterns("__pycache__"))
+        src = Path(_ctx(a).get("code_dir") or cfg.sia_code_dir or DEFAULT_SIA_CODE_DIR)
+        if src.is_dir():  # 候选版本可能把自己的代码删光了：那就给空目录，让它照常失败
+            shutil.copytree(src, code_root / "sia", ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            (code_root / "sia").mkdir(parents=True)
         boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
                 "runpy.run_module('sia.orchestrate', run_name='__main__')")
         request = json.dumps(workflow_host.orchestrator_input(a), ensure_ascii=False)
@@ -473,6 +478,11 @@ class Kernel:
         if isinstance(step, dict) and isinstance(step.get("kernel"), dict):
             return {"kernel": step["kernel"]}, ""
         return None, "编排方案给出的下一步格式不对，或者指定了不存在的角色。"
+
+
+def _ctx(a: dict) -> dict:
+    """这一段用哪份需求、历史、现场和代码：防砖化检查时是检查用的那份（kernel/version_flow.py）。"""
+    return a["check"] if a.get("phase") == "check" else a
 
 
 def _role(role: str) -> str:

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -47,6 +48,11 @@ FIXED_GIT_DATE = "2000-01-01T00:00:00+0000"
 
 
 # ====================================================================== 配置与通道
+
+
+def _ctx(a: dict) -> dict:
+    """这一段用哪份需求、历史、现场：防砖化检查时是检查用的那份（与 kernel.supervisor._ctx 一致）。"""
+    return a["check"] if a.get("phase") == "check" else a
 
 
 def _raw_config(k) -> dict:
@@ -144,16 +150,18 @@ def lock_problem(k, gh, n: int) -> str:
 # ====================================================================== 尝试开始时
 
 
-def prepare_workspace(k, a: dict) -> None:
+def ensure_workspace(k, a: dict) -> None:
     """记下实现区的起点（基线）：内核存储里留一份，实现区里建 git 仓库并提交"基线"。
 
-    这一步在任何智能体运行之前做，所以内核只在自己刚建好的目录里运行 git。之后内核不再在
-    实现区里运行 git（那里的 .git 由动手方掌握，钩子和配置都可能被改）。
-    实现区的内容目前是空的；版本库（任务单 #13）会把当前运行版本复制进来。"""
-    impl = Path(a["workspace"]) / "impl"
+    每一段（干活、防砖化检查）开始时由总控调用；已经做过就什么也不做（续做时）。
+    第一次做的时候还没有任何智能体运行过，所以内核只在自己刚复制好的目录里运行 git（实现区是
+    版本库给的运行版本副本，见 kernel/version_flow.prepare）。之后内核不再在实现区里运行 git
+    （那里的 .git 由动手方掌握，钩子和配置都可能被改）。"""
+    c = _ctx(a)
+    impl = Path(c["workspace"]) / "impl"
     base = _baseline_dir(k, a)
     if base.exists():
-        shutil.rmtree(base)
+        return
     shutil.copytree(impl, base, symlinks=True)
     _git(impl, "init", "-q")
     _git(impl, "add", "-A", "-f")
@@ -161,7 +169,7 @@ def prepare_workspace(k, a: dict) -> None:
 
 
 def _baseline_dir(k, a: dict) -> Path:
-    return k.kernel_dir / "state" / "baselines" / a["id"]
+    return k.kernel_dir / "state" / "baselines" / Path(_ctx(a)["workspace"]).name
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -179,18 +187,20 @@ def _git(cwd: Path, *args: str) -> None:
 
 
 def orchestrator_input(a: dict) -> dict:
-    history = [{key: v for key, v in h.items() if key not in ("state_dir",)} for h in a["history"]]
-    return {"mode": "work", "request": a["request"], "item": a.get("item"), "history": history}
+    c = _ctx(a)
+    history = [{key: v for key, v in h.items() if key not in ("state_dir",)} for h in c["history"]]
+    return {"mode": "work", "request": c["request"], "item": c.get("item"), "history": history}
 
 
 def sanitize_next(a: dict, nxt: dict) -> dict:
     """编排方案给的下一步只取这几个字段。"continue": true 表示接着这一方最近的会话做（例如把下一个
     技能的斜杠命令送进同一会话）；接哪个会话、用哪个状态目录由内核从自己的记录里找，编排方案
     给不了路径。"""
+    c = _ctx(a)
     step = nxt.get("step")
     out = {"role": nxt["role"], "prompt": nxt["prompt"], "step": step if isinstance(step, str) else ""}
     if nxt.get("continue") is True:
-        for h in reversed(a["history"]):
+        for h in reversed(c["history"]):
             if h.get("role") == nxt["role"] and h.get("session") and h.get("state_dir"):
                 out["_resume"] = {"session": h["session"], "state_dir": h["state_dir"]}
                 break
@@ -201,13 +211,15 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
 
 
 def check_before_call(k, a: dict, nxt: dict) -> str:
-    if nxt["role"] != "implementer" or not a.get("item"):
+    c = _ctx(a)
+    if nxt["role"] != "implementer" or not c.get("item"):
         return ""
-    return lock_problem(k, channel(k), a["item"]["number"])
+    return lock_problem(k, channel(k), c["item"]["number"])
 
 
 def _zone(a: dict, role: str) -> Path:
-    return Path(a["workspace"]) / ("impl" if role == "implementer" else "review")
+    c = _ctx(a)
+    return Path(c["workspace"]) / ("impl" if role == "implementer" else "review")
 
 
 def _take(zone: Path, rel: str) -> str | None:
@@ -222,7 +234,10 @@ def _take(zone: Path, rel: str) -> str | None:
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(st.st_mode):
-        os.unlink(p)
+        try:
+            (shutil.rmtree if stat.S_ISDIR(st.st_mode) else os.unlink)(p)
+        except OSError:
+            pass
         return None
     fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as f:
@@ -233,7 +248,10 @@ def _take(zone: Path, rel: str) -> str | None:
 
 def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path) -> dict:
     """读出智能体的结构化结论和问题；有问题就经决定方通道拿到回答。返回要并进 history 的字段。"""
+    c = _ctx(a)
     zone = _zone(a, role)
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", session or ""):
+        session = ""  # 会话号要进命令行和文件名，格式不对就当没有（这一方下次只能开新会话）
     extra: dict = {"session": session, "state_dir": str(state_dir)}
     raw = _take(zone, RESULT_FILE)
     try:
@@ -245,9 +263,9 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
         return extra
     question = question.strip()
     k.record.event("question_asked", a["id"], role=role, session=session, question=brief(question, 500))
-    item = a.get("item")
+    item = c.get("item")
     try:
-        answer = decision_maker(k).ask(question, f"工作项 #{item['number']}" if item else a["request"])
+        answer = decision_maker(k).ask(question, f"工作项 #{item['number']}" if item else c["request"])
     except ConfigError as e:
         extra.update(ok=False, output=f"实例提了问题，但问题转不出去：{e}")
         return extra
@@ -258,9 +276,10 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
 
 def pending_resume(a: dict) -> dict | None:
     """上一步是提问且已经有了回答：下一步由内核把回答交回同一会话，不问编排方案。"""
-    if not a["history"]:
+    c = _ctx(a)
+    if not c["history"]:
         return None
-    last = a["history"][-1]
+    last = c["history"][-1]
     if "answer" not in last or last.get("resumed"):
         return None
     last["resumed"] = True
@@ -306,16 +325,18 @@ def kernel_op(k, a: dict, op: dict) -> dict:
 
 
 def _op_review_copy(k, a, op):
+    c = _ctx(a)
     build_review_copy(k, a)
-    return True, {"dir": REVIEW_COPY_DIR, "digest": tree_digest(Path(a["workspace"]) / "impl")}, \
+    return True, {"dir": REVIEW_COPY_DIR, "digest": tree_digest(Path(c["workspace"]) / "impl")}, \
         f"审查副本已准备好：把关区里的 {REVIEW_COPY_DIR}/。"
 
 
 def _op_submit_spec(k, a, op):
+    c = _ctx(a)
     gh, dm = channel(k), decision_maker(k)
     spec = op.get("spec") if isinstance(op.get("spec"), dict) else {}
     title, body = _text(spec, "title", 300), _text(spec, "body")
-    item = a.get("item")
+    item = c.get("item")
     if item:
         body = f"Part of #{item['number']}\n\n{body}"
     n = gh.create_issue(title, body, labels=("sia-spec",))
@@ -361,6 +382,7 @@ def _op_submit_tickets(k, a, op):
 
 
 def _op_amend(k, a, op):
+    c = _ctx(a)
     gh, dm = channel(k), decision_maker(k)
     n = _number(op, "issue")
     body = _text(op, "body")
@@ -378,8 +400,8 @@ def _op_amend(k, a, op):
     gh.comment(n, f"锁定后修改，理由：{reason}（已经决定方重新批准）")
     version = Items(k.kernel_dir).lock(n, gh.get_issue(n)["title"], body, reason)
     k.record.event("item_locked", a["id"], issue=n, version=version, reason=reason)
-    if a.get("item") and a["item"]["number"] == n:
-        a["item"]["body"] = body
+    if c.get("item") and c["item"]["number"] == n:
+        c["item"]["body"] = body
     return True, {"issue": n, "approved": True, "version": version}, f"#{n} 的修改经决定方重新批准，已重新锁定。"
 
 
@@ -447,12 +469,13 @@ def _clear_except_git(d: Path) -> None:
 
 
 def build_review_copy(k, a: dict) -> Path:
-    ws = Path(a["workspace"])
+    c = _ctx(a)
+    ws = Path(c["workspace"])
     impl, review = ws / "impl", ws / "review"
     for d in (impl, review):
         if d.is_symlink() or not d.is_dir():
             raise OpError(f"{d.name} 区不是内核建的那个目录了")
-    item = a.get("item")
+    item = c.get("item")
     tmp = k.kernel_dir / "state" / "tmp" / f"review-{a['id']}"
     if tmp.exists():
         shutil.rmtree(tmp)
@@ -506,16 +529,17 @@ def tree_digest(root: Path) -> str:
 def done_gate(k, a: dict) -> str:
     """编排方案说"做完了"时内核的核对：实现区相对基线有改动，就必须有一次审查副本，而且之后
     把关方的判定是通过、实现区自那以后没再改过。不满足返回原因（大白话），满足返回空串。"""
-    now_digest = tree_digest(Path(a["workspace"]) / "impl")
+    c = _ctx(a)
+    now_digest = tree_digest(Path(c["workspace"]) / "impl")
     if now_digest == tree_digest(_baseline_dir(k, a)):
         return ""
-    copies = [i for i, h in enumerate(a["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
+    copies = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
     if not copies:
         return "实现区有改动，但没有交给把关方审查；内核不认这次完成，按失败收尾。"
     last_copy = copies[-1]
-    if a["history"][last_copy]["data"].get("digest") != now_digest:
+    if c["history"][last_copy]["data"].get("digest") != now_digest:
         return "把关方审查之后实现区又改过，改过的内容没有经过审查；内核不认这次完成，按失败收尾。"
-    verdicts = [(h.get("result") or {}).get("verdict") for h in a["history"][last_copy + 1:]
+    verdicts = [(h.get("result") or {}).get("verdict") for h in c["history"][last_copy + 1:]
                 if h.get("role") == "reviewer" and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
     if not verdicts or verdicts[-1] != "pass":
         return "把关方没有判定通过；内核不认这次完成，按失败收尾。"

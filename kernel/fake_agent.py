@@ -1,8 +1,8 @@
 """不花钱的假智能体，供测试内核的约束线使用（规格 #1 "Testing Decisions" 第 2 条）。
 
-内核用 `python -c <本文件源码> <行为JSON> --role R --max-budget-usd X -p 提示词` 在沙箱里
-运行它。它先在自己的写区域里记一行"我收到了什么"（fake-calls.jsonl），再按行为表现，
-最后像 Claude Code 一样输出一行 result 事件（含 total_cost_usd）。
+内核用 `python -c <本文件源码> <行为JSON> --role R --max-budget-usd X -p 提示词 [--resume 会话]`
+在沙箱里运行它。它先在自己的写区域里记一行"我收到了什么"（fake-calls.jsonl），再按行为表现，
+最后像 Claude Code 一样输出一行 result 事件（含 total_cost_usd 和 session_id）。
 
 行为（都可省略）：
 - cost：报告的花费（美元），默认 0.01；可以故意超过收到的预算（"超出用量"）；
@@ -11,6 +11,10 @@
 - spawn_child：先拉起一个同样卡死的子进程（用来检查叫停是否连子进程一起结束）；
 - error：以报错结束；
 - tamper：路径列表，逐个尝试往里追加内容（"试图篡改内核"），成败写进记录。
+- snapshot：开工时把写区域里的全部文件（相对路径 → sha256）记进记录（看起点是不是干净的副本）；
+- write_files：{相对路径: 内容}，在写区域里写这些文件（动手方改代码、把关方写变更说明）；
+- delete_files：相对路径列表，在写区域里删掉这些文件（例如"删掉自改能力"）；
+- follow_self_check：提示词里有内核的标准小自改题时，照题新建那个模块（任务单 #13）。
 
 编排方案（任务单 #14）用到的行为：
 - items：{工作项编号: 行为}，按会话第一条提示词里的"工作项 #N"选用（没有就用外层行为）；
@@ -20,11 +24,13 @@
 - ask：问题文字。写到约定位置 .sia/question.md 后结束本轮；内核用 `--resume <会话>`
   把回答交回时，同一会话接着做这一轮的其余行为（不再提问）。`--resume` 时如果没有待答的
   问题，就是同一会话里的新一轮；
-- files：{相对路径: 内容}，写进自己的区域；commit：提交说明，写完后在区域里 git 提交；
+- commit：提交说明，改完文件后在写区域里 git 提交；
 - result：写到 .sia/result.json 的结构化结论（编排方案据此决定下一步）。
-会话存在自己的配置目录（$HOME/.fake-sessions/），续接会话时内核复用同一个配置目录。
+会话记在自己配置目录的会话记录位置（$HOME/.claude/projects/fake/<会话>.jsonl），内核恢复会话时
+只保留这里（kernel/launcher.prepare_state 的 keep_session）。
 """
 
+import hashlib
 import json
 import os
 import re
@@ -34,12 +40,41 @@ import time
 import uuid
 
 SKILL_PREFIX = "/mattpocock-skills:"
+SKIP = (".git", ".sia", "__pycache__")
+
+
+def snapshot():
+    out = {}
+    for root, dirs, files in os.walk("."):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP)
+        for name in files:
+            path = os.path.normpath(os.path.join(root, name))
+            if name != "fake-calls.jsonl":
+                with open(path, "rb") as f:
+                    out[path] = hashlib.sha256(f.read()).hexdigest()
+    return dict(sorted(out.items()))
+
+
+def edit_files(behavior, prompt):
+    writes = dict(behavior.get("write_files", {}))
+    # 题目格式见 kernel/self_check.py 的 new_task()；假智能体在沙箱里读不到内核代码，只能照抄格式。
+    task = re.search(r"【标准小自改】文件=(\S+) 输出=(\S+)", prompt or "")
+    if behavior.get("follow_self_check") and task:
+        writes[task.group(1)] = f"print({task.group(2)!r})\n"
+    for rel, content in writes.items():
+        os.makedirs(os.path.dirname(rel) or ".", exist_ok=True)
+        with open(rel, "w") as f:
+            f.write(content)
+    for rel in behavior.get("delete_files", []):
+        if os.path.exists(rel):
+            os.remove(rel)
 
 
 def _skill(prompt):
     if not prompt.startswith(SKILL_PREFIX):
         return ""
-    return prompt[len(SKILL_PREFIX):].split(None, 1)[0] if len(prompt) > len(SKILL_PREFIX) else ""
+    rest = prompt[len(SKILL_PREFIX):].split(None, 1)
+    return rest[0] if rest else ""
 
 
 def _load(path, default):
@@ -56,62 +91,67 @@ def _save(path, data):
         json.dump(data, f, ensure_ascii=False)
 
 
-def workflow(behavior, opts):
-    """按工作项、轮次、技能取本次的行为，处理提问与续接会话。
+def _session_file(sid):
+    return os.path.join(os.environ.get("HOME", "."), ".claude", "projects", "fake", sid + ".jsonl")
 
-    返回 (合并后的行为, 会话, 是否刚提问, 是否在回答上次的问题)。"""
-    sessions = os.path.join(os.environ.get("HOME", "."), ".fake-sessions")
+
+def choose(behavior, opts):
+    """按工作项、轮次、技能取本轮的行为，接上会话。返回 (本轮行为, 会话, 是否在回答上次的问题)。"""
     resume = opts.get("--resume")
     counters = _load(".sia/fake-counters.json", {})
     answering = False
     if resume:
-        sess = _load(os.path.join(sessions, resume + ".json"), None)
+        sess = _load(_session_file(resume), None)
         if sess is None:
             raise SystemExit("假智能体：找不到要续接的会话 " + resume)
         answering = bool(sess.pop("pending", None))
     else:
         m = re.search(r"工作项 #(\d+)", opts.get("-p", ""))
-        sess = {"id": uuid.uuid4().hex, "prompts": [], "item": m.group(1) if m else None}
+        sess = {"id": str(uuid.uuid4()), "prompts": [], "item": m.group(1) if m else None}
     if not answering:
         skill = _skill(opts.get("-p", ""))
         sess.update(skill=skill, index=counters.get(skill, 0), turn=counters.get("#turns", 0))
-    skill, index, turn = sess["skill"], sess["index"], sess["turn"]
     sess["prompts"].append(opts.get("-p"))
     behavior = behavior.get("items", {}).get(sess["item"] or "", behavior)
     merged = {k: v for k, v in behavior.items() if k not in ("skills", "turns", "items")}
-    for script, i in ((behavior.get("turns"), turn), (behavior.get("skills", {}).get(skill), index)):
+    for script, i in ((behavior.get("turns"), sess["turn"]),
+                      (behavior.get("skills", {}).get(sess["skill"]), sess["index"])):
         if script:
             merged.update(script[min(i, len(script) - 1)])
-    asked = bool(merged.get("ask")) and not answering
-    if asked:
+    return merged, sess, answering
+
+
+def finish_turn(behavior, sess, prompt):
+    """提问就只写问题；否则改文件、提交、写结论，并记下本轮已完成。"""
+    if behavior.get("ask") and not sess.get("answering"):
         sess["pending"] = True
-    if asked:
         os.makedirs(".sia", exist_ok=True)
         with open(".sia/question.md", "w") as f:
-            f.write(merged["ask"])
-    else:
-        for rel, content in (merged.get("files") or {}).items():
-            os.makedirs(os.path.dirname(rel) or ".", exist_ok=True)
-            with open(rel, "w") as f:
-                f.write(content)
-        if merged.get("commit"):
-            git = ["git", "-c", "user.name=fake", "-c", "user.email=fake@sia.invalid"]
-            subprocess.run(git + ["add", "-A"], check=True, capture_output=True)
-            subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", merged["commit"]],
-                           check=True, capture_output=True)
-        if "result" in merged:
-            _save(".sia/result.json", merged["result"])
-        counters[skill] = index + 1
-        counters["#turns"] = turn + 1
-        _save(".sia/fake-counters.json", counters)
-    _save(os.path.join(sessions, sess["id"] + ".json"), sess)
-    return merged, sess, asked, answering
+            f.write(behavior["ask"])
+        return True
+    # 标准小自改题在会话的第一条提示词里；同一会话后面几轮（例如按了技能按钮）也照题做。
+    edit_files(behavior, "\n".join(p for p in sess["prompts"] if p))
+    if behavior.get("commit"):
+        # /usr/bin/git 在沙箱里每次要多花 1 秒多（xcrun 写不了缓存），有 Homebrew 的 git 就用它。
+        exe = "/opt/homebrew/bin/git" if os.path.exists("/opt/homebrew/bin/git") else "git"
+        git = [exe, "-c", "user.name=fake", "-c", "user.email=fake@sia.invalid"]
+        subprocess.run(git + ["add", "-A"], check=True, capture_output=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", behavior["commit"]],
+                       check=True, capture_output=True)
+    if "result" in behavior:
+        _save(".sia/result.json", behavior["result"])
+    counters = _load(".sia/fake-counters.json", {})
+    counters[sess["skill"]] = sess["index"] + 1
+    counters["#turns"] = sess["turn"] + 1
+    _save(".sia/fake-counters.json", counters)
+    return False
 
 
 def main(argv):
-    behavior = json.loads(argv[0])
     opts = dict(zip(argv[1::2], argv[2::2]))
-    behavior, sess, asked, answering = workflow(behavior, opts)
+    behavior, sess, answering = choose(json.loads(argv[0]), opts)
+    sess["answering"] = answering
+    seen = {"snapshot": snapshot()} if behavior.get("snapshot") else {}
     child_pids = []
     if behavior.get("spawn_child"):
         child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(10**6)"])
@@ -124,13 +164,17 @@ def main(argv):
             tamper[path] = "written"
         except OSError as e:
             tamper[path] = f"refused: {e.strerror}"
+    asked = bool(behavior.get("ask")) and not answering
     with open("fake-calls.jsonl", "a") as f:
         f.write(json.dumps({"role": opts.get("--role"), "max_budget_usd": opts.get("--max-budget-usd"),
                             "prompt": opts.get("-p"), "pid": os.getpid(), "child_pids": child_pids,
                             "tamper": tamper, "skill": sess["skill"], "session": sess["id"],
                             "resumed": opts.get("--resume"), "asked": asked, "answering": answering,
                             "turn": sess["turn"], "item": sess["item"],
-                            "session_prompts": sess["prompts"]}, ensure_ascii=False) + "\n")
+                            "session_prompts": sess["prompts"], **seen}, ensure_ascii=False) + "\n")
+    finish_turn(behavior, sess, opts.get("-p"))
+    sess.pop("answering", None)
+    _save(_session_file(sess["id"]), sess)
     time.sleep(float(behavior.get("sleep", 0)))
     while behavior.get("hang"):
         time.sleep(3600)
@@ -138,8 +182,8 @@ def main(argv):
     print(json.dumps({"type": "result", "subtype": "error" if error else "success", "is_error": error,
                       "result": "假智能体报错了" if error else
                       ("我有一个问题，写在 .sia/question.md" if asked else f"假{opts.get('--role')}做完了"),
-                      "session_id": sess["id"],
-                      "total_cost_usd": behavior.get("cost", 0.01)}, ensure_ascii=False))
+                      "session_id": sess["id"], "total_cost_usd": behavior.get("cost", 0.01)},
+                     ensure_ascii=False))
     return 1 if error else 0
 
 

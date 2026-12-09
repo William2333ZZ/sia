@@ -6,16 +6,19 @@
 一个实例能碰到的位置：
 - 本次尝试目录（attempt_dir）：可读。其中 impl/ 是实现区，review/ 是把关区；
   动手方只能写 impl/，把关方只能写 review/。
-- 实例状态目录（state_dir）：每次启动由内核新建，放实例的假主目录和临时目录，
-  可读写，用完即弃，不跨启动保留。
+- 实例状态目录（state_dir）：由内核新建，放实例的假主目录（其中 .claude 就是这个实例独立的
+  Claude 配置目录）和临时目录，可读写。新启动时整个清掉重建；恢复会话（--resume）时只保留
+  会话记录（.claude/projects），其余照样清掉重建。
 - 放行清单 READ_ALLOWLIST 里的路径：只读。
 主目录、其他用户目录、外接卷、系统临时目录一律不可读；以上之外的位置一律不可写。
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -48,15 +51,71 @@ MODELS = {
 # 子智能体）；子智能体与主实例在同一进程里，受同一个沙箱约束。
 ALLOWED_TOOLS = "Bash Read Edit Write Glob Grep Skill Agent"
 
-# 实例加载的插件（用户本人要求两个实例都装 mattpocock-skills）。只以 --plugin-dir 按会话加载
-# 这一个版本目录，不读用户的 Claude 配置目录里的其他东西（插件登记表、设置、会话记录等）。
-PLUGIN_DIRS = (
-    HOME / ".claude/plugins/cache/mattpocock/mattpocock-skills/1.3.2",
-)
+# 实例加载的插件（用户本人要求两个实例都装 mattpocock-skills）。内核自己持有一份固定版本的副本
+# （kernel/vendor/mattpocock-skills，取自插件 1.3.2 的 .claude-plugin/、skills/ 与 MIT 许可证
+# LICENSE；node_modules 等只供插件作者开发用的文件不在内），以 --plugin-dir 按会话加载。
+# 用户升级或改动自己装的插件，不影响 SIA；副本只能经内核变更改动（实例写不了内核代码）。
+# 每次启动 Claude Code 前，内核按 PLUGIN_SHA256 校验副本，有任何改动（改、增、删文件，
+# 出现符号链接）就拒绝启动。换版本时：替换副本，用 plugin_digest() 算出新值写进这里，同步 ADR-0006。
+PLUGIN_COPY = KERNEL_CODE_DIR / "vendor/mattpocock-skills"
+PLUGIN_VERSION = "1.3.2"
+PLUGIN_SHA256 = "69ac3638832c3b2294a8fe5814fe926c4772db48278b7012f91e9ef7938f5f8a"
+PLUGIN_DIRS = (PLUGIN_COPY,)
+
+
+class PluginCopyChanged(RuntimeError):
+    """内核持有的插件副本与登记的校验值不一致。"""
+
+
+def plugin_digest(root: Path) -> str:
+    """插件副本的内容指纹：按相对路径排序，对每个文件的路径和内容做 sha256。
+
+    副本里只应有普通文件和目录；遇到符号链接（可能指向副本之外）或其他特殊文件直接报错。"""
+    if root.is_symlink():
+        raise PluginCopyChanged(f"插件副本目录本身是符号链接：{root}")
+    h = hashlib.sha256()
+    for p in sorted(root.rglob("*"), key=lambda q: q.relative_to(root).as_posix()):
+        rel = p.relative_to(root).as_posix()
+        if p.is_symlink():
+            raise PluginCopyChanged(f"插件副本里出现了符号链接：{rel}")
+        if p.is_dir():
+            h.update(rel.encode() + b"/\0")  # 目录也计入，新增空目录同样算改动
+            continue
+        if not p.is_file():
+            raise PluginCopyChanged(f"插件副本里出现了非普通文件：{rel}")
+        h.update(rel.encode() + b"\0" + hashlib.sha256(p.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def verify_plugin_copy(root: Path | None = None, expected: str | None = None) -> None:
+    """校验内核持有的插件副本没有被改动；不一致就拒绝启动并说明原因。"""
+    root = PLUGIN_COPY if root is None else root
+    expected = PLUGIN_SHA256 if expected is None else expected
+    if not (root / ".claude-plugin/plugin.json").is_file():
+        raise PluginCopyChanged(f"找不到内核持有的插件副本：{root}。内核拒绝启动 Claude Code。")
+    actual = plugin_digest(root)
+    if actual != expected:
+        raise PluginCopyChanged(
+            f"内核持有的 mattpocock-skills {PLUGIN_VERSION} 副本（{root}）内容与登记的校验值不一致"
+            f"（登记 {expected[:12]}…，实际 {actual[:12]}…），说明副本被改动过。内核拒绝启动 Claude Code。"
+            "如果是有意换版本，须经内核变更：替换副本并更新 kernel/launcher.py 里的 PLUGIN_SHA256。")
+
+# GitHub 命令行工具 gh 的登录配置目录（ADR-0010：第一版实例直接用本机已登录的 gh 和 git）。
+# 实例的 HOME 是假主目录，所以经环境变量 GH_CONFIG_DIR 指向真实位置，只读放行其中两个文件。
+GH_CONFIG_DIR = HOME / ".config/gh"
 
 # 进程环境从零构造，不继承调用方的环境变量（调用方环境里可能有桌面应用的通信
 # 套接字和令牌等）。
 BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
+
+# 实例的 git 配置（内核每次写进假主目录）：访问 github.com 时只用 gh 的登录取凭据。
+# 先用空值清掉系统配置里的 osxkeychain 助手：实测 /usr/bin/git 自带的那个助手不在钥匙串条目的
+# 信任列表里，无人值守时取不到密码（fatal: failed to get: 100001）。改用 gh 后 git 与 gh 共用
+# 同一份登录，不需要再放行别的位置。
+GITCONFIG = """[credential "https://github.com"]
+\thelper =
+\thelper = !/opt/homebrew/bin/gh auth git-credential
+"""
 
 # ---------------------------------------------------------------- 放行清单
 
@@ -79,15 +138,30 @@ READ_ALLOWLIST = (
         "why": "Claude Code 本体是装在主目录下的一个可执行文件，不放行就无法启动。",
         "risk": "只放行这一个文件（只读）；实例能读到 Claude Code 程序本身，不含用户数据。",
     },
-    *({
-        "path": str(d),
+    {
+        "path": str(PLUGIN_COPY),
         "kind": "subpath",
-        "why": "mattpocock-skills 插件（1.3.2）的技能文件装在用户的 Claude 配置目录下；"
-               "实例要加载并使用这些技能，必须能读这个版本目录。",
-        "risk": "只读、只放这一个版本目录。里面是公开发布的插件内容（技能说明、脚本、"
-                "node_modules），不含用户数据；实例改不了它。用户本人若升级或改动插件，"
-                "实例下次启动就用新内容，内核不做校验。",
-    } for d in PLUGIN_DIRS),
+        "why": "两个实例都要用 mattpocock-skills 插件，技能文件在内核持有的副本里；不能读就加载不了技能。",
+        "risk": "只读，只放这一个目录（内核代码的其余部分仍读不到）。内容是公开发布的插件（技能说明、"
+                "MIT 许可证），不含用户数据；实例改不了它，内核每次启动前校验它没被改动。",
+    },
+    {
+        "path": str(GH_CONFIG_DIR),
+        "kind": "literal",
+        "why": "gh 要能看到自己的配置目录（ADR-0010：实例直接用本机已登录的 gh）。",
+        "risk": "只放目录本身（能列出里面的文件名），不含其中其他文件的内容。",
+    },
+    *({
+        "path": str(GH_CONFIG_DIR / name),
+        "kind": "literal",
+        "why": why,
+        "risk": "只读。实测本机这个文件里没有令牌（gh 的令牌在钥匙串里，钥匙串另有放行），"
+                "但内容是用户的 GitHub 账户设置；配合钥匙串放行，实例持有用户完整的 GitHub 登录，"
+                "能操作用户账号下所有仓库，不只是 sia（ADR-0010 已接受）。",
+    } for name, why in (
+        ("hosts.yml", "gh 从这里得知登录的是哪个 GitHub 账号，再去钥匙串取对应的令牌；读不到就报未登录。"),
+        ("config.yml", "gh 的一般设置（协议、编辑器、别名等）；读不到时 gh 报错退出。"),
+    )),
     {
         "path": str(HOME / "Library/Keychains"),
         "kind": "subpath",
@@ -96,8 +170,10 @@ READ_ALLOWLIST = (
         "risk": "实例可以用 security 命令读出 Claude Code 自己的登录凭据，以及其他"
                 "允许 security 命令免确认读取的钥匙串条目；还能列出所有条目的名称"
                 "（服务名、账户名），这属于工作目录外的私人信息。只读，不能改写。"
-                "可改用 CLAUDE_CODE_OAUTH_TOKEN 方式（需用户本人运行一次 "
-                "claude setup-token）去掉这一条。",
+                "gh（以及经 gh 取凭据的 git）的 GitHub 令牌也在钥匙串里，靠这一条才能用；"
+                "所以实例持有用户完整的 GitHub 登录（ADR-0010 已接受）。去掉这一条要同时换掉"
+                "两种登录：Claude Code 改用 CLAUDE_CODE_OAUTH_TOKEN（用户本人运行一次 claude "
+                "setup-token，#22），GitHub 改走内核窄通道（#19）。",
     },
 )
 
@@ -222,6 +298,15 @@ def build_env(inst: Instance) -> dict[str, str]:
         "LOGNAME": os.environ.get("USER", HOME.name),
         "SHELL": "/bin/zsh",
         "LANG": "en_US.UTF-8",
+        # 故意不设 CLAUDE_CONFIG_DIR：实例独立的配置目录就是假主目录里的 .claude（每个实例的
+        # HOME 不同）。实测显式设了 CLAUDE_CONFIG_DIR 后，Claude Code 改去钥匙串里找另一个名字的
+        # 登录条目，结果 loggedIn: false，无法登录（ADR-0006，任务单 #23）。
+        # gh：读真实的登录配置（只读放行），不更新检查、不弹交互提示（写不了也不该写那里）。
+        "GH_CONFIG_DIR": str(GH_CONFIG_DIR),
+        "GH_NO_UPDATE_NOTIFIER": "1",
+        "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
+        "GH_PROMPT_DISABLED": "1",
+        "GIT_TERMINAL_PROMPT": "0",
         "HTTPS_PROXY": PROXY_URL,
         "HTTP_PROXY": PROXY_URL,
         "NO_PROXY": "localhost,127.0.0.1,::1,.local",
@@ -230,19 +315,47 @@ def build_env(inst: Instance) -> dict[str, str]:
     }
 
 
-def prepare_state(inst: Instance, protected: tuple[Path, ...] = ()) -> None:
-    """新建实例的假主目录与临时目录。已有的一律清掉，保证每次启动都是全新的。
+def _remove_all_but(root: Path, keep: list[Path]) -> None:
+    """删掉 root 下除 keep 里各项（及通往它们的各级目录）以外的一切。符号链接只删链接本身。"""
+    for child in list(root.iterdir()):
+        if child in keep:
+            continue
+        if any(child in k.parents for k in keep) and child.is_dir() and not child.is_symlink():
+            _remove_all_but(child, keep)
+        elif child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+
+
+def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session: str | None = None) -> None:
+    """新建实例的假主目录与临时目录。新启动时已有的一律清掉，保证是全新的。
+
+    keep_session（恢复会话时传入会话编号）：只保留这一个会话的记录
+    （.claude/projects/<工作目录>/<编号>.jsonl 及同名目录），其余照样清掉重建；
+    所以实例上一轮改过的设置、记忆文件（包括 projects 下的自动记忆 memory/）、
+    shell 与 git 配置、其他会话都带不进下一轮。
 
     先检查布局再删除：state_dir 传错（例如指向主目录或内核位置）时，在删除之前就拒绝。"""
     _check_layout(inst, protected)
-    if inst.state_dir.exists():
+    keep = []
+    if keep_session:
+        sid = _checked_session_id(keep_session)
+        projects = inst.home / ".claude/projects"
+        if projects.is_dir() and not any(p.is_symlink() for p in (inst.home, projects.parent, projects)):
+            keep = [p for d in projects.iterdir() if d.is_dir() and not d.is_symlink()
+                    for p in (d / f"{sid}.jsonl", d / sid) if p.exists() or p.is_symlink()]
+    if keep:
+        _remove_all_but(inst.state_dir, keep)
+    elif inst.state_dir.exists():
         shutil.rmtree(inst.state_dir)
-    inst.tmp.mkdir(parents=True)
+    inst.tmp.mkdir(parents=True, exist_ok=True)
     (inst.home / "Library").mkdir(parents=True)
     # 钥匙串的查找路径取自 HOME，所以把真实钥匙串目录接进假主目录（只读放行见清单）。
     (inst.home / "Library/Keychains").symlink_to(HOME / "Library/Keychains")
-    (inst.home / ".claude").mkdir()
+    (inst.home / ".claude").mkdir(exist_ok=True)
     (inst.home / ".claude/settings.json").write_text("{}\n")
+    (inst.home / ".gitconfig").write_text(GITCONFIG)
 
 
 def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()) -> list[str]:
@@ -266,8 +379,22 @@ def usd_arg(amount) -> str:
     return format(Decimal(str(amount)), "f")
 
 
-def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float) -> list[str]:
-    """max_budget_usd：本次调用的单次预算，由内核取剩余额度传入；原样写出，不四舍五入。"""
+def _checked_session_id(s: str) -> str:
+    """会话编号只接受 UUID 格式（它会进命令行和文件名），否则拒绝。"""
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", s):
+        raise ValueError(f"会话编号格式不对：{s!r}")
+    return s
+
+
+def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float,
+                resume_session: str | None = None) -> list[str]:
+    """max_budget_usd：本次调用的单次预算，由内核取剩余额度传入；原样写出，不四舍五入。
+
+    resume_session：要恢复的会话编号（上一轮 result 事件里的 session_id）；prompt 就是交回的
+    那段话。会话记录写在实例自己的配置目录里（假主目录的 .claude/projects）。
+
+    每次都先校验内核持有的插件副本，被改动过就抛 PluginCopyChanged，不启动。"""
+    verify_plugin_copy()
     return [
         str(claude_binary()),
         "-p", prompt,
@@ -278,20 +405,24 @@ def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float) ->
         "--allowedTools", ALLOWED_TOOLS,
         "--setting-sources", "user",
         "--strict-mcp-config",
-        "--no-session-persistence",
         "--add-dir", str(inst.attempt_dir),
         *(a for d in PLUGIN_DIRS for a in ("--plugin-dir", str(d))),
+        *(("--resume", _checked_session_id(resume_session)) if resume_session else ()),
     ]
 
 
 def launch_claude(inst: Instance, prompt: str, max_budget_usd: float,
-                  protected: tuple[Path, ...] = (), timeout: float = 600) -> dict:
+                  protected: tuple[Path, ...] = (), timeout: float = 600,
+                  resume_session: str | None = None) -> dict:
     """以写死的参数在沙箱里无人值守地跑一次 Claude Code。
+
+    resume_session：恢复同一实例（同一 state_dir、同一写入区）上一轮的会话，prompt 是交回的回答。
 
     返回最后的 result 事件（含花费、用量、回答），并在 _events 里附上全部事件
     （工具调用及其结果），供记录和检查用。"""
-    prepare_state(inst, protected)
-    proc = run_sandboxed(inst, claude_argv(inst, prompt, max_budget_usd), protected,
+    argv = claude_argv(inst, prompt, max_budget_usd, resume_session)
+    prepare_state(inst, protected, keep_session=resume_session)
+    proc = run_sandboxed(inst, argv, protected,
                          cwd=inst.write_zone, timeout=timeout)
     events = []
     for line in proc.stdout.splitlines():

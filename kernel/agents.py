@@ -71,10 +71,7 @@ class ClaudeCodeAdapter:
 
     def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
              resume: str | None = None) -> list[str]:
-        argv = launcher.claude_argv(inst, prompt, max_budget_usd)
-        # 占位：真实会话的保存与恢复由任务单 #23 实现（启动参数目前仍带 --no-session-persistence，
-        # 所以这里的 --resume 在 #23 之前找不到会话，调用会以报错收尾）。
-        return argv + ["--resume", resume] if resume else argv
+        return launcher.claude_argv(inst, prompt, max_budget_usd, resume)
 
     def parse(self, stdout: str, exit_code: int) -> CallOutcome:
         return parse_claude_json(stdout, exit_code)

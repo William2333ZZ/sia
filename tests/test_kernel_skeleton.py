@@ -33,6 +33,16 @@ LIMITS = {"per_attempt_usd": 1.0, "per_attempt_minutes": 5, "total_usd": 10.0}
 ONE_PASS_ORCHESTRATOR = REPO / "tests" / "fixtures" / "one_pass_orchestrator"
 
 
+def _reviewer_passes_by_default(behaviors: dict) -> dict:
+    """内核只认"把关方判定通过"的完成（任务单 #14）；这些测试看的是内核的其他约束线，
+    所以没写明时让假把关方判定通过。"""
+    behaviors = dict(behaviors)
+    reviewer = dict(behaviors.get("reviewer", {}))
+    reviewer.setdefault("result", {"verdict": "pass"})
+    behaviors["reviewer"] = reviewer
+    return behaviors
+
+
 class Home:
     """一个临时的 SIA 主目录：内核配置、交付记录和工作区都在里面。"""
 
@@ -51,7 +61,7 @@ class Home:
     def write_config(self, limits: dict | None = None, behaviors: dict | None = None,
                      **extra) -> None:
         cfg = {"limits": dict(LIMITS if limits is None else limits),
-               "agent": {"adapter": "fake", "behaviors": behaviors or {}}}
+               "agent": {"adapter": "fake", "behaviors": _reviewer_passes_by_default(behaviors or {})}}
         cfg.setdefault("sia_code_dir", str(ONE_PASS_ORCHESTRATOR))
         cfg.update(extra)
         self.config.parent.mkdir(parents=True, exist_ok=True)
@@ -519,6 +529,8 @@ print(json.dumps({{"done": {{"ok": True, "summary": "我什么都没做"}}}}))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((k / "config.json").read_bytes(), before)
         for name, data in self.kernel_files().items():
+            if name.startswith("versions/") and "/tree/" in name or name.startswith("state/baselines/"):
+                continue  # 版本库原样存着 SIA 的代码（含上面这段编排方案的源码），不算被篡改（#13）
             self.assertNotIn("被编排方案篡改".encode(), data, name)
 
 

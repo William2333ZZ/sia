@@ -65,6 +65,8 @@ ROLE_BRIEF = {
 你可以请求的技能：{", ".join(s for s, r in SKILL_ROLES.items() if r == IMPLEMENTER)}。
 mattpocock-skills 的"已有项目"指引供参考：新功能先 grill-with-docs，小的直接 implement，大的 to-spec →
 to-tickets → implement；明确的小改动 tdd；疑难故障 diagnosing-bugs；PR 描述用 pr。
+几件事互不相干时，你可以派出子智能体分头做（例如用 implement-spec），最后合成实现区里的同一份改动，
+再统一交给把关方；分不分、分几路，由你判断。
 你的计划、笔记和自我说明只写在 .sia/ 目录里，不要写进仓库文件。改动要提交到实现区的 git。
 实现区有改动时，只有把关方审查通过才算完成：做好了就交给把关方；审查不通过，你会收到结论原文。
 {PROTOCOL}""",
@@ -103,7 +105,9 @@ def _review_prompt(item: dict | None, work: str) -> str:
     return slash("code-review",
                  f"审查 {REVIEW_COPY}/ 目录里的仓库：从提交\"基线\"到 HEAD 的改动。\n{criteria}\n"
                  f"{ROLE_BRIEF[REVIEWER]}\n把结论写进 .sia/result.json："
-                 "{\"verdict\": \"pass\" 或 \"fail\", \"report\": \"审查结论全文\"}。")
+                 "{\"verdict\": \"pass\" 或 \"fail\", \"report\": \"审查结论全文\"}。"
+                 "判定通过时，在把关区根目录写 change-note.md：给决定方看的大白话变更说明"
+                 "（改了什么、为什么改、证据是什么）；没有它，内核不会换上新版本。")
 
 
 WRAPUP = """\
@@ -121,8 +125,9 @@ def decide(msg: dict) -> dict:
     if not h:
         return _next(IMPLEMENTER, "work", f"{ROLE_BRIEF[IMPLEMENTER]}\n\n要做的工作：\n{work}", False)
     last = h[-1]
-    if not last.get("ok"):
+    if not last.get("ok") and not last.get("kernel"):
         return _done(False, f"\"{last.get('step')}\"这一步没有完成：{last.get('output', '')}")
+    # 内核没有照办的请求（例如修改锁定内容没写理由、决定方没批准）交回给提出的一方，由它决定怎么办。
     wrapping = _wrapup(h)
     if last.get("kernel"):
         if last["kernel"] == "review_copy":
