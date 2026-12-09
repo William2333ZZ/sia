@@ -1,3 +1,5 @@
+> 第二轮（带材料、用补过的角色说明重做）见 [triage-rehearsal-2.md](triage-rehearsal-2.md)；本文数字不改。
+
 # 分诊演练：只凭角色说明对 20 个真实案例作决定
 
 演练的是 [triage-role.md](../agents/triage-role.md)（连同 [decision-policy.md](../agents/decision-policy.md)、[goal.md](../goal.md)）够不够一个分诊 Agent 用。本文不改这两份说明，只记结果。

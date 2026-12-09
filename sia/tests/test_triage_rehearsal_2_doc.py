@@ -1,0 +1,214 @@
+"""docs/research/triage-rehearsal-2.md：只核对报告的结构，以及逐条表与汇总数字是否自洽。
+不写死任何具体数字：所有数字都从逐条表里数出来，再去正文里找对应的算式。"""
+
+import json
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+DOC = (ROOT / "docs" / "research" / "triage-rehearsal-2.md").read_text(encoding="utf-8")
+ROUND1_PATH = ROOT / "docs" / "research" / "triage-rehearsal.md"
+ROUND1 = ROUND1_PATH.read_text(encoding="utf-8")
+POLICY = (ROOT / "docs" / "agents" / "decision-policy.md").read_text(encoding="utf-8")
+ROLE = (ROOT / "docs" / "agents" / "triage-role.md").read_text(encoding="utf-8")
+CASES = json.loads((ROOT / "sia" / "tests" / "decision_cases_full.json").read_text(encoding="utf-8"))["cases"]
+
+CAUSES = {"说明没写清", "规则缺口", "真实决定与规则不符", "缺材料"}
+SECTIONS = ["## 做法", "## 逐条", "## 一致率", "## “缺材料”占多少、各缺哪一样",
+            "## 角色说明仍没说清的地方", "## 第一轮报告里已知的两处问题", "## 给内核的结论"]
+MISSING = re.compile(r"^缺材料：(.+?) / ")
+
+
+def pct(a, b):
+    return f"{a}/{b} = {int(a * 100 / b + 0.5)}%"
+
+
+def rows():
+    table = DOC.partition("## 逐条")[2].partition("\n说明：")[0]
+    out = []
+    for ln in table.splitlines():
+        m = re.match(r"\| (\d+)(\*?)(?:（[^）]*）)? \|", ln)
+        if not m:
+            continue
+        cells = [c.strip() for c in ln.strip().strip("|").split(" | ")]
+        assert len(cells) == 7, ln
+        out.append({"id": int(m.group(1)), "star": bool(m.group(2)), "mine": cells[2],
+                    "strict": cells[4], "wide": cells[5], "cause": cells[6], "line": ln})
+    return out
+
+
+R = rows()
+FIRST20 = R[:20]
+COMPARABLE = [r for r in R if r["strict"] != "—"]
+
+
+def agree(rs, key):
+    return sum(r[key] == "是" for r in rs)
+
+
+def answered(rs):
+    return [r for r in rs if not r["mine"].startswith("缺材料")]
+
+
+class Structure(unittest.TestCase):
+    def test_sections_present_in_order(self):
+        pos = [DOC.find(s) for s in SECTIONS]
+        self.assertTrue(all(p >= 0 for p in pos), pos)
+        self.assertEqual(pos, sorted(pos))
+
+    def test_round1_file_points_to_round2_on_first_line(self):
+        self.assertIn("triage-rehearsal-2.md", ROUND1.splitlines()[0])
+
+    def test_30_rows_unique(self):
+        self.assertEqual(len(R), 30)
+        self.assertEqual(len({r["id"] for r in R}), 30)
+
+    def test_first_20_are_same_sample_as_round1(self):
+        with_reason = sorted((c for c in CASES if c["reason"] != "无记录"), key=lambda c: c["issue"])
+        want = [with_reason[round(i * (len(with_reason) - 1) / 19)]["issue"] for i in range(20)]
+        self.assertEqual([r["id"] for r in FIRST20], want)
+        # 第一轮文件里的 20 条也是这 20 条
+        r1 = re.findall(r"^\| (\d+) \|", ROUND1.partition("## 逐条")[2].partition("\n说明：")[0], flags=re.M)
+        self.assertEqual([int(x) for x in r1], want)
+
+    def test_extra_10_are_new_and_exist(self):
+        first = {r["id"] for r in FIRST20}
+        known = {c["issue"] for c in CASES}
+        for r in R[20:]:
+            self.assertNotIn(r["id"], first)
+            self.assertIn(r["id"], known)
+
+    def test_no_reason_cases_marked(self):
+        by_id = {c["issue"]: c for c in CASES}
+        for r in R:
+            if by_id[r["id"]]["reason"] == "无记录":
+                head = r["line"].split(" | ")[0]
+                self.assertTrue("弱对照" in head or "无真实决定" in head, head)
+
+    def test_causes_are_from_fixed_set_and_consistent(self):
+        for r in R:
+            if r["strict"] == "—":
+                self.assertEqual((r["wide"], r["cause"]), ("—", "无对照"))
+                continue
+            self.assertIn(r["strict"], ("是", "否"))
+            self.assertIn(r["wide"], ("是", "否"))
+            if r["strict"] == "是":
+                self.assertEqual(r["wide"], "是", r["line"])
+                self.assertEqual(r["cause"], "无", r["line"])
+            else:
+                parts = set(r["cause"].split("＋"))
+                self.assertTrue(parts and parts <= CAUSES, r["line"])
+
+    def test_missing_material_rows_are_not_agreement(self):
+        for r in R:
+            if r["mine"].startswith("缺材料"):
+                self.assertRegex(r["mine"], MISSING)
+                self.assertEqual((r["strict"], r["wide"]), ("否", "否") if r["strict"] != "—" else ("—", "—"))
+
+    def test_star_marks_match_named_in_policy_or_role(self):
+        text = POLICY + ROLE
+        for r in R:
+            named = re.search(rf"#{r['id']}(?!\d)", text) is not None
+            self.assertEqual(r["star"], named, r["id"])
+
+    def test_table_decisions_equal_blind_decisions_section(self):
+        sec = DOC.partition("## 决定（盲做，原文）")[2].partition("\n---\n")[0]
+        blind = {}
+        for blk in re.split(r"^## #", sec, flags=re.M)[1:]:
+            n = int(blk.split("\n")[0])
+            blind[n] = re.search(r"^决定：(.+)$", blk, flags=re.M).group(1).strip()
+        self.assertEqual(set(blind), {r["id"] for r in R})
+        for r in R:
+            self.assertEqual(r["mine"].rsplit(" / ", 1)[0], blind[r["id"]], r["id"])
+
+    def test_materials_table_covers_same_30(self):
+        sec = DOC.partition("## 材料")[2].partition("## 决定")[0]
+        ids = [int(x) for x in re.findall(r"^\| (\d+) \|", sec, flags=re.M)]
+        self.assertEqual(ids, [r["id"] for r in R])
+
+    def test_decision_kinds_are_from_policy_list(self):
+        kinds = POLICY.partition("**决定种类**：")[2].partition("\n")[0]
+        kinds = [k.strip() for k in kinds.split("|")]
+        for r in R:
+            first = r["mine"].split(" / ")[0]
+            self.assertTrue(any(first.startswith(k.split("：")[0].split(" ")[0]) for k in kinds), first)
+
+
+class Numbers(unittest.TestCase):
+    """汇总数字必须和逐条表数出来的一致。"""
+
+    def test_rate_table(self):
+        a20 = answered(FIRST20)
+        a30 = answered(COMPARABLE)
+        for text in [
+            pct(agree(FIRST20, "strict"), len(FIRST20)),
+            pct(agree(FIRST20, "wide"), len(FIRST20)),
+            pct(agree(COMPARABLE, "strict"), len(COMPARABLE)),
+            pct(agree(COMPARABLE, "wide"), len(COMPARABLE)),
+            pct(agree(a20, "strict"), len(a20)),
+            pct(agree(a20, "wide"), len(a20)),
+            pct(agree(a30, "strict"), len(a30)),
+            pct(agree(a30, "wide"), len(a30)),
+        ]:
+            self.assertIn(text, DOC)
+
+    def test_rate_table_rows_in_order(self):
+        sec = DOC.partition("## 一致率")[2].partition("\n怎么算")[0]
+        rows_ = [ln for ln in sec.splitlines() if ln.startswith("| ") and "---" not in ln][1:]
+        want = [
+            (agree(FIRST20, "strict"), len(FIRST20), agree(FIRST20, "wide"), len(FIRST20)),
+            None,  # 第一轮原数，不核对
+            (agree(COMPARABLE, "strict"), len(COMPARABLE), agree(COMPARABLE, "wide"), len(COMPARABLE)),
+            (agree(answered(FIRST20), "strict"), len(answered(FIRST20)),
+             agree(answered(FIRST20), "wide"), len(answered(FIRST20))),
+            (agree(answered(COMPARABLE), "strict"), len(answered(COMPARABLE)),
+             agree(answered(COMPARABLE), "wide"), len(answered(COMPARABLE))),
+        ]
+        self.assertEqual(len(rows_), len(want))
+        for ln, w in zip(rows_, want):
+            if w:
+                self.assertIn(pct(w[0], w[1]), ln)
+                self.assertIn(pct(w[2], w[3]), ln)
+
+    def test_missing_material_totals(self):
+        miss = [r for r in R if r["mine"].startswith("缺材料")]
+        self.assertIn(pct(len(miss), len(R)), DOC)
+        self.assertIn(pct(len([r for r in FIRST20 if r["mine"].startswith("缺材料")]), 20), DOC)
+
+    def test_missing_material_breakdown(self):
+        miss = [MISSING.match(r["mine"]).group(1) for r in R if r["mine"].startswith("缺材料")]
+        sec = DOC.partition("各缺哪一样")[2].partition("这是给内核的清单")[0]
+        listed = dict(re.findall(r"^- (.+?)：(\d+) 条$", sec, flags=re.M))
+        self.assertEqual({k: int(v) for k, v in listed.items()},
+                         {k: miss.count(k) for k in set(miss)})
+        self.assertEqual(sum(int(v) for v in listed.values()), len(miss))
+
+    def test_cause_counts_cover_all_disagreements(self):
+        for r in COMPARABLE:
+            if r["strict"] == "否":
+                self.assertNotEqual(r["cause"], "无")
+
+
+class KnownProblems(unittest.TestCase):
+    def test_both_known_problems_addressed(self):
+        sec = DOC.partition("## 第一轮报告里已知的两处问题")[2].partition("## 给内核的结论")[0]
+        self.assertIn("### (1)", sec)
+        self.assertIn("### (2)", sec)
+        for n in ("#155", "#180", "规则 F", "N 的例子", "ee99f53"):
+            self.assertIn(n, sec)
+
+    def test_round1_answers_for_155_180_are_wrong_in_round1_table(self):
+        # 第 (1) 点的前提：第一轮逐条表里这两条确实是“否”。
+        for n in (155, 180):
+            m = re.search(rf"^\| {n} \|.*\| 否 \|$", ROUND1.partition("## 逐条")[2].partition("\n说明：")[0], flags=re.M)
+            self.assertIsNotNone(m, n)
+
+    def test_round1_numbers_not_edited(self):
+        # 第一轮文件只多一行指向：去掉首行后仍是原来的标题开头。
+        self.assertTrue(ROUND1.splitlines()[1] == "" or ROUND1.splitlines()[1].startswith("# "))
+        self.assertIn("# 分诊演练：只凭角色说明对 20 个真实案例作决定", ROUND1)
+
+
+if __name__ == "__main__":
+    unittest.main()
