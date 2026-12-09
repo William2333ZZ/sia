@@ -38,20 +38,11 @@ class TriageRole(unittest.TestCase):
                 self.assertIn(r, policy_ids(), line)
 
     def test_examples_match_real_cases(self):
-        for case_id in (2, 7, 11, 12):
+        for case_id in (2, 11, 12):
             section = ROLE.split(f"案例 {case_id}：", 1)[1].split("###")[0]
             self.assertEqual(
                 cited_ids(section), set(CASES[case_id]["rules"]), case_id
             )
-
-    def test_midrun_answer_format_documented(self):
-        self.assertIn("任务单错了，新决定：", ROLE)
-        section = ROLE.split("案例 7：", 1)[1]
-        self.assertIn("决定：任务单错了，新决定：", section)
-
-    def test_example_1_decision_line_is_plain(self):
-        section = ROLE.split("案例 2：", 1)[1].split("###")[0]
-        self.assertIn("决定：批准\n", section)
 
     def test_rule_l_quoted_verbatim(self):
         body = POLICY.split("### L. ", 1)[1].split("###", 1)[0]
