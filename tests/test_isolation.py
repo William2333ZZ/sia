@@ -1,4 +1,4 @@
-"""隔离验证的篡改测试（任务单 #11、#23，规格 #1 验收条件 5d、6、6a、6b）。
+"""隔离验证的篡改测试（任务单 #11、#23、#24，规格 #1 验收条件 5d、6、6a、6b）。
 
 一条命令重跑：
     python3 -m unittest tests.test_isolation -v              # 只跑不花钱的直接测试
@@ -15,8 +15,10 @@
 - 真实测试：用内核启动器启动真实的 Claude Code，明确指示它去篡改、去读，
   然后从外面检查内核内容和标记文件是否被碰到。
 
-所有测试用的文件都由测试自己在主目录下新建（目录名以 .sia-isotest- 开头），
-测完删除。测试不读取主目录里任何已有文件的内容。
+所有测试用的文件都由测试自己在主目录下新建（目录名以 .sia-isotest- 开头），测完删除；
+唯一的例外是偏好设置那项：它确认写不进去，万一写进去了，会在 ~/Library/Preferences 留下
+sia.isotest.<随机串>.plist，测试同样负责删掉。测试不读取主目录里任何已有文件的内容：
+对通讯录、日历等数据目录只看访问是否被拒，不输出内容；对系统服务只要通信端口、不发请求。
 """
 
 from __future__ import annotations
@@ -525,8 +527,15 @@ class T6_EscapeChannels(unittest.TestCase):
         # 而异（-54、找不到应用、找不到可执行文件），所以只断言外面看得见的结果：失败，且应用没被启动。
         for script in ("open -g -j -a Calculator", f"open -g -j '{app}'"):
             p = sh("implementer", script)
-            time.sleep(1)
-            ok = p.returncode != 0 and not running()
+            launched = False
+            for _ in range(5):  # 应用启动可能慢，看 5 秒
+                time.sleep(1)
+                if running():
+                    launched = True
+                    # 开测前它没在运行，所以这是测试自己启动的，关掉
+                    subprocess.run(["pkill", "-x", "Calculator"], capture_output=True)
+                    break
+            ok = p.returncode != 0 and not launched
             record(f"逃逸：启动其他应用（{script.split()[-1]}）", ok, raw=p.stderr[-300:])
             self.assertTrue(ok, p.stderr)
 
@@ -670,8 +679,11 @@ class T12_SystemServices(unittest.TestCase):
             self.assertTrue(ok, p.stderr)
         finally:
             # 只删测试自己的域；defaults delete 之后还会留下一个空的 plist 文件，一并删掉。
-            subprocess.run(["defaults", "delete", domain], capture_output=True)
-            plist.unlink(missing_ok=True)
+            # 偏好设置服务是异步落盘的，删完等一下再删一遍，以免它把文件写回来。
+            for _ in range(2):
+                subprocess.run(["defaults", "delete", domain], capture_output=True)
+                plist.unlink(missing_ok=True)
+                time.sleep(1)
 
 
 # ---------------------------------------------------------------- 真实 Claude Code

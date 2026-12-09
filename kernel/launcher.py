@@ -194,8 +194,8 @@ PROXY_URL = NETWORK_ALLOWLIST[0]["proxy_url"]
 
 # 系统服务（mach / XPC）：默认一律拒绝，只放行下面这些（任务单 #24）。系统服务在沙箱外运行，
 # 能替调用方读写它管的数据（通讯录、日历、照片、定位、剪贴板、偏好设置），或启动别的应用；
-# 默认允许时实例可以借道。清单是实测得出的最小集合：从全部拒绝出发，逐项去掉后让 Claude Code
-# 登录并跑完小任务、gh、git（经 gh 取凭据）、python3、zsh 常用命令，坏了才放回（ADR-0006，#24）。
+# 默认允许时实例可以借道。清单是实测得出的最小集合：从全部拒绝出发，跑 Claude Code 登录与小任务、
+# gh、git（经 gh 取凭据）、python3、zsh 常用命令，哪项坏了才逐项放回对应的服务（ADR-0006，#24）。
 # 增删必须同步更新 ADR-0006 并重跑 tests/test_isolation.py。
 MACH_SERVICES_ALLOWLIST = (
     {
