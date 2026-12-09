@@ -42,6 +42,7 @@ KERNEL_VISIBLE = (
     "docs/adr/0012-orchestration-trusts-the-instances-kernel-holds-the-bottom-lines.md",
     "docs/adr/0013-rules-sink-into-structure-and-checks-prose-last.md",
     "docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md",
+    "docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md",
     "docs/research/lauren-tan-engineering-philosophy.md",
     # 仓库的 git 忽略规则：实例在实现区里自己用 git 时也照它办（内核建基线和审查副本用强制添加，不受它影响）。
     ".gitignore",
