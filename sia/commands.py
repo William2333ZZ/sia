@@ -87,6 +87,7 @@ def _read_data(data):
         cost = raw.get("cost_usd")
         versions.append({**raw,
                          "version": _version_number(raw.get("version")),
+                         "current": raw.get("current") is True,
                          "installed_at": installed_at if isinstance(installed_at, str) else "",
                          "summary": summary if isinstance(summary, str) else "",
                          "cost_usd": "" if cost is None else str(cost)})
@@ -194,7 +195,7 @@ def list_versions(args, data):
     print(f"SIA 一共有 {total} 个版本{'：' if versions else '。'}")
     if bad_count:
         print(_version_warning(bad_count))
-    flagged = [v for v in versions if v.get("current")]
+    flagged = [v for v in versions if v["current"]]
     running = flagged[-1] if flagged else None
     for v in versions:
         mark = "（现在正在运行的就是这一版）" if v is running else ""
