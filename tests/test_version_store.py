@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 
 from kernel import query
-from tests.test_kernel_skeleton import REPO, Home
+from tests.test_kernel_skeleton import ONE_PASS_ORCHESTRATOR, Home
 
 NOTE = "# 加了一条打招呼的命令\n\n改了什么：新增 sia/greet.py。为什么：决定方要求。证据：测试通过。"
 GOOD_IMPL = {"write_files": {"sia/greet.py": "print('你好')\n"}, "follow_self_check": True}
@@ -86,7 +86,7 @@ class BrickedCandidateTest(VersionTestCase):
         self.assertEqual(self.current(), 1)
 
     def test_running_version_files_are_untouched_by_a_rejected_candidate(self):
-        before = tree_digest(REPO / "sia")
+        before = tree_digest(ONE_PASS_ORCHESTRATOR)  # 第 1 版的种子（Home 默认用这份编排方案）
         self.configure({"delete_files": ["sia/orchestrate.py"], "write_files": {"sia/domain.py": "坏了"},
                         "follow_self_check": True})
         self.home.sia("run", "改坏它")

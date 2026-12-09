@@ -33,6 +33,7 @@ class CallOutcome:
     ok: bool
     cost_usd: Decimal
     output: str
+    session_id: str = ""  # 会话号，提问通道用它把回答交回同一会话（任务单 #14）
 
 
 usd_arg = launcher.usd_arg
@@ -53,13 +54,14 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
     cost = final.get("total_cost_usd", 0)
     cost = cost if isinstance(cost, Decimal) else Decimal(str(cost or 0))
     ok = exit_code == 0 and not final.get("is_error", False)
-    return CallOutcome(ok, cost, str(final.get("result") or ""))
+    return CallOutcome(ok, cost, str(final.get("result") or ""), str(final.get("session_id") or ""))
 
 
 class Adapter(Protocol):
     name: str
 
-    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal) -> list[str]: ...
+    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+             resume: str | None = None) -> list[str]: ...
 
     def parse(self, stdout: str, exit_code: int) -> CallOutcome: ...
 
@@ -67,8 +69,9 @@ class Adapter(Protocol):
 class ClaudeCodeAdapter:
     name = "claude-code"
 
-    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal) -> list[str]:
-        return launcher.claude_argv(inst, prompt, max_budget_usd)
+    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+             resume: str | None = None) -> list[str]:
+        return launcher.claude_argv(inst, prompt, max_budget_usd, resume)
 
     def parse(self, stdout: str, exit_code: int) -> CallOutcome:
         return parse_claude_json(stdout, exit_code)
@@ -81,11 +84,13 @@ class FakeAdapter:
     def __init__(self, behaviors: dict) -> None:
         self.behaviors = behaviors
 
-    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal) -> list[str]:
+    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+             resume: str | None = None) -> list[str]:
         # 沙箱里读不到仓库目录，所以把假智能体的源码直接作为 -c 参数交给 Python。
         return [sys.executable, "-I", "-c", FAKE_AGENT_SOURCE.read_text(),
                 json.dumps(self.behaviors.get(inst.role, {})),
-                "--role", inst.role, "--max-budget-usd", usd_arg(max_budget_usd), "-p", prompt]
+                "--role", inst.role, "--max-budget-usd", usd_arg(max_budget_usd), "-p", prompt,
+                *(("--resume", resume) if resume else ())]
 
     def parse(self, stdout: str, exit_code: int) -> CallOutcome:
         return parse_claude_json(stdout, exit_code)

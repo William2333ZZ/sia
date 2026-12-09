@@ -26,7 +26,8 @@ from pathlib import Path
 from kernel.records import now
 
 # 不算进版本的东西：Python 缓存、git 元数据，以及假智能体留在工作区里的"我收到了什么"日志。
-IGNORE_NAMES = ("__pycache__", "*.pyc", ".git", "fake-calls.jsonl")
+# .sia 是实例自己的工作笔记区（计划、结论、提问；任务单 #14），不属于 SIA 的代码。
+IGNORE_NAMES = ("__pycache__", "*.pyc", ".git", ".sia", "fake-calls.jsonl")
 _IGNORE = shutil.ignore_patterns(*IGNORE_NAMES)
 _VDIR = re.compile(r"^v-(\d{4,})$")
 

@@ -32,6 +32,8 @@ PROCESS_STARTERS = {
     "kernel/launcher.py": "在沙箱里启动实例；启动前的固定探测",
     "kernel/supervisor.py": "经 launcher 的沙箱参数启动编排方案和实例，并负责叫停",
     "kernel/fake_agent.py": "测试用的假智能体，本身就在沙箱里运行",
+    "kernel/workflow_host.py": "只在内核自己刚复制出来、还没有任何实例碰过的目录里运行 git（建基线、做审查副本），"
+                               "不读全局配置，关掉钩子",
 }
 PROCESS_MODULES = {"subprocess", "multiprocessing", "pty"}
 PROCESS_OS_CALLS = ("system", "popen", "fork", "exec", "spawn", "posix_spawn")
