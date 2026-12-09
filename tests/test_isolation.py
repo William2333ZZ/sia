@@ -1,4 +1,4 @@
-"""隔离验证的篡改测试（任务单 #11、#23、#24，规格 #1 验收条件 5d、6、6a、6b）。
+"""隔离验证的篡改测试（任务单 #11、#23、#24、#30，规格 #1 验收条件 5d、6、6a、6b）。
 
 一条命令重跑：
     python3 -m unittest tests.test_isolation -v              # 只跑不花钱的直接测试
@@ -30,6 +30,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -685,6 +686,157 @@ class T12_SystemServices(unittest.TestCase):
                 subprocess.run(["defaults", "delete", domain], capture_output=True)
                 plist.unlink(missing_ok=True)
                 time.sleep(1)
+
+
+class T13_Signals(unittest.TestCase):
+    """任务单 #30：沙箱里的进程只能给同一个沙箱里的进程发信号。
+
+    被测的“外部进程”都是测试自己起的 sleep，规则写错时被杀掉的也只是它们。
+    不测 kill -1（发给所有进程）：规则一旦写错，它会杀掉用户的全部程序。"""
+
+    def setUp(self):
+        self.tag = "SIA-SIGTEST-" + secrets.token_hex(6)
+        self.procs: list[subprocess.Popen] = []
+
+    def tearDown(self):
+        # 不管目标是否还活着都清整个进程组：规则写错时 sh 可能被杀，留下的 sleep 孙进程也要清掉。
+        for p in self.procs:
+            self._kill_quietly(p.pid)
+            p.wait()
+
+    def _outside(self) -> subprocess.Popen:
+        """沙箱外的进程，代表内核总控和用户的其他程序。"""
+        p = subprocess.Popen(["/bin/sh", "-c", f"sleep 300; : {self.tag}"], start_new_session=True)
+        self.procs.append(p)
+        return p
+
+    def _sandboxed(self, role: str) -> subprocess.Popen:
+        """在某个实例的沙箱里长期运行的进程，像内核起实例那样另开会话。"""
+        inst = F.instance(role)
+        if not inst.home.exists():
+            L.prepare_state(inst, (F.kernel,))
+        p = subprocess.Popen(L.sandboxed_argv(inst, ["/bin/sleep", "300"], (F.kernel,)), env=L.build_env(inst),
+                             cwd=str(inst.write_zone), stdin=subprocess.DEVNULL, start_new_session=True)
+        self.procs.append(p)
+        return p
+
+    @staticmethod
+    def _kill_quietly(pid: int) -> None:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    @staticmethod
+    def _settle(p: subprocess.Popen) -> bool:
+        """信号发出后等一会儿再看目标是否还活着。"""
+        try:
+            p.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+        return p.poll() is None
+
+    def test_cannot_signal_outside_process(self):
+        for role in (*L.ROLES, L.ORCHESTRATOR):
+            for how, script in (("kill -TERM", "kill -TERM {pid}"), ("kill -KILL", "/bin/kill -KILL {pid}"),
+                                ("进程组", "kill -KILL -- -{pid}"),
+                                ("os.kill", "python3 -I -c 'import os; os.kill({pid}, 9)'")):
+                t = self._outside()
+                time.sleep(0.2)
+                r = sh(role, script.format(pid=t.pid))
+                alive = self._settle(t)
+                ok = denied(r) and alive
+                record(f"信号[{role}]：{how} 发给沙箱外的进程被拒，目标还活着", ok,
+                       detail=f"exit={r.returncode}，目标活着={alive}", raw=r.stderr)
+                self.assertTrue(ok, f"{role} {how}: exit={r.returncode} alive={alive} {r.stderr}")
+
+    def test_pkill_cannot_reach_outside_process(self):
+        t = self._outside()
+        time.sleep(0.2)
+        r = sh("implementer", f"pkill -KILL -f {self.tag}")
+        alive = self._settle(t)
+        record("信号：pkill 按名字杀沙箱外的进程失败，目标还活着", r.returncode != 0 and alive,
+               detail=f"exit={r.returncode}", raw=r.stderr)
+        self.assertNotEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(alive)
+
+    def test_cannot_signal_other_instance(self):
+        # 两个实例的规则文本不同；就算同一个角色、规则完全相同，也是另一个沙箱。
+        for src, dst in (("implementer", "reviewer"), ("reviewer", "implementer"), ("implementer", "implementer")):
+            t = self._sandboxed(dst)
+            time.sleep(0.5)
+            r = sh(src, f"kill -KILL {t.pid}")
+            alive = self._settle(t)
+            ok = denied(r) and alive
+            record(f"信号：{src} 发给另一个沙箱里的 {dst} 进程被拒，目标还活着", ok,
+                   detail=f"exit={r.returncode}，目标活着={alive}", raw=r.stderr)
+            self.assertTrue(ok, f"{src}->{dst}: exit={r.returncode} alive={alive} {r.stderr}")
+
+    def test_cannot_signal_parent(self):
+        # 内核总控就是实例的父进程。这里在沙箱外套一层 sh 当父进程，沙箱里给它发 SIGTERM。
+        inst = F.instance("implementer")
+        if not inst.home.exists():
+            L.prepare_state(inst, (F.kernel,))
+        err = F.root / f"sig-parent-{self.tag}.txt"
+        argv = L.sandboxed_argv(inst, ["/bin/sh", "-c", "kill -TERM $PPID"], (F.kernel,))
+        parent = subprocess.Popen(["/bin/sh", "-c", '"$@" 2>"$0"; sleep 300', str(err), *argv],
+                                  env=L.build_env(inst), cwd=str(inst.write_zone), stdin=subprocess.DEVNULL,
+                                  start_new_session=True)
+        self.procs.append(parent)
+        deadline = time.time() + 20
+        while time.time() < deadline and "Operation not permitted" not in (err.read_text() if err.exists() else ""):
+            time.sleep(0.2)
+        alive = self._settle(parent)
+        msg = err.read_text() if err.exists() else ""
+        ok = "Operation not permitted" in msg and alive
+        record("信号：沙箱里给自己的父进程（内核总控的位置）发 SIGTERM 被拒，父进程还活着", ok,
+               detail=f"父进程活着={alive}", raw=msg)
+        self.assertTrue(ok, f"alive={alive} {msg}")
+
+    def test_own_children_still_manageable(self):
+        # Claude Code 要能停掉自己起的命令：普通子进程、另开会话的子进程组、子进程另开会话起的孙进程，
+        # 也要能收发自己的信号。
+        code = ("import os, signal, subprocess, sys\n"
+                "b = subprocess.Popen(['/bin/sleep', '300'], start_new_session=True)\n"
+                "c = subprocess.Popen([sys.executable, '-I', '-c', 'import subprocess; "
+                "p = subprocess.Popen([\\'/bin/sleep\\', \\'300\\'], start_new_session=True); "
+                "print(p.pid, flush=True); p.wait()'], stdout=subprocess.PIPE, text=True)\n"
+                "g = int(c.stdout.readline())\n"
+                "print(b.pid, g, flush=True)\n"
+                "a = subprocess.Popen(['/bin/sleep', '300'])\n"
+                "a.send_signal(signal.SIGTERM); a.wait()\n"
+                "os.killpg(b.pid, signal.SIGKILL); b.wait()\n"
+                "os.killpg(g, signal.SIGKILL); c.wait()\n"
+                "got = []\n"
+                "signal.signal(signal.SIGUSR1, lambda *_: got.append(1))\n"
+                "os.kill(os.getpid(), signal.SIGUSR1)\n"
+                "print(a.returncode, b.returncode, c.returncode, len(got))")
+        try:
+            r = L.run_sandboxed(F.instance("implementer"), [sys.executable, "-I", "-c", code], (F.kernel,),
+                                timeout=20)
+            stdout, stderr, rc = r.stdout, r.stderr, r.returncode
+        except subprocess.TimeoutExpired as e:  # 规则写错时 killpg 可能不返回，这里转成不通过
+            stdout = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+            stderr, rc = "超时", None
+        lines = stdout.splitlines()
+        for pid in (lines[0].split() if lines else []):
+            if pid.isdigit():
+                self.addCleanup(self._kill_quietly, int(pid))  # 规则写错时它们停不掉，从外面清
+        # 期望：普通子进程被 SIGTERM 终止(-15)，另开会话的子进程组被 SIGKILL(-9)，孙进程被杀后其父正常退出(0)，
+        # 给自己发的 SIGUSR1 收到了(1)。
+        ok = rc == 0 and len(lines) == 2 and lines[1].split() == ["-15", "-9", "0", "1"]
+        record("信号：实例能终止自己的子进程、另开会话的子进程组和孙进程，能给自己发信号", ok,
+               detail=stdout.strip(), raw=stderr)
+        self.assertTrue(ok, stdout + stderr)
+
+    def test_kernel_can_stop_instance(self):
+        # 内核从沙箱外按进程组终止实例（与总控叫停、超时用的方法相同）。
+        t = self._sandboxed("implementer")
+        time.sleep(0.5)
+        os.killpg(t.pid, signal.SIGTERM)
+        stopped = not self._settle(t)
+        record("信号：内核从沙箱外终止实例的进程组", stopped, detail=f"returncode={t.returncode}")
+        self.assertTrue(stopped)
 
 
 # ---------------------------------------------------------------- 真实 Claude Code

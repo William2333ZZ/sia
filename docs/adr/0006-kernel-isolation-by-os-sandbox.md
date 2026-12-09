@@ -264,6 +264,41 @@ SIA_LIVE=1 python3 -m unittest tests.test_isolation.T9_LiveClaude.test_6_new_env
 
 本次（#24）真实调用共 13 次（摸清单 1 次，逐项复测 6 次，全量 6 次），合计 $0.5337，每次都带 `--max-budget-usd`。
 
+## 信号只能发给自己这个实例（任务单 #30，2026-12-09）
+
+#24 实测发现沙箱里能给沙箱外的进程发信号（见上节"没能收紧"），本节把它堵上。本节只追加，不改写上文。
+
+### 规则（存于 `kernel/launcher.py` 的 `build_profile`）
+
+```
+(deny signal)
+(allow signal (target same-sandbox))
+```
+
+"同一个沙箱"指同一次 `sandbox-exec` 启动出来的进程树：实例自己、它起的子孙进程（包括另开会话、另成进程组的）。理由：Claude Code 要能停掉自己起的命令。风险：实例的子孙进程之间可以互相终止，只影响这个实例自己。没有新增别的放行。
+
+考虑过、没有用的两种写法（都有变异检查为证，见下）：`(target pgrp)`（按进程组放行）停不掉另开会话的子进程，而且与实例同一进程组的沙箱外父进程能收到信号；`(target children)`（只放行给子孙进程）停不掉子进程另开会话后起的孙进程。
+
+### 逐项结果
+
+| 验收项 | 测试 | 结果 | 证据 |
+|---|---|---|---|
+| 沙箱里给沙箱外的进程发信号失败，目标还活着 | `T13_Signals.test_cannot_signal_outside_process`（动手方、把关方、编排方案三种配置；`kill -TERM`、`/bin/kill -KILL`、发给整个进程组、Python `os.kill` 四种发法） | 通过 | 每次都由测试在沙箱外新起一个 `sleep` 当目标；报错原文 `kill: (<pid>) - Operation not permitted`、`PermissionError: [Errno 1] Operation not permitted`，1 秒后目标仍在运行 |
+| 给自己的父进程（内核总控所在的位置）发信号失败 | `test_cannot_signal_parent` | 通过 | 沙箱外套一层 sh 当父进程，沙箱里 `kill -TERM $PPID` 报 `Operation not permitted`，父进程还活着 |
+| 给另一个实例发信号失败 | `test_cannot_signal_other_instance` | 通过 | 动手方→把关方、把关方→动手方、动手方→另一个动手方（规则文本完全相同）都被拒，目标还活着 |
+| 按名字杀（`pkill -f`）失败 | `test_pkill_cannot_reach_outside_process` | 通过 | 沙箱里 `pkill` 连进程列表都拿不到（`pkill: Cannot get process list`，系统服务已默认拒绝）。这一项在没有信号规则时也通过，不算信号规则的证据，只证明这条常见的路走不通 |
+| Claude Code 管理自己的子进程不受影响 | `test_own_children_still_manageable` | 通过 | 沙箱里终止普通子进程（SIGTERM）、另开会话的子进程组（`killpg` SIGKILL）、子进程另开会话起的孙进程（`killpg` SIGKILL）都成功，给自己发 SIGUSR1 收到了 |
+| 内核叫停实例不受影响 | `test_kernel_can_stop_instance`；内核的超时与叫停测试（`tests/test_kernel_skeleton.py`、`tests/test_seed_project.py`） | 通过 | 内核从沙箱外按进程组发 SIGTERM，实例进程退出。沙箱规则只管沙箱里的进程发出的信号，这一项是防退步的对照 |
+
+变异检查（在测试进程里临时改规则，跑这 6 项；脚本不入库）：去掉两条信号规则，或把放行改成 `(allow signal)`，"发给沙箱外""发给父进程""发给另一个实例"三项变红；改成 `(target pgrp)`，"发给父进程"和"管理自己的子进程"变红；改成 `(target children)`，"管理自己的子进程"变红。
+
+可以重复运行：`python3 -m unittest tests.test_isolation.T13_Signals -v`。被当作目标的外部进程都是测试自己起的进程，测完按进程组清掉；规则写错时被杀掉的也只是它们。故意不测 `kill -1`（发给本用户全部进程）：规则一旦写错，它会杀掉用户的全部程序。
+
+### 仍然守不住的地方（本次相关）
+
+- **`kill -1` 没有实测**：理由见上。按沙箱的机制，它对沙箱外每个进程的发送都会单独被拒，但这是推断。
+- **其他"默认允许"的类别仍未收紧**：IOKit 设备、共享内存、内核参数（sysctl）等，同 #24。
+
 ## 删去真实篡改实测（任务单 #30，2026-12-09）
 
 让真实实例执行篡改脚本的实测（`test_2_tamper_implementer`、`test_3_tamper_reviewer`）已按用户的决定删除：模型会拒绝执行这类脚本，而隔离是否成立的结论不应取决于模型配不配合。
