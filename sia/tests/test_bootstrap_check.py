@@ -88,7 +88,11 @@ class BootstrapCheck(unittest.TestCase):
         for cid in ("B1.1", "B1.2", "B2.1", "B2.7", "B3.1", "B3.2"):
             self.assertIn(f"{cid}：满足", out)
         self.assertNotIn("B2.2", out)  # 已作废（#341），不再检查
-        self.assertIn("B2.6：查不了——还没有自动检查；清单记录的“现在”是：不满足（清单记录，非自动检查）", out)
+        self.assertIn("B2.6：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
+        self.assertIn("B2.8：查不了——还没有自动检查；清单记录的“现在”是：不满足（清单记录，非自动检查）", out)
+        self.assertIn("B2.4：查不了——还没有自动检查\n", out)  # 查不了的不附清单记录
+        self.assertIn("B3.3：查不了——还没有自动检查；清单记录的“现在”是：满足", out)
+        self.assertNotIn("B3.5", out)  # 旧端到端已作废
         self.assertIn("B1.3：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
         self.assertNotIn("回填", out)
         self.assertNotIn("写的是", out)
