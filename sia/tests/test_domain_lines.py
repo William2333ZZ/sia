@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import unittest
+import unittest.mock
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -25,12 +26,13 @@ class DomainLines(unittest.TestCase):
         d = domain.get(domain.NAME)
         self.assertEqual(list(d.lines()), ["default"])
         self.assertIsNone(domain.line_path(domain.NAME, "default"))
-        self.assertEqual(d.brief("x"), domain.brief("x"))
+        self.assertEqual(d.role_files()["default"], ROOT / "sia" / "definitions" / "default.roles.json")
+        self.assertFalse(hasattr(domain.get(EX), "brief"))
 
     def test_example_domain_is_data_only_and_resolves_to_an_existing_line(self):
         path = domain.line_path(EX, "experiment-analysis")
         self.assertEqual(path, ROOT / "sia" / "definitions" / "experiment-analysis.json")
-        self.assertIn("测试", domain.get(EX).brief("测试"))
+        self.assertEqual(domain.get(EX).role_files()["experiment-analysis"].name, "experiment-analysis.roles.json")
         self.assertEqual(definition.load(str(path)).nodes[0].id, "design")
 
     def test_entry_by_domain_and_line_gives_the_same_next_step_as_definition(self):
@@ -66,6 +68,27 @@ class DomainLines(unittest.TestCase):
         self.assertLess(text.index("\nexperiment-analysis（"), c)
         self.assertIn("【没有归到任何领域的 Line】", text)
         self.assertLess(text.index("【没有归到任何领域的 Line】"), text.index("\nproduct-delivery（"))
+
+    def test_bad_arguments_are_errors_with_exit_2(self):
+        for args in (["--domain"], ["--domian", EX], ["--domain", EX, "--definition", "x.json"],
+                     ["--domain", EX, "--extra", "1"], ["--definition"], ["--domain", "--line", "x"],
+                     ["--domain", EX, "--domain", EX], ["--line", "a", "b"], ["x", "y", "--domain", EX],
+                     ["x", "--domain"], ["--domain", EX, "x"]):
+            r = run(*args)
+            self.assertEqual(r.returncode, 2, args)
+            self.assertEqual(r.stdout, "", args)
+        self.assertEqual(run("--line", "default").returncode, 0)
+
+    def test_sia_lines_shows_the_domain_key_and_repeats_shared_files(self):
+        class D:
+            def __init__(self, ls): self._l = ls
+            def lines(self): return self._l
+        p = ROOT / "sia" / "definitions" / "experiment-analysis.json"
+        doms = {"甲": D({"exp": p}), "乙": D({"again": p})}
+        with unittest.mock.patch.object(domain, "all_domains", lambda: doms):
+            text = lines.render_all()
+        self.assertIn("\nexp（experiment-analysis.json）", text)
+        self.assertIn("\nagain（experiment-analysis.json）", text)
 
 
 if __name__ == "__main__":
