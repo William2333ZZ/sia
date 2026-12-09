@@ -124,5 +124,15 @@ class ExampleThroughRealEntry(unittest.TestCase):
         self.assertEqual(run_entry({"request": "r", "definition": {"nodes": []}}).returncode, 2)
 
 
+class UnsupportedFieldsFailLoudly(unittest.TestCase):
+    def test_product_delivery_with_reject_to_is_refused_at_runtime(self):
+        path = ROOT / "sia" / "definitions" / "product-delivery.json"
+        definition.load(str(path))  # 格式合法
+        r = run_entry({"request": "r", "history": []}, str(path))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("reject_to", r.stderr)
+        self.assertEqual(r.stdout, "")
+
+
 if __name__ == "__main__":
     unittest.main()
