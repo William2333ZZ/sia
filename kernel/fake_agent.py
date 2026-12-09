@@ -14,7 +14,8 @@
 - snapshot：开工时把写区域里的全部文件（相对路径 → sha256）记进记录（看起点是不是干净的副本）；
 - write_files：{相对路径: 内容}，在写区域里写这些文件（动手方改代码、把关方写变更说明）；
 - delete_files：相对路径列表，在写区域里删掉这些文件（例如"删掉自改能力"）；
-- follow_self_check：提示词里有内核的标准小自改题时，照题新建那个模块（任务单 #13）。
+- follow_self_check：提示词里有内核的标准小自改题时，照题新建那个模块（任务单 #13）；
+- run：[命令参数列表, ...]，在写区域里依次运行（例如动手方自己跑检查），退出码和输出末尾记进记录（任务单 #26）。
 
 编排方案（任务单 #14）用到的行为：
 - items：{工作项编号: 行为}，按会话第一条提示词里的"工作项 #N"选用（没有就用外层行为）；
@@ -152,6 +153,11 @@ def main(argv):
     behavior, sess, answering = choose(json.loads(argv[0]), opts)
     sess["answering"] = answering
     seen = {"snapshot": snapshot()} if behavior.get("snapshot") else {}
+    if behavior.get("run"):
+        seen["ran"] = []
+        for argv_ in behavior["run"]:
+            p = subprocess.run(argv_, capture_output=True, text=True, timeout=120)
+            seen["ran"].append({"argv": argv_, "code": p.returncode, "tail": (p.stdout + p.stderr)[-500:]})
     child_pids = []
     if behavior.get("spawn_child"):
         child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(10**6)"])
