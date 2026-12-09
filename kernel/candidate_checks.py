@@ -41,10 +41,9 @@ def timeout_from(raw: dict) -> tuple[float, str]:
     return float(d), ""
 
 
-def ownership_problems(impl: Path, baseline: dict | None = None) -> str:
-    """实现区（带着内核只读文件）碰没碰归内核的路径。通过返回空串，否则返回大白话原因。
-    baseline：开工时放进实现区的内核只读文件（ownership.overlay 的返回值）。"""
-    owned = ownership.problems(impl, baseline)
+def ownership_problems(impl: Path) -> str:
+    """实现区（带着内核只读文件）碰没碰归内核的路径。通过返回空串，否则返回大白话原因。"""
+    owned = ownership.problems(impl)
     if owned:
         return ("候选版本碰了归受保护的内核的文件：" + "；".join(owned)
                 + "。这些只能走内核变更申请，由 SIA 之外的人修改")
