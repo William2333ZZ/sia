@@ -65,3 +65,11 @@ ADR-0008 里"已有项目"工作流的那张步骤顺序（grill-with-docs →�
 - 收尾时把关方另提了两张 issue（在假 GitHub 上）。
 - `sia status` 用大白话列出每次调用的角色、模型、花费，以及过程记录的位置 `kernel/runs/a-0001/`。每次运行一个 `.out` 文件，里面有工具调用和思考。
 - `sia rollback 1` 退回第 1 版，`sia rollback 2` 又换回第 2 版。
+
+并入 #24（沙箱收紧）和 #26（种子是完整项目、替换前的候选检查）之后，用同样的需求在 `/Users/hhdz/SIA/sia-e2e-15b` 重跑了一次：
+
+- 结果：完成，换上第 2 版；花费 $3.86，实际运行 4 分 56 秒，调用 14 次（第 10–14 次是防砖化检查）。
+- 候选检查通过；过程记录里没有一处被沙箱拒绝。
+- 动手方在沙箱里自己运行 `python3 -m unittest`，用的是内核的解释器。
+- 测试放在 `sia/tests/test_domain.py`。
+- `sia rollback 1` / `sia rollback 2` 照常可用。
