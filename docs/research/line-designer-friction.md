@@ -18,7 +18,7 @@
 | # | 现象 | 建议 |
 | --- | --- | --- |
 | 1 | `sia lines check` 对一份运行时完全能用的定义报 5 个问题：不认顶层 `deliverable`（“运行时会被悄悄忽略”——其实 `definition.parse` 认它并用它），并要求同目录有角色文件时每站写 `brief`（而运行时已按 `role` 从角色文件取提示词，见 `second-line.md`）。现成的 `product-delivery.json` 同样过不了 `check`。 | 让 `linedesign` 的认识的键与 `definition.parse` 同源；有角色文件且站有 `role` 时不再要求 `brief`。 |
-| 2 | `line-designer.md` 完全没讲“新领域”：领域文件放哪、字段是什么（数据领域只有 `name` 和 `lines`，不带 `brief`，提示词由角色文件或节点 `brief` 提供）、Line 键怎么登记。只能读 `sia/domain.py` 和 `experiment-analysis` 的例子。 | 说明加一节“新增一个领域”，附可抄的 `domains/*.json`。 |
+| 2 | `line-designer.md` 完全没讲“新领域”：领域文件放哪、字段是什么、`brief` 里的 `{request}`、Line 键怎么登记。只能读 `sia/domain.py` 和 `experiment-analysis` 的例子。 | 说明加一节“新增一个领域”，附可抄的 `domains/*.json`。 |
 | 3 | 说明没讲 `deliverable`（尾节点产物才是 Deliverable）和 `role`（节点上覆盖 Station 的 Agent 角色）。`review` 站的库角色是“把关方”，要用领域自己的“独立评审”必须在节点上写 `role`，这只能从 `product-delivery.json` 学到。 | 说明补这两个字段，并讲清角色文件与 Station 库角色的关系。 |
 | 4 | 说明说“能用的定义整段抄进 .json”，但角色文件示例一个也没有，也没讲角色文件字段（`name/description/artifacts/prompt`）、命名约定（`<名>.roles.json`）。 | 加一个最小角色文件示例。 |
 | 5 | `sia lines check` 只检查单个文件，不检查“它是否被某个领域登记”“领域里的 Line 键是否对得上文件”。登记错了要到跑 `--domain` 才发现。 | `check` 接受领域文件，或加 `sia lines check --domain <名>`。 |
@@ -41,7 +41,7 @@
 | 3 | 要外部工具（BOM 价格/库存查询、供应商 API、仿真、功耗估算）。 | Station 的 `environment.tools` 只是说明，不能由 Line 单独放开；评审说“器件是否可采购”只能靠 Agent 自己的知识，无法核实。 | Line 可对 Station 追加工具声明，并由内核按站落实（与 `second-line.md` 第 3.4 项同类）。 |
 | 4 | 评审按专业分项打分、阻断/建议分级。 | `verdict` 只有通过/不通过。 | 先不改，靠评审报告正文分级。 |
 | 5 | Deliverable 含多份文件（方案、器件清单分开）。 | 一条 Line 只有一个 Deliverable，一份 Markdown；现在把方案摘要和器件清单放进同一份 `delivery.md`。 | Deliverable 允许多份命名文件。 |
-| 6 | 领域自己的“做成”标准（如必须附 BOM）。 | 只能写进每站的 `criteria` 或节点 `brief` 文字，没有机检。 | 暂不处理。 |
+| 6 | 领域自己的“做成”标准（如必须附 BOM）。 | 只能写进每站的 `criteria` 或领域 `brief` 文字，没有机检。 | 暂不处理。 |
 
 ## 合成的后续单（最多一张）
 

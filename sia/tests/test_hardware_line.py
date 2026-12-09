@@ -64,8 +64,7 @@ class HardwareLine(unittest.TestCase):
 class HardwareDomain(unittest.TestCase):
     def test_domain_resolves_and_entry_runs(self):
         self.assertEqual(domain.line_path(DOM, "hardware-review"), FILE)
-        # 数据领域不带 brief：文件里不能留运行时不会用的死字段
-        self.assertNotIn("brief", json.loads((ROOT / "sia" / "domains" / "hardware-design.json").read_text(encoding="utf-8")))
+        self.assertIn("做个传感器节点", domain.brief("做个传感器节点"))
         r = subprocess.run([sys.executable, "-m", "sia.orchestrate", "--domain", DOM, "--line", "hardware-review"],
                            input=json.dumps({"request": "做个传感器节点", "history": []}),
                            capture_output=True, text=True, cwd=ROOT)
