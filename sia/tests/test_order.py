@@ -220,5 +220,35 @@ class IntakeLine(unittest.TestCase):
         self.assertNotIn("intake", d)
 
 
+class CliTest(unittest.TestCase):
+    def _run(self, content):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "draft.json"
+            p.write_text(content, encoding="utf-8")
+            return subprocess.run([sys.executable, "-m", "sia.order", str(p)], capture_output=True, text=True,
+                                  cwd=SIA.parent)
+
+    def test_not_dispatchable_lists_reasons(self):
+        bad = copy.deepcopy(GOOD)
+        bad["acceptance"] = []
+        bad["line"] = {"name": "no-such-line", "reason": "x"}
+        r = self._run(json.dumps(bad))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(order.NO_ACCEPTANCE, r.stdout)
+        self.assertIn(order.NO_LINE, r.stdout)
+
+    def test_unreadable_file(self):
+        self.assertEqual(self._run("{not json").returncode, 2)
+
+    def test_dispatchable_exit_zero(self):
+        from sia import lines
+        good = copy.deepcopy(GOOD)
+        good["line"]["name"] = sorted(lines._load_lines())[0]
+        r = self._run(json.dumps(good))
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
