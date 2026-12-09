@@ -1,6 +1,6 @@
 """GitHub 通道（受保护的内核）：SIA 对 GitHub 的所有操作都收在这一处。
 
-编排方案（SIA 可改部分）和内核里的工作流宿主（kernel/workflow_host.py）只通过这里的
+编排方案（SIA 可改部分）和内核里为它守底线的部分（kernel/workflow_host.py）只通过这里的
 接口碰 issue、标签、PR；日后换成内核的 GitHub 窄通道（ADR-0009，任务单 #19）时，只换
 这个文件里的实现，调用方不变。
 

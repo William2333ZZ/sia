@@ -27,7 +27,8 @@ from sia import domain
 PLUGIN = "mattpocock-skills"
 IMPLEMENTER, REVIEWER = "implementer", "reviewer"
 
-# ADR-0008 的分工表：哪一方可以请求按哪个技能的按钮。
+# ADR-0008 的分工表：哪一方可以请求按哪个技能的按钮。内核（kernel/workflow_host.SKILL_ROLES）也有一份
+# 并强制执行；这里的一份用来写角色说明、在请求不合分工时先告诉实例，不必等内核拒绝。
 SKILL_ROLES = {
     "grill-with-docs": IMPLEMENTER,
     "to-spec": IMPLEMENTER,
@@ -65,7 +66,7 @@ ROLE_BRIEF = {
 你可以请求的技能：{", ".join(s for s, r in SKILL_ROLES.items() if r == IMPLEMENTER)}。
 mattpocock-skills 的"已有项目"指引供参考：新功能先 grill-with-docs，小的直接 implement，大的 to-spec →
 to-tickets → implement；明确的小改动 tdd；疑难故障 diagnosing-bugs；PR 描述用 pr。
-几件事互不相干时，你可以派出子智能体分头做（例如用 implement-spec），最后合成实现区里的同一份改动，
+几件事互不相干时，你可以用 Agent 工具派出子智能体分头做，最后合成实现区里的同一份改动，
 再统一交给把关方；分不分、分几路，由你判断。
 你的计划、笔记和自我说明只写在 .sia/ 目录里，不要写进仓库文件。改动要提交到实现区的 git。
 实现区有改动时，只有把关方审查通过才算完成：做好了就交给把关方；审查不通过，你会收到结论原文。

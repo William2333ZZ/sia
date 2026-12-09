@@ -327,7 +327,7 @@ class Kernel:
             if ending not in ("stopped", "time_limit"):
                 # 被叫停或被时长上限打断的调用只记账，不交给编排方案；续做时重做这一步。
                 entry = {"step": step["next"].get("step", ""), "role": role, "ok": ending == "ok",
-                         "output": result.output}
+                         "output": result.output, "skill": workflow_host.skill_of(prompt) or step["next"].get("_skill", "")}
                 entry.update(workflow_host.after_call(self, a, role, ending, result.session_id, inst_dir))
                 _ctx(a)["history"].append(entry)
             self._save(a)

@@ -1,4 +1,4 @@
-"""工作流宿主（受保护的内核，任务单 #14）：编排方案要用、但 SIA 自己不能掌握的那些事。
+"""编排方案的底线（受保护的内核，任务单 #14）：编排方案要用、但 SIA 自己不能掌握的那些事。
 
 编排方案（sia/workflow.py，SIA 可改部分）只决定"下一步让谁用哪个技能做什么"；凡是要守住
 不变量的事都在这里，由内核执行：
@@ -38,12 +38,29 @@ from kernel.records import brief, now
 READY = "ready-for-agent"
 FAILED_LABEL = "sia-failed"
 TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfix")
-QUESTION_FILE = ".sia/question.md"
-RESULT_FILE = ".sia/result.json"
+QUESTION_FILE = "question.md"  # 都在实例区域的 .sia/ 里
+RESULT_FILE = "result.json"
 REVIEW_COPY_DIR = "copy"
 # 审查副本里不带的东西：git 历史、动手方自己的 .sia/（计划、笔记、结论）、假智能体的调用记录。
 REVIEW_COPY_EXCLUDE = (".git", ".sia", "fake-calls.jsonl")
 MAX_TEXT = 200_000
+
+# ADR-0008 的分工表：斜杠命令启动的技能只能交给这一方。放在内核里，SIA 改不了：
+# 否则 SIA 可以让动手方自己启动 code-review，审查就成了自审。
+SKILL_PREFIX = "/mattpocock-skills:"
+SKILL_ROLES = {
+    "grill-with-docs": "implementer", "to-spec": "implementer", "to-tickets": "implementer",
+    "implement": "implementer", "tdd": "implementer", "diagnosing-bugs": "implementer", "pr": "implementer",
+    "code-review": "reviewer", "triage": "reviewer", "retro": "reviewer",
+}
+
+
+def skill_of(prompt: str) -> str:
+    """提示词开头的斜杠命令启动的技能名；不是斜杠命令就是空串。"""
+    if not prompt.startswith(SKILL_PREFIX):
+        return ""
+    rest = prompt[len(SKILL_PREFIX):].split(None, 1)
+    return rest[0] if rest else ""
 FIXED_GIT_DATE = "2000-01-01T00:00:00+0000"
 
 
@@ -141,7 +158,7 @@ def lock_problem(k, gh, n: int) -> str:
     if not item.get("approved") or not lock:
         return f"任务单 #{n} 还没有经决定方批准并锁定，动手方不开工。"
     issue = gh.get_issue(n)
-    if issue is None or issue["body"] != lock["body"]:
+    if issue is None or issue["body"] != lock["body"] or issue["title"] != lock["title"]:
         return (f"任务单 #{n} 在锁定之后被改过，但没有附理由、也没有经决定方重新批准；"
                 "动手方不开工，这一项按失败收尾。")
     return ""
@@ -162,10 +179,14 @@ def ensure_workspace(k, a: dict) -> None:
     base = _baseline_dir(k, a)
     if base.exists():
         return
-    shutil.copytree(impl, base, symlinks=True)
-    _git(impl, "init", "-q")
-    _git(impl, "add", "-A", "-f")
-    _git(impl, "commit", "-q", "--allow-empty", "-m", "基线")
+    shutil.copytree(impl, base, symlinks=True, copy_function=_copy_regular)
+    _commit_baseline(impl)
+
+
+def _commit_baseline(repo: Path) -> None:
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A", "-f")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "基线")
 
 
 def _baseline_dir(k, a: dict) -> Path:
@@ -212,6 +233,10 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
 
 def check_before_call(k, a: dict, nxt: dict) -> str:
     c = _ctx(a)
+    skill = skill_of(nxt["prompt"])
+    if skill and SKILL_ROLES.get(skill) != nxt["role"]:
+        return (f"编排方案要让{'动手方' if nxt['role'] == 'implementer' else '把关方'}启动技能 {skill}，"
+                "这不符合分工表（ADR-0008）；内核没有启动，这一项按失败收尾。")
     if nxt["role"] != "implementer" or not c.get("item"):
         return ""
     return lock_problem(k, channel(k), c["item"]["number"])
@@ -222,28 +247,34 @@ def _zone(a: dict, role: str) -> Path:
     return Path(c["workspace"]) / ("impl" if role == "implementer" else "review")
 
 
-def _take(zone: Path, rel: str) -> str | None:
-    """读出并删掉区域里约定位置的一个文件。不跟随符号链接，只认普通文件（智能体可能想借内核
-    之手读别处的文件）。读的时候智能体已经结束，所以没有竞争。"""
-    d = zone / ".sia"
+def _take(zone: Path, name: str) -> str | None:
+    """读出并删掉区域里 .sia/<name> 这个约定位置的文件（智能体可能想借内核之手读别处的文件）。
+
+    即使智能体留下了逃出进程组的后台进程、在内核读的同时调包，也不会得逞：先以不跟随符号链接
+    的方式打开 .sia 目录本身，之后的打开和删除都相对这个已打开的目录进行；文件以非阻塞方式
+    打开（管道不会卡住内核），打开后再核对确实是普通文件。"""
+    flags = os.O_RDONLY | os.O_NOFOLLOW
     try:
-        if not stat.S_ISDIR(os.lstat(d).st_mode):
-            return None
-        p = zone / rel
-        st = os.lstat(p)
-    except FileNotFoundError:
+        dfd = os.open(zone / ".sia", flags | os.O_DIRECTORY)
+    except OSError:
         return None
-    if not stat.S_ISREG(st.st_mode):
+    try:
         try:
-            (shutil.rmtree if stat.S_ISDIR(st.st_mode) else os.unlink)(p)
+            fd = os.open(name, flags | os.O_NONBLOCK, dir_fd=dfd)
+        except OSError:
+            fd = None
+        data = None
+        if fd is not None:
+            with os.fdopen(fd, "rb") as f:
+                if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    data = f.read(MAX_TEXT)
+        try:
+            os.unlink(name, dir_fd=dfd)
         except OSError:
             pass
-        return None
-    fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as f:
-        data = f.read(MAX_TEXT)
-    os.unlink(p)
-    return data.decode("utf-8", "replace")
+    finally:
+        os.close(dfd)
+    return None if data is None else data.decode("utf-8", "replace")
 
 
 def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path) -> dict:
@@ -255,9 +286,10 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
     extra: dict = {"session": session, "state_dir": str(state_dir)}
     raw = _take(zone, RESULT_FILE)
     try:
-        extra["result"] = json.loads(raw) if raw else None
-    except json.JSONDecodeError:
-        extra["result"] = None
+        result = json.loads(raw) if raw else None
+    except (ValueError, RecursionError):  # 写坏的或嵌套极深的 JSON 都当没写
+        result = None
+    extra["result"] = result if isinstance(result, dict) else None
     question = _take(zone, QUESTION_FILE)
     if ending != "ok" or not question:
         return extra
@@ -283,9 +315,11 @@ def pending_resume(a: dict) -> dict | None:
     if "answer" not in last or last.get("resumed"):
         return None
     last["resumed"] = True
-    return {"role": last["role"], "step": last.get("step", ""),
-            "prompt": f"决定方的回答：{last['answer']}\n请在同一会话里接着刚才的工作做下去。",
-            "_resume": {"session": last["session"], "state_dir": last["state_dir"]}}
+    step = {"role": last["role"], "step": last.get("step", ""), "_skill": last.get("skill", ""),
+            "prompt": f"决定方的回答：{last['answer']}\n请在同一会话里接着刚才的工作做下去。"}
+    if last.get("session"):  # 会话号格式不对时（after_call 已清空）只能开新会话把回答交过去
+        step["_resume"] = {"session": last["session"], "state_dir": last["state_dir"]}
+    return step
 
 
 # ====================================================================== 内核操作
@@ -310,7 +344,7 @@ def _number(op: dict, key: str) -> int:
 
 
 def kernel_op(k, a: dict, op: dict) -> dict:
-    name = op.get("op")
+    name = op.get("op") if isinstance(op.get("op"), str) else repr(op.get("op"))[:50]
     entry = {"step": op.get("step") if isinstance(op.get("step"), str) else str(name), "kernel": name}
     handler = OPS.get(name)
     try:
@@ -387,6 +421,8 @@ def _op_amend(k, a, op):
     n = _number(op, "issue")
     body = _text(op, "body")
     reason = op.get("reason")
+    if not c.get("item") or c["item"]["number"] != n:
+        raise OpError(f"只能修改正在做的这一项的锁定内容，#{n} 不是")
     if not Items(k.kernel_dir).get(n).get("lock"):
         raise OpError(f"#{n} 没有锁定，不需要走修改流程")
     if not isinstance(reason, str) or not reason.strip():
@@ -481,9 +517,7 @@ def build_review_copy(k, a: dict) -> Path:
         shutil.rmtree(tmp)
     shutil.copytree(_baseline_dir(k, a), tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"),
                     copy_function=_copy_regular)
-    _git(tmp, "init", "-q")
-    _git(tmp, "add", "-A", "-f")
-    _git(tmp, "commit", "-q", "--allow-empty", "-m", "基线")
+    _commit_baseline(tmp)
     _clear_except_git(tmp)
     shutil.copytree(impl, tmp, symlinks=True, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns(*REVIEW_COPY_EXCLUDE), copy_function=_copy_regular)
@@ -517,8 +551,12 @@ def tree_digest(root: Path) -> str:
                 h.update(f"L{rel}\0{os.readlink(p)}\0".encode())
             elif stat.S_ISREG(st.st_mode):
                 h.update(f"F{rel}\0".encode())
-                with open(p, "rb") as f:
-                    h.update(hashlib.sha256(f.read()).digest())
+                fh = hashlib.sha256()
+                fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(fd, "rb") as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b""):
+                        fh.update(chunk)
+                h.update(fh.digest())
         for d in dirnames:  # 指向目录的符号链接不会被 os.walk 跟随，但要算进指纹
             p = Path(dirpath) / d
             if p.is_symlink():
@@ -539,10 +577,12 @@ def done_gate(k, a: dict) -> str:
     last_copy = copies[-1]
     if c["history"][last_copy]["data"].get("digest") != now_digest:
         return "把关方审查之后实现区又改过，改过的内容没有经过审查；内核不认这次完成，按失败收尾。"
-    verdicts = [(h.get("result") or {}).get("verdict") for h in c["history"][last_copy + 1:]
-                if h.get("role") == "reviewer" and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
+    # 只认把关方在这次审查副本之后、用 code-review 开始的那一轮写下的判定（不认收尾时随口写的）。
+    verdicts = [h["result"].get("verdict") for h in c["history"][last_copy + 1:]
+                if h.get("role") == "reviewer" and h.get("skill") == "code-review"
+                and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
     if not verdicts or verdicts[-1] != "pass":
-        return "把关方没有判定通过；内核不认这次完成，按失败收尾。"
+        return "把关方没有用 code-review 在审查副本上判定通过；内核不认这次完成，按失败收尾。"
     return ""
 
 
