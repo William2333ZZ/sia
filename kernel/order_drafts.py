@@ -63,9 +63,15 @@ def stamped(text: str) -> str:
     return json.dumps({**obj, SOURCE_FIELD: SOURCE}, ensure_ascii=False, indent=1)
 
 
+def serves(order: dict) -> str:
+    """草稿服务的条件编号（运行版本 docs/bootstrap-acceptance.md 里的，如 B2.3）；内核原样透传，不核对。"""
+    v = order.get("serves")
+    return " ".join(v.split())[:80] if isinstance(v, str) else ""
+
+
 def body(order: dict, attempt_id: str) -> str:
     """工作项的正文：给人看的几段，加上草稿原文。批准后锁定的就是它，动手方照它做。"""
-    parts = [f"（这张工作项由 SIA 的选活 Run {attempt_id} 提出——来源是内核记的，不看草稿自报；内核已对草稿跑过 Order 可派判据。）", "",
+    parts = ([f"服务条件：{serves(order)}", ""] if serves(order) else []) + [f"（这张工作项由 SIA 的选活 Run {attempt_id} 提出——来源是内核记的，不看草稿自报；内核已对草稿跑过 Order 可派判据。）", "",
              "## 要交什么", _s(order.get("deliverable")), "",
              "## 怎么算做成", *[f"- {x}" for x in _strs(order.get("acceptance"))], "",
              "## 不含", *([f"- {x}" for x in _strs(order.get("out_of_scope"))] or ["（没写）"]), ""]
@@ -129,8 +135,10 @@ def sensitive(order: dict) -> list[str]:
     """这张草稿为什么必须由人批准：返回涉及的类别（大白话）；空表表示内核没看出要人批准的理由。
 
     看草稿里动手方会照着做的每一段文字（原话、问答、要交什么、验收条件、Line、依赖、抄进来的引用）；
-    "不含什么"写的是不做的事，不看。"""
-    text = "\n".join(t for key, v in order.items() if key != "out_of_scope" for t in _texts(v))
+    "不含什么"写的是不做的事，不看。来源是选活的（内核写上的，见 stamped），原话是 goal.md 某一条的照抄
+    （运行版本的判据核对它确实等于原文），不是要做的事，也不看；来源是 Requester 的照旧连原话一起看。"""
+    skip = {"out_of_scope"} | ({"raw_request"} if order.get(SOURCE_FIELD) == SOURCE else set())
+    text = "\n".join(t for key, v in order.items() if key not in skip for t in _texts(v))
     kinds = [kind for kind, pattern in SENSITIVE if re.search(pattern, text, re.IGNORECASE)]
     if any(q.get("status") == "inferred" for q in _dicts(order.get("qa"))):
         kinds.append(INFERRED)

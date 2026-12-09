@@ -10,8 +10,11 @@
 - 合格的建成工作项。批不批准：默认进决定方的待办；内核配置打开自动批准时每轮最多批 N 张，
   而且内核按内容判为要人批准的（kernel/order_drafts.py）一律进待办。
 - 选活来的草稿只能是 status: draft；来源是内核记的（这次选活 Run），不看草稿自己怎么报。
-- 草稿之外它还能留两类话（notes.json）："下一次再提"的，内核下一轮原样递回去；"需要内核"的，内核原样转进
-  决定方的待办，不建成工作项。
+- 草稿之外它还能留几类话（notes.json）："下一次再提"的，内核下一轮原样递回去；"需要内核""需要决定方取舍"
+  "需要回填"的，内核原样转进决定方的待办，不建成工作项。
+- 选活 Run 不等人：交回草稿和 notes 就收尾、让出工位。等批准的草稿、等回答的问题挂在决定方的待办里，
+  答复由派活进程接（catch_up），下一轮递给选活 Run。
+- 选活提出、还没结束的工作项到了上限（max_open_items）就先不选，数量降下来自己恢复。
 - 连续几轮没有合格草稿、或选出的工作项连续没做成，就停下等人：这是派活闸（kernel/gates.py，ADR-0021）里的
   一道，`sia status` 和决定方的通知里怎么说、`sia unpause` 怎么恢复，都和别的闸一样。
 
@@ -24,6 +27,7 @@
                 "auto_approve": false,           # 默认不自动批准
                 "auto_approve_per_round": 2,     # 打开自动批准时，每轮最多批几张
                 "max_drafts": 3,                 # 每轮最多收几张草稿，多出来的丢弃
+                "max_open_items": 6,             # 选活提出、还没结束的工作项到这个数就先不选
                 "max_empty_rounds": 2,           # 连续几轮没有合格草稿就停下
                 "max_failed_items": 2}           # 选出的工作项连续几张没做成就停下
 """
@@ -37,7 +41,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import decision, gates, launcher, merge, order_drafts, version_flow, workflow_host
+from kernel import decision, filelock, gates, launcher, merge, order_drafts, version_flow, workflow_host
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief
 
@@ -48,7 +52,9 @@ MARK = "【选活】"
 REQUEST = "选活：对照目标，提出下一批工作项草稿"
 LABEL = "sia-picked"
 ORDERS_DIR, PLANNING_DIR = "orders", "planning"
-NOTES_FILE = "notes.json"   # 草稿之外的两类话：{"next_time": ["…"], "needs_kernel": [{"what": "…", "why": "…"}]}
+NOTES_FILE = "notes.json"   # 草稿之外的几类话，格式见 _read_notes
+ASK_PLAIN = {"needs_kernel": "需要内核", "needs_decision": "需要决定方取舍", "needs_backfill": "需要回填"}
+APPROVAL_WHAT = "选活提出的工作项"
 MAX_NOTES, NOTE_CHARS = 5, 2000
 MAX_TOUCHED_FILES = 40
 # 运行版本判一张草稿能不能派的命令（在版本文件树的根目录运行；约定见运行版本的 docs/agents/picking-work.md）：
@@ -71,11 +77,12 @@ class Settings:
     auto_approve: bool = False
     auto_approve_per_round: int = 2
     max_drafts: int = 3
+    max_open_items: int = 6
     max_empty_rounds: int = 2
     max_failed_items: int = 2
 
 
-_MINIMUM = {"auto_approve_per_round": 0, "max_drafts": 1, "max_empty_rounds": 1, "max_failed_items": 1}
+_MINIMUM = {"auto_approve_per_round": 0, "max_drafts": 1, "max_open_items": 1, "max_empty_rounds": 1, "max_failed_items": 1}
 
 
 def settings(raw: dict) -> tuple[Settings, str]:
@@ -183,6 +190,11 @@ def maybe_start(k, cfg, gh, dm, taken) -> dict | None:
     if any(i["state"] == "open" and approvals.get(str(i["number"]), {}).get("approved")
            and i["number"] not in taken for i in issues):
         return None  # 有已批准的真实工作项排着（包括被依赖挡住的）：先做它们
+    open_now = {i["number"] for i in issues if i["state"] == "open"}
+    unfinished = sorted(n for n in _picked(attempts) if n in open_now)
+    _note_open(k, unfinished)
+    if len(unfinished) >= s.max_open_items:
+        return None  # 选活提出的还有这么多张没结束（等批准、排队、在做）：先不选，降下来自己恢复；不是闸
     a = k._new_attempt(REQUEST, cfg, None)
     a["kind"] = KIND
     a["picking"] = {}
@@ -190,6 +202,31 @@ def maybe_start(k, cfg, gh, dm, taken) -> dict | None:
     k._save(a)
     k.record.event("picking_started", a["id"], open_items=sum(1 for i in issues if i["state"] == "open"))
     return a
+
+
+def _open_file(k) -> Path:
+    return k.kernel_dir / "state" / "picking.json"
+
+
+def _note_open(k, numbers: list[int]) -> None:
+    """记下派活进程上一次看到的"选活提出、还没结束的工作项"，给 `sia status` 用（它不去问 GitHub）。"""
+    f = _open_file(k)
+    text = json.dumps({"open": numbers})
+    try:
+        if f.read_text() == text:
+            return
+    except OSError:
+        pass
+    f.parent.mkdir(parents=True, exist_ok=True)
+    filelock.replace_text(f, text)
+
+
+def _noted_open(k) -> list[int]:
+    try:
+        data = json.loads(_open_file(k).read_text()).get("open", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [n for n in data if isinstance(n, int)] if isinstance(data, list) else []
 
 
 def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], approvals: dict, dm) -> None:
@@ -229,7 +266,8 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     if earlier:
         lines += ["", "# 之前选活提过的草稿（新的在前；同样的标题不要原样再提）", ""]
         for r, x in list(reversed(earlier))[:MAX_LISTED]:
-            lines.append(f"- 第 {x['number']} 次 Run：{brief(r.get('title') or r.get('draft', ''), 120)}——{_outcome_text(r)}")
+            lines.append(f"- 第 {x['number']} 次 Run：{brief(r.get('title') or r.get('draft', ''), 120)}"
+                         + (f"（服务条件：{r['serves']}）" if r.get("serves") else "") + f"——{_outcome_text(r)}")
     (out / "recent-runs.md").write_text("\n".join(lines) + "\n")
 
     lines = ["# 攒着的后续单（Run 提出、还没批准的；带正文）", ""]
@@ -267,19 +305,24 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     lines = ["# 上一轮选活留下的“下一次再提”", ""]
     last = (rounds[-1]["picking"].get("next_time") or []) if rounds else []
     lines += [f"- {n}" for n in last] or ["（没有）"]
-    lines += ["", "# 选活提过的“需要内核”的事，和决定方的回答（新的在前）", ""]
-    needs = [(x, i, n) for x in reversed(rounds) for i, n in enumerate(x["picking"].get("needs_kernel") or [])
-             if not n.get("repeat")]
-    for x, i, n in needs[:MAX_LISTED]:
+    lines += ["", "# 决定方对之前选活提的草稿的答复（新的在前）", ""]
+    verdicts = [(x, r) for x in reversed(rounds) for r in _results(x) if r.get("outcome") in ("approved", "rejected", "waiting")]
+    for x, r in verdicts[:MAX_LISTED]:
+        lines.append(f"- 第 {x['number']} 次 Run 提的「{brief(r.get('title', ''), 120)}」：{_outcome_text(r)}")
+    if not verdicts:
+        lines.append("（没有）")
+    lines += ["", "# 选活提过、转给决定方的事（需要内核 / 需要决定方取舍 / 需要回填），和决定方的回答（新的在前）", ""]
+    asks = [(x, n) for x in reversed(rounds) for n in x["picking"].get("asks") or [] if not n.get("repeat")]
+    for x, n in asks[:MAX_LISTED]:
         answer = n.get("answer")
         if answer is None:
             try:
-                answer = dm.ask(_needs_question(n), _needs_context(x), n["key"])
+                answer = dm.ask(n["text"], _ask_context(x), n["key"])
             except decision.Waiting:
                 answer = None
-        lines += [f"- 第 {x['number']} 次 Run 要的：{n['what']}", f"  为什么：{n['why']}",
+        lines += [f"- 第 {x['number']} 次 Run 提的（{ASK_PLAIN[n['kind']]}）：" + n["text"].replace("\n", "\n  "),
                   f"  决定方的回答：{answer}" if answer is not None else "  决定方还没有回答（不要重复提）"]
-    if not needs:
+    if not asks:
         lines.append("（没有）")
     (out / "carry-over.md").write_text("\n".join(lines) + "\n")
 
@@ -294,12 +337,8 @@ def _touched(k, x: dict) -> list[str] | None:
         return None
 
 
-def _needs_question(n: dict) -> str:
-    return f"选活 Run 说需要内核：{n['what']}\n为什么：{n['why']}"
-
-
-def _needs_context(x: dict) -> str:
-    return (f"第 {x['number']} 次 Run（选活）提出、要内核才能办的事，原样转给你；它不会被建成工作项派出去。"
+def _ask_context(x: dict) -> str:
+    return (f"第 {x['number']} 次 Run（选活）提出、要你来定的事，原样转给你；它不会被建成工作项派出去。"
             "你的回答会在下一轮选活时递给它")
 
 
@@ -314,10 +353,13 @@ def _prompt(s: Settings) -> str:
             f"- 每张草稿存成当前目录 {ORDERS_DIR}/ 下的一个 .json 文件，最多 {s.max_drafts} 张（多出来的内核直接丢弃）。"
             f"想自己先查一遍：在 ../impl 目录里运行 `{' '.join(CHECK_COMMAND)} <草稿文件的绝对路径>`。\n"
             "- 你提的草稿 status 只能写 draft；来源由内核记，不用自己报。\n"
-            f"- 草稿之外还有两类话可以留，写进当前目录的 {NOTES_FILE}："
-            "{\"next_time\": [\"下一次再提的事\"], \"needs_kernel\": [{\"what\": \"要内核做什么\", \"why\": \"为什么\"}]}。"
-            "next_time 下一轮内核原样递回来；needs_kernel 内核原样转给决定方，不建成工作项——要改内核、要内核给新能力的事"
-            f"写在这里，不要写成草稿。两类各最多 {MAX_NOTES} 条。\n"
+            f"- 草稿之外还有几类话可以留，写进当前目录的 {NOTES_FILE}："
+            "{\"next_time\": [\"下一次再提的事\"], \"needs_kernel\": [{\"what\": \"要内核做什么\", \"why\": \"为什么\"}], "
+            "\"needs_decision\": [{\"question\": \"要决定方取舍的问题\", \"options\": [\"选项一\", \"选项二\"]}], "
+            "\"needs_backfill\": [\"需要回填的条件编号\"]}。"
+            "next_time 下一轮内核原样递回来；后三类内核原样转给决定方，不建成工作项——要改内核、要内核给新能力的事"
+            f"写进 needs_kernel，不要写成草稿。每类最多 {MAX_NOTES} 条。\n"
+            "- 交出之后这次 Run 就结束，不等决定方；决定方的答复下一轮在 carry-over.md 里。\n"
             "- 你交出之后，内核会自己再判一遍，不合格的丢弃；批不批准由决定方（或内核配置）定，你不用、也不能自己批准。\n"
             "- 没有值得做的事就一张也不写，并在 .sia/result.json 里写 {\"note\": \"为什么不提\"}。空着是正常结果。")
 
@@ -328,7 +370,7 @@ def next_step(k, a: dict) -> tuple[dict | None, str]:
     """只由这次 Run 的状态推出：还没选过就让实例选；选完了就让内核收草稿；收完了就结束。"""
     p = a.setdefault("picking", {})
     if p.get("settled"):
-        return {"done": {"ok": bool(p.get("ok")), "summary": p.get("summary", "")}}, ""
+        return {"done": {"ok": bool(p.get("ok")), "summary": _summary(a)}}, ""
     history = a["history"]
     if not any(h.get("role") == ROLE and h.get("ok") for h in history):
         s, _ = settings(workflow_host._raw_config(k))
@@ -343,9 +385,11 @@ def next_step(k, a: dict) -> tuple[dict | None, str]:
 # ====================================================================== 内核收草稿
 
 def _read_notes(zone: Path) -> tuple[dict, str]:
-    """读出选活实例留的两类话（它区域里的 notes.json）。返回（{"next_time": [...], "needs_kernel": [...]}, 问题）。
+    """读出选活实例留的话（它区域里的 notes.json）。返回（{"next_time": [...], "asks": [...]}, 问题）。
+    notes.json：{"next_time": ["…"], "needs_kernel": [{"what", "why"}],
+                 "needs_decision": [{"question", "options": ["…", "…"]}], "needs_backfill": ["条件编号"]}。
     和读草稿一样防调包；写得不对的条目不收，并说明。"""
-    empty = {"next_time": [], "needs_kernel": []}
+    empty = {"next_time": [], "asks": []}
     flags = os.O_RDONLY | os.O_NOFOLLOW
     try:
         zfd = os.open(zone, flags | os.O_DIRECTORY)
@@ -372,13 +416,31 @@ def _read_notes(zone: Path) -> tuple[dict, str]:
         return empty, f"{NOTES_FILE} 不是一个 JSON 对象，内核没有收"
     cut = lambda x: x.strip() if len(x.strip()) <= NOTE_CHARS else x.strip()[:NOTE_CHARS] + "…（太长，内核截断）"  # noqa: E731
     text = lambda x: isinstance(x, str) and bool(x.strip())  # noqa: E731
-    nxt, needs = raw.get("next_time", []), raw.get("needs_kernel", [])
-    good_next = [cut(x) for x in nxt if text(x)] if isinstance(nxt, list) else []
-    good_needs = [{"what": cut(x["what"]), "why": cut(x["why"])} for x in needs
-                  if isinstance(x, dict) and text(x.get("what")) and text(x.get("why"))] if isinstance(needs, list) else []
-    given = (len(nxt) if isinstance(nxt, list) else 1) + (len(needs) if isinstance(needs, list) else 1)
-    kept = {"next_time": good_next[:MAX_NOTES], "needs_kernel": good_needs[:MAX_NOTES]}
-    lost = given - len(kept["next_time"]) - len(kept["needs_kernel"])
+
+    def ask(kind: str, x) -> dict | None:
+        """一条要转给决定方的话：{"kind", "id"（查重用）, "text"（原样转的文字）}；写法不对返回 None。"""
+        if kind == "needs_kernel" and isinstance(x, dict) and text(x.get("what")) and text(x.get("why")):
+            return {"kind": kind, "id": cut(x["what"]),
+                    "text": f"选活 Run 说需要内核：{cut(x['what'])}\n为什么：{cut(x['why'])}"}
+        if kind == "needs_decision" and isinstance(x, dict) and text(x.get("question")) \
+                and isinstance(x.get("options"), list) and len(x["options"]) >= 2 and all(text(o) for o in x["options"]):
+            return {"kind": kind, "id": cut(x["question"]),
+                    "text": f"选活 Run 说需要你取舍：{cut(x['question'])}\n"
+                            + "\n".join(f"选项 {i}：{cut(o)}" for i, o in enumerate(x["options"][:MAX_NOTES], 1))}
+        if kind == "needs_backfill" and text(x):
+            return {"kind": kind, "id": cut(x), "text": f"选活 Run 说这个条件需要回填：{cut(x)}"}
+        return None
+
+    kept, given = {"next_time": [], "asks": []}, 0
+    nxt = raw.get("next_time", [])
+    given += len(nxt) if isinstance(nxt, list) else 1
+    kept["next_time"] = [cut(x) for x in nxt if text(x)][:MAX_NOTES] if isinstance(nxt, list) else []
+    for kind in ASK_PLAIN:
+        items = raw.get(kind, [])
+        given += len(items) if isinstance(items, list) else 1
+        good = [a for a in (ask(kind, x) for x in (items if isinstance(items, list) else [])) if a]
+        kept["asks"] += good[:MAX_NOTES]
+    lost = given - len(kept["next_time"]) - len(kept["asks"])
     return kept, (f"{NOTES_FILE} 里有 {lost} 条内核没有收（写法不对，或超过每类 {MAX_NOTES} 条）" if lost else "")
 
 
@@ -461,20 +523,21 @@ def _op_intake(k, a: dict, op: dict):
     drafts = once("drafts", lambda: _read_drafts(Path(a["workspace"]) / "review", s.max_drafts))
     results = p["results"] = [{"draft": d["name"]} for d in drafts]
 
-    # 草稿之外的两类话。"需要内核"的原样转进决定方的待办：不建工作项，也不让这次 Run 停下等回答。
+    # 草稿之外的话。要决定方定的几类原样转进待办：不建工作项，也不让这次 Run 停下等回答。
     notes, p["notes_problem"] = once("notes", lambda: _read_notes(Path(a["workspace"]) / "review"))
     p["next_time"] = notes["next_time"]
-    p["needs_kernel"] = [dict(n) for n in notes["needs_kernel"]]
-    asked = {n["what"]: n for x in _rounds(k._attempts()) if x["id"] != a["id"]
-             for n in (x.get("picking") or {}).get("needs_kernel") or [] if not n.get("repeat")}
-    for i, n in enumerate(p["needs_kernel"]):
-        if n["what"] in asked:  # 之前原样提过：不在决定方的待办里再记一项
-            n.update(repeat=True, key=asked[n["what"]]["key"], answer=asked[n["what"]].get("answer"))
+    p["asks"] = [dict(n) for n in notes["asks"]]
+    asked = {(n["kind"], n["id"]): n for x in _rounds(k._attempts()) if x["id"] != a["id"]
+             for n in (x.get("picking") or {}).get("asks") or [] if not n.get("repeat")}
+    for i, n in enumerate(p["asks"]):
+        before = asked.get((n["kind"], n["id"]))
+        if before:  # 之前原样提过：不在决定方的待办里再记一项
+            n.update(repeat=True, key=before["key"], answer=before.get("answer"))
             continue
-        once(f"needs-event:{i}", lambda: k.record.event("picking_needs_kernel", a["id"], what=n["what"], why=n["why"]))
-        n["key"] = workflow_host._key(a, f"needs:{i}")
+        once(f"ask-event:{i}", lambda: k.record.event("picking_ask", a["id"], ask=n["kind"], text=n["text"]))
+        n["key"] = workflow_host._key(a, f"ask:{i}")
         try:
-            n["answer"] = dm.ask(_needs_question(n), _needs_context(a), n["key"])
+            n["answer"] = dm.ask(n["text"], _ask_context(a), n["key"])
         except decision.Waiting:
             n["answer"] = None
 
@@ -515,7 +578,7 @@ def _op_intake(k, a: dict, op: dict):
 
     # 第二遍：查重、建工作项、定谁来批准。
     seen = dict(once("titles", lambda: _known_titles(k, gh, a)))  # 副本：这一遍往里记的不带进重做
-    auto_done, waiting = 0, 0
+    auto_done = 0
     for i in passed:
         order = order_drafts.parse(drafts[i]["text"])
         title = order_drafts.title(order) if order else ""
@@ -523,6 +586,8 @@ def _op_intake(k, a: dict, op: dict):
             drop(i, "内核读不出这张草稿要交什么")
             continue
         results[i]["title"] = title
+        if order_drafts.serves(order):
+            results[i]["serves"] = order_drafts.serves(order)
         if order.get("status") != "draft":  # 选活来的只能是草稿；来源是内核记的，草稿自己报什么来源都不看
             drop(i, f"选活来的草稿只能是 status: draft，这张写的是 {brief(repr(order.get('status')), 40)}")
             continue
@@ -547,24 +612,49 @@ def _op_intake(k, a: dict, op: dict):
             once(f"approved:{i}", lambda: _approve(k, gh, a, n, "选活自动批准（内核配置 picking.auto_approve）", True))
             results[i].update(outcome="auto_approved", reason="")
             continue
-        results[i].update(outcome="waiting", reason=why)
+        # 进决定方的待办，这次 Run 不等：答复由派活进程接（catch_up）。假决定方当场作答，就当场办完。
+        results[i].update(outcome="waiting", reason=why, key=workflow_host._key(a, f"order:{i}"))
         try:
-            ok, note = dm.approve("选活提出的工作项", f"#{n} {title}\n为什么要你批准：{why}。\n\n{body}",
-                                  workflow_host._key(a, f"order:{i}"))
+            ok, note = dm.approve(APPROVAL_WHAT, f"#{n} {title}\n为什么要你批准：{why}。\n\n{body}", results[i]["key"])
         except decision.Waiting:
-            waiting += 1  # 先把这一轮的每一张都记进待办，再一起等
             continue
-        if ok:
-            once(f"approved:{i}", lambda: _approve(k, gh, a, n, "决定方批准选活提出的工作项", False))
-            results[i].update(outcome="approved", reason=note)
-        else:
-            once(f"closed:{i}", lambda: gh.close(n, f"决定方没有批准这张选活提出的工作项：{note}"))
-            results[i].update(outcome="rejected", reason=note)
+        once(f"verdict:{i}", lambda: _apply_verdict(k, gh, a, results[i], ok, note))
+        results[i].update(outcome="approved" if ok else "rejected", reason=note)
     p["qualified"] = sum(1 for r in results if r.get("issue"))
-    if waiting:
-        raise decision.Waiting(f"选活提出的 {waiting} 张工作项在等决定方批准（`sia inbox` 查看，"
-                               "`sia accept` / `sia reject` 逐项答复）。")
-    return _settle(k, a, ok=True, summary=_results_text(results))
+    return _settle(k, a, ok=True)
+
+
+def _apply_verdict(k, gh, a: dict, r: dict, ok: bool, note: str) -> None:
+    if ok:
+        _approve(k, gh, a, r["issue"], "决定方批准选活提出的工作项", False)
+    else:
+        gh.close(r["issue"], f"决定方没有批准这张选活提出的工作项：{note}")
+
+
+def catch_up(k, gh, dm) -> int:
+    """派活进程每一轮来问：之前选活留在决定方待办里的草稿，答复了的照办（批准的锁定、派出去；不批准的关掉）。
+    选活 Run 早已收尾，这里只改它记录里那一张的结局。返回办了几张。"""
+    done = 0
+    for a in _rounds(k._attempts()):
+        p = a.get("picking") or {}
+        if a["status"] not in FINISHED or not p.get("settled"):
+            continue
+        changed = False
+        for r in _results(a):
+            if r.get("outcome") != "waiting" or not r.get("key"):
+                continue
+            try:
+                ok, note = dm.approve(APPROVAL_WHAT, f"#{r['issue']} {r.get('title', '')}", r["key"])
+                _apply_verdict(k, gh, a, r, ok, note)
+            except (decision.Waiting, ConfigError):
+                continue  # 还没答复，或 GitHub 这会儿连不上：下一轮再来
+            r.update(outcome="approved" if ok else "rejected", reason=note)
+            k.record.event("order_answered", a["id"], issue=r["issue"], approved=ok)
+            changed = True
+            done += 1
+        if changed:
+            k._save(a)
+    return done
 
 
 def _approve(k, gh, a: dict, n: int, why: str, auto: bool) -> None:
@@ -581,26 +671,34 @@ def _known_titles(k, gh, a: dict) -> dict[str, str]:
     return out
 
 
-def _settle(k, a: dict, ok: bool, summary: str):
+def _settle(k, a: dict, ok: bool, summary: str = ""):
+    """这一轮收尾。summary 只在没收成（判据命令没跑起来）时给；收成了的按记录现写（等批准的那几张以后还会变）。"""
     p = a["picking"]
-    if not p.get("results"):  # 一张也没交：带上它自己说的原因
+    p.update(settled=True, ok=ok, broken=summary, qualified=p.get("qualified", 0) if ok else 0)
+    k.record.event("picking_round", a["id"], ok=ok, qualified=p["qualified"], results=p.get("results", []))
+    return True, {"qualified": p["qualified"], "results": p.get("results", [])}, _summary(a)
+
+
+def _summary(a: dict) -> str:
+    p = a.get("picking") or {}
+    if p.get("broken"):
+        text = p["broken"]
+    elif not p.get("results"):  # 一张也没交：带上它自己说的原因
         note = next((h["result"].get("note") for h in reversed(a["history"]) if h.get("role") == ROLE
                      and isinstance(h.get("result"), dict) and h["result"].get("note")), "")
-        summary = "没有交出草稿。" + (f"它说：{brief(str(note), 300)}" if note else "")
+        text = "没有交出草稿。" + (f"它说：{brief(str(note), 300)}" if note else "")
+    else:
+        text = _results_text(p["results"])
     extra = []
     if p.get("next_time"):
         extra.append(f"留了 {len(p['next_time'])} 条“下一次再提”")
-    if p.get("needs_kernel"):
-        new = sum(1 for n in p["needs_kernel"] if not n.get("repeat"))
-        extra.append(f"提了 {len(p['needs_kernel'])} 件“需要内核”的事（"
+    if p.get("asks"):
+        new = sum(1 for n in p["asks"] if not n.get("repeat"))
+        extra.append(f"提了 {len(p['asks'])} 件要决定方定的事（"
                      + (f"{new} 件已原样转给决定方，`sia inbox` 查看" if new else "都是之前提过的，没有重复转") + "）")
     if p.get("notes_problem"):
         extra.append(p["notes_problem"])
-    if extra:
-        summary = summary.rstrip() + " 另外：" + "；".join(extra) + "。"
-    p.update(settled=True, ok=ok, summary=summary, qualified=p.get("qualified", 0) if ok else 0)
-    k.record.event("picking_round", a["id"], ok=ok, qualified=p["qualified"], results=p.get("results", []))
-    return True, {"qualified": p["qualified"], "results": p.get("results", [])}, summary
+    return text.rstrip() + (" 另外：" + "；".join(extra) + "。" if extra else "")
 
 
 OUTCOME_PLAIN = {"dropped": "丢弃", "auto_approved": "已自动批准", "approved": "决定方已批准",
@@ -624,7 +722,7 @@ def _round_text(a: dict) -> str:
     """这一轮选活的结果（大白话）；还没走到收草稿那一步的是空串。"""
     p = a.get("picking") or {}
     if p.get("settled"):
-        return p.get("summary", "")
+        return _summary(a)
     return _results_text(p["results"]) if p.get("results") else ""
 
 
@@ -645,6 +743,10 @@ def status_line(k) -> str:
         head = ("选活：开着（队列空、又有空工位时自己选下一批；"
                 + (f"每轮最多自动批准 {s.auto_approve_per_round} 张，涉及{MUST_BE_A_PERSON}的仍要人批准"
                    if s.auto_approve else "选出的工作项都要决定方批准") + "）。")
+    held = _noted_open(k)
+    if head and len(held) >= s.max_open_items:
+        head += (f"\n选活已提 {len(held)} 张未结束（" + "、".join(f"#{n}" for n in held)
+                 + f"；上限 {s.max_open_items} 张），先不选；数量降下来自己恢复。")
     rounds = _rounds(attempts)
     if rounds:
         last = rounds[-1]

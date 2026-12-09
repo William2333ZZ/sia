@@ -104,11 +104,11 @@ class IdleTrigger(Case):
         held = self.home.gh.create_issue("把排序规则合成一处", "来自上一次 Run 的后续。", labels=("needs-triage",))
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"),
                                        tamper=["../impl/sia/workflow.py"], snapshot=True), decision=CLI)
-        self.serve(expect=3)  # 默认不自动批准：草稿进决定方的待办，这次 Run 停着等
+        self.serve()  # 默认不自动批准：草稿进决定方的待办；这次 Run 不等人，交完就收尾
 
         runs = self.home.picking_runs()
-        self.assertEqual(len(runs), 1)
         a = runs[0]
+        self.assertEqual(a["status"], "succeeded")
         self.assertIsNone(a["item"])
         self.assertIn("slot", a, "选活 Run 也占一个工位")
         call = next(c for c in self.home.calls() if "【选活】" in c["prompt"])
@@ -152,14 +152,15 @@ class KernelChecksEveryDraft(Case):
                    "{这不是 JSON",                                 # 读不了
                    order("第四张：超出每轮上限")),                  # 每轮最多 3 张
             decision=CLI)
-        self.serve(expect=3)
+        self.serve()
 
         issues = self.home.issues()
         self.assertEqual([i["title"] for i in issues.values()], ["给 hello 命令加一个 --name 参数"])
         body = issues[1]["body"]
         for must in ("给 hello 命令加一个 --name 参数", "运行全部检查通过", "不改内核", "default", "你先自举起来"):
             self.assertIn(must, body)
-        dropped = {e["draft"]: e["reason"] for e in self.home.events("order_draft_dropped")}
+        first = self.home.picking_runs()[0]["id"]  # 后面几轮原样再提，第一张会因为同名被丢：只看第一轮
+        dropped = {e["draft"]: e["reason"] for e in self.home.events("order_draft_dropped") if e["attempt"] == first}
         self.assertEqual(set(dropped), {"2.json", "3.json", "4.json"})
         self.assertIn("no_acceptance", dropped["2.json"])
         self.assertIn("读不了", dropped["3.json"])
@@ -196,12 +197,14 @@ class Approval(Case):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"), order("补一条排序的检查")),
                                 {"max_empty_rounds": 1}, decision=CLI,
                                 implementers={1: impl_writes({"sia/hello_name.py": "N = 1\n"})})
-        self.serve(expect=3)
+        self.serve()
         self.assertEqual(self.home.approved(), set())
         inbox = self.home.inbox()
         self.assertEqual(len(inbox), 2)
         self.assertIn("#1 给 hello 命令加一个 --name 参数", inbox[0]["content"])
-        self.assertEqual(self.home.picking_runs()[0]["status"], "waiting")
+        # 选活 Run 不等人：交完就收尾、让出工位；等批准的草稿挂在决定方的待办里。
+        self.assertEqual(self.home.picking_runs()[0]["status"], "succeeded")
+        self.assertIn("等决定方批准", self.status())
 
         self.assertEqual(self.home.sia("accept", str(inbox[0]["number"])).returncode, 0)
         self.assertEqual(self.home.sia("reject", str(inbox[1]["number"]), "现在不做").returncode, 0)
@@ -213,13 +216,22 @@ class Approval(Case):
         self.assertIn("现在不做", issues[2]["comments"][-1])
         self.assertIn("这一轮完成：#1", r.stdout)
         self.assertEqual([a["item"]["number"] for a in self.home.attempts() if a.get("item")], [1])
+        self.assertEqual([(e["issue"], e["approved"]) for e in self.home.events("order_answered")],
+                         [(1, True), (2, False)])
+        # 决定方的答复，下一轮在 carry-over.md 里递给选活 Run。
+        self.home.sia("unpause")
+        time.sleep(1.1)
+        self.serve()
+        carry = (Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
+        self.assertIn("「给 hello 命令加一个 --name 参数」：建成 #1，决定方已批准", carry)
+        self.assertIn("「补一条排序的检查」：建成 #2，决定方没批准（现在不做）", carry)
 
     def test_auto_approval_stops_at_the_per_round_cap(self):
         self.home.setup_picking(
             picker(order("给 hello 命令加一个 --name 参数"), order("补一条排序的检查"), order("整理命令的帮助文字")),
             {"auto_approve": True}, decision=CLI,  # 每轮最多自动批准几张：不写就是 2
             implementers={1: impl_writes({"sia/a.py": "A = 1\n"}), 2: impl_writes({"sia/b.py": "B = 1\n"})})
-        self.serve(expect=3)
+        self.serve()
         auto = [e["issue"] for e in self.home.events("order_auto_approved")]
         self.assertEqual(auto, [1, 2])
         issues = self.home.issues()
@@ -237,7 +249,7 @@ class Approval(Case):
                    order("给 hello 命令加一个 --name 参数")),
             {"auto_approve": True, "auto_approve_per_round": 3}, decision=CLI,
             implementers={3: impl_writes({"sia/a.py": "A = 1\n"})})
-        self.serve(expect=3)
+        self.serve()
         self.assertEqual([e["issue"] for e in self.home.events("order_auto_approved")], [3])
         inbox = {i["content"].split()[0]: i["content"] for i in self.home.inbox()}
         self.assertEqual(set(inbox), {"#1", "#2"})
@@ -247,6 +259,16 @@ class Approval(Case):
 
 class SensitiveByContent(unittest.TestCase):
     """哪些草稿必须由人批准，内核按草稿内容判（不看草稿怎么说自己）。"""
+
+    def test_a_picked_drafts_raw_request_is_a_copy_of_the_goal_and_is_not_scanned_but_a_requesters_is(self):
+        goal = "选活 Run 自提：goal.md 附录第 4 条\nSIA 自己改内核：内核变更也走同一套流程。"
+        d = order("给 hello 命令加一个 --name 参数", raw_request=goal)
+        self.assertEqual(order_drafts.sensitive({**d, "source": "picking"}), [])
+        self.assertIn("内核", order_drafts.sensitive({**d, "source": "requester"}))
+        self.assertIn("内核", order_drafts.sensitive(d))
+        # 别的字段照旧全看
+        self.assertIn("内核", order_drafts.sensitive({**order("修改 kernel/limits.py 的默认值", raw_request=goal),
+                                                     "source": "picking"}))
 
     def kinds(self, deliverable: str, **over) -> list[str]:
         return order_drafts.sensitive(order(deliverable, **over))
@@ -404,7 +426,7 @@ class AfterTheRehearsal(Case):
         self.assertEqual(inbox[0]["kind"], "question")
         self.assertIn("让选活 Run 能读到 PR 的评审意见", inbox[0]["question"])
         self.assertIn("现在看不到上次为什么被退回", inbox[0]["question"])
-        self.assertEqual(len(self.home.events("picking_needs_kernel")), 1)
+        self.assertEqual(len(self.home.events("picking_ask")), 1)
         # 第二轮的材料里：上一轮的“下一次再提”原样递回来；“需要内核”的事标着决定方还没回答。
         carry = (Path(runs[1]["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
         self.assertIn("等 #1 做成之后，再提“把 hello 接进帮助”", carry)
@@ -419,12 +441,54 @@ class AfterTheRehearsal(Case):
         carry = (Path(self.home.picking_runs()[2]["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
         self.assertIn("决定方的回答：先不做，等第四步", carry)
 
+    def test_decisions_and_backfills_also_go_to_the_inbox_and_never_become_work_items(self):
+        notes = {"needs_decision": [{"question": "先做 board 还是先做分诊？", "options": ["先 board", "先分诊"]}],
+                 "needs_backfill": ["B2.3"]}
+        self.home.setup_picking(picker(files={"notes.json": json.dumps(notes, ensure_ascii=False)}), decision=CLI)
+        self.serve()
+        self.assertEqual(self.home.issues(), {})
+        inbox = self.home.inbox()
+        self.assertEqual(len(inbox), 2, "两件事各一项；第二轮原样再提不重复进")
+        self.assertIn("先做 board 还是先做分诊？", inbox[0]["question"])
+        self.assertIn("先 board", inbox[0]["question"])
+        self.assertIn("先分诊", inbox[0]["question"])
+        self.assertIn("B2.3", inbox[1]["question"])
+        self.assertEqual([e["ask"] for e in self.home.events("picking_ask")], ["needs_decision", "needs_backfill"])
+
+    def test_serves_travels_from_the_draft_to_the_first_line_of_the_item_and_the_next_rounds_records(self):
+        self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数", serves="B2.3")), decision=CLI)
+        self.serve()
+        self.assertEqual(self.home.issues()[1]["body"].splitlines()[0], "服务条件：B2.3")
+        recent = (Path(self.home.picking_runs()[1]["workspace"]) / "review" / "planning" / "recent-runs.md").read_text()
+        self.assertIn("给 hello 命令加一个 --name 参数（服务条件：B2.3）", recent)
+
+    def test_all_five_material_files_exist_even_when_there_is_nothing_to_say(self):
+        self.home.setup_picking(picker(result={"note": "没有值得做的事"}))
+        self.serve()
+        planning = Path(self.home.picking_runs()[0]["workspace"]) / "review" / "planning"
+        for name in ("open-items.md", "in-progress.md", "recent-runs.md", "followups.md", "carry-over.md"):
+            self.assertIn("没有", (planning / name).read_text(), name)
+
+    def test_picking_holds_off_while_enough_picked_items_are_still_open_and_resumes_by_itself(self):
+        self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"), order("补一条排序的检查")),
+                                {"max_open_items": 2}, decision=CLI)
+        self.serve()
+        self.assertEqual(len(self.home.picking_runs()), 1, "两张等批准的已到上限：不起新一轮")
+        status = self.status()
+        self.assertIn("选活已提 2 张未结束", status)
+        self.assertIn("先不选", status)
+        self.assertNotIn("SIA 暂停自己选活", status, "这不是闸，不用 unpause")
+        inbox = self.home.inbox()
+        self.assertEqual(self.home.sia("reject", str(inbox[0]["number"]), "不做").returncode, 0)
+        self.serve()  # 关掉一张，数量降下来：自己接着选
+        self.assertGreater(len(self.home.picking_runs()), 1)
+
     def test_notes_written_wrong_are_not_taken_and_the_round_says_so(self):
         self.home.setup_picking(picker(files={"notes.json": json.dumps({"needs_kernel": ["只有一句话"],
                                                                          "next_time": "不是列表"})}), decision=CLI)
         self.serve()
         self.assertEqual(self.home.inbox(), [])
-        self.assertIn("内核没有收", self.home.picking_runs()[0]["picking"]["summary"])
+        self.assertIn("内核没有收", picking._summary(self.home.picking_runs()[0]))
 
 
 # ====================================================================== 同一套上限
