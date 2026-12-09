@@ -1,0 +1,54 @@
+"""Check decision cases and the decision policy doc stay in step."""
+
+import json
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+POLICY = (ROOT / "docs/agents/decision-policy.md").read_text(encoding="utf-8")
+CASES = json.loads(
+    (Path(__file__).parent / "decision_cases.json").read_text(encoding="utf-8")
+)["cases"]
+
+
+def policy_rules():
+    """Map rule id to its section text."""
+    body = POLICY.split("## 规则", 1)[1].split("## 待决定方确认", 1)[0]
+    parts = re.split(r"^### ([A-Z])\. ", body, flags=re.MULTILINE)
+    return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
+
+
+class DecisionPolicy(unittest.TestCase):
+    def test_cases_well_formed(self):
+        self.assertTrue(CASES)
+        for c in CASES:
+            for key in ("id", "items", "situation", "options", "decision", "rules"):
+                self.assertTrue(c.get(key), (c.get("id"), key))
+
+    def test_every_cited_rule_exists(self):
+        rules = policy_rules()
+        self.assertTrue(rules)
+        for c in CASES:
+            for r in c["rules"]:
+                self.assertIn(r, rules, f"case {c['id']} cites missing rule {r}")
+
+    def test_every_rule_has_case_or_marked_none(self):
+        cited = {r for c in CASES for r in c["rules"]}
+        for rid, text in policy_rules().items():
+            self.assertTrue(
+                rid in cited or "暂无案例" in text, f"rule {rid} has no case"
+            )
+
+    def test_each_rule_has_conclusion_reason_example(self):
+        for rid, text in policy_rules().items():
+            for label in ("**结论**", "**为什么**", "**例子**"):
+                self.assertIn(label, text, f"rule {rid} lacks {label}")
+
+    def test_policy_is_linked_from_domain_doc(self):
+        domain = (ROOT / "docs/agents/domain.md").read_text(encoding="utf-8")
+        self.assertIn("decision-policy.md", domain)
+
+
+if __name__ == "__main__":
+    unittest.main()
