@@ -351,6 +351,23 @@ class Docs(unittest.TestCase):
         self.assertIn("照旧算空轮", section)
         self.assertIn("waiting_on", body)
 
+    def test_422_waiting_on_for_condition_in_progress(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        start = t.index("## 材料包与交回格式")
+        section = t[start:]
+        rule6 = [ln for ln in t.splitlines() if ln.startswith("6. ")][0]
+        # 两种等都写到 waiting_on：文件被占、条件已有 Run 在做
+        self.assertIn("确有重叠", rule6)
+        self.assertIn("能推动的条件已经有进行中的 Run 在做", rule6)
+        self.assertIn("在等哪个条件、哪张单", rule6)
+        self.assertIn("能推动的条件已经有进行中的 Run 在做", section)
+        self.assertEqual(section.count('"waiting_on": ["a-'), 2)
+        # 没有 Run 在做的不写
+        self.assertIn("还没有 Run 在做", rule6)
+        self.assertIn("不写 `waiting_on`", rule6)
+        self.assertIn("算空轮", rule6)
+        self.assertIn("没有 Run 在做（等批准、排队中）的不写 `waiting_on`", section)
+
     def test_341_order_format_lists_new_codes(self):
         t = self.read("docs", "order-format.md")
         for c in (order.NO_SERVES, order.SERVES_VOID, order.EMPTY_OUT_OF_SCOPE, order.GOAL_TEXT_MISMATCH, "`serves`"):
