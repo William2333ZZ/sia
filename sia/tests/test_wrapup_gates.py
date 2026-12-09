@@ -235,6 +235,66 @@ class ParameterisedGate(unittest.TestCase):
                 h.append(entry("甲", "pr", {"handoff": "review"}))
         self.assertFalse(decide(pr_line(), *h)["done"]["ok"])
 
+    def refused(self):
+        return [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "artifacts": {"review": "ok"}}),
+                kern("open_pr", "pr", ok=False, output="标题太长")]
+
+    def test_done_after_a_refused_gate_is_not_a_pass(self):  # #183-1
+        d = pr_line(wrapup={"node": "review", "role": "W"})
+        out = decide(d, *self.refused(), entry("甲", "pr", {"done": "x"}))
+        self.assertEqual(nxt(out), ("W", "wrapup:fail"))
+
+    def test_own_open_pr_request_is_not_the_gates_answer(self):  # #183-2
+        h = self.refused() + [entry("甲", "pr", {"open_pr": {"title": "t", "body": "b"}}),
+                              kern("open_pr", "open-pr")]
+        w = workflow._walk(pr_line(), h, None)
+        self.assertNotIn("pr", w[0])
+        self.assertIsNotNone(w[3]["gate_failed"])
+        out = decide(pr_line(), *h)  # 不会提示“内核没有办成闸门”，答复照常交回请求方
+        self.assertNotIn("没有办成闸门", out["next"]["prompt"])
+
+    def test_gate_state_is_cleared_when_the_gate_succeeds(self):  # #183-2/3
+        h = self.refused() + [entry("甲", "pr", {"handoff": "review"}), kern("open_pr", "pr")]
+        st = workflow._walk(pr_line(), h, None)[3]
+        self.assertEqual((st["gate_failed"], st["gate_fails"]), (None, 0))
+
+    def test_earlier_failures_do_not_count_after_a_success(self):  # #183-3
+        h = self.refused()
+        for _ in range(workflow.MAX_RETURNS):
+            h += [entry("甲", "pr", {"handoff": "review"}), kern("open_pr", "pr", ok=False)]
+        h += [entry("甲", "pr", {"handoff": "review"}), kern("open_pr", "pr")]
+        self.assertEqual(workflow._walk(pr_line(), h, None)[3]["gate_fails"], 0)
+
+    def test_wrapup_skill_requests_follow_the_allowed_names(self):  # #183-4
+        d = line(wrapup={"node": "review", "role": "收尾员"})
+        base = [DESIGNED, PASSED, DELIVERED]
+        out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "ghost"}))  # 不存在的技能
+        self.assertIn("SIA 没有启动它", out["next"]["prompt"])
+        for k in ("tdd", "pr", "implement"):  # 默认名单只含把关方技能：动手方技能在收尾里被拒
+            out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": k}))
+            self.assertIn("SIA 没有启动它", out["next"]["prompt"], k)
+        self.assertEqual(nxt(decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "retro"}))), ("收尾员", "skill:retro"))
+        d = line(wrapup={"node": "review", "role": "收尾员", "skills": []})
+        out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "tdd"}))
+        self.assertIn("SIA 没有启动它", out["next"]["prompt"])
+        d = line(wrapup={"node": "review", "role": "收尾员", "skills": ["tdd"]})
+        out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "tdd"}))
+        self.assertEqual(nxt(out), ("收尾员", "skill:tdd"))
+        out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "retro"}))
+        self.assertIn("SIA 没有启动它", out["next"]["prompt"])
+        with self.assertRaises(definition.DefinitionError):
+            line(wrapup={"node": "review", "skills": "tdd"})
+
+    def test_idle_exit_does_not_skip_a_declared_wrapup(self):  # #183-5
+        d = definition.parse({"nodes": [{"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]}],
+                              "wrapup": {"node": "design", "role": "W"}})
+        out = decide(d, entry("甲", "design"), entry("甲", "work"))
+        self.assertEqual(nxt(out), ("W", "wrapup:fail"))
+
+    def test_done_summary_is_unchanged_without_a_wrapup(self):  # #183-6
+        out = decide(line(), entry("甲", "design", {"done": "做完了"}))
+        self.assertEqual(out["done"], {"ok": True, "summary": "做完了"})
+
     def test_gate_params_are_validated_on_read(self):
         base = {"id": "pr", "kind": "gate", "role": "甲", "needs": ["design"], "op": "open_pr"}
         design = {"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]}
