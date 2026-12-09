@@ -5,16 +5,32 @@ import re
 import unittest
 
 
+def parse_definitions(section):
+    """Map each bold term to its text; accept full- or half-width colons."""
+    return dict(re.findall(
+        r"^\*\*([^\n]+?)\*\*[：:]([\s\S]*?)(?=^\*\*[^\n]+?\*\*[：:]|^#|\Z)",
+        section,
+        re.MULTILINE,
+    ))
+
+
 class ProductVocabulary(unittest.TestCase):
+    def test_parser_accepts_both_colons(self):
+        text = "**Agency**:\n整个部门，**SIA**。\n\n**Line**：一条线。\n"
+        definitions = parse_definitions(text)
+        self.assertEqual(set(definitions), {"Agency", "Line"})
+        self.assertIn("**SIA**", definitions["Agency"])
+        self.assertNotIn("一条线", definitions["Agency"])
+
+    def test_missing_term_still_detected(self):
+        definitions = parse_definitions("**Line**:\n一条线。\n")
+        self.assertNotIn("Agency", definitions)
+
     def test_terms_and_existing_names(self):
         glossary = Path(__file__).resolve().parents[2] / "GLOSSARY.md"
         section = glossary.read_text(encoding="utf-8").partition("## 产品词汇\n")[2]
         self.assertTrue(section, "在 GLOSSARY.md 中加入产品词汇一节")
-        definitions = dict(re.findall(
-            r"^\*\*([^\n]+?)\*\*：([\s\S]*?)(?=^\*\*[^\n]+?\*\*：|^#|\Z)",
-            section,
-            re.MULTILINE,
-        ))
+        definitions = parse_definitions(section)
         existing_names = {
             "Agency": ("SIA",),
             "Line": (),

@@ -675,3 +675,63 @@
 - LoopForge 的账号、成员、画布设计器、IM 渠道（L11）：SIA 是单实例、流程由智能体读写。
 - LoopForge 的灰度发布机制（L9）：SIA 已有考题和防砖化检查，更严。只取它的指标。
 - 角色配置指纹（L10）：现在一次尝试都在一个运行版本里，不需要；将来能跨版本续做时再看。
+
+## 四、重新评估：原单 #42 里 SIA 自己能改的其余 8 条（工作项 #203）
+
+原单 #42 写于第 19 版之前。这一节对着当前运行版本逐条核实（只核实和规划，没有改代码）。当前已有：Station 库（`sia/stations/`）、由定义驱动的 Line（`sia/definitions/`、`sia/definition.py`）、收件站（`intake-order.json`）、`sia lines`（`sia/lines.py`）。
+结论分三种：**已落地** / **仍值得做** / **不再需要**。依据都是当前仓库里能查到的文件。
+
+#### 逐条结论
+
+| 原条目 | 结论 | 依据 |
+|---|---|---|
+| 单 3 领域自己提供流程和角色 | **仍值得做**（部分前提已落地） | `sia/domain.py` 仍只有 `NAME` 和 `brief()`，注释还写着"接入第二个领域时边界预期会改"。Line 数据和角色文件已经有（`sia/definitions/*.json`、`*.roles.json`），非软件的示例 Line 也有（`experiment-analysis.json`、`product-delivery.json`）；但它们只能靠 `orchestrate.py --definition` 或输入里的 `definition` 指定，领域并不"拥有"自己的 Line 和角色，也没有"领域→它的 Line 列表"的关系。 |
+| 单 4 审查不通过时指名退回到哪一步 | **已落地**（Line 数据层）；默认 Line 的余项**不再需要** | 节点的 `reject_to` / `max_reworks` 已在 `sia/definition.py` 校验、`sia/workflow.py` 执行（退回目标限定为上游、结论原文交回、超上限收尾）。默认 Line 仍只退回动手方（`MAX_RETURNS`），但它的 `work → review` 只有一个上游，"回去改任务单/问决定方"靠已有的 `amend` 和提问，不必再加一栏。 |
+| 单 5 交审前先跑检查 | **仍值得做** | `sia/precheck.py` 已有（运行命令、判定、截断输出），但 `workflow.py` 没引用它（全仓只有测试引用）。原单要求的"先实测沙箱里能不能启动子进程"**没做**：编排方案在沙箱里运行（见 ADR-0015），能不能 `subprocess` 运行 `python3 -m unittest` 没有实测记录。 |
+| 单 6 变更说明固定栏目并用检查把关 | **已落地**（花费一栏有意不做） | `sia/change_note.py`：四节"改了什么 / 跑了什么 / 没跑什么 / 退回几次"、`problems()` 检查（空节、照抄模板、退回次数要数字）；`workflow.py` 在通过判定时退回不合格的说明（`MAX_NOTE_RETRIES`）。"花费"栏被明确排除（`problems()` 报"不要写花了多少钱"，用量按订阅额度看）；花费数据由内核的 `cost_usd` 给。 |
+| 单 7 复盘后把验证过的做法存成流程数据 | **仍值得做**（前提不足，排在后面） | 没有任何代码或文档让 `retro` 产出 Line 数据。Line 数据格式和 Station 库已经稳定，格式上可行；但"什么叫稳定有效"没有数据可判（缺单 8），现在做只能靠人工提议。 |
+| 单 8 按工作项汇总的指标命令 | **仍值得做**（不立单，排在 5 之后） | `sia/commands.py` 只有 `versions`、`board`、`lines`；`sia/metrics.py` 是按流程汇总，没有命令用它。版本数据只有 `version / installed_at / summary / cost_usd / current`（ADR-0015），工作项号和退回次数只能从 `summary`（变更说明）里解析，不是结构化字段；按步骤的数据仍要内核的只读接口（原单 9），内核没开放。 |
+| 单 15 条件分支与汇合 | **仍值得做，但价值最低**（不立单） | `sia/definition.py` 的节点字段（`_FIELDS`）里没有按标签选下游、汇合的字段。现有 Line 都是无环依赖，没有需要分支的真实 Line 在等它。 |
+| 单 16 教训进每次带上的文档，外部材料当数据 | **已落地** | `docs/agents/lessons.md`；`workflow.py` 的 `LESSONS_REF` / `REVIEWER_LESSONS_REF`（把关方读基线版本里的那份）和 `DATA_RULE`，由角色提示词的 `@@LESSONS@@`、`@@DATA@@` 占位符带进两个角色，`sia/tests/test_workflow.py` 把守。`sia/untrusted.py`（围栏）已有但没被引用，目前只有一句话的规则；要不要接进去，等出现需要自动拼接外部文本的流程再说，所以不立单。跨尝试的记忆存放处属于内核，另提。 |
+
+#### 仍值得做的条目，按对用户方向的价值排序
+
+方向：Agency 在 Kernel 上跑多条 Line；Line designer 设计 Line；Requester 用大白话下 Order、验收 Deliverable。
+
+1. **单 3（领域提供 Line 和角色）**：这是"多条 Line 并存、能设计新 Line"在代码里的落点。现在 Line 是散落的文件，谁来选、属于哪个领域、角色放哪，全靠调用者带参数。→ 后续单 A。
+2. **单 5（交审前预检）**：不直接服务方向，但已有半成品（`precheck.py`），做成能省钱、防出错，且"沙箱能不能启动子进程"的实测结果还决定要不要提内核单。→ 后续单 B。
+3. 单 7（复盘存成 Line）：服务 Line designer，但缺判断"稳定有效"的数据，等单 8 之后。**不立单。**
+4. 单 8（按工作项的指标）：让改进是否变好看得见；缺结构化字段。**不立单。**
+5. 单 15（分支汇合）：没有真实需求。**不立单。**
+
+#### 后续单 A：领域自己提供 Line 和角色
+
+- **归属**：SIA 自己（`sia/domain.py`、`sia/lines.py`、`sia/orchestrate.py`；不改内核）
+- **依赖**：无
+- **要什么**：
+  1. 领域除 `brief()` 外，还能说出"我有哪些 Line"（Line 文件及其角色文件的名字）。"改进 SIA 自身"领域列出现有的 `default`（代码里的默认 Line）；一个只有数据的示例领域（用现有的 `experiment-analysis.json` 即可，需要的话给它配 `.roles.json`）通过同一边界出现，不改引擎代码。
+  2. `orchestrate.py` 除 `--definition <文件>` 外，能按"领域名 + Line 键"取到定义；取不到时按现有方式报错、退出码 2。
+  3. `sia lines` 按领域分组讲，仍用大白话；`domain.py` 里"接入第二个领域时边界预期会改"的注释改成现状。
+  4. 默认行为不变：不指定领域时仍是"改进 SIA 自身"和默认 Line。
+- **怎么算做成**：现有全部测试通过；新增检查：(a) 示例领域的 Line 能由"领域名 + Line 键"读出并产生正确的下一步；(b) 未知领域/未知 Line 报大白话错误；(c) `sia lines` 的输出里能看到领域分组；(d) 默认路径的输出与改前逐字相同（`sia/tests/test_decide_golden.py` 已钉住）。
+- **原始材料（抄自当前仓库，开工前核对）**：
+  - 现状 `sia/domain.py`：`NAME = "改进 SIA 自身"`；`brief(request)` 返回"这是一项「{NAME}」的工作。改进需求：{request}\n要做到：在实现区里对 SIA 自己的代码做出改动，并附上能证明改动有效的测试。"；模块说明：领域与编排方案之间只留 `brief()` 这道很薄的边界，不做插件框架。
+  - 现有 Line 文件：`sia/definitions/` 下 `default.roles.json`、`experiment-analysis.json`、`intake-order.json(+.roles.json)`、`product-delivery.json(+.roles.json)`；`sia/definition.py` 规定同目录有 `<名>.roles.json` 时节点必须写 brief 或引用角色（`check_roles_wired`）。
+  - 入口 `sia/orchestrate.py`：命令行 `--definition <路径>` 或输入里带 `"definition"` 对象，否则用默认定义；定义不合格式报错、退出码 2。
+  - 原条目 3 的原文：「除了 domain.brief()，领域还能给出自己的流程数据和角色定义；先让『改进 SIA 自身』这个领域用上，再加一个只有数据、不改代码的示例领域，验证边界划得对不对。」
+  - 来源：LoopForge L1（流程是可复用的定义）、L2（角色是可复用的定义），见上文第二节。
+
+#### 后续单 B：交审前先跑检查（先实测沙箱）
+
+- **归属**：SIA 自己（`sia/workflow.py` 接入 `sia/precheck.py`）；**实测不通过时改记为内核单**，只写"请放行编排方案运行仓库的检查命令"
+- **依赖**：无
+- **要什么**：
+  1. 先实测：编排方案在沙箱里能否 `subprocess` 运行 `python3 -m unittest discover -s sia -t .`（在实现区的工作目录里）。把实测方法和结果写进这张单的完成说明。
+  2. 能：动手方说"可以审了"（进入 `review_copy` 之前）时，编排方案先调 `precheck.run`；`precheck.passed` 为假就不启动把关方，把退出码和截断后的输出原文退回动手方；这一次退回要么计入 `MAX_RETURNS` 的同一计数，要么另设上限（实现者在单里写明选择，不能无限循环）。
+  3. 不能：不接线，把结论写成一张内核单（只写要什么、为什么：放行编排方案在实现区里运行检查命令），本单到此为止。
+- **怎么算做成**：现有全部测试通过；有实测结果的书面记录；能的情况下新增检查：预检失败时下一步是退回动手方且带输出原文、不是把关方；预检通过时行为与改前相同；预检超时或没能运行也算不通过并说明原因（`precheck.failure_text`）。
+- **原始材料（抄自当前仓库，开工前核对）**：
+  - `sia/precheck.py`：`run(command, timeout_seconds=60, cwd=None)` 按参数列表直接执行（`shlex.split`，不经 shell），超时上限 600 秒，输出各截到 4000 字；返回字典含 `exit_code / timed_out / error / stdout / stderr / *_truncated / duration_ms`；`passed(result)` 仅当没超时、没出错、退出码为 0；`failure_text(result)`。模块说明：编排方案在沙箱里能否启动子进程要先实测，所以还没接进 `workflow.py`。
+  - 原条目 5 的原文：「动手方说可以审了以后，编排方案先跑 python3 -m unittest discover -s sia -t .，失败就把输出原文退回给动手方。要先实测编排方案在沙箱里能不能启动子进程；不能的话，这一条改记为内核单，只写『请放行编排方案运行仓库的检查命令』。这样省一次把关方的花费。」
+  - 沙箱：`docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md`：自己的命令用编排方案身份 `launcher.ORCHESTRATOR`，"能读的只有这块现场和放行清单里的路径；能写的只有它自己的状态目录"。这是自己的命令的描述，编排方案运行 `workflow.decide` 时的限制要实测，不要直接套用。
+  - 来源：LoopForge L4（脚本节点：确定性的事不用智能体）、Orca O2（失败只认证据），见上文。
