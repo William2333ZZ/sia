@@ -19,6 +19,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 HOME = Path(os.path.realpath(Path.home()))
@@ -29,6 +30,10 @@ KERNEL_CODE_DIR = Path(os.path.realpath(Path(__file__).parent))
 CLAUDE_LINK = HOME / ".local/bin/claude"
 
 ROLES = ("implementer", "reviewer")
+
+# 编排方案（SIA 可改部分）也作为一个沙箱进程运行：它只决定"下一步让谁做什么"，
+# 能读本次尝试目录，只能写自己的状态目录，碰不到内核存储（任务单 #12）。
+ORCHESTRATOR = "orchestrator"
 
 # 动手方与把关方用不同的模型档位（规格 #1 "降低同模型盲点"第 5 条）。
 MODELS = {
@@ -129,6 +134,8 @@ class Instance:
 
     @property
     def write_zone(self) -> Path:
+        if self.role == ORCHESTRATOR:
+            return self.home
         return self.attempt_dir / ("impl" if self.role == "implementer" else "review")
 
     @property
@@ -149,7 +156,7 @@ def claude_binary() -> Path:
 
 
 def _check_layout(inst: Instance, protected: tuple[Path, ...]) -> None:
-    if inst.role not in ROLES:
+    if inst.role not in (*ROLES, ORCHESTRATOR):
         raise ValueError(f"未知角色：{inst.role}")
     for p in (inst.attempt_dir, inst.state_dir):
         if not p.is_absolute() or p != Path(os.path.realpath(p)):
@@ -254,13 +261,19 @@ def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] =
     )
 
 
-def claude_argv(inst: Instance, prompt: str, max_budget_usd: float) -> list[str]:
+def usd_arg(amount) -> str:
+    """命令行里的金额：原样写出，不四舍五入（四舍五入可能比剩余额度多一点点）。"""
+    return format(Decimal(str(amount)), "f")
+
+
+def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float) -> list[str]:
+    """max_budget_usd：本次调用的单次预算，由内核取剩余额度传入；原样写出，不四舍五入。"""
     return [
         str(claude_binary()),
         "-p", prompt,
         "--output-format", "stream-json", "--verbose",
         "--model", MODELS[inst.role],
-        "--max-budget-usd", f"{max_budget_usd:.2f}",
+        "--max-budget-usd", usd_arg(max_budget_usd),
         "--permission-mode", "dontAsk",
         "--allowedTools", ALLOWED_TOOLS,
         "--setting-sources", "user",

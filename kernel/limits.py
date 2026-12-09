@@ -1,0 +1,90 @@
+"""资源上限与内核配置（受保护的内核，ADR-0007）。
+
+内核配置放在 SIA 主目录的 kernel/config.json，由用户本人填写；SIA 的编排部分和
+智能体都写不到这里（沙箱的写规则把整个内核存储列为受保护位置）。
+
+三项资源上限必填，不提供默认值（规格 #1 验收条件 10）：
+- per_attempt_usd：每次尝试的花费上限（美元）；
+- per_attempt_minutes：每次尝试的时长上限（分钟，只算真正在跑的时间，叫停期间不算）；
+- total_usd：所有尝试加起来的累计花费上限（美元）。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+REQUIRED = {
+    "per_attempt_usd": ("每次尝试的花费上限", "美元，例如 5"),
+    "per_attempt_minutes": ("每次尝试的时长上限", "分钟，例如 60"),
+    "total_usd": ("累计花费上限", "美元，所有尝试加起来，例如 50"),
+}
+
+# 单次智能体调用的超时。它不是三项资源上限之一，所以给内核默认值；用户可以在配置里
+# 用 call_timeout_seconds 改。每次调用的实际超时还会被"剩余时长"截短。
+DEFAULT_CALL_TIMEOUT_SECONDS = 30 * 60
+
+
+class ConfigError(Exception):
+    """配置不能用；str() 是给人看的大白话说明。"""
+
+
+@dataclass(frozen=True)
+class Limits:
+    per_attempt_usd: Decimal
+    per_attempt_seconds: Decimal
+    total_usd: Decimal
+
+
+@dataclass(frozen=True)
+class KernelConfig:
+    limits: Limits
+    agent: dict
+    call_timeout_seconds: float
+    sia_code_dir: Path | None
+
+
+def _positive(value) -> Decimal | None:
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        d = Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
+    return d if d.is_finite() and d > 0 else None
+
+
+def load(path: Path) -> KernelConfig:
+    try:
+        raw = json.loads(path.read_text()) if path.exists() else {}
+    except (OSError, json.JSONDecodeError) as e:
+        raise ConfigError(f"SIA 没有启动：内核配置 {path} 读不出来（{e}）。") from e
+    if not isinstance(raw, dict):
+        raw = {}
+    limits = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
+
+    values, missing = {}, []
+    for key in REQUIRED:
+        v = _positive(limits.get(key))
+        if v is None:
+            missing.append(key)
+        values[key] = v
+    if missing:
+        lines = [f"SIA 没有启动：资源上限还没填完整。SIA 不替你定上限，请在 {path} 的 \"limits\" 里填上："]
+        for key in missing:
+            plain, unit = REQUIRED[key]
+            lines.append(f"  - {plain}（{key}）：{unit}；必须是大于 0 的数字。")
+        raise ConfigError("\n".join(lines))
+
+    # 智能体适配也必须写明，不默认用真实的 Claude Code（那会花钱）。
+    agent = raw.get("agent")
+    timeout = _positive(raw.get("call_timeout_seconds"))
+    code_dir = raw.get("sia_code_dir")
+    return KernelConfig(
+        limits=Limits(values["per_attempt_usd"], values["per_attempt_minutes"] * 60, values["total_usd"]),
+        agent=agent,
+        call_timeout_seconds=float(timeout) if timeout else float(DEFAULT_CALL_TIMEOUT_SECONDS),
+        sia_code_dir=Path(code_dir) if code_dir else None,
+    )
