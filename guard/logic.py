@@ -23,13 +23,14 @@ DEFAULTS = {
     "fail_runs": 3,                  # 试用期里头几次结束的 Run 全失败、一次没成：告警（不退回）
     "pass_runs": 5,                  # 成功这么多次 Run，过试用期
     "pass_seconds": 24 * 3600,       # 或者过了这么久、且至少成功过一次
+    "max_tick_gap_seconds": 300,     # 看护自己两次检查隔了这么久（机器睡了、重启了）：这一次不判“出事”
 }
 
 ENDED_OK, ENDED_BAD = "succeeded", "failed"
 
 
 def new_state() -> dict:
-    return {"seen": None, "good": None, "probation": None, "tripped": None}
+    return {"seen": None, "good": None, "probation": None, "tripped": None, "last_tick": None}
 
 
 def _log(text: str) -> dict:
@@ -44,9 +45,17 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
     dispatcher_alive、reexec_pending_age（派活进程换成当前这份之后还没报到，过了几秒；否则 None）、
     heartbeat_age（心跳文件多久没更新；没有心跳文件是 None）、runs（number、kernel、status、phase）。"""
     state = {**new_state(), **state}
+    gap = now - state["last_tick"] if isinstance(state.get("last_tick"), (int, float)) else None
+    state["last_tick"] = now
+    slept = gap is not None and gap > cfg["max_tick_gap_seconds"]
     current = obs.get("current")
     if not current:
         return state, []
+    if obs.get("stopped"):
+        # 人用硬停机停了一切。停着的时候什么都不判、什么都不启动；有人重新启动了派活，才撤掉停机标记。
+        if state.get("probation"):
+            state["probation"] = {**state["probation"], "stale_ticks": 0}
+        return state, ([{"do": "clear_stopped"}] if obs["dispatcher_alive"] else [])
     actions: list[dict] = []
     last_number = max((r["number"] for r in obs["runs"]), default=0)
     if state["good"] is None and state["probation"] is None:
@@ -81,7 +90,11 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
         actions.append({"do": "alert", "text": (
             f"Kernel {current} 在试用期里，但派活进程没在跑，也没有心跳文件：看护程序看不出它好不好，也不会退回它。"
             "启动 `sia serve` 之后才看得出来。")})
-    why = _trouble(obs, cfg)
+    beat = obs.get("heartbeat_age")
+    stale = beat is not None and beat >= cfg["heartbeat_stale_seconds"]
+    p["stale_ticks"] = 0 if (slept or not stale) else int(p.get("stale_ticks") or 0) + 1
+    # 机器睡过、重启过：心跳当然旧，“换过去没报到”的时间也当然长，这一次不算数，下一次重新看。
+    why = "" if slept else _trouble(obs, cfg, p["stale_ticks"])
     if why:
         if p.get("alerted"):
             return state, actions
@@ -109,13 +122,13 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
     return state, actions
 
 
-def _trouble(obs: dict, cfg: dict) -> str:
-    """只认基础设施出事：派活进程换过去起不来、心跳停了。这两样实例在沙箱里造不出来。"""
+def _trouble(obs: dict, cfg: dict, stale_ticks: int) -> str:
+    """只认基础设施出事：派活进程换过去起不来、心跳停了（连着两次检查都过期才算）。这两样实例在沙箱里造不出来。"""
     pending = obs.get("reexec_pending_age")
     if pending is not None and pending >= cfg["grace_seconds"] and not obs["dispatcher_alive"]:
         return f"派活进程换成它之后 {int(pending)} 秒了还没有起来"
     beat = obs.get("heartbeat_age")
-    if beat is not None and beat >= cfg["heartbeat_stale_seconds"]:
+    if beat is not None and beat >= cfg["heartbeat_stale_seconds"] and stale_ticks >= 2:
         return f"派活进程的心跳 {int(beat)} 秒没有更新（" + ("进程还在，像是卡住了" if obs["dispatcher_alive"] else "进程没了") + "）"
     return ""
 

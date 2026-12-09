@@ -88,6 +88,17 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     elif not touched_frozen:
         out.append("- 没有碰：永不可改清单里的任何文件（沙箱、上限、停机开关、换版本与回退、凭据、批准关口都在里面）")
 
+    diff = kernel_line.review_lines(base, candidate)
+    if diff:
+        over = len(diff) > kernel_line.MAX_REVIEW_LINES
+        out += ["", f"**完整的差异**（Kernel 自己从两棵树算的；改了的文件按行列出，新加的文件是全文；"
+                    f"上限 {kernel_line.MAX_REVIEW_LINES} 行、每行 {kernel_line.MAX_REVIEW_LINE_CHARS} 字，超了把关直接拒，不会截掉）",
+                "**批准人请把下面这些当任意代码来读**：把关只是粗筛，挡不住有心的写法；新加的测试批准之后会被运行。", ""]
+        out += ["    " + kernel_line.clean(line)[:kernel_line.MAX_REVIEW_LINE_CHARS + 20]
+                for line in diff[:kernel_line.MAX_REVIEW_LINES]]
+        if over:
+            out += ["", f"（一共 {len(diff)} 行，超过上限：把关已经因此拒绝，这个候选不会被换上）"]
+
     out += ["", "**过了哪些检查**（Kernel 自己跑的）"]
     for name in kernel_approval.REQUIRED_EVIDENCE:
         out.append(_check_line(name, evidence.get(name), counts, later, tuple(partial or ())))
@@ -104,7 +115,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
             "", f"批准：`sia --home {home} approve-kernel {run} {fp}`",
             f"否掉：`sia --home {home} reject-kernel {run} {fp} \"原因\"`"]
 
-    claim = claim.strip() if isinstance(claim, str) else ""
+    claim = kernel_line.clean(claim).strip() if isinstance(claim, str) else ""
     if claim:
         cut = len(claim) > MAX_CLAIM_CHARS
         lines = claim[:MAX_CLAIM_CHARS].splitlines() + (["（后面还有，已截断）"] if cut else [])

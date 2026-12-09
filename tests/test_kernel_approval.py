@@ -217,6 +217,23 @@ class GuardInPlace(Case):
         self.assertTrue(ka.guard_in_place(kernel_dir, now=1000.0 + ka.GUARD_MAX_SILENCE_SECONDS))
         self.assertFalse(ka.guard_in_place(kernel_dir, now=1001.0 + ka.GUARD_MAX_SILENCE_SECONDS))
 
+    def test_the_guard_must_vouch_for_the_kernel_that_is_running(self):
+        # 状态文件新不新不够：看护记下的“最近一份好的”得就是现在运行的这一份，出事才有地方可回。
+        kernel_dir = self.home / "kernel"
+        f = kernel_dir / "guard" / "state.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        for text, ok in (('{"good": "k1"}', True), ('{"good": "k0"}', False), ('{"good": null}', False),
+                         ("{}", False), ("{坏的", False), ('["k1"]', False)):
+            with self.subTest(text=text):
+                f.write_text(text)
+                os.utime(f, (1000.0, 1000.0))
+                self.assertEqual(ka.guard_in_place(kernel_dir, now=1001.0, base="k1"), ok)
+                self.assertEqual(ka.guard_problem(kernel_dir, "k1", now=1001.0) == "", ok)
+        f.write_text('{"good": "k1"}')
+        os.utime(f, (1000.0, 1000.0))
+        self.assertIn("没在跑", ka.guard_problem(kernel_dir, "k1", now=99999.0))
+        self.assertIn("k0", ka.guard_problem(kernel_dir, "k0", now=1001.0) or "k0")
+
 
 class OnlyTheCommandWritesCoordinatorApprovals(unittest.TestCase):
     def test_no_other_kernel_code_calls_give_verdict(self):

@@ -92,13 +92,33 @@ def fingerprint(tree: Path) -> str:
     return h.hexdigest()
 
 
-def guard_in_place(kernel_dir: Path, now: float | None = None) -> bool:
-    """看护程序是不是在跑：它每分钟写一次自己的状态文件，几分钟没写就当它不在。"""
+def guard_problem(kernel_dir: Path, base: str | None, now: float | None = None) -> str:
+    """看护程序现在看不看得住：空串是看得住，否则是一句原因。
+
+    两样都要：它在跑（每分钟写一次自己的状态文件，几分钟没写就当它不在）；它记下的“最近一份好的”
+    就是 base（现在运行的这一份）——不然新 Kernel 出事时没有地方可回。base 是 None 时只看第一样。"""
+    f = Path(kernel_dir) / "guard" / "state.json"
     try:
-        age = (time.time() if now is None else now) - (Path(kernel_dir) / "guard" / "state.json").stat().st_mtime
+        age = (time.time() if now is None else now) - f.stat().st_mtime
     except OSError:
-        return False
-    return age <= GUARD_MAX_SILENCE_SECONDS
+        return "看护程序没有装（或没运行过）"
+    if age > GUARD_MAX_SILENCE_SECONDS:
+        return f"看护程序没在跑（它的状态文件 {int(age)} 秒没更新了）"
+    if base is None:
+        return ""
+    try:
+        state = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "看护程序的状态文件读不懂"
+    good = state.get("good") if isinstance(state, dict) else None
+    if good != base:
+        return (f"看护程序记下的“最近一份好的”Kernel 是 {good or '（还没有）'}，不是现在运行的 {base}"
+                "（现在这一份还在试用期，或者看护刚装上）：出事时没有地方可回")
+    return ""
+
+
+def guard_in_place(kernel_dir: Path, now: float | None = None, base: str | None = None) -> bool:
+    return not guard_problem(kernel_dir, base, now)
 
 
 def auto_verdict(evidence: dict | None) -> tuple[bool, list[str]]:

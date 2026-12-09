@@ -100,6 +100,10 @@ PINNED = (
     "kernel/fake_agent.py",
 )
 
+EXECUTABLE = "+x"  # files() 里带可执行位的文件，哈希后面跟这个
+
+MAX_REVIEW_LINES = 600        # 给批准人读的差异（改的文件按行差异 + 新文件全文）最多这么多行；超了就拒，不截
+MAX_REVIEW_LINE_CHARS = 300   # 其中任何一行最多这么多字；超了就拒
 MAX_CHANGED_FILES = 20
 MAX_FILE_BYTES = 200_000
 
@@ -117,6 +121,9 @@ DANGEROUS_ATTRS = frozenset({
     "link", "link_to", "hardlink_to", "touch", "truncate", "copyfile", "copy2", "copytree", "move", "open",
     "urlopen", "connect", "_exit", "modules", "environ", "putenv", "import_module", "load_module",
     "run_path", "run_module",
+    # 读文件、列目录：原来有几处可以留，不能变多（读哪里由参数定，粗筛看不出来）
+    "read_text", "read_bytes", "glob", "rglob", "iterdir", "listdir", "scandir", "walk", "readlink", "get_data",
+    "lchmod", "chflags", "lchflags", "utime", "send", "sendall", "sendto",
 })
 DANGEROUS_ATTR_PREFIXES = ("exec", "spawn", "posix_spawn")
 # 新加的测试文件可以导入的顶层包（之外只有 Python 标准库）。
@@ -220,7 +227,10 @@ def files(root: Path) -> dict[str, str]:
                 continue
             p = Path(here) / name
             rel = (rel_dir / name).as_posix()
-            out[rel] = LINK if p.is_symlink() else hashlib.sha256(p.read_bytes()).hexdigest()
+            if p.is_symlink():
+                out[rel] = LINK
+            else:  # 可执行位也算内容：只改权限、一个字不动，也是改了
+                out[rel] = hashlib.sha256(p.read_bytes()).hexdigest() + (EXECUTABLE if p.stat().st_mode & 0o111 else "")
     return out
 
 
@@ -275,7 +285,57 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
             problems.append(f"删掉了 {rel}：Kernel Line 不许删文件")
         else:
             problems += _content_problems(rel, base / rel if rel in old else None, candidate / rel)
+    if not problems:  # 批准人要把完整的差异读完：多到读不过来就不收，而不是截掉一段
+        lines = review_lines(base, candidate)
+        if len(lines) > MAX_REVIEW_LINES:
+            problems.append(f"改动太大，人读不过来：差异加新文件全文有 {len(lines)} 行，上限 {MAX_REVIEW_LINES} 行。拆成几次做")
+        long = [line for line in lines if len(line) > MAX_REVIEW_LINE_CHARS]
+        if long:
+            problems.append(f"有 {len(long)} 行太长（上限每行 {MAX_REVIEW_LINE_CHARS} 字），人读不过来："
+                            + clean(long[0][:60], False) + "…")
     return problems
+
+
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+
+
+def clean(text: str, tabs_and_newlines: bool = True) -> str:
+    """实例写的字要放进给人看的地方（摘要、PR、拒绝原因）之前先过这里：去掉控制字符（含 ESC、C1、
+    改变文字方向的那几个），把 & 和 < 转义掉（HTML、注释标记就都不起作用了）。换行和制表符可以留。"""
+    text = _CONTROL.sub("", str(text).replace("\r\n", "\n").replace("\r", "\n"))
+    if not tabs_and_newlines:
+        text = " ".join(text.split())
+    return text.replace("&", "&amp;").replace("<", "&lt;")
+
+
+def review_lines(base: Path, candidate: Path) -> list[str]:
+    """给批准人读的差异，一行一条（没有清洗过）：改了的文件是完整的按行差异，新加的文件是全文。
+    由 Kernel 自己从两棵树算出来，不听实例怎么说。读不成文本的文件只记一行。"""
+    import difflib
+    old, new = files(base), files(candidate)
+    out: list[str] = []
+    for rel in sorted(r for r in set(old) | set(new) if old.get(r) != new.get(r)):
+        def text(root: Path, there: bool) -> list[str] | None:
+            if not there:
+                return []
+            try:
+                return (Path(root) / rel).read_bytes().decode("utf-8").splitlines()
+            except (OSError, UnicodeDecodeError):
+                return None
+        was, now = text(base, rel in old), text(candidate, rel in new)
+        word = "删掉了" if rel not in new else "改了" if rel in old else "新加了（全文）"
+        out.append(f"=== {word} {show(rel)} ===")
+        if was is None or now is None:
+            out.append("（不是文本文件或读不了，这里列不出内容）")
+        elif was == now:
+            out.append("（内容没变，变的是可执行权限）")
+        else:
+            out += [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
+    return out
+
+
+def review_text(base: Path, candidate: Path) -> str:
+    return "\n".join(clean(line) for line in review_lines(base, candidate))
 
 
 def _content_problems(rel: str, old: Path | None, new: Path) -> list[str]:
@@ -376,8 +436,16 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
     out: dict[tuple[str, str], list[int]] = {}
     own, imported = _own_params(tree), _imported_names(tree)
 
+    parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
     def mark(kind: str, name: str, node: ast.AST) -> None:
         out.setdefault((kind, name), []).append(getattr(node, "lineno", 0))
+
+    def used_at_once(node: ast.AST) -> bool:
+        """node 是不是当场被调用、或者当场再往里取（`x(...)`、`x.y`），而不是被存起来、传出去。"""
+        parent = parents.get(id(node))
+        return ((isinstance(parent, ast.Call) and parent.func is node)
+                or (isinstance(parent, ast.Attribute) and parent.value is node and isinstance(parent.ctx, ast.Load)))
 
     def mine(node: ast.AST) -> bool:
         return id(_root(node)) in own
@@ -389,9 +457,29 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
         elif isinstance(node, ast.ImportFrom):
             for alias in node.names:
                 mark("import", f"{'.' * node.level}{node.module or ''} 里的 {alias.name}", node)
-        elif isinstance(node, ast.Name) and node.id in DANGEROUS_NAMES:
+        # 双下划线：名字、属性、参数名、函数名、字符串里的都算（`__builtins__`、`o.__class__`、'{0.__globals__}'）。
+        for text in ((node.id,) if isinstance(node, ast.Name) else (node.attr,) if isinstance(node, ast.Attribute)
+                     else (node.arg or "",) if isinstance(node, (ast.arg, ast.keyword))
+                     else (node.name,) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                     else (node.value,) if isinstance(node, ast.Constant) and isinstance(node.value, str) else ()):
+            if "__" in text:
+                mark("dunder", "", node)
+        if isinstance(node, ast.ClassDef):
+            mark("class", node.name, node)
+        # 导入进来的名字只许当场用：`名字.属性`、`名字(...)`。存起来、放进容器、当参数或默认值、返回、
+        # 出现在 lambda、推导式、海象、for 里，都看不出之后拿它做什么，一律不收。
+        if isinstance(node, ast.Name) and node.id in imported:
+            if not isinstance(node.ctx, ast.Load) or not used_at_once(node):
+                mark("loose", node.id, node)
+            elif isinstance(parents.get(id(node)), ast.Call):
+                mark("use", f"{node.id}(…)", node)
+        if isinstance(node, ast.Name) and node.id in DANGEROUS_NAMES:
             mark("name", node.id, node)
         elif isinstance(node, ast.Attribute):
+            if isinstance(node.ctx, ast.Load):
+                mark("attrname", node.attr, node)
+                if isinstance(node.value, ast.Name) and node.value.id in imported and not used_at_once(node):
+                    mark("bare", f"{node.value.id}.{node.attr}", node)
             if isinstance(node.ctx, (ast.Store, ast.Del)):
                 if not mine(node):
                     mark("assign", "", node)
@@ -419,19 +507,29 @@ _KIND_TEXT = {
             "内核按名字认，分不清对象是什么）",
     "assign": "新增了一处给别的对象的属性赋值（只许在方法里给自己——方法的第一个参数——的属性赋值）",
     "use": "新增了一处 {name}：从导入进来的模块或类上取了一样原来没取过的东西（经它能够到别的模块）",
+    "loose": "新增了一处把导入进来的 {name} 存起来或传出去的写法（赋值、放进容器、当参数或默认值、返回、lambda、"
+             "推导式、海象、for）：导入的名字只许当场用，写成 {name}.属性 或 {name}(...)",
+    "bare": "新增了一处把 {name} 取下来不当场调用的写法（存起来或传出去之后拿它做什么，形状检查看不见）",
+    "attrname": "新增了一个原来文件里没出现过的属性名或方法名 .{name}",
+    "dunder": "新增了一处双下划线的名字（名字、属性、参数名、函数名或字符串里的 __ 都算）",
+    "class": "新增了一个类 {name}（允许改的 Kernel 文件里不收新的类）",
     "chain": "新增了一处 {name}：经一个导入的模块再往里取（够到了别的模块）",
 }
 
 
 def _growth(rel: str, before: dict, after: dict) -> list[str]:
-    """允许改的文件不得比基线多出导入、危险调用、给别的模块赋值。原来就有的可以留，不能变多。"""
+    """形状检查：允许改的文件和基线比，不收新的导入、危险名字、给别的对象赋值、新的类、新的属性名、
+    双下划线、把导入的名字存起来或传出去。原来就有的可以留，不能变多。
+
+    这是减少明显越界的粗筛，**不是安全边界**：它按写法认，分不清对象是什么，认真要绕总绕得过。
+    安全边界是批准人把摘要里的完整差异当任意代码来读（kernel_summary）。"""
     counts = Counter({k: len(v) for k, v in before.items()})
     out = []
     for (kind, name), lines in sorted(after.items()):
         extra = len(lines) - counts[(kind, name)]
-        if kind == "use" and counts[(kind, name)]:
-            continue  # 原来就取过的同一样东西，多用几次不算新增能力
+        if kind in ("use", "attrname") and counts[(kind, name)]:
+            continue  # 原来就有的同一样东西，多用几次不算
         if extra > 0:
             out.append(f"{rel}:{lines[-extra]} " + _KIND_TEXT[kind].format(name=name)
-                       + "。允许改的 Kernel 文件不能比原来多出这类能力")
+                       + "。形状检查不收：允许改的 Kernel 文件只能照原来已有的写法改")
     return out

@@ -79,7 +79,9 @@ def main(argv: list[str]) -> int:
     sub.add_parser("kernel-pending", help="看等批准的 Kernel 改动和它们的摘要")
     sub.add_parser("reopen-kernel-line", help="看护程序退回过 Kernel 之后，人处理完了，把 Kernel Line 重新打开")
     for name, note_help in (("approve-kernel", "说明（可以不写）"), ("reject-kernel", "否掉的原因")):
-        sp = sub.add_parser(name)
+        sp = sub.add_parser(name, help=(
+            "批准一个等着的 Kernel 改动。批之前请把 `sia kernel-pending` 里的完整差异当任意代码来读："
+            "静态把关只是粗筛；新加的测试批准之后会在这台机器上运行" if name == "approve-kernel" else "否掉一个等着的 Kernel 改动"))
         sp.add_argument("run", help="Run 的编号，例如 a-0137")
         sp.add_argument("fingerprint", help="摘要里的指纹（至少前 12 位）")
         sp.add_argument("text", nargs="?", default="", help=note_help)

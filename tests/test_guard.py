@@ -60,6 +60,8 @@ class Probation(unittest.TestCase):
         self.assertEqual(kinds(actions), ["alert"])
         self.assertIn("没有记下", actions[0]["text"])
         state, actions = logic.tick(state, obs("k1", heartbeat_age=99999), NOW + 1)
+        self.assertEqual(actions, [])                          # 心跳过期要连着两次都过期才算
+        state, actions = logic.tick(state, obs("k1", heartbeat_age=99999), NOW + 2)
         self.assertEqual(kinds(actions), ["alert"])            # 回不去：只告警
         self.assertIn("回不去", actions[0]["text"])
         state, _ = logic.tick(logic.tick(logic.new_state(), obs("k1"), NOW)[0],
@@ -68,12 +70,12 @@ class Probation(unittest.TestCase):
 
     def test_nothing_in_use_means_nothing_to_do(self):
         state, actions = logic.tick(logic.new_state(), obs(None), NOW)
-        self.assertEqual((state, actions), (logic.new_state(), []))
+        self.assertEqual((state, actions), ({**logic.new_state(), "last_tick": NOW}, []))
 
     def test_a_switch_starts_probation_with_the_last_good_one_as_fallback(self):
         state = on_probation()
         self.assertEqual(state["good"], "k1")
-        self.assertEqual(state["probation"], {"kernel": "k2", "fallback": "k1", "since": NOW, "after": 10})
+        self.assertEqual(state["probation"], {"kernel": "k2", "fallback": "k1", "since": NOW, "after": 10, "stale_ticks": 0})
 
     def test_a_healthy_kernel_stays_on_probation_until_it_has_earned_it(self):
         state = on_probation()
@@ -143,7 +145,40 @@ class Trouble(unittest.TestCase):
                 state, actions = logic.tick(on_probation(), obs(dispatcher_alive=alive, heartbeat_age=stale - 1), NOW + 1)
                 self.assertEqual(actions, [])
                 state, actions = logic.tick(state, obs(dispatcher_alive=alive, heartbeat_age=stale), NOW + 2)
+                self.assertEqual(actions, [])                  # 第一次看到过期：先记下，不动
+                state, actions = logic.tick(state, obs(dispatcher_alive=alive, heartbeat_age=stale + 60), NOW + 62)
                 self.assertRolledBack(state, actions, "心跳")
+
+    def test_one_stale_reading_followed_by_a_fresh_one_is_forgotten(self):
+        state, _ = logic.tick(on_probation(), obs(heartbeat_age=99999), NOW + 1)
+        state, _ = logic.tick(state, obs(heartbeat_age=5), NOW + 61)
+        state, actions = logic.tick(state, obs(heartbeat_age=99999), NOW + 121)
+        self.assertEqual(actions, [])
+
+    def test_after_the_machine_slept_this_look_is_skipped(self):
+        # 看护自己上一次检查是很久以前（合盖、重启）：心跳当然旧，换过去没报到的时间也当然长。这一次不算数。
+        gap = logic.DEFAULTS["max_tick_gap_seconds"]
+        state, _ = logic.tick(on_probation(), obs(heartbeat_age=99999), NOW + 1)       # 睡之前已经看到一次过期
+        state, actions = logic.tick(state, obs(heartbeat_age=99999, dispatcher_alive=False, reexec_pending_age=99999),
+                                    NOW + 1 + gap + 1)
+        self.assertEqual(actions, [])
+        self.assertEqual(state["probation"]["kernel"], "k2")
+        state, actions = logic.tick(state, obs(heartbeat_age=99999), NOW + gap + 62)   # 醒来之后重新数：这是第一次
+        self.assertEqual(actions, [])
+        state, actions = logic.tick(state, obs(heartbeat_age=99999), NOW + gap + 122)
+        self.assertRolledBack(state, actions, "心跳")
+
+    def test_after_an_emergency_stop_nothing_is_rolled_back_or_restarted(self):
+        # 人用看护程序的硬停机停了一切：看护不能因为“心跳停了”又把派活启动起来。
+        stopped = obs(heartbeat_age=99999, dispatcher_alive=False, reexec_pending_age=99999, stopped=True)
+        state = on_probation()
+        for i in range(1, 5):
+            state, actions = logic.tick(state, stopped, NOW + 60 * i)
+            self.assertEqual(actions, [])
+        self.assertEqual(state["probation"]["kernel"], "k2")
+        # 人重新启动了派活：停机标记撤掉，之后照常看
+        state, actions = logic.tick(state, {**stopped, "dispatcher_alive": True, "heartbeat_age": 1}, NOW + 300)
+        self.assertEqual(kinds(actions), ["clear_stopped"])
 
     def test_first_runs_all_failing_trips_it(self):
         state = on_probation()
@@ -160,7 +195,9 @@ class Trouble(unittest.TestCase):
         self.assertEqual((state["good"], state["probation"]["kernel"], state["tripped"]), ("k1", "k2", None))
         state, actions = logic.tick(state, failed, NOW + 3)
         self.assertEqual(actions, [])                                    # 只说一次
-        state, actions = logic.tick(state, obs(runs=[*failed["runs"], run(14, "k2", "failed")], heartbeat_age=99999), NOW + 4)
+        worse = obs(runs=[*failed["runs"], run(14, "k2", "failed")], heartbeat_age=99999)
+        state, actions = logic.tick(state, worse, NOW + 4)
+        state, actions = logic.tick(state, worse, NOW + 5)
         self.assertRolledBack(state, actions, "心跳")                     # 基础设施出事照样退回
 
     def test_one_success_among_the_failures_is_enough_to_stay(self):
@@ -179,9 +216,10 @@ class Trouble(unittest.TestCase):
         state = on_probation()
         bad = obs(stored=["k2"], heartbeat_age=99999)
         state, actions = logic.tick(state, bad, NOW + 1)
+        state, actions = logic.tick(state, bad, NOW + 2)
         self.assertEqual(kinds(actions), ["alert"])
         self.assertIn("回不去", actions[0]["text"])
-        state, actions = logic.tick(state, bad, NOW + 2)
+        state, actions = logic.tick(state, bad, NOW + 3)
         self.assertEqual(actions, [])
 
     def test_a_good_kernel_is_not_watched_after_probation(self):
@@ -191,8 +229,10 @@ class Trouble(unittest.TestCase):
     def test_switching_to_the_tripped_kernel_again_is_a_new_probation(self):
         state = on_probation()
         state, _ = logic.tick(state, obs(heartbeat_age=99999), NOW + 1)
-        state, _ = logic.tick(state, obs("k1"), NOW + 2)
-        state, actions = logic.tick(state, obs("k2"), NOW + 3)
+        state, _ = logic.tick(state, obs(heartbeat_age=99999), NOW + 2)
+        self.assertEqual(state["tripped"]["kernel"], "k2")
+        state, _ = logic.tick(state, obs("k1"), NOW + 3)
+        state, actions = logic.tick(state, obs("k2"), NOW + 4)
         self.assertEqual(state["probation"]["kernel"], "k2")
         self.assertEqual(actions[0]["do"], "log")
 
@@ -398,12 +438,30 @@ class Shell(unittest.TestCase):
         self.assertIn("没有退回", (self.home.kernel / "guard" / "ALERT.md").read_text())
         beat = self.home.kernel / "state" / "dispatcher-heartbeat"
         beat.write_text("")
-        os.utime(beat, (time.time() - 3600, time.time() - 3600))        # 心跳停了一小时：这才退回
+        os.utime(beat, (time.time() - 3600, time.time() - 3600))        # 心跳停了一小时：连着两次看到才退回
+        self.tick()
+        self.assertEqual(self.home.current()["current"], "k2")
         self.tick()
         self.assertEqual(self.home.current()["current"], "k1")
         self.assertIsNotNone(old.wait(timeout=20))  # 跑着坏 Kernel 的派活进程被结束
         self.wait_for(lambda: len(self.home.started()) == 2, "从好的那份重新启动派活")
         self.assertTrue(self.home.started()[1].startswith("k1 "))
+
+    def test_the_emergency_stop_is_not_undone_by_the_next_look(self):
+        self.seed()
+        self.home.set_current("k2", "k1")
+        self.home.event("dispatcher_reexec", ago=600, kernel="k2", why="rolling")   # 平时这会退回并重启派活
+        beat = self.home.kernel / "state" / "dispatcher-heartbeat"
+        beat.write_text("")
+        os.utime(beat, (time.time() - 3600, time.time() - 3600))
+        r = self.home.guard("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(beat.exists())                                  # 停机时心跳文件一并拿掉
+        for _ in range(3):
+            self.tick()
+        self.assertEqual(self.home.current()["current"], "k2")
+        self.assertEqual(self.home.started(), [])                        # 没有任何东西被重新启动
+        self.assertEqual(self.home.events("guard_rolled_back"), [])
 
     def test_someone_else_switching_in_the_meantime_wins(self):
         # 看护程序要回退的那一刻，当前那份已经不是它以为的那份：不动。

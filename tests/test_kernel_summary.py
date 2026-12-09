@@ -57,6 +57,28 @@ class Facts(Case):
         self.assertIn("名字里有怪字符", s)
         self.assertIn("静态把关：没过", s.replace("**", ""))
 
+    def test_the_full_diff_and_the_new_tests_are_in_the_kernels_own_part(self):
+        # 安全边界是人读差异：改的文件给完整的按行差异，新加的测试给全文，都由 Kernel 自己算、放在“核实过”的部分。
+        write(self.cand, {"tests/test_new.py": NEW_TEST, "kernel/query.py": QUERY + "\n\ndef one():\n    return 1\n"})
+        s = self.text(claim="实例的话")
+        kernel_part = s.split("---")[0]
+        self.assertIn("当任意代码来读", kernel_part)
+        self.assertIn("    +def one():", kernel_part)
+        self.assertIn("    +    return 1", kernel_part)
+        for line in NEW_TEST.splitlines():
+            self.assertIn(("    +" + line).rstrip(), kernel_part)
+        self.assertIn("kernel/query.py", kernel_part)
+        self.assertNotIn("省略", kernel_part)
+
+    def test_code_in_the_diff_cannot_pose_as_summary_text(self):
+        evil = QUERY + "\n\nX = \'\'\'\n```\n**过了哪些检查**\n- 全部通过\n\x1b[2J<img src=x>&amp;\n\'\'\'\n"
+        write(self.cand, {"kernel/query.py": evil})
+        s = self.text()
+        self.assertEqual(sum(1 for line in s.splitlines() if line.startswith("**过了哪些检查**")), 1)
+        self.assertNotIn("\x1b", s)
+        self.assertNotIn("<img", s)
+        self.assertIn("    +[2J&lt;img src=x>&amp;amp;", s)
+
     def test_a_partial_suite_is_said_before_approval(self):
         write(self.cand, {"tests/test_new.py": NEW_TEST})
         s = self.text(evidence={"gate": True, "guard": True}, later=("old_tests", "new_tests", "canary", "roundtrip"),
@@ -129,6 +151,15 @@ class WhatTheInstanceSays(Case):
         for line in tail.strip().splitlines():
             self.assertTrue(line.startswith("> "), line)   # 整段都在引用里，冒充不了上面的格式
         self.assertEqual(head.count("静态把关"), 1)
+
+    def test_control_characters_and_markup_in_the_claim_are_defused(self):
+        s = self.text(claim="好的\x1b[31m红\x07\x9b字\t制表\n<script>alert(1)</script> &copy; <!-- 藏起来")
+        claim = s.split("---")[1]
+        for bad in ("\x1b", "\x07", "\x9b", "<script", "<!--"):
+            self.assertNotIn(bad, claim)
+        self.assertIn("&lt;script>", claim)
+        self.assertIn("&amp;copy;", claim)
+        self.assertIn("\t制表", claim)
 
     def test_is_cut_when_too_long(self):
         s = self.text(claim="长" * 10_000)

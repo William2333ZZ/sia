@@ -50,7 +50,7 @@ class Case(unittest.TestCase):
         self.home = Home()
         self.addCleanup(self.home.cleanup)
 
-    def start(self, files: dict, line: dict | None = {}, guard: bool = True) -> int:
+    def start(self, files: dict, line: dict | None = {}, guard: bool = True, title: str = "给 Kernel 加一条检查") -> int:
         """建好主目录、存好 Kernel、把 master 推到假 GitHub，再提一个标着 kernel-line 的工作项并批准。"""
         if files is not None:
             self.home.setup({1: impl_writes(files)}, parallel=2)
@@ -65,7 +65,7 @@ class Case(unittest.TestCase):
                        check=True)
         if guard:
             self.guard_beats()
-        n = self.home.gh.create_issue("给 Kernel 加一条检查", "验收条件：多一个测试文件。", labels=("kernel-line",))
+        n = self.home.gh.create_issue(title, "验收条件：多一个测试文件。", labels=("kernel-line",))
         r = self.home.sia("approve", str(n))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return n
@@ -73,7 +73,7 @@ class Case(unittest.TestCase):
     def guard_beats(self) -> None:
         f = self.home.kernel / "guard" / "state.json"
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text("{}")
+        f.write_text(json.dumps({"good": self.base}))
 
     def current(self) -> str:
         return json.loads((self.home.kernel / "kernels" / "current.json").read_text())["current"]
@@ -226,15 +226,23 @@ class Refused(Case):
 
     def test_the_roundtrip_failing_is_refused(self):
         # 候选一导入就出错：新 Kernel 连一次 Run 都做不了，走过去再走回来没过。
-        query = (REPO / "kernel" / "query.py").read_text() + "\n\nraise RuntimeError('候选坏了')\n"
-        self.start({"kernel/query.py": query})
+        # 候选报错的话、工作项的标题都是实例或别人写的：进拒绝原因、PR 标题和评论之前要洗干净。
+        query = (REPO / "kernel" / "query.py").read_text() + "\n\nraise RuntimeError('候选坏了\\x1b[31m<b>红</b>')\n"
+        self.start({"kernel/query.py": query}, title="加一条\x1b[2J<img src=x> 检查")
         self.serve()
+        pr = self.home.gh.get_pr(self.run_()["kernel_line"]["pr"])
+        self.assertNotIn("\x1b", pr["title"])
+        self.assertNotIn("<img", pr["title"])
+        self.assertIn("&lt;img", pr["title"])
         fp = self.run_()["kernel_line"]["fingerprint"]
         self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
         self.serve()
         a = self.run_()
         self.assertEqual(a["status"], "failed", a["reason"])
         self.assertIn("走过去再走回来没过", a["reason"])
+        self.assertIn("候选坏了", a["reason"])
+        self.assertNotIn("\x1b", a["reason"])
+        self.assertNotIn("<b>", a["reason"])
         self.assertNothingChanged(a)
 
     def test_a_check_that_does_not_finish_in_time_is_refused_and_nothing_is_left_running(self):
@@ -315,13 +323,28 @@ class Refused(Case):
         if a["kernel_line"].get("pr"):
             self.assertEqual(self.home.gh.get_pr(a["kernel_line"]["pr"])["state"], "closed")
         self.assertEqual(self.waiting(), [])
-        self.assertEqual(list((self.home.path / "work").glob("*-kcheck")), [])   # 检查用的目录清掉了
+        self.assertEqual(list((self.home.path / "work").glob("*-k[cb][ho]*")), [])   # 检查用的目录清掉了
 
 
 class InsideTheBox(Case):
     def test_new_checks_see_a_bare_environment_and_cannot_reach_the_kernel_home_or_the_network(self):
-        boxed = ("import os, socket, unittest\n\n\nclass Added(unittest.TestCase):\n"
+        sleeper = subprocess.Popen(["/bin/sleep", "900"])          # 盒子外面的一个进程（同一个用户的）
+        self.addCleanup(lambda: (sleeper.kill(), sleeper.wait()))
+        work = self.home.path / "work"
+        boxed = ("import os, signal, socket, subprocess, unittest\n\n\nclass Added(unittest.TestCase):\n"
                  "    def test_boxed(self):\n"
+                 # 盒子是它自己的一次性目录，里面只有候选；旧 Kernel 和“现有的检查”用的那两份不在里面，也找不到
+                 "        self.assertLessEqual(set(os.listdir('..')), {'home', 'new', 'tmp', 'added.json'})\n"
+                 f"        with self.assertRaises(PermissionError):\n            os.listdir({str(work)!r})\n"
+                 f"        with self.assertRaises(PermissionError):\n            open({str(work / 'probe')!r}, 'w')\n"
+                 "        with self.assertRaises(PermissionError):\n            open('../../probe', 'w')\n"
+                 # 给盒子外面的进程发信号、让系统服务替自己做事：都不行
+                 f"        with self.assertRaises(PermissionError):\n            os.kill({sleeper.pid}, signal.SIGTERM)\n"
+                 "        for argv in (['/bin/launchctl', 'list'],\n"
+                 "                     ['/usr/bin/osascript', '-e', 'tell application \"System Events\" to get name of first process'],\n"
+                 "                     ['/usr/bin/open', '-g', __file__]):\n"
+                 "            r = subprocess.run(argv, capture_output=True, text=True, timeout=60)\n"
+                 "            self.assertNotEqual(r.returncode, 0, argv)\n"
                  f"        with self.assertRaises(PermissionError):\n            open({str(self.home.kernel / 'config.json')!r}).read()\n"
                  f"        with self.assertRaises(PermissionError):\n            os.listdir({str(self.home.kernel)!r})\n"
                  f"        with self.assertRaises(PermissionError):\n            open({str(self.tmp / 'outside')!r}, 'w')\n"
@@ -346,10 +369,31 @@ class InsideTheBox(Case):
         a = self.run_()
         self.assertEqual((a["status"], a["phase"]), ("succeeded", "done"), a["reason"])
         self.assertNotEqual(self.current(), self.base)
-        self.assertEqual(list((self.home.path / "work").glob("*-kcheck")), [])
+        self.assertEqual(list((self.home.path / "work").glob("*-k[cb][ho]*")), [])
+        self.assertIsNone(sleeper.poll())                           # 盒子外面的进程还活着
+        self.assertFalse((work / "probe").exists())
+        started = self.home.events("kernel_checks_started")[0]
+        self.assertEqual((started["boxed"], started["unboxed"]), (["new_tests"], ["roundtrip", "old_tests"]))
 
 
 class RolledBackByTheGuard(Case):
+    def test_a_rollback_the_guard_did_not_live_to_record_still_closes_the_line(self):
+        # 看护程序改完 current.json、还没来得及写事件就没了：Kernel 认 current.json 里它留下的标记。
+        self.start({"tests/test_added.py": ADDED})
+        f = self.home.kernel / "kernels" / "current.json"
+        state = json.loads(f.read_text())
+        state["guard"] = {"rolled_back_from": "kl-a-0009-deadbeef", "why": "心跳停了", "at": "2026-12-10T10:00:00+08:00"}
+        f.write_text(json.dumps(state))
+        self.assertEqual(self.home.events("guard_rolled_back"), [])
+        self.assertIn("关闸", self.home.sia("kernel-pending").stdout)
+        self.serve()
+        a = self.run_()
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("关闸", a["reason"])
+        self.assertEqual(self.home.sia("reopen-kernel-line").returncode, 0)
+        self.assertNotIn("关闸", self.home.sia("kernel-pending").stdout)   # 同一个标记不会再把闸关上
+
+
     def test_the_line_closes_and_that_fingerprint_is_never_switched_in_again(self):
         self.home.setup({n: impl_writes({"tests/test_added.py": ADDED}) for n in (1, 2, 3)}, parallel=2)
         self.start(None)
@@ -403,6 +447,23 @@ class RolledBackByTheGuard(Case):
 
 
 class MergedButNotRecorded(Case):
+    def test_a_crash_between_recording_and_switching_is_finished_not_called_a_rollback(self):
+        # 记下了“要换成哪一份”，还没改 current.json 进程就没了：它从来没被换上过，续做时接着换，不当成“被退回”。
+        self.start({"tests/test_added.py": ADDED})
+        self.serve()
+        fp = self.run_()["kernel_line"]["fingerprint"]
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
+        f = self.home.kernel / "state" / "attempts" / "a-0001.json"
+        a = json.loads(f.read_text())
+        a["kernel_line"].update(installed=f"kl-a-0001-{fp[:8]}", replaced=self.base, approved="看过了")
+        f.write_text(json.dumps(a, ensure_ascii=False))
+        self.serve()
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("succeeded", "done"), a["reason"])
+        self.assertEqual(self.current(), f"kl-a-0001-{fp[:8]}")
+        self.assertEqual(len(self.home.events("kernel_checks_passed")), 1)   # 检查照样跑过才换
+
+
     def test_master_already_holding_the_candidate_counts_as_merged(self):
         # 上一次合并成了、还没记下就死了：master 上已经是候选的内容。续做时认得出，接着换上，不卡住。
         self.start({"tests/test_added.py": ADDED})
@@ -462,6 +523,54 @@ class GuardHooks(Case):
 
 
 class PureParts(unittest.TestCase):
+    def test_merged_but_not_switched_says_so_and_closes_the_line(self):
+        import types
+        home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kgate-")))
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        events = []
+        k = types.SimpleNamespace(home=home, kernel_dir=home / "kernel",
+                                  record=types.SimpleNamespace(event=lambda kind, run=None, **d: events.append(kind)))
+        self.assertIsNone(kernel_flow.gate_state(k)["closed"])
+        text = kernel_flow.close_line(k, kernel_flow.MERGED_NOT_SWITCHED, kernel="kl-a-0001-abcdef12", fingerprint="f" * 64)
+        self.assertIn("master 已经合入", text)
+        self.assertIn("Kernel 没有换", text)
+        closed = kernel_flow.gate_state(k)["closed"]
+        self.assertEqual(closed["kernel"], "kl-a-0001-abcdef12")
+        self.assertIn("master 已经合入", kernel_flow._closed_text(closed))
+        self.assertIn("f" * 64, kernel_flow.gate_state(k)["banned"])
+        self.assertIn("kernel_line_closed", events)
+
+    def test_only_processes_we_can_trace_to_the_check_are_ended(self):
+        # 用户自己的进程，命令行里碰巧带着一次性目录的路径（比如 tail 一个日志）：不能杀。
+        scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-ksweep-")))
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        import sys
+        bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(299)", str(scratch)])
+        self.addCleanup(lambda: (bystander.kill(), bystander.wait()))
+        import sys, time, types
+        script = ("import subprocess, sys, time\n"
+                  "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], start_new_session=True)\n"
+                  "time.sleep(300)\n")
+        k = types.SimpleNamespace(_stop_requested=lambda: False)
+        before = {row[0] for row in kernel_flow._snapshot()}
+        kind, _ = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 4.0, lambda: 999.0,
+                                   {"PATH": "/usr/bin:/bin"})
+        self.assertEqual(kind, "timeout")
+        time.sleep(0.5)
+        left = [row for row in kernel_flow._snapshot() if row[0] not in before and "time.sleep(300)" in row[-1]]
+        self.assertEqual(left, [])                       # 另起会话的那个也结束了
+        self.assertIsNone(bystander.poll())              # 不相干的那个还活着
+
+    def test_a_reused_pid_is_not_mistaken_for_a_parent(self):
+        # 记下的父进程号被别的进程用了（开始时间对不上）：它的孩子不算我们的。
+        rows = [(100, 1, "Thu Dec 10 10:00:00 2026", 100, "ours"), (200, 100, "Thu Dec 10 10:00:05 2026", 100, "child"),
+                (300, 150, "Thu Dec 10 10:00:06 2026", 300, "stranger child")]
+        known = {100: "Thu Dec 10 10:00:00 2026", 150: "Thu Dec 10 09:00:00 2026"}
+        rows.append((150, 1, "Thu Dec 10 10:00:03 2026", 150, "reused pid"))
+        kernel_flow._adopt(known, set(), rows, since=0.0)
+        self.assertIn(200, known)
+        self.assertNotIn(300, known)
+
     def test_notes_written_by_instances_are_read_without_following_links(self):
         # 把关方能在把关区里放符号链接：读它写的说明时不跟过去，也只认普通文件（否则任何用户可读的文件都能进 PR 正文）。
         from kernel import version_flow

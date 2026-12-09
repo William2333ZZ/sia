@@ -55,6 +55,7 @@ class Paths:
         self.log = self.dir / "guard.log"
         self.own_lock = self.dir / "guard.lock"
         self.dispatcher_log = self.dir / "dispatcher.log"
+        self.stopped = self.dir / "stopped"  # 硬停机留下的标记：有它在，看护不回退、不重启任何东西
 
 
 def _json(path: Path, default):
@@ -138,7 +139,7 @@ def observe(p: Paths, now: float) -> dict:
         beat = None
     return {"current": current if isinstance(current, str) else None, "stored": stored, "dispatcher_alive": alive,
             "reexec_pending_age": logic.reexec_pending_age(_events_tail(p), current, now) if current else None,
-            "heartbeat_age": beat,
+            "heartbeat_age": beat, "stopped": p.stopped.exists(),
             "runs": [{"number": a["number"], "kernel": a.get("kernel"), "status": a["status"], "phase": a.get("phase")}
                      for a in _attempts(p)]}
 
@@ -253,6 +254,9 @@ def cmd_tick(p: Paths) -> int:
         for a in actions:
             if a["do"] == "log":
                 _say(p, a["text"])
+            elif a["do"] == "clear_stopped":
+                p.stopped.unlink(missing_ok=True)
+                _say(p, "派活进程又在跑了：撤掉硬停机的标记，照常看护")
             elif a["do"] == "rollback":
                 rolled = apply_rollback(p, a)
                 _say(p, f"回退：{a['from']} → {a['to']}（{a['why']}）" if rolled
@@ -271,6 +275,10 @@ def cmd_tick(p: Paths) -> int:
 
 
 def cmd_stop(p: Paths) -> int:
+    # 先留下标记、拿掉心跳文件：之后的检查看到标记就什么都不做，紧急停止不会被看护自己撤销（重启派活）。
+    p.dir.mkdir(parents=True, exist_ok=True)
+    _write(p.stopped, {"at": _now_text()})
+    p.heartbeat.unlink(missing_ok=True)
     t = logic.stop_targets(_attempts(p), _ps(), str(p.home), os.getpid())
     end_processes(t["pids"], t["pgids"])
     n = len(t["pids"]) + len(t["pgids"])

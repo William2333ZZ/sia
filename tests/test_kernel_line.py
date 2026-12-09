@@ -238,6 +238,24 @@ class FileShape(Case):
         write(self.cand, {"tests/test_Ok_2.py": NEW_TEST})
         self.assertEqual(self.gate(), [])
 
+    def test_more_than_a_person_can_read_is_refused_not_cut(self):
+        # 批准人要读完整的差异；多到读不过来就不收，而不是截掉一段。
+        many = "".join(f"\n\ndef f{i}():\n    return {i}\n" for i in range(kernel_line.MAX_REVIEW_LINES // 3))
+        self.edit_query(many)
+        self.assertRejected("读不过来", str(kernel_line.MAX_REVIEW_LINES))
+        self.edit_query("\n\nX = '" + "x" * (kernel_line.MAX_REVIEW_LINE_CHARS + 1) + "'\n")
+        self.assertRejected("太长")
+        self.edit_query("\n\ndef one():\n    return 1\n")
+        self.assertEqual(self.gate(), [])
+        text = kernel_line.review_text(self.base, self.cand)
+        self.assertIn("+def one():", text)
+
+    def test_execute_bit_changes_anywhere_are_seen(self):
+        os.chmod(self.cand / "kernel/launcher.py", 0o755)   # 内容一个字没动，只加了可执行位
+        self.assertRejected("kernel/launcher.py")
+        self.assertNotEqual(kernel_line.files(self.base)["kernel/launcher.py"],
+                            kernel_line.files(self.cand)["kernel/launcher.py"])
+
     def test_new_tests_may_only_import_stdlib_kernel_and_tests(self):
         write(self.cand, {"tests/test_new.py": "import requests\n" + NEW_TEST})
         self.assertRejected("tests/test_new.py", "requests")
@@ -245,8 +263,54 @@ class FileShape(Case):
         self.assertRejected("tests/test_new.py", "sia")
 
 
-class NoNewCapabilities(Case):
-    """允许改的文件，和基线相比不得多出导入、危险调用、给别的模块赋值。"""
+class ShapeCheck(Case):
+    """形状检查：允许改的文件里，导入的名字只能照原样用（名字.属性、名字(...)），不收新的导入、新的类、
+    新的属性名、双下划线、给别的对象赋值。这是减少明显越界的粗筛，不是安全边界——安全边界是批准人读差异。"""
+
+    def test_every_bypass_the_second_review_ran_is_refused(self):
+        bypasses = (
+            "m = _versions\n    m.shutil.copy(a, b)",
+            "[_versions][0].shutil.copy(a, b)",
+            "(_versions or 0).os.listdir(a)",
+            "(lambda: _versions)()",
+            "(m := _versions)",
+            "for m in (_versions,):\n        pass",
+            "__builtins__['ex' + 'ec']('x = 1')",
+            "__builtins__['get' + 'attr'](a, 'b')",
+            "__loader__.get_data(a)",
+            "_Path('/any').read_text()",
+            "store = _versions.VersionStore(_Path(a))\n    store.set_current(1)",
+            "_Path(a).lchmod(0o777)",
+            "'{0.__class__.__init__.__globals__}'.format(a)",
+            "f(_versions)",
+            "return _versions",
+            "x = {'m': _versions}",
+            "x = [m for m in [_Path]]",
+            "g = _versions.VersionStore",          # 取下来另存：之后怎么用就看不见了
+            "a.b.c.d = 1",
+            "print(*[_versions])",
+            "del _versions",
+        )
+        for body in bypasses:
+            with self.subTest(body=body):
+                self.edit_query(f"\n\ndef f(a=None, b=None):\n    {body}\n")
+                self.assertRejected("kernel/query.py", "新增")
+        for extra in ("def f(m=_versions):\n    return m.shutil.copy(1, 2)\n",
+                      "class A:\n    def f(self, v):\n        self.VersionStore = v\n\n\nA.f(_versions, None)\n",
+                      "class A:\n    pass\n",
+                      "global_alias = _versions\n",
+                      "def f(o):\n    return o.__class__\n",
+                      "def __getattr__(name):\n    return 1\n"):
+            with self.subTest(extra=extra):
+                self.edit_query("\n\n" + extra)
+                self.assertRejected("kernel/query.py", "新增")
+
+    def test_ordinary_edits_in_the_shapes_already_there_pass(self):
+        self.edit_query("\n\ndef count(kernel_dir, limit=10):\n"
+                        "    found = _versions.VersionStore(_Path(kernel_dir)).numbers()\n"
+                        "    total = 0\n    for n in found:\n        if n > limit:\n            total += 1\n"
+                        "    return {'total': total, 'all': sorted(found)}\n")
+        self.assertEqual(self.gate(), [])
 
     def test_new_imports_are_refused(self):
         for line, name in (("import os\n", "os"), ("import subprocess as sp\n", "subprocess"),
@@ -280,8 +344,10 @@ class NoNewCapabilities(Case):
                 self.edit_query(f"\n\ndef f():\n    {body}\n")
                 self.assertRejected("kernel/query.py", "赋值")
 
-    def test_assigning_to_self_is_fine(self):
-        self.edit_query("\n\nclass C:\n    def __init__(self):\n        self.x = 1\n")
+    def test_assigning_to_self_in_a_class_that_was_already_there_is_fine(self):
+        with_class = QUERY + "\n\nclass C:\n    def set(self):\n        self.x = 1\n"
+        (self.base / "kernel/query.py").write_text(with_class)
+        (self.cand / "kernel/query.py").write_text(with_class + "\n    def more(self):\n        self.y = 2\n")
         self.assertEqual(self.gate(), [])
 
     def test_reaching_another_module_through_an_imported_one_is_refused(self):
