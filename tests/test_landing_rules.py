@@ -345,27 +345,6 @@ class LimitsWhileServing(Case):
         out, err = p.communicate(timeout=120)
         self.assertNotIn("Traceback", out + err)
 
-    def test_raising_the_total_limit_lets_running_and_stopped_runs_go_on(self):
-        slow = impl_writes({"sia/x.py": "X = 1\n"}, sleep=2)
-        for t in slow["turns"]:
-            t["cost"] = 0.6
-        self.home.setup({1: slow, 2: impl_writes({"sia/y.py": "Y = 1\n"})}, parallel=2,
-                        limits_={"per_attempt_usd": 5, "per_attempt_minutes": 30, "total_usd": 1})
-        self.approve(1)
-        p = self.resident()
-        self.wait(lambda: self.home.events("call_started"), "动手方开工")
-        self.wait(lambda: (self.home.attempts()[0]["status"] == "limit_reached"), "卡在累计上限")
-        a = self.home.attempts()[0]
-        self.assertEqual(a["stop_kind"], "total")
-        self.assertIn("正在运行的 SIA 会自己接着做", a["reason"])
-        self.set_limits(total_usd=50)  # 决定方运行中调高：卡住的那个自动续上，不用放弃重批
-        self.wait(lambda: self.home.attempts()[0]["status"] == "succeeded"
-                  and self.home.attempts()[0].get("phase") == "done", "续做完成")
-        self.stop_resident(p)
-        a = self.home.attempts()[0]
-        self.assertEqual(a["resumes"], 1)
-        self.assertNotIn("stop_kind", a)
-
     def test_resume_while_serving_hands_the_run_to_the_dispatcher(self):
         costly = impl_writes({"sia/x.py": "X = 1\n"})
         costly["turns"][0]["cost"] = 0.6

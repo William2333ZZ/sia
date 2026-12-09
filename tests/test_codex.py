@@ -173,7 +173,7 @@ class QuotaFallback(Case):
         self.assertEqual(b["status"], "succeeded")
         self.assertEqual(b["programs"], {"implementer": "fake", "reviewer": "fake"})  # 不停工，改用另一家
         notes = self.home.events("programs_assigned")[-1]["notes"]
-        self.assertIn("额度用完了，这次改用 假 Claude", notes[0])
+        self.assertIn("它暂停派活了，这次改用 假 Claude", notes[0])
 
 
 # ====================================================================== 启动参数、读结果、登录文件
