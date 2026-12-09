@@ -64,7 +64,7 @@ class HardwareLine(unittest.TestCase):
 class HardwareDomain(unittest.TestCase):
     def test_domain_resolves_and_entry_runs(self):
         self.assertEqual(domain.line_path(DOM, "hardware-review"), FILE)
-        self.assertIn("做个传感器节点", domain.get(DOM).brief("做个传感器节点"))
+        self.assertIn("做个传感器节点", domain.brief("做个传感器节点"))
         r = subprocess.run([sys.executable, "-m", "sia.orchestrate", "--domain", DOM, "--line", "hardware-review"],
                            input=json.dumps({"request": "做个传感器节点", "history": []}),
                            capture_output=True, text=True, cwd=ROOT)
