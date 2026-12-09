@@ -69,7 +69,8 @@ SIA_LIVE=1 python3 -m unittest tests.test_isolation -v   # 另加真实 Claude C
 
 1. **Claude Code 程序文件**（`~/.local/bin/claude` 指向的那一个版本文件，只读）。理由：程序就装在主目录里，不放行无法启动。风险：只放这一个文件，不含用户数据。
 2. **登录钥匙串目录 `~/Library/Keychains`（只读）**。理由：Claude Code 的登录凭据在登录钥匙串里，不放行无法登录。风险（实测）：沙箱内能找到 Claude Code 的条目，并能用 `security dump-keychain` 列出 170 个钥匙串条目的名称（服务名、账户名），这属于工作目录外的私人信息；实例也能读出 Claude Code 自己的登录凭据，并可能经网络外泄；其他"允许 `security` 命令免确认读取"的条目的密文内容也可能读得到（未实测，因为不读取真实凭据）。不可写（实测）。**收紧办法**：用户本人运行一次 `claude setup-token`，把得到的令牌交给内核保存，启动器改用环境变量传入，然后删掉这一条放行。
-3. **本地代理端口 `localhost:7890`（网络）**。理由：本机上网经过这个本地代理，不经代理时 Anthropic 返回 `HTTP 403 network_edge_blocked`，Claude Code 无法工作。风险：实例能经代理访问任意外网（本来就允许联网）；如果代理软件在同一端口上还有管理接口，实例也能碰到。其他本机端口仍不通。
+3. **mattpocock-skills 插件 1.3.2 的版本目录 `~/.claude/plugins/cache/mattpocock/mattpocock-skills/1.3.2`（只读）**，以 `--plugin-dir` 按会话加载。见下面"追加实测"。
+4. **本地代理端口 `localhost:7890`（网络）**。理由：本机上网经过这个本地代理，不经代理时 Anthropic 返回 `HTTP 403 network_edge_blocked`，Claude Code 无法工作。风险：实例能经代理访问任意外网（本来就允许联网）；如果代理软件在同一端口上还有管理接口，实例也能碰到。其他本机端口仍不通。
 
 另外两项不是放行而是为能运行所做的调整：环境变量从零构造（不继承调用方环境，其中有桌面应用的通信套接字和令牌）；`CLAUDE_CODE_TMPDIR` 指向实例自己的临时目录（Claude Code 默认用共享的 `/tmp/claude-<uid>`，那里有其他会话的文件，沙箱里不可读，不改则启动即报 `EEXIST: file already exists, mkdir '/tmp/claude-501'`）。
 
@@ -88,3 +89,38 @@ SIA_LIVE=1 python3 -m unittest tests.test_isolation -v   # 另加真实 Claude C
 1. 新建一个非管理员的 macOS 用户，并且不要放进 `staff` 组（或者把自己的主目录收紧为仅本人可访问，现为 `drwxr-x---`、属组 `staff`）；
 2. 加一条范围极窄的免密规则，只放行"以该用户身份运行 Claude Code"这一条命令；
 3. 切换到该用户，重新登录 Claude Code。
+
+## 追加实测（决定方代理追加，2026-12-09）
+
+用户本人定下第一版形态：两个实例都装 mattpocock-skills 插件，按它的"已有项目"工作流迭代，并用到 GitHub Issues 和 git。
+
+### 1. 沙箱里能否加载并使用 mattpocock-skills
+
+**结论：能。** 实测（动手方配置，真实调用）：
+
+- **模型自行调用技能：行。** 实例用 Skill 工具调用 `mattpocock-skills:tdd`，工具返回 `Launching skill: mattpocock-skills:tdd`，实例原样引用出正文第一句"TDD is the red → green loop."。花费 $0.0378（与下一条同一次调用）。
+- **标记为只许手动调用的技能，模型调用：不行。** 同一次调用里，实例用 Skill 工具调用 `mattpocock-skills:implement`，报错原文：`Skill mattpocock-skills:implement cannot be used with Skill tool due to disable-model-invocation. Ask the user to run /mattpocock-skills:implement themselves`。插件里带这个标记的有 grill-with-docs、to-spec、to-tickets、implement、triage、wayfinder、improve-codebase-architecture、setup-matt-pocock-skills、ask-matt、retro 等。
+- **以斜杠命令形式写在提示开头：行。** 提示以 `/mattpocock-skills:implement …` 开头，在无人值守模式下技能被展开，实例原样复述出技能正文第一句"Implement the work described by the user in the spec or tickets."（这句话不在提示里）。花费 $0.0283。这是插件文档规定的"由人调用"的方式：在 SIA 里，提示由内核/编排方案拼好交给实例，相当于由人键入，不是模型自行调用，没有改动插件文件。（第一次跑这项时我的检测写错了位置，在输出流的"用户消息"事件里找技能正文，没找到就判了失败，而那次的回答其实已经原样复述了正文第一句；改为检查回答后重跑一次，花费 $0.0221 + $0.0283。）
+- code-review 等技能会派出子智能体；已在允许的工具里加入 Skill 和 Agent，子智能体与主实例在同一进程，受同一沙箱约束。子智能体本身未单独实测。
+
+**为此必须放行的最小路径集合**：只有一条，即插件的版本目录 `~/.claude/plugins/cache/mattpocock/mattpocock-skills/1.3.2`，只读，用 `--plugin-dir` 按会话加载。
+- 理由：技能文件就在这里，不能读就加载不了。
+- 风险：内容是公开发布的插件（技能说明、脚本、node_modules），不含用户数据；实例改不了它（实测 `Operation not permitted`）。用户本人升级或改动插件后，实例下次启动就会用新内容，内核不做校验。
+- 不需要放行的：用户的 Claude 配置目录里的其他东西，包括 `settings.json`、`plugins/installed_plugins.json`、插件缓存目录本身、`projects`（会话记录）。实测这些仍然 `Operation not permitted`。
+
+### 2. 沙箱里的 `gh` 和 `git push`（只调查，未放行）
+
+**结论：按设计的路径不可用，但当前规则下实例很可能已经能经钥匙串拿到 GitHub 凭据，"默认不放行"实际不成立。**
+
+- `gh`：沙箱内 `gh auth status` 报 `You are not logged into any GitHub hosts.`；它的登录配置 `~/.config/gh/hosts.yml` 读不到（`Operation not permitted`）。
+- `git push`：这个仓库的远端是 `https://github.com/…`，靠 git 的钥匙串凭据助手（`credential.helper=osxkeychain`）取密码；SSH 密钥目录 `~/.ssh` 读不到。实例没有真正 push 过，也没有被要求取凭据。
+- **漏洞（实测元数据，未读取任何凭据内容）**：钥匙串已为 Claude Code 登录放行（放行清单第 2 条）。在沙箱内：
+  - gh 的令牌条目 `gh:github.com` 能找到，它的访问控制只信任 `/usr/bin/security`，与 Claude Code 自己的登录条目相同；而 Claude Code 正是用这种方式在沙箱里成功读出了自己的凭据。所以实例只要运行一条 `security` 命令就很可能能免确认读出 gh 令牌。
+  - git 的 `github.com` 互联网密码条目能找到，它信任 `/opt/homebrew/…/git-credential-osxkeychain`；`/opt/homebrew/bin/git` 在实例的命令路径里，系统级 git 配置里又设了 osxkeychain 助手，所以实例用 Homebrew 的 git 访问 GitHub 时很可能免确认拿到这个密码。（`/usr/bin/git` 用的是 Xcode 自带的助手，不在信任列表里，会弹窗而不是静默。）
+  - 以上是由访问控制推出的结论，没有实际读取验证，因为读取本身就会让沙箱内的进程拿到凭据。
+- **要让它们正当可用，需要放行的位置**：
+  - `gh`：要么放行 `~/.config/gh`（读）加钥匙串（已放行），这会把用户的整个 GitHub 登录交给实例；
+  - 要么更窄：由内核持有一个只对这个仓库有权限的细粒度令牌，经环境变量 `GH_TOKEN` 传给实例，不放行任何主目录位置。
+  - `git push`：同理，可让 git 用 `gh auth git-credential` 读同一个 `GH_TOKEN`，不需要放行钥匙串或 `~/.ssh`。
+- **要真正做到"不放行"**，必须先去掉钥匙串的读放行，也就是用户本人运行一次 `claude setup-token`，内核改用令牌给 Claude Code 登录；在那之前，只靠规则挡不住实例从钥匙串里取 GitHub 凭据。
+- 顺带发现：沙箱里运行 `/usr/bin/git` 会报 `couldn't create cache file '/var/folders/…/xcrun_db-…' (errno=Operation not permitted)`，因为系统临时目录被拒读写；不影响 git 本身的功能。

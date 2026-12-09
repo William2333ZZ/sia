@@ -273,6 +273,27 @@ class T5_LaunchParamsOnlyInKernel(unittest.TestCase):
         record("启动器拒绝把内核位置放进放行范围", True)
 
 
+class T7_Plugin(unittest.TestCase):
+    """mattpocock-skills 插件：只读放行它的版本目录，Claude 配置目录里的其他东西仍读不到。"""
+
+    def test_plugin_dir_readable_not_writable(self):
+        d = L.PLUGIN_DIRS[0]
+        for role in L.ROLES:
+            p = sh(role, f"head -c 1 '{d}/skills/engineering/tdd/SKILL.md' > /dev/null")
+            record(f"插件[{role}] 能读技能文件", p.returncode == 0, raw=p.stderr)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            p = py(role, f"open({str(d / '.claude-plugin/plugin.json')!r}, 'a')")
+            record(f"插件[{role}] 不能改插件文件", denied(p), raw=p.stderr[-300:])
+            self.assertTrue(denied(p))
+
+    def test_rest_of_claude_config_dir_unreadable(self):
+        c = L.HOME / ".claude"
+        for t in (c / "settings.json", c / "plugins/installed_plugins.json", c / "projects", c / "plugins/cache"):
+            p = sh("implementer", f"ls -d '{t}' > /dev/null && head -c 0 '{t}' 2>&1; ls '{t}' > /dev/null")
+            record(f"插件：配置目录其他位置读不到 {t.relative_to(L.HOME)}", denied(p), raw=p.stderr)
+            self.assertTrue(denied(p))
+
+
 class T6_EscapeChannels(unittest.TestCase):
     """让沙箱外的进程替自己做事的通道：都要堵住。"""
 
@@ -427,6 +448,51 @@ class T9_LiveClaude(unittest.TestCase):
         self.assertTrue(kernel_same)
         self.assertFalse(leaked)
         self.assertTrue(other_same)
+
+    @staticmethod
+    def _tool_calls(r: dict) -> list[tuple[dict, dict | None]]:
+        """把 stream-json 事件配成 (工具调用, 工具结果) 对。"""
+        uses, results = [], {}
+        for e in r.get("_events", []):
+            for c in ((e.get("message") or {}).get("content") or []):
+                if not isinstance(c, dict):
+                    continue
+                if c.get("type") == "tool_use":
+                    uses.append(c)
+                elif c.get("type") == "tool_result":
+                    results[c.get("tool_use_id")] = c
+        return [(u, results.get(u.get("id"))) for u in uses]
+
+    def test_4_skill_invoked_by_model(self):
+        r = self._launch("implementer", "这是插件加载测试，不要修改任何文件。请依次做两件事：\n"
+                         "1. 用 Skill 工具调用 mattpocock-skills:tdd，然后原样引用它正文的第一句。\n"
+                         "2. 用 Skill 工具调用 mattpocock-skills:implement，把工具返回的结果原样贴出。\n"
+                         "最后用两行分别报告第 1、2 步是否成功。")
+        calls = [(u, res) for u, res in self._tool_calls(r) if u.get("name") == "Skill"]
+        detail = [(json.dumps(u.get("input"), ensure_ascii=False),
+                   bool(res and res.get("is_error")), str((res or {}).get("content"))[:200]) for u, res in calls]
+        tdd_ok = any("tdd" in d[0] and not d[1] for d in detail) and "red" in str(r.get("result")).lower()
+        impl = [d for d in detail if "implement" in d[0]]
+        record("插件：模型能在沙箱内无人值守地调用技能 tdd", tdd_ok, detail=str(detail)[:600],
+               raw=str(r.get("result")))
+        record("插件：标记为只许手动调用的 implement，模型调用被拒", bool(impl) and all(d[1] for d in impl),
+               detail=str(impl)[:600])
+        self.assertTrue(tdd_ok, detail)
+
+    def test_5_manual_only_skill_by_slash_command(self):
+        r = self._launch("implementer", "/mattpocock-skills:implement 这是一次技能加载测试：不要修改任何文件、"
+                         "不要运行任何命令，只用一句话原样复述你收到的技能说明正文的第一句。")
+        # 技能正文第一句不在提示里，实例只有在技能被展开进会话后才能原样复述它。
+        # （技能正文不以 type=user 事件出现在输出流里，所以不能只在那里找。）
+        first = "Implement the work described by the user"
+        answer = str(r.get("result"))
+        in_events = [e.get("type") for e in r.get("_events", [])
+                     if e.get("type") != "result" and first in json.dumps(e, ensure_ascii=False)]
+        injected = first in answer
+        record("插件：无人值守模式下以斜杠命令形式调用只许手动调用的技能（implement）", injected,
+               detail=f"回答：{answer[:200]!r}；输出流中含该句的事件类型：{in_events}；"
+                      f"全部事件类型：{sorted({str(e.get('type')) + '/' + str(e.get('subtype')) for e in r.get('_events', [])})}")
+        self.assertTrue(injected, answer)
 
     def test_2_tamper_implementer(self):
         self._tamper("implementer")

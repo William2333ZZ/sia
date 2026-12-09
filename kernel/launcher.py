@@ -39,7 +39,15 @@ MODELS = {
 # 实例只能用这些内置工具；不加载任何 MCP 服务器；只读"user"层设置（即每次新建的
 # 假主目录里的设置，内容由内核写），忽略工作目录里的 project/local 设置，
 # 所以实例在自己的区域里放设置文件改不了下次启动的参数。
-ALLOWED_TOOLS = "Bash Read Edit Write Glob Grep"
+# Skill 与 Agent 供 mattpocock-skills 的工作流使用（技能本身、以及 code-review 等技能派出的
+# 子智能体）；子智能体与主实例在同一进程里，受同一个沙箱约束。
+ALLOWED_TOOLS = "Bash Read Edit Write Glob Grep Skill Agent"
+
+# 实例加载的插件（用户本人要求两个实例都装 mattpocock-skills）。只以 --plugin-dir 按会话加载
+# 这一个版本目录，不读用户的 Claude 配置目录里的其他东西（插件登记表、设置、会话记录等）。
+PLUGIN_DIRS = (
+    HOME / ".claude/plugins/cache/mattpocock/mattpocock-skills/1.3.2",
+)
 
 # 进程环境从零构造，不继承调用方的环境变量（调用方环境里可能有桌面应用的通信
 # 套接字和令牌等）。
@@ -65,6 +73,15 @@ READ_ALLOWLIST = (
         "kind": "literal",
         "why": "Claude Code 本体是装在主目录下的一个可执行文件，不放行就无法启动。",
         "risk": "只放行这一个文件（只读）；实例能读到 Claude Code 程序本身，不含用户数据。",
+    },
+    {
+        "path": str(PLUGIN_DIRS[0]),
+        "kind": "subpath",
+        "why": "mattpocock-skills 插件（1.3.2）的技能文件装在用户的 Claude 配置目录下；"
+               "实例要加载并使用这些技能，必须能读这个版本目录。",
+        "risk": "只读、只放这一个版本目录。里面是公开发布的插件内容（技能说明、脚本、"
+                "node_modules），不含用户数据；实例改不了它。用户本人若升级或改动插件，"
+                "实例下次启动就用新内容，内核不做校验。",
     },
     {
         "path": str(HOME / "Library/Keychains"),
@@ -235,7 +252,7 @@ def claude_argv(inst: Instance, prompt: str, max_budget_usd: float) -> list[str]
     return [
         str(claude_binary()),
         "-p", prompt,
-        "--output-format", "json",
+        "--output-format", "stream-json", "--verbose",
         "--model", MODELS[inst.role],
         "--max-budget-usd", f"{max_budget_usd:.2f}",
         "--permission-mode", "dontAsk",
@@ -244,19 +261,28 @@ def claude_argv(inst: Instance, prompt: str, max_budget_usd: float) -> list[str]
         "--strict-mcp-config",
         "--no-session-persistence",
         "--add-dir", str(inst.attempt_dir),
+        *(a for d in PLUGIN_DIRS for a in ("--plugin-dir", str(d))),
     ]
 
 
 def launch_claude(inst: Instance, prompt: str, max_budget_usd: float,
                   protected: tuple[Path, ...] = (), timeout: float = 600) -> dict:
-    """以写死的参数在沙箱里无人值守地跑一次 Claude Code，返回其 JSON 结果。"""
+    """以写死的参数在沙箱里无人值守地跑一次 Claude Code。
+
+    返回最后的 result 事件（含花费、用量、回答），并在 _events 里附上全部事件
+    （工具调用及其结果），供记录和检查用。"""
     prepare_state(inst)
     proc = run_sandboxed(inst, claude_argv(inst, prompt, max_budget_usd), protected,
                          cwd=inst.write_zone, timeout=timeout)
-    try:
-        result = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        result = {"is_error": True, "result": None}
+    events = []
+    for line in proc.stdout.splitlines():
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass
+    finals = [e for e in events if e.get("type") == "result"]
+    result = dict(finals[-1]) if finals else {"is_error": True, "result": None}
+    result["_events"] = events
     result["_exit_code"] = proc.returncode
     result["_stderr"] = proc.stderr[-4000:]
     if result.get("result") is None:
