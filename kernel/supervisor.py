@@ -139,10 +139,54 @@ class Kernel:
 
     def _config(self) -> tuple[limits.KernelConfig, agents.Adapter]:
         cfg = limits.load(self.config_file)
-        adapter = agents.from_config(cfg.agent)
-        if isinstance(adapter, agents.ClaudeCodeAdapter):
+        team = agents.from_config(cfg.agent)
+        if team.programs & {"claude-code", "codex"}:
             launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
-        return cfg, adapter
+        if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
+            raise limits.ConfigError(
+                "SIA 没有开始：内核配置里用到了 Codex，但 SIA 专用的 Codex 登录还没有做。请在终端运行一次：\n"
+                f"  {launcher.codex_login_command(self.codex_login_dir)}\n"
+                "它会打开浏览器，用 ChatGPT 账号登录；登录完再运行 SIA。")
+        return cfg, team
+
+    @property
+    def codex_login_dir(self) -> Path:
+        """SIA 专用的 Codex 登录（ADR-0017）：在主目录下、内核存储之外，Codex 实例能读写其中的登录文件。"""
+        return Path(os.path.realpath(self.home / "codex-login"))
+
+    # ---------------------------------------------------------------- 两种智能体程序（#95）
+
+    EXHAUSTED_HOURS = 1  # 一家的套餐额度用完后，多久内新的尝试改用另一家（到点再试，还不行就再记一次）
+
+    def _exhausted(self) -> set[str]:
+        f = self.state_dir.parent / "programs.json"
+        try:
+            data = json.loads(f.read_text())
+        except (OSError, ValueError):
+            return set()
+        now_ = time.time()
+        return {name for name, v in data.items() if isinstance(v, dict) and v.get("until", 0) > now_}
+
+    def _mark_exhausted(self, program: str, a: dict, text: str) -> None:
+        f = self.state_dir.parent / "programs.json"
+        with filelock.hold(f.with_suffix(".lock")):
+            try:
+                data = json.loads(f.read_text())
+            except (OSError, ValueError):
+                data = {}
+            data[program] = {"until": time.time() + self.EXHAUSTED_HOURS * 3600, "attempt": a["id"]}
+            filelock.replace_text(f, json.dumps(data))
+        self.record.event("program_exhausted", a["id"], program=program, output=brief(text, 300))
+
+    def _programs(self, a: dict, team) -> None:
+        """新尝试第一次调用智能体前，定下它的工位和每个角色用的程序。"""
+        if "programs" in a:
+            return
+        busy = {o["slot"] for o in self._attempts() if o["id"] != a["id"] and o["status"] == "running"
+                and "slot" in o}
+        notes = team.assign(a, busy, self._exhausted())
+        self._save(a)
+        self.record.event("programs_assigned", a["id"], slot=a["slot"], programs=a["programs"], notes=notes)
 
     def _reserved_by_others(self, a: dict) -> Decimal:
         """别的正在进行的尝试已经交给智能体、还没花完的预算（ADR-0016：累计上限所有尝试共用）。"""
@@ -528,9 +572,13 @@ class Kernel:
             cost = charge.cost_usd
             a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
             a["reserved_usd"] = "0"
-            a["calls"].append({"role": role, "outcome": ending, "cost_usd": str(cost),
+            program = (a.get("programs") or {}).get(role, "")
+            a["calls"].append({"role": role, "program": program, "outcome": ending, "cost_usd": str(cost),
+                               **({"usage": result.usage} if result.usage else {}),
                                "seconds": round(seconds, 2), "max_budget_usd": str(budget),
-                               "model": result.model, "session": result.session_id,
+                               "model": result.model or (launcher.CODEX_MODELS.get(role, "")
+                                                         if program == "codex" else ""),
+                               "session": result.session_id,
                                "session_total_usd": None if result.session_total_usd is None
                                else str(result.session_total_usd),
                                **({"cost_note": charge.note} if charge.note else {})})
@@ -542,7 +590,7 @@ class Kernel:
                 # （#15 实测，ADR-0012）。内核照实记账，超出部分也算进上限，并单独记一条。
                 self.record.event("call_over_budget", a["id"], role=role, max_budget_usd=str(budget),
                                   cost_usd=str(cost))
-            if ending not in ("stopped", "time_limit"):
+            if ending not in ("stopped", "time_limit", "quota"):
                 # 被叫停或被时长上限打断的调用只记账，不交给编排方案；续做时重做这一步。
                 entry = {"step": step["next"].get("step", ""), "role": role, "ok": ending == "ok",
                          "output": result.output, "skill": workflow_host.skill_of(prompt) or step["next"].get("_skill", "")}
@@ -557,6 +605,12 @@ class Kernel:
                 break
             if ending == "time_limit":
                 status, reason = "limit_reached", self._time_reason(lim)
+                break
+            if ending == "quota":  # 这一家的套餐额度用完了（#95）：记下来，新的尝试先改用另一家
+                self._mark_exhausted(program, a, result.output)
+                status, reason = "limit_reached", (
+                    f"{_role(role)}用的 {agents.plain(program)} 套餐额度用完了（它说：{brief(result.output, 120)}）。"
+                    "内核已停下，现场保留；新的工作暂时改用另一家。额度恢复后用 `sia resume` 接着做。")
                 break
             if money_left() < 0:
                 status, reason = "limit_reached", self._money_reason(a, lim)
@@ -592,12 +646,13 @@ class Kernel:
 
     # ------------------------------------------------------------ 进程
 
-    def _new_instance(self, a: dict, role: str) -> launcher.Instance:
+    def _new_instance(self, a: dict, role: str, program: str = "claude-code",
+                      login: Path | None = None) -> launcher.Instance:
         run_dir = self.home / "run" / a["id"]
         seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
         state = run_dir / f"{seq:03d}-{role}"
-        inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), state)
-        launcher.prepare_state(inst)
+        inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), state, program, login)
+        launcher.prepare_state(inst, (self.kernel_dir,))
         return inst
 
     def _run_process(self, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
@@ -652,14 +707,23 @@ class Kernel:
         _kill_group(proc.pid, signal.SIGKILL)
         proc.wait()
 
-    def _call_agent(self, a: dict, adapter: agents.Adapter, role: str, prompt: str, budget: Decimal,
+    def _call_agent(self, a: dict, team, role: str, prompt: str, budget: Decimal,
                     cfg: limits.KernelConfig, time_left, resume: dict | None = None
                     ) -> tuple[str, agents.CallOutcome, float, Path]:
+        if not isinstance(team, agents.Team):
+            team = agents.Team.single(team)
+        self._programs(a, team)
+        try:
+            adapter = team.adapter_for(a, role)
+        except limits.ConfigError as e:
+            return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, Path(a["workspace"])
+        program = agents.INSTANCE_PROGRAM[adapter.name]
+        login = self.codex_login_dir if program == "codex" else None
         if resume:  # 续接会话：复用同一个实例状态目录，只保留会话记录，其余照样清掉重建（#23）
-            inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), Path(resume["state_dir"]))
-            launcher.prepare_state(inst, keep_session=resume["session"])
+            inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), Path(resume["state_dir"]), program, login)
+            launcher.prepare_state(inst, (self.kernel_dir,), keep_session=resume["session"])
         else:
-            inst = self._new_instance(a, role)
+            inst = self._new_instance(a, role, program, login)
         self.record.event("call_started", a["id"], role=role, adapter=adapter.name,
                           max_budget_usd=str(budget), prompt=brief(prompt),
                           resume=resume["session"] if resume else None)
@@ -669,7 +733,11 @@ class Kernel:
         except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动：不启动，按报错收尾
             return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
         kind, stdout, code = self._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left)
+        if launcher.adopt_codex_login(inst):  # Codex 刷新了登录、写成了自己的新文件：存回专用登录
+            self.record.event("codex_login_refreshed", a["id"], role=role)
         result = adapter.parse(stdout, code)
+        if result.ok is False and agents.quota_exhausted(result):
+            kind = "quota"
         if kind == "finished":
             kind = "ok" if result.ok else "error"
         return kind, result, time.monotonic() - started, inst.state_dir

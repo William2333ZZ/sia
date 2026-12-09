@@ -47,6 +47,27 @@ MODELS = {
     "reviewer": "opus",
 }
 
+# ---------------------------------------------------------------- Codex（第二种智能体程序，#95，ADR-0017）
+
+# Codex 本体。ChatGPT 应用里的 codex-cli/bin/codex 只是一个转到这里的 shell 脚本，内核直接启动本体。
+CODEX_BINARY = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+# 和 Claude 一样，动手方用快的那一档、把关方用最强的那一档（套餐里的模型说明："go-to model for coding"
+# 与 "most capable model for complex coding"）。
+CODEX_MODELS = {
+    "implementer": "gpt-6.2-sol",
+    "reviewer": "gpt-6.2-astra",
+}
+# Codex 的登录：SIA 专用的一份，放在 SIA 主目录下（不是用户自己的 ~/.codex，也不在内核存储里）。
+# 实例的 CODEX_HOME 是它自己状态目录里的 .codex（每次新建，读不到用户的 Codex 配置、会话、MCP 设置）；
+# 其中这几个文件是指向专用登录目录的链接，实例只能读写这几个文件。几个工位共用同一份登录，
+# Codex 刷新登录时靠它自己的锁文件互相让开；刷新后的登录由内核在调用结束后存回专用目录（ADR-0017）。
+CODEX_LOGIN_FILES = ("auth.json", "auth.json.lock", "auth.lock")
+# Codex 启动时要经系统的偏好设置服务读它自己的托管设置（com.openai.codex）；读不到就拒绝启动
+# （"Failed to synchronize managed preferences"）。只对 Codex 实例放行这个服务，并按域收紧：
+# 不许写任何偏好设置，只许读 Codex 自己的域和全局域（实测别的应用的域读不到、什么都写不进去）。
+CODEX_PREFERENCE_DOMAINS = ("com.openai.codex", "kCFPreferencesAnyApplication")
+PROGRAMS = ("claude-code", "codex")
+
 # 实例只能用这些内置工具；不加载任何 MCP 服务器；只读"user"层设置（即每次新建的
 # 假主目录里的设置，内容由内核写），忽略工作目录里的 project/local 设置，
 # 所以实例在自己的区域里放设置文件改不了下次启动的参数。
@@ -246,6 +267,12 @@ class Instance:
     role: str
     attempt_dir: Path  # 含 impl/ 与 review/
     state_dir: Path    # 实例的假主目录与临时目录放在这里，内核每次新建
+    program: str = "claude-code"     # 这个实例跑的智能体程序（"claude-code" 或 "codex"，#95）
+    login_dir: Path | None = None    # Codex 实例：SIA 专用的 Codex 登录目录
+
+    @property
+    def codex_home(self) -> Path:
+        return self.home / ".codex"
 
     @property
     def write_zone(self) -> Path:
@@ -280,7 +307,11 @@ def _check_layout(inst: Instance, protected: tuple[Path, ...]) -> None:
     for p in (inst.attempt_dir, inst.state_dir):
         if not p.is_absolute() or p != Path(os.path.realpath(p)):
             raise ValueError(f"路径必须是解析后的绝对路径：{p}")
-    for allowed in (inst.attempt_dir, inst.state_dir):
+    if inst.program == "codex":
+        if inst.login_dir is None or not inst.login_dir.is_absolute() \
+                or inst.login_dir != Path(os.path.realpath(inst.login_dir)):
+            raise ValueError(f"Codex 实例要有解析后的绝对路径的登录目录：{inst.login_dir}")
+    for allowed in (inst.attempt_dir, inst.state_dir, *((inst.login_dir,) if inst.program == "codex" else ())):
         for prot in (KERNEL_CODE_DIR, *protected):
             if allowed == prot or prot in allowed.parents or allowed in prot.parents:
                 raise ValueError(f"放行路径 {allowed} 与内核位置 {prot} 重叠")
@@ -296,8 +327,10 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
     # 尝试目录、状态目录、主目录的各级上级目录只放行"元数据"（能看到它存在、能沿路径走下去），
     # 不放行列目录和读内容。工作目录在主目录之下，不放这条就走不到工作目录。
     # 风险：实例能确认这几个上级目录本身存在、看到它们的权限和时间，看不到里面有什么。
+    codex = inst.program == "codex"
     metadata_paths = sorted(
-        set(_ancestors(inst.attempt_dir) + _ancestors(inst.state_dir) + _ancestors(HOME))
+        set(_ancestors(inst.attempt_dir) + _ancestors(inst.state_dir) + _ancestors(HOME)
+            + (_ancestors(inst.login_dir) if codex else []))
     )
     lines = [
         "(version 1)",
@@ -333,8 +366,25 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
         '(deny network-outbound (remote ip "localhost:*"))',
         *(f'(allow network-outbound (remote ip {_q(n["remote"])}))' for n in NETWORK_ALLOWLIST),
+        *(_codex_rules(inst) if codex else ()),
     ]
     return "\n".join(lines) + "\n"
+
+
+def _codex_rules(inst: Instance) -> list[str]:
+    """只加在 Codex 实例上的规则（ADR-0017）。"""
+    login = " ".join(f"(literal {_q(str(inst.login_dir / n))})" for n in CODEX_LOGIN_FILES)
+    return [
+        # SIA 专用的 Codex 登录：只放这几个文件（经实例 CODEX_HOME 里的链接访问），可读写——
+        # Codex 刷新登录时要写回去，写不回去会让服务器作废这份登录（#95 实测）。
+        f"(allow file-read* file-write* {login})",
+        # 偏好设置服务：见 CODEX_PREFERENCE_DOMAINS。
+        '(allow mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))',
+        "(deny user-preference-write)",
+        "(deny user-preference-read)",
+        "(allow user-preference-read "
+        + " ".join(f"(preference-domain {_q(d)})" for d in CODEX_PREFERENCE_DOMAINS) + ")",
+    ]
 
 
 def build_env(inst: Instance) -> dict[str, str]:
@@ -363,6 +413,7 @@ def build_env(inst: Instance) -> dict[str, str]:
         "NO_PROXY": "localhost,127.0.0.1,::1,.local",
         "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        **({"CODEX_HOME": str(inst.codex_home)} if inst.program == "codex" else {}),
     }
 
 
@@ -396,6 +447,7 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session
         if projects.is_dir() and not any(p.is_symlink() for p in (inst.home, projects.parent, projects)):
             keep = [p for d in projects.iterdir() if d.is_dir() and not d.is_symlink()
                     for p in (d / f"{sid}.jsonl", d / sid) if p.exists() or p.is_symlink()]
+        keep += _codex_session_files(inst, sid)
     if keep:
         _remove_all_but(inst.state_dir, keep)
     elif inst.state_dir.exists():
@@ -410,6 +462,77 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session
     (inst.home / ".claude").mkdir(exist_ok=True)
     (inst.home / ".claude/settings.json").write_text("{}\n")
     (inst.home / ".gitconfig").write_text(GITCONFIG)
+    if inst.program == "codex":
+        _prepare_codex_home(inst)
+
+
+def _codex_session_files(inst: Instance, sid: str) -> list[Path]:
+    """续 Codex 会话时保留的东西：这个会话的记录文件（sessions/ 下文件名带会话号的），以及 Codex 用来
+    按会话号找记录的状态库（state*.sqlite*）。其余（实例写过的设置、记忆、技能）照样清掉。"""
+    home = inst.codex_home
+    if inst.program != "codex" or not home.is_dir() or any(p.is_symlink() for p in (inst.home, home)):
+        return []
+    sessions = home / "sessions"
+    keep = [p for p in sessions.rglob(f"*{sid}*") if p.is_file() and not p.is_symlink()] \
+        if sessions.is_dir() and not sessions.is_symlink() else []
+    keep += [p for p in home.glob("state*.sqlite*") if p.is_file() and not p.is_symlink()]
+    return keep
+
+
+def _prepare_codex_home(inst: Instance) -> None:
+    """实例自己的 CODEX_HOME：内核写的空配置，加上指向 SIA 专用登录的几个链接。"""
+    home = inst.codex_home
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config.toml").write_text("")
+    inst.login_dir.mkdir(parents=True, exist_ok=True)
+    for name in CODEX_LOGIN_FILES:
+        link = home / name
+        if link.exists() or link.is_symlink():
+            link.unlink()
+        link.symlink_to(inst.login_dir / name)
+
+
+def adopt_codex_login(inst: Instance) -> bool:
+    """调用结束后：Codex 刷新登录时如果没有写进链接、而是换成了自己的新文件，就把它存回 SIA 专用登录目录
+    （先写临时文件再改名）。返回是否存回了。内核只搬文件，不读里面的内容。"""
+    if inst.program != "codex":
+        return False
+    fresh = inst.codex_home / "auth.json"
+    if fresh.is_symlink() or not fresh.is_file():
+        return False
+    target = inst.login_dir / "auth.json"
+    tmp = target.with_name(f"auth.json.{os.getpid()}.tmp")
+    shutil.copyfile(fresh, tmp)
+    os.chmod(tmp, 0o600)
+    tmp.replace(target)
+    fresh.unlink()
+    fresh.symlink_to(target)
+    return True
+
+
+def codex_logged_in(login_dir: Path) -> bool:
+    return (login_dir / "auth.json").is_file()
+
+
+def codex_login_command(login_dir: Path) -> str:
+    return f"CODEX_HOME={login_dir} {CODEX_BINARY} login"
+
+
+def codex_argv(inst: Instance, prompt: str, resume_session: str | None = None) -> list[str]:
+    """Codex 的启动参数（写死）。
+
+    - --ignore-user-config、--ignore-rules：不读 CODEX_HOME 里的设置和规则（实例自己写进去的也不读）；
+    - -s danger-full-access：关掉 Codex 自带的沙箱。它在 macOS 上也用 sandbox-exec，而已经在沙箱里的进程
+      不能再套一层（实测 sandbox_apply: Operation not permitted），开着它 Codex 的每条命令都会失败。
+      实例照样整个跑在内核的沙箱里，能碰到什么由内核的规则决定，这一项不放宽任何东西（ADR-0017）；
+    - approval_policy=never：无人值守，不停下来等人批准；
+    - 没有单次预算参数：Codex 不按美元计（用量口径见 #38）；超时、时长上限和叫停由内核管。"""
+    opts = ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
+            "-s", "danger-full-access", "-c", 'approval_policy="never"',
+            "-m", CODEX_MODELS[inst.role], "-C", str(inst.write_zone)]
+    if resume_session:
+        return [str(CODEX_BINARY), "exec", *opts, "resume", _checked_session_id(resume_session), prompt]
+    return [str(CODEX_BINARY), "exec", *opts, prompt]
 
 
 def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()) -> list[str]:
