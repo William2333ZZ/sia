@@ -293,6 +293,10 @@
   [`workflow.py`](../../sia/workflow.py) 将角色加载为 `ROLES`，从各角色的 `prompt` 生成角色说明，并依据 `skills` 检查技能请求的归属。
 - **值不值得吸收**：值得，SIA 自己能改：把角色拆成独立的定义（名字、说明、可请求的技能、产物），编排方案按名字取。
   角色是否能用不同模型/智能体，取决于 O3，要内核。
+  - **已落地**（单 2 的范围，不要重复立项）：角色已拆成独立定义（[`role.py`](../../sia/role.py) 的格式，[`default.roles.json`](../../sia/definitions/default.roles.json) 里的 `implementer`、`reviewer`）；
+    名字、提示词、可请求的技能都已在定义里，技能分工表由各角色的 `skills` 推出，编排方案按名字取（`ROLES`、`ROLE_BRIEF`）。
+  - **仍待实施**：①默认两个角色还没有填 `description` 和 `artifacts`（格式支持，但 `workflow.py` 尚未读取 `artifacts`，也没有和节点声明的产物核对）；
+    ②`product-delivery.roles.json` 只是格式样例，没有接进运行；③不同模型/智能体：取决于 O3，要内核。
 - **对方的实现**（#85 读源码后补）：
   - **文件**：`loopforge:internal/domain/agent.go`（`AgentDefinition`，第 71–104 行）；`loopforge:internal/domain/assets.go`（`RuleDefinition`）；`loopforge:migrations/seed/001_public_catalog.sql`（种子角色）；`loopforge:internal/engine/gate_submit.go`（引擎在角色提示词外再拼的"必须提交终态"段落）。
   - **数据格式**（节选）：
