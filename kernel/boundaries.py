@@ -11,6 +11,8 @@ import ast
 import sys
 from pathlib import Path
 
+from kernel import ownership
+
 
 def sources(root: Path, skip: tuple[Path, ...] = ()) -> list[Path]:
     return sorted(p for p in Path(root).rglob("*.py")
@@ -47,16 +49,19 @@ def non_stdlib_imports(root: Path, own: set[str], base: Path, skip: tuple[Path, 
 
 
 def modifiable_problems(tree: Path) -> list[str]:
-    """SIA 可改部分（tree 是版本的文件树，代码在 tree/sia）违反的边界规矩，大白话。"""
-    code = Path(tree) / "sia"
-    if not code.is_dir():
-        return []
+    """SIA 可改部分违反的边界规矩，大白话。tree 是版本的文件树（或仓库根目录）：扫描其中
+    所有不归内核的 .py（ADR-0014：名单之外都归可改部分），不只是 sia/。"""
+    tree = Path(tree)
+    kernel = tuple(tree / d.rstrip("/") for d in ownership.KERNEL_DIRS)
+    # 可改部分自己的顶层模块和包（例如 sia、以后可能有的 tools），互相导入不算第三方。
+    own = {p.stem if p.suffix == ".py" else p.name for p in tree.iterdir()
+           if p not in kernel and (p.suffix == ".py" or (p.is_dir() and any(p.rglob("*.py"))))}
     out = []
     try:
         out += [f"{f}：可改部分不能导入内核模块，需要内核做的事经编排协议的 JSON 提出"
-                for f in imports_of(code, {"kernel"}, tree)]
+                for f in imports_of(tree, {"kernel"}, tree, skip=kernel)]
         out += [f"{f}：可改部分只用 Python 标准库，确实需要第三方包时先向决定方提出"
-                for f in non_stdlib_imports(code, {"sia", "kernel"}, tree)]
+                for f in non_stdlib_imports(tree, own | {"kernel"}, tree, skip=kernel)]
     except (SyntaxError, UnicodeDecodeError, ValueError) as e:
         out.append(f"有源码读不懂（{e.__class__.__name__}：{e}）")
     return out

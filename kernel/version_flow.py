@@ -121,7 +121,9 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
     """确定性检查。通过就进入防砖化检查（phase=check）；不通过就拒绝（phase=done）；
     被叫停或到时长上限就停在这一段，返回给决定方看的报告（续做时重跑这一段）。"""
     candidate = store(kernel).candidates / a["id"] / "tree"
-    failure = candidate_checks.structure_problems(candidate)
+    from kernel import workflow_host
+    timeout, failure = candidate_checks.timeout_from(workflow_host._raw_config(kernel))
+    failure = failure or candidate_checks.structure_problems(candidate)
     if not failure:
         kernel.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -135,8 +137,6 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
         def time_left() -> float:
             return float(lim.per_attempt_seconds) - (base + time.monotonic() - start)
 
-        raw = workflow_settings(kernel)
-        timeout = float(raw.get("checks_timeout_seconds") or candidate_checks.DEFAULT_TIMEOUT_SECONDS)
         kind, failure = ("time_limit", "") if time_left() <= 0 else \
             candidate_checks.run(kernel, a, candidate, timeout, time_left)
         a["active_seconds"] = base + time.monotonic() - start
@@ -162,11 +162,6 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
     kernel._save(a)
     kernel.record.event("self_check_started", a["id"], workspace=str(check_ws))
     return None
-
-
-def workflow_settings(kernel) -> dict:
-    from kernel import workflow_host
-    return workflow_host._raw_config(kernel)
 
 
 def _recover_interrupted(kernel) -> None:

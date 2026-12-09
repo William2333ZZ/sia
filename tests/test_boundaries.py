@@ -96,8 +96,8 @@ class ModifiablePartBoundary(unittest.TestCase):
     def test_modifiable_code_never_imports_the_kernel_and_uses_only_the_standard_library(self):
         # 与替换之前内核对候选版本做的检查是同一个函数。
         found = boundaries.modifiable_problems(REPO)
-        self.assertEqual(found, [], "\nSIA 可改部分不能导入内核模块：内核的内部实现 SIA 改不了，也不该依赖。"
-                                    "需要内核做的事，通过编排方案与内核之间的 JSON 请求提出。")
+        self.assertEqual(found, [], "\n上面每一条都写明了该怎么改：可改部分不导入内核（需要内核做的事经编排协议的 "
+                                    "JSON 提出），只用 Python 标准库（需要第三方包先向决定方提出）。")
 
 
 class StandardLibraryOnly(unittest.TestCase):

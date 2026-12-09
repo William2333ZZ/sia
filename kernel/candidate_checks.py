@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import shutil
 import sys
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from kernel import boundaries, launcher, ownership
@@ -24,6 +25,21 @@ from kernel import boundaries, launcher, ownership
 CHECK_COMMAND = ("python3", "-m", "unittest", "discover", "-s", "sia", "-t", ".")
 DEFAULT_TIMEOUT_SECONDS = 10 * 60
 NO_TESTS_EXIT = 5  # unittest：一个测试都没找到
+
+
+def timeout_from(raw: dict) -> tuple[float, str]:
+    """内核配置里的 checks_timeout_seconds：没写用默认值；写了就必须是大于 0 的数字。
+    返回（秒数, 不能用时的大白话原因）。"""
+    value = raw.get("checks_timeout_seconds")
+    if value is None:
+        return float(DEFAULT_TIMEOUT_SECONDS), ""
+    try:
+        d = Decimal(str(value)) if not isinstance(value, bool) else Decimal("nan")
+    except InvalidOperation:
+        d = Decimal("nan")
+    if not d.is_finite() or d <= 0:
+        return 0.0, f"内核配置里的 checks_timeout_seconds 是 {value!r}，必须是大于 0 的秒数；内核没法运行候选版本的检查"
+    return float(d), ""
 
 
 def ownership_problems(impl: Path) -> str:
@@ -57,7 +73,9 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left) -> tuple[str, st
     seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
     inst = launcher.Instance("implementer", ws, run_dir / f"{seq:03d}-checks")
     launcher.prepare_state(inst)
-    argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', sys.executable, "-I", *CHECK_COMMAND[1:]]
+    # CHECK_COMMAND 里的 python3 换成内核自己的 Python：沙箱的 PATH 里 python3 先找到的是 /usr/bin/python3，
+    # 那是 Xcode 的转发程序，在沙箱里写不了自己的缓存，实测会直接失败。其余参数原样，stderr 并进输出。
+    argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', sys.executable, *CHECK_COMMAND[1:]]
     kind, out, code = kernel._run_process(a, inst, argv, None, timeout, time_left)
     if kind in ("stopped", "time_limit"):
         return kind, ""
@@ -65,6 +83,9 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left) -> tuple[str, st
         return "finished", (f"候选版本自带的检查跑了 {int(timeout)} 秒还没跑完，内核按不通过处理"
                             "（检查要能在沙箱里、不联网、不花钱地很快跑完）")
     ran = re.search(r"^Ran (\d+) tests?", out, re.MULTILINE)
+    if code == 0 and not ran:
+        # 退出码是 0 却没有跑测试的那一行（例如导入时直接退出了进程）：不能算"检查通过"。
+        return "finished", "候选版本自带的检查没有正常跑完（没有看到 unittest 报告跑了几项），内核按不通过处理"
     if code == NO_TESTS_EXIT or (ran and ran.group(1) == "0"):
         return "finished", "候选版本里一项检查都没有（sia/ 下找不到任何 test_*.py 测试）"
     if code != 0:

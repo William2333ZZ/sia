@@ -1,7 +1,8 @@
 """版本库（受保护的内核，ADR-0005；任务单 #13）：只管存放，不管流程。
 
 一个版本就是 SIA 可改部分的一个完整状态，也就是一棵文件树：代码和它自己的测试（tree/sia）、
-规范、术语表、SIA 自己的决策记录、技能配置。树里的路径就是仓库里的路径（ADR-0014，kernel/ownership.py）。版本库放在内核存储里，只有内核写；智能体和编排方案都在沙箱里运行，
+规范、术语表、SIA 自己的决策记录、技能配置。树里的路径就是仓库里的路径（ADR-0014，kernel/ownership.py）。
+版本库放在内核存储里，只有内核写；智能体和编排方案都在沙箱里运行，
 内核存储对它们不可写，也不在读放行清单里。
 
   kernel/versions/v-0001/tree/        这一版的文件
@@ -26,9 +27,8 @@ from pathlib import Path
 from kernel import ownership
 from kernel.records import now
 
-# 不算进版本的东西（缓存、git 元数据、实例的工作笔记 .sia、假智能体的记录），见 ownership.NOISE。
-IGNORE_NAMES = ownership.NOISE
-_IGNORE = shutil.ignore_patterns(*IGNORE_NAMES)
+# 不算进版本的东西：ownership.NOISE（缓存、git 元数据、实例的工作笔记 .sia、假智能体的记录）。
+_IGNORE = shutil.ignore_patterns(*ownership.NOISE)
 _VDIR = re.compile(r"^v-(\d{4,})$")
 
 SEED_NOTE = "种子：SIA 的第一个版本，由 SIA 之外的会话搭好。"
@@ -68,7 +68,7 @@ class VersionStore:
         return self._vdir(number) / "tree"
 
     def same_as(self, tree: Path, number: int) -> bool:
-        """tree 与第 number 版的文件是否完全一样（不算 IGNORE_NAMES）。"""
+        """tree 与第 number 版的文件是否完全一样（不算 ownership.NOISE）。"""
         return _same_tree(Path(tree), self.tree(number))
 
     # ------------------------------------------------------------ 写（只有内核调用）
@@ -131,7 +131,7 @@ def _same_tree(a: Path, b: Path) -> bool:
         out = set()
         for p in root.rglob("*"):
             rel = p.relative_to(root)
-            if any(fnmatch.fnmatch(part, pat) for part in rel.parts for pat in IGNORE_NAMES):
+            if any(fnmatch.fnmatch(part, pat) for part in rel.parts for pat in ownership.NOISE):
                 continue
             if p.is_file() or p.is_symlink():
                 out.add(str(rel))

@@ -53,6 +53,10 @@ class SeedTestCase(VersionTestCase):
         self.assertEqual(self.current(), 1)
         events = [e["event"] for e in self.home.events()]
         self.assertIn("candidate_rejected", events)
+        # 记录里也写明了是哪一项没过（不只是屏幕上的报告）。
+        reason = [e["reason"] for e in self.home.events() if e["event"] == "candidate_rejected"][-1]
+        for w in words:
+            self.assertIn(w, reason)
         # 便宜的检查拦下了，就不再做要花钱的防砖化检查。
         self.assertNotIn("self_check_started", events)
 
@@ -155,6 +159,16 @@ class CandidateChecks(SeedTestCase):
         r = self.run_with({**GOOD_IMPL, "delete_files": ["sia/tests/test_orchestrate.py"]})
         self.assert_rejected(r, "一项检查都没有")
 
+    def test_check_process_that_exits_without_running_anything_is_refused(self):
+        # 导入时就以退出码 0 结束进程：没有任何测试真的跑过，不能算通过。
+        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "",
+                                                        "sia/tests/__init__.py": "import os\nos._exit(0)\n"}})
+        self.assert_rejected(r, "没有正常跑完")
+
+    def test_unusable_checks_timeout_setting_is_refused_plainly(self):
+        r = self.run_with(GOOD_IMPL, checks_timeout_seconds="很久")
+        self.assert_rejected(r, "checks_timeout_seconds")
+
     def test_checks_passing_lets_the_cheap_checks_go_first_then_the_self_check_then_replacement(self):
         r = self.run_with(GOOD_IMPL)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -194,6 +208,10 @@ class CandidateChecks(SeedTestCase):
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("时长上限", r.stdout)
         self.assertEqual(self.current(), 1)
+        # 停在检查这一段，不是干活那一段。
+        state = json.loads((self.home.path / "kernel/state/attempts/a-0001.json").read_text())
+        self.assertEqual((state["status"], state["phase"]), ("limit_reached", "verify"))
+        self.assertIn("candidate_checks_started", [e["event"] for e in self.home.events()])
 
 
 # ====================================================================== 验收 6：内核自带的结构检查
@@ -206,6 +224,10 @@ class StructureChecks(SeedTestCase):
     def test_candidate_using_a_third_party_package_is_refused(self):
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "import requests\n"}})
         self.assert_rejected(r, "导入了 requests", "标准库")
+
+    def test_code_outside_sia_is_scanned_too(self):
+        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", "tools/helper.py": "import kernel\n"}})
+        self.assert_rejected(r, "tools/helper.py:1 导入了 kernel")
 
     def test_scan_is_shared_with_the_repos_own_boundary_test(self):
         from tests import test_boundaries
