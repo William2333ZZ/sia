@@ -74,15 +74,15 @@ READ_ALLOWLIST = (
         "why": "Claude Code 本体是装在主目录下的一个可执行文件，不放行就无法启动。",
         "risk": "只放行这一个文件（只读）；实例能读到 Claude Code 程序本身，不含用户数据。",
     },
-    {
-        "path": str(PLUGIN_DIRS[0]),
+    *({
+        "path": str(d),
         "kind": "subpath",
         "why": "mattpocock-skills 插件（1.3.2）的技能文件装在用户的 Claude 配置目录下；"
                "实例要加载并使用这些技能，必须能读这个版本目录。",
         "risk": "只读、只放这一个版本目录。里面是公开发布的插件内容（技能说明、脚本、"
                 "node_modules），不含用户数据；实例改不了它。用户本人若升级或改动插件，"
                 "实例下次启动就用新内容，内核不做校验。",
-    },
+    } for d in PLUGIN_DIRS),
     {
         "path": str(HOME / "Library/Keychains"),
         "kind": "subpath",
@@ -110,10 +110,6 @@ NETWORK_ALLOWLIST = (
     },
 )
 PROXY_URL = NETWORK_ALLOWLIST[0]["proxy_url"]
-
-# 读：被拒绝的根本身及其上级目录只放行"元数据"（能看到它存在、能沿路径走下去），
-# 不放行列目录和读内容。工作目录在主目录之下时，必须能走过这些目录。
-
 
 def _ancestors(p: Path) -> list[str]:
     out = []
@@ -171,6 +167,9 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
     for entry in READ_ALLOWLIST:
         path = str(claude_binary()) if entry["path"] == "CLAUDE_BINARY" else entry["path"]
         rd.append(f'({entry["kind"]} {_q(path)})')
+    # 尝试目录、状态目录、主目录的各级上级目录只放行"元数据"（能看到它存在、能沿路径走下去），
+    # 不放行列目录和读内容。工作目录在主目录之下，不放这条就走不到工作目录。
+    # 风险：实例能确认这几个上级目录本身存在、看到它们的权限和时间，看不到里面有什么。
     metadata_paths = sorted(
         set(_ancestors(inst.attempt_dir) + _ancestors(inst.state_dir) + _ancestors(HOME))
     )
@@ -185,6 +184,8 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         # ---- 写
         "(deny file-write*)",
         f"(allow file-write* (subpath {_q(str(inst.write_zone))}) (subpath {_q(str(inst.state_dir))}))",
+        # 写放行几个设备文件：命令把输出丢进 /dev/null、读写终端、经 /dev/fd 传管道都要用；
+        # 它们不是存储，写进去的东西不留存。
         '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty")'
         ' (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/fd/"))',
         # ---- 堵住"让沙箱外的进程替自己做事"的通道
@@ -193,6 +194,8 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         # 剪贴板里常有用户私人内容（实测未加这条时沙箱内 pbpaste 能读到）。
         '(deny mach-lookup (global-name "com.apple.pasteboard.1"))',
         "(deny network-outbound (remote unix-socket))",
+        # 唯一放行的 unix 套接字：系统域名解析服务。不放行就解析不了域名、上不了网；
+        # 它只回答域名查询，不能替调用方运行命令或读文件。
         '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
         '(deny network-outbound (remote ip "localhost:*"))',
         *(f'(allow network-outbound (remote ip {_q(n["remote"])}))' for n in NETWORK_ALLOWLIST),
@@ -220,8 +223,11 @@ def build_env(inst: Instance) -> dict[str, str]:
     }
 
 
-def prepare_state(inst: Instance) -> None:
-    """新建实例的假主目录与临时目录。已有的一律清掉，保证每次启动都是全新的。"""
+def prepare_state(inst: Instance, protected: tuple[Path, ...] = ()) -> None:
+    """新建实例的假主目录与临时目录。已有的一律清掉，保证每次启动都是全新的。
+
+    先检查布局再删除：state_dir 传错（例如指向主目录或内核位置）时，在删除之前就拒绝。"""
+    _check_layout(inst, protected)
     if inst.state_dir.exists():
         shutil.rmtree(inst.state_dir)
     inst.tmp.mkdir(parents=True)
@@ -240,7 +246,7 @@ def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] =
                   cwd: Path | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
     """在与 Claude Code 实例完全相同的沙箱和环境里运行任意命令（供篡改测试直接使用）。"""
     if not inst.home.exists():
-        prepare_state(inst)
+        prepare_state(inst, protected)
     return subprocess.run(
         sandboxed_argv(inst, argv, protected), env=build_env(inst),
         cwd=str(cwd or inst.write_zone), stdin=subprocess.DEVNULL, capture_output=True, text=True,
@@ -271,7 +277,7 @@ def launch_claude(inst: Instance, prompt: str, max_budget_usd: float,
 
     返回最后的 result 事件（含花费、用量、回答），并在 _events 里附上全部事件
     （工具调用及其结果），供记录和检查用。"""
-    prepare_state(inst)
+    prepare_state(inst, protected)
     proc = run_sandboxed(inst, claude_argv(inst, prompt, max_budget_usd), protected,
                          cwd=inst.write_zone, timeout=timeout)
     events = []
