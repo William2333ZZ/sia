@@ -281,6 +281,15 @@ class MergedChecksFail(Case):
                   and "合并后的检查没过" in json.dumps(c, ensure_ascii=False)]
         self.assertTrue(handed)
         self.assertIn("test_flag_absent", json.dumps(handed[0], ensure_ascii=False))  # 带上了没过的检查原文
+        # GitHub 上（#28）：交回重做更新的是同一个 PR，两个 PR 都换上了、都合并了。
+        prs = json.loads((self.home.kernel / "state" / "fake-github.json").read_text())["prs"].values()
+        mine = [p for p in prs if p["head"] == f"sia/{by_item[2]['id']}"]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(sorted(p["state"] for p in prs), ["merged", "merged"])
+        comments = "\n".join(mine[0]["comments"])
+        for words in ("把关方的结论：通过", "交回动手方重做（第 1 次）", "候选版本更新了", "防砖化检查：通过"):
+            self.assertIn(words, comments)
+        self.assertIn(f"#{by_item[2]['item']['number']}", mine[0]["body"])
 
 
 # ====================================================================== 底线 4：累计上限所有尝试共用

@@ -7,11 +7,15 @@
 两种实现：
 - fake：假的 GitHub，issue 和 PR 存在内核存储里的一个 JSON 文件（kernel/state/fake-github.json），
   SIA 的智能体和编排方案都写不到那里。测试和"不花钱"的演练用它。
+  假 GitHub 的 git 仓库是同一目录下的 fake-github.git（裸仓库），发布分支推到那里。
 - gh：真实 GitHub（ADR-0010：第一版直接用本机已登录的 gh）。内核在沙箱外运行 gh，
-  只操作配置里写明的那一个仓库。开 PR 这一版不做（发布到 GitHub 另见任务单 #28），收到就用大白话拒绝。
+  只操作配置里写明的那一个仓库。推送分支用 git，凭据由 gh 的登录提供（内核不读凭据）。
+
+PR 只由内核开、改、合、关（把每次尝试发布到 GitHub，kernel/publish.py，ADR-0018）；
+编排方案的"开 PR"请求只记下标题和说明（kernel/workflow_host.py）。
 
 配置（内核配置 config.json）："github": {"kind": "fake"} 或 {"kind": "gh", "repo": "所有者/仓库"}。
-没写就不能跑需要 GitHub 的命令。
+没写就不能跑需要 GitHub 的命令。发布的设置也写在这里（"publish"，见 kernel/publish.py）。
 """
 
 from __future__ import annotations
@@ -50,7 +54,26 @@ class GitHubChannel(Protocol):
 
     def close(self, number: int, comment: str) -> None: ...
 
-    def open_pr(self, title: str, body: str, head: str) -> int: ...
+    # ---- PR：只由内核的发布（kernel/publish.py）调用
+    def git_remote(self) -> tuple[str, tuple[str, ...]]:
+        """（git 远端地址, 访问它时要加的 git -c 配置）。"""
+
+    def open_pr(self, title: str, body: str, head: str, base: str) -> int: ...
+
+    def find_pr(self, head: str) -> int | None:
+        """从分支 head 开出的 PR（开着的优先）；没有就是 None。"""
+
+    def get_pr(self, number: int) -> dict | None:
+        """{"number", "title", "body", "head", "base", "state"（open / closed / merged）, "comments"}。"""
+
+    def edit_pr(self, number: int, title: str, body: str) -> None: ...
+
+    def pr_comment(self, number: int, body: str) -> None: ...
+
+    def merge_pr(self, number: int, head_sha: str, subject: str, body: str) -> None:
+        """用合并提交把 PR 合进它的目标分支；PR 的分支头不是 head_sha 就不合。"""
+
+    def close_pr(self, number: int, comment: str) -> None: ...
 
 
 def _serialized(method):
@@ -59,6 +82,18 @@ def _serialized(method):
         with filelock.hold(self.store.with_suffix(".lock")):
             return method(self, *args, **kwargs)
     return wrapper
+
+
+def _fallible(op: str):
+    """假 GitHub 的写操作：先按测试的设定决定这次是否像网络抖动一样失败，再一次做完读改写。"""
+    def deco(method):
+        locked = _serialized(method)
+
+        def wrapper(self, *args, **kwargs):
+            self._maybe_fail(op)
+            return locked(self, *args, **kwargs)
+        return wrapper
+    return deco
 
 
 class FakeGitHub:
@@ -105,16 +140,17 @@ class FakeGitHub:
     def _maybe_fail(self, op: str) -> None:
         """测试用：存储里 "fail": {操作: 次数} 让接下来的几次操作像网络抖动一样失败（-1 是一直失败）。"""
         data = self._load()
-        left = data.get("fail", {}).get(op, 0)
+        key = op if data.get("fail", {}).get(op) else "*"  # "*"：所有操作（像整个断网）
+        left = data.get("fail", {}).get(key, 0)
         if not left:
             return
         if left > 0:
-            data["fail"][op] = left - 1
+            data["fail"][key] = left - 1
             self._write(data)
         raise ConfigError(f"GitHub 操作没有成功（假 GitHub，{op}）：Post \"https://api.github.com/graphql\": EOF")
 
     def fail_next(self, op: str, times: int) -> None:
-        """测试用：让接下来 times 次 op 失败（-1：一直失败，0：恢复）。"""
+        """测试用：让接下来 times 次 op 失败（-1：一直失败，0：恢复；op 写 "*" 是所有操作）。"""
         with filelock.hold(self.store.with_suffix(".lock")):
             data = self._load()
             data.setdefault("fail", {})[op] = times
@@ -156,14 +192,103 @@ class FakeGitHub:
         issue["state"] = "closed"
         self._write(data)
 
-    @_serialized
-    def open_pr(self, title, body, head):
+    # ---- PR（分支在 fake-github.git 这个裸仓库里，和真 GitHub 一样由推送建立）
+    def git_remote(self):
+        self._maybe_fail("git_remote")  # 发布每一轮先要远端地址：在这里模拟连不上
+        return str(self._repo()), ()
+
+    def _repo(self) -> Path:
+        repo = self.store.with_name("fake-github.git")
+        if not (repo / "HEAD").exists():
+            repo.mkdir(parents=True, exist_ok=True)
+            _git(repo, "init", "-q", "--bare")
+        return repo
+
+    def _pr(self, data: dict, number: int) -> dict:
+        try:
+            return data["prs"][str(number)]
+        except KeyError:
+            raise KeyError(f"假 GitHub 上没有 PR #{number}") from None
+
+    @_fallible("open_pr")
+    def open_pr(self, title, body, head, base):
         data = self._load()
-        n = data["next"]
-        data["next"] = n + 1
-        data["prs"][str(n)] = {"number": n, "title": title, "body": body, "head": head}
+        for branch in (head, base):
+            if not self._branch(branch):
+                raise ConfigError(f"GitHub 操作没有成功（假 GitHub，open_pr）：分支 {branch} 不存在")
+        # PR 另用一套编号（从 1001 起）：真 GitHub 上两者共用一套，但假 GitHub 上分开，
+        # 开 PR 就不会挪动测试和演练里 issue 的编号。
+        n = data.get("next_pr", 1001)
+        data["next_pr"] = n + 1
+        data["prs"][str(n)] = {"number": n, "title": title, "body": body, "head": head, "base": base,
+                               "state": "open", "comments": []}
         self._write(data)
         return n
+
+    def find_pr(self, head):
+        self._maybe_fail("find_pr")
+        prs = [p for p in self._load()["prs"].values() if p.get("head") == head]
+        prs.sort(key=lambda p: (p["state"] != "open", -p["number"]))
+        return prs[0]["number"] if prs else None
+
+    def get_pr(self, number):
+        self._maybe_fail("get_pr")
+        return self._load()["prs"].get(str(number))
+
+    @_fallible("edit_pr")
+    def edit_pr(self, number, title, body):
+        data = self._load()
+        self._pr(data, number).update(title=title, body=body)
+        self._write(data)
+
+    @_fallible("pr_comment")
+    def pr_comment(self, number, body):
+        data = self._load()
+        self._pr(data, number)["comments"].append(body)
+        self._write(data)
+
+    @_fallible("merge_pr")
+    def merge_pr(self, number, head_sha, subject, body):
+        data = self._load()
+        pr = self._pr(data, number)
+        if pr["state"] != "open":
+            raise ConfigError(f"GitHub 操作没有成功（假 GitHub，merge_pr）：PR #{number} 不是开着的")
+        repo = str(self._repo())
+        head, base = self._branch(pr["head"]), self._branch(pr["base"])
+        if head != head_sha:
+            raise ConfigError(f"GitHub 操作没有成功（假 GitHub，merge_pr）：PR #{number} 的分支头不是 {head_sha}")
+        if subprocess.run(["git", "--git-dir", repo, "merge-base", "--is-ancestor", base, head]).returncode:
+            raise ConfigError(f"GitHub 操作没有成功（假 GitHub，merge_pr）：PR #{number} 和 {pr['base']} 合不上")
+        merged = _git(Path(repo), "commit-tree", f"{head}^{{tree}}", "-p", base, "-p", head,
+                      "-m", f"{subject}\n\n{body}", env=_FAKE_IDENTITY).strip()
+        _git(Path(repo), "update-ref", f"refs/heads/{pr['base']}", merged, base)
+        pr.update(state="merged", merge_commit=merged)
+        self._write(data)
+
+    @_fallible("close_pr")
+    def close_pr(self, number, comment):
+        data = self._load()
+        pr = self._pr(data, number)
+        pr["comments"].append(comment)
+        pr["state"] = "closed"
+        self._write(data)
+
+    def _branch(self, name: str) -> str | None:
+        p = subprocess.run(["git", "--git-dir", str(self._repo()), "rev-parse", "-q", "--verify", f"refs/heads/{name}"],
+                           capture_output=True, text=True)
+        return p.stdout.strip() or None
+
+
+_FAKE_IDENTITY = {"GIT_AUTHOR_NAME": "fake-github", "GIT_AUTHOR_EMAIL": "fake-github@localhost",
+                  "GIT_COMMITTER_NAME": "fake-github", "GIT_COMMITTER_EMAIL": "fake-github@localhost"}
+
+
+def _git(repo: Path, *args: str, env: dict | None = None) -> str:
+    p = subprocess.run(["git", "--git-dir", str(repo), *args], capture_output=True, text=True,
+                       env={**os.environ, **(env or {})})
+    if p.returncode != 0:
+        raise ConfigError(f"git {args[0]} 没有成功：{p.stderr.strip()[-300:]}")
+    return p.stdout
 
 
 class GhGitHub:
@@ -250,9 +375,51 @@ class GhGitHub:
         self.comment(number, comment)
         self._run("issue", "close", str(int(number)))
 
-    def open_pr(self, title, body, head):
-        raise ConfigError("这一版的真实 GitHub 通道不开 PR：把版本发布到 GitHub 另有任务单（#28）。"
-                          "改动已经留在本机的实现区和版本库里。")
+    # ---- PR
+    def git_remote(self):
+        # 推送时 git 向 gh 要 github.com 的凭据（gh 的登录）；先用空值清掉系统里别的凭据助手。内核不读凭据。
+        return f"https://github.com/{self.repo}.git", (
+            "-c", "credential.https://github.com.helper=",
+            "-c", f"credential.https://github.com.helper=!{self.gh} auth git-credential")
+
+    def open_pr(self, title, body, head, base):
+        url = self._run("pr", "create", "--base", base, "--head", head, "--title", title, "--body-file", "-",
+                        stdin=body).strip().splitlines()[-1]
+        m = re.search(r"/pull/(\d+)$", url)
+        if not m:
+            raise ConfigError(f"GitHub 开 PR 之后没有给出编号（gh 输出：{url[-200:]}）。")
+        return int(m.group(1))
+
+    def find_pr(self, head):
+        prs = json.loads(self._run("pr", "list", "--head", head, "--state", "all", "--json", "number,state"))
+        prs.sort(key=lambda p: (str(p["state"]).lower() != "open", -p["number"]))
+        return prs[0]["number"] if prs else None
+
+    def get_pr(self, number):
+        try:
+            raw = json.loads(self._run("pr", "view", str(int(number)), "--json",
+                                       "number,title,body,headRefName,baseRefName,state,comments"))
+        except ConfigError as e:
+            if "Could not resolve to a PullRequest" in str(e) or "no pull requests found" in str(e).lower():
+                return None
+            raise
+        return {"number": raw["number"], "title": raw["title"], "body": raw["body"],
+                "head": raw["headRefName"], "base": raw["baseRefName"], "state": str(raw["state"]).lower(),
+                "comments": [c["body"] for c in raw.get("comments") or []]}
+
+    def edit_pr(self, number, title, body):
+        self._run("pr", "edit", str(int(number)), "--title", title, "--body-file", "-", stdin=body)
+
+    def pr_comment(self, number, body):
+        self._run("pr", "comment", str(int(number)), "--body-file", "-", stdin=body)
+
+    def merge_pr(self, number, head_sha, subject, body):
+        self._run("pr", "merge", str(int(number)), "--merge", "--match-head-commit", head_sha,
+                  "--subject", subject, "--body-file", "-", stdin=body)
+
+    def close_pr(self, number, comment):
+        self.pr_comment(number, comment)
+        self._run("pr", "close", str(int(number)))
 
 
 # 只读操作遇到 GitHub 临时失败（例如 "Post https://api.github.com/graphql: EOF"、SSL 断开）时，
@@ -264,7 +431,7 @@ READ_RETRY_DELAYS = (1, 3, 6)
 class Retrying:
     """给一个 GitHub 通道的只读操作加上重试；其余操作原样转过去。"""
 
-    READS = ("get_issue", "list_issues")
+    READS = ("get_issue", "list_issues", "find_pr", "get_pr")
 
     def __init__(self, inner) -> None:
         self.inner = inner

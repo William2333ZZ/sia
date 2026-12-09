@@ -541,8 +541,10 @@ def _op_suggest_label(k, a, op):
 
 
 def _op_open_pr(k, a, op):
-    pr = channel(k).open_pr(_text(op, "title", 300), _text(op, "body"), head=f"sia/{a['id']}")
-    return True, {"pr": pr}, f"已开 PR #{pr}。"
+    """PR 由内核开（kernel/publish.py，ADR-0018）：这里只记下动手方写的标题和说明，内核开 PR 时用上。"""
+    a["pr_title"], a["pr_body"] = _text(op, "title", 300), _text(op, "body")
+    return True, {"recorded": True}, ("PR 由内核开：这次尝试过审、进入换上前排队时，内核把候选版本推到 GitHub 并开 PR，"
+                                      "标题用你写的这个，正文是变更说明加上你写的说明。你不用、也不能自己推送或开 PR。")
 
 
 OPS = {

@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import limits, version_flow, workflow_host
+from kernel import limits, publish, version_flow, workflow_host
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -170,6 +170,8 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         if stamp != seen_approvals:  # 决定方在运行期间批准了新的工作项（#39）
             seen_approvals, next_look = stamp, 0.0
         look = time.monotonic() >= next_look
+        if look:
+            publish.flush(k)  # 之前连不上 GitHub 没发出去的，常驻时定时补发
         if gh is not None and free > 0 and look and k._total_spent() < cfg.limits.total_usd:
             taken = {a["item"]["number"] for a in attempts if a.get("item")
                      and (a["status"] == "running" or a["status"] in S.PENDING

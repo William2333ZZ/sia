@@ -41,7 +41,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, decision, filelock, launcher, limits, version_flow, workflow_host
+from kernel import agents, decision, filelock, launcher, limits, publish, version_flow, workflow_host
 from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
                             summary_text, usd)
 
@@ -350,6 +350,7 @@ class Kernel:
         self.record.event("abandon_requested", a["id"])
         was_waiting = a["status"] == "waiting"
         # 先记成放弃，再撤待办：并行时派活的进程看到"待办都答完了"会把它接着做（ADR-0016）。
+        publish.closed(self, a, "决定方放弃了这次尝试（`sia abandon`）。")
         self._finish(a, "abandoned", "决定方选择放弃这次尝试；现场原样保留，没有删除。")
         if was_waiting:
             try:
@@ -431,7 +432,8 @@ class Kernel:
         text = summary_text(attempts)
         if queue:
             text = text.replace("\n\n", "\n\n" + queue + "\n\n", 1)  # 放在开头的总数后面
-        return EXIT_OK, text
+        unpublished = publish.pending_text(self)
+        return EXIT_OK, (text + ("\n\n" + unpublished if unpublished else "")).rstrip()
 
     def _queue_text(self, attempts: list[dict]) -> str:
         """并行时（#39）：几个工位在忙，已批准、还没有工位接走的工作项排着几项。并行数为 1 时不写。"""

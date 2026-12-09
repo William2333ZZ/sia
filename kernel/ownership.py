@@ -45,6 +45,7 @@ KERNEL_VISIBLE = (
     "docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md",
     "docs/adr/0016-parallel-attempts-one-store-install-in-turn.md",
     "docs/adr/0017-codex-second-agent-program.md",
+    "docs/adr/0018-each-attempt-is-a-pr-on-a-separate-live-branch.md",
     "docs/research/lauren-tan-engineering-philosophy.md",
     "docs/research/claude-code-measurements.md",
     "docs/research/codex-measurements.md",
