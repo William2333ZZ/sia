@@ -40,18 +40,22 @@ def _node_label(obj, nid) -> str:
                                               lambda n: [d for d in lines._strs(by_id[n["id"]], "needs") if d in by_id])
     return _label(ordered + left, nid, by_id[nid])
 
-def _registry_problems(p: Path) -> list:
-    """放在 sia/definitions/ 里的 Line 要在某个 sia/domains/*.json 登记，否则 sia lines 按领域看不到它。"""
+def _registry_notice(p: Path, definitions_dir: Path | None = None, domains=None) -> list:
+    """放在 sia/definitions/ 里的 Line 没在某个 sia/domains/*.json 登记：只是 sia lines 按领域看不到它，
+    定义本身没问题（--definition 照样能跑），所以只是提示，不算问题。返回提示文字列表。
+    definitions_dir、domains（Domain 列表）可传入，测试用临时目录。"""
+    ddir = domain.DEFINITIONS_DIR if definitions_dir is None else definitions_dir
     try:
-        if p.resolve().parent != domain.DEFINITIONS_DIR.resolve() or p.name.endswith(".roles.json"):
+        if p.resolve().parent != Path(ddir).resolve() or p.name.endswith(".roles.json"):
             return []
-        registered = {q.name for d in domain.all_domains().values() for q in d.lines().values() if q is not None}
+        doms = domain.all_domains().values() if domains is None else domains
+        registered = {q.name for d in doms for q in d.lines().values() if q is not None}
     except domain.DomainError as e:
-        return [("领域登记", f"领域文件读不了：{e}", "先改好 sia/domains/ 里的领域文件")]
+        return [f"没法确认领域登记：领域文件读不了（{e}）。先改好 sia/domains/ 里的领域文件。"]
     if p.name in registered:
         return []
-    return [("领域登记", f"{p.name} 还没有在任何领域里登记，sia lines 按领域看不到它",
-             f"在 sia/domains/<领域>.json 的 lines 里加上 \"{p.stem}\": \"{p.name}\"")]
+    return [f"{p.name} 还没有在任何领域里登记，所以 sia lines 按领域看不到它（用 --definition 照样能跑，定义本身没问题）。"
+            f"想让它出现在 sia lines 里：在 sia/domains/<领域>.json 的 lines 里加上 \"{p.stem}\": \"{p.name}\"。"]
 
 def _parse_problem(obj, e: definition.DefinitionError) -> tuple:
     """parse 的拒绝：带了位置和改法的照着报，没带的原话当一条报。"""
@@ -77,14 +81,14 @@ def check(path: str):
                 "   怎么改：看错误里的行、列，常见是漏了逗号、引号或括号。"), 1
     # 校验规则只在 definition.collect 里写一份；这里只把它的结果改写成“哪一站、什么问题、怎么改”
     errs, defn = definition.collect(obj, lib, executable=True)
-    probs = [_parse_problem(obj, e) for e in errs] + _registry_problems(p)
+    probs = [_parse_problem(obj, e) for e in errs]
     if not errs and defn is not None:  # 运行时入口还会查的角色文件
         try:
             definition.check_roles_wired(defn, str(p))
         except definition.DefinitionError as e:
             w, what, fix = _parse_problem(obj, e)
-            if w.startswith("角色文件"):  # 指到具体哪几站：没写 brief、要按角色文件取提示词的站
-                w += "（" + "；".join(_node_label(obj, n.id) for n in defn.nodes if n.kind == "agent" and not n.brief) + "）"
+            if e.nodes:  # 指到真正有问题的站（definition.check_roles_wired 给出）
+                w += "（" + "；".join(_node_label(obj, n) for n in e.nodes) + "）"
             probs.append((w, what, fix))
     if probs:
         out = [f"{p.name} 现在不能用，有 {len(probs)} 个问题：", ""]
@@ -92,7 +96,11 @@ def check(path: str):
             out.append(f"{i}. {where}：{what}。\n   怎么改：{fix}")
         return "\n".join(out), 1
     line = lines._load_file(p, lib)
-    return f"{p.name} 能用。下面是它的样子（和 sia lines 讲现有 Line 的写法一样）：\n\n{lines.render_line(line, lib)}", 0
+    text = f"{p.name} 能用。下面是它的样子（和 sia lines 讲现有 Line 的写法一样）：\n\n{lines.render_line(line, lib)}"
+    notes = _registry_notice(p)
+    if notes:
+        text += "\n\n提示（不影响能用）：\n" + "\n".join(f"- {n}" for n in notes)
+    return text, 0
 
 _STARTER_NOTES = [
     "这是一份起步的 Line 定义，由 sia lines new 生成。JSON 里没法写注释，说明都放在这个“说明”里；改完用 sia lines check 这个文件 检查。",

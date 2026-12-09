@@ -483,19 +483,51 @@ class TopLevelKeyTypo(unittest.TestCase):
         self.assertIn("第 1 站（work", text)
         self.assertNotIn("节点 work：", text)
 
-    def test_unregistered_line_in_definitions_dir_is_reported(self):
+    def test_unregistered_line_in_definitions_dir_is_only_a_notice(self):
         from sia import domain
-        p = domain.DEFINITIONS_DIR / "zz-unregistered-test.json"
-        p.write_text(json.dumps(GOOD), encoding="utf-8")
-        try:
-            text, code = linedesign.check(str(p))
-        finally:
-            p.unlink()
-        self.assertEqual(code, 1, text)
-        self.assertIn("还没有在任何领域里登记", text)
-        self.assertIn("sia/domains/", text)
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "zz-unregistered-test.json"
+            p.write_text(json.dumps(GOOD), encoding="utf-8")
+            notes = linedesign._registry_notice(p, Path(t), [])
+            self.assertEqual(len(notes), 1)
+            self.assertIn("还没有在任何领域里登记", notes[0])
+            self.assertIn("sia/domains/", notes[0])
+            reg = domain.Domain("d", {"z": p})
+            self.assertEqual(linedesign._registry_notice(p, Path(t), [reg]), [])
+            self.assertEqual(linedesign._registry_notice(p, Path(t) / "other", []), [])
         text, code = linedesign.check(str(domain.DEFINITIONS_DIR / "product-delivery.json"))
         self.assertNotIn("登记", text)
+
+    def test_unregistered_notice_keeps_exit_zero_and_shape(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "x.json"
+            p.write_text(json.dumps(GOOD), encoding="utf-8")
+            with mock.patch.object(linedesign.domain, "DEFINITIONS_DIR", Path(t)), \
+                 mock.patch.object(linedesign.domain, "all_domains", return_value={}):
+                text, code = linedesign.check(str(p))
+        self.assertEqual(code, 0, text)
+        self.assertIn("能用", text)
+        self.assertNotIn("现在不能用", text)
+        self.assertIn("还没有在任何领域里登记", text)
+
+    def test_roles_label_only_names_stations_with_the_problem(self):
+        d = variant()
+        d["nodes"][0]["role"] = "real"
+        d["nodes"][1]["role"] = "nosuch"
+        roles = json.dumps({"roles": [{"name": "real", "prompt": "p"}]})
+        text, code = run_check(d, roles=roles)
+        self.assertEqual(code, 1, text)
+        line = next(l for l in text.split("\n") if "角色文件" in l)
+        self.assertIn("第 2 站", line)
+        self.assertNotIn("第 1 站", line)
+
+    def test_top_key_typo_reported_even_without_nodes(self):
+        for obj in ({"name": "t", "afterr": ["check"]}, {"name": "t", "nodes": [], "afterr": []}):
+            text, code = run_check(obj)
+            self.assertEqual(code, 1, text)
+            self.assertIn("afterr", text)
+            self.assertIn("nodes", text)
 
     def test_typo_is_reported_not_usable(self):
         d = {"name": "t", "nodes": [{"id": "work", "kind": "agent", "station": "implement",
