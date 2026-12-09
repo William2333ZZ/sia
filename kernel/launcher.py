@@ -41,10 +41,15 @@ ROLES = ("implementer", "reviewer")
 # 能读本次尝试目录，只能写自己的状态目录，碰不到内核存储（任务单 #12）。
 ORCHESTRATOR = "orchestrator"
 
+# 分诊 Agent（ADR-0022）：替决定方给出决定的智能体实例。和这次 Run 的动手方、把关方不同席：独立会话，
+# 尝试目录是内核另建的一个只放材料的目录（不是实现区，也不是审查副本），只能写其中的 review/。
+TRIAGE = "triage"
+
 # 动手方与把关方用不同的模型档位（规格 #1 "降低同模型盲点"第 5 条）。
 MODELS = {
     "implementer": "sonnet",
     "reviewer": "opus",
+    TRIAGE: "opus",
 }
 
 # ---------------------------------------------------------------- Codex（第二种智能体程序，#95，ADR-0017）
@@ -56,6 +61,7 @@ CODEX_BINARY = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/Code
 CODEX_MODELS = {
     "implementer": "gpt-6.2-sol",
     "reviewer": "gpt-6.2-astra",
+    TRIAGE: "gpt-6.2-astra",
 }
 # Codex 的登录：SIA 专用的一份，放在 SIA 主目录下（不是用户自己的 ~/.codex，也不在内核存储里）。
 # 实例的 CODEX_HOME 是它自己状态目录里的 .codex（每次新建，读不到用户的 Codex 配置、会话、MCP 设置）；
@@ -309,7 +315,7 @@ def claude_binary() -> Path:
 
 
 def _check_layout(inst: Instance, protected: tuple[Path, ...]) -> None:
-    if inst.role not in (*ROLES, ORCHESTRATOR):
+    if inst.role not in (*ROLES, ORCHESTRATOR, TRIAGE):
         raise ValueError(f"未知角色：{inst.role}")
     for p in (inst.attempt_dir, inst.state_dir):
         if not p.is_absolute() or p != Path(os.path.realpath(p)):

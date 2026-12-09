@@ -12,7 +12,8 @@
 - depends_on：前置依赖 [{"ref", "landed", "evidence"}]；landed 是 true / false，必须明确写出（null 表示没写明）；
 - references：引用的别的工作项 [{"ref", "content"}]，content 是把内容抄进来的正文；
 - status：状态，"draft" / "ready" / "blocked"；
-- source：来源（可选，缺省按 "requester"）："requester"（有 Requester 的需求）或 "picking"（选活 Run 自提，#289）。
+- source：来源（可选，缺省按 "requester"）："requester"（有 Requester 的需求）或 "picking"（选活 Run 自提，#289）；
+- serves：这张单让哪个自举验收条件变化（可选；选活来源必填，#341），写 docs/bootstrap-acceptance.md 里的编号如 "B2.3"。
 
 读取时报缺什么、类型对不对（check_format）。能不能派由 judge 回答：不能派时列出每一条原因（Reason）。
 本模块只判断，不派单：真正由 Intake 派单是 #178 的后续步骤。
@@ -23,12 +24,17 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+GOAL_PATH = ROOT / "docs" / "goal.md"
+ACCEPTANCE_PATH = ROOT / "docs" / "bootstrap-acceptance.md"
 
 STATUSES = ("draft", "ready", "blocked")
 QA_STATUSES = ("answered", "inferred", "pending")
 FIELDS = ("raw_request", "qa", "deliverable", "out_of_scope", "acceptance", "line", "depends_on", "references",
           "status")
-OPTIONAL_FIELDS = ("source",)
+OPTIONAL_FIELDS = ("source", "serves")
 SOURCES = ("requester", "picking")
 MIN_DELIVERABLE = 10  # 字
 MIN_ACCEPTANCE = 6  # 字，每一条
@@ -48,6 +54,10 @@ PLACEHOLDER_REFERENCE = "placeholder_reference"
 STATUS_BLOCKED = "status_blocked"
 PICKING_NOT_DRAFT = "picking_not_draft"
 NO_GOAL_REF = "no_goal_ref"
+NO_SERVES = "no_serves"  # 选活来源没写 serves，或写的编号在验收清单里不存在
+SERVES_VOID = "serves_void"  # serves 指向已作废的条件
+EMPTY_OUT_OF_SCOPE = "empty_out_of_scope"  # 选活来源的 out_of_scope 为空
+GOAL_TEXT_MISMATCH = "goal_text_mismatch"  # raw_request 没照抄 goal.md 那一条的原文
 BAD_FORMAT = "bad_format"
 
 # 命令行退出码：Python 自己不会用 3（找不到模块、读不了脚本是 1 或 2），所以 3 只可能是“不能派”。
@@ -60,6 +70,83 @@ _REF = re.compile(r"#\d+")
 _NUM = r"[一二三四五六七八九十0-9]+"
 # 只认紧跟在 goal.md 后的“第N节第M条”或“附录第M条”，不认原文里碰巧出现的“第 1 条”
 _GOAL_ITEM = re.compile(rf"goal\.md\s*(?:第\s*{_NUM}\s*节|附录)\s*第\s*{_NUM}(?:\s*[、，,]\s*{_NUM})*\s*条")
+
+
+_GOAL_ITEM_PARTS = re.compile(
+    rf"goal\.md\s*(?P<where>第\s*(?P<sec>{_NUM})\s*节|附录)\s*第\s*(?P<nums>{_NUM}(?:\s*[、，,]\s*{_NUM})*)\s*条")
+_SERVES = re.compile(r"B\d+\.\d+")
+_CN = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _num(t: str):
+    t = t.strip()
+    if t.isdigit():
+        return int(t)
+    if len(t) == 2 and t[0] == "十":
+        return 10 + _CN.get(t[1], 0)
+    return _CN.get(t)
+
+
+def _nospace(t: str) -> str:
+    return re.sub(r"\s+", "", t)
+
+
+def goal_items(text: str | None = None) -> dict:
+    """goal.md 里可被引用的“条”：{(节号, 序号) 或 ("附录", 序号): 原文}。
+    “第N节第M条”取第 N 节（“## 三、…”）里的编号条目“M. 原文”（原文不含序号）；
+    “附录第M条”取附录里“### M. 标题”的标题文字。
+    编号条目折成多行写时，紧跟其后的非空续行并入原文（遇空行、标题、列表或下一条为止）。"""
+    if text is None:
+        text = GOAL_PATH.read_text(encoding="utf-8")
+    out: dict = {}
+    sec = None
+    cur = None  # 正在接续的条目 key：折成多行写的条，后面的行并入原文
+    for ln in text.splitlines():
+        if cur is not None:
+            st = ln.strip()
+            if st and not re.match(r"(#|[-*+>|]\s|\d+\.\s)", st):
+                out[cur] += " " + st
+                continue
+            cur = None
+        if ln.startswith("## "):
+            if ln.startswith("## 附录"):
+                sec = "附录"
+            else:
+                h = re.match(r"##\s+(\S+?)、", ln)
+                sec = _num(h.group(1)) if h else None
+            continue
+        if sec == "附录":
+            m = re.match(r"###\s+(\d+)\.\s*(.+?)\s*$", ln)
+            if m:
+                out[("附录", int(m.group(1)))] = m.group(2)
+        elif isinstance(sec, int):
+            m = re.match(r"(\d+)\.\s+(.+?)\s*$", ln)
+            if m:
+                cur = (sec, int(m.group(1)))
+                out[cur] = m.group(2)
+    return out
+
+
+def _goal_text_problem(raw: str, items: dict):
+    """raw_request 里每个“goal.md 第N节第M条”之后，是否包含那一条的原文（去空白后比较）。返回问题文字或 None。"""
+    flat = _nospace(raw)
+    for m in _GOAL_ITEM_PARTS.finditer(raw):
+        sec = "附录" if m.group("where") == "附录" else _num(m.group("sec"))
+        for n in re.split(r"[、，,]", m.group("nums")):
+            key = (sec, _num(n))
+            if key not in items:
+                return f"goal.md 里没有“{m.group(0)}”里的第 {n.strip()} 条"
+            if _nospace(items[key]) not in flat:
+                return f"raw_request 没有照抄 goal.md 第 {n.strip()} 条的原文：{items[key]}"
+    return None
+
+
+def acceptance_conditions(text: str | None = None) -> dict:
+    """docs/bootstrap-acceptance.md 里的条件：{编号: 是否作废}。标题（编号后到 ** 之前）含“作废”即作废。"""
+    if text is None:
+        text = ACCEPTANCE_PATH.read_text(encoding="utf-8")
+    return {m.group(1): "作废" in m.group(2)
+            for m in re.finditer(r"^- \*\*(B\d+\.\d+) ([^*]*)\*\*", text, re.MULTILINE)}
 
 
 def _norm_ref(ref: str) -> str:
@@ -121,6 +208,8 @@ def check_format(obj) -> list:
         bad("status", f"必须是 {'、'.join(STATUSES)} 之一")
     if "source" in obj and obj["source"] not in SOURCES:
         bad("source", f"必须是 {'、'.join(SOURCES)} 之一")
+    if "serves" in obj and not (isinstance(obj["serves"], str) and _SERVES.fullmatch(obj["serves"].strip())):
+        bad("serves", "必须是验收清单里的条件编号，如 B2.3")
     if "qa" in obj:
         qa = obj["qa"]
         if not isinstance(qa, list):
@@ -171,8 +260,9 @@ def known_lines() -> set:
     return set(lines._load_lines())
 
 
-def judge(obj, lines: set | None = None) -> Judgement:
-    """给一份 Order 草稿，回答能不能派；不能派时列出每一条原因。lines：现有 Line 的键，不给就读 sia/definitions。"""
+def judge(obj, lines: set | None = None, goal: str | None = None, conditions: dict | None = None) -> Judgement:
+    """给一份 Order 草稿，回答能不能派；不能派时列出每一条原因。lines：现有 Line 的键，不给就读 sia/definitions；
+    goal、conditions：goal.md 全文、{条件编号: 是否作废}，不给就读仓库里的 docs。"""
     reasons: list[Reason] = []
     problems = check_format(obj)
     if problems:
@@ -202,6 +292,21 @@ def judge(obj, lines: set | None = None) -> Judgement:
         rr = obj.get("raw_request")
         if not (isinstance(rr, str) and _GOAL_ITEM.search(rr)):
             reasons.append(Reason(NO_GOAL_REF, "选活自提的单，raw_request 要写“选活 Run 自提：goal.md 第三节第 2 条”（或“goal.md 附录第 2 条”）这样的格式，条号紧跟在 goal.md 后，再照抄那一条原文；“三.2”“§3”、只写“附录”不带条号都不认"))
+        elif isinstance(rr, str):
+            prob = _goal_text_problem(rr, goal_items(goal))
+            if prob:
+                reasons.append(Reason(GOAL_TEXT_MISMATCH, prob + "（条号后面要照抄原文，去掉空白后比较）"))
+        serves = obj.get("serves")
+        known_c = acceptance_conditions() if conditions is None else conditions
+        if not isinstance(serves, str) or not serves.strip():
+            reasons.append(Reason(NO_SERVES, "选活自提的单要写 serves：让 docs/bootstrap-acceptance.md 里哪个条件变化（如 B2.3）"))
+        elif serves.strip() not in known_c:
+            reasons.append(Reason(NO_SERVES, f"serves 写的“{serves.strip()}”在 docs/bootstrap-acceptance.md 里不存在"))
+        elif known_c[serves.strip()]:
+            reasons.append(Reason(SERVES_VOID, f"serves 写的 {serves.strip()} 已作废，不能再服务它；改写现行条件的编号"))
+        oos = obj.get("out_of_scope")
+        if not (isinstance(oos, list) and any(isinstance(x, str) and x.strip() for x in oos)):
+            reasons.append(Reason(EMPTY_OUT_OF_SCOPE, "选活自提的单 out_of_scope 不能为空：写明不在本项内的是什么"))
 
     for q in obj.get("qa") if isinstance(obj.get("qa"), list) else []:
         if isinstance(q, dict) and q.get("status") == "pending":

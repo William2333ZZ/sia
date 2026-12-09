@@ -289,6 +289,37 @@ def should_reexec(k) -> Path | None:
     return target
 
 
+def hand_over(argv: list[str]) -> None:
+    """一次性的命令（status、inbox、accept ……）也用当前那份内核的代码执行：从入口 bin/sia 进来、
+    而入口不是当前内核时，换成当前内核的 bin/sia 重新执行同一条命令。以前只有 serve 会换（正式运行里
+    sia-run 停在 seed-launch-7，换到 seed-launch-10 之后 `sia status` 仍是旧代码，见不到新内核的提示）。
+    switch-kernel 不换：新内核坏了也要能从入口换回去。排空中（pending）不换，和派活进程一致。"""
+    import argparse
+    import sys
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--home", default=os.environ.get("SIA_HOME"))
+    pre.add_argument("cmd", nargs="?")
+    known, _ = pre.parse_known_args(argv)
+    if not known.home or known.cmd in (None, "switch-kernel", "-h", "--help"):
+        return
+    home = Path(known.home)
+    kdir = home / "kernel"
+    try:
+        st = json.loads((kdir / "kernels" / "current.json").read_text())
+    except (OSError, ValueError):
+        return
+    cur, pending = st.get("current"), st.get("pending")
+    target = kdir / "kernels" / cur if isinstance(cur, str) and cur else None
+    if pending or target is None or not (target / "kernel" / "supervisor.py").is_file() \
+            or not (target / "bin" / "sia").is_file():
+        return
+    if Path(os.path.realpath(target)) == RUNNING_ROOT:
+        return
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(sys.executable, [sys.executable, str(target / "bin" / "sia"), *argv])
+
+
 def reexec(k, target: Path, why: str) -> None:
     """用原来的命令行、从新内核重新启动这个派活进程（进程号不变，正在跑的工位由新进程接管）。"""
     import sys
