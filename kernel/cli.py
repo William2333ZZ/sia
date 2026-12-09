@@ -9,6 +9,8 @@
     sia --home <SIA 主目录> serve              持续运行：按依赖关系做完所有已批准的工作，然后停下报告
                                              （并行时常驻等新的批准，像任务队列；加 --until-idle 做完就停）
     sia --home <SIA 主目录> rollback <版本号>   把运行版本退回到任一旧版本（旧版本都保留）
+    sia --home <SIA 主目录> claude-login       用户本人运行一次：Claude 实例的专用长期登录（令牌不显示，直接存进内核）
+    sia --home <SIA 主目录> switch-kernel <版本>  换内核：新开工的用新内核，正在做的照旧做完（--back 回到上一份）
     sia --home <SIA 主目录> publish            把还没发布到 GitHub 的（PR、合并、关闭、退回记录）马上发出去
     sia --home <SIA 主目录> <别的词> ...        SIA 自己的命令：由运行版本在沙箱里执行（ADR-0015）
 
@@ -29,7 +31,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from kernel import own_commands, publish, version_flow
+from kernel import claude_login, kernels, launcher, own_commands, publish, version_flow
 from kernel.supervisor import Kernel
 
 
@@ -52,6 +54,11 @@ def main(argv: list[str]) -> int:
     sub.add_parser("approve", help="决定方批准并锁定工作项").add_argument("numbers", nargs="+", type=int)
     sub.add_parser("rollback", help="退回到任一旧版本").add_argument("version", help="版本号，例如 1")
     sub.add_parser("inbox", help="看等你回答或批准的事项")
+    sub.add_parser("claude-login", help="用户本人运行一次：给 SIA 的 Claude 实例存一个专用长期登录")
+    sk = sub.add_parser("switch-kernel", help="换内核（决定方用；能滚动就不停工，否则排空）")
+    sk.add_argument("version", nargs="?", help="内核仓库里的版本（标签或提交），例如 seed-launch-7")
+    sk.add_argument("--back", action="store_true", help="回到上一份内核")
+    sk.add_argument("--repo", help="从哪个 git 仓库取内核（第一次之后记住）")
     for name, text_help in (("answer", "回答"), ("accept", "说明（可以不写）"), ("reject", "不批准的原因")):
         sp = sub.add_parser(name)
         sp.add_argument("number", type=int, help="待办的项号（sia inbox 里的）")
@@ -61,6 +68,7 @@ def main(argv: list[str]) -> int:
     if handed is not None:
         return handed
     args = p.parse_args(argv)
+    kernels.ARGV[:] = argv  # 换内核时派活进程用同一条命令行从新内核重新启动（#88）
     kernel = Kernel(args.home)
     if args.cmd == "run":
         code, report = kernel.run(args.request)
@@ -68,6 +76,13 @@ def main(argv: list[str]) -> int:
         code, report = kernel.serve(until_idle=args.until_idle)
     elif args.cmd == "approve":
         code, report = kernel.approve(args.numbers)
+    elif args.cmd == "claude-login":
+        env = dict(os.environ)
+        for name in ("HTTPS_PROXY", "HTTP_PROXY"):  # 和实例一样经本机代理上网（不经代理时会被拒）
+            env.setdefault(name, env.get(name.lower()) or launcher.PROXY_URL)
+        code, report = claude_login.run(kernel.kernel_dir, str(launcher.claude_binary()), env)
+    elif args.cmd == "switch-kernel":
+        code, report = kernels.switch(kernel, args.version, args.back, args.repo)
     elif args.cmd == "rollback":
         code, report = version_flow.rollback(kernel, args.version)
     elif args.cmd == "publish":

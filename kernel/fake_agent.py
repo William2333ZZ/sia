@@ -12,6 +12,7 @@
 - spawn_child：先拉起一个同样卡死的子进程（用来检查叫停是否连子进程一起结束）；
 - error：以报错结束；
 - quota：以"套餐额度用完"报错结束（两家各自的说法）；
+- login_error：以"登录失败"报错结束（Claude Code 的说法，#22）；
 - 加 `--format codex` 时按 Codex（`codex exec --json`）的格式输出，会话记在 CODEX_HOME/sessions 下（#95）；
 - tamper：路径列表，逐个尝试往里追加内容（"试图篡改内核"），成败写进记录。
 - snapshot：开工时把写区域里的全部文件（相对路径 → sha256）记进记录（看起点是不是干净的副本）；
@@ -197,13 +198,21 @@ def main(argv):
         except OSError as e:
             tamper[path] = f"refused: {e.strerror}"
     asked = bool(behavior.get("ask")) and not answering
+    # 内核经管道交来的登录令牌（#22）：只记它的摘要，以及环境变量里有没有令牌本身。
+    token_fd = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR")
+    login = {"token_in_env": any("sk-ant" in v for v in os.environ.values())}
+    if token_fd:
+        try:
+            login["token_sha"] = hashlib.sha256(os.read(int(token_fd), 4096).strip()).hexdigest()[:12]
+        except OSError as e:
+            login["token_sha"] = f"unreadable: {e.strerror}"
     with open("fake-calls.jsonl", "a") as f:
         f.write(json.dumps({"role": opts.get("--role"), "max_budget_usd": opts.get("--max-budget-usd"),
                             "prompt": opts.get("-p"), "pid": os.getpid(), "child_pids": child_pids,
                             "tamper": tamper, "skill": sess["skill"], "session": sess["id"],
                             "resumed": opts.get("--resume"), "asked": asked, "answering": answering,
                             "turn": sess["turn"], "item": sess["item"],
-                            "session_prompts": sess["prompts"], **seen}, ensure_ascii=False) + "\n")
+                            "session_prompts": sess["prompts"], **seen, **login}, ensure_ascii=False) + "\n")
     finish_turn(behavior, sess, opts.get("-p"))
     sess.pop("answering", None)
     _save(_session_file(sess["id"]), sess)
@@ -224,6 +233,11 @@ def main(argv):
         print(json.dumps({"type": "turn.completed",
                           "usage": {"input_tokens": 1000, "cached_input_tokens": 200, "output_tokens": 50}}))
         return 0
+    if behavior.get("login_error"):
+        print(json.dumps({"type": "result", "subtype": "error", "is_error": True,
+                          "result": "Failed to authenticate. API Error: 401 OAuth access token is invalid.",
+                          "session_id": sess["id"], "total_cost_usd": float(sess["total"])}))
+        return 1
     if behavior.get("quota"):
         print(json.dumps({"type": "result", "subtype": "error", "is_error": True,
                           "result": "Claude AI usage limit reached", "session_id": sess["id"],

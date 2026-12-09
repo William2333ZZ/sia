@@ -81,7 +81,9 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
         code_root = site / "code"
         shutil.copytree(store.tree(number) / "sia", code_root / "sia",
                         ignore=shutil.ignore_patterns(*ownership.NOISE))
-        inst = launcher.Instance(launcher.ORCHESTRATOR, code_root, site / "state")
+        from kernel import claude_login
+        inst = launcher.Instance(launcher.ORCHESTRATOR, code_root, site / "state",
+                                 keychain=not claude_login.has_token(home / "kernel"))
         launcher.prepare_state(inst, (home / "kernel",))
         kind, code, out, err = _run_sandboxed(inst, site, json.dumps(message, ensure_ascii=False),
                                               limits.command_timeout_seconds(home / "kernel" / "config.json"))
