@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 
 from sia import station as stationlib
 
@@ -238,11 +239,23 @@ def _check_reject_targets(nodes: dict) -> None:
 
 def check_executable(defn: Definition) -> None:
     """运行时（sia/workflow.py）还不会执行的字段：遇到就明确报错，不静默忽略（吸收清单单 4 接上执行后移除）。
-    角色文件（*.roles.json）也还没接进 workflow：节点没写 brief 就拿不到角色提示词。"""
+    角色文件的同类检查见 check_roles_wired（单 4 删本检查时不要带走它）。"""
     bad = [n.id for n in defn.nodes if n.reject_to or n.max_reworks]
     if bad:
         raise DefinitionError(f"节点 {', '.join(bad)} 写了 reject_to / max_reworks，但运行时还不支持按它退回（吸收清单单 4）；"
                               "这个定义目前只能作格式样例，不能运行")
+
+
+def check_roles_wired(defn: Definition, path: str) -> None:
+    """同目录有同名角色文件（foo.json 配 foo.roles.json）、而智能体节点没写 brief 时报错：
+    角色文件还没接进 workflow，这样跑起来智能体只拿到角色名、拿不到角色提示词（静默失效）。"""
+    p = Path(path)
+    if not p.with_name(p.stem + ".roles.json").exists():
+        return
+    bad = [n.id for n in defn.nodes if n.kind == "agent" and not n.brief]
+    if bad:
+        raise DefinitionError(f"节点 {', '.join(bad)} 没写 brief，而同目录有 {p.stem}.roles.json；"
+                              "角色文件还没接进运行时，这样智能体拿不到角色提示词。请给节点写 brief，或等角色文件接入")
 
 
 def load(path: str) -> Definition:
