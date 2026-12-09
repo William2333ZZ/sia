@@ -53,7 +53,9 @@ class DecisionPolicy(unittest.TestCase):
             for w in words:
                 self.assertIn(w, rules[rid])
         self.assertIn("判不出是哪种 → 按内因办", rules["F"])
-        self.assertIn("现在的优先", rules["G"])
+        self.assertIn("三、当前阶段的唯一优先", rules["G"])
+        goal = (Path(__file__).resolve().parents[2] / "docs/goal.md").read_text(encoding="utf-8")
+        self.assertRegex(goal, r"(?m)^## 三、当前阶段的唯一优先")
         self.assertIn("#214", rules["L"])
         case1 = next(c for c in CASES if c["id"] == 1)
         self.assertIn("#190", case1["decision"])

@@ -41,8 +41,18 @@ class Source(unittest.TestCase):
         self.assertTrue(judge(GOOD).ok)
         self.assertIn(order.BAD_FORMAT, judge(with_(GOOD, source="robot")).codes())
 
+    def test_goal_ref_accepted_forms(self):
+        for rr in ("选活 Run 自提：goal.md 第三节第 2 条 x", "选活 Run 自提：goal.md 附录第2条 x"):
+            self.assertNotIn(order.NO_GOAL_REF, judge(with_(PICKING, raw_request=rr)).codes(), rr)
+
+    def test_goal_ref_message_names_format(self):
+        r = [x for x in judge(with_(PICKING, raw_request="x")).reasons if x.code == order.NO_GOAL_REF]
+        self.assertIn("第三节第 2 条", r[0].text)
+
     def test_picking_raw_request_needs_goal_item(self):
-        for rr in ("x", "选活 Run 自提", "选活 Run 自提：goal.md", "SIA 自己选下一件事"):
+        for rr in ("x", "选活 Run 自提", "选活 Run 自提：goal.md", "SIA 自己选下一件事",
+                   "选活 Run 自提：goal.md 三.2 x", "选活 Run 自提：goal.md §3 第 2 项",
+                   "选活 Run 自提：goal.md 附录", "选活 Run 自提：goal.md 某处 原文：见第 1 条"):
             self.assertIn(order.NO_GOAL_REF, judge(with_(PICKING, raw_request=rr)).codes(), rr)
         # 同样的话，来源是 requester 时不查
         self.assertTrue(judge(with_(PICKING, source="requester", raw_request="x")).ok)
@@ -125,6 +135,12 @@ class Docs(unittest.TestCase):
                   "需要内核：", "某个可检查条件由不满足变为满足", "全部测试通过", "新测试", "judge` 查不了",
                   "以仓库为准", "动到的文件数", "最多提 3 张"):
             self.assertIn(s, t)
+
+    def test_rule_6_splits_same_file_and_dependency(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        for s in ("互不依赖的，按第 9 条的排序只提排在前面的一张", "只提被依赖的那张"):
+            self.assertIn(s, t)
+        self.assertNotIn("或一张依赖同一批里另一张草稿的，只提被依赖", t)
 
     def test_goal_appendix_no_longer_says_policy_missing(self):
         t = self.read("docs", "goal.md")
