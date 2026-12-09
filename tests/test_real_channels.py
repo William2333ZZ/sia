@@ -259,16 +259,16 @@ class RecordsAndHousekeeping(Case):
         self.assertEqual((a["status"], a["spent_usd"]), ("limit_reached", "6.0"))
         self.assertIn("超出这次调用的预算 $1.00", self.sia("status", expect=0))
 
-    def test_approve_refused_while_sia_is_running(self):
+    def test_approve_works_while_sia_is_running(self):
+        # SIA 运行期间也能批准（#39）：批准记录自带文件锁，不必等运行锁。
         self.home.config(implementer=implementer_ok())
         n = self.home.gh.create_issue("x", "y")
         self.home.kernel.mkdir(parents=True, exist_ok=True)
         with open(self.home.kernel / "supervisor.lock", "w") as held:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            out = self.sia("approve", str(n), expect=2)
-        self.assertIn("SIA 正在运行", out)
-        self.assertNotIn("ready-for-agent", self.home.gh.get_issue(n)["labels"])
-        self.sia("approve", str(n), expect=0)
+            out = self.sia("approve", str(n), expect=0)
+        self.assertIn(f"#{n} 已批准并锁定", out)
+        self.assertIn("ready-for-agent", self.home.gh.get_issue(n)["labels"])
 
 
 class SkillCopyCheck(unittest.TestCase):

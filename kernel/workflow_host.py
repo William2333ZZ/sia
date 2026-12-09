@@ -684,6 +684,13 @@ def next_item(k, gh, taken=()) -> dict | None:
     return None
 
 
+def github_down(k, e: Exception) -> str:
+    """取工作项时 GitHub 重试几次都连不上：记一条事件，给决定方一句大白话。"""
+    k.record.event("github_unavailable", None, error=brief(str(e), 300))
+    return (f"SIA 停下了：取工作项时 GitHub 连不上，重试了几次都没成功（{brief(str(e), 200)}）。"
+            "正在做的都已做完或停好；网络好了再运行 `sia serve`。")
+
+
 def settle_item(k, a: dict, text: str) -> str:
     """工作项的尝试有了结局：成功就关掉 issue，失败就标 sia-failed、撤下批准并报告决定方。
     停在半路的不动（续做完由 `sia resume` 再来这里）。返回要补进报告的话。"""
@@ -728,7 +735,12 @@ def serve(k) -> tuple[int, str]:
             k._preflight(cfg)
         except S.Refused as e:
             return S.EXIT_REFUSED, str(e)
-        item = next_item(k, gh)
+        try:
+            item = next_item(k, gh)
+        except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）
+            so_far = ([("这一轮完成：" + "、".join(f"#{n}" for n in done))] if done else []) + \
+                     ([("这一轮没做成：" + "、".join(f"#{n}" for n in failed))] if failed else [])
+            return S.EXIT_PAUSED, "\n".join([github_down(k, e), *so_far])
         if item is None:
             break
         k.record.event("work_picked", None, issue=item["number"])
