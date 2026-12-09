@@ -290,7 +290,8 @@
 
 - **做法**：角色 = 提示词 + 执行器 + 模型 + 规则 + 技能 + 工具 + 产物 + 闸门，在流程节点和聊天里的子智能体之间共用。每个节点选一个角色。
 - **解决什么**：规划、实现、审查、测试各用各的提示词和模型，避免"自己审自己"；改一处角色，用到它的流程都跟着变。
-- **SIA 现在**：`ROLE_BRIEF` 是 `workflow.py` 里的一个字典，两个角色，提示词是写死的字符串；分工表 `SKILL_ROLES` 和提示词混在同一个文件。
+- **SIA 现在**：默认的动手方和把关方定义在 [`default.roles.json`](../../sia/definitions/default.roles.json)。
+  [`workflow.py`](../../sia/workflow.py) 将角色加载为 `ROLES`，从各角色的 `prompt` 生成角色说明，并依据 `skills` 检查技能请求的归属。
 - **值不值得吸收**：值得，SIA 自己能改：把角色拆成独立的定义（名字、说明、可请求的技能、产物），编排方案按名字取。
   角色是否能用不同模型/智能体，取决于 O3，要内核。
 - **对方的实现**（#85 读源码后补）：
@@ -366,7 +367,7 @@
 - **做法**：节点可以选择下游分支（路由标签，或者按产物 JSON 里的某个字段比较）；没选中的分支标"跳过"不执行；可以指定默认分支；
   汇合默认"全部成功"，也可以选"没有失败且至少一个成功"。每次路由决定都记一条事件，重跑上游会重新判断。
 - **解决什么**：不同大小、不同类型的活走不同路径，但仍然是同一套流程。
-- **SIA 现在**：没有；"任务大小"由动手方自己判断（`ROLE_BRIEF`）。
+- **SIA 现在**：流程没有按任务大小自动选分支。"任务大小"由动手方根据 [默认角色定义](../../sia/definitions/default.roles.json) 中自己的 `prompt` 判断。
 - **值不值得吸收**：后做。L1 先做对，分支是在它上面加一个字段。"每次路由都留记录"这一点现在就该守。
 - **对方的实现**（#85 读源码后补）：
   - **文件**：`loopforge:docs/sop-conditional-routing.md`（全文 3KB）；`loopforge:internal/engine/workflow_routing.go`（`decideRoute`、`nodeReadiness`、`propagateSkipped`、`validateRoutingWithArtifacts`）；`loopforge:internal/domain/workflow.go`（`WorkflowCondition`）；`loopforge:internal/domain/run.go`（`RouteDecision`）；测试 `loopforge:internal/engine/workflow_routing_test.go`。

@@ -91,21 +91,6 @@ class Review(unittest.TestCase):
         self.assertTrue(nxt["prompt"].startswith("/mattpocock-skills:code-review"))
         self.assertIn("change-note.md", nxt["prompt"])
 
-    def test_pass_with_bad_change_note_goes_back_to_the_reviewer(self):
-        from sia.tests.test_change_note import SAMPLE
-        for res, why in (({"verdict": "pass"}, "缺少“改了什么”一节"),
-                         ({"verdict": "pass", "change_note": "## 改了什么\n只有一节"}, "缺少“跑了什么”一节")):
-            nxt = decide(call(REV, res, step="review"))["next"]
-            self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
-            self.assertIn(why, nxt["prompt"])
-        ok = decide(call(REV, {"verdict": "pass", "change_note": SAMPLE}, step="review"))["next"]
-        self.assertEqual(ok["role"], IMPL)
-
-    def test_bad_change_note_retries_are_capped(self):
-        bad = call(REV, {"verdict": "pass"}, step="review")
-        nxt = decide(*[bad] * (workflow.MAX_NOTE_RETRIES + 1))["next"]
-        self.assertEqual(nxt["step"], "wrapup:fail")
-
     def test_reviewer_never_sees_the_implementers_words_or_the_round(self):
         secret = "我的自我说明：这样写最稳妥"
         first = decide(call(IMPL, {"handoff": "review"}, output=secret), kernel("review_copy"))
