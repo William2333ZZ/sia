@@ -166,6 +166,14 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertNotIn("B1.7", real)
         self.assertNotIn("B2.9", real)
 
+    def test_b2_9_baseline_matches_bench_report(self):
+        """#403：B2.9 写的上一轮基线数以基准报告的结论为准（独立答对 0 条）。"""
+        b29 = {c[0]: c[3] for c in repo_satisfiable(conditions())}["B2.9"]
+        self.assertIn("独立答对 0 条", b29)
+        self.assertNotIn("独立答对 1 条", b29)
+        report = (ROOT / "docs" / "research" / "triage-bench-questions.md").read_text(encoding="utf-8")
+        self.assertIn("独立答对的是 0 条", report)
+
     def test_overall_section(self):
         self.assertIn("## 整体闭合", TEXT)
 
