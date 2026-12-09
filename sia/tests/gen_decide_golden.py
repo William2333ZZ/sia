@@ -67,8 +67,6 @@ def kernel(op, step, ok=True):
 
 def review(verdict, followups=None):
     res = {"verdict": verdict, "report": f"结论-{verdict}"}
-    if verdict == "pass":
-        res["change_note"] = REVIEW_WRITES["pass"]["change_note"]
     if followups:
         res["followups"] = followups
     return call(REV, res, step="review")
@@ -127,8 +125,7 @@ def decide(history, item=None):
 
 # 审查阶段：把关方在 review 轮可以写的结果（pass 之外都是“没给通过”）
 REVIEW_WRITES = {
-    "pass": {"verdict": "pass", "report": "结论-pass",
-             "change_note": "## 改了什么\n一句话。\n## 跑了什么\n全部：通过。\n## 没跑什么\n无：都跑了。\n## 退回几次\n0\n"},
+    "pass": {"verdict": "pass", "report": "结论-pass"},
     "fail": {"verdict": "fail", "report": "结论-fail"},
     "empty": {},
     "report_only": {"report": "只有报告"},
@@ -142,7 +139,9 @@ REVIEW_SKILL_WRITES = ("skill", "bad_skill", "wrong_role_skill", "prefixed_skill
 # 请求技能之后，把关方的下一条记录
 REVIEW_NEXT = {**{k: REVIEW_WRITES[k] for k in ("pass", "fail", "empty")}, "skill_again": REVIEW_WRITES["skill"]}
 IMPL_FINAL = {"done": {"done": "做完了"}, "handoff": {"handoff": "review"}}
-NO_PASS_WRITES = tuple(k for k in REVIEW_WRITES if k != "pass")
+# 只请求技能的审查轮不是审查结论：不计入退回次数，靠连续请求上限兜底（#86）
+NO_PASS_WRITES = tuple(k for k in REVIEW_WRITES if k != "pass" and k not in REVIEW_SKILL_WRITES)
+LOOP_WRITES = tuple(k for k in REVIEW_WRITES if k not in REVIEW_SKILL_WRITES)
 
 
 def review_starts():

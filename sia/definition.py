@@ -150,15 +150,6 @@ def _check_reject_targets(nodes: dict) -> None:
             raise DefinitionError(f"节点 {n.id} 只能退回到上游节点，{n.reject_to} 不在它的上游")
 
 
-def check_executable(defn: Definition) -> None:
-    """运行时（sia/workflow.py）还不会执行的字段：遇到就明确报错，不静默忽略（吸收清单单 4 接上执行后移除）。
-    角色文件（*.roles.json）也还没接进 workflow：节点没写 brief 就拿不到角色提示词。"""
-    bad = [n.id for n in defn.nodes if n.reject_to or n.max_reworks]
-    if bad:
-        raise DefinitionError(f"节点 {', '.join(bad)} 写了 reject_to / max_reworks，但运行时还不支持按它退回（吸收清单单 4）；"
-                              "这个定义目前只能作格式样例，不能运行")
-
-
 def load(path: str) -> Definition:
     try:
         with open(path, encoding="utf-8") as f:

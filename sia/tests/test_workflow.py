@@ -91,21 +91,6 @@ class Review(unittest.TestCase):
         self.assertTrue(nxt["prompt"].startswith("/mattpocock-skills:code-review"))
         self.assertIn("change-note.md", nxt["prompt"])
 
-    def test_pass_with_bad_change_note_goes_back_to_the_reviewer(self):
-        from sia.tests.test_change_note import SAMPLE
-        for res, why in (({"verdict": "pass"}, "缺少“改了什么”一节"),
-                         ({"verdict": "pass", "change_note": "## 改了什么\n只有一节"}, "缺少“跑了什么”一节")):
-            nxt = decide(call(REV, res, step="review"))["next"]
-            self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
-            self.assertIn(why, nxt["prompt"])
-        ok = decide(call(REV, {"verdict": "pass", "change_note": SAMPLE}, step="review"))["next"]
-        self.assertEqual(ok["role"], IMPL)
-
-    def test_bad_change_note_retries_are_capped(self):
-        bad = call(REV, {"verdict": "pass"}, step="review")
-        nxt = decide(*[bad] * (workflow.MAX_NOTE_RETRIES + 1))["next"]
-        self.assertEqual(nxt["step"], "wrapup:fail")
-
     def test_reviewer_never_sees_the_implementers_words_or_the_round(self):
         secret = "我的自我说明：这样写最稳妥"
         first = decide(call(IMPL, {"handoff": "review"}, output=secret), kernel("review_copy"))
@@ -140,6 +125,50 @@ class Review(unittest.TestCase):
                  for _ in range(workflow.MAX_RETURNS + 1)]
         nxt = decide(*fails)["next"]
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "wrapup:fail"))
+
+    def test_review_turn_requesting_only_a_skill_is_dispatched_not_failed(self):
+        nxt = decide(call(REV, {"skill": "code-review"}, step="review"))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "skill:code-review"))
+        self.assertTrue(nxt["prompt"].startswith("/mattpocock-skills:code-review"))
+
+    def test_review_skill_requests_do_not_use_up_returns(self):
+        # 真实流程：先请求技能（step=review），技能之后的结论 step 是 skill:code-review
+        h = []
+        for n in range(workflow.MAX_RETURNS + 1):
+            h += [call(IMPL, {"handoff": "review"}), kernel("review_copy"),
+                  call(REV, {"skill": "code-review"}, step="review")]
+            nxt = decide(*h)["next"]
+            self.assertEqual(nxt["step"], "skill:code-review")
+            h.append(call(REV, {"verdict": "fail", "report": f"R{n}"}, step="skill:code-review"))
+            nxt = decide(*h)["next"]
+            want = (REV, "wrapup:fail") if n == workflow.MAX_RETURNS else (IMPL, "fix")
+            self.assertEqual((nxt["role"], nxt["step"]), want, n)
+
+    def test_pass_after_skill_wraps_up_ok_and_files_followups(self):
+        h = [call(REV, {"skill": "code-review"}, step="review"),
+             call(REV, {"verdict": "pass", "followups": [{"title": "后续A", "body": "b"}]}, step="skill:code-review"),
+             call(IMPL, {"done": "好了"})]
+        self.assertEqual(decide(*h)["next"]["step"], "wrapup:ok")
+        k = decide(*h, call(REV, {"done": True}, step="wrapup:ok"))["kernel"]
+        self.assertEqual(k["op"], "file_issue")
+        self.assertIn("后续A", k["args"]["title"] if "args" in k else str(k))
+
+    def test_review_skill_requests_are_capped(self):
+        h = [call(REV, {"skill": "code-review"}, step="review")]
+        for _ in range(workflow.MAX_SKILL_REQUESTS - 1):
+            h.append(call(REV, {"skill": "code-review"}, step="skill:code-review"))
+        self.assertEqual(decide(*h)["next"]["step"], "skill:code-review")
+        h.append(call(REV, {"skill": "code-review"}, step="skill:code-review"))
+        self.assertEqual(decide(*h)["next"]["step"], "wrapup:fail")
+
+    def test_wrapup_streak_ignores_review_turns_before_it(self):
+        # 收尾前最后一次只请求技能的 review 轮不占收尾阶段的名额：收尾阶段仍可连续请求 MAX_SKILL_REQUESTS 次
+        h = [call(REV, {"skill": "code-review"}, step="review"), call(REV, {"skill": "retro"}, step="wrapup:fail")]
+        for _ in range(workflow.MAX_SKILL_REQUESTS - 1):
+            h.append(call(REV, {"skill": "retro"}, step="skill:retro"))
+        self.assertIn("/mattpocock-skills:retro", decide(*h)["next"]["prompt"])
+        h.append(call(REV, {"skill": "retro"}, step="skill:retro"))
+        self.assertFalse(decide(*h)["done"]["ok"])
 
     def test_pass_then_done_then_reviewer_wraps_up_successfully(self):
         h = [call(REV, {"verdict": "pass"}, step="review"), call(IMPL, {"done": "做完了"})]
