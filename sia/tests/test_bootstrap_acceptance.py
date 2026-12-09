@@ -151,9 +151,10 @@ class BootstrapAcceptance(unittest.TestCase):
     def test_repo_satisfiable_conditions_and_section(self):
         """#399：两条“仓库内可满足”的条件；专节列出它们。B2.9 已满足（#408），B1.7 已满足（#415）。"""
         got = {c[0]: c[3] for c in repo_satisfiable(conditions())}
-        self.assertEqual(sorted(got), ["B1.7", "B2.9"])
+        self.assertEqual(sorted(got), ["B1.7", "B2.10", "B2.9"])
         self.assertTrue(self.now("B1.7").startswith("满足"))
         self.assertTrue(self.now("B2.9").startswith("满足"))
+        self.assertTrue(self.now("B2.10").startswith("不满足"))
         self.assertIn("questions-runstate.json", got["B2.9"])
         self.assertIn("独立答对", got["B2.9"])
         self.assertIn("清单记录 b 个", got["B1.7"])

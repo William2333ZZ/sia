@@ -158,6 +158,39 @@ class BootstrapCheck(unittest.TestCase):
         report.write_text(base + "上一轮独立答对：1 条（7%）\n" + line, encoding="utf-8")
         self.assertEqual(check(self.dir)[0], bc.OK)
 
+    def test_b2_10_four_fixtures(self):
+        check = bc.CHECKS["B2.10"]
+        self.assertEqual(check(self.dir)[0], bc.UNKNOWN)  # 现场里只有 sia/
+        (self.dir / "docs" / "research").mkdir(parents=True)
+        data = self.dir / bc.RUNSTATE2_DATA
+        report = self.dir / bc.RUNSTATE2_REPORT
+        (self.dir / bc.RUNSTATE2_PREV).write_text("本轮独立答对：4 条（28.6%）\n", encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有新数据和新报告
+        data.parent.mkdir(parents=True)
+        data.write_text("[]", encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 有数据，没有新报告
+        tail = "自信地答错方向：0 条\n新加示例里是基准题原案的：0 条\n原案答对（不计入）：1 条\n"
+        for n in ("4 条（28.6%）", "3 条（21.4%）"):  # N 不高于 4
+            report.write_text("本轮独立答对：" + n + "\n" + tail, encoding="utf-8")
+            self.assertEqual(check(self.dir)[0], bc.FAIL, n)
+        fresh0 = "新加示例里是基准题原案的：0 条\n"
+        report.write_text("本轮独立答对：7 条（50%）\n自信地答错方向：2 条\n" + fresh0 + "原案答对（不计入）：0 条\n", encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 答错方向条数不为 0
+        report.write_text("本轮独立答对：7 条（50%）\n自信地答错方向：0 条\n" + fresh0, encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有单列原案答对
+        report.write_text("本轮独立答对：7 条（50%）\n自信地答错方向：0 条\n原案答对（不计入）：0 条\n", encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没写新加示例是否为原案
+        report.write_text("本轮独立答对：7 条（50%）\n自信地答错方向：0 条\n新加示例里是基准题原案的：1 条\n原案答对（不计入）：0 条\n", encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 新加示例是原案
+        report.write_text("本轮独立答对：7 条（50%）\n" + tail, encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.OK)  # 都满足
+        report.write_text("本轮独立答对：7 条（50%）\n本轮独立答对：8 条（57%）\n" + tail, encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 多行含糊
+
+    def test_b2_10_real_repo_is_not_yet_satisfied(self):
+        out, _ = bc.run()
+        self.assertIn("B2.10：不满足", out)
+
     def test_b1_7_checks_own_output_format(self):
         self.assertEqual(bc.CHECKS["B1.7"](self.dir)[0], bc.OK)
         conforming = lambda *a: ("B9：3 个条件，自动查出满足 1，清单记录满足 1，不满足或查不了 1\n\n" + bc.FIXTURE_TOTAL, 1)
@@ -318,7 +351,7 @@ class RealEntry(unittest.TestCase):
     def test_nameable_matches_what_checks_read(self):
         read = {rel for _, needs in bc.NEEDS.values() for rel, _ in needs}
         self.assertEqual(set(bc.NAMEABLE), {rel for rel in read if not rel.startswith("sia/")})
-        self.assertEqual(set(bc.CHECKS) - set(bc.NEEDS), {"B2.7", "B2.9", "B1.7"})  # 这三条读目录或自己的输出，不读可点名的文件
+        self.assertEqual(set(bc.CHECKS) - set(bc.NEEDS), {"B2.7", "B2.9", "B2.10", "B1.7"})  # 这几条读目录或自己的输出，不读可点名的文件
         self.assertTrue(bc.NAMEABLE)
 
     def test_every_naming_hint_path_is_nameable(self):

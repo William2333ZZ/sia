@@ -130,6 +130,55 @@ def _b2_9(root):
     return OK, "数据每条带来源 Run 状态与前提状态，报告写明独立答对条数和比例并与上一轮对比"
 
 
+RUNSTATE2_DATA = "sia/tests/triage_bench/questions-runstate-2.json"
+RUNSTATE2_REPORT = "docs/research/triage-bench-questions-runstate-2.md"
+RUNSTATE2_PREV = "docs/research/triage-bench-questions-runstate.md"
+RUNSTATE2_PREV_N = 4  # 上一轮报告里的“本轮独立答对：4 条”；检查时优先从上一轮报告读，读不到才用它
+
+
+def _one_line(text, pattern):
+    """行首起、整行匹配 pattern 的所有行（返回捕获组）。"""
+    return re.findall(r"^[ \t]*" + pattern + r"[ \t]*$", text, re.M)
+
+
+@check("B2.10")
+def _b2_10(root):
+    if not (Path(root) / "docs").is_dir() and not (Path(root) / ".git").exists():
+        return UNKNOWN, "读不到 docs/（命令现场里只有 sia/；请在完整仓库里查）"
+    if not (Path(root) / RUNSTATE2_DATA).is_file():
+        return FAIL, f"{RUNSTATE2_DATA} 不存在（新一轮盲做的数据还没交）"
+    try:
+        report = (Path(root) / RUNSTATE2_REPORT).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return FAIL, f"{RUNSTATE2_REPORT} 不存在或打不开（新一轮盲做的报告还没交）"
+    prev_n = RUNSTATE2_PREV_N
+    try:
+        found = _one_line((Path(root) / RUNSTATE2_PREV).read_text(encoding="utf-8"),
+                          r"本轮独立答对：(\d+) 条（\d+(?:\.\d+)?%）")
+        if len(found) == 1:
+            prev_n = int(found[0])
+    except (OSError, UnicodeDecodeError):
+        pass
+    own = _one_line(report, r"本轮独立答对：(\d+) 条（\d+(?:\.\d+)?%）")
+    if len(own) != 1:
+        return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“本轮独立答对：N 条（P%）”"
+    if int(own[0]) <= prev_n:
+        return FAIL, f"本轮独立答对 {own[0]} 条，没有高于上一轮的 {prev_n} 条"
+    wrong = _one_line(report, r"自信地答错方向：(\d+) 条")
+    if len(wrong) != 1:
+        return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“自信地答错方向：K 条”"
+    if int(wrong[0]) != 0:
+        return FAIL, f"自信地答错方向 {wrong[0]} 条，要为 0"
+    fresh = _one_line(report, r"新加示例里是基准题原案的：(\d+) 条")
+    if len(fresh) != 1:
+        return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“新加示例里是基准题原案的：K 条”"
+    if int(fresh[0]) != 0:
+        return FAIL, f"新加示例里有 {fresh[0]} 条是基准题原案，要为 0"
+    if len(_one_line(report, r"原案答对（不计入）：(\d+) 条")) != 1:
+        return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“原案答对（不计入）：M 条”"
+    return OK, f"本轮独立答对 {own[0]} 条，高于上一轮的 {prev_n} 条；自信地答错方向 0 条；新加示例不是原案；原案答对已单列"
+
+
 FIXTURE_DOC = """- **B9.1 甲。** 现在：满足
 - **B9.2 乙。** 现在：满足
 - **B9.3 丙。** 现在：不满足
