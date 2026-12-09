@@ -1,0 +1,16 @@
+{
+  "raw_request": "（选活 Run 自提，无 Requester。依据 docs/goal.md 第三节第 1 条：“无人值守时不失控：连续没做成会自己暂停，额度用尽会自己等、恢复后续做。”附录写明：仓库里没有“跨 Run 连续没做成就自己暂停”的逻辑，调度本身在内核，查不到。）",
+  "qa": [],
+  "deliverable": "新增 sia/pause.py，里面一个纯函数 should_pause(outcomes, limit=3)：outcomes 是按时间从旧到新的 Run 结果列表，每项是 \"landed\"（换上）、\"failed\"（没做成）、\"abandoned\"（放弃）之一；末尾连续 limit 个都不是 landed 时返回 True，否则 False；outcomes 里出现这三个以外的值或 limit 小于 1 时报 ValueError（只认算得对的值，其余报错）。附 sia/tests/test_pause.py，覆盖空列表、不足 limit 个、恰好 limit 个、中间有 landed 重新计数、非法值。这一步只做判断逻辑；谁来调用它、怎么暂停调度在内核，不在本项。",
+  "out_of_scope": ["不接入调度或内核（内核代码不在本仓库）", "不做额度用尽后等待、恢复的逻辑", "不改 sia/workflow.py 里单个 Run 内的上限 MAX_IDLE_TURNS、MAX_SKILL_REQUESTS"],
+  "acceptance": [
+    "在仓库根目录运行 python3 -c \"from sia.pause import should_pause; print(should_pause(['landed','failed','failed','abandoned']))\" 输出 True",
+    "should_pause(['failed','failed','landed']) 输出 False",
+    "should_pause(['oops']) 抛 ValueError",
+    "python3 -m unittest discover 全部通过，其中 sia/tests/test_pause.py 至少 5 个用例"
+  ],
+  "line": {"name": "default", "reason": "新增一个小模块加测试，走默认 Line 的动手、审查和换版"},
+  "depends_on": [],
+  "references": [],
+  "status": "draft"
+}
