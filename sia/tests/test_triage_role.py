@@ -93,11 +93,13 @@ def section_of(text, title, end="\n## "):
 
 
 def answer_blocks():
-    """(heading, decision, rules, reason) for every three-line answer in the examples."""
+    """(heading, decision, rules, reason) for every answer in the examples.
+
+    An optional fourth line “范围限定：…” is allowed (examples 12, 13)."""
     examples = section_of(ROLE, "\n## 示例")
     out = []
     for part in examples.split("\n### ")[1:]:
-        m = re.search(r"```\n决定：(.*)\n规则：(.*)\n理由：(.*)\n```", part)
+        m = re.search(r"```\n决定：(.*)\n规则：(.*)\n理由：(.*)\n(?:范围限定：.*\n)?```", part)
         if m:
             out.append((part.splitlines()[0], *m.groups()))
     return out
@@ -153,6 +155,21 @@ class AnswerFormat(unittest.TestCase):
                 decision.startswith(k) for k in kinds
             )
             self.assertTrue(ok, f"{head}：决定行“{decision}”不是已知种类")
+
+    def test_scoped_examples_are_parsed(self):
+        heads = [h for h, *_ in answer_blocks()]
+        self.assertTrue(any("示例 12" in h for h in heads), "带范围限定的示例 12 没被解析")
+        self.assertTrue(any("示例 13" in h for h in heads), "带范围限定的示例 13 没被解析")
+
+    def test_protected_only_follows_rule_i_not_rule_l(self):
+        self.assertIn("规则 I 先于规则 L", ROLE)
+        self.assertIn("I 与 L 的先后", POLICY)
+
+    def test_rule_p_example_not_copied_from_431(self):
+        body = section_of(POLICY, "### P. ", "\n## ")
+        for phrase in ("四条", "考题已被说明照着改过", "原始答复没留档", "前缀过宽"):
+            self.assertNotIn(phrase, body)
+        self.assertNotIn("前缀过宽", json.dumps(CASES[32], ensure_ascii=False))
 
     def test_escalation_answers_use_rule_l(self):
         seen = 0
