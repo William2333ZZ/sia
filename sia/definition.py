@@ -9,12 +9,19 @@
 - produces：智能体节点声明的产物名列表（可省略）。节点在 .sia/result.json 里用
   {"artifacts": {"产物名": "内容"}} 给全声明的产物才算做完；没声明产物的节点以 {"handoff": "review"} 为准。
   后面的节点提示里会带上它所依赖节点的产物。
+- station：智能体节点引用的 Station（sia/station.py，库在 sia/stations/）。role 省略时取站里 Agent 的角色；
+  Line 可以写自己的 role 换成这条 Line 的角色（站描述位置，角色文件给具体角色）。引用不存在的站、节点与站的 runner 不符都拒绝。
 - brief：智能体节点的角色说明（可省略）。
 - reject_to / max_reworks：智能体节点审不过时指名退回到哪一步、最多退回几次（可省略，写 max_reworks 必须写 reject_to）。
   reject_to 必须是本节点的严格上游（沿 needs 能走到）。来源：LoopForge 的 rejectTo / maxReworks，见研究记录的来源表。
   本版只读取和校验这两个字段；按它退回的执行见吸收清单单 4。
 - op：闸门要执行的内核操作，闸门必填。本单只支持不需要参数的内核操作：见 GATE_OPS（目前只有 review_copy）。
   需要参数的操作（提交规格、开 PR 等）在读取时拒绝；闸门也不能带别的字段。
+
+顶层还可以有 after：内核在所有节点做完之后依次做的站名列表（如检查、换上），站的 runner 必须是 kernel。
+相邻站的进出必须对得上（后一站的每个 input 出现在前面相邻站的 outputs 里；闸门不算站，直接穿过；
+没有前驱的站只能要 Line 自带的 request）；审查类的站不能和它审的站（前驱或 reject_to 目标）是同一个 Station。
+只有写了 station 的节点参与这些校验。
 
 取舍（不做的事）：
 - 脚本节点：不做。节点里能跑的东西由实例自己决定，不在定义里再开一条执行路径；续单见 #36。
@@ -30,9 +37,11 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from sia import station as stationlib
+
 GATE_OPS = frozenset({"review_copy"})
 KINDS = ("agent", "gate")
-_FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject_to", "max_reworks"},
+_FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject_to", "max_reworks", "station"},
            "gate": {"id", "kind", "role", "needs", "op"}}
 
 
@@ -51,12 +60,14 @@ class Node:
     op: str = ""
     reject_to: str = ""
     max_reworks: int = 0
+    station: str = ""
 
 
 @dataclass(frozen=True)
 class Definition:
     name: str
     nodes: tuple  # 按依赖排好序：每个节点都排在它依赖的节点之后
+    after: tuple = ()  # 节点都做完之后由内核依次做的站
 
 
 def _str_list(node: dict, key: str, where: str) -> tuple:
@@ -66,7 +77,12 @@ def _str_list(node: dict, key: str, where: str) -> tuple:
     return tuple(v)
 
 
-def parse(obj) -> Definition:
+ENTRY_INPUTS = frozenset({"request"})  # Line 自己提供给第一站的东西
+
+
+def parse(obj, library: dict | None = None) -> Definition:
+    """library：{站名: Station}；不给就用 sia/stations/ 里的库。"""
+    lib = stationlib.default_library() if library is None else library
     if not isinstance(obj, dict) or not isinstance(obj.get("nodes"), list) or not obj["nodes"]:
         raise DefinitionError("定义必须是带非空 nodes 列表的对象")
     name = obj.get("name", "")
@@ -86,6 +102,16 @@ def parse(obj) -> Definition:
         if kind not in KINDS:
             raise DefinitionError(f"{where}的 kind 未知：{kind!r}（只有 {', '.join(KINDS)}）")
         role = raw.get("role")
+        sname = raw.get("station", "")
+        if not isinstance(sname, str):
+            raise DefinitionError(f"{where}的 station 必须是字符串")
+        if sname and kind == "agent":
+            st = lib.get(sname)
+            if st is None:
+                raise DefinitionError(f"{where}引用了不存在的 Station：{sname}")
+            if st.runner != "agent":
+                raise DefinitionError(f"{where}引用的 Station {sname} 由内核做，不能作智能体节点")
+            role = role if role is not None else st.role
         if not isinstance(role, str) or not role:
             raise DefinitionError(f"{where}缺 role")
         extra = set(raw) - _FIELDS[kind]
@@ -109,7 +135,7 @@ def parse(obj) -> Definition:
         if max_reworks and not reject_to:
             raise DefinitionError(f"{where}写了 max_reworks 就必须写 reject_to")
         nodes[nid] = Node(nid, kind, role, _str_list(raw, "needs", where), produces, brief, op,
-                          reject_to, max_reworks)
+                          reject_to, max_reworks, sname)
     for n in nodes.values():
         for d in n.needs:
             if d not in nodes:
@@ -124,7 +150,67 @@ def parse(obj) -> Definition:
         ordered.append(ready[0])
         placed.add(ready[0].id)
     _check_reject_targets(nodes)
-    return Definition(name, tuple(ordered))
+    after = _after(obj.get("after", []), lib)
+    _check_stations(nodes, after, lib)
+    return Definition(name, tuple(ordered), after)
+
+
+def _after(raw, lib: dict) -> tuple:
+    if not isinstance(raw, list) or not all(isinstance(x, str) and x for x in raw):
+        raise DefinitionError("after 必须是 Station 名的字符串列表")
+    for s in raw:
+        if s not in lib:
+            raise DefinitionError(f"after 引用了不存在的 Station：{s}")
+        if lib[s].runner != "kernel":
+            raise DefinitionError(f"after 里的 Station {s} 必须由内核做（runner 为 kernel）")
+    return tuple(raw)
+
+
+def _upstream_stations(nodes: dict, nid: str):
+    """节点上游最近的站节点（闸门直接穿过）；上游碰到没引用站的智能体节点返回 None（无从校验）。"""
+    out: list[str] = []
+    for d in nodes[nid].needs:
+        if nodes[d].station:
+            out.append(d)
+        elif nodes[d].kind == "gate":
+            sub = _upstream_stations(nodes, d)
+            if sub is None:
+                return None
+            out.extend(sub)
+        else:
+            return None
+    return out
+
+
+def _check_io(who: str, st, provided: set) -> None:
+    missing = [i for i in st.inputs if i not in provided]
+    if missing:
+        raise DefinitionError(f"{who}（Station {st.name}）需要 {', '.join(missing)}，"
+                              f"但前面相邻的站只交出 {', '.join(sorted(provided)) or '（无）'}：进出对不上")
+
+
+def _check_stations(nodes: dict, after: tuple, lib: dict) -> None:
+    for n in nodes.values():
+        if not n.station:
+            continue
+        st = lib[n.station]
+        prev = _upstream_stations(nodes, n.id)
+        if prev is not None:
+            provided = set().union(*(lib[nodes[p].station].outputs for p in prev)) if prev else set(ENTRY_INPUTS)
+            _check_io(f"节点 {n.id}", st, provided)
+        if st.reviews:
+            reviewed = [nodes[p].station for p in (prev or [])] + ([nodes[n.reject_to].station] if n.reject_to else [])
+            if st.name in reviewed:
+                raise DefinitionError(f"节点 {n.id} 是审查类的 Station {st.name}，不能审同一个 Station 做出来的东西")
+    if not after:
+        return
+    needed = {d for n in nodes.values() for d in n.needs}
+    tails = [n for n in nodes.values() if n.id not in needed and n.kind == "agent"]
+    if all(t.station for t in tails):
+        provided = set().union(*(lib[t.station].outputs for t in tails))
+        for s in after:
+            _check_io(f"after 里的节点 {s}", lib[s], provided)
+            provided = set(lib[s].outputs)
 
 
 def _ancestors(nodes: dict, nid: str) -> set:

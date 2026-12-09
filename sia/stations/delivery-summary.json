@@ -1,0 +1,10 @@
+{
+  "name": "delivery-summary",
+  "purpose": "核对上游成果和审查结论，汇总实际完成的内容。",
+  "criteria": ["如实写出验收结论、待确认问题和已知限制", "列出交付物清单"],
+  "runner": "agent",
+  "agents": [{"role": "交付汇总", "skills": []}],
+  "inputs": ["work_product", "verdict"],
+  "outputs": ["delivery"],
+  "environment": {"reads": ["工作区文档"], "writes": ["工作区文档"], "tools": []}
+}
