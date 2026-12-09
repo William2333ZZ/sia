@@ -21,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import agents, filelock, gates, kernels, limits, login_check, picking, publish, version_flow, workflow_host
+from kernel import agents, filelock, gates, kernels, limits, login_check, publish, version_flow, workflow_host
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -210,8 +210,6 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         if look:
             publish.flush(k)  # 之前连不上 GitHub 没发出去的，常驻时定时补发
             workflow_host.catch_up(k)  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
-            if gh is not None:
-                picking.catch_up(k, gh, dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
         login_ok = True
         if gh is not None and free > 0 and look:
             # 派新 Run 前的登录自检（#22）：登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。
@@ -257,7 +255,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                 dm.report(gates.text(g))
                 k.record.event("dispatch_paused", None, program=g.program, gate=g.kind, reason=g.why)
             for program in reopened:
-                dm.report(gates.resumed_text(program))
+                dm.report(f"{agents.plain(program)} 恢复派活了。")
                 k.record.event("dispatch_resumed", None, program=program)
             if closed:
                 busy = {a["slot"] for a in k._attempts() if "slot" in a
@@ -283,15 +281,6 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
             else:
                 github_error = ""
                 next_look = time.monotonic() + ITEM_POLL_SECONDS
-            if item is None and not github_error:
-                # 队列空、又有空工位：该选活就起一次选活 Run，照样占一个工位（kernel/picking.py，ADR-0024）。
-                a = picking.maybe_start(k, cfg, gh, dm, taken)
-                if a is not None:
-                    kernels.stamp(k, a)
-                    workers[a["id"]] = _spawn(k, a["id"], "start")
-                    touched.append(a["id"])
-                    started = True
-                    next_look = 0.0
             if item is not None:
                 k.record.event("work_picked", None, issue=item["number"])
                 a = k._new_attempt(f"#{item['number']} {item['title']}", cfg, item)
