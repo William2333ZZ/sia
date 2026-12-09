@@ -22,10 +22,11 @@ def main(argv: list[str], stdin, stdout, stderr) -> int:
             defn = definition.parse(msg["definition"])
         else:
             defn = None
+        out = workflow.decide(msg, defn)
     except definition.DefinitionError as e:
-        print(f"编排方案定义不合格式：{e}", file=stderr)
+        print(f"编排方案定义不能运行：{e}", file=stderr)
         return 2
-    print(json.dumps(workflow.decide(msg, defn), ensure_ascii=False), file=stdout)
+    print(json.dumps(out, ensure_ascii=False), file=stdout)
     return 0
 
 

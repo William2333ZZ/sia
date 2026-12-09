@@ -35,6 +35,14 @@ class ResearchRecord(unittest.TestCase):
         self.assertTrue([k for k in self.findings if k[0] == "O"], "缺少 Orca 的条目（### O1 …）")
         self.assertTrue([k for k in self.findings if k[0] == "L"], "缺少 LoopForge 的条目（### L1 …）")
 
+    def test_role_findings_point_to_the_role_definitions(self):
+        for key in ("L2", "L5"):
+            with self.subTest(finding=key):
+                current = self.findings[key].split("- **SIA 现在**：", 1)[1].split("\n- ", 1)[0]
+                self.assertIn("](../../sia/definitions/default.roles.json)", current,
+                              "请链接到提示词和技能的角色定义")
+                self.assertNotRegex(current, r"\b(?:ROLE_BRIEF|SKILL_ROLES)\b")
+
     def test_every_finding_has_what_it_does_sia_today_a_verdict_and_a_source(self):
         for key, body in self.findings.items():
             with self.subTest(finding=key):
