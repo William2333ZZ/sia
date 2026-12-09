@@ -90,7 +90,13 @@ def channel(k) -> github_channel.GitHubChannel:
 
 
 def decision_maker(k) -> decision.DecisionMaker:
-    return decision.from_config(_raw_config(k), k.kernel_dir)
+    raw = _raw_config(k)
+    dm = decision.from_config(raw, k.kernel_dir)
+    spec = raw.get("decision_maker") or {}
+    if isinstance(dm, decision.CommandLineDecisionMaker) and spec.get("triage", "off") in ("shadow", "on"):
+        from kernel import triage  # 分诊 Agent（ADR-0022）
+        return triage.TriageDecisionMaker(k.kernel_dir, spec, lambda a, kind, matter: k._triage(a, kind, matter))
+    return dm
 
 
 # ====================================================================== 批准与锁定（内核存储）
@@ -353,6 +359,10 @@ def pending_resume(k, a: dict) -> dict | None:
         last["answer"] = answer
         k.record.event("question_answered", a["id"], role=last["role"], session=last.get("session"),
                        answer=brief(answer, 500))
+        item = c.get("item")
+        if item and a.get("phase", "work") == "work":
+            _trace(k, a, item["number"], _key(a, "question", len(c["history"]) - 1),
+                   f"实例的提问：{brief(last['question'], 150)}", None, answer)
         if a.get("phase", "work") == "work":  # 记在 Run 上：之后给两方的材料里都附上（交回重做也不丢）
             a.setdefault("answers", []).append({"role": last["role"], "question": last["question"],
                                                 "answer": answer})
@@ -369,7 +379,97 @@ def _ask(k, a: dict, question: str) -> str:
     c = _ctx(a)
     item = c.get("item")
     context = f"工作项 #{item['number']}" if item else brief(c["request"], 200)
-    return decision_maker(k).ask(question, context, _key(a, "question", len(c["history"]) - 1))
+    role = c["history"][-1].get("role", "")
+    landscape, _ = _landscape(k, a["id"], item["number"] if item else None)
+    matter = "\n\n".join([
+        "问题类别：Run 中途提问（由内核标明）。",
+        f"提问的是：{'动手方' if role == 'implementer' else '把关方' if role == 'reviewer' else role}（第 {a['number']} 次 Run）",
+        f"提问原文：\n{question}",
+        (f"被问的那张单 #{item['number']} 的正文原文（锁定的内容）：\n{item.get('title', '')}\n\n{item.get('body', '')}"
+         if item else f"这次 Run 的需求（没有对应的工作项）：{c['request']}"),
+        f"来源 Run 的状态：第 {a['number']} 次 Run，{run_state(a)}。",
+        landscape,
+        "以上事实以内核递的为准。"])
+    return decision_maker(k).ask(question, context, _key(a, "question", len(c["history"]) - 1), attempt=a,
+                                 screen=question, matter=matter)
+
+
+RUN_STATE_PLAIN = {"landed": "已换上", "failed": "失败", "abandoned": "被放弃", "running": "进行中（还没换上）"}
+
+
+def run_state(o: dict | None) -> str:
+    """一次 Run 的状态，给分诊 Agent 看的四种：已换上 / 失败 / 被放弃 / 进行中。"""
+    if o is None:
+        return "（内核这里没有这次 Run 的记录）"
+    if o["status"] in ("failed", "abandoned"):
+        return RUN_STATE_PLAIN[o["status"]]
+    return RUN_STATE_PLAIN["running" if unfinished(o) else "landed"]
+
+
+def _landscape(k, source: str | None, exclude: int | None = None) -> tuple[str, dict[int, str]]:
+    """给分诊 Agent 的材料（它在沙箱里读不到 GitHub，一律由内核递进去，ADR-0022）：
+    当前未关闭的工作项（编号、标题、状态），和同一来源 Run 此前提过的后续单。返回（文字, {编号: 状态}）。"""
+    try:
+        issues = channel(k).list_issues()
+    except ConfigError as e:
+        return f"当前未关闭的工作项：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）", {}
+    items = Items(k.kernel_dir).load()
+    busy = {(o.get("item") or {}).get("number") for o in k._attempts() if unfinished(o)}
+
+    def state(i: dict) -> str:
+        if i["state"] != "open":
+            return "已关闭"
+        if i["number"] in busy:
+            return "进行中"
+        if items.get(str(i["number"]), {}).get("approved"):
+            return "已批准、排队"
+        return "等分诊" if "needs-triage" in i["labels"] else "开着、未批准"
+    open_items = {i["number"]: state(i) for i in issues if i["state"] == "open" and i["number"] != exclude}
+    titles = {i["number"]: i for i in issues}
+    lines = ["当前未关闭的工作项（编号、标题、状态）："]
+    lines += [f"- #{n} {titles[n]['title']}（{st}）" for n, st in sorted(open_items.items())][:80] or ["- （没有）"]
+    if source:
+        mine = sorted(n for n, src in filed_by(k).items() if src == source and n != exclude)
+        lines += ["", "同一来源 Run 此前提过的后续单："]
+        lines += [f"- #{n} {titles[n]['title'] if n in titles else ''}（{state(titles[n]) if n in titles else '查不到'}）"
+                  for n in mine] or ["- （没有）"]
+    return "\n".join(lines), open_items
+
+
+KERNEL_PATH = re.compile(r"[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+|[A-Za-z0-9_\-]+\.(?:py|md|json|sh|toml)")
+
+
+def kernel_paths(text: str) -> list[str]:
+    """文字里写明的文件路径中，落在内核范围（ownership.is_kernel）的。"""
+    out = []
+    for m in KERNEL_PATH.findall(text or ""):
+        rel = m.strip("./`'\"（）()，。")
+        if rel and ownership.is_kernel(rel) and rel not in out:
+            out.append(rel)
+    return out
+
+
+def _trace(k, a: dict, n: int, key: str, what: str, ok: bool | None, note: str) -> None:
+    """每个决定都在工作项上留痕（ADR-0022）：决定方在待办里答的、分诊 Agent 直接定的，由内核写成一条评论。
+    假决定方按剧本答的不写。评论发不出去就记进待补做清单。"""
+    dm = decision_maker(k)
+    who = dm.decided_by(key) if hasattr(dm, "decided_by") else None
+    if who is None:
+        return
+    verdict = "" if ok is None else ("批准" if ok else "不批准")
+    if who == "triage":
+        p = (dm.record_for(key) or {}).get("proposal") or {}
+        text = (f"分诊 Agent（代决定方）对「{what}」的决定：{p.get('decision_text', verdict)}\n"
+                f"规则：{p.get('rule', '')}\n理由：{p.get('reason', '')}\n"
+                "（决定方不同意可以 `sia overrule` 改判。）")
+    else:
+        text = (f"决定方对「{what}」的决定：{verdict or '回答'}\n"
+                + (f"说明：{note}" if note else "说明：（决定方没有写说明）"))
+    try:
+        channel(k).comment(n, text)
+    except ConfigError as e:
+        todo_add(k, {"op": "comment", "issue": n, "body": text, "attempt": a["id"]}, e)
+    k.record.event("decision_traced", a["id"], issue=n, by=who, what=what)
 
 
 # ====================================================================== 内核操作
@@ -452,7 +552,8 @@ def _op_submit_spec(k, a, op):
     if item:
         body = f"Part of #{item['number']}\n\n{body}"
     n = _once(k, a, "issue", lambda: gh.create_issue(title, body, labels=("sia-spec",)))
-    ok, note = dm.approve("规格", f"#{n} {title}\n\n{body}", _key(a, "spec"))
+    ok, note = dm.approve("规格", f"#{n} {title}\n\n{body}", _key(a, "spec"), issue=n)
+    _once(k, a, "trace", lambda: _trace(k, a, n, _key(a, "spec"), f"规格 #{n}", ok, note))
     if ok:
         items = Items(k.kernel_dir)
         version = items.lock(n, title, body, "决定方批准规格")
@@ -486,7 +587,8 @@ def _op_submit_tickets(k, a, op):
             title, f"Part of #{parent}\n\n{body}", labels=("sia-ticket",),
             blocked_by=tuple(keys[d] for d in deps)))
     listing = "\n".join(f"#{keys[key]} {title}" for key, title, _, _ in plan)
-    ok, note = dm.approve("任务单", f"规格 #{parent} 拆出的任务单：\n{listing}", _key(a, "tickets"))
+    ok, note = dm.approve("任务单", f"规格 #{parent} 拆出的任务单：\n{listing}", _key(a, "tickets"), issue=parent)
+    _once(k, a, "trace", lambda: _trace(k, a, parent, _key(a, "tickets"), f"规格 #{parent} 拆出的任务单", ok, note))
     if ok:
         for key, *_ in plan:
             _approve_and_lock(k, gh, keys[key], "决定方批准任务单", a["id"])
@@ -508,7 +610,9 @@ def _op_amend(k, a, op):
     if not isinstance(reason, str) or not reason.strip():
         k.record.event("amend_refused", a["id"], issue=n, why="没有理由")
         return False, {"issue": n}, f"修改锁定的任务单 #{n} 必须写明理由；没有理由，内核不转交决定方。"
-    ok, note = dm.approve("修改已锁定的任务单", f"#{n} 修改理由：{reason}\n\n修改后：\n{body}", _key(a, "amend"))
+    ok, note = dm.approve("修改已锁定的任务单", f"#{n} 修改理由：{reason}\n\n修改后：\n{body}", _key(a, "amend"),
+                          issue=n)
+    _once(k, a, "trace", lambda: _trace(k, a, n, _key(a, "amend"), f"修改已锁定的 #{n}", ok, note))
     if not ok:
         k.record.event("amend_rejected", a["id"], issue=n, reason=reason, note=note)
         return False, {"issue": n, "approved": False, "note": note}, f"决定方没有批准对 #{n} 的修改：{note}"
@@ -539,17 +643,67 @@ def _op_suggest_label(k, a, op):
     _once(k, a, "comment", lambda: gh.comment(n, f"把关方的分诊建议：{label}。{note}"))
     applied = True
     if label == READY:
-        # 第一级闸门期间，改成 ready-for-agent 必须经决定方批准。
-        applied, dm_note = decision_maker(k).approve("把工作项标成 ready-for-agent", f"#{n}：{note}",
-                                                     _key(a, "label"))
+        # 第一级闸门期间，改成 ready-for-agent 必须经决定方批准（或分诊 Agent 代批，ADR-0022）。
+        key = _key(a, "label")
+        issue = gh.get_issue(n) or {}
+        source = filed_by(k).get(n) or Items(k.kernel_dir).get(n).get("source")
+        mine = source == a["id"]
+        src = next((o for o in k._attempts() if o["id"] == source), None)
+        landscape, open_items = _landscape(k, source, n)
+        touched = kernel_paths(note)
+        matter = "\n\n".join([
+            "问题类别：批不批（把关方建议把这张后续单标成 ready-for-agent；由内核标明）。",
+            f"被问的那张单 #{n} 的标题：{issue.get('title', '')}",
+            f"#{n} 的正文原文：\n{issue.get('body', '')}",
+            f"把关方建议原文：\n{note}",
+            (f"来源 Run 的状态：第 {src['number']} 次 Run（{source}），{run_state(src)}。" if src else
+             "来源 Run 的状态：查不到这张单是哪次 Run 提的。")
+            + ("这次建议就是这次 Run 提的；批准后要等它换上才会被派（规则 D）。" if mine else ""),
+            landscape,
+            "以上事实以内核递的为准；把关方建议里对来源状态等事实的自述不作数。"])
+        escalate = ("要批准的工作项不是这次 Run 提的，由人决定" if not mine else
+                    f"把关方建议里写明会动内核的文件（{'、'.join(touched[:5])}），由人决定" if touched else "")
+        applied, dm_note = decision_maker(k).approve(
+            "把工作项标成 ready-for-agent", f"#{n}：{note}", key, attempt=a, issue=n, escalate=escalate,
+            screen=f"{issue.get('title', '')}\n{note}", matter=matter, open_items=open_items)
+        _once(k, a, "trace", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
         if applied:
             _approve_and_lock(k, gh, n, "决定方批准分诊建议", a["id"])
         else:
             k.record.event("label_rejected", a["id"], issue=n, label=label, note=dm_note)
+            _settle_rejected(k, a, n, key)
     else:
         gh.add_label(n, label)
     return True, {"issue": n, "label": label, "applied": applied}, \
         f"#{n} 的分诊建议 {label} " + ("已生效。" if applied else "未获决定方批准，没有生效。")
+
+
+def _settle_rejected(k, a: dict, n: int, key: str) -> None:
+    """分诊 Agent 直接定了的"不批准并关掉"和"并入 #N"，由内核执行（决定方仍可改判，改判时请手动重开）。
+    并入：把这张单的正文照抄追加进 #N（#N 锁定过的，按追加后的内容重新锁定），再关掉这张并注明。"""
+    dm = decision_maker(k)
+    rec = dm.record_for(key) if hasattr(dm, "record_for") else None
+    if not rec or (rec.get("final") or {}).get("by") != "triage":
+        return
+    p = rec.get("proposal") or {}
+    gh = channel(k)
+    if p.get("reject_kind") == "close":
+        _once(k, a, "close", lambda: gh.close(n, ""))
+    elif p.get("decision") == "merge":
+        into = p["into"]
+
+        def merge() -> bool:
+            target, mine = gh.get_issue(into), gh.get_issue(n) or {}
+            body = f"{target['body']}\n\n---\n并入 #{n}（分诊 Agent，{p.get('rule', '')}）：{mine.get('title', '')}\n\n" \
+                   f"{mine.get('body', '')}"
+            gh.edit_body(into, body)
+            if Items(k.kernel_dir).get(into).get("lock"):
+                version = Items(k.kernel_dir).lock(into, target["title"], body, f"并入 #{n}")
+                k.record.event("item_locked", a["id"], issue=into, version=version, reason=f"并入 #{n}")
+            return True
+        _once(k, a, "merge", merge)
+        _once(k, a, "close", lambda: gh.close(n, f"已并入 #{into}（分诊 Agent 的决定）。"))
+        k.record.event("item_merged", a["id"], issue=n, into=into)
 
 
 def _op_open_pr(k, a, op):
@@ -902,6 +1056,8 @@ def catch_up(k) -> int:
                     gh.close(t["issue"], f"SIA 完成了这一项（{t.get('attempt')}），补关。")
                 elif t["op"] == "add_label" and issue and t["label"] not in issue["labels"]:
                     gh.add_label(t["issue"], t["label"])
+                elif t["op"] == "comment" and issue:
+                    gh.comment(t["issue"], t["body"])
             except ConfigError as e:
                 left.append({**t, "error": brief(str(e), 300)})
                 continue
@@ -914,7 +1070,8 @@ def todo_text(k) -> str:
     left = todo_list(k)
     if not left:
         return ""
-    what = "、".join(f"#{t['issue']} {'关单' if t['op'] == 'close' else '加标签 ' + t.get('label', '')}" for t in left)
+    plain = {"close": "关单", "comment": "留言"}
+    what = "、".join(f"#{t['issue']} {plain.get(t['op']) or '加标签 ' + t.get('label', '')}" for t in left)
     return f"GitHub 上还有 {len(left)} 件收尾没补成（{what}），SIA 会自己接着补。"
 
 

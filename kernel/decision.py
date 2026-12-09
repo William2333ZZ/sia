@@ -68,14 +68,14 @@ class FakeDecisionMaker(_Channel):
         self.state.write_text(json.dumps(used))
         return script[i] if i < len(script) else None
 
-    def ask(self, question: str, context: str, key: str) -> str:
+    def ask(self, question: str, context: str, key: str, **_) -> str:
         answer = self._next("answers")
         if answer is None:
             answer = self.spec.get("default_answer", DEFAULT_ANSWER)
         self._log(kind="question", context=context, question=question, answer=answer)
         return str(answer)
 
-    def approve(self, what: str, content: str, key: str) -> tuple[bool, str]:
+    def approve(self, what: str, content: str, key: str, **_) -> tuple[bool, str]:
         verdict = self._next("approvals")
         if isinstance(verdict, dict):
             ok, note = bool(verdict.get("approve")), str(verdict.get("note", ""))
@@ -83,6 +83,9 @@ class FakeDecisionMaker(_Channel):
             ok, note = (True if verdict is None else bool(verdict)), ""
         self._log(kind="approval", what=what, content=content, approved=ok, note=note)
         return ok, note
+
+    def decided_by(self, key: str) -> str | None:
+        return None  # 假决定方按剧本答，不留痕
 
     def open_items(self, attempt: str | None = None) -> list[dict]:
         return []
@@ -132,14 +135,20 @@ class CommandLineDecisionMaker(_Channel):
         verb = "回答" if kind == "question" else "批准"
         raise Waiting(f"SIA 在等决定方{verb}第 {item['number']} 项：{brief(_headline(item), 120)}")
 
-    def ask(self, question: str, context: str, key: str) -> str:
+    def ask(self, question: str, context: str, key: str, **_) -> str:
         item = self._settled(key, "question", {"question": question, "context": context,
                                                 "attempt": key.split(":")[0]})
         return item["answer"]
 
-    def approve(self, what: str, content: str, key: str) -> tuple[bool, str]:
-        item = self._settled(key, "approval", {"what": what, "content": content, "attempt": key.split(":")[0]})
+    def approve(self, what: str, content: str, key: str, issue: int | None = None, **_) -> tuple[bool, str]:
+        item = self._settled(key, "approval", {"what": what, "content": content, "attempt": key.split(":")[0],
+                                               "issue": issue})
         return bool(item["approved"]), item.get("note", "")
+
+    def decided_by(self, key: str) -> str | None:
+        """这件事是决定方在待办里答的："human"；还没答：None。"""
+        item = next((i for i in self._load()["items"] if i["key"] == key), None)
+        return "human" if item and item["status"] == "answered" else None
 
     def open_items(self, attempt: str | None = None) -> list[dict]:
         return [i for i in self._load()["items"]
@@ -217,6 +226,9 @@ def from_config(raw: dict, kernel_dir: Path) -> DecisionMaker:
     spec = raw.get("decision_maker") if isinstance(raw, dict) else None
     kind = spec.get("kind") if isinstance(spec, dict) else None
     if kind == "cli":
+        if spec.get("triage", "off") not in ("off", "shadow", "on"):
+            raise ConfigError(f"内核配置 decision_maker.triage 写的是 {spec.get('triage')!r}，只能是 \"off\"（不用分诊 Agent）、"
+                              "\"shadow\"（只给建议，由你拍板）或 \"on\"（它的决定直接生效，上交类除外）。")
         return CommandLineDecisionMaker(kernel_dir)
     if kind == "fake":
         return FakeDecisionMaker(spec, kernel_dir)
