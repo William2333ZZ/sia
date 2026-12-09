@@ -9,10 +9,12 @@
 
 内核与 SIA 可改部分之间的边界就是第 1 步的这道进程边界：编排方案只能经标准输入/输出
 收发一段 JSON，拿不到内核的任何对象，也写不到内核存储。
-协议（任务单 #14 实现真正的编排方案时预期会扩充）：
-  输入  {"request": 改进需求, "history": [{"role", "ok", "output"}, ...]}
-  输出  {"next": {"role": "implementer"|"reviewer", "prompt": "..."}}
+协议（任务单 #14 扩充，详见 kernel/workflow_host.py）：
+  输入  {"mode": "work", "request": 改进需求, "item": 工作项, "history": [{"role", "ok", "output", ...}, ...]}
+  输出  {"next": {"role": "implementer"|"reviewer", "prompt": "...", "step": "..."}}
+     或 {"kernel": {"op": ..., ...}}（内核操作：审查副本、提交批准、GitHub 通道）
      或 {"done": {"ok": true|false, "summary": "..."}}
+提问通道、锁定核对、审查副本、持续运行（`sia serve`）都在 kernel/workflow_host.py。
 
 主目录布局（<home>）：
   kernel/config.json         用户本人填写的内核配置（含三项资源上限）
@@ -37,7 +39,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, launcher, limits
+from kernel import agents, launcher, limits, workflow_host
 from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration, usd
 
 REPO = Path(__file__).resolve().parent.parent
@@ -141,28 +143,48 @@ class Kernel:
         try:
             cfg, adapter = self._config()
             self._lock()
-            self._recover()
-            for a in self._attempts():
-                if a["status"] == "running":
-                    raise Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试还在进行。")
-                if a["status"] in PENDING:
-                    raise Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试停在半路，"
-                                  "请先用 `sia resume` 续做，或用 `sia abandon` 放弃。")
-            if self._total_spent() >= cfg.limits.total_usd:
-                raise Refused(f"SIA 没有开始新的尝试：累计花费已经到了上限（已花 {usd(self._total_spent())}，"
-                              f"上限 {usd(cfg.limits.total_usd)}）。要继续，请先调高 total_usd。")
+            self._preflight(cfg)
         except (limits.ConfigError, Refused) as e:
             self.record.event("start_refused", None, request=request, reason=str(e))
             return EXIT_REFUSED, str(e)
+        return self._start(request, cfg, adapter)
+
+    def serve(self) -> tuple[int, str]:
+        """持续运行：按依赖关系一项接一项做决定方批准的工作，没有可做的就停下报告（任务单 #14）。"""
+        return workflow_host.serve(self)
+
+    def approve(self, numbers: list[int]) -> tuple[int, str]:
+        """决定方批准并锁定工作项。"""
+        try:
+            ok, text = workflow_host.approve(self, numbers)
+        except limits.ConfigError as e:
+            return EXIT_REFUSED, str(e)
+        return (EXIT_OK if ok else EXIT_REFUSED), text
+
+    def _preflight(self, cfg: limits.KernelConfig) -> None:
+        self._recover()
+        for a in self._attempts():
+            if a["status"] == "running":
+                raise Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试还在进行。")
+            if a["status"] in PENDING:
+                raise Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试停在半路，"
+                              "请先用 `sia resume` 续做，或用 `sia abandon` 放弃。")
+        if self._total_spent() >= cfg.limits.total_usd:
+            raise Refused(f"SIA 没有开始新的尝试：累计花费已经到了上限（已花 {usd(self._total_spent())}，"
+                          f"上限 {usd(cfg.limits.total_usd)}）。要继续，请先调高 total_usd。")
+
+    def _start(self, request: str, cfg: limits.KernelConfig, adapter, item: dict | None = None) -> tuple[int, str]:
         number = len(self._attempts()) + 1
         attempt_id = f"a-{number:04d}"
         a = {"id": attempt_id, "number": number, "request": request, "status": "running",
              "reason": "", "spent_usd": "0", "active_seconds": 0.0, "resumes": 0, "calls": [],
-             "history": [], "supervisor_pid": None, "agent_pgid": None,
+             "history": [], "supervisor_pid": None, "agent_pgid": None, "item": item,
              "workspace": str(self.home / "work" / attempt_id)}
         for zone in ("impl", "review"):
             (Path(a["workspace"]) / zone).mkdir(parents=True)
-        self.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"])
+        workflow_host.prepare_workspace(self, a)
+        self.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"],
+                          item=item["number"] if item else None)
         return self._drive(a, cfg, adapter)
 
     def resume(self) -> tuple[int, str]:
@@ -263,7 +285,8 @@ class Kernel:
             if time_left() <= 0:
                 status, reason = "limit_reached", self._time_reason(lim)
                 break
-            step, err = self._ask_orchestrator(a, cfg, time_left)
+            resumed = workflow_host.pending_resume(a)  # 提问通道：回答交回同一会话，不问编排方案
+            step, err = ({"next": resumed}, "") if resumed else self._ask_orchestrator(a, cfg, time_left)
             if err == "stopped":
                 status, reason = "stopped", STOPPED_REASON
                 break
@@ -277,19 +300,35 @@ class Kernel:
                 ok = bool(step["done"].get("ok"))
                 status = "succeeded" if ok else "failed"
                 reason = brief(step["done"].get("summary", ""), 500)
+                gate = workflow_host.done_gate(self, a) if ok else ""  # 底线：有改动就必须审查通过
+                if gate:
+                    status, reason = "failed", gate
+                    self.record.event("done_refused", a["id"], reason=gate)
                 break
+            if "kernel" in step:
+                a["history"].append(workflow_host.kernel_op(self, a, step["kernel"]))
+                self._save(a)
+                continue
             budget = money_left()
             if budget <= 0:
                 status, reason = "limit_reached", self._money_reason(a, lim)
                 break
             role, prompt = step["next"]["role"], step["next"]["prompt"]
-            ending, result, seconds = self._call_agent(a, adapter, role, prompt, budget, cfg, time_left)
+            refusal = workflow_host.check_before_call(self, a, step["next"])
+            if refusal:
+                status, reason = "failed", refusal
+                break
+            ending, result, seconds, inst_dir = self._call_agent(a, adapter, role, prompt, budget, cfg,
+                                                                 time_left, step["next"].get("_resume"))
             a["spent_usd"] = str(Decimal(a["spent_usd"]) + result.cost_usd)
             a["calls"].append({"role": role, "outcome": ending, "cost_usd": str(result.cost_usd),
                                "seconds": round(seconds, 2), "max_budget_usd": str(budget)})
             if ending not in ("stopped", "time_limit"):
                 # 被叫停或被时长上限打断的调用只记账，不交给编排方案；续做时重做这一步。
-                a["history"].append({"role": role, "ok": ending == "ok", "output": result.output})
+                entry = {"step": step["next"].get("step", ""), "role": role, "ok": ending == "ok",
+                         "output": result.output}
+                entry.update(workflow_host.after_call(self, a, role, ending, result.session_id, inst_dir))
+                a["history"].append(entry)
             self._save(a)
             self.record.event("call_finished", a["id"], role=role, outcome=ending,
                               cost_usd=str(result.cost_usd), seconds=round(seconds, 2),
@@ -390,17 +429,23 @@ class Kernel:
         proc.wait()
 
     def _call_agent(self, a: dict, adapter: agents.Adapter, role: str, prompt: str, budget: Decimal,
-                    cfg: limits.KernelConfig, time_left) -> tuple[str, agents.CallOutcome, float]:
-        inst = self._new_instance(a, role)
+                    cfg: limits.KernelConfig, time_left, resume: dict | None = None
+                    ) -> tuple[str, agents.CallOutcome, float, Path]:
+        if resume:  # 续接会话：复用同一个实例状态目录（会话记录在那里）
+            inst = launcher.Instance(role, Path(a["workspace"]), Path(resume["state_dir"]))
+        else:
+            inst = self._new_instance(a, role)
         self.record.event("call_started", a["id"], role=role, adapter=adapter.name,
-                          max_budget_usd=str(budget), prompt=brief(prompt))
+                          max_budget_usd=str(budget), prompt=brief(prompt),
+                          resume=resume["session"] if resume else None)
         started = time.monotonic()
-        kind, stdout, code = self._run_process(a, inst, adapter.argv(inst, prompt, budget), None,
-                                               cfg.call_timeout_seconds, time_left)
+        kind, stdout, code = self._run_process(
+            a, inst, adapter.argv(inst, prompt, budget, resume["session"] if resume else None), None,
+            cfg.call_timeout_seconds, time_left)
         result = adapter.parse(stdout, code)
         if kind == "finished":
             kind = "ok" if result.ok else "error"
-        return kind, result, time.monotonic() - started
+        return kind, result, time.monotonic() - started, inst.state_dir
 
     def _ask_orchestrator(self, a: dict, cfg: limits.KernelConfig, time_left) -> tuple[dict | None, str]:
         inst = self._new_instance(a, launcher.ORCHESTRATOR)
@@ -409,7 +454,7 @@ class Kernel:
                         ignore=shutil.ignore_patterns("__pycache__"))
         boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
                 "runpy.run_module('sia.orchestrate', run_name='__main__')")
-        request = json.dumps({"request": a["request"], "history": a["history"]}, ensure_ascii=False)
+        request = json.dumps(workflow_host.orchestrator_input(a), ensure_ascii=False)
         kind, stdout, code = self._run_process(a, inst, [sys.executable, "-I", "-c", boot, str(code_root)],
                                                request, ORCHESTRATOR_TIMEOUT_SECONDS, time_left)
         if kind in ("stopped", "time_limit"):
@@ -422,9 +467,11 @@ class Kernel:
             return None, f"编排方案没有给出能看懂的下一步（退出码 {code}）。"
         nxt = step.get("next") if isinstance(step, dict) else None
         if isinstance(nxt, dict) and nxt.get("role") in launcher.ROLES and isinstance(nxt.get("prompt"), str):
-            return step, ""
+            return {"next": workflow_host.sanitize_next(a, nxt)}, ""
         if isinstance(step, dict) and isinstance(step.get("done"), dict):
             return step, ""
+        if isinstance(step, dict) and isinstance(step.get("kernel"), dict):
+            return {"kernel": step["kernel"]}, ""
         return None, "编排方案给出的下一步格式不对，或者指定了不存在的角色。"
 
 

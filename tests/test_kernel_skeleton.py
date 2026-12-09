@@ -29,6 +29,8 @@ SIA = [sys.executable, str(REPO / "bin" / "sia")]
 
 # 测试用的临时上限（只存在于临时目录，不写进仓库的任何配置）。
 LIMITS = {"per_attempt_usd": 1.0, "per_attempt_minutes": 5, "total_usd": 10.0}
+# 内核骨架的测试用"动手方一遍、把关方一遍"的固定编排方案（任务单 #12 的占位），只看内核的约束线。
+ONE_PASS_ORCHESTRATOR = REPO / "tests" / "fixtures" / "one_pass_orchestrator"
 
 
 class Home:
@@ -50,6 +52,7 @@ class Home:
                      **extra) -> None:
         cfg = {"limits": dict(LIMITS if limits is None else limits),
                "agent": {"adapter": "fake", "behaviors": behaviors or {}}}
+        cfg.setdefault("sia_code_dir", str(ONE_PASS_ORCHESTRATOR))
         cfg.update(extra)
         self.config.parent.mkdir(parents=True, exist_ok=True)
         self.config.write_text(json.dumps(cfg, ensure_ascii=False))

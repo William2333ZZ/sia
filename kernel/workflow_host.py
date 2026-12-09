@@ -1,0 +1,585 @@
+"""工作流宿主（受保护的内核，任务单 #14）：编排方案要用、但 SIA 自己不能掌握的那些事。
+
+编排方案（sia/workflow.py，SIA 可改部分）只决定"下一步让谁用哪个技能做什么"；凡是要守住
+不变量的事都在这里，由内核执行：
+
+- 提问通道：实例把问题写到自己区域里的约定位置 `.sia/question.md` 后结束本轮；内核把问题
+  经决定方通道（kernel/decision.py）转给决定方，再用 `--resume <会话>` 把回答交回同一会话。
+- 锁定：决定方批准的工作项、规格、任务单都在内核存储里留一份锁定内容；动手方开工前，内核
+  核对 GitHub 上的内容和锁定内容一致，不一致就不开工。锁定后要改，必须附理由并经决定方
+  重新批准。第一级闸门期间，标成 ready-for-agent 必须经决定方批准。
+- 审查副本：把关方的 code-review 在内核准备的副本上进行。副本只有两个提交——"基线"和
+  "任务单 #N"，作者和时间固定；不带动手方的 .sia/（计划、笔记、结论）、提交说明和 PR 描述，
+  也不带尝试序号。
+- 持续运行：决定方批准的工作，按依赖关系一项接一项做；没有可做的就停下、报告、等待。
+- 对 GitHub 的操作全部经 kernel/github_channel.py。
+
+编排协议在任务单 #12 的基础上扩充（内核校验每一个字段，编排方案的输出一律不可信）：
+  输入  {"mode": "work", "request", "item": 工作项或 null, "history": [...]}
+  输出  {"next": {"role", "prompt", "step"}} | {"kernel": {"op", "step", ...}} | {"done": {"ok", "summary"}}
+history 里每一项：智能体调用 {"step", "role", "ok", "output", "result"(.sia/result.json), "question"?, "answer"?}；
+内核操作 {"step", "kernel": op, "ok", "data", "output"}。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+from kernel import decision, github_channel
+from kernel.limits import ConfigError
+from kernel.records import brief, now
+
+READY = "ready-for-agent"
+FAILED_LABEL = "sia-failed"
+TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfix")
+QUESTION_FILE = ".sia/question.md"
+RESULT_FILE = ".sia/result.json"
+REVIEW_COPY_DIR = "copy"
+# 审查副本里不带的东西：git 历史、动手方自己的 .sia/（计划、笔记、结论）、假智能体的调用记录。
+REVIEW_COPY_EXCLUDE = (".git", ".sia", "fake-calls.jsonl")
+MAX_TEXT = 200_000
+FIXED_GIT_DATE = "2000-01-01T00:00:00+0000"
+
+
+# ====================================================================== 配置与通道
+
+
+def _raw_config(k) -> dict:
+    try:
+        raw = json.loads(k.config_file.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def channel(k) -> github_channel.GitHubChannel:
+    return github_channel.from_config(_raw_config(k), k.kernel_dir)
+
+
+def decision_maker(k) -> decision.FakeDecisionMaker:
+    return decision.from_config(_raw_config(k), k.kernel_dir)
+
+
+# ====================================================================== 批准与锁定（内核存储）
+
+
+class Items:
+    """kernel/state/items.json：{编号: {"approved": bool, "lock": {...} | None}}。只有内核写。"""
+
+    def __init__(self, kernel_dir: Path) -> None:
+        self.file = kernel_dir / "state" / "items.json"
+
+    def load(self) -> dict:
+        return json.loads(self.file.read_text()) if self.file.exists() else {}
+
+    def _write(self, data: dict) -> None:
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+        tmp.replace(self.file)
+
+    def get(self, n: int) -> dict:
+        return self.load().get(str(n), {"approved": False, "lock": None})
+
+    def lock(self, n: int, title: str, body: str, reason: str) -> int:
+        data = self.load()
+        item = data.setdefault(str(n), {"approved": False, "lock": None})
+        version = (item["lock"] or {}).get("version", 0) + 1
+        history = (item["lock"] or {}).get("history", [])
+        item["lock"] = {"version": version, "title": title, "body": body, "locked_at": now(),
+                        "history": history + [{"version": version, "reason": reason, "at": now()}]}
+        self._write(data)
+        return version
+
+    def set_approved(self, n: int, approved: bool) -> None:
+        data = self.load()
+        data.setdefault(str(n), {"approved": False, "lock": None})["approved"] = approved
+        self._write(data)
+
+
+def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None) -> None:
+    """决定方已经批准：锁定当前内容、记为已批准、标 ready-for-agent。"""
+    issue = gh.get_issue(n)
+    items = Items(k.kernel_dir)
+    version = items.lock(n, issue["title"], issue["body"], why)
+    items.set_approved(n, True)
+    k.record.event("item_locked", attempt, issue=n, version=version, reason=why)
+    gh.add_label(n, READY)
+    k.record.event("item_approved", attempt, issue=n)
+
+
+def approve(k, numbers: list[int]) -> tuple[bool, str]:
+    """决定方的命令 `sia approve N ...`：批准并锁定这些工作项。"""
+    gh = channel(k)
+    lines = []
+    for n in numbers:
+        issue = gh.get_issue(n)
+        if issue is None or issue["state"] != "open":
+            return False, f"没有批准：#{n} 不存在或已经关闭。"
+    for n in numbers:
+        gh.remove_label(n, FAILED_LABEL)
+        _approve_and_lock(k, gh, n, "决定方批准", None)
+        lines.append(f"#{n} 已批准并锁定。")
+    return True, "\n".join(lines)
+
+
+def lock_problem(k, gh, n: int) -> str:
+    """动手方开工前的核对：返回不能开工的原因（大白话），没问题返回空串。"""
+    item = Items(k.kernel_dir).get(n)
+    lock = item.get("lock")
+    if not item.get("approved") or not lock:
+        return f"任务单 #{n} 还没有经决定方批准并锁定，动手方不开工。"
+    issue = gh.get_issue(n)
+    if issue is None or issue["body"] != lock["body"]:
+        return (f"任务单 #{n} 在锁定之后被改过，但没有附理由、也没有经决定方重新批准；"
+                "动手方不开工，这一项按失败收尾。")
+    return ""
+
+
+# ====================================================================== 尝试开始时
+
+
+def prepare_workspace(k, a: dict) -> None:
+    """记下实现区的起点（基线）：内核存储里留一份，实现区里建 git 仓库并提交"基线"。
+
+    这一步在任何智能体运行之前做，所以内核只在自己刚建好的目录里运行 git。之后内核不再在
+    实现区里运行 git（那里的 .git 由动手方掌握，钩子和配置都可能被改）。
+    实现区的内容目前是空的；版本库（任务单 #13）会把当前运行版本复制进来。"""
+    impl = Path(a["workspace"]) / "impl"
+    base = _baseline_dir(k, a)
+    if base.exists():
+        shutil.rmtree(base)
+    shutil.copytree(impl, base, symlinks=True)
+    _git(impl, "init", "-q")
+    _git(impl, "add", "-A", "-f")
+    _git(impl, "commit", "-q", "--allow-empty", "-m", "基线")
+
+
+def _baseline_dir(k, a: dict) -> Path:
+    return k.kernel_dir / "state" / "baselines" / a["id"]
+
+
+def _git(cwd: Path, *args: str) -> None:
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(cwd), "LANG": "en_US.UTF-8",
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_AUTHOR_NAME": "SIA", "GIT_AUTHOR_EMAIL": "sia@localhost",
+           "GIT_COMMITTER_NAME": "SIA", "GIT_COMMITTER_EMAIL": "sia@localhost",
+           "GIT_AUTHOR_DATE": FIXED_GIT_DATE, "GIT_COMMITTER_DATE": FIXED_GIT_DATE}
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                    "-c", "init.defaultBranch=main", "-c", "core.fsmonitor=false", *args],
+                   cwd=cwd, env=env, check=True, capture_output=True)
+
+
+# ====================================================================== 编排方案的输入
+
+
+def orchestrator_input(a: dict) -> dict:
+    history = [{key: v for key, v in h.items() if key not in ("state_dir",)} for h in a["history"]]
+    return {"mode": "work", "request": a["request"], "item": a.get("item"), "history": history}
+
+
+def sanitize_next(a: dict, nxt: dict) -> dict:
+    """编排方案给的下一步只取这几个字段。"continue": true 表示接着这一方最近的会话做（例如把下一个
+    技能的斜杠命令送进同一会话）；接哪个会话、用哪个状态目录由内核从自己的记录里找，编排方案
+    给不了路径。"""
+    step = nxt.get("step")
+    out = {"role": nxt["role"], "prompt": nxt["prompt"], "step": step if isinstance(step, str) else ""}
+    if nxt.get("continue") is True:
+        for h in reversed(a["history"]):
+            if h.get("role") == nxt["role"] and h.get("session") and h.get("state_dir"):
+                out["_resume"] = {"session": h["session"], "state_dir": h["state_dir"]}
+                break
+    return out
+
+
+# ====================================================================== 智能体调用前后
+
+
+def check_before_call(k, a: dict, nxt: dict) -> str:
+    if nxt["role"] != "implementer" or not a.get("item"):
+        return ""
+    return lock_problem(k, channel(k), a["item"]["number"])
+
+
+def _zone(a: dict, role: str) -> Path:
+    return Path(a["workspace"]) / ("impl" if role == "implementer" else "review")
+
+
+def _take(zone: Path, rel: str) -> str | None:
+    """读出并删掉区域里约定位置的一个文件。不跟随符号链接，只认普通文件（智能体可能想借内核
+    之手读别处的文件）。读的时候智能体已经结束，所以没有竞争。"""
+    d = zone / ".sia"
+    try:
+        if not stat.S_ISDIR(os.lstat(d).st_mode):
+            return None
+        p = zone / rel
+        st = os.lstat(p)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        os.unlink(p)
+        return None
+    fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        data = f.read(MAX_TEXT)
+    os.unlink(p)
+    return data.decode("utf-8", "replace")
+
+
+def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path) -> dict:
+    """读出智能体的结构化结论和问题；有问题就经决定方通道拿到回答。返回要并进 history 的字段。"""
+    zone = _zone(a, role)
+    extra: dict = {"session": session, "state_dir": str(state_dir)}
+    raw = _take(zone, RESULT_FILE)
+    try:
+        extra["result"] = json.loads(raw) if raw else None
+    except json.JSONDecodeError:
+        extra["result"] = None
+    question = _take(zone, QUESTION_FILE)
+    if ending != "ok" or not question:
+        return extra
+    question = question.strip()
+    k.record.event("question_asked", a["id"], role=role, session=session, question=brief(question, 500))
+    item = a.get("item")
+    try:
+        answer = decision_maker(k).ask(question, f"工作项 #{item['number']}" if item else a["request"])
+    except ConfigError as e:
+        extra.update(ok=False, output=f"实例提了问题，但问题转不出去：{e}")
+        return extra
+    k.record.event("question_answered", a["id"], role=role, session=session, answer=brief(answer, 500))
+    extra.update(question=question, answer=answer)
+    return extra
+
+
+def pending_resume(a: dict) -> dict | None:
+    """上一步是提问且已经有了回答：下一步由内核把回答交回同一会话，不问编排方案。"""
+    if not a["history"]:
+        return None
+    last = a["history"][-1]
+    if "answer" not in last or last.get("resumed"):
+        return None
+    last["resumed"] = True
+    return {"role": last["role"], "step": last.get("step", ""),
+            "prompt": f"决定方的回答：{last['answer']}\n请在同一会话里接着刚才的工作做下去。",
+            "_resume": {"session": last["session"], "state_dir": last["state_dir"]}}
+
+
+# ====================================================================== 内核操作
+
+
+class OpError(Exception):
+    pass
+
+
+def _text(op: dict, key: str, limit: int = MAX_TEXT) -> str:
+    v = op.get(key)
+    if not isinstance(v, str) or not v.strip():
+        raise OpError(f"缺少 {key}")
+    return v[:limit]
+
+
+def _number(op: dict, key: str) -> int:
+    v = op.get(key)
+    if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
+        raise OpError(f"{key} 必须是 issue 编号")
+    return v
+
+
+def kernel_op(k, a: dict, op: dict) -> dict:
+    name = op.get("op")
+    entry = {"step": op.get("step") if isinstance(op.get("step"), str) else str(name), "kernel": name}
+    handler = OPS.get(name)
+    try:
+        if handler is None:
+            raise OpError(f"内核没有 {name!r} 这种操作")
+        ok, data, output = handler(k, a, op)
+    except (OpError, KeyError, ConfigError) as e:
+        ok, data, output = False, {}, f"内核没有执行这一步：{e}"
+    entry.update(ok=ok, data=data, output=output)
+    k.record.event("kernel_op", a["id"], op=name, ok=ok, data=data, output=brief(output, 300))
+    return entry
+
+
+def _op_review_copy(k, a, op):
+    build_review_copy(k, a)
+    return True, {"dir": REVIEW_COPY_DIR, "digest": tree_digest(Path(a["workspace"]) / "impl")}, \
+        f"审查副本已准备好：把关区里的 {REVIEW_COPY_DIR}/。"
+
+
+def _op_submit_spec(k, a, op):
+    gh, dm = channel(k), decision_maker(k)
+    spec = op.get("spec") if isinstance(op.get("spec"), dict) else {}
+    title, body = _text(spec, "title", 300), _text(spec, "body")
+    item = a.get("item")
+    if item:
+        body = f"Part of #{item['number']}\n\n{body}"
+    n = gh.create_issue(title, body, labels=("sia-spec",))
+    ok, note = dm.approve("规格", f"#{n} {title}\n\n{body}")
+    if ok:
+        items = Items(k.kernel_dir)
+        version = items.lock(n, title, body, "决定方批准规格")
+        k.record.event("item_locked", a["id"], issue=n, version=version, reason="决定方批准规格")
+    return ok, {"issue": n, "approved": ok, "note": note}, \
+        (f"规格 #{n} 经决定方批准，已锁定。" if ok else f"决定方没有批准规格 #{n}：{note}")
+
+
+def _op_submit_tickets(k, a, op):
+    gh, dm = channel(k), decision_maker(k)
+    parent = _number(op, "parent")
+    tickets = op.get("tickets")
+    if not isinstance(tickets, list) or not tickets or len(tickets) > 50:
+        raise OpError("tickets 必须是 1 到 50 项的列表")
+    keys: dict[str, int] = {}
+    plan = []
+    for t in tickets:
+        if not isinstance(t, dict):
+            raise OpError("每张任务单必须是一个对象")
+        key = _text(t, "key", 100)
+        if key in keys or key in (p[0] for p in plan):
+            raise OpError(f"任务单的 key {key!r} 重复")
+        deps = t.get("blocked_by") or []
+        known = [p[0] for p in plan]
+        if not isinstance(deps, list) or any(d not in known for d in deps):
+            raise OpError(f"任务单 {key!r} 的 blocked_by 只能引用排在它前面的任务单")
+        plan.append((key, _text(t, "title", 300), _text(t, "body"), deps))
+    for key, title, body, deps in plan:
+        keys[key] = gh.create_issue(title, f"Part of #{parent}\n\n{body}", labels=("sia-ticket",),
+                                    blocked_by=tuple(keys[d] for d in deps))
+    listing = "\n".join(f"#{keys[key]} {title}" for key, title, _, _ in plan)
+    ok, note = dm.approve("任务单", f"规格 #{parent} 拆出的任务单：\n{listing}")
+    if ok:
+        for key, *_ in plan:
+            _approve_and_lock(k, gh, keys[key], "决定方批准任务单", a["id"])
+    return ok, {"issues": keys, "approved": ok, "note": note}, \
+        (f"任务单 {listing.replace(chr(10), '、')} 经决定方批准，已锁定。" if ok
+         else f"决定方没有批准任务单：{note}")
+
+
+def _op_amend(k, a, op):
+    gh, dm = channel(k), decision_maker(k)
+    n = _number(op, "issue")
+    body = _text(op, "body")
+    reason = op.get("reason")
+    if not Items(k.kernel_dir).get(n).get("lock"):
+        raise OpError(f"#{n} 没有锁定，不需要走修改流程")
+    if not isinstance(reason, str) or not reason.strip():
+        k.record.event("amend_refused", a["id"], issue=n, why="没有理由")
+        return False, {"issue": n}, f"修改锁定的任务单 #{n} 必须写明理由；没有理由，内核不转交决定方。"
+    ok, note = dm.approve("修改已锁定的任务单", f"#{n} 修改理由：{reason}\n\n修改后：\n{body}")
+    if not ok:
+        k.record.event("amend_rejected", a["id"], issue=n, reason=reason, note=note)
+        return False, {"issue": n, "approved": False, "note": note}, f"决定方没有批准对 #{n} 的修改：{note}"
+    gh.edit_body(n, body)
+    gh.comment(n, f"锁定后修改，理由：{reason}（已经决定方重新批准）")
+    version = Items(k.kernel_dir).lock(n, gh.get_issue(n)["title"], body, reason)
+    k.record.event("item_locked", a["id"], issue=n, version=version, reason=reason)
+    if a.get("item") and a["item"]["number"] == n:
+        a["item"]["body"] = body
+    return True, {"issue": n, "approved": True, "version": version}, f"#{n} 的修改经决定方重新批准，已重新锁定。"
+
+
+def _op_file_issue(k, a, op):
+    n = channel(k).create_issue(_text(op, "title", 300), _text(op, "body"), labels=("needs-triage",))
+    return True, {"issue": n}, f"已提交 #{n}，等待分诊。"
+
+
+def _op_suggest_label(k, a, op):
+    gh = channel(k)
+    n = _number(op, "issue")
+    label, note = op.get("label"), str(op.get("note") or "")[:2000]
+    if label not in TRIAGE_LABELS:
+        raise OpError(f"标签 {label!r} 不在分诊标签里")
+    if gh.get_issue(n) is None:
+        raise OpError(f"#{n} 不存在")
+    gh.comment(n, f"把关方的分诊建议：{label}。{note}")
+    applied = True
+    if label == READY:
+        # 第一级闸门期间，改成 ready-for-agent 必须经决定方批准。
+        applied, dm_note = decision_maker(k).approve("把工作项标成 ready-for-agent", f"#{n}：{note}")
+        if applied:
+            _approve_and_lock(k, gh, n, "决定方批准分诊建议", a["id"])
+        else:
+            k.record.event("label_rejected", a["id"], issue=n, label=label, note=dm_note)
+    else:
+        gh.add_label(n, label)
+    return True, {"issue": n, "label": label, "applied": applied}, \
+        f"#{n} 的分诊建议 {label} " + ("已生效。" if applied else "未获决定方批准，没有生效。")
+
+
+def _op_open_pr(k, a, op):
+    pr = channel(k).open_pr(_text(op, "title", 300), _text(op, "body"), head=f"sia/{a['id']}")
+    return True, {"pr": pr}, f"已开 PR #{pr}。"
+
+
+OPS = {
+    "review_copy": _op_review_copy,
+    "submit_spec": _op_submit_spec,
+    "submit_tickets": _op_submit_tickets,
+    "amend": _op_amend,
+    "file_issue": _op_file_issue,
+    "suggest_label": _op_suggest_label,
+    "open_pr": _op_open_pr,
+}
+
+
+# ====================================================================== 审查副本
+
+
+def _copy_regular(src, dst) -> None:
+    # 只复制普通文件：管道、设备文件之类会让内核读的时候卡住，一律跳过。
+    if stat.S_ISREG(os.lstat(src).st_mode):
+        shutil.copy2(src, dst)
+
+
+def _clear_except_git(d: Path) -> None:
+    for p in d.iterdir():
+        if p.name == ".git":
+            continue
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p)
+        else:
+            p.unlink()
+
+
+def build_review_copy(k, a: dict) -> Path:
+    ws = Path(a["workspace"])
+    impl, review = ws / "impl", ws / "review"
+    for d in (impl, review):
+        if d.is_symlink() or not d.is_dir():
+            raise OpError(f"{d.name} 区不是内核建的那个目录了")
+    item = a.get("item")
+    tmp = k.kernel_dir / "state" / "tmp" / f"review-{a['id']}"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    shutil.copytree(_baseline_dir(k, a), tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"),
+                    copy_function=_copy_regular)
+    _git(tmp, "init", "-q")
+    _git(tmp, "add", "-A", "-f")
+    _git(tmp, "commit", "-q", "--allow-empty", "-m", "基线")
+    _clear_except_git(tmp)
+    shutil.copytree(impl, tmp, symlinks=True, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns(*REVIEW_COPY_EXCLUDE), copy_function=_copy_regular)
+    _git(tmp, "add", "-A", "-f")
+    _git(tmp, "commit", "-q", "--allow-empty", "-m", f"任务单 #{item['number']}" if item else "任务单")
+    dest = review / REVIEW_COPY_DIR
+    if dest.is_symlink() or dest.is_file():
+        dest.unlink()
+    elif dest.exists():
+        shutil.rmtree(dest)
+    os.replace(tmp, dest)
+    return dest
+
+
+# ====================================================================== 完成的底线
+
+
+def tree_digest(root: Path) -> str:
+    """实现区内容的指纹（与审查副本取同样的范围：不含 .git、.sia、假智能体记录）。不跟随符号链接。"""
+    import hashlib
+    h = hashlib.sha256()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in REVIEW_COPY_EXCLUDE)
+        for name in sorted(filenames):
+            if name in REVIEW_COPY_EXCLUDE:
+                continue
+            p = Path(dirpath) / name
+            rel = str(p.relative_to(root))
+            st = os.lstat(p)
+            if stat.S_ISLNK(st.st_mode):
+                h.update(f"L{rel}\0{os.readlink(p)}\0".encode())
+            elif stat.S_ISREG(st.st_mode):
+                h.update(f"F{rel}\0".encode())
+                with open(p, "rb") as f:
+                    h.update(hashlib.sha256(f.read()).digest())
+        for d in dirnames:  # 指向目录的符号链接不会被 os.walk 跟随，但要算进指纹
+            p = Path(dirpath) / d
+            if p.is_symlink():
+                h.update(f"L{p.relative_to(root)}\0{os.readlink(p)}\0".encode())
+    return h.hexdigest()
+
+
+def done_gate(k, a: dict) -> str:
+    """编排方案说"做完了"时内核的核对：实现区相对基线有改动，就必须有一次审查副本，而且之后
+    把关方的判定是通过、实现区自那以后没再改过。不满足返回原因（大白话），满足返回空串。"""
+    now_digest = tree_digest(Path(a["workspace"]) / "impl")
+    if now_digest == tree_digest(_baseline_dir(k, a)):
+        return ""
+    copies = [i for i, h in enumerate(a["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
+    if not copies:
+        return "实现区有改动，但没有交给把关方审查；内核不认这次完成，按失败收尾。"
+    last_copy = copies[-1]
+    if a["history"][last_copy]["data"].get("digest") != now_digest:
+        return "把关方审查之后实现区又改过，改过的内容没有经过审查；内核不认这次完成，按失败收尾。"
+    verdicts = [(h.get("result") or {}).get("verdict") for h in a["history"][last_copy + 1:]
+                if h.get("role") == "reviewer" and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
+    if not verdicts or verdicts[-1] != "pass":
+        return "把关方没有判定通过；内核不认这次完成，按失败收尾。"
+    return ""
+
+
+# ====================================================================== 持续运行
+
+
+def next_item(k, gh) -> dict | None:
+    """下一项可做的工作：已批准、已锁定、还开着、没失败过、挡着它的都已关闭；取编号最小的。"""
+    items = Items(k.kernel_dir).load()
+    for issue in gh.list_issues():
+        rec = items.get(str(issue["number"]), {})
+        if issue["state"] != "open" or not rec.get("approved") or not rec.get("lock"):
+            continue
+        if FAILED_LABEL in issue["labels"]:
+            continue
+        blockers = [gh.get_issue(b) for b in issue["blocked_by"]]
+        if any(b is None or b["state"] != "closed" for b in blockers):
+            continue
+        return {"number": issue["number"], "title": rec["lock"]["title"], "body": rec["lock"]["body"],
+                "labels": list(issue["labels"]), "blocked_by": list(issue["blocked_by"])}
+    return None
+
+
+def serve(k) -> tuple[int, str]:
+    from kernel import supervisor as S  # 避免循环导入
+    try:
+        cfg, adapter = k._config()
+        gh, dm = channel(k), decision_maker(k)
+        k._lock()
+    except (ConfigError, S.Refused) as e:
+        k.record.event("start_refused", None, request="持续运行", reason=str(e))
+        return S.EXIT_REFUSED, str(e)
+    done, failed = [], []
+    k.record.event("serve_started", None)
+    while True:
+        try:
+            k._preflight(cfg)
+        except S.Refused as e:
+            return S.EXIT_REFUSED, str(e)
+        item = next_item(k, gh)
+        if item is None:
+            break
+        k.record.event("work_picked", None, issue=item["number"])
+        code, text = k._start(f"#{item['number']} {item['title']}", cfg, adapter, item)
+        a = k._attempts()[-1]
+        if a["status"] == "succeeded":
+            gh.close(item["number"], f"SIA 完成了这一项（{a['id']}）：{a['reason']}")
+            done.append(item["number"])
+        elif a["status"] == "failed":
+            gh.add_label(item["number"], FAILED_LABEL)
+            Items(k.kernel_dir).set_approved(item["number"], False)
+            failed.append(item["number"])
+            dm.report(f"#{item['number']} 没有做成，已撤下批准，等你决定是否重新批准。\n\n{text}")
+        else:
+            return code, text
+    lines = ["没有可做的已批准工作了。SIA 停下，等待决定方批准新的工作（`sia approve <编号>`）。"]
+    if done:
+        lines.append("这一轮完成：" + "、".join(f"#{n}" for n in done))
+    if failed:
+        lines.append("这一轮没做成：" + "、".join(f"#{n}" for n in failed))
+    report = "\n".join(lines)
+    dm.report(report)
+    k.record.event("idle", None, done=done, failed=failed)
+    return S.EXIT_OK, report
