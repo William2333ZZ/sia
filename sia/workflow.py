@@ -388,7 +388,8 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
     if _sia_gate(defn, node):
         return _next(REVIEWER, "review", _review_prompt(item, _work(request, item, defn), h), False)
     work = _work(request, item, defn)
-    brief = node.brief or f"你的角色：{node.role}。"
+    role_prompt = dict(defn.roles).get(node.role)  # 角色文件里的角色定义（definition.load 填）
+    brief = node.brief or (f"你的角色：{node.role}。\n{role_prompt}\n{DATA_RULE}" if role_prompt else f"你的角色：{node.role}。")
     st_def = station.default_library().get(node.station)
     if st_def is not None and defn is not DEFAULT_DEFINITION:  # 默认 Line 拿到的说明不变；合格标准 = Station 的通用层 + 这条 Line 加的（#190）
         brief += "\n\n这一站的合格标准：\n" + "\n".join(
@@ -409,6 +410,25 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
     return _next(node.role, node.id, prompt, False)
 
 
+def _deliverable(defn, arts: dict) -> str:
+    """Deliverable 约定（definition 模块说明）：尾节点声明的产物全文附在结束摘要后；没有就不附。"""
+    needed = {d for n in defn.nodes for d in n.needs}
+    parts = [f"{name}：\n{val}" for n in defn.nodes if n.kind == "agent" and n.id not in needed
+             for name, val in arts.get(n.id, {}).items()]
+    return ("\n\nDeliverable\n" + "\n\n".join(parts)) if parts else ""
+
+
+def _stalled(h: list[dict], node) -> bool:
+    """节点在等判定或产物时，同一角色已连续几轮没有给出判定：到上限就不再催，免得空转烧钱。"""
+    n = 0
+    for e in reversed(h):
+        r = e.get("result") if isinstance(e.get("result"), dict) else {}
+        if e.get("role") != node.role or e.get("kernel") or r.get("verdict") in ("pass", "fail"):
+            break
+        n += 1
+    return n >= MAX_IDLE_TURNS
+
+
 def _advance(defn, h, item, request) -> dict | None:
     """最后一条记录让当前节点做完了，就推出下一步；没有则返回 None。"""
     done, newly, arts, st = _walk(defn, h, item)
@@ -426,6 +446,11 @@ def _advance(defn, h, item, request) -> dict | None:
                      "上游已通过的成果保留；处理后在 .sia/result.json 里写任意内容（例如 {\"handoff\": \"review\"}），我会再试一次。", True)
     if st["awaiting"]:
         n = st["awaiting"]
+        last = h[-1].get("result") if isinstance(h[-1].get("result"), dict) else {}
+        if "give_up" in last:  # 评审自己放弃：不再催，交给 _implementer 按放弃收尾
+            return None
+        if _stalled(h, n):
+            return _finish(defn, False, f"评审节点 {n.id} 连续 {MAX_IDLE_TURNS} 轮没有给出判定，按不通过收尾。", h[-1].get("role"))
         return _next(n.role, n.id, f"节点 {n.id} 还没做完：需要在 .sia/result.json 里写 "
                      "{\"verdict\": \"pass\" 或 \"fail\"}（已记下通过的判定则不用重写），并给全产物 "
                      + ", ".join(n.produces or ("（无）",)) + "。", True)
@@ -433,7 +458,7 @@ def _advance(defn, h, item, request) -> dict | None:
         return None
     nxt = _current(defn, done)
     if nxt is None:
-        return _finish(defn, True, f"编排方案“{defn.name}”的节点都已做完。", h[-1].get("role"))
+        return _finish(defn, True, f"编排方案“{defn.name}”的节点都已做完。" + _deliverable(defn, arts), h[-1].get("role"))
     return _enter(defn, nxt, item, request, h, arts, st)
 
 
