@@ -26,7 +26,8 @@
 顶层还可以有 purpose：一句话说明这条 Line 干什么（可省略，必须是字符串；sia lines 会读它）。
 
 顶层还可以有 wrapup：{"node": 节点id, "role": 角色, "requests": [...]}。该节点通过、所有节点做完（或按不通过收尾）后，
-由 role 做收尾（role 省略取该节点的角色）；requests 是收尾里可以请求的东西，取自 WRAPUP_REQUESTS，省略则都可以。
+由 role 做收尾（role 省略取该节点的角色）；requests 是收尾里可以请求的东西，取自 WRAPUP_REQUESTS，省略则都可以；
+skills 是收尾里可请求的技能名（只看这份名单，不按角色放行），省略则只有把关方的技能。
 写了 wrapup 的 Line 不能跳过收尾：动手方自己报 done 也要先收尾。
 
 顶层还可以有 after：内核在所有节点做完之后依次做的站名列表（如检查、换上），站的 runner 必须是 kernel。
@@ -82,6 +83,7 @@ class Wrapup:
     node: str
     role: str
     requests: tuple = WRAPUP_REQUESTS
+    skills: tuple | None = None  # 收尾里可请求的技能名；None 表示只能请求把关方的技能
 
 
 @dataclass(frozen=True)
@@ -227,8 +229,8 @@ def _check_params(nodes: dict) -> None:
 def _wrapup(raw, nodes: dict):
     if raw is None:
         return None
-    if not isinstance(raw, dict) or set(raw) - {"node", "role", "requests"}:
-        raise DefinitionError("wrapup 必须是只带 node、role、requests 的对象")
+    if not isinstance(raw, dict) or set(raw) - {"node", "role", "requests", "skills"}:
+        raise DefinitionError("wrapup 必须是只带 node、role、requests、skills 的对象")
     nid = raw.get("node")
     if nid not in nodes or nodes[nid].kind != "agent":
         raise DefinitionError(f"wrapup 的 node {nid!r} 必须是一个智能体节点")
@@ -238,7 +240,10 @@ def _wrapup(raw, nodes: dict):
     reqs = raw.get("requests", list(WRAPUP_REQUESTS))
     if not isinstance(reqs, list) or set(reqs) - set(WRAPUP_REQUESTS):
         raise DefinitionError(f"wrapup 的 requests 只能取 {', '.join(WRAPUP_REQUESTS)}")
-    return Wrapup(nid, role, tuple(reqs))
+    skills = raw.get("skills")
+    if skills is not None and (not isinstance(skills, list) or not all(isinstance(k, str) and k for k in skills)):
+        raise DefinitionError("wrapup 的 skills 必须是技能名列表")
+    return Wrapup(nid, role, tuple(reqs), None if skills is None else tuple(skills))
 
 
 def _after(raw, lib: dict) -> tuple:
