@@ -1,0 +1,18 @@
+{
+  "raw_request": "（选活 Run 自提，无 Requester。依据 docs/goal.md 第三节第 1 条后半句：“额度用尽会自己等、恢复后续做。”附录写明 sia/ 里查不到这类逻辑。）",
+  "qa": [],
+  "deliverable": "在 sia/pause.py 里加纯函数 resume_at(now, reset_at)：reset_at 为 None 时返回 None（不知道什么时候恢复，不替内核猜）；reset_at 不晚于 now 时返回 now；否则返回 reset_at。附测试。这一步只做算时间的逻辑，不接内核。先实测：在真实环境里确认 SIA 一侧能不能拿到“额度恢复时间”这个值；拿不到就停下说清楚卡在哪，不要用常量凑数。",
+  "out_of_scope": ["不接入内核或调度", "不改 should_pause"],
+  "acceptance": [
+    "resume_at(10, None) 返回 None",
+    "resume_at(10, 5) 返回 10，resume_at(10, 20) 返回 20",
+    "python3 -m unittest discover 全部通过",
+    "如果拿不到额度恢复时间，结论里写明卡在哪，且没有提交凑数的代码"
+  ],
+  "line": {"name": "default", "reason": "同一个小模块上的小改动，走默认 Line"},
+  "depends_on": [
+    {"ref": "02-cross-run-pause", "landed": false, "evidence": "本演练里第 02 张草稿，尚未创建工作项，更谈不上换上；它新增 sia/pause.py，本张要改同一个文件，按选活规矩第 5 条写成依赖"}
+  ],
+  "references": [],
+  "status": "blocked"
+}
