@@ -86,10 +86,11 @@ ROLE_BRIEF = {n: brief(r) for n, r in ROLES.items()}
 DEFAULT_DEFINITION = definition.parse({
     "name": "默认：动手→交审→审查",
     "nodes": [
-        {"id": "work", "kind": "agent", "role": IMPLEMENTER, "brief": ROLE_BRIEF[IMPLEMENTER]},
+        {"id": "work", "kind": "agent", "station": "implement", "brief": ROLE_BRIEF[IMPLEMENTER]},
         {"id": "review-copy", "kind": "gate", "role": IMPLEMENTER, "needs": ["work"], "op": "review_copy"},
-        {"id": "review", "kind": "agent", "role": REVIEWER, "needs": ["review-copy"]},
+        {"id": "review", "kind": "agent", "station": "review", "needs": ["review-copy"]},
     ],
+    "after": ["check", "install"],  # 检查、换上由内核做（见 sia/stations/）
 })
 
 
@@ -230,6 +231,11 @@ def _artifacts(node, r: dict) -> dict | None:
     return None
 
 
+def _sia_gate(defn, node) -> bool:
+    """只有 SIA 默认流程里的 review 节点才是把关节点；按定义本身认，不按角色名或节点 id。"""
+    return defn is DEFAULT_DEFINITION and node.id == "review" and node.role == REVIEWER
+
+
 def _walk(defn, h: list[dict], item: dict | None):
     """按历史重放：返回（已做完的节点, 最后一条记录刚做完的节点, 各节点的产物）。
     一轮审查结束后前半段重新开始，所以退回修复后再交审查仍走同一条路。"""
@@ -251,7 +257,7 @@ def _walk(defn, h: list[dict], item: dict | None):
                 newly, arts[cur.id] = cur, given
         if newly:
             done.add(newly.id)
-        if e.get("step") == "review":
+        if defn is DEFAULT_DEFINITION and e.get("step") == "review":
             done = set()
     return done, newly, arts
 
@@ -259,7 +265,7 @@ def _walk(defn, h: list[dict], item: dict | None):
 def _enter(defn, node, item, request, h, arts) -> dict:
     if node.kind == "gate":
         return _kernel(node.op, node.id)
-    if node.id == "review" and node.role == REVIEWER:
+    if _sia_gate(defn, node):
         return _next(REVIEWER, "review", _review_prompt(item, _work(request, item, defn), h), False)
     work = _work(request, item, defn)
     brief = node.brief or f"你的角色：{node.role}。"
@@ -309,7 +315,7 @@ def decide(msg: dict, defn=None) -> dict:
     r = last.get("result") if isinstance(last.get("result"), dict) else {}
     if wrapping:
         return _reviewer_wrapup(h, r, wrapping)
-    if last.get("role") == REVIEWER and any(n.id == "review" and n.role == REVIEWER for n in defn.nodes):
+    if last.get("role") == REVIEWER and any(_sia_gate(defn, n) for n in defn.nodes):
         return _verdict(h, r, item, work)
     return _implementer(h, r, item, defn, request, last.get("role") or IMPLEMENTER)
 
