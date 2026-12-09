@@ -1,7 +1,7 @@
 """编排方案（占位）：动手方做一遍，把关方看一遍，就结束。
 
 这是任务单 #12 留下的最薄占位，只为了让内核的约束线有东西可跑。真正的"已有项目"
-工作流（grill-with-docs → implement / to-spec → to-tickets → implement，code-review，
+编排方案（grill-with-docs → implement / to-spec → to-tickets → implement，code-review，
 提问通道，退回修复）由任务单 #14 在这里实现。
 
 由内核在沙箱里运行：从标准输入读 {"request", "history"}，向标准输出写一行
@@ -20,7 +20,7 @@ def decide(request: str, history: list[dict]) -> dict:
         return {"next": {"role": "implementer", "prompt": work}}
     if len(history) == 1:
         return {"next": {"role": "reviewer",
-                         "prompt": work + "\n请审查实现区里的改动，找出不该通过的理由。"}}
+                         "prompt": work + "\n请检查实现区里的改动，找出不该通过的理由。"}}
     return {"done": {"ok": all(h["ok"] for h in history),
                      "summary": "动手方做完了，把关方也看过了（占位编排方案，任务单 #14 会替换）。"}}
 

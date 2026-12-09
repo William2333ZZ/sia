@@ -255,14 +255,19 @@ def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] =
     )
 
 
-def claude_argv(inst: Instance, prompt: str, max_budget_usd) -> list[str]:
+def usd_arg(amount) -> str:
+    """命令行里的金额：原样写出，不四舍五入（四舍五入可能比剩余额度多一点点）。"""
+    return format(Decimal(str(amount)), "f")
+
+
+def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float) -> list[str]:
     """max_budget_usd：本次调用的单次预算，由内核取剩余额度传入；原样写出，不四舍五入。"""
     return [
         str(claude_binary()),
         "-p", prompt,
         "--output-format", "stream-json", "--verbose",
         "--model", MODELS[inst.role],
-        "--max-budget-usd", format(Decimal(str(max_budget_usd)), "f"),
+        "--max-budget-usd", usd_arg(max_budget_usd),
         "--permission-mode", "dontAsk",
         "--allowedTools", ALLOWED_TOOLS,
         "--setting-sources", "user",

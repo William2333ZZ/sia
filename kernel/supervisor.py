@@ -9,7 +9,7 @@
 
 内核与 SIA 可改部分之间的边界就是第 1 步的这道进程边界：编排方案只能经标准输入/输出
 收发一段 JSON，拿不到内核的任何对象，也写不到内核存储。
-协议（任务单 #14 实现真正的工作流时预期会扩充）：
+协议（任务单 #14 实现真正的编排方案时预期会扩充）：
   输入  {"request": 改进需求, "history": [{"role", "ok", "output"}, ...]}
   输出  {"next": {"role": "implementer"|"reviewer", "prompt": "..."}}
      或 {"done": {"ok": true|false, "summary": "..."}}
@@ -26,6 +26,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -37,7 +38,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, launcher, limits
-from kernel.records import OUTCOME_PLAIN, Record, attempt_text, brief, duration, usd
+from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration, usd
 
 REPO = Path(__file__).resolve().parent.parent
 # SIA 可改部分的代码。任务单 #13（版本库）之后改为"当前运行版本"所在的位置。
@@ -50,6 +51,7 @@ STOP_ACK_SECONDS = 8  # 叫停命令等总控确认的时间；加上结束进�
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
 PENDING = ("stopped", "limit_reached")  # 等决定方选"续做"还是"放弃"
+STOPPED_REASON = "决定方叫停。所有智能体已结束，现场保留。"
 
 
 class Refused(Exception):
@@ -117,7 +119,7 @@ class Kernel:
                 _kill_group(a.get("agent_pgid"), signal.SIGKILL)
                 self._finish(a, "stopped", "SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。")
 
-    def _config(self) -> tuple[limits.KernelConfig, agents.ClaudeCodeAdapter]:
+    def _config(self) -> tuple[limits.KernelConfig, agents.Adapter]:
         cfg = limits.load(self.config_file)
         return cfg, agents.from_config(cfg.agent)
 
@@ -126,9 +128,19 @@ class Kernel:
 
     # ------------------------------------------------------------ 命令
 
+    def _lock(self) -> None:
+        """同一时刻只能有一个总控在跑尝试；锁随进程退出自动释放。"""
+        self.kernel_dir.mkdir(parents=True, exist_ok=True)
+        self._lock_file = open(self.kernel_dir / "supervisor.lock", "w")
+        try:
+            fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused("SIA 没有开始：已经有一次尝试在进行。") from None
+
     def run(self, request: str) -> tuple[int, str]:
         try:
             cfg, adapter = self._config()
+            self._lock()
             self._recover()
             for a in self._attempts():
                 if a["status"] == "running":
@@ -143,10 +155,11 @@ class Kernel:
             self.record.event("start_refused", None, request=request, reason=str(e))
             return EXIT_REFUSED, str(e)
         number = len(self._attempts()) + 1
-        a = {"id": f"a-{number:04d}", "number": number, "request": request, "status": "running",
+        attempt_id = f"a-{number:04d}"
+        a = {"id": attempt_id, "number": number, "request": request, "status": "running",
              "reason": "", "spent_usd": "0", "active_seconds": 0.0, "resumes": 0, "calls": [],
              "history": [], "supervisor_pid": None, "agent_pgid": None,
-             "workspace": str(self.home / "work" / f"a-{number:04d}")}
+             "workspace": str(self.home / "work" / attempt_id)}
         for zone in ("impl", "review"):
             (Path(a["workspace"]) / zone).mkdir(parents=True)
         self.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"])
@@ -155,6 +168,7 @@ class Kernel:
     def resume(self) -> tuple[int, str]:
         try:
             cfg, adapter = self._config()
+            self._lock()
             self._recover()
             a = self._pending()
         except (limits.ConfigError, Refused) as e:
@@ -169,6 +183,7 @@ class Kernel:
             a = self._pending()
         except Refused as e:
             return EXIT_REFUSED, str(e)
+        self.record.event("abandon_requested", a["id"])
         self._finish(a, "abandoned", "决定方选择放弃这次尝试；现场原样保留，没有删除。")
         return EXIT_OK, attempt_text(a)
 
@@ -190,7 +205,10 @@ class Kernel:
         # 总控没有按时回应：内核直接结束智能体进程组，并按叫停收尾。
         _kill_group(a.get("agent_pgid"), signal.SIGKILL)
         if _pid_alive(a.get("supervisor_pid")):
-            _kill_group(a["supervisor_pid"], signal.SIGKILL)
+            try:
+                os.kill(a["supervisor_pid"], signal.SIGKILL)  # 总控不是进程组组长，只能按进程结束
+            except ProcessLookupError:
+                pass
         self._finish(a, "stopped", "决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。")
         self.stop_switch.unlink(missing_ok=True)
         return EXIT_OK, attempt_text(a)
@@ -240,20 +258,20 @@ class Kernel:
         status, reason = "failed", ""
         while True:
             if self._stop_requested():
-                status, reason = "stopped", "决定方叫停。所有智能体已结束，现场保留。"
+                status, reason = "stopped", STOPPED_REASON
                 break
             if time_left() <= 0:
                 status, reason = "limit_reached", self._time_reason(lim)
                 break
             step, err = self._ask_orchestrator(a, cfg, time_left)
             if err == "stopped":
-                status, reason = "stopped", "决定方叫停。所有智能体已结束，现场保留。"
+                status, reason = "stopped", STOPPED_REASON
                 break
             if err == "time_limit":
                 status, reason = "limit_reached", self._time_reason(lim)
                 break
             if err:
-                status, reason = "failed", f"SIA 的编排部分出了问题：{err}"
+                status, reason = "failed", f"SIA 的编排方案出了问题：{err}"
                 break
             if "done" in step:
                 ok = bool(step["done"].get("ok"))
@@ -265,33 +283,33 @@ class Kernel:
                 status, reason = "limit_reached", self._money_reason(a, lim)
                 break
             role, prompt = step["next"]["role"], step["next"]["prompt"]
-            kind, outcome, seconds = self._call_agent(a, adapter, role, prompt, budget, cfg, time_left)
-            a["spent_usd"] = str(Decimal(a["spent_usd"]) + outcome.cost_usd)
-            a["calls"].append({"role": role, "outcome": kind, "cost_usd": str(outcome.cost_usd),
+            ending, result, seconds = self._call_agent(a, adapter, role, prompt, budget, cfg, time_left)
+            a["spent_usd"] = str(Decimal(a["spent_usd"]) + result.cost_usd)
+            a["calls"].append({"role": role, "outcome": ending, "cost_usd": str(result.cost_usd),
                                "seconds": round(seconds, 2), "max_budget_usd": str(budget)})
-            if kind not in ("stopped", "time_limit"):
+            if ending not in ("stopped", "time_limit"):
                 # 被叫停或被时长上限打断的调用只记账，不交给编排方案；续做时重做这一步。
-                a["history"].append({"role": role, "ok": kind == "ok", "output": outcome.output})
+                a["history"].append({"role": role, "ok": ending == "ok", "output": result.output})
             self._save(a)
-            self.record.event("call_finished", a["id"], role=role, outcome=kind,
-                              cost_usd=str(outcome.cost_usd), seconds=round(seconds, 2),
-                              output=brief(outcome.output))
-            if kind == "stopped":
-                status, reason = "stopped", "决定方叫停。所有智能体已结束，现场保留。"
+            self.record.event("call_finished", a["id"], role=role, outcome=ending,
+                              cost_usd=str(result.cost_usd), seconds=round(seconds, 2),
+                              output=brief(result.output))
+            if ending == "stopped":
+                status, reason = "stopped", STOPPED_REASON
                 break
-            if kind == "time_limit":
+            if ending == "time_limit":
                 status, reason = "limit_reached", self._time_reason(lim)
                 break
             if money_left() < 0:
                 status, reason = "limit_reached", self._money_reason(a, lim)
                 break
-            if kind == "timeout":
+            if ending == "timeout":
                 status = "failed"
                 reason = (f"{OUTCOME_PLAIN['timeout']}：{_role(role)}一次调用超过了单次超时"
                           f"（{duration(cfg.call_timeout_seconds)}）还没有结束，按失败处理。")
                 break
-            if kind == "error":
-                status, reason = "failed", f"{_role(role)}报错，这次尝试按失败收尾。它最后说：{brief(outcome.output)}"
+            if ending == "error":
+                status, reason = "failed", f"{_role(role)}报错，这次尝试按失败收尾。它最后说：{brief(result.output)}"
                 break
         a["active_seconds"] = active()
         self._finish(a, status, reason)
@@ -315,8 +333,9 @@ class Kernel:
     # ------------------------------------------------------------ 进程
 
     def _new_instance(self, a: dict, role: str) -> launcher.Instance:
-        seq = len(list((self.home / "run" / a["id"]).glob("*"))) + 1 if (self.home / "run" / a["id"]).exists() else 1
-        state = self.home / "run" / a["id"] / f"{seq:03d}-{role}"
+        run_dir = self.home / "run" / a["id"]
+        seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
+        state = run_dir / f"{seq:03d}-{role}"
         inst = launcher.Instance(role, Path(a["workspace"]), state)
         launcher.prepare_state(inst)
         return inst
@@ -370,17 +389,18 @@ class Kernel:
         _kill_group(proc.pid, signal.SIGKILL)
         proc.wait()
 
-    def _call_agent(self, a, adapter, role, prompt, budget, cfg, time_left):
+    def _call_agent(self, a: dict, adapter: agents.Adapter, role: str, prompt: str, budget: Decimal,
+                    cfg: limits.KernelConfig, time_left) -> tuple[str, agents.CallOutcome, float]:
         inst = self._new_instance(a, role)
         self.record.event("call_started", a["id"], role=role, adapter=adapter.name,
                           max_budget_usd=str(budget), prompt=brief(prompt))
         started = time.monotonic()
         kind, stdout, code = self._run_process(a, inst, adapter.argv(inst, prompt, budget), None,
                                                cfg.call_timeout_seconds, time_left)
-        outcome = adapter.parse(stdout, code)
+        result = adapter.parse(stdout, code)
         if kind == "finished":
-            kind = "ok" if outcome.ok else "error"
-        return kind, outcome, time.monotonic() - started
+            kind = "ok" if result.ok else "error"
+        return kind, result, time.monotonic() - started
 
     def _ask_orchestrator(self, a: dict, cfg: limits.KernelConfig, time_left) -> tuple[dict | None, str]:
         inst = self._new_instance(a, launcher.ORCHESTRATOR)
@@ -395,21 +415,20 @@ class Kernel:
         if kind in ("stopped", "time_limit"):
             return None, kind
         if kind == "timeout":
-            return None, f"编排部分 {ORCHESTRATOR_TIMEOUT_SECONDS} 秒内没有给出下一步。"
+            return None, f"编排方案 {ORCHESTRATOR_TIMEOUT_SECONDS} 秒内没有给出下一步。"
         try:
             step = json.loads(stdout.strip().splitlines()[-1])
         except (IndexError, json.JSONDecodeError):
-            return None, f"编排部分没有给出能看懂的下一步（退出码 {code}）。"
+            return None, f"编排方案没有给出能看懂的下一步（退出码 {code}）。"
         nxt = step.get("next") if isinstance(step, dict) else None
         if isinstance(nxt, dict) and nxt.get("role") in launcher.ROLES and isinstance(nxt.get("prompt"), str):
             return step, ""
         if isinstance(step, dict) and isinstance(step.get("done"), dict):
             return step, ""
-        return None, "编排部分给出的下一步格式不对，或者指定了不存在的角色。"
+        return None, "编排方案给出的下一步格式不对，或者指定了不存在的角色。"
 
 
 def _role(role: str) -> str:
-    from kernel.records import ROLE_PLAIN
     return ROLE_PLAIN.get(role, role)
 
 

@@ -125,6 +125,15 @@ class LimitsAreRequired(KernelTestCase):
                 self.assertEqual(self.home.fake_calls(), [])
                 self.assertFalse((self.home.path / "work").exists())
 
+    def test_agent_adapter_must_be_named_too(self):
+        self.home.write_config()
+        cfg = json.loads(self.home.config.read_text())
+        del cfg["agent"]
+        self.home.config.write_text(json.dumps(cfg))
+        r = self.home.sia("run", "给 SIA 加一条命令")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("智能体适配", r.stdout)
+
     def test_no_config_at_all_lists_all_three_and_has_no_defaults(self):
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
@@ -328,6 +337,7 @@ class StopResumeAbandon(KernelTestCase):
         r = self.home.sia("abandon")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("已放弃", r.stdout)
+        self.assertIn("abandon_requested", [e["event"] for e in self.home.events()])
         self.assertTrue((self.home.workspace("a-0001") / "impl" / "fake-calls.jsonl").exists())
         self.assertTrue((self.home.workspace("a-0001") / "review" / "fake-calls.jsonl").exists())
         self.assertIn("已放弃", self.home.sia("status").stdout)
@@ -340,6 +350,50 @@ class StopResumeAbandon(KernelTestCase):
         r = self.home.sia("run", "另一条")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("sia resume", r.stdout)
+
+    def test_stop_still_works_when_the_kernel_process_does_not_answer(self):
+        self.home.write_config(call_timeout_seconds=600, behaviors={
+            "implementer": {"hang": True, "spawn_child": True}})
+        run = self.home.sia_background("run", "给 SIA 加一条命令")
+        self.addCleanup(lambda: run.poll() is None and run.kill())
+        deadline = time.monotonic() + 20
+        while not self.home.fake_calls():
+            self.assertLess(time.monotonic(), deadline, "动手方一直没开工")
+            time.sleep(0.05)
+        os.kill(run.pid, signal.SIGSTOP)  # 总控卡住，不再看叫停开关
+        started = time.monotonic()
+        stop = self.home.sia("stop", timeout=30)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(stop.returncode, 0, stop.stdout + stop.stderr)
+        self.assertIn("已叫停", stop.stdout)
+        for pid in [*self.home.fake_pids(), run.pid]:
+            self.assertFalse(alive(pid), f"进程 {pid} 在叫停后还活着")
+        self.assertEqual(self.home.sia("abandon").returncode, 0)
+
+    def test_resume_after_a_limit_stop_continues_once_the_limit_is_raised(self):
+        self.home.write_config({**LIMITS, "per_attempt_usd": 0.2},
+                               behaviors={"implementer": {"cost": 0.3}, "reviewer": {"cost": 0.1}})
+        self.assertEqual(self.home.sia("run", "给 SIA 加一条命令").returncode, 3)
+        r = self.home.sia("resume")  # 上限没调高：马上又停下，不调用智能体
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(len(self.home.fake_calls()), 1)
+        self.home.write_config(behaviors={"implementer": {"cost": 0.3}, "reviewer": {"cost": 0.1}})
+        r = self.home.sia("resume")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([(c["role"], Decimal(c["max_budget_usd"])) for c in self.home.fake_calls()],
+                         [("implementer", Decimal("0.2")), ("reviewer", Decimal("0.7"))])
+
+    def test_two_runs_at_once_only_one_starts(self):
+        self.home.write_config(behaviors={"implementer": {"sleep": 2}})
+        first = self.home.sia_background("run", "第一条")
+        self.addCleanup(lambda: first.poll() is None and first.kill())
+        deadline = time.monotonic() + 20
+        while not self.home.fake_calls():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        second = self.home.sia("run", "第二条")
+        self.assertEqual(second.returncode, 2, second.stdout)
+        self.assertEqual(first.wait(30), 0)
 
     def test_stop_with_nothing_running_says_so(self):
         self.home.write_config()

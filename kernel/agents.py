@@ -19,6 +19,7 @@ import json
 import sys
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Protocol
 from pathlib import Path
 
 from kernel import launcher
@@ -34,9 +35,7 @@ class CallOutcome:
     output: str
 
 
-def usd_arg(amount: Decimal) -> str:
-    """命令行里的金额：原样写出，不四舍五入（四舍五入可能比剩余额度多一点点）。"""
-    return format(amount, "f")
+usd_arg = launcher.usd_arg
 
 
 def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
@@ -57,6 +56,14 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
     return CallOutcome(ok, cost, str(final.get("result") or ""))
 
 
+class Adapter(Protocol):
+    name: str
+
+    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal) -> list[str]: ...
+
+    def parse(self, stdout: str, exit_code: int) -> CallOutcome: ...
+
+
 class ClaudeCodeAdapter:
     name = "claude-code"
 
@@ -67,7 +74,8 @@ class ClaudeCodeAdapter:
         return parse_claude_json(stdout, exit_code)
 
 
-class FakeAdapter(ClaudeCodeAdapter):
+class FakeAdapter:
+    """输出格式与 Claude Code 相同，所以读结果用同一个 parse_claude_json。"""
     name = "fake"
 
     def __init__(self, behaviors: dict) -> None:
@@ -79,9 +87,12 @@ class FakeAdapter(ClaudeCodeAdapter):
                 json.dumps(self.behaviors.get(inst.role, {})),
                 "--role", inst.role, "--max-budget-usd", usd_arg(max_budget_usd), "-p", prompt]
 
+    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
+        return parse_claude_json(stdout, exit_code)
 
-def from_config(agent: dict) -> ClaudeCodeAdapter:
-    kind = agent.get("adapter")
+
+def from_config(agent) -> Adapter:
+    kind = agent.get("adapter") if isinstance(agent, dict) else None
     if kind == "claude-code":
         return ClaudeCodeAdapter()
     if kind == "fake":

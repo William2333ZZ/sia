@@ -78,7 +78,8 @@ def load(path: Path) -> KernelConfig:
             lines.append(f"  - {plain}（{key}）：{unit}；必须是大于 0 的数字。")
         raise ConfigError("\n".join(lines))
 
-    agent = raw.get("agent") or {"adapter": "claude-code"}
+    # 智能体适配也必须写明，不默认用真实的 Claude Code（那会花钱）。
+    agent = raw.get("agent")
     timeout = _positive(raw.get("call_timeout_seconds"))
     code_dir = raw.get("sia_code_dir")
     return KernelConfig(
