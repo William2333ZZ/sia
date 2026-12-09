@@ -23,6 +23,7 @@ from tests.test_version_store import GOOD_IMPL, VersionTestCase
 
 COMMAND = " ".join(candidate_checks.CHECK_COMMAND)
 SEED_FILES = ("sia/workflow.py", "sia/orchestrate.py", "sia/domain.py", "sia/tests/test_workflow.py",
+              "sia/commands.py", "sia/tests/test_commands.py",
               "CODING_STANDARDS.md", "GLOSSARY.md", "docs/agents/domain.md",
               "docs/agents/issue-tracker.md", "docs/agents/triage-labels.md")
 

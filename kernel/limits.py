@@ -26,6 +26,9 @@ REQUIRED = {
 # 用 call_timeout_seconds 改。每次调用的实际超时还会被"剩余时长"截短。
 DEFAULT_CALL_TIMEOUT_SECONDS = 30 * 60
 
+# SIA 自己的命令（ADR-0015）一次最多跑多久。用户可以在配置里用 command_timeout_seconds 改。
+DEFAULT_COMMAND_TIMEOUT_SECONDS = 30
+
 
 class ConfigError(Exception):
     """配置不能用；str() 是给人看的大白话说明。"""
@@ -88,3 +91,13 @@ def load(path: Path) -> KernelConfig:
         call_timeout_seconds=float(timeout) if timeout else float(DEFAULT_CALL_TIMEOUT_SECONDS),
         sia_code_dir=Path(code_dir) if code_dir else None,
     )
+
+
+def command_timeout_seconds(path: Path) -> float:
+    """SIA 自己的命令的超时。只读这一项：跑 SIA 的命令不需要填好资源上限；读不出或不是大于 0 的数字时用默认值。"""
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        raw = {}
+    value = _positive(raw.get("command_timeout_seconds")) if isinstance(raw, dict) else None
+    return float(value) if value else float(DEFAULT_COMMAND_TIMEOUT_SECONDS)

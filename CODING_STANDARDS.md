@@ -48,6 +48,19 @@ python3 -m unittest discover -s sia -t .
 它跑 `sia/` 下所有 `test_*.py`，只用标准库、不联网、不花钱。新加的检查放进 `sia/` 下的 `test_*.py`，就会被它跑到。
 **受保护的内核**替换之前在沙箱里对**候选版本**运行同一条命令：有一项没过、超时、或者一项检查都没有，都不换上。
 
+## SIA 自己的命令
+
+用户敲 `sia <词> ...`，`<词>` 不是内核自带的命令时，内核在沙箱里运行**运行版本**的 `sia/commands.py`
+（约定见 [ADR-0015](docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md)）：
+
+- **命令写在哪**：在 `sia/commands.py` 的 `COMMANDS` 里登记一个函数 `(args, data) -> 退出码`，
+  它往标准输出写的就是用户看到的。内核自带的命令（`sia --help` 里那些）优先，同名的登记了也不会被运行。
+- **数据从哪来**：只从参数 `data`。它是内核经只读查询接口取的数据，例如 `data["versions"]`
+  （每项有 `version`、`installed_at`、`summary`、`cost_usd`、`current`）。命令读不到内核存储，
+  也写不了版本库；需要别的数据，提内核变更申请。
+- 每条命令在 `sia/tests/` 里有检查；`sia/tests/test_commands.py` 会把每条登记的命令按内核的方式跑一遍。
+  命令默认 30 秒内要做完，输出不超过 1 MB。
+
 ## 已经由程序把守的
 
 这些不用记，违反了会被拦下。列在这里只是让你知道环境里有什么。
@@ -56,5 +69,5 @@ python3 -m unittest discover -s sia -t .
 - 沙箱：**把关方**写不了实现区；谁也写不了内核和内核存储；主目录里放行清单之外的内容读不到。
 - 内核：资源上限和叫停；没有变更说明的**候选版本**不替换；**防砖化检查**不通过不替换；全程留记录。
 - 内核在替换之前对**候选版本**做的检查（[ADR-0014](docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md)）：
-  没碰归内核的文件（`kernel/`、`bin/`、`tests/` 和 `docs/adr/0001`–`0014` 等，名单在内核里）；
+  没碰归内核的文件（`kernel/`、`bin/`、`tests/` 和 `docs/adr/0001`–`0015` 等，名单在内核里）；
   `sia/` 不导入内核、只用标准库（与 `tests/test_boundaries.py` 同一份扫描）；上面那条命令通过。

@@ -8,6 +8,7 @@
     sia --home <SIA 主目录> approve <编号>...   决定方批准并锁定工作项（GitHub 上的 issue）
     sia --home <SIA 主目录> serve              持续运行：按依赖关系做完所有已批准的工作，然后停下报告
     sia --home <SIA 主目录> rollback <版本号>   把运行版本退回到任一旧版本（旧版本都保留）
+    sia --home <SIA 主目录> <别的词> ...        SIA 自己的命令：由运行版本在沙箱里执行（ADR-0015）
 
 也可以用环境变量 SIA_HOME 代替 --home。
 退出状态：0 完成，1 失败，2 被拒绝（例如上限没填），3 停在半路（叫停或到上限）。
@@ -18,7 +19,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from kernel import version_flow
+from kernel import own_commands, version_flow
 from kernel.supervisor import Kernel
 
 
@@ -33,6 +34,9 @@ def main(argv: list[str]) -> int:
         sub.add_parser(name)
     sub.add_parser("approve", help="决定方批准并锁定工作项").add_argument("numbers", nargs="+", type=int)
     sub.add_parser("rollback", help="退回到任一旧版本").add_argument("version", help="版本号，例如 1")
+    handed = own_commands.handoff(argv, sub.choices)  # 内核自带的命令先认，其余交给 SIA
+    if handed is not None:
+        return handed
     args = p.parse_args(argv)
     kernel = Kernel(args.home)
     if args.cmd == "run":
