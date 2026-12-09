@@ -164,6 +164,19 @@ class RecordsAndHousekeeping(Case):
         self.assertIn("001-orchestrator.out", files)
         self.assertIn(str(logs), self.sia("status", expect=0))
 
+    def test_a_call_that_overshoots_its_budget_is_charged_in_full_and_flagged(self):
+        # 真实 Claude Code 的子智能体可以让一次调用超出 --max-budget-usd（#15 实测）；假智能体模拟这一点。
+        impl = implementer_ok()
+        impl["turns"][0] = {**impl["turns"][0], "cost": 6.0}
+        self.home.config(implementer=impl)
+        self.home.file_and_approve()
+        self.sia("serve", expect=3)
+        over = self.home.events("call_over_budget")
+        self.assertEqual([(e["max_budget_usd"], e["cost_usd"]) for e in over], [("5.0", "6.0")])
+        a = self.home.attempts()[0]
+        self.assertEqual((a["status"], a["spent_usd"]), ("limit_reached", "6.0"))
+        self.assertIn("超出这次调用的预算 $1.00", self.sia("status", expect=0))
+
     def test_approve_refused_while_sia_is_running(self):
         self.home.config(implementer=implementer_ok())
         n = self.home.gh.create_issue("x", "y")
