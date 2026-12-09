@@ -33,6 +33,24 @@ class GoalDoc(unittest.TestCase):
         numbered = [ln for ln in text.splitlines() if ln[:2].rstrip(".").isdigit() and ln[1:3] == ". "]
         self.assertGreaterEqual(len(numbered), 8)
 
+    def test_picking_work_item3_no_appendix_orders(self):
+        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
+        self.assertNotIn("改正附录", text)
+        self.assertIn("附录与仓库对不上时，写进 `notes.json` 的 `needs_backfill` 或 `needs_decision`，不提成单", text)
+
+    def test_appendix_backfilled_2026_12_10(self):
+        text = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
+        appendix = text.partition("## 附录：离闭环还差什么")[2]
+        parts = appendix.split("### ")
+        one, two, three = parts[1], parts[2], parts[3]
+        for k in ("连续失败暂停", "额度", "sia unpause", "已在内核换上"):
+            self.assertIn(k, one)
+        for k in ("sia/tests/triage_bench/", "docs/research/triage-bench-summary.md", "分诊 Agent 已换上", "只给建议"):
+            self.assertIn(k, two)
+        for k in ("serves", "goal 原文", "out_of_scope", "sia bootstrap-check", "选活 Run 已换上", "不自动批准"):
+            self.assertIn(k, three)
+        self.assertTrue((ROOT / "docs" / "research" / "triage-bench-summary.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

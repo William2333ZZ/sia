@@ -83,8 +83,30 @@ class BootstrapAcceptance(unittest.TestCase):
             self.assertIn("尚未", self.now(cid), cid)
         self.assertIn("seed-launch-10", self.now("B1.3"))
         self.assertIn("sia unpause", self.now("B1.4"))
-        for cid in ("B1.6", "B3.3", "B3.4", "B3.5", "B4.1", "B4.2", "B4.3", "B4.6", "B4.7"):
+        for cid in ("B1.6", "B2.8", "B3.4", "B3.7", "B4.1", "B4.2", "B4.3", "B4.6", "B4.7"):
             self.assertTrue(self.now(cid).startswith("不满足"), cid)
+        for cid in ("B2.3", "B2.6", "B3.3", "B3.6"):
+            self.assertTrue(self.now(cid).startswith("满足"), cid)
+        self.assertTrue(self.now("B2.4").startswith("查不了"))
+        # 每条回填过的条件都带日期
+        for cid in ("B1.6", "B2.3", "B2.4", "B2.6", "B2.8", "B3.3", "B3.4", "B3.6", "B3.7",
+                    "B4.1", "B4.2", "B4.3", "B4.6", "B4.7"):
+            self.assertIn("2026-12-10", self.now(cid), cid)
+        self.assertIn("第 164 次 Run", self.now("B3.3"))
+        self.assertIn("sia triage", self.now("B2.6"))
+        self.assertIn("放手", self.now("B2.8"))
+        self.assertIn("没交草稿", self.now("B3.4"))
+        # 旧的“端到端”B3.5 已作废，选活记录是新编号 B3.6，端到端是 B3.7
+        void = {c[0] for c in conditions()} - {c[0] for c in live(conditions())}
+        self.assertIn("B3.5", void)
+        self.assertIn("端到端", live([c for c in conditions() if c[1] == 3])[-1][3])
+
+    def test_real_run_only_section_at_top(self):
+        head, _, _ = TEXT.partition("## B1 ")
+        self.assertLess(TEXT.index("## 只能靠真实运行满足的条件"), TEXT.index("[目标](goal.md)"))
+        section = TEXT.split("## 只能靠真实运行满足的条件", 1)[1].split("\n**", 1)[0]
+        for k in ("B1.6", "B2.4", "B2.8", "B3.4", "C1", "选活 Run 不为它们提单"):
+            self.assertIn(k, section)
 
     def test_grasp_sentence_lists_exactly_the_satisfied(self):
         """“把握”里列的已满足条件，与各条件“现在”写满足的完全一致。"""
@@ -108,7 +130,7 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertEqual(len(new), 1)
         for k in ("triage-role.md", "关", "只给建议", "放手", "是否一致"):
             self.assertIn(k, new[0])
-        self.assertTrue(self.now(re.match(r"- \*\*(B\d\.\d+)", new[0]).group(1)).startswith("不满足"))
+        self.assertTrue(self.now(re.match(r"- \*\*(B\d\.\d+)", new[0]).group(1)).startswith("满足"))  # 2026-12-10 内核已换上
         bench = [line for line in cur.values() if "基准一致率" in line.split("**")[1]]
         self.assertEqual(len(bench), 1)
         for k in ("sia/tests/triage_bench/", "docs/research/triage-bench-"):
