@@ -397,7 +397,35 @@ class Entry(unittest.TestCase):
 
 
 class SkillTable(unittest.TestCase):
-    """分工表由各角色定义的 skills 推出；新增角色（说明里带 JSON）只改角色文件，不动 workflow.py 的逻辑。"""
+    """分工表由各角色定义的 skills 推出。范围照实：只覆盖 SIA 侧的分工表和说明的生成；内核另有一份分工表（见下面的钉住），
+    流程节点也不按角色名取 ROLE_BRIEF。"""
+
+    # kernel/workflow_host.SKILL_ROLES 的名单（内核不在本仓库，这里钉一份）。default.roles.json 的技能集合与它对不上时
+    # 本测试失败：新增技能须走内核变更申请，批准后同时改这里。
+    KERNEL_SKILL_ROLES = {
+        **{s: IMPL for s in ("grill-with-docs", "to-spec", "to-tickets", "implement", "tdd", "diagnosing-bugs", "pr")},
+        **{s: REV for s in ("code-review", "triage", "retro")},
+    }
+
+    def test_default_roles_match_the_kernel_table(self):
+        self.assertEqual(workflow.SKILL_ROLES, self.KERNEL_SKILL_ROLES)
+
+    def test_brief_rejects_misspelled_placeholder(self):
+        from sia import role
+        r = role.parse({"roles": [{"name": "甲", "prompt": "@@SKILL@@ @@DATA@@"}]})["甲"]
+        with self.assertRaises(role.RoleError):
+            workflow.brief(r)
+
+    def test_brief_requires_data_rule(self):
+        from sia import role
+        r = role.parse({"roles": [{"name": "甲", "prompt": "没有数据规则 @@PROTOCOL@@"}]})["甲"]
+        with self.assertRaises(role.RoleError):
+            workflow.brief(r)
+
+    def test_shipped_briefs_have_no_leftover_placeholders(self):
+        for name, text in workflow.ROLE_BRIEF.items():
+            self.assertNotIn("@@", text, name)
+            self.assertIn(workflow.DATA_RULE, text, name)
 
     def test_table_is_derived_from_role_skills(self):
         for name, r in workflow.ROLES.items():
