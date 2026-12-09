@@ -116,7 +116,7 @@ class BootstrapCheck(unittest.TestCase):
     def test_new_conditions_report_fail_not_unknown_on_real_doc(self):
         out, _ = bc.run()
         self.assertIn("B1.7：不满足", out)
-        self.assertIn("B2.9：不满足", out)
+        self.assertIn("B2.9：满足", out)  # 基准数据与报告已交，B2.9 不再是“不满足”
 
     def test_b2_9_data_and_report(self):
         check = bc.CHECKS["B2.9"]
