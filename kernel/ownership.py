@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-import filecmp
+import hashlib
 import re
 import shutil
 from pathlib import Path
@@ -98,26 +98,47 @@ def build_seed(dest: Path, code_dir: Path | None = None) -> None:
             shutil.copy2(src, dest / rel)
 
 
-def overlay(dest: Path) -> None:
-    """把实例要看得到的内核文件放进 dest（一棵可改部分的文件树），让它成为完整的项目。"""
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def visible_of(source: Path) -> dict[str, str]:
+    """一份内核代码（source 是它的仓库根）放给实例看的只读文件：{相对路径: sha256}。
+    名单用这份内核自己的（读它的 ownership.py 不方便时用当前这份的名单）。"""
+    return {rel: _sha(source / rel) for rel in KERNEL_VISIBLE if (source / rel).is_file()}
+
+
+def overlay(dest: Path) -> dict[str, str]:
+    """把实例要看得到的内核文件放进 dest（一棵可改部分的文件树），让它成为完整的项目。
+    返回放进去的是哪些、什么内容（{相对路径: sha256}）：调用方记在尝试状态里（只有内核写），
+    之后判断候选碰没碰内核文件时，比的是它，而不是那时正在运行的内核——开工后换了内核（#88），
+    新旧内核之间的差异不能算到候选头上。"""
+    placed = {}
     for rel in KERNEL_VISIBLE:
         src = KERNEL_SOURCE / rel
         if src.is_file():
             (dest / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dest / rel)
+            placed[rel] = _sha(src)
+    return placed
 
 
-def problems(tree: Path) -> list[str]:
-    """候选版本碰了哪些归内核的路径（大白话，一条一项）。tree 是带着内核只读文件的那棵树。"""
+def problems(tree: Path, baseline: dict[str, str] | None = None) -> list[str]:
+    """候选版本碰了哪些归内核的路径（大白话，一条一项）。tree 是带着内核只读文件的那棵树。
+    baseline：实现区开工时放进去的内核只读文件（overlay 的返回值）；没有记的（旧记录）按当前内核的算。"""
     out = []
-    for rel in KERNEL_VISIBLE:
-        src, got = KERNEL_SOURCE / rel, tree / rel
-        if not src.is_file():
-            continue
+    if baseline is None:
+        baseline = visible_of(KERNEL_SOURCE)
+    for rel, sha in sorted(baseline.items()):
+        got = tree / rel
         if not got.is_file():
             out.append(f"删掉了 {rel}")
-        elif not filecmp.cmp(src, got, shallow=False):
+        elif _sha(got) != sha:
             out.append(f"改了 {rel}")
+    for rel in KERNEL_VISIBLE:  # 开工之后新内核才有的只读文件：实现区里本来没有，有了就是候选自己写的
+        src, got = KERNEL_SOURCE / rel, tree / rel
+        if rel not in baseline and got.is_file() and not (src.is_file() and _sha(src) == _sha(got)):
+            out.append(f"新建了 {rel}（这个文件归内核）")
     for d in KERNEL_DIRS:
         root = tree / d.rstrip("/")
         if root.exists():
@@ -127,19 +148,20 @@ def problems(tree: Path) -> list[str]:
         for p in sorted(adr_dir.iterdir()):
             rel = ADR_DIR + p.name
             n = adr_number(rel)
-            if n is not None and n < SIA_ADR_FIRST and rel not in KERNEL_VISIBLE:
+            if n is not None and n < SIA_ADR_FIRST and rel not in KERNEL_VISIBLE and rel not in baseline:
                 out.append(f"新建了 {rel}（编号 {n:04d} 在内核那一段；SIA 自己的决策记录从 "
                            f"{SIA_ADR_FIRST} 起编号，例如 {ADR_DIR}{SIA_ADR_FIRST}-{p.name.split('-', 1)[-1]}）")
     return out
 
 
-def strip(tree: Path) -> None:
-    """从候选版本里拿掉内核放进去的只读文件，只留可改部分。"""
-    for rel in KERNEL_VISIBLE:
+def strip(tree: Path, baseline: dict[str, str] | None = None) -> None:
+    """从候选版本里拿掉内核放进去的只读文件，只留可改部分（开工时放进去的，加上当前名单上的）。"""
+    rels = set(KERNEL_VISIBLE) | set(baseline or {})
+    for rel in rels:
         p = tree / rel
         if p.is_file():
             p.unlink()
-    for rel in {str(Path(r).parent) for r in KERNEL_VISIBLE}:
+    for rel in {str(Path(r).parent) for r in rels}:
         d = tree / rel
         while d != tree and d.is_dir() and not any(d.iterdir()):
             d.rmdir()

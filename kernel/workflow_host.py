@@ -133,6 +133,13 @@ class Items:
             data.setdefault(str(n), {"approved": False, "lock": None})["approved"] = approved
             self._write(data)
 
+    def set_source(self, n: int, attempt_id: str) -> None:
+        """记下这个工作项是哪次 Run 提出的（#100）：那次 Run 结束前不派它。"""
+        with filelock.hold(self.lock_file):
+            data = self.load()
+            data.setdefault(str(n), {"approved": False, "lock": None})["source"] = attempt_id
+            self._write(data)
+
 
 def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None) -> None:
     """决定方已经批准：锁定当前内容、记为已批准、标 ready-for-agent。"""
@@ -317,7 +324,7 @@ def _key(a: dict, what: str, at: int | None = None) -> str:
     at 是这一项在历史里的位置，默认是下一步（内核操作还没并进历史）。"""
     at = len(_ctx(a)["history"]) if at is None else at
     # 合到新的运行版本上之后历史从头记（kernel/version_flow.py），编号带上第几轮，免得对上前一轮的答复。
-    again = a.get("merge_rounds", 0) + a.get("rebases", 0)
+    again = a.get("merge_rounds", 0) + a.get("overwrite_rounds", 0) + a.get("rebases", 0)
     return f"{a['id']}:{a.get('phase', 'work')}{f'#{again}' if again else ''}:{at}:{what}"
 
 
@@ -346,6 +353,9 @@ def pending_resume(k, a: dict) -> dict | None:
         last["answer"] = answer
         k.record.event("question_answered", a["id"], role=last["role"], session=last.get("session"),
                        answer=brief(answer, 500))
+        if a.get("phase", "work") == "work":  # 记在 Run 上：之后给两方的材料里都附上（交回重做也不丢）
+            a.setdefault("answers", []).append({"role": last["role"], "question": last["question"],
+                                                "answer": answer})
     last["resumed"] = True
     step = {"role": last["role"], "step": last.get("step", ""), "_skill": last.get("skill", ""),
             "prompt": f"决定方的回答：{last['answer']}\n请在同一会话里接着刚才的工作做下去。"}
@@ -513,6 +523,8 @@ def _op_amend(k, a, op):
 
 def _op_file_issue(k, a, op):
     n = channel(k).create_issue(_text(op, "title", 300), _text(op, "body"), labels=("needs-triage",))
+    if a.get("phase", "work") == "work":  # 防砖化检查做题时提的不算
+        Items(k.kernel_dir).set_source(n, a["id"])  # 这次 Run 结束（换上）之前不派它（#100）
     return True, {"issue": n}, f"已提交 #{n}，等待分诊。"
 
 
@@ -669,12 +681,22 @@ def done_gate(k, a: dict) -> str:
 def next_item(k, gh, taken=()) -> dict | None:
     """下一项可做的工作：已批准、已锁定、还开着、没失败过、挡着它的都已关闭；取编号最小的。
     taken：已经有尝试在做（或停在半路）的工作项，不再拿（并行时，ADR-0016）。"""
-    items = Items(k.kernel_dir).load()
-    for issue in gh.list_issues():
+    store = Items(k.kernel_dir)
+    items = store.load()
+    issues = gh.list_issues()
+    # 已批准、但已经不开着的（做完关掉的、决定方手动关掉的）：撤下批准，排队里不再列它（#100 一批）。
+    open_numbers = {i["number"] for i in issues if i["state"] == "open"}
+    for n, rec in items.items():
+        if rec.get("approved") and int(n) not in open_numbers and int(n) not in taken:
+            store.set_approved(int(n), False)
+            k.record.event("approval_cleared", None, issue=int(n), why="issue 已关闭")
+    for issue in issues:
         if issue["number"] in taken:
             continue
         rec = items.get(str(issue["number"]), {})
         if issue["state"] != "open" or not rec.get("approved") or not rec.get("lock"):
+            continue
+        if source_waiting(k, issue["number"], rec):
             continue
         if FAILED_LABEL in issue["labels"]:
             continue
@@ -684,6 +706,44 @@ def next_item(k, gh, taken=()) -> dict | None:
         return {"number": issue["number"], "title": rec["lock"]["title"], "body": rec["lock"]["body"],
                 "labels": list(issue["labels"]), "blocked_by": list(issue["blocked_by"])}
     return None
+
+
+def source_state(k, rec: dict) -> tuple[str, dict | None]:
+    """提出这个工作项的那次 Run 走到哪了（#100）：none（不是 Run 提的）/ waiting（还没结束）/
+    landed（换上了，或做完了没有要换上的）/ missed（没换上：失败或放弃）。"""
+    src = rec.get("source")
+    if not src:
+        return "none", None
+    try:
+        a = k._attempt(src)
+    except Exception:
+        return "none", None
+    if a["status"] == "succeeded" and a.get("phase", "done") == "done":
+        return "landed", a
+    if a["status"] in ("failed", "abandoned"):
+        return "missed", a
+    return "waiting", a
+
+
+def source_waiting(k, n: int, rec: dict) -> bool:
+    """来源 Run 还没结束：不派。没换上：撤下批准并注明，告诉决定方。"""
+    state, a = source_state(k, rec)
+    if state == "waiting":
+        return True
+    if state == "missed":
+        Items(k.kernel_dir).set_approved(n, False)
+        why = f"它依赖的那一版没有换上（提出它的第 {a['number']} 次 Run {STATUS_PLAIN_SHORT.get(a['status'], a['status'])}）"
+        k.record.event("approval_withdrawn", a["id"], issue=n, why=why)
+        try:
+            channel(k).comment(n, f"内核撤下了 #{n} 的批准：{why}。要做的话请重新批准。")
+        except ConfigError:
+            pass
+        decision_maker(k).report(f"#{n} 的批准已撤下：{why}。要做的话请重新批准（`sia approve {n}`）。")
+        return True
+    return False
+
+
+STATUS_PLAIN_SHORT = {"failed": "失败了", "abandoned": "被放弃了"}
 
 
 def github_down(k, e: Exception) -> str:
