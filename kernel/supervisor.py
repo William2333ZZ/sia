@@ -357,7 +357,7 @@ class Kernel:
             else:
                 if issue is None or issue["state"] != "open":
                     raise Refused(f"#{n} 已经关掉了：请先在 GitHub 上重开它，再用 `sia approve {n}` 批准。")
-                workflow_host._approve_and_lock(self, gh, n, "决定方改判分诊 Agent 的不批", rec["attempt"])
+                workflow_host._approve_and_lock(self, gh, n, "决定方改判分诊 Agent 的不批", rec["attempt"], note=text)
                 gh.comment(n, f"决定方改判：批准（分诊 Agent 原来不批）。原因：{text}")
                 done = f"#{n} 已批准并锁定。"
         except (limits.ConfigError, Refused) as e:

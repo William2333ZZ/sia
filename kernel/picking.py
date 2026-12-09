@@ -626,7 +626,7 @@ def _op_intake(k, a: dict, op: dict):
 
 def _apply_verdict(k, gh, a: dict, r: dict, ok: bool, note: str) -> None:
     if ok:
-        _approve(k, gh, a, r["issue"], "决定方批准选活提出的工作项", False)
+        _approve(k, gh, a, r["issue"], "决定方批准选活提出的工作项", False, note)
     else:
         gh.close(r["issue"], f"决定方没有批准这张选活提出的工作项：{note}")
 
@@ -657,8 +657,8 @@ def catch_up(k, gh, dm) -> int:
     return done
 
 
-def _approve(k, gh, a: dict, n: int, why: str, auto: bool) -> None:
-    workflow_host._approve_and_lock(k, gh, n, why, a["id"])
+def _approve(k, gh, a: dict, n: int, why: str, auto: bool, note: str = "") -> None:
+    workflow_host._approve_and_lock(k, gh, n, why, a["id"], note=note)
     if auto:
         k.record.event("order_auto_approved", a["id"], issue=n)
         gh.comment(n, "内核按配置自动批准了这张选活提出的工作项（内容不涉及" + MUST_BE_A_PERSON + "）。")
