@@ -4,7 +4,7 @@
 
 ## 字段
 
-一份 Order 是一个 JSON 对象，下面九个字段都必须出现（可以是空的），另有两个可选的 `source`、`serves`，不能有别的字段。
+一份 Order 是一个 JSON 对象，下面九个字段都必须出现（可以是空的），另有一个可选的 `source`，不能有别的字段。
 
 | 字段 | 内容 |
 | --- | --- |
@@ -18,7 +18,6 @@
 | `references` | 引用的别的工作项 `[{ref, content}]`，`content` 是抄进来的内容。 |
 | `status` | `draft`、`ready` 或 `blocked`。选活 Run 只能写 `draft`。 |
 | `source`（可选） | 来源：`requester`（有 Requester 的需求，缺省）或 `picking`（选活 Run 自提）。来源是 `picking` 时，`raw_request` 固定写成“选活 Run 自提：goal.md 第三节第 2 条”（格式固定为“第N节第M条”或“附录第M条”，紧跟在 goal.md 后）并照抄那一条原文，`judge` 检查这个格式。 |
-| `serves`（可选；选活来源必填） | 这张单让 [验收清单](bootstrap-acceptance.md) 里哪个条件变化，一个编号，如 `B2.3`。`judge` 核对编号存在、未作废。与 `raw_request` 里的 goal.md 条号各管各的：条号说属于四条里的哪一条，`serves` 说让哪个条件变化。 |
 
 `order.load(路径)` 从文件读出，缺字段、类型不对时报 `OrderError` 并列出缺什么；`order.check_format(对象)` 只返回问题列表。
 
@@ -41,12 +40,8 @@
 | `status_blocked` | `status` 是 `blocked`：草稿自己标明被卡住了。 |
 | `picking_not_draft` | 来源是 `picking` 却写了 `ready`。 |
 | `no_goal_ref` | 来源是 `picking`，但 `raw_request` 没有 goal.md 的节/条号。 |
-| `no_serves` | 来源是 `picking`，但没写 `serves`，或写的编号在 `docs/bootstrap-acceptance.md` 里不存在。 |
-| `serves_void` | 来源是 `picking`，`serves` 指向已作废的条件（标题含“作废”）。 |
-| `empty_out_of_scope` | 来源是 `picking`，`out_of_scope` 为空（空列表，或只有空白）。 |
-| `goal_text_mismatch` | 来源是 `picking`，`raw_request` 里“goal.md 第N节第M条”后面没有包含那一条的原文（去掉空白后比较；条目在 goal.md 里不存在也报）。“附录第M条”的原文是附录“### M.”的标题文字。 |
 | `bad_format` | 字段缺失或类型不对。 |
 
-**`judge` 查不了的：** 对文档和决定的引用（如“按 docs/agents/decision-policy.md 规则 B 办”）有没有抄内容；验收条件是不是“可观察”。（`out_of_scope` 的非空、`serves`、goal.md 原文，选活来源的单现在都由 `judge` 查；来源是 requester 的 `out_of_scope` 格式上仍允许空。）这几条由写草稿的人（选活 Run）负责。
+**`judge` 查不了的：** 对文档和决定的引用（如“按 docs/agents/decision-policy.md 规则 B 办”）有没有抄内容；验收条件是不是“可观察”；`out_of_scope` 是否写了（格式允许空，选活的规矩要求写）。这几条由写草稿的人（选活 Run）负责。
 
 这一步只判断，不派单：由 Intake 真正派单、内核的收件与答复通道是 #178 的后续步骤。
