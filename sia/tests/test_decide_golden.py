@@ -6,9 +6,8 @@ import itertools
 import json
 import re
 import unittest
-from unittest.mock import patch
 
-from sia import domain, workflow
+from sia import workflow
 from sia.tests import gen_decide_golden as gen
 
 # 请求键出现在行首的“- {”、或“、{”“或 {”“写 {”“：{”之后；[{"key" 之类的字段名不算。
@@ -43,26 +42,15 @@ class RequestKeyCoverage(unittest.TestCase):
 class GoldenTable(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.routes = gen.build()
+        cls.routes, cls.prompts = gen.build()
 
     def test_routes_are_up_to_date(self):
-        try:
-            saved = json.loads(gen.ROUTES_FILE.read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError) as exc:
-            self.fail(f"无法读取路由表（{exc}）。运行 {gen.REGENERATE}")
-        self.assertEqual(self.routes, saved,
-                         f"确认路由变化符合预期后，运行 {gen.REGENERATE}")
+        self.assertEqual(self.routes, json.loads(gen.ROUTES_FILE.read_text(encoding="utf-8")),
+                         "路由变了：确认是有意的行为变化后运行 python3 -m sia.tests.gen_decide_golden")
 
-    def test_independent_prompt_edits_keep_the_committed_routes_current(self):
-        start_history, start_item = gen.cases()["start/item"]
-        wrap_history, wrap_item = gen.cases()["wrapup/ok/enter"]
-        brief = domain.brief
-        with patch.object(domain, "brief", lambda request: brief(request) + "\n领域说明补充。"):
-            self.assertIn("领域说明补充。", gen.decide(start_history, start_item)["next"]["prompt"])
-            self.assertEqual(gen.build(), self.routes)
-            with patch.object(workflow, "WRAPUP", workflow.WRAPUP + "\n收尾说明补充。"):
-                self.assertIn("收尾说明补充。", gen.decide(wrap_history, wrap_item)["next"]["prompt"])
-                self.assertEqual(gen.build(), self.routes)
+    def test_prompts_are_up_to_date(self):
+        self.assertEqual(self.prompts, json.loads(gen.PROMPTS_FILE.read_text(encoding="utf-8")),
+                         "提示词措辞变了：运行 python3 -m sia.tests.gen_decide_golden")
 
     def test_routes_do_not_contain_prompts(self):
         self.assertNotIn("prompt", json.dumps(self.routes))
@@ -200,7 +188,7 @@ class ReviewInvariants(unittest.TestCase):
         self.assertNotIn("review/first/pass/impl=done", checked)
 
     def test_review_matrix_is_present(self):
-        r = gen.build()
+        r = gen.build()[0]
         for s in ("first", "after1", "at_cap"):
             for w in gen.REVIEW_WRITES:
                 self.assertIn(f"review/{s}/{w}", r)

@@ -171,7 +171,9 @@ class Review(unittest.TestCase):
 
     def test_review_prompt_has_pass_criteria_and_no_round_info(self):
         p = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"))["next"]["prompt"]
-        self.assertIn("followups", p)
+        self.assertIn("验收条件都满足、并且换上后不比运行版本差，就判 pass", p)
+        self.assertIn("验收之外的问题写进 result 的 followups", p)
+        self.assertIn("不作为阻断理由", p)
         self.assertNotIn("轮", p)
 
 
