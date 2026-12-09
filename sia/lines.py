@@ -181,23 +181,23 @@ def render_all() -> str:
     groups, claimed = [], set()
     try:
         for dname, d in domain.all_domains().items():
-            entries = []  # (领域里写的键, 内部键)；同一份文件被几个领域引用，就在每个领域下都显示
-            for dkey, path in d.lines().items():
+            keys = []
+            for path in d.lines().values():
                 key = DEFAULT_KEY if path is None else path.stem
-                if key in lines:
-                    entries.append((dkey, key))
+                if key in lines and key not in claimed:
+                    keys.append(key)
                     claimed.add(key)
-            groups.append((f"【领域：{dname}】", entries))
+            groups.append((f"【领域：{dname}】", keys))
     except domain.DomainError as e:
         out.append(f"⚠ 领域读不了：{e}")
-    rest = [(k, k) for k in lines if k not in claimed]
+    rest = [k for k in lines if k not in claimed]
     if rest:
         groups.append(("【没有归到任何领域的 Line】", rest))
-    for title, entries in groups:
+    for title, keys in groups:
         out.append(title)
-        for shown, key in entries:
+        for key in keys:
             line = lines[key]
-            out.append(f"\n{shown}（{line['file']}）：{line['name']}\n  用途：{_purpose(line, lib)}\n"
+            out.append(f"\n{key}（{line['file']}）：{line['name']}\n  用途：{_purpose(line, lib)}\n"
                        f"  一共 {_station_count(line)} 站")
             out.extend(f"  ⚠ 这条 Line 的定义有问题：{pr}" for pr in line["problems"])
         out.append("")

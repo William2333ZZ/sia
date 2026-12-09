@@ -1,11 +1,10 @@
 """领域：领域是一份"我叫什么、这类工作要交付什么、我有哪些 Line"的说明。
 
 领域与编排方案之间只留一道很薄的边界，不做插件框架：
-- brief(request)：这类工作要交付什么。只有默认领域"改进 SIA 自身"有，编排方案直接用它；
-  数据领域不带 brief（提示词由各 Line 节点自己的 brief 写，workflow._work 对非默认 Line 不套领域说明）；
+- brief(request)：这类工作要交付什么（默认领域"改进 SIA 自身"，编排方案直接用它）；
 - Domain.lines()：这个领域有哪些 Line，键 -> 定义文件路径（None 表示写在代码里的默认 Line）；
-- Domain.role_files()：同一批键 -> 角色文件路径（定义文件旁的 <名>.roles.json；默认 Line 是 default.roles.json）。
-默认领域在代码里；其余领域是 sia/domains/*.json 里的纯数据（name、lines 键 -> 定义文件名，
+  角色文件按 definition.py 的惯例放在定义文件旁（<名>.roles.json），不另列。
+默认领域在代码里；其余领域是 sia/domains/*.json 里的纯数据（name、brief 模板含 {request}、lines 键 -> 定义文件名，
 定义文件在 sia/definitions/ 下），加一个领域不用改引擎代码。
 """
 
@@ -30,32 +29,32 @@ def brief(request: str) -> str:
 
 
 class Domain:
-    def __init__(self, name: str, lines: dict):
-        self.name, self._lines = name, lines
+    def __init__(self, name: str, brief_fn, lines: dict):
+        self.name, self._brief, self._lines = name, brief_fn, lines
+
+    def brief(self, request: str) -> str:
+        return self._brief(request)
 
     def lines(self) -> dict:
         return dict(self._lines)
-
-    def role_files(self) -> dict:
-        return {k: (DEFINITIONS_DIR / "default.roles.json" if p is None else p.with_name(p.stem + ".roles.json"))
-                for k, p in self._lines.items()}
 
 
 def _from_data(path: Path) -> Domain:
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
-        name, raw = obj["name"], obj["lines"]
-        if not (isinstance(name, str) and isinstance(raw, dict)
+        name, tpl, raw = obj["name"], obj["brief"], obj["lines"]
+        if not (isinstance(name, str) and isinstance(tpl, str) and isinstance(raw, dict)
                 and all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items())):
-            raise ValueError("name 要是文字，lines 要是 键 -> 文件名")
-        return Domain(name, {k: DEFINITIONS_DIR / v for k, v in raw.items()})
+            raise ValueError("name、brief 要是文字，lines 要是 键 -> 文件名")
+        return Domain(name, lambda request: tpl.replace("{request}", request),
+                      {k: DEFINITIONS_DIR / v for k, v in raw.items()})
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise DomainError(f"领域文件 {path.name} 读不了或不合格：{e}") from e
 
 
 def all_domains() -> dict:
     """{领域名: Domain}：默认领域在前，再加 sia/domains/*.json。"""
-    found = {NAME: Domain(NAME, {DEFAULT_LINE: None})}
+    found = {NAME: Domain(NAME, brief, {DEFAULT_LINE: None})}
     for p in sorted(DOMAINS_DIR.glob("*.json")):
         d = _from_data(p)
         if d.name in found:
