@@ -1,6 +1,5 @@
 {
   "name": "硬件方案",
   "说明": "只有数据的领域：不改引擎，靠 sia/domain.py 的同一道边界出现。Line 文件在 sia/definitions/ 下。",
-  "brief": "这是一项「硬件方案」的工作。需求：{request}\n要做到：给出经独立评审的硬件方案（框图、关键器件选型及理由、风险）、器件清单和未决问题；只交付文档，不做实物、不下单采购。",
   "lines": {"hardware-review": "hardware-review.json"}
 }
