@@ -732,6 +732,23 @@ def next_item(k, gh, taken=()) -> dict | None:
     return None
 
 
+def unfinished(a: dict) -> bool:
+    """这次 Run 还没结束：除了失败、放弃、成功且换上（或没有要换上的）之外都算——包括等决定方、停在半路、
+    过了审在发布或排队换上的。一张工作项同一时刻最多一个没结束的 Run（正式运行 a-0114 的教训）。"""
+    if a["status"] in ("failed", "abandoned"):
+        return False
+    return not (a["status"] == "succeeded" and a.get("phase", "done") == "done")
+
+
+def duplicate_of(k, a: dict) -> dict | None:
+    """同一张工作项上更早开工、还没结束的另一次 Run；没有返回 None。"""
+    n = (a.get("item") or {}).get("number")
+    if n is None:
+        return None
+    return next((o for o in k._attempts() if o["id"] != a["id"] and (o.get("item") or {}).get("number") == n
+                 and o["number"] < a["number"] and unfinished(o)), None)
+
+
 def filed_by(k) -> dict[int, str]:
     """{issue 编号: 提出它的那次 Run}，取自交付记录里做成的 file_issue 操作。
     早于 #100 的内核（以及用旧内核开工、做完全程的 Run）提后续时没有记来源，靠它补上。"""
@@ -828,11 +845,11 @@ def settle_item(k, a: dict, text: str) -> str:
         try:
             channel(k).close(n, f"SIA 完成了这一项（{a['id']}）：{a['reason']}")
         except ConfigError as e:
-            # 关不掉就撤下批准，免得下一轮又把做完的这项拿来重做；请决定方手动关。
+            # 重试过了还关不掉：撤下批准，免得下一轮又把做完的这项拿来重做；记进待补做清单，SIA 自己补关。
             Items(k.kernel_dir).set_approved(n, False)
             k.record.event("settle_failed", a["id"], issue=n, error=brief(str(e), 300))
-            decision_maker(k).report(f"#{n} 已经做完，但 GitHub 没能关掉它：{e}\n已撤下批准，请手动关掉。")
-            return f"\n#{n} 已经做完，但 GitHub 没能关掉它（已撤下批准，请手动关掉）：{e}"
+            todo_add(k, {"op": "close", "issue": n, "attempt": a["id"]}, e)
+            return f"\n#{n} 已经做完，但 GitHub 暂时没能关掉它（已撤下批准；SIA 会自己补关）：{e}"
         return f"\n已关闭 #{n}。"
     Items(k.kernel_dir).set_approved(n, False)
     try:
@@ -840,9 +857,65 @@ def settle_item(k, a: dict, text: str) -> str:
         labelled = ""
     except ConfigError as e:
         k.record.event("settle_failed", a["id"], issue=n, error=brief(str(e), 300))
-        labelled = f"（GitHub 没能加上 {FAILED_LABEL} 标签：{e}）"
+        todo_add(k, {"op": "add_label", "issue": n, "label": FAILED_LABEL, "attempt": a["id"]}, e)
+        labelled = f"（GitHub 暂时没能加上 {FAILED_LABEL} 标签，SIA 会自己补上）"
     decision_maker(k).report(f"#{n} 没有做成，已撤下批准，等你决定是否重新批准。{labelled}\n\n{text}")
     return f"\n#{n} 没有做成，已撤下批准。{labelled}"
+
+
+# ====================================================================== 收尾时没做成的 GitHub 写操作：待补做清单（ADR-0021）
+
+
+def _todo_file(k) -> Path:
+    return k.kernel_dir / "state" / "github-todo.json"
+
+
+def todo_list(k) -> list[dict]:
+    try:
+        data = json.loads(_todo_file(k).read_text())
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def todo_add(k, entry: dict, error: Exception) -> None:
+    f = _todo_file(k)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with filelock.hold(f.with_suffix(".lock")):
+        filelock.replace_text(f, json.dumps(todo_list(k) + [{**entry, "error": brief(str(error), 300)}],
+                                            ensure_ascii=False))
+    k.record.event("github_todo_added", entry.get("attempt"), **{x: y for x, y in entry.items() if x != "attempt"})
+
+
+def catch_up(k) -> int:
+    """把待补做清单里的 GitHub 写操作再做一遍，做成的拿掉。返回还剩几件。派活进程每一轮调用。"""
+    f = _todo_file(k)
+    if not todo_list(k):
+        return 0
+    with filelock.hold(f.with_suffix(".lock")):
+        left = []
+        for t in todo_list(k):
+            try:
+                gh = channel(k)
+                issue = gh.get_issue(t["issue"])
+                if t["op"] == "close" and issue and issue["state"] != "closed":
+                    gh.close(t["issue"], f"SIA 完成了这一项（{t.get('attempt')}），补关。")
+                elif t["op"] == "add_label" and issue and t["label"] not in issue["labels"]:
+                    gh.add_label(t["issue"], t["label"])
+            except ConfigError as e:
+                left.append({**t, "error": brief(str(e), 300)})
+                continue
+            k.record.event("github_todo_done", t.get("attempt"), op=t["op"], issue=t["issue"])
+        filelock.replace_text(f, json.dumps(left, ensure_ascii=False))
+    return len(left)
+
+
+def todo_text(k) -> str:
+    left = todo_list(k)
+    if not left:
+        return ""
+    what = "、".join(f"#{t['issue']} {'关单' if t['op'] == 'close' else '加标签 ' + t.get('label', '')}" for t in left)
+    return f"GitHub 上还有 {len(left)} 件收尾没补成（{what}），SIA 会自己接着补。"
 
 
 def serve(k) -> tuple[int, str]:
@@ -857,6 +930,7 @@ def serve(k) -> tuple[int, str]:
     done, failed = [], []
     k.record.event("serve_started", None)
     while True:
+        catch_up(k)  # 收尾时没做成的 GitHub 写操作，补成为止（ADR-0021）
         try:
             k._preflight(cfg)
         except S.Refused as e:
@@ -877,6 +951,14 @@ def serve(k) -> tuple[int, str]:
             done.append(item["number"])
         elif a["status"] == "failed":
             failed.append(item["number"])
+            from kernel import gates  # 连续没做成（ADR-0021）：不再接着派，等决定方 `sia unpause`
+            closed = {p: g for p, g in gates.paused(k, cfg).items() if g.kind == "failures"}
+            if closed:
+                gates.announce(k, closed)
+                why = "\n".join(gates.text(g) for g in closed.values())
+                dm.report(why)
+                k.record.event("dispatch_paused", None, program=next(iter(closed)), gate="failures")
+                return S.EXIT_PAUSED, text + "\n\n" + why
         else:
             return code, text
     lines = ["没有可做的已批准工作了。SIA 停下，等待决定方批准新的工作（`sia approve <编号>`）。"]
