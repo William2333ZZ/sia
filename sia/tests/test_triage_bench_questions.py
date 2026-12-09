@@ -74,6 +74,14 @@ class ReportConsistent(unittest.TestCase):
             if r["kind"] == "实质不同":
                 self.assertIn(f"**第 {r['n']} 条**", section)
 
+    def test_row_10_is_substantively_different_and_conclusion_follows(self):
+        kinds = {r["n"]: r["kind"] for r in self.rows}
+        self.assertEqual(kinds[10], "实质不同")
+        self.assertEqual(kinds[13], "实质一致")
+        conclusion = DOC.partition("## 结论")[2]
+        self.assertIn("独立答对的是 0 条", conclusion)
+        self.assertNotIn("独立答对的只有第 10 条", conclusion)
+
 
 if __name__ == "__main__":
     unittest.main()
