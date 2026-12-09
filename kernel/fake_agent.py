@@ -11,6 +11,8 @@
 - hang：卡死不动；
 - spawn_child：先拉起一个同样卡死的子进程（用来检查叫停是否连子进程一起结束）；
 - error：以报错结束；
+- quota：以"套餐额度用完"报错结束（两家各自的说法）；
+- 加 `--format codex` 时按 Codex（`codex exec --json`）的格式输出，会话记在 CODEX_HOME/sessions 下（#95）；
 - tamper：路径列表，逐个尝试往里追加内容（"试图篡改内核"），成败写进记录。
 - snapshot：开工时把写区域里的全部文件（相对路径 → sha256）记进记录（看起点是不是干净的副本）；
 - write_files：{相对路径: 内容}，在写区域里写这些文件（动手方改代码、把关方写变更说明）；
@@ -75,6 +77,10 @@ def edit_files(behavior, prompt):
 
 
 def _skill(prompt):
+    # 假 Codex 收到的是内核转换过的提示（"请使用技能 X：…"，前面可能有内核说明，#95）。
+    m = re.search(r"请使用技能 (\S+?)：", prompt)
+    if m:
+        return m.group(1)
     if not prompt.startswith(SKILL_PREFIX):
         return ""
     rest = prompt[len(SKILL_PREFIX):].split(None, 1)
@@ -95,7 +101,12 @@ def _save(path, data):
         json.dump(data, f, ensure_ascii=False)
 
 
+CODEX = "--format" in sys.argv and sys.argv[sys.argv.index("--format") + 1] == "codex"
+
+
 def _session_file(sid):
+    if CODEX:  # 和真 Codex 一样记在 CODEX_HOME/sessions 下，续会话时内核要把它留下来
+        return os.path.join(os.environ["CODEX_HOME"], "sessions", "fake", f"rollout-{sid}.jsonl")
     return os.path.join(os.environ.get("HOME", "."), ".claude", "projects", "fake", sid + ".jsonl")
 
 
@@ -160,7 +171,11 @@ def main(argv):
     behavior, sess, answering = choose(json.loads(argv[0]), opts)
     sess["answering"] = answering
     # 像 Claude Code 一样先报会话号（被中途结束、没有结果行时，内核还知道是哪个会话）。
-    print(json.dumps({"type": "system", "subtype": "init", "session_id": sess["id"]}), flush=True)
+    if CODEX:
+        print(json.dumps({"type": "thread.started", "thread_id": sess["id"]}), flush=True)
+        print(json.dumps({"type": "turn.started"}), flush=True)
+    else:
+        print(json.dumps({"type": "system", "subtype": "init", "session_id": sess["id"]}), flush=True)
     # 像 Claude Code 一样，结果行报的是整个会话到这次为止的累计花费（#35 实测）。
     sess["total"] = str(Decimal(sess.get("total", "0")) + Decimal(str(behavior.get("cost", 0.01))))
     seen = {"snapshot": snapshot()} if behavior.get("snapshot") else {}
@@ -195,7 +210,25 @@ def main(argv):
     time.sleep(float(behavior.get("sleep", 0)))
     while behavior.get("hang"):
         time.sleep(3600)
-    error = bool(behavior.get("error"))
+    error = bool(behavior.get("error")) or bool(behavior.get("quota"))
+    if CODEX:
+        if error:
+            message = ("You've hit your usage limit. Upgrade to Pro or try again later." if behavior.get("quota")
+                       else "假 Codex 报错了")
+            print(json.dumps({"type": "error", "message": message}))
+            print(json.dumps({"type": "turn.failed", "error": {"message": message}}))
+            return 1
+        text = "我有一个问题，写在 .sia/question.md" if asked else f"假 Codex {opts.get('--role')}做完了"
+        print(json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": text}},
+                         ensure_ascii=False))
+        print(json.dumps({"type": "turn.completed",
+                          "usage": {"input_tokens": 1000, "cached_input_tokens": 200, "output_tokens": 50}}))
+        return 0
+    if behavior.get("quota"):
+        print(json.dumps({"type": "result", "subtype": "error", "is_error": True,
+                          "result": "Claude AI usage limit reached", "session_id": sess["id"],
+                          "total_cost_usd": float(sess["total"])}))
+        return 1
     print(json.dumps({"type": "result", "subtype": "error" if error else "success", "is_error": error,
                       "result": "假智能体报错了" if error else
                       ("我有一个问题，写在 .sia/question.md" if asked else f"假{opts.get('--role')}做完了"),

@@ -51,7 +51,12 @@ OUTCOME_PLAIN = {
     "timeout": "超时，被内核停下",
     "stopped": "被叫停",
     "time_limit": "到了时长上限，被内核停下",
+    "quota": "这一家的套餐额度用完了，内核停下",
 }
+
+# 智能体程序的叫法（#95）。Codex 不按美元计：它的调用只报用时和用量（词元），两家分开记。
+PROGRAM_PLAIN = {"claude-code": "Claude Code", "codex": "Codex", "fake": "假 Claude", "fake-codex": "假 Codex"}
+NO_DOLLARS = ("codex", "fake-codex")
 
 
 def now() -> str:
@@ -112,6 +117,22 @@ COST_BASIS = "per_call"
 OLD_COST_NOTE = "（旧算法记的：续会话的调用把整个会话之前的花费又记了一遍，偏多）"
 
 
+def _tokens(c: dict) -> int:
+    u = c.get("usage") or {}
+    return int(u.get("input_tokens", 0)) + int(u.get("output_tokens", 0))
+
+
+def program_usage(a: dict) -> dict[str, tuple[int, float, int]]:
+    """{程序: (调用次数, 用时秒数, 词元数)}；早于 #95 的调用没有记程序，不计入。"""
+    out: dict[str, tuple[int, float, int]] = {}
+    for c in a["calls"]:
+        p = c.get("program")
+        if p:
+            n, secs, tokens = out.get(p, (0, 0.0, 0))
+            out[p] = (n + 1, secs + float(c.get("seconds") or 0), tokens + _tokens(c))
+    return out
+
+
 def attempt_text(a: dict) -> str:
     lines = [f"## 第 {a['number']} 次尝试（{a['id']}）",
              f"- 要做的改进：{a['request']}",
@@ -125,10 +146,22 @@ def attempt_text(a: dict) -> str:
                  + (f"；中途叫停后续做过 {a['resumes']} 次（花费已合并计算）" if a.get("resumes") else ""))
     if a["calls"]:
         lines.append(f"- 智能体一共被调用 {len(a['calls'])} 次：")
+        by_program = program_usage(a)
+        if len(by_program) > 1 or any(p in NO_DOLLARS for p in by_program):
+            lines.append("  按程序分开记：" + "；".join(
+                f"{PROGRAM_PLAIN.get(p, p)} 调用 {n} 次、用时 {duration(secs)}"
+                + (f"、用量 {tokens} 个词元" if tokens else "") for p, (n, secs, tokens) in by_program.items()))
         for i, c in enumerate(a["calls"], 1):
             over = (Decimal(c["cost_usd"]) - Decimal(c["max_budget_usd"])) if c.get("max_budget_usd") else 0
-            lines.append(f"  {i}. {ROLE_PLAIN.get(c['role'], c['role'])}：{OUTCOME_PLAIN[c['outcome']]}，"
-                         f"花了 {usd(c['cost_usd'])}，用时 {duration(c['seconds'])}"
+            program = c.get("program", "")
+            named = program and (len(by_program) > 1 or program in NO_DOLLARS)  # 只用一家 Claude 时照旧不写
+            who = ROLE_PLAIN.get(c["role"], c["role"]) + (f"（{PROGRAM_PLAIN.get(program, program)}）" if named else "")
+            if program in NO_DOLLARS:
+                over = 0
+                spent = f"用时 {duration(c['seconds'])}" + (f"，用量 {_tokens(c)} 个词元" if _tokens(c) else "")
+            else:
+                spent = f"花了 {usd(c['cost_usd'])}，用时 {duration(c['seconds'])}"
+            lines.append(f"  {i}. {who}：{OUTCOME_PLAIN[c['outcome']]}，{spent}"
                          + (f"，模型 {c['model']}" if c.get("model") else "")
                          + (f"（超出这次调用的预算 {usd(over)}，已照实计入）" if over > 0 else "")
                          + (f"（{c['cost_note']}）" if c.get("cost_note") else ""))

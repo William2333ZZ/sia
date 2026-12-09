@@ -5,17 +5,20 @@
 划给 SIA 可改部分，这里暂时只有"读结果和花费"这一条，等编排方案（任务单 #14）真正
 需要读更多东西时再把那部分移出去。
 
-两种适配：
+适配：
 - claude-code：真实的 Claude Code，参数由 kernel.launcher 写死，每次都带 --max-budget-usd；
-- fake：不花钱的假智能体（kernel/fake_agent.py），按内核配置里给每个角色写的行为运行，
-  输出格式与 Claude Code 相同，所以读结果走的是同一段代码。
+- codex：真实的 Codex（#95，ADR-0017），参数同样由 kernel.launcher 写死；
+- fake / fake-codex：不花钱的假智能体（kernel/fake_agent.py），按内核配置里给每个角色写的行为运行，
+  输出格式分别与 Claude Code、Codex 相同，所以读结果走的是同一段代码。
 
-两种适配都由内核放进同一个沙箱里运行（kernel.launcher）。
+都由内核放进同一个沙箱里运行（kernel.launcher）。一次尝试的动手方和把关方可以来自不同的程序：
+内核配置里按工位写每个角色用哪个程序（Team）。
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from dataclasses import dataclass
 from decimal import Decimal
@@ -38,6 +41,7 @@ class CallOutcome:
     output: str
     session_id: str = ""  # 会话号，提问通道用它把回答交回同一会话（任务单 #14）
     model: str = ""       # 这次调用实际用到的模型（Claude Code 报告的 modelUsage，含子智能体的）
+    usage: dict | None = None  # Codex 报的用量（输入、缓存、输出的词元数）；Claude Code 的不在这里
 
 
 usd_arg = launcher.usd_arg
@@ -107,6 +111,70 @@ class SessionLedger:
         return Charge(cost, note)
 
 
+def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
+    """读 `codex exec --json` 的事件流：thread.started 给会话号，最后一条 agent_message 是回答，
+    turn.completed 带用量，turn.failed / error 表示失败。Codex 不按美元计，会话累计花费记 0
+    （没开成会话的记"不知道"）。"""
+    sid, answer, errors, usage, completed, failed = "", "", [], {}, False, False
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        kind = ev.get("type")
+        if kind == "thread.started":
+            sid = str(ev.get("thread_id") or "")
+        elif kind == "item.completed" and isinstance(ev.get("item"), dict):
+            if ev["item"].get("type") == "agent_message":
+                answer = str(ev["item"].get("text") or "")
+        elif kind == "turn.completed":
+            completed = True
+            for key, n in (ev.get("usage") or {}).items():
+                if isinstance(n, int):
+                    usage[key] = usage.get(key, 0) + n
+        elif kind == "turn.failed":
+            failed = True
+            errors.append(str((ev.get("error") or {}).get("message") or ""))
+        elif kind == "error":
+            errors.append(str(ev.get("message") or ""))
+    ok = exit_code == 0 and completed and not failed
+    if not sid:
+        return CallOutcome(False, None, errors[-1] if errors else "Codex 没有给出结果。", "", "", None)
+    output = answer if ok else (errors[-1] if errors else answer or "Codex 没有给出结果。")
+    return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None)
+
+
+# 额度用完时两家的说法（只在调用失败时才看）。用完的程序记下来，新的尝试暂时改用另一家（#95）。
+QUOTA_EXHAUSTED = re.compile(r"usage limit|hit your limit|limit reached|out of credits|quota", re.I)
+
+
+def quota_exhausted(outcome: CallOutcome) -> bool:
+    return not outcome.ok and bool(QUOTA_EXHAUSTED.search(outcome.output or ""))
+
+
+# 编排协议里只对 Claude Code 成立的写法，Codex 实例的提示里转换掉（#95 第 4 条）。
+SKILL_PREFIX = "/mattpocock-skills:"
+CODEX_PREAMBLE = (
+    "（内核说明：你是 Codex。下面的说明原本也写给 Claude Code，有两处要按你的情况理解："
+    "提到 Agent 工具、子智能体时，你没有这个工具，就自己把那几件事依次做完；"
+    "提到用斜杠命令 /mattpocock-skills:<技能名> 启动技能时，意思是去读那个技能的说明文件，照着做。"
+    f"技能说明都在 {launcher.PLUGIN_COPY / 'skills'} 下的 <分类>/<技能名>/SKILL.md，只读。）\n\n")
+
+
+def codex_prompt(prompt: str, resumed: bool) -> str:
+    """把 `/mattpocock-skills:<技能> 参数` 换成"读这个技能的说明文件照做"；新会话前面加上内核说明。"""
+    if prompt.startswith(SKILL_PREFIX):
+        rest = prompt[len(SKILL_PREFIX):].split(None, 1)
+        skill, args = (rest[0], rest[1] if len(rest) > 1 else "") if rest else ("", "")
+        found = sorted(launcher.PLUGIN_COPY.glob(f"skills/*/{skill}/SKILL.md")) if skill else []
+        if found:
+            prompt = (f"请使用技能 {skill}：先完整读一遍 {found[0]}，照它做（它提到的其他文件在同一目录 "
+                      f"{found[0].parent} 下）。\n技能的参数：{args}").rstrip()
+    return prompt if resumed else CODEX_PREAMBLE + prompt
+
+
 class Adapter(Protocol):
     name: str
 
@@ -146,11 +214,125 @@ class FakeAdapter:
         return parse_claude_json(stdout, exit_code)
 
 
-def from_config(agent) -> Adapter:
-    kind = agent.get("adapter") if isinstance(agent, dict) else None
+class CodexAdapter:
+    name = "codex"
+
+    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+             resume: str | None = None) -> list[str]:
+        return launcher.codex_argv(inst, codex_prompt(prompt, bool(resume)), resume)
+
+    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
+        return parse_codex_json(stdout, exit_code)
+
+
+class FakeCodexAdapter(FakeAdapter):
+    """假 Codex：同一个假智能体，按 Codex 的格式输出；提示照样经过 Codex 的转换。"""
+    name = "fake-codex"
+
+    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+             resume: str | None = None) -> list[str]:
+        return [*super().argv(inst, codex_prompt(prompt, bool(resume)), max_budget_usd, resume),
+                "--format", "codex"]
+
+    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
+        return parse_codex_json(stdout, exit_code)
+
+
+# 每种程序用哪个实例状态（沙箱规则、CODEX_HOME）：假 Codex 和真 Codex 一样。
+INSTANCE_PROGRAM = {"claude-code": "claude-code", "fake": "claude-code", "codex": "codex", "fake-codex": "codex"}
+# 额度用完时互相替补的另一家。
+OTHER = {"claude-code": "codex", "codex": "claude-code", "fake": "fake-codex", "fake-codex": "fake"}
+ROLES = ("implementer", "reviewer")
+
+
+class Team:
+    """按工位给每个角色配智能体程序（#95）。
+
+    内核配置 agent 的写法：
+    - 旧写法 {"adapter": "claude-code"}（或 "codex"、测试用的 "fake"）：所有工位、所有角色都用这一个；
+    - {"slots": [{"implementer": "claude-code", "reviewer": "codex"}, ...]}：第几个工位用哪一对，
+      工位比并行数少时循环使用；测试用的假程序在这里写 "fake" / "fake-codex"，行为写在 "behaviors"。
+    一次尝试开始时定下它的工位和这一对程序（记在尝试状态的 slot、programs 里），续做时照旧。"""
+
+    def __init__(self, slots: list[dict], adapters: dict[str, Adapter]) -> None:
+        self.slots, self.adapters = slots, adapters
+
+    @classmethod
+    def single(cls, adapter: Adapter) -> "Team":
+        """所有角色都用这一个适配（直接拿适配调用内核的地方，例如测试）。"""
+        return cls([{r: adapter.name for r in ROLES}], {adapter.name: adapter})
+
+    @property
+    def name(self) -> str:
+        return "+".join(sorted(self.adapters))
+
+    @property
+    def programs(self) -> set[str]:
+        return set(self.adapters)
+
+    def assign(self, a: dict, busy: set[int], exhausted: set[str]) -> list[str]:
+        """给新尝试定工位和程序：取第一个没被正在进行的尝试占着的工位。某一家的额度用完了，
+        就换成另一家（另一家也用完了就照旧，调用时会停下）。返回替换说明（大白话），没有替换是空表。"""
+        index = next(i for i in range(len(busy) + 1) if i not in busy)
+        pair = dict(self.slots[index % len(self.slots)])
+        notes = []
+        for role in ROLES:
+            program = pair[role]
+            other = OTHER.get(program)
+            if program in exhausted and other in self.adapters and other not in exhausted:
+                pair[role] = other
+                notes.append(f"{_plain_role(role)}本来用 {plain(program)}，它的套餐额度用完了，这次改用 {plain(other)}")
+        a.update(slot=index, programs=pair)
+        return notes
+
+    def adapter_for(self, a: dict, role: str) -> Adapter:
+        program = (a.get("programs") or {}).get(role) or self.slots[0][role]  # 旧尝试没有 programs
+        if program not in self.adapters:
+            raise ConfigError(f"这次尝试的{_plain_role(role)}用的是 {plain(program)}，但内核配置里已经没有它了。"
+                              "请把它加回 agent 配置，或放弃这次尝试。")
+        return self.adapters[program]
+
+
+PLAIN = {"claude-code": "Claude Code", "codex": "Codex", "fake": "假 Claude", "fake-codex": "假 Codex"}
+
+
+def plain(program: str) -> str:
+    return PLAIN.get(program, program)
+
+
+def _plain_role(role: str) -> str:
+    return "动手方" if role == "implementer" else "把关方"
+
+
+def _adapter(kind, behaviors: dict) -> Adapter:
     if kind == "claude-code":
         return ClaudeCodeAdapter()
+    if kind == "codex":
+        return CodexAdapter()
     if kind == "fake":
-        return FakeAdapter(agent.get("behaviors") or {})
-    raise ConfigError(f"SIA 没有启动：内核配置里的智能体适配 {kind!r} 不认识"
-                      "（只能是 \"claude-code\" 或 \"fake\"）。")
+        return FakeAdapter(behaviors)
+    if kind == "fake-codex":
+        return FakeCodexAdapter(behaviors)
+    raise ConfigError(f"SIA 没有启动：内核配置里的智能体适配（程序）{kind!r} 不认识"
+                      "（只能是 \"claude-code\"、\"codex\"，测试用 \"fake\"、\"fake-codex\"）。")
+
+
+def from_config(agent) -> Team:
+    if not isinstance(agent, dict):
+        agent = {}
+    behaviors = agent.get("behaviors") or {}
+    if "slots" in agent:
+        slots = agent["slots"]
+        if not isinstance(slots, list) or not slots or not all(
+                isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES) for x in slots):
+            raise ConfigError("SIA 没有启动：内核配置 agent.slots 要写成一串工位，每个工位写明两个角色各用哪个程序，"
+                              "例如 [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}]。")
+    else:
+        kind = agent.get("adapter")
+        slots = [{r: kind for r in ROLES}]
+    adapters = {}
+    for slot in slots:
+        for role in ROLES:
+            if slot[role] not in adapters:
+                adapters[slot[role]] = _adapter(slot[role], behaviors)
+    return Team(slots, adapters)
