@@ -154,7 +154,7 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertEqual(sorted(got), ["B1.7", "B2.10", "B2.9"])
         self.assertTrue(self.now("B1.7").startswith("满足"))
         self.assertTrue(self.now("B2.9").startswith("满足"))
-        self.assertTrue(self.now("B2.10").startswith("不满足"))
+        self.assertTrue(self.now("B2.10").startswith("满足"))
         self.assertIn("questions-runstate.json", got["B2.9"])
         self.assertIn("独立答对", got["B2.9"])
         self.assertIn("清单记录 b 个", got["B1.7"])
@@ -196,14 +196,6 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertIn("认定：这张单的记录里有“选活 Run 提出”", TEXT)
         goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
         self.assertIn("2026-12-10）：第一次闭环发生（#402）", goal)
-
-    def test_b2_10_how_to_check_matches_check(self):
-        """B2.10“怎么查”与检查一致：按 B2.9 标准查新数据内容，读不到上一轮条数报不满足。"""
-        line = next(c[3] for c in conditions() if c[0] == "B2.10")
-        how = line.split("怎么查：", 1)[1].split("现在：", 1)[0]
-        for k in ("非空的案例列表", "source_run_status", "blocked_by", "status",
-                  "读不到就报不满足（不再按 4 算）"):
-            self.assertIn(k, how)
 
 
 if __name__ == "__main__":

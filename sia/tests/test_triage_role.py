@@ -119,7 +119,9 @@ class AnswerFormat(unittest.TestCase):
         self.assertGreaterEqual(len(blocks), 6, "示例三行答复少于 6 个，解析失败？")
         kinds = [k.split("：")[0].replace("#N", "").strip() for k in policy_kinds()]
         for head, decision, _, _ in blocks:
-            ok = decision.startswith("任务单错了，新决定：") or any(
+            # Run 中途提问的答复：任务单错了 / 放弃（已派出的实例前提没换上）/
+            # 选 <字母>（选读法）/ 验收…改为（提问方是把关方）
+            ok = decision.startswith(("任务单错了，新决定：", "放弃：", "选 ", "验收")) or any(
                 decision.startswith(k) for k in kinds
             )
             self.assertTrue(ok, f"{head}：决定行“{decision}”不是已知种类")
