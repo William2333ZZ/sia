@@ -167,7 +167,8 @@ class BootstrapCheck(unittest.TestCase):
         (self.dir / bc.RUNSTATE2_PREV).write_text("本轮独立答对：4 条（28.6%）\n", encoding="utf-8")
         self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有新数据和新报告
         data.parent.mkdir(parents=True)
-        data.write_text("[]", encoding="utf-8")
+        good = [{"source_run_status": "done", "blocked_by": [{"key": "a", "status": "merged"}]}]
+        data.write_text(json.dumps(good), encoding="utf-8")
         self.assertEqual(check(self.dir)[0], bc.FAIL)  # 有数据，没有新报告
         tail = "自信地答错方向：0 条\n新加示例里是基准题原案的：0 条\n原案答对（不计入）：1 条\n"
         for n in ("4 条（28.6%）", "3 条（21.4%）"):  # N 不高于 4
@@ -186,6 +187,21 @@ class BootstrapCheck(unittest.TestCase):
         self.assertEqual(check(self.dir)[0], bc.OK)  # 都满足
         report.write_text("本轮独立答对：7 条（50%）\n本轮独立答对：8 条（57%）\n" + tail, encoding="utf-8")
         self.assertEqual(check(self.dir)[0], bc.FAIL)  # 多行含糊
+        report.write_text("本轮独立答对：7 条（50%）\n" + tail, encoding="utf-8")
+        prev = self.dir / bc.RUNSTATE2_PREV
+        for bad_prev in ("", "本轮独立答对：4 条\n", "本轮独立答对：1 条（7%）\n本轮独立答对：4 条（28.6%）\n"):
+            prev.write_text(bad_prev, encoding="utf-8")  # 上一轮读不到或含糊：不退回常量
+            self.assertEqual(check(self.dir)[0], bc.FAIL, bad_prev)
+        prev.unlink()
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 上一轮报告不存在
+        prev.write_text("本轮独立答对：4 条（28.6%）\n", encoding="utf-8")
+        for bad_data in ("[]", "不是 JSON", "{}", json.dumps([{"blocked_by": []}]),
+                         json.dumps([{"source_run_status": "done"}]),
+                         json.dumps([{"source_run_status": "done", "blocked_by": [{"key": "a"}]}])):
+            data.write_text(bad_data, encoding="utf-8")  # 新数据空、坏、缺状态
+            self.assertEqual(check(self.dir)[0], bc.FAIL, bad_data)
+        data.write_text(json.dumps(good), encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.OK)
 
     def test_b2_10_real_repo_is_not_yet_satisfied(self):
         out, _ = bc.run()
