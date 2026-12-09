@@ -360,7 +360,13 @@ class Kernel:
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
             cfg, adapter = self._config()
-            self._lock()
+            try:
+                self._lock()
+            except Refused:
+                if cfg.parallel_attempts > 1:  # SIA 正在运行（常驻 serve）：交给它的派活进程续做
+                    from kernel import parallel as pool
+                    return pool.request_resume(self, number)
+                raise
             self._recover()
             if cfg.parallel_attempts > 1:
                 from kernel import parallel as pool
@@ -376,6 +382,7 @@ class Kernel:
         a["resumes"] += 1
         a.pop("stop_kind", None)
         a.pop("plan_wait", None)
+        a.pop("stop_total", None)
         self.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
         code, text = version_flow.drive(self, a, cfg, adapter)
         if a.get("item"):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
@@ -495,10 +502,11 @@ class Kernel:
                  and (a["status"] == "running" or a["status"] in PENDING or a["status"] == "succeeded")}
         items = workflow_host.Items(self.kernel_dir).load()
         queued, held = [], []
+        filed = workflow_host.filed_by(self)
         for n, item in sorted(items.items(), key=lambda kv: int(kv[0])):
             if not item.get("approved") or int(n) in taken:
                 continue
-            state, src = workflow_host.source_state(self, item)
+            state, src = workflow_host.source_state(self, int(n), item, filed)
             (held if state == "waiting" else queued).append((int(n), src))
         line = f"工位：{busy} 个在忙，共 {parallel} 个。"
         if queued:
@@ -552,9 +560,10 @@ class Kernel:
             return float(lim.per_attempt_seconds) - active()
 
         def money_left() -> Decimal:
+            # 每次尝试的上限沿用开工时的；累计上限每次都读当前配置——决定方运行中调高了，正在做的也立刻按新的算。
             spent = Decimal(a["spent_usd"])
             others = self._total_spent() - spent + self._reserved_by_others(a)
-            return min(lim.per_attempt_usd - spent, lim.total_usd - others - spent)
+            return min(lim.per_attempt_usd - spent, self._total_limit(lim) - others - spent)
 
         status, reason = "failed", ""
         while True:
@@ -723,13 +732,25 @@ class Kernel:
         return (f"到了每次尝试的时长上限（{duration(float(lim.per_attempt_seconds))}），内核已停下所有智能体，"
                 "现场保留。")
 
+    def _total_limit(self, lim) -> Decimal:
+        """累计上限：读当前配置（运行中改了也算数）；读不了就用开工时的。"""
+        try:
+            return limits.load(self.config_file).limits.total_usd
+        except limits.ConfigError:
+            return lim.total_usd
+
     def _money_reason(self, a: dict, lim) -> str:
         spent = Decimal(a["spent_usd"])
+        a.pop("stop_kind", None)
+        if spent < lim.per_attempt_usd:
+            a["stop_kind"] = "total"  # 卡在累计上限：调高后派活进程自动续做
+            a["stop_total"] = str(self._total_limit(lim))
         if spent >= lim.per_attempt_usd:
             return ("到了每次尝试的花费上限（兜底用的，内核配置 per_attempt_usd，按公开价折算，你不按它付钱）。"
                     "内核已停下所有智能体，现场保留。要接着做，先调高 per_attempt_usd，再用 `sia resume`。")
         return ("到了累计花费上限（兜底用的，内核配置 total_usd，按公开价折算，你不按它付钱）。"
-                "内核已停下所有智能体，现场保留。要接着做，先调高 total_usd，再用 `sia resume`。")
+                "内核已停下所有智能体，现场保留。调高 total_usd 后，正在运行的 SIA 会自己接着做；"
+                "没有在运行的话用 `sia resume`。")
 
     # ------------------------------------------------------------ 进程
 

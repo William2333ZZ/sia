@@ -13,14 +13,16 @@
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
 import sys
 import time
+from decimal import Decimal
 from pathlib import Path
 
-from kernel import kernels, limits, login_check, publish, version_flow, workflow_host
+from kernel import filelock, kernels, limits, login_check, publish, version_flow, workflow_host
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -50,6 +52,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
         return EXIT_PAUSED
     if action == "resume":
         a.pop("stop_kind", None)
+        a.pop("stop_total", None)
         a.pop("plan_wait", None)
         a["resumes"] += 1
         k.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
@@ -228,6 +231,14 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                         free -= 1
             if not login_ok:
                 next_look = time.monotonic() + login_check.RECHECK_SECONDS
+        # 决定方在 SIA 运行中敲的 `sia resume`（交给这里续做），以及卡在累计上限、上限已经放宽的 Run。
+        for aid in _resumable(k, cfg, workers, adopted):
+            if free <= 0:
+                break
+            workers[aid] = _spawn(k, aid, "resume")
+            touched.append(aid)
+            free -= 1
+            _take_request(k, aid)
         plan_ok = True
         if gh is not None:
             # 因套餐额度停下等重置的 Run（#38）：到点就接着做（同一次、同一会话）。
@@ -289,6 +300,72 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         code, text = _report(k, dm, touched, serving=False, stopped=False)
         return S.EXIT_PAUSED, (github_error + "\n" + text).rstrip()
     return _report(k, dm, touched, serving=gh is not None, stopped=stopping)
+
+
+def _requests_file(k) -> Path:
+    return k.kernel_dir / "state" / "resume-requests.json"
+
+
+def _requests(k) -> list[str]:
+    try:
+        data = json.loads(_requests_file(k).read_text())
+    except (OSError, ValueError):
+        return []
+    return [x for x in data if isinstance(x, str)] if isinstance(data, list) else []
+
+
+def _take_request(k, attempt_id: str) -> None:
+    f = _requests_file(k)
+    with filelock.hold(f.with_suffix(".lock")):
+        left = [x for x in _requests(k) if x != attempt_id]
+        filelock.replace_text(f, json.dumps(left))
+
+
+def request_resume(k, number: int | None) -> tuple[int, str]:
+    """SIA 正在运行时的 `sia resume [第几次]`：不另起一摊，把要续做的 Run 交给正在运行的派活进程（占一个工位）。"""
+    from kernel import supervisor as S
+    try:
+        chosen = [k._pending(number)] if number is not None else \
+            [a for a in k._attempts() if a["status"] in S.PENDING]
+        if not chosen:
+            raise S.Refused("现在没有停在半路的尝试，没有可以续做的。")
+        dm = workflow_host.decision_maker(k)
+        ready = [a for a in chosen if a["status"] != "waiting" or not dm.open_items(a["id"])]
+        if not ready:
+            a = chosen[0]
+            raise S.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(dm.open_items(a['id']))} 项，"
+                            "请先用 `sia inbox` 查看并回答，再续做。")
+    except (limits.ConfigError, S.Refused) as e:
+        return S.EXIT_REFUSED, str(e)
+    f = _requests_file(k)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with filelock.hold(f.with_suffix(".lock")):
+        have = _requests(k)
+        filelock.replace_text(f, json.dumps(have + [a["id"] for a in ready if a["id"] not in have]))
+    for a in ready:
+        k.record.event("resume_requested", a["id"])
+    names = "、".join(f"第 {a['number']} 次" for a in ready)
+    return S.EXIT_OK, (f"SIA 正在运行：{names}尝试已交给它续做（仍算同一次，占一个工位；工位都忙时排在前面，"
+                       "空出来就接）。用 `sia status` 看进度。")
+
+
+def _resumable(k, cfg, workers: dict, adopted: dict) -> list[str]:
+    """现在该由派活进程接着做的 Run：决定方要求续做的（按要求的先后），卡在累计上限、上限已经放宽的。"""
+    from kernel import supervisor as S
+    attempts = {a["id"]: a for a in k._attempts()}
+    out = [aid for aid in _requests(k) if aid in attempts and attempts[aid]["status"] in S.PENDING]
+    for aid in _requests(k):  # 已经不用续做的（做完、放弃了）从请求里拿掉
+        if aid not in out:
+            _take_request(k, aid)
+    try:
+        total = limits.load(k.config_file).limits.total_usd
+    except limits.ConfigError:
+        total = cfg.limits.total_usd
+    if k._total_spent() < total:  # 只接停下之后上限确实调高了的，免得反复续做、反复停
+        out += [a["id"] for a in attempts.values() if a["status"] == "limit_reached"
+                and a.get("stop_kind") == "total" and total > Decimal(a.get("stop_total", "0"))
+                and a["id"] not in out]
+    return [aid for aid in out if aid not in workers and aid not in adopted]
 
 
 def _plan_blocked(k, cfg) -> str:
