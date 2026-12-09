@@ -232,18 +232,81 @@ def _artifacts(node, r: dict) -> dict | None:
 
 
 def _sia_gate(defn, node) -> bool:
-    """只有 SIA 默认流程里的 review 节点才是把关节点；按定义本身认，不按角色名或节点 id。"""
-    return defn is DEFAULT_DEFINITION and node.id == "review" and node.role == REVIEWER
+    """默认流程里的审查类节点走现有的把关判定（变更说明、收尾等）；是不是审查节点读 Station 的 reviews，不按角色名或节点 id。"""
+    return defn is DEFAULT_DEFINITION and node.reviews
+
+
+def _data_review(defn, node) -> bool:
+    """别的 Line 里写了 reject_to 的审查类节点：判定和退回由定义驱动。"""
+    return node.reviews and bool(node.reject_to) and not _sia_gate(defn, node)
+
+
+def _downstream(defn, nid: str) -> set:
+    """nid 自己加上沿 needs 反向能到的全部下游节点。"""
+    out = {nid}
+    grew = True
+    while grew:
+        grew = False
+        for n in defn.nodes:
+            if n.id not in out and set(n.needs) & out:
+                out.add(n.id)
+                grew = True
+    return out
+
+
+def _review_text(r: dict) -> str:
+    if r.get("report"):
+        return str(r["report"])
+    arts = r.get("artifacts")
+    return "\n".join(str(v) for v in arts.values()) if isinstance(arts, dict) else ""
 
 
 def _walk(defn, h: list[dict], item: dict | None):
-    """按历史重放：返回（已做完的节点, 最后一条记录刚做完的节点, 各节点的产物）。
-    一轮审查结束后前半段重新开始，所以退回修复后再交审查仍走同一条路。"""
+    """按历史重放：返回（已做完的节点, 最后一条记录刚做完的节点, 各节点的产物, 状态）。
+    一轮审查结束后前半段重新开始，所以退回修复后再交审查仍走同一条路。
+    状态：reworks（目标站 -> 已退回次数）、feedback（目标站 -> 评审结论）、failed（超过 max_reworks 的评审说明，空串即没有）、
+    awaiting（最后一条记录让审查节点记下了判定、还差产物时的那个节点）。"""
     done: set = set()
     arts: dict = {}
     newly = None
+    st: dict = {"reworks": {}, "feedback": {}, "failed": "", "awaiting": None}
+    verdicts: dict = {}  # 审查节点已记下、产物还没交全的判定
     for e in h:
         newly, cur = None, _current(defn, done)
+        st["awaiting"] = None
+        if cur and cur.kind == "agent" and _data_review(defn, cur) and e.get("role") == cur.role \
+                and e.get("ok") and not e.get("kernel"):
+            r = e.get("result") if isinstance(e.get("result"), dict) else {}
+            if _pre_request(cur.role, r, item):
+                continue
+            verdict = r.get("verdict") if r.get("verdict") in ("pass", "fail") else verdicts.get(cur.id)
+            if verdict == "fail":
+                verdicts.pop(cur.id, None)
+                target = cur.reject_to
+                if st["reworks"].get(target, 0) >= cur.max_reworks:
+                    st["failed"] = f"评审节点 {cur.id} 不通过，已到退回上限（{cur.max_reworks} 次）：{_review_text(r)}"
+                else:
+                    st["reworks"][target] = st["reworks"].get(target, 0) + 1
+                    st["feedback"][target] = _review_text(r)
+                    reset = _downstream(defn, target)
+                    done -= reset
+                    for k in reset:
+                        arts.pop(k, None)
+                    newly = cur
+            elif verdict == "pass":
+                given = _artifacts(cur, r) if cur.produces else {}
+                if given is None:
+                    verdicts[cur.id] = "pass"  # 判定先记下，产物之后补交
+                    st["awaiting"] = cur
+                else:
+                    verdicts.pop(cur.id, None)
+                    newly, arts[cur.id] = cur, given
+                    st["feedback"].pop(cur.id, None)
+            else:
+                st["awaiting"] = cur
+            if newly is not None and verdict == "pass":
+                done.add(newly.id)  # 退回时 newly 只表示“这一轮有结果”，评审节点自己已回到待办
+            continue
         if cur and cur.kind == "gate":
             # 内核没办成（ok:false）的闸门不算做完：答复交回动手方，而不是去审一份可能不对的副本
             if e.get("kernel") == cur.op and e.get("ok"):
@@ -257,12 +320,12 @@ def _walk(defn, h: list[dict], item: dict | None):
                 newly, arts[cur.id] = cur, given
         if newly:
             done.add(newly.id)
-        if defn is DEFAULT_DEFINITION and e.get("step") == "review":
+        if any(_sia_gate(defn, n) and e.get("step") == n.id for n in defn.nodes):
             done = set()
-    return done, newly, arts
+    return done, newly, arts, st
 
 
-def _enter(defn, node, item, request, h, arts) -> dict:
+def _enter(defn, node, item, request, h, arts, st=None) -> dict:
     if node.kind == "gate":
         return _kernel(node.op, node.id)
     if _sia_gate(defn, node):
@@ -273,21 +336,34 @@ def _enter(defn, node, item, request, h, arts) -> dict:
     prompt = f"{brief}\n\n要做的工作：\n{work}"
     if upstream:
         prompt += "\n\n上一步产物：\n" + "\n".join(upstream)
+    feedback = (st or {}).get("feedback", {}).get(node.id)
+    if feedback:
+        prompt += f"\n\n上一次交出的成果被评审退回了，评审结论原文如下，请据此修改后重新交出：\n{feedback}"
     if node.produces:
         prompt += ("\n\n做完时在 .sia/result.json 写 {\"artifacts\": {" +
                    ", ".join(f"\"{k}\": \"...\"" for k in node.produces) + "}}。")
+    if _data_review(defn, node):
+        prompt += ("\n\n你是评审：在 .sia/result.json 里写 {\"verdict\": \"pass\" 或 \"fail\", \"report\": \"评审结论\"}"
+                   "（判定可以先写，产物之后补交）。不通过时 report 要写明具体问题，它会原文交回被退回的一站。")
     return _next(node.role, node.id, prompt, False)
 
 
 def _advance(defn, h, item, request) -> dict | None:
     """最后一条记录让当前节点做完了，就推出下一步；没有则返回 None。"""
-    done, newly, arts = _walk(defn, h, item)
+    done, newly, arts, st = _walk(defn, h, item)
+    if st["failed"]:
+        return _done(False, f"编排方案“{defn.name}”按不通过收尾：{st['failed']}")
+    if st["awaiting"]:
+        n = st["awaiting"]
+        return _next(n.role, n.id, f"节点 {n.id} 还没做完：需要在 .sia/result.json 里写 "
+                     "{\"verdict\": \"pass\" 或 \"fail\"}（已记下通过的判定则不用重写），并给全产物 "
+                     + ", ".join(n.produces or ("（无）",)) + "。", True)
     if not newly:
         return None
     nxt = _current(defn, done)
     if nxt is None:
         return _done(True, f"编排方案“{defn.name}”的节点都已做完。")
-    return _enter(defn, nxt, item, request, h, arts)
+    return _enter(defn, nxt, item, request, h, arts, st)
 
 
 def decide(msg: dict, defn=None) -> dict:
@@ -295,7 +371,10 @@ def decide(msg: dict, defn=None) -> dict:
     definition.check_executable(defn)
     item, request = msg.get("item"), msg.get("request", "")
     # 以提问结束的那一轮不算；回答交回后同一会话的那一轮才算。
-    h = _merge_rewrites([e for e in (msg.get("history") or []) if "question" not in e])
+    h = [e for e in (msg.get("history") or []) if "question" not in e]
+    legacy = any(_sia_gate(defn, n) for n in defn.nodes)  # 只有默认 Line 带着把关判定、变更说明和收尾
+    if legacy:
+        h = _merge_rewrites(h)
     work = _work(request, item, defn)
     if not h:
         return _enter(defn, _current(defn, set()), item, request, h, {})
@@ -303,7 +382,7 @@ def decide(msg: dict, defn=None) -> dict:
     if not last.get("ok") and not last.get("kernel"):
         return _done(False, f"\"{last.get('step')}\"这一步没有完成：{last.get('output', '')}")
     # 内核没有照办的请求（例如修改锁定内容没写理由、决定方没批准）交回给提出的一方，由它决定怎么办。
-    wrapping = _wrapup(h)
+    wrapping = _wrapup(h) if legacy else ""
     if last.get("kernel"):
         nxt = _advance(defn, h, item, request)
         if nxt:
@@ -315,9 +394,9 @@ def decide(msg: dict, defn=None) -> dict:
     r = last.get("result") if isinstance(last.get("result"), dict) else {}
     if wrapping:
         return _reviewer_wrapup(h, r, wrapping)
-    if last.get("role") == REVIEWER and any(_sia_gate(defn, n) for n in defn.nodes):
+    if last.get("role") == REVIEWER and legacy:
         return _verdict(h, r, item, work)
-    return _implementer(h, r, item, defn, request, last.get("role") or IMPLEMENTER)
+    return _implementer(h, r, item, defn, request, last.get("role") or IMPLEMENTER, legacy)
 
 
 def _wrapup(h: list[dict]) -> str:
@@ -341,7 +420,7 @@ def _skill_request(role: str, r: dict) -> dict | None:
     return _next(role, f"skill:{skill}", slash(skill, args), True)
 
 
-def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, role: str) -> dict:
+def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, role: str, legacy: bool = True) -> dict:
     req = _pre_request(role, r, item)
     if req:
         return req
@@ -351,12 +430,12 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
     if "done" in r or "give_up" in r:
         ok = "done" in r
         summary = str(r.get("done") if ok else r.get("give_up"))
-        reviews = [e for e in h if _conclusion(e) or e.get("step") == "review"]
+        reviews = [e for e in h if _conclusion(e) or e.get("step") == "review"] if legacy else []
         if ok and reviews and (reviews[-1].get("result") or {}).get("verdict") != "pass":
             # 最近一次审查没通过，动手方没修复、没再交审查就报 done：不能当作通过收尾。
             return _next(REVIEWER, "wrapup:fail",
                          WRAPUP.format(verdict="不通过（最近一次审查未通过，动手方没有修复或再交审查就收尾了）"), True)
-        if any(e.get("role") == REVIEWER for e in h):
+        if legacy and any(e.get("role") == REVIEWER for e in h):
             return _next(REVIEWER, "wrapup:" + ("ok" if ok else "fail"),
                          _wrapup_prompt("通过，动手方已收尾" if ok else "动手方放弃了", ok), True)
         return _done(ok, summary)

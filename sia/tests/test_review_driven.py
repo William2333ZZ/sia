@@ -1,0 +1,175 @@
+"""审查判定和退回由定义驱动（#155）：谁是审查站、退回到哪、最多退几次都读自定义，不按角色名或节点名认。
+示例 Line 是 product-delivery；另有一条自拟的 Line 让评审和后续站用同一个角色（上次漏掉的相接情形）。"""
+
+import unittest
+from pathlib import Path
+
+from sia import definition, workflow
+
+DEFS = Path(__file__).resolve().parents[1] / "definitions"
+PD = definition.load(str(DEFS / "product-delivery.json"))
+CLARIFY, DESIGN, REVIEW, DELIVER = "需求定型", "方案设计", "独立评审", "交付汇总"
+
+
+def entry(role, step, result=None, ok=True):
+    return {"role": role, "step": step, "ok": ok, "output": "", "result": result or {}}
+
+
+def decide(defn, *history):
+    return workflow.decide({"request": "做方案", "history": list(history)}, defn)
+
+
+def nxt(out):
+    n = out["next"]
+    return n["role"], n["step"]
+
+
+def upto_review(*, rounds=0):
+    """clarify → design 做完（每个退回再多做一遍 design）。"""
+    h = [entry(CLARIFY, "clarify", {"artifacts": {"requirement": "r"}}),
+         entry(DESIGN, "design", {"artifacts": {"design": "d"}})]
+    return h
+
+
+def fail(report="缺少边界场景"):
+    return entry(REVIEW, "review", {"verdict": "fail", "report": report})
+
+
+def redo_design():
+    return entry(DESIGN, "design", {"artifacts": {"design": "d2"}})
+
+
+class RejectToTarget(unittest.TestCase):
+    def test_review_station_is_read_from_the_definition(self):
+        self.assertEqual([n.id for n in PD.nodes if n.reviews], ["review"])
+        self.assertEqual([n.id for n in workflow.DEFAULT_DEFINITION.nodes if n.reviews], ["review"])
+
+    def test_happy_path_reaches_the_end(self):
+        h = upto_review()
+        self.assertEqual(nxt(decide(PD, *h)), (REVIEW, "review"))
+        h.append(entry(REVIEW, "review", {"verdict": "pass", "artifacts": {"review": "ok"}}))
+        self.assertEqual(nxt(decide(PD, *h)), (DELIVER, "deliver"))
+        h.append(entry(DELIVER, "deliver", {"artifacts": {"delivery": "x"}}))
+        self.assertEqual(decide(PD, *h)["done"]["ok"], True)
+
+    def test_fail_goes_back_to_the_target_with_the_report_and_review_runs_again(self):
+        h = upto_review() + [fail()]
+        out = decide(PD, *h)
+        self.assertEqual(nxt(out), (DESIGN, "design"))
+        self.assertIn("缺少边界场景", out["next"]["prompt"])
+        h.append(redo_design())
+        self.assertEqual(nxt(decide(PD, *h)), (REVIEW, "review"))  # 目标站的下游（评审）回到待办；上游不重做
+
+    def test_downstream_of_the_target_returns_to_todo(self):
+        nodes = [{"id": "a", "kind": "agent", "station": "requirement-clarify", "produces": ["requirement"]},
+                 {"id": "b", "kind": "agent", "station": "solution-design", "needs": ["a"], "produces": ["design"]},
+                 {"id": "m", "kind": "agent", "role": DESIGN, "needs": ["b"], "produces": ["mid"]},
+                 {"id": "r", "kind": "agent", "station": "review", "role": REVIEW, "needs": ["m"],
+                  "reject_to": "b", "max_reworks": 1}]
+        d = definition.parse({"nodes": nodes})
+        h = [entry(CLARIFY, "a", {"artifacts": {"requirement": "r"}}),
+             entry(DESIGN, "b", {"artifacts": {"design": "d"}}),
+             entry(DESIGN, "m", {"artifacts": {"mid": "m"}}),
+             entry(REVIEW, "r", {"verdict": "fail", "report": "x"})]
+        self.assertEqual(nxt(decide(d, *h)), (DESIGN, "b"))
+        h.append(entry(DESIGN, "b", {"artifacts": {"design": "d2"}}))
+        self.assertEqual(nxt(decide(d, *h)), (DESIGN, "m"))  # 中间站也回到待办
+        h.append(entry(DESIGN, "m", {"artifacts": {"mid": "m2"}}))
+        self.assertEqual(nxt(decide(d, *h)), (REVIEW, "r"))
+
+    def test_exceeding_max_reworks_ends_as_not_passed(self):
+        h = upto_review() + [fail("一"), redo_design(), fail("二"), redo_design()]
+        self.assertEqual(nxt(decide(PD, *h)), (REVIEW, "review"))  # 退回两次还在范围内
+        h.append(fail("三"))
+        out = decide(PD, *h)
+        self.assertFalse(out["done"]["ok"])
+        self.assertIn("三", out["done"]["summary"])
+
+    def test_pass_after_a_rework_still_passes(self):
+        h = upto_review() + [fail(), redo_design(),
+                             entry(REVIEW, "review", {"verdict": "pass", "artifacts": {"review": "ok"}})]
+        self.assertEqual(nxt(decide(PD, *h)), (DELIVER, "deliver"))
+
+    def test_failed_review_without_artifacts_is_enough_to_reject(self):
+        self.assertEqual(nxt(decide(PD, *(upto_review() + [fail()]))), (DESIGN, "design"))
+
+    def test_missing_verdict_asks_for_it(self):
+        out = decide(PD, *(upto_review() + [entry(REVIEW, "review", {"artifacts": {"review": "ok"}})]))
+        self.assertEqual(nxt(out), (REVIEW, "review"))
+        self.assertIn("verdict", out["next"]["prompt"])
+
+    def test_judgement_then_artifacts_later(self):
+        h = upto_review() + [entry(REVIEW, "review", {"verdict": "pass"})]
+        out = decide(PD, *h)
+        self.assertEqual(nxt(out), (REVIEW, "review"))  # 判定记下了，还差产物
+        h.append(entry(REVIEW, "review", {"artifacts": {"review": "ok"}}))
+        self.assertEqual(nxt(decide(PD, *h)), (DELIVER, "deliver"))
+
+    def test_judgement_pass_is_forgotten_after_a_rework(self):
+        h = upto_review() + [entry(REVIEW, "review", {"verdict": "pass"}), fail(), redo_design(),
+                             entry(REVIEW, "review", {"artifacts": {"review": "ok"}})]
+        self.assertEqual(nxt(decide(PD, *h)), (REVIEW, "review"))  # 新一轮评审没写判定，不沿用旧的通过
+
+
+class SameRoleJudgesThenContinues(unittest.TestCase):
+    """评审和后续站同一个角色，且角色名恰好是旧代码认的 reviewer。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.d = definition.parse({"nodes": [
+            {"id": "design", "kind": "agent", "station": "implement", "role": "方案设计", "produces": ["design"]},
+            {"id": "review", "kind": "agent", "station": "review", "needs": ["design"], "produces": ["review"],
+             "reject_to": "design", "max_reworks": 1},
+            {"id": "deliver", "kind": "agent", "station": "delivery-summary", "role": "reviewer", "needs": ["review"],
+             "produces": ["delivery"]}]})
+
+    def base(self):
+        return [entry("方案设计", "design", {"artifacts": {"design": "d"}})]
+
+    def test_the_same_role_continues_at_an_ordinary_station(self):
+        h = self.base() + [entry("reviewer", "review", {"verdict": "pass", "artifacts": {"review": "ok"}})]
+        self.assertEqual(nxt(decide(self.d, *h)), ("reviewer", "deliver"))
+        h.append(entry("reviewer", "deliver", {"artifacts": {"delivery": "x"}}))
+        out = decide(self.d, *h)
+        self.assertEqual(out, {"done": {"ok": True, "summary": out["done"]["summary"]}})  # 不进旧的收尾
+
+    def test_judgement_then_artifacts_then_ordinary_station(self):
+        h = self.base() + [entry("reviewer", "review", {"verdict": "pass"})]
+        self.assertEqual(nxt(decide(self.d, *h)), ("reviewer", "review"))
+        h.append(entry("reviewer", "review", {"artifacts": {"review": "ok"}}))
+        self.assertEqual(nxt(decide(self.d, *h)), ("reviewer", "deliver"))
+        h.append(entry("reviewer", "deliver", {"artifacts": {"delivery": "x"}}))
+        self.assertTrue(decide(self.d, *h)["done"]["ok"])
+
+    def test_stray_verdict_at_the_ordinary_station_is_ignored(self):
+        h = self.base() + [entry("reviewer", "review", {"verdict": "pass", "artifacts": {"review": "ok"}}),
+                           entry("reviewer", "deliver", {"verdict": "fail", "artifacts": {"delivery": "x"}})]
+        self.assertTrue(decide(self.d, *h)["done"]["ok"])
+
+    def test_fail_then_rework_then_the_same_role_judges_again(self):
+        h = self.base() + [entry("reviewer", "review", {"verdict": "fail", "report": "问题"})]
+        self.assertEqual(nxt(decide(self.d, *h)), ("方案设计", "design"))
+        h.append(entry("方案设计", "design", {"artifacts": {"design": "d2"}}))
+        self.assertEqual(nxt(decide(self.d, *h)), ("reviewer", "review"))
+        h.append(entry("reviewer", "review", {"verdict": "fail", "report": "又不行"}))
+        self.assertFalse(decide(self.d, *h)["done"]["ok"])
+
+
+class ValidationAndDefault(unittest.TestCase):
+    def test_reject_to_on_a_non_review_station_is_refused_at_runtime(self):
+        d = definition.parse({"nodes": [
+            {"id": "a", "kind": "agent", "station": "requirement-clarify", "produces": ["requirement"]},
+            {"id": "b", "kind": "agent", "station": "solution-design", "needs": ["a"], "reject_to": "a"}]})
+        with self.assertRaises(definition.DefinitionError):
+            workflow.decide({"request": "r", "history": []}, d)
+
+    def test_default_line_keeps_its_own_verdict_path(self):
+        h = [entry("implementer", "work", {"handoff": "review"}),
+             {"step": "review-copy", "kernel": "review_copy", "ok": True, "data": {}, "output": ""},
+             entry("reviewer", "review", {"verdict": "fail", "report": "不行"})]
+        out = workflow.decide({"request": "r", "history": h})
+        self.assertEqual(nxt(out), ("implementer", "fix"))
+
+
+if __name__ == "__main__":
+    unittest.main()
