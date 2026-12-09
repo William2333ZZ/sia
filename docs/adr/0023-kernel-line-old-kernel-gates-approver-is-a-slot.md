@@ -182,8 +182,9 @@ GitHub 不许批准自己开的 PR；就算能批，也分不出是代理批的�
 
 接入点（别的会话正在改这些文件，这一轮一行没动；等它们合并后再接）：
 
-1. `kernel/parallel.py` 的派活循环：每一轮更新一次 `<主目录>/kernel/state/dispatcher-heartbeat` 的修改时间，正常退出时删掉它。
-   没有这个文件时看护程序不看心跳，只能发现“换过去没起来”和“头几次 Run 全失败”，发现不了“起来之后中途崩了或卡住”。
+1. **已接（`tests/test_heartbeat.py`）。** `kernel/parallel.py` 的派活循环每一轮更新一次 `<主目录>/kernel/state/dispatcher-heartbeat` 的修改时间，
+   正常停下（`sia stop`、做完）时删掉它；被杀掉或崩掉时文件留着，看护程序过一阵就看得出来。
+   没接的：不并行时走的 `kernel/workflow_host.py` 那条派活路不写心跳（没有文件，看护程序就不看心跳）。
 2. `kernel/version_flow.py`（或新的 Kernel Line 流程）：按 Order 分流到 Kernel Line；实现区用 Kernel 存储副本的完整拷贝；
    冻结候选时只带 `kernel_line.files()` 列出的文件；调用 `kernel_line.gate(正在运行的那份的根, 候选)`；
    在沙箱里调用 `roundtrip_check.check()`（它现在不自带沙箱）。
