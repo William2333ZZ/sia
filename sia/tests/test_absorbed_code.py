@@ -36,10 +36,15 @@ class RejectTarget(unittest.TestCase):
         self.rejects(self.chain("b"), "不能退回到自己")
         self.rejects(self.chain("x"), "不在它的上游")
         self.rejects(self.chain("ghost"), "不存在")
-        self.rejects([n("a", reject_to="b"), n("b", ["a"])], "不在它的上游")  # 下游也不行
+        self.rejects([n("a", reject_to="b", max_reworks=1), n("b", ["a"])], "不在它的上游")  # 下游也不行
 
     def test_diamond_may_reject_to_the_source(self):
-        definition.parse({"nodes": [n("s"), n("l", ["s"]), n("r", ["s"]), n("j", ["l", "r"], reject_to="s")]})
+        definition.parse({"nodes": [n("s"), n("l", ["s"]), n("r", ["s"]),
+                                    n("j", ["l", "r"], reject_to="s", max_reworks=1)]})
+
+    def test_reject_to_needs_max_reworks_of_at_least_one(self):
+        self.rejects([n("a"), n("b", ["a"], reject_to="a")], "必须写 max_reworks")
+        self.rejects([n("a"), n("b", ["a"], reject_to="a", max_reworks=0)], "必须写 max_reworks")
 
     def test_field_shapes(self):
         self.rejects([n("a"), n("b", ["a"], max_reworks=1)], "必须写 reject_to")
