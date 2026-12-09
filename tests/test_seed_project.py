@@ -244,12 +244,56 @@ class KernelOwnedPaths(SeedTestCase):
         r = self.run_with({**GOOD_IMPL, "write_files": {"kernel/backdoor.py": ""}})
         self.assert_rejected(r, "kernel/")
 
-    def test_sias_own_new_decision_record_is_part_of_the_version(self):
+    def test_sias_decision_record_numbered_in_the_kernels_range_is_refused_with_the_right_number(self):
         adr = "docs/adr/0015-sia-decides-something.md"
+        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "# SIA 自己的决定\n"}})
+        self.assert_rejected(r, f"新建了 {adr}", "从 1001 起编号", "docs/adr/1001-sia-decides-something.md")
+
+    def test_kernel_range_and_sia_range_never_overlap(self):
+        self.assertTrue(ownership.is_kernel("docs/adr/0999-future-kernel-decision.md"))
+        self.assertFalse(ownership.is_kernel("docs/adr/1001-sia-decides-something.md"))
+        self.assertEqual([f for f in ownership.KERNEL_VISIBLE
+                          if (ownership.adr_number(f) or 0) >= ownership.SIA_ADR_FIRST], [])
+
+    def test_domain_doc_tells_the_instance_to_start_at_1001(self):
+        self.assertIn("from 1001", (REPO / "docs/agents/domain.md").read_text())
+
+    def test_sias_own_new_decision_record_is_part_of_the_version(self):
+        adr = "docs/adr/1001-sia-decides-something.md"
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "# SIA 自己的决定\n"}})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue((self.tree(2) / adr).is_file())
         self.assertFalse((self.tree(2) / "docs/adr/0007-kernel-boundary-and-decision-maker.md").exists())
+
+
+# ====================================================================== 补充：.gitignore 归内核
+
+class GitIgnore(SeedTestCase):
+    def test_gitignore_is_kernel_owned_visible_and_lists_the_noise(self):
+        self.assertIn(".gitignore", ownership.KERNEL_VISIBLE)
+        lines = (REPO / ".gitignore").read_text().split()
+        for pattern in ("__pycache__/", "*.pyc", ".DS_Store", ".sia/"):
+            self.assertIn(pattern, lines)
+
+    def test_no_ignored_file_is_under_version_control(self):
+        out = subprocess.run(["git", "ls-files", "-ci", "--exclude-standard"], cwd=REPO,
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.split(), [])
+
+    def test_changing_gitignore_is_refused(self):
+        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", ".gitignore": "*\n"}})
+        self.assert_rejected(r, "改了 .gitignore")
+
+    def test_review_copy_still_carries_ignored_files_the_implementer_left(self):
+        # 内核建基线和审查副本用强制添加：被忽略的文件照样进审查副本的提交，和加 .gitignore 之前一样。
+        self.assertEqual(self.run_with({**GOOD_IMPL, "write_files": {
+            "sia/greet.py": "", "sia/.DS_Store": "x"}}).returncode, 0)
+        copy = self.home.workspace("a-0001") / "review" / "copy"
+        tracked = subprocess.run(["git", "ls-files"], cwd=copy, capture_output=True, text=True,
+                                 check=True).stdout.split()
+        for f in (".gitignore", "sia/greet.py", "sia/.DS_Store"):
+            self.assertIn(f, tracked)
+        self.assertFalse((self.tree(2) / "sia" / ".DS_Store").exists())  # 版本里不存这类杂物
 
 
 # ====================================================================== 补充：各处现场都是完整的文件树

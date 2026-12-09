@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import filecmp
+import re
 import shutil
 from pathlib import Path
 
@@ -42,7 +43,15 @@ KERNEL_VISIBLE = (
     "docs/adr/0013-rules-sink-into-structure-and-checks-prose-last.md",
     "docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md",
     "docs/research/lauren-tan-engineering-philosophy.md",
+    # 仓库的 git 忽略规则：实例在实现区里自己用 git 时也照它办（内核建基线和审查副本用强制添加，不受它影响）。
+    ".gitignore",
 )
+
+# 决策记录的编号分两段，各管各的，不会撞车：0001–1000 归内核（名单之外的这一段编号也不许 SIA 占用），
+# SIA 自己的决策记录从 1001 起。
+ADR_DIR = "docs/adr/"
+SIA_ADR_FIRST = 1001
+_ADR_NUMBER = re.compile(r"^(\d+)-")
 
 # 种子版本（第 1 版）从搭建方的仓库里取哪些路径。只在版本库为空时用一次；之后可改部分的
 # 真相是版本库。这份清单加上内核名单，覆盖仓库里所有受版本控制的文件（tests/test_seed_project 核对）。
@@ -52,9 +61,20 @@ SEED_PATHS = ("sia", "GLOSSARY.md", "CODING_STANDARDS.md", "docs/agents")
 NOISE = ("__pycache__", "*.pyc", ".git", ".sia", "fake-calls.jsonl", ".DS_Store")
 
 
+def adr_number(rel: str) -> int | None:
+    """docs/adr/ 下一份决策记录的编号；不是决策记录返回 None。"""
+    rel = rel.replace("\\", "/")
+    if not rel.startswith(ADR_DIR) or "/" in rel[len(ADR_DIR):]:
+        return None
+    m = _ADR_NUMBER.match(rel[len(ADR_DIR):])
+    return int(m.group(1)) if m else None
+
+
 def is_kernel(rel: str) -> bool:
     rel = rel.replace("\\", "/")
-    return rel in KERNEL_VISIBLE or any(rel.startswith(d) or rel + "/" == d for d in KERNEL_DIRS)
+    n = adr_number(rel)
+    return (rel in KERNEL_VISIBLE or any(rel.startswith(d) or rel + "/" == d for d in KERNEL_DIRS)
+            or (n is not None and n < SIA_ADR_FIRST))
 
 
 def build_seed(dest: Path, code_dir: Path | None = None) -> None:
@@ -95,6 +115,14 @@ def problems(tree: Path) -> list[str]:
         root = tree / d.rstrip("/")
         if root.exists():
             out.append(f"新建了 {d}（这个目录归内核）")
+    adr_dir = tree / ADR_DIR
+    if adr_dir.is_dir():
+        for p in sorted(adr_dir.iterdir()):
+            rel = ADR_DIR + p.name
+            n = adr_number(rel)
+            if n is not None and n < SIA_ADR_FIRST and rel not in KERNEL_VISIBLE:
+                out.append(f"新建了 {rel}（编号 {n:04d} 在内核那一段；SIA 自己的决策记录从 "
+                           f"{SIA_ADR_FIRST} 起编号，例如 {ADR_DIR}{SIA_ADR_FIRST}-{p.name.split('-', 1)[-1]}）")
     return out
 
 
