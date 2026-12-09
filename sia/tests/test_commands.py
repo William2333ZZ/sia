@@ -178,6 +178,43 @@ class VersionsCommand(unittest.TestCase):
         self.assertIn("……", long_out)
         self.assertLess(len(long_out), 200)
 
+    def test_markdown_residue_is_removed_from_summary(self):
+        cases = {
+            "<!-- 注释 -->\n加了命令。": "加了命令。",
+            "<!--\n多行\n注释\n-->\n加了命令。": "加了命令。",
+            "- [x] 加了命令。": "加了命令。",
+            "见[文档](http://x.io/a)里的说明。": "见文档里的说明。",
+            "任务单 #33 加了命令。": "加了命令。",
+            "这是任务单 #33 的改动。": "这是的改动。",
+            "## 为什么\n因为慢。\n\n## 改了什么\n加了命令。": "加了命令。",
+            "**改了什么**：加了命令。": "加了命令。",
+        }
+        for summary, expected in cases.items():
+            with self.subTest(summary=summary):
+                out = run_with([version(1, summary=summary)]).stdout
+                self.assertIn(f"  这一版改了什么：{expected}\n", out)
+                for bad in ["Traceback", "None", "<!", "-->", "[", "](", "#", "**", "任务单"]:
+                    self.assertNotIn(bad, out)
+
+    def test_malformed_version_data_gives_plain_words_and_exit_zero(self):
+        cases = [
+            [version(1), None, "x", version(2, cost_usd="1e30")],
+            [{"summary": "有内容。"}, version(2)],
+            [version(1, current="false"), version(2)],
+        ]
+        for versions in cases:
+            with self.subTest(versions=versions):
+                r = run_with(versions)
+                self.assertEqual(r.returncode, 0)
+                self.assertEqual(r.stderr, "")
+                for bad in ["Traceback", "None", "Error"]:
+                    self.assertNotIn(bad, r.stdout)
+        out = run_with([version(1, current="false"), version(2)]).stdout
+        self.assertNotIn("现在正在运行的就是这一版", out)
+        out = run_with([{"summary": "有内容。"}, version(2)]).stdout
+        self.assertIn("第 2 版", out)
+        self.assertIn("有内容。", out)
+
     def test_non_text_summaries_are_shown_as_missing(self):
         for summary in [None, False, {"a": 1}, ["a"], 5]:
             with self.subTest(summary=summary):

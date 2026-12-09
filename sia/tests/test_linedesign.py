@@ -48,15 +48,22 @@ class CheckGood(unittest.TestCase):
 
     def test_existing_lines(self):
         d = TOP / "sia" / "definitions"
-        for name in ("experiment-analysis", "intake-order"):
-            text, code = linedesign.check(str(d / f"{name}.json"))
-            with self.subTest(name):
+        files = sorted(p for p in d.glob("*.json") if not p.name.endswith(".roles.json"))
+        self.assertTrue(files)
+        for p in files:  # SIA 自带的每一条 Line 定义都必须通过 check（逐个跑）
+            text, code = linedesign.check(str(p))
+            with self.subTest(p.name):
                 self.assertEqual(code, 0, text)
-        # product-delivery 有角色文件而节点没写 brief：运行时确实会拒绝，check 照实说
-        text, code = linedesign.check(str(d / "product-delivery.json"))
-        self.assertEqual(code, 1)
-        self.assertIn("没写 brief", text)
-        self.assertIn("怎么改", text)
+
+    def test_every_line_in_every_domain_passes_check(self):
+        from sia import domain
+        for dname, dom in domain.all_domains().items():
+            for key, p in dom.lines().items():
+                if p is None:
+                    continue
+                text, code = linedesign.check(str(p))
+                with self.subTest(f"{dname}/{key}"):
+                    self.assertEqual(code, 0, text)
 
 
 class CheckBad(unittest.TestCase):
@@ -206,7 +213,11 @@ class CheckBad(unittest.TestCase):
         self.assertIn("x.roles.json", text)
         d = node(variant(), 0, role="ghost")
         roles = json.dumps({"roles": [{"name": "real", "prompt": "p"}]})
-        self.assertProblem(d, "节点 work", "role 写的“ghost”", "real", roles=roles)
+        self.assertProblem(d, "角色文件", "ghost", roles=roles)  # 没写 brief：按角色文件取，缺角色运行时拒绝
+        d["nodes"][0]["brief"] = "做实现"
+        d["nodes"][1]["brief"] = "审查"
+        text, code = run_check(d, roles=roles)  # 写了 brief 就以 brief 为准，role 不在角色文件里也能用
+        self.assertEqual(code, 0, text)
 
     def test_parse_rejection_not_caught_by_own_checks_is_still_reported(self):
         d = variant(purpose=5)  # 自己的检查没覆盖的问题：parse 的话原样当一条问题报，不会误报“能用”
@@ -294,6 +305,122 @@ class Doc(unittest.TestCase):
             self.assertIn(w, doc)
 
 
+class DeliverableAndRoles(unittest.TestCase):
+    def test_valid_deliverable_passes(self):
+        text, code = run_check(variant(deliverable="rev"))
+        self.assertEqual(code, 0, text)
+
+    def test_invalid_deliverable_reports_parse_message_only(self):
+        text, code = run_check(variant(deliverable="work"))  # work 不是尾节点
+        self.assertEqual(code, 1)
+        self.assertIn("deliverable", text)
+        self.assertIn("尾节点", text)
+        self.assertNotIn("不是认识的键", text)
+
+    def test_role_file_present_does_not_require_brief(self):
+        roles = json.dumps({"roles": [{"name": "implementer", "prompt": "p"}, {"name": "reviewer", "prompt": "q"}]})
+        text, code = run_check(GOOD, roles=roles)
+        self.assertEqual(code, 0, text)
+
+    def test_top_keys_come_from_definition(self):
+        from sia import definition
+        self.assertEqual(tuple(linedesign._TOP_KEYS), tuple(definition.TOP_KEYS))
+
+
+class SingleSourceOfRules(unittest.TestCase):
+    """规则只在 definition 里写一处：check 不另写一套（#237）。"""
+
+    BAD = [node(variant(), 1, station="reviw"), node(variant(), 0, color=1), node(variant(), 0, kind="robot"),
+           node(variant(), 1, reject_to="ghost"), node(variant(), 1, needs=["nowhere"]), node(variant(), 0, station="review"),
+           variant(after=["chek"]), variant(after=["install"]), variant(deliverable="work"), variant(purpose=1),
+           variant(wrapup={"node": "nope"}), node(variant(), 0, produces=["a", "a"]), node(variant(), 1, id="work")]
+
+    def test_check_and_parse_agree_on_usable(self):
+        from sia import definition
+        for d in [GOOD] + self.BAD:
+            try:
+                definition.parse(d)
+                ok = True
+            except definition.DefinitionError:
+                ok = False
+            _, code = run_check(d)
+            with self.subTest(d):
+                self.assertEqual(code == 0, ok)
+
+    def test_check_has_no_rule_tables_of_its_own(self):
+        src = (TOP / "sia" / "linedesign.py").read_text(encoding="utf-8")
+        for dup in ("_FIELDS", "GATE_OPS", "KINDS", "_agent_problems", "_flow_problems", "_after_problems"):
+            self.assertNotIn(dup, src)
+
+    def test_same_node_has_same_position_label_everywhere(self):
+        d = variant(after=[])
+        d["nodes"].append({"id": "g", "kind": "gate", "role": "x", "needs": ["rev"], "op": "open_pr",
+                           "params": {"title": "x"}})  # 参数不对（节点 g 的问题）
+        text1, _ = run_check(d)
+        d["nodes"][-1]["params"] = {"title": "rev.verdict", "body": "rev.verdict"}
+        d["nodes"][-1]["extra"] = 1  # 不认识的字段（同一个节点的另一类问题）
+        text2, _ = run_check(d)
+        self.assertIn("闸门（g）", text1)
+        self.assertIn("闸门（g）", text2)
+        self.assertNotIn("节点 g：", text1 + text2)
+
+    def test_first_station_cannot_reject_to_itself_fix(self):
+        d = node(variant(), 1, needs=[], reject_to="rev", station="review")
+        d["nodes"][1]["needs"] = []
+        text, code = run_check(d)
+        self.assertEqual(code, 1, text)
+        self.assertIn("第一站，没有上游可退：删掉 reject_to 和 max_reworks", text)
+
+    def test_self_reject_with_upstream_suggests_upstream(self):
+        text, _ = run_check(node(variant(), 1, reject_to="rev"))
+        self.assertIn("改成它上游的某一站（work）", text)
+
+    def test_missing_input_fix_depends_on_where_it_happens(self):
+        first = node(variant(), 0, station="review")
+        text, _ = run_check(first)
+        self.assertIn("它排在最前，只能拿到“需求”", text)
+        self.assertNotIn("在它前面（needs）放一个", text)
+        mid = {"name": "t", "nodes": [{"id": "a", "kind": "agent", "station": "implement", "produces": ["work_product"]},
+                                      {"id": "b", "kind": "agent", "station": "solution-design", "needs": ["a"]}]}
+        text, _ = run_check(mid)
+        self.assertIn("在它前面（needs）放一个交出“需求定稿”的站", text)
+        text, _ = run_check(variant(after=["install"]))
+        self.assertIn("after 里的第一站拿到的是最后一个 Agent 站交出的东西", text)
+        text, _ = run_check(variant(after=["check", "install"]))  # check 在前就通
+        self.assertIn("能用", text)
+
+
+class BadNodeDoesNotCauseFalseReports(unittest.TestCase):
+    def defn(self, **r_kw):
+        return {"name": "t", "nodes": [
+            {"id": "w", "kind": "agent", "station": "implement", "produces": ["work_product"]},
+            {"id": "a", "kind": "robot", "needs": ["w"]},
+            {"id": "r", "kind": "agent", "station": "review", "needs": r_kw.pop("needs", ["a"]), "max_reworks": 2,
+             "reject_to": r_kw.pop("reject_to", "a")}]}
+
+    def assertOnlyA(self, d):
+        text, code = run_check(d)
+        self.assertEqual(code, 1, text)
+        self.assertIn("1 个问题", text)
+        self.assertIn("robot", text)
+
+    def test_reject_to_bad_node(self):
+        self.assertOnlyA(self.defn())
+
+    def test_reject_to_upstream_through_bad_node(self):
+        self.assertOnlyA(self.defn(reject_to="w"))
+
+    def test_reject_to_bad_node_not_in_needs(self):
+        self.assertOnlyA(self.defn(needs=["w"]))
+
+    def test_gate_param_from_bad_node(self):
+        d = self.defn(reject_to="w")
+        d["nodes"].append({"id": "g", "kind": "gate", "role": "x", "needs": ["w"], "op": "open_pr",
+                           "params": {"title": "a.p", "body": "w.work_product"}})
+        d["nodes"][2]["needs"] = ["w"]
+        self.assertOnlyA(d)
+
+
 class ParseFallbackIsLocated(unittest.TestCase):
     """parse 才拒绝的问题：check 也要说哪一站（或哪个位置）、什么问题、怎么改（#217）。"""
 
@@ -346,7 +473,7 @@ class TopLevelKeyTypo(unittest.TestCase):
         self.assertIn("现在不能用", text)
         self.assertIn("afterr", text)
         self.assertIn("应该是 after", text)
-        self.assertIn("name、purpose、nodes、after、wrapup、说明", text)
+        self.assertIn("name、purpose、nodes、after、wrapup、deliverable、说明", text)
 
     def test_unrelated_key_says_delete(self):
         text, code = run_check(variant(zzzzzz=1))
