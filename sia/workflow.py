@@ -86,10 +86,11 @@ ROLE_BRIEF = {n: brief(r) for n, r in ROLES.items()}
 DEFAULT_DEFINITION = definition.parse({
     "name": "默认：动手→交审→审查",
     "nodes": [
-        {"id": "work", "kind": "agent", "role": IMPLEMENTER, "brief": ROLE_BRIEF[IMPLEMENTER]},
+        {"id": "work", "kind": "agent", "station": "implement", "brief": ROLE_BRIEF[IMPLEMENTER]},
         {"id": "review-copy", "kind": "gate", "role": IMPLEMENTER, "needs": ["work"], "op": "review_copy"},
-        {"id": "review", "kind": "agent", "role": REVIEWER, "needs": ["review-copy"]},
+        {"id": "review", "kind": "agent", "station": "review", "needs": ["review-copy"]},
     ],
+    "after": ["check", "install"],  # 检查、换上由内核做（见 sia/stations/）
 })
 
 

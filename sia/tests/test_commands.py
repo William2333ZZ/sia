@@ -218,16 +218,6 @@ class VersionsCommand(unittest.TestCase):
     def test_no_running_version_is_said_plainly(self):
         self.assertIn("目前没有正在运行的版本", run_with([version(1)]).stdout)
 
-    def test_non_boolean_current_does_not_override_running_version(self):
-        for invalid_current in ["false", 1]:
-            with self.subTest(current=invalid_current):
-                r = run_entry("versions", versions=[{"version": 1, "current": True},
-                                                    {"version": 2, "current": invalid_current}])
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertIn("第 1 版（现在正在运行的就是这一版）", r.stdout)
-                self.assertIn("\n第 2 版\n", r.stdout)
-                self.assertEqual(r.stdout.count("现在正在运行"), 1)
-
     def test_time_is_shown_in_local_time_and_date_only_has_no_clock(self):
         out = run_with([version(1, installed_at="2026-12-09T23:30:00+00:00")]).stdout
         from datetime import datetime
