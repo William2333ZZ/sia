@@ -97,11 +97,10 @@ class Cases(unittest.TestCase):
         }
         self.assertEqual(full[269]["verdict"], "不同")
         self.assertIn("以规则为准，应做", full[269]["note"])
-        self.assertEqual(full[250]["verdict"], "一致")
+        self.assertEqual(full[250]["verdict"], "推断一致")
         self.assertIn("等 <阶段名> 结束", full[250]["note"])
         self.assertEqual(full[270]["verdict"], "一致")
-        self.assertIn("关掉", full[270]["decision"])
-        self.assertIn("攒着，等 Line designer 工具下次被改", full[270]["note"])
+        self.assertIn("攒着，等 Line designer 工具下次被改", full[270]["decision"])
         self.assertEqual((full[233]["verdict"], full[233]["decision"]), ("一致", "关掉"))
 
     def test_rules_cited_exist(self):

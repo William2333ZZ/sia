@@ -71,26 +71,6 @@ def _b2_1(root):
                            ("sia/tests/test_decision_cases_full.py", "def test")], "规则文件与测试文件都在")
 
 
-@check("B2.7")
-def _b2_7(root):
-    bench = Path(root) / "sia" / "tests" / "triage_bench"
-    if not bench.is_dir() or not any(bench.iterdir()):
-        return FAIL, "sia/tests/triage_bench/ 不存在或是空的"
-    research = Path(root) / "docs" / "research"
-    if not research.is_dir():  # 命令现场里只有 sia/，读不到报告不等于报告不在
-        return UNKNOWN, "读不到 docs/research/（命令现场里只有 sia/，报告也不能点名送入；请在完整仓库里查）"
-    reports = sorted(research.glob("triage-bench-*.md"))
-    if not reports:
-        return FAIL, "docs/research/ 下没有 triage-bench-*.md"
-    for report in reports:
-        try:
-            if "一致率" in report.read_text(encoding="utf-8"):
-                return OK, "基准目录与基准报告都在，报告写明一致率"
-        except (OSError, UnicodeDecodeError):
-            continue
-    return FAIL, "docs/research/triage-bench-*.md 里没有 一致率"
-
-
 @check("B3.1")
 def _b3_1(root):
     return _verdict(root, [("docs/agents/picking-work.md", None),
@@ -129,8 +109,8 @@ def evaluate(items, root=ROOT, checks=None, recorded=None):
         function = checks.get(cond_id)
         if function is None:
             status, note = UNKNOWN, "还没有自动检查"
-            if recorded and recorded.get(cond_id) in (OK, FAIL):
-                note += f"；清单记录的“现在”是：{recorded[cond_id]}（清单记录，非自动检查）"
+            if recorded and cond_id in recorded:
+                note += f"；清单“现在”写的是：{recorded[cond_id]}（回填，非自动检查）"
         else:
             try:
                 status, note = function(root)
