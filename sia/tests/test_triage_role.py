@@ -22,6 +22,8 @@ def policy_ids():
 
 def policy_kinds():
     m = re.search(r"^\*\*决定种类\*\*[^：]*：(.*)$", POLICY, flags=re.MULTILINE)
+    if m is None:
+        raise AssertionError("decision-policy 里找不到“**决定种类**：”行：写法被改了？请同步测试")
     return [k.strip() for k in m.group(1).split("|")]
 
 
@@ -51,15 +53,17 @@ class TriageRole(unittest.TestCase):
 
     def test_midrun_answer_format_documented(self):
         self.assertIn("任务单错了，新决定：", ROLE)
-        section = ROLE.split("案例 7：", 1)[1]
+        section = section_of(ROLE, "案例 7：", "###")
         self.assertIn("决定：任务单错了，新决定：", section)
 
     def test_example_1_decision_line_is_plain(self):
-        section = ROLE.split("案例 2：", 1)[1].split("###")[0]
+        section = section_of(ROLE, "案例 2：", "###")
         self.assertIn("决定：并入 #162\n", section)
 
     def test_decision_kinds_match_policy(self):
-        line = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE).group(1)
+        m = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE)
+        self.assertIsNotNone(m, "找不到三行格式模板里的“决定：<…>”行")
+        line = m.group(1)
         kinds = [k.strip().split("（")[0] for k in line.split(" | ")]
         self.assertEqual(
             kinds,
@@ -67,16 +71,19 @@ class TriageRole(unittest.TestCase):
         )
         self.assertGreaterEqual(len(kinds), 5)
         self.assertIn("### N. 先观察", POLICY)
-        rule_g = POLICY.split("### G. ", 1)[1].split("###", 1)[0]
+        rule_g = section_of(POLICY, "### G. ", "###")
         self.assertIn("docs/goal.md", rule_g)
         self.assertIn("docs/goal.md", line)
         self.assertIn("规则 N", ROLE)
         self.assertIn("规则 O", ROLE)
 
     def test_rule_l_quoted_verbatim(self):
-        body = POLICY.split("### L. ", 1)[1].split("###", 1)[0]
-        conclusion = re.search(r"\*\*结论\*\*：(.*)", body).group(1)
-        self.assertIn(conclusion, ROLE)
+        self.assertIn(rule_l_conclusion(), ROLE)
+
+    def test_template_rule_line_allows_none_for_missing_material(self):
+        m = re.search(r"^规则：<(.*)>$", ROLE, flags=re.MULTILINE)
+        self.assertIsNotNone(m, "找不到三行格式模板里的“规则：<…>”行")
+        self.assertIn("无（仅缺材料）", m.group(1), "模板规则行没写缺材料时可以写“无”")
 
 
 def section_of(text, title, end="\n## "):
@@ -99,7 +106,10 @@ def answer_blocks():
 
 def rule_l_conclusion():
     body = section_of(POLICY, "### L. ", "###")
-    return re.search(r"\*\*结论\*\*：(.*)", body).group(1)
+    m = re.search(r"\*\*结论\*\*：(.*)", body)
+    if m is None:
+        raise AssertionError("规则 L 小节里找不到“**结论**：”：写法被改了？请同步测试")
+    return m.group(1)
 
 
 class AnswerFormat(unittest.TestCase):
