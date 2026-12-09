@@ -14,7 +14,9 @@
 - brief：智能体节点的角色说明（可省略）。
 - reject_to / max_reworks：智能体节点审不过时指名退回到哪一步、最多退回几次（可省略，写 max_reworks 必须写 reject_to）。
   reject_to 必须是本节点的严格上游（沿 needs 能走到）。来源：LoopForge 的 rejectTo / maxReworks，见研究记录的来源表。
-  本版只读取和校验这两个字段；按它退回的执行见吸收清单单 4。
+  只有引用审查类 Station 的节点才能写；运行时按它退回（sia/workflow.py）：判定为不通过时目标站及其下游回到待办，
+  只给目标站记一次退回，超过 max_reworks 就收尾为不通过。审查节点在 result.json 里写
+  {"verdict": "pass" 或 "fail", "report": "...", "artifacts": {...}}；判定可以先写、产物之后补交。
 - op：闸门要执行的内核操作，闸门必填。本单只支持不需要参数的内核操作：见 GATE_OPS（目前只有 review_copy）。
   需要参数的操作（提交规格、开 PR 等）在读取时拒绝；闸门也不能带别的字段。
 
@@ -61,6 +63,7 @@ class Node:
     reject_to: str = ""
     max_reworks: int = 0
     station: str = ""
+    reviews: bool = False  # 引用的 Station 是审查类（从站定义读，不按名字认）
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,7 @@ def parse(obj, library: dict | None = None) -> Definition:
         if kind not in KINDS:
             raise DefinitionError(f"{where}的 kind 未知：{kind!r}（只有 {', '.join(KINDS)}）")
         role = raw.get("role")
+        reviews = False
         sname = raw.get("station", "")
         if not isinstance(sname, str):
             raise DefinitionError(f"{where}的 station 必须是字符串")
@@ -112,6 +116,7 @@ def parse(obj, library: dict | None = None) -> Definition:
             if st.runner != "agent":
                 raise DefinitionError(f"{where}引用的 Station {sname} 由内核做，不能作智能体节点")
             role = role if role is not None else st.role
+            reviews = st.reviews
         if not isinstance(role, str) or not role:
             raise DefinitionError(f"{where}缺 role")
         extra = set(raw) - _FIELDS[kind]
@@ -135,7 +140,7 @@ def parse(obj, library: dict | None = None) -> Definition:
         if max_reworks and not reject_to:
             raise DefinitionError(f"{where}写了 max_reworks 就必须写 reject_to")
         nodes[nid] = Node(nid, kind, role, _str_list(raw, "needs", where), produces, brief, op,
-                          reject_to, max_reworks, sname)
+                          reject_to, max_reworks, sname, reviews)
     for n in nodes.values():
         for d in n.needs:
             if d not in nodes:
@@ -238,12 +243,13 @@ def _check_reject_targets(nodes: dict) -> None:
 
 
 def check_executable(defn: Definition) -> None:
-    """运行时（sia/workflow.py）还不会执行的字段：遇到就明确报错，不静默忽略（吸收清单单 4 接上执行后移除）。
-    角色文件的同类检查见 check_roles_wired（单 4 删本检查时不要带走它）。"""
-    bad = [n.id for n in defn.nodes if n.reject_to or n.max_reworks]
+    """运行时（sia/workflow.py）不会执行的字段：遇到就明确报错，不静默忽略。
+    reject_to / max_reworks 只对审查类 Station 的节点有执行；写在别的节点上不会生效，拒绝。
+    角色文件的同类检查见 check_roles_wired。"""
+    bad = [n.id for n in defn.nodes if (n.reject_to or n.max_reworks) and not n.reviews]
     if bad:
-        raise DefinitionError(f"节点 {', '.join(bad)} 写了 reject_to / max_reworks，但运行时还不支持按它退回（吸收清单单 4）；"
-                              "这个定义目前只能作格式样例，不能运行")
+        raise DefinitionError(f"节点 {', '.join(bad)} 写了 reject_to / max_reworks，但不是审查类 Station 的节点，"
+                              "运行时不会按它退回")
 
 
 def check_roles_wired(defn: Definition, path: str) -> None:
