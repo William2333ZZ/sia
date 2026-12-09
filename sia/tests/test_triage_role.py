@@ -111,17 +111,45 @@ def rule_l_conclusion():
     return m.group(1)
 
 
+def midrun_forms():
+    m = re.search(r"^\*\*Run 中途答复写法\*\*：(.*)$", ROLE, flags=re.MULTILINE)
+    if m is None:
+        raise AssertionError("triage-role 里找不到“**Run 中途答复写法**：”行：写法被改了？请同步测试")
+    return [k.strip() for k in m.group(1).split("|")]
+
+
+def midrun_pattern():
+    parts = []
+    for form in midrun_forms():
+        p = re.escape(form).replace(re.escape("<字母>"), "[A-Z]").replace("N", "[0-9]+")
+        parts.append(p)
+    return re.compile("(?:" + "|".join(parts) + ")")
+
+
 class AnswerFormat(unittest.TestCase):
     """Structure checks on the worked examples, not on wording."""
+
+    def test_midrun_forms_are_narrow_and_not_policy_kinds(self):
+        pat = midrun_pattern()
+        self.assertEqual(len(midrun_forms()), 4)
+        for good in ("选 A：读法一", "验收第 2 条改为“留一条测试”", "放弃：前提没换上",
+                     "任务单错了，新决定：x"):
+            self.assertTrue(pat.match(good), good)
+        for bad in ("验收没问题，批准", "选 A", "选项一", "验收第 条改为", "选 a：x"):
+            self.assertFalse(pat.match(bad), bad)
+        self.assertIn("不属于“决定种类”", POLICY)
+        self.assertIn("Run 中途提问的答复写法", POLICY)
+
+    def test_example_10_uses_no_real_work_item_number(self):
+        section = section_of(ROLE, "### 示例 10", "###")
+        self.assertNotIn("#420", section)
 
     def test_every_example_decision_is_a_known_kind(self):
         blocks = answer_blocks()
         self.assertGreaterEqual(len(blocks), 6, "示例三行答复少于 6 个，解析失败？")
         kinds = [k.split("：")[0].replace("#N", "").strip() for k in policy_kinds()]
         for head, decision, _, _ in blocks:
-            # Run 中途提问的答复：任务单错了 / 放弃（已派出的实例前提没换上）/
-            # 选 <字母>（选读法）/ 验收…改为（提问方是把关方）
-            ok = decision.startswith(("任务单错了，新决定：", "放弃：", "选 ", "验收")) or any(
+            ok = midrun_pattern().match(decision) is not None or any(
                 decision.startswith(k) for k in kinds
             )
             self.assertTrue(ok, f"{head}：决定行“{decision}”不是已知种类")

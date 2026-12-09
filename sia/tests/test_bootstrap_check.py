@@ -203,7 +203,7 @@ class BootstrapCheck(unittest.TestCase):
         data.write_text(json.dumps(good), encoding="utf-8")
         self.assertEqual(check(self.dir)[0], bc.OK)
 
-    def test_b2_10_real_repo_is_not_yet_satisfied(self):
+    def test_b2_10_real_repo_is_satisfied(self):
         out, _ = bc.run()
         self.assertIn("B2.10：满足", out)
 
