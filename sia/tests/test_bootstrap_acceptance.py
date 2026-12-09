@@ -86,6 +86,19 @@ class BootstrapAcceptance(unittest.TestCase):
         for cid in ("B1.6", "B3.3", "B3.4", "B3.5", "B4.1", "B4.2", "B4.3", "B4.6", "B4.7"):
             self.assertTrue(self.now(cid).startswith("不满足"), cid)
 
+    def test_grasp_sentence_lists_exactly_the_satisfied(self):
+        """“把握”里列的已满足条件，与各条件“现在”写满足的完全一致。"""
+        satisfied = {c[0] for c in conditions() if self.now(c[0]).startswith("满足")}
+        sentence = TEXT.split("现在能证实“满足”的只有", 1)[1].split("（", 1)[0]
+        listed = set()
+        for part in sentence.replace("、", ",").split(","):
+            m = re.fullmatch(r"\s*(B\d\.\d+)(?: 到 (B\d\.\d+))?\s*", part)
+            self.assertIsNotNone(m, part)
+            lo, hi = m.group(1), m.group(2) or m.group(1)
+            for n in range(int(lo.split(".")[1]), int(hi.split(".")[1]) + 1):
+                listed.add(f"{lo.split('.')[0]}.{n}")
+        self.assertEqual(listed, satisfied)
+
     def test_b22_voided_and_rewritten(self):
         void = {c[0] for c in conditions()} - {c[0] for c in live(conditions())}
         self.assertIn("B2.2", void)
