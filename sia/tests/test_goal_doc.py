@@ -1,0 +1,38 @@
+"""docs/goal.md 的“用户的原话”必须与决定方给的原话逐字一致；选活规矩文档必须存在。"""
+
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+QUOTES = [
+    "不对，我的目标是自举形成sia超级智能部门",
+    "它自己定、自己改",
+    "我觉得编排不要太死板，就是把claude当作人来的这种信任",
+    "我建议你再想想，可以懂技术来帮助部门设计流程，也可以不懂技术",
+    "或者我制作成 产线，来产出结果，产线上 1 是流程 2 是智能体？",
+    "你暂时不要做其他的吧，你先自举起来",
+]
+
+
+class GoalDoc(unittest.TestCase):
+    def test_quotes_verbatim(self):
+        text = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
+        section = text.partition("## 一、用户的原话")[2].partition("\n## ")[0]
+        found = [ln[2:].strip().strip("“”") for ln in section.splitlines() if ln.startswith("- ")]
+        self.assertEqual(found, QUOTES)
+
+    def test_other_sections_and_appendix(self):
+        text = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
+        for h in ("## 二、决定方对这些话的理解", "## 三、当前阶段的唯一优先", "## 附录：离闭环还差什么"):
+            self.assertIn(h, text)
+
+    def test_picking_work_numbered(self):
+        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
+        self.assertIn("sia/order.py", text)
+        numbered = [ln for ln in text.splitlines() if ln[:2].rstrip(".").isdigit() and ln[1:3] == ". "]
+        self.assertGreaterEqual(len(numbered), 8)
+
+
+if __name__ == "__main__":
+    unittest.main()
