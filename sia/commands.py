@@ -114,7 +114,6 @@ def _newest_first(versions):
 
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$")
 _WHAT = re.compile(r"^改了什么\s*(?:[：:]\s*(.*))?$")
-_WHAT_HEADING = re.compile(r"^改了什么\s*(?:（[^）]*）|\([^)]*\))?\s*(?:[？?]|[：:]\s*(.*))?$")
 
 
 def _clean(raw):
@@ -143,7 +142,7 @@ def _one_line(text, limit=60):
     heading = next((t for h, t in items if h), None)
     chosen = None
     for i, (is_heading, line) in enumerate(items):
-        m = _WHAT_HEADING.match(line) if is_heading else None
+        m = _WHAT.match(line) if is_heading else None
         if not m:
             continue
         if m.group(1):
@@ -154,9 +153,9 @@ def _one_line(text, limit=60):
                     break
                 chosen = t
                 break
-            if chosen is None:
-                chosen = body
         break
+    if chosen is None and any(h and _WHAT.match(t) for h, t in items):
+        chosen = body  # 有“改了什么”小节但下面没正文
     if chosen is None:
         for h, t in items:
             m = _WHAT.match(t) if not h else None
@@ -236,9 +235,4 @@ def main(message):
 
 
 if __name__ == "__main__":
-    try:
-        message = json.load(sys.stdin)
-    except ValueError:
-        print("内核给的数据读不出来。")
-        sys.exit(2)
-    sys.exit(main(message))
+    sys.exit(main(json.load(sys.stdin)))

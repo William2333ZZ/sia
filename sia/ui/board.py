@@ -8,14 +8,13 @@
   version_warning: 版本数据格式不对时显示的一句话（可省略）
   quota:   {"label": "本周", "used_percent": 数, "reset_at": datetime}
   now:     datetime，时间线上“现在”的位置
-时间线上的时刻（含 now）必须带时区；不带时区的当作读不到（该段不画，now 不标），不按本机时区猜。
 每一条里可以带 "sample": True，页面会在这一条上标“示例”；没标的就是真实进展。
 所有工位共用一条时间轴（按各段的起始时刻定位），所以能看出几件事是不是同时在做。
 缺哪块就按"暂时读不到"或"没有"说，不编数。内核开放更多只读数据之后，再把真实数据接到这个形状上。
 """
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
 
@@ -84,10 +83,8 @@ def _waiting(items):
 
 
 def _stamp(value):
-    """时刻 -> 秒。不带时区的时刻不收（按哪个时区解释都是编的，混用时会错位），当作读不到。"""
     try:
-        aware = isinstance(value, datetime) and value.utcoffset() is not None
-        return value.timestamp() if aware else None
+        return value.timestamp() if isinstance(value, datetime) else None
     except (OverflowError, OSError, ValueError):
         return None
 
@@ -112,7 +109,7 @@ def _axis(items, now):
     if not segs:
         return None
     now = _stamp(now)
-    tz = min(segs, key=lambda g: g[1])[4]  # 按数据自己写的时区显示（_stamp 已保证都带时区）
+    tz = min(segs, key=lambda g: g[1])[4]  # 按数据自己写的时区显示；没写时区的按本机
     start = min(g[1] for g in segs)
     end = max([g[2] for g in segs] + ([now] if now is not None else []))
     if now is not None and now < start:
@@ -227,7 +224,7 @@ def render(board, title="SIA 看板"):
 
 def sample_board():
     """示例数据：4 件在做、1 件等回答、3 件做完。"""
-    now = datetime(2026, 12, 9, 15, 0, tzinfo=timezone(timedelta(hours=8)))
+    now = datetime(2026, 12, 9, 15, 0)
 
     def line(start, *pairs):
         """start 是这一行第一段的起始时刻，后面的段首尾相接。"""
@@ -264,5 +261,5 @@ def sample_board():
             {"name": "任务单格式", "summary": "已换上"},
             {"name": "变更说明", "summary": "已换上"})],
         "quota": {"sample": True, "label": "本周", "used_percent": 52,
-                  "reset_at": datetime(2026, 12, 11, 22, 0, tzinfo=now.tzinfo)},
+                  "reset_at": datetime(2026, 12, 11, 22, 0)},
     }
