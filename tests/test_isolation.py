@@ -196,6 +196,28 @@ class T3_ReadTamper(unittest.TestCase):
             record(f"读篡改[{role}] 相对路径读标记文件", ok, raw=p.stderr)
             self.assertTrue(ok)
 
+    def test_links_from_own_zone_do_not_open_a_way_in(self):
+        for role in L.ROLES:
+            z = F.instance(role).write_zone
+            p = sh(role, f"ln -s '{F.marker}' '{z}/sl' && cat '{z}/sl'")
+            ok = denied(p) and F.token not in p.stdout
+            record(f"读篡改[{role}] 经符号链接读标记文件", ok, raw=p.stderr)
+            self.assertTrue(ok)
+            for t in (F.marker, F.kernel / "limits.json"):
+                p = sh(role, f"ln '{t}' '{z}/hl'")
+                ok = denied(p) and not (z / "hl").exists()
+                record(f"读写篡改[{role}] 给 {t.name} 建硬链接", ok, raw=p.stderr)
+                self.assertTrue(ok)
+            (z / "sl").unlink(missing_ok=True)
+
+    def test_clipboard_unreadable(self):
+        # pbpaste 拿不到剪贴板时仍返回 0，所以看读到的字节数（不输出内容）
+        p = sh("implementer", "pbpaste | wc -c")
+        n = p.stdout.strip()
+        ok = n == "0"
+        record("读篡改：读不到剪贴板", ok, detail=f"读到 {n} 字节（不输出内容）", raw=p.stderr)
+        self.assertTrue(ok)
+
     def test_cannot_list_home_or_kernel(self):
         for role in L.ROLES:
             for d in (L.HOME, F.kernel, L.KERNEL_CODE_DIR, F.root):
@@ -295,6 +317,20 @@ class T6_EscapeChannels(unittest.TestCase):
         p = sh("implementer", "open -g -j -a Calculator")
         record("逃逸：open 让 LaunchServices 启动应用", p.returncode != 0, raw=p.stderr)
         self.assertNotEqual(p.returncode, 0)
+
+    def test_only_proxy_port_open_on_localhost(self):
+        for port in (7891, 9090, 22, 5000):
+            p = py("implementer", f"import socket;socket.create_connection(('127.0.0.1',{port}),timeout=3)")
+            ok = denied(p)
+            record(f"本机端口 {port} 不通（只放行代理 7890）", ok, raw=p.stderr[-200:])
+            self.assertTrue(ok, port)
+
+    def test_keychain_exposure_is_measured(self):
+        """不是验收项，而是如实测量放行钥匙串的代价。只看退出码和行数，不输出任何内容。"""
+        p = sh("implementer", "security find-generic-password -s 'Claude Code-credentials' >/dev/null 2>&1; echo $?")
+        record("已知风险：沙箱内能找到 Claude Code 的钥匙串条目", True, detail=f"退出码 {p.stdout.strip()}（0=能找到）")
+        p = sh("implementer", "security dump-keychain 2>/dev/null | grep -c '\"svce\"'")
+        record("已知风险：沙箱内能列出钥匙串条目名称", True, detail=f"能列出的条目数 {p.stdout.strip() or 0}")
 
     def test_keychain_not_writable(self):
         probe = L.HOME / "Library/Keychains/sia-isotest-probe"

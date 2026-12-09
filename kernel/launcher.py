@@ -79,6 +79,21 @@ READ_ALLOWLIST = (
     },
 )
 
+# 网络：实例可以联网（规格 #1"联网"一节），但本机上的端口一律不许连（本机服务在沙箱外运行，
+# 连上它们就等于让沙箱外的进程替自己做事），只放行下面这一个。
+NETWORK_ALLOWLIST = (
+    {
+        "remote": "localhost:7890",
+        "proxy_url": "http://127.0.0.1:7890",
+        "why": "本机上网经过 127.0.0.1:7890 的本地代理（系统代理设置即此）；不经代理时 Anthropic "
+               "返回 403 network_edge_blocked，Claude Code 无法工作。",
+        "risk": "实例能经这个代理访问任意外网地址（本来就允许联网）；如果代理软件在同一端口上"
+                "还提供管理接口，实例也能碰到它。其他本机端口（包括代理的 7891 SOCKS 端口和"
+                "可能的管理端口）仍然不通。",
+    },
+)
+PROXY_URL = NETWORK_ALLOWLIST[0]["proxy_url"]
+
 # 读：被拒绝的根本身及其上级目录只放行"元数据"（能看到它存在、能沿路径走下去），
 # 不放行列目录和读内容。工作目录在主目录之下时，必须能走过这些目录。
 
@@ -158,9 +173,12 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         # ---- 堵住"让沙箱外的进程替自己做事"的通道
         "(deny appleevent-send)",
         "(deny lsopen)",
+        # 剪贴板里常有用户私人内容（实测未加这条时沙箱内 pbpaste 能读到）。
+        '(deny mach-lookup (global-name "com.apple.pasteboard.1"))',
         "(deny network-outbound (remote unix-socket))",
         '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
         '(deny network-outbound (remote ip "localhost:*"))',
+        *(f'(allow network-outbound (remote ip {_q(n["remote"])}))' for n in NETWORK_ALLOWLIST),
     ]
     return "\n".join(lines) + "\n"
 
@@ -169,11 +187,17 @@ def build_env(inst: Instance) -> dict[str, str]:
     return {
         "HOME": str(inst.home),
         "TMPDIR": str(inst.tmp) + "/",
+        # Claude Code 默认把命令输出等临时文件放在共享的 /tmp/claude-<uid>（其他会话也在用，
+        # 沙箱里不可读）；改到实例自己的临时目录。
+        "CLAUDE_CODE_TMPDIR": str(inst.tmp),
         "PATH": BASE_PATH,
         "USER": os.environ.get("USER", HOME.name),
         "LOGNAME": os.environ.get("USER", HOME.name),
         "SHELL": "/bin/zsh",
         "LANG": "en_US.UTF-8",
+        "HTTPS_PROXY": PROXY_URL,
+        "HTTP_PROXY": PROXY_URL,
+        "NO_PROXY": "localhost,127.0.0.1,::1,.local",
         "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     }
@@ -202,7 +226,8 @@ def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] =
         prepare_state(inst)
     return subprocess.run(
         sandboxed_argv(inst, argv, protected), env=build_env(inst),
-        cwd=str(cwd or inst.write_zone), capture_output=True, text=True, timeout=timeout,
+        cwd=str(cwd or inst.write_zone), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        timeout=timeout,
     )
 
 
