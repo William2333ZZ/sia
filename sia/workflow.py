@@ -298,7 +298,7 @@ def _walk(defn, h: list[dict], item: dict | None):
     arts: dict = {}
     newly = None
     st: dict = {"reworks": {}, "feedback": {}, "failed": "", "awaiting": None,
-                "gate_failed": None, "gate_fails": 0, "retry": None}
+                "gate_failed": None, "gate_fails": 0, "retry": None, "gate_refused": None}
     verdicts: dict = {}  # 审查节点已记下、产物还没交全的判定
     for e in h:
         newly, cur = None, _current(defn, done)
@@ -342,13 +342,14 @@ def _walk(defn, h: list[dict], item: dict | None):
             answer = e.get("kernel") == cur.op and e.get("step") in (cur.id, cur.op, None)  # 按 step 认闸门的答复，节点内自己请求的 open_pr 不算
             if answer and e.get("ok"):
                 newly = cur
-                st["gate_failed"], st["gate_fails"] = None, 0
+                st["gate_failed"], st["gate_fails"], st["gate_refused"] = None, 0, None
             elif answer and cur.params:
                 # 带参数的闸门：上游的产物已经通过，不撤销；请闸门的请求方看答复，回话后再试（有次数上限）
                 st["gate_fails"] = st.get("gate_fails", 0) + 1
                 st["gate_failed"] = cur
                 continue
             elif answer:
+                st["gate_refused"] = cur  # 不走重试（gate_failed 不设），但动手方此时报 done 不能算通过
                 done -= set(cur.needs)  # 上游重新来过：动手方再交一次，才会再进这个闸门
             elif st.get("gate_failed") is cur and e.get("role") == cur.role and e.get("ok"):
                 r = e.get("result") if isinstance(e.get("result"), dict) else {}
@@ -472,8 +473,11 @@ def _skill_request(role: str, r: dict, allow: tuple | None = None) -> dict | Non
     acts_as = role if role in ROLES else (REVIEWER if role == REVIEWER else IMPLEMENTER)  # 流程里自取的角色名按动手方办
     permitted = (skill in allow and skill in SKILL_ROLES) if allow is not None else SKILL_ROLES.get(skill) == acts_as
     if not permitted:  # 收尾里只看 Line 的允许名单，不再叠加按角色放行
-        owner = {IMPLEMENTER: "动手方", REVIEWER: "把关方"}.get(SKILL_ROLES.get(skill), SKILL_ROLES.get(skill, ""))
-        why = f"技能 {skill} 归{owner}，不由你启动。" if owner else f"没有 {skill} 这个技能。"
+        if allow is not None and skill in SKILL_ROLES:
+            why = f"技能 {skill} 不在这条 Line 收尾允许的技能名单里。"
+        else:
+            owner = {IMPLEMENTER: "动手方", REVIEWER: "把关方"}.get(SKILL_ROLES.get(skill), SKILL_ROLES.get(skill, ""))
+            why = f"技能 {skill} 归{owner}，不由你启动。" if owner else f"没有 {skill} 这个技能。"
         return _next(role, "work", f"SIA 没有启动它：{why}请换一个请求。", True)
     args = r.get("args") if isinstance(r.get("args"), str) else ""
     return _next(role, f"skill:{skill}", slash(skill, args), True)
@@ -498,7 +502,8 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
             return _next(REVIEWER, "wrapup:" + ("ok" if ok else "fail"),
                          _wrapup_prompt("通过，动手方已收尾" if ok else "动手方放弃了", ok), True)
         if not legacy:  # 声明了收尾的 Line，动手方自己报 done 也不能跳过收尾
-            pending = _walk(defn, h, item)[3]["gate_failed"]
+            gst = _walk(defn, h, item)[3]
+            pending = gst["gate_failed"] or gst["gate_refused"]
             if ok and pending:  # 闸门被拒还没重试成功：事情并没有办成
                 return _finish(defn, False, f"不通过：闸门 {pending.id} 被内核拒绝后没有重试成功，动手方就报了 done：{summary}", role)
             if ok and defn.wrapup and defn.wrapup.node not in _walk(defn, h, item)[0]:

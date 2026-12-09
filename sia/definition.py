@@ -49,6 +49,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from sia import role as rolelib
 from sia import station as stationlib
 
 GATE_OPS = {"review_copy": (), "open_pr": ("title", "body")}
@@ -243,6 +244,11 @@ def _wrapup(raw, nodes: dict):
     skills = raw.get("skills")
     if skills is not None and (not isinstance(skills, list) or not all(isinstance(k, str) and k for k in skills)):
         raise DefinitionError("wrapup 的 skills 必须是技能名列表")
+    if skills:
+        known = rolelib.skill_roles(rolelib.load(str(Path(__file__).parent / "definitions" / "default.roles.json")))
+        bad = [k for k in skills if k not in known]
+        if bad:
+            raise DefinitionError(f"wrapup 的 skills 里有不存在的技能：{', '.join(bad)}（可选：{', '.join(sorted(known))}）")
     return Wrapup(nid, role, tuple(reqs), None if skills is None else tuple(skills))
 
 
