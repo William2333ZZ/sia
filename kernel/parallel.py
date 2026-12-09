@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import limits, publish, version_flow, workflow_host
+from kernel import kernels, limits, login_check, publish, version_flow, workflow_host
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -43,11 +43,13 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
     k.worker = True
     cfg, adapter = k._config()
     a = k._attempt(attempt_id)
+    k.record.event("worker_code", attempt_id, kernel=a.get("kernel"), code=str(REPO))
     from kernel.supervisor import EXIT_PAUSED, PENDING
     # 派活的进程读到的状态可能已经过时（例如这期间被放弃、被叫停）：以此刻的为准。
     if (action == "start" and a["status"] != "running") or (action == "resume" and a["status"] not in PENDING):
         return EXIT_PAUSED
     if action == "resume":
+        a.pop("stop_kind", None)
         a["resumes"] += 1
         k.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
     code, text = version_flow.drive(k, a, cfg, adapter)
@@ -61,9 +63,11 @@ def _spawn(k, attempt_id: str, action: str) -> subprocess.Popen:
     log_dir.mkdir(parents=True, exist_ok=True)
     seq = len(list(log_dir.glob("worker-*.log"))) + 1
     log = open(log_dir / f"worker-{seq}.log", "w")
-    k.record.event("worker_started", attempt_id, action=action)
+    # 总控进程从这次 Run 开工时记下的那份内核启动（换内核不影响已开工的 Run，#88）。
+    code = kernels.code_root(k, k._attempt(attempt_id))
+    k.record.event("worker_started", attempt_id, action=action, code=str(code))
     with log:
-        return subprocess.Popen([sys.executable, "-I", "-c", WORKER_BOOT, str(REPO), str(k.home), attempt_id,
+        return subprocess.Popen([sys.executable, "-I", "-c", WORKER_BOOT, str(code), str(k.home), attempt_id,
                                  action], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
 
 
@@ -73,6 +77,9 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
     """派活。已批准的工作项就是队列：哪个工位空了就接走下一项。队列空了、工位也都空了时，
     常驻等新的批准（`sia stop` 或 Ctrl-C 让它停下）；until_idle 时照旧停下报告（#39）。"""
     from kernel import supervisor as S
+    target = kernels.should_reexec(k)
+    if target is not None:  # 决定方换过内核：派活进程直接从当前那一份启动（#88）
+        kernels.reexec(k, target, "serve_start")
     try:
         cfg, _ = k._config()
         gh, dm = workflow_host.channel(k), workflow_host.decision_maker(k)
@@ -123,6 +130,8 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
     approvals = workflow_host.Items(k.kernel_dir).file
     next_look, seen_approvals, github_error = 0.0, None, ""
     idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
+    config_stamp = _stamp(k.config_file)
+    drain_told = login_told = False
     while True:
         for attempt_id, proc in list(workers.items()):
             if proc.poll() is not None:
@@ -131,6 +140,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         for attempt_id, pid in list(adopted.items()):
             # 等它的总控进程退出才算空出来：尝试记成"已完成"之后它还要收尾工作项（关 issue），
             # 早放手会让同一项被再派一次。
+            _reap(pid)  # 换内核重新启动后，之前派出的总控还是这个进程的子进程：退出后要收掉，否则一直像活着
             if not S._pid_alive(pid):
                 del adopted[attempt_id]
                 next_look = 0.0
@@ -149,6 +159,31 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                 k.stop_switch.unlink(missing_ok=True)
                 break
             time.sleep(POLL_SECONDS)
+            continue
+        # 改了内核配置（工位、并行数、上限）：派新 Run 前重读，已在跑的 Run 不受影响（#88）。
+        stamp_now = _stamp(k.config_file)
+        if stamp_now != config_stamp:
+            config_stamp = stamp_now
+            try:
+                cfg, _ = k._config()
+            except limits.ConfigError as e:
+                k.record.event("config_reload_failed", None, reason=str(e)[:300])
+                dm.report(f"内核配置改坏了，派活进程继续按改之前的配置派活：{e}")
+            else:
+                k.record.event("config_reloaded", None, parallel=cfg.parallel_attempts)
+        # 换内核（#88）：排空时不派新的；排空到底就换上；当前那份和自己不同就换成它（正在跑的工位由新进程接管）。
+        if gh is not None:  # 只在派新活的 serve 里换；`sia resume` 只续做点名的那几次
+            if kernels.draining(k):
+                if not workers and not adopted and kernels.apply_pending(k):
+                    drain_told = False
+                elif not drain_told:
+                    drain_told = True
+                    k.record.event("kernel_draining", None, running=sorted([*workers, *adopted]))
+            target = kernels.should_reexec(k)
+            if target is not None and all(_taken_over(k, i, p) for i, p in workers.items()):
+                kernels.reexec(k, target, "rolling")
+        if gh is not None and kernels.draining(k):
+            time.sleep(POLL_SECONDS * 2)
             continue
         attempts = k._attempts()
         free = cfg.parallel_attempts - len(workers) - len(adopted)
@@ -172,7 +207,27 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         look = time.monotonic() >= next_look
         if look:
             publish.flush(k)  # 之前连不上 GitHub 没发出去的，常驻时定时补发
-        if gh is not None and free > 0 and look and k._total_spent() < cfg.limits.total_usd:
+        login_ok = True
+        if gh is not None and free > 0 and look:
+            # 派新 Run 前的登录自检（#22）：登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。
+            login_ok, why, restored = login_check.gate(k, k._config()[1])
+            if not login_ok and not login_told:
+                login_told = True
+                dm.report(why)
+            if login_ok:
+                login_told = False
+            if restored:
+                dm.report("智能体的登录恢复了，SIA 接着派活；因登录停下的工作自动接着做。")
+            if login_ok:  # 因登录停下的 Run：登录好了就接着做（同一次、同一会话）
+                for a in k._attempts():
+                    if a["status"] == "stopped" and a.get("stop_kind") == "login" and free > 0 \
+                            and a["id"] not in workers and a["id"] not in adopted:
+                        workers[a["id"]] = _spawn(k, a["id"], "resume")
+                        touched.append(a["id"])
+                        free -= 1
+            if not login_ok:
+                next_look = time.monotonic() + login_check.RECHECK_SECONDS
+        if gh is not None and free > 0 and look and login_ok and k._total_spent() < cfg.limits.total_usd:
             taken = {a["item"]["number"] for a in attempts if a.get("item")
                      and (a["status"] == "running" or a["status"] in S.PENDING
                           or a["id"] in workers or a["id"] in adopted)}
@@ -194,6 +249,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
             if item is not None:
                 k.record.event("work_picked", None, issue=item["number"])
                 a = k._new_attempt(f"#{item['number']} {item['title']}", cfg, item)
+                kernels.stamp(k, a)
                 workers[a["id"]] = _spawn(k, a["id"], "start")
                 touched.append(a["id"])
                 started = True
@@ -212,6 +268,26 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         code, text = _report(k, dm, touched, serving=False, stopped=False)
         return S.EXIT_PAUSED, (github_error + "\n" + text).rstrip()
     return _report(k, dm, touched, serving=gh is not None, stopped=stopping)
+
+
+def _stamp(path: Path):
+    try:
+        st = path.stat()
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def _reap(pid: int) -> None:
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except (ChildProcessError, OSError):
+        pass
+
+
+def _taken_over(k, attempt_id: str, proc: subprocess.Popen) -> bool:
+    """派出去的总控进程已经接手（或已经退出）：换内核重新启动前要等这一步，不然新进程认不出它。"""
+    return proc.poll() is not None or k._attempt(attempt_id).get("supervisor_pid") == proc.pid
 
 
 def _idle_report(k, dm, touched: list[str]) -> None:

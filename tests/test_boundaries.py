@@ -43,6 +43,11 @@ PROCESS_STARTERS = {
                          "（ADR-0018）；不碰任何实例的目录",
     "kernel/workflow_host.py": "只在内核自己刚复制出来、还没有任何实例碰过的目录里运行 git（建基线、做审查副本），"
                                "不读全局配置，关掉钩子",
+    "kernel/kernels.py": "在沙箱外对决定方指定的内核仓库运行 git（取出内核版本存进内核存储），"
+                         "换内核时用同一条命令行从新内核重新启动派活进程（ADR-0019）",
+    "kernel/claude_login.py": "用户本人运行 `sia claude-login` 时，在伪终端里运行 claude setup-token（#22）",
+    "kernel/login_check.py": "派活前的登录自检：经 launcher 的沙箱参数做一次极小的 Claude 调用，"
+                             "在沙箱外对 SIA 专用登录运行 codex login status（#22）",
 }
 PROCESS_MODULES = {"subprocess", "multiprocessing", "pty"}
 PROCESS_OS_CALLS = ("system", "popen", "fork", "exec", "spawn", "posix_spawn")

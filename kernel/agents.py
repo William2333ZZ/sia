@@ -154,6 +154,18 @@ def quota_exhausted(outcome: CallOutcome) -> bool:
     return not outcome.ok and bool(QUOTA_EXHAUSTED.search(outcome.output or ""))
 
 
+# 登录或凭据出问题时两家的说法（只在调用失败时才看，#22）。这类失败不是这次 Run 做错了什么：
+# 内核按叫停处理（可续做、不撤批准），并停下派新活，等登录修好。
+LOGIN_FAILED = re.compile(
+    r"Failed to authenticate|Not logged in|Please run /login|OAuth (?:access )?token|can't save to the Keychain"
+    r"|setup-token|refresh token|token_revoked|authentication_error|invalid_grant|401 Unauthorized"
+    r"|Please log ?in|not logged in|access token could not be refreshed", re.I)
+
+
+def login_failed(outcome: CallOutcome) -> bool:
+    return not outcome.ok and bool(LOGIN_FAILED.search(outcome.output or ""))
+
+
 # 编排协议里只对 Claude Code 成立的写法，Codex 实例的提示里转换掉（#95 第 4 条）。
 SKILL_PREFIX = "/mattpocock-skills:"
 CODEX_PREAMBLE = (
