@@ -193,6 +193,14 @@ class GoalText(unittest.TestCase):
                   "选活 Run 自提：goal.md 第三节第 2 条"):
             self.assertEqual(self.rr(s).codes(), [order.GOAL_TEXT_MISMATCH], s)
 
+    def test_multiline_item_needs_every_line(self):
+        goal = "## 三、阶段\n\n1. 第一行原文，\n   第二行原文。\n2. 单行条。\n\n## 附录：差\n"
+        ok = "选活 Run 自提：goal.md 第三节第 1 条 第一行原文，第二行原文。"
+        self.assertTrue(judge_c(with_(PICKING, raw_request=ok), goal=goal).ok)
+        only_first = "选活 Run 自提：goal.md 第三节第 1 条 第一行原文，"
+        self.assertEqual(judge_c(with_(PICKING, raw_request=only_first), goal=goal).codes(), [order.GOAL_TEXT_MISMATCH])
+        self.assertEqual(order.goal_items(goal)[(3, 2)], "单行条。")
+
     def test_missing_item_blocked(self):
         self.assertEqual(self.rr("选活 Run 自提：goal.md 第三节第 9 条 乙").codes(), [order.GOAL_TEXT_MISMATCH])
         self.assertEqual(self.rr("选活 Run 自提：goal.md 第五节第 1 条 乙").codes(), [order.GOAL_TEXT_MISMATCH])
@@ -230,6 +238,21 @@ class Rehearsal2(unittest.TestCase):
 
 
 class Docs(unittest.TestCase):
+    def test_confidence_lists_exactly_the_satisfied_conditions(self):
+        """bootstrap-acceptance.md 的“把握”一段列的“满足”，要和各条“现在”一栏对得上。"""
+        import re
+        text = (ROOT / "docs" / "bootstrap-acceptance.md").read_text(encoding="utf-8")
+        actual = {m.group(1) for m in re.finditer(r"^- \*\*(B\d+\.\d+) .*?现在：满足", text, re.MULTILINE)}
+        para = re.search(r"\*\*把握\*\*：.*?现在能证实“满足”的只有([^（\n]*)", text).group(1)
+        listed = set()
+        for part in re.split(r"、", para):
+            r = re.match(r"\s*(B\d+)\.(\d+)\s*到\s*B\d+\.(\d+)", part)
+            if r:
+                listed |= {f"{r.group(1)}.{i}" for i in range(int(r.group(2)), int(r.group(3)) + 1)}
+            else:
+                listed.add(part.strip())
+        self.assertEqual(listed, actual)
+
     def read(self, *p):
         return (ROOT.joinpath(*p)).read_text(encoding="utf-8")
 
