@@ -373,6 +373,13 @@ elif args[:2] == ["issue", "list"]:
                        "blockedBy": {"nodes": []}, "comments": []}]))
 elif args[:2] == ["label", "list"]:
     print(json.dumps([{"name": "needs-triage"}]))
+elif args[:2] == ["pr", "create"]:
+    print("https://github.com/o/r/pull/77")
+elif args[:2] == ["pr", "list"]:
+    print("[]")
+elif args[:2] == ["pr", "view"]:
+    print(json.dumps({"number": int(args[2]), "title": "t", "body": "b", "headRefName": "sia/a-0001",
+                      "baseRefName": "sia-live", "state": "MERGED", "comments": [{"body": "c"}]}))
 elif args[:2] == ["issue", "edit"] and "boom" in args:
     sys.stderr.write("HTTP 422 something broke")
     sys.exit(1)
@@ -420,14 +427,35 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.assertIn(["issue", "close", "5"], cmds)
         self.assertEqual([c["stdin"] for c in calls if c["args"][:2] == ["issue", "comment"]], ["评论", "收尾"])
 
-    def test_failures_and_pr_are_plain_refusals(self):
+    def test_pr_operations_become_gh_commands_on_the_one_repo(self):
+        self.assertEqual(self.gh.open_pr("标题", "正文", "sia/a-0001", "sia-live"), 77)
+        self.assertIsNone(self.gh.find_pr("sia/a-0001"))
+        self.assertEqual(self.gh.get_pr(77)["state"], "merged")
+        self.gh.edit_pr(77, "新标题", "新正文")
+        self.gh.pr_comment(77, "评论")
+        self.gh.merge_pr(77, "abc123", "第 2 版：说明", "合并说明")
+        self.gh.close_pr(77, "原因")
+        calls = self.log()
+        self.assertTrue(all(c["args"][-2:] == ["-R", "o/r"] for c in calls))
+        cmds = [c["args"][:-2] for c in calls]
+        self.assertIn(["pr", "create", "--base", "sia-live", "--head", "sia/a-0001", "--title", "标题",
+                       "--body-file", "-"], cmds)
+        self.assertIn(["pr", "merge", "77", "--merge", "--match-head-commit", "abc123", "--subject", "第 2 版：说明",
+                       "--body-file", "-"], cmds)
+        self.assertIn(["pr", "close", "77"], cmds)
+        self.assertEqual([c["stdin"] for c in calls if c["args"][:2] in (["pr", "create"], ["pr", "edit"],
+                                                                         ["pr", "comment"], ["pr", "merge"])],
+                         ["正文", "新正文", "评论", "合并说明", "原因"])  # 正文都经标准输入
+        # 推送用 git，凭据由 gh 的登录提供：配置里只有 gh 的位置，没有任何凭据。
+        url, auth = self.gh.git_remote()
+        self.assertEqual(url, "https://github.com/o/r.git")
+        self.assertEqual(auth[-1], f"credential.https://github.com.helper=!{self.gh_path} auth git-credential")
+
+    def test_failures_are_plain_refusals(self):
         with self.assertRaises(limits.ConfigError) as cm:
             self.gh._run("issue", "edit", "5", "boom")
         self.assertIn("GitHub 操作没有成功", str(cm.exception))
         self.assertIn("HTTP 422", str(cm.exception))
-        with self.assertRaises(limits.ConfigError) as cm:
-            self.gh.open_pr("t", "b", "sia/a-0001")
-        self.assertIn("不开 PR", str(cm.exception))
         for bad in ("", "no-slash", "a/b; rm -rf /", None):
             with self.assertRaises(limits.ConfigError):
                 GhGitHub(bad, gh=str(self.gh_path))
@@ -456,8 +484,6 @@ class GhChannelLive(unittest.TestCase):
             self.assertEqual(issue["body"], "改过的正文。")
             self.assertEqual(issue["labels"], ["question"])
             self.assertEqual(issue["comments"], ["测试评论。"])
-            with self.assertRaises(limits.ConfigError):
-                gh.open_pr("t", "b", "x")
         finally:
             gh.close(n, "测试结束，关闭。")
         self.assertEqual(gh.get_issue(n)["state"], "closed")

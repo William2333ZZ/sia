@@ -44,6 +44,7 @@ KERNEL_VISIBLE = (
     "docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md",
     "docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md",
     "docs/adr/0016-parallel-attempts-one-store-install-in-turn.md",
+    "docs/adr/0017-each-attempt-is-a-pr-on-a-separate-live-branch.md",
     "docs/research/lauren-tan-engineering-philosophy.md",
     "docs/research/claude-code-measurements.md",
     # 仓库的 git 忽略规则：实例在实现区里自己用 git 时也照它办（内核建基线和审查副本用强制添加，不受它影响）。

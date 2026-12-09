@@ -21,6 +21,8 @@
 规格 #1 的验证还有两项不在这里：把关方的 code-review 与动手方的测试（编排方案，任务单 #14），
 以及决定方的检查（甲、乙，任务单 #18）。
 SIA 自己写的命令随版本换上、随退回消失：内核总是运行当前运行版本的入口（kernel/own_commands.py，ADR-0015）。
+每次尝试在 GitHub 上的 PR（进入换上前排队时开、换上时合并、没换上时关闭、退回时留记录）由
+kernel/publish.py 发布（ADR-0017）；发不出去不挡这里的任何一步。
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ import os
 import signal
 import time
 
-from kernel import candidate_checks, filelock, merge, ownership, self_check, versions
+from kernel import candidate_checks, filelock, merge, ownership, publish, self_check, versions
 from kernel.records import attempt_text, brief
 
 # 一次尝试最多交回动手方几次（合并冲突、合并后的检查没过，#39 补充）；再不行就按失败收尾。
@@ -52,6 +54,7 @@ def prepare(kernel, a: dict, cfg) -> None:
     """新尝试开工前：确保版本库里有版本，再把当前运行版本复制成实现区。"""
     from kernel import supervisor as sv
     _recover_interrupted(kernel)
+    publish.flush(kernel)  # 之前连不上 GitHub 没发出去的，开工前补发（发不出去不挡开工）
     st = store(kernel)
     code_dir = cfg.sia_code_dir or sv.DEFAULT_SIA_CODE_DIR
     seed = st.bootstrap(lambda dest: ownership.build_seed(dest, code_dir))
@@ -70,6 +73,10 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
     from kernel import supervisor as sv
     if a.get("phase", "work") == "work":
         code, text = kernel._drive(a, cfg, adapter)
+        if a["status"] not in sv.PENDING and a["status"] != "succeeded" and a.get("published"):
+            # 交回动手方重做的那一段没做成：这次尝试到此为止，它的 PR 关掉并写明原因。
+            publish.closed(kernel, a, a["reason"])
+            kernel._save(a)
         if a["status"] != "succeeded" or "base_version" not in a:
             return code, text
         st = store(kernel)
@@ -103,6 +110,9 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
             return _reject(kernel, a, sv, f"没有变更说明：把关方没有在把关区写 {CHANGE_NOTE}（或写的是空的）。"
                                           "没有变更说明的候选版本，内核拒绝替换")
         a.update(phase="verify", change_note=note, work_calls=len(a["calls"]))
+        rounds = a.get("merge_rounds", 0)
+        publish.candidate(kernel, a, f"交回动手方重做（第 {rounds} 次）之后、把关方重新审过的候选版本" if rounds
+                          else "把关方审查通过，进入换上前排队", reworked=bool(rounds))
         kernel._save(a)
     if a["phase"] not in ("verify", "check"):
         return sv.EXIT_FAILED, attempt_text(a)
@@ -144,6 +154,7 @@ def _land(kernel, a: dict, cfg, adapter, sv) -> tuple[int, str] | None:
         if _hand_back_after_merge(kernel, a, why):
             return None
         return _reject(kernel, a, sv, why)
+    publish.note(kernel, a, "防砖化检查：通过（新版本照常调用智能体，做完了内核的标准小自改题）。")
     return _install_in_turn(kernel, a, sv)
 
 
@@ -214,7 +225,13 @@ def _install_in_turn(kernel, a: dict, sv) -> tuple[int, str] | None:
                                 cost_usd=a["spent_usd"], change_note=a["change_note"])
             kernel._finish(a, "succeeded", f"防砖化检查通过，已换上第 {number} 版。变更说明：{brief(a['change_note'])}"
                                            + _check_calls(a).replace("（", "\n（", 1))
-            return sv.EXIT_OK, attempt_text(a)
+            publish.installed(kernel, a, number, send=False)
+            installed = True
+        else:
+            installed = False
+    if installed:
+        publish.flush(kernel)  # 离开换版本的锁之后再发，GitHub 慢的时候不挡别的尝试换版本
+        return sv.EXIT_OK, attempt_text(a)
     outcome = _catch_up(kernel, a, sv)
     return outcome  # None：合上了要从检查重来，或合不上交回了动手方
 
@@ -245,11 +262,14 @@ def _catch_up(kernel, a: dict, sv) -> tuple[int, str] | None:
             shutil.rmtree(staged)
             a.update(phase="done", base_version=current)
             kernel.record.event("no_candidate", a["id"], version=current)
+            publish.closed(kernel, a, f"这次尝试的改动已经都在第 {current} 版里了，没有要换上的。")
             kernel._finish(a, "succeeded", f"这次尝试的改动已经都在第 {current} 版里了，没有要换上的；"
                                            f"运行版本保持不变，仍是第 {current} 版。")
             return sv.EXIT_OK, attempt_text(a)
         a.update(base_version=current, phase="verify", rebases=a.get("rebases", 0) + 1, merged=True)
         kernel.record.event("candidate_rebased", a["id"], version_from=old, version_to=current)
+        publish.candidate(kernel, a, f"别的尝试先换上了第 {current} 版：内核把这次的改动合到第 {current} 版上，"
+                                     "合得上，接着重新检查")
         kernel._save(a)
         return None
     kernel.record.event("merge_conflict", a["id"], version_from=old, version_to=current, paths=conflicts)
@@ -339,6 +359,7 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str) -> No
     所以审查副本里是这次尝试的全部改动。"""
     from kernel import workflow_host
     rounds = a.get("merge_rounds", 0) + 1
+    publish.note(kernel, a, f"交回动手方重做（第 {rounds} 次）。内核交给动手方的说明：\n\n{note}")
     ws = Path(a["workspace"]).parent / f"{a['id']}-merge{rounds}"
     shutil.rmtree(ws, ignore_errors=True)
     st.fresh_copy(ws / "impl", current)
@@ -395,6 +416,8 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
             _reject(kernel, a, sv, failure)
         return None
     kernel.record.event("candidate_checks_passed", a["id"])
+    publish.note(kernel, a, "候选版本自带的检查：通过（内核在沙箱里运行 "
+                 f"`{' '.join(candidate_checks.CHECK_COMMAND)}`；结构检查也通过）。")
     task, expect = self_check.new_task()
     again = a.get("merge_rounds", 0) + a.get("rebases", 0)  # 合到新版本后再检查：新现场、新基线
     check_ws = Path(a["workspace"]).parent / f"{a['id']}-check{again or ''}"
@@ -418,8 +441,10 @@ def _recover_interrupted(kernel) -> None:
         if (a.get("phase") in ("work", "verify", "check") and a["status"] == "succeeded"
                 and not _pid_alive(a.get("supervisor_pid"))):
             a["phase"] = "done"
-            kernel._finish(a, "failed", "这次尝试的活做完了，但内核在检查候选版本之前意外退出，没有换上新版本；"
-                                        f"运行版本保持不变，仍是第 {a['base_version']} 版。")
+            why = ("这次尝试的活做完了，但内核在检查候选版本之前意外退出，没有换上新版本；"
+                   f"运行版本保持不变，仍是第 {a['base_version']} 版。")
+            publish.closed(kernel, a, why)
+            kernel._finish(a, "failed", why)
 
 
 def _check_calls(a: dict) -> str:
@@ -442,6 +467,7 @@ def _reject(kernel, a: dict, sv, why: str) -> tuple[int, str]:
     shutil.rmtree(store(kernel).candidates / a["id"], ignore_errors=True)
     base = a["base_version"]
     kernel.record.event("candidate_rejected", a["id"], reason=why, version=base)
+    publish.closed(kernel, a, f"{why}。所以没有换上新版本，运行版本保持不变，仍是第 {base} 版。")
     kernel._finish(a, "failed", f"{why}。所以没有换上新版本，运行版本保持不变，仍是第 {base} 版。")
     return sv.EXIT_FAILED, attempt_text(a)
 
@@ -473,6 +499,7 @@ def rollback(kernel, target: str) -> tuple[int, str]:
         return sv.EXIT_REFUSED, f"没有退回：已经在运行第 {number} 版了。"
     st.set_current(number)
     kernel.record.event("rolled_back", None, version_from=current, version_to=number)
+    publish.rolled_back(kernel, current, number)
     meta = st.meta(number)
     return sv.EXIT_OK, (f"已退回到第 {number} 版（原来运行的是第 {current} 版）。\n"
                         f"- 这一版换上于 {meta['installed_at']}；变更说明：{brief(meta['change_note'])}\n"

@@ -9,6 +9,7 @@
     sia --home <SIA 主目录> serve              持续运行：按依赖关系做完所有已批准的工作，然后停下报告
                                              （并行时常驻等新的批准，像任务队列；加 --until-idle 做完就停）
     sia --home <SIA 主目录> rollback <版本号>   把运行版本退回到任一旧版本（旧版本都保留）
+    sia --home <SIA 主目录> publish            把还没发布到 GitHub 的（PR、合并、关闭、退回记录）马上发出去
     sia --home <SIA 主目录> <别的词> ...        SIA 自己的命令：由运行版本在沙箱里执行（ADR-0015）
 
 决定方的待办（内核配置 "decision_maker": {"kind": "cli"} 时；实例提问、或要决定方批准时，
@@ -28,7 +29,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from kernel import own_commands, version_flow
+from kernel import own_commands, publish, version_flow
 from kernel.supervisor import Kernel
 
 
@@ -39,7 +40,7 @@ def main(argv: list[str]) -> int:
                    help="SIA 主目录（内核配置、交付记录和工作区都在这里）")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="开始一次尝试").add_argument("request", help="一句话的改进需求")
-    for name in ("stop", "status"):
+    for name in ("stop", "status", "publish"):
         sub.add_parser(name)
     # 并行时 serve 像任务队列一样常驻：队列空了也留着等新的批准（#39）；--until-idle 照旧做完就停。
     sub.add_parser("serve").add_argument("--until-idle", action="store_true",
@@ -69,6 +70,9 @@ def main(argv: list[str]) -> int:
         code, report = kernel.approve(args.numbers)
     elif args.cmd == "rollback":
         code, report = version_flow.rollback(kernel, args.version)
+    elif args.cmd == "publish":
+        report = publish.flush(kernel, force=True)
+        code = 0 if not publish.pending_text(kernel) else 3
     elif args.cmd in ("resume", "abandon"):
         code, report = getattr(kernel, args.cmd)(args.number)
     elif args.cmd in ("answer", "accept", "reject"):
