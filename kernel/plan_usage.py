@@ -39,11 +39,11 @@ WINDOW_PLAIN = {"five_hour": "五小时窗口", "seven_day": "七天窗口", "se
                 "seven_day_sonnet": "七天窗口（Sonnet）"}
 CODEX_WINDOW = {300: "five_hour", 10080: "seven_day"}
 
-# 每次尝试的上限（ADR-0021）：一次 Run 里每一家最多调用多少次。配置里没写用它，所以总有上限。
-# 正式运行里单个 Run 最多调用过 36 次（2026-12-09）。套餐读数只给人看，不参与任何判断。
-DEFAULT_PER_ATTEMPT_CALLS = 80
-# 额度用完、又不知道什么时候重置时，多久以后再试一次（试的时候还是用完的，会再停下等）。
-RETRY_SECONDS = 15 * 60
+# 上限的默认值：配置里没写 plan_limits 时用它们，所以不会有没有上限的时候。
+DEFAULT_STOP_AT_PERCENT = 95
+DEFAULT_PER_ATTEMPT_POINTS = 20
+# 额度用完、又不知道什么时候重置时，多久以后再试。
+RETRY_SECONDS = 3600
 
 
 def program_of(name: str) -> str:
@@ -211,29 +211,31 @@ def now_windows(reading: dict | None, at: float | None = None) -> dict[str, dict
 
 @dataclass(frozen=True)
 class PlanLimit:
-    per_attempt_calls: int  # 一次尝试里这一家最多调用多少次
-
-
-# 早先的写法（按窗口百分比停下）已经去掉（ADR-0021）：旧配置里有这些项不报错，忽略。
-RETIRED_KEYS = ("stop_at_percent", "per_attempt_points")
+    stop_at_percent: float     # 任一窗口用到这么多就停下，等它重置
+    per_attempt_points: float  # 一次尝试最多让额度涨多少个百分点（任一窗口）
 
 
 def load_limits(raw: dict) -> dict[str, PlanLimit]:
-    """内核配置里的 plan_limits：{"claude-code": {"per_attempt_calls": 60}, "codex": {...}}。没写的用默认值。"""
+    """内核配置里的 plan_limits：{"claude-code": {"stop_at_percent": 90, "per_attempt_points": 15}, "codex": {...}}。
+    没写的程序、没写的项用默认值。"""
     spec = raw.get("plan_limits", {}) if isinstance(raw, dict) else {}
     if not isinstance(spec, dict):
         raise ConfigError("SIA 没有启动：内核配置里的 plan_limits 要写成"
-                          "{\"claude-code\": {\"per_attempt_calls\": 60}, \"codex\": {...}}。")
+                          "{\"claude-code\": {\"stop_at_percent\": 90, \"per_attempt_points\": 15}, \"codex\": {...}}。")
     out = {}
     for program in ("claude-code", "codex"):
         one = spec.get(program, {})
         if not isinstance(one, dict):
             raise ConfigError(f"SIA 没有启动：内核配置 plan_limits.{program} 要写成一组设置。")
-        v = one.get("per_attempt_calls", DEFAULT_PER_ATTEMPT_CALLS)
-        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
-            raise ConfigError(f"SIA 没有启动：内核配置 plan_limits.{program}.per_attempt_calls 写的是 {v!r}，"
-                              "必须是 1 或更大的整数（一次尝试里这一家最多调用几次）。")
-        out[program] = PlanLimit(v)
+        values = []
+        for key, default, top in (("stop_at_percent", DEFAULT_STOP_AT_PERCENT, 100),
+                                  ("per_attempt_points", DEFAULT_PER_ATTEMPT_POINTS, 100)):
+            v = one.get(key, default)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= top:
+                raise ConfigError(f"SIA 没有启动：内核配置 plan_limits.{program}.{key} 写的是 {v!r}，"
+                                  f"必须是大于 0、不超过 {top} 的数（百分比）。")
+            values.append(float(v))
+        out[program] = PlanLimit(*values)
     return out
 
 
@@ -259,12 +261,31 @@ def attempt_rise(a: dict, program: str) -> float:
 GOOD_STATUS = (None, "", "allowed", "allowed_warning")
 
 
+def window_block(kernel_dir: Path, program: str, limit: PlanLimit) -> tuple[str, float | None]:
+    """这一家现在能不能接着用。任一窗口到了上限、或读数说额度用完了：返回（大白话原因, 什么时候能接着做）；
+    能用返回（"", None）。已经过了重置时间的窗口按 0 算。"""
+    reading = latest(kernel_dir).get(program)
+    if not reading:
+        return "", None
+    name_ = PLAIN.get(program, program)
+    over = [(n, w) for n, w in now_windows(reading).items() if w["used_percent"] >= limit.stop_at_percent]
+    if over:
+        n, w = max(over, key=lambda x: x[1]["used_percent"])
+        until = w.get("resets_at") or reading.get("at", time.time()) + RETRY_SECONDS
+        return (f"{name_} 套餐的{WINDOW_PLAIN.get(n, n)}已经用到 {w['used_percent']:.0f}%"
+                f"（上限 {limit.stop_at_percent:.0f}%），{when(until)}重置后接着做。", until)
+    if reading.get("status") not in GOOD_STATUS:
+        until = reading.get("resets_at") or reading.get("at", 0) + RETRY_SECONDS
+        if until > time.time():
+            return f"{name_} 报套餐额度用完了，{when(until)}之后接着做。", until
+    return "", None
+
+
 def attempt_block(a: dict, program: str, limit: PlanLimit) -> str:
-    """这次尝试里这一家已经调用到上限：返回大白话原因，没到返回空串。"""
-    calls = sum(1 for c in a.get("calls", []) if program_of(c.get("program", "")) == program)
-    if calls >= limit.per_attempt_calls:
-        return (f"这次尝试已经调用 {PLAIN.get(program, program)} {calls} 次，到了每次尝试的上限"
-                f"（内核配置 plan_limits.{program}.per_attempt_calls，现在是 {limit.per_attempt_calls}）。")
+    rise = attempt_rise(a, program)
+    if rise >= limit.per_attempt_points:
+        return (f"这次尝试已经让 {PLAIN.get(program, program)} 套餐额度涨了约 {rise:.0f} 个百分点"
+                f"（每次尝试的上限 {limit.per_attempt_points:.0f} 个；读数是整个账号的，同时有别的工作时会多算）。")
     return ""
 
 

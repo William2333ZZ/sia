@@ -149,17 +149,6 @@ class FakeGitHub:
             self._write(data)
         raise ConfigError(f"GitHub 操作没有成功（假 GitHub，{op}）：Post \"https://api.github.com/graphql\": EOF")
 
-    def _write_fails(self, data: dict, op: str) -> None:
-        """测试用：写操作只认点名的 "fail": {操作: 次数}（不认 "*"，免得已有的断网演练连收尾也改了样）。
-        在已经拿着锁、读出 data 的写操作里调用。"""
-        left = data.get("fail", {}).get(op, 0)
-        if not left:
-            return
-        if left > 0:
-            data["fail"][op] = left - 1
-            self._write(data)
-        raise ConfigError(f"GitHub 操作没有成功（假 GitHub，{op}）：Post \"https://api.github.com/graphql\": EOF")
-
     def fail_next(self, op: str, times: int) -> None:
         """测试用：让接下来 times 次 op 失败（-1：一直失败，0：恢复；op 写 "*" 是所有操作）。"""
         with filelock.hold(self.store.with_suffix(".lock")):
@@ -176,7 +165,6 @@ class FakeGitHub:
     @_serialized
     def add_label(self, number, label):
         data = self._load()
-        self._write_fails(data, "add_label")
         labels = self._issue(data, number)["labels"]
         if label not in labels:
             labels.append(label)
@@ -193,17 +181,14 @@ class FakeGitHub:
     @_serialized
     def comment(self, number, body):
         data = self._load()
-        self._write_fails(data, "comment")
         self._issue(data, number)["comments"].append(body)
         self._write(data)
 
     @_serialized
     def close(self, number, comment):
         data = self._load()
-        self._write_fails(data, "close")
         issue = self._issue(data, number)
-        if comment:
-            issue["comments"].append(comment)
+        issue["comments"].append(comment)
         issue["state"] = "closed"
         self._write(data)
 
@@ -387,8 +372,7 @@ class GhGitHub:
         self._run("issue", "comment", str(int(number)), "--body-file", "-", stdin=body)
 
     def close(self, number, comment):
-        if comment:
-            self.comment(number, comment)
+        self.comment(number, comment)
         self._run("issue", "close", str(int(number)))
 
     # ---- PR
@@ -440,39 +424,21 @@ class GhGitHub:
 
 # 只读操作遇到 GitHub 临时失败（例如 "Post https://api.github.com/graphql: EOF"、SSL 断开）时，
 # 隔多久重试一次（秒，间隔递增）；都失败才把错误交给调用方（任务单 #39）。
-# 写操作里，重做不会多出东西的（标签、关单）同样重试；留言重试最多多一条（宁可多一条，不漏）；
-# 新建 issue、开 PR 不重试：失败时不知道 GitHub 那边做成了没有，重做可能建出两个（ADR-0021）。
+# 写操作不重试：失败时不知道 GitHub 那边做成了没有，重做可能建出两个 issue。
 READ_RETRY_DELAYS = (1, 3, 6)
 
 
 class Retrying:
-    """给一个 GitHub 通道的只读操作和能安全重做的写操作加上重试；其余操作原样转过去。"""
+    """给一个 GitHub 通道的只读操作加上重试；其余操作原样转过去。"""
 
     READS = ("get_issue", "list_issues", "find_pr", "get_pr")
-    WRITES = ("add_label", "remove_label", "comment")
 
     def __init__(self, inner) -> None:
         self.inner = inner
 
-    def close(self, number, comment):
-        """先留言（重试），再关单（重试；已经关上了就不再关）。不会因为重试多出留言。"""
-        if comment:
-            self.comment(number, comment)
-        for delay in READ_RETRY_DELAYS:
-            try:
-                return self.inner.close(number, "")
-            except ConfigError:
-                time.sleep(delay)
-                try:
-                    if (self.inner.get_issue(number) or {}).get("state") == "closed":
-                        return None
-                except ConfigError:
-                    pass
-        return self.inner.close(number, "")
-
     def __getattr__(self, name):
         attr = getattr(self.inner, name)
-        if name not in self.READS + self.WRITES:
+        if name not in self.READS:
             return attr
 
         def call(*args, **kwargs):

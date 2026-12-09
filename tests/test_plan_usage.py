@@ -61,12 +61,10 @@ class Readings(unittest.TestCase):
 
     def test_limits_default_and_refuse_nonsense(self):
         d = plan_usage.load_limits({})
-        self.assertEqual(d["claude-code"].per_attempt_calls, plan_usage.DEFAULT_PER_ATTEMPT_CALLS)
-        # 早先按窗口百分比停下的写法已经去掉：旧配置里有也不报错（ADR-0021）。
-        old = plan_usage.load_limits({"plan_limits": {"codex": {"stop_at_percent": 90, "per_attempt_points": 15}}})
-        self.assertEqual(old["codex"].per_attempt_calls, plan_usage.DEFAULT_PER_ATTEMPT_CALLS)
+        self.assertEqual(d["claude-code"].stop_at_percent, plan_usage.DEFAULT_STOP_AT_PERCENT)
+        self.assertEqual(d["codex"].per_attempt_points, plan_usage.DEFAULT_PER_ATTEMPT_POINTS)
         with self.assertRaises(Exception):
-            plan_usage.load_limits({"plan_limits": {"codex": {"per_attempt_calls": 0}}})
+            plan_usage.load_limits({"plan_limits": {"codex": {"stop_at_percent": 150}}})
 
 
 def with_plan(behavior: dict, windows: dict, resets_at: float | None = None, status: str = "allowed",
@@ -108,31 +106,45 @@ class RecordedPerCall(Case):
         self.assertIn("七天窗口 40% → 41%", status)
 
 
-class ReadingsDecideNothing(Case):
-    def test_a_window_near_full_neither_stops_a_run_nor_pauses_dispatch(self):
-        # 套餐读数只给人看（ADR-0021）：窗口用到 99% 也照常做、照常派。
-        impl = with_plan(impl_writes({"sia/x.py": "X = 1\n"}), {"seven_day": 99})
+class WindowCap(Case):
+    def test_window_at_the_cap_pauses_then_resumes_after_the_reset(self):
+        resets = time.time() + 6
+        impl = with_plan(impl_writes({"sia/x.py": "X = 1\n"}), {"seven_day": 70}, resets_at=resets, turns=(0,))
         self.home.setup({1: impl, 2: impl_writes({"sia/y.py": "Y = 1\n"})}, parallel=2)
-        self.approve(2)
+        self.set_plan_limits(stop_at_percent=60)
+        self.approve(1)
+        self.serve(expect=3)
+        a = self.home.attempts()[0]
+        self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "plan"))
+        self.assertIn("七天窗口已经用到 70%（上限 60%）", a["reason"])
+        self.assertIn("不是这次工作做错了", a["reason"])
+        self.assertEqual(int(a["plan_wait"]["until"]), int(resets))
+        # 额度没重置前：不派新活（派了也只会马上停下）。
+        self.home.file_and_approve(title="第二项")
+        self.serve(expect=3)
+        self.assertEqual(len(self.home.attempts()), 1)
+        self.assertTrue(self.home.events("dispatch_paused_for_plan"))
+        time.sleep(max(0.0, resets - time.time()) + 0.5)
         self.serve()
-        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded", "succeeded"])
-        self.assertIn("七天窗口用了 99%", self.home.sia("status").stdout)
+        by_item = {x["item"]["number"]: x for x in self.home.attempts()}
+        self.assertEqual(by_item[1]["status"], "succeeded", by_item[1]["reason"])
+        self.assertEqual(by_item[1]["resumes"], 1)
+        self.assertEqual(by_item[2]["status"], "succeeded", by_item[2]["reason"])
 
 
 class PerAttemptCap(Case):
-    def test_a_run_that_calls_a_program_too_often_stops_at_the_limit(self):
-        self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"})}, parallel=2)
-        self.set_plan_limits(per_attempt_calls=2)
+    def test_a_run_that_raises_the_plan_too_much_stops_at_the_limit(self):
+        impl = impl_writes({"sia/x.py": "X = 1\n"})
+        impl["turns"][0]["plan"] = {"windows": {"seven_day": 10}, "resets_at": int(time.time() + 86400)}
+        impl["turns"][1]["plan"] = {"windows": {"seven_day": 30}, "resets_at": int(time.time() + 86400)}
+        self.home.setup({1: impl}, parallel=2)
+        self.set_plan_limits(per_attempt_points=15)
         self.approve(1)
         self.serve(expect=3)
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "limit_reached")
-        self.assertIn("调用 Claude 2 次", a["reason"])
-        self.assertIn("per_attempt_calls", a["reason"])
-        # 决定方调高（不用重启 SIA，正在做的下一次核对就按新的算），续做到完成。
-        self.set_plan_limits(per_attempt_calls=50)
-        self.assertEqual(self.home.sia("resume").returncode, 0)
-        self.assertEqual(self.home.attempts()[0]["status"], "succeeded")
+        self.assertIn("涨了约 20 个百分点", a["reason"])
+        self.assertIn("plan_limits", a["reason"])
 
 
 class Exhausted(Case):

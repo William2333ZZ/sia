@@ -292,6 +292,30 @@ class MergedChecksFail(Case):
         self.assertIn(f"#{by_item[2]['item']['number']}", mine[0]["body"])
 
 
+# ====================================================================== 底线 4：累计上限所有尝试共用
+
+class SharedTotalLimit(Case):
+    def test_budgets_handed_out_at_the_same_time_never_add_up_past_the_total(self):
+        total = Decimal("0.05")
+        self.home.setup({n: impl_writes({f"sia/f{n}.py": "X = 1\n"}, sleep=1) for n in (1, 2, 3)},
+                        limits_={"per_attempt_usd": 1.0, "per_attempt_minutes": 10, "total_usd": float(total)})
+        self.approve(3)
+        self.home.sia("serve", "--until-idle", timeout=300)
+        spent, inflight = Decimal("0"), {}
+        for e in self.home.events():
+            if e["event"] == "call_started":
+                budget = Decimal(e["max_budget_usd"])
+                self.assertLessEqual(budget + sum(inflight.values()) + spent, total,
+                                     f"{e['attempt']} 拿到的预算加上别的尝试手里的，超过了累计上限")
+                inflight[e["attempt"]] = budget
+            elif e["event"] == "call_finished":
+                spent += Decimal(e["cost_usd"])
+                inflight.pop(e["attempt"], None)
+        self.assertGreater(len(self.home.events("call_started")), 1)
+        self.assertLessEqual(sum(Decimal(a["spent_usd"]) for a in self.home.attempts()), total + Decimal("0.01"))
+        self.assertTrue(any(a["status"] == "limit_reached" for a in self.home.attempts()))
+
+
 # ====================================================================== 底线 5：等决定方时别的照常做
 
 class WaitingDoesNotBlockOthers(Case):

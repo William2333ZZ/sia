@@ -287,12 +287,9 @@ class Team:
         return set(self.adapters)
 
     def assign(self, a: dict, busy: set[int], exhausted: set[str]) -> list[str]:
-        """给新尝试定工位和程序：取第一个没被正在进行的尝试占着、程序也没被派活闸挡着（exhausted，ADR-0021）的工位。
-        空工位全被挡着（只有一个工位、或派活进程之外开工的）：取第一个空工位，被挡的那一家换成另一家
-        （另一家也被挡就照旧，调用时会停下）。返回替换说明（大白话），没有替换是空表。"""
-        free = [i for i in range(len(busy) + len(self.slots) + 1) if i not in busy]
-        open_ = [i for i in free if not any(self.slots[i % len(self.slots)][r] in exhausted for r in ROLES)]
-        index = (open_ or free)[0]
+        """给新尝试定工位和程序：取第一个没被正在进行的尝试占着的工位。某一家的额度用完了，
+        就换成另一家（另一家也用完了就照旧，调用时会停下）。返回替换说明（大白话），没有替换是空表。"""
+        index = next(i for i in range(len(busy) + 1) if i not in busy)
         pair = dict(self.slots[index % len(self.slots)])
         notes = []
         for role in ROLES:
@@ -300,7 +297,7 @@ class Team:
             other = OTHER.get(program)
             if program in exhausted and other in self.adapters and other not in exhausted:
                 pair[role] = other
-                notes.append(f"{_plain_role(role)}本来用 {plain(program)}，它暂停派活了，这次改用 {plain(other)}")
+                notes.append(f"{_plain_role(role)}本来用 {plain(program)}，它的套餐额度用完了，这次改用 {plain(other)}")
         a.update(slot=index, programs=pair)
         return notes
 

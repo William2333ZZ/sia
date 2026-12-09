@@ -12,10 +12,11 @@
   - 报告、`sia status`、摘要里写"调用几次、用时、词元、套餐窗口从多少到多少、什么时候重置"；
   - `sia status` 多一行两家套餐现在用了多少；
   - 美元数照旧记在内部记录（尝试状态、事件）里备查，不出现在报告里。
-- **上限按套餐设**：原来按窗口百分比停下（`stop_at_percent`）、按一次尝试让额度涨了多少停下（`per_attempt_points`）。
-  这两条已被 ADR-0021 取代：套餐读数只给人看，不参与任何判断；每次尝试的上限改成每家调用次数（`plan_limits.<程序>.per_attempt_calls`）。
-- **额度用完**（Claude Code 的 `status` 不是 allowed，Codex 的 `rate_limit_reached_type` 不为空，或报错说额度用完）：停下等重置，不算失败。读数里有重置时间就等到那时，没有就十五分钟后再试（ADR-0021 的第二道闸）。
-- **美元上限**：`per_attempt_usd` 保留为兜底，照旧必填；`total_usd` 已去掉（ADR-0021）。
+- **上限按套餐设**（内核配置 `plan_limits`，两家分开；不写用默认值）：
+  - `stop_at_percent`（默认 95）：任一窗口用到这么多，调用前就停下。按"等重置"处理：不算失败，现场和批准保留。派活进程到重置时间自动接着做。这期间新的工作先改用另一家，两家都到了就不派新活。
+  - `per_attempt_points`（默认 20）：一次尝试让额度涨了这么多个百分点就停在上限（`limit_reached`），等决定方调高再续做。
+- **额度用完**（Claude Code 的 `status` 不是 allowed，Codex 的 `rate_limit_reached_type` 不为空，或报错说额度用完）：同样停下等重置，不算失败。读数里有重置时间就等到那时，没有就一小时后再试。
+- **旧的美元上限**（`per_attempt_usd`、`total_usd`）保留为兜底，照旧必填、照旧生效。所以任何时候都有上限：套餐上限有默认值，美元上限必填。
 
 ## Considered Options
 
