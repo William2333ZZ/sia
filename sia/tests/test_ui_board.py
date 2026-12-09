@@ -227,10 +227,26 @@ class Command(unittest.TestCase):
         self.assertIn("第 1 版", r.stdout)
         self.assertIn("做完的（4）", r.stdout)
 
+    def test_bad_version_data_is_reported_on_the_page(self):
+        for versions, warning, has_version in [
+            ([None], "有 1 条版本信息格式不对，没法列出来。", False),
+            ("坏", "版本列表格式不对，没法列出来。", False),
+            ([{"version": 1}, None, "坏"], "有 2 条版本信息格式不对，没法列出来。", True),
+        ]:
+            with self.subTest(versions=versions):
+                r = run_entry("board", versions=versions)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertTrue(r.stdout.startswith("<!DOCTYPE html>"))
+                body = r.stdout.split("</style>", 1)[1]
+                self.assertIn(warning, body)
+                self.assertIn('class="sample"', body)
+                self.assertEqual("第 1 版" in body, has_version)
+
     def test_sia_board_works_without_version_data(self):
         r = run_entry("board", data={})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("等你决定", r.stdout)
+        self.assertNotIn("格式不对", r.stdout)
 
 
 if __name__ == "__main__":

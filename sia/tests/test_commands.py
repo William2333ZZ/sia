@@ -70,6 +70,29 @@ class EveryCommandSurvivesBadData(unittest.TestCase):
                     self.assertTrue(r.stdout.strip())
                     self.assertNotIn("None", r.stdout)
 
+    def test_no_registered_command_reports_a_bad_version_list_as_empty(self):
+        from sia import commands
+        for name in commands.COMMANDS:
+            for data in [{"versions": [None]}, {"versions": "坏"}, "坏"]:
+                with self.subTest(command=name, data=data):
+                    r = run_entry(name, data=data)
+                    self.assertNotIn("还没有任何版本", r.stdout)
+
+
+class CommandData(unittest.TestCase):
+    def test_registered_command_receives_empty_text_for_missing_or_null_cost(self):
+        from sia import commands
+        from unittest.mock import patch
+
+        def check_costs(args, data):
+            self.assertEqual([v["cost_usd"] for v in data["versions"]], ["", "", "0", "1.5"])
+            return 0
+
+        versions = [{}, {"cost_usd": None}, {"cost_usd": 0}, {"cost_usd": "1.5"}]
+        with patch.dict(commands.COMMANDS):
+            commands.command("check-costs")(check_costs)
+            self.assertEqual(commands.main({"argv": ["check-costs"], "data": {"versions": versions}}), 0)
+
 
 def run_with(versions):
     return run_entry("versions", versions=versions)
@@ -114,11 +137,13 @@ class VersionsCommand(unittest.TestCase):
                 self.assertEqual("第 1 版" in r.stdout, total > bad_count)
 
     def test_bad_versions_container_is_reported(self):
-        r = run_with("坏")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("版本列表格式不对，没法列出来。", r.stdout)
-        self.assertNotIn("还没有任何版本", r.stdout)
-        self.assertNotIn("一共有", r.stdout)
+        for data in [{"versions": "坏"}, "坏", [1], None]:
+            with self.subTest(data=data):
+                r = run_entry("versions", data=data)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("版本列表格式不对，没法列出来。", r.stdout)
+                self.assertNotIn("还没有任何版本", r.stdout)
+                self.assertNotIn("一共有", r.stdout)
 
     def test_summary_becomes_one_plain_sentence(self):
         cases = {
@@ -146,6 +171,13 @@ class VersionsCommand(unittest.TestCase):
         long_out = run_with([version(1, summary="很" * 200)]).stdout
         self.assertIn("……", long_out)
         self.assertLess(len(long_out), 200)
+
+    def test_non_text_summaries_are_shown_as_missing(self):
+        for summary in [None, False, {"a": 1}, ["a"], 5]:
+            with self.subTest(summary=summary):
+                versions = [version(1, summary=summary)]
+                self.assertIn("这一版改了什么：（没有写改了什么）", run_with(versions).stdout)
+                self.assertIn("（没有写改了什么）", run_entry("board", versions=versions).stdout)
 
     def test_missing_or_null_versions_say_there_are_none(self):
         for data in [{}, {"versions": None}, {"versions": []}]:

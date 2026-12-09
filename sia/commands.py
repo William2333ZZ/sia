@@ -71,7 +71,7 @@ def _version_number(n):
 def _read_data(data):
     """整理命令共用的版本数据，保留无法列出的条目数。"""
     if not isinstance(data, dict):
-        data = {}
+        return {"versions": [], "bad_version_count": None}
     raw_versions = data.get("versions")
     if raw_versions is None:
         raw_versions = []
@@ -84,11 +84,12 @@ def _read_data(data):
             continue
         installed_at = raw.get("installed_at")
         summary = raw.get("summary")
+        cost = raw.get("cost_usd")
         versions.append({**raw,
                          "version": _version_number(raw.get("version")),
                          "installed_at": installed_at if isinstance(installed_at, str) else "",
-                         "summary": "" if summary is None else str(summary),
-                         "cost_usd": str(raw.get("cost_usd"))})
+                         "summary": summary if isinstance(summary, str) else "",
+                         "cost_usd": "" if cost is None else str(cost)})
     return {**data, "versions": versions, "bad_version_count": len(raw_versions) - len(versions)}
 
 
@@ -169,13 +170,21 @@ def _one_line(text, limit=60):
     return sentence or "（没有写改了什么）"
 
 
+def _version_warning(bad_count):
+    if bad_count is None:
+        return "SIA 的版本列表格式不对，没法列出来。"
+    if bad_count:
+        return f"有 {bad_count} 条版本信息格式不对，没法列出来。"
+    return ""
+
+
 @command("versions")
 def list_versions(args, data):
     """用大白话列出所有版本，标出正在运行的那一版。"""
     versions = data["versions"]
     bad_count = data["bad_version_count"]
     if bad_count is None:
-        print("SIA 的版本列表格式不对，没法列出来。")
+        print(_version_warning(bad_count))
         return 0
     total = len(versions) + bad_count
     if not total:
@@ -183,7 +192,7 @@ def list_versions(args, data):
         return 0
     print(f"SIA 一共有 {total} 个版本{'：' if versions else '。'}")
     if bad_count:
-        print(f"有 {bad_count} 条版本信息格式不对，没法列出来。")
+        print(_version_warning(bad_count))
     flagged = [v for v in versions if v.get("current")]
     running = flagged[-1] if flagged else None
     for v in versions:
@@ -202,6 +211,7 @@ def show_board(args, data):
     """输出看板页面（HTML）。内核还没开放进展数据，先用示例数据，做完的里并入真实版本。"""
     from sia.ui import board
     shown = board.sample_board()
+    shown["version_warning"] = _version_warning(data["bad_version_count"])
     shown["done"] = [{"name": _version_name(v), "summary": _one_line(v["summary"])}
                      for v in _newest_first(data["versions"])] + shown["done"]
     print(board.render(shown))
