@@ -7,6 +7,7 @@
 """
 
 import json
+import posixpath
 import re
 from pathlib import Path
 
@@ -26,6 +27,7 @@ def check(cond_id):
     return register
 
 
+NAMEABLE = ("docs/agents/decision-policy.md", "docs/agents/picking-work.md")  # 现场里没有、靠点名送入的文件
 EXTRA = {}  # 用户点名（--file=）并由内核送入的文件：相对路径 → 文字；优先于现场里的副本
 
 
@@ -179,16 +181,31 @@ def cli(args, data=None):
         print(f"读不了验收清单：{rest[0]}" + (f"（{reason}）" if isinstance(reason, str) else "（没有找到这个文件）"))
         print(USAGE)
         return 2
-    # 现场里只有 sia/；用户点名的其他文件（--file=）也经 data.files 送入，读不了的点名直接报错
+    # 现场里只有 sia/；用户点名的其他文件（--file=）也经 data.files 送入。
+    # 键的规则（ADR-0015 补充）：键可能是整个词（--file=路径）或其中的路径，两种都认。
+    # 点名的路径一律规范成仓库相对路径：用内核给的绝对路径（没有就按 cwd 算）去对 NAMEABLE；
+    # 读不了、或哪条检查都不读的点名直接报错并写明正确写法。
+    cwd = data.get("cwd") if isinstance(data, dict) else None
     extra = {}
     for rel in named:
-        item = files.get(rel)
+        item = files.get("--file=" + rel)
+        if not isinstance(item, dict):
+            item = files.get(rel)
         body = item.get("text") if isinstance(item, dict) else None
         if not isinstance(body, str):
             print(f"读不了点名的文件：{rel}")
             print(USAGE)
             return 2
-        extra[rel] = body
+        absolute = item.get("path")
+        if not isinstance(absolute, str):
+            absolute = rel if posixpath.isabs(rel) or not isinstance(cwd, str) else posixpath.join(cwd, rel)
+        absolute = posixpath.normpath(absolute)
+        target = next((n for n in NAMEABLE if absolute == n or absolute.endswith("/" + n)), None)
+        if target is None:
+            print(f"点名的文件 {rel} 没有哪条检查会读它。能点名的写法：" + "、".join("--file=" + n for n in NAMEABLE))
+            print(USAGE)
+            return 2
+        extra[target] = body
     out, code = run_text(text, rest[0], as_json=as_json, extra=extra)
     print(out)
     return code

@@ -94,12 +94,20 @@ def _nospace(t: str) -> str:
 def goal_items(text: str | None = None) -> dict:
     """goal.md 里可被引用的“条”：{(节号, 序号) 或 ("附录", 序号): 原文}。
     “第N节第M条”取第 N 节（“## 三、…”）里的编号条目“M. 原文”（原文不含序号）；
-    “附录第M条”取附录里“### M. 标题”的标题文字。"""
+    “附录第M条”取附录里“### M. 标题”的标题文字。
+    编号条目折成多行写时，紧跟其后的非空续行并入原文（遇空行、标题、列表或下一条为止）。"""
     if text is None:
         text = GOAL_PATH.read_text(encoding="utf-8")
     out: dict = {}
     sec = None
+    cur = None  # 正在接续的条目 key：折成多行写的条，后面的行并入原文
     for ln in text.splitlines():
+        if cur is not None:
+            st = ln.strip()
+            if st and not re.match(r"(#|[-*+>|]\s|\d+\.\s)", st):
+                out[cur] += " " + st
+                continue
+            cur = None
         if ln.startswith("## "):
             if ln.startswith("## 附录"):
                 sec = "附录"
@@ -114,7 +122,8 @@ def goal_items(text: str | None = None) -> dict:
         elif isinstance(sec, int):
             m = re.match(r"(\d+)\.\s+(.+?)\s*$", ln)
             if m:
-                out[(sec, int(m.group(1)))] = m.group(2)
+                cur = (sec, int(m.group(1)))
+                out[cur] = m.group(2)
     return out
 
 

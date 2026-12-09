@@ -493,6 +493,29 @@ class AfterTheRehearsal(Case):
 
 # ====================================================================== 同一套上限
 
+class TriageLeavesPickingAlone(Case):
+    """分诊 Agent（ADR-0022）只管把关方的 ready-for-agent 建议和实例在 Run 中途的提问。
+    选活的草稿和它转来的事，在分诊的每一档下都照旧只进决定方的待办，不交给分诊 Agent。"""
+
+    def test_drafts_and_asks_go_only_to_the_person_in_every_triage_mode(self):
+        notes = {"needs_kernel": [{"what": "让选活 Run 能读到 PR 的评审意见", "why": "现在看不到上次为什么被退回"}]}
+        for mode in ("off", "shadow", "on"):
+            with self.subTest(mode=mode):
+                self.home = Home()
+                self.addCleanup(self.home.cleanup)
+                self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"),
+                                               files={"notes.json": json.dumps(notes, ensure_ascii=False)}),
+                                        {"max_empty_rounds": 1},
+                                        decision={"kind": "cli", "triage": {"labels": mode, "questions": mode}})
+                self.serve()
+                inbox = self.home.inbox()
+                self.assertEqual(sorted(i["kind"] for i in inbox), ["approval", "question"])
+                self.assertTrue(all("triage" not in i for i in inbox), inbox)
+                self.assertFalse((self.home.kernel / "channel" / "triage.json").exists())
+                self.assertEqual([c for a in self.home.attempts() for c in a["calls"] if c["role"] == "triage"], [])
+                self.assertEqual(self.home.approved(), set())
+
+
 class SameLimitsAsAnyRun(Case):
     def test_a_picking_run_is_charged_and_stopped_by_the_per_run_limit(self):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"), cost=9.0),
