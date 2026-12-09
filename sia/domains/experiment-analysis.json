@@ -1,0 +1,6 @@
+{
+  "name": "实验分析",
+  "说明": "只有数据的示例领域：不写任何代码，靠 sia/domain.py 的同一道边界出现。Line 文件在 sia/definitions/ 下。",
+  "brief": "这是一项「实验分析」的工作。需求：{request}\n要做到：给出可执行的实验设计和分析结论。",
+  "lines": {"experiment-analysis": "experiment-analysis.json"}
+}

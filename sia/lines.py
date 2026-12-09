@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from sia import definition, role as roledef, station as stationlib
+from sia import definition, domain, role as roledef, station as stationlib
 
 DEFINITIONS_DIR = Path(__file__).parent / "definitions"
 DEFAULT_KEY = "default"
@@ -88,6 +88,32 @@ def _roles_for(path):
         return {}, f"角色文件 {f.name} 读不了或不合格：{e}"
 
 
+def _load_file(p: Path, lib: dict) -> dict:
+    """读一份定义文件成 Line 的字典（sia lines 和 sia lines check 共用）：问题照实记在 problems 里，不崩。"""
+    line = {"key": p.stem, "file": p.name, "name": p.stem, "purpose": "", "nodes": [], "after": [],
+            "problems": [], "roles": {}}
+    line["roles"], rp = _roles_for(p)
+    if rp:
+        line["problems"].append(rp)
+    try:
+        obj = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        line["problems"].append(f"定义文件读不了：{e}")
+        return line
+    if isinstance(obj, dict):
+        line["name"] = _str(obj, "name") or p.stem
+        line["purpose"] = _str(obj, "purpose")
+    try:
+        d = definition.parse(obj, lib)
+        line["nodes"], line["after"] = [_node_dict(n) for n in d.nodes], list(d.after)
+        line["purpose"] = d.purpose
+    except definition.DefinitionError as e:
+        line["problems"].append(str(e))
+        line["nodes"] = _raw_nodes(obj)
+        line["after"] = _strs(obj, "after") if isinstance(obj, dict) else []
+    return line
+
+
 def _load_lines() -> dict:
     """{键: Line 的字典}：default 加上 definitions/*.json（不含 *.roles.json）。"""
     lib, _ = _library()
@@ -113,28 +139,7 @@ def _load_lines() -> dict:
     for p in sorted(DEFINITIONS_DIR.glob("*.json")):
         if p.name.endswith(".roles.json"):
             continue
-        line = {"key": p.stem, "file": p.name, "name": p.stem, "purpose": "", "nodes": [], "after": [],
-                "problems": [], "roles": {}}
-        line["roles"], rp = _roles_for(p)
-        if rp:
-            line["problems"].append(rp)
-        lines[p.stem] = line
-        try:
-            obj = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
-            line["problems"].append(f"定义文件读不了：{e}")
-            continue
-        if isinstance(obj, dict):
-            line["name"] = _str(obj, "name") or p.stem
-            line["purpose"] = _str(obj, "purpose")
-        try:
-            d = definition.parse(obj, lib)
-            line["nodes"], line["after"] = [_node_dict(n) for n in d.nodes], list(d.after)
-            line["purpose"] = d.purpose
-        except definition.DefinitionError as e:
-            line["problems"].append(str(e))
-            line["nodes"] = _raw_nodes(obj)
-            line["after"] = _strs(obj, "after") if isinstance(obj, dict) else []
+        lines[p.stem] = _load_file(p, lib)
     return lines
 
 
@@ -172,11 +177,30 @@ def _users(lines: dict) -> dict:
 def render_all() -> str:
     lib, lib_problem = _library()
     lines = _load_lines()
-    out = [f"现在有 {len(lines)} 条 Line，Station 库里有 {len(lib)} 个 Station。", "", "【Line】"]
-    for key, line in lines.items():
-        out.append(f"\n{key}（{line['file']}）：{line['name']}\n  用途：{_purpose(line, lib)}\n"
-                   f"  一共 {_station_count(line)} 站")
-        out.extend(f"  ⚠ 这条 Line 的定义有问题：{pr}" for pr in line["problems"])
+    out = [f"现在有 {len(lines)} 条 Line，Station 库里有 {len(lib)} 个 Station。", ""]
+    groups, claimed = [], set()
+    try:
+        for dname, d in domain.all_domains().items():
+            keys = []
+            for path in d.lines().values():
+                key = DEFAULT_KEY if path is None else path.stem
+                if key in lines and key not in claimed:
+                    keys.append(key)
+                    claimed.add(key)
+            groups.append((f"【领域：{dname}】", keys))
+    except domain.DomainError as e:
+        out.append(f"⚠ 领域读不了：{e}")
+    rest = [k for k in lines if k not in claimed]
+    if rest:
+        groups.append(("【没有归到任何领域的 Line】", rest))
+    for title, keys in groups:
+        out.append(title)
+        for key in keys:
+            line = lines[key]
+            out.append(f"\n{key}（{line['file']}）：{line['name']}\n  用途：{_purpose(line, lib)}\n"
+                       f"  一共 {_station_count(line)} 站")
+            out.extend(f"  ⚠ 这条 Line 的定义有问题：{pr}" for pr in line["problems"])
+        out.append("")
     out.append("\n【Station 库】")
     if lib_problem:
         out.append(f"⚠ {lib_problem}")
@@ -254,6 +278,11 @@ def render_one(wanted: str):
     line = _find(lines, wanted)
     if line is None:
         return f"没有叫“{wanted}”的 Line。现有的 Line：{'、'.join(lines)}。", 2
+    return render_line(line, lib, lib_problem), 0
+
+
+def render_line(line: dict, lib: dict, lib_problem: str = "") -> str:
+    """把一条 Line 讲清楚（sia lines <名字> 和 sia lines check 共用）。"""
     out = [f"{line['key']}（{line['file']}）：{line['name']}", f"用途：{_purpose(line, lib)}",
            f"一共 {_station_count(line)} 站，按下面的顺序做。"]
     if lib_problem:
@@ -279,4 +308,4 @@ def render_one(wanted: str):
         if bad:
             out.append(f"  ⚠ 进出对不上：需要「{_kinds(bad)}」，但前一站没有交出。")
         out.append("  不通过：不能退回，不通过这次就停下。")
-    return "\n".join(out), 0
+    return "\n".join(out)
