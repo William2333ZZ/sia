@@ -26,7 +26,12 @@ def check(cond_id):
     return register
 
 
+EXTRA = {}  # 用户点名（--file=）并由内核送入的文件：相对路径 → 文字；优先于现场里的副本
+
+
 def _read(root, rel):
+    if rel in EXTRA:
+        return EXTRA[rel]
     try:
         return (Path(root) / rel).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -38,7 +43,7 @@ def _verdict(root, needs, ok_note):
     for rel, token in needs:
         text = _read(root, rel)
         if text is None:
-            return UNKNOWN, f"现场里没有 {rel}"
+            return UNKNOWN, f"现场里没有 {rel}（要查这条，请加 --file={rel} 一并点名）"
         if token is not None and token not in text:
             return FAIL, f"{rel} 里没有 {token}"
     return OK, ok_note
@@ -128,11 +133,16 @@ def run(doc=DOC, root=ROOT, as_json=False, checks=None):
     return run_text(text, doc, root, as_json, checks)
 
 
-def run_text(text, name, root=ROOT, as_json=False, checks=None):
+def run_text(text, name, root=ROOT, as_json=False, checks=None, extra=None):
     items = parse(text)
     if not items:
         return f"验收清单里没有读到任何条件：{name}", 2
-    results = evaluate(items, root, checks)
+    EXTRA.clear()
+    EXTRA.update(extra or {})
+    try:
+        results = evaluate(items, root, checks)
+    finally:
+        EXTRA.clear()
     steps = summarize(results)
     code = 0 if all(r["status"] == OK for r in results) else 1
     if as_json:
@@ -148,13 +158,14 @@ def run_text(text, name, root=ROOT, as_json=False, checks=None):
     return "\n".join(lines), code
 
 
-USAGE = "用法：sia bootstrap-check [--json] <验收清单路径>（例如 docs/bootstrap-acceptance.md）"
+USAGE = "用法：sia bootstrap-check [--json] [--file=<其他要查的文件路径>]… <验收清单路径>（例如 docs/bootstrap-acceptance.md）"
 
 
 def cli(args, data=None):
     """命令行为。清单内容只认内核放在 data.files 里的（用户点名的那份）；返回退出码。"""
     as_json = "--json" in args
-    rest = [a for a in args if a != "--json"]
+    named = [a[len("--file="):] for a in args if a.startswith("--file=")]
+    rest = [a for a in args if a != "--json" and not a.startswith("--file=")]
     if len(rest) != 1:
         print(USAGE)
         return 2
@@ -166,7 +177,16 @@ def cli(args, data=None):
         print(f"读不了验收清单：{rest[0]}" + (f"（{reason}）" if isinstance(reason, str) else "（没有找到这个文件）"))
         print(USAGE)
         return 2
-    # 现场里只有 sia/：检查函数读的仓库文件不在现场时报“查不了”，由检查函数自己判断
-    out, code = run_text(text, rest[0], as_json=as_json)
+    # 现场里只有 sia/；用户点名的其他文件（--file=）也经 data.files 送入，读不了的点名直接报错
+    extra = {}
+    for rel in named:
+        item = files.get(rel)
+        body = item.get("text") if isinstance(item, dict) else None
+        if not isinstance(body, str):
+            print(f"读不了点名的文件：{rel}")
+            print(USAGE)
+            return 2
+        extra[rel] = body
+    out, code = run_text(text, rest[0], as_json=as_json, extra=extra)
     print(out)
     return code

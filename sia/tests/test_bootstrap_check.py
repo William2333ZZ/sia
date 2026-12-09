@@ -130,6 +130,34 @@ class RealEntry(unittest.TestCase):
         self.assertNotIn("B2.1：不满足", r.stdout)
         self.assertNotIn("读不了", r.stdout)
 
+    def test_named_files_make_b2_1_b3_1_checkable(self):
+        name = "docs/bootstrap-acceptance.md"
+        text = bc.DOC.read_text(encoding="utf-8")
+        files = {name: {"path": "/x/" + name, "text": text}}
+        r = self.call(["bootstrap-check", name], files)
+        self.assertIn("--file=docs/agents/decision-policy.md", r.stdout)  # 提示怎么点名
+        for rel in ("docs/agents/decision-policy.md", "docs/agents/picking-work.md"):
+            files[rel] = {"path": "/x/" + rel, "text": "规矩\n"}
+        r = self.call(["bootstrap-check", name, "--file=docs/agents/decision-policy.md",
+                       "--file=docs/agents/picking-work.md"], files)
+        self.assertNotIn("B2.1：查不了", r.stdout, r.stdout)
+        self.assertNotIn("B3.1：查不了", r.stdout, r.stdout)
+        self.assertNotIn("现场里没有 docs/", r.stdout)
+
+    def test_named_file_unreadable_exits_two(self):
+        name = "docs/bootstrap-acceptance.md"
+        files = {name: {"path": "/x", "text": "- **B2.1 甲。** x\n"}}
+        r = self.call(["bootstrap-check", name, "--file=docs/agents/nope.md"], files)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("读不了点名的文件", r.stdout)
+
+    def test_extra_overrides_and_does_not_leak(self):
+        text = "- **B2.1 甲。** x\n"
+        out, _ = bc.run_text(text, "d", root=bc.ROOT / "nonexistent", extra={"docs/agents/decision-policy.md": "a"},
+                             checks={"B2.1": lambda root: bc._verdict(root, [("docs/agents/decision-policy.md", "a")], "好")})
+        self.assertIn("B2.1：满足", out)
+        self.assertEqual(bc.EXTRA, {})
+
     def test_no_name_or_unreadable_file_exits_two_with_usage(self):
         for argv, files in ((["bootstrap-check"], {}), (["bootstrap-check", "没有.md"], {}),
                             (["bootstrap-check", "a.md"], {"a.md": {"path": "/a.md", "error": "太大"}})):
