@@ -135,12 +135,25 @@ class BootstrapCheck(unittest.TestCase):
         self.assertEqual(check(self.dir)[0], bc.UNKNOWN)  # 现场里只有 sia/
         (self.dir / "docs" / "research").mkdir(parents=True)
         self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有报告
-        report.write_text("独立答对 5 条，占 35%", encoding="utf-8")
+        base = "对比 triage-bench-questions.md\n"
+        line = "本轮独立答对：5 条（36%）\n"
+        report.write_text(line, encoding="utf-8")
         self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有并列对比
-        report.write_text("独立答对 5 条，占 35%；对比 triage-bench-questions.md", encoding="utf-8")
+        report.write_text(base + line, encoding="utf-8")
         self.assertEqual(check(self.dir)[0], bc.OK)
-        report.write_text("独立答对 若干；对比 triage-bench-questions.md", encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有数
+        # 只有上一轮的数字、没有本轮那一行：不能误报满足
+        for bad in ("上一轮 triage-bench-questions.md：独立答对 1 条（7%）\n",
+                    base + "上一轮独立答对：1 条（7%）\n",
+                    base + "上一轮 本轮独立答对：1 条（7%）\n",  # 不在行首
+                    base + "独立答对 5/14（36%）\n",  # 非固定格式
+                    base + "本轮独立答对：5 条\n",  # 没有比例
+                    base + "本轮独立答对：5 条\n比例 36%\n",  # 比例不在同一行
+                    base + line + "本轮独立答对：1 条（7%）\n",  # 多行含糊
+                    base + "本轮独立答对：若干（P%）\n"):
+            report.write_text(bad, encoding="utf-8")
+            self.assertEqual(check(self.dir)[0], bc.FAIL, bad)
+        report.write_text(base + "上一轮独立答对：1 条（7%）\n" + line, encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.OK)
 
     def test_b1_7_checks_own_output_format(self):
         self.assertEqual(bc.CHECKS["B1.7"](self.dir)[0], bc.FAIL)  # 现在的汇总行还没有总数行

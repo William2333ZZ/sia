@@ -122,8 +122,9 @@ def _b2_9(root):
         report = (Path(root) / RUNSTATE_REPORT).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return FAIL, f"{RUNSTATE_REPORT} 不存在或打不开"
-    if not re.search(r"独立答对[^\n]{0,40}?\d+\s*条", report) or not re.search(r"\d+(\.\d+)?\s*%", report):
-        return FAIL, f"{RUNSTATE_REPORT} 里没有“独立答对”的条数和比例"
+    own = re.findall(r"^[ \t]*本轮独立答对：\d+ 条（\d+(?:\.\d+)?%）[ \t]*$", report, re.M)
+    if len(own) != 1:
+        return FAIL, f"{RUNSTATE_REPORT} 里要有且只有一行“本轮独立答对：N 条（P%）”"
     if RUNSTATE_BASELINE not in report:
         return FAIL, f"{RUNSTATE_REPORT} 没有与 {RUNSTATE_BASELINE} 并列对比"
     return OK, "数据每条带来源 Run 状态与前提状态，报告写明独立答对条数和比例并与上一轮对比"
