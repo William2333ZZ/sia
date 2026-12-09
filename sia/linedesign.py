@@ -10,19 +10,16 @@ new：在当前目录生成一份起步定义，引用库里现有的站，能�
 
 from __future__ import annotations
 
-import difflib
 import json
 from pathlib import Path
 
-from sia import definition, lines, station as stationlib
-
+from sia import definition, domain, lines, station as stationlib
 
 def _library():
     try:
         return stationlib.default_library(), ""
     except stationlib.StationError as e:
         return {}, f"Station 库读不了：{e}"
-
 
 def _label(order: list, nid: str, raw: dict) -> str:
     """“第 N 站（节点 id，Station 名）”：N 按依赖顺序数，闸门不算站。"""
@@ -32,21 +29,29 @@ def _label(order: list, nid: str, raw: dict) -> str:
     head = f"第 {pos} 站" if pos else "闸门"
     return f"{head}（{nid}{st}）"
 
+def _node_label(obj, nid) -> str:
+    """和 _problems 同一种“第 N 站（id，Station …）”写法；obj 里找不到该节点就退回“节点 id”。"""
+    nodes = obj.get("nodes") if isinstance(obj, dict) else None
+    by_id = {r["id"]: r for r in nodes if isinstance(r, dict) and isinstance(r.get("id"), str)} if isinstance(nodes, list) else {}
+    if nid not in by_id:
+        return f"节点 {nid}"
+    order = [{"id": i, "kind": r.get("kind")} for i, r in by_id.items()]
+    ordered, left = definition.order_by_needs(order, lambda n: n["id"],
+                                              lambda n: [d for d in lines._strs(by_id[n["id"]], "needs") if d in by_id])
+    return _label(ordered + left, nid, by_id[nid])
 
-
-
-_TOP_KEYS = definition.TOP_KEYS
-
-
-def _top_key_problems(obj) -> list:
-    out = []
-    for k in obj if isinstance(obj, dict) else ():
-        if k not in _TOP_KEYS:
-            close = difflib.get_close_matches(str(k), _TOP_KEYS, n=1, cutoff=0.5)
-            hint = f"是不是写错了？应该是 {close[0]}，改成它" if close else "删掉它"
-            out.append((f"顶层的“{k}”", "不是认识的键，运行时会被悄悄忽略", f"{hint}（认的键：{'、'.join(_TOP_KEYS)}）"))
-    return out
-
+def _registry_problems(p: Path) -> list:
+    """放在 sia/definitions/ 里的 Line 要在某个 sia/domains/*.json 登记，否则 sia lines 按领域看不到它。"""
+    try:
+        if p.resolve().parent != domain.DEFINITIONS_DIR.resolve() or p.name.endswith(".roles.json"):
+            return []
+        registered = {q.name for d in domain.all_domains().values() for q in d.lines().values() if q is not None}
+    except domain.DomainError as e:
+        return [("领域登记", f"领域文件读不了：{e}", "先改好 sia/domains/ 里的领域文件")]
+    if p.name in registered:
+        return []
+    return [("领域登记", f"{p.name} 还没有在任何领域里登记，sia lines 按领域看不到它",
+             f"在 sia/domains/<领域>.json 的 lines 里加上 \"{p.stem}\": \"{p.name}\"")]
 
 def _parse_problem(obj, e: definition.DefinitionError) -> tuple:
     """parse 的拒绝：带了位置和改法的照着报，没带的原话当一条报。"""
@@ -54,13 +59,8 @@ def _parse_problem(obj, e: definition.DefinitionError) -> tuple:
     if e.where:
         return (e.where, str(e), fix)
     if e.node:
-        by_id = {r["id"]: r for r in obj["nodes"] if isinstance(r, dict) and isinstance(r.get("id"), str)}
-        order = [{"id": i, "kind": r.get("kind")} for i, r in by_id.items()]
-        ordered, left = definition.order_by_needs(order, lambda n: n["id"],
-                                                  lambda n: [d for d in lines._strs(by_id[n["id"]], "needs") if d in by_id])
-        return (_label(ordered + left, e.node, by_id.get(e.node, {})), str(e), fix)
+        return (_node_label(obj, e.node), str(e), fix)
     return ("整份定义", str(e), fix)
-
 
 def check(path: str):
     """(文字, 退出码)：0 能用，1 有问题，2 读不到文件。"""
@@ -77,12 +77,15 @@ def check(path: str):
                 "   怎么改：看错误里的行、列，常见是漏了逗号、引号或括号。"), 1
     # 校验规则只在 definition.collect 里写一份；这里只把它的结果改写成“哪一站、什么问题、怎么改”
     errs, defn = definition.collect(obj, lib, executable=True)
-    probs = [_parse_problem(obj, e) for e in errs] + _top_key_problems(obj)
-    if not probs and defn is not None:  # 运行时入口还会查的角色文件
+    probs = [_parse_problem(obj, e) for e in errs] + _registry_problems(p)
+    if not errs and defn is not None:  # 运行时入口还会查的角色文件
         try:
             definition.check_roles_wired(defn, str(p))
         except definition.DefinitionError as e:
-            probs.append(_parse_problem(obj, e))
+            w, what, fix = _parse_problem(obj, e)
+            if w.startswith("角色文件"):  # 指到具体哪几站：没写 brief、要按角色文件取提示词的站
+                w += "（" + "；".join(_node_label(obj, n.id) for n in defn.nodes if n.kind == "agent" and not n.brief) + "）"
+            probs.append((w, what, fix))
     if probs:
         out = [f"{p.name} 现在不能用，有 {len(probs)} 个问题：", ""]
         for i, (where, what, fix) in enumerate(probs, 1):
@@ -90,7 +93,6 @@ def check(path: str):
         return "\n".join(out), 1
     line = lines._load_file(p, lib)
     return f"{p.name} 能用。下面是它的样子（和 sia lines 讲现有 Line 的写法一样）：\n\n{lines.render_line(line, lib)}", 0
-
 
 _STARTER_NOTES = [
     "这是一份起步的 Line 定义，由 sia lines new 生成。JSON 里没法写注释，说明都放在这个“说明”里；改完用 sia lines check 这个文件 检查。",
@@ -103,7 +105,6 @@ _STARTER_NOTES = [
     "详细的设计方法见 docs/line-designer.md。",
 ]
 
-
 def starter(name: str) -> dict:
     return {"说明": _STARTER_NOTES, "name": name,
             "purpose": "把需求做成成果，经独立审查（不通过退回重做）后由内核检查。",
@@ -112,7 +113,6 @@ def starter(name: str) -> dict:
                 {"id": "check-work", "kind": "agent", "station": "review", "needs": ["work"], "produces": ["verdict"],
                  "reject_to": "work", "max_reworks": 2}],
             "after": ["check"]}
-
 
 def new(name: str, cwd: str = ".") -> tuple:
     """(文字, 退出码)：在 cwd 里生成 <名字>.json；已有同名文件不覆盖。"""
