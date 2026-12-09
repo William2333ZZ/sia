@@ -93,8 +93,8 @@ def decision_maker(k) -> decision.DecisionMaker:
     raw = _raw_config(k)
     dm = decision.from_config(raw, k.kernel_dir)
     spec = raw.get("decision_maker") or {}
-    if isinstance(dm, decision.CommandLineDecisionMaker) and spec.get("triage", "off") in ("shadow", "on"):
-        from kernel import triage  # 分诊 Agent（ADR-0022）
+    from kernel import triage  # 分诊 Agent（ADR-0022）
+    if isinstance(dm, decision.CommandLineDecisionMaker) and triage.active(spec):
         return triage.TriageDecisionMaker(k.kernel_dir, spec, lambda a, kind, matter: k._triage(a, kind, matter))
     return dm
 
@@ -387,7 +387,8 @@ def _ask(k, a: dict, question: str) -> str:
         f"提问原文：\n{question}",
         (f"被问的那张单 #{item['number']} 的正文原文（锁定的内容）：\n{item.get('title', '')}\n\n{item.get('body', '')}"
          if item else f"这次 Run 的需求（没有对应的工作项）：{c['request']}"),
-        f"来源 Run 的状态：第 {a['number']} 次 Run，{run_state(a)}。",
+        f"提问的这次 Run：第 {a['number']} 次，{run_state(a)}。",
+        _sources_text(k, item["number"]) if item else "这次 Run 没有对应的工作项，没有来源 Run 和前提。",
         landscape,
         "以上事实以内核递的为准。"])
     return decision_maker(k).ask(question, context, _key(a, "question", len(c["history"]) - 1), attempt=a,
@@ -434,6 +435,32 @@ def _landscape(k, source: str | None, exclude: int | None = None) -> tuple[str, 
         lines += [f"- #{n} {titles[n]['title'] if n in titles else ''}（{state(titles[n]) if n in titles else '查不到'}）"
                   for n in mine] or ["- （没有）"]
     return "\n".join(lines), open_items
+
+
+def _sources_text(k, n: int) -> str:
+    """被问的那张单的来源 Run 和前提（blocked_by）各自的状态。真实提问里常见"前提没换上、这张单被提前派了"，
+    没有这一项分诊 Agent 答不出（docs/research/triage-bench-questions.md）。"""
+    runs = k._attempts()
+    by_id = {o["id"]: o for o in runs}
+    source = filed_by(k).get(n) or Items(k.kernel_dir).get(n).get("source")
+    src = by_id.get(source) if source else None
+    lines = [f"来源 Run 的状态：#{n} 是第 {src['number']} 次 Run（{source}）提的，那次 {run_state(src)}。" if src else
+             f"来源 Run 的状态：#{n} 不是哪次 Run 提的后续单（原始立项），或查不到来源。"]
+    try:
+        issue = channel(k).get_issue(n) or {}
+        blockers = [(b, channel(k).get_issue(b)) for b in issue.get("blocked_by") or []]
+    except ConfigError as e:
+        return lines[0] + f"\n前提（blocked_by）：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）"
+    if not blockers:
+        return lines[0] + "\n前提（blocked_by）：没有。"
+    lines.append("前提（blocked_by）：")
+    for b, bi in blockers:
+        last = max((o for o in runs if (o.get("item") or {}).get("number") == b), key=lambda o: o["number"],
+                   default=None)
+        state = "已关闭" if bi and bi["state"] != "open" else "还开着"
+        lines.append(f"- #{b} {bi['title'] if bi else ''}：{state}；最近一次 Run "
+                     + (f"第 {last['number']} 次，{run_state(last)}" if last else "没有"))
+    return "\n".join(lines)
 
 
 KERNEL_PATH = re.compile(r"[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+|[A-Za-z0-9_\-]+\.(?:py|md|json|sh|toml)")

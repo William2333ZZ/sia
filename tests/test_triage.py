@@ -206,7 +206,7 @@ class MergeAndMissing(Case):
         self.follow_up("shadow", answers(decision="缺材料：#2 的验收条件", rules="规则 A", reason="正文没写"))
         self.home.sia("reject", str(self.open_number()), "先不做")
         stats = self.home.sia("triage").stdout
-        self.assertIn("它上交给人的 0 件；说缺材料的 1 件", stats)
+        self.assertIn("它上交给人的 0 件；说缺材料的 1 件", stats)  # 批单类
         self.assertIn("#2 的验收条件", stats)
 
 
@@ -248,6 +248,43 @@ class OnStillGoesToAPerson(Case):
         self.assertEqual(self.triage_calls(), [])
 
 
+class PerCategory(Case):
+    def triage_split(self, labels: str, questions: str, behavior: dict) -> None:
+        self.triage("off", behavior)
+        f = self.home.kernel / "config.json"
+        cfg = json.loads(f.read_text())
+        cfg["decision_maker"]["triage"] = {"labels": labels, "questions": questions}
+        f.write_text(json.dumps(cfg, ensure_ascii=False))
+
+    def test_labels_on_questions_off(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, ask="要不要给新函数加注释？")},
+                        reviewers={1: suggests_ready(1)}, parallel=2)
+        self.triage_split("on", "off", answers())
+        self.approve(1)
+        self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertNotIn("分诊 Agent 的建议", self.inbox())  # 提问照旧直接给人
+        self.assertEqual(self.triage_calls(), [])
+        self.home.sia("answer", str(self.open_number()), "不用加")
+        self.serve()
+        self.assertEqual(len(self.triage_calls()), 1)  # 批单那件由它定了
+        rec = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]
+        self.assertEqual((rec["kind"], rec["final"]["by"], rec["final"]["decision"]), ("approval", "triage", "approve"))
+        self.assertIn(2, {(a.get("item") or {}).get("number") for a in self.home.attempts()})
+
+    def test_stats_are_split_and_questions_get_the_source_state(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, ask="要不要给新函数加注释？")}, parallel=2)
+        self.triage_split("off", "shadow", answers(decision="缺材料：#1 的来源 Run 状态", rules="规则 A", reason="x"))
+        self.approve(1)
+        self.home.sia("serve", "--until-idle", timeout=300)
+        rec = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]
+        self.assertIn("来源 Run 的状态：#1 不是哪次 Run 提的后续单", rec["matter"])
+        self.assertIn("前提（blocked_by）：没有。", rec["matter"])
+        stats = self.home.sia("triage").stdout
+        self.assertIn("批不批后续单（labels）现在是 off 档，Run 中途提问（questions）现在是 shadow 档", stats)
+        self.assertIn("批不批后续单（labels）：\n- 还没有处理过。", stats)
+        self.assertIn("说缺材料的 1 件", stats)
+
+
 class Config(unittest.TestCase):
     def test_a_wrong_mode_is_refused_plainly(self):
         from kernel import decision
@@ -255,6 +292,9 @@ class Config(unittest.TestCase):
         with self.assertRaises(ConfigError) as e:
             decision.from_config({"decision_maker": {"kind": "cli", "triage": "yes"}}, Path("/tmp"))
         self.assertIn("shadow", str(e.exception))
+        with self.assertRaises(ConfigError):
+            decision.from_config({"decision_maker": {"kind": "cli", "triage": {"labels": "maybe"}}}, Path("/tmp"))
+        decision.from_config({"decision_maker": {"kind": "cli", "triage": {"labels": "shadow"}}}, Path("/tmp"))
 
 
 if __name__ == "__main__":

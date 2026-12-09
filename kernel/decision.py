@@ -226,9 +226,12 @@ def from_config(raw: dict, kernel_dir: Path) -> DecisionMaker:
     spec = raw.get("decision_maker") if isinstance(raw, dict) else None
     kind = spec.get("kind") if isinstance(spec, dict) else None
     if kind == "cli":
-        if spec.get("triage", "off") not in ("off", "shadow", "on"):
-            raise ConfigError(f"内核配置 decision_maker.triage 写的是 {spec.get('triage')!r}，只能是 \"off\"（不用分诊 Agent）、"
-                              "\"shadow\"（只给建议，由你拍板）或 \"on\"（它的决定直接生效，上交类除外）。")
+        from kernel import triage
+        if any(m not in triage.MODES for m in triage.modes(spec).values()):
+            raise ConfigError(f"内核配置 decision_maker.triage 写的是 {spec.get('triage')!r}。"
+                              "按两类事各写一档：{\"labels\": 档, \"questions\": 档}（labels 是批不批后续单，questions 是 "
+                              "Run 中途提问）；档只能是 \"off\"（不用分诊 Agent）、\"shadow\"（只给建议，由你拍板）或 "
+                              "\"on\"（它的决定直接生效，上交类除外）。")
         return CommandLineDecisionMaker(kernel_dir)
     if kind == "fake":
         return FakeDecisionMaker(spec, kernel_dir)

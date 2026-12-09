@@ -1,6 +1,8 @@
 """分诊 Agent（ADR-0022）：决定方的待办先由一个"分诊"智能体按 SIA 自己写的决定规则给出决定。
 
-内核配置 decision_maker 里的 triage 分三档，默认 off：
+内核配置 decision_maker.triage 按两类事各设一档：{"labels": 档, "questions": 档}，
+labels 是批不批后续单（ready-for-agent），questions 是 Run 中途的提问；每类 off / shadow / on，默认都 off。
+只写一个字符串时两类同档。一致率统计也按两类分开（真实基准：提问类盲答只答对 1/14，批单类高得多）。各档：
 - off：现状。所有事都进决定方的命令行待办，分诊 Agent 不参与。
 - shadow：只给建议。分诊 Agent 对每一项先给出决定、引用的规则和理由，记下来，并显示在待办那一项旁边；
   仍由决定方拍板。决定方答复后，内核记下最终决定、和建议是否一致。`sia triage` 看累计一致率和分歧清单，
@@ -35,6 +37,21 @@ from kernel.limits import ConfigError
 from kernel.records import brief, now
 
 MODES = ("off", "shadow", "on")
+CATEGORY = {"approval": "labels", "question": "questions"}  # 记录里的 kind → 配置里的类别
+
+
+def modes(spec: dict) -> dict[str, str]:
+    """{"labels": 档, "questions": 档}；配置写错时返回 None 值，由 decision.from_config 报错。"""
+    raw = spec.get("triage", "off")
+    if isinstance(raw, str):
+        return {"labels": raw, "questions": raw}
+    if isinstance(raw, dict):
+        return {"labels": raw.get("labels", "off"), "questions": raw.get("questions", "off")}
+    return {"labels": None, "questions": None}
+
+
+def active(spec: dict) -> bool:
+    return any(m in ("shadow", "on") for m in modes(spec).values())
 LABEL_APPROVAL = "把工作项标成 ready-for-agent"
 DEFAULT_MAX_PER_RUN = 10
 DOC_LIMIT_CHARS = 60_000
@@ -151,7 +168,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
     def __init__(self, kernel_dir, spec: dict, triage=None) -> None:
         super().__init__(kernel_dir)
         self.spec = spec
-        self.mode = spec.get("triage", "off")
+        self.modes = modes(spec)
         self.triage = triage
         self.store = self.channel / "triage.json"
         self.store_lock = self.channel / "triage.lock"
@@ -214,7 +231,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
             return rec
         aid = attempt["id"] if attempt else key.split(":")[0]
         hit = words_hit(screen)
-        entry = {"key": key, "attempt": aid, "kind": kind, "issue": issue, "mode": self.mode,
+        entry = {"key": key, "attempt": aid, "kind": kind, "issue": issue, "mode": self.modes[CATEGORY[kind]],
                  "matter": matter[:3000], "proposal": None,
                  "human_only": escalate or (f"{HUMAN_CATEGORIES[hit]}，这类由人决定" if hit else "")}
         cap = self.spec.get("max_per_run", DEFAULT_MAX_PER_RUN)
@@ -245,7 +262,8 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
     def _auto(self, rec: dict) -> bool:
         """on 档下这件事由分诊 Agent 的决定直接生效。"""
         p = rec.get("proposal")
-        return self.mode == "on" and bool(p) and p["decision"] != "escalate" and not rec.get("human_only")
+        return self.modes[CATEGORY[rec["kind"]]] == "on" and bool(p) and p["decision"] != "escalate" \
+            and not rec.get("human_only")
 
     def _note(self, rec: dict) -> str:
         p = rec.get("proposal")
@@ -256,8 +274,8 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
 
     def ask(self, question: str, context: str, key: str, attempt: dict | None = None,
             screen: str = "", matter: str = "") -> str:
-        fields: dict = {}
-        if self._inbox_item(key) is None:
+        fields: dict = {"question": question, "context": context, "attempt": key.split(":")[0]}
+        if self.modes["questions"] in ("shadow", "on") and self._inbox_item(key) is None:
             rec = self.record_for(key)
             if rec and (rec.get("final") or {}).get("by") == "triage":
                 return rec["final"]["note"]
@@ -267,15 +285,14 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
                 self.update(rec["number"], final={"by": "triage", "decision": "answer",
                                                   "note": rec["proposal"]["note"], "at": now()})
                 return rec["proposal"]["note"]
-            fields = {"question": question, "context": context, "attempt": key.split(":")[0],
-                      "triage": rec["number"], "triage_note": self._note(rec)}
+            fields.update(triage=rec["number"], triage_note=self._note(rec))
         return self._settled(key, "question", fields)["answer"]
 
     def approve(self, what: str, content: str, key: str, attempt: dict | None = None,
                 issue: int | None = None, escalate: str = "", screen: str = "",
                 matter: str = "", open_items: dict | None = None) -> tuple[bool, str]:
         fields = {"what": what, "content": content, "attempt": key.split(":")[0], "issue": issue}
-        if what == LABEL_APPROVAL and self._inbox_item(key) is None:
+        if what == LABEL_APPROVAL and self.modes["labels"] in ("shadow", "on") and self._inbox_item(key) is None:
             rec = self.record_for(key)
             if rec and (rec.get("final") or {}).get("by") == "triage":
                 return rec["final"]["decision"] == "approve", rec["final"]["note"]
@@ -331,39 +348,67 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
 
     def stats_text(self) -> str:
         recs = self.records()
-        if not recs:
-            return f"分诊 Agent（现在是 {self.mode} 档）还没有处理过任何事。"
-        compared = [r for r in recs if r.get("agree") is not None]
-        same = [r for r in compared if r["agree"]]
-        differ = [r for r in compared if not r["agree"]]
+        labels = [r for r in recs if r["kind"] == "approval"]
+        questions = [r for r in recs if r["kind"] == "question"]
+        lines = [f"分诊 Agent：批不批后续单（labels）现在是 {self.modes['labels']} 档，"
+                 f"Run 中途提问（questions）现在是 {self.modes['questions']} 档。一致率按两类分开算。"]
+        lines += ["", f"批不批后续单（labels）："] + self._stats_labels(labels)
+        lines += ["", f"Run 中途提问（questions）："] + self._stats_questions(questions)
+        return "\n".join(lines)
+
+    @staticmethod
+    def _counts(recs: list[dict]) -> tuple[list, list, list, list]:
         up = [r for r in recs if r.get("proposal") and r["proposal"]["decision"] == "escalate"
               and not r["proposal"].get("missing")]
         missing = [r for r in recs if r.get("proposal") and r["proposal"].get("missing")]
         bad = [r for r in recs if not r.get("proposal")]
-        asked = [r for r in recs if r["kind"] == "question" and (r.get("final") or {}).get("by") == "human"]
         auto = [r for r in recs if (r.get("final") or {}).get("by") == "triage"]
+        return up, missing, bad, auto
+
+    @staticmethod
+    def _missing_lines(missing: list[dict]) -> list[str]:
+        if not missing:
+            return []
+        return ["  说缺材料的（缺什么）："] + [
+            f"  【分诊 {r['number']}】{'#' + str(r['issue']) + ' ' if r.get('issue') else ''}"
+            f"{brief(r['proposal']['missing'], 120)}" for r in missing[-10:]]
+
+    def _stats_labels(self, recs: list[dict]) -> list[str]:
+        if not recs:
+            return ["- 还没有处理过。"]
+        compared = [r for r in recs if r.get("agree") is not None]
+        same = [r for r in compared if r["agree"]]
+        differ = [r for r in compared if not r["agree"]]
+        up, missing, bad, auto = self._counts(recs)
         rate = f"（一致率 {len(same) * 100 // len(compared)}%）" if compared else ""
-        lines = [f"分诊 Agent（现在是 {self.mode} 档）一共处理了 {len(recs)} 件：",
-                 f"- 批不批的、你也答了的 {len(compared)} 件里，和你一致 {len(same)} 件{rate}，不一致 {len(differ)} 件；",
-                 f"- 它上交给人的 {len(up)} 件；说缺材料的 {len(missing)} 件；没给出可用决定的 {len(bad)} 件；",
-                 f"- 提问 {len(asked)} 件由你回答（答案不自动比对，见下面的对照）；它直接决定的 {len(auto)} 件。"]
+        lines = [f"- 一共 {len(recs)} 件；它给了决定、你也答了的 {len(compared)} 件里，和你一致 {len(same)} 件{rate}，"
+                 f"不一致 {len(differ)} 件；",
+                 f"- 它上交给人的 {len(up)} 件；说缺材料的 {len(missing)} 件；没给出可用决定的 {len(bad)} 件；"
+                 f"它直接决定的 {len(auto)} 件。"]
         if differ:
-            lines += ["", "不一致的："]
+            lines.append("  不一致的：")
             for r in differ:
-                lines.append(f"【分诊 {r['number']}】{'#' + str(r['issue']) + ' ' if r.get('issue') else ''}"
+                lines.append(f"  【分诊 {r['number']}】{'#' + str(r['issue']) + ' ' if r.get('issue') else ''}"
                              f"它：{r['proposal']['decision_text']}（{r['proposal']['rule']}）；"
                              f"你：{DECISION_PLAIN[r['final']['decision']]}"
                              + (f"（{brief(r['final']['note'], 100)}）" if r['final'].get('note') else ""))
-        if missing:
-            lines += ["", "说缺材料的（缺什么）："]
-            lines += [f"【分诊 {r['number']}】{'#' + str(r['issue']) + ' ' if r.get('issue') else ''}"
-                      f"{brief(r['proposal']['missing'], 120)}" for r in missing[-10:]]
+        return lines + self._missing_lines(missing)
+
+    def _stats_questions(self, recs: list[dict]) -> list[str]:
+        if not recs:
+            return ["- 还没有处理过。"]
+        up, missing, bad, auto = self._counts(recs)
+        asked = [r for r in recs if (r.get("final") or {}).get("by") == "human"]
+        answered = [r for r in asked if r.get("proposal") and r["proposal"]["decision"] == "answer"]
+        lines = [f"- 一共 {len(recs)} 件；它自己给了答复、你也答了的 {len(answered)} 件（答案不自动比对，见下面的对照）；",
+                 f"- 它上交给人的 {len(up)} 件；说缺材料的 {len(missing)} 件；没给出可用决定的 {len(bad)} 件；"
+                 f"它直接答了的 {len(auto)} 件。"]
         if asked:
-            lines += ["", "提问的对照（最近 10 件）："]
+            lines.append("  对照（最近 10 件）：")
             for r in asked[-10:]:
-                mine = r["proposal"]["note"] if r.get("proposal") else f"（没有可用答复：{r.get('problem', '')}）"
-                lines.append(f"【分诊 {r['number']}】它：{brief(mine, 100)}；你：{brief(r['final']['note'], 100)}")
-        return "\n".join(lines)
+                mine = r["proposal"]["decision_text"] if r.get("proposal") else f"（没有可用答复：{r.get('problem', '')}）"
+                lines.append(f"  【分诊 {r['number']}】它：{brief(mine, 100)}；你：{brief(r['final']['note'], 100)}")
+        return lines + self._missing_lines(missing)
 
 
 def doc_text(path) -> str | None:

@@ -54,3 +54,12 @@ SIA 自己写了决定规则（docs/agents/decision-policy.md，规则 A–M）�
 `sia status` 还是旧代码，所以见不到"total_usd 已经去掉"的提示。现在入口不是当前内核时，整条命令交给当前内核的
 `bin/sia` 执行（kernel/kernels.py 的 hand_over）。`switch-kernel` 不交：新内核坏了，也要能从入口换回去。
 排空中（换内核还没生效）也不交，和派活进程一致。
+
+## 附：两类事分开设档
+
+真实基准（docs/research/triage-bench-questions.md）：14 次真实的 Run 中途提问，分诊 Agent 盲答能独立答对的只有 1 条，
+其余是上交或缺材料（没有自信答错的）；批不批后续单的成绩高得多。所以两类分开设档：
+`decision_maker.triage` 写成 `{"labels": 档, "questions": 档}`，labels 是批不批后续单，questions 是 Run 中途提问，
+各自 off / shadow / on，默认都 off；只写一个字符串时两类同档（兼容）。`sia triage` 的一致率和各项计数也按两类分开。
+提问类同样递来源 Run 状态：被问的那张单是哪次 Run 提的、那次的状态，和它的前提（blocked_by）各自是否关闭、
+最近一次 Run 的状态。真实提问里最常见的答复是"前提没换上，这张单被提前派了，放弃"，没有这项材料答不出。
