@@ -53,3 +53,23 @@ SIA 要能给自己的命令行加命令（例如"列出所有版本"）。命�
 - 实例写命令时按 `CODING_STANDARDS.md` 里"SIA 自己的命令"一节；种子版本自带的检查 `sia/tests/test_commands.py` 覆盖入口，入口坏了的候选版本换不上。
 - 编排方案的身份放行联网和钥匙串（ADR-0006、ADR-0010），所以 SIA 的命令也能联网、能用用户的登录。这与动手方、编排方案现在的权限相同，不比它们多。
 - SIA 主目录如果放在主目录、`/Users`、`/Volumes`、系统临时目录之外，内核存储就不在沙箱的读拒绝范围里。这对所有实例都一样，不是这里新开的口子；SIA 主目录应放在主目录下。
+
+## 补充：进度数据（2026-12-09，给 `sia board`）
+
+`data` 里加一个键 `progress`（旧键不改含义，协议仍是第 1 版），就是 `kernel.query.progress()` 的结果，字段由内核固定：
+
+- `runs`：每次 Run 一项，按编号从小到大。
+  - 字段：`number`、`id`、`item`（工作项编号）、`title`、`status` 和大白话 `status_plain`、`station`（走到哪一站：干活 / 检查候选版本 / 防砖化检查 / 排队等换版本 / 收尾）、`role`（正在调用哪一方）、`slot`、`programs`、`started_at`、`ended_at`；
+  - 还没结束的 `ended_at` 为空串。
+- `questions`：等决定方回答或批准的事，字段 `number`、`run`、`kind`、`text`、`asked_at`。
+- `lines`：每条 Line 的容量和占用。
+  - 现在只有一条默认 Line：`name`、`capacity`（parallel_attempts）、`busy`；
+  - `slots` 是每个工位用的程序和正在做的 Run。
+- `quota`：两家分开。
+  - `windows`：各窗口用了百分之几、什么时候重置，整个账号的，过了重置时间的按 0 算；
+  - `read_at`、`calls`、`seconds`；
+  - `tokens`：输入 / 缓存读入 / 缓存写入 / 输出 / 推理。
+  - 不带美元（ADR-0020）。
+
+只读：取数据时不新建任何文件。开工和结束时间取自交付记录的事件。
+

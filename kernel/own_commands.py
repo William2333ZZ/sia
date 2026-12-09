@@ -75,7 +75,8 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
                              "所以 SIA 现在没有自己的命令。内核自带的命令见 `sia --help`。\n")
 
     message = {"protocol": PROTOCOL, "argv": list(argv),
-               "data": {"versions": [dataclasses.asdict(v) for v in query.versions(home)]}}
+               "data": {"versions": [dataclasses.asdict(v) for v in query.versions(home)],
+                        "progress": dataclasses.asdict(query.progress(home))}}
     site = home / "commands" / f"{os.getpid()}-{secrets.token_hex(4)}"
     try:
         code_root = site / "code"

@@ -50,6 +50,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
         return EXIT_PAUSED
     if action == "resume":
         a.pop("stop_kind", None)
+        a.pop("plan_wait", None)
         a["resumes"] += 1
         k.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
     code, text = version_flow.drive(k, a, cfg, adapter)
@@ -131,7 +132,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
     next_look, seen_approvals, github_error = 0.0, None, ""
     idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
     config_stamp = _stamp(k.config_file)
-    drain_told = login_told = False
+    drain_told = login_told = plan_told = False
     while True:
         for attempt_id, proc in list(workers.items()):
             if proc.poll() is not None:
@@ -227,7 +228,27 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                         free -= 1
             if not login_ok:
                 next_look = time.monotonic() + login_check.RECHECK_SECONDS
-        if gh is not None and free > 0 and look and login_ok and k._total_spent() < cfg.limits.total_usd:
+        plan_ok = True
+        if gh is not None:
+            # 因套餐额度停下等重置的 Run（#38）：到点就接着做（同一次、同一会话）。
+            for a in k._attempts():
+                wait = a.get("plan_wait") or {}
+                if free > 0 and a["status"] == "stopped" and a.get("stop_kind") == "plan" \
+                        and wait.get("until", 0) <= time.time() and a["id"] not in workers and a["id"] not in adopted:
+                    workers[a["id"]] = _spawn(k, a["id"], "resume")
+                    touched.append(a["id"])
+                    free -= 1
+            # 这个工位能用的程序全都到了套餐上限：先不派新活（派了也只会马上停下），告诉决定方一次。
+            blocked = _plan_blocked(k, cfg)
+            plan_ok = not blocked
+            if blocked and not plan_told:
+                plan_told = True
+                dm.report("SIA 暂停派新活：" + blocked + "正在做的照常做；额度重置后自动接着派。")
+                k.record.event("dispatch_paused_for_plan", None, reason=blocked)
+            if not blocked:
+                plan_told = False
+        if gh is not None and free > 0 and look and login_ok and plan_ok \
+                and k._total_spent() < cfg.limits.total_usd:
             taken = {a["item"]["number"] for a in attempts if a.get("item")
                      and (a["status"] == "running" or a["status"] in S.PENDING
                           or a["id"] in workers or a["id"] in adopted)}
@@ -268,6 +289,24 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         code, text = _report(k, dm, touched, serving=False, stopped=False)
         return S.EXIT_PAUSED, (github_error + "\n" + text).rstrip()
     return _report(k, dm, touched, serving=gh is not None, stopped=stopping)
+
+
+def _plan_blocked(k, cfg) -> str:
+    """配置里用到的每一家都到了套餐上限（#38）：返回大白话原因；还有一家能用就返回空串。"""
+    from kernel import agents, plan_usage
+    try:
+        team = agents.from_config(cfg.agent)
+    except limits.ConfigError:
+        return ""
+    programs = {plan_usage.program_of(slot[r]) for slot in team.slots for r in agents.ROLES}
+    limits_ = cfg.plan_limits or plan_usage.load_limits({})
+    reasons = []
+    for p in sorted(programs):
+        why, _ = plan_usage.window_block(k.kernel_dir, p, limits_[p])
+        if not why:
+            return ""
+        reasons.append(why)
+    return "".join(reasons)
 
 
 def _stamp(path: Path):

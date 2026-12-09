@@ -343,7 +343,9 @@ class QueryTest(VersionTestCase):
         # 接口上只有读，没有任何写操作。
         public = {n for n, v in vars(query).items()
                   if not n.startswith("_") and callable(v) and getattr(v, "__module__", "") == query.__name__}
-        self.assertEqual(public, {"versions", "VersionInfo"})
+        self.assertEqual(public, {"versions", "VersionInfo",  # 进度数据（ADR-0015 补充）也只读：
+                                  "progress", "Progress", "RunInfo", "QuestionInfo", "SlotInfo", "LineInfo",
+                                  "WindowInfo", "QuotaInfo"})
 
     def test_empty_home_gives_nothing_and_creates_nothing(self):
         empty = Home()

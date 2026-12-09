@@ -37,13 +37,14 @@ import shutil
 import signal
 import subprocess
 import sys
+import dataclasses
 import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, claude_login, login_check, decision, filelock, launcher, limits, publish, version_flow, workflow_host
+from kernel import agents, claude_login, login_check, decision, filelock, launcher, limits, publish, version_flow, workflow_host, plan_usage
 from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
-                            summary_text, usd)
+                            summary_text)
 
 REPO = Path(__file__).resolve().parent.parent
 # 种子的 SIA 可改部分。版本库还是空的时候，内核把它存成第 1 版（kernel/version_flow.py）；
@@ -186,16 +187,35 @@ class Kernel:
         now_ = time.time()
         return {name for name, v in data.items() if isinstance(v, dict) and v.get("until", 0) > now_}
 
-    def _mark_exhausted(self, program: str, a: dict, text: str) -> None:
+    def _mark_exhausted(self, program: str, a: dict, text: str, until: float | None = None) -> None:
         f = self.state_dir.parent / "programs.json"
         with filelock.hold(f.with_suffix(".lock")):
             try:
                 data = json.loads(f.read_text())
             except (OSError, ValueError):
                 data = {}
-            data[program] = {"until": time.time() + self.EXHAUSTED_HOURS * 3600, "attempt": a["id"]}
+            data[program] = {"until": until or time.time() + self.EXHAUSTED_HOURS * 3600, "attempt": a["id"]}
             filelock.replace_text(f, json.dumps(data))
         self.record.event("program_exhausted", a["id"], program=program, output=brief(text, 300))
+
+    def _plan_gate(self, a: dict, team, role: str, cfg: limits.KernelConfig):
+        """调用前按套餐上限核对（#38）：返回 None 表示可以调用；否则（"wait" 或 "limit", 原因, 什么时候能接着, 程序）。
+        wait：这一家的窗口到了上限或报额度用完，等重置；limit：这次尝试让额度涨得太多，要决定方调高上限。"""
+        if not isinstance(team, agents.Team):
+            team = agents.Team.single(team)
+        self._programs(a, team)
+        try:
+            program = plan_usage.program_of(team.adapter_for(a, role).name)
+        except limits.ConfigError:
+            return None
+        limit = (cfg.plan_limits or plan_usage.load_limits({})).get(program)
+        if limit is None:
+            return None
+        why, until = plan_usage.window_block(self.kernel_dir, program, limit)
+        if why:
+            return "wait", why, until, program
+        why = plan_usage.attempt_block(a, program, limit)
+        return ("limit", why, None, program) if why else None
 
     def _programs(self, a: dict, team) -> None:
         """新尝试第一次调用智能体前，定下它的工位和每个角色用的程序。"""
@@ -313,8 +333,8 @@ class Kernel:
                 raise Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试停在半路，"
                               "请先用 `sia resume` 续做，或用 `sia abandon` 放弃。")
         if self._total_spent() >= cfg.limits.total_usd:
-            raise Refused(f"SIA 没有开始新的尝试：累计花费已经到了上限（已花 {usd(self._total_spent())}，"
-                          f"上限 {usd(cfg.limits.total_usd)}）。要继续，请先调高 total_usd。")
+            raise Refused("SIA 没有开始新的尝试：累计花费到了兜底上限（内核配置 total_usd，按公开价折算的数，"
+                          "你不按它付钱；用量请看 `sia status` 里的套餐用量）。要继续，请先调高 total_usd。")
         ok, why, _ = login_check.gate(self, self._config()[1])  # 开工前的登录自检（#22）
         if not ok:
             raise Refused(why)
@@ -354,6 +374,8 @@ class Kernel:
         except (limits.ConfigError, Refused) as e:
             return EXIT_REFUSED, str(e)
         a["resumes"] += 1
+        a.pop("stop_kind", None)
+        a.pop("plan_wait", None)
         self.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
         code, text = version_flow.drive(self, a, cfg, adapter)
         if a.get("item"):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
@@ -452,8 +474,10 @@ class Kernel:
             return EXIT_OK, "\n\n".join(["还没有任何尝试。", queue]).strip()
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
         text = summary_text(attempts)
-        if queue:
-            text = text.replace("\n\n", "\n\n" + queue + "\n\n", 1)  # 放在开头的总数后面
+        plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38）
+        head = "\n".join(x for x in (queue, plan) if x)
+        if head:
+            text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # 放在开头的总数后面
         unpublished = publish.pending_text(self)
         return EXIT_OK, (text + ("\n\n" + unpublished if unpublished else "")).rstrip()
 
@@ -595,6 +619,18 @@ class Kernel:
             if refusal:
                 status, reason = "failed", refusal
                 break
+            gate = self._plan_gate(a, adapter, role, cfg)  # 按套餐设的上限（#38）：到了就不调用
+            if gate:
+                kind_, why, until, pprog = gate
+                self.record.event("plan_limit_reached", a["id"], program=pprog, limit=kind_, reason=why)
+                if kind_ == "wait":  # 窗口到了上限：停下等重置，到点接着做（不算失败、批准保留）
+                    a["stop_kind"], a["plan_wait"] = "plan", {"program": pprog, "until": until}
+                    status, reason = "stopped", (f"{why}这不是这次工作做错了：内核停下等额度重置，现场和批准都保留；"
+                                                 "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。")
+                else:
+                    status, reason = "limit_reached", (f"{why}内核已停下，现场保留。要接着做，先调高内核配置里的 "
+                                                       "plan_limits，再用 `sia resume`。")
+                break
             resume = step["next"].get("_resume")
             ending, result, seconds, inst_dir = self._call_agent(a, adapter, role, prompt, budget, cfg,
                                                                  time_left, resume)
@@ -608,6 +644,8 @@ class Kernel:
             program = (a.get("programs") or {}).get(role, "")
             a["calls"].append({"role": role, "program": program, "outcome": ending, "cost_usd": str(cost),
                                **({"usage": result.usage} if result.usage else {}),
+                               **({"tokens": result.tokens} if result.tokens else {}),
+                               **({"quota": result.quota} if result.quota else {}),
                                "seconds": round(seconds, 2), "max_budget_usd": str(budget),
                                "model": result.model or (launcher.CODEX_MODELS.get(role, "")
                                                          if program == "codex" else ""),
@@ -639,11 +677,18 @@ class Kernel:
             if ending == "time_limit":
                 status, reason = "limit_reached", self._time_reason(lim)
                 break
-            if ending == "quota":  # 这一家的套餐额度用完了（#95）：记下来，新的尝试先改用另一家
-                self._mark_exhausted(program, a, result.output)
-                status, reason = "limit_reached", (
+            if ending == "quota":
+                # 这一家的套餐额度用完了（#95、#38）：不算失败。停下等重置（读数里有重置时间就用它，没有就一小时后再试），
+                # 到点接着做；这期间新的工作先改用另一家。
+                after = (result.quota or {}).get("after") or {}
+                until = after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
+                self._mark_exhausted(program, a, result.output, until)
+                a["stop_kind"] = "plan"
+                a["plan_wait"] = {"program": plan_usage.program_of(program), "until": until}
+                status, reason = "stopped", (
                     f"{_role(role)}用的 {agents.plain(program)} 套餐额度用完了（它说：{brief(result.output, 120)}）。"
-                    "内核已停下，现场保留；新的工作暂时改用另一家。额度恢复后用 `sia resume` 接着做。")
+                    f"这不是这次工作做错了：内核停下等额度重置（约 {plan_usage.when(until).strip()}），现场和批准都保留；"
+                    "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。这期间新的工作先改用另一家。")
                 break
             if ending == "login":  # 登录或凭据出问题（#22）：按叫停处理，可续做，不撤批准；停下派新活
                 login_check.mark_broken(self, program, a, result.output)
@@ -681,10 +726,10 @@ class Kernel:
     def _money_reason(self, a: dict, lim) -> str:
         spent = Decimal(a["spent_usd"])
         if spent >= lim.per_attempt_usd:
-            return (f"到了每次尝试的花费上限：这次已花 {usd(spent)}，上限是 {usd(lim.per_attempt_usd)}。"
-                    "内核已停下所有智能体，现场保留。")
-        return (f"到了累计花费上限：所有尝试一共已花 {usd(self._total_spent())}，上限是 {usd(lim.total_usd)}。"
-                "内核已停下所有智能体，现场保留。")
+            return ("到了每次尝试的花费上限（兜底用的，内核配置 per_attempt_usd，按公开价折算，你不按它付钱）。"
+                    "内核已停下所有智能体，现场保留。要接着做，先调高 per_attempt_usd，再用 `sia resume`。")
+        return ("到了累计花费上限（兜底用的，内核配置 total_usd，按公开价折算，你不按它付钱）。"
+                "内核已停下所有智能体，现场保留。要接着做，先调高 total_usd，再用 `sia resume`。")
 
     # ------------------------------------------------------------ 进程
 
@@ -789,11 +834,26 @@ class Kernel:
             argv = adapter.argv(inst, prompt, budget, resume["session"] if resume else None)
         except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动：不启动，按报错收尾
             return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
+        pprog = plan_usage.program_of(adapter.name)
+        before = plan_usage.latest(self.kernel_dir).get(pprog)
         kind, stdout, code = self._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left,
                                                agent_login=True)
         if launcher.adopt_codex_login(inst):  # Codex 刷新了登录、写成了自己的新文件：存回专用登录
             self.record.event("codex_login_refreshed", a["id"], role=role)
         result = adapter.parse(stdout, code)
+        # 套餐用量（#38）：这次的词元数、调用后的额度读数（和调用前最近的一次一起记下）。
+        if pprog == "codex":
+            reading = plan_usage.codex_reading(inst.codex_home, result.session_id)
+            tokens = plan_usage.codex_tokens(result.usage)
+        else:
+            reading, tokens = plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout)
+        if reading:
+            plan_usage.save(self.kernel_dir, pprog, reading)
+        result = dataclasses.replace(result, tokens=tokens, quota={
+            "before": {k: v for k, v in before.items() if k != "at"} if before else None,
+            "after": reading} if reading else None)
+        if result.ok is False and plan_usage.exhausted(reading):
+            kind = "quota"
         if result.ok is False and agents.quota_exhausted(result):
             kind = "quota"
         elif result.ok is False and kind == "finished" and agents.login_failed(result):
@@ -847,6 +907,6 @@ def _next_steps(status: str) -> str:
         return ("接下来你可以：用 `sia inbox` 看等你回答的事，用 `sia answer`、`sia accept` 或 `sia reject` "
                 "逐项回答；都答完后用 `sia resume` 让它接着做（同一会话、同一次尝试）。也可以用 `sia abandon` 放弃。")
     if status in PENDING:
-        return ("接下来你可以：用 `sia resume` 接着做（仍算同一次尝试，花费合并计算；如果是上限挡住的，"
+        return ("接下来你可以：用 `sia resume` 接着做（仍算同一次尝试，用量合并计算；如果是上限挡住的，"
                 "要先调高上限），或用 `sia abandon` 放弃（现场保留）。")
     return ""
