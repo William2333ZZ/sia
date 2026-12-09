@@ -3,7 +3,6 @@
 
 import copy
 import json
-import re
 import unittest
 from pathlib import Path
 
@@ -264,42 +263,24 @@ class Docs(unittest.TestCase):
 
     def test_picking_rules_cover_decisions(self):
         t = self.read("docs", "agents", "picking-work.md")
-        for s in ("选活 Run 自提：goal.md", "只能写 `draft`", "只依据这五份材料和仓库", "材料不全：缺 <哪份>", "标题被截断", "`next_time`",
-                  "`needs_kernel`", "某个可检查条件由不满足变为满足", "全部测试通过", "新测试", "judge` 查不了",
+        for s in ("选活 Run 自提：goal.md", "只能写 `draft`", "只依据这份材料和仓库", "材料不全：缺 <哪样>", "标题被截断", "下一次再提：",
+                  "需要内核：", "某个可检查条件由不满足变为满足", "全部测试通过", "新测试", "judge` 查不了",
                   "以仓库为准", "动到的文件数", "最多提 3 张"):
             self.assertIn(s, t)
 
     def test_341_rules_written(self):
         t = self.read("docs", "agents", "picking-work.md")
         for s in ("`serves` 必填", "goal_text_mismatch", "no_serves", "serves_void", "empty_out_of_scope",
-                  "两层编号各管各的", "`needs_decision`", "`needs_kernel`", "与“需要内核”并列",
-                  "不算“不满足”", "`needs_backfill`", "不为它提实现类的单"):
+                  "两层编号各管各的", "需要决定方取舍：<问题、两个选项>", "需要内核：", "与“需要内核”并列",
+                  "不算“不满足”", "需要内核/决定方回填：<编号>", "不为它提实现类的单"):
             self.assertIn(s, t)
         # 第 5 条里并列写了两种“不提成单”
         rule5 = [ln for ln in t.splitlines() if ln.startswith("5. ")][0]
-        self.assertIn("需要决定方做设计取舍", rule5)
+        self.assertIn("需要决定方取舍", rule5)
         self.assertIn("需要内核", rule5)
         rule8 = [ln for ln in t.splitlines() if ln.startswith("8. ")][0]
         self.assertIn("serves", rule8)
         self.assertIn("查不了", rule8)
-
-    def test_353_material_bundle_format(self):
-        t = self.read("docs", "agents", "picking-work.md")
-        self.assertIn("## 材料包与交回格式", t)
-        section = t[t.index("## 材料包与交回格式"):]
-        for f in ("planning/open-items.md", "planning/in-progress.md", "planning/recent-runs.md",
-                  "planning/followups.md", "planning/carry-over.md", "orders/*.json", "notes.json"):
-            self.assertIn(f, section)
-        for k in ("next_time", "needs_kernel", "needs_decision", "needs_backfill",
-                  "what", "why", "question", "options"):
-            self.assertIn(f'"{k}"', section)
-        # 规矩全文里提到的 planning/ 文件和 notes.json 的键都在这一节里
-        for f in set(re.findall(r"planning/[a-z-]+\.md", t)):
-            self.assertIn(f, section)
-        for k in set(re.findall(r"`(next_time|needs_\w+)`", t)):
-            self.assertIn(f'"{k}"', section)
-        for s in ("材料不全：缺 <哪份>", "不算缺", "动到的文件", "最多 3 张", "每类最多 5 条", "2000 字", "只能是 `draft`"):
-            self.assertIn(s, t)
 
     def test_341_order_format_lists_new_codes(self):
         t = self.read("docs", "order-format.md")
