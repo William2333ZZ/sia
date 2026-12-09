@@ -5,6 +5,7 @@
   working: [{"name": 名字, "status": 状态, "stage": 0..3 走到哪一步,
              "timeline": [{"who": "writer"|"reviewer", "start": datetime, "minutes": 数}]}]
   done:    [{"name": 名字, "summary": 一句话}]
+  version_warning: 版本数据格式不对时显示的一句话（可省略）
   quota:   {"label": "本周", "used_percent": 数, "reset_at": datetime}
   now:     datetime，时间线上“现在”的位置
 每一条里可以带 "sample": True，页面会在这一条上标“示例”；没标的就是真实进展。
@@ -203,11 +204,13 @@ def render(board, title="SIA 看板"):
     shown = working + done + waiting + ([quota] if isinstance(quota, dict) else [])
     note = ('<p class="muted">（标了“示例”的是示例数据，不是真实进展；没标的是真实的）</p>'
             if any(i.get("sample") for i in shown) else "")
+    warning = board.get("version_warning")
+    version_note = f'<p class="card warn">{_e(warning)}</p>' if warning else ""
     return (
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f'<title>{_e(title)}</title><style>{_TOKENS}{_CSS}</style></head><body><main>'
-        f'<h1>{_e(title)}</h1>{note}{_waiting(waiting)}'
+        f'<h1>{_e(title)}</h1>{note}{version_note}{_waiting(waiting)}'
         '<section class="card tabs" aria-label="进展">'
         '<input type="radio" name="tab" id="tab-working" checked>'
         '<input type="radio" name="tab" id="tab-done">'
