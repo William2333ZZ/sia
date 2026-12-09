@@ -100,9 +100,11 @@ class Record:
 
 
 def summary_text(attempts: list[dict]) -> str:
-    total = sum((Decimal(a["spent_usd"]) for a in attempts), Decimal("0"))
+    calls = sum(len(a["calls"]) for a in attempts)
+    seconds = sum(float(a.get("active_seconds") or 0) for a in attempts)
     parts = ["# SIA 交付记录：大白话摘要", "",
-             f"一共 {len(attempts)} 次尝试，累计花费 {usd(total)}。逐条事件见同目录的 events.jsonl。", ""]
+             f"一共 {len(attempts)} 次尝试，累计调用智能体 {calls} 次、实际运行 {duration(seconds)}。"
+             "逐条事件见同目录的 events.jsonl。", ""]
     running = [a for a in attempts if a["status"] == "running"]
     if len(running) > 1:  # 几次尝试同时进行（ADR-0016）
         parts[-1:-1] = [f"现在同时在进行 {len(running)} 次尝试：" + "、".join(
@@ -118,23 +120,73 @@ COST_BASIS = "per_call"
 OLD_COST_NOTE = "（旧算法记的：续会话的调用把整个会话之前的花费又记了一遍，偏多）"
 
 
-def _tokens(c: dict) -> int:
-    u = c.get("usage") or {}
-    return int(u.get("input_tokens", 0)) + int(u.get("output_tokens", 0))
+def _tokens(c: dict) -> dict | None:
+    """一次调用的词元数（#38 起内核按"输入 / 缓存读入 / 缓存写入 / 输出"记在 tokens；更早的 Codex 调用只有 usage）。"""
+    if c.get("tokens"):
+        return c["tokens"]
+    u = c.get("usage")
+    if u:
+        from kernel import plan_usage
+        return plan_usage.codex_tokens(u)
+    return None
 
 
-def program_usage(a: dict) -> dict[str, tuple[int, float, int]]:
-    """{程序: (调用次数, 用时秒数, 词元数)}；早于 #95 的调用没有记程序，不计入。"""
-    out: dict[str, tuple[int, float, int]] = {}
+def program_usage(a: dict) -> dict[str, tuple[int, float, dict]]:
+    """{程序: (调用次数, 用时秒数, 词元数)}；早于 #95 的调用没有记程序，按 Claude Code 算。"""
+    from kernel import plan_usage
+    out: dict[str, tuple[int, float, dict]] = {}
     for c in a["calls"]:
-        p = c.get("program")
-        if p:
-            n, secs, tokens = out.get(p, (0, 0.0, 0))
-            out[p] = (n + 1, secs + float(c.get("seconds") or 0), tokens + _tokens(c))
+        p = c.get("program") or "claude-code"
+        n, secs, tokens = out.get(p, (0, 0.0, {}))
+        out[p] = (n + 1, secs + float(c.get("seconds") or 0), plan_usage.add_tokens(tokens, _tokens(c)))
+    return out
+
+
+def _quota_span(a: dict, program: str) -> str:
+    """这次尝试里这一家的套餐额度从多少到多少（第一次调用前 → 最后一次调用后，各窗口）。"""
+    from kernel import plan_usage
+    calls = [c for c in a["calls"] if plan_usage.program_of(c.get("program") or "claude-code") == program
+             and (c.get("quota") or {}).get("after")]
+    if not calls:
+        return ""
+    first = calls[0]["quota"].get("before") or calls[0]["quota"]["after"]
+    last = calls[-1]["quota"]["after"]
+    parts = []
+    for name, w in sorted(last.get("windows", {}).items()):
+        b = (first.get("windows") or {}).get(name)
+        start = f"{b['used_percent']:.0f}% → " if b else ""
+        parts.append(f"{plan_usage.WINDOW_PLAIN.get(name, name)} {start}{w['used_percent']:.0f}%"
+                     + (f"（{plan_usage.when(w['resets_at']).strip()} 重置）" if w.get("resets_at") else ""))
+    rise = plan_usage.attempt_rise(a, program)
+    return "套餐额度（整个账号）" + "，".join(parts) + (f"，这次尝试约涨 {rise:.0f} 个百分点" if rise else "")
+
+
+def usage_lines(a: dict) -> list[str]:
+    """给人看的用量（#38）：按套餐说——调用了几次、用时、词元、额度用了多少。不说美元。"""
+    from kernel import plan_usage
+    lines = []
+    for p, (n, secs, tokens) in usage_by_family(a).items():
+        text = f"{plan_usage.PLAIN.get(p, p)}：调用 {n} 次、用时 {duration(secs)}"
+        if tokens:
+            text += f"、词元 {plan_usage.tokens_text(tokens)}"
+        span = _quota_span(a, p)
+        lines.append(f"  - {text}" + (f"；{span}" if span else ""))
+    return lines
+
+
+def usage_by_family(a: dict) -> dict[str, tuple[int, float, dict]]:
+    """按两家（Claude / Codex）合起来：假智能体算它模仿的那一家。"""
+    from kernel import plan_usage
+    out: dict[str, tuple[int, float, dict]] = {}
+    for p, (n, secs, tokens) in program_usage(a).items():
+        fam = plan_usage.program_of(p)
+        n0, s0, t0 = out.get(fam, (0, 0.0, {}))
+        out[fam] = (n0 + n, s0 + secs, plan_usage.add_tokens(dict(t0), tokens))
     return out
 
 
 def attempt_text(a: dict) -> str:
+    from kernel import plan_usage
     lines = [f"## 第 {a['number']} 次尝试（{a['id']}）",
              f"- 要做的改进：{a['request']}",
              f"- 结果：{STATUS_PLAIN[a['status']]}"]
@@ -142,30 +194,23 @@ def attempt_text(a: dict) -> str:
         lines.append(f"- 进行到：{phase_plain(a)}")
     if a.get("reason"):
         lines.append(f"- 说明：{a['reason']}")
-    old = "" if a.get("cost_basis") == COST_BASIS or not a["calls"] else OLD_COST_NOTE
-    lines.append(f"- 花费：{usd(a['spent_usd'])}{old}；实际运行 {duration(a['active_seconds'])}"
-                 + (f"；中途叫停后续做过 {a['resumes']} 次（花费已合并计算）" if a.get("resumes") else ""))
+    lines.append(f"- 实际运行 {duration(a['active_seconds'])}"
+                 + (f"；中途叫停后续做过 {a['resumes']} 次（用量已合并计算）" if a.get("resumes") else ""))
     if a["calls"]:
+        lines.append("- 用量（按套餐算，两家分开）：")
+        lines += usage_lines(a)
         lines.append(f"- 智能体一共被调用 {len(a['calls'])} 次：")
         by_program = program_usage(a)
-        if len(by_program) > 1 or any(p in NO_DOLLARS for p in by_program):
-            lines.append("  按程序分开记：" + "；".join(
-                f"{PROGRAM_PLAIN.get(p, p)} 调用 {n} 次、用时 {duration(secs)}"
-                + (f"、用量 {tokens} 个词元" if tokens else "") for p, (n, secs, tokens) in by_program.items()))
         for i, c in enumerate(a["calls"], 1):
-            over = (Decimal(c["cost_usd"]) - Decimal(c["max_budget_usd"])) if c.get("max_budget_usd") else 0
             program = c.get("program", "")
             named = program and (len(by_program) > 1 or program in NO_DOLLARS)  # 只用一家 Claude 时照旧不写
             who = ROLE_PLAIN.get(c["role"], c["role"]) + (f"（{PROGRAM_PLAIN.get(program, program)}）" if named else "")
-            if program in NO_DOLLARS:
-                over = 0
-                spent = f"用时 {duration(c['seconds'])}" + (f"，用量 {_tokens(c)} 个词元" if _tokens(c) else "")
-            else:
-                spent = f"花了 {usd(c['cost_usd'])}，用时 {duration(c['seconds'])}"
+            spent = f"用时 {duration(c['seconds'])}"
+            tokens = _tokens(c)
+            if tokens:
+                spent += f"，词元 {plan_usage.tokens_text(tokens)}"
             lines.append(f"  {i}. {who}：{OUTCOME_PLAIN[c['outcome']]}，{spent}"
-                         + (f"，模型 {c['model']}" if c.get("model") else "")
-                         + (f"（超出这次调用的预算 {usd(over)}，已照实计入）" if over > 0 else "")
-                         + (f"（{c['cost_note']}）" if c.get("cost_note") else ""))
+                         + (f"，模型 {c['model']}" if c.get("model") else ""))
     else:
         lines.append("- 智能体还没有被调用过。")
     lines.append(f"- 现场（工作区）保留在：{a['workspace']}")
