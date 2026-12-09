@@ -16,8 +16,13 @@ VERSIONS = [{"version": 1, "installed_at": "2026-01-01T00:00:00+08:00", "summary
              "cost_usd": "0", "current": True}]
 
 
-def run_entry(*argv):
-    message = {"protocol": 1, "argv": list(argv), "data": {"versions": VERSIONS}}
+_MISSING = object()
+
+
+def run_entry(*argv, versions=VERSIONS, data=_MISSING):
+    if data is _MISSING:
+        data = {"versions": versions}
+    message = {"protocol": 1, "argv": list(argv), "data": data}
     return subprocess.run([sys.executable, "-I", "-c",
                            "import runpy, sys; sys.path.insert(0, sys.argv[1]); "
                            "runpy.run_module('sia.commands', run_name='__main__')", str(TOP)],
@@ -40,6 +45,122 @@ class Entry(unittest.TestCase):
                 r = run_entry(name)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertEqual(r.stderr, "")
+
+
+BAD_DATA = [{}, None, [], "坏", 7, {"versions": None}, {"versions": "坏"}, {"versions": {"a": 1}},
+            {"versions": [None, 1, "x", [], {}]},
+            {"versions": [{"version": None, "installed_at": 5, "summary": 5, "cost_usd": [], "current": "?"}]},
+            {"versions": [{"installed_at": "9999-12-31T23:59:59-23:59", "cost_usd": "1E+999999999"}]},
+            {"versions": [{"summary": ["a"], "cost_usd": {"x": 1}, "installed_at": {}}]}]
+
+
+class EveryCommandSurvivesBadData(unittest.TestCase):
+    """ADR-0013：“数据格式出错时给一句大白话”由这项检查把守，新登记的命令自动被覆盖。"""
+
+    def test_every_registered_command_survives_bad_data(self):
+        from sia import commands
+        self.assertTrue(commands.COMMANDS)
+        for name in commands.COMMANDS:
+            for bad in BAD_DATA:
+                with self.subTest(command=name, data=bad):
+                    r = run_entry(name, data=bad)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertNotIn("Traceback", r.stdout + r.stderr)
+                    self.assertEqual(r.stderr, "")
+                    self.assertNotIn("None", r.stdout)
+
+
+def run_with(versions):
+    return run_entry("versions", versions=versions)
+
+
+def version(n, **kw):
+    v = {"version": n, "installed_at": "2026-12-09T14:04:07+08:00", "summary": "改了点东西",
+         "cost_usd": "0", "current": False}
+    v.update(kw)
+    return v
+
+
+class VersionsCommand(unittest.TestCase):
+    def test_lists_every_version_in_plain_words_and_marks_current(self):
+        r = run_with([version(1, summary="种子版本\n细节"),
+                      version(2, installed_at="2026-12-10T09:05:00", summary="加了列版本的命令",
+                              cost_usd="1.5", current=True)])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for expected in ["一共有 2 个版本", "第 1 版", "种子版本", "没花钱",
+                         "第 2 版（现在正在运行的就是这一版）", "2026年12月10日 09:05",
+                         "加了列版本的命令", "这一版花了 1.50 美元"]:
+            self.assertIn(expected, r.stdout)
+        self.assertNotIn("细节", r.stdout)
+        self.assertEqual(r.stdout.count("现在正在运行"), 1)
+        self.assertEqual(r.stderr, "")
+
+    def test_no_versions_is_explained(self):
+        r = run_with([])
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("还没有任何版本", r.stdout)
+        self.assertEqual(r.stderr, "")
+
+    def test_summary_becomes_one_plain_sentence(self):
+        cases = {
+            "# 变更说明\n\n加了命令": "加了命令",
+            "# 任务单 #12：加日报": "加日报",
+            "**加了日报**。顺便改了排版。还有别的。": "加了日报。",
+            "- 修好了退回": "修好了退回",
+            "": "（没有写改了什么）",
+            "把 x | y 的写法改成 z": "把 x | y 的写法改成 z",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n真正的话": "真正的话",
+            "a | b\n--|--\n正文": "a | b",
+            "## 为什么\n慢\n## 改了什么：加了命令": "加了命令",
+            "## 改了什么\n\n## 其他\n别的": "别的",
+            "## 为什么\n慢\n## 改了什么\n加了命令。\n其他": "加了命令。",
+            "## 为什么\n- **改了什么**：不对\n## 改了什么\n对。": "对。",
+            "- **改了什么**：只有这句\n其他": "只有这句",
+        }
+        for summary, expected in cases.items():
+            with self.subTest(summary=summary):
+                out = run_with([version(1, summary=summary)]).stdout
+                self.assertIn(f"这一版改了什么：{expected}", out)
+                self.assertNotIn("#", out)
+                self.assertNotIn("**", out)
+                self.assertNotIn("顺便", out)
+        long_out = run_with([version(1, summary="很" * 200)]).stdout
+        self.assertIn("……", long_out)
+        self.assertLess(len(long_out), 200)
+
+    def test_missing_or_null_versions_say_there_are_none(self):
+        for data in [{}, {"versions": None}, {"versions": []}]:
+            with self.subTest(data=data):
+                r = run_entry("versions", data=data)
+                self.assertEqual(r.returncode, 0)
+                self.assertIn("SIA 还没有任何版本。", r.stdout)
+                self.assertNotIn("不完整", r.stdout)
+
+    def test_bad_costs_do_not_crash_or_show_wrong_amounts(self):
+        for bad in ["NaN", "sNaN", "-1", "Infinity", "-Infinity", "abc", None]:
+            with self.subTest(cost=bad):
+                r = run_with([version(1, cost_usd=bad), version(2, current=True)])
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("花费不详", r.stdout)
+                self.assertIn("第 2 版（现在", r.stdout)
+        self.assertIn("花了 12.35 美元", run_with([version(1, cost_usd="12.345")]).stdout)
+        self.assertIn("花了不到 0.01 美元", run_with([version(1, cost_usd="0.004")]).stdout)
+
+    def test_only_one_version_is_marked_running(self):
+        out = run_with([version(1, current=True), version(2, current=True)]).stdout
+        self.assertEqual(out.count("现在正在运行"), 1)
+        self.assertIn("第 2 版（现在", out)
+
+    def test_no_running_version_is_said_plainly(self):
+        self.assertIn("目前没有正在运行的版本", run_with([version(1)]).stdout)
+
+    def test_time_is_shown_in_local_time_and_date_only_has_no_clock(self):
+        out = run_with([version(1, installed_at="2026-12-09T23:30:00+00:00")]).stdout
+        from datetime import datetime
+        t = datetime.fromisoformat("2026-12-09T23:30:00+00:00").astimezone()
+        self.assertIn(f"{t.year}年{t.month}月{t.day}日 {t.hour:02d}:{t.minute:02d}", out)
+        out = run_with([version(1, installed_at="2026-12-09")]).stdout
+        self.assertIn("换上的时间：2026年12月9日\n", out)
 
 
 if __name__ == "__main__":

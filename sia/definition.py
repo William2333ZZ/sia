@@ -1,0 +1,158 @@
+"""编排方案定义：格式与读取（任务单 #64，Part of #36）。属于 SIA 可改部分。
+
+定义是一个 JSON 对象：{"name": "...", "nodes": [节点, ...]}。节点字段：
+
+- id：唯一的非空字符串，也是这一步在记录里的步骤名。
+- kind："agent"（智能体节点）或 "gate"（闸门）。
+- role：谁来做。智能体节点是它的会话角色；闸门是请求它的一方。必填。
+- needs：依赖的节点 id 列表（可省略）；必须存在，不能成环。
+- produces：智能体节点声明的产物名列表（可省略）。节点在 .sia/result.json 里用
+  {"artifacts": {"产物名": "内容"}} 给全声明的产物才算做完；没声明产物的节点以 {"handoff": "review"} 为准。
+  后面的节点提示里会带上它所依赖节点的产物。
+- brief：智能体节点的角色说明（可省略）。
+- reject_to / max_reworks：智能体节点审不过时指名退回到哪一步、最多退回几次（可省略，写 max_reworks 必须写 reject_to）。
+  reject_to 必须是本节点的严格上游（沿 needs 能走到）。来源：LoopForge 的 rejectTo / maxReworks，见研究记录的来源表。
+  本版只读取和校验这两个字段；按它退回的执行见吸收清单单 4。
+- op：闸门要执行的内核操作，闸门必填。本单只支持不需要参数的内核操作：见 GATE_OPS（目前只有 review_copy）。
+  需要参数的操作（提交规格、开 PR 等）在读取时拒绝；闸门也不能带别的字段。
+
+取舍（不做的事）：
+- 脚本节点：不做。节点里能跑的东西由实例自己决定，不在定义里再开一条执行路径；续单见 #36。
+- 子流程：不做。定义是一张平的图，嵌套留到有真实需求时；续单见 #36。
+
+读取在数据进来的地方一次校验：重复 id、未知 kind、缺 role、依赖不存在、有环、不支持的闸门操作、多余字段都拒绝，
+报 DefinitionError。执行（由定义推出下一步）见 sia/workflow.py。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+GATE_OPS = frozenset({"review_copy"})
+KINDS = ("agent", "gate")
+_FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject_to", "max_reworks"},
+           "gate": {"id", "kind", "role", "needs", "op"}}
+
+
+class DefinitionError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Node:
+    id: str
+    kind: str
+    role: str
+    needs: tuple = ()
+    produces: tuple = ()
+    brief: str = ""
+    op: str = ""
+    reject_to: str = ""
+    max_reworks: int = 0
+
+
+@dataclass(frozen=True)
+class Definition:
+    name: str
+    nodes: tuple  # 按依赖排好序：每个节点都排在它依赖的节点之后
+
+
+def _str_list(node: dict, key: str, where: str) -> tuple:
+    v = node.get(key, [])
+    if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
+        raise DefinitionError(f"{where}的 {key} 必须是非空字符串列表")
+    return tuple(v)
+
+
+def parse(obj) -> Definition:
+    if not isinstance(obj, dict) or not isinstance(obj.get("nodes"), list) or not obj["nodes"]:
+        raise DefinitionError("定义必须是带非空 nodes 列表的对象")
+    name = obj.get("name", "")
+    if not isinstance(name, str):
+        raise DefinitionError("name 必须是字符串")
+    nodes: dict[str, Node] = {}
+    for i, raw in enumerate(obj["nodes"]):
+        if not isinstance(raw, dict):
+            raise DefinitionError(f"第 {i + 1} 个节点必须是对象")
+        nid = raw.get("id")
+        if not isinstance(nid, str) or not nid:
+            raise DefinitionError(f"第 {i + 1} 个节点缺 id")
+        where = f"节点 {nid}"
+        if nid in nodes:
+            raise DefinitionError(f"重复的节点 id：{nid}")
+        kind = raw.get("kind")
+        if kind not in KINDS:
+            raise DefinitionError(f"{where}的 kind 未知：{kind!r}（只有 {', '.join(KINDS)}）")
+        role = raw.get("role")
+        if not isinstance(role, str) or not role:
+            raise DefinitionError(f"{where}缺 role")
+        extra = set(raw) - _FIELDS[kind]
+        if extra:
+            raise DefinitionError(f"{where}（{kind}）有不支持的字段：{', '.join(sorted(extra))}")
+        op = raw.get("op", "")
+        if kind == "gate" and op not in GATE_OPS:
+            raise DefinitionError(f"{where}的闸门操作 {op!r} 不支持：本版只支持不需要参数的 {', '.join(sorted(GATE_OPS))}")
+        brief = raw.get("brief", "")
+        if not isinstance(brief, str):
+            raise DefinitionError(f"{where}的 brief 必须是字符串")
+        produces = _str_list(raw, "produces", where) if kind == "agent" else ()
+        if len(set(produces)) != len(produces):
+            raise DefinitionError(f"{where}声明了重复的产物名")
+        reject_to = raw.get("reject_to", "")
+        max_reworks = raw.get("max_reworks", 0)
+        if not isinstance(reject_to, str):
+            raise DefinitionError(f"{where}的 reject_to 必须是字符串")
+        if not isinstance(max_reworks, int) or isinstance(max_reworks, bool) or max_reworks < 0:
+            raise DefinitionError(f"{where}的 max_reworks 必须是不小于 0 的整数")
+        if max_reworks and not reject_to:
+            raise DefinitionError(f"{where}写了 max_reworks 就必须写 reject_to")
+        nodes[nid] = Node(nid, kind, role, _str_list(raw, "needs", where), produces, brief, op,
+                          reject_to, max_reworks)
+    for n in nodes.values():
+        for d in n.needs:
+            if d not in nodes:
+                raise DefinitionError(f"节点 {n.id} 依赖的 {d} 不存在")
+    ordered: list[Node] = []
+    placed: set[str] = set()
+    while len(ordered) < len(nodes):
+        ready = [n for n in nodes.values() if n.id not in placed and set(n.needs) <= placed]
+        if not ready:
+            left = sorted(set(nodes) - placed)
+            raise DefinitionError(f"依赖有环，涉及：{', '.join(left)}")
+        ordered.append(ready[0])
+        placed.add(ready[0].id)
+    _check_reject_targets(nodes)
+    return Definition(name, tuple(ordered))
+
+
+def _ancestors(nodes: dict, nid: str) -> set:
+    seen: set[str] = set()
+    stack = list(nodes[nid].needs)
+    while stack:
+        cur = stack.pop()
+        if cur not in seen:
+            seen.add(cur)
+            stack.extend(nodes[cur].needs)
+    return seen
+
+
+def _check_reject_targets(nodes: dict) -> None:
+    # 改写自 LoopForge internal/domain/workflow_reject.go：只能退回到严格上游，退回才不会成环。
+    for n in nodes.values():
+        if not n.reject_to:
+            continue
+        if n.reject_to not in nodes:
+            raise DefinitionError(f"节点 {n.id} 的退回目标 {n.reject_to} 不存在")
+        if n.reject_to == n.id:
+            raise DefinitionError(f"节点 {n.id} 不能退回到自己")
+        if n.reject_to not in _ancestors(nodes, n.id):
+            raise DefinitionError(f"节点 {n.id} 只能退回到上游节点，{n.reject_to} 不在它的上游")
+
+
+def load(path: str) -> Definition:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return parse(json.load(f))
+    except (OSError, json.JSONDecodeError) as e:
+        raise DefinitionError(f"读不了定义文件 {path}：{e}") from e

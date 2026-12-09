@@ -2,12 +2,32 @@
 
 从标准输入读内核给的 {"mode", "request", "item", "history"}，向标准输出写一行下一步：
 {"next": {...}}、{"kernel": {...}} 或 {"done": {...}}。怎么决定见 sia/workflow.py。
+
+编排方案定义（格式见 sia/definition.py）：命令行给 --definition 加定义文件路径，或在输入里带 "definition" 对象；
+都没有就用默认定义。定义不合格式时在这里报错、退出码 2，不往下走。
 """
 
 import json
 import sys
 
-from sia import workflow
+from sia import definition, workflow
+
+
+def main(argv: list[str], stdin, stdout, stderr) -> int:
+    msg = json.load(stdin)
+    try:
+        if len(argv) > 2 and argv[1] == "--definition":
+            defn = definition.load(argv[2])
+        elif "definition" in msg:
+            defn = definition.parse(msg["definition"])
+        else:
+            defn = None
+    except definition.DefinitionError as e:
+        print(f"编排方案定义不合格式：{e}", file=stderr)
+        return 2
+    print(json.dumps(workflow.decide(msg, defn), ensure_ascii=False), file=stdout)
+    return 0
+
 
 if __name__ == "__main__":
-    print(json.dumps(workflow.decide(json.load(sys.stdin)), ensure_ascii=False))
+    sys.exit(main(sys.argv, sys.stdin, sys.stdout, sys.stderr))

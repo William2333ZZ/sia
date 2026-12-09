@@ -1,0 +1,53 @@
+"""变更说明的固定格式（工作项 #49）。属于 SIA 可改部分；内核只要求变更说明存在。
+
+固定四节：改了什么 / 跑了什么 / 没跑什么 / 退回几次。目的：把“没报错”和“测过了”分开，
+并给以后按工作项汇总的指标命令提供数据。不写花费（用量按订阅额度看，不报美元）。
+“改了什么”第一行正文要是一句大白话：sia versions 靠它取一句话（见 commands._one_line）。
+"""
+
+import re
+
+SECTIONS = ("改了什么", "跑了什么", "没跑什么", "退回几次")
+
+TEMPLATE = """\
+## 改了什么
+一句大白话说明这一版改了什么（sia versions 会取这一句），需要的话再往下展开。
+
+## 跑了什么
+逐条写实际跑过的检查和结果，例如：python3 -m unittest discover -s sia -t .：通过。
+
+## 没跑什么
+逐条写没跑的检查和原因；确实都跑了就写“无：……”，不能留空。
+
+## 退回几次
+一个数字：把关方判不通过、退回给动手方的次数，例如 0。
+"""
+
+_HEAD = re.compile(r"^#{1,6}\s*(\S.*?)\s*$")
+
+
+def parse(text):
+    """按小节标题切开，返回 {小节名: 正文}（只认四个固定小节）。"""
+    out, cur = {}, None
+    for line in str(text).splitlines():
+        m = _HEAD.match(line)
+        if m:
+            cur = m.group(1) if m.group(1) in SECTIONS else None
+            if cur:
+                out.setdefault(cur, [])
+            continue
+        if cur:
+            out[cur].append(line)
+    return {k: "\n".join(v).strip() for k, v in out.items()}
+
+
+def problems(text):
+    """返回变更说明不合格的原因列表；空列表表示合格。"""
+    found = parse(text)
+    bad = [f"缺少“{s}”一节" for s in SECTIONS if s not in found]
+    bad += [f"“{s}”一节是空的" for s in SECTIONS if s in found and not found[s]]
+    if "退回几次" in found and found["退回几次"] and not re.search(r"\d+", found["退回几次"]):
+        bad.append("“退回几次”要写数字")
+    if re.search(r"\$\s*\d|美元|USD|花费|花了", str(text)):
+        bad.append("变更说明里不要写花了多少钱")
+    return bad
