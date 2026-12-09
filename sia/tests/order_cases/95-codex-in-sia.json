@@ -1,0 +1,14 @@
+{
+  "raw_request": "我想让 Codex 也能在 SIA 里干活",
+  "qa": [
+    {"question": "这次需要看到 Codex 能动手、能把关，还是两种都要？", "answer": "两种都要", "status": "answered"},
+    {"question": "希望看到它跑完一件小改动并成功换版，还是能完成其中一站就达到目标？", "answer": "跑完一件小改动并成功换版", "status": "answered"}
+  ],
+  "deliverable": "一份实测记录：Codex 分别担任动手方和把关方，各完成一件小改动并成功换版。",
+  "out_of_scope": ["不改变默认 Line 使用哪个模型"],
+  "acceptance": ["记录里有 Codex 写、Codex 审各一次的完整过程", "记录里有成功换版的证据"],
+  "line": {"name": "default", "reason": "要交的是实测记录，走默认 Line 的动手、审查和换版"},
+  "depends_on": [],
+  "references": [],
+  "status": "ready"
+}

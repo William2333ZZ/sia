@@ -1,0 +1,14 @@
+{
+  "raw_request": "我需要 SIA 吸收个项目的 UI 设计。（后来补充：你也要拷贝代码学习）",
+  "qa": [
+    {"question": "这次交一份可以照着做的研究，还是要交一页已经可以打开的界面？", "answer": "", "status": "pending"},
+    {"question": "你最想改善哪个场景，比如看整体进展，还是找出哪件事需要你处理？", "answer": "找出哪件事需要我处理", "status": "answered"}
+  ],
+  "deliverable": "Orbis 界面设计里值得 SIA 采用的做法，围绕“找出哪件事需要我处理”这个场景。",
+  "out_of_scope": ["不改现有前台界面"],
+  "acceptance": ["打开研究记录能看出每条做法对应哪个使用场景"],
+  "line": {"name": "default", "reason": "研究记录以文档形式提交到仓库，走默认 Line 的动手和审查"},
+  "depends_on": [],
+  "references": [],
+  "status": "draft"
+}

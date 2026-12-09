@@ -5,6 +5,8 @@
 - name：站名，库里唯一，Line 的节点按它引用（必填）。
 - purpose：这一站干什么（必填）。
 - criteria：合格标准，非空字符串列表（必填）。
+  这里的 criteria 只是**通用层**：任何 Line 复用都成立的要求。只对某条 Line 成立的要求不写在这里，
+  写在那条 Line 定义里引用这一站的节点的 criteria 字段（见 sia/definition.py）；合起来用 definition.effective_criteria。
 - runner："agent"（由智能体做）或 "kernel"（由内核做，如检查、换上；Line 里写在 after 里）。
 - reviews：是不是审查类的站（可省略，默认否）。审查类的站不能审它自己：见 sia/definition.py 的校验。
 - agents：位置。runner 为 agent 时恰好一个 {"role": 角色名, "skills": [可请求的技能]}；

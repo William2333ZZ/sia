@@ -1,0 +1,13 @@
+{
+  "name": "收件后交付",
+  "purpose": "示例 Line：先由 Intake 把原话变成可派的 Order，再走现有的动手、审查；检查和换上由内核做。还没有接进默认 Line 的实际运行。",
+  "nodes": [
+    {"id": "intake", "kind": "agent", "station": "intake", "produces": ["order", "request"],
+     "brief": "你是收件方：把 Requester 的原话变成可派的 Order，按 sia/order.py 的可派判据自查。"},
+    {"id": "work", "kind": "agent", "station": "implement", "needs": ["intake"], "produces": ["work_product"],
+     "brief": "按 Intake 交出的自足摘要做成改动，附测试，提交到实现区。"},
+    {"id": "review", "kind": "agent", "station": "review", "needs": ["work"], "produces": ["verdict"],
+     "brief": "独立审查动手方的成果是否满足 Order 里的验收条件。"}
+  ],
+  "after": ["check", "install"]
+}

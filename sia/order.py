@@ -1,0 +1,199 @@
+"""Order 草稿：字段、读取和“可派判据”（工作项 #191，#178 的第 1 步）。属于 SIA 可改部分。
+
+格式说明见 docs/order-format.md。一份 Order 是一个 JSON 对象，字段（全部必须出现，可以是空的）：
+
+- raw_request：Requester 的原话（非空字符串）；
+- qa：问答记录，[{"question", "answer", "status"}]，status 是 "answered"（已答）、"inferred"（推断，写进摘要请对方确认）
+  或 "pending"（待答）；已答必须有 answer；
+- deliverable：要交什么（字符串）；
+- out_of_scope：不含什么（字符串列表）；
+- acceptance：验收条件（字符串列表，写成能观察到的结果）；
+- line：选的 Line {"name", "reason"}，没有合适的 Line 就写 null；
+- depends_on：前置依赖 [{"ref", "landed", "evidence"}]；landed 是 true / false，必须明确写出（null 表示没写明）；
+- references：引用的别的工作项 [{"ref", "content"}]，content 是把内容抄进来的正文；
+- status：状态，"draft" / "ready" / "blocked"。
+
+读取时报缺什么、类型对不对（check_format）。能不能派由 judge 回答：不能派时列出每一条原因（Reason）。
+本模块只判断，不派单：真正由 Intake 派单是 #178 的后续步骤。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+STATUSES = ("draft", "ready", "blocked")
+QA_STATUSES = ("answered", "inferred", "pending")
+FIELDS = ("raw_request", "qa", "deliverable", "out_of_scope", "acceptance", "line", "depends_on", "references",
+          "status")
+
+# 不能派的原因代码
+NO_DELIVERABLE = "no_deliverable"
+NO_ACCEPTANCE = "no_acceptance"
+PENDING_QUESTION = "pending_question"
+UNCOPIED_REFERENCE = "uncopied_reference"
+DEPENDENCY_UNCONFIRMED = "dependency_unconfirmed"
+DEPENDENCY_NOT_LANDED = "dependency_not_landed"
+NO_LINE = "no_line"
+BAD_FORMAT = "bad_format"
+
+_REF = re.compile(r"#\d+")
+
+
+class OrderError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Reason:
+    code: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Judgement:
+    ok: bool
+    reasons: tuple = field(default_factory=tuple)
+
+    def codes(self) -> list:
+        return [r.code for r in self.reasons]
+
+    def explain(self) -> str:
+        if self.ok:
+            return "可以派。"
+        return "还不能派：" + "；".join(r.text for r in self.reasons)
+
+
+def _is_strs(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _is_text(v) -> bool:
+    return isinstance(v, str) and bool(v.strip())
+
+
+def check_format(obj) -> list:
+    """格式问题的列表：缺字段、多余字段、类型不对。空列表表示读得出来。"""
+    if not isinstance(obj, dict):
+        return ["Order 必须是一个 JSON 对象"]
+    out = [f"缺字段 {k}" for k in FIELDS if k not in obj]
+    out += [f"不支持的字段 {k}" for k in sorted(set(obj) - set(FIELDS))]
+
+    def bad(k, why):
+        out.append(f"{k} {why}")
+    if "raw_request" in obj and not _is_text(obj["raw_request"]):
+        bad("raw_request", "必须是非空字符串（Requester 的原话）")
+    if "deliverable" in obj and not isinstance(obj["deliverable"], str):
+        bad("deliverable", "必须是字符串")
+    for k in ("out_of_scope", "acceptance"):
+        if k in obj and not _is_strs(obj[k]):
+            bad(k, "必须是字符串列表")
+    if "status" in obj and obj["status"] not in STATUSES:
+        bad("status", f"必须是 {'、'.join(STATUSES)} 之一")
+    if "qa" in obj:
+        qa = obj["qa"]
+        if not isinstance(qa, list):
+            bad("qa", "必须是列表")
+        else:
+            for i, q in enumerate(qa, 1):
+                if not isinstance(q, dict) or not _is_text(q.get("question")) or q.get("status") not in QA_STATUSES \
+                        or not isinstance(q.get("answer", ""), str):
+                    bad(f"qa 第 {i} 条", f"必须有 question，status 取 {'、'.join(QA_STATUSES)}，answer 是字符串")
+                elif q["status"] == "answered" and not _is_text(q.get("answer")):
+                    bad(f"qa 第 {i} 条", "标为已答却没有 answer")
+    if "line" in obj and obj["line"] is not None:
+        ln = obj["line"]
+        if not isinstance(ln, dict) or not isinstance(ln.get("name", ""), str) \
+                or not isinstance(ln.get("reason", ""), str):
+            bad("line", "必须是 null 或 {name, reason}")
+    for k, need in (("depends_on", "ref"), ("references", "ref")):
+        if k in obj:
+            v = obj[k]
+            if not isinstance(v, list) or not all(isinstance(x, dict) and _is_text(x.get(need)) for x in v):
+                bad(k, f"必须是列表，每项有 {need}")
+    if isinstance(obj.get("depends_on"), list):
+        for x in obj["depends_on"]:
+            if isinstance(x, dict) and x.get("landed") not in (True, False, None):
+                bad("depends_on", "的 landed 必须是 true、false 或 null")
+    if isinstance(obj.get("references"), list):
+        for x in obj["references"]:
+            if isinstance(x, dict) and not isinstance(x.get("content", ""), str):
+                bad("references", "的 content 必须是字符串")
+    return out
+
+
+def load(path: str) -> dict:
+    """从文件读出 Order；读不了或格式不对就报 OrderError，并列出缺什么。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            obj = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        raise OrderError(f"读不了 Order 文件 {path}：{e}") from e
+    problems = check_format(obj)
+    if problems:
+        raise OrderError("Order 格式有问题：" + "；".join(problems))
+    return obj
+
+
+def known_lines() -> set:
+    from sia import lines
+    return set(lines._load_lines())
+
+
+def judge(obj, lines: set | None = None) -> Judgement:
+    """给一份 Order 草稿，回答能不能派；不能派时列出每一条原因。lines：现有 Line 的键，不给就读 sia/definitions。"""
+    reasons: list[Reason] = []
+    problems = check_format(obj)
+    if problems:
+        reasons.append(Reason(BAD_FORMAT, "Order 格式有问题：" + "；".join(problems)))
+    if not isinstance(obj, dict):
+        return Judgement(False, tuple(reasons))
+    known = known_lines() if lines is None else lines
+
+    if not _is_text(obj.get("deliverable") if isinstance(obj.get("deliverable"), str) else ""):
+        reasons.append(Reason(NO_DELIVERABLE, "没写要交什么"))
+    acc = obj.get("acceptance")
+    if not (_is_strs(acc) and any(x.strip() for x in acc)):
+        reasons.append(Reason(NO_ACCEPTANCE, "验收条件缺失：没写怎么算做成"))
+
+    for q in obj.get("qa") if isinstance(obj.get("qa"), list) else []:
+        if isinstance(q, dict) and q.get("status") == "pending":
+            reasons.append(Reason(PENDING_QUESTION, f"有待答问题：{q.get('question', '')}"))
+
+    # 引用了别的工作项（#编号），却没把内容抄进来：动手方读不到那张单
+    copied = {r["ref"].strip() for r in obj.get("references", []) if isinstance(obj.get("references"), list)
+              and isinstance(r, dict) and isinstance(r.get("ref"), str) and _is_text(r.get("content"))}
+    mentioned: list[str] = []
+    texts = [obj.get("deliverable")]
+    for k in ("out_of_scope", "acceptance"):
+        v = obj.get(k)
+        texts += v if isinstance(v, list) else []
+    for t in texts:
+        for m in _REF.findall(t if isinstance(t, str) else ""):
+            if m not in mentioned:
+                mentioned.append(m)
+    for r in obj.get("references", []) if isinstance(obj.get("references"), list) else []:
+        if isinstance(r, dict) and isinstance(r.get("ref"), str) and r["ref"].strip() not in mentioned:
+            mentioned.append(r["ref"].strip())
+    for m in mentioned:
+        if m not in copied:
+            reasons.append(Reason(UNCOPIED_REFERENCE, f"引用了{m}，但没把它的内容抄进来（接单的站读不到那张单）"))
+
+    deps = obj.get("depends_on") if isinstance(obj.get("depends_on"), list) else []
+    for d in deps:
+        if not isinstance(d, dict) or not isinstance(d.get("ref"), str):
+            continue
+        if d.get("landed") is None:
+            reasons.append(Reason(DEPENDENCY_UNCONFIRMED, f"依赖 {d['ref']}，但没写明它是否已经换上"))
+        elif d["landed"] is False:
+            reasons.append(Reason(DEPENDENCY_NOT_LANDED, f"依赖 {d['ref']} 还没换上，先不能派"))
+
+    ln = obj.get("line")
+    if not isinstance(ln, dict) or not _is_text(ln.get("name")):
+        reasons.append(Reason(NO_LINE, "没有合适的 Line：没选 Line（能力缺口要如实显示）"))
+    elif ln["name"].strip() not in known:
+        reasons.append(Reason(NO_LINE, f"没有合适的 Line：选的“{ln['name']}”不在现有的 Line 里（现有：{'、'.join(sorted(known))}）"))
+    elif not _is_text(ln.get("reason")):
+        reasons.append(Reason(NO_LINE, f"选了 Line“{ln['name']}”但没写理由"))
+    return Judgement(not reasons, tuple(reasons))
