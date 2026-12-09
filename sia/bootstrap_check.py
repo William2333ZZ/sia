@@ -101,6 +101,19 @@ RUNSTATE_REPORT = "docs/research/triage-bench-questions-runstate.md"
 RUNSTATE_BASELINE = "triage-bench-questions.md"
 
 
+def _case_problem(cases, name):
+    """案例数据不合格时返回原因，合格返回 None：非空列表，每条带 source_run_status 和各前提的状态。"""
+    if not isinstance(cases, list) or not cases:
+        return f"{name} 不是非空的案例列表"
+    for i, case in enumerate(cases, 1):
+        if not isinstance(case, dict) or not case.get("source_run_status"):
+            return f"{name} 第 {i} 条没有 source_run_status"
+        blocked = case.get("blocked_by")
+        if not isinstance(blocked, list) or not all(isinstance(b, dict) and b.get("status") for b in blocked):
+            return f"{name} 第 {i} 条的 blocked_by 缺各自的状态"
+    return None
+
+
 @check("B2.9")
 def _b2_9(root):
     data = Path(root) / RUNSTATE_DATA
@@ -108,14 +121,9 @@ def _b2_9(root):
         cases = json.loads(data.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
         return FAIL, f"{RUNSTATE_DATA} 不存在或打不开"
-    if not isinstance(cases, list) or not cases:
-        return FAIL, f"{RUNSTATE_DATA} 不是非空的案例列表"
-    for i, case in enumerate(cases, 1):
-        if not isinstance(case, dict) or not case.get("source_run_status"):
-            return FAIL, f"{RUNSTATE_DATA} 第 {i} 条没有 source_run_status"
-        blocked = case.get("blocked_by")
-        if not isinstance(blocked, list) or not all(isinstance(b, dict) and b.get("status") for b in blocked):
-            return FAIL, f"{RUNSTATE_DATA} 第 {i} 条的 blocked_by 缺各自的状态"
+    problem = _case_problem(cases, RUNSTATE_DATA)
+    if problem:
+        return FAIL, problem
     if not (Path(root) / "docs").is_dir() and not (Path(root) / ".git").exists():
         return UNKNOWN, "读不到 docs/（命令现场里只有 sia/；请在完整仓库里查）"
     try:
@@ -133,7 +141,6 @@ def _b2_9(root):
 RUNSTATE2_DATA = "sia/tests/triage_bench/questions-runstate-2.json"
 RUNSTATE2_REPORT = "docs/research/triage-bench-questions-runstate-2.md"
 RUNSTATE2_PREV = "docs/research/triage-bench-questions-runstate.md"
-RUNSTATE2_PREV_N = 4  # 上一轮报告里的“本轮独立答对：4 条”；检查时优先从上一轮报告读，读不到才用它
 
 
 def _one_line(text, pattern):
@@ -145,20 +152,25 @@ def _one_line(text, pattern):
 def _b2_10(root):
     if not (Path(root) / "docs").is_dir() and not (Path(root) / ".git").exists():
         return UNKNOWN, "读不到 docs/（命令现场里只有 sia/；请在完整仓库里查）"
-    if not (Path(root) / RUNSTATE2_DATA).is_file():
-        return FAIL, f"{RUNSTATE2_DATA} 不存在（新一轮盲做的数据还没交）"
+    try:
+        cases = json.loads((Path(root) / RUNSTATE2_DATA).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return FAIL, f"{RUNSTATE2_DATA} 不存在或打不开（新一轮盲做的数据还没交）"
+    problem = _case_problem(cases, RUNSTATE2_DATA)
+    if problem:
+        return FAIL, problem
     try:
         report = (Path(root) / RUNSTATE2_REPORT).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return FAIL, f"{RUNSTATE2_REPORT} 不存在或打不开（新一轮盲做的报告还没交）"
-    prev_n = RUNSTATE2_PREV_N
     try:
         found = _one_line((Path(root) / RUNSTATE2_PREV).read_text(encoding="utf-8"),
                           r"本轮独立答对：(\d+) 条（\d+(?:\.\d+)?%）")
-        if len(found) == 1:
-            prev_n = int(found[0])
     except (OSError, UnicodeDecodeError):
-        pass
+        return FAIL, f"{RUNSTATE2_PREV} 不存在或打不开，读不到上一轮的条数，查不了"
+    if len(found) != 1:
+        return FAIL, f"{RUNSTATE2_PREV} 里要有且只有一行“本轮独立答对：N 条（P%）”，读不到上一轮的条数，查不了"
+    prev_n = int(found[0])
     own = _one_line(report, r"本轮独立答对：(\d+) 条（\d+(?:\.\d+)?%）")
     if len(own) != 1:
         return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“本轮独立答对：N 条（P%）”"
