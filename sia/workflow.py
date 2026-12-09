@@ -252,6 +252,7 @@ def _advance(defn, h, item, request) -> dict | None:
 
 def decide(msg: dict, defn=None) -> dict:
     defn = defn or DEFAULT_DEFINITION
+    definition.check_executable(defn)
     item, request = msg.get("item"), msg.get("request", "")
     # 以提问结束的那一轮不算；回答交回后同一会话的那一轮才算。
     h = [e for e in (msg.get("history") or []) if "question" not in e]
