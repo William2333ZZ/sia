@@ -301,7 +301,7 @@ class FreshCopyTest(VersionTestCase):
 
 # ====================================================================== 验收 6：只读查询接口
 
-FIELDS = {"version", "installed_at", "summary", "cost_usd", "current"}
+FIELDS = {"version", "installed_at", "summary", "cost_usd", "current", "self_check"}  # self_check：#90
 
 
 class QueryTest(VersionTestCase):

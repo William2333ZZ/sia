@@ -31,9 +31,17 @@ def make_kernel_repo(root: Path) -> Path:
         subprocess.run([*GIT, "-C", str(repo), "add", "-A"], check=True)
         subprocess.run([*GIT, "-C", str(repo), "commit", "-q", "-m", tag], check=True)
         subprocess.run([*GIT, "-C", str(repo), "tag", tag], check=True)
+    # 两份内核放给实例看的只读文件也不一样（正式运行里 seed-launch-6 → 7 就是这样）：
+    # 第一份没有 ADR-0019，第二份加了它、还改了 ADR-0006。
+    adr19 = repo / "docs" / "adr" / "0019-kernel-copies-travel-with-each-run.md"
+    kept19 = adr19.read_text()
+    adr19.unlink()
     commit("v1")
     with open(repo / "kernel" / "records.py", "a") as f:
         f.write("\n# 第二份内核（测试）\n")
+    adr19.write_text(kept19)
+    with open(repo / "docs" / "adr" / "0006-kernel-isolation-by-os-sandbox.md", "a") as f:
+        f.write("\n第二份内核补的一段（测试）。\n")
     commit("v2")
     f = repo / "kernel" / "kernels.py"
     f.write_text(f.read_text().replace("\nSTATE_FORMAT = 1\n", "\nSTATE_FORMAT = 2\n"))
@@ -116,8 +124,9 @@ class RollingSwitch(Case):
         self.assertIn("不用停工", r.stdout)
         v2 = self.kernel_id("v2")
         self.home.file_and_approve(title="二")
-        self.wait_for(lambda: self.attempt(2).get("status") == "succeeded"
-                      and self.attempt(1).get("status") == "succeeded", "两次 Run 都完成")
+        # 做完审查时状态已经是 succeeded、还要排队换上（phase 不是 done），这时叫停会停在换上前面。
+        self.wait_for(lambda: all(self.attempt(n).get("status") == "succeeded" and self.attempt(n).get("phase") == "done"
+                                  for n in (1, 2)), "两次 Run 都完成")
         out = self.finish(p)
         a1, a2 = self.attempt(1), self.attempt(2)
         self.assertEqual((a1["kernel"], a2["kernel"]), (v1, v2))
@@ -129,6 +138,40 @@ class RollingSwitch(Case):
         self.assertTrue(self.home.events("workers_adopted"))
         self.assertTrue(self.home.events("version_installed"))  # 两次做的是同一处改动：后完成的那次没有新东西要换上
         self.assertIn("已叫停", out)
+
+    def stopped_on_v1_then_resumed_on_v2(self, keep_record: bool) -> dict:
+        """在第一份内核下开工、停在半路；换成第二份内核后续做，而且续做走的是第二份内核的代码
+        （去掉开工时记的内核，模拟早于 #88 开工的 Run——正式运行里 a-0073 就是这样）。"""
+        self.configure(sleep=3)
+        self.assertEqual(self.switch("v1", "--repo", str(self.repo)).returncode, 0)
+        self.home.file_and_approve(title="一")
+        p = self.serve_in_background()
+        self.wait_for(lambda: self.home.events("call_started"), "动手方开工")
+        self.finish(p)
+        a = self.attempt(1)
+        self.assertEqual(a["status"], "stopped")
+        a.pop("kernel", None)
+        if not keep_record:
+            a.pop("kernel_visible", None)
+        (self.home.kernel / "state" / "attempts" / f"{a['id']}.json").write_text(json.dumps(a, ensure_ascii=False))
+        self.assertEqual(self.switch("v2").returncode, 0)
+        v2 = self.home.kernel / "kernels" / self.kernel_id("v2")
+        r = subprocess.run([str(v2 / "bin" / "sia"), "--home", str(self.home.path), "resume"],  # 正式运行就是这样：sia-run 换成新代码后续做
+                           capture_output=True, text=True, timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        code = [e["code"] for e in self.home.events("worker_code") if e["attempt"] == a["id"]]
+        self.assertTrue(code[-1].endswith(f"/kernels/{self.kernel_id('v2')}"), code)
+        return self.attempt(1)
+
+    def test_kernel_files_changed_by_the_switch_are_not_counted_against_the_run(self):
+        a = self.stopped_on_v1_then_resumed_on_v2(keep_record=True)
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertFalse(self.home.events("kernel_files_handed_back"))
+
+    def test_run_started_before_the_record_uses_its_stored_starting_point(self):
+        a = self.stopped_on_v1_then_resumed_on_v2(keep_record=False)
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertFalse(self.home.events("kernel_files_handed_back"))
 
     def test_back_returns_to_the_previous_kernel(self):
         self.configure()
@@ -161,7 +204,7 @@ class DrainWhenFormatsDiffer(Case):
         self.assertIn("改走排空", r.stdout)
         self.assertIn("第 1 次", r.stdout)
         self.home.file_and_approve(title="二")
-        self.wait_for(lambda: self.attempt(2).get("status") == "succeeded", "第二次 Run 完成", timeout=180)
+        self.wait_for(lambda: self.attempt(2).get("status") == "succeeded" and self.attempt(2).get("phase") == "done", "第二次 Run 完成", timeout=180)
         self.finish(p)
         a1, a2 = self.attempt(1), self.attempt(2)
         self.assertEqual((a1["kernel"], a2["kernel"]), (self.kernel_id("v1"), self.kernel_id("v3")))
@@ -205,8 +248,9 @@ class ConfigReloadWithoutRestart(Case):
         (self.home.kernel / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
         self.wait_for(lambda: self.home.events("config_reloaded"), "派活进程重读配置")
         self.home.file_and_approve(title="二")
-        self.wait_for(lambda: self.attempt(2).get("status") == "succeeded"
-                      and self.attempt(1).get("status") == "succeeded", "两次 Run 都完成")
+        # 做完审查时状态已经是 succeeded、还要排队换上（phase 不是 done），这时叫停会停在换上前面。
+        self.wait_for(lambda: all(self.attempt(n).get("status") == "succeeded" and self.attempt(n).get("phase") == "done"
+                                  for n in (1, 2)), "两次 Run 都完成")
         self.finish(p)
         self.assertEqual(self.attempt(1)["programs"], {"implementer": "fake", "reviewer": "fake"})
         self.assertEqual(self.attempt(2)["programs"], {"implementer": "fake-codex", "reviewer": "fake-codex"})
