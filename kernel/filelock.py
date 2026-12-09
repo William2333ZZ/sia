@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import stat
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -30,3 +31,28 @@ def replace_text(path: Path, text: str) -> None:
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(text)
     tmp.replace(path)
+
+
+NOTE_MAX_BYTES = 1_000_000
+
+
+def read_note(root: Path, rel: str) -> str:
+    """读实例写在 root 下的一份说明。路径上任何一段是符号链接、或者最后那个不是普通文件，都当没有：
+    这些文字会进 PR 正文和给批准人的摘要，不能让实例借一个链接把别处的文件带出去。"""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    fds = []
+    try:
+        fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY))
+        *dirs, name = rel.split("/")
+        for part in dirs:
+            fds.append(os.open(part, flags | os.O_DIRECTORY, dir_fd=fds[-1]))
+        fds.append(os.open(name, flags | os.O_NONBLOCK, dir_fd=fds[-1]))
+        if not stat.S_ISREG(os.fstat(fds[-1]).st_mode):
+            return ""
+        with os.fdopen(fds.pop(), "rb") as f:
+            return f.read(NOTE_MAX_BYTES).decode("utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    finally:
+        for fd in fds:
+            os.close(fd)
