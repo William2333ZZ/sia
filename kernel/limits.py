@@ -3,10 +3,12 @@
 内核配置放在 SIA 主目录的 kernel/config.json，由用户本人填写；SIA 的编排部分和
 智能体都写不到这里（沙箱的写规则把整个内核存储列为受保护位置）。
 
-三项资源上限必填，不提供默认值（规格 #1 验收条件 10）：
-- per_attempt_usd：每次尝试的花费上限（美元）；
-- per_attempt_minutes：每次尝试的时长上限（分钟，只算真正在跑的时间，叫停期间不算）；
-- total_usd：所有尝试加起来的累计花费上限（美元）。
+两项资源上限必填，不提供默认值（规格 #1 验收条件 10）：
+- per_attempt_usd：每次尝试的花费上限（美元，按公开价折算的兜底数）；
+- per_attempt_minutes：每次尝试的时长上限（分钟，只算真正在跑的时间，叫停期间不算）。
+
+累计花费上限 total_usd 已经去掉（ADR-0021）：正常干活不该撞闸，无人值守靠派活闸（kernel/gates.py）。
+旧配置里有它不报错，忽略，并在 `sia status` 里提示。
 """
 
 from __future__ import annotations
@@ -19,8 +21,8 @@ from pathlib import Path
 REQUIRED = {
     "per_attempt_usd": ("每次尝试的花费上限", "美元，例如 5"),
     "per_attempt_minutes": ("每次尝试的时长上限", "分钟，例如 60"),
-    "total_usd": ("累计花费上限", "美元，所有尝试加起来，例如 50"),
 }
+RETIRED = {"total_usd": "累计花费上限 total_usd 已经去掉（ADR-0021），内核忽略它；可以从配置里删掉。"}
 
 # 单次智能体调用的超时。它不是三项资源上限之一，所以给内核默认值；用户可以在配置里
 # 用 call_timeout_seconds 改。每次调用的实际超时还会被"剩余时长"截短。
@@ -38,7 +40,6 @@ class ConfigError(Exception):
 class Limits:
     per_attempt_usd: Decimal
     per_attempt_seconds: Decimal
-    total_usd: Decimal
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,10 @@ class KernelConfig:
     parallel_attempts: int = 1
     # 按套餐设的上限（#38，kernel/plan_usage.py）：{程序: PlanLimit}。不写用默认值，所以总有上限。
     plan_limits: dict | None = None
+    # 派活闸（ADR-0021）：一家程序最近连着几次 Run 没做成就暂停给它派新活。
+    pause_after_failures: int = 5
+    # 旧配置里还写着、内核已经不用的项：{键: 给人看的提示}。
+    retired: tuple = ()
 
 
 def _positive(value) -> Decimal | None:
@@ -93,13 +98,19 @@ def load(path: Path) -> KernelConfig:
     if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
         raise ConfigError(f"SIA 没有启动：内核配置 {path} 里的并行数 parallel_attempts 写的是 {parallel!r}，"
                           "必须是 1 或更大的整数（1 就是一次只做一次尝试）。")
+    streak = raw.get("pause_after_failures", 5)
+    if isinstance(streak, bool) or not isinstance(streak, int) or streak < 1:
+        raise ConfigError(f"SIA 没有启动：内核配置 {path} 里的 pause_after_failures 写的是 {streak!r}，"
+                          "必须是 1 或更大的整数（一家程序连着几次 Run 没做成就暂停给它派新活）。")
     return KernelConfig(
-        limits=Limits(values["per_attempt_usd"], values["per_attempt_minutes"] * 60, values["total_usd"]),
+        limits=Limits(values["per_attempt_usd"], values["per_attempt_minutes"] * 60),
         agent=agent,
         call_timeout_seconds=float(timeout) if timeout else float(DEFAULT_CALL_TIMEOUT_SECONDS),
         sia_code_dir=Path(code_dir) if code_dir else None,
         parallel_attempts=parallel,
         plan_limits=_plan_limits(raw),
+        pause_after_failures=streak,
+        retired=tuple(RETIRED[key] for key in RETIRED if key in limits),
     )
 
 
