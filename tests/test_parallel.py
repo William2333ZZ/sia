@@ -153,7 +153,7 @@ class IndependentItems(Case):
 class SamePlace(Case):
     def test_both_changes_or_the_later_one_fails_with_a_reason_never_a_silent_loss(self):
         self.home.setup({1: impl_writes({"sia/shared.py": "WHO = 'one'\n"}, sleep=0.5),
-                         2: impl_writes({"sia/shared.py": "WHO = 'two'\n"}, sleep=2)}, parallel=2)
+                         2: impl_writes({"sia/shared.py": "WHO = 'two'\n"}, sleep=6)}, parallel=2)
         self.approve(2)
         self.serve()
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
