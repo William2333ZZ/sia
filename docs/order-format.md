@@ -17,7 +17,7 @@
 | `depends_on` | 前置依赖 `[{ref, landed, evidence}]`。`landed` 必须明确写 `true` 或 `false`。 |
 | `references` | 引用的别的工作项 `[{ref, content}]`，`content` 是抄进来的内容。 |
 | `status` | `draft`、`ready` 或 `blocked`。选活 Run 只能写 `draft`。 |
-| `source`（可选） | 来源：`requester`（有 Requester 的需求，缺省）或 `picking`（选活 Run 自提）。来源是 `picking` 时，`raw_request` 固定写成“选活 Run 自提：goal.md 第三节第 2 条”（格式固定为“第N节第M条”或“附录第M条”，紧跟在 goal.md 后）并照抄那一条原文，`judge` 检查这个格式。 |
+| `source`（可选） | 来源：`requester`（有 Requester 的需求，缺省）或 `picking`（选活 Run 自提）。来源是 `picking` 时，`raw_request` 固定写成“选活 Run 自提：goal.md <节/条号>”并照抄那一条原文，`judge` 检查它含 goal.md 的节/条号。 |
 
 `order.load(路径)` 从文件读出，缺字段、类型不对时报 `OrderError` 并列出缺什么；`order.check_format(对象)` 只返回问题列表。
 

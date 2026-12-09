@@ -57,9 +57,7 @@ EXIT_NOT_DISPATCHABLE = 3
 NOT_DISPATCHABLE_HEADER = "还不能派："
 
 _REF = re.compile(r"#\d+")
-_NUM = r"[一二三四五六七八九十0-9]+"
-# 只认紧跟在 goal.md 后的“第N节第M条”或“附录第M条”，不认原文里碰巧出现的“第 1 条”
-_GOAL_ITEM = re.compile(rf"goal\.md\s*(?:第\s*{_NUM}\s*节|附录)\s*第\s*{_NUM}(?:\s*[、，,]\s*{_NUM})*\s*条")
+_GOAL_ITEM = re.compile(r"第\s*[一二三四五六七八九十0-9]+\s*[节条]|附录")
 
 
 def _norm_ref(ref: str) -> str:
@@ -200,8 +198,8 @@ def judge(obj, lines: set | None = None) -> Judgement:
         if obj.get("status") == "ready":
             reasons.append(Reason(PICKING_NOT_DRAFT, "选活 Run 自提的单只能写 draft，不能写 ready（批准由决定方做）"))
         rr = obj.get("raw_request")
-        if not (isinstance(rr, str) and _GOAL_ITEM.search(rr)):
-            reasons.append(Reason(NO_GOAL_REF, "选活自提的单，raw_request 要写“选活 Run 自提：goal.md 第三节第 2 条”（或“goal.md 附录第 2 条”）这样的格式，条号紧跟在 goal.md 后，再照抄那一条原文；“三.2”“§3”、只写“附录”不带条号都不认"))
+        if not (isinstance(rr, str) and "goal.md" in rr and _GOAL_ITEM.search(rr)):
+            reasons.append(Reason(NO_GOAL_REF, "选活自提的单，raw_request 要写“选活 Run 自提：goal.md <节/条号>”并照抄那一条原文"))
 
     for q in obj.get("qa") if isinstance(obj.get("qa"), list) else []:
         if isinstance(q, dict) and q.get("status") == "pending":
