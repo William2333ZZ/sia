@@ -2,7 +2,7 @@
 
 内核配置 decision_maker.triage 按两类事各设一档：{"labels": 档, "questions": 档}，
 labels 是批不批后续单（ready-for-agent），questions 是 Run 中途的提问；每类 off / shadow / on，默认都 off。
-只写一个字符串时两类同档。一致率统计也按两类分开（真实基准：提问类盲答只答对 1/14，批单类高得多）。各档：
+只写一个字符串时两类同档。一致率统计也按两类分开（真实基准：提问类盲答独立答对 0/14，批单类高得多）。各档：
 - off：现状。所有事都进决定方的命令行待办，分诊 Agent 不参与。
 - shadow：只给建议。分诊 Agent 对每一项先给出决定、引用的规则和理由，记下来，并显示在待办那一项旁边；
   仍由决定方拍板。决定方答复后，内核记下最终决定、和建议是否一致。`sia triage` 看累计一致率和分歧清单，
@@ -34,7 +34,7 @@ import re
 from kernel import filelock
 from kernel.decision import CommandLineDecisionMaker
 from kernel.limits import ConfigError
-from kernel.records import brief, now
+from kernel.records import brief, now, sentence_around
 
 MODES = ("off", "shadow", "on")
 CATEGORY = {"approval": "labels", "question": "questions"}  # 记录里的 kind → 配置里的类别
@@ -76,11 +76,21 @@ HUMAN_WORDS = {
 
 def words_hit(text: str) -> str:
     """按字面筛出的、必须上交给人的类别（第一个命中的）；没有返回空串。宁可多上交。"""
+    hits = screen_hits(text)
+    return hits[0]["category"] if hits else ""
+
+
+def screen_hits(text: str) -> list[dict]:
+    """字面筛查的每一处命中：{"category", "word", "sentence"}（每类取第一处）。用来攒样本、以后再收窄词表。"""
     low = text.lower()
+    out = []
     for category, patterns in HUMAN_WORDS.items():
-        if any(re.search(p, low) for p in patterns):
-            return category
-    return ""
+        found = [m for p in patterns for m in [re.search(p, low)] if m]
+        if found:
+            m = min(found, key=lambda m: m.start())
+            out.append({"category": category, "word": text[m.start():m.end()],
+                        "sentence": sentence_around(text, m.start(), m.end())})
+    return out
 
 
 DECISION_PLAIN = {"approve": "批准", "reject": "不批", "answer": "回答", "escalate": "上交给人", "merge": "并入"}
@@ -230,9 +240,10 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         if rec:
             return rec
         aid = attempt["id"] if attempt else key.split(":")[0]
-        hit = words_hit(screen)
+        hits = screen_hits(screen)
+        hit = hits[0]["category"] if hits else ""
         entry = {"key": key, "attempt": aid, "kind": kind, "issue": issue, "mode": self.modes[CATEGORY[kind]],
-                 "matter": matter[:3000], "proposal": None,
+                 "matter": matter[:3000], "proposal": None, "screen_hits": hits,
                  "human_only": escalate or (f"{HUMAN_CATEGORIES[hit]}，这类由人决定" if hit else "")}
         cap = self.spec.get("max_per_run", DEFAULT_MAX_PER_RUN)
         used = sum(1 for i in self.records() if i.get("attempt") == aid and "raw" in i)
@@ -380,11 +391,13 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
     def _stats_labels(self, recs: list[dict]) -> list[str]:
         if not recs:
             return ["- 还没有处理过。"]
-        compared = [r for r in recs if r.get("agree") is not None]
-        same = [r for r in compared if r["agree"]]
-        differ = [r for r in compared if not r["agree"]]
+        compared = [r for r in recs if self.agreed(r) is not None]
+        same = [r for r in compared if self.agreed(r)]
+        differ = [r for r in compared if not self.agreed(r)]
+        fixed = [r for r in compared if r.get("corrected")]
         up, missing, bad, auto = self._counts(recs)
         rate = f"（一致率 {len(same) * 100 // len(compared)}%）" if compared else ""
+        rate += f"（其中 {len(fixed)} 件是你更正过的）" if fixed else ""
         lines = [f"- 一共 {len(recs)} 件；它给了决定、你也答了的 {len(compared)} 件里，和你一致 {len(same)} 件{rate}，"
                  f"不一致 {len(differ)} 件；",
                  f"- 它上交给人的 {len(up)} 件；说缺材料的 {len(missing)} 件；没给出可用决定的 {len(bad)} 件；"
@@ -395,8 +408,43 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
                 lines.append(f"  【分诊 {r['number']}】{'#' + str(r['issue']) + ' ' if r.get('issue') else ''}"
                              f"它：{r['proposal']['decision_text']}（{r['proposal']['rule']}）；"
                              f"你：{DECISION_PLAIN[r['final']['decision']]}"
-                             + (f"（{brief(r['final']['note'], 100)}）" if r['final'].get('note') else ""))
-        return lines + self._missing_lines(missing)
+                             + (f"（{brief(r['final']['note'], 100)}）" if r['final'].get('note') else "")
+                             + self._corrected_text(r))
+        if fixed:
+            lines.append("  你更正过的：")
+            lines += [f"  【分诊 {r['number']}】改记为{'一致' if r['corrected']['agree'] else '不一致'}"
+                      f"（原来记的是{'一致' if r.get('agree') else '不一致' if r.get('agree') is not None else '没比'}）："
+                      f"{brief(r['corrected']['note'], 100)}" for r in fixed]
+        return lines + self._missing_lines(missing) + self._hits_lines(recs)
+
+    @staticmethod
+    def agreed(r: dict) -> bool | None:
+        """这一件和决定方一致不一致：决定方用 `sia triage-note` 更正过的，以更正为准。"""
+        return r["corrected"]["agree"] if r.get("corrected") else r.get("agree")
+
+    @staticmethod
+    def _corrected_text(r: dict) -> str:
+        return "（已更正）" if r.get("corrected") else ""
+
+    @staticmethod
+    def _hits_lines(recs: list[dict]) -> list[str]:
+        hit = [r for r in recs if r.get("screen_hits")]
+        if not hit:
+            return []
+        lines = [f"  字面筛查命中（共 {len(hit)} 件，最近 10 件；命中的词和所在的句子）："]
+        for r in hit[-10:]:
+            lines += [f"  【分诊 {r['number']}】{'#' + str(r['issue']) + ' ' if r.get('issue') else ''}"
+                      f"「{h['word']}」（{h['category']}）：{h['sentence']}" for h in r["screen_hits"]]
+        return lines
+
+    def correct(self, number: int, agree: bool, note: str) -> dict:
+        """决定方的 `sia triage-note <编号> agree|disagree "原因"`：更正某一件的对照结果。"""
+        rec = next((r for r in self.records() if r["number"] == number), None)
+        if rec is None:
+            raise ConfigError(f"没有分诊记录第 {number} 件（`sia triage` 里有一览）。")
+        if not rec.get("final") or rec["final"].get("by") != "human":
+            raise ConfigError(f"第 {number} 件还没有你的决定，没有对照结果可更正。")
+        return self.update(number, corrected={"agree": agree, "note": note, "at": now()})
 
     def _stats_questions(self, recs: list[dict]) -> list[str]:
         if not recs:
@@ -411,8 +459,9 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
             lines.append("  对照（最近 10 件）：")
             for r in asked[-10:]:
                 mine = r["proposal"]["decision_text"] if r.get("proposal") else f"（没有可用答复：{r.get('problem', '')}）"
-                lines.append(f"  【分诊 {r['number']}】它：{brief(mine, 100)}；你：{brief(r['final']['note'], 100)}")
-        return lines + self._missing_lines(missing)
+                lines.append(f"  【分诊 {r['number']}】它：{brief(mine, 100)}；你：{brief(r['final']['note'], 100)}"
+                             + (f"；你更正为{'一致' if r['corrected']['agree'] else '不一致'}" if r.get("corrected") else ""))
+        return lines + self._missing_lines(missing) + self._hits_lines(recs)
 
 
 def doc_text(path) -> str | None:

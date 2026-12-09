@@ -57,6 +57,10 @@ def main(argv: list[str]) -> int:
     sub.add_parser("inbox", help="看等你回答或批准的事项")
     sub.add_parser("unpause", help="连续没做成而暂停派活的程序，看过原因后恢复派活")
     sub.add_parser("triage", help="分诊 Agent 和你的累计一致率、分歧清单")
+    st = sub.add_parser("triage-note", help="更正某一件的对照结果（以更正为准，标明更正过）")
+    st.add_argument("number", type=int, help="分诊记录的编号（sia triage 里的【分诊 N】）")
+    st.add_argument("verdict", choices=("agree", "disagree"), help="改记为一致 / 不一致")
+    st.add_argument("text", nargs="?", default="", help="更正的原因")
     so = sub.add_parser("overrule", help="改判分诊 Agent 直接定了的一件")
     so.add_argument("number", type=int, help="分诊 Agent 的编号（sia inbox 末尾的一览里）")
     so.add_argument("text", nargs="?", default="", help="改判的原因")
@@ -109,6 +113,8 @@ def main(argv: list[str]) -> int:
         code = 0 if not publish.pending_text(kernel) else 3
     elif args.cmd in ("resume", "abandon"):
         code, report = getattr(kernel, args.cmd)(args.number)
+    elif args.cmd == "triage-note":
+        code, report = kernel.triage_note(args.number, args.verdict == "agree", args.text)
     elif args.cmd == "overrule":
         code, report = kernel.overrule(args.number, args.text)
     elif args.cmd in ("answer", "accept", "reject"):

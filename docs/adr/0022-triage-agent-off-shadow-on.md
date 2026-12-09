@@ -57,7 +57,7 @@ SIA 自己写了决定规则（docs/agents/decision-policy.md，规则 A–M）�
 
 ## 附：两类事分开设档
 
-真实基准（docs/research/triage-bench-questions.md）：14 次真实的 Run 中途提问，分诊 Agent 盲答能独立答对的只有 1 条，
+真实基准（docs/research/triage-bench-questions.md）：14 次真实的 Run 中途提问，分诊 Agent 盲答能独立答对的是 0 条（第 13 条是角色说明里的示例原案，不算数），
 其余是上交或缺材料（没有自信答错的）；批不批后续单的成绩高得多。所以两类分开设档：
 `decision_maker.triage` 写成 `{"labels": 档, "questions": 档}`，labels 是批不批后续单，questions 是 Run 中途提问，
 各自 off / shadow / on，默认都 off；只写一个字符串时两类同档（兼容）。`sia triage` 的一致率和各项计数也按两类分开。
@@ -82,3 +82,12 @@ SIA 自己写了决定规则（docs/agents/decision-policy.md，规则 A–M）�
 - #379：提出后续单、锁定或重新锁定工作项时，内核扫一遍正文。要求改受保护路径（ownership.is_kernel：
   kernel/、bin/、tests/、docs/adr/0001–0015 等），或要求读内核源码、在真实入口下确认的，就在单上留言、
   在决定方的报告里提醒，并在待批准的那一项里标出来。只提醒，不改单。
+
+## 附：内核提醒递给分诊 Agent；字面筛查留样本；对照结果可更正
+
+- suggest_label 时正文有内核提醒（#379）的，原样写进给分诊 Agent 的材料（正式运行 #403：它看不到提醒，建议范围过宽）。
+- 字面筛查每次命中，都记下命中的词和它所在的句子：分诊记录里的 screen_hits，`sia triage` 末尾列出最近的；
+  选活草稿记在这一轮结果里（`sia status` 的选活结果可见），事件 screen_hit。词表先不改，攒够样本再定怎么收窄
+  （正式运行 #382、#402 两例误拦）。
+- `sia triage-note <编号> agree|disagree "原因"`：决定方更正某一件的对照结果（例如 reject 后另开替代单、其实决定一样），
+  统计以更正为准并标明更正过。
