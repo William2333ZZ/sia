@@ -37,6 +37,12 @@ PHASE_PLAIN = {
     "done": "收尾",
 }
 
+
+def phase_plain(a: dict) -> str:
+    if a.get("in_line"):  # 做完审查，排队等着走"合并 → 检查 → 换上"（#39 补充）
+        return "排队等换版本"
+    return PHASE_PLAIN.get(a.get("phase"), a.get("phase") or "干活")
+
 ROLE_PLAIN = {"implementer": "动手方", "reviewer": "把关方"}
 
 OUTCOME_PLAIN = {
@@ -94,7 +100,7 @@ def summary_text(attempts: list[dict]) -> str:
     running = [a for a in attempts if a["status"] == "running"]
     if len(running) > 1:  # 几次尝试同时进行（ADR-0016）
         parts[-1:-1] = [f"现在同时在进行 {len(running)} 次尝试：" + "、".join(
-            f"第 {a['number']} 次（{PHASE_PLAIN.get(a.get('phase'), '干活')}）" for a in running) + "。"]
+            f"第 {a['number']} 次（{phase_plain(a)}）" for a in running) + "。"]
     for a in attempts:
         parts += [attempt_text(a), ""]
     return "\n".join(parts)
@@ -111,7 +117,7 @@ def attempt_text(a: dict) -> str:
              f"- 要做的改进：{a['request']}",
              f"- 结果：{STATUS_PLAIN[a['status']]}"]
     if a["status"] == "running" and a.get("phase"):
-        lines.append(f"- 进行到：{PHASE_PLAIN.get(a['phase'], a['phase'])}")
+        lines.append(f"- 进行到：{phase_plain(a)}")
     if a.get("reason"):
         lines.append(f"- 说明：{a['reason']}")
     old = "" if a.get("cost_basis") == COST_BASIS or not a["calls"] else OLD_COST_NOTE
