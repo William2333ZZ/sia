@@ -513,12 +513,15 @@ def decide(msg: dict, defn=None) -> dict:
     return _implementer(h, r, item, defn, request, last.get("role") or IMPLEMENTER, legacy)
 
 
+def _wrapup_start(h: list[dict]) -> int | None:
+    """进入收尾的位置：第一条 step 以 wrapup: 开头的记录；还没进收尾返回 None。"""
+    return next((i for i, e in enumerate(h) if str(e.get("step", "")).startswith("wrapup:")), None)
+
+
 def _wrapup(h: list[dict]) -> str:
     """进入收尾阶段后返回判定（"ok"/"fail"），否则返回空串。"""
-    for e in h:
-        if e.get("step", "").startswith("wrapup:"):
-            return e["step"].split(":", 1)[1]
-    return ""
+    i = _wrapup_start(h)
+    return "" if i is None else h[i]["step"].split(":", 1)[1]
 
 
 def _skill_request(role: str, r: dict, allow: tuple | None = None) -> dict | None:
@@ -553,7 +556,7 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
         if ok and reviews and (reviews[-1].get("result") or {}).get("verdict") != "pass":
             # 最近一次审查没通过，动手方没修复、没再交审查就报 done：不能当作通过收尾。
             return _next(REVIEWER, "wrapup:fail",
-                         WRAPUP.format(verdict="不通过（最近一次审查未通过，动手方没有修复或再交审查就收尾了）"), True)
+                         _wrapup_prompt("不通过（最近一次审查未通过，动手方没有修复或再交审查就收尾了）", False), True)
         if legacy and any(e.get("role") == REVIEWER for e in h):
             return _next(REVIEWER, "wrapup:" + ("ok" if ok else "fail"),
                          _wrapup_prompt("通过，动手方已收尾" if ok else "动手方放弃了", ok), True)
@@ -657,7 +660,8 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
 def _pending_followups(h: list[dict]) -> dict | None:
     """把关方判通过时带的 followups 合成一张 issue（只提一次）；没有或已提过就返回 None。"""
     res: dict = {}
-    for e in h:
+    start = _wrapup_start(h)
+    for e in h if start is None else h[:start]:  # 进了收尾之后把关方的回复不算审查结论
         if _conclusion(e) and (e.get("result") or {}).get("verdict") == "pass":
             res = e.get("result") or {}
     items = res.get("followups")

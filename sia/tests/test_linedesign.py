@@ -144,6 +144,51 @@ class CheckBad(unittest.TestCase):
         text = self.assertProblem(d)
         self.assertIn("2 个问题", text)
 
+    def test_wrapup_node_not_a_string_is_reported_not_crash(self):
+        for bad in (["work"], {"id": "work"}, 3, None):
+            d = variant(wrapup={"node": bad})
+            text = self.assertProblem(d, "wrapup", "智能体节点的 id")
+            self.assertNotIn("整份定义", text)
+        d = variant(wrapup={"node": "work", "requests": [["skill"]]})
+        self.assertProblem(d, "wrapup", "requests")
+
+    def test_gate_op_unhashable_does_not_crash(self):
+        d = variant(after=[])
+        d["nodes"].append({"id": "g", "kind": "gate", "role": "x", "needs": ["rev"], "op": ["open_pr"]})
+        self.assertProblem(d, "闸门操作", "op")
+
+    def test_parse_errors_never_fall_into_the_generic_bucket(self):
+        # 每条 parse 规则都带位置和改法：check 的输出里不再出现“整份定义：节点 …”
+        cases = [
+            node(variant(), 0, brief=3),
+            node(variant(), 0, produces=["a", "a"]),
+            variant(name=3),
+            variant(purpose=3),
+            node(variant(), 0, id=None),
+            node(variant(), 0, kind="gate", op="open_pr", params=[1]),
+            node(variant(), 0, kind="gate", op="open_pr", params={"title": "x"}),
+            node(variant(), 0, kind="gate", op="review_copy", params={"a": "b.c"}),
+            variant(wrapup=[1]),
+            variant(wrapup={"node": "work", "role": 3}),
+            variant(wrapup={"node": "work", "skills": [1]}),
+            variant(wrapup={"node": "work", "skills": ["nope"]}),
+            node(variant(), 0, station=3),
+            node(variant(), 0, needs="x"),
+        ]
+        for d in cases:
+            text, code = run_check(d)
+            self.assertEqual(code, 1, text)
+            self.assertNotRegex(text, r"整份定义：节点")
+            self.assertNotIn("照这句话改", text)
+
+    def test_every_definition_error_carries_where_and_fix(self):
+        from sia import definition
+        for d in (node(variant(), 0, brief=3), variant(name=3), variant(wrapup={"node": ["work"]}),
+                  node(variant(), 0, max_reworks=-1)):
+            with self.assertRaises(definition.DefinitionError) as cm:
+                definition.parse(d)
+            self.assertTrue((cm.exception.where or cm.exception.node) and cm.exception.fix, str(cm.exception))
+
     def test_not_json_and_missing_file(self):
         text, code = run_check("{oops")
         self.assertEqual(code, 1)
