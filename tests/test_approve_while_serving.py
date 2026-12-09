@@ -129,6 +129,54 @@ class DispatcherRestart(Case):
         self.assertEqual((files["sia/one.py"], files["sia/two.py"]), ("A = 1\n", "B = 2\n"))
 
 
+class LandingInLine(Case):
+    """做完审查的尝试排队走"合并 → 候选检查 → 防砖化检查 → 换上"，一次一个（#39 补充）。"""
+
+    def slow_self_check(self, seconds: float) -> None:
+        cfg_file = self.home.kernel / "config.json"
+        cfg = json.loads(cfg_file.read_text())
+        cfg["agent"]["behaviors"]["implementer"]["turns"][0]["sleep"] = seconds
+        cfg_file.write_text(json.dumps(cfg, ensure_ascii=False))
+
+    def test_stop_reaches_attempts_waiting_in_line_and_resume_lands_them(self):
+        self.home.setup({n: impl_writes({f"sia/s{n}.py": f"X = {n}\n"}) for n in (1, 2)}, parallel=2)
+        self.slow_self_check(5)
+        self.approve(2)
+        proc = self.home.background("serve", "--until-idle")
+        self.addCleanup(proc.kill)
+        self.home.wait_for(lambda: self.home.events("landing_queued"))
+        self.assertIn("排队等换版本", self.home.sia("status").stdout)
+        queued = self.home.events("landing_queued")[0]["attempt"]
+        self.assertEqual(self.home.sia("stop").returncode, 0)
+        out, err = proc.communicate(timeout=60)
+        self.assertEqual(proc.returncode, 3, out + err)
+        statuses = {a["id"]: a["status"] for a in self.home.attempts()}
+        self.assertEqual(statuses[queued], "stopped")
+        self.assertFalse(self.home.events("self_check_started") and any(
+            e["attempt"] == queued for e in self.home.events("self_check_started")))  # 排队时还没开始检查
+        self.assertFalse((self.home.kernel / "state" / "stop").exists())
+
+        self.slow_self_check(0)
+        r = self.home.sia("resume", timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 2)
+        files = self.home.running_files()
+        self.assertEqual((files["sia/s1.py"], files["sia/s2.py"]), ("X = 1\n", "X = 2\n"))
+        self.assertEqual(len([e for e in self.home.events("self_check_started") if e["attempt"] == queued]), 1)
+
+    def test_a_holder_that_died_does_not_block_the_line(self):
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        self.home.setup({1: impl_writes({"sia/one.py": "A = 1\n"})}, parallel=2)
+        line = self.home.kernel / "state" / "landing.json"
+        line.parent.mkdir(parents=True, exist_ok=True)
+        line.write_text(json.dumps([{"attempt": "a-9999", "pid": dead.pid}]))
+        self.approve(1)
+        r = self.serve()
+        self.assertIn("这一轮完成：#1", r.stdout)
+        self.assertEqual(json.loads(line.read_text()), [])
+
+
 class GitHubBlips(Case):
     def test_two_failures_then_success_serve_finishes_normally(self):
         for parallel in (None, 2):

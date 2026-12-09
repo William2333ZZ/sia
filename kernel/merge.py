@@ -68,38 +68,54 @@ def merge_trees(base: Path, ours: Path, theirs: Path, dest: Path) -> list[str]:
     return conflicts
 
 
-def overwritten(first_base: Path, current: Path, original: Path, candidate: Path) -> list[str]:
+def lost_lines(first_base: Path, current: Path, original: Path, candidate: Path) -> dict[str, list[str]]:
     """别的尝试在这次尝试出发之后换上的改动（first_base → current），在 candidate 里有没有被盖掉。
 
     original 是这次尝试最初交出的候选版本，用来认出它自己本来改了哪些文件：
     - 它本来没碰的文件，candidate 里必须和 current 一模一样；
     - 两边都改了的文件，别的尝试加进来的每一行都必须还在（删掉的文件必须还是删掉的）。
-    返回被盖掉的路径。"""
+    返回 {路径: 不见了的那些行的原文}（整个文件的情况用一句括号里的说明代替行）。"""
     b, c, o, cand = files(first_base), files(current), files(original), files(candidate)
     ours = changed(b, o)
-    lost = []
+    lost: dict[str, list[str]] = {}
     for rel in sorted(changed(b, c)):
-        if rel not in ours:
-            if cand.get(rel) != c.get(rel):
-                lost.append(rel)
-        elif c.get(rel) is None:
+        if c.get(rel) is None:
             if cand.get(rel) is not None:
-                lost.append(rel)
-        elif cand.get(rel) is None or not _lines_kept(b.get(rel) or b"", c[rel], cand[rel]):
-            lost.append(rel)
+                lost[rel] = ["（别的尝试删掉了这个文件，候选版本里它又回来了）"]
+        elif cand.get(rel) is None:
+            lost[rel] = ["（别的尝试改过的这个文件，在候选版本里整个不见了）"]
+        elif rel not in ours:
+            if cand[rel] != c[rel]:
+                lost[rel] = _missing(c[rel], cand[rel]) or ["（这个文件和新的运行版本不一样）"]
+        else:
+            missing = _missing_added(b.get(rel) or b"", c[rel], cand[rel])
+            if missing:
+                lost[rel] = missing
     return lost
 
 
-def _lines_kept(base: bytes, theirs: bytes, result: bytes) -> bool:
+def _missing(theirs: bytes, result: bytes) -> list[str]:
+    if not (_text(theirs) and _text(result)):
+        return ["（二进制文件和新的运行版本不一样）"]
+    have = Counter(result.decode().splitlines())
+    out = []
+    for line in theirs.decode().splitlines():
+        if line.strip() and have[line] <= 0:
+            out.append(line)
+        have[line] -= 1
+    return out
+
+
+def _missing_added(base: bytes, theirs: bytes, result: bytes) -> list[str]:
     if not all(_text(x) for x in (base, theirs, result)):
-        return theirs == result
+        return [] if theirs == result else ["（二进制文件和新的运行版本不一样）"]
     bl, tl = base.decode().splitlines(), theirs.decode().splitlines()
     added = Counter()
     for op, _, _, j1, j2 in difflib.SequenceMatcher(a=bl, b=tl, autojunk=False).get_opcodes():
         if op in ("insert", "replace"):
             added.update(tl[j1:j2])
     have = Counter(result.decode().splitlines())
-    return all(have[line] >= n for line, n in added.items() if line.strip())
+    return [line for line, n in added.items() if line.strip() and have[line] < n]
 
 
 def _text(data: bytes) -> bool:

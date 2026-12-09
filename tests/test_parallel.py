@@ -124,12 +124,13 @@ class IndependentItems(Case):
             a = next(x for x in self.home.attempts() if x["id"] == e["attempt"])
             self.assertIn(f"完成工作项 #{a['item']['number']}", e["change_note"])
             self.assertIn(f"完成工作项 #{a['item']['number']}", self.home.store().meta(e["version"])["change_note"])
-        # 后换上的几次是合到新运行版本上、重新过了检查和防砖化检查的。
+        # 后换上的几次是先合到当时的运行版本上、再检查的（#39 补充：排队走"合并 → 检查 → 换上"），
+        # 所以每次尝试只做一遍防砖化检查，不会被先换上的一次次插队。
         rebased = {e["attempt"] for e in self.home.events("candidate_rebased")}
         self.assertTrue(rebased)
-        for attempt in rebased:
-            self.assertGreaterEqual(len([e for e in self.home.events("self_check_started")
-                                         if e["attempt"] == attempt]), 2)
+        for attempt in ids:
+            self.assertEqual(len([e for e in self.home.events("self_check_started") if e["attempt"] == attempt]), 1)
+        self.assertTrue(self.home.events("landing_queued"))
         self.assertTrue(all(i["state"] == "closed" for i in self.home.gh.list_issues()))
 
     def test_status_shows_how_many_attempts_run_and_where_each_is(self):
@@ -187,6 +188,53 @@ class SamePlace(Case):
         self.assertTrue(self.home.events("candidate_rebased"))
 
 
+class MovedOthersLines(Case):
+    """别的尝试换上的行在候选里不见了（多半是有意挪走或改写）：交回动手方、由把关方逐条确认（#39 补充）。"""
+
+    def setup_moving(self, reviewer_confirms: bool) -> None:
+        moved = {"sia/shared.py": "A = 2\n", "sia/moved.py": "B = 1\n"}
+        two = impl_writes({"sia/shared.py": "A = 2\n"}, sleep=2)
+        two["when_prompt"] = {"合并冲突": impl_writes(moved), "别人的改动不见了": impl_writes(moved)}
+        review = reviewer_note(2)
+        if reviewer_confirms:
+            confirm = reviewer_note(2)
+            confirm["turns"][0]["write_files"] = {
+                **confirm["turns"][0]["write_files"],
+                "overwrite-check.md": "B = 1 挪到了 sia/moved.py，作用不变；A = 1 按本项要求有意改成 A = 2。"}
+            review["when_prompt"] = {"别人的改动不见了": confirm}
+        self.home.setup({1: impl_writes({"sia/shared.py": "A = 1\nB = 1\n"}, sleep=0.3), 2: two},
+                        reviewers={1: reviewer_note(1), 2: review}, parallel=2)
+        self.approve(2)
+
+    def test_lines_moved_with_the_reviewers_confirmation_land(self):
+        self.setup_moving(reviewer_confirms=True)
+        self.serve()
+        by_item = {a["item"]["number"]: a for a in self.home.attempts()}
+        self.assertEqual((by_item[1]["status"], by_item[2]["status"]), ("succeeded", "succeeded"))
+        files = self.home.running_files()
+        self.assertEqual((files["sia/shared.py"], files["sia/moved.py"]), ("A = 2\n", "B = 1\n"))
+        handed = self.home.events("overwrite_handed_back")
+        self.assertEqual([e["attempt"] for e in handed], [by_item[2]["id"]])
+        self.assertEqual(handed[0]["paths"], ["sia/shared.py"])
+        self.assertTrue(self.home.events("overwrite_confirmed"))
+        self.assertTrue(self.home.events("overwrite_accepted"))
+        # 交回的说明里列出了不见了的行，动手方和把关方都看得到。
+        for role in ("implementer", "reviewer"):
+            calls = [c for c in self.home.calls() if c["role"] == role
+                     and "别人的改动不见了" in json.dumps(c, ensure_ascii=False)]
+            self.assertTrue(calls, role)
+            self.assertIn("B = 1", json.dumps(calls[0], ensure_ascii=False))
+
+    def test_without_the_reviewers_confirmation_nothing_of_others_is_lost(self):
+        self.setup_moving(reviewer_confirms=False)
+        self.serve()
+        by_item = {a["item"]["number"]: a for a in self.home.attempts()}
+        self.assertEqual((by_item[1]["status"], by_item[2]["status"]), ("succeeded", "failed"))
+        self.assertIn("把关方也没有确认", by_item[2]["reason"])
+        self.assertEqual(self.home.running_files()["sia/shared.py"], "A = 1\nB = 1\n")
+        self.assertFalse(self.home.events("overwrite_accepted"))
+
+
 # ====================================================================== 合并后检查不过
 
 class MergedChecksFail(Case):
@@ -208,6 +256,31 @@ class MergedChecksFail(Case):
         rejected = [e for e in self.home.events("candidate_rejected") if e["attempt"] == by_item[2]["id"]]
         self.assertTrue(rejected)
         self.assertIn("test_flag_absent", rejected[-1]["reason"])
+        # 合得上但合并后检查没过：先交回动手方（#39 补充）。动手方在新运行版本上交回来的还是没过，
+        # 那就是它自己的改动不过检查（不再是合并造成的），按失败收尾。
+        handed = [e for e in self.home.events("merged_checks_failed") if e["attempt"] == by_item[2]["id"]]
+        self.assertEqual(len(handed), 1)
+
+    def test_handed_back_attempt_adjusts_to_the_new_version_and_lands(self):
+        test_absent = ("import importlib.util\nimport unittest\n\n\nclass Absent(unittest.TestCase):\n"
+                       "    def test_flag_absent(self):\n"
+                       "        self.assertIsNone(importlib.util.find_spec('sia.flag'))\n")
+        test_present = test_absent.replace("assertIsNone", "assertIsNotNone")
+        two = impl_writes({"sia/tests/test_flag_absent.py": test_absent}, sleep=2.5)
+        two["when_prompt"] = {"合并后的检查没过": impl_writes({"sia/tests/test_flag_absent.py": test_present})}
+        self.home.setup({1: impl_writes({"sia/flag.py": "VALUE = 1\n"}, sleep=0.3), 2: two}, parallel=2)
+        self.approve(2)
+        self.serve()
+        by_item = {a["item"]["number"]: a for a in self.home.attempts()}
+        self.assertEqual((by_item[1]["status"], by_item[2]["status"]), ("succeeded", "succeeded"))
+        files = self.home.running_files()
+        self.assertEqual(files["sia/flag.py"], "VALUE = 1\n")
+        self.assertEqual(files["sia/tests/test_flag_absent.py"], test_present)
+        self.assertEqual([e["attempt"] for e in self.home.events("merged_checks_failed")], [by_item[2]["id"]])
+        handed = [c for c in self.home.calls() if c["role"] == "implementer"
+                  and "合并后的检查没过" in json.dumps(c, ensure_ascii=False)]
+        self.assertTrue(handed)
+        self.assertIn("test_flag_absent", json.dumps(handed[0], ensure_ascii=False))  # 带上了没过的检查原文
 
 
 # ====================================================================== 底线 4：累计上限所有尝试共用

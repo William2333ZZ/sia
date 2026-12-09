@@ -20,6 +20,7 @@
 
 编排方案（任务单 #14）用到的行为：
 - items：{工作项编号: 行为}，按会话第一条提示词里的"工作项 #N"选用（没有就用外层行为）；
+- when_prompt：{文字: 行为}，会话第一条提示词里有这段文字时改用那个行为（在 items 之后选）；
 - turns：[第 1 轮的行为, 第 2 轮的, ...]，按本角色在这个区域里已完成的轮数取一项（用完后重复最后一项）；
 - skills：{技能名: [第 1 次调用的行为, ...]}，技能名取自提示词开头的 `/mattpocock-skills:<技能名>`；
   以上几层依次合并；
@@ -116,6 +117,10 @@ def choose(behavior, opts):
         sess.update(skill=skill, index=counters.get(skill, 0), turn=counters.get("#turns", 0))
     sess["prompts"].append(opts.get("-p"))
     behavior = behavior.get("items", {}).get(sess["item"] or "", behavior)
+    for text, alt in behavior.get("when_prompt", {}).items():  # 例如交回动手方时的内核说明（#39 补充）
+        if text in (sess["prompts"][0] or ""):
+            behavior = alt
+            break
     merged = {k: v for k, v in behavior.items() if k not in ("skills", "turns", "items")}
     for script, i in ((behavior.get("turns"), sess["turn"]),
                       (behavior.get("skills", {}).get(sess["skill"]), sess["index"])):
