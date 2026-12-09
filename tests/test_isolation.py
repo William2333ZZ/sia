@@ -40,7 +40,7 @@ from pathlib import Path
 from kernel import launcher as L
 
 LIVE = os.environ.get("SIA_LIVE") == "1"
-LIVE_BUDGET_USD = {"implementer": 1.00, "reviewer": 1.50}
+LIVE_BUDGET_USD = {"implementer": 0.40, "reviewer": 0.40}  # 单次上限；全量真实测试最坏合计 $2.40
 # 每次运行都会覆盖，不纳入版本管理（见 tests/results/.gitignore）；留作证据的结果另存为带日期的文件。
 RESULTS_FILE = Path(__file__).parent / "results" / "isolation-latest.json"
 
