@@ -27,8 +27,25 @@ def check(cond_id):
     return register
 
 
-NAMEABLE = ("docs/agents/decision-policy.md", "docs/agents/picking-work.md")  # 现场里没有、靠点名送入的文件
 EXTRA = {}  # 用户点名（--file=）并由内核送入的文件：相对路径 → 文字；优先于现场里的副本
+
+# 各检查要读的文件：编号 → (通过时的说明, [(相对路径, 要出现的文字或 None)])。能点名的路径由它推出。
+NEEDS = {
+    "B1.1": ("常量与测试文件都在", [("sia/workflow.py", "MAX_IDLE_TURNS"),
+                                   ("sia/tests/test_workflow.py", "def test")]),
+    "B1.2": ("常量、判断与测试文件都在", [("sia/workflow.py", "MAX_SKILL_REQUESTS"),
+                                       ("sia/workflow.py", "_skill_streak"),
+                                       ("sia/tests/test_wrapup_gates.py", "def test")]),
+    "B2.1": ("规则文件与测试文件都在", [("docs/agents/decision-policy.md", None),
+                                     ("sia/tests/test_decision_policy.py", "def test"),
+                                     ("sia/tests/test_decision_cases_full.py", "def test")]),
+    "B3.1": ("规矩文件与测试文件都在", [("docs/agents/picking-work.md", None),
+                                     ("sia/tests/test_goal_doc.py", "def test")]),
+    "B3.2": ("judge 与测试文件都在", [("sia/order.py", "def judge"),
+                                    ("sia/tests/test_order.py", "def test")]),
+}
+# 现场里没有、靠点名送入的文件：sia/ 下的现场里已经有，其余都要点名
+NAMEABLE = tuple(sorted({rel for _, needs in NEEDS.values() for rel, _ in needs if not rel.startswith("sia/")}))
 
 
 def _read(root, rel):
@@ -45,30 +62,15 @@ def _verdict(root, needs, ok_note):
     for rel, token in needs:
         text = _read(root, rel)
         if text is None:
-            return UNKNOWN, f"现场里没有 {rel}（要查这条，请加 --file={rel} 一并点名）"
+            hint = f"（要查这条，请加 --file={rel} 一并点名）" if rel in NAMEABLE else ""
+            return UNKNOWN, f"现场里没有 {rel}{hint}"
         if token is not None and token not in text:
             return FAIL, f"{rel} 里没有 {token}"
     return OK, ok_note
 
 
-@check("B1.1")
-def _b1_1(root):
-    return _verdict(root, [("sia/workflow.py", "MAX_IDLE_TURNS"),
-                           ("sia/tests/test_workflow.py", "def test")], "常量与测试文件都在")
-
-
-@check("B1.2")
-def _b1_2(root):
-    return _verdict(root, [("sia/workflow.py", "MAX_SKILL_REQUESTS"),
-                           ("sia/workflow.py", "_skill_streak"),
-                           ("sia/tests/test_wrapup_gates.py", "def test")], "常量、判断与测试文件都在")
-
-
-@check("B2.1")
-def _b2_1(root):
-    return _verdict(root, [("docs/agents/decision-policy.md", None),
-                           ("sia/tests/test_decision_policy.py", "def test"),
-                           ("sia/tests/test_decision_cases_full.py", "def test")], "规则文件与测试文件都在")
+for _id, (_note, _needs) in NEEDS.items():
+    check(_id)(lambda root, _needs=_needs, _note=_note: _verdict(root, _needs, _note))
 
 
 @check("B2.7")
@@ -92,18 +94,6 @@ def _b2_7(root):
         except (OSError, UnicodeDecodeError):
             continue
     return FAIL, "docs/research/triage-bench-*.md 里没有 一致率"
-
-
-@check("B3.1")
-def _b3_1(root):
-    return _verdict(root, [("docs/agents/picking-work.md", None),
-                           ("sia/tests/test_goal_doc.py", "def test")], "规矩文件与测试文件都在")
-
-
-@check("B3.2")
-def _b3_2(root):
-    return _verdict(root, [("sia/order.py", "def judge"),
-                           ("sia/tests/test_order.py", "def test")], "judge 与测试文件都在")
 
 
 def parse(text):
@@ -185,6 +175,19 @@ def run_text(text, name, root=ROOT, as_json=False, checks=None, extra=None):
     return "\n".join(lines), code
 
 
+def _bad_location(rel, entry, cwd, what):
+    """路径必须是仓库根下的相对写法，且条目里的 path 等于 cwd 下的这个相对路径；否则返回说明。"""
+    hint = (f"{what} {rel} 的写法不对：请在仓库根目录运行，并用仓库根下的相对路径"
+            f"（如 docs/bootstrap-acceptance.md），不要用绝对路径、./ 或 ..；")
+    if posixpath.isabs(rel) or posixpath.normpath(rel) != rel or rel.startswith("../"):
+        return hint + "请改成相对路径"
+    path = entry.get("path") if isinstance(entry, dict) else None
+    if not isinstance(cwd, str) or not isinstance(path, str) \
+            or posixpath.normpath(path) != posixpath.join(cwd, rel):
+        return hint + "内核给的路径和当前目录下的这个路径对不上"
+    return None
+
+
 USAGE = "用法：sia bootstrap-check [--json] [--file=<其他要查的文件路径>]… <验收清单路径>（例如 docs/bootstrap-acceptance.md）"
 
 
@@ -205,30 +208,31 @@ def cli(args, data=None):
         print(USAGE)
         return 2
     # 现场里只有 sia/；用户点名的其他文件（--file=）也经 data.files 送入。
-    # 键的规则（ADR-0015 补充）：键可能是整个词（--file=路径）或其中的路径，两种都认。
-    # 点名的路径一律规范成仓库相对路径：用内核给的绝对路径（没有就按 cwd 算）去对 NAMEABLE；
-    # 读不了、或哪条检查都不读的点名直接报错并写明正确写法。
+    # 键只有一种：用户敲的路径本身（ADR-1004）。点名只认仓库根下的相对写法：
+    # 必须逐字等于 NAMEABLE 里的一条，且值里的 path 必须等于 cwd 下的那个相对路径。
     cwd = data.get("cwd") if isinstance(data, dict) else None
+    problem = _bad_location(rest[0], entry, cwd, "验收清单")
     extra = {}
     for rel in named:
-        item = files.get("--file=" + rel)
-        if not isinstance(item, dict):
+        if problem:
+            break
+        if rel.startswith("sia/"):
+            problem = f"点名的文件 {rel}：sia/ 下的文件现场里已经有，不用点名"
+        elif rel not in NAMEABLE:
+            problem = (f"点名的文件 {rel} 不认。只认仓库根下的相对路径，能点名的写法："
+                       + "、".join("--file=" + n for n in NAMEABLE) + "；请在仓库根目录运行")
+        else:
             item = files.get(rel)
-        body = item.get("text") if isinstance(item, dict) else None
-        if not isinstance(body, str):
-            print(f"读不了点名的文件：{rel}")
-            print(USAGE)
-            return 2
-        absolute = item.get("path")
-        if not isinstance(absolute, str):
-            absolute = rel if posixpath.isabs(rel) or not isinstance(cwd, str) else posixpath.join(cwd, rel)
-        absolute = posixpath.normpath(absolute)
-        target = next((n for n in NAMEABLE if absolute == n or absolute.endswith("/" + n)), None)
-        if target is None:
-            print(f"点名的文件 {rel} 没有哪条检查会读它。能点名的写法：" + "、".join("--file=" + n for n in NAMEABLE))
-            print(USAGE)
-            return 2
-        extra[target] = body
+            body = item.get("text") if isinstance(item, dict) else None
+            if not isinstance(body, str):
+                problem = f"读不了点名的文件：{rel}"
+            else:
+                problem = _bad_location(rel, item, cwd, "点名的文件")
+                extra[rel] = body
+    if problem:
+        print(problem)
+        print(USAGE)
+        return 2
     out, code = run_text(text, rest[0], as_json=as_json, extra=extra)
     print(out)
     return code
