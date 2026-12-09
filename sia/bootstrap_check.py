@@ -88,13 +88,29 @@ def parse(text):
     return [(m.group(1), m.group(4)) for m in ITEM.finditer(text) if "作废" not in m.group(4)]
 
 
-def evaluate(items, root=ROOT, checks=None):
+NOW = re.compile(r"现在：(满足|不满足|查不了|作废)")
+
+
+def recorded_now(text):
+    """清单里每个条件的“现在”：{编号: 状态词}；只在没有检查函数时提示，不当作检查结果。"""
+    found = {}
+    for line in text.splitlines():
+        m = ITEM.match(line)
+        n = NOW.search(line) if m else None
+        if n:
+            found[m.group(1)] = n.group(1)
+    return found
+
+
+def evaluate(items, root=ROOT, checks=None, recorded=None):
     checks = CHECKS if checks is None else checks
     results = []
     for cond_id, title in items:
         function = checks.get(cond_id)
         if function is None:
             status, note = UNKNOWN, "还没有自动检查"
+            if recorded and cond_id in recorded:
+                note += f"；清单“现在”写的是：{recorded[cond_id]}（回填，非自动检查）"
         else:
             try:
                 status, note = function(root)
@@ -128,7 +144,7 @@ def run_text(text, name, root=ROOT, as_json=False, checks=None, extra=None):
     EXTRA.clear()
     EXTRA.update(extra or {})
     try:
-        results = evaluate(items, root, checks)
+        results = evaluate(items, root, checks, recorded_now(text))
     finally:
         EXTRA.clear()
     steps = summarize(results)

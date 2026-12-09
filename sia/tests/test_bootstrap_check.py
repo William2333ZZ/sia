@@ -88,8 +88,15 @@ class BootstrapCheck(unittest.TestCase):
         for cid in ("B1.1", "B1.2", "B2.1", "B3.1", "B3.2"):
             self.assertIn(f"{cid}：满足", out)
         self.assertNotIn("B2.2", out)  # 已作废（#341），不再检查
-        self.assertIn("B2.6：查不了", out)
-        self.assertIn("B1.3：查不了", out)
+        self.assertIn("B2.6：查不了——还没有自动检查；清单“现在”写的是：不满足（回填，非自动检查）", out)
+        self.assertIn("B1.3：查不了——还没有自动检查；清单“现在”写的是：满足（回填，非自动检查）", out)
+
+    def test_recorded_now_only_for_unchecked(self):
+        self.assertEqual(bc.recorded_now("- **B1.1 甲。** 现在：满足（x）\n- **B1.2 乙。** 无\n"), {"B1.1": "满足"})
+        text = "- **B1.1 甲。** 现在：不满足\n"
+        out, _ = bc.run_text(text, "t", checks={"B1.1": lambda root: (bc.OK, "好")})
+        self.assertIn("B1.1：满足——好", out)
+        self.assertNotIn("回填", out)
 
     def test_missing_file_is_unknown_but_missing_token_is_fail(self):
         status, note = bc.CHECKS["B3.2"](self.dir)
