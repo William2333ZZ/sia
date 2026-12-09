@@ -133,6 +133,20 @@ class UnsupportedFieldsFailLoudly(unittest.TestCase):
         self.assertIn("reject_to", r.stderr)
         self.assertEqual(r.stdout, "")
 
+    def test_roles_file_without_brief_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "x.json").write_text(json.dumps(defn(node("a"))), encoding="utf-8")
+            (Path(d) / "x.roles.json").write_text("{}", encoding="utf-8")
+            r = run_entry({"request": "r", "history": []}, str(Path(d) / "x.json"))
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("roles.json", r.stderr)
+            self.assertEqual(r.stdout, "")
+            (Path(d) / "y.json").write_text(json.dumps(defn(node("a", brief="b"))), encoding="utf-8")
+            (Path(d) / "y.roles.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(run_entry({"request": "r", "history": []}, str(Path(d) / "y.json")).returncode, 0)
+            (Path(d) / "z.json").write_text(json.dumps(defn(node("a"))), encoding="utf-8")
+            self.assertEqual(run_entry({"request": "r", "history": []}, str(Path(d) / "z.json")).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
