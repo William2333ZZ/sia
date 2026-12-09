@@ -67,6 +67,8 @@ def kernel(op, step, ok=True):
 
 def review(verdict, followups=None):
     res = {"verdict": verdict, "report": f"结论-{verdict}"}
+    if verdict == "pass":
+        res["change_note"] = REVIEW_WRITES["pass"]["change_note"]
     if followups:
         res["followups"] = followups
     return call(REV, res, step="review")
@@ -125,7 +127,8 @@ def decide(history, item=None):
 
 # 审查阶段：把关方在 review 轮可以写的结果（pass 之外都是“没给通过”）
 REVIEW_WRITES = {
-    "pass": {"verdict": "pass", "report": "结论-pass"},
+    "pass": {"verdict": "pass", "report": "结论-pass",
+             "change_note": "## 改了什么\n一句话。\n## 跑了什么\n全部：通过。\n## 没跑什么\n无：都跑了。\n## 退回几次\n0\n"},
     "fail": {"verdict": "fail", "report": "结论-fail"},
     "empty": {},
     "report_only": {"report": "只有报告"},

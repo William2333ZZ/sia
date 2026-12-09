@@ -28,6 +28,7 @@ from sia import role as roledef
 
 PLUGIN = "mattpocock-skills"
 IMPLEMENTER, REVIEWER = "implementer", "reviewer"
+MAX_NOTE_RETRIES = 2
 
 # ADR-0008 的分工表：哪一方可以请求按哪个技能的按钮。由各角色定义的 skills 推出（见下面的 ROLES）。
 # 内核（kernel/workflow_host.SKILL_ROLES）也有一份并强制执行；这里的一份用来
@@ -142,7 +143,8 @@ def _review_prompt(item: dict | None, work: str, h: list[dict] | None = None) ->
                  "{\"verdict\": \"pass\" 或 \"fail\", \"report\": \"审查结论全文\", "
                  "\"followups\": [{\"title\": \"...\", \"body\": \"...\"}]（可选，验收之外的问题）}。"
                  "判定通过时，在把关区根目录写 change-note.md：给决定方看的大白话变更说明，"
-                 "格式固定为下面四节（没跑的检查必须写出来；不写花了多少钱）；没有它，内核不会换上新版本。\n"
+                 "格式固定为下面四节（没跑的检查必须写出来；不写花了多少钱）；没有它，内核不会换上新版本。"
+                 "同样的全文还要放进 result.json 的 change_note 字段，格式不合格会被退回重写。\n"
                  + change_note.TEMPLATE)
 
 
@@ -329,8 +331,24 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
     return _next(role, "work", f"你这一轮没有在 .sia/result.json 里写下一步。\n{PROTOCOL}", True)
 
 
+def _bad_note(r: dict) -> list[str]:
+    return change_note.problems(r.get("change_note") or "")
+
+
 def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
     if r.get("verdict") == "pass":
+        bad = _bad_note(r)
+        if bad:
+            # 通过的判定必须带格式合格的变更说明；不合格就退回把关方重写（#66）。
+            tries = sum(1 for e in h if e.get("step") == "review" and (e.get("result") or {}).get("verdict") == "pass"
+                        and _bad_note(e.get("result") or {}))
+            if tries > MAX_NOTE_RETRIES:
+                return _next(REVIEWER, "wrapup:fail", _wrapup_prompt(
+                    f"不通过：把关方连续 {tries} 次没写出格式合格的变更说明", False), True)
+            return _next(REVIEWER, "review",
+                         "你判定通过，但变更说明不合格，请改好后重新写 .sia/result.json：\n- " + "\n- ".join(bad)
+                         + "\n同时重写把关区根目录的 change-note.md，并把同样的全文放进 result.json 的 change_note 字段。\n"
+                         + change_note.TEMPLATE, True)
         return _next(IMPLEMENTER, "work", "把关方审查通过。怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR），"
                                           "完成后写 {\"done\": \"结论\"}。", True)
     fails = sum(1 for e in h if e.get("step") == "review" and (e.get("result") or {}).get("verdict") != "pass")
