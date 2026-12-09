@@ -226,6 +226,18 @@ class FileShape(Case):
         write(self.cand, {"tests/test_big.py": "# " + "x" * kernel_line.MAX_FILE_BYTES + "\n"})
         self.assertRejected("tests/test_big.py", "太大")
 
+    def test_new_file_names_are_plain_letters_digits_and_underscores(self):
+        for name in ("tests/test_a\nb.py", "tests/test_`x`.py", "tests/test_a b.py", "tests/test_é.py",
+                     "tests/test_.py", "tests/test_a-b.py", "tests/test_a.b.py", "tests/test_**x**.py"):
+            with self.subTest(name=name):
+                write(self.cand, {name: NEW_TEST})
+                problems = self.gate()
+                (self.cand / name).unlink()
+                self.assertTrue(problems)
+                self.assertFalse(any("\n" in p or "`" in p or "**" in p for p in problems), problems)  # 怪名字不原样进报告
+        write(self.cand, {"tests/test_Ok_2.py": NEW_TEST})
+        self.assertEqual(self.gate(), [])
+
     def test_new_tests_may_only_import_stdlib_kernel_and_tests(self):
         write(self.cand, {"tests/test_new.py": "import requests\n" + NEW_TEST})
         self.assertRejected("tests/test_new.py", "requests")
@@ -272,6 +284,30 @@ class NoNewCapabilities(Case):
         self.edit_query("\n\nclass C:\n    def __init__(self):\n        self.x = 1\n")
         self.assertEqual(self.gate(), [])
 
+    def test_reaching_another_module_through_an_imported_one_is_refused(self):
+        # 独立审查实测能零标记通过的三种写法，加上“先取个别名再用”。
+        for body in ("_versions.filelock.replace_text(path, text)", "_versions.shutil.copy(a, b)",
+                     "_versions.shutil.unpack_archive(a, b)", "m = _versions.filelock\n    m.replace_text(path, text)",
+                     "f = _versions.shutil"):
+            with self.subTest(body=body):
+                self.edit_query(f"\n\ndef f(path, text, a, b):\n    {body}\n")
+                self.assertRejected("kernel/query.py", "新增")
+
+    def test_what_an_imported_name_was_already_used_for_may_be_used_again(self):
+        self.edit_query("\n\ndef again(kernel_dir):\n    return _versions.VersionStore(_Path(kernel_dir))\n")
+        self.assertEqual(self.gate(), [])
+
+    def test_self_is_only_special_as_the_first_parameter_of_a_method(self):
+        for body in ("def f():\n    self = _versions\n    self.VersionStore = None\n",
+                     "def f(self):\n    self.VersionStore = None\n",                       # 不是方法
+                     "class C:\n    def m(self):\n        self = _versions\n        self.VersionStore = None\n",
+                     "class C:\n    def m(self):\n        def g(self):\n            self.VersionStore = None\n        g(_versions)\n",
+                     "class C:\n    def m(this, cls):\n        cls.VersionStore = None\n",
+                     "cls = _versions\ncls.VersionStore = None\n"):
+            with self.subTest(body=body):
+                self.edit_query("\n\n" + body)
+                self.assertRejected("kernel/query.py", "赋值")
+
     def test_what_the_base_already_does_may_stay_but_not_grow(self):
         with_open = QUERY + "\n\ndef read(p):\n    with open(p) as f:\n        return f.read()\n"
         (self.base / "kernel/query.py").write_text(with_open)
@@ -312,7 +348,7 @@ class TheRealLists(unittest.TestCase):
                     "kernel/claude_login.py", "kernel/github_channel.py", "kernel/publish.py", "kernel/decision.py",
                     "kernel/cli.py", "bin/sia", "guard/logic.py", ".github/CODEOWNERS", "kernel/vendor/x/y.md",
                     "kernel/roundtrip_check.py", "kernel/kernel_approval.py", "kernel/gates.py",
-                    "kernel/kernel_summary.py", "kernel/kernel_flow.py"):
+                    "kernel/kernel_summary.py", "kernel/kernel_flow.py", "kernel/triage.py"):
             with self.subTest(rel=rel):
                 self.assertIn("永不可", kernel_line.verdict(rel, True, kernel_line.RULES))
                 self.assertIn("永不可", kernel_line.verdict(rel, False, kernel_line.RULES))

@@ -51,6 +51,8 @@ class Fingerprint(Case):
         (self.tree / "kernel" / "__pycache__").mkdir()
         (self.tree / "kernel" / "__pycache__" / "q.pyc").write_bytes(b"\x00")
         self.assertEqual(ka.fingerprint(self.tree), self.fp)
+        (self.tree / ka.KERNEL_META).write_text("{}")   # Kernel 存储贴的标签：存进去之后还能用同一个指纹核对
+        self.assertEqual(ka.fingerprint(self.tree), self.fp)
 
 
 class CoordinatorApproves(Case):
@@ -103,6 +105,21 @@ class CoordinatorApproves(Case):
         d = ka.decide(self.dir, "a-0007", self.fp, "checks", ALL_PASSED)
         self.assertEqual((d.approved, d.waiting), (False, False))
         self.assertIn("不需要", d.note)
+
+    def test_an_approval_after_a_rejection_does_not_count(self):
+        # 先到的否决说了算：同一棵树要再批，得是一棵新的树（新指纹）。
+        self.submit()
+        ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="reject", note="不需要")
+        with self.assertRaises(ka.Refused) as c:
+            ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="approve")
+        self.assertIn("否决", str(c.exception))
+        self.assertEqual(self.approvals(), [])
+        # 就算记录里真被人塞进一条批准（绕过了命令），也不生效
+        ka._append(self.dir, {"kind": "verdict", "run": "a-0007", "fingerprint": self.fp, "verdict": "approve",
+                              "by": "coordinator", "note": ""})
+        d = ka.decide(self.dir, "a-0007", self.fp, "coordinator")
+        self.assertEqual((d.approved, d.waiting), (False, False))
+        self.assertEqual(ka.verdict_for(self.dir, "a-0007", self.fp)["verdict"], "reject")
 
     def test_command_line(self):
         self.submit()

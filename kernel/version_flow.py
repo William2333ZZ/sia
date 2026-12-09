@@ -135,13 +135,13 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
                                  f"运行版本保持不变，仍是第 {a['base_version']} 版。")
         pending = a.pop("overwrite_pending", None)
         if pending:  # 交回时列出了别人不见了的行：把关方写了逐条确认，这些行内核才不再拦
-            check = _read_note(ws / "review" / OVERWRITE_CHECK)
+            check = _read_note(ws, f"review/{OVERWRITE_CHECK}")
             if check:
                 confirmed = a.setdefault("overwrite_confirmed", {})
                 for rel, lines in pending.items():
                     confirmed[rel] = sorted(set(confirmed.get(rel, [])) | set(lines))
                 kernel.record.event("overwrite_confirmed", a["id"], paths=sorted(pending), note=brief(check, 300))
-        note = _read_note(ws / "review" / CHANGE_NOTE)
+        note = _read_note(ws, f"review/{CHANGE_NOTE}")
         if not note:
             return _reject(kernel, a, sv, f"没有变更说明：把关方没有在把关区写 {CHANGE_NOTE}（或写的是空的）。"
                                           "没有变更说明的候选版本，内核拒绝替换")
@@ -553,11 +553,7 @@ def _check_calls(a: dict) -> str:
     return f"（下面列出的智能体调用里，{which}是防砖化检查做题用的，用量已算进这次尝试）"
 
 
-def _read_note(path: Path) -> str:
-    try:
-        return path.read_text().strip()
-    except (OSError, UnicodeDecodeError):
-        return ""
+_read_note = filelock.read_note
 
 
 def _reject(kernel, a: dict, sv, why: str) -> tuple[int, str]:

@@ -37,9 +37,13 @@ def run(number: int, kernel: str, status: str, phase: str = "done") -> dict:
     return {"number": number, "kernel": kernel, "status": status, "phase": phase}
 
 
+def good(kernel: str = "k1") -> dict:
+    """看护程序已经认 kernel 是“最近一份好的”（它过了试用期）。"""
+    return {**logic.new_state(), "seen": kernel, "good": kernel}
+
+
 def on_probation(since: float = NOW, after: int = 10) -> dict:
-    state, _ = logic.tick(logic.new_state(), obs("k1", runs=[run(after, "k1", "succeeded")]), since - 10)
-    state, _ = logic.tick(state, obs("k2", runs=[run(after, "k1", "succeeded")]), since)
+    state, _ = logic.tick(good("k1"), obs("k2", runs=[run(after, "k1", "succeeded")]), since)
     return state
 
 
@@ -48,10 +52,19 @@ def kinds(actions: list[dict]) -> list[str]:
 
 
 class Probation(unittest.TestCase):
-    def test_first_look_adopts_the_running_kernel_as_good(self):
+    def test_first_look_does_not_take_the_running_kernel_for_good_it_has_to_earn_it(self):
+        # 没有记录（第一次运行，或状态文件丢了、坏了）：不默默认它是好的。告警一次，让它过试用期；这期间出事只告警。
         state, actions = logic.tick(logic.new_state(), obs("k1"), NOW)
+        self.assertEqual(state["good"], None)
+        self.assertEqual((state["probation"]["kernel"], state["probation"]["fallback"]), ("k1", None))
+        self.assertEqual(kinds(actions), ["alert"])
+        self.assertIn("没有记下", actions[0]["text"])
+        state, actions = logic.tick(state, obs("k1", heartbeat_age=99999), NOW + 1)
+        self.assertEqual(kinds(actions), ["alert"])            # 回不去：只告警
+        self.assertIn("回不去", actions[0]["text"])
+        state, _ = logic.tick(logic.tick(logic.new_state(), obs("k1"), NOW)[0],
+                              obs("k1", runs=[run(n, "k1", "succeeded") for n in range(1, 6)]), NOW + 60)
         self.assertEqual((state["good"], state["probation"]), ("k1", None))
-        self.assertEqual(kinds(actions), ["log"])
 
     def test_nothing_in_use_means_nothing_to_do(self):
         state, actions = logic.tick(logic.new_state(), obs(None), NOW)
@@ -110,9 +123,17 @@ class Trouble(unittest.TestCase):
         state, actions = logic.tick(state, {**waiting, "reexec_pending_age": grace}, NOW + 2)
         self.assertRolledBack(state, actions, "没有起来")
 
-    def test_a_dispatcher_that_is_simply_not_running_is_left_alone(self):
-        # 人自己停了派活（没有“换过去没起来”的痕迹，也没有心跳文件）：不是 Kernel 的错。
-        state, actions = logic.tick(on_probation(), obs(dispatcher_alive=False), NOW + 9999)
+    def test_a_dispatcher_that_is_simply_not_running_is_not_rolled_back_but_someone_is_told(self):
+        # 没有派活进程、没有“换过去没起来”的痕迹、也没有心跳文件：看护程序看不出新 Kernel 好不好。
+        # 不是 Kernel 的错，不退回；但要告诉人一次，不能一直悄悄地什么都不做。
+        grace = logic.DEFAULTS["grace_seconds"]
+        state, actions = logic.tick(on_probation(), obs(dispatcher_alive=False), NOW + grace - 1)
+        self.assertEqual(actions, [])
+        state, actions = logic.tick(state, obs(dispatcher_alive=False), NOW + grace)
+        self.assertEqual(kinds(actions), ["alert"])
+        self.assertIn("看不出", actions[0]["text"])
+        self.assertEqual(state["probation"]["kernel"], "k2")
+        state, actions = logic.tick(state, obs(dispatcher_alive=False), NOW + grace + 60)
         self.assertEqual(actions, [])
 
     def test_stale_heartbeat_means_dead_or_hung(self):
@@ -129,8 +150,18 @@ class Trouble(unittest.TestCase):
         two = [run(11, "k2", "failed"), run(12, "k2", "failed"), run(13, "k2", "running", "work")]
         state, actions = logic.tick(state, obs(runs=two), NOW + 1)
         self.assertEqual(actions, [])
-        state, actions = logic.tick(state, obs(runs=[*two[:2], run(13, "k2", "failed")]), NOW + 2)
-        self.assertRolledBack(state, actions, "3 次")
+        # Run 做没做成，实例说了算（故意做砸三次就够）：只告警，不退回——不然 Agent 能借它退掉任何新 Kernel，
+        # 包括人刚换上的修复。
+        failed = obs(runs=[*two[:2], run(13, "k2", "failed")])
+        state, actions = logic.tick(state, failed, NOW + 2)
+        self.assertEqual(kinds(actions), ["alert"])
+        self.assertIn("3 次", actions[0]["text"])
+        self.assertIn("没有退回", actions[0]["text"])
+        self.assertEqual((state["good"], state["probation"]["kernel"], state["tripped"]), ("k1", "k2", None))
+        state, actions = logic.tick(state, failed, NOW + 3)
+        self.assertEqual(actions, [])                                    # 只说一次
+        state, actions = logic.tick(state, obs(runs=[*failed["runs"], run(14, "k2", "failed")], heartbeat_age=99999), NOW + 4)
+        self.assertRolledBack(state, actions, "心跳")                     # 基础设施出事照样退回
 
     def test_one_success_among_the_failures_is_enough_to_stay(self):
         runs = [run(11, "k2", "failed"), run(12, "k2", "succeeded"), run(13, "k2", "failed"), run(14, "k2", "failed")]
@@ -154,8 +185,7 @@ class Trouble(unittest.TestCase):
         self.assertEqual(actions, [])
 
     def test_a_good_kernel_is_not_watched_after_probation(self):
-        state, _ = logic.tick(logic.new_state(), obs("k1"), NOW)
-        state, actions = logic.tick(state, obs("k1", heartbeat_age=99999, dispatcher_alive=False), NOW + 1)
+        state, actions = logic.tick(good("k1"), obs("k1", heartbeat_age=99999, dispatcher_alive=False), NOW + 1)
         self.assertEqual(actions, [])
 
     def test_switching_to_the_tripped_kernel_again_is_a_new_probation(self):
@@ -280,6 +310,12 @@ class Shell(unittest.TestCase):
     def _kill_strays(self) -> None:
         subprocess.run(["pkill", "-9", "-f", str(self.home.path)], capture_output=True)
 
+    def seed(self, kernel: str = "k1") -> None:
+        """k1 已经过了试用期，是“最近一份好的”。"""
+        f = self.home.kernel / "guard" / "state.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(good(kernel)))
+
     def tick(self) -> subprocess.CompletedProcess:
         r = self.home.guard("tick")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -293,13 +329,29 @@ class Shell(unittest.TestCase):
             time.sleep(0.1)
         self.fail(f"等不到：{what}")
 
-    def test_first_tick_adopts_the_current_kernel(self):
+    def test_first_tick_alerts_and_does_not_take_the_current_kernel_for_good(self):
         self.tick()
-        self.assertEqual(self.home.state()["good"], "k1")
+        self.assertEqual(self.home.state()["good"], None)
+        self.assertEqual(self.home.state()["probation"]["kernel"], "k1")
+        self.assertIn("没有记下", (self.home.kernel / "guard" / "ALERT.md").read_text())
         self.assertEqual(self.home.current()["current"], "k1")
 
+    def test_a_broken_state_file_alerts_and_never_rolls_back(self):
+        self.seed()
+        self.home.set_current("k2", "k1")
+        (self.home.kernel / "guard" / "state.json").write_text("{坏的")
+        self.home.event("dispatcher_reexec", ago=600, kernel="k2", why="rolling")  # 换成有记录时这会退回
+        r = self.tick()
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual(self.home.current()["current"], "k2")                     # 不知道哪份是好的：不动
+        self.assertEqual(self.home.events("guard_rolled_back"), [])
+        alert = (self.home.kernel / "guard" / "ALERT.md").read_text()
+        self.assertIn("读不懂", alert)
+        self.assertEqual(self.home.state()["good"], None)
+        self.assertTrue(list((self.home.kernel / "guard").glob("state.json.broken-*")))  # 坏的那份留着给人看
+
     def test_a_kernel_that_never_came_up_is_rolled_back_and_the_dispatcher_restarted(self):
-        self.tick()
+        self.seed()
         self.home.set_current("k2", "k1")
         self.home.event("dispatcher_reexec", ago=600, kernel="k2", why="rolling")
         r = self.tick()
@@ -320,7 +372,7 @@ class Shell(unittest.TestCase):
         self.assertEqual(len(self.home.started()), 1)
 
     def test_a_kernel_that_came_up_is_left_alone(self):
-        self.tick()
+        self.seed()
         self.home.set_current("k2", "k1")
         self.home.event("dispatcher_reexec", ago=600, kernel="k2", why="rolling")
         self.home.event("serve_started", ago=599)
@@ -331,8 +383,8 @@ class Shell(unittest.TestCase):
         self.assertEqual(self.home.state()["probation"]["kernel"], "k2")
         self.assertEqual(self.home.started(), [])
 
-    def test_failing_runs_roll_back_and_replace_the_running_dispatcher(self):
-        self.tick()
+    def test_failing_runs_only_alert_a_stale_heartbeat_rolls_back_and_replaces_the_running_dispatcher(self):
+        self.seed()
         self.home.set_current("k2", "k1")
         old = subprocess.Popen([sys.executable, str(self.home.kernel / "kernels" / "k2" / "bin" / "sia"),
                                 "--home", str(self.home.path), "serve"])
@@ -342,6 +394,12 @@ class Shell(unittest.TestCase):
         for n in (1, 2, 3):
             self.home.attempt(n, kernel="k2", status="failed", phase="done")
         self.tick()
+        self.assertEqual(self.home.current()["current"], "k2")          # Run 全失败：只告警
+        self.assertIn("没有退回", (self.home.kernel / "guard" / "ALERT.md").read_text())
+        beat = self.home.kernel / "state" / "dispatcher-heartbeat"
+        beat.write_text("")
+        os.utime(beat, (time.time() - 3600, time.time() - 3600))        # 心跳停了一小时：这才退回
+        self.tick()
         self.assertEqual(self.home.current()["current"], "k1")
         self.assertIsNotNone(old.wait(timeout=20))  # 跑着坏 Kernel 的派活进程被结束
         self.wait_for(lambda: len(self.home.started()) == 2, "从好的那份重新启动派活")
@@ -349,7 +407,7 @@ class Shell(unittest.TestCase):
 
     def test_someone_else_switching_in_the_meantime_wins(self):
         # 看护程序要回退的那一刻，当前那份已经不是它以为的那份：不动。
-        self.tick()
+        self.seed()
         self.home.set_current("k2", "k1")
         self.tick()
         state = self.home.state()
@@ -392,7 +450,7 @@ class Shell(unittest.TestCase):
         r = subprocess.run([sys.executable, str(installed), "tick", "--home", str(self.home.path)],
                            capture_output=True, text=True, cwd="/", env={"PATH": "/usr/bin:/bin"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.home.state()["good"], "k1")
+        self.assertEqual(self.home.state()["probation"]["kernel"], "k1")
         r = subprocess.run([sys.executable, str(installed), "status", "--home", str(self.home.path)],
                            capture_output=True, text=True, cwd="/")
         self.assertIn("k1", r.stdout)

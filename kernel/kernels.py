@@ -110,18 +110,28 @@ def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.")[:60] or "kernel"
 
 
-def _install_tree(k, kid: str, fill, meta: dict) -> str:
-    """把一份内核放进存储：先放在临时目录里，检查完整后一次改名（中途崩溃只留下临时目录，下次清掉）。"""
+def _install_tree(k, kid: str, fill, meta: dict, verify=None) -> str:
+    """把一份内核放进存储：先放在临时目录里，检查完整后一次改名（中途崩溃只留下临时目录，下次清掉）。
+
+    verify（可选）：给一个目录，返回空串或一句问题。给了的话，已经存着的同名那份要过它才认（否则拒绝，不覆盖）；
+    新放进来的那份在改名之前也要过它。Kernel Line 用它核对批准的指纹。"""
     root = store(k)
     root.mkdir(parents=True, exist_ok=True)
     for stale in root.glob(".tmp-*"):
         shutil.rmtree(stale, ignore_errors=True)
     if path_of(k, kid):
+        problem = verify(path_of(k, kid)) if verify else ""
+        if problem:
+            raise SwitchRefused(f"Kernel 存储里已经有一份叫 {kid} 的，但{problem}")
         return kid
     tmp = root / f".tmp-{os.getpid()}-{kid}"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir()
     fill(tmp)
+    problem = verify(tmp) if verify else ""
+    if problem:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise SwitchRefused(problem)
     if not (tmp / "kernel" / "supervisor.py").is_file() or not (tmp / "bin" / "sia").is_file():
         shutil.rmtree(tmp, ignore_errors=True)
         raise SwitchRefused(f"{meta.get('ref', kid)} 不像一份 SIA 内核（没有 kernel/supervisor.py 或 bin/sia）。")
@@ -262,7 +272,7 @@ def _switch(k, ref, back, repo, good=False) -> tuple[int, str]:
         if old_format != new_format:
             lines.append(f"（两份内核的状态格式不同：{old_format} → {new_format}；现在没有在跑的 Run，所以直接换了。）")
         lines.append("要回到上一份：`sia switch-kernel --back`。")
-        lines.append("看护程序在位：新内核进入试用期，起不来或头几次 Run 全失败会被自动换回最近一份好的，并告警。"
+        lines.append("看护程序在位：新内核进入试用期，起不来或心跳停了会被自动换回最近一份好的；头几次 Run 全失败只告警，不换回。"
                      if guard_state(k) is not None else
                      "看护程序不在位：新内核出问题不会自动换回，要你自己看着（装法见 ADR-0023）。")
         return 0, "\n".join(lines)

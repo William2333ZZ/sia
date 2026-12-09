@@ -238,9 +238,17 @@ def cmd_tick(p: Paths) -> int:
             fcntl.flock(own, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 0  # 上一次还没看完
-        state = _json(p.state, {})
+        state = _json(p.state, None)
         now = time.time()
-        state, actions = logic.tick(state if isinstance(state, dict) else {}, observe(p, now), now, _config(p))
+        if not isinstance(state, dict):
+            if p.state.exists():  # 有文件但读不懂：留着给人看，告警；下面按“没有记录”处理（不认任何一份是好的，不退回）
+                broken = p.state.with_name(f"state.json.broken-{int(now)}")
+                os.replace(p.state, broken)
+                text = f"看护程序的状态文件读不懂，已经挪到 {broken.name}。它记下的“最近一份好的”Kernel 不能用了。"
+                apply_alert(p, text)
+                _say(p, text)
+            state = {}
+        state, actions = logic.tick(state, observe(p, now), now, _config(p))
         rolled = True
         for a in actions:
             if a["do"] == "log":

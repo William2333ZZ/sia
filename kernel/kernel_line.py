@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import re
 import hashlib
 import os
 import stat
@@ -82,6 +83,7 @@ FROZEN = (
     "kernel/publish.py",
     # 决定方通道、入口、交付记录、文件锁
     "kernel/decision.py",
+    "kernel/triage.py",
     "kernel/cli.py",
     "kernel/__main__.py",
     "kernel/__init__.py",
@@ -134,13 +136,21 @@ class Rules:
 
 
 def _match(pattern: str, rel: str) -> bool:
-    """rel 合不合 pattern：以 / 结尾的是目录；带 * 的逐段比（* 不跨目录）；其余要完全相同。"""
+    """rel 合不合 pattern：以 / 结尾的是目录；带 * 的，* 只代表一段字母、数字、下划线（至少一个，不跨目录）；
+    其余要完全相同。所以 tests/test_*.py 只认 tests/test_[A-Za-z0-9_]+\\.py，名字里放不进换行、反引号、空格。"""
     if pattern.endswith("/"):
         return rel.startswith(pattern) or rel + "/" == pattern
     if "*" not in pattern:
         return rel == pattern
-    want, got = pattern.split("/"), rel.split("/")
-    return len(want) == len(got) and all(fnmatch.fnmatchcase(g, w) for w, g in zip(want, got))
+    return re.fullmatch("[A-Za-z0-9_]+".join(re.escape(part) for part in pattern.split("*")), rel) is not None
+
+
+_PLAIN_PATH = re.compile(r"[A-Za-z0-9_./@+-]+")
+
+
+def show(rel: str) -> str:
+    """给人看的路径。名字里有别的字符（换行、反引号、引号……）时不原样写出来：实例起的名字进不了报告的格式。"""
+    return rel if _PLAIN_PATH.fullmatch(rel) else "".join(c if _PLAIN_PATH.fullmatch(c) else "?" for c in rel) + "（名字里有怪字符，已换成 ?）"
 
 
 def _any(patterns: tuple[str, ...], rel: str) -> bool:
@@ -252,6 +262,9 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
     if len(changed) > MAX_CHANGED_FILES:
         problems.append(f"一次改动的文件太多（{len(changed)} 个，上限 {MAX_CHANGED_FILES} 个）：拆成几次做")
     for rel in changed:
+        if not _PLAIN_PATH.fullmatch(rel):
+            problems.append(f"{show(rel)}：文件名只能用字母、数字和 . _ / - @ +")
+            continue
         if new.get(rel) == LINK:
             problems.append(f"{rel}：是符号链接，Kernel Line 不收链接")
             continue
@@ -308,12 +321,66 @@ def _root_name(node: ast.AST) -> str | None:
     return node.id if isinstance(node, ast.Name) else None
 
 
+def _own_params(tree: ast.AST) -> set[int]:
+    """可以当“自己”看的名字节点：方法（直接写在 class 里的 def）的第一个参数，在这个方法自己的函数体里、
+    且整个方法里没有被重新赋值过。别处叫 self / cls 的变量不算——名字谁都能起。返回这些 Name 节点的 id()。"""
+    own: set[int] = set()
+
+    def body_names(fn, name: str):
+        """fn 自己这一层里叫 name 的 Name 节点；不进嵌套的 def / lambda / class（那里的同名参数是另一个东西）。"""
+        stack = list(fn.body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            if isinstance(node, ast.Name) and node.id == name:
+                yield node
+            stack.extend(ast.iter_child_nodes(node))
+
+    for cls in ast.walk(tree):
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        for fn in cls.body:
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            params = fn.args.posonlyargs + fn.args.args
+            if not params:
+                continue
+            first = params[0].arg
+            rebound = any(isinstance(n, ast.Name) and n.id == first and isinstance(n.ctx, (ast.Store, ast.Del))
+                          for n in ast.walk(fn)) or any(isinstance(n, (ast.Global, ast.Nonlocal)) and first in n.names
+                                                        for n in ast.walk(fn))
+            if not rebound:
+                own.update(id(n) for n in body_names(fn, first))
+    return own
+
+
+def _root(node: ast.AST) -> ast.AST:
+    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
+        node = node.value if not isinstance(node, ast.Call) else node.func
+    return node
+
+
+def _imported_names(tree: ast.AST) -> set[str]:
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.update(alias.asname or alias.name for alias in node.names)
+    return names
+
+
 def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
-    """一份源码里要盯的东西：{(哪一类, 名字): [出现的行号…]}。类别：import、name、attr、assign。"""
+    """一份源码里要盯的东西：{(哪一类, 名字): [出现的行号…]}。类别：import、name、attr、assign、use、chain。"""
     out: dict[tuple[str, str], list[int]] = {}
+    own, imported = _own_params(tree), _imported_names(tree)
 
     def mark(kind: str, name: str, node: ast.AST) -> None:
         out.setdefault((kind, name), []).append(getattr(node, "lineno", 0))
+
+    def mine(node: ast.AST) -> bool:
+        return id(_root(node)) in own
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -326,14 +393,21 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
             mark("name", node.id, node)
         elif isinstance(node, ast.Attribute):
             if isinstance(node.ctx, (ast.Store, ast.Del)):
-                if _root_name(node) not in ("self", "cls"):
+                if not mine(node):
                     mark("assign", "", node)
             elif (node.attr in DANGEROUS_ATTRS or node.attr.startswith(DANGEROUS_ATTR_PREFIXES)
                     or (node.attr.startswith("__") and node.attr.endswith("__"))):
                 mark("attr", node.attr, node)
+            # 从导入进来的名字上取东西：取什么都记一笔（原来没取过的就是新增）；连着取两层的另记一笔。
+            # 这样 `_versions.filelock.replace_text(…)`、`m = _versions.shutil` 都算新增，不靠属性名猜。
+            if isinstance(node.value, ast.Name) and node.value.id in imported:
+                mark("use", f"{node.value.id}.{node.attr}", node)
+            elif (isinstance(node.value, ast.Attribute) and isinstance(node.value.value, ast.Name)
+                  and node.value.value.id in imported):
+                mark("chain", f"{node.value.value.id}.{node.value.attr}.{node.attr}", node)
         elif isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
             # 别的对象的属性里的容器：`模块.表["x"] = …`。本地变量的下标赋值不算。
-            if isinstance(node.value, ast.Attribute) and _root_name(node) not in ("self", "cls"):
+            if isinstance(node.value, ast.Attribute) and not mine(node):
                 mark("assign", "", node)
     return out
 
@@ -343,7 +417,9 @@ _KIND_TEXT = {
     "name": "新增了一处 {name}（动态执行、开文件、按名字取属性这一类）",
     "attr": "新增了一处 .{name}（执行命令、动进程、写删改文件、联网、退出进程、内部属性这一类；"
             "内核按名字认，分不清对象是什么）",
-    "assign": "新增了一处给别的对象的属性赋值（只许给 self 的属性赋值）",
+    "assign": "新增了一处给别的对象的属性赋值（只许在方法里给自己——方法的第一个参数——的属性赋值）",
+    "use": "新增了一处 {name}：从导入进来的模块或类上取了一样原来没取过的东西（经它能够到别的模块）",
+    "chain": "新增了一处 {name}：经一个导入的模块再往里取（够到了别的模块）",
 }
 
 
@@ -353,6 +429,8 @@ def _growth(rel: str, before: dict, after: dict) -> list[str]:
     out = []
     for (kind, name), lines in sorted(after.items()):
         extra = len(lines) - counts[(kind, name)]
+        if kind == "use" and counts[(kind, name)]:
+            continue  # 原来就取过的同一样东西，多用几次不算新增能力
         if extra > 0:
             out.append(f"{rel}:{lines[-extra]} " + _KIND_TEXT[kind].format(name=name)
                        + "。允许改的 Kernel 文件不能比原来多出这类能力")

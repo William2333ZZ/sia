@@ -29,15 +29,19 @@ SHORT = 12  # 指纹写几位：和 kernel_approval 批准时要求的最少位�
 
 
 def _names(rels: list[str]) -> str:
-    shown = "、".join(f"`{r}`" for r in rels[:MAX_LISTED])
+    # 文件名是实例起的：名字里有换行、反引号这类字符的不原样写进来（kernel_line.show）。
+    shown = "、".join(f"`{kernel_line.show(r)}`" for r in rels[:MAX_LISTED])
     return shown + (f" 等（还有 {len(rels) - MAX_LISTED} 个没列）" if len(rels) > MAX_LISTED else "")
 
 
 LATER = "批准之后、换上之前才跑（要在沙箱外运行候选的代码，所以等批准；没过就不换）"
 
 
-def _check_line(name: str, value, counts: dict, later: tuple = ()) -> str:
+def _check_line(name: str, value, counts: dict, later: tuple = (), partial: tuple = ()) -> str:
     if name in later and value is None:
+        if name == "old_tests" and partial:  # 配置成只跑一部分：批准之前就说清楚，这不是全量
+            return (f"- {LABELS[name]}：{LATER}。**注意：配置成了只跑一部分**（{'、'.join(map(str, partial))}），"
+                    "不是全部现有的检查，跑过了也不算“现有的检查全过”")
         return f"- {LABELS[name]}：{LATER}"
     if name == "guard":
         return f"- {LABELS[name]}：{'在位' if value is True else '不在位'}"
@@ -52,7 +56,7 @@ def _check_line(name: str, value, counts: dict, later: tuple = ()) -> str:
 
 def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None, counts: dict | None = None,
           claim: str = "", home: str = "<主目录>", rules: kernel_line.Rules | None = None,
-          later: tuple = ()) -> str:
+          later: tuple = (), partial: tuple = ()) -> str:
     """base：正在运行的那份 Kernel 的文件树；candidate：候选的文件树。名单读 base 的，不读候选的。
 
     evidence：各项检查的结果（kernel_approval.REQUIRED_EVIDENCE），只认 True；"gate" 一项不看调用方给的，自己再算。
@@ -86,7 +90,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
 
     out += ["", "**过了哪些检查**（Kernel 自己跑的）"]
     for name in kernel_approval.REQUIRED_EVIDENCE:
-        out.append(_check_line(name, evidence.get(name), counts, later))
+        out.append(_check_line(name, evidence.get(name), counts, later, tuple(partial or ())))
         if name == "gate":
             out += [f"  - {p}" for p in problems[:MAX_LISTED]]
             if len(problems) > MAX_LISTED:

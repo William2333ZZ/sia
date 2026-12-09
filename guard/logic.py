@@ -6,7 +6,9 @@
 它管四件事：
 - 试用期：当前那份 Kernel 换了，新的那份进入试用期；
 - “最近一份过了试用期的”（good）：自动回退只回它，不回“上一份”；
-- 试用期里出事（换过去派活进程没起来、心跳断了、头几次 Run 全失败）：回到 good、重启派活、告诉人；
+- 试用期里基础设施出事（换过去派活进程没起来、心跳断了）：回到 good、重启派活、告诉人。
+  头几次 Run 全失败只告诉人、不退回：Run 做没做成实例说了算，不能让它借看护程序退掉新 Kernel；
+- 没有记录时（第一次运行、状态文件丢了或坏了）不把正在运行的那份认作 good：它也要过试用期，这期间出事只告警；
 - 不经任何 Kernel 代码的停机：按进程号直接结束这个主目录的派活、总控和智能体。
 """
 
@@ -18,7 +20,7 @@ from datetime import datetime
 DEFAULTS = {
     "grace_seconds": 180,            # 派活进程换成新 Kernel 之后，多久没起来算出事
     "heartbeat_stale_seconds": 600,  # 心跳多久没更新算出事（有心跳文件才看）
-    "fail_runs": 3,                  # 试用期里头几次结束的 Run 全失败、一次没成：算出事
+    "fail_runs": 3,                  # 试用期里头几次结束的 Run 全失败、一次没成：告警（不退回）
     "pass_runs": 5,                  # 成功这么多次 Run，过试用期
     "pass_seconds": 24 * 3600,       # 或者过了这么久、且至少成功过一次
 }
@@ -48,8 +50,12 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
     actions: list[dict] = []
     last_number = max((r["number"] for r in obs["runs"]), default=0)
     if state["good"] is None and state["probation"] is None:
-        state.update(seen=current, good=current)
-        return state, [_log(f"第一次看：把正在运行的 {current} 记成“最近一份好的”")]
+        # 没有记录（第一次运行，或状态文件丢了、坏了）：不默默把正在运行的认作好的。让它也过试用期；
+        # 这期间没有可回去的那一份，出事只告警。
+        state.update(seen=current, probation={"kernel": current, "fallback": None, "since": now, "after": last_number})
+        return state, [{"do": "alert", "text": (
+            f"看护程序没有记下过“最近一份好的”Kernel（第一次运行，或者它的状态文件丢了、坏了）。正在运行的 {current} "
+            f"先按试用期看：成功 {cfg['pass_runs']} 次 Run 之后才记成好的。在那之前它出事只会告警，没有可以自动回去的那一份。")}]
     if current != state["seen"]:
         state["seen"] = current
         if current == state["good"]:
@@ -63,7 +69,19 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
     mine = [r for r in obs["runs"] if r.get("kernel") == current and r["number"] > p["after"]]
     ok = sum(1 for r in mine if r["status"] == ENDED_OK and r.get("phase") == "done")
     bad = sum(1 for r in mine if r["status"] == ENDED_BAD)
-    why = _trouble(obs, ok, bad, cfg)
+    if ok == 0 and bad >= cfg["fail_runs"] and not p.get("runs_alerted"):
+        # Run 做没做成由实例说了算，不能当成“Kernel 坏了”的证据去自动退回：只告诉人一次。
+        p["runs_alerted"] = True
+        actions.append({"do": "alert", "text": (
+            f"试用期里的 Kernel {current} 开工的头 {bad} 次 Run 全部失败，一次都没成。看护程序没有退回它"
+            "（Run 失败不一定是 Kernel 的错，实例也能故意做砸）；请人看一下，要回去用 `sia switch-kernel --good`。")})
+    if (not obs["dispatcher_alive"] and obs.get("reexec_pending_age") is None and obs.get("heartbeat_age") is None
+            and now - p["since"] >= cfg["grace_seconds"] and not p.get("idle_alerted")):
+        p["idle_alerted"] = True
+        actions.append({"do": "alert", "text": (
+            f"Kernel {current} 在试用期里，但派活进程没在跑，也没有心跳文件：看护程序看不出它好不好，也不会退回它。"
+            "启动 `sia serve` 之后才看得出来。")})
+    why = _trouble(obs, cfg)
     if why:
         if p.get("alerted"):
             return state, actions
@@ -91,15 +109,14 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
     return state, actions
 
 
-def _trouble(obs: dict, ok: int, bad: int, cfg: dict) -> str:
+def _trouble(obs: dict, cfg: dict) -> str:
+    """只认基础设施出事：派活进程换过去起不来、心跳停了。这两样实例在沙箱里造不出来。"""
     pending = obs.get("reexec_pending_age")
     if pending is not None and pending >= cfg["grace_seconds"] and not obs["dispatcher_alive"]:
         return f"派活进程换成它之后 {int(pending)} 秒了还没有起来"
     beat = obs.get("heartbeat_age")
     if beat is not None and beat >= cfg["heartbeat_stale_seconds"]:
         return f"派活进程的心跳 {int(beat)} 秒没有更新（" + ("进程还在，像是卡住了" if obs["dispatcher_alive"] else "进程没了") + "）"
-    if ok == 0 and bad >= cfg["fail_runs"]:
-        return f"它开工的头 {bad} 次 Run 全部失败，一次都没成"
     return ""
 
 

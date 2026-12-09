@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import shutil
 import subprocess
 import sys
@@ -63,12 +64,18 @@ def _config() -> dict:
 
 
 def _sia(python: str, root: Path, home: Path, *args: str) -> tuple[int, str]:
+    proc = subprocess.Popen([python, str(root / "bin" / "sia"), "--home", str(home), *args], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
-        r = subprocess.run([python, str(root / "bin" / "sia"), "--home", str(home), *args], capture_output=True,
-                           text=True, timeout=STEP_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
+        out, _ = proc.communicate(timeout=STEP_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # 整个进程组，不只是直接起的那一个
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.communicate()
         return -1, f"{STEP_TIMEOUT_SECONDS} 秒没有结束"
-    return r.returncode, r.stdout + r.stderr
+    return proc.returncode, out
 
 
 def _tail(text: str) -> str:

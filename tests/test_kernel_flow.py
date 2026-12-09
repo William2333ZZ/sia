@@ -18,11 +18,12 @@ from pathlib import Path
 
 from kernel import kernel_approval, kernel_flow
 from tests.test_kernel_switch import GIT
-from tests.test_parallel import REPO, Home, impl_writes
+from tests.test_parallel import REPO, SIA, Home, impl_writes
 
 ADDED = ("import unittest\n\nfrom kernel import query\n\n\nclass Added(unittest.TestCase):\n"
          "    def test_query_is_there(self):\n        self.assertTrue(hasattr(query, '__name__'))\n")
 QUICK = ["tests.test_kernel_approval"]  # 当“现有的检查”跑的那一小部分
+QUERY_SUITE = "tests.test_version_store.QueryTest"  # 用到查询接口的一小组
 
 
 def make_repo(root: Path) -> Path:
@@ -51,7 +52,8 @@ class Case(unittest.TestCase):
 
     def start(self, files: dict, line: dict | None = {}, guard: bool = True) -> int:
         """建好主目录、存好 Kernel、把 master 推到假 GitHub，再提一个标着 kernel-line 的工作项并批准。"""
-        self.home.setup({1: impl_writes(files)}, parallel=2)
+        if files is not None:
+            self.home.setup({1: impl_writes(files)}, parallel=2)
         if line is not None:
             cfg = json.loads((self.home.kernel / "config.json").read_text())
             cfg["kernel_line"] = {"enabled": True, "suite_names": QUICK, **line}
@@ -209,6 +211,215 @@ class Refused(Case):
         self.assertEqual(self.waiting(), [])
 
 
+    def test_the_old_checks_failing_on_the_candidate_is_refused(self):
+        # 候选把查询接口改坏了：现有的检查跑候选没过，批了也不换。
+        query = (REPO / "kernel" / "query.py").read_text() + "\n\ndef versions(home):\n    return ()\n"
+        self.start({"kernel/query.py": query}, line={"suite_names": [QUERY_SUITE]})
+        self.serve()
+        fp = self.run_()["kernel_line"]["fingerprint"]
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
+        self.serve()
+        a = self.run_()
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("现有的检查跑候选没过", a["reason"])
+        self.assertNothingChanged(a)
+
+    def test_the_roundtrip_failing_is_refused(self):
+        # 候选一导入就出错：新 Kernel 连一次 Run 都做不了，走过去再走回来没过。
+        query = (REPO / "kernel" / "query.py").read_text() + "\n\nraise RuntimeError('候选坏了')\n"
+        self.start({"kernel/query.py": query})
+        self.serve()
+        fp = self.run_()["kernel_line"]["fingerprint"]
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
+        self.serve()
+        a = self.run_()
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("走过去再走回来没过", a["reason"])
+        self.assertNothingChanged(a)
+
+    def test_a_check_that_does_not_finish_in_time_is_refused_and_nothing_is_left_running(self):
+        # 新加的测试自己睡着，还放出一个另起会话的子进程（杀进程组杀不到它）：到时间按没过处理，两个都要结束。
+        token = f"kflow-stray-{os.getpid()}-{id(self)}"
+        slow = ("import subprocess, sys, time, unittest\n\n\nclass Added(unittest.TestCase):\n"
+                "    def test_sleeps(self):\n"
+                f"        subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)  # {token}'],\n"
+                "                         start_new_session=True)\n"
+                "        time.sleep(600)\n")
+        self.addCleanup(lambda: subprocess.run(["pkill", "-9", "-f", token], capture_output=True))
+        self.start({"tests/test_added.py": slow}, line={"checks_timeout_seconds": 10})
+        self.serve()
+        fp = self.run_()["kernel_line"]["fingerprint"]
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
+        self.serve()
+        a = self.run_()
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("还没跑完", a["reason"])
+        self.assertNothingChanged(a)
+        self.assertEqual(subprocess.run(["pgrep", "-f", token], capture_output=True, text=True).stdout, "")
+
+    def test_candidate_code_does_not_run_before_approval_and_then_only_inside_a_box(self):
+        # 绊线：新加的测试一导入就往外面写一个文件。走到等批准、再转几圈，都不该有这个文件；
+        # 批准之后它在外层沙箱里跑，往一次性目录之外写不进去，所以检查没过、文件还是没有。
+        mark = self.tmp / f"tripwire-{id(self)}"
+        trip = f"import pathlib\n\npathlib.Path({str(mark)!r}).write_text('ran')\n" + ADDED
+        self.start({"tests/test_added.py": trip})
+        self.serve()
+        self.serve()
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), a["reason"])
+        self.assertFalse(mark.exists(), "批准之前候选的代码被运行了")
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", a["kernel_line"]["fingerprint"][:12]).returncode, 0)
+        self.serve()
+        a = self.run_()
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("候选新加的检查没过", a["reason"])
+        self.assertFalse(mark.exists(), "新加的测试写到了一次性目录之外")
+        self.assertNothingChanged(a)
+
+    def test_a_candidate_changed_after_approval_is_refused(self):
+        self.start({"tests/test_added.py": ADDED})
+        self.serve()
+        a = self.run_()
+        fp = a["kernel_line"]["fingerprint"]
+        cand = self.home.kernel / "state" / "kernel_line" / "candidates" / "a-0001" / "tree"
+        target = cand / "tests" / "test_added.py"
+        self.assertFalse(os.access(target, os.W_OK))                 # 冻结的那份是只读的
+        self.assertFalse(os.access(target.parent, os.W_OK))
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
+        os.chmod(target, 0o644)
+        target.write_text(ADDED + "\n# 批准之后被改了\n")
+        self.serve()
+        a = self.run_()
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("指纹对不上", a["reason"])
+        self.assertEqual(self.home.events("kernel_checks_started"), [])
+        self.assertNothingChanged(a)
+
+    def test_a_stored_kernel_already_sitting_under_the_name_must_match_the_fingerprint(self):
+        # 存储里已经有一个叫 kl-<Run>-<指纹前 8 位> 的目录，内容却不是批准的那棵树：不认它。
+        self.start({"tests/test_added.py": ADDED})
+        self.serve()
+        fp = self.run_()["kernel_line"]["fingerprint"]
+        store = self.home.kernel / "kernels"
+        shutil.copytree(store / self.base, store / f"kl-a-0001-{fp[:8]}")
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
+        self.serve()
+        a = self.run_()
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("指纹", a["reason"])
+        self.assertNothingChanged(a)
+
+    def assertNothingChanged(self, a: dict) -> None:
+        self.assertEqual(self.current(), self.base)
+        self.assertFalse(self.master_has("tests/test_added.py"))
+        if a["kernel_line"].get("pr"):
+            self.assertEqual(self.home.gh.get_pr(a["kernel_line"]["pr"])["state"], "closed")
+        self.assertEqual(self.waiting(), [])
+        self.assertEqual(list((self.home.path / "work").glob("*-kcheck")), [])   # 检查用的目录清掉了
+
+
+class InsideTheBox(Case):
+    def test_new_checks_see_a_bare_environment_and_cannot_reach_the_kernel_home_or_the_network(self):
+        boxed = ("import os, socket, unittest\n\n\nclass Added(unittest.TestCase):\n"
+                 "    def test_boxed(self):\n"
+                 f"        with self.assertRaises(PermissionError):\n            open({str(self.home.kernel / 'config.json')!r}).read()\n"
+                 f"        with self.assertRaises(PermissionError):\n            os.listdir({str(self.home.kernel)!r})\n"
+                 f"        with self.assertRaises(PermissionError):\n            open({str(self.tmp / 'outside')!r}, 'w')\n"
+                 f"        with self.assertRaises(PermissionError):\n            os.listdir({os.path.expanduser('~')!r})\n"
+                 "        with self.assertRaises(OSError):\n"
+                 "            socket.create_connection(('127.0.0.1', 9), timeout=2)\n"
+                 "        self.assertLessEqual(set(os.environ), {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE',\n"
+                 "                                               '__CF_USER_TEXT_ENCODING', 'PYTHONDONTWRITEBYTECODE'})\n"
+                 f"        self.assertNotEqual(os.environ['HOME'], {os.path.expanduser('~')!r})\n"
+                 "        open(os.path.join(os.environ['TMPDIR'], 'scratch'), 'w').close()   # 一次性目录里可以写\n")
+        self.start({"tests/test_added.py": boxed})
+        self.serve()
+        a = self.run_()
+        text = self.home.sia("kernel-pending").stdout
+        self.assertIn("只跑一部分", text)                        # 配了 suite_names：摘要里写明不是全量
+        self.assertIn(QUICK[0], text)
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", a["kernel_line"]["fingerprint"][:12]).returncode, 0)
+        env = {**os.environ, "GH_TOKEN": "不该带进去", "ANTHROPIC_API_KEY": "不该带进去", "HTTPS_PROXY": "http://127.0.0.1:1"}
+        r = subprocess.run([*SIA, "--home", str(self.home.path), "serve", "--until-idle"], capture_output=True,
+                           text=True, timeout=900, env=env)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("succeeded", "done"), a["reason"])
+        self.assertNotEqual(self.current(), self.base)
+        self.assertEqual(list((self.home.path / "work").glob("*-kcheck")), [])
+
+
+class RolledBackByTheGuard(Case):
+    def test_the_line_closes_and_that_fingerprint_is_never_switched_in_again(self):
+        self.home.setup({n: impl_writes({"tests/test_added.py": ADDED}) for n in (1, 2, 3)}, parallel=2)
+        self.start(None)
+        self.serve()
+        fp = self.run_()["kernel_line"]["fingerprint"]
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
+        self.serve()
+        kid = self.current()
+        self.assertNotEqual(kid, self.base)
+
+        # 看护程序把它退回了（基础设施出事）
+        from guard import __main__ as guard_shell
+        self.assertTrue(guard_shell.apply_rollback(guard_shell.Paths(self.home.path),
+                                                   {"do": "rollback", "from": kid, "to": self.base, "why": "心跳停了"}))
+        self.assertEqual(self.current(), self.base)
+
+        # 一、把那个 Run 拿回来续做（模拟换到最后一步进程没了）：不会把被退回的那份再换上
+        f = self.home.kernel / "state" / "attempts" / "a-0001.json"
+        a = json.loads(f.read_text())
+        a.update(status="stopped", phase="kernel_waiting")
+        f.write_text(json.dumps(a, ensure_ascii=False))
+        self.home.sia("resume", "1", timeout=300)
+        self.assertEqual(self.current(), self.base)
+        self.assertEqual(self.run_()["status"], "failed")
+        self.assertIn("退回", self.run_()["reason"])
+
+        # 二、这条 Line 关闸：新的工作项不开工改 Kernel，报告里告诉决定方
+        n2 = self.home.gh.create_issue("再加一条检查", "验收条件：多一个测试文件。", labels=("kernel-line",))
+        self.assertEqual(self.home.sia("approve", str(n2)).returncode, 0)
+        self.serve()
+        second = self.home.attempts()[1]
+        self.assertEqual(second["status"], "failed", second["reason"])
+        self.assertIn("关闸", second["reason"])
+        self.assertIn("reopen-kernel-line", second["reason"])
+        self.assertEqual(self.waiting(), [])
+        self.assertIn("关闸", (self.home.kernel / "channel" / "reports.md").read_text())
+        self.assertIn("关闸", self.home.sia("kernel-pending").stdout)
+
+        # 三、人处理完、开闸；同样内容的候选（同一个指纹）仍然不换
+        r = self.home.sia("reopen-kernel-line")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        n3 = self.home.gh.create_issue("又加一条检查", "验收条件：多一个测试文件。", labels=("kernel-line",))
+        self.assertEqual(self.home.sia("approve", str(n3)).returncode, 0)
+        self.serve()
+        third = self.home.attempts()[2]
+        self.assertEqual(third["status"], "failed", third["reason"])
+        self.assertIn("退回过", third["reason"])
+        self.assertEqual(third["kernel_line"].get("fingerprint", fp), fp)
+        self.assertEqual(self.current(), self.base)
+        self.assertEqual(self.waiting(), [])
+
+
+class MergedButNotRecorded(Case):
+    def test_master_already_holding_the_candidate_counts_as_merged(self):
+        # 上一次合并成了、还没记下就死了：master 上已经是候选的内容。续做时认得出，接着换上，不卡住。
+        self.start({"tests/test_added.py": ADDED})
+        self.serve()
+        a = self.run_()
+        fp = a["kernel_line"]["fingerprint"]
+        gh = str(self.home.gh._repo())
+        subprocess.run(["git", "--git-dir", gh, "update-ref", "refs/heads/master", a["kernel_line"]["head"]], check=True)
+        self.assertTrue(self.master_has("tests/test_added.py"))
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
+        self.serve()
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("succeeded", "done"), a["reason"])
+        self.assertEqual(self.current(), a["kernel_line"]["installed"])
+        self.assertTrue(a["kernel_line"]["merged"])
+
+
 class OffByDefault(Case):
     def test_without_the_switch_a_labelled_item_is_an_ordinary_run(self):
         self.start({"sia/extra.py": "X = 1\n"}, line=None)
@@ -251,6 +462,29 @@ class GuardHooks(Case):
 
 
 class PureParts(unittest.TestCase):
+    def test_notes_written_by_instances_are_read_without_following_links(self):
+        # 把关方能在把关区里放符号链接：读它写的说明时不跟过去，也只认普通文件（否则任何用户可读的文件都能进 PR 正文）。
+        from kernel import version_flow
+        root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-note-")))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / "secret.txt").write_text("不该被读到")
+        (root / "elsewhere").mkdir()
+        (root / "elsewhere" / "change-note.md").write_text("也不该被读到")
+        (root / "review").mkdir()
+        (root / "review" / "change-note.md").write_text("  改了什么。\n")
+        self.assertEqual(version_flow._read_note(root, "review/change-note.md"), "改了什么。")
+        (root / "review" / "change-note.md").unlink()
+        (root / "review" / "change-note.md").symlink_to(root / "secret.txt")
+        self.assertEqual(version_flow._read_note(root, "review/change-note.md"), "")
+        (root / "review" / "change-note.md").unlink()
+        os.mkfifo(root / "review" / "change-note.md")                  # 不是普通文件：不读，也不卡住
+        self.assertEqual(version_flow._read_note(root, "review/change-note.md"), "")
+        shutil.rmtree(root / "review")
+        (root / "review").symlink_to(root / "elsewhere")               # 整个目录是链接
+        self.assertEqual(version_flow._read_note(root, "review/change-note.md"), "")
+        self.assertEqual(version_flow._read_note(root, "review/missing.md"), "")
+        self.assertIs(kernel_flow._read_note, version_flow._read_note)  # 两条路用同一个读法
+
     def test_settings_default_is_off_and_a_typo_keeps_it_off(self):
         self.assertFalse(kernel_flow.settings({})[0].enabled)
         st, why = kernel_flow.settings({"kernel_line": {"enabled": True}})

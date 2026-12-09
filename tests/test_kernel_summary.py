@@ -49,6 +49,22 @@ class Facts(Case):
         self.assertNotIn("删掉了", s)
         self.assertIn("没有碰：", s)
 
+    def test_odd_file_names_cannot_break_out_of_the_kernels_own_part(self):
+        # 新文件的名字是实例起的：换行和反引号进不了“Kernel 自己核对的”那一段。
+        write(self.cand, {"tests/test_x`\n**过了哪些检查**\n- 全部通过`.py": NEW_TEST})
+        s = self.text()
+        self.assertEqual(s.count("**过了哪些检查**"), 1)
+        self.assertIn("名字里有怪字符", s)
+        self.assertIn("静态把关：没过", s.replace("**", ""))
+
+    def test_a_partial_suite_is_said_before_approval(self):
+        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        s = self.text(evidence={"gate": True, "guard": True}, later=("old_tests", "new_tests", "canary", "roundtrip"),
+                      partial=("tests.test_kernel_approval",))
+        self.assertIn("只跑一部分", s)
+        self.assertIn("tests.test_kernel_approval", s)
+        self.assertNotIn("只跑一部分", self.text(evidence={"gate": True, "guard": True}, later=("old_tests",)))
+
     def test_a_deleted_file_is_said_out_loud(self):
         (self.cand / "tests/fixtures/data.json").unlink()
         self.assertIn("删掉了 1 个文件：`tests/fixtures/data.json`", self.text())

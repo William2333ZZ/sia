@@ -78,10 +78,16 @@ def mode_from(raw: dict) -> tuple[str, str]:
                           + " / ".join(MODES) + "；现在按 coordinator（要决定方代理显式批准）处理")
 
 
+KERNEL_META = ".sia-kernel.json"  # Kernel 存储给每一份贴的标签（kernels._install_tree 写的），不是 Kernel 的内容
+
+
 def fingerprint(tree: Path) -> str:
-    """一棵文件树的指纹：每个文件的路径和内容都算进去（不算 ownership.NOISE）。"""
+    """一棵文件树的指纹：每个文件的路径和内容都算进去（不算 ownership.NOISE，不算 Kernel 存储贴的那张标签——
+    所以候选存进 Kernel 存储之后还能拿同一个指纹来核对；候选里动了那张标签，静态把关会拒）。"""
     h = hashlib.sha256()
     for rel, sha in sorted(kernel_line.files(tree).items()):
+        if rel == KERNEL_META:
+            continue
         h.update(f"{rel}\0{sha}\n".encode())
     return h.hexdigest()
 
@@ -168,10 +174,12 @@ def pending(d: Path) -> list[dict]:
 
 
 def _verdict(d: Path, run: str, fp: str) -> dict | None:
-    """这个 Run 的这棵树，最后一条结论（批准或否决）。"""
+    """这个 Run 的这棵树的结论。有过否决就是否决（先到的那条，之后再记批准也不算）；否则是最后一条。"""
     found = None
     for r in records(d):
         if r.get("kind") == "verdict" and r.get("run") == run and r.get("fingerprint") == fp:
+            if r.get("verdict") == "reject":
+                return r
             found = r
     return found
 
@@ -187,6 +195,9 @@ def give_verdict(d: Path, *, run: str, fingerprint: str, verdict: str, note: str
     if len(fingerprint) < MIN_FINGERPRINT_CHARS or not p["fingerprint"].startswith(fingerprint):
         raise Refused(f"指纹对不上：{run} 现在等批准的那棵树是 {p['fingerprint'][:MIN_FINGERPRINT_CHARS]}…"
                       f"（要写至少前 {MIN_FINGERPRINT_CHARS} 位）。树变过的话，请重新看摘要再批。")
+    earlier = _verdict(d, run, p["fingerprint"])
+    if earlier and earlier.get("verdict") == "reject" and verdict == "approve":
+        raise Refused(f"{run} 的这棵树已经被否决过，否决之后再批不算数。要换上它，得重新走一遍（新的 Run、新的指纹）。")
     ok, lacking = auto_verdict(p.get("evidence"))
     return _append(d, {"kind": "verdict", "run": run, "fingerprint": p["fingerprint"], "verdict": verdict,
                        "by": "coordinator", "os_user": getpass.getuser(), "note": note, "summary": p["summary"],

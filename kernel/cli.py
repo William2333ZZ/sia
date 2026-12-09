@@ -73,6 +73,7 @@ def main(argv: list[str]) -> int:
         sp.add_argument("text", nargs="?", default="", help=text_help)
     # Kernel Line（ADR-0023）：批准人按指纹批准或否掉 SIA 对自己 Kernel 的改动。指纹要亲手写上。
     sub.add_parser("kernel-pending", help="看等批准的 Kernel 改动和它们的摘要")
+    sub.add_parser("reopen-kernel-line", help="看护程序退回过 Kernel 之后，人处理完了，把 Kernel Line 重新打开")
     for name, note_help in (("approve-kernel", "说明（可以不写）"), ("reject-kernel", "否掉的原因")):
         sp = sub.add_parser(name)
         sp.add_argument("run", help="Run 的编号，例如 a-0137")
@@ -97,7 +98,7 @@ def main(argv: list[str]) -> int:
         code, report = claude_login.run(kernel.kernel_dir, str(launcher.claude_binary()), env)
     elif args.cmd == "switch-kernel":
         code, report = kernels.switch(kernel, args.version, args.back, args.repo, good=args.good)
-    elif args.cmd == "kernel-pending":
+    elif args.cmd in ("kernel-pending", "reopen-kernel-line"):
         code, report = kernel_flow.command(kernel, args.cmd, None, None, "")
     elif args.cmd in ("approve-kernel", "reject-kernel"):
         code, report = kernel_flow.command(kernel, args.cmd, args.run, args.fingerprint, args.text)
