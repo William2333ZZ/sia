@@ -43,7 +43,7 @@
   候选里那份 `kernel_line.py` 不被读取，更不被运行。
 - 把两次关：交审之后一次；人批准之后、换上之前，由**当时正在运行**的 Kernel 再来一次（中间可能换过 Kernel、收紧过名单）。
 - `FROZEN` 至少包括（全表见说明文档）：
-  - 这条 Line 的关口、名单和批准：`kernel/kernel_line.py`、`kernel/kernel_approval.py`、`.github/`；
+  - 这条 Line 的关口、名单和批准：`kernel/kernel_line.py`、`kernel/kernel_approval.py`、`kernel/kernel_summary.py`、`.github/`；
   - 什么算 Kernel 文件：`kernel/ownership.py`、`kernel/boundaries.py`；
   - 沙箱与写隔离：`kernel/launcher.py`、`kernel/agents.py`、`kernel/own_commands.py`、`kernel/vendor/`；
   - 每 Run 上限与计费、无人值守的保险：`kernel/limits.py`、`kernel/plan_usage.py`、`kernel/supervisor.py`、`kernel/parallel.py`、`kernel/gates.py`；
@@ -171,6 +171,7 @@ GitHub 不许批准自己开的 PR；就算能批，也分不出是代理批的�
 | 看护程序 | `guard/logic.py`（判断，纯函数）、`guard/__main__.py`（读文件、动进程的薄壳） | `tests/test_guard.py` |
 | 走过去再走回来 | `kernel/roundtrip_check.py`，可独立运行：`python3 -m kernel.roundtrip_check --old <根> --new <根>` | `tests/test_roundtrip_check.py` |
 | 批准记录与三档批准人 | `kernel/kernel_approval.py`：`fingerprint()`、`submit()`、`give_verdict()`、`decide()`、`agreement()`、`mode_from()` | `tests/test_kernel_approval.py` |
+| 给批准方看的摘要 | `kernel/kernel_summary.py`：`write()`（动了什么、指纹、把关结论现算；实例的话只进最下面的引用块） | `tests/test_kernel_summary.py` |
 | 归属登记 | `kernel/ownership.py`：`KERNEL_DIRS` 加了 `guard/`、`.github/`；`KERNEL_VISIBLE` 加了本 ADR 和说明文档 | `tests/test_seed_project.py` |
 
 和设计稿不同的地方：

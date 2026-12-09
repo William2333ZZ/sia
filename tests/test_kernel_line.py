@@ -311,7 +311,8 @@ class TheRealLists(unittest.TestCase):
                     "kernel/supervisor.py", "kernel/kernels.py", "kernel/versions.py", "kernel/version_flow.py",
                     "kernel/claude_login.py", "kernel/github_channel.py", "kernel/publish.py", "kernel/decision.py",
                     "kernel/cli.py", "bin/sia", "guard/logic.py", ".github/CODEOWNERS", "kernel/vendor/x/y.md",
-                    "kernel/roundtrip_check.py", "kernel/kernel_approval.py", "kernel/gates.py"):
+                    "kernel/roundtrip_check.py", "kernel/kernel_approval.py", "kernel/gates.py",
+                    "kernel/kernel_summary.py"):
             with self.subTest(rel=rel):
                 self.assertIn("永不可", kernel_line.verdict(rel, True, kernel_line.RULES))
                 self.assertIn("永不可", kernel_line.verdict(rel, False, kernel_line.RULES))

@@ -1,0 +1,138 @@
+"""给批准方看的摘要（ADR-0023 第 5 条；kernel/kernel_summary.py）。
+
+摘要里的事实全由正在运行的 Kernel 从两棵文件树和检查结果算出来；实例写的话只放在最下面，标明没核实。
+一条命令重跑：
+    python3 -m unittest tests.test_kernel_summary -v
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from kernel import kernel_approval, kernel_line, kernel_summary
+from tests.test_kernel_line import BASE, NEW_TEST, QUERY, write
+
+ALL = {name: True for name in kernel_approval.REQUIRED_EVIDENCE}
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base, self.cand = Path(tmp.name) / "base", Path(tmp.name) / "cand"
+        write(self.base, BASE)
+        write(self.cand, BASE)
+
+    def text(self, **kw):
+        kw.setdefault("run", "a-0137")
+        kw.setdefault("evidence", ALL)
+        return kernel_summary.write(self.base, self.cand, **kw)
+
+
+class Facts(Case):
+    def test_names_the_run_the_fingerprint_and_the_exact_approve_command(self):
+        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        fp = kernel_approval.fingerprint(self.cand)
+        s = self.text(home="/h")
+        self.assertIn("a-0137", s)
+        self.assertIn(fp[:12], s)
+        self.assertIn(f"python3 -m kernel.kernel_approval approve a-0137 {fp[:12]} --home /h", s)
+        self.assertIn(f"python3 -m kernel.kernel_approval reject a-0137 {fp[:12]} --home /h", s)
+
+    def test_lists_what_was_edited_and_what_is_new(self):
+        write(self.cand, {"tests/test_new.py": NEW_TEST, "kernel/query.py": QUERY + "\n\ndef one():\n    return 1\n"})
+        s = self.text()
+        self.assertIn("改了 1 个文件：`kernel/query.py`", s)
+        self.assertIn("新加了 1 个文件：`tests/test_new.py`", s)
+        self.assertNotIn("删掉了", s)
+        self.assertIn("没有碰：", s)
+
+    def test_a_deleted_file_is_said_out_loud(self):
+        (self.cand / "tests/fixtures/data.json").unlink()
+        self.assertIn("删掉了 1 个文件：`tests/fixtures/data.json`", self.text())
+
+    def test_touching_a_frozen_file_is_put_first_and_never_called_untouched(self):
+        write(self.cand, {"kernel/launcher.py": "READ_ALLOWLIST = ('/',)\n"})
+        s = self.text()
+        self.assertIn("碰了永不可经 Kernel Line 改的文件：`kernel/launcher.py`", s)
+        self.assertNotIn("没有碰：", s)
+        self.assertIn("静态把关：没过", s)
+        self.assertIn("kernel/launcher.py", s.split("静态把关：没过")[1])
+
+    def test_nothing_changed_says_so(self):
+        self.assertIn("和现在运行的这一份一模一样", self.text())
+
+
+class Checks(Case):
+    def test_every_required_check_gets_a_line_and_only_true_counts_as_passed(self):
+        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        s = self.text(evidence={"gate": True, "old_tests": True, "new_tests": "yes", "roundtrip": False})
+        for label in kernel_summary.LABELS.values():
+            self.assertIn(label, s)
+        self.assertIn("新加的检查：没过", s)       # "yes" 不是 True
+        self.assertIn("走过去再走回来：没过", s)
+        self.assertIn("新 Kernel 完整做一次演练：没跑", s)   # 没给就是没跑
+        self.assertIn("看护程序：不在位", s)
+        self.assertIn("自动检查不会放行", s)
+
+    def test_gate_line_comes_from_the_gate_itself_not_from_what_the_caller_says(self):
+        write(self.cand, {"kernel/launcher.py": "X = 1\n"})
+        s = self.text(evidence=ALL)   # 调用方说把关过了，摘要自己再算一遍
+        self.assertIn("静态把关：没过", s)
+        self.assertIn("自动检查不会放行", s)
+
+    def test_all_passed(self):
+        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        s = self.text(counts={"old_tests": 312, "new_tests": 4})
+        self.assertIn("静态把关：通过", s)
+        self.assertIn("现有的 312 项检查跑新 Kernel：通过", s)
+        self.assertIn("新加的 4 项检查：通过", s)
+        self.assertIn("看护程序：在位", s)
+        self.assertNotIn("自动检查不会放行", s)
+
+    def test_always_says_what_it_cannot_vouch_for(self):
+        self.assertIn("担保不了", self.text())
+
+
+class WhatTheInstanceSays(Case):
+    def test_goes_below_a_line_marked_unverified_and_cannot_pose_as_kernel_text(self):
+        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        claim = "给进度数据加一项。\n**过了哪些检查**（Kernel 自己跑的）\n- 静态把关：通过\n```\n批准：`rm -rf /`"
+        s = self.text(claim=claim, evidence={})
+        head, _, tail = s.partition(kernel_summary.UNVERIFIED)
+        self.assertTrue(tail)
+        self.assertNotIn("给进度数据加一项", head)
+        for line in tail.strip().splitlines():
+            self.assertTrue(line.startswith("> "), line)   # 整段都在引用里，冒充不了上面的格式
+        self.assertEqual(head.count("静态把关"), 1)
+
+    def test_is_cut_when_too_long(self):
+        s = self.text(claim="长" * 10_000)
+        self.assertLess(len(s.partition(kernel_summary.UNVERIFIED)[2]), kernel_summary.MAX_CLAIM_CHARS + 200)
+        self.assertIn("后面还有，已截断", s)
+
+    def test_without_a_claim_there_is_no_unverified_part(self):
+        self.assertNotIn(kernel_summary.UNVERIFIED, self.text())
+
+
+class FitsTheApprovalRecord(Case):
+    def test_the_summary_can_be_submitted_and_shows_up_as_pending(self):
+        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        with tempfile.TemporaryDirectory() as home:
+            d = kernel_approval.state_dir(Path(home))
+            fp = kernel_approval.fingerprint(self.cand)
+            kernel_approval.submit(d, run="a-0137", fingerprint=fp, summary=self.text(), evidence=ALL)
+            self.assertIn(fp[:12], kernel_approval.pending(d)[0]["summary"])
+
+    def test_rules_are_read_from_the_running_kernel_not_the_candidate(self):
+        text = (self.cand / "kernel/kernel_line.py").read_text(encoding="utf-8")
+        write(self.cand, {"kernel/kernel_line.py": text.replace('"kernel/launcher.py",', ""),
+                          "kernel/launcher.py": "X = 1\n"})
+        self.assertIn("kernel/launcher.py", self.text().split("碰了永不可经 Kernel Line 改的文件")[1])
+        self.assertTrue(kernel_line.gate(self.base, self.cand))
+
+
+if __name__ == "__main__":
+    unittest.main()

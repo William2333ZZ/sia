@@ -1,0 +1,100 @@
+"""给批准方看的摘要（ADR-0023 第 5 条）。
+
+由正在运行的 Kernel 写：动了哪些文件、指纹、静态把关的结论，都从两棵文件树现算；别的检查结果由调用方给，
+只认 True。实例自己写的说明只放在最下面的引用块里，标明没核实，冒充不了上面的内容。
+
+纯函数：只读文件，不运行候选的任何代码，不写任何东西。还没接进换版本流程（接入清单见 ADR-0023）。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from kernel import kernel_approval, kernel_line
+
+LABELS = {
+    "gate": "静态把关",
+    "old_tests": "现有的检查跑新 Kernel",
+    "new_tests": "新加的检查",
+    "canary": "新 Kernel 完整做一次演练",
+    "roundtrip": "走过去再走回来",
+    "guard": "看护程序",
+}
+assert tuple(LABELS) == kernel_approval.REQUIRED_EVIDENCE  # 少一项、多一项，这个模块就导入不了
+
+UNVERIFIED = "*以下是 SIA 自己写的说明，Kernel 没有核实：*"
+MAX_CLAIM_CHARS = 2000
+MAX_LISTED = 20
+SHORT = 12  # 指纹写几位：和 kernel_approval 批准时要求的最少位数一致
+
+
+def _names(rels: list[str]) -> str:
+    shown = "、".join(f"`{r}`" for r in rels[:MAX_LISTED])
+    return shown + (f" 等（还有 {len(rels) - MAX_LISTED} 个没列）" if len(rels) > MAX_LISTED else "")
+
+
+def _check_line(name: str, value, counts: dict) -> str:
+    if name == "guard":
+        return f"- {LABELS[name]}：{'在位' if value is True else '不在位'}"
+    label = LABELS[name]
+    n = counts.get(name)
+    if isinstance(n, int) and not isinstance(n, bool):
+        label = {"old_tests": f"现有的 {n} 项检查跑新 Kernel", "new_tests": f"新加的 {n} 项检查"}.get(name, label)
+    return f"- {label}：{'通过' if value is True else '没跑' if value is None else '没过'}"
+
+
+def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None, counts: dict | None = None,
+          claim: str = "", home: str = "<主目录>", rules: kernel_line.Rules | None = None) -> str:
+    """base：正在运行的那份 Kernel 的文件树；candidate：候选的文件树。名单读 base 的，不读候选的。
+
+    evidence：各项检查的结果（kernel_approval.REQUIRED_EVIDENCE），只认 True；"gate" 一项不看调用方给的，自己再算。
+    counts：可选的项数（old_tests、new_tests）。claim：实例自己写的说明，原样引用、不核实。"""
+    base, candidate = Path(base), Path(candidate)
+    evidence = dict(evidence) if isinstance(evidence, dict) else {}
+    counts = counts if isinstance(counts, dict) else {}
+    problems = kernel_line.gate(base, candidate, rules)
+    evidence["gate"] = not problems
+    try:
+        frozen = (rules or kernel_line.load_rules(base)).frozen
+    except kernel_line.RulesError:
+        frozen = kernel_line.RULES.frozen
+    old, new = kernel_line.files(base), kernel_line.files(candidate)
+    edited = sorted(r for r in old if r in new and old[r] != new[r])
+    added = sorted(r for r in new if r not in old)
+    deleted = sorted(r for r in old if r not in new)
+    touched_frozen = [r for r in sorted(set(edited + added + deleted)) if kernel_line._any(frozen, r)]
+    fp = kernel_approval.fingerprint(candidate)[:SHORT]
+
+    out = [f"**SIA 想改自己的 Kernel，等批准**　Run {run}　指纹 `{fp}`", "", "**动了什么**（Kernel 自己核对的）"]
+    if touched_frozen:
+        out.append(f"- 碰了永不可经 Kernel Line 改的文件：{_names(touched_frozen)}")
+    for word, rels in (("改了", edited), ("新加了", added), ("删掉了", deleted)):
+        if rels:
+            out.append(f"- {word} {len(rels)} 个文件：{_names(rels)}")
+    if not (edited or added or deleted):
+        out.append("- 什么都没动：候选和现在运行的这一份一模一样")
+    elif not touched_frozen:
+        out.append("- 没有碰：永不可改清单里的任何文件（沙箱、上限、停机开关、换版本与回退、凭据、批准关口都在里面）")
+
+    out += ["", "**过了哪些检查**（Kernel 自己跑的）"]
+    for name in kernel_approval.REQUIRED_EVIDENCE:
+        out.append(_check_line(name, evidence.get(name), counts))
+        if name == "gate":
+            out += [f"  - {p}" for p in problems[:MAX_LISTED]]
+            if len(problems) > MAX_LISTED:
+                out.append(f"  - ……还有 {len(problems) - MAX_LISTED} 条没列")
+    ok, lacking = kernel_approval.auto_verdict(evidence)
+    if not ok:
+        out += ["", "**自动检查不会放行**：没过或没跑的有 " + "、".join(LABELS[n] for n in lacking) + "。"]
+
+    out += ["", "**换上之后**：自动进入试用期；出问题由看护程序换回现在这一份，并告警。",
+            "", "**这份摘要担保不了的**：代码的用意是不是好的。上面只说明动了哪里、过了哪些检查。",
+            "", f"批准：`python3 -m kernel.kernel_approval approve {run} {fp} --home {home}`",
+            f"否掉：`python3 -m kernel.kernel_approval reject {run} {fp} --home {home} --note <原因>`"]
+
+    claim = claim.strip() if isinstance(claim, str) else ""
+    if claim:
+        cut = len(claim) > MAX_CLAIM_CHARS
+        lines = claim[:MAX_CLAIM_CHARS].splitlines() + (["（后面还有，已截断）"] if cut else [])
+        out += ["", "---", UNVERIFIED] + [f"> {line}" for line in lines]
+    return "\n".join(out) + "\n"

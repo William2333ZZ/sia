@@ -45,6 +45,7 @@ FROZEN = (
     # 这条 Line 自己的关口和名单；GitHub 上的代码所有者与工作流
     "kernel/kernel_line.py",
     "kernel/kernel_approval.py",
+    "kernel/kernel_summary.py",
     ".github/",
     # 什么算 Kernel 文件
     "kernel/ownership.py",
