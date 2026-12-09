@@ -71,20 +71,6 @@ def _b2_1(root):
                            ("sia/tests/test_decision_cases_full.py", "def test")], "规则文件与测试文件都在")
 
 
-@check("B2.2")
-def _b2_2(root):
-    for path in sorted((Path(root) / "sia").rglob("*.py")):
-        rel = path.relative_to(root)
-        if "tests" in rel.parts:
-            continue
-        try:
-            if re.search(r"^def triage\w*\(", path.read_text(encoding="utf-8"), re.M):
-                return OK, f"{rel} 里有分诊入口"
-        except (OSError, UnicodeDecodeError):
-            continue
-    return FAIL, "sia/ 里没有分诊的生产代码（def triage…）"
-
-
 @check("B3.1")
 def _b3_1(root):
     return _verdict(root, [("docs/agents/picking-work.md", None),

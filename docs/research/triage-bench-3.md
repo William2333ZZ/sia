@@ -1,5 +1,7 @@
 # 分诊基准第 3 份：带正文和把关方建议的盲做对照
 
+> 本份与另两份的汇总（含修正）见 [triage-bench-summary.md](triage-bench-summary.md)；以汇总为准。
+
 ## 做法
 
 - **材料**：`sia/tests/triage_bench/part-3.json`（内核记录里真实发生过的 29 次“批不批后续单”的决定，原样存入，含 truth）；`sia/tests/triage_bench/items-3.txt`（工作项清单，含每张单的建、关时间）。
