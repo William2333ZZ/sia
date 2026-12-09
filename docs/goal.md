@@ -36,18 +36,22 @@ SIA 选下一件事时读这份文档（规矩见 [选活的规矩](agents/picki
 ### 1. 无人值守时不失控
 
 - 已有：单个 Run 内的止损——空转上限 `MAX_IDLE_TURNS`、连续请求技能上限 `MAX_SKILL_REQUESTS`、闸门连续没办成就收尾（`sia/workflow.py`）。
-- 没有：仓库里没有“跨 Run 连续没做成就自己暂停”的逻辑；没有“额度用尽自己等、恢复后续做”的逻辑（`sia/` 里查不到）。调度本身在内核，查不到。
+- 已有（内核，2026-12-10 决定方回填，内核 seed-launch-12）：连续失败暂停、额度用尽自己等并续做、恢复命令 `sia unpause`，都已在内核换上；真实运行里还没触发过。
+- 没有：仓库里没有这些逻辑（`sia/` 里查不到），调度本身在内核。真实运行里还没发生过一次停下并自己恢复（B1.6）。
 
 ### 2. SIA 自己分诊后续单
 
 - 已有：收尾提示里让实例提改进、给分诊建议，标 ready-for-agent 要决定方批准（`sia/workflow.py`）；标签说明在 `docs/agents/triage-labels.md`；Order 可派判据 `sia/order.py` 的 `judge`。
 - 已有：`docs/agents/decision-policy.md` 已成文（规则 A 到 M，其中规则 L 是必须上交给人的类别），案例数据在 `sia/tests/decision_cases.json`，由 `sia/tests/test_decision_policy.py` 核对；分诊角色说明在 `docs/agents/triage-role.md`。
-- 没有：按这些规则自动分诊的代码（`sia/` 里除测试外查不到引用 decision-policy 的代码）。
+- 已有：真实分诊基准 `sia/tests/triage_bench/` 与 `docs/research/triage-bench-summary.md`。
+- 已有（内核，2026-12-10 回填）：分诊 Agent 已换上，labels 和 questions 两类都开在只给建议档（记录两边的决定和是否一致，命令 `sia triage` 可看一致率）；每个决定作为工作项评论留下。
+- 没有：分诊还没有开到放手档，真实运行里分诊 Agent 还没有上交过一件。
 
 ### 3. SIA 自己选下一件事
 
-- 已有：本项补上的 `docs/goal.md` 和 `docs/agents/picking-work.md`。
-- 没有：“有空位且队列为空”时开“选活”Run 的触发在内核，查不到；选活结果是否真按这些规矩过 `judge`，仓库里没有检查。
+- 已有：`docs/goal.md` 和 `docs/agents/picking-work.md`；`judge` 核对 `serves`、goal 原文和 `out_of_scope`；`sia bootstrap-check` 自动查仓库内能证实的验收条件。
+- 已有（内核，2026-12-10 回填）：内核的选活 Run 已换上并打开（不自动批准）；正式运行里第 164 次 Run 是内核自己起的选活 Run。
+- 没有：选活交出的草稿还没有真实案例（第 164 次 Run 没交草稿），草稿写明服务哪个条件并过 `judge` 还没有真实运行可证。
 
 ### 4. SIA 自己改内核
 

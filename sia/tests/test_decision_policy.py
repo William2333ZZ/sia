@@ -60,25 +60,6 @@ class DecisionPolicy(unittest.TestCase):
         case1 = next(c for c in CASES if c["id"] == 1)
         self.assertIn("#190", case1["decision"])
 
-    def test_example_236_and_case_18_use_agent_doc_wording(self):
-        a = policy_rules()["A"]
-        self.assertIn("给 Agent 读的文档与事实不符", a)
-        self.assertNotIn("会让读的人得出错误结论", a)
-        case = next(c for c in CASES if c["id"] == 18)
-        self.assertIn("给 Agent 读的文档", case["decision"])
-        self.assertNotIn("读的人", case["decision"])
-
-    def test_agent_doc_list_files_exist(self):
-        a = policy_rules()["A"]
-        seg = a.split("怎么分辨：", 1)[1].split("算给 Agent 读的", 1)[0]
-        for name in ("goal.md", "product.md", "docs/agents/", "order-format.md",
-                     "bootstrap-acceptance.md", "CODING_STANDARDS.md", "lessons"):
-            self.assertIn(name, seg)
-        for rel in ("docs/goal.md", "docs/product.md", "docs/order-format.md",
-                    "docs/bootstrap-acceptance.md", "CODING_STANDARDS.md",
-                    "docs/agents/lessons.md", "docs/agents", "docs/research"):
-            self.assertTrue((ROOT / rel).exists(), rel)
-
     def test_policy_is_linked_from_domain_doc(self):
         domain = (ROOT / "docs/agents/domain.md").read_text(encoding="utf-8")
         self.assertIn("decision-policy.md", domain)

@@ -18,7 +18,7 @@
     {"id": 15, "items": "#161", "situation": "疑似问题、尚未证实。", "options": ["做", "关掉", "先观察"], "decision": "先观察，写明观察什么、到哪张工作项换上为止；到期没复现就关掉", "rules": ["N"]},
     {"id": 16, "items": "#250、#252", "situation": "小后续，等的是 docs/goal.md 里“自举闭环之后”这一阶段结束。", "options": ["关掉", "攒着"], "decision": "攒着，等“自举闭环之后”", "rules": ["G"]},
     {"id": 17, "items": "#261、#262、#263", "situation": "主线都已排上、仍有空工位时做攒着的小修。", "options": ["与 G 矛盾，不做", "按用户指示做"], "decision": "不矛盾，用户指示在后，按空位小修合并做", "rules": ["O", "G"]},
-    {"id": 18, "items": "#236", "situation": "给 Agent 读的文档（docs/product.md）写的事实与仓库现状不符。", "options": ["当措辞关掉", "按 A 做"], "decision": "给 Agent 读的文档与事实不符，按 A 做", "rules": ["A"]},
+    {"id": 18, "items": "#236", "situation": "文档写的事实与仓库现状不符。", "options": ["当措辞关掉", "按 A 做"], "decision": "会让读的人得出错误结论，按 A 做", "rules": ["A"]},
     {"id": 19, "items": "#265、#274", "situation": "给程序调用的命令的用法说明（退出码、怎么调用）有误。", "options": ["当措辞关掉", "按行为做"], "decision": "算行为不算措辞，按 A 和 J 办", "rules": ["A", "J"]},
     {"id": 20, "items": "#214", "situation": "设计取舍类决定。", "options": ["写规则自行定", "上交给人"], "decision": "不写规则，上交给人", "rules": ["L"]},
     {"id": 21, "items": "#303", "situation": "选活规矩有两种读法，选活 Run 会提错张。", "options": ["按 G 关掉", "按 A 做"], "decision": "做：给 Agent 读的规矩有两种读法、读错会做错事，算行为", "note": "规则 A 优先于 G；实际决定：批准", "rules": ["A", "G"]},
