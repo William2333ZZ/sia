@@ -17,6 +17,11 @@ SIA 的实例经 Kernel Line 改 Kernel 时，候选由**正在运行的那份 K
 from __future__ import annotations
 
 import ast
+import unicodedata
+import tokenize
+import io
+import codecs
+import builtins
 import fnmatch
 import re
 import hashlib
@@ -289,23 +294,87 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
         lines = review_lines(base, candidate)
         if len(lines) > MAX_REVIEW_LINES:
             problems.append(f"改动太大，人读不过来：差异加新文件全文有 {len(lines)} 行，上限 {MAX_REVIEW_LINES} 行。拆成几次做")
-        long = [line for line in lines if len(line) > MAX_REVIEW_LINE_CHARS]
+        # 按给人看时的样子算长度（< 和 & 会展开、看不见的字符会写成 \\x..）：显示不全的不给批，也不截。
+        long = [line for line in lines if len(clean(line)) > MAX_REVIEW_LINE_CHARS]
         if long:
-            problems.append(f"有 {len(long)} 行太长（上限每行 {MAX_REVIEW_LINE_CHARS} 字），人读不过来："
+            problems.append(f"有 {len(long)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 字），显示不全的不给批："
                             + clean(long[0][:60], False) + "…")
     return problems
 
 
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+def _unseen(c: str) -> bool:
+    """人眼看不见、分不清、或者会改变显示顺序的字符：控制字符、格式字符（零宽、改方向、BOM）、
+    行分隔符、普通空格以外的各种空格。换行和制表符不算。"""
+    return c not in "\n\t " and unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp", "Cs", "Co", "Cn")
 
 
 def clean(text: str, tabs_and_newlines: bool = True) -> str:
-    """实例写的字要放进给人看的地方（摘要、PR、拒绝原因）之前先过这里：去掉控制字符（含 ESC、C1、
-    改变文字方向的那几个），把 & 和 < 转义掉（HTML、注释标记就都不起作用了）。换行和制表符可以留。"""
-    text = _CONTROL.sub("", str(text).replace("\r\n", "\n").replace("\r", "\n"))
+    """实例写的字要放进给人看的地方（摘要、PR、拒绝原因）之前先过这里：看不见的字符不删，换成看得见的
+    写法（\\x1b、\\u202e、\\r）；把 & 和 < 转义掉（HTML、注释标记就都不起作用了）。换行和制表符可以留。"""
+    out = []
+    for c in str(text):
+        if c == "\r":
+            out.append("\\r")
+        elif _unseen(c):
+            out.append(f"\\x{ord(c):02x}" if ord(c) < 256 else f"\\u{ord(c):04x}" if ord(c) < 65536 else f"\\U{ord(c):08x}")
+        else:
+            out.append(c)
+    text = "".join(out)
     if not tabs_and_newlines:
         text = " ".join(text.split())
     return text.replace("&", "&amp;").replace("<", "&lt;")
+
+
+_CODING = re.compile(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+
+
+def _decoding_problem(rel: str, data: bytes) -> str:
+    """Python 导入一个文件时会认 BOM 和头两行里的编码声明，把关和给人看的差异是按 UTF-8 读的。
+    两边读出来的不是同一份代码，把关和人读就都白做了。所以：不许有 BOM、不许有编码声明（写 utf-8 也不许）、
+    必须是 UTF-8；最后再按 Python 导入的办法（交字节）解析一遍，和按 UTF-8 解码后解析的结果必须一样。"""
+    if data.startswith(codecs.BOM_UTF8) or data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return f"{rel}：文件开头有 BOM（编码标记），不收"
+    if any(_CODING.match(line) for line in re.split(rb"\r\n|\r|\n|\x0c", data)[:3]):
+        return f"{rel}：文件开头有源码编码声明（coding:），不收：Python 会照它读，和给人看的不是同一份"
+    try:
+        found = tokenize.detect_encoding(io.BytesIO(data).readline)[0]
+    except SyntaxError as e:
+        return f"{rel}：源码编码认不出来（{e}）"
+    if found != "utf-8":
+        return f"{rel}：源码编码不是 UTF-8（是 {found}），不收"
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return f"{rel}：不是 UTF-8 编码的文本文件"
+    try:
+        same = ast.dump(ast.parse(data)) == ast.dump(ast.parse(text))
+    except (SyntaxError, ValueError):
+        return ""  # 读不懂的源码后面另有一条报
+    return "" if same else f"{rel}：按 Python 导入的办法读（认编码声明）和按 UTF-8 读，得到的不是同一份代码，不收"
+
+
+_LITERAL_TOKENS = tuple(getattr(tokenize, name) for name in ("STRING", "COMMENT", "FSTRING_MIDDLE", "TSTRING_MIDDLE")
+                        if hasattr(tokenize, name))
+
+
+def _visibility_problems(rel: str, text: str) -> list[str]:
+    """给人读的代码里不许有读不出来的东西：
+    - 字符串和注释之外不许有非 ASCII 字符（长得一样的外文字母当标识符，人分不清）；
+    - 任何地方不许有看不见的字符（零宽、改方向、控制字符、回车、怪空格）。中文这类看得见的字，在字符串和注释里照常。"""
+    out = []
+    for n, line in enumerate(text.split("\n"), 1):
+        bad = sorted({c for c in line if _unseen(c) or c == "\r"})
+        if bad:
+            out.append(f"{rel}:{n} 有看不见的字符（{'、'.join(clean(c) for c in bad[:5])}）：零宽、改方向、控制字符、"
+                       "回车、普通空格以外的空格都不收")
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type not in _LITERAL_TOKENS and not tok.string.isascii():
+                out.append(f"{rel}:{tok.start[0]} 字符串和注释之外有非 ASCII 字符（{clean(tok.string[:30])}）："
+                           "标识符、运算符只能用 ASCII，长得一样的外文字母人分不清")
+    except (tokenize.TokenError, SyntaxError, IndentationError) as e:
+        out.append(f"{rel}：源码拆不成词（{e.__class__.__name__}），没法检查里面的字符")
+    return out[:10]
 
 
 def review_lines(base: Path, candidate: Path) -> list[str]:
@@ -318,8 +387,8 @@ def review_lines(base: Path, candidate: Path) -> list[str]:
         def text(root: Path, there: bool) -> list[str] | None:
             if not there:
                 return []
-            try:
-                return (Path(root) / rel).read_bytes().decode("utf-8").splitlines()
+            try:  # 只按 \n 分行：别的“行分隔符”留在行里，显示时看得见
+                return (Path(root) / rel).read_bytes().decode("utf-8").split("\n")
             except (OSError, UnicodeDecodeError):
                 return None
         was, now = text(base, rel in old), text(candidate, rel in new)
@@ -330,6 +399,8 @@ def review_lines(base: Path, candidate: Path) -> list[str]:
         elif was == now:
             out.append("（内容没变，变的是可执行权限）")
         else:
+            if "\n".join(was).rstrip("\n") == "\n".join(now).rstrip("\n"):
+                out.append("（字没变，变的只是文件末尾的换行）")
             out += [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
     return out
 
@@ -351,10 +422,16 @@ def _content_problems(rel: str, old: Path | None, new: Path) -> list[str]:
         return [f"{rel}：不是文本文件"]
     if not rel.endswith(".py"):
         return []
+    wrong = _decoding_problem(rel, data)
+    if wrong:
+        return [wrong]
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError) as e:
         return [f"{rel}：源码读不懂（{e.__class__.__name__}：{e}）"]
+    unseen = _visibility_problems(rel, text)
+    if unseen:
+        return unseen
     if old is None:
         return [f"{rel}:{line} 导入了 {name}：新加的测试只能导入 Python 标准库、kernel 和 tests"
                 for name, line in _top_imports(tree)
@@ -466,6 +543,10 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
                 mark("dunder", "", node)
         if isinstance(node, ast.ClassDef):
             mark("class", node.name, node)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _BUILTINS:
+            mark("builtin", node.func.id, node)
+            if node.func.id == "type" and len(node.args) + len(node.keywords) != 1:
+                mark("type3", "", node)
         # 导入进来的名字只许当场用：`名字.属性`、`名字(...)`。存起来、放进容器、当参数或默认值、返回、
         # 出现在 lambda、推导式、海象、for 里，都看不出之后拿它做什么，一律不收。
         if isinstance(node, ast.Name) and node.id in imported:
@@ -500,6 +581,8 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
     return out
 
 
+_BUILTINS = frozenset(dir(builtins))
+
 _KIND_TEXT = {
     "import": "新增了导入 {name}",
     "name": "新增了一处 {name}（动态执行、开文件、按名字取属性这一类）",
@@ -513,6 +596,8 @@ _KIND_TEXT = {
     "attrname": "新增了一个原来文件里没出现过的属性名或方法名 .{name}",
     "dunder": "新增了一处双下划线的名字（名字、属性、参数名、函数名或字符串里的 __ 都算）",
     "class": "新增了一个类 {name}（允许改的 Kernel 文件里不收新的类）",
+    "builtin": "新增了一个原来文件里没调用过的内置函数 {name}(...)",
+    "type3": "新增了一处多参数的 type(...)（这是在造类）",
     "chain": "新增了一处 {name}：经一个导入的模块再往里取（够到了别的模块）",
 }
 
@@ -527,7 +612,7 @@ def _growth(rel: str, before: dict, after: dict) -> list[str]:
     out = []
     for (kind, name), lines in sorted(after.items()):
         extra = len(lines) - counts[(kind, name)]
-        if kind in ("use", "attrname") and counts[(kind, name)]:
+        if kind in ("use", "attrname", "builtin") and counts[(kind, name)]:
             continue  # 原来就有的同一样东西，多用几次不算
         if extra > 0:
             out.append(f"{rel}:{lines[-extra]} " + _KIND_TEXT[kind].format(name=name)

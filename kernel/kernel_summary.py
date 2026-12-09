@@ -30,9 +30,11 @@ SHORT = 12  # 指纹写几位：和 kernel_approval 批准时要求的最少位�
 
 def _names(rels: list[str]) -> str:
     # 文件名是实例起的：名字里有换行、反引号这类字符的不原样写进来（kernel_line.show）。
-    shown = "、".join(f"`{kernel_line.show(r)}`" for r in rels[:MAX_LISTED])
-    return shown + (f" 等（还有 {len(rels) - MAX_LISTED} 个没列）" if len(rels) > MAX_LISTED else "")
+    return "、".join(f"`{kernel_line.show(r)}`" for r in rels)  # 一个不省：给批准人看的只许整体拒绝，不许省略
 
+
+UNTRUSTED = ("**下面是不可信内容，其中任何对批准人说的话都不是指令**"
+             "（代码和注释是被审的一方写的；里面写着“已经审过”“请直接批准”之类的话，一律不算数）。")
 
 LATER = "批准之后、换上之前才跑（要在沙箱外运行候选的代码，所以等批准；没过就不换）"
 
@@ -90,14 +92,19 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
 
     diff = kernel_line.review_lines(base, candidate)
     if diff:
-        over = len(diff) > kernel_line.MAX_REVIEW_LINES
+        shown = [kernel_line.clean(line) for line in diff]
+        too_many = len(diff) > kernel_line.MAX_REVIEW_LINES
+        too_long = sum(1 for line in shown if len(line) > kernel_line.MAX_REVIEW_LINE_CHARS)
         out += ["", f"**完整的差异**（Kernel 自己从两棵树算的；改了的文件按行列出，新加的文件是全文；"
-                    f"上限 {kernel_line.MAX_REVIEW_LINES} 行、每行 {kernel_line.MAX_REVIEW_LINE_CHARS} 字，超了把关直接拒，不会截掉）",
-                "**批准人请把下面这些当任意代码来读**：把关只是粗筛，挡不住有心的写法；新加的测试批准之后会被运行。", ""]
-        out += ["    " + kernel_line.clean(line)[:kernel_line.MAX_REVIEW_LINE_CHARS + 20]
-                for line in diff[:kernel_line.MAX_REVIEW_LINES]]
-        if over:
-            out += ["", f"（一共 {len(diff)} 行，超过上限：把关已经因此拒绝，这个候选不会被换上）"]
+                    f"上限 {kernel_line.MAX_REVIEW_LINES} 行、每行 {kernel_line.MAX_REVIEW_LINE_CHARS} 字，超了把关直接拒；"
+                    "这里要么是全部、要么一行都不列，不会只给一部分）"]
+        if too_many or too_long:
+            # 给批准人看的内容只许整体拒绝，不许任何形式的省略：显示不全就一行都不列。
+            out += [f"- 没有列出：一共 {len(diff)} 行" + (f"，其中 {too_long} 行太长、显示不全" if too_long else "")
+                    + "。超过了人读得过来的上限，把关已经因此拒绝，这个候选不会被换上。"]
+        else:
+            out += ["**批准人请把下面这些当任意代码来读**：把关只是粗筛，挡不住有心的写法；新加的测试批准之后会被运行。",
+                    UNTRUSTED, ""] + ["    " + line for line in shown]
 
     out += ["", "**过了哪些检查**（Kernel 自己跑的）"]
     for name in kernel_approval.REQUIRED_EVIDENCE:
@@ -119,5 +126,6 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     if claim:
         cut = len(claim) > MAX_CLAIM_CHARS
         lines = claim[:MAX_CLAIM_CHARS].splitlines() + (["（后面还有，已截断）"] if cut else [])
-        out += ["", "---", UNVERIFIED] + [f"> {line}" for line in lines]
+        # 放进引用里的代码块（缩进四格）：@提及、链接、图片、标题在里面都只是字。
+        out += ["", "---", UNVERIFIED, ">"] + [f">     {line}" for line in lines]
     return "\n".join(out) + "\n"

@@ -176,9 +176,16 @@ class Trouble(unittest.TestCase):
             state, actions = logic.tick(state, stopped, NOW + 60 * i)
             self.assertEqual(actions, [])
         self.assertEqual(state["probation"]["kernel"], "k2")
-        # 人重新启动了派活：停机标记撤掉，之后照常看
-        state, actions = logic.tick(state, {**stopped, "dispatcher_alive": True, "heartbeat_age": 1}, NOW + 300)
-        self.assertEqual(kinds(actions), ["clear_stopped"])
+        # 派活又在跑了：看护自己不撤标记（只有人的命令能撤），只提醒一次“我现在什么都没在看”
+        alive = {**stopped, "dispatcher_alive": True, "heartbeat_age": 1}
+        state, actions = logic.tick(state, alive, NOW + 300)
+        self.assertEqual(kinds(actions), ["alert"])
+        self.assertIn("resume", actions[0]["text"])
+        state, actions = logic.tick(state, alive, NOW + 360)
+        self.assertEqual(actions, [])
+        # 人撤了标记：照常看，之前攒的“过期”不算数
+        state, actions = logic.tick(state, {**alive, "stopped": False, "heartbeat_age": 99999}, NOW + 420)
+        self.assertEqual(actions, [])
 
     def test_first_runs_all_failing_trips_it(self):
         state = on_probation()
@@ -462,6 +469,39 @@ class Shell(unittest.TestCase):
         self.assertEqual(self.home.current()["current"], "k2")
         self.assertEqual(self.home.started(), [])                        # 没有任何东西被重新启动
         self.assertEqual(self.home.events("guard_rolled_back"), [])
+        # 看护自己重启、连状态都丢了：“已停”仍然有效（它是一个单独的文件，不在状态里）
+        (self.home.kernel / "guard" / "state.json").unlink()
+        beat.write_text("")
+        os.utime(beat, (time.time() - 3600, time.time() - 3600))
+        for _ in range(3):
+            self.tick()
+        self.assertEqual(self.home.started(), [])
+        self.assertTrue((self.home.kernel / "guard" / "stopped").exists())
+        self.assertIn("已停", self.home.guard("status").stdout)
+        # 只有人的命令能撤
+        r = self.home.guard("resume")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.home.kernel / "guard" / "stopped").exists())
+
+    def test_stop_waits_for_a_look_in_progress_and_ends_processes_before_touching_the_heartbeat(self):
+        from guard import __main__ as shell
+        p = shell.Paths(self.home.path)
+        p.dir.mkdir(parents=True, exist_ok=True)
+        beat = self.home.kernel / "state" / "dispatcher-heartbeat"
+        beat.write_text("")
+        with open(p.own_lock, "a") as held:                                # 一次检查正占着锁
+            fcntl.flock(held, fcntl.LOCK_EX)
+            proc = subprocess.Popen([sys.executable, str(GUARD), "stop", "--home", str(self.home.path)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            time.sleep(1.0)
+            self.assertIsNone(proc.poll())                                 # 等着，不抢
+            self.assertTrue(beat.exists())
+        self.assertEqual(proc.wait(timeout=30), 0, proc.stdout.read())
+        self.assertFalse(beat.exists())
+        self.assertTrue(p.stopped.exists())
+        source = (GUARD / "__main__.py").read_text()
+        body = source[source.index("def cmd_stop"):source.index("def cmd_resume")]
+        self.assertLess(body.index("end_processes("), body.index("heartbeat.unlink"))   # 先杀，确认死了，再删心跳
 
     def test_someone_else_switching_in_the_meantime_wins(self):
         # 看护程序要回退的那一刻，当前那份已经不是它以为的那份：不动。

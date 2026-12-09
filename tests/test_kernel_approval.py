@@ -232,6 +232,10 @@ class GuardInPlace(Case):
         f.write_text('{"good": "k1"}')
         os.utime(f, (1000.0, 1000.0))
         self.assertIn("没在跑", ka.guard_problem(kernel_dir, "k1", now=99999.0))
+        (kernel_dir / "guard" / "stopped").write_text("{}")          # 紧急停止之后：看护什么都不做，不算在位
+        self.assertIn("已停", ka.guard_problem(kernel_dir, "k1", now=1001.0))
+        self.assertFalse(ka.guard_in_place(kernel_dir, now=1001.0))
+        (kernel_dir / "guard" / "stopped").unlink()
         self.assertIn("k0", ka.guard_problem(kernel_dir, "k0", now=1001.0) or "k0")
 
 

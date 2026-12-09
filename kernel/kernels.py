@@ -218,6 +218,18 @@ def guard_state(k) -> dict | None:
     return st if isinstance(st, dict) else None
 
 
+def guard_mark_stopped(k) -> str:
+    """`sia stop` 之后调用：看护程序装着的话，留下它认的“已停”标记（和 `guard stop` 留的是同一个）。
+    不然试用期里看护会把“人叫停了”当成“新 Kernel 崩了”，退回并把派活重新启动。没装看护什么也不做。
+    返回要告诉人的一句话（没装是空串）。标记只有人运行 `guard resume` 才撤。"""
+    d = k.kernel_dir / "guard"
+    if not d.is_dir():
+        return ""
+    filelock.replace_text(d / "stopped", json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
+    return (f"看护程序装着：已经留下“已停”标记，它不会把这次叫停当成崩溃去退回或重启。"
+            f"要恢复看护，运行 `python3 {d} resume --home {k.home}`。")
+
+
 def switch(k, ref: str | None, back: bool = False, repo: str | None = None, good: bool = False) -> tuple[int, str]:
     """`sia switch-kernel`。返回（退出状态，大白话）。"""
     with filelock.hold(store(k).parent / "kernels.lock"):

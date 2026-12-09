@@ -173,6 +173,17 @@ class Refused(Case):
         self.assertIn("sia-failed", self.home.gh.get_issue(n)["labels"])
         self.assertEqual(self.home.events("kernel_checks_started"), [])  # 候选的代码一行都没运行
 
+    def test_a_summary_too_long_for_a_pr_is_refused_outright(self):
+        # 每一行、总行数都在把关的上限以内，但加起来超过 GitHub 的 PR 正文上限：直接拒并说明，不进“开 PR 失败、暂停、再试”的循环。
+        big = ADDED + "".join(f"# {i:04d} " + "x" * 250 + "\n" for i in range(400))
+        self.start({"tests/test_added.py": big})
+        self.serve()
+        a = self.run_()
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("放不下", a["reason"])
+        self.assertEqual(self.waiting(), [])
+        self.assertEqual(self.home.events("kernel_pr_failed"), [])
+
     def test_mixing_sia_files_into_a_kernel_change_is_refused(self):
         self.start({"sia/extra.py": "X = 1\n", "tests/test_added.py": ADDED})
         self.serve()
@@ -227,7 +238,7 @@ class Refused(Case):
     def test_the_roundtrip_failing_is_refused(self):
         # 候选一导入就出错：新 Kernel 连一次 Run 都做不了，走过去再走回来没过。
         # 候选报错的话、工作项的标题都是实例或别人写的：进拒绝原因、PR 标题和评论之前要洗干净。
-        query = (REPO / "kernel" / "query.py").read_text() + "\n\nraise RuntimeError('候选坏了\\x1b[31m<b>红</b>')\n"
+        query = (REPO / "kernel" / "query.py").read_text() + "\n\nassert False, '候选坏了\\x1b[31m<b>红</b>'\n"
         self.start({"kernel/query.py": query}, title="加一条\x1b[2J<img src=x> 检查")
         self.serve()
         pr = self.home.gh.get_pr(self.run_()["kernel_line"]["pr"])
@@ -509,6 +520,18 @@ class GuardHooks(Case):
         reports = (self.home.kernel / "channel" / "reports.md").read_text()
         self.assertEqual(reports.count("试用期里的 Kernel kX 出事了"), 1)
 
+    def test_sia_stop_leaves_the_stopped_mark_when_the_guard_is_installed(self):
+        # 装了看护之后，`sia stop` 停下来的东西不能被看护当成“崩了”又启动起来：留同一个“已停”标记。
+        self.start({"sia/extra.py": "X = 1\n"}, line=None, guard=False)
+        mark = self.home.kernel / "guard" / "stopped"
+        self.home.sia("stop")
+        self.assertFalse(mark.exists())                      # 没装看护：不凭空建它的目录
+        self.assertFalse(mark.parent.exists())
+        self.guard_beats()
+        r = self.home.sia("stop")
+        self.assertTrue(mark.exists(), r.stdout + r.stderr)
+        self.assertIn("已停", r.stdout)
+
     def test_switch_back_to_the_last_good_kernel_the_guard_recorded(self):
         self.start({"sia/extra.py": "X = 1\n"}, line=None, guard=False)
         r = self.home.sia("switch-kernel", "--good")
@@ -560,6 +583,47 @@ class PureParts(unittest.TestCase):
         left = [row for row in kernel_flow._snapshot() if row[0] not in before and "time.sleep(300)" in row[-1]]
         self.assertEqual(left, [])                       # 另起会话的那个也结束了
         self.assertIsNone(bystander.poll())              # 不相干的那个还活着
+
+    def test_results_written_inside_the_box_are_read_as_hostile_data(self):
+        # added.json 是盒子里的进程写的，Kernel 在盒子外读它：不跟链接、只认普通文件、限大小、逐项查类型。
+        box = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-krows-")))
+        self.addCleanup(shutil.rmtree, box, ignore_errors=True)
+        f = box / "added.json"
+        f.write_text(json.dumps([{"id": "tests.test_a.T.test_x", "status": "ok"}, {"id": "fx", "status": "ok", "fixture": True}]))
+        self.assertEqual([r["id"] for r in kernel_flow._rows(box, "added.json")], ["tests.test_a.T.test_x"])
+        f.unlink()
+        os.mkfifo(f)                                             # 管道：不读，也不卡住
+        self.assertIsNone(kernel_flow._rows(box, "added.json"))
+        f.unlink()
+        f.symlink_to("/dev/zero")                                # 读不完的链接：不跟
+        self.assertIsNone(kernel_flow._rows(box, "added.json"))
+        f.unlink()
+        (box / "real.json").write_text(json.dumps([{"id": "tests.test_a.T.test_x", "status": "ok"}]))
+        f.symlink_to(box / "real.json")
+        self.assertIsNone(kernel_flow._rows(box, "added.json"))
+        f.unlink()
+        for bad in ([{"id": ["x"], "status": "ok"}], [{"id": "x", "status": {"a": 1}}], [{"id": 5, "status": "ok"}],
+                    {"id": "x", "status": "ok"}, [["id", "status"]], [{"id": "x" * 500, "status": "ok"}]):
+            f.write_text(json.dumps(bad))
+            self.assertIsNone(kernel_flow._rows(box, "added.json"), bad)
+        f.write_text("[" + ",".join(['{"id": "a.b", "status": "ok"}'] * 200_000) + "]")   # 太大
+        self.assertIsNone(kernel_flow._rows(box, "added.json"))
+        log = box / "big.out"
+        log.write_bytes(b"x" * 3_000_000 + b"\nlast line\n")
+        self.assertLessEqual(len(kernel_flow._read(log)), kernel_flow.LOG_TAIL_BYTES)
+        self.assertTrue(kernel_flow._read(log).endswith("last line"))
+
+    def test_a_group_whose_leader_is_gone_is_forgotten(self):
+        # 带头的进程没了，它的进程组号以后可能被不相干的进程用：从名单里去掉。
+        rows = [(100, 1, "Thu Dec 10 10:00:00 2026", 100, "ours")]
+        known, groups = {100: "Thu Dec 10 10:00:00 2026", 400: "Thu Dec 10 10:00:01 2026"}, {100, 400}
+        kernel_flow._adopt(known, groups, rows, since=0.0)
+        self.assertEqual(groups, {100})
+        rows.append((400, 1, "Thu Dec 10 11:00:00 2026", 400, "someone else, same number"))
+        rows.append((401, 400, "Thu Dec 10 11:00:01 2026", 400, "their child"))
+        kernel_flow._adopt(known, groups, rows, since=0.0)
+        self.assertNotIn(401, known)
+        self.assertEqual(groups, {100})
 
     def test_a_reused_pid_is_not_mistaken_for_a_parent(self):
         # 记下的父进程号被别的进程用了（开始时间对不上）：它的孩子不算我们的。

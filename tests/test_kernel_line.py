@@ -85,7 +85,7 @@ class Paths(Case):
         self.assertEqual(self.gate(), [])
 
     def test_a_harmless_edit_to_the_allowed_file_passes(self):
-        self.edit_query("\n\ndef count(kernel_dir):\n    return len(versions(kernel_dir))\n")
+        self.edit_query("\n\ndef first(kernel_dir):\n    return versions(kernel_dir)[0]\n")
         self.assertEqual(self.gate(), [])
 
     def test_a_new_test_file_passes(self):
@@ -238,6 +238,73 @@ class FileShape(Case):
         write(self.cand, {"tests/test_Ok_2.py": NEW_TEST})
         self.assertEqual(self.gate(), [])
 
+    def test_a_source_encoding_declaration_is_refused(self):
+        # Python 导入时认 `# coding:`，把关和给人看的差异按 UTF-8 读：两边看到的不是同一份代码。
+        # 第三轮审查实测的那个：注释里的 \\u000a 在 raw_unicode_escape 下是真的换行，运行时 X = 2。
+        exploit = b"# coding: raw_unicode_escape\nX = 1\n# note \\u000aX = 2\n"
+        ns = {}
+        exec(compile(exploit, "x", "exec"), ns)
+        self.assertEqual(ns["X"], 2)                     # 确认这真是一个“运行时和看到的不一样”的文件
+        for name, text in (("kernel/query.py", QUERY.encode() + b"\n"), ("tests/test_new.py", NEW_TEST.encode())):
+            for head in (b"# coding: raw_unicode_escape\n", b"# -*- coding: latin-1 -*-\n", b"#!/usr/bin/python\n# vim: set fileencoding=utf-7 :\n",
+                         b"# coding: utf-8\n", b"\xef\xbb\xbf"):
+                with self.subTest(name=name, head=head):
+                    write(self.cand, {name: head + text})
+                    self.assertRejected(name, "编码")
+            (self.cand / name).write_bytes(text) if (self.base / name).exists() else (self.cand / name).unlink()
+        write(self.cand, {"tests/test_new.py": exploit})
+        self.assertRejected("tests/test_new.py", "编码")
+
+    def test_what_python_would_run_is_what_the_gate_parsed(self):
+        # 总的保险：按 Python 导入的办法（交字节）解析，和按 UTF-8 解码后解析，结果必须一样。
+        self.assertEqual(kernel_line._decoding_problem("x.py", "X = 1\n".encode()), "")
+        self.assertIn("编码", kernel_line._decoding_problem("x.py", b"# coding: raw_unicode_escape\nX = 1\n"))
+        self.assertIn("编码", kernel_line._decoding_problem("x.py", b"\xef\xbb\xbfX = 1\n"))
+
+    def test_characters_a_reader_cannot_see_or_tell_apart_are_refused(self):
+        # 字符串和注释之外不许有非 ASCII（同形字的标识符）；字符串和注释里不许有零宽、改方向、怪空格这几类。
+        for extra, where in (("\n\nd\u0435f_x = 1\n", "标识符"),                       # 西里尔字母 е
+                             ("\n\ndef f():\n    return '\u200b'\n", "看不见"),
+                             ("\n\n# \u202e隐藏的方向\n", "看不见"),
+                             ("\n\ndef f():\n    return 'a\u00a0b'\n", "看不见"),       # 不换行空格
+                             ("\n\ndef f():\n    return 'a\ufeffb'\n", "看不见"),
+                             ("\n\nX = '\u200f'\n", "看不见"),
+                             ("\n\nX = 1\x0c\n", "看不见"),
+                             ("\n\nX = '\x1b[2J'\n", "看不见")):
+            with self.subTest(extra=extra):
+                self.edit_query(extra)
+                self.assertRejected("kernel/query.py", where)
+        write(self.cand, {"tests/test_new.py": NEW_TEST + "\n# z\u200dw\n"})
+        self.assertRejected("tests/test_new.py", "看不见")
+        (self.cand / "tests/test_new.py").unlink()
+        self.edit_query("\n\n# 中文注释：照常\nX = '中文字符串，全角标点也行'\n")
+        self.assertEqual(self.gate(), [])
+
+    def test_a_line_that_would_not_show_in_full_is_refused(self):
+        # 给人看之前 < 和 & 会展开：一行开头放一串 <，后面的代码就会被挤出显示的上限。按展开之后的长度算，超了就拒。
+        self.edit_query("\n\nX = '" + "<" * 80 + "'; Y = 2\n")
+        self.assertRejected("太长")
+        self.edit_query("\n\nX = '" + "<" * 20 + "'\n")
+        self.assertEqual(self.gate(), [])
+
+    def test_text_shown_to_people_keeps_odd_characters_visible(self):
+        shown = kernel_line.clean("a\x1b[31mb\u202ec\u200bd\x00e\tf\ng<h&i\r")
+        self.assertEqual(shown, "a\\x1b[31mb\\u202ec\\u200bd\\x00e\tf\ng&lt;h&amp;i\\r")
+
+    def test_what_changed_is_labelled_honestly(self):
+        data = (self.base / "kernel/query.py").read_bytes()
+        (self.cand / "kernel/query.py").write_bytes(data.replace(b"\n", b"\r\n"))
+        text = "\n".join(kernel_line.review_lines(self.base, self.cand))
+        self.assertNotIn("可执行权限", text)
+        self.assertIn("\\r", kernel_line.review_text(self.base, self.cand))     # 换行符变了，看得见
+        (self.cand / "kernel/query.py").write_bytes(data.rstrip(b"\n"))
+        text = "\n".join(kernel_line.review_lines(self.base, self.cand))
+        self.assertNotIn("可执行权限", text)
+        self.assertIn("末尾", text)
+        (self.cand / "kernel/query.py").write_bytes(data)
+        os.chmod(self.cand / "kernel/query.py", 0o755)
+        self.assertIn("可执行权限", "\n".join(kernel_line.review_lines(self.base, self.cand)))
+
     def test_more_than_a_person_can_read_is_refused_not_cut(self):
         # 批准人要读完整的差异；多到读不过来就不收，而不是截掉一段。
         many = "".join(f"\n\ndef f{i}():\n    return {i}\n" for i in range(kernel_line.MAX_REVIEW_LINES // 3))
@@ -305,11 +372,25 @@ class ShapeCheck(Case):
                 self.edit_query("\n\n" + extra)
                 self.assertRejected("kernel/query.py", "新增")
 
+    def test_three_argument_type_and_new_builtin_calls_are_refused(self):
+        for body in ("T = type('T', (), {})", "print(a)", "chr(65)", "dir(a)", "super(a)", "bytes(a)", "map(str, a)",
+                     "help(a)", "object()"):
+            with self.subTest(body=body):
+                self.edit_query(f"\n\ndef f(a=None):\n    {body}\n")
+                self.assertRejected("kernel/query.py", "新增")
+        with_print = QUERY + "\n\ndef say(a):\n    print(a)\n"
+        (self.base / "kernel/query.py").write_text(with_print)
+        (self.cand / "kernel/query.py").write_text(with_print + "\n\ndef again(a):\n    print(a, a)\n")
+        self.assertEqual(self.gate(), [])               # 原来就用过的内置函数可以再用
+        (self.base / "kernel/query.py").write_text(QUERY)
+        self.edit_query("\n\ndef f(a):\n    while True:\n        raise SystemExit\n")
+        self.assertEqual(self.gate(), [])               # 这两样不管（裁定）：留给人读
+
     def test_ordinary_edits_in_the_shapes_already_there_pass(self):
         self.edit_query("\n\ndef count(kernel_dir, limit=10):\n"
                         "    found = _versions.VersionStore(_Path(kernel_dir)).numbers()\n"
                         "    total = 0\n    for n in found:\n        if n > limit:\n            total += 1\n"
-                        "    return {'total': total, 'all': sorted(found)}\n")
+                        "    return {'total': total, 'all': [n for n in found]}\n")
         self.assertEqual(self.gate(), [])
 
     def test_new_imports_are_refused(self):

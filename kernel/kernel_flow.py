@@ -356,6 +356,9 @@ def _stage(k, a: dict, base: Path) -> Path:
     return dest
 
 
+MAX_SUMMARY_CHARS = 60_000  # GitHub 的 PR 正文上限是 65536 字，留一点余量
+
+
 def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
     """冻结、把关、交到“等批准”。不运行候选的任何代码。返回 None 表示已经进了 kernel_waiting，接着往下走。"""
     line, st = a["kernel_line"], _settings(k)
@@ -384,6 +387,10 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
     claim = _read_note(Path(a["workspace"]), "review/change-note.md")
     summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
                                    later=AFTER_APPROVAL, partial=st.suite_names)
+    if len(summary) > MAX_SUMMARY_CHARS:
+        # 摘要要原样放进 PR 正文，GitHub 的上限是 65536 字。放不下就整个拒掉——不截、也不留到开 PR 时再失败。
+        return _reject(k, a, sv, f"给批准人的摘要有 {len(summary)} 字，PR 正文放不下（上限 {MAX_SUMMARY_CHARS} 字）："
+                                 "改动拆成几次做")
     kernel_approval.submit(state_dir(k), run=a["id"], fingerprint=fp, summary=summary, evidence=evidence)
     line.update(fingerprint=fp, evidence=evidence)
     a["phase"] = "kernel_waiting"
@@ -400,8 +407,22 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
 _read_note = filelock.read_note
 
 
+LOG_TAIL_BYTES = 64_000
+
+
 def _read(path: Path) -> str:
-    """读 Kernel 自己写的文件（日志、等批准的记录）。实例写的东西用 _read_note。"""
+    """读 Kernel 自己开的文件（日志、等批准的记录）的末尾一段。日志的内容是检查命令打出来的，可能非常大。
+    实例写的文件用 _read_note。"""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - LOG_TAIL_BYTES))
+            return f.read(LOG_TAIL_BYTES).decode("utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def _read_all(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
@@ -494,6 +515,8 @@ def _adopt(known: dict[int, str], groups: set[int], rows: list, since: float) ->
       （父进程已经没了、被系统收养的，靠这个找回来）。
     命令行里写着什么不作数：用户自己的进程（比如 tail 一份日志）可能碰巧带着同一个路径。"""
     now = {pid: when for pid, _, when, _, _ in rows}
+    for leader in [g for g in groups if now.get(g) != known.get(g)]:
+        groups.discard(leader)  # 带头的没了（或者那个号已经是别的进程）：这个组号不再算我们的
     grew = True
     while grew:
         grew = False
@@ -569,12 +592,16 @@ def _run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left, en
     return kind, proc.returncode
 
 
-def _rows(path: Path) -> list[dict] | None:
+def _rows(root: Path, name: str) -> list[dict] | None:
+    """读检查命令写下的结果（bin/test --json）。写它的是候选的代码，所以当敌意数据读：不跟链接、只认普通文件、
+    限大小（filelock.read_note），每一项的 id 和 status 都得是不长的字符串。有一处不对就整份不认。"""
     try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
+        data = json.loads(_read_note(root, name))
+    except ValueError:
         return None
-    ok = isinstance(data, list) and all(isinstance(r, dict) and "id" in r and "status" in r for r in data)
+    ok = isinstance(data, list) and all(
+        isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("status"), str)
+        and 0 < len(r["id"]) <= 300 and len(r["status"]) <= 40 for r in data)
     return [r for r in data if not r.get("fixture")] if ok else None
 
 
@@ -648,7 +675,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
     stop = ended(kind, "现有的检查跑候选")
     if stop:
         return stop
-    rows = _rows(ws / "mix.json")
+    rows = _rows(ws, "mix.json")
     bad = sorted(r["id"] for r in rows or [] if r["status"] not in ("ok", "skip"))
     if code != 0 or not rows or bad:
         why = ("没通过的有 " + "、".join(bad[:5]) + (f" 等 {len(bad)} 项" if len(bad) > 5 else "")) if bad \
@@ -667,7 +694,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
         if stop:
             return stop
         # 这份结果是盒子里的进程写的：只当数据看，名字不合规矩的一律不认。
-        mine = [r for r in (_rows(box / "added.json") or [])
+        mine = [r for r in (_rows(box, "added.json") or [])
                 if isinstance(r["id"], str) and r["id"].startswith(tuple(m + "." for m in mods))
                 and kernel_line._PLAIN_PATH.fullmatch(r["id"]) and len(r["id"]) <= 200]
         added_count = len(mine)
@@ -936,6 +963,13 @@ def _open_pr(k, a: dict, st: Settings, base: Path, cand: Path, summary: str) -> 
     k.record.event("kernel_pr_opened", a["id"], pr=number, branch=branch)
 
 
+def _pending_summary(k, a: dict) -> str:
+    try:
+        return json.loads(_read_all(state_dir(k) / "pending" / f"{a['id']}.json"))["summary"]
+    except (ValueError, KeyError, TypeError):
+        return "见批准记录"
+
+
 def _merge_pr(k, a: dict, st: Settings, base: Path, cand: Path, note: str) -> None:
     if not _publishing(k, st):
         return
@@ -945,7 +979,7 @@ def _merge_pr(k, a: dict, st: Settings, base: Path, cand: Path, note: str) -> No
     if line.get("merged"):
         return
     if not line.get("pr"):
-        _open_pr(k, a, st, base, cand, _read(state_dir(k) / "pending" / f"{a['id']}.json") or "见批准记录")
+        _open_pr(k, a, st, base, cand, _pending_summary(k, a))
     if not line.get("pr"):
         line["merged"] = True  # 连 PR 都不用开：base_branch 上已经是候选的内容
         k._save(a)

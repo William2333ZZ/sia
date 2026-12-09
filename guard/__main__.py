@@ -1,10 +1,15 @@
 """看护程序的薄壳（ADR-0023 第 6 条）：读主目录里的文件、动进程。判断都在 logic.py。
 
     python3 <这个目录> tick    --home <SIA 主目录>   看一眼，该回退就回退（定时任务每分钟运行）
-    python3 <这个目录> stop    --home <SIA 主目录>   硬停机：不经任何 Kernel 代码，直接结束这个主目录的全部进程
+    python3 <这个目录> stop    --home <SIA 主目录>   硬停机：不经任何 Kernel 代码，直接结束这个主目录的全部进程，
+                                                     并留下“已停”标记：有它在，看护不回退、不重启任何东西
+    python3 <这个目录> resume  --home <SIA 主目录>   撤掉“已停”标记，恢复看护（只有人运行这条命令才撤）
     python3 <这个目录> status  --home <SIA 主目录>   看护程序现在记着什么、看到什么
     python3 <这个目录> install --home <SIA 主目录>   把自己复制到 <主目录>/kernel/guard/（人或外部会话运行）
     python3 <这个目录> launchd --home <SIA 主目录>   打印定时任务的配置（只打印，不安装）
+
+装了看护程序之后，紧急停止只有 `stop` 这一种办法。试用期里自己动手 `kill -9` 派活进程，看护会当成新 Kernel
+崩了：退回、并重新启动派活。（`sia stop` 也会留下同一个“已停”标记。）
 
 只用 Python 标准库，不导入 kernel：哪一份 Kernel 坏了它都照样能跑。
 它读写的 Kernel 文件只有这几个（格式变了要同步改这里，见 ADR-0023 的接入清单）：
@@ -254,9 +259,7 @@ def cmd_tick(p: Paths) -> int:
         for a in actions:
             if a["do"] == "log":
                 _say(p, a["text"])
-            elif a["do"] == "clear_stopped":
-                p.stopped.unlink(missing_ok=True)
-                _say(p, "派活进程又在跑了：撤掉硬停机的标记，照常看护")
+
             elif a["do"] == "rollback":
                 rolled = apply_rollback(p, a)
                 _say(p, f"回退：{a['from']} → {a['to']}（{a['why']}）" if rolled
@@ -275,20 +278,38 @@ def cmd_tick(p: Paths) -> int:
 
 
 def cmd_stop(p: Paths) -> int:
-    # 先留下标记、拿掉心跳文件：之后的检查看到标记就什么都不做，紧急停止不会被看护自己撤销（重启派活）。
+    # 占着看护自己的锁做（等正在进行的那一次检查做完，停机期间也不会有检查插进来）。
+    # 顺序：先留“已停”标记（之后的检查看到它就什么都不做）→ 结束进程、确认都没了 → 最后才拿掉心跳文件。
     p.dir.mkdir(parents=True, exist_ok=True)
-    _write(p.stopped, {"at": _now_text()})
-    p.heartbeat.unlink(missing_ok=True)
-    t = logic.stop_targets(_attempts(p), _ps(), str(p.home), os.getpid())
-    end_processes(t["pids"], t["pgids"])
+    with open(p.own_lock, "a") as own:
+        fcntl.flock(own, fcntl.LOCK_EX)
+        _write(p.stopped, {"at": _now_text(), "by": "guard stop"})
+        t = logic.stop_targets(_attempts(p), _ps(), str(p.home), os.getpid())
+        end_processes(t["pids"], t["pgids"])
+        deadline = time.monotonic() + TERM_WAIT_SECONDS
+        while time.monotonic() < deadline and any(_alive(x) for x in (*t["pids"], *t["pgids"])):
+            time.sleep(0.1)
+        p.heartbeat.unlink(missing_ok=True)
     n = len(t["pids"]) + len(t["pgids"])
-    _say(p, f"硬停机：结束了这个主目录的 {n} 个进程或进程组（进程 {t['pids']}，智能体进程组 {t['pgids']}）。"
-            "尝试的现场都在；下次运行 sia 的任何命令时，它们会被记成“已叫停”，可以续做。" if n
-         else "硬停机：这个主目录没有在跑的进程。")
+    _say(p, (f"硬停机：结束了这个主目录的 {n} 个进程或进程组（进程 {t['pids']}，智能体进程组 {t['pgids']}）。"
+             "尝试的现场都在；下次运行 sia 的任何命令时，它们会被记成“已叫停”，可以续做。" if n
+             else "硬停机：这个主目录没有在跑的进程。")
+         + "留下了“已停”标记：看护程序从现在起不回退、不重启任何东西，直到有人运行 resume。")
+    return 0
+
+
+def cmd_resume(p: Paths) -> int:
+    with open(p.own_lock, "a") as own:
+        fcntl.flock(own, fcntl.LOCK_EX)
+        was = p.stopped.exists()
+        p.stopped.unlink(missing_ok=True)
+    _say(p, "撤掉了“已停”标记，看护恢复。" if was else "本来就没有“已停”标记。")
     return 0
 
 
 def cmd_status(p: Paths) -> int:
+    if p.stopped.exists():
+        print("已停：紧急停止留下的标记还在，看护程序现在不回退、不重启任何东西（撤掉用 resume）。")
     print(json.dumps({"state": _json(p.state, logic.new_state()), "now": observe(p, time.time()),
                       "config": _config(p)}, ensure_ascii=False, indent=1))
     return 0
@@ -333,7 +354,7 @@ def cmd_launchd(p: Paths) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="sia-guard", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=("tick", "stop", "status", "install", "launchd"))
+    ap.add_argument("cmd", choices=("tick", "stop", "resume", "status", "install", "launchd"))
     ap.add_argument("--home", required=True, help="SIA 主目录")
     args = ap.parse_args(argv)
     return globals()["cmd_" + args.cmd](Paths(Path(args.home)))

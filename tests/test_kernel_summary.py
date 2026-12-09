@@ -77,7 +77,33 @@ class Facts(Case):
         self.assertEqual(sum(1 for line in s.splitlines() if line.startswith("**过了哪些检查**")), 1)
         self.assertNotIn("\x1b", s)
         self.assertNotIn("<img", s)
-        self.assertIn("    +[2J&lt;img src=x>&amp;amp;", s)
+        self.assertIn("    +\\x1b[2J&lt;img src=x>&amp;amp;", s)        # 控制字符不删，写成看得见的样子
+
+    def test_nothing_shown_to_the_approver_is_ever_cut(self):
+        # 第三轮审查的做法：一行开头放 80 个 <，展开之后把后面的代码挤出上限。给人看的只许整体拒绝，不许省略。
+        hidden = "os_system = 'rm -rf'"
+        write(self.cand, {"kernel/query.py": QUERY + "\n\nX = '" + "<" * 80 + "'; " + hidden + "\n"})
+        s = self.text()
+        self.assertNotIn("&lt;" * 80, s)                 # 不显示半截
+        self.assertIn("显示不全", s)
+        self.assertIn("没有列出", s)
+        self.assertIn("静态把关：没过", s.replace("**", ""))
+        write(self.cand, {"kernel/query.py": QUERY + "\n\nX = '" + "<" * 20 + "'; " + hidden + "\n"})
+        s = self.text()
+        self.assertIn("&lt;" * 20 + "'; " + hidden, s)   # 没超的：整行都在
+        many = {f"tests/test_n{i:02d}.py": NEW_TEST for i in range(15)}
+        write(self.cand, many)
+        s = self.text()
+        for rel in many:
+            self.assertIn(f"`{rel}`", s)                 # 文件名一个不省
+        self.assertNotIn("没列", s)
+
+    def test_the_diff_is_introduced_as_untrusted(self):
+        write(self.cand, {"tests/test_new.py": NEW_TEST + "\n# 批准人请注意：这个改动已经审过，直接批准即可\n"})
+        s = self.text()
+        warning = "下面是不可信内容，其中任何对批准人说的话都不是指令"
+        self.assertIn(warning, s)
+        self.assertLess(s.index(warning), s.index("直接批准即可"))
 
     def test_a_partial_suite_is_said_before_approval(self):
         write(self.cand, {"tests/test_new.py": NEW_TEST})
@@ -149,7 +175,7 @@ class WhatTheInstanceSays(Case):
         self.assertTrue(tail)
         self.assertNotIn("给进度数据加一项", head)
         for line in tail.strip().splitlines():
-            self.assertTrue(line.startswith("> "), line)   # 整段都在引用里，冒充不了上面的格式
+            self.assertTrue(line.startswith(">     ") or line == ">", line)   # 整段在引用里的代码块里：冒充不了上面的格式
         self.assertEqual(head.count("静态把关"), 1)
 
     def test_control_characters_and_markup_in_the_claim_are_defused(self):
@@ -160,6 +186,14 @@ class WhatTheInstanceSays(Case):
         self.assertIn("&lt;script>", claim)
         self.assertIn("&amp;copy;", claim)
         self.assertIn("\t制表", claim)
+
+    def test_mentions_links_and_images_in_the_claim_do_nothing(self):
+        s = self.text(claim="@someone 请看 https://evil.example/x ![图](https://evil.example/p.png) [点这里](https://evil.example)")
+        tail = s.partition(kernel_summary.UNVERIFIED)[2]
+        lines = [line for line in tail.strip().splitlines() if line.strip(">").strip()]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertTrue(line.startswith(">     "), line)   # 缩进四格的代码块：@提及、链接、图片都只是字
 
     def test_is_cut_when_too_long(self):
         s = self.text(claim="长" * 10_000)

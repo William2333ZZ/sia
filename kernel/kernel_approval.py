@@ -104,6 +104,8 @@ def guard_problem(kernel_dir: Path, base: str | None, now: float | None = None) 
         return "看护程序没有装（或没运行过）"
     if age > GUARD_MAX_SILENCE_SECONDS:
         return f"看护程序没在跑（它的状态文件 {int(age)} 秒没更新了）"
+    if f.with_name("stopped").exists():
+        return "看护程序处于“已停”状态（紧急停止之后还没有人运行 guard resume），现在不看护"
     if base is None:
         return ""
     try:

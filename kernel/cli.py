@@ -123,5 +123,8 @@ def main(argv: list[str]) -> int:
         code, report = kernel.reply(args.number, args.cmd, args.text)
     else:
         code, report = getattr(kernel, args.cmd)()
+        if args.cmd == "stop":  # 看护程序装着的话留下“已停”标记，免得它把叫停当成崩溃去重启
+            note = kernels.guard_mark_stopped(kernel)
+            report = report + ("\n" + note if note else "")
     print(report, flush=True)
     return code

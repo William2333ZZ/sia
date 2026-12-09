@@ -30,7 +30,7 @@ ENDED_OK, ENDED_BAD = "succeeded", "failed"
 
 
 def new_state() -> dict:
-    return {"seen": None, "good": None, "probation": None, "tripped": None, "last_tick": None}
+    return {"seen": None, "good": None, "probation": None, "tripped": None, "last_tick": None, "stopped_alerted": False}
 
 
 def _log(text: str) -> dict:
@@ -52,10 +52,17 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
     if not current:
         return state, []
     if obs.get("stopped"):
-        # 人用硬停机停了一切。停着的时候什么都不判、什么都不启动；有人重新启动了派活，才撤掉停机标记。
+        # 人用硬停机停了一切。有“已停”标记的时候什么都不判、什么都不启动。标记只有人的命令能撤
+        # （guard resume），看护自己不撤；派活又跑起来了就提醒一次：现在没有人在看护。
         if state.get("probation"):
             state["probation"] = {**state["probation"], "stale_ticks": 0}
-        return state, ([{"do": "clear_stopped"}] if obs["dispatcher_alive"] else [])
+        if obs["dispatcher_alive"] and not state.get("stopped_alerted"):
+            state["stopped_alerted"] = True
+            return state, [{"do": "alert", "text": (
+                "派活进程又在跑了，但紧急停止留下的“已停”标记还在：看护程序现在什么都不看、出事也不会退回。"
+                "确认要恢复看护，请人运行 `python3 <主目录>/kernel/guard resume --home <主目录>`。")}]
+        return state, []
+    state["stopped_alerted"] = False
     actions: list[dict] = []
     last_number = max((r["number"] for r in obs["runs"]), default=0)
     if state["good"] is None and state["probation"] is None:
