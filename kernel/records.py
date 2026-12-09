@@ -17,6 +17,8 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
+from kernel import filelock
+
 STATUS_PLAIN = {
     "running": "正在进行",
     "stopped": "已叫停，等你决定续做还是放弃",
@@ -25,6 +27,14 @@ STATUS_PLAIN = {
     "failed": "失败",
     "abandoned": "已放弃",
     "waiting": "在等决定方回答或批准（`sia inbox` 查看），等待期间不计时长、不花钱",
+}
+
+# 一次尝试进行到哪一段（kernel/version_flow.py）。
+PHASE_PLAIN = {
+    "work": "干活",
+    "verify": "检查候选版本",
+    "check": "防砖化检查",
+    "done": "收尾",
 }
 
 ROLE_PLAIN = {"implementer": "动手方", "reviewer": "把关方"}
@@ -77,17 +87,21 @@ class Record:
         total = sum((Decimal(a["spent_usd"]) for a in attempts), Decimal("0"))
         parts = ["# SIA 交付记录：大白话摘要", "",
                  f"一共 {len(attempts)} 次尝试，累计花费 {usd(total)}。逐条事件见同目录的 events.jsonl。", ""]
+        running = [a for a in attempts if a["status"] == "running"]
+        if len(running) > 1:  # 几次尝试同时进行（ADR-0016）
+            parts[-1:-1] = [f"现在同时在进行 {len(running)} 次尝试：" + "、".join(
+                f"第 {a['number']} 次（{PHASE_PLAIN.get(a.get('phase'), '干活')}）" for a in running) + "。"]
         for a in attempts:
             parts += [attempt_text(a), ""]
-        tmp = self.summary_file.with_suffix(".tmp")
-        tmp.write_text("\n".join(parts))
-        tmp.replace(self.summary_file)
+        filelock.replace_text(self.summary_file, "\n".join(parts))
 
 
 def attempt_text(a: dict) -> str:
     lines = [f"## 第 {a['number']} 次尝试（{a['id']}）",
              f"- 要做的改进：{a['request']}",
              f"- 结果：{STATUS_PLAIN[a['status']]}"]
+    if a["status"] == "running" and a.get("phase"):
+        lines.append(f"- 进行到：{PHASE_PLAIN.get(a['phase'], a['phase'])}")
     if a.get("reason"):
         lines.append(f"- 说明：{a['reason']}")
     lines.append(f"- 花费：{usd(a['spent_usd'])}；实际运行 {duration(a['active_seconds'])}"

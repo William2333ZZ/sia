@@ -24,7 +24,7 @@ import re
 import shutil
 from pathlib import Path
 
-from kernel import ownership
+from kernel import filelock, ownership
 from kernel.records import now
 
 # 不算进版本的东西：ownership.NOISE（缓存、git 元数据、实例的工作笔记 .sia、假智能体的记录）。
@@ -89,9 +89,10 @@ class VersionStore:
         build_seed(tree)
         return self._commit(1, tree, SEED_NOTE, "0", attempt=None, parent=None)
 
-    def fresh_copy(self, dest: Path) -> None:
-        """把当前运行版本完整复制到 dest（dest 必须还不存在）：一次尝试的实现区起点。"""
-        shutil.copytree(self.tree(self.current()), dest, ignore=_IGNORE)
+    def fresh_copy(self, dest: Path, number: int | None = None) -> None:
+        """把第 number 版（默认当前运行版本）完整复制到 dest（dest 必须还不存在）：一次尝试的实现区起点。
+        几次尝试同时进行时运行版本随时会换，调用方先读定版本号再传进来，免得记下的和复制的不是同一版。"""
+        shutil.copytree(self.tree(self.current() if number is None else number), dest, ignore=_IGNORE)
 
     def stage(self, attempt_id: str, source: Path) -> Path:
         """把 source（实现区）复制成候选版本，放在运行版本之外；返回候选版本的文件树。"""
@@ -112,9 +113,7 @@ class VersionStore:
         return self._commit(number, staging / "tree", change_note, cost_usd, attempt, parent)
 
     def set_current(self, number: int) -> None:
-        tmp = self.current_file.with_suffix(".tmp")
-        tmp.write_text(str(number))
-        tmp.replace(self.current_file)
+        filelock.replace_text(self.current_file, str(number))
 
     def _commit(self, number: int, tree: Path, change_note: str, cost_usd: str, attempt: str | None,
                 parent: int | None) -> int:

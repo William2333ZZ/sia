@@ -33,7 +33,7 @@ import os
 import signal
 import time
 
-from kernel import candidate_checks, ownership, self_check, versions
+from kernel import candidate_checks, filelock, merge, ownership, self_check, versions
 from kernel.records import attempt_text, brief
 
 CHANGE_NOTE = "change-note.md"  # 把关方写在把关区根目录的变更说明（规格 #1：由把关方撰写）
@@ -54,7 +54,7 @@ def prepare(kernel, a: dict, cfg) -> None:
         kernel.record.event("seed_version_stored", None, version=seed, change_note=versions.SEED_NOTE)
     ws = Path(a["workspace"])
     base = st.current()
-    st.fresh_copy(ws / "impl")
+    st.fresh_copy(ws / "impl", base)
     ownership.overlay(ws / "impl")
     (ws / "review").mkdir(parents=True)
     a.update(phase="work", base_version=base, code_dir=str(st.tree(base) / "sia"))
@@ -105,15 +105,98 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
     if failure:
         return _reject(kernel, a, sv, f"防砖化检查没通过：让新版本做内核的标准小自改题，{failure.rstrip('。')}"
                                       + _check_calls(a))
+    outcome = _install_in_turn(kernel, a, sv)
+    if outcome is None:  # 运行版本已经被别的尝试换过：合上去之后从检查（或交回动手方）重来
+        return drive(kernel, a, cfg, adapter)
+    return outcome
+
+
+# ---------------------------------------------------------------- 排队换版本（ADR-0016）
+
+def _install_in_turn(kernel, a: dict, sv) -> tuple[int, str] | None:
+    """换版本一次只换一个。运行版本还是出发时那一版就换上；已经换过了，就把这次的改动合到新的
+    运行版本上：合得上，合并后的候选版本从确定性检查重新来（返回 None）；合不上，交回这次尝试的
+    动手方解决（返回 None，干活一段重新开始）。别的尝试已经换上的改动被盖掉了，就拒绝替换。"""
     st = store(kernel)
-    number = st.install(st.candidates / a["id"] / "tree", a["change_note"], a["spent_usd"], a["id"],
-                        a["base_version"])
-    a["phase"] = "done"
-    kernel.record.event("version_installed", a["id"], version=number, parent=a["base_version"],
-                        cost_usd=a["spent_usd"], change_note=a["change_note"])
-    kernel._finish(a, "succeeded", f"防砖化检查通过，已换上第 {number} 版。变更说明：{brief(a['change_note'])}"
-                                   + _check_calls(a).replace("（", "\n（", 1))
-    return sv.EXIT_OK, attempt_text(a)
+    staged = st.candidates / a["id"]
+    candidate = staged / "tree"
+    with filelock.hold(kernel.kernel_dir / "state" / "install.lock"):
+        current = st.current()
+        if current == a["base_version"]:
+            first = a.get("first_base", current)
+            lost = [] if first == current else merge.overwritten(
+                st.tree(first), st.tree(current), staged / "original", candidate)
+            if lost:
+                return _reject(kernel, a, sv, "这个候选版本会盖掉别的尝试已经换上的改动（"
+                               + "、".join(lost[:10]) + (" 等" if len(lost) > 10 else "") + "）")
+            number = st.install(candidate, a["change_note"], a["spent_usd"], a["id"], a["base_version"])
+            a["phase"] = "done"
+            kernel.record.event("version_installed", a["id"], version=number, parent=a["base_version"],
+                                cost_usd=a["spent_usd"], change_note=a["change_note"])
+            kernel._finish(a, "succeeded", f"防砖化检查通过，已换上第 {number} 版。变更说明：{brief(a['change_note'])}"
+                                           + _check_calls(a).replace("（", "\n（", 1))
+            return sv.EXIT_OK, attempt_text(a)
+        if "first_base" not in a:  # 记下最初交出的候选版本，换上之前用它核对没盖掉别人的改动
+            shutil.rmtree(staged / "original", ignore_errors=True)
+            shutil.copytree(candidate, staged / "original")
+            a["first_base"] = a["base_version"]
+            kernel._save(a)
+        merged = staged / "merged"
+        shutil.rmtree(merged, ignore_errors=True)
+        conflicts = merge.merge_trees(st.tree(a["base_version"]), candidate, st.tree(current), merged)
+    old = a["base_version"]
+    if not conflicts:
+        previous = staged / "previous"
+        shutil.rmtree(previous, ignore_errors=True)
+        candidate.rename(previous)
+        merged.rename(candidate)
+        shutil.rmtree(previous)
+        if st.same_as(candidate, current):
+            shutil.rmtree(staged)
+            a.update(phase="done", base_version=current)
+            kernel.record.event("no_candidate", a["id"], version=current)
+            kernel._finish(a, "succeeded", f"这次尝试的改动已经都在第 {current} 版里了，没有要换上的；"
+                                           f"运行版本保持不变，仍是第 {current} 版。")
+            return sv.EXIT_OK, attempt_text(a)
+        a.update(base_version=current, phase="verify", rebases=a.get("rebases", 0) + 1)
+        kernel.record.event("candidate_rebased", a["id"], version_from=old, version_to=current)
+        kernel._save(a)
+        return None
+    _hand_back(kernel, a, st, merged, current, conflicts)
+    shutil.rmtree(merged)
+    shutil.rmtree(candidate)  # 干活一段重新走完会重新交出候选版本
+    kernel.record.event("merge_conflict", a["id"], version_from=old, version_to=current, paths=conflicts)
+    return None
+
+
+def _hand_back(kernel, a: dict, st, merged: Path, current: int, conflicts: list[str]) -> None:
+    """合不上：在新的运行版本上开一块新现场，放进合并结果（含冲突标记），干活一段从头再走一遍
+    （动手方解决，把关方审过）。基线是新的运行版本，所以审查副本里是这次尝试的全部改动。"""
+    from kernel import workflow_host
+    rounds = a.get("merge_rounds", 0) + 1
+    ws = Path(a["workspace"]).parent / f"{a['id']}-merge{rounds}"
+    shutil.rmtree(ws, ignore_errors=True)
+    st.fresh_copy(ws / "impl", current)
+    ownership.overlay(ws / "impl")
+    (ws / "review").mkdir(parents=True)
+    listed = "\n".join(f"- {p}" for p in conflicts)
+    note = (f"【内核说明：合并冲突】你做完这项之后，别的尝试已经换上了第 {current} 版，你的改动有些地方和它"
+            f"合不上。实现区现在是第 {current} 版加上你的改动；下面这些文件合不上（文本文件里有 <<<<<<< 标记，"
+            f"其余的保留了第 {current} 版的样子）：\n{listed}\n请在保留别的尝试的改动的前提下，把这一项的改动"
+            "合进去，再交把关方审查。别的尝试已经换上的改动一行都不能丢，否则内核拒绝替换。")
+    a.pop("op_memo", None)
+    a.update(phase="work", base_version=current, code_dir=str(st.tree(current) / "sia"), workspace=str(ws),
+             history=[], merge_rounds=rounds, merge_note=note)
+    kernel._save(a)
+    workflow_host.ensure_workspace(kernel, a)  # 基线：新的运行版本
+    base_files, merged_files = merge.files(st.tree(current)), merge.files(merged)
+    for rel in merge.changed(base_files, merged_files):
+        target = ws / "impl" / rel
+        if rel in merged_files:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(merged_files[rel])
+        else:
+            target.unlink(missing_ok=True)
 
 
 def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
@@ -124,7 +207,7 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
     timeout, failure = candidate_checks.timeout_from(workflow_host._raw_config(kernel))
     failure = failure or candidate_checks.structure_problems(candidate)
     if not failure:
-        kernel.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
+        kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, kernel._on_signal)
         a.update(status="running", reason="", supervisor_pid=os.getpid())
@@ -139,7 +222,7 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
         kind, failure = ("time_limit", "") if time_left() <= 0 else \
             candidate_checks.run(kernel, a, candidate, timeout, time_left)
         a["active_seconds"] = base + time.monotonic() - start
-        kernel.stop_switch.unlink(missing_ok=True)
+        kernel._clear_stop()
         if kind == "stopped":
             kernel._finish(a, "stopped", sv.STOPPED_REASON)
             return sv.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps("stopped")
@@ -151,7 +234,8 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
         return None
     kernel.record.event("candidate_checks_passed", a["id"])
     task, expect = self_check.new_task()
-    check_ws = Path(a["workspace"]).parent / f"{a['id']}-check"
+    again = a.get("merge_rounds", 0) + a.get("rebases", 0)  # 合到新版本后再检查：新现场、新基线
+    check_ws = Path(a["workspace"]).parent / f"{a['id']}-check{again or ''}"
     shutil.rmtree(check_ws, ignore_errors=True)
     shutil.copytree(candidate, check_ws / "impl")
     ownership.overlay(check_ws / "impl")  # 防砖化检查也在一份完整的项目上做
@@ -164,10 +248,13 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
 
 
 def _recover_interrupted(kernel) -> None:
-    """干活一段已经做完（状态写成了"已完成"），内核却在处理候选版本之前意外退出：
-    这样的尝试没换上任何东西，改记为失败，免得记录里看起来像成功了。"""
+    """一段已经做完（状态写成了"已完成"），后面的段落还没走完，内核却意外退出（处理候选版本之前、
+    合到新运行版本的途中）：这样的尝试没换上任何东西，改记为失败，免得记录里看起来像成功了。
+    还有进程在推进的（并行时别的尝试正处在这一步）不算。"""
+    from kernel.supervisor import _pid_alive
     for a in kernel._attempts():
-        if a.get("phase") == "work" and a["status"] == "succeeded":
+        if (a.get("phase") in ("work", "verify", "check") and a["status"] == "succeeded"
+                and not _pid_alive(a.get("supervisor_pid"))):
             a["phase"] = "done"
             kernel._finish(a, "failed", "这次尝试的活做完了，但内核在检查候选版本之前意外退出，没有换上新版本；"
                                         f"运行版本保持不变，仍是第 {a['base_version']} 版。")

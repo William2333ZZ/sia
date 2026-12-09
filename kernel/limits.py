@@ -47,6 +47,8 @@ class KernelConfig:
     agent: dict
     call_timeout_seconds: float
     sia_code_dir: Path | None
+    # 同时最多进行几次尝试（ADR-0016）。不写就是 1：一次只做一次尝试，和并行之前完全一样。
+    parallel_attempts: int = 1
 
 
 def _positive(value) -> Decimal | None:
@@ -85,11 +87,16 @@ def load(path: Path) -> KernelConfig:
     agent = raw.get("agent")
     timeout = _positive(raw.get("call_timeout_seconds"))
     code_dir = raw.get("sia_code_dir")
+    parallel = raw.get("parallel_attempts", 1)
+    if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
+        raise ConfigError(f"SIA 没有启动：内核配置 {path} 里的并行数 parallel_attempts 写的是 {parallel!r}，"
+                          "必须是 1 或更大的整数（1 就是一次只做一次尝试）。")
     return KernelConfig(
         limits=Limits(values["per_attempt_usd"], values["per_attempt_minutes"] * 60, values["total_usd"]),
         agent=agent,
         call_timeout_seconds=float(timeout) if timeout else float(DEFAULT_CALL_TIMEOUT_SECONDS),
         sia_code_dir=Path(code_dir) if code_dir else None,
+        parallel_attempts=parallel,
     )
 
 

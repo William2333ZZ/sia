@@ -17,11 +17,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
 from typing import Protocol
 
+from kernel import filelock
 from kernel.launcher import GH_BIN
 from kernel.limits import ConfigError
 
@@ -50,6 +52,14 @@ class GitHubChannel(Protocol):
     def open_pr(self, title: str, body: str, head: str) -> int: ...
 
 
+def _serialized(method):
+    """假 GitHub 的读改写一次做完：几次尝试的总控可能同时改它（测试里）。"""
+    def wrapper(self, *args, **kwargs):
+        with filelock.hold(self.store.with_suffix(".lock")):
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class FakeGitHub:
     def __init__(self, store: Path) -> None:
         self.store = store
@@ -62,9 +72,7 @@ class FakeGitHub:
 
     def _write(self, data: dict) -> None:
         self.store.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.store.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
-        tmp.replace(self.store)
+        filelock.replace_text(self.store, json.dumps(data, ensure_ascii=False, indent=1))
 
     def _issue(self, data: dict, number: int) -> dict:
         try:
@@ -73,6 +81,7 @@ class FakeGitHub:
             raise KeyError(f"假 GitHub 上没有 issue #{number}") from None
 
     # ---- 接口
+    @_serialized
     def create_issue(self, title, body, labels=(), blocked_by=()) -> int:
         data = self._load()
         n = data["next"]
@@ -89,11 +98,13 @@ class FakeGitHub:
     def list_issues(self):
         return sorted(self._load()["issues"].values(), key=lambda i: i["number"])
 
+    @_serialized
     def edit_body(self, number, body):
         data = self._load()
         self._issue(data, number)["body"] = body
         self._write(data)
 
+    @_serialized
     def add_label(self, number, label):
         data = self._load()
         labels = self._issue(data, number)["labels"]
@@ -101,6 +112,7 @@ class FakeGitHub:
             labels.append(label)
         self._write(data)
 
+    @_serialized
     def remove_label(self, number, label):
         data = self._load()
         labels = self._issue(data, number)["labels"]
@@ -108,11 +120,13 @@ class FakeGitHub:
             labels.remove(label)
         self._write(data)
 
+    @_serialized
     def comment(self, number, body):
         data = self._load()
         self._issue(data, number)["comments"].append(body)
         self._write(data)
 
+    @_serialized
     def close(self, number, comment):
         data = self._load()
         issue = self._issue(data, number)
@@ -120,6 +134,7 @@ class FakeGitHub:
         issue["state"] = "closed"
         self._write(data)
 
+    @_serialized
     def open_pr(self, title, body, head):
         data = self._load()
         n = data["next"]

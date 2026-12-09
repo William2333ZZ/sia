@@ -41,7 +41,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, decision, launcher, limits, version_flow, workflow_host
+from kernel import agents, decision, filelock, launcher, limits, version_flow, workflow_host
 from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration, usd
 
 REPO = Path(__file__).resolve().parent.parent
@@ -96,6 +96,13 @@ class Kernel:
         self.runs_dir = self.kernel_dir / "runs"
         self.record = Record(self.kernel_dir)
         self._signalled = False
+        # 并行时每次尝试由一个单独的总控进程推进（kernel/parallel.py，ADR-0016）。这样的进程不清叫停开关：
+        # 叫停一次要停下全部，开关由派活的进程在所有尝试都停下之后再清。
+        self.worker = False
+
+    def _clear_stop(self) -> None:
+        if not self.worker:
+            self.stop_switch.unlink(missing_ok=True)
 
     # ------------------------------------------------------------ 尝试的状态
 
@@ -108,14 +115,14 @@ class Kernel:
     def _save(self, a: dict) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         f = self.state_dir / f"{a['id']}.json"
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(json.dumps(a, ensure_ascii=False, indent=1))
-        tmp.replace(f)
+        filelock.replace_text(f, json.dumps(a, ensure_ascii=False, indent=1))
 
     def _finish(self, a: dict, status: str, reason: str, final: bool = True) -> None:
         """记下这一段的结局。每次尝试只有一条 attempt_ended：停在半路记 attempt_paused；
         后面还有段落（换版本流程接着做，见 kernel/version_flow.py）记 segment_ended。"""
-        a.update(status=status, reason=reason, supervisor_pid=None, agent_pgid=None)
+        # 后面还有段落时，这个进程还要接着处理（换版本流程）：记着它，别的进程才认得出它还活着。
+        owner = os.getpid() if (not final and status not in PENDING) else None
+        a.update(status=status, reason=reason, supervisor_pid=owner, agent_pgid=None)
         self._save(a)
         kind = "attempt_paused" if status in PENDING else ("attempt_ended" if final else "segment_ended")
         self.record.event(kind, a["id"], status=status, reason=reason, phase=a.get("phase"),
@@ -135,6 +142,24 @@ class Kernel:
         if isinstance(adapter, agents.ClaudeCodeAdapter):
             launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         return cfg, adapter
+
+    def _reserved_by_others(self, a: dict) -> Decimal:
+        """别的正在进行的尝试已经交给智能体、还没花完的预算（ADR-0016：累计上限所有尝试共用）。"""
+        return sum((Decimal(o.get("reserved_usd", "0")) for o in self._attempts()
+                    if o["id"] != a["id"] and o["status"] == "running"), Decimal("0"))
+
+    def _reserve(self, a: dict, money_left) -> Decimal:
+        """算出这次调用的预算并记成预留。几次尝试同时开始调用时，一次只算一个，合起来冲不破累计上限。"""
+        while True:
+            with filelock.hold(self.kernel_dir / "state" / "budget.lock"):
+                budget = money_left()
+                # 钱只是被别的尝试预留着（还没花掉）：等它们调用结束放出来，不按到了上限停下。
+                waiting = budget <= 0 and self._reserved_by_others(a) > 0 and not self._stop_requested()
+                if not waiting:
+                    a["reserved_usd"] = str(max(budget, Decimal("0")))
+                    self._save(a)
+                    return budget
+            time.sleep(POLL_SECONDS)
 
     def _total_spent(self) -> Decimal:
         return sum((Decimal(a["spent_usd"]) for a in self._attempts()), Decimal("0"))
@@ -162,6 +187,13 @@ class Kernel:
 
     def serve(self) -> tuple[int, str]:
         """持续运行：按依赖关系一项接一项做决定方批准的工作，没有可做的就停下报告（任务单 #14）。"""
+        try:
+            parallel = limits.load(self.config_file).parallel_attempts
+        except limits.ConfigError:
+            parallel = 1  # 配置有问题时照旧走下面，由它用大白话拒绝
+        if parallel > 1:
+            from kernel import parallel as pool
+            return pool.serve(self)
         return workflow_host.serve(self)
 
     def approve(self, numbers: list[int]) -> tuple[int, str]:
@@ -183,12 +215,20 @@ class Kernel:
     def reply(self, number: int, kind: str, text: str) -> tuple[int, str]:
         """决定方回答一个问题（kind="answer"），或批准 / 不批准一个请求（"accept" / "reject"）。"""
         try:
-            self._lock(busy="没有记下：SIA 正在运行。请等它停下再回答。")
+            if limits.load(self.config_file).parallel_attempts == 1:
+                # 并行时不拿运行锁：别的尝试照常在跑，答复只改决定方的待办（自带互斥）。
+                self._lock(busy="没有记下：SIA 正在运行。请等它停下再回答。")
             dm = workflow_host.decision_maker(self)
             reply = dm.reply(number, kind, text)
         except (limits.ConfigError, Refused) as e:
             return EXIT_REFUSED, str(e)
         waiting = [a for a in self._attempts() if a["status"] == "waiting"]
+        if len(waiting) > 1:  # 并行时：说的是这一项来自的那一次尝试
+            mine = [a for a in waiting if not dm.open_items(a["id"])]
+            for a in mine:
+                reply += (f"\n第 {a['number']} 次尝试要等的事都答完了。`sia serve` 正在运行的话它会自动接着做；"
+                          f"否则用 `sia resume {a['number']}`。")
+            return EXIT_OK, reply
         left = dm.open_items(waiting[0]["id"]) if waiting else []
         if waiting and not left:
             reply += f"\n第 {waiting[0]['number']} 次尝试要等的事都答完了。用 `sia resume` 让它接着做。"
@@ -199,6 +239,8 @@ class Kernel:
     def _preflight(self, cfg: limits.KernelConfig) -> None:
         self._recover()
         for a in self._attempts():
+            if a["status"] == "waiting" and cfg.parallel_attempts > 1:
+                continue  # 并行时，一次尝试等决定方，不挡别的尝试（ADR-0016）
             if a["status"] == "running":
                 raise Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试还在进行。")
             if a["status"] in PENDING:
@@ -209,24 +251,31 @@ class Kernel:
                           f"上限 {usd(cfg.limits.total_usd)}）。要继续，请先调高 total_usd。")
 
     def _start(self, request: str, cfg: limits.KernelConfig, adapter, item: dict | None = None) -> tuple[int, str]:
+        return version_flow.drive(self, self._new_attempt(request, cfg, item), cfg, adapter)
+
+    def _new_attempt(self, request: str, cfg: limits.KernelConfig, item: dict | None = None) -> dict:
+        """编号、记下开始、把当前运行版本复制成实现区。只由一个进程调用（编号不会重）。"""
         number = len(self._attempts()) + 1
         attempt_id = f"a-{number:04d}"
         a = {"id": attempt_id, "number": number, "request": request, "status": "running",
              "reason": "", "spent_usd": "0", "active_seconds": 0.0, "resumes": 0, "calls": [],
-             "history": [], "supervisor_pid": None, "agent_pgid": None, "item": item,
+             "history": [], "supervisor_pid": os.getpid(), "starter_pid": os.getpid(), "agent_pgid": None, "item": item,
              "workspace": str(self.home / "work" / attempt_id), "log_dir": str(self.runs_dir / attempt_id)}
         self.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"],
                           item=item["number"] if item else None)
         version_flow.prepare(self, a, cfg)  # 实现区 = 当前运行版本的全新副本
         self._save(a)
-        return version_flow.drive(self, a, cfg, adapter)
+        return a
 
-    def resume(self) -> tuple[int, str]:
+    def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
             cfg, adapter = self._config()
             self._lock()
             self._recover()
-            a = self._pending()
+            if cfg.parallel_attempts > 1:
+                from kernel import parallel as pool
+                return pool.resume(self, cfg, number)
+            a = self._pending(number)
             if a["status"] == "waiting":
                 left = workflow_host.decision_maker(self).open_items(a["id"])
                 if left:
@@ -244,57 +293,76 @@ class Kernel:
     def _attempt(self, attempt_id: str) -> dict:
         return json.loads((self.state_dir / f"{attempt_id}.json").read_text())
 
-    def abandon(self) -> tuple[int, str]:
+    def abandon(self, number: int | None = None) -> tuple[int, str]:
         self._recover()
         try:
-            a = self._pending()
+            a = self._pending(number, one=True)
         except Refused as e:
             return EXIT_REFUSED, str(e)
         self.record.event("abandon_requested", a["id"])
-        if a["status"] == "waiting":
+        was_waiting = a["status"] == "waiting"
+        # 先记成放弃，再撤待办：并行时派活的进程看到"待办都答完了"会把它接着做（ADR-0016）。
+        self._finish(a, "abandoned", "决定方选择放弃这次尝试；现场原样保留，没有删除。")
+        if was_waiting:
             try:
                 workflow_host.decision_maker(self).withdraw(a["id"])
             except limits.ConfigError:
                 pass  # 决定方通道配置坏了也照样放弃；没有通道就没有待办
-        self._finish(a, "abandoned", "决定方选择放弃这次尝试；现场原样保留，没有删除。")
         return EXIT_OK, attempt_text(a)
 
     def stop(self) -> tuple[int, str]:
+        """叫停正在进行的全部尝试（并行时不止一次，ADR-0016）。"""
         self._recover()
         running = [a for a in self._attempts() if a["status"] == "running"]
         if not running:
             return EXIT_REFUSED, "现在没有正在进行的尝试，不需要叫停。"
-        a = running[0]
-        self.record.event("stop_requested", a["id"])
+        for a in running:
+            self.record.event("stop_requested", a["id"])
         self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
-        self.stop_switch.write_text(a["id"])
+        self.stop_switch.write_text(" ".join(a["id"] for a in running))
         deadline = time.monotonic() + STOP_ACK_SECONDS
         while time.monotonic() < deadline:
-            a = json.loads((self.state_dir / f"{a['id']}.json").read_text())
-            if a["status"] != "running":
-                return EXIT_OK, attempt_text(a)
+            running = [self._attempt(a["id"]) for a in running]
+            if all(a["status"] != "running" for a in running):
+                return EXIT_OK, "\n\n".join(attempt_text(a) for a in running)
             time.sleep(POLL_SECONDS)
         # 总控没有按时回应：内核直接结束智能体进程组，并按叫停收尾。
-        _kill_group(a.get("agent_pgid"), signal.SIGKILL)
-        if _pid_alive(a.get("supervisor_pid")):
-            try:
-                os.kill(a["supervisor_pid"], signal.SIGKILL)  # 总控不是进程组组长，只能按进程结束
-            except ProcessLookupError:
-                pass
-        self._finish(a, "stopped", "决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。")
+        for a in running:
+            if a["status"] != "running":
+                continue
+            _kill_group(a.get("agent_pgid"), signal.SIGKILL)
+            if _pid_alive(a.get("supervisor_pid")) and a.get("supervisor_pid") != a.get("starter_pid"):
+                # starter_pid：派活的进程刚建好这次尝试、总控还没接手；它拿着运行锁，不能杀。
+                try:
+                    os.kill(a["supervisor_pid"], signal.SIGKILL)  # 总控不是进程组组长，只能按进程结束
+                except ProcessLookupError:
+                    pass
+            self._finish(a, "stopped", "决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。")
         self.stop_switch.unlink(missing_ok=True)
-        return EXIT_OK, attempt_text(a)
+        return EXIT_OK, "\n\n".join(attempt_text(self._attempt(a["id"])) for a in running)
 
     def status(self) -> tuple[int, str]:
         self._recover()
+        attempts = self._attempts()
+        if attempts:
+            self.record.write_summary(attempts)  # 按此刻的状态重写：同时进行的几次各到了哪一步
         if not self.record.summary_file.exists():
             return EXIT_OK, "还没有任何尝试。"
         return EXIT_OK, self.record.summary_file.read_text()
 
-    def _pending(self) -> dict:
+    def _pending(self, number: int | None = None, one: bool = False) -> dict:
+        """停在半路的尝试。number：指定第几次；one：不指定时只许有一次（并行时可能停着好几次）。"""
         pending = [a for a in self._attempts() if a["status"] in PENDING]
+        if number is not None:
+            pending = [a for a in pending if a["number"] == number]
+            if not pending:
+                raise Refused(f"第 {number} 次尝试没有停在半路，没有可以续做或放弃的。")
         if not pending:
             raise Refused("现在没有停在半路的尝试，没有可以续做或放弃的。")
+        if one and len(pending) > 1:
+            listed = "、".join(f"第 {a['number']} 次" for a in pending)
+            raise Refused(f"现在有 {len(pending)} 次尝试停在半路（{listed}）。请写明放弃哪一次，例如 "
+                          f"`sia abandon {pending[0]['number']}`。")
         return pending[0]
 
     # ------------------------------------------------------------ 跑一次尝试
@@ -306,11 +374,12 @@ class Kernel:
         return self._signalled or self.stop_switch.exists()
 
     def _drive(self, a: dict, cfg: limits.KernelConfig, adapter) -> tuple[int, str]:
-        self.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
+        self._clear_stop()  # 之前没人接的叫停不作用于这一次
         workflow_host.ensure_workspace(self, a)  # 记下实现区的基线（审查副本与"完成"核对都以它为起点）
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, self._on_signal)
         a.update(status="running", reason="", supervisor_pid=os.getpid())
+        a.pop("starter_pid", None)  # 从这里起由这个进程推进
         self._save(a)
         self.record.write_summary(self._attempts())
         lim = cfg.limits
@@ -325,7 +394,7 @@ class Kernel:
 
         def money_left() -> Decimal:
             spent = Decimal(a["spent_usd"])
-            others = self._total_spent() - spent
+            others = self._total_spent() - spent + self._reserved_by_others(a)
             return min(lim.per_attempt_usd - spent, lim.total_usd - others - spent)
 
         status, reason = "failed", ""
@@ -373,7 +442,10 @@ class Kernel:
                 finally:
                     self._save(a)
                 continue
-            budget = money_left()
+            budget = self._reserve(a, money_left)
+            if budget <= 0 and self._stop_requested():
+                status, reason = "stopped", STOPPED_REASON
+                break
             if budget <= 0:
                 status, reason = "limit_reached", self._money_reason(a, lim)
                 break
@@ -385,6 +457,7 @@ class Kernel:
             ending, result, seconds, inst_dir = self._call_agent(a, adapter, role, prompt, budget, cfg,
                                                                  time_left, step["next"].get("_resume"))
             a["spent_usd"] = str(Decimal(a["spent_usd"]) + result.cost_usd)
+            a["reserved_usd"] = "0"
             a["calls"].append({"role": role, "outcome": ending, "cost_usd": str(result.cost_usd),
                                "seconds": round(seconds, 2), "max_budget_usd": str(budget),
                                "model": result.model})
@@ -424,7 +497,7 @@ class Kernel:
         # 干活一段成功、或防砖化检查一段做完：换版本流程还要接着处理，结束记录由它来写。
         more = (a.get("phase") == "work" and status == "succeeded") or a.get("phase") == "check"
         self._finish(a, status, reason, final=not more)
-        self.stop_switch.unlink(missing_ok=True)
+        self._clear_stop()
         code = {"succeeded": EXIT_OK, "failed": EXIT_FAILED}.get(status, EXIT_PAUSED)
         return code, attempt_text(a) + "\n" + _next_steps(status)
 
