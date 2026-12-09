@@ -21,7 +21,11 @@ def conditions():
 
 def live(items):
     """去掉标题里标了“作废”的条件（标题 = 编号后到 ** 之前）。"""
-    return [c for c in items if "作废" not in c[3].split("**")[1]]
+    return [c for c in items if "作废" not in c[3].split("**")[1] and "仓库内可满足" not in c[3].split("**")[1]]
+
+
+def repo_satisfiable(items):
+    return [c for c in items if "作废" not in c[3].split("**")[1] and "仓库内可满足" in c[3].split("**")[1]]
 
 
 class BootstrapAcceptance(unittest.TestCase):
@@ -141,6 +145,24 @@ class BootstrapAcceptance(unittest.TestCase):
             list((ROOT / "docs" / "research").glob("triage-bench-*.md")))
         self.assertEqual(self.now(bid).startswith("满足"), exists)
         self.assertIn("端到端", live([c for c in conditions() if c[1] == 2])[-1][3])
+
+    def test_repo_satisfiable_conditions_and_section(self):
+        """#399：两条“仓库内可满足”的条件，现在不满足；专节列出它们。"""
+        got = {c[0]: c[3] for c in repo_satisfiable(conditions())}
+        self.assertEqual(sorted(got), ["B1.7", "B2.9"])
+        for cid in got:
+            self.assertTrue(self.now(cid).startswith("不满足"), cid)
+        self.assertIn("questions-runstate.json", got["B2.9"])
+        self.assertIn("独立答对", got["B2.9"])
+        self.assertIn("清单记录 b 个", got["B1.7"])
+        section = TEXT.split("## 仓库内可满足、选活可以为它提单的条件", 1)[1].split("\n## ", 1)[0]
+        for k in ("B1.7", "B2.9", "以后决定方新增这类条件"):
+            self.assertIn(k, section)
+        self.assertLess(TEXT.index("## 只能靠真实运行满足的条件"), TEXT.index("## 仓库内可满足、选活"))
+        # 它们不在“只能靠真实运行”的清单里
+        real = TEXT.split("## 只能靠真实运行满足的条件", 1)[1].split("\n## ", 1)[0]
+        self.assertNotIn("B1.7", real)
+        self.assertNotIn("B2.9", real)
 
     def test_overall_section(self):
         self.assertIn("## 整体闭合", TEXT)

@@ -113,6 +113,44 @@ class BootstrapCheck(unittest.TestCase):
         report.write_text("一致率 80%", encoding="utf-8")
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.OK)
 
+    def test_new_conditions_report_fail_not_unknown_on_real_doc(self):
+        out, _ = bc.run()
+        self.assertIn("B1.7：不满足", out)
+        self.assertIn("B2.9：不满足", out)
+
+    def test_b2_9_data_and_report(self):
+        check = bc.CHECKS["B2.9"]
+        data = self.dir / bc.RUNSTATE_DATA
+        report = self.dir / bc.RUNSTATE_REPORT
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有数据
+        data.parent.mkdir(parents=True)
+        data.write_text("[]", encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 空
+        data.write_text(json.dumps([{"source_run_status": "done", "blocked_by": [{"key": "a", "status": None}]}]), encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 前提缺状态
+        data.write_text(json.dumps([{"source_run_status": "done"}]), encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有 blocked_by
+        good = [{"source_run_status": "done", "blocked_by": [{"key": "a", "status": "merged"}]}]
+        data.write_text(json.dumps(good), encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.UNKNOWN)  # 现场里只有 sia/
+        (self.dir / "docs" / "research").mkdir(parents=True)
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有报告
+        report.write_text("独立答对 5 条，占 35%", encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有并列对比
+        report.write_text("独立答对 5 条，占 35%；对比 triage-bench-questions.md", encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.OK)
+        report.write_text("独立答对 若干；对比 triage-bench-questions.md", encoding="utf-8")
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有数
+
+    def test_b1_7_checks_own_output_format(self):
+        self.assertEqual(bc.CHECKS["B1.7"](self.dir)[0], bc.FAIL)  # 现在的汇总行还没有总数行
+        conforming = lambda *a: ("B9：3 个条件，自动查出满足 1，清单记录满足 1，不满足或查不了 1\n\n" + bc.FIXTURE_TOTAL, 1)
+        self.assertEqual(bc._b1_7(self.dir, conforming)[0], bc.OK)
+        no_total = lambda *a: ("B9：3 个条件，自动查出满足 1，清单记录满足 1，不满足或查不了 1", 1)
+        self.assertEqual(bc._b1_7(self.dir, no_total)[0], bc.FAIL)
+        no_split = lambda *a: ("B9：3 个条件，满足 2，不满足 1\n" + bc.FIXTURE_TOTAL, 1)
+        self.assertEqual(bc._b1_7(self.dir, no_split)[0], bc.FAIL)
+
     def test_b2_7_git_marker_means_full_repo(self):
         bench = self.dir / "sia" / "tests" / "triage_bench"
         bench.mkdir(parents=True)
@@ -178,7 +216,7 @@ class RealEntry(unittest.TestCase):
     def test_manifest_from_data_files_and_missing_repo_files_are_unknown(self):
         r = self.call(["bootstrap-check", self.NAME], self._files())
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("B1：6 个条件", r.stdout)
+        self.assertIn("B1：7 个条件", r.stdout)
         self.assertIn("B1.1：满足", r.stdout)      # sia/ 里能证实的
         self.assertIn("B2.1：查不了——现场里没有", r.stdout)  # docs/ 不在现场
         self.assertNotIn("B2.1：不满足", r.stdout)
@@ -238,7 +276,7 @@ class RealEntry(unittest.TestCase):
     def test_nameable_matches_what_checks_read(self):
         read = {rel for _, needs in bc.NEEDS.values() for rel, _ in needs}
         self.assertEqual(set(bc.NAMEABLE), {rel for rel in read if not rel.startswith("sia/")})
-        self.assertEqual(set(bc.CHECKS) - set(bc.NEEDS), {"B2.7"})  # B2.7 读目录，不读可点名的文件
+        self.assertEqual(set(bc.CHECKS) - set(bc.NEEDS), {"B2.7", "B2.9", "B1.7"})  # 这三条读目录或自己的输出，不读可点名的文件
         self.assertTrue(bc.NAMEABLE)
 
     def test_every_naming_hint_path_is_nameable(self):

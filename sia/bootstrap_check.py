@@ -96,6 +96,61 @@ def _b2_7(root):
     return FAIL, "docs/research/triage-bench-*.md 里没有 一致率"
 
 
+RUNSTATE_DATA = "sia/tests/triage_bench/questions-runstate.json"
+RUNSTATE_REPORT = "docs/research/triage-bench-questions-runstate.md"
+RUNSTATE_BASELINE = "triage-bench-questions.md"
+
+
+@check("B2.9")
+def _b2_9(root):
+    data = Path(root) / RUNSTATE_DATA
+    try:
+        cases = json.loads(data.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return FAIL, f"{RUNSTATE_DATA} 不存在或打不开"
+    if not isinstance(cases, list) or not cases:
+        return FAIL, f"{RUNSTATE_DATA} 不是非空的案例列表"
+    for i, case in enumerate(cases, 1):
+        if not isinstance(case, dict) or not case.get("source_run_status"):
+            return FAIL, f"{RUNSTATE_DATA} 第 {i} 条没有 source_run_status"
+        blocked = case.get("blocked_by")
+        if not isinstance(blocked, list) or not all(isinstance(b, dict) and b.get("status") for b in blocked):
+            return FAIL, f"{RUNSTATE_DATA} 第 {i} 条的 blocked_by 缺各自的状态"
+    if not (Path(root) / "docs").is_dir() and not (Path(root) / ".git").exists():
+        return UNKNOWN, "读不到 docs/（命令现场里只有 sia/；请在完整仓库里查）"
+    try:
+        report = (Path(root) / RUNSTATE_REPORT).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return FAIL, f"{RUNSTATE_REPORT} 不存在或打不开"
+    if not re.search(r"独立答对[^\n]{0,40}?\d+\s*条", report) or not re.search(r"\d+(\.\d+)?\s*%", report):
+        return FAIL, f"{RUNSTATE_REPORT} 里没有“独立答对”的条数和比例"
+    if RUNSTATE_BASELINE not in report:
+        return FAIL, f"{RUNSTATE_REPORT} 没有与 {RUNSTATE_BASELINE} 并列对比"
+    return OK, "数据每条带来源 Run 状态与前提状态，报告写明独立答对条数和比例并与上一轮对比"
+
+
+FIXTURE_DOC = """- **B9.1 甲。** 现在：满足
+- **B9.2 乙。** 现在：满足
+- **B9.3 丙。** 现在：不满足
+"""
+FIXTURE_TOTAL = "3 个条件里满足 2 个（其中自动查出 1 个，清单记录 1 个）"
+
+
+def _b1_7(root, runner=None):
+    """检查本模块自己的输出格式：用夹具清单跑一遍，看末行总数和汇总行分类。"""
+    runner = runner or run_text
+    out, _ = runner(FIXTURE_DOC, "fixture", root, False, {"B9.1": lambda r: (OK, "好")})
+    lines = [line for line in out.splitlines() if line.strip()]
+    if not lines or lines[-1] != FIXTURE_TOTAL:
+        return FAIL, f"汇总输出末行不是“{FIXTURE_TOTAL}”"
+    if not any("清单记录" in line and "不满足或查不了" in line for line in lines[:-1]):
+        return FAIL, "每步汇总行没有把自动查出 / 清单记录 / 不满足或查不了分开计数"
+    return OK, "汇总行分三类计数，末行给总数"
+
+
+check("B1.7")(_b1_7)
+
+
 def parse(text):
     """未作废的条件：[(编号, 标题)]；标题里有“作废”的跳过。"""
     return [(m.group(1), m.group(4)) for m in ITEM.finditer(text) if "作废" not in m.group(4)]
@@ -154,12 +209,14 @@ def run_text(text, name, root=ROOT, as_json=False, checks=None, extra=None):
     items = parse(text)
     if not items:
         return f"验收清单里没有读到任何条件：{name}", 2
+    outer = dict(EXTRA)  # B1.7 的检查会在检查里再跑一遍 run_text，不能把外层点名送入的文件清掉
     EXTRA.clear()
     EXTRA.update(extra or {})
     try:
         results = evaluate(items, root, checks, recorded_now(text))
     finally:
         EXTRA.clear()
+        EXTRA.update(outer)
     steps = summarize(results)
     code = 0 if all(r["status"] == OK for r in results) else 1
     if as_json:
