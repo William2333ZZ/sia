@@ -276,7 +276,7 @@ class ClaudeCodeAdapter(unittest.TestCase):
                         "result": "改好了", "total_cost_usd": 0.0421337}),
         ])
         out = agents.ClaudeCodeAdapter().parse(stdout, 0)
-        self.assertEqual(out.cost_usd, Decimal("0.0421337"))
+        self.assertEqual(out.session_total_usd, Decimal("0.0421337"))
         self.assertTrue(out.ok)
         self.assertEqual(out.output, "改好了")
 
@@ -286,10 +286,10 @@ class ClaudeCodeAdapter(unittest.TestCase):
                           "total_cost_usd": 0.5})
         out = agents.ClaudeCodeAdapter().parse(bad, 1)
         self.assertFalse(out.ok)
-        self.assertEqual(out.cost_usd, Decimal("0.5"))
+        self.assertEqual(out.session_total_usd, Decimal("0.5"))
         out = agents.ClaudeCodeAdapter().parse("not json", 1)
         self.assertFalse(out.ok)
-        self.assertEqual(out.cost_usd, Decimal("0"))
+        self.assertIsNone(out.session_total_usd)  # 没有结果行：花费不知道
 
 
 # ====================================================================== 验收 4：叫停、续做、放弃
