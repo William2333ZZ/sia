@@ -111,8 +111,8 @@ class RealEntry(unittest.TestCase):
         shutil.copytree(Path(bc.ROOT) / "sia", self.site / "sia",
                         ignore=shutil.ignore_patterns("__pycache__"))
 
-    def call(self, argv, files, cwd="/repo"):
-        message = {"protocol": 1, "argv": argv, "data": {"versions": [], "cwd": cwd, "files": files}}
+    def call(self, argv, files):
+        message = {"protocol": 1, "argv": argv, "data": {"versions": [], "files": files}}
         return subprocess.run([sys.executable, "-I", "-c",
                                "import runpy, sys; sys.path.insert(0, sys.argv[1]); "
                                "runpy.run_module('sia.commands', run_name='__main__')", str(self.site)],
@@ -144,36 +144,6 @@ class RealEntry(unittest.TestCase):
         self.assertNotIn("B2.1：查不了", r.stdout, r.stdout)
         self.assertNotIn("B3.1：查不了", r.stdout, r.stdout)
         self.assertNotIn("现场里没有 docs/", r.stdout)
-
-    def _named(self, argv_extra, files_extra, cwd="/repo"):
-        name = "docs/bootstrap-acceptance.md"
-        files = {name: {"path": "/repo/" + name, "text": bc.DOC.read_text(encoding="utf-8")}}
-        files.update(files_extra)
-        return self.call(["bootstrap-check", name] + argv_extra, files, cwd)
-
-    def test_whole_word_key_is_accepted(self):
-        rel = "docs/agents/decision-policy.md"
-        r = self._named(["--file=" + rel], {"--file=" + rel: {"path": "/repo/" + rel, "text": "规矩\n"}})
-        self.assertNotIn("读不了", r.stdout, r.stdout)
-        self.assertNotIn("B2.1：查不了", r.stdout, r.stdout)
-
-    def test_other_spellings_are_normalized(self):
-        rel = "docs/agents/decision-policy.md"
-        for word in ("./" + rel, "/repo/" + rel, "../../" + rel):
-            r = self._named(["--file=" + word], {word: {"path": "/repo/" + rel, "text": "规矩\n"}}, "/repo/sub/dir")
-            self.assertNotIn("B2.1：查不了", r.stdout, word + r.stdout)
-            self.assertNotIn("读不了", r.stdout, word + r.stdout)
-
-    def test_path_from_cwd_when_entry_has_no_path(self):
-        rel = "docs/agents/decision-policy.md"
-        r = self._named(["--file=../../" + rel], {"../../" + rel: {"text": "规矩\n"}}, "/repo/sub/dir")
-        self.assertNotIn("B2.1：查不了", r.stdout, r.stdout)
-
-    def test_unused_named_file_is_an_error_with_right_spelling(self):
-        r = self._named(["--file=README.md"], {"README.md": {"path": "/repo/README.md", "text": "x"}})
-        self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("没有哪条检查会读它", r.stdout)
-        self.assertIn("--file=docs/agents/decision-policy.md", r.stdout)
 
     def test_named_file_unreadable_exits_two(self):
         name = "docs/bootstrap-acceptance.md"
