@@ -247,13 +247,6 @@ def show_lines(args, data):
     return code
 
 
-@command("bootstrap-check")
-def bootstrap_check(args, data):
-    """对着自举验收清单查能自动查的条件（满足/不满足/查不了）。只读。"""
-    from sia import bootstrap_check as check
-    return check.cli(args, data)
-
-
 def main(message):
     """按 argv 的第一个词找命令并运行它，返回退出码。"""
     if not isinstance(message, dict):

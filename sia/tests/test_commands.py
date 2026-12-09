@@ -53,12 +53,9 @@ class Entry(unittest.TestCase):
         for name in commands.COMMANDS:
             with self.subTest(command=name):
                 r = run_entry(name)
-                self.assertIn(r.returncode, OK_CODES.get(name, (0,)), r.stdout + r.stderr)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertEqual(r.stderr, "")
 
-
-# 退出码本身有含义的命令：bootstrap-check 有不满足/查不了的条件时退出 1，没点名清单时退出 2（见 sia/bootstrap_check.py）
-OK_CODES = {"bootstrap-check": (0, 1, 2)}
 
 BAD_DATA = [{}, None, [], "坏", 7, {"versions": None}, {"versions": "坏"}, {"versions": {"a": 1}},
             {"versions": [None, 1, "x", [], {}]},
@@ -77,7 +74,7 @@ class EveryCommandSurvivesBadData(unittest.TestCase):
             for bad in BAD_DATA:
                 with self.subTest(command=name, data=bad):
                     r = run_entry(name, data=bad)
-                    self.assertIn(r.returncode, OK_CODES.get(name, (0,)), r.stdout + r.stderr)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                     self.assertNotIn("Traceback", r.stdout + r.stderr)
                     self.assertEqual(r.stderr, "")
                     self.assertTrue(r.stdout.strip())
