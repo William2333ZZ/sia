@@ -87,7 +87,7 @@ class BootstrapAcceptance(unittest.TestCase):
             self.assertIn("尚未", self.now(cid), cid)
         self.assertIn("seed-launch-10", self.now("B1.3"))
         self.assertIn("sia unpause", self.now("B1.4"))
-        for cid in ("B1.6", "B2.8", "B3.4", "B3.7", "B4.1", "B4.2", "B4.3", "B4.6", "B4.7"):
+        for cid in ("B1.6", "B2.8", "B4.1", "B4.2", "B4.3", "B4.6", "B4.7"):
             self.assertTrue(self.now(cid).startswith("不满足"), cid)
         for cid in ("B2.3", "B2.6", "B3.3", "B3.6"):
             self.assertTrue(self.now(cid).startswith("满足"), cid)
@@ -99,7 +99,8 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertIn("第 164 次 Run", self.now("B3.3"))
         self.assertIn("sia triage", self.now("B2.6"))
         self.assertIn("放手", self.now("B2.8"))
-        self.assertIn("没交草稿", self.now("B3.4"))
+        self.assertTrue(self.now("B3.4").startswith("满足"))
+        self.assertTrue(self.now("B3.7").startswith("满足"))
         # 旧的“端到端”B3.5 已作废，选活记录是新编号 B3.6，端到端是 B3.7
         void = {c[0] for c in conditions()} - {c[0] for c in live(conditions())}
         self.assertIn("B3.5", void)
@@ -109,8 +110,9 @@ class BootstrapAcceptance(unittest.TestCase):
         head, _, _ = TEXT.partition("## B1 ")
         self.assertLess(TEXT.index("## 只能靠真实运行满足的条件"), TEXT.index("[目标](goal.md)"))
         section = TEXT.split("## 只能靠真实运行满足的条件", 1)[1].split("\n**", 1)[0]
-        for k in ("B1.6", "B2.4", "B2.8", "B3.4", "C1", "选活 Run 不为它们提单"):
+        for k in ("B1.6", "B2.4", "B2.8", "C1", "选活 Run 不为它们提单"):
             self.assertIn(k, section)
+        self.assertNotIn("B3.4", section)
 
     def test_grasp_sentence_lists_exactly_the_satisfied(self):
         """“把握”里列的已满足条件，与各条件“现在”写满足的完全一致。"""
@@ -147,11 +149,11 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertIn("端到端", live([c for c in conditions() if c[1] == 2])[-1][3])
 
     def test_repo_satisfiable_conditions_and_section(self):
-        """#399：两条“仓库内可满足”的条件，现在不满足；专节列出它们。"""
+        """#399：两条“仓库内可满足”的条件；专节列出它们。B2.9 已满足（#408），B1.7 仍不满足。"""
         got = {c[0]: c[3] for c in repo_satisfiable(conditions())}
         self.assertEqual(sorted(got), ["B1.7", "B2.9"])
-        for cid in got:
-            self.assertTrue(self.now(cid).startswith("不满足"), cid)
+        self.assertTrue(self.now("B1.7").startswith("不满足"))
+        self.assertTrue(self.now("B2.9").startswith("满足"))
         self.assertIn("questions-runstate.json", got["B2.9"])
         self.assertIn("独立答对", got["B2.9"])
         self.assertIn("清单记录 b 个", got["B1.7"])
@@ -164,16 +166,27 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertNotIn("B1.7", real)
         self.assertNotIn("B2.9", real)
 
-    def test_b2_9_baseline_matches_bench_report(self):
-        """#403：B2.9 写的上一轮基线数以基准报告的结论为准（独立答对 0 条）。"""
-        b29 = {c[0]: c[3] for c in repo_satisfiable(conditions())}["B2.9"]
-        self.assertIn("独立答对 0 条", b29)
-        self.assertNotIn("独立答对 1 条", b29)
-        report = (ROOT / "docs" / "research" / "triage-bench-questions.md").read_text(encoding="utf-8")
-        self.assertIn("独立答对的是 0 条", report)
-
     def test_overall_section(self):
         self.assertIn("## 整体闭合", TEXT)
+
+    def test_first_closed_loop_backfilled_408(self):
+        """#408：第一次闭环（#402）回填：B3.4、B3.7、B2.9、C1。"""
+        for cid in ("B3.4", "B3.7", "B2.9"):
+            self.assertIn("2026-12-10", self.now(cid), cid)
+        self.assertIn("第 172 次 Run", self.now("B3.4"))
+        self.assertIn("#402", self.now("B3.4"))
+        self.assertIn("serves: B2.9", self.now("B3.4"))
+        for k in ("#402", "第 174 次 Run", "第 133 版", "B2.9"):
+            self.assertIn(k, self.now("B3.7"))
+        self.assertIn("4 条（28.6%）", self.now("B2.9"))
+        c1 = TEXT.split("**现在（C1）", 1)[1].split("**最小判据", 1)[0]
+        for k in ("满足", "2026-12-10", "第 172 次 Run", "#402", "第 174 次 Run", "第 133 版", "决定方（人的代理）", "只给建议", "没有开自动批准"):
+            self.assertIn(k, c1)
+        # 条件文字不动：B3.4、B3.7 的标题与“怎么查”仍在
+        self.assertIn("每次最多 3 张", TEXT)
+        self.assertIn("认定：这张单的记录里有“选活 Run 提出”", TEXT)
+        goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
+        self.assertIn("2026-12-10）：第一次闭环发生（#402）", goal)
 
 
 if __name__ == "__main__":
