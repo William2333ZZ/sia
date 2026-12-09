@@ -1,10 +1,10 @@
 {
   "name": "产品方案交付",
   "nodes": [
-    {"id": "clarify", "kind": "agent", "station": "requirement-clarify", "produces": ["requirement"]},
-    {"id": "design", "kind": "agent", "station": "solution-design", "needs": ["clarify"], "produces": ["design"]},
-    {"id": "review", "kind": "agent", "station": "review", "role": "独立评审", "needs": ["design"], "produces": ["review"],
+    {"id": "clarify", "kind": "agent", "role": "需求定型", "produces": ["requirement"]},
+    {"id": "design", "kind": "agent", "role": "方案设计", "needs": ["clarify"], "produces": ["design"]},
+    {"id": "review", "kind": "agent", "role": "独立评审", "needs": ["design"], "produces": ["review"],
      "reject_to": "design", "max_reworks": 2},
-    {"id": "deliver", "kind": "agent", "station": "delivery-summary", "needs": ["review"], "produces": ["delivery"]}
+    {"id": "deliver", "kind": "agent", "role": "交付汇总", "needs": ["review"], "produces": ["delivery"]}
   ]
 }

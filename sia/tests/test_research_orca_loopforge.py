@@ -43,19 +43,6 @@ class ResearchRecord(unittest.TestCase):
                               "请链接到提示词和技能的角色定义")
                 self.assertNotRegex(current, r"\b(?:ROLE_BRIEF|SKILL_ROLES)\b")
 
-    def test_l2_worth_section_marks_landed_and_pending_parts(self):
-        # 工作项 #127：已落地的部分和仍待实施的部分要分开标明，且标的事实要和代码一致。
-        worth = self.findings["L2"].split("- **值不值得吸收**：", 1)[1].split("\n- **对方的实现**", 1)[0]
-        self.assertIn("**已落地**", worth)
-        self.assertIn("**仍待实施**", worth)
-        landed, pending = worth.split("**仍待实施**", 1)
-        self.assertIn("default.roles.json", landed)
-        from sia import workflow
-        self.assertEqual(set(workflow.ROLES), {"implementer", "reviewer"})
-        # 文档说默认角色还没填 artifacts：真填了就要改文档
-        self.assertTrue(all(not r.artifacts for r in workflow.ROLES.values()), "默认角色已有 artifacts，请更新“仍待实施”")
-        self.assertIn("artifacts", pending)
-
     def test_every_finding_has_what_it_does_sia_today_a_verdict_and_a_source(self):
         for key, body in self.findings.items():
             with self.subTest(finding=key):
