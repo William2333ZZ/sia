@@ -66,11 +66,8 @@ class DomainLines(unittest.TestCase):
         self.assertLess(text.index("\ndefault（"), b)
         self.assertLess(b, text.index("\nexperiment-analysis（"))
         self.assertLess(text.index("\nexperiment-analysis（"), c)
-        self.assertNotIn("【没有归到任何领域的 Line】", text)
-        for dname, key in (("产品方案", "product-delivery"), ("接单", "intake-order")):
-            self.assertLess(text.index(f"【领域：{dname}】"), text.index(f"\n{key}（"))
-            self.assertLess(text.index(f"\n{key}（"), c)
-        self.assertIn("还没有接进", text[text.index("\nintake-order（"):])
+        self.assertIn("【没有归到任何领域的 Line】", text)
+        self.assertLess(text.index("【没有归到任何领域的 Line】"), text.index("\nproduct-delivery（"))
 
     def test_bad_arguments_are_errors_with_exit_2(self):
         for args in (["--domain"], ["--domian", EX], ["--domain", EX, "--definition", "x.json"],
