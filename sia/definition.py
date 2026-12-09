@@ -1,6 +1,7 @@
 """编排方案定义：格式与读取（任务单 #64，Part of #36）。属于 SIA 可改部分。
 
-定义是一个 JSON 对象：{"name": "...", "nodes": [节点, ...]}。节点字段：
+定义是一个 JSON 对象：{"name": "...", "purpose": "...", "nodes": [节点, ...]}。
+purpose 可省略，是一句话说明这条 Line 做什么（字符串，`sia lines` 会显示它）；写了不是字符串就拒绝。节点字段：
 
 - id：唯一的非空字符串，也是这一步在记录里的步骤名。
 - kind："agent"（智能体节点）或 "gate"（闸门）。
@@ -13,19 +14,12 @@
   Line 可以写自己的 role 换成这条 Line 的角色（站描述位置，角色文件给具体角色）。引用不存在的站、节点与站的 runner 不符都拒绝。
 - brief：智能体节点的角色说明（可省略）。
 - reject_to / max_reworks：智能体节点审不过时指名退回到哪一步、最多退回几次（可省略，写 max_reworks 必须写 reject_to）。
-  写了 reject_to 就必须写 max_reworks，且不小于 1；写了 max_reworks 必须写 reject_to。
   reject_to 必须是本节点的严格上游（沿 needs 能走到）。来源：LoopForge 的 rejectTo / maxReworks，见研究记录的来源表。
   只有引用审查类 Station 的节点才能写；运行时按它退回（sia/workflow.py）：判定为不通过时目标站及其下游回到待办，
   只给目标站记一次退回，超过 max_reworks 就收尾为不通过。审查节点在 result.json 里写
   {"verdict": "pass" 或 "fail", "report": "...", "artifacts": {...}}；判定可以先写、产物之后补交。
-- op：闸门要执行的内核操作，闸门必填，见 GATE_OPS（操作名 -> 它必须有的参数名）。
-- params：闸门的参数，{参数名: 来源或来源列表}，来源写 "节点id.产物名"，必须是闸门上游节点声明的产物；
-  一个参数可以有多个来源（按顺序用空行连起来）。参数名必须正好是该操作要的那些。
-  需要人点头的闸门要内核配合，不在这里（另行安排）。闸门也不能带别的字段。
-
-顶层还可以有 wrapup：{"node": 节点id, "role": 角色, "requests": [...]}。该节点通过、所有节点做完（或按不通过收尾）后，
-由 role 做收尾（role 省略取该节点的角色）；requests 是收尾里可以请求的东西，取自 WRAPUP_REQUESTS，省略则都可以。
-写了 wrapup 的 Line 不能跳过收尾：动手方自己报 done 也要先收尾。
+- op：闸门要执行的内核操作，闸门必填。本单只支持不需要参数的内核操作：见 GATE_OPS（目前只有 review_copy）。
+  需要参数的操作（提交规格、开 PR 等）在读取时拒绝；闸门也不能带别的字段。
 
 顶层还可以有 after：内核在所有节点做完之后依次做的站名列表（如检查、换上），站的 runner 必须是 kernel。
 相邻站的进出必须对得上（后一站的每个 input 出现在前面相邻站的 outputs 里；闸门不算站，直接穿过；
@@ -48,11 +42,10 @@ from pathlib import Path
 
 from sia import station as stationlib
 
-GATE_OPS = {"review_copy": (), "open_pr": ("title", "body")}
-WRAPUP_REQUESTS = ("skill", "file_issue", "suggest_label")
+GATE_OPS = frozenset({"review_copy"})
 KINDS = ("agent", "gate")
 _FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject_to", "max_reworks", "station"},
-           "gate": {"id", "kind", "role", "needs", "op", "params"}}
+           "gate": {"id", "kind", "role", "needs", "op"}}
 
 
 class DefinitionError(ValueError):
@@ -72,14 +65,6 @@ class Node:
     max_reworks: int = 0
     station: str = ""
     reviews: bool = False  # 引用的 Station 是审查类（从站定义读，不按名字认）
-    params: tuple = ()  # 闸门参数：((参数名, ("节点.产物", ...)), ...)
-
-
-@dataclass(frozen=True)
-class Wrapup:
-    node: str
-    role: str
-    requests: tuple = WRAPUP_REQUESTS
 
 
 @dataclass(frozen=True)
@@ -87,7 +72,7 @@ class Definition:
     name: str
     nodes: tuple  # 按依赖排好序：每个节点都排在它依赖的节点之后
     after: tuple = ()  # 节点都做完之后由内核依次做的站
-    wrapup: Wrapup | None = None  # 通过（或按不通过收尾）之后的收尾；没写就没有
+    purpose: str = ""
 
 
 def _str_list(node: dict, key: str, where: str) -> tuple:
@@ -100,6 +85,18 @@ def _str_list(node: dict, key: str, where: str) -> tuple:
 ENTRY_INPUTS = frozenset({"request"})  # Line 自己提供给第一站的东西
 
 
+def topo_order(needs: dict) -> tuple:
+    """{id: 依赖列表} -> (排好序的 id, 因有环排不进去的 id)。每个节点排在它依赖的节点之后；
+    依赖了不存在的 id 的，按没有这条依赖处理（那种问题由 parse 报）。`sia lines` 也用它给坏定义排序。"""
+    placed: list[str] = []
+    while len(placed) < len(needs):
+        ready = [i for i, d in needs.items() if i not in placed and {x for x in d if x in needs} <= set(placed)]
+        if not ready:
+            return placed, [i for i in needs if i not in placed]
+        placed.append(ready[0])
+    return placed, []
+
+
 def parse(obj, library: dict | None = None) -> Definition:
     """library：{站名: Station}；不给就用 sia/stations/ 里的库。"""
     lib = stationlib.default_library() if library is None else library
@@ -108,6 +105,9 @@ def parse(obj, library: dict | None = None) -> Definition:
     name = obj.get("name", "")
     if not isinstance(name, str):
         raise DefinitionError("name 必须是字符串")
+    purpose = obj.get("purpose", "")
+    if not isinstance(purpose, str):
+        raise DefinitionError("purpose 必须是字符串")
     nodes: dict[str, Node] = {}
     for i, raw in enumerate(obj["nodes"]):
         if not isinstance(raw, dict):
@@ -141,8 +141,7 @@ def parse(obj, library: dict | None = None) -> Definition:
             raise DefinitionError(f"{where}（{kind}）有不支持的字段：{', '.join(sorted(extra))}")
         op = raw.get("op", "")
         if kind == "gate" and op not in GATE_OPS:
-            raise DefinitionError(f"{where}的闸门操作 {op!r} 不支持：只支持 {', '.join(sorted(GATE_OPS))}")
-        params = _params(raw, where, op) if kind == "gate" else ()
+            raise DefinitionError(f"{where}的闸门操作 {op!r} 不支持：本版只支持不需要参数的 {', '.join(sorted(GATE_OPS))}")
         brief = raw.get("brief", "")
         if not isinstance(brief, str):
             raise DefinitionError(f"{where}的 brief 必须是字符串")
@@ -157,74 +156,20 @@ def parse(obj, library: dict | None = None) -> Definition:
             raise DefinitionError(f"{where}的 max_reworks 必须是不小于 0 的整数")
         if max_reworks and not reject_to:
             raise DefinitionError(f"{where}写了 max_reworks 就必须写 reject_to")
-        if reject_to and max_reworks < 1:
-            raise DefinitionError(f"{where}写了 reject_to 就必须写 max_reworks 且不小于 1（0 次等于不许退回，reject_to 白写）")
         nodes[nid] = Node(nid, kind, role, _str_list(raw, "needs", where), produces, brief, op,
-                          reject_to, max_reworks, sname, reviews, params)
+                          reject_to, max_reworks, sname, reviews)
     for n in nodes.values():
         for d in n.needs:
             if d not in nodes:
                 raise DefinitionError(f"节点 {n.id} 依赖的 {d} 不存在")
-    ordered: list[Node] = []
-    placed: set[str] = set()
-    while len(ordered) < len(nodes):
-        ready = [n for n in nodes.values() if n.id not in placed and set(n.needs) <= placed]
-        if not ready:
-            left = sorted(set(nodes) - placed)
-            raise DefinitionError(f"依赖有环，涉及：{', '.join(left)}")
-        ordered.append(ready[0])
-        placed.add(ready[0].id)
+    order, cyclic = topo_order({n.id: n.needs for n in nodes.values()})
+    if cyclic:
+        raise DefinitionError(f"依赖有环，涉及：{', '.join(sorted(cyclic))}")
+    ordered = [nodes[i] for i in order]
     _check_reject_targets(nodes)
-    _check_params(nodes)
     after = _after(obj.get("after", []), lib)
     _check_stations(nodes, after, lib)
-    return Definition(name, tuple(ordered), after, _wrapup(obj.get("wrapup"), nodes))
-
-
-def _params(raw: dict, where: str, op: str) -> tuple:
-    given = raw.get("params", {})
-    if not isinstance(given, dict):
-        raise DefinitionError(f"{where}的 params 必须是对象")
-    need = GATE_OPS[op]
-    if set(given) != set(need):
-        raise DefinitionError(f"{where}的闸门操作 {op} 的参数必须正好是 {', '.join(need) or '（无）'}，"
-                              f"现在写了 {', '.join(sorted(given)) or '（无）'}")
-    out = []
-    for k in need:
-        v = given[k]
-        refs = [v] if isinstance(v, str) else v
-        if not isinstance(refs, list) or not refs or not all(isinstance(x, str) and x.count(".") == 1 for x in refs):
-            raise DefinitionError(f"{where}的参数 {k} 必须是 \"节点.产物\" 或它们的列表")
-        out.append((k, tuple(refs)))
-    return tuple(out)
-
-
-def _check_params(nodes: dict) -> None:
-    for n in nodes.values():
-        for k, refs in n.params:
-            for ref in refs:
-                src, art = ref.split(".")
-                if src not in _ancestors(nodes, n.id):
-                    raise DefinitionError(f"节点 {n.id} 的参数 {k} 来自 {src}，但它不在闸门的上游")
-                if art not in nodes[src].produces:
-                    raise DefinitionError(f"节点 {n.id} 的参数 {k} 要 {src} 的产物 {art}，但 {src} 没声明它")
-
-
-def _wrapup(raw, nodes: dict):
-    if raw is None:
-        return None
-    if not isinstance(raw, dict) or set(raw) - {"node", "role", "requests"}:
-        raise DefinitionError("wrapup 必须是只带 node、role、requests 的对象")
-    nid = raw.get("node")
-    if nid not in nodes or nodes[nid].kind != "agent":
-        raise DefinitionError(f"wrapup 的 node {nid!r} 必须是一个智能体节点")
-    role = raw.get("role", nodes[nid].role)
-    if not isinstance(role, str) or not role:
-        raise DefinitionError("wrapup 的 role 必须是非空字符串")
-    reqs = raw.get("requests", list(WRAPUP_REQUESTS))
-    if not isinstance(reqs, list) or set(reqs) - set(WRAPUP_REQUESTS):
-        raise DefinitionError(f"wrapup 的 requests 只能取 {', '.join(WRAPUP_REQUESTS)}")
-    return Wrapup(nid, role, tuple(reqs))
+    return Definition(name, tuple(ordered), after, purpose)
 
 
 def _after(raw, lib: dict) -> tuple:
@@ -254,8 +199,13 @@ def _upstream_stations(nodes: dict, nid: str):
     return out
 
 
+def missing_inputs(st, provided: set) -> list:
+    """站需要、而前面相邻的站没交出的东西。进出校验的唯一实现，`sia lines` 也用它。"""
+    return [i for i in st.inputs if i not in provided]
+
+
 def _check_io(who: str, st, provided: set) -> None:
-    missing = [i for i in st.inputs if i not in provided]
+    missing = missing_inputs(st, provided)
     if missing:
         raise DefinitionError(f"{who}（Station {st.name}）需要 {', '.join(missing)}，"
                               f"但前面相邻的站只交出 {', '.join(sorted(provided)) or '（无）'}：进出对不上")

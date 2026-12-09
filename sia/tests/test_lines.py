@@ -95,6 +95,37 @@ class BadDefinitions(unittest.TestCase):
         self.assertIn("定义有问题", text)
 
 
+class Followups(unittest.TestCase):
+    def test_default_rework_target_follows_role_not_order(self):
+        from sia import workflow
+        nodes = (workflow.DEFAULT_DEFINITION.nodes[1], workflow.DEFAULT_DEFINITION.nodes[0],
+                 workflow.DEFAULT_DEFINITION.nodes[2])
+        shuffled = workflow.DEFAULT_DEFINITION.__class__("默认", nodes, workflow.DEFAULT_DEFINITION.after)
+        with mock.patch.object(workflow, "DEFAULT_DEFINITION", shuffled):
+            self.assertEqual(lines._load_lines()["default"]["builtin_rework"]["to"], "work")
+
+    def test_role_names_use_glossary_words(self):
+        text, _ = lines.render_one("default")
+        self.assertIn("角色 动手方", text)
+        self.assertIn("角色 把关方", text)
+        self.assertNotIn("implementer", text)
+        self.assertNotIn("reviewer", text)
+
+    def test_broken_role_file_is_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "x.json").write_text(json.dumps(
+                {"name": "x", "nodes": [{"id": "a", "kind": "agent", "station": "implement"}]}), encoding="utf-8")
+            (Path(d) / "x.roles.json").write_text("{坏的", encoding="utf-8")
+            with mock.patch.object(lines, "DEFINITIONS_DIR", Path(d)):
+                text, _ = lines.render_one("x")
+        self.assertIn("角色文件读不了", text)
+
+    def test_cycle_order_comes_from_definition(self):
+        from sia import definition
+        self.assertEqual(definition.topo_order({"a": ["b"], "b": ["a"], "c": []}), (["c"], ["a", "b"]))
+        self.assertEqual(definition.topo_order({"b": ["a"], "a": []}), (["a", "b"], []))
+
+
 class ReadOnly(unittest.TestCase):
     def test_does_not_change_definitions(self):
         root = Path(lines.__file__).parent

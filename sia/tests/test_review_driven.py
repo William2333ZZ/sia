@@ -159,8 +159,7 @@ class ValidationAndDefault(unittest.TestCase):
     def test_reject_to_on_a_non_review_station_is_refused_at_runtime(self):
         d = definition.parse({"nodes": [
             {"id": "a", "kind": "agent", "station": "requirement-clarify", "produces": ["requirement"]},
-            {"id": "b", "kind": "agent", "station": "solution-design", "needs": ["a"], "reject_to": "a",
-             "max_reworks": 1}]})
+            {"id": "b", "kind": "agent", "station": "solution-design", "needs": ["a"], "reject_to": "a"}]})
         with self.assertRaises(definition.DefinitionError):
             workflow.decide({"request": "r", "history": []}, d)
 

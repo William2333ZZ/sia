@@ -42,6 +42,13 @@ def _node_dict(n) -> dict:
             "station": n.station}
 
 
+_ROLE_NAMES = {"implementer": "动手方", "reviewer": "把关方"}  # 术语表里的叫法；别的角色名原样显示
+
+
+def _role_label(role: str) -> str:
+    return _ROLE_NAMES.get(role, role) if role else "（没写）"
+
+
 def _str(r, k) -> str:
     return r.get(k) if isinstance(r.get(k), str) else ""
 
@@ -63,38 +70,35 @@ def _raw_nodes(obj) -> list:
                       "reject_to": _str(r, "reject_to"),
                       "max_reworks": mr if isinstance(mr, int) and not isinstance(mr, bool) else 0,
                       "station": _str(r, "station")})
-    ids = {n["id"] for n in nodes}
-    ordered, placed = [], set()
-    while len(ordered) < len(nodes):
-        left = [n for n in nodes if n["id"] not in placed]
-        ready = [n for n in left if (set(n["needs"]) & ids) <= placed]
-        pick = (ready or left)[0]
-        ordered.append(pick)
-        placed.add(pick["id"])
-    return ordered
+    by_id = {n["id"]: n for n in nodes}
+    order, cyclic = definition.topo_order({n["id"]: n["needs"] for n in nodes})
+    return [by_id[i] for i in order + cyclic]
 
 
-def _roles_for(path) -> dict:
-    """角色名 -> 技能列表。有同名角色文件用它，默认 Line 用 default.roles.json；读不了就是空。"""
+def _roles_for(path):
+    """(角色名 -> 技能列表, 问题)。有同名角色文件用它，默认 Line 用 default.roles.json；没有文件就是空；读不了照实报。"""
     f = DEFINITIONS_DIR / "default.roles.json" if path is None else Path(path).with_name(Path(path).stem + ".roles.json")
     if not f.exists():
-        return {}
+        return {}, ""
     try:
-        return {n: list(r.skills) for n, r in roledef.load(str(f)).items()}
-    except Exception:
-        return {}
+        return {n: list(r.skills) for n, r in roledef.load(str(f)).items()}, ""
+    except roledef.RoleError as e:
+        return {}, f"角色文件读不了：{e}"
 
 
 def _load_lines() -> dict:
     """{键: Line 的字典}：default 加上 definitions/*.json（不含 *.roles.json）。"""
     lib, _ = _library()
     lines = {}
+    roles, role_problem = _roles_for(None)
     default = {"key": DEFAULT_KEY, "file": DEFAULT_FILE, "name": "默认", "purpose": DEFAULT_PURPOSE,
-               "nodes": [], "after": [], "problems": [], "roles": _roles_for(None)}
+               "nodes": [], "after": [], "problems": [role_problem] if role_problem else [], "roles": roles}
     try:
         from sia import workflow
         d = workflow.DEFAULT_DEFINITION
-        default["builtin_rework"] = {"to": d.nodes[0].id, "max": workflow.MAX_RETURNS}  # 退回由现有代码执行
+        # 退回由 workflow._verdict 交回动手方做修复：目标按角色找，不看节点顺序
+        doer = next(n.id for n in d.nodes if n.kind == "agent" and n.role == workflow.IMPLEMENTER)
+        default["builtin_rework"] = {"to": doer, "max": workflow.MAX_RETURNS}
         default.update(name=d.name, nodes=[_node_dict(n) for n in d.nodes], after=list(d.after))
     except Exception as e:  # 默认定义读不出来也不影响别的 Line
         default["problems"].append(f"默认 Line 读不出来：{e}")
@@ -102,8 +106,9 @@ def _load_lines() -> dict:
     for p in sorted(DEFINITIONS_DIR.glob("*.json")):
         if p.name.endswith(".roles.json"):
             continue
+        roles, role_problem = _roles_for(p)
         line = {"key": p.stem, "file": p.name, "name": p.stem, "purpose": "", "nodes": [], "after": [],
-                "problems": [], "roles": _roles_for(p)}
+                "problems": [role_problem] if role_problem else [], "roles": roles}
         lines[p.stem] = line
         try:
             obj = json.loads(p.read_text(encoding="utf-8"))
@@ -168,7 +173,7 @@ def render_all() -> str:
     used = _users(lines)
     for name, st in lib.items():
         who = "、".join(used.get(name, [])) or "没有 Line 用它"
-        agent = f"有 Agent（角色 {st.role}）" if st.runner == "agent" else "没有 Agent，只跑程序"
+        agent = f"有 Agent（角色 {_role_label(st.role)}）" if st.runner == "agent" else "没有 Agent，只跑程序"
         out.append(f"\n{name}\n  干什么：{st.purpose}\n  {agent}\n  被这些 Line 用到：{who}")
     for s in sorted(s for s in used if s not in lib):
         out.append(f"\n⚠ {s}：{'、'.join(used[s])} 引用了它，但 Station 库里没有这个 Station")
@@ -211,7 +216,7 @@ def _agent_station(i, n, line, lib, nodes) -> list:
         who_skills = "（没登记可请求哪些技能）"
     else:
         who_skills = "、".join(skills) or "没有可请求的技能"
-    who = f"Agent，角色 {n['role'] or '（没写）'}，可请求的技能：{who_skills}"
+    who = f"Agent，角色 {_role_label(n['role'])}，可请求的技能：{who_skills}"
     if st is not None:
         out.extend(_station_body(st, who))
     else:
@@ -264,7 +269,7 @@ def render_one(wanted: str):
             prev = None
             continue
         out.extend(_station_body(st, "没有 Agent，只跑程序（由内核做）"))
-        bad = [x for x in st.inputs if prev is not None and x not in prev]
+        bad = definition.missing_inputs(st, prev) if prev is not None else []
         if bad:
             out.append(f"  ⚠ 进出对不上：需要「{_kinds(bad)}」，但前一站没有交出。")
         prev = set(st.outputs)
