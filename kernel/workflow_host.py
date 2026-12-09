@@ -34,7 +34,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from kernel import decision, github_channel, ownership
+from kernel import decision, filelock, github_channel, ownership
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -101,20 +101,23 @@ class Items:
 
     def __init__(self, kernel_dir: Path) -> None:
         self.file = kernel_dir / "state" / "items.json"
+        self.lock_file = kernel_dir / "state" / "items.lock"  # 几次尝试同时进行时，各自的总控都可能改它
 
     def load(self) -> dict:
         return json.loads(self.file.read_text()) if self.file.exists() else {}
 
     def _write(self, data: dict) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
-        tmp.replace(self.file)
+        filelock.replace_text(self.file, json.dumps(data, ensure_ascii=False, indent=1))
 
     def get(self, n: int) -> dict:
         return self.load().get(str(n), {"approved": False, "lock": None})
 
     def lock(self, n: int, title: str, body: str, reason: str) -> int:
+        with filelock.hold(self.lock_file):
+            return self._lock(n, title, body, reason)
+
+    def _lock(self, n: int, title: str, body: str, reason: str) -> int:
         data = self.load()
         item = data.setdefault(str(n), {"approved": False, "lock": None})
         version = (item["lock"] or {}).get("version", 0) + 1
@@ -125,9 +128,10 @@ class Items:
         return version
 
     def set_approved(self, n: int, approved: bool) -> None:
-        data = self.load()
-        data.setdefault(str(n), {"approved": False, "lock": None})["approved"] = approved
-        self._write(data)
+        with filelock.hold(self.lock_file):
+            data = self.load()
+            data.setdefault(str(n), {"approved": False, "lock": None})["approved"] = approved
+            self._write(data)
 
 
 def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None) -> None:
@@ -215,7 +219,12 @@ def _git(cwd: Path, *args: str) -> None:
 def orchestrator_input(a: dict) -> dict:
     c = _ctx(a)
     history = [{key: v for key, v in h.items() if key not in ("state_dir",)} for h in c["history"]]
-    return {"mode": "work", "request": c["request"], "item": c.get("item"), "history": history}
+    request, item = c["request"], c.get("item")
+    note = a.get("merge_note") if a.get("phase", "work") == "work" else None
+    if note:  # 合并冲突交回动手方（ADR-0016）：约定的字段不变，只在需求文字后面写明要解决什么
+        request = f"{request}\n\n{note}"
+        item = {**item, "body": f"{item['body']}\n\n{note}"} if item else None
+    return {"mode": "work", "request": request, "item": item, "history": history}
 
 
 def sanitize_next(a: dict, nxt: dict) -> dict:
@@ -307,7 +316,9 @@ def _key(a: dict, what: str, at: int | None = None) -> str:
     """一项问题或批准请求的编号：续做时同一处得到同一个编号，决定方的答复才能对上。
     at 是这一项在历史里的位置，默认是下一步（内核操作还没并进历史）。"""
     at = len(_ctx(a)["history"]) if at is None else at
-    return f"{a['id']}:{a.get('phase', 'work')}:{at}:{what}"
+    # 合到新的运行版本上之后历史从头记（kernel/version_flow.py），编号带上第几轮，免得对上前一轮的答复。
+    again = a.get("merge_rounds", 0) + a.get("rebases", 0)
+    return f"{a['id']}:{a.get('phase', 'work')}{f'#{again}' if again else ''}:{at}:{what}"
 
 
 CHECK_ANSWER = ("这是 SIA 自己的防砖化检查，不会转给决定方。按你的判断，选最简单、最容易退回的做法，"
@@ -653,10 +664,13 @@ def done_gate(k, a: dict) -> str:
 # ====================================================================== 持续运行
 
 
-def next_item(k, gh) -> dict | None:
-    """下一项可做的工作：已批准、已锁定、还开着、没失败过、挡着它的都已关闭；取编号最小的。"""
+def next_item(k, gh, taken=()) -> dict | None:
+    """下一项可做的工作：已批准、已锁定、还开着、没失败过、挡着它的都已关闭；取编号最小的。
+    taken：已经有尝试在做（或停在半路）的工作项，不再拿（并行时，ADR-0016）。"""
     items = Items(k.kernel_dir).load()
     for issue in gh.list_issues():
+        if issue["number"] in taken:
+            continue
         rec = items.get(str(issue["number"]), {})
         if issue["state"] != "open" or not rec.get("approved") or not rec.get("lock"):
             continue

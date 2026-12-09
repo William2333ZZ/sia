@@ -2,8 +2,8 @@
 
     sia --home <SIA 主目录> run "<改进需求>"   开始一次尝试，跑完（或停下）才返回
     sia --home <SIA 主目录> stop               叫停正在进行的尝试（另开一个终端执行）
-    sia --home <SIA 主目录> resume             续做停在半路的尝试（仍算同一次，花费合并）
-    sia --home <SIA 主目录> abandon            放弃停在半路的尝试（现场保留）
+    sia --home <SIA 主目录> resume [第几次]     续做停在半路的尝试（仍算同一次，花费合并）
+    sia --home <SIA 主目录> abandon [第几次]    放弃停在半路的尝试（现场保留）
     sia --home <SIA 主目录> status             看交付记录的大白话摘要
     sia --home <SIA 主目录> approve <编号>...   决定方批准并锁定工作项（GitHub 上的 issue）
     sia --home <SIA 主目录> serve              持续运行：按依赖关系做完所有已批准的工作，然后停下报告
@@ -38,8 +38,12 @@ def main(argv: list[str]) -> int:
                    help="SIA 主目录（内核配置、交付记录和工作区都在这里）")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="开始一次尝试").add_argument("request", help="一句话的改进需求")
-    for name in ("stop", "resume", "abandon", "status", "serve"):
+    for name in ("stop", "status", "serve"):
         sub.add_parser(name)
+    # 并行时（内核配置 parallel_attempts 大于 1，ADR-0016）可能同时停着好几次：写明第几次；
+    # 续做不写就是续做所有能续做的。
+    for name in ("resume", "abandon"):
+        sub.add_parser(name).add_argument("number", nargs="?", type=int, help="第几次尝试")
     sub.add_parser("approve", help="决定方批准并锁定工作项").add_argument("numbers", nargs="+", type=int)
     sub.add_parser("rollback", help="退回到任一旧版本").add_argument("version", help="版本号，例如 1")
     sub.add_parser("inbox", help="看等你回答或批准的事项")
@@ -59,6 +63,8 @@ def main(argv: list[str]) -> int:
         code, report = kernel.approve(args.numbers)
     elif args.cmd == "rollback":
         code, report = version_flow.rollback(kernel, args.version)
+    elif args.cmd in ("resume", "abandon"):
+        code, report = getattr(kernel, args.cmd)(args.number)
     elif args.cmd in ("answer", "accept", "reject"):
         code, report = kernel.reply(args.number, args.cmd, args.text)
     else:

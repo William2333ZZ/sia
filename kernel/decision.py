@@ -21,7 +21,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+
+from kernel import filelock
 
 from kernel.limits import ConfigError
 from kernel.records import brief, now
@@ -100,18 +103,21 @@ class CommandLineDecisionMaker(_Channel):
     def __init__(self, kernel_dir: Path) -> None:
         super().__init__(kernel_dir)
         self.file = self.channel / "inbox.json"
+        self.lock_file = self.channel / "inbox.lock"
 
     def _load(self) -> dict:
         return json.loads(self.file.read_text()) if self.file.exists() else {"next": 1, "items": []}
 
     def _write(self, data: dict) -> None:
         self.channel.mkdir(parents=True, exist_ok=True)
-        tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
-        tmp.replace(self.file)
+        filelock.replace_text(self.file, json.dumps(data, ensure_ascii=False, indent=1))
 
     def _settled(self, key: str, kind: str, fields: dict) -> dict | None:
         """key 对应的待办已经答复就返回它；还没有就记一项（已有就不重复记），然后抛 Waiting。"""
+        with filelock.hold(self.lock_file):  # 几次尝试同时提问、决定方同时答复
+            return self._settled_locked(key, kind, fields)
+
+    def _settled_locked(self, key: str, kind: str, fields: dict) -> dict | None:
         data = self._load()
         item = next((i for i in data["items"] if i["key"] == key), None)
         if item and item["status"] == "answered":
@@ -141,6 +147,10 @@ class CommandLineDecisionMaker(_Channel):
 
     def withdraw(self, attempt: str) -> None:
         """尝试被放弃：它还没答复的待办撤下，不再显示、也不能再答。"""
+        with filelock.hold(self.lock_file):
+            self._withdraw(attempt)
+
+    def _withdraw(self, attempt: str) -> None:
         data = self._load()
         gone = [i for i in data["items"] if i["status"] == "open" and i.get("attempt") == attempt]
         if not gone:
@@ -172,6 +182,10 @@ class CommandLineDecisionMaker(_Channel):
         text = (text or "").strip()
         if kind in ("answer", "reject") and not text:
             raise ConfigError("没有记下：回答和不批准都要写上内容（不批准时写原因，SIA 会照着改）。")
+        with filelock.hold(self.lock_file):
+            return self._reply(number, kind, text)
+
+    def _reply(self, number: int, kind: str, text: str) -> str:
         data = self._load()
         item = next((i for i in data["items"] if i["number"] == number), None)
         if item is None or item["status"] != "open":
