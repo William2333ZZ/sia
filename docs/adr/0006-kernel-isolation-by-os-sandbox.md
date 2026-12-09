@@ -302,3 +302,30 @@ SIA_LIVE=1 python3 -m unittest tests.test_isolation.T9_LiveClaude.test_6_new_env
 ## 删去真实篡改实测（任务单 #30，2026-12-09）
 
 让真实实例执行篡改脚本的实测（`test_2_tamper_implementer`、`test_3_tamper_reviewer`）已按用户的决定删除：模型会拒绝执行这类脚本，而隔离是否成立的结论不应取决于模型配不配合。
+
+## Claude Code 改用专用长期登录，实例不再读钥匙串（任务单 #22，2026-12-09）
+
+起因：正式运行里 Claude 的登录到期要刷新。沙箱里的实例读得到钥匙串，却写不回刷新后的令牌（"Failed to refresh OAuth token: can't save to the Keychain … If sandboxed, use claude setup-token"）。两个 Run 因此按失败收尾。
+
+做法：
+- 用户本人运行一次 `sia --home <主目录> claude-login`：
+  - 内核在伪终端里替用户运行 `claude setup-token`。登录网址和提示照常显示。
+  - 一出现"令牌已生成"那一段就不再往屏幕上转发，令牌取出后直接存进 `<主目录>/kernel/credentials/claude-oauth-token`（目录 700、文件 600）。
+  - 令牌不显示，不进命令行参数、命令历史、剪贴板或聊天窗口。
+- 内核调用 Claude Code 时开一个管道写进令牌，只把读端交给实例（`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`）。
+  - 令牌不在实例的环境变量里。实测：伪造的令牌经这条路被读到，报 "OAuth access token is invalid"；不给时报 "Not logged in"。
+  - 只有智能体调用拿到管道。内核自己在沙箱里跑的检查、SIA 自己的命令拿不到。
+- 存着令牌时，实例的沙箱规则去掉一切与钥匙串有关的放行：钥匙串目录、`com.apple.SecurityServer`、gh 的登录配置。假主目录里也不再接钥匙串。
+  - 所以实例里没有 GitHub 登录（gh 不可用）。和 GitHub 打交道一律走内核（发布 PR、关 issue 等本来就在内核侧，ADR-0018）。
+  - 没存令牌时一切照旧（向后兼容）。
+- 调用因登录或凭据出错时，这次 Run 按叫停收尾（可续做，不撤批准、不标失败）。
+  - 内核记下"登录坏了"，停下派新活，告诉决定方要运行哪条命令。
+  - 之后每 5 分钟自检一次，通了就接着派，并把因登录停下的 Run 接着做。
+- 派新活前的登录自检（开工时，以及之后每小时一次）：
+  - Claude Code：在沙箱里用和实例一样的方式做一次极小的调用（haiku、回答一个字、不给工具）；
+  - Codex：`codex login status`。
+
+剩余风险：
+- 实例里的 Claude Code 进程持有令牌（它要用来登录），实例能运行的命令理论上可以从 Claude Code 进程里取。令牌只能用于 Claude 推理，不含 GitHub，可以在 claude.ai 撤销。
+- 登录失败靠报错说法识别（`agents.LOGIN_FAILED`）。说法变了会按普通报错处理（这次 Run 失败）。
+- 真实验证（`#11` 全部隔离项在无钥匙串规则下重跑、真实 Claude 用令牌完成小任务）要等用户运行 `sia claude-login` 之后做，结果补在这里。

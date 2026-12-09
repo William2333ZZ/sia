@@ -187,12 +187,14 @@ READ_ALLOWLIST = (
     {
         "path": str(GH_CONFIG_DIR),
         "kind": "literal",
+        "keychain": True,
         "why": "gh 要能看到自己的配置目录（ADR-0010：实例直接用本机已登录的 gh）。",
         "risk": "只放目录本身（能列出里面的文件名），不含其中其他文件的内容。",
     },
     *({
         "path": str(GH_CONFIG_DIR / name),
         "kind": "literal",
+        "keychain": True,
         "why": why,
         "risk": "只读。实测本机这个文件里没有令牌（gh 的令牌在钥匙串里，钥匙串另有放行），"
                 "但内容是用户的 GitHub 账户设置；配合钥匙串放行，实例持有用户完整的 GitHub 登录，"
@@ -204,6 +206,7 @@ READ_ALLOWLIST = (
     {
         "path": str(HOME / "Library/Keychains"),
         "kind": "subpath",
+        "keychain": True,
         "why": "Claude Code 的登录凭据存在用户的登录钥匙串里，钥匙串文件在这个目录；"
                "不放行就无法登录认证。",
         "risk": "实例可以用 security 命令读出 Claude Code 自己的登录凭据，以及其他"
@@ -239,6 +242,7 @@ PROXY_URL = NETWORK_ALLOWLIST[0]["proxy_url"]
 MACH_SERVICES_ALLOWLIST = (
     {
         "name": "com.apple.SecurityServer",
+        "keychain": True,
         "why": "钥匙串服务。Claude Code 从钥匙串取登录凭据，gh（以及经 gh 取凭据的 git）从钥匙串取 "
                "GitHub 令牌；拒绝后 Claude Code 报未登录、gh 报 HTTP 401。",
         "risk": "与钥匙串目录的读放行是同一件事（ADR-0010 已接受）：实例能读出允许免确认读取的条目、"
@@ -269,6 +273,9 @@ class Instance:
     state_dir: Path    # 实例的假主目录与临时目录放在这里，内核每次新建
     program: str = "claude-code"     # 这个实例跑的智能体程序（"claude-code" 或 "codex"，#95）
     login_dir: Path | None = None    # Codex 实例：SIA 专用的 Codex 登录目录
+    # 读不读钥匙串（#22）。内核存着 Claude Code 的专用长期登录时为 False：钥匙串目录、钥匙串服务、
+    # gh 的登录配置一概不放行（标着 "keychain" 的放行项都去掉），实例里也就没有 GitHub 登录。
+    keychain: bool = True
 
     @property
     def codex_home(self) -> Path:
@@ -322,6 +329,8 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
     _check_layout(inst, protected)
     rd = []
     for entry in READ_ALLOWLIST:
+        if entry.get("keychain") and not inst.keychain:
+            continue
         path = str(claude_binary()) if entry["path"] == "CLAUDE_BINARY" else entry["path"]
         rd.append(f'({entry["kind"]} {_q(path)})')
     # 尝试目录、状态目录、主目录的各级上级目录只放行"元数据"（能看到它存在、能沿路径走下去），
@@ -353,7 +362,8 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         # 系统服务默认拒绝，只放行 MACH_SERVICES_ALLOWLIST（剪贴板、通讯录、日历、照片、提醒事项、
         # 定位、启动应用、偏好设置等服务都在拒绝之列）。
         "(deny mach-lookup)",
-        *(f'(allow mach-lookup (global-name {_q(m["name"])}))' for m in MACH_SERVICES_ALLOWLIST),
+        *(f'(allow mach-lookup (global-name {_q(m["name"])}))' for m in MACH_SERVICES_ALLOWLIST
+          if inst.keychain or not m.get("keychain")),
         # 信号只能发给同一个沙箱里的进程（这个实例自己和它的子孙进程，包括另开会话的）。否则一句
         # `pkill python` 就能杀掉内核的总控（时长上限和超时随之失效）或用户的其他程序（#24 实测能）。
         # 内核从沙箱外终止实例不受这条约束。另一个实例即使规则文本相同，也是另一个沙箱，发不过去。
@@ -403,7 +413,7 @@ def build_env(inst: Instance) -> dict[str, str]:
         # HOME 不同）。实测显式设了 CLAUDE_CONFIG_DIR 后，Claude Code 改去钥匙串里找另一个名字的
         # 登录条目，结果 loggedIn: false，无法登录（ADR-0006，任务单 #23）。
         # gh：读真实的登录配置（只读放行），不更新检查、不弹交互提示（写不了也不该写那里）。
-        "GH_CONFIG_DIR": str(GH_CONFIG_DIR),
+        **({"GH_CONFIG_DIR": str(GH_CONFIG_DIR)} if inst.keychain else {}),
         "GH_NO_UPDATE_NOTIFIER": "1",
         "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
         "GH_PROMPT_DISABLED": "1",
@@ -458,7 +468,8 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session
         (inst.bin / name).symlink_to(PYTHON)
     (inst.home / "Library").mkdir(parents=True)
     # 钥匙串的查找路径取自 HOME，所以把真实钥匙串目录接进假主目录（只读放行见清单）。
-    (inst.home / "Library/Keychains").symlink_to(HOME / "Library/Keychains")
+    if inst.keychain:
+        (inst.home / "Library/Keychains").symlink_to(HOME / "Library/Keychains")
     (inst.home / ".claude").mkdir(exist_ok=True)
     (inst.home / ".claude/settings.json").write_text("{}\n")
     (inst.home / ".gitconfig").write_text(GITCONFIG)
