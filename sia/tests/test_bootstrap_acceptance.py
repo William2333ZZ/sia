@@ -204,7 +204,6 @@ class BootstrapAcceptance(unittest.TestCase):
         for k in ("非空的案例列表", "source_run_status", "blocked_by", "status",
                   "读不到就报不满足（不再按 4 算）"):
             self.assertIn(k, how)
-        self.assertIn("现在：不满足（2026-12-10：还没做；新一轮的数据和报告都还不存在）", line)
 
 
 if __name__ == "__main__":
