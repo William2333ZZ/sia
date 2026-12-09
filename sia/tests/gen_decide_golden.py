@@ -142,9 +142,7 @@ REVIEW_SKILL_WRITES = ("skill", "bad_skill", "wrong_role_skill", "prefixed_skill
 # 请求技能之后，把关方的下一条记录
 REVIEW_NEXT = {**{k: REVIEW_WRITES[k] for k in ("pass", "fail", "empty")}, "skill_again": REVIEW_WRITES["skill"]}
 IMPL_FINAL = {"done": {"done": "做完了"}, "handoff": {"handoff": "review"}}
-# 只请求技能的审查轮不是审查结论：不计入退回次数，靠连续请求上限兜底（#86）
-NO_PASS_WRITES = tuple(k for k in REVIEW_WRITES if k != "pass" and k not in REVIEW_SKILL_WRITES)
-LOOP_WRITES = tuple(k for k in REVIEW_WRITES if k not in REVIEW_SKILL_WRITES)
+NO_PASS_WRITES = tuple(k for k in REVIEW_WRITES if k != "pass")
 
 
 def review_starts():
