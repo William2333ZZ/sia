@@ -275,7 +275,9 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
     def ask(self, question: str, context: str, key: str, attempt: dict | None = None,
             screen: str = "", matter: str = "") -> str:
         fields: dict = {"question": question, "context": context, "attempt": key.split(":")[0]}
-        if self.modes["questions"] in ("shadow", "on") and self._inbox_item(key) is None:
+        # 只管实例在 Run 中途的提问（workflow_host._ask 会带上 attempt）；选活转来的事（kernel/picking.py，
+        # 不带 attempt）不交给分诊 Agent，照旧只进决定方的待办。
+        if attempt is not None and self.modes["questions"] in ("shadow", "on") and self._inbox_item(key) is None:
             rec = self.record_for(key)
             if rec and (rec.get("final") or {}).get("by") == "triage":
                 return rec["final"]["note"]
@@ -292,7 +294,9 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
                 issue: int | None = None, escalate: str = "", screen: str = "",
                 matter: str = "", open_items: dict | None = None) -> tuple[bool, str]:
         fields = {"what": what, "content": content, "attempt": key.split(":")[0], "issue": issue}
-        if what == LABEL_APPROVAL and self.modes["labels"] in ("shadow", "on") and self._inbox_item(key) is None:
+        # 只管把关方的 ready-for-agent 建议；选活的草稿（picking.APPROVAL_WHAT）、规格、任务单都照旧只进决定方的待办。
+        if what == LABEL_APPROVAL and attempt is not None and self.modes["labels"] in ("shadow", "on") \
+                and self._inbox_item(key) is None:
             rec = self.record_for(key)
             if rec and (rec.get("final") or {}).get("by") == "triage":
                 return rec["final"]["decision"] == "approve", rec["final"]["note"]
