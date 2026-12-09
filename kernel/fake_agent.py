@@ -2,10 +2,11 @@
 
 内核用 `python -c <本文件源码> <行为JSON> --role R --max-budget-usd X -p 提示词 [--resume 会话]`
 在沙箱里运行它。它先在自己的写区域里记一行"我收到了什么"（fake-calls.jsonl），再按行为表现，
-最后像 Claude Code 一样输出一行 result 事件（含 total_cost_usd 和 session_id）。
+最后像 Claude Code 一样输出一行 result 事件（含 total_cost_usd 和 session_id）。和 Claude Code 一样，
+开头先输出一行带会话号的 init 事件；total_cost_usd 是整个会话到这次为止的累计数，续会话时也是。
 
 行为（都可省略）：
-- cost：报告的花费（美元），默认 0.01；可以故意超过收到的预算（"超出用量"）；
+- cost：这一次的花费（美元），默认 0.01，加进会话的累计数后报告；可以故意超过收到的预算（"超出用量"）；
 - sleep：先睡这么多秒；
 - hang：卡死不动；
 - spawn_child：先拉起一个同样卡死的子进程（用来检查叫停是否连子进程一起结束）；
@@ -39,6 +40,7 @@ import subprocess
 import sys
 import time
 import uuid
+from decimal import Decimal
 
 SKILL_PREFIX = "/mattpocock-skills:"
 SKIP = (".git", ".sia", "__pycache__")
@@ -152,6 +154,10 @@ def main(argv):
     opts = dict(zip(argv[1::2], argv[2::2]))
     behavior, sess, answering = choose(json.loads(argv[0]), opts)
     sess["answering"] = answering
+    # 像 Claude Code 一样先报会话号（被中途结束、没有结果行时，内核还知道是哪个会话）。
+    print(json.dumps({"type": "system", "subtype": "init", "session_id": sess["id"]}), flush=True)
+    # 像 Claude Code 一样，结果行报的是整个会话到这次为止的累计花费（#35 实测）。
+    sess["total"] = str(Decimal(sess.get("total", "0")) + Decimal(str(behavior.get("cost", 0.01))))
     seen = {"snapshot": snapshot()} if behavior.get("snapshot") else {}
     if behavior.get("run"):
         seen["ran"] = []
@@ -188,7 +194,7 @@ def main(argv):
     print(json.dumps({"type": "result", "subtype": "error" if error else "success", "is_error": error,
                       "result": "假智能体报错了" if error else
                       ("我有一个问题，写在 .sia/question.md" if asked else f"假{opts.get('--role')}做完了"),
-                      "session_id": sess["id"], "total_cost_usd": behavior.get("cost", 0.01)},
+                      "session_id": sess["id"], "total_cost_usd": float(sess["total"])},
                      ensure_ascii=False))
     return 1 if error else 0
 
