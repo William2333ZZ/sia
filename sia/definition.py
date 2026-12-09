@@ -11,6 +11,10 @@
   后面的节点提示里会带上它所依赖节点的产物。
 - station：智能体节点引用的 Station（sia/station.py，库在 sia/stations/）。role 省略时取站里 Agent 的角色；
   Line 可以写自己的 role 换成这条 Line 的角色（站描述位置，角色文件给具体角色）。引用不存在的站、节点与站的 runner 不符都拒绝。
+- criteria：Line 自己加在这一站上的要求（可省略，非空字符串列表）。Station 的要求分两层：通用层写在站定义的 criteria 里，
+  任何 Line 复用都成立；只对这条 Line 成立的要求写在这里。只能写在引用了 Station 的智能体节点上（没写 station 或
+  引用的站不存在都报错）。合起来的结果用 effective_criteria 取：先通用层，后这条 Line 加的，并标明各自来自哪一层；
+  sia lines 的显示和非默认 Line 节点的提示词都用它。
 - brief：智能体节点的角色说明（可省略）。
 - reject_to / max_reworks：智能体节点审不过时指名退回到哪一步、最多退回几次（可省略，写 max_reworks 必须写 reject_to）。
   写了 reject_to 就必须写 max_reworks，且不小于 1；写了 max_reworks 必须写 reject_to。
@@ -26,8 +30,7 @@
 顶层还可以有 purpose：一句话说明这条 Line 干什么（可省略，必须是字符串；sia lines 会读它）。
 
 顶层还可以有 wrapup：{"node": 节点id, "role": 角色, "requests": [...]}。该节点通过、所有节点做完（或按不通过收尾）后，
-由 role 做收尾（role 省略取该节点的角色）；requests 是收尾里可以请求的东西，取自 WRAPUP_REQUESTS，省略则都可以；
-skills 是收尾里可请求的技能名（只看这份名单，不按角色放行），省略则只有把关方的技能。
+由 role 做收尾（role 省略取该节点的角色）；requests 是收尾里可以请求的东西，取自 WRAPUP_REQUESTS，省略则都可以。
 写了 wrapup 的 Line 不能跳过收尾：动手方自己报 done 也要先收尾。
 
 顶层还可以有 after：内核在所有节点做完之后依次做的站名列表（如检查、换上），站的 runner 必须是 kernel。
@@ -54,7 +57,7 @@ from sia import station as stationlib
 GATE_OPS = {"review_copy": (), "open_pr": ("title", "body")}
 WRAPUP_REQUESTS = ("skill", "file_issue", "suggest_label")
 KINDS = ("agent", "gate")
-_FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject_to", "max_reworks", "station"},
+_FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject_to", "max_reworks", "station", "criteria"},
            "gate": {"id", "kind", "role", "needs", "op", "params"}}
 
 
@@ -76,6 +79,7 @@ class Node:
     station: str = ""
     reviews: bool = False  # 引用的 Station 是审查类（从站定义读，不按名字认）
     params: tuple = ()  # 闸门参数：((参数名, ("节点.产物", ...)), ...)
+    criteria: tuple = ()  # 这条 Line 在这一站上加的要求（通用层在 Station 里）
 
 
 @dataclass(frozen=True)
@@ -83,7 +87,6 @@ class Wrapup:
     node: str
     role: str
     requests: tuple = WRAPUP_REQUESTS
-    skills: tuple | None = None  # 收尾里可请求的技能名；None 表示只能请求把关方的技能
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,9 @@ def parse(obj, library: dict | None = None) -> Definition:
         if not isinstance(brief, str):
             raise DefinitionError(f"{where}的 brief 必须是字符串")
         produces = _str_list(raw, "produces", where) if kind == "agent" else ()
+        extra_criteria = _str_list(raw, "criteria", where) if kind == "agent" else ()
+        if extra_criteria and not sname:
+            raise DefinitionError(f"{where}写了 criteria，但没引用 Station：Line 只能给某一站加要求")
         if len(set(produces)) != len(produces):
             raise DefinitionError(f"{where}声明了重复的产物名")
         reject_to = raw.get("reject_to", "")
@@ -168,7 +174,7 @@ def parse(obj, library: dict | None = None) -> Definition:
         if reject_to and max_reworks < 1:
             raise DefinitionError(f"{where}写了 reject_to 就必须写 max_reworks 且不小于 1（0 次等于不许退回，reject_to 白写）")
         nodes[nid] = Node(nid, kind, role, _str_list(raw, "needs", where), produces, brief, op,
-                          reject_to, max_reworks, sname, reviews, params)
+                          reject_to, max_reworks, sname, reviews, params, extra_criteria)
     for n in nodes.values():
         for d in n.needs:
             if d not in nodes:
@@ -229,8 +235,8 @@ def _check_params(nodes: dict) -> None:
 def _wrapup(raw, nodes: dict):
     if raw is None:
         return None
-    if not isinstance(raw, dict) or set(raw) - {"node", "role", "requests", "skills"}:
-        raise DefinitionError("wrapup 必须是只带 node、role、requests、skills 的对象")
+    if not isinstance(raw, dict) or set(raw) - {"node", "role", "requests"}:
+        raise DefinitionError("wrapup 必须是只带 node、role、requests 的对象")
     nid = raw.get("node")
     if nid not in nodes or nodes[nid].kind != "agent":
         raise DefinitionError(f"wrapup 的 node {nid!r} 必须是一个智能体节点")
@@ -240,10 +246,7 @@ def _wrapup(raw, nodes: dict):
     reqs = raw.get("requests", list(WRAPUP_REQUESTS))
     if not isinstance(reqs, list) or set(reqs) - set(WRAPUP_REQUESTS):
         raise DefinitionError(f"wrapup 的 requests 只能取 {', '.join(WRAPUP_REQUESTS)}")
-    skills = raw.get("skills")
-    if skills is not None and (not isinstance(skills, list) or not all(isinstance(k, str) and k for k in skills)):
-        raise DefinitionError("wrapup 的 skills 必须是技能名列表")
-    return Wrapup(nid, role, tuple(reqs), None if skills is None else tuple(skills))
+    return Wrapup(nid, role, tuple(reqs))
 
 
 def _after(raw, lib: dict) -> tuple:
@@ -273,13 +276,34 @@ def _upstream_stations(nodes: dict, nid: str):
     return out
 
 
+def effective_criteria(st, extra=()) -> list:
+    """一站的合格标准 = 通用层（Station 的）+ 这条 Line 加的。返回 [(要求, 是否这条 Line 加的)]。"""
+    return [(c, False) for c in st.criteria] + [(c, True) for c in extra]
+
+
 def missing_inputs(st, provided: set) -> list:
-    """Station 要的、前面相邻的站没交出的东西（parse 和 sia lines 共用）。"""
+    """Station 要的、前面相邻的站没交出的东西。"""
     return [i for i in st.inputs if i not in provided]
 
 
-def _check_io(who: str, st, provided: set) -> None:
-    missing = missing_inputs(st, provided)
+def after_flow(items, after, lib: dict) -> list:
+    """after 里每一站拿到什么、缺什么：[(站名, 拿到的集合或 None, 缺的列表)]（parse 和 sia lines 共用，只此一份）。
+    items：[(节点 id, needs, 站名, kind)]。第一站拿到的是尾节点（智能体节点里没人依赖的）产出的并集，
+    之后每站拿到前一站的 outputs。尾节点没写站或库里没有的站、或 after 里某站库里没有时，
+    拿到什么无从知道：拿到的是 None，缺的是空。"""
+    needed = {d for _, needs, _, _ in items for d in needs}
+    tails = [sname for nid, _, sname, kind in items if nid not in needed and kind == "agent"]
+    provided = set().union(*(lib[t].outputs for t in tails)) if all(t in lib for t in tails) else None
+    out = []
+    for s in after:
+        st = lib.get(s)
+        out.append((s, None if provided is None else set(provided),
+                    missing_inputs(st, provided) if st is not None and provided is not None else []))
+        provided = set(st.outputs) if st is not None else None
+    return out
+
+
+def _check_io(who: str, st, provided: set, missing: list) -> None:
     if missing:
         raise DefinitionError(f"{who}（Station {st.name}）需要 {', '.join(missing)}，"
                               f"但前面相邻的站只交出 {', '.join(sorted(provided)) or '（无）'}：进出对不上")
@@ -293,20 +317,15 @@ def _check_stations(nodes: dict, after: tuple, lib: dict) -> None:
         prev = _upstream_stations(nodes, n.id)
         if prev is not None:
             provided = set().union(*(lib[nodes[p].station].outputs for p in prev)) if prev else set(ENTRY_INPUTS)
-            _check_io(f"节点 {n.id}", st, provided)
+            _check_io(f"节点 {n.id}", st, provided, missing_inputs(st, provided))
         if st.reviews:
             reviewed = [nodes[p].station for p in (prev or [])] + ([nodes[n.reject_to].station] if n.reject_to else [])
             if st.name in reviewed:
                 raise DefinitionError(f"节点 {n.id} 是审查类的 Station {st.name}，不能审同一个 Station 做出来的东西")
-    if not after:
-        return
-    needed = {d for n in nodes.values() for d in n.needs}
-    tails = [n for n in nodes.values() if n.id not in needed and n.kind == "agent"]
-    if all(t.station for t in tails):
-        provided = set().union(*(lib[t.station].outputs for t in tails))
-        for s in after:
-            _check_io(f"after 里的节点 {s}", lib[s], provided)
-            provided = set(lib[s].outputs)
+    items = [(n.id, n.needs, n.station, n.kind) for n in nodes.values()]
+    for s, provided, missing in after_flow(items, after, lib):
+        if provided is not None:
+            _check_io(f"after 里的节点 {s}", lib[s], provided, missing)
 
 
 def _ancestors(nodes: dict, nid: str) -> set:

@@ -320,9 +320,12 @@ class Review(unittest.TestCase):
 
     def test_review_station_states_the_line(self):
         from sia import station
-        crit = " ".join(station.default_library()["review"].criteria)
+        from sia import definition
+        node = next(n for n in workflow.DEFAULT_DEFINITION.nodes if n.station == "review")
+        crit = " ".join(c for c, _ in definition.effective_criteria(station.default_library()["review"], node.criteria))
         self.assertIn("followups", crit)
         self.assertIn("会让结果出错", crit)
+        self.assertNotIn("followups", " ".join(station.default_library()["review"].criteria))
 
 
 class Ending(unittest.TestCase):
