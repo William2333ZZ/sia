@@ -62,6 +62,8 @@ FROZEN = (
     "kernel/supervisor.py",
     "kernel/parallel.py",
     "kernel/gates.py",
+    "kernel/picking.py",
+    "kernel/order_drafts.py",
     # 换版本与回滚
     "kernel/versions.py",
     "kernel/version_flow.py",

@@ -50,6 +50,7 @@ KERNEL_VISIBLE = (
     "docs/adr/0019-kernel-copies-travel-with-each-run.md",
     "docs/adr/0020-plan-usage-not-dollars.md", "docs/adr/0021-dispatch-gates-not-a-total-budget.md",
     "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md",
+    "docs/adr/0024-sia-picks-its-own-work-when-idle.md",
     "docs/research/lauren-tan-engineering-philosophy.md",
     "docs/research/claude-code-measurements.md",
     "docs/research/codex-measurements.md",
