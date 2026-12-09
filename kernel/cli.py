@@ -7,6 +7,7 @@
     sia --home <SIA 主目录> status             看交付记录的大白话摘要
     sia --home <SIA 主目录> approve <编号>...   决定方批准并锁定工作项（GitHub 上的 issue）
     sia --home <SIA 主目录> serve              持续运行：按依赖关系做完所有已批准的工作，然后停下报告
+                                             （并行时常驻等新的批准，像任务队列；加 --until-idle 做完就停）
     sia --home <SIA 主目录> rollback <版本号>   把运行版本退回到任一旧版本（旧版本都保留）
     sia --home <SIA 主目录> <别的词> ...        SIA 自己的命令：由运行版本在沙箱里执行（ADR-0015）
 
@@ -38,8 +39,11 @@ def main(argv: list[str]) -> int:
                    help="SIA 主目录（内核配置、交付记录和工作区都在这里）")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="开始一次尝试").add_argument("request", help="一句话的改进需求")
-    for name in ("stop", "status", "serve"):
+    for name in ("stop", "status"):
         sub.add_parser(name)
+    # 并行时 serve 像任务队列一样常驻：队列空了也留着等新的批准（#39）；--until-idle 照旧做完就停。
+    sub.add_parser("serve").add_argument("--until-idle", action="store_true",
+                                         help="没有可做的、也没有在做的就停下（并行数为 1 时总是这样）")
     # 并行时（内核配置 parallel_attempts 大于 1，ADR-0016）可能同时停着好几次：写明第几次；
     # 续做不写就是续做所有能续做的。
     for name in ("resume", "abandon"):
@@ -59,6 +63,8 @@ def main(argv: list[str]) -> int:
     kernel = Kernel(args.home)
     if args.cmd == "run":
         code, report = kernel.run(args.request)
+    elif args.cmd == "serve":
+        code, report = kernel.serve(until_idle=args.until_idle)
     elif args.cmd == "approve":
         code, report = kernel.approve(args.numbers)
     elif args.cmd == "rollback":

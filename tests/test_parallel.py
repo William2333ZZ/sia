@@ -94,7 +94,7 @@ class Case(unittest.TestCase):
         return [self.home.file_and_approve(title=f"工作项 {i}", body=f"验收条件：第 {i} 项。") for i in range(count)]
 
     def serve(self, expect: int = 0) -> subprocess.CompletedProcess:
-        r = self.home.sia("serve", timeout=300)
+        r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         return r
@@ -135,7 +135,7 @@ class IndependentItems(Case):
     def test_status_shows_how_many_attempts_run_and_where_each_is(self):
         self.home.setup({n: impl_writes({f"sia/f{n}.py": "X = 1\n"}, sleep=3) for n in (1, 2)}, parallel=2)
         self.approve(2)
-        proc = self.home.background("serve")
+        proc = self.home.background("serve", "--until-idle")
         self.addCleanup(proc.kill)
         self.home.wait_for(lambda: "同时在进行 2 次尝试" in self.home.sia("status").stdout)
         text = self.home.sia("status").stdout
@@ -218,7 +218,7 @@ class SharedTotalLimit(Case):
         self.home.setup({n: impl_writes({f"sia/f{n}.py": "X = 1\n"}, sleep=1) for n in (1, 2, 3)},
                         limits_={"per_attempt_usd": 1.0, "per_attempt_minutes": 10, "total_usd": float(total)})
         self.approve(3)
-        self.home.sia("serve", timeout=300)
+        self.home.sia("serve", "--until-idle", timeout=300)
         spent, inflight = Decimal("0"), {}
         for e in self.home.events():
             if e["event"] == "call_started":
@@ -242,7 +242,7 @@ class WaitingDoesNotBlockOthers(Case):
                          2: impl_writes({"sia/slow.py": "B = 1\n"}, sleep=4)},
                         parallel=2, decision={"kind": "cli"})
         self.approve(2)
-        proc = self.home.background("serve")
+        proc = self.home.background("serve", "--until-idle")
         self.addCleanup(proc.kill)
         self.home.wait_for(lambda: "第 1 项" in self.home.sia("inbox").stdout)
         inbox = self.home.sia("inbox").stdout

@@ -186,7 +186,7 @@ class Kernel:
             return EXIT_REFUSED, str(e)
         return self._start(request, cfg, adapter)
 
-    def serve(self) -> tuple[int, str]:
+    def serve(self, until_idle: bool = False) -> tuple[int, str]:
         """持续运行：按依赖关系一项接一项做决定方批准的工作，没有可做的就停下报告（任务单 #14）。"""
         try:
             parallel = limits.load(self.config_file).parallel_attempts
@@ -194,13 +194,13 @@ class Kernel:
             parallel = 1  # 配置有问题时照旧走下面，由它用大白话拒绝
         if parallel > 1:
             from kernel import parallel as pool
-            return pool.serve(self)
+            return pool.serve(self, until_idle)
         return workflow_host.serve(self)
 
     def approve(self, numbers: list[int]) -> tuple[int, str]:
-        """决定方批准并锁定工作项。和正在运行的 serve 同时改锁定记录会互相覆盖，所以也要拿运行锁。"""
+        """决定方批准并锁定工作项。SIA 运行期间也可以批准（任务单 #39）：锁定记录的读改写自带文件锁，
+        不会和正在运行的 serve 互相覆盖；serve 下一次取工作项时就能拿到，空出来的工位随即补上。"""
         try:
-            self._lock(busy="没有批准：SIA 正在运行。请等它停下（或用 `sia stop` 叫停）再批准。")
             ok, text = workflow_host.approve(self, numbers)
         except (limits.ConfigError, Refused) as e:
             return EXIT_REFUSED, str(e)
@@ -240,8 +240,10 @@ class Kernel:
     def _preflight(self, cfg: limits.KernelConfig) -> None:
         self._recover()
         for a in self._attempts():
-            if a["status"] == "waiting" and cfg.parallel_attempts > 1:
-                continue  # 并行时，一次尝试等决定方，不挡别的尝试（ADR-0016）
+            if cfg.parallel_attempts > 1:
+                # 并行时别的尝试不挡新的（ADR-0016）：等决定方的、停在半路的各占着自己的工作项；
+                # 还在跑的（上一个派活进程意外退出留下的）由新的派活进程接管（#39）。
+                continue
             if a["status"] == "running":
                 raise Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试还在进行。")
             if a["status"] in PENDING:
@@ -317,7 +319,7 @@ class Kernel:
         self._recover()
         running = [a for a in self._attempts() if a["status"] == "running"]
         if not running:
-            return EXIT_REFUSED, "现在没有正在进行的尝试，不需要叫停。"
+            return self._stop_idle_serve()
         for a in running:
             self.record.event("stop_requested", a["id"])
         self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
@@ -343,13 +345,68 @@ class Kernel:
         self.stop_switch.unlink(missing_ok=True)
         return EXIT_OK, "\n\n".join(attempt_text(self._attempt(a["id"])) for a in running)
 
+    def _stop_idle_serve(self) -> tuple[int, str]:
+        """没有正在进行的尝试时，叫停的是常驻等新工作的派活进程（并行时，#39）。"""
+        nothing = "现在没有正在进行的尝试，不需要叫停。"
+        try:
+            parallel = limits.load(self.config_file).parallel_attempts
+        except limits.ConfigError:
+            return EXIT_REFUSED, nothing
+        if parallel <= 1 or not self._run_lock_held():
+            return EXIT_REFUSED, nothing
+        self.record.event("stop_requested", None)
+        self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
+        self.stop_switch.write_text("all")
+        deadline = time.monotonic() + STOP_ACK_SECONDS
+        while time.monotonic() < deadline:
+            if not self._run_lock_held():
+                return EXIT_OK, "SIA 已停下：等新工作的 `sia serve` 已经退出。"
+            time.sleep(POLL_SECONDS)
+        return EXIT_REFUSED, "已经叫停，但等新工作的 `sia serve` 没有按时退出；请在它的终端里按 Ctrl-C。"
+
+    def _run_lock_held(self) -> bool:
+        """有别的进程拿着运行锁（例如正在等新工作的 serve）。只看不拿。"""
+        f = self.kernel_dir / "supervisor.lock"
+        if not f.exists():
+            return False
+        with open(f, "a") as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(probe, fcntl.LOCK_UN)
+            return False
+
     def status(self) -> tuple[int, str]:
         self._recover()
         attempts = self._attempts()
+        queue = self._queue_text(attempts)
         if not attempts:
-            return EXIT_OK, "还没有任何尝试。"
+            return EXIT_OK, "\n\n".join(["还没有任何尝试。", queue]).strip()
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
-        return EXIT_OK, summary_text(attempts)
+        text = summary_text(attempts)
+        if queue:
+            text = text.replace("\n\n", "\n\n" + queue + "\n\n", 1)  # 放在开头的总数后面
+        return EXIT_OK, text
+
+    def _queue_text(self, attempts: list[dict]) -> str:
+        """并行时（#39）：几个工位在忙，已批准、还没有工位接走的工作项排着几项。并行数为 1 时不写。"""
+        try:
+            parallel = limits.load(self.config_file).parallel_attempts
+        except limits.ConfigError:
+            return ""
+        if parallel <= 1:
+            return ""
+        busy = sum(1 for a in attempts if a["status"] == "running")
+        # 有尝试在做、停着或已经做成的，不算排队（做成的 issue 已关掉，但批准记录还在）。
+        taken = {a["item"]["number"] for a in attempts if a.get("item")
+                 and (a["status"] == "running" or a["status"] in PENDING or a["status"] == "succeeded")}
+        queued = sorted(int(n) for n, item in workflow_host.Items(self.kernel_dir).load().items()
+                        if item.get("approved") and int(n) not in taken)
+        line = f"工位：{busy} 个在忙，共 {parallel} 个。"
+        if queued:
+            return line + f"排队等工位的已批准工作项 {len(queued)} 项：" + "、".join(f"#{n}" for n in queued) + "。"
+        return line + "队列里没有排着的工作项。"
 
     def _pending(self, number: int | None = None, one: bool = False) -> dict:
         """停在半路的尝试。number：指定第几次；one：不指定时只许有一次（并行时可能停着好几次）。"""
@@ -451,7 +508,13 @@ class Kernel:
                 status, reason = "limit_reached", self._money_reason(a, lim)
                 break
             role, prompt = step["next"]["role"], step["next"]["prompt"]
-            refusal = workflow_host.check_before_call(self, a, step["next"])
+            try:
+                refusal = workflow_host.check_before_call(self, a, step["next"])
+            except limits.ConfigError as e:  # GitHub 重试几次仍连不上：停在这里，续做时重来这一步（#39）
+                self.record.event("github_unavailable", a["id"], error=brief(str(e), 300))
+                status, reason = "stopped", (f"GitHub 暂时连不上，内核核对工作项时重试了几次都没成功（{brief(str(e), 200)}）。"
+                                             "现场保留，网络好了用 `sia resume` 接着做。")
+                break
             if refusal:
                 status, reason = "failed", refusal
                 break

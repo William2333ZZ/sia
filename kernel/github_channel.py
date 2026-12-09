@@ -20,6 +20,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Protocol
 
@@ -93,10 +94,31 @@ class FakeGitHub:
         return n
 
     def get_issue(self, number):
+        self._maybe_fail("get_issue")
         return self._load()["issues"].get(str(number))
 
     def list_issues(self):
+        self._maybe_fail("list_issues")
         return sorted(self._load()["issues"].values(), key=lambda i: i["number"])
+
+    @_serialized
+    def _maybe_fail(self, op: str) -> None:
+        """测试用：存储里 "fail": {操作: 次数} 让接下来的几次操作像网络抖动一样失败（-1 是一直失败）。"""
+        data = self._load()
+        left = data.get("fail", {}).get(op, 0)
+        if not left:
+            return
+        if left > 0:
+            data["fail"][op] = left - 1
+            self._write(data)
+        raise ConfigError(f"GitHub 操作没有成功（假 GitHub，{op}）：Post \"https://api.github.com/graphql\": EOF")
+
+    def fail_next(self, op: str, times: int) -> None:
+        """测试用：让接下来 times 次 op 失败（-1：一直失败，0：恢复）。"""
+        with filelock.hold(self.store.with_suffix(".lock")):
+            data = self._load()
+            data.setdefault("fail", {})[op] = times
+            self._write(data)
 
     @_serialized
     def edit_body(self, number, body):
@@ -233,12 +255,41 @@ class GhGitHub:
                           "改动已经留在本机的实现区和版本库里。")
 
 
+# 只读操作遇到 GitHub 临时失败（例如 "Post https://api.github.com/graphql: EOF"、SSL 断开）时，
+# 隔多久重试一次（秒，间隔递增）；都失败才把错误交给调用方（任务单 #39）。
+# 写操作不重试：失败时不知道 GitHub 那边做成了没有，重做可能建出两个 issue。
+READ_RETRY_DELAYS = (1, 3, 6)
+
+
+class Retrying:
+    """给一个 GitHub 通道的只读操作加上重试；其余操作原样转过去。"""
+
+    READS = ("get_issue", "list_issues")
+
+    def __init__(self, inner) -> None:
+        self.inner = inner
+
+    def __getattr__(self, name):
+        attr = getattr(self.inner, name)
+        if name not in self.READS:
+            return attr
+
+        def call(*args, **kwargs):
+            for delay in READ_RETRY_DELAYS:
+                try:
+                    return attr(*args, **kwargs)
+                except ConfigError:
+                    time.sleep(delay)
+            return attr(*args, **kwargs)
+        return call
+
+
 def from_config(raw: dict, kernel_dir: Path) -> GitHubChannel:
     gh = raw.get("github") if isinstance(raw, dict) else None
     kind = gh.get("kind") if isinstance(gh, dict) else None
     if kind == "fake":
-        return FakeGitHub(kernel_dir / "state" / "fake-github.json")
+        return Retrying(FakeGitHub(kernel_dir / "state" / "fake-github.json"))
     if kind == "gh":
-        return GhGitHub(gh.get("repo"))
+        return Retrying(GhGitHub(gh.get("repo")))
     raise ConfigError("SIA 没有开始：内核配置里没有写 GitHub 通道（\"github\": {\"kind\": \"gh\", "
                       "\"repo\": \"所有者/仓库\"}，测试用 {\"kind\": \"fake\"}）。")

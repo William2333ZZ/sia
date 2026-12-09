@@ -27,6 +27,11 @@ REPO = Path(__file__).resolve().parent.parent
 WORKER_BOOT = ("import sys; sys.path.insert(0, sys.argv[1]); from kernel import parallel; "
                "sys.exit(parallel.worker_main(*sys.argv[2:]))")
 POLL_SECONDS = 0.2
+# 工位空着时多久再去 GitHub 看一次有没有新工作（秒）。有工位刚空出来、决定方刚批准了新的工作项
+# （批准记录变了）时马上看；其余时候不必每一轮都问 GitHub。
+ITEM_POLL_SECONDS = 60
+# GitHub 重试几次仍连不上时，隔多久再试（秒）。这期间正在做的工位照常做。
+GITHUB_RETRY_SECONDS = 30
 
 
 # ---------------------------------------------------------------- 一次尝试的总控进程
@@ -64,7 +69,9 @@ def _spawn(k, attempt_id: str, action: str) -> subprocess.Popen:
 
 # ---------------------------------------------------------------- 派活
 
-def serve(k) -> tuple[int, str]:
+def serve(k, until_idle: bool = False) -> tuple[int, str]:
+    """派活。已批准的工作项就是队列：哪个工位空了就接走下一项。队列空了、工位也都空了时，
+    常驻等新的批准（`sia stop` 或 Ctrl-C 让它停下）；until_idle 时照旧停下报告（#39）。"""
     from kernel import supervisor as S
     try:
         cfg, _ = k._config()
@@ -75,7 +82,7 @@ def serve(k) -> tuple[int, str]:
         k.record.event("start_refused", None, request="持续运行", reason=str(e))
         return S.EXIT_REFUSED, str(e)
     k.record.event("serve_started", None, parallel=cfg.parallel_attempts)
-    return _pool(k, cfg, gh, dm, resume=[])
+    return _pool(k, cfg, gh, dm, resume=[], resident=not until_idle)
 
 
 def resume(k, cfg, number: int | None) -> tuple[int, str]:
@@ -98,20 +105,35 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
     return _pool(k, cfg, None, dm, resume=[a["id"] for a in ready])
 
 
-def _pool(k, cfg, gh, dm, resume: list[str]) -> tuple[int, str]:
-    """派活直到没有可做的。gh 为 None 时只续做 resume 里的尝试，不拿新的工作项。"""
+def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[int, str]:
+    """派活直到没有可做的（resident 时不停，等新的批准）。gh 为 None 时只续做 resume 里的尝试，不拿新的工作项。"""
     from kernel import supervisor as S
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, k._on_signal)
     if not any(a["status"] == "running" for a in k._attempts()):
         k.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
     workers: dict[str, subprocess.Popen] = {}
-    touched: list[str] = []
+    # 上一个派活进程意外退出时留下、仍在跑的总控进程：接管下来，照样占着工位，做完空出来再补（#39）。
+    k._recover()
+    adopted = {a["id"]: a["supervisor_pid"] for a in k._attempts() if a["status"] == "running"}
+    if adopted:
+        k.record.event("workers_adopted", None, attempts=sorted(adopted))
+    touched: list[str] = list(adopted)
     stopping = False
+    approvals = workflow_host.Items(k.kernel_dir).file
+    next_look, seen_approvals, github_error = 0.0, None, ""
+    idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
     while True:
         for attempt_id, proc in list(workers.items()):
             if proc.poll() is not None:
                 del workers[attempt_id]
+                next_look = 0.0  # 工位空出来了：马上看有没有下一项
+        for attempt_id, pid in list(adopted.items()):
+            # 等它的总控进程退出才算空出来：尝试记成"已完成"之后它还要收尾工作项（关 issue），
+            # 早放手会让同一项被再派一次。
+            if not S._pid_alive(pid):
+                del adopted[attempt_id]
+                next_look = 0.0
                 a = k._attempt(attempt_id)
                 if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
                     # 总控进程还没接手就退出了（例如配置在这期间被改坏）：按叫停收尾，现场保留。
@@ -123,18 +145,18 @@ def _pool(k, cfg, gh, dm, resume: list[str]) -> tuple[int, str]:
                 k.stop_switch.write_text("all")  # Ctrl-C：让每个总控都停下
             stopping = True
         if stopping:
-            if not workers:
+            if not workers and not adopted:
                 k.stop_switch.unlink(missing_ok=True)
                 break
             time.sleep(POLL_SECONDS)
             continue
         attempts = k._attempts()
-        free = cfg.parallel_attempts - len(workers)
+        free = cfg.parallel_attempts - len(workers) - len(adopted)
         # 先接着做停下的（决定方答完了的；以及 `sia resume` 点名的）。
         for a in attempts:
             if free <= 0:
                 break
-            if a["id"] in workers:
+            if a["id"] in workers or a["id"] in adopted:
                 continue
             answered = a["status"] == "waiting" and not dm.open_items(a["id"])
             if a["id"] in resume or (gh is not None and answered):
@@ -144,20 +166,63 @@ def _pool(k, cfg, gh, dm, resume: list[str]) -> tuple[int, str]:
                 touched.append(a["id"])
                 free -= 1
         started = False
-        if gh is not None and free > 0 and k._total_spent() < cfg.limits.total_usd:
+        stamp = approvals.stat().st_mtime_ns if approvals.exists() else None
+        if stamp != seen_approvals:  # 决定方在运行期间批准了新的工作项（#39）
+            seen_approvals, next_look = stamp, 0.0
+        look = time.monotonic() >= next_look
+        if gh is not None and free > 0 and look and k._total_spent() < cfg.limits.total_usd:
             taken = {a["item"]["number"] for a in attempts if a.get("item")
-                     and (a["status"] == "running" or a["status"] in S.PENDING or a["id"] in workers)}
-            item = workflow_host.next_item(k, gh, taken)
+                     and (a["status"] == "running" or a["status"] in S.PENDING
+                          or a["id"] in workers or a["id"] in adopted)}
+            try:
+                item = workflow_host.next_item(k, gh, taken)
+            except limits.ConfigError as e:
+                # 重试几次仍连不上 GitHub（#39）：正在做的照常做完，过一会儿再试；一个都没在做时才停下。
+                if not workers and not adopted:
+                    github_error = workflow_host.github_down(k, e)
+                    break
+                if not github_error:
+                    k.record.event("github_unavailable", None, error=str(e)[:300])
+                github_error = str(e)
+                next_look = time.monotonic() + GITHUB_RETRY_SECONDS
+                item = None
+            else:
+                github_error = ""
+                next_look = time.monotonic() + ITEM_POLL_SECONDS
             if item is not None:
                 k.record.event("work_picked", None, issue=item["number"])
                 a = k._new_attempt(f"#{item['number']} {item['title']}", cfg, item)
                 workers[a["id"]] = _spawn(k, a["id"], "start")
                 touched.append(a["id"])
                 started = True
-        if not workers and not started and not resume:
-            break
+                next_look = 0.0  # 可能还有空工位：接着看下一项
+        if started or workers or adopted:
+            if idle_since is None:
+                idle_since = len(touched) - (1 if started else 0)
+        if not workers and not adopted and not started and not resume:
+            if not resident:
+                break
+            if idle_since is not None:  # 刚空下来：报告一次，之后安静地等，不重复刷
+                _idle_report(k, dm, touched[idle_since:])
+                idle_since = None
         time.sleep(POLL_SECONDS if started else POLL_SECONDS * 2)
+    if github_error and not workers and not adopted and not stopping:
+        code, text = _report(k, dm, touched, serving=False, stopped=False)
+        return S.EXIT_PAUSED, (github_error + "\n" + text).rstrip()
     return _report(k, dm, touched, serving=gh is not None, stopped=stopping)
+
+
+def _idle_report(k, dm, touched: list[str]) -> None:
+    mine = [k._attempt(i) for i in dict.fromkeys(touched)]
+    done = [a["item"]["number"] for a in mine if a.get("item") and a["status"] == "succeeded"]
+    failed = [a["item"]["number"] for a in mine if a.get("item") and a["status"] == "failed"]
+    lines = ["队列空了，工位也都空着。SIA 留着等新的工作：用 `sia approve <编号>` 批准，空工位马上接走。"]
+    if done:
+        lines.append("上次空闲以来完成：" + "、".join(f"#{n}" for n in done))
+    if failed:
+        lines.append("上次空闲以来没做成：" + "、".join(f"#{n}" for n in failed))
+    dm.report("\n".join(lines))
+    k.record.event("idle_waiting", None, done=done, failed=failed)
 
 
 def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[int, str]:
@@ -168,8 +233,10 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[in
     done = [a["item"]["number"] for a in mine if a.get("item") and a["status"] == "succeeded"]
     failed = [a["item"]["number"] for a in mine if a.get("item") and a["status"] == "failed"]
     lines = []
-    if stopped:
+    if stopped and pending:
         lines.append("已叫停：所有正在进行的尝试都已停下，现场保留。用 `sia resume` 全部接着做。")
+    elif stopped:
+        lines.append("已叫停：SIA 停下了，没有停在半路的尝试。")
     elif serving:
         lines.append("没有可做的已批准工作了。SIA 停下，等待决定方批准新的工作（`sia approve <编号>`）。")
     if done:
@@ -184,6 +251,6 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[in
     if serving and not stopped and not pending:
         dm.report(report)
         k.record.event("idle", None, done=done, failed=failed)
-    if stopped or pending:
+    if pending:
         return S.EXIT_PAUSED, report
     return (S.EXIT_FAILED if any(a["status"] == "failed" for a in mine) and not serving else S.EXIT_OK), report
