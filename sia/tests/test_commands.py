@@ -19,18 +19,28 @@ VERSIONS = [{"version": 1, "installed_at": "2026-01-01T00:00:00+08:00", "summary
 _MISSING = object()
 
 
-def run_entry(*argv, versions=VERSIONS, data=_MISSING):
+def run_entry(*argv, versions=VERSIONS, data=_MISSING, raw_message=None):
     if data is _MISSING:
         data = {"versions": versions}
-    message = {"protocol": 1, "argv": list(argv), "data": data}
+    if raw_message is None:
+        message = {"protocol": 1, "argv": list(argv), "data": data}
+        raw_message = json.dumps(message, ensure_ascii=False)
     return subprocess.run([sys.executable, "-I", "-c",
                            "import runpy, sys; sys.path.insert(0, sys.argv[1]); "
                            "runpy.run_module('sia.commands', run_name='__main__')", str(TOP)],
-                          input=json.dumps(message, ensure_ascii=False), capture_output=True,
+                          input=raw_message, capture_output=True,
                           text=True, timeout=60)
 
 
 class Entry(unittest.TestCase):
+    def test_invalid_json_is_reported_as_unreadable(self):
+        for raw_message in ['{"argv": ["versions"]', '\ufeff{"argv": ["versions"]}']:
+            with self.subTest(raw_message=raw_message):
+                r = run_entry(raw_message=raw_message)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(r.stdout.strip(), "内核给的数据读不出来。")
+                self.assertEqual(r.stderr, "")
+
     def test_unknown_command_is_explained_plainly_and_exits_nonzero(self):
         r = run_entry("不存在的命令", "参数")
         self.assertNotEqual(r.returncode, 0)
@@ -79,21 +89,6 @@ class EveryCommandSurvivesBadData(unittest.TestCase):
                     self.assertNotIn("还没有任何版本", r.stdout)
 
 
-class CommandData(unittest.TestCase):
-    def test_registered_command_receives_empty_text_for_missing_or_null_cost(self):
-        from sia import commands
-        from unittest.mock import patch
-
-        def check_costs(args, data):
-            self.assertEqual([v["cost_usd"] for v in data["versions"]], ["", "", "0", "1.5"])
-            return 0
-
-        versions = [{}, {"cost_usd": None}, {"cost_usd": 0}, {"cost_usd": "1.5"}]
-        with patch.dict(commands.COMMANDS):
-            commands.command("check-costs")(check_costs)
-            self.assertEqual(commands.main({"argv": ["check-costs"], "data": {"versions": versions}}), 0)
-
-
 def run_with(versions):
     return run_entry("versions", versions=versions)
 
@@ -137,7 +132,14 @@ class VersionsCommand(unittest.TestCase):
                 self.assertEqual("第 1 版" in r.stdout, total > bad_count)
 
     def test_bad_versions_container_is_reported(self):
-        for data in [{"versions": "坏"}, "坏", [1], None]:
+        for versions in [{}, "", 0, False, "x", 3, {"a": 1}]:
+            with self.subTest(versions=versions):
+                r = run_with(versions)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stderr, "")
+                self.assertIn("版本列表格式不对，没法列出来。", r.stdout)
+                self.assertNotIn("还没有任何版本", r.stdout)
+        for data in ["坏", [1], None]:
             with self.subTest(data=data):
                 r = run_entry("versions", data=data)
                 self.assertEqual(r.returncode, 0, r.stderr)
@@ -156,6 +158,10 @@ class VersionsCommand(unittest.TestCase):
             "| a | b |\n|---|---|\n| 1 | 2 |\n真正的话": "真正的话",
             "a | b\n--|--\n正文": "a | b",
             "## 为什么\n慢\n## 改了什么：加了命令": "加了命令",
+            "## 改了什么不重要\n废话\n## 改了什么\n真的": "真的",
+            "先说背景\n## 改了什么？\n真的": "真的",
+            "先说背景\n## 改了什么（本版）\n真的": "真的",
+            "先说背景\n## 改了什么 (本版): 真的": "真的",
             "## 改了什么\n\n## 其他\n别的": "别的",
             "## 为什么\n慢\n## 改了什么\n加了命令。\n其他": "加了命令。",
             "## 为什么\n- **改了什么**：不对\n## 改了什么\n对。": "对。",
@@ -164,7 +170,7 @@ class VersionsCommand(unittest.TestCase):
         for summary, expected in cases.items():
             with self.subTest(summary=summary):
                 out = run_with([version(1, summary=summary)]).stdout
-                self.assertIn(f"这一版改了什么：{expected}", out)
+                self.assertIn(f"  这一版改了什么：{expected}\n", out)
                 self.assertNotIn("#", out)
                 self.assertNotIn("**", out)
                 self.assertNotIn("顺便", out)
@@ -196,6 +202,13 @@ class VersionsCommand(unittest.TestCase):
                 self.assertIn("第 2 版（现在", r.stdout)
         self.assertIn("花了 12.35 美元", run_with([version(1, cost_usd="12.345")]).stdout)
         self.assertIn("花了不到 0.01 美元", run_with([version(1, cost_usd="0.004")]).stdout)
+
+    def test_missing_cost_is_reported_as_unknown(self):
+        v = version(1)
+        del v["cost_usd"]
+        r = run_with([v])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("这一版花费不详", r.stdout)
 
     def test_only_one_version_is_marked_running(self):
         out = run_with([version(1, current=True), version(2, current=True)]).stdout
