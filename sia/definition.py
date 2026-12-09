@@ -15,7 +15,8 @@
   任何 Line 复用都成立；只对这条 Line 成立的要求写在这里。只能写在引用了 Station 的智能体节点上（没写 station 或
   引用的站不存在都报错）。合起来的结果用 effective_criteria 取：先通用层，后这条 Line 加的，并标明各自来自哪一层；
   sia lines 的显示和非默认 Line 节点的提示词都用它。
-- brief：智能体节点的角色说明（可省略）。
+- brief：智能体节点的角色说明（可省略）。没写 brief 时，同目录有同名角色文件（foo.json 配 foo.roles.json）就取节点 role
+  对应的角色提示词；节点最终的说明 = 角色定义 + Station 通用要求 + Line 加的要求（workflow._enter），角色文件缺这个角色在入口报错。
 - reject_to / max_reworks：智能体节点审不过时指名退回到哪一步、最多退回几次（可省略，写 max_reworks 必须写 reject_to）。
   写了 reject_to 就必须写 max_reworks，且不小于 1；写了 max_reworks 必须写 reject_to。
   reject_to 必须是本节点的严格上游（沿 needs 能走到）。来源：LoopForge 的 rejectTo / maxReworks，见研究记录的来源表。
@@ -39,6 +40,14 @@ skills 是收尾里可请求的技能名（只看这份名单，不按角色放�
 没有前驱的站只能要 Line 自带的 request）；审查类的站不能和它审的站（前驱或 reject_to 目标）是同一个 Station。
 只有写了 station 的节点参与这些校验。
 
+Deliverable 的约定（#199）：一条 Line 的 Deliverable 是它的尾节点（没有别的节点依赖它的智能体节点）声明的产物，
+一份 Markdown 文本：节点在 .sia/result.json 的 {"artifacts": {产物名: "全文"}} 里交出，同时写到工作区的同名文档
+（product-delivery 是 delivery.md）。Line 正常做完时，运行的结束摘要（done.summary）后面附上它的全文，需求方看到的就是这份；
+中间产物（requirement、design、review）是支撑材料，不算 Deliverable。没有声明产物的尾节点（如默认 Line，
+Deliverable 是换上的新版本）不附。内容要求写在尾节点引用的 Station 的 criteria 里（delivery-summary：验收结论、待确认问题、
+已知限制、交付物清单），程序不检查正文格式。这份约定只覆盖“Deliverable 是一份文档”的 Line；检查、交付怎样对待
+不是候选版本的 Deliverable 需要内核配合，见 docs/research/second-line.md。
+
 取舍（不做的事）：
 - 脚本节点：不做。节点里能跑的东西由实例自己决定，不在定义里再开一条执行路径；续单见 #36。
 - 子流程：不做。定义是一张平的图，嵌套留到有真实需求时；续单见 #36。
@@ -50,7 +59,7 @@ skills 是收尾里可请求的技能名（只看这份名单，不按角色放�
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from sia import role as rolelib
@@ -99,6 +108,7 @@ class Definition:
     after: tuple = ()  # 节点都做完之后由内核依次做的站
     wrapup: Wrapup | None = None  # 通过（或按不通过收尾）之后的收尾；没写就没有
     purpose: str = ""  # 一句话用途；没写就是空
+    roles: tuple = ()  # 同名角色文件里的角色：((角色名, 提示词), ...)；由 load 填，从消息里 parse 的定义没有
 
 
 def _str_list(node: dict, key: str, where: str) -> tuple:
@@ -373,21 +383,35 @@ def check_executable(defn: Definition) -> None:
                               "运行时不会按它退回")
 
 
-def check_roles_wired(defn: Definition, path: str) -> None:
-    """同目录有同名角色文件（foo.json 配 foo.roles.json）、而智能体节点没写 brief 时报错：
-    角色文件还没接进 workflow，这样跑起来智能体只拿到角色名、拿不到角色提示词（静默失效）。"""
+def _roles_file(path: str) -> Path:
     p = Path(path)
-    if not p.with_name(p.stem + ".roles.json").exists():
+    return p.with_name(p.stem + ".roles.json")
+
+
+def check_roles_wired(defn: Definition, path: str) -> None:
+    """同目录有同名角色文件（foo.json 配 foo.roles.json）时，没写 brief 的智能体节点按它的角色取角色提示词
+    （workflow._enter）；角色文件读不了、或缺这个角色，智能体就只拿到角色名，所以在入口报错。"""
+    f = _roles_file(path)
+    bare = [n for n in defn.nodes if n.kind == "agent" and not n.brief]
+    if not f.exists() or not bare:
         return
-    bad = [n.id for n in defn.nodes if n.kind == "agent" and not n.brief]
-    if bad:
-        raise DefinitionError(f"节点 {', '.join(bad)} 没写 brief，而同目录有 {p.stem}.roles.json；"
-                              "角色文件还没接进运行时，这样智能体拿不到角色提示词。请给节点写 brief，或等角色文件接入")
+    try:
+        roles = rolelib.load(str(f))
+    except rolelib.RoleError as e:
+        raise DefinitionError(f"节点 {', '.join(n.id for n in bare)} 没写 brief，要按 {f.name} 取角色提示词，但它不合格：{e}") from e
+    missing = rolelib.missing_roles(Definition(defn.name, tuple(bare)), roles)
+    if missing:
+        raise DefinitionError(f"{f.name} 里没有角色：{', '.join(missing)}（节点没写 brief，要按角色文件取角色提示词）")
 
 
 def load(path: str) -> Definition:
     try:
         with open(path, encoding="utf-8") as f:
-            return parse(json.load(f))
+            defn = parse(json.load(f))
     except (OSError, json.JSONDecodeError) as e:
         raise DefinitionError(f"读不了定义文件 {path}：{e}") from e
+    try:
+        roles = tuple((r.name, r.prompt) for r in rolelib.load(str(_roles_file(path))).values())
+    except rolelib.RoleError:
+        roles = ()  # 没有或不合格的角色文件由 check_roles_wired 在入口报告（只在有节点要用它时）
+    return replace(defn, roles=roles)
