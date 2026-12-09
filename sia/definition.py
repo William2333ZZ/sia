@@ -85,9 +85,9 @@ class DefinitionError(ValueError):
     """node：出问题的节点 id；where：不属于某个节点时的位置（如 wrapup）；fix：具体怎么改。
     sia lines check 靠这三项把 parse 的拒绝讲成“哪一站、什么问题、怎么改”，规则只在 parse 里写一遍。"""
 
-    def __init__(self, msg: str, node: str = "", fix: str = "", where: str = ""):
+    def __init__(self, msg: str, node: str = "", fix: str = "", where: str = "", nodes: tuple = ()):
         super().__init__(msg)
-        self.node, self.fix, self.where = node, fix, where
+        self.node, self.fix, self.where, self.nodes = node, fix, where, tuple(nodes)  # nodes：问题涉及的多个节点 id
 
 
 @dataclass(frozen=True)
@@ -210,14 +210,29 @@ def _parse_node(raw, i: int, lib: dict, seen) -> Node:
                 reject_to, max_reworks, sname, reviews, params, extra_criteria)
 
 
+def _top_key_errors(obj: dict) -> list:
+    """顶层不认识的键：运行时也拒绝（写错的 afterr 之类不能悄悄不生效）。"""
+    errs = []
+    for k in obj:
+        if k not in TOP_KEYS:
+            close = difflib.get_close_matches(str(k), TOP_KEYS, n=1, cutoff=0.5)
+            hint = f"是不是写错了？应该是 {close[0]}，改成它" if close else "删掉它"
+            errs.append(DefinitionError(f"顶层有不认识的键：{k}（运行时会拒绝它）", where=f"顶层的“{k}”",
+                                        fix=f"{hint}（认的键：{'、'.join(TOP_KEYS)}）"))
+    return errs
+
+
 def collect(obj, library: dict | None = None, executable: bool = False):
     """(问题列表, Definition 或 None)：校验的规则只在这里写一遍，把能查到的问题一次收全（每条是带位置和改法的 DefinitionError）。
     每个节点、每项顶层设置各报它的第一个问题；某个节点本身不合格时，依赖它的检查先跳过（改好再查），不凭空多报。
     executable：再查运行时的限制（check_executable）。parse 取第一条抛出，sia lines check 把它们改写成大白话。"""
     lib = stationlib.default_library() if library is None else library
-    if not isinstance(obj, dict) or not isinstance(obj.get("nodes"), list) or not obj["nodes"]:
-        return [DefinitionError("定义必须是带非空 nodes 列表的对象", where="最外层", fix="照 sia lines new 生成的文件改")], None
     errs: list = []
+    if not isinstance(obj, dict) or not isinstance(obj.get("nodes"), list) or not obj["nodes"]:
+        if isinstance(obj, dict):  # 顶层键和 nodes 无关，先报（写错的 afterr 不用等 nodes 改好才看到）
+            errs.extend(_top_key_errors(obj))
+        errs.append(DefinitionError("定义必须是带非空 nodes 列表的对象", where="最外层", fix="照 sia lines new 生成的文件改"))
+        return errs, None
 
     def attempt(fn, *args):
         try:
@@ -226,12 +241,7 @@ def collect(obj, library: dict | None = None, executable: bool = False):
             errs.append(e)
             return None
 
-    for k in obj:  # 顶层不认识的键：运行时也拒绝（写错的 afterr 之类不能悄悄不生效）
-        if k not in TOP_KEYS:
-            close = difflib.get_close_matches(str(k), TOP_KEYS, n=1, cutoff=0.5)
-            hint = f"是不是写错了？应该是 {close[0]}，改成它" if close else "删掉它"
-            errs.append(DefinitionError(f"顶层有不认识的键：{k}（运行时会拒绝它）", where=f"顶层的“{k}”",
-                                        fix=f"{hint}（认的键：{'、'.join(TOP_KEYS)}）"))
+    errs.extend(_top_key_errors(obj))
     name = obj.get("name", "")
     if not isinstance(name, str):
         errs.append(DefinitionError("name 必须是字符串", where="name", fix="写成 \"name\": \"my-line\""))
@@ -567,10 +577,12 @@ def check_roles_wired(defn: Definition, path: str) -> None:
     try:
         roles = rolelib.load(str(f))
     except rolelib.RoleError as e:
-        raise DefinitionError(f"节点 {', '.join(n.id for n in bare)} 没写 brief，要按 {f.name} 取角色提示词，但它不合格：{e}", where=f"角色文件 {f.name}", fix="照 sia/definitions/product-delivery.roles.json 的格式改，或给节点写 brief") from e
+        raise DefinitionError(f"节点 {', '.join(n.id for n in bare)} 没写 brief，要按 {f.name} 取角色提示词，但它不合格：{e}", where=f"角色文件 {f.name}", fix="照 sia/definitions/product-delivery.roles.json 的格式改，或给节点写 brief",
+                              nodes=tuple(n.id for n in bare)) from e
     missing = rolelib.missing_roles(Definition(defn.name, tuple(bare)), roles)
     if missing:
-        raise DefinitionError(f"{f.name} 里没有角色：{', '.join(missing)}（节点没写 brief，要按角色文件取角色提示词）", where=f"角色文件 {f.name}", fix="在文件里加上这些角色，或给节点写 brief")
+        raise DefinitionError(f"{f.name} 里没有角色：{', '.join(missing)}（节点没写 brief，要按角色文件取角色提示词）", where=f"角色文件 {f.name}", fix="在文件里加上这些角色，或给节点写 brief",
+                              nodes=tuple(n.id for n in bare if n.role in missing))
 
 
 def load(path: str) -> Definition:

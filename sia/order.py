@@ -38,12 +38,6 @@ DEPENDENCY_NOT_LANDED = "dependency_not_landed"
 NO_LINE = "no_line"
 BAD_FORMAT = "bad_format"
 
-# 命令行退出码：Python 自己不会用 3（找不到模块、读不了脚本是 1 或 2），所以 3 只可能是“不能派”。
-EXIT_OK = 0
-EXIT_UNREADABLE = 2
-EXIT_NOT_DISPATCHABLE = 3
-NOT_DISPATCHABLE_HEADER = "还不能派："
-
 _REF = re.compile(r"#\d+")
 
 
@@ -75,7 +69,7 @@ class Judgement:
     def explain(self) -> str:
         if self.ok:
             return "可以派。"
-        return NOT_DISPATCHABLE_HEADER + "；".join(r.text for r in self.reasons)
+        return "还不能派：" + "；".join(r.text for r in self.reasons)
 
 
 def _is_strs(v) -> bool:
@@ -218,26 +212,26 @@ def judge(obj, lines: set | None = None) -> Judgement:
 
 
 def main(argv: list | None = None) -> int:
-    """命令行入口（须在仓库根目录运行）：python3 -m sia.order 草稿.json。可派退出 0，不能派退出 3（逐条列原因），读不了退出 2；退出 1 是 Python 自己没跑起来（如找不到模块）。"""
+    """命令行入口（须在仓库根目录运行）：python3 -m sia.order 草稿.json。可派退出 0，不能派退出 1（逐条列原因），读不了退出 2。"""
     import sys
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1:
         print("用法（在仓库根目录）：python3 -m sia.order <Order 草稿.json>", file=sys.stderr)
-        return EXIT_UNREADABLE
+        return 2
     try:
         with open(args[0], encoding="utf-8") as f:
             obj = json.load(f)
     except (OSError, ValueError) as e:
         print(f"读不了 Order 文件 {args[0]}：{e}", file=sys.stderr)
-        return EXIT_UNREADABLE
+        return 2
     j = judge(obj)
     if j.ok:
         print(j.explain())
         return 0
-    print(NOT_DISPATCHABLE_HEADER)
+    print("还不能派：")
     for r in j.reasons:
         print(f"- [{r.code}] {r.text}")
-    return EXIT_NOT_DISPATCHABLE
+    return 1
 
 
 if __name__ == "__main__":

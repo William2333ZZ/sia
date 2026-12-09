@@ -235,9 +235,7 @@ class CliTest(unittest.TestCase):
         bad["acceptance"] = []
         bad["line"] = {"name": "no-such-line", "reason": "x"}
         r = self._run(json.dumps(bad))
-        self.assertEqual(r.returncode, order.EXIT_NOT_DISPATCHABLE)
-        self.assertEqual(order.EXIT_NOT_DISPATCHABLE, 3)
-        self.assertTrue(r.stdout.startswith(order.NOT_DISPATCHABLE_HEADER))
+        self.assertEqual(r.returncode, 1)
         self.assertIn(order.NO_ACCEPTANCE, r.stdout)
         self.assertIn(order.NO_LINE, r.stdout)
 
@@ -246,8 +244,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("python3 -m sia.order", text)
         self.assertNotIn("`python -m sia.order", text)
         self.assertIn("仓库根目录", text)
-        self.assertNotIn(order.NOT_DISPATCHABLE_HEADER, text)  # 不再靠认输出头区分
-        self.assertIn(f"{order.EXIT_NOT_DISPATCHABLE} 表示不能派", text)
+        self.assertIn("还不能派：", text)
 
     def test_outside_root_has_no_not_dispatchable_marker(self):
         import os
@@ -257,15 +254,10 @@ class CliTest(unittest.TestCase):
             p = Path(d) / "draft.json"
             p.write_text("{}", encoding="utf-8")
             env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-            probe = subprocess.run([sys.executable, "-I", "-c", "import sia"], capture_output=True, cwd=d, env=env)
-            if probe.returncode == 0:  # 解释器自己的 site-packages/.pth 装过 sia（如 pip install -e）：-I 挡不住，前提不成立
-                self.skipTest("这个环境在目录外也能 import sia，无法构造“找不到模块”")
-            # -I：隔离模式，忽略 PYTHONPATH、用户 site-packages；当前目录也不入 sys.path
-            r = subprocess.run([sys.executable, "-I", "-m", "sia.order", str(p)], capture_output=True, text=True,
+            r = subprocess.run([sys.executable, "-m", "sia.order", str(p)], capture_output=True, text=True,
                                cwd=d, env=env)
         self.assertEqual(r.returncode, 1)
-        self.assertNotEqual(r.returncode, order.EXIT_NOT_DISPATCHABLE)
-        self.assertNotIn(order.NOT_DISPATCHABLE_HEADER, r.stdout)
+        self.assertNotIn("还不能派：", r.stdout)
         self.assertIn("No module named", r.stderr)
 
     def test_unreadable_file(self):
