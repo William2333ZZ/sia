@@ -197,6 +197,14 @@ class BootstrapAcceptance(unittest.TestCase):
         goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
         self.assertIn("2026-12-10）：第一次闭环发生（#402）", goal)
 
+    def test_b2_10_how_to_check_matches_check(self):
+        """B2.10“怎么查”与检查一致：按 B2.9 标准查新数据内容，读不到上一轮条数报不满足。"""
+        line = next(c[3] for c in conditions() if c[0] == "B2.10")
+        how = line.split("怎么查：", 1)[1].split("现在：", 1)[0]
+        for k in ("非空的案例列表", "source_run_status", "blocked_by", "status",
+                  "读不到就报不满足（不再按 4 算）"):
+            self.assertIn(k, how)
+
 
 if __name__ == "__main__":
     unittest.main()
