@@ -223,10 +223,17 @@ def show_board(args, data):
 @command("lines")
 def show_lines(args, data):
     """用大白话讲现有的 Line 和 Station：不带名字列全部，带名字讲清一条 Line。只读。"""
-    from sia import lines
+    from sia import linedesign, lines
     if not args:
         print(lines.render_all())
         return 0
+    if args[0] in ("check", "new"):  # 子命令；Line 真叫这个名字时用 sia lines <名字>.json 也能讲
+        if len(args) != 2:
+            print("用法：sia lines check <定义文件路径>　或　sia lines new <名字>")
+            return 2
+        text, code = linedesign.check(args[1]) if args[0] == "check" else linedesign.new(args[1])
+        print(text)
+        return code
     text, code = lines.render_one(" ".join(args))
     print(text)
     return code
