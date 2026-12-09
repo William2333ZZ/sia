@@ -483,25 +483,44 @@ class Shell(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse((self.home.kernel / "guard" / "stopped").exists())
 
-    def test_stop_waits_for_a_look_in_progress_and_ends_processes_before_touching_the_heartbeat(self):
+    def test_stop_marks_first_does_not_wait_forever_for_the_lock_and_removes_the_heartbeat_last(self):
         from guard import __main__ as shell
         p = shell.Paths(self.home.path)
         p.dir.mkdir(parents=True, exist_ok=True)
         beat = self.home.kernel / "state" / "dispatcher-heartbeat"
         beat.write_text("")
-        with open(p.own_lock, "a") as held:                                # 一次检查正占着锁
+        with open(p.own_lock, "a") as held:                                # 一次检查卡住了，一直占着锁
             fcntl.flock(held, fcntl.LOCK_EX)
+            started = time.monotonic()
             proc = subprocess.Popen([sys.executable, str(GUARD), "stop", "--home", str(self.home.path)],
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            time.sleep(1.0)
-            self.assertIsNone(proc.poll())                                 # 等着，不抢
+            deadline = time.monotonic() + 5
+            while not p.stopped.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(p.stopped.exists())                            # 标记最先写，不等锁
+            self.assertIsNone(proc.poll())                                 # 先等一会儿锁
             self.assertTrue(beat.exists())
-        self.assertEqual(proc.wait(timeout=30), 0, proc.stdout.read())
+            self.assertEqual(proc.wait(timeout=40), 0, proc.stdout.read()) # 等不到也照停，不会一直卡着
+            self.assertLess(time.monotonic() - started, shell.STOP_LOCK_WAIT_SECONDS + 15)
         self.assertFalse(beat.exists())
         self.assertTrue(p.stopped.exists())
         source = (GUARD / "__main__.py").read_text()
         body = source[source.index("def cmd_stop"):source.index("def cmd_resume")]
+        self.assertLess(body.index("p.stopped"), body.index("LOCK_NB"))                 # 先写标记，再拿锁
         self.assertLess(body.index("end_processes("), body.index("heartbeat.unlink"))   # 先杀，确认死了，再删心跳
+
+    def test_stop_still_ends_everything_when_the_mark_cannot_be_written(self):
+        from guard import __main__ as shell
+        p = shell.Paths(self.home.path)
+        p.dir.mkdir(parents=True, exist_ok=True)
+        beat = self.home.kernel / "state" / "dispatcher-heartbeat"
+        beat.write_text("")
+        p.stopped.mkdir()                                                  # 标记的位置被一个目录占了：写不进去
+        (p.stopped / "x").write_text("")
+        r = self.home.guard("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(beat.exists())
+        self.assertIn("没写成", r.stdout)
 
     def test_someone_else_switching_in_the_meantime_wins(self):
         # 看护程序要回退的那一刻，当前那份已经不是它以为的那份：不动。

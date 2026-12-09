@@ -175,7 +175,7 @@ class Refused(Case):
 
     def test_a_summary_too_long_for_a_pr_is_refused_outright(self):
         # 每一行、总行数都在把关的上限以内，但加起来超过 GitHub 的 PR 正文上限：直接拒并说明，不进“开 PR 失败、暂停、再试”的循环。
-        big = ADDED + "".join(f"# {i:04d} " + "x" * 250 + "\n" for i in range(400))
+        big = ADDED + "".join(f"# {i:04d} " + "x" * 140 + "\n" for i in range(500))
         self.start({"tests/test_added.py": big})
         self.serve()
         a = self.run_()
@@ -606,6 +606,8 @@ class PureParts(unittest.TestCase):
                     {"id": "x", "status": "ok"}, [["id", "status"]], [{"id": "x" * 500, "status": "ok"}]):
             f.write_text(json.dumps(bad))
             self.assertIsNone(kernel_flow._rows(box, "added.json"), bad)
+        f.write_text("[" * 100_000 + "]" * 100_000)                # 嵌套太深：不让进程带着 traceback 死
+        self.assertIsNone(kernel_flow._rows(box, "added.json"))
         f.write_text("[" + ",".join(['{"id": "a.b", "status": "ok"}'] * 200_000) + "]")   # 太大
         self.assertIsNone(kernel_flow._rows(box, "added.json"))
         log = box / "big.out"
@@ -618,12 +620,39 @@ class PureParts(unittest.TestCase):
         rows = [(100, 1, "Thu Dec 10 10:00:00 2026", 100, "ours")]
         known, groups = {100: "Thu Dec 10 10:00:00 2026", 400: "Thu Dec 10 10:00:01 2026"}, {100, 400}
         kernel_flow._adopt(known, groups, rows, since=0.0)
-        self.assertEqual(groups, {100})
+        self.assertEqual(groups, {100})                  # 没有任何进程还带着 400 这个组号：丢掉
+        # 带头的没了，但组里还有进程：组留着，组里（检查开始之后启动的）孤儿认得回来
+        known, groups = {100: "Thu Dec 10 10:00:00 2026", 400: "Thu Dec 10 10:00:01 2026"}, {100, 400}
+        kernel_flow._adopt(known, groups, [*rows, (402, 1, "Thu Dec 10 10:00:02 2026", 400, "orphan")], since=0.0)
+        self.assertIn(402, known)
+        self.assertEqual(groups, {100, 400})
+        known, groups = {100: "Thu Dec 10 10:00:00 2026"}, {100}
         rows.append((400, 1, "Thu Dec 10 11:00:00 2026", 400, "someone else, same number"))
         rows.append((401, 400, "Thu Dec 10 11:00:01 2026", 400, "their child"))
         kernel_flow._adopt(known, groups, rows, since=0.0)
         self.assertNotIn(401, known)
         self.assertEqual(groups, {100})
+
+    def test_orphans_of_a_group_whose_leader_has_exited_are_still_found(self):
+        # 子进程另起会话、再生一个孩子、自己退出：孩子被系统收养，父进程查不到了，只剩进程组号能认。
+        import sys, time, types
+        marker = f"kflow-orphan-{os.getpid()}"
+        script = ("import os, subprocess, sys, time\n"
+                  "if os.fork() == 0:\n"
+                  "    os.setsid()\n"
+                  f"    subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)  # {marker}'])\n"
+                  "    time.sleep(2.5)\n"
+                  "    os._exit(0)\n"
+                  "time.sleep(300)\n")
+        self.addCleanup(lambda: subprocess.run(["pkill", "-9", "-f", marker], capture_output=True))
+        scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-korphan-")))
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        k = types.SimpleNamespace(_stop_requested=lambda: False)
+        kind, _ = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 6.0, lambda: 999.0,
+                                   {"PATH": "/usr/bin:/bin"})
+        self.assertEqual(kind, "timeout")
+        time.sleep(0.5)
+        self.assertEqual(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout, "")
 
     def test_a_reused_pid_is_not_mistaken_for_a_parent(self):
         # 记下的父进程号被别的进程用了（开始时间对不上）：它的孩子不算我们的。

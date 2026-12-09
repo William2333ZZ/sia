@@ -122,9 +122,9 @@ def main(argv: list[str]) -> int:
     elif args.cmd in ("answer", "accept", "reject"):
         code, report = kernel.reply(args.number, args.cmd, args.text)
     else:
+        # `sia stop`：看护程序装着的话，先留下“已停”标记再停，免得它在中间把叫停当成崩溃去退回、重启。
+        note = kernels.guard_mark_stopped(kernel) if args.cmd == "stop" else ""
         code, report = getattr(kernel, args.cmd)()
-        if args.cmd == "stop":  # 看护程序装着的话留下“已停”标记，免得它把叫停当成崩溃去重启
-            note = kernels.guard_mark_stopped(kernel)
-            report = report + ("\n" + note if note else "")
+        report = report + ("\n" + note if note else "")
     print(report, flush=True)
     return code

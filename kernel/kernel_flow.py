@@ -515,8 +515,9 @@ def _adopt(known: dict[int, str], groups: set[int], rows: list, since: float) ->
       （父进程已经没了、被系统收养的，靠这个找回来）。
     命令行里写着什么不作数：用户自己的进程（比如 tail 一份日志）可能碰巧带着同一个路径。"""
     now = {pid: when for pid, _, when, _, _ in rows}
-    for leader in [g for g in groups if now.get(g) != known.get(g)]:
-        groups.discard(leader)  # 带头的没了（或者那个号已经是别的进程）：这个组号不再算我们的
+    alive = {pgid for _, _, _, pgid, _ in rows}
+    for gone in [g for g in groups if g not in alive]:
+        groups.discard(gone)  # 没有任何进程还带着这个组号了才丢：带头的先退出，组里的孤儿还得靠组号认
     grew = True
     while grew:
         grew = False
@@ -597,7 +598,7 @@ def _rows(root: Path, name: str) -> list[dict] | None:
     限大小（filelock.read_note），每一项的 id 和 status 都得是不长的字符串。有一处不对就整份不认。"""
     try:
         data = json.loads(_read_note(root, name))
-    except ValueError:
+    except (ValueError, RecursionError, MemoryError):  # 嵌套极深、极大的内容：按“读不了”算，不让进程死在这里
         return None
     ok = isinstance(data, list) and all(
         isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("status"), str)

@@ -4,6 +4,7 @@
     python3 <这个目录> stop    --home <SIA 主目录>   硬停机：不经任何 Kernel 代码，直接结束这个主目录的全部进程，
                                                      并留下“已停”标记：有它在，看护不回退、不重启任何东西
     python3 <这个目录> resume  --home <SIA 主目录>   撤掉“已停”标记，恢复看护（只有人运行这条命令才撤）
+                                                     停过之后（`stop` 或 `sia stop`），看护不再自动回退，要人运行它才恢复
     python3 <这个目录> status  --home <SIA 主目录>   看护程序现在记着什么、看到什么
     python3 <这个目录> install --home <SIA 主目录>   把自己复制到 <主目录>/kernel/guard/（人或外部会话运行）
     python3 <这个目录> launchd --home <SIA 主目录>   打印定时任务的配置（只打印，不安装）
@@ -277,24 +278,55 @@ def cmd_tick(p: Paths) -> int:
     return 0
 
 
+STOP_LOCK_WAIT_SECONDS = 10
+
+
 def cmd_stop(p: Paths) -> int:
-    # 占着看护自己的锁做（等正在进行的那一次检查做完，停机期间也不会有检查插进来）。
-    # 顺序：先留“已停”标记（之后的检查看到它就什么都不做）→ 结束进程、确认都没了 → 最后才拿掉心跳文件。
-    p.dir.mkdir(parents=True, exist_ok=True)
-    with open(p.own_lock, "a") as own:
-        fcntl.flock(own, fcntl.LOCK_EX)
+    # 顺序：先留“已停”标记（之后的检查看到它就什么都不做；写不成也照停）→ 等看护自己的锁，最多约 10 秒
+    # （让正在进行的那一次检查做完；等不到也照停，紧急停止不能卡在一把锁上）→ 结束进程、确认都没了 → 最后才拿掉心跳文件。
+    marked = True
+    try:
+        p.dir.mkdir(parents=True, exist_ok=True)
         _write(p.stopped, {"at": _now_text(), "by": "guard stop"})
+    except OSError:
+        marked = False
+    own = locked = None
+    try:
+        own = open(p.own_lock, "a")
+        deadline = time.monotonic() + STOP_LOCK_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(own, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.2)
+    except OSError:
+        pass
+    try:
         t = logic.stop_targets(_attempts(p), _ps(), str(p.home), os.getpid())
         end_processes(t["pids"], t["pgids"])
         deadline = time.monotonic() + TERM_WAIT_SECONDS
         while time.monotonic() < deadline and any(_alive(x) for x in (*t["pids"], *t["pgids"])):
             time.sleep(0.1)
         p.heartbeat.unlink(missing_ok=True)
+    finally:
+        if own is not None:
+            own.close()
     n = len(t["pids"]) + len(t["pgids"])
-    _say(p, (f"硬停机：结束了这个主目录的 {n} 个进程或进程组（进程 {t['pids']}，智能体进程组 {t['pgids']}）。"
-             "尝试的现场都在；下次运行 sia 的任何命令时，它们会被记成“已叫停”，可以续做。" if n
-             else "硬停机：这个主目录没有在跑的进程。")
-         + "留下了“已停”标记：看护程序从现在起不回退、不重启任何东西，直到有人运行 resume。")
+    text = (f"硬停机：结束了这个主目录的 {n} 个进程或进程组（进程 {t['pids']}，智能体进程组 {t['pgids']}）。"
+            "尝试的现场都在；下次运行 sia 的任何命令时，它们会被记成“已叫停”，可以续做。" if n
+            else "硬停机：这个主目录没有在跑的进程。")
+    text += ("留下了“已停”标记：看护程序从现在起不回退、不重启任何东西，直到有人运行 resume。" if marked
+             else "注意：“已停”标记没写成，看护程序下一次检查可能把派活重新启动；请查 " + str(p.stopped) + "。")
+    if not locked:
+        text += "（没等到看护自己的锁，没有等正在进行的那一次检查做完就停了。）"
+    try:
+        _say(p, text)
+    except OSError:
+        print(text, flush=True)
     return 0
 
 

@@ -280,11 +280,63 @@ class FileShape(Case):
         self.edit_query("\n\n# 中文注释：照常\nX = '中文字符串，全角标点也行'\n")
         self.assertEqual(self.gate(), [])
 
+    def test_only_listed_characters_are_allowed_even_inside_strings_and_comments(self):
+        # 第四轮审查列的隐形、仿冒字符：黑名单堵不完，改成白名单。
+        for cp in (0x3164, 0x115F, 0x1160, 0xFFA0, 0x2800, 0x034F, 0x17B4, 0xFE0F, 0xE0101, 0xFF02, 0xFF03,
+                   0x3000, 0xFF1F, 0x00E9, 0x0430, 0x1F600):
+            for extra in (f"\n\nX = 'a{chr(cp)}b'\n", f"\n\n# a{chr(cp)}b\n"):
+                with self.subTest(cp=hex(cp), extra=extra[:6]):
+                    self.edit_query(extra)
+                    self.assertRejected("kernel/query.py", "许可范围")
+            write(self.cand, {"tests/test_new.py": NEW_TEST + f"\n# a{chr(cp)}b\n"})
+            self.edit_query("")
+            self.assertRejected("tests/test_new.py", "许可范围")
+            (self.cand / "tests/test_new.py").unlink()
+        allowed = "中文字、标点。逗号，冒号：分号；括号（）引号“”‘’破折号——省略号……书名号《》"
+        self.edit_query(f"\n\n# {allowed}\nX = '{allowed}'\n")
+        self.assertEqual(self.gate(), [])
+
+    def test_things_hidden_far_to_the_right_or_behind_a_semicolon_are_refused(self):
+        self.assertLessEqual(kernel_line.MAX_REVIEW_LINE_CHARS, 160)
+        for extra, why in (("\n\nx = 1" + " " * 100 + "; X = 2\n", "空格"),
+                           ("\n\nx = 1      # 远处\n", "空格"),
+                           ("\n\nY = 'a      b'\n", "空格"),
+                           ("\n\nx = 1\t\t# tab\n", "空格"),
+                           ("\n\nx = 1; X = 2\n", "分号"),
+                           ("\n\ndef f():\n    a = 1; return a\n", "分号"),
+                           ("\n\nX = '" + "x" * 160 + "'\n", "太长")):
+            with self.subTest(extra=extra[:30]):
+                self.edit_query(extra)
+                self.assertRejected(why)
+        write(self.cand, {"tests/test_new.py": NEW_TEST + "\nx = 1      # far\n"})
+        self.edit_query("")
+        self.assertRejected("tests/test_new.py", "空格")
+        (self.cand / "tests/test_new.py").unlink()
+        # 原来就有的对齐注释不挡路：只管这次新写的行
+        aligned = QUERY + "\n\nA = 1          # 原来就这样对齐\n"
+        (self.base / "kernel/query.py").write_text(aligned)
+        (self.cand / "kernel/query.py").write_text(aligned + "\n\nB = 2  # ok; 字符串和注释里的分号不算\n")
+        self.assertEqual(self.gate(), [])
+
+    def test_the_whole_edited_file_is_shown_with_line_numbers(self):
+        self.edit_query("\n\ndef one():\n    return 1\n")
+        lines = kernel_line.review_lines(self.base, self.cand)
+        text = "\n".join(lines)
+        self.assertIn("改后的全文", text)
+        total = len((self.cand / "kernel/query.py").read_text().split("\n"))
+        numbered = [line for line in lines if line[:4].strip().isdigit() and line[4:6] == "| "]
+        self.assertEqual(len(numbered), total)
+        self.assertIn("   1| " + QUERY.split("\n")[0], lines)
+        self.assertTrue(any(line.endswith("| def one():") for line in numbered))
+        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        text = "\n".join(kernel_line.review_lines(self.base, self.cand))
+        self.assertEqual(text.count("改后的全文"), 1)        # 新文件本来就是全文，不重复列
+
     def test_a_line_that_would_not_show_in_full_is_refused(self):
         # 给人看之前 < 和 & 会展开：一行开头放一串 <，后面的代码就会被挤出显示的上限。按展开之后的长度算，超了就拒。
-        self.edit_query("\n\nX = '" + "<" * 80 + "'; Y = 2\n")
+        self.edit_query("\n\nX = ['" + "<" * 50 + "', 2]\n")
         self.assertRejected("太长")
-        self.edit_query("\n\nX = '" + "<" * 20 + "'\n")
+        self.edit_query("\n\nX = '" + "&" * 20 + "'\n")
         self.assertEqual(self.gate(), [])
 
     def test_text_shown_to_people_keeps_odd_characters_visible(self):
@@ -374,7 +426,8 @@ class ShapeCheck(Case):
 
     def test_three_argument_type_and_new_builtin_calls_are_refused(self):
         for body in ("T = type('T', (), {})", "print(a)", "chr(65)", "dir(a)", "super(a)", "bytes(a)", "map(str, a)",
-                     "help(a)", "object()"):
+                     "help(a)", "object()", "p = print", "x = [open][0]", "y = {'f': chr}", "return type",
+                     "type(*a)", "type(**a)", "type(a, *a)"):
             with self.subTest(body=body):
                 self.edit_query(f"\n\ndef f(a=None):\n    {body}\n")
                 self.assertRejected("kernel/query.py", "新增")
@@ -385,6 +438,8 @@ class ShapeCheck(Case):
         (self.base / "kernel/query.py").write_text(QUERY)
         self.edit_query("\n\ndef f(a):\n    while True:\n        raise SystemExit\n")
         self.assertEqual(self.gate(), [])               # 这两样不管（裁定）：留给人读
+        self.edit_query("\n\ndef f(a):\n    raise SystemExit from print\n")
+        self.assertRejected("新增")
 
     def test_ordinary_edits_in_the_shapes_already_there_pass(self):
         self.edit_query("\n\ndef count(kernel_dir, limit=10):\n"

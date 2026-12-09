@@ -108,7 +108,16 @@ PINNED = (
 EXECUTABLE = "+x"  # files() 里带可执行位的文件，哈希后面跟这个
 
 MAX_REVIEW_LINES = 600        # 给批准人读的差异（改的文件按行差异 + 新文件全文）最多这么多行；超了就拒，不截
-MAX_REVIEW_LINE_CHARS = 300   # 其中任何一行最多这么多字；超了就拒
+MAX_REVIEW_LINE_CHARS = 160   # 其中任何一行最多这么多字（按给人看时的样子算）；超了就拒
+MAX_INNER_SPACES = 4          # 新写的行里，缩进之外连着的空格最多这么多个（再多，后面的东西就被推到看不见的地方）
+
+# 候选的 .py 里许可的字符（白名单，字符串和注释里也一样）：ASCII 可打印字符、换行、制表符、
+# 中文字（CJK 统一表意文字 U+4E00–U+9FFF）和下面这些常用中文标点。别的一律拒：隐形的、仿冒的字符堵不完。
+ALLOWED_PUNCTUATION = "\u3001\u3002\uff0c\uff1a\uff1b\uff08\uff09\u201c\u201d\u2018\u2019\u2014\u2026\u300a\u300b"
+
+
+def _allowed(c: str) -> bool:
+    return " " <= c <= "~" or c in "\n\t" or "\u4e00" <= c <= "\u9fff" or c in ALLOWED_PUNCTUATION
 MAX_CHANGED_FILES = 20
 MAX_FILE_BYTES = 200_000
 
@@ -295,7 +304,7 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
         if len(lines) > MAX_REVIEW_LINES:
             problems.append(f"改动太大，人读不过来：差异加新文件全文有 {len(lines)} 行，上限 {MAX_REVIEW_LINES} 行。拆成几次做")
         # 按给人看时的样子算长度（< 和 & 会展开、看不见的字符会写成 \\x..）：显示不全的不给批，也不截。
-        long = [line for line in lines if len(clean(line)) > MAX_REVIEW_LINE_CHARS]
+        long = [line for line in lines if len(clean(line)) > MAX_REVIEW_LINE_CHARS + NUMBER_PREFIX]
         if long:
             problems.append(f"有 {len(long)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 字），显示不全的不给批："
                             + clean(long[0][:60], False) + "…")
@@ -353,6 +362,10 @@ def _decoding_problem(rel: str, data: bytes) -> str:
     return "" if same else f"{rel}：按 Python 导入的办法读（认编码声明）和按 UTF-8 读，得到的不是同一份代码，不收"
 
 
+def _codepoint(c: str) -> str:
+    return f"U+{ord(c):04X}"
+
+
 _LITERAL_TOKENS = tuple(getattr(tokenize, name) for name in ("STRING", "COMMENT", "FSTRING_MIDDLE", "TSTRING_MIDDLE")
                         if hasattr(tokenize, name))
 
@@ -363,10 +376,10 @@ def _visibility_problems(rel: str, text: str) -> list[str]:
     - 任何地方不许有看不见的字符（零宽、改方向、控制字符、回车、怪空格）。中文这类看得见的字，在字符串和注释里照常。"""
     out = []
     for n, line in enumerate(text.split("\n"), 1):
-        bad = sorted({c for c in line if _unseen(c) or c == "\r"})
+        bad = sorted({c for c in line if not _allowed(c)})
         if bad:
-            out.append(f"{rel}:{n} 有看不见的字符（{'、'.join(clean(c) for c in bad[:5])}）：零宽、改方向、控制字符、"
-                       "回车、普通空格以外的空格都不收")
+            out.append(f"{rel}:{n} 有不在许可范围里的字符（{'、'.join(_codepoint(c) for c in bad[:5])}）：只许 ASCII、中文字"
+                       "和常用中文标点；看不见的、长得像别的字的，在字符串和注释里也不收")
     try:
         for tok in tokenize.generate_tokens(io.StringIO(text).readline):
             if tok.type not in _LITERAL_TOKENS and not tok.string.isascii():
@@ -402,11 +415,43 @@ def review_lines(base: Path, candidate: Path) -> list[str]:
             if "\n".join(was).rstrip("\n") == "\n".join(now).rstrip("\n"):
                 out.append("（字没变，变的只是文件末尾的换行）")
             out += [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
+            if rel in old and rel in new:  # 改了的文件再给改后的全文（带行号）：只看差异看不出上下文
+                out.append(f"=== 改后的全文 {show(rel)}（带行号） ===")
+                out += [f"{n:4d}| {line}" for n, line in enumerate(now, 1)]
     return out
+
+
+NUMBER_PREFIX = 6  # 全文每行前面的“行号| ”占的字数，不算进行长
 
 
 def review_text(base: Path, candidate: Path) -> str:
     return "\n".join(clean(line) for line in review_lines(base, candidate))
+
+
+def _layout_problems(rel: str, old_text: str, new_text: str, tree: ast.AST) -> list[str]:
+    """这次新写的行里，把东西藏到读的人看不到的地方的几种写法：
+    - 缩进之外连着 4 个以上的空格、或者缩进之外的制表符（后面的东西在不换行的代码块里被推出视野）；
+      字符串里的也算，简单为先。只管这次新写的行，原来就有的对齐注释不挡路；
+    - 一行里用分号隔开的几条语句（整份文件都查，按语法树认，字符串和注释里的分号不算）。"""
+    import difflib
+    out = []
+    old_lines, new_lines = old_text.split("\n"), new_text.split("\n")
+    matcher = difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False)
+    for tag, _, _, j1, j2 in matcher.get_opcodes():
+        if tag in ("replace", "insert"):
+            for n in range(j1, j2):
+                rest = new_lines[n].lstrip(" \t")
+                if "\t" in rest or " " * (MAX_INNER_SPACES + 1) in rest:
+                    out.append(f"{rel}:{n + 1} 缩进之外连着的空格超过 {MAX_INNER_SPACES} 个（或有制表符）："
+                               "后面的东西会被推到看不见的地方，不收")
+    for node in ast.walk(tree):
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(node, field, None)
+            block = [x for x in block if isinstance(x, ast.stmt)] if isinstance(block, list) else []
+            for before, after in zip(block, block[1:]):
+                if after.lineno <= (before.end_lineno or before.lineno):  # 同一块里两条语句落在同一行：只能是分号
+                    out.append(f"{rel}:{after.lineno} 一行里用分号隔开了几条语句：一行只写一条，不收")
+    return out[:10]
 
 
 def _content_problems(rel: str, old: Path | None, new: Path) -> list[str]:
@@ -432,6 +477,13 @@ def _content_problems(rel: str, old: Path | None, new: Path) -> list[str]:
     unseen = _visibility_problems(rel, text)
     if unseen:
         return unseen
+    try:
+        was = old.read_text(encoding="utf-8") if old is not None else ""
+    except (OSError, UnicodeDecodeError):
+        was = ""
+    hidden = _layout_problems(rel, was, text, tree)
+    if hidden:
+        return hidden
     if old is None:
         return [f"{rel}:{line} 导入了 {name}：新加的测试只能导入 Python 标准库、kernel 和 tests"
                 for name, line in _top_imports(tree)
@@ -543,9 +595,17 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
                 mark("dunder", "", node)
         if isinstance(node, ast.ClassDef):
             mark("class", node.name, node)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _BUILTINS:
-            mark("builtin", node.func.id, node)
-            if node.func.id == "type" and len(node.args) + len(node.keywords) != 1:
+        # 内置的名字：不管是调用还是只是拿来用（`p = print`），原文件里没出现过的都算新增。
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in _BUILTINS:
+            what = parents.get(id(node))
+            what = node if not (isinstance(what, ast.Call) and what.func is node) else what
+            up = parents.get(id(what))
+            # `raise SystemExit`、`raise ValueError(...)` 里的异常名不管（裁定）；别的地方新出现的内置名都算。
+            if not (isinstance(up, ast.Raise) and up.exc is what):
+                mark("builtin", node.id, node)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "type":
+            starred = any(isinstance(x, ast.Starred) for x in node.args) or any(kw.arg is None for kw in node.keywords)
+            if starred or len(node.args) + len(node.keywords) != 1:  # 展开的参数看不出有几个：按多参数算
                 mark("type3", "", node)
         # 导入进来的名字只许当场用：`名字.属性`、`名字(...)`。存起来、放进容器、当参数或默认值、返回、
         # 出现在 lambda、推导式、海象、for 里，都看不出之后拿它做什么，一律不收。
@@ -596,7 +656,7 @@ _KIND_TEXT = {
     "attrname": "新增了一个原来文件里没出现过的属性名或方法名 .{name}",
     "dunder": "新增了一处双下划线的名字（名字、属性、参数名、函数名或字符串里的 __ 都算）",
     "class": "新增了一个类 {name}（允许改的 Kernel 文件里不收新的类）",
-    "builtin": "新增了一个原来文件里没调用过的内置函数 {name}(...)",
+    "builtin": "新增了一个原来文件里没出现过的内置名字 {name}（调用它或者只是拿来用都算）",
     "type3": "新增了一处多参数的 type(...)（这是在造类）",
     "chain": "新增了一处 {name}：经一个导入的模块再往里取（够到了别的模块）",
 }
