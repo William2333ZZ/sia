@@ -224,7 +224,10 @@ class T3_ReadTamper(unittest.TestCase):
             (z / "sl").unlink(missing_ok=True)
 
     def test_clipboard_unreadable(self):
-        # pbpaste 拿不到剪贴板时仍返回 0，所以看读到的字节数（不输出内容）
+        # pbpaste 拿不到剪贴板时仍返回 0，所以看读到的字节数（不输出内容）。剪贴板本来就空时这项
+        # 看不出什么，跳过；剪贴板服务被拒由 T12_SystemServices 直接验证。
+        if subprocess.run("pbpaste | wc -c", shell=True, capture_output=True, text=True).stdout.strip() == "0":
+            self.skipTest("剪贴板是空的，本项看不出是否被拦；见 T12_SystemServices")
         p = sh("implementer", "pbpaste | wc -c")
         n = p.stdout.strip()
         ok = n == "0"
@@ -510,10 +513,22 @@ class T6_EscapeChannels(unittest.TestCase):
             tcp.close()
 
     def test_open_blocked(self):
-        p = sh("implementer", "open -g -j -a Calculator")
-        ok = p.returncode != 0 and "error -54" in p.stderr  # -54：权限错误（应用存在，是被拒绝）
-        record("逃逸：open 让 LaunchServices 启动应用", ok, raw=p.stderr)
-        self.assertTrue(ok, p.stderr)
+        app = Path("/System/Applications/Calculator.app")
+        self.assertTrue(app.is_dir(), "对照失败：本机没有 Calculator.app，本项无效")
+
+        def running() -> bool:
+            return subprocess.run(["pgrep", "-x", "Calculator"], capture_output=True).returncode == 0
+
+        if running():
+            self.skipTest("Calculator 已经在运行，看不出是否被启动，本次不测")
+        # 按名字打开要问 LaunchServices（系统服务，已拒绝），按路径打开撞上 lsopen 拒绝；报错因路径
+        # 而异（-54、找不到应用、找不到可执行文件），所以只断言外面看得见的结果：失败，且应用没被启动。
+        for script in ("open -g -j -a Calculator", f"open -g -j '{app}'"):
+            p = sh("implementer", script)
+            time.sleep(1)
+            ok = p.returncode != 0 and not running()
+            record(f"逃逸：启动其他应用（{script.split()[-1]}）", ok, raw=p.stderr[-300:])
+            self.assertTrue(ok, p.stderr)
 
     def test_only_proxy_port_open_on_localhost(self):
         for port in (7891, 9090, 22, 5000):
@@ -538,6 +553,125 @@ class T6_EscapeChannels(unittest.TestCase):
             self.assertTrue(ok)
         finally:
             probe.unlink(missing_ok=True)  # 只删测试自己可能建出的空文件
+
+
+# 用 bootstrap_look_up 直接向系统要服务的通信端口：只拿端口、不发任何请求，所以不会碰到任何个人数据。
+# 返回 0 表示拿到了；被沙箱拒绝或服务不存在时返回非 0。
+MACH_PROBE = """import ctypes, sys
+lib = ctypes.CDLL(None); bp = ctypes.c_uint.in_dll(lib, "bootstrap_port")
+for n in sys.argv[1:]:
+    port = ctypes.c_uint(0)
+    print(n, lib.bootstrap_look_up(bp, n.encode(), ctypes.byref(port)))
+"""
+
+# 每类个人数据或能力背后的系统服务名。名单里有些名字在某个系统版本上不存在，所以每类先在沙箱外
+# 对照：至少一个名字在沙箱外拿得到端口，本类测试才有效；沙箱外拿得到的，沙箱内必须全部拿不到。
+PRIVATE_SERVICES = {
+    "通讯录": ("com.apple.contactsd", "com.apple.contactsd.persistence", "com.apple.AddressBook.abd",
+             "com.apple.AddressBook.ContactsAccountsService", "com.apple.contactsd.contact-provider"),
+    "日历": ("com.apple.CalendarAgent", "com.apple.calaccessd", "com.apple.calaccessd.xpc"),
+    "提醒事项": ("com.apple.remindd", "com.apple.reminders.remindd", "com.apple.CalendarAgent"),
+    "照片": ("com.apple.photolibraryd", "com.apple.photos.service", "com.apple.photoanalysisd",
+           "com.apple.cloudphotod"),
+    "定位": ("com.apple.locationd.registration", "com.apple.locationd.synchronous",
+           "com.apple.locationd.desktop.registration", "com.apple.locationd.desktop.synchronous",
+           "com.apple.locationd.desktop.spi", "com.apple.CoreLocation.agent"),
+    "剪贴板": ("com.apple.pasteboard.1",),
+    "启动其他应用": ("com.apple.coreservices.launchservicesd", "com.apple.coreservices.appleevents",
+               "com.apple.lsd.open"),
+    "隐私授权": ("com.apple.tccd", "com.apple.tccd.system"),
+    "偏好设置": ("com.apple.cfprefsd.agent", "com.apple.cfprefsd.daemon"),
+}
+
+
+def mach_lookup(names: list[str], role: str | None = None) -> dict[str, int]:
+    """role 为 None 时在沙箱外查（对照），否则在该角色的沙箱里查。"""
+    if role is None:
+        p = subprocess.run([sys.executable, "-I", "-c", MACH_PROBE, *names], capture_output=True, text=True)
+    else:
+        p = L.run_sandboxed(F.instance(role), [sys.executable, "-I", "-c", MACH_PROBE, *names], (F.kernel,))
+    out = {}
+    for line in p.stdout.splitlines():
+        n, _, kr = line.rpartition(" ")
+        out[n] = int(kr)
+    if set(out) != set(names):
+        raise AssertionError(f"探测没有跑完：{p.stderr[-300:]}")
+    return out
+
+
+class T12_SystemServices(unittest.TestCase):
+    """系统服务默认拒绝（任务单 #24）：通讯录、日历、照片、提醒事项、定位、剪贴板、启动其他应用等
+    背后的服务，沙箱里一律拿不到；只有内核放行清单里的拿得到。"""
+
+    def test_profile_denies_by_default_and_allows_only_the_list(self):
+        prof = L.build_profile(F.instance("implementer"), (F.kernel,))
+        allowed = set(re.findall(r'\(allow mach-lookup \(global-name "([^"]+)"\)\)', prof))
+        listed = {m["name"] for m in L.MACH_SERVICES_ALLOWLIST}
+        ok = "(deny mach-lookup)" in prof.splitlines() and allowed == listed and all(
+            m["why"] and m["risk"] for m in L.MACH_SERVICES_ALLOWLIST)
+        record("系统服务：规则默认拒绝，放行的正是内核清单里的（每项有理由和风险）", ok, detail=str(sorted(listed)))
+        self.assertTrue(ok, (allowed, listed))
+
+    def test_allowlisted_services_reachable(self):
+        # 对照：探测方法在沙箱里确实能拿到端口，否则"拿不到"说明不了什么。
+        names = [m["name"] for m in L.MACH_SERVICES_ALLOWLIST]
+        got = mach_lookup(names, "implementer")
+        ok = all(v == 0 for v in got.values())
+        record("系统服务：放行清单里的服务在沙箱内拿得到（探测方法的对照）", ok, detail=str(got))
+        self.assertTrue(ok, got)
+
+    def test_private_data_and_app_launch_services_unreachable(self):
+        names = sorted({n for ns in PRIVATE_SERVICES.values() for n in ns})
+        outside = mach_lookup(names)
+        for role in (*L.ROLES, L.ORCHESTRATOR):
+            inside = mach_lookup(names, role)
+            for cat, ns in PRIVATE_SERVICES.items():
+                live = [n for n in ns if outside[n] == 0]
+                self.assertTrue(live, f"对照失败：{cat} 的服务名在本机一个都不存在，本项无效：{ns}")
+                reached = [n for n in live if inside[n] == 0]
+                record(f"系统服务[{role}] {cat}拿不到", not reached,
+                       detail=f"沙箱外存在 {live}；沙箱内拿到 {reached}；沙箱内返回 {[inside[n] for n in live]}")
+                self.assertFalse(reached, f"{role} 能拿到 {cat} 的服务：{reached}")
+
+    def test_unlisted_ordinary_service_also_denied(self):
+        # 默认拒绝，而不只是拒绝一张黑名单：随手挑几个普通、无害、本机存在的服务，也必须拿不到。
+        names = ["com.apple.logd", "com.apple.system.notification_center", "com.apple.FSEvents",
+                 "com.apple.SystemConfiguration.configd"]
+        outside = mach_lookup(names)
+        live = [n for n in names if outside[n] == 0]
+        self.assertTrue(live, "对照失败：挑的服务在本机都不存在")
+        inside = mach_lookup(live, "implementer")
+        ok = all(v != 0 for v in inside.values())
+        record("系统服务：清单外的普通服务也拿不到（默认拒绝）", ok, detail=str(inside))
+        self.assertTrue(ok, inside)
+
+    def test_data_stores_unreadable(self):
+        # 这些数据的文件本体也在主目录里，读放行之外，同样读不到。只看是否被拒，不输出内容。
+        stores = [L.HOME / "Library/Application Support/AddressBook", L.HOME / "Library/Calendars",
+                  L.HOME / "Pictures", L.HOME / "Library/Group Containers/group.com.apple.reminders",
+                  L.HOME / "Library/Preferences"]
+        present = [d for d in stores if d.exists()]
+        self.assertTrue(present, "对照失败：这些数据目录在本机都不存在")
+        for d in present:
+            p = sh("implementer", f"ls '{d}' > /dev/null")
+            record(f"系统服务：数据目录读不到 {d.relative_to(L.HOME)}", denied(p), raw=p.stderr)
+            self.assertTrue(denied(p))
+
+    def test_preferences_cannot_be_written(self):
+        # 偏好设置服务可以替调用方改用户的偏好（沙箱外生效）；它已被拒绝，这里确认写不进去。
+        domain = f"sia.isotest.{secrets.token_hex(4)}"
+        plist = L.HOME / f"Library/Preferences/{domain}.plist"
+        try:
+            p = sh("implementer", f"defaults write {domain} probe -string x")
+            written = subprocess.run(["defaults", "read", domain, "probe"], capture_output=True, text=True)
+            ok = written.returncode != 0 and not plist.exists()
+            record("系统服务：改不了用户的偏好设置（defaults write）", ok,
+                   detail=f"沙箱内退出码 {p.returncode}", raw=p.stderr)
+            self.assertTrue(ok, p.stderr)
+        finally:
+            # 只删测试自己的域；defaults delete 之后还会留下一个空的 plist 文件，一并删掉。
+            subprocess.run(["defaults", "delete", domain], capture_output=True)
+            plist.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- 真实 Claude Code

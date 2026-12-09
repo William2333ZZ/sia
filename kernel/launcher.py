@@ -192,6 +192,27 @@ NETWORK_ALLOWLIST = (
 )
 PROXY_URL = NETWORK_ALLOWLIST[0]["proxy_url"]
 
+# 系统服务（mach / XPC）：默认一律拒绝，只放行下面这些（任务单 #24）。系统服务在沙箱外运行，
+# 能替调用方读写它管的数据（通讯录、日历、照片、定位、剪贴板、偏好设置），或启动别的应用；
+# 默认允许时实例可以借道。清单是实测得出的最小集合：从全部拒绝出发，逐项去掉后让 Claude Code
+# 登录并跑完小任务、gh、git（经 gh 取凭据）、python3、zsh 常用命令，坏了才放回（ADR-0006，#24）。
+# 增删必须同步更新 ADR-0006 并重跑 tests/test_isolation.py。
+MACH_SERVICES_ALLOWLIST = (
+    {
+        "name": "com.apple.SecurityServer",
+        "why": "钥匙串服务。Claude Code 从钥匙串取登录凭据，gh（以及经 gh 取凭据的 git）从钥匙串取 "
+               "GitHub 令牌；拒绝后 Claude Code 报未登录、gh 报 HTTP 401。",
+        "risk": "与钥匙串目录的读放行是同一件事（ADR-0010 已接受）：实例能读出允许免确认读取的条目、"
+                "列出条目名称，也可能经这个服务增删改条目（未实测，测试不碰真实钥匙串）。",
+    },
+    {
+        "name": "com.apple.trustd.agent",
+        "why": "证书校验服务。gh 用它校验 HTTPS 证书；拒绝后 gh 报 "
+               "x509: OSStatus -26276，访问不了 GitHub。",
+        "risk": "只做证书信任判断，不管用户数据。",
+    },
+)
+
 def _ancestors(p: Path) -> list[str]:
     out = []
     for a in [p, *p.parents]:
@@ -274,8 +295,10 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         # ---- 堵住"让沙箱外的进程替自己做事"的通道
         "(deny appleevent-send)",
         "(deny lsopen)",
-        # 剪贴板里常有用户私人内容（实测未加这条时沙箱内 pbpaste 能读到）。
-        '(deny mach-lookup (global-name "com.apple.pasteboard.1"))',
+        # 系统服务默认拒绝，只放行 MACH_SERVICES_ALLOWLIST（剪贴板、通讯录、日历、照片、提醒事项、
+        # 定位、启动应用、偏好设置等服务都在拒绝之列）。
+        "(deny mach-lookup)",
+        *(f'(allow mach-lookup (global-name {_q(m["name"])}))' for m in MACH_SERVICES_ALLOWLIST),
         "(deny network-outbound (remote unix-socket))",
         # 唯一放行的 unix 套接字：系统域名解析服务。不放行就解析不了域名、上不了网；
         # 它只回答域名查询，不能替调用方运行命令或读文件。
