@@ -1,0 +1,16 @@
+{
+  "name": "硬件方案评审",
+  "purpose": "把硬件需求与约束定型，写出方案，经独立评审（不通过退回方案设计，最多 2 次）后汇总成方案、器件清单和未决问题。",
+  "deliverable": "deliver",
+  "nodes": [
+    {"id": "clarify", "kind": "agent", "station": "requirement-clarify", "produces": ["requirement"],
+     "criteria": ["逐项写明指标、成本上限、功耗预算、尺寸限制、接口要求，每项带数值和单位", "数值缺失处列为待确认项，不要自行编造"]},
+    {"id": "design", "kind": "agent", "station": "solution-design", "needs": ["clarify"], "produces": ["design"],
+     "criteria": ["写出系统框图（文字或 ASCII 图），标明模块间接口", "关键器件选型逐个写明型号、理由和备选", "写明各项指标、成本、功耗、尺寸的估算依据", "列出风险（含单点风险、供货风险）和应对"]},
+    {"id": "review", "kind": "agent", "station": "review", "role": "独立评审", "needs": ["design"], "produces": ["review"],
+     "reject_to": "design", "max_reworks": 2,
+     "criteria": ["指出器件是否可采购（在产状态、交期、有无备选）", "核对指标、成本、功耗、尺寸是否自洽、是否满足需求", "指出单点风险和未被覆盖的风险"]},
+    {"id": "deliver", "kind": "agent", "station": "delivery-summary", "needs": ["review"], "produces": ["delivery"],
+     "criteria": ["汇总方案摘要、器件清单（型号、数量、用途）和未决问题"]}
+  ]
+}
