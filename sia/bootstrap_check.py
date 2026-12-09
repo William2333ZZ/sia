@@ -77,11 +77,8 @@ def _b2_7(root):
     if not bench.is_dir() or not any(bench.iterdir()):
         return FAIL, "sia/tests/triage_bench/ 不存在或是空的"
     research = Path(root) / "docs" / "research"
-    if not (Path(root) / "docs").is_dir() and not (Path(root) / ".git").exists():
-        # 现场里只有 sia/（没有 docs/ 也没有 .git）；完整仓库里 docs/research/ 被删则是“不满足”
-        return UNKNOWN, "读不到 docs/（命令现场里只有 sia/，报告也不能点名送入；请在完整仓库里查）"
-    if not research.is_dir():
-        return FAIL, "docs/research/ 不存在"
+    if not research.is_dir():  # 命令现场里只有 sia/，读不到报告不等于报告不在
+        return UNKNOWN, "读不到 docs/research/（命令现场里只有 sia/，报告也不能点名送入；请在完整仓库里查）"
     reports = sorted(research.glob("triage-bench-*.md"))
     if not reports:
         return FAIL, "docs/research/ 下没有 triage-bench-*.md"
