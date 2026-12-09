@@ -136,6 +136,12 @@ class Docs(unittest.TestCase):
                   "以仓库为准", "动到的文件数", "最多提 3 张"):
             self.assertIn(s, t)
 
+    def test_rule_6_splits_same_file_and_dependency(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        for s in ("互不依赖的，按第 9 条的排序只提排在前面的一张", "只提被依赖的那张"):
+            self.assertIn(s, t)
+        self.assertNotIn("或一张依赖同一批里另一张草稿的，只提被依赖", t)
+
     def test_goal_appendix_no_longer_says_policy_missing(self):
         t = self.read("docs", "goal.md")
         self.assertNotIn("decision-policy.md` 不存在", t)
