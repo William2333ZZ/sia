@@ -43,7 +43,6 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, claude_login, login_check, decision, filelock, launcher, limits, publish, version_flow, workflow_host, plan_usage
-from kernel import picking
 from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
                             summary_text)
 
@@ -493,9 +492,9 @@ class Kernel:
     def status(self) -> tuple[int, str]:
         self._recover()
         attempts = self._attempts()
-        queue = "\n".join(x for x in (self._queue_text(attempts), picking.status_line(self)) if x)
+        queue = self._queue_text(attempts)
         if not attempts:
-            return EXIT_OK, "\n\n".join(x for x in ("还没有任何尝试。", queue, self._gates_text()) if x).strip()
+            return EXIT_OK, "\n\n".join(["还没有任何尝试。", queue]).strip()
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
         text = summary_text(attempts)
         plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
@@ -521,20 +520,14 @@ class Kernel:
             cfg = limits.load(self.config_file)
         except limits.ConfigError as e:
             return EXIT_REFUSED, str(e)
-        held = sorted(gates.failure_streak(self, cfg.pause_after_failures))
-        picking_held = picking.waiting_for_a_person(self)  # 选活停下等人也是一道闸（ADR-0024）
-        if not held and not picking_held:
+        held = gates.failure_streak(self, cfg.pause_after_failures)
+        if not held:
             return EXIT_OK, "没有因为连续没做成而暂停的程序，不用恢复。"
-        gates.clear(self, held + ([picking.KIND] if picking_held else []))
-        for program in held + ([picking.KIND] if picking_held else []):
+        gates.clear(self, sorted(held))
+        for program in held:
             self.record.event("dispatch_unpaused", None, program=program)
-        said = []
-        if held:
-            names = "、".join(agents.plain(p) for p in held)
-            said.append(f"{names} 恢复派活了（连续没做成的次数从现在起重新数）。正在运行的 SIA 下一轮就会派。")
-        if picking_held:
-            said.append("SIA 恢复自己选活了（之前的几轮不再算）。队列空、又有空工位时会再起选活 Run。")
-        return EXIT_OK, "\n".join(said)
+        names = "、".join(agents.plain(p) for p in sorted(held))
+        return EXIT_OK, f"{names} 恢复派活了（连续没做成的次数从现在起重新数）。正在运行的 SIA 下一轮就会派。"
 
     def _queue_text(self, attempts: list[dict]) -> str:
         """并行时（#39）：几个工位在忙，已批准、还没有工位接走的工作项排着几项。并行数为 1 时不写。"""
@@ -921,8 +914,6 @@ class Kernel:
         return kind, result, time.monotonic() - started, inst.state_dir
 
     def _ask_orchestrator(self, a: dict, cfg: limits.KernelConfig, time_left) -> tuple[dict | None, str]:
-        if a.get("kind") == picking.KIND:  # 选活 Run 的下一步由内核定，不问编排方案（ADR-0024）
-            return picking.next_step(self, a)
         inst = self._new_instance(a, launcher.ORCHESTRATOR)
         code_root = inst.state_dir / "code"
         src = Path(_ctx(a).get("code_dir") or cfg.sia_code_dir or DEFAULT_SIA_CODE_DIR)

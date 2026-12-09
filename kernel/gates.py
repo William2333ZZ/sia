@@ -10,9 +10,6 @@
 
 同一张单反复没做成不在这里：没做成一次内核就撤下批准、加 sia-failed，不会自动重派（workflow_host.settle）。
 套餐读数只给人看，不参与这里的任何判断。
-
-SIA 自己选活（ADR-0024）停下等人也是这里的一道闸，名字是 "picking" 而不是哪家程序：该不该停由
-kernel/picking.py 判，怎么告诉决定方、怎么恢复（`sia unpause`）和上面两道一样。它不挡任何工位。
 """
 
 from __future__ import annotations
@@ -34,7 +31,6 @@ class Gate:
     why: str              # 大白话：哪道闸、依据的数字
     recover: str          # 大白话：怎样恢复
     until: float | None   # 到这个时间自动恢复；None 表示等决定方
-    what: str = ""        # 暂停的是什么；空着就是"给这家程序派新活"
 
 
 def _file(k):
@@ -60,12 +56,6 @@ def _update(k, key: str, change) -> None:
         data = _load(k)
         data[key] = change(dict(data.get(key, {})))
         filelock.replace_text(f, json.dumps(data, ensure_ascii=False))
-
-
-def ended_before_clear(k, name: str) -> set[str]:
-    """决定方上次恢复 name 这道闸之前就结束了的 Run：恢复之后不再算数。"""
-    at = _cleared(k).get(name, "")
-    return {e.get("attempt") for e in _ended(k)[0] if str(e.get("time", "")) <= at} if at else set()
 
 
 def clear(k, programs: list[str]) -> None:
@@ -141,10 +131,6 @@ def paused(k, cfg) -> dict[str, Gate]:
             program, "failures",
             f"用 {agents.plain(program)} 的最近 {n} 次 Run（第 {'、'.join(map(str, numbers))} 次）全都没做成",
             "看过原因后用 `sia unpause` 恢复派活", None))
-    from kernel import picking  # 这里才引：picking 要用上面的 Gate
-    g = picking.gate(k)
-    if g is not None:
-        out[g.program] = g
     return out
 
 
@@ -160,13 +146,7 @@ def blocked_slots(team, busy: set[int], capacity: int, gates: dict[str, Gate]) -
 
 
 def text(g: Gate) -> str:
-    what = g.what or f"给 {agents.plain(g.program)} 派新活"
-    return f"SIA 暂停{what}：{g.why}。正在做的照常做完。{g.recover}。"
-
-
-def resumed_text(program: str) -> str:
-    from kernel import picking
-    return "SIA 恢复自己选活了。" if program == picking.KIND else f"{agents.plain(program)} 恢复派活了。"
+    return f"SIA 暂停给 {agents.plain(g.program)} 派新活：{g.why}。正在做的照常做完。{g.recover}。"
 
 
 def status_lines(k, cfg) -> str:
