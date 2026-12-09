@@ -302,14 +302,13 @@ class QueryTest(VersionTestCase):
         self.assertEqual(rows[1].summary, "加了一条打招呼的命令")
         self.assertEqual(rows[1].cost_usd, "0.04")
         self.assertTrue(rows[1].installed_at)
-        self.assertEqual(set(json.loads(query.as_json(self.home.path))[0]), FIELDS)
 
     def test_follows_rollback(self):
         self.home.sia("rollback", "1")
         self.assertEqual([r.current for r in query.versions(self.home.path)], [True, False])
 
     def test_gives_no_file_locations(self):
-        text = query.as_json(self.home.path)
+        text = repr(query.versions(self.home.path))
         for leak in (str(self.home.path), "kernel/versions", "tree", "/"):
             self.assertNotIn(leak, text)
 
@@ -327,7 +326,7 @@ class QueryTest(VersionTestCase):
         # 接口上只有读，没有任何写操作。
         public = {n for n, v in vars(query).items()
                   if not n.startswith("_") and callable(v) and getattr(v, "__module__", "") == query.__name__}
-        self.assertEqual(public, {"versions", "as_json", "VersionInfo"})
+        self.assertEqual(public, {"versions", "VersionInfo"})
 
     def test_empty_home_gives_nothing_and_creates_nothing(self):
         empty = Home()
@@ -336,7 +335,7 @@ class QueryTest(VersionTestCase):
         self.assertEqual(list(empty.path.iterdir()), [])
 
     def test_does_not_expose_exam_limits_or_allowlists(self):
-        text = query.as_json(self.home.path)
+        text = repr(query.versions(self.home.path))
         for secret in ("per_attempt_usd", "total_usd", "limits", "allowlist", "behaviors", "selfcheck"):
             self.assertNotIn(secret, text)
 

@@ -5,6 +5,8 @@
 
 - 提问通道：实例把问题写到自己区域里的约定位置 `.sia/question.md` 后结束本轮；内核把问题
   经决定方通道（kernel/decision.py）转给决定方，再用 `--resume <会话>` 把回答交回同一会话。
+  决定方还没答复时（真实决定方），尝试停在"等决定方"，答复后续做；要决定方批准的内核操作同理，
+  续做时内核把那一步原样重做，之前已经做过的部分（例如已建的 issue）不重复做。
 - 锁定：决定方批准的工作项、规格、任务单都在内核存储里留一份锁定内容；动手方开工前，内核
   核对 GitHub 上的内容和锁定内容一致，不一致就不开工。锁定后要改，必须附理由并经决定方
   重新批准。第一级闸门期间，标成 ready-for-agent 必须经决定方批准。
@@ -84,7 +86,7 @@ def channel(k) -> github_channel.GitHubChannel:
     return github_channel.from_config(_raw_config(k), k.kernel_dir)
 
 
-def decision_maker(k) -> decision.FakeDecisionMaker:
+def decision_maker(k) -> decision.DecisionMaker:
     return decision.from_config(_raw_config(k), k.kernel_dir)
 
 
@@ -291,29 +293,43 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
         result = None
     extra["result"] = result if isinstance(result, dict) else None
     question = _take(zone, QUESTION_FILE)
-    if ending != "ok" or not question:
+    if ending != "ok" or not question or not question.strip():
         return extra
-    question = question.strip()
+    extra["question"] = question.strip()
     k.record.event("question_asked", a["id"], role=role, session=session, question=brief(question, 500))
-    item = c.get("item")
-    try:
-        answer = decision_maker(k).ask(question, f"工作项 #{item['number']}" if item else c["request"])
-    except ConfigError as e:
-        extra.update(ok=False, output=f"实例提了问题，但问题转不出去：{e}")
-        return extra
-    k.record.event("question_answered", a["id"], role=role, session=session, answer=brief(answer, 500))
-    extra.update(question=question, answer=answer)
-    return extra
+    return extra  # 回答由 pending_resume 去取（决定方可能要过一阵才答）
 
 
-def pending_resume(a: dict) -> dict | None:
-    """上一步是提问且已经有了回答：下一步由内核把回答交回同一会话，不问编排方案。"""
+def _key(a: dict, what: str) -> str:
+    """一项问题或批准请求的编号：续做时同一处得到同一个编号，决定方的答复才能对上。"""
+    return f"{a['id']}:{a.get('phase', 'work')}:{len(_ctx(a)['history'])}:{what}"
+
+
+def pending_resume(k, a: dict) -> dict | None:
+    """不问编排方案、由内核直接决定的下一步：
+    - 上一步等决定方批准的内核操作：原样重做（{"kernel": op}）；
+    - 上一步是提问：取决定方的回答（还没答复就抛 decision.Waiting），交回同一会话。"""
     c = _ctx(a)
+    if c.get("pending_op"):
+        return {"kernel": c["pending_op"]}
     if not c["history"]:
         return None
     last = c["history"][-1]
-    if "answer" not in last or last.get("resumed"):
+    if "question" not in last or last.get("resumed"):
         return None
+    if "answer" not in last:
+        item = c.get("item")
+        context = f"工作项 #{item['number']}" if item else brief(c["request"], 200)
+        try:
+            # 编号按提问那一步算（不是按现在的历史长度），所以用提问时的位置。
+            answer = decision_maker(k).ask(last["question"], context,
+                                           f"{a['id']}:{a.get('phase', 'work')}:q{len(c['history']) - 1}")
+        except ConfigError as e:
+            last.update(ok=False, output=f"实例提了问题，但问题转不出去：{e}", resumed=True)
+            return None
+        last["answer"] = answer
+        k.record.event("question_answered", a["id"], role=last["role"], session=last.get("session"),
+                       answer=brief(answer, 500))
     last["resumed"] = True
     step = {"role": last["role"], "step": last.get("step", ""), "_skill": last.get("skill", ""),
             "prompt": f"决定方的回答：{last['answer']}\n请在同一会话里接着刚才的工作做下去。"}
@@ -347,15 +363,31 @@ def kernel_op(k, a: dict, op: dict) -> dict:
     name = op.get("op") if isinstance(op.get("op"), str) else repr(op.get("op"))[:50]
     entry = {"step": op.get("step") if isinstance(op.get("step"), str) else str(name), "kernel": name}
     handler = OPS.get(name)
+    c = _ctx(a)
     try:
         if handler is None:
             raise OpError(f"内核没有 {name!r} 这种操作")
         ok, data, output = handler(k, a, op)
+    except decision.Waiting:
+        # 要等决定方：记下这一步，续做时原样重做；已经做过的部分在 op_memo 里，不会重复做。
+        c["pending_op"] = op
+        k.record.event("kernel_op_waiting", a["id"], op=name)
+        raise
     except (OpError, KeyError, ConfigError) as e:
         ok, data, output = False, {}, f"内核没有执行这一步：{e}"
+    c.pop("pending_op", None)
+    c.pop("op_memo", None)
     entry.update(ok=ok, data=data, output=output)
     k.record.event("kernel_op", a["id"], op=name, ok=ok, data=data, output=brief(output, 300))
     return entry
+
+
+def _once(a: dict, name: str, fn):
+    """等决定方期间这一步可能要重做：有副作用的部分（建 issue、发评论）只做一次，结果记在尝试状态里。"""
+    memo = _ctx(a).setdefault("op_memo", {})
+    if name not in memo:
+        memo[name] = fn()
+    return memo[name]
 
 
 def _op_review_copy(k, a, op):
@@ -373,8 +405,8 @@ def _op_submit_spec(k, a, op):
     item = c.get("item")
     if item:
         body = f"Part of #{item['number']}\n\n{body}"
-    n = gh.create_issue(title, body, labels=("sia-spec",))
-    ok, note = dm.approve("规格", f"#{n} {title}\n\n{body}")
+    n = _once(a, "issue", lambda: gh.create_issue(title, body, labels=("sia-spec",)))
+    ok, note = dm.approve("规格", f"#{n} {title}\n\n{body}", _key(a, "spec"))
     if ok:
         items = Items(k.kernel_dir)
         version = items.lock(n, title, body, "决定方批准规格")
@@ -402,11 +434,16 @@ def _op_submit_tickets(k, a, op):
         if not isinstance(deps, list) or any(d not in known for d in deps):
             raise OpError(f"任务单 {key!r} 的 blocked_by 只能引用排在它前面的任务单")
         plan.append((key, _text(t, "title", 300), _text(t, "body"), deps))
-    for key, title, body, deps in plan:
-        keys[key] = gh.create_issue(title, f"Part of #{parent}\n\n{body}", labels=("sia-ticket",),
-                                    blocked_by=tuple(keys[d] for d in deps))
+
+    def create_all() -> dict:
+        for key, title, body, deps in plan:
+            keys[key] = gh.create_issue(title, f"Part of #{parent}\n\n{body}", labels=("sia-ticket",),
+                                        blocked_by=tuple(keys[d] for d in deps))
+        return keys
+
+    keys = _once(a, "issues", create_all)
     listing = "\n".join(f"#{keys[key]} {title}" for key, title, _, _ in plan)
-    ok, note = dm.approve("任务单", f"规格 #{parent} 拆出的任务单：\n{listing}")
+    ok, note = dm.approve("任务单", f"规格 #{parent} 拆出的任务单：\n{listing}", _key(a, "tickets"))
     if ok:
         for key, *_ in plan:
             _approve_and_lock(k, gh, keys[key], "决定方批准任务单", a["id"])
@@ -428,7 +465,7 @@ def _op_amend(k, a, op):
     if not isinstance(reason, str) or not reason.strip():
         k.record.event("amend_refused", a["id"], issue=n, why="没有理由")
         return False, {"issue": n}, f"修改锁定的任务单 #{n} 必须写明理由；没有理由，内核不转交决定方。"
-    ok, note = dm.approve("修改已锁定的任务单", f"#{n} 修改理由：{reason}\n\n修改后：\n{body}")
+    ok, note = dm.approve("修改已锁定的任务单", f"#{n} 修改理由：{reason}\n\n修改后：\n{body}", _key(a, "amend"))
     if not ok:
         k.record.event("amend_rejected", a["id"], issue=n, reason=reason, note=note)
         return False, {"issue": n, "approved": False, "note": note}, f"决定方没有批准对 #{n} 的修改：{note}"
@@ -454,11 +491,12 @@ def _op_suggest_label(k, a, op):
         raise OpError(f"标签 {label!r} 不在分诊标签里")
     if gh.get_issue(n) is None:
         raise OpError(f"#{n} 不存在")
-    gh.comment(n, f"把关方的分诊建议：{label}。{note}")
+    _once(a, "comment", lambda: gh.comment(n, f"把关方的分诊建议：{label}。{note}"))
     applied = True
     if label == READY:
         # 第一级闸门期间，改成 ready-for-agent 必须经决定方批准。
-        applied, dm_note = decision_maker(k).approve("把工作项标成 ready-for-agent", f"#{n}：{note}")
+        applied, dm_note = decision_maker(k).approve("把工作项标成 ready-for-agent", f"#{n}：{note}",
+                                                     _key(a, "label"))
         if applied:
             _approve_and_lock(k, gh, n, "决定方批准分诊建议", a["id"])
         else:
@@ -606,6 +644,22 @@ def next_item(k, gh) -> dict | None:
     return None
 
 
+def settle_item(k, a: dict, text: str) -> str:
+    """工作项的尝试有了结局：成功就关掉 issue，失败就标 sia-failed、撤下批准并报告决定方。
+    停在半路的不动（续做完由 `sia resume` 再来这里）。返回要补进报告的话。"""
+    item = a.get("item")
+    if not item or a["status"] not in ("succeeded", "failed"):
+        return ""
+    gh = channel(k)
+    if a["status"] == "succeeded":
+        gh.close(item["number"], f"SIA 完成了这一项（{a['id']}）：{a['reason']}")
+        return f"\n已关闭 #{item['number']}。"
+    gh.add_label(item["number"], FAILED_LABEL)
+    Items(k.kernel_dir).set_approved(item["number"], False)
+    decision_maker(k).report(f"#{item['number']} 没有做成，已撤下批准，等你决定是否重新批准。\n\n{text}")
+    return f"\n#{item['number']} 没有做成，已撤下批准。"
+
+
 def serve(k) -> tuple[int, str]:
     from kernel import supervisor as S  # 避免循环导入
     try:
@@ -628,14 +682,11 @@ def serve(k) -> tuple[int, str]:
         k.record.event("work_picked", None, issue=item["number"])
         code, text = k._start(f"#{item['number']} {item['title']}", cfg, adapter, item)
         a = k._attempts()[-1]
+        text += settle_item(k, a, text)
         if a["status"] == "succeeded":
-            gh.close(item["number"], f"SIA 完成了这一项（{a['id']}）：{a['reason']}")
             done.append(item["number"])
         elif a["status"] == "failed":
-            gh.add_label(item["number"], FAILED_LABEL)
-            Items(k.kernel_dir).set_approved(item["number"], False)
             failed.append(item["number"])
-            dm.report(f"#{item['number']} 没有做成，已撤下批准，等你决定是否重新批准。\n\n{text}")
         else:
             return code, text
     lines = ["没有可做的已批准工作了。SIA 停下，等待决定方批准新的工作（`sia approve <编号>`）。"]

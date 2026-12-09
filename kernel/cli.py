@@ -9,8 +9,16 @@
     sia --home <SIA 主目录> serve              持续运行：按依赖关系做完所有已批准的工作，然后停下报告
     sia --home <SIA 主目录> rollback <版本号>   把运行版本退回到任一旧版本（旧版本都保留）
 
+决定方的待办（内核配置 "decision_maker": {"kind": "cli"} 时；实例提问、或要决定方批准时，
+尝试停在"等决定方"，不计时长、不花钱）：
+    sia --home <SIA 主目录> inbox                    看所有等你回答或批准的事项
+    sia --home <SIA 主目录> answer <项> "<回答>"      回答一个问题
+    sia --home <SIA 主目录> accept <项> ["<说明>"]    批准
+    sia --home <SIA 主目录> reject <项> "<原因>"      不批准（写上原因，SIA 会照着改）
+    答完之后用 sia resume 让尝试接着做（回答交回同一会话）。
+
 也可以用环境变量 SIA_HOME 代替 --home。
-退出状态：0 完成，1 失败，2 被拒绝（例如上限没填），3 停在半路（叫停或到上限）。
+退出状态：0 完成，1 失败，2 被拒绝（例如上限没填），3 停在半路（叫停、到上限或等决定方）。
 """
 
 from __future__ import annotations
@@ -33,6 +41,12 @@ def main(argv: list[str]) -> int:
         sub.add_parser(name)
     sub.add_parser("approve", help="决定方批准并锁定工作项").add_argument("numbers", nargs="+", type=int)
     sub.add_parser("rollback", help="退回到任一旧版本").add_argument("version", help="版本号，例如 1")
+    sub.add_parser("inbox", help="看等你回答或批准的事项")
+    for name, text_help in (("answer", "回答"), ("accept", "说明（可以不写）"), ("reject", "不批准的原因")):
+        sp = sub.add_parser(name)
+        sp.add_argument("number", type=int, help="待办的项号（sia inbox 里的）")
+        # 文字在内核里核对（回答和不批准必须写），这样漏写时给的是大白话，不是用法提示。
+        sp.add_argument("text", nargs="?", default="", help=text_help)
     args = p.parse_args(argv)
     kernel = Kernel(args.home)
     if args.cmd == "run":
@@ -41,6 +55,8 @@ def main(argv: list[str]) -> int:
         code, report = kernel.approve(args.numbers)
     elif args.cmd == "rollback":
         code, report = version_flow.rollback(kernel, args.version)
+    elif args.cmd in ("answer", "accept", "reject"):
+        code, report = kernel.reply(args.number, args.cmd, args.text)
     else:
         code, report = getattr(kernel, args.cmd)()
     print(report, flush=True)

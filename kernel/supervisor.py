@@ -21,7 +21,9 @@
   kernel/records/            交付记录（只有内核写）
   kernel/state/attempts/     每次尝试的状态
   kernel/state/stop          叫停开关
-  kernel/runs/               智能体与编排方案的原始输出
+  kernel/runs/<尝试>/         过程记录：这次尝试里每次运行（智能体和编排方案）的完整原始输出，
+                             按先后编号（stream-json，含工具调用；Claude Code 输出思考时也在内），长期保留
+  kernel/channel/            与决定方的往来（kernel/decision.py）
   work/<尝试>/impl|review     现场：本次尝试的实现区与把关区
   run/<尝试>/<序号>-<角色>    每次启动时内核新建的实例状态目录
 """
@@ -39,7 +41,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, launcher, limits, version_flow, workflow_host
+from kernel import agents, decision, launcher, limits, version_flow, workflow_host
 from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration, usd
 
 REPO = Path(__file__).resolve().parent.parent
@@ -53,7 +55,9 @@ KILL_GRACE_SECONDS = 2
 STOP_ACK_SECONDS = 8  # 叫停命令等总控确认的时间；加上结束进程的宽限，总共不超过 10 秒
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
-PENDING = ("stopped", "limit_reached")  # 等决定方选"续做"还是"放弃"
+# 停在半路、等决定方的状态：叫停或到上限的，等决定方选"续做"还是"放弃"；waiting 是等决定方回答
+# 问题或批准（kernel/decision.py），答完后续做。停着的时候没有进程在跑，不计时长、不花钱。
+PENDING = ("stopped", "limit_reached", "waiting")
 STOPPED_REASON = "决定方叫停。所有智能体已结束，现场保留。"
 
 
@@ -108,10 +112,13 @@ class Kernel:
         tmp.write_text(json.dumps(a, ensure_ascii=False, indent=1))
         tmp.replace(f)
 
-    def _finish(self, a: dict, status: str, reason: str) -> None:
+    def _finish(self, a: dict, status: str, reason: str, final: bool = True) -> None:
+        """记下这一段的结局。每次尝试只有一条 attempt_ended：停在半路记 attempt_paused；
+        后面还有段落（换版本流程接着做，见 kernel/version_flow.py）记 segment_ended。"""
         a.update(status=status, reason=reason, supervisor_pid=None, agent_pgid=None)
         self._save(a)
-        self.record.event("attempt_ended", a["id"], status=status, reason=reason,
+        kind = "attempt_paused" if status in PENDING else ("attempt_ended" if final else "segment_ended")
+        self.record.event(kind, a["id"], status=status, reason=reason, phase=a.get("phase"),
                           spent_usd=a["spent_usd"], active_seconds=round(a["active_seconds"], 2))
         self.record.write_summary(self._attempts())
 
@@ -124,21 +131,24 @@ class Kernel:
 
     def _config(self) -> tuple[limits.KernelConfig, agents.Adapter]:
         cfg = limits.load(self.config_file)
-        return cfg, agents.from_config(cfg.agent)
+        adapter = agents.from_config(cfg.agent)
+        if isinstance(adapter, agents.ClaudeCodeAdapter):
+            launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
+        return cfg, adapter
 
     def _total_spent(self) -> Decimal:
         return sum((Decimal(a["spent_usd"]) for a in self._attempts()), Decimal("0"))
 
     # ------------------------------------------------------------ 命令
 
-    def _lock(self) -> None:
-        """同一时刻只能有一个总控在跑尝试；锁随进程退出自动释放。"""
+    def _lock(self, busy: str = "SIA 没有开始：已经有一次尝试在进行。") -> None:
+        """同一时刻只能有一个命令改 SIA 的状态（跑尝试、批准、回答）；锁随进程退出自动释放。"""
         self.kernel_dir.mkdir(parents=True, exist_ok=True)
         self._lock_file = open(self.kernel_dir / "supervisor.lock", "w")
         try:
             fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refused("SIA 没有开始：已经有一次尝试在进行。") from None
+            raise Refused(busy) from None
 
     def run(self, request: str) -> tuple[int, str]:
         try:
@@ -155,12 +165,36 @@ class Kernel:
         return workflow_host.serve(self)
 
     def approve(self, numbers: list[int]) -> tuple[int, str]:
-        """决定方批准并锁定工作项。"""
+        """决定方批准并锁定工作项。和正在运行的 serve 同时改锁定记录会互相覆盖，所以也要拿运行锁。"""
         try:
+            self._lock(busy="没有批准：SIA 正在运行。请等它停下（或用 `sia stop` 叫停）再批准。")
             ok, text = workflow_host.approve(self, numbers)
-        except limits.ConfigError as e:
+        except (limits.ConfigError, Refused) as e:
             return EXIT_REFUSED, str(e)
         return (EXIT_OK if ok else EXIT_REFUSED), text
+
+    def inbox(self) -> tuple[int, str]:
+        """决定方的待办：所有等着回答或批准的事项。"""
+        try:
+            return EXIT_OK, workflow_host.decision_maker(self).inbox_text()
+        except limits.ConfigError as e:
+            return EXIT_REFUSED, str(e)
+
+    def reply(self, number: int, kind: str, text: str) -> tuple[int, str]:
+        """决定方回答一个问题（kind="answer"），或批准 / 不批准一个请求（"accept" / "reject"）。"""
+        try:
+            self._lock(busy="没有记下：SIA 正在运行。请等它停下再回答。")
+            dm = workflow_host.decision_maker(self)
+            reply = dm.reply(number, kind, text)
+        except (limits.ConfigError, Refused) as e:
+            return EXIT_REFUSED, str(e)
+        waiting = [a for a in self._attempts() if a["status"] == "waiting"]
+        left = dm.open_items(waiting[0]["id"]) if waiting else []
+        if waiting and not left:
+            reply += f"\n第 {waiting[0]['number']} 次尝试要等的事都答完了。用 `sia resume` 让它接着做。"
+        elif left:
+            reply += f"\n第 {waiting[0]['number']} 次尝试还在等 {len(left)} 项（`sia inbox` 查看）。"
+        return EXIT_OK, reply
 
     def _preflight(self, cfg: limits.KernelConfig) -> None:
         self._recover()
@@ -180,7 +214,7 @@ class Kernel:
         a = {"id": attempt_id, "number": number, "request": request, "status": "running",
              "reason": "", "spent_usd": "0", "active_seconds": 0.0, "resumes": 0, "calls": [],
              "history": [], "supervisor_pid": None, "agent_pgid": None, "item": item,
-             "workspace": str(self.home / "work" / attempt_id)}
+             "workspace": str(self.home / "work" / attempt_id), "log_dir": str(self.runs_dir / attempt_id)}
         self.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"],
                           item=item["number"] if item else None)
         version_flow.prepare(self, a, cfg)  # 实现区 = 当前运行版本的全新副本
@@ -193,11 +227,22 @@ class Kernel:
             self._lock()
             self._recover()
             a = self._pending()
+            if a["status"] == "waiting":
+                left = workflow_host.decision_maker(self).open_items(a["id"])
+                if left:
+                    raise Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(left)} 项，"
+                                  "请先用 `sia inbox` 查看并回答，再续做。")
         except (limits.ConfigError, Refused) as e:
             return EXIT_REFUSED, str(e)
         a["resumes"] += 1
         self.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
-        return version_flow.drive(self, a, cfg, adapter)
+        code, text = version_flow.drive(self, a, cfg, adapter)
+        if a.get("item"):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
+            text += workflow_host.settle_item(self, self._attempt(a["id"]), text)
+        return code, text
+
+    def _attempt(self, attempt_id: str) -> dict:
+        return json.loads((self.state_dir / f"{attempt_id}.json").read_text())
 
     def abandon(self) -> tuple[int, str]:
         self._recover()
@@ -286,8 +331,16 @@ class Kernel:
             if time_left() <= 0:
                 status, reason = "limit_reached", self._time_reason(lim)
                 break
-            resumed = workflow_host.pending_resume(a)  # 提问通道：回答交回同一会话，不问编排方案
-            step, err = ({"next": resumed}, "") if resumed else self._ask_orchestrator(a, cfg, time_left)
+            try:
+                # 提问通道：回答交回同一会话，不问编排方案；等决定方批准的内核操作原样重做。
+                resumed = workflow_host.pending_resume(self, a)
+            except decision.Waiting as e:
+                status, reason = "waiting", str(e)
+                break
+            if resumed and "kernel" in resumed:
+                step, err = resumed, ""
+            else:
+                step, err = ({"next": resumed}, "") if resumed else self._ask_orchestrator(a, cfg, time_left)
             if err == "stopped":
                 status, reason = "stopped", STOPPED_REASON
                 break
@@ -307,8 +360,13 @@ class Kernel:
                     self.record.event("done_refused", a["id"], reason=gate)
                 break
             if "kernel" in step:
-                _ctx(a)["history"].append(workflow_host.kernel_op(self, a, step["kernel"]))
-                self._save(a)
+                try:
+                    _ctx(a)["history"].append(workflow_host.kernel_op(self, a, step["kernel"]))
+                except decision.Waiting as e:  # 要等决定方批准：这一步记下，答完续做时原样重做
+                    status, reason = "waiting", str(e)
+                    break
+                finally:
+                    self._save(a)
                 continue
             budget = money_left()
             if budget <= 0:
@@ -323,7 +381,13 @@ class Kernel:
                                                                  time_left, step["next"].get("_resume"))
             a["spent_usd"] = str(Decimal(a["spent_usd"]) + result.cost_usd)
             a["calls"].append({"role": role, "outcome": ending, "cost_usd": str(result.cost_usd),
-                               "seconds": round(seconds, 2), "max_budget_usd": str(budget)})
+                               "seconds": round(seconds, 2), "max_budget_usd": str(budget),
+                               "model": result.model})
+            if result.cost_usd > budget:
+                # Claude Code 只在一轮结束时核对单次预算，子智能体在一轮之内花的钱可以超过它
+                # （#15 实测，ADR-0012）。内核照实记账，超出部分也算进上限，并单独记一条。
+                self.record.event("call_over_budget", a["id"], role=role, max_budget_usd=str(budget),
+                                  cost_usd=str(result.cost_usd))
             if ending not in ("stopped", "time_limit"):
                 # 被叫停或被时长上限打断的调用只记账，不交给编排方案；续做时重做这一步。
                 entry = {"step": step["next"].get("step", ""), "role": role, "ok": ending == "ok",
@@ -352,7 +416,9 @@ class Kernel:
                 status, reason = "failed", f"{_role(role)}报错，这次尝试按失败收尾。它最后说：{brief(result.output)}"
                 break
         a["active_seconds"] = active()
-        self._finish(a, status, reason)
+        # 干活一段成功、或防砖化检查一段做完：换版本流程还要接着处理，结束记录由它来写。
+        more = (a.get("phase") == "work" and status == "succeeded") or a.get("phase") == "check"
+        self._finish(a, status, reason, final=not more)
         self.stop_switch.unlink(missing_ok=True)
         code = {"succeeded": EXIT_OK, "failed": EXIT_FAILED}.get(status, EXIT_PAUSED)
         return code, attempt_text(a) + "\n" + _next_steps(status)
@@ -385,8 +451,10 @@ class Kernel:
         """在沙箱里运行一个进程，边等边看叫停、时长上限和超时。
 
         返回 (结局, 标准输出, 退出码)；结局是 finished / stopped / time_limit / timeout。"""
-        self.runs_dir.mkdir(parents=True, exist_ok=True)
-        out_file = self.runs_dir / f"{inst.state_dir.parent.name}-{inst.state_dir.name}.out"
+        log_dir = self.runs_dir / a["id"]
+        log_dir.mkdir(parents=True, exist_ok=True)
+        seq = len(list(log_dir.glob("*.out"))) + 1
+        out_file = log_dir / f"{seq:03d}-{inst.role}.out"
         with open(out_file, "w") as out, open(out_file.with_suffix(".err"), "w") as err:
             proc = subprocess.Popen(
                 launcher.sandboxed_argv(inst, argv, (self.kernel_dir,)), env=launcher.build_env(inst),
@@ -441,9 +509,11 @@ class Kernel:
                           max_budget_usd=str(budget), prompt=brief(prompt),
                           resume=resume["session"] if resume else None)
         started = time.monotonic()
-        kind, stdout, code = self._run_process(
-            a, inst, adapter.argv(inst, prompt, budget, resume["session"] if resume else None), None,
-            cfg.call_timeout_seconds, time_left)
+        try:
+            argv = adapter.argv(inst, prompt, budget, resume["session"] if resume else None)
+        except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动：不启动，按报错收尾
+            return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
+        kind, stdout, code = self._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left)
         result = adapter.parse(stdout, code)
         if kind == "finished":
             kind = "ok" if result.ok else "error"
@@ -490,6 +560,9 @@ def _role(role: str) -> str:
 
 
 def _next_steps(status: str) -> str:
+    if status == "waiting":
+        return ("接下来你可以：用 `sia inbox` 看等你回答的事，用 `sia answer`、`sia accept` 或 `sia reject` "
+                "逐项回答；都答完后用 `sia resume` 让它接着做（同一会话、同一次尝试）。也可以用 `sia abandon` 放弃。")
     if status in PENDING:
         return ("接下来你可以：用 `sia resume` 接着做（仍算同一次尝试，花费合并计算；如果是上限挡住的，"
                 "要先调高上限），或用 `sia abandon` 放弃（现场保留）。")

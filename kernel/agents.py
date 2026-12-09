@@ -34,6 +34,7 @@ class CallOutcome:
     cost_usd: Decimal
     output: str
     session_id: str = ""  # 会话号，提问通道用它把回答交回同一会话（任务单 #14）
+    model: str = ""       # 这次调用实际用到的模型（Claude Code 报告的 modelUsage，含子智能体的）
 
 
 usd_arg = launcher.usd_arg
@@ -54,7 +55,9 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
     cost = final.get("total_cost_usd", 0)
     cost = cost if isinstance(cost, Decimal) else Decimal(str(cost or 0))
     ok = exit_code == 0 and not final.get("is_error", False)
-    return CallOutcome(ok, cost, str(final.get("result") or ""), str(final.get("session_id") or ""))
+    usage = final.get("modelUsage")
+    model = ",".join(sorted(usage)) if isinstance(usage, dict) else ""
+    return CallOutcome(ok, cost, str(final.get("result") or ""), str(final.get("session_id") or ""), model)
 
 
 class Adapter(Protocol):

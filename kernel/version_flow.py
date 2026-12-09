@@ -16,8 +16,8 @@
 
 规格 #1 的验证还有两项不在这里：把关方的 code-review 与动手方的测试（编排方案，任务单 #14），
 以及决定方的检查（甲、乙，任务单 #18）。
-占位：SIA 自己写的命令怎样接到 `sia` 命令行、怎样拿到只读查询接口的数据（kernel/query.py
-的 as_json），留给接入真实智能体的任务单（#15）或之后的内核变更申请决定。
+SIA 自己写的命令怎样接到 `sia` 命令行、怎样拿到只读查询接口的数据，还没有定，留给之后的
+内核变更申请（只读查询接口见 kernel/query.py）。
 """
 
 from __future__ import annotations
@@ -64,8 +64,8 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
         if st.same_as(candidate, a["base_version"]):
             shutil.rmtree(candidate.parent)
             a["phase"] = "done"
-            kernel._save(a)
             kernel.record.event("no_candidate", a["id"], version=a["base_version"])
+            kernel._finish(a, "succeeded", a["reason"])
             return code, (text + f"\n实现区和运行版本相比没有任何改动，所以没有候选版本；"
                                  f"运行版本保持不变，仍是第 {a['base_version']} 版。")
         note = _read_note(ws / "review" / CHANGE_NOTE)
