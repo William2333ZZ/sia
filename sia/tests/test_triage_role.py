@@ -20,6 +20,11 @@ def policy_ids():
     return set(re.findall(r"^### ([A-Z])\. ", POLICY, flags=re.MULTILINE))
 
 
+def policy_kinds():
+    m = re.search(r"^\*\*决定种类\*\*[^：]*：(.*)$", POLICY, flags=re.MULTILINE)
+    return [k.strip() for k in m.group(1).split("|")]
+
+
 def cited_ids(text):
     return set(re.findall(r"规则 ([A-Z])\b", text))
 
@@ -58,8 +63,9 @@ class TriageRole(unittest.TestCase):
         kinds = [k.strip().split("（")[0] for k in line.split(" | ")]
         self.assertEqual(
             kinds,
-            ["批准", "不批准并关掉", "不批准并攒着", "先观察", "上交给人"],
+            policy_kinds(),
         )
+        self.assertGreaterEqual(len(kinds), 5)
         self.assertIn("### N. 先观察", POLICY)
         rule_g = POLICY.split("### G. ", 1)[1].split("###", 1)[0]
         self.assertIn("docs/goal.md", rule_g)
