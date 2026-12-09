@@ -309,5 +309,31 @@ class ParameterisedGate(unittest.TestCase):
             definition.parse({"nodes": [design, {**base, "params": {**ok, "body": "later.z"}}, down]})
 
 
+class FollowUps192(unittest.TestCase):  # #192
+    def test_rejected_skill_not_in_allow_list_says_so(self):
+        d = line(wrapup={"node": "review", "role": "乙", "skills": ["code-review"]})
+        out = decide(d, DESIGNED, PASSED, DELIVERED, entry("乙", "wrapup:ok", {"skill": "retro"}))
+        p = out["next"]["prompt"]
+        self.assertIn("不在这条 Line 收尾允许的技能名单里", p)
+        self.assertNotIn("归", p)
+
+    def test_wrapup_skills_must_exist(self):
+        with self.assertRaises(definition.DefinitionError) as c:
+            line(wrapup={"node": "review", "skills": ["no-such-skill"]})
+        self.assertIn("no-such-skill", str(c.exception))
+        line(wrapup={"node": "review", "skills": ["retro"]})
+
+    def test_done_after_refused_gate_without_params_is_not_a_pass(self):
+        d = definition.parse({"nodes": [
+            {"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]},
+            {"id": "rc", "kind": "gate", "role": "甲", "needs": ["design"], "op": "review_copy"}]})
+        h = [DESIGNED, kern("review_copy", "rc", ok=False, output="拒绝")]
+        st = workflow._walk(d, h, None)[3]
+        self.assertIsNone(st["gate_failed"])
+        self.assertIsNotNone(st["gate_refused"])
+        out = decide(d, *h, entry("甲", "design", {"done": "x"}))
+        self.assertFalse(out["done"]["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()
