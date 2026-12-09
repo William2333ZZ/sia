@@ -171,6 +171,11 @@ class AnswerFormat(unittest.TestCase):
             self.assertNotIn(phrase, body)
         self.assertNotIn("前缀过宽", json.dumps(CASES[32], ensure_ascii=False))
 
+    def test_examples_not_copied_from_431(self):
+        examples = section_of(ROLE, "\n## 示例")
+        for phrase in ("前缀过宽", "前缀太宽", "前缀", "文件名前缀"):
+            self.assertNotIn(phrase, examples)
+
     def test_escalation_answers_use_rule_l(self):
         seen = 0
         for head, decision, rules, _ in answer_blocks():
