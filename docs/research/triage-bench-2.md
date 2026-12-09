@@ -1,5 +1,7 @@
 # 真实分诊基准 2/3：带正文和把关方建议，盲做对照
 
+> 本份与另两份的汇总（含修正）见 [triage-bench-summary.md](triage-bench-summary.md)；以汇总为准。
+
 ## 做法
 
 - **案例**：`sia/tests/triage_bench/part-2.json`，29 次真实的“批不批后续单”的决定，原样抄自工作项 #330。工作项清单在 `sia/tests/triage_bench/items-2.txt`。
