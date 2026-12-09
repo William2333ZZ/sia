@@ -42,7 +42,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, decision, launcher, limits, version_flow, workflow_host
-from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration, usd
+from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
+                            summary_text, usd)
 
 REPO = Path(__file__).resolve().parent.parent
 # 种子的 SIA 可改部分。版本库还是空的时候，内核把它存成第 1 版（kernel/version_flow.py）；
@@ -212,7 +213,8 @@ class Kernel:
         number = len(self._attempts()) + 1
         attempt_id = f"a-{number:04d}"
         a = {"id": attempt_id, "number": number, "request": request, "status": "running",
-             "reason": "", "spent_usd": "0", "active_seconds": 0.0, "resumes": 0, "calls": [],
+             "reason": "", "spent_usd": "0", "cost_basis": COST_BASIS, "active_seconds": 0.0, "resumes": 0,
+             "calls": [], "session_totals": {},
              "history": [], "supervisor_pid": None, "agent_pgid": None, "item": item,
              "workspace": str(self.home / "work" / attempt_id), "log_dir": str(self.runs_dir / attempt_id)}
         self.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"],
@@ -287,9 +289,11 @@ class Kernel:
 
     def status(self) -> tuple[int, str]:
         self._recover()
-        if not self.record.summary_file.exists():
+        attempts = self._attempts()
+        if not attempts:
             return EXIT_OK, "还没有任何尝试。"
-        return EXIT_OK, self.record.summary_file.read_text()
+        # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
+        return EXIT_OK, summary_text(attempts)
 
     def _pending(self) -> dict:
         pending = [a for a in self._attempts() if a["status"] in PENDING]
@@ -382,17 +386,29 @@ class Kernel:
             if refusal:
                 status, reason = "failed", refusal
                 break
+            resume = step["next"].get("_resume")
             ending, result, seconds, inst_dir = self._call_agent(a, adapter, role, prompt, budget, cfg,
-                                                                 time_left, step["next"].get("_resume"))
-            a["spent_usd"] = str(Decimal(a["spent_usd"]) + result.cost_usd)
-            a["calls"].append({"role": role, "outcome": ending, "cost_usd": str(result.cost_usd),
+                                                                 time_left, resume)
+            # 结果行报的是整个会话的累计数，这一次的花费是与同一会话上一次的差额（#35）。
+            # 单次上限 budget 传的是这次尝试剩下的额度：续会话时 Claude Code 也只拿这一次的花费和它比（#35 实测）。
+            charge = agents.SessionLedger(a.setdefault("session_totals", {})).charge(
+                result, resume["session"] if resume else None)
+            cost = charge.cost_usd
+            a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
+            a["calls"].append({"role": role, "outcome": ending, "cost_usd": str(cost),
                                "seconds": round(seconds, 2), "max_budget_usd": str(budget),
-                               "model": result.model})
-            if result.cost_usd > budget:
+                               "model": result.model, "session": result.session_id,
+                               "session_total_usd": None if result.session_total_usd is None
+                               else str(result.session_total_usd),
+                               **({"cost_note": charge.note} if charge.note else {})})
+            if charge.note:
+                self.record.event("call_cost_uncertain", a["id"], role=role, session=result.session_id,
+                                  cost_usd=str(cost), note=charge.note)
+            if cost > budget:
                 # Claude Code 只在一轮结束时核对单次预算，子智能体在一轮之内花的钱可以超过它
                 # （#15 实测，ADR-0012）。内核照实记账，超出部分也算进上限，并单独记一条。
                 self.record.event("call_over_budget", a["id"], role=role, max_budget_usd=str(budget),
-                                  cost_usd=str(result.cost_usd))
+                                  cost_usd=str(cost))
             if ending not in ("stopped", "time_limit"):
                 # 被叫停或被时长上限打断的调用只记账，不交给编排方案；续做时重做这一步。
                 entry = {"step": step["next"].get("step", ""), "role": role, "ok": ending == "ok",
@@ -401,7 +417,7 @@ class Kernel:
                 _ctx(a)["history"].append(entry)
             self._save(a)
             self.record.event("call_finished", a["id"], role=role, outcome=ending,
-                              cost_usd=str(result.cost_usd), seconds=round(seconds, 2),
+                              cost_usd=str(cost), seconds=round(seconds, 2),
                               output=brief(result.output))
             if ending == "stopped":
                 status, reason = "stopped", STOPPED_REASON

@@ -1,11 +1,12 @@
-"""真实 Claude Code 的实测（任务单 #15；ADR-0012"已知弱点"点名的两件事）。
+"""真实 Claude Code 的实测：内核记账、传预算、按技能按钮所依据的事实（结论见 docs/research/claude-code-measurements.md）。
 
 只在 SIA_LIVE=1 时运行，每次都花钱：
-    SIA_LIVE=1 python3 -m unittest tests.test_live_claude -v      # 共 4 次真实调用
+    SIA_LIVE=1 python3 -m unittest tests.test_live_claude -v      # 共 8 次真实调用，约 $0.6
 
 1. `--resume` 把斜杠命令送进已有会话：只允许人手动调用的技能（implement）能否照常启动。
 2. 动手方用 Agent 工具派出子智能体：子智能体的花费是否计入这次调用的 total_cost_usd。
 3. 同上，是否受单次 `--max-budget-usd` 约束。
+4. `--resume` 续会话：结果行报的是整个会话的累计花费；`--max-budget-usd` 拿什么数来比。
 
 每次调用的模型和花费、判定依据写进 tests/results/live-claude-latest.json（每次覆盖）。
 """
@@ -131,6 +132,43 @@ class LiveClaude(unittest.TestCase):
                     f"subtype={r.get('subtype')}；按上限停下={stopped}；"
                     f"子智能体消息数={len(subagent_events(r))}；分模型={ {m: str(c) for m, c in model_costs(r).items()} }")
         # 这一项是测量：不论结果如何都如实记下；内核的核算不依赖它成立（见 ADR-0012 的补充）。
+
+    def test_4_resume_reports_session_totals_and_budget_basis(self):
+        """续会话时：结果行的 total_cost_usd 和 modelUsage 是整个会话的累计数（顶层 usage 才是这一次的）；
+        --max-budget-usd 拿什么数来比。内核的记账（kernel/agents.py 的 SessionLedger）和传预算都靠这两条。"""
+        r1 = self.launch("totals:1", "这是花费核算测试。只回答 OK，不要使用任何工具。", "0.50")
+        sid = r1.get("session_id")
+        self.assertTrue(sid, r1.get("_stderr"))
+        r2 = self.launch("totals:2", "再回答一次 OK，不要使用任何工具。", "0.50", resume=sid)
+        c1, c2 = (Decimal(str(r.get("total_cost_usd") or 0)) for r in (r1, r2))
+        out = lambda r: int((r.get("usage") or {}).get("output_tokens") or 0)
+        mu_out = lambda r: sum(int(u.get("outputTokens") or 0) for u in (r.get("modelUsage") or {}).values())
+        cumulative = r2.get("session_id") == sid and c2 > c1 and mu_out(r2) == out(r1) + out(r2) \
+            and abs(sum(model_costs(r2).values()) - c2) < Decimal("0.000001")
+        self.record("续会话时结果行的 total_cost_usd / modelUsage 是整个会话的累计数", cumulative,
+                    f"第 1 次 total_cost_usd={c1}，第 2 次={c2}；modelUsage 输出 token：第 2 次 {mu_out(r2)}，"
+                    f"两次各自的 usage 输出 token {out(r1)} + {out(r2)}")
+        self.assertTrue(cumulative)
+        # 预算口径：上限设在"会话累计数"之下、远高于这一次要花的。按累计比，第一轮结束就超；按这一次比，做得完。
+        budget = (c2 * Decimal("0.9")).quantize(Decimal("0.01"))
+        r3 = self.launch("totals:3", "用 Bash 工具运行 `echo one`，再用 Bash 工具运行 `echo two`，"
+                         "然后只回答 DONE。", str(budget), resume=sid)
+        c3 = Decimal(str(r3.get("total_cost_usd") or 0))
+        basis = "session" if r3.get("subtype") == "error_max_budget_usd" else "call"
+        self.record("续会话时 --max-budget-usd 比的是", None,
+                    f"口径={basis}（session=整个会话的累计数，call=只算这一次）；上限 {budget}，"
+                    f"之前会话累计 {c2}，这次结束后累计 {c3}（这一次 {c3 - c2}）；subtype={r3.get('subtype')}；"
+                    f"轮数={r3.get('num_turns')}；工具调用={[u.get('name') for u in tool_uses(r3)]}")
+        RESULTS[-1]["basis"] = basis
+        # 对照：上限比这一次要花的还小，续会话时预算检查照样生效（证明上面做完不是因为续会话不查预算）。
+        r4 = self.launch("totals:4", "用 Bash 工具运行 `echo three`，再用 Bash 工具运行 `echo four`，"
+                         "然后只回答 DONE。", "0.002", resume=sid)
+        self.record("续会话时 --max-budget-usd 照样生效（对照）", r4.get("subtype") == "error_max_budget_usd",
+                    f"上限 0.002；subtype={r4.get('subtype')}；轮数={r4.get('num_turns')}；"
+                    f"累计 {r4.get('total_cost_usd')}")
+        # 钉住口径：内核传"这次尝试剩下的额度"作为单次上限，前提是 Claude Code 只拿这一次的花费比。
+        self.assertEqual(basis, "call")
+        self.assertEqual(r4.get("subtype"), "error_max_budget_usd")
 
 
 if __name__ == "__main__":

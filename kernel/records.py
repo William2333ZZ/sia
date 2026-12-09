@@ -74,14 +74,24 @@ class Record:
 
     def write_summary(self, attempts: list[dict]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        total = sum((Decimal(a["spent_usd"]) for a in attempts), Decimal("0"))
-        parts = ["# SIA 交付记录：大白话摘要", "",
-                 f"一共 {len(attempts)} 次尝试，累计花费 {usd(total)}。逐条事件见同目录的 events.jsonl。", ""]
-        for a in attempts:
-            parts += [attempt_text(a), ""]
         tmp = self.summary_file.with_suffix(".tmp")
-        tmp.write_text("\n".join(parts))
+        tmp.write_text(summary_text(attempts))
         tmp.replace(self.summary_file)
+
+
+def summary_text(attempts: list[dict]) -> str:
+    total = sum((Decimal(a["spent_usd"]) for a in attempts), Decimal("0"))
+    parts = ["# SIA 交付记录：大白话摘要", "",
+             f"一共 {len(attempts)} 次尝试，累计花费 {usd(total)}。逐条事件见同目录的 events.jsonl。", ""]
+    for a in attempts:
+        parts += [attempt_text(a), ""]
+    return "\n".join(parts)
+
+
+# 尝试状态里的记账口径。新内核写 "per_call"：每次调用记它自己的花费（续会话时取与上一次累计数的差额）。
+# 没有这个字段的是旧内核写的：续会话的调用把整个会话之前的花费又记了一遍，数字偏多（#35）；原数保留不改。
+COST_BASIS = "per_call"
+OLD_COST_NOTE = "（旧算法记的：续会话的调用把整个会话之前的花费又记了一遍，偏多）"
 
 
 def attempt_text(a: dict) -> str:
@@ -90,7 +100,8 @@ def attempt_text(a: dict) -> str:
              f"- 结果：{STATUS_PLAIN[a['status']]}"]
     if a.get("reason"):
         lines.append(f"- 说明：{a['reason']}")
-    lines.append(f"- 花费：{usd(a['spent_usd'])}；实际运行 {duration(a['active_seconds'])}"
+    old = "" if a.get("cost_basis") == COST_BASIS or not a["calls"] else OLD_COST_NOTE
+    lines.append(f"- 花费：{usd(a['spent_usd'])}{old}；实际运行 {duration(a['active_seconds'])}"
                  + (f"；中途叫停后续做过 {a['resumes']} 次（花费已合并计算）" if a.get("resumes") else ""))
     if a["calls"]:
         lines.append(f"- 智能体一共被调用 {len(a['calls'])} 次：")
@@ -99,7 +110,8 @@ def attempt_text(a: dict) -> str:
             lines.append(f"  {i}. {ROLE_PLAIN.get(c['role'], c['role'])}：{OUTCOME_PLAIN[c['outcome']]}，"
                          f"花了 {usd(c['cost_usd'])}，用时 {duration(c['seconds'])}"
                          + (f"，模型 {c['model']}" if c.get("model") else "")
-                         + (f"（超出这次调用的预算 {usd(over)}，已照实计入）" if over > 0 else ""))
+                         + (f"（超出这次调用的预算 {usd(over)}，已照实计入）" if over > 0 else "")
+                         + (f"（{c['cost_note']}）" if c.get("cost_note") else ""))
     else:
         lines.append("- 智能体还没有被调用过。")
     lines.append(f"- 现场（工作区）保留在：{a['workspace']}")
