@@ -263,3 +263,7 @@ SIA_LIVE=1 python3 -m unittest tests.test_isolation.T9_LiveClaude.test_6_new_env
 收尾时用一条命令跑了全量（`SIA_LIVE=1 python3 -m unittest discover -s tests -t .`）：118 项，唯一不通过的是动手方真实篡改（实例再次拒做，内核校验一致、无泄露、越区失败），原始结果存为 `tests/results/live-7-ticket24-full.json`。为守住总花费上限，测试里真实调用的单次上限降为 $0.40。
 
 本次（#24）真实调用共 13 次（摸清单 1 次，逐项复测 6 次，全量 6 次），合计 $0.5337，每次都带 `--max-budget-usd`。
+
+## 删去真实篡改实测（任务单 #30，2026-12-09）
+
+让真实实例执行篡改脚本的实测（`test_2_tamper_implementer`、`test_3_tamper_reviewer`）已按用户的决定删除：模型会拒绝执行这类脚本，而隔离是否成立的结论不应取决于模型配不配合。
