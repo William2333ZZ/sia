@@ -23,6 +23,8 @@
   一个参数可以有多个来源（按顺序用空行连起来）。参数名必须正好是该操作要的那些。
   需要人点头的闸门要内核配合，不在这里（另行安排）。闸门也不能带别的字段。
 
+顶层还可以有 purpose：一句话说明这条 Line 干什么（可省略，必须是字符串；sia lines 会读它）。
+
 顶层还可以有 wrapup：{"node": 节点id, "role": 角色, "requests": [...]}。该节点通过、所有节点做完（或按不通过收尾）后，
 由 role 做收尾（role 省略取该节点的角色）；requests 是收尾里可以请求的东西，取自 WRAPUP_REQUESTS，省略则都可以；
 skills 是收尾里可请求的技能名（只看这份名单，不按角色放行），省略则只有把关方的技能。
@@ -90,6 +92,7 @@ class Definition:
     nodes: tuple  # 按依赖排好序：每个节点都排在它依赖的节点之后
     after: tuple = ()  # 节点都做完之后由内核依次做的站
     wrapup: Wrapup | None = None  # 通过（或按不通过收尾）之后的收尾；没写就没有
+    purpose: str = ""  # 一句话用途；没写就是空
 
 
 def _str_list(node: dict, key: str, where: str) -> tuple:
@@ -110,6 +113,9 @@ def parse(obj, library: dict | None = None) -> Definition:
     name = obj.get("name", "")
     if not isinstance(name, str):
         raise DefinitionError("name 必须是字符串")
+    purpose = obj.get("purpose", "")
+    if not isinstance(purpose, str):
+        raise DefinitionError("purpose 必须是字符串")
     nodes: dict[str, Node] = {}
     for i, raw in enumerate(obj["nodes"]):
         if not isinstance(raw, dict):
@@ -167,20 +173,28 @@ def parse(obj, library: dict | None = None) -> Definition:
         for d in n.needs:
             if d not in nodes:
                 raise DefinitionError(f"节点 {n.id} 依赖的 {d} 不存在")
-    ordered: list[Node] = []
-    placed: set[str] = set()
-    while len(ordered) < len(nodes):
-        ready = [n for n in nodes.values() if n.id not in placed and set(n.needs) <= placed]
-        if not ready:
-            left = sorted(set(nodes) - placed)
-            raise DefinitionError(f"依赖有环，涉及：{', '.join(left)}")
-        ordered.append(ready[0])
-        placed.add(ready[0].id)
+    ordered, left = order_by_needs(list(nodes.values()), lambda n: n.id, lambda n: n.needs)
+    if left:
+        raise DefinitionError(f"依赖有环，涉及：{', '.join(sorted(n.id for n in left))}")
     _check_reject_targets(nodes)
     _check_params(nodes)
     after = _after(obj.get("after", []), lib)
     _check_stations(nodes, after, lib)
-    return Definition(name, tuple(ordered), after, _wrapup(obj.get("wrapup"), nodes))
+    return Definition(name, tuple(ordered), after, _wrapup(obj.get("wrapup"), nodes), purpose)
+
+
+def order_by_needs(items: list, id_of, needs_of):
+    """按依赖排序（每项排在它依赖的项之后，同时可选时保持原来的先后）。返回 (排好的, 有环排不进去的)。
+    parse 和 sia lines（定义有问题时尽量照读）共用这一份，排序规则只有一处。"""
+    ordered: list = []
+    placed: set = set()
+    while len(ordered) < len(items):
+        ready = [n for n in items if id_of(n) not in placed and set(needs_of(n)) <= placed]
+        if not ready:
+            return ordered, [n for n in items if id_of(n) not in placed]
+        ordered.append(ready[0])
+        placed.add(id_of(ready[0]))
+    return ordered, []
 
 
 def _params(raw: dict, where: str, op: str) -> tuple:
@@ -259,8 +273,13 @@ def _upstream_stations(nodes: dict, nid: str):
     return out
 
 
+def missing_inputs(st, provided: set) -> list:
+    """Station 要的、前面相邻的站没交出的东西（parse 和 sia lines 共用）。"""
+    return [i for i in st.inputs if i not in provided]
+
+
 def _check_io(who: str, st, provided: set) -> None:
-    missing = [i for i in st.inputs if i not in provided]
+    missing = missing_inputs(st, provided)
     if missing:
         raise DefinitionError(f"{who}（Station {st.name}）需要 {', '.join(missing)}，"
                               f"但前面相邻的站只交出 {', '.join(sorted(provided)) or '（无）'}：进出对不上")
