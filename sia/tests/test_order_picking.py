@@ -306,7 +306,7 @@ class Docs(unittest.TestCase):
         sect_files = set(files)
         sect_keys = set(re.findall(r'"(\w+)"', section))
         other = {
-            "#编号", "<哪份>", "B1.3", "B2.3", "No module named 'sia'", "blocked", "content",
+            "#编号", "<哪份>", "a-0174", "B1.3", "B2.3", "No module named 'sia'", "blocked", "content",
             "depends_on", "draft", "empty_out_of_scope", "evidence", "goal_text_mismatch", "judge",
             "line.reason", "no_serves", "out_of_scope", "picking", "python", "python3",
             "python3 -m sia.order 草稿.json", "raw_request", "ready", "references", "serves",
@@ -334,6 +334,22 @@ class Docs(unittest.TestCase):
         for s in ("动到的文件", "最多 3 张", "每类最多 5 条", "2000 字", "只能是 `draft`",
                   "四个键都可省", "写法不对的条目", "（没有）", "第 6 条", "第 7 条"):
             self.assertIn(s, section)
+
+    def test_410_waiting_on_rule(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        start = t.index("## 材料包与交回格式")
+        body, section = t[:start], t[start:]
+        rule6 = [ln for ln in t.splitlines() if ln.startswith("6. ")][0]
+        self.assertIn("waiting_on", rule6)
+        self.assertIn("a-0174", rule6)
+        self.assertIn("只列确有重叠的 Run", rule6)
+        self.assertIn("别的、不重叠的单照常提", rule6)
+        self.assertIn("一张都提不出时写", rule6)
+        self.assertIn('"waiting_on": ["a-0174"]', section)
+        self.assertIn("第 N 次 Run（a-0174）", section)
+        self.assertIn("不算空轮", section)
+        self.assertIn("照旧算空轮", section)
+        self.assertIn("waiting_on", body)
 
     def test_341_order_format_lists_new_codes(self):
         t = self.read("docs", "order-format.md")
