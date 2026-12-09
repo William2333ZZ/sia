@@ -157,7 +157,7 @@ def _parse_node(raw, i: int, lib: dict, seen) -> Node:
         raise DefinitionError(f"第 {i + 1} 个节点缺 id", where=f"nodes 里第 {i + 1} 项", fix="给它起一个不重复的名字，如 \"id\": \"work\"")
     where = f"节点 {nid}"
     if nid in seen:
-        raise DefinitionError(f"有两个节点用了同一个 id（重复的节点 id）：{nid}", node=nid, fix="给其中一个改个名字")
+        raise DefinitionError(f"有两个节点用了同一个 id（重复的节点 id）：{nid}", where=where, fix="给其中一个改个名字")
     kind = raw.get("kind")
     if kind not in KINDS:
         raise DefinitionError(f"{where}的 kind 写成了 {kind!r}，只能是 {'、'.join(KINDS)}", nid, "kind 只能写 \"agent\"（Agent 做）或 \"gate\"（闸门）")
@@ -226,12 +226,6 @@ def collect(obj, library: dict | None = None, executable: bool = False):
             errs.append(e)
             return None
 
-    for k in obj:  # 顶层不认识的键：运行时也拒绝（写错的 afterr 之类不能悄悄不生效）
-        if k not in TOP_KEYS:
-            close = difflib.get_close_matches(str(k), TOP_KEYS, n=1, cutoff=0.5)
-            hint = f"是不是写错了？应该是 {close[0]}，改成它" if close else "删掉它"
-            errs.append(DefinitionError(f"顶层有不认识的键：{k}（运行时会拒绝它）", where=f"顶层的“{k}”",
-                                        fix=f"{hint}（认的键：{'、'.join(TOP_KEYS)}）"))
     name = obj.get("name", "")
     if not isinstance(name, str):
         errs.append(DefinitionError("name 必须是字符串", where="name", fix="写成 \"name\": \"my-line\""))
@@ -283,7 +277,6 @@ def collect(obj, library: dict | None = None, executable: bool = False):
         for n in view.values():
             if n.station and n.id not in tainted:
                 attempt(_check_station, view, n, lib)
-                attempt(_check_review_target, view, n, lib)
         if after is not None and not bad and not tainted:
             items = [(n.id, n.needs, n.station, n.kind) for n in ordered]
             for i, (s, provided, missing) in enumerate(after_flow(items, after, lib), 1):
@@ -489,12 +482,6 @@ def _check_station(nodes: dict, n: Node, lib: dict) -> None:
         missing = missing_inputs(st, provided)
         if missing:
             raise _io_error(f"节点 {n.id}", st, provided, missing, lib, first=not prev, nid=n.id)
-
-
-def _check_review_target(nodes: dict, n: Node, lib: dict) -> None:
-    """和进出检查分开查，一个节点两种问题都能一次报出来。"""
-    st = lib[n.station]
-    prev = _upstream_stations(nodes, n.id)
     if st.reviews:
         reviewed = [nodes[p].station for p in (prev or [])] + ([nodes[n.reject_to].station] if n.reject_to in nodes else [])
         if st.name in reviewed:

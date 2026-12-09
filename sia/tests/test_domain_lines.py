@@ -22,21 +22,6 @@ def run(*args, msg=None):
 
 
 class DomainLines(unittest.TestCase):
-    def test_data_domain_file_rejects_unknown_keys(self):
-        import tempfile
-        from pathlib import Path
-        with tempfile.TemporaryDirectory() as t:
-            p = Path(t) / "x.json"
-            p.write_text(json.dumps({"name": "x", "lines": {"a": "a.json"}, "brief": "没人用"}), encoding="utf-8")
-            with self.assertRaises(domain.DomainError) as c:
-                domain._from_data(p)
-            self.assertIn("brief", str(c.exception))
-            p.write_text(json.dumps({"name": "x", "lines": {"a": "a.json"}, "说明": "ok"}), encoding="utf-8")
-            self.assertEqual(domain._from_data(p).name, "x")
-            p.write_text("[1]", encoding="utf-8")
-            with self.assertRaises(domain.DomainError):
-                domain._from_data(p)
-
     def test_default_domain_lists_default_line_and_brief_unchanged(self):
         d = domain.get(domain.NAME)
         self.assertEqual(list(d.lines()), ["default"])

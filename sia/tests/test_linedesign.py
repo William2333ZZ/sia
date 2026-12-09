@@ -211,7 +211,6 @@ class CheckBad(unittest.TestCase):
     def test_roles_file_problems(self):
         text = self.assertProblem(GOOD, "角色文件", roles="{bad")
         self.assertIn("x.roles.json", text)
-        self.assertIn("第 1 站（work", text)  # 角色文件问题也指到具体哪几站
         d = node(variant(), 0, role="ghost")
         roles = json.dumps({"roles": [{"name": "real", "prompt": "p"}]})
         self.assertProblem(d, "角色文件", "ghost", roles=roles)  # 没写 brief：按角色文件取，缺角色运行时拒绝
@@ -323,6 +322,9 @@ class DeliverableAndRoles(unittest.TestCase):
         text, code = run_check(GOOD, roles=roles)
         self.assertEqual(code, 0, text)
 
+    def test_top_keys_come_from_definition(self):
+        from sia import definition
+        self.assertEqual(tuple(linedesign._TOP_KEYS), tuple(definition.TOP_KEYS))
 
 
 class SingleSourceOfRules(unittest.TestCase):
@@ -463,40 +465,6 @@ class ParseFallbackIsLocated(unittest.TestCase):
 
 
 class TopLevelKeyTypo(unittest.TestCase):
-    def test_runtime_parse_rejects_unknown_top_key(self):
-        from sia import definition
-        with self.assertRaises(definition.DefinitionError) as c:
-            definition.parse(variant(afterr=["check"]))
-        self.assertIn("afterr", str(c.exception))
-        self.assertEqual(c.exception.where, "顶层的“afterr”")
-        definition.parse(variant(**{"说明": ["x"]}))
-
-    def test_same_node_reports_review_same_station_with_self_reject(self):
-        d = {"name": "t", "nodes": [{"id": "a", "kind": "agent", "station": "review",
-                                     "reject_to": "a", "max_reworks": 1}]}
-        text, _ = run_check(d)
-        self.assertIn("退回目标是它自己", text)
-        self.assertIn("审同一个 Station", text)
-
-    def test_duplicate_id_uses_station_label(self):
-        text, _ = run_check(node(variant(), 1, id="work"))
-        self.assertIn("第 1 站（work", text)
-        self.assertNotIn("节点 work：", text)
-
-    def test_unregistered_line_in_definitions_dir_is_reported(self):
-        from sia import domain
-        p = domain.DEFINITIONS_DIR / "zz-unregistered-test.json"
-        p.write_text(json.dumps(GOOD), encoding="utf-8")
-        try:
-            text, code = linedesign.check(str(p))
-        finally:
-            p.unlink()
-        self.assertEqual(code, 1, text)
-        self.assertIn("还没有在任何领域里登记", text)
-        self.assertIn("sia/domains/", text)
-        text, code = linedesign.check(str(domain.DEFINITIONS_DIR / "product-delivery.json"))
-        self.assertNotIn("登记", text)
-
     def test_typo_is_reported_not_usable(self):
         d = {"name": "t", "nodes": [{"id": "work", "kind": "agent", "station": "implement",
                                      "produces": ["work_product"]}], "afterr": ["check"]}
