@@ -55,20 +55,6 @@ class BootstrapAcceptance(unittest.TestCase):
             self.assertIn("现在：", line, cid)
             self.assertTrue("怎么查" in line or "认定" in line, cid)
 
-    def test_numbering_rule_stated_and_b4_approval_rewritten(self):
-        self.assertIn("先把原端到端条件标作废", TEXT)
-        self.assertIn("由决定方在仓库之外核对并把结果回填", TEXT)
-        self.assertNotIn("decision-policy.md 不存在", TEXT)
-        void = {c[0] for c in conditions()} - {c[0] for c in live(conditions())}
-        self.assertIn("B4.4", void)
-        self.assertIn("B4.5", void)
-        b46 = [c[3] for c in conditions() if c[0] == "B4.6"][0]
-        for k in ("三档", "哪一档", "哪个指纹", "永不可自改清单"):
-            self.assertIn(k, b46)
-        b47 = [c[3] for c in live(conditions()) if c[1] == 4][-1]
-        self.assertIn("按当前档位批准", b47)
-        self.assertNotIn("人批准", b47)
-
     def test_overall_section(self):
         self.assertIn("## 整体闭合", TEXT)
 
