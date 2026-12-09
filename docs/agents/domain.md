@@ -10,6 +10,8 @@ How the engineering skills should consume this repo's domain documentation when 
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
+In this repo, `docs/adr/0001`–`0014` (and `docs/research/lauren-tan-engineering-philosophy.md`) belong to the protected kernel: read them, but don't edit them; a candidate version that changes them is rejected (ADR-0014). To change one of those decisions, write a new ADR with the next free number explaining why; anything that needs a kernel change goes through a kernel change request.
+
 ## File structure
 
 Single-context repo (most repos):

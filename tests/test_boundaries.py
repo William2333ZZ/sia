@@ -9,17 +9,20 @@
 4. 两边都只用 Python 标准库。
 
 只扫描源码，不运行任何东西。每条检查失败时的提示都写明该怎么改。
+扫描逻辑在 kernel/boundaries.py：替换之前，内核用同一份逻辑检查候选版本（任务单 #26）。
 """
 
 from __future__ import annotations
 
 import ast
-import sys
 import unittest
 from pathlib import Path
 
+from kernel import boundaries
+from kernel.boundaries import imported, parse
+
 REPO = Path(__file__).resolve().parent.parent
-KERNEL, SIA = REPO / "kernel", REPO / "sia"
+KERNEL = REPO / "kernel"
 # 内核持有的技能副本不是内核代码，由 launcher 的摘要校验把守，不在这里扫描。
 VENDOR = KERNEL / "vendor"
 
@@ -40,30 +43,15 @@ PROCESS_OS_CALLS = ("system", "popen", "fork", "exec", "spawn", "posix_spawn")
 
 
 def sources(root: Path) -> list[Path]:
-    return sorted(p for p in root.rglob("*.py") if VENDOR not in p.parents)
-
-
-def parse(path: Path) -> ast.AST:
-    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-
-
-def imported(tree: ast.AST):
-    """文件里每一处绝对导入：（顶层包名，行号）。包内的相对导入不算。"""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                yield alias.name.split(".")[0], node.lineno
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            yield node.module.split(".")[0], node.lineno
+    return boundaries.sources(root, skip=(VENDOR,))
 
 
 def where(path: Path, line: int) -> str:
-    return f"{path.relative_to(REPO)}:{line}"
+    return boundaries.where(path, line, REPO)
 
 
 def imports_of(root: Path, banned: set[str]) -> list[str]:
-    return [f"{where(p, line)} 导入了 {name}"
-            for p in sources(root) for name, line in imported(parse(p)) if name in banned]
+    return boundaries.imports_of(root, banned, REPO, skip=(VENDOR,))
 
 
 def starts_processes(tree: ast.AST) -> bool:
@@ -105,17 +93,16 @@ class KernelBoundary(unittest.TestCase):
 
 
 class ModifiablePartBoundary(unittest.TestCase):
-    def test_modifiable_code_never_imports_the_kernel(self):
-        found = imports_of(SIA, {"kernel"})
+    def test_modifiable_code_never_imports_the_kernel_and_uses_only_the_standard_library(self):
+        # 与替换之前内核对候选版本做的检查是同一个函数。
+        found = boundaries.modifiable_problems(REPO)
         self.assertEqual(found, [], "\nSIA 可改部分不能导入内核模块：内核的内部实现 SIA 改不了，也不该依赖。"
                                     "需要内核做的事，通过编排方案与内核之间的 JSON 请求提出。")
 
 
 class StandardLibraryOnly(unittest.TestCase):
-    def test_kernel_and_modifiable_part_use_only_the_standard_library(self):
-        allowed = set(sys.stdlib_module_names) | {"kernel", "sia"}
-        found = [f"{where(p, line)} 导入了 {name}" for root in (KERNEL, SIA) for p in sources(root)
-                 for name, line in imported(parse(p)) if name not in allowed]
+    def test_kernel_uses_only_the_standard_library(self):
+        found = boundaries.non_stdlib_imports(KERNEL, {"kernel"}, REPO, skip=(VENDOR,))
         self.assertEqual(found, [], "\n内核和 SIA 可改部分只用 Python 标准库。"
                                     "确实需要第三方包时，先向决定方提出，不要直接导入。")
 

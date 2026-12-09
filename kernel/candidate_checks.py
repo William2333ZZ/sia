@@ -1,0 +1,80 @@
+"""替换之前对候选版本做的确定性检查（受保护的内核，ADR-0013 第 2 条、ADR-0014；任务单 #26）。
+
+便宜的先做，要花钱的防砖化检查（kernel/self_check.py）在这之后：
+1. 归属：候选版本没碰归内核的路径（kernel/ownership.py）。
+2. 结构：可改部分不导入内核、只用 Python 标准库（kernel/boundaries.py，与 tests/test_boundaries.py 共用）。
+3. 候选版本自带的全部检查：在沙箱里运行可改部分的那条固定命令 CHECK_COMMAND。
+   一项检查都没有，也算不通过。
+
+第 3 项以"动手方"的沙箱身份、在候选版本的一份专用副本里运行（写得了那份副本，碰不到别处），
+所以动手方在实现区里自己运行同一条命令，结果应当一样。耗时算进这次尝试的时长上限，
+叫停照常有效（由总控的 _run_process 守着）。单次超时默认 10 分钟，内核配置 checks_timeout_seconds 可改。
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import sys
+from pathlib import Path
+
+from kernel import boundaries, launcher, ownership
+
+# 可改部分运行自己全部检查的那条命令（在版本文件树的根目录运行；CODING_STANDARDS.md 写明同一条）。
+CHECK_COMMAND = ("python3", "-m", "unittest", "discover", "-s", "sia", "-t", ".")
+DEFAULT_TIMEOUT_SECONDS = 10 * 60
+NO_TESTS_EXIT = 5  # unittest：一个测试都没找到
+
+
+def ownership_problems(impl: Path) -> str:
+    """实现区（带着内核只读文件）碰没碰归内核的路径。通过返回空串，否则返回大白话原因。"""
+    owned = ownership.problems(impl)
+    if owned:
+        return ("候选版本碰了归受保护的内核的文件：" + "；".join(owned)
+                + "。这些只能走内核变更申请，由 SIA 之外的人修改")
+    return ""
+
+
+def structure_problems(tree: Path) -> str:
+    """结构检查（只解析源码，不运行）。通过返回空串，否则返回大白话原因。"""
+    found = boundaries.modifiable_problems(tree)
+    if found:
+        return "候选版本违反了内核的结构检查：" + "；".join(found[:5]) + ("等" if len(found) > 5 else "")
+    return ""
+
+
+def run(kernel, a: dict, tree: Path, timeout: float, time_left) -> tuple[str, str]:
+    """在沙箱里，对候选版本 tree 的一份完整副本（加上内核只读文件）运行 CHECK_COMMAND。
+
+    返回（结局, 原因）：结局是 finished / stopped / time_limit；finished 时原因为空串表示通过。"""
+    ws = Path(a["workspace"]).parent / f"{a['id']}-verify"
+    if ws.exists():
+        shutil.rmtree(ws)
+    shutil.copytree(tree, ws / "impl")
+    ownership.overlay(ws / "impl")
+    (ws / "review").mkdir()
+    run_dir = kernel.home / "run" / a["id"]
+    seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
+    inst = launcher.Instance("implementer", ws, run_dir / f"{seq:03d}-checks")
+    launcher.prepare_state(inst)
+    argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', sys.executable, "-I", *CHECK_COMMAND[1:]]
+    kind, out, code = kernel._run_process(a, inst, argv, None, timeout, time_left)
+    if kind in ("stopped", "time_limit"):
+        return kind, ""
+    if kind == "timeout":
+        return "finished", (f"候选版本自带的检查跑了 {int(timeout)} 秒还没跑完，内核按不通过处理"
+                            "（检查要能在沙箱里、不联网、不花钱地很快跑完）")
+    ran = re.search(r"^Ran (\d+) tests?", out, re.MULTILINE)
+    if code == NO_TESTS_EXIT or (ran and ran.group(1) == "0"):
+        return "finished", "候选版本里一项检查都没有（sia/ 下找不到任何 test_*.py 测试）"
+    if code != 0:
+        failed = re.findall(r"^(?:FAIL|ERROR): (\S+) \(([^)]+)\)", out, re.MULTILINE)
+        if failed:
+            names = "、".join(f"{where}.{name}" if not where.endswith(name) else where
+                             for name, where in failed[:5])
+            detail = f"没通过的有 {len(failed)} 项：{names}" + ("等" if len(failed) > 5 else "")
+        else:
+            tail = " ".join(out.strip().splitlines()[-3:])[:300]
+            detail = f"检查命令以退出码 {code} 结束，最后的输出是：{tail}"
+        return "finished", f"候选版本自带的检查没通过，{detail}"
+    return "finished", ""

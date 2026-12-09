@@ -1,7 +1,7 @@
 """版本库（受保护的内核，ADR-0005；任务单 #13）：只管存放，不管流程。
 
-一个版本就是 SIA 可改部分的一个完整状态，也就是一棵文件树（tree/sia 是编排方案、领域等
-SIA 自己的代码）。版本库放在内核存储里，只有内核写；智能体和编排方案都在沙箱里运行，
+一个版本就是 SIA 可改部分的一个完整状态，也就是一棵文件树：代码和它自己的测试（tree/sia）、
+规范、术语表、SIA 自己的决策记录、技能配置。树里的路径就是仓库里的路径（ADR-0014，kernel/ownership.py）。版本库放在内核存储里，只有内核写；智能体和编排方案都在沙箱里运行，
 内核存储对它们不可写，也不在读放行清单里。
 
   kernel/versions/v-0001/tree/        这一版的文件
@@ -23,11 +23,11 @@ import re
 import shutil
 from pathlib import Path
 
+from kernel import ownership
 from kernel.records import now
 
-# 不算进版本的东西：Python 缓存、git 元数据，以及假智能体留在工作区里的"我收到了什么"日志。
-# .sia 是实例自己的工作笔记区（计划、结论、提问；任务单 #14），不属于 SIA 的代码。
-IGNORE_NAMES = ("__pycache__", "*.pyc", ".git", ".sia", "fake-calls.jsonl")
+# 不算进版本的东西（缓存、git 元数据、实例的工作笔记 .sia、假智能体的记录），见 ownership.NOISE。
+IGNORE_NAMES = ownership.NOISE
 _IGNORE = shutil.ignore_patterns(*IGNORE_NAMES)
 _VDIR = re.compile(r"^v-(\d{4,})$")
 
@@ -73,8 +73,9 @@ class VersionStore:
 
     # ------------------------------------------------------------ 写（只有内核调用）
 
-    def bootstrap(self, seed_code_dir: Path) -> int | None:
-        """版本库还是空的，就把种子的代码存成第 1 版；返回新建的版本号，已有版本时返回 None。"""
+    def bootstrap(self, build_seed) -> int | None:
+        """版本库还是空的，就用 build_seed(目录) 拼出种子版本、存成第 1 版；返回新建的版本号，
+        已有版本时返回 None。"""
         if self.current() is not None:
             return None
         have = self.numbers()
@@ -84,7 +85,8 @@ class VersionStore:
             return None
         tree = self.dir / "v-0001.tmp" / "tree"
         shutil.rmtree(tree.parent, ignore_errors=True)
-        shutil.copytree(seed_code_dir, tree / "sia", ignore=_IGNORE)
+        tree.mkdir(parents=True)
+        build_seed(tree)
         return self._commit(1, tree, SEED_NOTE, "0", attempt=None, parent=None)
 
     def fresh_copy(self, dest: Path) -> None:

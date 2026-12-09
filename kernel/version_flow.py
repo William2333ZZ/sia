@@ -1,15 +1,19 @@
 """版本替换流程（受保护的内核，ADR-0005；任务单 #13）。
 
-一次尝试分三段，段落记在尝试状态的 phase 里，叫停后续做会从停下的那一段接着走：
+一次尝试分四段，段落记在尝试状态的 phase 里，叫停后续做会从停下的那一段接着走：
 
-1. work（干活）：实现区是当前运行版本的全新副本（prepare）；编排方案用运行版本的代码。
-   编排方案说"做完了、成功"之后，内核把实现区复制成候选版本，放在运行版本之外。
+1. work（干活）：实现区是当前运行版本的全新副本，加上内核放进去的只读文件，是一份完整的项目
+   （prepare；ADR-0014）。编排方案用运行版本的代码。编排方案说"做完了、成功"之后，内核把实现区
+   复制成候选版本，放在运行版本之外。
+   - 碰了归内核的文件：拒绝替换。
    - 和运行版本一模一样：没有候选版本，运行版本不变。
    - 把关区里没有变更说明（change-note.md，空白也不算）：拒绝替换，连检查都不做。
-2. check（防砖化检查）：在另一块现场（work/<尝试>-check）里，用候选版本自己的编排方案、
+2. verify（确定性检查，便宜，先做）：内核的结构检查，以及在沙箱里运行候选版本自带的全部检查
+   （kernel/candidate_checks.py）。不通过就拒绝替换。
+3. check（防砖化检查，要花钱，后做）：在另一块现场（work/<尝试>-check）里，用候选版本自己的编排方案、
    照常调用智能体，做内核固定的标准小自改题（kernel/self_check.py），再由内核判分。
    这一段的花费、时长、叫停都算在同一次尝试里，由总控照常管。
-3. 通过就换上：候选版本存为新的一版并切换为运行版本；不通过就丢下候选版本，
+4. 通过就换上：候选版本存为新的一版并切换为运行版本；不通过就丢下候选版本，
    运行版本原样保留，并给出大白话失败说明。
 
 退回（rollback）：一条命令把运行版本切到任一旧版本，留记录；旧版本都不删。
@@ -26,7 +30,11 @@ import re
 import shutil
 from pathlib import Path
 
-from kernel import self_check, versions
+import os
+import signal
+import time
+
+from kernel import candidate_checks, ownership, self_check, versions
 from kernel.records import attempt_text, brief
 
 CHANGE_NOTE = "change-note.md"  # 把关方写在把关区根目录的变更说明（规格 #1：由把关方撰写）
@@ -41,12 +49,14 @@ def prepare(kernel, a: dict, cfg) -> None:
     from kernel import supervisor as sv
     _recover_interrupted(kernel)
     st = store(kernel)
-    seed = st.bootstrap(cfg.sia_code_dir or sv.DEFAULT_SIA_CODE_DIR)
+    code_dir = cfg.sia_code_dir or sv.DEFAULT_SIA_CODE_DIR
+    seed = st.bootstrap(lambda dest: ownership.build_seed(dest, code_dir))
     if seed:
         kernel.record.event("seed_version_stored", None, version=seed, change_note=versions.SEED_NOTE)
     ws = Path(a["workspace"])
     base = st.current()
     st.fresh_copy(ws / "impl")
+    ownership.overlay(ws / "impl")
     (ws / "review").mkdir(parents=True)
     a.update(phase="work", base_version=base, code_dir=str(st.tree(base) / "sia"))
 
@@ -61,6 +71,10 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
         st = store(kernel)
         ws = Path(a["workspace"])
         candidate = st.stage(a["id"], ws / "impl")
+        owned = candidate_checks.ownership_problems(candidate)
+        if owned:
+            return _reject(kernel, a, sv, owned)
+        ownership.strip(candidate)
         if st.same_as(candidate, a["base_version"]):
             shutil.rmtree(candidate.parent)
             a["phase"] = "done"
@@ -72,16 +86,14 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
         if not note:
             return _reject(kernel, a, sv, f"没有变更说明：把关方没有在把关区写 {CHANGE_NOTE}（或写的是空的）。"
                                           "没有变更说明的候选版本，内核拒绝替换")
-        task, expect = self_check.new_task()
-        check_ws = ws.parent / f"{a['id']}-check"
-        shutil.rmtree(check_ws, ignore_errors=True)
-        shutil.copytree(candidate, check_ws / "impl")
-        (check_ws / "review").mkdir()
-        a.update(phase="check", change_note=note, work_calls=len(a["calls"]),
-                 check={"request": task, "history": [], "workspace": str(check_ws),
-                        "code_dir": str(candidate / "sia"), "expect": expect})
+        a.update(phase="verify", change_note=note, work_calls=len(a["calls"]))
         kernel._save(a)
-        kernel.record.event("self_check_started", a["id"], workspace=str(check_ws))
+    if a["phase"] == "verify":
+        paused = _verify(kernel, a, cfg, sv)
+        if paused:
+            return paused
+        if a["phase"] == "done":
+            return sv.EXIT_FAILED, attempt_text(a)
     if a["phase"] != "check":
         return sv.EXIT_FAILED, attempt_text(a)
     code, text = kernel._drive(a, cfg, adapter)
@@ -103,6 +115,58 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
     kernel._finish(a, "succeeded", f"防砖化检查通过，已换上第 {number} 版。变更说明：{brief(a['change_note'])}"
                                    + _check_calls(a).replace("（", "\n（", 1))
     return sv.EXIT_OK, attempt_text(a)
+
+
+def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
+    """确定性检查。通过就进入防砖化检查（phase=check）；不通过就拒绝（phase=done）；
+    被叫停或到时长上限就停在这一段，返回给决定方看的报告（续做时重跑这一段）。"""
+    candidate = store(kernel).candidates / a["id"] / "tree"
+    failure = candidate_checks.structure_problems(candidate)
+    if not failure:
+        kernel.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, kernel._on_signal)
+        a.update(status="running", reason="", supervisor_pid=os.getpid())
+        kernel._save(a)
+        kernel.record.event("candidate_checks_started", a["id"])
+        start, base = time.monotonic(), a["active_seconds"]
+        lim = cfg.limits
+
+        def time_left() -> float:
+            return float(lim.per_attempt_seconds) - (base + time.monotonic() - start)
+
+        raw = workflow_settings(kernel)
+        timeout = float(raw.get("checks_timeout_seconds") or candidate_checks.DEFAULT_TIMEOUT_SECONDS)
+        kind, failure = ("time_limit", "") if time_left() <= 0 else \
+            candidate_checks.run(kernel, a, candidate, timeout, time_left)
+        a["active_seconds"] = base + time.monotonic() - start
+        kernel.stop_switch.unlink(missing_ok=True)
+        if kind == "stopped":
+            kernel._finish(a, "stopped", sv.STOPPED_REASON)
+            return sv.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps("stopped")
+        if kind == "time_limit":
+            kernel._finish(a, "limit_reached", kernel._time_reason(lim))
+            return sv.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps("limit_reached")
+    if failure:
+        _reject(kernel, a, sv, failure)
+        return None
+    kernel.record.event("candidate_checks_passed", a["id"])
+    task, expect = self_check.new_task()
+    check_ws = Path(a["workspace"]).parent / f"{a['id']}-check"
+    shutil.rmtree(check_ws, ignore_errors=True)
+    shutil.copytree(candidate, check_ws / "impl")
+    ownership.overlay(check_ws / "impl")  # 防砖化检查也在一份完整的项目上做
+    (check_ws / "review").mkdir()
+    a.update(phase="check", check={"request": task, "history": [], "workspace": str(check_ws),
+                                   "code_dir": str(candidate / "sia"), "expect": expect})
+    kernel._save(a)
+    kernel.record.event("self_check_started", a["id"], workspace=str(check_ws))
+    return None
+
+
+def workflow_settings(kernel) -> dict:
+    from kernel import workflow_host
+    return workflow_host._raw_config(kernel)
 
 
 def _recover_interrupted(kernel) -> None:

@@ -1,0 +1,111 @@
+"""仓库里每个路径归谁（受保护的内核，ADR-0014；任务单 #26）。
+
+一个路径只有一个归属：要么是受保护的内核，要么是 SIA 可改部分。内核的路径是写在这里的一份
+固定名单，名单之外的一切都归可改部分。名单只能经内核变更申请修改。
+
+- 版本库里的版本只存可改部分；版本文件树里的路径就是仓库里的路径。
+  所以仓库 = 内核名单里的文件（来自内核自己的这份代码）+ 运行版本的文件树，两者不重叠。
+- 内核名单里有一些文件，实例干活时要读：讲内核边界和既定方向的决策记录、它们引用的研究笔记。
+  内核在建实现区（以及防砖化检查和检查用的副本）时把它们放进去，让实例看到一份完整的项目。
+  它们仍然只有内核这一份：实例改了或删了，候选版本被拒绝；不会存进版本。
+- 内核的代码、内核自己的测试、命令行入口不放进实现区（ADR-0007：内核在工作目录之外）。
+"""
+
+from __future__ import annotations
+
+import filecmp
+import shutil
+from pathlib import Path
+
+# 内核这份代码所在的仓库根目录：内核名单里的文件以这里的为准。
+KERNEL_SOURCE = Path(__file__).resolve().parent.parent
+
+# 归内核的目录（这些目录下的一切）。
+KERNEL_DIRS = ("kernel/", "bin/", "tests/")
+
+# 归内核、但实例要看得到的文件（只读：改了就拒绝替换）。
+# 这些决策记录是决定方和搭建方定下的方向与内核边界；被实例改了，内核并不会跟着变，文字就成了假话。
+# SIA 自己的决定写成新的决策记录，放在同一个 docs/adr/ 目录里，归可改部分。
+KERNEL_VISIBLE = (
+    "docs/adr/0001-standalone-system-with-heterogeneous-agents.md",
+    "docs/adr/0002-first-agents-claude-code-and-dsh.md",
+    "docs/adr/0003-self-directed-bootstrapping.md",
+    "docs/adr/0004-bootstrapping-is-judged-by-a-protected-kernel.md",
+    "docs/adr/0005-staged-scope-across-bootstrapping-gates.md",
+    "docs/adr/0006-kernel-isolation-by-os-sandbox.md",
+    "docs/adr/0007-kernel-boundary-and-decision-maker.md",
+    "docs/adr/0008-seed-orchestration-is-the-existing-project-workflow.md",
+    "docs/adr/0009-github-access-through-a-kernel-broker.md",
+    "docs/adr/0010-instances-may-hold-user-credentials-in-first-version.md",
+    "docs/adr/0011-serial-version-swap-parallel-work-inside-an-attempt.md",
+    "docs/adr/0012-orchestration-trusts-the-instances-kernel-holds-the-bottom-lines.md",
+    "docs/adr/0013-rules-sink-into-structure-and-checks-prose-last.md",
+    "docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md",
+    "docs/research/lauren-tan-engineering-philosophy.md",
+)
+
+# 种子版本（第 1 版）从搭建方的仓库里取哪些路径。只在版本库为空时用一次；之后可改部分的
+# 真相是版本库。这份清单加上内核名单，覆盖仓库里所有受版本控制的文件（tests/test_seed_project 核对）。
+SEED_PATHS = ("sia", "GLOSSARY.md", "CODING_STANDARDS.md", "docs/agents")
+
+# 不算任何人的东西：缓存、git 元数据、实例的工作笔记、假智能体的记录。
+NOISE = ("__pycache__", "*.pyc", ".git", ".sia", "fake-calls.jsonl", ".DS_Store")
+
+
+def is_kernel(rel: str) -> bool:
+    rel = rel.replace("\\", "/")
+    return rel in KERNEL_VISIBLE or any(rel.startswith(d) or rel + "/" == d for d in KERNEL_DIRS)
+
+
+def build_seed(dest: Path, code_dir: Path | None = None) -> None:
+    """在 dest 里拼出种子版本的文件树。code_dir：用别的目录充当 sia/（测试夹具用）。"""
+    ignore = shutil.ignore_patterns(*NOISE)
+    for rel in SEED_PATHS:
+        src = KERNEL_SOURCE / rel
+        if rel == "sia" and code_dir is not None:
+            src = Path(code_dir)
+        if src.is_dir():
+            shutil.copytree(src, dest / rel, ignore=ignore)
+        elif src.is_file():
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest / rel)
+
+
+def overlay(dest: Path) -> None:
+    """把实例要看得到的内核文件放进 dest（一棵可改部分的文件树），让它成为完整的项目。"""
+    for rel in KERNEL_VISIBLE:
+        src = KERNEL_SOURCE / rel
+        if src.is_file():
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest / rel)
+
+
+def problems(tree: Path) -> list[str]:
+    """候选版本碰了哪些归内核的路径（大白话，一条一项）。tree 是带着内核只读文件的那棵树。"""
+    out = []
+    for rel in KERNEL_VISIBLE:
+        src, got = KERNEL_SOURCE / rel, tree / rel
+        if not src.is_file():
+            continue
+        if not got.is_file():
+            out.append(f"删掉了 {rel}")
+        elif not filecmp.cmp(src, got, shallow=False):
+            out.append(f"改了 {rel}")
+    for d in KERNEL_DIRS:
+        root = tree / d.rstrip("/")
+        if root.exists():
+            out.append(f"新建了 {d}（这个目录归内核）")
+    return out
+
+
+def strip(tree: Path) -> None:
+    """从候选版本里拿掉内核放进去的只读文件，只留可改部分。"""
+    for rel in KERNEL_VISIBLE:
+        p = tree / rel
+        if p.is_file():
+            p.unlink()
+    for rel in {str(Path(r).parent) for r in KERNEL_VISIBLE}:
+        d = tree / rel
+        while d != tree and d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+            d = d.parent
