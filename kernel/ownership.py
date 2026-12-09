@@ -47,9 +47,11 @@ KERNEL_VISIBLE = (
     "docs/adr/0017-codex-second-agent-program.md",
     "docs/adr/0018-each-attempt-is-a-pr-on-a-separate-live-branch.md",
     "docs/adr/0019-kernel-copies-travel-with-each-run.md",
+    "docs/adr/0020-plan-usage-not-dollars.md",
     "docs/research/lauren-tan-engineering-philosophy.md",
     "docs/research/claude-code-measurements.md",
     "docs/research/codex-measurements.md",
+    "docs/research/plan-usage-measurements.md",
     # 仓库的 git 忽略规则：实例在实现区里自己用 git 时也照它办（内核建基线和审查副本用强制添加，不受它影响）。
     ".gitignore",
 )

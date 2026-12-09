@@ -13,7 +13,9 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shutil
 import subprocess
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -324,3 +326,63 @@ class Documented(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ====================================================================== 和用户的文件打交道（ADR-0015 补充）
+
+FILES_COMMAND = ENTRY.format(body='''
+import os
+
+def new(args, data):
+    with open(os.path.join(data["output_dir"], args[0] + ".json"), "w") as f:
+        f.write('{"name": "%s"}\\n' % args[0])
+    print("已生成", args[0] + ".json", "（当前目录", data["cwd"] + "）")
+    return 0
+
+def check(args, data):
+    got = data["files"].get(args[0])
+    if not got:
+        print("找不到定义文件", args[0])
+        return 1
+    if "error" in got:
+        print("读不了：", got["error"])
+        return 1
+    print("读到了", got["path"], got["text"].strip())
+    return 0
+
+COMMANDS = {"new": new, "check": check}
+''')
+
+
+class UserFiles(OwnCommandsCase):
+    """正式运行里 `sia lines new trial` 说生成了、目录里却没有，`sia lines check` 找不到文件（第 61 版实测）。"""
+
+    def run_in(self, cwd: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([*SIA, "--home", str(self.home.path), *args], capture_output=True, text=True,
+                              timeout=60, cwd=cwd)
+
+    def test_a_command_writes_to_the_users_folder_and_reads_the_files_the_user_names(self):
+        self.install(FILES_COMMAND)
+        work = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-userdir-")))
+        self.addCleanup(shutil.rmtree, work, True)
+        r = self.run_in(work, "new", "trial")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"（当前目录 {os.path.realpath(work)}）", r.stdout)
+        self.assertEqual((work / "trial.json").read_text(), '{"name": "trial"}\n')
+        self.assertIn(f"（内核）已写到 {work / 'trial.json'}", r.stdout)
+        # 已经有了：不覆盖，并明说。
+        (work / "trial.json").write_text('{"name": "我自己改过"}\n')
+        r = self.run_in(work, "new", "trial")
+        self.assertIn("已经有同名文件，没有覆盖", r.stdout)
+        self.assertEqual((work / "trial.json").read_text(), '{"name": "我自己改过"}\n')
+        # 点名的文件：相对路径、绝对路径都读得到。
+        r = self.run_in(work, "check", "trial.json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('{"name": "我自己改过"}', r.stdout)
+        r = self.run_in(Path("/"), "check", str(work / "trial.json"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # 内核存储里的文件不交给命令。
+        (self.home.path / "kernel" / "secret.txt").write_text("内核的东西")
+        r = self.run_in(self.home.path / "kernel", "check", "secret.txt")
+        self.assertIn("内核存储里的文件", r.stdout)
+        self.assertFalse((self.home.path / "commands").exists())

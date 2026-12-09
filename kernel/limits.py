@@ -49,6 +49,8 @@ class KernelConfig:
     sia_code_dir: Path | None
     # 同时最多进行几次尝试（ADR-0016）。不写就是 1：一次只做一次尝试，和并行之前完全一样。
     parallel_attempts: int = 1
+    # 按套餐设的上限（#38，kernel/plan_usage.py）：{程序: PlanLimit}。不写用默认值，所以总有上限。
+    plan_limits: dict | None = None
 
 
 def _positive(value) -> Decimal | None:
@@ -97,7 +99,13 @@ def load(path: Path) -> KernelConfig:
         call_timeout_seconds=float(timeout) if timeout else float(DEFAULT_CALL_TIMEOUT_SECONDS),
         sia_code_dir=Path(code_dir) if code_dir else None,
         parallel_attempts=parallel,
+        plan_limits=_plan_limits(raw),
     )
+
+
+def _plan_limits(raw: dict) -> dict:
+    from kernel import plan_usage  # plan_usage 用到这里的 ConfigError
+    return plan_usage.load_limits(raw)
 
 
 def command_timeout_seconds(path: Path) -> float:

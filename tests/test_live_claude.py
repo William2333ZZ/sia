@@ -173,3 +173,33 @@ class LiveClaude(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(LIVE, "设置 SIA_LIVE=1 才运行真实 Claude Code")
+class LivePlanReading(unittest.TestCase):
+    """#38：钉住 Claude Code 报套餐额度的字段（rate_limit_event），以及这次调用的词元数在哪。"""
+
+    def test_5_rate_limit_event_fields(self):
+        from kernel import plan_usage
+        root = L.HOME / f".sia-livetest-{secrets.token_hex(4)}"
+        try:
+            (root / "attempt/impl").mkdir(parents=True)
+            (root / "attempt/review").mkdir()
+            inst = L.Instance("implementer", root / "attempt", root / "state")
+            r = L.launch_claude(inst, "只回答 OK，不要使用任何工具。", Decimal("0.20"))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        events = [e for e in r.get("_events", []) if e.get("type") == "rate_limit_event"]
+        self.assertTrue(events, "这次调用没有 rate_limit_event")
+        info = events[-1]["rate_limit_info"]
+        self.assertIn(info["status"], ("allowed", "allowed_warning"))
+        self.assertIsInstance(info["resetsAt"], int)
+        windows = info["unifiedWindows"]
+        self.assertTrue(windows)
+        for w in windows.values():
+            self.assertTrue(0 <= w["utilization"] <= 1)
+            self.assertIsInstance(w["resetsAt"], int)
+        reading = plan_usage.claude_reading("\n".join(json.dumps(e) for e in r["_events"]))
+        self.assertEqual(set(reading["windows"]), set(windows))
+        tokens = plan_usage.claude_tokens(json.dumps({k: v for k, v in r.items() if k != "_events"}))
+        self.assertGreater(tokens["output"], 0)

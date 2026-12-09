@@ -547,7 +547,7 @@ def _check_calls(a: dict) -> str:
     if total < first:
         return ""
     which = f"第 {first} 次" if total == first else f"第 {first}–{total} 次"
-    return f"（下面列出的智能体调用里，{which}是防砖化检查做题用的，花费已算进这次尝试）"
+    return f"（下面列出的智能体调用里，{which}是防砖化检查做题用的，用量已算进这次尝试）"
 
 
 def _read_note(path: Path) -> str:

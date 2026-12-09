@@ -42,6 +42,10 @@ class CallOutcome:
     session_id: str = ""  # 会话号，提问通道用它把回答交回同一会话（任务单 #14）
     model: str = ""       # 这次调用实际用到的模型（Claude Code 报告的 modelUsage，含子智能体的）
     usage: dict | None = None  # Codex 报的用量（输入、缓存、输出的词元数）；Claude Code 的不在这里
+    # 套餐用量（#38，kernel/plan_usage.py）：这次调用的词元数（输入 / 缓存读入 / 缓存写入 / 输出 / 推理），
+    # 以及调用前后的额度读数 {"before": ..., "after": ...}。由内核在调用后补上。
+    tokens: dict | None = None
+    quota: dict | None = None
 
 
 usd_arg = launcher.usd_arg
