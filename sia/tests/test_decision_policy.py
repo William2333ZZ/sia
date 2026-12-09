@@ -45,6 +45,19 @@ class DecisionPolicy(unittest.TestCase):
             for label in ("**结论**", "**为什么**", "**例子**"):
                 self.assertIn(label, text, f"rule {rid} lacks {label}")
 
+    def test_new_rules_in_body(self):
+        self.assertIn("范围边界", POLICY)
+        self.assertIn("没留理由的决定视为无效", POLICY)
+        rules = policy_rules()
+        for rid, words in (("N", ("观察什么", "到期没有复现就关掉")), ("O", ("空位小修", "不算小修"))):
+            for w in words:
+                self.assertIn(w, rules[rid])
+        self.assertIn("判不出是哪种 → 按内因办", rules["F"])
+        self.assertIn("现在的优先", rules["G"])
+        self.assertIn("#214", rules["L"])
+        case1 = next(c for c in CASES if c["id"] == 1)
+        self.assertIn("#190", case1["decision"])
+
     def test_policy_is_linked_from_domain_doc(self):
         domain = (ROOT / "docs/agents/domain.md").read_text(encoding="utf-8")
         self.assertIn("decision-policy.md", domain)
