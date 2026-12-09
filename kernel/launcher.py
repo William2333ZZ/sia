@@ -321,6 +321,12 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         # 定位、启动应用、偏好设置等服务都在拒绝之列）。
         "(deny mach-lookup)",
         *(f'(allow mach-lookup (global-name {_q(m["name"])}))' for m in MACH_SERVICES_ALLOWLIST),
+        # 信号只能发给同一个沙箱里的进程（这个实例自己和它的子孙进程，包括另开会话的）。否则一句
+        # `pkill python` 就能杀掉内核的总控（时长上限和超时随之失效）或用户的其他程序（#24 实测能）。
+        # 内核从沙箱外终止实例不受这条约束。另一个实例即使规则文本相同，也是另一个沙箱，发不过去。
+        # 放行同一沙箱的风险：实例的子孙进程之间可以互相终止，只影响这个实例自己。
+        "(deny signal)",
+        "(allow signal (target same-sandbox))",
         "(deny network-outbound (remote unix-socket))",
         # 唯一放行的 unix 套接字：系统域名解析服务。不放行就解析不了域名、上不了网；
         # 它只回答域名查询，不能替调用方运行命令或读文件。
