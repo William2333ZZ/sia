@@ -110,18 +110,28 @@ def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.")[:60] or "kernel"
 
 
-def _install_tree(k, kid: str, fill, meta: dict) -> str:
-    """把一份内核放进存储：先放在临时目录里，检查完整后一次改名（中途崩溃只留下临时目录，下次清掉）。"""
+def _install_tree(k, kid: str, fill, meta: dict, verify=None) -> str:
+    """把一份内核放进存储：先放在临时目录里，检查完整后一次改名（中途崩溃只留下临时目录，下次清掉）。
+
+    verify（可选）：给一个目录，返回空串或一句问题。给了的话，已经存着的同名那份要过它才认（否则拒绝，不覆盖）；
+    新放进来的那份在改名之前也要过它。Kernel Line 用它核对批准的指纹。"""
     root = store(k)
     root.mkdir(parents=True, exist_ok=True)
     for stale in root.glob(".tmp-*"):
         shutil.rmtree(stale, ignore_errors=True)
     if path_of(k, kid):
+        problem = verify(path_of(k, kid)) if verify else ""
+        if problem:
+            raise SwitchRefused(f"Kernel 存储里已经有一份叫 {kid} 的，但{problem}")
         return kid
     tmp = root / f".tmp-{os.getpid()}-{kid}"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir()
     fill(tmp)
+    problem = verify(tmp) if verify else ""
+    if problem:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise SwitchRefused(problem)
     if not (tmp / "kernel" / "supervisor.py").is_file() or not (tmp / "bin" / "sia").is_file():
         shutil.rmtree(tmp, ignore_errors=True)
         raise SwitchRefused(f"{meta.get('ref', kid)} 不像一份 SIA 内核（没有 kernel/supervisor.py 或 bin/sia）。")
@@ -196,17 +206,44 @@ def _runs_text(runs: list[dict]) -> str:
     return "、".join(f"第 {a['number']} 次（{a['request'][:30]}）" for a in runs)
 
 
-def switch(k, ref: str | None, back: bool = False, repo: str | None = None) -> tuple[int, str]:
+def guard_state(k) -> dict | None:
+    """看护程序（guard/，ADR-0023）最近在不在：在就返回它记下的状态，不在返回 None。只读它的状态文件。"""
+    f = k.kernel_dir / "guard" / "state.json"
+    try:
+        if time.time() - f.stat().st_mtime > 300:
+            return None
+        st = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return None
+    return st if isinstance(st, dict) else None
+
+
+def guard_mark_stopped(k) -> str:
+    """`sia stop` 动手之前调用：看护程序装着的话，留下它认的“已停”标记（和 `guard stop` 留的是同一个）。
+    不然试用期里看护会把“人叫停了”当成“新 Kernel 崩了”，退回并把派活重新启动。没装看护什么也不做。
+    返回要告诉人的一句话（没装是空串）。标记只有人运行 `guard resume` 才撤。"""
+    d = k.kernel_dir / "guard"
+    if not d.is_dir():
+        return ""
+    try:
+        filelock.replace_text(d / "stopped", json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
+    except OSError as e:
+        return f"注意：看护程序装着，但“已停”标记没写成（{e.__class__.__name__}），它可能把这次叫停当成崩溃去退回、重启。"
+    return (f"看护程序装着：已经留下“已停”标记，它不会把这次叫停当成崩溃去退回或重启。"
+            f"停过之后看护不再自动回退：要恢复看护，由人运行 `python3 {d} resume --home {k.home}`。")
+
+
+def switch(k, ref: str | None, back: bool = False, repo: str | None = None, good: bool = False) -> tuple[int, str]:
     """`sia switch-kernel`。返回（退出状态，大白话）。"""
     with filelock.hold(store(k).parent / "kernels.lock"):
         try:
-            return _switch(k, ref, back, repo)
+            return _switch(k, ref, back, repo, good)
         except SwitchRefused as e:
             k.record.event("kernel_switch_refused", None, ref=ref, reason=str(e))
             return 2, f"没有换内核：{e}"
 
 
-def _switch(k, ref, back, repo) -> tuple[int, str]:
+def _switch(k, ref, back, repo, good=False) -> tuple[int, str]:
     store(k).mkdir(parents=True, exist_ok=True)
     st = state(k)
     if not st.get("current"):
@@ -214,7 +251,15 @@ def _switch(k, ref, back, repo) -> tuple[int, str]:
         st = {"current": base, "previous": None, "base": base, "repo": state_repo(k, repo, base)}
         _save_state(k, st)
     old = st["current"]
-    if back:
+    if good:
+        try:
+            target = json.loads((k.kernel_dir / "guard" / "state.json").read_text()).get("good")
+        except (OSError, ValueError, AttributeError):
+            target = None
+        if not target or not path_of(k, target):
+            raise SwitchRefused("看护程序还没有记下“最近一份好的”内核（它没装、没跑过，或者那一份已经不在内核存储里）。"
+                                "回上一份用 `sia switch-kernel --back`。")
+    elif back:
         target = st.get("previous")
         if not target or not path_of(k, target):
             raise SwitchRefused("没有上一份内核可以回去。")
@@ -242,6 +287,9 @@ def _switch(k, ref, back, repo) -> tuple[int, str]:
         if old_format != new_format:
             lines.append(f"（两份内核的状态格式不同：{old_format} → {new_format}；现在没有在跑的 Run，所以直接换了。）")
         lines.append("要回到上一份：`sia switch-kernel --back`。")
+        lines.append("看护程序在位：新内核进入试用期，起不来或心跳停了会被自动换回最近一份好的；头几次 Run 全失败只告警，不换回。"
+                     if guard_state(k) is not None else
+                     "看护程序不在位：新内核出问题不会自动换回，要你自己看着（装法见 ADR-0023）。")
         return 0, "\n".join(lines)
     st.update(pending={"target": target, "from": old, "since": time.time()})
     _save_state(k, st)

@@ -21,7 +21,8 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import agents, filelock, gates, kernels, limits, login_check, picking, publish, version_flow, workflow_host
+from kernel import (agents, filelock, gates, kernel_flow, kernels, limits, login_check, picking, publish, version_flow,
+                    workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -91,7 +92,23 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         k.record.event("start_refused", None, request="持续运行", reason=str(e))
         return S.EXIT_REFUSED, str(e)
     k.record.event("serve_started", None, parallel=cfg.parallel_attempts)
-    return _pool(k, cfg, gh, dm, resume=[], resident=not until_idle)
+    out = _pool(k, cfg, gh, dm, resume=[], resident=not until_idle)
+    _heartbeat(k).unlink(missing_ok=True)  # 正常停下：不留心跳。崩掉、被杀时走不到这里，文件留着给看护程序看
+    return out
+
+
+def _heartbeat(k) -> Path:
+    """派活循环的心跳文件：看护程序（guard/）看它的修改时间判断派活是不是卡住了（ADR-0023 第 6 条）。"""
+    return k.kernel_dir / "state" / "dispatcher-heartbeat"
+
+
+def _beat(k) -> None:
+    try:
+        f = _heartbeat(k)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.touch()
+    except OSError:
+        pass  # 心跳写不了不该拖垮派活
 
 
 def resume(k, cfg, number: int | None) -> tuple[int, str]:
@@ -111,7 +128,9 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
                             "请先用 `sia inbox` 查看并回答，再续做。")
     except (limits.ConfigError, S.Refused) as e:
         return S.EXIT_REFUSED, str(e)
-    return _pool(k, cfg, None, dm, resume=[a["id"] for a in ready])
+    out = _pool(k, cfg, None, dm, resume=[a["id"] for a in ready])
+    _heartbeat(k).unlink(missing_ok=True)
+    return out
 
 
 def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[int, str]:
@@ -135,6 +154,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
     config_stamp = _stamp(k.config_file)
     drain_told = login_told = False
     while True:
+        _beat(k)
         for attempt_id, proc in list(workers.items()):
             if proc.poll() is not None:
                 del workers[attempt_id]
@@ -195,7 +215,8 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                 break
             if a["id"] in workers or a["id"] in adopted:
                 continue
-            answered = a["status"] == "waiting" and not dm.open_items(a["id"])
+            answered = (a["status"] == "waiting" and not dm.open_items(a["id"])
+                        and not kernel_flow.holding(k, a))  # 等批准的 Kernel 改动：有了结论才接着做（ADR-0023）
             if a["id"] in resume or (gh is not None and answered):
                 if a["id"] in resume:
                     resume.remove(a["id"])
@@ -212,6 +233,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
             workflow_host.catch_up(k)  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
             if gh is not None:
                 picking.catch_up(k, gh, dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
+                kernel_flow.catch_up(k, dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
         login_ok = True
         if gh is not None and free > 0 and look:
             # 派新 Run 前的登录自检（#22）：登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。

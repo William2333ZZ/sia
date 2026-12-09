@@ -37,7 +37,7 @@ import os
 import signal
 import time
 
-from kernel import candidate_checks, filelock, merge, ownership, publish, self_check, versions
+from kernel import candidate_checks, filelock, kernel_flow, merge, ownership, publish, self_check, versions
 from kernel.records import attempt_text, brief
 
 # 一次尝试最多交回动手方几次（合并冲突、合并后的检查没过、碰了归内核的文件，#39 补充）；再不行就按失败收尾。
@@ -76,6 +76,7 @@ def prepare(kernel, a: dict, cfg) -> None:
     a["kernel_visible"] = ownership.overlay(ws / "impl")  # 判断候选碰没碰内核文件时以它为准
     (ws / "review").mkdir(parents=True)
     a.update(phase="work", base_version=base, code_dir=str(st.tree(base) / "sia"))
+    kernel_flow.prepare(kernel, a)  # 标着 kernel-line 的工作项（且 Kernel Line 开着）：实现区换成 Kernel 的完整拷贝（ADR-0023）
 
 
 def _kernel_visible(kernel, a: dict) -> dict[str, str]:
@@ -91,6 +92,8 @@ def _kernel_visible(kernel, a: dict) -> dict[str, str]:
 def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
     """跑（或续做）一次尝试的全部段落；返回（退出码, 大白话报告）。"""
     from kernel import supervisor as sv
+    if a.get("kind") == kernel_flow.KIND:  # 改 Kernel 自己的 Run 走另一条路（ADR-0023）
+        return kernel_flow.drive(kernel, a, cfg, adapter)
     if a.get("phase", "work") == "work":
         code, text = kernel._drive(a, cfg, adapter)
         if a["status"] not in sv.PENDING and a["status"] != "succeeded" and a.get("published"):
@@ -132,13 +135,13 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
                                  f"运行版本保持不变，仍是第 {a['base_version']} 版。")
         pending = a.pop("overwrite_pending", None)
         if pending:  # 交回时列出了别人不见了的行：把关方写了逐条确认，这些行内核才不再拦
-            check = _read_note(ws / "review" / OVERWRITE_CHECK)
+            check = _read_note(ws, f"review/{OVERWRITE_CHECK}")
             if check:
                 confirmed = a.setdefault("overwrite_confirmed", {})
                 for rel, lines in pending.items():
                     confirmed[rel] = sorted(set(confirmed.get(rel, [])) | set(lines))
                 kernel.record.event("overwrite_confirmed", a["id"], paths=sorted(pending), note=brief(check, 300))
-        note = _read_note(ws / "review" / CHANGE_NOTE)
+        note = _read_note(ws, f"review/{CHANGE_NOTE}")
         if not note:
             return _reject(kernel, a, sv, f"没有变更说明：把关方没有在把关区写 {CHANGE_NOTE}（或写的是空的）。"
                                           "没有变更说明的候选版本，内核拒绝替换")
@@ -550,11 +553,7 @@ def _check_calls(a: dict) -> str:
     return f"（下面列出的智能体调用里，{which}是防砖化检查做题用的，用量已算进这次尝试）"
 
 
-def _read_note(path: Path) -> str:
-    try:
-        return path.read_text().strip()
-    except (OSError, UnicodeDecodeError):
-        return ""
+_read_note = filelock.read_note
 
 
 def _reject(kernel, a: dict, sv, why: str) -> tuple[int, str]:
