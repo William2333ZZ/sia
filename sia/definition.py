@@ -40,13 +40,20 @@ skills 是收尾里可请求的技能名（只看这份名单，不按角色放�
 没有前驱的站只能要 Line 自带的 request）；审查类的站不能和它审的站（前驱或 reject_to 目标）是同一个 Station。
 只有写了 station 的节点参与这些校验。
 
-Deliverable 的约定（#199）：一条 Line 的 Deliverable 是它的尾节点（没有别的节点依赖它的智能体节点）声明的产物，
+顶层还可以有 deliverable：Deliverable 节点的 id（可省略；必须是声明了产物的尾节点，即没有别的节点依赖它）。
+没写就不附 Deliverable：例如 intake-order 的 Deliverable 是换上的新版本，尾节点 review 的 verdict 不是文档。
+
+Deliverable 的约定（#199，#214 起由 deliverable 字段显式标出）：一条 Line 的 Deliverable 是 deliverable 指名的尾节点声明的产物，
 一份 Markdown 文本：节点在 .sia/result.json 的 {"artifacts": {产物名: "全文"}} 里交出，同时写到工作区的同名文档
 （product-delivery 是 delivery.md）。Line 正常做完时，运行的结束摘要（done.summary）后面附上它的全文，需求方看到的就是这份；
-中间产物（requirement、design、review）是支撑材料，不算 Deliverable。没有声明产物的尾节点（如默认 Line，
+中间产物（requirement、design、review）是支撑材料，不算 Deliverable。没写 deliverable 的 Line（如默认 Line、intake-order，
 Deliverable 是换上的新版本）不附。内容要求写在尾节点引用的 Station 的 criteria 里（delivery-summary：验收结论、待确认问题、
 已知限制、交付物清单），程序不检查正文格式。这份约定只覆盖“Deliverable 是一份文档”的 Line；检查、交付怎样对待
 不是候选版本的 Deliverable 需要内核配合，见 docs/research/second-line.md。
+
+已知限制（#214）：delivery-summary 站的提示词里只有 review 的产物（deliver 只 needs review），而角色提示词让它核对
+requirement.md、design.md。需求和方案原文能否在各站之间留在工作区取决于内核（docs/research/second-line.md 第 3 节），
+在内核落实之前，交付汇总站只保证拿得到 review 的产物，可能看不到需求和方案原文。
 
 取舍（不做的事）：
 - 脚本节点：不做。节点里能跑的东西由实例自己决定，不在定义里再开一条执行路径；续单见 #36。
@@ -73,12 +80,7 @@ _FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject
 
 
 class DefinitionError(ValueError):
-    """node：出问题的节点 id；where：不属于某个节点时的位置（如 wrapup）；fix：具体怎么改。
-    sia lines check 靠这三项把 parse 的拒绝讲成“哪一站、什么问题、怎么改”，规则只在 parse 里写一遍。"""
-
-    def __init__(self, msg: str, node: str = "", fix: str = "", where: str = ""):
-        super().__init__(msg)
-        self.node, self.fix, self.where = node, fix, where
+    pass
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,7 @@ class Definition:
     after: tuple = ()  # 节点都做完之后由内核依次做的站
     wrapup: Wrapup | None = None  # 通过（或按不通过收尾）之后的收尾；没写就没有
     purpose: str = ""  # 一句话用途；没写就是空
+    deliverable: str = ""  # 产出 Deliverable 的节点 id；没写就不附 Deliverable
     roles: tuple = ()  # 同名角色文件里的角色：((角色名, 提示词), ...)；由 load 填，从消息里 parse 的定义没有
 
 
@@ -150,10 +153,6 @@ def parse(obj, library: dict | None = None) -> Definition:
         kind = raw.get("kind")
         if kind not in KINDS:
             raise DefinitionError(f"{where}的 kind 未知：{kind!r}（只有 {', '.join(KINDS)}）")
-        op = raw.get("op", "")
-        if kind == "gate" and op not in GATE_OPS:
-            raise DefinitionError(f"{where}的闸门操作 {op!r} 不支持：只支持 {', '.join(sorted(GATE_OPS))}", nid,
-                                  f"把 op 改成 {' 或 '.join(repr(k) for k in sorted(GATE_OPS))}")
         role = raw.get("role")
         reviews = False
         sname = raw.get("station", "")
@@ -168,10 +167,13 @@ def parse(obj, library: dict | None = None) -> Definition:
             role = role if role is not None else st.role
             reviews = st.reviews
         if not isinstance(role, str) or not role:
-            raise DefinitionError(f"{where}缺 role", nid, "给它写上 \"role\"（闸门必写；智能体节点也可以改为引用 station）")
+            raise DefinitionError(f"{where}缺 role")
         extra = set(raw) - _FIELDS[kind]
         if extra:
             raise DefinitionError(f"{where}（{kind}）有不支持的字段：{', '.join(sorted(extra))}")
+        op = raw.get("op", "")
+        if kind == "gate" and op not in GATE_OPS:
+            raise DefinitionError(f"{where}的闸门操作 {op!r} 不支持：只支持 {', '.join(sorted(GATE_OPS))}")
         params = _params(raw, where, op) if kind == "gate" else ()
         brief = raw.get("brief", "")
         if not isinstance(brief, str):
@@ -181,9 +183,7 @@ def parse(obj, library: dict | None = None) -> Definition:
         if extra_criteria and not sname:
             raise DefinitionError(f"{where}写了 criteria，但没引用 Station：Line 只能给某一站加要求")
         if len(set(produces)) != len(produces):
-            dup = sorted({x for x in produces if produces.count(x) > 1})
-            raise DefinitionError(f"{where}声明了重复的产物名：{'、'.join(dup)}", nid,
-                                  f"produces 里每个名字只留一个（重复的：{'、'.join(dup)}）")
+            raise DefinitionError(f"{where}声明了重复的产物名")
         reject_to = raw.get("reject_to", "")
         max_reworks = raw.get("max_reworks", 0)
         if not isinstance(reject_to, str):
@@ -207,7 +207,19 @@ def parse(obj, library: dict | None = None) -> Definition:
     _check_params(nodes)
     after = _after(obj.get("after", []), lib)
     _check_stations(nodes, after, lib)
-    return Definition(name, tuple(ordered), after, _wrapup(obj.get("wrapup"), nodes), purpose)
+    return Definition(name, tuple(ordered), after, _wrapup(obj.get("wrapup"), nodes), purpose,
+                      _deliverable_node(obj.get("deliverable", ""), nodes))
+
+
+def _deliverable_node(raw, nodes: dict) -> str:
+    if raw == "":
+        return ""
+    n = nodes.get(raw) if isinstance(raw, str) else None
+    if n is None or n.kind != "agent" or not n.produces:
+        raise DefinitionError(f"deliverable {raw!r} 必须是一个声明了产物的智能体节点的 id")
+    if any(raw in m.needs for m in nodes.values()):
+        raise DefinitionError(f"deliverable 的节点 {raw} 必须是尾节点（没有别的节点依赖它）")
+    return raw
 
 
 def order_by_needs(items: list, id_of, needs_of):
@@ -257,28 +269,24 @@ def _wrapup(raw, nodes: dict):
     if raw is None:
         return None
     if not isinstance(raw, dict) or set(raw) - {"node", "role", "requests", "skills"}:
-        raise DefinitionError("wrapup 必须是只带 node、role、requests、skills 的对象", where="wrapup",
-                              fix="wrapup 写成对象，只留 node、role、requests、skills 这几个键，其余删掉")
+        raise DefinitionError("wrapup 必须是只带 node、role、requests、skills 的对象")
     nid = raw.get("node")
     if nid not in nodes or nodes[nid].kind != "agent":
-        raise DefinitionError(f"wrapup 的 node {nid!r} 必须是一个智能体节点", where="wrapup",
-                              fix=f"把 wrapup 的 node 改成某个智能体节点的 id（现有：{'、'.join(k for k, v in nodes.items() if v.kind == 'agent')}）")
+        raise DefinitionError(f"wrapup 的 node {nid!r} 必须是一个智能体节点")
     role = raw.get("role", nodes[nid].role)
     if not isinstance(role, str) or not role:
-        raise DefinitionError("wrapup 的 role 必须是非空字符串", where="wrapup", fix="role 写成非空的角色名，或删掉它沿用该节点的角色")
+        raise DefinitionError("wrapup 的 role 必须是非空字符串")
     reqs = raw.get("requests", list(WRAPUP_REQUESTS))
     if not isinstance(reqs, list) or set(reqs) - set(WRAPUP_REQUESTS):
-        raise DefinitionError(f"wrapup 的 requests 只能取 {', '.join(WRAPUP_REQUESTS)}", where="wrapup",
-                              fix=f"requests 写成列表，里面只放 {'、'.join(WRAPUP_REQUESTS)}")
+        raise DefinitionError(f"wrapup 的 requests 只能取 {', '.join(WRAPUP_REQUESTS)}")
     skills = raw.get("skills")
     if skills is not None and (not isinstance(skills, list) or not all(isinstance(k, str) and k for k in skills)):
-        raise DefinitionError("wrapup 的 skills 必须是技能名列表", where="wrapup", fix="skills 写成技能名的列表")
+        raise DefinitionError("wrapup 的 skills 必须是技能名列表")
     if skills:
         known = rolelib.skill_roles(rolelib.load(str(Path(__file__).parent / "definitions" / "default.roles.json")))
         bad = [k for k in skills if k not in known]
         if bad:
-            raise DefinitionError(f"wrapup 的 skills 里有不存在的技能：{', '.join(bad)}（可选：{', '.join(sorted(known))}）", where="wrapup",
-                              fix=f"skills 里只留可选的技能：{'、'.join(sorted(known))}")
+            raise DefinitionError(f"wrapup 的 skills 里有不存在的技能：{', '.join(bad)}（可选：{', '.join(sorted(known))}）")
     return Wrapup(nid, role, tuple(reqs), None if skills is None else tuple(skills))
 
 
@@ -398,6 +406,14 @@ def check_executable(defn: Definition) -> None:
 def _roles_file(path: str) -> Path:
     p = Path(path)
     return p.with_name(p.stem + ".roles.json")
+
+
+def check_roles_present(defn: Definition) -> None:
+    """消息里 parse 来的定义不带角色文件：没写 brief 的智能体节点只会拿到角色名，所以在入口报错。"""
+    bare = [n.id for n in defn.nodes if n.kind == "agent" and not n.brief]
+    if bare and not defn.roles:
+        raise DefinitionError(f"节点 {', '.join(bare)} 没写 brief，也没有角色文件可取角色提示词（消息里的定义不带角色文件）："
+                              "请写 brief，或用 --definition 指向带同名角色文件的定义")
 
 
 def check_roles_wired(defn: Definition, path: str) -> None:
