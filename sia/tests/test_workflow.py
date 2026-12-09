@@ -106,6 +106,78 @@ class Review(unittest.TestCase):
         nxt = decide(*[bad] * (workflow.MAX_NOTE_RETRIES + 1))["next"]
         self.assertEqual(nxt["step"], "wrapup:fail")
 
+    # ---- #154：变更说明这道检查 ----
+    def _bad_pass(self, **extra):
+        return call(REV, {"verdict": "pass", "report": "原结论", "followups": [{"title": "后续A", "body": "b"}], **extra},
+                    step="review")
+
+    def test_rewrite_keeps_original_verdict_report_and_followups(self):
+        from sia.tests.test_change_note import SAMPLE
+        rewrite = call(REV, {"change_note": SAMPLE}, step="review")
+        nxt = decide(self._bad_pass(), rewrite)["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))  # 按通过处理（不通过会是 fix）
+        done = call(IMPL, {"done": "ok"})
+        wrap = call(REV, {}, step="wrapup:ok")
+        out = decide(self._bad_pass(), rewrite, done, wrap)
+        self.assertEqual(out["kernel"]["op"], "file_issue")  # 原来的 followups 没丢
+        self.assertIn("后续A", out["kernel"]["title"])
+
+    def test_rewrite_without_verdict_and_still_bad_asks_again_not_fail(self):
+        nxt = decide(self._bad_pass(), call(REV, {"change_note": "## 改了什么\n只有一节"}, step="review"))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+
+    def test_rewrite_that_flips_to_fail_is_handled_as_fail(self):
+        rewrite = call(REV, {"verdict": "fail", "report": "重写时发现新问题"}, step="review")
+        nxt = decide(self._bad_pass(), rewrite)["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "fix"))
+        self.assertIn("重写时发现新问题", nxt["prompt"])
+        self.assertNotIn("原结论", nxt["prompt"])
+
+    def test_rewrite_count_matches_the_prompt(self):
+        n = workflow.MAX_NOTE_RETRIES
+        bad = self._bad_pass()
+        for k in range(1, n + 1):
+            nxt = decide(*[bad] * k)["next"]
+            self.assertEqual(nxt["step"], "review")
+            self.assertIn(f"第 {k} 次", nxt["prompt"])
+            self.assertIn(f"最多 {n} 次", nxt["prompt"])
+        self.assertEqual(decide(*[bad] * (n + 1))["next"]["step"], "wrapup:fail")
+
+    def test_rewrite_count_restarts_in_a_new_review_round(self):
+        n = workflow.MAX_NOTE_RETRIES
+        bad = self._bad_pass()
+        hist = [bad] * n + [call(REV, {"verdict": "fail", "report": "r"}, step="review"),
+                            call(IMPL, {"handoff": "review"}, step="fix"), kernel("review_copy"), bad]
+        nxt = decide(*hist)["next"]
+        self.assertEqual(nxt["step"], "review")
+        self.assertIn("第 1 次", nxt["prompt"])
+
+    def test_template_copy_as_change_note_is_sent_back(self):
+        from sia import change_note
+        nxt = decide(call(REV, {"verdict": "pass", "change_note": change_note.TEMPLATE}, step="review"))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertIn("模板", nxt["prompt"])
+
+    def test_pass_with_duration_in_change_note_is_not_sent_back(self):
+        from sia.tests.test_change_note import SAMPLE
+        note = SAMPLE.replace("：通过", "：通过，花了 3 秒，2 元组用例也过")
+        nxt = decide(call(REV, {"verdict": "pass", "change_note": note}, step="review"))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
+        bad = SAMPLE + "\n花了 5 美元\n"
+        nxt = decide(call(REV, {"verdict": "pass", "change_note": bad}, step="review"))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+
+    def test_rewrite_prompt_names_the_other_ways_out(self):
+        nxt = decide(self._bad_pass())["next"]
+        self.assertIn("amend", nxt["prompt"])
+        self.assertIn("question.md", nxt["prompt"])
+
+    def test_reviewer_can_amend_instead_of_rewriting(self):
+        item = {"number": 7, "title": "t", "body": "b"}
+        res = call(REV, {"amend": {"body": "新", "reason": "因"}}, step="review")
+        out = decide(self._bad_pass(), res, item=item)
+        self.assertEqual(out["kernel"]["op"], "amend")
+
     def test_reviewer_never_sees_the_implementers_words_or_the_round(self):
         secret = "我的自我说明：这样写最稳妥"
         first = decide(call(IMPL, {"handoff": "review"}, output=secret), kernel("review_copy"))

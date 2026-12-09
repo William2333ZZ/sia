@@ -48,6 +48,15 @@ def problems(text):
     bad += [f"“{s}”一节是空的" for s in SECTIONS if s in found and not found[s]]
     if "退回几次" in found and found["退回几次"] and not re.search(r"\d+", found["退回几次"]):
         bad.append("“退回几次”要写数字")
-    if re.search(r"\$\s*\d|美元|USD|花费|花了", str(text)):
+    tmpl = parse(TEMPLATE)
+    copied = [s for s in SECTIONS if s in found and found[s] == tmpl[s]]
+    if copied:
+        bad.append("“" + "”“".join(copied) + "”还是模板原文，请按实际情况写，不要照抄模板")
+    if _COST.search(str(text)):
         bad.append("变更说明里不要写花了多少钱")
     return bad
+
+
+# 只在真的写了金额时才算：$12 / ¥12、12 美元/块/USD/元（“元”后不接汉字，免得误伤“2 元组”）、USD 12。
+# “花了 3 秒”“花费 12 分钟”这类耗时不算。
+_COST = re.compile(r"[$￥¥]\s*\d|\d\s*(?:美元|USD|块)|\d\s*元(?:钱|整)?(?![\u4e00-\u9fff])|(?:美元|USD)\s*\d", re.I)
