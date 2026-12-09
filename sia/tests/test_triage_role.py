@@ -251,5 +251,52 @@ class RehearsalGaps(unittest.TestCase):
             self.assertIn(c, quoted, f"上交小节缺规则 L 的类别“{c}”")
 
 
+class SelfHostingThreeGaps(unittest.TestCase):
+    """#435：不派转决定方、衡量手段可信度优先、范围限定。"""
+
+    def test_handoff_kind_in_policy_and_template(self):
+        self.assertIn("不派，转决定方", policy_kinds())
+        m = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE)
+        self.assertIn("不派，转决定方", m.group(1))
+
+    def test_template_has_scope_limit_line(self):
+        tpl = section_of(ROLE, "## 答复的固定格式", "\n## ")
+        self.assertRegex(tpl, r"(?m)^范围限定：<")
+        self.assertIn("X 归 #N，不要动", tpl)
+        self.assertIn("不做", tpl)
+
+    def test_policy_documents_scope_limit_wording(self):
+        head = POLICY.split("## 规则", 1)[0]
+        self.assertIn("**范围限定**", head)
+        self.assertIn("X 归 #N，不要动", head)
+        self.assertIn("不做", head)
+
+    def test_examples_with_scope_limit_exist_and_are_not_the_cases(self):
+        examples = section_of(ROLE, "\n## 示例")
+        self.assertGreaterEqual(len(re.findall(r"(?m)^范围限定：", examples)), 2)
+        self.assertIn("决定：不派，转决定方", examples)
+        for banned in ("#424", "#431", "#403", "#421", "#415", "0024"):
+            self.assertNotIn(banned, examples)
+
+    def test_rule_p_priority_over_g_written_in_both_docs(self):
+        p = section_of(POLICY, "### P. ", "###")
+        for w in ("考题是否被照着改过", "原始答复是否留档", "归类者是否与被考方同一方",
+                  "空数据骗过", "排在其它条之前", "优先于 G", "决定方凭这些数字"):
+            self.assertIn(w, p)
+        self.assertIn("规则 P", ROLE)
+        self.assertIn("规则 P 为准", ROLE)
+
+    def test_policy_handoff_rule_text(self):
+        i = section_of(POLICY, "### I. ", "###")
+        self.assertIn("不派，转决定方", i)
+        self.assertIn("受保护的那几处不做，转决定方", i)
+
+    def test_new_cases_present(self):
+        self.assertTrue({31, 32, 33} <= set(CASES))
+        self.assertIn("不派，转决定方", CASES[31]["decision"])
+        self.assertEqual(set(CASES[32]["rules"]), {"P", "G"})
+        self.assertIn("范围限定", CASES[33]["decision"])
+
+
 if __name__ == "__main__":
     unittest.main()
