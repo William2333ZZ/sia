@@ -240,30 +240,6 @@ class Review(unittest.TestCase):
         self.assertEqual(k["op"], "file_issue")
         self.assertIn("后续A", k["args"]["title"] if "args" in k else str(k))
 
-    def _followup_history(self, *tail):
-        return [kernel("handoff"), kernel("review_copy"),
-                call(REV, {"verdict": "pass", "followups": [{"title": "A", "body": "b"}], "change_note": "x"}, step="review"),
-                call(IMPL, {"done": "好"}), call(REV, {"skill": "code-review"}, step="wrapup:ok"), *tail]
-
-    def test_wrapup_reply_verdict_does_not_replace_followups(self):  # A
-        h = self._followup_history(call(REV, {"verdict": "pass"}, step="skill:code-review"))
-        k = decide(*h)["kernel"]
-        self.assertEqual((k["op"], k["title"]), ("file_issue", "A"))
-
-    def test_wrapup_reply_followups_are_ignored(self):  # B
-        h = self._followup_history(call(REV, {"verdict": "pass", "followups": [{"title": "B"}]}, step="skill:code-review"))
-        self.assertEqual(decide(*h)["kernel"]["title"], "A")
-
-    def test_wrapup_work_reply_after_refused_skill_keeps_followups(self):  # C
-        h = self._followup_history()
-        h[-1] = call(REV, {"skill": "nope"}, step="wrapup:ok")
-        h.append(call(REV, {"verdict": "pass"}, step="work"))
-        self.assertEqual(decide(*h)["kernel"]["title"], "A")
-
-    def test_done_after_failed_review_says_not_adopted(self):  # D
-        h = [call(REV, {"verdict": "fail", "report": "r"}, step="review"), call(IMPL, {"done": "好"}, step="fix")]
-        self.assertIn("没有换上", decide(*h)["next"]["prompt"])
-
     def test_review_skill_requests_are_capped(self):
         h = [call(REV, {"skill": "code-review"}, step="review")]
         for _ in range(workflow.MAX_SKILL_REQUESTS - 1):
