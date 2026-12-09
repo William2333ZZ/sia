@@ -1,7 +1,6 @@
 {
   "name": "产品方案交付",
   "purpose": "把需求定成方案，经独立评审（不通过退回重写）后汇总交付。",
-  "deliverable": "deliver",
   "nodes": [
     {"id": "clarify", "kind": "agent", "station": "requirement-clarify", "produces": ["requirement"]},
     {"id": "design", "kind": "agent", "station": "solution-design", "needs": ["clarify"], "produces": ["design"]},

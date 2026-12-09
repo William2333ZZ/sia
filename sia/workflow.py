@@ -309,7 +309,6 @@ def _walk(defn, h: list[dict], item: dict | None):
     st: dict = {"reworks": {}, "feedback": {}, "failed": "", "awaiting": None,
                 "gate_failed": None, "gate_fails": 0, "retry": None, "gate_refused": None}
     verdicts: dict = {}  # 审查节点已记下、产物还没交全的判定
-    st["verdicts"] = verdicts  # 同一份状态带出去，提示语不再另行推算
     for e in h:
         newly, cur = None, _current(defn, done)
         st["awaiting"] = st["retry"] = None
@@ -412,35 +411,22 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
 
 
 def _deliverable(defn, arts: dict) -> str:
-    """Deliverable 约定（definition 模块说明）：definition.deliverable 指名的尾节点的产物全文附在结束摘要后；没指名就不附。"""
-    parts = [f"{name}：\n{val}" for name, val in arts.get(defn.deliverable, {}).items()] if defn.deliverable else []
+    """Deliverable 约定（definition 模块说明）：尾节点声明的产物全文附在结束摘要后；没有就不附。"""
+    needed = {d for n in defn.nodes for d in n.needs}
+    parts = [f"{name}：\n{val}" for n in defn.nodes if n.kind == "agent" and n.id not in needed
+             for name, val in arts.get(n.id, {}).items()]
     return ("\n\nDeliverable\n" + "\n\n".join(parts)) if parts else ""
 
 
-
 def _stalled(h: list[dict], node) -> bool:
-    """节点在等判定或产物时，被催过之后同一角色连续几轮仍没交：到上限就不再催，免得空转烧钱。
-    范围：末尾连续的同一角色、非内核记录，步骤名是本节点、请求被拒后的 work、技能执行（skill:…）；
-    换了角色、出现内核记录或别的节点就停，范围内任何一轮都不会让计数清零。
-    数法：节点第一次进入的那一轮不算；技能执行的那一轮不算空转；请求技能的那一轮不算空转，
-    但这段范围内请求技能超过 MAX_SKILL_REQUESTS 次也收尾（不论请求是否被接受）；其余轮次（被催后的空交、被拒请求后的 work 空交）各算一轮。"""
-    run: list[dict] = []
+    """节点在等判定或产物时，同一角色已连续几轮没有给出判定：到上限就不再催，免得空转烧钱。"""
+    n = 0
     for e in reversed(h):
-        step = str(e.get("step", ""))
-        if e.get("role") != node.role or e.get("kernel") or not (step in (node.id, "work") or step.startswith("skill:")):
+        r = e.get("result") if isinstance(e.get("result"), dict) else {}
+        if e.get("role") != node.role or e.get("kernel") or r.get("verdict") in ("pass", "fail"):
             break
-        run.append(e)
-    run.reverse()
-    if run and run[0].get("step") == node.id:
-        run = run[1:]  # 节点第一次进入的那一轮
-    reqs = idle = 0
-    for e in run:
-        r = e.get("result")
-        if isinstance(r, dict) and isinstance(r.get("skill"), str):
-            reqs += 1
-        elif not str(e.get("step", "")).startswith("skill:"):
-            idle += 1
-    return idle >= MAX_IDLE_TURNS or reqs > MAX_SKILL_REQUESTS
+        n += 1
+    return n >= MAX_IDLE_TURNS
 
 
 def _advance(defn, h, item, request) -> dict | None:
@@ -464,11 +450,7 @@ def _advance(defn, h, item, request) -> dict | None:
         if "give_up" in last:  # 评审自己放弃：不再催，交给 _implementer 按放弃收尾
             return None
         if _stalled(h, n):
-            if st["verdicts"].get(n.id):
-                why = f"评审节点 {n.id} 已给出判定，但被催后连续 {MAX_IDLE_TURNS} 轮没有补交产物（{', '.join(n.produces)}），按不通过收尾。"
-            else:
-                why = f"评审节点 {n.id} 被催后连续 {MAX_IDLE_TURNS} 轮没有给出判定，按不通过收尾。"
-            return _finish(defn, False, why, h[-1].get("role"))
+            return _finish(defn, False, f"评审节点 {n.id} 连续 {MAX_IDLE_TURNS} 轮没有给出判定，按不通过收尾。", h[-1].get("role"))
         return _next(n.role, n.id, f"节点 {n.id} 还没做完：需要在 .sia/result.json 里写 "
                      "{\"verdict\": \"pass\" 或 \"fail\"}（已记下通过的判定则不用重写），并给全产物 "
                      + ", ".join(n.produces or ("（无）",)) + "。", True)

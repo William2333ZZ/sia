@@ -40,20 +40,13 @@ skills 是收尾里可请求的技能名（只看这份名单，不按角色放�
 没有前驱的站只能要 Line 自带的 request）；审查类的站不能和它审的站（前驱或 reject_to 目标）是同一个 Station。
 只有写了 station 的节点参与这些校验。
 
-顶层还可以有 deliverable：Deliverable 节点的 id（可省略；必须是声明了产物的尾节点，即没有别的节点依赖它）。
-没写就不附 Deliverable：例如 intake-order 的 Deliverable 是换上的新版本，尾节点 review 的 verdict 不是文档。
-
-Deliverable 的约定（#199，#214 起由 deliverable 字段显式标出）：一条 Line 的 Deliverable 是 deliverable 指名的尾节点声明的产物，
+Deliverable 的约定（#199）：一条 Line 的 Deliverable 是它的尾节点（没有别的节点依赖它的智能体节点）声明的产物，
 一份 Markdown 文本：节点在 .sia/result.json 的 {"artifacts": {产物名: "全文"}} 里交出，同时写到工作区的同名文档
 （product-delivery 是 delivery.md）。Line 正常做完时，运行的结束摘要（done.summary）后面附上它的全文，需求方看到的就是这份；
-中间产物（requirement、design、review）是支撑材料，不算 Deliverable。没写 deliverable 的 Line（如默认 Line、intake-order，
+中间产物（requirement、design、review）是支撑材料，不算 Deliverable。没有声明产物的尾节点（如默认 Line，
 Deliverable 是换上的新版本）不附。内容要求写在尾节点引用的 Station 的 criteria 里（delivery-summary：验收结论、待确认问题、
 已知限制、交付物清单），程序不检查正文格式。这份约定只覆盖“Deliverable 是一份文档”的 Line；检查、交付怎样对待
 不是候选版本的 Deliverable 需要内核配合，见 docs/research/second-line.md。
-
-已知限制（#214）：delivery-summary 站的提示词里只有 review 的产物（deliver 只 needs review），而角色提示词让它核对
-requirement.md、design.md。需求和方案原文能否在各站之间留在工作区取决于内核（docs/research/second-line.md 第 3 节），
-在内核落实之前，交付汇总站只保证拿得到 review 的产物，可能看不到需求和方案原文。
 
 取舍（不做的事）：
 - 脚本节点：不做。节点里能跑的东西由实例自己决定，不在定义里再开一条执行路径；续单见 #36。
@@ -120,7 +113,6 @@ class Definition:
     after: tuple = ()  # 节点都做完之后由内核依次做的站
     wrapup: Wrapup | None = None  # 通过（或按不通过收尾）之后的收尾；没写就没有
     purpose: str = ""  # 一句话用途；没写就是空
-    deliverable: str = ""  # 产出 Deliverable 的节点 id；没写就不附 Deliverable
     roles: tuple = ()  # 同名角色文件里的角色：((角色名, 提示词), ...)；由 load 填，从消息里 parse 的定义没有
 
 
@@ -215,19 +207,7 @@ def parse(obj, library: dict | None = None) -> Definition:
     _check_params(nodes)
     after = _after(obj.get("after", []), lib)
     _check_stations(nodes, after, lib)
-    return Definition(name, tuple(ordered), after, _wrapup(obj.get("wrapup"), nodes), purpose,
-                      _deliverable_node(obj.get("deliverable", ""), nodes))
-
-
-def _deliverable_node(raw, nodes: dict) -> str:
-    if raw == "":
-        return ""
-    n = nodes.get(raw) if isinstance(raw, str) else None
-    if n is None or n.kind != "agent" or not n.produces:
-        raise DefinitionError(f"deliverable {raw!r} 必须是一个声明了产物的智能体节点的 id")
-    if any(raw in m.needs for m in nodes.values()):
-        raise DefinitionError(f"deliverable 的节点 {raw} 必须是尾节点（没有别的节点依赖它）")
-    return raw
+    return Definition(name, tuple(ordered), after, _wrapup(obj.get("wrapup"), nodes), purpose)
 
 
 def order_by_needs(items: list, id_of, needs_of):
@@ -418,14 +398,6 @@ def check_executable(defn: Definition) -> None:
 def _roles_file(path: str) -> Path:
     p = Path(path)
     return p.with_name(p.stem + ".roles.json")
-
-
-def check_roles_present(defn: Definition) -> None:
-    """消息里 parse 来的定义不带角色文件：没写 brief 的智能体节点只会拿到角色名，所以在入口报错。"""
-    bare = [n.id for n in defn.nodes if n.kind == "agent" and not n.brief]
-    if bare and not defn.roles:
-        raise DefinitionError(f"节点 {', '.join(bare)} 没写 brief，也没有角色文件可取角色提示词（消息里的定义不带角色文件）："
-                              "请写 brief，或用 --definition 指向带同名角色文件的定义")
 
 
 def check_roles_wired(defn: Definition, path: str) -> None:

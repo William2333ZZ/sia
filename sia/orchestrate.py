@@ -14,10 +14,30 @@ import sys
 from sia import definition, domain, workflow
 
 
+def _parse_args(args: list[str]) -> dict:
+    """只认 --definition <路径>，或 --domain/--line 各带一个值（可只写其一）；二者不能同时出现，其余一律报错。"""
+    opts: dict = {}
+    if args and not args[0].startswith("--"):  # 内核用 -c 启动时 argv[1] 是 SIA 代码目录，只认开头这一个位置参数
+        args = args[1:]
+    if len(args) % 2:
+        raise definition.DefinitionError(f"参数“{args[-1]}”后面没有跟值")
+    for k, v in zip(args[::2], args[1::2]):
+        if k not in ("--definition", "--domain", "--line"):
+            raise definition.DefinitionError(f"不认识的参数“{k}”（只认 --definition、--domain、--line）")
+        if k in opts:
+            raise definition.DefinitionError(f"参数“{k}”写了不止一次")
+        if v.startswith("--"):
+            raise definition.DefinitionError(f"参数“{k}”后面没有跟值（看到的是“{v}”）")
+        opts[k] = v
+    if "--definition" in opts and len(opts) > 1:
+        raise definition.DefinitionError("--definition 不能和 --domain、--line 同时写")
+    return opts
+
+
 def main(argv: list[str], stdin, stdout, stderr) -> int:
     msg = json.load(stdin)
     try:
-        opts = dict(zip(argv[1::2], argv[2::2]))
+        opts = _parse_args(argv[1:])
         if "--domain" in opts or "--line" in opts:
             path = domain.line_path(opts.get("--domain", domain.NAME), opts.get("--line", domain.DEFAULT_LINE))
         else:
@@ -30,7 +50,6 @@ def main(argv: list[str], stdin, stdout, stderr) -> int:
             defn = None  # 默认领域的默认 Line
         elif "definition" in msg:
             defn = definition.parse(msg["definition"])
-            definition.check_roles_present(defn)
         else:
             defn = None
         out = workflow.decide(msg, defn)
