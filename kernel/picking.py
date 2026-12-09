@@ -131,6 +131,8 @@ def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
     for a in reversed([a for a in _rounds(recent) if a["status"] in FINISHED]):
         if (a.get("picking") or {}).get("qualified"):
             break
+        if (a.get("picking") or {}).get("waiting_on"):
+            continue  # 在等进行中的 Run（它要改的文件被占着）：不是空转，不算空轮，也不打断计数
         empty.append(a)
     if len(empty) >= s.max_empty_rounds:
         detail = "；".join(f"第 {a['number']} 次 Run：{brief(_round_text(a) or a.get('reason', ''), 160)}"
@@ -182,6 +184,8 @@ def maybe_start(k, cfg, gh, dm, taken) -> dict | None:
         return None  # 上一次选活还没有结局（在跑、等决定方批准、停在半路）
     if gate(k, attempts) is not None:
         return None  # 停着等人：告诉决定方、写进 `sia status` 都由派活闸做（kernel/gates.py）
+    if waiting_on_runs(attempts):
+        return None  # 上一轮说在等这些进行中的 Run：它们都结束之前不再起新一轮，结束后自动再起
     try:
         issues = gh.list_issues()
     except ConfigError:
@@ -287,7 +291,8 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     lines = ["# 进行中的 Run（还没结束的：在做、停在半路、等决定方、过了审还没换上）", ""]
     busy = [x for x in attempts if x["id"] != a["id"] and x.get("kind") != KIND and workflow_host.unfinished(x)]
     for x in busy[:MAX_LISTED]:
-        lines.append(f"- 第 {x['number']} 次 Run「{brief(x['request'], 120)}」：{STATUS_PLAIN.get(x['status'], x['status'])}")
+        lines.append(f"- 第 {x['number']} 次 Run（{x['id']}）「{brief(x['request'], 120)}」："
+                     f"{STATUS_PLAIN.get(x['status'], x['status'])}")
         files = _touched(k, x)
         if files is None:
             lines.append("  动到的文件：读不出来（当它可能动到任何文件）")
@@ -361,7 +366,10 @@ def _prompt(s: Settings) -> str:
             f"写进 needs_kernel，不要写成草稿。每类最多 {MAX_NOTES} 条。\n"
             "- 交出之后这次 Run 就结束，不等决定方；决定方的答复下一轮在 carry-over.md 里。\n"
             "- 你交出之后，内核会自己再判一遍，不合格的丢弃；批不批准由决定方（或内核配置）定，你不用、也不能自己批准。\n"
-            "- 没有值得做的事就一张也不写，并在 .sia/result.json 里写 {\"note\": \"为什么不提\"}。空着是正常结果。")
+            "- 没有值得做的事就一张也不写，并在 .sia/result.json 里写 {\"note\": \"为什么不提\"}。空着是正常结果。\n"
+            "- 因为要改的文件被进行中的 Run 占着而这一轮不提的，在 .sia/result.json 里再加 "
+            "\"waiting_on\": [\"a-0174\", ...]（在等哪些 Run，编号见 in-progress.md）：这一轮不算空轮，"
+            "这些 Run 都结束后内核自动再起一轮。")
 
 
 # ====================================================================== 选活 Run 的下一步（代替编排方案）
@@ -599,6 +607,10 @@ def _op_intake(k, a: dict, op: dict):
         n = once(f"issue:{i}", lambda: gh.create_issue(title, body, labels=(LABEL,)))
         results[i]["issue"] = n
         kinds = order_drafts.sensitive(order)
+        hits = order_drafts.sensitive_hits(order)
+        if hits:
+            results[i]["screen_hits"] = hits
+            once(f"hits:{i}", lambda: k.record.event("screen_hit", a["id"], issue=n, where="picking", hits=hits))
         if kinds:
             why = f"内核按内容判定这张单涉及：{'、'.join(kinds)}，必须由人批准"
         elif not s.auto_approve:
@@ -671,10 +683,44 @@ def _known_titles(k, gh, a: dict) -> dict[str, str]:
     return out
 
 
+WAITING_FIELD = "waiting_on"
+
+
+def _waiting_on(k, a: dict) -> tuple[list[str], list[str]]:
+    """选活实例在 .sia/result.json 里写的 {"waiting_on": ["a-0174", ...]}：它在等哪些进行中的 Run
+    （要改的文件被它们占着，这一轮不提）。返回（确实在进行中的, 写了但不在进行中的）。"""
+    said = next((h["result"].get(WAITING_FIELD) for h in reversed(a["history"]) if h.get("role") == ROLE
+                 and isinstance(h.get("result"), dict) and WAITING_FIELD in h["result"]), None)
+    if not isinstance(said, list):
+        return [], ([str(said)[:80]] if said is not None else [])
+    runs = {o["id"]: o for o in k._attempts() if o["id"] != a["id"]}
+    live, not_live = [], []
+    for x in said[:20]:
+        x = str(x).strip()
+        o = runs.get(x)
+        (live if o is not None and o.get("kind") != KIND and workflow_host.unfinished(o) else not_live).append(x)
+    return list(dict.fromkeys(live)), list(dict.fromkeys(not_live))
+
+
+def waiting_on_runs(attempts: list[dict]) -> list[str]:
+    """最近一轮选活在等、而且还没结束的 Run；空列表表示不用等。"""
+    rounds = [a for a in _rounds(attempts) if a["status"] in FINISHED]
+    if not rounds:
+        return []
+    waiting = (rounds[-1].get("picking") or {}).get("waiting_on") or []
+    by_id = {o["id"]: o for o in attempts}
+    return [x for x in waiting if x in by_id and workflow_host.unfinished(by_id[x])]
+
+
 def _settle(k, a: dict, ok: bool, summary: str = ""):
     """这一轮收尾。summary 只在没收成（判据命令没跑起来）时给；收成了的按记录现写（等批准的那几张以后还会变）。"""
     p = a["picking"]
     p.update(settled=True, ok=ok, broken=summary, qualified=p.get("qualified", 0) if ok else 0)
+    if ok and not p["qualified"]:
+        live, not_live = _waiting_on(k, a)
+        p["waiting_on"], p["waiting_ignored"] = live, not_live
+        if live or not_live:
+            k.record.event("picking_waiting", a["id"], waiting_on=live, ignored=not_live)
     k.record.event("picking_round", a["id"], ok=ok, qualified=p["qualified"], results=p.get("results", []))
     return True, {"qualified": p["qualified"], "results": p.get("results", [])}, _summary(a)
 
@@ -698,6 +744,11 @@ def _summary(a: dict) -> str:
                      + (f"{new} 件已原样转给决定方，`sia inbox` 查看" if new else "都是之前提过的，没有重复转") + "）")
     if p.get("notes_problem"):
         extra.append(p["notes_problem"])
+    if p.get("waiting_on"):
+        extra.append(f"它在等进行中的 Run（{'、'.join(p['waiting_on'])}）：这一轮不算空轮，"
+                     "这些 Run 都结束后内核自动再起一轮")
+    if p.get("waiting_ignored"):
+        extra.append(f"它说在等 {'、'.join(p['waiting_ignored'])}，但这些不是进行中的 Run，这一轮照旧算空轮")
     return text.rstrip() + (" 另外：" + "；".join(extra) + "。" if extra else "")
 
 
@@ -709,7 +760,10 @@ def _outcome_text(r: dict) -> str:
     text = OUTCOME_PLAIN.get(r.get("outcome"), "还没处理")
     if r.get("issue"):
         text = f"建成 #{r['issue']}，{text}"
-    return text + (f"（{brief(r['reason'], 160)}）" if r.get("reason") else "")
+    text += f"（{brief(r['reason'], 160)}）" if r.get("reason") else ""
+    if r.get("screen_hits"):  # 字面筛查命中的词和句子：攒样本，以后再收窄
+        text += "（字面命中：" + "；".join(f"「{h['word']}」在“{brief(h['sentence'], 80)}”" for h in r["screen_hits"]) + "）"
+    return text
 
 
 def _results_text(results: list[dict]) -> str:

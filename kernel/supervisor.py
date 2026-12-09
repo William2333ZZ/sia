@@ -329,6 +329,21 @@ class Kernel:
                              "开 \"shadow\" 让它只给建议，开 \"on\" 让它的决定直接生效。")
         return EXIT_OK, dm.stats_text()
 
+    def triage_note(self, number: int, agree: bool, text: str) -> tuple[int, str]:
+        """决定方的 `sia triage-note <编号> agree|disagree "原因"`：更正某一件的对照结果，统计以更正为准。"""
+        text = (text or "").strip()
+        try:
+            dm = workflow_host.decision_maker(self)
+            if not hasattr(dm, "correct"):
+                raise Refused("分诊 Agent 现在没开，没有对照结果可更正。")
+            if not text:
+                raise Refused("没有更正：请写上原因。")
+            dm.correct(number, agree, text)
+        except (limits.ConfigError, Refused) as e:
+            return EXIT_REFUSED, str(e)
+        self.record.event("triage_corrected", None, number=number, agree=agree, note=text)
+        return EXIT_OK, f"已把分诊第 {number} 件改记为{'一致' if agree else '不一致'}（`sia triage` 里标着更正过）。"
+
     def overrule(self, number: int, text: str) -> tuple[int, str]:
         """决定方的 `sia overrule <编号> "原因"`：改判分诊 Agent 直接定了的一件（ADR-0022）。
         它批准的：撤下批准、去掉 ready-for-agent；它不批的：批准并锁定。都在单上留言。"""

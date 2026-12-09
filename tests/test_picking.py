@@ -528,6 +528,59 @@ class ApprovalNoteBecomesPartOfTheItem(Case):
         self.assertEqual(self.home.issues()[1]["body"], lock["body"])
 
 
+class WaitingOnRunsInProgress(Case):
+    """正式运行 a-0173/a-0175/a-0177：要改的文件被进行中的 Run 占着，这一轮不提——不是空转，不该关闸要人恢复。
+    选活实例在 .sia/result.json 里写 {"waiting_on": ["a-0001"]}。"""
+
+    def setup_busy(self, waiting_on: list[str]) -> int:
+        doing = impl_writes({"sia/hello_name.py": "x = 1\n"}, ask="名字默认叫什么？")
+        self.home.setup_picking(picker(result={"note": "要改的文件被进行中的 Run 占着，这一轮不提",
+                                               "waiting_on": waiting_on}),
+                                implementers={1: doing}, decision=CLI)
+        return self.home.file_and_approve(title="给 hello 命令加一个 --name 参数")
+
+    def test_a_round_waiting_on_a_run_in_progress_is_not_empty_and_the_next_one_starts_by_itself(self):
+        self.setup_busy(["a-0001"])
+        self.serve(expect=3)  # 第 1 次 Run 停下等决定方；起一轮选活，它说在等 a-0001
+        runs = self.home.picking_runs()
+        self.assertEqual(len(runs), 1, "等的 Run 还没结束：不再起新一轮")
+        self.assertEqual(runs[0]["picking"]["waiting_on"], ["a-0001"])
+        status = self.status()
+        self.assertNotIn("SIA 暂停自己选活", status)
+        self.assertIn("它在等进行中的 Run（a-0001）：这一轮不算空轮", status)
+        self.assertIn("（a-0001）", (Path(runs[0]["workspace"]) / "review" / "planning" / "in-progress.md").read_text())
+        self.serve(expect=3)  # 再运行也一样：还在等
+        self.assertEqual(len(self.home.picking_runs()), 1)
+
+        n = self.home.inbox()[0]["number"]
+        self.assertEqual(self.home.sia("answer", str(n), "叫 world").returncode, 0)
+        self.serve()  # a-0001 做完换上之后，内核自动再起一轮（这时它说的 a-0001 已不在进行中：照旧算空轮）
+        runs = self.home.picking_runs()
+        self.assertGreaterEqual(len(runs), 2)
+        self.assertEqual(runs[1]["picking"]["waiting_on"], [])
+        self.assertEqual(runs[1]["picking"]["waiting_ignored"], ["a-0001"])
+
+    def test_naming_runs_that_are_not_in_progress_still_counts_as_empty(self):
+        self.home.setup_picking(picker(result={"note": "等别人", "waiting_on": ["a-0099"]}))
+        self.serve()
+        self.assertEqual(len(self.home.picking_runs()), 2)
+        self.assertIn("SIA 暂停自己选活", self.status())
+        self.assertEqual(self.home.picking_runs()[0]["picking"]["waiting_ignored"], ["a-0099"])
+
+
+class LiteralHitsAreKept(Case):
+    def test_a_sensitive_draft_keeps_the_word_and_sentence_that_made_it_need_a_person(self):
+        self.home.setup_picking(picker(order("补一条检查：完整仓库里删掉整个 docs/research/ 时应报不满足")),
+                                {"max_empty_rounds": 1, "auto_approve": True}, decision=CLI)
+        self.serve()
+        r = self.home.picking_runs()[0]["picking"]["results"][0]
+        self.assertEqual(r["outcome"], "waiting")
+        self.assertIn(("删数据", "删"), [(h["category"], h["word"]) for h in r["screen_hits"]])
+        self.assertIn("完整仓库里删掉整个 docs/research/ 时应报不满足", "".join(h["sentence"] for h in r["screen_hits"]))
+        self.assertIn("字面命中：「删」在", self.status())
+        self.assertTrue(self.home.events("screen_hit"))
+
+
 class SameLimitsAsAnyRun(Case):
     def test_a_picking_run_is_charged_and_stopped_by_the_per_run_limit(self):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"), cost=9.0),

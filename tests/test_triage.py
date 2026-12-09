@@ -285,6 +285,42 @@ class PerCategory(Case):
         self.assertIn("说缺材料的 1 件", stats)
 
 
+class TonightsObservations(Case):
+    """正式运行 seed-launch-13 之后的观察：内核提醒递给分诊 Agent、字面筛查的命中留样本、对照结果可更正。"""
+
+    def test_the_kernel_reminder_is_handed_to_the_triage_agent(self):
+        review = suggests_ready(1)
+        review["turns"][1]["result"]["file_issue"]["body"] = "验收：改 kernel/supervisor.py 的 status，并同步 docs/adr/0022。"
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, reviewers={1: review}, parallel=2)
+        self.triage("shadow", answers())
+        self.approve(1)
+        self.home.sia("serve", "--until-idle", timeout=300)
+        rec = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]
+        self.assertIn("内核提醒：正文要求改受保护的路径（kernel/supervisor.py）", rec["matter"])
+        self.assertIn("SIA 的实例改不了", rec["matter"])
+
+    def test_each_literal_hit_keeps_the_word_and_its_sentence(self):
+        self.follow_up("on", answers(), "后续：放宽内核的时长上限。别的不动")
+        rec = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]
+        self.assertEqual([(h["category"], h["word"]) for h in rec["screen_hits"]], [("kernel", "内核"), ("limits", "放宽")])
+        self.assertEqual(rec["screen_hits"][0]["sentence"], "后续：放宽内核的时长上限。")
+        stats = self.home.sia("triage").stdout
+        self.assertIn("字面筛查命中（共 1 件", stats)
+        self.assertIn("「内核」（kernel）：后续：放宽内核的时长上限。", stats)
+
+    def test_the_decision_maker_can_correct_a_comparison(self):
+        self.follow_up("shadow", answers())
+        self.home.sia("reject", str(self.open_number()), "另开替代单")
+        self.assertIn("不一致 1 件", self.home.sia("triage").stdout)
+        r = self.home.sia("triage-note", "1", "agree", "我另开了替代单，决定其实一样")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        stats = self.home.sia("triage").stdout
+        self.assertIn("和你一致 1 件（一致率 100%）（其中 1 件是你更正过的）", stats)
+        self.assertIn("【分诊 1】改记为一致（原来记的是不一致）：我另开了替代单", stats)
+        self.assertNotEqual(self.home.sia("triage-note", "9", "agree", "x").returncode, 0)
+        self.assertNotEqual(self.home.sia("triage-note", "1", "disagree").returncode, 0)  # 没写原因
+
+
 class Config(unittest.TestCase):
     def test_a_wrong_mode_is_refused_plainly(self):
         from kernel import decision

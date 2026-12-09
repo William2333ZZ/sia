@@ -131,6 +131,19 @@ def _texts(v) -> list[str]:
     return []
 
 
+def sensitive_hits(order: dict) -> list[dict]:
+    """sensitive 的每一类命中在哪：{"category", "word", "sentence"}（每类取第一处）。攒样本，以后再收窄词表。"""
+    from kernel.records import sentence_around
+    skip = {"out_of_scope"} | ({"raw_request"} if order.get(SOURCE_FIELD) == SOURCE else set())
+    text = "\n".join(t for key, v in order.items() if key not in skip for t in _texts(v))
+    out = []
+    for kind, pattern in SENSITIVE:
+        m = re.search(pattern, text, re.IGNORECASE)
+        if m:
+            out.append({"category": kind, "word": m.group(0), "sentence": sentence_around(text, m.start(), m.end())})
+    return out
+
+
 def sensitive(order: dict) -> list[str]:
     """这张草稿为什么必须由人批准：返回涉及的类别（大白话）；空表表示内核没看出要人批准的理由。
 
