@@ -170,7 +170,7 @@ def _review_prompt(item: dict | None, work: str, h: list[dict] | None = None) ->
         listed = "\n\n".join(f"【上次的结论 {i}】\n{t}" for i, t in enumerate(prior, 1))
         criteria += ("\n\n你此前给出过下面的不通过结论（原文）：\n" + listed +
                      "\n\n请先逐条判断上面每条理由这次是否已处理（已处理/未处理，并说明依据），"
-                     "再报告新发现的问题；两类分开写在 report 里：先“上次问题的核对”，后“新发现”。")
+                     "再核对这些问题的修复有没有带来验收条件不满足或结果出错；不借复审扩大范围，其余新发现记进 followups；两类分开写在 report 里：先“上次问题的核对”，后“新发现”。")
     return slash("code-review",
                  f"审查 {REVIEW_COPY}/ 目录里的仓库：从提交\"基线\"到 HEAD 的改动。\n{criteria}\n"
                  f"{ROLE_BRIEF[REVIEWER]}\n把结论写进 .sia/result.json："
