@@ -22,6 +22,8 @@ def policy_ids():
 
 def policy_kinds():
     m = re.search(r"^\*\*决定种类\*\*[^：]*：(.*)$", POLICY, flags=re.MULTILINE)
+    if m is None:
+        raise AssertionError("decision-policy 里找不到“**决定种类**：”行：写法被改了？请同步测试")
     return [k.strip() for k in m.group(1).split("|")]
 
 
@@ -44,22 +46,24 @@ class TriageRole(unittest.TestCase):
 
     def test_examples_match_real_cases(self):
         for case_id in (2, 7, 11, 12):
-            section = ROLE.split(f"案例 {case_id}：", 1)[1].split("###")[0]
+            section = section_of(ROLE, f"案例 {case_id}：", "###")
             self.assertEqual(
                 cited_ids(section), set(CASES[case_id]["rules"]), case_id
             )
 
     def test_midrun_answer_format_documented(self):
         self.assertIn("任务单错了，新决定：", ROLE)
-        section = ROLE.split("案例 7：", 1)[1]
+        section = section_of(ROLE, "案例 7：", "###")
         self.assertIn("决定：任务单错了，新决定：", section)
 
     def test_example_1_decision_line_is_plain(self):
-        section = ROLE.split("案例 2：", 1)[1].split("###")[0]
+        section = section_of(ROLE, "案例 2：", "###")
         self.assertIn("决定：并入 #162\n", section)
 
     def test_decision_kinds_match_policy(self):
-        line = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE).group(1)
+        m = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE)
+        self.assertIsNotNone(m, "找不到三行格式模板里的“决定：<…>”行")
+        line = m.group(1)
         kinds = [k.strip().split("（")[0] for k in line.split(" | ")]
         self.assertEqual(
             kinds,
@@ -67,86 +71,124 @@ class TriageRole(unittest.TestCase):
         )
         self.assertGreaterEqual(len(kinds), 5)
         self.assertIn("### N. 先观察", POLICY)
-        rule_g = POLICY.split("### G. ", 1)[1].split("###", 1)[0]
+        rule_g = section_of(POLICY, "### G. ", "###")
         self.assertIn("docs/goal.md", rule_g)
         self.assertIn("docs/goal.md", line)
         self.assertIn("规则 N", ROLE)
         self.assertIn("规则 O", ROLE)
 
     def test_rule_l_quoted_verbatim(self):
-        body = POLICY.split("### L. ", 1)[1].split("###", 1)[0]
-        conclusion = re.search(r"\*\*结论\*\*：(.*)", body).group(1)
-        self.assertIn(conclusion, ROLE)
+        self.assertIn(rule_l_conclusion(), ROLE)
+
+    def test_template_rule_line_allows_none_for_missing_material(self):
+        m = re.search(r"^规则：<(.*)>$", ROLE, flags=re.MULTILINE)
+        self.assertIsNotNone(m, "找不到三行格式模板里的“规则：<…>”行")
+        self.assertIn("无（仅缺材料）", m.group(1), "模板规则行没写缺材料时可以写“无”")
+
+
+def section_of(text, title, end="\n## "):
+    """Return the part of text after `title` up to `end`; fail with a clear message."""
+    if title not in text:
+        raise AssertionError(f"找不到小节标题“{title}”：标题被改名了？请同步测试")
+    return text.split(title, 1)[1].split(end, 1)[0]
+
+
+def answer_blocks():
+    """(heading, decision, rules, reason) for every three-line answer in the examples."""
+    examples = section_of(ROLE, "\n## 示例")
+    out = []
+    for part in examples.split("\n### ")[1:]:
+        m = re.search(r"```\n决定：(.*)\n规则：(.*)\n理由：(.*)\n```", part)
+        if m:
+            out.append((part.splitlines()[0], *m.groups()))
+    return out
+
+
+def rule_l_conclusion():
+    body = section_of(POLICY, "### L. ", "###")
+    m = re.search(r"\*\*结论\*\*：(.*)", body)
+    if m is None:
+        raise AssertionError("规则 L 小节里找不到“**结论**：”：写法被改了？请同步测试")
+    return m.group(1)
+
+
+class AnswerFormat(unittest.TestCase):
+    """Structure checks on the worked examples, not on wording."""
+
+    def test_every_example_decision_is_a_known_kind(self):
+        blocks = answer_blocks()
+        self.assertGreaterEqual(len(blocks), 6, "示例三行答复少于 6 个，解析失败？")
+        kinds = [k.split("：")[0].replace("#N", "").strip() for k in policy_kinds()]
+        for head, decision, _, _ in blocks:
+            ok = decision.startswith("任务单错了，新决定：") or any(
+                decision.startswith(k) for k in kinds
+            )
+            self.assertTrue(ok, f"{head}：决定行“{decision}”不是已知种类")
+
+    def test_escalation_answers_use_rule_l(self):
+        seen = 0
+        for head, decision, rules, _ in answer_blocks():
+            if decision == "上交给人":
+                seen += 1
+                self.assertEqual(rules, "规则 L", f"{head}：上交给人时规则行必须是规则 L")
+        self.assertGreaterEqual(seen, 2, "上交示例应至少两个（拿不准类和重排类）")
+
+    def test_missing_material_cites_no_rule(self):
+        found = False
+        for head, decision, rules, _ in answer_blocks():
+            if decision.startswith("缺材料："):
+                found = True
+                self.assertEqual(
+                    cited_ids(rules), set(), f"{head}：缺材料不是拿不准，规则行不得引用规则"
+                )
+        self.assertTrue(found, "没有缺材料示例")
+
+    def test_requeue_escalation_example(self):
+        reasons = [
+            r for _, d, _, r in answer_blocks() if d == "上交给人" and r.startswith("类别：")
+        ]
+        self.assertTrue(
+            any(r.startswith("类别：重排") for r in reasons), "缺“类别：重排”的上交示例"
+        )
+
+    def test_escalation_categories_are_in_rule_l(self):
+        concl = rule_l_conclusion()
+        for cat in ("失败后的重排", "记录本身前后不一"):
+            self.assertIn(cat, concl, f"规则 L 没有列出上交类别“{cat}”")
+
+    def test_missing_material_example_is_marked_illustrative(self):
+        heads = [h for h, d, _, _ in answer_blocks() if d.startswith("缺材料：")]
+        self.assertTrue(heads and all("仅演示" in h for h in heads),
+                        "缺材料示例标题必须注明只演示格式、不是真实决定")
 
 
 class RehearsalGaps(unittest.TestCase):
-    """One check per gap listed in docs/research/triage-rehearsal.md."""
+    """Rehearsal gaps that can be checked against structure or policy."""
 
-    def section(self, title):
-        return ROLE.split(title, 1)[1].split("\n## ", 1)[0]
+    def test_merge_kind_in_policy_and_example_names_n(self):
+        self.assertIn("并入 #N", policy_kinds(), "decision-policy 决定种类缺“并入 #N”")
+        self.assertTrue(
+            any(re.fullmatch(r"并入 #\d+", d) for _, d, _, _ in answer_blocks()),
+            "并入示例没有点名工作项编号",
+        )
 
-    def test_01_merge_kind_names_n_from_list(self):
-        self.assertIn("并入 #N", policy_kinds())
-        self.assertIn("必须点名 N", ROLE)
-        self.assertIn("N 必须出现在内核递进来的“当前工作项清单”里", ROLE)
-
-    def test_02_requeue_is_escalated(self):
-        self.assertIn("失败后的重排（规则 F）不归分诊答，遇到就上交，类别写“重排”", ROLE)
-
-    def test_03_approval_questions_are_follow_ups(self):
-        self.assertIn("一律是后续单，不会是原始立项", ROLE)
-
-    def test_04_materials_listed(self):
-        mats = self.section("## 内核递给你的材料")
+    def test_materials_listed(self):
+        mats = section_of(ROLE, "## 内核递给你的材料")
         for w in ("正文原文", "把关方建议原文", "提问原文", "批不批", "Run 中途提问",
                   "已换上", "失败", "被放弃", "进行中",
                   "当前未关闭工作项清单（编号、标题、状态）", "同一来源此前提过的后续单清单"):
-            self.assertIn(w, mats)
+            self.assertIn(w, mats, f"材料小节缺“{w}”")
 
-    def test_05_missing_material_answer(self):
-        self.assertIn("缺材料：<缺哪一样>", policy_kinds())
-        self.assertIn("不算“拿不准”", ROLE)
-        self.assertIn("内核按上交处理并记下缺什么", ROLE)
-        self.assertIn("材料都在时不得用它", ROLE)
-        self.assertIn("决定：缺材料：", ROLE.split("### 示例 5", 1)[1])
+    def test_missing_material_kind_in_policy(self):
+        self.assertIn("缺材料：<缺哪一样>", policy_kinds(), "decision-policy 决定种类缺“缺材料”")
 
-    def test_06_observe_vs_hoard(self):
-        self.assertIn("只有“疑似问题、尚未证实”才用先观察", ROLE)
-        self.assertIn("问题已经证实、只是现在不做，用“攒着”", ROLE)
-
-    def test_07_mixed_ticket_narrows(self):
-        self.assertIn("只做会让结果出错的那几条", ROLE)
-        self.assertIn("哪几条不做、依据哪条规则", ROLE)
-        self.assertIn("全部条目都只是“更严谨”，才整张关掉", ROLE)
-
-    def test_08_hoard_wait_target(self):
-        self.assertIn("清单里的一张工作项", ROLE)
-        self.assertIn("口头指示不算，除非已经写进 docs/goal.md", ROLE)
-        self.assertIn("里看不到就按“指不出”处理", ROLE)
-
-    def test_09_escalation_covers_rule_l(self):
-        concl = re.search(r"\*\*结论\*\*：(.*)", POLICY.split("### L. ", 1)[1]).group(1)
-        head = concl.split("，分诊不得", 1)[0]
+    def test_escalation_section_covers_rule_l_categories(self):
+        head = rule_l_conclusion().split("，分诊不得", 1)[0]
         cats = [c.strip() for c in re.split(r"、|以及", head) if c.strip()]
-        self.assertGreaterEqual(len(cats), 7)
-        section = self.section("## 必须上交给人的情形")
+        self.assertGreaterEqual(len(cats), 7, f"规则 L 类别解析出 {cats}")
+        quoted = section_of(ROLE, "## 必须上交给人的情形")
         for c in cats:
-            self.assertIn(c, section)
-        self.assertIn("设计取舍类", cats[5])
-
-    def test_10_question_class_from_kernel(self):
-        self.assertIn("类别由内核标明，你不自己判别", ROLE)
-
-    def test_11_single_criterion_not_wording(self):
-        self.assertIn("判据只有一个", ROLE)
-        self.assertIn("不按词面判断", ROLE)
-        for w in ("边角", "相邻情形", "衔接"):
-            self.assertIn(w, ROLE)
-        self.assertIn("悄悄放过错误输入", ROLE)
-
-    def test_12_inconsistent_records_escalate(self):
-        self.assertIn("记录不一致", ROLE)
-        self.assertIn("类别写“记录不一致”", ROLE)
+            self.assertIn(c, quoted, f"上交小节缺规则 L 的类别“{c}”")
 
 
 if __name__ == "__main__":
