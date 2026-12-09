@@ -41,9 +41,18 @@ class Domain:
                 for k, p in self._lines.items()}
 
 
+_DATA_KEYS = ("name", "lines", "说明")
+
+
 def _from_data(path: Path) -> Domain:
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(obj, dict):
+            raise ValueError("最外层必须是对象")
+        extra = [k for k in obj if k not in _DATA_KEYS]
+        if extra:
+            raise ValueError(f"有不认识的键：{'、'.join(map(str, extra))}（只认 {'、'.join(_DATA_KEYS)}；"
+                             "数据领域不带 brief，提示词写在各 Line 节点的 brief 里）")
         name, raw = obj["name"], obj["lines"]
         if not (isinstance(name, str) and isinstance(raw, dict)
                 and all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items())):

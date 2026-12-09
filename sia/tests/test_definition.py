@@ -45,14 +45,14 @@ class Validation(unittest.TestCase):
         self.rejects(defn(node("a", needs=["b"]), node("b", needs=["a"])), "有环")
         self.rejects(defn(node("a", needs=["a"])), "有环")
         self.rejects({"nodes": []}, "nodes")
-        self.rejects(defn(node("a", args=["x"])), "不认识的字段")
+        self.rejects(defn(node("a", args=["x"])), "不支持的字段")
 
     def test_gates_only_take_known_ops_with_exactly_their_params(self):
         gate = {"id": "g", "kind": "gate", "role": "甲"}
         definition.parse(defn(node("a"), {**gate, "needs": ["a"], "op": "review_copy"}))
         for op in ("submit_spec", "amend", ""):
             self.rejects(defn(node("a"), {**gate, "needs": ["a"], "op": op}), "不支持")
-        self.rejects(defn({**gate, "op": "review_copy", "args": {"x": 1}}), "不认识的字段")
+        self.rejects(defn({**gate, "op": "review_copy", "args": {"x": 1}}), "不支持的字段")
         self.rejects(defn(node("a"), {**gate, "needs": ["a"], "op": "open_pr"}), "参数必须正好")
         self.rejects(defn(node("a"), {**gate, "needs": ["a"], "op": "review_copy", "params": {"x": "a.p"}}), "参数必须正好")
 

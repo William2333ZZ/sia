@@ -103,10 +103,7 @@ sia lines check 我的定义.json
 
 - 能用：输出“能用”，并把整条 Line 讲一遍。先读一遍，看顺序、谁来干、不通过退回哪里是不是你想要的。
 - 不能用：一个问题一条，照“怎么改”改完再检查，直到能用。
-- 如果同目录有同名的角色文件（`我的定义.roles.json`），`check` 会一起检查：角色名要对得上，站写了 `role`、角色文件里有这个角色，就不用再写 `brief`（运行时按角色取提示词）；写了 `brief` 则以 `brief` 为准。顶层 `deliverable` 指名产出 Deliverable 的尾节点。
-
-- `check` 认的顶层键、每条规则都以 `sia/definition.py` 为准（`TOP_KEYS`、`collect`），`check` 只把它的结果讲成大白话；SIA 自带的每条 Line 定义都要通过 `check`（有测试逐个跑）。
-- 一条 Line 要出现在 `sia lines` 里属于某个领域：在 `sia/domains/<领域>.json` 的 `lines` 里登记“键 → 定义文件名”（定义文件在 `sia/definitions/`）。
+- 如果同目录有同名的角色文件（`我的定义.roles.json`），`check` 会一起检查：角色名要对得上，每个 Agent 站要写 `brief`。
 
 ## 改完之后
 
