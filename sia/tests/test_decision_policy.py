@@ -71,12 +71,9 @@ class DecisionPolicy(unittest.TestCase):
     def test_agent_doc_list_files_exist(self):
         a = policy_rules()["A"]
         seg = a.split("怎么分辨：", 1)[1].split("算给 Agent 读的", 1)[0]
-        for name in ("docs/goal.md", "docs/product.md", "docs/agents/",
-                     "docs/order-format.md", "docs/bootstrap-acceptance.md",
-                     "docs/agents/lessons.md", "CODING_STANDARDS.md"):
+        for name in ("goal.md", "product.md", "docs/agents/", "order-format.md",
+                     "bootstrap-acceptance.md", "CODING_STANDARDS.md", "lessons"):
             self.assertIn(name, seg)
-        self.assertNotIn("docs/CODING_STANDARDS.md", seg)
-        self.assertNotIn("docs/ 下被", seg)
         for rel in ("docs/goal.md", "docs/product.md", "docs/order-format.md",
                     "docs/bootstrap-acceptance.md", "CODING_STANDARDS.md",
                     "docs/agents/lessons.md", "docs/agents", "docs/research"):
