@@ -74,6 +74,10 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
         if owned:
             return _reject(kernel, a, sv, owned)
         ownership.strip(candidate)
+        if st.same_as(candidate, a["base_version"]) and a.get("merge_rounds"):
+            # 合并冲突交回之后，这次尝试自己的改动一点都没留下：工作项没做成，不能显示成功（ADR-0016）。
+            return _reject(kernel, a, sv, "合并冲突交回动手方之后，这次尝试自己的改动一点都没有留下，"
+                                          "工作项没有做成")
         if st.same_as(candidate, a["base_version"]):
             shutil.rmtree(candidate.parent)
             a["phase"] = "done"
