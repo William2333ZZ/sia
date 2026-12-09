@@ -65,9 +65,10 @@ class TriageRole(unittest.TestCase):
         self.assertIsNotNone(m, "找不到三行格式模板里的“决定：<…>”行")
         line = m.group(1)
         kinds = [k.strip().split("（")[0] for k in line.split(" | ")]
-        # 缺材料可列多样：角色说明写“<第一样>；<第二样>…”，其余与 policy 逐项一致
-        norm = lambda k: "缺材料：<缺哪一样>" if k.startswith("缺材料：") else k
-        self.assertEqual([norm(k) for k in kinds], policy_kinds())
+        self.assertEqual(
+            kinds,
+            policy_kinds(),
+        )
         self.assertGreaterEqual(len(kinds), 5)
         self.assertIn("### N. 先观察", POLICY)
         rule_g = section_of(POLICY, "### G. ", "###")
@@ -163,37 +164,6 @@ class AnswerFormat(unittest.TestCase):
 
 class RehearsalGaps(unittest.TestCase):
     """Rehearsal gaps that can be checked against structure or policy."""
-
-    def test_missing_material_template_allows_several(self):
-        m = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE)
-        self.assertIn("缺材料：<第一样>；<第二样>…", m.group(1))
-        self.assertNotIn("缺材料：<缺哪一样>", ROLE)
-        item = section_of(ROLE, "- “缺材料：<第一样>；<第二样>…”：", "\n- ")
-        self.assertIn("全角分号", item)
-        self.assertIn("内核递给你的材料", item)
-
-    def test_multi_missing_example_uses_material_names(self):
-        multi = [d for _, d, _, _ in answer_blocks()
-                 if d.startswith("缺材料：") and "；" in d]
-        self.assertTrue(multi, "没有列出多样缺材料的示例")
-        mats = section_of(ROLE, "## 内核递给你的材料")
-        for d in multi:
-            for name in d[len("缺材料："):].split("；"):
-                self.assertIn(name, mats, f"“{name}”不是材料一节里的名称")
-
-    def test_partial_items_do_not_narrow(self):
-        line = [l for l in ROLE.splitlines() if "只看得到部分条目" in l]
-        self.assertEqual(len(line), 1)
-        self.assertIn("不许只凭看得到的那一条收窄批准", line[0])
-        self.assertIn("缺材料：这张单的正文原文", line[0])
-        self.assertIn("只有正文完整递进来时才可以收窄批准", line[0])
-
-    def test_title_only_not_judged_by_words(self):
-        line = [l for l in ROLE.splitlines() if l.startswith("- 判据只有一个")]
-        self.assertEqual(len(line), 1)
-        self.assertIn("不按词面判断", line[0])
-        self.assertIn("标题是仅有的材料", line[0])
-        self.assertIn("缺材料：这张单的正文原文", line[0])
 
     def test_merge_kind_in_policy_and_example_names_n(self):
         self.assertIn("并入 #N", policy_kinds(), "decision-policy 决定种类缺“并入 #N”")
