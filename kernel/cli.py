@@ -54,6 +54,7 @@ def main(argv: list[str]) -> int:
     sub.add_parser("approve", help="决定方批准并锁定工作项").add_argument("numbers", nargs="+", type=int)
     sub.add_parser("rollback", help="退回到任一旧版本").add_argument("version", help="版本号，例如 1")
     sub.add_parser("inbox", help="看等你回答或批准的事项")
+    sub.add_parser("unpause", help="连续没做成而暂停派活的程序，看过原因后恢复派活")
     sub.add_parser("claude-login", help="用户本人运行一次：给 SIA 的 Claude 实例存一个专用长期登录")
     sk = sub.add_parser("switch-kernel", help="换内核（决定方用；能滚动就不停工，否则排空）")
     sk.add_argument("version", nargs="?", help="内核仓库里的版本（标签或提交），例如 seed-launch-7")
