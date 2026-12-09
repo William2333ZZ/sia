@@ -35,6 +35,12 @@ BOOT = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
         "runpy.run_module('sia.commands', run_name='__main__')")
 # 标准输出、标准错误各自最多多少字节；超过就停下它（也防止把 SIA 主目录所在的盘写满）。
 OUTPUT_LIMIT_BYTES = 1024 * 1024
+# 和用户的文件打交道（ADR-0015 补充）：命令行上点名的文件，内核读出内容放进 data.files；
+# 命令写进 data.output_dir 的文件，内核搬到用户的当前目录（不覆盖已有的）。
+INPUT_FILE_LIMIT_BYTES = 1024 * 1024
+INPUT_TOTAL_LIMIT_BYTES = 4 * 1024 * 1024
+OUTPUT_FILE_LIMIT_BYTES = 1024 * 1024
+OUTPUT_FILES_LIMIT = 20
 POLL_SECONDS = 0.05
 
 
@@ -74,9 +80,13 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
         return EXIT_FAILED, (f"没有“{name}”这个命令：运行中的第 {number} 版没有命令入口 {ENTRY}，"
                              "所以 SIA 现在没有自己的命令。内核自带的命令见 `sia --help`。\n")
 
+    cwd = Path(os.getcwd())
     message = {"protocol": PROTOCOL, "argv": list(argv),
-               "data": {"versions": [dataclasses.asdict(v) for v in query.versions(home)]}}
+               "data": {"versions": [dataclasses.asdict(v) for v in query.versions(home)],
+                        "progress": dataclasses.asdict(query.progress(home)),
+                        "cwd": str(cwd), "files": named_files(argv[1:], cwd, home)}}
     site = home / "commands" / f"{os.getpid()}-{secrets.token_hex(4)}"
+    written: list[str] = []
     try:
         code_root = site / "code"
         shutil.copytree(store.tree(number) / "sia", code_root / "sia",
@@ -85,8 +95,13 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
         inst = launcher.Instance(launcher.ORCHESTRATOR, code_root, site / "state",
                                  keychain=not claude_login.has_token(home / "kernel"))
         launcher.prepare_state(inst, (home / "kernel",))
+        out_dir = inst.state_dir / "out"
+        out_dir.mkdir()
+        message["data"]["output_dir"] = str(out_dir)
         kind, code, out, err = _run_sandboxed(inst, site, json.dumps(message, ensure_ascii=False),
                                               limits.command_timeout_seconds(home / "kernel" / "config.json"))
+        if kind == "finished" and code == 0:
+            written = deliver(out_dir, cwd)
     except (OSError, ValueError) as e:
         record.event("own_command", None, command=name, version=number, outcome="not_started", error=str(e))
         return EXIT_FAILED, (f"SIA 的命令“{name}”没能启动（{e}）。内核自带的命令不受影响。\n")
@@ -98,8 +113,10 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
             pass
 
     record.event("own_command", None, command=name, version=number, outcome=kind, exit_code=code,
-                 stderr=_tail(err.decode("utf-8", "replace"), 1000))
+                 stderr=_tail(err.decode("utf-8", "replace"), 1000), files=written)
     text = out.decode("utf-8", "replace")
+    if written:  # 内核替命令写给用户的文件：照实说写了哪些、哪些没写
+        text = text + ("" if not text or text.endswith("\n") else "\n") + "\n".join(written) + "\n"
     if kind == "timeout":
         return EXIT_FAILED, (f"SIA 的命令“{name}”没有在规定时间内做完，内核已经停下它。"
                              "内核自带的命令不受影响。\n")
@@ -111,6 +128,71 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
             f"SIA 的命令“{name}”出错退出了（退出码 {code}），没有给出说明。"
             "错误详情记在交付记录的事件里（own_command）。内核自带的命令不受影响。\n")
     return (code if code >= 0 else EXIT_FAILED), text
+
+
+def named_files(args: list[str], cwd: Path, home: Path) -> dict:
+    """命令行上点名的、确实存在的普通文件：{用户写的那个词: {"path": 绝对路径, "text": 内容}}；
+    读不了的给 {"path", "error": 大白话}。只看用户自己敲的词（含 --选项=路径 的值），不扫目录。
+    SIA 主目录里的内核存储不给（命令本来就碰不到它）。"""
+    out: dict = {}
+    total = 0
+    kernel_dir = Path(os.path.realpath(home / "kernel"))
+    for word in args:
+        for candidate in {word, word.split("=", 1)[1] if word.startswith("-") and "=" in word else word}:
+            if not candidate or candidate.startswith("-") or candidate in out:
+                continue
+            path = Path(os.path.realpath(cwd / os.path.expanduser(candidate)))
+            if not path.is_file():
+                continue
+            entry: dict = {"path": str(path)}
+            try:
+                size = path.stat().st_size
+                if path == kernel_dir or kernel_dir in path.parents:
+                    entry["error"] = "这是 SIA 内核存储里的文件，不交给 SIA 的命令"
+                elif size > INPUT_FILE_LIMIT_BYTES:
+                    entry["error"] = f"文件太大（超过 {INPUT_FILE_LIMIT_BYTES // 1024} KB），没有读"
+                elif total + size > INPUT_TOTAL_LIMIT_BYTES:
+                    entry["error"] = f"点名的文件加起来超过 {INPUT_TOTAL_LIMIT_BYTES // 1024 // 1024} MB，这个没有读"
+                else:
+                    entry["text"] = path.read_text(encoding="utf-8")
+                    total += size
+            except UnicodeDecodeError:
+                entry["error"] = "不是 UTF-8 文本文件，没有读"
+            except OSError as e:
+                entry["error"] = f"读不了（{e.strerror}）"
+            out[candidate] = entry
+    return out
+
+
+def deliver(out_dir: Path, cwd: Path) -> list[str]:
+    """把命令写进 out_dir 的文件搬到用户的当前目录。只搬第一层的普通文件；同名的已经存在就不覆盖。
+    返回给用户看的一行一句说明。"""
+    notes: list[str] = []
+    entries = sorted(out_dir.iterdir(), key=lambda p: p.name)
+    for i, p in enumerate(entries):
+        name = p.name
+        if i >= OUTPUT_FILES_LIMIT:
+            notes.append(f"（内核）没有写 {name}：一次最多写 {OUTPUT_FILES_LIMIT} 个文件。")
+            continue
+        if p.is_symlink() or not p.is_file() or name.startswith("."):
+            notes.append(f"（内核）没有写 {name}：只写普通文件（不写链接、目录、隐藏文件）。")
+            continue
+        if p.stat().st_size > OUTPUT_FILE_LIMIT_BYTES:
+            notes.append(f"（内核）没有写 {name}：超过 {OUTPUT_FILE_LIMIT_BYTES // 1024} KB。")
+            continue
+        dest = cwd / name
+        try:
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            notes.append(f"（内核）没有写 {dest}：已经有同名文件，没有覆盖。")
+            continue
+        except OSError as e:
+            notes.append(f"（内核）没有写 {dest}：{e.strerror}。")
+            continue
+        with os.fdopen(fd, "wb") as f:
+            f.write(p.read_bytes())
+        notes.append(f"（内核）已写到 {dest}")
+    return notes
 
 
 def _limit_file_size() -> None:

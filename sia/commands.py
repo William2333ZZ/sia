@@ -118,8 +118,16 @@ _WHAT = re.compile(r"^改了什么\s*(?:[：:]\s*(.*))?$")
 _WHAT_HEADING = re.compile(r"^改了什么\s*(?:（[^）]*）|\([^)]*\))?\s*(?:[？?]|[：:]\s*(.*))?$")
 
 
+_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+_TICKET_REF = re.compile(r"任务单\s*#?\d+\s*[：:，,]?\s*")
+
+
 def _clean(raw):
-    return re.sub(r"^\s*(#+|[-*>]+|\d+[.、])\s*", "", raw).replace("*", "").replace("`", "").strip()
+    line = re.sub(r"^\s*(#+|[-*>]+|\d+[.、])\s*", "", raw)
+    line = re.sub(r"^\[[ xX]\]\s*", "", line)  # 复选框
+    line = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", line)  # 链接、图片只留文字
+    line = _TICKET_REF.sub("", line)
+    return line.replace("*", "").replace("`", "").strip()
 
 
 def _is_table(raw):
@@ -134,7 +142,7 @@ def _one_line(text, limit=60):
     小节下没正文就退回第一行正文）> 别处行首写的“改了什么：xxx” > 第一行正文 > 第一个标题。
     """
     items = []  # (是不是标题, 清理后的文字)
-    for raw in text.splitlines():
+    for raw in _COMMENT.sub("", text).splitlines():
         if _is_table(raw):
             continue
         line = _clean(raw)

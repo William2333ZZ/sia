@@ -23,7 +23,9 @@ class ThroughEntry(unittest.TestCase):
         for key in ("default", "product-delivery", "experiment-analysis"):
             self.assertIn(key, r.stdout)
         self.assertIn("没有 Agent，只跑程序", r.stdout)
-        self.assertIn("被这些 Line 用到：default、hardware-review、intake-order、product-delivery", r.stdout)  # review 被两条 Line 用
+        # review 被好几条 Line 用：要求这几条在内（含 hardware-review），不写死全集（以后加 Line 不用改这条测试）
+        used = [ln for ln in r.stdout.splitlines() if '被这些 Line 用到：' in ln]
+        self.assertTrue(any(all(k in ln for k in ('default', 'hardware-review', 'intake-order', 'product-delivery')) for ln in used), used)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
 
     def test_default_line(self):

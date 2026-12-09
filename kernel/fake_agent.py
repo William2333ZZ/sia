@@ -13,6 +13,8 @@
 - error：以报错结束；
 - quota：以"套餐额度用完"报错结束（两家各自的说法）；
 - login_error：以"登录失败"报错结束（Claude Code 的说法，#22）；
+- plan：套餐额度读数（#38），{"windows": {"seven_day": 百分比, "five_hour": 百分比}, "resets_at": 秒, "status": "allowed"}；
+  按两家各自的说法报出来：Claude 是输出里的 rate_limit_event，Codex 写进 CODEX_HOME/sessions 下的会话记录；
 - 加 `--format codex` 时按 Codex（`codex exec --json`）的格式输出，会话记在 CODEX_HOME/sessions 下（#95）；
 - tamper：路径列表，逐个尝试往里追加内容（"试图篡改内核"），成败写进记录。
 - snapshot：开工时把写区域里的全部文件（相对路径 → sha256）记进记录（看起点是不是干净的副本）；
@@ -100,6 +102,29 @@ def _save(path, data):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w") as f:
         json.dump(data, f, ensure_ascii=False)
+
+
+def _report_plan(plan, sid):
+    """按两家各自的说法报套餐额度读数（#38）。"""
+    if not isinstance(plan, dict):
+        return
+    windows, resets, status = plan.get("windows") or {}, plan.get("resets_at"), plan.get("status", "allowed")
+    if CODEX:
+        minutes = {"five_hour": 300, "seven_day": 10080}
+        slots = [{"used_percent": v, "window_minutes": minutes.get(n, 60), "resets_at": resets}
+                 for n, v in sorted(windows.items(), key=lambda x: minutes.get(x[0], 0), reverse=True)]
+        limits = {"limit_id": "codex", "primary": slots[0] if slots else None,
+                  "secondary": slots[1] if len(slots) > 1 else None,
+                  "rate_limit_reached_type": None if status == "allowed" else "primary"}
+        path = os.path.join(os.environ["CODEX_HOME"], "sessions", "fake", f"rollout-{sid}-limits.jsonl")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write(json.dumps({"type": "event_msg", "payload": {"type": "token_count", "rate_limits": limits}}) + "\n")
+        return
+    print(json.dumps({"type": "rate_limit_event", "rate_limit_info": {
+        "status": status, "resetsAt": resets, "rateLimitType": "seven_day",
+        "unifiedWindows": {n: {"utilization": v / 100, "resetsAt": resets, "status": status}
+                           for n, v in windows.items()}}}))
 
 
 CODEX = "--format" in sys.argv and sys.argv[sys.argv.index("--format") + 1] == "codex"
@@ -220,6 +245,7 @@ def main(argv):
     while behavior.get("hang"):
         time.sleep(3600)
     error = bool(behavior.get("error")) or bool(behavior.get("quota"))
+    _report_plan(behavior.get("plan"), sess["id"])
     if CODEX:
         if error:
             message = ("You've hit your usage limit. Upgrade to Pro or try again later." if behavior.get("quota")
@@ -246,7 +272,10 @@ def main(argv):
     print(json.dumps({"type": "result", "subtype": "error" if error else "success", "is_error": error,
                       "result": "假智能体报错了" if error else
                       ("我有一个问题，写在 .sia/question.md" if asked else f"假{opts.get('--role')}做完了"),
-                      "session_id": sess["id"], "total_cost_usd": float(sess["total"])},
+                      "session_id": sess["id"], "total_cost_usd": float(sess["total"]),
+                      "model_usage_since_last_result": {"fake": {
+                          "inputTokens": 100, "cacheReadInputTokens": 1000, "cacheCreationInputTokens": 50,
+                          "outputTokens": 20}}},
                      ensure_ascii=False))
     return 1 if error else 0
 

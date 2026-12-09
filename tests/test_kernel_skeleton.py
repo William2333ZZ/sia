@@ -175,7 +175,7 @@ class LimitsStopTheAttempt(KernelTestCase):
         self.assertEqual([c["role"] for c in self.home.fake_calls()], ["implementer"])
         # 报告：大白话说清楚是哪个上限、花了多少、现场在哪、接下来能做什么。
         self.assertIn("每次尝试的花费上限", r.stdout)
-        self.assertIn("$5.00", r.stdout)
+        self.assertIn("per_attempt_usd", r.stdout)  # 兜底的美元上限：说哪个配置项，不报美元数（#38）
         self.assertIn(str(self.home.workspace("a-0001")), r.stdout)
         self.assertIn("sia resume", r.stdout)
         # 现场保留。
@@ -234,7 +234,9 @@ class BudgetPerCallIsRemaining(KernelTestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.budgets(), [("implementer", Decimal("1.0")),
                                           ("reviewer", Decimal("0.7"))])
-        self.assertIn("0.55", r.stdout)  # 报告里写明这次花了多少
+        spent = [e["spent_usd"] for e in self.home.events() if e["event"] == "attempt_ended"]
+        self.assertEqual(spent, ["0.55"])  # 内部记录照实记账；报告里不写美元（#38）
+        self.assertNotIn("$", r.stdout)
 
     def test_total_limit_wins_when_it_is_the_smaller_remainder(self):
         self.home.write_config({**LIMITS, "total_usd": 0.5},
@@ -338,7 +340,7 @@ class StopResumeAbandon(KernelTestCase):
         self.assertEqual([(c["role"], Decimal(c["max_budget_usd"])) for c in calls],
                          [("implementer", Decimal("1.0")), ("reviewer", Decimal("0.7")),
                           ("reviewer", Decimal("0.7"))])
-        self.assertIn("$0.50", r.stdout)  # 花费合并：0.3 + 0.2
+        self.assertIn("中途叫停后续做过 1 次（用量已合并计算）", r.stdout)
         self.assertIn("第 1 次尝试", r.stdout)
         self.assertFalse(self.home.workspace("a-0002").exists())
         paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]

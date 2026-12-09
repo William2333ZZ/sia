@@ -559,8 +559,31 @@ def _op_open_pr(k, a, op):
                                       "标题用你写的这个，正文是变更说明加上你写的说明。你不用、也不能自己推送或开 PR。")
 
 
+PRECHECK_OUTPUT_CHARS = 4000
+
+
+def _op_run_checks(k, a, op):
+    """交审前让内核在沙箱里对实现区现在的样子跑一遍仓库自带的检查（和换上前的候选检查是同一条命令、
+    同一个沙箱身份），把通过与否和截断的输出交给编排方案。实现区本身不动：内核在一份副本上跑。"""
+    from kernel import candidate_checks
+    timeout, problem = candidate_checks.timeout_from(_raw_config(k))
+    if problem:
+        raise OpError(problem)
+    impl = Path(_ctx(a)["workspace"]) / "impl"
+    keep: dict = {}
+    kind, failure = candidate_checks.run(k, a, impl, timeout, lambda: float("inf"), keep, where="precheck")
+    if kind != "finished":
+        return False, {"passed": False}, "检查被叫停了，没有结果。"
+    out = keep.get("output", "")
+    tail = out[-PRECHECK_OUTPUT_CHARS:] if len(out) > PRECHECK_OUTPUT_CHARS else out
+    summary = failure or "检查通过。"
+    return True, {"passed": not failure, "summary": summary, "output": tail,
+                  "command": " ".join(candidate_checks.CHECK_COMMAND)}, summary
+
+
 OPS = {
     "review_copy": _op_review_copy,
+    "run_checks": _op_run_checks,
     "submit_spec": _op_submit_spec,
     "submit_tickets": _op_submit_tickets,
     "amend": _op_amend,
@@ -690,13 +713,14 @@ def next_item(k, gh, taken=()) -> dict | None:
         if rec.get("approved") and int(n) not in open_numbers and int(n) not in taken:
             store.set_approved(int(n), False)
             k.record.event("approval_cleared", None, issue=int(n), why="issue 已关闭")
+    filed = filed_by(k)
     for issue in issues:
         if issue["number"] in taken:
             continue
         rec = items.get(str(issue["number"]), {})
         if issue["state"] != "open" or not rec.get("approved") or not rec.get("lock"):
             continue
-        if source_waiting(k, issue["number"], rec):
+        if source_waiting(k, issue["number"], rec, filed):
             continue
         if FAILED_LABEL in issue["labels"]:
             continue
@@ -708,10 +732,31 @@ def next_item(k, gh, taken=()) -> dict | None:
     return None
 
 
-def source_state(k, rec: dict) -> tuple[str, dict | None]:
+def filed_by(k) -> dict[int, str]:
+    """{issue 编号: 提出它的那次 Run}，取自交付记录里做成的 file_issue 操作。
+    早于 #100 的内核（以及用旧内核开工、做完全程的 Run）提后续时没有记来源，靠它补上。"""
+    out: dict[int, str] = {}
+    f = k.kernel_dir / "records" / "events.jsonl"
+    if not f.is_file():
+        return out
+    for line in f.read_text(errors="replace").splitlines():
+        if '"file_issue"' not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        data = e.get("data") if isinstance(e, dict) else None
+        if e.get("event") == "kernel_op" and e.get("op") == "file_issue" and e.get("ok") \
+                and isinstance(data, dict) and isinstance(data.get("issue"), int) and e.get("attempt"):
+            out[data["issue"]] = e["attempt"]
+    return out
+
+
+def source_state(k, n: int, rec: dict, filed: dict | None = None) -> tuple[str, dict | None]:
     """提出这个工作项的那次 Run 走到哪了（#100）：none（不是 Run 提的）/ waiting（还没结束）/
     landed（换上了，或做完了没有要换上的）/ missed（没换上：失败或放弃）。"""
-    src = rec.get("source")
+    src = rec.get("source") or (filed_by(k) if filed is None else filed).get(int(n))
     if not src:
         return "none", None
     try:
@@ -725,11 +770,13 @@ def source_state(k, rec: dict) -> tuple[str, dict | None]:
     return "waiting", a
 
 
-def source_waiting(k, n: int, rec: dict) -> bool:
+def source_waiting(k, n: int, rec: dict, filed: dict | None = None) -> bool:
     """来源 Run 还没结束：不派。没换上：撤下批准并注明，告诉决定方。"""
-    state, a = source_state(k, rec)
+    state, a = source_state(k, n, rec, filed)
     if state == "waiting":
         return True
+    if state == "missed" and _approved_after_end(k, rec, a["id"]):
+        return False  # 决定方是在那次 Run 已经没成之后批准的：明知如此，不撤
     if state == "missed":
         Items(k.kernel_dir).set_approved(n, False)
         why = f"它依赖的那一版没有换上（提出它的第 {a['number']} 次 Run {STATUS_PLAIN_SHORT.get(a['status'], a['status'])}）"
@@ -744,6 +791,23 @@ def source_waiting(k, n: int, rec: dict) -> bool:
 
 
 STATUS_PLAIN_SHORT = {"failed": "失败了", "abandoned": "被放弃了"}
+
+
+def _approved_after_end(k, rec: dict, attempt_id: str) -> bool:
+    """这一项的批准（锁定）时间晚于来源 Run 的结束时间。不知道的按"没有"算（照常撤下）。"""
+    locked = (rec.get("lock") or {}).get("locked_at") or ""
+    ended = ""
+    f = k.kernel_dir / "records" / "events.jsonl"
+    if f.is_file():
+        for line in f.read_text(errors="replace").splitlines():
+            if attempt_id in line and '"attempt_ended"' in line:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("event") == "attempt_ended" and e.get("attempt") == attempt_id:
+                    ended = str(e.get("time", ""))
+    return bool(locked and ended and locked > ended)
 
 
 def github_down(k, e: Exception) -> str:

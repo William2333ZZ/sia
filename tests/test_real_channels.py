@@ -257,7 +257,7 @@ class RecordsAndHousekeeping(Case):
         self.assertEqual([(e["max_budget_usd"], e["cost_usd"]) for e in over], [("5.0", "6.0")])
         a = self.home.attempts()[0]
         self.assertEqual((a["status"], a["spent_usd"]), ("limit_reached", "6.0"))
-        self.assertIn("超出这次调用的预算 $1.00", self.sia("status", expect=0))
+        self.assertNotIn("$", self.sia("status", expect=0))  # 超出照实记在内部记录和事件里，报告不写美元（#38）
 
     def test_approve_works_while_sia_is_running(self):
         # SIA 运行期间也能批准（#39）：批准记录自带文件锁，不必等运行锁。

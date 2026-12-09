@@ -59,11 +59,13 @@ def structure_problems(tree: Path) -> str:
     return ""
 
 
-def run(kernel, a: dict, tree: Path, timeout: float, time_left) -> tuple[str, str]:
+def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | None = None,
+        where: str = "verify") -> tuple[str, str]:
     """在沙箱里，对候选版本 tree 的一份完整副本（加上内核只读文件）运行 CHECK_COMMAND。
 
-    返回（结局, 原因）：结局是 finished / stopped / time_limit；finished 时原因为空串表示通过。"""
-    ws = Path(a["workspace"]).parent / f"{a['id']}-verify"
+    返回（结局, 原因）：结局是 finished / stopped / time_limit；finished 时原因为空串表示通过。
+    keep：给了就把检查的完整输出放进 keep["output"]。where：副本放在哪个现场（"verify" 或 "precheck"）。"""
+    ws = Path(a["workspace"]).parent / f"{a['id']}-{where}"
     if ws.exists():
         shutil.rmtree(ws)
     shutil.copytree(tree, ws / "impl")
@@ -77,6 +79,9 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left) -> tuple[str, st
     # 用的是同一个。stderr 并进输出。
     argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *CHECK_COMMAND]
     kind, out, code = kernel._run_process(a, inst, argv, None, timeout, time_left, label="checks")
+    if keep is not None:
+        keep["output"] = out
+    shutil.rmtree(ws, ignore_errors=True) if where != "verify" else None
     if kind in ("stopped", "time_limit"):
         return kind, ""
     if kind == "timeout":

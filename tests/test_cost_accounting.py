@@ -74,8 +74,9 @@ class ResumedSessionsAreChargedOnce(Case):
         self.assertFalse(self.home.events("call_cost_uncertain"))
         # 报告里每次调用显示的是这一次的花费，不是会话累计数；新算法不加"旧算法"的说明。
         text = attempt_text(a)
-        self.assertIn("1. 动手方：完成，花了 $0.25", text)
-        self.assertIn("5. 动手方：完成，花了 $0.25", text)  # 第 4 次动手方调用（中间隔着一次把关方）
+        # 美元数只记在内部记录里备查，给人看的报告按套餐说用量（#38）。
+        self.assertNotIn("$", text)
+        self.assertIn("1. 动手方：完成，用时", text)
         self.assertNotIn(OLD_COST_NOTE, text)
         # 版本清单里这一版的花费也是新算法的数。
         installed = self.home.events("version_installed")
@@ -164,8 +165,9 @@ class OldHomesKeepWorking(Case):
         self.make_old()
         r = self.home.sia("status")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("$9.99", r.stdout)
-        self.assertIn(OLD_COST_NOTE, r.stdout)
+        # 旧主目录照样读得出；美元数（偏多的旧算法记的）留在内部记录里，不再给人看（#38）。
+        self.assertIn("第 1 次尝试", r.stdout)
+        self.assertNotIn("$9.99", r.stdout)
 
     def test_new_attempt_after_an_old_one(self):
         self.make_old()
@@ -176,7 +178,8 @@ class OldHomesKeepWorking(Case):
         self.assertEqual(old["spent_usd"], "9.99")
         self.assertEqual(new["cost_basis"], "per_call")
         status = self.home.sia("status").stdout
-        self.assertEqual(status.count(OLD_COST_NOTE), 1)
+        self.assertNotIn(OLD_COST_NOTE, status)  # 美元不再给人看，旧算法的说明也就不用了（#38）
+        self.assertIn("第 2 次尝试", status)
 
 
 if __name__ == "__main__":
