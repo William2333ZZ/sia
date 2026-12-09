@@ -70,7 +70,7 @@ def load(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as f:
             return parse(json.load(f))
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:  # ValueError 含 JSONDecodeError 和 UnicodeDecodeError
         raise RoleError(f"读不了角色文件 {path}：{e}") from e
 
 

@@ -24,7 +24,7 @@ import json
 import re
 from pathlib import Path
 
-from sia import change_note, definition, domain
+from sia import change_note, definition, domain, station
 from sia import role as roledef
 
 PLUGIN = "mattpocock-skills"
@@ -92,12 +92,21 @@ ROLE_BRIEF = {n: brief(r) for n, r in ROLES.items()}
 
 # 默认定义：现有流程的前半段“动手→交审→审查”。审查判定、退回、收尾、交决定方仍在下面的现有代码里（续单见 #36）；
 # 只有默认 Line 本身（DEFAULT_DEFINITION）的审查站走现有的判定代码；别的定义哪怕站也叫 review，都按定义判定。
+# 默认 Line（改软件）自己加在 implement、review 两站上的要求；Station 里只留任何 Line 复用都成立的通用层（#190）。
+DEFAULT_WORK_CRITERIA = ["改动带有能证明它有效的测试", "改动已提交到实现区的 git"]
+DEFAULT_REVIEW_CRITERIA = [
+    "只有两类理由可判不通过（没满足验收条件、会让结果出错），不通过时结论标明属于哪一类",
+    "其余发现（更严谨、相邻情形、原有毛病、测试辅助代码盲区）记进 followups，不作为不通过的理由",
+    "复审只核对前一次不通过的理由是否解决及修复是否引入这两类问题，不扩大范围",
+    "认为验收条件本身不够时用 amend 或向决定方提问，不用不通过来补"]
 DEFAULT_DEFINITION = definition.parse({
     "name": "默认：动手→交审→审查",
     "nodes": [
-        {"id": "work", "kind": "agent", "station": "implement", "brief": ROLE_BRIEF[IMPLEMENTER]},
+        {"id": "work", "kind": "agent", "station": "implement", "brief": ROLE_BRIEF[IMPLEMENTER],
+         "criteria": DEFAULT_WORK_CRITERIA},
         {"id": "review-copy", "kind": "gate", "role": IMPLEMENTER, "needs": ["work"], "op": "review_copy"},
-        {"id": "review", "kind": "agent", "station": "review", "needs": ["review-copy"]},
+        {"id": "review", "kind": "agent", "station": "review", "needs": ["review-copy"],
+         "criteria": DEFAULT_REVIEW_CRITERIA},
     ],
     "after": ["check", "install"],  # 检查、换上由内核做（见 sia/stations/）
     "wrapup": {"node": "review", "role": REVIEWER},  # 审查通过后由把关方收尾；收尾里请求什么都行
@@ -339,14 +348,16 @@ def _walk(defn, h: list[dict], item: dict | None):
             continue
         if cur and cur.kind == "gate":
             # 内核没办成（ok:false）的闸门不算做完：答复交回动手方，而不是去审一份可能不对的副本
-            if e.get("kernel") == cur.op and e.get("ok"):
+            answer = e.get("kernel") == cur.op and e.get("step") in (cur.id, cur.op, None)  # 按 step 认闸门的答复，节点内自己请求的 open_pr 不算
+            if answer and e.get("ok"):
                 newly = cur
-            elif e.get("kernel") == cur.op and cur.params:
+                st["gate_failed"], st["gate_fails"] = None, 0
+            elif answer and cur.params:
                 # 带参数的闸门：上游的产物已经通过，不撤销；请闸门的请求方看答复，回话后再试（有次数上限）
                 st["gate_fails"] = st.get("gate_fails", 0) + 1
                 st["gate_failed"] = cur
                 continue
-            elif e.get("kernel") == cur.op:
+            elif answer:
                 done -= set(cur.needs)  # 上游重新来过：动手方再交一次，才会再进这个闸门
             elif st.get("gate_failed") is cur and e.get("role") == cur.role and e.get("ok"):
                 r = e.get("result") if isinstance(e.get("result"), dict) else {}
@@ -377,6 +388,10 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
         return _next(REVIEWER, "review", _review_prompt(item, _work(request, item, defn), h), False)
     work = _work(request, item, defn)
     brief = node.brief or f"你的角色：{node.role}。"
+    st_def = station.default_library().get(node.station)
+    if st_def is not None and defn is not DEFAULT_DEFINITION:  # 默认 Line 拿到的说明不变；合格标准 = Station 的通用层 + 这条 Line 加的（#190）
+        brief += "\n\n这一站的合格标准：\n" + "\n".join(
+            f"- {c}" for c, _ in definition.effective_criteria(st_def, node.criteria))
     upstream = [f"- {name}（来自 {src}）：{val}" for src in node.needs for name, val in arts.get(src, {}).items()]
     prompt = f"{brief}\n\n要做的工作：\n{work}"
     if upstream:
@@ -401,7 +416,7 @@ def _advance(defn, h, item, request) -> dict | None:
     if st["retry"]:
         return _enter(defn, st["retry"], item, request, h, arts, st)
     g = st["gate_failed"]
-    if g and h[-1].get("kernel") == g.op:
+    if g and h[-1].get("kernel") == g.op and h[-1].get("step") in (g.id, g.op, None):
         if st["gate_fails"] > MAX_RETURNS:
             return _finish(defn, False, f"闸门 {g.id} 连续 {st['gate_fails']} 次没办成：{h[-1].get('output', '')}",
                            h[-1].get("role"))
@@ -462,13 +477,14 @@ def _wrapup(h: list[dict]) -> str:
     return ""
 
 
-def _skill_request(role: str, r: dict, anyone: bool = False) -> dict | None:
-    """anyone：Line 在收尾里明确允许请求技能，只要技能存在就办，不按角色分工拒绝。"""
+def _skill_request(role: str, r: dict, allow: tuple | None = None) -> dict | None:
+    """allow：收尾里这条 Line 允许请求的技能名；不在名单里（或不存在）的技能不办，不再按"只要存在"放行。"""
     skill = r.get("skill")
     if not isinstance(skill, str):
         return None
     acts_as = role if role in ROLES else (REVIEWER if role == REVIEWER else IMPLEMENTER)  # 流程里自取的角色名按动手方办
-    if SKILL_ROLES.get(skill) != acts_as and not (anyone and skill in SKILL_ROLES):
+    permitted = (skill in allow and skill in SKILL_ROLES) if allow is not None else SKILL_ROLES.get(skill) == acts_as
+    if not permitted:  # 收尾里只看 Line 的允许名单，不再叠加按角色放行
         owner = {IMPLEMENTER: "动手方", REVIEWER: "把关方"}.get(SKILL_ROLES.get(skill), SKILL_ROLES.get(skill, ""))
         why = f"技能 {skill} 归{owner}，不由你启动。" if owner else f"没有 {skill} 这个技能。"
         return _next(role, "work", f"SIA 没有启动它：{why}请换一个请求。", True)
@@ -495,8 +511,13 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
             return _next(REVIEWER, "wrapup:" + ("ok" if ok else "fail"),
                          _wrapup_prompt("通过，动手方已收尾" if ok else "动手方放弃了", ok), True)
         if not legacy:  # 声明了收尾的 Line，动手方自己报 done 也不能跳过收尾
+            pending = _walk(defn, h, item)[3]["gate_failed"]
+            if ok and pending:  # 闸门被拒还没重试成功：事情并没有办成
+                return _finish(defn, False, f"不通过：闸门 {pending.id} 被内核拒绝后没有重试成功，动手方就报了 done：{summary}", role)
             if ok and defn.wrapup and defn.wrapup.node not in _walk(defn, h, item)[0]:
                 return _finish(defn, False, f"不通过：{defn.wrapup.node} 还没有通过，动手方就报了 done：{summary}", role)
+            if defn.wrapup is None:  # 没有收尾时结束摘要保持原样（#183）
+                return _done(ok, summary)
             return _finish(defn, ok, "通过，动手方已收尾：" + summary if ok else "动手方放弃了：" + summary, role)
         return _done(ok, summary)
     idle = 0
@@ -505,7 +526,7 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
             break
         idle += 1
     if idle >= MAX_IDLE_TURNS:
-        return _done(False, f"动手方连续 {idle} 轮没有说明下一步，这一项按失败收尾。")
+        return _finish(defn, False, f"动手方连续 {idle} 轮没有说明下一步，这一项按失败收尾。", role)
     return _next(role, "work", f"你这一轮没有在 .sia/result.json 里写下一步。\n{PROTOCOL}", True)
 
 
@@ -613,11 +634,18 @@ def _skill_streak(h: list[dict], role: str) -> int:
     return n
 
 
+def _wrapup_skills(defn) -> tuple | None:
+    """非默认 Line 的收尾可请求的技能：定义里写了 skills 就用它，否则只有把关方的技能。"""
+    if defn is DEFAULT_DEFINITION:
+        return None
+    return defn.wrapup.skills if defn.wrapup.skills is not None else tuple(ROLES[REVIEWER].skills)
+
+
 def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn) -> dict:
     """收尾：谁做、能请求什么都读 defn.wrapup；默认 Line 是把关方、什么都能请求。"""
     w = defn.wrapup
     allowed = w.requests
-    req = _skill_request(w.role, r, anyone=defn is not DEFAULT_DEFINITION) if "skill" in allowed else None
+    req = _skill_request(w.role, r, _wrapup_skills(defn)) if "skill" in allowed else None
     if req:
         if _skill_streak(h, w.role) > MAX_SKILL_REQUESTS:
             return _done(False, f"收尾阶段连续请求技能超过 {MAX_SKILL_REQUESTS} 次，这一项按不通过收尾。")

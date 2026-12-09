@@ -47,7 +47,7 @@ def _library():
 def _node_dict(n) -> dict:
     return {"id": n.id, "kind": n.kind, "role": n.role, "needs": list(n.needs), "produces": list(n.produces),
             "brief": n.brief, "op": n.op, "reject_to": n.reject_to, "max_reworks": n.max_reworks,
-            "station": n.station}
+            "station": n.station, "criteria": list(n.criteria)}
 
 
 def _str(r, k) -> str:
@@ -70,7 +70,7 @@ def _raw_nodes(obj) -> list:
                       "produces": _strs(r, "produces"), "brief": _str(r, "brief"), "op": _str(r, "op"),
                       "reject_to": _str(r, "reject_to"),
                       "max_reworks": mr if isinstance(mr, int) and not isinstance(mr, bool) else 0,
-                      "station": _str(r, "station")})
+                      "station": _str(r, "station"), "criteria": _strs(r, "criteria")})
     ids = {n["id"] for n in nodes}
     ordered, left = definition.order_by_needs(nodes, lambda n: n["id"], lambda n: [d for d in n["needs"] if d in ids])
     return ordered + left  # 有环排不进去的照样列出，不崩
@@ -103,7 +103,7 @@ def _load_lines() -> dict:
         # 退回由 workflow._verdict 交回动手方（IMPLEMENTER）执行：目标按角色找，不看节点顺序
         target = next((n.id for n in d.nodes if n.kind == "agent" and n.role == workflow.IMPLEMENTER), None)
         if target is None:
-            default["problems"].append("默认 Line 里找不到动手方的节点，讲不出不通过退回到哪一站")
+            default["problems"].append("默认 Line 里找不到动手方节点，退回目标无法确定")
         else:
             default["builtin_rework"] = {"to": target, "max": workflow.MAX_RETURNS}
         default.update(name=d.name, nodes=[_node_dict(n) for n in d.nodes], after=list(d.after))
@@ -203,17 +203,15 @@ def _ref(line, nid) -> str:
     return f"“{n['station'] or nid}”" if n else f"“{nid}”（定义里没有这一站）"
 
 
-def _tail_outputs(line, lib):
-    needed = {d for n in line["nodes"] for d in n["needs"]}
-    tails = [n for n in line["nodes"] if n["id"] not in needed and n["kind"] != "gate"]
-    if not tails or not all(n["station"] in lib for n in tails):
-        return None
-    return set().union(*(lib[n["station"]].outputs for n in tails))
-
-
-def _station_body(st, who) -> list:
-    return [f"  干什么：{st.purpose}", "  合格标准：" + "；".join(st.criteria), f"  谁来干：{who}",
-            f"  拿到什么：{_kinds(st.inputs)}", f"  交出什么：{_kinds(st.outputs)}"]
+def _station_body(st, who, extra=()) -> list:
+    """合格标准分两层显示：通用层（Station 的）和这条 Line 加的（definition.effective_criteria）。"""
+    crit = definition.effective_criteria(st, extra)
+    generic = [c for c, mine in crit if not mine]
+    added = [c for c, mine in crit if mine]
+    out = [f"  干什么：{st.purpose}", "  合格标准：" + "；".join(generic)]
+    if added:
+        out.append("  这条 Line 加的要求：" + "；".join(added))
+    return out + [f"  谁来干：{who}", f"  拿到什么：{_kinds(st.inputs)}", f"  交出什么：{_kinds(st.outputs)}"]
 
 
 def _agent_station(i, n, line, lib, nodes) -> list:
@@ -228,7 +226,7 @@ def _agent_station(i, n, line, lib, nodes) -> list:
         who_skills = "、".join(skills) or "没有可请求的技能"
     who = f"Agent，角色 {_role(n['role']) if n['role'] else '（没写）'}，可请求的技能：{who_skills}"
     if st is not None:
-        out.extend(_station_body(st, who))
+        out.extend(_station_body(st, who, n.get("criteria", [])))
     else:
         if n["station"]:
             out.append(f"  ⚠ Station 库里没有“{n['station']}”这个 Station，只能按 Line 里写的讲。")
@@ -269,19 +267,16 @@ def render_one(wanted: str):
             continue
         i += 1
         out.extend(_agent_station(i, n, line, lib, nodes))
-    prev = _tail_outputs(line, lib)
-    for s in line["after"]:
+    items = [(n["id"], n["needs"], n["station"], n["kind"]) for n in line["nodes"]]
+    for s, _, bad in definition.after_flow(items, line["after"], lib):  # 和 definition.parse 共用的进出核对
         i += 1
         st = lib.get(s)
         out.append(f"\n第 {i} 站：{s}")
         if st is None:
             out.append("  ⚠ Station 库里没有这个 Station，没法说明。")
-            prev = None
             continue
         out.extend(_station_body(st, "没有 Agent，只跑程序（由内核做）"))
-        bad = definition.missing_inputs(st, prev) if prev is not None else []
         if bad:
             out.append(f"  ⚠ 进出对不上：需要「{_kinds(bad)}」，但前一站没有交出。")
-        prev = set(st.outputs)
         out.append("  不通过：不能退回，不通过这次就停下。")
     return "\n".join(out), 0
