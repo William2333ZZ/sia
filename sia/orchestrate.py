@@ -30,6 +30,7 @@ def main(argv: list[str], stdin, stdout, stderr) -> int:
             defn = None  # 默认领域的默认 Line
         elif "definition" in msg:
             defn = definition.parse(msg["definition"])
+            definition.check_roles_present(defn)
         else:
             defn = None
         out = workflow.decide(msg, defn)
