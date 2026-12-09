@@ -452,14 +452,15 @@ class Kernel:
         return inst
 
     def _run_process(self, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
-                     timeout: float, time_left) -> tuple[str, str, int]:
+                     timeout: float, time_left, label: str = "") -> tuple[str, str, int]:
         """在沙箱里运行一个进程，边等边看叫停、时长上限和超时。
+        过程记录的文件名用 label（默认是实例的角色），例如内核自己跑的检查记成 NNN-checks.out。
 
         返回 (结局, 标准输出, 退出码)；结局是 finished / stopped / time_limit / timeout。"""
         log_dir = Path(a.get("log_dir") or self.runs_dir / a["id"])  # 早于过程记录的尝试没有 log_dir
         log_dir.mkdir(parents=True, exist_ok=True)
         seq = len(list(log_dir.glob("*.out"))) + 1
-        out_file = log_dir / f"{seq:03d}-{inst.role}.out"
+        out_file = log_dir / f"{seq:03d}-{label or inst.role}.out"
         with open(out_file, "w") as out, open(out_file.with_suffix(".err"), "w") as err:
             proc = subprocess.Popen(
                 launcher.sandboxed_argv(inst, argv, (self.kernel_dir,)), env=launcher.build_env(inst),

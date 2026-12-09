@@ -240,8 +240,9 @@ class RecordsAndHousekeeping(Case):
         logs = self.home.kernel / "runs" / "a-0001"
         files = sorted(p.name for p in logs.iterdir())
         calls = self.home.attempts()[0]["calls"]
-        agent_logs = [f for f in files if not f.endswith(("orchestrator.out", ".err"))]
+        agent_logs = [f for f in files if f.endswith(("implementer.out", "reviewer.out"))]
         self.assertEqual(len(agent_logs), len(calls))  # 每次调用一份，续接同一会话也不覆盖
+        self.assertEqual(len([f for f in files if f.endswith("-checks.out")]), 1)  # 内核跑的候选检查也留了记录
         self.assertIn("001-orchestrator.out", files)
         self.assertIn(str(logs), self.sia("status", expect=0))
 
