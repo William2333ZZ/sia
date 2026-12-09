@@ -125,13 +125,20 @@ class ExampleThroughRealEntry(unittest.TestCase):
 
 
 class UnsupportedFieldsFailLoudly(unittest.TestCase):
-    def test_product_delivery_with_reject_to_is_refused_at_runtime(self):
+    def test_product_delivery_is_still_refused_at_the_entry_until_its_roles_file_is_wired(self):
         path = ROOT / "sia" / "definitions" / "product-delivery.json"
-        definition.load(str(path))  # 格式合法
+        definition.load(str(path))  # 格式合法；reject_to / max_reworks 已能执行（#155），不再因它们拒绝
         r = run_entry({"request": "r", "history": []}, str(path))
         self.assertEqual(r.returncode, 2)
-        self.assertIn("reject_to", r.stderr)
+        self.assertIn("roles.json", r.stderr)
+        self.assertNotIn("reject_to", r.stderr)
         self.assertEqual(r.stdout, "")
+
+    def test_reject_to_in_a_definition_sent_with_the_message_runs(self):
+        obj = json.loads((ROOT / "sia" / "definitions" / "product-delivery.json").read_text(encoding="utf-8"))
+        r = run_entry({"request": "r", "history": [], "definition": obj})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["next"]["step"], "clarify")
 
     def test_roles_file_without_brief_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

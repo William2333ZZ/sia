@@ -18,7 +18,6 @@ def main(argv: list[str], stdin, stdout, stderr) -> int:
     try:
         if len(argv) > 2 and argv[1] == "--definition":
             defn = definition.load(argv[2])
-            definition.check_executable(defn)
             definition.check_roles_wired(defn, argv[2])
         elif "definition" in msg:
             defn = definition.parse(msg["definition"])

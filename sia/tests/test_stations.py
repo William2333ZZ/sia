@@ -122,19 +122,6 @@ class SharedStationDoesNotLeakIntoSiaFlow(unittest.TestCase):
             h.append({"role": role, "step": step, "ok": True, "result": {"artifacts": arts}})
         out = workflow.decide({"request": "x", "history": h}, d)
         self.assertNotEqual(out["next"]["step"], "fix")  # 不被当作 SIA 把关方的不通过判定退给动手方
-        self.assertEqual(out["next"]["step"], "deliver")  # 评审之后进入 deliver，进度没被清零
-
-    def test_reused_review_station_without_role_is_not_the_sia_gate(self):
-        d = definition.parse({"name": "x", "nodes": [
-            {"id": "requirement-clarify", "kind": "agent", "station": "requirement-clarify"},
-            {"id": "solution-design", "kind": "agent", "station": "solution-design", "role": "设计", "needs": ["requirement-clarify"]},
-            {"id": "review", "kind": "agent", "station": "review", "needs": ["solution-design"]},
-            {"id": "delivery-summary", "kind": "agent", "station": "delivery-summary", "needs": ["review"]}]})
-        roles = {n.id: n.role for n in d.nodes}
-        h = [{"role": roles[i], "step": i, "ok": True, "result": {"handoff": "review"}}
-             for i in ("requirement-clarify", "solution-design", "review")]
-        out = workflow.decide({"request": "x", "history": h}, d)
-        self.assertEqual(out["next"]["step"], "delivery-summary")
 
 
 if __name__ == "__main__":
