@@ -19,10 +19,9 @@ import signal
 import subprocess
 import sys
 import time
-from decimal import Decimal
 from pathlib import Path
 
-from kernel import filelock, kernels, limits, login_check, publish, version_flow, workflow_host
+from kernel import agents, filelock, gates, kernels, limits, login_check, publish, version_flow, workflow_host
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -52,7 +51,6 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
         return EXIT_PAUSED
     if action == "resume":
         a.pop("stop_kind", None)
-        a.pop("stop_total", None)
         a.pop("plan_wait", None)
         a["resumes"] += 1
         k.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
@@ -135,7 +133,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
     next_look, seen_approvals, github_error = 0.0, None, ""
     idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
     config_stamp = _stamp(k.config_file)
-    drain_told = login_told = plan_told = False
+    drain_told = login_told = False
     while True:
         for attempt_id, proc in list(workers.items()):
             if proc.poll() is not None:
@@ -211,6 +209,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         look = time.monotonic() >= next_look
         if look:
             publish.flush(k)  # 之前连不上 GitHub 没发出去的，常驻时定时补发
+            workflow_host.catch_up(k)  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
         login_ok = True
         if gh is not None and free > 0 and look:
             # 派新 Run 前的登录自检（#22）：登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。
@@ -231,7 +230,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                         free -= 1
             if not login_ok:
                 next_look = time.monotonic() + login_check.RECHECK_SECONDS
-        # 决定方在 SIA 运行中敲的 `sia resume`（交给这里续做），以及卡在累计上限、上限已经放宽的 Run。
+        # 决定方在 SIA 运行中敲的 `sia resume`：交给这里续做。
         for aid in _resumable(k, cfg, workers, adopted):
             if free <= 0:
                 break
@@ -239,9 +238,9 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
             touched.append(aid)
             free -= 1
             _take_request(k, aid)
-        plan_ok = True
+        slot_ok = True
         if gh is not None:
-            # 因套餐额度停下等重置的 Run（#38）：到点就接着做（同一次、同一会话）。
+            # 因套餐撞限停下的 Run（#38）：到恢复时间就接着做（同一次、同一会话）。还在撞限会再停下等。
             for a in k._attempts():
                 wait = a.get("plan_wait") or {}
                 if free > 0 and a["status"] == "stopped" and a.get("stop_kind") == "plan" \
@@ -249,20 +248,24 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                     workers[a["id"]] = _spawn(k, a["id"], "resume")
                     touched.append(a["id"])
                     free -= 1
-            # 这个工位能用的程序全都到了套餐上限：先不派新活（派了也只会马上停下），告诉决定方一次。
-            blocked = _plan_blocked(k, cfg)
-            plan_ok = not blocked
-            if blocked and not plan_told:
-                plan_told = True
-                dm.report("SIA 暂停派新活：" + blocked + "正在做的照常做；额度重置后自动接着派。")
-                k.record.event("dispatch_paused_for_plan", None, reason=blocked)
-            if not blocked:
-                plan_told = False
-        if gh is not None and free > 0 and look and login_ok and plan_ok \
-                and k._total_spent() < cfg.limits.total_usd:
-            taken = {a["item"]["number"] for a in attempts if a.get("item")
-                     and (a["status"] == "running" or a["status"] in S.PENDING
-                          or a["id"] in workers or a["id"] in adopted)}
+            # 派活闸（ADR-0021）：被挡住的程序不派新活，别的照常；正在做的不打断。新挡住、恢复了各告诉决定方一次。
+            closed = gates.paused(k, cfg)
+            new, reopened = gates.announce(k, closed)
+            for g in new:
+                dm.report(gates.text(g))
+                k.record.event("dispatch_paused", None, program=g.program, gate=g.kind, reason=g.why)
+            for program in reopened:
+                dm.report(f"{agents.plain(program)} 恢复派活了。")
+                k.record.event("dispatch_resumed", None, program=program)
+            if closed:
+                busy = {a["slot"] for a in k._attempts() if "slot" in a
+                        and (a["status"] == "running" or a["id"] in workers or a["id"] in adopted)}
+                usable, _ = gates.blocked_slots(agents.from_config(cfg.agent), busy, cfg.parallel_attempts, closed)
+                slot_ok = bool(usable)
+        if gh is not None and free > 0 and look and login_ok and slot_ok:
+            # 一张工作项同一时刻最多一个没结束的 Run：在做的、停着的、等决定方的、过了审还没换上的都占着它。
+            taken = {a["item"]["number"] for a in k._attempts() if a.get("item")
+                     and (workflow_host.unfinished(a) or a["id"] in workers or a["id"] in adopted)}
             try:
                 item = workflow_host.next_item(k, gh, taken)
             except limits.ConfigError as e:
@@ -350,40 +353,14 @@ def request_resume(k, number: int | None) -> tuple[int, str]:
 
 
 def _resumable(k, cfg, workers: dict, adopted: dict) -> list[str]:
-    """现在该由派活进程接着做的 Run：决定方要求续做的（按要求的先后），卡在累计上限、上限已经放宽的。"""
+    """决定方在 SIA 运行中要求续做的 Run（按要求的先后）。"""
     from kernel import supervisor as S
     attempts = {a["id"]: a for a in k._attempts()}
     out = [aid for aid in _requests(k) if aid in attempts and attempts[aid]["status"] in S.PENDING]
     for aid in _requests(k):  # 已经不用续做的（做完、放弃了）从请求里拿掉
         if aid not in out:
             _take_request(k, aid)
-    try:
-        total = limits.load(k.config_file).limits.total_usd
-    except limits.ConfigError:
-        total = cfg.limits.total_usd
-    if k._total_spent() < total:  # 只接停下之后上限确实调高了的，免得反复续做、反复停
-        out += [a["id"] for a in attempts.values() if a["status"] == "limit_reached"
-                and a.get("stop_kind") == "total" and total > Decimal(a.get("stop_total", "0"))
-                and a["id"] not in out]
     return [aid for aid in out if aid not in workers and aid not in adopted]
-
-
-def _plan_blocked(k, cfg) -> str:
-    """配置里用到的每一家都到了套餐上限（#38）：返回大白话原因；还有一家能用就返回空串。"""
-    from kernel import agents, plan_usage
-    try:
-        team = agents.from_config(cfg.agent)
-    except limits.ConfigError:
-        return ""
-    programs = {plan_usage.program_of(slot[r]) for slot in team.slots for r in agents.ROLES}
-    limits_ = cfg.plan_limits or plan_usage.load_limits({})
-    reasons = []
-    for p in sorted(programs):
-        why, _ = plan_usage.window_block(k.kernel_dir, p, limits_[p])
-        if not why:
-            return ""
-        reasons.append(why)
-    return "".join(reasons)
 
 
 def _stamp(path: Path):

@@ -28,7 +28,7 @@ REPO = Path(__file__).resolve().parent.parent
 SIA = [sys.executable, str(REPO / "bin" / "sia")]
 
 # 测试用的临时上限（只存在于临时目录，不写进仓库的任何配置）。
-LIMITS = {"per_attempt_usd": 1.0, "per_attempt_minutes": 5, "total_usd": 10.0}
+LIMITS = {"per_attempt_usd": 1.0, "per_attempt_minutes": 5}
 # 内核骨架的测试用"动手方一遍、把关方一遍"的固定编排方案（任务单 #12 的占位），只看内核的约束线。
 ONE_PASS_ORCHESTRATOR = REPO / "tests" / "fixtures" / "one_pass_orchestrator"
 
@@ -125,8 +125,7 @@ class KernelTestCase(unittest.TestCase):
 class LimitsAreRequired(KernelTestCase):
     def test_refuses_to_start_and_names_the_missing_limit(self):
         names = {"per_attempt_usd": "每次尝试的花费上限",
-                 "per_attempt_minutes": "每次尝试的时长上限",
-                 "total_usd": "累计花费上限"}
+                 "per_attempt_minutes": "每次尝试的时长上限"}
         for missing, plain in names.items():
             with self.subTest(missing=missing):
                 limits = {k: v for k, v in LIMITS.items() if k != missing}
@@ -157,10 +156,10 @@ class LimitsAreRequired(KernelTestCase):
     def test_empty_or_nonpositive_values_count_as_not_filled(self):
         for bad in (None, "", 0, -1, "五美元", True):
             with self.subTest(bad=bad):
-                self.home.write_config({**LIMITS, "total_usd": bad})
+                self.home.write_config({**LIMITS, "per_attempt_usd": bad})
                 r = self.home.sia("run", "给 SIA 加一条命令")
                 self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-                self.assertIn("total_usd", r.stdout)
+                self.assertIn("per_attempt_usd", r.stdout)
 
 
 # ====================================================================== 验收 2：花费与时长上限
@@ -193,15 +192,12 @@ class LimitsStopTheAttempt(KernelTestCase):
         paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
         self.assertEqual([e["status"] for e in paused], ["limit_reached"])
 
-    def test_cumulative_cost_limit_refuses_the_next_attempt(self):
-        self.home.write_config({**LIMITS, "total_usd": 0.5},
-                               behaviors={"implementer": {"cost": 0.6}})
-        self.assertEqual(self.home.sia("run", "第一条").returncode, 3)
-        self.assertEqual(self.home.sia("abandon").returncode, 0)
-        r = self.home.sia("run", "第二条")
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("累计花费", r.stdout)
-        self.assertEqual(len(self.home.fake_calls()), 1)
+    def test_the_old_cumulative_limit_is_ignored_and_mentioned(self):
+        # 累计上限已经去掉（ADR-0021）：旧配置里的 total_usd 不挡开工，`sia status` 提示可以删掉。
+        self.home.write_config({**LIMITS, "total_usd": 0.5})
+        self.assertEqual(self.home.sia("run", "第一条").returncode, 0)
+        self.assertEqual(self.home.sia("run", "第二条").returncode, 0)
+        self.assertIn("total_usd 已经去掉", self.home.sia("status").stdout)
 
     def test_duration_limit_stops_a_slow_agent(self):
         # 时长上限 2 秒；单次超时 60 秒（远大于时长上限），所以挡住它的只能是时长上限。
@@ -238,23 +234,14 @@ class BudgetPerCallIsRemaining(KernelTestCase):
         self.assertEqual(spent, ["0.55"])  # 内部记录照实记账；报告里不写美元（#38）
         self.assertNotIn("$", r.stdout)
 
-    def test_total_limit_wins_when_it_is_the_smaller_remainder(self):
+    def test_the_old_total_limit_no_longer_shrinks_the_budget(self):
+        # 累计上限已经去掉（ADR-0021）：每次调用的预算只看每次尝试的上限还剩多少。
         self.home.write_config({**LIMITS, "total_usd": 0.5},
                                behaviors={"implementer": {"cost": 0.3}, "reviewer": {"cost": 0.1}})
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.budgets(), [("implementer", Decimal("0.5")),
-                                          ("reviewer", Decimal("0.2"))])
-
-    def test_total_spent_by_earlier_attempts_is_carried_over(self):
-        self.home.write_config({**LIMITS, "total_usd": 1.5},
-                               behaviors={"implementer": {"cost": 0.5}, "reviewer": {"cost": 0.25}})
-        self.assertEqual(self.home.sia("run", "第一条").returncode, 0)
-        r = self.home.sia("run", "第二条")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # 第二次尝试开始时累计已花 0.75，所以剩余 0.75 比每次尝试上限 1.0 小。
-        self.assertEqual(self.budgets()[2:], [("implementer", Decimal("0.75")),
-                                              ("reviewer", Decimal("0.25"))])
+        self.assertEqual(self.budgets(), [("implementer", Decimal("1.0")),
+                                          ("reviewer", Decimal("0.7"))])
 
 
 class ClaudeCodeAdapter(unittest.TestCase):
@@ -490,7 +477,7 @@ class DeliveryRecord(KernelTestCase):
         self.home.sia("run", "上限没填全")
         refused = [e for e in self.home.events() if e["event"] == "start_refused"]
         self.assertEqual(len(refused), 1)
-        self.assertIn("total_usd", refused[0]["reason"])
+        self.assertIn("per_attempt_minutes", refused[0]["reason"])
 
     def kernel_files(self) -> dict[str, bytes]:
         k = self.home.path / "kernel"

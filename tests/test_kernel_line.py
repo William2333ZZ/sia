@@ -301,8 +301,7 @@ class TheRealLists(unittest.TestCase):
         self.assertEqual(sorted(still_open), sorted(rules.allow_edit))
 
     def test_frozen_entries_name_things_that_exist(self):
-        later = {".github/",          # 用户定了仓库设置才建（ADR-0023 第 5 条）
-                 "kernel/gates.py"}   # 自举第一步（无人值守的保险）合并后才有
+        later = {".github/"}  # 以后升级成“用户本人在 GitHub 上批准”时才建（ADR-0023 第 7 条）
         missing = [e for e in kernel_line.RULES.frozen
                    if e not in later and not (REPO / e.rstrip("/")).exists()]
         self.assertEqual(missing, [])
