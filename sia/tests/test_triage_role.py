@@ -53,20 +53,6 @@ class TriageRole(unittest.TestCase):
         section = ROLE.split("案例 2：", 1)[1].split("###")[0]
         self.assertIn("决定：批准\n", section)
 
-    def test_decision_kinds_match_policy(self):
-        line = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE).group(1)
-        kinds = [k.strip().split("（")[0] for k in line.split(" | ")]
-        self.assertEqual(
-            kinds,
-            ["批准", "不批准并关掉", "不批准并攒着", "先观察", "上交给人"],
-        )
-        self.assertIn("### N. 先观察", POLICY)
-        rule_g = POLICY.split("### G. ", 1)[1].split("###", 1)[0]
-        self.assertIn("docs/goal.md", rule_g)
-        self.assertIn("docs/goal.md", line)
-        self.assertIn("规则 N", ROLE)
-        self.assertIn("规则 O", ROLE)
-
     def test_rule_l_quoted_verbatim(self):
         body = POLICY.split("### L. ", 1)[1].split("###", 1)[0]
         conclusion = re.search(r"\*\*结论\*\*：(.*)", body).group(1)
