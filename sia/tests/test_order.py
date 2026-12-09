@@ -101,7 +101,7 @@ class NotDispatchable(unittest.TestCase):
             self.assertIn(order.BAD_FORMAT, j.codes(), bad)
 
     def test_reference_number_matches_with_or_without_hash(self):
-        o = {**GOOD, "references": [{"ref": "10", "content": "#10 的内容已经抄进来了。"}], "depends_on": []}
+        o = {**GOOD, "references": [{"ref": "10", "content": "抄进来了"}], "depends_on": []}
         o["acceptance"] = ["行为与 #10 一致"]
         self.assertTrue(judge(o).ok)
 
