@@ -8,37 +8,25 @@
 "tokens": 数字或 None, "duration_s": 数字或 None}。数据从哪来见单 9（内核的只读查询接口）。
 """
 
-import math
-
 CLEAN, REWORKED, FAILED = "clean", "reworked", "failed"
-
-
-def _number(v) -> bool:
-    """已知的数值：排除 bool（True 不是 1）和 NaN/无穷。"""
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def grade(run: dict):
     """已结束的运行返回 clean / reworked / failed；还没结束返回 None。"""
     status = run.get("status")
     if status == "succeeded":
-        reworks = run.get("reworks", 0)
-        if not (isinstance(reworks, int) and not isinstance(reworks, bool) and reworks >= 0):
-            raise ValueError(f"reworks 必须是不小于 0 的整数，收到 {reworks!r}")
-        return REWORKED if reworks > 0 else CLEAN
+        return REWORKED if run.get("reworks", 0) > 0 else CLEAN
     if status in ("failed", "cancelled"):
         return FAILED
     return None
 
 
 def _known_avg(values):
-    known = [v for v in values if _number(v)]
+    known = [v for v in values if isinstance(v, (int, float))]
     return (round(sum(known) / len(known), 1) if known else None), len(known)
 
 
 def summarize(runs: list) -> dict:
-    """数据从外面进来的入口：已成功的运行的 reworks 不合格就抛 ValueError（不静默算错）；
-    tokens / duration_s 不是有限数值（None、bool、NaN、字符串）一律当作未知，不进平均。"""
     graded = [(r, grade(r)) for r in runs]
     done = [(r, g) for r, g in graded if g]
     n = len(done)

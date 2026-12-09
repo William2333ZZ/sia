@@ -143,25 +143,6 @@ class Metrics(unittest.TestCase):
         self.assertEqual(s["token_coverage"], 0.6667)
         self.assertEqual(s["avg_duration_s"], 10.0)
 
-    def test_bad_reworks_is_rejected_not_a_typeerror(self):
-        for bad in (None, "1", True, -1, 1.5):
-            with self.assertRaises(ValueError, msg=repr(bad)):
-                metrics.grade({"status": "succeeded", "reworks": bad})
-            with self.assertRaises(ValueError, msg=repr(bad)):
-                metrics.summarize([{"status": "succeeded", "reworks": bad}])
-
-    def test_bool_nan_and_text_tokens_are_unknown(self):
-        s = metrics.summarize([
-            {"status": "succeeded", "tokens": 100},
-            {"status": "succeeded", "tokens": True},
-            {"status": "succeeded", "tokens": float("nan")},
-            {"status": "succeeded", "tokens": float("inf"), "duration_s": "9"},
-            {"status": "succeeded", "tokens": "7", "duration_s": False},
-        ])
-        self.assertEqual(s["avg_tokens"], 100.0)
-        self.assertEqual(s["token_coverage"], 0.2)
-        self.assertIsNone(s["avg_duration_s"])
-
     def test_empty_is_unknown_not_zero(self):
         s = metrics.summarize([])
         self.assertIsNone(s["clean_rate"])

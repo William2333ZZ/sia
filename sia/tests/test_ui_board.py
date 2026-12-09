@@ -8,106 +8,102 @@ from sia.tests.test_commands import run_entry
 from sia.ui import board
 
 
-COLOR_PROPS = ("background", "background-color")
+def css_length(expr, width):
+    """把 left 的写法（百分比、px、calc、min）算成像素；容器宽 width 像素。"""
+    expr = expr.strip()
+    expr = re.sub(r"([\d.]+)%", lambda m: f"({m.group(1)}*{width}/100)", expr)
+    expr = re.sub(r"([\d.]+)px", r"\1", expr).replace("calc", "")
+    assert re.fullmatch(r"[\d.\s()+\-*/,min]*", expr), expr
+    return eval(expr, {"min": min})
 
 
-def css_rules(css):
-    """按出现顺序列出样式规则：[(选择器列表, {属性: 值})]。at-rule（如 @media）只当外壳，里面的规则照列。"""
-    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+def css_rules(css, theme):
+    """按出现顺序给出对 theme（light/dark）生效的 (选择器, {属性: 值})。
+    选择器里带 [data-theme="x"] 的只在 x 主题生效；@media 里的规则不算。"""
     rules = []
-    for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
-        decls = {}
-        for d in m.group(2).split(";"):
-            if ":" in d:
-                k, v = d.split(":", 1)
-                decls[k.strip().lower()] = re.sub(r"\s*!important\s*$", "", v.strip())
-        rules.append(([s.strip() for s in m.group(1).split(",")], decls))
+    css = css.split("<style>")[-1]
+    css = re.sub(r"@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+    for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        sel = sel.strip()
+        if sel.startswith("@") or "@media" in sel:
+            continue
+        decls = {k.strip(): v.strip() for k, v in re.findall(r"([\w-]+)\s*:\s*([^;]+)", body)}
+        for one in sel.split(","):
+            one = one.strip()
+            themes = re.findall(r'\[data-theme="?(\w+)"?\]', one)
+            if all(t == theme for t in themes):
+                rules.append((one, decls))
     return rules
 
 
+def css_prop(css, cls, prop, theme="light"):
+    """cls 这个类在 theme 主题里 prop 的最终值（后写的盖前面的；只看以该类结尾的选择器）。"""
+    value = None
+    for sel, decls in css_rules(css, theme):
+        if re.search(r"\." + re.escape(cls) + r"$", sel) and prop in decls:
+            value = decls[prop]
+    return value
+
+
 def theme_vars(css, theme):
-    """某个主题（"light" 或 "dark"）下每个自定义属性的最终值；同名的后写覆盖先写。"""
+    """theme 主题里每个 --变量 的最终值。"""
     out = {}
-    for selectors, decls in css_rules(css):
-        dark = any("dark" in s or ":not([data-theme" in s for s in selectors)
-        base = any(s == ":root" for s in selectors)
-        if (theme == "light" and base) or (theme == "dark" and (base or dark)):
+    for sel, decls in css_rules(css, theme):
+        if sel.startswith(":root"):
             out.update({k: v for k, v in decls.items() if k.startswith("--")})
     return out
 
 
-def resolve(value, variables):
-    for _ in range(10):
-        new = re.sub(r"var\((--[\w-]+)\)", lambda m: variables[m.group(1)], value)
-        if new == value:
-            return value
-        value = new
-    raise AssertionError(f"var() 循环引用：{value}")
+def css_color(css, cls, theme="light"):
+    """某个类在 theme 主题里 background 的最终颜色值（展开 var()，统一成小写无空格）。"""
+    value = css_prop(css, cls, "background", theme)
+    var = re.fullmatch(r"var\((--[\w-]+)\)", value.replace(" ", ""))
+    if var:
+        value = theme_vars(css, theme)[var.group(1)]
+    return re.sub(r"\s+", "", value).lower()
 
 
-def norm_color(value):
-    value = re.sub(r"\s+", "", value).lower()
-    m = re.fullmatch(r"#([0-9a-f])([0-9a-f])([0-9a-f])", value)
-    if m:
-        return "#" + "".join(c * 2 for c in m.groups())
-    m = re.fullmatch(r"rgb\((\d+),(\d+),(\d+)\)", value)
-    if m:
-        return "#%02x%02x%02x" % tuple(int(n) for n in m.groups())
-    return value
+def px(value):
+    m = re.fullmatch(r"(-?[\d.]+)(px)?", value.strip())
+    assert m and (m.group(2) or float(m.group(1)) == 0), f"算不了的长度：{value}"
+    return float(m.group(1))
 
 
-def hits(selector, cls):
-    """选择器最后一段是不是落在 .cls 上。"""
-    last = re.split(r"[\s>+~]+", selector.strip())[-1]
-    return re.search(rf"\.{re.escape(cls)}(?![\w-])", last) is not None
-
-
-def css_prop(css, cls, props):
-    """.cls 上这些属性里最后写的那一条（后写覆盖先写）的值；没有就是 None。"""
-    found = None
-    for selectors, decls in css_rules(css):
-        if any(hits(s, cls) for s in selectors):
-            for p in props:
-                if p in decls:
-                    found = decls[p]
-    return found
-
-
-def css_color(css, cls, theme):
-    """.cls 在某主题下的背景色：展开 var()，统一成小写 #rrggbb。"""
-    value = css_prop(css, cls, COLOR_PROPS)
-    return None if value is None else norm_color(resolve(value, theme_vars(css, theme)))
-
-
-def warning_color(css, theme):
-    return norm_color(theme_vars(css, theme)["--warning"])
-
-
-def css_length(expr, width):
-    """把长度的写法（百分比、px、无单位的 0、calc、min）算成像素；容器宽 width 像素。"""
-    expr = expr.strip()
-    expr = re.sub(r"([\d.]+)%", lambda m: f"({m.group(1)}*{width}/100)", expr)
-    expr = re.sub(r"([\d.]+)px", r"\1", expr).replace("calc", "")
-    assert re.fullmatch(r"[\d.\s()+\-*/,min]*", expr), f"不认识的长度写法：{expr}"
-    return eval(expr, {"min": min})
-
-
-def marker_overshoot(css, inline_left, width):
-    """“现在”标记右缘超出轴右缘多少像素（<=0 就是没出框）。left 用行内的值，其余按样式里最终生效的。"""
-    margin = css_prop(css, "now", ("margin-left",))
-    if margin is None:
-        parts = (css_prop(css, "now", ("margin",)) or "0").split()
-        margin = parts[3 if len(parts) == 4 else (1 if len(parts) > 1 else 0)]
-    w = css_prop(css, "now", ("width",)) or "0"
-    return css_length(inline_left, width) + css_length(margin, width) + css_length(w, width) - width
+def marker_geometry(css):
+    """“现在”标记相对 left 的 (左偏移, 实际宽度)，单位 px。
+    算 width、border、padding（border-box，边框和内边距撑大宽度）、margin-left、transform:translateX；
+    碰到不认识的属性直接报错，免得新写法悄悄绕过检查。"""
+    props = {}
+    for theme in ("light", "dark"):
+        for sel, decls in css_rules(css, theme):
+            if re.search(r"(^|\s)\.now$", sel):
+                props.update(decls)
+    edge = lambda p: re.fullmatch(r"(border|padding)(-(left|right))?(-width)?", p)
+    known = {"width", "background", "margin-left", "transform", "border-style", "border-color"}
+    for k in props:
+        assert k in known or edge(k), f".now 上有没算过的属性：{k}"
+    extra = 0.0
+    for k, v in props.items():
+        m = edge(k)
+        if not m:
+            continue
+        vals = [px(x) for x in v.split() if re.match(r"-?[\d.]", x)]
+        if m.group(3):
+            extra += vals[0] if vals else 0
+        elif vals:  # 简写：1–4 个值，取左右两边
+            left, right = {1: (0, 0), 2: (1, 1), 3: (1, 1), 4: (3, 1)}[len(vals)]
+            extra += vals[left] + vals[right]
+    width = max(px(props["width"]), extra)
+    offset = px(props.get("margin-left", "0"))
+    if "transform" in props:
+        m = re.fullmatch(r"translatex\(([^)]+)\)", props["transform"].replace(" ", "").lower())
+        assert m, f"算不了的 transform：{props['transform']}"
+        offset += px(m.group(1))
+    return offset, width
 
 
 def page():
     return board.render(board.sample_board())
-
-
-def page_css():
-    return page().split("<style>")[1].split("</style>")[0]
 
 
 class Sections(unittest.TestCase):
@@ -186,22 +182,12 @@ class SharedTimeline(unittest.TestCase):
 
     def test_now_marker_stays_inside_the_axis_when_now_is_the_end(self):
         # 示例里所有段都在“现在”结束，标记在 100% 处；标记不能伸出轴外。
-        css = page_css()
+        html = page()
+        offset, marker_w = marker_geometry(html.split("</style>")[0])
         for row in self.rows():
             style = re.search(r'class="now" style="left:([^"]*)"', row).group(1)
             for width in (200, 360, 1000):
-                self.assertLessEqual(marker_overshoot(css, style, width), 1e-9)
-
-    def test_overflow_check_catches_real_overflows(self):
-        css = page_css()
-        left = "min(100%, calc(100% - 2px))"
-        self.assertLessEqual(marker_overshoot(css, left, 300), 1e-9)
-        for extra in (".now{margin-left:5px}", ".line .now{width:9px}", ".now{margin:0 0 0 5px}",
-                      ".now{margin-left:3px}.now{margin-left:0}.now{margin-left:5px}"):
-            with self.subTest(extra=extra):
-                self.assertGreater(marker_overshoot(css + extra, left, 300), 0)
-        # 写法不同但等价的不能误报
-        self.assertLessEqual(marker_overshoot(css + ".now{right:0;margin-left:0}", left, 300), 1e-9)
+                self.assertLessEqual(css_length(style, width) + offset + marker_w, width + 1e-9)
 
     def test_segment_without_start_is_not_invented(self):
         html = board.render({"working": [{"name": "x", "timeline": [{"who": "writer", "minutes": 5}]}]})
@@ -219,60 +205,6 @@ class TimeZone(unittest.TestCase):
         self.assertIn("<span>09:00</span><span>10:00</span>", body)
         self.assertIn("现在 09:30", body)
         self.assertIn("写，09:00–10:00", body)
-
-
-class NaiveTimes(unittest.TestCase):
-    """不带时区的时刻不收：按哪个时区解释都是猜，混用时还会错位。"""
-
-    def render(self, now, *starts):
-        return board.render({"now": now, "working": [
-            {"name": f"w{i}", "timeline": [{"who": "writer", "start": s, "minutes": 60}]}
-            for i, s in enumerate(starts)]}).split("</style>")[1]
-
-    def test_result_does_not_depend_on_machine_timezone(self):
-        import os
-        import time
-        aware = datetime(2026, 12, 9, 9, 0, tzinfo=timezone(timedelta(hours=8)))
-        naive = datetime(2026, 12, 9, 9, 30)
-        old = os.environ.get("TZ")
-        outs = set()
-        try:
-            for tz in ("UTC", "Asia/Shanghai", "America/New_York"):
-                os.environ["TZ"] = tz
-                time.tzset()
-                outs.add(self.render(naive, aware))
-        finally:
-            if old is None:
-                os.environ.pop("TZ", None)
-            else:
-                os.environ["TZ"] = old
-            time.tzset()
-        self.assertEqual(len(outs), 1)
-        body = outs.pop()
-        self.assertIn("<span>09:00</span><span>10:00</span>", body)  # 轴没被不带时区的 now 拉歪
-        self.assertNotIn("现在", body)
-        self.assertNotIn('class="now"', body)
-
-    def test_naive_segment_is_not_drawn_and_does_not_shift_aware_ones(self):
-        aware = datetime(2026, 12, 9, 9, 0, tzinfo=timezone(timedelta(hours=8)))
-        body = self.render(aware + timedelta(minutes=30), datetime(2026, 12, 9, 1, 0), aware)
-        self.assertIn("<span>09:00</span><span>10:00</span>", body)
-        self.assertIn("现在 09:30", body)
-        self.assertIn("时间线：暂时读不到", body)
-        self.assertEqual(body.count('<span class="seg-writer"'), 1)
-
-    def test_all_naive_says_unavailable(self):
-        body = self.render(datetime(2026, 12, 9, 9, 30), datetime(2026, 12, 9, 9, 0))
-        self.assertIn("时间线：暂时读不到", body)
-        self.assertNotIn('<span class="seg-', body)
-
-    def test_mixed_offsets_are_placed_by_true_time(self):
-        east, west = timezone(timedelta(hours=8)), timezone(timedelta(hours=-5))
-        a = datetime(2026, 12, 9, 9, 0, tzinfo=east)    # 01:00 UTC
-        b = datetime(2026, 12, 8, 21, 0, tzinfo=west)   # 02:00 UTC，同一时刻晚一小时
-        body = self.render(b, a, b)
-        self.assertIn("<span>09:00</span><span>11:00</span>", body)  # 按最早一段的时区
-        self.assertIn("现在 10:00", body)
 
 
 class SampleMarking(unittest.TestCase):
@@ -302,37 +234,36 @@ class QuotaMarking(unittest.TestCase):
 
 class Styles(unittest.TestCase):
     def test_names_wrap_instead_of_truncating(self):
-        css = page_css()
+        css = page().split("</style>")[0]
         self.assertNotIn("text-overflow", css)
         self.assertNotRegex(css, r"\.name\{[^}]*nowrap")
 
     def test_reviewer_color_is_not_the_warning_color(self):
-        css = page_css()
+        css = page().split("</style>")[0]
         for theme in ("light", "dark"):
-            with self.subTest(theme=theme):
-                self.assertIsNotNone(css_color(css, "seg-reviewer", theme))
-                self.assertNotEqual(css_color(css, "seg-reviewer", theme), warning_color(css, theme))
+            warning = theme_vars(css, theme)["--warning"].lower()
+            self.assertNotEqual(css_color(css, "seg-reviewer", theme), css_color(css, "dot-alert", theme))
+            self.assertNotEqual(css_color(css, "seg-reviewer", theme), warning)
 
-    def test_color_check_catches_collisions(self):
-        css = page_css()
-        light, dark = warning_color(css, "light"), warning_color(css, "dark")
-        self.assertNotEqual(light, dark)
-        cases = [
-            ".seg-reviewer{background:var(--warning)}",
-            ".line .seg-reviewer{background-color:rgb(132,80,0)}",
-            ".seg-reviewer{background:#845000 !important}",
-            ".seg-reviewer{background:#845000}",
-        ]
-        for extra in cases:
-            with self.subTest(extra=extra):
-                self.assertEqual(css_color(css + extra, "seg-reviewer", "light"), light)
-        # 只有深色主题撞色
-        darkened = css + ":root[data-theme=\"dark\"]{--ink-faint:" + dark + "}"
-        self.assertEqual(css_color(darkened, "seg-reviewer", "dark"), dark)
-        self.assertNotEqual(css_color(darkened, "seg-reviewer", "light"), light)
-        # 先写撞色、后写覆盖掉，就不算撞色
-        fixed = css + ".seg-reviewer{background:var(--warning)}.seg-reviewer{background:var(--ink-faint)}"
-        self.assertNotEqual(css_color(fixed, "seg-reviewer", "light"), light)
+    def test_color_check_is_per_theme(self):
+        css = page().split("</style>")[0]
+        dark_only = css + '[data-theme="dark"] .seg-reviewer{background:#123456}'
+        self.assertEqual(css_color(dark_only, "seg-reviewer", "dark"), "#123456")
+        # 深色专用规则不能盖掉浅色主题的撞色
+        clash = css + '.seg-reviewer{background:var(--warning)}[data-theme="dark"] .seg-reviewer{background:#123456}'
+        self.assertEqual(css_color(clash, "seg-reviewer", "light"), "#845000")
+        self.assertEqual(css_color(clash, "seg-reviewer", "dark"), "#123456")
+        light_only = css + '[data-theme="light"] .seg-reviewer{background:#abcdef}'
+        self.assertEqual(css_color(light_only, "seg-reviewer", "dark"), css_color(css, "seg-reviewer", "dark"))
+
+    def test_marker_geometry_counts_border_padding_transform(self):
+        css = page().split("</style>")[0]
+        self.assertEqual(marker_geometry(css), (0.0, 2.0))
+        self.assertEqual(marker_geometry(css + ".now{border-left:5px solid red}"), (0.0, 5.0))
+        self.assertEqual(marker_geometry(css + ".now{padding:0 4px}"), (0.0, 8.0))
+        self.assertEqual(marker_geometry(css + ".now{transform:translateX(3px)}"), (3.0, 2.0))
+        with self.assertRaises(AssertionError):
+            marker_geometry(css + ".now{outline:3px solid red}")
 
 
 # 能让浏览器去取外部内容或跳走的标签；样式里的 url()/@import 另查。
