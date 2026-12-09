@@ -43,6 +43,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, claude_login, login_check, decision, filelock, launcher, limits, publish, version_flow, workflow_host, plan_usage
+from kernel import picking
+from kernel.records import now as records_now
 from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
                             summary_text)
 
@@ -316,6 +318,54 @@ class Kernel:
         except limits.ConfigError as e:
             return EXIT_REFUSED, str(e)
 
+    def triage(self) -> tuple[int, str]:
+        """决定方的 `sia triage`：分诊 Agent 和你的累计一致率、分歧清单（ADR-0022）。"""
+        try:
+            dm = workflow_host.decision_maker(self)
+        except limits.ConfigError as e:
+            return EXIT_REFUSED, str(e)
+        if not hasattr(dm, "stats_text"):
+            return EXIT_OK, ("分诊 Agent 现在没开（内核配置 decision_maker.triage 是 \"off\"）。"
+                             "开 \"shadow\" 让它只给建议，开 \"on\" 让它的决定直接生效。")
+        return EXIT_OK, dm.stats_text()
+
+    def overrule(self, number: int, text: str) -> tuple[int, str]:
+        """决定方的 `sia overrule <编号> "原因"`：改判分诊 Agent 直接定了的一件（ADR-0022）。
+        它批准的：撤下批准、去掉 ready-for-agent；它不批的：批准并锁定。都在单上留言。"""
+        text = (text or "").strip()
+        try:
+            dm = workflow_host.decision_maker(self)
+            if not hasattr(dm, "record_for"):
+                raise Refused("分诊 Agent 现在没开，没有可以改判的。")
+            if not text:
+                raise Refused("没有改判：请写上原因（会写成工作项上的评论）。")
+            rec = next((r for r in dm.records() if r["number"] == number), None)
+            if rec is None or (rec.get("final") or {}).get("by") != "triage":
+                raise Refused(f"没有分诊 Agent 直接定了的第 {number} 件（`sia inbox` 末尾有一览）。")
+            if rec.get("overruled"):
+                raise Refused(f"第 {number} 件已经改判过了。")
+            if rec["kind"] != "approval" or not rec.get("issue"):
+                raise Refused(f"第 {number} 件是对提问的回答，已经交给实例用了，改判不了；"
+                              "要改方向请在那张工作项上另提要求。")
+            n, gh = rec["issue"], workflow_host.channel(self)
+            issue = gh.get_issue(n)
+            if rec["final"]["decision"] == "approve":
+                workflow_host.Items(self.kernel_dir).set_approved(n, False)
+                gh.remove_label(n, workflow_host.READY)
+                gh.comment(n, f"决定方改判：撤下分诊 Agent 的批准。原因：{text}")
+                done = f"#{n} 的批准已撤下。"
+            else:
+                if issue is None or issue["state"] != "open":
+                    raise Refused(f"#{n} 已经关掉了：请先在 GitHub 上重开它，再用 `sia approve {n}` 批准。")
+                workflow_host._approve_and_lock(self, gh, n, "决定方改判分诊 Agent 的不批", rec["attempt"])
+                gh.comment(n, f"决定方改判：批准（分诊 Agent 原来不批）。原因：{text}")
+                done = f"#{n} 已批准并锁定。"
+        except (limits.ConfigError, Refused) as e:
+            return EXIT_REFUSED, str(e)
+        dm.update(number, overruled={"note": text, "at": records_now()})
+        self.record.event("triage_overruled", rec["attempt"], number=number, issue=n, note=text)
+        return EXIT_OK, f"已改判第 {number} 件：{done}"
+
     def reply(self, number: int, kind: str, text: str) -> tuple[int, str]:
         """决定方回答一个问题（kind="answer"），或批准 / 不批准一个请求（"accept" / "reject"）。"""
         try:
@@ -492,9 +542,9 @@ class Kernel:
     def status(self) -> tuple[int, str]:
         self._recover()
         attempts = self._attempts()
-        queue = self._queue_text(attempts)
+        queue = "\n".join(x for x in (self._queue_text(attempts), picking.status_line(self)) if x)
         if not attempts:
-            return EXIT_OK, "\n\n".join(["还没有任何尝试。", queue]).strip()
+            return EXIT_OK, "\n\n".join(x for x in ("还没有任何尝试。", queue, self._gates_text()) if x).strip()
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
         text = summary_text(attempts)
         plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
@@ -520,14 +570,20 @@ class Kernel:
             cfg = limits.load(self.config_file)
         except limits.ConfigError as e:
             return EXIT_REFUSED, str(e)
-        held = gates.failure_streak(self, cfg.pause_after_failures)
-        if not held:
+        held = sorted(gates.failure_streak(self, cfg.pause_after_failures))
+        picking_held = picking.waiting_for_a_person(self)  # 选活停下等人也是一道闸（ADR-0024）
+        if not held and not picking_held:
             return EXIT_OK, "没有因为连续没做成而暂停的程序，不用恢复。"
-        gates.clear(self, sorted(held))
-        for program in held:
+        gates.clear(self, held + ([picking.KIND] if picking_held else []))
+        for program in held + ([picking.KIND] if picking_held else []):
             self.record.event("dispatch_unpaused", None, program=program)
-        names = "、".join(agents.plain(p) for p in sorted(held))
-        return EXIT_OK, f"{names} 恢复派活了（连续没做成的次数从现在起重新数）。正在运行的 SIA 下一轮就会派。"
+        said = []
+        if held:
+            names = "、".join(agents.plain(p) for p in held)
+            said.append(f"{names} 恢复派活了（连续没做成的次数从现在起重新数）。正在运行的 SIA 下一轮就会派。")
+        if picking_held:
+            said.append("SIA 恢复自己选活了（之前的几轮不再算）。队列空、又有空工位时会再起选活 Run。")
+        return EXIT_OK, "\n".join(said)
 
     def _queue_text(self, attempts: list[dict]) -> str:
         """并行时（#39）：几个工位在忙，已批准、还没有工位接走的工作项排着几项。并行数为 1 时不写。"""
@@ -913,7 +969,71 @@ class Kernel:
             kind = "ok" if result.ok else "error"
         return kind, result, time.monotonic() - started, inst.state_dir
 
+    def _triage(self, a: dict, kind: str, matter: str) -> tuple[str | None, str, str]:
+        """运行一次分诊 Agent（ADR-0022）：返回（它写的 answer.md | None, 决定规则原文, 出错原因）。
+        材料由内核递进去（角色说明、决定规则、目标取自当前运行版本；这件事的材料由调用方给），
+        它只能写这个材料目录；用量和花费记在这次 Run 上。"""
+        from kernel import triage, versions
+        spec = (workflow_host._raw_config(self).get("decision_maker") or {})
+        store = versions.VersionStore(self.kernel_dir)
+        current = store.current()
+        tree = store.tree(current) if current is not None else None
+
+        def doc(key: str, default: str) -> str | None:
+            rel = spec.get(key) or default
+            path = Path(rel) if Path(rel).is_absolute() else (tree / rel if tree else None)
+            return triage.doc_text(path) if path else None
+        role, policy = doc("role", triage.ROLE_DOC), doc("policy", "docs/agents/decision-policy.md")
+        if role is None or policy is None:
+            return None, "", "当前运行版本里没有分诊 Agent 的角色说明或决定规则，内核没有调用它"
+        ws = Path(a["workspace"]).parent / f"{a['id']}-triage"
+        shutil.rmtree(ws, ignore_errors=True)
+        (ws / "review").mkdir(parents=True)
+        for name, text in (("triage-role.md", role), ("decision-policy.md", policy),
+                           ("goal.md", doc("goal", triage.GOAL_DOC) or "（没有目标文档）"), ("matter.md", matter)):
+            (ws / "review" / name).write_text(text)
+        cfg, _ = self._config()
+        team = agents.from_config(cfg.agent)
+        name = spec.get("program") or (a.get("programs") or {}).get("reviewer") or team.slots[0]["reviewer"]
+        adapter = team.adapters.get(name)
+        if adapter is None:
+            return None, policy, f"分诊 Agent 要用的程序 {name!r} 不在内核配置的 agent 里"
+        program = agents.INSTANCE_PROGRAM[adapter.name]
+        run_dir = self.home / "run" / a["id"]
+        seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
+        inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-triage", program,
+                                 self.codex_login_dir if program == "codex" else None, self.keychain)
+        launcher.prepare_state(inst, (self.kernel_dir,))
+        budget = max(self._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
+        prompt = triage.prompt(kind)
+        self.record.event("call_started", a["id"], role=launcher.TRIAGE, adapter=adapter.name,
+                          max_budget_usd=str(budget), prompt=brief(prompt))
+        started = time.monotonic()
+        try:
+            argv = adapter.argv(inst, prompt, budget, None)
+        except limits.ConfigError as e:
+            return None, policy, str(e)
+        ending, stdout, code = self._run_process(a, inst, argv, None, cfg.call_timeout_seconds,
+                                                 lambda: float("inf"), agent_login=True)
+        result = adapter.parse(stdout, code)
+        if ending == "finished":
+            ending = "ok" if result.ok else "error"
+        cost = result.session_total_usd or Decimal("0")
+        a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
+        a["calls"].append({"role": launcher.TRIAGE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
+                           "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
+                           **({"tokens": plan_usage.claude_tokens(stdout)} if program == "claude-code" else {})})
+        self._save(a)
+        self.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
+                          seconds=round(time.monotonic() - started, 2), output=brief(result.output))
+        answer = ws / "review" / "answer.md"
+        if not answer.is_file():
+            return None, policy, f"分诊 Agent 没有写出 answer.md（它最后说：{brief(result.output, 150)}）"
+        return answer.read_text(errors="replace"), policy, ""
+
     def _ask_orchestrator(self, a: dict, cfg: limits.KernelConfig, time_left) -> tuple[dict | None, str]:
+        if a.get("kind") == picking.KIND:  # 选活 Run 的下一步由内核定，不问编排方案（ADR-0024）
+            return picking.next_step(self, a)
         inst = self._new_instance(a, launcher.ORCHESTRATOR)
         code_root = inst.state_dir / "code"
         src = Path(_ctx(a).get("code_dir") or cfg.sia_code_dir or DEFAULT_SIA_CODE_DIR)
