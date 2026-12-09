@@ -418,7 +418,8 @@ def _deliverable(defn, arts: dict) -> str:
 
 
 
-def _stalled(h: list[dict], node) -> bool:
+def _stalled(h: list[dict], node) -> str:
+    """返回收尾原因："idle"（空转）、"skills"（连续请求技能超限），没到上限返回空串。"""
     """节点在等判定或产物时，被催过之后同一角色连续几轮仍没交：到上限就不再催，免得空转烧钱。
     范围：末尾连续的同一角色、非内核记录，步骤名是本节点、请求被拒后的 work、技能执行（skill:…）；
     换了角色、出现内核记录或别的节点就停，范围内任何一轮都不会让计数清零。
@@ -440,7 +441,9 @@ def _stalled(h: list[dict], node) -> bool:
             reqs += 1
         elif not str(e.get("step", "")).startswith("skill:"):
             idle += 1
-    return idle >= MAX_IDLE_TURNS or reqs > MAX_SKILL_REQUESTS
+    if idle >= MAX_IDLE_TURNS:
+        return "idle"
+    return "skills" if reqs > MAX_SKILL_REQUESTS else ""
 
 
 def _advance(defn, h, item, request) -> dict | None:
@@ -463,8 +466,11 @@ def _advance(defn, h, item, request) -> dict | None:
         last = h[-1].get("result") if isinstance(h[-1].get("result"), dict) else {}
         if "give_up" in last:  # 评审自己放弃：不再催，交给 _implementer 按放弃收尾
             return None
-        if _stalled(h, n):
-            if st["verdicts"].get(n.id):
+        stalled = _stalled(h, n)
+        if stalled:
+            if stalled == "skills":
+                why = f"评审节点 {n.id} 连续请求技能超过 {MAX_SKILL_REQUESTS} 次，按不通过收尾。"
+            elif st["verdicts"].get(n.id):
                 why = f"评审节点 {n.id} 已给出判定，但被催后连续 {MAX_IDLE_TURNS} 轮没有补交产物（{', '.join(n.produces)}），按不通过收尾。"
             else:
                 why = f"评审节点 {n.id} 被催后连续 {MAX_IDLE_TURNS} 轮没有给出判定，按不通过收尾。"
@@ -543,6 +549,9 @@ def _skill_request(role: str, r: dict, allow: tuple | None = None) -> dict | Non
 
 
 def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, role: str, legacy: bool = True) -> dict:
+    if not legacy and isinstance(r.get("skill"), str) and _skill_streak(h, role) > MAX_SKILL_REQUESTS:
+        # 自定义角色的节点每轮都请求技能：_pre_request 会一直答复，必须在这里封顶
+        return _finish(defn, False, f"{role} 连续请求技能超过 {MAX_SKILL_REQUESTS} 次，按不通过收尾。", role)
     req = _pre_request(role, r, item)
     if req:
         return req
