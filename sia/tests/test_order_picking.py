@@ -286,20 +286,54 @@ class Docs(unittest.TestCase):
     def test_353_material_bundle_format(self):
         t = self.read("docs", "agents", "picking-work.md")
         self.assertIn("## 材料包与交回格式", t)
-        section = t[t.index("## 材料包与交回格式"):]
-        for f in ("planning/open-items.md", "planning/in-progress.md", "planning/recent-runs.md",
-                  "planning/followups.md", "planning/carry-over.md", "orders/*.json", "notes.json"):
+        start = t.index("## 材料包与交回格式")
+        nxt = t.find("\n## ", start + 1)
+        section = t[start:nxt] if nxt != -1 else t[start:]
+        body = t[:start]
+        files = ("planning/open-items.md", "planning/in-progress.md", "planning/recent-runs.md",
+                 "planning/followups.md", "planning/carry-over.md", "orders/*.json", "notes.json",
+                 ".sia/result.json")
+        keys = ("next_time", "needs_kernel", "needs_decision", "needs_backfill",
+                "what", "why", "question", "options")
+        for f in files:
             self.assertIn(f, section)
-        for k in ("next_time", "needs_kernel", "needs_decision", "needs_backfill",
-                  "what", "why", "question", "options"):
+        for k in keys:
             self.assertIn(f'"{k}"', section)
-        # 规矩全文里提到的 planning/ 文件和 notes.json 的键都在这一节里
-        for f in set(re.findall(r"planning/[a-z-]+\.md", t)):
-            self.assertIn(f, section)
-        for k in set(re.findall(r"`(next_time|needs_\w+)`", t)):
-            self.assertIn(f'"{k}"', section)
-        for s in ("材料不全：缺 <哪份>", "不算缺", "动到的文件", "最多 3 张", "每类最多 5 条", "2000 字", "只能是 `draft`"):
-            self.assertIn(s, t)
+        # 规矩正文里反引号中的路径，都要在这一节里
+        # 反过来查：正文里每个反引号片段，要么在“这一节里扫出来的文件名和键”里，
+        # 要么在下面明列的其他代码词里，否则报错（写错的名字不在清单里，必然失败）。
+        # 新增合理的代码词时，把它加进 other。
+        sect_files = set(files)
+        sect_keys = set(re.findall(r'"(\w+)"', section))
+        other = {
+            "#编号", "<哪份>", "B1.3", "B2.3", "No module named 'sia'", "blocked", "content",
+            "depends_on", "draft", "empty_out_of_scope", "evidence", "goal_text_mismatch", "judge",
+            "line.reason", "no_serves", "out_of_scope", "picking", "python", "python3",
+            "python3 -m sia.order 草稿.json", "raw_request", "ready", "references", "serves",
+            "serves_void", "sia/", "sia/order.py", "source", "status",
+            '{"note": "为什么不提"}', '{"note": "材料不全：缺 <哪份>"}',
+        }
+        self.assertTrue(set(keys) <= sect_keys, sect_keys)
+        for frag in set(re.findall(r"`([^`]+)`", body)):
+            self.assertTrue(frag in sect_files or frag in sect_keys or frag in other,
+                            f"规矩正文里的 `{frag}` 不在材料包一节的文件名/键里，也不是已知代码词："
+                            f"写错了就改回去；是新代码词就加进测试的 other 清单")
+        # 具体规定落在该落的位置，不是随便哪里出现就算
+        self.assertIn("材料不全：缺 <哪份>", body)
+        self.assertIn("不算缺", body)
+        self.assertIn("（没有）", body)
+        self.assertNotIn("（无）", t)
+        rule6 = [ln for ln in t.splitlines() if ln.startswith("6. ")][0]
+        self.assertIn("当它可能动到任何文件", rule6)
+        self.assertIn("所有文件都重叠", rule6)
+        rule7 = [ln for ln in t.splitlines() if ln.startswith("7. ")][0]
+        self.assertIn(".sia/result.json", rule7)
+        self.assertIn('{"note"', rule7)
+        rule9 = [ln for ln in t.splitlines() if ln.startswith("9. ")][0]
+        self.assertIn("最多提 3 张", rule9)
+        for s in ("动到的文件", "最多 3 张", "每类最多 5 条", "2000 字", "只能是 `draft`",
+                  "四个键都可省", "写法不对的条目", "（没有）", "第 6 条", "第 7 条"):
+            self.assertIn(s, section)
 
     def test_341_order_format_lists_new_codes(self):
         t = self.read("docs", "order-format.md")
