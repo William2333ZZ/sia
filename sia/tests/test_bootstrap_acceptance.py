@@ -69,6 +69,57 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertIn("按当前档位批准", b47)
         self.assertNotIn("人批准", b47)
 
+    def now(self, cid):
+        line = [c[3] for c in conditions() if c[0] == cid][0]
+        return line.rsplit("现在：", 1)[1]
+
+    def test_backfill_2026_12_10(self):
+        """#341 七：决定方回填的内核侧事实，逐条落到“现在”一栏。"""
+        self.assertIn("2026-12-10", TEXT)
+        self.assertIn("内核侧事实由决定方回填", TEXT)
+        for cid in ("B1.3", "B1.4", "B1.5"):
+            self.assertTrue(self.now(cid).startswith("满足"), cid)
+            self.assertIn("tests/test_gates.py", self.now(cid), cid)
+            self.assertIn("尚未", self.now(cid), cid)
+        self.assertIn("seed-launch-10", self.now("B1.3"))
+        self.assertIn("sia unpause", self.now("B1.4"))
+        for cid in ("B1.6", "B3.3", "B3.4", "B3.5", "B4.1", "B4.2", "B4.3", "B4.6", "B4.7"):
+            self.assertTrue(self.now(cid).startswith("不满足"), cid)
+
+    def test_grasp_sentence_lists_exactly_the_satisfied(self):
+        """“把握”里列的已满足条件，与各条件“现在”写满足的完全一致。"""
+        satisfied = {c[0] for c in conditions() if self.now(c[0]).startswith("满足")}
+        sentence = TEXT.split("现在能证实“满足”的只有", 1)[1].split("（", 1)[0]
+        listed = set()
+        for part in sentence.replace("、", ",").split(","):
+            m = re.fullmatch(r"\s*(B\d\.\d+)(?: 到 (B\d\.\d+))?\s*", part)
+            self.assertIsNotNone(m, part)
+            lo, hi = m.group(1), m.group(2) or m.group(1)
+            for n in range(int(lo.split(".")[1]), int(hi.split(".")[1]) + 1):
+                listed.add(f"{lo.split('.')[0]}.{n}")
+        self.assertEqual(listed, satisfied)
+
+    def test_b22_voided_and_rewritten(self):
+        void = {c[0] for c in conditions()} - {c[0] for c in live(conditions())}
+        self.assertIn("B2.2", void)
+        self.assertIn("B2.5", void)  # 旧的端到端：后面加了新条件，按编号规矩先作废
+        cur = {c[0]: c[3] for c in live(conditions())}
+        new = [line for cid, line in cur.items() if "分诊 Agent" in line.split("**")[1]]
+        self.assertEqual(len(new), 1)
+        for k in ("triage-role.md", "关", "只给建议", "放手", "是否一致"):
+            self.assertIn(k, new[0])
+        self.assertTrue(self.now(re.match(r"- \*\*(B\d\.\d+)", new[0]).group(1)).startswith("不满足"))
+        bench = [line for line in cur.values() if "基准一致率" in line.split("**")[1]]
+        self.assertEqual(len(bench), 1)
+        for k in ("sia/tests/triage_bench/", "docs/research/triage-bench-"):
+            self.assertIn(k, bench[0])
+        bid = re.match(r"- \*\*(B\d\.\d+)", bench[0]).group(1)
+        # 现在的写法要和仓库现状一致：那两处存在才能写“满足”
+        exists = (ROOT / "sia" / "tests" / "triage_bench").exists() and bool(
+            list((ROOT / "docs" / "research").glob("triage-bench-*.md")))
+        self.assertEqual(self.now(bid).startswith("满足"), exists)
+        self.assertIn("端到端", live([c for c in conditions() if c[1] == 2])[-1][3])
+
     def test_overall_section(self):
         self.assertIn("## 整体闭合", TEXT)
 

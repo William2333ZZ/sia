@@ -15,7 +15,9 @@ REHEARSAL = ROOT / "docs" / "research" / "picking-rehearsal"
 PICKING = copy.deepcopy(GOOD)
 PICKING.update({
     "source": "picking",
-    "raw_request": "选活 Run 自提：goal.md 第三节第 2 条 “SIA 自己分诊后续单”",
+    "raw_request": "选活 Run 自提：goal.md 第三节第 2 条 “SIA 自己分诊后续单：按 `docs/agents/decision-policy.md`，"
+                   "例外才上交给人。”",
+    "serves": "B2.3",
     "status": "draft",
     "depends_on": [],
     "references": [],
@@ -102,11 +104,13 @@ class Rehearsal(unittest.TestCase):
     """演练的 5 张草稿都是选活自提的；演练时还没有 source 字段，这里补上 picking 再用新 judge 判。"""
 
     EXPECTED = {
-        "01-goal-appendix-stale.json": [],
-        "02-cross-run-pause.json": [],
-        "03-batch-picking-check.json": [],
-        "04-quota-wait.json": [order.STATUS_BLOCKED, order.DEPENDENCY_NOT_LANDED],
-        "05-kernel-picking-trigger.json": [order.NO_LINE],
+        # #341 之后：演练时没有 serves、没有照抄 goal.md 原文的核对，新 judge 一律拦下
+        "01-goal-appendix-stale.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES],
+        "02-cross-run-pause.json": [order.NO_SERVES],
+        "03-batch-picking-check.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES],
+        "04-quota-wait.json": [order.STATUS_BLOCKED, order.GOAL_TEXT_MISMATCH, order.NO_SERVES,
+                               order.DEPENDENCY_NOT_LANDED],
+        "05-kernel-picking-trigger.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES, order.NO_LINE],
     }
 
     def test_rerun(self):
@@ -119,7 +123,135 @@ class Rehearsal(unittest.TestCase):
             self.assertEqual(order.judge(o, known).codes(), codes, name)
 
 
+COND = {"B2.2": True, "B2.3": False}
+
+
+def judge_c(o, goal=None):
+    return order.judge(o, LINES, goal=goal, conditions=COND)
+
+
+class Serves(unittest.TestCase):
+    """#341 一：选活来源必填 serves，编号要存在且未作废。"""
+
+    def test_missing_serves(self):
+        o = with_(PICKING)
+        del o["serves"]
+        self.assertEqual(judge_c(o).codes(), [order.NO_SERVES])
+        self.assertEqual(judge_c(with_(PICKING, serves="  ")).codes()[:1], [order.BAD_FORMAT])
+
+    def test_nonexistent_serves(self):
+        j = judge_c(with_(PICKING, serves="B9.9"))
+        self.assertEqual(j.codes(), [order.NO_SERVES])
+        self.assertIn("B9.9", j.explain())
+
+    def test_void_serves(self):
+        j = judge_c(with_(PICKING, serves="B2.2"))
+        self.assertEqual(j.codes(), [order.SERVES_VOID])
+        self.assertIn("作废", j.explain())
+
+    def test_malformed_serves_is_bad_format(self):
+        self.assertIn(order.BAD_FORMAT, judge_c(with_(PICKING, serves="三.2")).codes())
+        self.assertIn(order.BAD_FORMAT, judge_c(with_(PICKING, serves=3)).codes())
+
+    def test_requester_source_does_not_need_serves(self):
+        self.assertTrue(judge(GOOD).ok)
+
+    def test_real_acceptance_file(self):
+        self.assertTrue(judge(PICKING).ok, judge(PICKING).explain())
+        self.assertEqual(order.judge(with_(PICKING, serves="B2.2"), LINES).codes(), [order.SERVES_VOID])
+        self.assertEqual(order.judge(with_(PICKING, serves="B2.99"), LINES).codes(), [order.NO_SERVES])
+
+
+class OutOfScope(unittest.TestCase):
+    """#341 四：选活来源的 out_of_scope 不许为空。"""
+
+    def test_empty_blocked_for_picking(self):
+        for v in ([], [""], ["  "]):
+            self.assertEqual(judge(with_(PICKING, out_of_scope=v)).codes(), [order.EMPTY_OUT_OF_SCOPE], v)
+
+    def test_requester_may_leave_empty(self):
+        self.assertTrue(judge(with_(GOOD, out_of_scope=[])).ok)
+
+
+class GoalText(unittest.TestCase):
+    """#341 六：条号后面必须包含 goal.md 那一条的原文（去空白后比较）。"""
+
+    GOAL = ("## 三、当前阶段\n\n共四条：\n\n1. 第一条原文：甲。\n2. 第二条 原文：乙，丙。\n\n"
+            "## 附录：差什么\n\n### 1. 附录标题甲\n\n- 已有\n\n### 2. 附录标题乙\n")
+
+    def rr(self, s):
+        return judge_c(with_(PICKING, raw_request=s), goal=self.GOAL)
+
+    def test_exact_copy_ok_and_whitespace_ignored(self):
+        self.assertTrue(self.rr("选活 Run 自提：goal.md 第三节第 2 条 第二条原文：乙，丙。").ok)
+        self.assertTrue(self.rr("选活 Run 自提：goal.md 第三节第 2 条 “第二条\n 原文： 乙，丙。”").ok)
+
+    def test_wrong_or_partial_text_blocked(self):
+        for s in ("选活 Run 自提：goal.md 第三节第 2 条 第二条原文：乙",
+                  "选活 Run 自提：goal.md 第三节第 2 条 第一条原文：甲。",
+                  "选活 Run 自提：goal.md 第三节第 2 条"):
+            self.assertEqual(self.rr(s).codes(), [order.GOAL_TEXT_MISMATCH], s)
+
+    def test_multiline_item_needs_every_line(self):
+        goal = "## 三、阶段\n\n1. 第一行原文，\n   第二行原文。\n2. 单行条。\n\n## 附录：差\n"
+        ok = "选活 Run 自提：goal.md 第三节第 1 条 第一行原文，第二行原文。"
+        self.assertTrue(judge_c(with_(PICKING, raw_request=ok), goal=goal).ok)
+        only_first = "选活 Run 自提：goal.md 第三节第 1 条 第一行原文，"
+        self.assertEqual(judge_c(with_(PICKING, raw_request=only_first), goal=goal).codes(), [order.GOAL_TEXT_MISMATCH])
+        self.assertEqual(order.goal_items(goal)[(3, 2)], "单行条。")
+
+    def test_missing_item_blocked(self):
+        self.assertEqual(self.rr("选活 Run 自提：goal.md 第三节第 9 条 乙").codes(), [order.GOAL_TEXT_MISMATCH])
+        self.assertEqual(self.rr("选活 Run 自提：goal.md 第五节第 1 条 乙").codes(), [order.GOAL_TEXT_MISMATCH])
+
+    def test_multiple_numbers_each_checked(self):
+        self.assertTrue(self.rr("选活 Run 自提：goal.md 第三节第 1、2 条 第一条原文：甲。 第二条原文：乙，丙。").ok)
+        self.assertEqual(self.rr("选活 Run 自提：goal.md 第三节第 1、2 条 第一条原文：甲。").codes(),
+                         [order.GOAL_TEXT_MISMATCH])
+
+    def test_appendix_item_is_its_heading(self):
+        self.assertTrue(self.rr("选活 Run 自提：goal.md 附录第 2 条 附录标题乙").ok)
+        self.assertEqual(self.rr("选活 Run 自提：goal.md 附录第 2 条 附录标题甲").codes(), [order.GOAL_TEXT_MISMATCH])
+
+    def test_real_goal_items(self):
+        items = order.goal_items()
+        self.assertIn("SIA 自己分诊后续单", items[(3, 2)])
+        self.assertEqual(sorted(k for k in items if k[0] == 3), [(3, 1), (3, 2), (3, 3), (3, 4)])
+        self.assertEqual(sorted(k for k in items if k[0] == "附录"), [("附录", i) for i in (1, 2, 3, 4)])
+
+    def test_requester_source_not_checked(self):
+        self.assertTrue(judge(with_(PICKING, source="requester", raw_request="x", serves="B9.9")).ok)
+
+
+class Rehearsal2(unittest.TestCase):
+    """#341：演练第二轮那张草稿用新 judge 重跑——它服务的 B2.2 已作废，被拦下。"""
+
+    def test_triage_entry_draft_is_blocked(self):
+        p = REHEARSAL.parent / "picking-rehearsal-2" / "01-triage-entry.json"
+        o = json.loads(p.read_text(encoding="utf-8"))
+        self.assertIn("B2.2", o["deliverable"])
+        # 原稿没有 serves 字段：缺 serves（和结尾句号没照抄）被拦
+        self.assertIn(order.NO_SERVES, order.judge(o, order.known_lines()).codes())
+        # 补上它想服务的 B2.2，因 B2.2 已作废被拦
+        self.assertIn(order.SERVES_VOID, order.judge(with_(o, serves="B2.2"), order.known_lines()).codes())
+
+
 class Docs(unittest.TestCase):
+    def test_confidence_lists_exactly_the_satisfied_conditions(self):
+        """bootstrap-acceptance.md 的“把握”一段列的“满足”，要和各条“现在”一栏对得上。"""
+        import re
+        text = (ROOT / "docs" / "bootstrap-acceptance.md").read_text(encoding="utf-8")
+        actual = {m.group(1) for m in re.finditer(r"^- \*\*(B\d+\.\d+) .*?现在：满足", text, re.MULTILINE)}
+        para = re.search(r"\*\*把握\*\*：.*?现在能证实“满足”的只有([^（\n]*)", text).group(1)
+        listed = set()
+        for part in re.split(r"、", para):
+            r = re.match(r"\s*(B\d+)\.(\d+)\s*到\s*B\d+\.(\d+)", part)
+            if r:
+                listed |= {f"{r.group(1)}.{i}" for i in range(int(r.group(2)), int(r.group(3)) + 1)}
+            else:
+                listed.add(part.strip())
+        self.assertEqual(listed, actual)
+
     def read(self, *p):
         return (ROOT.joinpath(*p)).read_text(encoding="utf-8")
 
@@ -131,10 +263,29 @@ class Docs(unittest.TestCase):
 
     def test_picking_rules_cover_decisions(self):
         t = self.read("docs", "agents", "picking-work.md")
-        for s in ("选活 Run 自提：goal.md", "只能写 `draft`", "只依据这份材料和仓库", "材料缺失", "下一次再提：",
+        for s in ("选活 Run 自提：goal.md", "只能写 `draft`", "只依据这份材料和仓库", "材料不全：缺 <哪样>", "标题被截断", "下一次再提：",
                   "需要内核：", "某个可检查条件由不满足变为满足", "全部测试通过", "新测试", "judge` 查不了",
                   "以仓库为准", "动到的文件数", "最多提 3 张"):
             self.assertIn(s, t)
+
+    def test_341_rules_written(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        for s in ("`serves` 必填", "goal_text_mismatch", "no_serves", "serves_void", "empty_out_of_scope",
+                  "两层编号各管各的", "需要决定方取舍：<问题、两个选项>", "需要内核：", "与“需要内核”并列",
+                  "不算“不满足”", "需要内核/决定方回填：<编号>", "不为它提实现类的单"):
+            self.assertIn(s, t)
+        # 第 5 条里并列写了两种“不提成单”
+        rule5 = [ln for ln in t.splitlines() if ln.startswith("5. ")][0]
+        self.assertIn("需要决定方取舍", rule5)
+        self.assertIn("需要内核", rule5)
+        rule8 = [ln for ln in t.splitlines() if ln.startswith("8. ")][0]
+        self.assertIn("serves", rule8)
+        self.assertIn("查不了", rule8)
+
+    def test_341_order_format_lists_new_codes(self):
+        t = self.read("docs", "order-format.md")
+        for c in (order.NO_SERVES, order.SERVES_VOID, order.EMPTY_OUT_OF_SCOPE, order.GOAL_TEXT_MISMATCH, "`serves`"):
+            self.assertIn(c, t)
 
     def test_rule_6_splits_same_file_and_dependency(self):
         t = self.read("docs", "agents", "picking-work.md")

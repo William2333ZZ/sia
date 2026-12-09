@@ -7,6 +7,7 @@
 """
 
 import json
+import posixpath
 import re
 from pathlib import Path
 
@@ -26,6 +27,7 @@ def check(cond_id):
     return register
 
 
+NAMEABLE = ("docs/agents/decision-policy.md", "docs/agents/picking-work.md")  # 现场里没有、靠点名送入的文件
 EXTRA = {}  # 用户点名（--file=）并由内核送入的文件：相对路径 → 文字；优先于现场里的副本
 
 
@@ -69,20 +71,6 @@ def _b2_1(root):
                            ("sia/tests/test_decision_cases_full.py", "def test")], "规则文件与测试文件都在")
 
 
-@check("B2.2")
-def _b2_2(root):
-    for path in sorted((Path(root) / "sia").rglob("*.py")):
-        rel = path.relative_to(root)
-        if "tests" in rel.parts:
-            continue
-        try:
-            if re.search(r"^def triage\w*\(", path.read_text(encoding="utf-8"), re.M):
-                return OK, f"{rel} 里有分诊入口"
-        except (OSError, UnicodeDecodeError):
-            continue
-    return FAIL, "sia/ 里没有分诊的生产代码（def triage…）"
-
-
 @check("B3.1")
 def _b3_1(root):
     return _verdict(root, [("docs/agents/picking-work.md", None),
@@ -100,13 +88,29 @@ def parse(text):
     return [(m.group(1), m.group(4)) for m in ITEM.finditer(text) if "作废" not in m.group(4)]
 
 
-def evaluate(items, root=ROOT, checks=None):
+NOW = re.compile(r"现在：(满足|不满足|查不了|作废)")
+
+
+def recorded_now(text):
+    """清单里每个条件的“现在”：{编号: 状态词}；只在没有检查函数时提示，不当作检查结果。"""
+    found = {}
+    for line in text.splitlines():
+        m = ITEM.match(line)
+        n = NOW.search(line) if m else None
+        if n:
+            found[m.group(1)] = n.group(1)
+    return found
+
+
+def evaluate(items, root=ROOT, checks=None, recorded=None):
     checks = CHECKS if checks is None else checks
     results = []
     for cond_id, title in items:
         function = checks.get(cond_id)
         if function is None:
             status, note = UNKNOWN, "还没有自动检查"
+            if recorded and cond_id in recorded:
+                note += f"；清单“现在”写的是：{recorded[cond_id]}（回填，非自动检查）"
         else:
             try:
                 status, note = function(root)
@@ -140,7 +144,7 @@ def run_text(text, name, root=ROOT, as_json=False, checks=None, extra=None):
     EXTRA.clear()
     EXTRA.update(extra or {})
     try:
-        results = evaluate(items, root, checks)
+        results = evaluate(items, root, checks, recorded_now(text))
     finally:
         EXTRA.clear()
     steps = summarize(results)
@@ -177,16 +181,31 @@ def cli(args, data=None):
         print(f"读不了验收清单：{rest[0]}" + (f"（{reason}）" if isinstance(reason, str) else "（没有找到这个文件）"))
         print(USAGE)
         return 2
-    # 现场里只有 sia/；用户点名的其他文件（--file=）也经 data.files 送入，读不了的点名直接报错
+    # 现场里只有 sia/；用户点名的其他文件（--file=）也经 data.files 送入。
+    # 键的规则（ADR-0015 补充）：键可能是整个词（--file=路径）或其中的路径，两种都认。
+    # 点名的路径一律规范成仓库相对路径：用内核给的绝对路径（没有就按 cwd 算）去对 NAMEABLE；
+    # 读不了、或哪条检查都不读的点名直接报错并写明正确写法。
+    cwd = data.get("cwd") if isinstance(data, dict) else None
     extra = {}
     for rel in named:
-        item = files.get(rel)
+        item = files.get("--file=" + rel)
+        if not isinstance(item, dict):
+            item = files.get(rel)
         body = item.get("text") if isinstance(item, dict) else None
         if not isinstance(body, str):
             print(f"读不了点名的文件：{rel}")
             print(USAGE)
             return 2
-        extra[rel] = body
+        absolute = item.get("path")
+        if not isinstance(absolute, str):
+            absolute = rel if posixpath.isabs(rel) or not isinstance(cwd, str) else posixpath.join(cwd, rel)
+        absolute = posixpath.normpath(absolute)
+        target = next((n for n in NAMEABLE if absolute == n or absolute.endswith("/" + n)), None)
+        if target is None:
+            print(f"点名的文件 {rel} 没有哪条检查会读它。能点名的写法：" + "、".join("--file=" + n for n in NAMEABLE))
+            print(USAGE)
+            return 2
+        extra[target] = body
     out, code = run_text(text, rest[0], as_json=as_json, extra=extra)
     print(out)
     return code

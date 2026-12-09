@@ -134,7 +134,9 @@ class RollingSwitch(Case):
         self.assertTrue(code["a-0001"].endswith(f"/kernels/{v1}"))
         self.assertTrue(code["a-0002"].endswith(f"/kernels/{v2}"))
         reexec = [e["why"] for e in self.home.events("dispatcher_reexec")]
-        self.assertEqual(reexec, ["serve_start", "rolling"])  # 没停工：同一个 serve 换了内核
+        # 没停工：同一个 serve 换了内核。开头那次由入口直接交给当前内核（kernels.hand_over，不记事件），
+        # 所以只剩中途换的那次。
+        self.assertEqual(reexec, ["rolling"])
         self.assertTrue(self.home.events("workers_adopted"))
         self.assertTrue(self.home.events("version_installed"))  # 两次做的是同一处改动：后完成的那次没有新东西要换上
         self.assertIn("已叫停", out)
@@ -255,6 +257,35 @@ class ConfigReloadWithoutRestart(Case):
         self.assertEqual(self.attempt(1)["programs"], {"implementer": "fake", "reviewer": "fake"})
         self.assertEqual(self.attempt(2)["programs"], {"implementer": "fake-codex", "reviewer": "fake-codex"})
         self.assertEqual(self.home.events("config_reloaded")[-1]["parallel"], 3)
+
+
+
+class CommandsRunOnTheCurrentKernel(Case):
+    """换内核之后，从入口 bin/sia 敲的一次性命令（status 等）也走当前内核的代码，不只 serve。
+    正式运行里入口 sia-run 停在 seed-launch-7，换到 seed-launch-10 后 `sia status` 仍是旧代码，
+    见不到"total_usd 已经去掉"的提示。"""
+
+    def test_status_from_the_entry_uses_the_current_kernel(self):
+        limits = self.repo / "kernel" / "limits.py"
+        limits.write_text(limits.read_text().replace(
+            '"累计花费上限 total_usd 已经去掉（ADR-0021）', '"（第四份内核）累计花费上限 total_usd 已经去掉（ADR-0021）'))
+        subprocess.run([*GIT, "-C", str(self.repo), "commit", "-q", "-am", "v4"], check=True)
+        subprocess.run([*GIT, "-C", str(self.repo), "tag", "v4"], check=True)
+        self.configure()
+        cfg = json.loads((self.home.kernel / "config.json").read_text())
+        cfg["limits"]["total_usd"] = 1000000
+        (self.home.kernel / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
+        self.home.file_and_approve(title="一")
+        self.home.sia("serve", "--until-idle", timeout=300)
+        r = self.switch("v4", "--repo", str(self.repo))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.home.sia("status")  # 入口是这份代码（REPO/bin/sia），不是第四份内核
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("（第四份内核）累计花费上限 total_usd 已经去掉", r.stdout)
+        # 换内核本身仍由入口执行：新内核坏了也能换回去。
+        r = self.switch("--back")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("第四份内核", self.home.sia("status").stdout)
 
 
 if __name__ == "__main__":

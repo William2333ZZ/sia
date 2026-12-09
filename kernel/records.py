@@ -43,7 +43,7 @@ def phase_plain(a: dict) -> str:
         return "排队等换版本"
     return PHASE_PLAIN.get(a.get("phase"), a.get("phase") or "干活")
 
-ROLE_PLAIN = {"implementer": "动手方", "reviewer": "把关方"}
+ROLE_PLAIN = {"implementer": "动手方", "reviewer": "把关方", "triage": "分诊 Agent"}
 
 OUTCOME_PLAIN = {
     "ok": "完成",
