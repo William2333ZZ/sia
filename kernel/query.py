@@ -8,14 +8,13 @@ SIA 可改部分（包括 SIA 以后自己写的命令）不能直接打开内�
 - 没有任何写操作；读的时候也不新建任何文件。
 - 考题库、判分细节（包括防砖化检查的题目）、上限配置、放行清单都不在查询范围内。
 
-SIA 的代码在沙箱里运行，碰不到内核的 Python 对象，所以跨进程时内核用 as_json() 把结果
-作为一段 JSON 交给它（怎样把 SIA 自己的命令接到命令行上，不属于任务单 #13，见 version_flow 说明）。
+SIA 的代码在沙箱里运行，碰不到内核的 Python 对象；怎样把这里的数据交给它、怎样把 SIA 自己的
+命令接到命令行上，还没有定（见 kernel/version_flow.py 的说明），定下来之前不留没人用的接口。
 """
 
 from __future__ import annotations
 
-import json as _json
-from dataclasses import asdict as _asdict, dataclass as _dataclass
+from dataclasses import dataclass as _dataclass
 from pathlib import Path as _Path
 
 from kernel import versions as _versions
@@ -50,7 +49,3 @@ def versions(home) -> tuple[VersionInfo, ...]:
                                str(m.get("cost_usd", "0")), n == current))
     return tuple(out)
 
-
-def as_json(home) -> str:
-    """同上，以 JSON 文本给出（交给沙箱里的进程用）。"""
-    return _json.dumps([_asdict(v) for v in versions(home)], ensure_ascii=False)

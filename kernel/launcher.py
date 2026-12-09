@@ -21,9 +21,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+
+from kernel.limits import ConfigError
 
 HOME = Path(os.path.realpath(Path.home()))
 KERNEL_CODE_DIR = Path(os.path.realpath(Path(__file__).parent))
@@ -63,14 +66,19 @@ PLUGIN_SHA256 = "69ac3638832c3b2294a8fe5814fe926c4772db48278b7012f91e9ef7938f5f8
 PLUGIN_DIRS = (PLUGIN_COPY,)
 
 
-class PluginCopyChanged(RuntimeError):
-    """内核持有的插件副本与登记的校验值不一致。"""
+# 副本里出现也不算改动的文件：访达打开目录时会自动生成 .DS_Store，它不是技能内容，Claude Code 也不读。
+PLUGIN_COPY_IGNORED = (".DS_Store",)
+
+
+class PluginCopyChanged(ConfigError):
+    """内核持有的插件副本与登记的校验值不一致；str() 是给人看的大白话说明。"""
 
 
 def plugin_digest(root: Path) -> str:
     """插件副本的内容指纹：按相对路径排序，对每个文件的路径和内容做 sha256。
 
-    副本里只应有普通文件和目录；遇到符号链接（可能指向副本之外）或其他特殊文件直接报错。"""
+    副本里只应有普通文件和目录；遇到符号链接（可能指向副本之外）或其他特殊文件直接报错。
+    PLUGIN_COPY_IGNORED 里的文件不计入。"""
     if root.is_symlink():
         raise PluginCopyChanged(f"插件副本目录本身是符号链接：{root}")
     h = hashlib.sha256()
@@ -80,6 +88,8 @@ def plugin_digest(root: Path) -> str:
             raise PluginCopyChanged(f"插件副本里出现了符号链接：{rel}")
         if p.is_dir():
             h.update(rel.encode() + b"/\0")  # 目录也计入，新增空目录同样算改动
+            continue
+        if p.name in PLUGIN_COPY_IGNORED and p.is_file():
             continue
         if not p.is_file():
             raise PluginCopyChanged(f"插件副本里出现了非普通文件：{rel}")
@@ -92,13 +102,14 @@ def verify_plugin_copy(root: Path | None = None, expected: str | None = None) ->
     root = PLUGIN_COPY if root is None else root
     expected = PLUGIN_SHA256 if expected is None else expected
     if not (root / ".claude-plugin/plugin.json").is_file():
-        raise PluginCopyChanged(f"找不到内核持有的插件副本：{root}。内核拒绝启动 Claude Code。")
+        raise PluginCopyChanged(f"SIA 没有启动 Claude Code：找不到内核持有的技能副本（{root}）。")
     actual = plugin_digest(root)
     if actual != expected:
         raise PluginCopyChanged(
-            f"内核持有的 mattpocock-skills {PLUGIN_VERSION} 副本（{root}）内容与登记的校验值不一致"
-            f"（登记 {expected[:12]}…，实际 {actual[:12]}…），说明副本被改动过。内核拒绝启动 Claude Code。"
-            "如果是有意换版本，须经内核变更：替换副本并更新 kernel/launcher.py 里的 PLUGIN_SHA256。")
+            f"SIA 没有启动 Claude Code：内核持有的技能副本（mattpocock-skills {PLUGIN_VERSION}，在 {root}）"
+            f"被改动过，和登记的不一样（登记 {expected[:12]}…，实际 {actual[:12]}…）。"
+            "如果是有意换技能版本，须经内核变更：替换副本并更新 kernel/launcher.py 里的 PLUGIN_SHA256；"
+            "否则请把副本恢复原样（例如用 git 检出这个目录）。")
 
 # GitHub 命令行工具 gh 的登录配置目录（ADR-0010：第一版实例直接用本机已登录的 gh 和 git）。
 # 实例的 HOME 是假主目录，所以经环境变量 GH_CONFIG_DIR 指向真实位置，只读放行其中两个文件。
@@ -106,16 +117,23 @@ GH_CONFIG_DIR = HOME / ".config/gh"
 
 # 进程环境从零构造，不继承调用方的环境变量（调用方环境里可能有桌面应用的通信
 # 套接字和令牌等）。
-BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
+# Homebrew 排在系统目录前面：沙箱里 /usr/bin 下的 git 是经 xcrun 转发的，xcrun 写不了系统临时目录
+# 里的缓存，每次多花约 1.2 秒（实测）。
+BASE_PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# 实例敲 python3 / python 得到的就是内核自己的解释器（内核跑检查也用它）：内核每次在实例的状态目录
+# 里放一个只含这两个链接的目录，排在 PATH 最前面。/usr/bin/python3 是 Xcode 的转发程序，在沙箱里
+# 直接失败；Homebrew 的 python3 能跑，但不一定和内核是同一个版本。
+PYTHON = sys.executable
+PYTHON_NAMES = ("python3", "python")
+# gh 的位置按 BASE_PATH 查找，不写死；找不到时实例里没有 gh，git 也就取不到 GitHub 凭据。
+GH_BIN = shutil.which("gh", path=BASE_PATH)
 
 # 实例的 git 配置（内核每次写进假主目录）：访问 github.com 时只用 gh 的登录取凭据。
 # 先用空值清掉系统配置里的 osxkeychain 助手：实测 /usr/bin/git 自带的那个助手不在钥匙串条目的
 # 信任列表里，无人值守时取不到密码（fatal: failed to get: 100001）。改用 gh 后 git 与 gh 共用
 # 同一份登录，不需要再放行别的位置。
-GITCONFIG = """[credential "https://github.com"]
-\thelper =
-\thelper = !/opt/homebrew/bin/gh auth git-credential
-"""
+GITCONFIG = ('[credential "https://github.com"]\n\thelper =\n'
+             + (f"\thelper = !{GH_BIN} auth git-credential\n" if GH_BIN else ""))
 
 # ---------------------------------------------------------------- 放行清单
 
@@ -243,6 +261,10 @@ class Instance:
     def tmp(self) -> Path:
         return self.state_dir / "tmp"
 
+    @property
+    def bin(self) -> Path:
+        return self.state_dir / "bin"
+
 
 def _q(s: str) -> str:
     return json.dumps(s)  # SBPL 字符串字面量与 JSON 字符串兼容（转义引号与反斜杠）
@@ -316,7 +338,7 @@ def build_env(inst: Instance) -> dict[str, str]:
         # Claude Code 默认把命令输出等临时文件放在共享的 /tmp/claude-<uid>（其他会话也在用，
         # 沙箱里不可读）；改到实例自己的临时目录。
         "CLAUDE_CODE_TMPDIR": str(inst.tmp),
-        "PATH": BASE_PATH,
+        "PATH": f"{inst.bin}:{BASE_PATH}",
         "USER": os.environ.get("USER", HOME.name),
         "LOGNAME": os.environ.get("USER", HOME.name),
         "SHELL": "/bin/zsh",
@@ -373,6 +395,9 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session
     elif inst.state_dir.exists():
         shutil.rmtree(inst.state_dir)
     inst.tmp.mkdir(parents=True, exist_ok=True)
+    inst.bin.mkdir(exist_ok=True)
+    for name in PYTHON_NAMES:
+        (inst.bin / name).symlink_to(PYTHON)
     (inst.home / "Library").mkdir(parents=True)
     # 钥匙串的查找路径取自 HOME，所以把真实钥匙串目录接进假主目录（只读放行见清单）。
     (inst.home / "Library/Keychains").symlink_to(HOME / "Library/Keychains")

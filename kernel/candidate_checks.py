@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import re
 import shutil
-import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -73,10 +72,10 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left) -> tuple[str, st
     seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
     inst = launcher.Instance("implementer", ws, run_dir / f"{seq:03d}-checks")
     launcher.prepare_state(inst)
-    # CHECK_COMMAND 里的 python3 换成内核自己的 Python：沙箱的 PATH 里 python3 先找到的是 /usr/bin/python3，
-    # 那是 Xcode 的转发程序，在沙箱里写不了自己的缓存，实测会直接失败。其余参数原样，stderr 并进输出。
-    argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', sys.executable, *CHECK_COMMAND[1:]]
-    kind, out, code = kernel._run_process(a, inst, argv, None, timeout, time_left)
+    # 沙箱里的 python3 就是内核自己的解释器（launcher 把它排在实例 PATH 的最前面），和实例自己跑测试时
+    # 用的是同一个。stderr 并进输出。
+    argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *CHECK_COMMAND]
+    kind, out, code = kernel._run_process(a, inst, argv, None, timeout, time_left, label="checks")
     if kind in ("stopped", "time_limit"):
         return kind, ""
     if kind == "timeout":

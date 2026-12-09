@@ -180,16 +180,18 @@ class LimitsStopTheAttempt(KernelTestCase):
         self.assertIn("sia resume", r.stdout)
         # 现场保留。
         self.assertTrue((self.home.workspace("a-0001") / "impl" / "fake-calls.jsonl").exists())
-        ended = [e for e in self.home.events() if e["event"] == "attempt_ended"]
-        self.assertEqual([(e["status"], e["spent_usd"]) for e in ended], [("limit_reached", "5.0")])
+        # 到上限是停在半路，不是结束：记一条 attempt_paused，没有结束记录。
+        paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
+        self.assertEqual([(e["status"], e["spent_usd"]) for e in paused], [("limit_reached", "5.0")])
+        self.assertEqual([e for e in self.home.events() if e["event"] == "attempt_ended"], [])
 
     def test_overspending_on_the_last_step_is_still_a_limit_stop_not_a_success(self):
         self.home.write_config(behaviors={"implementer": {"cost": 0.3}, "reviewer": {"cost": 0.9}})
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("每次尝试的花费上限", r.stdout)
-        ended = [e for e in self.home.events() if e["event"] == "attempt_ended"]
-        self.assertEqual([e["status"] for e in ended], ["limit_reached"])
+        paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
+        self.assertEqual([e["status"] for e in paused], ["limit_reached"])
 
     def test_cumulative_cost_limit_refuses_the_next_attempt(self):
         self.home.write_config({**LIMITS, "total_usd": 0.5},
@@ -215,8 +217,8 @@ class LimitsStopTheAttempt(KernelTestCase):
         for pid in self.home.fake_pids():
             self.assertFalse(alive(pid), f"进程 {pid} 还活着")
         self.assertTrue(self.home.workspace("a-0001").exists())
-        ended = [e for e in self.home.events() if e["event"] == "attempt_ended"]
-        self.assertEqual([e["status"] for e in ended], ["limit_reached"])
+        paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
+        self.assertEqual([e["status"] for e in paused], ["limit_reached"])
 
 
 # ====================================================================== 验收 3：单次预算 = 剩余额度
@@ -339,9 +341,10 @@ class StopResumeAbandon(KernelTestCase):
         self.assertIn("$0.50", r.stdout)  # 花费合并：0.3 + 0.2
         self.assertIn("第 1 次尝试", r.stdout)
         self.assertFalse(self.home.workspace("a-0002").exists())
-        ended = [e for e in self.home.events() if e["event"] == "attempt_ended"]
-        self.assertEqual([(e["attempt"], e["status"]) for e in ended],
-                         [("a-0001", "stopped"), ("a-0001", "succeeded")])
+        paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
+        self.assertEqual([(e["attempt"], e["status"]) for e in paused], [("a-0001", "stopped")])
+        ended = [e for e in self.home.events() if e["event"] == "attempt_ended"]  # 每次尝试只有一条结束记录
+        self.assertEqual([(e["attempt"], e["status"]) for e in ended], [("a-0001", "succeeded")])
         self.assertEqual(ended[-1]["spent_usd"], "0.5")
 
     def test_abandon_marks_the_attempt_abandoned_and_keeps_the_workspace(self):
@@ -462,8 +465,9 @@ class DeliveryRecord(KernelTestCase):
         self.home.write_config(behaviors={})
         self.home.sia("run", "会成功的一条")
         ended = [(e["attempt"], e["status"]) for e in self.home.events() if e["event"] == "attempt_ended"]
-        self.assertEqual(ended, [("a-0001", "failed"), ("a-0002", "limit_reached"),
-                                 ("a-0002", "abandoned"), ("a-0003", "succeeded")])
+        self.assertEqual(ended, [("a-0001", "failed"), ("a-0002", "abandoned"), ("a-0003", "succeeded")])
+        paused = [(e["attempt"], e["status"]) for e in self.home.events() if e["event"] == "attempt_paused"]
+        self.assertEqual(paused, [("a-0002", "limit_reached")])
         # 每次调用都有一条事件：谁、给了多少预算、花了多少、用时、结果。
         started = [e for e in self.home.events() if e["event"] == "call_started"]
         finished = [e for e in self.home.events() if e["event"] == "call_finished"]
