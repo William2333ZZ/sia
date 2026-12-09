@@ -25,6 +25,7 @@ history 里每一项：智能体调用 {"step", "role", "ok", "output", "result"
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -33,7 +34,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from kernel import decision, github_channel
+from kernel import decision, github_channel, ownership
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -43,8 +44,10 @@ TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfi
 QUESTION_FILE = "question.md"  # 都在实例区域的 .sia/ 里
 RESULT_FILE = "result.json"
 REVIEW_COPY_DIR = "copy"
-# 审查副本里不带的东西：git 历史、动手方自己的 .sia/（计划、笔记、结论）、假智能体的调用记录。
-REVIEW_COPY_EXCLUDE = (".git", ".sia", "fake-calls.jsonl")
+# 审查副本和实现区指纹取的范围，与版本库存候选版本时取的范围是同一份名单：把关方看到的就是会存进
+# 版本的。名单里的东西（git 历史、动手方自己的 .sia/、Python 缓存、.DS_Store、假智能体的调用记录）
+# 不进版本，所以不给把关方看，多出来也不算实现区变了。
+REVIEW_COPY_EXCLUDE = ownership.NOISE
 MAX_TEXT = 200_000
 
 # ADR-0008 的分工表：斜杠命令启动的技能只能交给这一方。放在内核里，SIA 改不了：
@@ -592,14 +595,18 @@ def build_review_copy(k, a: dict) -> Path:
 # ====================================================================== 完成的底线
 
 
+def _outside_review(name: str) -> bool:
+    return any(fnmatch.fnmatch(name, pattern) for pattern in REVIEW_COPY_EXCLUDE)
+
+
 def tree_digest(root: Path) -> str:
-    """实现区内容的指纹（与审查副本取同样的范围：不含 .git、.sia、假智能体记录）。不跟随符号链接。"""
+    """实现区内容的指纹（与审查副本取同样的范围：REVIEW_COPY_EXCLUDE 之外的全部文件）。不跟随符号链接。"""
     import hashlib
     h = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in REVIEW_COPY_EXCLUDE)
+        dirnames[:] = sorted(d for d in dirnames if not _outside_review(d))
         for name in sorted(filenames):
-            if name in REVIEW_COPY_EXCLUDE:
+            if _outside_review(name):
                 continue
             p = Path(dirpath) / name
             rel = str(p.relative_to(root))

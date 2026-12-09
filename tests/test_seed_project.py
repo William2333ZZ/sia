@@ -17,7 +17,7 @@ import time
 import unittest
 from pathlib import Path
 
-from kernel import boundaries, candidate_checks, ownership
+from kernel import boundaries, candidate_checks, ownership, workflow_host
 from tests.test_kernel_skeleton import REPO
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
 
@@ -285,16 +285,40 @@ class GitIgnore(SeedTestCase):
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", ".gitignore": "*\n"}})
         self.assert_rejected(r, "改了 .gitignore")
 
-    def test_review_copy_still_carries_ignored_files_the_implementer_left(self):
-        # 内核建基线和审查副本用强制添加：被忽略的文件照样进审查副本的提交，和加 .gitignore 之前一样。
+
+# ====================================================================== 补充：把关方看到的就是会存进版本的
+
+class ReviewCopyScope(SeedTestCase):
+    NOISE_LEFT_BEHIND = ("sia/.DS_Store", "sia/__pycache__/greet.cpython-315.pyc", "sia/stray.pyc")
+
+    def test_reviewer_sees_exactly_what_would_be_stored_as_the_version(self):
+        # 缓存、.DS_Store 这类杂物不进版本，把关方也不该看到；被动手方自己的 .gitignore 藏起来的文件
+        # 会进版本，所以把关方必须看得到（内核建审查副本用强制添加）。
         self.assertEqual(self.run_with({**GOOD_IMPL, "write_files": {
-            "sia/greet.py": "", "sia/.DS_Store": "x"}}).returncode, 0)
+            "sia/greet.py": "", "sia/.gitignore": "hidden.py\n", "sia/hidden.py": "",
+            **{noise: "x" for noise in self.NOISE_LEFT_BEHIND}}}).returncode, 0)
         copy = self.home.workspace("a-0001") / "review" / "copy"
-        tracked = subprocess.run(["git", "ls-files"], cwd=copy, capture_output=True, text=True,
-                                 check=True).stdout.split()
-        for f in (".gitignore", "sia/greet.py", "sia/.DS_Store"):
-            self.assertIn(f, tracked)
-        self.assertFalse((self.tree(2) / "sia" / ".DS_Store").exists())  # 版本里不存这类杂物
+        tracked = set(subprocess.run(["git", "ls-files"], cwd=copy, capture_output=True, text=True,
+                                     check=True).stdout.split())
+        self.assertEqual({f for f in tracked if not ownership.is_kernel(f)}, self.files(self.tree(2)))
+        self.assertIn("sia/hidden.py", tracked)
+        self.assertIn(".gitignore", tracked)
+        for noise in self.NOISE_LEFT_BEHIND:
+            self.assertNotIn(noise, tracked)
+
+    def test_caches_left_after_the_review_do_not_count_as_a_change(self):
+        # 审查之后动手方再跑一次测试，只会多出缓存；它们不进版本，所以不算"审查之后实现区又变了"。
+        with tempfile.TemporaryDirectory() as d:
+            impl = Path(d)
+            (impl / "sia").mkdir()
+            (impl / "sia/greet.py").write_text("x = 1\n")
+            reviewed = workflow_host.tree_digest(impl)
+            for noise in self.NOISE_LEFT_BEHIND:
+                (impl / noise).parent.mkdir(exist_ok=True)
+                (impl / noise).write_text("x")
+            self.assertEqual(workflow_host.tree_digest(impl), reviewed)
+            (impl / "sia/greet.py").write_text("x = 2\n")
+            self.assertNotEqual(workflow_host.tree_digest(impl), reviewed)
 
 
 # ====================================================================== 补充：各处现场都是完整的文件树
