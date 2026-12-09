@@ -329,6 +329,26 @@ class InstanceUsesHomebrewTools(unittest.TestCase):
         self.assertEqual(hardcoded, [])
 
 
+class InstanceRunsTheKernelsPython(unittest.TestCase):
+    """实例在沙箱里敲 python3（或 python）得到的，就是内核自己的解释器，并且能正常运行。"""
+
+    def test_python3_in_the_sandbox_is_the_kernels_interpreter(self):
+        root = launcher.HOME / f".sia-pytest-{os.getpid()}"
+        self.addCleanup(shutil.rmtree, root, True)
+        attempt = root / "attempt"
+        (attempt / "impl").mkdir(parents=True)
+        (attempt / "review").mkdir()
+        inst = launcher.Instance("implementer", attempt, root / "state")
+        code = "import os, sys; print(os.path.realpath(sys.executable)); print(sys.version)"
+        for name in ("python3", "python"):
+            p = launcher.run_sandboxed(inst, ["/bin/sh", "-c", f"command -v {name}; {name} -c '{code}'"])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            where, real, version = p.stdout.splitlines()[:3]
+            self.assertEqual(where, str(inst.bin / name))
+            self.assertEqual(real, os.path.realpath(sys.executable))
+            self.assertEqual(version, sys.version.splitlines()[0])
+
+
 # ====================================================================== 真实 GitHub 通道（假 gh）
 
 

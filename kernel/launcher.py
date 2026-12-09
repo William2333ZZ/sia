@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -116,9 +117,14 @@ GH_CONFIG_DIR = HOME / ".config/gh"
 
 # 进程环境从零构造，不继承调用方的环境变量（调用方环境里可能有桌面应用的通信
 # 套接字和令牌等）。
-# Homebrew 排在系统目录前面：沙箱里 /usr/bin 下的 git、python3 是经 xcrun 转发的，xcrun 写不了
-# 系统临时目录里的缓存，每次多花约 1.2 秒（实测），而且 /usr/bin/python3 是 3.9，比内核用的旧。
+# Homebrew 排在系统目录前面：沙箱里 /usr/bin 下的 git 是经 xcrun 转发的，xcrun 写不了系统临时目录
+# 里的缓存，每次多花约 1.2 秒（实测）。
 BASE_PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# 实例敲 python3 / python 得到的就是内核自己的解释器（内核跑检查也用它）：内核每次在实例的状态目录
+# 里放一个只含这两个链接的目录，排在 PATH 最前面。/usr/bin/python3 是 Xcode 的转发程序，在沙箱里
+# 直接失败；Homebrew 的 python3 能跑，但不一定和内核是同一个版本。
+PYTHON = sys.executable
+PYTHON_NAMES = ("python3", "python")
 # gh 的位置按 BASE_PATH 查找，不写死；找不到时实例里没有 gh，git 也就取不到 GitHub 凭据。
 GH_BIN = shutil.which("gh", path=BASE_PATH)
 
@@ -255,6 +261,10 @@ class Instance:
     def tmp(self) -> Path:
         return self.state_dir / "tmp"
 
+    @property
+    def bin(self) -> Path:
+        return self.state_dir / "bin"
+
 
 def _q(s: str) -> str:
     return json.dumps(s)  # SBPL 字符串字面量与 JSON 字符串兼容（转义引号与反斜杠）
@@ -328,7 +338,7 @@ def build_env(inst: Instance) -> dict[str, str]:
         # Claude Code 默认把命令输出等临时文件放在共享的 /tmp/claude-<uid>（其他会话也在用，
         # 沙箱里不可读）；改到实例自己的临时目录。
         "CLAUDE_CODE_TMPDIR": str(inst.tmp),
-        "PATH": BASE_PATH,
+        "PATH": f"{inst.bin}:{BASE_PATH}",
         "USER": os.environ.get("USER", HOME.name),
         "LOGNAME": os.environ.get("USER", HOME.name),
         "SHELL": "/bin/zsh",
@@ -385,6 +395,9 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session
     elif inst.state_dir.exists():
         shutil.rmtree(inst.state_dir)
     inst.tmp.mkdir(parents=True, exist_ok=True)
+    inst.bin.mkdir(exist_ok=True)
+    for name in PYTHON_NAMES:
+        (inst.bin / name).symlink_to(PYTHON)
     (inst.home / "Library").mkdir(parents=True)
     # 钥匙串的查找路径取自 HOME，所以把真实钥匙串目录接进假主目录（只读放行见清单）。
     (inst.home / "Library/Keychains").symlink_to(HOME / "Library/Keychains")
