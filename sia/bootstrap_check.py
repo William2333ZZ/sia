@@ -176,25 +176,42 @@ def evaluate(items, root=ROOT, checks=None, recorded=None):
     results = []
     for cond_id, title in items:
         function = checks.get(cond_id)
+        recorded_ok = False
         if function is None:
             status, note = UNKNOWN, "还没有自动检查"
             if recorded and recorded.get(cond_id) in (OK, FAIL):
                 note += f"；清单记录的“现在”是：{recorded[cond_id]}（清单记录，非自动检查）"
+                recorded_ok = recorded[cond_id] == OK
         else:
             try:
                 status, note = function(root)
             except Exception as error:  # 检查自己出错不能当满足
                 status, note = UNKNOWN, f"检查出错：{type(error).__name__}"
-        results.append({"id": cond_id, "title": title, "status": status, "note": note})
+        results.append({"id": cond_id, "title": title, "status": status, "note": note,
+                        "recorded_ok": recorded_ok})
     return results
 
 
 def summarize(results):
     steps = {}
     for r in results:
-        step = steps.setdefault(r["id"].split(".")[0], {OK: 0, FAIL: 0, UNKNOWN: 0})
+        step = steps.setdefault(r["id"].split(".")[0],
+                                {OK: 0, FAIL: 0, UNKNOWN: 0, "自动": 0, "清单": 0, "其余": 0})
         step[r["status"]] += 1
+        if r["status"] == OK:
+            step["自动"] += 1
+        elif r.get("recorded_ok"):
+            step["清单"] += 1  # 无检查函数、清单记录“现在：满足”
+        else:
+            step["其余"] += 1
     return steps
+
+
+def totals(steps):
+    auto = sum(v["自动"] for v in steps.values())
+    recorded = sum(v["清单"] for v in steps.values())
+    return {"满足": auto + recorded, "自动查出": auto, "清单记录": recorded,
+            "共": sum(v["自动"] + v["清单"] + v["其余"] for v in steps.values())}
 
 
 def run(doc=DOC, root=ROOT, as_json=False, checks=None):
@@ -220,16 +237,24 @@ def run_text(text, name, root=ROOT, as_json=False, checks=None, extra=None):
         EXTRA.update(outer)
     steps = summarize(results)
     code = 0 if all(r["status"] == OK for r in results) else 1
+    total = totals(steps)
     if as_json:
         out = {"conditions": results,
                "steps": {k: {"满足": v[OK], "不满足": v[FAIL], "查不了": v[UNKNOWN],
-                             "共": sum(v.values())} for k, v in steps.items()},
+                             "共": v["自动"] + v["清单"] + v["其余"],
+                             "自动查出满足": v["自动"], "清单记录满足": v["清单"],
+                             "不满足或查不了": v["其余"]} for k, v in steps.items()},
+               "total": total,
                "all_ok": code == 0}
         return json.dumps(out, ensure_ascii=False, indent=2), code
     lines = [f"{r['id']}：{r['status']}——{r['note']}" for r in results]
     lines.append("")
     for k, v in steps.items():
-        lines.append(f"{k}：{sum(v.values())} 个条件，满足 {v[OK]}，不满足 {v[FAIL]}，查不了 {v[UNKNOWN]}")
+        lines.append(f"{k}：{v['自动'] + v['清单'] + v['其余']} 个条件，自动查出满足 {v['自动']}，"
+                     f"清单记录满足 {v['清单']}，不满足或查不了 {v['其余']}")
+    lines.append("")
+    lines.append(f"{total['共']} 个条件里满足 {total['满足']} 个"
+                 f"（其中自动查出 {total['自动查出']} 个，清单记录 {total['清单记录']} 个）")
     return "\n".join(lines), code
 
 

@@ -42,7 +42,8 @@ class BootstrapCheck(unittest.TestCase):
         self.assertIn("B1.2：不满足", out)
         self.assertIn("B1.4：查不了——还没有自动检查", out)
         self.assertNotIn("B1.3", out)
-        self.assertIn("B1：3 个条件，满足 1，不满足 1，查不了 1", out)
+        self.assertIn("B1：3 个条件，自动查出满足 1，清单记录满足 0，不满足或查不了 2", out)
+        self.assertEqual(out.splitlines()[-1], "3 个条件里满足 1 个（其中自动查出 1 个，清单记录 0 个）")
         self.assertEqual(code, 1)
 
     def test_new_id_without_check_is_unknown_not_ok(self):
@@ -76,7 +77,9 @@ class BootstrapCheck(unittest.TestCase):
         self.write(DOC)
         out, code = self.run_check({"B1.1": fake(bc.OK)}, as_json=True)
         data = json.loads(out)
-        self.assertEqual(data["steps"]["B1"], {"满足": 1, "不满足": 0, "查不了": 2, "共": 3})
+        self.assertEqual(data["steps"]["B1"], {"满足": 1, "不满足": 0, "查不了": 2, "共": 3,
+                                               "自动查出满足": 1, "清单记录满足": 0, "不满足或查不了": 2})
+        self.assertEqual(data["total"], {"满足": 1, "自动查出": 1, "清单记录": 0, "共": 3})
         self.assertEqual([c["id"] for c in data["conditions"]], ["B1.1", "B1.2", "B1.4"])
         self.assertFalse(data["all_ok"])
 
@@ -115,7 +118,7 @@ class BootstrapCheck(unittest.TestCase):
 
     def test_new_conditions_report_fail_not_unknown_on_real_doc(self):
         out, _ = bc.run()
-        self.assertIn("B1.7：不满足", out)
+        self.assertIn("B1.7：满足", out)
         self.assertIn("B2.9：满足", out)  # 基准数据与报告已交，B2.9 不再是“不满足”
 
     def test_b2_9_data_and_report(self):
@@ -156,13 +159,39 @@ class BootstrapCheck(unittest.TestCase):
         self.assertEqual(check(self.dir)[0], bc.OK)
 
     def test_b1_7_checks_own_output_format(self):
-        self.assertEqual(bc.CHECKS["B1.7"](self.dir)[0], bc.FAIL)  # 现在的汇总行还没有总数行
+        self.assertEqual(bc.CHECKS["B1.7"](self.dir)[0], bc.OK)
         conforming = lambda *a: ("B9：3 个条件，自动查出满足 1，清单记录满足 1，不满足或查不了 1\n\n" + bc.FIXTURE_TOTAL, 1)
         self.assertEqual(bc._b1_7(self.dir, conforming)[0], bc.OK)
         no_total = lambda *a: ("B9：3 个条件，自动查出满足 1，清单记录满足 1，不满足或查不了 1", 1)
         self.assertEqual(bc._b1_7(self.dir, no_total)[0], bc.FAIL)
         no_split = lambda *a: ("B9：3 个条件，满足 2，不满足 1\n" + bc.FIXTURE_TOTAL, 1)
         self.assertEqual(bc._b1_7(self.dir, no_split)[0], bc.FAIL)
+
+    def test_summary_splits_three_kinds_and_total_line(self):
+        checks = {"B9.1": lambda r: (bc.OK, "好")}
+        out, code = bc.run_text(bc.FIXTURE_DOC, "fixture", checks=checks)
+        lines = [x for x in out.splitlines() if x.strip()]
+        self.assertEqual(lines[-1], "3 个条件里满足 2 个（其中自动查出 1 个，清单记录 1 个）")
+        self.assertEqual(lines[-2], "B9：3 个条件，自动查出满足 1，清单记录满足 1，不满足或查不了 1")
+        # 有检查函数但不满足，清单记录“现在：满足”：按检查结果算，不算清单记录满足
+        out, _ = bc.run_text(bc.FIXTURE_DOC, "fixture",
+                             checks={"B9.1": lambda r: (bc.OK, "好"), "B9.2": lambda r: (bc.FAIL, "坏")})
+        lines = [x for x in out.splitlines() if x.strip()]
+        self.assertEqual(lines[-2], "B9：3 个条件，自动查出满足 1，清单记录满足 0，不满足或查不了 2")
+        self.assertEqual(lines[-1], "3 个条件里满足 1 个（其中自动查出 1 个，清单记录 0 个）")
+
+    def test_json_totals_on_fixture(self):
+        out, _ = bc.run_text(bc.FIXTURE_DOC, "fixture", as_json=True,
+                             checks={"B9.1": lambda r: (bc.OK, "好")})
+        data = json.loads(out)
+        step = data["steps"]["B9"]
+        self.assertEqual((step["自动查出满足"], step["清单记录满足"], step["不满足或查不了"]), (1, 1, 1))
+        self.assertEqual(data["total"], {"满足": 2, "自动查出": 1, "清单记录": 1, "共": 3})
+
+    def test_recorded_satisfied_does_not_change_exit_code(self):
+        doc = "- **B9.1 甲。** 现在：满足\n- **B9.2 乙。** 现在：满足\n"
+        _, code = bc.run_text(doc, "fixture", checks={"B9.1": lambda r: (bc.OK, "好")})
+        self.assertEqual(code, 1)
 
     def test_b2_7_git_marker_means_full_repo(self):
         bench = self.dir / "sia" / "tests" / "triage_bench"
