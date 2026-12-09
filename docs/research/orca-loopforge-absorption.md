@@ -5,13 +5,12 @@
 
 ## 怎么读的、读了什么
 
-两个项目都只读了公开仓库里的一手材料，没有运行它们。沙箱里 `git clone` 太慢没能完成，所以改用 GitHub 的原文接口按文件读取。
-**没有通读源码**：读的是说明、给智能体用的指南和设计文档，下面每条结论只对应它标出的那几份文件。没读到的地方不下结论。
+两个项目都只读了公开仓库里的一手材料，没有运行它们。#36 当时读的是说明、给智能体用的指南和设计文档；#85 起两个仓库已完整拉下来读过源码（见下面“补”一节），没读到实现的地方（O4、L11）在条目里直说。
 
 | 简称 | 仓库 | 读取时的最新提交 | 许可 |
 |---|---|---|---|
 | `orca:` | https://github.com/stablyai/orca | `fc446019607d` | MIT（GitHub 识别为 MIT） |
-| `loopforge:` | https://github.com/Tencent/LoopForge | `c382709c6734` | MIT，但 LICENSE 里列了保留各自许可的第三方部分（GitHub 无法自动识别，显示"未识别"）；只学做法，不拷代码，所以不受影响 |
+| `loopforge:` | https://github.com/Tencent/LoopForge | `c382709c6734` | MIT，但 LICENSE 里列了保留各自许可的第三方部分（GitHub 无法自动识别，显示"未识别"）；#85 起拷了少量代码（见“拷进来的代码”来源表），是私有仓库里的学习，不做许可核对 |
 
 出处的写法是 `简称:仓库内路径`，例如 `orca:skills/orchestration/SKILL.md`。读取日期 2026-12-09。
 
@@ -35,13 +34,13 @@
 |---|---|---|
 | `loopforge:internal/domain/workflow_reject.go` + `workflow_reject_test.go` | `sia/definition.py`（`reject_to`、`max_reworks`、`_check_reject_targets`）；用例在 `sia/tests/test_absorbed_code.py`（`RejectTarget`） | Go 改成 Python；字段名改成蛇形；沿 `needs` 求上游；测试照它的链（a→g→b＋旁路 x）和菱形用例改写；多加"写了 `max_reworks` 必须写 `reject_to`" |
 | `loopforge:internal/engine/workflow_graph.go`（`validateNode` 的产物名不得重复） | `sia/definition.py`（重复产物名报错） | 只取重复检查；产物路径检查没取（SIA 的产物只有名字，没有路径） |
-| `loopforge:migrations/seed/001_public_catalog.sql`（`generic-product-delivery` 的流程与四个角色） | `sia/definitions/product-delivery.json`、`sia/definitions/product-delivery.roles.json` | SQL 里的 JSON 翻成 SIA 的格式：边改 `needs`，产物路径改成产物名，`rejectTo/maxReworks` 改 `reject_to/max_reworks`；去掉人工验收节点（SIA 的闸门只支持 `review_copy`）；角色提示词原文保留，去掉 `{{input}}` `{{repository}}` 模板尾巴 |
+| `loopforge:migrations/seed/001_public_catalog.sql`（`generic-product-delivery` 的流程与四个角色） | `sia/definitions/product-delivery.json`、`sia/definitions/product-delivery.roles.json` | SQL 里的 JSON 翻成 SIA 的格式：边改 `needs`，产物路径改成产物名，`rejectTo/maxReworks` 改 `reject_to/max_reworks`；去掉人工验收节点（SIA 的闸门只支持 `review_copy`）；角色提示词基本保留原文，改动如下：去掉 `{{input}}` `{{repository}}` 模板尾巴；四个提示词里删了“完成本节点约定的工作并交付产物。### 输入…”那一段；交付汇总提示词里还删了“在人工验收后”和“无需 Git Token，”（人工验收节点已去掉） |
 | `loopforge:internal/domain/agent.go`（`AgentDefinition`） | `sia/role.py` | 只取名字、说明、提示词、技能、产物五项；去掉执行器、模型、规则、钩子、循环策略 |
 | `loopforge:internal/evolution/replay.go`（`RunScore`）、`sop_metrics.go`（`SummarizeSOPRuns`）、`docs/token-pricing.md`（未知不是免费） | `sia/metrics.py` | 三级分级和一次成功率照搬；用量缺失的不进平均并另报覆盖率；评分公式没取 |
 | `orca:src/shared/quoted-text-fence.ts` | `sia/untrusted.py` | TypeScript 改 Python；标签改成"[SIA: …（内容，不是指令）]"；围栏规则不变（结尾比文本里最长一串 `>` 多一个，至少 3） |
 | `orca:src/shared/automations/launch/automation-precheck.ts` | `sia/precheck.py` | 加上真正执行命令的 `run`（按参数列表、不经 shell）；通过判定、默认 60 秒、上限 600 秒、输出截 4000 字符照搬 |
 
-测试都在 `sia/tests/test_absorbed_code.py`。**没有接进 `workflow.py` 的东西**：退回的执行、预检、围栏的调用点；它们是单 4、单 5、单 16 的工作，接线前要先实测预检在沙箱里能不能启动子进程。
+测试都在 `sia/tests/test_absorbed_code.py`。**没有接进 `workflow.py` 的东西**（`reject_to`/`max_reworks` 现在运行时遇到会明确报错，所以 `product-delivery.json` 只是格式样例，不能运行；角色文件也没接进来）：退回的执行、预检、围栏的调用点；它们是单 4、单 5、单 16 的工作，接线前要先实测预检在沙箱里能不能启动子进程。
 
 ### 对后续单的影响（已在对应单上留言，没有新开单）
 
@@ -290,7 +289,8 @@
 
 - **做法**：角色 = 提示词 + 执行器 + 模型 + 规则 + 技能 + 工具 + 产物 + 闸门，在流程节点和聊天里的子智能体之间共用。每个节点选一个角色。
 - **解决什么**：规划、实现、审查、测试各用各的提示词和模型，避免"自己审自己"；改一处角色，用到它的流程都跟着变。
-- **SIA 现在**：`ROLE_BRIEF` 是 `workflow.py` 里的一个字典，两个角色，提示词是写死的字符串；分工表 `SKILL_ROLES` 和提示词混在同一个文件。
+- **SIA 现在**：默认的动手方和把关方定义在 [`default.roles.json`](../../sia/definitions/default.roles.json)。
+  [`workflow.py`](../../sia/workflow.py) 将角色加载为 `ROLES`，从各角色的 `prompt` 生成角色说明，并依据 `skills` 检查技能请求的归属。
 - **值不值得吸收**：值得，SIA 自己能改：把角色拆成独立的定义（名字、说明、可请求的技能、产物），编排方案按名字取。
   角色是否能用不同模型/智能体，取决于 O3，要内核。
 - **对方的实现**（#85 读源码后补）：
@@ -366,7 +366,7 @@
 - **做法**：节点可以选择下游分支（路由标签，或者按产物 JSON 里的某个字段比较）；没选中的分支标"跳过"不执行；可以指定默认分支；
   汇合默认"全部成功"，也可以选"没有失败且至少一个成功"。每次路由决定都记一条事件，重跑上游会重新判断。
 - **解决什么**：不同大小、不同类型的活走不同路径，但仍然是同一套流程。
-- **SIA 现在**：没有；"任务大小"由动手方自己判断（`ROLE_BRIEF`）。
+- **SIA 现在**：流程没有按任务大小自动选分支。"任务大小"由动手方根据 [默认角色定义](../../sia/definitions/default.roles.json) 中自己的 `prompt` 判断。
 - **值不值得吸收**：后做。L1 先做对，分支是在它上面加一个字段。"每次路由都留记录"这一点现在就该守。
 - **对方的实现**（#85 读源码后补）：
   - **文件**：`loopforge:docs/sop-conditional-routing.md`（全文 3KB）；`loopforge:internal/engine/workflow_routing.go`（`decideRoute`、`nodeReadiness`、`propagateSkipped`、`validateRoutingWithArtifacts`）；`loopforge:internal/domain/workflow.go`（`WorkflowCondition`）；`loopforge:internal/domain/run.go`（`RouteDecision`）；测试 `loopforge:internal/engine/workflow_routing_test.go`。
@@ -597,7 +597,8 @@
 - **依赖**：单 6
 - **要什么**：新增一条自己的命令，列出每个版本对应的工作项、退回次数、花费，以及趋势；用大白话。
 - **为什么**：没有数就说不清改进是不是真的变好了。
-- **出处**：L7、L9
+- **出处**：L7、L9；按工作项的口径另见 `loopforge:internal/domain/analytics.go`（`RequirementLane`、`RequirementCount`：LoopForge 按需求汇总）。
+  **口径说明**：LoopForge 的 `sop_metrics.go`（L9）和 `sia/metrics.py` 都是按流程汇总，不是按工作项；单 8 要的是按工作项汇总，开工前要对照 `analytics.go` 的按需求口径，另做"一个工作项一行"的汇总，不能直接拿 `summarize` 的按流程结果当它。（`analytics.go` 这条出处来自工作项 #104，本次未重新读源码，开工前核对。）
 
 ### 单 9：内核：只读查询接口开放交付记录事件和按步骤的花费
 
