@@ -168,8 +168,13 @@ class Review(unittest.TestCase):
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
 
     def test_rewrite_prompt_names_the_other_ways_out(self):
-        nxt = decide(self._bad_pass())["next"]
+        nxt = decide(self._bad_pass(), item={"number": 7, "title": "t", "body": "b"})["next"]
         self.assertIn("amend", nxt["prompt"])
+        self.assertIn("question.md", nxt["prompt"])
+
+    def test_rewrite_prompt_does_not_offer_amend_without_a_work_item(self):
+        nxt = decide(self._bad_pass())["next"]
+        self.assertNotIn("amend", nxt["prompt"])
         self.assertIn("question.md", nxt["prompt"])
 
     def test_reviewer_can_amend_instead_of_rewriting(self):
@@ -410,6 +415,26 @@ class ReviewerAmendChannel(unittest.TestCase):
         out = decide(*h, item={"number": 7, "title": "t", "body": "b"})
         self.assertEqual(out["kernel"]["op"], "amend")
         self.assertEqual(out["kernel"]["body"], "新")
+        self.assertNotIn("next", out)
+
+    def test_amend_only_round_is_not_a_conclusion(self):
+        amend = call(REV, {"amend": {"body": "新", "reason": "因"}}, step="review")
+        self.assertFalse(workflow._conclusion(amend))
+        self.assertEqual(workflow._prior_reports([amend]), [])
+
+    def test_amend_without_a_work_item_goes_back_to_reviewer_not_implementer(self):
+        res = call(REV, {"amend": {"body": "新", "reason": "因"}}, step="review")
+        nxt = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), res)["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertIn("question.md", nxt["prompt"])
+
+    def test_amend_together_with_verdict_goes_back_to_reviewer(self):
+        item = {"number": 7, "title": "t", "body": "b"}
+        for v in ({"verdict": "fail", "report": "x"}, {"verdict": "pass"}):
+            res = call(REV, {**v, "amend": {"body": "新", "reason": "因"}}, step="review")
+            out = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), res, item=item)
+            self.assertEqual((out["next"]["role"], out["next"]["step"]), (REV, "review"))
+            self.assertIn("只能选一个", out["next"]["prompt"])
 
 
 class Entry(unittest.TestCase):
