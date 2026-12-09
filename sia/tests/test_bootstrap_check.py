@@ -99,13 +99,22 @@ class BootstrapCheck(unittest.TestCase):
         bench.mkdir(parents=True)
         (bench / "p.json").write_text("{}", encoding="utf-8")
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.UNKNOWN)  # 现场里只有 sia/，不是“不满足”
-        (self.dir / "docs" / "research").mkdir(parents=True)
+        (self.dir / "docs").mkdir()
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)  # 完整仓库里整个 docs/research/ 被删
+        (self.dir / "docs" / "research").mkdir()
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)  # 没有报告
         report = self.dir / "docs" / "research" / "triage-bench-1.md"
         report.write_text("没有口径", encoding="utf-8")
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)
         report.write_text("一致率 80%", encoding="utf-8")
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.OK)
+
+    def test_b2_7_git_marker_means_full_repo(self):
+        bench = self.dir / "sia" / "tests" / "triage_bench"
+        bench.mkdir(parents=True)
+        (bench / "p.json").write_text("{}", encoding="utf-8")
+        (self.dir / ".git").mkdir()
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)
 
     def test_unknown_recorded_state_is_not_echoed(self):
         out, _ = bc.run_text("- **B1.1 甲。** 现在：查不了（缺）\n", "t", checks={})
@@ -149,10 +158,21 @@ class RealEntry(unittest.TestCase):
                               input=json.dumps(message, ensure_ascii=False),
                               capture_output=True, text=True, timeout=60)
 
+    NAME = "docs/bootstrap-acceptance.md"
+    DP = "docs/agents/decision-policy.md"
+
+    def _files(self, cwd="/repo", **extra):
+        """像内核那样：键是用户敲的路径本身，值是 {"path": 绝对路径, "text": …}。"""
+        files = {self.NAME: {"path": cwd + "/" + self.NAME, "text": bc.DOC.read_text(encoding="utf-8")}}
+        files.update(extra)
+        return files
+
+    def _named(self, argv_extra, files_extra, cwd="/repo", name=None):
+        files = self._files(cwd, **files_extra)
+        return self.call(["bootstrap-check", name or self.NAME] + argv_extra, files, cwd)
+
     def test_manifest_from_data_files_and_missing_repo_files_are_unknown(self):
-        name = "docs/bootstrap-acceptance.md"
-        text = bc.DOC.read_text(encoding="utf-8")
-        r = self.call(["bootstrap-check", name], {name: {"path": "/x/" + name, "text": text}})
+        r = self.call(["bootstrap-check", self.NAME], self._files())
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("B1：6 个条件", r.stdout)
         self.assertIn("B1.1：满足", r.stdout)      # sia/ 里能证实的
@@ -161,55 +181,80 @@ class RealEntry(unittest.TestCase):
         self.assertNotIn("读不了", r.stdout)
 
     def test_named_files_make_b2_1_b3_1_checkable(self):
-        name = "docs/bootstrap-acceptance.md"
-        text = bc.DOC.read_text(encoding="utf-8")
-        files = {name: {"path": "/x/" + name, "text": text}}
-        r = self.call(["bootstrap-check", name], files)
-        self.assertIn("--file=docs/agents/decision-policy.md", r.stdout)  # 提示怎么点名
-        for rel in ("docs/agents/decision-policy.md", "docs/agents/picking-work.md"):
-            files[rel] = {"path": "/x/" + rel, "text": "规矩\n"}
-        r = self.call(["bootstrap-check", name, "--file=docs/agents/decision-policy.md",
-                       "--file=docs/agents/picking-work.md"], files)
+        r = self.call(["bootstrap-check", self.NAME], self._files())
+        self.assertIn("--file=" + self.DP, r.stdout)  # 提示怎么点名
+        files = self._files(**{rel: {"path": "/repo/" + rel, "text": "规矩\n"} for rel in bc.NAMEABLE})
+        r = self.call(["bootstrap-check", self.NAME] + ["--file=" + n for n in bc.NAMEABLE], files)
         self.assertNotIn("B2.1：查不了", r.stdout, r.stdout)
         self.assertNotIn("B3.1：查不了", r.stdout, r.stdout)
         self.assertNotIn("现场里没有 docs/", r.stdout)
 
-    def _named(self, argv_extra, files_extra, cwd="/repo"):
-        name = "docs/bootstrap-acceptance.md"
-        files = {name: {"path": "/repo/" + name, "text": bc.DOC.read_text(encoding="utf-8")}}
-        files.update(files_extra)
-        return self.call(["bootstrap-check", name] + argv_extra, files, cwd)
-
-    def test_whole_word_key_is_accepted(self):
-        rel = "docs/agents/decision-policy.md"
-        r = self._named(["--file=" + rel], {"--file=" + rel: {"path": "/repo/" + rel, "text": "规矩\n"}})
+    def test_named_at_repo_root_satisfies_b2_1(self):
+        r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "text": "规矩\n"}})
         self.assertNotIn("读不了", r.stdout, r.stdout)
-        self.assertNotIn("B2.1：查不了", r.stdout, r.stdout)
+        self.assertIn("B2.1：满足", r.stdout, r.stdout)
 
-    def test_other_spellings_are_normalized(self):
-        rel = "docs/agents/decision-policy.md"
-        for word in ("./" + rel, "/repo/" + rel, "../../" + rel):
-            r = self._named(["--file=" + word], {word: {"path": "/repo/" + rel, "text": "规矩\n"}}, "/repo/sub/dir")
-            self.assertNotIn("B2.1：查不了", r.stdout, word + r.stdout)
-            self.assertNotIn("读不了", r.stdout, word + r.stdout)
+    def test_other_spellings_are_errors(self):
+        cases = (("/tmp/other/" + self.DP, "/tmp/other/" + self.DP, "/repo"),
+                 ("sub/" + self.DP, "/repo/sub/" + self.DP, "/repo"),
+                 ("./" + self.DP, "/repo/" + self.DP, "/repo"),
+                 ("../../" + self.DP, "/repo/" + self.DP, "/repo/sub/dir"),
+                 ("other/" + self.DP, "/repo/other/" + self.DP, "/repo"))
+        for word, path, cwd in cases:
+            r = self._named(["--file=" + word], {word: {"path": path, "text": "规矩\n"}}, cwd)
+            self.assertEqual(r.returncode, 2, word + r.stdout)
+            self.assertNotIn("B2.1：满足", r.stdout, word)
+            self.assertIn("--file=" + self.DP, r.stdout, word)
+            self.assertIn("请在仓库根目录运行", r.stdout, word)
 
-    def test_path_from_cwd_when_entry_has_no_path(self):
-        rel = "docs/agents/decision-policy.md"
-        r = self._named(["--file=../../" + rel], {"../../" + rel: {"text": "规矩\n"}}, "/repo/sub/dir")
-        self.assertNotIn("B2.1：查不了", r.stdout, r.stdout)
+    def test_entry_path_must_equal_cwd_relative_path(self):
+        r = self._named(["--file=" + self.DP], {self.DP: {"path": "/elsewhere/" + self.DP, "text": "规矩\n"}})
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertNotIn("B2.1：满足", r.stdout)
+        r = self._named(["--file=" + self.DP], {self.DP: {"text": "规矩\n"}})  # 没有 path
+        self.assertEqual(r.returncode, 2, r.stdout)
+
+    def test_sia_files_need_no_naming(self):
+        rel = "sia/workflow.py"
+        r = self._named(["--file=" + rel], {rel: {"path": "/repo/" + rel, "text": "x"}})
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("sia/ 下的文件现场里已经有，不用点名", r.stdout)
+
+    def test_manifest_with_absolute_path_or_in_subdir_is_an_error(self):
+        absolute = "/repo/" + self.NAME
+        r = self.call(["bootstrap-check", absolute], {absolute: {"path": absolute, "text": "- **B1.1 甲。** x\n"}})
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("请在仓库根目录运行", r.stdout)
+        up = "../" + self.NAME
+        r = self.call(["bootstrap-check", up], {up: {"path": "/repo/" + self.NAME, "text": "- **B1.1 甲。** x\n"}},
+                      "/repo/sub")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertNotIn("B1.1", r.stdout)
+
+    def test_nameable_matches_what_checks_read(self):
+        read = {rel for _, needs in bc.NEEDS.values() for rel, _ in needs}
+        self.assertEqual(set(bc.NAMEABLE), {rel for rel in read if not rel.startswith("sia/")})
+        self.assertEqual(set(bc.CHECKS) - set(bc.NEEDS), {"B2.7"})  # B2.7 读目录，不读可点名的文件
+        self.assertTrue(bc.NAMEABLE)
+
+    def test_every_naming_hint_path_is_nameable(self):
+        hinted = set()
+        for _, needs in bc.NEEDS.values():
+            for rel, _ in needs:
+                _, note = bc._verdict(self.site / "nowhere", [(rel, None)], "")
+                if "请加 --file=" in note:
+                    hinted.add(note.split("请加 --file=")[1].split(" ")[0])
+        self.assertEqual(hinted, set(bc.NAMEABLE))  # 提示的路径都能点名，能点名的都有提示
+
+    def test_named_file_unreadable_exits_two(self):
+        r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "error": "太大"}})
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("读不了点名的文件", r.stdout)
 
     def test_unused_named_file_is_an_error_with_right_spelling(self):
         r = self._named(["--file=README.md"], {"README.md": {"path": "/repo/README.md", "text": "x"}})
         self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("没有哪条检查会读它", r.stdout)
-        self.assertIn("--file=docs/agents/decision-policy.md", r.stdout)
-
-    def test_named_file_unreadable_exits_two(self):
-        name = "docs/bootstrap-acceptance.md"
-        files = {name: {"path": "/x", "text": "- **B2.1 甲。** x\n"}}
-        r = self.call(["bootstrap-check", name, "--file=docs/agents/nope.md"], files)
-        self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("读不了点名的文件", r.stdout)
+        self.assertIn("--file=" + self.DP, r.stdout)
 
     def test_extra_overrides_and_does_not_leak(self):
         text = "- **B2.1 甲。** x\n"
