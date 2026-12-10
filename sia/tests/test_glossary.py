@@ -45,6 +45,20 @@ class ProductVocabulary(unittest.TestCase):
             "Line designer": (),
             "Requester": ("需求方",),
         }
+        for term, needles in {
+            "Agency": ("ADR-0027", "用户还没有对“项目也叫 Agency”表态"),
+            "席位（seat）": ("seat", "slot", "ADR-0027"),
+            "产线": (
+                "我现在需要看一下 产线的进展（不叫席位）",
+                "2026-12-10",
+                "决定方的理解",
+                "**Line**",
+            ),
+        }.items():
+            with self.subTest(term=term):
+                self.assertIn(term, definitions)
+                for needle in needles:
+                    self.assertIn(needle, definitions[term])
         for term, names in existing_names.items():
             with self.subTest(term=term):
                 self.assertIn(term, definitions)

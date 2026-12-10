@@ -114,7 +114,11 @@ _Avoid_: 评审分支
 
 An Agency runs Lines on the Kernel. A Line is a chain of Stations joined by a Workflow. Each Station is an Agent plus the environment it works in.
 
-**Agency**：整个部门，即 **SIA** 本身。
+**Agency**：整个部门，即 **SIA** 本身。ADR-0027（多 Agency 与席位）之后有扩展用法：一个 Kernel 可以带多个 Agency，每个改进对象（SIA 自己、每个外部项目）各是一个 Agency。来源：用户当初确认的原义是“SIA 自己”；扩展用法是决定方按 ADR-0027 做的，用户还没有对“项目也叫 Agency”表态。
+
+**席位（seat）**：Kernel 里一个可以跑 Run 的位置，带标签（harness、模型、机器、所属 Agency）。在 Kernel 和配置里叫 seat 或 slot。来源：ADR-0027。
+
+**产线**：面向用户的界面上，席位这 8 条位置叫“产线”，不叫“席位”。来源：用户 2026-12-10 原话：“我现在需要看一下 产线的进展（不叫席位）”。注意它和上面的 **Line**（一条 Workflow 的流水线定义）是两个东西，容易混：产线是跑 Run 的位置，Line 是流水线的定义。这个区分是**决定方的理解**，等用户确认。
 
 **Line**：从 Station 库中选取若干 Station，用 Workflow 连接起来，接收一个 Order 并产出一个 Deliverable。现有的**领域**说明承接哪类工作，Line 说明由哪些 Station 完成工作。
 

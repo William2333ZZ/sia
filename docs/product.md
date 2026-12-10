@@ -43,7 +43,7 @@ Line 正常做完时，结束的说明后面会附上 Deliverable 的全文。�
 
 ### 各部分是什么
 
-- **Agency**：整个部门，即 SIA 本身。
+- **Agency**：整个部门，即 SIA 本身。ADR-0027 之后，一个 Kernel 可带多个 Agency，每个改进对象各是一个；这是决定方的扩展，用户还没有对“项目也叫 Agency”表态。席位（seat）与“产线”的叫法见 [GLOSSARY.md](../GLOSSARY.md)。
 - **Line**：接收一个 Order、产出一个 Deliverable 的一条流水线，由若干 Station 用 Workflow 连成。
 - **Station**：可复用的一站，说明职责和合格标准、环境、有几个 Agent、需要什么输入和输出。有的 Station 只跑程序，Agent 数为零。
 - **Workflow**：规定 Station 的先后顺序，某一站没通过时退回哪一站，最多退几次。
