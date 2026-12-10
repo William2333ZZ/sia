@@ -21,14 +21,19 @@ from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO, SIA, Home, impl_writes
 
 ADDED = ("import unittest\n\nfrom kernel import query\n\n\nclass Added(unittest.TestCase):\n"
-         "    def test_query_is_there(self):\n        self.assertTrue(hasattr(query, '__name__'))\n")
+         "    def test_query_is_there(self):\n        self.assertTrue(hasattr(query, 'versions'))\n")
 QUICK = ["tests.test_kernel_approval"]  # 当“现有的检查”跑的那一小部分
 QUERY_SUITE = "tests.test_version_store.QueryTest"  # 用到查询接口的一小组
 
 
-def make_repo(root: Path) -> Path:
+def make_repo(root: Path, checks_new_tests: bool = True) -> Path:
     repo = root / "kernel-repo"
     shutil.copytree(REPO, repo, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "results", ".claude"))
+    if not checks_new_tests:
+        gate = repo / "kernel" / "kernel_line.py"
+        text, strict = gate.read_text(encoding="utf-8"), "        return _new_test_problems(rel, tree)\n"
+        assert text.count(strict) == 1
+        gate.write_text(text.replace(strict, "        return []\n"), encoding="utf-8")
     subprocess.run([*GIT, "init", "-q", "-b", "master", str(repo)], check=True)
     subprocess.run([*GIT, "-C", str(repo), "add", "-A"], check=True)
     subprocess.run([*GIT, "-C", str(repo), "commit", "-q", "-m", "k1"], check=True)
@@ -49,6 +54,14 @@ class Case(unittest.TestCase):
     def setUp(self) -> None:
         self.home = Home()
         self.addCleanup(self.home.cleanup)
+
+    def gate_does_not_check_new_tests(self) -> None:
+        """这一条测试要让新加的测试干坏事（起后台进程、导入时往外写、联网），来证明外层沙箱关得住。
+        把关现在会先拒掉这种写法，所以换一份“把关不查新测试”的 Kernel 来跑：沙箱那一层要单独站得住。"""
+        root = self.tmp / "loose"
+        if not root.exists():
+            make_repo(root, checks_new_tests=False)
+        self.repo = root / "kernel-repo"
 
     def start(self, files: dict, line: dict | None = {}, guard: bool = True, title: str = "给 Kernel 加一条检查") -> int:
         """建好主目录、存好 Kernel、把 master 推到假 GitHub，再提一个标着 kernel-line 的工作项并批准。"""
@@ -265,6 +278,7 @@ class Refused(Case):
                 "                         start_new_session=True)\n"
                 "        time.sleep(600)\n")
         self.addCleanup(lambda: subprocess.run(["pkill", "-9", "-f", token], capture_output=True))
+        self.gate_does_not_check_new_tests()
         self.start({"tests/test_added.py": slow}, line={"checks_timeout_seconds": 10})
         self.serve()
         fp = self.run_()["kernel_line"]["fingerprint"]
@@ -281,6 +295,7 @@ class Refused(Case):
         # 批准之后它在外层沙箱里跑，往一次性目录之外写不进去，所以检查没过、文件还是没有。
         mark = self.tmp / f"tripwire-{id(self)}"
         trip = f"import pathlib\n\npathlib.Path({str(mark)!r}).write_text('ran')\n" + ADDED
+        self.gate_does_not_check_new_tests()
         self.start({"tests/test_added.py": trip})
         self.serve()
         self.serve()
@@ -368,6 +383,7 @@ class InsideTheBox(Case):
                  "        self.assertLessEqual(set(os.environ), allowed)\n"
                  f"        self.assertNotEqual(os.environ['HOME'], {os.path.expanduser('~')!r})\n"
                  "        open(os.path.join(os.environ['TMPDIR'], 'scratch'), 'w').close()   # 一次性目录里可以写\n")
+        self.gate_does_not_check_new_tests()
         self.start({"tests/test_added.py": boxed})
         self.serve()
         a = self.run_()

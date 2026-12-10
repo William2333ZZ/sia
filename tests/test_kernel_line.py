@@ -43,7 +43,7 @@ BASE = {
 }
 
 NEW_TEST = ("import unittest\n\nfrom kernel import query\n\n\nclass T(unittest.TestCase):\n"
-            "    def test_b(self):\n        self.assertEqual(query.versions.__name__, 'versions')\n")
+            "    def test_b(self):\n        self.assertTrue(callable(query.versions))\n")
 
 
 def write(root: Path, files: dict) -> None:
@@ -377,7 +377,7 @@ class FileShape(Case):
         # 中文字占两格：150 个中文字是 300 列。
         self.assertEqual(kernel_line.width("ab中文，"), 8)
         self.assertEqual(kernel_line.width("“”‘’—…"), 12)      # 宽度“看字体”的那一类（弯引号、破折号、省略号）按两格算
-        write(self.cand, {"tests/test_new.py": "import os\nx = ['" + "\u2014" * 135 + "', os.getpid()]\n"})
+        write(self.cand, {"tests/test_new.py": "x = ['" + "\u2014" * 135 + "', 1]\n"})
         self.assertRejected("太长")
         write(self.cand, {"tests/test_new.py": "x = '" + "中" * 150 + "'\n"})
         self.assertRejected("太长")
@@ -650,7 +650,6 @@ class TheRealLists(unittest.TestCase):
         "docs/research/kernel-line-design.md", "docs/research/lauren-tan-engineering-philosophy.md",
         "docs/research/plan-usage-measurements.md",
         "kernel/query.py",
-        "kernel/triage.py", "kernel/workflow_host.py",  # 只放开了一部分（MIXED）
     )
 
     def test_every_existing_kernel_file_but_the_listed_ones_is_closed(self):
@@ -671,7 +670,8 @@ class TheRealLists(unittest.TestCase):
                     "kernel/claude_login.py", "kernel/github_channel.py", "kernel/publish.py", "kernel/decision.py",
                     "kernel/cli.py", "bin/sia", "guard/logic.py", ".github/CODEOWNERS", "kernel/vendor/x/y.md",
                     "kernel/roundtrip_check.py", "kernel/kernel_approval.py", "kernel/gates.py",
-                    "kernel/kernel_summary.py", "kernel/kernel_flow.py", "kernel/parallel.py",
+                    "kernel/kernel_summary.py", "kernel/kernel_flow.py", "kernel/triage.py",
+                    "kernel/workflow_host.py", "kernel/parallel.py",
                     "kernel/desks.py", "kernel/keeper.py", "kernel/keeper_policy.md", "kernel/records.py",
                     "kernel/projects.py", "kernel/agents.py", "kernel/boundaries.py", "kernel/login_check.py",
                     "bin/test", "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md"):
