@@ -105,6 +105,27 @@ def answer_blocks():
     return out
 
 
+def material_names(role):
+    """Names in the “内核递给你的材料” list: no “- ”, no trailing ；/。, no （…）."""
+    names = []
+    for l in section_of(role, "## 内核递给你的材料").splitlines():
+        if l.startswith("- "):
+            names.append(re.sub(r"（[^）]*）", "", l[2:].strip()).rstrip("；。").strip())
+    return names
+
+
+def missing_material_errors(role):
+    """Every item of every example “缺材料：” decision must equal a material name."""
+    names = material_names(role)
+    errs = []
+    for part in section_of(role, "\n## 示例").split("\n### ")[1:]:
+        for d in re.findall(r"^决定：(缺材料：.*)$", part, re.M):
+            for name in d[len("缺材料："):].split("；"):
+                if name not in names:
+                    errs.append(f"“{name}”不是材料一节里的名称（须完全相等）")
+    return errs
+
+
 def rule_l_conclusion():
     body = section_of(POLICY, "### L. ", "###")
     m = re.search(r"\*\*结论\*\*：(.*)", body)
@@ -225,19 +246,23 @@ class RehearsalGaps(unittest.TestCase):
         self.assertIn("内核递给你的材料", item)
 
     def test_multi_missing_example_uses_material_names(self):
-        multi = [d for _, d, _, _ in answer_blocks()
-                 if d.startswith("缺材料：") and "；" in d]
-        self.assertTrue(multi, "没有列出多样缺材料的示例")
-        mats = section_of(ROLE, "## 内核递给你的材料")
-        for d in multi:
-            for name in d[len("缺材料："):].split("；"):
-                self.assertIn(name, mats, f"“{name}”不是材料一节里的名称")
+        self.assertTrue([d for _, d, _, _ in answer_blocks()
+                         if d.startswith("缺材料：") and "；" in d],
+                        "没有列出多样缺材料的示例")
+        self.assertEqual(missing_material_errors(ROLE), [])
+
+    def test_short_material_name_is_caught(self):
+        decision = "决定：缺材料：被问的那张单的正文原文\n"
+        self.assertIn(decision, ROLE)
+        bad = ROLE.replace(decision, "决定：缺材料：这张单的正文原文\n")
+        errs = missing_material_errors(bad)
+        self.assertTrue(errs and "这张单的正文原文" in errs[0], errs)
 
     def test_partial_items_do_not_narrow(self):
         line = [l for l in ROLE.splitlines() if "只看得到部分条目" in l]
         self.assertEqual(len(line), 1)
         self.assertIn("不许只凭看得到的那一条收窄批准", line[0])
-        self.assertIn("缺材料：这张单的正文原文", line[0])
+        self.assertIn("缺材料：被问的那张单的正文原文", line[0])
         self.assertIn("只有正文完整递进来时才可以收窄批准", line[0])
 
     def test_title_only_not_judged_by_words(self):
@@ -245,7 +270,7 @@ class RehearsalGaps(unittest.TestCase):
         self.assertEqual(len(line), 1)
         self.assertIn("不按词面判断", line[0])
         self.assertIn("标题是仅有的材料", line[0])
-        self.assertIn("缺材料：这张单的正文原文", line[0])
+        self.assertIn("缺材料：被问的那张单的正文原文", line[0])
 
     def test_merge_kind_in_policy_and_example_names_n(self):
         self.assertIn("并入 #N", policy_kinds(), "decision-policy 决定种类缺“并入 #N”")
