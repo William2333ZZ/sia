@@ -118,8 +118,7 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
         status = e.get("status")
         if status == "failed":
             runs.setdefault(program, []).append((False, a["number"]))
-        elif status == "succeeded" and (a["id"] in installed or (a.get("project") or {}).get("merged")):
-            # 换上了新版本，或者外部项目的 Run 合并进了项目仓库（ADR-0025）：都算做成
+        elif status == "succeeded" and a["id"] in installed:
             runs.setdefault(program, []).append((True, a["number"]))
         # 放弃的、做成但没有候选的：不算数
     out = {}

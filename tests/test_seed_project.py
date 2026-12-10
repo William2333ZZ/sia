@@ -78,7 +78,7 @@ class SeedIsAWholeProject(SeedTestCase):
     def test_implementation_area_is_the_seed_plus_the_kernel_decisions_to_read(self):
         self.home.write_config(sia_code_dir=None, behaviors={"implementer": {"snapshot": True}})
         self.home.sia("run", "看看")
-        seen = set(json.loads((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl")
+        seen = set(json.loads((self.home.workspace("a-0001") / "impl" / "fake-calls.jsonl")
                               .read_text().splitlines()[0])["snapshot"])
         self.assertEqual(seen, self.files(self.tree(1)) | set(ownership.KERNEL_VISIBLE))
         for kernel_dir in ("kernel/", "bin/", "tests/"):
@@ -134,7 +134,7 @@ class ImplementerRunsTheCommand(SeedTestCase):
         self.home.write_config(sia_code_dir=None,
                                behaviors={"implementer": {"run": [list(candidate_checks.CHECK_COMMAND)]}})
         self.home.sia("run", "看看")
-        ran = json.loads((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl")
+        ran = json.loads((self.home.workspace("a-0001") / "impl" / "fake-calls.jsonl")
                          .read_text().splitlines()[0])["ran"][0]
         self.assertEqual(ran["code"], 0, ran["tail"])
         self.assertRegex(ran["tail"], r"Ran [1-9]\d* tests?")

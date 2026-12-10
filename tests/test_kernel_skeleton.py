@@ -92,7 +92,7 @@ class Home:
     def fake_calls(self) -> list[dict]:
         """假智能体自己在工作区里留下的"我收到了什么"。"""
         out = []
-        for f in sorted((self.path / "work").glob("*/*/.sia/fake-calls.jsonl")):
+        for f in sorted((self.path / "work").glob("*/*/fake-calls.jsonl")):
             out += [json.loads(line) for line in f.read_text().splitlines() if line.strip()]
         return out
 
@@ -178,7 +178,7 @@ class LimitsStopTheAttempt(KernelTestCase):
         self.assertIn(str(self.home.workspace("a-0001")), r.stdout)
         self.assertIn("sia resume", r.stdout)
         # 现场保留。
-        self.assertTrue((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl").exists())
+        self.assertTrue((self.home.workspace("a-0001") / "impl" / "fake-calls.jsonl").exists())
         # 到上限是停在半路，不是结束：记一条 attempt_paused，没有结束记录。
         paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
         self.assertEqual([(e["status"], e["spent_usd"]) for e in paused], [("limit_reached", "5.0")])
@@ -313,7 +313,7 @@ class StopResumeAbandon(KernelTestCase):
         out, _ = run.communicate(timeout=10)
         self.assertEqual(run.returncode, 3, out)
         self.assertIn("sia resume", out)
-        self.assertTrue((self.home.workspace("a-0001") / "review" / ".sia" / "fake-calls.jsonl").exists())
+        self.assertTrue((self.home.workspace("a-0001") / "review" / "fake-calls.jsonl").exists())
 
     def test_resume_continues_the_same_attempt_and_merges_cost(self):
         run, _, _ = self.start_and_stop()
@@ -343,8 +343,8 @@ class StopResumeAbandon(KernelTestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("已放弃", r.stdout)
         self.assertIn("abandon_requested", [e["event"] for e in self.home.events()])
-        self.assertTrue((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl").exists())
-        self.assertTrue((self.home.workspace("a-0001") / "review" / ".sia" / "fake-calls.jsonl").exists())
+        self.assertTrue((self.home.workspace("a-0001") / "impl" / "fake-calls.jsonl").exists())
+        self.assertTrue((self.home.workspace("a-0001") / "review" / "fake-calls.jsonl").exists())
         self.assertIn("已放弃", self.home.sia("status").stdout)
         # 放弃之后不能再续做；可以开始新的尝试。
         self.assertEqual(self.home.sia("resume").returncode, 2)

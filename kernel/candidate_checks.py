@@ -65,14 +65,11 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
 
     返回（结局, 原因）：结局是 finished / stopped / time_limit；finished 时原因为空串表示通过。
     keep：给了就把检查的完整输出放进 keep["output"]。where：副本放在哪个现场（"verify" 或 "precheck"）。"""
-    from kernel import projects
-    project_check = projects.check_command(a)  # 外部项目的 Run：跑登记的那条命令，只看退出码（ADR-0025）
     ws = Path(a["workspace"]).parent / f"{a['id']}-{where}"
     if ws.exists():
         shutil.rmtree(ws)
-    shutil.copytree(tree, ws / "impl", symlinks=project_check is not None)
-    if project_check is None:
-        ownership.overlay(ws / "impl")
+    shutil.copytree(tree, ws / "impl")
+    ownership.overlay(ws / "impl")
     (ws / "review").mkdir()
     run_dir = kernel.home / "run" / a["id"]
     seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
@@ -80,7 +77,7 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     launcher.prepare_state(inst)
     # 沙箱里的 python3 就是内核自己的解释器（launcher 把它排在实例 PATH 的最前面），和实例自己跑测试时
     # 用的是同一个。stderr 并进输出。
-    argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *(project_check or CHECK_COMMAND)]
+    argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *CHECK_COMMAND]
     kind, out, code = kernel._run_process(a, inst, argv, None, timeout, time_left, label="checks")
     if keep is not None:
         keep["output"] = out
@@ -90,12 +87,6 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     if kind == "timeout":
         return "finished", (f"候选版本自带的检查跑了 {int(timeout)} 秒还没跑完，内核按不通过处理"
                             "（检查要能在沙箱里、不联网、不花钱地很快跑完）")
-    if project_check is not None:
-        if code == 0:
-            return "finished", ""
-        tail = " ".join(out.strip().splitlines()[-5:])[-400:]
-        return "finished", (f"项目的检查（`{' '.join(project_check)}`）没通过，退出码 {code}，"
-                            f"最后的输出是：{tail or '（没有输出）'}")
     ran = re.search(r"^Ran (\d+) tests?", out, re.MULTILINE)
     if code == 0 and not ran:
         # 退出码是 0 却没有跑测试的那一行（例如导入时直接退出了进程）：不能算"检查通过"。
