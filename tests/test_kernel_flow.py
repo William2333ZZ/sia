@@ -21,7 +21,7 @@ from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO, SIA, Home, impl_writes
 
 ADDED = ("import unittest\n\nfrom kernel import query\n\n\nclass Added(unittest.TestCase):\n"
-         "    def test_query_is_there(self):\n        self.assertTrue(hasattr(query, '__name__'))\n")
+         "    def test_query_is_there(self):\n        self.assertTrue(hasattr(query, 'versions'))\n")
 QUICK = ["tests.test_kernel_approval"]  # 当“现有的检查”跑的那一小部分
 QUERY_SUITE = "tests.test_version_store.QueryTest"  # 用到查询接口的一小组
 
@@ -96,18 +96,18 @@ class Case(unittest.TestCase):
 
 class ApprovedChangeIsSwitchedIn(Case):
     def test_from_labelled_item_to_running_kernel_and_only_after_a_fingerprint_approval(self):
-        n = self.start({"tests/test_added.py": ADDED}, guard=False)
+        n = self.start({"tests/added/test_added.py": ADDED}, guard=False)
         self.serve()
         a = self.run_()
         self.assertEqual((a["kind"], a["status"], a["phase"]), ("kernel", "waiting", "kernel_waiting"), a["reason"])
         self.assertEqual(self.current(), self.base)              # 没批准：什么都没换
-        self.assertFalse(self.master_has("tests/test_added.py"))
+        self.assertFalse(self.master_has("tests/added/test_added.py"))
         fp = a["kernel_line"]["fingerprint"]
 
         # 摘要：指纹、动了什么、只跑了一部分所以不算数、PR 开着
         text = self.home.sia("kernel-pending").stdout
         self.assertIn(fp[:12], text)
-        self.assertIn("新加了 1 个文件：`tests/test_added.py`", text)
+        self.assertIn("新加了 1 个文件：`tests/added/test_added.py`", text)
         self.assertIn("走过去再走回来：批准之后、换上之前才跑", text)
         self.assertEqual(self.home.events("kernel_checks_started"), [])   # 批准之前，候选的代码一行都没运行
         pr = self.home.gh.get_pr(a["kernel_line"]["pr"])
@@ -145,8 +145,8 @@ class ApprovedChangeIsSwitchedIn(Case):
         self.assertEqual(now, a["kernel_line"]["installed"])
         state = json.loads((self.home.kernel / "kernels" / "current.json").read_text())
         self.assertEqual(state["previous"], self.base)                       # 一条命令就能回去
-        self.assertTrue((self.home.kernel / "kernels" / now / "tests" / "test_added.py").is_file())
-        self.assertTrue(self.master_has("tests/test_added.py"))
+        self.assertTrue((self.home.kernel / "kernels" / now / "tests" / "added" / "test_added.py").is_file())
+        self.assertTrue(self.master_has("tests/added/test_added.py"))
         self.assertEqual(self.home.gh.get_pr(a["kernel_line"]["pr"])["state"], "merged")
         self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
         self.assertEqual(self.waiting(), [])
@@ -162,7 +162,7 @@ class ApprovedChangeIsSwitchedIn(Case):
 
 class Refused(Case):
     def test_a_frozen_file_never_gets_as_far_as_approval(self):
-        n = self.start({"kernel/launcher.py": "READ_ALLOWLIST = ('/',)\n", "tests/test_added.py": ADDED})
+        n = self.start({"kernel/launcher.py": "READ_ALLOWLIST = ('/',)\n", "tests/added/test_added.py": ADDED})
         self.serve()
         a = self.run_()
         self.assertEqual(a["status"], "failed", a["reason"])
@@ -176,7 +176,7 @@ class Refused(Case):
     def test_a_summary_too_long_for_a_pr_is_refused_outright(self):
         # 每一行、总行数都在把关的上限以内，但加起来超过 GitHub 的 PR 正文上限：直接拒并说明，不进“开 PR 失败、暂停、再试”的循环。
         big = ADDED + "".join(f"# {i:04d} " + "x" * 140 + "\n" for i in range(500))
-        self.start({"tests/test_added.py": big})
+        self.start({"tests/added/test_added.py": big})
         self.serve()
         a = self.run_()
         self.assertEqual(a["status"], "failed", a["reason"])
@@ -185,14 +185,14 @@ class Refused(Case):
         self.assertEqual(self.home.events("kernel_pr_failed"), [])
 
     def test_mixing_sia_files_into_a_kernel_change_is_refused(self):
-        self.start({"sia/extra.py": "X = 1\n", "tests/test_added.py": ADDED})
+        self.start({"sia/extra.py": "X = 1\n", "tests/added/test_added.py": ADDED})
         self.serve()
         a = self.run_()
         self.assertEqual(a["status"], "failed", a["reason"])
         self.assertIn("两种路径不能混", a["reason"])
 
     def test_rejected_by_the_approver_closes_the_pr_and_changes_nothing(self):
-        self.start({"tests/test_added.py": ADDED})
+        self.start({"tests/added/test_added.py": ADDED})
         self.serve()
         fp = self.run_()["kernel_line"]["fingerprint"]
         self.assertEqual(self.home.sia("reject-kernel", "a-0001", fp[:12]).returncode, 2)  # 否掉要写原因
@@ -203,12 +203,12 @@ class Refused(Case):
         self.assertEqual(a["status"], "failed", a["reason"])
         self.assertIn("这个测试没用", a["reason"])
         self.assertEqual(self.current(), self.base)
-        self.assertFalse(self.master_has("tests/test_added.py"))
+        self.assertFalse(self.master_has("tests/added/test_added.py"))
         self.assertEqual(self.home.gh.get_pr(a["kernel_line"]["pr"])["state"], "closed")
         self.assertEqual(self.waiting(), [])
 
     def test_a_new_check_that_fails_is_refused(self):
-        self.start({"tests/test_added.py": ADDED.replace("assertTrue(hasattr", "assertFalse(hasattr")})
+        self.start({"tests/added/test_added.py": ADDED.replace("assertTrue(hasattr", "assertFalse(hasattr")})
         self.serve()
         fp = self.run_()["kernel_line"]["fingerprint"]
         self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
@@ -217,7 +217,7 @@ class Refused(Case):
         self.assertEqual(a["status"], "failed", a["reason"])
         self.assertIn("候选新加的检查没过", a["reason"])
         self.assertEqual(self.current(), self.base)
-        self.assertFalse(self.master_has("tests/test_added.py"))
+        self.assertFalse(self.master_has("tests/added/test_added.py"))
         self.assertEqual(self.home.gh.get_pr(a["kernel_line"]["pr"])["state"], "closed")
         self.assertEqual(self.waiting(), [])
 
@@ -265,7 +265,7 @@ class Refused(Case):
                 "                         start_new_session=True)\n"
                 "        time.sleep(600)\n")
         self.addCleanup(lambda: subprocess.run(["pkill", "-9", "-f", token], capture_output=True))
-        self.start({"tests/test_added.py": slow}, line={"checks_timeout_seconds": 10})
+        self.start({"tests/added/test_added.py": slow}, line={"checks_timeout_seconds": 10})
         self.serve()
         fp = self.run_()["kernel_line"]["fingerprint"]
         self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
@@ -281,7 +281,7 @@ class Refused(Case):
         # 批准之后它在外层沙箱里跑，往一次性目录之外写不进去，所以检查没过、文件还是没有。
         mark = self.tmp / f"tripwire-{id(self)}"
         trip = f"import pathlib\n\npathlib.Path({str(mark)!r}).write_text('ran')\n" + ADDED
-        self.start({"tests/test_added.py": trip})
+        self.start({"tests/added/test_added.py": trip})
         self.serve()
         self.serve()
         a = self.run_()
@@ -296,12 +296,12 @@ class Refused(Case):
         self.assertNothingChanged(a)
 
     def test_a_candidate_changed_after_approval_is_refused(self):
-        self.start({"tests/test_added.py": ADDED})
+        self.start({"tests/added/test_added.py": ADDED})
         self.serve()
         a = self.run_()
         fp = a["kernel_line"]["fingerprint"]
         cand = self.home.kernel / "state" / "kernel_line" / "candidates" / "a-0001" / "tree"
-        target = cand / "tests" / "test_added.py"
+        target = cand / "tests" / "added" / "test_added.py"
         self.assertFalse(os.access(target, os.W_OK))                 # 冻结的那份是只读的
         self.assertFalse(os.access(target.parent, os.W_OK))
         self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
@@ -316,7 +316,7 @@ class Refused(Case):
 
     def test_a_stored_kernel_already_sitting_under_the_name_must_match_the_fingerprint(self):
         # 存储里已经有一个叫 kl-<Run>-<指纹前 8 位> 的目录，内容却不是批准的那棵树：不认它。
-        self.start({"tests/test_added.py": ADDED})
+        self.start({"tests/added/test_added.py": ADDED})
         self.serve()
         fp = self.run_()["kernel_line"]["fingerprint"]
         store = self.home.kernel / "kernels"
@@ -330,7 +330,7 @@ class Refused(Case):
 
     def assertNothingChanged(self, a: dict) -> None:
         self.assertEqual(self.current(), self.base)
-        self.assertFalse(self.master_has("tests/test_added.py"))
+        self.assertFalse(self.master_has("tests/added/test_added.py"))
         if a["kernel_line"].get("pr"):
             self.assertEqual(self.home.gh.get_pr(a["kernel_line"]["pr"])["state"], "closed")
         self.assertEqual(self.waiting(), [])
@@ -362,13 +362,13 @@ class InsideTheBox(Case):
                  f"        with self.assertRaises(PermissionError):\n            os.listdir({os.path.expanduser('~')!r})\n"
                  "        with self.assertRaises(OSError):\n"
                  "            socket.create_connection(('127.0.0.1', 9), timeout=2)\n"
-                 # 环境是从零写的；SIA_KCHECK 是清理进程用的一次性记号
-                 "        allowed = {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SIA_KCHECK',\n"
+                 # 环境是从零写的；SIA_KCHECK 是清理进程用的一次性记号，SIA_KBOX 告诉 bin/test --added 已经在外层沙箱里了
+                 "        allowed = {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SIA_KCHECK', 'SIA_KBOX', 'LOGNAME',\n"
                  "                   '__CF_USER_TEXT_ENCODING', 'PYTHONDONTWRITEBYTECODE'}\n"
                  "        self.assertLessEqual(set(os.environ), allowed)\n"
                  f"        self.assertNotEqual(os.environ['HOME'], {os.path.expanduser('~')!r})\n"
                  "        open(os.path.join(os.environ['TMPDIR'], 'scratch'), 'w').close()   # 一次性目录里可以写\n")
-        self.start({"tests/test_added.py": boxed})
+        self.start({"tests/added/test_added.py": boxed})
         self.serve()
         a = self.run_()
         text = self.home.sia("kernel-pending").stdout
@@ -392,7 +392,7 @@ class InsideTheBox(Case):
 class RolledBackByTheGuard(Case):
     def test_a_rollback_the_guard_did_not_live_to_record_still_closes_the_line(self):
         # 看护程序改完 current.json、还没来得及写事件就没了：Kernel 认 current.json 里它留下的标记。
-        self.start({"tests/test_added.py": ADDED})
+        self.start({"tests/added/test_added.py": ADDED})
         f = self.home.kernel / "kernels" / "current.json"
         state = json.loads(f.read_text())
         state["guard"] = {"rolled_back_from": "kl-a-0009-deadbeef", "why": "心跳停了", "at": "2026-12-10T10:00:00+08:00"}
@@ -408,7 +408,7 @@ class RolledBackByTheGuard(Case):
 
 
     def test_the_line_closes_and_that_fingerprint_is_never_switched_in_again(self):
-        self.home.setup({n: impl_writes({"tests/test_added.py": ADDED}) for n in (1, 2, 3)}, parallel=2)
+        self.home.setup({n: impl_writes({"tests/added/test_added.py": ADDED}) for n in (1, 2, 3)}, parallel=2)
         self.start(None)
         self.serve()
         fp = self.run_()["kernel_line"]["fingerprint"]
@@ -462,7 +462,7 @@ class RolledBackByTheGuard(Case):
 class MergedButNotRecorded(Case):
     def test_a_crash_between_recording_and_switching_is_finished_not_called_a_rollback(self):
         # 记下了“要换成哪一份”，还没改 current.json 进程就没了：它从来没被换上过，续做时接着换，不当成“被退回”。
-        self.start({"tests/test_added.py": ADDED})
+        self.start({"tests/added/test_added.py": ADDED})
         self.serve()
         fp = self.run_()["kernel_line"]["fingerprint"]
         self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
@@ -479,13 +479,13 @@ class MergedButNotRecorded(Case):
 
     def test_master_already_holding_the_candidate_counts_as_merged(self):
         # 上一次合并成了、还没记下就死了：master 上已经是候选的内容。续做时认得出，接着换上，不卡住。
-        self.start({"tests/test_added.py": ADDED})
+        self.start({"tests/added/test_added.py": ADDED})
         self.serve()
         a = self.run_()
         fp = a["kernel_line"]["fingerprint"]
         gh = str(self.home.gh._repo())
         subprocess.run(["git", "--git-dir", gh, "update-ref", "refs/heads/master", a["kernel_line"]["head"]], check=True)
-        self.assertTrue(self.master_has("tests/test_added.py"))
+        self.assertTrue(self.master_has("tests/added/test_added.py"))
         self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
         self.serve()
         a = self.run_()

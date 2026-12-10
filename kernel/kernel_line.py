@@ -2,13 +2,16 @@
 
 SIA 的实例经 Kernel Line 改 Kernel 时，候选由**正在运行的那份 Kernel** 把关，候选不检查自己：
 
-- 名单在这个文件里：ALLOW_EDIT / ALLOW_NEW（白名单，不在里面的一律拒绝）、FROZEN（永不可经这条 Line 改）、
-  PINNED（现有的测试、夹具和假件：逐字节不变）。
+- 名单在这个文件里：FROZEN（核心清单：独立复审接通之前不可经这条 Line 改）、PINNED（现有的测试、夹具和假件：逐字节不变）、
+  ALLOW_ROOTS（这几个目录下面，不在前两份名单里的现有文件可以改；目录之外一律拒绝）、
+  ALLOW_NEW（允许新建的，白名单）、ALLOW_EDIT（ALLOW_ROOTS 之前就许改的那一个）。
+  放开的只有整个文件：没有“一个文件只放开其中几个定义”这种写法（试过，独立审查找到了五条绕法，ADR-0023）。
 - `gate(base, candidate)`：base 是正在运行的那份 Kernel 的存储副本（<主目录>/kernel/kernels/<编号>/），
   名单默认取自 base 里的这个文件。候选里的那份不读；base 的那份也只按字面解析，不运行。
 - 只读文件、解析源码，不运行候选的任何代码。全部是纯函数：不写任何东西。
 
-这个文件自己在 FROZEN 里：放宽名单这件事走不了 Kernel Line，只能由 SIA 之外的会话改、用户本人批准。
+这个文件自己在 FROZEN（核心清单）里。用户 2026-12-10 定：核心也可以经 Kernel Line 改，条件是多过一道独立复审，
+不看是谁写的；那道复审接通之前，核心清单里的东西这条 Line 一概不收（ADR-0023“两档”一节）。
 
 还没有接进换版本流程（kernel/version_flow.py）。接入时要守的一条：冻结进 Kernel 存储的候选只能含
 `files()` 列出的文件（它跳过的缓存、工作笔记不许带进去），否则把关看的和换上的不是同一棵树。
@@ -37,22 +40,34 @@ from kernel import ownership
 # ---------------------------------------------------------------- 名单（只写字面量：别的 Kernel 按字面读它）
 
 # 允许改的现有文件（写全路径）。
+# 放宽之前（2026-12-10）就允许改的现有文件（写全路径）。留着是为了让摘要分得出“原来就许改的”和“新放开的”。
 ALLOW_EDIT = (
     "kernel/query.py",
 )
 
-# 允许新建的文件（可以用 * 通配一段文件名，不跨目录）。
-ALLOW_NEW = (
-    "tests/test_*.py",
+# 这几个目录下面的现有文件，只要不在 FROZEN、PINNED 里就可以改（用户 2026-12-10 定：“放宽到安全核心以外的
+# 全部 Kernel 文件”）。目录之外的一律拒绝；新的顶层目录、新文件不归这一条管（新建只看 ALLOW_NEW）。
+# bin/ 整个在 FROZEN 里、tests/ 整个在 PINNED 里，所以不列。
+ALLOW_ROOTS = (
+    "kernel/",
+    "docs/",
 )
 
-# 永不可经 Kernel Line 改、删、新建。以 / 结尾的是整个目录。
+# 允许新建的文件（可以用 * 通配一段文件名，不跨目录）。
+# 只许新建 tests/added/ 下面的测试：这个目录不是包（没有 __init__.py），平常的发现不会导入它；
+# 里面的测试永远只在外层沙箱里跑（bin/test --added，kernel_flow）。经 Kernel Line 加进来的代码因此不在沙箱外运行。
+ALLOW_NEW = (
+    "tests/added/test_*.py",
+)
+
+# 核心清单：独立复审接通之前，不可经 Kernel Line 改、删、新建。以 / 结尾的是整个目录。
 FROZEN = (
     # 这条 Line 自己的关口和名单；GitHub 上的代码所有者与工作流
     "kernel/kernel_line.py",
     "kernel/kernel_approval.py",
     "kernel/kernel_summary.py",
     "kernel/kernel_flow.py",
+    "kernel/core_review.py",
     ".github/",
     # 什么算 Kernel 文件
     "kernel/ownership.py",
@@ -106,6 +121,22 @@ FROZEN = (
     "docs/adr/",
 )
 
+# 核心清单里分出来的三类（用户 2026-12-10 定：都进核心档）。它们各自还要多一道专门的保护
+# （关口：新旧两个关口一起判；凭据：假令牌去向检查；看护：旧看护看着新看护试用），那三样接通之前，
+# 就算核心档开着，这三类也不收。写在这里的必须都在 FROZEN 里。
+CORE_GATE = (
+    "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
+    "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",
+    "kernel/__init__.py", "bin/", ".github/",
+)
+CORE_CREDENTIALS = (
+    "kernel/claude_login.py", "kernel/login_check.py", "kernel/github_channel.py",
+)
+CORE_GUARD = (
+    "guard/",
+)
+KIND_PLAIN = {"gate": "关口", "credentials": "凭据", "guard": "看护", "core": "其他核心"}
+
 # 现有的必须逐字节不变（按指纹比），不许删：全部现有测试和夹具、测试用的假件。
 PINNED = (
     "tests/",
@@ -114,6 +145,7 @@ PINNED = (
 
 EXECUTABLE = "+x"  # files() 里带可执行位的文件，哈希后面跟这个
 
+MAX_CORE_REVIEW_LINES = 900   # 核心档：差异、每个动了的定义改前改后的全文、动了哪些定义的清单，加起来最多这么多行
 MAX_REVIEW_LINES = 600        # 给批准人读的差异（改的文件按行差异 + 新文件全文）最多这么多行；超了就拒，不截
 MAX_REVIEW_LINE_CHARS = 160   # 其中任何一行最多这么多字（按给人看时的样子算）；超了就拒
 MAX_LEADING_SPACES = 40       # 新写的行（续行也一样）开头最多这么多个空格
@@ -148,8 +180,9 @@ DANGEROUS_ATTRS = frozenset({
     "lchmod", "chflags", "lchflags", "utime", "send", "sendall", "sendto",
 })
 DANGEROUS_ATTR_PREFIXES = ("exec", "spawn", "posix_spawn")
-# 新加的测试文件可以导入的顶层包（之外只有 Python 标准库）。
-TEST_MAY_IMPORT = frozenset({"kernel", "tests"})
+# 新加的测试文件（tests/added/）只许导入 Python 标准库和这几个顶层包。别的不查：那里的文件永远只在外层沙箱里跑，
+# 平常的发现不导入它（那个目录不是包），所以不再按名字拦写法——拦得住的只有正常的测试。见 tests/added/README.md。
+TEST_MAY_IMPORT = frozenset({"kernel", "tests", "guard"})
 
 
 class RulesError(Exception):
@@ -162,6 +195,17 @@ class Rules:
     allow_new: tuple[str, ...]
     frozen: tuple[str, ...]
     pinned: tuple[str, ...]
+    allow_roots: tuple[str, ...] = ()
+    kinds: tuple[tuple[str, tuple[str, ...]], ...] = ()  # (("gate", (路径…)), ("credentials", …), ("guard", …))
+
+    def kind_of(self, rel: str) -> str:
+        """rel 在核心清单里算哪一类：gate / credentials / guard / core（其他核心）；不在核心清单里是空串。"""
+        if not _any(self.frozen, rel):
+            return ""
+        return next((kind for kind, paths in self.kinds if _any(paths, rel)), "core")
+
+    def editable(self, rel: str) -> bool:
+        return rel in self.allow_edit or _any(self.allow_roots, rel)
 
 
 def _match(pattern: str, rel: str) -> bool:
@@ -186,20 +230,33 @@ def _any(patterns: tuple[str, ...], rel: str) -> bool:
     return any(_match(p, rel) for p in patterns)
 
 
-def make_rules(allow_edit, allow_new, frozen, pinned) -> Rules:
-    """核对名单：白名单和永不可改清单不许相交（相交就是写错了，不猜谁说了算）。"""
-    for name, value in (("ALLOW_EDIT", allow_edit), ("ALLOW_NEW", allow_new), ("FROZEN", frozen), ("PINNED", pinned)):
+def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), kinds=None) -> Rules:
+    """核对名单：白名单和核心清单不许相交（相交就是写错了，不猜谁说了算）。"""
+    for name, value in (("ALLOW_EDIT", allow_edit), ("ALLOW_NEW", allow_new), ("FROZEN", frozen), ("PINNED", pinned),
+                        ("ALLOW_ROOTS", allow_roots)):
         if not isinstance(value, tuple) or not all(isinstance(x, str) and x for x in value):
             raise RulesError(f"Kernel Line 的名单 {name} 要写成一组字符串字面量")
+    for root in allow_roots:
+        # 只认“一个顶层目录/”这种写法：写成 "" 或 "/"、带 * 的、多层的，都可能放开得比想的多。
+        if not re.fullmatch(r"[A-Za-z0-9_]+/", root) or _any(frozen, root):
+            raise RulesError(f"Kernel Line 的名单写错了：ALLOW_ROOTS 里的 {root!r} 要写成一个顶层目录（例如 kernel/），"
+                             "而且不能整个在核心清单里")
     for entry in allow_edit:
         if _any(frozen, entry) or "*" in entry or entry.endswith("/"):
-            raise RulesError(f"Kernel Line 的名单写错了：{entry} 在允许改的名单里，又在永不可改清单里"
+            raise RulesError(f"Kernel Line 的名单写错了：{entry} 在允许改的名单里，又在核心清单里"
                              "（或者不是一个写全的文件路径）")
     for pattern in allow_new:
         for f in frozen:
             if (f.endswith("/") and pattern.startswith(f)) or (not f.endswith("/") and _match(pattern, f)):
-                raise RulesError(f"Kernel Line 的名单写错了：允许新建的 {pattern} 和永不可改清单里的 {f} 重叠")
-    return Rules(tuple(allow_edit), tuple(allow_new), tuple(frozen), tuple(pinned))
+                raise RulesError(f"Kernel Line 的名单写错了：允许新建的 {pattern} 和核心清单里的 {f} 重叠")
+    kinds = {} if kinds is None else kinds
+    for kind, paths in kinds.items():
+        if kind not in ("gate", "credentials", "guard") or not isinstance(paths, tuple) \
+                or not all(isinstance(x, str) and x and _any(frozen, x) for x in paths):
+            raise RulesError(f"Kernel Line 的名单写错了：核心清单里分出来的 {kind} 一类要写成一组字符串字面量，"
+                             "而且每一项都得在核心清单里")
+    return Rules(tuple(allow_edit), tuple(allow_new), tuple(frozen), tuple(pinned), tuple(allow_roots),
+                 tuple((kind, tuple(kinds[kind])) for kind in ("gate", "credentials", "guard") if kind in kinds))
 
 
 def load_rules(kernel_root: Path) -> Rules:
@@ -212,7 +269,8 @@ def load_rules(kernel_root: Path) -> Rules:
     found = {}
     for node in tree.body:
         if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id in ("ALLOW_EDIT", "ALLOW_NEW", "FROZEN", "PINNED")):
+                and node.targets[0].id in ("ALLOW_EDIT", "ALLOW_NEW", "FROZEN", "PINNED", "ALLOW_ROOTS", "MIXED",
+                                           "CORE_GATE", "CORE_CREDENTIALS", "CORE_GUARD")):
             try:
                 found[node.targets[0].id] = ast.literal_eval(node.value)
             except ValueError:
@@ -220,10 +278,20 @@ def load_rules(kernel_root: Path) -> Rules:
     for name in ("ALLOW_EDIT", "ALLOW_NEW", "FROZEN", "PINNED"):
         if name not in found:
             raise RulesError(f"这份 Kernel 的 Kernel Line 名单里没有 {name}（{source}）")
-    return make_rules(found["ALLOW_EDIT"], found["ALLOW_NEW"], found["FROZEN"], found["PINNED"])
+    # 这份名单里有这一版代码不认的写法（“一个文件只放开一部分”试过、撤掉了）：不放行，而不是当它不存在——
+    # 当它不存在，那个文件就成了整个放开。
+    if "MIXED" in found:
+        raise RulesError(f"这份 Kernel 的 Kernel Line 名单里有 MIXED，这一版把关不认这种写法（{source}）")
+    # ALLOW_ROOTS 是 2026-12-10 放宽时加的：更早的 Kernel 没有，按“没有”算（只有 ALLOW_EDIT 里的可以改）。
+    # 核心清单里分出来的三类：更早的 Kernel 没有。那样的 Kernel 也没有核心档，用不到。
+    kinds = {kind: found[name] for kind, name in (("gate", "CORE_GATE"), ("credentials", "CORE_CREDENTIALS"),
+                                                  ("guard", "CORE_GUARD")) if name in found}
+    return make_rules(found["ALLOW_EDIT"], found["ALLOW_NEW"], found["FROZEN"], found["PINNED"],
+                      found.get("ALLOW_ROOTS", ()), kinds)
 
 
-RULES = make_rules(ALLOW_EDIT, ALLOW_NEW, FROZEN, PINNED)  # 写错了，这个模块就导入不了
+RULES = make_rules(ALLOW_EDIT, ALLOW_NEW, FROZEN, PINNED, ALLOW_ROOTS,
+                   {"gate": CORE_GATE, "credentials": CORE_CREDENTIALS, "guard": CORE_GUARD})  # 写错了，这个模块就导入不了
 
 LINK = "link"
 EMPTY = "empty-dir"  # 空目录（或里面只有缓存）：键是路径加一个 /。一个文件都不多，树却不一样了，所以也记
@@ -276,24 +344,45 @@ def _noise(name: str) -> bool:
     return any(fnmatch.fnmatch(name, pat) for pat in ownership.NOISE)
 
 
-def verdict(rel: str, in_base: bool, rules: Rules) -> str:
-    """动 rel 这个路径行不行。行返回空串，不行返回原因。in_base：基线里有没有它（改、删）还是没有（新建）。"""
-    if _any(rules.frozen, rel):
-        return "在永不可经 Kernel Line 改的清单里（只能由 SIA 之外的会话改、用户本人批准）"
+NOT_YET = "这一类还没有接进核心档"
+
+
+def verdict(rel: str, in_base: bool, rules: Rules, core: bool = False) -> str:
+    """动 rel 这个路径行不行。行返回空串，不行返回原因。in_base：基线里有没有它（改、删）还是没有（新建）。
+    core：核心档开着没有（内核配置 kernel_line.core_tier）。开着时，核心清单里“其他核心”一类的现有文件可以改
+    （整个候选因此要多过一道核心复审，kernel_flow）；关口、凭据、看护三类照旧不收。"""
+    kind = rules.kind_of(rel)
+    if kind and core:
+        if kind != "core":
+            return (f"在核心清单的“{KIND_PLAIN[kind]}”一类里：{NOT_YET}（它要多一道专门的保护，还没有做，见 ADR-0023），"
+                    "现在不能经 Kernel Line 改")
+        if not in_base:
+            return "核心清单管着的位置上不许新建文件（核心档只许改现有的核心文件）"
+        return ""
+    if kind:
+        return "在核心清单里：核心档没有打开，现在不能经 Kernel Line 改（核心档要多过一道独立复审；打开它是放宽权限，由人在内核配置里写 kernel_line.core_tier，见 ADR-0023）"
     if not ownership.is_kernel(rel):
         return "归 SIA 可改部分：一次 Run 要么走 Kernel Line，要么走 SIA Line，两种路径不能混在一个候选里"
     if in_base:
         if _any(rules.pinned, rel):
             return "是现有的测试、夹具或假件，必须逐字节不变（只许新加测试文件）"
-        if rel in rules.allow_edit:
+        if rules.editable(rel):
             return ""
-        return "不在 Kernel Line 允许改的名单里"
+        return ("不在 Kernel Line 允许改的范围里（只许改 " + "、".join(rules.allow_roots + rules.allow_edit)
+                + " 里现有的、不在核心清单里的文件）")
     if _any(rules.allow_new, rel):
         return ""
-    return "不在 Kernel Line 允许新建的名单里（现在只许新建 " + "、".join(rules.allow_new) + "）"
+    return ("不在 Kernel Line 允许新建的名单里（现在只许新建 " + "、".join(rules.allow_new)
+            + "；测试怎么写见 tests/added/README.md）")
 
 
-def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
+def touched_core(base: Path, candidate: Path, rules: Rules) -> list[str]:
+    """候选动了（改、删、新建）核心清单里的哪些路径。只要有一个，整个候选算核心档。"""
+    old, new = files(base), files(candidate)
+    return sorted(rel for rel in set(old) | set(new) if old.get(rel) != new.get(rel) and rules.kind_of(rel))
+
+
+def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = False) -> list[str]:
     """静态把关。通过返回空列表，否则返回大白话的问题，一条一项。
 
     base：正在运行的那份 Kernel 的完整文件树（存储副本）；candidate：候选的完整文件树。
@@ -325,19 +414,21 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
         if new.get(rel) == SPECIAL:
             problems.append(f"{rel}：不是普通文件（管道、套接字之类），Kernel Line 不收")
             continue
-        why = verdict(rel, rel in old, rules)
+        why = verdict(rel, rel in old, rules, core)
         if why:
             problems.append(f"{'删掉了' if rel not in new else '改了' if rel in old else '新建了'} {rel}：{why}")
         elif rel not in new:
             problems.append(f"删掉了 {rel}：Kernel Line 不许删文件")
         else:
-            problems += _content_problems(rel, base / rel if rel in old else None, candidate / rel)
+            problems += _content_problems(rel, base / rel if rel in old else None, candidate / rel,
+                                          in_core=bool(rules.kind_of(rel)))
     if not problems:  # 批准人要把完整的差异读完：多到读不过来就不收，而不是截掉一段
-        lines = review_lines(base, candidate)
-        if len(lines) > MAX_REVIEW_LINES:
-            problems.append(f"改动太大，人读不过来：差异加新文件全文有 {len(lines)} 行，上限 {MAX_REVIEW_LINES} 行。拆成几次做")
+        in_core = tuple(touched_core(base, candidate, rules)) if core else ()
+        lines, cap = review_lines(base, candidate, in_core), MAX_CORE_REVIEW_LINES if in_core else MAX_REVIEW_LINES
+        if len(lines) > cap:
+            problems.append(f"改动太大，人读不过来：给批准人读的有 {len(lines)} 行，上限 {cap} 行。拆成几次做")
         # 按给人看时的样子算长度（< 和 & 会展开、看不见的字符会写成 \\x..）：显示不全的不给批，也不截。
-        long = wide_lines(base, candidate)
+        long = wide_lines(base, candidate, in_core)
         if long:
             problems.append(f"有 {len(long)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 格，中文字占两格），显示不全的不给批："
                             + clean(long[0][:60], False) + "…")
@@ -409,18 +500,32 @@ _LITERAL_TOKENS = tuple(getattr(tokenize, name) for name in ("STRING", "COMMENT"
                         if hasattr(tokenize, name))
 
 
-def _visibility_problems(rel: str, text: str) -> list[str]:
+def _new_lines(old_text: str, new_text: str) -> set[int]:
+    """new_text 里这次新写的行（行号从 1 起）：和 old_text 按行比，改过的、插进来的都算；挪了地方的也算新写的。"""
+    import difflib
+    matcher = difflib.SequenceMatcher(None, old_text.split("\n"), new_text.split("\n"), autojunk=False)
+    return {n + 1 for tag, _, _, j1, j2 in matcher.get_opcodes() if tag in ("replace", "insert") for n in range(j1, j2)}
+
+
+def _visibility_problems(rel: str, text: str, was: str | None = None) -> list[str]:
     """给人读的代码里不许有读不出来的东西：
     - 字符串和注释之外不许有非 ASCII 字符（长得一样的外文字母当标识符，人分不清）；
-    - 任何地方不许有看不见的字符（零宽、改方向、控制字符、回车、怪空格）。中文这类看得见的字，在字符串和注释里照常。"""
+    - 任何地方不许有看不见的字符（零宽、改方向、控制字符、回车、怪空格）。中文这类看得见的字，在字符串和注释里照常。
+    was 不是 None（只有核心文件这样调）：只查这次新写的行。现有的核心文件里本来就有白名单之外的字符（箭头、方括号），
+    整份都查的话一行也改不了；放开档的文件照旧整份查。"""
     out = []
+    fresh = None if was is None else _new_lines(was, text)
     for n, line in enumerate(text.split("\n"), 1):
+        if fresh is not None and n not in fresh:
+            continue
         bad = sorted({c for c in line if not _allowed(c)})
         if bad:
             out.append(f"{rel}:{n} 有不在许可范围里的字符（{'、'.join(_codepoint(c) for c in bad[:5])}）：只许 ASCII、中文字"
                        "和常用中文标点；看不见的、长得像别的字的，在字符串和注释里也不收")
     try:
         for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if fresh is not None and not (set(range(tok.start[0], tok.end[0] + 1)) & fresh):
+                continue
             if tok.type not in _LITERAL_TOKENS and not tok.string.isascii():
                 out.append(f"{rel}:{tok.start[0]} 字符串和注释之外有非 ASCII 字符（{clean(tok.string[:30])}）："
                            "标识符、运算符只能用 ASCII，长得一样的外文字母人分不清")
@@ -429,20 +534,139 @@ def _visibility_problems(rel: str, text: str) -> list[str]:
     return out[:10]
 
 
-def review_lines(base: Path, candidate: Path) -> list[str]:
+def review_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[str]:
     """给批准人读的差异，一行一条（没有清洗过）：改了的文件是完整的按行差异，新加的文件是全文。
-    由 Kernel 自己从两棵树算出来，不听实例怎么说。读不成文本的文件只记一行。"""
-    return [line for _, line in _review_rows(base, candidate)]
+    由 Kernel 自己从两棵树算出来，不听实例怎么说。读不成文本的文件只记一行。
+    in_core：核心档里动了的核心文件（touched_core）。这些文件不列改后的全文（多数太长），改成列：
+    完整的差异、每个动了的定义改前和改后的全文、Kernel 算出来的“动了哪些定义、多了哪些顶层语句和导入”（_core_rows）。"""
+    return [line for _, line in _review_rows(base, candidate, in_core)]
 
 
-def wide_lines(base: Path, candidate: Path) -> list[str]:
+def wide_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[str]:
     """给批准人读的那些行里，内容显示出来超过行长上限的。前缀（差异行的 “+”“-”“ ” 一格、全文的行号几格）
     不算进内容，按实际的前缀宽度扣，不多给。"""
-    return [line for prefix, line in _review_rows(base, candidate)
+    return [line for prefix, line in _review_rows(base, candidate, in_core)
             if width(clean(line)) - prefix > MAX_REVIEW_LINE_CHARS]
 
 
-def _review_rows(base: Path, candidate: Path) -> list[tuple[int, str]]:
+def units(text: str) -> list[tuple[str, int, int, str]] | None:
+    """一份源码拆成一条一条：（名字, 第一行, 最后一行, 原文）。最外层的每条语句是一条；class 再往里拆一层，
+    它的每个成员各是一条（名字写成 `类.成员`），class 那一行（基类、修饰符）自己也是一条（名字是类名）。
+    没有名字的语句（裸的调用、if、for……）名字是空串。读不懂返回 None。"""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    lines = text.split("\n")
+
+    def one(stmt: ast.stmt, prefix: str = "") -> tuple[str, int, int, str]:
+        first = min([stmt.lineno] + [d.lineno for d in getattr(stmt, "decorator_list", [])])
+        names = sorted({n for node in ([stmt] if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                                       else ast.walk(stmt)) for n in _bound_names(node)}
+                       if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                       else {stmt.name})
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            names = ["导入 " + "、".join(a.name + (f" as {a.asname}" if a.asname else "") for a in stmt.names)
+                     + (f"（从 {'.' * stmt.level}{stmt.module or ''}）" if isinstance(stmt, ast.ImportFrom) else "")]
+        return prefix + "、".join(names), first, stmt.end_lineno, "\n".join(lines[first - 1:stmt.end_lineno])
+
+    out = []
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ClassDef) and stmt.body:
+            first = min([stmt.lineno] + [d.lineno for d in stmt.decorator_list])
+            head_end = min([b.lineno] + [d.lineno for d in getattr(b, "decorator_list", [])] for b in stmt.body[:1])[0] - 1
+            head_end = max(head_end, first)
+            out.append((stmt.name, first, head_end, "\n".join(lines[first - 1:head_end])))
+            out += [one(member, stmt.name + ".") for member in stmt.body]
+        else:
+            out.append(one(stmt))
+    return out
+
+
+def changed_units(was: str, now: str) -> tuple[list, list, list] | None:
+    """（改了的, 新加的, 去掉的）。改了的：[(名字, 改前那一条, 改后那一条)]；新加的、去掉的：[那一条]。
+    每一条是 units 的一项。名字相同、原文不同算改了；没有名字的按原文认。读不懂返回 None。"""
+    old, new = units(was), units(now)
+    if old is None or new is None:
+        return None
+    left = Counter(u[3] for u in old)
+    fresh = []
+    for u in new:
+        if left[u[3]] > 0:
+            left[u[3]] -= 1
+        else:
+            fresh.append(u)
+    kept = Counter(u[3] for u in new)
+    gone = []
+    for u in old:
+        if kept[u[3]] > 0:
+            kept[u[3]] -= 1
+        else:
+            gone.append(u)
+    changed, added = [], []
+    for u in fresh:
+        before = next((g for g in gone if g[0] and g[0] == u[0]), None)
+        if before is not None:
+            gone.remove(before)
+            changed.append((u[0], before, u))
+        else:
+            added.append(u)
+    return changed, added, gone
+
+
+def shape_notes(rel: str, was: str, now: str) -> list[str]:
+    """形状检查在一个核心文件上看到的东西（新的导入、危险名字、新的属性名……）。核心档里不因此拒绝，
+    原样列给核心复审和批准人。读不懂返回空表（那样的文件 gate 已经拒了）。"""
+    try:
+        return _growth(rel, _marks(ast.parse(was)), _marks(ast.parse(now)))
+    except (SyntaxError, ValueError):
+        return []
+
+
+def _numbered(u: tuple[str, int, int, str]) -> list[tuple[int, str]]:
+    rows = []
+    for n, line in enumerate(u[3].split("\n"), u[1]):
+        number = f"{n:4d}| "
+        rows.append((len(number), number + line))
+    return rows
+
+
+def _core_rows(rel: str, was: str, now: str) -> list[tuple[int, str]]:
+    """一个动了的核心文件，差异之后给批准人读的东西。"""
+    name = show(rel)
+    if not rel.endswith(".py"):
+        rows = [(0, f"=== 改后的全文 {name}（带行号） ===")]
+        return rows + _numbered(("", 1, 0, now))
+    found = changed_units(was, now)
+    if found is None:
+        return [(0, f"=== {name}：读不懂，列不出动了哪些定义 ===")]
+    changed, added, gone = found
+
+    def label(u) -> str:
+        return u[0] or f"（没有名字的语句，第 {u[1]} 行）"
+
+    rows = [(0, f"=== {name}：Kernel 算出来的改动清单 ==="),
+            (0, "改了的定义：" + ("、".join(c[0] for c in changed) or "没有")),
+            (0, "新加的定义、顶层语句、导入：" + ("、".join(label(u) for u in added) or "没有")),
+            (0, "去掉的：" + ("、".join(label(u) for u in gone) or "没有"))]
+    notes = shape_notes(rel, was, now)
+    rows.append((0, "形状检查看到的（核心档里不因此拒绝，请判断）：" + ("没有" if not notes else "")))
+    rows += [(2, "- " + n.split("。形状检查不收")[0]) for n in notes]
+    for cname, before, after in changed:
+        rows.append((0, f"--- {name} 的 {cname}：改前（第 {before[1]} 到 {before[2]} 行） ---"))
+        rows += _numbered(before)
+        rows.append((0, f"--- {name} 的 {cname}：改后（第 {after[1]} 到 {after[2]} 行） ---"))
+        rows += _numbered(after)
+    for u in added:
+        rows.append((0, f"--- {name} 新加的 {label(u)}（第 {u[1]} 到 {u[2]} 行） ---"))
+        rows += _numbered(u)
+    for u in gone:
+        rows.append((0, f"--- {name} 去掉的 {label(u)}（改前第 {u[1]} 到 {u[2]} 行） ---"))
+        rows += _numbered(u)
+    return rows
+
+
+def _review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[tuple[int, str]]:
     """review_lines 的每一行，连同它前缀占几格：（前缀宽度, 整行）。"""
     import difflib
     old, new = files(base), files(candidate)
@@ -467,7 +691,9 @@ def _review_rows(base: Path, candidate: Path) -> list[tuple[int, str]]:
                 out.append((0, "（字没变，变的只是文件末尾的换行）"))
             diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
             out += [(0 if line.startswith("@@") else 1, line) for line in diff]
-            if rel in old and rel in new:  # 改了的文件再给改后的全文（带行号）：只看差异看不出上下文
+            if rel in in_core and rel in old and rel in new:
+                out += _core_rows(rel, "\n".join(was), "\n".join(now))
+            elif rel in old and rel in new:  # 改了的文件再给改后的全文（带行号）：只看差异看不出上下文
                 out.append((0, f"=== 改后的全文 {show(rel)}（带行号） ==="))
                 for n, line in enumerate(now, 1):
                     number = f"{n:4d}| "
@@ -482,7 +708,7 @@ def review_text(base: Path, candidate: Path) -> str:
     return "\n".join(clean(line) for line in review_lines(base, candidate))
 
 
-def _layout_problems(rel: str, old_text: str, new_text: str, tree: ast.AST) -> list[str]:
+def _layout_problems(rel: str, old_text: str, new_text: str, tree: ast.AST, only_new: bool = False) -> list[str]:
     """这次新写的行里，把东西藏到读的人看不到的地方的几种写法：
     - 开头的空格太多、缩进之外连着 4 个以上的空格（后面的东西在不换行的代码块里被推出视野；制表符整份文件都不许）；
       字符串里的也算，简单为先。只管这次新写的行，原来就有的对齐注释不挡路；
@@ -500,18 +726,24 @@ def _layout_problems(rel: str, old_text: str, new_text: str, tree: ast.AST) -> l
                 if " " * (MAX_INNER_SPACES + 1) in rest:
                     out.append(f"{rel}:{n + 1} 缩进之外连着的空格超过 {MAX_INNER_SPACES} 个："
                                "后面的东西会被推到看不见的地方，不收")
+    fresh = _new_lines(old_text, new_text) if only_new else set()
     for node in ast.walk(tree):
         for field in ("body", "orelse", "finalbody"):
             block = getattr(node, field, None)
             block = [x for x in block if isinstance(x, ast.stmt)] if isinstance(block, list) else []
             for before, after in zip(block, block[1:]):
+                if only_new and after.lineno not in fresh:
+                    continue
                 if after.lineno <= (before.end_lineno or before.lineno):  # 同一块里两条语句落在同一行：只能是分号
                     out.append(f"{rel}:{after.lineno} 一行里用分号隔开了几条语句：一行只写一条，不收")
     return out[:10]
 
 
-def _content_problems(rel: str, old: Path | None, new: Path) -> list[str]:
-    """一个允许动的文件，内容上的问题。old 是 None 表示新建的。"""
+def _content_problems(rel: str, old: Path | None, new: Path, in_core: bool = False) -> list[str]:
+    """一个允许动的文件，内容上的问题。old 是 None 表示新建的。
+    in_core：这是核心档里的一个核心文件。对它不做形状检查（“只能照原来已有的写法改”会把大部分正当的核心改动挡掉）：
+    形状检查看到的东西改成列给核心复审和批准人看（shape_notes），由他们判；看不见的字符、藏东西的排版照查，
+    但只查这次新写的行（现有的核心文件里本来就有白名单之外的字符）。"""
     data = new.read_bytes()
     if len(data) > MAX_FILE_BYTES:
         return [f"{rel}：太大（{len(data)} 字节，上限 {MAX_FILE_BYTES}）"]
@@ -530,20 +762,22 @@ def _content_problems(rel: str, old: Path | None, new: Path) -> list[str]:
         tree = ast.parse(text)
     except (SyntaxError, ValueError) as e:
         return [f"{rel}：源码读不懂（{e.__class__.__name__}：{e}）"]
-    unseen = _visibility_problems(rel, text)
-    if unseen:
-        return unseen
     try:
         was = old.read_text(encoding="utf-8") if old is not None else ""
     except (OSError, UnicodeDecodeError):
         was = ""
-    hidden = _layout_problems(rel, was, text, tree)
+    if in_core and (old is None or not was):
+        return [f"{rel}：正在运行的那一份读不了，没法和它比，所以不放行"]
+    unseen = _visibility_problems(rel, text, was if in_core else None)
+    if unseen:
+        return unseen
+    hidden = _layout_problems(rel, was, text, tree, only_new=in_core)
     if hidden:
         return hidden
     if old is None:
-        return [f"{rel}:{line} 导入了 {name}：新加的测试只能导入 Python 标准库、kernel 和 tests"
-                for name, line in _top_imports(tree)
-                if name not in sys.stdlib_module_names and name not in TEST_MAY_IMPORT]
+        return _new_test_problems(rel, tree)
+    if in_core:
+        return []
     try:
         before = _marks(ast.parse(old.read_text(encoding="utf-8")))
     except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
@@ -551,13 +785,25 @@ def _content_problems(rel: str, old: Path | None, new: Path) -> list[str]:
     return _growth(rel, before, _marks(tree))
 
 
-def _top_imports(tree: ast.AST):
+def _new_test_problems(rel: str, tree: ast.Module) -> list[str]:
+    """新加的测试文件（tests/added/ 下的）：只查导入——标准库、kernel、guard、tests 之外的不收，相对导入和 `import *` 不收。
+
+    别的不查。这不是因为测试里写什么都安全，而是因为安全不靠这里：这些文件只在外层沙箱里运行
+    （kernel_flow 的检查、bin/test --added），沙箱外没有任何东西导入它们。"""
+    out: list[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                yield alias.name.split(".")[0], node.lineno
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            yield node.module.split(".")[0], node.lineno
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        if isinstance(node, ast.ImportFrom) and (node.level or any(a.name == "*" for a in node.names)):
+            out.append(f"{rel}:{node.lineno} 相对导入、`import *` 不收：新加的测试只能按全名导入")
+            continue
+        names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+        for name in names:
+            top = name.split(".")[0]
+            if top not in sys.stdlib_module_names and top not in TEST_MAY_IMPORT:
+                out.append(f"{rel}:{node.lineno} 导入了 {name}：新加的测试只能导入 Python 标准库、kernel、guard、tests"
+                           "（写法见 tests/added/README.md）")
+    return out[:10]
 
 
 def _root_name(node: ast.AST) -> str | None:
