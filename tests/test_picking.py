@@ -63,6 +63,12 @@ class Home(ParallelHome):
         cfg["agent"]["behaviors"]["reviewer"]["when_prompt"] = {"【选活】": pick}
         f.write_text(json.dumps(cfg, ensure_ascii=False))
 
+    def set_picking(self, **changes) -> None:
+        f = self.kernel / "config.json"
+        cfg = json.loads(f.read_text())
+        cfg["picking"].update(changes)
+        f.write_text(json.dumps(cfg, ensure_ascii=False))
+
     def picking_runs(self) -> list[dict]:
         return [a for a in self.attempts() if a.get("kind") == "picking"]
 
@@ -82,10 +88,11 @@ class Case(unittest.TestCase):
         self.home = Home()
         self.addCleanup(self.home.cleanup)
 
-    def serve(self, expect: int = 0):
+    def serve(self, expect: int | None = 0):
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
-        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        if expect is not None:
+            self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
         return r
 
     def status(self) -> str:
@@ -389,7 +396,13 @@ class AfterTheRehearsal(Case):
                            {"ask": "名字默认叫什么？"}]}
         self.home.setup_picking(picker(), implementers={1: doing}, decision=CLI)
         n = self.home.file_and_approve(title="给 hello 命令加一个 --name 参数")
-        self.serve(expect=3)  # 第 1 次 Run 改了文件之后停下等决定方；队列空了，起选活 Run
+        # 先关着选活跑：第 1 次 Run 改了文件之后停下等决定方。不这样，选活会在它还没改文件时就起
+        # （另一个工位空着、队列空了），材料里就没有那个文件（偶发失败，PR #414 上重试过一次）。
+        self.home.set_picking(enabled=False)
+        self.serve(expect=3)
+        self.assertEqual(self.home.picking_runs(), [])
+        self.home.set_picking(enabled=True)
+        self.serve(expect=3)  # 队列空了，起选活 Run
         runs = self.home.picking_runs()
         self.assertEqual(len(runs), 2)  # 连着两轮没草稿就停
         text = (Path(runs[-1]["workspace"]) / "review" / "planning" / "in-progress.md").read_text()
@@ -579,6 +592,20 @@ class LiteralHitsAreKept(Case):
         self.assertIn("完整仓库里删掉整个 docs/research/ 时应报不满足", "".join(h["sentence"] for h in r["screen_hits"]))
         self.assertIn("字面命中：「删」在", self.status())
         self.assertTrue(self.home.events("screen_hit"))
+
+
+class ProgramErrorsAreNotEmptyRounds(Case):
+    def test_rounds_that_failed_because_the_program_errored_do_not_pause_picking(self):
+        """正式运行 a-0214、a-0215：Codex 报错（workspace routing discovery failed）的两轮被当成空轮，把选活停了。
+        程序报错已经计入按程序分开的连续失败，不再算空轮。"""
+        self.home.setup_picking(picker(error=True))
+        self.serve(expect=None)
+        runs = self.home.picking_runs()
+        self.assertGreaterEqual(len(runs), 2)
+        self.assertTrue(all(a["status"] == "failed" for a in runs))
+        gates = [e["gate"] for e in self.home.events("dispatch_paused") if e["program"] == "picking"]
+        self.assertNotIn("picking-empty", gates)
+        self.assertNotIn("SIA 暂停自己选活", self.status())
 
 
 class SameLimitsAsAnyRun(Case):
