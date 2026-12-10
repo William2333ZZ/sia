@@ -374,6 +374,18 @@ def _kill_group(pgid, born=None) -> None:
             pass
 
 
+def _signal(running: dict, sig) -> bool:
+    """给这一轮的进程发信号。每次发之前都重新核对它还是记下的那一个（号码加起的时刻）：号码被别的进程
+    重用了就不发。返回发没发出去。"""
+    if not _is(running.get("pid"), running.get("born")):
+        return False
+    try:
+        os.kill(running["pid"], sig)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
 GONE = "这一轮的进程意外退出了（详情见过程记录里的 worker.log）"
 LEFT_OVER = "这一轮的记录是之前的派活进程留下的，对应的进程已经不在了，内核清掉了这条记录"
 
@@ -415,7 +427,7 @@ class Watch:
 
     def _gone(self, running: dict) -> str:
         """状态里记着的这一轮，进程是不是已经不在了；不在返回原因（大白话），还在返回空串。"""
-        pid, mark = running.get("pid"), (running.get("round"), running.get("pid"))
+        pid, mark = running.get("pid"), (running.get("round"), running.get("pid"), running.get("born"))
         if not isinstance(pid, int) or isinstance(pid, bool) or not running.get("born"):
             return LEFT_OVER  # 没记下进程：只有改坏了的、或更早版本留下的记录才会这样
         if not _alive(pid):
@@ -445,11 +457,8 @@ class Watch:
             if not why and age > limit:
                 # 这一轮自己的时限没管住它（内核这一头卡住了）：派活进程直接结束它，不让它一直挂着。
                 _kill_group(running.get("agent_pgid"), running.get("agent_born"))
-                try:
-                    os.kill(running["pid"], signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                why = f"这一轮跑了 {duration(age)}，超过了内核给一轮的时限（{duration(limit)}），内核直接结束了它"
+                why = (f"这一轮跑了 {duration(age)}，超过了内核给一轮的时限（{duration(limit)}），内核直接结束了它"
+                       if _signal(running, signal.SIGKILL) else LEFT_OVER)
             if not why:
                 self.in_flight, self.pid = True, running["pid"]
                 return "running"
@@ -494,10 +503,11 @@ class Watch:
             with open(log_dir / "worker.log", "w") as log:
                 proc = subprocess.Popen([sys.executable, "-I", "-c", BOOT, str(REPO), str(k.home), round_id, given],
                                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+            born = _born(proc.pid)
             st.update(next=n + 1, last_started=time.time(),
                       running={"round": round_id, "started": now(), "started_at": time.time(), "things": seen.things,
-                               "pid": proc.pid, "born": _born(proc.pid)})
-            self.in_flight, self.pid, self.known = True, proc.pid, (round_id, proc.pid)
+                               "pid": proc.pid, "born": born})
+            self.in_flight, self.pid, self.known = True, proc.pid, (round_id, proc.pid, born)
             filelock.replace_text(f, json.dumps(st, ensure_ascii=False, indent=1))
 
     def _wind_down(self) -> str:
@@ -509,15 +519,17 @@ class Watch:
         if why:
             _crashed(k, running, why, stopped=why == GONE)
             return ""
+        sent = True
         if not self.asked_to_stop:
             self.asked_to_stop = time.monotonic()
-            os.kill(running["pid"], signal.SIGTERM)  # 它的总控照叫停处理：结束实例，记一条，退出
+            sent = _signal(running, signal.SIGTERM)  # 它的总控照叫停处理：结束实例，记一条，退出
         elif time.monotonic() - self.asked_to_stop > STOP_GRACE_SECONDS:
             _kill_group(running.get("agent_pgid"), running.get("agent_born"))
-            try:
-                os.kill(running["pid"], signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            sent = _signal(running, signal.SIGKILL)
+        if not sent:  # 发之前核对：已经不是记下的那个进程了。清掉记录，不让它卡在这里
+            self.known = None
+            _crashed(k, running, LEFT_OVER)
+            return ""
         return "running"
 
 
@@ -786,12 +798,14 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path) ->
         note = "（没有。）"
     approvals = workflow_host.Items(k.kernel_dir).load()
     closed_before = set(st.get("closed") or [])
+    never_closed = {(e.get("attempt"), e.get("issue")) for e in _events(k, ("settle_failed",))}
     for i in issues[:80]:
         n = i["number"]
         why_not = _issue_problem(i, approvals.get(str(n), {}), attempts, closed_before)
-        done_by = [a["id"] for a in attempts if run_did(a, n) and a["status"] == "succeeded" and a["id"] in installed]
+        done_by = [a["id"] for a in attempts if run_did(a, n) and a["status"] == "succeeded" and a["id"] in installed
+                   and (a["id"], n) in never_closed]
         if not why_not and not done_by:
-            why_not = "没有换上了新版本的 Run 做的是它"
+            why_not = "没有“换上了新版本、收尾时却没能关掉它”的 Run（做完时关过、后来又开着的，是有人重开的）"
         lines.append(f"- #{n} {said(i['title'], 100)}（标签：{clean('、'.join(i['labels']), 200) or '无'}）："
                      + (f"做它的 {'、'.join(done_by)} 已经换上新版本，单却还开着——你可以提议关掉（依据就写这几次 Run）"
                         if not why_not else f"不归你关：{why_not}"))
@@ -836,6 +850,10 @@ def _issue_problem(issue: dict, rec: dict, attempts: list[dict], closed_before=(
         return "它已经关了"
     if n in closed_before:
         return "看护 Agent 关过它一次，之后它被重新打开了：有人不同意，由人决定"
+    if "state_reason" not in issue or "closed_at" not in issue:
+        return "查不到它以前有没有关过（GitHub 没给），由人决定"
+    if issue["state_reason"] or issue["closed_at"]:
+        return "它以前关过、又被重新打开了：有人不同意，由人决定"
     if _project_of(issue.get("labels"), rec) is not None:
         return "它是外部项目的工作项（ADR-0025），项目的事都留给人"
     busy = next((a for a in attempts if run_did(a, n) and workflow_host.unfinished(a)), None)
@@ -963,6 +981,12 @@ def check(k, cfg, p: dict) -> str:
             if not run_did(by_id[run], target):
                 return (f"依据里的 {run} 和 #{target} 对不上：它做的不是这一张"
                         "（重复的单、别的 Run 顺带做完的单，都由人来关）")
+        # 内核自己的记录也要说“这张单从来没关上过”：做它的 Run 收尾时关单失败（settle_failed）。
+        # 没有这条记录，就是收尾时内核已经关过它——现在开着是有人重开的，不归看护再关。
+        failed = {(e.get("attempt"), e.get("issue")) for e in _events(k, ("settle_failed",))}
+        if not any((run, target) in failed for run in p["evidence"]):
+            return (f"内核的记录里，#{target} 在做完时已经关掉过；它现在开着是后来有人重新打开的："
+                    "有人不同意，由人决定")
         return ""
     if action == "approve_order":
         dm = _dm(k)
@@ -982,8 +1006,25 @@ def order_issue(item: dict) -> int | None:
 
 
 def item_digest(issue: dict) -> str:
-    """一张工作项的标题和正文的指纹：筛查的是哪一份，锁定时就认哪一份。"""
-    return hashlib.sha256(f"{issue.get('title', '')}\0{issue.get('body', '')}".encode()).hexdigest()
+    """一张工作项的标题、正文、指向项目的标签的指纹：筛查的是哪一份，锁定时就认哪一份。"""
+    return hashlib.sha256(json.dumps([issue.get("title", ""), issue.get("body", ""), project_labels(issue)],
+                                     ensure_ascii=False).encode()).hexdigest()
+
+
+def project_labels(issue: dict) -> list[str]:
+    return sorted(str(x) for x in issue.get("labels") or [] if str(x).startswith(projects.LABEL_PREFIX))
+
+
+def screened_body(content: str, n: int, title: str) -> str | None:
+    """待办里那一份（选活写的：第一行 "#N 标题"，一行“为什么要你批准”，可能有一行选活的说明，空一行，然后是
+    整份正文）里的正文。开头不是这个样子就返回 None。"""
+    lines = str(content).split("\n")
+    if len(lines) < 3 or lines[0] != f"#{n} {title}" or not lines[1].startswith("为什么要你批准："):
+        return None
+    at = 3 if lines[2].startswith("选活这一轮自己的说明：") else 2
+    if len(lines) <= at or lines[at] != "":
+        return None
+    return "\n".join(lines[at + 1:])
 
 
 def _order_live(k, item: dict) -> tuple[dict | None, str]:
@@ -1000,11 +1041,11 @@ def _order_live(k, item: dict) -> tuple[dict | None, str]:
         return None, f"#{n} 这张工作项不存在或已经关了"
     if _project_of(issue.get("labels"), workflow_host.Items(k.kernel_dir).get(n)) is not None:
         return None, f"#{n} 是外部项目的工作项（ADR-0025），项目的事都留给人"
-    content = str(item.get("content", ""))
-    if not content.startswith(f"#{n} {issue['title']}\n") or not content.endswith("\n" + issue["body"]):
+    if screened_body(item.get("content", ""), n, issue["title"]) != issue["body"]:  # 标题和整份正文，逐字
         return None, (f"#{n} 在 GitHub 上的标题或正文，和待办里内核筛查过的那一份不一样了"
                       "（批准后锁定的是 GitHub 上的那一份）：由人批准")
-    return issue, ""
+    why = order_problem({"content": issue["body"]})  # GitHub 上的这一份本身也过一遍筛查
+    return (None, why) if why else (issue, "")
 
 
 def screened(k, key) -> str | None:

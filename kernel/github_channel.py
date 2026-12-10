@@ -126,7 +126,7 @@ class FakeGitHub:
         data["next"] = n + 1
         data["issues"][str(n)] = {"number": n, "title": title, "body": body, "labels": list(labels),
                                   "state": "open", "blocked_by": [int(b) for b in blocked_by],
-                                  "comments": []}
+                                  "comments": [], "closed_at": None, "state_reason": None}
         self._write(data)
         return n
 

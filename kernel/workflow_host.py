@@ -184,8 +184,8 @@ def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None, note: str = 
     issue = gh.get_issue(n)
     if expect is not None:
         from kernel import keeper
-        if issue is None or keeper.item_digest(issue) != expect:
-            raise ItemChanged(f"#{n} 的标题或正文在看护 Agent 代批之后被改过，内核没有锁定它")
+        if issue is None or keeper.item_digest(issue) != expect or keeper.project_labels(issue):
+            raise ItemChanged(f"#{n} 的标题、正文或指向项目的标签在看护 Agent 代批之后被改过，内核没有锁定它")
     body = with_note(issue["body"], note, by)
     if body != issue["body"]:
         gh.edit_body(n, body)

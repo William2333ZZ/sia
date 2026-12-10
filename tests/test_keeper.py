@@ -329,8 +329,14 @@ class Resume(Case):
 
 class CloseIssue(Case):
     def reopen(self, n: int) -> None:
+        """有人在 GitHub 上把它重新打开了（GitHub 留着“它关过”的痕迹）。"""
         data = self.home.gh._load()
-        data["issues"][str(n)]["state"] = "open"
+        data["issues"][str(n)].update(state="open", state_reason="reopened")
+        self.home.gh._write(data)
+
+    def close_fails(self, times: int) -> None:
+        data = self.home.gh._load()
+        data["fail"] = {"close": times} if times else {}
         self.home.gh._write(data)
 
     def test_only_an_item_its_own_installed_run_finished_is_closed_and_everything_else_is_refused(self):
@@ -339,19 +345,19 @@ class CloseIssue(Case):
         self.config(pause_after_failures=1)
         done = self.home.file_and_approve(title="加 one.py",
                                           body=f"验收条件：有 one.py。注意：不要碰 #{p0}，那是另一件事，还没做。")
-        self.serve()                                              # a-0001 换上了新版本
+        self.close_fails(-1)                                      # GitHub 关单一直不成
+        self.serve()                                              # a-0001 换上了新版本，单没关掉（批准已撤下）
         self.home.file_and_approve(title="会失败的", body="验收条件：做不成。")
         self.serve()                                              # a-0002 没做成，假 Claude 暂停派活
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded", "failed"])
-        # 做完的那一张在 GitHub 上还开着（收尾时没关掉，批准已撤下）：这是看护唯一能关的情形。
-        items = workflow_host.Items(self.home.kernel)
-        self.reopen(done)
-        items.set_approved(done, False)
+        # 做完的那一张在 GitHub 上还开着、从来没关上过：这是看护唯一能关的情形。
+        self.assertEqual([(e["attempt"], e["issue"]) for e in self.home.events("settle_failed")], [("a-0001", done)])
+        self.assertEqual(self.home.gh.get_issue(done)["state"], "open")
         queued = self.home.file_and_approve(title="已批准、排着的", body="验收条件：做完。")
         other = self.home.gh.create_issue("还没做的单", "验收条件：还没做。")
         theirs = self.home.gh.create_issue("别的项目的单", "x", labels=("project:front",))
         self.keep("on", proposes(
-            act("close_issue", done, "a-0001 做的就是它，已经换上", ["a-0001"]),
+            act("close_issue", done, "a-0001 做的就是它，已经换上", ["a-0001"]),   # 核对过了，但 GitHub 还是关不上
             act("close_issue", p0, "已经做完", ["a-0001"]),       # a-0001 的单只是提到了它（“不要碰”）
             act("close_issue", other, evidence=["a-0002"]),      # 依据的 Run 没换上
             act("close_issue", other, evidence=["a-9999"]),      # 依据的 Run 不存在
@@ -365,39 +371,72 @@ class CloseIssue(Case):
         ), max_actions_per_round=10)
         self.serve()
         outcomes = [e["outcome"] for e in self.home.events("keeper_action")]
-        self.assertEqual(outcomes, ["executed"] + ["refused"] * 10)
-        for index, word in ((1, f"a-0001 和 #{p0} 对不上"), (2, "a-0002 没有换上新版本"),
+        self.assertEqual(outcomes, ["refused"] * 11)
+        for index, word in ((0, "GitHub 暂时没能关掉它"), (1, f"a-0001 和 #{p0} 对不上"), (2, "a-0002 没有换上新版本"),
                             (3, "a-9999 不是内核记录里的 Run"), (4, "已经批准"), (5, "没有给依据"), (6, "不认识的动作"),
                             (7, "不是一个对象"), (8, "外部项目"), (9, "开着的工作项里没有 #999"),
                             (10, "超过了每轮最多 10 条")):
             self.assertIn(word, self.why(index))
         issues = {i["number"]: i for i in self.home.gh.list_issues()}
-        self.assertEqual(issues[done]["state"], "closed")
-        comment = issues[done]["comments"][-1]
-        for word in ("看护 Agent", "a-0001 做的就是这张单", "验收条件是不是都满足了，内核没有核对", "内核没有核对过"):
-            self.assertIn(word, comment)
-        self.assertEqual([issues[n]["state"] for n in (p0, queued, other, theirs)], ["open"] * 4)
+        self.assertEqual([issues[n]["state"] for n in (done, p0, queued, other, theirs)], ["open"] * 5)
         self.assertEqual(len(self.home.attempts()), 2, "没有提恢复：暂停照旧")
         report = self.sia_ok("keeper", "report")
-        self.assertIn("关单（close_issue）：提出 9 次；执行 1、拒绝 8、只记不做 0。", report)
+        self.assertIn("关单（close_issue）：提出 9 次；执行 0、拒绝 9、只记不做 0。", report)
         self.assertIn("读不懂或不认识的提议：2 次", report)
         runs = (self.launched()[0] / "materials" / "runs.md").read_text()
         self.assertIn(f"#{done} 「加 one.py」（标签：ready-for-agent）：做它的 a-0001 已经换上新版本，单却还开着——你可以提议关掉", runs)
-        self.assertIn(f"#{p0} 「p0 安全：沙箱能读到钥匙串」（标签：p0）：不归你关：没有换上了新版本的 Run 做的是它", runs)
+        self.assertIn(f"#{p0} 「p0 安全：沙箱能读到钥匙串」（标签：p0）：不归你关：没有“换上了新版本、收尾时却没能关掉它”的 Run", runs)
         self.assertIn(f"#{theirs} 「别的项目的单」（标签：project:front）：不归你关：它是外部项目的工作项", runs)
-        # 关过的不再关；决定方重开了它，看护也不许再关第二次。
+        # GitHub 好了：这一条核对得过，关掉，单上留的话只写核对过的事。
+        self.close_fails(0)
         k, cfg = self.kernel(), self.cfg()
-        again = act("close_issue", done, evidence=["a-0001"])
+        again = keeper.normalize(act("close_issue", done, "a-0001 做的就是它", ["a-0001"]))[0]
+        self.assertEqual(keeper.check(k, cfg, again), "")
+        self.assertEqual(keeper.perform(k, again, "k-test"), "")
+        closed = self.home.gh.get_issue(done)
+        self.assertEqual(closed["state"], "closed")
+        for word in ("看护 Agent", "a-0001 做的就是这张单", "验收条件是不是都满足了，内核没有核对", "内核没有核对过"):
+            self.assertIn(word, closed["comments"][-1])
+        # 关过的不再关；有人重开了它，看护也不许再关第二次（看 GitHub 的记录，也看自己的记录）。
         self.assertIn("已经关了", keeper.check(k, cfg, again))
         self.reopen(done)
         self.assertIn("看护 Agent 关过它一次", keeper.check(k, cfg, again))
+        (self.home.kernel / "state" / "keeper.json").unlink()
+        self.assertIn("以前关过", keeper.check(k, cfg, again))
+
+    def test_an_item_the_kernel_closed_and_a_person_reopened_is_never_closed_again(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}), 2: FAILS}, parallel=2)
+        self.config(pause_after_failures=1)
+        done = self.home.file_and_approve(title="加 one.py", body="验收条件：有 one.py。")
+        self.serve()                                              # a-0001 换上了新版本，内核在收尾时关掉了它
+        self.home.file_and_approve(title="会失败的", body="验收条件：做不成。")
+        self.serve()
+        self.assertEqual(self.home.gh.get_issue(done)["state"], "closed")
+        self.reopen(done)                                         # 决定方不满意，重开了；没有重新批准
+        self.keep("on", proposes(act("close_issue", done, "做完了", ["a-0001"])))
+        self.serve()
+        self.assertEqual(self.actions(), [("close_issue", done, "refused")])
+        self.assertIn("以前关过、又被重新打开了", self.why(0))
+        self.assertEqual(self.home.gh.get_issue(done)["state"], "open")
+        self.assertIn("不归你关：它以前关过", (self.launched()[0] / "materials" / "runs.md").read_text())
+        # GitHub 那边看不出关过（没有关单时间、方式）：内核自己的记录也拦得住——做完时没有“关单失败”。
+        data = self.home.gh._load()
+        data["issues"][str(done)].update(closed_at=None, state_reason=None)
+        self.home.gh._write(data)
+        k, cfg = self.kernel(), self.cfg()
+        self.assertIn("做完时已经关掉过", keeper.check(k, cfg, act("close_issue", done, evidence=["a-0001"])))
+        # GitHub 连这两项都没给：查不到历史，不关。
+        issue = {"number": 9, "state": "open", "labels": []}
+        self.assertIn("查不到它以前有没有关过", keeper._issue_problem(issue, {}, [], set()))
+        self.assertIn("以前关过", keeper._issue_problem({**issue, "closed_at": None, "state_reason": "reopened"},
+                                                      {}, [], set()))
 
     def test_a_run_counts_for_an_item_only_if_that_item_is_what_it_did(self):
         a = {"id": "a-0001", "item": {"number": 2, "title": "加 one.py（连 #7 一起）"}}
         self.assertTrue(keeper.run_did(a, 2))
         self.assertFalse(keeper.run_did(a, 7), "标题、正文里提到别的单号不算数")
         self.assertFalse(keeper.run_did({"id": "a-0002", "item": None}, 2), "没有工作项的 Run")
-        issue = {"number": 9, "state": "open", "labels": []}
+        issue = {"number": 9, "state": "open", "labels": [], "closed_at": None, "state_reason": None}
         self.assertEqual(keeper._issue_problem(issue, {}, [], set()), "")
         self.assertIn("外部项目", keeper._issue_problem(issue, {"lock": {"project": "front"}}, [], set()))
         self.assertIn("外部项目", keeper._issue_problem({**issue, "labels": ["project:front"]}, {}, [], set()))
@@ -515,6 +554,36 @@ class StaleRound(Case):
         self.assertEqual(proc.wait(timeout=10), -signal.SIGKILL)
         self.assertIn("超过了内核给一轮的时限", self.rounds()[-1]["why"])
         self.assertIsNone(self.state()["running"])
+
+    def test_a_process_that_is_not_the_recorded_one_is_never_signalled(self):
+        self.paused({1: FAILS}, queued=0)
+        self.keep("on", proposes(), interval_minutes=1000)
+        victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        self.addCleanup(victim.kill)
+        born = keeper._born(victim.pid)
+        ours = {"round": "k-0001", "pid": victim.pid, "born": born, "things": [], "started_at": time.time(),
+                "agent_pgid": victim.pid, "agent_born": "别的时刻"}
+        self.assertFalse(keeper._signal({**ours, "born": "别的时刻"}, signal.SIGKILL))
+        self.assertFalse(keeper._signal({"pid": 1, "born": keeper._born(1)}, signal.SIGKILL), "没权限也不抛错")
+        # 核对过一次身份之后，号码“换了人”、又过了时限：不发信号，记录照样清掉。
+        for call in ("tick", "wind_down"):
+            with self.subTest(call):
+                self.state(ours)
+                w = keeper.Watch(self.kernel())
+                self.assertEqual(w.tick(self.cfg(), set()), "running")
+                self.state({**ours, "born": "别的时刻", "started_at": 0})
+                self.assertEqual(w.tick(self.cfg(), set()) if call == "tick" else w.wind_down(), "finished" if call == "tick" else "")
+                self.assertIsNone(self.state()["running"])
+                time.sleep(0.3)
+                self.assertIsNone(victim.poll(), "别人的进程不能被结束")
+        # 缓存着身份、发信号那一刻才发现不是它了（记录没变，进程换了）：照样不发、清掉。
+        self.state(ours)
+        w = keeper.Watch(self.kernel())
+        self.assertEqual(w.tick(self.cfg(), set()), "running")
+        with mock.patch.object(keeper, "_born", lambda pid: "别的时刻"):
+            self.assertEqual(w.wind_down(), "")
+        self.assertIsNone(self.state()["running"])
+        self.assertIsNone(victim.poll())
 
 
 # ====================================================================== 跑坏的一轮不影响派活和别的 Run
@@ -647,6 +716,12 @@ class ApproveOrder(Mixin, test_picking.Case):
         gh.edit_body(n, body + "\n\n另外：顺手把 README 也重写一遍。")
         self.assertIn("不一样了", keeper.check(k, cfg, proposal))
         self.assertIn("不一样了", keeper.perform(k, proposal, "k-test"))
+        # 正文被截成原来的后半截（待办里那一份正好以它结尾）：也是不一样。
+        cut = body[body.index("## 不含"):]
+        gh.edit_body(n, cut)
+        self.assertIn("不一样了", keeper.check(k, cfg, proposal))
+        self.assertIn("不一样了", keeper.perform(k, proposal, "k-test"))
+        self.assertEqual(self.home.inbox()[0]["number"], 1, "没批")
         gh.edit_body(n, body)
         self.assertEqual(keeper.check(k, cfg, proposal), "")
         # 看护批了；派活进程照办之前，正文又被改了：不锁定、不派，重新请决定方批准（带着现在的内容）。
@@ -666,6 +741,26 @@ class ApproveOrder(Mixin, test_picking.Case):
         self.sia_ok("accept", str(again[0]["number"]))
         self.serve()
         self.assertIn("顺手把 README", workflow_host.Items(self.home.kernel).get(n)["lock"]["body"])
+
+    def test_a_project_label_added_after_screening_stops_the_lock(self):
+        self.picked(test_picking.order("给 hello 命令加一个 --name 参数"), behavior=proposes(),
+                    allow=["unpause", "resume", "close_issue", "approve_order"])
+        k, gh = self.kernel(), self.home.gh
+        item = self.home.inbox()[0]
+        n = keeper.order_issue(item)
+        before = keeper.item_digest(gh.get_issue(n))
+        self.assertEqual(keeper.perform(k, keeper.normalize(act("approve_order", 1))[0], "k-test"), "")
+        gh.add_label(n, "project:front")                          # 筛查之后、照办之前，有人把它标成了项目的活
+        self.assertNotEqual(keeper.item_digest(gh.get_issue(n)), before, "指纹里带着指向项目的标签")
+        self.serve()
+        rec = workflow_host.Items(self.home.kernel).get(n)
+        self.assertEqual((rec["approved"], rec["lock"]), (False, None))
+        self.assertEqual([e["issue"] for e in self.home.events("order_changed_after_screening")], [n])
+        self.assertEqual([a for a in self.home.attempts() if a.get("item")], [])
+        # 指纹对得上、单上却带着项目标签（例如筛查前就有）：锁定这一步自己也拦。
+        with self.assertRaises(workflow_host.ItemChanged):
+            workflow_host._approve_and_lock(k, gh, n, "测试", None, expect=keeper.item_digest(gh.get_issue(n)))
+        self.assertIsNone(workflow_host.Items(self.home.kernel).get(n)["lock"])
 
     def test_orders_on_another_line_and_other_inbox_items_stay_with_the_person(self):
         clean = test_picking.order("给 hello 命令加一个 --name 参数")
