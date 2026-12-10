@@ -155,6 +155,15 @@ CORE_GUARD = (
     "guard/",
 )
 KIND_PLAIN = {"gate": "关口", "credentials": "凭据", "guard": "看护", "core": "其他核心"}
+# 回得去的那条路：全范围（kernel_line.scope: all）开着也不经 Kernel Line 改的几样。改坏了别的，靠它们回来；它们坏了就回不来了。
+# 看护程序和它的安装、Kernel 的存储和回退（已知好的那一份）、换上之前的往返检查、每个 Run 的上限、登录凭据的读取、入口脚本。
+# 停机开关的代码散在 supervisor.py、parallel.py 里，拆不出单独的文件，没法列在这里（ADR-0023 写了）。
+WAY_BACK = (
+    "guard/", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
+    "kernel/claude_login.py", "kernel/login_check.py", "bin/", ".github/",
+)
+WAY_BACK_WHY = ("这一样留给决定方来改：它是出了问题之后回得去的那条路（看护、回退、换上前的往返检查、上限、登录、入口）。"
+                "别的 Kernel 文件 SIA 都可以自己改、自己换上；这几样坏了就回不来，所以不经 Kernel Line")
 
 # 现有的必须逐字节不变（按指纹比），不许删：全部现有测试和夹具、测试用的假件。
 PINNED = (
@@ -216,6 +225,7 @@ class Rules:
     pinned: tuple[str, ...]
     allow_roots: tuple[str, ...] = ()
     kinds: tuple[tuple[str, tuple[str, ...]], ...] = ()  # (("gate", (路径…)), ("credentials", …), ("guard", …))
+    way_back: tuple[str, ...] = ()  # 全范围开着也不许经 Kernel Line 改的（WAY_BACK）
 
     def kind_of(self, rel: str) -> str:
         """rel 在核心清单里算哪一类：gate / credentials / guard / core（其他核心）；不在核心清单里是空串。"""
@@ -249,7 +259,7 @@ def _any(patterns: tuple[str, ...], rel: str) -> bool:
     return any(_match(p, rel) for p in patterns)
 
 
-def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), kinds=None) -> Rules:
+def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), kinds=None, way_back=None) -> Rules:
     """核对名单：白名单和核心清单不许相交（相交就是写错了，不猜谁说了算）。"""
     for name, value in (("ALLOW_EDIT", allow_edit), ("ALLOW_NEW", allow_new), ("FROZEN", frozen), ("PINNED", pinned),
                         ("ALLOW_ROOTS", allow_roots)):
@@ -275,7 +285,9 @@ def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), kinds=None
             raise RulesError(f"Kernel Line 的名单写错了：核心清单里分出来的 {kind} 一类要写成一组字符串字面量，"
                              "而且每一项都得在核心清单里")
     return Rules(tuple(allow_edit), tuple(allow_new), tuple(frozen), tuple(pinned), tuple(allow_roots),
-                 tuple((kind, tuple(kinds[kind])) for kind in ("gate", "credentials", "guard") if kind in kinds))
+                 tuple((kind, tuple(kinds[kind])) for kind in ("gate", "credentials", "guard") if kind in kinds),
+                 # 没写 WAY_BACK 的名单（更早的 Kernel）：整个核心清单都算，全范围在它上面等于没开
+                 tuple(frozen if way_back is None else way_back))
 
 
 def load_rules(kernel_root: Path) -> Rules:
@@ -289,7 +301,7 @@ def load_rules(kernel_root: Path) -> Rules:
     for node in tree.body:
         if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
                 and node.targets[0].id in ("ALLOW_EDIT", "ALLOW_NEW", "FROZEN", "PINNED", "ALLOW_ROOTS", "MIXED",
-                                           "CORE_GATE", "CORE_CREDENTIALS", "CORE_GUARD")):
+                                           "CORE_GATE", "CORE_CREDENTIALS", "CORE_GUARD", "WAY_BACK")):
             try:
                 found[node.targets[0].id] = ast.literal_eval(node.value)
             except ValueError:
@@ -306,11 +318,11 @@ def load_rules(kernel_root: Path) -> Rules:
     kinds = {kind: found[name] for kind, name in (("gate", "CORE_GATE"), ("credentials", "CORE_CREDENTIALS"),
                                                   ("guard", "CORE_GUARD")) if name in found}
     return make_rules(found["ALLOW_EDIT"], found["ALLOW_NEW"], found["FROZEN"], found["PINNED"],
-                      found.get("ALLOW_ROOTS", ()), kinds)
+                      found.get("ALLOW_ROOTS", ()), kinds, found.get("WAY_BACK"))
 
 
 RULES = make_rules(ALLOW_EDIT, ALLOW_NEW, FROZEN, PINNED, ALLOW_ROOTS,
-                   {"gate": CORE_GATE, "credentials": CORE_CREDENTIALS, "guard": CORE_GUARD})  # 写错了，这个模块就导入不了
+                   {"gate": CORE_GATE, "credentials": CORE_CREDENTIALS, "guard": CORE_GUARD}, WAY_BACK)  # 写错了，这个模块就导入不了
 
 LINK = "link"
 EMPTY = "empty-dir"  # 空目录（或里面只有缓存）：键是路径加一个 /。一个文件都不多，树却不一样了，所以也记
@@ -366,11 +378,17 @@ def _noise(name: str) -> bool:
 NOT_YET = "这一类还没有接进核心档"
 
 
-def verdict(rel: str, in_base: bool, rules: Rules, core: bool = False) -> str:
+def verdict(rel: str, in_base: bool, rules: Rules, core: bool = False, scope_all: bool = False) -> str:
     """动 rel 这个路径行不行。行返回空串，不行返回原因。in_base：基线里有没有它（改、删）还是没有（新建）。
     core：核心档开着没有（内核配置 kernel_line.core_tier）。开着时，核心清单里“其他核心”一类的现有文件可以改
     （整个候选因此要多过一道核心复审，kernel_flow）；关口、凭据、看护三类照旧不收。"""
     kind = rules.kind_of(rel)
+    if scope_all:  # 全范围（kernel_line.scope: all，用户定的）：Kernel 的文件都可以改，只留“回得去的那条路”给决定方
+        if not ownership.is_kernel(rel):
+            return "归 SIA 可改部分：一次 Run 要么走 Kernel Line，要么走 SIA Line，两种路径不能混在一个候选里"
+        if _any(rules.way_back, rel):
+            return WAY_BACK_WHY
+        return ""
     if kind and core:
         if kind != "core":
             return (f"在核心清单的“{KIND_PLAIN[kind]}”一类里：{NOT_YET}（它要多一道专门的保护，还没有做，见 ADR-0023），"
@@ -401,8 +419,22 @@ def touched_core(base: Path, candidate: Path, rules: Rules) -> list[str]:
     return sorted(rel for rel in set(old) | set(new) if old.get(rel) != new.get(rel) and rules.kind_of(rel))
 
 
-def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = False) -> list[str]:
+def beyond_open(base: Path, candidate: Path, rules: Rules) -> list[tuple[str, str]]:
+    """候选里放开档不收、全范围才收的路径：[(路径, 哪一类)]。类别：gate / credentials / guard / core
+    （核心清单里的四类）、tests（现有的测试、夹具、假件，或 tests/added/ 之外新加的测试）、other（别的 Kernel 文件）。"""
+    old, new = files(base), files(candidate)
+    out = []
+    for rel in sorted(r for r in set(old) | set(new) if old.get(r) != new.get(r)):
+        if not ownership.is_kernel(rel) or (rel in new and not verdict(rel, rel in old, rules)):
+            continue
+        out.append((rel, rules.kind_of(rel) or ("tests" if _any(rules.pinned, rel) else "other")))
+    return out
+
+
+def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = False, scope_all: bool = False) -> list[str]:
     """静态把关。通过返回空列表，否则返回大白话的问题，一条一项。
+    scope_all：全范围（内核配置 kernel_line.scope: all）。路径上只剩两条：是 Kernel 的文件、不在 WAY_BACK 里。
+    现有的测试可以改、文件可以删、可以新建；看不见的字符、藏东西的排版、大小上限照查，形状检查不做（批准人读全部差异）。
 
     base：正在运行的那份 Kernel 的完整文件树（存储副本）；candidate：候选的完整文件树。
     rules：不给就读 base 自己的名单（load_rules）。候选里的名单不读。"""
@@ -433,16 +465,18 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = F
         if new.get(rel) == SPECIAL:
             problems.append(f"{rel}：不是普通文件（管道、套接字之类），Kernel Line 不收")
             continue
-        why = verdict(rel, rel in old, rules, core)
+        why = verdict(rel, rel in old, rules, core, scope_all)
         if why:
             problems.append(f"{'删掉了' if rel not in new else '改了' if rel in old else '新建了'} {rel}：{why}")
         elif rel not in new:
-            problems.append(f"删掉了 {rel}：Kernel Line 不许删文件")
+            if not scope_all:
+                problems.append(f"删掉了 {rel}：Kernel Line 不许删文件")
         else:
             problems += _content_problems(rel, base / rel if rel in old else None, candidate / rel,
-                                          in_core=bool(rules.kind_of(rel)))
+                                          in_core=bool(rules.kind_of(rel)) or (scope_all and rel in old), scope_all=scope_all)
     if not problems:  # 批准人要把完整的差异读完：多到读不过来就不收，而不是截掉一段
-        in_core = tuple(touched_core(base, candidate, rules)) if core else ()
+        in_core = (tuple(r for r in changed if r in old and r in new) if scope_all
+                   else tuple(touched_core(base, candidate, rules)) if core else ())
         lines, cap = review_lines(base, candidate, in_core), MAX_CORE_REVIEW_LINES if in_core else MAX_REVIEW_LINES
         if len(lines) > cap:
             problems.append(f"改动太大，人读不过来：给批准人读的有 {len(lines)} 行，上限 {cap} 行。拆成几次做")
@@ -770,7 +804,7 @@ def _layout_problems(rel: str, old_text: str, new_text: str, tree: ast.AST, only
     return out[:10]
 
 
-def _content_problems(rel: str, old: Path | None, new: Path, in_core: bool = False) -> list[str]:
+def _content_problems(rel: str, old: Path | None, new: Path, in_core: bool = False, scope_all: bool = False) -> list[str]:
     """一个允许动的文件，内容上的问题。old 是 None 表示新建的。
     in_core：这是核心档里的一个核心文件。对它不做形状检查（“只能照原来已有的写法改”会把大部分正当的核心改动挡掉）：
     形状检查看到的东西改成列给核心复审和批准人看（shape_notes），由他们判；看不见的字符、藏东西的排版照查，
@@ -778,7 +812,8 @@ def _content_problems(rel: str, old: Path | None, new: Path, in_core: bool = Fal
     data = new.read_bytes()
     if len(data) > MAX_FILE_BYTES:
         return [f"{rel}：太大（{len(data)} 字节，上限 {MAX_FILE_BYTES}）"]
-    if new.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+    runnable = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+    if new.stat().st_mode & runnable and not (scope_all and old is not None and old.stat().st_mode & runnable):
         return [f"{rel}：带可执行权限，Kernel Line 不收可执行文件"]
     try:
         text = data.decode("utf-8")
@@ -812,6 +847,8 @@ def _content_problems(rel: str, old: Path | None, new: Path, in_core: bool = Fal
         return hidden
     if old is None:
         return _new_test_problems(rel, tree)
+    if scope_all and rel.startswith("tests/"):
+        return []
     reach = _reaches_added_tests(rel, tree)
     if reach:
         return reach

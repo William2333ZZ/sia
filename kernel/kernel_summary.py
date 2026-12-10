@@ -58,7 +58,7 @@ def _check_line(name: str, value, counts: dict, later: tuple = (), partial: tupl
 
 def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None, counts: dict | None = None,
           claim: str = "", home: str = "<主目录>", rules: kernel_line.Rules | None = None,
-          later: tuple = (), partial: tuple = (), core: dict | None = None) -> str:
+          later: tuple = (), partial: tuple = (), core: dict | None = None, scope_all: bool = False) -> str:
     """base：正在运行的那份 Kernel 的文件树；candidate：候选的文件树。名单读 base 的，不读候选的。
 
     evidence：各项检查的结果（kernel_approval.REQUIRED_EVIDENCE），只认 True；"gate" 一项不看调用方给的，自己再算。
@@ -68,7 +68,8 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     base, candidate = Path(base), Path(candidate)
     evidence = dict(evidence) if isinstance(evidence, dict) else {}
     counts = counts if isinstance(counts, dict) else {}
-    problems = kernel_line.gate(base, candidate, rules, core=core is not None)
+    # scope_all：内核配置 kernel_line.scope 是 all（kernel_flow 传进来）：按全范围把关，摘要最前面标出动了哪几类。
+    problems = kernel_line.gate(base, candidate, rules, core=core is not None and not scope_all, scope_all=scope_all)
     evidence["gate"] = not problems
     try:
         rules = rules or kernel_line.load_rules(base)
@@ -84,7 +85,21 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
 
     out = [f"**SIA 想改自己的 Kernel，等批准**　Run {run}　指纹 `{fp}`", "", "**动了什么**（Kernel 自己核对的）"]
     in_core = tuple(touched_frozen) if core is not None else ()
-    if in_core:
+    if scope_all:
+        in_core = tuple(edited)
+        beyond = kernel_line.beyond_open(base, candidate, rules)
+        plain = {**kernel_line.KIND_PLAIN, "tests": "现有的测试", "other": "别的 Kernel 文件"}
+        if beyond:
+            out[2:2] = [f"# 全范围 · {'、'.join(sorted({plain[kind] for _, kind in beyond}))}", "",
+                        "这个候选动了放开档之外的 Kernel 文件（内核配置 kernel_line.scope 是 all）。没有另外的复审："
+                        "**批了它就会被换上**，把关只是粗筛，请把下面的差异当任意代码来读。", ""]
+            out.append(f"- **放开档之外的 {len(beyond)} 个文件**：" + "、".join(f"`{kernel_line.show(r)}`（{plain[kind]}）" for r, kind in beyond))
+        tests = [(w, r) for w, rels in (("改了", edited), ("新加了", added), ("删掉了", deleted)) for r in rels
+                 if r.startswith("tests/") and not r.startswith("tests/added/") or r == "kernel/fake_agent.py"]
+        if tests:
+            out.append("- **动了现有的测试**（换上之前的检查用的就是改过的这一份，请逐个看改得对不对）："
+                       + "、".join(f"{w} `{kernel_line.show(r)}`" for w, r in tests))
+    elif in_core:
         from kernel import core_review
         kinds = sorted({kernel_line.KIND_PLAIN[rules.kind_of(r)] for r in in_core})
         out[2:2] = [f"# 核心档 · {'、'.join(kinds)}", "",
@@ -109,7 +124,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     elif not touched_frozen:
         out.append("- 没有碰：核心清单里的任何文件（沙箱、上限、停机开关、换版本与回退、凭据、批准关口都在里面）")
 
-    if in_core:
+    if in_core and core is not None:
         out += ["", "**核心复审**（Kernel 叫的；审的一方看不到动手方和把关方写的任何说明）",
                 f"- 现有的检查：{kernel_line.clean(str(core.get('tests') or '没有记录'), False)}",
                 f"- 谁审的：{kernel_line.clean(str(core.get('program')), False)}；结论：**"

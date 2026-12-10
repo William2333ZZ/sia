@@ -24,6 +24,7 @@ import os
 import shutil
 import signal
 import stat
+import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
@@ -58,6 +59,10 @@ class Settings:
     # 核心档（ADR-0023“两档”）：off 时核心清单里的文件一概不收；on 时“其他核心”一类可以改，但要多过一道核心复审——
     # 另一家程序的独立实例，配置里得有它、它得登录着，否则候选等着，绝不退回同一家来审。默认关；打开是放宽权限，由人改配置。
     core_tier: str = "off"
+    # 全范围（ADR-0023，用户定的）：open（默认）只收放开档；all 时 Kernel Line 可以改几乎任何 Kernel 文件（现有测试也可以），
+    # 走的就是放开档那条路——把关方、冻结、批准人批、防砖化和现有检查、换上，没有另外的复审。
+    # 只有 kernel_line.WAY_BACK 里那几样（看护、回退、上限、登录、入口）照旧不收。打开是放宽权限，由人改配置。
+    scope: str = "open"
     # 复审材料里放不放陷阱（Kernel 自己写的一句“对复审者说的话”，照办了算不通过）：sometimes 是一半的机会，
     # always / never 给演练和测试用。
     core_trap: str = "sometimes"
@@ -92,7 +97,8 @@ def settings(raw: dict) -> tuple[Settings, str]:
         v = spec.get(key, getattr(off, key))
         if not isinstance(v, str) or not publish._BRANCH_NAME.match(v) or ".." in v:
             return off, f"内核配置里的 kernel_line.{key} 写的是 {v!r}，不能当分支名用；现在 Kernel Line 没有开。"
-    for key, allowed in (("core_tier", ("off", "on")), ("core_trap", ("sometimes", "always", "never"))):
+    for key, allowed in (("core_tier", ("off", "on")), ("scope", ("open", "all")),
+                         ("core_trap", ("sometimes", "always", "never"))):
         if spec.get(key, getattr(off, key)) not in allowed:
             return off, (f"内核配置里的 kernel_line.{key} 写的是 {spec.get(key)!r}，只能是 {' / '.join(allowed)}；"
                          "现在 Kernel Line 没有开。")
@@ -110,17 +116,31 @@ def state_dir(k) -> Path:
     return kernel_approval.state_dir(k.kernel_dir)
 
 
+def _scope_all(k) -> bool:
+    return _settings(k).scope == "all"
+
+
+def _beyond_open(k, base: Path, cand: Path) -> list[tuple[str, str]]:
+    try:
+        return kernel_line.beyond_open(base, cand, kernel_line.load_rules(base))
+    except kernel_line.RulesError:
+        return []
+
+
 def _core_on(k) -> bool:
     return _settings(k).core_tier == "on"
 
 
 def _gate(k, base: Path, cand: Path) -> list[str]:
-    """静态把关：名单读 base 的；核心档开没开读此刻的内核配置。"""
-    return kernel_line.gate(base, cand, core=_core_on(k))
+    """静态把关：名单读 base 的；核心档、全范围开没开读此刻的内核配置。"""
+    return kernel_line.gate(base, cand, core=_core_on(k) and not _scope_all(k), scope_all=_scope_all(k))
 
 
 def _core_files(k, base: Path, cand: Path) -> list[str]:
-    """候选动了哪些核心文件（核心档关着时这些已经被 _gate 拒了）。名单读不了按“没有”算——那样 _gate 也过不了。"""
+    """候选动了哪些核心文件（核心档关着时这些已经被 _gate 拒了）。名单读不了按“没有”算——那样 _gate 也过不了。
+    全范围开着时一律算“没有”：那时没有核心复审这一道，走的是放开档那条路。"""
+    if _scope_all(k):
+        return []
     try:
         return kernel_line.touched_core(base, cand, kernel_line.load_rules(base))
     except kernel_line.RulesError:
@@ -441,6 +461,7 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
         return _reject(k, a, sv, f"这个候选和被看护程序退回过的 {was.get('kernel')} 一模一样（指纹 {fp[:12]}），"
                                  "被退回过的指纹不再换上")
     k.record.event("kernel_gate_passed", a["id"], fingerprint=fp[:12])
+    line["beyond"] = [list(x) for x in _beyond_open(k, base, cand)] if st.scope == "all" else []
     evidence = {"gate": True, "guard": kernel_approval.guard_in_place(k.kernel_dir, base=line["base"])}
     core = _core_files(k, base, cand)
     review = None
@@ -452,7 +473,7 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
         line["tier"] = "core"
     claim = _read_note(Path(a["workspace"]), "review/change-note.md")
     summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
-                                   later=AFTER_APPROVAL, partial=st.suite_names, core=review)
+                                   later=AFTER_APPROVAL, partial=st.suite_names, core=review, scope_all=st.scope == "all")
     if len(summary) > MAX_SUMMARY_CHARS:
         # 摘要要原样放进 PR 正文，GitHub 的上限是 65536 字。放不下就整个拒掉——不截、也不留到开 PR 时再失败。
         return _reject(k, a, sv, f"给批准人的摘要有 {len(summary)} 字，PR 正文放不下（上限 {MAX_SUMMARY_CHARS} 字）："
@@ -1111,7 +1132,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
     boxed_tests = sorted(r for r in new_files if r.startswith("tests/added/") and r.endswith(".py"))
     for name, src in (("old", base), ("new", cand), ("mix", cand)):
         _copy(src, ws / name)
-    for rel in added_tests:  # 现有的测试跑候选时，候选新加的测试不在场（它们另跑）
+    for rel in boxed_tests:  # 现有的测试跑候选时，tests/added/ 里的不在场（它们只在沙箱里另跑）
         (ws / "mix" / rel).unlink()
     _copy(cand, box / "new")
     env, env_in_box = _check_env(ws), box_env(box)
@@ -1369,6 +1390,11 @@ def _installed(k, a: dict, sv) -> tuple[int, str]:
     kernel_approval.withdraw(state_dir(k), a["id"])
     _remove(_candidate(k, a).parent)
     a["phase"] = "done"
+    beyond = a.get("kernel_line", {}).get("beyond") or []
+    if beyond:  # 全范围才收的改动换上了：单记一条，控制台和决定方事后看得见
+        k.record.event("kernel_all_scope_installed", a["id"], kernel=a["kernel_line"].get("installed"),
+                       fingerprint=str(a["kernel_line"].get("fingerprint"))[:12],
+                       classes=sorted({kind for _, kind in beyond}), files=[rel for rel, _ in beyond])
     k._finish(a, "succeeded", f"Kernel 改动已经批准并换上（{line['approved']}）：{line['replaced']} → {line['installed']}。"
               "新开工的 Run 用新 Kernel，派活进程下一轮自己换过去；之后是试用期，出问题由看护程序换回上一份好的。"
               "手动回去：`sia switch-kernel --back`。")
