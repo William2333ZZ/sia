@@ -1,5 +1,6 @@
 """triage-role.md must only cite rules that exist in decision-policy.md."""
 
+import ast
 import json
 from pathlib import Path
 import re
@@ -391,10 +392,6 @@ class SelfHostingThreeGaps(unittest.TestCase):
         self.assertIn("范围限定", CASES[33]["decision"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PriorityLine(unittest.TestCase):
     """#491：批准时多给一行“优先级”；内核现在不读，由决定方打标签。"""
 
@@ -422,3 +419,20 @@ class PriorityLine(unittest.TestCase):
         self.assertIn("## 优先级标签", t)
         for s in ("`p0`", "`p1`", "`p2`", "没标的按 `p2` 算", "一张单只带一个", "优先级由决定方定"):
             self.assertIn(s, t)
+
+
+class MainBlockLast(unittest.TestCase):
+    """#502 第 3 条：if __name__ 块之后不许再有 class/def，否则直接运行时那些测试被悄悄跳过。"""
+
+    def test_nothing_defined_after_main_block(self):
+        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        idx = [i for i, n in enumerate(tree.body)
+               if isinstance(n, ast.If) and ast.unparse(n.test) == "__name__ == '__main__'"]
+        self.assertEqual(len(idx), 1)
+        after = tree.body[idx[0] + 1:]
+        self.assertEqual([n for n in after if isinstance(n, (ast.ClassDef, ast.FunctionDef))], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
