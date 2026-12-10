@@ -257,6 +257,130 @@ class BrokenWhileServing(Case):
         self.check("{{", (FAKE, FAKE))
 
 
+class ARunStartedWhileItIsBroken(Case):
+    def test_mending_the_config_does_not_stop_it_and_it_sees_later_changes(self):
+        work = slow({"sia/n1.py": "X = 1\n"}, 5)
+        work["turns"][0]["cost"] = 0.6
+        self.home.setup({1: work}, parallel=2, limits_={"per_attempt_usd": 5.0, "per_attempt_minutes": 10})
+        f = self.home.kernel / "config.json"
+        good = json.loads(f.read_text())
+        p = self.home.background("serve")
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        self.home.wait_for(lambda: (self.home.kernel / "records" / "events.jsonl").exists()
+                           and self.home.events("login_check_passed"))
+        f.write_text(json.dumps({**good, "parallel_attempts": 0}))
+        self.home.wait_for(lambda: self.home.events("config_reload_failed"))
+        one = self.item()
+        self.home.wait_for(lambda: self.home.events("call_started"))
+        # 改好，同时把花费上限调低：在跑的 Run 不受"坏过"影响，也照样看得到新的上限
+        f.write_text(json.dumps({**good, "limits": {**good["limits"], "per_attempt_usd": 0.5}}))
+        self.home.wait_for(lambda: self.home.events("config_reloaded"))
+        self.home.wait_for(lambda: self.runs()[one]["status"] != "running", 90)
+        self.home.sia("stop")
+        self.assertNotIn("Traceback", "".join(p.communicate(timeout=60)))
+        a = self.runs()[one]
+        self.assertEqual(a["status"], "limit_reached", a["reason"])
+
+    def test_it_is_done_as_if_nothing_had_happened(self):
+        self.home.setup({1: slow({"sia/n1.py": "X = 1\n"}, 5)}, parallel=2)
+        f = self.home.kernel / "config.json"
+        good = f.read_text()
+        p = self.home.background("serve")
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        self.home.wait_for(lambda: (self.home.kernel / "records" / "events.jsonl").exists()
+                           and self.home.events("login_check_passed"))
+        f.write_text(json.dumps({**json.loads(good), "parallel_attempts": 0}))
+        self.home.wait_for(lambda: self.home.events("config_reload_failed"))
+        one = self.item()
+        self.home.wait_for(lambda: self.home.events("call_started"))
+        f.write_text(good)
+        self.home.wait_for(lambda: self.runs()[one]["status"] != "running", 90)
+        self.home.wait_for(lambda: self.runs()[one].get("phase") == "done", 90)
+        self.home.sia("stop")
+        self.assertNotIn("Traceback", "".join(p.communicate(timeout=60)))
+        a = self.runs()[one]
+        self.assertEqual((a["status"], a["resumes"]), ("succeeded", 0), a["reason"])
+
+
+class WhenNothingNewCanStart(Case):
+    """真配置没问题、但从头起一个进程会起不来（例如 Codex 的登录没了），以及换 Kernel 碰上配置坏着。"""
+
+    BOOT = ("import sys; sys.path.insert(0, sys.argv[1])\nfrom pathlib import Path\n"
+            "from kernel import kernels, limits, parallel\nfrom kernel.supervisor import Kernel\n"
+            "k = Kernel(sys.argv[2]); flag = k.kernel_dir / 'flag'\n{}\n"
+            "print(parallel.serve(k, until_idle=False))")
+
+    def dispatcher(self, patch: str) -> subprocess.Popen:
+        p = subprocess.Popen([sys.executable, "-c", self.BOOT.format(patch), str(REPO), str(self.home.path)],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=REPO)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        self.home.wait_for(lambda: (self.home.kernel / "records" / "events.jsonl").exists()
+                           and self.home.events("login_check_passed"))
+        return p
+
+    def stop(self, p: subprocess.Popen) -> None:
+        self.assertIsNone(p.poll(), "派活进程不该自己退出")
+        self.home.sia("stop")
+        self.assertNotIn("Traceback", p.communicate(timeout=60)[0])
+
+    def test_nothing_is_dispatched_until_it_is_mended(self):
+        self.home.setup({1: impl_writes({"sia/n1.py": "X = 1\n"})}, parallel=2)
+        p = self.dispatcher("from kernel import login_check\nlogin_check.RECHECK_SECONDS = 1\nreal = Kernel._config\n"
+                            "def _config(self):\n    if flag.exists(): raise limits.ConfigError('Codex 登录没了')\n"
+                            "    return real(self)\nKernel._config = _config")
+        (self.home.kernel / "flag").write_text("")
+        one = self.item()
+        self.home.wait_for(lambda: "Codex 登录没了" in json.dumps(self.home.decision_log(), ensure_ascii=False))
+        time.sleep(3)
+        self.assertEqual(self.home.attempts(), [])
+        said = json.dumps(self.home.decision_log(), ensure_ascii=False).count("Codex 登录没了")
+        self.assertEqual(said, 1, "只说一次")
+        (self.home.kernel / "flag").unlink()
+        self.home.wait_for(lambda: self.runs().get(one, {}).get("phase") == "done", 90)
+        self.stop(p)
+
+    def test_a_worker_that_cannot_start_does_not_leave_its_run_running(self):
+        self.home.setup({1: impl_writes({"sia/n1.py": "X = 1\n"})}, parallel=2)
+        p = self.dispatcher("parallel.WORKER_BOOT = 'raise SystemExit(5)'")
+        one = self.item()
+        self.home.wait_for(lambda: self.runs().get(one, {}).get("status") == "stopped")
+        self.assertIn("没能开始", self.runs()[one]["reason"])
+        self.stop(p)
+
+    def test_the_kernel_is_not_switched_while_the_config_is_broken(self):
+        self.home.setup({}, parallel=2)
+        p = self.dispatcher("def gone(k, target, why):\n    k.record.event('dispatcher_reexec', None, kernel=target.name)\n"
+                            "    kernels.should_reexec = lambda k: None\n"
+                            "kernels.reexec = gone\nkernels.should_reexec = lambda k: Path('k9') if flag.exists() else None")
+        f = self.home.kernel / "config.json"
+        good = f.read_text()
+        f.write_text(json.dumps({**json.loads(good), "parallel_attempts": 0}))
+        self.home.wait_for(lambda: self.home.events("config_reload_failed"))
+        (self.home.kernel / "flag").write_text("")
+        self.home.wait_for(lambda: self.home.events("kernel_switch_waiting"))
+        time.sleep(1.5)
+        self.assertEqual(len(self.home.events("kernel_switch_waiting")), 1)
+        self.assertEqual(self.home.events("dispatcher_reexec"), [])
+        self.assertIn("换 Kernel 也在等它改好", self.home.sia("status").stdout)
+        f.write_text(good)
+        self.home.wait_for(lambda: self.home.events("dispatcher_reexec"))
+        self.stop(p)
+
+    def test_the_guard_says_why_the_restarted_dispatcher_left_again(self):
+        from guard import __main__ as guard
+        p = guard.Paths(self.home.path)
+        sia = p.store / "k1" / "bin" / "sia"
+        sia.parent.mkdir(parents=True)
+        sia.write_text("print('SIA 没有启动：内核配置写错了')\nraise SystemExit(2)\n")
+        self.assertTrue(guard.apply_restart(p, "k1"))
+        self.assertIn("内核配置写错了", guard.why_it_left(p))
+        sia.write_text("import time; time.sleep(60)\n")
+        self.addCleanup(lambda: (p.restarted.kill(), p.restarted.wait()))
+        self.assertTrue(guard.apply_restart(p, "k1"))
+        with mock.patch.object(guard, "START_WAIT_SECONDS", 1):
+            self.assertEqual(guard.why_it_left(p), "")
+
+
 class SwitchedOnWhileARunIsStarting(Case):
     def test_it_does_not_seat_itself_but_is_given_a_seat(self):
         self.home.setup({1: impl_writes({"app.txt": "一\n"})}, parallel=2)

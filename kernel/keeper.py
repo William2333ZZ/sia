@@ -631,7 +631,8 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     s, problem = settings(raw)
     if problem or s.mode == "off":
         return "stopped", "看护 Agent 在这一轮开始前被关掉了", {}
-    cfg, _ = k._config_or_last_good()
+    k.follow_last_good = True
+    cfg, _ = k._config()
     team = agents.from_config(cfg.agent)
     name = _adapter_name(cfg)
     if name is None:

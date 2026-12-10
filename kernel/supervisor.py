@@ -128,12 +128,22 @@ def _with_answers(a: dict, prompt: str) -> str:
     return prompt + "\n".join(lines)
 
 
+def check_config(f: Path) -> tuple[limits.KernelConfig, agents.Adapter]:
+    """读一份内核配置、查它写得对不对；不对就抛 ConfigError。"""
+    cfg = limits.load(f)
+    team = agents.from_config(cfg.agent)
+    seats.check(cfg, team)
+    return cfg, team
+
+
 class Kernel:
     def __init__(self, home: Path) -> None:
         self.home = Path(os.path.realpath(home))
         self.kernel_dir = self.home / "kernel"
-        self.config_file = self.kernel_dir / "config.json"
-        # 配置在运行中改坏时，派活进程把改之前的那一份放在这里，直到改好（kernel/parallel.py 的 InUse）。
+        self.real_config = self.kernel_dir / "config.json"
+        # 派活进程正在用的那一份配置（最近一次查得过的），派活期间一直放在这里（kernel/parallel.py 的 InUse）。
+        # follow_last_good：派活进程和它起的进程读配置时，真的那份这会儿是坏的就读这一份（config_file）。
+        self.follow_last_good, self._real_seen = False, (None, True)
         self.last_good_config = self.kernel_dir / "state" / "config-in-use.json"
         self.state_dir = self.kernel_dir / "state" / "attempts"
         self.stop_switch = self.kernel_dir / "state" / "stop"
@@ -184,9 +194,7 @@ class Kernel:
                 self._finish(a, "stopped", "SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。")
 
     def _config(self) -> tuple[limits.KernelConfig, agents.Adapter]:
-        cfg = limits.load(self.config_file)
-        team = agents.from_config(cfg.agent)
-        seats.check(cfg, team)
+        cfg, team = check_config(self.config_file)
         if team.programs & {"claude-code", "codex"}:
             launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
@@ -196,15 +204,26 @@ class Kernel:
                 "它会打开浏览器，用 ChatGPT 账号登录；登录完再运行 SIA。")
         return cfg, team
 
-    def _config_or_last_good(self) -> tuple[limits.KernelConfig, agents.Adapter]:
-        """派活进程起的进程用：配置这会儿是坏的，就用派活进程正在用的那一份。"""
+    @property
+    def config_file(self) -> Path:
+        """现在读哪一份配置：每次读都现判，坏了读最近一次好的，改好了马上又读真的。只是命令行的一条命令总读真的。"""
+        if not self.follow_last_good or self._real_ok() or not self.last_good_config.is_file():
+            return self.real_config
+        return self.last_good_config
+
+    def _real_ok(self) -> bool:
         try:
-            return self._config()
-        except limits.ConfigError:
-            if not self.last_good_config.is_file():
-                raise
-            self.config_file = self.last_good_config
-            return self._config()
+            st = self.real_config.stat()
+            stamp = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return False
+        if self._real_seen[0] != stamp:
+            try:
+                check_config(self.real_config)
+                self._real_seen = (stamp, True)
+            except Exception:  # noqa: BLE001 —— 写成什么样都只算坏的
+                self._real_seen = (stamp, False)
+        return self._real_seen[1]
 
     @property
     def keychain(self) -> bool:
@@ -637,11 +656,11 @@ class Kernel:
     def _config_text(self) -> str:
         """内核配置现在是坏的就说一句。"""
         try:
-            cfg = limits.load(self.config_file)
-            seats.check(cfg, agents.from_config(cfg.agent))
+            check_config(self.config_file)
         except limits.ConfigError as e:
             why = str(e).removeprefix("SIA 没有启动：")
-            return f"内核配置现在有错：{why}正在运行的 SIA 沿用改之前的配置；停下之后，改好才能再启动。"
+            return (f"内核配置现在有错：{why}正在运行的 SIA 沿用改之前的配置；停下之后，改好才能再启动。"
+                    "换 Kernel 也在等它改好：改好之前，正在运行的 SIA 不会换成新的 Kernel。")
         return ""
 
     def _gates_text(self) -> str:
