@@ -12,7 +12,10 @@ from sia.tests.test_workflow import IMPL, REV, call, kernel
 PROJECT = {"name": "front", "repo": "someone/sia-front", "branch": "main",
            "check": ["npm", "test"], "check_text": "npm test", "empty": False}
 SIA_ONLY = ("docs/agents/lessons.md", "CODING_STANDARDS.md", "python3 -m unittest", "防砖化", "换上新版本",
-            "运行版本", "变更说明", "退回几次")
+            "运行版本", "变更说明", "退回几次", "换上", "怎么收尾由你决定")
+PASS_PROMPT_SIA = "把关方审查通过。怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR），完成后写 {\"done\": \"结论\"}。"
+SIA_NOTE = ("## 改了什么\n改了一处。\n\n## 跑了什么\npython3 -m unittest discover -s sia -t .：通过。\n\n"
+            "## 没跑什么\n无：都跑了。\n\n## 退回几次\n0\n")
 GOOD_NOTE = "## 做了什么\n做了一个登录页。\n\n## 怎么试\n运行 npm start，打开 http://localhost:3000。\n\n## 没做什么\n无：都做了。\n"
 
 
@@ -21,6 +24,19 @@ def decide(*history, project=PROJECT, item=None):
     if project is not None:
         msg["project"] = project
     return workflow.decide(msg)
+
+
+def six_prompts(project):
+    """首轮动手方、首次审查、复审、通过后给动手方、wrapup:ok、wrapup:fail 六条提示。"""
+    note = SIA_NOTE if project is None else GOOD_NOTE
+    hand, rc = call(IMPL, {"handoff": "review"}), kernel("review_copy")
+    fail = call(REV, {"verdict": "fail", "report": "不行"}, step="review")
+    ok = call(REV, {"verdict": "pass", "change_note": note}, step="review")
+    d = lambda *h: decide(*h, project=project)["next"]["prompt"]
+    return {"first": d(), "review": d(hand, rc),
+            "rereview": d(hand, rc, fail, call(IMPL, {"handoff": "review"}, step="fix"), kernel("review_copy")),
+            "pass": d(hand, rc, ok), "wrapup_ok": d(hand, rc, ok, call(IMPL, {"done": "好"})),
+            "wrapup_fail": d(hand, rc, fail, call(IMPL, {"done": "好"}, step="fix"))}
 
 
 def prompts(project):
@@ -39,6 +55,32 @@ class ProjectPrompts(unittest.TestCase):
                 self.assertIn("npm test", text)
                 self.assertIn("someone/sia-front", text)
                 self.assertIn("front", text)
+
+    def test_all_six_project_prompts_have_no_sia_specifics(self):
+        self.assertIn("换上", SIA_ONLY)
+        for empty in (False, True):
+            for name, text in six_prompts({**PROJECT, "empty": empty}).items():
+                for word in SIA_ONLY:
+                    self.assertNotIn(word, text, f"empty={empty} {name}")
+
+    def test_pass_prompt_forbids_opening_a_pr_but_still_asks_for_done(self):
+        text = six_prompts(PROJECT)["pass"]
+        self.assertIn("不要自己开 PR", text)
+        self.assertIn("{\"done\": \"结论\"}", text)
+        self.assertEqual(six_prompts(None)["pass"], PASS_PROMPT_SIA)
+
+    def test_wrapup_reminds_about_sia_line_issues_only_for_projects(self):
+        p, s = six_prompts(PROJECT), six_prompts(None)
+        for k in ("wrapup_ok", "wrapup_fail"):
+            self.assertIn("[SIA]", p[k])
+            self.assertIn("正文第一句", p[k])
+            self.assertNotIn("[SIA]", s[k])
+
+    def test_reviewer_land_wording_follows_the_target(self):
+        for k in ("review", "rereview"):
+            self.assertIn("合并进项目后真的会出错", six_prompts(PROJECT)[k])
+            self.assertNotIn("换上后", six_prompts(PROJECT)[k])
+            self.assertIn("只把换上后真的会出错", six_prompts(None)[k])
 
     def test_empty_repo_tells_the_implementer_to_build_the_skeleton_first(self):
         impl, rev = prompts({**PROJECT, "empty": True})
@@ -189,7 +231,7 @@ class NoSiaLiteralsInWorkflow(unittest.TestCase):
 
     def test_default_role_file_has_no_sia_target_words(self):
         raw = (Path(workflow.__file__).parent / "definitions" / "default.roles.json").read_text(encoding="utf-8")
-        for word in ("lessons.md", "你是 SIA 的", "运行版本"):
+        for word in ("lessons.md", "你是 SIA 的", "运行版本", "换上"):
             self.assertNotIn(word, raw)
 
 

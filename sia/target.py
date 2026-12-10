@@ -19,7 +19,8 @@ REQUEST = "@@REQUEST@@"  # work_brief 里需求文字的位置
 
 _PROJECT_KEYS = {"name": str, "repo": str, "branch": str, "check": list, "check_text": str, "empty": bool}
 _NOTE_KEYS = {"label", "sections", "template", "prompt", "number_section", "skipped_section", "forbid_cost"}
-_STR_KEYS = ("name", "pass_rule", "regress_rule", "work_brief", "review_range", "followup_prefix", "not_adopted")
+_STR_KEYS = ("name", "pass_rule", "regress_rule", "work_brief", "review_range", "followup_prefix", "not_adopted",
+             "after_land", "pass_next")
 
 
 class TargetError(ValueError):
