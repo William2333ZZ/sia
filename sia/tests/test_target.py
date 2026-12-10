@@ -77,6 +77,15 @@ class ProjectPrompts(unittest.TestCase):
         self.assertIn("[front]", rev)
         self.assertIn("不要提改进 SIA 自己的后续单", rev)
 
+    def test_file_issue_destination_is_told_as_the_kernel_does_it(self):
+        _, rev = prompts(PROJECT)
+        self.assertIn("[SIA]", rev)
+        self.assertIn("正文第一句", rev)
+        self.assertNotIn("标题不加项目名", rev)
+        doc = (Path(__file__).resolve().parents[2] / "docs" / "target.md").read_text(encoding="utf-8")
+        self.assertNotIn("不加项目名", doc)
+        self.assertIn("[SIA]", doc)
+
     def test_values_with_braces_are_not_substituted_twice(self):
         p = {**PROJECT, "name": "{check_text}", "check_text": "make {name}"}
         impl, _ = prompts(p)
