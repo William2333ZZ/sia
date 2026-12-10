@@ -22,6 +22,24 @@ SAMPLE = """\
 
 
 class ChangeNoteFormat(unittest.TestCase):
+    def test_heading_with_inline_summary_counts_as_section(self):
+        text = "## 改了什么：加了检查\n正文\n## 跑了什么\na\n## 没跑什么\nb\n## 退回几次\n0"
+        self.assertEqual(change_note.problems(text), [])
+        self.assertEqual(change_note.parse(text)["改了什么"], "加了检查\n正文")
+
+    def test_heading_with_inline_summary_and_no_body_is_not_empty(self):
+        text = "## 改了什么：加了检查\n## 跑了什么\na\n## 没跑什么\nb\n## 退回几次\n0"
+        self.assertNotIn("“改了什么”一节是空的", change_note.problems(text))
+
+    def test_rejections_must_start_with_integer(self):
+        base = SAMPLE.rsplit("1\n", 1)[0]
+        self.assertIn("“退回几次”要写数字", change_note.problems(base + "第3版前没有退回\n"))
+        for ok in ("0", "2 次"):
+            self.assertNotIn("“退回几次”要写数字", change_note.problems(base + ok + "\n"))
+
+    def test_template_copy_still_reported(self):
+        self.assertTrue(any("还是模板原文" in b for b in change_note.problems(change_note.TEMPLATE)))
+
     def test_template_has_all_sections_in_order(self):
         found = change_note.parse(change_note.TEMPLATE)
         self.assertEqual(tuple(found), change_note.SECTIONS)
