@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import re
 import shutil
@@ -74,6 +75,10 @@ SEED_PATHS = ("sia", "GLOSSARY.md", "CODING_STANDARDS.md", "docs/agents")
 
 # 不算任何人的东西：缓存、git 元数据、实例的工作笔记、假智能体的记录。
 NOISE = ("__pycache__", "*.pyc", ".git", ".sia", "fake-calls.jsonl", ".DS_Store")
+
+
+def is_noise(name: str) -> bool:
+    return any(fnmatch.fnmatch(name, pattern) for pattern in NOISE)
 
 
 def adr_number(rel: str) -> int | None:

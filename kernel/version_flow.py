@@ -93,7 +93,7 @@ def _kernel_visible(kernel, a: dict) -> dict[str, str]:
 
 def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
     """跑（或续做）一次尝试的全部段落；返回（退出码, 大白话报告）。"""
-    from kernel import supervisor as sv
+    from kernel import supervisor as sv, workflow_host
     if a.get("kind") == projects.KIND:  # 外部项目的 Run：交付到项目仓库，不换 SIA 的版本（ADR-0025）
         return projects.drive(kernel, a, cfg, adapter)
     if a.get("kind") == kernel_flow.KIND:  # 改 Kernel 自己的 Run 走另一条路（ADR-0023）
@@ -112,6 +112,10 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
             candidate = st.stage(a["id"], ws / "impl")
         except versions.NotPlain as e:
             return _reject(kernel, a, sv, str(e))
+        unseen = workflow_host.done_gate(kernel, a, candidate)  # 要装的是这一份，不是实现区：再对一次
+        if unseen:
+            shutil.rmtree(candidate.parent, ignore_errors=True)
+            return _reject(kernel, a, sv, unseen.rstrip("。"))
         baseline = _kernel_visible(kernel, a)
         owned = candidate_checks.ownership_problems(candidate, baseline)
         if owned:

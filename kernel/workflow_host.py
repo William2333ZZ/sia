@@ -25,7 +25,6 @@ history 里每一项：智能体调用 {"step", "role", "ok", "output", "result"
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import os
 import re
@@ -34,7 +33,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from kernel import decision, desks, filelock, github_channel, ownership
+from kernel import decision, desks, filelock, github_channel, ownership, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -44,10 +43,10 @@ TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfi
 QUESTION_FILE = "question.md"  # 都在实例区域的 .sia/ 里
 RESULT_FILE = "result.json"
 REVIEW_COPY_DIR = "copy"
-# 审查副本和实现区指纹取的范围，与版本库存候选版本时取的范围是同一份名单：把关方看到的就是会存进
+# 审查副本和实现区指纹取的范围，与版本库存候选版本时取的范围是同一份名单（ownership.NOISE）：把关方看到的就是会存进
 # 版本的。名单里的东西（git 历史、动手方自己的 .sia/、Python 缓存、.DS_Store、假智能体的调用记录）
 # 不进版本，所以不给把关方看，多出来也不算实现区变了。
-REVIEW_COPY_EXCLUDE = ownership.NOISE
+
 MAX_TEXT = 200_000
 
 # ADR-0008 的分工表：斜杠命令启动的技能只能交给这一方。放在内核里，SIA 改不了：
@@ -712,10 +711,19 @@ def _once(k, a: dict, name: str, fn):
 
 
 def _op_review_copy(k, a, op):
-    c = _ctx(a)
-    build_review_copy(k, a)
-    return True, {"dir": REVIEW_COPY_DIR, "digest": impl_digest(a, Path(c["workspace"]) / "impl")}, \
+    seen = _seen(k, a, build_review_copy(k, a, in_place=False))
+    _place_review_copy(k, a)
+    return True, {"dir": REVIEW_COPY_DIR, **seen}, \
         f"审查副本已准备好：把关区里的 {REVIEW_COPY_DIR}/。"
+
+
+def _seen(k, a: dict, copy: Path) -> dict:
+    """把关方将拿到的这一份的指纹。从内核手里的那份算，不回头看实现区：复制之后那边变没变都不相干。"""
+    from kernel import projects
+    seen = {"digest": impl_digest(a, copy), "executables": executables(copy)}
+    if a.get("kind") == projects.KIND and a.get("phase", "work") == "work":
+        seen["tree"] = projects.candidate_tree(k, a, copy)
+    return seen
 
 
 def _own_project(a: dict) -> tuple[str | None, tuple[str, ...]]:
@@ -1009,7 +1017,12 @@ def _entries(root: Path) -> set[bytes]:
     return out
 
 
-def build_review_copy(k, a: dict) -> Path:
+def _review_tmp(k, a: dict) -> Path:
+    return k.kernel_dir / "state" / "tmp" / f"review-{a['id']}"
+
+
+def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
+    """in_place：做好就放进把关区；False 先留在内核手里（_place_review_copy 再放）。"""
     c = _ctx(a)
     ws = Path(c["workspace"])
     impl, review = ws / "impl", ws / "review"
@@ -1017,7 +1030,7 @@ def build_review_copy(k, a: dict) -> Path:
         if d.is_symlink() or not d.is_dir():
             raise OpError(f"{d.name} 区不是内核建的那个目录了")
     item = c.get("item")
-    tmp = k.kernel_dir / "state" / "tmp" / f"review-{a['id']}"
+    tmp = _review_tmp(k, a)
     if tmp.exists():
         shutil.rmtree(tmp)
     shutil.copytree(_baseline_dir(k, a), tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"),
@@ -1026,8 +1039,11 @@ def build_review_copy(k, a: dict) -> Path:
     is_project = a.get("kind") == projects.KIND
     _commit_baseline(tmp, exact_names=is_project)
     _clear_except_git(tmp)
-    ignore = projects.ignore_own if is_project else shutil.ignore_patterns(*REVIEW_COPY_EXCLUDE)
-    shutil.copytree(impl, tmp, symlinks=True, dirs_exist_ok=True, ignore=ignore, copy_function=_copy_regular)
+    try:
+        zone_copy.copy_tree(impl, tmp, skip=projects.is_own if is_project else ownership.is_noise)
+    except zone_copy.CopyFailed as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise OpError(f"实现区内核收不下来：{e}") from None
     # 项目 Run 不加 -f：实现区里被 .gitignore 命中、基线里又没有的文件（__pycache__ 之类）不进候选提交
     # （和 projects.stage 推出去的树一致）。基线里已跟踪的路径照旧跟踪（被忽略了也不丢）。
     if is_project:  # 索引从空的重新存：只改大小写的改名，旧名字在盘上"还在"，不清就看不出它没了
@@ -1043,20 +1059,20 @@ def build_review_copy(k, a: dict) -> Path:
     # SIA Run：换上的版本整份拷贝、不看 .gitignore（versions.stage），审查副本照样全带（-f），把关方看得到要装的每个文件。
     _git(tmp, "add", "-A") if is_project else _git(tmp, "add", "-A", "-f")
     _git(tmp, "commit", "-q", "--allow-empty", "-m", f"任务单 #{item['number']}" if item else "任务单")
-    dest = review / REVIEW_COPY_DIR
+    return _place_review_copy(k, a) if in_place else tmp
+
+
+def _place_review_copy(k, a: dict) -> Path:
+    dest = Path(_ctx(a)["workspace"]) / "review" / REVIEW_COPY_DIR
     if dest.is_symlink() or dest.is_file():
         dest.unlink()
     elif dest.exists():
         shutil.rmtree(dest)
-    os.replace(tmp, dest)
+    os.replace(_review_tmp(k, a), dest)
     return dest
 
 
 # ====================================================================== 完成的底线
-
-
-def _outside_review(name: str) -> bool:
-    return any(fnmatch.fnmatch(name, pattern) for pattern in REVIEW_COPY_EXCLUDE)
 
 
 def impl_digest(a: dict, root: Path) -> str:
@@ -1065,8 +1081,18 @@ def impl_digest(a: dict, root: Path) -> str:
     return tree_digest(root, projects.is_own) if a.get("kind") == projects.KIND else tree_digest(root)
 
 
-def tree_digest(root: Path, outside=_outside_review) -> str:
-    """实现区内容的指纹（与审查副本取同样的范围：REVIEW_COPY_EXCLUDE 之外的全部文件）。不跟随符号链接。"""
+def executables(root: Path) -> list[str]:
+    """root 里带可执行位的文件（指纹不含这一位，换 Kernel 时正在做的 Run 记的是旧指纹，所以另记）。"""
+    out = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if not ownership.is_noise(x)]
+        out += [os.path.relpath(os.path.join(d, n), root) for n in files if not ownership.is_noise(n)
+                and stat.S_ISREG(m := os.lstat(os.path.join(d, n)).st_mode) and m & 0o111]
+    return sorted(out)
+
+
+def tree_digest(root: Path, outside=ownership.is_noise) -> str:
+    """实现区内容的指纹（与审查副本取同样的范围：ownership.NOISE 之外的全部文件）。不跟随符号链接。"""
     import hashlib
     h = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(root):
@@ -1094,18 +1120,24 @@ def tree_digest(root: Path, outside=_outside_review) -> str:
     return h.hexdigest()
 
 
-def done_gate(k, a: dict) -> str:
+def done_gate(k, a: dict, root: Path | None = None) -> str:
     """编排方案说"做完了"时内核的核对：实现区相对基线有改动，就必须有一次审查副本，而且之后
-    把关方的判定是通过、实现区自那以后没再改过。不满足返回原因（大白话），满足返回空串。"""
+    把关方的判定是通过、实现区自那以后没再改过。不满足返回原因（大白话），满足返回空串。
+    root：查的是这一份（内核手里、要装进去的候选），不给就查实现区。"""
     c = _ctx(a)
-    now_digest = impl_digest(a, Path(c["workspace"]) / "impl")
+    root = root or Path(c["workspace"]) / "impl"
+    try:
+        now_digest, now_executables = impl_digest(a, root), executables(root)
+    except OSError as e:
+        return f"实现区里有内核读不了的东西（{os.path.basename(e.filename or '')}：{e.strerror}）；按失败收尾。"
     if now_digest == impl_digest(a, _baseline_dir(k, a)):
         return ""
     copies = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
     if not copies:
         return "实现区有改动，但没有交给把关方审查；内核不认这次完成，按失败收尾。"
     last_copy = copies[-1]
-    if c["history"][last_copy]["data"].get("digest") != now_digest:
+    seen = c["history"][last_copy]["data"]
+    if seen.get("digest") != now_digest or seen.get("executables", now_executables) != now_executables:
         return "把关方审查之后实现区又改过，改过的内容没有经过审查；内核不认这次完成，按失败收尾。"
     # 只认把关方在这次审查副本之后、用 code-review 开始的那一轮写下的判定（不认收尾时随口写的）。
     # 任务单在审查之后改过（amend 获批、重新锁定）：之前的判定对的是旧任务单，要按新正文重新判定。

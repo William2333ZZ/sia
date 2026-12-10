@@ -18,7 +18,7 @@ import shutil
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from kernel import boundaries, launcher, ownership, versions
+from kernel import boundaries, launcher, ownership, versions, zone_copy
 
 # 可改部分运行自己全部检查的那条命令（在版本文件树的根目录运行；CODING_STANDARDS.md 写明同一条）。
 CHECK_COMMAND = ("python3", "-m", "unittest", "discover", "-s", "sia", "-t", ".")
@@ -71,7 +71,10 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     if ws.exists():
         shutil.rmtree(ws)
     if project_check is not None:
-        shutil.copytree(tree, ws / "impl", symlinks=True)
+        try:
+            zone_copy.copy_tree(tree, ws / "impl")
+        except zone_copy.CopyFailed as e:
+            return "finished", f"实现区内核收不下来：{e}"
     else:
         try:  # 交审前那次拷的是动手方手里的实现区：不跟着链接走，有链接就不跑（#598）
             versions.copy_plain(tree, ws / "impl")

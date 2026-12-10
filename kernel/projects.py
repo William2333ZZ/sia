@@ -34,7 +34,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import agents, filelock, github_channel, launcher, publish
+from kernel import agents, filelock, github_channel, launcher, publish, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -495,28 +495,10 @@ def _copy_candidate(repo: Path, src: Path, copy: Path, tracked) -> dict[str, str
     """把 src 一层一层复制成 copy，返回 {路径: "file" / "link"}（名字和盘上的写法一字不差）。
     被忽略、里面又没有已跟踪文件的目录（node_modules 之类）整个不复制；管道、套接字之类跳过；不跟随符号链接。"""
     holding = {"/".join(p.split("/")[:i]) for p in tracked for i in range(1, p.count("/") + 1)}
-    found: dict[str, str] = {}
-    copy.mkdir()
-    level = [""]
-    while level:
-        below = []
-        for rel in level:
-            for entry in os.scandir(src / rel):
-                path = f"{rel}/{entry.name}" if rel else entry.name
-                if is_own(entry.name):
-                    continue
-                if entry.is_symlink():
-                    os.symlink(os.readlink(entry.path), copy / path)
-                    found[path] = "link"
-                elif entry.is_dir(follow_symlinks=False):
-                    (copy / path).mkdir()
-                    below.append(path)
-                elif entry.is_file(follow_symlinks=False):
-                    shutil.copy2(entry.path, copy / path, follow_symlinks=False)
-                    found[path] = "file"
-        skip = _ignored(repo, copy, below) if below else set()
-        level = [d for d in below if d not in skip or d in holding]
-    return found
+    def closed(dirs: list[str]) -> set[str]:
+        return _ignored(repo, copy, dirs) - holding
+    found = zone_copy.copy_tree(src, copy, skip=is_own, closed=closed)
+    return {path: what for path, what in found.items() if what != "odd"}
 
 
 def _hash_files(repo: Path, root: Path, paths: list[str]) -> dict[str, str]:
@@ -570,6 +552,12 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
         if info:
             _git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(info) + "\0")
         return _git(repo, "write-tree", index=index).strip()
+
+
+def candidate_tree(k, a: dict, src: Path) -> str:
+    """src（实现区，或内核手里的一份副本）作为这次 Run 的候选，存成的树。"""
+    repo = _mirror(k, _project(a))
+    return stage(repo, src, _tree_of(repo, a["project"]["base_commit"]))
 
 
 def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:
@@ -816,7 +804,10 @@ def _after_review(k, a: dict, sv):
     repo = _mirror(k, p)
     impl = Path(a["workspace"]) / "impl"
     base_tree = _tree_of(repo, a["project"]["base_commit"])
-    tree = stage(repo, impl, base_tree)
+    try:
+        tree = stage(repo, impl, base_tree)
+    except zone_copy.CopyFailed as e:
+        return _reject(k, a, sv, f"候选内核收不下来：{e}")
     problem = shape_problems(repo, base_tree, tree)
     if problem:
         if a.get("project_shape_handed_back") or a.get("merge_rounds", 0) >= _max_hand_backs():
@@ -828,6 +819,8 @@ def _after_review(k, a: dict, sv):
                    f"【内核说明：候选里有不许有的东西】{problem}。实现区现在是你交出的样子：请把这些撤掉，"
                    "其余照旧，再交把关方审查。再有一次，内核就拒绝交付。", content_dir=impl)
         return "again"
+    if tree != base_tree and not _reviewed(a, tree):
+        return _reject(k, a, sv, "要推出去的这一份和把关方审查过的对不上，有内容没有经过审查")
     if tree == base_tree:
         a["phase"] = "done"
         k.record.event("no_candidate", a["id"], project=p.name)
@@ -840,6 +833,12 @@ def _after_review(k, a: dict, sv):
     a["phase"] = "project_land"
     k._save(a)
     return None
+
+
+def _reviewed(a: dict, tree: str) -> bool:
+    """tree 是不是把关方最后一次拿到的那一份。换 Kernel 之前做的审查副本没记这一项，只靠 workflow_host.done_gate 的指纹。"""
+    copies = [h["data"] for h in a["history"] if h.get("kernel") == "review_copy" and h.get("ok")]
+    return bool(copies) and copies[-1].get("tree", tree) == tree
 
 
 def _max_hand_backs() -> int:
