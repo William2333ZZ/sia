@@ -13,6 +13,8 @@
 不看实例怎么说；规矩文字（kernel/keeper_policy.md）也在内核里，SIA 的 Run 改不了自己的看护规矩。
 改配置、上限、凭据、Kernel、登记项目、回答开放式问题，这里根本没有对应的动作。
 外部项目（ADR-0025）的 Run、工作项、Order 一概不碰：续做、关单、批准都在核对里拒掉。
+Kernel Line（ADR-0023）的也一概不碰：改 Kernel 的 Run 不续做、不为它起一轮；标着 kernel-line 的工作项不关、
+它的 Order 不批；等批准的 Kernel 改动（指纹、批准的命令）不递进材料。
 
 内核配置（不写就是不开，和以前完全一样）：
     "keeper": {"mode": "off" | "shadow" | "on",          # 默认 off
@@ -262,13 +264,40 @@ class Look:
                       + [f"resume:{a}" for a in self.resumable] + [f"order:{n}" for n in self.orders])
 
 
+def _when(text) -> float:
+    """一个时刻（事件里、看护程序的标记里写的）读成秒数；读不懂是 inf（按“刚刚”算，往不续做的一边靠）。"""
+    try:
+        return datetime.fromisoformat(text).timestamp() if isinstance(text, str) else float("inf")
+    except ValueError:
+        return float("inf")
+
+
+def guard_stop(k) -> tuple[bool, float]:
+    """看护程序（guard/，ADR-0023）那边的停机：（“已停”标记在不在, 最近一次停机的时刻，没停过是 0）。
+    `guard stop` 和 `sia stop` 都留这个标记；人运行 `guard resume` 撤掉它时，时刻留在 last-stop.json 里。"""
+    d = k.kernel_dir / "guard"
+    halted, at = (d / "stopped").exists(), 0.0
+    for f in (d / "stopped", d / "last-stop.json"):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        except ValueError:
+            data = None
+        at = max(at, _when(data.get("at") if isinstance(data, dict) else None))
+    return halted, at
+
+
 def _human_stopped(k) -> set[str]:
-    """决定方用 `sia stop` 叫停、之后没有再续做过的 Run（看事件的先后，不看原因的文字）。"""
-    last: dict[str, str] = {}
+    """人停下、之后没有再续做过的 Run（看事件的先后，不看原因的文字）：用 `sia stop` 叫停的；
+    还有最近一次看护程序停机（`guard stop`）之前开工或续做的——那种停法不留 stop_requested 事件，
+    Run 看起来和“内核进程意外退出”一模一样，但它是人停的。"""
+    last: dict[str, tuple[str, float]] = {}
     for e in _events(k, ("attempt_started", "attempt_resumed", "stop_requested")):
         if e.get("attempt"):
-            last[e["attempt"]] = e["event"]
-    return {a for a, kind in last.items() if kind == "stop_requested"}
+            last[e["attempt"]] = (e["event"], _when(e.get("time")))
+    stopped_at = guard_stop(k)[1]
+    return {a for a, (kind, at) in last.items() if kind == "stop_requested" or (stopped_at and at <= stopped_at)}
 
 
 def _resume_requests(k) -> set[str]:
@@ -279,8 +308,22 @@ def _resume_requests(k) -> set[str]:
     return {x for x in data if isinstance(x, str)} if isinstance(data, list) else set()
 
 
-def resume_problem(a: dict, used, asked: set, human: set, taken) -> str:
+KERNEL_LINE_ONLY_PEOPLE = "Kernel Line（ADR-0023）的事都留给人"
+
+
+def on_kernel_line(a: dict) -> bool:
+    """这次 Run 是不是 Kernel Line 的：内核分流时记了 kind，或者它做的工作项标着 kernel-line
+    （Kernel Line 没开时，标着这个标签的单走的是普通的 Run，照样不归看护 Agent）。"""
+    labels = (a.get("item") or {}).get("labels")
+    return a.get("kind") == kernel_flow.KIND or kernel_flow.LABEL in (labels if isinstance(labels, (list, tuple)) else ())
+
+
+def resume_problem(a: dict, used, asked: set, human: set, taken, halted: bool = False) -> str:
     """看护 Agent 为什么不能续做这次 Run（大白话）；能续做返回空串。"""
+    if on_kernel_line(a):  # 排在最前面：不管它停在哪一步、为什么停
+        return f"它是改 Kernel 的 Run，{KERNEL_LINE_ONLY_PEOPLE}"
+    if halted:
+        return "看护程序处于“已停”状态（有人紧急停过机，还没有运行 guard resume）：这期间什么都不续做"
     if a["status"] == "waiting":
         return "它在等决定方答复；答完了内核自己会接着做" if a["id"] in asked else "要等的都答完了，内核自己会接着做"
     if a["status"] == "limit_reached":
@@ -308,14 +351,14 @@ def _facts(k, busy=()) -> dict:
     items = dm.open_items() if dm is not None else []
     return {"attempts": k._attempts(), "items": items, "asked": {i.get("attempt") for i in items},
             "human": _human_stopped(k), "taken": set(busy) | _resume_requests(k),
-            "used": set(_load(k).get("resumed") or [])}
+            "used": set(_load(k).get("resumed") or []), "halted": guard_stop(k)[0]}
 
 
 def look(k, cfg, busy=(), facts: dict | None = None) -> Look:
     f = facts or _facts(k, busy)
     paused = gates.failure_streak(k, cfg.pause_after_failures, f["attempts"])
     resumable = tuple(a["id"] for a in f["attempts"]
-                      if not resume_problem(a, f["used"], f["asked"], f["human"], f["taken"]))
+                      if not resume_problem(a, f["used"], f["asked"], f["human"], f["taken"], f.get("halted", False)))
     orders = tuple(i["number"] for i in f["items"] if _is_order(i))
     return Look(paused, resumable, orders)
 
@@ -712,7 +755,15 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path) ->
     (dest / "policy.md").write_text(POLICY_FILE.read_text(encoding="utf-8"))
 
     # 现在的状况：`sia status` 的开头，加最近十来次 Run（全部历史太长，也用不上）。里面有实例和工作项写的字：整份当引用。
+    # Kernel Line 的 Run 整段不递：等批准的那一段里有指纹和批准的命令，那是给批准人看的。
     head, *runs = k.status()[1].split("\n## 第 ")
+    hidden = {a["number"]: a["id"] for a in attempts if on_kernel_line(a)}
+
+    def shown(section: str) -> str:
+        m = re.match(r"(\d+) 次", section)
+        n = int(m.group(1)) if m else None
+        return section if n not in hidden else f"{n} 次尝试（{hidden[n]}）\n- 改 Kernel 的 Run：{KERNEL_LINE_ONLY_PEOPLE}，细节不递给你。"
+    runs = [shown(x) for x in runs]
     (dest / "status.md").write_text("\n".join(["# SIA 现在的状况（`sia status` 的原文）", "", UNTRUSTED, "",
                                                *quoted("\n## 第 ".join([head, *runs[-12:]]), 20000)]) + "\n")
 
@@ -739,10 +790,14 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path) ->
 
     lines = ["# 停在半路的 Run", "", UNTRUSTED, ""]
     for a in [a for a in attempts if a["status"] in ("stopped", "limit_reached", "waiting")]:
-        why_not = resume_problem(a, facts["used"], facts["asked"], facts["human"], facts["taken"])
+        why_not = resume_problem(a, facts["used"], facts["asked"], facts["human"], facts["taken"],
+                                 facts.get("halted", False))
         can = (f"你可以提议续做：{{\"action\": \"resume\", \"target\": \"{a['id']}\"}}" if not why_not
                else f"不归你续做：{why_not}")
         item = a.get("item")
+        if on_kernel_line(a):  # 原因里可能有指纹和批准的命令：不递
+            lines.append(f"- 第 {a['number']} 次 Run（{a['id']}）：不归你续做：{why_not}。细节不递给你。")
+            continue
         lines += [f"- 第 {a['number']} 次 Run（{a['id']}）"
                   + (f"，做工作项 #{item['number']}{said(item.get('title', ''), 80)}" if item else "")
                   + f"：{STATUS_PLAIN.get(a['status'], a['status'])}",
@@ -781,11 +836,12 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path) ->
     lines = ["# 最近的 Run（新的在后）", "", UNTRUSTED, "",
              "关单（close_issue）只有一种情形：做这张单的 Run 已经换上了新版本，单却还开着（收尾时没关掉）。"
              "依据只能写做这张单的那几次 Run。重复的单、不打算做的单、你觉得别的 Run 顺带做完了的单，都不归你关，"
-             "要说就上交给人。外部项目的 Run 和工作项都不归你。", ""]
+             "要说就上交给人。外部项目的 Run 和工作项都不归你；Kernel Line 的 Run、标着 kernel-line 的工作项也都不归你。", ""]
     for a in attempts[-RECENT_RUNS:]:
         item = a.get("item")
         lines.append(f"- 第 {a['number']} 次 Run（{a['id']}）：{_run_outcome(a, installed)}"
                      + (f"；外部项目 {said((a['project'] or {}).get('name', ''), 40)} 的 Run" if a.get("project") else "")
+                     + (f"；改 Kernel 的 Run，{KERNEL_LINE_ONLY_PEOPLE}" if on_kernel_line(a) else "")
                      + (f"；做的是工作项 #{item['number']}{said(item.get('title', ''), 80)}" if item else
                         "；自己选活" if a.get("kind") == picking.KIND else f"；需求{said(a.get('request', ''), 80)}")
                      + (f"；它提过后续单：{'、'.join(f'#{n}' for n in sorted(filed[a['id']]))}" if a["id"] in filed else ""))
@@ -856,6 +912,8 @@ def _issue_problem(issue: dict, rec: dict, attempts: list[dict], closed_before=(
         return "它以前关过、又被重新打开了：有人不同意，由人决定"
     if _project_of(issue.get("labels"), rec) is not None:
         return "它是外部项目的工作项（ADR-0025），项目的事都留给人"
+    if kernel_flow.LABEL in (issue.get("labels") or ()) or any(run_did(a, n) and on_kernel_line(a) for a in attempts):
+        return f"它是改 Kernel 的工作项，{KERNEL_LINE_ONLY_PEOPLE}"
     busy = next((a for a in attempts if run_did(a, n) and workflow_host.unfinished(a)), None)
     if busy:
         return f"第 {busy['number']} 次 Run 还在做它（没结束）"
@@ -956,7 +1014,7 @@ def check(k, cfg, p: dict) -> str:
         a = next((a for a in f["attempts"] if a["id"] == target), None)
         if a is None:
             return f"没有 {target} 这次 Run"
-        return resume_problem(a, f["used"], f["asked"], f["human"], f["taken"])
+        return resume_problem(a, f["used"], f["asked"], f["human"], f["taken"], f.get("halted", False))
     if action == "close_issue":
         attempts = k._attempts()
         by_id = {a["id"]: a for a in attempts}
@@ -1012,7 +1070,9 @@ def item_digest(issue: dict) -> str:
 
 
 def project_labels(issue: dict) -> list[str]:
-    return sorted(str(x) for x in issue.get("labels") or [] if str(x).startswith(projects.LABEL_PREFIX))
+    """决定这张单走哪条路的标签：指向外部项目的，和 kernel-line。筛查之后加上任何一个，指纹就变了。"""
+    return sorted(str(x) for x in issue.get("labels") or []
+                  if str(x).startswith(projects.LABEL_PREFIX) or str(x) == kernel_flow.LABEL)
 
 
 def screened_body(content: str, n: int, title: str) -> str | None:
@@ -1041,6 +1101,8 @@ def _order_live(k, item: dict) -> tuple[dict | None, str]:
         return None, f"#{n} 这张工作项不存在或已经关了"
     if _project_of(issue.get("labels"), desks.sia(k).items.get(n)) is not None:
         return None, f"#{n} 是外部项目的工作项（ADR-0025），项目的事都留给人"
+    if kernel_flow.LABEL in (issue.get("labels") or ()):
+        return None, f"#{n} 是改 Kernel 的工作项，{KERNEL_LINE_ONLY_PEOPLE}"
     if screened_body(item.get("content", ""), n, issue["title"]) != issue["body"]:  # 标题和整份正文，逐字
         return None, (f"#{n} 在 GitHub 上的标题或正文，和待办里内核筛查过的那一份不一样了"
                       "（批准后锁定的是 GitHub 上的那一份）：由人批准")

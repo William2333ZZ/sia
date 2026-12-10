@@ -267,7 +267,7 @@ class Team:
     内核配置 agent 的写法：
     - 旧写法 {"adapter": "claude-code"}（或 "codex"、测试用的 "fake"）：所有工位、所有角色都用这一个；
     - {"slots": [{"implementer": "claude-code", "reviewer": "codex"}, ...]}：第几个工位用哪一对，
-      工位比并行数少时循环使用；测试用的假程序在这里写 "fake" / "fake-codex"，行为写在 "behaviors"。
+      工位比并行数少时循环使用；某个工位再写 "agency": "<项目名>" 就只给那个项目用（kernel/seats.py，ADR-0027）；测试用的假程序在这里写 "fake" / "fake-codex"，行为写在 "behaviors"。
     一次尝试开始时定下它的工位和这一对程序（记在尝试状态的 slot、programs 里），续做时照旧。"""
 
     def __init__(self, slots: list[dict], adapters: dict[str, Adapter]) -> None:
@@ -286,14 +286,38 @@ class Team:
     def programs(self) -> set[str]:
         return set(self.adapters)
 
+    # ---- 席位分给谁（kernel/seats.py）：一个工位都没写 agency 时用不到
+
+    @property
+    def assigned(self) -> bool:
+        return any("agency" in s for s in self.slots)
+
+    @property
+    def agencies(self) -> list[str]:
+        """分到了席位的 Agency，SIA 在前。"""
+        from kernel import seats
+        return sorted({s.get("agency", seats.SIA) for s in self.slots}, key=lambda x: (x != seats.SIA, x))
+
+    def slots_of(self, agency: str) -> list[int]:
+        """这个 Agency 用哪几个工位；一个都没分到就用公用池。"""
+        from kernel import seats
+        mine = [i for i, s in enumerate(self.slots) if s.get("agency", seats.SIA) == agency]
+        return mine or [i for i, s in enumerate(self.slots) if s.get("agency", seats.SIA) == seats.SIA]
+
+    def programs_at(self, i: int) -> dict[str, str]:
+        return {r: self.slots[i % len(self.slots)][r] for r in ROLES}
+
     def assign(self, a: dict, busy: set[int], exhausted: set[str]) -> list[str]:
         """给新尝试定工位和程序：取第一个没被正在进行的尝试占着、程序也没被派活闸挡着（exhausted，ADR-0021）的工位。
         空工位全被挡着（只有一个工位、或派活进程之外开工的）：取第一个空工位，被挡的那一家换成另一家
         （另一家也被挡就照旧，调用时会停下）。返回替换说明（大白话），没有替换是空表。"""
         free = [i for i in range(len(busy) + len(self.slots) + 1) if i not in busy]
+        if self.assigned:  # 派活进程没替它定席位的（例如 `sia run`）：也只坐自己 Agency 的；都有人就照旧
+            from kernel import seats
+            free = [i for i in self.slots_of(seats.agency_of(a)) if i not in busy] or free
         open_ = [i for i in free if not any(self.slots[i % len(self.slots)][r] in exhausted for r in ROLES)]
         index = (open_ or free)[0]
-        pair = dict(self.slots[index % len(self.slots)])
+        pair = self.programs_at(index)
         notes = []
         for role in ROLES:
             program = pair[role]
@@ -343,7 +367,8 @@ def from_config(agent) -> Team:
     if "slots" in agent:
         slots = agent["slots"]
         if not isinstance(slots, list) or not slots or not all(
-                isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES) for x in slots):
+                isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES)
+                and ("agency" not in x or (isinstance(x["agency"], str) and x["agency"])) for x in slots):
             raise ConfigError("SIA 没有启动：内核配置 agent.slots 要写成一串工位，每个工位写明两个角色各用哪个程序，"
                               "例如 [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}]。")
     else:

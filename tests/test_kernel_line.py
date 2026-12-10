@@ -207,9 +207,40 @@ class FileShape(Case):
         os.symlink("/etc/hosts", self.cand / "tests/test_link.py")
         self.assertRejected("tests/test_link.py", "链接")
 
+    def test_a_link_that_now_points_elsewhere_is_refused(self):
+        # 基线里本来就有的链接，名字没变、指向变了：原来两边都只记成“链接”，看不出来。
+        for tree in (self.base, self.cand):
+            os.symlink("test_query.py", tree / "tests/test_alias.py")
+        self.assertEqual(self.gate(), [])
+        os.unlink(self.cand / "tests/test_alias.py")
+        os.symlink("/etc/hosts", self.cand / "tests/test_alias.py")
+        self.assertRejected("tests/test_alias.py", "链接")
+
+    def test_an_empty_directory_is_refused(self):
+        (self.cand / "tests" / "plugins").mkdir()
+        self.assertRejected("tests/plugins", "空目录")
+        (self.cand / "tests" / "plugins" / "__pycache__").mkdir()   # 里面只有缓存：存进去时缓存不带，还是空的
+        self.assertRejected("tests/plugins", "空目录")
+        (self.base / "tests" / "plugins").mkdir()                     # 基线里本来就有的不算改动
+        self.assertEqual(self.gate(), [])
+
     def test_a_symlinked_directory_is_refused(self):
         os.symlink("/etc", self.cand / "tests/etc")
         self.assertRejected("tests/etc", "链接")
+
+    def test_pipes_and_sockets_are_refused_without_being_read(self):
+        import socket
+        os.mkfifo(self.cand / "tests/test_pipe.py")          # 读它会一直卡住：不读，直接拒
+        self.assertRejected("tests/test_pipe.py", "不是普通文件")
+        os.unlink(self.cand / "tests/test_pipe.py")
+        here = os.getcwd()
+        os.chdir(self.cand / "tests")                        # 套接字的路径有长度上限：用相对路径建
+        self.addCleanup(os.chdir, here)
+        sock = socket.socket(socket.AF_UNIX)
+        self.addCleanup(sock.close)
+        sock.bind("test_sock.py")
+        os.chdir(here)
+        self.assertRejected("tests/test_sock.py", "不是普通文件")
 
     def test_binary_and_unparsable_files_are_refused(self):
         write(self.cand, {"tests/test_bin.py": b"\xff\xfe\x00"})
@@ -301,7 +332,6 @@ class FileShape(Case):
         for extra, why in (("\n\nx = 1" + " " * 100 + "; X = 2\n", "空格"),
                            ("\n\nx = 1      # 远处\n", "空格"),
                            ("\n\nY = 'a      b'\n", "空格"),
-                           ("\n\nx = 1\t\t# tab\n", "空格"),
                            ("\n\nx = 1; X = 2\n", "分号"),
                            ("\n\ndef f():\n    a = 1; return a\n", "分号"),
                            ("\n\nX = '" + "x" * 160 + "'\n", "太长")):
@@ -317,6 +347,55 @@ class FileShape(Case):
         (self.base / "kernel/query.py").write_text(aligned)
         (self.cand / "kernel/query.py").write_text(aligned + "\n\nB = 2  # ok; 字符串和注释里的分号不算\n")
         self.assertEqual(self.gate(), [])
+
+    def test_tabs_are_refused_everywhere(self):
+        # 第五轮审查实测：续行开头放 120 个制表符，把关当 120 个字，显示出来在 970 列之外。.py 一律用空格。
+        for name, body in (("列表续行", "import os\nx = [1,\n" + "\t" * 120 + "os.getpid()]\n"),
+                           ("反斜杠续行", "import os\nx = 1 + \\\n" + "\t" * 100 + "os.getpid()\n"),
+                           ("制表符缩进", "def f():\n\treturn 1\n"),
+                           ("行中间", "x = 1\t# far\n"),
+                           ("字符串里", "x = 'a\tb'\n")):
+            with self.subTest(name):
+                write(self.cand, {"tests/test_new.py": body})
+                self.assertRejected("tests/test_new.py", "许可范围", "U+0009")
+        self.edit_query("\n\ndef f():\n\treturn 1\n")
+        self.assertRejected("kernel/query.py", "U+0009")
+
+    def test_leading_whitespace_counts_and_is_capped(self):
+        cap = kernel_line.MAX_LEADING_SPACES
+        for name, body in (("续行前面 150 个空格", "import os\nx = [1,\n" + " " * 150 + "os.getpid()]\n"),
+                           ("反斜杠续行前面的空格", "import os\nx = 1 + \\\n" + " " * (cap + 1) + "os.getpid()\n"),
+                           ("只有空格的一行", "x = 1\n" + " " * 150 + "\n"),
+                           ("刚过上限", "x = [1,\n" + " " * (cap + 1) + "2]\n")):
+            with self.subTest(name):
+                write(self.cand, {"tests/test_new.py": body})
+                self.assertRejected("tests/test_new.py", "开头的空格")
+        write(self.cand, {"tests/test_new.py": "x = [1,\n" + " " * cap + "2]\n"})
+        self.assertEqual(self.gate(), [])
+
+    def test_width_is_measured_as_displayed(self):
+        # 中文字占两格：150 个中文字是 300 列。
+        self.assertEqual(kernel_line.width("ab中文，"), 8)
+        self.assertEqual(kernel_line.width("“”‘’—…"), 12)      # 宽度“看字体”的那一类（弯引号、破折号、省略号）按两格算
+        write(self.cand, {"tests/test_new.py": "import os\nx = ['" + "\u2014" * 135 + "', os.getpid()]\n"})
+        self.assertRejected("太长")
+        write(self.cand, {"tests/test_new.py": "x = '" + "中" * 150 + "'\n"})
+        self.assertRejected("太长")
+        write(self.cand, {"tests/test_new.py": "x = '" + "中" * 70 + "'\n"})
+        self.assertEqual(self.gate(), [])
+        write(self.cand, {"tests/test_new.py": "x = 1  # " + "." * 160 + "\n"})
+        self.assertRejected("太长")
+        # 余量按实际的前缀给：差异行前面只有一个 “+”，不是六格的行号（第七轮审查：165 格的行能过）
+        cap = kernel_line.MAX_REVIEW_LINE_CHARS
+        for n, ok in ((cap, True), (cap + 1, False), (cap + 5, False)):
+            with self.subTest(n=n):
+                write(self.cand, {"tests/test_new.py": "x = '" + "y" * (n - 6) + "'\n"})
+                self.assertEqual(self.gate() == [], ok, self.gate())
+        (self.cand / "tests/test_new.py").unlink()
+        for n, ok in ((cap, True), (cap + 1, False)):
+            with self.subTest(edited=n):
+                self.edit_query("\n\nY = '" + "y" * (n - 6) + "'\n")
+                self.assertEqual(self.gate() == [], ok, self.gate())
 
     def test_the_whole_edited_file_is_shown_with_line_numbers(self):
         self.edit_query("\n\ndef one():\n    return 1\n")
@@ -440,6 +519,38 @@ class ShapeCheck(Case):
         self.assertEqual(self.gate(), [])               # 这两样不管（裁定）：留给人读
         self.edit_query("\n\ndef f(a):\n    raise SystemExit from print\n")
         self.assertRejected("新增")
+        # 只豁免异常类：raise 后面跟别的内置名照样算新增（第五轮审查实测 raise print(a) 能过）
+        for body in ("raise print(a)", "raise memoryview(a)", "raise open", "raise type(a)(a)"):
+            with self.subTest(body=body):
+                self.edit_query(f"\n\ndef f(a):\n    {body}\n")
+                self.assertRejected("新增")
+        self.edit_query("\n\ndef f(a):\n    raise ValueError(a)\n")
+        self.assertEqual(self.gate(), [])
+
+    def test_rebinding_a_builtin_exception_name_is_refused(self):
+        # 豁免是按名字给的：把异常的名字绑到别的东西上，raise 它就成了调用任意对象。凡是重新绑定一律拒。
+        for body in ("def f(a, KeyError=None):\n    raise KeyError(a)",
+                     "def f(a):\n    for OSError in a:\n        raise OSError(a)",
+                     "def f(a):\n    ValueError = a\n    raise ValueError(a)",
+                     "def f(a):\n    with a as TypeError:\n        raise TypeError(a)",
+                     "def f(a):\n    try:\n        a()\n    except a as KeyError:\n        raise KeyError(a)",
+                     "def KeyError(a):\n    return a",
+                     "class OSError:\n    pass",
+                     "def f(a):\n    global ValueError\n    raise ValueError(a)",
+                     "def f(a):\n    def g():\n        nonlocal a\n        return a\n    return g",
+                     "def f(*KeyError):\n    raise KeyError()",
+                     "def f(**OSError):\n    raise OSError()",
+                     "def f(a):\n    if (ValueError := a):\n        raise ValueError(a)",
+                     "def f(a):\n    return [KeyError for KeyError in a]",
+                     "def f(a):\n    del ValueError",
+                     "def f(a):\n    match a:\n        case [*KeyError]:\n            raise KeyError(a)",
+                     "def f(a):\n    match a:\n        case {'k': OSError}:\n            raise OSError(a)"):
+            with self.subTest(body=body):
+                self.edit_query("\n\n" + body + "\n")
+                if "nonlocal a" in body:
+                    self.assertNotIn("异常", "\n".join(self.gate()))     # 不是异常名：这条规则不管
+                else:
+                    self.assertRejected("内置异常的名字")
 
     def test_ordinary_edits_in_the_shapes_already_there_pass(self):
         self.edit_query("\n\ndef count(kernel_dir, limit=10):\n"

@@ -63,6 +63,7 @@ FROZEN = (
     "kernel/own_commands.py",
     "kernel/workflow_host.py",
     "kernel/desks.py",
+    "kernel/seats.py",
     "kernel/vendor/",
     # 每 Run 上限与计费、停机开关、派活
     "kernel/limits.py",
@@ -114,15 +115,16 @@ EXECUTABLE = "+x"  # files() 里带可执行位的文件，哈希后面跟这个
 
 MAX_REVIEW_LINES = 600        # 给批准人读的差异（改的文件按行差异 + 新文件全文）最多这么多行；超了就拒，不截
 MAX_REVIEW_LINE_CHARS = 160   # 其中任何一行最多这么多字（按给人看时的样子算）；超了就拒
+MAX_LEADING_SPACES = 40       # 新写的行（续行也一样）开头最多这么多个空格
 MAX_INNER_SPACES = 4          # 新写的行里，缩进之外连着的空格最多这么多个（再多，后面的东西就被推到看不见的地方）
 
-# 候选的 .py 里许可的字符（白名单，字符串和注释里也一样）：ASCII 可打印字符、换行、制表符、
+# 候选的 .py 里许可的字符（白名单，字符串和注释里也一样）：ASCII 可打印字符、换行（制表符不许：.py 用空格）、
 # 中文字（CJK 统一表意文字 U+4E00–U+9FFF）和下面这些常用中文标点。别的一律拒：隐形的、仿冒的字符堵不完。
 ALLOWED_PUNCTUATION = "\u3001\u3002\uff0c\uff1a\uff1b\uff08\uff09\u201c\u201d\u2018\u2019\u2014\u2026\u300a\u300b"
 
 
 def _allowed(c: str) -> bool:
-    return " " <= c <= "~" or c in "\n\t" or "\u4e00" <= c <= "\u9fff" or c in ALLOWED_PUNCTUATION
+    return " " <= c <= "~" or c == "\n" or "\u4e00" <= c <= "\u9fff" or c in ALLOWED_PUNCTUATION
 MAX_CHANGED_FILES = 20
 MAX_FILE_BYTES = 200_000
 
@@ -223,11 +225,13 @@ def load_rules(kernel_root: Path) -> Rules:
 RULES = make_rules(ALLOW_EDIT, ALLOW_NEW, FROZEN, PINNED)  # 写错了，这个模块就导入不了
 
 LINK = "link"
+EMPTY = "empty-dir"  # 空目录（或里面只有缓存）：键是路径加一个 /。一个文件都不多，树却不一样了，所以也记
+SPECIAL = "special"  # 管道、套接字、设备：不读（读管道会一直卡住），一律拒
 
 
 def files(root: Path) -> dict[str, str]:
-    """root 下的每个文件：{相对路径: sha256}；符号链接（文件或目录）记成 LINK，不跟进去。
-    不算 ownership.NOISE（缓存、git 元数据、实例的工作笔记）。"""
+    """root 下的每个文件：{相对路径: sha256}；符号链接（文件或目录）记成 LINK 加它指向哪里，不跟进去
+    （用 is_link 认）；空目录记成 {路径/: EMPTY}。不算 ownership.NOISE（缓存、git 元数据、实例的工作笔记）。"""
     root = Path(root)
     out: dict[str, str] = {}
     for here, dirs, names in os.walk(root, followlinks=False):
@@ -237,20 +241,34 @@ def files(root: Path) -> dict[str, str]:
             if _noise(d):
                 continue
             if (Path(here) / d).is_symlink():
-                out[(rel_dir / d).as_posix()] = LINK
+                out[(rel_dir / d).as_posix()] = _link(Path(here) / d)
             else:
                 keep.append(d)
+        linked = len(dirs) - len([d for d in dirs if _noise(d)]) - len(keep)
         dirs[:] = keep
+        if not keep and not linked and all(_noise(n) for n in names) and Path(here) != root:
+            out[rel_dir.as_posix() + "/"] = EMPTY
         for name in sorted(names):
             if _noise(name):
                 continue
             p = Path(here) / name
             rel = (rel_dir / name).as_posix()
             if p.is_symlink():
-                out[rel] = LINK
+                out[rel] = _link(p)
+            elif not stat.S_ISREG(p.lstat().st_mode):
+                out[rel] = SPECIAL
             else:  # 可执行位也算内容：只改权限、一个字不动，也是改了
                 out[rel] = hashlib.sha256(p.read_bytes()).hexdigest() + (EXECUTABLE if p.stat().st_mode & 0o111 else "")
     return out
+
+
+def _link(p: Path) -> str:
+    """链接记成什么：LINK 加它指向哪里（surrogateescape：指向里有读不成字的字节也不会抛）。"""
+    return LINK + ":" + os.fsdecode(os.readlink(p))
+
+
+def is_link(value) -> bool:
+    return isinstance(value, str) and (value == LINK or value.startswith(LINK + ":"))
 
 
 def _noise(name: str) -> bool:
@@ -294,8 +312,17 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
         if not _PLAIN_PATH.fullmatch(rel):
             problems.append(f"{show(rel)}：文件名只能用字母、数字和 . _ / - @ +")
             continue
-        if new.get(rel) == LINK:
-            problems.append(f"{rel}：是符号链接，Kernel Line 不收链接")
+        if is_link(new.get(rel)):
+            problems.append(f"{rel}：是符号链接，Kernel Line 不收链接"
+                            + ("（基线里也有这个链接，但指向变了）" if is_link(old.get(rel)) else ""))
+            continue
+        if new.get(rel) == EMPTY:
+            problems.append(f"{rel.rstrip('/')}：是空目录（或里面只有缓存），Kernel Line 不收空目录")
+            continue
+        if old.get(rel) == EMPTY and (candidate / rel).is_dir():
+            continue  # 原来空着的目录里现在有东西了：按里面的每个文件各自判
+        if new.get(rel) == SPECIAL:
+            problems.append(f"{rel}：不是普通文件（管道、套接字之类），Kernel Line 不收")
             continue
         why = verdict(rel, rel in old, rules)
         if why:
@@ -309,9 +336,9 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
         if len(lines) > MAX_REVIEW_LINES:
             problems.append(f"改动太大，人读不过来：差异加新文件全文有 {len(lines)} 行，上限 {MAX_REVIEW_LINES} 行。拆成几次做")
         # 按给人看时的样子算长度（< 和 & 会展开、看不见的字符会写成 \\x..）：显示不全的不给批，也不截。
-        long = [line for line in lines if len(clean(line)) > MAX_REVIEW_LINE_CHARS + NUMBER_PREFIX]
+        long = wide_lines(base, candidate)
         if long:
-            problems.append(f"有 {len(long)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 字），显示不全的不给批："
+            problems.append(f"有 {len(long)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 格，中文字占两格），显示不全的不给批："
                             + clean(long[0][:60], False) + "…")
     return problems
 
@@ -367,6 +394,12 @@ def _decoding_problem(rel: str, data: bytes) -> str:
     return "" if same else f"{rel}：按 Python 导入的办法读（认编码声明）和按 UTF-8 读，得到的不是同一份代码，不收"
 
 
+def width(text: str) -> int:
+    """一行字显示出来占几格：中文这类宽字符占两格；宽度看字体的那一类（弯引号、破折号、省略号，
+    Unicode 的 Ambiguous）也按两格，往宽里算。行长按这个量，不按字数。"""
+    return sum(2 if unicodedata.east_asian_width(c) in "WFA" else 1 for c in text)
+
+
 def _codepoint(c: str) -> str:
     return f"U+{ord(c):04X}"
 
@@ -398,9 +431,21 @@ def _visibility_problems(rel: str, text: str) -> list[str]:
 def review_lines(base: Path, candidate: Path) -> list[str]:
     """给批准人读的差异，一行一条（没有清洗过）：改了的文件是完整的按行差异，新加的文件是全文。
     由 Kernel 自己从两棵树算出来，不听实例怎么说。读不成文本的文件只记一行。"""
+    return [line for _, line in _review_rows(base, candidate)]
+
+
+def wide_lines(base: Path, candidate: Path) -> list[str]:
+    """给批准人读的那些行里，内容显示出来超过行长上限的。前缀（差异行的 “+”“-”“ ” 一格、全文的行号几格）
+    不算进内容，按实际的前缀宽度扣，不多给。"""
+    return [line for prefix, line in _review_rows(base, candidate)
+            if width(clean(line)) - prefix > MAX_REVIEW_LINE_CHARS]
+
+
+def _review_rows(base: Path, candidate: Path) -> list[tuple[int, str]]:
+    """review_lines 的每一行，连同它前缀占几格：（前缀宽度, 整行）。"""
     import difflib
     old, new = files(base), files(candidate)
-    out: list[str] = []
+    out: list[tuple[int, str]] = []
     for rel in sorted(r for r in set(old) | set(new) if old.get(r) != new.get(r)):
         def text(root: Path, there: bool) -> list[str] | None:
             if not there:
@@ -411,22 +456,25 @@ def review_lines(base: Path, candidate: Path) -> list[str]:
                 return None
         was, now = text(base, rel in old), text(candidate, rel in new)
         word = "删掉了" if rel not in new else "改了" if rel in old else "新加了（全文）"
-        out.append(f"=== {word} {show(rel)} ===")
+        out.append((0, f"=== {word} {show(rel)} ==="))
         if was is None or now is None:
-            out.append("（不是文本文件或读不了，这里列不出内容）")
+            out.append((0, "（不是文本文件或读不了，这里列不出内容）"))
         elif was == now:
-            out.append("（内容没变，变的是可执行权限）")
+            out.append((0, "（内容没变，变的是可执行权限）"))
         else:
             if "\n".join(was).rstrip("\n") == "\n".join(now).rstrip("\n"):
-                out.append("（字没变，变的只是文件末尾的换行）")
-            out += [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
+                out.append((0, "（字没变，变的只是文件末尾的换行）"))
+            diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
+            out += [(0 if line.startswith("@@") else 1, line) for line in diff]
             if rel in old and rel in new:  # 改了的文件再给改后的全文（带行号）：只看差异看不出上下文
-                out.append(f"=== 改后的全文 {show(rel)}（带行号） ===")
-                out += [f"{n:4d}| {line}" for n, line in enumerate(now, 1)]
+                out.append((0, f"=== 改后的全文 {show(rel)}（带行号） ==="))
+                for n, line in enumerate(now, 1):
+                    number = f"{n:4d}| "
+                    out.append((len(number), number + line))
     return out
 
 
-NUMBER_PREFIX = 6  # 全文每行前面的“行号| ”占的字数，不算进行长
+
 
 
 def review_text(base: Path, candidate: Path) -> str:
@@ -435,7 +483,7 @@ def review_text(base: Path, candidate: Path) -> str:
 
 def _layout_problems(rel: str, old_text: str, new_text: str, tree: ast.AST) -> list[str]:
     """这次新写的行里，把东西藏到读的人看不到的地方的几种写法：
-    - 缩进之外连着 4 个以上的空格、或者缩进之外的制表符（后面的东西在不换行的代码块里被推出视野）；
+    - 开头的空格太多、缩进之外连着 4 个以上的空格（后面的东西在不换行的代码块里被推出视野；制表符整份文件都不许）；
       字符串里的也算，简单为先。只管这次新写的行，原来就有的对齐注释不挡路；
     - 一行里用分号隔开的几条语句（整份文件都查，按语法树认，字符串和注释里的分号不算）。"""
     import difflib
@@ -445,9 +493,11 @@ def _layout_problems(rel: str, old_text: str, new_text: str, tree: ast.AST) -> l
     for tag, _, _, j1, j2 in matcher.get_opcodes():
         if tag in ("replace", "insert"):
             for n in range(j1, j2):
-                rest = new_lines[n].lstrip(" \t")
-                if "\t" in rest or " " * (MAX_INNER_SPACES + 1) in rest:
-                    out.append(f"{rel}:{n + 1} 缩进之外连着的空格超过 {MAX_INNER_SPACES} 个（或有制表符）："
+                rest = new_lines[n].lstrip(" ")
+                if len(new_lines[n]) - len(rest) > MAX_LEADING_SPACES:  # 续行、空行也算：开头的空格一样把东西往右推
+                    out.append(f"{rel}:{n + 1} 开头的空格超过 {MAX_LEADING_SPACES} 个：后面的东西会被推到看不见的地方，不收")
+                if " " * (MAX_INNER_SPACES + 1) in rest:
+                    out.append(f"{rel}:{n + 1} 缩进之外连着的空格超过 {MAX_INNER_SPACES} 个："
                                "后面的东西会被推到看不见的地方，不收")
     for node in ast.walk(tree):
         for field in ("body", "orelse", "finalbody"):
@@ -605,9 +655,12 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
             what = parents.get(id(node))
             what = node if not (isinstance(what, ast.Call) and what.func is node) else what
             up = parents.get(id(what))
-            # `raise SystemExit`、`raise ValueError(...)` 里的异常名不管（裁定）；别的地方新出现的内置名都算。
-            if not (isinstance(up, ast.Raise) and up.exc is what):
+            # `raise SystemExit`、`raise ValueError(...)` 里的异常类不管（裁定）；别的内置名、别的地方都算。
+            if not (isinstance(up, ast.Raise) and up.exc is what and node.id in _EXCEPTIONS):
                 mark("builtin", node.id, node)
+        for name in _bound_names(node):
+            if name in _EXCEPTIONS:
+                mark("rebind", name, node)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "type":
             starred = any(isinstance(x, ast.Starred) for x in node.args) or any(kw.arg is None for kw in node.keywords)
             if starred or len(node.args) + len(node.keywords) != 1:  # 展开的参数看不出有几个：按多参数算
@@ -647,6 +700,9 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
 
 
 _BUILTINS = frozenset(dir(builtins))
+# 内置的异常类：从 builtins 里算出来，不手写清单。
+_EXCEPTIONS = frozenset(n for n in dir(builtins) if isinstance(getattr(builtins, n), type)
+                        and issubclass(getattr(builtins, n), BaseException))
 
 _KIND_TEXT = {
     "import": "新增了导入 {name}",
@@ -662,9 +718,36 @@ _KIND_TEXT = {
     "dunder": "新增了一处双下划线的名字（名字、属性、参数名、函数名或字符串里的 __ 都算）",
     "class": "新增了一个类 {name}（允许改的 Kernel 文件里不收新的类）",
     "builtin": "新增了一个原来文件里没出现过的内置名字 {name}（调用它或者只是拿来用都算）",
+    "rebind": "把内置异常的名字 {name} 绑到了别的东西上（raise 后面的异常名是不查的，所以这些名字不许重新绑定）",
     "type3": "新增了一处多参数的 type(...)（这是在造类）",
     "chain": "新增了一处 {name}：经一个导入的模块再往里取（够到了别的模块）",
 }
+
+
+def _bound_names(node: ast.AST) -> list[str]:
+    """这个语法节点绑定（或解除绑定、声明）了哪些名字：赋值、for、with、海象、推导式、del 的目标，参数名，
+    def/class 的名字，except … as，import … as，global/nonlocal，match 里的捕获。"""
+    if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+        return [node.id]
+    if isinstance(node, ast.arg):
+        return [node.arg]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, ast.ExceptHandler):
+        return [node.name] if node.name else []
+    if isinstance(node, ast.alias):
+        return [node.asname or node.name.split(".")[0]]
+    if isinstance(node, (ast.Global, ast.Nonlocal)):
+        return list(node.names)
+    if isinstance(node, (ast.MatchAs, ast.MatchStar)):
+        return [node.name] if node.name else []
+    if isinstance(node, ast.MatchMapping):
+        return [node.rest] if node.rest else []
+    if isinstance(node, ast.TypeAlias):
+        return [node.name.id] if isinstance(node.name, ast.Name) else []
+    if isinstance(node, (ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple)):
+        return [node.name]
+    return []
 
 
 def _growth(rel: str, before: dict, after: dict) -> list[str]:

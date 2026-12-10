@@ -94,9 +94,9 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     if diff:
         shown = [kernel_line.clean(line) for line in diff]
         too_many = len(diff) > kernel_line.MAX_REVIEW_LINES
-        too_long = sum(1 for line in shown if len(line) > kernel_line.MAX_REVIEW_LINE_CHARS + kernel_line.NUMBER_PREFIX)
+        too_long = len(kernel_line.wide_lines(base, candidate))
         out += ["", f"**完整的差异**（Kernel 自己从两棵树算的；改了的文件按行列出差异、再给改后的全文（带行号），新加的文件是全文；"
-                    f"上限 {kernel_line.MAX_REVIEW_LINES} 行、每行 {kernel_line.MAX_REVIEW_LINE_CHARS} 字，超了把关直接拒；"
+                    f"上限 {kernel_line.MAX_REVIEW_LINES} 行、每行 {kernel_line.MAX_REVIEW_LINE_CHARS} 格（中文字占两格），超了把关直接拒；"
                     "这里要么是全部、要么一行都不列，不会只给一部分）"]
         if too_many or too_long:
             # 给批准人看的内容只许整体拒绝，不许任何形式的省略：显示不全就一行都不列。
