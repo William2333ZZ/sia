@@ -3,30 +3,33 @@
 
 - 登记：内核配置 "projects": {"<名字>": {"repo": "所有者/仓库", "branch": "main", "check": ["npm", "test"]}}，
   只有决定方用 `sia project add` 写。没写 projects 时一切照旧。
-- 指向：工作项带标签 project:<名字>。批准时锁定（items.json 的 lock 里记下 project），之后改标签不改归属。
+- 指向：工作项带标签 project:<名字>。批准时锁定（items.json 的 lock 里记下 project；SIA 自改记成 null），
+  之后改标签不改归属。锁定里没有这个键的（早于这项功能的），一律当 SIA 自改。
 - 真相：项目仓库在 GitHub 上的目标分支。内核在自己的存储里留一份裸仓库（只是取下来的缓存）。
 - 凭据：只有内核推送、开 PR、合并（它现有的 GitHub 登录）。实例读得到 GitHub 登录的配置下（钥匙串开着），
   项目 Run 拒绝开工。
-- 交回再碰就拒绝：改了 .github/、指向仓库外的符号链接、子模块。
-- 同一项目并行：每个 Run 记下开工时的提交（base_commit）；合并时拿这个项目的锁，分支动过就三方合并
-  （kernel/merge.py，和 ADR-0016 同一套），合不上或合后检查没过交回动手方。
+- 交回再碰就拒绝：改了 .github/、目标含 .. 或以 / 开头的符号链接、子模块。
+- 同一项目并行：每个 Run 记下开工时的提交（base_commit）；合并时拿这个项目的锁，分支动过就在镜像里用
+  git merge-tree 三方合并（保留模式和符号链接），合不上或合后的树没过形状检查、检查交回动手方。
+- 内核这边的 git 一律不读全局和系统配置、不跑过滤器和钩子；树落到目录、目录存成树都由这里自己做
+  （不用 git archive，不受 .gitattributes 影响），保证检查的那棵树就是推出去的那棵。
+- 项目的任何问题都不影响派活循环和 SIA 自己的 Run：派活循环里只做登记查表；取仓库、检出都在这次 Run
+  自己的总控进程里做，出错按暂停（网络）或拒绝（别的）收尾。
 """
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
-import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import filelock, github_channel, merge, ownership, publish
+from kernel import filelock, github_channel, launcher, publish
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -37,8 +40,9 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 FAKE_PROGRAMS = ("fake", "fake-codex")
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
-REPO_RE = re.compile(r"[\w.-]+/[\w.-]+")
-BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
+# GitHub 的所有者：字母数字和连字符，不以连字符开头；仓库名：字母数字和 . _ -，不以 - 或 . 开头。
+REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
+BRANCH_PART_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
 MAX_CHECK_ARGS = 20
 MAX_CHECK_ARG = 500
 
@@ -63,8 +67,11 @@ class Project:
 # ====================================================================== 登记
 
 def _branch_ok(b) -> bool:
-    return (isinstance(b, str) and bool(BRANCH_RE.fullmatch(b)) and ".." not in b and not b.endswith((".lock", "/"))
-            and "//" not in b and not b.startswith(BRANCH_PREFIX))
+    """每一段都是字母数字开头的普通名字，不以 .lock 或 . 结尾，不含 ..；不是 HEAD；不在 sia/ 下（不分大小写）。"""
+    if not isinstance(b, str) or len(b) > 200 or b == "HEAD" or b.lower().startswith(BRANCH_PREFIX):
+        return False
+    parts = b.split("/")
+    return all(BRANCH_PART_RE.fullmatch(x) and not x.endswith((".lock", ".")) and ".." not in x for x in parts)
 
 
 def _check_ok(c) -> bool:
@@ -90,6 +97,9 @@ def registry(raw: dict) -> tuple[dict[str, Project], str]:
             return {}, f"项目 {name} 的 branch 不合格（不能以 {BRANCH_PREFIX} 开头，那是 SIA 交付用的分支）"
         if not _check_ok(p.get("check")):
             return {}, f"项目 {name} 的 check 要写成命令的参数列表，例如 [\"npm\", \"test\"]"
+        same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
+        if same:
+            return {}, f"项目 {name} 和 {same.name} 是同一个仓库的同一个分支（{p['repo']} 的 {branch}），只许登记一个名字"
         out[name] = Project(name, p["repo"], branch, tuple(p["check"]))
     return out, ""
 
@@ -108,12 +118,8 @@ def label_of(labels) -> str | None:
 
 
 def target_of(item: dict | None) -> str | None:
-    """这张工作项属于哪个项目：锁定时记下的为准；锁定早于这项功能的，看现在的标签。"""
-    if not item:
-        return None
-    if "project" in item:
-        return item["project"]
-    return label_of(item.get("labels"))
+    """这张工作项属于哪个项目：只看锁定时记下的（next_item 放进 item["project"]）；没有就是 SIA 自改，不看现在的标签。"""
+    return (item or {}).get("project")
 
 
 def not_dispatchable(k, item: dict) -> str:
@@ -177,7 +183,48 @@ def status_line(k) -> str:
     return line
 
 
-# ====================================================================== 内核这边的 git
+# ====================================================================== 内核这边的 git（不读全局和系统配置）
+
+class BadTree(Exception):
+    """项目仓库里的树落不成目录（路径不安全等）：不是网络问题，重试也没用。"""
+
+
+# 所有项目相关的 git 调用都带这些：不读全局 / 系统的配置和属性、不用全局忽略文件、不跑钩子、不换行转换。
+# 仓库里的 .gitattributes 只在 merge-tree 和 ls-files 时可能被读到；过滤器的驱动只能来自配置，这里一个都没有。
+_ISOLATE = ("-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", "-c", "core.excludesFile=/dev/null",
+            "-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "-c", "core.symlinks=true",
+            "-c", "core.quotePath=false", "-c", "core.precomposeUnicode=false")
+
+
+def _env(index: Path | None) -> dict[str, str]:
+    env = {key: v for key, v in os.environ.items() if not key.startswith("GIT_")}
+    env.update(publish.IDENTITY, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+               GIT_ATTR_NOSYSTEM="1")
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
+    return env
+
+
+def _proxy() -> str:
+    return os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or launcher.PROXY_URL
+
+
+def _git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = None, work_tree: Path | None = None,
+         stdin: bytes | str | None = None, binary: bool = False, ok: tuple[int, ...] = (0,), network: bool = False):
+    extra = ("-c", f"http.proxy={_proxy()}") if network else ()
+    cmd = ["git", *_ISOLATE, *extra, "--git-dir", str(repo)] + (["--work-tree", str(work_tree)] if work_tree else []) \
+        + list(args)
+    data = stdin.encode() if isinstance(stdin, str) else (stdin or b"")
+    try:
+        p = subprocess.run(cmd, input=data, capture_output=True, env=_env(index), cwd=cwd,
+                           timeout=publish.GIT_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise ConfigError(f"git {publish._verb(args)} 在 {publish.GIT_TIMEOUT_SECONDS} 秒内没有做完"
+                          "（多半是连不上 GitHub）。") from None
+    if p.returncode not in ok:
+        raise ConfigError(f"git {publish._verb(args)} 没有成功：{p.stderr.decode(errors='replace').strip()[-300:]}")
+    return (p.returncode, p.stdout) if ok != (0,) else (p.stdout if binary else p.stdout.decode(errors="surrogateescape"))
+
 
 def _dir(k, name: str) -> Path:
     return k.kernel_dir / "state" / "projects" / name
@@ -193,40 +240,22 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
     raise ConfigError("内核配置里没有写 GitHub 通道，项目的活做不了。")
 
 
-def _git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = None,
-         work_tree: Path | None = None, stdin: str | None = None, binary: bool = False):
-    env = {**os.environ, **publish.IDENTITY, "GIT_TERMINAL_PROMPT": "0"}
-    if index is not None:
-        env["GIT_INDEX_FILE"] = str(index)
-    cmd = ["git", "-c", "core.hooksPath=/dev/null", "--git-dir", str(repo)] \
-        + (["--work-tree", str(work_tree)] if work_tree else []) + list(args)
-    try:
-        p = subprocess.run(cmd, input=(stdin or "").encode(), capture_output=True, env=env, cwd=cwd,
-                           timeout=publish.GIT_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        raise ConfigError(f"git {args[0]} 在 {publish.GIT_TIMEOUT_SECONDS} 秒内没有做完（多半是连不上 GitHub）。") from None
-    if p.returncode != 0:
-        raise ConfigError(f"git {args[0]} 没有成功：{p.stderr.decode(errors='replace').strip()[-300:]}")
-    return p.stdout if binary else p.stdout.decode()
-
-
 def _mirror(k, p: Project) -> Path:
     repo = _dir(k, p.name) / "mirror.git"
-    publish._init_repo(repo)
+    if not (repo / "HEAD").exists():
+        repo.mkdir(parents=True, exist_ok=True)
+        _git(repo, "init", "-q", "--bare")
     return repo
-
-
-def _remote(gh) -> tuple[str, tuple[str, ...]]:
-    return gh.git_remote()
 
 
 def fetch(k, p: Project, gh) -> str | None:
     """目标分支现在的头（取进内核的镜像）；分支还不存在（空仓库）是 None。"""
     repo = _mirror(k, p)
-    url, auth = _remote(gh)
-    if not _git(repo, *auth, "ls-remote", url, f"refs/heads/{p.branch}").strip():
+    url, auth = gh.git_remote()
+    if not _git(repo, *auth, "ls-remote", url, f"refs/heads/{p.branch}", network=True).strip():
         return None
-    _git(repo, *auth, "fetch", "-q", "--no-tags", url, f"+refs/heads/{p.branch}:refs/remotes/origin/{p.branch}")
+    _git(repo, *auth, "fetch", "-q", "--no-tags", url, f"+refs/heads/{p.branch}:refs/remotes/origin/{p.branch}",
+         network=True)
     return _git(repo, "rev-parse", f"refs/remotes/origin/{p.branch}").strip()
 
 
@@ -234,100 +263,203 @@ def _tree_of(repo: Path, commit: str | None) -> str:
     return _git(repo, "rev-parse", f"{commit}^{{tree}}").strip() if commit else EMPTY_TREE
 
 
+def _entries(repo: Path, tree: str) -> list[tuple[str, str, str]]:
+    """树里的每一项（模式, 对象号, 路径），递归到底。"""
+    out = []
+    for rec in _git(repo, "ls-tree", "-r", "-z", "--full-tree", tree).split("\0"):
+        if rec:
+            meta, path = rec.split("\t", 1)
+            mode, _, sha = meta.split()
+            out.append((mode, sha, path))
+    return out
+
+
+def _safe_rel(path: str) -> bool:
+    parts = path.split("/")
+    return bool(path) and not path.startswith("/") and all(
+        x not in ("", ".", "..") and x.lower() not in (".git", ".sia") for x in parts)
+
+
 def export(repo: Path, tree: str, dest: Path) -> None:
-    """把镜像里的一棵树原样放成 dest 目录（dest 必须还不存在）。"""
+    """把镜像里的一棵树逐字节、逐模式放成 dest 目录（dest 必须还不存在）：普通文件、可执行位、符号链接都原样；
+    子模块条目放成空目录。不经 git archive / checkout，所以不受 .gitattributes（export-ignore、换行、过滤器）影响。"""
     dest.mkdir(parents=True)
-    if tree == EMPTY_TREE:
-        return
-    data = _git(repo, "archive", "--format=tar", tree, binary=True)
-    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-        tar.extractall(dest, filter="data")
+    entries = _entries(repo, tree)
+    for _, _, path in entries:
+        if not _safe_rel(path):
+            raise BadTree(f"树里有不安全的路径 {brief(path, 80)}")
+    blobs = [sha for mode, sha, _ in entries if mode != "160000"]
+    data = _git(repo, "cat-file", "--batch", stdin="\n".join(blobs) + "\n", binary=True) if blobs else b""
+    contents, pos = {}, 0
+    for sha in blobs:
+        nl = data.index(b"\n", pos)
+        header = data[pos:nl].split()
+        size = int(header[2])
+        contents[sha] = data[nl + 1:nl + 1 + size]
+        pos = nl + 1 + size + 1
+    root = os.path.realpath(dest)
+    for mode, sha, path in entries:
+        target = dest / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.realpath(target.parent) != os.path.join(root, os.path.dirname(path)).rstrip("/"):
+            raise BadTree(f"树里 {brief(path, 80)} 的上级目录不是普通目录")
+        if mode == "160000":
+            target.mkdir(exist_ok=True)
+        elif mode == "120000":
+            os.symlink(os.fsdecode(contents[sha]), target)
+        else:
+            target.write_bytes(contents[sha])
+            os.chmod(target, 0o755 if mode == "100755" else 0o644)
 
 
-def stage(repo: Path, src: Path) -> str:
-    """把 src 目录按项目自己的 .gitignore 存成镜像里的一棵树（不带 .git、.sia 等内核名单里的杂项），返回树号。
+def _kind(root: Path, rel: str) -> str | None:
+    """root 下 rel 是什么："file" / "link" / None（不存在、是目录、或上级里有符号链接——不顺着链接走）。"""
+    cur = root
+    parts = rel.split("/")
+    for part in parts[:-1]:
+        cur = cur / part
+        if cur.is_symlink() or not cur.is_dir():
+            return None
+    last = cur / parts[-1]
+    if last.is_symlink():
+        return "link"
+    return "file" if last.is_file() else None
+
+
+FAKE_CALLS = "fake-calls.jsonl"  # 测试用的假智能体（kernel/fake_agent.py）在实现区里留的调用记录
+
+
+def _ignore_own(_dir: str, names: list[str]) -> set[str]:
+    """只排除内核自己的东西：.git（不分大小写）、.sia、假智能体的调用记录。别的（包括 .DS_Store、*.pyc）不替项目做主。"""
+    return {n for n in names if n.lower() == ".git" or n in (".sia", FAKE_CALLS)}
+
+
+def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
+    """把 src 目录存成镜像里的一棵树，返回树号。索引先读成 base_tree：已跟踪的文件照样跟踪（被 .gitignore 了也不丢）；
+    只有新出现、又被项目自己的 .gitignore 忽略的不进。文件按原样存（--no-filters），模式只分可执行与否，符号链接存链接本身。
     src 先复制进内核自己的临时目录再存，不在实例掌握的目录里跑 git。"""
     with tempfile.TemporaryDirectory(prefix="sia-project-") as tmp:
         copy = Path(tmp) / "tree"
-        shutil.copytree(src, copy, symlinks=True, ignore=shutil.ignore_patterns(*ownership.NOISE))
+        shutil.copytree(src, copy, symlinks=True, ignore=_ignore_own)
         index = Path(tmp) / "index"
-        _git(repo, "add", "-A", cwd=copy, index=index, work_tree=copy)
+        _git(repo, "read-tree", base_tree, index=index)
+        tracked = {}
+        for rec in _git(repo, "ls-files", "-z", "-s", index=index).split("\0"):
+            if rec:
+                meta, path = rec.split("\t", 1)
+                tracked[path] = meta.split()[0]
+        new = [x for x in _git(repo, "ls-files", "-z", "--others", "--exclude-standard", index=index,
+                               cwd=copy, work_tree=copy).split("\0") if x]
+        info = []
+        keep = []
+        for path, mode in tracked.items():
+            if mode == "160000" or not _safe_rel(path):
+                continue  # 子模块条目、内核自己的目录：照基点原样
+            if _kind(copy, path) is None:
+                info.append(f"0 {'0' * 40}\t{path}")
+            else:
+                keep.append(path)
+        for path in keep + [x for x in new if x not in tracked and _safe_rel(x)]:
+            kind = _kind(copy, path)
+            if kind == "link":
+                sha = _git(repo, "hash-object", "-w", "--no-filters", "--stdin",
+                           stdin=os.fsencode(os.readlink(copy / path))).strip()
+                info.append(f"120000 {sha}\t{path}")
+            elif kind == "file":
+                sha = _git(repo, "hash-object", "-w", "--no-filters", "--", path, cwd=copy).strip()
+                mode = "100755" if os.lstat(copy / path).st_mode & 0o111 else "100644"
+                info.append(f"{mode} {sha}\t{path}")
+        if info:
+            _git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(info) + "\0")
         return _git(repo, "write-tree", index=index).strip()
+
+
+def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:
+    """在镜像里把 ours 相对 base 的改动合到 theirs 上（git merge-tree，模式和符号链接都保留）。
+    返回（合出来的树, 合不上的路径）；合不上时树里留着冲突标记。"""
+    code, out = _git(repo, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages",
+                     f"--merge-base={base}", ours, theirs, ok=(0, 1))
+    parts = out.decode(errors="surrogateescape").split("\0")
+    return parts[0], ([x for x in parts[1:] if x] if code == 1 else [])
 
 
 # ====================================================================== 候选里不许有的三类东西
 
-def _outside_links(repo: Path, tree: str) -> list[str]:
-    """树里指向仓库外的符号链接（绝对路径，或用 .. 走出仓库根）。只看会提交进去的，.gitignore 掉的不算。"""
-    out = []
-    for line in _git(repo, "ls-tree", "-r", tree).splitlines():
-        meta, rel = line.split("\t", 1)
-        mode, _, blob = meta.split()
-        if mode != "120000":
-            continue
-        target = _git(repo, "cat-file", "blob", blob)
-        resolved = os.path.normpath(os.path.join(os.path.dirname(rel), target))
-        if os.path.isabs(target) or resolved == ".." or resolved.startswith("../"):
-            out.append(rel)
-    return sorted(out)
+def _changed(repo: Path, base_tree: str, tree: str) -> set[str]:
+    return {x for x in _git(repo, "diff-tree", "-r", "-z", "--name-only", "--no-renames", base_tree, tree).split("\0")
+            if x}
 
 
 def shape_problems(repo: Path, base_tree: str, tree: str) -> str:
-    """改了 .github/、有指向仓库外的符号链接、有子模块：返回大白话原因；没有返回空串。"""
+    """相对 base_tree 改了 .github/、新加或改了目标含 .. 或以 / 开头的符号链接、有新的子模块：返回大白话原因；没有返回空串。"""
+    changed = _changed(repo, base_tree, tree)
     problems = []
-    changed = _git(repo, "diff-tree", "-r", "--name-only", "--no-renames", base_tree, tree).split("\n")
-    github = sorted(c for c in changed if c == ".github" or c.startswith(".github/"))
+    github = sorted(c for c in changed if c.split("/", 1)[0] == ".github")
     if github:
         problems.append("改了 .github/ 下的文件（" + "、".join(github[:5]) + "）：内核推的分支会触发项目仓库里的"
                         " GitHub Actions，工作流能用到项目仓库的密钥，所以 SIA 不改它们")
-    links = _outside_links(repo, tree)
+    entries = {path: (mode, sha) for mode, sha, path in _entries(repo, tree)}
+    links = []
+    for path in sorted(changed):
+        mode, sha = entries.get(path, ("", ""))
+        if mode == "120000":
+            target = os.fsdecode(_git(repo, "cat-file", "blob", sha, binary=True))
+            if target.startswith("/") or ".." in target.split("/"):
+                links.append(path)
     if links:
-        problems.append("有指向仓库外的符号链接（" + "、".join(links[:5]) + "）")
-    listed = _git(repo, "ls-tree", "-r", tree).splitlines()
-    gitlinks = [line.split("\t", 1)[1] for line in listed if line.startswith("160000 ")]
-    if gitlinks or any(line.endswith("\t.gitmodules") for line in listed):
-        problems.append("有子模块（" + "、".join((gitlinks or [".gitmodules"])[:5]) + "）：会让内核去取别的仓库")
+        problems.append("有目标以 / 开头或含 .. 的符号链接（" + "、".join(links[:5]) + "）：第一版只许指向仓库里、往下走的链接")
+    subs = sorted(path for path in changed if entries.get(path, ("",))[0] == "160000" or path == ".gitmodules"
+                  and path in entries)
+    if subs:
+        problems.append("有子模块（" + "、".join(subs[:5]) + "）：会让内核去取别的仓库")
     return "；".join(problems)
 
 
 # ====================================================================== 开工
 
 def prepare(k, a: dict) -> bool:
-    """version_flow.prepare 的最后一步：这张工作项指向项目，就把实现区换成项目目标分支的副本。返回是不是项目的活。"""
+    """version_flow.prepare 的最后一步，在派活循环里跑：只查登记、记下这次 Run 属于哪个项目，不联网、不碰项目仓库。
+    取仓库、检出到实现区都在这次 Run 自己的总控进程里做（drive）。这里出任何错都只记成这次 Run 被拒，不往外抛。
+    返回是不是项目的活。"""
     from kernel import kernel_flow
     item = a.get("item")
     name = target_of(item)
     if name is None:
         return False
-    reg, problem = registry(_raw(k))
     a["kind"] = KIND
     a.pop("kernel_visible", None)
-    a["project"] = {"name": name}
-    if kernel_flow.LABEL in (item.get("labels") or ()):
-        a["project_refused"] = f"这张工作项同时标了 {kernel_flow.LABEL} 和 {LABEL_PREFIX}{name}，只能二选一"
-        return True
-    p = reg.get(name)
-    if problem or p is None:
-        a["project_refused"] = not_dispatchable(k, item)
-        return True
-    programs = set((a.get("programs") or {}).values()) or {str((_raw(k).get("agent") or {}).get("adapter"))}
-    if k.keychain and not programs <= set(FAKE_PROGRAMS):
-        a["project_refused"] = ("实例现在读得到钥匙串（也就持有你的 GitHub 登录，ADR-0010）："
-                                "项目的活要求只有内核能推送，请先给 SIA 存 Claude Code 的专用登录（#22）")
-        return True
+    a["project"] = {"name": str(name)}
     try:
-        head = fetch(k, p, channel(k, p))
-    except ConfigError as e:
-        a["project_refused"] = f"取不到项目仓库 {p.repo} 的 {p.branch} 分支：{brief(str(e), 200)}"
-        return True
-    repo = _mirror(k, p)
-    impl = Path(a["workspace"]) / "impl"
-    shutil.rmtree(impl, ignore_errors=True)
-    export(repo, _tree_of(repo, head), impl)
-    a["project"] = {"name": name, "repo": p.repo, "branch": p.branch, "check": list(p.check),
-                    "base_commit": head, "first_base": head}
-    k.record.event("project_started", a["id"], project=name, repo=p.repo, base=head)
+        if kernel_flow.LABEL in (item.get("labels") or ()):
+            a["project_refused"] = f"这张工作项同时标了 {kernel_flow.LABEL} 和 {LABEL_PREFIX}{name}，只能二选一"
+            return True
+        reg, problem = registry(_raw(k))
+        p = reg.get(name)
+        if problem or p is None:
+            a["project_refused"] = not_dispatchable(k, item) or f"项目 {name} 没有登记"
+            return True
+        a["project"] = {"name": name, "repo": p.repo, "branch": p.branch, "check": list(p.check)}
+    except Exception as e:  # noqa: BLE001 —— 项目的任何问题都不许影响派活循环
+        a["project_refused"] = f"登记的项目读不出来（{type(e).__name__}：{brief(str(e), 200)}）"
     return True
+
+
+def _programs(k, a: dict) -> set[str]:
+    programs = set((a.get("programs") or {}).values())
+    if programs:
+        return programs
+    agent = _raw(k).get("agent") or {}
+    slots = agent.get("slots") if isinstance(agent.get("slots"), list) else []
+    return {str(v) for s in slots if isinstance(s, dict) for v in s.values()} or {str(agent.get("adapter"))}
+
+
+def keychain_problem(k, a: dict) -> str:
+    """实例读得到钥匙串（也就持有 GitHub 登录，ADR-0010）、这次 Run 又分到了真实程序：项目的活不做。
+    按这次 Run 实际分到的程序判，续做时再判一次。"""
+    if k.keychain and not _programs(k, a) <= set(FAKE_PROGRAMS):
+        return ("实例现在读得到钥匙串（也就持有你的 GitHub 登录，ADR-0010）：项目的活要求只有内核能推送，"
+                "请先给 SIA 存 Claude Code 的专用登录（#22）")
+    return ""
 
 
 def orchestrator_field(k, a: dict) -> dict | None:
@@ -352,28 +484,65 @@ def _project(a: dict) -> Project:
 # ====================================================================== 一次项目 Run
 
 def drive(k, a: dict, cfg, adapter) -> tuple[int, str]:
-    """version_flow.drive 在 kind == "project" 时转到这里。返回（退出码, 大白话报告）。"""
+    """version_flow.drive 在 kind == "project" 时转到这里。返回（退出码, 大白话报告）。
+    项目这一段出的任何意外都在这里接住，这次 Run 停在半路、现场保留，不冒到总控和派活循环。"""
     from kernel import supervisor as sv
-    if a.get("project_refused"):
+    try:
+        return _drive(k, a, cfg, adapter, sv)
+    except Exception as e:  # noqa: BLE001
+        k.record.event("project_error", a["id"], error=brief(f"{type(e).__name__}: {e}", 500))
+        return _pause(k, a, sv, f"项目这一段出了意外（{type(e).__name__}：{brief(str(e), 200)}）。现场保留；"
+                                "查明后 `sia resume` 接着做，或 `sia abandon` 放弃")
+
+
+def _drive(k, a: dict, cfg, adapter, sv) -> tuple[int, str]:
+    refused = a.get("project_refused") or keychain_problem(k, a)
+    if refused:
         a["phase"] = "done"
-        k._finish(a, "failed", a["project_refused"].rstrip("。") + "。")
+        k._finish(a, "failed", refused.rstrip("。") + "。")
         return sv.EXIT_FAILED, attempt_text(a)
     if a.get("phase", "work") == "work":
+        if not a["project"].get("checked_out"):
+            outcome = _checkout(k, a, sv)
+            if outcome is not None:
+                return outcome
         code, text = k._drive(a, cfg, adapter)
         if a["status"] != "succeeded":
             return code, text
         outcome = _after_review(k, a, sv)
         if outcome == "again":
-            return drive(k, a, cfg, adapter)
+            return _drive(k, a, cfg, adapter, sv)
         if outcome is not None:
             return outcome
     if a.get("phase") == "project_land":
         with filelock.hold(_dir(k, a["project"]["name"]) / "land.lock"):
             outcome = _land(k, a, cfg, sv)
         if outcome == "again":
-            return drive(k, a, cfg, adapter)
+            return _drive(k, a, cfg, adapter, sv)
         return outcome
     return sv.EXIT_FAILED, attempt_text(a)
+
+
+def _checkout(k, a: dict, sv):
+    """在这次 Run 自己的进程里取项目仓库、把目标分支头放成实现区。连不上按暂停，能续做；树有问题按拒绝。"""
+    p = _project(a)
+    try:
+        head = fetch(k, p, channel(k, p))
+    except ConfigError as e:
+        return _pause(k, a, sv, f"取不到项目仓库 {p.repo} 的 {p.branch} 分支（{brief(str(e), 200)}）。"
+                                "网络好了 `sia resume` 接着做")
+    impl = Path(a["workspace"]) / "impl"
+    shutil.rmtree(impl, ignore_errors=True)
+    try:
+        export(_mirror(k, p), _tree_of(_mirror(k, p), head), impl)
+    except BadTree as e:
+        a["phase"] = "done"
+        k._finish(a, "failed", f"项目仓库 {p.repo} 的 {p.branch} 分支落不成实现区：{e}。")
+        return sv.EXIT_FAILED, attempt_text(a)
+    a["project"].update(base_commit=head, first_base=head, checked_out=True)
+    k._save(a)
+    k.record.event("project_started", a["id"], project=p.name, repo=p.repo, base=head)
+    return None
 
 
 def _after_review(k, a: dict, sv):
@@ -382,7 +551,7 @@ def _after_review(k, a: dict, sv):
     repo = _mirror(k, p)
     impl = Path(a["workspace"]) / "impl"
     base_tree = _tree_of(repo, a["project"]["base_commit"])
-    tree = stage(repo, impl)
+    tree = stage(repo, impl, base_tree)
     problem = shape_problems(repo, base_tree, tree)
     if problem:
         if a.get("project_shape_handed_back") or a.get("merge_rounds", 0) >= _max_hand_backs():
@@ -390,9 +559,9 @@ def _after_review(k, a: dict, sv):
                            if a.get("project_shape_handed_back") else f"候选{problem}")
         a["project_shape_handed_back"] = True
         k.record.event("project_shape_handed_back", a["id"], reason=brief(problem, 300))
-        _hand_back(k, a, impl, a["project"]["base_commit"],
+        _hand_back(k, a, a["project"]["base_commit"],
                    f"【内核说明：候选里有不许有的东西】{problem}。实现区现在是你交出的样子：请把这些撤掉，"
-                   "其余照旧，再交把关方审查。再有一次，内核就拒绝交付。", copy_all=True)
+                   "其余照旧，再交把关方审查。再有一次，内核就拒绝交付。", content_dir=impl)
         return "again"
     if tree == base_tree:
         a["phase"] = "done"
@@ -413,71 +582,83 @@ def _max_hand_backs() -> int:
     return version_flow.MAX_HAND_BACKS
 
 
+MAX_MOVES = 3  # 检查期间目标分支又动了：最多重合几次，再动就停在半路
+
+
 def _land(k, a: dict, cfg, sv):
-    """拿着这个项目的锁：对着目标分支现在的头合并（动过就三方合并）、跑检查、推分支、开 PR、合并。"""
+    """拿着这个项目的锁：对着目标分支现在的头合并（动过就三方合并、重查形状）、跑检查、推之前再看一眼分支头、
+    推分支、开 PR、合并。"""
     p = _project(a)
     pr = a["project"]
     repo = _mirror(k, p)
-    try:
-        gh = channel(k, p)
-        head = fetch(k, p, gh)
-        if head is None and pr["base_commit"] is not None:
-            return _reject(k, a, sv, f"项目仓库 {p.repo} 的 {p.branch} 分支不见了")
-        if head is None:
-            head = _initial_commit(k, p, gh, repo)
-    except ConfigError as e:
-        return _pause(k, a, sv, f"连不上项目仓库 {p.repo}：{brief(str(e), 200)}。网络好了 `sia resume` 接着交付")
-    base_tree, head_tree = _tree_of(repo, pr["base_commit"]), _tree_of(repo, head)
-    final = pr["candidate_tree"]
-    merged = False
-    with tempfile.TemporaryDirectory(prefix="sia-project-land-") as tmp:
-        t = Path(tmp)
+    for _ in range(MAX_MOVES):
+        if k._stop_requested():  # 等锁期间叫停的：不吞掉
+            return _pause(k, a, sv, sv.STOPPED_REASON)
+        try:
+            gh = channel(k, p)
+            head = fetch(k, p, gh)
+            if head is None and pr["base_commit"] is not None:
+                return _reject(k, a, sv, f"项目仓库 {p.repo} 的 {p.branch} 分支不见了")
+            if head is None:
+                head = _initial_commit(k, p, gh, repo)
+        except ConfigError as e:
+            return _pause(k, a, sv, f"连不上项目仓库 {p.repo}：{brief(str(e), 200)}。网络好了 `sia resume` 接着交付")
+        base_tree, head_tree = _tree_of(repo, pr["base_commit"]), _tree_of(repo, head)
+        final, merged = pr["candidate_tree"], False
         if head_tree != base_tree:
-            for name, tree in (("base", base_tree), ("ours", final), ("theirs", head_tree)):
-                export(repo, tree, t / name)
-            conflicts = merge.merge_trees(t / "base", t / "ours", t / "theirs", t / "merged")
+            final, conflicts = merge_trees(repo, base_tree, final, head_tree)
             if conflicts:
                 if a.get("merge_rounds", 0) >= _max_hand_backs():
                     return _reject(k, a, sv, f"和 {p.branch} 上别的改动合不上（" + "、".join(conflicts[:5])
                                    + f"），已经交回动手方 {_max_hand_backs()} 次，不再交回")
                 k.record.event("project_merge_conflict", a["id"], paths=conflicts[:20], head=head)
-                _hand_back(k, a, t / "merged", head,
-                           f"【内核说明：合并冲突】你做这一项的同时，{p.branch} 上已经合进了别的改动，"
-                           "下面这些文件两边都改了、合不上：" + "、".join(conflicts) +
-                           "。实现区现在是新的分支头加上你的改动，冲突的地方留着标记。请解决冲突，"
-                           "别人的改动一行都不能丢，再交把关方审查。")
+                _hand_back(k, a, head, f"【内核说明：合并冲突】你做这一项的同时，{p.branch} 上已经合进了别的改动，"
+                                       "下面这些文件两边都改了、合不上：" + "、".join(conflicts) +
+                                       "。实现区现在是新的分支头加上你的改动，冲突的地方留着标记。请解决冲突，"
+                                       "别人的改动一行都不能丢，再交把关方审查。", content_tree=final)
                 return "again"
-            final = stage(repo, t / "merged")
             merged = True
+            problem = shape_problems(repo, head_tree, final)
+            if problem:  # 合出来的树也要过形状检查（例如候选借 .gitattributes 让合并删掉 .github/ 下的文件）
+                return _reject(k, a, sv, f"和 {p.branch} 合并之后的树{problem}")
         if final == head_tree:
             return _done(k, a, sv, f"{p.branch} 上已经是这次的改动，没有要合并的。")
-        export(repo, final, t / "final")
-        kind, failure = _checks(k, a, cfg, sv, t / "final")
-    if kind in ("stopped", "time_limit"):
-        return _pause(k, a, sv, sv.STOPPED_REASON if kind == "stopped" else k._time_reason(cfg.limits),
-                      status="stopped" if kind == "stopped" else "limit_reached")
-    if failure:
-        if merged and a.get("merge_rounds", 0) < _max_hand_backs():
-            with tempfile.TemporaryDirectory(prefix="sia-project-land-") as tmp:
-                export(repo, final, Path(tmp) / "merged")
-                _hand_back(k, a, Path(tmp) / "merged", head,
-                           f"【内核说明：合并后的检查没过】你做这一项的同时，{p.branch} 上合进了别的改动。"
-                           f"合在一起之后检查（`{p.check_text}`）没过：\n\n{failure}\n\n"
-                           "实现区现在是新的分支头加上你的改动。请照新的样子调整，让检查通过，再交把关方审查。")
-            return "again"
-        return _reject(k, a, sv, failure)
-    try:
-        number = _deliver(k, a, p, gh, repo, head, final)
-    except ConfigError as e:
-        return _pause(k, a, sv, f"交付到项目仓库 {p.repo} 没有成功：{brief(str(e), 200)}。`sia resume` 接着交付")
-    return _done(k, a, sv, f"已合并进项目仓库 {p.repo} 的 {p.branch} 分支（PR #{number}）。")
+        with tempfile.TemporaryDirectory(prefix="sia-project-land-") as tmp:
+            export(repo, final, Path(tmp) / "final")
+            kind, failure = _checks(k, a, cfg, sv, Path(tmp) / "final")
+        if kind in ("stopped", "time_limit"):
+            return _pause(k, a, sv, sv.STOPPED_REASON if kind == "stopped" else k._time_reason(cfg.limits),
+                          status="stopped" if kind == "stopped" else "limit_reached")
+        if failure:
+            if merged and a.get("merge_rounds", 0) < _max_hand_backs():
+                _hand_back(k, a, head, f"【内核说明：合并后的检查没过】你做这一项的同时，{p.branch} 上合进了别的改动。"
+                                       f"合在一起之后检查（`{p.check_text}`）没过：\n\n{failure}\n\n"
+                                       "实现区现在是新的分支头加上你的改动。请照新的样子调整，让检查通过，再交把关方审查。",
+                           content_tree=final)
+                return "again"
+            return _reject(k, a, sv, failure)
+        if k._stop_requested():  # 检查之后、推送之前叫停的：不推
+            return _pause(k, a, sv, sv.STOPPED_REASON)
+        try:
+            now = fetch(k, p, gh)
+        except ConfigError as e:
+            return _pause(k, a, sv, f"连不上项目仓库 {p.repo}：{brief(str(e), 200)}。网络好了 `sia resume` 接着交付")
+        if now != head:  # 检查期间有人往目标分支推了东西：没测过的组合不合进去，回去重合、重查
+            k.record.event("project_branch_moved", a["id"], project=p.name, was=head, now=now)
+            continue
+        try:
+            number = _deliver(k, a, p, gh, repo, head, final)
+        except ConfigError as e:
+            return _pause(k, a, sv, f"交付到项目仓库 {p.repo} 没有成功：{brief(str(e), 200)}。`sia resume` 接着交付")
+        return _done(k, a, sv, f"已合并进项目仓库 {p.repo} 的 {p.branch} 分支（PR #{number}）。")
+    return _pause(k, a, sv, f"检查期间 {p.branch} 连着动了 {MAX_MOVES} 次，这次没有合并。`sia resume` 再试")
 
 
 def _initial_commit(k, p: Project, gh, repo: Path) -> str:
     """空仓库（目标分支还不存在）：先推一个空的起点提交建出分支，这样 PR 才有目标。"""
-    url, auth = _remote(gh)
+    url, auth = gh.git_remote()
     sha = _git(repo, "commit-tree", EMPTY_TREE, stdin="起点（SIA 建的空提交）\n").strip()
-    _git(repo, *auth, "push", "-q", url, f"{sha}:refs/heads/{p.branch}")
+    _git(repo, *auth, "push", "-q", url, f"{sha}:refs/heads/{p.branch}", network=True)
     k.record.event("project_branch_created", None, project=p.name, branch=p.branch, commit=sha)
     return fetch(k, p, gh) or sha
 
@@ -533,10 +714,10 @@ def _body(k, a: dict, p: Project) -> str:
 
 
 def _deliver(k, a: dict, p: Project, gh, repo: Path, head: str, tree: str) -> int:
-    url, auth = _remote(gh)
+    url, auth = gh.git_remote()
     sha = _git(repo, "commit-tree", tree, "-p", head, stdin=f"{_title(a)}\n").strip()
     branch = f"{BRANCH_PREFIX}{a['id']}"
-    _git(repo, *auth, "push", "-q", "--force", url, f"{sha}:refs/heads/{branch}")
+    _git(repo, *auth, "push", "-q", "--force", url, f"{sha}:refs/heads/{branch}", network=True)
     number = gh.find_pr(branch)
     body = _body(k, a, p)
     if number is None or (gh.get_pr(number) or {}).get("state") != "open":
@@ -553,9 +734,26 @@ def _deliver(k, a: dict, p: Project, gh, repo: Path, head: str, tree: str) -> in
     return number
 
 
-def _hand_back(k, a: dict, content: Path, new_base: str | None, note: str, copy_all: bool = False) -> None:
-    """交回动手方：新现场的实现区 = 新的起点（new_base）上放进 content 的内容，干活一段从头再走。
-    copy_all：content 原样搬进去（连同 .gitignore 掉的依赖目录，例如 node_modules），用于“撤掉不许有的东西”。"""
+def _fill(impl: Path, src: Path) -> None:
+    """impl 里除了 .git（基线仓库）以外的都换成 src 的内容（符号链接原样复制，不顺着走）。"""
+    for child in list(impl.iterdir()):
+        if child.name != ".git":
+            shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
+    for child in src.iterdir():
+        if child.name.lower() == ".git" or child.name in (".sia", FAKE_CALLS):
+            continue
+        dest = impl / child.name
+        if child.is_dir() and not child.is_symlink():
+            shutil.copytree(child, dest, symlinks=True)
+        else:
+            shutil.copy2(child, dest, follow_symlinks=False)
+
+
+def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | None = None,
+               content_dir: Path | None = None) -> None:
+    """交回动手方：新现场的实现区先放成新的起点（new_base）、记作基线，再换成要交回的内容——
+    content_tree（合出来的树，可能带冲突标记）或 content_dir（动手方交出的实现区原样，连同 node_modules 之类）。
+    干活一段从头再走；审查副本里是这次 Run 相对新起点的全部改动。"""
     from kernel import workflow_host
     p = _project(a)
     repo = _mirror(k, p)
@@ -571,29 +769,13 @@ def _hand_back(k, a: dict, content: Path, new_base: str | None, note: str, copy_
     a["project"].pop("candidate_tree", None)
     a.update(phase="work", workspace=str(ws), history=[], merge_note=note)
     k._save(a)
-    workflow_host.ensure_workspace(k, a)  # 基线：新的起点，所以审查副本里是这次 Run 的全部改动
-    impl = ws / "impl"
-    if copy_all:
-        for child in list(impl.iterdir()):
-            if child.name != ".git":
-                shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
-        for child in content.iterdir():
-            if child.name in (".git", ".sia"):
-                continue
-            dest = impl / child.name
-            if child.is_dir() and not child.is_symlink():
-                shutil.copytree(child, dest, symlinks=True)
-            else:
-                shutil.copy2(child, dest, follow_symlinks=False)
-        return
-    base_files, new_files = merge.files(impl), merge.files(content)
-    for rel in merge.changed(base_files, new_files):
-        target = impl / rel
-        if rel in new_files:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(new_files[rel])
-        else:
-            target.unlink(missing_ok=True)
+    workflow_host.ensure_workspace(k, a)
+    if content_dir is not None:
+        _fill(ws / "impl", content_dir)
+    elif content_tree is not None:
+        with tempfile.TemporaryDirectory(prefix="sia-project-back-") as tmp:
+            export(repo, content_tree, Path(tmp) / "t")
+            _fill(ws / "impl", Path(tmp) / "t")
 
 
 def _done(k, a: dict, sv, text: str):

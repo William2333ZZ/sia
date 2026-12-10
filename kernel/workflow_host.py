@@ -102,6 +102,9 @@ def decision_maker(k) -> decision.DecisionMaker:
 # ====================================================================== 批准与锁定（内核存储）
 
 
+KEEP = object()  # Items.lock 的 project 没给：沿用上一次锁定记下的
+
+
 class Items:
     """kernel/state/items.json：{编号: {"approved": bool, "lock": {...} | None}}。只有内核写。"""
 
@@ -119,20 +122,22 @@ class Items:
     def get(self, n: int) -> dict:
         return self.load().get(str(n), {"approved": False, "lock": None})
 
-    def lock(self, n: int, title: str, body: str, reason: str, project: str | None = None) -> int:
+    def lock(self, n: int, title: str, body: str, reason: str, project=KEEP) -> int:
         with filelock.hold(self.lock_file):
             return self._lock(n, title, body, reason, project)
 
-    def _lock(self, n: int, title: str, body: str, reason: str, project: str | None = None) -> int:
+    def _lock(self, n: int, title: str, body: str, reason: str, project=KEEP) -> int:
+        """project：批准时给（项目名，或 None 表示 SIA 自改）；不给（KEEP）就沿用上一次锁定记下的（改正文重新锁定不改归属）。"""
         data = self.load()
         item = data.setdefault(str(n), {"approved": False, "lock": None})
-        if project is None:
-            project = (item["lock"] or {}).get("project")  # 重新锁定（改正文）不改归属
+        before = item["lock"] or {}
+        if project is KEEP:
+            project = before.get("project", KEEP)
         version = (item["lock"] or {}).get("version", 0) + 1
         history = (item["lock"] or {}).get("history", [])
         item["lock"] = {"version": version, "title": title, "body": body, "locked_at": now(),
                         "history": history + [{"version": version, "reason": reason, "at": now()}]}
-        if project is not None:  # 指向的外部项目（ADR-0025）：锁定后改标签不改归属
+        if project is not KEEP:  # 属于哪个项目（ADR-0025）：null 是 SIA 自改；没有这个键的锁定一律当 SIA 自改
             item["lock"]["project"] = project
         self._write(data)
         return version
@@ -486,8 +491,8 @@ def _runs_in_progress(k) -> str:
         item = o.get("item")
         what = (f"做工作项 #{item['number']}「{brief(item.get('title', ''), 80)}」" if item
                 else "自己选活" if o.get("kind") == "picking" else f"需求「{brief(o.get('request', ''), 80)}」")
-        where = f"项目 {o['project']['name']}" if o.get("project") else "SIA 自己"
-        lines.append(f"- 第 {o['number']} 次 Run（{o['id']}，{where}）：{what}，{STATUS_PLAIN.get(o['status'], o['status'])}")
+        where = f"，项目 {o['project']['name']}" if o.get("project") else ""  # 没有项目时和原来一字不差
+        lines.append(f"- 第 {o['number']} 次 Run（{o['id']}{where}）：{what}，{STATUS_PLAIN.get(o['status'], o['status'])}")
     return "\n".join(lines if len(lines) > 1 else lines + ["- （没有）"])
 
 
@@ -1012,7 +1017,7 @@ def next_item(k, gh, taken=()) -> dict | None:
             continue
         if FAILED_LABEL in issue["labels"]:
             continue
-        item_project = (rec["lock"] or {}).get("project", label_of_project(issue["labels"]))
+        item_project = (rec["lock"] or {}).get("project")  # 只看锁定时记下的；没有这个键的当 SIA 自改
         if project_problem(k, {"project": item_project}):
             continue  # 指向没登记的项目（或 projects 写错了）：不派，`sia status` 里写明（ADR-0025）
         blockers = [gh.get_issue(b) for b in issue["blocked_by"]]
