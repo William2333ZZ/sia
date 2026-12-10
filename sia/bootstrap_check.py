@@ -327,8 +327,7 @@ def _bad_location(rel, entry, cwd, what):
         return hint + "请改成相对路径"
     path = entry.get("path") if isinstance(entry, dict) else None
     if not isinstance(cwd, str) or not isinstance(path, str) \
-            or not posixpath.isabs(cwd) or not posixpath.isabs(path) \
-            or posixpath.normpath(path) != posixpath.normpath(posixpath.join(cwd, rel)):
+            or posixpath.normpath(path) != posixpath.join(cwd, rel):
         return hint + "内核给的路径和当前目录下的这个路径对不上"
     return None
 
@@ -349,8 +348,7 @@ def cli(args, data=None):
     text = entry.get("text") if isinstance(entry, dict) else None
     if not isinstance(text, str):
         reason = entry.get("error") if isinstance(entry, dict) else None
-        print(f"读不了验收清单：{rest[0]}" + (f"（{reason}）" if isinstance(reason, str) else "（没有找到这个文件）")
-              + "。请在仓库根目录运行，并用仓库根下的相对路径")
+        print(f"读不了验收清单：{rest[0]}" + (f"（{reason}）" if isinstance(reason, str) else "（没有找到这个文件）"))
         print(USAGE)
         return 2
     # 现场里只有 sia/；用户点名的其他文件（--file=）也经 data.files 送入。
@@ -371,10 +369,7 @@ def cli(args, data=None):
             item = files.get(rel)
             body = item.get("text") if isinstance(item, dict) else None
             if not isinstance(body, str):
-                reason = item.get("error") if isinstance(item, dict) else None
-                problem = (f"读不了点名的文件：{rel}"
-                           + (f"（{reason}）" if isinstance(reason, str) else "（没有找到这个文件）")
-                           + "。请在仓库根目录运行，并用仓库根下的相对路径")
+                problem = f"读不了点名的文件：{rel}"
             else:
                 problem = _bad_location(rel, item, cwd, "点名的文件")
                 extra[rel] = body

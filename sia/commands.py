@@ -118,16 +118,16 @@ _WHAT = re.compile(r"^改了什么\s*(?:[：:]\s*(.*))?$")
 _WHAT_HEADING = re.compile(r"^改了什么\s*(?:（[^）]*）|\([^)]*\))?\s*(?:[？?]|[：:]\s*(.*))?$")
 
 
-_COMMENT = re.compile(r"<!--.*?-->", re.S)
-_TICKET_REF = re.compile(r"^任务单\s*#?\d+\s*[：:，,]\s*")  # 只去行首“任务单 #N：”前缀，句中的保留
+_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+_TICKET_REF = re.compile(r"任务单\s*#?\d+\s*[：:，,]?\s*")
 
 
 def _clean(raw):
     line = re.sub(r"^\s*(#+|[-*>]+|\d+[.、])\s*", "", raw)
     line = re.sub(r"^\[[ xX]\]\s*", "", line)  # 复选框
-    line = re.sub(r"!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)", r"\1", line)  # 链接、图片只留文字（网址允许一层括号）
-    line = _TICKET_REF.sub("", line.strip())
-    return re.sub(r" {2,}", " ", line.replace("*", "").replace("`", "")).strip()
+    line = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", line)  # 链接、图片只留文字
+    line = _TICKET_REF.sub("", line)
+    return line.replace("*", "").replace("`", "").strip()
 
 
 def _is_table(raw):
@@ -142,12 +142,9 @@ def _one_line(text, limit=60):
     小节下没正文就退回第一行正文）> 别处行首写的“改了什么：xxx” > 第一行正文 > 第一个标题。
     """
     items = []  # (是不是标题, 清理后的文字)
-    lines = _COMMENT.sub("", text).replace("<!--", "").splitlines()
-    for i, raw in enumerate(lines):
+    for raw in _COMMENT.sub("", text).splitlines():
         if _is_table(raw):
             continue
-        if "|" in raw and i + 1 < len(lines) and _TABLE_SEP.match(lines[i + 1]):
-            continue  # 表头不以“|”开头的表格：跳过分隔行上面的表头
         line = _clean(raw)
         if line:
             items.append((raw.lstrip().startswith("#"), line))

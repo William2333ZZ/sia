@@ -223,6 +223,12 @@ def cases():
         cs[f"kernel/{sname}/handoff/ok=False/retry"] = (
             base + [call(IMPL, REQUESTS["handoff"], step=rstep), kernel("review_copy", "review-copy", False),
                     call(IMPL, REQUESTS["handoff"])], ITEM)
+    # review-copy 连续失败：到上限前交回动手方，超过上限按不通过收尾（#106）
+    for n in range(1, workflow.MAX_RETURNS + 2):
+        h = []
+        for _ in range(n):
+            h += [call(IMPL, REQUESTS["handoff"]), kernel("review_copy", "review-copy", False)]
+        cs[f"kernel/handoff/ok=False/x{n}"] = (h, ITEM)
     for n in range(1, workflow.MAX_RETURNS + 2):
         cs[f"verdict/fail{n}"] = (failing_loop(n), ITEM)
     cs["verdict/pass"] = (review_round("pass"), ITEM)

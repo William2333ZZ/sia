@@ -3229,6 +3229,23 @@
   "role": "implementer",
   "step": "work"
  },
+ "kernel/handoff/ok=False/x1": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/handoff/ok=False/x2": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/handoff/ok=False/x3": {
+  "kind": "done",
+  "ok": false,
+  "summary": "闸门 review-copy 连续 3 次被内核拒绝，审查副本一直生成不了：内核拒绝"
+ },
  "kernel/review_failed/amend/ok=False": {
   "continue": true,
   "kind": "next",

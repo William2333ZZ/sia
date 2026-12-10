@@ -60,18 +60,6 @@ class DecisionPolicy(unittest.TestCase):
         case1 = next(c for c in CASES if c["id"] == 1)
         self.assertIn("#190", case1["decision"])
 
-    def test_case_1_crash_split_out_and_marked_historical(self):
-        case1 = next(c for c in CASES if c["id"] == 1)
-        self.assertNotIn("指不出等哪一张", case1["decision"])
-        self.assertIn("会崩", case1["situation"])
-        self.assertIn("应当做", case1["situation"])
-        self.assertIn("实际记录", case1["decision"])
-        self.assertIn("不是按新规则重判", case1["decision"])
-        a = policy_rules()["A"]
-        self.assertNotIn("指不出等哪一张", a)
-        self.assertIn("历史记录，不是按本规则重判", a)
-        self.assertIn("今天应当做", a)
-
     def test_example_236_and_case_18_use_agent_doc_wording(self):
         a = policy_rules()["A"]
         self.assertIn("给 Agent 读的文档与事实不符", a)

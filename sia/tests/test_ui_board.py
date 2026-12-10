@@ -387,23 +387,15 @@ class SharedTimeline(unittest.TestCase):
 
 
 class TimeZone(unittest.TestCase):
-    def test_clock_is_beijing_time_whatever_zone_the_data_uses(self):
-        for tz in (timezone.utc, timezone(timedelta(hours=13)), timezone(timedelta(hours=-5))):
-            start = datetime(2026, 12, 9, 1, 0, tzinfo=timezone.utc).astimezone(tz)  # 北京 09:00
-            html = board.render({"now": start + timedelta(minutes=30), "working": [
-                {"name": "x", "timeline": [{"who": "writer", "start": start, "minutes": 60}]}]})
-            body = html.split("</style>")[1]
-            self.assertIn("<span>09:00</span><span>10:00</span>", body)
-            self.assertIn("现在 09:30", body)
-            self.assertIn("写，09:00–10:00", body)
-
-    def test_timeline_and_quota_use_the_same_clock(self):
-        now = datetime(2026, 12, 9, 7, 0, tzinfo=timezone.utc)  # 北京 15:00
-        html = board.render({"now": now, "quota": {"label": "本周", "used_percent": 10, "reset_at": now},
-                             "working": [{"name": "x", "timeline": [
-                                 {"who": "writer", "start": now, "minutes": 30}]}]})
-        self.assertIn("现在 15:00", html)
-        self.assertIn("周三 15:00 重置", html)
+    def test_clock_follows_the_data_timezone_not_the_machine(self):
+        tz = timezone(timedelta(hours=13))  # 与任何常见本机时区都不同
+        start = datetime(2026, 12, 9, 9, 0, tzinfo=tz)
+        html = board.render({"now": start + timedelta(minutes=30), "working": [
+            {"name": "x", "timeline": [{"who": "writer", "start": start, "minutes": 60}]}]})
+        body = html.split("</style>")[1]
+        self.assertIn("<span>09:00</span><span>10:00</span>", body)
+        self.assertIn("现在 09:30", body)
+        self.assertIn("写，09:00–10:00", body)
 
 
 class NaiveTimes(unittest.TestCase):

@@ -123,6 +123,15 @@ class GoldenTable(unittest.TestCase):
             r = self.routes[f"kernel/{s}/handoff/ok=True"]
             self.assertEqual((r["role"], r["step"]), (workflow.REVIEWER, "review"), s)
 
+    def test_repeated_review_copy_failures_are_capped(self):
+        """#106：review_copy 连续被拒超过 MAX_RETURNS 次就按不通过收尾，之前每次都交回动手方。"""
+        for n in range(1, workflow.MAX_RETURNS + 1):
+            r = self.routes[f"kernel/handoff/ok=False/x{n}"]
+            self.assertEqual((r["kind"], r["role"]), ("next", workflow.IMPLEMENTER), n)
+        r = self.routes[f"kernel/handoff/ok=False/x{workflow.MAX_RETURNS + 1}"]
+        self.assertEqual(r["kind"], "done")
+        self.assertFalse(r.get("ok", False))
+
 
 def _latest_review(h):
     """最近一次审查的记录：以 step==review 的记录为准（和 workflow._implementer 一致），没有则 None。
