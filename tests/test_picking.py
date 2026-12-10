@@ -548,6 +548,14 @@ class ApprovalNoteBecomesPartOfTheItem(Case):
         self.assertIn("## 决定方批准时的说明\n\n只改 hello，不动帮助文字", lock["body"])
         self.assertEqual(self.home.issues()[1]["body"], lock["body"])
 
+    def test_the_pickers_own_note_reaches_the_decision_maker_even_when_drafts_were_handed_in(self):
+        """正式运行第 257 次 Run：提了低一档的单，越档理由写在 note 里，决定方却看不到。"""
+        self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"),
+                                       result={"note": "越过 p0 的 #61：已并进 #513，在等批准"}),
+                                {"max_empty_rounds": 1}, decision=CLI)
+        self.serve()
+        self.assertIn("选活这一轮自己的说明：越过 p0 的 #61：已并进 #513，在等批准", json.dumps(self.home.inbox()[0], ensure_ascii=False))
+
 
 class WaitingOnRunsInProgress(Case):
     """正式运行 a-0173/a-0175/a-0177：要改的文件被进行中的 Run 占着，这一轮不提——不是空转，不该关闸要人恢复。

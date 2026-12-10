@@ -641,7 +641,9 @@ def _op_intake(k, a: dict, op: dict):
         # 进决定方的待办，这次 Run 不等：答复由派活进程接（catch_up）。假决定方当场作答，就当场办完。
         results[i].update(outcome="waiting", reason=why, key=workflow_host._key(a, f"order:{i}"))
         try:
-            ok, note = dm.approve(APPROVAL_WHAT, f"#{n} {title}\n为什么要你批准：{why}。\n\n{body}", results[i]["key"])
+            ok, note = dm.approve(APPROVAL_WHAT, f"#{n} {title}\n为什么要你批准：{why}。\n"
+                                  + (f"选活这一轮自己的说明：{brief(_own_note(a), NOTE_SHOWN)}\n" if _own_note(a) else "")
+                                  + f"\n{body}", results[i]["key"])
         except decision.Waiting:
             continue
         once(f"verdict:{i}", lambda: _apply_verdict(k, gh, a, results[i], ok, note))
@@ -739,16 +741,26 @@ def _settle(k, a: dict, ok: bool, summary: str = ""):
     return True, {"qualified": p["qualified"], "results": p.get("results", [])}, _summary(a)
 
 
+NOTE_SHOWN = 1500  # 交了草稿那一轮，选活自己的说明给决定方看多少字
+
+
+def _own_note(a: dict) -> str:
+    """选活实例在 .sia/result.json 里写的 note（最后一次的）。没交草稿时是“为什么不提”，
+    交了草稿时是“为什么越过更高一档的单”之类；两种情形内核都存着、都给决定方看。"""
+    return str(next((h["result"].get("note") for h in reversed(a.get("history") or []) if h.get("role") == ROLE
+                     and isinstance(h.get("result"), dict) and h["result"].get("note")), ""))
+
+
 def _summary(a: dict) -> str:
     p = a.get("picking") or {}
     if p.get("broken"):
         text = p["broken"]
     elif not p.get("results"):  # 一张也没交：带上它自己说的原因
-        note = next((h["result"].get("note") for h in reversed(a["history"]) if h.get("role") == ROLE
-                     and isinstance(h.get("result"), dict) and h["result"].get("note")), "")
-        text = "没有交出草稿。" + (f"它说：{brief(str(note), 300)}" if note else "")
-    else:
-        text = _results_text(p["results"])
+        note = _own_note(a)
+        text = "没有交出草稿。" + (f"它说：{brief(note, 300)}" if note else "")
+    else:  # 交了草稿也带上：越过更高一档的单时，理由就写在这里
+        note = _own_note(a)
+        text = _results_text(p["results"]) + (f" 它另外说：{brief(note, NOTE_SHOWN)}" if note else "")
     extra = []
     if p.get("next_time"):
         extra.append(f"留了 {len(p['next_time'])} 条“下一次再提”")
