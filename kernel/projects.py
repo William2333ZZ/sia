@@ -187,11 +187,37 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
             return False, f"没有改：{p.repo} 是公开仓库。内核会往单上写理由和你的答复，公开仓库里那是对外发布。"
         if not seen["issues"]:
             return False, f"没有改：{p.repo} 没有开 issue，请先在 GitHub 的仓库设置里打开。"
+        left = _still_in_sia(k, name)
+        if left:
+            return False, (f"没有改：SIA 仓库里还有 {name} 的活没了结：{'、'.join(left)}。两边都留着，同一件事会做两遍。\n"
+                           "正在做、停着的：等它做完，或用 `sia abandon <第几次>` 放弃。批准了还没做的：在 GitHub 上关掉 SIA 仓库的那张，"
+                           f"改完以后在 {p.repo} 照抄一张再批准。都了结了再改一次。")
     raw["projects"][name]["queue"] = queue
     filelock.replace_text(k.config_file, json.dumps(raw, ensure_ascii=False, indent=2))
     k.record.event("project_queue_set", None, project=name, queue=queue)
     return True, (f"{name} 的单现在提在 {p.repo}，批准写 `sia approve {name}#编号`。" if queue == "own" else
                   f"{name} 的单现在提在 SIA 的仓库，加标签 {LABEL_PREFIX}{name}。{p.repo} 里的单不再派，批准记录留着。")
+
+
+def _still_in_sia(k, name: str) -> list[str]:
+    """SIA 仓库里还没了结的这个项目的活：没结束的 Run、批准了还开着的单（查不到开没开的也算）。"""
+    from kernel import desks, workflow_host
+    desk = desks.sia(k)
+    runs = [a for a in k._attempts() if a.get("kind") == KIND and a["project"]["name"] == name
+            and not a.get("order") and workflow_host.unfinished(a)]
+    busy = desks.on(desk, runs)
+    out = [f"第 {a['number']} 次 Run（{desks.show(a)}）" for a in runs]
+    for n, rec in sorted((int(x), r) for x, r in desk.items.load().items()):
+        if n in busy or not rec.get("approved") or (rec.get("lock") or {}).get("project") != name:
+            continue
+        try:
+            issue = desk.gh.get_issue(n)
+            closed = issue is None or issue["state"] != "open"
+        except ConfigError:
+            closed = False
+        if not closed:
+            out.append(f"已批准的 {desk.show(n)}")
+    return out
 
 
 def _branch_hint(k, p: Project) -> str:
@@ -219,16 +245,18 @@ def list_text(k) -> str:
 
 def status_line(k) -> str:
     """`sia status` 里的一行：登记了哪些项目；指向没登记项目的已批准工作项不派。没写 projects、也没有这种单就是空串。"""
-    from kernel import desks
+    from kernel import desks, project_queues
     reg, problem = registry(_raw(k))
     blocked = []
     for n, rec in sorted(desks.sia(k).items.load().items(), key=lambda kv: int(kv[0])):
         name = (rec.get("lock") or {}).get("project")
         if rec.get("approved") and name is not None and (problem or name not in reg):
             blocked.append(f"#{n}（指向 {name}）")
-    orphans = [f"{f.parent.name}#{n}" for f in sorted((k.kernel_dir / "state" / "projects").glob("*/" + desks.sia(k).items.file.name))
-               if not (f.parent.name in reg and reg[f.parent.name].own_queue)
-               for n, rec in json.loads(f.read_text()).items() if rec.get("approved")]
+    here = {d.items.file: d for d in desks.own_queues(k)}
+    orphans = [f"{f.parents[3].name}#{n}（{f.parents[1].name}/{f.parent.name}）"
+               for f in sorted((k.kernel_dir / "state" / "projects").glob("*/queue/*/*/" + desks.sia(k).items.file.name))
+               if f not in here for n, rec in json.loads(f.read_text()).items() if rec.get("approved")]
+    down = [x for d in here.values() if (x := project_queues.trouble_text(d))]
     if not reg and not problem and not blocked and not orphans:
         return ""
     line = (f"内核配置里的 projects 写错了：{problem}。" if problem else
@@ -236,9 +264,9 @@ def status_line(k) -> str:
     if blocked:
         line += "指向没登记项目的已批准工作项不派：" + "、".join(blocked) + "（`sia project add` 登记后自动派）。"
     if orphans:
-        line += ("已批准、但那个项目现在没有自己的队列，不派：" + "、".join(orphans)
-                 + "（`sia project add`、`sia project queue … own` 之后自动派）。")
-    return line
+        line += ("已批准、但那个项目现在的队列不在那个仓库，不派：" + "、".join(orphans)
+                 + "（`sia project add`、`sia project queue … own` 指回去之后自动派）。")
+    return "\n".join([line, *down])
 
 
 # ====================================================================== 内核这边的 git（不读全局和系统配置）

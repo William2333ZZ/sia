@@ -7,7 +7,8 @@ kernel/ 里别处不许绕过桌子（tests/test_desks.py 守着）。
 SIA 有一张；登记的项目里写了 "queue": "own" 的各有一张，单提在项目自己的仓库。
 
 没有例外的一条：**旧 Kernel 会当成 SIA 编号去读的地方，永远不放项目的编号。** 所以项目的单：
-- 记在 state/projects/<名字>/ 下面，不进 state/items.json；
+- 记在 state/projects/<名字>/queue/<所有者>/<仓库>/ 下面，不进 state/items.json；路径里带着仓库，
+  登记改指到另一个仓库，原来那边的批准和待补做就都不算数（否则 #3 会变成另一张单）；
 - Run 状态里写在 order，item 是 null（旧代码对没有 item 的 Run 一律不碰任何单）；
 - 交付记录里写 ref: "console#3"，不写 issue: 3（ref()、tag()）。
 """
@@ -25,6 +26,11 @@ SIA = "sia"
 PRIVATE_FOR_SECONDS = 60  # 项目仓库"是私有的"这个答案最多用多久
 _TAGGED = {"issue": "ref", "parent": "parent_ref", "into": "into_ref", "issues": "refs"}
 _private: dict[tuple[str, str], tuple[float, str]] = {}
+
+
+def queue_dir(k, name: str) -> Path:
+    """项目自己队列的记录放在哪（下面再分仓库）。"""
+    return k.kernel_dir / "state" / "projects" / name / "queue"
 
 
 class NotPrivate(ConfigError):
@@ -53,7 +59,7 @@ class Desk:
     @property
     def _dir(self) -> Path:
         state = self.k.kernel_dir / "state"
-        return state if self.is_sia else state / "projects" / self.name
+        return state if self.is_sia else queue_dir(self.k, self.name) / self.repo.lower()
 
     @cached_property
     def items(self):
@@ -63,6 +69,11 @@ class Desk:
     @property
     def todo_file(self) -> Path:
         return self._dir / "github-todo.json"
+
+    @property
+    def down_file(self) -> Path:
+        """项目的队列现在看不了，记在这里（kernel/project_queues.py）。"""
+        return self._dir / "down.json"
 
     # ---- 编号怎么写
 
