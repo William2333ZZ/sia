@@ -75,6 +75,12 @@ TOOL_RULE = """\
 Bash 里一条命令只做一件事（例如只跑一条测试命令）；不要用换行、&&、;、管道把几件事拼成一条。
 某一条 Bash 命令被拒绝时，先把它拆成最简单的单条命令重试一次；单条仍被拒，才算“环境不让跑”：动手方照常交给把关方；把关方把自己没能跑的检查写进@@NOTE_LABEL@@（change-note.md）的“@@NOTE_SECTION@@”，写明被拒的命令原文——都不要为此停下来问决定方要权限。"""
 
+# 提后续单（file_issue）前先查重（#568）。随 @@TOOLS@@ 一起给两个角色，项目 Run 同样适用；不改内核的 file_issue。
+FOLLOWUP_RULE = """\
+用 file_issue 提后续单之前，先核对有没有已经提过同一件事的单：本次 Run 自己已经提过的（包括对方环节提的，材料里看得到的），和仓库里开着的单里标题或正文明显是同一件事的。
+已有就不再提，改为在收尾说明里写“已有 #N 覆盖”；拿不准是否同一件事时照常提，并在正文第一句写明“可能与 #N 重复”。
+如果在材料里看不到本次 Run 已提过的单，不要自己想办法绕，另提一张需要 Kernel 配合的单，说明缺什么。"""
+
 # 角色定义放在 definitions/default.roles.json：提示词（prompt）和技能（skills）是同一个角色对象里的两个字段。
 # 提示词里用占位符 @@SKILLS@@ @@LESSONS@@ @@REVIEWER_LESSONS@@ @@TOOLS@@ @@DATA@@ @@PROTOCOL@@（只做字符串替换，说明里带 JSON 大括号也安全）；
 # brief() 会拒绝残留的 @@…@@（拼错的占位符）和缺 @@DATA@@ 的提示词。
@@ -94,7 +100,7 @@ def brief(r: roledef.Role, tgt: dict | None = None) -> str:
     # TOOL_RULE 里的说明名和“没跑”那一节按对象取（note.skipped_section，已由 target 校验在 sections 里）
     note = tgt["note"]
     subs["@@TOOLS@@"] = TOOL_RULE.replace("@@NOTE_LABEL@@", note["label"]).replace(
-        "@@NOTE_SECTION@@", note["skipped_section"])
+        "@@NOTE_SECTION@@", note["skipped_section"]) + "\n" + FOLLOWUP_RULE
     out = r.prompt
     for k, v in subs.items():
         out = out.replace(k, v)
