@@ -110,8 +110,10 @@ class BootstrapAcceptance(unittest.TestCase):
         head, _, _ = TEXT.partition("## B1 ")
         self.assertLess(TEXT.index("## 只能靠真实运行满足的条件"), TEXT.index("[目标](goal.md)"))
         section = TEXT.split("## 只能靠真实运行满足的条件", 1)[1].split("\n**", 1)[0]
-        for k in ("B1.6", "B2.4", "B2.8", "C1", "选活 Run 不为“让它们变满足”提单", "serves` 写成 B2.8"):
+        for k in ("B1.6", "B2.4", "B2.8", "B3.7", "B4.7", "C1", "选活 Run 不为“让它们变满足”提单", "serves` 写成 B2.8"):
             self.assertIn(k, section)
+        self.assertIn("第 8 条", section)
+        self.assertNotIn("第 3、8 条", section)
         self.assertNotIn("B3.4", section)
 
     def test_grasp_sentence_lists_exactly_the_satisfied(self):
