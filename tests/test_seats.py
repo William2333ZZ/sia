@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from datetime import datetime
@@ -103,7 +104,7 @@ class EachOnItsOwnSeat(Case):
         self.assertFalse(self.overlap(one, two))
         self.assertFalse(self.overlap(three, four))
         self.assertEqual(runs[one]["programs"], FAKE, "程序里不混进 agency")
-        self.assertIn("席位：SIA 1 个、front 1 个。", self.home.sia("status").stdout)
+        self.assertIn("席位：SIA 1 个（没写 agency 或写了 sia 的；没分到席位的项目也用它）、front 1 个。", self.home.sia("status").stdout)
 
     def test_a_project_without_seats_uses_the_common_pool(self):
         self.front({1: impl_writes({"app.txt": "一\n"}), 2: impl_writes({"sia/two.py": "X = 2\n"})},
@@ -198,11 +199,90 @@ class BadConfig(Case):
             self.assertNotEqual(r.returncode, 0, slots)
             self.assertIn(said, r.stdout + r.stderr)
 
+    def test_a_misspelt_key_or_a_name_no_project_can_have_is_refused(self):
+        self.home.setup({}, parallel=2)
+        for slot, said in (({**FAKE, "agancy": "front"}, "agancy"), ({**FAKE, "agency": "Front Desk"}, "Front Desk")):
+            self.seats(FAKE, slot)
+            r = self.home.sia("serve", "--until-idle")
+            self.assertNotEqual(r.returncode, 0, slot)
+            self.assertIn(said, r.stdout + r.stderr)
+
     def test_the_agency_name_is_not_taken_for_a_program(self):
         self.home.setup({}, parallel=2)
         self.seats(FAKE, FRONT)
         from kernel.supervisor import Kernel
         self.assertEqual(projects._programs(Kernel(self.home.path), {}), {"fake"})
+
+
+class BrokenWhileServing(Case):
+    """运行中把配置改坏：派活进程照改之前的接着派，说一声，不崩。"""
+
+    def check(self, broken: str, slots: tuple = (FAKE, FRONT)) -> None:
+        self.home.setup({n: impl_writes({f"sia/n{n}.py": f"X = {n}\n"}) for n in (1, 2)}, parallel=2)
+        self.seats(*slots)
+        f = self.home.kernel / "config.json"
+        good = f.read_text()
+        p = self.home.background("serve")
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        self.home.wait_for(lambda: (self.home.kernel / "records" / "events.jsonl").exists()
+                           and self.home.events("login_check_passed"))
+        f.write_text(broken if broken.startswith("{{") else json.dumps({**json.loads(good), **json.loads(broken)}))
+        self.home.wait_for(lambda: self.home.events("config_reload_failed"))
+        if broken == "{{":  # 读都读不出来时 `sia approve` 自己就拒绝：只看派活进程活着、说清楚了
+            time.sleep(3)
+            self.assertIsNone(p.poll())
+            self.assertIn("内核配置现在有错", self.home.sia("status").stdout)
+            return
+        one = self.item("改坏之后批准的")
+        self.home.wait_for(lambda: self.runs().get(one, {}).get("status") == "succeeded", 90)
+        self.assertIn("内核配置现在有错", self.home.sia("status").stdout)
+        self.assertEqual(len(self.home.events("config_reload_failed")), 1)
+        f.write_text(good)
+        self.home.wait_for(lambda: self.home.events("config_reloaded"))
+        two = self.item("改好之后批准的")
+        self.home.wait_for(lambda: self.runs().get(two, {}).get("status") == "succeeded", 90)
+        self.assertNotIn("内核配置现在有错", self.home.sia("status").stdout)
+        self.home.sia("stop")
+        out, err = p.communicate(timeout=60)
+        self.assertNotIn("Traceback", out + err)
+        self.assertFalse((self.home.kernel / "state" / "config-in-use.json").exists())
+
+    def test_seats_that_do_not_add_up(self):
+        self.check('{"parallel_attempts": 3}')
+
+    def test_a_bad_number_with_no_seats_assigned(self):
+        self.check('{"parallel_attempts": 0}', (FAKE, FAKE))
+
+    def test_not_even_json(self):
+        self.check("{{", (FAKE, FAKE))
+
+
+class SwitchedOnWhileARunIsStarting(Case):
+    def test_it_does_not_seat_itself_but_is_given_a_seat(self):
+        self.home.setup({1: impl_writes({"app.txt": "一\n"})}, parallel=2)
+        self.seed({"README.md": "前台\n", "app.txt": "旧的\n"})
+        self.register()
+        self.seats(FAKE, FAKE)
+        one = self.file_for()
+        code = ("import sys; sys.path.insert(0, sys.argv[1])\nfrom kernel import parallel\n"
+                "from kernel.supervisor import Kernel\nreal, boot = parallel._spawn, parallel.WORKER_BOOT\n"
+                "def spawn(k, i, action, *more):\n"
+                "    parallel.WORKER_BOOT = ('import time; time.sleep(6); ' if action == 'start' else '') + boot\n"
+                "    return real(k, i, action, *more)\n"
+                "parallel._spawn = spawn\nprint(parallel.serve(Kernel(sys.argv[2]), until_idle=False))")
+        p = subprocess.Popen([sys.executable, "-c", code, str(REPO), str(self.home.path)], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, cwd=REPO)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        self.home.wait_for(lambda: self.runs() and self.home.events("worker_started"))
+        self.seats(FAKE, FRONT)
+        self.home.wait_for(lambda: self.runs()[one].get("phase") == "done"
+                           or self.runs()[one]["status"] == "failed", 90)
+        self.home.sia("stop")
+        out = p.communicate(timeout=60)[0]
+        self.assertNotIn("Traceback", out)
+        a = self.runs()[one]
+        self.assertEqual((a["status"], a["slot"]), ("succeeded", 1), a["reason"])
+        self.assertTrue(a.get("seat_holder", {}).get("token"), "席位是派活进程给的，不是它自己坐下的")
 
 
 # ====================================================================== 派活进程死在要紧的那一刻
@@ -351,7 +431,7 @@ class Choosing(unittest.TestCase):
 
     def test_a_run_whose_worker_is_still_coming_is_not_started_again(self):
         coming = self.run_(1, "waiting", slot=1, project="front", seat_holder={
-            "token": "t", "dispatcher": os.getpid() + 1, "at": time.time(), "worker": None})
+            "token": "t", "dispatcher": {"pid": 1, "born": "别的派活进程"}, "at": time.time(), "worker": None})
         r = self.room([FAKE, FRONT, FRONT], coming)
         self.assertIsNone(r.resume_seat(coming), "还有一个空席位，也不能把同一次 Run 再起一遍")
         self.assertEqual(r.new_seat("front", {}), 2)
@@ -366,17 +446,20 @@ class Choosing(unittest.TestCase):
         self.assertIsNone(r.new_seat("front", {}))
 
     def test_who_is_still_sitting(self):
-        now, me = time.time(), os.getpid()
+        from kernel import keeper
+        now, me = time.time(), {"pid": os.getpid(), "born": keeper._born(os.getpid())}
+
         def a(**h):
-            return self.run_(1, "stopped", slot=0, seat_holder={"token": "t", "dispatcher": me + 1, "at": now,
-                                                                "worker": None, **h})
+            return self.run_(1, "stopped", slot=0, seat_holder={
+                "token": "t", "dispatcher": {"pid": 1, "born": "别的"}, "at": now, "worker": None, **h})
         self.assertTrue(seats.occupied(a(), set()), "别的派活进程刚起的，总控可能正在来")
         self.assertFalse(seats.occupied(a(at=now - 60), set()), "等过头了")
         self.assertFalse(seats.occupied(a(dispatcher=me), set()), "是我起的、已经退出了")
         self.assertTrue(seats.occupied(a(dispatcher=me), {"a-0001"}))
-        from kernel import keeper
-        self.assertTrue(seats.occupied(a(at=0, worker={"pid": me, "born": keeper._born(me)}), set()))
-        self.assertFalse(seats.occupied(a(worker={"pid": me, "born": "别的时刻"}), set()), "进程号被系统重用了")
+        self.assertTrue(seats.occupied(a(dispatcher={**me, "born": "别的时刻"}), set()),
+                        "号码和我一样、不是我：前一个派活进程的进程号被系统给了我")
+        self.assertTrue(seats.occupied(a(at=0, worker=me), set()))
+        self.assertFalse(seats.occupied(a(worker={**me, "born": "别的时刻"}), set()), "进程号被系统重用了")
 
     def test_wrong_configurations(self):
         cfg = SimpleNamespace(parallel_attempts=2)
@@ -384,6 +467,46 @@ class Choosing(unittest.TestCase):
         seats.check(cfg, agents.from_config({"slots": [{**FAKE, "agency": "sia"}, FRONT]}))
         with self.assertRaises(ConfigError):
             seats.check(cfg, agents.from_config({"slots": [FAKE, FAKE, FRONT]}))
+
+
+class SittingDown(unittest.TestCase):
+    """这一圈开头看过之后、坐下之前，别人抢先了：拿着锁再看一遍，不盖掉人家写的。"""
+
+    def setUp(self) -> None:
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        (Path(d.name) / "state").mkdir()
+        self.saved: list[dict] = []
+        self.runs = [{"id": "a-0001", "status": "stopped", "slot": 0, "programs": FAKE, "item": {"number": 1}},
+                     {"id": "a-0002", "status": "stopped", "slot": 0, "programs": FAKE, "item": {"number": 2}}]
+        self.k = SimpleNamespace(kernel_dir=Path(d.name), _attempts=lambda: json.loads(json.dumps(self.runs)),
+                                 _attempt=lambda i: next(a for a in self.k._attempts() if a["id"] == i),
+                                 _save=self.saved.append, record=SimpleNamespace(event=lambda *a, **b: None))
+        self.room = seats.room(self.k, SimpleNamespace(parallel_attempts=2),
+                               agents.from_config({"slots": [FAKE, FRONT]}), set(), set())
+
+    def sits(self) -> bool:
+        return self.room.sit("a-0001", 0)[0]
+
+    def test_nobody_got_there_first(self):
+        self.assertTrue(self.sits())
+        self.assertEqual(self.saved[0]["seat_holder"]["dispatcher"]["pid"], os.getpid())
+
+    def test_the_run_was_just_taken_over(self):
+        from kernel import keeper
+        self.runs[0]["seat_holder"] = {"token": "t", "dispatcher": {"pid": 1, "born": "x"}, "at": 0, "worker": {
+            "pid": os.getpid(), "born": keeper._born(os.getpid())}}
+        self.assertFalse(self.sits())
+        self.assertEqual(self.saved, [])
+
+    def test_the_run_just_started_running(self):
+        self.runs[0].update(status="running", supervisor_pid=1)
+        self.assertFalse(self.sits())
+
+    def test_the_seat_was_just_taken_by_another_run(self):
+        self.runs[1]["status"] = "running"
+        self.assertFalse(self.sits())
+        self.assertEqual(self.saved, [])
 
 
 if __name__ == "__main__":

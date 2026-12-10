@@ -133,6 +133,8 @@ class Kernel:
         self.home = Path(os.path.realpath(home))
         self.kernel_dir = self.home / "kernel"
         self.config_file = self.kernel_dir / "config.json"
+        # 配置在运行中改坏时，派活进程把改之前的那一份放在这里，直到改好（kernel/parallel.py 的 InUse）。
+        self.last_good_config = self.kernel_dir / "state" / "config-in-use.json"
         self.state_dir = self.kernel_dir / "state" / "attempts"
         self.stop_switch = self.kernel_dir / "state" / "stop"
         self.runs_dir = self.kernel_dir / "runs"
@@ -193,6 +195,16 @@ class Kernel:
                 f"  {launcher.codex_login_command(self.codex_login_dir)}\n"
                 "它会打开浏览器，用 ChatGPT 账号登录；登录完再运行 SIA。")
         return cfg, team
+
+    def _config_or_last_good(self) -> tuple[limits.KernelConfig, agents.Adapter]:
+        """派活进程起的进程用：配置这会儿是坏的，就用派活进程正在用的那一份。"""
+        try:
+            return self._config()
+        except limits.ConfigError:
+            if not self.last_good_config.is_file():
+                raise
+            self.config_file = self.last_good_config
+            return self._config()
 
     @property
     def keychain(self) -> bool:
@@ -277,6 +289,15 @@ class Kernel:
             fresh = cfg
         self._live_cache = (stamp, fresh)
         return fresh
+
+    def _needs_a_seat(self, a: dict, cfg: limits.KernelConfig) -> bool:
+        """派活进程起的 Run，开工时还没按席位派，现在改成按席位派了（ADR-0027）：不自己抢，停下来等派活进程给。"""
+        if not self.worker or "programs" in a:
+            return False
+        try:
+            return agents.from_config(self._live(cfg).agent).assigned
+        except limits.ConfigError:
+            return False
 
     def _programs(self, a: dict, team) -> None:
         """新尝试第一次调用智能体前，定下它的工位和每个角色用的程序。"""
@@ -600,7 +621,7 @@ class Kernel:
         self._recover()
         attempts = self._attempts()
         from kernel import projects
-        queue = "\n".join(x for x in (self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
+        queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
                                       keeper.status_line(self)) if x)
         if not attempts:
             return EXIT_OK, "\n\n".join(x for x in ("还没有任何尝试。", queue, self._gates_text()) if x).strip()
@@ -612,6 +633,16 @@ class Kernel:
             text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # 放在开头的总数后面
         unpublished = publish.pending_text(self)
         return EXIT_OK, (text + ("\n\n" + unpublished if unpublished else "")).rstrip()
+
+    def _config_text(self) -> str:
+        """内核配置现在是坏的就说一句。"""
+        try:
+            cfg = limits.load(self.config_file)
+            seats.check(cfg, agents.from_config(cfg.agent))
+        except limits.ConfigError as e:
+            why = str(e).removeprefix("SIA 没有启动：")
+            return f"内核配置现在有错：{why}正在运行的 SIA 沿用改之前的配置；停下之后，改好才能再启动。"
+        return ""
 
     def _gates_text(self) -> str:
         """派活闸（ADR-0021）现在挡着谁，以及旧配置里已经不用的项。"""
@@ -793,6 +824,10 @@ class Kernel:
                 break
             if refusal:
                 status, reason = "failed", refusal
+                break
+            if self._needs_a_seat(a, cfg):
+                a["stop_kind"] = seats.STOP_KIND
+                status, reason = "stopped", seats.STOP_REASON
                 break
             gate = self._plan_gate(a, adapter, role, cfg)  # 按套餐设的上限（#38）：到了就不调用
             if gate:

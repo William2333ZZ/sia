@@ -332,7 +332,7 @@ def resume_problem(a: dict, used, asked: set, human: set, taken, halted: bool = 
         return "它没有停在半路"
     if a.get("project"):
         return "它是外部项目的 Run（ADR-0025），项目的事都留给人"
-    if a.get("stop_kind") in ("plan", "login"):
+    if a.get("stop_kind") in ("plan", "login", "seat"):
         return "它在等套餐额度或登录恢复，到时内核自己接着做"
     if a["id"] in human or str(a.get("reason", "")).startswith(HUMAN_STOP):
         return ("它是决定方叫停的（`sia stop`，或在 `sia serve` 的终端里按 Ctrl-C、结束了派活进程），"
@@ -631,7 +631,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     s, problem = settings(raw)
     if problem or s.mode == "off":
         return "stopped", "看护 Agent 在这一轮开始前被关掉了", {}
-    cfg, _ = k._config()
+    cfg, _ = k._config_or_last_good()
     team = agents.from_config(cfg.agent)
     name = _adapter_name(cfg)
     if name is None:
