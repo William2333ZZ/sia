@@ -108,7 +108,10 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
             return code, text
         st = store(kernel)
         ws = Path(a["workspace"])
-        candidate = st.stage(a["id"], ws / "impl")
+        try:
+            candidate = st.stage(a["id"], ws / "impl")
+        except versions.NotPlain as e:
+            return _reject(kernel, a, sv, str(e))
         baseline = _kernel_visible(kernel, a)
         owned = candidate_checks.ownership_problems(candidate, baseline)
         if owned:
