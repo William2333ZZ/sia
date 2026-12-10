@@ -2,7 +2,7 @@
 
 import re
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 
 from sia.ui import words
 
@@ -43,7 +43,7 @@ class StatusTest(unittest.TestCase):
 
 
 class QuotaTest(unittest.TestCase):
-    RESET = datetime(2026, 12, 11, 22, 0)  # 周五
+    RESET = datetime(2026, 12, 11, 22, 0, tzinfo=timezone(timedelta(hours=8)))  # 周五
 
     def test_normal(self):
         self.assertEqual(
@@ -57,10 +57,29 @@ class QuotaTest(unittest.TestCase):
         self.assertFalse(words.quota_text("本周", 79.4, self.RESET)[1])
 
     def test_missing_data(self):
-        for bad in (None, "52", -1, 101, float("nan"), True):
+        for bad in (None, "52", -1, float("nan"), float("inf"), True):
             text, warn = words.quota_text("本周", bad, self.RESET)
             self.assertEqual(text, "本周额度暂时读不到")
             self.assertFalse(warn)
+
+    def test_over_100_means_used_up(self):
+        for p in (100.3, 101, 250):
+            self.assertEqual(
+                words.quota_text("本周", p, self.RESET), ("本周额度已用 100%，周五 22:00 重置", True)
+            )
+
+    def test_reset_converted_to_beijing(self):
+        utc = datetime(2026, 12, 11, 14, 0, tzinfo=timezone.utc)
+        self.assertIn("周五 22:00", words.quota_text("本周", 52, utc)[0])
+        # 跨日：UTC 周五 20:00 = 北京周六 04:00
+        late = datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc)
+        self.assertIn("周六 04:00", words.quota_text("本周", 52, late)[0])
+        us = datetime(2026, 12, 11, 6, 0, tzinfo=timezone(timedelta(hours=-8)))
+        self.assertIn("周五 22:00", words.quota_text("本周", 52, us)[0])
+
+    def test_naive_reset_is_unreadable_not_guessed(self):
+        naive = datetime(2026, 12, 11, 22, 0)
+        self.assertEqual(words.quota_text("本周", 52, naive), ("本周额度已用 52%", False))
 
     def test_missing_reset_not_invented(self):
         self.assertEqual(words.quota_text("本周", 52, None), ("本周额度已用 52%", False))
