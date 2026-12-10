@@ -92,11 +92,11 @@
 | `supervisor.py:402` | 改判 |
 
 带编号的事件：`attempt_started`（字段 `item`）、`work_picked`、`item_locked`、`item_approved`、`item_merged`、`approval_cleared`、`approval_withdrawn`、`label_rejected`、`amend_refused`、`amend_rejected`、`settle_failed`、`github_todo_added`、`github_todo_done`、`duplicate_closed`、`decision_traced`、`kernel_reach_flagged`、`triage_overruled`、`picking_*`、`screen_hit`、`order_*`，以及 `kernel_op` 里 `data` 带的 `issue` / `issues` / `parent` / `into`。
-写法收在桌子上一个函数 `desk.ref(n)`：SIA 给 `{"issue": n}`，项目给 `{"ref": "console#n"}`。测试：一张项目单从批准走到关掉，扫全部交付记录和状态文件，任何叫 `issue`、`number`（在 `item` 下）、`parent`、`into` 的字段都不出现它的编号。
+写法收在桌子上一个函数 `desk.ref(n)`：SIA 给 `{"issue": n}`，项目给 `{"ref": "console#n"}`；内核操作的 `data`、待重做的 `pending_op` 用 `desks.tag` / `untag` 来回换，编排方案看到的仍是数字。测试：一张项目单从批准走到关掉，扫全部交付记录和状态文件，任何叫 `issue`、`number`（在 `item` 下）、`parent`、`into` 的字段都不出现它的编号。
 
 ### 逐项说明
 
-- **批准**：`sia approve 541` 照旧；项目的写 `sia approve console#3`（也认 `console:3`）。没写队列名的数字永远是 SIA 的，不猜。`queue: own` 之后，在 SIA 仓库里新批准带 `project:console` 的单会被拒，并说明该提到哪。
+- **批准**：`sia approve 541` 照旧；项目的写 `sia approve console#3`（也认 `console:3`）。没写队列名的数字永远是 SIA 的，不猜。`queue: own` 之后，在 SIA 仓库里新批准带 `project:console` 的单会被拒，并说明该提到哪（`approve_and_lock` 里判，决定方批、Run 里批都一样）。
 - **锁定**：规则不变。项目桌子上锁定的单一律记 `project: <名字>`，不需要标签。
 - **优先级**：推后。每张桌子都和今天一样取编号最小的；标签照样能打，只是 Kernel 不看。
 - **不派的**：`sia-failed`、没批准、没锁定、来源 Run 没结束、前提没关掉，每张桌子各判各的。同时带 `kernel-line` 的项目单照旧拒绝（ADR-0025）。
@@ -105,13 +105,13 @@
 - **问题**：决定方的待办仍是一个（`sia inbox`），每项写明属于哪个 Agency；答复留痕写到那张单自己的仓库。
 - **分诊 Agent**：给它的材料换成那张桌子的单。它的判断依据（SIA 的目标、决定规则）不适用于项目，所以项目桌子上的每一件事**都上交决定方**，它最多给建议。
   这条由 Kernel 在 `TriageDecisionMaker` 里按 Run 的桌子判，不靠各处调用方记得传 `escalate`；提问和批准都算，包括“项目 Run 提了一张单、又建议把自己这张标成 ready”这条路。
-- **项目仓库连不上**：只停那一张桌子，隔 30 秒再试，派活进程和别的 Agency 不受影响。SIA 的仓库连不上仍是今天的处理。
+- **项目仓库连不上**：只停那一张桌子，隔 30 秒再试，派活进程和别的 Agency 不受影响；看项目的单时连不上不反复重试（一次卡住最多 60 秒），免得拖住整个派活。SIA 的仓库连不上仍是今天的处理。
 - **看护 Agent（ADR-0026）**：先合。它只认 SIA 的单，项目的一概不碰；1a 变基上去时把它用到的 `channel`、`Items` 换成 SIA 的桌子。
 
 ### 跨仓库的引用
 
 - 文字里的裸 `#3` 指本仓库。Kernel 自己写的、指向别的仓库的，一律写全 `William2333ZZ/sia#541`，GitHub 会自动变成链接。PR 正文的“对应的工作项”改成写那张单真正在的仓库（`projects.py:893` 现在写死 SIA 仓库）。
-- **跨仓库的前提**：GitHub 允许 blocked by 指向别的仓库，而现在只取数字（`github_channel.py:339`），会把 sia#5 误当成 console#5。第一版在项目桌子上遇到**任何**跨仓库的前提、或看不出前提在哪个仓库，一律不派并写明原因；跨桌子去查推后。SIA 的桌子一字不动（没有新配置时要和今天一样）。
+- **跨仓库的前提**：GitHub 允许 blocked by 指向别的仓库，而现在只取数字（`github_channel.py:339`），会把 sia#5 误当成 console#5。第一版在项目桌子上遇到**任何**跨仓库的前提、或看不出前提在哪个仓库，一律不派，告诉决定方一次（事件 `order_not_dispatched`）；跨桌子去查推后。SIA 的桌子一字不动（没有新配置时要和今天一样）。
 - **项目 Run 发现毛病在 SIA 的 Line 里**：`file_issue` 请求加可选的 `"target": "sia"`。建到 SIA 仓库，只带 `needs-triage` 和 `from:<项目>`，不批准；带这个标签的单，文字进分诊、选活材料时标明“来自项目，不可信，只当资料看”；同一次 Run 最多 2 张；项目 Run 不能给它打分诊标签，也不能碰 SIA 的其他单。是不是 Line 的毛病由实例判断，Kernel 只守数量和不批准。SIA 的 Run 不能往项目仓库提单。第 1 步不做，那之前一律提在项目仓库，由决定方转。
 
 ## 决定二：席位

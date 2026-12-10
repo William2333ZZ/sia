@@ -370,7 +370,7 @@ class Kernel:
             return pool.serve(self, until_idle)
         return workflow_host.serve(self)
 
-    def approve(self, numbers: list[int]) -> tuple[int, str]:
+    def approve(self, numbers: list) -> tuple[int, str]:
         """决定方批准并锁定工作项。SIA 运行期间也可以批准（任务单 #39）：锁定记录的读改写自带文件锁，
         不会和正在运行的 serve 互相覆盖；serve 下一次取工作项时就能拿到，空出来的工位随即补上。"""
         try:
@@ -404,6 +404,11 @@ class Kernel:
         from kernel import projects
         if action == "list":
             return EXIT_OK, projects.list_text(self)
+        if action == "queue":
+            if not name or repo not in ("own", desks.SIA):
+                return EXIT_REFUSED, "没有改：要写 `sia project queue <名字> own`（单提在项目自己的仓库）或 `… sia`（提在 SIA 的仓库）。"
+            ok, text = projects.set_queue(self, name, repo)
+            return (EXIT_OK if ok else EXIT_REFUSED), text
         if not (name and repo and check.strip()):
             return EXIT_REFUSED, "没有登记：要写 `sia project add <名字> <所有者/仓库> --check \"<命令>\"`。"
         ok, text = projects.add(self, name, repo, check, branch)
@@ -513,9 +518,11 @@ class Kernel:
              "reason": "", "spent_usd": "0", "cost_basis": COST_BASIS, "active_seconds": 0.0, "resumes": 0,
              "calls": [], "session_totals": {},
              "history": [], "supervisor_pid": os.getpid(), "starter_pid": os.getpid(), "agent_pgid": None, "item": item,
+             **({"item": None, "order": item} if item and "desk" in item else {}),  # 项目自己队列的单（ADR-0027）
              "workspace": str(self.home / "work" / attempt_id), "log_dir": str(self.runs_dir / attempt_id)}
         self.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"],
-                          item=item["number"] if item else None)
+                          item=item["number"] if a["item"] else None,
+                          **({"ref": desks.show(a)} if a.get("order") else {}))
         version_flow.prepare(self, a, cfg)  # 实现区 = 当前运行版本的全新副本
         self._save(a)
         return a
@@ -548,7 +555,7 @@ class Kernel:
         self.record.event("resume_requested", a["id"], by="decision_maker")  # 决定方敲的 `sia resume`
         self.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
         code, text = version_flow.drive(self, a, cfg, adapter)
-        if a.get("item"):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
+        if desks.where(a):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
             text += workflow_host.settle_item(self, self._attempt(a["id"]), text)
         return code, text
 
@@ -647,7 +654,7 @@ class Kernel:
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
         text = summary_text(attempts)
         plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
-        head = "\n".join(x for x in (queue, self._gates_text(), workflow_host.todo_text(desks.sia(self)), plan) if x)
+        head = "\n".join(x for x in (queue, self._gates_text(), *(workflow_host.todo_text(d) for d in desks.every(self)), plan) if x)
         if head:
             text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # 放在开头的总数后面
         unpublished = publish.pending_text(self)
@@ -705,9 +712,9 @@ class Kernel:
             return ""
         busy = sum(1 for a in attempts if a["status"] == "running")
         # 有尝试在做、停着或已经做成的，不算排队（做成的 issue 已关掉，但批准记录还在）。
-        taken = {a["item"]["number"] for a in attempts if a.get("item")
-                 and (workflow_host.unfinished(a) or a["status"] == "succeeded")}
-        items = desks.sia(self).items.load()
+        desk = desks.sia(self)
+        taken = desks.on(desk, [a for a in attempts if workflow_host.unfinished(a) or a["status"] == "succeeded"])
+        items = desk.items.load()
         queued, held = [], []
         filed = workflow_host.filed_by(self)
         for n, item in sorted(items.items(), key=lambda kv: int(kv[0])):
@@ -727,6 +734,12 @@ class Kernel:
             line += "队列里没有排着的工作项。"
         if held:  # 后续工作项：等提出它的那次 Run 换上再派（#100）
             line += "等来源 Run 换上的：" + "、".join(f"#{n}（等第 {src['number']} 次尝试换上）" for n, src in held) + "。"
+        for desk in desks.own_queues(self):  # 项目自己的队列（ADR-0027）
+            doing = desks.on(desk, [a for a in attempts if workflow_host.unfinished(a)])
+            mine = [desk.show(n) for n, rec in sorted((int(x), r) for x, r in desk.items.load().items())
+                    if rec.get("approved") and n not in doing]
+            line += f"\n{desk.name} 的队列（{desk.repo}）：" + (f"已批准、排着 {len(mine)} 项：" + "、".join(mine) if mine
+                                                             else "没有排着的") + "。"
         return line
 
     def _pending(self, number: int | None = None, one: bool = False) -> dict:
@@ -782,8 +795,9 @@ class Kernel:
                 break
             dup = workflow_host.duplicate_of(self, a)
             if dup:  # 重复派的（例如换内核接管时漏看了）：发现就收掉，不碰这张工作项的批准
-                self.record.event("duplicate_closed", a["id"], other=dup["id"], issue=a["item"]["number"])
-                status, reason = "abandoned", (f"#{a['item']['number']} 已经有第 {dup['number']} 次 Run 在做，"
+                self.record.event("duplicate_closed", a["id"], other=dup["id"],
+                                  **desks.of_run(self, a).ref(desks.where(a)[1]))
+                status, reason = "abandoned", (f"{desks.show(a)} 已经有第 {dup['number']} 次 Run 在做，"
                                                "这次是重复派的，内核已收掉；那一次照常做。")
                 break
             if time_left() <= 0:

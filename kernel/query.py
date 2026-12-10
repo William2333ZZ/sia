@@ -70,6 +70,7 @@ class RunInfo:
     programs: tuple        # ((角色, 程序), ...)，例如 (("implementer", "claude-code"), ("reviewer", "claude-code"))
     started_at: str        # 开工时间（ISO 8601）；旧记录不知道的为空串
     ended_at: str          # 结束时间；还没结束的为空串
+    ref: str = ""          # 做的是项目自己队列的单时，例如 "console#3"（这时 item 为 None）；否则空串
 
 
 @_dataclass(frozen=True)
@@ -167,7 +168,8 @@ def progress(home) -> Progress:
             else _STATUS.get(a["status"], a["status"]),
             _ROLE.get(calling.get(a["id"], ""), "") if running else "", a.get("slot"),
             tuple(sorted((a.get("programs") or {}).items())), started.get(a["id"], ""),
-            "" if running or a["status"] in ("stopped", "limit_reached", "waiting") else ended.get(a["id"], "")))
+            "" if running or a["status"] in ("stopped", "limit_reached", "waiting") else ended.get(a["id"], ""),
+            f"{a['order']['desk']}#{a['order']['number']}" if a.get("order") else ""))
 
     try:
         raw = _json.loads((kernel_dir / "config.json").read_text())
