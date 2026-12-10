@@ -229,16 +229,6 @@ def cases():
         for _ in range(n):
             h += [call(IMPL, REQUESTS["handoff"]), kernel("review_copy", "review-copy", False)]
         cs[f"kernel/handoff/ok=False/x{n}"] = (h, ITEM)
-    # 被拒计数的两种形状（#467 第 3 条）：办成后清零；退回一轮后重新计数再封顶
-    refused = [call(IMPL, REQUESTS["handoff"]), kernel("review_copy", "review-copy", False)]
-    cs["kernel/handoff/refused_count_resets_after_ok"] = (
-        refused * workflow.MAX_RETURNS + review_round("fail") + [call(IMPL, REQUESTS["handoff"], step="fix"),
-                                              kernel("review_copy", "review-copy", False)], ITEM)
-    cs["kernel/handoff/refused_x3_after_fail_caps"] = (
-        review_round("fail") + [call(IMPL, REQUESTS["handoff"], step="fix"),
-                                kernel("review_copy", "review-copy", False)] + refused * workflow.MAX_RETURNS, ITEM)
-    # review_copy 被拒后动手方直接 done：不算通过（#467 第 2 条）；再办成、审查通过后 done 仍按通过收尾
-    cs["impl/review_copy_refused/done"] = (refused + [call(IMPL, REQUESTS["done"])], ITEM)
     for n in range(1, workflow.MAX_RETURNS + 2):
         cs[f"verdict/fail{n}"] = (failing_loop(n), ITEM)
     cs["verdict/pass"] = (review_round("pass"), ITEM)

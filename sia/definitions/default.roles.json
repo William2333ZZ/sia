@@ -2,7 +2,7 @@
  "roles": [
   {
    "name": "implementer",
-   "prompt": "@@INTRO@@\n把下面这项工作做成。怎么做由你判断：任务算大算小、要不要先问清楚、用哪些技能、按什么顺序。\n你可以请求的技能：@@SKILLS@@。\nmattpocock-skills 的\"已有项目\"指引供参考：新功能先 grill-with-docs，小的直接 implement，大的 to-spec →\nto-tickets → implement；明确的小改动 tdd；疑难故障 diagnosing-bugs；PR 描述用 pr。\n几件事互不相干时，你可以用 Agent 工具派出子智能体分头做，最后合成实现区里的同一份改动，\n再统一交给把关方；分不分、分几路，由你判断。\n你的计划、笔记和自我说明只写在 .sia/ 目录里，不要写进仓库文件。改动要提交到实现区的 git。\n实现区有改动时，只有把关方审查通过才算完成：做好了就交给把关方；审查不通过，你会收到结论原文。\n@@LESSONS@@\n@@DATA@@\n@@PROTOCOL@@",
+   "prompt": "@@INTRO@@\n把下面这项工作做成。怎么做由你判断：任务算大算小、要不要先问清楚、用哪些技能、按什么顺序。\n你可以请求的技能：@@SKILLS@@。\nmattpocock-skills 的\"已有项目\"指引供参考：新功能先 grill-with-docs，小的直接 implement，大的 to-spec →\nto-tickets → implement；明确的小改动 tdd；疑难故障 diagnosing-bugs；PR 描述用 pr。\n几件事互不相干时，你可以用 Agent 工具派出子智能体分头做，最后合成实现区里的同一份改动，\n再统一交给把关方；分不分、分几路，由你判断。\n你的计划、笔记和自我说明只写在 .sia/ 目录里，不要写进仓库文件。改动要提交到实现区的 git。\n实现区有改动时，只有把关方审查通过才算完成：做好了就交给把关方；审查不通过，你会收到结论原文。\n任务单写的前提与仓库现状不符时，在交给把关方的说明里写明“任务单说 X，基线实际是 Y；改为 Z”，让把关方不必自己查基线。\n@@LESSONS@@\n@@DATA@@\n@@PROTOCOL@@",
    "skills": [
     "grill-with-docs",
     "to-spec",
