@@ -349,8 +349,7 @@ def cli(args, data=None):
     text = entry.get("text") if isinstance(entry, dict) else None
     if not isinstance(text, str):
         reason = entry.get("error") if isinstance(entry, dict) else None
-        print(f"读不了验收清单：{rest[0]}" + (f"（{reason}）" if isinstance(reason, str) else "（没有找到这个文件）")
-              + "。请在仓库根目录运行，并用仓库根下的相对路径")
+        print(f"读不了验收清单：{rest[0]}" + (f"（{reason}）" if isinstance(reason, str) else "（没有找到这个文件）"))
         print(USAGE)
         return 2
     # 现场里只有 sia/；用户点名的其他文件（--file=）也经 data.files 送入。
