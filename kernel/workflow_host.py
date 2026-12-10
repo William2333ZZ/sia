@@ -1044,9 +1044,10 @@ def done_gate(k, a: dict) -> str:
 # ====================================================================== 持续运行
 
 
-def take_next(desk: desks.Desk, taken=()) -> dict | None:
+def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
     """下一项可做的工作：已批准、已锁定、还开着、没失败过、挡着它的都已关闭；取编号最小的。
-    taken：已经有尝试在做（或停在半路）的工作项，不再拿（并行时，ADR-0016）。"""
+    taken：已经有尝试在做（或停在半路）的工作项，不再拿（并行时，ADR-0016）。
+    seated(项目名或 None)：那个 Agency 现在有没有空席位，没有的跳过（ADR-0027）；不给就不管。"""
     k, gh, store = desk.k, desk.gh, desk.items
     items = store.load()
     issues = gh.list_issues()
@@ -1070,6 +1071,8 @@ def take_next(desk: desks.Desk, taken=()) -> dict | None:
         item_project = (rec["lock"] or {}).get("project")  # 只看锁定时记下的；没有这个键的当 SIA 自改
         if project_problem(k, {"project": item_project}):
             continue  # 指向没登记的项目（或 projects 写错了）：不派，`sia status` 里写明（ADR-0025）
+        if seated is not None and not seated(item_project):
+            continue
         blockers = [gh.get_issue(b) for b in issue["blocked_by"]]
         if any(b is None or b["state"] != "closed" for b in blockers):
             continue

@@ -44,7 +44,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, claude_login, login_check, decision, desks, filelock, launcher, limits, publish, version_flow, workflow_host, plan_usage
+from kernel import agents, claude_login, login_check, decision, desks, filelock, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
 from kernel import keeper, picking
 from kernel.records import now as records_now
 from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
@@ -184,6 +184,7 @@ class Kernel:
     def _config(self) -> tuple[limits.KernelConfig, agents.Adapter]:
         cfg = limits.load(self.config_file)
         team = agents.from_config(cfg.agent)
+        seats.check(cfg, team)
         if team.programs & {"claude-code", "codex"}:
             launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
@@ -646,9 +647,10 @@ class Kernel:
     def _queue_text(self, attempts: list[dict]) -> str:
         """并行时（#39）：几个工位在忙，已批准、还没有工位接走的工作项排着几项。并行数为 1 时不写。"""
         try:
-            parallel = limits.load(self.config_file).parallel_attempts
+            cfg = limits.load(self.config_file)
         except limits.ConfigError:
             return ""
+        parallel = cfg.parallel_attempts
         if parallel <= 1:
             return ""
         busy = sum(1 for a in attempts if a["status"] == "running")
@@ -664,6 +666,11 @@ class Kernel:
             state, src = workflow_host.source_state(self, int(n), item, filed)
             (held if state == "waiting" else queued).append((int(n), src))
         line = f"工位：{busy} 个在忙，共 {parallel} 个。"
+        from kernel import projects
+        try:
+            line += seats.status_line(agents.from_config(cfg.agent), projects.registry(workflow_host._raw_config(self))[0])
+        except limits.ConfigError:
+            pass
         if queued:
             line += f"排队等工位的已批准工作项 {len(queued)} 项：" + "、".join(f"#{n}" for n, _ in queued) + "。"
         elif not held:

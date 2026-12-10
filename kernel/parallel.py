@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking, publish,
-                    version_flow, workflow_host)
+                    seats, version_flow, workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -45,6 +45,9 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
     from kernel.supervisor import Kernel
     k = Kernel(Path(home))
     k.worker = True
+    if not seats.claim(k, attempt_id):
+        from kernel.supervisor import EXIT_PAUSED
+        return EXIT_PAUSED  # 已经另起了一个总控：什么都不动
     cfg, adapter = k._config()
     a = k._attempt(attempt_id)
     k.record.event("worker_code", attempt_id, kernel=a.get("kernel"), code=str(REPO))
@@ -63,7 +66,8 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
     return code
 
 
-def _spawn(k, attempt_id: str, action: str) -> subprocess.Popen:
+def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subprocess.Popen:
+    """token：按席位派时（ADR-0027）给总控的令牌。"""
     log_dir = k.runs_dir / attempt_id
     log_dir.mkdir(parents=True, exist_ok=True)
     seq = len(list(log_dir.glob("worker-*.log"))) + 1
@@ -73,7 +77,8 @@ def _spawn(k, attempt_id: str, action: str) -> subprocess.Popen:
     k.record.event("worker_started", attempt_id, action=action, code=str(code))
     with log:
         return subprocess.Popen([sys.executable, "-I", "-c", WORKER_BOOT, str(code), str(k.home), attempt_id,
-                                 action], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+                                 action], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                env={**os.environ, seats.TOKEN: token} if token else None)
 
 
 # ---------------------------------------------------------------- 派活
@@ -153,11 +158,13 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         k.record.event("workers_adopted", None, attempts=sorted(adopted))
     touched: list[str] = list(adopted)
     stopping = False
+    team = agents.from_config(cfg.agent)
     approvals = desks.sia(k).items.file
     next_look, seen_approvals, github_error = 0.0, None, ""
     idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
     config_stamp = _stamp(k.config_file)
     drain_told = login_told = False
+    held = 0  # 按席位派时：上一圈有几次 Run 占着席位
     keeping = keeper.Watch(k)  # 看护 Agent（ADR-0026）：没开时每一圈只问一句，什么都不做
     while True:
         _beat(k)
@@ -165,6 +172,8 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             if proc.poll() is not None:
                 del workers[attempt_id]
                 next_look = 0.0  # 工位空出来了：马上看有没有下一项
+                if team.assigned:
+                    _never_taken_over(k, attempt_id)
         for attempt_id, pid in list(adopted.items()):
             # 等它的总控进程退出才算空出来：尝试记成"已完成"之后它还要收尾工作项（关 issue），
             # 早放手会让同一项被再派一次。
@@ -172,10 +181,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             if not S._pid_alive(pid):
                 del adopted[attempt_id]
                 next_look = 0.0
-                a = k._attempt(attempt_id)
-                if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
-                    # 总控进程还没接手就退出了（例如配置在这期间被改坏）：按叫停收尾，现场保留。
-                    k._finish(a, "stopped", "这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。")
+                _never_taken_over(k, attempt_id)
         k._recover()  # 总控进程意外退出的，按叫停收尾
         if k._stop_requested():
             if k._signalled and not k.stop_switch.exists():
@@ -194,7 +200,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         if stamp_now != config_stamp:
             config_stamp = stamp_now
             try:
-                cfg, _ = k._config()
+                cfg, team = k._config()
             except limits.ConfigError as e:
                 k.record.event("config_reload_failed", None, reason=str(e)[:300])
                 dm.report(f"内核配置改坏了，派活进程继续按改之前的配置派活：{e}")
@@ -214,22 +220,36 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         if desk is not None and kernels.draining(k):
             time.sleep(POLL_SECONDS * 2)
             continue
+        if team.assigned:
+            for aid, pid in seats.strays(k, {*workers, *adopted}).items():
+                adopted[aid] = pid
+                touched.append(aid)
         attempts = k._attempts()
-        free = cfg.parallel_attempts - len(workers) - len(adopted)
+        room = seats.room(k, cfg, team, workers, adopted)
+        if team.assigned:
+            if len(room.runs) < held:
+                next_look = 0.0  # 席位空出来了（也可能是等总控接手等过了时限）
+            held = len(room.runs)
+
+        def launch(attempt_id: str, action: str, seat: int) -> None:
+            workers[attempt_id] = _spawn(k, attempt_id, action, room.sit(attempt_id, seat))
+            touched.append(attempt_id)
+
         # 先接着做停下的（决定方答完了的；以及 `sia resume` 点名的）。
         for a in attempts:
-            if free <= 0:
+            if room.full:
                 break
             if a["id"] in workers or a["id"] in adopted:
                 continue
             answered = (a["status"] == "waiting" and not dm.open_items(a["id"])
                         and not kernel_flow.holding(k, a))  # 等批准的 Kernel 改动：有了结论才接着做（ADR-0023）
             if a["id"] in resume or (desk is not None and answered):
+                seat = room.resume_seat(a)
+                if seat is None:
+                    continue  # 它那个 Agency 的席位都有人：等空出来
                 if a["id"] in resume:
                     resume.remove(a["id"])
-                workers[a["id"]] = _spawn(k, a["id"], "resume")
-                touched.append(a["id"])
-                free -= 1
+                launch(a["id"], "resume", seat)
         started = False
         stamp = approvals.stat().st_mtime_ns if approvals.exists() else None
         if stamp != seen_approvals:  # 决定方在运行期间批准了新的工作项（#39）
@@ -242,7 +262,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 picking.catch_up(k, desk, dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
                 kernel_flow.catch_up(k, dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
         login_ok = True
-        if desk is not None and free > 0 and look:
+        if desk is not None and not room.full and look:
             # 派新 Run 前的登录自检（#22）：登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。
             login_ok, why, restored = login_check.gate(k, k._config()[1])
             if not login_ok and not login_told:
@@ -254,31 +274,30 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 dm.report("智能体的登录恢复了，SIA 接着派活；因登录停下的工作自动接着做。")
             if login_ok:  # 因登录停下的 Run：登录好了就接着做（同一次、同一会话）
                 for a in k._attempts():
-                    if a["status"] == "stopped" and a.get("stop_kind") == "login" and free > 0 \
+                    if a["status"] == "stopped" and a.get("stop_kind") == "login" \
                             and a["id"] not in workers and a["id"] not in adopted:
-                        workers[a["id"]] = _spawn(k, a["id"], "resume")
-                        touched.append(a["id"])
-                        free -= 1
+                        seat = room.resume_seat(a)
+                        if seat is not None:
+                            launch(a["id"], "resume", seat)
             if not login_ok:
                 next_look = time.monotonic() + login_check.RECHECK_SECONDS
         # 决定方在 SIA 运行中敲的 `sia resume`：交给这里续做。
         for aid in _resumable(k, cfg, workers, adopted):
-            if free <= 0:
-                break
-            workers[aid] = _spawn(k, aid, "resume")
-            touched.append(aid)
-            free -= 1
+            seat = room.resume_seat(k._attempt(aid))
+            if seat is None:
+                continue
+            launch(aid, "resume", seat)
             _take_request(k, aid)
-        slot_ok = True
+        can_start = False
         if desk is not None:
             # 因套餐撞限停下的 Run（#38）：到恢复时间就接着做（同一次、同一会话）。还在撞限会再停下等。
             for a in k._attempts():
                 wait = a.get("plan_wait") or {}
-                if free > 0 and a["status"] == "stopped" and a.get("stop_kind") == "plan" \
+                if a["status"] == "stopped" and a.get("stop_kind") == "plan" \
                         and wait.get("until", 0) <= time.time() and a["id"] not in workers and a["id"] not in adopted:
-                    workers[a["id"]] = _spawn(k, a["id"], "resume")
-                    touched.append(a["id"])
-                    free -= 1
+                    seat = room.resume_seat(a)
+                    if seat is not None:
+                        launch(a["id"], "resume", seat)
             # 派活闸（ADR-0021）：被挡住的程序不派新活，别的照常；正在做的不打断。新挡住、恢复了各告诉决定方一次。
             closed = gates.paused(k, cfg)
             new, reopened = gates.announce(k, closed)
@@ -288,17 +307,14 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             for program in reopened:
                 dm.report(gates.resumed_text(program))
                 k.record.event("dispatch_resumed", None, program=program)
-            if closed:
-                busy = {a["slot"] for a in k._attempts() if "slot" in a
-                        and (a["status"] == "running" or a["id"] in workers or a["id"] in adopted)}
-                usable, _ = gates.blocked_slots(agents.from_config(cfg.agent), busy, cfg.parallel_attempts, closed)
-                slot_ok = bool(usable)
-        if desk is not None and free > 0 and look and login_ok and slot_ok:
+            can_start = room.can_start(closed)
+        if desk is not None and look and login_ok and can_start:
             # 一张工作项同一时刻最多一个没结束的 Run：在做的、停着的、等决定方的、过了审还没换上的都占着它。
             taken = {a["item"]["number"] for a in k._attempts() if a.get("item")
                      and (workflow_host.unfinished(a) or a["id"] in workers or a["id"] in adopted)}
             try:
-                item = workflow_host.take_next(desk, taken)
+                item = workflow_host.take_next(
+                    desk, taken, (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if team.assigned else None)
             except limits.ConfigError as e:
                 # 重试几次仍连不上 GitHub（#39）：正在做的照常做完，过一会儿再试；一个都没在做时才停下。
                 if not workers and not adopted:
@@ -312,21 +328,19 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             else:
                 github_error = ""
                 next_look = time.monotonic() + ITEM_POLL_SECONDS
-            if item is None and not github_error:
+            if item is None and not github_error and room.new_seat(seats.SIA, closed) is not None:
                 # 队列空、又有空工位：该选活就起一次选活 Run，照样占一个工位（kernel/picking.py，ADR-0024）。
-                a = picking.maybe_start(k, cfg, desk, dm, taken)
+                a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
                 if a is not None:
                     kernels.stamp(k, a)
-                    workers[a["id"]] = _spawn(k, a["id"], "start")
-                    touched.append(a["id"])
+                    launch(a["id"], "start", room.new_seat(seats.SIA, closed))
                     started = True
                     next_look = 0.0
             if item is not None:
                 k.record.event("work_picked", None, issue=item["number"])
                 a = k._new_attempt(f"#{item['number']} {item['title']}", cfg, item)
                 kernels.stamp(k, a)
-                workers[a["id"]] = _spawn(k, a["id"], "start")
-                touched.append(a["id"])
+                launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed))
                 started = True
                 next_look = 0.0  # 可能还有空工位：接着看下一项
         # 看护 Agent：到了间隔、有新的事可看才另开一个进程跑一轮；不占工位，出什么错都不影响这里。
@@ -347,6 +361,13 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         code, text = _report(k, dm, touched, serving=False, stopped=False)
         return S.EXIT_PAUSED, (github_error + "\n" + text).rstrip()
     return _report(k, dm, touched, serving=desk is not None, stopped=stopping)
+
+
+def _never_taken_over(k, attempt_id: str) -> None:
+    """总控进程还没接手就退出了（例如配置在这期间被改坏）：按叫停收尾，现场保留。"""
+    a = k._attempt(attempt_id)
+    if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
+        k._finish(a, "stopped", "这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。")
 
 
 def _requests_file(k) -> Path:

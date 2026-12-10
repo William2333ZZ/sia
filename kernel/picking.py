@@ -176,9 +176,10 @@ def waiting_for_a_person(k) -> bool:
 
 # ====================================================================== 什么时候起选活 Run
 
-def maybe_start(k, cfg, desk, dm, taken) -> dict | None:
+def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dict | None:
     """派活进程在"有空工位、这一轮没有可派的工作项"时来问：该选活就建好一次选活 Run 交回去（由它开总控进程）。
-    taken：已有尝试在做（或停在半路）的工作项。"""
+    taken：已有尝试在做（或停在半路）的工作项。
+    elsewhere(项目名)：这个项目有自己的席位（ADR-0027）。它排着的单用不到 SIA 的工位，不挡选活。"""
     from kernel.supervisor import PENDING
     s, _ = settings(workflow_host._raw_config(k))
     if not s.enabled:
@@ -195,8 +196,9 @@ def maybe_start(k, cfg, desk, dm, taken) -> dict | None:
     except ConfigError:
         return None  # GitHub 连不上：这一轮不选，派活进程下一轮再来问
     approvals = desk.items.load()
-    if any(i["state"] == "open" and approvals.get(str(i["number"]), {}).get("approved")
-           and i["number"] not in taken for i in issues):
+    queued = [approvals[str(i["number"])] for i in issues if i["state"] == "open" and i["number"] not in taken
+              and approvals.get(str(i["number"]), {}).get("approved")]
+    if any(not elsewhere((rec.get("lock") or {}).get("project")) for rec in queued):
         return None  # 有已批准的真实工作项排着（包括被依赖挡住的）：先做它们
     open_now = {i["number"] for i in issues if i["state"] == "open"}
     unfinished = sorted(n for n in _picked(attempts) if n in open_now)
