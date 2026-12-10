@@ -643,11 +643,21 @@ class TheRealLists(unittest.TestCase):
     def test_lists_in_the_file_are_the_ones_in_use(self):
         self.assertEqual(kernel_line.load_rules(REPO), kernel_line.RULES)
 
-    def test_every_existing_kernel_file_but_the_allowed_ones_is_closed(self):
+    # 现在经 Kernel Line 改得动的现有文件，一个一个写在这里。名单是“目录下面默认放开”，所以给 Kernel 加新文件的人
+    # 要么把它写进 FROZEN，要么写到这里：这条测试逼着做一次决定，不会默默放开。
+    OPEN = (
+        "docs/research/claude-code-measurements.md", "docs/research/codex-measurements.md",
+        "docs/research/kernel-line-design.md", "docs/research/lauren-tan-engineering-philosophy.md",
+        "docs/research/plan-usage-measurements.md",
+        "kernel/query.py",
+        "kernel/triage.py", "kernel/workflow_host.py",  # 只放开了一部分（MIXED）
+    )
+
+    def test_every_existing_kernel_file_but_the_listed_ones_is_closed(self):
         rules = kernel_line.RULES
         still_open = [rel for rel in kernel_line.files(REPO)
                       if kernel_line.ownership.is_kernel(rel) and not kernel_line.verdict(rel, True, rules)]
-        self.assertEqual(sorted(still_open), sorted(rules.allow_edit))
+        self.assertEqual(sorted(still_open), sorted(self.OPEN))
 
     def test_frozen_entries_name_things_that_exist(self):
         later = {".github/"}  # 以后升级成“用户本人在 GitHub 上批准”时才建（ADR-0023 第 7 条）
@@ -661,7 +671,10 @@ class TheRealLists(unittest.TestCase):
                     "kernel/claude_login.py", "kernel/github_channel.py", "kernel/publish.py", "kernel/decision.py",
                     "kernel/cli.py", "bin/sia", "guard/logic.py", ".github/CODEOWNERS", "kernel/vendor/x/y.md",
                     "kernel/roundtrip_check.py", "kernel/kernel_approval.py", "kernel/gates.py",
-                    "kernel/kernel_summary.py", "kernel/kernel_flow.py", "kernel/triage.py"):
+                    "kernel/kernel_summary.py", "kernel/kernel_flow.py", "kernel/parallel.py",
+                    "kernel/desks.py", "kernel/keeper.py", "kernel/keeper_policy.md", "kernel/records.py",
+                    "kernel/projects.py", "kernel/agents.py", "kernel/boundaries.py", "kernel/login_check.py",
+                    "bin/test", "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md"):
             with self.subTest(rel=rel):
                 self.assertIn("永不可", kernel_line.verdict(rel, True, kernel_line.RULES))
                 self.assertIn("永不可", kernel_line.verdict(rel, False, kernel_line.RULES))

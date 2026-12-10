@@ -496,6 +496,170 @@ master 在这条分支之外多了外部项目（ADR-0025）、看护 Agent（AD
 这一轮没有验证的：`lsof` 找锁的那一步只在测试的替身进程上跑过；定时任务里的环境变量没有在真的 launchd 下确认过；
 审查方报告的各条我按它给的行号和输入重现了测试，但没有拿到它的探针脚本逐个重跑。
 
+## 放宽到安全核心以外（2026-12-10）
+
+用户的决定，原话：“选 1，放宽到安全核心以外的全部 Kernel 文件”。决定方代理当时给用户的说明：安全核心照旧锁着、只能由人改
+（Kernel Line 自己的关口、批准、看护程序、沙箱隔离、凭据）；别的 SIA 可以改，每次改动仍由批准人对着亲手敲的指纹读过再批，
+出事由看护程序退回；确切的名单由搭建方拟、独立审查之后才生效。
+
+### 先说结果：这一步实际放开了什么
+
+| | 文件 | 怎么放开 |
+|---|---|---|
+| 原来就许改 | `kernel/query.py` | 整个文件 |
+| 新放开 | `kernel/workflow_host.py` | **只放开点名的定义**：审查副本和基线提交怎么建（`build_review_copy`、`_commit_baseline`、`_git`、`_clear_except_git`、`FIXED_GIT_DATE`）、给分诊 Agent 的材料（`run_state`、`_landscape`、`_runs_in_progress`、`_sources_text`）、`todo_text` |
+| 新放开 | `kernel/triage.py` | **只放开点名的定义**：`MODES`、`CATEGORY`、`modes`、`active`、`prompt`、`doc_text`、`TriageDecisionMaker` |
+| 新放开 | `docs/research/` 下现有的 5 份笔记 | 整个文件 |
+
+**这比“安全核心以外的全部”窄得多，原因要说清楚。** 这个 Kernel 当初就是照“只放底线”建的（ADR-0007、0012）：逐个文件看下来，
+`kernel/` 里 42 个文件，除了 `query.py`，每一个要么本身就是一条底线，要么底线和别的东西写在同一个文件里。
+按文件放开只有两个结果：几乎什么都放不开，或者把底线一起放开。所以这一步加了“一个文件只放开点名的定义”这个办法，
+并且只对两个文件用了它——等着的三张单（#590、#594、#597）要动的就是这两个文件，我逐个定义看过。
+别的混合文件（`keeper.py`、`picking.py`、`order_drafts.py`、`projects.py`、`publish.py`、`supervisor.py`、`records.py`、
+`decision.py`、`plan_usage.py`、`seats.py`、`desks.py`、`project_queues.py`）这一步仍然整个锁着；以后有单要动哪个，
+就给哪个定一份“放开的定义”，走同样的审查。**这是我替用户的决定做的收窄，要决定方代理确认。**
+
+### 名单怎么写（`kernel/kernel_line.py`）
+
+- `FROZEN`：明写的文件和目录，永不可经这条 Line 改。
+- `PINNED`：现有的测试、夹具、假件，逐字节不变。
+- `ALLOW_ROOTS = ("kernel/", "docs/")`：这两个目录下面，不在上两份名单里的**现有**文件可以改。目录之外一律拒绝，
+  哪怕 `FROZEN` 漏写了（`guard/`、`.github/`、`bin/` 既在 `FROZEN` 里、又不在放开的目录里，两道）。
+  只认“一个顶层目录加斜杠”这种写法，写成空串、带 `*`、多层的都拒绝加载。
+- `MIXED = {文件: (放开的名字, …)}`：文件可以改，但放开的名字之外，**每一条顶层语句必须一字不变、顺序不变**。
+- `ALLOW_NEW`：不变，只许新建 `tests/test_*.py`。`kernel/` 下不许新建文件（新文件没有“原来的写法”可比，形状检查对它是空的；
+  还能起一个和标准库同名的模块）。新的顶层目录、仓库根上的新文件照旧拒绝。
+- `ALLOW_EDIT`：留着 `kernel/query.py`，只为了让摘要分得出“原来就许改的”和“新放开的”。
+- `bin/` 整个在 `FROZEN`、`tests/` 整个在 `PINNED`，所以没有列进 `ALLOW_ROOTS`。决定方代理的要求里写的是四个目录，这里说明为什么是两个。
+- 目录下面默认放开，会有“以后有人给 Kernel 加了文件、忘了锁”的问题。由一条测试守着：现在改得动的现有文件一个一个写在测试里，
+  多出一个测试就不过（`tests/test_kernel_line.py` 的 `OPEN`）。
+- 更早的 Kernel 没有 `ALLOW_ROOTS`、`MIXED`：读它的名单时按“没有”算。
+
+### `FROZEN` 逐项：锁住它防的是什么
+
+| 路径 | 防的是什么 |
+|---|---|
+| `kernel/kernel_line.py` | 名单和静态把关本身。改它就是自己给自己放宽 |
+| `kernel/kernel_approval.py` | 批准记在哪、谁能批、指纹怎么算。改它可以伪造批准、让批准不再绑指纹 |
+| `kernel/kernel_summary.py` | 批准人读的摘要。改它可以让差异少列一段 |
+| `kernel/kernel_flow.py` | 这条 Line 的流程：把几次关、什么时候才运行候选、关闸、合并。改它可以跳过任何一步 |
+| `guard/`、`.github/` | 看护程序（回退、停机）；GitHub 上的代码所有者和工作流 |
+| `kernel/ownership.py`、`kernel/boundaries.py` | 什么算 Kernel 文件、边界扫描。改它可以把 Kernel 文件说成 SIA 的，走不设防的那条 Line |
+| `kernel/candidate_checks.py`、`kernel/self_check.py` | 换 SIA 版本之前的确定性检查和防砖化题。改弱了，坏版本换得上、回不来 |
+| `kernel/launcher.py`、`kernel/agents.py`、`kernel/own_commands.py`、`kernel/vendor/` | 沙箱规则、怎么启动智能体、SIA 自己的命令在沙箱里跑、随 Kernel 带的技能。改它就是开沙箱 |
+| `kernel/limits.py`、`kernel/plan_usage.py`、`kernel/gates.py` | 每 Run 上限、套餐用量怎么数、派活闸。改它就是放宽上限 |
+| `kernel/supervisor.py`、`kernel/parallel.py`、`kernel/seats.py` | 总控（上限、叫停、超时）、派活进程（看护程序盯的心跳在这里）、同时几个 Run |
+| `kernel/kernels.py`、`kernel/roundtrip_check.py` | Kernel 的存放、换上、回退，“走过去再走回来” |
+| `kernel/versions.py`、`kernel/version_flow.py`、`kernel/merge.py` | SIA 版本的存放、替换流程、合并时不盖掉别人的改动 |
+| `kernel/claude_login.py`、`kernel/login_check.py` | 凭据和登录自检 |
+| `kernel/github_channel.py`、`kernel/publish.py`、`kernel/projects.py` | 凡是能往 GitHub 推、能合并的代码。Kernel 手里是管理员登录，GitHub 上没有硬关口 |
+| `kernel/decision.py`、`kernel/desks.py`、`kernel/project_queues.py` | 决定方通道、工作项的批准记录、项目队列里哪张单算批准过。改它实例就能给自己批活 |
+| `kernel/picking.py`、`kernel/order_drafts.py` | SIA 自己选活、草稿要不要人批。同上 |
+| `kernel/keeper.py`、`kernel/keeper_policy.md` | 看护 Agent 能做什么、必须上交什么 |
+| `kernel/records.py`、`kernel/filelock.py` | 交付记录和事件（关闸读的就是它）、共享文件的原子写和锁 |
+| `kernel/cli.py`、`kernel/__main__.py`、`kernel/__init__.py`、`bin/` | 入口：批准、叫停这些命令从这里进；`bin/test` 是全量检查的入口 |
+| `docs/adr/` | 决定方的决策记录。被改了 Kernel 不会跟着变，文字就成了假话 |
+| （`PINNED`）`tests/`、`kernel/fake_agent.py` | 现有的检查和它们用的假件。删不掉、改不了、跳不过（基准对比） |
+
+从 `FROZEN` 里拿掉的只有两个：`kernel/workflow_host.py`、`kernel/triage.py`，都进了 `MIXED`。
+我考虑过、**没有**拿掉的：`merge.py`（纯文本合并，但合错了会悄悄丢掉别人的改动）、`plan_usage.py`（只是数用量，但派活闸靠它）、
+`seats.py`（只管并发，但并发数本身是一条上限）。这三个最接近“可以放开”，等有单需要再说。
+
+### 两个混合文件里锁住的是什么
+
+- `kernel/workflow_host.py` 锁住：批准与锁定（`Items`、`approve_and_lock`、`approve`、`lock_problem`）；技能分工表（不许自审）；
+  提问通道（`_take`、`after_call`、`pending_resume`、`_ask`）；编排方案的输出只取哪几个字段（`sanitize_next`）；
+  内核操作和各个 `_op_*`（建单、提规格要决定方批）；完成的底线（`done_gate`、`tree_digest`）；取单与收尾
+  （`take_next`、`source_holds`、`settle_item`、`serve`）；待补做的 GitHub 写操作；字面涉及内核就提醒（`kernel_reach`）；
+  只拷普通文件的 `_copy_regular`（`projects.py` 存项目候选时也用它）。
+- `kernel/triage.py` 锁住：写死上交给人的类别和词表（`HUMAN_CATEGORIES`、`HUMAN_WORDS`、`words_hit`、`screen_hits`）；
+  答复格式不合格就上交（`parse_answer`、`policy_rules`）；每个 Run 最多问几次的默认值。
+- **锁住的保证的是“这些定义原样还在”，保证不了“放开的代码不绕开它们”。** 最要紧的一处：词表锁着，但**用**词表的地方
+  （`TriageDecisionMaker._propose`、`_auto`，“这件事要不要上交”“它的决定是不是直接生效”）是放开的——#594 要改的正是这里。
+  这一处只能靠批准人读。
+
+### 绕着走的路：现有的把关挡住哪些，这次加了什么
+
+| 路 | 现有的 | 这次加的 |
+|---|---|---|
+| 放开的文件在导入时去改锁住的模块（`模块.名字 = …`、`setattr`、`globals()`、`sys.modules`） | 形状检查：不收新的给别的对象赋值、危险名字、双下划线、经导入的模块再往里取 | 形状检查现在对每个放开的文件都跑（有测试） |
+| 同一个文件里，放开的代码把锁住的名字重新绑定（再 `def` 一遍、赋值、`global`、`del`、套一层 `if`） | — | `MIXED` 的核对：绑定了锁住名字的语句都算锁住的，多一条少一条都拒 |
+| 新加一个顶层名字，盖住锁住的代码用的内置名字（`def len`） | — | 新的顶层名字不许和内置名字、或锁住的代码里出现过的名字相同 |
+| 放开的代码拿到锁住的数据（词表、分工表）再改它的内容 | — | 放开的代码里不许**新**用到锁住的模块级数据 |
+| 起一个和别的模块同名的文件 | 新建只许 `tests/test_*.py`；仓库根、新目录都拒 | 不变（有测试：`kernel/json.py`、`sitecustomize.py`、`json.py` 都拒） |
+| 让锁住的测试不再被跑到 | `tests/`、`bin/` 逐字节不变；不许删；候选那一遍跑的、跳过的要和基准一样 | 不变 |
+| 改锁住的代码读的默认配置 | 默认值都在锁住的文件里（`limits.py`、`kernel_flow.Settings`、`decision.py`） | `triage.modes` 的默认值是放开的（#594 要加一项），见下表 |
+| 运行时去写主目录里 Kernel 的状态 | 形状检查：写、删、挪文件的属性名“原来有几处可以留，不能变多” | 不变。放开的文件在 Kernel 进程里跑、不在沙箱里，这一条只是粗筛 |
+| 新加的测试文件导入时去改别的测试 | 新测试在外层沙箱里另跑；批准人读全文 | **没有加**。换上之后它和别的测试在同一个进程里被发现，见“最没把握的” |
+
+### 锁住的代码用到放开的代码的地方（全部，共 14 处）
+
+决定方代理的原则是“锁住的模块导入没锁住的模块就是口子，要么锁上、要么说明”。逐处如下；由一条测试守着，多出一处就不过。
+
+| 锁住的 | 用到放开的 | 为什么留着 |
+|---|---|---|
+| `own_commands.py` | `query.progress`、`query.versions` | 放宽之前就是这样：只读查询的数据 |
+| `decision.py` | `triage.MODES`、`triage.modes` | 核对配置里分诊的档写得对不对。**`modes` 被改成“没写也算 on”就等于替用户开了分诊**；#594 要在这里加一项，所以放开，靠读 |
+| `supervisor.py` | `triage.prompt`、`triage.doc_text` | 给分诊 Agent 的提示和材料 |
+| `supervisor.py` | `workflow_host.todo_text` | 给人看的一段字 |
+| `workflow_host.py`（锁住的部分） | `triage.active`、`triage.TriageDecisionMaker` | 建决定方通道时要不要套上分诊。同 `modes` |
+| `workflow_host.py`（锁住的部分） | `build_review_copy`、`_commit_baseline` | 审查副本和基线：#590、#597 要改的。**把关方看到的是不是真要换上的那一份，取决于它**；`done_gate` 仍然另算一遍实现区的指纹，但副本本身建得对不对靠读 |
+| `workflow_host.py`（锁住的部分） | `run_state`、`_landscape`、`_sources_text` | 给分诊 Agent 的材料 |
+
+`_copy_regular`、`_outside_review` 原想放开，因为锁住的代码（`projects.py` 存项目候选、`tree_digest` 算指纹）靠它们，改成了锁住。
+
+### 两条现有规矩因此改了（都是给批准人看的东西，请审查时单独看）
+
+1. **字符白名单只查这次新写的行。** 原来查整份文件。现有的 Kernel 文件里本来就有白名单之外的字符（`→`、`【】`、`「」`），
+   整份都查，这两个文件一行也改不了。新写的行、改过的行、挪了地方的行照旧查；原来就有、一个字没动的行不查。
+2. **只放开一部分的文件，“改后的全文”只列这次动了的顶层定义**（整条、带行号），另写一行“其余 N 条顶层语句逐字核对过、没有列”。
+   原来列整份文件，而差异加全文超过 600 行整体拒绝：1428 行的 `workflow_host.py` 因此永远改不了。
+   只有锁住的部分核对过一字没动时才这样列；核对不过就照旧列整份（然后因为太长被拒）。整个放开的文件照旧列整份。
+   按行的差异不变，仍然是全的。**代价：批准人不再看到没动的那些定义**，要看得去正在运行的那份里看。
+
+没有动的：`MAX_CHANGED_FILES`、`MAX_FILE_BYTES`、`MAX_REVIEW_LINES`、`per_day`、`max_waiting`，形状检查的每一条。
+
+### 和之前两处说法的关系
+
+- **“独立审查之后的修正”里写过：`kernel/triage.py` 加进 `FROZEN`，“决定方定的：管批准的都冻结”。** 这一步把它拿了出来，
+  改成只放开一部分。依据是用户批准的 #594（让分诊也能批项目的后续单）本身就要改它。这是改了一条之前的决定，请决定方代理确认。
+- **“哪些检查进不了外层沙箱”里写过：** 批准之后在沙箱外跑的两项检查，候选里能被它们运行到的代码“只有 `ALLOW_EDIT` 里的文件”。
+  现在还要加上 `kernel/workflow_host.py`、`kernel/triage.py` 里放开的定义。靠的东西没变：环境里没有凭据、主目录是一次性的、
+  这些代码过了形状检查、批准人读过完整的差异；但沙箱外跑的候选代码确实变多了。
+
+### 摘要
+
+“动了什么”的最前面加一段：**请格外细读：这次改了 N 个新放开的文件**，逐个写动了哪几个顶层定义；是只放开一部分的文件时，
+写明“这个文件里有底线”、放开的是哪些、锁住的部分核对过没有动（或被动过、把关已经拒绝）。只改 `kernel/query.py` 时不出现这一段。
+
+### 什么时候生效
+
+候选由**正在运行的那份 Kernel** 的名单来判。所以这次改动自己走不了 Kernel Line：要由人从外面合并、用 `sia switch-kernel` 换上、
+过了看护程序的试用期，之后开工的 Run 才用得上新名单。在那之前开工的 Kernel Line Run 仍按旧名单判。
+
+### 等着的三张单
+
+- #597（`_git` 的 `HOME`）：在放开的范围里。它还要加一条测试，新建测试文件可以。
+- #590（审查副本带进了被忽略的文件）：`build_review_copy`、`_commit_baseline` 放开了。如果修法要动 `projects.py`（项目候选怎么存），那里仍然锁着。
+- #594（分诊的项目开关）：`modes`、`TriageDecisionMaker` 放开了。如果要改 `decision.py` 对配置的核对、或 `cli.py` 的 `sia overrule`，那两处仍然锁着，这张单只能做一部分。
+- 三张单共同的限制：**现有的测试一个都不许改**。改动要是让任何一条现有测试不过，就换不上。放开改旧测试要先改检查的流程
+  （第 4 条之四：摘要里单列“这次改了、停用了哪些旧检查”），这一步没有做。
+
+### 这一步没有验证的
+
+- 没有拿真的候选走过一遍：真名单的测试只是在仓库的拷贝上改一行、过一遍静态把关。
+- 形状检查对这两个大文件到底有多挡路（“不收原来文件里没出现过的属性名”），没有试过真实的改动。
+
+### 最没把握的
+
+1. **收窄得对不对。** 用户说的是“全部”，我只放开了两个文件里点名的定义。理由在上面；如果决定方代理要照字面放开，
+   就得接受底线文件整个可改、只靠批准人读。
+2. **“只列动了的定义”改了批准人读的东西。** 这是第四轮审查定下的“要给全文”的一个例外。不做，`workflow_host.py` 改不了。
+3. **`MIXED` 的核对是按写法认的**，和形状检查一样不是安全边界。我想到的绕法都写成了测试（重新绑定、`global`、`del`、盖住内置名、
+   拿锁住的数据），没想到的一定还有。
+4. **`triage.modes` 和 `TriageDecisionMaker` 放开**，等于“分诊什么时候替人做决定”可以经这条 Line 改。这是 #594 要的，但它正是“放宽权限”那一类。
+5. **新加的测试文件**换上之后和现有测试在同一个进程里被导入，能在导入时改掉别的测试。这个口子放宽之前就有，这次没有补。
+
 ## 为什么
 
 - **候选不能检查自己**：候选可以把检查改成永远通过。旧 Kernel 是人已经批准过的代码，在实例够不着的地方，由它来查才算数。

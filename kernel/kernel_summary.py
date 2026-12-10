@@ -56,6 +56,18 @@ def _check_line(name: str, value, counts: dict, later: tuple = (), partial: tupl
     return f"- {label}：{'通过' if value is True else '没跑' if value is None else '没过'}"
 
 
+def _widened_line(base: Path, candidate: Path, rel: str, rules: kernel_line.Rules) -> str:
+    """一个新放开的文件：动了哪几个顶层定义；它是只放开一部分的文件时，写明放开的是哪些、锁住的动没动。"""
+    changed = kernel_line.changed_definitions(base / rel, candidate / rel)
+    line = f"`{kernel_line.show(rel)}`" + (f"：动了 {'、'.join(changed)}" if changed else "")
+    names = rules.open_names(rel)
+    if names is None:
+        return line
+    locked = [p for p in kernel_line.gate(base, candidate, rules) if p.startswith(rel) and "只放开了" in p]
+    return (line + f"。**这个文件里有底线**，只放开了 {'、'.join(sorted(names))}；"
+            + ("**锁住的部分被动过，把关已经因此拒绝**" if locked else "锁住的部分 Kernel 逐字核对过，没有动"))
+
+
 def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None, counts: dict | None = None,
           claim: str = "", home: str = "<主目录>", rules: kernel_line.Rules | None = None,
           later: tuple = (), partial: tuple = ()) -> str:
@@ -69,9 +81,10 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     problems = kernel_line.gate(base, candidate, rules)
     evidence["gate"] = not problems
     try:
-        frozen = (rules or kernel_line.load_rules(base)).frozen
+        rules = rules or kernel_line.load_rules(base)
     except kernel_line.RulesError:
-        frozen = kernel_line.RULES.frozen
+        rules = kernel_line.RULES
+    frozen = rules.frozen
     old, new = kernel_line.files(base), kernel_line.files(candidate)
     edited = sorted(r for r in old if r in new and old[r] != new[r])
     added = sorted(r for r in new if r not in old)
@@ -82,6 +95,13 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     out = [f"**SIA 想改自己的 Kernel，等批准**　Run {run}　指纹 `{fp}`", "", "**动了什么**（Kernel 自己核对的）"]
     if touched_frozen:
         out.append(f"- 碰了永不可经 Kernel Line 改的文件：{_names(touched_frozen)}")
+    # 放宽之后才许改的文件放在最前面说：它们在 Kernel 进程里运行（沙箱外），把关只是粗筛，要靠批准人细读。
+    widened = [r for r in edited if r not in rules.allow_edit and not kernel_line._any(frozen, r)]
+    if widened:
+        out.append(f"- **请格外细读：这次改了 {len(widened)} 个新放开的文件**（2026-12-10 放宽之后才许经 Kernel Line 改；"
+                   "它们在 Kernel 进程里运行，不在沙箱里）：")
+        for rel in widened:
+            out.append("  - " + _widened_line(base, candidate, rel, rules))
     for word, rels in (("改了", edited), ("新加了", added), ("删掉了", deleted)):
         if rels:
             out.append(f"- {word} {len(rels)} 个文件：{_names(rels)}")
@@ -90,11 +110,11 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     elif not touched_frozen:
         out.append("- 没有碰：永不可改清单里的任何文件（沙箱、上限、停机开关、换版本与回退、凭据、批准关口都在里面）")
 
-    diff = kernel_line.review_lines(base, candidate)
+    diff = kernel_line.review_lines(base, candidate, rules)
     if diff:
         shown = [kernel_line.clean(line) for line in diff]
         too_many = len(diff) > kernel_line.MAX_REVIEW_LINES
-        too_long = len(kernel_line.wide_lines(base, candidate))
+        too_long = len(kernel_line.wide_lines(base, candidate, rules))
         out += ["", f"**完整的差异**（Kernel 自己从两棵树算的；改了的文件按行列出差异、再给改后的全文（带行号），新加的文件是全文；"
                     f"上限 {kernel_line.MAX_REVIEW_LINES} 行、每行 {kernel_line.MAX_REVIEW_LINE_CHARS} 格（中文字占两格），超了把关直接拒；"
                     "这里要么是全部、要么一行都不列，不会只给一部分）"]
