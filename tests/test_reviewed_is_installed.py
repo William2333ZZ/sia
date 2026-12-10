@@ -15,7 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 from kernel import projects, version_flow, versions, workflow_host
-from tests.test_stage_links import SECRET, Stage
+from tests import test_stage_links
+from tests.test_stage_links import SECRET
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
 
 class Reviewed(unittest.TestCase):
@@ -112,7 +113,7 @@ class Reviewed(unittest.TestCase):
         self.assertIsNone(after([{**copy, "data": {"digest": "d"}}], "other"))
 
 
-class Cleanly(Stage):
+class Cleanly(test_stage_links.Stage):
     """Stage 里的用例在这里也跑一遍（同一个现场）。"""
 
     def test_a_locked_file_next_to_a_link_leaves_nothing_behind(self):
