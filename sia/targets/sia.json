@@ -28,6 +28,7 @@
   ],
   "template": "## 改了什么\n一句大白话说明这一版改了什么（sia versions 会取这一句），需要的话再往下展开。\n\n## 跑了什么\n逐条写实际跑过的检查和结果，例如：python3 -m unittest discover -s sia -t .：通过。\n\n## 没跑什么\n逐条写没跑的检查和原因；确实都跑了就写“无：……”，不能留空。\n\n## 退回几次\n一个数字：把关方判不通过、退回给动手方的次数，例如 0。\n",
   "number_section": "退回几次",
+  "skipped_section": "没跑什么",
   "forbid_cost": true,
   "prompt": "判定通过时，在把关区根目录写 change-note.md：给决定方看的大白话变更说明，格式固定为下面四节（没跑的检查必须写出来；不写花了多少钱）；没有它，内核不会换上新版本。同样的全文还要放进 result.json 的 change_note 字段，格式不合格会被退回重写。"
  }

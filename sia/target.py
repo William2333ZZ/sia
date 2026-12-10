@@ -18,7 +18,7 @@ REVIEW_COPY = "copy"  # 把关区里审查副本的目录名；对象说明里�
 REQUEST = "@@REQUEST@@"  # work_brief 里需求文字的位置
 
 _PROJECT_KEYS = {"name": str, "repo": str, "branch": str, "check": list, "check_text": str, "empty": bool}
-_NOTE_KEYS = {"label", "sections", "template", "prompt", "number_section", "forbid_cost"}
+_NOTE_KEYS = {"label", "sections", "template", "prompt", "number_section", "skipped_section", "forbid_cost"}
 _STR_KEYS = ("name", "pass_rule", "regress_rule", "work_brief", "review_range", "followup_prefix", "not_adopted",
              "after_land", "pass_next")
 
@@ -36,7 +36,7 @@ def _validate(t: dict, where: str) -> dict:
     n = t.get("note")
     if not (isinstance(n, dict) and set(n) == _NOTE_KEYS and isinstance(n["sections"], list) and n["sections"]
             and isinstance(n["template"], str) and isinstance(n["prompt"], str) and isinstance(n["label"], str)
-            and isinstance(n["forbid_cost"], bool) and (n["number_section"] in n["sections"] or n["number_section"] is None)):
+            and isinstance(n["forbid_cost"], bool) and n["skipped_section"] in n["sections"] and (n["number_section"] in n["sections"] or n["number_section"] is None)):
         bad.append("note")
     if REQUEST not in str(t.get("work_brief")):
         bad.append("work_brief（要含 @@REQUEST@@）")

@@ -91,10 +91,10 @@ def brief(r: roledef.Role, tgt: dict | None = None) -> str:
             "@@LESSONS@@": tgt["read_first"]["implementer"], "@@REVIEWER_LESSONS@@": tgt["read_first"]["reviewer"],
             "@@AFTER_LAND@@": tgt["after_land"], "@@PASS_RULE@@": tgt["pass_rule"], "@@REGRESS_RULE@@": tgt["regress_rule"],
             "@@DATA@@": DATA_RULE, "@@TOOLS@@": TOOL_RULE, "@@PROTOCOL@@": PROTOCOL}
-    # TOOL_RULE 里的说明名和“没跑”那一节按对象取（两个对象的该节都排第三），不写死 SIA 专有说法
+    # TOOL_RULE 里的说明名和“没跑”那一节按对象取（note.skipped_section，已由 target 校验在 sections 里）
     note = tgt["note"]
     subs["@@TOOLS@@"] = TOOL_RULE.replace("@@NOTE_LABEL@@", note["label"]).replace(
-        "@@NOTE_SECTION@@", note["sections"][2])
+        "@@NOTE_SECTION@@", note["skipped_section"])
     out = r.prompt
     for k, v in subs.items():
         out = out.replace(k, v)
