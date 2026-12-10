@@ -288,6 +288,12 @@ def ensure_workspace(k, a: dict) -> None:
 def _commit_baseline(repo: Path, exact_names: bool = False) -> None:
     """exact_names：文件名按原样记（大小写、Unicode 写法都算数），和项目候选存成树时一样（ADR-0025）。"""
     _git(repo, "init", "-q")
+    # 提交里存的必须是盘上的字节：装进去、推出去的都是盘上那份（versions.stage 整份拷贝，projects.stage 用 --no-filters）。
+    # info/attributes 压过树里所有 .gitattributes，把会改内容的属性（换行、$Id$、过滤器、转码）全关掉；
+    # diff、merge 回到默认，动手方不能用 -diff 让把关方的 git diff 只显示"二进制文件不同"。
+    (repo / ".git" / "info").mkdir(exist_ok=True)
+    (repo / ".git" / "info" / "attributes").write_text(
+        "* -text -crlf -eol -ident -filter -working-tree-encoding !diff !merge\n")
     if exact_names:
         _git(repo, "config", "core.ignorecase", "false")
         _git(repo, "config", "core.precomposeunicode", "false")
@@ -299,15 +305,19 @@ def _baseline_dir(k, a: dict) -> Path:
     return k.kernel_dir / "state" / "baselines" / Path(_ctx(a)["workspace"]).name
 
 
-def _git(cwd: Path, *args: str) -> None:
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(cwd), "LANG": "en_US.UTF-8",
-           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
-           "GIT_AUTHOR_NAME": "SIA", "GIT_AUTHOR_EMAIL": "sia@localhost",
-           "GIT_COMMITTER_NAME": "SIA", "GIT_COMMITTER_EMAIL": "sia@localhost",
-           "GIT_AUTHOR_DATE": FIXED_GIT_DATE, "GIT_COMMITTER_DATE": FIXED_GIT_DATE}
+_GIT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_AUTHOR_NAME": "SIA", "GIT_AUTHOR_EMAIL": "sia@localhost",
+            "GIT_COMMITTER_NAME": "SIA", "GIT_COMMITTER_EMAIL": "sia@localhost",
+            "GIT_AUTHOR_DATE": FIXED_GIT_DATE, "GIT_COMMITTER_DATE": FIXED_GIT_DATE}
+
+
+def _git(cwd: Path, *args: str, input_: bytes | None = None) -> None:
+    env = {**_GIT_ENV, "HOME": str(cwd)}
     subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
-                    "-c", "init.defaultBranch=main", "-c", "core.fsmonitor=false", *args],
-                   cwd=cwd, env=env, check=True, capture_output=True)
+                    "-c", "init.defaultBranch=main", "-c", "core.fsmonitor=false",
+                    "-c", "core.excludesFile=/dev/null", "-c", "core.attributesFile=/dev/null", *args],
+                   cwd=cwd, env=env, check=True, capture_output=True, input=input_)
 
 
 # ====================================================================== 编排方案的输入
@@ -985,6 +995,18 @@ def _clear_except_git(d: Path) -> None:
             p.unlink()
 
 
+def _entries(root: Path) -> set[bytes]:
+    """root 下每个文件、符号链接相对 root 的路径（盘上的原样名字；不跟着符号链接走，不算 .git）。"""
+    top = os.fsencode(root)
+    out = set()
+    for d, dirs, files in os.walk(top):
+        if d == top and b".git" in dirs:
+            dirs.remove(b".git")
+        links = [n for n in dirs if os.path.islink(os.path.join(d, n))]
+        out.update(os.path.relpath(os.path.join(d, n), top) for n in files + links)
+    return out
+
+
 def build_review_copy(k, a: dict) -> Path:
     c = _ctx(a)
     ws = Path(c["workspace"])
@@ -1004,9 +1026,20 @@ def build_review_copy(k, a: dict) -> Path:
     _clear_except_git(tmp)
     ignore = projects.ignore_own if is_project else shutil.ignore_patterns(*REVIEW_COPY_EXCLUDE)
     shutil.copytree(impl, tmp, symlinks=True, dirs_exist_ok=True, ignore=ignore, copy_function=_copy_regular)
+    # 项目 Run 不加 -f：实现区里被 .gitignore 命中、基线里又没有的文件（__pycache__ 之类）不进候选提交
+    # （和 projects.stage 推出去的树一致）。基线里已跟踪的路径照旧跟踪（被忽略了也不丢）。
     if is_project:  # 索引从空的重新存：只改大小写的改名，旧名字在盘上"还在"，不清就看不出它没了
+        tracked = subprocess.run(["git", "-C", str(tmp), "ls-tree", "-r", "-z", "--name-only", "HEAD"],
+                                 check=True, capture_output=True, env=_GIT_ENV).stdout
         _git(tmp, "read-tree", "--empty")
-    _git(tmp, "add", "-A", "-f")
+        # 只认还原样在那个路径上的文件或符号链接：上级目录换成了符号链接、自己换成了目录的，都不算已跟踪的了。
+        # --literal-pathspecs：基线里的名字（[id]、*、冒号开头）按字面当路径，不当通配。
+        kept = sorted(set(tracked.split(b"\0")) & _entries(tmp))
+        if kept:
+            _git(tmp, "--literal-pathspecs", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
+                 input_=b"\0".join(kept) + b"\0")
+    # SIA Run：换上的版本整份拷贝、不看 .gitignore（versions.stage），审查副本照样全带（-f），把关方看得到要装的每个文件。
+    _git(tmp, "add", "-A") if is_project else _git(tmp, "add", "-A", "-f")
     _git(tmp, "commit", "-q", "--allow-empty", "-m", f"任务单 #{item['number']}" if item else "任务单")
     dest = review / REVIEW_COPY_DIR
     if dest.is_symlink() or dest.is_file():
