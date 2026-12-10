@@ -35,7 +35,6 @@
 | `followup_prefix` | 自动合并的后续单标题前缀：SIA 为空，项目为“[项目名] ” |
 | `not_adopted` | 不通过收尾时追加的提醒：审查副本里的 HEAD 是没被采用的候选 |
 | `note` | 把关方的收尾材料：`label`（SIA 叫“变更说明”，项目叫“交付说明”）、`sections`（节名）、`template`、`prompt`（怎么交）、`number_section`（要求写数字的节，可为 null）、`forbid_cost`（是否禁止写花费） |
-| `source_close` | 只有 SIA 那份有：用在审查提示里，任务单写明“取自 #N”时要求在变更说明里列出做成后可以关掉的来源单；项目那份没有，项目 Run 的审查提示不带 |
 | `lessons_doc` | 只有 SIA 那份有：教训文档的路径 |
 
 字符串里 `@@COPY@@` 换成审查副本目录名；项目模板里 `{name}`、`{repo}`、`{branch}`、`{check_text}`、`{first_hint}` 一次性替换。
