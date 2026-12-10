@@ -35,6 +35,7 @@ KERNEL_CODE_DIR = Path(os.path.realpath(Path(__file__).parent))
 
 CLAUDE_LINK = HOME / ".local/bin/claude"
 
+SYSTEM = sys.platform  # 按它选沙箱；目前只有 darwin 有实现（ADR-0030）
 ROLES = ("implementer", "reviewer")
 
 # 编排方案（SIA 可改部分）也作为一个沙箱进程运行：它只决定"下一步让谁做什么"，
@@ -561,7 +562,14 @@ def codex_argv(inst: Instance, prompt: str, resume_session: str | None = None) -
     return [str(CODEX_BINARY), "exec", *opts, prompt]
 
 
+def require_supported_system() -> None:
+    """不是 macOS 就报错：绝不在没有沙箱的情况下运行。"""
+    if SYSTEM != "darwin":
+        raise ConfigError(f"SIA 还不能在这个系统上跑（{SYSTEM}）")
+
+
 def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()) -> list[str]:
+    require_supported_system()
     return ["/usr/bin/sandbox-exec", "-p", build_profile(inst, protected), *argv]
 
 
