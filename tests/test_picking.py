@@ -109,6 +109,9 @@ CLI = {"kind": "cli"}
 class IdleTrigger(Case):
     def test_empty_queue_with_a_free_slot_starts_a_picking_run_that_gets_the_records_it_cannot_read(self):
         held = self.home.gh.create_issue("把排序规则合成一处", "来自上一次 Run 的后续。", labels=("needs-triage",))
+        for n in range(1, 7):
+            self.home.gh.comment(held, f"第 {n} 条旧评论")
+        self.home.gh.comment(held, "决定方答复：选做法一")
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"),
                                        tamper=["../impl/sia/workflow.py"], snapshot=True), decision=CLI)
         self.serve()  # 默认不自动批准：草稿进决定方的待办；这次 Run 不等人，交完就收尾
@@ -127,7 +130,12 @@ class IdleTrigger(Case):
                           "planning/followups.md", "planning/carry-over.md"})
         planning = Path(a["workspace"]) / "review" / "planning"
         self.assertIn(f"#{held} 把排序规则合成一处", (planning / "open-items.md").read_text())
-        self.assertIn("把排序规则合成一处", (planning / "followups.md").read_text())
+        followups = (planning / "followups.md").read_text()
+        self.assertIn("把排序规则合成一处", followups)
+        # 决定方写在单上的答复也递进去（只带最近几条）：不然选活会把答过的事再问一遍。
+        self.assertIn("> 决定方答复：选做法一", followups)
+        self.assertIn("更早的 2 条没列", followups)
+        self.assertNotIn("第 1 条旧评论", followups)
         # 只读仓库：它用的是对实现区只读的沙箱身份，改不了代码。
         self.assertTrue(call["tamper"]["../impl/sia/workflow.py"].startswith("refused"), call["tamper"])
 
