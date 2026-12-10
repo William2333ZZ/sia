@@ -32,9 +32,15 @@ def parse(text):
     for line in str(text).splitlines():
         m = _HEAD.match(line)
         if m:
-            cur = m.group(1) if m.group(1) in SECTIONS else None
+            title, rest = m.group(1), ""
+            name, _, tail = re.split(r"([:：])", title, maxsplit=1) if re.search(r"[:：]", title) else (title, "", "")
+            if title not in SECTIONS and name.strip() in SECTIONS:
+                title, rest = name.strip(), tail.strip()
+            cur = title if title in SECTIONS else None
             if cur:
                 out.setdefault(cur, [])
+                if rest:
+                    out[cur].append(rest)
             continue
         if cur:
             out[cur].append(line)
@@ -46,7 +52,7 @@ def problems(text):
     found = parse(text)
     bad = [f"缺少“{s}”一节" for s in SECTIONS if s not in found]
     bad += [f"“{s}”一节是空的" for s in SECTIONS if s in found and not found[s]]
-    if "退回几次" in found and found["退回几次"] and not re.search(r"\d+", found["退回几次"]):
+    if "退回几次" in found and found["退回几次"] and not re.match(r"\s*\d+", found["退回几次"]):
         bad.append("“退回几次”要写数字")
     tmpl = parse(TEMPLATE)
     copied = [s for s in SECTIONS if s in found and found[s] == tmpl[s]]

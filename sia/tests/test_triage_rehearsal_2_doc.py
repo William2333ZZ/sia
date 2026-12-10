@@ -20,6 +20,9 @@ SECTIONS = ["## 做法", "## 逐条", "## 一致率", "## “缺材料”占多�
 MISSING = re.compile(r"^缺材料：(.+?) / ")
 
 
+CONVENTION = {155, 180, 214, 141, 209}
+
+
 def pct(a, b):
     return f"{a}/{b} = {int(a * 100 / b + 0.5)}%"
 
@@ -164,12 +167,24 @@ class Numbers(unittest.TestCase):
              agree(answered(FIRST20), "wide"), len(answered(FIRST20))),
             (agree(answered(COMPARABLE), "strict"), len(answered(COMPARABLE)),
              agree(answered(COMPARABLE), "wide"), len(answered(COMPARABLE))),
+            None,  # 不计约定的两行，见 test_wide_without_convention
+            None,
         ]
         self.assertEqual(len(rows_), len(want))
         for ln, w in zip(rows_, want):
             if w:
                 self.assertIn(pct(w[0], w[1]), ln)
                 self.assertIn(pct(w[2], w[3]), ln)
+
+    def test_wide_without_convention(self):
+        # 把“上交给人、决定方自己定了做”算一致的 5 条改记不一致后的宽口径
+        def deducted(rs):
+            return sum(r["wide"] == "是" and r["id"] not in CONVENTION for r in rs)
+        sec = DOC.partition("## 一致率")[2].partition("\n怎么算")[0]
+        lines = [ln for ln in sec.splitlines() if "不计" in ln and "这一约定" in ln]
+        self.assertEqual(len(lines), 2)
+        self.assertIn(pct(deducted(FIRST20), len(FIRST20)), lines[0])
+        self.assertIn(pct(deducted(COMPARABLE), len(COMPARABLE)), lines[1])
 
     def test_missing_material_totals(self):
         miss = [r for r in R if r["mine"].startswith("缺材料")]
@@ -188,6 +203,18 @@ class Numbers(unittest.TestCase):
         for r in COMPARABLE:
             if r["strict"] == "否":
                 self.assertNotEqual(r["cause"], "无")
+
+
+class Claims(unittest.TestCase):
+    def test_no_commit_order_as_evidence(self):
+        self.assertNotIn("提交顺序就是", DOC)
+        self.assertIn("只有一个合并后的提交", DOC.partition("## 做法")[0])
+
+    def test_extraction_slips_list_all_five(self):
+        sec = DOC.partition("摘录失误的完整清单")[2].partition("\n\n")[0]
+        for n in (155, 170, 180, 194, 214):
+            self.assertIn(f"#{n}", sec)
+        self.assertIn("没有经过重跑验证", sec)
 
 
 class KnownProblems(unittest.TestCase):
