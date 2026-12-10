@@ -1243,6 +1243,11 @@
   "ok": false,
   "summary": "动手方连续 2 轮没有说明下一步，这一项按失败收尾。"
  },
+ "impl/review_copy_refused/done": {
+  "kind": "done",
+  "ok": false,
+  "summary": "不通过：review_copy 被内核拒绝后没有办成，也没经过审查，动手方就报了 done：做完了"
+ },
  "impl/review_failed/idle2": {
   "kind": "done",
   "ok": false,
@@ -3242,6 +3247,17 @@
   "step": "work"
  },
  "kernel/handoff/ok=False/x3": {
+  "kind": "done",
+  "ok": false,
+  "summary": "闸门 review-copy 连续 3 次被内核拒绝，审查副本一直生成不了：内核拒绝"
+ },
+ "kernel/handoff/refused_count_resets_after_ok": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/handoff/refused_x3_after_fail_caps": {
   "kind": "done",
   "ok": false,
   "summary": "闸门 review-copy 连续 3 次被内核拒绝，审查副本一直生成不了：内核拒绝"
