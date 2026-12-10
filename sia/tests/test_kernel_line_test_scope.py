@@ -130,13 +130,22 @@ class KernelLineShapeRule(unittest.TestCase):
             self.assertEqual(getattr(workflow, ours), getattr(mod, theirs))
 
     def test_both_roles_get_every_rule(self):
-        words = ("40 个", "悬挂缩进", "局部变量", "4 个", "160 格", "分号", "20 个", "符号链接", "空目录",
-                 "可执行权限", "BOM", "coding", "900 行", "tests/added/", "标准库", "import *")
+        words = ("40 个", "悬挂缩进", "局部变量", "4 个", "4 或 8 格", "160 格", "中文字算两格",
+                 "一行只写一条语句", "不用分号连写", "20 个", "符号链接", "空目录",
+                 "可执行权限", "BOM", "coding", "900 行", "tests/added/", "标准库", "相对导入", "import *")
         for p in (implementer_prompt(item(["kernel-line"])), reviewer_prompt(item(["kernel-line"]))):
             for w in words:
                 self.assertIn(w, p)
         self.assertIn("git diff", implementer_prompt(item(["kernel-line"])))
         self.assertIn("逐条查", reviewer_prompt(item(["kernel-line"])))
+
+    def test_deleting_statement_rule_is_caught(self):
+        # 删掉第 4 条后，字符规矩里仍有“分号”，所以检查必须认完整的规矩句
+        stripped = workflow.KERNEL_LINE_SHAPE_RULE.replace("4. 一行只写一条语句，不用分号连写。\n", "")
+        self.assertNotEqual(stripped, workflow.KERNEL_LINE_SHAPE_RULE)
+        self.assertIn("分号", workflow.KERNEL_LINE_CHAR_RULE)
+        self.assertNotIn("一行只写一条语句", stripped)
+        self.assertNotIn("不用分号连写", stripped)
 
     def test_other_items_unchanged(self):
         for it in (None, item([]), item(["bug"])):
