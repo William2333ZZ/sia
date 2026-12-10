@@ -159,7 +159,7 @@ class VersionsCommand(unittest.TestCase):
             "": "（没有写改了什么）",
             "把 x | y 的写法改成 z": "把 x | y 的写法改成 z",
             "| a | b |\n|---|---|\n| 1 | 2 |\n真正的话": "真正的话",
-            "a | b\n--|--\n正文": "a | b",
+            "a | b\n--|--\n正文": "正文",
             "## 为什么\n慢\n## 改了什么：加了命令": "加了命令",
             "## 改了什么不重要\n废话\n## 改了什么\n真的": "真的",
             "先说背景\n## 改了什么？\n真的": "真的",
@@ -187,8 +187,12 @@ class VersionsCommand(unittest.TestCase):
             "<!--\n多行\n注释\n-->\n加了命令。": "加了命令。",
             "- [x] 加了命令。": "加了命令。",
             "见[文档](http://x.io/a)里的说明。": "见文档里的说明。",
-            "任务单 #33 加了命令。": "加了命令。",
-            "这是任务单 #33 的改动。": "这是的改动。",
+            "任务单 #33：加了命令。": "加了命令。",
+            "这是任务单 #33 的改动。": "这是任务单 #33 的改动。",
+            "## 改了什么\n任务单 #34 的不阻断问题都修了。": "任务单 #34 的不阻断问题都修了。",
+            "按任务单#12、任务单#13 修了。": "按任务单#12、任务单#13 修了。",
+            "用 <!-- 来注释。之后正常。": "用 来注释。",
+            "见[链接](https://e.com/a_(b))。": "见链接。",
             "## 为什么\n因为慢。\n\n## 改了什么\n加了命令。": "加了命令。",
             "**改了什么**：加了命令。": "加了命令。",
         }
@@ -196,7 +200,7 @@ class VersionsCommand(unittest.TestCase):
             with self.subTest(summary=summary):
                 out = run_with([version(1, summary=summary)]).stdout
                 self.assertIn(f"  这一版改了什么：{expected}\n", out)
-                for bad in ["Traceback", "None", "<!", "-->", "[", "](", "#", "**", "任务单"]:
+                for bad in ["Traceback", "None", "<!", "-->", "[", "](", "**"]:
                     self.assertNotIn(bad, out)
 
     def test_malformed_version_data_gives_plain_words_and_exit_zero(self):
