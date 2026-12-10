@@ -9,6 +9,8 @@
 - 一次尝试等决定方时，别的照常做；决定方答完，派活的进程把那一次接着做（同一次、同一会话）。
 - 叫停一次停下全部：每个总控都看同一个叫停开关；派活的进程等它们都停下了才清开关。
 - 换版本排队、合并、累计上限的共用预留，在 kernel/version_flow.py 和 kernel/supervisor.py。
+- 看护 Agent（ADR-0026，kernel/keeper.py）也由这里的循环叫起：到了间隔、有新的事可看才另开一个进程跑一轮，
+  不占工位；内核配置里没写 keeper 时每一圈只问一句，什么都不做。
 """
 
 from __future__ import annotations
@@ -21,8 +23,8 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import (agents, filelock, gates, kernel_flow, kernels, limits, login_check, picking, publish, version_flow,
-                    workflow_host)
+from kernel import (agents, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking, publish,
+                    version_flow, workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -153,6 +155,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
     idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
     config_stamp = _stamp(k.config_file)
     drain_told = login_told = False
+    keeping = keeper.Watch(k)  # 看护 Agent（ADR-0026）：没开时每一圈只问一句，什么都不做
     while True:
         _beat(k)
         for attempt_id, proc in list(workers.items()):
@@ -177,7 +180,8 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                 k.stop_switch.write_text("all")  # Ctrl-C：让每个总控都停下
             stopping = True
         if stopping:
-            if not workers and not adopted:
+            kept = gh is not None and keeping.wind_down()  # 看护 Agent 正跑着的一轮也一起停
+            if not workers and not adopted and not kept:
                 k.stop_switch.unlink(missing_ok=True)
                 break
             time.sleep(POLL_SECONDS)
@@ -322,10 +326,14 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                 touched.append(a["id"])
                 started = True
                 next_look = 0.0  # 可能还有空工位：接着看下一项
+        # 看护 Agent：到了间隔、有新的事可看才另开一个进程跑一轮；不占工位，出什么错都不影响这里。
+        kept = keeping.tick(cfg, {*workers, *adopted}) if gh is not None else ""
+        if kept == "finished":
+            next_look = 0.0  # 它可能恢复了派活、批了单：马上再看一遍
         if started or workers or adopted:
             if idle_since is None:
                 idle_since = len(touched) - (1 if started else 0)
-        if not workers and not adopted and not started and not resume:
+        if not workers and not adopted and not started and not resume and not kept:
             if not resident:
                 break
             if idle_since is not None:  # 刚空下来：报告一次，之后安静地等，不重复刷

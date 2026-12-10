@@ -36,6 +36,8 @@ PROCESS_STARTERS = {
     "kernel/supervisor.py": "经 launcher 的沙箱参数启动编排方案和实例，并负责叫停",
     "kernel/own_commands.py": "经 launcher 的沙箱参数运行 SIA 自己的命令（ADR-0015）",
     "kernel/parallel.py": "并行时给每次尝试开一个内核自己的总控进程（ADR-0016），它再经 launcher 启动实例",
+    "kernel/keeper.py": "给看护 Agent 的每一轮开一个内核自己的进程（ADR-0026），它再经总控的 _run_process、"
+                        "launcher 的沙箱启动实例；不占工位",
     "kernel/merge.py": "只在内核自己新建的临时目录里对内核写的文件运行 git merge-file（ADR-0016）",
     "kernel/fake_agent.py": "测试用的假智能体，本身就在沙箱里运行",
     "kernel/github_channel.py": "在沙箱外运行本机已登录的 gh，只操作内核配置里写明的那一个仓库（ADR-0010）",

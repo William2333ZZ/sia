@@ -45,7 +45,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, claude_login, login_check, decision, filelock, launcher, limits, publish, version_flow, workflow_host, plan_usage
-from kernel import picking
+from kernel import keeper, picking
 from kernel.records import now as records_now
 from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
                             summary_text)
@@ -341,9 +341,11 @@ class Kernel:
     def inbox(self) -> tuple[int, str]:
         """决定方的待办：所有等着回答或批准的事项。"""
         try:
-            return EXIT_OK, workflow_host.decision_maker(self).inbox_text()
+            text = workflow_host.decision_maker(self).inbox_text()
         except limits.ConfigError as e:
             return EXIT_REFUSED, str(e)
+        held = keeper.inbox_text(self)  # 看护 Agent 上交、还没看的事（ADR-0026）
+        return EXIT_OK, text + ("\n\n" + held if held else "")
 
     def triage(self) -> tuple[int, str]:
         """决定方的 `sia triage`：分诊 Agent 和你的累计一致率、分歧清单（ADR-0022）。"""
@@ -595,8 +597,8 @@ class Kernel:
         self._recover()
         attempts = self._attempts()
         from kernel import projects
-        queue = "\n".join(x for x in (self._queue_text(attempts), picking.status_line(self), projects.status_line(self))
-                          if x)
+        queue = "\n".join(x for x in (self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
+                                      keeper.status_line(self)) if x)
         if not attempts:
             return EXIT_OK, "\n\n".join(x for x in ("还没有任何尝试。", queue, self._gates_text()) if x).strip()
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。

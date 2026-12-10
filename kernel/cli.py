@@ -12,6 +12,8 @@
     sia --home <SIA 主目录> claude-login       用户本人运行一次：Claude 实例的专用长期登录（令牌不显示，直接存进内核）
     sia --home <SIA 主目录> switch-kernel <版本>  换内核：新开工的用新内核，正在做的照旧做完（--back 回到上一份）
     sia --home <SIA 主目录> publish            把还没发布到 GitHub 的（PR、合并、关闭、退回记录）马上发出去
+    sia --home <SIA 主目录> keeper report      看护 Agent 提议过什么、和你实际做的对照、花的用量（ADR-0026）
+    sia --home <SIA 主目录> keeper read <编号>  把看护 Agent 上交的一件事记为看过（all 是全部）
     sia --home <SIA 主目录> <别的词> ...        SIA 自己的命令：由运行版本在沙箱里执行（ADR-0015）
 
 决定方的待办（内核配置 "decision_maker": {"kind": "cli"} 时；实例提问、或要决定方批准时，
@@ -31,7 +33,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from kernel import claude_login, kernel_flow, kernels, launcher, own_commands, publish, version_flow
+from kernel import claude_login, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
 from kernel.supervisor import Kernel
 
 
@@ -63,6 +65,10 @@ def main(argv: list[str]) -> int:
     sp.add_argument("repo", nargs="?", help="GitHub 上的 所有者/仓库")
     sp.add_argument("--check", default="", help="检查命令，例如 \"npm test\"（内核只跑这一条，不从仓库里读）")
     sp.add_argument("--branch", default="main", help="交付的目标分支（默认 main）")
+    kp = sub.add_parser("keeper", help="看护 Agent：report 看它提议过什么、和你实际做的对照、花的用量；"
+                                       "read 把它上交的事记为看过")
+    kp.add_argument("what", choices=("report", "read"))
+    kp.add_argument("number", nargs="?", help="read 时：上交的编号（sia inbox 里的【看护 N】），或 all")
     st = sub.add_parser("triage-note", help="更正某一件的对照结果（以更正为准，标明更正过）")
     st.add_argument("number", type=int, help="分诊记录的编号（sia triage 里的【分诊 N】）")
     st.add_argument("verdict", choices=("agree", "disagree"), help="改记为一致 / 不一致")
@@ -125,6 +131,8 @@ def main(argv: list[str]) -> int:
         code, report = kernel.triage_note(args.number, args.verdict == "agree", args.text)
     elif args.cmd == "project":
         code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
+    elif args.cmd == "keeper":
+        code, report = keeper.command(kernel, args.what, args.number)
     elif args.cmd == "overrule":
         code, report = kernel.overrule(args.number, args.text)
     elif args.cmd in ("answer", "accept", "reject"):

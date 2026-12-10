@@ -71,6 +71,9 @@ FROZEN = (
     "kernel/gates.py",
     "kernel/picking.py",
     "kernel/order_drafts.py",
+    # 看护 Agent 和它的规矩（ADR-0026）：SIA 的 Run 不能改自己的看护能做什么
+    "kernel/keeper.py",
+    "kernel/keeper_policy.md",
     # 换版本与回滚
     "kernel/versions.py",
     "kernel/version_flow.py",
