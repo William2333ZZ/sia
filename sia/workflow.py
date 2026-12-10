@@ -236,7 +236,7 @@ def _review_prompt(item: dict | None, work: str, h: list[dict] | None = None) ->
                  f"{_role_brief(REVIEWER)}\n把结论写进 .sia/result.json："
                  "{\"verdict\": \"pass\" 或 \"fail\", \"report\": \"审查结论全文\", "
                  "\"followups\": [{\"title\": \"...\", \"body\": \"...\"}]（可选，验收之外的问题）}。"
-                 + tgt["note"]["prompt"] + "\n" + tgt["note"]["template"])
+                 + tgt.get("source_close", "") + tgt["note"]["prompt"] + "\n" + tgt["note"]["template"])
 
 
 WRAPUP = """\
@@ -247,13 +247,6 @@ WRAPUP = """\
 
 # 只在不通过收尾时追加：审查副本里只有没被采用的候选，把关方容易把它当成现状。说法取自对象说明。
 NOT_ADOPTED = target.SIA["not_adopted"]
-
-
-# 只在通过收尾时追加：第二类单（选活自提、取自攒着的工作项）做成后，来源单一直开着，选活每轮都要重新核对。
-SOURCE_CLOSE = """
-如果任务单里写明“取自 #N”（来源单），请在变更说明或收尾的后续动作里列出一行：
-“这张单做成后可以关掉的来源单：#N（全部做成）/ #N 第 x 条（部分做成，剩下哪条）”。
-只列出来，关单本身由决定方做；任务单没写“取自 #N”就不用写。"""
 
 
 _REQUEST_HELP = {"skill": "{{\"skill\": \"技能名\", \"args\": \"...\"}}",
@@ -267,7 +260,7 @@ def _wrapup_prompt(verdict: str, ok: bool, defn=None) -> str:
         allowed = "、".join(_REQUEST_HELP[k] for k in defn.wrapup.requests) or "（无）"
         text = (f"判定已经做出：{verdict}。这一项到此收尾。收尾里这条 Line 只允许请求：" + allowed.format() +
                 "；没有要做的了就写 {\"done\": true}。")
-    return text + (SOURCE_CLOSE if ok else _tgt()["not_adopted"])
+    return text + ("" if ok else _tgt()["not_adopted"])
 
 
 def _finish(defn, ok: bool, verdict: str, last_role: str | None = None) -> dict:
