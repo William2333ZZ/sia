@@ -1134,7 +1134,8 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
         now_digest, now_executables = impl_digest(a, root), executables(root)
     except OSError as e:
         return f"实现区里有内核读不了的东西（{os.path.basename(e.filename or '')}：{e.strerror}）；按失败收尾。"
-    if now_digest == impl_digest(a, _baseline_dir(k, a)):
+    base = _baseline_dir(k, a)
+    if now_digest == impl_digest(a, base) and now_executables == executables(base):
         return ""
     copies = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
     if not copies:

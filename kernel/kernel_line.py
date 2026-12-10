@@ -74,6 +74,8 @@ FROZEN = (
     "kernel/boundaries.py",
     # 沙箱与写隔离
     "kernel/launcher.py",
+    "kernel/survivors.py",  # 一次调用结束后，留下的进程一个不剩
+    "kernel/zone_copy.py",  # 把实现区复制到内核手里
     "kernel/agents.py",
     "kernel/own_commands.py",
     "kernel/workflow_host.py",

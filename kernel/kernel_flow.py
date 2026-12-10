@@ -29,7 +29,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import core_review, filelock, kernel_approval, kernel_line, kernel_summary, kernels, launcher, publish
+from kernel import core_review, filelock, kernel_approval, kernel_line, kernel_summary, kernels, launcher, publish, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -371,20 +371,33 @@ def _copy(src: Path, dest: Path) -> None:
 
 
 class Unstageable(Exception):
-    """实现区里有没法冻结的东西（管道、套接字、设备）。"""
+    """实现区里有没法冻结的东西（管道、套接字、设备，或内核读不了的）。"""
 
 
-def _stage(k, a: dict, base: Path) -> Path:
+class Unreviewed(Exception):
+    """要冻结的这一份，把关方没有审查过。信息是一句大白话。"""
+
+
+def _stage(k, a: dict, base: Path, unseen=lambda tree: "") -> Path:
     """把实现区冻结成候选，放进 Kernel 存储（实例之后再怎么动实现区都不影响它）。
     缓存（__pycache__、*.pyc，ownership.NOISE）不带：植入的字节码进不了候选。
-    管道、套接字、设备不拷（读管道会一直卡住）：有就抛 Unstageable，这次 Run 拒掉。"""
+    管道、套接字、设备不拷（读管道会一直卡住）：有就抛 Unstageable，这次 Run 拒掉。
+    unseen(冻结的这一份)：哪里没经过把关方审查，没有是空串；有就抛 Unreviewed（#600）。拒掉的不留下。"""
     impl, dest = Path(a["workspace"]) / "impl", _candidate(k, a)
-    special = sorted(rel for rel, what in kernel_line.files(impl).items() if what == kernel_line.SPECIAL)
-    if special:
-        raise Unstageable("、".join(kernel_line.show(rel) for rel in special[:5]))
     _remove(dest.parent)
-    dest.parent.mkdir(parents=True)
-    shutil.copytree(impl, dest, symlinks=True, ignore=shutil.ignore_patterns(*kernel_line.ownership.NOISE))
+    try:
+        found = zone_copy.copy_tree(impl, dest, skip=kernel_line.ownership.is_noise)
+    except zone_copy.CopyFailed as e:
+        _remove(dest.parent)
+        raise Unstageable(str(e)) from None
+    special = sorted(rel for rel, what in found.items() if what == "odd")
+    if special:
+        _remove(dest.parent)
+        raise Unstageable("、".join(kernel_line.show(rel) for rel in special[:5]))
+    why = unseen(dest)
+    if why:
+        _remove(dest.parent)
+        raise Unreviewed(why.rstrip("。"))
     for rel in kernel_line.files(dest):
         if rel.startswith(STAGE_DROP) and not rel.endswith("/") and not (base / rel).exists():
             (dest / rel).unlink()
@@ -397,14 +410,17 @@ MAX_SUMMARY_CHARS = 60_000  # GitHub 的 PR 正文上限是 65536 字，留一�
 
 def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
     """冻结、把关、交到“等批准”。不运行候选的任何代码。返回 None 表示已经进了 kernel_waiting，接着往下走。"""
+    from kernel import workflow_host
     line, st = a["kernel_line"], _settings(k)
     base = kernels.path_of(k, line["base"])
     if base is None:
         return _reject(k, a, sv, f"这次 Run 开工时的那份 Kernel（{line['base']}）已经不在 Kernel 存储里")
     try:
-        cand = _stage(k, a, base)
+        cand = _stage(k, a, base, unseen=lambda tree: workflow_host.done_gate(k, a, tree))
     except Unstageable as e:
-        return _reject(k, a, sv, f"Kernel Line 的静态把关没过：实现区里有不是普通文件的东西（管道、套接字之类），不收：{e}")
+        return _reject(k, a, sv, f"Kernel Line 的静态把关没过：实现区里有不是普通文件的东西（管道、套接字之类）或读不了的，不收：{e}")
+    except Unreviewed as e:
+        return _reject(k, a, sv, str(e))
     if kernel_approval.fingerprint(cand) == kernel_approval.fingerprint(base):
         _remove(cand.parent)
         a["phase"] = "done"

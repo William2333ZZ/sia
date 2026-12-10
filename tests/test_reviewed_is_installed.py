@@ -89,6 +89,51 @@ class Reviewed(unittest.TestCase):
         [why] = self.flow(lambda: (self.ws / "impl" / "sia" / "a.py").chmod(0o755))
         self.assertIn("没有经过审查", why)
 
+    def test_only_making_a_file_executable_still_needs_a_review(self):
+        (self.ws / "impl" / "sia" / "a.py").write_text("x = 1\n")
+        self.assertEqual(workflow_host.done_gate(self.k, self.a), "")
+        (self.ws / "impl" / "sia" / "a.py").chmod(0o755)
+        self.assertIn("没有交给把关方审查", workflow_host.done_gate(self.k, self.a))
+
+    def kernel_line(self):
+        """Kernel Line 的 Run 走到冻结候选（kernel_flow._verify）：返回（冻结的候选, 被拒的原因）。"""
+        from kernel import kernel_flow
+        self.k.home, refused = self.root, []
+        self.a["kernel_line"] = {"base": "b"}
+        cand = kernel_flow._candidate(self.k, self.a)
+        self.addCleanup(kernel_flow._remove, cand.parent)
+
+        class Passed(Exception):
+            pass
+        with mock.patch.multiple(kernel_flow, _settings=lambda k: None, _reject=lambda k, a, sv, why: refused.append(why),
+                                 _gate=mock.Mock(side_effect=Passed)), \
+                mock.patch.object(kernel_flow.kernels, "path_of", lambda *_: self.root / "base"):
+            try:
+                kernel_flow._verify(self.k, self.a, None, None)
+            except Passed:
+                pass
+        return cand, "".join(refused)
+
+    def test_a_kernel_candidate_the_reviewer_did_not_see_is_not_frozen(self):
+        f = self.ws / "impl" / "sia" / "a.py"
+        self.reviewed()
+        cand, why = self.kernel_line()
+        self.assertEqual(((cand / "sia" / "a.py").read_text(), why), ("x = 2\n", ""))
+        for change in (lambda: f.write_text("x = 9\n"), lambda: (f.write_text("x = 2\n"), f.chmod(0o755))):
+            change()
+            cand, why = self.kernel_line()
+            self.assertIn("没有经过审查", why)
+            self.assertFalse(cand.exists())
+
+    def test_a_kernel_candidate_that_cannot_be_read_is_refused(self):
+        f = self.ws / "impl" / "sia" / "a.py"
+        self.reviewed()
+        f.chmod(0)
+        self.addCleanup(f.chmod, 0o644)
+        cand, why = self.kernel_line()
+        self.assertIn("a.py", why)
+        self.assertFalse(cand.exists())
+
     def test_an_unreadable_file_is_a_plain_failure(self):
         self.reviewed()
         (self.ws / "impl" / "sia" / "a.py").chmod(0)
