@@ -422,6 +422,11 @@ class Kernel:
                 return EXIT_REFUSED, "没有改：要写 `sia project queue <名字> own`（单提在项目自己的仓库）或 `… sia`（提在 SIA 的仓库）。"
             ok, text = projects.set_queue(self, name, repo)
             return (EXIT_OK if ok else EXIT_REFUSED), text
+        if action == "goal":
+            if not (name and (repo or "").strip()):
+                return EXIT_REFUSED, "没有改：要写 `sia project goal <名字> \"这个项目要做成什么样\"`。"
+            ok, text = projects.set_goal(self, name, repo)
+            return (EXIT_OK if ok else EXIT_REFUSED), text
         if not (name and repo and check.strip()):
             return EXIT_REFUSED, "没有登记：要写 `sia project add <名字> <所有者/仓库> --check \"<命令>\"`。"
         ok, text = projects.add(self, name, repo, check, branch)
@@ -1158,7 +1163,7 @@ class Kernel:
         """运行一次分诊 Agent（ADR-0022）：返回（它写的 answer.md | None, 决定规则原文, 出错原因）。
         材料由内核递进去（角色说明、决定规则、目标取自当前运行版本；这件事的材料由调用方给），
         它只能写这个材料目录；用量和花费记在这次 Run 上。"""
-        from kernel import triage, versions
+        from kernel import projects, triage, versions
         spec = (workflow_host._raw_config(self).get("decision_maker") or {})
         store = versions.VersionStore(self.kernel_dir)
         current = store.current()
@@ -1171,11 +1176,14 @@ class Kernel:
         role, policy = doc("role", triage.ROLE_DOC), doc("policy", "docs/agents/decision-policy.md")
         if role is None or policy is None:
             return None, "", "当前运行版本里没有分诊 Agent 的角色说明或决定规则，内核没有调用它"
+        project = (a.get("order") or {}).get("desk", "")
+        goal = (projects.goal_of(self, project) or f"（项目 {project} 还没有写目标）") if project else \
+            doc("goal", triage.GOAL_DOC) or "（没有目标文档）"
         ws = Path(a["workspace"]).parent / f"{a['id']}-triage"
         shutil.rmtree(ws, ignore_errors=True)
         (ws / "review").mkdir(parents=True)
         for name, text in (("triage-role.md", role), ("decision-policy.md", policy),
-                           ("goal.md", doc("goal", triage.GOAL_DOC) or "（没有目标文档）"), ("matter.md", matter)):
+                           ("goal.md", goal), ("matter.md", matter)):
             (ws / "review" / name).write_text(text)
         cfg, _ = self._config()
         team = agents.from_config(cfg.agent)
@@ -1190,7 +1198,7 @@ class Kernel:
                                  self.codex_login_dir if program == "codex" else None, self.keychain)
         launcher.prepare_state(inst, (self.kernel_dir,))
         budget = max(self._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
-        prompt = triage.prompt(kind)
+        prompt = triage.prompt(kind, project)
         self.record.event("call_started", a["id"], role=launcher.TRIAGE, adapter=adapter.name,
                           max_budget_usd=str(budget), prompt=brief(prompt))
         started = time.monotonic()
@@ -1211,10 +1219,10 @@ class Kernel:
         self._save(a)
         self.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
                           seconds=round(time.monotonic() - started, 2), output=brief(result.output))
-        answer = ws / "review" / "answer.md"
-        if not answer.is_file():
+        answer = filelock.read_note(ws / "review", "answer.md")  # 不跟着链接走：它写的文字会进记录和评论
+        if not answer:
             return None, policy, f"分诊 Agent 没有写出 answer.md（它最后说：{brief(result.output, 150)}）"
-        return answer.read_text(errors="replace"), policy, ""
+        return answer, policy, ""
 
     def _ask_orchestrator(self, a: dict, cfg: limits.KernelConfig, time_left) -> tuple[dict | None, str]:
         if a.get("kind") == picking.KIND:  # 选活 Run 的下一步由内核定，不问编排方案（ADR-0024）

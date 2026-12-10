@@ -93,9 +93,10 @@ def decision_maker(k) -> decision.DecisionMaker:
     raw = _raw_config(k)
     dm = decision.from_config(raw, k.kernel_dir)
     spec = raw.get("decision_maker") or {}
-    from kernel import triage  # 分诊 Agent（ADR-0022）
+    from kernel import projects, triage  # 分诊 Agent（ADR-0022）
     if isinstance(dm, decision.CommandLineDecisionMaker) and triage.active(spec):
-        return triage.TriageDecisionMaker(k.kernel_dir, spec, lambda a, kind, matter: k._triage(a, kind, matter))
+        return triage.TriageDecisionMaker(k.kernel_dir, spec, lambda a, kind, matter: k._triage(a, kind, matter),
+                                           lambda name: projects.goal_of(k, name))
     return dm
 
 
@@ -482,12 +483,14 @@ def _ask(k, a: dict, question: str) -> str:
     item, desk = desks.order_of(c), desks.of_run(k, a)
     context = f"工作项 {desk.show(item['number'])}" if item else brief(c["request"], 200)
     role = c["history"][-1].get("role", "")
+    from kernel import triage
     landscape, _ = _landscape(desk, a["id"], item["number"] if item else None)
     matter = "\n\n".join([
         "问题类别：Run 中途提问（由内核标明）。",
         f"提问的是：{'动手方' if role == 'implementer' else '把关方' if role == 'reviewer' else role}（第 {a['number']} 次 Run）",
-        f"提问原文：\n{question}",
-        (f"被问的那张单 {desk.show(item['number'])} 的正文原文（锁定的内容）：\n{item.get('title', '')}\n\n{item.get('body', '')}"
+        f"提问原文：\n{triage.said(question)}",
+        (f"被问的那张单 {desk.show(item['number'])} 的正文原文（锁定的内容，“│ ”打头的都是单子里写的）：\n"
+         + triage.quoted(f"{item.get('title', '')}\n\n{item.get('body', '')}")
          if item else f"这次 Run 的需求（没有对应的工作项）：{c['request']}"),
         f"提问的这次 Run：第 {a['number']} 次，{run_state(a)}。",
         _sources_text(desk, item["number"]) if item else "这次 Run 没有对应的工作项，没有来源 Run 和前提。",
@@ -879,14 +882,15 @@ def _op_suggest_label(k, a, op):
         source = filed_by(k, desk.name).get(n) or desk.items.get(n).get("source")
         mine = source == a["id"]
         src = next((o for o in k._attempts() if o["id"] == source), None)
+        from kernel import triage
         landscape, open_items = _landscape(desk, source, n)
         touched = kernel_paths(note)
         reach = kernel_reach(issue.get("body", "")) if desk.is_sia else ""  # #379：正文要求改受保护路径或读内核源码的，提醒决定方
         matter = "\n\n".join([
             "问题类别：批不批（把关方建议把这张后续单标成 ready-for-agent；由内核标明）。",
-            f"被问的那张单 {desk.show(n)} 的标题：{issue.get('title', '')}",
-            f"#{n} 的正文原文：\n{issue.get('body', '')}",
-            f"把关方建议原文：\n{note}",
+            f"被问的那张单 {desk.show(n)} 的标题：{triage.said(issue.get('title', ''))}",
+            f"#{n} 的正文原文（“│ ”打头的都是单子里写的）：\n{triage.quoted(issue.get('body') or '')}",
+            f"把关方建议原文：\n{triage.said(note)}",
             *([f"内核提醒：{reach}。SIA 的实例改不了也读不到这些。"] if reach else []),
             (f"来源 Run 的状态：第 {src['number']} 次 Run（{source}），{run_state(src)}。" if src else
              "来源 Run 的状态：查不到这张单是哪次 Run 提的。")
@@ -898,7 +902,7 @@ def _op_suggest_label(k, a, op):
         applied, dm_note = decision_maker(k).approve(
             "把工作项标成 ready-for-agent", f"{desk.show(n)}：{note}" + (f"\n⚠ 内核提醒：{reach}" if reach else ""),
             key, attempt=a, issue=desk.issue(n), escalate=escalate,
-            screen=f"{issue.get('title', '')}\n{note}", matter=matter, open_items=open_items,
+            screen=f"{issue.get('title', '')}\n{note}\n{issue.get('body') or ''}", matter=matter, open_items=open_items,
             ref="" if desk.is_sia else desk.show(n))
         _once(k, a, "trace", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
         if applied:
