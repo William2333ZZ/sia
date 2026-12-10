@@ -429,9 +429,11 @@ class Kernel:
         self.record.event("triage_corrected", None, number=number, agree=agree, note=text)
         return EXIT_OK, f"已把分诊第 {number} 件改记为{'一致' if agree else '不一致'}（`sia triage` 里标着更正过）。"
 
-    def overrule(self, number: int, text: str) -> tuple[int, str]:
+    def overrule(self, number: int | str, text: str) -> tuple[int, str]:
         """决定方的 `sia overrule <编号> "原因"`：改判分诊 Agent 直接定了的一件（ADR-0022）。
+        编号是分诊记录的；项目自己队列的单也可以写 console#3，指它最近直接定了、还没改判的那一件。
         它批准的：撤下批准、去掉 ready-for-agent；它不批的：批准并锁定。都在单上留言。"""
+        from kernel import triage
         text = (text or "").strip()
         try:
             dm = workflow_host.decision_maker(self)
@@ -439,32 +441,45 @@ class Kernel:
                 raise Refused("分诊 Agent 现在没开，没有可以改判的。")
             if not text:
                 raise Refused("没有改判：请写上原因（会写成工作项上的评论）。")
+            if isinstance(number, str):
+                mine = [r for r in dm.records() if r.get("ref") == number
+                        and (r.get("final") or {}).get("by") == "triage" and not r.get("overruled")]
+                if not mine:
+                    raise Refused(f"{number} 没有分诊 Agent 直接定了、还没改判的决定（`sia inbox` 末尾有一览）。")
+                number = mine[-1]["number"]
             rec = next((r for r in dm.records() if r["number"] == number), None)
             if rec is None or (rec.get("final") or {}).get("by") != "triage":
                 raise Refused(f"没有分诊 Agent 直接定了的第 {number} 件（`sia inbox` 末尾有一览）。")
             if rec.get("overruled"):
                 raise Refused(f"第 {number} 件已经改判过了。")
-            if rec["kind"] != "approval" or not rec.get("issue"):
+            if rec["kind"] != "approval" or not triage.issue_text(rec):
                 raise Refused(f"第 {number} 件是对提问的回答，已经交给实例用了，改判不了；"
                               "要改方向请在那张工作项上另提要求。")
-            n, desk = rec["issue"], desks.sia(self)
-            gh = desk.gh
+            # 项目的单：认分诊定它的那时候的仓库（和 desks.of_run 一样），登记之后改指到别处也不会动错单。
+            desk = desks.Desk(self, name=rec["project"], repo=rec["repo"]) if rec.get("ref") else desks.sia(self)
+            n, gh = desk.number(rec), desk.gh
             issue = gh.get_issue(n)
             if rec["final"]["decision"] == "approve":
                 desk.items.set_approved(n, False)
-                gh.remove_label(n, workflow_host.READY)
-                gh.comment(n, f"决定方改判：撤下分诊 Agent 的批准。原因：{text}")
-                done = f"#{n} 的批准已撤下。"
+                done = f"{desk.show(n)} 的批准已撤下。"
+                try:
+                    gh.remove_label(n, workflow_host.READY)
+                    gh.comment(n, f"决定方改判：撤下分诊 Agent 的批准。原因：{text}")
+                except desks.NotPrivate as e:  # 项目仓库这会儿不许写：批准已经撤了，不会派
+                    done += f"标签和留言没写上：{e}"
             else:
+                if not desk.is_sia and desks.named(self, desk.name).repo.lower() != desk.repo.lower():
+                    raise Refused(f"{desk.show(n)} 在 {desk.repo}，项目 {desk.name} 现在的队列不在那里，没有改判。")
                 if issue is None or issue["state"] != "open":
-                    raise Refused(f"#{n} 已经关掉了：请先在 GitHub 上重开它，再用 `sia approve {n}` 批准。")
+                    again = n if desk.is_sia else desk.show(n)
+                    raise Refused(f"{desk.show(n)} 已经关掉了：请先在 GitHub 上重开它，再用 `sia approve {again}` 批准。")
                 workflow_host.approve_and_lock(desk, n, "决定方改判分诊 Agent 的不批", rec["attempt"], note=text)
                 gh.comment(n, f"决定方改判：批准（分诊 Agent 原来不批）。原因：{text}")
-                done = f"#{n} 已批准并锁定。"
+                done = f"{desk.show(n)} 已批准并锁定。"
         except (limits.ConfigError, Refused) as e:
             return EXIT_REFUSED, str(e)
         dm.update(number, overruled={"note": text, "at": records_now()})
-        self.record.event("triage_overruled", rec["attempt"], number=number, issue=n, note=text)
+        self.record.event("triage_overruled", rec["attempt"], number=number, **desk.ref(n), note=text)
         return EXIT_OK, f"已改判第 {number} 件：{done}"
 
     def reply(self, number: int, kind: str, text: str) -> tuple[int, str]:
@@ -646,8 +661,9 @@ class Kernel:
     def status(self) -> tuple[int, str]:
         self._recover()
         attempts = self._attempts()
-        from kernel import projects
+        from kernel import projects, triage
         queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
+                                      triage.status_line(self),
                                       keeper.status_line(self)) if x)
         if not attempts:
             return EXIT_OK, "\n\n".join(x for x in ("还没有任何尝试。", queue, self._gates_text()) if x).strip()

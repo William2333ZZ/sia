@@ -46,6 +46,18 @@ def _order(text: str):
     return n if name == desks.SIA else f"{name}#{n}"
 
 
+def _overruled(text: str):
+    """改判的编号：1 是分诊记录的编号，console#3 是项目自己队列的单。"""
+    return int(text) if text.isdecimal() else _project_order(text)
+
+
+def _project_order(text: str) -> str:
+    order = _order(text)
+    if isinstance(order, int):  # #3、sia#3：SIA 的单照旧按分诊记录的编号改判，不猜
+        raise argparse.ArgumentTypeError(f"{text} 认不出：SIA 的单请写分诊记录的编号（sia inbox 末尾的一览里）")
+    return order
+
+
 def main(argv: list[str]) -> int:
     kernels.hand_over(argv)  # 入口不是当前内核时，整条命令交给当前内核执行（不返回）
     p = argparse.ArgumentParser(prog="sia", description=__doc__,
@@ -85,7 +97,7 @@ def main(argv: list[str]) -> int:
     st.add_argument("verdict", choices=("agree", "disagree"), help="改记为一致 / 不一致")
     st.add_argument("text", nargs="?", default="", help="更正的原因")
     so = sub.add_parser("overrule", help="改判分诊 Agent 直接定了的一件")
-    so.add_argument("number", type=int, help="分诊 Agent 的编号（sia inbox 末尾的一览里）")
+    so.add_argument("number", type=_overruled, help="分诊 Agent 的编号（sia inbox 末尾的一览里）；项目的单可以写 console#3")
     so.add_argument("text", nargs="?", default="", help="改判的原因")
     sub.add_parser("claude-login", help="用户本人运行一次：给 SIA 的 Claude 实例存一个专用长期登录")
     sk = sub.add_parser("switch-kernel", help="换内核（决定方用；能滚动就不停工，否则排空）")

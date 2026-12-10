@@ -91,3 +91,16 @@ SIA 自己写了决定规则（docs/agents/decision-policy.md，规则 A–M）�
   （正式运行 #382、#402 两例误拦）。
 - `sia triage-note <编号> agree|disagree "原因"`：决定方更正某一件的对照结果（例如 reject 后另开替代单、其实决定一样），
   统计以更正为准并标明更正过。
+
+## 附：外部项目的后续单
+
+有自己队列的项目（ADR-0027），它的 Run 提的后续单原来一律交给人。用户 2026-12-10 要求也放给分诊 Agent，
+所以加一个开关 `decision_maker.triage.projects`，off / shadow / on，默认 off，整个主目录一个，不分项目：
+
+- `off`：和以前一样，给建议、由人决定；`shadow`：也由人决定，`sia triage` 里项目的单独数；
+- `on`：和 SIA 自己的单同一套规则。`labels` 也得是 on 才直接生效；上面写死上交的照样上交。
+- 只写一个字符串（`"triage": "on"`）不算打开它：得明写 `projects`。
+- 记下建议那一刻是 shadow 的，之后改成 on 也不会自己生效，仍由人决定。
+- 项目 Run 中途的提问、不是后续单的新单，哪一档都由人决定。
+- 分诊记录里写 `ref: "console#3"`、`project`、`repo`，`issue` 是空的；改判可以写 `sia overrule console#3 "原因"`，
+  动的是分诊定它那时候的仓库。

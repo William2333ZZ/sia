@@ -890,7 +890,8 @@ def _op_suggest_label(k, a, op):
         applied, dm_note = decision_maker(k).approve(
             "把工作项标成 ready-for-agent", f"{desk.show(n)}：{note}" + (f"\n⚠ 内核提醒：{reach}" if reach else ""),
             key, attempt=a, issue=desk.issue(n), escalate=escalate,
-            screen=f"{issue.get('title', '')}\n{note}", matter=matter, open_items=open_items)
+            screen=f"{issue.get('title', '')}\n{note}", matter=matter, open_items=open_items,
+            ref="" if desk.is_sia else desk.show(n))
         _once(k, a, "trace", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
         if applied:
             dm = decision_maker(k)

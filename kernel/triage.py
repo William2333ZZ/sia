@@ -21,6 +21,12 @@ on 档下，这些由内核写死、一律上交给人（不由规则文档决�
 - 这次 Run 已经让分诊 Agent 答到上限的（decision_maker.max_per_run，默认 10）；
 - 没有决定规则或角色说明的。
 
+有自己队列的外部项目（ADR-0027）另有一个开关 triage.projects，同样三档、默认 off，只管项目 Run 提的后续单批不批：
+- off：给建议（labels 开着时），一律由人决定；
+- shadow：一样由人决定，`sia triage` 里把项目的单独数；
+- on：和 SIA 自己的单同一套规则——labels 也得是 on 才直接生效，上面写死上交的照样上交。
+项目 Run 中途的提问，不管哪一档都由人决定。
+
 分诊 Agent 和这次 Run 的动手方、把关方不同席：独立会话，只看内核递进去的材料（角色说明、决定规则、目标、
 这件事的材料），只能写自己的一个空目录，碰不到实现区和审查副本。它的用量记在这次 Run 上。
 每个决定（分诊 Agent 的，和决定方在待办里答的）都由内核写成工作项上的一条评论，留痕（kernel/workflow_host.py）。
@@ -41,17 +47,46 @@ CATEGORY = {"approval": "labels", "question": "questions"}  # 记录里的 kind 
 
 
 def modes(spec: dict) -> dict[str, str]:
-    """{"labels": 档, "questions": 档}；配置写错时返回 None 值，由 decision.from_config 报错。"""
+    """{"labels": 档, "questions": 档, "projects": 档}；配置写错时返回 None 值，由 decision.from_config 报错。
+    只写一个字符串的只管前两类：要让外部项目的单直接生效，得明写 projects。"""
     raw = spec.get("triage", "off")
     if isinstance(raw, str):
-        return {"labels": raw, "questions": raw}
+        return {"labels": raw, "questions": raw, "projects": "off"}
     if isinstance(raw, dict):
-        return {"labels": raw.get("labels", "off"), "questions": raw.get("questions", "off")}
-    return {"labels": None, "questions": None}
+        return {key: raw.get(key, "off") for key in ("labels", "questions", "projects")}
+    return {"labels": None, "questions": None, "projects": None}
 
 
 def active(spec: dict) -> bool:
-    return any(m in ("shadow", "on") for m in modes(spec).values())
+    return any(modes(spec)[key] in ("shadow", "on") for key in CATEGORY.values())
+
+
+def issue_text(rec: dict) -> str:
+    """分诊记录里那张单的编号：SIA 的 #2，项目的 console#2；不是单就是空串。"""
+    return f"#{rec['issue']}" if rec.get("issue") else rec.get("ref") or ""
+
+
+def status_line(k) -> str:
+    """`sia status` 里的一行：外部项目的后续单交给分诊 Agent 到哪一档，直接定了哪些。没开 projects 就是空串。"""
+    from kernel import desks, workflow_host
+    try:
+        dm = workflow_host.decision_maker(k)
+    except ConfigError:
+        return ""  # 配置写错了，别处会说
+    if not isinstance(dm, TriageDecisionMaker) or dm.modes["projects"] == "off":
+        return ""
+    names = "、".join(d.name for d in desks.own_queues(k)) or "现在没有有自己队列的项目"
+    live = dm.modes["projects"] == "on" and dm.modes["labels"] == "on"
+    line = f"外部项目（{names}）的后续单：分诊 Agent 是 {dm.modes['projects']} 档，" + (
+        "它的决定直接生效，写死上交的除外。" if live else
+        "只给建议，由你决定。" if dm.modes["projects"] == "shadow" else
+        f"但 SIA 自己的后续单（labels）是 {dm.modes['labels']} 档，所以现在还是由你决定。")
+    auto = [r for r in dm.records() if r.get("project") and (r.get("final") or {}).get("by") == "triage"]
+    if auto:
+        line += f"它直接定了 {len(auto)} 件，最近的：" + "、".join(
+            f"【分诊 {r['number']}】{issue_text(r)} {DECISION_PLAIN[r['final']['decision']]}"
+            + ("（你已改判）" if r.get("overruled") else "") for r in auto[-5:]) + "。"
+    return line
 LABEL_APPROVAL = "把工作项标成 ready-for-agent"
 DEFAULT_MAX_PER_RUN = 10
 DOC_LIMIT_CHARS = 60_000
@@ -234,19 +269,25 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
     # ------------------------------------------------------------ 分诊
 
     def _propose(self, kind: str, matter: str, screen: str, key: str, attempt: dict | None,
-                 issue: int | None, escalate: str, open_items: dict | None = None) -> dict:
+                 issue: int | None, escalate: str, open_items: dict | None = None, ref: str = "") -> dict:
         """让分诊 Agent 给出决定并记下（每件事只问一次）。返回记录。"""
         rec = self.record_for(key)
         if rec:
             return rec
         aid = attempt["id"] if attempt else key.split(":")[0]
-        if attempt is not None and attempt.get("order"):  # 判断依据都是 SIA 的目标和规则，不适用于项目（ADR-0027）
-            escalate = f"{attempt['order']['desk']} 项目的事，一律由人决定"
+        order = attempt.get("order") if attempt is not None else None  # 有自己队列的项目（ADR-0027）
+        mode = self.modes["projects"]
+        if order and (kind != "approval" or mode == "off"):
+            escalate = f"{order['desk']} 项目的事，一律由人决定"
         hits = screen_hits(screen)
         hit = hits[0]["category"] if hits else ""
         entry = {"key": key, "attempt": aid, "kind": kind, "issue": issue, "mode": self.modes[CATEGORY[kind]],
                  "matter": matter[:3000], "proposal": None, "screen_hits": hits,
                  "human_only": escalate or (f"{HUMAN_CATEGORIES[hit]}，这类由人决定" if hit else "")}
+        if order and mode != "off":
+            entry.update(project=order["desk"], repo=order["repo"], **({"ref": ref} if ref else {}))
+            if mode != "on":  # 写进记录，不靠现在的档位：之后改成 on、或换回旧 Kernel，这一件也不会自己生效
+                entry["human_only"] = entry["human_only"] or f"{order['desk']} 项目的后续单现在只给建议，由人决定"
         cap = self.spec.get("max_per_run", DEFAULT_MAX_PER_RUN)
         used = sum(1 for i in self.records() if i.get("attempt") == aid and "raw" in i)
         if used >= cap:
@@ -276,7 +317,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         """on 档下这件事由分诊 Agent 的决定直接生效。"""
         p = rec.get("proposal")
         return self.modes[CATEGORY[rec["kind"]]] == "on" and bool(p) and p["decision"] != "escalate" \
-            and not rec.get("human_only")
+            and not rec.get("human_only") and (not rec.get("project") or self.modes["projects"] == "on")
 
     def _note(self, rec: dict) -> str:
         p = rec.get("proposal")
@@ -305,7 +346,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
 
     def approve(self, what: str, content: str, key: str, attempt: dict | None = None,
                 issue: int | None = None, escalate: str = "", screen: str = "",
-                matter: str = "", open_items: dict | None = None) -> tuple[bool, str]:
+                matter: str = "", open_items: dict | None = None, ref: str = "") -> tuple[bool, str]:
         fields = {"what": what, "content": content, "attempt": key.split(":")[0], "issue": issue}
         # 只管把关方的 ready-for-agent 建议；选活的草稿（picking.APPROVAL_WHAT）、规格、任务单都照旧只进决定方的待办。
         if what == LABEL_APPROVAL and attempt is not None and self.modes["labels"] in ("shadow", "on") \
@@ -314,7 +355,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
             if rec and (rec.get("final") or {}).get("by") == "triage":
                 return rec["final"]["decision"] == "approve", rec["final"]["note"]
             rec = self._propose("approval", matter or f"{what}\n\n{content}", screen or content, key, attempt,
-                                issue, escalate, open_items)
+                                issue, escalate, open_items, ref)
             if self._auto(rec):
                 p = rec["proposal"]
                 self.update(rec["number"], final={"by": "triage", "decision": p["decision"], "note": p["note"],
@@ -358,7 +399,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
             lines += ["", f"分诊 Agent 直接决定了的（最近 {min(len(auto), 10)} 件；不同意可以改判："
                           "sia overrule <编号> \"原因\"）："]
             for r in auto[-10:]:
-                lines.append(f"【分诊 {r['number']}】{r['proposal']['decision_text']}："
+                lines.append(f"【分诊 {r['number']}】{r['ref'] + ' ' if r.get('ref') else ''}{r['proposal']['decision_text']}："
                              f"{brief(r['matter'].splitlines()[0] if r['matter'] else '', 80)}"
                              f"（尝试 {r['attempt']}；{r['proposal']['rule']}）")
         return "\n".join(lines).rstrip()
@@ -369,7 +410,12 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         questions = [r for r in recs if r["kind"] == "question"]
         lines = [f"分诊 Agent：批不批后续单（labels）现在是 {self.modes['labels']} 档，"
                  f"Run 中途提问（questions）现在是 {self.modes['questions']} 档。一致率按两类分开算。"]
-        lines += ["", f"批不批后续单（labels）："] + self._stats_labels(labels)
+        if self.modes["projects"] == "off":
+            lines += ["", f"批不批后续单（labels）："] + self._stats_labels(labels)
+        else:  # 项目的批准记录没有 SIA 的编号
+            lines += ["", f"批不批后续单（labels），SIA 自己的："] + self._stats_labels([r for r in labels if r.get("issue")])
+            lines += ["", f"批不批后续单，外部项目的（projects，现在是 {self.modes['projects']} 档）："] \
+                + self._stats_labels([r for r in labels if not r.get("issue")])
         lines += ["", f"Run 中途提问（questions）："] + self._stats_questions(questions)
         return "\n".join(lines)
 
@@ -387,7 +433,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         if not missing:
             return []
         return ["  说缺材料的（缺什么）："] + [
-            f"  【分诊 {r['number']}】{'#' + str(r['issue']) + ' ' if r.get('issue') else ''}"
+            f"  【分诊 {r['number']}】{issue_text(r) + ' ' if issue_text(r) else ''}"
             f"{brief(r['proposal']['missing'], 120)}" for r in missing[-10:]]
 
     def _stats_labels(self, recs: list[dict]) -> list[str]:
@@ -407,7 +453,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         if differ:
             lines.append("  不一致的：")
             for r in differ:
-                lines.append(f"  【分诊 {r['number']}】{'#' + str(r['issue']) + ' ' if r.get('issue') else ''}"
+                lines.append(f"  【分诊 {r['number']}】{issue_text(r) + ' ' if issue_text(r) else ''}"
                              f"它：{r['proposal']['decision_text']}（{r['proposal']['rule']}）；"
                              f"你：{DECISION_PLAIN[r['final']['decision']]}"
                              + (f"（{brief(r['final']['note'], 100)}）" if r['final'].get('note') else "")
@@ -435,7 +481,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
             return []
         lines = [f"  字面筛查命中（共 {len(hit)} 件，最近 10 件；命中的词和所在的句子）："]
         for r in hit[-10:]:
-            lines += [f"  【分诊 {r['number']}】{'#' + str(r['issue']) + ' ' if r.get('issue') else ''}"
+            lines += [f"  【分诊 {r['number']}】{issue_text(r) + ' ' if issue_text(r) else ''}"
                       f"「{h['word']}」（{h['category']}）：{h['sentence']}" for h in r["screen_hits"]]
         return lines
 
