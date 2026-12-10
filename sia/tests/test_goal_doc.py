@@ -1,5 +1,6 @@
 """docs/goal.md 的“用户的原话”必须与决定方给的原话逐字一致；选活规矩文档必须存在。"""
 
+import re
 from pathlib import Path
 import unittest
 
@@ -12,6 +13,7 @@ QUOTES = [
     "我建议你再想想，可以懂技术来帮助部门设计流程，也可以不懂技术",
     "或者我制作成 产线，来产出结果，产线上 1 是流程 2 是智能体？",
     "你暂时不要做其他的吧，你先自举起来",
+    "自我迭代就应该一直运行对吧",
 ]
 
 
@@ -19,7 +21,7 @@ class GoalDoc(unittest.TestCase):
     def test_quotes_verbatim(self):
         text = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
         section = text.partition("## 一、用户的原话")[2].partition("\n## ")[0]
-        found = [ln[2:].strip().strip("“”") for ln in section.splitlines() if ln.startswith("- ")]
+        found = [re.sub(r"（\d{4}-\d{2}-\d{2}）$", "", ln[2:].strip()).strip("“”") for ln in section.splitlines() if ln.startswith("- ")]
         self.assertEqual(found, QUOTES)
 
     def test_other_sections_and_appendix(self):
