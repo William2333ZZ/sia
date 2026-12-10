@@ -176,7 +176,7 @@ def waiting_for_a_person(k) -> bool:
 
 # ====================================================================== 什么时候起选活 Run
 
-def maybe_start(k, cfg, gh, dm, taken) -> dict | None:
+def maybe_start(k, cfg, desk, dm, taken) -> dict | None:
     """派活进程在"有空工位、这一轮没有可派的工作项"时来问：该选活就建好一次选活 Run 交回去（由它开总控进程）。
     taken：已有尝试在做（或停在半路）的工作项。"""
     from kernel.supervisor import PENDING
@@ -191,10 +191,10 @@ def maybe_start(k, cfg, gh, dm, taken) -> dict | None:
     if waiting_on_runs(attempts):
         return None  # 上一轮说在等这些进行中的 Run：它们都结束之前不再起新一轮，结束后自动再起
     try:
-        issues = gh.list_issues()
+        issues = desk.gh.list_issues()
     except ConfigError:
         return None  # GitHub 连不上：这一轮不选，派活进程下一轮再来问
-    approvals = desks.sia(k).items.load()
+    approvals = desk.items.load()
     if any(i["state"] == "open" and approvals.get(str(i["number"]), {}).get("approved")
            and i["number"] not in taken for i in issues):
         return None  # 有已批准的真实工作项排着（包括被依赖挡住的）：先做它们
@@ -546,7 +546,8 @@ def _op_intake(k, a: dict, op: dict):
         raise workflow_host.OpError("只有选活 Run 能让内核收 Order 草稿")
     once = lambda name, fn: workflow_host._once(k, a, name, fn)  # noqa: E731
     s, _ = settings(workflow_host._raw_config(k))
-    gh, dm = desks.sia(k).gh, workflow_host.decision_maker(k)
+    desk, dm = desks.sia(k), workflow_host.decision_maker(k)
+    gh = desk.gh
     p = a.setdefault("picking", {})
     drafts = once("drafts", lambda: _read_drafts(Path(a["workspace"]) / "review", s.max_drafts))
     results = p["results"] = [{"draft": d["name"]} for d in drafts]
@@ -641,7 +642,7 @@ def _op_intake(k, a: dict, op: dict):
             why = ""
         if once(f"auto:{i}", lambda: not why):
             auto_done += 1
-            once(f"approved:{i}", lambda: _approve(k, gh, a, n, "选活自动批准（内核配置 picking.auto_approve）", True))
+            once(f"approved:{i}", lambda: _approve(k, desk, a, n, "选活自动批准（内核配置 picking.auto_approve）", True))
             results[i].update(outcome="auto_approved", reason="")
             continue
         # 进决定方的待办，这次 Run 不等：答复由派活进程接（catch_up）。假决定方当场作答，就当场办完。
@@ -652,25 +653,25 @@ def _op_intake(k, a: dict, op: dict):
                                   + f"\n{body}", results[i]["key"])
         except decision.Waiting:
             continue
-        once(f"verdict:{i}", lambda: _apply_verdict(k, gh, a, results[i], ok, note))
+        once(f"verdict:{i}", lambda: _apply_verdict(k, desk, a, results[i], ok, note))
         results[i].update(outcome="approved" if ok else "rejected", reason=note)
     p["qualified"] = sum(1 for r in results if r.get("issue"))
     return _settle(k, a, ok=True)
 
 
-def _apply_verdict(k, gh, a: dict, r: dict, ok: bool, note: str) -> None:
+def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str) -> None:
     if ok:
         from kernel import keeper
         # 看护 Agent 代批的（ADR-0026）：锁定时核对还是它筛查过的那一份，不是就抛 ItemChanged。
         # 它的理由是实例写的字，不写进锁定的正文（动手方照正文做）：锁定的就是筛查过的那一份，一字不多。
         by_keeper = keeper.screened(k, r.get("key"))
-        _approve(k, gh, a, r["issue"], "看护 Agent 代批选活提出的工作项" if by_keeper else "决定方批准选活提出的工作项",
+        _approve(k, desk, a, r["issue"], "看护 Agent 代批选活提出的工作项" if by_keeper else "决定方批准选活提出的工作项",
                  False, "" if by_keeper else note, expect=by_keeper)
     else:
-        gh.close(r["issue"], f"决定方没有批准这张选活提出的工作项：{note}")
+        desk.gh.close(r["issue"], f"决定方没有批准这张选活提出的工作项：{note}")
 
 
-def catch_up(k, gh, dm) -> int:
+def catch_up(k, desk, dm) -> int:
     """派活进程每一轮来问：之前选活留在决定方待办里的草稿，答复了的照办（批准的锁定、派出去；不批准的关掉）。
     选活 Run 早已收尾，这里只改它记录里那一张的结局。返回办了几张。"""
     done = 0
@@ -684,7 +685,7 @@ def catch_up(k, gh, dm) -> int:
                 continue
             try:
                 ok, note = dm.approve(APPROVAL_WHAT, f"#{r['issue']} {r.get('title', '')}", r["key"])
-                _apply_verdict(k, gh, a, r, ok, note)
+                _apply_verdict(k, desk, a, r, ok, note)
             except workflow_host.ItemChanged as e:
                 # 看护 Agent 代批之后这张单被改过：不锁、不派，换一个待办编号重新请决定方批准（带着现在的内容）。
                 r["key"] = f"{r['key']}:changed"
@@ -692,7 +693,7 @@ def catch_up(k, gh, dm) -> int:
                 k.record.event("order_changed_after_screening", a["id"], issue=r["issue"])
                 changed = True
                 try:
-                    now_ = gh.get_issue(r["issue"]) or {}
+                    now_ = desk.gh.get_issue(r["issue"]) or {}
                     dm.approve(APPROVAL_WHAT, f"#{r['issue']} {now_.get('title', '')}\n为什么要你批准：{e}。\n"
                                               f"\n{now_.get('body', '')}", r["key"])
                 except (decision.Waiting, ConfigError):
@@ -709,11 +710,11 @@ def catch_up(k, gh, dm) -> int:
     return done
 
 
-def _approve(k, gh, a: dict, n: int, why: str, auto: bool, note: str = "", expect: str | None = None) -> None:
-    workflow_host.approve_and_lock(desks.sia(k, gh), n, why, a["id"], note=note, expect=expect)
+def _approve(k, desk, a: dict, n: int, why: str, auto: bool, note: str = "", expect: str | None = None) -> None:
+    workflow_host.approve_and_lock(desk, n, why, a["id"], note=note, expect=expect)
     if auto:
         k.record.event("order_auto_approved", a["id"], issue=n)
-        gh.comment(n, "内核按配置自动批准了这张选活提出的工作项（内容不涉及" + MUST_BE_A_PERSON + "）。")
+        desk.gh.comment(n, "内核按配置自动批准了这张选活提出的工作项（内容不涉及" + MUST_BE_A_PERSON + "）。")
 
 
 def _known_titles(k, gh, a: dict) -> dict[str, str]:

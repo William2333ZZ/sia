@@ -200,8 +200,8 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
 
 
 def _approve_and_lock(k, gh, n: int, *args, **kw) -> None:
-    """旧入口，只给现有测试用：SIA 那张桌子的 approve_and_lock。"""
-    approve_and_lock(desks.sia(k, gh), n, *args, **kw)
+    """旧入口，只给现有测试用：SIA 那张桌子的 approve_and_lock（给的 gh 不用）。"""
+    approve_and_lock(desks.sia(k), n, *args, **kw)
 
 
 def approve(k, numbers: list[int]) -> tuple[bool, str]:
@@ -1082,8 +1082,8 @@ def take_next(desk: desks.Desk, taken=()) -> dict | None:
 
 
 def next_item(k, gh, taken=()) -> dict | None:
-    """旧入口，只给现有测试用：SIA 那张桌子的 take_next。"""
-    return take_next(desks.sia(k, gh), taken)
+    """旧入口，只给现有测试用：SIA 那张桌子的 take_next（给的 gh 不用）。"""
+    return take_next(desks.sia(k), taken)
 
 
 def unfinished(a: dict) -> bool:
@@ -1281,7 +1281,8 @@ def serve(k) -> tuple[int, str]:
     from kernel import supervisor as S  # 避免循环导入
     try:
         cfg, adapter = k._config()
-        gh, dm = desks.sia(k).gh, decision_maker(k)
+        desk, dm = desks.sia(k), decision_maker(k)
+        _ = desk.gh  # 配置写错了在这里就拒绝
         k._lock()
     except (ConfigError, S.Refused) as e:
         k.record.event("start_refused", None, request="持续运行", reason=str(e))
@@ -1295,7 +1296,7 @@ def serve(k) -> tuple[int, str]:
         except S.Refused as e:
             return S.EXIT_REFUSED, str(e)
         try:
-            item = take_next(desks.sia(k, gh))
+            item = take_next(desk)
         except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）
             so_far = ([("这一轮完成：" + "、".join(f"#{n}" for n in done))] if done else []) + \
                      ([("这一轮没做成：" + "、".join(f"#{n}" for n in failed))] if failed else [])
