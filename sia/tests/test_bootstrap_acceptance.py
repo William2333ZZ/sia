@@ -191,13 +191,20 @@ class BootstrapAcceptance(unittest.TestCase):
             self.assertIn(k, self.now("B3.7"))
         self.assertIn("4 条（28.6%）", self.now("B2.9"))
         c1 = TEXT.split("**现在（C1）", 1)[1].split("**最小判据", 1)[0]
-        for k in ("满足", "2026-12-10", "第 172 次 Run", "#402", "第 174 次 Run", "第 133 版", "决定方（人的代理）", "只给建议", "没有开自动批准"):
+        for k in ("不满足", "#415", "#420", "手动", "2026-12-10", "第 172 次 Run", "#402", "第 174 次 Run", "第 133 版", "决定方（人的代理）", "只给建议", "没有开自动批准"):
             self.assertIn(k, c1)
+        self.assertTrue(c1.startswith("：不满足"))
         # 条件文字不动：B3.4、B3.7 的标题与“怎么查”仍在
         self.assertIn("每次最多 3 张", TEXT)
         self.assertIn("认定：这张单的记录里有“选活 Run 提出”", TEXT)
         goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
         self.assertIn("2026-12-10）：第一次闭环发生（#402）", goal)
+
+    def test_goal_appendix_case_count(self):
+        goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
+        self.assertNotIn("只有这一次真实案例", goal)
+        for k in ("#402", "#415", "#420", "第 164 次 Run 没交草稿"):
+            self.assertIn(k, goal)
 
     def test_b2_10_how_to_check_matches_check(self):
         """B2.10“怎么查”与检查一致：按 B2.9 标准查新数据内容，读不到上一轮条数报不满足。"""
