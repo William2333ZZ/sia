@@ -48,6 +48,7 @@ LSOF = "/usr/sbin/lsof"  # 查谁开着一个文件（硬停机用它找占着 s
 JOB_ENV = ("PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
            "http_proxy", "https_proxy", "all_proxy", "no_proxy")
 TERM_WAIT_SECONDS = 5
+START_WAIT_SECONDS = 5  # 重新启动的派活进程，几秒之内退出算“起不来”
 PROGRAM_FILES = ("__init__.py", "__main__.py", "logic.py")
 
 
@@ -73,6 +74,7 @@ class Paths:
         self.dispatcher_log = self.dir / "dispatcher.log"
         self.crash = self.dir / "last-crash"  # 上一次“看护自己出错”的那句话：同一个错只告警一次
         self.last_stop = self.dir / "last-stop.json"  # 最近一次停机的时刻：resume 撤标记时留下，看护 Agent 读
+        self.restarted = None  # 这一次检查里重新启动的派活进程
         self.stopped = self.dir / "stopped"  # 硬停机留下的标记：有它在，看护不回退、不重启任何东西
 
 
@@ -259,6 +261,7 @@ def apply_restart(p: Paths, kernel: str) -> bool:
         proc = subprocess.Popen([sys.executable, str(p.store / kernel / "bin" / "sia"), "--home", str(p.home), "serve"],
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                                 cwd=str(p.home))
+    p.restarted = proc
     if p.stopped.exists():
         end_processes([proc.pid], [proc.pid])
         try:
@@ -267,6 +270,21 @@ def apply_restart(p: Paths, kernel: str) -> bool:
             pass
         return False
     return True
+
+
+def why_it_left(p: Paths) -> str:
+    """刚从退回的那一份启动的派活进程，几秒之内就自己退出了的话：它最后说的话（例如内核配置写错，拒绝启动）。"""
+    if p.restarted is None:
+        return ""
+    try:
+        p.restarted.wait(timeout=START_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return ""
+    try:
+        said = p.dispatcher_log.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        said = ""
+    return said[-500:] or f"退出码 {p.restarted.returncode}，什么也没说"
 
 
 def apply_alert(p: Paths, text: str) -> None:
@@ -321,6 +339,9 @@ def cmd_tick(p: Paths) -> int:
                          else "刚把派活启动起来就看到“已停”标记（有人停了机）：把它结束了，不重启")
             elif a["do"] == "alert":
                 text = a["if_not_restarted"] if restarted is False and a.get("if_not_restarted") else a["text"]
+                left = why_it_left(p) if restarted else ""
+                if left:
+                    text += f"\n\n**但重新启动的派活进程马上又退出了，现在没有人在派活。** 它说：{left}"
                 apply_alert(p, text)
                 _say(p, text)
         if go:

@@ -48,6 +48,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
     if not seats.claim(k, attempt_id):
         from kernel.supervisor import EXIT_PAUSED
         return EXIT_PAUSED  # 已经另起了一个总控：什么都不动
+    k.follow_last_good = True
     cfg, adapter = k._config()
     a = k._attempt(attempt_id)
     k.record.event("worker_code", attempt_id, kernel=a.get("kernel"), code=str(REPO))
@@ -101,6 +102,7 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         return S.EXIT_REFUSED, str(e)
     k.record.event("serve_started", None, parallel=cfg.parallel_attempts)
     out = _pool(k, cfg, desk, dm, resume=[], resident=not until_idle)
+    InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)  # 正常停下：不留心跳。崩掉、被杀时走不到这里，文件留着给看护程序看
     return out
 
@@ -139,6 +141,7 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
     for a in ready:  # 决定方敲的 `sia resume`（SIA 没在运行时）：和运行中敲的记同一种事件
         k.record.event("resume_requested", a["id"], by="decision_maker")
     out = _pool(k, cfg, None, dm, resume=[a["id"] for a in ready])
+    InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)
     return out
 
@@ -158,12 +161,12 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         k.record.event("workers_adopted", None, attempts=sorted(adopted))
     touched: list[str] = list(adopted)
     stopping = False
-    team = agents.from_config(cfg.agent)
+    conf = InUse(k, cfg)
     approvals = desks.sia(k).items.file
     next_look, seen_approvals, github_error = 0.0, None, ""
     idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
-    config_stamp = _stamp(k.config_file)
     drain_told = login_told = False
+    told_waiting = ""  # 换 Kernel 在等配置改好：说过是哪一份了
     held = 0  # 按席位派时：上一圈有几次 Run 占着席位
     keeping = keeper.Watch(k)  # 看护 Agent（ADR-0026）：没开时每一圈只问一句，什么都不做
     while True:
@@ -172,8 +175,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             if proc.poll() is not None:
                 del workers[attempt_id]
                 next_look = 0.0  # 工位空出来了：马上看有没有下一项
-                if team.assigned:
-                    _never_taken_over(k, attempt_id)
+                _never_taken_over(k, attempt_id)
         for attempt_id, pid in list(adopted.items()):
             # 等它的总控进程退出才算空出来：尝试记成"已完成"之后它还要收尾工作项（关 issue），
             # 早放手会让同一项被再派一次。
@@ -196,16 +198,8 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             time.sleep(POLL_SECONDS)
             continue
         # 改了内核配置（工位、并行数、上限）：派新 Run 前重读，已在跑的 Run 不受影响（#88）。
-        stamp_now = _stamp(k.config_file)
-        if stamp_now != config_stamp:
-            config_stamp = stamp_now
-            try:
-                cfg, team = k._config()
-            except limits.ConfigError as e:
-                k.record.event("config_reload_failed", None, reason=str(e)[:300])
-                dm.report(f"内核配置改坏了，派活进程继续按改之前的配置派活：{e}")
-            else:
-                k.record.event("config_reloaded", None, parallel=cfg.parallel_attempts)
+        conf.refresh(dm)
+        cfg, team = conf.cfg, conf.team
         # 换内核（#88）：排空时不派新的；排空到底就换上；当前那份和自己不同就换成它（正在跑的工位由新进程接管）。
         if desk is not None:  # 只在派新活的 serve 里换；`sia resume` 只续做点名的那几次
             if kernels.draining(k):
@@ -215,7 +209,14 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                     drain_told = True
                     k.record.event("kernel_draining", None, running=sorted([*workers, *adopted]))
             target = kernels.should_reexec(k)
-            if target is not None and all(_taken_over(k, i, p) for i, p in workers.items()):
+            if target is not None and conf.why_not():
+                # 配置坏着时不换：换上的那一份（可能是更早的）要按真的那份配置启动，会起不来，SIA 就没人派活了。
+                if told_waiting != target.name:
+                    told_waiting = target.name
+                    k.record.event("kernel_switch_waiting", None, kernel=target.name, why=conf.why_not()[:300])
+                    dm.report(f"要换成 Kernel {target.name}，但现在换上去会起不来，SIA 先不换、照常派活；"
+                              f"改好之后自动换上。原因：{conf.why_not()}")
+            elif target is not None and all(_taken_over(k, i, p) for i, p in workers.items()):
                 kernels.reexec(k, target, "rolling")
         if desk is not None and kernels.draining(k):
             time.sleep(POLL_SECONDS * 2)
@@ -231,9 +232,12 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 next_look = 0.0  # 席位空出来了（也可能是等总控接手等过了时限）
             held = len(room.runs)
 
-        def launch(attempt_id: str, action: str, seat: int) -> None:
-            workers[attempt_id] = _spawn(k, attempt_id, action, room.sit(attempt_id, seat))
-            touched.append(attempt_id)
+        def launch(attempt_id: str, action: str, seat: int) -> bool:
+            sat, token = room.sit(attempt_id, seat)
+            if sat:
+                workers[attempt_id] = _spawn(k, attempt_id, action, token)
+                touched.append(attempt_id)
+            return sat
 
         # 先接着做停下的（决定方答完了的；以及 `sia resume` 点名的）。
         for a in attempts:
@@ -247,9 +251,8 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 seat = room.resume_seat(a)
                 if seat is None:
                     continue  # 它那个 Agency 的席位都有人：等空出来
-                if a["id"] in resume:
+                if launch(a["id"], "resume", seat) and a["id"] in resume:
                     resume.remove(a["id"])
-                launch(a["id"], "resume", seat)
         started = False
         stamp = approvals.stat().st_mtime_ns if approvals.exists() else None
         if stamp != seen_approvals:  # 决定方在运行期间批准了新的工作项（#39）
@@ -264,7 +267,11 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         login_ok = True
         if desk is not None and not room.full and look:
             # 派新 Run 前的登录自检（#22）：登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。
-            login_ok, why, restored = login_check.gate(k, k._config()[1])
+            # 配置之外的毛病（Codex 登录没了、技能副本被改过）也在这里查：新起的总控一定起不来，一样不派。
+            why, restored = conf.why_not_start(), False
+            login_ok = not why
+            if login_ok:
+                login_ok, why, restored = login_check.gate(k, team)
             if not login_ok and not login_told:
                 login_told = True
                 dm.report(why)
@@ -286,14 +293,15 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             seat = room.resume_seat(k._attempt(aid))
             if seat is None:
                 continue
-            launch(aid, "resume", seat)
-            _take_request(k, aid)
+            if launch(aid, "resume", seat):
+                _take_request(k, aid)
         can_start = False
         if desk is not None:
             # 因套餐撞限停下的 Run（#38）：到恢复时间就接着做（同一次、同一会话）。还在撞限会再停下等。
+            # 开工时还没按席位派、没赶上分席位的 Run：有席位了就接着做（ADR-0027）。
             for a in k._attempts():
                 wait = a.get("plan_wait") or {}
-                if a["status"] == "stopped" and a.get("stop_kind") == "plan" \
+                if a["status"] == "stopped" and a.get("stop_kind") in ("plan", seats.STOP_KIND) \
                         and wait.get("until", 0) <= time.time() and a["id"] not in workers and a["id"] not in adopted:
                     seat = room.resume_seat(a)
                     if seat is not None:
@@ -333,15 +341,15 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
                 if a is not None:
                     kernels.stamp(k, a)
-                    launch(a["id"], "start", room.new_seat(seats.SIA, closed))
-                    started = True
+                    started = launch(a["id"], "start", room.new_seat(seats.SIA, closed)) \
+                        or _wait_for_a_seat(k, a["id"])
                     next_look = 0.0
             if item is not None:
                 k.record.event("work_picked", None, issue=item["number"])
                 a = k._new_attempt(f"#{item['number']} {item['title']}", cfg, item)
                 kernels.stamp(k, a)
-                launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed))
-                started = True
+                started = launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
+                    or _wait_for_a_seat(k, a["id"])
                 next_look = 0.0  # 可能还有空工位：接着看下一项
         # 看护 Agent：到了间隔、有新的事可看才另开一个进程跑一轮；不占工位，出什么错都不影响这里。
         kept = keeping.tick(cfg, {*workers, *adopted}) if desk is not None else ""
@@ -363,11 +371,90 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
     return _report(k, dm, touched, serving=desk is not None, stopped=stopping)
 
 
+class InUse:
+    """派活进程正在用的那一份内核配置：最近一次读得通、查得过的。派活期间一直存在 k.last_good_config：
+    运行中把配置改坏了，这个进程和它起的总控都读那一份，改好了马上又读真的（Kernel.config_file 每次现判）。"""
+
+    def __init__(self, k, cfg) -> None:
+        self.k, self.bad = k, ""  # bad：真的那份现在坏在哪
+        self.cfg, self.team = cfg, agents.from_config(cfg.agent)
+        k.last_good_config.unlink(missing_ok=True)  # 上一个派活进程意外退出时留下的
+        k.follow_last_good = True
+        self.stamp = None
+        for _ in range(3):  # 开头查过的那份和存下的要是同一份：读的当口又被改了就重来
+            try:
+                stamp, text, cfg, team = self._read()
+            except Exception:  # noqa: BLE001 —— 刚被改坏：先按启动时的派，下一圈 refresh 会说
+                return
+            if stamp == _stamp(k.real_config):
+                self.stamp, self.cfg, self.team = stamp, cfg, team
+                self._keep(text)
+                return
+
+    def _read(self):
+        """真的那一份：（改动时刻, 原文, 读出来的配置, 工位）。坏的就抛。"""
+        k = self.k
+        k.follow_last_good = False
+        try:
+            return _stamp(k.real_config), k.real_config.read_text(), *k._config()
+        finally:
+            k.follow_last_good = True
+
+    def _keep(self, text: str) -> None:
+        try:
+            self.k.last_good_config.parent.mkdir(parents=True, exist_ok=True)
+            filelock.replace_text(self.k.last_good_config, text)
+        except OSError as e:  # 存不下（盘满）不该拖垮派活
+            self.k.record.event("config_not_kept", None, error=str(e)[:200])
+
+    def refresh(self, dm) -> None:
+        stamp = _stamp(self.k.real_config)
+        if stamp == self.stamp:
+            return
+        k = self.k
+        try:
+            _, text, cfg, team = self._read()
+        except Exception as e:  # noqa: BLE001 —— 配置改成什么样都不许拖垮派活
+            self.stamp, self.bad = stamp, str(e) or type(e).__name__
+            k.record.event("config_reload_failed", None, reason=self.bad[:300])
+            dm.report(f"内核配置改坏了，派活进程继续按改之前的配置派活：{self.bad}")
+        else:
+            self.stamp, self.bad, self.cfg, self.team = stamp, "", cfg, team
+            self._keep(text)
+            k.record.event("config_reloaded", None, parallel=cfg.parallel_attempts)
+
+    def why_not_start(self) -> str:
+        """现在新起的总控起不起得来：起不来的原因（配置改坏不算，它们读最近一次好的那份）。"""
+        try:
+            self.k._config()
+        except limits.ConfigError as e:
+            return str(e)
+        return ""
+
+    def why_not(self) -> str:
+        """现在从头启动一个派活进程起不起得来（它只读真的那份配置）。"""
+        return self.bad or self.why_not_start()
+
+    @staticmethod
+    def over(k) -> None:
+        k.follow_last_good = False
+        k.last_good_config.unlink(missing_ok=True)
+
+
 def _never_taken_over(k, attempt_id: str) -> None:
     """总控进程还没接手就退出了（例如配置在这期间被改坏）：按叫停收尾，现场保留。"""
     a = k._attempt(attempt_id)
     if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
         k._finish(a, "stopped", "这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。")
+
+
+def _wait_for_a_seat(k, attempt_id: str) -> bool:
+    """新开工的 Run 没坐下（席位刚被占了）：停下等，有席位就自动接着做。"""
+    a = k._attempt(attempt_id)
+    if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
+        a["stop_kind"] = seats.STOP_KIND
+        k._finish(a, "stopped", seats.STOP_REASON)
+    return False
 
 
 def _requests_file(k) -> Path:
