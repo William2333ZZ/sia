@@ -26,6 +26,20 @@ class ProductVocabulary(unittest.TestCase):
         definitions = parse_definitions("**Line**:\n一条线。\n")
         self.assertNotIn("Agency", definitions)
 
+    def test_seat_layout_matches_decider_facts(self):
+        text = (Path(__file__).resolve().parents[2] / "GLOSSARY.md").read_text(
+            encoding="utf-8")
+        section = text.partition("## 产品词汇\n")[2]
+        self.assertTrue(section)
+        current_line = section.partition("### 当前的 Line")[2]
+        self.assertTrue(current_line)
+        current_line = re.split(r"^#", current_line, maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertNotIn("Capacity 4", current_line)
+        seat = parse_definitions(section)["席位（seat）"]
+        for needle in ("slots", "7", "Codex"):
+            self.assertIn(needle, seat)
+        self.assertIn("0027-agencies-and-seats.md", text)
+
     def test_terms_and_existing_names(self):
         glossary = Path(__file__).resolve().parents[2] / "GLOSSARY.md"
         section = glossary.read_text(encoding="utf-8").partition("## 产品词汇\n")[2]

@@ -116,9 +116,9 @@ An Agency runs Lines on the Kernel. A Line is a chain of Stations joined by a Wo
 
 **Agency**：整个部门，即 **SIA** 本身。ADR-0027（多 Agency 与席位）之后有扩展用法：一个 Kernel 可以带多个 Agency，每个改进对象（SIA 自己、每个外部项目）各是一个 Agency。来源：用户当初确认的原义是“SIA 自己”；扩展用法是决定方按 ADR-0027 做的，用户还没有对“项目也叫 Agency”表态。
 
-**席位（seat）**：Kernel 里一个可以跑 Run 的位置，带标签（harness、模型、机器、所属 Agency）。在 Kernel 和配置里叫 seat 或 slot。来源：ADR-0027。
+**席位（seat）**：Kernel 里一个可以跑 Run 的位置，带标签（harness、模型、机器、所属 Agency）。在 Kernel 和配置里叫 seat 或 slot。席位数 = 内核配置里的 slots 数 = 同时能跑的 Run 数。Capacity 指某一家套餐的额度，一个席位用一家的 Capacity。2026-12-10 的配置里共 8 个席位（6 个 Claude Code、2 个 Codex），第 3 个席位分给 console 这个 Agency，其余 7 个归 SIA；以内核配置为准。来源：ADR-0027，文件在 docs/adr/0027-agencies-and-seats.md，由决定方经 Kernel 变更合入 master，运行版本较旧时可能看不到。
 
-**产线**：面向用户的界面上，席位这 8 条位置叫“产线”，不叫“席位”。来源：用户 2026-12-10 原话：“我现在需要看一下 产线的进展（不叫席位）”。注意它和上面的 **Line**（一条 Workflow 的流水线定义）是两个东西，容易混：产线是跑 Run 的位置，Line 是流水线的定义。这个区分是**决定方的理解**，等用户确认。
+**产线**：面向用户的界面上，席位这 8 条位置（2026-12-10 的配置：6 个 Claude Code + 2 个 Codex = 8，数字以内核配置为准）叫“产线”，不叫“席位”。来源：用户 2026-12-10 原话：“我现在需要看一下 产线的进展（不叫席位）”。注意它和上面的 **Line**（一条 Workflow 的流水线定义）是两个东西，容易混：产线是跑 Run 的位置，Line 是流水线的定义。这个区分是**决定方的理解**，等用户确认。
 
 **Line**：从 Station 库中选取若干 Station，用 Workflow 连接起来，接收一个 Order 并产出一个 Deliverable。现有的**领域**说明承接哪类工作，Line 说明由哪些 Station 完成工作。
 
@@ -143,7 +143,7 @@ An Agency runs Lines on the Kernel. A Line is a chain of Stations joined by a Wo
 
 **Run**：一个 Order 在一条 Line 上走一遍，现称**尝试**。
 
-**Capacity**：一条 Line 同时能运行的 Run 数量上限，现称**工位数**。
+**Capacity**：一条 Line 同时能运行的 Run 数量上限，现称**工位数**。它说的是某一家套餐的额度，一个席位用一家的 Capacity；席位数见“席位（seat）”词条。
 
 **Line designer**：懂技术或熟悉相关领域的人，负责设计 Station 和 Workflow，并为 Station 配置 Agent。
 
@@ -153,4 +153,4 @@ An Agency runs Lines on the Kernel. A Line is a chain of Stations joined by a Wo
 
 ### 当前的 Line
 
-当前的 Workflow 串起四个 Station，依次为 **Implement → Review → Check → Install**。同一个 Workflow 配置了两组 Agent，形成 **Claude Line**（Capacity 4）和 **Codex Line**（Capacity 2）。
+当前的 Workflow 串起四个 Station，依次为 **Implement → Review → Check → Install**。同一个 Workflow 配置了两组 Agent（Claude Code 和 Codex）。按 2026-12-10 的内核配置共 8 个席位，其中 6 个 Claude Code、2 个 Codex；数字会随配置变，以内核配置为准。
