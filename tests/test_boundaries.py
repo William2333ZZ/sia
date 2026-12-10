@@ -41,6 +41,8 @@ PROCESS_STARTERS = {
     "kernel/github_channel.py": "在沙箱外运行本机已登录的 gh，只操作内核配置里写明的那一个仓库（ADR-0010）",
     "kernel/publish.py": "在内核自己的 kernel/state/publish/repo.git 里运行 git，并向配置里那一个仓库推送、取回发布用的分支"
                          "（ADR-0018）；不碰任何实例的目录",
+    "kernel/projects.py": ("在内核自己的 kernel/state/projects/<名字>/mirror.git 里运行 git（候选先复制进内核的临时目录再存），"
+                           "并向登记的项目仓库取回目标分支、推送 sia/<Run> 分支（ADR-0025）"),
     "kernel/workflow_host.py": "只在内核自己刚复制出来、还没有任何实例碰过的目录里运行 git（建基线、做审查副本），"
                                "不读全局配置，关掉钩子",
     "kernel/kernels.py": "在沙箱外对决定方指定的内核仓库运行 git（取出内核版本存进内核存储），"

@@ -119,17 +119,21 @@ class Items:
     def get(self, n: int) -> dict:
         return self.load().get(str(n), {"approved": False, "lock": None})
 
-    def lock(self, n: int, title: str, body: str, reason: str) -> int:
+    def lock(self, n: int, title: str, body: str, reason: str, project: str | None = None) -> int:
         with filelock.hold(self.lock_file):
-            return self._lock(n, title, body, reason)
+            return self._lock(n, title, body, reason, project)
 
-    def _lock(self, n: int, title: str, body: str, reason: str) -> int:
+    def _lock(self, n: int, title: str, body: str, reason: str, project: str | None = None) -> int:
         data = self.load()
         item = data.setdefault(str(n), {"approved": False, "lock": None})
+        if project is None:
+            project = (item["lock"] or {}).get("project")  # 重新锁定（改正文）不改归属
         version = (item["lock"] or {}).get("version", 0) + 1
         history = (item["lock"] or {}).get("history", [])
         item["lock"] = {"version": version, "title": title, "body": body, "locked_at": now(),
                         "history": history + [{"version": version, "reason": reason, "at": now()}]}
+        if project is not None:  # 指向的外部项目（ADR-0025）：锁定后改标签不改归属
+            item["lock"]["project"] = project
         self._write(data)
         return version
 
@@ -170,7 +174,7 @@ def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None, note: str = 
     if body != issue["body"]:
         gh.edit_body(n, body)
     items = Items(k.kernel_dir)
-    version = items.lock(n, issue["title"], body, why)
+    version = items.lock(n, issue["title"], body, why, label_of_project(issue.get("labels")))
     items.set_approved(n, True)
     k.record.event("item_locked", attempt, issue=n, version=version, reason=why)
     _warn_kernel_reach(k, attempt, n, body, "锁定")
@@ -191,6 +195,16 @@ def approve(k, numbers: list[int]) -> tuple[bool, str]:
         _approve_and_lock(k, gh, n, "决定方批准", None)
         lines.append(f"#{n} 已批准并锁定。")
     return True, "\n".join(lines)
+
+
+def label_of_project(labels) -> str | None:
+    from kernel import projects
+    return projects.label_of(labels)
+
+
+def project_problem(k, item: dict) -> str:
+    from kernel import projects
+    return projects.not_dispatchable(k, item)
 
 
 def lock_problem(k, gh, n: int) -> str:
@@ -257,7 +271,12 @@ def orchestrator_input(a: dict) -> dict:
     if note:  # 合并冲突交回动手方（ADR-0016）：约定的字段不变，只在需求文字后面写明要解决什么
         request = f"{request}\n\n{note}"
         item = {**item, "body": f"{item['body']}\n\n{note}"} if item else None
-    return {"mode": "work", "request": request, "item": item, "history": history}
+    from kernel import projects
+    out = {"mode": "work", "request": request, "item": item, "history": history}
+    project = projects.orchestrator_field(None, a)
+    if project is not None:  # 外部项目的 Run 才有这个键（形状见 ADR-0025 第 2 节）
+        out["project"] = project
+    return out
 
 
 def sanitize_next(a: dict, nxt: dict) -> dict:
@@ -467,7 +486,8 @@ def _runs_in_progress(k) -> str:
         item = o.get("item")
         what = (f"做工作项 #{item['number']}「{brief(item.get('title', ''), 80)}」" if item
                 else "自己选活" if o.get("kind") == "picking" else f"需求「{brief(o.get('request', ''), 80)}」")
-        lines.append(f"- 第 {o['number']} 次 Run（{o['id']}）：{what}，{STATUS_PLAIN.get(o['status'], o['status'])}")
+        where = f"项目 {o['project']['name']}" if o.get("project") else "SIA 自己"
+        lines.append(f"- 第 {o['number']} 次 Run（{o['id']}，{where}）：{what}，{STATUS_PLAIN.get(o['status'], o['status'])}")
     return "\n".join(lines if len(lines) > 1 else lines + ["- （没有）"])
 
 
@@ -837,8 +857,9 @@ def _op_run_checks(k, a, op):
     out = keep.get("output", "")
     tail = out[-PRECHECK_OUTPUT_CHARS:] if len(out) > PRECHECK_OUTPUT_CHARS else out
     summary = failure or "检查通过。"
+    from kernel import projects
     return True, {"passed": not failure, "summary": summary, "output": tail,
-                  "command": " ".join(candidate_checks.CHECK_COMMAND)}, summary
+                  "command": " ".join(projects.check_command(a) or candidate_checks.CHECK_COMMAND)}, summary
 
 
 OPS = {
@@ -991,11 +1012,17 @@ def next_item(k, gh, taken=()) -> dict | None:
             continue
         if FAILED_LABEL in issue["labels"]:
             continue
+        item_project = (rec["lock"] or {}).get("project", label_of_project(issue["labels"]))
+        if project_problem(k, {"project": item_project}):
+            continue  # 指向没登记的项目（或 projects 写错了）：不派，`sia status` 里写明（ADR-0025）
         blockers = [gh.get_issue(b) for b in issue["blocked_by"]]
         if any(b is None or b["state"] != "closed" for b in blockers):
             continue
-        return {"number": issue["number"], "title": rec["lock"]["title"], "body": rec["lock"]["body"],
-                "labels": list(issue["labels"]), "blocked_by": list(issue["blocked_by"])}
+        out = {"number": issue["number"], "title": rec["lock"]["title"], "body": rec["lock"]["body"],
+               "labels": list(issue["labels"]), "blocked_by": list(issue["blocked_by"])}
+        if item_project is not None:
+            out["project"] = item_project
+        return out
     return None
 
 

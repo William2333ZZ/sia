@@ -329,6 +329,16 @@ class Kernel:
                              "开 \"shadow\" 让它只给建议，开 \"on\" 让它的决定直接生效。")
         return EXIT_OK, dm.stats_text()
 
+    def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str) -> tuple[int, str]:
+        """决定方的 `sia project add <名字> <所有者/仓库> --check "<命令>"` / `sia project list`（ADR-0025）。"""
+        from kernel import projects
+        if action == "list":
+            return EXIT_OK, projects.list_text(self)
+        if not (name and repo and check.strip()):
+            return EXIT_REFUSED, "没有登记：要写 `sia project add <名字> <所有者/仓库> --check \"<命令>\"`。"
+        ok, text = projects.add(self, name, repo, check, branch)
+        return (EXIT_OK if ok else EXIT_REFUSED), text
+
     def triage_note(self, number: int, agree: bool, text: str) -> tuple[int, str]:
         """决定方的 `sia triage-note <编号> agree|disagree "原因"`：更正某一件的对照结果，统计以更正为准。"""
         text = (text or "").strip()
@@ -557,7 +567,9 @@ class Kernel:
     def status(self) -> tuple[int, str]:
         self._recover()
         attempts = self._attempts()
-        queue = "\n".join(x for x in (self._queue_text(attempts), picking.status_line(self)) if x)
+        from kernel import projects
+        queue = "\n".join(x for x in (self._queue_text(attempts), picking.status_line(self), projects.status_line(self))
+                          if x)
         if not attempts:
             return EXIT_OK, "\n\n".join(x for x in ("还没有任何尝试。", queue, self._gates_text()) if x).strip()
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。

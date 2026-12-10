@@ -190,7 +190,7 @@ class Materials(Case):
         self.serve_until_idle()
         m = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]["matter"]
         self.assertIn("进行中的 Run（还没结束的，内核记录）：", m)
-        self.assertIn("- 第 1 次 Run（a-0001）：做工作项 #1", m)
+        self.assertIn("- 第 1 次 Run（a-0001，SIA 自己）：做工作项 #1", m)
 
     def serve_until_idle(self):
         self.home.sia("serve", "--until-idle", timeout=300)
