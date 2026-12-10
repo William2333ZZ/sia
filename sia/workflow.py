@@ -118,14 +118,27 @@ ROLE_BRIEF = {n: brief(r) for n, r in ROLES.items()}  # SIA 自己那一份对�
 
 # 带 kernel-line 标签的单（改 kernel/、tests/）：全量测试要 40 分钟上下，装不进单次调用（#610）。只给这类单加；其他单的说明逐字不变。
 KERNEL_LINE_LABEL = "kernel-line"
+# 静态把关收的十五个中文标点（kernel/kernel_line.py 的 ALLOWED_PUNCTUATION）：说明里的名单由这个常量生成，测试钉住两者一致（#624）
+KERNEL_LINE_PUNCTUATION = "、。，：；（）“”‘’—…《》"
+_PUNCT_NAMES = ["顿号", "句号", "逗号", "冒号", "分号", "左圆括号", "右圆括号", "左双引号", "右双引号",
+                "左单引号", "右单引号", "破折号", "省略号", "左书名号", "右书名号"]
+KERNEL_LINE_PUNCT_LIST = "、".join(f"{n}（{c}）" for n, c in zip(_PUNCT_NAMES, KERNEL_LINE_PUNCTUATION))
+KERNEL_LINE_CHAR_RULE = (
+    "静态把关只收这些字符：ASCII 可见字符、换行、中文字（U+4E00–U+9FFF），以及十五个中文标点："
+    + KERNEL_LINE_PUNCT_LIST
+    + "。别的一律拒，例如方头括号、直角引号、全角问号和感叹号、制表符。")
 KERNEL_LINE_TEST_RULE = {
     IMPLEMENTER: """\
 这张单带 kernel-line 标签：交给把关方之前，只跑和你改动有关的测试文件（改了哪个模块跑哪个模块的测试，加上这次新增的测试），不跑全量测试（bin/test）。
-原因：单次调用有 30 分钟上限，Kernel 的全量测试要 40 分钟上下，跑不完，超时整次 Run 作废。全量测试在审查通过之后由内核的候选检查统一跑。""",
+原因：单次调用有 30 分钟上限，Kernel 的全量测试要 40 分钟上下，跑不完，超时整次 Run 作废。全量测试在审查通过之后由内核的候选检查统一跑。
+""" + KERNEL_LINE_CHAR_RULE + """
+新写或改动的每一行都算（代码、注释、字符串、测试都一样）；交给把关方之前，对着差异里新加的行自查一遍，有名单外的字符就改掉。活做完才被静态把关拒，整次 Run 作废。""",
     REVIEWER: """\
 这张单带 kernel-line 标签：审查时只跑和改动有关的测试文件（改了哪个模块跑哪个模块的测试，加上这次新增的测试），并在报告里写明跑了哪些、没跑哪些。
 不跑全量测试（bin/test），也不在基线上跑全量做对比；全量测试在审查通过之后由内核的候选检查统一跑。
-原因：单次调用有 30 分钟上限，Kernel 的全量测试要 40 分钟上下，跑不完，超时整次 Run 作废。""",
+原因：单次调用有 30 分钟上限，Kernel 的全量测试要 40 分钟上下，跑不完，超时整次 Run 作废。
+""" + KERNEL_LINE_CHAR_RULE + """
+审查时查差异里新加的行有没有名单外的字符，有就退回，不要放到静态把关才发现。""",
 }
 
 

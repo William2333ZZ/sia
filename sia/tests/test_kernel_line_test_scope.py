@@ -1,4 +1,6 @@
 """#610：kernel-line 的单，动手方和把关方的说明里写明只跑相关测试；其他单不出现。"""
+import importlib.util
+import pathlib
 import unittest
 
 from sia import workflow
@@ -59,6 +61,46 @@ class KernelLineTestScope(unittest.TestCase):
             for p in (first, review):
                 self.assertNotIn(MARK, p)
                 self.assertNotIn(WHY, p)
+
+
+class KernelLineCharRule(unittest.TestCase):
+    """#624：静态把关收哪些字符，写进两个角色的说明；名单和 kernel/kernel_line.py 一致。"""
+
+    def test_list_matches_kernel_constant(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        self.assertEqual(len(workflow.KERNEL_LINE_PUNCTUATION), 15)
+        self.assertEqual(len(workflow._PUNCT_NAMES), 15)
+        # 基线里 ADR 写明了这十五个字符；有 kernel/kernel_line.py 时再直接对常量
+        adr = next((root / "docs/adr").glob("0023-*.md")).read_text(encoding="utf-8")
+        self.assertIn("（" + workflow.KERNEL_LINE_PUNCTUATION + "）", adr)
+        src = root / "kernel" / "kernel_line.py"
+        if src.exists():
+            spec = importlib.util.spec_from_file_location("kernel_line_for_624", src)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            self.assertEqual(set(mod.ALLOWED_PUNCTUATION), set(workflow.KERNEL_LINE_PUNCTUATION))
+
+    def test_implementer_brief(self):
+        p = implementer_prompt(item(["kernel-line"]))
+        for c in workflow.KERNEL_LINE_PUNCTUATION:
+            self.assertIn(c, p)
+        for n in workflow._PUNCT_NAMES:
+            self.assertIn(n, p)
+        for w in ("方头括号", "直角引号", "全角问号和感叹号", "制表符", "别的一律拒", "每一行都算", "自查"):
+            self.assertIn(w, p)
+
+    def test_reviewer_brief(self):
+        p = reviewer_prompt(item(["kernel-line"]))
+        for c in workflow.KERNEL_LINE_PUNCTUATION:
+            self.assertIn(c, p)
+        for w in ("方头括号", "直角引号", "新加的行", "名单外的字符", "退回"):
+            self.assertIn(w, p)
+
+    def test_other_items_do_not_get_char_rule(self):
+        for it in (None, item([]), item(["bug"])):
+            for p in (implementer_prompt(it), reviewer_prompt(it)):
+                self.assertNotIn("静态把关只收", p)
+                self.assertNotIn("方头括号", p)
 
 
 if __name__ == "__main__":
