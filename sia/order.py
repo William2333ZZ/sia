@@ -58,9 +58,6 @@ NO_SERVES = "no_serves"  # 选活来源没写 serves，或写的编号在验收�
 SERVES_VOID = "serves_void"  # serves 指向已作废的条件
 EMPTY_OUT_OF_SCOPE = "empty_out_of_scope"  # 选活来源的 out_of_scope 为空
 GOAL_TEXT_MISMATCH = "goal_text_mismatch"  # raw_request 没照抄 goal.md 那一条的原文
-REAL_ONLY_NOT_B28 = "real_only_not_b28"  # serves 指向“只能靠真实运行满足”的条件，但不是 B2.8
-NO_PICKED_REFERENCE = "no_picked_reference"  # 第二类单要抄进所取的攒着的工作项（references 里带 #编号）
-SECOND_CLASS_SERVES = "B2.8"
 BAD_FORMAT = "bad_format"
 
 # 命令行退出码：Python 自己不会用 3（找不到模块、读不了脚本是 1 或 2），所以 3 只可能是“不能派”。
@@ -150,14 +147,6 @@ def acceptance_conditions(text: str | None = None) -> dict:
         text = ACCEPTANCE_PATH.read_text(encoding="utf-8")
     return {m.group(1): "作废" in m.group(2)
             for m in re.finditer(r"^- \*\*(B\d+\.\d+) ([^*]*)\*\*", text, re.MULTILINE)}
-
-
-def real_run_only_conditions(text: str | None = None) -> set:
-    """验收清单“只能靠真实运行满足的条件”一节里列出的 B 编号（从清单读，不写死）。"""
-    if text is None:
-        text = ACCEPTANCE_PATH.read_text(encoding="utf-8")
-    sec = text.partition("## 只能靠真实运行满足的条件")[2].partition("\n## ")[0]
-    return set(_SERVES.findall(sec))
 
 
 def _norm_ref(ref: str) -> str:
@@ -271,8 +260,7 @@ def known_lines() -> set:
     return set(lines._load_lines())
 
 
-def judge(obj, lines: set | None = None, goal: str | None = None, conditions: dict | None = None,
-          real_only: set | None = None) -> Judgement:
+def judge(obj, lines: set | None = None, goal: str | None = None, conditions: dict | None = None) -> Judgement:
     """给一份 Order 草稿，回答能不能派；不能派时列出每一条原因。lines：现有 Line 的键，不给就读 sia/definitions；
     goal、conditions：goal.md 全文、{条件编号: 是否作废}，不给就读仓库里的 docs。"""
     reasons: list[Reason] = []
@@ -316,14 +304,6 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
             reasons.append(Reason(NO_SERVES, f"serves 写的“{serves.strip()}”在 docs/bootstrap-acceptance.md 里不存在"))
         elif known_c[serves.strip()]:
             reasons.append(Reason(SERVES_VOID, f"serves 写的 {serves.strip()} 已作废，不能再服务它；改写现行条件的编号"))
-        elif serves.strip() in (real_run_only_conditions() if real_only is None else real_only):
-            if serves.strip() != SECOND_CLASS_SERVES:
-                reasons.append(Reason(REAL_ONLY_NOT_B28, f"serves 写的 {serves.strip()} 只能靠真实运行满足，选活的单不为“让它变满足”提；攒着的真实改进（第二类单）只认 {SECOND_CLASS_SERVES}"))
-            else:
-                rl = obj.get("references") if isinstance(obj.get("references"), list) else []
-                if not any(isinstance(r, dict) and isinstance(r.get("ref"), str)
-                           and re.fullmatch(r"#\d+", _norm_ref(r["ref"])) and _is_text(r.get("content")) for r in rl):
-                    reasons.append(Reason(NO_PICKED_REFERENCE, "第二类单要抄进所取的攒着的工作项：references 里至少要有一条带 #编号 的引用（含标题和正文要点）"))
         oos = obj.get("out_of_scope")
         if not (isinstance(oos, list) and any(isinstance(x, str) and x.strip() for x in oos)):
             reasons.append(Reason(EMPTY_OUT_OF_SCOPE, "选活自提的单 out_of_scope 不能为空：写明不在本项内的是什么"))
