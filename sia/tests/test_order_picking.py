@@ -331,6 +331,9 @@ class Docs(unittest.TestCase):
         self.assertIn('{"note"', rule7)
         rule9 = [ln for ln in t.splitlines() if ln.startswith("9. ")][0]
         self.assertIn("最多提 3 张", rule9)
+        ip = [ln for ln in section.splitlines() if ln.startswith("- `planning/in-progress.md`")]
+        self.assertEqual(len(ip), 1)
+        self.assertIn("第 N 次 Run（a-", ip[0])
         for s in ("动到的文件", "最多 3 张", "每类最多 5 条", "2000 字", "只能是 `draft`",
                   "四个键都可省", "写法不对的条目", "（没有）", "第 6 条", "第 7 条"):
             self.assertIn(s, section)
