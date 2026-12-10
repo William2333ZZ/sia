@@ -557,6 +557,15 @@ class ApprovalNoteBecomesPartOfTheItem(Case):
         self.assertIn("选活这一轮自己的说明：越过 p0 的 #61：已并进 #513，在等批准", json.dumps(self.home.inbox()[0], ensure_ascii=False))
 
 
+
+class ProjectRunsInProgress(unittest.TestCase):
+    def test_a_project_run_is_not_listed_as_touching_sias_files(self):
+        """正式运行第 278 次 Run：项目 Run 的实现区拿去和 SIA 的版本比，列出 168 个“动到的文件”。"""
+        line = picking._touched_line(None, {"project": {"name": "console"}, "workspace": "/nonexistent"})
+        self.assertIn("属于外部项目 console", line)
+        self.assertNotIn("动到的文件", line)
+
+
 class WaitingOnRunsInProgress(Case):
     """正式运行 a-0173/a-0175/a-0177：要改的文件被进行中的 Run 占着，这一轮不提——不是空转，不该关闸要人恢复。
     选活实例在 .sia/result.json 里写 {"waiting_on": ["a-0001"]}。"""

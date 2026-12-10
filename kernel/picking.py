@@ -306,14 +306,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     for x in busy[:MAX_LISTED]:
         lines.append(f"- 第 {x['number']} 次 Run（{x['id']}）「{brief(x['request'], 120)}」："
                      f"{STATUS_PLAIN.get(x['status'], x['status'])}")
-        files = _touched(k, x)
-        if files is None:
-            lines.append("  动到的文件：读不出来（当它可能动到任何文件）")
-        elif files:
-            more = f"……共 {len(files)} 个" if len(files) > MAX_TOUCHED_FILES else ""
-            lines.append("  动到的文件：" + "、".join(files[:MAX_TOUCHED_FILES]) + more)
-        else:
-            lines.append("  动到的文件：还没有")
+        lines.append(_touched_line(k, x))
     if not busy:
         lines.append("（没有）")
     (out / "in-progress.md").write_text("\n".join(lines) + "\n")
@@ -343,6 +336,19 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     if not asks:
         lines.append("（没有）")
     (out / "carry-over.md").write_text("\n".join(lines) + "\n")
+
+
+def _touched_line(k, x: dict) -> str:
+    """进行中的 Run 清单里“动到的文件”那一行。"""
+    if x.get("project"):  # 项目 Run 的实现区是项目仓库，不是 SIA：和 SIA 的版本比出来的全是假的（第 278 次 Run）
+        return f"  属于外部项目 {x['project'].get('name')}：改的是项目仓库，不动 SIA 仓库的文件，不用等它"
+    files = _touched(k, x)
+    if files is None:
+        return "  动到的文件：读不出来（当它可能动到任何文件）"
+    if files:
+        more = f"……共 {len(files)} 个" if len(files) > MAX_TOUCHED_FILES else ""
+        return "  动到的文件：" + "、".join(files[:MAX_TOUCHED_FILES]) + more
+    return "  动到的文件：还没有"
 
 
 def _touched(k, x: dict) -> list[str] | None:
