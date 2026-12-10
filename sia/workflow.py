@@ -118,7 +118,7 @@ ROLE_BRIEF = {n: brief(r) for n, r in ROLES.items()}  # SIA 自己那一份对�
 
 # 带 kernel-line 标签的单（改 kernel/、tests/）：全量测试要 40 分钟上下，装不进单次调用（#610）。只给这类单加；其他单的说明逐字不变。
 KERNEL_LINE_LABEL = "kernel-line"
-# 静态把关收的十五个中文标点（kernel/kernel_line.py 的 ALLOWED_PUNCTUATION）：说明里的名单由这个常量生成，测试在有 kernel/kernel_line.py 时钉住两者一致，没有该文件时跳过并写明未比对（#624、#630）
+# 静态把关收的十五个中文标点（kernel/kernel_line.py 的 ALLOWED_PUNCTUATION）：说明里的名单由这个常量生成，测试钉住两者一致（#624）
 KERNEL_LINE_PUNCTUATION = "、。，：；（）“”‘’—…《》"
 _PUNCT_NAMES = ["顿号", "句号", "逗号", "冒号", "分号", "左圆括号", "右圆括号", "左双引号", "右双引号",
                 "左单引号", "右单引号", "破折号", "省略号", "左书名号", "右书名号"]
@@ -127,18 +127,38 @@ KERNEL_LINE_CHAR_RULE = (
     "静态把关只收这些字符：ASCII 可见字符、换行、中文字（U+4E00–U+9FFF），以及十五个中文标点："
     + KERNEL_LINE_PUNCT_LIST
     + "。别的一律拒，例如方头括号、直角引号、全角问号和感叹号、制表符。")
+# 静态把关的其余规矩（kernel/kernel_line.py 的同名常量）：数字放在这里，说明由它们生成；测试钉住数字和说明（#629）
+KERNEL_LINE_MAX_LEADING_SPACES = 40
+KERNEL_LINE_MAX_INNER_SPACES = 4
+KERNEL_LINE_MAX_LINE_CHARS = 160
+KERNEL_LINE_MAX_CHANGED_FILES = 20
+KERNEL_LINE_MAX_DIFF_LINES = 900
+KERNEL_LINE_SHAPE_RULE = f"""\
+静态把关对新写或改动的每一行（kernel/ 和 tests/ 都算，字符串和注释也算）还有这些规矩：
+1. 行首空格最多 {KERNEL_LINE_MAX_LEADING_SPACES} 个，续行也算：续行不要对齐到上一行的括号后面，用多缩进 4 或 8 格的悬挂缩进；嵌套太深就先取个局部变量。
+2. 缩进之外，一行里连着的空格最多 {KERNEL_LINE_MAX_INNER_SPACES} 个：不要用空格对齐注释或等号。
+3. 一行最多 {KERNEL_LINE_MAX_LINE_CHARS} 格，中文字算两格。
+4. 一行只写一条语句，不用分号连写。
+5. 文件：最多改 {KERNEL_LINE_MAX_CHANGED_FILES} 个；不收符号链接、空目录、带可执行权限的文件、文件头的 BOM 和 coding 声明。
+6. 给批准人读的差异总共最多 {KERNEL_LINE_MAX_DIFF_LINES} 行：改动要小。
+7. tests/added/ 下的新测试只能导入标准库、kernel、guard、tests，不用相对导入和 import *。"""
 KERNEL_LINE_TEST_RULE = {
     IMPLEMENTER: """\
 这张单带 kernel-line 标签：交给把关方之前，只跑和你改动有关的测试文件（改了哪个模块跑哪个模块的测试，加上这次新增的测试），不跑全量测试（bin/test）。
 原因：单次调用有 30 分钟上限，Kernel 的全量测试要 40 分钟上下，跑不完，超时整次 Run 作废。全量测试在审查通过之后由内核的候选检查统一跑。
 """ + KERNEL_LINE_CHAR_RULE + """
-新写或改动的每一行都算（代码、注释、字符串、测试都一样）；交给把关方之前，对着差异里新加的行自查一遍，有名单外的字符就改掉。活做完才被静态把关拒，整次 Run 作废。""",
+新写或改动的每一行都算（代码、注释、字符串、测试都一样）；
+交给把关方之前，对着差异里新加的行自查一遍，有名单外的字符就改掉。活做完才被静态把关拒，整次 Run 作废。
+""" + KERNEL_LINE_SHAPE_RULE + """
+自查办法：用一小段 Python 读 git diff 里以 + 开头的行，逐条按上面的字符和格式规矩查一遍再交；有一条不过就改掉。""",
     REVIEWER: """\
 这张单带 kernel-line 标签：审查时只跑和改动有关的测试文件（改了哪个模块跑哪个模块的测试，加上这次新增的测试），并在报告里写明跑了哪些、没跑哪些。
 不跑全量测试（bin/test），也不在基线上跑全量做对比；全量测试在审查通过之后由内核的候选检查统一跑。
 原因：单次调用有 30 分钟上限，Kernel 的全量测试要 40 分钟上下，跑不完，超时整次 Run 作废。
 """ + KERNEL_LINE_CHAR_RULE + """
-审查时查差异里新加的行有没有名单外的字符，有就退回，不要放到静态把关才发现。""",
+审查时查差异里新加的行有没有名单外的字符，有就退回，不要放到静态把关才发现。
+""" + KERNEL_LINE_SHAPE_RULE + """
+审查时逐条查差异里新加的行是否守上面这些规矩，有一条不过就退回。""",
 }
 
 

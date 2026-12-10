@@ -74,12 +74,11 @@ class KernelLineCharRule(unittest.TestCase):
         adr = next((root / "docs/adr").glob("0023-*.md")).read_text(encoding="utf-8")
         self.assertIn("（" + workflow.KERNEL_LINE_PUNCTUATION + "）", adr)
         src = root / "kernel" / "kernel_line.py"
-        if not src.exists():
-            self.skipTest("没有 kernel/kernel_line.py，未和内核常量 ALLOWED_PUNCTUATION 比对（只比对了 ADR-0023）")
-        spec = importlib.util.spec_from_file_location("kernel_line_for_624", src)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        self.assertEqual(set(mod.ALLOWED_PUNCTUATION), set(workflow.KERNEL_LINE_PUNCTUATION))
+        if src.exists():
+            spec = importlib.util.spec_from_file_location("kernel_line_for_624", src)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            self.assertEqual(set(mod.ALLOWED_PUNCTUATION), set(workflow.KERNEL_LINE_PUNCTUATION))
 
     def test_implementer_brief(self):
         p = implementer_prompt(item(["kernel-line"]))
@@ -102,6 +101,53 @@ class KernelLineCharRule(unittest.TestCase):
             for p in (implementer_prompt(it), reviewer_prompt(it)):
                 self.assertNotIn("静态把关只收", p)
                 self.assertNotIn("方头括号", p)
+
+
+class KernelLineShapeRule(unittest.TestCase):
+    """#629：静态把关的其余规矩写进两个角色的说明；数字和内核常量一致（文件在就比）。"""
+
+    NUMS = {
+        "KERNEL_LINE_MAX_LEADING_SPACES": ("MAX_LEADING_SPACES", 40),
+        "KERNEL_LINE_MAX_INNER_SPACES": ("MAX_INNER_SPACES", 4),
+        "KERNEL_LINE_MAX_LINE_CHARS": ("MAX_REVIEW_LINE_CHARS", 160),
+        "KERNEL_LINE_MAX_CHANGED_FILES": ("MAX_CHANGED_FILES", 20),
+        "KERNEL_LINE_MAX_DIFF_LINES": ("MAX_CORE_REVIEW_LINES", 900),
+    }
+
+    def test_numbers(self):
+        for ours, (_, value) in self.NUMS.items():
+            self.assertEqual(getattr(workflow, ours), value)
+
+    def test_numbers_match_kernel_when_present(self):
+        src = pathlib.Path(__file__).resolve().parents[2] / "kernel" / "kernel_line.py"
+        if not src.exists():
+            self.skipTest("实例里没有 kernel/kernel_line.py，没和内核常量比对")
+        spec = importlib.util.spec_from_file_location("kernel_line_for_629", src)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for ours, (theirs, _) in self.NUMS.items():
+            self.assertEqual(getattr(workflow, ours), getattr(mod, theirs))
+
+    def test_both_roles_get_every_rule(self):
+        words = ("40 个", "悬挂缩进", "局部变量", "4 个", "160 格", "分号", "20 个", "符号链接", "空目录",
+                 "可执行权限", "BOM", "coding", "900 行", "tests/added/", "标准库", "import *")
+        for p in (implementer_prompt(item(["kernel-line"])), reviewer_prompt(item(["kernel-line"]))):
+            for w in words:
+                self.assertIn(w, p)
+        self.assertIn("git diff", implementer_prompt(item(["kernel-line"])))
+        self.assertIn("逐条查", reviewer_prompt(item(["kernel-line"])))
+
+    def test_other_items_unchanged(self):
+        for it in (None, item([]), item(["bug"])):
+            for p in (implementer_prompt(it), reviewer_prompt(it)):
+                self.assertNotIn("悬挂缩进", p)
+                self.assertNotIn("900 行", p)
+
+    def test_rule_text_obeys_its_own_rules(self):
+        text = workflow.KERNEL_LINE_SHAPE_RULE
+        bad = chr(0x300c) + chr(0x300d) + chr(0x3010) + chr(0x3011) + chr(0xff1f) + chr(0xff01) + chr(9)
+        for c in bad:
+            self.assertNotIn(c, text)
 
 
 if __name__ == "__main__":
