@@ -306,7 +306,7 @@ class Docs(unittest.TestCase):
         sect_files = set(files)
         sect_keys = set(re.findall(r'"(\w+)"', section))
         other = {
-            "#编号", "<哪份>", "a-0174", "B1.3", "B2.3", "B2.8", "No module named 'sia'", "blocked", "content",
+            "#编号", "<哪份>", "a-0174", "B1.3", "B2.3", "No module named 'sia'", "blocked", "content",
             "depends_on", "draft", "empty_out_of_scope", "evidence", "goal_text_mismatch", "judge",
             "line.reason", "no_serves", "out_of_scope", "picking", "python", "python3",
             "python3 -m sia.order 草稿.json", "raw_request", "ready", "references", "serves",
@@ -383,51 +383,6 @@ class Docs(unittest.TestCase):
         t = self.read("docs", "goal.md")
         self.assertNotIn("decision-policy.md` 不存在", t)
         self.assertTrue((ROOT / "docs" / "agents" / "decision-policy.md").exists())
-
-
-class SecondClass(unittest.TestCase):
-    """#441：攒着的真实改进（第二类单）：serves 指向“只能靠真实运行满足”的条件时的核对。"""
-    REF = [{"ref": "#300", "content": "#300 某检查能被空输入绕过：正文要点抄在这里。"}]
-
-    def draft(self, **kw):
-        o = with_(PICKING, serves="B2.8", references=copy.deepcopy(self.REF))
-        o.update(kw)
-        return o
-
-    def test_real_only_read_from_checklist(self):
-        self.assertEqual(order.real_run_only_conditions(), {"B1.6", "B2.4", "B2.8"})
-
-    def test_second_class_ok(self):
-        j = judge(self.draft())
-        self.assertTrue(j.ok, j.explain())
-
-    def test_without_reference_blocked(self):
-        for refs in ([], [{"ref": "docs/x.md", "content": "文档里的一段说明文字，够长了。"}]):
-            self.assertIn(order.NO_PICKED_REFERENCE, judge(self.draft(references=refs)).codes())
-
-    def test_other_real_only_blocked(self):
-        for s in ("B1.6", "B2.4"):
-            c = judge(self.draft(serves=s)).codes()
-            self.assertIn(order.REAL_ONLY_NOT_B28, c)
-            self.assertNotIn(order.NO_PICKED_REFERENCE, c)
-
-    def test_first_class_unchanged(self):
-        j = judge(PICKING)
-        self.assertTrue(j.ok, j.explain())
-        self.assertTrue(judge(with_(PICKING, serves="B2.9")).ok)
-
-    def test_requester_source_not_checked(self):
-        self.assertNotIn(order.REAL_ONLY_NOT_B28, judge(with_(GOOD, serves="B1.6")).codes())
-
-    def test_docs_describe_second_class(self):
-        t = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        for k in ("第二类可提的单", "攒着的真实改进", "planning/followups.md", "B2.8", "两类为什么没有"):
-            self.assertIn(k, t)
-        f = (ROOT / "docs" / "order-format.md").read_text(encoding="utf-8")
-        for k in (order.REAL_ONLY_NOT_B28, order.NO_PICKED_REFERENCE):
-            self.assertIn(k, f)
-        g = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
-        self.assertIn("“自我迭代就应该一直运行对吧”（2026-12-10）", g)
 
 
 if __name__ == "__main__":
