@@ -69,6 +69,15 @@ class ToolRuleTest(unittest.TestCase):
         with self.assertRaises(target.TargetError):
             target._validate({**target.SIA, "note": note}, "测试")
 
+    def test_optional_string_fields_must_be_strings_when_present(self):
+        from sia import target
+        for key in ("wrapup_extra", "source_close"):
+            for bad in (["x"], None, 3):
+                with self.assertRaises(target.TargetError):
+                    target._validate({**target.SIA, key: bad}, "测试")
+            target._validate({**target.SIA, key: "ok"}, "测试")
+        target._validate({k: v for k, v in target.SIA.items() if k != "wrapup_extra"}, "测试")
+
     def test_both_shipped_targets_declare_it(self):
         from sia import target
         self.assertEqual(target.SIA["note"]["skipped_section"], "没跑什么")

@@ -21,6 +21,7 @@ _PROJECT_KEYS = {"name": str, "repo": str, "branch": str, "check": list, "check_
 _NOTE_KEYS = {"label", "sections", "template", "prompt", "number_section", "skipped_section", "forbid_cost"}
 _STR_KEYS = ("name", "pass_rule", "regress_rule", "work_brief", "review_range", "followup_prefix", "not_adopted",
              "after_land", "pass_next")
+_OPTIONAL_STR_KEYS = ("wrapup_extra", "source_close")  # 可以没有；有就必须是字符串
 
 
 class TargetError(ValueError):
@@ -29,6 +30,7 @@ class TargetError(ValueError):
 
 def _validate(t: dict, where: str) -> dict:
     bad = [k for k in _STR_KEYS if not isinstance(t.get(k), str)]
+    bad += [k for k in _OPTIONAL_STR_KEYS if k in t and not isinstance(t[k], str)]
     for grp in ("intro", "read_first"):
         g = t.get(grp)
         if not (isinstance(g, dict) and all(isinstance(g.get(r), str) for r in ("implementer", "reviewer"))):
