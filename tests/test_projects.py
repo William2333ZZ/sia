@@ -120,6 +120,17 @@ class Registry(Case):
 
 
 class Delivered(Case):
+    def test_the_check_may_stat_its_own_standard_output(self):
+        """正式运行第 277 次 Run：`npm test` 退出码 -6——node 启动时对标准输出做 fstat，而内核把
+        自己目录里的记录文件直接当成了检查进程的标准输出，沙箱不许碰内核目录，fstat 失败，node 直接崩。"""
+        self.home.setup({1: impl_writes({"app.txt": "首页\n"})}, parallel=2)
+        self.seed({"README.md": "前台\n"})
+        self.register(check="python3 -c 'import os; os.fstat(1); os.fstat(2); print(\"看得到\")'")
+        self.file_for()
+        self.serve()
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+
     def test_an_item_lands_in_the_project_repo_and_sia_stays_as_it_was(self):
         self.home.setup({1: impl_writes({"app.txt": "首页\n"})}, parallel=2)
         self.seed({"README.md": "前台\n", ".gitignore": "node_modules/\n"})
