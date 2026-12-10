@@ -540,7 +540,8 @@ def _recover_interrupted(kernel) -> None:
     还有进程在推进的（并行时别的尝试正处在这一步）不算。"""
     from kernel.supervisor import _pid_alive
     for a in kernel._attempts():
-        if (a.get("phase") in ("work", "verify", "check") and a["status"] == "succeeded"
+        if (a.get("kind") != projects.KIND  # 项目 Run 能续做：supervisor._recover 按暂停处理
+                and a.get("phase") in ("work", "verify", "check") and a["status"] == "succeeded"
                 and not _pid_alive(a.get("supervisor_pid"))):
             a["phase"] = "done"
             why = ("这次尝试的活做完了，但内核在检查候选版本之前意外退出，没有换上新版本；"

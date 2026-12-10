@@ -6,12 +6,17 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
+import signal
 import subprocess
 import tempfile
+import time
+import unicodedata
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from kernel import projects, workflow_host
 from kernel.github_channel import FakeGitHub
@@ -34,7 +39,7 @@ class Case(ParallelCase):
     def remote(self, name: str = "front") -> Path:
         return self.project_gh(name)._repo()
 
-    def seed(self, files: dict[str, str], name: str = "front") -> None:
+    def seed(self, files: dict[str, str], name: str = "front", branch: str = "main", links: dict = {}) -> None:
         """项目仓库里已有的内容：一个提交，推到 main。"""
         with tempfile.TemporaryDirectory() as d:
             work = Path(d)
@@ -42,9 +47,11 @@ class Case(ParallelCase):
             for rel, text in files.items():
                 (work / rel).parent.mkdir(parents=True, exist_ok=True)
                 (work / rel).write_text(text)
+            for rel, target in links.items():
+                os.symlink(target, work / rel)
             git(work, "add", "-A")
             git(work, "commit", "-q", "-m", "项目原有的")
-            git(work, "push", "-q", str(self.remote(name)), "HEAD:refs/heads/main")
+            git(work, "push", "-q", str(self.remote(name)), f"HEAD:refs/heads/{branch}")
 
     def files_on_main(self, name: str = "front") -> dict[str, str]:
         repo = self.remote(name)
@@ -337,7 +344,7 @@ class GitLayer(unittest.TestCase):
         theirs = self.tree({"a": "b\n"}, links={"l": "nope", "d/b": "..", "abs": "/etc/hosts"})
         final, conflicts = projects.merge_trees(self.repo, base, ours, theirs)
         self.assertEqual((conflicts, final), ([], theirs))
-        self.assertEqual(projects.shape_problems(self.repo, base, ours), "", "基点里本来就有的链接不算候选加的")
+        self.assertIn("符号链接（abs、d/b）", projects.shape_problems(self.repo, base, ours), "查整棵树，不只查改动")
 
     def test_unsafe_paths_in_a_tree_are_refused(self):
         blob = projects._git(self.repo, "hash-object", "-w", "--stdin", stdin="x").strip()
@@ -378,10 +385,151 @@ class GitLayer(unittest.TestCase):
         self.assertIn("只许登记一个名字", problem)
 
 
+    # ==== 第二轮审查（探针 review-projects2/probe1.py、probe2.py）
+    def plumb(self, *entries) -> str:
+        """用 git 管道直接拼一棵树：(模式, 内容, 名字)；在 APFS 上落不出来的名字也拼得出。"""
+        data = b""
+        for mode, content, name in entries:
+            sha = projects._git(self.repo, "hash-object", "-w", "--stdin", stdin=content).strip()
+            data += f"{mode} blob {sha}\t".encode() + name + b"\0"
+        return projects._git(self.repo, "mktree", "-z", stdin=data).strip()
+
+    # ---- 1：落树写不到目标目录之外
+    def test_export_never_writes_through_a_link_of_the_same_name(self):
+        for first, second in ((b"Link", b"link"), (unicodedata.normalize("NFC", "é").encode(),
+                                                   unicodedata.normalize("NFD", "é").encode())):
+            victim = self.d / "victim"
+            victim.write_text("原样")
+            link = ("120000", str(victim).encode(), first)
+            tree = self.plumb(link, ("100644", b"PWNED", second))
+            with self.assertRaises(projects.BadTree):
+                self.export(tree)
+            self.assertEqual(victim.read_text(), "原样")
+            self.assertIn("互相覆盖", projects.shape_problems(self.repo, self.plumb(link), tree))
+
+    def test_a_file_is_only_ever_created_never_written_over(self):
+        root = self.d / "place"
+        root.mkdir()
+        victim = self.d / "victim"
+        victim.write_text("原样")
+        os.symlink(victim, root / "a")
+        for mode in ("100644", "120000"):
+            with self.assertRaises(FileExistsError):
+                projects._place(root / "a", os.path.realpath(root), "a", mode, b"PWNED")
+        self.assertEqual(victim.read_text(), "原样")
+
+    def test_which_paths_collide(self):
+        self.assertEqual(projects.collisions(["a/x", "a/y", "b", "ab"]), [])
+        self.assertEqual(projects.collisions(["Dir/a", "dir/b"]), ["Dir", "dir"])
+        self.assertEqual(projects.collisions(["a", "a/b"]), ["a"])
+        self.assertEqual(projects.collisions(["a", "a"]), ["a"])
+
+    # ---- 2：推出去的树里改动的每个路径，把关方的审查副本里都有
+    def test_every_changed_path_is_in_the_review_copy(self):
+        ws = self.d / "ws"
+        impl = ws / "impl"
+        (ws / "review").mkdir(parents=True)
+        impl.mkdir()
+        k = KernelStub(self.d / "kernel")
+        a = {"id": "a-0001", "kind": "project", "workspace": str(ws), "item": None, "request": "x", "history": []}
+        workflow_host.ensure_workspace(k, a)
+        before = workflow_host.impl_digest(a, impl)
+        for rel in ("a.txt", "__pycache__/m.pyc", "x.pyc", "d/.DS_Store", "fake-calls.jsonl", "d/.sia/n", "d/.GIT/c"):
+            (impl / rel).parent.mkdir(parents=True, exist_ok=True)
+            (impl / rel).write_text("x")
+            if "/.sia/" not in rel and "/.GIT/" not in rel:
+                after = workflow_host.impl_digest(a, impl)
+                self.assertNotEqual(after, before, f"{rel} 变了，指纹要跟着变")
+                before = after
+        copy = workflow_host.build_review_copy(k, a)
+        pushed = set(self.ls(projects.stage(self.repo, impl)))
+        self.assertEqual(pushed, {"a.txt", "__pycache__/m.pyc", "x.pyc", "d/.DS_Store", "fake-calls.jsonl"})
+        self.assertEqual({p for p in pushed if not (copy / p).is_file()}, set())
+
+    # ---- 6：不是 UTF-8 的路径：明确失败，写明哪个
+    def test_a_path_that_is_not_utf8_is_a_bad_tree_with_its_name(self):
+        tree = self.plumb(("100644", b"x", b"bad\xff"), ("100644", b"y", b"ok"))
+        src = self.dir({"ok": "y2"})
+        self.assertIn("ok", self.ls(projects.stage(self.repo, src, tree)))  # 删掉它的候选存得成
+        self.assertEqual(projects.tree_problems(self.repo, tree), "")
+        if os.uname().sysname == "Darwin":
+            with self.assertRaisesRegex(projects.BadTree, r"bad\\xff.*落不了盘"):
+                self.export(tree)
+
+    def test_a_link_that_cannot_be_made_is_a_bad_tree(self):
+        with self.assertRaisesRegex(projects.BadTree, "l 落不了盘"):
+            self.export(self.plumb(("120000", b"x" * 5000, b"l")))
+
+    # ---- 7：管道、套接字跳过
+    def test_pipes_are_skipped(self):
+        src = self.dir({"a": "1", "d/b": "2"})
+        os.mkfifo(src / "pipe")
+        os.mkfifo(src / "d" / "pipe")
+        self.assertEqual(set(self.ls(projects.stage(self.repo, src))), {"a", "d/b"})
+        impl = self.dir({"old": "x", ".git/config": "c"}, links={"gone": "nowhere"})
+        projects._fill(impl, src)
+        self.assertEqual(sorted(p.relative_to(impl).as_posix() for p in impl.rglob("*")),
+                         [".git", ".git/config", "a", "d", "d/b"])
+
+    # ---- 8：只改大小写的改名
+    def test_a_rename_that_only_changes_case_is_kept(self):
+        base = self.tree({"Foo": "1", "Dir/x": "1"})
+        out = self.export(base)
+        os.rename(out / "Foo", out / "foo")
+        os.rename(out / "Dir", out / "dir")
+        tree = projects.stage(self.repo, out, base)
+        self.assertEqual(set(self.ls(tree)), {"foo", "dir/x"})
+        self.assertEqual(projects.shape_problems(self.repo, base, tree), "")
+
+    # ---- 9：批量存，不复制被忽略的目录
+    def test_staging_many_files_takes_few_git_calls_and_skips_ignored_directories(self):
+        src = self.dir({**{f"d/f{i}": str(i) for i in range(300)}, '"quoted"': "q", "a\nb": "n", "-dash": "d",
+                        ":(top)x/y": "m", ".gitignore": "node_modules/\n", "d/node_modules/m.js": "m"})
+        os.chmod(src / "d" / "node_modules" / "m.js", 0)  # 复制它就会报错
+        with mock.patch.object(projects.subprocess, "run", wraps=subprocess.run) as run:
+            tree = projects.stage(self.repo, src)
+        self.assertLess(run.call_count, 15)
+        self.assertEqual(len(self.ls(tree)), 305)
+        self.assertFalse(any("node_modules" in p for p in self.ls(tree)))
+
+    # ---- 10：交回到一半死掉，不丢动手方的改动
+    def test_a_hand_back_that_dies_half_way_is_done_again(self):
+        k = KernelStub(self.d / "kernel")
+        p = projects.Project("front", "o/r", "main", ("true",))
+        repo = projects._mirror(k, p)
+        base = projects.stage(repo, self.dir({"README": "r"}))
+        head = projects._git(repo, "commit-tree", base, stdin="x").strip()
+        impl = self.dir({"README": "r", "mine.txt": "动手方的"})
+        a = {"id": "a-0001", "kind": "project", "workspace": str(self.d / "work" / "a-0001"), "phase": "project_land",
+             "item": None, "request": "x", "history": [1], "project": {
+                 "name": "front", "repo": "o/r", "branch": "main", "check": ["true"], "base_commit": None,
+                 "candidate_tree": "t"}}
+        before = json.dumps(a)
+        with mock.patch.object(projects, "_fill", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            projects._hand_back(k, a, head, "说明", content_dir=impl)
+        self.assertEqual((json.dumps(a), k.saved), (before, None), "内容没放好就不许记成已经交回")
+        projects._hand_back(k, a, head, "说明", content_dir=impl)
+        ws = Path(k.saved["workspace"])
+        self.assertEqual((ws / "impl" / "mine.txt").read_text(), "动手方的")
+        self.assertEqual((k.saved["phase"], k.saved["merge_rounds"], k.saved["history"]), ("work", 1, []))
+        self.assertTrue((ws / "impl" / ".git").is_dir())
+        self.assertFalse((workflow_host._baseline_dir(k, a) / "mine.txt").exists())
+
+
 class KernelStub:
     def __init__(self, d: Path, stop: bool = False):
         self.keychain, self.kernel_dir, self.config_file, self.stop = True, d, d / "config.json", stop
-        self.finished = None
+        self.finished = self.saved = None
+        self.cleared = 0
+        self._on_signal = signal.SIG_DFL
+        self.record = mock.Mock()
+
+    def _clear_stop(self):
+        self.cleared += 1
+
+    def _save(self, a):
+        self.saved = json.loads(json.dumps(a))
 
     def _stop_requested(self):
         return self.stop
@@ -418,7 +566,146 @@ class Gates(unittest.TestCase):
         self.assertEqual((code, k.finished[0]), (sv.EXIT_PAUSED, "stopped"))
 
 
+    def test_waiting_for_the_landing_lock_gives_way_to_a_stop(self):
+        k = KernelStub(self.d)
+        a = {"id": "a-0001", "project": {"name": "front"}, "status": "succeeded"}
+        f = self.d / "state" / "projects" / "front" / "land.lock"
+        f.parent.mkdir(parents=True)
+        with open(f, "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            k.record.event.side_effect = lambda *x, **y: setattr(k, "stop", True)  # 记下"在排队"之后叫停
+            with projects._landing(k, a) as turn:
+                self.assertFalse(turn)
+        self.assertEqual(k.saved["status"], "running", "等锁的 Run 叫停要认得到")
+
+    # ---- 11：检查这一段不清叫停的标记，处理完才清
+    def test_the_checks_do_not_swallow_a_stop(self):
+        from kernel import candidate_checks, supervisor as sv
+        k = KernelStub(self.d)
+        a = {"id": "a-0001", "number": 1, "request": "x", "status": "running", "active_seconds": 0.0, "calls": [],
+             "workspace": "/x", "project": {"name": "front"}}
+        cfg = mock.Mock()
+        cfg.limits.per_attempt_seconds = 100
+        with mock.patch.object(candidate_checks, "run", return_value=("finished", "")):
+            self.assertEqual(projects._checks(k, a, cfg, sv, self.d), ("finished", ""))
+        self.assertEqual(k.cleared, 0)
+        projects._pause(k, a, sv, sv.STOPPED_REASON)
+        self.assertEqual(k.cleared, 1)
+
+    # ---- 12：项目 Run 建的单归同一个项目
+    def test_items_a_project_run_files_belong_to_the_same_project(self):
+        k = KernelStub(self.d)
+        k._attempts = lambda: []
+        gh = FakeGitHub(self.d / "gh.json")
+        dm = mock.Mock()
+        dm.approve.return_value = (True, "")
+
+        def make(a: dict) -> list[int]:
+            a.update(id="a-0001", workspace="/x", history=[], op_memo={"done": {}, "seq": 0}, item=None, request="x")
+            return [workflow_host._op_file_issue(k, a, {"title": "后续", "body": "x"})[1]["issue"],
+                    workflow_host._op_submit_spec(k, a, {"spec": {"title": "规格", "body": "x"}})[1]["issue"],
+                    *workflow_host._op_submit_tickets(k, a, {"parent": 1, "tickets": [
+                        {"key": "t", "title": "子单", "body": "x"}]})[1]["issues"].values()]
+
+        with mock.patch.object(workflow_host, "channel", return_value=gh), \
+                mock.patch.object(workflow_host, "decision_maker", return_value=dm), \
+                mock.patch.object(workflow_host, "_trace", return_value=None), mock.patch.object(workflow_host, "_key", return_value="k"):
+            mine = make({"kind": "project", "project": {"name": "front"}})
+            sia = make({})
+        items = workflow_host.Items(self.d).load()
+        for n in mine:
+            self.assertIn("project:front", gh.get_issue(n)["labels"])
+        for n in sia:
+            self.assertNotIn("project:front", gh.get_issue(n)["labels"])
+        self.assertEqual([items[str(n)]["lock"]["project"] for n in mine[1:]], ["front", "front"])
+        self.assertEqual([items[str(n)]["lock"]["project"] for n in sia[1:]], [None, None])
+
+
 class Robust(Case):
+    # ---- 二轮 3：等落地锁时进程死掉，能续做
+    def kill_while_waiting_to_land(self) -> int:
+        self.home.setup({1: impl_writes({"app.txt": "x\n"})}, parallel=2)
+        self.seed({"README.md": "前台\n"})
+        self.register()
+        self.file_for()
+        f = self.home.kernel / "state" / "projects" / "front" / "land.lock"
+        with open(f, "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            proc = self.home.background("serve", "--until-idle")
+            self.home.wait_for(lambda: self.home.events("project_landing_queued"), timeout=120)
+            a = self.home.attempts()[0]
+            self.assertEqual((a["status"], a["phase"]), ("running", "project_land"))
+            proc.kill()
+            os.kill(a["supervisor_pid"], signal.SIGKILL)
+            proc.communicate()
+            time.sleep(0.5)
+        return a["id"]
+
+    def assert_resumes(self) -> None:
+        a = self.home.attempts()[0]
+        self.assertEqual((a["status"], a["phase"]), ("stopped", "project_land"))
+        r = self.home.sia("resume", timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt"])
+
+    def test_a_run_killed_while_waiting_for_the_landing_lock_can_be_resumed(self):
+        self.kill_while_waiting_to_land()
+        self.home.sia("status")
+        self.assert_resumes()
+
+    def test_a_run_killed_between_review_and_landing_can_be_resumed(self):
+        f = self.home.kernel / "state" / "attempts" / f"{self.kill_while_waiting_to_land()}.json"
+        a = json.loads(f.read_text())
+        a["status"] = "succeeded"  # 干活一段刚做完、还没开始等锁：记录里是"已完成"
+        f.write_text(json.dumps(a, ensure_ascii=False))
+        self.home.sia("status")
+        self.assert_resumes()
+
+    # ---- 二轮 4：登记的分支不存在 ≠ 空仓库
+    def test_a_wrong_branch_name_is_not_taken_for_an_empty_repo(self):
+        self.home.setup({1: impl_writes({"app.txt": "x\n"})}, parallel=2)
+        self.seed({"README.md": "前台\n"}, branch="master")
+        r = self.home.sia("project", "add", "front", "someone/sia-front", "--check", CHECK)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("分支 main 不存在，仓库里有 master", r.stdout)
+        self.file_for()
+        self.serve()
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "failed")
+        self.assertIn("分支 main 不存在，仓库里有 master", a["reason"])
+        self.assertEqual(git(self.remote(), "branch", "--format=%(refname:short)").split(), ["master"])
+
+    def test_registering_while_cut_off_only_says_so(self):
+        self.home.setup({}, parallel=2)
+        self.cut_off()
+        r = self.home.sia("project", "add", "front", "someone/sia-front", "--check", CHECK)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("没连上项目仓库", r.stdout)
+
+    # ---- 二轮 5：项目自己叫这个名字的文件不丢
+    def test_a_project_file_named_like_the_fake_agents_log_survives(self):
+        self.home.setup({1: impl_writes({"app.txt": "x\n"})}, parallel=2)
+        self.seed({"fake-calls.jsonl": "项目的\n", "sub/fake-calls.jsonl": "也是\n"})
+        self.register()
+        self.file_for()
+        self.serve()
+        self.assertEqual(self.files_on_main(), {"fake-calls.jsonl": "项目的\n", "sub/fake-calls.jsonl": "也是\n",
+                                                "app.txt": "x\n"})
+
+    # ---- 二轮 1：仓库里本来就有第一版不支持的东西，开工时就说明
+    def test_a_repo_with_an_outside_link_is_refused_at_the_start(self):
+        self.home.setup({1: impl_writes({"app.txt": "x\n"})}, parallel=2)
+        self.seed({"README.md": "前台\n"}, links={"abs": "/etc/hosts"})
+        self.register()
+        self.file_for()
+        self.serve()
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "failed")
+        self.assertIn("仓库里本来就有目标以 / 开头或含 .. 的符号链接（abs）", a["reason"])
+
+
     def cut_off(self, name: str = "front") -> None:
         """项目仓库连不上（像断网）。"""
         gh = self.project_gh(name)
