@@ -17,7 +17,7 @@ from kernel import core_review, kernel_approval as ka, kernel_flow, kernel_line,
 from tests.test_kernel_line_open import Real
 
 RULES = kernel_line.RULES
-ORDINARY = "kernel/versions.py"   # “其他核心”一类里的一个文件
+ORDINARY = "kernel/own_commands.py"   # “其他核心”一类里唯一的 .py（别的都在把关的底座里，见 TrustedBase）
 
 
 def good_answer(rels: list[str], judge: str = core_review.HOLDS, verdict: str = core_review.PASS) -> str:
@@ -44,7 +44,7 @@ class GateInCoreMode(Real):
 
     def test_every_ordinary_core_python_file_can_be_edited_when_the_tier_is_on(self):
         plain = [f for f in kernel_line.FROZEN if RULES.kind_of(f) == "core" and f.endswith(".py")]
-        self.assertGreater(len(plain), 20)
+        self.assertEqual(plain, [ORDINARY])
         for rel in plain:
             with self.subTest(rel=rel):
                 self.assertEqual(self.append(rel), [])
@@ -353,6 +353,140 @@ class Summary(Real):
         text = kernel_summary.write(self.base, cand, run="a-0001", evidence={"gate": True, "guard": True})
         self.assertNotIn("# 核心档", text)
         self.assertIn("核心档没有打开", text)
+
+
+# ====================================================================== 第三次独立审查之后（2026-12-10）
+
+def reachable(roots: tuple, repo: Path) -> set[str]:
+    """从 roots 这些模块出发，经 import（写在函数里的也算）能到的 kernel / guard 文件。整个模块算：
+    被导入的模块最外层的代码在把关的进程里运行，能改掉进程里的任何东西。"""
+    import ast
+    mods = {}
+    for f in [*repo.glob("kernel/**/*.py"), *repo.glob("guard/**/*.py")]:
+        name = f.relative_to(repo).as_posix()[:-3].replace("/", ".")
+        mods[name[:-9] if name.endswith(".__init__") else name] = f
+    def imports(name: str) -> set[str]:
+        out = set()
+        for n in ast.walk(ast.parse(mods[name].read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Import):
+                out.update(a.name for a in n.names)
+            elif isinstance(n, ast.ImportFrom) and not n.level:
+                out.add(n.module or "")
+                out.update(f"{n.module}.{a.name}" for a in n.names)
+            elif isinstance(n, ast.ImportFrom):
+                raise AssertionError(f"{name} 里有相对导入，这个算法没算它")
+        return {m for m in out if m in mods}
+    seen, todo = set(), list(roots)
+    while todo:
+        m = todo.pop()
+        if m not in seen:
+            seen.add(m)
+            todo += imports(m)
+    return {mods[m].relative_to(repo).as_posix() for m in seen}
+
+
+class TrustedBase(unittest.TestCase):
+    """把关、核心复审、批准记录、摘要、流程这几样的可信底座：它们导入得到的每个文件，改它就能改把关本身。
+    这些文件一个都不能算“其他核心”。多出一条导入边、让一个放开的或“其他核心”的文件进了底座，这条测试就红。"""
+    REPO = Path(__file__).resolve().parent.parent
+    ROOTS = ("kernel.kernel_line", "kernel.kernel_flow", "kernel.kernel_approval", "kernel.kernel_summary",
+             "kernel.core_review")
+    # 不经 import、但把关靠它的：批准之后当子进程跑的往返检查，命令行入口
+    DYNAMIC = ("kernel/roundtrip_check.py", "kernel/cli.py", "kernel/__main__.py")
+
+    def test_nothing_the_gate_imports_is_ordinary_core_or_open(self):
+        base = reachable(self.ROOTS, self.REPO) | set(self.DYNAMIC)
+        wrong = sorted(f for f in base if RULES.kind_of(f) not in ("gate", "credentials", "guard"))
+        self.assertEqual(wrong, [])
+
+    def test_how_big_it_is_is_written_down(self):
+        base = reachable(self.ROOTS, self.REPO) | set(self.DYNAMIC)
+        kernel = {f.relative_to(self.REPO).as_posix() for f in self.REPO.glob("kernel/*.py")}
+        outside = sorted(kernel - base)
+        self.assertEqual(outside, ["kernel/fake_agent.py", "kernel/own_commands.py", "kernel/query.py"])
+        ordinary = sorted(f for f in kernel if RULES.kind_of(f) == "core")
+        self.assertEqual(ordinary, ["kernel/own_commands.py"])
+
+    def test_files_that_push_with_tokens_are_in_the_credentials_class(self):
+        for rel in ("kernel/publish.py", "kernel/projects.py", "kernel/github_channel.py"):
+            self.assertEqual(RULES.kind_of(rel), "credentials", rel)
+
+
+class GateAfterTheThirdReview(Real):
+    def gate(self, rel: str, text: str, core: bool = True) -> str:
+        cand = self.candidate()
+        with open(cand / rel, "a", encoding="utf-8") as f:
+            f.write(text)
+        return "\n".join(kernel_line.gate(self.base, cand, core=core))
+
+    def test_the_files_the_review_named_are_no_longer_editable_as_ordinary_core(self):
+        for rel in ("kernel/launcher.py", "kernel/kernels.py", "kernel/workflow_host.py", "kernel/publish.py",
+                    "kernel/supervisor.py", "kernel/agents.py", "kernel/filelock.py", "kernel/records.py",
+                    "kernel/version_flow.py", "kernel/roundtrip_check.py", "kernel/parallel.py", "kernel/keeper.py",
+                    "kernel/projects.py", "kernel/versions.py", "kernel/triage.py", "kernel/merge.py"):
+            with self.subTest(rel):
+                self.assertIn(kernel_line.NOT_YET, self.gate(rel, "\n\ndef added():\n    return 1\n"))
+
+    def test_no_file_outside_tests_added_may_import_from_it(self):
+        for line in ("import tests.added.test_x", "from tests.added import test_x", "from tests import added",
+                     "from tests.added.test_x import T"):
+            for rel in ("kernel/own_commands.py", "kernel/query.py"):
+                with self.subTest(line=line, rel=rel):
+                    self.assertIn("tests/added", self.gate(rel, f"\n\ndef f():\n    {line}\n"))
+
+    def test_hidden_characters_are_refused_in_every_text_file_not_only_python(self):
+        for rel, core in (("kernel/keeper_policy.md", True), ("docs/research/kernel-line-design.md", False)):
+            for bad in ("\u202e", "\u200b", "\u2066"):
+                with self.subTest(rel=rel, bad=repr(bad)):
+                    self.assertIn("看不见", self.gate(rel, f"\n一句话{bad}藏东西\n", core))
+            self.assertEqual(self.gate(rel, "\n一句普通的话。\n", core), "")
+            self.assertIn("太长", self.gate(rel, "\n" + "很宽的一行" * 40 + "\n", core))     # 新写的行照样有行长上限
+
+    def test_a_definition_that_shadows_an_existing_one_is_listed_as_a_change_to_it(self):
+        was = "def check(x):\n    assert x\n    return x\n"
+        now = was + "\n\ndef check(x):\n    return x\n"
+        text = "\n".join(row for _, row in kernel_line._core_rows("kernel/x.py", was, now))
+        self.assertIn("盖住", text)
+        self.assertIn("check", text.split("盖住")[0].split("\n")[-1] + text.split("盖住")[1].split("\n")[0])
+
+
+class PassRecordIsBound(ApprovalNeedsAPassRecord):
+    def test_a_pass_counts_only_for_the_same_base_kernel_and_review_code(self):
+        ka.note_core_review(self.dir, run="a-0001", fingerprint=self.fp, outcome="pass", why="好", bound="k1:aaa")
+        self.assertEqual(ka.core_review_for(self.dir, self.fp, "k1:aaa")["outcome"], "pass")
+        self.assertIsNone(ka.core_review_for(self.dir, self.fp, "k2:aaa"))     # Kernel 换过了：重新审
+        self.assertIsNone(ka.core_review_for(self.dir, self.fp, "k1:bbb"))     # 核对单或复审的代码变了：重新审
+        ka.submit(self.dir, run="a-0001", fingerprint=self.fp, summary="摘要", evidence=self.evidence, tier="core", bound="k2:aaa")
+        with self.assertRaises(ka.Refused):
+            ka.give_verdict(self.dir, run="a-0001", fingerprint=self.fp, verdict="approve")
+        self.assertFalse(ka.decide(self.dir, "a-0001", self.fp, "coordinator", self.evidence, core=True, bound="k2:aaa").approved)
+
+    def test_a_fail_stays_final_whatever_it_was_bound_to(self):
+        ka.note_core_review(self.dir, run="a-0001", fingerprint=self.fp, outcome="fail", why="不行", bound="k1:aaa")
+        self.assertEqual(ka.core_review_for(self.dir, self.fp, "k2:zzz")["outcome"], "fail")
+
+    def test_the_binding_names_the_review_code_and_the_checklist(self):
+        a = core_review.version()
+        self.assertEqual(a, core_review.version())
+        self.assertEqual(len(a), 16)
+
+    def test_reviews_are_counted_per_work_item_whatever_the_fingerprint(self):
+        for n, fp in enumerate(("1" * 64, "2" * 64)):
+            ka.note_core_review(self.dir, run=f"a-000{n}", fingerprint=fp, outcome="fail", why="不行", item=7)
+        ka.note_core_review(self.dir, run="a-0005", fingerprint="3" * 64, outcome="pass", why="好", item=8)
+        self.assertEqual(ka.core_reviews_today(self.dir, item=7), 2)
+        self.assertEqual(ka.core_reviews_today(self.dir), 3)
+
+
+class ReviewerOnlyReads(unittest.TestCase):
+    def test_the_prompt_tells_it_not_to_run_the_candidate_and_to_answer_in_its_final_message(self):
+        self.assertIn("不要运行", core_review.PROMPT)
+        self.assertIn("最后一条消息", core_review.PROMPT)
+        self.assertNotIn("answer.md", core_review.PROMPT)
+
+    def test_a_quoted_verdict_line_inside_an_answer_is_malformed_not_a_second_chance(self):
+        answer = good_answer([ORDINARY]).replace("验证：", "结论：通过\n验证：", 1)
+        self.assertEqual(core_review.score(answer, [ORDINARY]).outcome, "malformed")
 
 
 if __name__ == "__main__":
