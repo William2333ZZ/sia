@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import ast
 import shutil
 import tempfile
 import unittest
@@ -242,66 +243,82 @@ if __name__ == "__main__":
 '''
 
 
+REAL_TEST = '''"""一条像仓库里真的测试那样写的检查。"""
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from kernel import query
+from tests.test_parallel import Home
+
+ROOT = Path(__file__).resolve().parent.parent
+SIA = [sys.executable, str(ROOT / "bin" / "sia")]
+SLOW = os.environ.get("SIA_SLOW") == "1"
+
+
+class Base(unittest.TestCase):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.kept = []
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: None)
+
+    @unittest.skipUnless(SLOW, "慢")
+    def test_runs_a_command(self, timeout=len("abc")):
+        r = subprocess.run([sys.executable, "-c", "print(__name__)"], capture_output=True, text=True, timeout=timeout)
+        self.assertEqual(r.returncode, 0)
+        self.assertTrue(hasattr(signal, "SIGTERM") and callable(query.versions) and Home)
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+
+
 class NewTestFiles(Real):
-    """审查第 7 条：新加的测试文件原来只查导入，`subprocess.run` 写在最外层也收。换上之后它就是“现有的测试”：
-    下一个候选的检查、任何人跑 bin/test，都会在沙箱外导入它、运行它。"""
+    """经 Kernel Line 加的测试只进 tests/added/，那里的文件永远只在外层沙箱里跑（批准之后的检查、bin/test --added、
+    下一个候选的检查都是），平常的发现不导入它。所以把关不再按名字拦函数体里的写法——上一版那套检查把仓库里
+    最近加的十个真测试全都拒了（审查的抽样）。剩一条：只导入标准库、kernel、guard、tests。"""
 
-    def assertRefused(self, text: str, *needles: str) -> None:
-        problems = self.added(text)
-        self.assertTrue(problems and all(any(n in p for p in problems) for n in needles), problems)
-
-    def test_an_ordinary_new_test_is_fine(self):
+    def test_a_test_written_the_way_real_tests_are_is_accepted(self):
         self.assertEqual(self.added(OK_TEST), [])
+        self.assertEqual(self.added(REAL_TEST), [])
 
-    def test_nothing_runs_when_the_file_is_imported(self):
-        for extra in ('print("hi")\n', "X = sorted([2, 1])\n", "import os\nX = os.getcwd()\n",
-                      "for n in range(3):\n    pass\n", "try:\n    Y = int('1')\nexcept ValueError:\n    pass\n",
-                      "if True:\n    Y = len('a')\n", "with tempfile.TemporaryDirectory() as d:\n    pass\n",
-                      "@unittest.skip('x')\nclass U(unittest.TestCase):\n    pass\n",
-                      "class U(unittest.TestCase):\n    X = sorted([1])\n",
-                      "class U(make()):\n    pass\n",
-                      "def f(x=sorted([1])):\n    return x\n",
-                      "class U(unittest.TestCase):\n    def g(self, x=len('a')):\n        return x\n",
-                      "X = [n for n in (1, 2)]\n", "X = (lambda: 1)()\n", "X = f'{len(str(1))}'\n",
-                      "assert len('a')\n", "X = WANT['a']\n", "X = WANT.a\n", "X = 1 + 1\n", "X: int = int('1')\n",
-                      "type Z = int\n", "del WANT\n", "WANT.x = 1\n", "WANT['b'] = 2\n",
-                      "from kernel.query import *\n"):
-            with self.subTest(extra=extra):
-                self.assertRefused(OK_TEST.replace("\n\nif __name__", "\n" + extra + "\n\nif __name__"), "导入")
-
-    def test_the_main_guard_is_the_only_statement_that_may_call(self):
-        self.assertRefused(OK_TEST.replace("unittest.main()", "unittest.main(exit=False)"), "导入")
-        self.assertRefused(OK_TEST.replace('__name__ == "__main__"', '__name__ != "x"'), "导入")
-
-    def test_no_processes_no_network_no_dynamic_code(self):
-        body = "    def test_it(self):\n"
-        for imp, line, needle in (
-            ("import subprocess", 'subprocess.run(["true"])', "subprocess"),
-            ("import socket", "socket.socket()", "socket"),
-            ("import urllib.request", 'urllib.request.urlopen("http://x")', "urllib"),
-            ("import ctypes", "ctypes.CDLL(None)", "ctypes"),
-            ("import importlib", 'importlib.import_module("subprocess")', "importlib"),
-            ("import os", 'os.system("true")', ".system"),
-            ("import os", 'os.execv("/bin/sh", ["sh"])', ".execv"),
-            ("import os", 'os.posix_spawn("/bin/sh", ["sh"], dict())', ".posix_spawn"),
-            ("import os", "os.kill(1, 9)", ".kill"),
-            ("import os", 'os.environ["X"] = "1"', ".environ"),
-            ("import sys", 'sys.modules["x"] = None', ".modules"),
-            ("import os", 'getattr(os, "sys" + "tem")("true")', "getattr"),
-            ("import os", 'eval("1")', "eval"),
-            ("import os", 'exec("x = 1")', "exec"),
-            ("import os", '__import__("subprocess")', "双下划线"),
-            ("import os", "query.__dict__", "双下划线"),
-            ("from kernel import workflow_host", 'workflow_host.subprocess.run(["true"])', ".subprocess"),
-            ("from kernel import launcher", "launcher.os.system('true')", ".system"),
-        ):
-            with self.subTest(line=line):
-                text = OK_TEST.replace("import json\n", f"import json\n{imp}\n").replace(
-                    body, body + f"        {line}\n")
-                self.assertRefused(text, needle)
+    def test_every_existing_test_in_the_repository_would_pass_the_check(self):
+        for f in sorted((REPO / "tests").glob("test_*.py")):
+            with self.subTest(f.name):
+                tree = ast.parse(f.read_text(encoding="utf-8"))
+                self.assertEqual(kernel_line._new_test_problems(f"tests/added/{f.name}", tree), [])
 
     def test_only_the_standard_library_kernel_and_tests_may_be_imported(self):
-        self.assertRefused(OK_TEST.replace("import json\n", "import json\nimport requests\n"), "requests")
+        for line in ("import requests", "from numpy import array", "import sia.cli", "from . import x",
+                     "from kernel.query import *"):
+            with self.subTest(line):
+                problems = self.added(OK_TEST.replace("import json\n", "import json\n" + line + "\n"))
+                self.assertTrue(problems and all("导入" in x for x in problems), problems)
+        inside = OK_TEST.replace("import json\n", "import json\n\n\ndef f():\n    import requests\n")
+        self.assertTrue(self.added(inside))        # 写在函数里的导入也算
+
+    def test_a_new_test_anywhere_else_is_still_refused_and_the_message_says_where_to_put_it(self):
+        cand = self.candidate()
+        (cand / "tests/test_zz.py").write_text(OK_TEST, encoding="utf-8")
+        why = "\n".join(kernel_line.gate(self.base, cand))
+        self.assertIn("tests/added/test_*.py", why)
+        self.assertIn("tests/added/README.md", why)
+
+    def test_the_note_for_implementers_is_where_they_work_and_says_the_rules(self):
+        note = (REPO / "tests/added/README.md").read_text(encoding="utf-8")
+        for want in ("test_*.py", "沙箱", "bin/test --added", "不能联网", "标准库", "现有的测试"):
+            self.assertIn(want, note)
+        self.assertFalse((REPO / "tests/added/__init__.py").exists())   # 不是包：平常的发现进不来
 
 
 class LockedCodeThatLeansOnOpenedCode(unittest.TestCase):

@@ -180,25 +180,9 @@ DANGEROUS_ATTRS = frozenset({
     "lchmod", "chflags", "lchflags", "utime", "send", "sendall", "sendto",
 })
 DANGEROUS_ATTR_PREFIXES = ("exec", "spawn", "posix_spawn")
-# 新加的测试文件可以导入的顶层包（之外只有 Python 标准库里 TEST_STDLIB 这几个）。
-TEST_MAY_IMPORT = frozenset({"kernel", "tests"})
-# 新加的测试文件换上之后就是“现有的测试”：下一个候选的检查、任何人跑 bin/test，都在沙箱外导入它、运行它。
-# 所以标准库只许这一小份（白名单）：没有起进程的、联网的、动态导入的。写文件的没有拦（测试要搭临时目录），见 ADR-0023。
-TEST_STDLIB = frozenset({
-    "__future__", "unittest", "tempfile", "shutil", "pathlib", "json", "os", "sys", "ast", "re", "time", "textwrap",
-    "contextlib", "io", "dataclasses", "datetime", "hashlib", "itertools", "functools", "collections", "typing",
-    "stat", "copy", "string", "types", "enum", "math", "difflib", "fnmatch",
-})
-# 新加的测试文件里一处都不许有的属性名（它没有“原来的写法”可比，所以不是“不许变多”，是不许有）：
-# 起进程、发信号、联网、退出进程、改模块表和环境变量，以及经别的模块够到这些模块（`某模块.subprocess`）。
-TEST_BANNED_ATTRS = frozenset({
-    "system", "popen", "Popen", "fork", "forkpty", "kill", "killpg", "check_call", "check_output", "urlopen",
-    "connect", "_exit", "modules", "environ", "putenv", "unsetenv", "import_module", "load_module", "run_path",
-    "run_module", "send", "sendall", "sendto", "startfile", "abort",
-    "subprocess", "socket", "ctypes", "importlib", "runpy", "multiprocessing", "pty", "builtins", "signal",
-    "urllib", "http", "ssl", "asyncio", "concurrent", "threading", "code", "pdb", "webbrowser",
-})
-TEST_DECORATORS = frozenset({"staticmethod", "classmethod", "property"})
+# 新加的测试文件（tests/added/）只许导入 Python 标准库和这几个顶层包。别的不查：那里的文件永远只在外层沙箱里跑，
+# 平常的发现不导入它（那个目录不是包），所以不再按名字拦写法——拦得住的只有正常的测试。见 tests/added/README.md。
+TEST_MAY_IMPORT = frozenset({"kernel", "tests", "guard"})
 
 
 class RulesError(Exception):
@@ -388,7 +372,8 @@ def verdict(rel: str, in_base: bool, rules: Rules, core: bool = False) -> str:
                 + " 里现有的、不在核心清单里的文件）")
     if _any(rules.allow_new, rel):
         return ""
-    return "不在 Kernel Line 允许新建的名单里（现在只许新建 " + "、".join(rules.allow_new) + "）"
+    return ("不在 Kernel Line 允许新建的名单里（现在只许新建 " + "、".join(rules.allow_new)
+            + "；测试怎么写见 tests/added/README.md）")
 
 
 def touched_core(base: Path, candidate: Path, rules: Rules) -> list[str]:
@@ -800,116 +785,24 @@ def _content_problems(rel: str, old: Path | None, new: Path, in_core: bool = Fal
     return _growth(rel, before, _marks(tree))
 
 
-def _literal(node: ast.AST | None) -> bool:
-    """算这个表达式不会运行任何代码：常量，和只由常量组成的元组、列表、集合、字典，前面可以带正负号。"""
-    if node is None or isinstance(node, ast.Constant):
-        return True
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
-        return isinstance(node.operand, ast.Constant)
-    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-        return all(_literal(x) for x in node.elts)
-    if isinstance(node, ast.Dict):
-        return all(k is not None and _literal(k) and _literal(v) for k, v in zip(node.keys, node.values))
-    return False
-
-
-def _dotted(node: ast.AST) -> bool:
-    while isinstance(node, ast.Attribute):
-        node = node.value
-    return isinstance(node, ast.Name)
-
-
-def _main_guard(node: ast.stmt) -> bool:
-    """正好是 `if __name__ == "__main__":` 下面一句 `unittest.main()`。"""
-    return (isinstance(node, ast.If) and not node.orelse and ast.dump(node.test) == ast.dump(_MAIN_TEST)
-            and len(node.body) == 1 and ast.dump(node.body[0]) == ast.dump(_MAIN_BODY))
-
-
-_MAIN_TEST = ast.parse('__name__ == "__main__"', mode="eval").body
-_MAIN_BODY = ast.parse("unittest.main()").body[0]
-
-
 def _new_test_problems(rel: str, tree: ast.Module) -> list[str]:
-    """新加的测试文件（没有基线可比）。两件事：
+    """新加的测试文件（tests/added/ 下的）：只查导入——标准库、kernel、guard、tests 之外的不收，相对导入和 `import *` 不收。
 
-    一、被导入时不运行任何东西。最外层和 class 里只许：说明文字、导入、def、class、给名字赋字面量、pass，
-    最外层另许末尾那句 `if __name__ == "__main__": unittest.main()`。def 的默认值只许字面量，修饰符只许
-    staticmethod / classmethod / property，class 的基类只许写成名字（`a.B`），不许带关键字。
-    有类型标注就要有 `from __future__ import annotations`（没有它，标注在导入时会被求值）。
-
-    二、函数体里（跑测试时才运行）不许有：白名单之外的导入、动态执行和按名字取属性的内置名字、双下划线、
-    起进程联网这一类属性名。写文件没有拦。这仍然是粗筛：换上之后这个文件在沙箱外运行，靠批准人读全文。"""
+    别的不查。这不是因为测试里写什么都安全，而是因为安全不靠这里：这些文件只在外层沙箱里运行
+    （kernel_flow 的检查、bin/test --added），沙箱外没有任何东西导入它们。"""
     out: list[str] = []
-    when = "新加的测试文件被导入时不许运行任何东西（最外层和 class 里只许：导入、def、class、给名字赋字面量）"
-    future = any(isinstance(n, ast.ImportFrom) and n.module == "__future__" and any(a.name == "annotations" for a in n.names)
-                 for n in tree.body)
-
-    def bad(node: ast.AST, what: str) -> None:
-        out.append(f"{rel}:{getattr(node, 'lineno', 0)} {what}：{when}")
-
-    def function(fn) -> None:
-        for d in fn.decorator_list:
-            if not (isinstance(d, ast.Name) and d.id in TEST_DECORATORS):
-                bad(d, "def 上面有别的修饰符")
-        args = fn.args
-        if not all(_literal(d) for d in [*args.defaults, *args.kw_defaults]):
-            bad(fn, f"def {fn.name} 的参数默认值不是字面量")
-        if getattr(fn, "type_params", None):
-            bad(fn, f"def {fn.name} 带类型参数")
-
-    def block(body: list[ast.stmt], top: bool) -> None:
-        for n, node in enumerate(body):
-            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                continue
-            if isinstance(node, ast.Pass) or (top and isinstance(node, (ast.Import, ast.ImportFrom))):
-                continue
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                function(node)
-            elif isinstance(node, ast.ClassDef):
-                if (node.decorator_list or node.keywords or getattr(node, "type_params", None)
-                        or not all(_dotted(b) for b in node.bases)):
-                    bad(node, f"class {node.name} 带修饰符、关键字，或者基类不是一个写出来的名字")
-                block(node.body, False)
-            elif isinstance(node, ast.Assign):
-                if not (all(isinstance(t, ast.Name) for t in node.targets) and _literal(node.value)):
-                    bad(node, "这一句赋值的右边不是字面量（或者左边不是一个名字）")
-            elif isinstance(node, ast.AnnAssign):
-                if not (isinstance(node.target, ast.Name) and _literal(node.value) and future):
-                    bad(node, "这一句赋值的右边不是字面量（或者左边不是一个名字、文件开头没有 from __future__ import annotations）")
-            elif top and n == len(body) - 1 and _main_guard(node):
-                continue
-            else:
-                bad(node, "这一句会在导入时运行")
-
-    block(tree.body, True)
-    guard = tree.body[-1] if tree.body and _main_guard(tree.body[-1]) else None
-    inside = [n for stmt in tree.body if stmt is not guard for n in ast.walk(stmt)]
-    for node in inside:
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            if isinstance(node, ast.ImportFrom) and (node.level or any(a.name == "*" for a in node.names)):
-                bad(node, "相对导入、`import *` 不收")
-            names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
-            for name in names:
-                top_name = name.split(".")[0]
-                if top_name not in TEST_STDLIB and top_name not in TEST_MAY_IMPORT:
-                    out.append(f"{rel}:{node.lineno} 导入了 {name}：新加的测试只能导入 kernel、tests，和 Python 标准库里的这几个："
-                               + "、".join(sorted(TEST_STDLIB - {"__future__"})))
-        if not future and isinstance(node, (ast.arg, ast.FunctionDef, ast.AsyncFunctionDef, ast.AnnAssign)):
-            if getattr(node, "annotation", None) is not None or getattr(node, "returns", None) is not None:
-                bad(node, "有类型标注，而文件开头没有 from __future__ import annotations")
-        for text in ((node.id,) if isinstance(node, ast.Name) else (node.attr,) if isinstance(node, ast.Attribute)
-                     else (node.arg or "",) if isinstance(node, (ast.arg, ast.keyword))
-                     else (node.name,) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                     else (node.value,) if isinstance(node, ast.Constant) and isinstance(node.value, str) else ()):
-            if "__" in text:
-                out.append(f"{rel}:{getattr(node, 'lineno', 0)} 有双下划线的名字（名字、属性、参数名、函数名或字符串里的 __ 都算）："
-                           "新加的测试里不收")
-        if isinstance(node, ast.Name) and node.id in DANGEROUS_NAMES - {"open"}:
-            out.append(f"{rel}:{node.lineno} 用了 {node.id}（动态执行、按名字取属性这一类）：新加的测试里不收")
-        if isinstance(node, ast.Attribute) and (node.attr in TEST_BANNED_ATTRS
-                                                or node.attr.startswith(DANGEROUS_ATTR_PREFIXES)):
-            out.append(f"{rel}:{node.lineno} 用了 .{node.attr}（起进程、发信号、联网、退出进程、改模块表和环境变量这一类；"
-                       "内核按名字认）：新加的测试里不收")
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        if isinstance(node, ast.ImportFrom) and (node.level or any(a.name == "*" for a in node.names)):
+            out.append(f"{rel}:{node.lineno} 相对导入、`import *` 不收：新加的测试只能按全名导入")
+            continue
+        names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+        for name in names:
+            top = name.split(".")[0]
+            if top not in sys.stdlib_module_names and top not in TEST_MAY_IMPORT:
+                out.append(f"{rel}:{node.lineno} 导入了 {name}：新加的测试只能导入 Python 标准库、kernel、guard、tests"
+                           "（写法见 tests/added/README.md）")
     return out[:10]
 
 
