@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import launcher, survivors
+from kernel import launcher, supervisor, survivors
+from kernel.limits import ConfigError
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
 
 # 另起会话、再分叉一次、关掉所有管道：进程组、父进程、管道都找不到它了。
@@ -84,6 +85,63 @@ class NothingIsLeftRunning(VersionTestCase):
                 for p in procs:
                     p.kill()
                     p.wait()
+
+
+# 生完就死，一代接一代，每代只活两毫秒。
+FORKER = """
+import os, time
+os.setsid()
+while True:
+    if os.fork(): os._exit(0)
+    open("beat", "w").close()
+    time.sleep(0.002)
+"""
+
+
+class KeepsForking(unittest.TestCase):
+    def test_a_process_that_forks_and_exits_all_the_time_is_never_taken_for_gone(self):
+        for _ in range(5):
+            with tempfile.TemporaryDirectory() as t:
+                ws = Path(os.path.realpath(t)) / "a"
+                for d in ("impl", "review"):
+                    (ws / d).mkdir(parents=True)
+                inst = launcher.Instance("implementer", ws, ws.parent / "state")
+                launcher.prepare_state(inst)
+                subprocess.Popen(launcher.sandboxed_argv(inst, ["/bin/sh", "-c", f"exec python3 -c '{FORKER}' &"]),
+                                 cwd=ws / "impl", start_new_session=True).wait()
+                beat = ws / "impl" / "beat"
+                deadline = time.monotonic() + 20
+                while not beat.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(beat.exists(), "没起来")
+                if survivors.clear(ws)[1]:
+                    continue  # 机器太忙、五秒里没全逮住：那就要说没清干净
+                before = beat.stat().st_mtime_ns
+                time.sleep(0.3)
+                self.assertEqual(beat.stat().st_mtime_ns, before, "还在生")
+
+    def test_what_never_settles_is_not_called_clean(self):
+        seen = iter([1, 0] * 100000)
+        with mock.patch.object(survivors, "_look", lambda d: [2 ** 30] * next(seen)), \
+                mock.patch.object(survivors, "CLEAR_SECONDS", 0.2):
+            self.assertGreater(survivors.clear(Path("/Users/nobody/a"))[1], 0)
+
+
+class WhereTheHomeIs(unittest.TestCase):
+    def test_sia_does_not_start_where_leftovers_cannot_be_told_apart(self):
+        # 沙箱不拦读的地方，实例的进程和别的进程看起来一样：找不出来，不能当成一个都没有。
+        with tempfile.TemporaryDirectory() as t:
+            home = Path(os.path.realpath(t))
+            with mock.patch.object(launcher, "READ_DENY_ROOTS", ("/Users/nobody",)), \
+                    mock.patch.object(supervisor, "check_config", lambda f: (None, mock.Mock(programs=set()))):
+                with self.assertRaisesRegex(ConfigError, "主目录"):
+                    supervisor.Kernel(home)._config()
+
+    def test_every_place_sia_is_really_used_is_fine(self):
+        for home in ("/Users/x/SIA/sia-home", "/Volumes/d/home", "/private/var/folders/a/b/T/sia"):
+            self.assertEqual(survivors.blind(Path(home)), "", home)
+        self.assertNotEqual(survivors.blind(Path("/opt/sia")), "")
+        self.assertNotEqual(survivors.blind(Path("/Users2/sia")), "")
 
 
 class SomeoneElse(unittest.TestCase):

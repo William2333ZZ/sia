@@ -208,6 +208,8 @@ class Kernel:
 
     def _config(self) -> tuple[limits.KernelConfig, agents.Adapter]:
         cfg, team = check_config(self.config_file)
+        if why := survivors.blind(self.home):
+            raise limits.ConfigError(why)
         if team.programs & {"claude-code", "codex"}:
             launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
