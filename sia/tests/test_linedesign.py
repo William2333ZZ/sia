@@ -233,6 +233,24 @@ class CheckBad(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(t)), before)
 
 
+class NotCheckedOnFailure(unittest.TestCase):
+    def _run(self, text, side):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "x.json"
+            p.write_text(text, encoding="utf-8")
+            return linedesign._check(p, text, side=side)
+
+    def test_failing_output_says_roles_and_registry_not_checked(self):
+        for text in (json.dumps(variant(zzzzzz=1), ensure_ascii=False), "{oops"):
+            out, code = self._run(text, False)
+            self.assertEqual(code, 1)
+            self.assertIn(linedesign.NOT_CHECKED, out)
+
+    def test_side_true_failure_has_no_such_note(self):
+        out, _ = self._run("{oops", True)
+        self.assertNotIn(linedesign.NOT_CHECKED, out)
+
+
 class New(unittest.TestCase):
     def test_new_file_passes_check_and_has_notes(self):
         with tempfile.TemporaryDirectory() as t:
