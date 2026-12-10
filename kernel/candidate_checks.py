@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 import shutil
 from decimal import Decimal, InvalidOperation
@@ -121,3 +122,263 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
             detail = f"检查命令以退出码 {code} 结束，最后的输出是：{tail}"
         return "finished", f"候选版本自带的检查没通过，{detail}"
     return "finished", ""
+
+
+# ---- 远程检查的那头：执行程序（ADR-0030 第 5 节）----
+# 源码是一个字符串，将来经 python3 -I -c 在另一台 Linux 机器上起；只用标准库，Python 3.10 能跑。
+
+
+def bwrap_args(workdir, command, read=()):
+    """拼 bwrap 参数：纯函数，不碰系统。workdir 是这次的目录，树在 workdir/tree。"""
+    args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
+    args += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+    system = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64")
+    system += ("/etc/alternatives", "/etc/ssl", "/etc/ld.so.cache")
+    for path in system:
+        args += ["--ro-bind-try", path, path]
+    for path in read:
+        args += ["--ro-bind", path, path]
+    args += ["--bind", workdir, workdir, "--chdir", workdir + "/tree", "--clearenv"]
+    args += ["--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin"]
+    args += ["--setenv", "HOME", workdir + "/home"]
+    args += ["--setenv", "TMPDIR", "/tmp"]
+    args += ["--setenv", "LANG", "C.UTF-8"]
+    return args + ["--"] + list(command)
+
+
+_EXECUTOR_HEAD = """\
+import fcntl, io, json, os, shutil, signal, subprocess, sys, tarfile, threading, time, uuid
+"""
+
+_EXECUTOR_BODY = r'''
+HEAD_BYTES = 16 * 1024
+TAIL_BYTES = 48 * 1024
+MB = 1024 * 1024
+
+
+class Env(Exception):
+    pass
+
+
+def read_exact(raw, n):
+    chunks = []
+    while n > 0:
+        part = raw.read(min(n, 1 << 20))
+        if not part:
+            raise Env("stdin closed before the tar was complete")
+        chunks.append(part)
+        n -= len(part)
+    return b"".join(chunks)
+
+
+def check_root(root):
+    if not os.path.isabs(root) or os.path.realpath(root) != root:
+        raise Env("root is not an absolute real path")
+    st = os.lstat(root)
+    if not os.path.isdir(root) or os.path.islink(root):
+        raise Env("root is not a directory")
+    if st.st_uid != os.getuid():
+        raise Env("root is not owned by this user")
+    if (st.st_mode & 0o777) != 0o700:
+        raise Env("root mode is not 700")
+
+
+def clean_old(root):
+    for name in os.listdir(root):
+        if not name.startswith("rc-"):
+            continue
+        path = os.path.join(root, name)
+        if os.path.islink(path) or not os.path.isdir(path):
+            os.unlink(path)
+        else:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def safe_members(data, tree_mb):
+    tar = tarfile.open(fileobj=io.BytesIO(data))
+    members = tar.getmembers()
+    total = 0
+    links = [m.name.rstrip("/") for m in members if m.issym()]
+    for m in members:
+        if not (m.isreg() or m.isdir() or m.issym()):
+            raise Env("tar member type not allowed: " + m.name)
+        parts = m.name.split("/")
+        if m.name.startswith("/") or ".." in parts:
+            raise Env("tar path not allowed: " + m.name)
+        for link in links:
+            if m.name.startswith(link + "/"):
+                raise Env("tar path goes through a link: " + m.name)
+        if m.isreg():
+            total += m.size
+        m.mode = m.mode & 0o755
+    if total > tree_mb * MB:
+        raise Env("tree is larger than tree_mb")
+    return tar, members
+
+
+def dir_bytes(path):
+    total = 0
+    for base, dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(base, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+class Log:
+    def __init__(self):
+        self.head = bytearray()
+        self.tail = bytearray()
+        self.cut = 0
+
+    def feed(self, chunk):
+        room = HEAD_BYTES - len(self.head)
+        if room > 0:
+            self.head += chunk[:room]
+            chunk = chunk[room:]
+        self.tail += chunk
+        extra = len(self.tail) - TAIL_BYTES
+        if extra > 0:
+            del self.tail[:extra]
+            self.cut += extra
+
+    def pump(self, pipe):
+        while True:
+            chunk = os.read(pipe.fileno(), 65536)
+            if not chunk:
+                return
+            self.feed(chunk)
+
+
+class Watch:
+    def __init__(self, fd, seconds):
+        self.fd = fd
+        self.seconds = seconds
+        self.last = time.monotonic()
+        self.lost = False
+
+    def run(self):
+        import select
+        while True:
+            ready = select.select([self.fd], [], [], 0.5)[0]
+            if ready:
+                if not os.read(self.fd, 4096):
+                    self.lost = True
+                    return
+                self.last = time.monotonic()
+            elif time.monotonic() - self.last > self.seconds:
+                self.lost = True
+                return
+
+
+def kill_all(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def supervise(proc, cfg, rc, watch):
+    limit = time.monotonic() + float(cfg["minutes"]) * 60
+    cap = cfg["disk_mb"] * MB
+    last_scan = 0.0
+    while True:
+        code = proc.poll()
+        if code is not None:
+            return "ok" if code == 0 else "failed", code
+        now = time.monotonic()
+        if watch.lost:
+            return "lost", None
+        if now > limit:
+            return "timeout", None
+        if now - last_scan > 0.5:
+            last_scan = now
+            if dir_bytes(rc) > cap:
+                return "disk_over", None
+        time.sleep(0.1)
+
+
+def execute(cfg, raw, watch_fd):
+    root = cfg["root"]
+    check_root(root)
+    lock = open(os.path.join(root, ".lock"), "a")
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Env("root is locked by another run")
+        clean_old(root)
+        if shutil.disk_usage(root).free < cfg["disk_mb"] * MB:
+            raise Env("not enough free disk")
+        if shutil.which("bwrap") is None:
+            raise Env("no bwrap")
+        data = read_exact(raw, cfg["tar_bytes"])
+        tar, members = safe_members(data, cfg["tree_mb"])
+        rc = os.path.join(root, "rc-" + uuid.uuid4().hex)
+        os.mkdir(rc, 0o700)
+        try:
+            return run_in(cfg, tar, members, rc, watch_fd)
+        finally:
+            shutil.rmtree(rc, ignore_errors=True)
+    finally:
+        lock.close()
+
+
+def run_in(cfg, tar, members, rc, watch_fd):
+    os.mkdir(os.path.join(rc, "tree"), 0o700)
+    os.mkdir(os.path.join(rc, "home"), 0o700)
+    tar.extractall(os.path.join(rc, "tree"), members=members)
+    args = bwrap_args(rc, cfg["command"], cfg.get("read", []))
+    watch = Watch(watch_fd, cfg.get("keepalive", 60))
+    threading.Thread(target=watch.run, daemon=True).start()
+    proc = subprocess.Popen(
+        args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, start_new_session=True,
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+    log = Log()
+    pump = threading.Thread(target=log.pump, args=(proc.stdout,), daemon=True)
+    pump.start()
+    try:
+        outcome, code = supervise(proc, cfg, rc, watch)
+    finally:
+        kill_all(proc)
+    proc.wait()
+    pump.join(5)
+    return {
+        "outcome": outcome, "exit": code,
+        "head": bytes(log.head).decode("utf-8", "replace"),
+        "tail": bytes(log.tail).decode("utf-8", "replace"),
+        "cut": log.cut,
+    }
+
+
+def main():
+    raw = open(0, "rb", buffering=0)
+    line = b""
+    while not line.endswith(b"\n"):
+        byte = raw.read(1)
+        if not byte:
+            break
+        line += byte
+    try:
+        cfg = json.loads(line.decode("utf-8"))
+        result = execute(cfg, raw, 0)
+    except Env as err:
+        result = {"outcome": "env", "reason": str(err)}
+    except Exception as err:
+        result = {"outcome": "env", "reason": "executor error: %r" % (err,)}
+    sys.stdout.write(json.dumps(result) + "\n")
+    sys.stdout.flush()
+    os._exit(0)
+
+
+main()
+'''
+
+EXECUTOR_SOURCE = _EXECUTOR_HEAD + "\n\n" + inspect.getsource(bwrap_args) + _EXECUTOR_BODY
