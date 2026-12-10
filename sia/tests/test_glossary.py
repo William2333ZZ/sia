@@ -40,6 +40,17 @@ class ProductVocabulary(unittest.TestCase):
             self.assertIn(needle, seat)
         self.assertIn("0027-agencies-and-seats.md", text)
 
+    def test_capacity_means_plan_quota_not_run_limit(self):
+        root = Path(__file__).resolve().parents[2]
+        section = (root / "GLOSSARY.md").read_text(
+            encoding="utf-8").partition("## 产品词汇\n")[2]
+        capacity = parse_definitions(section)["Capacity"]
+        self.assertIn("套餐的额度", capacity)
+        self.assertIn("席位数", capacity)
+        self.assertNotIn("Run 数量上限", capacity)
+        product = (root / "docs" / "product.md").read_text(encoding="utf-8")
+        self.assertNotIn("由 Capacity 决定", product)
+
     def test_terms_and_existing_names(self):
         glossary = Path(__file__).resolve().parents[2] / "GLOSSARY.md"
         section = glossary.read_text(encoding="utf-8").partition("## 产品词汇\n")[2]

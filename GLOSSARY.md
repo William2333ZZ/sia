@@ -143,7 +143,7 @@ An Agency runs Lines on the Kernel. A Line is a chain of Stations joined by a Wo
 
 **Run**：一个 Order 在一条 Line 上走一遍，现称**尝试**。
 
-**Capacity**：一条 Line 同时能运行的 Run 数量上限，现称**工位数**。它说的是某一家套餐的额度，一个席位用一家的 Capacity；席位数见“席位（seat）”词条。
+**Capacity**：指某一家套餐的额度，一个席位用一家的 Capacity。同时能跑多少 Run 由席位数（内核配置里的 slots 数）定，见“席位（seat）”词条。**工位数**是旧称，原来指一条 Line 同时能跑的 Run 数，这个意思现在由席位数表达。
 
 **Line designer**：懂技术或熟悉相关领域的人，负责设计 Station 和 Workflow，并为 Station 配置 Agent。
 
