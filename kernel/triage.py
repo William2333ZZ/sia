@@ -54,7 +54,8 @@ def modes(spec: dict) -> dict[str, str]:
     if isinstance(raw, str):
         return {"labels": raw, "questions": raw, "projects": "off"}
     if isinstance(raw, dict):
-        return {key: raw.get(key, "off") for key in ("labels", "questions", "projects")}
+        return {"labels": raw.get("labels", "off"), "questions": raw.get("questions", "off"),
+                "projects": raw.get("projects", "off")}
     return {"labels": None, "questions": None, "projects": None}
 
 
