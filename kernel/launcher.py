@@ -28,6 +28,8 @@ from pathlib import Path
 
 from kernel.limits import ConfigError
 
+SYSTEM = sys.platform  # 按它选沙箱；目前只有 "darwin"
+
 HOME = Path(os.path.realpath(Path.home()))
 KERNEL_CODE_DIR = Path(os.path.realpath(Path(__file__).parent))
 
@@ -562,7 +564,14 @@ def codex_argv(inst: Instance, prompt: str, resume_session: str | None = None) -
 
 
 def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()) -> list[str]:
+    require_supported_system()
     return ["/usr/bin/sandbox-exec", "-p", build_profile(inst, protected), *argv]
+
+
+def require_supported_system() -> None:
+    """不是 macOS 就报错：绝不在没有沙箱的情况下运行（ADR-0030）。"""
+    if SYSTEM != "darwin":
+        raise ConfigError(f"SIA 还不能在这个系统上跑（{SYSTEM}）")
 
 
 def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (),
