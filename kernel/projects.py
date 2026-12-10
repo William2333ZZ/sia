@@ -58,6 +58,7 @@ class Project:
     repo: str
     branch: str
     check: tuple[str, ...]
+    own_queue: bool = False  # 单提在项目自己的仓库（ADR-0027）；默认提在 SIA 仓库、用标签指过去
 
     @property
     def check_text(self) -> str:
@@ -95,6 +96,8 @@ def registry(raw: dict) -> tuple[dict[str, Project], str]:
     for name, p in projects.items():
         if not isinstance(name, str) or not NAME_RE.fullmatch(name):
             return {}, f"项目名 {brief(repr(name), 40)} 不合格（小写字母、数字和连字符，最长 40 个字）"
+        if name == "sia":
+            return {}, "项目不能叫 sia（这个名字是 SIA 自己的）"
         if not isinstance(p, dict) or not isinstance(p.get("repo"), str) or not REPO_RE.fullmatch(p["repo"]):
             return {}, f"项目 {name} 的 repo 要写成 \"所有者/仓库\""
         branch = p.get("branch", "main")
@@ -102,11 +105,17 @@ def registry(raw: dict) -> tuple[dict[str, Project], str]:
             return {}, f"项目 {name} 的 branch 不合格（不能以 {BRANCH_PREFIX} 开头，那是 SIA 交付用的分支）"
         if not _check_ok(p.get("check")):
             return {}, f"项目 {name} 的 check 要写成命令的参数列表，例如 [\"npm\", \"test\"]"
+        if p.get("queue", "sia") not in ("sia", "own"):
+            return {}, f"项目 {name} 的 queue 只能写 \"own\" 或 \"sia\""
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
         if same:
             return {}, f"项目 {name} 和 {same.name} 是同一个仓库的同一个分支（{p['repo']} 的 {branch}），只许登记一个名字"
-        out[name] = Project(name, p["repo"], branch, tuple(p["check"]))
+        out[name] = Project(name, p["repo"], branch, tuple(p["check"]), p.get("queue") == "own")
     return out, ""
+
+
+def registered(k) -> dict[str, Project]:
+    return registry(_raw(k))[0]
 
 
 def _raw(k) -> dict:
@@ -148,7 +157,9 @@ def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool
         return False, f"没有登记：检查命令写得不对（{e}）。"
     raw = _raw(k)
     projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
-    projects[name] = {"repo": repo, "branch": branch, "check": argv}
+    before = projects.get(name) if isinstance(projects.get(name), dict) else {}
+    projects[name] = {"repo": repo, "branch": branch, "check": argv,
+                      **({"queue": before["queue"]} if "queue" in before else {})}
     _, problem = registry({"projects": projects})
     if problem:
         return False, f"没有登记：{problem}。"
@@ -158,6 +169,29 @@ def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool
     hint = _branch_hint(k, Project(name, repo, branch, tuple(argv)))
     return True, (f"已登记项目 {name}：{repo} 的 {branch} 分支，检查命令 `{shlex.join(argv)}`。"
                   f"给工作项加标签 {LABEL_PREFIX}{name}，批准后就派给这个项目。" + hint)
+
+
+def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
+    """决定方的 `sia project queue <名字> own|sia`：这个项目的单提在哪个仓库（ADR-0027）。"""
+    raw = _raw(k)
+    reg, problem = registry(raw)
+    if problem or name not in reg:
+        return False, f"没有改：{problem or f'项目 {name} 没有登记（先 `sia project add`）'}。"
+    p = reg[name]
+    if queue == "own":
+        try:
+            seen = channel(k, p).visibility()
+        except (ConfigError, ValueError) as e:
+            return False, f"没有改：查不出 {p.repo} 是不是私有仓库、有没有开 issue（{brief(str(e), 200)}）。"
+        if not seen["private"]:
+            return False, f"没有改：{p.repo} 是公开仓库。内核会往单上写理由和你的答复，公开仓库里那是对外发布。"
+        if not seen["issues"]:
+            return False, f"没有改：{p.repo} 没有开 issue，请先在 GitHub 的仓库设置里打开。"
+    raw["projects"][name]["queue"] = queue
+    filelock.replace_text(k.config_file, json.dumps(raw, ensure_ascii=False, indent=2))
+    k.record.event("project_queue_set", None, project=name, queue=queue)
+    return True, (f"{name} 的单现在提在 {p.repo}，批准写 `sia approve {name}#编号`。" if queue == "own" else
+                  f"{name} 的单现在提在 SIA 的仓库，加标签 {LABEL_PREFIX}{name}。{p.repo} 里的单不再派，批准记录留着。")
 
 
 def _branch_hint(k, p: Project) -> str:
@@ -192,12 +226,18 @@ def status_line(k) -> str:
         name = (rec.get("lock") or {}).get("project")
         if rec.get("approved") and name is not None and (problem or name not in reg):
             blocked.append(f"#{n}（指向 {name}）")
-    if not reg and not problem and not blocked:
+    orphans = [f"{f.parent.name}#{n}" for f in sorted((k.kernel_dir / "state" / "projects").glob("*/" + desks.sia(k).items.file.name))
+               if not (f.parent.name in reg and reg[f.parent.name].own_queue)
+               for n, rec in json.loads(f.read_text()).items() if rec.get("approved")]
+    if not reg and not problem and not blocked and not orphans:
         return ""
     line = (f"内核配置里的 projects 写错了：{problem}。" if problem else
             "外部项目：" + ("、".join(f"{p.name}（{p.repo}）" for p in reg.values()) or "没有登记") + "。")
     if blocked:
         line += "指向没登记项目的已批准工作项不派：" + "、".join(blocked) + "（`sia project add` 登记后自动派）。"
+    if orphans:
+        line += ("已批准、但那个项目现在没有自己的队列，不派：" + "、".join(orphans)
+                 + "（`sia project add`、`sia project queue … own` 之后自动派）。")
     return line
 
 
@@ -268,7 +308,7 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
     if gh.get("kind") == "fake":
         return github_channel.Retrying(github_channel.FakeGitHub(_dir(k, p.name) / "fake-github.json"))
     if gh.get("kind") == "gh":
-        return github_channel.Retrying(github_channel.GhGitHub(p.repo))
+        return github_channel.Retrying(github_channel.GhGitHub(p.repo, tell_elsewhere=True))
     raise ConfigError("内核配置里没有写 GitHub 通道，项目的活做不了。")
 
 
@@ -558,8 +598,8 @@ def prepare(k, a: dict) -> bool:
     """version_flow.prepare 的最后一步，在派活循环里跑：只查登记、记下这次 Run 属于哪个项目，不联网、不碰项目仓库。
     取仓库、检出到实现区都在这次 Run 自己的总控进程里做（drive）。这里出任何错都只记成这次 Run 被拒，不往外抛。
     返回是不是项目的活。"""
-    from kernel import kernel_flow
-    item = a.get("item")
+    from kernel import desks, kernel_flow
+    item = desks.order_of(a)
     name = target_of(item)
     if name is None:
         return False
@@ -576,6 +616,8 @@ def prepare(k, a: dict) -> bool:
             a["project_refused"] = not_dispatchable(k, item) or f"项目 {name} 没有登记"
             return True
         a["project"] = {"name": name, "repo": p.repo, "branch": p.branch, "check": list(p.check)}
+        if a.get("order"):
+            a["project_refused"] = desks.old_kernel_mark(a)
     except Exception as e:  # noqa: BLE001 —— 项目的任何问题都不许影响派活循环
         a["project_refused"] = f"登记的项目读不出来（{type(e).__name__}：{brief(str(e), 200)}）"
     return True
@@ -637,7 +679,11 @@ def drive(k, a: dict, cfg, adapter) -> tuple[int, str]:
 
 
 def _drive(k, a: dict, cfg, adapter, sv) -> tuple[int, str]:
-    refused = a.get("project_refused") or keychain_problem(k, a)
+    from kernel import desks
+    refused = a.get("project_refused")
+    if a.get("order") and refused == desks.old_kernel_mark(a):
+        refused = ""  # 这一句是写给旧 Kernel 看的
+    refused = refused or keychain_problem(k, a)
     if refused:
         a["phase"] = "done"
         k._finish(a, "failed", refused.rstrip("。") + "。")
@@ -883,14 +929,16 @@ def _checks(k, a: dict, cfg, sv, tree: Path) -> tuple[str, str]:
 
 
 def _title(a: dict) -> str:
-    item = a.get("item") or {}
+    from kernel import desks
+    item = desks.order_of(a) or {}
     title = a.get("pr_title") or (f"{item.get('title', '')}" if item else a["request"])
     return brief(f"SIA：{title}（{a['id']}）", 120)
 
 
 def _body(k, a: dict, p: Project) -> str:
-    item = a.get("item") or {}
-    sia_repo = (_raw(k).get("github") or {}).get("repo")
+    from kernel import desks
+    item = desks.order_of(a) or {}
+    sia_repo = (a.get("order") or _raw(k).get("github") or {}).get("repo")
     ref = f"{sia_repo}#{item['number']}" if sia_repo and item else (f"#{item['number']}（SIA 的工作项）" if item else "没有")
     programs = a.get("programs") or {}
     lines = [a.get("change_note") or "（把关方没有写变更说明）", "", "---", "",

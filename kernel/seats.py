@@ -17,7 +17,7 @@ import os
 import time
 import uuid
 
-from kernel import agents, filelock, gates
+from kernel import agents, desks, filelock, gates
 from kernel.limits import ConfigError
 
 SIA = "sia"
@@ -30,7 +30,7 @@ STOP_REASON = "这次 Run 现在没有席位：内核停下等着，现场和批
 
 def agency_of(a: dict) -> str:
     """这次 Run 是哪个 Agency 的：项目的 Run 是项目名，别的都是 SIA。"""
-    return (a.get("item") or {}).get("project") or (a.get("project") or {}).get("name") or SIA
+    return (desks.order_of(a) or {}).get("project") or (a.get("project") or {}).get("name") or SIA
 
 
 def check(cfg, team: agents.Team) -> None:

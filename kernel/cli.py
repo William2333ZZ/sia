@@ -33,8 +33,17 @@ from __future__ import annotations
 import argparse
 import os
 
-from kernel import claude_login, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
+from kernel import claude_login, desks, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
 from kernel.supervisor import Kernel
+
+
+def _order(text: str):
+    """批准的编号：541 是 SIA 的，console#3 是项目自己队列的。"""
+    try:
+        name, n = desks.parse(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text} 不是工作项编号（例如 541，项目的写 console#3）") from None
+    return n if name == desks.SIA else f"{name}#{n}"
 
 
 def main(argv: list[str]) -> int:
@@ -54,13 +63,15 @@ def main(argv: list[str]) -> int:
     # 续做不写就是续做所有能续做的。
     for name in ("resume", "abandon"):
         sub.add_parser(name).add_argument("number", nargs="?", type=int, help="第几次尝试")
-    sub.add_parser("approve", help="决定方批准并锁定工作项").add_argument("numbers", nargs="+", type=int)
+    sub.add_parser("approve", help="决定方批准并锁定工作项").add_argument(
+        "numbers", nargs="+", type=_order, help="SIA 的编号，例如 541；项目自己队列的写 console#3")
     sub.add_parser("rollback", help="退回到任一旧版本").add_argument("version", help="版本号，例如 1")
     sub.add_parser("inbox", help="看等你回答或批准的事项")
     sub.add_parser("unpause", help="连续没做成而暂停派活的程序，看过原因后恢复派活")
     sub.add_parser("triage", help="分诊 Agent 和你的累计一致率、分歧清单")
-    sp = sub.add_parser("project", help="登记外部项目（ADR-0025）：add 登记，list 列出")
-    sp.add_argument("action", choices=("add", "list"))
+    sp = sub.add_parser("project", help="登记外部项目（ADR-0025）：add 登记，list 列出，"
+                                          "queue <名字> own 让它的单提在自己的仓库（ADR-0027）")
+    sp.add_argument("action", choices=("add", "list", "queue"))
     sp.add_argument("name", nargs="?", help="项目名（小写字母、数字和连字符）；工作项标签写 project:<名字>")
     sp.add_argument("repo", nargs="?", help="GitHub 上的 所有者/仓库")
     sp.add_argument("--check", default="", help="检查命令，例如 \"npm test\"（内核只跑这一条，不从仓库里读）")

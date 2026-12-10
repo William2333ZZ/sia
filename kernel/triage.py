@@ -240,6 +240,8 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         if rec:
             return rec
         aid = attempt["id"] if attempt else key.split(":")[0]
+        if attempt is not None and attempt.get("order"):  # 判断依据都是 SIA 的目标和规则，不适用于项目（ADR-0027）
+            escalate = f"{attempt['order']['desk']} 项目的事，一律由人决定"
         hits = screen_hits(screen)
         hit = hits[0]["category"] if hits else ""
         entry = {"key": key, "attempt": aid, "kind": kind, "issue": issue, "mode": self.modes[CATEGORY[kind]],
