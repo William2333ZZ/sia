@@ -28,6 +28,7 @@ from pathlib import Path
 
 from kernel.limits import ConfigError
 
+SYSTEM = sys.platform
 HOME = Path(os.path.realpath(Path.home()))
 KERNEL_CODE_DIR = Path(os.path.realpath(Path(__file__).parent))
 
@@ -561,7 +562,13 @@ def codex_argv(inst: Instance, prompt: str, resume_session: str | None = None) -
     return [str(CODEX_BINARY), "exec", *opts, prompt]
 
 
+def require_supported_system() -> None:
+    if SYSTEM != "darwin":
+        raise ConfigError(f"SIA 还不能在这个系统上跑（{SYSTEM}）")
+
+
 def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()) -> list[str]:
+    require_supported_system()
     return ["/usr/bin/sandbox-exec", "-p", build_profile(inst, protected), *argv]
 
 
