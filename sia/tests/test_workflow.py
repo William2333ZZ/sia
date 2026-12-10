@@ -531,17 +531,50 @@ class SkillTable(unittest.TestCase):
 
 
 class SourceCloseHint(unittest.TestCase):
-    """#491 E：通过收尾时提示列出做成后可以关掉的来源单；不通过收尾不带。"""
+    """#531：来源单提示放在审查提示里（写变更说明之前），收尾不再追加。"""
+    KEYS = ("取自 #N", "这张单做成后可以关掉的来源单", "（全部做成）", "（部分做成，剩下哪条）", "关单本身由决定方做", "变更说明")
 
-    def test_pass_wrapup_asks_for_source_issues(self):
-        t = workflow._wrapup_prompt("通过", True)
-        for k in ("取自 #N", "这张单做成后可以关掉的来源单", "（全部做成）", "（部分做成，剩下哪条）", "关单本身由决定方做"):
-            self.assertIn(k, t)
+    def _review(self, *extra, project=None):
+        msg = {"mode": "work", "request": "x", "item": None,
+               "history": [call(IMPL, {"handoff": "review"}), kernel("review_copy"), *extra]}
+        if project:
+            msg["project"] = project
+        return workflow.decide(msg)["next"]
 
-    def test_fail_wrapup_does_not(self):
+    def test_first_review_prompt_asks_for_source_issues(self):
+        n = self._review()
+        self.assertEqual(n["step"], "review")
+        for k in self.KEYS:
+            self.assertIn(k, n["prompt"])
+        self.assertNotIn("收尾的后续动作", n["prompt"])
+
+    def test_re_review_prompt_asks_too(self):
+        hist = [call(IMPL, {"handoff": "review"}), kernel("review_copy"),
+                call(REV, {"verdict": "fail", "report": "有问题"}, step="review"),
+                call(IMPL, {"handoff": "review"}, step="fix"), kernel("review_copy")]
+        n = workflow.decide({"mode": "work", "request": "x", "item": None, "history": hist})["next"]
+        self.assertIn("有问题", n["prompt"])
+        for k in self.KEYS:
+            self.assertIn(k, n["prompt"])
+
+    def test_pass_wrapup_no_longer_asks(self):
+        self.assertNotIn("可以关掉的来源单", workflow._wrapup_prompt("通过", True))
+
+    def test_fail_wrapup_keeps_not_adopted(self):
         t = workflow._wrapup_prompt("不通过", False)
         self.assertNotIn("可以关掉的来源单", t)
         self.assertIn("没有换上", t)
+
+    def test_project_run_review_prompt_does_not(self):
+        proj = {"name": "front", "repo": "someone/sia-front", "branch": "main",
+                "check": ["npm", "test"], "check_text": "npm test", "empty": False}
+        self.assertNotIn("可以关掉的来源单", self._review(project=proj)["prompt"])
+
+    def test_note_with_the_source_line_passes_the_note_check(self):
+        from sia import change_note
+        note = ("## 改了什么\n给审查提示加了来源单提示。\n这张单做成后可以关掉的来源单：#502 第 1 条（部分做成，剩下第 2、3 条）\n\n"
+                "## 跑了什么\n- python3 -m unittest discover -s sia -t .：通过\n\n## 没跑什么\n无：都跑了。\n\n## 退回几次\n0\n")
+        self.assertEqual(change_note.problems(note), [])
 
 
 LONG = "验收条件：" + "".join(f"第{i}条：这一条要求写得很具体。" for i in range(1, 30))
