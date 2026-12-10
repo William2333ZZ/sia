@@ -1065,9 +1065,16 @@ def _rows(root: Path, name: str) -> list[dict] | None:
     return [r for r in data if not r.get("fixture")] if ok else None
 
 
+def _broken_by_candidate(base_rows: list[dict] | None, rows: list[dict]) -> tuple[list[str], list[str]]:
+    """候选那一遍没过的项分两堆：（候选弄坏的，这个环境里旧 Kernel 也过不了的）。没有基准时全算候选的。"""
+    old_bad = {r["id"] for r in base_rows or [] if r["status"] not in ("ok", "skip")}
+    bad = sorted(r["id"] for r in rows if r["status"] not in ("ok", "skip"))
+    return [i for i in bad if i not in old_bad], [i for i in bad if i in old_bad]
+
+
 def _against_baseline(base_rows: list[dict] | None, rows: list[dict]) -> str:
     """候选那一遍和基准（旧测试跑旧 Kernel）比：跑的项要一样，跳过的项要一样。一样返回空串，否则是原因。
-    基准里某一项过没过不看：候选那一遍另有“必须全部通过”管着。"""
+    过没过不在这里看：那是 _broken_by_candidate 的事。"""
     if not base_rows:
         return "基准没跑出来（现有的检查跑旧 Kernel 没有留下结果），没法比跑了哪些、跳过了哪些"
 
@@ -1136,6 +1143,12 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
         (ws / "mix" / rel).unlink()
     _copy(cand, box / "new")
     env, env_in_box = _check_env(ws), box_env(box)
+    # 不少现有的检查要“正在跑的 Kernel 是一个 git 仓库”（kernels._store_running）；光是一份拷贝，它们在哪一份 Kernel 上都过不了
+    for name in ("old", "mix"):
+        for argv in (("init", "-q", "-b", "master"), ("add", "-A"),
+                     ("-c", "user.name=sia-check", "-c", "user.email=sia-check@localhost", "-c", "commit.gpgsign=false",
+                      "commit", "-q", "-m", "kernel-check")):
+            subprocess.run(["/usr/bin/git", *argv], cwd=ws / name, env=env, capture_output=True, check=False)
     logs = Path(a.get("log_dir") or k.runs_dir / a["id"])
     logs.mkdir(parents=True, exist_ok=True)
     k.record.event("kernel_checks_started", a["id"], added_tests=added_tests, suite_names=list(st.suite_names),
@@ -1178,19 +1191,28 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
         return stop
     rows = _rows(ws, "mix.json")
     bad = sorted(r["id"] for r in rows or [] if r["status"] not in ("ok", "skip"))
-    if code != 0 or not rows or bad:
-        why = ("没通过的有 " + "、".join(bad[:5]) + (f" 等 {len(bad)} 项" if len(bad) > 5 else "")) if bad \
-            else "检查没有正常跑完：" + brief(tail, 400)
-        return "finished", f"现有的检查跑候选没过：{why}", {}
-    # 基准：同样的测试在同样的环境里跑旧 Kernel。候选那一遍跑的项、跳过的项必须和它一样——
-    # “跳过”也算通过，所以不比的话，让一条检查在候选上跳过就等于关掉了它（ADR-0023 第 4 条之三）。
+    if not rows or (code != 0 and not bad):
+        return "finished", f"现有的检查跑候选没过：检查没有正常跑完：{brief(tail, 400)}", {}
+    # 基准：同样的测试在同样的环境里跑旧 Kernel。两个用处——
+    # 一、候选那一遍跑的项、跳过的项必须和它一样：“跳过”也算通过，不比的话，让一条检查在候选上跳过就等于关掉了它。
+    # 二、这个环境里（一次性主目录、没有登录）旧 Kernel 自己也过不了的项不算候选的错（a-0353：全量里有 8 项要真实登录）。
+    #     这些项单记一条事件、写进结局里——它们在这一步等于没查，要在有登录的地方另跑（ADR-0023）。
     kind, tail, _ = run("kernel-suite-baseline", "old", "bin/test", "--json", str(ws / "old.json"), *st.suite_names)
     stop = ended(kind, "现有的检查跑旧 Kernel（基准）")
     if stop:
         return stop
-    differs = _against_baseline(_rows(ws, "old.json"), rows)
+    old_rows = _rows(ws, "old.json")
+    broken, here = _broken_by_candidate(old_rows, rows)
+    aside = f"（另有 {len(here)} 项在这个检查环境里旧 Kernel 也过不了，没有算）" if here else ""
+    if broken:
+        return "finished", ("现有的检查跑候选没过：没通过的有 " + "、".join(broken[:5])
+                            + (f" 等 {len(broken)} 项" if len(broken) > 5 else "") + aside), {}
+    differs = _against_baseline(old_rows, rows)
     if differs:
         return "finished", f"现有的检查跑候选没过：{differs}", {}
+    a["kernel_line"]["not_runnable_here"] = here
+    if here:
+        k.record.event("kernel_checks_not_runnable_here", a["id"], tests=here, ran=len(rows))
     old_tests = True if not st.suite_names else f"只跑了一部分（{'、'.join(st.suite_names)}，{len(rows)} 项）"
 
     # 三、候选新加的测试：在外层沙箱里跑。这些文件没有经过形状检查，是候选里最不受约束的代码。
@@ -1395,7 +1417,10 @@ def _installed(k, a: dict, sv) -> tuple[int, str]:
         k.record.event("kernel_all_scope_installed", a["id"], kernel=a["kernel_line"].get("installed"),
                        fingerprint=str(a["kernel_line"].get("fingerprint"))[:12],
                        classes=sorted({kind for _, kind in beyond}), files=[rel for rel, _ in beyond])
-    k._finish(a, "succeeded", f"Kernel 改动已经批准并换上（{line['approved']}）：{line['replaced']} → {line['installed']}。"
+    here = line.get("not_runnable_here") or []
+    gap = (f"换上之前的现有检查里有 {len(here)} 项在检查环境里旧 Kernel 也过不了（要真实登录等），没有算，"
+           f"要在有登录的地方另跑（事件 kernel_checks_not_runnable_here 里有名单）。") if here else ""
+    k._finish(a, "succeeded", f"Kernel 改动已经批准并换上（{line['approved']}）：{line['replaced']} → {line['installed']}。{gap}"
               "新开工的 Run 用新 Kernel，派活进程下一轮自己换过去；之后是试用期，出问题由看护程序换回上一份好的。"
               "手动回去：`sia switch-kernel --back`。")
     return sv.EXIT_OK, attempt_text(a)
