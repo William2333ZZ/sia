@@ -105,7 +105,7 @@ def _role_brief(name: str) -> str:
     tgt = _tgt()
     return ROLE_BRIEF[name] if tgt is target.SIA else brief(ROLES[name], tgt)
 
-# 默认定义：现有流程的前半段“动手→交审→审查”。审查判定、退回、收尾、交决定方仍在下面的现有代码里（续单见 #36）；
+# 默认定义：现有流程的前半段“动手→交审→审查”。审查判定、退回、收尾、交决定方仍在下面的现有代码里，没有搬进定义；
 # 只有默认 Line 本身（DEFAULT_DEFINITION）的审查站走现有的判定代码；别的定义哪怕站也叫 review，都按定义判定。
 # 默认 Line（改软件）自己加在 implement、review 两站上的要求；Station 里只留任何 Line 复用都成立的通用层（#190）。
 DEFAULT_WORK_CRITERIA = ["改动带有能证明它有效的测试", "改动已提交到实现区的 git"]
@@ -348,11 +348,15 @@ def _walk(defn, h: list[dict], item: dict | None):
     newly = None
     st: dict = {"reworks": {}, "feedback": {}, "failed": "", "awaiting": None,
                 "gate_failed": None, "gate_fails": 0, "retry": None, "gate_refused": None, "refusals": 0}
+    custom = not any(_sia_gate(defn, n) for n in defn.nodes)  # 自定义定义：done 只表示本节点完成，请求与产物可同在一份结果里
+    held: dict = {}  # 自定义定义里，随请求一起交出、等请求办完才算做完的产物
+    st["by_done"] = False
     verdicts: dict = {}  # 审查节点已记下、产物还没交全的判定
     st["verdicts"] = verdicts  # 同一份状态带出去，提示语不再另行推算
     for e in h:
         newly, cur = None, _current(defn, done)
         st["awaiting"] = st["retry"] = None
+        st["by_done"] = False
         if cur and cur.kind == "agent" and _data_review(defn, cur) and e.get("role") == cur.role \
                 and e.get("ok") and not e.get("kernel"):
             r = e.get("result") if isinstance(e.get("result"), dict) else {}
@@ -411,8 +415,20 @@ def _walk(defn, h: list[dict], item: dict | None):
                     st["retry"] = cur
         elif cur and e.get("role") == cur.role and e.get("ok") and not e.get("kernel"):
             r = e.get("result") if isinstance(e.get("result"), dict) else {}
-            given = None if _pre_request(cur.role if cur.role == REVIEWER else IMPLEMENTER, r, item) else _artifacts(cur, r)
+            req = _pre_request(cur.role if cur.role == REVIEWER else IMPLEMENTER, r, item)
+            given = _artifacts(cur, r)
+            if not custom:
+                given = None if req else given
+            elif req:
+                if given is not None:
+                    held[cur.id] = given  # 产物保留：请求办完后这个节点按做完算，不必再交一次
+                given = None
+            elif given is None and "give_up" not in r:
+                given = held.get(cur.id)
+                if given is None and "done" in r and not (st["gate_refused"] or st["gate_failed"]):
+                    given, st["by_done"] = {}, True  # done 只表示本节点做完（没交产物就当没有产物）
             if given is not None:
+                held.pop(cur.id, None)
                 newly, arts[cur.id] = cur, given
         if newly:
             done.add(newly.id)
@@ -440,6 +456,8 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
         brief += "\n\n这一站的合格标准：\n" + "\n".join(
             f"- {c}" for c, _ in definition.effective_criteria(st_def, node.criteria))
     upstream = [f"- {name}（来自 {src}）：{val}" for src in node.needs for name, val in arts.get(src, {}).items()]
+    upstream += [f"- 节点 {src} 只写了 done、没有交它声明的产物（{', '.join(up.produces)}）"
+                 for src in node.needs for up in defn.nodes if up.id == src and up.produces and not arts.get(src)]
     prompt = f"{brief}\n\n要做的工作：\n{work}"
     if upstream:
         prompt += "\n\n上一步产物：\n" + "\n".join(upstream)
@@ -570,7 +588,12 @@ def _decide(msg: dict, defn=None) -> dict:
             return nxt
         asker = next((e["role"] for e in reversed(h[:-1]) if e.get("role")), IMPLEMENTER)
         role = defn.wrapup.role if wrapping else asker
-        return _next(role, "work", f"内核的答复：{last.get('output', '')}\n"
+        step = "work"
+        if not legacy and not wrapping:  # 自定义定义：答复交回时步骤名用当前节点的 id
+            cur = _current(defn, _walk(defn, h, item)[0])
+            if cur and cur.kind == "agent" and cur.role == role:
+                step = cur.id
+        return _next(role, step, f"内核的答复：{last.get('output', '')}\n"
                                    f"{json.dumps(last.get('data') or {}, ensure_ascii=False)}", True)
     r = last.get("result") if isinstance(last.get("result"), dict) else {}
     if wrapping:
@@ -616,7 +639,13 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
     req = _pre_request(role, r, item)
     if req:
         return req
-    nxt = _advance(defn, h, item, request)
+    nxt = None
+    if not legacy and "done" in r and "give_up" not in r:
+        done_set, _n, _a, wst = _walk(defn, h, item)
+        if not (wst["by_done"] and _current(defn, done_set) is None):  # 最后一个节点写 done：走下面的结束处理，保留 done 的摘要
+            nxt = _advance(defn, h, item, request)
+    else:
+        nxt = _advance(defn, h, item, request)
     if nxt:
         return nxt
     if "done" in r or "give_up" in r:

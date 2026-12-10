@@ -116,10 +116,14 @@ class Wrapup(unittest.TestCase):
         self.assertIn("没有换上", out["next"]["prompt"])
 
     def test_wrapup_is_a_pass_only_if_the_declared_node_passed(self):
-        for node in ("design", "review", "deliver"):  # 方案没交、评审没过就报 done：都不算通过
+        for node in ("design", "review", "deliver"):  # 非最后节点的 done 只算本节点做完（#91-1）：不跳过后面的节点，也不跳过收尾
             d = line(wrapup={"node": node, "role": "W"})
             out = decide(d, entry("甲", "design", {"done": "x"}))
-            self.assertEqual(nxt(out), ("W", "wrapup:fail"), node)
+            self.assertEqual(nxt(out), ("乙", "review"), node)
+        d = line(wrapup={"node": "review", "role": "W"})  # 评审没过就报 done：不算通过
+        out = decide(d, DESIGNED, entry("乙", "review", {"verdict": "fail", "report": "r"}),
+                     entry("甲", "design", {"done": "x"}))
+        self.assertEqual(nxt(out), ("乙", "review"))
         # 评审站已通过、交付站没做完就报 done：按评审站算，是通过
         d = line(wrapup={"node": "review", "role": "W"})
         out = decide(d, DESIGNED, PASSED, entry("丙", "deliver", {"done": "x"}))
@@ -292,7 +296,8 @@ class ParameterisedGate(unittest.TestCase):
         self.assertEqual(nxt(out), ("W", "wrapup:fail"))
 
     def test_done_summary_is_unchanged_without_a_wrapup(self):  # #183-6
-        out = decide(line(), entry("甲", "design", {"done": "做完了"}))
+        one = definition.parse({"nodes": [{"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]}]})
+        out = decide(one, entry("甲", "design", {"done": "做完了"}))
         self.assertEqual(out["done"], {"ok": True, "summary": "做完了"})
 
     def test_gate_params_are_validated_on_read(self):

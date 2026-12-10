@@ -192,6 +192,24 @@ class TaintedNodeIndependentChecks(unittest.TestCase):
         for frag in ("不在它的上游", "不在闸门的上游", "进出对不上", "不能审同一个"):
             self.assertFalse(any(frag in t for t in texts), (frag, texts))
 
+    def test_station_checks_skipped_for_tainted_node_but_reported_when_upstream_is_fine(self):
+        """#507：节点配了 Station 才会走进出/审查对象检查，所以对照组要证明这两类确实能报出来。"""
+        def texts_for(extra_needs):
+            return self.texts(defn(
+                node("x", station="implement", produces=["work_product"]),
+                node("w", station="review", needs=["x"], produces=["work_product", "verdict"]),
+                # r 审的是同一个 Station（review）做出来的东西
+                node("r", station="review", needs=["w"] + extra_needs, produces=["work_product", "verdict"]),
+                # io 排在最前，只拿得到“需求”，review 要 work_product：进出对不上
+                node("io", station="review", needs=extra_needs)))
+        control = texts_for([])
+        self.assertTrue(any("进出对不上" in t for t in control), control)
+        self.assertTrue(any("不能审同一个" in t for t in control), control)
+        tainted = texts_for(["ghost"])
+        self.assertEqual(len([t for t in tainted if "ghost" in t and "不存在" in t]), 2, tainted)
+        for frag in ("进出对不上", "不能审同一个"):
+            self.assertFalse(any(frag in t for t in tainted), (frag, tainted))
+
 
 if __name__ == "__main__":
     unittest.main()
