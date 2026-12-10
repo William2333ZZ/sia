@@ -34,7 +34,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import filelock, github_channel, launcher, publish
+from kernel import agents, filelock, github_channel, launcher, publish
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -587,7 +587,7 @@ def _programs(k, a: dict) -> set[str]:
         return programs
     agent = _raw(k).get("agent") or {}
     slots = agent.get("slots") if isinstance(agent.get("slots"), list) else []
-    return {str(v) for s in slots if isinstance(s, dict) for v in s.values()} or {str(agent.get("adapter"))}
+    return {str(s[r]) for s in slots if isinstance(s, dict) for r in agents.ROLES if r in s} or {str(agent.get("adapter"))}
 
 
 def keychain_problem(k, a: dict) -> str:

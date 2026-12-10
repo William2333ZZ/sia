@@ -200,8 +200,8 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
 
 
 def _approve_and_lock(k, gh, n: int, *args, **kw) -> None:
-    """旧入口，只给现有测试用：SIA 那张桌子的 approve_and_lock。"""
-    approve_and_lock(desks.sia(k, gh), n, *args, **kw)
+    """旧入口，只给现有测试用：SIA 那张桌子的 approve_and_lock（给的 gh 不用）。"""
+    approve_and_lock(desks.sia(k), n, *args, **kw)
 
 
 def approve(k, numbers: list[int]) -> tuple[bool, str]:
@@ -1044,9 +1044,10 @@ def done_gate(k, a: dict) -> str:
 # ====================================================================== 持续运行
 
 
-def take_next(desk: desks.Desk, taken=()) -> dict | None:
+def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
     """下一项可做的工作：已批准、已锁定、还开着、没失败过、挡着它的都已关闭；取编号最小的。
-    taken：已经有尝试在做（或停在半路）的工作项，不再拿（并行时，ADR-0016）。"""
+    taken：已经有尝试在做（或停在半路）的工作项，不再拿（并行时，ADR-0016）。
+    seated(项目名或 None)：那个 Agency 现在有没有空席位，没有的跳过（ADR-0027）；不给就不管。"""
     k, gh, store = desk.k, desk.gh, desk.items
     items = store.load()
     issues = gh.list_issues()
@@ -1070,6 +1071,8 @@ def take_next(desk: desks.Desk, taken=()) -> dict | None:
         item_project = (rec["lock"] or {}).get("project")  # 只看锁定时记下的；没有这个键的当 SIA 自改
         if project_problem(k, {"project": item_project}):
             continue  # 指向没登记的项目（或 projects 写错了）：不派，`sia status` 里写明（ADR-0025）
+        if seated is not None and not seated(item_project):
+            continue
         blockers = [gh.get_issue(b) for b in issue["blocked_by"]]
         if any(b is None or b["state"] != "closed" for b in blockers):
             continue
@@ -1082,8 +1085,8 @@ def take_next(desk: desks.Desk, taken=()) -> dict | None:
 
 
 def next_item(k, gh, taken=()) -> dict | None:
-    """旧入口，只给现有测试用：SIA 那张桌子的 take_next。"""
-    return take_next(desks.sia(k, gh), taken)
+    """旧入口，只给现有测试用：SIA 那张桌子的 take_next（给的 gh 不用）。"""
+    return take_next(desks.sia(k), taken)
 
 
 def unfinished(a: dict) -> bool:
@@ -1281,7 +1284,8 @@ def serve(k) -> tuple[int, str]:
     from kernel import supervisor as S  # 避免循环导入
     try:
         cfg, adapter = k._config()
-        gh, dm = desks.sia(k).gh, decision_maker(k)
+        desk, dm = desks.sia(k), decision_maker(k)
+        _ = desk.gh  # 配置写错了在这里就拒绝
         k._lock()
     except (ConfigError, S.Refused) as e:
         k.record.event("start_refused", None, request="持续运行", reason=str(e))
@@ -1295,7 +1299,7 @@ def serve(k) -> tuple[int, str]:
         except S.Refused as e:
             return S.EXIT_REFUSED, str(e)
         try:
-            item = take_next(desks.sia(k, gh))
+            item = take_next(desk)
         except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）
             so_far = ([("这一轮完成：" + "、".join(f"#{n}" for n in done))] if done else []) + \
                      ([("这一轮没做成：" + "、".join(f"#{n}" for n in failed))] if failed else [])

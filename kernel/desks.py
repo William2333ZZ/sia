@@ -12,12 +12,11 @@ from pathlib import Path
 
 
 class Desk:
-    """gh 第一次用到时才建，建不出来就抛 ConfigError；建成以后这张桌子一直用同一个。"""
+    """gh 第一次用到时才建，建不出来就抛 ConfigError；建成以后这张桌子一直用同一个。
+    通道和记录都由桌子自己建，不收外面给的：要用哪个仓库，就拿那一张桌子。"""
 
-    def __init__(self, k, gh=None) -> None:
+    def __init__(self, k) -> None:
         self.k = k
-        if gh is not None:  # 手上已经有这张桌子的通道（派活进程一直用同一个）
-            self.gh = gh
 
     @cached_property
     def gh(self):
@@ -34,9 +33,9 @@ class Desk:
         return self.k.kernel_dir / "state" / "github-todo.json"
 
 
-def sia(k, gh=None) -> Desk:
+def sia(k) -> Desk:
     """SIA 自己的桌子。"""
-    return Desk(k, gh)
+    return Desk(k)
 
 
 def of_run(k, a: dict) -> Desk:
