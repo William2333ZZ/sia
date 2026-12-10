@@ -118,7 +118,7 @@ ROLE_BRIEF = {n: brief(r) for n, r in ROLES.items()}  # SIA 自己那一份对�
 
 # 带 kernel-line 标签的单（改 kernel/、tests/）：全量测试要 40 分钟上下，装不进单次调用（#610）。只给这类单加；其他单的说明逐字不变。
 KERNEL_LINE_LABEL = "kernel-line"
-# 静态把关收的十五个中文标点（kernel/kernel_line.py 的 ALLOWED_PUNCTUATION）：说明里的名单由这个常量生成，测试钉住两者一致（#624）
+# 静态把关收的十五个中文标点（kernel/kernel_line.py 的 ALLOWED_PUNCTUATION）：说明里的名单由这个常量生成，测试在有 kernel/kernel_line.py 时钉住两者一致，没有该文件时跳过并写明未比对（#624、#630）
 KERNEL_LINE_PUNCTUATION = "、。，：；（）“”‘’—…《》"
 _PUNCT_NAMES = ["顿号", "句号", "逗号", "冒号", "分号", "左圆括号", "右圆括号", "左双引号", "右双引号",
                 "左单引号", "右单引号", "破折号", "省略号", "左书名号", "右书名号"]
