@@ -9,6 +9,8 @@
 - 一次尝试等决定方时，别的照常做；决定方答完，派活的进程把那一次接着做（同一次、同一会话）。
 - 叫停一次停下全部：每个总控都看同一个叫停开关；派活的进程等它们都停下了才清开关。
 - 换版本排队、合并、累计上限的共用预留，在 kernel/version_flow.py 和 kernel/supervisor.py。
+- 看护 Agent（ADR-0026，kernel/keeper.py）也由这里的循环叫起：到了间隔、有新的事可看才另开一个进程跑一轮，
+  不占工位；内核配置里没写 keeper 时每一圈只问一句，什么都不做。
 """
 
 from __future__ import annotations
@@ -21,8 +23,8 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import (agents, filelock, gates, kernel_flow, kernels, limits, login_check, picking, publish, version_flow,
-                    workflow_host)
+from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking, publish,
+                    version_flow, workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -85,7 +87,7 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         kernels.reexec(k, target, "serve_start")
     try:
         cfg, _ = k._config()
-        gh, dm = workflow_host.channel(k), workflow_host.decision_maker(k)
+        gh, dm = desks.sia(k).gh, workflow_host.decision_maker(k)
         k._lock()
         k._preflight(cfg)
     except (limits.ConfigError, S.Refused) as e:
@@ -128,6 +130,8 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
                             "请先用 `sia inbox` 查看并回答，再续做。")
     except (limits.ConfigError, S.Refused) as e:
         return S.EXIT_REFUSED, str(e)
+    for a in ready:  # 决定方敲的 `sia resume`（SIA 没在运行时）：和运行中敲的记同一种事件
+        k.record.event("resume_requested", a["id"], by="decision_maker")
     out = _pool(k, cfg, None, dm, resume=[a["id"] for a in ready])
     _heartbeat(k).unlink(missing_ok=True)
     return out
@@ -148,11 +152,12 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         k.record.event("workers_adopted", None, attempts=sorted(adopted))
     touched: list[str] = list(adopted)
     stopping = False
-    approvals = workflow_host.Items(k.kernel_dir).file
+    approvals = desks.sia(k).items.file
     next_look, seen_approvals, github_error = 0.0, None, ""
     idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
     config_stamp = _stamp(k.config_file)
     drain_told = login_told = False
+    keeping = keeper.Watch(k)  # 看护 Agent（ADR-0026）：没开时每一圈只问一句，什么都不做
     while True:
         _beat(k)
         for attempt_id, proc in list(workers.items()):
@@ -177,7 +182,8 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                 k.stop_switch.write_text("all")  # Ctrl-C：让每个总控都停下
             stopping = True
         if stopping:
-            if not workers and not adopted:
+            kept = gh is not None and keeping.wind_down()  # 看护 Agent 正跑着的一轮也一起停
+            if not workers and not adopted and not kept:
                 k.stop_switch.unlink(missing_ok=True)
                 break
             time.sleep(POLL_SECONDS)
@@ -230,7 +236,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         look = time.monotonic() >= next_look
         if look:
             publish.flush(k)  # 之前连不上 GitHub 没发出去的，常驻时定时补发
-            workflow_host.catch_up(k)  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
+            workflow_host.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
             if gh is not None:
                 picking.catch_up(k, gh, dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
                 kernel_flow.catch_up(k, dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
@@ -291,7 +297,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
             taken = {a["item"]["number"] for a in k._attempts() if a.get("item")
                      and (workflow_host.unfinished(a) or a["id"] in workers or a["id"] in adopted)}
             try:
-                item = workflow_host.next_item(k, gh, taken)
+                item = workflow_host.take_next(desks.sia(k, gh), taken)
             except limits.ConfigError as e:
                 # 重试几次仍连不上 GitHub（#39）：正在做的照常做完，过一会儿再试；一个都没在做时才停下。
                 if not workers and not adopted:
@@ -322,10 +328,14 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
                 touched.append(a["id"])
                 started = True
                 next_look = 0.0  # 可能还有空工位：接着看下一项
+        # 看护 Agent：到了间隔、有新的事可看才另开一个进程跑一轮；不占工位，出什么错都不影响这里。
+        kept = keeping.tick(cfg, {*workers, *adopted}) if gh is not None else ""
+        if kept == "finished":
+            next_look = 0.0  # 它可能恢复了派活、批了单：马上再看一遍
         if started or workers or adopted:
             if idle_since is None:
                 idle_since = len(touched) - (1 if started else 0)
-        if not workers and not adopted and not started and not resume:
+        if not workers and not adopted and not started and not resume and not kept:
             if not resident:
                 break
             if idle_since is not None:  # 刚空下来：报告一次，之后安静地等，不重复刷
@@ -357,7 +367,7 @@ def _take_request(k, attempt_id: str) -> None:
         filelock.replace_text(f, json.dumps(left))
 
 
-def request_resume(k, number: int | None) -> tuple[int, str]:
+def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[int, str]:
     """SIA 正在运行时的 `sia resume [第几次]`：不另起一摊，把要续做的 Run 交给正在运行的派活进程（占一个工位）。"""
     from kernel import supervisor as S
     try:
@@ -379,7 +389,7 @@ def request_resume(k, number: int | None) -> tuple[int, str]:
         have = _requests(k)
         filelock.replace_text(f, json.dumps(have + [a["id"] for a in ready if a["id"] not in have]))
     for a in ready:
-        k.record.event("resume_requested", a["id"])
+        k.record.event("resume_requested", a["id"], by=by)
     names = "、".join(f"第 {a['number']} 次" for a in ready)
     return S.EXIT_OK, (f"SIA 正在运行：{names}尝试已交给它续做（仍算同一次，占一个工位；工位都忙时排在前面，"
                        "空出来就接）。用 `sia status` 看进度。")

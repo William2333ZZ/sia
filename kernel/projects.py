@@ -185,10 +185,10 @@ def list_text(k) -> str:
 
 def status_line(k) -> str:
     """`sia status` 里的一行：登记了哪些项目；指向没登记项目的已批准工作项不派。没写 projects、也没有这种单就是空串。"""
-    from kernel import workflow_host
+    from kernel import desks
     reg, problem = registry(_raw(k))
     blocked = []
-    for n, rec in sorted(workflow_host.Items(k.kernel_dir).load().items(), key=lambda kv: int(kv[0])):
+    for n, rec in sorted(desks.sia(k).items.load().items(), key=lambda kv: int(kv[0])):
         name = (rec.get("lock") or {}).get("project")
         if rec.get("approved") and name is not None and (problem or name not in reg):
             blocked.append(f"#{n}（指向 {name}）")
