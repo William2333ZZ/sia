@@ -177,12 +177,13 @@ class ItemChanged(ConfigError):
 
 
 def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, note: str = "", by: str = "决定方",
-                     expect: str | None = None) -> None:
+                     expect: str | None = None, screened: str | None = None) -> None:
     """决定方已经批准：锁定当前内容、记为已批准、标 ready-for-agent。
     批准时写了说明的，先把说明写进正文末尾一节"决定方批准时的说明"再锁定：动手方和把关方只看锁定的正文，
     读不到工作项上的评论（正式运行 #357、#358、#363：说明写在评论里，没到动手方手上）。
     expect：批准的一方筛查时这张单的指纹（keeper.item_digest，ADR-0026）。给了就核对：此刻取到的不是那一份
-    就抛 ItemChanged、什么都不锁——锁定的一定是筛查过的那一份。"""
+    就抛 ItemChanged、什么都不锁——锁定的一定是筛查过的那一份。
+    screened：同样是指纹，分诊 Agent 看过的那一份；带着项目标签的单也可以（标签变了一样不锁）。"""
     k, gh = desk.k, desk.gh
     issue = gh.get_issue(n)
     why_not = desk.why_not_writable() or _wrong_queue(desk, issue)
@@ -192,6 +193,10 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
         from kernel import keeper
         if issue is None or keeper.item_digest(issue) != expect or keeper.project_labels(issue):
             raise ItemChanged(f"#{n} 的标题、正文或指向项目的标签在看护 Agent 代批之后被改过，内核没有锁定它")
+    if screened is not None:
+        from kernel import keeper
+        if issue is None or keeper.item_digest(issue) != screened:
+            raise ItemChanged(f"{desk.show(n)} 的标题、正文或指向项目的标签在分诊 Agent 看过之后被改过，内核没有锁定它")
     body = with_note(issue["body"], note, by)
     if body != issue["body"]:
         gh.edit_body(n, body)
@@ -878,38 +883,56 @@ def _op_suggest_label(k, a, op):
     if label == READY:
         # 第一级闸门期间，改成 ready-for-agent 必须经决定方批准（或分诊 Agent 代批，ADR-0022）。
         key = _key(a, "label")
-        issue = gh.get_issue(n) or {}
         source = filed_by(k, desk.name).get(n) or desk.items.get(n).get("source")
         mine = source == a["id"]
         src = next((o for o in k._attempts() if o["id"] == source), None)
-        from kernel import triage
+        from kernel import keeper, triage
         landscape, open_items = _landscape(desk, source, n)
         touched = kernel_paths(note)
-        reach = kernel_reach(issue.get("body", "")) if desk.is_sia else ""  # #379：正文要求改受保护路径或读内核源码的，提醒决定方
-        matter = "\n\n".join([
-            "问题类别：批不批（把关方建议把这张后续单标成 ready-for-agent；由内核标明）。",
-            f"被问的那张单 {desk.show(n)} 的标题：{triage.said(issue.get('title', ''))}",
-            f"#{n} 的正文原文（“│ ”打头的都是单子里写的）：\n{triage.quoted(issue.get('body') or '')}",
-            f"把关方建议原文：\n{triage.said(note)}",
-            *([f"内核提醒：{reach}。SIA 的实例改不了也读不到这些。"] if reach else []),
-            (f"来源 Run 的状态：第 {src['number']} 次 Run（{source}），{run_state(src)}。" if src else
-             "来源 Run 的状态：查不到这张单是哪次 Run 提的。")
-            + ("这次建议就是这次 Run 提的；批准后要等它换上才会被派（规则 D）。" if mine else ""),
-            landscape,
-            "以上事实以内核递的为准；把关方建议里对来源状态等事实的自述不作数。"])
-        escalate = ("要批准的工作项不是这次 Run 提的，由人决定" if not mine else
-                    f"把关方建议里写明会动内核的文件（{'、'.join(touched[:5])}），由人决定" if touched else "")
-        applied, dm_note = decision_maker(k).approve(
-            "把工作项标成 ready-for-agent", f"{desk.show(n)}：{note}" + (f"\n⚠ 内核提醒：{reach}" if reach else ""),
-            key, attempt=a, issue=desk.issue(n), escalate=escalate,
-            screen=f"{issue.get('title', '')}\n{note}\n{issue.get('body') or ''}", matter=matter, open_items=open_items,
-            ref="" if desk.is_sia else desk.show(n))
-        _once(k, a, "trace", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
-        if applied:
-            dm = decision_maker(k)
-            by = "分诊 Agent（代决定方）" if hasattr(dm, "decided_by") and dm.decided_by(key) == "triage" else "决定方"
-            approve_and_lock(desk, n, "决定方批准分诊建议", a["id"], note=dm_note, by=by)
-        else:
+
+        def ask(issue: dict, key: str, changed: str = "") -> tuple[bool, str]:
+            reach = kernel_reach(issue.get("body", "")) if desk.is_sia else ""  # #379：正文要求改受保护路径或读内核源码的，提醒决定方
+            matter = "\n\n".join([
+                "问题类别：批不批（把关方建议把这张后续单标成 ready-for-agent；由内核标明）。",
+                f"被问的那张单 {desk.show(n)} 的标题：{triage.said(issue.get('title', ''))}",
+                f"#{n} 的正文原文（“│ ”打头的都是单子里写的）：\n{triage.quoted(issue.get('body') or '')}",
+                f"把关方建议原文：\n{triage.said(note)}",
+                *([f"内核提醒：{reach}。SIA 的实例改不了也读不到这些。"] if reach else []),
+                (f"来源 Run 的状态：第 {src['number']} 次 Run（{source}），{run_state(src)}。" if src else
+                 "来源 Run 的状态：查不到这张单是哪次 Run 提的。")
+                + ("这次建议就是这次 Run 提的；批准后要等它换上才会被派（规则 D）。" if mine else ""),
+                landscape,
+                "以上事实以内核递的为准；把关方建议里对来源状态等事实的自述不作数。"])
+            escalate = changed or ("要批准的工作项不是这次 Run 提的，由人决定" if not mine else
+                        f"把关方建议里写明会动内核的文件（{'、'.join(touched[:5])}），由人决定" if touched else "")
+            return decision_maker(k).approve(
+                "把工作项标成 ready-for-agent", f"{desk.show(n)}：{note}" + (f"\n⚠ 内核提醒：{reach}" if reach else ""),
+                key, attempt=a, issue=desk.issue(n), escalate=escalate,
+                screen=f"{issue.get('title', '')}\n{note}" + ("" if desk.is_sia else f"\n{issue.get('body') or ''}"),
+                matter=matter, open_items=open_items, ref="" if desk.is_sia else desk.show(n))
+
+        issue = gh.get_issue(n) or {}
+        seen = _once(k, a, "screened", lambda: keeper.item_digest(issue))
+        changed = _ctx(a)["op_memo"]["done"].get("changed", "")
+        if not changed:
+            applied, dm_note = ask(issue, key)
+            _once(k, a, "trace", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
+            if applied:
+                dm = decision_maker(k)
+                by_triage = hasattr(dm, "decided_by") and dm.decided_by(key) == "triage"
+                try:
+                    approve_and_lock(desk, n, "决定方批准分诊建议", a["id"], note=dm_note,
+                                     by="分诊 Agent（代决定方）" if by_triage else "决定方", screened=seen if by_triage else None)
+                except ItemChanged as e:
+                    changed = _once(k, a, "changed", lambda: str(e))
+                    k.record.event("order_changed_after_screening", a["id"], **desk.ref(n))
+        if changed:  # 分诊 Agent 批的不是现在这一份：换一个待办编号，请人看着现在的内容定
+            key += ":changed"
+            applied, dm_note = ask(gh.get_issue(n) or {}, key, changed)
+            _once(k, a, "trace-changed", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
+            if applied:
+                approve_and_lock(desk, n, "决定方批准分诊建议", a["id"], note=dm_note)
+        if not applied:
             k.record.event("label_rejected", a["id"], **desk.ref(n), label=label, note=dm_note)
             _settle_rejected(k, a, n, key)
     else:
