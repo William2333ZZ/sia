@@ -28,6 +28,8 @@ from pathlib import Path
 
 from kernel.limits import ConfigError
 
+SYSTEM = sys.platform  # 沙箱和残留进程按它选；目前只有 "darwin"
+
 HOME = Path(os.path.realpath(Path.home()))
 KERNEL_CODE_DIR = Path(os.path.realpath(Path(__file__).parent))
 
@@ -562,6 +564,8 @@ def codex_argv(inst: Instance, prompt: str, resume_session: str | None = None) -
 
 
 def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()) -> list[str]:
+    if SYSTEM != "darwin":
+        raise ConfigError(f"SIA 还不能在这个系统上跑（{SYSTEM}）")
     return ["/usr/bin/sandbox-exec", "-p", build_profile(inst, protected), *argv]
 
 

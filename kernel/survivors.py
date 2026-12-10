@@ -17,29 +17,45 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from kernel import launcher
+from kernel.limits import ConfigError
 
 CLEAR_SECONDS = 5.0
 QUIET_PASSES = 20
 _PROC_UID_ONLY = 4
 _PATH = 1 | 0x40000000  # SANDBOX_FILTER_PATH；后一位是不往系统日志里记
-_lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
-_lib.sandbox_check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]  # 后面是变参
-_lib.proc_listpids.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int]
+_lib = None  # 系统库推迟到第一次真的要问的时候才载入（导入时不碰 macOS 才有的东西）
+
+
+def _check_system() -> None:
+    if launcher.SYSTEM != "darwin":
+        raise ConfigError(f"SIA 还不能在这个系统上跑（{launcher.SYSTEM}）")
+
+
+def _syslib():
+    global _lib
+    if _lib is None:
+        lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        lib.sandbox_check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]  # 后面是变参
+        lib.proc_listpids.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int]
+        _lib = lib
+    return _lib
 
 
 def _may_read(pid: int, path: str) -> bool:
-    return _lib.sandbox_check(pid, b"file-read-data", _PATH, ctypes.c_char_p(os.fsencode(path))) == 0
+    return _syslib().sandbox_check(pid, b"file-read-data", _PATH, ctypes.c_char_p(os.fsencode(path))) == 0
 
 
 def _own_pids() -> list[int]:
-    size = _lib.proc_listpids(_PROC_UID_ONLY, os.getuid(), None, 0)
+    lib = _syslib()
+    size = lib.proc_listpids(_PROC_UID_ONLY, os.getuid(), None, 0)
     buf = (ctypes.c_int * (size // 4 + 256))()
-    n = _lib.proc_listpids(_PROC_UID_ONLY, os.getuid(), buf, ctypes.sizeof(buf)) // 4
+    n = lib.proc_listpids(_PROC_UID_ONLY, os.getuid(), buf, ctypes.sizeof(buf)) // 4
     return [p for p in buf[:n] if p > 0]
 
 
 def find(attempt_dir: Path) -> list[int]:
     """现场是 attempt_dir 的实例，现在还活着的进程。"""
+    _check_system()
     return list(_look(attempt_dir))
 
 
@@ -61,6 +77,7 @@ def blind(home: Path) -> str:
 def clear(attempt_dir: Path) -> tuple[int, int]:
     """全部结束掉。返回（结束了几个, 到点还剩几个）。一轮一轮找：找到一个当场停住（停住的生不出新的）、杀掉。
     不停地生一个、死一个的，某一轮会正好看不见：连着 QUIET_PASSES 轮都没有，才算干净。"""
+    _check_system()
     killed: set[int] = set()
     deadline = time.monotonic() + CLEAR_SECONDS
     quiet = 0
