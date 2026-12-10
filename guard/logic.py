@@ -33,6 +33,29 @@ def new_state() -> dict:
     return {"seen": None, "good": None, "probation": None, "tripped": None, "last_tick": None, "stopped_alerted": False}
 
 
+def _number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def well_formed(state) -> bool:
+    """状态文件里读出来的东西像不像一份状态。不像的（手改坏了、写了一半、别的程序写的）薄壳按“读不懂”处理：
+    挪开、告警、从头按试用期看——不能让它每分钟崩一次而没人知道。"""
+    if not isinstance(state, dict):
+        return False
+    name = lambda v: v is None or isinstance(v, str)  # noqa: E731
+    if not (name(state.get("seen")) and name(state.get("good"))):
+        return False
+    if not (state.get("last_tick") is None or _number(state["last_tick"])):
+        return False
+    if not (state.get("tripped") is None or isinstance(state["tripped"], dict)):
+        return False
+    p = state.get("probation")
+    if p is None:
+        return True
+    return (isinstance(p, dict) and isinstance(p.get("kernel"), str) and name(p.get("fallback"))
+            and _number(p.get("since")) and isinstance(p.get("after"), int) and not isinstance(p.get("after"), bool))
+
+
 def _log(text: str) -> dict:
     return {"do": "log", "text": text}
 
@@ -102,6 +125,7 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
     p["stale_ticks"] = 0 if (slept or not stale) else int(p.get("stale_ticks") or 0) + 1
     # 机器睡过、重启过：心跳当然旧，“换过去没报到”的时间也当然长，这一次不算数，下一次重新看。
     why = "" if slept else _trouble(obs, cfg, p["stale_ticks"])
+    judged = not slept and not stale  # 这一次看不看得出它好不好：睡过、心跳是旧的，都看不出
     if why:
         if p.get("alerted"):
             return state, actions
@@ -116,14 +140,19 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
         actions.append({"do": "rollback", "from": current, "to": fallback, "why": why})
         if restart:
             actions.append({"do": "restart_dispatcher", "kernel": fallback})
-        actions.append({"do": "alert", "text": (
-            f"试用期里的 Kernel {current} 出事了：{why}。看护程序已经把当前那份指回 {fallback}"
-            + ("，并从它重新启动了派活" if restart else "（派活本来就没在跑，没有启动）")
-            + f"。{current} 开工的 Run 没有动；请人看一下它为什么坏，再决定要不要撤掉那次合并。")})
+        head = f"试用期里的 Kernel {current} 出事了：{why}。看护程序已经把当前那份指回 {fallback}"
+        tail = f"。{current} 开工的 Run 没有动；请人看一下它为什么坏，再决定要不要撤掉那次合并。"
+        # 话在动手之前拼好，所以两种结果各备一句：薄壳按实际有没有启动成来选（if_not_restarted）。
+        actions.append({"do": "alert",
+                        "text": head + ("，并从它重新启动了派活" if restart else "（派活本来就没在跑，没有启动）") + tail,
+                        "if_not_restarted": head + "；派活**没有**重新启动：有人停了机（“已停”标记在），"
+                                                   "恢复看护要运行 guard resume" + tail})
         state.update(seen=fallback, probation=None, tripped={"kernel": current, "at": now, "why": why})
         return state, actions
     elapsed = now - p["since"]
-    if ok >= cfg["pass_runs"] or (elapsed >= cfg["pass_seconds"] and ok >= 1):
+    # 看不出好坏的这一次不记成好的：不然睡了一天醒来，派活死着、心跳一天没动的 Kernel 也能“过试用期”，
+    # 成了以后出事要回去的那一份。
+    if judged and (ok >= cfg["pass_runs"] or (elapsed >= cfg["pass_seconds"] and ok >= 1)):
         state.update(good=current, probation=None)
         actions.append(_log(f"{current} 过了试用期（成功 {ok} 次 Run，{int(elapsed)} 秒），记成“最近一份好的”"))
     return state, actions
@@ -173,8 +202,15 @@ def _of_home(command: str, home: str) -> bool:
     return re.search(re.escape(home) + r"(?![\w.-])", command) is not None
 
 
+GUARD_COMMANDS = ("tick", "stop", "resume", "status", "install", "launchd")
+
+
 def _is_guard(command: str) -> bool:
-    return re.search(r"/guard(/__main__\.py)?\s", command + " ") is not None
+    """这是不是看护程序自己的一个进程（另一次检查、另一条命令）。只看命令行的开头：解释器、它的开关，
+    然后就是看护程序的目录和一条看护命令。命令行别处出现 “/guard ” 不算——提示词在智能体的命令行里，
+    实例能让它出现任何字。"""
+    return re.match(r"\S+(\s+-[A-Za-z]+)*\s+(-m\s+guard|\S*/guard(/__main__\.py)?)\s+(%s)(\s|$)"
+                    % "|".join(GUARD_COMMANDS), command) is not None
 
 
 def dispatcher_pids(rows: list[tuple[int, str]], home: str, self_pid: int) -> list[int]:
@@ -182,20 +218,42 @@ def dispatcher_pids(rows: list[tuple[int, str]], home: str, self_pid: int) -> li
                   and "bin/sia" in cmd and re.search(r"\sserve(\s|$)", cmd))
 
 
-def stop_targets(attempts: list[dict], rows: list[tuple[int, str]], home: str, self_pid: int) -> dict:
+def parse_pgids(lines: list[str]) -> dict[int, int]:
+    """`ps -axo pid=,pgid=` 的输出：{进程号: 进程组号}。"""
+    out = {}
+    for line in lines:
+        m = re.match(r"\s*(\d+)\s+(\d+)\s*$", line)
+        if m:
+            out[int(m.group(1))] = int(m.group(2))
+    return out
+
+
+def stop_targets(attempts: list[dict], rows: list[tuple[int, str]], home: str, self_pid: int,
+                 pgid_of: dict[int, int] | None = None) -> dict:
     """硬停机要结束谁：{"pids": […], "pgids": […]}。
 
     只认命令行里带这个主目录的进程（派活、总控的命令行都带；智能体的沙箱规则里有它的工作目录）：
-    状态文件里记的进程号可能已经被别的程序占用，命令行对不上的不动。看护程序自己不动。"""
+    状态文件里记的进程号可能已经被别的程序占用，命令行对不上的不动。看护程序自己不动。
+
+    智能体的进程组（pgid_of：进程号 → 进程组号）：带头的进程在、命令行对得上，整组结束。带头的已经退了：
+    组里还有进程、而且至少一个的命令行带着这个主目录，整组结束；一个都对不上的不动，放进 unsure 让人去查
+    （组号是状态文件里读来的，可能已经是别人的）。带头的那个号在、命令行却对不上的，是别人的，不动。"""
     mine = {pid for pid, cmd in rows if pid != self_pid and not _is_guard(cmd) and _of_home(cmd, home)}
     pids = {pid for pid, cmd in rows if pid in mine and "bin/sia" in cmd}
-    pgids = set()
+    everyone = {pid for pid, _ in rows}
+    pgids, unsure = set(), set()
+    members: dict[int, set[int]] = {}
+    for pid, g in (pgid_of or {}).items():
+        members.setdefault(g, set()).add(pid)
     for a in attempts:
         if a.get("status") != "running":
             continue
         for key in ("supervisor_pid", "starter_pid"):
             if a.get(key) in mine:
                 pids.add(a[key])
-        if a.get("agent_pgid") in mine:
-            pgids.add(a["agent_pgid"])
-    return {"pids": sorted(pids), "pgids": sorted(pgids - pids)}
+        g = a.get("agent_pgid")
+        if g in mine:
+            pgids.add(g)
+        elif isinstance(g, int) and not isinstance(g, bool) and g not in everyone and members.get(g):
+            (pgids if members[g] & mine else unsure).add(g)
+    return {"pids": sorted(pids), "pgids": sorted(pgids - pids), "unsure": sorted(unsure - pgids)}
