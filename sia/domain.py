@@ -24,9 +24,10 @@ class DomainError(Exception):
     """领域或 Line 取不到，信息是大白话。"""
 
 
-def brief(request: str) -> str:
-    return (f"这是一项「{NAME}」的工作。改进需求：{request}\n"
-            "要做到：在实现区里对 SIA 自己的代码做出改动，并附上能证明改动有效的测试。")
+def brief(request: str, tgt: dict | None = None) -> str:
+    """这类工作要交付什么：说法取自对象说明（默认是 SIA 自己那一份，sia/targets/sia.json）。"""
+    from sia import target
+    return (tgt or target.SIA)["work_brief"].replace(target.REQUEST, request)
 
 
 class Domain:

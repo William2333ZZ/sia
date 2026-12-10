@@ -145,6 +145,8 @@ An Agency runs Lines on the Kernel. A Line is a chain of Stations joined by a Wo
 
 **Requester**：下 Order、收 Deliverable 的人，无需懂技术，即现有的**需求方**。
 
+**对象说明**：软件开发 Line 此刻在给谁干活的一份配置——仓库是什么、开工前先读什么、检查命令是什么、收尾材料叫什么、后续单怎么提。SIA 自己是默认的那一份（`sia/targets/sia.json`）；外部项目的那一份由编排输入的 `project` 键生成。字段见 [docs/target.md](docs/target.md)。
+
 ### 当前的 Line
 
 当前的 Workflow 串起四个 Station，依次为 **Implement → Review → Check → Install**。同一个 Workflow 配置了两组 Agent，形成 **Claude Line**（Capacity 4）和 **Codex Line**（Capacity 2）。

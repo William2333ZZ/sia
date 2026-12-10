@@ -57,7 +57,7 @@ class MergeLimits(unittest.TestCase):
         line = [l for l in ROLE.splitlines() if l.startswith("- “并入 #N”")]
         self.assertEqual(len(line), 1)
         for w in ("已批准、还没开工", "不能并入自己的来源单", "没人排期", "还没批准",
-                  "缺材料：当前未关闭工作项清单", "不许答并入"):
+                  "缺材料：工作项状态", "不许答并入"):
             self.assertIn(w, line[0])
 
     def test_opening_fact(self):
