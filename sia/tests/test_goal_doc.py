@@ -35,10 +35,23 @@ class GoalDoc(unittest.TestCase):
         numbered = [ln for ln in text.splitlines() if ln[:2].rstrip(".").isdigit() and ln[1:3] == ". "]
         self.assertGreaterEqual(len(numbered), 8)
 
+    NEW_ITEM3 = "附录与仓库对不上时，写进 `notes.json` 的 `needs_decision`，不提成单"
+    OLD_ITEM3 = "附录与仓库对不上时，写进 `notes.json` 的 `needs_backfill` 或 `needs_decision`，不提成单"
+
+    @staticmethod
+    def item3_ok(text):
+        m = re.search(r"^3\. .*?(?=^4\. )", text, re.MULTILINE | re.DOTALL)
+        return bool(m) and GoalDoc.NEW_ITEM3 in m.group(0) and "needs_backfill" not in m.group(0)
+
     def test_picking_work_item3_no_appendix_orders(self):
         text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
         self.assertNotIn("改正附录", text)
-        self.assertIn("附录与仓库对不上时，写进 `notes.json` 的 `needs_backfill` 或 `needs_decision`，不提成单", text)
+        self.assertTrue(self.item3_ok(text))
+        self.assertIn("needs_backfill", text)  # 第 8 条和文末格式保留
+
+    def test_item3_check_fails_on_old_sentence(self):
+        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
+        self.assertFalse(self.item3_ok(text.replace(self.NEW_ITEM3, self.OLD_ITEM3)))
 
     def test_appendix_backfilled_2026_12_10(self):
         text = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
