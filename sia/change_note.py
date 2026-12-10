@@ -24,6 +24,9 @@ TEMPLATE = """\
 """
 
 _HEAD = re.compile(r"^#{1,6}\s*(\S.*?)\s*$")
+# “改了什么”标题的唯一规则：parse 和 commands._one_line 共用。
+# 认“改了什么”“改了什么（…）”“改了什么？”“改了什么：xxx”等；group(1) 是标题行里“：”后的正文。
+WHAT_HEADING = re.compile(r"^改了什么\s*(?:（[^）]*）|\([^)]*\))?\s*(?:[？?]|[：:]\s*(.*))?$")
 
 
 def parse(text):
@@ -33,6 +36,9 @@ def parse(text):
         m = _HEAD.match(line)
         if m:
             title, rest = m.group(1), ""
+            w = WHAT_HEADING.match(title)
+            if w:
+                title, rest = "改了什么", (w.group(1) or "").strip()
             name, _, tail = re.split(r"([:：])", title, maxsplit=1) if re.search(r"[:：]", title) else (title, "", "")
             if title not in SECTIONS and name.strip() in SECTIONS:
                 title, rest = name.strip(), tail.strip()
