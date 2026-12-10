@@ -33,6 +33,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -57,7 +58,8 @@ DEFAULT_SIA_CODE_DIR = REPO / "sia"
 ORCHESTRATOR_TIMEOUT_SECONDS = 60
 POLL_SECONDS = 0.1
 KILL_GRACE_SECONDS = 2
-PUMP_JOIN_SECONDS = 5  # 进程组杀掉以后，等输出抄完最多几秒
+PUMP_POLL_SECONDS = 0.2
+PUMP_JOIN_SECONDS = 1.5  # 进程组杀掉以后，等输出抄完最多几秒（两路合计；要远小于叫停的时限）
 STOP_ACK_SECONDS = 8  # 叫停命令等总控确认的时间；加上结束进程的宽限，总共不超过 10 秒
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
@@ -83,19 +85,24 @@ def _pid_alive(pid: int | None) -> bool:
     return True
 
 
-def _pump(src, dst) -> None:
-    """把进程的一路输出抄进记录文件，边来边写（别的地方会在进程还在跑时读这个文件）。"""
+def _pump(src, dst, quit: threading.Event) -> None:
+    """把进程的一路输出抄进记录文件，边来边写。quit 置位后不再等：有后代逃出进程组、还攥着管道时，
+    读永远到不了头，不能让抄写线程（和内核的收尾）陪它等。"""
+    fd = src.fileno()
     try:
-        for chunk in iter(lambda: src.read1(65536), b""):
+        while True:
+            ready, _, _ = select.select([fd], [], [], PUMP_POLL_SECONDS)
+            if not ready:
+                if quit.is_set():
+                    return
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return
             dst.write(chunk)
             dst.flush()
-    except (OSError, ValueError):  # 记录文件已关、或管道被强行关掉：不影响这次运行的结局
+    except (OSError, ValueError):  # 记录文件已关、或管道已关：不影响这次运行的结局
         pass
-    finally:
-        try:
-            src.close()
-        except OSError:
-            pass
 
 
 def _kill_group(pgid: int | None, sig: int) -> None:
@@ -927,7 +934,8 @@ class Kernel:
             # 输出经管道由内核抄进记录文件，不把记录文件本身交给沙箱里的进程：记录在内核目录里，
             # 沙箱不许碰那里，连 fstat 都不行——node 启动时会对标准输出做 fstat，失败就直接崩
             # （第 277 次 Run，项目检查 `npm test` 退出码 -6）。
-            pumps = [threading.Thread(target=_pump, args=(src, dst), daemon=True)
+            quit = threading.Event()
+            pumps = [threading.Thread(target=_pump, args=(src, dst, quit), daemon=True)
                      for src, dst in ((proc.stdout, out), (proc.stderr, err))]
             for t in pumps:
                 t.start()
@@ -954,8 +962,17 @@ class Kernel:
                 time.sleep(POLL_SECONDS)
             # 智能体自己结束了，它拉起的子进程也不许留下。
             _kill_group(proc.pid, signal.SIGKILL)
-            for t in pumps:  # 进程组都没了，管道随即读到头；等抄完再关记录文件
-                t.join(PUMP_JOIN_SECONDS)
+            # 进程组都没了，管道随即读到头；等抄完再关记录文件。两路合用一个期限：有后代另起会话
+            # 逃出进程组、还攥着管道时，不能让每次收尾都多等，更不能拖过叫停的时限。到点就关掉
+            # 内核这一头，抄写线程随即结束，逃掉的后代再写会收到 EPIPE。
+            deadline = time.monotonic() + PUMP_JOIN_SECONDS
+            for t in pumps:
+                t.join(max(0.0, deadline - time.monotonic()))
+            quit.set()
+            for t in pumps:
+                t.join()  # 置位后最多再等一个轮询间隔
+            for pipe in (proc.stdout, proc.stderr):
+                pipe.close()
         a["agent_pgid"] = None
         self._save(a)
         return kind, out_file.read_text(), proc.returncode
