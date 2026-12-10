@@ -45,7 +45,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, claude_login, login_check, decision, desks, filelock, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
-from kernel import keeper, picking
+from kernel import keeper, picking, survivors
 from kernel.records import now as records_now
 from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
                             summary_text)
@@ -190,8 +190,21 @@ class Kernel:
             if projects.interrupted(a) and not _pid_alive(a.get("supervisor_pid")):
                 self._finish(a, "stopped", "SIA 的内核进程在交付到项目仓库的途中意外退出，内核按叫停处理；现场保留。")
             elif a["status"] == "running" and not _pid_alive(a.get("supervisor_pid")):
-                _kill_group(a.get("agent_pgid"), signal.SIGKILL)
+                self._kill_run(a)
                 self._finish(a, "stopped", "SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。")
+
+    def _kill_run(self, a: dict) -> None:
+        _kill_group(a.get("agent_pgid"), signal.SIGKILL)
+        if a.get("workspace"):
+            self._clear(a, Path(a["workspace"]))
+
+    def _clear(self, a: dict, attempt_dir: Path) -> None:
+        """结束这个现场的实例留下的进程（另起了会话、进程组管不到的）。清不掉的，这次 Run 就不能成：现场还有谁在写说不准。"""
+        killed, left = survivors.clear(attempt_dir)
+        if killed:
+            self.record.event("survivors_killed", a["id"], killed=killed, left=left)
+        if left:
+            a["survivors_left"] = f"有 {left} 个智能体留下的进程结束不掉，它们还可能在改实现区，这次 Run 按失败收尾。"
 
     def _config(self) -> tuple[limits.KernelConfig, agents.Adapter]:
         cfg, team = check_config(self.config_file)
@@ -615,7 +628,7 @@ class Kernel:
         for a in running:
             if a["status"] != "running":
                 continue
-            _kill_group(a.get("agent_pgid"), signal.SIGKILL)
+            self._kill_run(a)
             if _pid_alive(a.get("supervisor_pid")) and a.get("supervisor_pid") != a.get("starter_pid"):
                 # starter_pid：派活的进程刚建好这次尝试、总控还没接手；它拿着运行锁，不能杀。
                 try:
@@ -809,6 +822,9 @@ class Kernel:
             if self._stop_requested():
                 status, reason = "stopped", STOPPED_REASON
                 break
+            if a.get("survivors_left"):
+                status, reason = "failed", a["survivors_left"]
+                break
             dup = workflow_host.duplicate_of(self, a)
             if dup:  # 重复派的（例如换内核接管时漏看了）：发现就收掉，不碰这张工作项的批准
                 self.record.event("duplicate_closed", a["id"], other=dup["id"],
@@ -842,7 +858,7 @@ class Kernel:
                 ok = bool(step["done"].get("ok"))
                 status = "succeeded" if ok else "failed"
                 reason = brief(step["done"].get("summary", ""), 500)
-                gate = workflow_host.done_gate(self, a) if ok else ""  # 底线：有改动就必须审查通过
+                gate = (a.get("survivors_left") or workflow_host.done_gate(self, a)) if ok else ""  # 底线：有改动就必须审查通过
                 if gate:
                     status, reason = "failed", gate
                     self.record.event("done_refused", a["id"], reason=gate)
@@ -1055,8 +1071,9 @@ class Kernel:
                     self._end(proc)
                     break
                 time.sleep(POLL_SECONDS)
-            # 智能体自己结束了，它拉起的子进程也不许留下。
+            # 智能体自己结束了，它拉起的子进程也不许留下：不然审查之后它还能接着改实现区。
             _kill_group(proc.pid, signal.SIGKILL)
+            self._clear(a, inst.attempt_dir)
             # 进程组都没了，管道随即读到头；等抄完再关记录文件。两路合用一个期限：有后代另起会话
             # 逃出进程组、还攥着管道时，不能让每次收尾都多等，更不能拖过叫停的时限。到点就关掉
             # 内核这一头，抄写线程随即结束，逃掉的后代再写会收到 EPIPE。
