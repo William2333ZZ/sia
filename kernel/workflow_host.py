@@ -305,7 +305,9 @@ def _baseline_dir(k, a: dict) -> Path:
     return k.kernel_dir / "state" / "baselines" / Path(_ctx(a)["workspace"]).name
 
 
-_GIT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8",
+# HOME：macOS 的 /usr/bin/git 是 Xcode 的转发程序，会往 $HOME/Library/Caches 写缓存；不给 HOME，它就用真的主目录。
+# 所以给一个谁也写不进去的空目录（归 root）：缓存进不了要提交的副本（#597），也没人能预先往里放东西让 git 读到。
+_GIT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8", "HOME": "/var/empty",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_AUTHOR_NAME": "SIA", "GIT_AUTHOR_EMAIL": "sia@localhost",
             "GIT_COMMITTER_NAME": "SIA", "GIT_COMMITTER_EMAIL": "sia@localhost",
@@ -313,11 +315,10 @@ _GIT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8",
 
 
 def _git(cwd: Path, *args: str, input_: bytes | None = None) -> None:
-    env = {**_GIT_ENV, "HOME": str(cwd)}
     subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
                     "-c", "init.defaultBranch=main", "-c", "core.fsmonitor=false",
                     "-c", "core.excludesFile=/dev/null", "-c", "core.attributesFile=/dev/null", *args],
-                   cwd=cwd, env=env, check=True, capture_output=True, input=input_)
+                   cwd=cwd, env=_GIT_ENV, check=True, capture_output=True, input=input_)
 
 
 # ====================================================================== 编排方案的输入
