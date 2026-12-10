@@ -74,11 +74,12 @@ class KernelLineCharRule(unittest.TestCase):
         adr = next((root / "docs/adr").glob("0023-*.md")).read_text(encoding="utf-8")
         self.assertIn("（" + workflow.KERNEL_LINE_PUNCTUATION + "）", adr)
         src = root / "kernel" / "kernel_line.py"
-        if src.exists():
-            spec = importlib.util.spec_from_file_location("kernel_line_for_624", src)
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            self.assertEqual(set(mod.ALLOWED_PUNCTUATION), set(workflow.KERNEL_LINE_PUNCTUATION))
+        if not src.exists():
+            self.skipTest("没有 kernel/kernel_line.py，未和内核常量 ALLOWED_PUNCTUATION 比对（只比对了 ADR-0023）")
+        spec = importlib.util.spec_from_file_location("kernel_line_for_624", src)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(set(mod.ALLOWED_PUNCTUATION), set(workflow.KERNEL_LINE_PUNCTUATION))
 
     def test_implementer_brief(self):
         p = implementer_prompt(item(["kernel-line"]))
