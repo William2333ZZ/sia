@@ -24,7 +24,7 @@ import re
 import shutil
 from pathlib import Path
 
-from kernel import filelock, ownership
+from kernel import filelock, ownership, zone_copy
 from kernel.records import now
 
 # 不算进版本的东西：ownership.NOISE（缓存、git 元数据、实例的工作笔记 .sia、假智能体的记录）。
@@ -32,6 +32,34 @@ _IGNORE = shutil.ignore_patterns(*ownership.NOISE)
 _VDIR = re.compile(r"^v-(\d{4,})$")
 
 SEED_NOTE = "种子：SIA 的第一个版本，由 SIA 之外的会话搭好。"
+
+
+class NotPlain(Exception):
+    """实现区里有符号链接、管道之类，不是普通文件和目录。"""
+
+
+def copy_plain(source: Path, dest: Path) -> None:
+    """把实现区 source 复制成 dest（dest 必须还不存在），不算 ownership.NOISE；里面只许有普通文件和目录，
+    否则抛 NotPlain，dest 也不留（#598）。
+
+    内核不在沙箱里：跟着链接走，就是替动手方去读实现区以外的文件，而把关方在审查副本里只看得到一条链接。
+    一条不留、不分指向哪：SIA 的代码里一条链接也没有，分"区内的可以"要多一套容易判错的规则。
+    空目录不留：git 不记空目录，把关方看不到它。"""
+    try:
+        found = zone_copy.copy_tree(source, dest, skip=ownership.is_noise)
+    except zone_copy.CopyFailed as e:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise NotPlain(f"实现区内核收不下来：{e}。里面只能有内核读得了的普通文件和目录") from None
+    odd = [rel for rel, what in found.items() if what != "file"]
+    if odd:
+        from kernel import kernel_line
+        shutil.rmtree(dest)
+        shown = "、".join(kernel_line.show(rel) for rel in sorted(odd)[:5]) + (f" 等 {len(odd)} 处" if len(odd) > 5 else "")
+        raise NotPlain(f"实现区里有符号链接（或管道之类不是普通文件的东西）：{shown}。把关方看到的是一条链接，"
+                       "装进版本的会是它指向的内容，两边对不上，所以内核不收；请换成普通文件")
+    for d, _, _ in os.walk(dest, topdown=False):
+        if d != str(dest) and not os.listdir(d):
+            os.rmdir(d)
 
 
 class VersionStore:
@@ -95,10 +123,11 @@ class VersionStore:
         shutil.copytree(self.tree(self.current() if number is None else number), dest, ignore=_IGNORE)
 
     def stage(self, attempt_id: str, source: Path) -> Path:
-        """把 source（实现区）复制成候选版本，放在运行版本之外；返回候选版本的文件树。"""
+        """把 source（实现区）复制成候选版本，放在运行版本之外；返回候选版本的文件树。
+        里面有符号链接之类的就抛 NotPlain，什么也不留下。"""
         tree = self.candidates / attempt_id / "tree"
         shutil.rmtree(tree, ignore_errors=True)
-        shutil.copytree(source, tree, ignore=_IGNORE)
+        copy_plain(source, tree)
         return tree
 
     def install(self, candidate_tree: Path, change_note: str, cost_usd: str, attempt: str,

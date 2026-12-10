@@ -25,7 +25,6 @@ history 里每一项：智能体调用 {"step", "role", "ok", "output", "result"
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import os
 import re
@@ -34,7 +33,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from kernel import decision, desks, filelock, github_channel, ownership
+from kernel import decision, desks, filelock, github_channel, ownership, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -44,10 +43,10 @@ TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfi
 QUESTION_FILE = "question.md"  # 都在实例区域的 .sia/ 里
 RESULT_FILE = "result.json"
 REVIEW_COPY_DIR = "copy"
-# 审查副本和实现区指纹取的范围，与版本库存候选版本时取的范围是同一份名单：把关方看到的就是会存进
+# 审查副本和实现区指纹取的范围，与版本库存候选版本时取的范围是同一份名单（ownership.NOISE）：把关方看到的就是会存进
 # 版本的。名单里的东西（git 历史、动手方自己的 .sia/、Python 缓存、.DS_Store、假智能体的调用记录）
 # 不进版本，所以不给把关方看，多出来也不算实现区变了。
-REVIEW_COPY_EXCLUDE = ownership.NOISE
+
 MAX_TEXT = 200_000
 
 # ADR-0008 的分工表：斜杠命令启动的技能只能交给这一方。放在内核里，SIA 改不了：
@@ -94,9 +93,10 @@ def decision_maker(k) -> decision.DecisionMaker:
     raw = _raw_config(k)
     dm = decision.from_config(raw, k.kernel_dir)
     spec = raw.get("decision_maker") or {}
-    from kernel import triage  # 分诊 Agent（ADR-0022）
+    from kernel import projects, triage  # 分诊 Agent（ADR-0022）
     if isinstance(dm, decision.CommandLineDecisionMaker) and triage.active(spec):
-        return triage.TriageDecisionMaker(k.kernel_dir, spec, lambda a, kind, matter: k._triage(a, kind, matter))
+        return triage.TriageDecisionMaker(k.kernel_dir, spec, lambda a, kind, matter: k._triage(a, kind, matter),
+                                           lambda name: projects.goal_of(k, name))
     return dm
 
 
@@ -177,12 +177,13 @@ class ItemChanged(ConfigError):
 
 
 def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, note: str = "", by: str = "决定方",
-                     expect: str | None = None) -> None:
+                     expect: str | None = None, screened: str | None = None) -> None:
     """决定方已经批准：锁定当前内容、记为已批准、标 ready-for-agent。
     批准时写了说明的，先把说明写进正文末尾一节"决定方批准时的说明"再锁定：动手方和把关方只看锁定的正文，
     读不到工作项上的评论（正式运行 #357、#358、#363：说明写在评论里，没到动手方手上）。
     expect：批准的一方筛查时这张单的指纹（keeper.item_digest，ADR-0026）。给了就核对：此刻取到的不是那一份
-    就抛 ItemChanged、什么都不锁——锁定的一定是筛查过的那一份。"""
+    就抛 ItemChanged、什么都不锁——锁定的一定是筛查过的那一份。
+    screened：同样是指纹，分诊 Agent 看过的那一份；带着项目标签的单也可以（标签变了一样不锁）。"""
     k, gh = desk.k, desk.gh
     issue = gh.get_issue(n)
     why_not = desk.why_not_writable() or _wrong_queue(desk, issue)
@@ -192,6 +193,10 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
         from kernel import keeper
         if issue is None or keeper.item_digest(issue) != expect or keeper.project_labels(issue):
             raise ItemChanged(f"#{n} 的标题、正文或指向项目的标签在看护 Agent 代批之后被改过，内核没有锁定它")
+    if screened is not None:
+        from kernel import keeper
+        if issue is None or keeper.item_digest(issue) != screened:
+            raise ItemChanged(f"{desk.show(n)} 的标题、正文或指向项目的标签在分诊 Agent 看过之后被改过，内核没有锁定它")
     body = with_note(issue["body"], note, by)
     if body != issue["body"]:
         gh.edit_body(n, body)
@@ -305,7 +310,9 @@ def _baseline_dir(k, a: dict) -> Path:
     return k.kernel_dir / "state" / "baselines" / Path(_ctx(a)["workspace"]).name
 
 
-_GIT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8",
+# HOME：macOS 的 /usr/bin/git 是 Xcode 的转发程序，会往 $HOME/Library/Caches 写缓存；不给 HOME，它就用真的主目录。
+# 所以给一个谁也写不进去的空目录（归 root）：缓存进不了要提交的副本（#597），也没人能预先往里放东西让 git 读到。
+_GIT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8", "HOME": "/var/empty",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_AUTHOR_NAME": "SIA", "GIT_AUTHOR_EMAIL": "sia@localhost",
             "GIT_COMMITTER_NAME": "SIA", "GIT_COMMITTER_EMAIL": "sia@localhost",
@@ -313,11 +320,10 @@ _GIT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8",
 
 
 def _git(cwd: Path, *args: str, input_: bytes | None = None) -> None:
-    env = {**_GIT_ENV, "HOME": str(cwd)}
     subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
                     "-c", "init.defaultBranch=main", "-c", "core.fsmonitor=false",
                     "-c", "core.excludesFile=/dev/null", "-c", "core.attributesFile=/dev/null", *args],
-                   cwd=cwd, env=env, check=True, capture_output=True, input=input_)
+                   cwd=cwd, env=_GIT_ENV, check=True, capture_output=True, input=input_)
 
 
 # ====================================================================== 编排方案的输入
@@ -482,12 +488,14 @@ def _ask(k, a: dict, question: str) -> str:
     item, desk = desks.order_of(c), desks.of_run(k, a)
     context = f"工作项 {desk.show(item['number'])}" if item else brief(c["request"], 200)
     role = c["history"][-1].get("role", "")
+    from kernel import triage
     landscape, _ = _landscape(desk, a["id"], item["number"] if item else None)
     matter = "\n\n".join([
         "问题类别：Run 中途提问（由内核标明）。",
         f"提问的是：{'动手方' if role == 'implementer' else '把关方' if role == 'reviewer' else role}（第 {a['number']} 次 Run）",
-        f"提问原文：\n{question}",
-        (f"被问的那张单 {desk.show(item['number'])} 的正文原文（锁定的内容）：\n{item.get('title', '')}\n\n{item.get('body', '')}"
+        f"提问原文：\n{triage.said(question)}",
+        (f"被问的那张单 {desk.show(item['number'])} 的正文原文（锁定的内容，“│ ”打头的都是单子里写的）：\n"
+         + triage.quoted(f"{item.get('title', '')}\n\n{item.get('body', '')}")
          if item else f"这次 Run 的需求（没有对应的工作项）：{c['request']}"),
         f"提问的这次 Run：第 {a['number']} 次，{run_state(a)}。",
         _sources_text(desk, item["number"]) if item else "这次 Run 没有对应的工作项，没有来源 Run 和前提。",
@@ -711,10 +719,19 @@ def _once(k, a: dict, name: str, fn):
 
 
 def _op_review_copy(k, a, op):
-    c = _ctx(a)
-    build_review_copy(k, a)
-    return True, {"dir": REVIEW_COPY_DIR, "digest": impl_digest(a, Path(c["workspace"]) / "impl")}, \
+    seen = _seen(k, a, build_review_copy(k, a, in_place=False))
+    _place_review_copy(k, a)
+    return True, {"dir": REVIEW_COPY_DIR, **seen}, \
         f"审查副本已准备好：把关区里的 {REVIEW_COPY_DIR}/。"
+
+
+def _seen(k, a: dict, copy: Path) -> dict:
+    """把关方将拿到的这一份的指纹。从内核手里的那份算，不回头看实现区：复制之后那边变没变都不相干。"""
+    from kernel import projects
+    seen = {"digest": impl_digest(a, copy), "executables": executables(copy)}
+    if a.get("kind") == projects.KIND and a.get("phase", "work") == "work":
+        seen["tree"] = projects.candidate_tree(k, a, copy)
+    return seen
 
 
 def _own_project(a: dict) -> tuple[str | None, tuple[str, ...]]:
@@ -866,36 +883,56 @@ def _op_suggest_label(k, a, op):
     if label == READY:
         # 第一级闸门期间，改成 ready-for-agent 必须经决定方批准（或分诊 Agent 代批，ADR-0022）。
         key = _key(a, "label")
-        issue = gh.get_issue(n) or {}
         source = filed_by(k, desk.name).get(n) or desk.items.get(n).get("source")
         mine = source == a["id"]
         src = next((o for o in k._attempts() if o["id"] == source), None)
+        from kernel import keeper, triage
         landscape, open_items = _landscape(desk, source, n)
         touched = kernel_paths(note)
-        reach = kernel_reach(issue.get("body", "")) if desk.is_sia else ""  # #379：正文要求改受保护路径或读内核源码的，提醒决定方
-        matter = "\n\n".join([
-            "问题类别：批不批（把关方建议把这张后续单标成 ready-for-agent；由内核标明）。",
-            f"被问的那张单 {desk.show(n)} 的标题：{issue.get('title', '')}",
-            f"#{n} 的正文原文：\n{issue.get('body', '')}",
-            f"把关方建议原文：\n{note}",
-            *([f"内核提醒：{reach}。SIA 的实例改不了也读不到这些。"] if reach else []),
-            (f"来源 Run 的状态：第 {src['number']} 次 Run（{source}），{run_state(src)}。" if src else
-             "来源 Run 的状态：查不到这张单是哪次 Run 提的。")
-            + ("这次建议就是这次 Run 提的；批准后要等它换上才会被派（规则 D）。" if mine else ""),
-            landscape,
-            "以上事实以内核递的为准；把关方建议里对来源状态等事实的自述不作数。"])
-        escalate = ("要批准的工作项不是这次 Run 提的，由人决定" if not mine else
-                    f"把关方建议里写明会动内核的文件（{'、'.join(touched[:5])}），由人决定" if touched else "")
-        applied, dm_note = decision_maker(k).approve(
-            "把工作项标成 ready-for-agent", f"{desk.show(n)}：{note}" + (f"\n⚠ 内核提醒：{reach}" if reach else ""),
-            key, attempt=a, issue=desk.issue(n), escalate=escalate,
-            screen=f"{issue.get('title', '')}\n{note}", matter=matter, open_items=open_items)
-        _once(k, a, "trace", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
-        if applied:
-            dm = decision_maker(k)
-            by = "分诊 Agent（代决定方）" if hasattr(dm, "decided_by") and dm.decided_by(key) == "triage" else "决定方"
-            approve_and_lock(desk, n, "决定方批准分诊建议", a["id"], note=dm_note, by=by)
-        else:
+
+        def ask(issue: dict, key: str, changed: str = "") -> tuple[bool, str]:
+            reach = kernel_reach(issue.get("body", "")) if desk.is_sia else ""  # #379：正文要求改受保护路径或读内核源码的，提醒决定方
+            matter = "\n\n".join([
+                "问题类别：批不批（把关方建议把这张后续单标成 ready-for-agent；由内核标明）。",
+                f"被问的那张单 {desk.show(n)} 的标题：{triage.said(issue.get('title', ''))}",
+                f"#{n} 的正文原文（“│ ”打头的都是单子里写的）：\n{triage.quoted(issue.get('body') or '')}",
+                f"把关方建议原文：\n{triage.said(note)}",
+                *([f"内核提醒：{reach}。SIA 的实例改不了也读不到这些。"] if reach else []),
+                (f"来源 Run 的状态：第 {src['number']} 次 Run（{source}），{run_state(src)}。" if src else
+                 "来源 Run 的状态：查不到这张单是哪次 Run 提的。")
+                + ("这次建议就是这次 Run 提的；批准后要等它换上才会被派（规则 D）。" if mine else ""),
+                landscape,
+                "以上事实以内核递的为准；把关方建议里对来源状态等事实的自述不作数。"])
+            escalate = changed or ("要批准的工作项不是这次 Run 提的，由人决定" if not mine else
+                        f"把关方建议里写明会动内核的文件（{'、'.join(touched[:5])}），由人决定" if touched else "")
+            return decision_maker(k).approve(
+                "把工作项标成 ready-for-agent", f"{desk.show(n)}：{note}" + (f"\n⚠ 内核提醒：{reach}" if reach else ""),
+                key, attempt=a, issue=desk.issue(n), escalate=escalate,
+                screen=f"{issue.get('title', '')}\n{note}" + ("" if desk.is_sia else f"\n{issue.get('body') or ''}"),
+                matter=matter, open_items=open_items, ref="" if desk.is_sia else desk.show(n))
+
+        issue = gh.get_issue(n) or {}
+        seen = _once(k, a, "screened", lambda: keeper.item_digest(issue))
+        changed = _ctx(a)["op_memo"]["done"].get("changed", "")
+        if not changed:
+            applied, dm_note = ask(issue, key)
+            _once(k, a, "trace", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
+            if applied:
+                dm = decision_maker(k)
+                by_triage = hasattr(dm, "decided_by") and dm.decided_by(key) == "triage"
+                try:
+                    approve_and_lock(desk, n, "决定方批准分诊建议", a["id"], note=dm_note,
+                                     by="分诊 Agent（代决定方）" if by_triage else "决定方", screened=seen if by_triage else None)
+                except ItemChanged as e:
+                    changed = _once(k, a, "changed", lambda: str(e))
+                    k.record.event("order_changed_after_screening", a["id"], **desk.ref(n))
+        if changed:  # 分诊 Agent 批的不是现在这一份：换一个待办编号，请人看着现在的内容定
+            key += ":changed"
+            applied, dm_note = ask(gh.get_issue(n) or {}, key, changed)
+            _once(k, a, "trace-changed", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
+            if applied:
+                approve_and_lock(desk, n, "决定方批准分诊建议", a["id"], note=dm_note)
+        if not applied:
             k.record.event("label_rejected", a["id"], **desk.ref(n), label=label, note=dm_note)
             _settle_rejected(k, a, n, key)
     else:
@@ -1007,7 +1044,12 @@ def _entries(root: Path) -> set[bytes]:
     return out
 
 
-def build_review_copy(k, a: dict) -> Path:
+def _review_tmp(k, a: dict) -> Path:
+    return k.kernel_dir / "state" / "tmp" / f"review-{a['id']}"
+
+
+def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
+    """in_place：做好就放进把关区；False 先留在内核手里（_place_review_copy 再放）。"""
     c = _ctx(a)
     ws = Path(c["workspace"])
     impl, review = ws / "impl", ws / "review"
@@ -1015,7 +1057,7 @@ def build_review_copy(k, a: dict) -> Path:
         if d.is_symlink() or not d.is_dir():
             raise OpError(f"{d.name} 区不是内核建的那个目录了")
     item = c.get("item")
-    tmp = k.kernel_dir / "state" / "tmp" / f"review-{a['id']}"
+    tmp = _review_tmp(k, a)
     if tmp.exists():
         shutil.rmtree(tmp)
     shutil.copytree(_baseline_dir(k, a), tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"),
@@ -1024,8 +1066,11 @@ def build_review_copy(k, a: dict) -> Path:
     is_project = a.get("kind") == projects.KIND
     _commit_baseline(tmp, exact_names=is_project)
     _clear_except_git(tmp)
-    ignore = projects.ignore_own if is_project else shutil.ignore_patterns(*REVIEW_COPY_EXCLUDE)
-    shutil.copytree(impl, tmp, symlinks=True, dirs_exist_ok=True, ignore=ignore, copy_function=_copy_regular)
+    try:
+        zone_copy.copy_tree(impl, tmp, skip=projects.is_own if is_project else ownership.is_noise)
+    except zone_copy.CopyFailed as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise OpError(f"实现区内核收不下来：{e}") from None
     # 项目 Run 不加 -f：实现区里被 .gitignore 命中、基线里又没有的文件（__pycache__ 之类）不进候选提交
     # （和 projects.stage 推出去的树一致）。基线里已跟踪的路径照旧跟踪（被忽略了也不丢）。
     if is_project:  # 索引从空的重新存：只改大小写的改名，旧名字在盘上"还在"，不清就看不出它没了
@@ -1041,20 +1086,20 @@ def build_review_copy(k, a: dict) -> Path:
     # SIA Run：换上的版本整份拷贝、不看 .gitignore（versions.stage），审查副本照样全带（-f），把关方看得到要装的每个文件。
     _git(tmp, "add", "-A") if is_project else _git(tmp, "add", "-A", "-f")
     _git(tmp, "commit", "-q", "--allow-empty", "-m", f"任务单 #{item['number']}" if item else "任务单")
-    dest = review / REVIEW_COPY_DIR
+    return _place_review_copy(k, a) if in_place else tmp
+
+
+def _place_review_copy(k, a: dict) -> Path:
+    dest = Path(_ctx(a)["workspace"]) / "review" / REVIEW_COPY_DIR
     if dest.is_symlink() or dest.is_file():
         dest.unlink()
     elif dest.exists():
         shutil.rmtree(dest)
-    os.replace(tmp, dest)
+    os.replace(_review_tmp(k, a), dest)
     return dest
 
 
 # ====================================================================== 完成的底线
-
-
-def _outside_review(name: str) -> bool:
-    return any(fnmatch.fnmatch(name, pattern) for pattern in REVIEW_COPY_EXCLUDE)
 
 
 def impl_digest(a: dict, root: Path) -> str:
@@ -1063,8 +1108,18 @@ def impl_digest(a: dict, root: Path) -> str:
     return tree_digest(root, projects.is_own) if a.get("kind") == projects.KIND else tree_digest(root)
 
 
-def tree_digest(root: Path, outside=_outside_review) -> str:
-    """实现区内容的指纹（与审查副本取同样的范围：REVIEW_COPY_EXCLUDE 之外的全部文件）。不跟随符号链接。"""
+def executables(root: Path) -> list[str]:
+    """root 里带可执行位的文件（指纹不含这一位，换 Kernel 时正在做的 Run 记的是旧指纹，所以另记）。"""
+    out = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if not ownership.is_noise(x)]
+        out += [os.path.relpath(os.path.join(d, n), root) for n in files if not ownership.is_noise(n)
+                and stat.S_ISREG(m := os.lstat(os.path.join(d, n)).st_mode) and m & 0o111]
+    return sorted(out)
+
+
+def tree_digest(root: Path, outside=ownership.is_noise) -> str:
+    """实现区内容的指纹（与审查副本取同样的范围：ownership.NOISE 之外的全部文件）。不跟随符号链接。"""
     import hashlib
     h = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(root):
@@ -1092,18 +1147,25 @@ def tree_digest(root: Path, outside=_outside_review) -> str:
     return h.hexdigest()
 
 
-def done_gate(k, a: dict) -> str:
+def done_gate(k, a: dict, root: Path | None = None) -> str:
     """编排方案说"做完了"时内核的核对：实现区相对基线有改动，就必须有一次审查副本，而且之后
-    把关方的判定是通过、实现区自那以后没再改过。不满足返回原因（大白话），满足返回空串。"""
+    把关方的判定是通过、实现区自那以后没再改过。不满足返回原因（大白话），满足返回空串。
+    root：查的是这一份（内核手里、要装进去的候选），不给就查实现区。"""
     c = _ctx(a)
-    now_digest = impl_digest(a, Path(c["workspace"]) / "impl")
-    if now_digest == impl_digest(a, _baseline_dir(k, a)):
+    root = root or Path(c["workspace"]) / "impl"
+    try:
+        now_digest, now_executables = impl_digest(a, root), executables(root)
+    except OSError as e:
+        return f"实现区里有内核读不了的东西（{os.path.basename(e.filename or '')}：{e.strerror}）；按失败收尾。"
+    base = _baseline_dir(k, a)
+    if now_digest == impl_digest(a, base) and now_executables == executables(base):
         return ""
     copies = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
     if not copies:
         return "实现区有改动，但没有交给把关方审查；内核不认这次完成，按失败收尾。"
     last_copy = copies[-1]
-    if c["history"][last_copy]["data"].get("digest") != now_digest:
+    seen = c["history"][last_copy]["data"]
+    if seen.get("digest") != now_digest or seen.get("executables", now_executables) != now_executables:
         return "把关方审查之后实现区又改过，改过的内容没有经过审查；内核不认这次完成，按失败收尾。"
     # 只认把关方在这次审查副本之后、用 code-review 开始的那一轮写下的判定（不认收尾时随口写的）。
     # 任务单在审查之后改过（amend 获批、重新锁定）：之前的判定对的是旧任务单，要按新正文重新判定。
