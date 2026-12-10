@@ -121,3 +121,238 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
             detail = f"检查命令以退出码 {code} 结束，最后的输出是：{tail}"
         return "finished", f"候选版本自带的检查没通过，{detail}"
     return "finished", ""
+
+
+# 远程检查的那头：执行程序（ADR-0030 第 5 节）。只用标准库，Python 3.10 能跑，将来经 python3 -I -c 起。
+# 标准输入：一行 JSON 配置，接着 tar_size 字节的 tar，此后每 20 秒一个字节。标准输出：一行 JSON 结果。
+EXECUTOR_SOURCE = r'''
+import fcntl, io, json, os, posixpath, shutil, signal, stat, subprocess, sys, tarfile, tempfile, threading, time
+
+HEAD, TAIL = 16 * 1024, 48 * 1024
+MIB = 1024 * 1024
+
+
+def force_rm(path):
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return
+    try:
+        if stat.S_ISDIR(st.st_mode):
+            os.chmod(path, 0o700)
+            for name in os.listdir(path):
+                force_rm(os.path.join(path, name))
+            os.rmdir(path)
+        else:
+            os.unlink(path)
+    except Exception:
+        pass
+
+
+def tree_bytes(path):
+    total = 0
+    stack = [path]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    st = e.stat(follow_symlinks=False)
+                    total += st.st_blocks * 512
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+        except OSError:
+            pass
+    return total
+
+
+def check_root(root):
+    if not os.path.isabs(root):
+        return "root is not absolute"
+    if not os.path.lexists(root):
+        os.makedirs(root, mode=0o700)
+    st = os.lstat(root)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        return "root is a link or not a directory"
+    if os.path.realpath(root) != root:
+        return "root is not its own real path"
+    if st.st_uid != os.getuid():
+        return "root belongs to someone else"
+    if stat.S_IMODE(st.st_mode) != 0o700:
+        return "root mode is not 700"
+    return ""
+
+
+def unpack(data, rc, tree_mb):
+    tf = tarfile.open(fileobj=io.BytesIO(data))
+    members = tf.getmembers()
+    total = sum(m.size for m in members if m.isreg())
+    if total > tree_mb * MIB:
+        return "tree too big"
+    seen = set()
+    links = set()
+    for m in members:
+        name = posixpath.normpath(m.name)
+        parts = name.split("/")
+        if name.startswith("/") or ".." in parts:
+            return "bad path: " + m.name
+        if not (m.isreg() or m.isdir() or m.issym()):
+            return "bad member type: " + m.name
+        if name == "." or name in seen:
+            if name == "." and m.isdir():
+                continue
+            return "duplicate or bad name: " + m.name
+        seen.add(name)
+        if any("/".join(parts[:i]) in links for i in range(1, len(parts))):
+            return "member under a link: " + m.name
+        target = os.path.join(rc, name)
+        if m.isdir():
+            os.makedirs(target, exist_ok=True)
+            os.chmod(target, (m.mode & 0o755) | 0o700)
+        elif m.issym():
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            os.symlink(m.linkname, target)
+            links.add(name)
+        else:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, (m.mode & 0o755) | 0o600)
+            with os.fdopen(fd, "wb") as out:
+                shutil.copyfileobj(tf.extractfile(m), out)
+    return ""
+
+
+def bwrap_args(cmd, rc, read=()):
+    args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev"]
+    args += ["--tmpfs", "/tmp"]
+    for d in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"):
+        args += ["--ro-bind-try", d, d]
+    for d in read:
+        args += ["--ro-bind", d, d]
+    args += ["--bind", rc, rc, "--chdir", rc, "--clearenv"]
+    env = (("PATH", "/usr/local/bin:/usr/bin:/bin"), ("HOME", rc), ("TMPDIR", "/tmp"), ("LANG", "C.UTF-8"))
+    for k, v in env:
+        args += ["--setenv", k, v]
+    return args + ["--"] + list(cmd)
+
+
+def read_log(f):
+    size = f.seek(0, 2)
+    f.seek(0)
+    head = f.read(HEAD)
+    cut = max(0, size - HEAD - TAIL)
+    if size > HEAD:
+        f.seek(max(HEAD, size - TAIL))
+        tail = f.read()
+    else:
+        tail = b""
+    return head.decode("utf-8", "replace"), tail.decode("utf-8", "replace"), cut
+
+
+def execute(cfg, inp, rc):
+    data_len = cfg["tar_size"]
+    if data_len > cfg["tree_mb"] * MIB * 2 + MIB:
+        return {"outcome": "bad_tar", "detail": "tar too big"}
+    data = inp.read(data_len)
+    if len(data) < data_len:
+        return {"outcome": "stdin_closed", "detail": "short tar"}
+    try:
+        problem = unpack(data, rc, cfg["tree_mb"])
+    except Exception as e:
+        problem = "unpack failed: %s" % e
+    if problem:
+        return {"outcome": "bad_tar", "detail": problem}
+    state = {"last": time.monotonic(), "eof": False}
+
+    def watch():
+        while True:
+            if not inp.read(1):
+                state["eof"] = True
+                return
+            state["last"] = time.monotonic()
+
+    threading.Thread(target=watch, daemon=True).start()
+    log = tempfile.TemporaryFile()
+    argv = bwrap_args(cfg["cmd"], rc, cfg.get("read", ()))
+    argv[0] = cfg["bwrap"]
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    start = last_disk = time.monotonic()
+    outcome = ""
+    while not outcome:
+        now = time.monotonic()
+        if proc.poll() is not None:
+            outcome = "pass" if proc.returncode == 0 else "fail"
+        elif state["eof"]:
+            outcome = "stdin_closed"
+        elif now - state["last"] > cfg.get("stall", 60):
+            outcome = "stalled"
+        elif now - start > cfg["timeout"]:
+            outcome = "timeout"
+        elif now - last_disk >= 0.5:
+            last_disk = now
+            if tree_bytes(rc) > cfg["disk_mb"] * MIB:
+                outcome = "disk"
+        if not outcome:
+            time.sleep(0.05)
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.wait()
+    head, tail, cut = read_log(log)
+    return {"outcome": outcome, "exit": proc.returncode, "log_head": head, "log_tail": tail, "truncated": cut}
+
+
+def run(cfg, inp):
+    root = cfg["root"]
+    problem = check_root(root)
+    if problem:
+        return {"outcome": "env", "detail": problem}
+    if not shutil.which("bwrap"):
+        return {"outcome": "env", "detail": "no bwrap"}
+    cfg["bwrap"] = shutil.which("bwrap")
+    lock = open(os.path.join(root, ".lock"), "w")
+    rc = None
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return {"outcome": "env", "detail": "root is locked by another run"}
+        for name in os.listdir(root):
+            if name.startswith("rc-"):
+                force_rm(os.path.join(root, name))
+        if shutil.disk_usage(root).free < cfg["disk_mb"] * MIB:
+            return {"outcome": "env", "detail": "not enough free space"}
+        rc = tempfile.mkdtemp(prefix="rc-", dir=root)
+        res = execute(cfg, inp, rc)
+        force_rm(rc)
+        if os.path.lexists(rc):
+            res["cleanup_error"] = "could not remove " + rc
+        return res
+    finally:
+        if rc:
+            force_rm(rc)
+        lock.close()
+
+
+def main():
+    inp = sys.stdin.buffer
+    cfg = json.loads(inp.readline())
+    try:
+        res = run(cfg, inp)
+    except Exception as e:
+        res = {"outcome": "env", "detail": "executor error: %s" % e}
+    sys.stdout.write(json.dumps(res) + "\n")
+    sys.stdout.flush()
+    os._exit(0)
+
+
+main()
+'''
+
+
+def bwrap_args(cmd, rc, read=()):
+    """拼 bwrap 参数的纯函数，不碰系统。与 EXECUTOR_SOURCE 里的同名函数是同一份逻辑。"""
+    scope: dict = {}
+    source = EXECUTOR_SOURCE.rsplit("\nmain()", 1)[0]
+    exec(compile(source, "executor", "exec"), scope)  # noqa: S102 只定义函数，不执行 main
+    return scope["bwrap_args"](cmd, rc, read)
