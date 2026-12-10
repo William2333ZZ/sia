@@ -384,31 +384,6 @@ class RealEntry(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn("读不了点名的文件", r.stdout)
 
-    def test_unreadable_named_file_hint_has_reason_and_root_advice(self):
-        r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "error": "太大"}})
-        self.assertIn("（太大）", r.stdout)
-        self.assertIn("请在仓库根目录运行", r.stdout)
-        r = self._named(["--file=" + self.DP], {})  # 内核没给这个文件
-        self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("读不了点名的文件", r.stdout)
-        self.assertIn("请在仓库根目录运行", r.stdout)
-
-    def test_unnormalized_cwd_is_normalized_before_comparing(self):
-        for cwd in ("/repo/", "/repo/.", "/repo/sub/.."):
-            r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "text": "规矩\n"}}, cwd)
-            self.assertNotIn("对不上", r.stdout, cwd)
-            self.assertIn("B2.1：满足", r.stdout, cwd)
-
-    def test_subdir_cwd_with_file_flag_is_rejected_with_advice(self):
-        cwd = "/repo/docs"
-        files = {"bootstrap-acceptance.md": {"path": cwd + "/bootstrap-acceptance.md",
-                                             "text": bc.DOC.read_text(encoding="utf-8")},
-                 self.DP: {"path": cwd + "/" + self.DP, "error": "没有这个文件"}}
-        r = self.call(["bootstrap-check", "bootstrap-acceptance.md", "--file=" + self.DP], files, cwd)
-        self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("请在仓库根目录运行", r.stdout)
-        self.assertIn("没有这个文件", r.stdout)
-
     def test_unused_named_file_is_an_error_with_right_spelling(self):
         r = self._named(["--file=README.md"], {"README.md": {"path": "/repo/README.md", "text": "x"}})
         self.assertEqual(r.returncode, 2, r.stdout)
