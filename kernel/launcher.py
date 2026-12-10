@@ -45,11 +45,16 @@ ORCHESTRATOR = "orchestrator"
 # 尝试目录是内核另建的一个只放材料的目录（不是实现区，也不是审查副本），只能写其中的 review/。
 TRIAGE = "triage"
 
+# 看护 Agent（ADR-0026）：内核定时叫起来替决定方做例行事的实例。不属于任何一次 Run：尝试目录是内核另建的、
+# 只放材料的目录（materials/ 只读），只能写其中的 review/。它只提议，动作由内核核对后执行（kernel/keeper.py）。
+KEEPER = "keeper"
+
 # 动手方与把关方用不同的模型档位（规格 #1 "降低同模型盲点"第 5 条）。
 MODELS = {
     "implementer": "sonnet",
     "reviewer": "opus",
     TRIAGE: "opus",
+    KEEPER: "opus",
 }
 
 # ---------------------------------------------------------------- Codex（第二种智能体程序，#95，ADR-0017）
@@ -62,6 +67,7 @@ CODEX_MODELS = {
     "implementer": "gpt-6.2-sol",
     "reviewer": "gpt-6.2-astra",
     TRIAGE: "gpt-6.2-astra",
+    KEEPER: "gpt-6.2-astra",
 }
 # Codex 的登录：SIA 专用的一份，放在 SIA 主目录下（不是用户自己的 ~/.codex，也不在内核存储里）。
 # 实例的 CODEX_HOME 是它自己状态目录里的 .codex（每次新建，读不到用户的 Codex 配置、会话、MCP 设置）；
@@ -80,6 +86,9 @@ PROGRAMS = ("claude-code", "codex")
 # Skill 与 Agent 供 mattpocock-skills 的工作流使用（技能本身、以及 code-review 等技能派出的
 # 子智能体）；子智能体与主实例在同一进程里，受同一个沙箱约束。
 ALLOWED_TOOLS = "Bash Read Edit Write Glob Grep Skill Agent"
+# 看护 Agent（ADR-0026）只读材料、写一个 JSON：不给 Bash（跑不了命令，也就用不了 gh、curl）、不给子智能体和技能。
+# 这是 Claude Code 自己按工具名单拦的，不是沙箱规则：沙箱那一层（能连出去的地址、读得到的文件）和别的实例一样。
+TOOLS_BY_ROLE = {KEEPER: "Read Write Glob Grep"}
 
 # 实例加载的插件（用户本人要求两个实例都装 mattpocock-skills）。内核自己持有一份固定版本的副本
 # （kernel/vendor/mattpocock-skills，取自插件 1.3.2 的 .claude-plugin/、skills/ 与 MIT 许可证
@@ -315,7 +324,7 @@ def claude_binary() -> Path:
 
 
 def _check_layout(inst: Instance, protected: tuple[Path, ...]) -> None:
-    if inst.role not in (*ROLES, ORCHESTRATOR, TRIAGE):
+    if inst.role not in (*ROLES, ORCHESTRATOR, TRIAGE, KEEPER):
         raise ValueError(f"未知角色：{inst.role}")
     for p in (inst.attempt_dir, inst.state_dir):
         if not p.is_absolute() or p != Path(os.path.realpath(p)):
@@ -596,7 +605,7 @@ def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float,
         "--model", MODELS[inst.role],
         "--max-budget-usd", usd_arg(max_budget_usd),
         "--permission-mode", "dontAsk",
-        "--allowedTools", ALLOWED_TOOLS,
+        "--allowedTools", TOOLS_BY_ROLE.get(inst.role, ALLOWED_TOOLS),
         "--setting-sources", "user",
         "--strict-mcp-config",
         "--add-dir", str(inst.attempt_dir),

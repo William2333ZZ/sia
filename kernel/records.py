@@ -56,7 +56,7 @@ def sentence_around(text: str, start: int, end: int, limit: int = 160) -> str:
     return s
 
 
-ROLE_PLAIN = {"implementer": "动手方", "reviewer": "把关方", "triage": "分诊 Agent"}
+ROLE_PLAIN = {"implementer": "动手方", "reviewer": "把关方", "triage": "分诊 Agent", "keeper": "看护 Agent"}
 
 OUTCOME_PLAIN = {
     "ok": "完成",

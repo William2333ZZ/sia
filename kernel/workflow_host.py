@@ -170,11 +170,22 @@ def with_note(body: str, note: str, by: str = "决定方") -> str:
     return f"{body.rstrip()}\n\n{section}"
 
 
-def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None, note: str = "", by: str = "决定方") -> None:
+class ItemChanged(ConfigError):
+    """批准的人看到的那一份，和 GitHub 上此刻的不一样了：不锁定。"""
+
+
+def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None, note: str = "", by: str = "决定方",
+                      expect: str | None = None) -> None:
     """决定方已经批准：锁定当前内容、记为已批准、标 ready-for-agent。
     批准时写了说明的，先把说明写进正文末尾一节"决定方批准时的说明"再锁定：动手方和把关方只看锁定的正文，
-    读不到工作项上的评论（正式运行 #357、#358、#363：说明写在评论里，没到动手方手上）。"""
+    读不到工作项上的评论（正式运行 #357、#358、#363：说明写在评论里，没到动手方手上）。
+    expect：批准的一方筛查时这张单的指纹（keeper.item_digest，ADR-0026）。给了就核对：此刻取到的不是那一份
+    就抛 ItemChanged、什么都不锁——锁定的一定是筛查过的那一份。"""
     issue = gh.get_issue(n)
+    if expect is not None:
+        from kernel import keeper
+        if issue is None or keeper.item_digest(issue) != expect or keeper.project_labels(issue):
+            raise ItemChanged(f"#{n} 的标题、正文或指向项目的标签在看护 Agent 代批之后被改过，内核没有锁定它")
     body = with_note(issue["body"], note, by)
     if body != issue["body"]:
         gh.edit_body(n, body)

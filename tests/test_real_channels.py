@@ -404,7 +404,8 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.assertEqual(n, 42)
         issue = self.gh.get_issue(5)
         self.assertEqual(issue, {"number": 5, "title": "t", "body": "b", "labels": ["needs-triage"],
-                                 "state": "open", "blocked_by": [7], "comments": ["c1"]})
+                                 "state": "open", "blocked_by": [7], "comments": ["c1"],
+                                 "closed_at": None, "state_reason": None})
         self.assertIsNone(self.gh.get_issue(404))
         self.assertEqual([i["number"] for i in self.gh.list_issues()], [3])
         self.gh.edit_body(5, "新正文")

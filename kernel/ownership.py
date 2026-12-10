@@ -52,6 +52,7 @@ KERNEL_VISIBLE = (
     "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md",
     "docs/adr/0024-sia-picks-its-own-work-when-idle.md",
     "docs/adr/0022-triage-agent-off-shadow-on.md",
+    "docs/adr/0026-keeper-agent.md",
     "docs/research/lauren-tan-engineering-philosophy.md",
     "docs/research/claude-code-measurements.md",
     "docs/research/codex-measurements.md",
