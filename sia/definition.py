@@ -171,6 +171,7 @@ def _parse_node(raw, i: int, lib: dict, seen) -> tuple:
 
     if nid in seen:
         err(f"有两个节点用了同一个 id（重复的节点 id）：{nid}", "给其中一个改个名字")
+        return None, errs  # 重复 id 的节点只报这一条：它别的问题会被标到第一个同名节点的位置，改名后再查
     kind = raw.get("kind")
     if kind not in KINDS:
         err(f"{where}的 kind 写成了 {kind!r}，只能是 {'、'.join(KINDS)}", "kind 只能写 \"agent\"（Agent 做）或 \"gate\"（闸门）")
@@ -184,10 +185,11 @@ def _parse_node(raw, i: int, lib: dict, seen) -> tuple:
     role = raw.get("role")
     reviews = False
     station_ok = True
+    station_typed = True
     sname = raw.get("station", "")
     if not isinstance(sname, str):
         err(f"{where}的 station 必须写成站名（字符串）", "例如 \"station\": \"implement\"")
-        sname, station_ok = "", False
+        sname, station_ok, station_typed = "", False, False
     elif sname and kind == "agent":
         st = lib.get(sname)
         if st is None:
@@ -199,7 +201,7 @@ def _parse_node(raw, i: int, lib: dict, seen) -> tuple:
         else:
             role = role if role is not None else st.role
             reviews = st.reviews
-    if station_ok and kind is not None and (kind != "gate" or op_ok) and (not isinstance(role, str) or not role):
+    if station_ok and kind is not None and (not isinstance(role, str) or not role):
         err(f"{where}缺 role（没写 station，也没写 role）", "写上 \"station\": \"库里的站名\"（推荐），或写 \"role\"（闸门必须写 role）")
     if kind is not None:
         extra = set(raw) - _FIELDS[kind]
@@ -211,7 +213,7 @@ def _parse_node(raw, i: int, lib: dict, seen) -> tuple:
         err(f"{where}的 brief 必须是字符串", "brief 写成一两句话的字符串，或删掉")
     produces = (tried(_str_list, raw, "produces", nid) or ()) if kind == "agent" else ()
     extra_criteria = (tried(_str_list, raw, "criteria", nid) or ()) if kind == "agent" else ()
-    if extra_criteria and not sname:
+    if extra_criteria and not sname and station_typed:
         err(f"{where}写了 criteria，但没引用 Station：Line 只能给某一站加要求", "加上 station，或删掉 criteria")
     if len(set(produces)) != len(produces):
         dup = sorted({x for x in produces if produces.count(x) > 1})
@@ -317,7 +319,7 @@ def collect(obj, library: dict | None = None, executable: bool = False):
         if executable:
             attempt(_check_executable_node, n)
     after_raw = obj.get("after", [])
-    after = attempt(_after, after_raw, lib)
+    after = attempt(_after, after_raw, lib, errs)
     if not left:
         for n in view.values():
             if n.station and n.id not in tainted:
@@ -436,14 +438,21 @@ def _wrapup(raw, nodes: dict):
     return Wrapup(nid, role, tuple(reqs), None if skills is None else tuple(skills))
 
 
-def _after(raw, lib: dict) -> tuple:
+def _after(raw, lib: dict, errs: list | None = None):
+    """给了 errs 就把每个坏条目都收进去（返回 None）；不给就抛第一条。"""
     if not isinstance(raw, list) or not all(isinstance(x, str) and x for x in raw):
         raise DefinitionError("after 必须是 Station 名的字符串列表", where="after", fix="写成 [\"check\", \"install\"] 这样")
+    bad = []
     for s in raw:
         if s not in lib:
-            raise DefinitionError(f"after 引用了不存在的 Station：{s}（库里没有）", where=f"after 里的“{s}”", fix=f"改成库里有的站名：{_near(s, lib)}")
-        if lib[s].runner != "kernel":
-            raise DefinitionError(f"after 里的 Station {s} 不是内核做的站：after 里的 Station 必须由内核做（runner 为 kernel）", where=f"after 里的“{s}”", fix="after 里只放内核做的站；有 Agent 的站写进 nodes")
+            bad.append(DefinitionError(f"after 引用了不存在的 Station：{s}（库里没有）", where=f"after 里的“{s}”", fix=f"改成库里有的站名：{_near(s, lib)}"))
+        elif lib[s].runner != "kernel":
+            bad.append(DefinitionError(f"after 里的 Station {s} 不是内核做的站：after 里的 Station 必须由内核做（runner 为 kernel）", where=f"after 里的“{s}”", fix="after 里只放内核做的站；有 Agent 的站写进 nodes"))
+    if bad:
+        if errs is None:
+            raise bad[0]
+        errs.extend(bad)
+        return None
     return tuple(raw)
 
 
@@ -610,7 +619,7 @@ def check_executable(defn: Definition) -> None:
     if len(errs) == 1:
         raise errs[0]
     if errs:
-        raise DefinitionError("；".join(str(e) for e in errs), node=errs[0].node, fix="；".join(e.fix for e in errs),
+        raise DefinitionError("；".join(str(e) for e in errs), node=errs[0].node, fix="；".join(dict.fromkeys(e.fix for e in errs)),
                               nodes=tuple(e.node for e in errs))
 
 

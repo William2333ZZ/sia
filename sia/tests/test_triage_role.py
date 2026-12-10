@@ -65,9 +65,7 @@ class TriageRole(unittest.TestCase):
         self.assertIsNotNone(m, "找不到三行格式模板里的“决定：<…>”行")
         line = m.group(1)
         kinds = [k.strip().split("（")[0] for k in line.split(" | ")]
-        # 缺材料可列多样：角色说明写“<第一样>；<第二样>…”，其余与 policy 逐项一致
-        norm = lambda k: "缺材料：<缺哪一样>" if k.startswith("缺材料：") else k
-        self.assertEqual([norm(k) for k in kinds], policy_kinds())
+        self.assertEqual(kinds, policy_kinds())
         self.assertGreaterEqual(len(kinds), 5)
         self.assertIn("### N. 先观察", POLICY)
         rule_g = section_of(POLICY, "### G. ", "###")
@@ -125,6 +123,20 @@ def missing_material_errors(role):
             for name in d[len("缺材料："):].split("；"):
                 if name not in names:
                     errs.append(f"“{name}”不是材料一节里的名称（须完全相等）")
+    return errs
+
+
+def quoted_missing_material_errors(role):
+    """Every quoted “缺材料：…” anywhere in the role doc: each item must equal a material name."""
+    names = material_names(role)
+    errs = []
+    for q in re.findall(r"“(缺材料：[^”]*)”", role):
+        for name in q[len("缺材料："):].split("；"):
+            if name in ("…", "<第一样>", "<第二样>…", "<第二样>"):
+                continue
+            name = name.replace("…", "")
+            if name and name not in names:
+                errs.append(f"“{name}”不是材料一节里的名称（须完全相等）")
     return errs
 
 
@@ -253,6 +265,27 @@ class RehearsalGaps(unittest.TestCase):
                         "没有列出多样缺材料的示例")
         self.assertEqual(missing_material_errors(ROLE), [])
 
+    def test_quoted_missing_material_names_are_material_names(self):
+        self.assertGreaterEqual(len(re.findall(r"“缺材料：", ROLE)), 3)
+        self.assertEqual(quoted_missing_material_errors(ROLE), [])
+        self.assertNotIn("缺材料：工作项状态", ROLE)
+        self.assertIn("缺材料：当前未关闭工作项清单", ROLE)
+
+    def test_quoted_name_check_catches_bad_names(self):
+        bad = ROLE.replace("缺材料：当前未关闭工作项清单；…", "缺材料：工作项状态；…")
+        self.assertNotEqual(bad, ROLE)
+        errs = quoted_missing_material_errors(bad)
+        self.assertTrue(errs and "工作项状态" in errs[0], errs)
+
+    def test_policy_kind_old_wording_is_caught(self):
+        bad = POLICY.replace("缺材料：<第一样>；<第二样>…", "缺材料：<缺哪一样>")
+        self.assertNotEqual(bad, POLICY)
+        m = re.search(r"^\*\*决定种类\*\*[^：]*：(.*)$", bad, flags=re.MULTILINE)
+        bad_kinds = [k.strip() for k in m.group(1).split("|")]
+        t = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE).group(1)
+        kinds = [k.strip().split("（")[0] for k in t.split(" | ")]
+        self.assertNotEqual(kinds, bad_kinds)
+
     def test_short_material_name_is_caught(self):
         decision = "决定：缺材料：被问的那张单的正文原文\n"
         self.assertIn(decision, ROLE)
@@ -300,7 +333,7 @@ class RehearsalGaps(unittest.TestCase):
             self.assertIn(w, mats, f"材料小节缺“{w}”")
 
     def test_missing_material_kind_in_policy(self):
-        self.assertIn("缺材料：<缺哪一样>", policy_kinds(), "decision-policy 决定种类缺“缺材料”")
+        self.assertIn("缺材料：<第一样>；<第二样>…", policy_kinds(), "decision-policy 决定种类缺“缺材料”")
 
     def test_escalation_section_covers_rule_l_categories(self):
         head = rule_l_conclusion().split("，分诊不得", 1)[0]
