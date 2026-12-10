@@ -12,6 +12,7 @@
 分工：实例只提议（写一个 actions.json），每个动作由内核逐条核对后自己执行。核对写死在这里（check），
 不看实例怎么说；规矩文字（kernel/keeper_policy.md）也在内核里，SIA 的 Run 改不了自己的看护规矩。
 改配置、上限、凭据、Kernel、登记项目、回答开放式问题，这里根本没有对应的动作。
+外部项目（ADR-0025）的 Run、工作项、Order 一概不碰：续做、关单、批准都在核对里拒掉。
 
 内核配置（不写就是不开，和以前完全一样）：
     "keeper": {"mode": "off" | "shadow" | "on",          # 默认 off
@@ -37,6 +38,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -45,7 +47,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import agents, filelock, gates, kernel_flow, launcher, order_drafts, picking, plan_usage, workflow_host
+from kernel import (agents, filelock, gates, kernel_flow, launcher, order_drafts, picking, plan_usage, projects,
+                    workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
 
@@ -67,6 +70,7 @@ CHECK_SECONDS = 2          # 派活循环隔多久细看一次要不要起一轮
 MAX_FAILED_ROUNDS = 3      # 连着几轮跑坏就不再对同一批事重试，上交给人
 BACKOFF_CAP = 16           # 跑坏后的退避最多是间隔的几倍
 STOP_GRACE_SECONDS = 10    # 叫停时等这一轮自己收尾多久，之后直接结束它
+OWN_NOTE_SHOWN = 4000     # 选活那一轮自己的说明，给看护 Agent 看多少字
 KEEP_ROUNDS = 20           # 留最近几轮的材料目录
 RECENT_RUNS = 40
 BOOT = ("import sys; sys.path.insert(0, sys.argv[1]); from kernel import keeper; "
@@ -256,6 +260,8 @@ def resume_problem(a: dict, used, asked: set, human: set, taken) -> str:
         return "它到了上限，要人先调高上限"
     if a["status"] != "stopped":
         return "它没有停在半路"
+    if a.get("project"):
+        return "它是外部项目的 Run（ADR-0025），项目的事都留给人"
     if a.get("stop_kind") in ("plan", "login"):
         return "它在等套餐额度或登录恢复，到时内核自己接着做"
     if a["id"] in human:
@@ -602,6 +608,7 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path) ->
     st = _load(k)
     attempts = facts["attempts"]
     by_number = {a["number"]: a for a in attempts}
+    by_id = {a["id"]: a for a in attempts}
     installed = {e.get("attempt"): e.get("version") for e in _events(k, ("version_installed",))}
     (dest / "policy.md").write_text(POLICY_FILE.read_text(encoding="utf-8"))
 
@@ -655,7 +662,11 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path) ->
                   str(i.get("content", "")), ""]
         if i.get("triage_note"):
             lines += [f"（{i['triage_note']}）", ""]
-        why_not = order_problem(i) if _is_order(i) else "它不是选活提出的 Order"
+        note = picking._own_note(by_id.get(i.get("attempt")) or {}) if _is_order(i) else ""
+        if note:
+            lines += [f"选活那一轮（{i.get('attempt')}）自己的说明：", "", brief(note, OWN_NOTE_SHOWN), ""]
+        why_not = ((order_problem(i) or _order_project_problem(k, i)) if _is_order(i)
+                   else "它不是选活提出的 Order")
         lines += [(f"内核的筛查：没看出必须由人批准的理由。你可以提议："
                    f"{{\"action\": \"approve_order\", \"target\": {i['number']}}}"
                    + ("" if "approve_order" in s.allow and s.mode == "on" else "（现在只记不做，用来和决定方对照）"))
@@ -668,10 +679,14 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path) ->
     for n, src in workflow_host.filed_by(k).items():
         filed.setdefault(src, []).append(n)
     lines = ["# 最近的 Run（新的在后）", "",
-             "关单（close_issue）的依据只能用“换上了新版本”的 Run。", ""]
+             "关单（close_issue）的依据只能用“换上了新版本”的 Run，而且每一次都要和那张单对得上："
+             "它做的就是那张单，或者它做的工作项批准时的标题、正文里写着那张单的编号（#N）。"
+             "外部项目的 Run 和工作项都不归你。", ""]
     for a in attempts[-RECENT_RUNS:]:
         item = a.get("item")
         lines.append(f"- 第 {a['number']} 次 Run（{a['id']}）：{_run_outcome(a, installed)}"
+                     + (f"；外部项目 {brief(str((a['project'] or {}).get('name', '')), 40)} 的 Run" if a.get("project")
+                        else "")
                      + (f"；做的是工作项 #{item['number']}「{brief(item.get('title', ''), 80)}」" if item else
                         "；自己选活" if a.get("kind") == picking.KIND else f"；需求「{brief(a.get('request', ''), 80)}」")
                      + (f"；它提过后续单：{'、'.join(f'#{n}' for n in sorted(filed[a['id']]))}" if a["id"] in filed else ""))
@@ -686,7 +701,7 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path) ->
     for i in issues[:80]:
         why_not = _issue_problem(i, approvals.get(str(i["number"]), {}), attempts)
         lines.append(f"- #{i['number']} {brief(i['title'], 100)}（标签：{'、'.join(i['labels']) or '无'}）："
-                     + ("开着、没批准、没有 Run 在做——确实已经做完时你可以提议关掉" if not why_not
+                     + ("开着、没批准、没有 Run 在做——确实已经做完、依据对得上时你可以提议关掉" if not why_not
                         else f"不归你关：{why_not}"))
     if not issues:
         lines.append(note)
@@ -710,18 +725,39 @@ def _succeeded_since(k, program: str, at: str) -> bool:
                for e in ended)
 
 
-def _issue_problem(issue: dict, rec: dict, attempts: list[dict]) -> str:
-    """看护 Agent 为什么不能关这张工作项；能关返回空串。"""
+def _project_of(labels, rec: dict) -> str | None:
+    """这张工作项属于哪个外部项目：现在的标签或锁定时记下的，有一处指向项目就算（ADR-0025）。"""
+    name = projects.label_of(labels)
+    return name if name is not None else (rec.get("lock") or {}).get("project")
+
+
+def _mentions(text, n: int) -> bool:
+    return re.search(rf"(?<![\w#])#{n}(?!\d)", str(text or "")) is not None
+
+
+def run_did(a: dict, n: int, approvals: dict) -> bool:
+    """这次 Run 和 #n 有没有关系：它做的工作项就是 #n，或者它做的工作项锁定时的标题、正文里提到了 #n。"""
+    item = a.get("item") or {}
+    if item.get("number") == n:
+        return True
+    lock = (approvals.get(str(item.get("number"))) or {}).get("lock") or {}
+    return bool(item) and (_mentions(lock.get("title"), n) or _mentions(lock.get("body"), n))
+
+
+def _issue_problem(issue: dict, rec: dict, attempts: list[dict], done_here: bool = False) -> str:
+    """看护 Agent 为什么不能关这张工作项；能关返回空串。done_here：依据里有一次换上了新版本的 Run 做的就是这一张。"""
     n = issue["number"]
     if issue["state"] != "open":
         return "它已经关了"
+    if _project_of(issue.get("labels"), rec) is not None:
+        return "它是外部项目的工作项（ADR-0025），项目的事都留给人"
     busy = next((a for a in attempts if (a.get("item") or {}).get("number") == n and workflow_host.unfinished(a)),
                 None)
     if busy:
         return f"第 {busy['number']} 次 Run 还在做它（没结束）"
     if rec.get("approved"):
         return "它已经批准、排着队"
-    if rec.get("lock"):
+    if rec.get("lock") and not done_here:
         return "它锁定过（决定方批准过的内容），由人决定"
     return ""
 
@@ -825,14 +861,20 @@ def check(k, cfg, p: dict) -> str:
             return f"GitHub 暂时连不上，核对不了 #{target}（{brief(str(e), 100)}）"
         if issue is None:
             return f"没有 #{target} 这张工作项"
-        problem = _issue_problem(issue, workflow_host.Items(k.kernel_dir).get(target), attempts)
+        approvals = workflow_host.Items(k.kernel_dir).load()
+        good = lambda run: run in by_id and by_id[run]["status"] == "succeeded" and run in installed
+        done_here = any(good(run) and (by_id[run].get("item") or {}).get("number") == target for run in p["evidence"])
+        problem = _issue_problem(issue, approvals.get(str(target), {}), attempts, done_here)
         if problem:
             return problem
         for run in p["evidence"]:
             if run not in by_id:
                 return f"依据里的 {run} 不是内核记录里的 Run"
-            if by_id[run]["status"] != "succeeded" or run not in installed:
+            if not good(run):
                 return f"依据里的 {run} 没有换上新版本"
+            if not run_did(by_id[run], target, approvals):
+                return (f"依据里的 {run} 和 #{target} 对不上：它做的不是这一张，"
+                        f"它做的工作项批准时的标题和正文里也没有提到 #{target}")
         return ""
     if action == "approve_order":
         dm = _dm(k)
@@ -841,7 +883,29 @@ def check(k, cfg, p: dict) -> str:
             return f"待办里没有还开着的第 {target} 项"
         if not _is_order(item):
             return f"第 {target} 项不是选活提出的 Order（别的批准和所有问题都留给人）"
-        return order_problem(item)
+        return order_problem(item) or _order_project_problem(k, item)
+    return ""
+
+
+def order_issue(item: dict) -> int | None:
+    """待办里这张 Order 对应的工作项编号（选活写在第一行开头的 #N）。"""
+    m = re.match(r"#(\d+) ", str(item.get("content", "")))
+    return int(m.group(1)) if m else None
+
+
+def _order_project_problem(k, item: dict) -> str:
+    """这张 Order 的工作项要是指向外部项目（标签或锁定记录），只能由人批准。要问 GitHub，所以只在核对时做。"""
+    n = order_issue(item)
+    if n is None:
+        return "内核读不出这张单对应的工作项编号"
+    try:
+        issue = workflow_host.channel(k).get_issue(n)
+    except ConfigError as e:
+        return f"GitHub 暂时连不上，核对不了 #{n}（{brief(str(e), 100)}）"
+    if issue is None:
+        return f"没有 #{n} 这张工作项"
+    if _project_of(issue.get("labels"), workflow_host.Items(k.kernel_dir).get(n)) is not None:
+        return f"#{n} 是外部项目的工作项（ADR-0025），项目的事都留给人"
     return ""
 
 
