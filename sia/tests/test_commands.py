@@ -202,6 +202,12 @@ class VersionsCommand(unittest.TestCase):
                 self.assertIn(f"  这一版改了什么：{expected}\n", out)
                 for bad in ["Traceback", "None", "<!", "-->", "[", "](", "**"]:
                     self.assertNotIn(bad, out)
+                # 标题记号不许漏进输出；“#”只在预期本来就带“#”（如“任务单 #33”）时放过
+                self.assertNotIn("##", out)
+                self.assertFalse(
+                    any(line.lstrip().startswith("#") for line in out.splitlines()), out)
+                if "#" not in expected:
+                    self.assertNotIn("#", out)
 
     def test_malformed_version_data_gives_plain_words_and_exit_zero(self):
         cases = [
