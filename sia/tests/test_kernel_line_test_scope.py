@@ -2,6 +2,10 @@
 import unittest
 
 from sia import workflow
+from sia.tests.test_workflow import IMPL, call, kernel
+
+PROJECT = {"name": "front", "repo": "someone/sia-front", "branch": "main",
+           "check": ["npm", "test"], "check_text": "npm test", "empty": False}
 
 MARK = "不跑全量测试"
 WHY = "30 分钟上限"
@@ -42,6 +46,19 @@ class KernelLineTestScope(unittest.TestCase):
     def test_other_items_brief_is_unchanged(self):
         self.assertEqual(workflow._role_brief(workflow.REVIEWER, item(["bug"])), workflow.ROLE_BRIEF[workflow.REVIEWER])
         self.assertEqual(workflow._role_brief(workflow.IMPLEMENTER), workflow.ROLE_BRIEF[workflow.IMPLEMENTER])
+
+    def test_project_run_never_gets_rule(self):
+        # #611 第 2 条：外部项目那份对象说明下，即使带 kernel-line 标签也不加
+        for labels in (["kernel-line", "project:x"], [{"name": "kernel-line"}, {"name": "project:x"}],
+                       [{"name": "kernel-line"}]):
+            it = item(labels)
+            msg = {"mode": "work", "request": "做一个登录页", "item": it, "project": PROJECT}
+            hand, rc = call(IMPL, {"handoff": "review"}), kernel("review_copy")
+            first = workflow.decide({**msg, "history": []})["next"]["prompt"]
+            review = workflow.decide({**msg, "history": [hand, rc]})["next"]["prompt"]
+            for p in (first, review):
+                self.assertNotIn(MARK, p)
+                self.assertNotIn(WHY, p)
 
 
 if __name__ == "__main__":
