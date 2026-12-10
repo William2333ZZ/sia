@@ -373,6 +373,13 @@ class Docs(unittest.TestCase):
         for c in (order.NO_SERVES, order.SERVES_VOID, order.EMPTY_OUT_OF_SCOPE, order.GOAL_TEXT_MISMATCH, "`serves`"):
             self.assertIn(c, t)
 
+    def test_442_rule_9_first_class_before_second_class(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        rule9 = [ln for ln in t.splitlines() if ln.startswith("9. ")][0]
+        self.assertIn("第一类排在所有第二类前面", rule9)
+        self.assertIn("条号排序只在同一类里用", rule9)
+        self.assertLess(rule9.index("第一类排在所有第二类前面"), rule9.index("条号"))
+
     def test_rule_6_splits_same_file_and_dependency(self):
         t = self.read("docs", "agents", "picking-work.md")
         for s in ("互不依赖的，按第 9 条的排序只提排在前面的一张", "只提被依赖的那张"):
