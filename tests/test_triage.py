@@ -181,6 +181,17 @@ class Materials(Case):
                      "同一来源 Run 此前提过的后续单：", "把关方建议里对来源状态等事实的自述不作数"):
             self.assertIn(part, m)
 
+    def test_the_runs_in_progress_and_their_items_are_handed_in(self):
+        """正式运行：分诊 Agent 说它看不到进行中的工作项清单。内核从自己的记录递进去，GitHub 连不上也有。"""
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})},
+                        reviewers={1: suggests_ready(1, issue=2)}, parallel=2)
+        self.triage("shadow", answers())
+        self.approve(1)
+        self.serve_until_idle()
+        m = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]["matter"]
+        self.assertIn("进行中的 Run（还没结束的，内核记录）：", m)
+        self.assertIn("- 第 1 次 Run（a-0001）：做工作项 #1", m)
+
     def serve_until_idle(self):
         self.home.sia("serve", "--until-idle", timeout=300)
 
