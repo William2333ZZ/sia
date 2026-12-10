@@ -244,8 +244,12 @@ def ensure_workspace(k, a: dict) -> None:
     _commit_baseline(impl)
 
 
-def _commit_baseline(repo: Path) -> None:
+def _commit_baseline(repo: Path, exact_names: bool = False) -> None:
+    """exact_names：文件名按原样记（大小写、Unicode 写法都算数），和项目候选存成树时一样（ADR-0025）。"""
     _git(repo, "init", "-q")
+    if exact_names:
+        _git(repo, "config", "core.ignorecase", "false")
+        _git(repo, "config", "core.precomposeunicode", "false")
     _git(repo, "add", "-A", "-f")
     _git(repo, "commit", "-q", "--allow-empty", "-m", "基线")
 
@@ -920,11 +924,14 @@ def build_review_copy(k, a: dict) -> Path:
         shutil.rmtree(tmp)
     shutil.copytree(_baseline_dir(k, a), tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"),
                     copy_function=_copy_regular)
-    _commit_baseline(tmp)
-    _clear_except_git(tmp)
     from kernel import projects
-    ignore = projects.ignore_own if a.get("kind") == projects.KIND else shutil.ignore_patterns(*REVIEW_COPY_EXCLUDE)
+    is_project = a.get("kind") == projects.KIND
+    _commit_baseline(tmp, exact_names=is_project)
+    _clear_except_git(tmp)
+    ignore = projects.ignore_own if is_project else shutil.ignore_patterns(*REVIEW_COPY_EXCLUDE)
     shutil.copytree(impl, tmp, symlinks=True, dirs_exist_ok=True, ignore=ignore, copy_function=_copy_regular)
+    if is_project:  # 索引从空的重新存：只改大小写的改名，旧名字在盘上"还在"，不清就看不出它没了
+        _git(tmp, "read-tree", "--empty")
     _git(tmp, "add", "-A", "-f")
     _git(tmp, "commit", "-q", "--allow-empty", "-m", f"任务单 #{item['number']}" if item else "任务单")
     dest = review / REVIEW_COPY_DIR

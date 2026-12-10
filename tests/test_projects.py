@@ -120,6 +120,17 @@ class Registry(Case):
 
 
 class Delivered(Case):
+    def test_the_check_may_stat_its_own_standard_output(self):
+        """正式运行第 277 次 Run：`npm test` 退出码 -6——node 启动时对标准输出做 fstat，而内核把
+        自己目录里的记录文件直接当成了检查进程的标准输出，沙箱不许碰内核目录，fstat 失败，node 直接崩。"""
+        self.home.setup({1: impl_writes({"app.txt": "首页\n"})}, parallel=2)
+        self.seed({"README.md": "前台\n"})
+        self.register(check="python3 -c 'import os; os.fstat(1); os.fstat(2); print(\"看得到\")'")
+        self.file_for()
+        self.serve()
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+
     def test_an_item_lands_in_the_project_repo_and_sia_stays_as_it_was(self):
         self.home.setup({1: impl_writes({"app.txt": "首页\n"})}, parallel=2)
         self.seed({"README.md": "前台\n", ".gitignore": "node_modules/\n"})
@@ -446,6 +457,47 @@ class GitLayer(unittest.TestCase):
         self.assertEqual(pushed, {"a.txt", "__pycache__/m.pyc", "x.pyc", "d/.DS_Store", "fake-calls.jsonl"})
         self.assertEqual({p for p in pushed if not (copy / p).is_file()}, set())
 
+    # ==== 第三轮审查（探针 review-projects3/p2.py、p3.py）
+    def test_a_rename_of_spelling_only_shows_in_the_review_copy_too(self):
+        nfc, nfd = unicodedata.normalize("NFC", "é.txt"), unicodedata.normalize("NFD", "é.txt")
+        ws = self.d / "ws"
+        impl = ws / "impl"
+        (ws / "review").mkdir(parents=True)
+        (impl / "Dir").mkdir(parents=True)
+        for rel in ("Makefile", "Dir/x", nfc, "same"):
+            (impl / rel).write_text(rel)
+        base = projects.stage(self.repo, impl)
+        k = KernelStub(self.d / "kernel")
+        a = {"id": "a-0001", "kind": "project", "workspace": str(ws), "item": None, "request": "x", "history": []}
+        workflow_host.ensure_workspace(k, a)
+        for old, new in (("Makefile", "makefile"), ("Dir", "dir"), (nfc, nfd)):
+            os.rename(impl / old, impl / "tmp")
+            os.rename(impl / "tmp", impl / new)
+        copy = workflow_host.build_review_copy(k, a)
+        seen = git(copy, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--no-commit-id", "HEAD")
+        pushed = projects._changed(self.repo, base, projects.stage(self.repo, impl, base))
+        self.assertEqual(pushed, {"Makefile", "makefile", "Dir/x", "dir/x", nfc, nfd})
+        self.assertEqual({x for x in seen.split("\0") if x}, pushed)
+        self.assertEqual(git(copy, "status", "--porcelain"), "", "把关方自己看 git status 也不该乱")
+
+    def test_names_with_a_carriage_return_keep_their_own_content(self):
+        src = self.dir({"foo": "看得见", "foo\r": "藏着的", "a\rb": "x", "only/z\r": "y"})
+        tree = projects.stage(self.repo, src)
+        self.assertEqual({p: projects._git(self.repo, "cat-file", "blob", sha)
+                          for _, sha, p in projects._entries(self.repo, tree)},
+                         {"foo": "看得见", "foo\r": "藏着的", "a\rb": "x", "only/z\r": "y"})
+
+    def test_names_the_disk_takes_for_our_own_are_our_own(self):
+        tree = self.plumb(("100644", b"x", "a".encode()))
+        blob = projects._entries(self.repo, tree)[0][1]
+        sub = projects._git(self.repo, "mktree", stdin=f"100644 blob {blob}\tresult.json\n").strip()
+        for name in (".\u017fia", ".SIA", ".G\u0130T".replace("\u0130", "i")):
+            bad = projects._git(self.repo, "mktree", "-z", stdin=f"040000 tree {sub}\t{name}\0").strip()
+            with self.assertRaisesRegex(projects.BadTree, "不安全的路径"):
+                self.export(bad)
+            self.assertTrue(projects.is_own(name), name)
+        self.assertEqual(set(self.ls(projects.stage(self.repo, self.dir({".\u017fia/result.json": "x", "a": "1"})))), {"a"})
+
     # ---- 6：不是 UTF-8 的路径：明确失败，写明哪个
     def test_a_path_that_is_not_utf8_is_a_bad_tree_with_its_name(self):
         tree = self.plumb(("100644", b"x", b"bad\xff"), ("100644", b"y", b"ok"))
@@ -683,6 +735,31 @@ class Robust(Case):
         r = self.home.sia("project", "add", "front", "someone/sia-front", "--check", CHECK)
         self.assertEqual(r.returncode, 0)
         self.assertIn("没连上项目仓库", r.stdout)
+
+    # ---- 三轮 4：做的途中目标分支新出现了第一版不支持的东西：直接失败，不交回动手方去删别人的文件
+    def test_an_outside_link_that_turns_up_on_the_branch_is_not_handed_back(self):
+        self.home.setup({1: impl_writes({"app.txt": "x\n"})}, parallel=2)
+        self.seed({"README.md": "前台\n"})
+        self.register(check="sh -c 'sleep 3; test -f app.txt'")
+        self.file_for()
+        proc = self.home.background("serve", "--until-idle")
+        self.home.wait_for(lambda: any(e.get("project") for e in self.home.events("candidate_checks_started")),
+                           timeout=120)
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            git(work, "clone", "-q", "-b", "main", str(self.remote()), "w")
+            os.symlink("../../LICENSE", work / "w" / "LICENSE")
+            (work / "w" / "app.txt").write_text("别人的\n")  # 又合不上
+            git(work / "w", "add", "-A")
+            git(work / "w", "commit", "-q", "-m", "别人")
+            git(work / "w", "push", "-q", "origin", "HEAD:main")
+        out, err = proc.communicate(timeout=300)
+        self.assertNotIn("Traceback", out + err)
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("别人合进了第一版不支持的东西：有目标以 / 开头或含 .. 的符号链接（LICENSE）", a["reason"])
+        self.assertFalse(self.home.events("project_merge_conflict"))
+        self.assertNotIn("merge_rounds", a)
 
     # ---- 二轮 5：项目自己叫这个名字的文件不丢
     def test_a_project_file_named_like_the_fake_agents_log_survives(self):
