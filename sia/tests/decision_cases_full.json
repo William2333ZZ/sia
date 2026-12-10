@@ -389,7 +389,7 @@
     "G"
    ],
    "verdict": "一致",
-   "note": "决定方点名了一项已存在的工作，按 G 可攒着，一致。但 decision-policy 的 A 例子和 decision_cases.json 案例 1 写成“指不出等哪一张，关掉”，与这条记录不符（见 triage-coverage.md“规则文档与记录不符”）。"
+   "note": "决定方点名了一项已存在的工作，按 G 可攒着，一致。decision-policy 的 A 例子和 decision_cases.json 案例 1 记的也是“攒着……后在 #190 做成”，与这条记录相符（早先说它们写着“指不出等哪一张，关掉”的说法已过时，见 triage-coverage.md“规则文档与记录不符”）。"
   },
   {
    "issue": 187,

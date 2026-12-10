@@ -553,5 +553,78 @@ class TopLevelKeyTypo(unittest.TestCase):
             self.assertEqual(code, 0, text)
 
 
+class Issue258Followups(unittest.TestCase):
+    """#258：check 与 parse 同一条规则、一个节点的问题报全、改法按每样缺的东西分别给、位置写法统一。"""
+
+    def test_unknown_top_key_is_rejected_by_parse_too(self):
+        from sia import definition
+        d = variant(deliverabel="rev")
+        with self.assertRaises(definition.DefinitionError) as cm:
+            definition.parse(d)
+        self.assertIn("deliverabel", str(cm.exception))
+        errs, defn = definition.collect(d)
+        self.assertIsNone(defn)
+        self.assertTrue(any("deliverabel" in str(e) for e in errs))
+        _, code = run_check(d)
+        self.assertEqual(code, 1)
+
+    def test_one_node_reports_all_its_problems(self):
+        d = node(variant(), 1, station="nope", max_reworks=-1, reject_to=3)
+        text, code = run_check(d)
+        self.assertEqual(code, 1, text)
+        self.assertIn("3 个问题", text)
+        for s in ("不存在的 Station", "max_reworks", "reject_to"):
+            self.assertIn(s, text)
+
+    def test_downstream_of_bad_node_still_checked(self):
+        d = node(variant(), 0, station="nope")
+        d["nodes"][1]["max_reworks"] = -1
+        text, _ = run_check(d)
+        self.assertIn("不存在的 Station", text)
+        self.assertIn("max_reworks", text)
+
+    def test_check_executable_lists_every_bad_node(self):
+        from sia import definition
+        from dataclasses import replace
+        base = definition.parse(GOOD)
+        w = replace(base.nodes[0], reject_to="rev", max_reworks=1)
+        w2 = replace(base.nodes[0], id="w2", reject_to="rev", max_reworks=1)
+        defn = replace(base, nodes=(w, w2, base.nodes[1]))
+        with self.assertRaises(definition.DefinitionError) as cm:
+            definition.check_executable(defn)
+        self.assertEqual(set(cm.exception.nodes), {"work", "w2"})
+        self.assertIn("节点 work", str(cm.exception))
+        self.assertIn("节点 w2", str(cm.exception))
+
+    def test_missing_inputs_each_get_their_own_makers(self):
+        from dataclasses import replace
+        from sia import definition, station
+        lib = dict(station.default_library())
+        lib["check"] = replace(lib["check"], outputs=("check_report",))  # 没有内核站交出“成果”
+        errs, _ = definition.collect(variant(after=["check", "install"]), lib)
+        self.assertEqual(len(errs), 1)
+        fix = errs[0].fix
+        self.assertIn("没有内核站交出“成果”", fix)
+        self.assertIn("调整 after 的顺序", fix)
+        self.assertIn("删掉 after 里的 install", fix)
+        self.assertNotIn("交出“成果”、“检查报告”的内核站", fix)
+
+    def test_each_missing_input_lists_who_makes_it(self):
+        text, _ = run_check(variant(after=["install", "install"]))
+        self.assertIn("“成果”库里交出它的有 check", text)
+        self.assertIn("“检查报告”库里交出它的有 check", text)
+
+    def test_duplicate_id_uses_the_same_position_label(self):
+        d = variant()
+        d["nodes"].append(dict(d["nodes"][0], needs=[]))
+        text, _ = run_check(d)
+        self.assertIn("第 1 站（work，Station implement）", text)
+        self.assertNotIn("节点 work：", text)
+        from sia import definition
+        errs, _ = definition.collect(d)
+        self.assertEqual(errs[0].node, "work")
+        self.assertEqual(errs[0].where, "")
+
+
 if __name__ == "__main__":
     unittest.main()
