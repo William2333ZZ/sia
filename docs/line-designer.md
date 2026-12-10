@@ -115,6 +115,11 @@ sia lines check 我的定义.json
 - `check` 认的顶层键、每条规则都以 `sia/definition.py` 为准（`TOP_KEYS`、`collect`），`check` 只把它的结果讲成大白话；SIA 自带的每条 Line 定义都要通过 `check`（有测试逐个跑）。
 - 一条 Line 要出现在 `sia lines` 里属于某个领域：在 `sia/domains/<领域>.json` 的 `lines` 里登记“键 → 定义文件名”（定义文件在 `sia/definitions/`）。
 
+## 默认 Line 在给谁干活
+
+默认的软件开发 Line 里“因对象而异”的话（教训文档、检查命令、收尾材料的节名等）不写在 Line 定义或编排代码里，而是在**对象说明**里：
+SIA 自改用 `sia/targets/sia.json`，外部项目由编排输入的 `project` 键生成。字段和生成方式见 [docs/target.md](target.md)。
+
 ## 改完之后
 
 `check` 通过只说明定义本身没毛病。把它放进 `sia/definitions/`、接成实际使用的 Line，是另外的事，要决定方点头。

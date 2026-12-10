@@ -7,21 +7,13 @@
 
 import re
 
-SECTIONS = ("改了什么", "跑了什么", "没跑什么", "退回几次")
+from sia import target
 
-TEMPLATE = """\
-## 改了什么
-一句大白话说明这一版改了什么（sia versions 会取这一句），需要的话再往下展开。
-
-## 跑了什么
-逐条写实际跑过的检查和结果，例如：python3 -m unittest discover -s sia -t .：通过。
-
-## 没跑什么
-逐条写没跑的检查和原因；确实都跑了就写“无：……”，不能留空。
-
-## 退回几次
-一个数字：把关方判不通过、退回给动手方的次数，例如 0。
-"""
+# 收尾材料的节名和模板属于“对象说明”（sia/target.py）：这里的常量是 SIA 自己那一份；
+# 外部项目的“交付说明”用同一套解析和检查，只是把对象说明里的 note 传进来。
+SIA_NOTE = target.SIA["note"]
+SECTIONS = tuple(SIA_NOTE["sections"])
+TEMPLATE = SIA_NOTE["template"]
 
 _HEAD = re.compile(r"^#{1,6}\s*(\S.*?)\s*$")
 # “改了什么”标题的唯一规则：parse 和 commands._one_line 共用。
@@ -29,20 +21,20 @@ _HEAD = re.compile(r"^#{1,6}\s*(\S.*?)\s*$")
 WHAT_HEADING = re.compile(r"^改了什么\s*(?:（[^）]*）|\([^)]*\))?\s*(?:[？?]|[：:]\s*(.*))?$")
 
 
-def parse(text):
-    """按小节标题切开，返回 {小节名: 正文}（只认四个固定小节）。"""
+def parse(text, sections=SECTIONS):
+    """按小节标题切开，返回 {小节名: 正文}（只认固定小节；默认是 SIA 变更说明的四节）。"""
     out, cur = {}, None
     for line in str(text).splitlines():
         m = _HEAD.match(line)
         if m:
             title, rest = m.group(1), ""
-            w = WHAT_HEADING.match(title)
+            w = WHAT_HEADING.match(title) if "改了什么" in sections else None
             if w:
                 title, rest = "改了什么", (w.group(1) or "").strip()
             name, _, tail = re.split(r"([:：])", title, maxsplit=1) if re.search(r"[:：]", title) else (title, "", "")
-            if title not in SECTIONS and name.strip() in SECTIONS:
+            if title not in sections and name.strip() in sections:
                 title, rest = name.strip(), tail.strip()
-            cur = title if title in SECTIONS else None
+            cur = title if title in sections else None
             if cur:
                 out.setdefault(cur, [])
                 if rest:
@@ -53,19 +45,21 @@ def parse(text):
     return {k: "\n".join(v).strip() for k, v in out.items()}
 
 
-def problems(text):
-    """返回变更说明不合格的原因列表；空列表表示合格。"""
-    found = parse(text)
-    bad = [f"缺少“{s}”一节" for s in SECTIONS if s not in found]
-    bad += [f"“{s}”一节是空的" for s in SECTIONS if s in found and not found[s]]
-    if "退回几次" in found and found["退回几次"] and not re.match(r"\s*\d+", found["退回几次"]):
-        bad.append("“退回几次”要写数字")
-    tmpl = parse(TEMPLATE)
-    copied = [s for s in SECTIONS if s in found and found[s] == tmpl[s]]
+def problems(text, note=None):
+    """返回收尾材料不合格的原因列表；空列表表示合格。note 是对象说明里的 note（默认 SIA 的变更说明）。"""
+    note = note or SIA_NOTE
+    sections, num = tuple(note["sections"]), note["number_section"]
+    found = parse(text, sections)
+    bad = [f"缺少“{s}”一节" for s in sections if s not in found]
+    bad += [f"“{s}”一节是空的" for s in sections if s in found and not found[s]]
+    if num and num in found and found[num] and not re.match(r"\s*\d+", found[num]):
+        bad.append(f"“{num}”要写数字")
+    tmpl = parse(note["template"], sections)
+    copied = [s for s in sections if s in found and found[s] == tmpl[s]]
     if copied:
         bad.append("“" + "”“".join(copied) + "”还是模板原文，请按实际情况写，不要照抄模板")
-    if _COST.search(str(text)):
-        bad.append("变更说明里不要写花了多少钱")
+    if note["forbid_cost"] and _COST.search(str(text)):
+        bad.append(f"{note['label']}里不要写花了多少钱")
     return bad
 
 

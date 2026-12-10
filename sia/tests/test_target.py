@@ -1,0 +1,188 @@
+"""对象说明的检查（工作项 #497）：没有 `project` 键时提示词与以往相同（旧测试守着），
+有 `project` 键时两方的提示里只有项目的话，不出现 SIA 专有的文件名、命令和说法。
+"""
+
+import json
+import unittest
+from pathlib import Path
+
+from sia import change_note, target, workflow
+from sia.tests.test_workflow import IMPL, REV, call, kernel
+
+PROJECT = {"name": "front", "repo": "someone/sia-front", "branch": "main",
+           "check": ["npm", "test"], "check_text": "npm test", "empty": False}
+SIA_ONLY = ("docs/agents/lessons.md", "CODING_STANDARDS.md", "python3 -m unittest", "防砖化", "换上新版本",
+            "运行版本", "变更说明", "退回几次")
+GOOD_NOTE = "## 做了什么\n做了一个登录页。\n\n## 怎么试\n运行 npm start，打开 http://localhost:3000。\n\n## 没做什么\n无：都做了。\n"
+
+
+def decide(*history, project=PROJECT, item=None):
+    msg = {"mode": "work", "request": "做一个登录页", "item": item, "history": list(history)}
+    if project is not None:
+        msg["project"] = project
+    return workflow.decide(msg)
+
+
+def prompts(project):
+    first = decide(project=project)["next"]
+    review = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), project=project)["next"]
+    assert (first["role"], review["role"]) == (IMPL, REV)
+    return first["prompt"], review["prompt"]
+
+
+class ProjectPrompts(unittest.TestCase):
+    def test_both_sides_see_the_project_and_never_the_sia_specifics(self):
+        for empty in (False, True):
+            for text in prompts({**PROJECT, "empty": empty}):
+                for word in SIA_ONLY:
+                    self.assertNotIn(word, text, f"empty={empty}")
+                self.assertIn("npm test", text)
+                self.assertIn("someone/sia-front", text)
+                self.assertIn("front", text)
+
+    def test_empty_repo_tells_the_implementer_to_build_the_skeleton_first(self):
+        impl, rev = prompts({**PROJECT, "empty": True})
+        self.assertIn("空仓库", impl)
+        self.assertIn("项目骨架和检查命令能跑通的最小内容", impl)
+        self.assertNotIn("AGENTS.md", impl)
+
+    def test_non_empty_repo_points_at_project_docs_only_if_present(self):
+        impl, _ = prompts(PROJECT)
+        self.assertIn("AGENTS.md、CLAUDE.md、README", impl)
+        self.assertIn("没有就不用管", impl)
+        self.assertNotIn("空仓库", impl)
+
+    def test_implementer_rules(self):
+        impl, _ = prompts(PROJECT)
+        self.assertIn(".github/", impl)
+        self.assertIn("符号链接和子模块", impl)
+        self.assertIn("内核会把这样的改动交回", impl)
+        self.assertIn("依赖清单", impl)
+
+    def test_reviewer_is_told_to_treat_check_scripts_as_part_of_the_check(self):
+        _, rev = prompts(PROJECT)
+        self.assertIn("检查命令会执行仓库里的脚本", rev)
+        self.assertIn("package.json 的 test 脚本、测试配置、CI 配置", rev)
+        self.assertIn("要当成改了检查来审", rev)
+        self.assertIn("会不会让检查变松", rev)
+
+    def test_reviewer_asks_for_a_delivery_note_not_a_change_note(self):
+        _, rev = prompts(PROJECT)
+        for s in ("交付说明", "## 做了什么", "## 怎么试", "## 没做什么", "change_note", "PR 正文"):
+            self.assertIn(s, rev)
+        self.assertNotIn("## 退回几次", rev)
+
+    def test_followup_rule_is_told_to_the_reviewer(self):
+        _, rev = prompts(PROJECT)
+        self.assertIn("[front]", rev)
+        self.assertIn("不要提改进 SIA 自己的后续单", rev)
+
+    def test_values_with_braces_are_not_substituted_twice(self):
+        p = {**PROJECT, "name": "{check_text}", "check_text": "make {name}"}
+        impl, _ = prompts(p)
+        self.assertIn("make {name}", impl)
+
+    def test_implementer_brief_follows_the_target_after_a_return_to_work(self):
+        h = [call(IMPL, {"handoff": "review"}), kernel("review_copy"),
+             call(REV, {"verdict": "fail", "report": "不行"}, step="review")]
+        nxt = decide(*h)["next"]
+        self.assertEqual(nxt["role"], IMPL)
+        self.assertNotIn("CODING_STANDARDS.md", nxt["prompt"])
+
+
+class SiaDefaultUnchanged(unittest.TestCase):
+    def test_no_project_key_gives_the_sia_prompts(self):
+        impl, rev = prompts(None)
+        self.assertEqual(impl.count(workflow.LESSONS_DOC) >= 1, True)
+        self.assertIn(workflow.ROLE_BRIEF[REV], rev)
+        self.assertIn(change_note.TEMPLATE.strip(), rev)
+        self.assertIn(workflow.ROLE_BRIEF[IMPL], impl)
+
+    def test_a_null_project_is_an_error_not_sia(self):
+        out = workflow.decide({"mode": "work", "request": "x", "item": None, "history": [], "project": None})
+        self.assertFalse(out["done"]["ok"])
+        self.assertIn("project", out["done"]["summary"])
+
+    def test_a_project_missing_a_field_is_refused_with_the_field_name(self):
+        bad = {k: v for k, v in PROJECT.items() if k != "check_text"}
+        out = decide(project=bad)
+        self.assertFalse(out["done"]["ok"])
+        self.assertIn("check_text", out["done"]["summary"])
+
+    def test_empty_must_be_a_boolean(self):
+        self.assertFalse(decide(project={**PROJECT, "empty": "false"})["done"]["ok"])
+
+
+class DeliveryNote(unittest.TestCase):
+    NOTE = target.from_project(PROJECT)["note"]
+
+    def test_good_note_passes(self):
+        self.assertEqual(change_note.problems(GOOD_NOTE, self.NOTE), [])
+
+    def test_missing_section_is_named(self):
+        bad = GOOD_NOTE.replace("## 怎么试\n运行 npm start，打开 http://localhost:3000。\n\n", "")
+        self.assertEqual(change_note.problems(bad, self.NOTE), ["缺少“怎么试”一节"])
+
+    def test_does_not_require_the_sia_only_sections(self):
+        self.assertFalse(any("退回几次" in p for p in change_note.problems(GOOD_NOTE, self.NOTE)))
+
+    def test_template_copy_is_refused(self):
+        self.assertTrue(change_note.problems(self.NOTE["template"], self.NOTE))
+
+    def test_price_words_are_allowed_in_a_delivery_note(self):
+        note = GOOD_NOTE.replace("做了一个登录页。", "做了一个登录页，会员价 12 元。")
+        self.assertEqual(change_note.problems(note, self.NOTE), [])
+
+    def test_sia_change_note_rules_are_unchanged_by_default(self):
+        self.assertTrue(change_note.problems(GOOD_NOTE))
+
+    def test_pass_with_bad_note_is_sent_back_by_name_and_good_note_goes_on(self):
+        bad = call(REV, {"verdict": "pass", "change_note": "随便写写"}, step="review")
+        nxt = decide(bad)["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertIn("交付说明不合格", nxt["prompt"])
+        self.assertNotIn("变更说明", nxt["prompt"])
+        ok = call(REV, {"verdict": "pass", "change_note": GOOD_NOTE}, step="review")
+        self.assertEqual(decide(ok)["next"]["role"], IMPL)
+
+
+class Followups(unittest.TestCase):
+    def _history(self, title=None):
+        res = {"verdict": "pass", "change_note": GOOD_NOTE, "followups": [{"title": "补测试", "body": "b"}]}
+        if title:
+            res["followups_title"] = title
+        return [kernel("review_copy"), call(REV, res, step="review"), call(IMPL, {"done": "好"}),
+                call(REV, {"done": True}, step="wrapup:ok")]
+
+    def test_project_run_followup_title_carries_the_project_name(self):
+        k = decide(*self._history())["kernel"]
+        self.assertEqual(k["op"], "file_issue")
+        self.assertEqual(k["title"], "[front] 补测试")
+
+    def test_title_already_carrying_the_name_is_not_doubled(self):
+        self.assertEqual(decide(*self._history("[front] 几件事"))["kernel"]["title"], "[front] 几件事")
+
+    def test_sia_run_followup_title_is_unchanged(self):
+        self.assertEqual(decide(*self._history(), project=None)["kernel"]["title"], "补测试")
+
+
+class NoSiaLiteralsInWorkflow(unittest.TestCase):
+    def test_workflow_py_has_no_hardcoded_sia_files_or_commands(self):
+        src = (Path(workflow.__file__)).read_text(encoding="utf-8")
+        for word in ("lessons.md", "CODING_STANDARDS", "unittest", "防砖化", "换上新版本"):
+            self.assertNotIn(word, src, f"workflow.py 里不应写死 {word}：这类话放在对象说明里（sia/targets/sia.json）")
+
+    def test_sia_target_holds_what_used_to_be_hardcoded(self):
+        raw = (Path(target.DIR) / "sia.json").read_text(encoding="utf-8")
+        for word in ("docs/agents/lessons.md", "换上新版本"):
+            self.assertIn(word, raw)
+        self.assertEqual(json.loads(raw)["name"], "SIA")
+
+    def test_default_role_file_has_no_sia_target_words(self):
+        raw = (Path(workflow.__file__).parent / "definitions" / "default.roles.json").read_text(encoding="utf-8")
+        for word in ("lessons.md", "你是 SIA 的", "运行版本"):
+            self.assertNotIn(word, raw)
+
+
+if __name__ == "__main__":
+    unittest.main()
