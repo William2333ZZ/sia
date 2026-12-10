@@ -97,7 +97,7 @@ def answer_blocks():
     examples = section_of(ROLE, "\n## 示例")
     out = []
     for part in examples.split("\n### ")[1:]:
-        m = re.search(r"```\n决定：(.*)\n规则：(.*)\n理由：(.*)\n(?:范围限定：.*\n)?```", part)
+        m = re.search(r"```\n决定：(.*)\n规则：(.*)\n理由：(.*)\n(?:范围限定：.*\n)?(?:优先级：.*\n)?```", part)
         if m:
             out.append((part.splitlines()[0], *m.groups()))
     return out
@@ -393,3 +393,32 @@ class SelfHostingThreeGaps(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PriorityLine(unittest.TestCase):
+    """#491：批准时多给一行“优先级”；内核现在不读，由决定方打标签。"""
+
+    def test_template_has_priority_line(self):
+        tpl = section_of(ROLE, "## 答复的固定格式", "\n## ")
+        self.assertRegex(tpl, r"(?m)^优先级：<p0 \| p1 \| p2>：<一句理由>$")
+        self.assertIn("内核现在不读这一行", tpl)
+
+    def test_policy_documents_priority(self):
+        head = POLICY.split("## 规则", 1)[0]
+        self.assertIn("**优先级**", head)
+        self.assertIn("内核现在不读这一行", head)
+        for s in ("挡着主线，或让 Run 白做", "结果会错、检查能被骗过、安全相关", "措辞、整理、可有可无"):
+            self.assertIn(s, head)
+
+    def test_priority_example_parsed_and_not_a_bench_case(self):
+        examples = section_of(ROLE, "\n## 示例")
+        self.assertRegex(examples, r"(?m)^优先级：p[012]：.+$")
+        self.assertTrue(any("示例 14" in h for h, *_ in answer_blocks()))
+        for banned in ("#424", "#431", "#403", "#421", "#415", "0024", "#491"):
+            self.assertNotIn(banned, examples)
+
+    def test_triage_labels_has_priority_section(self):
+        t = (Path(__file__).resolve().parents[2] / "docs" / "agents" / "triage-labels.md").read_text(encoding="utf-8")
+        self.assertIn("## 优先级标签", t)
+        for s in ("`p0`", "`p1`", "`p2`", "没标的按 `p2` 算", "一张单只带一个", "优先级由决定方定"):
+            self.assertIn(s, t)

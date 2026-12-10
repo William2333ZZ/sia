@@ -242,9 +242,10 @@ def show_lines(args, data):
         return 0
     if args[0] in ("check", "new"):  # 子命令；Line 真叫这个名字时用 sia lines <名字>.json 也能讲
         if len(args) != 2:
-            print("用法：sia lines check <定义文件路径>　或　sia lines new <名字>")
+            print("用法：sia lines check <定义文件>　或　sia lines new <名字>")
             return 2
-        text, code = linedesign.check(args[1]) if args[0] == "check" else linedesign.new(args[1])
+        text, code = (linedesign.check_named(args[1], data) if args[0] == "check"
+                      else linedesign.new_for_kernel(args[1], data))
         print(text)
         return code
     text, code = lines.render_one(" ".join(args))
