@@ -66,23 +66,46 @@ def _parse_problem(obj, e: definition.DefinitionError) -> tuple:
         return (_node_label(obj, e.node), str(e), fix)
     return ("整份定义", str(e), fix)
 
+CHECK_USAGE = "用法：sia lines check <定义文件>（直接写出这个文件的路径，文件要真的存在；内核会把它读好交给命令）"
+NOT_CHECKED = "提示：同目录的 .roles.json 角色文件和领域登记这两样在这里读不到，没有检查；定义本身的问题已经查过。"
+
+def check_named(word: str, data) -> tuple:
+    """真实入口下的 check：内容只认内核放在 data.files[用户敲的那个词] 里的；不按路径自己读文件。"""
+    files = data.get("files") if isinstance(data, dict) else None
+    entry = files.get(word) if isinstance(files, dict) else None
+    text = entry.get("text") if isinstance(entry, dict) else None
+    if not isinstance(text, str):
+        reason = entry.get("error") if isinstance(entry, dict) else None
+        why = f"（{reason}）" if isinstance(reason, str) and reason else "（内核没有送来这个文件：它不存在，或不在你敲命令的目录下）"
+        return f"读不了定义文件：{word}{why}。\n{CHECK_USAGE}", 2
+    return _check(Path(word), text, side=False)
+
 def check(path: str):
-    """(文字, 退出码)：0 能用，1 有问题，2 读不到文件。"""
+    """(文字, 退出码)：0 能用，1 有问题，2 读不到文件。直接按路径读（不经内核时用，如测试）。"""
     p = Path(path)
     if not p.is_file():
-        return f"找不到定义文件：{path}。用法：sia lines check <定义文件路径>", 2
+        return f"找不到定义文件：{path}。{CHECK_USAGE}", 2
+    try:
+        text = p.read_text(encoding="utf-8")
+    except (OSError, ValueError) as e:
+        return f"读不了定义文件：{path}（{e}）。\n{CHECK_USAGE}", 2
+    return _check(p, text, side=True)
+
+def _check(p: Path, text: str, side: bool):
+    """side：能不能读文件系统旁路（同目录角色文件、领域登记）；不能时不查并如实说。"""
     lib, lib_problem = _library()
     if lib_problem:
         return f"⚠ {lib_problem}，没法检查。", 1
     try:
-        obj = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+        obj = json.loads(text)
+    except ValueError as e:
         return (f"{p.name} 现在不能用，有 1 个问题：\n\n1. 整份定义：文件不是合法的 JSON（{e}）\n"
-                "   怎么改：看错误里的行、列，常见是漏了逗号、引号或括号。"), 1
+                "   怎么改：看错误里的行、列，常见是漏了逗号、引号或括号。"
+                + ("" if side else "\n\n" + NOT_CHECKED)), 1
     # 校验规则只在 definition.collect 里写一份；这里只把它的结果改写成“哪一站、什么问题、怎么改”
     errs, defn = definition.collect(obj, lib, executable=True)
     probs = [_parse_problem(obj, e) for e in errs]
-    if not errs and defn is not None:  # 运行时入口还会查的角色文件
+    if side and not errs and defn is not None:  # 运行时入口还会查的角色文件
         try:
             definition.check_roles_wired(defn, str(p))
         except definition.DefinitionError as e:
@@ -94,13 +117,17 @@ def check(path: str):
         out = [f"{p.name} 现在不能用，有 {len(probs)} 个问题：", ""]
         for i, (where, what, fix) in enumerate(probs, 1):
             out.append(f"{i}. {where}：{what}。\n   怎么改：{fix}")
+        if not side:
+            out += ["", NOT_CHECKED]
         return "\n".join(out), 1
-    line = lines._load_file(p, lib)
-    text = f"{p.name} 能用。下面是它的样子（和 sia lines 讲现有 Line 的写法一样）：\n\n{lines.render_line(line, lib)}"
-    notes = _registry_notice(p)
+    line = lines._load_file(p, lib, text=text, with_roles=side)
+    out = f"{p.name} 能用。下面是它的样子（和 sia lines 讲现有 Line 的写法一样）：\n\n{lines.render_line(line, lib)}"
+    notes = _registry_notice(p) if side else []
     if notes:
-        text += "\n\n提示（不影响能用）：\n" + "\n".join(f"- {n}" for n in notes)
-    return text, 0
+        out += "\n\n提示（不影响能用）：\n" + "\n".join(f"- {n}" for n in notes)
+    if not side:
+        out += "\n\n" + NOT_CHECKED
+    return out, 0
 
 _STARTER_NOTES = [
     "这是一份起步的 Line 定义，由 sia lines new 生成。JSON 里没法写注释，说明都放在这个“说明”里；改完用 sia lines check 这个文件 检查。",
@@ -123,7 +150,18 @@ def starter(name: str) -> dict:
             "after": ["check"]}
 
 def new(name: str, cwd: str = ".") -> tuple:
-    """(文字, 退出码)：在 cwd 里生成 <名字>.json；已有同名文件不覆盖。"""
+    """(文字, 退出码)：在 cwd 里生成 <名字>.json；已有同名文件不覆盖。直接写目录（不经内核时用，如测试）。"""
+    return _new(name, cwd, kernel=False)
+
+def new_for_kernel(name: str, data) -> tuple:
+    """真实入口下的 new：把文件写进 data.output_dir，由内核搬到用户当前目录；没有 output_dir 就如实报错。"""
+    out = data.get("output_dir") if isinstance(data, dict) else None
+    if not isinstance(out, str) or not out:
+        return ("没法生成文件：内核没有给出可写的 output_dir，所以没有写任何文件。"
+                "请确认是经 sia 入口运行，并且内核版本支持把文件交给用户（ADR-0015）。"), 1
+    return _new(name, out, kernel=True)
+
+def _new(name: str, cwd: str, kernel: bool) -> tuple:
     name = name.strip()
     if (not name or name in (".", "..") or any(c in name for c in '/\\:') or name.endswith((".json", ".roles"))
             or name.startswith(".")):
@@ -132,7 +170,12 @@ def new(name: str, cwd: str = ".") -> tuple:
     target = Path(cwd) / f"{name}.json"
     if target.exists():
         return f"{target.name} 已经存在，没有覆盖它。换个名字，或先把旧文件挪走。", 1
-    target.write_text(json.dumps(starter(name), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return (f"已生成 {target.name}（两站加内核检查的起步 Line）。\n下一步：\n"
+    try:
+        target.write_text(json.dumps(starter(name), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except OSError as e:
+        return f"没法生成 {target.name}：写文件失败（{e}）。", 1
+    head = (f"起步 Line {target.name}（两站加内核检查）已交给内核；写没写到你的当前目录，以下面“（内核）”那一行为准。"
+            if kernel else f"已生成 {target.name}（两站加内核检查的起步 Line）。")
+    return (f"{head}\n下一步：\n"
             f"  1. 打开它，照里面的“说明”改；\n  2. sia lines check {target.name} 检查；\n"
             "  3. 怎样设计看 docs/line-designer.md。"), 0

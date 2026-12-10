@@ -233,6 +233,24 @@ class CheckBad(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(t)), before)
 
 
+class NotCheckedOnFailure(unittest.TestCase):
+    def _run(self, text, side):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "x.json"
+            p.write_text(text, encoding="utf-8")
+            return linedesign._check(p, text, side=side)
+
+    def test_failing_output_says_roles_and_registry_not_checked(self):
+        for text in (json.dumps(variant(zzzzzz=1), ensure_ascii=False), "{oops"):
+            out, code = self._run(text, False)
+            self.assertEqual(code, 1)
+            self.assertIn(linedesign.NOT_CHECKED, out)
+
+    def test_side_true_failure_has_no_such_note(self):
+        out, _ = self._run("{oops", True)
+        self.assertNotIn(linedesign.NOT_CHECKED, out)
+
+
 class New(unittest.TestCase):
     def test_new_file_passes_check_and_has_notes(self):
         with tempfile.TemporaryDirectory() as t:
@@ -267,21 +285,18 @@ class New(unittest.TestCase):
 class ThroughEntry(unittest.TestCase):
     def test_check_and_new_via_command(self):
         with tempfile.TemporaryDirectory() as t:
-            cwd = os.getcwd()
-            os.chdir(t)
-            try:
-                r = run_entry("lines", "new", "demo")
-                self.assertEqual(r.returncode, 0, r.stderr)
-                r = run_entry("lines", "check", "demo.json")
-                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                self.assertIn("能用", r.stdout)
-                Path("bad.json").write_text(json.dumps(node(variant(), 1, station="reviw")), encoding="utf-8")
-                r = run_entry("lines", "check", "bad.json")
-                self.assertEqual(r.returncode, 1)
-                self.assertIn("相近的有 review", r.stdout)
-                self.assertEqual(run_entry("lines", "check").returncode, 2)
-            finally:
-                os.chdir(cwd)
+            # 像内核那样：new 写进 output_dir；check 的内容来自 data.files
+            r = run_entry("lines", "new", "demo", data={"output_dir": t})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = (Path(t) / "demo.json").read_text(encoding="utf-8")
+            r = run_entry("lines", "check", "demo.json", data={"files": {"demo.json": {"path": "/x/demo.json", "text": text}}})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("能用", r.stdout)
+            bad = json.dumps(node(variant(), 1, station="reviw"))
+            r = run_entry("lines", "check", "bad.json", data={"files": {"bad.json": {"path": "/x/bad.json", "text": bad}}})
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("相近的有 review", r.stdout)
+            self.assertEqual(run_entry("lines", "check", data={}).returncode, 2)
 
 
 class Doc(unittest.TestCase):

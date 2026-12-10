@@ -86,15 +86,16 @@ def _roles_for(path):
         return {}, f"角色文件 {f.name} 读不了或不合格：{e}"
 
 
-def _load_file(p: Path, lib: dict) -> dict:
+def _load_file(p: Path, lib: dict, text: str | None = None, with_roles: bool = True) -> dict:
     """读一份定义文件成 Line 的字典（sia lines 和 sia lines check 共用）：问题照实记在 problems 里，不崩。"""
     line = {"key": p.stem, "file": p.name, "name": p.stem, "purpose": "", "nodes": [], "after": [],
             "problems": [], "roles": {}}
-    line["roles"], rp = _roles_for(p)
-    if rp:
-        line["problems"].append(rp)
+    if with_roles:
+        line["roles"], rp = _roles_for(p)
+        if rp:
+            line["problems"].append(rp)
     try:
-        obj = json.loads(p.read_text(encoding="utf-8"))
+        obj = json.loads(p.read_text(encoding="utf-8") if text is None else text)
     except (OSError, ValueError) as e:
         line["problems"].append(f"定义文件读不了：{e}")
         return line
