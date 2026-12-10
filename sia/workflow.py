@@ -684,7 +684,10 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
         return _next(REVIEWER, "wrapup:fail",
                      _wrapup_prompt(f"不通过，已到退回上限（{MAX_RETURNS} 次）", False), True)
     report = r.get("report") or h[-1].get("output", "")
+    way = ("就用 amend 写明理由、请决定方改锁定内容，或者写 .sia/question.md 问决定方" if item else
+           "就写 .sia/question.md 问决定方")
     return _next(IMPLEMENTER, "fix", f"把关方的审查没有通过，结论原文如下：\n{report}\n"
+                                     f"结论里的每一条阻断理由，要么修好；要么在这一次尝试里确实做不到，{way}。\n"
                                      "请修复并提交，然后再交给把关方。", True)
 
 
