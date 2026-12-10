@@ -380,6 +380,16 @@ class Docs(unittest.TestCase):
         self.assertIn("条号排序只在同一类里用", rule9)
         self.assertLess(rule9.index("第一类排在所有第二类前面"), rule9.index("条号"))
 
+    def test_466_rule_8_6_and_rule_9_agree_on_second_class_order(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        rule9 = [ln for ln in t.splitlines() if ln.startswith("9. ")][0]
+        item6 = [ln for ln in t.splitlines() if ln.strip().startswith("6. 第一类还有能提的时")][0]
+        self.assertIn("第 8 条第 6 点的严重程度", rule9)
+        self.assertLess(rule9.index("严重程度"), rule9.index("能让后面的单可验证的"))
+        for s in ("结果会错、检查能被骗过", "能让后面的单可验证的", "小而独立的", "改动范围小"):
+            self.assertIn(s, item6)
+        self.assertLess(item6.index("结果会错"), item6.index("能让后面的单可验证的"))
+
     def test_rule_6_splits_same_file_and_dependency(self):
         t = self.read("docs", "agents", "picking-work.md")
         for s in ("互不依赖的，按第 9 条的排序只提排在前面的一张", "只提被依赖的那张"):
