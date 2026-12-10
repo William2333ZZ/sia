@@ -149,49 +149,5 @@ class UnsupportedFieldsFailLoudly(unittest.TestCase):
             self.assertEqual(run_entry({"request": "r", "history": []}, str(Path(d) / "z.json")).returncode, 0)
 
 
-class TaintedNodeIndependentChecks(unittest.TestCase):
-    """#452 第 1 条：依赖坏节点的下游节点，与上游无关的引用检查照常报；依赖上游结构的检查仍跳过。"""
-
-    def texts(self, obj):
-        return [str(e) for e in definition.collect(obj)[0]]
-
-    def test_repro_station_and_missing_reject_target_both_reported(self):
-        d = {"name": "t", "nodes": [
-            {"id": "work", "kind": "agent", "station": "nope", "produces": ["work_product"]},
-            {"id": "rev", "kind": "agent", "station": "review", "needs": ["work"], "produces": ["verdict"],
-             "reject_to": "zzz", "max_reworks": 2}], "after": ["check"]}
-        texts = self.texts(d)
-        self.assertTrue(any("不存在的 Station" in t for t in texts), texts)
-        self.assertTrue(any("退回目标“zzz”不存在" in t for t in texts), texts)
-
-    def test_tainted_node_rejecting_to_itself_is_reported(self):
-        texts = self.texts(defn(node("a"), node("b", needs=["ghost"], reject_to="b", max_reworks=1)))
-        self.assertTrue(any("不能退回到自己" in t for t in texts), texts)
-
-    def test_tainted_gate_param_source_missing_is_reported(self):
-        gate = {"id": "g", "kind": "gate", "role": "甲", "op": "open_pr", "needs": ["ghost"],
-                "params": {"title": "nowhere.t", "body": "a.p"}}
-        texts = self.texts(defn(node("a", produces=["p"]), gate))
-        self.assertEqual(len([t for t in texts if "nowhere" in t and "没有这个节点" in t]), 1, texts)
-
-    def test_no_extra_report_for_reference_to_bad_node(self):
-        bad = node("bad", max_reworks="x")
-        texts = self.texts(defn(bad, node("b", needs=["ghost"], reject_to="bad", max_reworks=1)))
-        self.assertFalse(any("退回目标" in t for t in texts), texts)
-        gate = {"id": "g", "kind": "gate", "role": "甲", "op": "open_pr", "needs": ["ghost"],
-                "params": {"title": "bad.t", "body": "bad.p"}}
-        texts = self.texts(defn(bad, gate))
-        self.assertFalse(any("参数" in t for t in texts), texts)
-
-    def test_upstream_dependent_checks_still_skipped_for_tainted_node(self):
-        gate = {"id": "g", "kind": "gate", "role": "甲", "op": "open_pr", "needs": ["ghost"],
-                "params": {"title": "other.t", "body": "other.p"}}
-        texts = self.texts(defn(node("other", produces=["t", "p"]), node("c"),
-                                node("b", needs=["ghost"], reject_to="c", max_reworks=1), gate))
-        self.assertEqual(len([t for t in texts if "不存在" in t]), 2, texts)  # 两个节点各一条 ghost
-        for frag in ("不在它的上游", "不在闸门的上游", "进出对不上", "不能审同一个"):
-            self.assertFalse(any(frag in t for t in texts), (frag, texts))
-
-
 if __name__ == "__main__":
     unittest.main()

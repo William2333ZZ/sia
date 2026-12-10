@@ -100,7 +100,8 @@ def _check(p: Path, text: str, side: bool):
         obj = json.loads(text)
     except ValueError as e:
         return (f"{p.name} 现在不能用，有 1 个问题：\n\n1. 整份定义：文件不是合法的 JSON（{e}）\n"
-                "   怎么改：看错误里的行、列，常见是漏了逗号、引号或括号。"), 1
+                "   怎么改：看错误里的行、列，常见是漏了逗号、引号或括号。"
+                + ("" if side else "\n\n" + NOT_CHECKED)), 1
     # 校验规则只在 definition.collect 里写一份；这里只把它的结果改写成“哪一站、什么问题、怎么改”
     errs, defn = definition.collect(obj, lib, executable=True)
     probs = [_parse_problem(obj, e) for e in errs]
@@ -116,6 +117,8 @@ def _check(p: Path, text: str, side: bool):
         out = [f"{p.name} 现在不能用，有 {len(probs)} 个问题：", ""]
         for i, (where, what, fix) in enumerate(probs, 1):
             out.append(f"{i}. {where}：{what}。\n   怎么改：{fix}")
+        if not side:
+            out += ["", NOT_CHECKED]
         return "\n".join(out), 1
     line = lines._load_file(p, lib, text=text, with_roles=side)
     out = f"{p.name} 能用。下面是它的样子（和 sia lines 讲现有 Line 的写法一样）：\n\n{lines.render_line(line, lib)}"

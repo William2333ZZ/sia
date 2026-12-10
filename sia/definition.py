@@ -316,10 +316,6 @@ def collect(obj, library: dict | None = None, executable: bool = False):
                 attempt(_check_reject_target, view, n, list(seen))
             if not any(ref.split('.')[0] in bad for _, refs in n.params for ref in refs):
                 attempt(_check_params, view, n)
-        else:  # 依赖了坏节点：只查与上游结构无关的引用（id 是否存在、是否指向自己），其余等上游改好再查
-            if n.reject_to and n.reject_to not in bad:
-                attempt(_check_reject_exists, view, n, list(seen))
-            attempt(_check_param_sources_exist, view, n, bad, list(seen))
         if executable:
             attempt(_check_executable_node, n)
     after_raw = obj.get("after", [])
@@ -411,24 +407,6 @@ def _check_params(nodes: dict, n: Node) -> None:
                 raise DefinitionError(f"节点 {n.id} 的参数 {k} 来自 {src}，但它不在闸门的上游", node=n.id, fix=f"{k} 只能取闸门上游节点的产物；或给闸门补上 needs")
             if art not in nodes[src].produces:
                 raise DefinitionError(f"节点 {n.id} 的参数 {k} 要 {src} 的产物 {art}，但 {src} 没声明它", node=n.id, fix=f"在 {src} 的 produces 里加上 {art}，或改成它声明过的产物")
-
-
-def _check_reject_exists(nodes: dict, n: Node, known: list) -> None:
-    """tainted 节点用：只查退回目标存在、不是自己，不查它在不在上游。"""
-    if n.reject_to not in nodes:
-        raise DefinitionError(f"节点 {n.id} 的退回目标“{n.reject_to}”不存在", node=n.id, fix=f"reject_to 只能写本定义里的节点 id（现有：{'、'.join(known)}）")
-    if n.reject_to == n.id:
-        raise DefinitionError(f"节点 {n.id} 的退回目标是它自己，不能退回到自己", node=n.id, fix="改成它上游的某一站；它是第一站就删掉 reject_to 和 max_reworks")
-
-
-def _check_param_sources_exist(nodes: dict, n: Node, bad: set, known: list) -> None:
-    """tainted 节点用：只查参数引用的来源节点 id 存在（指向不合格节点的不报），不查它在不在闸门上游。"""
-    for k, refs in n.params:
-        for ref in refs:
-            src = ref.split(".")[0]
-            if src not in nodes and src not in bad:
-                raise DefinitionError(f"节点 {n.id} 的参数 {k} 来自 {src}，但本定义里没有这个节点", node=n.id,
-                                      fix=f"{k} 只能取本定义里节点的产物（现有：{'、'.join(known)}）")
 
 
 def _wrapup(raw, nodes: dict):
