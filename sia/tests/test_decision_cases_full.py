@@ -82,6 +82,31 @@ class DecisionCasesFull(unittest.TestCase):
         by = {c["issue"]: c for c in CASES}
         self.assertEqual(by[270]["decision"].split("（")[0], by[270]["final"])
 
+    def test_reasons_carry_full_decision_maker_text(self):
+        import re
+
+        by = {c["issue"]: c for c in CASES}
+        bench = Path(__file__).parent / "triage_bench"
+        truth = {}
+        for part in sorted(bench.glob("part-*.json")):
+            d = json.loads(part.read_text(encoding="utf-8"))
+            items = d if isinstance(d, list) else next(
+                v for v in d.values() if isinstance(v, list)
+            )
+            for it in items:
+                truth[it["issue"]] = it["truth"]["decision_maker_comments"]
+        for issue, src in ((237, 237), (240, 237), (222, 222)):
+            reason = by[issue]["reason"]
+            self.assertNotIn("……", reason, issue)
+            for comment in truth[src]:
+                body = re.sub(r"^决定方(补充（一并做）)?：", "", comment)
+                self.assertIn(body, reason, issue)
+
+    def test_ellipsis_reasons_say_record_truncated(self):
+        for c in CASES:
+            if "……" in c["reason"]:
+                self.assertIn("记录截断", c["reason"], c["issue"])
+
 
 if __name__ == "__main__":
     unittest.main()

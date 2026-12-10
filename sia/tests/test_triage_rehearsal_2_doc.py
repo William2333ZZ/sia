@@ -210,6 +210,17 @@ class Claims(unittest.TestCase):
         self.assertNotIn("提交顺序就是", DOC)
         self.assertIn("只有一个合并后的提交", DOC.partition("## 做法")[0])
 
+    def test_no_two_commit_narration_unqualified(self):
+        self.assertNotIn("第二次提交", DOC)
+        self.assertNotIn("没有改一个字，随即提交", DOC)
+        self.assertIn("以下是对照之后加的内容（按动手方自述）", DOC)
+
+    def test_slips_paragraph_says_five_not_three(self):
+        sec = DOC.partition("下面的话原只针对前三条")[2].partition("\n")[0]
+        self.assertNotIn("这三条的答案", sec)
+        self.assertIn("这五条的答案", sec)
+        self.assertNotIn("这三条的方向", sec)
+
     def test_extraction_slips_list_all_five(self):
         sec = DOC.partition("摘录失误的完整清单")[2].partition("\n\n")[0]
         for n in (155, 170, 180, 194, 214):
