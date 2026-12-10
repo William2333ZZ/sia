@@ -61,7 +61,7 @@ MIXED = {
     # （take_next、source_holds、settle_item、serve）、待补做的 GitHub 写操作、只拷普通文件的 _copy_regular
     # （kernel/projects.py 存项目候选时也用它）。
     "kernel/workflow_host.py": (
-        "build_review_copy", "_commit_baseline", "_git", "_clear_except_git", "FIXED_GIT_DATE",
+        "build_review_copy", "_commit_baseline", "_git", "_GIT_ENV", "_entries", "_clear_except_git", "FIXED_GIT_DATE",
         "run_state", "_landscape", "_runs_in_progress", "_sources_text", "todo_text",
     ),
     # 放开：各档怎么读配置、给分诊 Agent 的提示、TriageDecisionMaker（什么时候问它、它的决定什么时候直接生效）。
