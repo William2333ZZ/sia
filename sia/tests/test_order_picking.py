@@ -412,7 +412,7 @@ class SecondClass(unittest.TestCase):
         return o
 
     def test_real_only_read_from_checklist(self):
-        self.assertEqual(order.real_run_only_conditions(), {"B1.6", "B2.4", "B2.8"})
+        self.assertEqual(order.real_run_only_conditions(), {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7"})
 
     def test_second_class_ok(self):
         j = judge(self.draft())
@@ -427,6 +427,13 @@ class SecondClass(unittest.TestCase):
             c = judge(self.draft(serves=s)).codes()
             self.assertIn(order.REAL_ONLY_NOT_B28, c)
             self.assertNotIn(order.NO_PICKED_REFERENCE, c)
+
+    def test_b37_b47_blocked_b28_ok(self):
+        for s in ("B3.7", "B4.7"):
+            self.assertIn(order.REAL_ONLY_NOT_B28, judge(self.draft(serves=s)).codes())
+        self.assertNotIn(order.REAL_ONLY_NOT_B28, judge(self.draft(serves="B2.8")).codes())
+        for s in ("B3.4", "B1.7", "B2.9", "B2.10"):
+            self.assertNotIn(s, order.real_run_only_conditions())
 
     def test_first_class_unchanged(self):
         j = judge(PICKING)
