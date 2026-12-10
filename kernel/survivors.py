@@ -36,7 +36,9 @@ def _own_pids() -> list[int]:
 def find(attempt_dir: Path) -> list[int]:
     """现场是 attempt_dir 的实例，现在还活着的进程。"""
     here = os.path.realpath(attempt_dir)
-    return [p for p in _own_pids() if _may_read(p, here) and not _may_read(p, os.path.dirname(here))]
+    # 先问"不许读上一层"，再问"许读现场"，顺序不能换：沙箱只会越收越紧。反过来问，别的程序正好在两问之间
+    # 进了它自己的沙箱，就会先答"许"、后答"不许"，被当成这个实例的杀掉。
+    return [p for p in _own_pids() if not _may_read(p, os.path.dirname(here)) and _may_read(p, here)]
 
 
 def clear(attempt_dir: Path) -> tuple[int, int]:

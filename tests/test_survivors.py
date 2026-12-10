@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from kernel import launcher, survivors
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
@@ -83,6 +84,20 @@ class NothingIsLeftRunning(VersionTestCase):
                 for p in procs:
                     p.kill()
                     p.wait()
+
+
+class SomeoneElse(unittest.TestCase):
+    def test_a_process_entering_its_own_sandbox_while_we_look_is_left_alone(self):
+        # 问第一句时它还没进沙箱（什么都许），问第二句时进了自己的沙箱（哪边都不许）：不能凑成"许读现场、不许读上一层"。
+        for enters_after in range(4):
+            asked = []
+
+            def check(pid, op, kind, path):
+                asked.append(path)
+                return 0 if len(asked) <= enters_after else 1
+            with mock.patch.object(survivors, "_own_pids", lambda: [12345]), \
+                    mock.patch.object(survivors, "_lib", mock.Mock(sandbox_check=check)):
+                self.assertEqual(survivors.find(Path("/private/nobody/a-0001")), [], enters_after)
 
 
 class WhatCannotBeKilled(VersionTestCase):
