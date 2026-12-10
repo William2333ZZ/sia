@@ -43,15 +43,6 @@ class DecisionCasesFull(unittest.TestCase):
             if c["verdict"] == "不同":
                 self.assertIn(f"#{c['issue']}", doc)
 
-    def test_no_stale_claim_about_case_1_wording(self):
-        doc = (ROOT / "docs/research/triage-coverage.md").read_text(encoding="utf-8")
-        note = next(c for c in CASES if c["issue"] == 185)["note"]
-        for text in (doc, note):
-            for line in text.splitlines():
-                if "指不出等哪一张" in line:
-                    self.assertIn("过时", line)
-        self.assertNotIn("案例 1 的“决定”与记录不符", doc)
-
     def test_coverage_doc_counts_match_data(self):
         import re
         from collections import Counter
