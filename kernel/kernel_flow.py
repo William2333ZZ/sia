@@ -1288,8 +1288,10 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
     if gate["closed"]:
         return _pause(k, a, sv, "waiting", _closed_text(gate["closed"]) + "。这个候选先放着，开闸之后再看")
     cand = _candidate(k, a)
-    if not cand.is_dir() or kernel_approval.fingerprint(cand) != fp:
-        return _reject(k, a, sv, "存着的候选和交去等批准时的指纹对不上（被动过或丢了），批准作废")
+    if not cand.is_dir():
+        return _reject(k, a, sv, "存着的候选不见了（被撤掉或删掉了；事件记录里的 kernel_candidate_withdrawn 会写原因），批准作废")
+    if kernel_approval.fingerprint(cand) != fp:
+        return _reject(k, a, sv, "存着的候选和交去等批准时的指纹对不上（被动过），批准作废")
     base_now = kernels.path_of(k, line["base"])
     # 是不是核心档，在这里从两棵树重新算，不看交上去时记的那个字：核心档的批准只有在这棵树有一条复审通过的记录时才算数。
     is_core = bool(_core_files(k, base_now, cand)) if base_now is not None else True
@@ -1556,18 +1558,24 @@ def _close_pr(k, a: dict, why: str) -> None:
 # ====================================================================== 派活循环每轮看一眼
 
 def catch_up(k, dm) -> None:
-    """撤掉没人等的候选（它的 Run 被放弃了）；把看护程序新写的告警转给决定方。出错不挡派活。"""
+    """撤掉没人等的候选（它的 Run 被放弃了）；把看护程序新写的告警转给决定方。出错不挡派活。
+    只在 Run 确实结束了的时候撤：失败、放弃、成功并且阶段是 done。找不到这个 Run 不算结束（可能只是这一眼没读到）；
+    状态是 succeeded 但阶段还没到 done 也不算——那是干活那一段刚收尾，worker 正在交候选、开 PR（a-0362 就撤在这一刻）。"""
     try:
+        from kernel import workflow_host
         d = state_dir(k)
         runs = {a["id"]: a for a in k._attempts() if a.get("kind") == KIND}
         for p in kernel_approval.pending(d):
             a = runs.get(p["run"])
-            if a is None or a["status"] in ("abandoned", "failed", "succeeded"):
-                kernel_approval.withdraw(d, p["run"])
-                if a is not None:
-                    _close_pr(k, a, "这次 Run 已经结束或被放弃")
-                    _remove(_candidate(k, a).parent)
-                k.record.event("kernel_candidate_withdrawn", p["run"])
+            if a is None or workflow_host.unfinished(a):
+                continue
+            why = {"abandoned": "这次 Run 被放弃了", "failed": "这次 Run 已经失败收场",
+                   "succeeded": "这次 Run 已经结束"}.get(a["status"], "这次 Run 已经结束")
+            kernel_approval.withdraw(d, p["run"])
+            _close_pr(k, a, why)
+            _remove(_candidate(k, a).parent)
+            k.record.event("kernel_candidate_withdrawn", p["run"], reason=why, status=a["status"], phase=a.get("phase"),
+                           fingerprint=str(p.get("fingerprint") or "")[:12])
         g = gate_state(k)
         if g["closed"] and not g["reported"]:
             dm.report(_closed_text(g["closed"]) + "。")
