@@ -10,6 +10,7 @@
 
 import json
 import sys
+from pathlib import Path
 
 from sia import definition, domain, workflow
 
@@ -17,7 +18,10 @@ from sia import definition, domain, workflow
 def _parse_args(args: list[str]) -> dict:
     """只认 --definition <路径>，或 --domain/--line 各带一个值（可只写其一）；二者不能同时出现，其余一律报错。"""
     opts: dict = {}
-    if args and not args[0].startswith("--"):  # 内核用 -c 启动时 argv[1] 是 SIA 代码目录，只认开头这一个位置参数
+    if args and not args[0].startswith("--"):
+        # 内核用 -c 启动时 argv[1] 是 SIA 代码目录：只跳过确实存在的目录，其余位置参数一律报错
+        if not Path(args[0]).is_dir():
+            raise definition.DefinitionError(f"不认识的位置参数“{args[0]}”（定义文件要用 --definition <路径> 指定）")
         args = args[1:]
     if len(args) % 2:
         raise definition.DefinitionError(f"参数“{args[-1]}”后面没有跟值")
