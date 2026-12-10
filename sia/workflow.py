@@ -89,12 +89,12 @@ def brief(r: roledef.Role, tgt: dict | None = None) -> str:
     tgt = tgt or target.SIA
     subs = {"@@SKILLS@@": ", ".join(r.skills), "@@INTRO@@": tgt["intro"].get(r.name, ""),
             "@@LESSONS@@": tgt["read_first"]["implementer"], "@@REVIEWER_LESSONS@@": tgt["read_first"]["reviewer"],
-            "@@PASS_RULE@@": tgt["pass_rule"], "@@REGRESS_RULE@@": tgt["regress_rule"],
+            "@@AFTER_LAND@@": tgt["after_land"], "@@PASS_RULE@@": tgt["pass_rule"], "@@REGRESS_RULE@@": tgt["regress_rule"],
             "@@DATA@@": DATA_RULE, "@@TOOLS@@": TOOL_RULE, "@@PROTOCOL@@": PROTOCOL}
-    # TOOL_RULE 里的说明名和“没跑”那一节按对象取（note.skipped_section，已由 target 校验在 sections 里）
+    # TOOL_RULE 里的说明名和“没跑”那一节按对象取（两个对象的该节都排第三），不写死 SIA 专有说法
     note = tgt["note"]
     subs["@@TOOLS@@"] = TOOL_RULE.replace("@@NOTE_LABEL@@", note["label"]).replace(
-        "@@NOTE_SECTION@@", note["skipped_section"])
+        "@@NOTE_SECTION@@", note["sections"][2])
     out = r.prompt
     for k, v in subs.items():
         out = out.replace(k, v)
@@ -260,7 +260,7 @@ _REQUEST_HELP = {"skill": "{{\"skill\": \"技能名\", \"args\": \"...\"}}",
 
 
 def _wrapup_prompt(verdict: str, ok: bool, defn=None) -> str:
-    text = WRAPUP.format(verdict=verdict)
+    text = WRAPUP.format(verdict=verdict) + _tgt().get("wrapup_extra", "")  # 只有项目那份有；自定义 Line 的措辞不动
     if defn is not None and defn.wrapup and defn.wrapup.requests != definition.WRAPUP_REQUESTS:
         allowed = "、".join(_REQUEST_HELP[k] for k in defn.wrapup.requests) or "（无）"
         text = (f"判定已经做出：{verdict}。这一项到此收尾。收尾里这条 Line 只允许请求：" + allowed.format() +
@@ -768,8 +768,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
                             "或把要问决定方的问题写进 .sia/question.md 后结束本轮。\n" if item else
                             "如果问题出在需求本身，把要问决定方的问题写进 .sia/question.md 后结束本轮。\n")
                          + _tgt()["note"]["template"], True)
-        return _next(IMPLEMENTER, "work", "把关方审查通过。怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR），"
-                                          "完成后写 {\"done\": \"结论\"}。", True)
+        return _next(IMPLEMENTER, "work", _tgt()["pass_next"], True)
     fails = sum(1 for e in h if _conclusion(e) and (e.get("result") or {}).get("verdict") != "pass")
     if fails > MAX_RETURNS:
         return _next(REVIEWER, "wrapup:fail",

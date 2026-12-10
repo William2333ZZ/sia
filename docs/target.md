@@ -34,7 +34,10 @@
 | `review_range` | 审查的是哪一段改动 |
 | `followup_prefix` | 自动合并的后续单标题前缀：SIA 为空，项目为“[项目名] ” |
 | `not_adopted` | 不通过收尾时追加的提醒：审查副本里的 HEAD 是没被采用的候选 |
-| `note` | 把关方的收尾材料：`label`（SIA 叫“变更说明”，项目叫“交付说明”）、`sections`（节名）、`template`、`prompt`（怎么交）、`number_section`（要求写数字的节，可为 null）、`skipped_section`（写“没跑/没做”的节，必须在 `sections` 里；提示词让把关方把被拒命令写进这一节）、`forbid_cost`（是否禁止写花费） |
+| `after_land` | 填进把关方 prompt 里“只把……真的会出错”那一句的时间点：SIA 填“换上后”，项目填“合并进项目后” |
+| `pass_next` | 把关方审查通过后发给动手方的整句提示：SIA 是“把关方审查通过。怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR），完成后写 {"done": "结论"}。”；项目写明交付由内核做（推到项目仓库并合并，交付说明放进 PR 正文），不要自己开 PR 或推送，仍要求写 {"done": "结论"} |
+| `wrapup_extra` | 只有项目那份有：默认 Line 的收尾提示（wrapup:ok / wrapup:fail）末尾追加的提醒，file_issue 的单建在 SIA 仓库，问题出在 SIA 的 Line 本身时才用 file_issue，标题以“[SIA]”开头并在正文第一句写明；SIA 那份没有，SIA 的收尾提示不变 |
+| `note` | 把关方的收尾材料：`label`（SIA 叫“变更说明”，项目叫“交付说明”）、`sections`（节名）、`template`、`prompt`（怎么交）、`number_section`（要求写数字的节，可为 null）、`forbid_cost`（是否禁止写花费） |
 | `source_close` | 只有 SIA 那份有：用在审查提示里，任务单写明“取自 #N”时要求在变更说明里列出做成后可以关掉的来源单；项目那份没有，项目 Run 的审查提示不带 |
 | `lessons_doc` | 只有 SIA 那份有：教训文档的路径 |
 

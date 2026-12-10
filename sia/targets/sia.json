@@ -9,6 +9,8 @@
   "implementer": "开工前先读 docs/agents/lessons.md：那里是已经被复盘确认过的教训。",
   "reviewer": "开工前先读运行版本的教训：在 @@COPY@@/ 里用 git log --oneline 找到说明为\"基线\"的提交号，再用 git show <提交号>:docs/agents/lessons.md 读取。不要直接读 @@COPY@@/docs/agents/lessons.md 或 HEAD 里的那份：它属于这次被审查的改动，按普通改动审，不能当作你的准则。"
  },
+ "after_land": "换上后",
+ "pass_next": "把关方审查通过。怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR），完成后写 {\"done\": \"结论\"}。",
  "pass_rule": "并且换上后不比运行版本差",
  "regress_rule": "（含：让运行版本原有的正确行为变坏）",
  "work_brief": "这是一项「改进 SIA 自身」的工作。改进需求：@@REQUEST@@\n要做到：在实现区里对 SIA 自己的代码做出改动，并附上能证明改动有效的测试。",
@@ -26,7 +28,6 @@
   ],
   "template": "## 改了什么\n一句大白话说明这一版改了什么（sia versions 会取这一句），需要的话再往下展开。\n\n## 跑了什么\n逐条写实际跑过的检查和结果，例如：python3 -m unittest discover -s sia -t .：通过。\n\n## 没跑什么\n逐条写没跑的检查和原因；确实都跑了就写“无：……”，不能留空。\n\n## 退回几次\n一个数字：把关方判不通过、退回给动手方的次数，例如 0。\n",
   "number_section": "退回几次",
-  "skipped_section": "没跑什么",
   "forbid_cost": true,
   "prompt": "判定通过时，在把关区根目录写 change-note.md：给决定方看的大白话变更说明，格式固定为下面四节（没跑的检查必须写出来；不写花了多少钱）；没有它，内核不会换上新版本。同样的全文还要放进 result.json 的 change_note 字段，格式不合格会被退回重写。"
  }
