@@ -36,7 +36,7 @@ class ProductVocabulary(unittest.TestCase):
         current_line = re.split(r"^#", current_line, maxsplit=1, flags=re.MULTILINE)[0]
         self.assertNotIn("Capacity 4", current_line)
         seat = parse_definitions(section)["席位（seat）"]
-        for needle in ("slots", "7", "Codex"):
+        for needle in ("slots", "其余 7 个归 SIA", "Codex"):
             self.assertIn(needle, seat)
         self.assertIn("0027-agencies-and-seats.md", text)
 
