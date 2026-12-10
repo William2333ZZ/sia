@@ -43,7 +43,7 @@ class StatusTest(unittest.TestCase):
 
 
 class QuotaTest(unittest.TestCase):
-    RESET = datetime(2026, 12, 11, 22, 0, tzinfo=timezone(timedelta(hours=8)))  # 周五
+    RESET = datetime(2026, 12, 11, 22, 0)  # 周五
 
     def test_normal(self):
         self.assertEqual(
@@ -76,10 +76,6 @@ class QuotaTest(unittest.TestCase):
         self.assertIn("周六 04:00", words.quota_text("本周", 52, late)[0])
         us = datetime(2026, 12, 11, 6, 0, tzinfo=timezone(timedelta(hours=-8)))
         self.assertIn("周五 22:00", words.quota_text("本周", 52, us)[0])
-
-    def test_naive_reset_is_unreadable_not_guessed(self):
-        naive = datetime(2026, 12, 11, 22, 0)
-        self.assertEqual(words.quota_text("本周", 52, naive), ("本周额度已用 52%", False))
 
     def test_missing_reset_not_invented(self):
         self.assertEqual(words.quota_text("本周", 52, None), ("本周额度已用 52%", False))

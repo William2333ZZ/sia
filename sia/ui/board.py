@@ -9,7 +9,6 @@
   quota:   {"label": "本周", "used_percent": 数, "reset_at": datetime}
   now:     datetime，时间线上“现在”的位置
 时间线上的时刻（含 now）必须带时区；不带时区的当作读不到（该段不画，now 不标），不按本机时区猜。
-页面上的钟点一律换成北京时间显示（words.DISPLAY_TZ），与额度句同一口径；额度的重置时间不带时区同样当作读不到。
 每一条里可以带 "sample": True，页面会在这一条上标“示例”；没标的就是真实进展。
 所有工位共用一条时间轴（按各段的起始时刻定位），所以能看出几件事是不是同时在做。
 缺哪块就按"暂时读不到"或"没有"说，不编数。内核开放更多只读数据之后，再把真实数据接到这个形状上。
@@ -103,7 +102,7 @@ def _segments(segments):
         if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 0 < minutes < 1e6:
             continue
         if start is not None:
-            out.append((s["who"], start, start + minutes * 60, minutes))
+            out.append((s["who"], start, start + minutes * 60, minutes, s["start"].tzinfo))
     return out
 
 
@@ -113,23 +112,23 @@ def _axis(items, now):
     if not segs:
         return None
     now = _stamp(now)
+    tz = min(segs, key=lambda g: g[1])[4]  # 按数据自己写的时区显示（_stamp 已保证都带时区）
     start = min(g[1] for g in segs)
     end = max([g[2] for g in segs] + ([now] if now is not None else []))
     if now is not None and now < start:
         now = None
-    return start, end, now
+    return start, end, now, tz
 
 
-def _clock(seconds):
-    """秒 -> 北京时间钟点（与额度句同一口径）。"""
-    return datetime.fromtimestamp(seconds, words.DISPLAY_TZ).strftime("%H:%M")
+def _clock(seconds, tz):
+    return datetime.fromtimestamp(seconds, tz).strftime("%H:%M")
 
 
 def _timeline(segments, axis):
     segs = _segments(segments)
     if not segs or axis is None:
         return f'<div class="muted">时间线：{words.UNAVAILABLE}</div>'
-    start, end, now = axis
+    start, end, now, tz = axis
     span = (end - start) or 1
 
     def pct(seconds):
@@ -137,8 +136,8 @@ def _timeline(segments, axis):
 
     bars = "".join(
         f'<span class="seg-{who}" style="left:{pct(a)};width:{(b - a) / span * 100:.2f}%" '
-        f'title="{ROLES[who]}，{_clock(a)}–{_clock(b)}，{_e(round(minutes))} 分钟"></span>'
-        for who, a, b, minutes in segs)
+        f'title="{ROLES[who]}，{_clock(a, tz)}–{_clock(b, tz)}，{_e(round(minutes))} 分钟"></span>'
+        for who, a, b, minutes, _ in segs)
     marker = f'<span class="now" style="left:min({pct(now)}, calc(100% - 2px))" title="现在"></span>' if now is not None else ""
     return f'<div class="line" role="img" aria-label="时间线，从左到右是时间">{bars}{marker}</div>'
 
@@ -146,10 +145,10 @@ def _timeline(segments, axis):
 def _axis_caption(axis):
     if axis is None:
         return ""
-    start, end, now = axis
-    note = f"（现在 {_clock(now)}，图中黑线）" if now is not None else ""
-    return (f'<div class="axis"><span>{_clock(start)}</span>'
-            f'<span>{_clock(end)}</span></div>' + (f'<div class="legend">{note}</div>' if note else ""))
+    start, end, now, tz = axis
+    note = f"（现在 {_clock(now, tz)}，图中黑线）" if now is not None else ""
+    return (f'<div class="axis"><span>{_clock(start, tz)}</span>'
+            f'<span>{_clock(end, tz)}</span></div>' + (f'<div class="legend">{note}</div>' if note else ""))
 
 
 def _sample_tag(item):
