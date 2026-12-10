@@ -408,6 +408,20 @@ class Docs(unittest.TestCase):
             self.assertIn(s, t)
         self.assertNotIn("或一张依赖同一批里另一张草稿的，只提被依赖", t)
 
+    def test_rule_8_point_7_excludes_already_drafted(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        para = next(l for l in t.splitlines() if l.lstrip().startswith("7. **不许越过更高一档"))
+        for s in ("已由选活草稿建成工作项", "写明是哪张"):
+            self.assertIn(s, para)
+
+    def test_rehearsal_2_record_corrections(self):
+        t = self.read("docs", "research", "picking-rehearsal-2.md")
+        closed = next(l for l in t.splitlines() if l.startswith("- **已关闭的相关项**"))
+        self.assertNotIn("#328", closed)
+        sent = next(l for l in t.splitlines() if "标题还有被截断的" in l)
+        self.assertIn("#142 的标题结尾", sent)
+        self.assertNotIn("#144 的标题结尾", sent)
+
     def test_goal_appendix_no_longer_says_policy_missing(self):
         t = self.read("docs", "goal.md")
         self.assertNotIn("decision-policy.md` 不存在", t)
