@@ -325,6 +325,71 @@ class Resume(Case):
         self.assertIn("还在做它", keeper.check(k, cfg, act("close_issue", 1, evidence=["a-0001"])))
 
 
+# ====================================================================== Kernel Line 的事一概不碰（ADR-0023）
+
+class KernelLine(Resume):
+    APPROVE = "批：`sia approve-kernel a-0001 0123456789ab`"
+
+    def as_kernel_line(self, **changes) -> dict:
+        """把停在半路的第 1 次 Run 改写成 Kernel Line 的 Run（内核分流时记的 kind）。"""
+        f = self.home.kernel / "state" / "attempts" / "a-0001.json"
+        a = json.loads(f.read_text())
+        a.update(kind=keeper.kernel_flow.KIND, kernel_line={"approver": "coordinator"}, **changes)
+        f.write_text(json.dumps(a, ensure_ascii=False))
+        return a
+
+    def test_a_stopped_kernel_line_run_is_not_resumed_and_starts_no_round(self):
+        by_kind = {"id": "a-0001", "number": 1, "status": "stopped", "kind": keeper.kernel_flow.KIND,
+                   "reason": "SIA 的内核进程意外退出"}
+        by_label = {"id": "a-0002", "number": 2, "status": "stopped", "reason": "SIA 的内核进程意外退出",
+                    "item": {"number": 7, "labels": ["bug", keeper.kernel_flow.LABEL]}}
+        ours = {"id": "a-0003", "number": 3, "status": "stopped", "reason": "SIA 的内核进程意外退出",
+                "item": {"number": 8, "labels": ["bug"]}}
+        for a in (by_kind, by_label):
+            self.assertIn("Kernel Line", keeper.resume_problem(a, set(), set(), set(), set()))
+        self.assertEqual(keeper.resume_problem(ours, set(), set(), set(), set()), "")
+        # 整条走一遍：内核进程死过的 Run 平常会被续做（上面 Resume 的第一条），是 Kernel Line 的就不起实例、不续。
+        self.stopped_run("crash")
+        self.as_kernel_line()
+        self.keep("on", proposes(act("resume", "a-0001", "内核进程意外退出过，原因已经过去")))
+        self.serve(expect=3)
+        self.assertEqual(self.rounds(), [], "Kernel Line 的 Run 不算可看的事，不起实例")
+        a = self.home.attempts()[0]
+        self.assertEqual((a["status"], a["resumes"]), ("stopped", 0))
+        self.assertIn("Kernel Line", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))
+
+    def test_an_item_on_the_kernel_line_is_never_closed(self):
+        issue = {"number": 7, "state": "open", "state_reason": None, "closed_at": None, "labels": ["bug"]}
+        self.assertEqual(keeper._issue_problem(issue, {}, []), "")
+        labelled = {**issue, "labels": ["bug", keeper.kernel_flow.LABEL]}
+        self.assertIn("Kernel Line", keeper._issue_problem(labelled, {}, []))
+        # 标签后来被拿掉了，但做它的是一次 Kernel Line 的 Run：照样不关。
+        did = {"id": "a-0001", "number": 1, "status": "succeeded", "kind": keeper.kernel_flow.KIND, "phase": "done",
+               "item": {"number": 7, "labels": []}}
+        self.assertIn("Kernel Line", keeper._issue_problem(issue, {}, [did]))
+        self.assertEqual(keeper._issue_problem({**issue, "number": 8}, {}, [did]), "")
+
+    def test_the_materials_do_not_offer_a_pending_kernel_approval(self):
+        self.stopped_run("crash")
+        self.as_kernel_line(status="waiting", phase="kernel_waiting",
+                            reason=f"候选 Kernel 已经冻结（指纹 0123456789ab），等批准人批准。{self.APPROVE}")
+        self.keep("on")
+        k, cfg = self.kernel(), self.cfg()
+        self.assertIn("approve-kernel", k.status()[1], "人看的 `sia status` 里照旧有批准的命令")
+        facts = keeper._facts(k)
+        dest = self.home.path / "materials-under-test"
+        keeper.write_materials(k, cfg, keeper.Settings(), facts, keeper.look(k, cfg, facts=facts), dest)
+        for f in sorted(dest.glob("*.md")):
+            text = f.read_text()
+            for needle in ("approve-kernel", "reject-kernel", "0123456789ab"):
+                self.assertNotIn(needle, text.replace(keeper.POLICY_FILE.read_text(), ""), f.name)
+        for name in ("status.md", "stopped.md", "runs.md"):
+            self.assertIn("Kernel Line", (dest / name).read_text(), name)
+        self.assertIn("a-0001", (dest / "stopped.md").read_text())
+        self.assertNotIn("你可以提议续做", (dest / "stopped.md").read_text())
+        self.assertIn("Kernel Line", keeper.POLICY_FILE.read_text())
+
+
 # ====================================================================== on：关单，和各种拒绝
 
 class CloseIssue(Case):
@@ -761,6 +826,25 @@ class ApproveOrder(Mixin, test_picking.Case):
         with self.assertRaises(workflow_host.ItemChanged):
             workflow_host._approve_and_lock(k, gh, n, "测试", None, expect=keeper.item_digest(gh.get_issue(n)))
         self.assertIsNone(workflow_host.Items(self.home.kernel).get(n)["lock"])
+
+    def test_an_order_for_an_item_on_the_kernel_line_stays_with_the_person(self):
+        self.picked(test_picking.order("给 hello 命令加一个 --name 参数"), behavior=proposes(),
+                    allow=["unpause", "resume", "close_issue", "approve_order"])
+        k, gh = self.kernel(), self.home.gh
+        n = keeper.order_issue(self.home.inbox()[0])
+        self.assertEqual(keeper.check(k, self.cfg(), keeper.normalize(act("approve_order", 1))[0]), "")
+        before = keeper.item_digest(gh.get_issue(n))
+        gh.add_label(n, keeper.kernel_flow.LABEL)
+        self.assertNotEqual(keeper.item_digest(gh.get_issue(n)), before, "指纹里带着 kernel-line 标签")
+        for said in (keeper.check(k, self.cfg(), keeper.normalize(act("approve_order", 1))[0]),
+                     keeper.perform(k, keeper.normalize(act("approve_order", 1))[0], "k-test")):
+            self.assertIn("Kernel Line", said)
+        self.assertEqual(len(self.home.inbox()), 1, "这一项还开着，等人批")
+        self.assertEqual(workflow_host.Items(self.home.kernel).get(n)["approved"], False)
+        # 走 Kernel Line 的 Order 草稿（line 不是 default）：筛查那一步就拦下了（按内容判成“内核”，或按 Line 白名单）。
+        on_line = {**test_picking.order("给 hello 命令加一个 --name 参数"), "line": {"name": "kernel", "reason": "走另一条 Line"}}
+        said = keeper.order_problem({"content": keeper.order_drafts.body(on_line, "a-0001")})
+        self.assertTrue("内核" in said or "Line" in said, said)
 
     def test_orders_on_another_line_and_other_inbox_items_stay_with_the_person(self):
         clean = test_picking.order("给 hello 命令加一个 --name 参数")

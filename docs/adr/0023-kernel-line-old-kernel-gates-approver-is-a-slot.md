@@ -456,11 +456,14 @@ master 在这条分支之外多了外部项目（ADR-0025）、看护 Agent（AD
   也不进尝试记录（记在 `kernel/state/keeper.json`），原来的硬停机不认它——`guard stop` 之后它和它的实例还活着，
   跑完还会照常执行提议。现在硬停机也读这个文件，把这一轮当成一次尝试来认（仍然要命令行里带这个主目录才动）。
 
-看护 Agent 和这条 Line 的关系，读代码核对过、没有另加测试的：
+看护 Agent 和这条 Line 的关系：
 
 - 批准 Kernel 改动它够不着：等批准不进 `sia inbox` 的待办，它的 `approve_order` 只认选活提出的 Order。
-- 它能提议续做一个停在半路的 Kernel Line Run（和人敲 `sia resume` 一样）。批准仍然按指纹、仍然要人给，
-  所以没有拦；要不要干脆不让它碰这类 Run，留给决定方定。
+- 它原来能提议续做一个停在半路的 Kernel Line Run（和人敲 `sia resume` 一样）。**决定方定了：看护 Agent 一概不碰
+  Kernel Line 的事。** 现在 `kernel/keeper.py` 里：改 Kernel 的 Run 不续做、不为它起一轮；标着 `kernel-line` 的工作项
+  不关、它的 Order 不批；递给它的材料里，改 Kernel 的 Run 只留一行，指纹和批准的命令不递（细节见 ADR-0026 第 5 条；
+  测试在 `tests/test_keeper.py` 的 `KernelLine` 和 `ApproveOrder`）。
+  它没有命令行，本来也跑不了 `sia approve-kernel`；不递是为了不把“批准只差一条命令”摆在一个读对手文本的实例面前。
 - 同时标了 `project:<名字>` 和 `kernel-line` 的工作项按外部项目走，不进这条 Line。
 
 ## 为什么
