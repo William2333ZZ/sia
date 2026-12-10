@@ -41,7 +41,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import decision, filelock, gates, launcher, merge, order_drafts, version_flow, workflow_host
+from kernel import decision, desks, filelock, gates, launcher, merge, order_drafts, version_flow, workflow_host
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief
 
@@ -194,7 +194,7 @@ def maybe_start(k, cfg, gh, dm, taken) -> dict | None:
         issues = gh.list_issues()
     except ConfigError:
         return None  # GitHub 连不上：这一轮不选，派活进程下一轮再来问
-    approvals = workflow_host.Items(k.kernel_dir).load()
+    approvals = desks.sia(k).items.load()
     if any(i["state"] == "open" and approvals.get(str(i["number"]), {}).get("approved")
            and i["number"] not in taken for i in issues):
         return None  # 有已批准的真实工作项排着（包括被依赖挡住的）：先做它们
@@ -546,7 +546,7 @@ def _op_intake(k, a: dict, op: dict):
         raise workflow_host.OpError("只有选活 Run 能让内核收 Order 草稿")
     once = lambda name, fn: workflow_host._once(k, a, name, fn)  # noqa: E731
     s, _ = settings(workflow_host._raw_config(k))
-    gh, dm = workflow_host.channel(k), workflow_host.decision_maker(k)
+    gh, dm = desks.sia(k).gh, workflow_host.decision_maker(k)
     p = a.setdefault("picking", {})
     drafts = once("drafts", lambda: _read_drafts(Path(a["workspace"]) / "review", s.max_drafts))
     results = p["results"] = [{"draft": d["name"]} for d in drafts]
@@ -710,7 +710,7 @@ def catch_up(k, gh, dm) -> int:
 
 
 def _approve(k, gh, a: dict, n: int, why: str, auto: bool, note: str = "", expect: str | None = None) -> None:
-    workflow_host._approve_and_lock(k, gh, n, why, a["id"], note=note, expect=expect)
+    workflow_host.approve_and_lock(desks.sia(k, gh), n, why, a["id"], note=note, expect=expect)
     if auto:
         k.record.event("order_auto_approved", a["id"], issue=n)
         gh.comment(n, "内核按配置自动批准了这张选活提出的工作项（内容不涉及" + MUST_BE_A_PERSON + "）。")

@@ -62,6 +62,7 @@ FROZEN = (
     "kernel/agents.py",
     "kernel/own_commands.py",
     "kernel/workflow_host.py",
+    "kernel/desks.py",
     "kernel/vendor/",
     # 每 Run 上限与计费、停机开关、派活
     "kernel/limits.py",

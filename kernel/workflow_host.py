@@ -34,7 +34,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from kernel import decision, filelock, github_channel, ownership
+from kernel import decision, desks, filelock, github_channel, ownership
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -86,6 +86,7 @@ def _raw_config(k) -> dict:
 
 
 def channel(k) -> github_channel.GitHubChannel:
+    """SIA 仓库的通道。内核里一律经 desks 拿（ADR-0027）。"""
     return github_channel.from_config(_raw_config(k), k.kernel_dir)
 
 
@@ -174,13 +175,14 @@ class ItemChanged(ConfigError):
     """批准的人看到的那一份，和 GitHub 上此刻的不一样了：不锁定。"""
 
 
-def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None, note: str = "", by: str = "决定方",
-                      expect: str | None = None) -> None:
+def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, note: str = "", by: str = "决定方",
+                     expect: str | None = None) -> None:
     """决定方已经批准：锁定当前内容、记为已批准、标 ready-for-agent。
     批准时写了说明的，先把说明写进正文末尾一节"决定方批准时的说明"再锁定：动手方和把关方只看锁定的正文，
     读不到工作项上的评论（正式运行 #357、#358、#363：说明写在评论里，没到动手方手上）。
     expect：批准的一方筛查时这张单的指纹（keeper.item_digest，ADR-0026）。给了就核对：此刻取到的不是那一份
     就抛 ItemChanged、什么都不锁——锁定的一定是筛查过的那一份。"""
+    k, gh = desk.k, desk.gh
     issue = gh.get_issue(n)
     if expect is not None:
         from kernel import keeper
@@ -189,18 +191,23 @@ def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None, note: str = 
     body = with_note(issue["body"], note, by)
     if body != issue["body"]:
         gh.edit_body(n, body)
-    items = Items(k.kernel_dir)
-    version = items.lock(n, issue["title"], body, why, label_of_project(issue.get("labels")))
-    items.set_approved(n, True)
+    version = desk.items.lock(n, issue["title"], body, why, label_of_project(issue.get("labels")))
+    desk.items.set_approved(n, True)
     k.record.event("item_locked", attempt, issue=n, version=version, reason=why)
     _warn_kernel_reach(k, attempt, n, body, "锁定")
     gh.add_label(n, READY)
     k.record.event("item_approved", attempt, issue=n)
 
 
+def _approve_and_lock(k, gh, n: int, *args, **kw) -> None:
+    """旧入口，只给现有测试用：SIA 那张桌子的 approve_and_lock。"""
+    approve_and_lock(desks.sia(k, gh), n, *args, **kw)
+
+
 def approve(k, numbers: list[int]) -> tuple[bool, str]:
     """决定方的命令 `sia approve N ...`：批准并锁定这些工作项。"""
-    gh = channel(k)
+    desk = desks.sia(k)
+    gh = desk.gh
     lines = []
     for n in numbers:
         issue = gh.get_issue(n)
@@ -208,7 +215,7 @@ def approve(k, numbers: list[int]) -> tuple[bool, str]:
             return False, f"没有批准：#{n} 不存在或已经关闭。"
     for n in numbers:
         gh.remove_label(n, FAILED_LABEL)
-        _approve_and_lock(k, gh, n, "决定方批准", None)
+        approve_and_lock(desk, n, "决定方批准", None)
         lines.append(f"#{n} 已批准并锁定。")
     return True, "\n".join(lines)
 
@@ -223,9 +230,10 @@ def project_problem(k, item: dict) -> str:
     return projects.not_dispatchable(k, item)
 
 
-def lock_problem(k, gh, n: int) -> str:
+def lock_problem(desk: desks.Desk, n: int) -> str:
     """动手方开工前的核对：返回不能开工的原因（大白话），没问题返回空串。"""
-    item = Items(k.kernel_dir).get(n)
+    gh = desk.gh
+    item = desk.items.get(n)
     lock = item.get("lock")
     if not item.get("approved") or not lock:
         return f"任务单 #{n} 还没有经决定方批准并锁定，动手方不开工。"
@@ -325,7 +333,7 @@ def check_before_call(k, a: dict, nxt: dict) -> str:
                 "这不符合分工表（ADR-0008）；内核没有启动，这一项按失败收尾。")
     if nxt["role"] != "implementer" or not c.get("item"):
         return ""
-    return lock_problem(k, channel(k), c["item"]["number"])
+    return lock_problem(desks.of_run(k, a), c["item"]["number"])
 
 
 def _zone(a: dict, role: str) -> Path:
@@ -439,7 +447,7 @@ def _ask(k, a: dict, question: str) -> str:
     item = c.get("item")
     context = f"工作项 #{item['number']}" if item else brief(c["request"], 200)
     role = c["history"][-1].get("role", "")
-    landscape, _ = _landscape(k, a["id"], item["number"] if item else None)
+    landscape, _ = _landscape(desks.of_run(k, a), a["id"], item["number"] if item else None)
     matter = "\n\n".join([
         "问题类别：Run 中途提问（由内核标明）。",
         f"提问的是：{'动手方' if role == 'implementer' else '把关方' if role == 'reviewer' else role}（第 {a['number']} 次 Run）",
@@ -447,7 +455,7 @@ def _ask(k, a: dict, question: str) -> str:
         (f"被问的那张单 #{item['number']} 的正文原文（锁定的内容）：\n{item.get('title', '')}\n\n{item.get('body', '')}"
          if item else f"这次 Run 的需求（没有对应的工作项）：{c['request']}"),
         f"提问的这次 Run：第 {a['number']} 次，{run_state(a)}。",
-        _sources_text(k, item["number"]) if item else "这次 Run 没有对应的工作项，没有来源 Run 和前提。",
+        _sources_text(desks.of_run(k, a), item["number"]) if item else "这次 Run 没有对应的工作项，没有来源 Run 和前提。",
         landscape,
         "以上事实以内核递的为准。"])
     return decision_maker(k).ask(question, context, _key(a, "question", len(c["history"]) - 1), attempt=a,
@@ -466,16 +474,17 @@ def run_state(o: dict | None) -> str:
     return RUN_STATE_PLAIN["running" if unfinished(o) else "landed"]
 
 
-def _landscape(k, source: str | None, exclude: int | None = None) -> tuple[str, dict[int, str]]:
+def _landscape(desk: desks.Desk, source: str | None, exclude: int | None = None) -> tuple[str, dict[int, str]]:
     """给分诊 Agent 的材料（它在沙箱里读不到 GitHub，一律由内核递进去，ADR-0022）：
     进行中的 Run 和它们做的工作项、当前未关闭的工作项（编号、标题、状态）、同一来源 Run 此前提过的后续单。
     返回（文字, {编号: 状态}）。"""
+    k = desk.k
     running = _runs_in_progress(k)
     try:
-        issues = channel(k).list_issues()
+        issues = desk.gh.list_issues()
     except ConfigError as e:
         return running + f"\n\n当前未关闭的工作项：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）", {}
-    items = Items(k.kernel_dir).load()
+    items = desk.items.load()
     busy = {(o.get("item") or {}).get("number") for o in k._attempts() if unfinished(o)}
 
     def state(i: dict) -> str:
@@ -511,18 +520,19 @@ def _runs_in_progress(k) -> str:
     return "\n".join(lines if len(lines) > 1 else lines + ["- （没有）"])
 
 
-def _sources_text(k, n: int) -> str:
+def _sources_text(desk: desks.Desk, n: int) -> str:
     """被问的那张单的来源 Run 和前提（blocked_by）各自的状态。真实提问里常见"前提没换上、这张单被提前派了"，
     没有这一项分诊 Agent 答不出（docs/research/triage-bench-questions.md）。"""
+    k = desk.k
     runs = k._attempts()
     by_id = {o["id"]: o for o in runs}
-    source = filed_by(k).get(n) or Items(k.kernel_dir).get(n).get("source")
+    source = filed_by(k).get(n) or desk.items.get(n).get("source")
     src = by_id.get(source) if source else None
     lines = [f"来源 Run 的状态：#{n} 是第 {src['number']} 次 Run（{source}）提的，那次 {run_state(src)}。" if src else
              f"来源 Run 的状态：#{n} 不是哪次 Run 提的后续单（原始立项），或查不到来源。"]
     try:
-        issue = channel(k).get_issue(n) or {}
-        blockers = [(b, channel(k).get_issue(b)) for b in issue.get("blocked_by") or []]
+        issue = desk.gh.get_issue(n) or {}
+        blockers = [(b, desk.gh.get_issue(b)) for b in issue.get("blocked_by") or []]
     except ConfigError as e:
         return lines[0] + f"\n前提（blocked_by）：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）"
     if not blockers:
@@ -592,10 +602,11 @@ def _trace(k, a: dict, n: int, key: str, what: str, ok: bool | None, note: str) 
     else:
         text = (f"决定方对「{what}」的决定：{verdict or '回答'}\n"
                 + (f"说明：{note}" if note else "说明：（决定方没有写说明）"))
+    desk = desks.of_run(k, a)
     try:
-        channel(k).comment(n, text)
+        desk.gh.comment(n, text)
     except ConfigError as e:
-        todo_add(k, {"op": "comment", "issue": n, "body": text, "attempt": a["id"]}, e)
+        todo_add(desk, {"op": "comment", "issue": n, "body": text, "attempt": a["id"]}, e)
     k.record.event("decision_traced", a["id"], issue=n, by=who, what=what)
 
 
@@ -681,7 +692,8 @@ def _own_project(a: dict) -> tuple[str | None, tuple[str, ...]]:
 
 def _op_submit_spec(k, a, op):
     c = _ctx(a)
-    gh, dm = channel(k), decision_maker(k)
+    desk = desks.of_run(k, a)
+    gh, dm = desk.gh, decision_maker(k)
     spec = op.get("spec") if isinstance(op.get("spec"), dict) else {}
     title, body = _text(spec, "title", 300), _text(spec, "body")
     item = c.get("item")
@@ -691,8 +703,7 @@ def _op_submit_spec(k, a, op):
     ok, note = dm.approve("规格", f"#{n} {title}\n\n{body}", _key(a, "spec"), issue=n)
     _once(k, a, "trace", lambda: _trace(k, a, n, _key(a, "spec"), f"规格 #{n}", ok, note))
     if ok:
-        items = Items(k.kernel_dir)
-        version = items.lock(n, title, body, "决定方批准规格", _own_project(a)[0])
+        version = desk.items.lock(n, title, body, "决定方批准规格", _own_project(a)[0])
         k.record.event("item_locked", a["id"], issue=n, version=version, reason="决定方批准规格")
     return ok, {"issue": n, "approved": ok, "note": note}, \
         (f"规格 #{n} 经决定方批准，已锁定。" + (f"决定方的说明：{note}" if (note or "").strip() else "")
@@ -700,7 +711,8 @@ def _op_submit_spec(k, a, op):
 
 
 def _op_submit_tickets(k, a, op):
-    gh, dm = channel(k), decision_maker(k)
+    desk = desks.of_run(k, a)
+    gh, dm = desk.gh, decision_maker(k)
     parent = _number(op, "parent")
     tickets = op.get("tickets")
     if not isinstance(tickets, list) or not tickets or len(tickets) > 50:
@@ -728,7 +740,7 @@ def _op_submit_tickets(k, a, op):
     _once(k, a, "trace", lambda: _trace(k, a, parent, _key(a, "tickets"), f"规格 #{parent} 拆出的任务单", ok, note))
     if ok:
         for key, *_ in plan:
-            _approve_and_lock(k, gh, keys[key], "决定方批准任务单", a["id"])
+            approve_and_lock(desk, keys[key], "决定方批准任务单", a["id"])
     return ok, {"issues": keys, "approved": ok, "note": note}, \
         (f"任务单 {listing.replace(chr(10), '、')} 经决定方批准，已锁定。"
          + (f"决定方的说明：{note}" if (note or "").strip() else "") if ok
@@ -737,13 +749,14 @@ def _op_submit_tickets(k, a, op):
 
 def _op_amend(k, a, op):
     c = _ctx(a)
-    gh, dm = channel(k), decision_maker(k)
+    desk = desks.of_run(k, a)
+    gh, dm = desk.gh, decision_maker(k)
     n = _number(op, "issue")
     body = _text(op, "body")
     reason = op.get("reason")
     if not c.get("item") or c["item"]["number"] != n:
         raise OpError(f"只能修改正在做的这一项的锁定内容，#{n} 不是")
-    if not Items(k.kernel_dir).get(n).get("lock"):
+    if not desk.items.get(n).get("lock"):
         raise OpError(f"#{n} 没有锁定，不需要走修改流程")
     if not isinstance(reason, str) or not reason.strip():
         k.record.event("amend_refused", a["id"], issue=n, why="没有理由")
@@ -757,7 +770,7 @@ def _op_amend(k, a, op):
     body = with_note(body, note)  # 决定方批准修改时的说明也成为任务单的一部分（正式运行 a-0157 / #363）
     gh.edit_body(n, body)
     gh.comment(n, f"锁定后修改，理由：{reason}（已经决定方重新批准）")
-    version = Items(k.kernel_dir).lock(n, gh.get_issue(n)["title"], body, reason)
+    version = desk.items.lock(n, gh.get_issue(n)["title"], body, reason)
     k.record.event("item_locked", a["id"], issue=n, version=version, reason=reason)
     _warn_kernel_reach(k, a["id"], n, body, "重新锁定")
     if c.get("item") and c["item"]["number"] == n:
@@ -770,19 +783,21 @@ def _op_amend(k, a, op):
 
 
 def _op_file_issue(k, a, op):
-    n = channel(k).create_issue(_text(op, "title", 300), _text(op, "body"), labels=("needs-triage", *_own_project(a)[1]))
+    desk = desks.of_run(k, a)
+    n = desk.gh.create_issue(_text(op, "title", 300), _text(op, "body"), labels=("needs-triage", *_own_project(a)[1]))
     if a.get("phase", "work") == "work":  # 防砖化检查做题时提的不算
-        Items(k.kernel_dir).set_source(n, a["id"])  # 这次 Run 结束（换上）之前不派它（#100）
+        desk.items.set_source(n, a["id"])  # 这次 Run 结束（换上）之前不派它（#100）
         warn = kernel_reach(_text(op, "body"))
         if warn:
-            _once(k, a, "reach", lambda: channel(k).comment(n, f"内核提醒：{warn}。SIA 的实例改不了也读不到这些，"
-                                                            "批准前请决定方看一眼（只提醒，内核不改这张单）。"))
+            _once(k, a, "reach", lambda: desk.gh.comment(n, f"内核提醒：{warn}。SIA 的实例改不了也读不到这些，"
+                                                          "批准前请决定方看一眼（只提醒，内核不改这张单）。"))
             _warn_kernel_reach(k, a["id"], n, _text(op, "body"), "提出后续单")
     return True, {"issue": n}, f"已提交 #{n}，等待分诊。"
 
 
 def _op_suggest_label(k, a, op):
-    gh = channel(k)
+    desk = desks.of_run(k, a)
+    gh = desk.gh
     n = _number(op, "issue")
     label, note = op.get("label"), str(op.get("note") or "")[:2000]
     if label not in TRIAGE_LABELS:
@@ -795,10 +810,10 @@ def _op_suggest_label(k, a, op):
         # 第一级闸门期间，改成 ready-for-agent 必须经决定方批准（或分诊 Agent 代批，ADR-0022）。
         key = _key(a, "label")
         issue = gh.get_issue(n) or {}
-        source = filed_by(k).get(n) or Items(k.kernel_dir).get(n).get("source")
+        source = filed_by(k).get(n) or desk.items.get(n).get("source")
         mine = source == a["id"]
         src = next((o for o in k._attempts() if o["id"] == source), None)
-        landscape, open_items = _landscape(k, source, n)
+        landscape, open_items = _landscape(desk, source, n)
         touched = kernel_paths(note)
         reach = kernel_reach(issue.get("body", ""))  # #379：正文要求改受保护路径或读内核源码的，提醒决定方
         matter = "\n\n".join([
@@ -822,7 +837,7 @@ def _op_suggest_label(k, a, op):
         if applied:
             dm = decision_maker(k)
             by = "分诊 Agent（代决定方）" if hasattr(dm, "decided_by") and dm.decided_by(key) == "triage" else "决定方"
-            _approve_and_lock(k, gh, n, "决定方批准分诊建议", a["id"], note=dm_note, by=by)
+            approve_and_lock(desk, n, "决定方批准分诊建议", a["id"], note=dm_note, by=by)
         else:
             k.record.event("label_rejected", a["id"], issue=n, label=label, note=dm_note)
             _settle_rejected(k, a, n, key)
@@ -841,7 +856,8 @@ def _settle_rejected(k, a: dict, n: int, key: str) -> None:
     if not rec or (rec.get("final") or {}).get("by") != "triage":
         return
     p = rec.get("proposal") or {}
-    gh = channel(k)
+    desk = desks.of_run(k, a)
+    gh = desk.gh
     if p.get("reject_kind") == "close":
         _once(k, a, "close", lambda: gh.close(n, ""))
     elif p.get("decision") == "merge":
@@ -852,8 +868,8 @@ def _settle_rejected(k, a: dict, n: int, key: str) -> None:
             body = f"{target['body']}\n\n---\n并入 #{n}（分诊 Agent，{p.get('rule', '')}）：{mine.get('title', '')}\n\n" \
                    f"{mine.get('body', '')}"
             gh.edit_body(into, body)
-            if Items(k.kernel_dir).get(into).get("lock"):
-                version = Items(k.kernel_dir).lock(into, target["title"], body, f"并入 #{n}")
+            if desk.items.get(into).get("lock"):
+                version = desk.items.lock(into, target["title"], body, f"并入 #{n}")
                 k.record.event("item_locked", a["id"], issue=into, version=version, reason=f"并入 #{n}")
             return True
         _once(k, a, "merge", merge)
@@ -1028,10 +1044,10 @@ def done_gate(k, a: dict) -> str:
 # ====================================================================== 持续运行
 
 
-def next_item(k, gh, taken=()) -> dict | None:
+def take_next(desk: desks.Desk, taken=()) -> dict | None:
     """下一项可做的工作：已批准、已锁定、还开着、没失败过、挡着它的都已关闭；取编号最小的。
     taken：已经有尝试在做（或停在半路）的工作项，不再拿（并行时，ADR-0016）。"""
-    store = Items(k.kernel_dir)
+    k, gh, store = desk.k, desk.gh, desk.items
     items = store.load()
     issues = gh.list_issues()
     # 已批准、但已经不开着的（做完关掉的、决定方手动关掉的）：撤下批准，排队里不再列它（#100 一批）。
@@ -1047,7 +1063,7 @@ def next_item(k, gh, taken=()) -> dict | None:
         rec = items.get(str(issue["number"]), {})
         if issue["state"] != "open" or not rec.get("approved") or not rec.get("lock"):
             continue
-        if source_waiting(k, issue["number"], rec, filed):
+        if source_holds(desk, issue["number"], rec, filed):
             continue
         if FAILED_LABEL in issue["labels"]:
             continue
@@ -1063,6 +1079,11 @@ def next_item(k, gh, taken=()) -> dict | None:
             out["project"] = item_project
         return out
     return None
+
+
+def next_item(k, gh, taken=()) -> dict | None:
+    """旧入口，只给现有测试用：SIA 那张桌子的 take_next。"""
+    return take_next(desks.sia(k, gh), taken)
 
 
 def unfinished(a: dict) -> bool:
@@ -1120,24 +1141,30 @@ def source_state(k, n: int, rec: dict, filed: dict | None = None) -> tuple[str, 
     return "waiting", a
 
 
-def source_waiting(k, n: int, rec: dict, filed: dict | None = None) -> bool:
+def source_holds(desk: desks.Desk, n: int, rec: dict, filed: dict | None = None) -> bool:
     """来源 Run 还没结束：不派。没换上：撤下批准并注明，告诉决定方。"""
+    k = desk.k
     state, a = source_state(k, n, rec, filed)
     if state == "waiting":
         return True
     if state == "missed" and _approved_after_end(k, rec, a["id"]):
         return False  # 决定方是在那次 Run 已经没成之后批准的：明知如此，不撤
     if state == "missed":
-        Items(k.kernel_dir).set_approved(n, False)
+        desk.items.set_approved(n, False)
         why = f"它依赖的那一版没有换上（提出它的第 {a['number']} 次 Run {STATUS_PLAIN_SHORT.get(a['status'], a['status'])}）"
         k.record.event("approval_withdrawn", a["id"], issue=n, why=why)
         try:
-            channel(k).comment(n, f"内核撤下了 #{n} 的批准：{why}。要做的话请重新批准。")
+            desk.gh.comment(n, f"内核撤下了 #{n} 的批准：{why}。要做的话请重新批准。")
         except ConfigError:
             pass
         decision_maker(k).report(f"#{n} 的批准已撤下：{why}。要做的话请重新批准（`sia approve {n}`）。")
         return True
     return False
+
+
+def source_waiting(k, n: int, rec: dict, filed: dict | None = None) -> bool:
+    """旧入口，只给现有测试用：SIA 那张桌子的 source_holds。"""
+    return source_holds(desks.sia(k), n, rec, filed)
 
 
 STATUS_PLAIN_SHORT = {"failed": "失败了", "abandoned": "被放弃了"}
@@ -1173,24 +1200,24 @@ def settle_item(k, a: dict, text: str) -> str:
     item = a.get("item")
     if not item or a["status"] not in ("succeeded", "failed"):
         return ""
-    n = item["number"]
+    n, desk = item["number"], desks.of_run(k, a)
     if a["status"] == "succeeded":
         try:
-            channel(k).close(n, f"SIA 完成了这一项（{a['id']}）：{a['reason']}")
+            desk.gh.close(n, f"SIA 完成了这一项（{a['id']}）：{a['reason']}")
         except ConfigError as e:
             # 重试过了还关不掉：撤下批准，免得下一轮又把做完的这项拿来重做；记进待补做清单，SIA 自己补关。
-            Items(k.kernel_dir).set_approved(n, False)
+            desk.items.set_approved(n, False)
             k.record.event("settle_failed", a["id"], issue=n, error=brief(str(e), 300))
-            todo_add(k, {"op": "close", "issue": n, "attempt": a["id"]}, e)
+            todo_add(desk, {"op": "close", "issue": n, "attempt": a["id"]}, e)
             return f"\n#{n} 已经做完，但 GitHub 暂时没能关掉它（已撤下批准；SIA 会自己补关）：{e}"
         return f"\n已关闭 #{n}。"
-    Items(k.kernel_dir).set_approved(n, False)
+    desk.items.set_approved(n, False)
     try:
-        channel(k).add_label(n, FAILED_LABEL)
+        desk.gh.add_label(n, FAILED_LABEL)
         labelled = ""
     except ConfigError as e:
         k.record.event("settle_failed", a["id"], issue=n, error=brief(str(e), 300))
-        todo_add(k, {"op": "add_label", "issue": n, "label": FAILED_LABEL, "attempt": a["id"]}, e)
+        todo_add(desk, {"op": "add_label", "issue": n, "label": FAILED_LABEL, "attempt": a["id"]}, e)
         labelled = f"（GitHub 暂时没能加上 {FAILED_LABEL} 标签，SIA 会自己补上）"
     decision_maker(k).report(f"#{n} 没有做成，已撤下批准，等你决定是否重新批准。{labelled}\n\n{text}")
     return f"\n#{n} 没有做成，已撤下批准。{labelled}"
@@ -1199,37 +1226,33 @@ def settle_item(k, a: dict, text: str) -> str:
 # ====================================================================== 收尾时没做成的 GitHub 写操作：待补做清单（ADR-0021）
 
 
-def _todo_file(k) -> Path:
-    return k.kernel_dir / "state" / "github-todo.json"
-
-
-def todo_list(k) -> list[dict]:
+def todo_list(desk: desks.Desk) -> list[dict]:
     try:
-        data = json.loads(_todo_file(k).read_text())
+        data = json.loads(desk.todo_file.read_text())
     except (OSError, ValueError):
         return []
     return data if isinstance(data, list) else []
 
 
-def todo_add(k, entry: dict, error: Exception) -> None:
-    f = _todo_file(k)
+def todo_add(desk: desks.Desk, entry: dict, error: Exception) -> None:
+    f = desk.todo_file
     f.parent.mkdir(parents=True, exist_ok=True)
     with filelock.hold(f.with_suffix(".lock")):
-        filelock.replace_text(f, json.dumps(todo_list(k) + [{**entry, "error": brief(str(error), 300)}],
+        filelock.replace_text(f, json.dumps(todo_list(desk) + [{**entry, "error": brief(str(error), 300)}],
                                             ensure_ascii=False))
-    k.record.event("github_todo_added", entry.get("attempt"), **{x: y for x, y in entry.items() if x != "attempt"})
+    desk.k.record.event("github_todo_added", entry.get("attempt"), **{x: y for x, y in entry.items() if x != "attempt"})
 
 
-def catch_up(k) -> int:
+def catch_up(desk: desks.Desk) -> int:
     """把待补做清单里的 GitHub 写操作再做一遍，做成的拿掉。返回还剩几件。派活进程每一轮调用。"""
-    f = _todo_file(k)
-    if not todo_list(k):
+    f = desk.todo_file
+    if not todo_list(desk):
         return 0
     with filelock.hold(f.with_suffix(".lock")):
         left = []
-        for t in todo_list(k):
+        for t in todo_list(desk):
             try:
-                gh = channel(k)
+                gh = desk.gh
                 issue = gh.get_issue(t["issue"])
                 if t["op"] == "close" and issue and issue["state"] != "closed":
                     gh.close(t["issue"], f"SIA 完成了这一项（{t.get('attempt')}），补关。")
@@ -1240,13 +1263,13 @@ def catch_up(k) -> int:
             except ConfigError as e:
                 left.append({**t, "error": brief(str(e), 300)})
                 continue
-            k.record.event("github_todo_done", t.get("attempt"), op=t["op"], issue=t["issue"])
+            desk.k.record.event("github_todo_done", t.get("attempt"), op=t["op"], issue=t["issue"])
         filelock.replace_text(f, json.dumps(left, ensure_ascii=False))
     return len(left)
 
 
-def todo_text(k) -> str:
-    left = todo_list(k)
+def todo_text(desk: desks.Desk) -> str:
+    left = todo_list(desk)
     if not left:
         return ""
     plain = {"close": "关单", "comment": "留言"}
@@ -1258,7 +1281,7 @@ def serve(k) -> tuple[int, str]:
     from kernel import supervisor as S  # 避免循环导入
     try:
         cfg, adapter = k._config()
-        gh, dm = channel(k), decision_maker(k)
+        gh, dm = desks.sia(k).gh, decision_maker(k)
         k._lock()
     except (ConfigError, S.Refused) as e:
         k.record.event("start_refused", None, request="持续运行", reason=str(e))
@@ -1266,13 +1289,13 @@ def serve(k) -> tuple[int, str]:
     done, failed = [], []
     k.record.event("serve_started", None)
     while True:
-        catch_up(k)  # 收尾时没做成的 GitHub 写操作，补成为止（ADR-0021）
+        catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作，补成为止（ADR-0021）
         try:
             k._preflight(cfg)
         except S.Refused as e:
             return S.EXIT_REFUSED, str(e)
         try:
-            item = next_item(k, gh)
+            item = take_next(desks.sia(k, gh))
         except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）
             so_far = ([("这一轮完成：" + "、".join(f"#{n}" for n in done))] if done else []) + \
                      ([("这一轮没做成：" + "、".join(f"#{n}" for n in failed))] if failed else [])

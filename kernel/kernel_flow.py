@@ -945,8 +945,8 @@ def _push_branch(k, a: dict, st: Settings, base: Path, cand: Path, gh) -> str:
 def _open_pr(k, a: dict, st: Settings, base: Path, cand: Path, summary: str) -> None:
     if not _publishing(k, st):
         return
-    from kernel import workflow_host
-    gh = workflow_host.channel(k)
+    from kernel import desks
+    gh = desks.sia(k).gh
     line = a["kernel_line"]
     head = _push_branch(k, a, st, base, cand, gh)
     if not head:
@@ -974,8 +974,8 @@ def _pending_summary(k, a: dict) -> str:
 def _merge_pr(k, a: dict, st: Settings, base: Path, cand: Path, note: str) -> None:
     if not _publishing(k, st):
         return
-    from kernel import workflow_host
-    gh = workflow_host.channel(k)
+    from kernel import desks
+    gh = desks.sia(k).gh
     line = a["kernel_line"]
     if line.get("merged"):
         return
@@ -1005,8 +1005,8 @@ def _close_pr(k, a: dict, why: str) -> None:
     if not line.get("pr") or line.get("merged"):
         return
     try:
-        from kernel import workflow_host
-        workflow_host.channel(k).close_pr(line["pr"], f"没有换上：{why}")
+        from kernel import desks
+        desks.sia(k).gh.close_pr(line["pr"], f"没有换上：{why}")
     except (ConfigError, KeyError) as e:
         k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))
 

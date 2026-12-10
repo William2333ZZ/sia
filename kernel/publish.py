@@ -235,11 +235,11 @@ class _Publisher:
     """一轮发布：开头取一次远端的分支情况，之后按自己推上去的记着（主线分支只有内核写）。"""
 
     def __init__(self, k, cfg: Settings, p, ledger: dict) -> None:
-        from kernel import workflow_host
+        from kernel import desks
         self.k, self.cfg, self.p = k, cfg, p
         self.ledger = json.loads(json.dumps(ledger))
         _init_repo(p.repo)
-        self.gh = workflow_host.channel(k)
+        self.gh = desks.sia(k).gh
         self.url, self.auth = self.gh.git_remote()
         self.kernel_tree = _snapshot(p.repo, ownership.KERNEL_SOURCE, _kernel_files())
         self.live = self._fetch(cfg.branch)

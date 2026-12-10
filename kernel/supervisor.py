@@ -44,7 +44,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, claude_login, login_check, decision, filelock, launcher, limits, publish, version_flow, workflow_host, plan_usage
+from kernel import agents, claude_login, login_check, decision, desks, filelock, launcher, limits, publish, version_flow, workflow_host, plan_usage
 from kernel import keeper, picking
 from kernel.records import now as records_now
 from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
@@ -401,17 +401,18 @@ class Kernel:
             if rec["kind"] != "approval" or not rec.get("issue"):
                 raise Refused(f"第 {number} 件是对提问的回答，已经交给实例用了，改判不了；"
                               "要改方向请在那张工作项上另提要求。")
-            n, gh = rec["issue"], workflow_host.channel(self)
+            n, desk = rec["issue"], desks.sia(self)
+            gh = desk.gh
             issue = gh.get_issue(n)
             if rec["final"]["decision"] == "approve":
-                workflow_host.Items(self.kernel_dir).set_approved(n, False)
+                desk.items.set_approved(n, False)
                 gh.remove_label(n, workflow_host.READY)
                 gh.comment(n, f"决定方改判：撤下分诊 Agent 的批准。原因：{text}")
                 done = f"#{n} 的批准已撤下。"
             else:
                 if issue is None or issue["state"] != "open":
                     raise Refused(f"#{n} 已经关掉了：请先在 GitHub 上重开它，再用 `sia approve {n}` 批准。")
-                workflow_host._approve_and_lock(self, gh, n, "决定方改判分诊 Agent 的不批", rec["attempt"], note=text)
+                workflow_host.approve_and_lock(desk, n, "决定方改判分诊 Agent 的不批", rec["attempt"], note=text)
                 gh.comment(n, f"决定方改判：批准（分诊 Agent 原来不批）。原因：{text}")
                 done = f"#{n} 已批准并锁定。"
         except (limits.ConfigError, Refused) as e:
@@ -605,7 +606,7 @@ class Kernel:
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
         text = summary_text(attempts)
         plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
-        head = "\n".join(x for x in (queue, self._gates_text(), workflow_host.todo_text(self), plan) if x)
+        head = "\n".join(x for x in (queue, self._gates_text(), workflow_host.todo_text(desks.sia(self)), plan) if x)
         if head:
             text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # 放在开头的总数后面
         unpublished = publish.pending_text(self)
@@ -654,7 +655,7 @@ class Kernel:
         # 有尝试在做、停着或已经做成的，不算排队（做成的 issue 已关掉，但批准记录还在）。
         taken = {a["item"]["number"] for a in attempts if a.get("item")
                  and (workflow_host.unfinished(a) or a["status"] == "succeeded")}
-        items = workflow_host.Items(self.kernel_dir).load()
+        items = desks.sia(self).items.load()
         queued, held = [], []
         filed = workflow_host.filed_by(self)
         for n, item in sorted(items.items(), key=lambda kv: int(kv[0])):
