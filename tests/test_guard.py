@@ -550,6 +550,39 @@ class Shell(unittest.TestCase):
         self.assertEqual(self.home.started(), [])
         self.assertEqual(self.home.events("guard_rolled_back"), [])
 
+    def test_what_is_said_and_recorded_matches_what_happened_when_the_restart_is_called_off(self):
+        # 第七轮审查：退回做了、重启被叫停，告警却还说“已重新启动派活”。话和状态都按实际结果来。
+        from guard import __main__ as shell
+        self.seed()
+        self.home.set_current("k2", "k1")
+        self.home.event("dispatcher_reexec", ago=600, kernel="k2", why="rolling")
+        beat = self.home.kernel / "state" / "dispatcher-heartbeat"
+        beat.write_text("")
+        os.utime(beat, (time.time() - 3600, time.time() - 3600))
+        p = shell.Paths(self.home.path)
+        real = shell.apply_rollback
+
+        def rollback_then_someone_stops(paths, action):
+            done = real(paths, action)
+            p.stopped.write_text("{}")                                    # 退回之后、重启之前，人停了机
+            return done
+        shell.apply_rollback = rollback_then_someone_stops
+        self.addCleanup(setattr, shell, "apply_rollback", real)
+        for _ in range(4):
+            self.assertEqual(shell.cmd_tick(p), 0)
+            if self.home.current()["current"] == "k1":
+                break
+            p.stopped.unlink(missing_ok=True)
+        self.assertEqual(self.home.current()["current"], "k1")           # 退回是真的
+        self.assertEqual(self.home.started(), [])                         # 派活没有启动
+        alert = (self.home.kernel / "guard" / "ALERT.md").read_text()
+        self.assertIn("派活**没有**重新启动", alert)
+        self.assertNotIn("并从它重新启动了派活", alert)
+        self.assertIn("resume", alert)
+        tripped = json.loads(p.state.read_text())["tripped"]
+        self.assertEqual(tripped["kernel"], "k2")
+        self.assertIs(tripped["restarted"], False)
+
     def test_a_dispatcher_started_just_as_someone_stops_is_ended_again(self):
         # 复核标记和真的启动派活之间还有一小段：启动之后立刻再看一次，有标记就把刚启动的结束掉。
         from guard import __main__ as shell

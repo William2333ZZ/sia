@@ -626,24 +626,29 @@ def _all_pids(lib) -> list[int]:
     return [pid for pid in buf[:max(n, 0)] if pid > 0]
 
 
-def _environ_of(lib, pid: int, buf) -> list[bytes] | None:
-    """一个进程的环境（读不了返回 None）。直接问系统（sysctl KERN_PROCARGS2），不起 ps：一次几十微秒。"""
+def _carries(lib, pid: int, buf, want: bytes) -> bool:
+    """这个进程带不带记号 want（b"SIA_KCHECK=…"）。直接问系统（sysctl KERN_PROCARGS2），不起 ps：一次几十微秒。
+    系统给的是一整块：参数个数、可执行文件路径、填充、各个参数、各个环境变量，都用 NUL 隔开。
+    这里**不去分哪段是参数、哪段是环境**（空串参数和填充分不清，分错一项就会漏掉记号——第七轮审查）：
+    整块里有一项正好等于记号就算。记号是每次随机的 32 位十六进制，只有这条检查命令的子孙知道，
+    所以“参数里写着它”的也只会是它们自己。读不了（进程没了、不是我们的）算不带。
+
+    **看不见的一类（实测，2026-12-10）：系统自带的程序。** 进程跑的是苹果签名的程序（/bin/sh、/bin/sleep，
+    连它们的拷贝也是）时，系统不把环境给出来，这里和 `ps -E` 都看不到记号。带着记号的进程只要换成这样的
+    程序（exec），记号这条路就认不到它了；它还在父子、进程组的认法里，两次 fork 之后就都认不到。"""
     import ctypes
-    import struct
     size = ctypes.c_size_t(len(buf))
     if lib.sysctl((ctypes.c_int * 3)(1, 49, pid), 3, buf, ctypes.byref(size), None, 0) != 0 or size.value < 4:
-        return None
-    raw = buf.raw[:size.value]
-    argc = struct.unpack("i", raw[:4])[0]
-    rest = raw[4:]
-    rest = rest[max(rest.find(b"\0"), 0):].lstrip(b"\0")  # 跳过可执行文件的路径和后面的填充
-    return rest.split(b"\0")[max(argc, 0):]               # 跳过命令行参数：参数里写着记号的不算
+        return False
+    return want in buf.raw[4:size.value].split(b"\0")
 
 
 def _watch_marked(token: str, seconds: float) -> set[int] | None:
-    """清理之后的“事后发现”：在 seconds 这段时间里不停地直接看进程表，环境里带着这次记号的进程，
+    """清理之后的“事后发现”：在 seconds 这段时间里不停地直接看进程表，带着这次记号的进程，
     看到一个记一个、当场结束一个。返回看到过的进程号；这台系统上做不了（不是 macOS）返回 None。
-    比 ps 快两个数量级（ps 看一遍几十毫秒，每几十毫秒就换一个进程号的，ps 根本看不见——实测）。
+    每一轮都把所有进程重新读一遍，不记“看过、没记号”的：同一个进程号可能换了程序（exec 会换环境），
+    也可能已经是另一个进程。
+    比 ps 快得多（ps 看一遍几十毫秒，每几十毫秒就换一个进程号的，ps 根本看不见——实测）。
     仍然不是保证：把环境清空的看不见；每次都恰好躲在两次看之间的也看不见。"""
     import ctypes
     try:
@@ -651,24 +656,18 @@ def _watch_marked(token: str, seconds: float) -> set[int] | None:
         buf = ctypes.create_string_buffer(1 << 20)
         want, me = f"{MARK}={token}".encode(), os.getpid()
         seen: set[int] = set()
-        clean: set[int] = set()  # 看过、没带记号的：不再看第二遍（进程的环境启动之后不会变）
         deadline = time.monotonic() + seconds
         while True:
             for pid in _all_pids(lib):
-                if pid in clean or pid == me:
-                    continue
-                env = _environ_of(lib, pid, buf)
-                if env is not None and want in env:
+                if pid != me and _carries(lib, pid, buf, want):
                     seen.add(pid)
                     try:
                         os.kill(pid, signal.SIGKILL)
                     except (ProcessLookupError, PermissionError):
                         pass
-                elif env is not None:
-                    clean.add(pid)
             if time.monotonic() >= deadline:
                 return seen
-            time.sleep(0.005)
+            time.sleep(0.002)
     except (OSError, AttributeError, ValueError, TypeError):
         return None
 

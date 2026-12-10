@@ -270,31 +270,37 @@ def cmd_tick(p: Paths) -> int:
                 _say(p, text)
             state = {}
         state, actions = logic.tick(state, observe(p, now), now, _config(p))
-        rolled = True
+        # 按实际结果说话、按实际结果记：did_roll 是真的退回了没有，restarted 是派活真的启动了没有。
+        go, did_roll, restarted = True, False, None
         for a in actions:
             if a["do"] == "log":
                 _say(p, a["text"])
-
-            elif a["do"] in ("rollback", "restart_dispatcher") and p.stopped.exists():
-                # 动手之前再看一次“已停”标记：这次检查开始之后有人停了机（stop 等不到这把锁也照停）。
-                # 有标记就不退回、不重启；这次的判断作废，下一次按“已停”重新来。
-                _say(p, "这次检查开始之后有人停了机（“已停”标记在）：不退回、不重启派活")
-                rolled = False
+            elif not go:
+                continue  # 没退回成（或者还没退回就看到有人停了机）：后面的都不做；下一次按新的情况重新判断
             elif a["do"] == "rollback":
-                rolled = apply_rollback(p, a)
-                _say(p, f"回退：{a['from']} → {a['to']}（{a['why']}）" if rolled
+                if p.stopped.exists():
+                    # 动手之前再看一次“已停”标记：这次检查开始之后有人停了机（stop 等不到这把锁也照停）。
+                    _say(p, "这次检查开始之后有人停了机（“已停”标记在）：不退回、不重启派活")
+                    go = False
+                    continue
+                go = did_roll = apply_rollback(p, a)
+                _say(p, f"回退：{a['from']} → {a['to']}（{a['why']}）" if go
                      else f"没有回退：当前那份已经不是 {a['from']}，有人刚换过")
-            elif not rolled:
-                continue  # 没回退成，后面的重启和通知都不做；下一次按新的情况重新判断
             elif a["do"] == "restart_dispatcher":
-                if apply_restart(p, a["kernel"]):
-                    _say(p, f"从 {a['kernel']} 重新启动了派活")
+                if p.stopped.exists():
+                    restarted = False
+                    _say(p, "已经退回了，但有人停了机（“已停”标记在）：不重启派活")
                 else:
-                    _say(p, "刚把派活启动起来就看到“已停”标记（有人停了机）：把它结束了，不重启")
+                    restarted = apply_restart(p, a["kernel"])
+                    _say(p, f"从 {a['kernel']} 重新启动了派活" if restarted
+                         else "刚把派活启动起来就看到“已停”标记（有人停了机）：把它结束了，不重启")
             elif a["do"] == "alert":
-                apply_alert(p, a["text"])
-                _say(p, a["text"])
-        if rolled:
+                text = a["if_not_restarted"] if restarted is False and a.get("if_not_restarted") else a["text"]
+                apply_alert(p, text)
+                _say(p, text)
+        if go:
+            if did_roll and restarted is False and isinstance(state.get("tripped"), dict):
+                state["tripped"] = {**state["tripped"], "restarted": False}  # 退回是真的，重启没有发生
             _write(p.state, state)
     return 0
 

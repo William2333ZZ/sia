@@ -116,10 +116,13 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
         actions.append({"do": "rollback", "from": current, "to": fallback, "why": why})
         if restart:
             actions.append({"do": "restart_dispatcher", "kernel": fallback})
-        actions.append({"do": "alert", "text": (
-            f"试用期里的 Kernel {current} 出事了：{why}。看护程序已经把当前那份指回 {fallback}"
-            + ("，并从它重新启动了派活" if restart else "（派活本来就没在跑，没有启动）")
-            + f"。{current} 开工的 Run 没有动；请人看一下它为什么坏，再决定要不要撤掉那次合并。")})
+        head = f"试用期里的 Kernel {current} 出事了：{why}。看护程序已经把当前那份指回 {fallback}"
+        tail = f"。{current} 开工的 Run 没有动；请人看一下它为什么坏，再决定要不要撤掉那次合并。"
+        # 话在动手之前拼好，所以两种结果各备一句：薄壳按实际有没有启动成来选（if_not_restarted）。
+        actions.append({"do": "alert",
+                        "text": head + ("，并从它重新启动了派活" if restart else "（派活本来就没在跑，没有启动）") + tail,
+                        "if_not_restarted": head + "；派活**没有**重新启动：有人停了机（“已停”标记在），"
+                                                   "恢复看护要运行 guard resume" + tail})
         state.update(seen=fallback, probation=None, tripped={"kernel": current, "at": now, "why": why})
         return state, actions
     elapsed = now - p["since"]

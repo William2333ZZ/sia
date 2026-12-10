@@ -368,6 +368,17 @@ class FileShape(Case):
         self.assertEqual(self.gate(), [])
         write(self.cand, {"tests/test_new.py": "x = 1  # " + "." * 160 + "\n"})
         self.assertRejected("太长")
+        # 余量按实际的前缀给：差异行前面只有一个 “+”，不是六格的行号（第七轮审查：165 格的行能过）
+        cap = kernel_line.MAX_REVIEW_LINE_CHARS
+        for n, ok in ((cap, True), (cap + 1, False), (cap + 5, False)):
+            with self.subTest(n=n):
+                write(self.cand, {"tests/test_new.py": "x = '" + "y" * (n - 6) + "'\n"})
+                self.assertEqual(self.gate() == [], ok, self.gate())
+        (self.cand / "tests/test_new.py").unlink()
+        for n, ok in ((cap, True), (cap + 1, False)):
+            with self.subTest(edited=n):
+                self.edit_query("\n\nY = '" + "y" * (n - 6) + "'\n")
+                self.assertEqual(self.gate() == [], ok, self.gate())
 
     def test_the_whole_edited_file_is_shown_with_line_numbers(self):
         self.edit_query("\n\ndef one():\n    return 1\n")

@@ -826,6 +826,41 @@ class PureParts(unittest.TestCase):
                                             lambda: 999.0, {"PATH": "/usr/bin:/bin"})
         self.assertEqual((kind, code, left), ("finished", 0, 0))
 
+    def test_the_watch_sees_the_mark_whatever_the_command_line_looks_like(self):
+        # 第七轮审查：argv[0] 是空串时，原来的解析多跳一项，正好吃掉排在环境第一项的记号，还把它记成“看过、没记号”。
+        import time
+        if kernel_flow._watch_marked("probe", 0.0) is None:
+            self.skipTest("这台系统上不能直接看进程表")
+        token = "t" + os.urandom(8).hex()
+        mark = f"{kernel_flow.MARK}={token}"
+        shapes = {"argv[0] 是空串、记号在环境第一项": ([""], {kernel_flow.MARK: token, "A": "1"}),
+                  "参数全是空串": (["", "", ""], {"A": "1", kernel_flow.MARK: token}),
+                  "平常的样子": (["sleep"], {"A": "1", kernel_flow.MARK: token}),
+                  "没有记号": (["sleep"], {"A": "1"}),
+                  "别的记号": (["sleep"], {kernel_flow.MARK: token + "x"})}
+        import sys
+        procs = {}
+        nap = "import time; time.sleep(60)"
+        for name, (argv0, env) in shapes.items():
+            # 用我们自己的解释器：系统自带的程序（/bin/sh、/bin/sleep）的环境系统不给看，见 _carries 的说明
+            argv = [sys.executable, "-c", nap] if argv0 == ["sleep"] else ["", "-c", nap, *argv0[1:]]
+            procs[name] = subprocess.Popen(argv, executable=sys.executable, env=env)
+        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in procs.values() if p.poll() is None])
+        time.sleep(0.3)
+        seen = kernel_flow._watch_marked(token, 0.5)
+        marked = {name for name, p in procs.items() if p.pid in seen}
+        self.assertEqual(marked, {"argv[0] 是空串、记号在环境第一项", "参数全是空串", "平常的样子"})
+        for name in marked:
+            self.assertIsNotNone(procs[name].wait(timeout=5))            # 看到就结束
+        self.assertIsNone(procs["没有记号"].poll())
+        self.assertIsNone(procs["别的记号"].poll())
+        # 每一轮都重新读：先没带记号、后来（换了程序）带上记号的同一个进程号，也看得见
+        swap = ("import os, sys, time; time.sleep(0.4); "
+                f"os.execve(sys.executable, [sys.executable, '-c', {nap!r}], {{{kernel_flow.MARK!r}: {token!r}}})")
+        late = subprocess.Popen([sys.executable, "-c", swap], env={"A": "1"})
+        self.addCleanup(lambda: (late.kill(), late.wait()))
+        self.assertIn(late.pid, kernel_flow._watch_marked(token, 1.5))
+
     def test_processes_left_behind_fail_the_checks_whatever_else_happened(self):
         self.assertEqual(kernel_flow._left_verdict(("finished", "", {"evidence": {}}), []), ("finished", "", {"evidence": {}}))
         for was in (("finished", "", {"evidence": {"new_tests": True}}), ("finished", "现有的检查跑候选没过", {}),

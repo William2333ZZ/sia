@@ -317,7 +317,7 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
         if len(lines) > MAX_REVIEW_LINES:
             problems.append(f"改动太大，人读不过来：差异加新文件全文有 {len(lines)} 行，上限 {MAX_REVIEW_LINES} 行。拆成几次做")
         # 按给人看时的样子算长度（< 和 & 会展开、看不见的字符会写成 \\x..）：显示不全的不给批，也不截。
-        long = [line for line in lines if width(clean(line)) > MAX_REVIEW_LINE_CHARS + NUMBER_PREFIX]
+        long = wide_lines(base, candidate)
         if long:
             problems.append(f"有 {len(long)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 格，中文字占两格），显示不全的不给批："
                             + clean(long[0][:60], False) + "…")
@@ -412,9 +412,21 @@ def _visibility_problems(rel: str, text: str) -> list[str]:
 def review_lines(base: Path, candidate: Path) -> list[str]:
     """给批准人读的差异，一行一条（没有清洗过）：改了的文件是完整的按行差异，新加的文件是全文。
     由 Kernel 自己从两棵树算出来，不听实例怎么说。读不成文本的文件只记一行。"""
+    return [line for _, line in _review_rows(base, candidate)]
+
+
+def wide_lines(base: Path, candidate: Path) -> list[str]:
+    """给批准人读的那些行里，内容显示出来超过行长上限的。前缀（差异行的 “+”“-”“ ” 一格、全文的行号几格）
+    不算进内容，按实际的前缀宽度扣，不多给。"""
+    return [line for prefix, line in _review_rows(base, candidate)
+            if width(clean(line)) - prefix > MAX_REVIEW_LINE_CHARS]
+
+
+def _review_rows(base: Path, candidate: Path) -> list[tuple[int, str]]:
+    """review_lines 的每一行，连同它前缀占几格：（前缀宽度, 整行）。"""
     import difflib
     old, new = files(base), files(candidate)
-    out: list[str] = []
+    out: list[tuple[int, str]] = []
     for rel in sorted(r for r in set(old) | set(new) if old.get(r) != new.get(r)):
         def text(root: Path, there: bool) -> list[str] | None:
             if not there:
@@ -425,22 +437,25 @@ def review_lines(base: Path, candidate: Path) -> list[str]:
                 return None
         was, now = text(base, rel in old), text(candidate, rel in new)
         word = "删掉了" if rel not in new else "改了" if rel in old else "新加了（全文）"
-        out.append(f"=== {word} {show(rel)} ===")
+        out.append((0, f"=== {word} {show(rel)} ==="))
         if was is None or now is None:
-            out.append("（不是文本文件或读不了，这里列不出内容）")
+            out.append((0, "（不是文本文件或读不了，这里列不出内容）"))
         elif was == now:
-            out.append("（内容没变，变的是可执行权限）")
+            out.append((0, "（内容没变，变的是可执行权限）"))
         else:
             if "\n".join(was).rstrip("\n") == "\n".join(now).rstrip("\n"):
-                out.append("（字没变，变的只是文件末尾的换行）")
-            out += [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
+                out.append((0, "（字没变，变的只是文件末尾的换行）"))
+            diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
+            out += [(0 if line.startswith("@@") else 1, line) for line in diff]
             if rel in old and rel in new:  # 改了的文件再给改后的全文（带行号）：只看差异看不出上下文
-                out.append(f"=== 改后的全文 {show(rel)}（带行号） ===")
-                out += [f"{n:4d}| {line}" for n, line in enumerate(now, 1)]
+                out.append((0, f"=== 改后的全文 {show(rel)}（带行号） ==="))
+                for n, line in enumerate(now, 1):
+                    number = f"{n:4d}| "
+                    out.append((len(number), number + line))
     return out
 
 
-NUMBER_PREFIX = 6  # 全文每行前面的“行号| ”占的字数，不算进行长
+
 
 
 def review_text(base: Path, candidate: Path) -> str:
