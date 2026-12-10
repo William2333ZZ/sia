@@ -37,6 +37,8 @@ BASE = {
     "tests/__init__.py": "",
     "tests/test_old.py": "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(True)\n",
     "tests/fixtures/data.json": "{}\n",
+    # 以前经 Kernel Line 加进来、已经装着的一条测试（tests/added/ 不是包；和别的现有测试一样逐字节不变）
+    "tests/added/test_kept.py": "import unittest\n\n\nclass K(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(True)\n",
     "sia/commands.py": "COMMANDS = {}\n",
     "docs/adr/0001-x.md": "# 决定\n",
     "GLOSSARY.md": "# 术语\n",
@@ -89,7 +91,7 @@ class Paths(Case):
         self.assertEqual(self.gate(), [])
 
     def test_a_new_test_file_passes(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         self.assertEqual(self.gate(), [])
 
     def test_new_files_that_are_not_test_files_are_refused(self):
@@ -243,19 +245,19 @@ class FileShape(Case):
         self.assertRejected("tests/test_sock.py", "不是普通文件")
 
     def test_binary_and_unparsable_files_are_refused(self):
-        write(self.cand, {"tests/test_bin.py": b"\xff\xfe\x00"})
-        self.assertRejected("tests/test_bin.py")
-        write(self.cand, {"tests/test_bin.py": "def broken(:\n"})
-        self.assertRejected("tests/test_bin.py", "读不懂")
+        write(self.cand, {"tests/added/test_bin.py": b"\xff\xfe\x00"})
+        self.assertRejected("tests/added/test_bin.py")
+        write(self.cand, {"tests/added/test_bin.py": "def broken(:\n"})
+        self.assertRejected("tests/added/test_bin.py", "读不懂")
 
     def test_executable_files_are_refused(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST})
-        os.chmod(self.cand / "tests/test_new.py", 0o755)
-        self.assertRejected("tests/test_new.py", "可执行")
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
+        os.chmod(self.cand / "tests/added/test_new.py", 0o755)
+        self.assertRejected("tests/added/test_new.py", "可执行")
 
     def test_oversized_files_are_refused(self):
-        write(self.cand, {"tests/test_big.py": "# " + "x" * kernel_line.MAX_FILE_BYTES + "\n"})
-        self.assertRejected("tests/test_big.py", "太大")
+        write(self.cand, {"tests/added/test_big.py": "# " + "x" * kernel_line.MAX_FILE_BYTES + "\n"})
+        self.assertRejected("tests/added/test_big.py", "太大")
 
     def test_new_file_names_are_plain_letters_digits_and_underscores(self):
         for name in ("tests/test_a\nb.py", "tests/test_`x`.py", "tests/test_a b.py", "tests/test_é.py",
@@ -266,7 +268,7 @@ class FileShape(Case):
                 (self.cand / name).unlink()
                 self.assertTrue(problems)
                 self.assertFalse(any("\n" in p or "`" in p or "**" in p for p in problems), problems)  # 怪名字不原样进报告
-        write(self.cand, {"tests/test_Ok_2.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_Ok_2.py": NEW_TEST})
         self.assertEqual(self.gate(), [])
 
     def test_a_source_encoding_declaration_is_refused(self):
@@ -276,15 +278,15 @@ class FileShape(Case):
         ns = {}
         exec(compile(exploit, "x", "exec"), ns)
         self.assertEqual(ns["X"], 2)                     # 确认这真是一个“运行时和看到的不一样”的文件
-        for name, text in (("kernel/query.py", QUERY.encode() + b"\n"), ("tests/test_new.py", NEW_TEST.encode())):
+        for name, text in (("kernel/query.py", QUERY.encode() + b"\n"), ("tests/added/test_new.py", NEW_TEST.encode())):
             for head in (b"# coding: raw_unicode_escape\n", b"# -*- coding: latin-1 -*-\n", b"#!/usr/bin/python\n# vim: set fileencoding=utf-7 :\n",
                          b"# coding: utf-8\n", b"\xef\xbb\xbf"):
                 with self.subTest(name=name, head=head):
                     write(self.cand, {name: head + text})
                     self.assertRejected(name, "编码")
             (self.cand / name).write_bytes(text) if (self.base / name).exists() else (self.cand / name).unlink()
-        write(self.cand, {"tests/test_new.py": exploit})
-        self.assertRejected("tests/test_new.py", "编码")
+        write(self.cand, {"tests/added/test_new.py": exploit})
+        self.assertRejected("tests/added/test_new.py", "编码")
 
     def test_what_python_would_run_is_what_the_gate_parsed(self):
         # 总的保险：按 Python 导入的办法（交字节）解析，和按 UTF-8 解码后解析，结果必须一样。
@@ -305,9 +307,9 @@ class FileShape(Case):
             with self.subTest(extra=extra):
                 self.edit_query(extra)
                 self.assertRejected("kernel/query.py", where)
-        write(self.cand, {"tests/test_new.py": NEW_TEST + "\n# z\u200dw\n"})
-        self.assertRejected("tests/test_new.py", "看不见")
-        (self.cand / "tests/test_new.py").unlink()
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST + "\n# z\u200dw\n"})
+        self.assertRejected("tests/added/test_new.py", "看不见")
+        (self.cand / "tests/added/test_new.py").unlink()
         self.edit_query("\n\n# 中文注释：照常\nX = '中文字符串，全角标点也行'\n")
         self.assertEqual(self.gate(), [])
 
@@ -319,10 +321,10 @@ class FileShape(Case):
                 with self.subTest(cp=hex(cp), extra=extra[:6]):
                     self.edit_query(extra)
                     self.assertRejected("kernel/query.py", "许可范围")
-            write(self.cand, {"tests/test_new.py": NEW_TEST + f"\n# a{chr(cp)}b\n"})
+            write(self.cand, {"tests/added/test_new.py": NEW_TEST + f"\n# a{chr(cp)}b\n"})
             self.edit_query("")
-            self.assertRejected("tests/test_new.py", "许可范围")
-            (self.cand / "tests/test_new.py").unlink()
+            self.assertRejected("tests/added/test_new.py", "许可范围")
+            (self.cand / "tests/added/test_new.py").unlink()
         allowed = "中文字、标点。逗号，冒号：分号；括号（）引号“”‘’破折号——省略号……书名号《》"
         self.edit_query(f"\n\n# {allowed}\nX = '{allowed}'\n")
         self.assertEqual(self.gate(), [])
@@ -338,10 +340,10 @@ class FileShape(Case):
             with self.subTest(extra=extra[:30]):
                 self.edit_query(extra)
                 self.assertRejected(why)
-        write(self.cand, {"tests/test_new.py": NEW_TEST + "\nx = 1      # far\n"})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST + "\nx = 1      # far\n"})
         self.edit_query("")
-        self.assertRejected("tests/test_new.py", "空格")
-        (self.cand / "tests/test_new.py").unlink()
+        self.assertRejected("tests/added/test_new.py", "空格")
+        (self.cand / "tests/added/test_new.py").unlink()
         # 原来就有的对齐注释不挡路：只管这次新写的行
         aligned = QUERY + "\n\nA = 1          # 原来就这样对齐\n"
         (self.base / "kernel/query.py").write_text(aligned)
@@ -356,8 +358,8 @@ class FileShape(Case):
                            ("行中间", "x = 1\t# far\n"),
                            ("字符串里", "x = 'a\tb'\n")):
             with self.subTest(name):
-                write(self.cand, {"tests/test_new.py": body})
-                self.assertRejected("tests/test_new.py", "许可范围", "U+0009")
+                write(self.cand, {"tests/added/test_new.py": body})
+                self.assertRejected("tests/added/test_new.py", "许可范围", "U+0009")
         self.edit_query("\n\ndef f():\n\treturn 1\n")
         self.assertRejected("kernel/query.py", "U+0009")
 
@@ -368,30 +370,30 @@ class FileShape(Case):
                            ("只有空格的一行", "x = 1\n" + " " * 150 + "\n"),
                            ("刚过上限", "x = [1,\n" + " " * (cap + 1) + "2]\n")):
             with self.subTest(name):
-                write(self.cand, {"tests/test_new.py": body})
-                self.assertRejected("tests/test_new.py", "开头的空格")
-        write(self.cand, {"tests/test_new.py": "x = [1,\n" + " " * cap + "2]\n"})
+                write(self.cand, {"tests/added/test_new.py": body})
+                self.assertRejected("tests/added/test_new.py", "开头的空格")
+        write(self.cand, {"tests/added/test_new.py": "x = [1,\n" + " " * cap + "2]\n"})
         self.assertEqual(self.gate(), [])
 
     def test_width_is_measured_as_displayed(self):
         # 中文字占两格：150 个中文字是 300 列。
         self.assertEqual(kernel_line.width("ab中文，"), 8)
         self.assertEqual(kernel_line.width("“”‘’—…"), 12)      # 宽度“看字体”的那一类（弯引号、破折号、省略号）按两格算
-        write(self.cand, {"tests/test_new.py": "x = ['" + "\u2014" * 135 + "', 1]\n"})
+        write(self.cand, {"tests/added/test_new.py": "x = ['" + "\u2014" * 135 + "', 1]\n"})
         self.assertRejected("太长")
-        write(self.cand, {"tests/test_new.py": "x = '" + "中" * 150 + "'\n"})
+        write(self.cand, {"tests/added/test_new.py": "x = '" + "中" * 150 + "'\n"})
         self.assertRejected("太长")
-        write(self.cand, {"tests/test_new.py": "x = '" + "中" * 70 + "'\n"})
+        write(self.cand, {"tests/added/test_new.py": "x = '" + "中" * 70 + "'\n"})
         self.assertEqual(self.gate(), [])
-        write(self.cand, {"tests/test_new.py": "x = 1  # " + "." * 160 + "\n"})
+        write(self.cand, {"tests/added/test_new.py": "x = 1  # " + "." * 160 + "\n"})
         self.assertRejected("太长")
         # 余量按实际的前缀给：差异行前面只有一个 “+”，不是六格的行号（第七轮审查：165 格的行能过）
         cap = kernel_line.MAX_REVIEW_LINE_CHARS
         for n, ok in ((cap, True), (cap + 1, False), (cap + 5, False)):
             with self.subTest(n=n):
-                write(self.cand, {"tests/test_new.py": "x = '" + "y" * (n - 6) + "'\n"})
+                write(self.cand, {"tests/added/test_new.py": "x = '" + "y" * (n - 6) + "'\n"})
                 self.assertEqual(self.gate() == [], ok, self.gate())
-        (self.cand / "tests/test_new.py").unlink()
+        (self.cand / "tests/added/test_new.py").unlink()
         for n, ok in ((cap, True), (cap + 1, False)):
             with self.subTest(edited=n):
                 self.edit_query("\n\nY = '" + "y" * (n - 6) + "'\n")
@@ -407,7 +409,7 @@ class FileShape(Case):
         self.assertEqual(len(numbered), total)
         self.assertIn("   1| " + QUERY.split("\n")[0], lines)
         self.assertTrue(any(line.endswith("| def one():") for line in numbered))
-        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         text = "\n".join(kernel_line.review_lines(self.base, self.cand))
         self.assertEqual(text.count("改后的全文"), 1)        # 新文件本来就是全文，不重复列
 
@@ -455,10 +457,10 @@ class FileShape(Case):
                             kernel_line.files(self.cand)["kernel/launcher.py"])
 
     def test_new_tests_may_only_import_stdlib_kernel_and_tests(self):
-        write(self.cand, {"tests/test_new.py": "import requests\n" + NEW_TEST})
-        self.assertRejected("tests/test_new.py", "requests")
-        write(self.cand, {"tests/test_new.py": "from sia import commands\n" + NEW_TEST})
-        self.assertRejected("tests/test_new.py", "sia")
+        write(self.cand, {"tests/added/test_new.py": "import requests\n" + NEW_TEST})
+        self.assertRejected("tests/added/test_new.py", "requests")
+        write(self.cand, {"tests/added/test_new.py": "from sia import commands\n" + NEW_TEST})
+        self.assertRejected("tests/added/test_new.py", "sia")
 
 
 class ShapeCheck(Case):

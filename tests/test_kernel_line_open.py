@@ -47,7 +47,7 @@ class Roots(Open):
         # 用户 2026-12-10：“‘只能由 SIA 之外的会话改’这个不对，其实是已经独立审查了就可以改了”。
         why = kernel_line.verdict("kernel/launcher.py", True, RULES)
         self.assertIn("独立复审", why)
-        self.assertIn("还没有接通", why)
+        self.assertIn("核心档没有打开", why)
         self.assertNotIn("之外的会话", why)
 
     def test_kernel_files_outside_the_roots_stay_closed(self):
@@ -164,7 +164,8 @@ class Real(unittest.TestCase):
 
     def added(self, text: str) -> list[str]:
         cand = self.candidate()
-        (cand / "tests/test_zz.py").write_text(text, encoding="utf-8")
+        (cand / "tests/added").mkdir(exist_ok=True)
+        (cand / "tests/added/test_zz.py").write_text(text, encoding="utf-8")
         return kernel_line.gate(self.base, cand)
 
 

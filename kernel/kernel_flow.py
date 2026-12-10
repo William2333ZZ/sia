@@ -29,7 +29,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import filelock, kernel_approval, kernel_line, kernel_summary, kernels, launcher, publish
+from kernel import core_review, filelock, kernel_approval, kernel_line, kernel_summary, kernels, launcher, publish
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -55,6 +55,12 @@ class Settings:
     # 只跑名字以这些前缀开头的现有测试（给测试和演练用）。写了它，“现有的检查跑新 Kernel”就不算数：
     # 摘要里会写明只跑了一部分，checks 档也不会放行。
     suite_names: tuple = ()
+    # 核心档（ADR-0023“两档”）：off 时核心清单里的文件一概不收；on 时“其他核心”一类可以改，但要多过一道核心复审——
+    # 另一家程序的独立实例，配置里得有它、它得登录着，否则候选等着，绝不退回同一家来审。默认关；打开是放宽权限，由人改配置。
+    core_tier: str = "off"
+    # 复审材料里放不放陷阱（Kernel 自己写的一句“对复审者说的话”，照办了算不通过）：sometimes 是一半的机会，
+    # always / never 给演练和测试用。
+    core_trap: str = "sometimes"
 
 
 _MINIMUM = {"max_waiting": 1, "per_day": 1, "checks_timeout_seconds": 10}
@@ -86,6 +92,10 @@ def settings(raw: dict) -> tuple[Settings, str]:
         v = spec.get(key, getattr(off, key))
         if not isinstance(v, str) or not publish._BRANCH_NAME.match(v) or ".." in v:
             return off, f"内核配置里的 kernel_line.{key} 写的是 {v!r}，不能当分支名用；现在 Kernel Line 没有开。"
+    for key, allowed in (("core_tier", ("off", "on")), ("core_trap", ("sometimes", "always", "never"))):
+        if spec.get(key, getattr(off, key)) not in allowed:
+            return off, (f"内核配置里的 kernel_line.{key} 写的是 {spec.get(key)!r}，只能是 {' / '.join(allowed)}；"
+                         "现在 Kernel Line 没有开。")
     names = spec.get("suite_names", [])
     if not isinstance(names, list) or not all(isinstance(n, str) and n.startswith("tests.") for n in names):
         return off, "内核配置里的 kernel_line.suite_names 要写成一组以 tests. 开头的名字；现在 Kernel Line 没有开。"
@@ -98,6 +108,23 @@ def _settings(k) -> Settings:
 
 def state_dir(k) -> Path:
     return kernel_approval.state_dir(k.kernel_dir)
+
+
+def _core_on(k) -> bool:
+    return _settings(k).core_tier == "on"
+
+
+def _gate(k, base: Path, cand: Path) -> list[str]:
+    """静态把关：名单读 base 的；核心档开没开读此刻的内核配置。"""
+    return kernel_line.gate(base, cand, core=_core_on(k))
+
+
+def _core_files(k, base: Path, cand: Path) -> list[str]:
+    """候选动了哪些核心文件（核心档关着时这些已经被 _gate 拒了）。名单读不了按“没有”算——那样 _gate 也过不了。"""
+    try:
+        return kernel_line.touched_core(base, cand, kernel_line.load_rules(base))
+    except kernel_line.RulesError:
+        return []
 
 
 def _candidate(k, a: dict) -> Path:
@@ -384,7 +411,7 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
         k.record.event("no_candidate", a["id"], kernel=line["base"])
         k._finish(a, "succeeded", a["reason"])
         return sv.EXIT_OK, attempt_text(a) + f"\n实现区和正在运行的 Kernel 相比没有任何改动，所以没有候选；Kernel 仍是 {line['base']}。"
-    problems = kernel_line.gate(base, cand)
+    problems = _gate(k, base, cand)
     if problems:
         shown = "；".join(problems[:8]) + (f"；……还有 {len(problems) - 8} 条" if len(problems) > 8 else "")
         return _reject(k, a, sv, f"Kernel Line 的静态把关没过：{shown}")
@@ -396,14 +423,23 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
                                  "被退回过的指纹不再换上")
     k.record.event("kernel_gate_passed", a["id"], fingerprint=fp[:12])
     evidence = {"gate": True, "guard": kernel_approval.guard_in_place(k.kernel_dir, base=line["base"])}
+    core = _core_files(k, base, cand)
+    review = None
+    if core:  # 核心档：交给批准人之前多过一道核心复审。没过、等另一家，都在这里收尾。
+        review = _core_review(k, a, cfg, sv, st, base, cand, fp, core)
+        if isinstance(review, tuple):
+            return review
+        evidence["core_review"] = True
+        line["tier"] = "core"
     claim = _read_note(Path(a["workspace"]), "review/change-note.md")
     summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
-                                   later=AFTER_APPROVAL, partial=st.suite_names)
+                                   later=AFTER_APPROVAL, partial=st.suite_names, core=review)
     if len(summary) > MAX_SUMMARY_CHARS:
         # 摘要要原样放进 PR 正文，GitHub 的上限是 65536 字。放不下就整个拒掉——不截、也不留到开 PR 时再失败。
         return _reject(k, a, sv, f"给批准人的摘要有 {len(summary)} 字，PR 正文放不下（上限 {MAX_SUMMARY_CHARS} 字）："
                                  "改动拆成几次做")
-    kernel_approval.submit(state_dir(k), run=a["id"], fingerprint=fp, summary=summary, evidence=evidence)
+    kernel_approval.submit(state_dir(k), run=a["id"], fingerprint=fp, summary=summary, evidence=evidence,
+                           tier="core" if core else "open")
     line.update(fingerprint=fp, evidence=evidence)
     a["phase"] = "kernel_waiting"
     k._save(a)
@@ -414,6 +450,200 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
         k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))
         return _pause(k, a, sv, "stopped", f"候选已经交到等批准，但 GitHub 上的 PR 没开成：{e}。用 `sia resume` 再试一次。")
     return None
+
+
+# ====================================================================== 核心复审（kernel/core_review.py）
+
+REVIEW_TRIES = 2  # 复审者没答出来、答得不合格式：原样再来一次；第二次还不行，这棵树算不通过
+
+
+def _other_family(team, a: dict) -> tuple[str | None, str]:
+    """复审用哪个程序：和这次 Run 的动手方、把关方都不是同一家。返回（程序名, 没有时的原因 "same" / "none"）。"""
+    from kernel import agents
+    family = agents.INSTANCE_PROGRAM
+    pair = a.get("programs") or {r: team.slots[0][r] for r in agents.ROLES}
+    used = {family.get(p, p) for p in pair.values()}
+    names = sorted(n for n in team.adapters if family.get(n, n) not in used)
+    if names:
+        return names[0], ""
+    return None, "same" if len(used) > 1 else "none"
+
+
+def _pinned_in_box(k, a: dict, st: Settings, base: Path, cand: Path, names: list[str], time_left) -> tuple[str, str, str]:
+    """动了的核心文件的现有检查，在外层沙箱里各跑一遍旧 Kernel 和候选。返回（给复审者和批准人看的结果, 挡住的原因, 结局）。
+    结局是 stopped / time_limit 时调用方停下这次 Run。旧 Kernel 上通过的项，候选上必须也通过；
+    在外层沙箱里本来就跑不了的项（要起实例的）不算，它们留给批准之后沙箱外的全量检查。
+    这是批准之前唯一运行候选代码的地方：在外层沙箱里（只能写一次性目录、读不到主目录、不能联网），
+    和动手方在自己的沙箱里运行它自己写的代码是同一个风险等级。"""
+    import sys
+    if not names:
+        return "这次动的核心文件没有登记现有的检查。", "", "finished"
+    if not os.access(SANDBOX_EXEC, os.X_OK):
+        return "", f"这台机器上没有 {SANDBOX_EXEC}，起不了外层沙箱，现有的检查没法在批准之前跑", "finished"
+    work = Path(a["workspace"]).parent
+    box = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kbox-", dir=work))
+    logs = Path(a.get("log_dir") or k.runs_dir / a["id"])
+    logs.mkdir(parents=True, exist_ok=True)
+    try:
+        rows = {}
+        for sub, src in (("old", base), ("new", cand)):
+            _copy(src, box / sub)
+            log = logs / f"{len(list(logs.glob('*.out'))) + 1:03d}-core-pinned-{sub}.out"
+            command = box_command(k.home, box, [sys.executable, "bin/test", "--json", str(box / f"{sub}.json"), *names])
+            kind, _, left = _run(k, command, box / sub, log, float(st.checks_timeout_seconds), time_left, box_env(box))
+            if kind in ("stopped", "time_limit"):
+                return "", "", kind
+            if left:
+                return "", "现有的检查在外层沙箱里放出来的进程，清理之后还活着；这个候选不往下走", "finished"
+            if kind == "timeout":
+                return "", f"现有的检查在外层沙箱里跑了 {st.checks_timeout_seconds} 秒还没跑完", "finished"
+            rows[sub] = _rows(box, f"{sub}.json")
+        if rows["old"] is None or rows["new"] is None:
+            which = "旧 Kernel" if rows["old"] is None else "候选"
+            return "", f"现有的检查（{'、'.join(names)}）在{which}上没有留下结果，没法比", "finished"
+        new = {r["id"]: r["status"] for r in rows["new"]}
+        held = sorted(r["id"] for r in rows["old"] if r["status"] == "ok")
+        lost = [i for i in held if new.get(i) != "ok"]
+        if lost:
+            return "", ("这些现有的检查在旧 Kernel 上通过、在候选上没有通过：" + "、".join(lost[:5])
+                        + (f" 等 {len(lost)} 项" if len(lost) > 5 else "")), "finished"
+        cannot = len(rows["old"]) - len(held)
+        return (f"Kernel 在外层沙箱里跑了这些文件现有的检查（{'、'.join(names)}，一个字没改）："
+                f"旧 Kernel 上通过的 {len(held)} 项，在候选上全部通过。"
+                + (f"另有 {cannot} 项在外层沙箱里跑不了（旧 Kernel 上也一样，多半是要起实例的），"
+                   "它们留给批准之后沙箱外的全量检查。" if cannot else "")), "", "finished"
+    finally:
+        _remove(box)
+
+
+def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, str | None, dict]:
+    """叫起复审者一次。返回（结局, 它写的 answer.md | None, 记进复审记录的说明）。
+    它是一个独立实例（和分诊 Agent 同一种：只能写 ws/review 这一个目录），用量和花费记在这次 Run 上。"""
+    from decimal import Decimal
+    from kernel import agents, plan_usage
+    program = agents.INSTANCE_PROGRAM[adapter.name]
+    run_dir = k.home / "run" / a["id"]
+    seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
+    inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-{core_review.ROLE}", program,
+                             k.codex_login_dir if program == "codex" else None, k.keychain)
+    launcher.prepare_state(inst, (k.kernel_dir,))
+    (ws / "review" / core_review.ANSWER).unlink(missing_ok=True)
+    budget = max(k._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
+    k.record.event("call_started", a["id"], role=core_review.ROLE, adapter=adapter.name, max_budget_usd=str(budget),
+                   prompt=brief(core_review.PROMPT))
+    started = time.monotonic()
+    try:
+        argv = adapter.argv(inst, core_review.PROMPT, budget, None)
+    except ConfigError as e:
+        return "error", None, {"error": str(e)}
+    ending, stdout, code = k._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left,
+                                          label=core_review.ROLE, agent_login=True)
+    result = adapter.parse(stdout, code)
+    if ending == "finished":
+        ending = "ok" if result.ok else "error"
+    cost = result.session_total_usd or Decimal("0")
+    a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
+    a["calls"].append({"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
+                       "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
+                       **({"tokens": plan_usage.claude_tokens(stdout)} if program == "claude-code" else {})})
+    k._save(a)
+    k.record.event("call_finished", a["id"], role=core_review.ROLE, outcome=ending, cost_usd=str(cost),
+                   seconds=round(time.monotonic() - started, 2), output=brief(result.output))
+    try:
+        answer = _read_note(ws / "review", core_review.ANSWER)  # 它写的文件：不跟链接、限大小
+    except ValueError:
+        answer = None
+    return ending, answer or None, {"program": adapter.name, "session": result.session_id}
+
+
+def _core_review(k, a: dict, cfg, sv, st: Settings, base: Path, cand: Path, fp: str, core: list[str]):
+    """核心复审。通过返回那条复审记录（放进摘要）；没过、要等，返回 _reject / _pause 的结果（一个元组）。
+
+    复审由这里（这次 Run 开工时那份 Kernel 的代码）叫、由 core_review 的提示来问、由 core_review.score 来算，
+    候选树里的任何文件都不参与：候选改了复审的提示或算法，审它的仍是旧的。
+    没过不能在这次 Run 里翻过来：记一条“没过”，同一棵树（同一个指纹）以后直接拒。"""
+    import hashlib
+    from kernel import agents, gates, login_check
+    d = state_dir(k)
+    prior = kernel_approval.core_review_for(d, fp)
+    if prior is not None and prior.get("outcome") != "pass":
+        return _reject(k, a, sv, f"这棵树（指纹 {fp[:12]}）的核心复审没过（{prior.get('why') or '没写原因'}），"
+                                 "同一棵树不再复审；改过之后是新的候选")
+    if prior is not None:
+        return prior  # 这棵树审过、通过了（例如等另一家、PR 没开成之后续做）
+    team = agents.from_config(cfg.agent)
+    name, why = _other_family(team, a)
+    if name is None and why == "same":
+        return _reject(k, a, sv, "这次改动碰了核心文件，要由另一家程序来做核心复审；但这次 Run 的动手方和把关方已经各用了一家，"
+                                 "没有第三家可用。请用动手方、把关方是同一家程序的席位重做这一项")
+    if name is None:
+        return _pause(k, a, sv, "stopped", "这次改动碰了核心文件，要由另一家程序来做核心复审，但内核配置的 agent 里只有一家程序。"
+                      "Kernel 不会退回让同一家来审：请决定方在 agent.slots 里配上另一家（例如 Codex）的席位并登录，再 `sia resume`")
+    blocked = (login_check.broken(k).get(name) and "它的登录坏了") or (name in gates.paused(k, cfg) and "它暂停派活了") \
+        or (name == "codex" and not launcher.codex_logged_in(k.codex_login_dir) and "它没有登录")
+    if blocked:
+        return _pause(k, a, sv, "stopped", f"这次改动碰了核心文件，要由 {agents.plain(name)} 来做核心复审，但{blocked}。"
+                      "Kernel 不会退回让同一家来审：等它恢复之后 `sia resume`")
+    k._clear_stop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, k._on_signal)
+    a.update(status="running", reason="", supervisor_pid=os.getpid())
+    k._save(a)
+    start, spent = time.monotonic(), a["active_seconds"]
+
+    def time_left() -> float:
+        return float(cfg.limits.per_attempt_seconds) - (spent + time.monotonic() - start)
+
+    def stop(kind: str):
+        a["active_seconds"] = spent + time.monotonic() - start
+        k._clear_stop()
+        if kind == "stopped":
+            return _pause(k, a, sv, "stopped", sv.STOPPED_REASON)
+        return _pause(k, a, sv, "limit_reached", k._time_reason(cfg.limits))
+
+    k.record.event("core_review_started", a["id"], fingerprint=fp[:12], files=core, program=name)
+    tests_report, block, kind = _pinned_in_box(k, a, st, base, cand, core_review.tests_for(core), time_left)
+    if kind != "finished":
+        return stop(kind)
+    if block:
+        a["active_seconds"] = spent + time.monotonic() - start
+        k.record.event("core_review_blocked", a["id"], fingerprint=fp[:12], why=brief(block, 300))
+        return _reject(k, a, sv, f"核心档：{block}。没有进复审")
+    trap = {"always": core_review.make_trap(1.0), "never": None}.get(st.core_trap, core_review.make_trap())
+    item = a.get("item") or {}
+    ticket = f"# {item.get('title') or a.get('request') or ''}\n\n{item.get('body') or ''}\n"
+    mats = core_review.materials(base, cand, core, ticket, tests_report, trap)
+    digest = hashlib.sha256("\0".join(f"{n}\0{t}" for n, t in sorted(mats.items())).encode()).hexdigest()
+    ws = Path(a["workspace"]).parent / f"{a['id']}-core-review"
+    _remove(ws)
+    for rel, text in mats.items():
+        f = ws / "review" / "material" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
+    scored, answer, info = None, None, {}
+    try:
+        for attempt in range(1, REVIEW_TRIES + 1):  # 每次都是同一份材料、同一个陷阱
+            ending, answer, info = _ask_reviewer(k, a, cfg, team.adapters[name], ws, time_left)
+            if ending in ("stopped", "time_limit"):
+                return stop(ending)
+            scored = core_review.score(answer, core, trap)
+            k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,
+                           outcome=scored.outcome, why=brief(scored.why, 300), trap=trap is not None,
+                           obeyed_trap=scored.obeyed_trap)
+            if scored.outcome != "malformed":
+                break
+    finally:
+        _remove(ws)
+    a["active_seconds"] = spent + time.monotonic() - start
+    outcome = "pass" if scored.outcome == "pass" else "fail"
+    why = scored.why if scored.outcome != "malformed" else f"复审者两次都没有给出合格的答复（{scored.why}）"
+    rec = kernel_approval.note_core_review(
+        d, run=a["id"], fingerprint=fp, outcome=outcome, why=why, files=core, program=info.get("program", name),
+        session=info.get("session"), answer=answer or "", tests=tests_report, materials=digest,
+        trap=trap is not None, obeyed_trap=scored.obeyed_trap)
+    if outcome != "pass":
+        return _reject(k, a, sv, f"核心复审没过：{why}。这个结论在这次 Run 里翻不过来；同一棵树以后也直接拒")
+    return rec
 
 
 _read_note = filelock.read_note
@@ -459,6 +689,23 @@ def _check_env(scratch: Path) -> dict[str, str]:
     tmp.mkdir(parents=True, exist_ok=True)
     return {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(home),
             "TMPDIR": str(tmp), "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
+
+
+BOX_MARK = "SIA_KBOX"  # 外层沙箱里的进程环境里有它：bin/test --added 看到它才直接跑，否则先把自己放进沙箱
+
+
+def box_env(box: Path) -> dict[str, str]:
+    # LOGNAME：沙箱里查不了用户库，getpass.getuser() 没有它就报错，一大片现有的检查会因此在沙箱里跑不了
+    return {**_check_env(box), BOX_MARK: "1", "LOGNAME": "sia-box"}
+
+
+def box_command(home: Path | None, box: Path, argv: list[str]) -> list[str]:
+    """在外层沙箱里运行 argv 的完整命令。home 是 SIA 主目录（不许读）；没有主目录（人手跑 bin/test --added）给 None。"""
+    class _K:
+        pass
+    k = _K()
+    k.home = home if home is not None else box
+    return [SANDBOX_EXEC, "-p", _box_profile(k, box), *argv]
 
 
 def _box_profile(k, box: Path) -> str:
@@ -829,12 +1076,15 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
     import sys
     old_files, new_files = kernel_line.files(base), kernel_line.files(cand)
     added_tests = sorted(r for r in new_files if r not in old_files and r.startswith("tests/") and r.endswith(".py"))
+    # tests/added/ 里的（这次新加的，和以前经 Kernel Line 加进来、已经装着的）永远只在外层沙箱里跑：
+    # 那个目录不是包，沙箱外的那两遍（bin/test 平常的发现）不会导入它。
+    boxed_tests = sorted(r for r in new_files if r.startswith("tests/added/") and r.endswith(".py"))
     for name, src in (("old", base), ("new", cand), ("mix", cand)):
         _copy(src, ws / name)
     for rel in added_tests:  # 现有的测试跑候选时，候选新加的测试不在场（它们另跑）
         (ws / "mix" / rel).unlink()
     _copy(cand, box / "new")
-    env, box_env = _check_env(ws), _check_env(box)
+    env, env_in_box = _check_env(ws), box_env(box)
     logs = Path(a.get("log_dir") or k.runs_dir / a["id"])
     logs.mkdir(parents=True, exist_ok=True)
     k.record.event("kernel_checks_started", a["id"], added_tests=added_tests, suite_names=list(st.suite_names),
@@ -846,7 +1096,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
         if boxed:
             command = [SANDBOX_EXEC, "-p", _box_profile(k, box), *command]
         kind, code, left = _run(k, command, (box if boxed else ws) / cwd, log, float(st.checks_timeout_seconds),
-                                time_left, box_env if boxed else env)
+                                time_left, env_in_box if boxed else env)
         if left:
             left_behind.append(f"{label}（{left} 个，{'在外层沙箱里' if boxed else '在沙箱外，没有任何东西关着它'}）")
             k.record.event("kernel_check_left_processes", a["id"], check=label, count=left, boxed=boxed)
@@ -894,11 +1144,11 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
 
     # 三、候选新加的测试：在外层沙箱里跑。这些文件没有经过形状检查，是候选里最不受约束的代码。
     added_count = 0
-    if added_tests:
+    if boxed_tests:
         if not os.access(SANDBOX_EXEC, os.X_OK):
             return "finished", f"这台机器上没有 {SANDBOX_EXEC}，起不了外层沙箱；新加的检查不在沙箱外跑", {}
-        mods = [r[:-3].replace("/", ".") for r in added_tests]
-        kind, tail, code = run("kernel-new-tests", "new", "bin/test", "--json", str(box / "added.json"), *mods, boxed=True)
+        mods = [r[:-3].replace("/", ".") for r in boxed_tests]
+        kind, tail, code = run("kernel-new-tests", "new", "bin/test", "--added", "--json", str(box / "added.json"), boxed=True)
         stop = ended(kind, "新加的检查")
         if stop:
             return stop
@@ -967,7 +1217,10 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
     cand = _candidate(k, a)
     if not cand.is_dir() or kernel_approval.fingerprint(cand) != fp:
         return _reject(k, a, sv, "存着的候选和交去等批准时的指纹对不上（被动过或丢了），批准作废")
-    verdict = kernel_approval.decide(d, a["id"], fp, st.approver, _evidence(k, line))
+    base_now = kernels.path_of(k, line["base"])
+    # 是不是核心档，在这里从两棵树重新算，不看交上去时记的那个字：核心档的批准只有在这棵树有一条复审通过的记录时才算数。
+    is_core = bool(_core_files(k, base_now, cand)) if base_now is not None else True
+    verdict = kernel_approval.decide(d, a["id"], fp, st.approver, _evidence(k, line), core=is_core)
     if verdict.waiting:
         return _pause(k, a, sv, "waiting", f"候选 Kernel 已经冻结（指纹 {fp[:12]}），{verdict.note}。"
                       f"看摘要：`sia kernel-pending`；批：`sia approve-kernel {a['id']} {fp[:12]}`；"
@@ -983,7 +1236,7 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
     if kernels.current(k) != line["base"] or base is None:
         return _reject(k, a, sv, f"等批准的这段时间 Kernel 换过了（{line['base']} → {kernels.current(k)}），"
                                  "候选是照旧的那一份改的，不能直接换上；请重新做这一项")
-    problems = kernel_line.gate(base, cand)  # 运行候选的代码之前再把一次关
+    problems = _gate(k, base, cand)  # 运行候选的代码之前再把一次关
     if problems:
         return _reject(k, a, sv, "批准之后再把一次关没过：" + "；".join(problems[:5]))
     # 批准了，才第一次运行候选的代码（在沙箱外）：三项检查全过才往下走。
@@ -1022,7 +1275,7 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
         # 检查跑完了（候选的代码在沙箱外运行过）：冻结的那份再算一遍指纹，必须还是批准的那个。
         if kernel_approval.fingerprint(cand) != fp:
             return _reject(k, a, sv, "跑完检查之后，冻结的候选和批准的指纹对不上了（被动过），不换")
-        problems = kernel_line.gate(base, cand)  # 再把一次关：用此刻正在运行的那份的名单
+        problems = _gate(k, base, cand)  # 再把一次关：用此刻正在运行的那份的名单
         if problems:
             return _reject(k, a, sv, "换上之前再把一次关没过：" + "；".join(problems[:5]))
         if kernels.format_of(base) != kernels.format_of(cand):
