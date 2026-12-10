@@ -210,6 +210,12 @@ def _wrong_queue(desk: desks.Desk, issue: dict | None) -> str:
     return f"它属于项目 {name}，这个项目的单现在提在 {other.repo}，请在那边建一张再批准" if other else ""
 
 
+def _moved(k, a: dict) -> desks.Desk | None:
+    """这次 Run 的单还提在 SIA 仓库，而它的项目现在有自己的队列（换过去之前开的工）：那个项目的桌子。"""
+    name = _own_project(a)[0]
+    return next((d for d in desks.own_queues(k) if d.name == name), None) if name and not a.get("order") else None
+
+
 def _approve_and_lock(k, gh, n: int, *args, **kw) -> None:
     """旧入口，只给现有测试用：SIA 那张桌子的 approve_and_lock（给的 gh 不用）。"""
     approve_and_lock(desks.sia(k), n, *args, **kw)
@@ -712,9 +718,18 @@ def _own_project(a: dict) -> tuple[str | None, tuple[str, ...]]:
     return name, (projects.LABEL_PREFIX + name,)
 
 
+def _not_moved(k, a) -> None:
+    """项目已经改用自己的队列：这次 Run 不再在 SIA 仓库建它的规格、任务单，也不再请决定方批。"""
+    other = _moved(k, a)
+    if other is not None:
+        raise OpError(f"项目 {other.name} 的单现在提在 {other.repo}，SIA 仓库里不再给它建单、批单。"
+                      "没做完的事请用 file_issue 提一张后续单（内核会建到那边），由决定方在那边批。")
+
+
 def _op_submit_spec(k, a, op):
     c = _ctx(a)
     desk = desks.of_run(k, a)
+    _not_moved(k, a)
     gh, dm = desk.gh, decision_maker(k)
     spec = op.get("spec") if isinstance(op.get("spec"), dict) else {}
     title, body = _text(spec, "title", 300), _text(spec, "body")
@@ -734,6 +749,7 @@ def _op_submit_spec(k, a, op):
 
 def _op_submit_tickets(k, a, op):
     desk = desks.of_run(k, a)
+    _not_moved(k, a)
     gh, dm = desk.gh, decision_maker(k)
     parent = _number(op, "parent")
     tickets = op.get("tickets")
@@ -805,6 +821,11 @@ def _op_amend(k, a, op):
 
 
 def _op_file_issue(k, a, op):
+    moved = _moved(k, a)
+    if moved is not None:  # 编号是那边的：不写成 issue，也不让这次 Run 拿它当 SIA 的编号接着用
+        n = moved.gh.create_issue(_text(op, "title", 300), _text(op, "body"), labels=("needs-triage",))
+        moved.items.set_source(n, a["id"])
+        return True, moved.ref(n), f"已提交到 {moved.repo}（{moved.show(n)}），由决定方在那边批。不用再建议标签。"
     desk = desks.of_run(k, a)
     n = desk.gh.create_issue(_text(op, "title", 300), _text(op, "body"), labels=("needs-triage", *_own_project(a)[1]))
     if a.get("phase", "work") == "work":  # 防砖化检查做题时提的不算
@@ -824,8 +845,12 @@ def _op_suggest_label(k, a, op):
     label, note = op.get("label"), str(op.get("note") or "")[:2000]
     if label not in TRIAGE_LABELS:
         raise OpError(f"标签 {label!r} 不在分诊标签里")
-    if gh.get_issue(n) is None:
+    _not_moved(k, a)
+    issue = gh.get_issue(n)
+    if issue is None:
         raise OpError(f"#{n} 不存在")
+    if label == READY and (why := _wrong_queue(desk, issue)):  # 批不了的不去问决定方
+        raise OpError(f"{desk.show(n)} 批不了：{why}")
     _once(k, a, "comment", lambda: _put(desk, a["id"], "comment", n, body=f"把关方的分诊建议：{label}。{note}"))
     applied, dm_note = True, ""
     if label == READY:
@@ -892,11 +917,11 @@ def _settle_rejected(k, a: dict, n: int, key: str) -> None:
             gh.edit_body(into, body)
             if desk.items.get(into).get("lock"):
                 version = desk.items.lock(into, target["title"], body, f"并入 #{n}")
-                k.record.event("item_locked", a["id"], issue=into, version=version, reason=f"并入 #{n}")
+                k.record.event("item_locked", a["id"], **desk.ref(into), version=version, reason=f"并入 #{n}")
             return True
         _once(k, a, "merge", merge)
         _once(k, a, "close", lambda: gh.close(n, f"已并入 #{into}（分诊 Agent 的决定）。"))
-        k.record.event("item_merged", a["id"], issue=n, into=into)
+        k.record.event("item_merged", a["id"], **desks.tag(a, {"issue": n, "into": into}))
 
 
 def _op_open_pr(k, a, op):
@@ -1119,20 +1144,6 @@ def _tell_once(desk: desks.Desk, n: int, why: str) -> None:
     told.add((desk.name, n))
     desk.k.record.event("order_not_dispatched", None, **desk.ref(n), why=why)
     decision_maker(desk.k).report(f"{desk.show(n)} 批准了但没有派：{why}。去掉那个前提就会派。")
-
-
-def try_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
-    """项目那张桌子的 take_next：它的仓库连不上只停它自己，不抛（连着连不上只记一次）。"""
-    down = desk.k.__dict__.setdefault("_desks_down", set())
-    try:
-        item = take_next(desk, taken, seated)
-    except Exception as e:  # noqa: BLE001 —— 项目那边的任何毛病都不许影响 SIA 派活
-        if desk.name not in down:
-            down.add(desk.name)
-            desk.k.record.event("github_unavailable", None, project=desk.name, error=brief(str(e), 300))
-        return None
-    down.discard(desk.name)
-    return item
 
 
 def names(places: list[tuple[str, int]]) -> str:
@@ -1359,7 +1370,7 @@ def todo_text(desk: desks.Desk) -> str:
 
 
 def serve(k) -> tuple[int, str]:
-    from kernel import supervisor as S  # 避免循环导入
+    from kernel import project_queues, supervisor as S  # 避免循环导入
     try:
         cfg, adapter = k._config()
         desk, dm = desks.sia(k), decision_maker(k)
@@ -1372,8 +1383,7 @@ def serve(k) -> tuple[int, str]:
     k.record.event("serve_started", None)
     while True:
         others = desks.own_queues(k)
-        for d in (desks.sia(k), *others):
-            catch_up(d)  # 收尾时没做成的 GitHub 写操作，补成为止（ADR-0021）
+        catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作，补成为止（ADR-0021）；项目的在 look 里补
         try:
             k._preflight(cfg)
         except S.Refused as e:
@@ -1381,7 +1391,7 @@ def serve(k) -> tuple[int, str]:
         try:
             taken = {d.name: desks.on(d, [a for a in k._attempts() if unfinished(a)]) for d in others}
             item = take_next(desk) or next(
-                (x for d in others if (x := try_next(d, taken[d.name])) is not None), None)
+                (x for d in others if (x := project_queues.look(d, taken[d.name])[0]) is not None), None)
         except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）
             so_far = ([("这一轮完成：" + names(done))] if done else []) + \
                      ([("这一轮没做成：" + names(failed))] if failed else [])

@@ -23,8 +23,8 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking, publish,
-                    seats, version_flow, workflow_host)
+from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking, project_queues,
+                    publish, seats, version_flow, workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -162,8 +162,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
     touched: list[str] = list(adopted)
     stopping = False
     conf = InUse(k, cfg)
-    others: dict[str, desks.Desk] = {}  # 项目自己的队列（ADR-0027）
-    look_after: dict[str, float] = {}  # 哪个项目仓库刚连不上：到这个时刻才再看它
+    queues = project_queues.Queues(k)  # 项目自己的队列（ADR-0027）
     next_look, seen_approvals, github_error = 0.0, None, ""
     idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
     drain_told = login_told = False
@@ -256,19 +255,17 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                     resume.remove(a["id"])
         started = False
         if desk is not None:
-            here = {d.name: d for d in desks.own_queues(k)}
-            others = {name: others[name] if name in others and others[name].repo == d.repo
-                      else desks.for_dispatch(k, name, d.repo) for name, d in here.items()}
+            queues.refresh()
+            if queues.collect():
+                next_look = 0.0  # 项目那边看到了可做的单
         stamp = [f.stat().st_mtime_ns if f.exists() else None
-                 for f in (d.items.file for d in (desks.sia(k), *others.values()))]
+                 for f in (d.items.file for d in (desks.sia(k), *queues.desks.values()))]
         if stamp != seen_approvals:  # 决定方在运行期间批准了新的工作项（#39）
             seen_approvals, next_look = stamp, 0.0
         look = time.monotonic() >= next_look
         if look:
             publish.flush(k)  # 之前连不上 GitHub 没发出去的，常驻时定时补发
             workflow_host.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
-            for d in others.values():
-                workflow_host.catch_up(d)
             if desk is not None:
                 picking.catch_up(k, desk, dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
                 kernel_flow.catch_up(k, dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
@@ -345,14 +342,8 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             else:
                 github_error = ""
                 next_look = time.monotonic() + ITEM_POLL_SECONDS
-            for name, d in others.items() if item is None else ():
-                if (seated is not None and not seated(name)) or time.monotonic() < look_after.get(name, 0):
-                    continue
-                item = workflow_host.try_next(d, desks.on(d, doing), seated)
-                if name in k.__dict__.get("_desks_down", ()):
-                    look_after[name] = time.monotonic() + GITHUB_RETRY_SECONDS
-                if item is not None:
-                    break
+            if item is None:
+                item = queues.next(doing, seated)
             if item is None and not github_error and room.new_seat(seats.SIA, closed) is not None:
                 # 队列空、又有空工位：该选活就起一次选活 Run，照样占一个工位（kernel/picking.py，ADR-0024）。
                 a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
@@ -369,6 +360,8 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 started = launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
                     or _wait_for_a_seat(k, a["id"])
                 next_look = 0.0  # 可能还有空工位：接着看下一项
+        if look:
+            queues.chores()
         # 看护 Agent：到了间隔、有新的事可看才另开一个进程跑一轮；不占工位，出什么错都不影响这里。
         kept = keeping.tick(cfg, {*workers, *adopted}) if desk is not None else ""
         if kept == "finished":
@@ -376,7 +369,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         if started or workers or adopted:
             if idle_since is None:
                 idle_since = len(touched) - (1 if started else 0)
-        if not workers and not adopted and not started and not resume and not kept:
+        if not workers and not adopted and not started and not resume and not kept and not queues.pending:
             if not resident:
                 break
             if idle_since is not None:  # 刚空下来：报告一次，之后安静地等，不重复刷

@@ -10,11 +10,12 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import desks, github_channel, projects, query, triage
+from kernel import desks, github_channel, project_queues, projects, query, triage
 from kernel.supervisor import Kernel
 from tests import test_triage
 from tests.test_orchestration import REPO
@@ -22,6 +23,7 @@ from tests.test_parallel import impl_writes, reviewer_note
 from tests.test_seats import FAKE, FRONT, Case as SeatsCase
 
 CLI = {"kind": "cli"}
+QUEUE = "queue/someone/sia-front"  # 项目自己队列的记录放在哪
 BEFORE = "ae19678"  # 上一版 Kernel（第 1c 步之前）
 
 
@@ -53,11 +55,11 @@ class Case(SeatsCase):
         return n
 
     def front_items(self) -> dict:
-        f = self.home.kernel / "state" / "projects" / "front" / "items.json"
+        f = self.home.kernel / "state" / "projects" / "front" / QUEUE / "items.json"
         return json.loads(f.read_text()) if f.exists() else {}
 
     def todo(self) -> list:
-        f = self.home.kernel / "state" / "projects" / "front" / "github-todo.json"
+        f = self.home.kernel / "state" / "projects" / "front" / QUEUE / "github-todo.json"
         return json.loads(f.read_text()) if f.exists() else []
 
     def places(self) -> list:
@@ -328,19 +330,196 @@ class ProjectsInTrouble(Case):
         self.assertEqual(self.places(), [(("front", 1), "succeeded")])
 
 
+class Slow(Case):
+    """项目仓库一直不回应、回应得乱七八糟：SIA 派活和心跳都不耽误。"""
+
+    BOOT = ("import sys, time; sys.path.insert(0, sys.argv[1])\nfrom pathlib import Path\n"
+            "from kernel import github_channel, parallel\nfrom kernel.supervisor import Kernel\n"
+            "for op in ('list_issues', 'get_issue'):\n"
+            "    def slow(self, *a, real=getattr(github_channel.FakeGitHub, op)):\n"
+            "        if 'projects' in self.store.parts: time.sleep(600)\n"
+            "        return real(self, *a)\n"
+            "    setattr(github_channel.FakeGitHub, op, slow)\n"
+            "print(parallel.serve(Kernel(sys.argv[2]), until_idle=False))")
+
+    def test_nothing_comes_back_sia_goes_on_and_the_heart_beats(self):
+        self.own({1: writes(1), 2: writes(2)})
+        self.front_item()
+        self.home.sia("project", "queue", "front", "own")
+        todo = self.home.kernel / "state" / "projects" / "front" / QUEUE / "github-todo.json"
+        todo.write_text(json.dumps([{"op": "close", "ref": "front#1", "attempt": None}] * 5))
+        p = subprocess.Popen([sys.executable, "-c", self.BOOT, str(REPO), str(self.home.path)],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=REPO)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        beat, oldest = self.home.kernel / "state" / "dispatcher-heartbeat", [0.0]
+
+        self.home.wait_for(lambda: self.home.kernel.joinpath("records", "events.jsonl").exists()
+                           and self.home.events("login_check_passed"))
+        time.sleep(1)  # 已经在等项目仓库回话了，这时才来 SIA 的单
+        self.item("SIA 的一号"), self.item("SIA 的二号")
+
+        def both_done() -> bool:
+            if beat.exists():
+                oldest[0] = max(oldest[0], time.time() - beat.stat().st_mtime)
+            return [at for at, st in sorted(self.places()) if st == "succeeded"] == [("sia", 1), ("sia", 2)]
+        self.home.wait_for(both_done, 120)
+        self.assertLess(oldest[0], 10)
+        self.assertEqual(self.home.sia("stop").returncode, 0)
+        self.assertNotIn("Traceback", p.communicate(timeout=30)[0])
+
+    def test_rubbish_comes_back(self):
+        for parallel in (2, None):
+            with self.subTest(parallel=parallel):
+                if parallel is None:
+                    self.setUp()
+                self.own({1: writes(1)}, parallel=parallel)
+                self.front_item()
+                todo = self.home.kernel / "state" / "projects" / "front" / QUEUE / "github-todo.json"
+                todo.write_text(json.dumps([{"op": "close", "ref": "front#1", "attempt": None}]))
+                self.project_gh().store.write_text("<html>")
+                self.item("SIA 的一号")
+                self.serve()
+                self.assertEqual(self.places(), [(("sia", 1), "succeeded")])
+                self.assertEqual([e.get("project") for e in self.home.events("github_unavailable")], ["front"])
+
+    def test_a_queue_that_stays_down_is_said_once_and_so_is_its_return(self):
+        self.own({})
+        self.front_item()
+        k = Kernel(self.home.path)
+        d = desks.for_dispatch(k, "front", "someone/sia-front")
+        self.project_gh().fail_next("list_issues", 4)
+
+        def said(what: str) -> int:
+            return json.dumps(self.home.decision_log(), ensure_ascii=False).count(what)
+        self.assertEqual(project_queues.look(d), (None, False))
+        self.assertEqual(said("看不了了"), 0, "断一下就好的不打扰")
+        with mock.patch.object(project_queues, "TELL_AFTER_SECONDS", 0):
+            for _ in range(3):
+                project_queues.look(desks.for_dispatch(k, "front", "someone/sia-front"))
+        self.assertEqual((said("看不了了"), len(self.home.events("github_unavailable"))), (1, 1))
+        self.assertIn("front 的队列从", self.home.sia("status").stdout)
+        self.assertTrue(project_queues.look(d)[1])
+        self.assertEqual((said("又看得了"), len(self.home.events("project_queue_back"))), (1, 1))
+        self.assertNotIn("front 的队列从", self.home.sia("status").stdout)
+
+    def test_what_was_seen_is_checked_again_before_it_is_dispatched(self):
+        self.own({})
+        n = self.front_item()
+        k = Kernel(self.home.path)
+        q = project_queues.Queues(k)
+
+        def seen(**more):
+            q.refresh()
+            q._found["front"] = (time.monotonic(), {"number": n, "title": "做首页", "body": "验收条件：有 app.txt。",
+                                                    "repo": "someone/sia-front", **more})
+            with mock.patch.object(q, "_start", return_value=False):
+                return q.next([])
+        self.assertEqual(seen()["number"], n)
+        self.assertIsNone(seen(body="改过的"))
+        q.refresh()
+        q.desks["front"].items.set_approved(n, False)
+        self.assertIsNone(seen())
+
+    def test_a_config_broken_while_serving_does_not_lose_the_queue(self):
+        self.own({1: writes(1)})
+        f = self.home.kernel / "config.json"
+        good = f.read_text()
+        p = self.home.background("serve")
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        self.home.wait_for(lambda: self.home.events("login_check_passed"))
+        n = self.project_gh().create_issue("做首页", "验收条件：有 app.txt。")
+        f.write_text("{坏的")
+        self.home.wait_for(lambda: self.home.events("config_reload_failed"))
+        desks.Desk(Kernel(self.home.path), name="front", repo="someone/sia-front").items.lock(
+            n, "做首页", "验收条件：有 app.txt。", "批准", "front")
+        desks.Desk(Kernel(self.home.path), name="front", repo="someone/sia-front").items.set_approved(n, True)
+        self.home.wait_for(lambda: self.places() == [(("front", n), "succeeded")], 120)
+        f.write_text(good)
+        self.home.sia("stop")
+        self.assertNotIn("Traceback", "".join(p.communicate(timeout=60)))
+
+
 class MovingOver(Case):
-    def test_one_approved_before_is_still_done_in_sias_repository(self):
+    def edited(self, **front) -> None:
+        """绕过 `sia project queue`，直接改配置。"""
+        f = self.home.kernel / "config.json"
+        cfg = json.loads(f.read_text())
+        cfg["projects"]["front"].update(front)
+        f.write_text(json.dumps(cfg))
+
+    def test_not_while_approved_ones_are_still_open_in_sias_repository(self):
         self.own({1: writes(1), 2: writes(2)})
         self.home.sia("project", "queue", "front", "sia")
         old = self.file_for()
-        self.home.sia("project", "queue", "front", "own")
-        self.serve()
-        self.assertEqual(self.places(), [(("sia", old), "succeeded")])
-        self.assertEqual(self.home.gh.get_issue(old)["state"], "closed")
+        r = self.home.sia("project", "queue", "front", "own")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"已批准的 #{old}", r.stdout + r.stderr)
+        self.assertFalse(projects.registered(Kernel(self.home.path))["front"].own_queue)
+        self.home.gh.close(old, "挪到那边")
+        self.assertEqual(self.home.sia("project", "queue", "front", "own").returncode, 0)
         n = self.home.gh.create_issue("又一张", "…", labels=("project:front",))
         r = self.home.sia("approve", str(n))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("someone/sia-front", r.stdout + r.stderr)
+
+    def test_not_while_one_is_still_being_done(self):
+        self.own({1: writes(1, ask="用哪个颜色？")}, decision=CLI)
+        self.home.sia("project", "queue", "front", "sia")
+        self.file_for()
+        self.serve(expect=3)
+        r = self.home.sia("project", "queue", "front", "own")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("第 1 次 Run（#1）", r.stdout + r.stderr)
+        self.assertNotIn("已批准的", r.stdout + r.stderr, "同一张不说两遍")
+        self.home.sia("abandon", "1")
+        self.home.gh.close(1, "")
+        self.assertEqual(self.home.sia("project", "queue", "front", "own").returncode, 0)
+
+    def test_forced_over_by_hand_a_run_in_flight_files_its_followups_over_there(self):
+        review = {"turns": [{"result": {"verdict": "pass", "report": "好"},
+                             "write_files": {"change-note.md": "改了什么：完成工作项 #1。为什么：要。证据：过了。"}},
+                            {"result": {"file_issue": {"title": "后续", "body": "验收：改好。"}}},
+                            {"result": {"suggest_label": {"issue": 1, "label": "ready-for-agent", "note": "可以"}}},
+                            {"result": {"done": True}}]}
+        self.own({1: writes(1, ask="用哪个颜色？")}, reviewers={1: review}, decision=CLI, start=77)
+        self.home.sia("project", "queue", "front", "sia")
+        old = self.file_for()
+        self.serve(expect=3)
+        self.edited(queue="own")
+        self.home.sia("answer", "1", "蓝色")
+        self.serve()
+        self.assertEqual(self.places(), [(("sia", old), "succeeded")])
+        self.assertEqual(self.home.gh.get_issue(old)["state"], "closed")
+        self.assertEqual([i["number"] for i in self.home.gh._load()["issues"].values()], [old])
+        self.assertEqual(self.project_gh().get_issue(77)["labels"], ["needs-triage"])
+        self.assertEqual(self.front_items()["77"], {"approved": False, "lock": None, "source": "a-0001"})
+        self.assertEqual(self.wrong_places({77}), [])
+        inbox = json.loads((self.home.kernel / "channel" / "inbox.json").read_text())["items"]
+        self.assertEqual(len(inbox), 1, "批不了的不去问决定方")
+        ops = [e for e in self.home.events("kernel_op") if e["op"] in ("file_issue", "suggest_label")]
+        self.assertEqual([(e["op"], e["ok"]) for e in ops], [("file_issue", True), ("suggest_label", False)])
+
+    def test_a_followup_filed_before_is_not_asked_about(self):
+        from kernel import workflow_host
+        self.own({})
+        n = self.home.gh.create_issue("后续", "…", labels=("project:front",))
+        k = Kernel(self.home.path)
+        with mock.patch.object(workflow_host, "decision_maker", side_effect=AssertionError("问了决定方")):
+            with self.assertRaisesRegex(workflow_host.OpError, "someone/sia-front"):
+                workflow_host._op_suggest_label(k, {"id": "a-0001", "op_memo": {"done": {}}},
+                                                {"issue": n, "label": "ready-for-agent"})
+        self.assertEqual(self.home.gh.get_issue(n)["comments"], [])
+
+    def test_pointing_the_project_at_another_repository_leaves_the_approvals_behind(self):
+        self.own({1: writes(1)})
+        self.front_item()
+        self.edited(repo="someone/else")
+        self.serve()
+        self.assertEqual(self.home.attempts(), [])
+        self.assertIn("front#1（someone/sia-front）", self.home.sia("status").stdout)
+        self.edited(repo="Someone/SIA-front")
+        self.serve()
+        self.assertEqual(self.places(), [(("front", 1), "succeeded")])
 
     def test_registering_again_keeps_the_queue(self):
         self.own({})

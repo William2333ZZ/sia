@@ -50,8 +50,8 @@
 
 | 东西 | SIA 的（不变） | 项目的（`queue: own`） |
 |---|---|---|
-| 批准和锁定 | `state/items.json` | `state/projects/<名字>/items.json` |
-| 待补做的 GitHub 写操作 | `state/github-todo.json` | `state/projects/<名字>/github-todo.json` |
+| 批准和锁定 | `state/items.json` | `state/projects/<名字>/queue/<所有者>/<仓库>/items.json` |
+| 待补做的 GitHub 写操作 | `state/github-todo.json` | `state/projects/<名字>/queue/<所有者>/<仓库>/github-todo.json` |
 | Run 状态里做的是哪张单 | `item`（带 `number`） | `item` 是 `null`，另写 `order`（见下） |
 | 交付记录、决定方待办、分诊记录里的编号 | `issue: 541` | `ref: "console#3"`，没有 `issue`（或为空） |
 
@@ -59,6 +59,8 @@
 旧 Kernel 看到待补做清单里的 `{"op": "close", "issue": 3}` 会去关 SIA 的 #3。由此定一条**没有例外**的规矩：
 
 > **旧 Kernel 会当成 SIA 编号去读的地方，永远不放项目的编号。** 每一种状态文件、每一种交付记录都算。
+
+路径里带着仓库：登记改指到另一个仓库，原来那边的批准和待补做就不算数（`sia status` 列出来），不会批的是这个仓库的 #3、做的是那个仓库的 #3。
 
 `STATE_FORMAT` 不加一：旧内核只是看不见新文件、新字段，不会误读。
 
@@ -105,7 +107,8 @@
 - **问题**：决定方的待办仍是一个（`sia inbox`），每项写明属于哪个 Agency；答复留痕写到那张单自己的仓库。
 - **分诊 Agent**：给它的材料换成那张桌子的单。它的判断依据（SIA 的目标、决定规则）不适用于项目，所以项目桌子上的每一件事**都上交决定方**，它最多给建议。
   这条由 Kernel 在 `TriageDecisionMaker` 里按 Run 的桌子判，不靠各处调用方记得传 `escalate`；提问和批准都算，包括“项目 Run 提了一张单、又建议把自己这张标成 ready”这条路。
-- **项目仓库连不上**：只停那一张桌子，隔 30 秒再试，派活进程和别的 Agency 不受影响；看项目的单时连不上不反复重试（一次卡住最多 60 秒），免得拖住整个派活。SIA 的仓库连不上仍是今天的处理。
+- **项目仓库连不上、慢、回应得乱七八糟**（`kernel/project_queues.py`）：只停那一张桌子。并行时每个项目另开一个线程去看、去补做收尾，派活循环最多等 2 秒，没看完就先干别的；坏过的隔 30 秒再看。
+  连着坏满 60 秒告诉决定方一次，好了再说一次（断一下就好的不打扰）；坏着的时候 `sia status` 一直写明。SIA 的仓库连不上仍是今天的处理。并行数为 1 时没有线程，项目仓库慢会慢在那里，但不会弄停。
 - **看护 Agent（ADR-0026）**：先合。它只认 SIA 的单，项目的一概不碰；1a 变基上去时把它用到的 `channel`、`Items` 换成 SIA 的桌子。
 
 ### 跨仓库的引用
@@ -237,13 +240,42 @@ Run 状态加 `agency`、`seat`（从 1 起，等于 `slot + 1`）、`seat_tags`
 
 `kernel/query.py` 的 `progress()` 给席位和 Run 加同样的字段，都加在末尾、带默认值，SIA 现有的看板不用改。console 项目照样读不到 Kernel 存储（ADR-0006）：它拿 `sia board` 那条路导出的数据；导出什么格式是 console 下一单和 SIA 的事，不在这里定。
 
-## 从今天迁过去
+## 从今天迁过去：把 console 换到自己的队列
 
-1. **换上新 Kernel，不改配置**：什么都不变。
-2. 决定方：`sia project queue console own`；配置里给一个 Claude 席位加 `"agency": "console"`。派活进程自己重读，不用停。
-3. **旧的项目单**：现在开着的两张是 #547 和 #561，都没批准、没锁定，它们的来源 Run 都已做完。所以不写迁移命令：决定方在 sia-console 各建一张（抄正文，末尾写“原在 William2333ZZ/sia#547”），旧的留言后关掉。不用 GitHub 的“转移 issue”：编号会变、评论跟着走，不如重建干净。
-4. 万一迁的时候还有已批准、或正在做的旧式项目单（在 SIA 仓库、锁定里写着 `project`）：照旧派、照旧在 SIA 仓库关，只是改用 console 的席位。两种单可以同时有，不需要停下切换。
-5. **退回**：删掉 `agency` 和 `queue` 两个键就回到今天；退回旧 Kernel 时这两个键它不认识、会忽略，席位全归 SIA，项目仓库里的单没人接，批准记录原样留着，再换上来接着用。已开工的 Run 照旧用自己开工时的那份 Kernel 做完（ADR-0019）。
+**换之前**，这四样都要成立：
+
+1. 正在运行的 Kernel 已经是带 1c 和它的补丁的那一份；`sia status` 里没有“内核配置现在有错”。
+2. 没有 console 的 Run 在做、停着、等答复。有就等它做完，或 `sia abandon <第几次>`。
+3. SIA 仓库里没有已批准、还开着的 console 单。第 4 步的命令会查这两条，不成立就拒绝，并列出是哪几张。
+4. sia-console 是私有的、开着 issue（2026-12-10 查过，两样都是）。
+
+**换**，按这个次序：
+
+1. 列出 SIA 仓库里还开着的 console 单（2026-12-10 是 #578、#584）：
+   `gh issue list -R William2333ZZ/sia --label project:console --state open`
+2. 每张在 sia-console 照抄一张：标题、正文照抄，正文末尾加一行“原在 William2333ZZ/sia#578”；不加 `project:console` 标签，有前提的改成指 sia-console 里的单（前提在别的仓库的不会派）。
+   不用 GitHub 的“转移 issue”：编号会变、评论跟着走，不如重建干净。
+3. 旧的留一句“挪到 William2333ZZ/sia-console#N”，关掉。
+4. `sia project queue console own`。不用停 `sia serve`，派活进程自己重读。**不要手改配置**：手改不查上面那几条。
+5. 想保证 console 随时有人做，再给一个席位写 `"agency": "console"`（决定二）；不写就用公用池，SIA 没有可派的单时才轮到它。先确认第 4 步没问题再动这个。
+
+**标签不用先建**：Kernel 要用的（`ready-for-agent`、`sia-failed`、`needs-triage`、`sia-spec`、`sia-ticket`）在 sia-console 里没有时，它用到的时候自己建。
+
+**查一遍**：
+
+1. `sia status` 里有“console 的队列（William2333ZZ/sia-console）：没有排着的”，没有“看不了”。
+2. 在 sia-console 建一张很小的单，`sia approve console#N`：回话里写明是 sia-console 的哪一张，GitHub 上那张带上了 `ready-for-agent`。
+3. 它开工以后 SIA 的单照常派；做完以后关的是 sia-console 的那张，SIA 仓库同号的单没有变化。
+4. 随便一张带 `project:console` 的 SIA 单，`sia approve` 会被拒，并说该提到哪。
+
+以后 console 的单要人批：SIA 的选活和看护 Agent 都只管 SIA 仓库的单，不会替它挑、也不会替它批。
+
+**退回**：
+
+- 只退队列：`sia project queue console sia`。正在做的 console Run 照旧做完，关 sia-console 的那张；批准了还没做的不再派，`sia status` 列出来，批准记录留着，再换过去接着派。要在 SIA 仓库做的，重新照抄一张，带 `project:console`，批准。
+- 还要退 Kernel：先做上一条，等 console 的 Run 都了结，再 `sia switch-kernel`。没等的话，旧 Kernel 碰到停着的 console Run 会按失败收尾，不合并、不碰 SIA 的单，已开的 PR 要人关。
+
+手改配置硬换过去、那时还有旧式 Run 在做的：它照旧做完、关 SIA 仓库的那张；它提的后续单建到 sia-console，不再在 SIA 仓库建规格、任务单，也不再为这些问决定方。
 
 ## 分几步
 
