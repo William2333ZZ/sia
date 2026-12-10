@@ -231,7 +231,8 @@ def main(argv):
             login["token_sha"] = hashlib.sha256(os.read(int(token_fd), 4096).strip()).hexdigest()[:12]
         except OSError as e:
             login["token_sha"] = f"unreadable: {e.strerror}"
-    with open("fake-calls.jsonl", "a") as f:
+    os.makedirs(".sia", exist_ok=True)  # 放在 .sia/ 里：内核从不把它算进候选，不会混进项目仓库
+    with open(".sia/fake-calls.jsonl", "a") as f:
         f.write(json.dumps({"role": opts.get("--role"), "max_budget_usd": opts.get("--max-budget-usd"),
                             "prompt": opts.get("-p"), "pid": os.getpid(), "child_pids": child_pids,
                             "tamper": tamper, "skill": sess["skill"], "session": sess["id"],

@@ -112,8 +112,8 @@ class Home:
     def calls(self) -> list[dict]:
         """工作项本身的调用（不含防砖化检查那一段）。"""
         out = []
-        for f in sorted((self.path / "work").glob("*/*/fake-calls.jsonl")):
-            if f.parent.parent.name.endswith("-check"):
+        for f in sorted((self.path / "work").glob("*/*/.sia/fake-calls.jsonl")):
+            if f.parent.parent.parent.name.endswith("-check"):
                 continue
             out += [json.loads(x) for x in f.read_text().splitlines() if x.strip()]
         return out
