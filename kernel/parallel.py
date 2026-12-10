@@ -164,6 +164,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
     conf = InUse(k, cfg)
     queues = project_queues.Queues(k)  # 项目自己的队列（ADR-0027）
     next_look, seen_approvals, github_error = 0.0, None, ""
+    github_fails = 0  # 取工作项时连着几次连不上 GitHub
     idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
     drain_told = login_told = False
     told_waiting = ""  # 换 Kernel 在等配置改好：说过是哪一份了
@@ -330,17 +331,25 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             try:
                 item = workflow_host.take_next(desk, taken, seated)
             except limits.ConfigError as e:
-                # 重试几次仍连不上 GitHub（#39）：正在做的照常做完，过一会儿再试；一个都没在做时才停下。
-                if not workers and not adopted:
+                # 重试几次仍连不上 GitHub（#39）：正在做的照常做完，过一会儿再试。常驻的一直试下去，
+                # 连着两次都不行才告诉决定方一次（断一下就好的很常见）；--until-idle 的一个都没在做时停下。
+                if not resident and not workers and not adopted:
                     github_error = workflow_host.github_down(k, e)
                     break
                 if not github_error:
                     k.record.event("github_unavailable", None, error=str(e)[:300])
-                github_error = str(e)
+                github_error, github_fails = str(e), github_fails + 1
+                if resident and github_fails == 2:
+                    dm.report("GitHub 连不上，暂时看不到有没有新的工作可派。正在做的照常做，SIA 不停下，会一直自己再试，"
+                              f"连上了再告诉你。原因：{github_error[:300]}")
                 next_look = time.monotonic() + GITHUB_RETRY_SECONDS
                 item = None
             else:
-                github_error = ""
+                if github_error:
+                    k.record.event("github_back", None)
+                if github_fails >= 2:
+                    dm.report("GitHub 又连上了，SIA 接着派活。")
+                github_error, github_fails = "", 0
                 next_look = time.monotonic() + ITEM_POLL_SECONDS
             if item is None:
                 item = queues.next(doing, seated)
@@ -372,7 +381,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         if not workers and not adopted and not started and not resume and not kept and not queues.pending:
             if not resident:
                 break
-            if idle_since is not None:  # 刚空下来：报告一次，之后安静地等，不重复刷
+            if idle_since is not None and not github_error:  # 刚空下来（连不上 GitHub 时不知道队列空没空，不说）：报告一次，之后安静地等，不重复刷
                 _idle_report(k, dm, touched[idle_since:])
                 idle_since = None
         time.sleep(POLL_SECONDS if started else POLL_SECONDS * 2)
