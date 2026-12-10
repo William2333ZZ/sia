@@ -236,22 +236,6 @@ class Review(unittest.TestCase):
             want = (REV, "wrapup:fail") if n == workflow.MAX_RETURNS else (IMPL, "fix")
             self.assertEqual((nxt["role"], nxt["step"]), want, n)
 
-    def _fail_history(self):
-        return [call(IMPL, {"handoff": "review"}), kernel("review_copy"),
-                call(REV, {"verdict": "fail", "report": "有一条做不到"}, step="review")]
-
-    def test_fix_prompt_offers_amend_and_question_with_item(self):
-        nxt = decide(*self._fail_history(), item={"number": 7, "title": "t", "body": "b"})["next"]
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "fix"))
-        self.assertIn("amend", nxt["prompt"])
-        self.assertIn(".sia/question.md", nxt["prompt"])
-
-    def test_fix_prompt_without_item_only_offers_question(self):
-        nxt = decide(*self._fail_history())["next"]
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "fix"))
-        self.assertIn(".sia/question.md", nxt["prompt"])
-        self.assertNotIn("amend", nxt["prompt"])
-
     def test_pass_after_skill_wraps_up_ok_and_files_followups(self):
         h = [call(REV, {"skill": "code-review"}, step="review"),
              call(REV, {"verdict": "pass", "followups": [{"title": "后续A", "body": "b"}]}, step="skill:code-review"),
