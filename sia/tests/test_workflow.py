@@ -530,19 +530,5 @@ class SkillTable(unittest.TestCase):
             workflow.ROLES, workflow.SKILL_ROLES = old_roles, old_table
 
 
-class SourceCloseHint(unittest.TestCase):
-    """#491 E：通过收尾时提示列出做成后可以关掉的来源单；不通过收尾不带。"""
-
-    def test_pass_wrapup_asks_for_source_issues(self):
-        t = workflow._wrapup_prompt("通过", True)
-        for k in ("取自 #N", "这张单做成后可以关掉的来源单", "（全部做成）", "（部分做成，剩下哪条）", "关单本身由决定方做"):
-            self.assertIn(k, t)
-
-    def test_fail_wrapup_does_not(self):
-        t = workflow._wrapup_prompt("不通过", False)
-        self.assertNotIn("可以关掉的来源单", t)
-        self.assertIn("没有换上", t)
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -267,21 +267,18 @@ class New(unittest.TestCase):
 class ThroughEntry(unittest.TestCase):
     def test_check_and_new_via_command(self):
         with tempfile.TemporaryDirectory() as t:
-            cwd = os.getcwd()
-            os.chdir(t)
-            try:
-                r = run_entry("lines", "new", "demo")
-                self.assertEqual(r.returncode, 0, r.stderr)
-                r = run_entry("lines", "check", "demo.json")
-                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                self.assertIn("能用", r.stdout)
-                Path("bad.json").write_text(json.dumps(node(variant(), 1, station="reviw")), encoding="utf-8")
-                r = run_entry("lines", "check", "bad.json")
-                self.assertEqual(r.returncode, 1)
-                self.assertIn("相近的有 review", r.stdout)
-                self.assertEqual(run_entry("lines", "check").returncode, 2)
-            finally:
-                os.chdir(cwd)
+            # 像内核那样：new 写进 output_dir；check 的内容来自 data.files
+            r = run_entry("lines", "new", "demo", data={"output_dir": t})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = (Path(t) / "demo.json").read_text(encoding="utf-8")
+            r = run_entry("lines", "check", "demo.json", data={"files": {"demo.json": {"path": "/x/demo.json", "text": text}}})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("能用", r.stdout)
+            bad = json.dumps(node(variant(), 1, station="reviw"))
+            r = run_entry("lines", "check", "bad.json", data={"files": {"bad.json": {"path": "/x/bad.json", "text": bad}}})
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("相近的有 review", r.stdout)
+            self.assertEqual(run_entry("lines", "check", data={}).returncode, 2)
 
 
 class Doc(unittest.TestCase):
