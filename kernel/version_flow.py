@@ -37,7 +37,7 @@ import os
 import signal
 import time
 
-from kernel import candidate_checks, filelock, kernel_flow, merge, ownership, publish, self_check, versions
+from kernel import candidate_checks, filelock, kernel_flow, merge, ownership, projects, publish, self_check, versions
 from kernel.records import attempt_text, brief
 
 # 一次尝试最多交回动手方几次（合并冲突、合并后的检查没过、碰了归内核的文件，#39 补充）；再不行就按失败收尾。
@@ -76,6 +76,8 @@ def prepare(kernel, a: dict, cfg) -> None:
     a["kernel_visible"] = ownership.overlay(ws / "impl")  # 判断候选碰没碰内核文件时以它为准
     (ws / "review").mkdir(parents=True)
     a.update(phase="work", base_version=base, code_dir=str(st.tree(base) / "sia"))
+    if projects.prepare(kernel, a):  # 标着 project:<名字> 的工作项：实现区换成那个项目的副本（ADR-0025）
+        return
     kernel_flow.prepare(kernel, a)  # 标着 kernel-line 的工作项（且 Kernel Line 开着）：实现区换成 Kernel 的完整拷贝（ADR-0023）
 
 
@@ -92,6 +94,8 @@ def _kernel_visible(kernel, a: dict) -> dict[str, str]:
 def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
     """跑（或续做）一次尝试的全部段落；返回（退出码, 大白话报告）。"""
     from kernel import supervisor as sv
+    if a.get("kind") == projects.KIND:  # 外部项目的 Run：交付到项目仓库，不换 SIA 的版本（ADR-0025）
+        return projects.drive(kernel, a, cfg, adapter)
     if a.get("kind") == kernel_flow.KIND:  # 改 Kernel 自己的 Run 走另一条路（ADR-0023）
         return kernel_flow.drive(kernel, a, cfg, adapter)
     if a.get("phase", "work") == "work":
@@ -536,7 +540,8 @@ def _recover_interrupted(kernel) -> None:
     还有进程在推进的（并行时别的尝试正处在这一步）不算。"""
     from kernel.supervisor import _pid_alive
     for a in kernel._attempts():
-        if (a.get("phase") in ("work", "verify", "check") and a["status"] == "succeeded"
+        if (a.get("kind") != projects.KIND  # 项目 Run 能续做：supervisor._recover 按暂停处理
+                and a.get("phase") in ("work", "verify", "check") and a["status"] == "succeeded"
                 and not _pid_alive(a.get("supervisor_pid"))):
             a["phase"] = "done"
             why = ("这次尝试的活做完了，但内核在检查候选版本之前意外退出，没有换上新版本；"
