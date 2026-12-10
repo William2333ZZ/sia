@@ -138,12 +138,39 @@ def _pending_file(d: Path, run: str) -> Path:
     return Path(d) / "pending" / f"{run}.json"
 
 
-def records(d: Path) -> list[dict]:
+CORRUPT_NOTE = ("批准记录（approvals.jsonl）里有 {n} 行读不懂，可能被动过或写坏了：在有人看过、修好之前，"
+                "里面的批准一条都不认（否决照认），也不收新的批准")
+
+
+def _lines(d: Path) -> tuple[list[dict], int]:
+    """（读得懂的记录, 读不懂的行数）。读不懂：不是 JSON、不是一个对象、字节解不成字。"""
     try:
-        lines = (Path(d) / "approvals.jsonl").read_text(encoding="utf-8").splitlines()
+        lines = (Path(d) / "approvals.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return []
-    return [json.loads(x) for x in lines if x.strip()]
+        return [], 0
+    good, bad = [], 0
+    for x in lines:
+        if not x.strip():
+            continue
+        try:
+            r = json.loads(x)
+        except (ValueError, RecursionError):
+            r = None
+        if isinstance(r, dict):
+            good.append(r)
+        else:
+            bad += 1
+    return good, bad
+
+
+def records(d: Path) -> list[dict]:
+    """读得懂的记录。有读不懂的行时不抛（一行坏字不能让 Kernel 起不来），但见 corrupt：那时批准一条都不认。"""
+    return _lines(d)[0]
+
+
+def corrupt(d: Path) -> int:
+    """批准记录里读不懂的行数。不是 0 的时候，这份记录里的批准都不算数。"""
+    return _lines(d)[1]
 
 
 def _append(d: Path, rec: dict) -> dict:
@@ -190,26 +217,33 @@ def pending(d: Path) -> list[dict]:
             p = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if not (isinstance(p, dict) and isinstance(p.get("run"), str) and isinstance(p.get("fingerprint"), str)):
+            continue
         if _verdict(d, p["run"], p["fingerprint"]) is None:
             out.append(p)
     return out
 
 
 def _verdict(d: Path, run: str, fp: str) -> dict | None:
-    """这个 Run 的这棵树的结论。有过否决就是否决（先到的那条，之后再记批准也不算）；否则是最后一条。"""
+    """这个 Run 的这棵树的结论。有过否决就是否决（先到的那条，之后再记批准也不算）；否则是最后一条。
+    记录里有读不懂的行时，批准不认（返回 None，等人来看）：坏掉的那一行可能正是一条否决。"""
+    good, bad = _lines(d)
     found = None
-    for r in records(d):
+    for r in good:
         if r.get("kind") == "verdict" and r.get("run") == run and r.get("fingerprint") == fp:
             if r.get("verdict") == "reject":
                 return r
-            found = r
-    return found
+            if r.get("verdict") == "approve" and isinstance(r.get("by"), str) and isinstance(r.get("time"), str):
+                found = r
+    return None if bad else found
 
 
 def give_verdict(d: Path, *, run: str, fingerprint: str, verdict: str, note: str = "") -> dict:
     """决定方代理批准或否决一个等着的候选。fingerprint 要亲手给（至少前 12 位），对不上就不记。"""
     if verdict not in ("approve", "reject"):
         raise Refused(f"结论只能是 approve 或 reject：{verdict!r}")
+    if verdict == "approve" and corrupt(d):
+        raise Refused(CORRUPT_NOTE.format(n=corrupt(d)) + "。")
     try:
         p = json.loads(_pending_file(d, run).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -236,8 +270,13 @@ def decide(d: Path, run: str, fp: str, mode: str, evidence: dict | None = None) 
     if last:
         if last["verdict"] == "approve":
             return Decision(True, False, last["by"], f"{last['by']} 于 {last['time']} 批准")
-        return Decision(False, False, last["by"], f"{last['by']} 于 {last['time']} 否决：{last.get('note') or '没写原因'}")
-    stale = [r for r in records(d) if r.get("kind") == "verdict" and r.get("run") == run and r["verdict"] == "approve"]
+        return Decision(False, False, last.get("by"),
+                        f"{last.get('by')} 于 {last.get('time')} 否决：{last.get('note') or '没写原因'}")
+    broken = corrupt(d)
+    if broken:
+        return Decision(False, True, None, CORRUPT_NOTE.format(n=broken))
+    stale = [r for r in records(d) if r.get("kind") == "verdict" and r.get("run") == run
+             and r.get("verdict") == "approve"]
     note = "之前的批准对着的是另一棵树，树变了，批准作废；" if stale else ""
     ok, lacking = auto_verdict(evidence)
     if mode == "checks":
@@ -256,17 +295,18 @@ def decide(d: Path, run: str, fp: str, mode: str, evidence: dict | None = None) 
 def agreement(d: Path) -> dict:
     """shadow 档的成绩：检查的结论和决定方代理的结论，比过几次、一致几次、最近连续一致几次、
     其中两边都说“不批”的有几次（只会说“批”的检查，一致也说明不了什么）。"""
-    shadows = {(r["run"], r["fingerprint"]): r["would_approve"] for r in records(d) if r.get("kind") == "shadow"}
+    shadows = {(r.get("run"), r.get("fingerprint")): r.get("would_approve") for r in records(d)
+               if r.get("kind") == "shadow"}
     compared = agreed = streak = rejections = 0
     for r in records(d):
         key = (r.get("run"), r.get("fingerprint"))
         if r.get("kind") != "verdict" or r.get("by") != "coordinator" or key not in shadows:
             continue
-        same = shadows.pop(key) == (r["verdict"] == "approve")
+        same = shadows.pop(key) == (r.get("verdict") == "approve")
         compared += 1
         agreed += same
         streak = streak + 1 if same else 0
-        rejections += same and r["verdict"] == "reject"
+        rejections += same and r.get("verdict") == "reject"
     return {"compared": compared, "agreed": agreed, "streak": streak, "agreed_rejections": rejections}
 
 

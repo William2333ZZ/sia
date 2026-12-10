@@ -580,6 +580,22 @@ class InstanceCannotTouchTheGuard(unittest.TestCase):
 
 
 class PureParts(unittest.TestCase):
+    def test_existing_checks_must_run_and_skip_exactly_what_they_do_on_the_old_kernel(self):
+        # ADR-0023 第 4 条之三：先跑“旧测试 × 旧 Kernel”得基准；候选那一遍跑的项、跳过的项必须和基准一样。
+        def rows(**status):
+            return [{"id": f"tests.t.{name}", "status": s} for name, s in status.items()]
+        base = rows(a="ok", b="ok", c="skip")
+        self.assertEqual(kernel_flow._against_baseline(base, rows(a="ok", b="ok", c="skip")), "")
+        self.assertIn("tests.t.b", kernel_flow._against_baseline(base, rows(a="ok", b="skip", c="skip")))
+        self.assertIn("跳过", kernel_flow._against_baseline(base, rows(a="ok", b="skip", c="skip")))
+        self.assertIn("tests.t.b", kernel_flow._against_baseline(base, rows(a="ok", c="skip")))        # 少跑了一项
+        self.assertIn("tests.t.d", kernel_flow._against_baseline(base, rows(a="ok", b="ok", c="skip", d="ok")))
+        self.assertIn("tests.t.c", kernel_flow._against_baseline(base, rows(a="ok", b="ok", c="ok")))   # 基准跳过的现在跑了：也不一样
+        self.assertIn("基准", kernel_flow._against_baseline(None, rows(a="ok")))
+        self.assertIn("基准", kernel_flow._against_baseline([], rows(a="ok")))
+        # 基准里本来就没过的项不影响比较（候选那一遍另有“必须全部通过”管着）。
+        self.assertEqual(kernel_flow._against_baseline(rows(a="FAIL", c="skip"), rows(a="ok", c="skip")), "")
+
     def test_merged_but_not_switched_says_so_and_closes_the_line(self):
         import types
         home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kgate-")))

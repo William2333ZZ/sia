@@ -358,6 +358,31 @@ class KernelLine(Resume):
         self.assertEqual((a["status"], a["resumes"]), ("stopped", 0))
         self.assertIn("Kernel Line", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))
 
+    def test_nothing_is_resumed_while_the_guard_says_stopped_nor_what_was_running_when_it_stopped(self):
+        # 第八轮审查：被 `guard stop` 结束的 Run 没有 stop_requested 事件，看起来和“内核进程意外退出”一样。
+        self.stopped_run("crash")
+        guard = self.home.kernel / "guard"
+        guard.mkdir()
+        (guard / "stopped").write_text(json.dumps({"at": keeper.now(), "by": "guard stop"}))
+        self.keep("on", proposes(act("resume", "a-0001", "内核进程意外退出过，原因已经过去")))
+        k, cfg = self.kernel(), self.cfg()
+        self.assertIn("已停", keeper.check(k, cfg, act("resume", "a-0001")))
+        self.assertEqual(keeper.look(k, cfg).resumable, ())
+        self.serve(expect=3)
+        self.assertEqual(self.rounds(), [], "“已停”标记在：不起实例")
+        self.assertEqual(self.home.attempts()[0]["status"], "stopped")
+        # 人运行了 guard resume（标记撤了，留下停机的时刻）：停机之前开工的这次 Run 仍然算人停的。
+        (guard / "last-stop.json").write_text((guard / "stopped").read_text())
+        (guard / "stopped").unlink()
+        self.assertIn("决定方叫停的", keeper.check(k, cfg, act("resume", "a-0001")))
+        self.assertEqual(keeper.look(k, cfg).resumable, ())
+        # 停机时刻在它开工之前的（很久以前停过一次机）：不影响。
+        (guard / "last-stop.json").write_text(json.dumps({"at": "2001-01-01T00:00:00+00:00"}))
+        self.assertEqual(keeper.check(k, cfg, act("resume", "a-0001")), "")
+        for junk in ("{坏的", "[1]", json.dumps({"at": 7}), json.dumps({"at": "不是时间"})):
+            (guard / "last-stop.json").write_text(junk)   # 读不懂的记录：按“刚停过”算，不续
+            self.assertIn("决定方叫停的", keeper.check(k, cfg, act("resume", "a-0001")), junk)
+
     def test_an_item_on_the_kernel_line_is_never_closed(self):
         issue = {"number": 7, "state": "open", "state_reason": None, "closed_at": None, "labels": ["bug"]}
         self.assertEqual(keeper._issue_problem(issue, {}, []), "")

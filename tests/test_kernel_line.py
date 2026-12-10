@@ -207,6 +207,23 @@ class FileShape(Case):
         os.symlink("/etc/hosts", self.cand / "tests/test_link.py")
         self.assertRejected("tests/test_link.py", "链接")
 
+    def test_a_link_that_now_points_elsewhere_is_refused(self):
+        # 基线里本来就有的链接，名字没变、指向变了：原来两边都只记成“链接”，看不出来。
+        for tree in (self.base, self.cand):
+            os.symlink("test_query.py", tree / "tests/test_alias.py")
+        self.assertEqual(self.gate(), [])
+        os.unlink(self.cand / "tests/test_alias.py")
+        os.symlink("/etc/hosts", self.cand / "tests/test_alias.py")
+        self.assertRejected("tests/test_alias.py", "链接")
+
+    def test_an_empty_directory_is_refused(self):
+        (self.cand / "tests" / "plugins").mkdir()
+        self.assertRejected("tests/plugins", "空目录")
+        (self.cand / "tests" / "plugins" / "__pycache__").mkdir()   # 里面只有缓存：存进去时缓存不带，还是空的
+        self.assertRejected("tests/plugins", "空目录")
+        (self.base / "tests" / "plugins").mkdir()                     # 基线里本来就有的不算改动
+        self.assertEqual(self.gate(), [])
+
     def test_a_symlinked_directory_is_refused(self):
         os.symlink("/etc", self.cand / "tests/etc")
         self.assertRejected("tests/etc", "链接")

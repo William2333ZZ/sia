@@ -264,13 +264,40 @@ class Look:
                       + [f"resume:{a}" for a in self.resumable] + [f"order:{n}" for n in self.orders])
 
 
+def _when(text) -> float:
+    """一个时刻（事件里、看护程序的标记里写的）读成秒数；读不懂是 inf（按“刚刚”算，往不续做的一边靠）。"""
+    try:
+        return datetime.fromisoformat(text).timestamp() if isinstance(text, str) else float("inf")
+    except ValueError:
+        return float("inf")
+
+
+def guard_stop(k) -> tuple[bool, float]:
+    """看护程序（guard/，ADR-0023）那边的停机：（“已停”标记在不在, 最近一次停机的时刻，没停过是 0）。
+    `guard stop` 和 `sia stop` 都留这个标记；人运行 `guard resume` 撤掉它时，时刻留在 last-stop.json 里。"""
+    d = k.kernel_dir / "guard"
+    halted, at = (d / "stopped").exists(), 0.0
+    for f in (d / "stopped", d / "last-stop.json"):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        except ValueError:
+            data = None
+        at = max(at, _when(data.get("at") if isinstance(data, dict) else None))
+    return halted, at
+
+
 def _human_stopped(k) -> set[str]:
-    """决定方用 `sia stop` 叫停、之后没有再续做过的 Run（看事件的先后，不看原因的文字）。"""
-    last: dict[str, str] = {}
+    """人停下、之后没有再续做过的 Run（看事件的先后，不看原因的文字）：用 `sia stop` 叫停的；
+    还有最近一次看护程序停机（`guard stop`）之前开工或续做的——那种停法不留 stop_requested 事件，
+    Run 看起来和“内核进程意外退出”一模一样，但它是人停的。"""
+    last: dict[str, tuple[str, float]] = {}
     for e in _events(k, ("attempt_started", "attempt_resumed", "stop_requested")):
         if e.get("attempt"):
-            last[e["attempt"]] = e["event"]
-    return {a for a, kind in last.items() if kind == "stop_requested"}
+            last[e["attempt"]] = (e["event"], _when(e.get("time")))
+    stopped_at = guard_stop(k)[1]
+    return {a for a, (kind, at) in last.items() if kind == "stop_requested" or (stopped_at and at <= stopped_at)}
 
 
 def _resume_requests(k) -> set[str]:
@@ -291,10 +318,12 @@ def on_kernel_line(a: dict) -> bool:
     return a.get("kind") == kernel_flow.KIND or kernel_flow.LABEL in (labels if isinstance(labels, (list, tuple)) else ())
 
 
-def resume_problem(a: dict, used, asked: set, human: set, taken) -> str:
+def resume_problem(a: dict, used, asked: set, human: set, taken, halted: bool = False) -> str:
     """看护 Agent 为什么不能续做这次 Run（大白话）；能续做返回空串。"""
     if on_kernel_line(a):  # 排在最前面：不管它停在哪一步、为什么停
         return f"它是改 Kernel 的 Run，{KERNEL_LINE_ONLY_PEOPLE}"
+    if halted:
+        return "看护程序处于“已停”状态（有人紧急停过机，还没有运行 guard resume）：这期间什么都不续做"
     if a["status"] == "waiting":
         return "它在等决定方答复；答完了内核自己会接着做" if a["id"] in asked else "要等的都答完了，内核自己会接着做"
     if a["status"] == "limit_reached":
@@ -322,14 +351,14 @@ def _facts(k, busy=()) -> dict:
     items = dm.open_items() if dm is not None else []
     return {"attempts": k._attempts(), "items": items, "asked": {i.get("attempt") for i in items},
             "human": _human_stopped(k), "taken": set(busy) | _resume_requests(k),
-            "used": set(_load(k).get("resumed") or [])}
+            "used": set(_load(k).get("resumed") or []), "halted": guard_stop(k)[0]}
 
 
 def look(k, cfg, busy=(), facts: dict | None = None) -> Look:
     f = facts or _facts(k, busy)
     paused = gates.failure_streak(k, cfg.pause_after_failures, f["attempts"])
     resumable = tuple(a["id"] for a in f["attempts"]
-                      if not resume_problem(a, f["used"], f["asked"], f["human"], f["taken"]))
+                      if not resume_problem(a, f["used"], f["asked"], f["human"], f["taken"], f.get("halted", False)))
     orders = tuple(i["number"] for i in f["items"] if _is_order(i))
     return Look(paused, resumable, orders)
 
@@ -761,7 +790,8 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path) ->
 
     lines = ["# 停在半路的 Run", "", UNTRUSTED, ""]
     for a in [a for a in attempts if a["status"] in ("stopped", "limit_reached", "waiting")]:
-        why_not = resume_problem(a, facts["used"], facts["asked"], facts["human"], facts["taken"])
+        why_not = resume_problem(a, facts["used"], facts["asked"], facts["human"], facts["taken"],
+                                 facts.get("halted", False))
         can = (f"你可以提议续做：{{\"action\": \"resume\", \"target\": \"{a['id']}\"}}" if not why_not
                else f"不归你续做：{why_not}")
         item = a.get("item")
@@ -984,7 +1014,7 @@ def check(k, cfg, p: dict) -> str:
         a = next((a for a in f["attempts"] if a["id"] == target), None)
         if a is None:
             return f"没有 {target} 这次 Run"
-        return resume_problem(a, f["used"], f["asked"], f["human"], f["taken"])
+        return resume_problem(a, f["used"], f["asked"], f["human"], f["taken"], f.get("halted", False))
     if action == "close_issue":
         attempts = k._attempts()
         by_id = {a["id"]: a for a in attempts}

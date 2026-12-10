@@ -168,6 +168,31 @@ class Trouble(unittest.TestCase):
         state, actions = logic.tick(state, obs(heartbeat_age=99999), NOW + gap + 122)
         self.assertRolledBack(state, actions, "心跳")
 
+    def test_no_kernel_is_taken_for_good_on_a_look_that_could_not_judge_it(self):
+        # 第八轮审查：睡过之后那一次不判“出事”，却照样能过试用期——派活死了、心跳一天没动的 Kernel 被记成好的。
+        day = logic.DEFAULTS["pass_seconds"]
+        one = [run(11, "k2", "succeeded")]
+        dead = obs(runs=one, dispatcher_alive=False, heartbeat_age=90000)
+        state, actions = logic.tick(on_probation(), dead, NOW + day + 10)            # 上一次检查是一天前：睡过
+        self.assertEqual((state["good"], state["probation"]["kernel"]), ("k1", "k2"))
+        five = [run(n, "k2", "succeeded") for n in range(11, 16)]
+        state, _ = logic.tick(on_probation(), obs(runs=five, heartbeat_age=90000), NOW + 60)  # 没睡，但心跳是旧的
+        self.assertEqual((state["good"], state["probation"]["kernel"]), ("k1", "k2"))
+        state, _ = logic.tick(on_probation(), obs(runs=five, heartbeat_age=5), NOW + 60)       # 心跳是新的：照常过
+        self.assertEqual(state["good"], "k2")
+        state, _ = logic.tick(on_probation(), obs(runs=five), NOW + day + 10)                  # 睡过：这一次不记
+        self.assertEqual(state["good"], "k1")
+
+    def test_a_state_that_is_not_shaped_like_one_is_recognised(self):
+        self.assertTrue(logic.well_formed(logic.new_state()))
+        self.assertTrue(logic.well_formed(on_probation()))
+        self.assertTrue(logic.well_formed({}))
+        for bad in ({"good": "k0", "seen": "k1", "probation": ["x"]}, {"good": 3}, {"probation": {"kernel": "k1"}},
+                    {"probation": {"kernel": "k1", "fallback": None, "since": "x", "after": 0}}, {"last_tick": "昨天"},
+                    {"tripped": "k1"}, {"seen": ["k1"]}, {"probation": {"kernel": "k", "fallback": 1, "since": 1, "after": 0}},
+                    {"probation": {"kernel": "k", "fallback": None, "since": 1, "after": True}}):
+            self.assertFalse(logic.well_formed(bad), bad)
+
     def test_after_an_emergency_stop_nothing_is_rolled_back_or_restarted(self):
         # 人用看护程序的硬停机停了一切：看护不能因为“心跳停了”又把派活启动起来。
         stopped = obs(heartbeat_age=99999, dispatcher_alive=False, reexec_pending_age=99999, stopped=True)
@@ -276,19 +301,48 @@ class Targets(unittest.TestCase):
                     {"id": "a-0002", "status": "running", "supervisor_pid": 106, "agent_pgid": 999},  # 进程号被别人用了
                     {"id": "a-0003", "status": "succeeded", "supervisor_pid": 103, "agent_pgid": None}]
         t = logic.stop_targets(attempts, rows, "/h", self_pid=104)
-        self.assertEqual(t, {"pids": [101, 102], "pgids": [105]})
+        self.assertEqual(t, {"pids": [101, 102], "pgids": [105], "unsure": []})
 
     def test_an_agent_group_whose_leader_has_exited_is_still_ended(self):
         # 第五轮审查：智能体进程组带头的那个退了，组里还有进程——原来整组被跳过。
         rows = logic.parse_ps(self.PS + ["  201 node helper", "  202 node other", "  300 unrelated", "  301 child of 300"])
+        rows[-4] = (201, "node /h/work/a-0001/impl/helper.js")  # 组里有一个带着这个主目录
         groups = {201: 150, 202: 150, 300: 300, 301: 300, 105: 105}
         attempts = [{"id": "a-0001", "status": "running", "supervisor_pid": 102, "agent_pgid": 150},   # 带头的 150 不在了
                     {"id": "a-0002", "status": "running", "supervisor_pid": 106, "agent_pgid": 300},   # 300 在，但不是这个主目录的
                     {"id": "a-0003", "status": "running", "supervisor_pid": 106, "agent_pgid": 999},   # 组里一个进程都没有
                     {"id": "a-0004", "status": "succeeded", "supervisor_pid": 103, "agent_pgid": 150}]
         t = logic.stop_targets(attempts, rows, "/h", self_pid=104, pgid_of=groups)
-        self.assertEqual(t, {"pids": [101, 102], "pgids": [150]})
+        self.assertEqual(t, {"pids": [101, 102], "pgids": [150], "unsure": []})
         self.assertEqual(logic.parse_pgids(["  201   150", " 300 300", "junk"]), {201: 150, 300: 300})
+
+    def test_nothing_is_spared_for_what_its_command_line_says_about_the_guard(self):
+        # 第八轮审查：提示词在智能体的命令行里；里面写一句“kernel/guard and tests”，原来整个进程组就被放过了。
+        rows = logic.parse_ps([
+            "  101 /usr/bin/python3 /h/kernel/kernels/k1/bin/sia --home /h serve 看一下 kernel/guard 和测试",
+            "  102 /usr/bin/python3 -I -c boot /h/kernel/kernels/k1 /h a-0001 run /guard ",
+            "  104 /usr/bin/python3 /h/kernel/guard stop --home /h",
+            "  105 /usr/bin/sandbox-exec -p (allow file-read* (subpath \"/h/work/a-0001\")) claude -p look at kernel/guard and tests",
+            "  107 /usr/bin/python3 /h/kernel/guard tick --home /h",
+            "  108 /usr/bin/python3 -m guard tick --home /h",
+            "  109 /usr/bin/python3 /h/kernel/guard/__main__.py tick --home /h"])
+        attempts = [{"id": "a-0001", "status": "running", "supervisor_pid": 102, "agent_pgid": 105},
+                    # 记下的号码恰好是另一次看护检查的进程：那是看护自己，不动
+                    {"id": "a-0002", "status": "running", "supervisor_pid": 107, "agent_pgid": 108},
+                    {"id": "a-0003", "status": "running", "supervisor_pid": 109, "agent_pgid": None}]
+        t = logic.stop_targets(attempts, rows, "/h", self_pid=104)
+        self.assertEqual((t["pids"], t["pgids"]), ([101, 102], [105]))
+        self.assertEqual(logic.dispatcher_pids(rows, "/h", self_pid=104), [101])
+
+    def test_a_leaderless_group_is_ended_only_if_one_of_its_members_is_ours(self):
+        # 带头的退了：组里要有一个进程的命令行带着这个主目录才动；一个都没有的不动，但要说出来。
+        rows = logic.parse_ps(self.PS + ["  201 node /h/work/a-0001/impl/helper.js", "  202 node other",
+                                         "  301 node somebody-else", "  302 node somebody-else"])
+        groups = {201: 150, 202: 150, 301: 160, 302: 160}
+        attempts = [{"id": "a-0001", "status": "running", "supervisor_pid": 102, "agent_pgid": 150},
+                    {"id": "a-0002", "status": "running", "supervisor_pid": 106, "agent_pgid": 160}]
+        t = logic.stop_targets(attempts, rows, "/h", self_pid=104, pgid_of=groups)
+        self.assertEqual((t["pids"], t["pgids"], t["unsure"]), ([101, 102], [150], [160]))
 
     def test_dispatchers_are_the_serve_processes_of_this_home(self):
         self.assertEqual(logic.dispatcher_pids(logic.parse_ps(self.PS), "/h", self_pid=104), [101])
@@ -681,6 +735,82 @@ class Shell(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertNotIn("Traceback", r.stdout + r.stderr)
             self.assertIsNone(bystander.poll(), text)
+
+    def holder(self) -> subprocess.Popen:
+        """占着这个主目录的 supervisor.lock、命令行里却没有这个主目录的进程（用 SIA_HOME、相对路径、符号链接起的派活）。"""
+        code = ("import fcntl, os, sys, time\nf = open(os.environ['LOCK'], 'w')\nfcntl.flock(f, fcntl.LOCK_EX)\n"
+                "print('ok', flush=True)\ntime.sleep(120)")
+        proc = subprocess.Popen([sys.executable, "-c", code, "bin/sia", "serve"], stdout=subprocess.PIPE, text=True,
+                                env={**os.environ, "LOCK": str(self.home.kernel / "supervisor.lock")})
+        self.addCleanup(lambda: (proc.kill(), proc.wait()))
+        self.assertEqual(proc.stdout.readline().strip(), "ok")
+        return proc
+
+    def test_hard_stop_finds_the_dispatcher_by_the_lock_it_holds(self):
+        proc = self.holder()
+        r = self.home.guard("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIsNotNone(proc.wait(timeout=5))
+        self.assertIn(str(proc.pid), r.stdout)
+
+    def test_hard_stop_says_so_loudly_when_something_still_holds_the_lock(self):
+        shell = self.load_shell()
+        shell.LSOF = "/nonexistent/lsof"   # 这台机器上查不出谁占着锁
+        proc = self.holder()
+        self.assertEqual(shell.cmd_stop(shell.Paths(self.home.path)), 1)
+        self.assertIsNone(proc.poll())
+        self.assertIn("没有停干净", "".join(self.said))
+        self.assertIn("supervisor.lock", "".join(self.said))
+        self.assertTrue((self.home.kernel / "guard" / "stopped").exists())
+
+    def test_a_state_file_of_the_wrong_shape_alerts_instead_of_crashing_every_minute(self):
+        self.seed()
+        self.home.set_current("k2", "k1")
+        f = self.home.kernel / "guard" / "state.json"
+        f.write_text(json.dumps({"good": "k0", "seen": "k1", "probation": ["x"]}))
+        r = self.tick()
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertIn("读不懂", (self.home.kernel / "guard" / "ALERT.md").read_text())
+        self.assertEqual(self.home.state()["good"], None)
+        self.assertEqual(self.home.current()["current"], "k2")
+        self.assertTrue(list((self.home.kernel / "guard").glob("state.json.broken-*")))
+
+    def load_shell(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("guard_main_under_test", GUARD / "__main__.py")
+        shell = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shell)
+        self.said = []
+        shell.print = lambda *a, **k: self.said.append(" ".join(map(str, a)))
+        return shell
+
+    def test_a_tick_that_crashes_leaves_an_alert_once_and_fails(self):
+        shell = self.load_shell()
+
+        def boom(p):
+            raise TypeError("list indices must be integers")
+        shell.COMMANDS["tick"] = boom
+        for _ in range(3):
+            self.assertEqual(shell.main(["tick", "--home", str(self.home.path)]), 1)
+        alert = (self.home.kernel / "guard" / "ALERT.md").read_text()
+        self.assertEqual(alert.count("看护程序自己出错了"), 1, "同一个错只告警一次，不是每分钟一条")
+        self.assertIn("TypeError", alert)
+        self.assertIn("现在没有在看护", alert)
+
+    def test_launchd_job_carries_the_path_and_proxy_it_was_installed_with_and_no_secret(self):
+        env = {"PATH": "/opt/homebrew/bin:/usr/bin:/bin", "HTTPS_PROXY": "http://127.0.0.1:7890", "http_proxy": "http://127.0.0.1:7890",
+               "ALL_PROXY": "socks5://user:hunter2@proxy.example:1080", "NO_PROXY": "localhost,<&>", "ANTHROPIC_API_KEY": "sk-secret",
+               "GH_TOKEN": "ghp_secret"}
+        r = subprocess.run([sys.executable, str(GUARD), "launchd", "--home", str(self.home.path)], capture_output=True,
+                           text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        import plistlib
+        job = plistlib.loads(r.stdout.encode())
+        self.assertEqual(job["EnvironmentVariables"], {"PATH": env["PATH"], "HTTPS_PROXY": env["HTTPS_PROXY"],
+                                                       "http_proxy": env["http_proxy"], "NO_PROXY": "localhost,<&>"})
+        for secret in ("hunter2", "sk-secret", "ghp_secret"):
+            self.assertNotIn(secret, r.stdout + r.stderr)
+        self.assertIn("ALL_PROXY", r.stderr)                          # 带着用户名密码的没写进去，并且说了
 
     def test_install_puts_a_standalone_copy_in_the_home_and_it_runs_from_there(self):
         r = self.home.guard("install")

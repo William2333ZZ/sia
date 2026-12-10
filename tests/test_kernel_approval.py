@@ -47,6 +47,18 @@ class Fingerprint(Case):
         (self.tree / "kernel" / "new.py").write_text("")
         self.assertNotEqual(ka.fingerprint(self.tree), changed)
 
+    def test_where_a_link_points_and_an_empty_directory_are_part_of_it(self):
+        os.symlink("query.py", self.tree / "kernel" / "alias.py")
+        linked = ka.fingerprint(self.tree)
+        self.assertNotEqual(linked, self.fp)
+        os.unlink(self.tree / "kernel" / "alias.py")
+        os.symlink("/etc/hosts", self.tree / "kernel" / "alias.py")       # 同一个名字，换了指向
+        self.assertNotEqual(ka.fingerprint(self.tree), linked)
+        os.unlink(self.tree / "kernel" / "alias.py")
+        self.assertEqual(ka.fingerprint(self.tree), self.fp)
+        (self.tree / "kernel" / "plugins").mkdir()                         # 空目录：一个文件都没多，树却不一样了
+        self.assertNotEqual(ka.fingerprint(self.tree), self.fp)
+
     def test_noise_does_not(self):
         (self.tree / "kernel" / "__pycache__").mkdir()
         (self.tree / "kernel" / "__pycache__" / "q.pyc").write_bytes(b"\x00")
@@ -190,6 +202,38 @@ class ShadowTier(Case):
         self.submit("a-0006")
         ka.decide(self.dir, "a-0006", self.fp, "shadow", ALL_PASSED)  # 还没有人的结论：不算
         self.assertEqual(ka.agreement(self.dir), {"compared": 5, "agreed": 4, "streak": 2, "agreed_rejections": 1})
+
+
+class BrokenRecords(Case):
+    def spoil(self, line: str) -> None:
+        with open(self.dir / "approvals.jsonl", "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    def test_a_line_that_cannot_be_read_approves_nothing_and_crashes_nothing(self):
+        # 第八轮审查：approvals.jsonl 里坏了一行，原来每个读它的地方都抛 JSONDecodeError。
+        self.submit()
+        ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="approve")
+        self.assertTrue(ka.decide(self.dir, "a-0007", self.fp, "coordinator").approved)
+        for bad in ("{坏的", "[1, 2]", "\"一句话\"", '{"kind": "verdict", "run": "a-0007"'):
+            with self.subTest(bad):
+                self.spoil(bad)
+                d = ka.decide(self.dir, "a-0007", self.fp, "coordinator")
+                self.assertEqual((d.approved, d.waiting), (False, True))
+                self.assertIn("读不懂", d.note)
+                d = ka.decide(self.dir, "a-0007", self.fp, "checks", ALL_PASSED)   # checks 档也不许借机自己批
+                self.assertEqual((d.approved, d.waiting), (False, True))
+                self.assertEqual(len(self.approvals()), 1)
+                ka.pending(self.dir), ka.agreement(self.dir), ka.verdict_for(self.dir, "a-0007", self.fp)  # 都不抛
+                with self.assertRaises(ka.Refused):   # 坏着的时候不收新的批准：先让人看这份记录
+                    ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="approve")
+        self.assertEqual(ka.corrupt(self.dir), 4)
+
+    def test_a_rejection_still_counts_when_another_line_is_broken(self):
+        self.submit()
+        ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="reject", note="不行")
+        self.spoil("{坏的")
+        d = ka.decide(self.dir, "a-0007", self.fp, "coordinator")
+        self.assertEqual((d.approved, d.waiting), (False, False))
 
 
 class Mode(unittest.TestCase):

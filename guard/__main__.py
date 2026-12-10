@@ -7,7 +7,10 @@
                                                      停过之后（`stop` 或 `sia stop`），看护不再自动回退，要人运行它才恢复
     python3 <这个目录> status  --home <SIA 主目录>   看护程序现在记着什么、看到什么
     python3 <这个目录> install --home <SIA 主目录>   把自己复制到 <主目录>/kernel/guard/（人或外部会话运行）
-    python3 <这个目录> launchd --home <SIA 主目录>   打印定时任务的配置（只打印，不安装）
+    python3 <这个目录> launchd --home <SIA 主目录>   打印定时任务的配置（只打印，不安装）。里面带着运行这条命令时的
+                                                     PATH 和代理变量：launchd 起的进程环境是空的，看护退回后重启的
+                                                     派活进程继承这一份（找不到 git、gh、连不上 GitHub 就是缺它）。
+                                                     所以要在平时启动 `sia serve` 的那个终端里运行它
 
 装了看护程序之后，紧急停止只有 `stop` 这一种办法。试用期里自己动手 `kill -9` 派活进程，看护会当成新 Kernel
 崩了：退回、并重新启动派活。（`sia stop` 也会留下同一个“已停”标记。）
@@ -39,6 +42,11 @@ sys.path.insert(0, str(HERE))
 import logic  # noqa: E402  （同目录的 logic.py；装到主目录后也这样找）
 
 EVENTS_TAIL_BYTES = 512 * 1024
+LSOF = "/usr/sbin/lsof"  # 查谁开着一个文件（硬停机用它找占着 supervisor.lock 的进程）
+# 写进定时任务的环境变量：launchd 起的进程只有最简的环境，没有 Homebrew 的 PATH、没有代理；看护退回之后
+# 重新启动的派活进程继承的就是这一份。只有这几个名字，值里带用户名密码的不写。
+JOB_ENV = ("PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+           "http_proxy", "https_proxy", "all_proxy", "no_proxy")
 TERM_WAIT_SECONDS = 5
 PROGRAM_FILES = ("__init__.py", "__main__.py", "logic.py")
 
@@ -63,6 +71,8 @@ class Paths:
         self.log = self.dir / "guard.log"
         self.own_lock = self.dir / "guard.lock"
         self.dispatcher_log = self.dir / "dispatcher.log"
+        self.crash = self.dir / "last-crash"  # 上一次“看护自己出错”的那句话：同一个错只告警一次
+        self.last_stop = self.dir / "last-stop.json"  # 最近一次停机的时刻：resume 撤标记时留下，看护 Agent 读
         self.stopped = self.dir / "stopped"  # 硬停机留下的标记：有它在，看护不回退、不重启任何东西
 
 
@@ -276,7 +286,7 @@ def cmd_tick(p: Paths) -> int:
             return 0  # 上一次还没看完
         state = _json(p.state, None)
         now = time.time()
-        if not isinstance(state, dict):
+        if not logic.well_formed(state):
             if p.state.exists():  # 有文件但读不懂：留着给人看，告警；下面按“没有记录”处理（不认任何一份是好的，不退回）
                 broken = p.state.with_name(f"state.json.broken-{int(now)}")
                 os.replace(p.state, broken)
@@ -347,20 +357,41 @@ def cmd_stop(p: Paths) -> int:
                 time.sleep(0.2)
     except OSError:
         pass
+    by_lock: list[int] = []
     try:
         t = logic.stop_targets(_attempts(p) + _keeper_round(p), _ps(), str(p.home), os.getpid(), _pgids())
         end_processes(t["pids"], t["pgids"])
         deadline = time.monotonic() + TERM_WAIT_SECONDS
         while time.monotonic() < deadline and any(_alive(x) for x in (*t["pids"], *t["pgids"])):
             time.sleep(0.1)
-        p.heartbeat.unlink(missing_ok=True)
+        # 按命令行认不全：派活是用相对路径、符号链接或环境变量指的主目录起的，命令行里就没有这个主目录。
+        # 所以再看那把锁：还有人占着，就是还有派活或总控活着。查得出是谁就结束它，查不出就明说没停干净。
+        if _lock_held(p.run_lock):
+            by_lock = _lock_holders(p.run_lock, _ps())
+            end_processes(by_lock, [])
+            deadline = time.monotonic() + TERM_WAIT_SECONDS
+            while time.monotonic() < deadline and _lock_held(p.run_lock):
+                time.sleep(0.1)
+        still = _lock_held(p.run_lock)
+        if not still:
+            p.heartbeat.unlink(missing_ok=True)
     finally:
         if own is not None:
             own.close()
-    n = len(t["pids"]) + len(t["pgids"])
-    text = (f"硬停机：结束了这个主目录的 {n} 个进程或进程组（进程 {t['pids']}，智能体进程组 {t['pgids']}）。"
+    pids = sorted({*t["pids"], *by_lock})
+    n = len(pids) + len(t["pgids"])
+    text = (f"硬停机：结束了这个主目录的 {n} 个进程或进程组（进程 {pids}，智能体进程组 {t['pgids']}）。"
             "尝试的现场都在；下次运行 sia 的任何命令时，它们会被记成“已叫停”，可以续做。" if n
             else "硬停机：这个主目录没有在跑的进程。")
+    if by_lock:
+        text += f"其中 {by_lock} 是按它占着的锁找到的（命令行里没有这个主目录）。"
+    if still:
+        text += (f"\n**没有停干净**：{p.run_lock} 还被占着，说明还有派活或总控进程活着，但按命令行和按锁都没找到它"
+                 "（它多半是用相对路径、符号链接或环境变量指的主目录起的）。请人用 `ps` 找到它并结束；"
+                 "以后启动 `sia serve` 请写 `--home <主目录的绝对真实路径>`。\n")
+    if t["unsure"]:
+        text += (f"\n**没有动**进程组 {t['unsure']}：状态文件里记着它是智能体的进程组，但带头的进程已经不在，"
+                 "组里也没有一个进程的命令行带着这个主目录，可能已经是别人的。请人用 `ps -axo pid,pgid,command` 看一下。\n")
     text += ("留下了“已停”标记：看护程序从现在起不回退、不重启任何东西，直到有人运行 resume。" if marked
              else "注意：“已停”标记没写成，看护程序下一次检查可能把派活重新启动；请查 " + str(p.stopped) + "。")
     if not locked:
@@ -369,13 +400,30 @@ def cmd_stop(p: Paths) -> int:
         _say(p, text)
     except OSError:
         print(text, flush=True)
-    return 0
+    return 1 if still or t["unsure"] else 0
+
+
+def _lock_holders(lock: Path, rows: list[tuple[int, str]]) -> list[int]:
+    """谁开着这把锁（lsof）。看护程序自己的进程不算（它探锁时也会开一下）。查不出来返回空。"""
+    try:
+        r = subprocess.run([LSOF, "-t", "--", str(lock)], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    command = dict(rows)
+    out = []
+    for word in r.stdout.split():
+        if word.isdigit() and int(word) != os.getpid() and not logic._is_guard(command.get(int(word), "")):
+            out.append(int(word))
+    return sorted(set(out))
 
 
 def cmd_resume(p: Paths) -> int:
     with open(p.own_lock, "a") as own:
         fcntl.flock(own, fcntl.LOCK_EX)
         was = p.stopped.exists()
+        if was:  # 留下“最近一次停机是什么时候”：那之前开工的 Run 是人停的，看护 Agent 不替人续做
+            mark = _json(p.stopped, None)
+            _write(p.last_stop, {"at": mark.get("at") if isinstance(mark, dict) else None, "resumed_at": _now_text()})
         p.stopped.unlink(missing_ok=True)
     _say(p, "撤掉了“已停”标记，看护恢复。" if was else "本来就没有“已停”标记。")
     return 0
@@ -405,7 +453,19 @@ def cmd_install(p: Paths) -> int:
 def cmd_launchd(p: Paths) -> int:
     label = "sia.guard." + "".join(c if c.isalnum() else "-" for c in str(p.home)).strip("-")
     args = [sys.executable, str(p.dir), "tick", "--home", str(p.home)]
-    items = "\n".join(f"    <string>{a.replace('&', '&amp;').replace('<', '&lt;')}</string>" for a in args)
+    def xml(text: str) -> str:
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    items = "\n".join(f"    <string>{xml(a)}</string>" for a in args)
+    env = {}
+    for name in JOB_ENV:
+        value = os.environ.get(name, "")
+        if not value or any(ord(c) < 32 for c in value):
+            continue
+        if name != "PATH" and name.upper() != "NO_PROXY" and "@" in value:
+            print(f"注意：{name} 的值里带着用户名或密码，没有写进定时任务；需要的话请人自己加。", file=sys.stderr)
+            continue
+        env[name] = value
+    env_items = "\n".join(f"    <key>{xml(k)}</key>\n    <string>{xml(v)}</string>" for k, v in env.items())
     print(f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -416,6 +476,10 @@ def cmd_launchd(p: Paths) -> int:
   <array>
 {items}
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+{env_items}
+  </dict>
   <key>StartInterval</key>
   <integer>60</integer>
   <key>RunAtLoad</key>
@@ -428,10 +492,27 @@ def cmd_launchd(p: Paths) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="sia-guard", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=("tick", "stop", "resume", "status", "install", "launchd"))
+    ap.add_argument("cmd", choices=logic.GUARD_COMMANDS)
     ap.add_argument("--home", required=True, help="SIA 主目录")
     args = ap.parse_args(argv)
-    return globals()["cmd_" + args.cmd](Paths(Path(args.home)))
+    p = Paths(Path(args.home))
+    try:
+        return COMMANDS[args.cmd](p)
+    except Exception as e:  # 看护自己出了没料到的错：不能每分钟悄悄崩一次。告警（同一个错只说一次），按失败退出
+        text = (f"看护程序自己出错了（{args.cmd}：{e.__class__.__name__}: {str(e)[:300]}），这一次什么都没做。"
+                "只要这个错还在，它现在没有在看护：出事不会退回。请人看 " + str(p.log) + "。")
+        try:
+            if _json(p.crash, None) != text:
+                apply_alert(p, text)
+                _write(p.crash, text)
+            _say(p, text)
+        except OSError:
+            print(text, flush=True)
+        return 1
+
+
+COMMANDS = {"tick": cmd_tick, "stop": cmd_stop, "resume": cmd_resume, "status": cmd_status,
+            "install": cmd_install, "launchd": cmd_launchd}
 
 
 if __name__ == "__main__":

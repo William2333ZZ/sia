@@ -225,12 +225,13 @@ def load_rules(kernel_root: Path) -> Rules:
 RULES = make_rules(ALLOW_EDIT, ALLOW_NEW, FROZEN, PINNED)  # 写错了，这个模块就导入不了
 
 LINK = "link"
+EMPTY = "empty-dir"  # 空目录（或里面只有缓存）：键是路径加一个 /。一个文件都不多，树却不一样了，所以也记
 SPECIAL = "special"  # 管道、套接字、设备：不读（读管道会一直卡住），一律拒
 
 
 def files(root: Path) -> dict[str, str]:
-    """root 下的每个文件：{相对路径: sha256}；符号链接（文件或目录）记成 LINK，不跟进去。
-    不算 ownership.NOISE（缓存、git 元数据、实例的工作笔记）。"""
+    """root 下的每个文件：{相对路径: sha256}；符号链接（文件或目录）记成 LINK 加它指向哪里，不跟进去
+    （用 is_link 认）；空目录记成 {路径/: EMPTY}。不算 ownership.NOISE（缓存、git 元数据、实例的工作笔记）。"""
     root = Path(root)
     out: dict[str, str] = {}
     for here, dirs, names in os.walk(root, followlinks=False):
@@ -240,22 +241,34 @@ def files(root: Path) -> dict[str, str]:
             if _noise(d):
                 continue
             if (Path(here) / d).is_symlink():
-                out[(rel_dir / d).as_posix()] = LINK
+                out[(rel_dir / d).as_posix()] = _link(Path(here) / d)
             else:
                 keep.append(d)
+        linked = len(dirs) - len([d for d in dirs if _noise(d)]) - len(keep)
         dirs[:] = keep
+        if not keep and not linked and all(_noise(n) for n in names) and Path(here) != root:
+            out[rel_dir.as_posix() + "/"] = EMPTY
         for name in sorted(names):
             if _noise(name):
                 continue
             p = Path(here) / name
             rel = (rel_dir / name).as_posix()
             if p.is_symlink():
-                out[rel] = LINK
+                out[rel] = _link(p)
             elif not stat.S_ISREG(p.lstat().st_mode):
                 out[rel] = SPECIAL
             else:  # 可执行位也算内容：只改权限、一个字不动，也是改了
                 out[rel] = hashlib.sha256(p.read_bytes()).hexdigest() + (EXECUTABLE if p.stat().st_mode & 0o111 else "")
     return out
+
+
+def _link(p: Path) -> str:
+    """链接记成什么：LINK 加它指向哪里（surrogateescape：指向里有读不成字的字节也不会抛）。"""
+    return LINK + ":" + os.fsdecode(os.readlink(p))
+
+
+def is_link(value) -> bool:
+    return isinstance(value, str) and (value == LINK or value.startswith(LINK + ":"))
 
 
 def _noise(name: str) -> bool:
@@ -299,9 +312,15 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
         if not _PLAIN_PATH.fullmatch(rel):
             problems.append(f"{show(rel)}：文件名只能用字母、数字和 . _ / - @ +")
             continue
-        if new.get(rel) == LINK:
-            problems.append(f"{rel}：是符号链接，Kernel Line 不收链接")
+        if is_link(new.get(rel)):
+            problems.append(f"{rel}：是符号链接，Kernel Line 不收链接"
+                            + ("（基线里也有这个链接，但指向变了）" if is_link(old.get(rel)) else ""))
             continue
+        if new.get(rel) == EMPTY:
+            problems.append(f"{rel.rstrip('/')}：是空目录（或里面只有缓存），Kernel Line 不收空目录")
+            continue
+        if old.get(rel) == EMPTY and (candidate / rel).is_dir():
+            continue  # 原来空着的目录里现在有东西了：按里面的每个文件各自判
         if new.get(rel) == SPECIAL:
             problems.append(f"{rel}：不是普通文件（管道、套接字之类），Kernel Line 不收")
             continue

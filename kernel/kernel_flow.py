@@ -359,7 +359,7 @@ def _stage(k, a: dict, base: Path) -> Path:
     dest.parent.mkdir(parents=True)
     shutil.copytree(impl, dest, symlinks=True, ignore=shutil.ignore_patterns(*kernel_line.ownership.NOISE))
     for rel in kernel_line.files(dest):
-        if rel.startswith(STAGE_DROP) and not (base / rel).exists():
+        if rel.startswith(STAGE_DROP) and not rel.endswith("/") and not (base / rel).exists():
             (dest / rel).unlink()
     _read_only(dest)
     return dest
@@ -767,6 +767,29 @@ def _rows(root: Path, name: str) -> list[dict] | None:
     return [r for r in data if not r.get("fixture")] if ok else None
 
 
+def _against_baseline(base_rows: list[dict] | None, rows: list[dict]) -> str:
+    """候选那一遍和基准（旧测试跑旧 Kernel）比：跑的项要一样，跳过的项要一样。一样返回空串，否则是原因。
+    基准里某一项过没过不看：候选那一遍另有“必须全部通过”管着。"""
+    if not base_rows:
+        return "基准没跑出来（现有的检查跑旧 Kernel 没有留下结果），没法比跑了哪些、跳过了哪些"
+
+    def some(ids) -> str:
+        ids = sorted(ids)
+        return "、".join(ids[:5]) + (f" 等 {len(ids)} 项" if len(ids) > 5 else "")
+    old, new = {r["id"] for r in base_rows}, {r["id"] for r in rows}
+    old_skip = {r["id"] for r in base_rows if r["status"] == "skip"}
+    new_skip = {r["id"] for r in rows if r["status"] == "skip"}
+    if old - new:
+        return f"旧 Kernel 上跑的这些项，候选上没有跑：{some(old - new)}"
+    if new - old:
+        return f"候选上多跑出了旧 Kernel 上没有的项：{some(new - old)}（现有的检查一个字没改，不该多出来）"
+    if new_skip - old_skip:
+        return f"这些项在旧 Kernel 上是跑了的，在候选上被跳过了：{some(new_skip - old_skip)}"
+    if old_skip - new_skip:
+        return f"这些项在旧 Kernel 上是跳过的，在候选上却跑了：{some(old_skip - new_skip)}（和基准不一样，请人看）"
+    return ""
+
+
 BOXED = ("new_tests",)                  # 在外层沙箱里跑的
 UNBOXED = ("roundtrip", "old_tests")    # 要起实例（内层沙箱），所以只能在沙箱外跑；环境是从零写的，主目录是一次性的
 
@@ -858,6 +881,15 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
         why = ("没通过的有 " + "、".join(bad[:5]) + (f" 等 {len(bad)} 项" if len(bad) > 5 else "")) if bad \
             else "检查没有正常跑完：" + brief(tail, 400)
         return "finished", f"现有的检查跑候选没过：{why}", {}
+    # 基准：同样的测试在同样的环境里跑旧 Kernel。候选那一遍跑的项、跳过的项必须和它一样——
+    # “跳过”也算通过，所以不比的话，让一条检查在候选上跳过就等于关掉了它（ADR-0023 第 4 条之三）。
+    kind, tail, _ = run("kernel-suite-baseline", "old", "bin/test", "--json", str(ws / "old.json"), *st.suite_names)
+    stop = ended(kind, "现有的检查跑旧 Kernel（基准）")
+    if stop:
+        return stop
+    differs = _against_baseline(_rows(ws, "old.json"), rows)
+    if differs:
+        return "finished", f"现有的检查跑候选没过：{differs}", {}
     old_tests = True if not st.suite_names else f"只跑了一部分（{'、'.join(st.suite_names)}，{len(rows)} 项）"
 
     # 三、候选新加的测试：在外层沙箱里跑。这些文件没有经过形状检查，是候选里最不受约束的代码。
