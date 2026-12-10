@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 import shutil
 from decimal import Decimal, InvalidOperation
@@ -24,6 +25,270 @@ from kernel import boundaries, launcher, ownership, versions, zone_copy
 CHECK_COMMAND = ("python3", "-m", "unittest", "discover", "-s", "sia", "-t", ".")
 DEFAULT_TIMEOUT_SECONDS = 10 * 60
 NO_TESTS_EXIT = 5  # unittest：一个测试都没找到
+
+
+def bwrap_args(bwrap, rc, reads, command):
+    """Pure: build the bwrap command line. Nothing is touched. Must stay self-contained and ASCII only."""
+    args = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+    for d in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"):
+        args += ["--ro-bind-try", d, d]
+    for d in reads:
+        args += ["--ro-bind", d, d]
+    args += ["--bind", rc, rc, "--chdir", rc, "--clearenv"]
+    for key, value in (("PATH", "/usr/local/bin:/usr/bin:/bin"), ("HOME", rc), ("TMPDIR", "/tmp"), ("LANG", "C.UTF-8")):
+        args += ["--setenv", key, value]
+    return args + ["--"] + list(command)
+
+
+# 远程那头的执行程序（ADR-0030 第 5 节）：只用标准库、Python 3.10 能跑，将来经 `python3 -I -c` 起。
+# 标准输入：一行 JSON（command root read size minutes tree_mb disk_mb，可选 bwrap beat_seconds）、
+# size 字节的 tar、此后每 20 秒一个字节。标准输出：一行 JSON（outcome code reason head tail cut leftover）。
+# outcome：exit（看 code）、timeout、disk、lost（心跳断了或标准输入关了）、refused（tar 不合规）、env（环境不行）。
+_EXECUTOR_BODY = r'''
+import fcntl, io, json, os, posixpath, secrets, shutil, signal, stat, subprocess, sys, tarfile, threading, time
+MB = 1048576
+HEAD = 16 * 1024
+TAIL = 48 * 1024
+
+
+def result(outcome, reason="", code=None, log=None):
+    log = log or Log()
+    return {"outcome": outcome, "code": code, "reason": reason, "cut": log.cut,
+        "head": bytes(log.head).decode("utf-8", "replace"), "tail": bytes(log.tail).decode("utf-8", "replace")}
+
+
+class Log:
+    def __init__(self):
+        self.head = bytearray()
+        self.tail = bytearray()
+        self.cut = 0
+
+    def add(self, chunk):
+        room = HEAD - len(self.head)
+        if room > 0:
+            self.head += chunk[:room]
+            chunk = chunk[room:]
+        self.tail += chunk
+        extra = len(self.tail) - TAIL
+        if extra > 0:
+            del self.tail[:extra]
+            self.cut += extra
+
+
+class Beat:
+    def __init__(self):
+        self.last = time.time()
+        self.closed = False
+
+
+def watch(inp, beat):
+    while True:
+        try:
+            got = inp.read1(4096)
+        except (OSError, ValueError):
+            got = b""
+        if not got:
+            beat.closed = True
+            return
+        beat.last = time.time()
+
+
+def check_root(root):
+    if not os.path.isabs(root):
+        return "root is not an absolute path"
+    try:
+        st = os.lstat(root)
+    except OSError as e:
+        return "root is not usable: %s" % e
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        return "root is a link or not a directory"
+    if st.st_uid != os.getuid():
+        return "root is not owned by this user"
+    if stat.S_IMODE(st.st_mode) != 0o700:
+        return "root permissions are not 700"
+    if os.path.realpath(root) != root:
+        return "root is not its own resolved path"
+    return ""
+
+
+def force_rm(path, bad):
+    try:
+        st = os.lstat(path)
+        if stat.S_ISDIR(st.st_mode):
+            os.chmod(path, 0o700)
+            for name in os.listdir(path):
+                force_rm(os.path.join(path, name), bad)
+            os.rmdir(path)
+        else:
+            os.unlink(path)
+    except OSError as e:
+        bad.append("%s: %s" % (os.path.basename(path), e))
+
+
+def tree_size(path):
+    total = 0
+    for d, dirs, files in os.walk(path):
+        for name in dirs + files:
+            try:
+                total += os.lstat(os.path.join(d, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def unpack(data, rc, limit):
+    try:
+        tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:")
+    except (tarfile.TarError, EOFError) as e:
+        return "bad tar: %s" % e
+    seen = set()
+    links = set()
+    dirs = []
+    total = 0
+    with tf:
+        for m in tf:
+            name = posixpath.normpath(m.name)
+            if m.name.startswith("/") or ".." in m.name.split("/") or name in ("", ".."):
+                return "path not allowed: %r" % m.name
+            if name == "." and m.isdir():
+                continue
+            if name == "." or name in seen:
+                return "path not allowed or repeated: %r" % m.name
+            seen.add(name)
+            parts = name.split("/")
+            for i in range(1, len(parts)):
+                if "/".join(parts[:i]) in links:
+                    return "member goes through a link: %r" % m.name
+            target = os.path.join(rc, name)
+            os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+            if m.isdir():
+                os.makedirs(target, mode=0o700, exist_ok=True)
+                dirs.append((target, (m.mode & 0o755) | 0o500))
+            elif m.issym():
+                os.symlink(m.linkname, target)
+                links.add(name)
+            elif m.isreg():
+                total += m.size
+                if total > limit:
+                    return "tree is larger than the limit"
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "wb") as out:
+                    shutil.copyfileobj(tf.extractfile(m), out)
+                    os.fchmod(out.fileno(), 0o600 | (m.mode & 0o755))
+            else:
+                return "member type not allowed: %r" % m.name
+    for target, mode in reversed(dirs):
+        os.chmod(target, mode)
+    return ""
+
+
+def supervise(proc, rc, req, beat):
+    deadline = time.time() + req["minutes"] * 60
+    while True:
+        if proc.poll() is not None:
+            return "exit"
+        now = time.time()
+        if beat.closed or now - beat.last > req.get("beat_seconds", 60):
+            return "lost"
+        if now > deadline:
+            return "timeout"
+        if tree_size(rc) > req["disk_mb"] * MB:
+            return "disk"
+        time.sleep(0.2)
+
+
+def pump(fd, log):
+    while True:
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError:
+            return
+        if not chunk:
+            return
+        log.add(chunk)
+
+
+def run_in_box(req, rc, bwrap, inp):
+    args = bwrap_args(bwrap, rc, req.get("read", []), req["command"])
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": rc, "TMPDIR": "/tmp", "LANG": "C.UTF-8"}
+    log = Log()
+    beat = Beat()
+    threading.Thread(target=watch, args=(inp, beat), daemon=True).start()
+    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env=env, start_new_session=True)
+    reader = threading.Thread(target=pump, args=(proc.stdout.fileno(), log), daemon=True)
+    reader.start()
+    try:
+        outcome = supervise(proc, rc, req, beat)
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.wait()
+        reader.join(5)
+    code = proc.returncode if outcome == "exit" else None
+    return result(outcome, "", code, log)
+
+
+def work(req, inp, root, rc, bwrap):
+    for name in os.listdir(root):
+        if name.startswith("rc-"):
+            force_rm(os.path.join(root, name), [])
+    if shutil.disk_usage(root).free < req["disk_mb"] * MB:
+        return result("env", "not enough free disk space under root")
+    data = inp.read(req["size"])
+    if len(data) != req["size"]:
+        return result("lost", "standard input closed before the tree arrived")
+    os.mkdir(rc, 0o700)
+    try:
+        why = unpack(data, rc, req["tree_mb"] * MB)
+    except OSError as e:
+        why = "cannot unpack: %s" % e
+    if why:
+        return result("refused", why)
+    return run_in_box(req, rc, bwrap, inp)
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
+    inp = sys.stdin.buffer
+    req = json.loads(inp.readline())
+    root = req["root"]
+    bad = check_root(root)
+    bwrap = shutil.which(req.get("bwrap", "bwrap"))
+    if not bad and bwrap is None:
+        bad = "bwrap is not available"
+    if bad:
+        return emit(result("env", bad))
+    lock = os.open(os.path.join(root, ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return emit(result("env", "root is locked by another run"))
+    rc = os.path.join(root, "rc-" + secrets.token_hex(8))
+    try:
+        res = work(req, inp, root, rc, bwrap)
+    except Exception as e:
+        res = result("env", "executor error: %r" % (e,))
+    finally:
+        left = []
+        if os.path.lexists(rc):
+            force_rm(rc, left)
+        os.close(lock)
+    res["leftover"] = left[:5]
+    emit(res)
+
+
+def emit(res):
+    sys.stdout.write(json.dumps(res) + "\n")
+    sys.stdout.flush()
+
+
+main()
+'''
+
+EXECUTOR_SOURCE = _EXECUTOR_BODY.replace("\nMB = 1048576", "\n" + inspect.getsource(bwrap_args) + "\n\nMB = 1048576", 1)
 
 
 def timeout_from(raw: dict) -> tuple[float, str]:
