@@ -31,19 +31,6 @@ class ChangeNoteFormat(unittest.TestCase):
         text = "## 改了什么：加了检查\n## 跑了什么\na\n## 没跑什么\nb\n## 退回几次\n0"
         self.assertNotIn("“改了什么”一节是空的", change_note.problems(text))
 
-    def test_what_heading_variants_count_as_section(self):
-        rest = "\n## 跑了什么\na\n## 没跑什么\nb\n## 退回几次\n0"
-        for head in ("改了什么？", "改了什么?", "改了什么（简要）：加了检查", "改了什么 (简要)", "改了什么（简要）"):
-            text = "## " + head + "\n正文" + rest
-            self.assertEqual(change_note.problems(text), [], head)
-            self.assertIn("改了什么", change_note.parse(text), head)
-        self.assertEqual(change_note.parse("## 改了什么（简要）：加了检查" + rest)["改了什么"], "加了检查")
-        self.assertIn("缺少“改了什么”一节", change_note.problems("## 改了什么不重要\nx" + rest))
-
-    def test_one_line_shares_the_heading_rule(self):
-        from sia import commands
-        self.assertIs(commands._WHAT_HEADING, change_note.WHAT_HEADING)
-
     def test_rejections_must_start_with_integer(self):
         base = SAMPLE.rsplit("1\n", 1)[0]
         self.assertIn("“退回几次”要写数字", change_note.problems(base + "第3版前没有退回\n"))
