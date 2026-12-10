@@ -106,6 +106,11 @@ def _ps() -> list[tuple[int, str]]:
     return logic.parse_ps(r.stdout.splitlines())
 
 
+def _pgids() -> dict[int, int]:
+    r = subprocess.run(["/bin/ps", "-axo", "pid=,pgid="], capture_output=True, text=True)
+    return logic.parse_pgids(r.stdout.splitlines())
+
+
 def _attempts(p: Paths) -> list[dict]:
     out = []
     for f in sorted(p.attempts.glob("*.json")) if p.attempts.is_dir() else []:
@@ -261,6 +266,11 @@ def cmd_tick(p: Paths) -> int:
             if a["do"] == "log":
                 _say(p, a["text"])
 
+            elif a["do"] in ("rollback", "restart_dispatcher") and p.stopped.exists():
+                # 动手之前再看一次“已停”标记：这次检查开始之后有人停了机（stop 等不到这把锁也照停）。
+                # 有标记就不退回、不重启；这次的判断作废，下一次按“已停”重新来。
+                _say(p, "这次检查开始之后有人停了机（“已停”标记在）：不退回、不重启派活")
+                rolled = False
             elif a["do"] == "rollback":
                 rolled = apply_rollback(p, a)
                 _say(p, f"回退：{a['from']} → {a['to']}（{a['why']}）" if rolled
@@ -306,7 +316,7 @@ def cmd_stop(p: Paths) -> int:
     except OSError:
         pass
     try:
-        t = logic.stop_targets(_attempts(p), _ps(), str(p.home), os.getpid())
+        t = logic.stop_targets(_attempts(p), _ps(), str(p.home), os.getpid(), _pgids())
         end_processes(t["pids"], t["pgids"])
         deadline = time.monotonic() + TERM_WAIT_SECONDS
         while time.monotonic() < deadline and any(_alive(x) for x in (*t["pids"], *t["pgids"])):

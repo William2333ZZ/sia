@@ -182,13 +182,28 @@ def dispatcher_pids(rows: list[tuple[int, str]], home: str, self_pid: int) -> li
                   and "bin/sia" in cmd and re.search(r"\sserve(\s|$)", cmd))
 
 
-def stop_targets(attempts: list[dict], rows: list[tuple[int, str]], home: str, self_pid: int) -> dict:
+def parse_pgids(lines: list[str]) -> dict[int, int]:
+    """`ps -axo pid=,pgid=` 的输出：{进程号: 进程组号}。"""
+    out = {}
+    for line in lines:
+        m = re.match(r"\s*(\d+)\s+(\d+)\s*$", line)
+        if m:
+            out[int(m.group(1))] = int(m.group(2))
+    return out
+
+
+def stop_targets(attempts: list[dict], rows: list[tuple[int, str]], home: str, self_pid: int,
+                 pgid_of: dict[int, int] | None = None) -> dict:
     """硬停机要结束谁：{"pids": […], "pgids": […]}。
 
     只认命令行里带这个主目录的进程（派活、总控的命令行都带；智能体的沙箱规则里有它的工作目录）：
-    状态文件里记的进程号可能已经被别的程序占用，命令行对不上的不动。看护程序自己不动。"""
+    状态文件里记的进程号可能已经被别的程序占用，命令行对不上的不动。看护程序自己不动。
+
+    智能体的进程组（pgid_of：进程号 → 进程组号）：带头的进程在、命令行对得上，整组结束；带头的已经退了、
+    但还有进程带着这个组号（组里剩下的孤儿），也整组结束。带头的那个号在、命令行却对不上的，是别人的，不动。"""
     mine = {pid for pid, cmd in rows if pid != self_pid and not _is_guard(cmd) and _of_home(cmd, home)}
     pids = {pid for pid, cmd in rows if pid in mine and "bin/sia" in cmd}
+    everyone = {pid for pid, _ in rows}
     pgids = set()
     for a in attempts:
         if a.get("status") != "running":
@@ -196,6 +211,9 @@ def stop_targets(attempts: list[dict], rows: list[tuple[int, str]], home: str, s
         for key in ("supervisor_pid", "starter_pid"):
             if a.get(key) in mine:
                 pids.add(a[key])
-        if a.get("agent_pgid") in mine:
-            pgids.add(a["agent_pgid"])
+        g = a.get("agent_pgid")
+        if g in mine:
+            pgids.add(g)
+        elif isinstance(g, int) and g not in everyone and g in set((pgid_of or {}).values()):
+            pgids.add(g)
     return {"pids": sorted(pids), "pgids": sorted(pgids - pids)}

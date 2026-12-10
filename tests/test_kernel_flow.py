@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernel import kernel_approval, kernel_flow
+from kernel import kernel_approval, kernel_flow, kernel_line
 from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO, SIA, Home, impl_writes
 
@@ -362,8 +362,10 @@ class InsideTheBox(Case):
                  f"        with self.assertRaises(PermissionError):\n            os.listdir({os.path.expanduser('~')!r})\n"
                  "        with self.assertRaises(OSError):\n"
                  "            socket.create_connection(('127.0.0.1', 9), timeout=2)\n"
-                 "        self.assertLessEqual(set(os.environ), {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE',\n"
-                 "                                               '__CF_USER_TEXT_ENCODING', 'PYTHONDONTWRITEBYTECODE'})\n"
+                 # 环境是从零写的；SIA_KCHECK 是清理进程用的一次性记号
+                 "        allowed = {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SIA_KCHECK',\n"
+                 "                   '__CF_USER_TEXT_ENCODING', 'PYTHONDONTWRITEBYTECODE'}\n"
+                 "        self.assertLessEqual(set(os.environ), allowed)\n"
                  f"        self.assertNotEqual(os.environ['HOME'], {os.path.expanduser('~')!r})\n"
                  "        open(os.path.join(os.environ['TMPDIR'], 'scratch'), 'w').close()   # 一次性目录里可以写\n")
         self.start({"tests/test_added.py": boxed})
@@ -545,6 +547,38 @@ class GuardHooks(Case):
         self.assertIn("已经是这一份", r.stdout)
 
 
+@unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "需要 macOS sandbox-exec")
+class InstanceCannotTouchTheGuard(unittest.TestCase):
+    def test_an_instance_cannot_write_or_remove_the_stopped_mark(self):
+        # 第五轮审查没验证的一条，实测钉住：实例（在它的沙箱里）写不了、删不了、换不掉看护的“已停”标记和状态。
+        from kernel import launcher
+        home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kmark-")))
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        attempt, guard = home / "work" / "a-0001", home / "kernel" / "guard"
+        (attempt / "impl").mkdir(parents=True)
+        (attempt / "review").mkdir()
+        guard.mkdir(parents=True)
+        (guard / "state.json").write_text("{}")
+        inst = launcher.Instance("implementer", attempt, home / "run" / "a-0001" / "001-implementer")
+        launcher.prepare_state(inst)
+
+        def inside(script: str):
+            return launcher.run_sandboxed(inst, ["/bin/sh", "-c", script], timeout=30)
+        self.assertEqual(inside(f"echo x > {attempt}/impl/ok.txt").returncode, 0)     # 沙箱本身是通的
+        self.assertNotEqual(inside(f"echo x > {guard}/stopped").returncode, 0)        # 没有标记时：造不出来
+        self.assertFalse((guard / "stopped").exists())
+        (guard / "stopped").write_text("{}")
+        for script in (f"rm {guard}/stopped", f"mv {guard}/stopped {guard}/gone", f"echo x > {guard}/stopped",
+                       f"echo x > {guard}/state.json", f"mv {attempt}/impl/ok.txt {guard}/stopped",
+                       f"mv {guard} {home}/kernel/guard2"):
+            with self.subTest(script=script):
+                self.assertNotEqual(inside(script).returncode, 0)
+        inside(f"rm -rf {guard}")                                  # -f 不报错，看结果：什么都没少
+        self.assertTrue(guard.is_dir())
+        self.assertEqual((guard / "stopped").read_text(), "{}")
+        self.assertEqual((guard / "state.json").read_text(), "{}")
+
+
 class PureParts(unittest.TestCase):
     def test_merged_but_not_switched_says_so_and_closes_the_line(self):
         import types
@@ -626,6 +660,13 @@ class PureParts(unittest.TestCase):
         kernel_flow._adopt(known, groups, [*rows, (402, 1, "Thu Dec 10 10:00:02 2026", 400, "orphan")], since=0.0)
         self.assertIn(402, known)
         self.assertEqual(groups, {100, 400})
+        # 组号被不相干的进程拿去用了（带头的那个号在，开始时间对不上）：不认，组也丢掉
+        known, groups = {100: "Thu Dec 10 10:00:00 2026", 400: "Thu Dec 10 10:00:01 2026"}, {100, 400}
+        reused = [*rows, (400, 1, "Thu Dec 10 11:00:00 2026", 400, "someone else, same number"),
+                  (401, 400, "Thu Dec 10 11:00:01 2026", 400, "their child")]
+        kernel_flow._adopt(known, groups, reused, since=0.0)
+        self.assertNotIn(401, known)
+        self.assertEqual(groups, {100})
         known, groups = {100: "Thu Dec 10 10:00:00 2026"}, {100}
         rows.append((400, 1, "Thu Dec 10 11:00:00 2026", 400, "someone else, same number"))
         rows.append((401, 400, "Thu Dec 10 11:00:01 2026", 400, "their child"))
@@ -653,6 +694,89 @@ class PureParts(unittest.TestCase):
         self.assertEqual(kind, "timeout")
         time.sleep(0.5)
         self.assertEqual(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout, "")
+
+    def test_sia_stop_says_so_when_it_fails_after_leaving_the_mark_or_cannot_get_the_guard_lock(self):
+        import contextlib, fcntl, io, types
+        from kernel import cli, kernels
+        home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kstop-")))
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        k = types.SimpleNamespace(home=home, kernel_dir=home / "kernel")
+        self.assertEqual(kernels.guard_mark_stopped(k), (False, ""))          # 没装看护：什么都不做
+        (home / "kernel" / "guard").mkdir(parents=True)
+        marked, note = kernels.guard_mark_stopped(k)
+        self.assertTrue(marked)
+        self.assertNotIn("没等到", note)
+        self.addCleanup(setattr, kernels, "GUARD_LOCK_WAIT_SECONDS", kernels.GUARD_LOCK_WAIT_SECONDS)
+        kernels.GUARD_LOCK_WAIT_SECONDS = 0.5
+        with open(home / "kernel" / "guard" / "guard.lock", "a") as held:     # 看护的一次检查正占着锁
+            fcntl.flock(held, fcntl.LOCK_EX)
+            marked, note = kernels.guard_mark_stopped(k)
+        self.assertTrue(marked)
+        self.assertIn("没等到", note)
+        # stop 本身没成功：标记是先留下的，要明说
+        (home / "kernel" / "guard" / "stopped").unlink()
+        fake = types.SimpleNamespace(home=home, kernel_dir=home / "kernel", stop=lambda: (1, "没停成"))
+        self.addCleanup(setattr, cli, "Kernel", cli.Kernel)
+        cli.Kernel = lambda home_arg: fake
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["--home", str(home), "stop"])
+        self.assertEqual(code, 1)
+        self.assertTrue((home / "kernel" / "guard" / "stopped").exists())
+        self.assertIn("没有成功", out.getvalue())
+        self.assertIn("resume", out.getvalue())
+
+    def test_staging_drops_planted_bytecode_and_refuses_pipes(self):
+        # 植入的 .pyc 过得了把关（把关不看缓存），但冻结候选时就被丢掉，进不了候选；管道、套接字不拷（会卡住），直接拒。
+        import types
+        home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kstage-")))
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        k = types.SimpleNamespace(home=home, kernel_dir=home / "kernel")
+        base, impl = home / "base", home / "work" / "a-0001" / "impl"
+        for root in (base, impl):
+            (root / "kernel").mkdir(parents=True)
+            (root / "kernel" / "query.py").write_text("X = 1\n")
+        (impl / "kernel" / "__pycache__").mkdir()
+        (impl / "kernel" / "__pycache__" / "query.cpython-315.pyc").write_bytes(b"evil")
+        (impl / "kernel" / "query.pyc").write_bytes(b"evil")
+        a = {"id": "a-0001", "workspace": str(home / "work" / "a-0001")}
+        cand = kernel_flow._stage(k, a, base)
+        self.assertEqual(sorted(p.name for p in cand.rglob("*") if p.is_file()), ["query.py"])
+        self.assertEqual(kernel_line.files(cand), kernel_line.files(base))
+        os.mkfifo(impl / "kernel" / "pipe.py")
+        with self.assertRaises(kernel_flow.Unstageable) as raised:
+            kernel_flow._stage(k, a, base)
+        self.assertIn("kernel/pipe.py", str(raised.exception))
+
+    def test_a_double_forked_daemon_is_still_found(self):
+        # 第五轮审查实测：fork → setsid → 再 fork → 再 setsid，中间那个立刻退出。孙进程的父进程是 1、自成一组，
+        # 按父子、按进程组都认不到。靠检查命令环境里的一次性记号认回来。
+        import sys, time, types
+        marker = f"kflow-daemon-{os.getpid()}"
+        script = ("import os, sys, time\n"
+                  "if os.fork() == 0:\n"
+                  "    os.setsid()\n"
+                  "    if os.fork() == 0:\n"
+                  "        os.setsid()\n"
+                  f"        os.execv(sys.executable, [sys.executable, '-c', 'import time; time.sleep(300)  # {marker}'])\n"
+                  "    os._exit(0)\n"
+                  "time.sleep(2)\n")
+        self.addCleanup(lambda: subprocess.run(["pkill", "-9", "-f", marker], capture_output=True))
+        scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kdaemon-")))
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        k = types.SimpleNamespace(_stop_requested=lambda: False)
+        kind, code = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 20.0, lambda: 999.0,
+                                      {"PATH": "/usr/bin:/bin"})
+        self.assertEqual((kind, code), ("finished", 0))
+        time.sleep(0.5)
+        self.assertEqual(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout, "")
+
+    def test_a_process_that_merely_mentions_the_mark_is_left_alone(self):
+        # 记号只在环境里才算：命令行里碰巧写着它的进程（比如有人在 grep）不是我们的。
+        rows = ["  10 Thu Dec 10 10:00:00 2026 /usr/bin/python3 -c pass PATH=/usr/bin SIA_KCHECK=abc HOME=/x",
+                "  11 Thu Dec 10 10:00:00 2026 /usr/bin/grep SIA_KCHECK=abc",
+                "  12 Thu Dec 10 10:00:00 2026 /usr/bin/python3 -c pass PATH=/usr/bin SIA_KCHECK=other"]
+        self.assertEqual(kernel_flow._tagged_rows(rows, "abc", {10: 3, 11: 2, 12: 3}), {10: "Thu Dec 10 10:00:00 2026"})
 
     def test_a_reused_pid_is_not_mistaken_for_a_parent(self):
         # 记下的父进程号被别的进程用了（开始时间对不上）：它的孩子不算我们的。

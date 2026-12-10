@@ -343,9 +343,18 @@ def _copy(src: Path, dest: Path) -> None:
     _writable(dest)
 
 
+class Unstageable(Exception):
+    """实现区里有没法冻结的东西（管道、套接字、设备）。"""
+
+
 def _stage(k, a: dict, base: Path) -> Path:
-    """把实现区冻结成候选，放进 Kernel 存储（实例之后再怎么动实现区都不影响它）。"""
+    """把实现区冻结成候选，放进 Kernel 存储（实例之后再怎么动实现区都不影响它）。
+    缓存（__pycache__、*.pyc，ownership.NOISE）不带：植入的字节码进不了候选。
+    管道、套接字、设备不拷（读管道会一直卡住）：有就抛 Unstageable，这次 Run 拒掉。"""
     impl, dest = Path(a["workspace"]) / "impl", _candidate(k, a)
+    special = sorted(rel for rel, what in kernel_line.files(impl).items() if what == kernel_line.SPECIAL)
+    if special:
+        raise Unstageable("、".join(kernel_line.show(rel) for rel in special[:5]))
     _remove(dest.parent)
     dest.parent.mkdir(parents=True)
     shutil.copytree(impl, dest, symlinks=True, ignore=shutil.ignore_patterns(*kernel_line.ownership.NOISE))
@@ -365,7 +374,10 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
     base = kernels.path_of(k, line["base"])
     if base is None:
         return _reject(k, a, sv, f"这次 Run 开工时的那份 Kernel（{line['base']}）已经不在 Kernel 存储里")
-    cand = _stage(k, a, base)
+    try:
+        cand = _stage(k, a, base)
+    except Unstageable as e:
+        return _reject(k, a, sv, f"Kernel Line 的静态把关没过：实现区里有不是普通文件的东西（管道、套接字之类），不收：{e}")
     if kernel_approval.fingerprint(cand) == kernel_approval.fingerprint(base):
         _remove(cand.parent)
         a["phase"] = "done"
@@ -516,8 +528,10 @@ def _adopt(known: dict[int, str], groups: set[int], rows: list, since: float) ->
     命令行里写着什么不作数：用户自己的进程（比如 tail 一份日志）可能碰巧带着同一个路径。"""
     now = {pid: when for pid, _, when, _, _ in rows}
     alive = {pgid for _, _, _, pgid, _ in rows}
-    for gone in [g for g in groups if g not in alive]:
-        groups.discard(gone)  # 没有任何进程还带着这个组号了才丢：带头的先退出，组里的孤儿还得靠组号认
+    for gone in [g for g in groups if g not in alive or (g in now and now[g] != known.get(g))]:
+        # 丢掉一个组，两种情况：没有任何进程还带着这个组号了；或者带头的那个号此刻是另一个进程
+        # （开始时间对不上：组号被不相干的进程拿去用了）。带头的先退出、组里还有孤儿的，组留着，靠组号认孤儿。
+        groups.discard(gone)
     grew = True
     while grew:
         grew = False
@@ -534,6 +548,45 @@ def _adopt(known: dict[int, str], groups: set[int], rows: list, since: float) ->
             groups.add(pid)  # 我们的进程自己带头建的组（另起会话、另起进程组）
 
 
+MARK = "SIA_KCHECK"  # 检查命令环境里的一次性记号：子孙进程默认都带着它
+
+
+def _tagged_rows(lines: list[str], token: str, argv_len: dict[int, int] | None = None) -> dict[int, str]:
+    """`ps -E` 的输出里，环境带着这次记号的进程：{进程号: 开始时间}。记号必须是单独的一个词，
+    而且出现在命令行参数之后（ps 把环境接在参数后面）：参数里碰巧写着它的不算。"""
+    want, out = f"{MARK}={token}", {}
+    for line in lines:
+        cols = line.split()
+        if len(cols) < 7 or not cols[0].isdigit():
+            continue
+        pid = int(cols[0])
+        if want not in cols[6 + (argv_len or {}).get(pid, 0):]:
+            continue  # 只出现在命令行参数里：不是环境
+        out[pid] = " ".join(cols[1:6])
+    return out
+
+
+def _tagged(token: str) -> dict[int, str]:
+    """此刻环境里带着这次记号的进程。两次 fork、另起会话、父进程已经退出的，父子和进程组都认不到，靠这个认。"""
+    import subprocess
+    env = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}
+    try:
+        full = subprocess.run([PS, "-axEwwo", "pid=,lstart=,command="], capture_output=True, text=True,
+                              timeout=20, env=env).stdout.splitlines()
+        if not any(f"{MARK}={token}" in line for line in full):
+            return {}
+        bare = subprocess.run([PS, "-axwwo", "pid=,command="], capture_output=True, text=True,
+                              timeout=20, env=env).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    argv_len = {}
+    for line in bare:
+        cols = line.split()
+        if cols and cols[0].isdigit():
+            argv_len[int(cols[0])] = len(cols) - 1
+    return _tagged_rows(full, token, argv_len)
+
+
 def _sweep(known: dict[int, str]) -> int:
     """结束记下的所有进程：进程号和开始时间都还对得上才动手。返回结束了几个。"""
     killed = 0
@@ -547,30 +600,46 @@ def _sweep(known: dict[int, str]) -> int:
     return killed
 
 
+LOOK_SECONDS = 0.2  # 多久看一次进程表
+
+
 def _run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left, env: dict[str, str]) -> tuple[str, int]:
     """跑一条检查命令，输出写进 log。返回（结局, 退出码）；结局：finished / timeout / stopped / time_limit。
-    叫停（`sia stop`）和每 Run 的时长上限照常管着它。不管怎么结束，它放出来的进程一个不留。"""
+    叫停（`sia stop`）和每 Run 的时长上限照常管着它。
+
+    结束时清理它放出来的进程，认的办法有三种，尽力而为，不是保证：
+    - 父子：父进程是我们的、而且此刻还在（每 0.2 秒看一次进程表）；
+    - 进程组：我们的进程带头建的组里、这条命令开始之后启动的；
+    - 记号：环境里带着这次的一次性记号（MARK）的——两次 fork、另起会话、中间那个马上退出的守护进程靠它认。
+    剩下的口子：一个进程在两次看进程表之间完成“两次 fork、另起会话”，并且把环境清空，三种办法都认不到它。
+    这个口子不靠这里挡：新测试是在外层沙箱里跑的，逃出去的进程仍在沙箱里（写不了盒子以外、连不了网、
+    发不了信号给盒子外）；另两项检查在批准之后才跑，跑的是人读过、批过的代码（ADR-0023 剩余风险）。"""
+    import secrets
     import subprocess
     known: dict[int, str] = {}
     groups: set[int] = set()
     since = time.time() - 2  # 开始时间只精确到秒
+    token = secrets.token_hex(16)
 
-    def look() -> None:
+    def look(marks: bool = False) -> None:
         rows = _snapshot()
         if proc.pid not in known:
             known.update({pid: when for pid, _, when, _, _ in rows if pid == proc.pid})
             groups.add(proc.pid)  # start_new_session：它自己带头的组
+        if marks:
+            known.update({pid: when for pid, when in _tagged(token).items() if _started(when) >= since})
         _adopt(known, groups, rows, since)
 
     with open(log, "w") as out:
-        proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=out,
+        proc = subprocess.Popen(argv, cwd=str(cwd), env={**env, MARK: token}, stdin=subprocess.DEVNULL, stdout=out,
                                 stderr=subprocess.STDOUT, start_new_session=True)
-        deadline, kind, looked = time.monotonic() + timeout, "finished", 0.0
+        deadline, kind, looked, marked = time.monotonic() + timeout, "finished", 0.0, time.monotonic()
         try:
             while proc.poll() is None:
-                if time.monotonic() - looked >= 1.0:
-                    look()
+                if time.monotonic() - looked >= LOOK_SECONDS:
+                    look(marks=time.monotonic() - marked >= 2.0)
                     looked = time.monotonic()
+                    marked = looked if time.monotonic() - marked >= 2.0 else marked
                 if k._stop_requested():
                     kind = "stopped"
                 elif time_left() <= 0:
@@ -579,17 +648,19 @@ def _run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left, en
                     kind = "timeout"
                 if kind != "finished":
                     break
-                time.sleep(0.2)
+                time.sleep(0.05)
         finally:
-            look()
+            look(marks=True)
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
             proc.wait()
-            look()  # 进程组没了之后再看一眼：刚被系统收养的也认回来
-            known.pop(proc.pid, None)
-            _sweep(known)
+            for _ in range(3):  # 进程组没了之后再看：刚被系统收养的、杀的时候刚生出来的，也认回来
+                look(marks=True)
+                known.pop(proc.pid, None)
+                if not _sweep(known):
+                    break
     return kind, proc.returncode
 
 

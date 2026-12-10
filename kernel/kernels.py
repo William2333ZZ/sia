@@ -218,19 +218,43 @@ def guard_state(k) -> dict | None:
     return st if isinstance(st, dict) else None
 
 
-def guard_mark_stopped(k) -> str:
+GUARD_LOCK_WAIT_SECONDS = 10
+
+
+def guard_mark_stopped(k) -> tuple[bool, str]:
     """`sia stop` 动手之前调用：看护程序装着的话，留下它认的“已停”标记（和 `guard stop` 留的是同一个）。
     不然试用期里看护会把“人叫停了”当成“新 Kernel 崩了”，退回并把派活重新启动。没装看护什么也不做。
-    返回要告诉人的一句话（没装是空串）。标记只有人运行 `guard resume` 才撤。"""
+    返回（标记留下了没有，要告诉人的一句话）；没装是（False, 空串）。标记只有人运行 `guard resume` 才撤。
+
+    和 `guard stop` 一样：先写标记，再等看护自己的锁最多约 10 秒（让正在进行的那一次检查做完），等不到就明说。
+    看护的检查在退回、重启之前会再看一次标记，所以等不到锁也不会被它重启。"""
+    import fcntl
     d = k.kernel_dir / "guard"
     if not d.is_dir():
-        return ""
+        return False, ""
     try:
         filelock.replace_text(d / "stopped", json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
     except OSError as e:
-        return f"注意：看护程序装着，但“已停”标记没写成（{e.__class__.__name__}），它可能把这次叫停当成崩溃去退回、重启。"
-    return (f"看护程序装着：已经留下“已停”标记，它不会把这次叫停当成崩溃去退回或重启。"
-            f"停过之后看护不再自动回退：要恢复看护，由人运行 `python3 {d} resume --home {k.home}`。")
+        return False, (f"注意：看护程序装着，但“已停”标记没写成（{e.__class__.__name__}），"
+                       "它可能把这次叫停当成崩溃去退回、重启。")
+    waited = True
+    try:
+        with open(d / "guard.lock", "a") as own:
+            deadline = time.monotonic() + GUARD_LOCK_WAIT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(own, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        waited = False
+                        break
+                    time.sleep(0.2)
+    except OSError:
+        waited = False
+    return True, (f"看护程序装着：已经留下“已停”标记，它不会把这次叫停当成崩溃去退回或重启。"
+                  f"停过之后看护不再自动回退：要恢复看护，由人运行 `python3 {d} resume --home {k.home}`。"
+                  + ("" if waited else "（没等到看护自己的锁，没有等正在进行的那一次检查做完就往下停了。）"))
 
 
 def switch(k, ref: str | None, back: bool = False, repo: str | None = None, good: bool = False) -> tuple[int, str]:

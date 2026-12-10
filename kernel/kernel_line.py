@@ -115,15 +115,16 @@ EXECUTABLE = "+x"  # files() 里带可执行位的文件，哈希后面跟这个
 
 MAX_REVIEW_LINES = 600        # 给批准人读的差异（改的文件按行差异 + 新文件全文）最多这么多行；超了就拒，不截
 MAX_REVIEW_LINE_CHARS = 160   # 其中任何一行最多这么多字（按给人看时的样子算）；超了就拒
+MAX_LEADING_SPACES = 40       # 新写的行（续行也一样）开头最多这么多个空格
 MAX_INNER_SPACES = 4          # 新写的行里，缩进之外连着的空格最多这么多个（再多，后面的东西就被推到看不见的地方）
 
-# 候选的 .py 里许可的字符（白名单，字符串和注释里也一样）：ASCII 可打印字符、换行、制表符、
+# 候选的 .py 里许可的字符（白名单，字符串和注释里也一样）：ASCII 可打印字符、换行（制表符不许：.py 用空格）、
 # 中文字（CJK 统一表意文字 U+4E00–U+9FFF）和下面这些常用中文标点。别的一律拒：隐形的、仿冒的字符堵不完。
 ALLOWED_PUNCTUATION = "\u3001\u3002\uff0c\uff1a\uff1b\uff08\uff09\u201c\u201d\u2018\u2019\u2014\u2026\u300a\u300b"
 
 
 def _allowed(c: str) -> bool:
-    return " " <= c <= "~" or c in "\n\t" or "\u4e00" <= c <= "\u9fff" or c in ALLOWED_PUNCTUATION
+    return " " <= c <= "~" or c == "\n" or "\u4e00" <= c <= "\u9fff" or c in ALLOWED_PUNCTUATION
 MAX_CHANGED_FILES = 20
 MAX_FILE_BYTES = 200_000
 
@@ -224,6 +225,7 @@ def load_rules(kernel_root: Path) -> Rules:
 RULES = make_rules(ALLOW_EDIT, ALLOW_NEW, FROZEN, PINNED)  # 写错了，这个模块就导入不了
 
 LINK = "link"
+SPECIAL = "special"  # 管道、套接字、设备：不读（读管道会一直卡住），一律拒
 
 
 def files(root: Path) -> dict[str, str]:
@@ -249,6 +251,8 @@ def files(root: Path) -> dict[str, str]:
             rel = (rel_dir / name).as_posix()
             if p.is_symlink():
                 out[rel] = LINK
+            elif not stat.S_ISREG(p.lstat().st_mode):
+                out[rel] = SPECIAL
             else:  # 可执行位也算内容：只改权限、一个字不动，也是改了
                 out[rel] = hashlib.sha256(p.read_bytes()).hexdigest() + (EXECUTABLE if p.stat().st_mode & 0o111 else "")
     return out
@@ -298,6 +302,9 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
         if new.get(rel) == LINK:
             problems.append(f"{rel}：是符号链接，Kernel Line 不收链接")
             continue
+        if new.get(rel) == SPECIAL:
+            problems.append(f"{rel}：不是普通文件（管道、套接字之类），Kernel Line 不收")
+            continue
         why = verdict(rel, rel in old, rules)
         if why:
             problems.append(f"{'删掉了' if rel not in new else '改了' if rel in old else '新建了'} {rel}：{why}")
@@ -310,9 +317,9 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None) -> list[str]:
         if len(lines) > MAX_REVIEW_LINES:
             problems.append(f"改动太大，人读不过来：差异加新文件全文有 {len(lines)} 行，上限 {MAX_REVIEW_LINES} 行。拆成几次做")
         # 按给人看时的样子算长度（< 和 & 会展开、看不见的字符会写成 \\x..）：显示不全的不给批，也不截。
-        long = [line for line in lines if len(clean(line)) > MAX_REVIEW_LINE_CHARS + NUMBER_PREFIX]
+        long = [line for line in lines if width(clean(line)) > MAX_REVIEW_LINE_CHARS + NUMBER_PREFIX]
         if long:
-            problems.append(f"有 {len(long)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 字），显示不全的不给批："
+            problems.append(f"有 {len(long)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 格，中文字占两格），显示不全的不给批："
                             + clean(long[0][:60], False) + "…")
     return problems
 
@@ -366,6 +373,11 @@ def _decoding_problem(rel: str, data: bytes) -> str:
     except (SyntaxError, ValueError):
         return ""  # 读不懂的源码后面另有一条报
     return "" if same else f"{rel}：按 Python 导入的办法读（认编码声明）和按 UTF-8 读，得到的不是同一份代码，不收"
+
+
+def width(text: str) -> int:
+    """一行字显示出来占几格：中文这类宽字符占两格。行长按这个量，不按字数。"""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
 def _codepoint(c: str) -> str:
@@ -436,7 +448,7 @@ def review_text(base: Path, candidate: Path) -> str:
 
 def _layout_problems(rel: str, old_text: str, new_text: str, tree: ast.AST) -> list[str]:
     """这次新写的行里，把东西藏到读的人看不到的地方的几种写法：
-    - 缩进之外连着 4 个以上的空格、或者缩进之外的制表符（后面的东西在不换行的代码块里被推出视野）；
+    - 开头的空格太多、缩进之外连着 4 个以上的空格（后面的东西在不换行的代码块里被推出视野；制表符整份文件都不许）；
       字符串里的也算，简单为先。只管这次新写的行，原来就有的对齐注释不挡路；
     - 一行里用分号隔开的几条语句（整份文件都查，按语法树认，字符串和注释里的分号不算）。"""
     import difflib
@@ -446,9 +458,11 @@ def _layout_problems(rel: str, old_text: str, new_text: str, tree: ast.AST) -> l
     for tag, _, _, j1, j2 in matcher.get_opcodes():
         if tag in ("replace", "insert"):
             for n in range(j1, j2):
-                rest = new_lines[n].lstrip(" \t")
-                if "\t" in rest or " " * (MAX_INNER_SPACES + 1) in rest:
-                    out.append(f"{rel}:{n + 1} 缩进之外连着的空格超过 {MAX_INNER_SPACES} 个（或有制表符）："
+                rest = new_lines[n].lstrip(" ")
+                if len(new_lines[n]) - len(rest) > MAX_LEADING_SPACES:  # 续行、空行也算：开头的空格一样把东西往右推
+                    out.append(f"{rel}:{n + 1} 开头的空格超过 {MAX_LEADING_SPACES} 个：后面的东西会被推到看不见的地方，不收")
+                if " " * (MAX_INNER_SPACES + 1) in rest:
+                    out.append(f"{rel}:{n + 1} 缩进之外连着的空格超过 {MAX_INNER_SPACES} 个："
                                "后面的东西会被推到看不见的地方，不收")
     for node in ast.walk(tree):
         for field in ("body", "orelse", "finalbody"):
@@ -606,8 +620,8 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
             what = parents.get(id(node))
             what = node if not (isinstance(what, ast.Call) and what.func is node) else what
             up = parents.get(id(what))
-            # `raise SystemExit`、`raise ValueError(...)` 里的异常名不管（裁定）；别的地方新出现的内置名都算。
-            if not (isinstance(up, ast.Raise) and up.exc is what):
+            # `raise SystemExit`、`raise ValueError(...)` 里的异常类不管（裁定）；别的内置名、别的地方都算。
+            if not (isinstance(up, ast.Raise) and up.exc is what and node.id in _EXCEPTIONS):
                 mark("builtin", node.id, node)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "type":
             starred = any(isinstance(x, ast.Starred) for x in node.args) or any(kw.arg is None for kw in node.keywords)
@@ -648,6 +662,9 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
 
 
 _BUILTINS = frozenset(dir(builtins))
+# 内置的异常类：从 builtins 里算出来，不手写清单。
+_EXCEPTIONS = frozenset(n for n in dir(builtins) if isinstance(getattr(builtins, n), type)
+                        and issubclass(getattr(builtins, n), BaseException))
 
 _KIND_TEXT = {
     "import": "新增了导入 {name}",

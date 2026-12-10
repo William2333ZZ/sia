@@ -139,8 +139,11 @@ def main(argv: list[str]) -> int:
         code, report = kernel.reply(args.number, args.cmd, args.text)
     else:
         # `sia stop`：看护程序装着的话，先留下“已停”标记再停，免得它在中间把叫停当成崩溃去退回、重启。
-        note = kernels.guard_mark_stopped(kernel) if args.cmd == "stop" else ""
+        # 这个顺序偏保守：stop 没成功，标记也留着。那时要明说。
+        marked, note = kernels.guard_mark_stopped(kernel) if args.cmd == "stop" else (False, "")
         code, report = getattr(kernel, args.cmd)()
+        if marked and code != 0:
+            note += "\n注意：这次 stop 没有成功，但“已停”标记已经留下：看护不会重启派活；恢复看护要运行上面那条 resume。"
         report = report + ("\n" + note if note else "")
     print(report, flush=True)
     return code

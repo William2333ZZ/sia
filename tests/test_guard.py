@@ -278,6 +278,18 @@ class Targets(unittest.TestCase):
         t = logic.stop_targets(attempts, rows, "/h", self_pid=104)
         self.assertEqual(t, {"pids": [101, 102], "pgids": [105]})
 
+    def test_an_agent_group_whose_leader_has_exited_is_still_ended(self):
+        # 第五轮审查：智能体进程组带头的那个退了，组里还有进程——原来整组被跳过。
+        rows = logic.parse_ps(self.PS + ["  201 node helper", "  202 node other", "  300 unrelated", "  301 child of 300"])
+        groups = {201: 150, 202: 150, 300: 300, 301: 300, 105: 105}
+        attempts = [{"id": "a-0001", "status": "running", "supervisor_pid": 102, "agent_pgid": 150},   # 带头的 150 不在了
+                    {"id": "a-0002", "status": "running", "supervisor_pid": 106, "agent_pgid": 300},   # 300 在，但不是这个主目录的
+                    {"id": "a-0003", "status": "running", "supervisor_pid": 106, "agent_pgid": 999},   # 组里一个进程都没有
+                    {"id": "a-0004", "status": "succeeded", "supervisor_pid": 103, "agent_pgid": 150}]
+        t = logic.stop_targets(attempts, rows, "/h", self_pid=104, pgid_of=groups)
+        self.assertEqual(t, {"pids": [101, 102], "pgids": [150]})
+        self.assertEqual(logic.parse_pgids(["  201   150", " 300 300", "junk"]), {201: 150, 300: 300})
+
     def test_dispatchers_are_the_serve_processes_of_this_home(self):
         self.assertEqual(logic.dispatcher_pids(logic.parse_ps(self.PS), "/h", self_pid=104), [101])
 
@@ -508,6 +520,35 @@ class Shell(unittest.TestCase):
         body = source[source.index("def cmd_stop"):source.index("def cmd_resume")]
         self.assertLess(body.index("p.stopped"), body.index("LOCK_NB"))                 # 先写标记，再拿锁
         self.assertLess(body.index("end_processes("), body.index("heartbeat.unlink"))   # 先杀，确认死了，再删心跳
+
+    def test_a_look_already_under_way_does_not_restart_after_a_stop(self):
+        # 一次检查拖了很久，stop 等不到锁照样停了、留了标记；那次检查接着往下走，不能再退回、再启动派活。
+        from guard import __main__ as shell
+        self.seed()
+        self.home.set_current("k2", "k1")
+        self.home.event("dispatcher_reexec", ago=600, kernel="k2", why="rolling")   # 平时这会退回并重启派活
+        beat = self.home.kernel / "state" / "dispatcher-heartbeat"
+        beat.write_text("")
+        os.utime(beat, (time.time() - 3600, time.time() - 3600))
+        p = shell.Paths(self.home.path)
+        real = shell.observe
+        seen = []
+
+        def observe_then_someone_stops(paths, now):
+            obs = real(paths, now)
+            seen.append(obs["stopped"])
+            p.stopped.write_text("{}")                                    # 看完之后、动手之前，人停了机
+            return obs
+        shell.observe = observe_then_someone_stops
+        self.addCleanup(setattr, shell, "observe", real)
+        for _ in range(4):
+            if p.stopped.exists():
+                p.stopped.unlink()
+            self.assertEqual(shell.cmd_tick(p), 0)
+        self.assertEqual(seen, [False] * 4)
+        self.assertEqual(self.home.current()["current"], "k2")
+        self.assertEqual(self.home.started(), [])
+        self.assertEqual(self.home.events("guard_rolled_back"), [])
 
     def test_stop_still_ends_everything_when_the_mark_cannot_be_written(self):
         from guard import __main__ as shell
