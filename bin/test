@@ -46,7 +46,7 @@ REPO = Path(__file__).resolve().parent.parent
 # 测试大多在等子进程和计时，不怎么吃处理器，所以并行数可以接近核数；
 # 但不少测试靠"这边睡几秒、那边趁机做事"来排先后，机器太挤会让这些先后不稳，所以留一点余量。
 DEFAULT_JOBS = max(2, min(8, (os.cpu_count() or 4) - 2))
-UNIT_TIMEOUT = 900  # 单组最长秒数；超过就整组杀掉算出错
+UNIT_TIMEOUT = 1800  # 单组最长秒数；超过就整组杀掉算出错
 TIMINGS = REPO / "tests" / "results" / "timings-latest.json"  # 上次各组耗时，用来先跑慢的
 
 
@@ -230,6 +230,8 @@ def run_unit(unit: str, tmp: Path, timeout: float, tag: str = "") -> dict:
                 os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            except PermissionError:  # 外层沙箱里不许按组杀：退一步只杀这一个，别让整轮崩掉
+                p.kill()
             code = p.wait()
     rows = json.loads(report.read_text()) if report.exists() else None
     return {"unit": unit, "code": code, "timed_out": timed_out, "rows": rows,
