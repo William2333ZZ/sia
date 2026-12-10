@@ -930,6 +930,14 @@ def _land(k, a: dict, cfg, sv):
                                        "实现区现在是新的分支头加上你的改动。请照新的样子调整，让检查通过，再交把关方审查。",
                            content_tree=final)
                 return "again"
+            if failure.startswith("项目的检查（"):  # 自己就没过的也交回；超时之类照旧失败
+                rounds = a.get("merge_rounds", 0)
+                if rounds < _max_hand_backs():
+                    note = f"内核说明：检查没过。检查（`{p.check_text}`）没过：\n\n{failure}\n\n"
+                    note += "实现区还是你交出的样子。请改到检查通过，再交把关方重新审查。"
+                    _hand_back(k, a, head, note, content_tree=final)
+                    return "again"
+                failure += f"。已经交回动手方 {rounds} 次，不再交回"
             return _reject(k, a, sv, failure)
         if k._stop_requested():  # 检查之后、推送之前叫停的：不推
             return _pause(k, a, sv, sv.STOPPED_REASON)

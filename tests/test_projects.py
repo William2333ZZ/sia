@@ -186,7 +186,10 @@ class Delivered(Case):
         self.assertEqual(sorted(self.files_on_main()), [".gitignore", "app.txt"])
 
     def test_a_failing_check_delivers_nothing(self):
-        self.home.setup({1: impl_writes({"other.txt": "x\n"})}, parallel=2)
+        wrong = impl_writes({"other.txt": "x\n"})
+        again = {"write_files": {"other.txt": "y\n"}, "commit": "还是不对", "result": {"handoff": "review"}}
+        wrong["when_prompt"] = {"检查没过": {"turns": [again, {"result": {"done": "做完了"}}]}}
+        self.home.setup({1: wrong}, parallel=2)
         self.seed({"README.md": "前台\n"})
         self.register()
         n = self.file_for()
@@ -194,6 +197,8 @@ class Delivered(Case):
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
         self.assertIn("项目的检查（`sh -c test -f app.txt`）没通过", a["reason"])
+        self.assertIn("最后的输出是", a["reason"])
+        self.assertIn(f"已经交回动手方 {projects._max_hand_backs()} 次", a["reason"])
         self.assertEqual(sorted(self.files_on_main()), ["README.md"])
         self.assertIn("sia-failed", self.home.gh.get_issue(n)["labels"])
 
