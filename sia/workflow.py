@@ -139,7 +139,8 @@ def _role_brief(name: str, item: dict | None = None) -> str:
     """当前对象说明下的角色说明；SIA 自己就是上面那份现成的。kernel-line 的单另加一段测试范围的规矩。"""
     tgt = _tgt()
     base = ROLE_BRIEF[name] if tgt is target.SIA else brief(ROLES[name], tgt)
-    if name in KERNEL_LINE_TEST_RULE and is_kernel_line(item):
+    # 外部项目那份对象说明下一律不加：同时标了 project: 和 kernel-line 的单按外部项目走（ADR-0023、#611）
+    if tgt is target.SIA and name in KERNEL_LINE_TEST_RULE and is_kernel_line(item):
         base += "\n" + KERNEL_LINE_TEST_RULE[name]
     return base
 
