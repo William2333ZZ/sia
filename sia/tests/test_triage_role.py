@@ -106,11 +106,13 @@ def answer_blocks():
 
 
 def material_names(role):
-    """Names in the “内核递给你的材料” list: no “- ”, no trailing ；/。, no （…）."""
+    """Names in the “内核递给你的材料” list: no “- ”, no trailing ；/。, no （…），
+    and cut at the first fullwidth colon (the rest is an explanation)."""
     names = []
     for l in section_of(role, "## 内核递给你的材料").splitlines():
         if l.startswith("- "):
-            names.append(re.sub(r"（[^）]*）", "", l[2:].strip()).rstrip("；。").strip())
+            item = re.sub(r"（[^）]*）", "", l[2:].strip()).split("：", 1)[0]
+            names.append(item.rstrip("；。").strip())
     return names
 
 
@@ -257,6 +259,17 @@ class RehearsalGaps(unittest.TestCase):
         bad = ROLE.replace(decision, "决定：缺材料：这张单的正文原文\n")
         errs = missing_material_errors(bad)
         self.assertTrue(errs and "这张单的正文原文" in errs[0], errs)
+
+    def test_colon_explained_material_names_are_bare(self):
+        names = material_names(ROLE)
+        self.assertIn("问题类别", names)
+        self.assertIn("来源 Run 的状态", names)
+        self.assertFalse([n for n in names if "：" in n], names)
+
+    def test_missing_example_with_colon_material_is_accepted(self):
+        decision = "决定：缺材料：被问的那张单的正文原文\n"
+        ok = ROLE.replace(decision, "决定：缺材料：问题类别；来源 Run 的状态\n", 1)
+        self.assertEqual(missing_material_errors(ok), [])
 
     def test_partial_items_do_not_narrow(self):
         line = [l for l in ROLE.splitlines() if "只看得到部分条目" in l]

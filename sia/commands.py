@@ -14,6 +14,8 @@ import sys
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from sia import change_note
+
 COMMANDS = {}
 
 
@@ -115,7 +117,7 @@ def _newest_first(versions):
 
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$")
 _WHAT = re.compile(r"^改了什么\s*(?:[：:]\s*(.*))?$")
-_WHAT_HEADING = re.compile(r"^改了什么\s*(?:（[^）]*）|\([^)]*\))?\s*(?:[？?]|[：:]\s*(.*))?$")
+_WHAT_HEADING = change_note.WHAT_HEADING  # 标题规则只在 change_note 写一处
 
 
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
