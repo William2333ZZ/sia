@@ -428,6 +428,15 @@ class RealEntry(unittest.TestCase):
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn("用法：sia bootstrap-check", r.stdout)
 
+    def test_unreadable_checklist_advises_running_from_repo_root(self):
+        r = self.call(["bootstrap-check", "docs/bootstrap-acceptance.md"],
+                      {"docs/bootstrap-acceptance.md": {"path": "/repo/docs/docs/bootstrap-acceptance.md",
+                                                        "error": "没有这个文件"}}, "/repo/docs")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("读不了验收清单", r.stdout)
+        self.assertIn("没有这个文件", r.stdout)
+        self.assertIn("请在仓库根目录运行", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
