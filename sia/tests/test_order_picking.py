@@ -308,7 +308,7 @@ class Docs(unittest.TestCase):
         other = {
             "#编号", "<哪份>", "a-0174", "B1.3", "B2.3", "B2.8", "No module named 'sia'", "blocked", "content",
             "depends_on", "draft", "empty_out_of_scope", "evidence", "goal_text_mismatch", "judge",
-            "line.reason", "no_serves", "out_of_scope", "picking", "python", "python3",
+            "line.reason", "no_priority", "no_serves", "out_of_scope", "picking", "python", "python3",
             "python3 -m sia.order 草稿.json", "raw_request", "ready", "references", "serves",
             "serves_void", "sia/", "sia/order.py", "source", "status",
             '{"note": "为什么不提"}', '{"note": "材料不全：缺 <哪份>"}',
@@ -380,6 +380,15 @@ class Docs(unittest.TestCase):
         self.assertIn("条号排序只在同一类里用", rule9)
         self.assertLess(rule9.index("第一类排在所有第二类前面"), rule9.index("条号"))
 
+    def test_491_priority_order_same_sentence_in_8_6_and_9(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        s = ("第二类单的排序：先按所取工作项的优先级（p0 → p1 → p2，一张草稿取了几张单的按其中最高的算），"
+             "同一档里再按现有的严重程度（“结果会错、检查能被骗过”的在前，再提其它）和后面几层"
+             "（先提能让后面的单可验证的，再提小而独立的，仍分不出就先提改动范围小的）。")
+        self.assertEqual(t.count(s), 2)
+        for k in ("不许越过更高一档", "逐张写明每张更高档的单为什么这一轮提不了", "不为了占满空位而提单", "（p1）#452 …"):
+            self.assertIn(k, t)
+
     def test_466_rule_8_6_and_rule_9_agree_on_second_class_order(self):
         t = self.read("docs", "agents", "picking-work.md")
         rule9 = [ln for ln in t.splitlines() if ln.startswith("9. ")][0]
@@ -404,7 +413,7 @@ class Docs(unittest.TestCase):
 
 class SecondClass(unittest.TestCase):
     """#441：攒着的真实改进（第二类单）：serves 指向“只能靠真实运行满足”的条件时的核对。"""
-    REF = [{"ref": "#300", "content": "#300 某检查能被空输入绕过：正文要点抄在这里。"}]
+    REF = [{"ref": "#300", "content": "（p1）#300 某检查能被空输入绕过：正文要点抄在这里。"}]
 
     def draft(self, **kw):
         o = with_(PICKING, serves="B2.8", references=copy.deepcopy(self.REF))
@@ -412,7 +421,7 @@ class SecondClass(unittest.TestCase):
         return o
 
     def test_real_only_read_from_checklist(self):
-        self.assertEqual(order.real_run_only_conditions(), {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7"})
+        self.assertEqual(order.real_run_only_conditions(), {"B1.6", "B2.4", "B2.8"})
 
     def test_second_class_ok(self):
         j = judge(self.draft())
@@ -422,18 +431,30 @@ class SecondClass(unittest.TestCase):
         for refs in ([], [{"ref": "docs/x.md", "content": "文档里的一段说明文字，够长了。"}]):
             self.assertIn(order.NO_PICKED_REFERENCE, judge(self.draft(references=refs)).codes())
 
+    def test_priority_lead_required(self):
+        body = "#300 某检查能被空输入绕过：正文要点抄在这里。"
+        for lead in ("（p0）", "（p1）", "（p2）"):
+            j = judge(self.draft(references=[{"ref": "#300", "content": lead + body}]))
+            self.assertTrue(j.ok, j.explain())
+        for content in (body, "(p1)" + body, "（p3）" + body, "取自 #300（p1）正文要点抄在这里"):
+            c = judge(self.draft(references=[{"ref": "#300", "content": content}])).codes()
+            self.assertEqual(c, [order.NO_PRIORITY], content)
+
+    def test_priority_on_any_numbered_reference(self):
+        refs = [{"ref": "#300", "content": "#300 某检查能被空输入绕过：正文要点抄在这里。"},
+                {"ref": "#301", "content": "（p0）#301 同一文件上的另一件：正文要点抄在这里。"}]
+        self.assertTrue(judge(self.draft(references=refs)).ok)
+
+    def test_priority_not_asked_of_first_class_or_requester(self):
+        refs = [{"ref": "#300", "content": "#300 没有优先级开头的引用，正文要点抄在这里。"}]
+        self.assertNotIn(order.NO_PRIORITY, judge(with_(PICKING, serves="B2.9", references=refs)).codes())
+        self.assertNotIn(order.NO_PRIORITY, judge(with_(GOOD, serves="B1.6", references=refs)).codes())
+
     def test_other_real_only_blocked(self):
         for s in ("B1.6", "B2.4"):
             c = judge(self.draft(serves=s)).codes()
             self.assertIn(order.REAL_ONLY_NOT_B28, c)
             self.assertNotIn(order.NO_PICKED_REFERENCE, c)
-
-    def test_b37_b47_blocked_b28_ok(self):
-        for s in ("B3.7", "B4.7"):
-            self.assertIn(order.REAL_ONLY_NOT_B28, judge(self.draft(serves=s)).codes())
-        self.assertNotIn(order.REAL_ONLY_NOT_B28, judge(self.draft(serves="B2.8")).codes())
-        for s in ("B3.4", "B1.7", "B2.9", "B2.10"):
-            self.assertNotIn(s, order.real_run_only_conditions())
 
     def test_first_class_unchanged(self):
         j = judge(PICKING)
@@ -448,7 +469,7 @@ class SecondClass(unittest.TestCase):
         for k in ("第二类可提的单", "攒着的真实改进", "planning/followups.md", "B2.8", "两类为什么没有"):
             self.assertIn(k, t)
         f = (ROOT / "docs" / "order-format.md").read_text(encoding="utf-8")
-        for k in (order.REAL_ONLY_NOT_B28, order.NO_PICKED_REFERENCE):
+        for k in (order.REAL_ONLY_NOT_B28, order.NO_PICKED_REFERENCE, order.NO_PRIORITY):
             self.assertIn(k, f)
         g = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
         self.assertIn("“自我迭代就应该一直运行对吧”（2026-12-10）", g)

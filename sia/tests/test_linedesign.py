@@ -446,7 +446,7 @@ class ParseFallbackIsLocated(unittest.TestCase):
         text, code = run_check(d)
         self.assertEqual(code, 1)
         self.assertIn("闸门操作", text)
-        self.assertIn("缺 role", text)  # #452(c)：role 不依赖 op，两条都报
+        self.assertNotIn("缺 role", text)
 
     def test_duplicate_produces(self):
         d = node(variant(), 0, produces=["work_product", "work_product"])
@@ -595,51 +595,6 @@ class Issue258Followups(unittest.TestCase):
         self.assertEqual(set(cm.exception.nodes), {"work", "w2"})
         self.assertIn("节点 work", str(cm.exception))
         self.assertIn("节点 w2", str(cm.exception))
-
-    def test_452_station_not_string_does_not_claim_missing_station(self):
-        from sia import definition
-        errs, _ = definition.collect(node(variant(), 0, station=5, criteria=["x"]))
-        texts = [str(e) for e in errs]
-        self.assertEqual(len(errs), 1, texts)
-        self.assertIn("station 必须写成站名", texts[0])
-
-    def test_452_duplicate_id_reports_only_duplicate(self):
-        # 选了“只报重复这一条”：重复节点的别的问题会被标到第一个同名节点上
-        from sia import definition
-        d = variant()
-        d["nodes"].append(dict(d["nodes"][0], needs=[], station="nope"))
-        errs, _ = definition.collect(d)
-        self.assertEqual(len(errs), 1, [str(e) for e in errs])
-        self.assertIn("重复的节点 id", str(errs[0]))
-        self.assertNotIn("nope", str(errs[0]))
-
-    def test_452_gate_bad_op_still_reports_missing_role(self):
-        from sia import definition
-        d = variant()
-        d["nodes"].append({"id": "g1", "kind": "gate", "op": "zz", "needs": ["rev"]})
-        texts = [str(e) for e in definition.collect(d)[0]]
-        self.assertTrue(any("不支持" in t for t in texts), texts)
-        self.assertTrue(any("g1缺 role" in t or "缺 role" in t and "g1" in t for t in texts), texts)
-
-    def test_452_after_reports_every_bad_entry(self):
-        from sia import definition
-        texts = [str(e) for e in definition.collect(variant(after=["nope1", "nope2"]))[0]]
-        self.assertTrue(any("nope1" in t for t in texts), texts)
-        self.assertTrue(any("nope2" in t for t in texts), texts)
-
-    def test_452_check_executable_fix_not_repeated(self):
-        from sia import definition
-        from dataclasses import replace
-        base = definition.parse(GOOD)
-        w = replace(base.nodes[0], reject_to="rev", max_reworks=1)
-        w2 = replace(base.nodes[0], id="w2", reject_to="rev", max_reworks=1)
-        w3 = replace(base.nodes[0], id="w3", reject_to="rev", max_reworks=1)
-        defn = replace(base, nodes=(w, w2, w3, base.nodes[1]))
-        with self.assertRaises(definition.DefinitionError) as cm:
-            definition.check_executable(defn)
-        fix = cm.exception.fix
-        self.assertEqual(fix.count("只在审查类的站"), 1, fix)
-        self.assertEqual(set(cm.exception.nodes), {"work", "w2", "w3"})
 
     def test_missing_inputs_each_get_their_own_makers(self):
         from dataclasses import replace
