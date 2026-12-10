@@ -15,7 +15,8 @@
 只用 Python 标准库，不导入 kernel：哪一份 Kernel 坏了它都照样能跑。
 它读写的 Kernel 文件只有这几个（格式变了要同步改这里，见 ADR-0023 的接入清单）：
   kernel/kernels/current.json（读、回退时写）、kernel/kernels.lock（回退时占）、kernel/supervisor.lock（只探）、
-  kernel/state/attempts/*.json（读）、kernel/records/events.jsonl（读尾部、追加一条）、
+  kernel/state/attempts/*.json（读）、kernel/state/keeper.json（硬停机时读：看护 Agent 正在跑的一轮）、
+  kernel/records/events.jsonl（读尾部、追加一条）、
   kernel/state/dispatcher-heartbeat（读修改时间；派活循环还没写它，没有这个文件就不看心跳）。
 """
 
@@ -54,6 +55,7 @@ class Paths:
         self.attempts = k / "state" / "attempts"
         self.events = k / "records" / "events.jsonl"
         self.heartbeat = k / "state" / "dispatcher-heartbeat"
+        self.keeper = k / "state" / "keeper.json"  # 看护 Agent（ADR-0026）正在跑的一轮记在这里，不在尝试里
         self.dir = k / "guard"
         self.state = self.dir / "state.json"
         self.config = self.dir / "config.json"
@@ -118,6 +120,19 @@ def _attempts(p: Paths) -> list[dict]:
         if isinstance(a, dict) and isinstance(a.get("number"), int) and isinstance(a.get("status"), str):
             out.append(a)
     return out
+
+
+def _keeper_round(p: Paths) -> list[dict]:
+    """看护 Agent 正在跑的一轮，写成和尝试一样的样子，硬停机时一起结束。它是另开的内核进程，命令行里没有
+    bin/sia，也不进尝试记录：不单独认，硬停机之后它和它的实例还活着。认谁、动不动，仍由 stop_targets 按命令行定。"""
+    st = _json(p.keeper, None)
+    r = st.get("running") if isinstance(st, dict) else None
+    if not isinstance(r, dict):
+        return []
+
+    def number(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+    return [{"status": "running", "supervisor_pid": number(r.get("pid")), "agent_pgid": number(r.get("agent_pgid"))}]
 
 
 def _events_tail(p: Paths) -> list[dict]:
@@ -333,7 +348,7 @@ def cmd_stop(p: Paths) -> int:
     except OSError:
         pass
     try:
-        t = logic.stop_targets(_attempts(p), _ps(), str(p.home), os.getpid(), _pgids())
+        t = logic.stop_targets(_attempts(p) + _keeper_round(p), _ps(), str(p.home), os.getpid(), _pgids())
         end_processes(t["pids"], t["pgids"])
         deadline = time.monotonic() + TERM_WAIT_SECONDS
         while time.monotonic() < deadline and any(_alive(x) for x in (*t["pids"], *t["pgids"])):

@@ -646,20 +646,41 @@ class Shell(unittest.TestCase):
                                      "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(120)",
                                      str(self.home.path), "a-0002", "run"])
         bystander = subprocess.Popen(sleeper)
-        procs = (dispatcher, worker, agent, stubborn, bystander)
+        # 看护 Agent 的一轮（ADR-0026）：不是尝试，记在 state/keeper.json 里；命令行里没有 bin/sia。
+        keeper_round = subprocess.Popen([*sleeper, "/store/k1", str(self.home.path), "k-0001", "{}"])
+        keeper_agent = subprocess.Popen([*sleeper, str(self.home.path / "work" / "keeper")], start_new_session=True)
+        procs = (dispatcher, worker, agent, stubborn, bystander, keeper_round, keeper_agent)
         self.addCleanup(lambda: [(p.kill(), p.wait()) for p in procs if p.poll() is None])
         time.sleep(0.5)
         self.home.attempt(1, supervisor_pid=worker.pid, agent_pgid=agent.pid)
         self.home.attempt(2, supervisor_pid=stubborn.pid, agent_pgid=None)
         self.home.attempt(3, supervisor_pid=bystander.pid, agent_pgid=bystander.pid, status="succeeded")
+        (self.home.kernel / "state").mkdir(exist_ok=True)
+        (self.home.kernel / "state" / "keeper.json").write_text(json.dumps(
+            {"next": 2, "running": {"round": "k-0001", "pid": keeper_round.pid, "agent_pgid": keeper_agent.pid}}))
         shutil.rmtree(self.home.kernel / "kernels")  # 一份 Kernel 都没有，照样停得下来
         r = self.home.guard("stop")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for p in (dispatcher, worker, agent, stubborn):
+        for p in (dispatcher, worker, agent, stubborn, keeper_round, keeper_agent):
             self.assertIsNotNone(p.wait(timeout=5))
         self.assertEqual(stubborn.returncode, -signal.SIGKILL)
         self.assertIsNone(bystander.poll())
-        self.assertIn("4", r.stdout)
+        self.assertIn("6", r.stdout)
+
+    def test_a_keeper_record_that_is_broken_or_names_someone_else_ends_nobody(self):
+        sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
+        bystander = subprocess.Popen(sleeper, start_new_session=True)
+        self.addCleanup(lambda: (bystander.kill(), bystander.wait()))
+        time.sleep(0.3)
+        state = self.home.kernel / "state"
+        state.mkdir(exist_ok=True)
+        for text in ("{坏的", "[1]", json.dumps({"running": "x"}), json.dumps({"running": {"pid": "7", "agent_pgid": True}}),
+                     json.dumps({"running": {"pid": bystander.pid, "agent_pgid": bystander.pid}})):
+            (state / "keeper.json").write_text(text)
+            r = self.home.guard("stop")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("Traceback", r.stdout + r.stderr)
+            self.assertIsNone(bystander.poll(), text)
 
     def test_install_puts_a_standalone_copy_in_the_home_and_it_runs_from_there(self):
         r = self.home.guard("install")
