@@ -130,6 +130,8 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
                             "请先用 `sia inbox` 查看并回答，再续做。")
     except (limits.ConfigError, S.Refused) as e:
         return S.EXIT_REFUSED, str(e)
+    for a in ready:  # 决定方敲的 `sia resume`（SIA 没在运行时）：和运行中敲的记同一种事件
+        k.record.event("resume_requested", a["id"], by="decision_maker")
     out = _pool(k, cfg, None, dm, resume=[a["id"] for a in ready])
     _heartbeat(k).unlink(missing_ok=True)
     return out
@@ -365,7 +367,7 @@ def _take_request(k, attempt_id: str) -> None:
         filelock.replace_text(f, json.dumps(left))
 
 
-def request_resume(k, number: int | None) -> tuple[int, str]:
+def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[int, str]:
     """SIA 正在运行时的 `sia resume [第几次]`：不另起一摊，把要续做的 Run 交给正在运行的派活进程（占一个工位）。"""
     from kernel import supervisor as S
     try:
@@ -387,7 +389,7 @@ def request_resume(k, number: int | None) -> tuple[int, str]:
         have = _requests(k)
         filelock.replace_text(f, json.dumps(have + [a["id"] for a in ready if a["id"] not in have]))
     for a in ready:
-        k.record.event("resume_requested", a["id"])
+        k.record.event("resume_requested", a["id"], by=by)
     names = "、".join(f"第 {a['number']} 次" for a in ready)
     return S.EXIT_OK, (f"SIA 正在运行：{names}尝试已交给它续做（仍算同一次，占一个工位；工位都忙时排在前面，"
                        "空出来就接）。用 `sia status` 看进度。")

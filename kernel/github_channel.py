@@ -40,7 +40,9 @@ class GitHubChannel(Protocol):
                      blocked_by: tuple[int, ...] = ()) -> int: ...
 
     def get_issue(self, number: int) -> dict | None:
-        """{"number", "title", "body", "labels", "state", "blocked_by", "comments"}；没有就是 None。"""
+        """{"number", "title", "body", "labels", "state", "blocked_by", "comments"}；没有就是 None。
+        关了的另有 "closed_at"（ISO 时间）和 "state_reason"（"completed" 做完了 / "not_planned" 不做了）；
+        GitHub 没给就是 None。"""
 
     def list_issues(self) -> list[dict]: ...
 
@@ -204,7 +206,8 @@ class FakeGitHub:
         issue = self._issue(data, number)
         if comment:
             issue["comments"].append(comment)
-        issue["state"] = "closed"
+        issue.update(state="closed", closed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                     state_reason="completed")
         self._write(data)
 
     # ---- PR（分支在 fake-github.git 这个裸仓库里，和真 GitHub 一样由推送建立）
@@ -309,7 +312,7 @@ def _git(repo: Path, *args: str, env: dict | None = None) -> str:
 class GhGitHub:
     """真实 GitHub：经本机已登录的 gh 操作一个仓库。gh 失败时抛 ConfigError（大白话，带 gh 的原话）。"""
 
-    FIELDS = "number,title,body,labels,state,blockedBy,comments"
+    FIELDS = "number,title,body,labels,state,blockedBy,comments,closedAt,stateReason"
 
     def __init__(self, repo: str, gh: str | None = None) -> None:
         if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
@@ -337,7 +340,9 @@ class GhGitHub:
                 "labels": [lab["name"] for lab in raw.get("labels") or []],
                 "state": str(raw["state"]).lower(),
                 "blocked_by": [b["number"] for b in ((raw.get("blockedBy") or {}).get("nodes") or [])],
-                "comments": [c["body"] for c in raw.get("comments") or []]}
+                "comments": [c["body"] for c in raw.get("comments") or []],
+                "closed_at": raw.get("closedAt") or None,
+                "state_reason": str(raw.get("stateReason") or "").lower() or None}
 
     def _ensure_label(self, label: str) -> None:
         names = json.loads(self._run("label", "list", "--json", "name", "-L", "500"))

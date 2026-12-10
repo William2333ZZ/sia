@@ -503,6 +503,7 @@ class Kernel:
         a["resumes"] += 1
         a.pop("stop_kind", None)
         a.pop("plan_wait", None)
+        self.record.event("resume_requested", a["id"], by="decision_maker")  # 决定方敲的 `sia resume`
         self.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
         code, text = version_flow.drive(self, a, cfg, adapter)
         if a.get("item"):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败

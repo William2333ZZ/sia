@@ -86,6 +86,9 @@ PROGRAMS = ("claude-code", "codex")
 # Skill 与 Agent 供 mattpocock-skills 的工作流使用（技能本身、以及 code-review 等技能派出的
 # 子智能体）；子智能体与主实例在同一进程里，受同一个沙箱约束。
 ALLOWED_TOOLS = "Bash Read Edit Write Glob Grep Skill Agent"
+# 看护 Agent（ADR-0026）只读材料、写一个 JSON：不给 Bash（跑不了命令，也就用不了 gh、curl）、不给子智能体和技能。
+# 这是 Claude Code 自己按工具名单拦的，不是沙箱规则：沙箱那一层（能连出去的地址、读得到的文件）和别的实例一样。
+TOOLS_BY_ROLE = {KEEPER: "Read Write Glob Grep"}
 
 # 实例加载的插件（用户本人要求两个实例都装 mattpocock-skills）。内核自己持有一份固定版本的副本
 # （kernel/vendor/mattpocock-skills，取自插件 1.3.2 的 .claude-plugin/、skills/ 与 MIT 许可证
@@ -602,7 +605,7 @@ def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float,
         "--model", MODELS[inst.role],
         "--max-budget-usd", usd_arg(max_budget_usd),
         "--permission-mode", "dontAsk",
-        "--allowedTools", ALLOWED_TOOLS,
+        "--allowedTools", TOOLS_BY_ROLE.get(inst.role, ALLOWED_TOOLS),
         "--setting-sources", "user",
         "--strict-mcp-config",
         "--add-dir", str(inst.attempt_dir),
