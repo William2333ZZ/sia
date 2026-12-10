@@ -307,7 +307,7 @@ def _walk(defn, h: list[dict], item: dict | None):
     arts: dict = {}
     newly = None
     st: dict = {"reworks": {}, "feedback": {}, "failed": "", "awaiting": None,
-                "gate_failed": None, "gate_fails": 0, "retry": None, "gate_refused": None}
+                "gate_failed": None, "gate_fails": 0, "retry": None, "gate_refused": None, "refusals": 0}
     verdicts: dict = {}  # 审查节点已记下、产物还没交全的判定
     st["verdicts"] = verdicts  # 同一份状态带出去，提示语不再另行推算
     for e in h:
@@ -352,13 +352,14 @@ def _walk(defn, h: list[dict], item: dict | None):
             answer = e.get("kernel") == cur.op and e.get("step") in (cur.id, cur.op, None)  # 按 step 认闸门的答复，节点内自己请求的 open_pr 不算
             if answer and e.get("ok"):
                 newly = cur
-                st["gate_failed"], st["gate_fails"], st["gate_refused"] = None, 0, None
+                st["gate_failed"], st["gate_fails"], st["gate_refused"], st["refusals"] = None, 0, None, 0
             elif answer and cur.params:
                 # 带参数的闸门：上游的产物已经通过，不撤销；请闸门的请求方看答复，回话后再试（有次数上限）
                 st["gate_fails"] = st.get("gate_fails", 0) + 1
                 st["gate_failed"] = cur
                 continue
             elif answer:
+                st["refusals"] += 1  # 连续被拒的次数，办成一次就清零；_advance 据此封顶
                 st["gate_refused"] = cur  # 不走重试（gate_failed 不设），但动手方此时报 done 不能算通过
                 done -= set(cur.needs)  # 上游重新来过：动手方再交一次，才会再进这个闸门
             elif st.get("gate_failed") is cur and e.get("role") == cur.role and e.get("ok"):
@@ -461,6 +462,11 @@ def _advance(defn, h, item, request) -> dict | None:
         return _next(g.role, g.id, f"内核没有办成闸门 {g.id}（{g.op}）：{h[-1].get('output', '')}\n"
                      f"{json.dumps(h[-1].get('data') or {}, ensure_ascii=False)}\n"
                      "上游已通过的成果保留；处理后在 .sia/result.json 里写任意内容（例如 {\"handoff\": \"review\"}），我会再试一次。", True)
+    gr = st["gate_refused"]
+    if gr and h[-1].get("kernel") == gr.op and h[-1].get("step") in (gr.id, gr.op, None) and st["refusals"] > MAX_RETURNS:
+        # 无参数闸门（review_copy）一直被内核拒绝：既不是空转也没经过审查，不封顶会无限循环（#106）
+        return _finish(defn, False, f"闸门 {gr.id} 连续 {st['refusals']} 次被内核拒绝，审查副本一直生成不了：{h[-1].get('output', '')}",
+                       h[-1].get("role"))
     if st["awaiting"]:
         n = st["awaiting"]
         last = h[-1].get("result") if isinstance(h[-1].get("result"), dict) else {}
