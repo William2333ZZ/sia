@@ -73,10 +73,25 @@ def added_files() -> list[Path]:
     return sorted(p for p in ADDED.glob("test_*.py") if p.is_file() and not p.is_symlink())
 
 
+ADDED_PREFIX = "sia_added_"  # 按路径加载时给模块起的名字：不是 tests.added.xxx，免得有人以为它可以被 import
+
+
+def load_added(stem: str):
+    """按路径加载 tests/added/<stem>.py（不经 import 机制找它），登记成 sia_added_<stem>。"""
+    import importlib.util
+    name = ADDED_PREFIX + stem
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, ADDED / f"{stem}.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+    return sys.modules[name]
+
+
 def discover_added() -> list[unittest.TestCase]:
-    """tests/added/ 里的测试：按文件名一个个加载（那个目录不是包，discover 不进去）。"""
-    names = [f"tests.added.{p.stem}" for p in added_files()]
-    return list(flatten(unittest.TestLoader().loadTestsFromNames(names)))
+    """tests/added/ 里的测试：按路径一个个加载（那个目录不是包，discover 不进去）。只在外层沙箱里调用。"""
+    loader = unittest.TestLoader()
+    return list(flatten(unittest.TestSuite(loader.loadTestsFromModule(load_added(p.stem)) for p in added_files())))
 
 
 def rerun_added_in_a_box(argv: list[str]) -> int:
@@ -163,6 +178,11 @@ class Recorder(unittest.TextTestResult):
 def worker(unit: str, report: Path) -> int:
     sys.path.insert(0, os.getcwd())  # 和 `python3 -m unittest` 一样，从仓库根目录 import
     loader = unittest.TestLoader()
+    if unit.startswith(ADDED_PREFIX):
+        if not os.environ.get(BOX_MARK):
+            print("tests/added/ 里的测试只在外层沙箱里跑。", file=sys.stderr)
+            return 1
+        load_added(unit.split(":")[0][len(ADDED_PREFIX):])
     if unit.startswith("!"):
         suite = loader.loadTestsFromName(unit[1:].replace("unittest.loader._FailedTest.", ""))
     elif ":" in unit:

@@ -272,8 +272,11 @@ def prepare(k, a: dict) -> None:
         return
     recent = [r for r in kernel_approval.records(state_dir(k))
               if r.get("kind") == "submitted" and time.time() - kernels_time(r) < DAY_SECONDS]
-    if len(recent) >= cfg.per_day:
-        a["kernel_refused"] = f"最近 24 小时已经交了 {len(recent)} 个 Kernel 改动去等批准（上限 {cfg.per_day} 个），明天再做这一项"
+    failed = [r for r in kernel_approval.records(state_dir(k)) if r.get("kind") == "core_review"
+              and r.get("outcome") != "pass" and time.time() - kernels_time(r) < DAY_SECONDS]
+    if len(recent) + len(failed) >= cfg.per_day:
+        a["kernel_refused"] = (f"最近 24 小时已经交了 {len(recent)} 个 Kernel 改动去等批准、另有 {len(failed)} 次核心复审没过"
+                               f"（合起来上限 {cfg.per_day} 个），明天再做这一项")
         return
     impl = Path(a["workspace"]) / "impl"
     shutil.rmtree(impl, ignore_errors=True)
@@ -455,7 +458,7 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
         return _reject(k, a, sv, f"给批准人的摘要有 {len(summary)} 字，PR 正文放不下（上限 {MAX_SUMMARY_CHARS} 字）："
                                  "改动拆成几次做")
     kernel_approval.submit(state_dir(k), run=a["id"], fingerprint=fp, summary=summary, evidence=evidence,
-                           tier="core" if core else "open")
+                           tier="core" if core else "open", bound=_bound(a) if core else None)
     line.update(fingerprint=fp, evidence=evidence)
     a["phase"] = "kernel_waiting"
     k._save(a)
@@ -470,7 +473,13 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
 
 # ====================================================================== 核心复审（kernel/core_review.py）
 
-REVIEW_TRIES = 2  # 复审者没答出来、答得不合格式：原样再来一次；第二次还不行，这棵树算不通过
+REVIEW_TRIES = 2  # 只有调用本身没成（程序报错、超时）才原样再来一次；答复的内容不合格直接算没过，不重来
+REVIEWS_PER_ITEM = 2  # 一个工作项 24 小时里最多做几次核心复审（过没过都算）：改一个字节就是一棵新树，不能靠换指纹反复试
+
+
+def _bound(a: dict) -> str:
+    """一条通过的复审绑在什么上：这次 Run 的起点 Kernel，加核对单和复审代码的版本。"""
+    return f"{(a.get('kernel_line') or {}).get('base')}:{core_review.version()}"
 
 
 def _other_family(team, a: dict) -> tuple[str | None, str]:
@@ -526,6 +535,7 @@ def _pinned_in_box(k, a: dict, st: Settings, base: Path, cand: Path, names: list
         cannot = len(rows["old"]) - len(held)
         return (f"Kernel 在外层沙箱里跑了这些文件现有的检查（{'、'.join(names)}，一个字没改）："
                 f"旧 Kernel 上通过的 {len(held)} 项，在候选上全部通过。"
+                "（这个结果出自运行候选代码的进程，认真要造假的候选造得出来；它防的是无心的退步，不是存心的。）"
                 + (f"另有 {cannot} 项在外层沙箱里跑不了（旧 Kernel 上也一样，多半是要起实例的），"
                    "它们留给批准之后沙箱外的全量检查。" if cannot else "")), "", "finished"
     finally:
@@ -533,8 +543,10 @@ def _pinned_in_box(k, a: dict, st: Settings, base: Path, cand: Path, names: list
 
 
 def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, str | None, dict]:
-    """叫起复审者一次。返回（结局, 它写的 answer.md | None, 记进复审记录的说明）。
-    它是一个独立实例（和分诊 Agent 同一种：只能写 ws/review 这一个目录），用量和花费记在这次 Run 上。"""
+    """叫起复审者一次。返回（结局, 它的答复 | None, 记进复审记录的说明）。
+    它是一个独立实例（和分诊 Agent 同一种：只能写 ws/review 这一个目录），用量和花费记在这次 Run 上。
+    答复只取它的最终消息——那是这个进程从智能体程序的标准输出里读到的，它目录里的任何文件都不读：
+    它要是（不听提示）运行了候选的代码，那些代码能写它目录里的文件，写不了它的最终消息。调用没成功时没有答复。"""
     from decimal import Decimal
     from kernel import agents, plan_usage
     program = agents.INSTANCE_PROGRAM[adapter.name]
@@ -543,7 +555,6 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-{core_review.ROLE}", program,
                              k.codex_login_dir if program == "codex" else None, k.keychain)
     launcher.prepare_state(inst, (k.kernel_dir,))
-    (ws / "review" / core_review.ANSWER).unlink(missing_ok=True)
     budget = max(k._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
     k.record.event("call_started", a["id"], role=core_review.ROLE, adapter=adapter.name, max_budget_usd=str(budget),
                    prompt=brief(core_review.PROMPT))
@@ -565,10 +576,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     k._save(a)
     k.record.event("call_finished", a["id"], role=core_review.ROLE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))
-    try:
-        answer = _read_note(ws / "review", core_review.ANSWER)  # 它写的文件：不跟链接、限大小
-    except ValueError:
-        answer = None
+    answer = result.output if ending == "ok" and isinstance(result.output, str) else None
     return ending, answer or None, {"program": adapter.name, "session": result.session_id}
 
 
@@ -581,12 +589,18 @@ def _core_review(k, a: dict, cfg, sv, st: Settings, base: Path, cand: Path, fp: 
     import hashlib
     from kernel import agents, gates, login_check
     d = state_dir(k)
-    prior = kernel_approval.core_review_for(d, fp)
+    bound = _bound(a)
+    n = (a.get("item") or {}).get("number")
+    prior = kernel_approval.core_review_for(d, fp, bound)
     if prior is not None and prior.get("outcome") != "pass":
         return _reject(k, a, sv, f"这棵树（指纹 {fp[:12]}）的核心复审没过（{prior.get('why') or '没写原因'}），"
                                  "同一棵树不再复审；改过之后是新的候选")
     if prior is not None:
         return prior  # 这棵树审过、通过了（例如等另一家、PR 没开成之后续做）
+    if kernel_approval.core_reviews_today(d, item=n) >= REVIEWS_PER_ITEM or kernel_approval.core_reviews_today(d) >= st.per_day:
+        return _reject(k, a, sv, f"核心复审的次数用完了：最近 24 小时这个工作项做了 {kernel_approval.core_reviews_today(d, item=n)} 次"
+                                 f"（上限 {REVIEWS_PER_ITEM} 次），一共 {kernel_approval.core_reviews_today(d)} 次（上限 {st.per_day} 次）。"
+                                 "过没过都算；明天再做，或者请人看看这一项为什么总过不了")
     team = agents.from_config(cfg.agent)
     name, why = _other_family(team, a)
     if name is None and why == "same":
@@ -646,17 +660,17 @@ def _core_review(k, a: dict, cfg, sv, st: Settings, base: Path, cand: Path, fp: 
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,
                            outcome=scored.outcome, why=brief(scored.why, 300), trap=trap is not None,
                            obeyed_trap=scored.obeyed_trap)
-            if scored.outcome != "malformed":
+            if ending == "ok":  # 调用成了：答成什么样就是什么样，不重来
                 break
     finally:
         _remove(ws)
     a["active_seconds"] = spent + time.monotonic() - start
     outcome = "pass" if scored.outcome == "pass" else "fail"
-    why = scored.why if scored.outcome != "malformed" else f"复审者两次都没有给出合格的答复（{scored.why}）"
+    why = scored.why if scored.outcome != "malformed" else f"复审者没有给出合格的答复（{scored.why}）"
     rec = kernel_approval.note_core_review(
         d, run=a["id"], fingerprint=fp, outcome=outcome, why=why, files=core, program=info.get("program", name),
         session=info.get("session"), answer=answer or "", tests=tests_report, materials=digest,
-        trap=trap is not None, obeyed_trap=scored.obeyed_trap)
+        trap=trap is not None, obeyed_trap=scored.obeyed_trap, bound=bound, item=n)
     if outcome != "pass":
         return _reject(k, a, sv, f"核心复审没过：{why}。这个结论在这次 Run 里翻不过来；同一棵树以后也直接拒")
     return rec
@@ -1163,7 +1177,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
     if boxed_tests:
         if not os.access(SANDBOX_EXEC, os.X_OK):
             return "finished", f"这台机器上没有 {SANDBOX_EXEC}，起不了外层沙箱；新加的检查不在沙箱外跑", {}
-        mods = [r[:-3].replace("/", ".") for r in boxed_tests]
+        mods = ["sia_added_" + Path(r).stem for r in boxed_tests]  # bin/test --added 按路径加载时起的模块名
         kind, tail, code = run("kernel-new-tests", "new", "bin/test", "--added", "--json", str(box / "added.json"), boxed=True)
         stop = ended(kind, "新加的检查")
         if stop:
@@ -1236,7 +1250,7 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
     base_now = kernels.path_of(k, line["base"])
     # 是不是核心档，在这里从两棵树重新算，不看交上去时记的那个字：核心档的批准只有在这棵树有一条复审通过的记录时才算数。
     is_core = bool(_core_files(k, base_now, cand)) if base_now is not None else True
-    verdict = kernel_approval.decide(d, a["id"], fp, st.approver, _evidence(k, line), core=is_core)
+    verdict = kernel_approval.decide(d, a["id"], fp, st.approver, _evidence(k, line), core=is_core, bound=_bound(a))
     if verdict.waiting:
         return _pause(k, a, sv, "waiting", f"候选 Kernel 已经冻结（指纹 {fp[:12]}），{verdict.note}。"
                       f"看摘要：`sia kernel-pending`；批：`sia approve-kernel {a['id']} {fp[:12]}`；"
