@@ -544,5 +544,72 @@ class SourceCloseHint(unittest.TestCase):
         self.assertIn("没有换上", t)
 
 
+LONG = "验收条件：" + "".join(f"第{i}条：这一条要求写得很具体。" for i in range(1, 30))
+
+
+class AmendNeedsFullText(unittest.TestCase):
+    """#61：amend 的 body 必须是修改后的完整全文，差异说明或明显缩水的正文不发给内核。"""
+    item = {"number": 7, "title": "t", "body": LONG}
+
+    def amend_hist(self, role, body, item=None):
+        a = {"amend": {"body": body, "reason": "r"}}
+        if role == IMPL:
+            return decide(call(IMPL, a), item=item or self.item)
+        return decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), call(REV, a, step="review"),
+                      item=item or self.item)
+
+    def test_protocol_says_full_text(self):
+        self.assertGreater(len(LONG), 200)
+        self.assertIn("完整全文", workflow.PROTOCOL)
+
+    def test_diff_note_is_sent_back_to_the_sender(self):
+        body = "（原任务单全文不变，仅把第 2 条改为：x）"
+        for role, step in ((IMPL, "work"), (REV, "review")):
+            out = self.amend_hist(role, body)
+            self.assertNotIn("kernel", out)
+            self.assertEqual((out["next"]["role"], out["next"]["step"]), (role, step))
+            self.assertIn("完整全文", out["next"]["prompt"])
+
+    def test_much_shorter_body_is_sent_back(self):
+        body = "验收条件：" + "只剩一小段" * 3
+        self.assertLess(len(body) * 2, len(LONG))
+        for role in (IMPL, REV):
+            out = self.amend_hist(role, body)
+            self.assertNotIn("kernel", out)
+            self.assertEqual(out["next"]["role"], role)
+
+    def test_full_text_with_one_sentence_changed_is_sent(self):
+        body = LONG.replace("第2条：这一条要求写得很具体。", "第2条：改成了这样。")
+        self.assertNotEqual(body, LONG)
+        for role in (IMPL, REV):
+            out = self.amend_hist(role, body)
+            self.assertEqual((out["kernel"]["op"], out["kernel"]["issue"], out["kernel"]["body"],
+                              out["kernel"]["reason"]), ("amend", 7, body, "r"))
+
+    def test_empty_original_body_skips_the_length_check(self):
+        for role in (IMPL, REV):
+            out = self.amend_hist(role, "新正文", item={"number": 7, "title": "t", "body": ""})
+            self.assertEqual(out["kernel"]["op"], "amend")
+
+
+class RefusedReviewCopyDone(unittest.TestCase):
+    """#467 第 2 条：review_copy 被拒后动手方报 done，不能按通过收尾。"""
+    item = {"number": 80, "title": "t", "body": "验收：示例"}
+
+    def test_done_after_refused_review_copy_is_not_a_pass(self):
+        out = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy", ok=False),
+                     call(IMPL, {"done": "x"}), item=self.item)
+        self.assertEqual(out["done"]["ok"], False)
+        self.assertNotIn("kernel", out)
+
+    def test_normal_path_after_a_refusal_still_passes(self):
+        from sia.tests import gen_decide_golden as gen
+        h = [call(IMPL, {"handoff": "review"}), kernel("review_copy", ok=False),
+             call(IMPL, {"handoff": "review"}), kernel("review_copy"), gen.review("pass"),
+             call(IMPL, {"done": "x"})]
+        out = decide(*h, item=self.item)
+        self.assertEqual(out["next"]["step"], "wrapup:ok")
+
+
 if __name__ == "__main__":
     unittest.main()

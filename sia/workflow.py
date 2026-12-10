@@ -57,7 +57,7 @@ PROTOCOL = """\
 - {"submit_spec": {"title": "...", "body": "..."}}：规格交决定方批准（批准后锁定）；
 - {"submit_tickets": {"parent": 规格编号, "tickets": [{"key", "title", "body", "blocked_by": [前面的 key]}]}}：
   任务单交决定方批准（批准后锁定，之后由 SIA 按依赖关系一张张交给你）；
-- {"amend": {"body": "...", "reason": "..."}}：修改当前已锁定的任务单（必须写理由，决定方要重新批准）；
+- {"amend": {"body": "...", "reason": "..."}}：修改当前已锁定的任务单（body 必须是修改后的完整全文，不能只写差异说明；修改理由写在 reason 里，决定方要重新批准）；
 - {"open_pr": {"title": "...", "body": "..."}}：开 PR；
 - {"done": "一段话的结论"} 或 {"give_up": "原因"}：这一项到此为止。
 要问决定方时，把问题写进 .sia/question.md 然后结束本轮，回答会在同一会话里交回给你；只问"要什么"和"取舍"，
@@ -173,8 +173,29 @@ def _round_start(e: dict) -> bool:
     return e.get("role") == IMPLEMENTER or e.get("kernel") == "review_copy"
 
 
+DIFF_NOTE_PREFIX = "（原任务单全文不变"
+
+
+def _amend_problem(r: dict, item: dict | None) -> str:
+    """amend 的 body 不是修改后的完整全文（只写差异说明，或比原正文短一半以上）：返回退回说明，没问题返回空串（#61）。
+    原正文为空或没有任务单时不做长度核对。"""
+    a = r.get("amend")
+    if not isinstance(a, dict) or not item:
+        return ""
+    body, old = a.get("body"), item.get("body") or ""
+    if isinstance(body, str) and body.lstrip().startswith(DIFF_NOTE_PREFIX):
+        short = True
+    else:
+        short = bool(old) and (not isinstance(body, str) or len(body) * 2 <= len(old))
+    if not short:
+        return ""
+    return ("你这次 amend 的 body 看起来只是差异说明，或比原正文短了一半以上，没有发出。"
+            "body 必须是修改后的完整全文（保留所有未改动的验收条件，只改要改的地方），修改理由写在 reason 里。"
+            "请重新写 .sia/result.json。")
+
+
 def _amend_request(r: dict, item: dict | None) -> dict | None:
-    if isinstance(r.get("amend"), dict) and item:
+    if isinstance(r.get("amend"), dict) and item and not _amend_problem(r, item):
         return _kernel("amend", "amend", issue=item["number"], body=r["amend"].get("body"),
                        reason=r["amend"].get("reason"))
     return None
@@ -268,6 +289,8 @@ def _pre_request(role: str, r: dict, item: dict | None) -> dict | None:
     if isinstance(r.get("submit_tickets"), dict):
         t = r["submit_tickets"]
         return _kernel("submit_tickets", "submit-tickets", parent=t.get("parent"), tickets=t.get("tickets"))
+    if _amend_problem(r, item):
+        return _next(role, "review" if role == REVIEWER else "work", _amend_problem(r, item), True)
     if _amend_request(r, item):
         return _amend_request(r, item)
     if isinstance(r.get("open_pr"), dict):
@@ -604,6 +627,9 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
             # 最近一次审查没通过，动手方没修复、没再交审查就报 done：不能当作通过收尾。
             return _next(REVIEWER, "wrapup:fail",
                          _wrapup_prompt("不通过（最近一次审查未通过，动手方没有修复或再交审查就收尾了）", False), True)
+        if ok and legacy and _walk(defn, h, item)[3]["gate_refused"]:
+            # review_copy 被内核拒绝后没有再办成、没经过审查，动手方就报 done：不能当作通过，按不通过收尾
+            return _done(False, f"不通过：review_copy 被内核拒绝后没有办成，也没经过审查，动手方就报了 done：{summary}")
         if legacy and any(e.get("role") == REVIEWER for e in h):
             return _next(REVIEWER, "wrapup:" + ("ok" if ok else "fail"),
                          _wrapup_prompt("通过，动手方已收尾" if ok else "动手方放弃了", ok), True)
@@ -680,6 +706,8 @@ def _bad_amend(r: dict, item: dict | None) -> dict | None:
 def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
     if _bad_amend(r, item):
         return _bad_amend(r, item)
+    if "verdict" not in r and _amend_problem(r, item):
+        return _next(REVIEWER, "review", _amend_problem(r, item), True)
     if "verdict" not in r and _amend_request(r, item):
         return _amend_request(r, item)
     if "verdict" not in r:

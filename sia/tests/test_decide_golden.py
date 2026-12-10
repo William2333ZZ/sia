@@ -132,6 +132,22 @@ class GoldenTable(unittest.TestCase):
         self.assertEqual(r["kind"], "done")
         self.assertFalse(r.get("ok", False))
 
+    def test_refused_count_resets_after_a_gate_succeeds(self):
+        """#467：r,r,ok,审查不通过,r 不会累计成封顶，走到动手方 work/fix。"""
+        r = self.routes["kernel/handoff/refused_count_resets_after_ok"]
+        self.assertEqual((r["kind"], r["role"]), ("next", workflow.IMPLEMENTER))
+
+    def test_refused_count_restarts_after_a_returned_round_and_caps(self):
+        """#467：…,审查不通过,r,r,r 封顶，done ok:false。"""
+        r = self.routes["kernel/handoff/refused_x3_after_fail_caps"]
+        self.assertEqual(r["kind"], "done")
+        self.assertFalse(r.get("ok", False))
+
+    def test_done_after_refused_review_copy_is_not_a_pass(self):
+        r = self.routes["impl/review_copy_refused/done"]
+        self.assertEqual(r["kind"], "done")
+        self.assertFalse(r.get("ok", False))
+
 
 def _latest_review(h):
     """最近一次审查的记录：以 step==review 的记录为准（和 workflow._implementer 一致），没有则 None。
