@@ -133,6 +133,8 @@ def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
             break
         if (a.get("picking") or {}).get("waiting_on"):
             continue  # 在等进行中的 Run（它要改的文件被占着）：不是空转，不算空轮，也不打断计数
+        if a["status"] == "failed" and not (a.get("picking") or {}).get("settled"):
+            continue  # 程序自己报错、没走到收草稿（正式运行 a-0214、a-0215）：已计入按程序分开的连续失败，不算空轮
         empty.append(a)
     if len(empty) >= s.max_empty_rounds:
         detail = "；".join(f"第 {a['number']} 次 Run：{brief(_round_text(a) or a.get('reason', ''), 160)}"
@@ -367,7 +369,8 @@ def _prompt(s: Settings) -> str:
             "- 交出之后这次 Run 就结束，不等决定方；决定方的答复下一轮在 carry-over.md 里。\n"
             "- 你交出之后，内核会自己再判一遍，不合格的丢弃；批不批准由决定方（或内核配置）定，你不用、也不能自己批准。\n"
             "- 没有值得做的事就一张也不写，并在 .sia/result.json 里写 {\"note\": \"为什么不提\"}。空着是正常结果。\n"
-            "- 因为要改的文件被进行中的 Run 占着而这一轮不提的，在 .sia/result.json 里再加 "
+            "- 因为要改的文件被进行中的 Run 占着、或者能推动目标的条件已经有进行中的 Run 在做而这一轮不提的，"
+            "在 .sia/result.json 里再加 "
             "\"waiting_on\": [\"a-0174\", ...]（在等哪些 Run，编号见 in-progress.md）：这一轮不算空轮，"
             "这些 Run 都结束后内核自动再起一轮。")
 

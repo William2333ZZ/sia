@@ -429,11 +429,13 @@ def run_state(o: dict | None) -> str:
 
 def _landscape(k, source: str | None, exclude: int | None = None) -> tuple[str, dict[int, str]]:
     """给分诊 Agent 的材料（它在沙箱里读不到 GitHub，一律由内核递进去，ADR-0022）：
-    当前未关闭的工作项（编号、标题、状态），和同一来源 Run 此前提过的后续单。返回（文字, {编号: 状态}）。"""
+    进行中的 Run 和它们做的工作项、当前未关闭的工作项（编号、标题、状态）、同一来源 Run 此前提过的后续单。
+    返回（文字, {编号: 状态}）。"""
+    running = _runs_in_progress(k)
     try:
         issues = channel(k).list_issues()
     except ConfigError as e:
-        return f"当前未关闭的工作项：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）", {}
+        return running + f"\n\n当前未关闭的工作项：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）", {}
     items = Items(k.kernel_dir).load()
     busy = {(o.get("item") or {}).get("number") for o in k._attempts() if unfinished(o)}
 
@@ -447,7 +449,7 @@ def _landscape(k, source: str | None, exclude: int | None = None) -> tuple[str, 
         return "等分诊" if "needs-triage" in i["labels"] else "开着、未批准"
     open_items = {i["number"]: state(i) for i in issues if i["state"] == "open" and i["number"] != exclude}
     titles = {i["number"]: i for i in issues}
-    lines = ["当前未关闭的工作项（编号、标题、状态）："]
+    lines = [running, "", "当前未关闭的工作项（编号、标题、状态）："]
     lines += [f"- #{n} {titles[n]['title']}（{st}）" for n, st in sorted(open_items.items())][:80] or ["- （没有）"]
     if source:
         mine = sorted(n for n, src in filed_by(k).items() if src == source and n != exclude)
@@ -455,6 +457,18 @@ def _landscape(k, source: str | None, exclude: int | None = None) -> tuple[str, 
         lines += [f"- #{n} {titles[n]['title'] if n in titles else ''}（{state(titles[n]) if n in titles else '查不到'}）"
                   for n in mine] or ["- （没有）"]
     return "\n".join(lines), open_items
+
+
+def _runs_in_progress(k) -> str:
+    """进行中的 Run（还没结束的）各在做哪张工作项：分诊 Agent 说它看不到这份清单。只取内核自己的记录。"""
+    from kernel.records import STATUS_PLAIN
+    lines = ["进行中的 Run（还没结束的，内核记录）："]
+    for o in [o for o in k._attempts() if unfinished(o)][:40]:
+        item = o.get("item")
+        what = (f"做工作项 #{item['number']}「{brief(item.get('title', ''), 80)}」" if item
+                else "自己选活" if o.get("kind") == "picking" else f"需求「{brief(o.get('request', ''), 80)}」")
+        lines.append(f"- 第 {o['number']} 次 Run（{o['id']}）：{what}，{STATUS_PLAIN.get(o['status'], o['status'])}")
+    return "\n".join(lines if len(lines) > 1 else lines + ["- （没有）"])
 
 
 def _sources_text(k, n: int) -> str:
