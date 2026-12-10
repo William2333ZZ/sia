@@ -141,9 +141,15 @@ def main(argv: list[str]) -> int:
         # `sia stop`：看护程序装着的话，先留下“已停”标记再停，免得它在中间把叫停当成崩溃去退回、重启。
         # 这个顺序偏保守：stop 没成功，标记也留着。那时要明说。
         marked, note = kernels.guard_mark_stopped(kernel) if args.cmd == "stop" else (False, "")
-        code, report = getattr(kernel, args.cmd)()
+        failed = "注意：这次 stop 没有成功，但“已停”标记已经留下：看护不会重启派活；恢复看护要运行上面那条 resume。"
+        try:
+            code, report = getattr(kernel, args.cmd)()
+        except BaseException:  # stop 抛了异常（或被打断）也要把话说出来，再照原样往上抛
+            if marked:
+                print(note + "\n" + failed, flush=True)
+            raise
         if marked and code != 0:
-            note += "\n注意：这次 stop 没有成功，但“已停”标记已经留下：看护不会重启派活；恢复看护要运行上面那条 resume。"
+            note += "\n" + failed
         report = report + ("\n" + note if note else "")
     print(report, flush=True)
     return code

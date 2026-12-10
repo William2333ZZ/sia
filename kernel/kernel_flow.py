@@ -468,7 +468,10 @@ def _box_profile(k, box: Path) -> str:
     - 不许联网；不许找系统服务（launchd、钥匙串、剪贴板……一个都不放行）；不许发苹果事件、不许叫系统打开东西；
       信号只能发给同一个盒子里的进程。这几条和给实例用的沙箱是同一套（kernel/launcher.py），只是更紧。
     规则是“默认放行、逐条拒绝”，不是“默认拒绝”：Python 自己要读的系统位置太散，默认拒绝在这台系统上起不来。
-    在盒子里起不了内层沙箱（macOS 不让嵌套），所以要起实例的检查不能在这里跑。"""
+    在盒子里起不了内层沙箱（macOS 不让嵌套），所以要起实例的检查不能在这里跑。
+
+    没有拒的：fork、另起会话、执行程序。盒子里的检查命令可以放出不停换进程号的进程，清理追不上（_run）；
+    那样的进程仍然受上面这些规则管着，但会一直活着、占处理器和内存。"""
     import pwd
     import sys
     q, real = launcher._q, lambda x: os.path.realpath(str(x))
@@ -541,7 +544,7 @@ def _adopt(known: dict[int, str], groups: set[int], rows: list, since: float) ->
             by_parent = ppid in known and now.get(ppid) == known[ppid]
             by_group = pgid in groups and _started(when) >= since
             if by_parent or by_group:
-                known[pid] = when
+                known[pid] = when  # 这个号此刻不在 known 里才走到这儿（上面 continue 了）：不会改掉已经记下的
                 grew = True
     for pid, _, when, pgid, _ in rows:
         if known.get(pid) == when and pgid == pid and pid != os.getpgrp():
@@ -587,11 +590,18 @@ def _tagged(token: str) -> dict[int, str]:
     return _tagged_rows(full, token, argv_len)
 
 
-def _sweep(known: dict[int, str]) -> int:
+def _remember(known: dict[int, str], found: dict[int, str]) -> None:
+    """把认出来的进程记进 known。一个进程号的开始时间只记一次，之后一直拿它核对：
+    那个进程没了、号被别的进程占了，开始时间对不上，就不会被当成原来那个。"""
+    for pid, when in found.items():
+        known.setdefault(pid, when)
+
+
+def _sweep(known: dict[int, str], skip: int | None = None) -> int:
     """结束记下的所有进程：进程号和开始时间都还对得上才动手。返回结束了几个。"""
     killed = 0
     for pid, _, when, _, _ in _snapshot():
-        if known.get(pid) == when and pid != os.getpid():
+        if known.get(pid) == when and pid != os.getpid() and pid != skip:
             try:
                 os.kill(pid, signal.SIGKILL)
                 killed += 1
@@ -600,20 +610,90 @@ def _sweep(known: dict[int, str]) -> int:
     return killed
 
 
-LOOK_SECONDS = 0.2  # 多久看一次进程表
+def _libc():
+    import ctypes
+    import ctypes.util
+    lib = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    lib.proc_listallpids  # 没有这个函数（不是 macOS）就在这里出错，调用方退回用 ps
+    return lib
 
 
-def _run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left, env: dict[str, str]) -> tuple[str, int]:
-    """跑一条检查命令，输出写进 log。返回（结局, 退出码）；结局：finished / timeout / stopped / time_limit。
-    叫停（`sia stop`）和每 Run 的时长上限照常管着它。
+def _all_pids(lib) -> list[int]:
+    import ctypes
+    n = lib.proc_listallpids(None, 0)
+    buf = (ctypes.c_int * (max(n, 0) + 256))()
+    n = lib.proc_listallpids(buf, ctypes.sizeof(buf))
+    return [pid for pid in buf[:max(n, 0)] if pid > 0]
 
-    结束时清理它放出来的进程，认的办法有三种，尽力而为，不是保证：
-    - 父子：父进程是我们的、而且此刻还在（每 0.2 秒看一次进程表）；
+
+def _environ_of(lib, pid: int, buf) -> list[bytes] | None:
+    """一个进程的环境（读不了返回 None）。直接问系统（sysctl KERN_PROCARGS2），不起 ps：一次几十微秒。"""
+    import ctypes
+    import struct
+    size = ctypes.c_size_t(len(buf))
+    if lib.sysctl((ctypes.c_int * 3)(1, 49, pid), 3, buf, ctypes.byref(size), None, 0) != 0 or size.value < 4:
+        return None
+    raw = buf.raw[:size.value]
+    argc = struct.unpack("i", raw[:4])[0]
+    rest = raw[4:]
+    rest = rest[max(rest.find(b"\0"), 0):].lstrip(b"\0")  # 跳过可执行文件的路径和后面的填充
+    return rest.split(b"\0")[max(argc, 0):]               # 跳过命令行参数：参数里写着记号的不算
+
+
+def _watch_marked(token: str, seconds: float) -> set[int] | None:
+    """清理之后的“事后发现”：在 seconds 这段时间里不停地直接看进程表，环境里带着这次记号的进程，
+    看到一个记一个、当场结束一个。返回看到过的进程号；这台系统上做不了（不是 macOS）返回 None。
+    比 ps 快两个数量级（ps 看一遍几十毫秒，每几十毫秒就换一个进程号的，ps 根本看不见——实测）。
+    仍然不是保证：把环境清空的看不见；每次都恰好躲在两次看之间的也看不见。"""
+    import ctypes
+    try:
+        lib = _libc()
+        buf = ctypes.create_string_buffer(1 << 20)
+        want, me = f"{MARK}={token}".encode(), os.getpid()
+        seen: set[int] = set()
+        clean: set[int] = set()  # 看过、没带记号的：不再看第二遍（进程的环境启动之后不会变）
+        deadline = time.monotonic() + seconds
+        while True:
+            for pid in _all_pids(lib):
+                if pid in clean or pid == me:
+                    continue
+                env = _environ_of(lib, pid, buf)
+                if env is not None and want in env:
+                    seen.add(pid)
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+                elif env is not None:
+                    clean.add(pid)
+            if time.monotonic() >= deadline:
+                return seen
+            time.sleep(0.005)
+    except (OSError, AttributeError, ValueError, TypeError):
+        return None
+
+
+LOOK_SECONDS = 1.0        # 多久看一次进程表。看得再勤也追不上不停 fork 的进程（实测），所以不靠勤
+AFTER_WATCH_SECONDS = 1.0  # 清理之后再盯多久，找带着记号还活着的
+AFTER_LOOKS = 3            # 直接看进程表做不了（不是 macOS）时退回用 ps：看几次
+AFTER_LOOK_SECONDS = 0.3   # 每次隔多久
+
+
+def _run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left,
+         env: dict[str, str]) -> tuple[str, int, int]:
+    """跑一条检查命令，输出写进 log。返回（结局, 退出码, 清理之后还看到几个带记号的进程活着）；
+    结局：finished / timeout / stopped / time_limit。叫停（`sia stop`）和每 Run 的时长上限照常管着它。
+
+    结束时清理它放出来的进程。**这是尽力而为，不是保证**，认的办法有三种：
+    - 父子：父进程是我们的、而且此刻还在（每秒看一次进程表）；
     - 进程组：我们的进程带头建的组里、这条命令开始之后启动的；
-    - 记号：环境里带着这次的一次性记号（MARK）的——两次 fork、另起会话、中间那个马上退出的守护进程靠它认。
-    剩下的口子：一个进程在两次看进程表之间完成“两次 fork、另起会话”，并且把环境清空，三种办法都认不到它。
-    这个口子不靠这里挡：新测试是在外层沙箱里跑的，逃出去的进程仍在沙箱里（写不了盒子以外、连不了网、
-    发不了信号给盒子外）；另两项检查在批准之后才跑，跑的是人读过、批过的代码（ADR-0023 剩余风险）。"""
+    - 记号：环境里带着这次的一次性记号（MARK）的。
+    **清不掉的**：任何重新 fork 得比“看一次进程表再动手”更快的进程（睡几毫秒、fork、父退出、子另起会话，
+    如此不停），不需要清空环境——我们记下的进程号，等到动手时已经不是它了。把环境清空的，连看都看不见。
+    所以清理之后再盯一秒（_watch_marked，直接看进程表）：带着记号还活着的，看到就结束，并数出来交给调用方——
+    看到过就算“没清干净”，那次检查算没过、候选不换上。
+    这只是把“悄悄留下”变成“多半会被看见”：清空了环境的，仍然看不见、也清不掉。
+    留下的进程被什么关着，见 _box_profile 和 ADR-0023 剩余风险 19。"""
     import secrets
     import subprocess
     known: dict[int, str] = {}
@@ -621,25 +701,27 @@ def _run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left, en
     since = time.time() - 2  # 开始时间只精确到秒
     token = secrets.token_hex(16)
 
-    def look(marks: bool = False) -> None:
+    def tagged() -> dict[int, str]:
+        return {pid: when for pid, when in _tagged(token).items() if _started(when) >= since}
+
+    def look() -> None:
         rows = _snapshot()
-        if proc.pid not in known:
-            known.update({pid: when for pid, _, when, _, _ in rows if pid == proc.pid})
+        if proc.pid not in known:  # 只记一次：它结束以后，占着同一个号的别的进程不是它
+            _remember(known, {pid: when for pid, _, when, _, _ in rows if pid == proc.pid})
             groups.add(proc.pid)  # start_new_session：它自己带头的组
-        if marks:
-            known.update({pid: when for pid, when in _tagged(token).items() if _started(when) >= since})
+        _remember(known, tagged())
         _adopt(known, groups, rows, since)
 
     with open(log, "w") as out:
         proc = subprocess.Popen(argv, cwd=str(cwd), env={**env, MARK: token}, stdin=subprocess.DEVNULL, stdout=out,
                                 stderr=subprocess.STDOUT, start_new_session=True)
-        deadline, kind, looked, marked = time.monotonic() + timeout, "finished", 0.0, time.monotonic()
+        deadline, kind, looked = time.monotonic() + timeout, "finished", 0.0
+        left: set[int] = set()
         try:
             while proc.poll() is None:
                 if time.monotonic() - looked >= LOOK_SECONDS:
-                    look(marks=time.monotonic() - marked >= 2.0)
+                    look()
                     looked = time.monotonic()
-                    marked = looked if time.monotonic() - marked >= 2.0 else marked
                 if k._stop_requested():
                     kind = "stopped"
                 elif time_left() <= 0:
@@ -648,20 +730,29 @@ def _run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left, en
                     kind = "timeout"
                 if kind != "finished":
                     break
-                time.sleep(0.05)
+                time.sleep(0.1)
         finally:
-            look(marks=True)
+            look()
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
             proc.wait()
             for _ in range(3):  # 进程组没了之后再看：刚被系统收养的、杀的时候刚生出来的，也认回来
-                look(marks=True)
-                known.pop(proc.pid, None)
-                if not _sweep(known):
+                look()
+                if not _sweep(known, skip=proc.pid):
                     break
-    return kind, proc.returncode
+            watched = _watch_marked(token, AFTER_WATCH_SECONDS)  # 事后发现：带着记号还活着的
+            if watched is not None:
+                left |= watched
+            else:
+                for _ in range(AFTER_LOOKS):  # 退回用 ps：几次看到的合在一起
+                    time.sleep(AFTER_LOOK_SECONDS)
+                    alive = tagged()
+                    left |= set(alive)
+                    _remember(known, alive)
+                    _sweep(known, skip=proc.pid)  # 看到了就再试着结束一次；结束不掉也已经记下了
+    return kind, proc.returncode, len(left)
 
 
 def _rows(root: Path, name: str) -> list[dict] | None:
@@ -694,13 +785,25 @@ def _checks(k, a: dict, base: Path, cand: Path, st: Settings, time_left) -> tupl
     out = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kcheck-", dir=work))
     box = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kbox-", dir=work))
     try:
-        return _checks_in(k, a, base, cand, st, time_left, out, box)
+        left_behind: list[str] = []
+        return _left_verdict(_checks_in(k, a, base, cand, st, time_left, out, box, left_behind), left_behind)
     finally:
         _remove(out)
         _remove(box)
 
 
-def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: Path, box: Path) -> tuple[str, str, dict]:
+def _left_verdict(result: tuple[str, str, dict], left_behind: list[str]) -> tuple[str, str, dict]:
+    """检查命令清理之后还有带记号的进程活着：不管别的结果怎样（过了、没过、被叫停、到了时长上限），
+    这次都按没过算，候选不换上，要重新提交。这句话放在原因的最前面。"""
+    if not left_behind:
+        return result
+    return "finished", ("有进程没清干净：检查命令放出来的进程，清理之后还活着（" + "、".join(left_behind)
+                        + "）。这个候选不换上，要重新提交；留下的进程请人查一下（`ps -axEww | grep SIA_KCHECK`）。"
+                        + (f"另外：{result[1]}" if result[1] else "")), {}
+
+
+def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: Path, box: Path,
+               left_behind: list[str]) -> tuple[str, str, dict]:
     import sys
     old_files, new_files = kernel_line.files(base), kernel_line.files(cand)
     added_tests = sorted(r for r in new_files if r not in old_files and r.startswith("tests/") and r.endswith(".py"))
@@ -720,8 +823,11 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
         command = [sys.executable, *argv]
         if boxed:
             command = [SANDBOX_EXEC, "-p", _box_profile(k, box), *command]
-        kind, code = _run(k, command, (box if boxed else ws) / cwd, log, float(st.checks_timeout_seconds), time_left,
-                          box_env if boxed else env)
+        kind, code, left = _run(k, command, (box if boxed else ws) / cwd, log, float(st.checks_timeout_seconds),
+                                time_left, box_env if boxed else env)
+        if left:
+            left_behind.append(f"{label}（{left} 个，{'在外层沙箱里' if boxed else '在沙箱外，没有任何东西关着它'}）")
+            k.record.event("kernel_check_left_processes", a["id"], check=label, count=left, boxed=boxed)
         return kind, " ".join(_read(log).splitlines()[-6:]), code
 
     def ended(kind: str, what: str) -> tuple[str, str, dict] | None:

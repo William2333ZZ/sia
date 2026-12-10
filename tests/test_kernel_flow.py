@@ -610,7 +610,7 @@ class PureParts(unittest.TestCase):
                   "time.sleep(300)\n")
         k = types.SimpleNamespace(_stop_requested=lambda: False)
         before = {row[0] for row in kernel_flow._snapshot()}
-        kind, _ = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 4.0, lambda: 999.0,
+        kind, _, _ = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 4.0, lambda: 999.0,
                                    {"PATH": "/usr/bin:/bin"})
         self.assertEqual(kind, "timeout")
         time.sleep(0.5)
@@ -689,7 +689,7 @@ class PureParts(unittest.TestCase):
         scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-korphan-")))
         self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
         k = types.SimpleNamespace(_stop_requested=lambda: False)
-        kind, _ = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 6.0, lambda: 999.0,
+        kind, _, _ = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 6.0, lambda: 999.0,
                                    {"PATH": "/usr/bin:/bin"})
         self.assertEqual(kind, "timeout")
         time.sleep(0.5)
@@ -722,6 +722,18 @@ class PureParts(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = cli.main(["--home", str(home), "stop"])
         self.assertEqual(code, 1)
+        self.assertTrue((home / "kernel" / "guard" / "stopped").exists())
+        self.assertIn("没有成功", out.getvalue())
+        self.assertIn("resume", out.getvalue())
+        # stop 抛了异常：话照样说出来，异常照样往上抛
+
+        def boom():
+            raise RuntimeError("坏了")
+        fake.stop = boom
+        (home / "kernel" / "guard" / "stopped").unlink()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(RuntimeError):
+            cli.main(["--home", str(home), "stop"])
         self.assertTrue((home / "kernel" / "guard" / "stopped").exists())
         self.assertIn("没有成功", out.getvalue())
         self.assertIn("resume", out.getvalue())
@@ -765,11 +777,75 @@ class PureParts(unittest.TestCase):
         scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kdaemon-")))
         self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
         k = types.SimpleNamespace(_stop_requested=lambda: False)
-        kind, code = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 20.0, lambda: 999.0,
-                                      {"PATH": "/usr/bin:/bin"})
-        self.assertEqual((kind, code), ("finished", 0))
+        kind, code, left = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 20.0,
+                                            lambda: 999.0, {"PATH": "/usr/bin:/bin"})
+        self.assertEqual((kind, code, left), ("finished", 0, 0))
         time.sleep(0.5)
         self.assertEqual(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout, "")
+
+    def test_a_process_that_keeps_hopping_is_at_least_noticed(self):
+        # 第六轮审查实测：不停“睡几毫秒 → fork → 父退出 → 子另起会话”的进程，看进程表永远慢它一步，清不掉。
+        # 清不掉，但要看得见：检查结束后再看几次，带着这次记号还活着的，记下来，这次检查算没过。
+        import sys, types
+        scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-khop-")))
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        marker = f"kflow-hop-{os.getpid()}"
+        (scratch / "hop.py").write_text(
+            "import os, sys, time\n"
+            "def hop():\n"
+            "    end = time.time() + 60\n"
+            "    while time.time() < end:\n"
+            "        time.sleep(0.03)\n"
+            "        if os.fork() != 0:\n"
+            "            os._exit(0)\n"
+            "        os.setsid()\n"
+            "    os._exit(0)\n"
+            "if os.fork() == 0:\n"
+            "    os.setsid()\n"
+            "    hop()\n"
+            "time.sleep(1.5)\n")
+        self.addCleanup(lambda: [subprocess.run(["pkill", "-9", "-f", marker], capture_output=True) for _ in range(5)])
+        k = types.SimpleNamespace(_stop_requested=lambda: False)
+        kind, code, left = kernel_flow._run(k, [sys.executable, str(scratch / "hop.py"), marker], scratch, scratch / "log",
+                                            20.0, lambda: 999.0, {"PATH": "/usr/bin:/bin"})
+        self.assertEqual((kind, code), ("finished", 0))
+        self.assertGreater(left, 0)                              # 看见了：这次检查会按“没清干净”算没过
+        import time
+        time.sleep(0.5)
+        self.assertEqual(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout, "")
+        # 直接看进程表做不了的系统上退回用 ps；那条路只要求不出错
+        real = kernel_flow._watch_marked
+        self.addCleanup(setattr, kernel_flow, "_watch_marked", real)
+        kernel_flow._watch_marked = lambda token, seconds: None
+        kind, code, left = kernel_flow._run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
+                                            lambda: 999.0, {"PATH": "/usr/bin:/bin"})
+        self.assertEqual((kind, code, left), ("finished", 0, 0))
+        kernel_flow._watch_marked = real
+        # 没放出任何东西的命令：不会被冤枉
+        kind, code, left = kernel_flow._run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
+                                            lambda: 999.0, {"PATH": "/usr/bin:/bin"})
+        self.assertEqual((kind, code, left), ("finished", 0, 0))
+
+    def test_processes_left_behind_fail_the_checks_whatever_else_happened(self):
+        self.assertEqual(kernel_flow._left_verdict(("finished", "", {"evidence": {}}), []), ("finished", "", {"evidence": {}}))
+        for was in (("finished", "", {"evidence": {"new_tests": True}}), ("finished", "现有的检查跑候选没过", {}),
+                    ("stopped", "", {}), ("time_limit", "", {})):
+            kind, why, found = kernel_flow._left_verdict(was, ["kernel-new-tests（2 个，在外层沙箱里）"])
+            self.assertEqual((kind, found), ("finished", {}))
+            self.assertTrue(why.startswith("有进程没清干净"), why)
+            self.assertIn("kernel-new-tests", why)
+            self.assertIn("重新提交", why)
+
+    def test_a_recorded_start_time_is_never_replaced(self):
+        # 进程号记下的开始时间只记一次：检查命令结束以后，占着同一个号的别的进程不会被重新认成它。
+        known = {}
+        kernel_flow._remember(known, {7: "Thu Dec 10 10:00:00 2026"})
+        kernel_flow._remember(known, {7: "Thu Dec 10 11:00:00 2026", 8: "Thu Dec 10 11:00:00 2026"})
+        self.assertEqual(known, {7: "Thu Dec 10 10:00:00 2026", 8: "Thu Dec 10 11:00:00 2026"})
+        source = Path(kernel_flow.__file__).read_text()
+        body = source[source.index("def _run("):source.index("def _rows(")]
+        self.assertNotIn("known.pop", body)
+        self.assertNotIn("known.update", body)
 
     def test_a_process_that_merely_mentions_the_mark_is_left_alone(self):
         # 记号只在环境里才算：命令行里碰巧写着它的进程（比如有人在 grep）不是我们的。

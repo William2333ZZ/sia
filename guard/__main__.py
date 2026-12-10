@@ -224,15 +224,24 @@ def end_processes(pids: list[int], pgids: list[int]) -> None:
     send(signal.SIGKILL)
 
 
-def apply_restart(p: Paths, kernel: str) -> None:
+def apply_restart(p: Paths, kernel: str) -> bool:
     """结束还在跑的派活进程（它跑的可能是坏的那份），从 kernel 那一份重新启动派活。正在做的 Run 不动：
-    新的派活进程会接管它们。"""
+    新的派活进程会接管它们。启动之后立刻再看一次“已停”标记：就在这一小段里有人停了机的话，
+    把刚启动的结束掉，返回 False。"""
     end_processes(logic.dispatcher_pids(_ps(), str(p.home), os.getpid()), [])
     p.dir.mkdir(parents=True, exist_ok=True)
     with open(p.dispatcher_log, "a") as log:
-        subprocess.Popen([sys.executable, str(p.store / kernel / "bin" / "sia"), "--home", str(p.home), "serve"],
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
-                         cwd=str(p.home))
+        proc = subprocess.Popen([sys.executable, str(p.store / kernel / "bin" / "sia"), "--home", str(p.home), "serve"],
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                cwd=str(p.home))
+    if p.stopped.exists():
+        end_processes([proc.pid], [proc.pid])
+        try:
+            proc.wait(timeout=TERM_WAIT_SECONDS + 5)
+        except subprocess.TimeoutExpired:
+            pass
+        return False
+    return True
 
 
 def apply_alert(p: Paths, text: str) -> None:
@@ -278,8 +287,10 @@ def cmd_tick(p: Paths) -> int:
             elif not rolled:
                 continue  # 没回退成，后面的重启和通知都不做；下一次按新的情况重新判断
             elif a["do"] == "restart_dispatcher":
-                apply_restart(p, a["kernel"])
-                _say(p, f"从 {a['kernel']} 重新启动了派活")
+                if apply_restart(p, a["kernel"]):
+                    _say(p, f"从 {a['kernel']} 重新启动了派活")
+                else:
+                    _say(p, "刚把派活启动起来就看到“已停”标记（有人停了机）：把它结束了，不重启")
             elif a["do"] == "alert":
                 apply_alert(p, a["text"])
                 _say(p, a["text"])

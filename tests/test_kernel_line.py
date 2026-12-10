@@ -359,6 +359,9 @@ class FileShape(Case):
     def test_width_is_measured_as_displayed(self):
         # 中文字占两格：150 个中文字是 300 列。
         self.assertEqual(kernel_line.width("ab中文，"), 8)
+        self.assertEqual(kernel_line.width("“”‘’—…"), 12)      # 宽度“看字体”的那一类（弯引号、破折号、省略号）按两格算
+        write(self.cand, {"tests/test_new.py": "import os\nx = ['" + "\u2014" * 135 + "', os.getpid()]\n"})
+        self.assertRejected("太长")
         write(self.cand, {"tests/test_new.py": "x = '" + "中" * 150 + "'\n"})
         self.assertRejected("太长")
         write(self.cand, {"tests/test_new.py": "x = '" + "中" * 70 + "'\n"})
@@ -495,6 +498,31 @@ class ShapeCheck(Case):
                 self.assertRejected("新增")
         self.edit_query("\n\ndef f(a):\n    raise ValueError(a)\n")
         self.assertEqual(self.gate(), [])
+
+    def test_rebinding_a_builtin_exception_name_is_refused(self):
+        # 豁免是按名字给的：把异常的名字绑到别的东西上，raise 它就成了调用任意对象。凡是重新绑定一律拒。
+        for body in ("def f(a, KeyError=None):\n    raise KeyError(a)",
+                     "def f(a):\n    for OSError in a:\n        raise OSError(a)",
+                     "def f(a):\n    ValueError = a\n    raise ValueError(a)",
+                     "def f(a):\n    with a as TypeError:\n        raise TypeError(a)",
+                     "def f(a):\n    try:\n        a()\n    except a as KeyError:\n        raise KeyError(a)",
+                     "def KeyError(a):\n    return a",
+                     "class OSError:\n    pass",
+                     "def f(a):\n    global ValueError\n    raise ValueError(a)",
+                     "def f(a):\n    def g():\n        nonlocal a\n        return a\n    return g",
+                     "def f(*KeyError):\n    raise KeyError()",
+                     "def f(**OSError):\n    raise OSError()",
+                     "def f(a):\n    if (ValueError := a):\n        raise ValueError(a)",
+                     "def f(a):\n    return [KeyError for KeyError in a]",
+                     "def f(a):\n    del ValueError",
+                     "def f(a):\n    match a:\n        case [*KeyError]:\n            raise KeyError(a)",
+                     "def f(a):\n    match a:\n        case {'k': OSError}:\n            raise OSError(a)"):
+            with self.subTest(body=body):
+                self.edit_query("\n\n" + body + "\n")
+                if "nonlocal a" in body:
+                    self.assertNotIn("异常", "\n".join(self.gate()))     # 不是异常名：这条规则不管
+                else:
+                    self.assertRejected("内置异常的名字")
 
     def test_ordinary_edits_in_the_shapes_already_there_pass(self):
         self.edit_query("\n\ndef count(kernel_dir, limit=10):\n"

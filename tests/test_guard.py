@@ -550,6 +550,34 @@ class Shell(unittest.TestCase):
         self.assertEqual(self.home.started(), [])
         self.assertEqual(self.home.events("guard_rolled_back"), [])
 
+    def test_a_dispatcher_started_just_as_someone_stops_is_ended_again(self):
+        # 复核标记和真的启动派活之间还有一小段：启动之后立刻再看一次，有标记就把刚启动的结束掉。
+        from guard import __main__ as shell
+        self.seed()
+        p = shell.Paths(self.home.path)
+        p.dir.mkdir(parents=True, exist_ok=True)
+        real = subprocess.Popen
+        started = []
+
+        def popen_then_someone_stops(*args, **kwargs):
+            if not (args and isinstance(args[0], list) and args[0][-1:] == ["serve"]):
+                return real(*args, **kwargs)                              # ps 之类的照常
+            proc = real([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True)
+            started.append(proc)
+            p.stopped.write_text("{}")
+            return proc
+        shell.subprocess.Popen = popen_then_someone_stops
+        self.addCleanup(setattr, shell.subprocess, "Popen", real)
+        self.addCleanup(lambda: [(x.kill(), x.wait()) for x in started if x.poll() is None])
+        self.assertFalse(shell.apply_restart(p, "k1"))
+        self.assertEqual(len(started), 1)
+        self.assertIsNotNone(started[0].wait(timeout=10))                 # 刚启动的那个被结束了
+        shell.subprocess.Popen = real
+        p.stopped.unlink()
+        source = (GUARD / "__main__.py").read_text()
+        body = source[source.index("def apply_restart"):source.index("def apply_alert")]
+        self.assertLess(body.index("Popen("), body.index("p.stopped.exists()"))
+
     def test_stop_still_ends_everything_when_the_mark_cannot_be_written(self):
         from guard import __main__ as shell
         p = shell.Paths(self.home.path)

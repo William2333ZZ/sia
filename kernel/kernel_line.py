@@ -376,8 +376,9 @@ def _decoding_problem(rel: str, data: bytes) -> str:
 
 
 def width(text: str) -> int:
-    """一行字显示出来占几格：中文这类宽字符占两格。行长按这个量，不按字数。"""
-    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+    """一行字显示出来占几格：中文这类宽字符占两格；宽度看字体的那一类（弯引号、破折号、省略号，
+    Unicode 的 Ambiguous）也按两格，往宽里算。行长按这个量，不按字数。"""
+    return sum(2 if unicodedata.east_asian_width(c) in "WFA" else 1 for c in text)
 
 
 def _codepoint(c: str) -> str:
@@ -623,6 +624,9 @@ def _marks(tree: ast.AST) -> dict[tuple[str, str], list[int]]:
             # `raise SystemExit`、`raise ValueError(...)` 里的异常类不管（裁定）；别的内置名、别的地方都算。
             if not (isinstance(up, ast.Raise) and up.exc is what and node.id in _EXCEPTIONS):
                 mark("builtin", node.id, node)
+        for name in _bound_names(node):
+            if name in _EXCEPTIONS:
+                mark("rebind", name, node)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "type":
             starred = any(isinstance(x, ast.Starred) for x in node.args) or any(kw.arg is None for kw in node.keywords)
             if starred or len(node.args) + len(node.keywords) != 1:  # 展开的参数看不出有几个：按多参数算
@@ -680,9 +684,36 @@ _KIND_TEXT = {
     "dunder": "新增了一处双下划线的名字（名字、属性、参数名、函数名或字符串里的 __ 都算）",
     "class": "新增了一个类 {name}（允许改的 Kernel 文件里不收新的类）",
     "builtin": "新增了一个原来文件里没出现过的内置名字 {name}（调用它或者只是拿来用都算）",
+    "rebind": "把内置异常的名字 {name} 绑到了别的东西上（raise 后面的异常名是不查的，所以这些名字不许重新绑定）",
     "type3": "新增了一处多参数的 type(...)（这是在造类）",
     "chain": "新增了一处 {name}：经一个导入的模块再往里取（够到了别的模块）",
 }
+
+
+def _bound_names(node: ast.AST) -> list[str]:
+    """这个语法节点绑定（或解除绑定、声明）了哪些名字：赋值、for、with、海象、推导式、del 的目标，参数名，
+    def/class 的名字，except … as，import … as，global/nonlocal，match 里的捕获。"""
+    if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+        return [node.id]
+    if isinstance(node, ast.arg):
+        return [node.arg]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, ast.ExceptHandler):
+        return [node.name] if node.name else []
+    if isinstance(node, ast.alias):
+        return [node.asname or node.name.split(".")[0]]
+    if isinstance(node, (ast.Global, ast.Nonlocal)):
+        return list(node.names)
+    if isinstance(node, (ast.MatchAs, ast.MatchStar)):
+        return [node.name] if node.name else []
+    if isinstance(node, ast.MatchMapping):
+        return [node.rest] if node.rest else []
+    if isinstance(node, ast.TypeAlias):
+        return [node.name.id] if isinstance(node.name, ast.Name) else []
+    if isinstance(node, (ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple)):
+        return [node.name]
+    return []
 
 
 def _growth(rel: str, before: dict, after: dict) -> list[str]:
