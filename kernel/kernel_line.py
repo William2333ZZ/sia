@@ -86,7 +86,6 @@ FROZEN = (
     "kernel/login_check.py",
     "kernel/github_channel.py",
     "kernel/publish.py",
-    "kernel/projects.py",  # 外部项目的推送、开 PR、合并（ADR-0025）
     # 决定方通道、入口、交付记录、文件锁
     "kernel/decision.py",
     "kernel/triage.py",

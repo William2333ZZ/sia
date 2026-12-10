@@ -102,9 +102,6 @@ def decision_maker(k) -> decision.DecisionMaker:
 # ====================================================================== 批准与锁定（内核存储）
 
 
-KEEP = object()  # Items.lock 的 project 没给：沿用上一次锁定记下的
-
-
 class Items:
     """kernel/state/items.json：{编号: {"approved": bool, "lock": {...} | None}}。只有内核写。"""
 
@@ -122,23 +119,17 @@ class Items:
     def get(self, n: int) -> dict:
         return self.load().get(str(n), {"approved": False, "lock": None})
 
-    def lock(self, n: int, title: str, body: str, reason: str, project=KEEP) -> int:
+    def lock(self, n: int, title: str, body: str, reason: str) -> int:
         with filelock.hold(self.lock_file):
-            return self._lock(n, title, body, reason, project)
+            return self._lock(n, title, body, reason)
 
-    def _lock(self, n: int, title: str, body: str, reason: str, project=KEEP) -> int:
-        """project：批准时给（项目名，或 None 表示 SIA 自改）；不给（KEEP）就沿用上一次锁定记下的（改正文重新锁定不改归属）。"""
+    def _lock(self, n: int, title: str, body: str, reason: str) -> int:
         data = self.load()
         item = data.setdefault(str(n), {"approved": False, "lock": None})
-        before = item["lock"] or {}
-        if project is KEEP:
-            project = before.get("project", KEEP)
         version = (item["lock"] or {}).get("version", 0) + 1
         history = (item["lock"] or {}).get("history", [])
         item["lock"] = {"version": version, "title": title, "body": body, "locked_at": now(),
                         "history": history + [{"version": version, "reason": reason, "at": now()}]}
-        if project is not KEEP:  # 属于哪个项目（ADR-0025）：null 是 SIA 自改；没有这个键的锁定一律当 SIA 自改
-            item["lock"]["project"] = project
         self._write(data)
         return version
 
@@ -179,7 +170,7 @@ def _approve_and_lock(k, gh, n: int, why: str, attempt: str | None, note: str = 
     if body != issue["body"]:
         gh.edit_body(n, body)
     items = Items(k.kernel_dir)
-    version = items.lock(n, issue["title"], body, why, label_of_project(issue.get("labels")))
+    version = items.lock(n, issue["title"], body, why)
     items.set_approved(n, True)
     k.record.event("item_locked", attempt, issue=n, version=version, reason=why)
     _warn_kernel_reach(k, attempt, n, body, "锁定")
@@ -200,16 +191,6 @@ def approve(k, numbers: list[int]) -> tuple[bool, str]:
         _approve_and_lock(k, gh, n, "决定方批准", None)
         lines.append(f"#{n} 已批准并锁定。")
     return True, "\n".join(lines)
-
-
-def label_of_project(labels) -> str | None:
-    from kernel import projects
-    return projects.label_of(labels)
-
-
-def project_problem(k, item: dict) -> str:
-    from kernel import projects
-    return projects.not_dispatchable(k, item)
 
 
 def lock_problem(k, gh, n: int) -> str:
@@ -276,12 +257,7 @@ def orchestrator_input(a: dict) -> dict:
     if note:  # 合并冲突交回动手方（ADR-0016）：约定的字段不变，只在需求文字后面写明要解决什么
         request = f"{request}\n\n{note}"
         item = {**item, "body": f"{item['body']}\n\n{note}"} if item else None
-    from kernel import projects
-    out = {"mode": "work", "request": request, "item": item, "history": history}
-    project = projects.orchestrator_field(None, a)
-    if project is not None:  # 外部项目的 Run 才有这个键（形状见 ADR-0025 第 2 节）
-        out["project"] = project
-    return out
+    return {"mode": "work", "request": request, "item": item, "history": history}
 
 
 def sanitize_next(a: dict, nxt: dict) -> dict:
@@ -491,8 +467,7 @@ def _runs_in_progress(k) -> str:
         item = o.get("item")
         what = (f"做工作项 #{item['number']}「{brief(item.get('title', ''), 80)}」" if item
                 else "自己选活" if o.get("kind") == "picking" else f"需求「{brief(o.get('request', ''), 80)}」")
-        where = f"，项目 {o['project']['name']}" if o.get("project") else ""  # 没有项目时和原来一字不差
-        lines.append(f"- 第 {o['number']} 次 Run（{o['id']}{where}）：{what}，{STATUS_PLAIN.get(o['status'], o['status'])}")
+        lines.append(f"- 第 {o['number']} 次 Run（{o['id']}）：{what}，{STATUS_PLAIN.get(o['status'], o['status'])}")
     return "\n".join(lines if len(lines) > 1 else lines + ["- （没有）"])
 
 
@@ -651,17 +626,8 @@ def _once(k, a: dict, name: str, fn):
 def _op_review_copy(k, a, op):
     c = _ctx(a)
     build_review_copy(k, a)
-    return True, {"dir": REVIEW_COPY_DIR, "digest": impl_digest(a, Path(c["workspace"]) / "impl")}, \
+    return True, {"dir": REVIEW_COPY_DIR, "digest": tree_digest(Path(c["workspace"]) / "impl")}, \
         f"审查副本已准备好：把关区里的 {REVIEW_COPY_DIR}/。"
-
-
-def _own_project(a: dict) -> tuple[str | None, tuple[str, ...]]:
-    """（这次 Run 属于哪个项目, 它建的单要带的标签）：项目 Run 建的后续单、子单归同一个项目（ADR-0025）。"""
-    from kernel import projects
-    if a.get("kind") != projects.KIND:
-        return None, ()
-    name = a["project"]["name"]
-    return name, (projects.LABEL_PREFIX + name,)
 
 
 def _op_submit_spec(k, a, op):
@@ -672,12 +638,12 @@ def _op_submit_spec(k, a, op):
     item = c.get("item")
     if item:
         body = f"Part of #{item['number']}\n\n{body}"
-    n = _once(k, a, "issue", lambda: gh.create_issue(title, body, labels=("sia-spec", *_own_project(a)[1])))
+    n = _once(k, a, "issue", lambda: gh.create_issue(title, body, labels=("sia-spec",)))
     ok, note = dm.approve("规格", f"#{n} {title}\n\n{body}", _key(a, "spec"), issue=n)
     _once(k, a, "trace", lambda: _trace(k, a, n, _key(a, "spec"), f"规格 #{n}", ok, note))
     if ok:
         items = Items(k.kernel_dir)
-        version = items.lock(n, title, body, "决定方批准规格", _own_project(a)[0])
+        version = items.lock(n, title, body, "决定方批准规格")
         k.record.event("item_locked", a["id"], issue=n, version=version, reason="决定方批准规格")
     return ok, {"issue": n, "approved": ok, "note": note}, \
         (f"规格 #{n} 经决定方批准，已锁定。" + (f"决定方的说明：{note}" if (note or "").strip() else "")
@@ -706,7 +672,7 @@ def _op_submit_tickets(k, a, op):
 
     for key, title, body, deps in plan:  # 一张一张记下：中途出错续做时，建好的不会再建
         keys[key] = _once(k, a, f"issue:{key}", lambda: gh.create_issue(
-            title, f"Part of #{parent}\n\n{body}", labels=("sia-ticket", *_own_project(a)[1]),
+            title, f"Part of #{parent}\n\n{body}", labels=("sia-ticket",),
             blocked_by=tuple(keys[d] for d in deps)))
     listing = "\n".join(f"#{keys[key]} {title}" for key, title, _, _ in plan)
     ok, note = dm.approve("任务单", f"规格 #{parent} 拆出的任务单：\n{listing}", _key(a, "tickets"), issue=parent)
@@ -755,7 +721,7 @@ def _op_amend(k, a, op):
 
 
 def _op_file_issue(k, a, op):
-    n = channel(k).create_issue(_text(op, "title", 300), _text(op, "body"), labels=("needs-triage", *_own_project(a)[1]))
+    n = channel(k).create_issue(_text(op, "title", 300), _text(op, "body"), labels=("needs-triage",))
     if a.get("phase", "work") == "work":  # 防砖化检查做题时提的不算
         Items(k.kernel_dir).set_source(n, a["id"])  # 这次 Run 结束（换上）之前不派它（#100）
         warn = kernel_reach(_text(op, "body"))
@@ -871,9 +837,8 @@ def _op_run_checks(k, a, op):
     out = keep.get("output", "")
     tail = out[-PRECHECK_OUTPUT_CHARS:] if len(out) > PRECHECK_OUTPUT_CHARS else out
     summary = failure or "检查通过。"
-    from kernel import projects
     return True, {"passed": not failure, "summary": summary, "output": tail,
-                  "command": " ".join(projects.check_command(a) or candidate_checks.CHECK_COMMAND)}, summary
+                  "command": " ".join(candidate_checks.CHECK_COMMAND)}, summary
 
 
 OPS = {
@@ -922,9 +887,8 @@ def build_review_copy(k, a: dict) -> Path:
                     copy_function=_copy_regular)
     _commit_baseline(tmp)
     _clear_except_git(tmp)
-    from kernel import projects
-    ignore = projects.ignore_own if a.get("kind") == projects.KIND else shutil.ignore_patterns(*REVIEW_COPY_EXCLUDE)
-    shutil.copytree(impl, tmp, symlinks=True, dirs_exist_ok=True, ignore=ignore, copy_function=_copy_regular)
+    shutil.copytree(impl, tmp, symlinks=True, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns(*REVIEW_COPY_EXCLUDE), copy_function=_copy_regular)
     _git(tmp, "add", "-A", "-f")
     _git(tmp, "commit", "-q", "--allow-empty", "-m", f"任务单 #{item['number']}" if item else "任务单")
     dest = review / REVIEW_COPY_DIR
@@ -943,20 +907,14 @@ def _outside_review(name: str) -> bool:
     return any(fnmatch.fnmatch(name, pattern) for pattern in REVIEW_COPY_EXCLUDE)
 
 
-def impl_digest(a: dict, root: Path) -> str:
-    """这次 Run 的实现区指纹：取的范围和它的审查副本一样（项目 Run 只不算 .git、.sia，ADR-0025）。"""
-    from kernel import projects
-    return tree_digest(root, projects.is_own) if a.get("kind") == projects.KIND else tree_digest(root)
-
-
-def tree_digest(root: Path, outside=_outside_review) -> str:
+def tree_digest(root: Path) -> str:
     """实现区内容的指纹（与审查副本取同样的范围：REVIEW_COPY_EXCLUDE 之外的全部文件）。不跟随符号链接。"""
     import hashlib
     h = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if not outside(d))
+        dirnames[:] = sorted(d for d in dirnames if not _outside_review(d))
         for name in sorted(filenames):
-            if outside(name):
+            if _outside_review(name):
                 continue
             p = Path(dirpath) / name
             rel = str(p.relative_to(root))
@@ -982,8 +940,8 @@ def done_gate(k, a: dict) -> str:
     """编排方案说"做完了"时内核的核对：实现区相对基线有改动，就必须有一次审查副本，而且之后
     把关方的判定是通过、实现区自那以后没再改过。不满足返回原因（大白话），满足返回空串。"""
     c = _ctx(a)
-    now_digest = impl_digest(a, Path(c["workspace"]) / "impl")
-    if now_digest == impl_digest(a, _baseline_dir(k, a)):
+    now_digest = tree_digest(Path(c["workspace"]) / "impl")
+    if now_digest == tree_digest(_baseline_dir(k, a)):
         return ""
     copies = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
     if not copies:
@@ -1033,17 +991,11 @@ def next_item(k, gh, taken=()) -> dict | None:
             continue
         if FAILED_LABEL in issue["labels"]:
             continue
-        item_project = (rec["lock"] or {}).get("project")  # 只看锁定时记下的；没有这个键的当 SIA 自改
-        if project_problem(k, {"project": item_project}):
-            continue  # 指向没登记的项目（或 projects 写错了）：不派，`sia status` 里写明（ADR-0025）
         blockers = [gh.get_issue(b) for b in issue["blocked_by"]]
         if any(b is None or b["state"] != "closed" for b in blockers):
             continue
-        out = {"number": issue["number"], "title": rec["lock"]["title"], "body": rec["lock"]["body"],
-               "labels": list(issue["labels"]), "blocked_by": list(issue["blocked_by"])}
-        if item_project is not None:
-            out["project"] = item_project
-        return out
+        return {"number": issue["number"], "title": rec["lock"]["title"], "body": rec["lock"]["body"],
+                "labels": list(issue["labels"]), "blocked_by": list(issue["blocked_by"])}
     return None
 
 

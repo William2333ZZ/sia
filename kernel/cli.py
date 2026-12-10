@@ -57,12 +57,6 @@ def main(argv: list[str]) -> int:
     sub.add_parser("inbox", help="看等你回答或批准的事项")
     sub.add_parser("unpause", help="连续没做成而暂停派活的程序，看过原因后恢复派活")
     sub.add_parser("triage", help="分诊 Agent 和你的累计一致率、分歧清单")
-    sp = sub.add_parser("project", help="登记外部项目（ADR-0025）：add 登记，list 列出")
-    sp.add_argument("action", choices=("add", "list"))
-    sp.add_argument("name", nargs="?", help="项目名（小写字母、数字和连字符）；工作项标签写 project:<名字>")
-    sp.add_argument("repo", nargs="?", help="GitHub 上的 所有者/仓库")
-    sp.add_argument("--check", default="", help="检查命令，例如 \"npm test\"（内核只跑这一条，不从仓库里读）")
-    sp.add_argument("--branch", default="main", help="交付的目标分支（默认 main）")
     st = sub.add_parser("triage-note", help="更正某一件的对照结果（以更正为准，标明更正过）")
     st.add_argument("number", type=int, help="分诊记录的编号（sia triage 里的【分诊 N】）")
     st.add_argument("verdict", choices=("agree", "disagree"), help="改记为一致 / 不一致")
@@ -123,8 +117,6 @@ def main(argv: list[str]) -> int:
         code, report = getattr(kernel, args.cmd)(args.number)
     elif args.cmd == "triage-note":
         code, report = kernel.triage_note(args.number, args.verdict == "agree", args.text)
-    elif args.cmd == "project":
-        code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
     elif args.cmd == "overrule":
         code, report = kernel.overrule(args.number, args.text)
     elif args.cmd in ("answer", "accept", "reject"):

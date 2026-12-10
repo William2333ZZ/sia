@@ -70,7 +70,7 @@ class VersionTestCase(unittest.TestCase):
         return self.versions / f"v-{n:04d}" / "tree"
 
     def snapshots(self, attempt: str) -> list[dict]:
-        f = self.home.workspace(attempt) / "impl" / ".sia" / "fake-calls.jsonl"
+        f = self.home.workspace(attempt) / "impl" / "fake-calls.jsonl"
         return [c["snapshot"] for c in map(json.loads, f.read_text().splitlines()) if "snapshot" in c]
 
 
@@ -139,7 +139,7 @@ class GoodCandidateTest(VersionTestCase):
                                 f"work = domain.brief(request) + {marker!r}"))
         self.configure({})
         self.home.sia("run", "再看看")
-        f = self.home.workspace("a-0002") / "impl" / ".sia" / "fake-calls.jsonl"
+        f = self.home.workspace("a-0002") / "impl" / "fake-calls.jsonl"
         prompts = [json.loads(line)["prompt"] for line in f.read_text().splitlines()]
         self.assertTrue(prompts and all(marker in p for p in prompts), prompts)
 
@@ -294,7 +294,7 @@ class FreshCopyTest(VersionTestCase):
     def test_self_check_also_starts_from_a_fresh_copy_of_the_candidate(self):
         self.configure({**GOOD_IMPL, "snapshot": True})
         self.home.sia("run", "加一条打招呼的命令")
-        f = self.home.workspace("a-0001-check") / "impl" / ".sia" / "fake-calls.jsonl"
+        f = self.home.workspace("a-0001-check") / "impl" / "fake-calls.jsonl"
         first = json.loads(f.read_text().splitlines()[0])["snapshot"]
         self.assertEqual(first, impl_digest(self.tree(2)))
 

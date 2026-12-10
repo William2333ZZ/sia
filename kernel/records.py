@@ -202,8 +202,6 @@ def attempt_text(a: dict) -> str:
     from kernel import plan_usage
     lines = [f"## 第 {a['number']} 次尝试（{a['id']}）",
              f"- 要做的改进：{a['request']}",
-             *([f"- 属于外部项目：{a['project']['name']}" + (f"（{a['project']['repo']}）" if a['project'].get('repo') else "")]
-               if a.get("project") else []),
              f"- 结果：{STATUS_PLAIN[a['status']]}"]
     if a["status"] == "running" and a.get("phase"):
         lines.append(f"- 进行到：{phase_plain(a)}")
