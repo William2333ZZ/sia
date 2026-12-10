@@ -7,6 +7,11 @@
     bin/test tests.test_parallel  只跑名字以这些前缀开头的测试（模块、类、单条都行）
     bin/test --list               只列出会怎么分组，不跑
     bin/test --durations 30       结束时列出最慢的 30 条
+    bin/test --added              只跑 tests/added/ 里的（经 Kernel Line 加进来的测试）：永远在外层沙箱里跑
+
+tests/added/ 不是包（没有 __init__.py），上面这些平常的跑法、`python3 -m unittest` 都发现不了它、不会导入它：
+那里的文件是 SIA 的 Run 写的，只许在沙箱里运行（ADR-0023）。`--added` 不在沙箱里时，会把仓库抄进一个一次性目录、
+在外层沙箱里重新运行自己（kernel/kernel_flow.py 的那一套规则：只能写那个目录、读不到用户主目录、不能联网）。
 
 怎么保证没少跑：
 - 用 unittest 自己的发现逻辑（和 `python3 -m unittest` 无参数时一样）列出全部测试；
@@ -58,6 +63,50 @@ def flatten(suite):
 def discover() -> list[unittest.TestCase]:
     """和 `python3 -m unittest`（无参数）完全一样的发现：从当前目录找 test*.py。"""
     return list(flatten(unittest.TestLoader().discover(".")))
+
+
+ADDED = REPO / "tests" / "added"
+BOX_MARK = "SIA_KBOX"  # 外层沙箱里的进程环境里有它（kernel_flow 写的）。只防手滑，不是安全边界：安全靠沙箱本身。
+
+
+def added_files() -> list[Path]:
+    return sorted(p for p in ADDED.glob("test_*.py") if p.is_file() and not p.is_symlink())
+
+
+ADDED_PREFIX = "sia_added_"  # 按路径加载时给模块起的名字：不是 tests.added.xxx，免得有人以为它可以被 import
+
+
+def load_added(stem: str):
+    """按路径加载 tests/added/<stem>.py（不经 import 机制找它），登记成 sia_added_<stem>。"""
+    import importlib.util
+    name = ADDED_PREFIX + stem
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, ADDED / f"{stem}.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+    return sys.modules[name]
+
+
+def discover_added() -> list[unittest.TestCase]:
+    """tests/added/ 里的测试：按路径一个个加载（那个目录不是包，discover 不进去）。只在外层沙箱里调用。"""
+    loader = unittest.TestLoader()
+    return list(flatten(unittest.TestSuite(loader.loadTestsFromModule(load_added(p.stem)) for p in added_files())))
+
+
+def rerun_added_in_a_box(argv: list[str]) -> int:
+    """不在外层沙箱里：把仓库抄进一次性目录，在沙箱里重新运行 bin/test --added。"""
+    import shutil
+    from kernel import kernel_flow
+    if not os.access(kernel_flow.SANDBOX_EXEC, os.X_OK):
+        print(f"这台机器上没有 {kernel_flow.SANDBOX_EXEC}，起不了外层沙箱；tests/added/ 里的测试不在沙箱外跑。", file=sys.stderr)
+        return 1
+    with tempfile.TemporaryDirectory(prefix="sia-added-box-") as tmp:
+        box = Path(os.path.realpath(tmp))
+        shutil.copytree(REPO, box / "new", symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "results", ".claude", ".sia"))
+        command = kernel_flow.box_command(None, box, [sys.executable, "bin/test", *argv])
+        return subprocess.run(command, cwd=box / "new", env=kernel_flow.box_env(box), stdin=subprocess.DEVNULL).returncode
 
 
 def units_of(tests: list[unittest.TestCase]) -> dict[str, list[str]]:
@@ -129,6 +178,11 @@ class Recorder(unittest.TextTestResult):
 def worker(unit: str, report: Path) -> int:
     sys.path.insert(0, os.getcwd())  # 和 `python3 -m unittest` 一样，从仓库根目录 import
     loader = unittest.TestLoader()
+    if unit.startswith(ADDED_PREFIX):
+        if not os.environ.get(BOX_MARK):
+            print("tests/added/ 里的测试只在外层沙箱里跑。", file=sys.stderr)
+            return 1
+        load_added(unit.split(":")[0][len(ADDED_PREFIX):])
     if unit.startswith("!"):
         suite = loader.loadTestsFromName(unit[1:].replace("unittest.loader._FailedTest.", ""))
     elif ":" in unit:
@@ -192,11 +246,22 @@ def main() -> int:
     ap.add_argument("--no-retry", action="store_true", help="并行时没过的组不再单独重跑，直接算失败")
     ap.add_argument("--list", action="store_true", help="只列出分组，不跑")
     ap.add_argument("--json", metavar="FILE", help="把每条测试的结果另存一份到这个文件")
+    ap.add_argument("--added", action="store_true", help="只跑 tests/added/ 里的测试（在外层沙箱里）")
     args = ap.parse_args()
 
     os.chdir(REPO)
     sys.path.insert(0, str(REPO))
-    units = units_of(discover())
+    if args.added and not added_files():
+        print("tests/added/ 里没有测试。")
+        if args.json:
+            Path(args.json).write_text("[]")
+        return 0
+    if args.added and not os.environ.get(BOX_MARK):
+        return rerun_added_in_a_box(sys.argv[1:])
+    if not args.added and added_files():
+        print(f"tests/added/ 里有 {len(added_files())} 个经 Kernel Line 加进来的测试文件，这里不跑："
+              "它们只在外层沙箱里跑，用 `bin/test --added`。", flush=True)
+    units = units_of(discover_added() if args.added else discover())
     if args.names:
         def wanted(tid: str) -> bool:
             return any(tid == n or tid.startswith(n + ".") for n in args.names)
@@ -292,7 +357,7 @@ def main() -> int:
             print(f"  {x['seconds']:7.2f}s  {x['id']}")
     if args.json:
         Path(args.json).write_text(json.dumps(rows, ensure_ascii=False, indent=1))
-    if not wanted_names and not problems:
+    if not wanted_names and not problems and not args.added:
         try:
             TIMINGS.parent.mkdir(exist_ok=True)
             TIMINGS.write_text(json.dumps({r["unit"]: round(r["seconds"], 1) for r in done}, indent=1) + "\n")

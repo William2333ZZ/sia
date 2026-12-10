@@ -34,7 +34,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import agents, filelock, github_channel, launcher, publish
+from kernel import agents, filelock, github_channel, launcher, publish, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -50,6 +50,7 @@ REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9._-]{
 BRANCH_PART_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
 MAX_CHECK_ARGS = 20
 MAX_CHECK_ARG = 500
+MAX_GOAL = 4000
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,7 @@ class Project:
     branch: str
     check: tuple[str, ...]
     own_queue: bool = False  # 单提在项目自己的仓库（ADR-0027）；默认提在 SIA 仓库、用标签指过去
+    goal: str = ""  # 这个项目要做成什么样：分诊 Agent 拿它判后续单（ADR-0022）。只有决定方写，不从项目仓库里读
 
     @property
     def check_text(self) -> str:
@@ -107,10 +109,13 @@ def registry(raw: dict) -> tuple[dict[str, Project], str]:
             return {}, f"项目 {name} 的 check 要写成命令的参数列表，例如 [\"npm\", \"test\"]"
         if p.get("queue", "sia") not in ("sia", "own"):
             return {}, f"项目 {name} 的 queue 只能写 \"own\" 或 \"sia\""
+        if not isinstance(p.get("goal", ""), str) or len(p.get("goal", "")) > MAX_GOAL:
+            return {}, f"项目 {name} 的 goal 要写成一段文字，最长 {MAX_GOAL} 个字"
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
         if same:
             return {}, f"项目 {name} 和 {same.name} 是同一个仓库的同一个分支（{p['repo']} 的 {branch}），只许登记一个名字"
-        out[name] = Project(name, p["repo"], branch, tuple(p["check"]), p.get("queue") == "own")
+        out[name] = Project(name, p["repo"], branch, tuple(p["check"]), p.get("queue") == "own",
+                            p.get("goal", "").strip())
     return out, ""
 
 
@@ -159,7 +164,7 @@ def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool
     projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
     before = projects.get(name) if isinstance(projects.get(name), dict) else {}
     projects[name] = {"repo": repo, "branch": branch, "check": argv,
-                      **({"queue": before["queue"]} if "queue" in before else {})}
+                      **{key: before[key] for key in ("queue", "goal") if key in before}}
     _, problem = registry({"projects": projects})
     if problem:
         return False, f"没有登记：{problem}。"
@@ -169,6 +174,26 @@ def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool
     hint = _branch_hint(k, Project(name, repo, branch, tuple(argv)))
     return True, (f"已登记项目 {name}：{repo} 的 {branch} 分支，检查命令 `{shlex.join(argv)}`。"
                   f"给工作项加标签 {LABEL_PREFIX}{name}，批准后就派给这个项目。" + hint)
+
+
+def goal_of(k, name: str) -> str:
+    p = registered(k).get(name)
+    return p.goal if p else ""
+
+
+def set_goal(k, name: str, goal: str) -> tuple[bool, str]:
+    """决定方的 `sia project goal <名字> "<目标>"`。"""
+    raw = _raw(k)
+    reg, problem = registry(raw)
+    if problem or name not in reg:
+        return False, f"没有改：{problem or f'项目 {name} 没有登记（先 `sia project add`）'}。"
+    raw["projects"][name]["goal"] = goal.strip()
+    _, problem = registry(raw)
+    if problem:
+        return False, f"没有改：{problem}。"
+    filelock.replace_text(k.config_file, json.dumps(raw, ensure_ascii=False, indent=2))
+    k.record.event("project_goal_set", None, project=name, goal=goal.strip())
+    return True, f"{name} 的目标记下了，分诊 Agent 判它的后续单时读这一段。"
 
 
 def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
@@ -239,8 +264,8 @@ def list_text(k) -> str:
     if not reg:
         return "还没有登记外部项目（`sia project add <名字> <所有者/仓库> --check \"<命令>\"`）。"
     return "登记的外部项目：\n" + "\n".join(
-        f"- {p.name}：{p.repo} 的 {p.branch} 分支，检查命令 `{p.check_text}`，工作项标签 {LABEL_PREFIX}{p.name}"
-        for p in reg.values())
+        f"- {p.name}：{p.repo} 的 {p.branch} 分支，检查命令 `{p.check_text}`，工作项标签 {LABEL_PREFIX}{p.name}；目标："
+        + (brief(p.goal, 200) or "还没有写（`sia project goal`）") for p in reg.values())
 
 
 def status_line(k) -> str:
@@ -495,28 +520,10 @@ def _copy_candidate(repo: Path, src: Path, copy: Path, tracked) -> dict[str, str
     """把 src 一层一层复制成 copy，返回 {路径: "file" / "link"}（名字和盘上的写法一字不差）。
     被忽略、里面又没有已跟踪文件的目录（node_modules 之类）整个不复制；管道、套接字之类跳过；不跟随符号链接。"""
     holding = {"/".join(p.split("/")[:i]) for p in tracked for i in range(1, p.count("/") + 1)}
-    found: dict[str, str] = {}
-    copy.mkdir()
-    level = [""]
-    while level:
-        below = []
-        for rel in level:
-            for entry in os.scandir(src / rel):
-                path = f"{rel}/{entry.name}" if rel else entry.name
-                if is_own(entry.name):
-                    continue
-                if entry.is_symlink():
-                    os.symlink(os.readlink(entry.path), copy / path)
-                    found[path] = "link"
-                elif entry.is_dir(follow_symlinks=False):
-                    (copy / path).mkdir()
-                    below.append(path)
-                elif entry.is_file(follow_symlinks=False):
-                    shutil.copy2(entry.path, copy / path, follow_symlinks=False)
-                    found[path] = "file"
-        skip = _ignored(repo, copy, below) if below else set()
-        level = [d for d in below if d not in skip or d in holding]
-    return found
+    def closed(dirs: list[str]) -> set[str]:
+        return _ignored(repo, copy, dirs) - holding
+    found = zone_copy.copy_tree(src, copy, skip=is_own, closed=closed)
+    return {path: what for path, what in found.items() if what != "odd"}
 
 
 def _hash_files(repo: Path, root: Path, paths: list[str]) -> dict[str, str]:
@@ -570,6 +577,12 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
         if info:
             _git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(info) + "\0")
         return _git(repo, "write-tree", index=index).strip()
+
+
+def candidate_tree(k, a: dict, src: Path) -> str:
+    """src（实现区，或内核手里的一份副本）作为这次 Run 的候选，存成的树。"""
+    repo = _mirror(k, _project(a))
+    return stage(repo, src, _tree_of(repo, a["project"]["base_commit"]))
 
 
 def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:
@@ -816,7 +829,10 @@ def _after_review(k, a: dict, sv):
     repo = _mirror(k, p)
     impl = Path(a["workspace"]) / "impl"
     base_tree = _tree_of(repo, a["project"]["base_commit"])
-    tree = stage(repo, impl, base_tree)
+    try:
+        tree = stage(repo, impl, base_tree)
+    except zone_copy.CopyFailed as e:
+        return _reject(k, a, sv, f"候选内核收不下来：{e}")
     problem = shape_problems(repo, base_tree, tree)
     if problem:
         if a.get("project_shape_handed_back") or a.get("merge_rounds", 0) >= _max_hand_backs():
@@ -828,6 +844,8 @@ def _after_review(k, a: dict, sv):
                    f"【内核说明：候选里有不许有的东西】{problem}。实现区现在是你交出的样子：请把这些撤掉，"
                    "其余照旧，再交把关方审查。再有一次，内核就拒绝交付。", content_dir=impl)
         return "again"
+    if tree != base_tree and not _reviewed(a, tree):
+        return _reject(k, a, sv, "要推出去的这一份和把关方审查过的对不上，有内容没有经过审查")
     if tree == base_tree:
         a["phase"] = "done"
         k.record.event("no_candidate", a["id"], project=p.name)
@@ -840,6 +858,12 @@ def _after_review(k, a: dict, sv):
     a["phase"] = "project_land"
     k._save(a)
     return None
+
+
+def _reviewed(a: dict, tree: str) -> bool:
+    """tree 是不是把关方最后一次拿到的那一份。换 Kernel 之前做的审查副本没记这一项，只靠 workflow_host.done_gate 的指纹。"""
+    copies = [h["data"] for h in a["history"] if h.get("kernel") == "review_copy" and h.get("ok")]
+    return bool(copies) and copies[-1].get("tree", tree) == tree
 
 
 def _max_hand_backs() -> int:

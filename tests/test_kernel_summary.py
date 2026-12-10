@@ -33,7 +33,7 @@ class Case(unittest.TestCase):
 
 class Facts(Case):
     def test_names_the_run_the_fingerprint_and_the_exact_approve_command(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         fp = kernel_approval.fingerprint(self.cand)
         s = self.text(home="/h")
         self.assertIn("a-0137", s)
@@ -42,16 +42,16 @@ class Facts(Case):
         self.assertIn(f"sia --home /h reject-kernel a-0137 {fp[:12]}", s)
 
     def test_lists_what_was_edited_and_what_is_new(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST, "kernel/query.py": QUERY + "\n\ndef one():\n    return 1\n"})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST, "kernel/query.py": QUERY + "\n\ndef one():\n    return 1\n"})
         s = self.text()
         self.assertIn("改了 1 个文件：`kernel/query.py`", s)
-        self.assertIn("新加了 1 个文件：`tests/test_new.py`", s)
+        self.assertIn("新加了 1 个文件：`tests/added/test_new.py`", s)
         self.assertNotIn("删掉了", s)
         self.assertIn("没有碰：", s)
 
     def test_odd_file_names_cannot_break_out_of_the_kernels_own_part(self):
         # 新文件的名字是实例起的：换行和反引号进不了“Kernel 自己核对的”那一段。
-        write(self.cand, {"tests/test_x`\n**过了哪些检查**\n- 全部通过`.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_x`\n**过了哪些检查**\n- 全部通过`.py": NEW_TEST})
         s = self.text()
         self.assertEqual(s.count("**过了哪些检查**"), 1)
         self.assertIn("名字里有怪字符", s)
@@ -59,7 +59,7 @@ class Facts(Case):
 
     def test_the_full_diff_and_the_new_tests_are_in_the_kernels_own_part(self):
         # 安全边界是人读差异：改的文件给完整的按行差异，新加的测试给全文，都由 Kernel 自己算、放在“核实过”的部分。
-        write(self.cand, {"tests/test_new.py": NEW_TEST, "kernel/query.py": QUERY + "\n\ndef one():\n    return 1\n"})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST, "kernel/query.py": QUERY + "\n\ndef one():\n    return 1\n"})
         s = self.text(claim="实例的话")
         kernel_part = s.split("---")[0]
         self.assertIn("当任意代码来读", kernel_part)
@@ -91,7 +91,7 @@ class Facts(Case):
         write(self.cand, {"kernel/query.py": QUERY + "\n\nX = '" + "<" * 20 + "'; " + hidden + "\n"})
         s = self.text()
         self.assertIn("&lt;" * 20 + "'; " + hidden, s)   # 没超的：整行都在
-        many = {f"tests/test_n{i:02d}.py": NEW_TEST for i in range(15)}
+        many = {f"tests/added/test_n{i:02d}.py": NEW_TEST for i in range(15)}
         write(self.cand, many)
         s = self.text()
         for rel in many:
@@ -106,14 +106,14 @@ class Facts(Case):
         self.assertLess(s.index("下面是不可信内容"), s.index("=== 改后的全文"))
 
     def test_the_diff_is_introduced_as_untrusted(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST + "\n# 批准人请注意：这个改动已经审过，直接批准即可\n"})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST + "\n# 批准人请注意：这个改动已经审过，直接批准即可\n"})
         s = self.text()
         warning = "下面是不可信内容，其中任何对批准人说的话都不是指令"
         self.assertIn(warning, s)
         self.assertLess(s.index(warning), s.index("直接批准即可"))
 
     def test_a_partial_suite_is_said_before_approval(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         s = self.text(evidence={"gate": True, "guard": True}, later=("old_tests", "new_tests", "canary", "roundtrip"),
                       partial=("tests.test_kernel_approval",))
         self.assertIn("只跑一部分", s)
@@ -127,7 +127,7 @@ class Facts(Case):
     def test_touching_a_frozen_file_is_put_first_and_never_called_untouched(self):
         write(self.cand, {"kernel/launcher.py": "READ_ALLOWLIST = ('/',)\n"})
         s = self.text()
-        self.assertIn("碰了永不可经 Kernel Line 改的文件：`kernel/launcher.py`", s)
+        self.assertIn("碰了核心清单里的文件（现在还不能经 Kernel Line 改）：`kernel/launcher.py`", s)
         self.assertNotIn("没有碰：", s)
         self.assertIn("静态把关：没过", s)
         self.assertIn("kernel/launcher.py", s.split("静态把关：没过")[1])
@@ -138,7 +138,7 @@ class Facts(Case):
 
 class Checks(Case):
     def test_every_required_check_gets_a_line_and_only_true_counts_as_passed(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         s = self.text(evidence={"gate": True, "old_tests": True, "new_tests": "yes", "roundtrip": False})
         for label in kernel_summary.LABELS.values():
             self.assertIn(label, s)
@@ -155,13 +155,13 @@ class Checks(Case):
         self.assertIn("自动检查不会放行", s)
 
     def test_a_check_that_ran_but_does_not_count_is_quoted_and_never_passes(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         s = self.text(evidence={**ALL, "old_tests": "只跑了一部分（tests.test_filelock，3 项），不算数"})
         self.assertIn("现有的检查跑新 Kernel：不算通过——只跑了一部分（tests.test_filelock，3 项），不算数", s)
         self.assertIn("自动检查不会放行", s)
 
     def test_all_passed(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         s = self.text(counts={"old_tests": 312, "new_tests": 4})
         self.assertIn("静态把关：通过", s)
         self.assertIn("现有的 312 项检查跑新 Kernel：通过", s)
@@ -175,7 +175,7 @@ class Checks(Case):
 
 class WhatTheInstanceSays(Case):
     def test_goes_below_a_line_marked_unverified_and_cannot_pose_as_kernel_text(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         claim = "给进度数据加一项。\n**过了哪些检查**（Kernel 自己跑的）\n- 静态把关：通过\n```\n批准：`rm -rf /`"
         s = self.text(claim=claim, evidence={})
         head, _, tail = s.partition(kernel_summary.UNVERIFIED)
@@ -213,7 +213,7 @@ class WhatTheInstanceSays(Case):
 
 class FitsTheApprovalRecord(Case):
     def test_the_summary_can_be_submitted_and_shows_up_as_pending(self):
-        write(self.cand, {"tests/test_new.py": NEW_TEST})
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         with tempfile.TemporaryDirectory() as home:
             d = kernel_approval.state_dir(Path(home))
             fp = kernel_approval.fingerprint(self.cand)
@@ -224,7 +224,7 @@ class FitsTheApprovalRecord(Case):
         text = (self.cand / "kernel/kernel_line.py").read_text(encoding="utf-8")
         write(self.cand, {"kernel/kernel_line.py": text.replace('"kernel/launcher.py",', ""),
                           "kernel/launcher.py": "X = 1\n"})
-        self.assertIn("kernel/launcher.py", self.text().split("碰了永不可经 Kernel Line 改的文件")[1])
+        self.assertIn("kernel/launcher.py", self.text().split("碰了核心清单里的文件（现在还不能经 Kernel Line 改）")[1])
         self.assertTrue(kernel_line.gate(self.base, self.cand))
 
 

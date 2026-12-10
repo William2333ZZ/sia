@@ -186,13 +186,57 @@ def _append(d: Path, rec: dict) -> dict:
     return rec
 
 
-def submit(d: Path, *, run: str, fingerprint: str, summary: str, evidence: dict) -> None:
-    """换版本流程把一个等批准的候选交上来（同一个 Run 再交，就换成新的那棵树）。"""
+def submit(d: Path, *, run: str, fingerprint: str, summary: str, evidence: dict, tier: str = "open",
+           bound: str | None = None) -> None:
+    """换版本流程把一个等批准的候选交上来（同一个 Run 再交，就换成新的那棵树）。
+    tier：open（只动了放开档的文件）或 core（动了核心清单里的文件，要有一条核心复审通过的记录）。"""
     f = _pending_file(d, run)
     f.parent.mkdir(parents=True, exist_ok=True)
     filelock.replace_text(f, json.dumps({"run": run, "fingerprint": fingerprint, "summary": summary,
-                                         "evidence": evidence}, ensure_ascii=False, indent=1))
-    _append(d, {"kind": "submitted", "run": run, "fingerprint": fingerprint})
+                                         "evidence": evidence, "tier": tier, "bound": bound},
+                                        ensure_ascii=False, indent=1))
+    _append(d, {"kind": "submitted", "run": run, "fingerprint": fingerprint, "tier": tier})
+
+
+def note_core_review(d: Path, **fields) -> dict:
+    """记一条核心复审的结论（只追加）。outcome 是 pass 或 fail；答复原文、谁审的、材料的哈希一起记下。"""
+    return _append(d, {"kind": "core_review", **fields})
+
+
+def core_review_for(d: Path, fp: str, bound: str | None = None) -> dict | None:
+    """这棵树（按指纹认，不看是哪个 Run）的核心复审结论。有过一条“没过”就是没过——之后再记通过也不算，不管当时绑的是什么；
+    否则是最后一条**绑定对得上**的通过；没有返回 None。
+    bound：通过是在什么之下得来的——“当时正在运行的 Kernel:核对单和复审代码的版本”（core_review.version）。
+    Kernel 换过了、核对单或复审的代码变了，旧的通过不算，要重新审：同一棵树对着新的 Kernel，差异是另一份差异。
+    记录里有读不懂的行时，通过不认（坏掉的那一行可能正是一条“没过”）。"""
+    good, bad = _lines(d)
+    found = None
+    for r in good:
+        if r.get("kind") == "core_review" and r.get("fingerprint") == fp and fp:
+            if r.get("outcome") != "pass":
+                return r
+            if r.get("bound") == bound:
+                found = r
+    return None if bad else found
+
+
+def core_reviews_today(d: Path, item=None) -> int:
+    """最近 24 小时做了几次核心复审（过没过都算）；给了 item 只数这个工作项的。复审是花钱、也是能反复试的东西：
+    改一个字节就是一棵新树，所以数量按次数和工作项管，不按指纹。"""
+    from datetime import datetime, timedelta
+    since = datetime.now().astimezone() - timedelta(days=1)
+    n = 0
+    for r in _lines(d)[0]:
+        if r.get("kind") != "core_review" or (item is not None and r.get("item") != item):
+            continue
+        try:
+            n += datetime.fromisoformat(str(r.get("time"))) >= since
+        except (ValueError, TypeError):
+            n += 1
+    return n
+
+
+CORE_NO_PASS = "这个候选动了核心文件（核心档），而这棵树没有一条核心复审通过的记录"
 
 
 def withdraw(d: Path, run: str) -> None:
@@ -251,6 +295,10 @@ def give_verdict(d: Path, *, run: str, fingerprint: str, verdict: str, note: str
     if len(fingerprint) < MIN_FINGERPRINT_CHARS or not p["fingerprint"].startswith(fingerprint):
         raise Refused(f"指纹对不上：{run} 现在等批准的那棵树是 {p['fingerprint'][:MIN_FINGERPRINT_CHARS]}…"
                       f"（要写至少前 {MIN_FINGERPRINT_CHARS} 位）。树变过的话，请重新看摘要再批。")
+    if verdict == "approve" and p.get("tier", "open") != "open":
+        review = core_review_for(d, p["fingerprint"], p.get("bound"))
+        if review is None or review.get("outcome") != "pass":
+            raise Refused(CORE_NO_PASS + "，批准不收。")
     earlier = _verdict(d, run, p["fingerprint"])
     if earlier and earlier.get("verdict") == "reject" and verdict == "approve":
         raise Refused(f"{run} 的这棵树已经被否决过，否决之后再批不算数。要换上它，得重新走一遍（新的 Run、新的指纹）。")
@@ -260,12 +308,24 @@ def give_verdict(d: Path, *, run: str, fingerprint: str, verdict: str, note: str
                        "evidence": p.get("evidence"), "checks_would_approve": ok, "checks_lacking": lacking})
 
 
-def decide(d: Path, run: str, fp: str, mode: str, evidence: dict | None = None) -> Decision:
+def decide(d: Path, run: str, fp: str, mode: str, evidence: dict | None = None, core: bool = False,
+           bound: str | None = None) -> Decision:
     """这个 Run 的这棵树（指纹 fp）现在算不算批准了。
 
-    coordinator、shadow 两档下，这个函数永远不会写出批准；checks 档下检查全过时记一条 by=checks 的批准。"""
+    coordinator、shadow 两档下，这个函数永远不会写出批准；checks 档下检查全过时记一条 by=checks 的批准。
+    core：这个候选动了核心文件（调用方从两棵树算的）。核心档有两条硬规矩，都在这里：
+    - 这棵树没有一条核心复审通过的记录，批准人批了也不算（有过“没过”的，直接算否）；
+    - checks 档永远不自动批准核心档，一律等批准人。"""
     if mode not in MODES:
         mode = DEFAULT_MODE
+    if core:
+        review = core_review_for(d, fp, bound)
+        if review is not None and review.get("outcome") != "pass":
+            return Decision(False, False, "core_review", f"核心复审没过：{review.get('why') or '没写原因'}")
+        if review is None:
+            return Decision(False, True, None, CORE_NO_PASS + "：批准人批了也不算，等复审")
+        if mode == "checks":
+            mode = DEFAULT_MODE
     last = _verdict(d, run, fp)
     if last:
         if last["verdict"] == "approve":

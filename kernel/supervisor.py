@@ -45,7 +45,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, claude_login, login_check, decision, desks, filelock, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
-from kernel import keeper, picking
+from kernel import keeper, picking, survivors
 from kernel.records import now as records_now
 from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
                             summary_text)
@@ -190,11 +190,26 @@ class Kernel:
             if projects.interrupted(a) and not _pid_alive(a.get("supervisor_pid")):
                 self._finish(a, "stopped", "SIA 的内核进程在交付到项目仓库的途中意外退出，内核按叫停处理；现场保留。")
             elif a["status"] == "running" and not _pid_alive(a.get("supervisor_pid")):
-                _kill_group(a.get("agent_pgid"), signal.SIGKILL)
+                self._kill_run(a)
                 self._finish(a, "stopped", "SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。")
+
+    def _kill_run(self, a: dict) -> None:
+        _kill_group(a.get("agent_pgid"), signal.SIGKILL)
+        if a.get("workspace"):
+            self._clear(a, Path(a["workspace"]))
+
+    def _clear(self, a: dict, attempt_dir: Path) -> None:
+        """结束这个现场的实例留下的进程（另起了会话、进程组管不到的）。清不掉的，这次 Run 就不能成：现场还有谁在写说不准。"""
+        killed, left = survivors.clear(attempt_dir)
+        if killed:
+            self.record.event("survivors_killed", a["id"], killed=killed, left=left)
+        if left:
+            a["survivors_left"] = f"有 {left} 个智能体留下的进程结束不掉，它们还可能在改实现区，这次 Run 按失败收尾。"
 
     def _config(self) -> tuple[limits.KernelConfig, agents.Adapter]:
         cfg, team = check_config(self.config_file)
+        if why := survivors.blind(self.home):
+            raise limits.ConfigError(why)
         if team.programs & {"claude-code", "codex"}:
             launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
@@ -409,6 +424,11 @@ class Kernel:
                 return EXIT_REFUSED, "没有改：要写 `sia project queue <名字> own`（单提在项目自己的仓库）或 `… sia`（提在 SIA 的仓库）。"
             ok, text = projects.set_queue(self, name, repo)
             return (EXIT_OK if ok else EXIT_REFUSED), text
+        if action == "goal":
+            if not (name and (repo or "").strip()):
+                return EXIT_REFUSED, "没有改：要写 `sia project goal <名字> \"这个项目要做成什么样\"`。"
+            ok, text = projects.set_goal(self, name, repo)
+            return (EXIT_OK if ok else EXIT_REFUSED), text
         if not (name and repo and check.strip()):
             return EXIT_REFUSED, "没有登记：要写 `sia project add <名字> <所有者/仓库> --check \"<命令>\"`。"
         ok, text = projects.add(self, name, repo, check, branch)
@@ -429,9 +449,11 @@ class Kernel:
         self.record.event("triage_corrected", None, number=number, agree=agree, note=text)
         return EXIT_OK, f"已把分诊第 {number} 件改记为{'一致' if agree else '不一致'}（`sia triage` 里标着更正过）。"
 
-    def overrule(self, number: int, text: str) -> tuple[int, str]:
+    def overrule(self, number: int | str, text: str) -> tuple[int, str]:
         """决定方的 `sia overrule <编号> "原因"`：改判分诊 Agent 直接定了的一件（ADR-0022）。
+        编号是分诊记录的；项目自己队列的单也可以写 console#3，指它最近直接定了、还没改判的那一件。
         它批准的：撤下批准、去掉 ready-for-agent；它不批的：批准并锁定。都在单上留言。"""
+        from kernel import triage
         text = (text or "").strip()
         try:
             dm = workflow_host.decision_maker(self)
@@ -439,32 +461,45 @@ class Kernel:
                 raise Refused("分诊 Agent 现在没开，没有可以改判的。")
             if not text:
                 raise Refused("没有改判：请写上原因（会写成工作项上的评论）。")
+            if isinstance(number, str):
+                mine = [r for r in dm.records() if r.get("ref") == number
+                        and (r.get("final") or {}).get("by") == "triage" and not r.get("overruled")]
+                if not mine:
+                    raise Refused(f"{number} 没有分诊 Agent 直接定了、还没改判的决定（`sia inbox` 末尾有一览）。")
+                number = mine[-1]["number"]
             rec = next((r for r in dm.records() if r["number"] == number), None)
             if rec is None or (rec.get("final") or {}).get("by") != "triage":
                 raise Refused(f"没有分诊 Agent 直接定了的第 {number} 件（`sia inbox` 末尾有一览）。")
             if rec.get("overruled"):
                 raise Refused(f"第 {number} 件已经改判过了。")
-            if rec["kind"] != "approval" or not rec.get("issue"):
+            if rec["kind"] != "approval" or not triage.issue_text(rec):
                 raise Refused(f"第 {number} 件是对提问的回答，已经交给实例用了，改判不了；"
                               "要改方向请在那张工作项上另提要求。")
-            n, desk = rec["issue"], desks.sia(self)
-            gh = desk.gh
+            # 项目的单：认分诊定它的那时候的仓库（和 desks.of_run 一样），登记之后改指到别处也不会动错单。
+            desk = desks.Desk(self, name=rec["project"], repo=rec["repo"]) if rec.get("ref") else desks.sia(self)
+            n, gh = desk.number(rec), desk.gh
             issue = gh.get_issue(n)
             if rec["final"]["decision"] == "approve":
                 desk.items.set_approved(n, False)
-                gh.remove_label(n, workflow_host.READY)
-                gh.comment(n, f"决定方改判：撤下分诊 Agent 的批准。原因：{text}")
-                done = f"#{n} 的批准已撤下。"
+                done = f"{desk.show(n)} 的批准已撤下。"
+                try:
+                    gh.remove_label(n, workflow_host.READY)
+                    gh.comment(n, f"决定方改判：撤下分诊 Agent 的批准。原因：{text}")
+                except desks.NotPrivate as e:  # 项目仓库这会儿不许写：批准已经撤了，不会派
+                    done += f"标签和留言没写上：{e}"
             else:
+                if not desk.is_sia and desks.named(self, desk.name).repo.lower() != desk.repo.lower():
+                    raise Refused(f"{desk.show(n)} 在 {desk.repo}，项目 {desk.name} 现在的队列不在那里，没有改判。")
                 if issue is None or issue["state"] != "open":
-                    raise Refused(f"#{n} 已经关掉了：请先在 GitHub 上重开它，再用 `sia approve {n}` 批准。")
+                    again = n if desk.is_sia else desk.show(n)
+                    raise Refused(f"{desk.show(n)} 已经关掉了：请先在 GitHub 上重开它，再用 `sia approve {again}` 批准。")
                 workflow_host.approve_and_lock(desk, n, "决定方改判分诊 Agent 的不批", rec["attempt"], note=text)
                 gh.comment(n, f"决定方改判：批准（分诊 Agent 原来不批）。原因：{text}")
-                done = f"#{n} 已批准并锁定。"
+                done = f"{desk.show(n)} 已批准并锁定。"
         except (limits.ConfigError, Refused) as e:
             return EXIT_REFUSED, str(e)
         dm.update(number, overruled={"note": text, "at": records_now()})
-        self.record.event("triage_overruled", rec["attempt"], number=number, issue=n, note=text)
+        self.record.event("triage_overruled", rec["attempt"], number=number, **desk.ref(n), note=text)
         return EXIT_OK, f"已改判第 {number} 件：{done}"
 
     def reply(self, number: int, kind: str, text: str) -> tuple[int, str]:
@@ -600,7 +635,7 @@ class Kernel:
         for a in running:
             if a["status"] != "running":
                 continue
-            _kill_group(a.get("agent_pgid"), signal.SIGKILL)
+            self._kill_run(a)
             if _pid_alive(a.get("supervisor_pid")) and a.get("supervisor_pid") != a.get("starter_pid"):
                 # starter_pid：派活的进程刚建好这次尝试、总控还没接手；它拿着运行锁，不能杀。
                 try:
@@ -646,8 +681,9 @@ class Kernel:
     def status(self) -> tuple[int, str]:
         self._recover()
         attempts = self._attempts()
-        from kernel import projects
+        from kernel import projects, triage
         queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
+                                      triage.status_line(self),
                                       keeper.status_line(self)) if x)
         if not attempts:
             return EXIT_OK, "\n\n".join(x for x in ("还没有任何尝试。", queue, self._gates_text()) if x).strip()
@@ -793,6 +829,9 @@ class Kernel:
             if self._stop_requested():
                 status, reason = "stopped", STOPPED_REASON
                 break
+            if a.get("survivors_left"):
+                status, reason = "failed", a["survivors_left"]
+                break
             dup = workflow_host.duplicate_of(self, a)
             if dup:  # 重复派的（例如换内核接管时漏看了）：发现就收掉，不碰这张工作项的批准
                 self.record.event("duplicate_closed", a["id"], other=dup["id"],
@@ -826,7 +865,7 @@ class Kernel:
                 ok = bool(step["done"].get("ok"))
                 status = "succeeded" if ok else "failed"
                 reason = brief(step["done"].get("summary", ""), 500)
-                gate = workflow_host.done_gate(self, a) if ok else ""  # 底线：有改动就必须审查通过
+                gate = (a.get("survivors_left") or workflow_host.done_gate(self, a)) if ok else ""  # 底线：有改动就必须审查通过
                 if gate:
                     status, reason = "failed", gate
                     self.record.event("done_refused", a["id"], reason=gate)
@@ -1039,8 +1078,9 @@ class Kernel:
                     self._end(proc)
                     break
                 time.sleep(POLL_SECONDS)
-            # 智能体自己结束了，它拉起的子进程也不许留下。
+            # 智能体自己结束了，它拉起的子进程也不许留下：不然审查之后它还能接着改实现区。
             _kill_group(proc.pid, signal.SIGKILL)
+            self._clear(a, inst.attempt_dir)
             # 进程组都没了，管道随即读到头；等抄完再关记录文件。两路合用一个期限：有后代另起会话
             # 逃出进程组、还攥着管道时，不能让每次收尾都多等，更不能拖过叫停的时限。到点就关掉
             # 内核这一头，抄写线程随即结束，逃掉的后代再写会收到 EPIPE。
@@ -1125,7 +1165,7 @@ class Kernel:
         """运行一次分诊 Agent（ADR-0022）：返回（它写的 answer.md | None, 决定规则原文, 出错原因）。
         材料由内核递进去（角色说明、决定规则、目标取自当前运行版本；这件事的材料由调用方给），
         它只能写这个材料目录；用量和花费记在这次 Run 上。"""
-        from kernel import triage, versions
+        from kernel import projects, triage, versions
         spec = (workflow_host._raw_config(self).get("decision_maker") or {})
         store = versions.VersionStore(self.kernel_dir)
         current = store.current()
@@ -1138,11 +1178,14 @@ class Kernel:
         role, policy = doc("role", triage.ROLE_DOC), doc("policy", "docs/agents/decision-policy.md")
         if role is None or policy is None:
             return None, "", "当前运行版本里没有分诊 Agent 的角色说明或决定规则，内核没有调用它"
+        project = (a.get("order") or {}).get("desk", "")
+        goal = (projects.goal_of(self, project) or f"（项目 {project} 还没有写目标）") if project else \
+            doc("goal", triage.GOAL_DOC) or "（没有目标文档）"
         ws = Path(a["workspace"]).parent / f"{a['id']}-triage"
         shutil.rmtree(ws, ignore_errors=True)
         (ws / "review").mkdir(parents=True)
         for name, text in (("triage-role.md", role), ("decision-policy.md", policy),
-                           ("goal.md", doc("goal", triage.GOAL_DOC) or "（没有目标文档）"), ("matter.md", matter)):
+                           ("goal.md", goal), ("matter.md", matter)):
             (ws / "review" / name).write_text(text)
         cfg, _ = self._config()
         team = agents.from_config(cfg.agent)
@@ -1157,7 +1200,7 @@ class Kernel:
                                  self.codex_login_dir if program == "codex" else None, self.keychain)
         launcher.prepare_state(inst, (self.kernel_dir,))
         budget = max(self._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
-        prompt = triage.prompt(kind)
+        prompt = triage.prompt(kind, project)
         self.record.event("call_started", a["id"], role=launcher.TRIAGE, adapter=adapter.name,
                           max_budget_usd=str(budget), prompt=brief(prompt))
         started = time.monotonic()
@@ -1178,10 +1221,10 @@ class Kernel:
         self._save(a)
         self.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
                           seconds=round(time.monotonic() - started, 2), output=brief(result.output))
-        answer = ws / "review" / "answer.md"
-        if not answer.is_file():
+        answer = filelock.read_note(ws / "review", "answer.md")  # 不跟着链接走：它写的文字会进记录和评论
+        if not answer:
             return None, policy, f"分诊 Agent 没有写出 answer.md（它最后说：{brief(result.output, 150)}）"
-        return answer.read_text(errors="replace"), policy, ""
+        return answer, policy, ""
 
     def _ask_orchestrator(self, a: dict, cfg: limits.KernelConfig, time_left) -> tuple[dict | None, str]:
         if a.get("kind") == picking.KIND:  # 选活 Run 的下一步由内核定，不问编排方案（ADR-0024）

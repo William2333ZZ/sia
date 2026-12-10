@@ -21,6 +21,8 @@
 - write_files：{相对路径: 内容}，在写区域里写这些文件（动手方改代码、把关方写变更说明）；
 - delete_files：相对路径列表，在写区域里删掉这些文件（例如"删掉自改能力"）；
 - follow_self_check：提示词里有内核的标准小自改题时，照题新建那个模块（任务单 #13）；
+- say：这一轮最后说的话（最终消息的原文；默认是“假某某做完了”）。核心复审的答复就取自最终消息；
+- say_file：最后说的话取自写区域里的这个文件（让 run 里的命令先把它算出来）；
 - run：[命令参数列表, ...]，在写区域里依次运行（例如动手方自己跑检查），退出码和输出末尾记进记录（任务单 #26）。
 
 编排方案（任务单 #14）用到的行为：
@@ -166,6 +168,16 @@ def choose(behavior, opts):
     return merged, sess, answering
 
 
+def _say(behavior):
+    if behavior.get("say_file"):
+        try:
+            with open(behavior["say_file"], encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return ""
+    return behavior.get("say")
+
+
 def finish_turn(behavior, sess, prompt):
     """提问就只写问题；否则改文件、提交、写结论，并记下本轮已完成。"""
     if behavior.get("ask") and not sess.get("answering"):
@@ -254,7 +266,8 @@ def main(argv):
             print(json.dumps({"type": "error", "message": message}))
             print(json.dumps({"type": "turn.failed", "error": {"message": message}}))
             return 1
-        text = "我有一个问题，写在 .sia/question.md" if asked else f"假 Codex {opts.get('--role')}做完了"
+        text = ("我有一个问题，写在 .sia/question.md" if asked
+                else _say(behavior) or f"假 Codex {opts.get('--role')}做完了")
         print(json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": text}},
                          ensure_ascii=False))
         print(json.dumps({"type": "turn.completed",
@@ -272,7 +285,8 @@ def main(argv):
         return 1
     print(json.dumps({"type": "result", "subtype": "error" if error else "success", "is_error": error,
                       "result": "假智能体报错了" if error else
-                      ("我有一个问题，写在 .sia/question.md" if asked else f"假{opts.get('--role')}做完了"),
+                      ("我有一个问题，写在 .sia/question.md" if asked
+                       else _say(behavior) or f"假{opts.get('--role')}做完了"),
                       "session_id": sess["id"], "total_cost_usd": float(sess["total"]),
                       "model_usage_since_last_result": {"fake": {
                           "inputTokens": 100, "cacheReadInputTokens": 1000, "cacheCreationInputTokens": 50,
