@@ -20,7 +20,7 @@ UNAVAILABLE = "暂时读不到"
 UNKNOWN_STATUS = (UNAVAILABLE, "dot-hollow")
 
 WARN_AT = 80
-# 页面上的时间一律按北京时间（UTC+8，无夏令时）。
+# 页面上带时区的时间一律换成北京时间显示（UTC+8，无夏令时）；不带时区的时间不收，当作读不到，不猜。
 DISPLAY_TZ = timezone(timedelta(hours=8))
 _WEEKDAYS = "一二三四五六日"
 
@@ -38,8 +38,9 @@ def status_dot(status):
 def _reset_text(reset_at):
     if not isinstance(reset_at, datetime):
         return None
-    if reset_at.tzinfo is not None and reset_at.utcoffset() is not None:
-        reset_at = reset_at.astimezone(DISPLAY_TZ)  # 带时区的先换成北京时间；不带时区的视为已是北京时间
+    if reset_at.utcoffset() is None:
+        return None  # 不带时区：按哪个时区解释都是猜，当作读不到
+    reset_at = reset_at.astimezone(DISPLAY_TZ)
     return f"周{_WEEKDAYS[reset_at.weekday()]} {reset_at:%H:%M}"
 
 
@@ -47,8 +48,8 @@ def quota_text(label, used_percent, reset_at=None):
     """额度一句话，返回 (文案, 是否警告)。
 
     例："本周额度已用 52%，周五 22:00 重置"。已用 ≥80% 警告；超过 100 的有限数说明额度已用完，按 100% 显示并警告；
-    百分比缺失、为负或不是有限数时说读不到；带时区的重置时间按北京时间显示，不带时区的视为已是北京时间；
-    重置时间缺失时只说已用多少，不编时间。
+    百分比缺失、为负或不是有限数时说读不到；带时区的重置时间按北京时间显示，不带时区的当作读不到；
+    重置时间缺失或读不到时只说已用多少，不编时间。
     """
     ok = (
         isinstance(used_percent, (int, float))
