@@ -50,7 +50,7 @@ Line 正常做完时，结束的说明后面会附上 Deliverable 的全文。�
 - **Agent**：在 Station 上干活的智能体，例如 Claude Code 或 Codex。
 - **Kernel**：所有 Line 共用的底座。给每个 Station 隔离的环境，管排队、记录和额度，支持退回。Line 无权修改它。
 
-一个 Order 在一条 Line 上走一遍，叫一个 Run；一条 Line 同时能跑几个 Run，由 Capacity 决定。
+一个 Order 在一条 Line 上走一遍，叫一个 Run；同时能跑几个 Run 由席位数定（Capacity 是某一家套餐的额度）。
 
 ### 文字示意
 
