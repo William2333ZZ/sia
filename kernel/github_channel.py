@@ -56,6 +56,9 @@ class GitHubChannel(Protocol):
 
     def close(self, number: int, comment: str) -> None: ...
 
+    def visibility(self) -> dict:
+        """{"private": 仓库是不是私有的, "issues": 有没有开 issue}。"""
+
     # ---- PR：只由内核的发布（kernel/publish.py）调用
     def git_remote(self) -> tuple[str, tuple[str, ...]]:
         """（git 远端地址, 访问它时要加的 git -c 配置）。"""
@@ -133,6 +136,11 @@ class FakeGitHub:
     def get_issue(self, number):
         self._maybe_fail("get_issue")
         return self._load()["issues"].get(str(number))
+
+    def visibility(self):
+        self._maybe_fail("visibility")
+        data = self._load()
+        return {"private": data.get("private", True), "issues": True}
 
     def list_issues(self):
         self._maybe_fail("list_issues")
@@ -314,19 +322,24 @@ class GhGitHub:
 
     FIELDS = "number,title,body,labels,state,blockedBy,comments,closedAt,stateReason"
 
-    def __init__(self, repo: str, gh: str | None = None) -> None:
+    def __init__(self, repo: str, gh: str | None = None, tell_elsewhere: bool = False) -> None:
+        """tell_elsewhere：前提在别的仓库（或看不出在哪）的，另写进 blocked_elsewhere（项目自己的队列要看）。"""
         if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
             raise ConfigError("内核配置里的 GitHub 仓库要写成 \"所有者/仓库\"："
                               "\"github\": {\"kind\": \"gh\", \"repo\": \"所有者/仓库\"}。")
-        self.repo = repo
+        self.repo, self.tell_elsewhere = repo, tell_elsewhere
         self.gh = gh or GH_BIN
         if not self.gh:
             raise ConfigError("SIA 没有开始：本机找不到 gh（GitHub 命令行工具），真实 GitHub 通道用不了。")
 
-    def _run(self, *args: str, stdin: str | None = None) -> str:
+    def visibility(self):
+        seen = json.loads(self._run("repo", "view", self.repo, "--json", "isPrivate,hasIssuesEnabled", anywhere=True))
+        return {"private": seen["isPrivate"] is True, "issues": seen["hasIssuesEnabled"] is True}
+
+    def _run(self, *args: str, stdin: str | None = None, anywhere: bool = False) -> str:
         try:
             # 总给一个标准输入（没有内容就是空的），gh 不会停下来等终端输入。
-            p = subprocess.run([self.gh, *args, "-R", self.repo], input=stdin or "", capture_output=True,
+            p = subprocess.run([self.gh, *args, *(() if anywhere else ("-R", self.repo))], input=stdin or "", capture_output=True,
                                text=True, timeout=GH_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             raise ConfigError(f"GitHub 没有在 {GH_TIMEOUT_SECONDS} 秒内回应（gh {args[0]} {args[1]}）。") from None
@@ -334,15 +347,22 @@ class GhGitHub:
             raise ConfigError(f"GitHub 操作没有成功（gh {args[0]} {args[1]}）：{p.stderr.strip()[-300:]}")
         return p.stdout
 
-    @staticmethod
-    def _issue(raw: dict) -> dict:
-        return {"number": raw["number"], "title": raw["title"], "body": raw["body"],
+    def _issue(self, raw: dict) -> dict:
+        nodes = (raw.get("blockedBy") or {}).get("nodes") or []
+        elsewhere = [b["number"] for b in nodes if self.tell_elsewhere and not self._here(b)]
+        return {**({"blocked_elsewhere": elsewhere} if elsewhere else {}), "number": raw["number"], "title": raw["title"], "body": raw["body"],
                 "labels": [lab["name"] for lab in raw.get("labels") or []],
                 "state": str(raw["state"]).lower(),
-                "blocked_by": [b["number"] for b in ((raw.get("blockedBy") or {}).get("nodes") or [])],
+                "blocked_by": [b["number"] for b in nodes],
                 "comments": [c["body"] for c in raw.get("comments") or []],
                 "closed_at": raw.get("closedAt") or None,
                 "state_reason": str(raw.get("stateReason") or "").lower() or None}
+
+    def _here(self, blocker: dict) -> bool:
+        """这个前提看得出是在本仓库（看不出来的不算）。"""
+        name = (blocker.get("repository") or {}).get("nameWithOwner") or ""
+        m = re.match(r"https://github\.com/([^/]+/[^/]+)/issues/", str(blocker.get("url") or ""))
+        return (name or (m.group(1) if m else "")).lower() == self.repo.lower()
 
     def _ensure_label(self, label: str) -> None:
         names = json.loads(self._run("label", "list", "--json", "name", "-L", "500"))

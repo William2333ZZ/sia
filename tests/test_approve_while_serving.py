@@ -213,14 +213,24 @@ class GitHubBlips(Case):
         self.home.gh.fail_next("list_issues", -1)
         n = self.home.gh.create_issue("工作项 2", "验收条件：第 2 项。")
         self.assertEqual(self.home.sia("approve", str(n)).returncode, 0)  # 批准让派活进程马上去取，撞上断网
-        out, err = proc.communicate(timeout=300)
-        self.assertNotIn("Traceback", out + err)
-        self.assertEqual(proc.returncode, 3, out + err)
-        self.assertIn("GitHub 连不上", out)
+        def said(what: str) -> int:
+            return json.dumps(self.home.decision_log(), ensure_ascii=False).count(what)
+        self.home.wait_for(lambda: said("GitHub 连不上"), 150)
+        self.home.wait_for(lambda: self.home.events("github_unavailable") and not any(
+            a["status"] == "running" for a in self.home.attempts()), 150)
         first = next(a for a in self.home.attempts() if a["item"]["number"] == 1)
         self.assertEqual(first["status"], "succeeded")  # 正在做的那一项照常做完、换上
         self.assertEqual(self.home.running_files()["sia/one.py"], "A = 1\n")
-        self.assertTrue(self.home.events("github_unavailable"))
+        # 常驻的派活进程不因为连不上就停下：没活在做了也接着试，只说一次；好了自己接着派。
+        time.sleep(45)  # 至少再试一次
+        self.assertIsNone(proc.poll(), "不该自己退出")
+        self.assertEqual((said("GitHub 连不上"), said("队列空了")), (1, 0))
+        self.home.gh.fail_next("list_issues", 0)
+        self.home.wait_for(lambda: [a["status"] for a in self.home.attempts()] == ["succeeded"] * 2, 120)
+        self.assertEqual((said("GitHub 又连上了"), len(self.home.events("github_unavailable"))), (1, 1))
+        self.home.sia("stop")
+        out, err = proc.communicate(timeout=60)
+        self.assertNotIn("Traceback", out + err)
 
 
 if __name__ == "__main__":
