@@ -181,7 +181,7 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertIn("## 整体闭合", TEXT)
 
     def test_first_closed_loop_backfilled_408(self):
-        """#408：第一次闭环（#402）回填：B3.4、B3.7、B2.9、C1。"""
+        """#408：第一条由选活提出并做成的链（#402）回填：B3.4、B3.7、B2.9、C1。"""
         for cid in ("B3.4", "B3.7", "B2.9"):
             self.assertIn("2026-12-10", self.now(cid), cid)
         self.assertIn("第 172 次 Run", self.now("B3.4"))
@@ -198,7 +198,16 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertIn("每次最多 3 张", TEXT)
         self.assertIn("认定：这张单的记录里有“选活 Run 提出”", TEXT)
         goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
-        self.assertIn("2026-12-10）：第一次闭环发生（#402）", goal)
+        self.assertIn("2026-12-10）：第一条由选活提出并做成的链（#402）", goal)
+
+    def test_single_chain_not_called_closed_loop(self):
+        """#529：C1 段和 goal.md 不再用“闭环”指单条链，改称“第一条由选活提出并做成的链（#402）”。"""
+        c1 = TEXT.split("**现在（C1）", 1)[1].split("**最小判据", 1)[0]
+        goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
+        for name, text in (("C1 段", c1), ("goal.md", goal)):
+            for bad in ("第一次闭环", "这次闭环"):
+                self.assertNotIn(bad, text, name)
+            self.assertIn("第一条由选活提出并做成的链（#402）", text, name)
 
     def test_goal_appendix_case_count(self):
         goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
