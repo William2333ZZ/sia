@@ -116,10 +116,32 @@ def brief(r: roledef.Role, tgt: dict | None = None) -> str:
 ROLE_BRIEF = {n: brief(r) for n, r in ROLES.items()}  # SIA 自己那一份对象说明下的角色说明
 
 
-def _role_brief(name: str) -> str:
-    """当前对象说明下的角色说明；SIA 自己就是上面那份现成的。"""
+# 带 kernel-line 标签的单（改 kernel/、tests/）：全量测试要 40 分钟上下，装不进单次调用（#610）。只给这类单加；其他单的说明逐字不变。
+KERNEL_LINE_LABEL = "kernel-line"
+KERNEL_LINE_TEST_RULE = {
+    IMPLEMENTER: """\
+这张单带 kernel-line 标签：交给把关方之前，只跑和你改动有关的测试文件（改了哪个模块跑哪个模块的测试，加上这次新增的测试），不跑全量测试（bin/test）。
+原因：单次调用有 30 分钟上限，Kernel 的全量测试要 40 分钟上下，跑不完，超时整次 Run 作废。全量测试在审查通过之后由内核的候选检查统一跑。""",
+    REVIEWER: """\
+这张单带 kernel-line 标签：审查时只跑和改动有关的测试文件（改了哪个模块跑哪个模块的测试，加上这次新增的测试），并在报告里写明跑了哪些、没跑哪些。
+不跑全量测试（bin/test），也不在基线上跑全量做对比；全量测试在审查通过之后由内核的候选检查统一跑。
+原因：单次调用有 30 分钟上限，Kernel 的全量测试要 40 分钟上下，跑不完，超时整次 Run 作废。""",
+}
+
+
+def is_kernel_line(item: dict | None) -> bool:
+    labels = (item or {}).get("labels") or []
+    names = [l.get("name") if isinstance(l, dict) else l for l in labels] if isinstance(labels, list) else []
+    return KERNEL_LINE_LABEL in names
+
+
+def _role_brief(name: str, item: dict | None = None) -> str:
+    """当前对象说明下的角色说明；SIA 自己就是上面那份现成的。kernel-line 的单另加一段测试范围的规矩。"""
     tgt = _tgt()
-    return ROLE_BRIEF[name] if tgt is target.SIA else brief(ROLES[name], tgt)
+    base = ROLE_BRIEF[name] if tgt is target.SIA else brief(ROLES[name], tgt)
+    if name in KERNEL_LINE_TEST_RULE and is_kernel_line(item):
+        base += "\n" + KERNEL_LINE_TEST_RULE[name]
+    return base
 
 # 默认定义：现有流程的前半段“动手→交审→审查”。审查判定、退回、收尾、交决定方仍在下面的现有代码里，没有搬进定义；
 # 只有默认 Line 本身（DEFAULT_DEFINITION）的审查站走现有的判定代码；别的定义哪怕站也叫 review，都按定义判定。
@@ -245,7 +267,7 @@ def _review_prompt(item: dict | None, work: str, h: list[dict] | None = None) ->
     tgt = _tgt()
     return slash("code-review",
                  f"审查 {REVIEW_COPY}/ 目录里的仓库：{tgt['review_range']}。\n{criteria}\n"
-                 f"{_role_brief(REVIEWER)}\n把结论写进 .sia/result.json："
+                 f"{_role_brief(REVIEWER, item)}\n把结论写进 .sia/result.json："
                  "{\"verdict\": \"pass\" 或 \"fail\", \"report\": \"审查结论全文\", "
                  "\"followups\": [{\"title\": \"...\", \"body\": \"...\"}]（可选，验收之外的问题）}。"
                  + tgt.get("source_close", "") + tgt["note"]["prompt"] + "\n" + tgt["note"]["template"])
@@ -458,7 +480,7 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
     role_prompt = dict(defn.roles).get(node.role)  # 角色文件里的角色定义（definition.load 填）
     brief = node.brief
     if defn is DEFAULT_DEFINITION and node.role == IMPLEMENTER:
-        brief = _role_brief(IMPLEMENTER)  # 默认 Line 的动手方说明随对象说明走
+        brief = _role_brief(IMPLEMENTER, item)  # 默认 Line 的动手方说明随对象说明走
     brief = brief or (f"你的角色：{node.role}。\n{role_prompt}\n{DATA_RULE}" if role_prompt else f"你的角色：{node.role}。")
     st_def = station.default_library().get(node.station)
     if st_def is not None and defn is not DEFAULT_DEFINITION:  # 默认 Line 拿到的说明不变；合格标准 = Station 的通用层 + 这条 Line 加的（#190）
