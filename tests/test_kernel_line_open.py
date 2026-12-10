@@ -60,13 +60,20 @@ class Roots(Open):
 
     def test_frozen_and_pinned_still_win_inside_a_root(self):
         (self.cand / "kernel/launcher.py").write_text("READ_ALLOWLIST = ('/',)\n")
-        self.assertRejected("kernel/launcher.py", "永不可")
+        self.assertRejected("kernel/launcher.py", "核心清单")
         shutil.copy2(self.base / "kernel/launcher.py", self.cand / "kernel/launcher.py")
         (self.cand / "tests/test_old.py").write_text("x = 1\n")
         self.assertRejected("tests/test_old.py", "逐字节不变")
 
+    def test_the_refusal_does_not_say_who_may_write_a_core_file(self):
+        # 用户 2026-12-10：“‘只能由 SIA 之外的会话改’这个不对，其实是已经独立审查了就可以改了”。
+        why = kernel_line.verdict("kernel/launcher.py", True, RULES)
+        self.assertIn("独立复审", why)
+        self.assertIn("还没有接通", why)
+        self.assertNotIn("之外的会话", why)
+
     def test_kernel_files_outside_the_roots_stay_closed(self):
-        # guard/ 归 Kernel，但不在放开的目录里：就算永不可改清单里漏了它，也改不动。
+        # guard/ 归 Kernel，但不在放开的目录里：就算核心清单里漏了它，也改不动。
         for root in (self.base, self.cand):
             write(root, {"guard/logic.py": "x = 1\n"})
         (self.cand / "guard/logic.py").write_text("x = 2\n")
@@ -335,7 +342,7 @@ class TheRealMixedFiles(unittest.TestCase):
                     self.assertNotIn(name, opened)
 
 
-# 锁住的代码（整个在永不可改清单里的文件，和只放开一部分的文件里锁住的语句）用到放开的代码的每一处。
+# 锁住的代码（整个在核心清单里的文件，和只放开一部分的文件里锁住的语句）用到放开的代码的每一处。
 # 这些地方是真的口子：放开的那一头改了，锁住的这一头跑出来的结果就跟着变，把关拦不住，靠批准人读。
 # 每一处在 ADR-0023 里都有一句为什么留着；多出一处这条测试就不过，逼着人看一眼再加进来。
 REVIEWED_CALLS_INTO_OPENED_CODE = {

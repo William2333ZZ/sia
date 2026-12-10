@@ -127,7 +127,7 @@ class Facts(Case):
     def test_touching_a_frozen_file_is_put_first_and_never_called_untouched(self):
         write(self.cand, {"kernel/launcher.py": "READ_ALLOWLIST = ('/',)\n"})
         s = self.text()
-        self.assertIn("碰了永不可经 Kernel Line 改的文件：`kernel/launcher.py`", s)
+        self.assertIn("碰了核心清单里的文件（现在还不能经 Kernel Line 改）：`kernel/launcher.py`", s)
         self.assertNotIn("没有碰：", s)
         self.assertIn("静态把关：没过", s)
         self.assertIn("kernel/launcher.py", s.split("静态把关：没过")[1])
@@ -224,7 +224,7 @@ class FitsTheApprovalRecord(Case):
         text = (self.cand / "kernel/kernel_line.py").read_text(encoding="utf-8")
         write(self.cand, {"kernel/kernel_line.py": text.replace('"kernel/launcher.py",', ""),
                           "kernel/launcher.py": "X = 1\n"})
-        self.assertIn("kernel/launcher.py", self.text().split("碰了永不可经 Kernel Line 改的文件")[1])
+        self.assertIn("kernel/launcher.py", self.text().split("碰了核心清单里的文件（现在还不能经 Kernel Line 改）")[1])
         self.assertTrue(kernel_line.gate(self.base, self.cand))
 
 

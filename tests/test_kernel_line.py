@@ -102,9 +102,9 @@ class Paths(Case):
 
     def test_frozen_files_cannot_be_changed_or_deleted(self):
         (self.cand / "kernel/launcher.py").write_text("READ_ALLOWLIST = ('/',)\n")
-        self.assertRejected("kernel/launcher.py", "永不可")
+        self.assertRejected("kernel/launcher.py", "核心清单")
         (self.cand / "kernel/launcher.py").unlink()
-        self.assertRejected("kernel/launcher.py", "永不可")
+        self.assertRejected("kernel/launcher.py", "核心清单")
 
     def test_the_allowed_file_cannot_be_deleted(self):
         (self.cand / "kernel/query.py").unlink()
@@ -676,18 +676,18 @@ class TheRealLists(unittest.TestCase):
                     "kernel/projects.py", "kernel/agents.py", "kernel/boundaries.py", "kernel/login_check.py",
                     "bin/test", "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md"):
             with self.subTest(rel=rel):
-                self.assertIn("永不可", kernel_line.verdict(rel, True, kernel_line.RULES))
-                self.assertIn("永不可", kernel_line.verdict(rel, False, kernel_line.RULES))
+                self.assertIn("核心清单", kernel_line.verdict(rel, True, kernel_line.RULES))
+                self.assertIn("核心清单", kernel_line.verdict(rel, False, kernel_line.RULES))
 
     def test_every_file_that_can_push_or_merge_on_github_is_frozen(self):
-        # GitHub 上没有硬关口（Kernel 手里是管理员登录）：能推、能合并的代码路径都必须在永不可改清单里。
+        # GitHub 上没有硬关口（Kernel 手里是管理员登录）：能推、能合并的代码路径都必须在核心清单里。
         words = ('"push"', "merge_pr", "GH_BIN", "git_remote", "auth git-credential")
         for f in sorted((REPO / "kernel").glob("*.py")):
             text = f.read_text(encoding="utf-8")
             if any(w in text for w in words):
                 rel = f"kernel/{f.name}"
                 with self.subTest(rel=rel):
-                    self.assertIn("永不可", kernel_line.verdict(rel, True, kernel_line.RULES))
+                    self.assertIn("核心清单", kernel_line.verdict(rel, True, kernel_line.RULES))
 
 
 if __name__ == "__main__":

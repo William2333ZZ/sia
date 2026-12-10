@@ -2,7 +2,7 @@
 
 SIA 的实例经 Kernel Line 改 Kernel 时，候选由**正在运行的那份 Kernel** 把关，候选不检查自己：
 
-- 名单在这个文件里：FROZEN（永不可经这条 Line 改）、PINNED（现有的测试、夹具和假件：逐字节不变）、
+- 名单在这个文件里：FROZEN（核心清单：独立复审接通之前不可经这条 Line 改）、PINNED（现有的测试、夹具和假件：逐字节不变）、
   ALLOW_ROOTS（这几个目录下面，不在前两份名单里的现有文件可以改；目录之外一律拒绝）、
   MIXED（可以改、但里面只放开了点名的那几个定义的文件，别的必须一字不变）、
   ALLOW_NEW（允许新建的，白名单）、ALLOW_EDIT（ALLOW_ROOTS 之前就许改的那一个）。
@@ -10,7 +10,8 @@ SIA 的实例经 Kernel Line 改 Kernel 时，候选由**正在运行的那份 K
   名单默认取自 base 里的这个文件。候选里的那份不读；base 的那份也只按字面解析，不运行。
 - 只读文件、解析源码，不运行候选的任何代码。全部是纯函数：不写任何东西。
 
-这个文件自己在 FROZEN 里：放宽名单这件事走不了 Kernel Line，只能由 SIA 之外的会话改、用户本人批准。
+这个文件自己在 FROZEN（核心清单）里。用户 2026-12-10 定：核心也可以经 Kernel Line 改，条件是多过一道独立复审，
+不看是谁写的；那道复审接通之前，核心清单里的东西这条 Line 一概不收（ADR-0023“两档”一节）。
 
 还没有接进换版本流程（kernel/version_flow.py）。接入时要守的一条：冻结进 Kernel 存储的候选只能含
 `files()` 列出的文件（它跳过的缓存、工作笔记不许带进去），否则把关看的和换上的不是同一棵树。
@@ -76,7 +77,7 @@ ALLOW_NEW = (
     "tests/test_*.py",
 )
 
-# 永不可经 Kernel Line 改、删、新建。以 / 结尾的是整个目录。
+# 核心清单：独立复审接通之前，不可经 Kernel Line 改、删、新建。以 / 结尾的是整个目录。
 FROZEN = (
     # 这条 Line 自己的关口和名单；GitHub 上的代码所有者与工作流
     "kernel/kernel_line.py",
@@ -233,7 +234,7 @@ def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), mixed=None
         # 只认“一个顶层目录/”这种写法：写成 "" 或 "/"、带 * 的、多层的，都可能放开得比想的多。
         if not re.fullmatch(r"[A-Za-z0-9_]+/", root) or _any(frozen, root):
             raise RulesError(f"Kernel Line 的名单写错了：ALLOW_ROOTS 里的 {root!r} 要写成一个顶层目录（例如 kernel/），"
-                             "而且不能整个在永不可改清单里")
+                             "而且不能整个在核心清单里")
     mixed = {} if mixed is None else mixed
     if not isinstance(mixed, dict):
         raise RulesError("Kernel Line 的名单 MIXED 要写成 {文件: (放开的名字, …)} 这样的字面量")
@@ -244,15 +245,15 @@ def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), mixed=None
         if (_any(frozen, rel) or _any(pinned, rel) or not rel.endswith(".py")
                 or not (rel in allow_edit or _any(allow_roots, rel))):
             raise RulesError(f"Kernel Line 的名单写错了：MIXED 里的 {rel} 要是一个允许改的 .py 文件"
-                             "（不在永不可改清单里，也不是现有的测试）")
+                             "（不在核心清单里，也不是现有的测试）")
     for entry in allow_edit:
         if _any(frozen, entry) or "*" in entry or entry.endswith("/"):
-            raise RulesError(f"Kernel Line 的名单写错了：{entry} 在允许改的名单里，又在永不可改清单里"
+            raise RulesError(f"Kernel Line 的名单写错了：{entry} 在允许改的名单里，又在核心清单里"
                              "（或者不是一个写全的文件路径）")
     for pattern in allow_new:
         for f in frozen:
             if (f.endswith("/") and pattern.startswith(f)) or (not f.endswith("/") and _match(pattern, f)):
-                raise RulesError(f"Kernel Line 的名单写错了：允许新建的 {pattern} 和永不可改清单里的 {f} 重叠")
+                raise RulesError(f"Kernel Line 的名单写错了：允许新建的 {pattern} 和核心清单里的 {f} 重叠")
     return Rules(tuple(allow_edit), tuple(allow_new), tuple(frozen), tuple(pinned), tuple(allow_roots),
                  tuple(sorted((rel, tuple(names)) for rel, names in mixed.items())))
 
@@ -336,7 +337,7 @@ def _noise(name: str) -> bool:
 def verdict(rel: str, in_base: bool, rules: Rules) -> str:
     """动 rel 这个路径行不行。行返回空串，不行返回原因。in_base：基线里有没有它（改、删）还是没有（新建）。"""
     if _any(rules.frozen, rel):
-        return "在永不可经 Kernel Line 改的清单里（只能由 SIA 之外的会话改、用户本人批准）"
+        return "在核心清单里：现在还不能经 Kernel Line 改（核心那一档要多过一道独立复审，这道复审还没有接通，见 ADR-0023）"
     if not ownership.is_kernel(rel):
         return "归 SIA 可改部分：一次 Run 要么走 Kernel Line，要么走 SIA Line，两种路径不能混在一个候选里"
     if in_base:
@@ -345,7 +346,7 @@ def verdict(rel: str, in_base: bool, rules: Rules) -> str:
         if rules.editable(rel):
             return ""
         return ("不在 Kernel Line 允许改的范围里（只许改 " + "、".join(rules.allow_roots + rules.allow_edit)
-                + " 里现有的、不在永不可改清单里的文件）")
+                + " 里现有的、不在核心清单里的文件）")
     if _any(rules.allow_new, rel):
         return ""
     return "不在 Kernel Line 允许新建的名单里（现在只许新建 " + "、".join(rules.allow_new) + "）"
@@ -744,7 +745,7 @@ def _lock_problems(rel: str, old_text: str, old_tree: ast.Module, new_text: str,
         touched = sorted(set(gone) | set(came))
         what = ("动了 " + "；".join(touched[:6]) + (f" 等 {len(touched)} 处" if len(touched) > 6 else "")) if touched \
             else "锁住的语句先后顺序变了"
-        out.append(f"{rel}：这个文件只放开了 {'、'.join(sorted(free))}，别的必须一字不变、顺序不变；这次{what}")
+        out.append(f"{rel}：这个文件只放开了 {'、'.join(sorted(free))}，别的属于核心，必须一字不变、顺序不变；这次{what}")
     data = {n for stmt, _, names in locked_old
             if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom))
             for n in names}

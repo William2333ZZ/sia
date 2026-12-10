@@ -94,7 +94,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
 
     out = [f"**SIA 想改自己的 Kernel，等批准**　Run {run}　指纹 `{fp}`", "", "**动了什么**（Kernel 自己核对的）"]
     if touched_frozen:
-        out.append(f"- 碰了永不可经 Kernel Line 改的文件：{_names(touched_frozen)}")
+        out.append(f"- 碰了核心清单里的文件（现在还不能经 Kernel Line 改）：{_names(touched_frozen)}")
     # 放宽之后才许改的文件放在最前面说：它们在 Kernel 进程里运行（沙箱外），把关只是粗筛，要靠批准人细读。
     widened = [r for r in edited if r not in rules.allow_edit and not kernel_line._any(frozen, r)]
     if widened:
@@ -108,7 +108,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     if not (edited or added or deleted):
         out.append("- 什么都没动：候选和现在运行的这一份一模一样")
     elif not touched_frozen:
-        out.append("- 没有碰：永不可改清单里的任何文件（沙箱、上限、停机开关、换版本与回退、凭据、批准关口都在里面）")
+        out.append("- 没有碰：核心清单里的任何文件（沙箱、上限、停机开关、换版本与回退、凭据、批准关口都在里面）")
 
     diff = kernel_line.review_lines(base, candidate, rules)
     if diff:
