@@ -40,10 +40,40 @@ class ToolRuleTest(unittest.TestCase):
     def test_project_target_gets_its_own_note_name_and_section(self):
         from sia import target
         proj = {**target.SIA, "note": {**target.SIA["note"], "label": "交付说明",
-                                       "sections": ["做了什么", "怎么试", "没做什么"]}}
+                                       "sections": ["做了什么", "怎么试", "没做什么"],
+                                       "skipped_section": "没做什么"}}
         text = workflow.brief(workflow.ROLES["reviewer"], proj)
         self.assertIn("写进交付说明（change-note.md）的“没做什么”，写明被拒的命令原文", text)
         self.assertNotIn("@@", text)
+
+    def test_skipped_section_is_taken_by_name_not_by_position(self):
+        from sia import target
+        note = {**target.SIA["note"], "sections": ["没做什么", "做了什么"], "skipped_section": "没做什么"}
+        text = workflow.brief(workflow.ROLES["reviewer"], {**target.SIA, "note": note})
+        self.assertIn("的“没做什么”，写明被拒的命令原文", text)
+
+    def test_two_section_note_works(self):
+        from sia import target
+        note = {**target.SIA["note"], "sections": ["做了", "没做"], "skipped_section": "没做",
+                "number_section": None}
+        text = workflow.brief(workflow.ROLES["reviewer"], {**target.SIA, "note": note})
+        self.assertIn("的“没做”，写明被拒的命令原文", text)
+
+    def test_skipped_section_must_be_one_of_the_sections(self):
+        from sia import target
+        for bad in ("不存在", None, 2):
+            note = {**target.SIA["note"], "skipped_section": bad}
+            with self.assertRaises(target.TargetError):
+                target._validate({**target.SIA, "note": note}, "测试")
+        note = {k: v for k, v in target.SIA["note"].items() if k != "skipped_section"}
+        with self.assertRaises(target.TargetError):
+            target._validate({**target.SIA, "note": note}, "测试")
+
+    def test_both_shipped_targets_declare_it(self):
+        from sia import target
+        self.assertEqual(target.SIA["note"]["skipped_section"], "没跑什么")
+        t = target._load("project.json")
+        self.assertEqual(t["note"]["skipped_section"], "没做什么")
 
 
 if __name__ == "__main__":
