@@ -330,7 +330,7 @@ def _entries(repo: Path, tree: str) -> list[tuple[str, str, str]]:
 def _safe_rel(path: str) -> bool:
     parts = path.split("/")
     return bool(path) and not path.startswith("/") and all(
-        x not in ("", ".", "..") and x.lower() not in (".git", ".sia") for x in parts)
+        x not in ("", ".", "..") and not is_own(x) for x in parts)
 
 
 def _normal(path: str) -> str:
@@ -408,7 +408,7 @@ def export(repo: Path, tree: str, dest: Path) -> None:
 def is_own(name: str) -> bool:
     """项目 Run 里唯一不算项目内容的名字：.git、.sia（不分大小写）。候选存成树、把关方的审查副本、实现区指纹
     都用这一条（ADR-0025）：推出去的树里改动的每个路径，把关方都看得到。"""
-    return name.lower() in (".git", ".sia")
+    return _normal(name) in (".git", ".sia")  # 盘上当成同一个名字的（.SIA、.ſia）也算
 
 
 def ignore_own(_dir: str, names: list[str]) -> set[str]:
@@ -453,7 +453,7 @@ def _copy_candidate(repo: Path, src: Path, copy: Path, tracked) -> dict[str, str
 
 def _hash_files(repo: Path, root: Path, paths: list[str]) -> dict[str, str]:
     """一批文件按原样（不跑过滤器）存进镜像：{路径: 对象号}。"""
-    plain = [p for p in paths if "\n" not in p]
+    plain = [p for p in paths if "\n" not in p and "\r" not in p]  # --stdin-paths 按行读，还会吃掉行尾的 CR
     out = {}
     if plain:  # 前面加 ./：引号开头的名字才不会被当成转义写法
         shas = _git(repo, "hash-object", "-w", "--no-filters", "--stdin-paths", cwd=root,
@@ -543,7 +543,7 @@ def tree_problems(repo: Path, tree: str) -> str:
 
 def shape_problems(repo: Path, base_tree: str, tree: str) -> str:
     """要交付的树里不许有的：相对 base_tree 改了 .github/；整棵树里有 tree_problems 列的东西。返回大白话原因；没有返回空串。"""
-    github = sorted(c for c in _changed(repo, base_tree, tree) if c.split("/", 1)[0].lower() == ".github")
+    github = sorted(c for c in _changed(repo, base_tree, tree) if _normal(c.split("/", 1)[0]) == ".github")
     problems = []
     if github:
         problems.append(f"改了 .github/ 下的文件（{_listed(github)}）：内核推的分支会触发项目仓库里的"
@@ -799,6 +799,9 @@ def _land(k, a: dict, cfg, sv):
         base_tree, head_tree = _tree_of(repo, pr["base_commit"]), _tree_of(repo, head)
         final, merged = pr["candidate_tree"], False
         if head_tree != base_tree:
+            problem = tree_problems(repo, head_tree)
+            if problem:  # 和开工时一样直接说明：交回的话，动手方得去删别人的文件
+                return _reject(k, a, sv, f"做这一项的途中，{p.branch} 上别人合进了第一版不支持的东西：{problem}")
             final, conflicts = merge_trees(repo, base_tree, final, head_tree)
             if conflicts:
                 if a.get("merge_rounds", 0) >= _max_hand_backs():
