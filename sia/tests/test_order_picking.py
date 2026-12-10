@@ -238,6 +238,14 @@ class Rehearsal2(unittest.TestCase):
 
 
 class Docs(unittest.TestCase):
+    def test_picking_work_hand_back_section_documents_note_with_drafts(self):
+        """“交回去的东西”一节要写明：交了草稿的那一轮 .sia/result.json 的 note 也会给决定方看。"""
+        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
+        section = text[text.index("### 交回去的东西"):]
+        self.assertTrue("交了草稿" in section or "交回了草稿" in section)
+        for needle in ("请批准", "1500", ".sia/result.json"):
+            self.assertIn(needle, section)
+
     def test_confidence_lists_exactly_the_satisfied_conditions(self):
         """bootstrap-acceptance.md 的“把握”一段列的“满足”，要和各条“现在”一栏对得上。"""
         import re
