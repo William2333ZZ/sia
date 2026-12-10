@@ -60,7 +60,6 @@ EMPTY_OUT_OF_SCOPE = "empty_out_of_scope"  # 选活来源的 out_of_scope 为空
 GOAL_TEXT_MISMATCH = "goal_text_mismatch"  # raw_request 没照抄 goal.md 那一条的原文
 REAL_ONLY_NOT_B28 = "real_only_not_b28"  # serves 指向“只能靠真实运行满足”的条件，但不是 B2.8
 NO_PICKED_REFERENCE = "no_picked_reference"  # 第二类单要抄进所取的攒着的工作项（references 里带 #编号）
-NO_PRIORITY = "no_priority"  # 第二类单要在 references 里写明所取工作项的优先级（p0/p1/p2）
 SECOND_CLASS_SERVES = "B2.8"
 BAD_FORMAT = "bad_format"
 
@@ -79,7 +78,6 @@ _GOAL_ITEM = re.compile(rf"goal\.md\s*(?:第\s*{_NUM}\s*节|附录)\s*第\s*{_NU
 _GOAL_ITEM_PARTS = re.compile(
     rf"goal\.md\s*(?P<where>第\s*(?P<sec>{_NUM})\s*节|附录)\s*第\s*(?P<nums>{_NUM}(?:\s*[、，,]\s*{_NUM})*)\s*条")
 _SERVES = re.compile(r"B\d+\.\d+")
-_PRIORITY_LEAD = re.compile(r"（p[012]）")  # 条目内容开头的优先级，如“（p1）#452 …”
 _CN = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
 
@@ -326,10 +324,6 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
                 if not any(isinstance(r, dict) and isinstance(r.get("ref"), str)
                            and re.fullmatch(r"#\d+", _norm_ref(r["ref"])) and _is_text(r.get("content")) for r in rl):
                     reasons.append(Reason(NO_PICKED_REFERENCE, "第二类单要抄进所取的攒着的工作项：references 里至少要有一条带 #编号 的引用（含标题和正文要点）"))
-                elif not any(isinstance(r, dict) and isinstance(r.get("ref"), str)
-                             and re.fullmatch(r"#\d+", _norm_ref(r["ref"])) and isinstance(r.get("content"), str)
-                             and _PRIORITY_LEAD.match(r["content"].strip()) for r in rl):
-                    reasons.append(Reason(NO_PRIORITY, "第二类单要写明所取工作项的优先级：references 里带 #编号 的条目，至少有一条内容以“（p0）”“（p1）”或“（p2）”开头"))
         oos = obj.get("out_of_scope")
         if not (isinstance(oos, list) and any(isinstance(x, str) and x.strip() for x in oos)):
             reasons.append(Reason(EMPTY_OUT_OF_SCOPE, "选活自提的单 out_of_scope 不能为空：写明不在本项内的是什么"))

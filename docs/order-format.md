@@ -47,7 +47,6 @@
 | `goal_text_mismatch` | 来源是 `picking`，`raw_request` 里“goal.md 第N节第M条”后面没有包含那一条的原文（去掉空白后比较；条目在 goal.md 里不存在也报）。“附录第M条”的原文是附录“### M.”的标题文字。 |
 | `real_only_not_b28` | 来源是 `picking`，`serves` 指向验收清单“只能靠真实运行满足的条件”一节列出的编号，但不是 `B2.8`（第二类单只认 B2.8）。 |
 | `no_picked_reference` | 来源是 `picking`，`serves` 是 `B2.8`（真实运行类条件），但 `references` 里没有带 `#编号` 的引用：第二类单要抄进所取的攒着的工作项。 |
-| `no_priority` | 来源是 `picking`，`serves` 是 `B2.8`，`references` 里有带 `#编号` 的引用，但没有一条的内容以“（p0）”“（p1）”或“（p2）”开头：第二类单要写明所取工作项的优先级。 |
 | `bad_format` | 字段缺失或类型不对。 |
 
 **`judge` 查不了的：** 对文档和决定的引用（如“按 docs/agents/decision-policy.md 规则 B 办”）有没有抄内容；验收条件是不是“可观察”。（`out_of_scope` 的非空、`serves`、goal.md 原文，选活来源的单现在都由 `judge` 查；来源是 requester 的 `out_of_scope` 格式上仍允许空。）这几条由写草稿的人（选活 Run）负责。

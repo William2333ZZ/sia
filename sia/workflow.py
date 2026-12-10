@@ -214,13 +214,6 @@ NOT_ADOPTED = """
 再用 git show <提交号>:路径 看基线里的文件；不要以审查副本的 HEAD 为准。"""
 
 
-# 只在通过收尾时追加：第二类单（选活自提、取自攒着的工作项）做成后，来源单一直开着，选活每轮都要重新核对。
-SOURCE_CLOSE = """
-如果任务单里写明“取自 #N”（来源单），请在变更说明或收尾的后续动作里列出一行：
-“这张单做成后可以关掉的来源单：#N（全部做成）/ #N 第 x 条（部分做成，剩下哪条）”。
-只列出来，关单本身由决定方做；任务单没写“取自 #N”就不用写。"""
-
-
 _REQUEST_HELP = {"skill": "{{\"skill\": \"技能名\", \"args\": \"...\"}}",
                  "file_issue": "{{\"file_issue\": {{\"title\": \"...\", \"body\": \"...\"}}}}",
                  "suggest_label": "{{\"suggest_label\": {{\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}}}"}
@@ -232,7 +225,7 @@ def _wrapup_prompt(verdict: str, ok: bool, defn=None) -> str:
         allowed = "、".join(_REQUEST_HELP[k] for k in defn.wrapup.requests) or "（无）"
         text = (f"判定已经做出：{verdict}。这一项到此收尾。收尾里这条 Line 只允许请求：" + allowed.format() +
                 "；没有要做的了就写 {\"done\": true}。")
-    return text + (SOURCE_CLOSE if ok else NOT_ADOPTED)
+    return text + ("" if ok else NOT_ADOPTED)
 
 
 def _finish(defn, ok: bool, verdict: str, last_role: str | None = None) -> dict:
