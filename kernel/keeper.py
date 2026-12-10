@@ -50,7 +50,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from kernel import (agents, filelock, gates, kernel_flow, launcher, order_drafts, picking, plan_usage, projects,
+from kernel import (agents, desks, filelock, gates, kernel_flow, launcher, order_drafts, picking, plan_usage, projects,
                     workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
@@ -791,12 +791,12 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path) ->
                      + (f"；它提过后续单：{'、'.join(f'#{n}' for n in sorted(filed[a['id']]))}" if a["id"] in filed else ""))
     lines += ["", "# 现在开着的工作项", ""]
     try:
-        issues = [i for i in workflow_host.channel(k).list_issues() if i["state"] == "open"]
+        issues = [i for i in desks.sia(k).gh.list_issues() if i["state"] == "open"]
     except ConfigError as e:
         issues, note = [], f"（读不到：GitHub 暂时连不上，{brief(str(e), 100)}。这一轮不要提议关单。）"
     else:
         note = "（没有。）"
-    approvals = workflow_host.Items(k.kernel_dir).load()
+    approvals = desks.sia(k).items.load()
     closed_before = set(st.get("closed") or [])
     never_closed = {(e.get("attempt"), e.get("issue")) for e in _events(k, ("settle_failed",))}
     for i in issues[:80]:
@@ -964,12 +964,12 @@ def check(k, cfg, p: dict) -> str:
         if not p["evidence"]:
             return "没有给依据（要写上哪几次 Run 做完了它）"
         try:  # 只在工作项的清单里找：PR 和工作项共用一套编号，PR 不在清单里
-            issue = next((i for i in workflow_host.channel(k).list_issues() if i["number"] == target), None)
+            issue = next((i for i in desks.sia(k).gh.list_issues() if i["number"] == target), None)
         except ConfigError as e:
             return f"GitHub 暂时连不上，核对不了 #{target}（{brief(str(e), 100)}）"
         if issue is None:
             return f"开着的工作项里没有 #{target}（它不存在、已经关了，或者是个 PR）"
-        problem = _issue_problem(issue, workflow_host.Items(k.kernel_dir).get(target), attempts,
+        problem = _issue_problem(issue, desks.sia(k).items.get(target), attempts,
                                  set(_load(k).get("closed") or []))
         if problem:
             return problem
@@ -1034,12 +1034,12 @@ def _order_live(k, item: dict) -> tuple[dict | None, str]:
     if n is None:
         return None, "内核读不出这张单对应的工作项编号"
     try:
-        issue = workflow_host.channel(k).get_issue(n)
+        issue = desks.sia(k).gh.get_issue(n)
     except ConfigError as e:
         return None, f"GitHub 暂时连不上，核对不了 #{n}（{brief(str(e), 100)}）"
     if issue is None or issue["state"] != "open":
         return None, f"#{n} 这张工作项不存在或已经关了"
-    if _project_of(issue.get("labels"), workflow_host.Items(k.kernel_dir).get(n)) is not None:
+    if _project_of(issue.get("labels"), desks.sia(k).items.get(n)) is not None:
         return None, f"#{n} 是外部项目的工作项（ADR-0025），项目的事都留给人"
     if screened_body(item.get("content", ""), n, issue["title"]) != issue["body"]:  # 标题和整份正文，逐字
         return None, (f"#{n} 在 GitHub 上的标题或正文，和待办里内核筛查过的那一份不一样了"
@@ -1074,7 +1074,7 @@ def perform(k, p: dict, round_id: str) -> str:
     elif action == "close_issue":
         runs = "、".join(p["evidence"])
         try:
-            workflow_host.channel(k).close(
+            desks.sia(k).gh.close(
                 target, f"看护 Agent（替决定方做例行事，第 {round_id} 轮）关掉了这张单。\n"
                         f"内核核对过的只有这些：{runs} 做的就是这张单，而且已经换上新版本。"
                         "单上的验收条件是不是都满足了，内核没有核对。\n"
@@ -1257,7 +1257,7 @@ def agreement(k, e: dict, later: dict) -> str:
     if action == "close_issue":
         if target not in later["issues"]:
             try:
-                later["issues"][target] = workflow_host.channel(k).get_issue(target)
+                later["issues"][target] = desks.sia(k).gh.get_issue(target)
             except ConfigError:
                 later["issues"][target] = "unknown"
         issue = later["issues"][target]

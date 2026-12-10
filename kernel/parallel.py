@@ -23,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import (agents, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking, publish,
+from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking, publish,
                     version_flow, workflow_host)
 from kernel.records import attempt_text
 
@@ -87,7 +87,7 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         kernels.reexec(k, target, "serve_start")
     try:
         cfg, _ = k._config()
-        gh, dm = workflow_host.channel(k), workflow_host.decision_maker(k)
+        gh, dm = desks.sia(k).gh, workflow_host.decision_maker(k)
         k._lock()
         k._preflight(cfg)
     except (limits.ConfigError, S.Refused) as e:
@@ -152,7 +152,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         k.record.event("workers_adopted", None, attempts=sorted(adopted))
     touched: list[str] = list(adopted)
     stopping = False
-    approvals = workflow_host.Items(k.kernel_dir).file
+    approvals = desks.sia(k).items.file
     next_look, seen_approvals, github_error = 0.0, None, ""
     idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
     config_stamp = _stamp(k.config_file)
@@ -236,7 +236,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
         look = time.monotonic() >= next_look
         if look:
             publish.flush(k)  # 之前连不上 GitHub 没发出去的，常驻时定时补发
-            workflow_host.catch_up(k)  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
+            workflow_host.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
             if gh is not None:
                 picking.catch_up(k, gh, dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
                 kernel_flow.catch_up(k, dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
@@ -297,7 +297,7 @@ def _pool(k, cfg, gh, dm, resume: list[str], resident: bool = False) -> tuple[in
             taken = {a["item"]["number"] for a in k._attempts() if a.get("item")
                      and (workflow_host.unfinished(a) or a["id"] in workers or a["id"] in adopted)}
             try:
-                item = workflow_host.next_item(k, gh, taken)
+                item = workflow_host.take_next(desks.sia(k, gh), taken)
             except limits.ConfigError as e:
                 # 重试几次仍连不上 GitHub（#39）：正在做的照常做完，过一会儿再试；一个都没在做时才停下。
                 if not workers and not adopted:
