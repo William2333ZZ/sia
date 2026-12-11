@@ -291,22 +291,45 @@ def line_not_echoed(a: dict, step) -> str:
     return f"这次 Run 走 Line {name}，SIA 的这一步没有带回它：这一版 SIA 可能还不认 Line。"
 
 
+class Unchanged(Exception):
+    """Raised inside `config(k)` to leave the Kernel config as it was; the message says why, in plain words."""
+
+
+@contextlib.contextmanager
+def config(k):
+    """Change the Kernel config: the block gets it fresh under its lock and changes it in place; it is written
+    back whole when the block ends and left untouched when the block raises. A config that does not read as a
+    JSON object is never overwritten (Unchanged)."""
+    def load() -> dict:
+        try:
+            raw = json.loads(k.real_config.read_text())
+        except (OSError, ValueError) as e:
+            raise Unchanged(f"内核配置读不出来（{brief(str(e), 200)}）") from None
+        if not isinstance(raw, dict):
+            raise Unchanged("内核配置不是一个 JSON 对象")
+        return raw
+    with filelock.rewriting(k.real_config, load, indent=2) as raw:
+        yield raw
+
+
 def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool, str]:
-    """决定方的 `sia project add`：写进内核配置（先写临时文件再改名）。"""
+    """决定方的 `sia project add`：写进内核配置。"""
     try:
         argv = shlex.split(check or "")
     except ValueError as e:
         return False, f"没有登记：检查命令写得不对（{e}）。"
-    raw = _raw(k)
-    projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
-    before = projects.get(name) if isinstance(projects.get(name), dict) else {}
-    projects[name] = {"repo": repo, "branch": branch, "check": argv,
-                      **{key: before[key] for key in ("queue", "goal") if key in before}}
-    _, problem = registry({"projects": projects})
-    if problem:
-        return False, f"没有登记：{problem}。"
-    raw["projects"] = projects
-    filelock.replace_text(k.config_file, json.dumps(raw, ensure_ascii=False, indent=2))
+    try:
+        with config(k) as raw:
+            projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
+            before = projects.get(name) if isinstance(projects.get(name), dict) else {}
+            projects[name] = {"repo": repo, "branch": branch, "check": argv,
+                              **{key: before[key] for key in ("queue", "goal") if key in before}}
+            _, problem = registry({"projects": projects})
+            if problem:
+                raise Unchanged(problem)
+            raw["projects"] = projects
+    except Unchanged as e:
+        return False, f"没有登记：{e}。"
     k.record.event("project_registered", None, project=name, repo=repo, branch=branch, check=argv)
     hint = _branch_hint(k, Project(name, repo, branch, tuple(argv)))
     return True, (f"已登记项目 {name}：{repo} 的 {branch} 分支，检查命令 `{shlex.join(argv)}`。"
@@ -320,45 +343,61 @@ def goal_of(k, name: str) -> str:
 
 def set_goal(k, name: str, goal: str) -> tuple[bool, str]:
     """决定方的 `sia project goal <名字> "<目标>"`。"""
-    raw = _raw(k)
-    reg, problem = registry(raw)
-    if problem or name not in reg:
-        return False, f"没有改：{problem or f'项目 {name} 没有登记（先 `sia project add`）'}。"
-    raw["projects"][name]["goal"] = goal.strip()
-    _, problem = registry(raw)
-    if problem:
-        return False, f"没有改：{problem}。"
-    filelock.replace_text(k.config_file, json.dumps(raw, ensure_ascii=False, indent=2))
+    try:
+        with config(k) as raw:
+            _registered_in(raw, name)
+            raw["projects"][name]["goal"] = goal.strip()
+            _, problem = registry(raw)
+            if problem:
+                raise Unchanged(problem)
+    except Unchanged as e:
+        return False, f"没有改：{e}。"
     k.record.event("project_goal_set", None, project=name, goal=goal.strip())
     return True, f"{name} 的目标记下了，分诊 Agent 判它的后续单时读这一段。"
 
 
 def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
     """决定方的 `sia project queue <名字> own|sia`：这个项目的单提在哪个仓库（ADR-0027）。"""
-    raw = _raw(k)
-    reg, problem = registry(raw)
+    reg, problem = registry(_raw(k))
     if problem or name not in reg:
         return False, f"没有改：{problem or f'项目 {name} 没有登记（先 `sia project add`）'}。"
     p = reg[name]
-    if queue == "own":
-        try:
-            seen = channel(k, p).visibility()
-        except (ConfigError, ValueError) as e:
-            return False, f"没有改：查不出 {p.repo} 是不是私有仓库、有没有开 issue（{brief(str(e), 200)}）。"
-        if not seen["private"]:
-            return False, f"没有改：{p.repo} 是公开仓库。内核会往单上写理由和你的答复，公开仓库里那是对外发布。"
-        if not seen["issues"]:
-            return False, f"没有改：{p.repo} 没有开 issue，请先在 GitHub 的仓库设置里打开。"
-        left = _still_in_sia(k, name)
-        if left:
-            return False, (f"没有改：SIA 仓库里还有 {name} 的活没了结：{'、'.join(left)}。两边都留着，同一件事会做两遍。\n"
-                           "正在做、停着的：等它做完，或用 `sia abandon <第几次>` 放弃。批准了还没做的：在 GitHub 上关掉 SIA 仓库的那张，"
-                           f"改完以后在 {p.repo} 照抄一张再批准。都了结了再改一次。")
-    raw["projects"][name]["queue"] = queue
-    filelock.replace_text(k.config_file, json.dumps(raw, ensure_ascii=False, indent=2))
+    if queue == "own" and (why := own_queue_problem(k, p)):
+        return False, f"没有改：{why}"
+    try:
+        with config(k) as raw:
+            _registered_in(raw, name)
+            raw["projects"][name]["queue"] = queue
+    except Unchanged as e:
+        return False, f"没有改：{e}。"
     k.record.event("project_queue_set", None, project=name, queue=queue)
     return True, (f"{name} 的单现在提在 {p.repo}，批准写 `sia approve {name}#编号`。" if queue == "own" else
                   f"{name} 的单现在提在 SIA 的仓库，加标签 {LABEL_PREFIX}{name}。{p.repo} 里的单不再派，批准记录留着。")
+
+
+def own_queue_problem(k, p: Project) -> str:
+    """Why p's Orders can't be filed in p's own repo now (ADR-0027); "" when they can."""
+    try:
+        seen = channel(k, p).visibility()
+    except (ConfigError, ValueError) as e:
+        return f"查不出 {p.repo} 是不是私有仓库、有没有开 issue（{brief(str(e), 200)}）。"
+    if not seen["private"]:
+        return f"{p.repo} 是公开仓库。内核会往单上写理由和你的答复，公开仓库里那是对外发布。"
+    if not seen["issues"]:
+        return f"{p.repo} 没有开 issue，请先在 GitHub 的仓库设置里打开。"
+    left = _still_in_sia(k, p.name)
+    if left:
+        return (f"SIA 仓库里还有 {p.name} 的活没了结：{'、'.join(left)}。两边都留着，同一件事会做两遍。\n"
+                "正在做、停着的：等它做完，或用 `sia abandon <第几次>` 放弃。批准了还没做的：在 GitHub 上关掉 SIA 仓库的那张，"
+                f"改完以后在 {p.repo} 照抄一张再批准。都了结了再改一次。")
+    return ""
+
+
+def _registered_in(raw: dict, name: str) -> None:
+    """Inside `config(k)`: the registry as it is now must be sound and hold `name`, else Unchanged."""
+    reg, problem = registry(raw)
+    if problem or name not in reg:
+        raise Unchanged(problem or f"项目 {name} 没有登记（先 `sia project add`）")
 
 
 def _still_in_sia(k, name: str) -> list[str]:
