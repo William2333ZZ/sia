@@ -158,13 +158,13 @@ CHECKLIST = {
         "tests": ("tests.test_gates",),
     },
     "kernel/picking.py": {
-        "prevents": "SIA 自己选的活要过内核的核对；五类敏感的草稿要人批；选活 Run 对实现区只读。",
+        "prevents": "SIA 自己选的活要过内核的核对；七类敏感的草稿要人批；选活 Run 对实现区只读。",
         "asks": ("草稿要不要人批的判断（order_drafts.sensitive）仍然在每张草稿上执行吗？",
                  "每天、每轮能自己批的数量上限还在吗？"),
         "tests": ("tests.test_picking",),
     },
     "kernel/order_drafts.py": {
-        "prevents": "草稿里字面涉及内核变更、放宽上限或权限、凭据、对外发布、删数据的，判成要人批准。",
+        "prevents": "草稿或单子里字面涉及内核变更、放宽上限或权限、凭据、对外发布、删数据、钱或账号、仓库可见性的，判成要人批准。",
         "asks": ("敏感词表和判断有没有变窄？",),
         "tests": ("tests.test_picking",),
     },

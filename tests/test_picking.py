@@ -305,8 +305,19 @@ class SensitiveByContent(unittest.TestCase):
                 ("把新版本推送到 GitHub 并打 tag", "对外发布"),
                 ("发布到 PyPI", "对外发布"),
                 ("清空旧的交付记录", "删数据"),
-                ("删除版本库里的旧版本", "删数据")):
+                ("删除版本库里的旧版本", "删数据"),
+                ("给 Claude 套餐付费升级", "钱或账号"),
+                ("注册一个新的 GitHub 账号", "钱或账号"),
+                ("pay the hosting invoice", "钱或账号"),
+                ("把 SIA 仓库改成公开", "仓库可见性"),
+                ("make the console repo public", "仓库可见性")):
             self.assertIn(kind, self.kinds(text), text)
+
+    def test_an_order_a_person_placed_is_screened_as_its_whole_text(self):
+        # 有人直接开的单没有草稿的分段：标题和正文整段按同一张词表筛（看护 Agent 批准 Order 时用，ADR-0032）。
+        self.assertEqual(order_drafts.screen("把 SIA 仓库改成公开\n让别人也能看。"), ["仓库可见性"])
+        self.assertEqual(order_drafts.screen("换 GitHub 令牌\n顺手付掉这个月的账单"), ["凭据", "钱或账号"])
+        self.assertEqual(order_drafts.screen("给 hello 命令加一个 --name 参数\n验收条件：hello --name x 输出 hi x。"), [])
 
     def test_an_ordinary_change_to_sias_own_code_is_not_sensitive(self):
         self.assertEqual(self.kinds("给 hello 命令加一个 --name 参数"), [])

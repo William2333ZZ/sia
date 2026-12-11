@@ -4,7 +4,8 @@
 
 草稿能不能派，不在这里判：那是运行版本里 `sia/order.py` 的事，内核在沙箱里运行它、只看退出码
 （kernel/picking.py）。这里判的是另一件事——这张单要不要人批准。决定方分诊规则 L 把五类事留给人：
-内核变更、放宽上限或权限、凭据、对外发布、删数据。内核按草稿里的文字判，不看草稿怎么说自己；
+内核变更、放宽上限或权限、凭据、对外发布、删数据；看护 Agent 批准 Order 之后（ADR-0032）又加了两类：
+钱或账号、仓库可见性。内核按单子里的文字判，不看单子怎么说自己；
 宁可多拦（多拦只是多让人看一眼），名单只在这一处。
 """
 
@@ -117,6 +118,10 @@ SENSITIVE = (
                  r"pull request|webhook|" + _word("pr", "tag", "remote")),
     ("删数据", r"删|清空|清除|清理|销毁|抹掉|移除|delete|remove|purge|wipe|truncate|erase|"
                + _word("rm", "drop")),
+    ("钱或账号", r"钱|付款|付费|支付|收费|扣费|购买|订阅|费用|价格|账单|信用卡|充值|退款|美元|账号|账户|"
+                 r"payment|billing|invoice|purchase|subscription|pricing|price|money|refund|credit card|dollar|"
+                 r"account|sign[ -]?up|" + _word("pay", "paid", "usd", "cost")),
+    ("仓库可见性", r"公开|私有|可见性|开源|visibility|open[ -]?source|" + _word("public", "private")),
 )
 INFERRED = "有推断出来、还没人确认的回答"
 
@@ -151,8 +156,12 @@ def sensitive(order: dict) -> list[str]:
     "不含什么"写的是不做的事，不看。来源是选活的（内核写上的，见 stamped），原话是 goal.md 某一条的照抄
     （运行版本的判据核对它确实等于原文），不是要做的事，也不看；来源是 Requester 的照旧连原话一起看。"""
     skip = {"out_of_scope"} | ({"raw_request"} if order.get(SOURCE_FIELD) == SOURCE else set())
-    text = "\n".join(t for key, v in order.items() if key not in skip for t in _texts(v))
-    kinds = [kind for kind, pattern in SENSITIVE if re.search(pattern, text, re.IGNORECASE)]
+    kinds = screen("\n".join(t for key, v in order.items() if key not in skip for t in _texts(v)))
     if any(q.get("status") == "inferred" for q in _dicts(order.get("qa"))):
         kinds.append(INFERRED)
     return kinds
+
+
+def screen(text: str) -> list[str]:
+    """一段文字涉及哪些必须由人批准的类别（大白话）。有人直接开的单（不是草稿）按标题和正文整段判。"""
+    return [kind for kind, pattern in SENSITIVE if re.search(pattern, text, re.IGNORECASE)]
