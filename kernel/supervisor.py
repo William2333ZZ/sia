@@ -126,7 +126,7 @@ class Kernel:
         # follow_last_good：派活进程和它起的进程读配置时，真的那份这会儿是坏的就读这一份（config_file）。
         self.follow_last_good, self._real_seen = False, (None, True)
         self.last_good_config = self.kernel_dir / "state" / "config-in-use.json"
-        self.state_dir = self.kernel_dir / "state" / "attempts"
+        self.state_dir = runs.state_dir(self.kernel_dir)
         self.stop_switch = self.kernel_dir / "state" / "stop"
         self.runs_dir = self.kernel_dir / "runs"
         self.record = Record(self.kernel_dir)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from kernel import filelock, limits
 from kernel.records import COST_BASIS
@@ -109,6 +110,11 @@ class Finished:
 
 class Refused(Exception):
     """命令被拒绝；str() 是给人看的大白话说明。"""
+
+
+def state_dir(kernel_dir: Path) -> Path:
+    """Where the Runs' records are: one `<id>.json` per Run. The handle keeps it as k.state_dir."""
+    return kernel_dir / "state" / "attempts"
 
 
 def pid_alive(pid: int | None) -> bool:

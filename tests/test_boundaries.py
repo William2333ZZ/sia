@@ -192,6 +192,13 @@ def runs_made_by_hand(path: Path) -> list[int]:
     return out
 
 
+def names_attempts_directory(path: Path) -> list[int]:
+    """Lines where a file joins the attempts directory into a path (`... / "attempts"`)."""
+    return [n.lineno for n in ast.walk(parse(path))
+            if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div)
+            and any(isinstance(x, ast.Constant) and isinstance(x.value, str) and "attempts" in x.value.split("/")
+                    for x in (n.left, n.right))]
+
 
 class KernelBoundary(unittest.TestCase):
     def test_kernel_never_imports_modifiable_code(self):
@@ -236,14 +243,20 @@ class StandardLibraryOnly(unittest.TestCase):
 
 
 class RunRecordOwner(unittest.TestCase):
-    """A Run's record has one owner, kernel/runs.py: it alone writes the lifecycle fields, and says what a status
-    means. Everyone else asks it."""
+    """A Run's record has one owner, kernel/runs.py: it alone writes the lifecycle fields, says what a status means,
+    and knows where the records are. Everyone else asks it."""
 
     def test_only_runs_writes_lifecycle_fields_or_compares_a_status(self):
         found = [x for p in sources(KERNEL) if p != RUNS for x in run_record_problems(p)]
         self.assertEqual(found, [], "\nA Run's status, stop_kind, plan_wait and supervisor_pid change only inside "
                                     "kernel/runs.py, and only it compares a status to a string. Each line above "
                                     "names the runs function to call instead.")
+
+    def test_only_runs_names_the_attempts_directory(self):
+        self.assertTrue(names_attempts_directory(RUNS), "kernel/runs.py should say where the Runs' records are")
+        found = [where(p, line) for p in sources(KERNEL) if p != RUNS for line in names_attempts_directory(p)]
+        self.assertEqual(found, [], "\nOnly kernel/runs.py knows where the Runs' records are: call "
+                                    "runs.state_dir(kernel_dir), or read and write Runs through k.runs.")
 
     def test_only_runs_makes_a_run(self):
         made = {str(p.relative_to(REPO)): runs_made_by_hand(p) for p in sources(KERNEL) if p != RUNS}

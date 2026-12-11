@@ -131,7 +131,7 @@ def progress(home) -> Progress:
 
     kernel_dir = _Path(home) / "kernel"
     attempts = []
-    state = kernel_dir / "state" / "attempts"
+    state = _runs.state_dir(kernel_dir)
     if state.is_dir():
         for f in sorted(state.glob("a-*.json")):
             try:
