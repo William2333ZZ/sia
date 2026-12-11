@@ -590,7 +590,7 @@ class Careful(Case):
 
     def test_the_instance_gets_no_shell_and_no_sub_agents(self):
         inst = launcher.Instance(launcher.KEEPER, Path("/tmp/x"), Path("/tmp/y"))
-        with mock.patch.object(launcher, "verify_plugin_copy"):
+        with mock.patch.object(launcher, "verify_plugin_copies"):
             argv = launcher.claude_argv(inst, "p", 1)
             other = launcher.claude_argv(launcher.Instance("reviewer", Path("/tmp/x"), Path("/tmp/y")), "p", 1)
         self.assertEqual(argv[argv.index("--allowedTools") + 1], "Read Write Glob Grep")

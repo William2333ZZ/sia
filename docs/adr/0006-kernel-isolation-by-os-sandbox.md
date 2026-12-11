@@ -169,10 +169,17 @@ SIA_LIVE=1 python3 -m unittest tests.test_isolation.T9_LiveClaude.test_6_new_env
 
 ### 技能副本：怎么建立、怎么校验
 
-- **位置**：`kernel/vendor/mattpocock-skills/`，随内核代码进版本库。实例写不了内核代码，所以副本只能经内核变更改动。
-- **内容**：从用户本机装好的插件 1.3.2 复制 `.claude-plugin/`、`skills/` 与 MIT 许可证 `LICENSE`，共 124 个文件、约 660KB。`node_modules`（约 23MB）、`scripts/`、更新记录等只供插件作者开发用，运行时不需要，不复制。副本里不允许有符号链接。
-- **校验**：`kernel/launcher.py` 登记 `PLUGIN_SHA256`（对每个文件的相对路径和内容做 sha256，按路径排序后合成）。每次生成 Claude Code 启动参数（`claude_argv`）前先校验，对不上就抛 `PluginCopyChanged` 并说明原因，不启动。
-- **换版本**：替换副本，用 `plugin_digest()` 算出新值写进 `PLUGIN_SHA256`，同步本节。用户升级自己装的插件不再影响 SIA。
+内核持有的插件副本登记在 `kernel/launcher.py` 的 `PLUGINS` 表里，一份一行：名字、副本位置、版本、校验值。表里每一份都按下面的规则持有、加载、校验和放行。
+
+| 名字 | 位置 | 版本 | 内容 |
+|---|---|---|---|
+| `mattpocock-skills` | `kernel/vendor/mattpocock-skills/` | 1.3.2 | 从用户本机装好的插件复制 `.claude-plugin/`、`skills/` 与 MIT 许可证 `LICENSE`，共 124 个文件、约 660KB。`node_modules`（约 23MB）、`scripts/`、更新记录等只供插件作者开发用，运行时不需要，不复制。 |
+| `pstack` | `kernel/vendor/pstack/` | 0.15.51 | Lauren Tan 的技能库（MIT 许可证）。从用户本机装好的插件复制 `.claude-plugin/`、`skills/`、`agents/`、`docs/harness/` 与 `LICENSE`，共 167 个文件、约 780KB。不复制 `docs/guide/`（使用指南和配图）、`README.md`、`.in_use`，也不复制 `skills/statechart/scripts/test/`（statechart 脚本自己的测试，约 4MB 测试数据，没有技能读它）。所以 `skills/poteto-help/SKILL.md` 里指向 `README.md` 和 `docs/guide/` 的链接在副本里打不开。 |
+
+- **位置**：副本随内核代码进版本库。实例写不了内核代码，所以副本只能经内核变更改动。副本里不允许有符号链接。
+- **加载**：每次启动 Claude Code，表里每一份都作为一个 `--plugin-dir` 传入。
+- **校验**：每一份登记一个 `sha256`（对每个文件的相对路径和内容做 sha256，按路径排序后合成）。每次生成 Claude Code 启动参数（`claude_argv`）前逐份校验。任何一份对不上，就抛 `PluginCopyChanged`，说明是哪一份（名字、版本、位置）被改动过，不启动。
+- **换版本、加一份**：替换或放入副本，用 `plugin_digest()` 算出校验值写进 `PLUGINS`，同步本节和下文的放行清单。用户升级自己装的插件不影响 SIA。
 
 ### 会话恢复时保留什么
 
@@ -184,7 +191,7 @@ SIA_LIVE=1 python3 -m unittest tests.test_isolation.T9_LiveClaude.test_6_new_env
 
 新增：
 
-1. **内核插件副本 `kernel/vendor/mattpocock-skills`（只读，整个目录）**。理由：技能文件在这里，不能读就加载不了。风险：内容是公开发布的插件文本，不含用户数据；实例能看到这一个目录，内核代码其余部分（包括它的上级目录）仍列不出、读不到（实测）。实例改不了它，内核每次启动前校验它。
+1. **内核插件副本（`PLUGINS` 里的每一份各放一条：`kernel/vendor/mattpocock-skills`，以及后来加入的 `kernel/vendor/pstack`；只读，各自整个目录）**。理由：技能文件在这里，不能读就加载不了。风险：内容是公开发布的插件文本，不含用户数据；实例能看到这几个目录，内核代码其余部分（包括它们的上级目录）仍列不出、读不到（实测）。实例改不了它们，内核每次启动前逐份校验。pstack 里还带脚本（例如 statechart、watch-pr），实例能在沙箱里运行，受的约束和实例自己写的脚本一样。
 2. **`~/.config/gh` 目录本身（只读，只是目录项）**。理由：gh 要能看到自己的配置目录。风险：实例能看到里面有哪些文件名。
 3. **`~/.config/gh/hosts.yml`、`~/.config/gh/config.yml`（只读，两个文件）**。理由：gh 从 `hosts.yml` 得知登录的是哪个账号、再去钥匙串取令牌；`config.yml` 是 gh 的一般设置。实例的 HOME 是假主目录，所以经环境变量 `GH_CONFIG_DIR` 指过去。风险：本机这两个文件里没有令牌（令牌在钥匙串里），但配合已保留的钥匙串放行，**实例持有用户完整的 GitHub 登录**，权限范围是 `gist`、`read:org`、`repo`、`workflow`，能读写用户账号下所有仓库（不只是 sia），也能改 GitHub Actions 工作流；约束只有给实例的指令和事后记录（ADR-0010 已接受）。两个文件不可写、目录里不能新建文件（实测）。
 

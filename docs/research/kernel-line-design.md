@@ -92,7 +92,7 @@
 |---|---|---|
 | 这条 Line 自己的关口 | `kernel/kernel_line.py`（新）、`.github/CODEOWNERS`、`.github/` 下全部 | `ALLOW`、`FROZEN`、核对批准的函数 |
 | 什么算 Kernel 文件 | `kernel/ownership.py`、`kernel/boundaries.py` | `KERNEL_DIRS`、`KERNEL_VISIBLE`、`is_kernel()`、`problems()` |
-| 沙箱与写隔离 | `kernel/launcher.py`、`kernel/agents.py`、`kernel/own_commands.py`、`kernel/workflow_host.py`、`kernel/vendor/` | `build_profile()`、`READ_ALLOWLIST`、`NETWORK_ALLOWLIST`、`MACH_SERVICES_ALLOWLIST`、`build_env()`、`PLUGIN_SHA256` |
+| 沙箱与写隔离 | `kernel/launcher.py`、`kernel/agents.py`、`kernel/own_commands.py`、`kernel/workflow_host.py`、`kernel/vendor/` | `build_profile()`、`READ_ALLOWLIST`、`NETWORK_ALLOWLIST`、`MACH_SERVICES_ALLOWLIST`、`build_env()`、`PLUGINS` |
 | 每 Run 上限与计费 | `kernel/limits.py`、`kernel/plan_usage.py`、`kernel/supervisor.py`、`kernel/parallel.py` | `limits.load()`、`REQUIRED`、`_run_process()` |
 | 停机开关 | `kernel/supervisor.py`、看护程序 | `Kernel.stop()`、`stop_switch` |
 | 换版本与回滚 | `kernel/versions.py`、`kernel/version_flow.py`、`kernel/candidate_checks.py`、`kernel/self_check.py`、`kernel/merge.py` | `_verify()`、`rollback()`、`CHECK_COMMAND` |

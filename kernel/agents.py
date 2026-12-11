@@ -240,18 +240,19 @@ def login_failed(outcome: CallOutcome) -> bool:
 
 # 编排协议里只对 Claude Code 成立的写法，Codex 实例的提示里转换掉（#95 第 4 条）。
 SKILL_PREFIX = "/mattpocock-skills:"
+MATTPOCOCK_SKILLS = launcher.PLUGINS["mattpocock-skills"].copy / "skills"
 CODEX_PREAMBLE = (
     "（内核说明：你是 Codex。下面的说明原本也写给 Claude Code，有两处要按你的情况理解："
     "提到 Agent 工具、子智能体时，你没有这个工具，就自己把那几件事依次做完；"
     "提到用斜杠命令 /mattpocock-skills:<技能名> 启动技能时，意思是去读那个技能的说明文件，照着做。"
-    f"技能说明都在 {launcher.PLUGIN_COPY / 'skills'} 下的 <分类>/<技能名>/SKILL.md，只读。）\n\n")
+    f"技能说明都在 {MATTPOCOCK_SKILLS} 下的 <分类>/<技能名>/SKILL.md，只读。）\n\n")
 
 
 OPENCODE_PREAMBLE = (
     "（内核说明：你是 OpenCode。下面的说明原本也写给 Claude Code，有两处要按你的情况理解："
     "提到 Agent 工具、子智能体时，用你自己的 task 工具；"
     "提到用斜杠命令 /mattpocock-skills:<技能名> 启动技能时，意思是去读那个技能的说明文件，照着做。"
-    f"技能说明都在 {launcher.PLUGIN_COPY / 'skills'} 下的 <分类>/<技能名>/SKILL.md，只读。）\n\n")
+    f"技能说明都在 {MATTPOCOCK_SKILLS} 下的 <分类>/<技能名>/SKILL.md，只读。）\n\n")
 
 
 def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> str:
@@ -259,7 +260,7 @@ def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> 
     if prompt.startswith(SKILL_PREFIX):
         rest = prompt[len(SKILL_PREFIX):].split(None, 1)
         skill, args = (rest[0], rest[1] if len(rest) > 1 else "") if rest else ("", "")
-        found = sorted(launcher.PLUGIN_COPY.glob(f"skills/*/{skill}/SKILL.md")) if skill else []
+        found = sorted(MATTPOCOCK_SKILLS.glob(f"*/{skill}/SKILL.md")) if skill else []
         if found:
             prompt = (f"请使用技能 {skill}：先完整读一遍 {found[0]}，照它做（它提到的其他文件在同一目录 "
                       f"{found[0].parent} 下）。\n技能的参数：{args}").rstrip()
@@ -414,7 +415,7 @@ def opencode_problem(settings: OpenCode, read: tuple[Path, ...], sia_home: Path)
     if not all(any(x == p or x in p.parents for x in seen) for p in (settings.binary, real)):
         return f"OpenCode 程序 {settings.binary} 在沙箱里看不见：请把它所在的目录写进内核配置的 sandbox_read"
     key = settings.key_file
-    visible = [*seen, *launcher.python_roots(), launcher.PLUGIN_COPY]
+    visible = [*seen, *launcher.python_roots(), *(plugin.copy for plugin in launcher.PLUGINS.values())]
     in_home = sia_home in key.parents and sia_home / "kernel" not in key.parents
     if os.path.realpath(key) != str(key) or in_home or any(x == key or x in key.parents for x in visible):
         return (f"模型密钥文件 {key} 放的地方不对：不能经过符号链接，也不能在智能体读得到的目录里"

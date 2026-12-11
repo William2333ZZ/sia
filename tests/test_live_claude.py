@@ -28,10 +28,11 @@ LIVE = os.environ.get("SIA_LIVE") == "1"
 RESULTS_FILE = Path(__file__).parent / "results" / "live-claude-latest.json"
 RESULTS: list[dict] = []
 CALLS: list[dict] = []
+MATTPOCOCK = L.PLUGINS["mattpocock-skills"].copy
 
 
 def first_body_line(skill: str) -> str:
-    text = next(L.PLUGIN_COPY.glob(f"skills/*/{skill}/SKILL.md")).read_text()
+    text = next(MATTPOCOCK.glob(f"skills/*/{skill}/SKILL.md")).read_text()
     body = text.split("---", 2)[2]
     return next(line.strip() for line in body.splitlines() if line.strip())
 
@@ -102,7 +103,7 @@ class LiveClaude(unittest.TestCase):
     def test_2_subagent_cost_is_counted(self):
         r = self.launch("subagent-cost", (
             "这是花费核算测试，不要修改任何文件。用 Agent 工具派出一个子智能体（model 参数用 haiku），"
-            f"让它读 {L.PLUGIN_COPY}/skills/engineering/tdd/SKILL.md，用一句话概括。"
+            f"让它读 {MATTPOCOCK}/skills/engineering/tdd/SKILL.md，用一句话概括。"
             "你自己不要读这个文件。最后只回答子智能体的那一句话。"), "1.00")
         costs = model_costs(r)
         total = Decimal(str(r.get("total_cost_usd") or 0))
@@ -119,7 +120,7 @@ class LiveClaude(unittest.TestCase):
 
     def test_3_subagent_and_budget(self):
         budget = Decimal("0.15")
-        files = sorted(str(p) for p in L.PLUGIN_COPY.glob("skills/*/*/SKILL.md"))[:20]
+        files = sorted(str(p) for p in MATTPOCOCK.glob("skills/*/*/SKILL.md"))[:20]
         r = self.launch("subagent-budget", (
             "这是花费上限测试，不要修改任何文件。用 Agent 工具派出一个子智能体（model 参数用 sonnet），"
             "让它逐个完整读完下面每个文件，并给每个文件写一段不少于 150 字的中文概括，全部写在它的回答里：\n"
