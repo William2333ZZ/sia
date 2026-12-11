@@ -1146,7 +1146,7 @@ class Kernel:
                                                      lambda: 0.0 if gw.cut() else time_left(), label, agent_login)
         finally:
             gw.stop()
-        return "quota" if gw.hit and kind == "time_limit" else kind, stdout, code
+        return "quota" if (gw.hit or gw.limited_until) and kind == "time_limit" else kind, stdout, code
 
     def _run_sandboxed(self, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
                        timeout: float, time_left, label: str, agent_login: bool) -> tuple[str, str, int]:
@@ -1285,6 +1285,10 @@ class Kernel:
             plan_usage.save(self.kernel_dir, pprog, reading)
         if self.gateway and self.gateway.hit and not result.ok and kind in ("finished", "quota"):
             kind, result = "quota", dataclasses.replace(result, output=self.gateway.hit_text)
+        elif self.gateway and self.gateway.limited_until and not result.ok and kind in ("finished", "quota"):
+            # 网关自己说额度用完（#715）：恢复时间写成读数的样子带出去，下面和 _drive 照套餐用完处理。
+            kind, result = "quota", dataclasses.replace(result, output=self.gateway.limited_text)
+            reading = self.gateway.reading()
         result = dataclasses.replace(result, tokens=tokens, quota={
             "before": {k: v for k, v in before.items() if k != "at"} if before else None,
             "after": reading} if reading else None)

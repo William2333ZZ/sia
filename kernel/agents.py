@@ -596,6 +596,76 @@ def tomorrow() -> float:
     return datetime(day.year, day.month, day.day).timestamp()
 
 
+# 网关自己说额度用完（#715）：它对每个请求回 HTTP 429，OpenCode 不报错、一直重试，直到单次调用超时。
+# 连着这么多次 429、中间没有一次答应，就按额度用完处理。偶尔一两次限速，OpenCode 自己重试就过去了，不算。
+GATEWAY_REFUSALS = 5
+# 回应里读不出恢复时间时等多久再试。依据：和另外两家报额度用完又没有读数时一样（plan_usage.RETRY_SECONDS，
+# 15 分钟）；到点还是用完的，试几个请求就会再停下等，不费什么。
+GATEWAY_WAIT_SECONDS = 15 * 60
+# 读出来的恢复时间只认这个范围里的（离现在多少秒）：太近的（按秒限速的那种）拉到下限，太远的、已经过去的当没读出来。
+GATEWAY_WAIT_RANGE = (60, 7 * 24 * 3600)
+
+
+def _moment(raw, now: float) -> float | None:
+    """一个写着时间的值换成时间戳。认：还要等的秒数、Unix 秒或毫秒、“6m0s”这样的写法、ISO 时间、HTTP 日期
+    （后两种没写时区的按 UTC）。认不出是 None。"""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None
+    text = str(raw).strip()[:64]
+    try:
+        n = float(text)
+    except ValueError:
+        n = None
+    if n is not None:
+        if not 0 < n < 1e14:
+            return None
+        return n / 1000 if n > 1e11 else n if n > 1e9 else now + n
+    span = re.fullmatch(r"(?:(\d{1,3})h)?(?:(\d{1,3})m(?!s))?(?:(\d{1,5}(?:\.\d{1,3})?)s)?(?:(\d{1,6})ms)?", text)
+    if span and any(span.groups()):
+        h, m, s, ms = (float(x or 0) for x in span.groups())
+        return now + h * 3600 + m * 60 + s + ms / 1000
+    try:
+        t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            t = datetime.strptime(text, "%a, %d %b %Y %H:%M:%S GMT")
+        except ValueError:
+            return None
+    try:
+        return t.timestamp() if t.tzinfo else (t - datetime(1970, 1, 1)).total_seconds()
+    except (ValueError, OverflowError):
+        return None
+
+
+def reset_time(headers: dict, body: bytes, now: float) -> float | None:
+    """网关一条 429 回应里写的恢复时间（时间戳）；读不出是 None。看名字里带 reset、retry 的响应头
+    （Retry-After 在内）、正文 JSON 里这样的键、正文里的 ISO 时间；有几个取最晚的。只返回这个数，原话不带出去。"""
+    named = r"(?i)reset|retry"
+    found = [_moment(v, now) for k, v in headers.items() if re.search(named, str(k))]
+    text = body.decode("utf-8", "replace")
+    try:
+        todo = [json.loads(text)]
+    except (ValueError, RecursionError):
+        todo = []
+    for _ in range(200):
+        if not todo:
+            break
+        node = todo.pop()
+        if isinstance(node, list):
+            todo += node[:20]
+        elif isinstance(node, dict):
+            for k, v in list(node.items())[:50]:
+                if isinstance(v, (dict, list)):
+                    todo.append(v)
+                elif re.search(named, str(k)):
+                    found.append(_moment(v, now))
+    iso = r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:\.\d{1,6})?(?:Z|[+-]\d\d:?\d\d)?"
+    found += [_moment(x, now) for x in re.findall(iso, text)[:5]]
+    soonest, latest = GATEWAY_WAIT_RANGE
+    good = [t for t in found if t is not None and now < t <= now + latest]
+    return max(*good, now + soonest) if good else None
+
+
 def usage_of(data) -> dict | None:
     """网关一条响应（或流里的一条）报的用量，换成内核的记法；没有就是 None。"""
     if not isinstance(data, dict):
@@ -698,6 +768,10 @@ class Gateway:
         self.ledger.used(run)  # 记录坏了在起程序之前就说
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "reasoning": 0}
         self.hit, self.hit_text, self.hit_at = "", "", 0.0
+        # 网关自己说额度用完（#715），和 hit 分开记：hit 是内核数的词元上限，这个是网关说的，恢复时间也由它给。
+        # refusals：网关连着回了几次 429；limited_until 不是 0 就按额度用完处理，它是恢复时间（时间戳）；
+        # limited_text：大白话，只有状态码和时间，没有网关的原话。
+        self.refusals, self.limited_until, self.limited_text = 0, 0.0, ""
         self.closed, self.server = False, None
         self._lock, self._idle = threading.Lock(), threading.Condition()
         self._busy, self._conns = 0, set()
@@ -710,6 +784,8 @@ class Gateway:
             return _refusal(403, "SIA 只转发 POST /responses 和 POST /chat/completions")
         if self._over():
             return _refusal(429, self.hit_text)
+        if self.limited_until:
+            return _refusal(429, self.limited_text)
         headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "*/*",
                    "Accept-Encoding": "identity", "User-Agent": "sia"}
         try:
@@ -719,6 +795,10 @@ class Gateway:
                 self._charge(_estimate(len(body), 0))  # 已经发出去了，可能算了钱：宁可多算
             return _refusal(502, f"连不上模型网关（{type(e).__name__}）")
         got = {k.lower(): v for k, v in got.items()}
+        if status == 429:
+            chunks = self._refused(got, chunks)
+        elif status < 300:
+            self.refusals = 0
         if 300 <= status < 400 or got.get("content-encoding", "identity").lower() != "identity":
             return _refusal(502, "模型网关的答复 SIA 不转（转去了别处，或者压缩过）")
         kind = got.get("content-type", "application/json").replace(self.key, "[key]")
@@ -767,9 +847,40 @@ class Gateway:
             except (ConfigError, OSError) as e:
                 self._mark("per_day", f"记不下用了多少词元（{e}）")
 
+    def _refused(self, got: dict, chunks):
+        """网关回了 429：数一次，连着 GATEWAY_REFUSALS 次就按额度用完，之后的请求不再往上发。
+        正文只在这里看开头一段（64K）找恢复时间，不留下、不进记录；照旧原样转回给程序。"""
+        head = b""
+        for chunk in chunks:
+            head += chunk
+            if len(head) >= 65536:
+                break
+        now = time.time()
+        said = reset_time(got, head, now)
+        with self._lock:
+            self.refusals += 1
+            if self.refusals >= GATEWAY_REFUSALS and not self.limited_until:
+                until = said or now + GATEWAY_WAIT_SECONDS
+                when = datetime.fromtimestamp(until).astimezone().strftime("%m月%d日 %H:%M")
+                tail = f"它给的恢复时间是 {when}" if said else f"它没说什么时候恢复，内核先等到 {when} 再试"
+                self.limited_text = f"模型网关连着 {self.refusals} 次回 HTTP 429（额度用完或被限速），{tail}。"
+                self.limited_until, self.hit_at = until, time.monotonic()
+
+        def passed_on():
+            yield head
+            yield from chunks
+        return passed_on()
+
     def cut(self) -> bool:
-        """到顶有一会儿了，该结束这次调用了。"""
-        return bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS
+        """到顶（或网关说额度用完）有一会儿了，该结束这次调用了。"""
+        return bool(self.hit or self.limited_until) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS
+
+    def reading(self) -> dict | None:
+        """网关说额度用完时，写成套餐读数的样子（plan_usage）：总控按里面的重置时间定什么时候续做。"""
+        if not self.limited_until:
+            return None
+        until = int(self.limited_until)
+        return {"status": "rejected", "resets_at": until, "windows": {"gateway": {"used_percent": 100.0, "resets_at": until}}}
 
     # ---- 套接字这一头
 
