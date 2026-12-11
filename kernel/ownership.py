@@ -59,6 +59,8 @@ KERNEL_VISIBLE = (
     "docs/research/codex-measurements.md",
     "docs/research/plan-usage-measurements.md",
     "docs/research/kernel-line-design.md",
+    # 仓库首页和“怎样搭自己的 Line”：讲的是 Kernel 的命令、配置和校验规则，跟着 Kernel 走。
+    "README.md", "docs/build-your-own-line.md",
     # 仓库的 git 忽略规则：实例在实现区里自己用 git 时也照它办（内核建基线和审查副本用强制添加，不受它影响）。
     ".gitignore",
 )
