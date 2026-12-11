@@ -4,7 +4,7 @@
 
 ## 字段
 
-一份 Order 是一个 JSON 对象，下面九个字段都必须出现（可以是空的），另有两个可选的 `source`、`serves`，不能有别的字段。
+一份 Order 是一个 JSON 对象，下面九个字段都必须出现（可以是空的），另有三个可选的 `source`、`serves`、`labels`，不能有别的字段。
 
 | 字段 | 内容 |
 | --- | --- |
@@ -18,6 +18,7 @@
 | `references` | 引用的别的工作项 `[{ref, content}]`，`content` 是抄进来的内容。 |
 | `status` | `draft`、`ready` 或 `blocked`。选活 Run 只能写 `draft`。 |
 | `source`（可选） | 来源：`requester`（有 Requester 的需求，缺省）或 `picking`（选活 Run 自提）。来源是 `picking` 时，`raw_request` 固定写成“选活 Run 自提：goal.md 第三节第 2 条”（格式固定为“第N节第M条”或“附录第M条”，紧跟在 goal.md 后）并照抄那一条原文，`judge` 检查这个格式。 |
+| `labels`（可选） | 给草稿带的标签，目前只许 `["kernel-line"]`（#676）：这张单由 Kernel Line 做，仍要决定方批准才派。选活提这类单的规矩见 [picking-work.md](agents/picking-work.md) 第 11 条。 |
 | `serves`（可选；选活来源必填） | 这张单让 [验收清单](bootstrap-acceptance.md) 里哪个条件变化，一个编号，如 `B2.3`。`judge` 核对编号存在、未作废。与 `raw_request` 里的 goal.md 条号各管各的：条号说属于四条里的哪一条，`serves` 说让哪个条件变化。 |
 
 `order.load(路径)` 从文件读出，缺字段、类型不对时报 `OrderError` 并列出缺什么；`order.check_format(对象)` 只返回问题列表。
@@ -39,6 +40,7 @@
 | `thin_acceptance` | `acceptance` 里有一条少于 6 个字。只挡最明显的空话；“做得好”这类够长但不可观察的，`judge` 判断不了。 |
 | `placeholder_reference` | `references` 里某项的 `content` 少于 10 个字，像占位（“略”“同上”）。 |
 | `status_blocked` | `status` 是 `blocked`：草稿自己标明被卡住了。 |
+| `kernel_names_file` | 来源是 `picking` 且 `labels` 含 `kernel-line`，但 `deliverable` 或 `acceptance` 写了文件路径（如 `kernel/x.py`）：选活读不到 Kernel 代码，这类草稿只写行为和可观察的验收。 |
 | `picking_not_draft` | 来源是 `picking` 却写了 `ready`。 |
 | `no_goal_ref` | 来源是 `picking`，但 `raw_request` 没有 goal.md 的节/条号。 |
 | `no_serves` | 来源是 `picking`，但没写 `serves`，或写的编号在 `docs/bootstrap-acceptance.md` 里不存在。 |
