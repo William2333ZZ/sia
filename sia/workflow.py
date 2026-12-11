@@ -335,8 +335,13 @@ KERNEL_LINE_SHAPE_RULE = f"""\
 # 任务单 #677：KERNEL_LINE_* 常量是 Kernel 这条线的说明，test_target 放行它们；别处仍不许写死测试框架名
 KERNEL_LINE_MUST_RUN = "python3 -m unittest tests.test_boundaries tests.test_seed_project tests.test_kernel_line"
 KERNEL_LINE_MUST_RUN_RULE = f"""\
-必跑的三组测试：动手方交之前、把关方审查时，除了相关测试，必须再跑 {KERNEL_LINE_MUST_RUN}（都很快），把结果写进说明。
-这三组不在“只跑相关测试”的范围里省掉：换上前的全量检查会跑它们，没过整个候选被拒。"""
+必跑的三组测试：动手方交之前、把关方审查时，除了相关测试，必须再跑 {KERNEL_LINE_MUST_RUN}，把结果写进说明。
+这三组不在“只跑相关测试”的范围里省掉：换上前的全量检查会跑它们，没过整个候选被拒。
+有两类失败是实例环境造成的，和被审查的改动无关：
+1. 实例自己已经在沙箱里，起不了下一层沙箱；这三组里要起沙箱的测试（主要在 tests.test_seed_project）会失败，认法是失败信息里带“退出码 71”。
+2. tests.test_seed_project 的 OneOwnerPerPath 在审查副本里报多出来的只有 .sia-kernel.json 时，同样是环境原因。
+怎么办：这两类失败在说明里单列为“本环境跑不了”并写条数，不用为了分辨去基线上重跑，把关方不因它们判不通过。
+不属于这两类的失败照旧算数，要查清。"""
 KERNEL_LINE_ENV_RULE = """\
 新加的测试会在换上前的检查环境里被再跑一遍：外层沙箱，只能写一次性目录、不能联网、不能起实例、不能按进程组杀进程、不是 root。
 被跳过的新测试不算通过。所以新加的测试不许依赖 root、真实登录、网络、固定的系统目录归属；要测这类条件，就替换掉读它的那个调用。"""
