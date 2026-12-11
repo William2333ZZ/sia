@@ -23,13 +23,15 @@ from kernel.limits import ConfigError
 from tests.test_orchestration import LIMITS, REPO
 from tests.test_parallel import Home as ParallelHome, impl_writes
 
-CODE: Path  # 带着 order.py 的 sia/（setUpModule 里拼出来）
+CODE: Path  # sia/ with order.py; the classes that use it build it in setUpClass with with_code
 
 
-def setUpModule() -> None:
+def with_code(cls) -> None:
+    """Build the sia/ with order.py into CODE for this class; it goes when the class is done. A class fixture, not a
+    module one, so bin/test can spread the classes of a module over its workers."""
     global CODE
     root = Path(tempfile.mkdtemp(prefix="sia-picking-code-"))
-    unittest.addModuleCleanup(shutil.rmtree, root, ignore_errors=True)
+    cls.addClassCleanup(shutil.rmtree, root, ignore_errors=True)
     CODE = root / "sia"
     shutil.copytree(REPO / "sia", CODE, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(REPO / "tests" / "fixtures" / "order_checker" / "order.py", CODE / "order.py")
@@ -91,6 +93,11 @@ class Home(ParallelHome):
 
 
 class Case(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        with_code(cls)
+
     def setUp(self) -> None:
         self.home = Home()
         self.addCleanup(self.home.cleanup)
