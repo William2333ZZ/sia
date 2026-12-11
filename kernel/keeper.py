@@ -141,12 +141,8 @@ def _load(k) -> dict:
 
 
 def _update(k, change) -> dict:
-    f = _state_file(k)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with filelock.hold(f.with_suffix(".lock")):
-        st = _load(k)
+    with filelock.rewriting(_state_file(k), lambda: _load(k), indent=1) as st:
         change(st)
-        filelock.replace_text(f, json.dumps(st, ensure_ascii=False, indent=1))
     return st
 
 
@@ -532,12 +528,9 @@ class Watch:
 
     def _start(self, seen: Look, busy) -> None:
         k = self.k
-        f = _state_file(k)
-        f.parent.mkdir(parents=True, exist_ok=True)
         # 这一轮的进程一起来就等这把锁：先起进程，再把它连同进程号、起的时刻一次记下，然后才放手。
         # 中途派活进程没了：状态里没有这一轮，它自己会发现并退出（round_main），不会留下一条没有进程号的记录。
-        with filelock.hold(f.with_suffix(".lock")):
-            st = _load(k)
+        with filelock.rewriting(_state_file(k), lambda: _load(k), indent=1) as st:
             n = st.get("next", 1)
             round_id = f"k-{n:04d}"
             log_dir = k.runs_dir / KIND / round_id
@@ -551,7 +544,6 @@ class Watch:
                       running={"round": round_id, "started": now(), "started_at": time.time(), "things": seen.things,
                                "pid": proc.pid, "born": born})
             self.in_flight, self.pid, self.known = True, proc.pid, (round_id, proc.pid, born)
-            filelock.replace_text(f, json.dumps(st, ensure_ascii=False, indent=1))
 
     def _wind_down(self) -> str:
         k = self.k

@@ -1456,22 +1456,18 @@ def _put(desk: desks.Desk, attempt: str | None, op: str, n: int, **what) -> None
 
 
 def todo_add(desk: desks.Desk, entry: dict, error: Exception) -> None:
-    f = desk.todo_file
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with filelock.hold(f.with_suffix(".lock")):
-        filelock.replace_text(f, json.dumps(todo_list(desk) + [{**entry, "error": brief(str(error), 300)}],
-                                            ensure_ascii=False))
+    with filelock.rewriting(desk.todo_file, lambda: todo_list(desk)) as todo:
+        todo.append({**entry, "error": brief(str(error), 300)})
     desk.k.record.event("github_todo_added", entry.get("attempt"), **{x: y for x, y in entry.items() if x != "attempt"})
 
 
 def catch_up(desk: desks.Desk) -> int:
     """把待补做清单里的 GitHub 写操作再做一遍，做成的拿掉。返回还剩几件。派活进程每一轮调用。"""
-    f = desk.todo_file
     if not todo_list(desk):
         return 0
-    with filelock.hold(f.with_suffix(".lock")):
+    with filelock.rewriting(desk.todo_file, lambda: todo_list(desk)) as todo:
         left = []
-        for t in todo_list(desk):
+        for t in todo:
             n = desk.number(t)
             try:
                 gh = desk.gh
@@ -1486,7 +1482,7 @@ def catch_up(desk: desks.Desk) -> int:
                 left.append({**t, "error": brief(str(e), 300)})
                 continue
             desk.k.record.event("github_todo_done", t.get("attempt"), op=t["op"], **desk.ref(n))
-        filelock.replace_text(f, json.dumps(left, ensure_ascii=False))
+        todo[:] = left
     return len(left)
 
 

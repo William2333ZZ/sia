@@ -745,14 +745,11 @@ def _remembered(k) -> dict:
 
 
 def _remember(k, check: RemoteCheck, result: RemoteResult) -> None:
-    f = _remote_file(k)
-    with filelock.hold(f.with_suffix(".lock")):
-        data = _remembered(k)
+    with filelock.rewriting(_remote_file(k), lambda: _remembered(k)) as data:
         if result.kind == PASSED:
             mark = f"{check.key}:{result.tree}"
             data["passed"] = [x for x in data["passed"] if x != mark][-199:] + [mark]
         data["last"][check.name] = {"result": result.kind, "why": result.why, "tree": result.tree[:12], "at": now()}
-        filelock.replace_text(f, json.dumps(data, ensure_ascii=False))
 
 
 def remote_status(k) -> str:

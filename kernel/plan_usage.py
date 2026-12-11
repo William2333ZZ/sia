@@ -189,12 +189,8 @@ def latest(kernel_dir: Path) -> dict[str, dict]:
 
 
 def save(kernel_dir: Path, program: str, reading: dict) -> None:
-    f = _file(kernel_dir)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with filelock.hold(f.with_suffix(".lock")):
-        data = latest(kernel_dir)
+    with filelock.rewriting(_file(kernel_dir), lambda: latest(kernel_dir)) as data:
         data[program] = {**reading, "at": int(time.time())}
-        filelock.replace_text(f, json.dumps(data, ensure_ascii=False))
 
 
 def now_windows(reading: dict | None, at: float | None = None) -> dict[str, dict]:

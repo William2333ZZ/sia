@@ -1003,12 +1003,6 @@ def _new_test_problems(rel: str, tree: ast.Module) -> list[str]:
     return out[:10]
 
 
-def _root_name(node: ast.AST) -> str | None:
-    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
-        node = node.value if not isinstance(node, ast.Call) else node.func
-    return node.id if isinstance(node, ast.Name) else None
-
-
 def _own_params(tree: ast.AST) -> set[int]:
     """可以当“自己”看的名字节点：方法（直接写在 class 里的 def）的第一个参数，在这个方法自己的函数体里、
     且整个方法里没有被重新赋值过。别处叫 self / cls 的变量不算——名字谁都能起。返回这些 Name 节点的 id()。"""

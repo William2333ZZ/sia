@@ -280,13 +280,8 @@ class Kernel:
 
     def _exhausted_until(self) -> dict[str, float]:
         """套餐撞限、还没到恢复时间的程序：{适配名: 什么时候恢复}（ADR-0021 的第二道闸）。"""
-        f = self.state_dir.parent / "programs.json"
-        try:
-            data = json.loads(f.read_text())
-        except (OSError, ValueError):
-            return {}
         now_ = time.time()
-        return {name: v["until"] for name, v in data.items()
+        return {name: v["until"] for name, v in self._exhausted_marks().items()
                 if isinstance(v, dict) and isinstance(v.get("until"), (int, float)) and v["until"] > now_}
 
     def _paused_programs(self) -> set[str]:
@@ -298,15 +293,15 @@ class Kernel:
             n = gates.DEFAULT_PAUSE_AFTER_FAILURES
         return self._exhausted() | set(gates.failure_streak(self, n))
 
+    def _exhausted_marks(self) -> dict:
+        try:
+            return json.loads((self.state_dir.parent / "programs.json").read_text())
+        except (OSError, ValueError):
+            return {}
+
     def _mark_exhausted(self, program: str, a: dict, text: str, until: float | None = None) -> None:
-        f = self.state_dir.parent / "programs.json"
-        with filelock.hold(f.with_suffix(".lock")):
-            try:
-                data = json.loads(f.read_text())
-            except (OSError, ValueError):
-                data = {}
+        with filelock.rewriting(self.state_dir.parent / "programs.json", self._exhausted_marks) as data:
             data[program] = {"until": until or time.time() + self.EXHAUSTED_HOURS * 3600, "attempt": a["id"]}
-            filelock.replace_text(f, json.dumps(data))
         self.record.event("program_exhausted", a["id"], program=program, output=brief(text, 300))
 
     def _plan_gate(self, a: dict, team, role: str, cfg: limits.KernelConfig):

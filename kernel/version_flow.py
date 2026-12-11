@@ -224,9 +224,9 @@ def _landing_turn(kernel, a: dict, sv):
         me["priority"] = True
 
     def update(add: bool = False, leave: bool = False) -> list[dict]:
-        with filelock.hold(line_file.with_suffix(".lock")):
-            line = json.loads(line_file.read_text()) if line_file.exists() else []
-            line = [e for e in line if e == me or (e["attempt"] != a["id"] and sv._pid_alive(e["pid"]))]
+        with filelock.rewriting(line_file,
+                                lambda: json.loads(line_file.read_text()) if line_file.exists() else []) as line:
+            line[:] = [e for e in line if e == me or (e["attempt"] != a["id"] and sv._pid_alive(e["pid"]))]
             if add and me not in line:
                 if me.get("priority") and line:
                     at = 1  # 不抢正在走这一段的那个
@@ -237,8 +237,7 @@ def _landing_turn(kernel, a: dict, sv):
                 else:
                     line.append(me)
             if leave:
-                line = [e for e in line if e != me]
-            filelock.replace_text(line_file, json.dumps(line))
+                line[:] = [e for e in line if e != me]
             return line
 
     kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
