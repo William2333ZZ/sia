@@ -48,14 +48,19 @@ Two Agents already approve things.
    - no verdict, two or more verdicts, or one it cannot read (unknown verdict, no evidence for approve,
      decline or duplicate, duplicate without `of`) gives `person`;
    - `duplicate` of an Order that is not open or delivered in the last 14 days, or of itself, gives `person`;
+     so does a `duplicate` whose `of` this round's other verdicts close (decline or duplicate), which sends
+     two Orders that name each other both to a person;
    - `approve` of an Order whose title equals an open or recently delivered one gives `person` (Kernel
      dedupe, on top of the Agent's);
    - `approve` over the per-round or per-day cap gives `person`.
    Every Order gets one `order_verdict` event: round, target, tier, final verdict, `of`, who decided
    (`keeper` or `kernel`), what the Agent proposed, its reason and evidence, the Kernel's reason, outcome.
-5. **What act does.** Before acting the Kernel fetches the issue again. If it is closed, or its draft was
-   answered meanwhile, it does nothing. If its title, body or project labels changed since the round began,
-   the verdict becomes `person`.
+5. **What act does.** Before acting the Kernel records the verdict as pending (a pending approval counts
+   toward the day's cap) and fetches the issue again. If it is closed, approved by a person, or its draft
+   was answered meanwhile, it does nothing. It runs the whole person-only check (rule 6, `person_only`) on
+   the re-read issue, then compares the digest; either one turns the verdict into `person`. If the round
+   dies between recording and finishing, the next round reconciles first (`reconcile_orders`): a verdict
+   that landed is recorded as done, one that did not is not retried and goes to a person.
    - `approve`: a placed Order is locked with `approve_and_lock(..., expect=digest)`. A picking draft is
      accepted in the inbox and recorded as screened. `picking.catch_up` locks it with the same digest
      check, so a change after the verdict re-asks the person instead of locking.
@@ -66,13 +71,20 @@ Two Agents already approve things.
    Each verdict is one comment on the Order: the verdict, the Kernel's reason, the Agent's reason and
    evidence marked "written by the keeper, not checked by the Kernel", and how to undo it. The Agent's text
    never enters the locked body. A GitHub failure while acting escalates the Order to a person.
+   Every Agent-written text the Kernel posts (this comment, and the `close_issue` comment) goes through
+   `postable`: `@` before a name becomes a full-width at sign so nobody is notified, close/fix/resolve
+   keywords are put in code format so they close nothing, backticks are replaced, the reason is capped at
+   500 characters and at most 5 pieces of evidence of 200 characters are posted.
 6. **Always a person, decided by content.** `kernel/order_drafts.py` is the one list. It now has seven
    classes: Kernel, safety limits or permissions, credentials, publishing, deleting data, money or accounts,
    repository visibility. Drafts are screened field by field (`sensitive`). Placed Orders are screened as
    title plus body (`screen`). Also always a person: Kernel Line Orders (label `kernel-line`; they keep
    their own approval flow), external project Orders (`project:*` label or lock record), Orders that failed
-   before (`sia-failed`), empty or oversized ones, and drafts whose GitHub text differs from what was
-   screened. The Agent sees these listed as "not yours to judge", without their body.
+   before (`sia-failed`), empty ones, oversized ones, and drafts whose GitHub text differs from what was
+   screened. Oversized means longer than what the Agent is shown (`ORDER_SHOWN`, 20,000 characters of the
+   normalised text): what is locked is always what it read in full. The Agent sees person-only Orders
+   listed as "not yours to judge", without their body, and their text is in no other material: inbox.md
+   lists items without bodies, and status.md leaves out picking Run details.
 
    One normalisation, `order_drafts.normal`, runs before anything reads an Order: CRLF becomes LF,
    format and control characters other than newline and tab are dropped, then NFKC and casefold. The
@@ -129,4 +141,9 @@ Two Agents already approve things.
   entry is removed.
 - A round whose Orders are all person-only still launches the instance, because there may be other chores.
   That costs one short round per new batch.
-- Kernel dedupe is exact title match after whitespace and case folding. Near-duplicates are the Agent's job.
+- Kernel dedupe is exact title match on the normalised title. Near-duplicates are the Agent's job.
+- Accepted: picking's own `auto_approve` uses the same list, so with the keeper off, drafts that touch
+  money, accounts, repository visibility, or that look disguised now wait for a person. This errs toward a
+  person.
+- Accepted: when a person rejects a draft whose issue is already closed (for example by the keeper's
+  decline), picking does not close it again, so no "决定方没有批准" comment is added.
