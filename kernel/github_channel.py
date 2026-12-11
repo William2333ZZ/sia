@@ -29,6 +29,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import quote
 
 from kernel import filelock
 from kernel.launcher import GH_BIN
@@ -44,9 +45,14 @@ class GitHubChannel(Protocol):
     def get_issue(self, number: int) -> dict | None:
         """{"number", "title", "body", "labels", "state", "blocked_by", "comments"}；没有就是 None。
         关了的另有 "closed_at"（ISO 时间）和 "state_reason"（"completed" 做完了 / "not_planned" 不做了）；
-        GitHub 没给就是 None。"""
+        GitHub 没给就是 None。
+        "author" 是开单的账号，"comment_authors" 和 "comments" 一一对应，是每条评论的账号；查不到的是 None。"""
 
-    def list_issues(self) -> list[dict]: ...
+    def list_issues(self, state: str = "open") -> list[dict]:
+        """state："open" 或 "all"（连关了的也要）。假 GitHub 不管 state，总是全给，调用方自己按 "state" 挑。"""
+
+    def read_file(self, path: str, ref: str) -> str | None:
+        """仓库里 ref 分支上的一个文件的内容；没有这个文件是 None。"""
 
     def edit_body(self, number: int, body: str) -> None: ...
 
@@ -133,7 +139,8 @@ class FakeGitHub:
         data["next"] = n + 1
         data["issues"][str(n)] = {"number": n, "title": title, "body": body, "labels": list(labels),
                                   "state": "open", "blocked_by": [int(b) for b in blocked_by],
-                                  "comments": [], "closed_at": None, "state_reason": None}
+                                  "comments": [], "closed_at": None, "state_reason": None,
+                                  "author": data.get("login"), "comment_authors": []}
         self._write(data)
         return n
 
@@ -146,9 +153,35 @@ class FakeGitHub:
         data = self._load()
         return {"private": data.get("private", True), "issues": True}
 
-    def list_issues(self):
+    def list_issues(self, state="open"):
         self._maybe_fail("list_issues")
         return sorted(self._load()["issues"].values(), key=lambda i: i["number"])
+
+    def read_file(self, path, ref):
+        self._maybe_fail("read_file")
+        return self._load().get("files", {}).get(f"{ref}:{path}")
+
+    def put_file(self, path: str, text: str, ref: str = "main") -> None:
+        """Test helper: the file a later read_file(path, ref) returns."""
+        with filelock.hold(self.store.with_suffix(".lock")):
+            data = self._load()
+            data.setdefault("files", {})[f"{ref}:{path}"] = text
+            self._write(data)
+
+    def act_as(self, login: str | None) -> None:
+        """Test helper: the account later issues and comments are written by (None: unknown)."""
+        with filelock.hold(self.store.with_suffix(".lock")):
+            data = self._load()
+            data["login"] = login
+            self._write(data)
+
+    @staticmethod
+    def _say(data: dict, issue: dict, body: str) -> None:
+        issue["comments"].append(body)
+        # Stores written before authors were kept have no list: pad it so it stays aligned with comments.
+        authors = issue.setdefault("comment_authors", [])
+        authors += [None] * (len(issue["comments"]) - 1 - len(authors))
+        authors.append(data.get("login"))
 
     @_serialized
     def _maybe_fail(self, op: str) -> None:
@@ -208,7 +241,7 @@ class FakeGitHub:
     def comment(self, number, body):
         data = self._load()
         self._write_fails(data, "comment")
-        self._issue(data, number)["comments"].append(body)
+        self._say(data, self._issue(data, number), body)
         self._write(data)
 
     @_serialized
@@ -217,7 +250,7 @@ class FakeGitHub:
         self._write_fails(data, "close")
         issue = self._issue(data, number)
         if comment:
-            issue["comments"].append(comment)
+            self._say(data, issue, comment)
         issue.update(state="closed", closed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                      state_reason="completed")
         self._write(data)
@@ -342,10 +375,15 @@ def _git(repo: Path, *args: str, env: dict | None = None) -> str:
     return p.stdout
 
 
+def _login(raw: dict) -> str | None:
+    """The account that wrote an issue or a comment, as gh reports it; None for a deleted account."""
+    return (raw.get("author") or {}).get("login") or None
+
+
 class GhGitHub:
     """真实 GitHub：经本机已登录的 gh 操作一个仓库。gh 失败时抛 ConfigError（大白话，带 gh 的原话）。"""
 
-    FIELDS = "number,title,body,labels,state,blockedBy,comments,closedAt,stateReason"
+    FIELDS = "number,title,body,labels,state,blockedBy,comments,closedAt,stateReason,author"
 
     def __init__(self, repo: str, gh: str | None = None, tell_elsewhere: bool = False) -> None:
         """tell_elsewhere：前提在别的仓库（或看不出在哪）的，另写进 blocked_elsewhere（项目自己的队列要看）。"""
@@ -381,7 +419,8 @@ class GhGitHub:
                 "blocked_by": [b["number"] for b in nodes],
                 "comments": [c["body"] for c in raw.get("comments") or []],
                 "closed_at": raw.get("closedAt") or None,
-                "state_reason": str(raw.get("stateReason") or "").lower() or None}
+                "state_reason": str(raw.get("stateReason") or "").lower() or None,
+                "author": _login(raw), "comment_authors": [_login(c) for c in raw.get("comments") or []]}
 
     def _here(self, blocker: dict) -> bool:
         """这个前提看得出是在本仓库（看不出来的不算）。"""
@@ -417,9 +456,21 @@ class GhGitHub:
             raise
         return self._issue(json.loads(out))
 
-    def list_issues(self):
-        out = self._run("issue", "list", "--state", "open", "-L", "1000", "--json", self.FIELDS)
+    def list_issues(self, state="open"):
+        if state not in ("open", "all"):
+            raise ValueError(state)
+        out = self._run("issue", "list", "--state", state, "-L", "1000", "--json", self.FIELDS)
         return sorted((self._issue(i) for i in json.loads(out)), key=lambda i: i["number"])
+
+    def read_file(self, path, ref):
+        where = f"repos/{self.repo}/contents/{quote(path)}?ref={quote(ref, safe='')}"
+        try:
+            # The raw media type returns the file itself rather than base64 inside JSON.
+            return self._run("api", where, "-H", "Accept: application/vnd.github.raw", anywhere=True)
+        except ConfigError as e:
+            if "HTTP 404" in str(e):
+                return None
+            raise
 
     def edit_body(self, number, body):
         self._run("issue", "edit", str(int(number)), "--body-file", "-", stdin=body)
@@ -498,7 +549,7 @@ READ_RETRY_DELAYS = (1, 3, 6)
 class Retrying:
     """给一个 GitHub 通道的只读操作和能安全重做的写操作加上重试；其余操作原样转过去。"""
 
-    READS = ("get_issue", "list_issues", "find_pr", "get_pr")
+    READS = ("get_issue", "list_issues", "find_pr", "get_pr", "read_file")
     WRITES = ("add_label", "remove_label", "comment")
 
     def __init__(self, inner) -> None:
