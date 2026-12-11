@@ -61,6 +61,7 @@ class Project:
     check: tuple[str, ...]
     own_queue: bool = False  # 单提在项目自己的仓库（ADR-0027）；默认提在 SIA 仓库、用标签指过去
     goal: str = ""  # 这个项目要做成什么样：分诊 Agent 拿它判后续单（ADR-0022）。只有决定方写，不从项目仓库里读
+    line: str | None = None  # the installed Line its Runs run on; None follows the home's "line" (line_of)
 
     @property
     def check_text(self) -> str:
@@ -111,11 +112,13 @@ def registry(raw: dict) -> tuple[dict[str, Project], str]:
             return {}, f"项目 {name} 的 queue 只能写 \"own\" 或 \"sia\""
         if not isinstance(p.get("goal", ""), str) or len(p.get("goal", "")) > MAX_GOAL:
             return {}, f"项目 {name} 的 goal 要写成一段文字，最长 {MAX_GOAL} 个字"
+        if p.get("line") is not None and not (isinstance(p["line"], str) and NAME_RE.fullmatch(p["line"])):
+            return {}, f"项目 {name} 的 line 要写一条 Line 的名字（小写字母、数字和连字符）"
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
         if same:
             return {}, f"项目 {name} 和 {same.name} 是同一个仓库的同一个分支（{p['repo']} 的 {branch}），只许登记一个名字"
         out[name] = Project(name, p["repo"], branch, tuple(p["check"]), p.get("queue") == "own",
-                            p.get("goal", "").strip())
+                            p.get("goal", "").strip(), p.get("line"))
     return out, ""
 
 
@@ -151,7 +154,7 @@ def not_dispatchable(k, item: dict) -> str:
         return f"内核配置里的 projects 写错了（{problem}），项目的活都不派"
     if name not in reg:
         return f"指向的项目 {brief(name, 40)} 没有登记（`sia project add` 登记）"
-    return line_problem(k)
+    return line_problem(k, name)
 
 
 # ====================================================================== Line 包（ADR-0030）：装在别处写的一条 Line
@@ -179,16 +182,41 @@ def line_files(k, name: str, n: int) -> Path:
     return _lines(k) / name / str(n) / "line"
 
 
-def line_problem(k) -> str:
-    """内核配置里写了 "line" 但现在用不了的原因；没写、能用是空串。"""
-    name = _raw(k).get("line")
+def line_of(k, project: str | None):
+    """Which Line the Runs of `project` run on: the one its registration names, else the home's "line", the default
+    for projects that name none (project None asks for that default). None: SIA's built-in default Line.
+    The home's "line" is returned as written; line_problem checks it. Every read of a Line choice goes through here."""
+    raw = _raw(k)
+    p = registry(raw)[0].get(project)
+    return p.line if p and p.line else raw.get("line")
+
+
+def line_problem(k, project: str | None = None) -> str:
+    """Why the Line the Runs of `project` would run on can't be used now; "" when it can, or when none is named.
+    project None: the home's default Line."""
+    name = line_of(k, project)
     if name is None:
         return ""
-    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        return "内核配置里的 line 要写一条 Line 的名字（小写字母、数字和连字符），项目的活都不派"
+    reg = registered(k)
+    if project in reg and reg[project].line:  # the registry already checked how its name is written
+        where, whose = f"项目 {project} 登记的", f"{project} 的活不派"
+    else:
+        where = "内核配置里写的"
+        whose = "没写自己 Line 的项目的活不派" if any(p.line for p in reg.values()) else "项目的活都不派"
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+            return f"内核配置里的 line 要写一条 Line 的名字（小写字母、数字和连字符），{whose}"
     if line_current(k, name) is None:
-        return f"内核配置里写的 Line {name} 还没装（`sia line install <目录>`），项目的活都不派"
+        return f"{where} Line {name} 还没装（`sia line install <目录>`），{whose}"
     return ""
+
+
+def line_users(k) -> dict[str, list[str]]:
+    """{Line name: the registered projects whose Runs run on it}, in name order."""
+    out: dict[str, list[str]] = {}
+    for name in sorted(registered(k)):
+        if (line := line_of(k, name)) is not None:
+            out.setdefault(line, []).append(name)
+    return out
 
 
 def _digest(root: Path) -> tuple[str, int]:
@@ -247,12 +275,15 @@ def _line_numbers(home: Path) -> list[int]:
 
 def lines_text(k) -> str:
     """`sia line list`。"""
-    out = []
+    out, users = [], line_users(k)
+    own = any(p.line for p in registered(k).values())
     for home in sorted(x for x in _lines(k).glob("*") if x.is_dir() and NAME_RE.fullmatch(x.name)):
-        n, used = line_current(k, home.name), _raw(k).get("line") == home.name
+        n, default = line_current(k, home.name), line_of(k, None) == home.name
         meta = json.loads((home / str(n) / "meta.json").read_text()) if n else {}
+        used = ("，项目的活用它" if default and not own else
+                f"，{'、'.join(users[home.name])} 的活用它" if home.name in users else "")
         out.append(f"- {home.name}：第 {n} 份（指纹 {meta.get('digest', '')[:12]}，{meta.get('at', '')} 装的；"
-                   f"一共 {len(_line_numbers(home))} 份）" + ("，项目的活用它" if used else ""))
+                   f"一共 {len(_line_numbers(home))} 份）" + used + ("；没写自己 Line 的项目默认用它" if default and own else ""))
     return "\n".join(["装了的 Line：", *out]) if out else "还没有装 Line（`sia line install <目录>`）。"
 
 
@@ -323,7 +354,7 @@ def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool
             projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
             before = projects.get(name) if isinstance(projects.get(name), dict) else {}
             projects[name] = {"repo": repo, "branch": branch, "check": argv,
-                              **{key: before[key] for key in ("queue", "goal") if key in before}}
+                              **{key: before[key] for key in ("queue", "goal", "line") if key in before}}
             _, problem = registry({"projects": projects})
             if problem:
                 raise Unchanged(problem)
@@ -373,6 +404,29 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
     k.record.event("project_queue_set", None, project=name, queue=queue)
     return True, (f"{name} 的单现在提在 {p.repo}，批准写 `sia approve {name}#编号`。" if queue == "own" else
                   f"{name} 的单现在提在 SIA 的仓库，加标签 {LABEL_PREFIX}{name}。{p.repo} 里的单不再派，批准记录留着。")
+
+
+def set_line(k, name: str, line: str | None) -> tuple[bool, str]:
+    """决定方的 `sia project line <名字> [<Line>]`：这个项目之后开工的 Run 走哪条装好的 Line；不写 Line 就跟主目录的默认。
+    正在做的 Run 照旧用开工时定下的那一份。"""
+    if line is not None and not (NAME_RE.fullmatch(line) and line_current(k, line) is not None):
+        return False, f"没有改：没装过叫 {brief(line, 40)} 的 Line（先 `sia line install <目录>`，`sia line list` 看装了哪些）。"
+    try:
+        with config(k) as raw:
+            _registered_in(raw, name)
+            if line is None:
+                raw["projects"][name].pop("line", None)
+            else:
+                raw["projects"][name]["line"] = line
+    except Unchanged as e:
+        return False, f"没有改：{e}。"
+    k.record.event("project_line_set", None, project=name, line=line)
+    if line is not None:
+        return True, (f"{name} 之后开工的 Run 走 Line {line}（现在是第 {line_current(k, line)} 份）。"
+                      "正在做的照旧用开工时那一份。")
+    default = line_of(k, name)
+    return True, (f"{name} 不再自己指定 Line，之后开工的 Run 走主目录默认的"
+                  + (f" Line {default}。" if default else " SIA 自带的 Line。") + "正在做的照旧用开工时那一份。")
 
 
 def own_queue_problem(k, p: Project) -> str:
@@ -441,7 +495,13 @@ def list_text(k) -> str:
         return "还没有登记外部项目（`sia project add <名字> <所有者/仓库> --check \"<命令>\"`）。"
     return "登记的外部项目：\n" + "\n".join(
         f"- {p.name}：{p.repo} 的 {p.branch} 分支，检查命令 `{p.check_text}`，工作项标签 {LABEL_PREFIX}{p.name}；目标："
-        + (brief(p.goal, 200) or "还没有写（`sia project goal`）") + _local_repo(k, p) for p in reg.values())
+        + (brief(p.goal, 200) or "还没有写（`sia project goal`）") + _line_said(k, p) + _local_repo(k, p)
+        for p in reg.values())
+
+
+def _line_said(k, p: Project) -> str:
+    line = line_of(k, p.name)
+    return "" if line is None else f"；走 Line {line}" + ("" if p.line else "（主目录默认的）")
 
 
 def _local_repo(k, p: Project) -> str:
@@ -465,8 +525,7 @@ def status_line(k) -> str:
                for f in sorted((k.kernel_dir / "state" / "projects").glob("*/queue/*/*/" + desks.sia(k).items.file.name))
                if f not in here for n, rec in json.loads(f.read_text()).items() if rec.get("approved")]
     down = [x for d in here.values() if (x := project_queues.trouble_text(d))]
-    if line := line_problem(k):
-        down.append(line + "。")
+    down += [x + "。" for x in (line_problem(k), *(line_problem(k, p.name) for p in reg.values() if p.line)) if x]
     if not reg and not problem and not blocked and not orphans:
         return "\n".join(down)
     line = (f"内核配置里的 projects 写错了：{problem}。" if problem else
@@ -896,9 +955,9 @@ def prepare(k, a: dict) -> bool:
             a["project_refused"] = not_dispatchable(k, item) or f"项目 {name} 没有登记"
             return True
         a["project"] = {"name": name, "repo": p.repo, "branch": p.branch, "check": list(p.check)}
-        line = _raw(k).get("line")
+        line = line_of(k, name)
         if line is not None:
-            if why := line_problem(k):  # 派活和开工之间改了配置
+            if why := line_problem(k, name):  # 派活和开工之间改了配置
                 a["project_refused"] = why
                 return True
             a["line"] = {"name": line, "number": line_current(k, line)}  # 定死在这一份：之后再装、退回都不换
