@@ -39,6 +39,17 @@ class KernelDraft(unittest.TestCase):
                   {"acceptance": ["改 kernel/runner 目录下的 run.py 后能看到原因", "全部测试通过"]}):
             self.assertIn(order.NO_KERNEL_FILES, judge(with_(KERNEL, **d)).codes(), d)
 
+    def test_file_inside_chinese_without_spaces_is_rejected(self):
+        for d in ({"deliverable": "在kernel/keeper.py里加上失败原因的输出"},
+                  {"acceptance": ["让keeper.py输出原因并写进结果", "全部测试通过"]},
+                  {"deliverable": "改kernel/keeper.py。"}):
+            self.assertIn(order.NO_KERNEL_FILES, judge(with_(KERNEL, **d)).codes(), d)
+
+    def test_plain_behavior_text_not_flagged(self):
+        for d in ({"deliverable": "失败时输出原因，版本号 1.2 也要显示"},
+                  {"acceptance": ["结果里写明失败的是哪一步/哪一项", "全部测试通过"]}):
+            self.assertNotIn(order.NO_KERNEL_FILES, judge(with_(KERNEL, **d)).codes(), d)
+
     def test_file_rule_only_for_kernel_label(self):
         o = with_(PICKING, deliverable="在 sia/order.py 里加一个检查，让它报错更清楚")
         self.assertNotIn(order.NO_KERNEL_FILES, judge(o).codes())
