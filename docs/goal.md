@@ -97,7 +97,7 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 已有：默认 Line 的动手方、把关方两站用上了 pstack 的做法——修毛病的单“先失败后通过”（`sia/workflow.py` 的 `BUGFIX_IMPLEMENTER_RULE`）、审查时每条发现要有跑出来的输出（`PROVE_RULE`）；测试 `sia/tests/test_pstack_default_line.py`；决定记在 `docs/adr/1005-pstack-in-default-line.md`。
 - 没有：别的 Line、Line 包、Station 库没有带这些做法（ADR-1005 写明只动默认 Line 的两站；同一份测试钉着 `sia/definitions/`、`sia/stations/` 下的文件不提 pstack）。
 - 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：每个 Claude Code 实例都加载 pstack 0.15.51——Kernel 自己留一份只读的，启动时核对版本和校验和，从 seed-launch-45 起在用（B7.2）。
-- 没有（同上）：Codex 和 OpenCode 的实例不加载 pstack。批准 Order 的 Agent 和选活 Run 加载了 pstack，但它们的提示还没有用 pstack 的技能或做法（B7.3）；批准 Order 的 Agent 现在只记录结论，还没有自己决定过一件。
+- 没有（同上）：Codex 和 OpenCode 的实例不加载 pstack。批准 Order 的 Agent 和选活 Run 都加载了 pstack；选活 Run 的规矩已写进 pstack 的一条做法（`docs/agents/picking-work.md` 第 13 条：草稿里每条关于仓库现状的说法都带跑出来的命令和输出，#754），批准 Order 的 Agent 的提示还没有用 pstack 的技能或做法，所以 B7.3 仍是不满足（B7.3）；批准 Order 的 Agent 现在只记录结论，还没有自己决定过一件。
 
 ### 5. 每个项目自己的 Line，一条命令接入
 

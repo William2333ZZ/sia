@@ -38,7 +38,7 @@ NOT_NOW = [
     "Hardware, algorithm or research Lines.",
 ]
 LIMITS = "Loosening a safety limit, spending money, accounts and credentials, making a repository public."
-# picking-work.md 第 12 条（从“12. ”到“## 材料包与交回格式”之前）的 sha256：#737 不许改这一条
+# picking-work.md 第 12 条（从“12. ”到第 13 条“13. ”之前）的 sha256：#737 不许改这一条
 RULE_12_SHA256 = "1eea529e0098f59a493f75f73dd579e8c7c58d1e5ba7f9bf2078e77a964d832a"
 
 
@@ -134,7 +134,7 @@ class OwnerGoal(unittest.TestCase):
 
     def test_picking_work_rule_12_untouched(self):
         text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        rule12 = text[text.index("\n12. "):text.index("\n## 材料包与交回格式")]
+        rule12 = text[text.index("\n12. "):text.index("\n13. ")]
         self.assertEqual(hashlib.sha256(rule12.encode("utf-8")).hexdigest(), RULE_12_SHA256)
 
 
