@@ -74,7 +74,8 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 已有（内核，2026-12-10 决定方回填，内核 seed-launch-12）：连续失败暂停、额度用尽自己等并续做、恢复命令 `sia unpause`，都已在内核换上；真实运行里还没触发过。
 - 已有（仓库里的记载，没法在仓库里证实）：`README.md` 写了看护程序（guard）在新 Kernel 试用期里“派活进程起不来或心跳停了，自动换回最近一份好的并告警”，目前只有 macOS 的安装办法；设计记在 `docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md`。
 - 没有：仓库里没有这些逻辑（`sia/` 里查不到），调度本身在内核。真实运行里还没发生过一次停下并自己恢复（B1.6）。
-- 查不到：停下、崩溃、重启机器之后工厂是不是自己再起来；看护程序在正式运行里是不是在位、有没有自己退回过。这些在内核和看护程序一侧（B5）。
+- 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：派活进程在系统的服务管理器下运行（launchd，2026-12-11 装上）；2026-12-12 00:27:34 决定方在它空闲时结束了它，同一秒内它自己再起来一次，没有人动手（B5.2）。从 seed-launch-46 起，因为进程崩溃、服务管理器停掉派活进程（SIGTERM）、GitHub 或网络步骤失败而停下的 Run，原因消失后自己续做，每个 Run 最多 3 次；人叫停的（`sia stop`、Ctrl-C、关掉终端、`sia service uninstall`、看护程序停下或退回）不算，等人。这一段有 Kernel 测试，真实运行里还没发生过（B5.1）。看护程序在位：seed-launch-45 和 seed-launch-46 都过了它的试用期；自动退回有 Kernel 测试，还没有真实退回过（B5.4）。
+- 没有（同上）：开机后没人登录时不会起来（没做）：服务是按用户装的，主人登录时才起来；重启机器还没有试过（B5.3）。Run 做到一半时派活进程被结束、随后那个 Run 自己续做，还只有 Kernel 测试，没有真实发生过。
 
 ### 2. 由 Agent 批准 Order，例外才问主人
 
@@ -88,25 +89,29 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 
 - 已有：ADR 记了 Kernel 现在的边界和做法（`docs/adr/0007`、`0014`、`0023`）。
 - 没有：这次重做（Run 的状态只有一个主人、三条 Line 共用一个收尾）在仓库里没有设计记录。
-- 查不到：内核代码不在这份仓库里；Run 的状态现在由几处写、GOAL.md 说的三条 Line 是哪三条、各自怎样收尾，都查不到（B6）。
+- 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：重做已经设计好（设计记在决定方的笔记里，不在这份仓库），第一步已合并（改写状态文件用同一个辅助函数）。GOAL.md 说的三条 Line 是 SIA 自己的 Line（改这份仓库，换上成新版本）、项目 Line（把活交付到外部项目的仓库）、Kernel Line（改 Kernel，按指纹批准）。
+- 没有（同上）：三条 Line 现在各有各的收尾，共用的收尾设计好了、还没做（B6.2）；Run 状态只有一个主人的那一步还没开始（B6.1）；重做没有换上，所以换上后的复查还谈不上（B6.3）。内核代码不在这份仓库里。
 
 ### 4. SIA 的 Agent 用 pstack 的技能
 
 - 已有：默认 Line 的动手方、把关方两站用上了 pstack 的做法——修毛病的单“先失败后通过”（`sia/workflow.py` 的 `BUGFIX_IMPLEMENTER_RULE`）、审查时每条发现要有跑出来的输出（`PROVE_RULE`）；测试 `sia/tests/test_pstack_default_line.py`；决定记在 `docs/adr/1005-pstack-in-default-line.md`。
 - 没有：别的 Line、Line 包、Station 库没有带这些做法（ADR-1005 写明只动默认 Line 的两站；同一份测试钉着 `sia/definitions/`、`sia/stations/` 下的文件不提 pstack）。
-- 查不到：实例是不是都加载了 pstack（ADR-1005 记了“Kernel 从 seed-launch-45 起给每个 Claude Code 实例加载 pstack 0.15.51”，是内核一侧的事）；内核起的批准、选活这些 Agent 用没用 pstack 的做法（B7）。
+- 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：每个 Claude Code 实例都加载 pstack 0.15.51——Kernel 自己留一份只读的，启动时核对版本和校验和，从 seed-launch-45 起在用（B7.2）。
+- 没有（同上）：Codex 和 OpenCode 的实例不加载 pstack。批准 Order 的 Agent 和选活 Run 加载了 pstack，但它们的提示还没有用 pstack 的技能或做法（B7.3）；批准 Order 的 Agent 现在只记录结论，还没有自己决定过一件。
 
 ### 5. 每个项目自己的 Line，一条命令接入
 
 - 已有（仓库里的记载，没法在仓库里证实）：`README.md` 和 `docs/build-your-own-line.md` 写了 `sia project onboard`（一条命令接上一个项目）和 `sia project line <项目名> <Line>`（项目在自己的登记里写走哪一条 Line）。
 - 已有：编排一侧按 `project` 键给外部项目生成对象说明（`docs/target.md`、`sia/targets/project.json`）。
-- 查不到：这两条命令和项目登记都在内核，仓库里没有它们的代码和运行记录；真实运行里有没有项目用一条命令接入并走自己的 Line，查不到（B8）。
+- 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：`sia project line` 和 `sia project onboard` 在 Kernel 里已有并有测试：每个登记的项目有一栏可选的 line，改它只动这一个项目（B8.1）；项目的 Run 走登记里写的那条 Line（B8.2）；`sia project onboard` 登记项目、核对仓库是私有的、设好队列和 Line（B8.3）。这两条命令和项目登记都在内核，仓库里没有它们的代码。
+- 没有（同上）：两个已登记的项目（console、harmony）都还用默认 Line，还没有一个真实的 Run 走过项目自己写明的非默认 Line；`sia project onboard` 还没有在真实的新项目上用过。
 
 ### 6. 控制台成为入口
 
 - 已有：`sia board`（`sia/ui/board.py`）输出一个看板页面，用的是示例数据，只读。
 - 已有（仓库里的记载）：`docs/build-your-own-line.md` 写了一个只读控制台，在控制台仓库里，不在这份仓库也不在 Kernel 里。
-- 查不到：控制台上能不能下 Order、回答问题、停下和恢复。控制台项目不在这份仓库里（B9）；`README.md` 记的这几件事现在走命令行（`order add`、`answer`、`stop`、`resume`）。
+- 已有（控制台项目，2026-12-12 决定方回填，内核 seed-launch-46）：控制台项目已交付一块面板（2026-12-11 合并），能下 Order（在列出的仓库里提单，只提不批准）、回答问题、停下和恢复（对每个 Run 恢复或放弃），后三样走的是 sia 命令行（B9.1 到 B9.3）。控制台项目不在这份仓库里。
+- 没有（同上）：这几样都只用假的 sia 测过，还没有人真实用过；还没有真实通过控制台下过一张 Order。`README.md` 记的这几件事现在走命令行（`order add`、`answer`、`stop`、`resume`）。
 
 ### SIA 自己选下一件事（不单独对应某一项优先）
 
