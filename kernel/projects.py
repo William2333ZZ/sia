@@ -736,10 +736,62 @@ def candidate_tree(k, a: dict, src: Path) -> str:
 def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:
     """在镜像里把 ours 相对 base 的改动合到 theirs 上（git merge-tree，模式和符号链接都保留）。
     返回（合出来的树, 合不上的路径）；合不上时树里留着冲突标记。"""
+    if not _git_can_merge(repo):
+        return _merge_trees_old_git(repo, base, ours, theirs)
     code, out = _git(repo, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages",
                      f"--merge-base={base}", ours, theirs, ok=(0, 1))
     parts = out.decode(errors="surrogateescape").split("\0")
     return parts[0], ([x for x in parts[1:] if x] if code == 1 else [])
+
+
+def _git_can_merge(repo: Path) -> bool:
+    """merge-tree --merge-base 要 git 2.40；服务器上常见的是 2.34。"""
+    m = re.search(r"(\d+)\.(\d+)", _git(repo, "version"))
+    return bool(m) and (int(m[1]), int(m[2])) >= (2, 40)
+
+
+def _merge_trees_old_git(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:
+    """git 太旧时的三方合并：只在索引里做，不落工作区、不看 .gitattributes。不认改名：改了名又改了内容的算合不上。"""
+    with tempfile.TemporaryDirectory(prefix="sia-project-merge-") as tmp:
+        index, conflicts = Path(tmp) / "index", []
+        _git(repo, "read-tree", "-i", "-m", "--aggressive", base, ours, theirs, index=index)
+        stages: dict[str, dict[int, tuple[str, str]]] = {}
+        for row in _git(repo, "ls-files", "-u", "-z", index=index).split("\0"):
+            if row:
+                head, path = row.split("\t", 1)
+                mode, sha, n = head.split()
+                stages.setdefault(path, {})[int(n)] = (mode, sha)
+        taken = {x for x in _git(repo, "ls-files", "-z", index=index).split("\0") if x}
+        for path, at in stages.items():
+            mine, yours = at.get(2), at.get(3)
+            keep = mine or yours
+            if mine and yours and mine[0].startswith("100") and yours[0].startswith("100"):
+                clean, sha = _merge_blobs(repo, Path(tmp), at.get(1), mine, yours)
+                was = at[1][0] if 1 in at else mine[0]
+                keep = (yours[0] if mine[0] == was else mine[0], sha)
+                if not clean:
+                    conflicts.append(path)
+            else:
+                conflicts.append(path)
+            parts = path.split("/")
+            blocked = any(x.startswith(path + "/") for x in taken) or \
+                any("/".join(parts[:i]) in taken - set(stages) for i in range(1, len(parts)))
+            rows = f"0 {'0' * 40}\t{path}\0" + (f"{keep[0]} {keep[1]} 0\t{path}\0" if keep and not blocked else "")
+            _git(repo, "update-index", "-z", "--index-info", stdin=rows, index=index)
+        return _git(repo, "write-tree", index=index).strip(), sorted(conflicts)
+
+
+def _merge_blobs(repo: Path, tmp: Path, base, mine, yours) -> tuple[bool, str]:
+    """（合上了没有, 合出来的内容）。合不上的留着冲突标记；二进制合不上就留动手方那份。"""
+    files = []
+    for name, entry in (("ours", mine), ("base", base), ("theirs", yours)):
+        files.append(tmp / name)
+        files[-1].write_bytes(_git(repo, "cat-file", "blob", entry[1], binary=True) if entry else b"")
+    code, out = _git(repo, "merge-file", "-p", "-L", "ours", "-L", "base", "-L", "theirs", *map(str, files),
+                     ok=tuple(range(256)))
+    if code > 127:
+        return False, mine[1]
+    return code == 0, _git(repo, "hash-object", "-w", "--no-filters", "--stdin", stdin=out).strip()
 
 
 # ====================================================================== 候选里不许有的三类东西

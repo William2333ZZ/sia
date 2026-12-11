@@ -44,6 +44,10 @@ def detached_pid(file: Path) -> int:
     raise AssertionError("另起会话的进程没有起来")
 
 
+MAC = unittest.skipUnless(launcher.SYSTEM == "darwin", "Linux 上实例有自己的进程空间，见 test_linux_isolation.py")
+
+
+@MAC
 class NothingIsLeftRunning(VersionTestCase):
     def test_a_detached_process_does_not_outlive_its_call(self):
         # 写文件的程序先起来，动手方的程序再写出 pid 才结束：它一定活到了调用结束的那一刻。
@@ -99,6 +103,7 @@ while True:
 
 
 class KeepsForking(unittest.TestCase):
+    @MAC
     def test_a_process_that_forks_and_exits_all_the_time_is_never_taken_for_gone(self):
         for _ in range(5):
             with tempfile.TemporaryDirectory() as t:
@@ -127,6 +132,7 @@ class KeepsForking(unittest.TestCase):
             self.assertGreater(survivors.clear(Path("/Users/nobody/a"))[1], 0)
 
 
+@MAC
 class WhereTheHomeIs(unittest.TestCase):
     def test_sia_does_not_start_where_leftovers_cannot_be_told_apart(self):
         # 沙箱不拦读的地方，实例的进程和别的进程看起来一样：找不出来，不能当成一个都没有。
