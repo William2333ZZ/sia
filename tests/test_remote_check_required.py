@@ -176,7 +176,7 @@ class KernelLine(unittest.TestCase):
 
     def test_unreachable_keeps_the_approval_and_tries_later(self):
         self.assertEqual(self.gate(cc.Required(cc.UNVERIFIED, "x", "连不上")), "paused")
-        self.assertEqual(self.pause.call_args.args[3], "waiting")
+        self.assertEqual(self.pause.call_args.args[3].status, "waiting")
         a = {**self.a, "kind": kernel_flow.KIND, "phase": "kernel_waiting", "status": "waiting"}
         st = mock.Mock(require_guard=False)
         with mock.patch.object(kernel_flow, "_settings", return_value=st), \

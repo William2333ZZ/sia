@@ -24,8 +24,6 @@ SIA = "sia"
 TOKEN = "SIA_SEAT_TOKEN"  # 派活进程给总控的令牌，经环境变量
 # 派活进程写了席位、起了总控就死了：总控最多这么久还没接手，就当它没起来（秒）。
 TAKEOVER_SECONDS = 30
-STOP_KIND = "seat"  # 停下等席位的 Run 的 stop_kind：派活进程有了席位就自动续做
-STOP_REASON = "这次 Run 现在没有席位：内核停下等着，现场和批准都保留；有席位空出来，正在运行的 SIA 会自己接着做。"
 
 
 def agency_of(a: dict) -> str:

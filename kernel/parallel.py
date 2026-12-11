@@ -312,7 +312,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             # 开工时还没按席位派、没赶上分席位的 Run：有席位了就接着做（ADR-0027）。
             for a in k.runs.all():
                 wait = a.get("plan_wait") or {}
-                if a["status"] == "stopped" and a.get("stop_kind") in ("plan", seats.STOP_KIND) \
+                if a["status"] == "stopped" and a.get("stop_kind") in ("plan", "seat") \
                         and wait.get("until", 0) <= time.time() and a["id"] not in workers and a["id"] not in adopted:
                     seat = room.resume_seat(a)
                     if seat is not None:
@@ -481,16 +481,15 @@ def _never_taken_over(k, attempt_id: str) -> None:
     """总控进程还没接手就退出了（例如配置在这期间被改坏）：按叫停收尾，现场保留。"""
     a = k.runs.get(attempt_id)
     if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
-        a["stop_kind"] = "crash"  # 自己接着做，有次数上限（ADR-0033）：起不来的原因没过去，几次之后归人
-        k.runs.end_segment(a, "stopped", "这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。")
+        # 自己接着做，有次数上限（ADR-0033）：起不来的原因没过去，几次之后归人
+        k.runs.end_segment(a, runs.Paused.crashed("这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。"))
 
 
 def _wait_for_a_seat(k, attempt_id: str) -> bool:
     """新开工的 Run 没坐下（席位刚被占了）：停下等，有席位就自动接着做。"""
     a = k.runs.get(attempt_id)
     if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
-        a["stop_kind"] = seats.STOP_KIND
-        k.runs.end_segment(a, "stopped", seats.STOP_REASON)
+        k.runs.end_segment(a, runs.Paused.for_seat())
     return False
 
 

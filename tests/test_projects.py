@@ -600,9 +600,9 @@ class KernelStub:
     def _stop_requested(self):
         return self.stop
 
-    def end_segment(self, a, status, reason):
-        self.finished = (status, reason)
-        a.update(status=status, reason=reason)
+    def end_segment(self, a, ending):
+        self.finished = (ending.status, ending.reason)
+        a.update(status=ending.status, reason=ending.reason)
 
 
 class Gates(unittest.TestCase):
@@ -655,7 +655,7 @@ class Gates(unittest.TestCase):
         with mock.patch.object(candidate_checks, "run", return_value=("finished", "")):
             self.assertEqual(projects._checks(k, a, cfg, sv, self.d), ("finished", ""))
         self.assertEqual(k.cleared, 0)
-        projects._pause(k, a, sv, runs.STOPPED_REASON)
+        projects._pause(k, a, sv, runs.Paused.stopped())
         self.assertEqual(k.cleared, 1)
 
     # ---- 12：项目 Run 建的单归同一个项目

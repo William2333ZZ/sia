@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 
 from kernel import filelock, limits
 from kernel.records import COST_BASIS
@@ -22,6 +23,88 @@ EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
 # 问题或批准（kernel/decision.py），答完后续做。停着的时候没有进程在跑，不计时长、不花钱。
 PENDING = ("stopped", "limit_reached", "waiting")
 STOPPED_REASON = "决定方叫停。所有智能体已结束，现场保留。"
+SEAT_REASON = "这次 Run 现在没有席位：内核停下等着，现场和批准都保留；有席位空出来，正在运行的 SIA 会自己接着做。"
+
+
+@dataclass(frozen=True)
+class Paused:
+    """How a segment ended when the Run stopped part-way and can carry on: its status is one of PENDING.
+
+    Each constructor names what stopped the Run and writes its own `stop_kind`, which kernel/resuming.py reads.
+    Two kinds have no constructor: `end_segment` decides "service" and "guard" when it records a stop, because only
+    then can it see the stop switch and the guard's mark (ADR-0033).
+    """
+    status: str
+    reason: str
+    stop_kind: str = ""  # "": nothing named the cause; a person decides
+    plan_wait: dict | None = None  # {"program", "until"}: only with stop_kind "plan"
+
+    def __post_init__(self) -> None:
+        if self.status not in PENDING or (self.stop_kind and self.status != "stopped") \
+                or (self.plan_wait is None) == (self.stop_kind == "plan"):
+            raise ValueError(f"not a pause: {self!r}")
+
+    @classmethod
+    def stopped(cls, reason: str = STOPPED_REASON) -> Paused:
+        """Stopped for a person to decide: a stop that was asked for, or one the Kernel explains in `reason`."""
+        return cls("stopped", reason)
+
+    @classmethod
+    def limit_reached(cls, reason: str) -> Paused:
+        return cls("limit_reached", reason)
+
+    @classmethod
+    def waiting(cls, reason: str) -> Paused:
+        """Waiting for the decision maker to answer or approve (kernel/decision.py)."""
+        return cls("waiting", reason)
+
+    @classmethod
+    def for_plan(cls, program: str, until: float, reason: str) -> Paused:
+        """A plan window is at its limit: the dispatcher carries the Run on once `until` has passed (#38)."""
+        return cls("stopped", reason, "plan", {"program": program, "until": until})
+
+    @classmethod
+    def for_login(cls, reason: str) -> Paused:
+        """A program's login broke: the dispatcher carries the Run on once the login works again (#22)."""
+        return cls("stopped", reason, "login")
+
+    @classmethod
+    def for_seat(cls) -> Paused:
+        """No seat for this Run right now: the dispatcher carries it on when one frees up (ADR-0027)."""
+        return cls("stopped", SEAT_REASON, "seat")
+
+    @classmethod
+    def for_github(cls, reason: str) -> Paused:
+        """GitHub did not answer a step that can be done again: carried on once it answers (ADR-0033)."""
+        return cls("stopped", reason, "github")
+
+    @classmethod
+    def crashed(cls, reason: str) -> Paused:
+        """The process driving the Run is gone: carried on by itself, a limited number of times (ADR-0033)."""
+        return cls("stopped", reason, "crash")
+
+
+@dataclass(frozen=True)
+class Finished:
+    """How a segment ended when the Run has its result. With `more` (end_segment) another segment follows."""
+    status: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        if self.status not in ("succeeded", "failed", "abandoned"):
+            raise ValueError(f"not a result: {self!r}")
+
+    @classmethod
+    def succeeded(cls, reason: str) -> Finished:
+        return cls("succeeded", reason)
+
+    @classmethod
+    def failed(cls, reason: str) -> Finished:
+        return cls("failed", reason)
+
+    @classmethod
+    def abandoned(cls, reason: str) -> Finished:
+        return cls("abandoned", reason)
 
 
 class Refused(Exception):
@@ -58,12 +141,17 @@ class RunStore:
         f = self.k.state_dir / f"{a['id']}.json"
         filelock.replace_text(f, json.dumps(a, ensure_ascii=False, indent=1))
 
-    def end_segment(self, a: dict, status: str, reason: str, final: bool = True) -> None:
+    def end_segment(self, a: dict, ending: Paused | Finished, *, more: bool = False) -> None:
         """记下这一段的结局。每次尝试只有一条 attempt_ended：停在半路记 attempt_paused；
-        后面还有段落（换版本流程接着做，见 kernel/version_flow.py）记 segment_ended。"""
+        后面还有段落（more：换版本流程接着做，见 kernel/version_flow.py）记 segment_ended。"""
         from kernel import resuming
+        status, reason, paused = ending.status, ending.reason, isinstance(ending, Paused)
+        if paused and ending.stop_kind:
+            a["stop_kind"] = ending.stop_kind
+            if ending.plan_wait is not None:
+                a["plan_wait"] = dict(ending.plan_wait)
         # 后面还有段落时，这个进程还要接着处理（换版本流程）：记着它，别的进程才认得出它还活着。
-        owner = os.getpid() if (not final and status not in PENDING) else None
+        owner = os.getpid() if (more and not paused) else None
         if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self.k._stopped_by_service():
             a["stop_kind"] = "service"  # 系统结束了派活进程（服务重启、关机），不是人叫停：会自己接着做（ADR-0033）
         if status == "stopped" and a.get("stop_kind") not in resuming.WAITS and resuming.ended_by_guard(self.k, a):
@@ -71,7 +159,7 @@ class RunStore:
             a["stop_kind"] = "guard"
         a.update(status=status, reason=reason, supervisor_pid=owner, agent_pgid=None)
         self.save(a)
-        kind = "attempt_paused" if status in PENDING else ("attempt_ended" if final else "segment_ended")
+        kind = "attempt_paused" if paused else ("segment_ended" if more else "attempt_ended")
         self.k.record.event(kind, a["id"], status=status, reason=reason, phase=a.get("phase"),
                             spent_usd=a["spent_usd"], active_seconds=round(a["active_seconds"], 2))
         self.k.record.write_summary(self.all())
@@ -81,15 +169,14 @@ class RunStore:
         from kernel import kernel_flow, projects
         for a in self.all():
             if projects.interrupted(a) and not pid_alive(a.get("supervisor_pid")):
-                a["stop_kind"] = "crash"  # 内核进程没了：派活进程会自己接着做（ADR-0033）
-                self.end_segment(a, "stopped", "SIA 的内核进程在交付到项目仓库的途中意外退出，内核按叫停处理；现场保留。")
+                # 内核进程没了：派活进程会自己接着做（ADR-0033）
+                self.end_segment(a, Paused.crashed("SIA 的内核进程在交付到项目仓库的途中意外退出，内核按叫停处理；现场保留。"))
             elif kernel_flow.interrupted(a) and not pid_alive(a.get("supervisor_pid")):
-                a["stop_kind"] = "crash"
-                self.end_segment(a, "stopped", "SIA 的内核进程在把 Kernel 改动交去等批准的途中意外退出，内核按叫停处理；现场保留。")
+                self.end_segment(a, Paused.crashed(
+                    "SIA 的内核进程在把 Kernel 改动交去等批准的途中意外退出，内核按叫停处理；现场保留。"))
             elif a["status"] == "running" and not pid_alive(a.get("supervisor_pid")):
                 self.k._kill_run(a)
-                a["stop_kind"] = "crash"
-                self.end_segment(a, "stopped", "SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。")
+                self.end_segment(a, Paused.crashed("SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。"))
 
     def pending(self, number: int | None = None, one: bool = False) -> dict:
         """停在半路的尝试。number：指定第几次；one：不指定时只许有一次（并行时可能停着好几次）。"""

@@ -127,7 +127,7 @@ class FollowUpsApprovedByAccept(Case):
         self.assertEqual(workflow_host.source_state(k, n, rec)[0], "waiting")
         self.assertIn(f"#{n}（等第 {a['number']} 次尝试换上）", self.home.sia("status").stdout)
         # 那次 Run 失败之后决定方才批准的：明知如此，不撤批准。
-        k.runs.end_segment(a, "failed", "测试")
+        k.runs.end_segment(a, runs.Finished.failed("测试"))
         time.sleep(1.1)
         self.home.sia("approve", str(n))
         rec = workflow_host.Items(k.kernel_dir).get(n)
