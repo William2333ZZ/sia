@@ -54,12 +54,8 @@ def _cleared(k) -> dict:
 
 
 def _update(k, key: str, change) -> None:
-    f = _file(k)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with filelock.hold(f.with_suffix(".lock")):
-        data = _load(k)
+    with filelock.rewriting(_file(k), lambda: _load(k)) as data:
         data[key] = change(dict(data.get(key, {})))
-        filelock.replace_text(f, json.dumps(data, ensure_ascii=False))
 
 
 def ended_before_clear(k, name: str) -> set[str]:

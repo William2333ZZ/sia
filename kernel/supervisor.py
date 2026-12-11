@@ -185,10 +185,12 @@ class Kernel:
 
     def _recover(self) -> None:
         """总控进程意外退出时，它留下的"运行中"尝试按叫停处理：结束残留进程，保留现场。"""
-        from kernel import projects
+        from kernel import kernel_flow, projects
         for a in self._attempts():
             if projects.interrupted(a) and not _pid_alive(a.get("supervisor_pid")):
                 self._finish(a, "stopped", "SIA 的内核进程在交付到项目仓库的途中意外退出，内核按叫停处理；现场保留。")
+            elif kernel_flow.interrupted(a) and not _pid_alive(a.get("supervisor_pid")):
+                self._finish(a, "stopped", "SIA 的内核进程在把 Kernel 改动交去等批准的途中意外退出，内核按叫停处理；现场保留。")
             elif a["status"] == "running" and not _pid_alive(a.get("supervisor_pid")):
                 self._kill_run(a)
                 self._finish(a, "stopped", "SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。")
@@ -223,7 +225,7 @@ class Kernel:
             if why := agents.opencode_problem(team.adapters["opencode"].settings, self.sandbox_read, self.home):
                 raise limits.ConfigError(f"SIA 没有启动：{why}。")
         if team.programs & {"claude-code", "codex", "opencode"}:
-            launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
+            launcher.verify_plugin_copies()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
             raise limits.ConfigError(
                 "SIA 没有开始：内核配置里用到了 Codex，但 SIA 专用的 Codex 登录还没有做。请在终端运行一次：\n"
@@ -280,13 +282,8 @@ class Kernel:
 
     def _exhausted_until(self) -> dict[str, float]:
         """套餐撞限、还没到恢复时间的程序：{适配名: 什么时候恢复}（ADR-0021 的第二道闸）。"""
-        f = self.state_dir.parent / "programs.json"
-        try:
-            data = json.loads(f.read_text())
-        except (OSError, ValueError):
-            return {}
         now_ = time.time()
-        return {name: v["until"] for name, v in data.items()
+        return {name: v["until"] for name, v in self._exhausted_marks().items()
                 if isinstance(v, dict) and isinstance(v.get("until"), (int, float)) and v["until"] > now_}
 
     def _paused_programs(self) -> set[str]:
@@ -298,15 +295,15 @@ class Kernel:
             n = gates.DEFAULT_PAUSE_AFTER_FAILURES
         return self._exhausted() | set(gates.failure_streak(self, n))
 
+    def _exhausted_marks(self) -> dict:
+        try:
+            return json.loads((self.state_dir.parent / "programs.json").read_text())
+        except (OSError, ValueError):
+            return {}
+
     def _mark_exhausted(self, program: str, a: dict, text: str, until: float | None = None) -> None:
-        f = self.state_dir.parent / "programs.json"
-        with filelock.hold(f.with_suffix(".lock")):
-            try:
-                data = json.loads(f.read_text())
-            except (OSError, ValueError):
-                data = {}
+        with filelock.rewriting(self.state_dir.parent / "programs.json", self._exhausted_marks) as data:
             data[program] = {"until": until or time.time() + self.EXHAUSTED_HOURS * 3600, "attempt": a["id"]}
-            filelock.replace_text(f, json.dumps(data))
         self.record.event("program_exhausted", a["id"], program=program, output=brief(text, 300))
 
     def _plan_gate(self, a: dict, team, role: str, cfg: limits.KernelConfig):
@@ -454,10 +451,20 @@ class Kernel:
                 return EXIT_REFUSED, "没有改：要写 `sia project goal <名字> \"这个项目要做成什么样\"`。"
             ok, text = projects.set_goal(self, name, repo)
             return (EXIT_OK if ok else EXIT_REFUSED), text
+        if action == "line":
+            if not name:
+                return EXIT_REFUSED, "没有改：要写 `sia project line <名字> <Line>`（不写 Line 就回到主目录默认的）。"
+            ok, text = projects.set_line(self, name, repo)
+            return (EXIT_OK if ok else EXIT_REFUSED), text
         if not (name and repo and check.strip()):
             return EXIT_REFUSED, "没有登记：要写 `sia project add <名字> <所有者/仓库> --check \"<命令>\"`。"
-        ok, text = projects.add(self, name, repo, check, branch)
+        ok, text = projects.add(self, name, repo, check, branch or "main")
         return (EXIT_OK if ok else EXIT_REFUSED), text
+
+    def onboard(self, target: str | None, **how) -> tuple[int, str]:
+        """决定方的 `sia project onboard <所有者/仓库 或 目录>`：一条命令把一个项目接上 SIA（kernel/onboard.py）。"""
+        from kernel import onboard
+        return onboard.command(self, target, **how)
 
     def line(self, action: str, name: str | None) -> tuple[int, str]:
         """决定方的 `sia line install <目录> / list / back <名字>`（ADR-0030）。"""

@@ -22,7 +22,7 @@ assert HOST_TEXT.count(OLD_ENV) == 1
 EDITED = HOST_TEXT.replace(OLD_ENV, NEW_ENV)
 OLD_TEST = "tests/test_review_copy_ignored.py"
 WAY_BACK = ("guard/logic.py", "guard/__main__.py", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
-            "kernel/claude_login.py", "kernel/login_check.py", "bin/sia")
+            "kernel/claude_login.py", "kernel/login_check.py", "kernel/service.py", "bin/sia")
 
 
 def appended(rel: str, extra: str = "\n# 多一行说明\n") -> dict:

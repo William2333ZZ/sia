@@ -29,6 +29,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import quote
 
 from kernel import filelock
 from kernel.launcher import GH_BIN
@@ -44,9 +45,14 @@ class GitHubChannel(Protocol):
     def get_issue(self, number: int) -> dict | None:
         """{"number", "title", "body", "labels", "state", "blocked_by", "comments"}；没有就是 None。
         关了的另有 "closed_at"（ISO 时间）和 "state_reason"（"completed" 做完了 / "not_planned" 不做了）；
-        GitHub 没给就是 None。"""
+        GitHub 没给就是 None。
+        "author" 是开单的账号，"comment_authors" 和 "comments" 一一对应，是每条评论的账号；查不到的是 None。"""
 
-    def list_issues(self) -> list[dict]: ...
+    def list_issues(self, state: str = "open") -> list[dict]:
+        """state："open" 或 "all"（连关了的也要）。假 GitHub 不管 state，总是全给，调用方自己按 "state" 挑。"""
+
+    def read_file(self, path: str, ref: str) -> str | None:
+        """仓库里 ref 分支上的一个文件的内容；没有这个文件是 None。"""
 
     def edit_body(self, number: int, body: str) -> None: ...
 
@@ -61,9 +67,18 @@ class GitHubChannel(Protocol):
     def visibility(self) -> dict:
         """{"private": 仓库是不是私有的, "issues": 有没有开 issue}。"""
 
+    def labels(self) -> list[str]:
+        """The names of the labels the repo has."""
+
+    def create_label(self, label: str) -> None:
+        """Make a label in the repo (`sia project onboard`; the Kernel otherwise makes the ones it uses as it uses them)."""
+
     # ---- PR：只由内核的发布（kernel/publish.py）调用
     def git_remote(self) -> tuple[str, tuple[str, ...]]:
         """（git 远端地址, 访问它时要加的 git -c 配置）。"""
+
+    def look_remote(self) -> tuple[str, tuple[str, ...]] | None:
+        """git_remote() to read from, making nothing: None while the repo has not been made yet (it is empty)."""
 
     def open_pr(self, title: str, body: str, head: str, base: str) -> int: ...
 
@@ -133,7 +148,8 @@ class FakeGitHub:
         data["next"] = n + 1
         data["issues"][str(n)] = {"number": n, "title": title, "body": body, "labels": list(labels),
                                   "state": "open", "blocked_by": [int(b) for b in blocked_by],
-                                  "comments": [], "closed_at": None, "state_reason": None}
+                                  "comments": [], "closed_at": None, "state_reason": None,
+                                  "author": data.get("login"), "comment_authors": []}
         self._write(data)
         return n
 
@@ -146,13 +162,55 @@ class FakeGitHub:
         data = self._load()
         return {"private": data.get("private", True), "issues": True}
 
-    def list_issues(self):
+    def list_issues(self, state="open"):
         self._maybe_fail("list_issues")
         return sorted(self._load()["issues"].values(), key=lambda i: i["number"])
 
+    def read_file(self, path, ref):
+        self._maybe_fail("read_file")
+        return self._load().get("files", {}).get(f"{ref}:{path}")
+
+    def put_file(self, path: str, text: str, ref: str = "main") -> None:
+        """Test helper: the file a later read_file(path, ref) returns."""
+        with filelock.hold(self.store.with_suffix(".lock")):
+            data = self._load()
+            data.setdefault("files", {})[f"{ref}:{path}"] = text
+            self._write(data)
+
+    def act_as(self, login: str | None) -> None:
+        """Test helper: the account later issues and comments are written by (None: unknown)."""
+        with filelock.hold(self.store.with_suffix(".lock")):
+            data = self._load()
+            data["login"] = login
+            self._write(data)
+
+    @staticmethod
+    def _say(data: dict, issue: dict, body: str) -> None:
+        issue["comments"].append(body)
+        # Stores written before authors were kept have no list: pad it so it stays aligned with comments.
+        authors = issue.setdefault("comment_authors", [])
+        authors += [None] * (len(issue["comments"]) - 1 - len(authors))
+        authors.append(data.get("login"))
+
+    def labels(self):
+        self._maybe_fail("labels")
+        return list(self._load().get("labels", []))
+
     @_serialized
+    def create_label(self, label):
+        data = self._load()
+        self._write_fails(data, "create_label")
+        if label not in data.setdefault("labels", []):
+            data["labels"].append(label)
+        self._write(data)
+
     def _maybe_fail(self, op: str) -> None:
         """测试用：存储里 "fail": {操作: 次数} 让接下来的几次操作像网络抖动一样失败（-1 是一直失败）。"""
+        if self.store.exists():  # a store not yet written sets nothing to fail; looking makes no folder for its lock
+            self._fail_now(op)
+
+    @_serialized
+    def _fail_now(self, op: str) -> None:
         data = self._load()
         key = op if data.get("fail", {}).get(op) else "*"  # "*"：所有操作（像整个断网）
         left = data.get("fail", {}).get(key, 0)
@@ -208,7 +266,7 @@ class FakeGitHub:
     def comment(self, number, body):
         data = self._load()
         self._write_fails(data, "comment")
-        self._issue(data, number)["comments"].append(body)
+        self._say(data, self._issue(data, number), body)
         self._write(data)
 
     @_serialized
@@ -217,7 +275,7 @@ class FakeGitHub:
         self._write_fails(data, "close")
         issue = self._issue(data, number)
         if comment:
-            issue["comments"].append(comment)
+            self._say(data, issue, comment)
         issue.update(state="closed", closed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                      state_reason="completed")
         self._write(data)
@@ -226,6 +284,11 @@ class FakeGitHub:
     def git_remote(self):
         self._maybe_fail("git_remote")  # 发布每一轮先要远端地址：在这里模拟连不上
         return str(self._repo()), ()
+
+    def look_remote(self):
+        self._maybe_fail("git_remote")
+        repo = self.store.with_name(self.REPO)
+        return (str(repo), ()) if (repo / "HEAD").exists() else None
 
     def _repo(self) -> Path:
         repo = self.store.with_name(self.REPO)
@@ -342,10 +405,15 @@ def _git(repo: Path, *args: str, env: dict | None = None) -> str:
     return p.stdout
 
 
+def _login(raw: dict) -> str | None:
+    """The account that wrote an issue or a comment, as gh reports it; None for a deleted account."""
+    return (raw.get("author") or {}).get("login") or None
+
+
 class GhGitHub:
     """真实 GitHub：经本机已登录的 gh 操作一个仓库。gh 失败时抛 ConfigError（大白话，带 gh 的原话）。"""
 
-    FIELDS = "number,title,body,labels,state,blockedBy,comments,closedAt,stateReason"
+    FIELDS = "number,title,body,labels,state,blockedBy,comments,closedAt,stateReason,author"
 
     def __init__(self, repo: str, gh: str | None = None, tell_elsewhere: bool = False) -> None:
         """tell_elsewhere：前提在别的仓库（或看不出在哪）的，另写进 blocked_elsewhere（项目自己的队列要看）。"""
@@ -381,7 +449,8 @@ class GhGitHub:
                 "blocked_by": [b["number"] for b in nodes],
                 "comments": [c["body"] for c in raw.get("comments") or []],
                 "closed_at": raw.get("closedAt") or None,
-                "state_reason": str(raw.get("stateReason") or "").lower() or None}
+                "state_reason": str(raw.get("stateReason") or "").lower() or None,
+                "author": _login(raw), "comment_authors": [_login(c) for c in raw.get("comments") or []]}
 
     def _here(self, blocker: dict) -> bool:
         """这个前提看得出是在本仓库（看不出来的不算）。"""
@@ -389,10 +458,15 @@ class GhGitHub:
         m = re.match(r"https://github\.com/([^/]+/[^/]+)/issues/", str(blocker.get("url") or ""))
         return (name or (m.group(1) if m else "")).lower() == self.repo.lower()
 
+    def labels(self):
+        return [n["name"] for n in json.loads(self._run("label", "list", "--json", "name", "-L", "500"))]
+
+    def create_label(self, label):
+        self._run("label", "create", label, "--description", "SIA 用的标签（内核按需建）")
+
     def _ensure_label(self, label: str) -> None:
-        names = json.loads(self._run("label", "list", "--json", "name", "-L", "500"))
-        if label not in {n["name"] for n in names}:
-            self._run("label", "create", label, "--description", "SIA 用的标签（内核按需建）")
+        if label not in self.labels():
+            self.create_label(label)
 
     def create_issue(self, title, body, labels=(), blocked_by=()) -> int:
         for label in labels:
@@ -417,9 +491,21 @@ class GhGitHub:
             raise
         return self._issue(json.loads(out))
 
-    def list_issues(self):
-        out = self._run("issue", "list", "--state", "open", "-L", "1000", "--json", self.FIELDS)
+    def list_issues(self, state="open"):
+        if state not in ("open", "all"):
+            raise ValueError(state)
+        out = self._run("issue", "list", "--state", state, "-L", "1000", "--json", self.FIELDS)
         return sorted((self._issue(i) for i in json.loads(out)), key=lambda i: i["number"])
+
+    def read_file(self, path, ref):
+        where = f"repos/{self.repo}/contents/{quote(path)}?ref={quote(ref, safe='')}"
+        try:
+            # The raw media type returns the file itself rather than base64 inside JSON.
+            return self._run("api", where, "-H", "Accept: application/vnd.github.raw", anywhere=True)
+        except ConfigError as e:
+            if "HTTP 404" in str(e):
+                return None
+            raise
 
     def edit_body(self, number, body):
         self._run("issue", "edit", str(int(number)), "--body-file", "-", stdin=body)
@@ -442,6 +528,9 @@ class GhGitHub:
         self._run("issue", "close", str(int(number)))
 
     # ---- PR
+    def look_remote(self):
+        return self.git_remote()
+
     def git_remote(self):
         # 推送时 git 向 gh 要 github.com 的凭据（gh 的登录）；先用空值清掉系统里别的凭据助手。内核不读凭据。
         return f"https://github.com/{self.repo}.git", (
@@ -498,7 +587,7 @@ READ_RETRY_DELAYS = (1, 3, 6)
 class Retrying:
     """给一个 GitHub 通道的只读操作和能安全重做的写操作加上重试；其余操作原样转过去。"""
 
-    READS = ("get_issue", "list_issues", "find_pr", "get_pr")
+    READS = ("get_issue", "list_issues", "find_pr", "get_pr", "read_file", "labels")
     WRITES = ("add_label", "remove_label", "comment")
 
     def __init__(self, inner) -> None:

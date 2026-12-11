@@ -158,12 +158,6 @@ def quoted(text: str) -> str:
     return "\n".join("│ " + x for x in said(text).splitlines()) or "│ （空的）"
 
 
-def words_hit(text: str) -> str:
-    """按字面筛出的、必须上交给人的类别（第一个命中的）；没有返回空串。宁可多上交。"""
-    hits = screen_hits(text)
-    return hits[0]["category"] if hits else ""
-
-
 def screen_hits(text: str, project: bool = False) -> list[dict]:
     """字面筛查的每一处命中：{"category", "word", "sentence"}（每类取第一处）。用来攒样本、以后再收窄词表。
     project：是外部项目的单，多筛 PROJECT_WORDS。"""

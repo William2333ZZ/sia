@@ -56,6 +56,8 @@ PROCESS_STARTERS = {
     "kernel/kernel_flow.py": "候选 Kernel 被批准之后、换上之前，在沙箱外对它跑三项检查（走过去再走回来、bin/test）；"
                              "批准之前不运行候选的任何代码（ADR-0023）",
     "kernel/claude_login.py": "用户本人运行 `sia claude-login` 时，在伪终端里运行 claude setup-token（#22）",
+    "kernel/service.py": "决定方运行 `sia service install|uninstall|status` 时，在沙箱外运行 launchctl 或 systemctl --user，"
+                         "只动这个主目录自己的那一个常驻服务（ADR-0031）；派活、看护 Agent、Run 都不调用它",
     "kernel/login_check.py": "派活前的登录自检：经 launcher 的沙箱参数做一次极小的 Claude 调用，"
                              "在沙箱外对 SIA 专用登录运行 codex login status（#22）",
 }

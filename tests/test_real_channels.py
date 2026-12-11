@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import json
 import os
@@ -277,14 +278,16 @@ class SkillCopyCheck(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def test_ds_store_is_not_a_change(self):
+        held = launcher.PLUGINS["mattpocock-skills"]
         copy = self.tmp / "copy"
-        shutil.copytree(launcher.PLUGIN_COPY, copy)
+        shutil.copytree(held.copy, copy)
+        plugin = dataclasses.replace(held, copy=copy)
         (copy / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
         (copy / "skills" / ".DS_Store").write_bytes(b"x")
-        launcher.verify_plugin_copy(copy)  # 不抛异常
+        plugin.verify()  # 不抛异常
         (copy / "skills" / "extra.md").write_text("x")
         with self.assertRaises(launcher.PluginCopyChanged):
-            launcher.verify_plugin_copy(copy)
+            plugin.verify()
 
     def test_changed_copy_gives_a_plain_refusal_not_a_crash(self):
         home = self.tmp / "home"
@@ -292,9 +295,8 @@ class SkillCopyCheck(unittest.TestCase):
         (home / "kernel" / "config.json").write_text(json.dumps({
             "limits": {"per_attempt_usd": 1, "per_attempt_minutes": 1, "total_usd": 1},
             "agent": {"adapter": "claude-code"}}))
-        saved = launcher.PLUGIN_SHA256
-        launcher.PLUGIN_SHA256 = "0" * 64
-        try:
+        held = launcher.PLUGINS["mattpocock-skills"]
+        with unittest.mock.patch.dict(launcher.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}):
             k = supervisor.Kernel(home)
             code, text = k.run("随便")
             self.assertEqual(code, supervisor.EXIT_REFUSED)
@@ -303,8 +305,6 @@ class SkillCopyCheck(unittest.TestCase):
             code, text = k.resume()
             self.assertEqual(code, supervisor.EXIT_REFUSED)
             self.assertIn("技能副本", text)
-        finally:
-            launcher.PLUGIN_SHA256 = saved
         self.assertFalse((home / "work").exists())  # 什么都没开始
 
     def test_copy_changed_mid_attempt_ends_the_call_as_an_error(self):
@@ -368,9 +368,18 @@ elif args[:2] == ["issue", "view"]:
     print(json.dumps({"number": int(args[2]), "title": "t", "body": "b", "state": "OPEN",
                       "labels": [{"name": "needs-triage"}], "blockedBy": {"nodes": [{"number": 7}]},
                       "comments": [{"body": "c1"}]}))
+elif args[:2] == ["issue", "list"] and "all" in args:
+    print(json.dumps([{"number": 3, "title": "t", "body": "b", "state": "CLOSED", "labels": [],
+                       "blockedBy": {"nodes": []}, "author": {"login": "owner"},
+                       "comments": [{"body": "c1", "author": {"login": "someone"}}, {"body": "c2", "author": None}]}]))
 elif args[:2] == ["issue", "list"]:
     print(json.dumps([{"number": 3, "title": "t", "body": "b", "state": "OPEN", "labels": [],
                        "blockedBy": {"nodes": []}, "comments": []}]))
+elif args[:1] == ["api"] and "/contents/NOPE.md" in args[1]:
+    sys.stderr.write("gh: Not Found (HTTP 404)")
+    sys.exit(1)
+elif args[:1] == ["api"]:
+    print("# goal", end="")
 elif args[:2] == ["label", "list"]:
     print(json.dumps([{"name": "needs-triage"}]))
 elif args[:2] == ["pr", "create"]:
@@ -405,7 +414,8 @@ class GhChannelWithFakeGh(unittest.TestCase):
         issue = self.gh.get_issue(5)
         self.assertEqual(issue, {"number": 5, "title": "t", "body": "b", "labels": ["needs-triage"],
                                  "state": "open", "blocked_by": [7], "comments": ["c1"],
-                                 "closed_at": None, "state_reason": None})
+                                 "closed_at": None, "state_reason": None, "author": None,
+                                 "comment_authors": [None]})
         self.assertIsNone(self.gh.get_issue(404))
         self.assertEqual([i["number"] for i in self.gh.list_issues()], [3])
         self.gh.edit_body(5, "新正文")
@@ -427,6 +437,28 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.assertEqual(sum(1 for e in edits if e[3] == "--remove-label"), 1)
         self.assertIn(["issue", "close", "5"], cmds)
         self.assertEqual([c["stdin"] for c in calls if c["args"][:2] == ["issue", "comment"]], ["评论", "收尾"])
+
+    def test_who_wrote_each_issue_and_comment_and_a_file_on_a_branch(self):
+        """The goal repository (ADR-0024): closed issues too, who wrote what, and GOAL.md on main."""
+        [issue] = self.gh.list_issues(state="all")
+        self.assertEqual((issue["state"], issue["author"]), ("closed", "owner"))
+        self.assertEqual(list(zip(issue["comments"], issue["comment_authors"])), [("c1", "someone"), ("c2", None)])
+        self.assertEqual(self.gh.read_file("GOAL.md", "main"), "# goal")
+        self.assertIsNone(self.gh.read_file("NOPE.md", "main"))
+        with self.assertRaises(ValueError):
+            self.gh.list_issues(state="closed; rm -rf /")
+        calls = self.log()
+        self.assertIn(["issue", "list", "--state", "all", "-L", "1000", "--json", GhGitHub.FIELDS, "-R", "o/r"],
+                      [c["args"] for c in calls])
+        self.assertIn(["api", "repos/o/r/contents/GOAL.md?ref=main", "-H", "Accept: application/vnd.github.raw"],
+                      [c["args"] for c in calls])  # gh api takes the repository in the path, not -R
+
+    def test_labels_are_listed_and_made_on_the_one_repo(self):
+        self.assertEqual(self.gh.labels(), ["needs-triage"])
+        self.gh.create_label("project:front")
+        self.assertEqual([c["args"] for c in self.log()],
+                         [["label", "list", "--json", "name", "-L", "500", "-R", "o/r"],
+                          ["label", "create", "project:front", "--description", "SIA 用的标签（内核按需建）", "-R", "o/r"]])
 
     def test_pr_operations_become_gh_commands_on_the_one_repo(self):
         self.assertEqual(self.gh.open_pr("标题", "正文", "sia/a-0001", "sia-live"), 77)

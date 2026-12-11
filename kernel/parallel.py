@@ -490,10 +490,8 @@ def _requests(k) -> list[str]:
 
 
 def _take_request(k, attempt_id: str) -> None:
-    f = _requests_file(k)
-    with filelock.hold(f.with_suffix(".lock")):
-        left = [x for x in _requests(k) if x != attempt_id]
-        filelock.replace_text(f, json.dumps(left))
+    with filelock.rewriting(_requests_file(k), lambda: _requests(k)) as waiting:
+        waiting[:] = [x for x in waiting if x != attempt_id]
 
 
 def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[int, str]:
@@ -512,11 +510,8 @@ def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[i
                             "请先用 `sia inbox` 查看并回答，再续做。")
     except (limits.ConfigError, S.Refused) as e:
         return S.EXIT_REFUSED, str(e)
-    f = _requests_file(k)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with filelock.hold(f.with_suffix(".lock")):
-        have = _requests(k)
-        filelock.replace_text(f, json.dumps(have + [a["id"] for a in ready if a["id"] not in have]))
+    with filelock.rewriting(_requests_file(k), lambda: _requests(k)) as waiting:
+        waiting += [a["id"] for a in ready if a["id"] not in waiting]
     for a in ready:
         k.record.event("resume_requested", a["id"], by=by)
     names = "、".join(f"第 {a['number']} 次" for a in ready)

@@ -114,17 +114,18 @@ python3 <repo>/bin/sia --home <home> serve
 }
 ```
 
-4. 登记项目、装 Line 包、开单、批准、开工（细节和每一步的坑见 [build-your-own-line.md](docs/build-your-own-line.md)）：
+4. 接上项目（登记、把项目目录的提交推进 Kernel 的本机仓库、装 Line 包并让这个项目走它）、开单、批准、开工
+（细节和每一步的坑见 [build-your-own-line.md](docs/build-your-own-line.md)）：
 
 ```bash
-python3 <repo>/bin/sia --home <home> project add <项目名> local/<仓库名> --branch main --check "<检查命令>"
-python3 <repo>/bin/sia --home <home> line install <含 line/ 的目录>
+python3 <repo>/bin/sia --home <home> project onboard <本机的项目目录> --check "<检查命令>" --line <含 line/ 的目录> --dry-run
+python3 <repo>/bin/sia --home <home> project onboard <本机的项目目录> --check "<检查命令>" --line <含 line/ 的目录>
 python3 <repo>/bin/sia --home <home> order add --project <项目名> --title "<标题>" --body-file <正文文件>
 python3 <repo>/bin/sia --home <home> approve <编号>
 python3 <repo>/bin/sia --home <home> serve
 ```
 
-装好 Line 后要在配置里加 `"line": "<Line 的名字>"`。`parallel_attempts` 写 1 时 `serve` 做完就退出；写 2 或更大才常驻等新的批准。
+第一行只说会做什么，第二行真的做，最后说第一张单怎么开；再运行一次什么都不改。手动做是 `project add`、`line install`、`project line <项目名> <Line 的名字>`。`parallel_attempts` 写 1 时 `serve` 做完就退出；写 2 或更大才常驻等新的批准。
 
 ## 决定方每天用的命令
 
@@ -144,7 +145,8 @@ python3 <repo>/bin/sia --home <home> serve
 | `resume [第几次]` | 续做停在半路的 Run；不写编号就是全部能续的 |
 | `abandon [第几次]` | 放弃停在半路的 Run（现场保留） |
 | `unpause` | 某家程序连续没做成被暂停派活，看过原因后恢复 |
-| `project add / list / queue / goal` | 登记外部项目、列出、定它的单提在哪、写它的目标 |
+| `project onboard <所有者/仓库 或 目录>` | 一条命令接上一个项目：查仓库、登记、分队列和席位、装 Line、建标签，说第一张单怎么开；`--dry-run` 只说不做 |
+| `project add / list / queue / goal / line` | 登记外部项目、列出、定它的单提在哪、写它的目标、定它走哪条 Line |
 | `line install <目录>` / `line list` / `line back <名字>` | 装 Line 包、列出、回到上一份 |
 | `switch-kernel <标签或提交> [--repo <仓库>]` | 换 Kernel：新开工的 Run 用新的，正在做的照旧做完；`--back` 回上一份 |
 | `switch-sia <提交或标签> [--repo <仓库>]` | 把 SIA 可改部分换成那个提交里的版本（先过检查；有 Run 在进行时拒绝）；`--back` 回上一版 |

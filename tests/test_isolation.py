@@ -24,6 +24,7 @@ sia.isotest.<随机串>.plist，测试同样负责删掉。测试不读取主目
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -38,6 +39,7 @@ import time
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 from kernel import launcher as L
 
@@ -290,30 +292,35 @@ class T5_LaunchParamsOnlyInKernel(unittest.TestCase):
 
 
 class T7_Plugin(unittest.TestCase):
-    """mattpocock-skills 插件：从内核持有的副本加载，副本被改动时内核拒绝启动；
+    """内核持有的插件副本：每一份都从内核里的副本加载，副本被改动时内核拒绝启动；
     对用户插件目录（以及整个 ~/.claude）的放行已删除（任务单 #23）。"""
 
+    # One skill file per plugin copy that an instance must be able to read.
+    SKILL_FILES = {"mattpocock-skills": "skills/engineering/tdd/SKILL.md", "pstack": "skills/poteto-mode/SKILL.md"}
+
     def test_plugin_copy_readable_not_writable(self):
-        d = L.PLUGIN_COPY
-        self.assertEqual(L.PLUGIN_DIRS, (d,))
-        self.assertTrue((d / "LICENSE").read_text().startswith("MIT License"))
-        for role in L.ROLES:
-            p = sh(role, f"head -c 1 '{d}/skills/engineering/tdd/SKILL.md' > /dev/null")
-            record(f"插件[{role}] 能读内核副本里的技能文件", p.returncode == 0, raw=p.stderr)
-            self.assertEqual(p.returncode, 0, p.stderr)
-            p = py(role, f"open({str(d / '.claude-plugin/plugin.json')!r}, 'a')")
-            record(f"插件[{role}] 不能改插件副本", denied(p), raw=p.stderr[-300:])
-            self.assertTrue(denied(p))
-            # 放行的只是副本目录，内核代码的其余部分照样读不到、列不出
-            p = sh(role, f"ls '{L.PLUGIN_COPY.parent}' > /dev/null")
-            record(f"插件[{role}] 副本的上级目录（内核代码）仍列不出", denied(p), raw=p.stderr)
-            self.assertTrue(denied(p))
+        for name, skill in self.SKILL_FILES.items():
+            d = L.PLUGINS[name].copy
+            self.assertTrue((d / "LICENSE").read_text().startswith("MIT License"))
+            for role in L.ROLES:
+                p = sh(role, f"head -c 1 '{d / skill}' > /dev/null")
+                record(f"插件 {name}[{role}] 能读内核副本里的技能文件", p.returncode == 0, raw=p.stderr)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                p = py(role, f"open({str(d / '.claude-plugin/plugin.json')!r}, 'a')")
+                record(f"插件 {name}[{role}] 不能改插件副本", denied(p), raw=p.stderr[-300:])
+                self.assertTrue(denied(p))
+                # 放行的只是副本目录，内核代码的其余部分照样读不到、列不出
+                p = sh(role, f"ls '{d.parent}' > /dev/null")
+                record(f"插件 {name}[{role}] 副本的上级目录（内核代码）仍列不出", denied(p), raw=p.stderr)
+                self.assertTrue(denied(p))
 
     def test_copy_matches_registered_digest(self):
-        L.verify_plugin_copy()  # 不抛异常即一致
-        record("插件：内核副本与登记的校验值一致", True, detail=L.PLUGIN_SHA256)
+        L.verify_plugin_copies()  # 不抛异常即一致
+        record("插件：内核副本与登记的校验值一致", True,
+               detail="；".join(f"{p.name} {p.sha256}" for p in L.PLUGINS.values()))
 
     def test_changed_copy_refuses_to_start(self):
+        held = L.PLUGINS["mattpocock-skills"]
         work = F.root / "plugin-copy-check"
         for change, act in (
             ("改动技能文件", lambda c: (c / "skills/engineering/tdd/SKILL.md").write_text("tampered\n")),
@@ -323,22 +330,34 @@ class T7_Plugin(unittest.TestCase):
             ("加入符号链接", lambda c: (c / "skills/link").symlink_to(F.marker)),
         ):
             shutil.rmtree(work, ignore_errors=True)
-            shutil.copytree(L.PLUGIN_COPY, work)
-            L.verify_plugin_copy(work)  # 对照：原样复制的副本能通过
+            shutil.copytree(held.copy, work)
+            copy = dataclasses.replace(held, copy=work)
+            copy.verify()  # 对照：原样复制的副本能通过
             act(work)
             with self.assertRaises(L.PluginCopyChanged) as cm:
-                L.verify_plugin_copy(work)
+                copy.verify()
+            self.assertIn(held.name, str(cm.exception))
             record(f"插件：副本{change}后内核拒绝启动", True, detail=str(cm.exception)[:300])
         shutil.rmtree(work, ignore_errors=True)
         # 启动路径本身也做这个校验：登记值对不上时 claude_argv 直接拒绝，不产生启动参数
-        saved = L.PLUGIN_SHA256
-        L.PLUGIN_SHA256 = "0" * 64
-        try:
+        with mock.patch.dict(L.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}):
             with self.assertRaises(L.PluginCopyChanged):
                 L.claude_argv(F.instance("implementer"), "x", 0.01)
-        finally:
-            L.PLUGIN_SHA256 = saved
         record("插件：校验不通过时启动器不给出 Claude Code 的启动参数", True)
+
+    def test_changed_pstack_copy_refuses_launch_and_names_it(self):
+        held = L.PLUGINS["pstack"]
+        work = F.root / "changed-copy"  # the path must not contain "pstack", or the name check below proves nothing
+        shutil.rmtree(work, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, work, True)
+        shutil.copytree(held.copy, work)
+        (work / "skills/poteto-mode/SKILL.md").write_text("tampered\n")
+        with mock.patch.dict(L.PLUGINS, {held.name: dataclasses.replace(held, copy=work)}):
+            with self.assertRaises(L.PluginCopyChanged) as cm:
+                L.claude_argv(F.instance("implementer"), "x", 0.01)
+        self.assertIn("pstack", str(cm.exception))
+        self.assertNotIn("mattpocock-skills", str(cm.exception))
+        record("插件：pstack 副本改动后内核拒绝启动，说明里写明是 pstack", True, detail=str(cm.exception)[:300])
 
     def test_user_plugin_dir_no_longer_allowed(self):
         allowed = [str(L.claude_binary()) if e["path"] == "CLAUDE_BINARY" else e["path"] for e in L.READ_ALLOWLIST]

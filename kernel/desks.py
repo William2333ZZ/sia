@@ -120,7 +120,7 @@ class Desk:
 class _PrivateOnly:
     """项目仓库的通道：往单上写之前先确认仓库是私有的。"""
 
-    WRITES = ("create_issue", "edit_body", "add_label", "remove_label", "comment", "close")
+    WRITES = ("create_issue", "edit_body", "add_label", "remove_label", "comment", "close", "create_label")
 
     def __init__(self, inner, desk: Desk) -> None:
         self.inner, self.desk = inner, desk
@@ -159,6 +159,17 @@ def every(k) -> list[Desk]:
 def for_dispatch(k, name: str, repo: str) -> Desk:
     """派活进程看单用：连不上不反复重试，免得一个项目仓库拖住整个派活（过一会儿会再看）。"""
     return Desk(k, name=name, repo=repo, retry=False)
+
+
+# Not a valid project name (projects.NAME_RE), so the goal repository's test and local stores never share a
+# project's folder.
+GOAL = "_goal"
+
+
+def goal(k, repo: str, retry: bool = True) -> Desk:
+    """The owner's goal repository (ADR-0024, picking.goal_repo). Only its channel is used: it holds the owner's
+    goal and the picking Run's questions, not work items. Like a project's, it is written to only while private."""
+    return Desk(k, name=GOAL, repo=repo, retry=retry)
 
 
 def of_run(k, a: dict) -> Desk:

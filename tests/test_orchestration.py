@@ -494,19 +494,13 @@ class ContinuousRunning(Case):
 # ====================================================================== 验收 8：技能来源
 
 
-VENDORED = launcher.KERNEL_CODE_DIR / "vendor" / "mattpocock-skills"
-
-
 class SkillSource(unittest.TestCase):
-    @unittest.skipUnless(VENDORED.exists(), "等 #23 合并：内核里的技能副本（kernel/vendor/mattpocock-skills）由 #23 放入")
     def test_plugin_dir_in_launch_args_is_the_kernel_copy(self):
         inst = launcher.Instance("implementer", Path("/private/var/sia-x/attempt"), Path("/private/var/sia-x/state"))
         argv = launcher.claude_argv(inst, "/mattpocock-skills:implement x", 1)
         dirs = [Path(argv[i + 1]) for i, a in enumerate(argv) if a == "--plugin-dir"]
-        self.assertTrue(dirs)
-        for d in dirs:
-            self.assertIn(launcher.KERNEL_CODE_DIR, d.parents)
-            self.assertNotIn(launcher.HOME / ".claude", [d, *d.parents])
+        vendor = launcher.KERNEL_CODE_DIR / "vendor"
+        self.assertCountEqual(dirs, [vendor / "mattpocock-skills", vendor / "pstack"])
 
 
 if __name__ == "__main__":

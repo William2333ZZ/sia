@@ -38,12 +38,8 @@ def _load(k) -> dict:
 
 
 def _update(k, fn) -> dict:
-    f = _file(k)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with filelock.hold(f.with_suffix(".lock")):
-        st = _load(k)
+    with filelock.rewriting(_file(k), lambda: _load(k)) as st:
         fn(st)
-        filelock.replace_text(f, json.dumps(st, ensure_ascii=False))
     return st
 
 

@@ -61,6 +61,7 @@ class Project:
     check: tuple[str, ...]
     own_queue: bool = False  # 单提在项目自己的仓库（ADR-0027）；默认提在 SIA 仓库、用标签指过去
     goal: str = ""  # 这个项目要做成什么样：分诊 Agent 拿它判后续单（ADR-0022）。只有决定方写，不从项目仓库里读
+    line: str | None = None  # the installed Line its Runs run on; None follows the home's "line" (line_of)
 
     @property
     def check_text(self) -> str:
@@ -103,19 +104,24 @@ def registry(raw: dict) -> tuple[dict[str, Project], str]:
         if not isinstance(p, dict) or not isinstance(p.get("repo"), str) or not REPO_RE.fullmatch(p["repo"]):
             return {}, f"项目 {name} 的 repo 要写成 \"所有者/仓库\""
         branch = p.get("branch", "main")
-        if not _branch_ok(branch):
+        if isinstance(branch, str) and branch.lower().startswith(BRANCH_PREFIX):
             return {}, f"项目 {name} 的 branch 不合格（不能以 {BRANCH_PREFIX} 开头，那是 SIA 交付用的分支）"
+        if not _branch_ok(branch):
+            return {}, (f"项目 {name} 的 branch {brief(repr(branch), 60)} 不是一个能用的分支名（每一段以字母、数字或下划线开头，"
+                        "不能是 HEAD，不能以 . 或 .lock 结尾，不能含 ..）")
         if not _check_ok(p.get("check")):
             return {}, f"项目 {name} 的 check 要写成命令的参数列表，例如 [\"npm\", \"test\"]"
         if p.get("queue", "sia") not in ("sia", "own"):
             return {}, f"项目 {name} 的 queue 只能写 \"own\" 或 \"sia\""
         if not isinstance(p.get("goal", ""), str) or len(p.get("goal", "")) > MAX_GOAL:
             return {}, f"项目 {name} 的 goal 要写成一段文字，最长 {MAX_GOAL} 个字"
+        if p.get("line") is not None and not (isinstance(p["line"], str) and NAME_RE.fullmatch(p["line"])):
+            return {}, f"项目 {name} 的 line 要写一条 Line 的名字（小写字母、数字和连字符）"
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
         if same:
             return {}, f"项目 {name} 和 {same.name} 是同一个仓库的同一个分支（{p['repo']} 的 {branch}），只许登记一个名字"
         out[name] = Project(name, p["repo"], branch, tuple(p["check"]), p.get("queue") == "own",
-                            p.get("goal", "").strip())
+                            p.get("goal", "").strip(), p.get("line"))
     return out, ""
 
 
@@ -151,7 +157,7 @@ def not_dispatchable(k, item: dict) -> str:
         return f"内核配置里的 projects 写错了（{problem}），项目的活都不派"
     if name not in reg:
         return f"指向的项目 {brief(name, 40)} 没有登记（`sia project add` 登记）"
-    return line_problem(k)
+    return line_problem(k, name)
 
 
 # ====================================================================== Line 包（ADR-0030）：装在别处写的一条 Line
@@ -179,16 +185,41 @@ def line_files(k, name: str, n: int) -> Path:
     return _lines(k) / name / str(n) / "line"
 
 
-def line_problem(k) -> str:
-    """内核配置里写了 "line" 但现在用不了的原因；没写、能用是空串。"""
-    name = _raw(k).get("line")
+def line_of(k, project: str | None):
+    """Which Line the Runs of `project` run on: the one its registration names, else the home's "line", the default
+    for projects that name none (project None asks for that default). None: SIA's built-in default Line.
+    The home's "line" is returned as written; line_problem checks it. Every read of a Line choice goes through here."""
+    raw = _raw(k)
+    p = registry(raw)[0].get(project)
+    return p.line if p and p.line else raw.get("line")
+
+
+def line_problem(k, project: str | None = None) -> str:
+    """Why the Line the Runs of `project` would run on can't be used now; "" when it can, or when none is named.
+    project None: the home's default Line."""
+    name = line_of(k, project)
     if name is None:
         return ""
-    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        return "内核配置里的 line 要写一条 Line 的名字（小写字母、数字和连字符），项目的活都不派"
+    reg = registered(k)
+    if project in reg and reg[project].line:  # the registry already checked how its name is written
+        where, whose = f"项目 {project} 登记的", f"{project} 的活不派"
+    else:
+        where = "内核配置里写的"
+        whose = "没写自己 Line 的项目的活不派" if any(p.line for p in reg.values()) else "项目的活都不派"
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+            return f"内核配置里的 line 要写一条 Line 的名字（小写字母、数字和连字符），{whose}"
     if line_current(k, name) is None:
-        return f"内核配置里写的 Line {name} 还没装（`sia line install <目录>`），项目的活都不派"
+        return f"{where} Line {name} 还没装（`sia line install <目录>`），{whose}"
     return ""
+
+
+def line_users(k) -> dict[str, list[str]]:
+    """{Line name: the registered projects whose Runs run on it}, in name order."""
+    out: dict[str, list[str]] = {}
+    for name in sorted(registered(k)):
+        if (line := line_of(k, name)) is not None:
+            out.setdefault(line, []).append(name)
+    return out
 
 
 def _digest(root: Path) -> tuple[str, int]:
@@ -202,43 +233,61 @@ def _digest(root: Path) -> tuple[str, int]:
     return h.hexdigest(), size
 
 
-def install_line(k, source: str) -> tuple[bool, str]:
-    """决定方的 `sia line install <目录>`。"""
+def read_package(source: str, dest: Path) -> tuple[str, str]:
+    """Copy the package's line/ to dest/line as installing would and read it: (its Line name, its digest).
+    Unchanged says, in plain words, why it can't be installed."""
     from kernel import versions
     src = Path(source) / "line"
     if src.is_symlink() or not src.is_dir():
-        return False, f"没有装：{source} 里没有 line/ 这个目录。"
+        raise Unchanged(f"{source} 里没有 line/ 这个目录")
+    try:
+        versions.copy_plain(src, dest / "line")
+    except versions.NotPlain as e:
+        raise Unchanged(str(e).replace("实现区", "Line 包")) from None
+    digest, size = _digest(dest / "line")
+    if size > LINE_MAX_BYTES:
+        raise Unchanged(f"line/ 一共 {size} 字节，最多 {LINE_MAX_BYTES}")
+    try:
+        name = json.loads((dest / "line" / "definition.json").read_text(encoding="utf-8"))["name"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        name = None
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        raise Unchanged("line/definition.json 里要有 name（小写字母、数字和连字符）")
+    return name, digest
+
+
+def line_copy(k, name: str, digest: str) -> tuple[int, bool]:
+    """(the number of the installed copy of Line `name` with this digest, True); none has it: (the number installing
+    it would get, False). Numbers are never reused."""
+    home = _lines(k) / name
+    have = {n: json.loads((home / str(n) / "meta.json").read_text())["digest"] for n in _line_numbers(home)} \
+        if home.is_dir() else {}
+    n = next((i for i in sorted(have, reverse=True) if have[i] == digest), None)
+    return (n, True) if n is not None else (max(have, default=0) + 1, False)
+
+
+def install_line(k, source: str) -> tuple[bool, str]:
+    """决定方的 `sia line install <目录>`。"""
     root = _lines(k)
     root.mkdir(parents=True, exist_ok=True)
     with filelock.hold(root / ".lock"), tempfile.TemporaryDirectory(prefix=".new-", dir=root) as tmp:
         new = Path(tmp) / "one"
         new.mkdir()
         try:
-            versions.copy_plain(src, new / "line")
-        except versions.NotPlain as e:
-            return False, f"没有装：{str(e).replace('实现区', 'Line 包')}。"
-        digest, size = _digest(new / "line")
-        if size > LINE_MAX_BYTES:
-            return False, f"没有装：line/ 一共 {size} 字节，最多 {LINE_MAX_BYTES}。"
-        try:
-            name = json.loads((new / "line" / "definition.json").read_text(encoding="utf-8"))["name"]
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
-            name = None
-        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-            return False, "没有装：line/definition.json 里要有 name（小写字母、数字和连字符）。"
+            name, digest = read_package(source, new)
+        except Unchanged as e:
+            return False, f"没有装：{e}。"
         home = root / name
         home.mkdir(exist_ok=True)
-        have = {n: json.loads((home / str(n) / "meta.json").read_text())["digest"] for n in _line_numbers(home)}
-        n = next((i for i in sorted(have, reverse=True) if have[i] == digest), None)
-        if n is not None and n == line_current(k, name):
+        n, there = line_copy(k, name, digest)
+        if there and n == line_current(k, name):
             return True, f"Line {name} 现在用的第 {n} 份就是这一份，没有重装。"
-        if n is None:
-            n = max(have, default=0) + 1
+        if not there:
             (new / "meta.json").write_text(json.dumps({"digest": digest, "at": now()}))
             new.rename(home / str(n))
         filelock.replace_text(home / "current", str(n))
     k.record.event("line_installed", None, line=name, number=n, digest=digest[:12])
-    return True, f"装好了：Line {name} 第 {n} 份。之后开工的项目 Run 用它（内核配置里写 \"line\": \"{name}\"）。"
+    return True, f"装好了：Line {name} 第 {n} 份。走这条 Line 的项目之后开工的 Run 用它（让一个项目走它：`sia project line <项目名> {name}`）。"
 
 
 def _line_numbers(home: Path) -> list[int]:
@@ -247,12 +296,15 @@ def _line_numbers(home: Path) -> list[int]:
 
 def lines_text(k) -> str:
     """`sia line list`。"""
-    out = []
+    out, users = [], line_users(k)
+    own = any(p.line for p in registered(k).values())
     for home in sorted(x for x in _lines(k).glob("*") if x.is_dir() and NAME_RE.fullmatch(x.name)):
-        n, used = line_current(k, home.name), _raw(k).get("line") == home.name
+        n, default = line_current(k, home.name), line_of(k, None) == home.name
         meta = json.loads((home / str(n) / "meta.json").read_text()) if n else {}
+        used = ("，项目的活用它" if default and not own else
+                f"，{'、'.join(users[home.name])} 的活用它" if home.name in users else "")
         out.append(f"- {home.name}：第 {n} 份（指纹 {meta.get('digest', '')[:12]}，{meta.get('at', '')} 装的；"
-                   f"一共 {len(_line_numbers(home))} 份）" + ("，项目的活用它" if used else ""))
+                   f"一共 {len(_line_numbers(home))} 份）" + used + ("；没写自己 Line 的项目默认用它" if default and own else ""))
     return "\n".join(["装了的 Line：", *out]) if out else "还没有装 Line（`sia line install <目录>`）。"
 
 
@@ -268,6 +320,17 @@ def line_back(k, name: str) -> tuple[bool, str]:
         filelock.replace_text(_lines(k) / name / "current", str(before[-1]))
     k.record.event("line_back", None, line=name, was=n, number=before[-1])
     return True, f"Line {name} 回到第 {before[-1]} 份，之后开工的项目 Run 用它。"
+
+
+def line_restore(k, name: str, n: int | None) -> None:
+    """Put Line `name` back on copy n (None: as before it was installed) after a change that did not go through."""
+    with filelock.hold(_lines(k) / ".lock"):
+        f = _lines(k) / name / "current"
+        if n is None:
+            f.unlink(missing_ok=True)
+        else:
+            filelock.replace_text(f, str(n))
+    k.record.event("line_restored", None, line=name, number=n)
 
 
 def put_line(k, a: dict, ws: Path) -> None:
@@ -291,22 +354,45 @@ def line_not_echoed(a: dict, step) -> str:
     return f"这次 Run 走 Line {name}，SIA 的这一步没有带回它：这一版 SIA 可能还不认 Line。"
 
 
+class Unchanged(Exception):
+    """Raised inside `config(k)` to leave the Kernel config as it was; the message says why, in plain words."""
+
+
+@contextlib.contextmanager
+def config(k):
+    """Change the Kernel config: the block gets it fresh under its lock and changes it in place; it is written
+    back whole when the block ends and left untouched when the block raises. A config that does not read as a
+    JSON object is never overwritten (Unchanged)."""
+    def load() -> dict:
+        try:
+            raw = json.loads(k.real_config.read_text())
+        except (OSError, ValueError) as e:
+            raise Unchanged(f"内核配置读不出来（{brief(str(e), 200)}）") from None
+        if not isinstance(raw, dict):
+            raise Unchanged("内核配置不是一个 JSON 对象")
+        return raw
+    with filelock.rewriting(k.real_config, load, indent=2) as raw:
+        yield raw
+
+
 def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool, str]:
-    """决定方的 `sia project add`：写进内核配置（先写临时文件再改名）。"""
+    """决定方的 `sia project add`：写进内核配置。"""
     try:
         argv = shlex.split(check or "")
     except ValueError as e:
         return False, f"没有登记：检查命令写得不对（{e}）。"
-    raw = _raw(k)
-    projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
-    before = projects.get(name) if isinstance(projects.get(name), dict) else {}
-    projects[name] = {"repo": repo, "branch": branch, "check": argv,
-                      **{key: before[key] for key in ("queue", "goal") if key in before}}
-    _, problem = registry({"projects": projects})
-    if problem:
-        return False, f"没有登记：{problem}。"
-    raw["projects"] = projects
-    filelock.replace_text(k.config_file, json.dumps(raw, ensure_ascii=False, indent=2))
+    try:
+        with config(k) as raw:
+            projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
+            before = projects.get(name) if isinstance(projects.get(name), dict) else {}
+            projects[name] = {"repo": repo, "branch": branch, "check": argv,
+                              **{key: before[key] for key in ("queue", "goal", "line") if key in before}}
+            _, problem = registry({"projects": projects})
+            if problem:
+                raise Unchanged(problem)
+            raw["projects"] = projects
+    except Unchanged as e:
+        return False, f"没有登记：{e}。"
     k.record.event("project_registered", None, project=name, repo=repo, branch=branch, check=argv)
     hint = _branch_hint(k, Project(name, repo, branch, tuple(argv)))
     return True, (f"已登记项目 {name}：{repo} 的 {branch} 分支，检查命令 `{shlex.join(argv)}`。"
@@ -320,45 +406,84 @@ def goal_of(k, name: str) -> str:
 
 def set_goal(k, name: str, goal: str) -> tuple[bool, str]:
     """决定方的 `sia project goal <名字> "<目标>"`。"""
-    raw = _raw(k)
-    reg, problem = registry(raw)
-    if problem or name not in reg:
-        return False, f"没有改：{problem or f'项目 {name} 没有登记（先 `sia project add`）'}。"
-    raw["projects"][name]["goal"] = goal.strip()
-    _, problem = registry(raw)
-    if problem:
-        return False, f"没有改：{problem}。"
-    filelock.replace_text(k.config_file, json.dumps(raw, ensure_ascii=False, indent=2))
+    try:
+        with config(k) as raw:
+            _registered_in(raw, name)
+            raw["projects"][name]["goal"] = goal.strip()
+            _, problem = registry(raw)
+            if problem:
+                raise Unchanged(problem)
+    except Unchanged as e:
+        return False, f"没有改：{e}。"
     k.record.event("project_goal_set", None, project=name, goal=goal.strip())
     return True, f"{name} 的目标记下了，分诊 Agent 判它的后续单时读这一段。"
 
 
 def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
     """决定方的 `sia project queue <名字> own|sia`：这个项目的单提在哪个仓库（ADR-0027）。"""
-    raw = _raw(k)
-    reg, problem = registry(raw)
+    reg, problem = registry(_raw(k))
     if problem or name not in reg:
         return False, f"没有改：{problem or f'项目 {name} 没有登记（先 `sia project add`）'}。"
     p = reg[name]
-    if queue == "own":
-        try:
-            seen = channel(k, p).visibility()
-        except (ConfigError, ValueError) as e:
-            return False, f"没有改：查不出 {p.repo} 是不是私有仓库、有没有开 issue（{brief(str(e), 200)}）。"
-        if not seen["private"]:
-            return False, f"没有改：{p.repo} 是公开仓库。内核会往单上写理由和你的答复，公开仓库里那是对外发布。"
-        if not seen["issues"]:
-            return False, f"没有改：{p.repo} 没有开 issue，请先在 GitHub 的仓库设置里打开。"
-        left = _still_in_sia(k, name)
-        if left:
-            return False, (f"没有改：SIA 仓库里还有 {name} 的活没了结：{'、'.join(left)}。两边都留着，同一件事会做两遍。\n"
-                           "正在做、停着的：等它做完，或用 `sia abandon <第几次>` 放弃。批准了还没做的：在 GitHub 上关掉 SIA 仓库的那张，"
-                           f"改完以后在 {p.repo} 照抄一张再批准。都了结了再改一次。")
-    raw["projects"][name]["queue"] = queue
-    filelock.replace_text(k.config_file, json.dumps(raw, ensure_ascii=False, indent=2))
+    if queue == "own" and (why := own_queue_problem(k, p)):
+        return False, f"没有改：{why}"
+    try:
+        with config(k) as raw:
+            _registered_in(raw, name)
+            raw["projects"][name]["queue"] = queue
+    except Unchanged as e:
+        return False, f"没有改：{e}。"
     k.record.event("project_queue_set", None, project=name, queue=queue)
     return True, (f"{name} 的单现在提在 {p.repo}，批准写 `sia approve {name}#编号`。" if queue == "own" else
                   f"{name} 的单现在提在 SIA 的仓库，加标签 {LABEL_PREFIX}{name}。{p.repo} 里的单不再派，批准记录留着。")
+
+
+def set_line(k, name: str, line: str | None) -> tuple[bool, str]:
+    """决定方的 `sia project line <名字> [<Line>]`：这个项目之后开工的 Run 走哪条装好的 Line；不写 Line 就跟主目录的默认。
+    正在做的 Run 照旧用开工时定下的那一份。"""
+    if line is not None and not (NAME_RE.fullmatch(line) and line_current(k, line) is not None):
+        return False, f"没有改：没装过叫 {brief(line, 40)} 的 Line（先 `sia line install <目录>`，`sia line list` 看装了哪些）。"
+    try:
+        with config(k) as raw:
+            _registered_in(raw, name)
+            if line is None:
+                raw["projects"][name].pop("line", None)
+            else:
+                raw["projects"][name]["line"] = line
+    except Unchanged as e:
+        return False, f"没有改：{e}。"
+    k.record.event("project_line_set", None, project=name, line=line)
+    if line is not None:
+        return True, (f"{name} 之后开工的 Run 走 Line {line}（现在是第 {line_current(k, line)} 份）。"
+                      "正在做的照旧用开工时那一份。")
+    default = line_of(k, name)
+    return True, (f"{name} 不再自己指定 Line，之后开工的 Run 走主目录默认的"
+                  + (f" Line {default}。" if default else " SIA 自带的 Line。") + "正在做的照旧用开工时那一份。")
+
+
+def own_queue_problem(k, p: Project) -> str:
+    """Why p's Orders can't be filed in p's own repo now (ADR-0027); "" when they can."""
+    try:
+        seen = channel(k, p).visibility()
+    except (ConfigError, ValueError) as e:
+        return f"查不出 {p.repo} 是不是私有仓库、有没有开 issue（{brief(str(e), 200)}）。"
+    if not seen["private"]:
+        return f"{p.repo} 是公开仓库。内核会往单上写理由和你的答复，公开仓库里那是对外发布。"
+    if not seen["issues"]:
+        return f"{p.repo} 没有开 issue，请先在 GitHub 的仓库设置里打开。"
+    left = _still_in_sia(k, p.name)
+    if left:
+        return (f"SIA 仓库里还有 {p.name} 的活没了结：{'、'.join(left)}。两边都留着，同一件事会做两遍。\n"
+                "正在做、停着的：等它做完，或用 `sia abandon <第几次>` 放弃。批准了还没做的：在 GitHub 上关掉 SIA 仓库的那张，"
+                f"改完以后在 {p.repo} 照抄一张再批准。都了结了再改一次。")
+    return ""
+
+
+def _registered_in(raw: dict, name: str) -> None:
+    """Inside `config(k)`: the registry as it is now must be sound and hold `name`, else Unchanged."""
+    reg, problem = registry(raw)
+    if problem or name not in reg:
+        raise Unchanged(problem or f"项目 {name} 没有登记（先 `sia project add`）")
 
 
 def _still_in_sia(k, name: str) -> list[str]:
@@ -388,7 +513,7 @@ def _branch_hint(k, p: Project) -> str:
         refs = _remote_refs(k, p, channel(k, p))
     except (ConfigError, OSError) as e:
         return f"\n提示：没连上项目仓库，分支在不在没查（{brief(str(e), 200)}）。"
-    problem = _missing_branch(p, refs)
+    problem = missing_branch(p, refs)
     if problem:
         return f"\n提示：{problem}。这样不会开工；分支名写错了的话，请带 --branch 再登记一次。"
     return "" if refs else "\n提示：项目仓库现在是空的，第一单做完时内核会建出这个分支。"
@@ -402,7 +527,13 @@ def list_text(k) -> str:
         return "还没有登记外部项目（`sia project add <名字> <所有者/仓库> --check \"<命令>\"`）。"
     return "登记的外部项目：\n" + "\n".join(
         f"- {p.name}：{p.repo} 的 {p.branch} 分支，检查命令 `{p.check_text}`，工作项标签 {LABEL_PREFIX}{p.name}；目标："
-        + (brief(p.goal, 200) or "还没有写（`sia project goal`）") + _local_repo(k, p) for p in reg.values())
+        + (brief(p.goal, 200) or "还没有写（`sia project goal`）") + _line_said(k, p) + _local_repo(k, p)
+        for p in reg.values())
+
+
+def _line_said(k, p: Project) -> str:
+    line = line_of(k, p.name)
+    return "" if line is None else f"；走 Line {line}" + ("" if p.line else "（主目录默认的）")
 
 
 def _local_repo(k, p: Project) -> str:
@@ -426,8 +557,7 @@ def status_line(k) -> str:
                for f in sorted((k.kernel_dir / "state" / "projects").glob("*/queue/*/*/" + desks.sia(k).items.file.name))
                if f not in here for n, rec in json.loads(f.read_text()).items() if rec.get("approved")]
     down = [x for d in here.values() if (x := project_queues.trouble_text(d))]
-    if line := line_problem(k):
-        down.append(line + "。")
+    down += [x + "。" for x in (line_problem(k), *(line_problem(k, p.name) for p in reg.values() if p.line)) if x]
     if not reg and not problem and not blocked and not orphans:
         return "\n".join(down)
     line = (f"内核配置里的 projects 写错了：{problem}。" if problem else
@@ -502,15 +632,60 @@ def _dir(k, name: str) -> Path:
 
 
 def channel(k, p: Project) -> github_channel.GitHubChannel:
-    """这个项目的 GitHub 通道。假 GitHub（测试）每个项目一份，放在内核存储里。"""
+    """这个项目的 GitHub 通道。假 GitHub（测试）每个项目一份，放在内核存储里。
+    Changes to its code and PRs ask GitHub first whether the repo is private (_PrivateRepo); writes on its issues are
+    checked by the desk (desks._PrivateOnly)."""
     gh = _raw(k).get("github") or {}
     if gh.get("kind") == "fake":
-        return github_channel.Retrying(github_channel.FakeGitHub(_dir(k, p.name) / "fake-github.json"))
+        return github_channel.Retrying(_PrivateRepo(github_channel.FakeGitHub(_dir(k, p.name) / "fake-github.json"),
+                                                    p.repo))
     if gh.get("kind") == "local":
-        return github_channel.LocalGitHub(_dir(k, p.name) / "local-queue.json")
+        return _PrivateRepo(github_channel.LocalGitHub(_dir(k, p.name) / "local-queue.json"), p.repo)
     if gh.get("kind") == "gh":
-        return github_channel.Retrying(github_channel.GhGitHub(p.repo, tell_elsewhere=True))
+        return github_channel.Retrying(_PrivateRepo(github_channel.GhGitHub(p.repo, tell_elsewhere=True), p.repo))
     raise ConfigError("内核配置里没有写 GitHub 通道，项目的活做不了。")
+
+
+class _PrivateRepo:
+    """A project repo's channel that asks GitHub, right before each change to the repo's code or PRs, whether the
+    repo is still private, and refuses (desks.NotPrivate) when it isn't: a branch, a PR's text or its review notes on
+    a public repo are published to everyone. Pushes go through _push, which asks the same (must_be_private)."""
+
+    WRITES = ("open_pr", "edit_pr", "pr_comment", "merge_pr", "close_pr")
+
+    def __init__(self, chan, repo: str) -> None:
+        self._chan, self._repo_name = chan, repo  # not "inner": desks strips Retrying through that name
+
+    def must_be_private(self) -> None:
+        from kernel import desks
+        try:
+            private = self._chan.visibility()["private"]
+        except (ConfigError, KeyError, ValueError) as e:
+            raise ConfigError(f"查不出 {self._repo_name} 是不是私有仓库（{brief(str(e), 150)}），先不往它写") from None
+        if not private:
+            raise desks.NotPrivate(f"{self._repo_name} 现在是公开仓库")
+
+    def __getattr__(self, name):
+        attr = getattr(self._chan, name)
+        if name not in self.WRITES:
+            return attr
+
+        def write(*args, **kwargs):
+            self.must_be_private()
+            return attr(*args, **kwargs)
+        return write
+
+
+def _push(gh, repo: Path, sha: str, ref: str, force: bool = False) -> None:
+    """Push sha to ref of the project repo, after asking GitHub again that the repo is private."""
+    gh.must_be_private()
+    url, auth = gh.git_remote()
+    _git(repo, *auth, "push", "-q", *(["--force"] if force else []), url, f"{sha}:{ref}", network=True)
+
+
+def _public_reason(p: Project) -> str:
+    return (f"项目仓库 {p.repo} 现在是公开仓库：内核不往公开仓库推分支、开 PR、合并（那等于对外发布），这次 Run 停在这里等人处理。"
+            "把仓库设回私有后 `sia resume` 接着交付；不交付了就 `sia abandon <第几次>`")
 
 
 def _mirror(k, p: Project) -> Path:
@@ -524,12 +699,41 @@ def _mirror(k, p: Project) -> Path:
 
 def _remote_refs(k, p: Project, gh) -> set[str]:
     """项目仓库里现有的全部引用名；空仓库是空集。"""
-    url, auth = gh.git_remote()
-    out = _git(_mirror(k, p), *auth, "ls-remote", url, network=True)
-    return {line.split("\t", 1)[1] for line in out.splitlines() if "\t" in line}
+    return set(remote_refs(*gh.git_remote(), repo=_mirror(k, p)))
 
 
-def _missing_branch(p: Project, refs: set[str]) -> str:
+def remote_refs(url: str, auth: tuple[str, ...] = (), repo: Path | None = None) -> dict[str, str]:
+    """{ref name: commit} in the repo at url ({} when it is empty), asked from git dir `repo`, else from a throwaway
+    one so nothing of the Kernel's is made just to look."""
+    with tempfile.TemporaryDirectory(prefix="sia-ls-remote-") as tmp:
+        if repo is None:
+            repo = Path(tmp)
+            _git(repo, "init", "-q", "--bare")
+        out = _git(repo, *auth, "ls-remote", url, network=True)
+    return {name: sha for sha, name in (line.split("\t", 1) for line in out.splitlines() if "\t" in line)}
+
+
+def seed_branch(k, p: Project, src: Path, commit: str) -> None:
+    """A local queue's project that starts from a directory on this machine: its commit becomes p's branch in the
+    Kernel's local repo. Only while that branch is not there (ConfigError otherwise): nothing is overwritten."""
+    gh = channel(k, p)
+    gh.must_be_private()
+    repo = Path(gh.git_remote()[0])
+    _git(repo, "fetch", "-q", "--no-tags", str(src), commit)
+    _git(repo, "update-ref", f"refs/heads/{p.branch}", commit, "")
+
+
+def shares_history(k, p: Project, src: Path, head: str, tip: str) -> bool:
+    """Is the directory src (HEAD at head) the same project as p's branch in the Kernel's local repo (at tip)?
+    Yes when one of the two commits is an ancestor of the other, as far as either repository knows it."""
+    remote = channel(k, p).look_remote()
+    own = src / ".git" if (src / ".git").exists() else src
+    asks = [(own, tip, head)] + ([(Path(remote[0]), head, tip)] if remote else [])  # (repository, older, newer)
+    return any(_git(repo, "merge-base", "--is-ancestor", older, newer, ok=(0, 1, 128))[0] == 0
+               for repo, older, newer in asks)
+
+
+def missing_branch(p: Project, refs: set[str]) -> str:
     """登记的分支不在、仓库却不是空的：说明原因；没问题（在，或真是空仓库）返回空串。"""
     if not refs or f"refs/heads/{p.branch}" in refs:
         return ""
@@ -543,7 +747,7 @@ def fetch(k, p: Project, gh) -> str | None:
     refs = _remote_refs(k, p, gh)
     if not refs:
         return None
-    problem = _missing_branch(p, refs)
+    problem = missing_branch(p, refs)
     if problem:
         raise NoBranch(problem)
     repo = _mirror(k, p)
@@ -857,9 +1061,9 @@ def prepare(k, a: dict) -> bool:
             a["project_refused"] = not_dispatchable(k, item) or f"项目 {name} 没有登记"
             return True
         a["project"] = {"name": name, "repo": p.repo, "branch": p.branch, "check": list(p.check)}
-        line = _raw(k).get("line")
+        line = line_of(k, name)
         if line is not None:
-            if why := line_problem(k):  # 派活和开工之间改了配置
+            if why := line_problem(k, name):  # 派活和开工之间改了配置
                 a["project_refused"] = why
                 return True
             a["line"] = {"name": line, "number": line_current(k, line)}  # 定死在这一份：之后再装、退回都不换
@@ -1085,6 +1289,7 @@ MAX_MOVES = 3  # 检查期间目标分支又动了：最多重合几次，再动
 def _land(k, a: dict, cfg, sv):
     """拿着这个项目的锁：对着目标分支现在的头合并（动过就三方合并、重查形状）、跑检查、推之前再看一眼分支头、
     推分支、开 PR、合并。"""
+    from kernel import desks
     p = _project(a)
     pr = a["project"]
     repo = _mirror(k, p)
@@ -1098,6 +1303,8 @@ def _land(k, a: dict, cfg, sv):
                 return _reject(k, a, sv, f"项目仓库 {p.repo} 的 {p.branch} 分支不见了")
             if head is None:
                 head = _initial_commit(k, p, gh, repo)
+        except desks.NotPrivate:
+            return _pause(k, a, sv, _public_reason(p))
         except NoBranch as e:
             return _reject(k, a, sv, f"项目仓库 {p.repo} 的{e}")
         except ConfigError as e:
@@ -1180,6 +1387,8 @@ def _land(k, a: dict, cfg, sv):
             continue
         try:
             number = _deliver(k, a, p, gh, repo, head, final)
+        except desks.NotPrivate:
+            return _pause(k, a, sv, _public_reason(p))
         except ConfigError as e:
             return _pause(k, a, sv, f"交付到项目仓库 {p.repo} 没有成功：{brief(str(e), 200)}。`sia resume` 接着交付")
         return _done(k, a, sv, f"已合并进项目仓库 {p.repo} 的 {p.branch} 分支（PR #{number}）。")
@@ -1188,9 +1397,8 @@ def _land(k, a: dict, cfg, sv):
 
 def _initial_commit(k, p: Project, gh, repo: Path) -> str:
     """空仓库（目标分支还不存在）：先推一个空的起点提交建出分支，这样 PR 才有目标。"""
-    url, auth = gh.git_remote()
     sha = _git(repo, "commit-tree", EMPTY_TREE, stdin="起点（SIA 建的空提交）\n").strip()
-    _git(repo, *auth, "push", "-q", url, f"{sha}:refs/heads/{p.branch}", network=True)
+    _push(gh, repo, sha, f"refs/heads/{p.branch}")
     k.record.event("project_branch_created", None, project=p.name, branch=p.branch, commit=sha)
     return fetch(k, p, gh) or sha
 
@@ -1251,10 +1459,9 @@ def _body(k, a: dict, p: Project) -> str:
 
 
 def _deliver(k, a: dict, p: Project, gh, repo: Path, head: str, tree: str) -> int:
-    url, auth = gh.git_remote()
     sha = _git(repo, "commit-tree", tree, "-p", head, stdin=f"{_title(a)}\n").strip()
     branch = f"{BRANCH_PREFIX}{a['id']}"
-    _git(repo, *auth, "push", "-q", "--force", url, f"{sha}:refs/heads/{branch}", network=True)
+    _push(gh, repo, sha, f"refs/heads/{branch}", force=True)
     number = gh.find_pr(branch)
     body = _body(k, a, p)
     if number is None or (gh.get_pr(number) or {}).get("state") != "open":
