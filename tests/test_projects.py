@@ -840,7 +840,7 @@ class Robust(Case):
         self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt"])
 
     def test_a_fetch_failure_carries_on_by_itself_once_the_repository_answers(self):
-        # ADR-0032: this is the stop a person carried on by hand three times on the live home; now nobody has to.
+        # ADR-0033: this is the stop a person carried on by hand three times on the live home; now nobody has to.
         self.home.setup({1: impl_writes({"app.txt": "x\n"})}, parallel=2)
         self.seed({"README.md": "前台\n"})
         self.register()

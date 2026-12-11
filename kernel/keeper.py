@@ -337,7 +337,7 @@ def on_kernel_line(a: dict) -> bool:
 def resume_problem(a: dict, verdict: resuming.Verdict | None, taken=(), halted: bool = False) -> str:
     """看护 Agent 为什么不能续做这次 Run（大白话）；能续做返回空串。
 
-    停下的 Run 续不续、什么时候续，只由 kernel/resuming.decide 定（ADR-0032），verdict 就是它的结论：
+    停下的 Run 续不续、什么时候续，只由 kernel/resuming.decide 定（ADR-0033），verdict 就是它的结论：
     内核自己会接着做的，看护 Agent 不插手；要人定的，看护 Agent 也不替人定。所以现在不会返回空串，
     `resume` 这个动作留着只为旧配置照样读得通。"""
     if on_kernel_line(a):  # 排在最前面：不管它停在哪一步、为什么停

@@ -67,7 +67,7 @@ EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
 # 问题或批准（kernel/decision.py），答完后续做。停着的时候没有进程在跑，不计时长、不花钱。
 PENDING = ("stopped", "limit_reached", "waiting")
 STOPPED_REASON = "决定方叫停。所有智能体已结束，现场保留。"
-# 派活进程收到 SIGTERM 时写进叫停开关的内容（别的叫停写 Run 编号或 "all"）：这样停下的 Run 记成 stop_kind "service"（ADR-0032）。
+# 派活进程收到 SIGTERM 时写进叫停开关的内容（别的叫停写 Run 编号或 "all"）：这样停下的 Run 记成 stop_kind "service"（ADR-0033）。
 SERVICE_STOP = "SIGTERM"
 
 
@@ -179,7 +179,7 @@ class Kernel:
         # 后面还有段落时，这个进程还要接着处理（换版本流程）：记着它，别的进程才认得出它还活着。
         owner = os.getpid() if (not final and status not in PENDING) else None
         if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self._stopped_by_service():
-            a["stop_kind"] = "service"  # 系统结束了派活进程（服务重启、关机），不是人叫停：会自己接着做（ADR-0032）
+            a["stop_kind"] = "service"  # 系统结束了派活进程（服务重启、关机），不是人叫停：会自己接着做（ADR-0033）
         a.update(status=status, reason=reason, supervisor_pid=owner, agent_pgid=None)
         self._save(a)
         kind = "attempt_paused" if status in PENDING else ("attempt_ended" if final else "segment_ended")
@@ -192,7 +192,7 @@ class Kernel:
         from kernel import kernel_flow, projects
         for a in self._attempts():
             if projects.interrupted(a) and not _pid_alive(a.get("supervisor_pid")):
-                a["stop_kind"] = "crash"  # 内核进程没了：派活进程会自己接着做（ADR-0032）
+                a["stop_kind"] = "crash"  # 内核进程没了：派活进程会自己接着做（ADR-0033）
                 self._finish(a, "stopped", "SIA 的内核进程在交付到项目仓库的途中意外退出，内核按叫停处理；现场保留。")
             elif kernel_flow.interrupted(a) and not _pid_alive(a.get("supervisor_pid")):
                 a["stop_kind"] = "crash"
@@ -877,7 +877,7 @@ class Kernel:
     # ------------------------------------------------------------ 跑一次尝试
 
     def _on_signal(self, signum=None, *_):
-        self._signalled = signum or True  # Ctrl-C / SIGTERM 与叫停开关效果相同；记下是哪一个（ADR-0032）
+        self._signalled = signum or True  # Ctrl-C / SIGTERM 与叫停开关效果相同；记下是哪一个（ADR-0033）
 
     def _stop_requested(self) -> bool:
         return bool(self._signalled) or self.stop_switch.exists()
@@ -982,7 +982,7 @@ class Kernel:
                 refusal = workflow_host.check_before_call(self, a, step["next"])
             except limits.ConfigError as e:  # GitHub 重试几次仍连不上：停在这里，续做时重来这一步（#39）
                 self.record.event("github_unavailable", a["id"], error=brief(str(e), 300))
-                a["stop_kind"] = "github"  # GitHub 又答话了，派活进程自己接着做（ADR-0032）
+                a["stop_kind"] = "github"  # GitHub 又答话了，派活进程自己接着做（ADR-0033）
                 status, reason = "stopped", (f"GitHub 暂时连不上，内核核对工作项时重试了几次都没成功（{brief(str(e), 200)}）。"
                                              "现场保留，网络好了正在运行的 SIA 会自己接着做；没有在运行的话用 `sia resume`。")
                 break

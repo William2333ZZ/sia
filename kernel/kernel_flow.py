@@ -360,7 +360,7 @@ def _reject(k, a: dict, sv, why: str) -> tuple[int, str]:
 
 def _pause(k, a: dict, sv, status: str, reason: str, kind: str = "") -> tuple[int, str]:
     """kind：停下的原因是哪一种（Run 的 stop_kind）。"github"：开 PR、合并 PR 时 GitHub 没答话，这两步都能重做，
-    派活进程等 GitHub 又答话了自己接着做（ADR-0032）。批准还是原来那一份，续做不会绕过它。"""
+    派活进程等 GitHub 又答话了自己接着做（ADR-0033）。批准还是原来那一份，续做不会绕过它。"""
     if kind:
         a["stop_kind"] = kind
     k._finish(a, status, reason)

@@ -533,7 +533,7 @@ class DiedOnTheWayToApproval(Case):
         self.assertNotIn("a-0001", [p["run"] for p in self.waiting()])
 
     def test_died_after_handing_in_the_candidate_comes_back_to_waiting_for_approval_by_itself(self):
-        # ADR-0032: nothing about the stop needs a person, so the dispatcher carries it on; nobody runs `sia resume`.
+        # ADR-0033: nothing about the stop needs a person, so the dispatcher carries it on; nobody runs `sia resume`.
         self.died("kernel_waiting")
         self.serve()
         a = self.run_()

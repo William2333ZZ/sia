@@ -1,4 +1,4 @@
-"""A paused Run carries on by itself when what stopped it has gone away and carrying on cannot make things worse (ADR-0032).
+"""A paused Run carries on by itself when what stopped it has gone away and carrying on cannot make things worse (ADR-0033).
 
 One question, one place. `decide(run, now)` takes a Run record and what is true right now and says whether the Run
 carries on now, later by itself, or only when a person says so, with a plain reason. It reads nothing and writes
@@ -29,7 +29,7 @@ PERSON_STOP = "决定方叫停"
 
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher since #38, ADR-0027 and #22; they wait for a condition, not a fix.
-# crash / service / github: ADR-0032. Each one uses up one of the Run's automatic resumes.
+# crash / service / github: ADR-0033. Each one uses up one of the Run's automatic resumes.
 WAITS = ("plan", "seat", "login")
 COUNTED = ("crash", "service", "github")
 CAUSE_PLAIN = {

@@ -282,7 +282,7 @@ class Resume(Case):
             self.sia_ok("stop")
         elif how == "ctrl_c":
             proc.send_signal(signal.SIGINT)
-        else:  # 派活进程活着的话会马上自己接着做（ADR-0032），所以两个一起结束，再由下一条命令记下停了
+        else:  # 派活进程活着的话会马上自己接着做（ADR-0033），所以两个一起结束，再由下一条命令记下停了
             worker = self.home.attempts()[0]["supervisor_pid"]
             proc.kill()
             os.kill(worker, signal.SIGKILL)
@@ -296,7 +296,7 @@ class Resume(Case):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)  # 这回不慢了
 
     def test_a_run_whose_kernel_process_died_is_carried_on_by_the_kernel_not_the_keeper(self):
-        # ADR-0032：这种停下内核自己接着做（有次数上限），看护 Agent 不插手、不为它起一轮。
+        # ADR-0033：这种停下内核自己接着做（有次数上限），看护 Agent 不插手、不为它起一轮。
         self.stopped_run("crash")
         self.keep("on", proposes(act("resume", "a-0001", "内核进程意外退出过，原因已经过去")))
         self.assertIn("内核会自己接着做", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))

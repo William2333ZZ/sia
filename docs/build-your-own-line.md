@@ -485,7 +485,7 @@ python3 <控制台仓库>/tools/serve.py <home> --port <port> --passcode-file <�
 | `program_env` | 对象 | 按程序另给代理变量。程序只认 `claude-code`、`codex`；变量只许是 `https_proxy`、`http_proxy`、`all_proxy`、`no_proxy`（大小写都行）；值只许指向本机端口 | `{"codex": {"https_proxy": "http://127.0.0.1:7890", "all_proxy": "socks5://127.0.0.1:7891"}}` |
 | `plan_limits` | 对象 | 每个 Run 里每家程序最多调用几次，默认 80 | `{"opencode": {"per_attempt_calls": 120}}` |
 | `pause_after_failures` | 整数，至少 1，默认 5 | 一家程序连着几个 Run 没做成就暂停给它派新活，等 `sia unpause` | `5` |
-| `self_resume` | 对象，默认开着 | 停下的 Run 在原因过去之后自己接着做（内核进程意外退出、被系统结束、GitHub 连不上；ADR-0032）。`enabled` 默认 true；`max_per_run` 每个 Run 最多自己续几次，默认 3；`backoff_seconds` 第二次起要隔多久，默认 60，之后每次乘 4。人叫停的、到上限的从不自己续。写错按关着处理 | `{"enabled": false}` |
+| `self_resume` | 对象，默认开着 | 停下的 Run 在原因过去之后自己接着做（内核进程意外退出、被系统结束、GitHub 连不上；ADR-0033）。`enabled` 默认 true；`max_per_run` 每个 Run 最多自己续几次，默认 3；`backoff_seconds` 第二次起要隔多久，默认 60，之后每次乘 4。人叫停的、到上限的从不自己续。写错按关着处理 | `{"enabled": false}` |
 
 ### OpenCode（Linux）
 

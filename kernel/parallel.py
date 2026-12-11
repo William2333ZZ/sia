@@ -7,7 +7,7 @@
   总控进程（下面的 worker_main），同时最多 parallel_attempts 个，然后等它们结束、再派新的。
 - 每次尝试照旧是一对动手方加把关方做一个工作项；一个工作项有尝试在做（或停在半路）就不再派。
 - 一次尝试等决定方时，别的照常做；决定方答完，派活的进程把那一次接着做（同一次、同一会话）。
-- 停下的 Run 哪些能自己接着做、什么时候，只由 kernel/resuming.decide 定（ADR-0032），这里照办。
+- 停下的 Run 哪些能自己接着做、什么时候，只由 kernel/resuming.decide 定（ADR-0033），这里照办。
 - 叫停一次停下全部：每个总控都看同一个叫停开关；派活的进程等它们都停下了才清开关。
 - 换版本排队、合并、累计上限的共用预留，在 kernel/version_flow.py 和 kernel/supervisor.py。
 - 看护 Agent（ADR-0026，kernel/keeper.py）也由这里的循环叫起：到了间隔、有新的事可看才另开一个进程跑一轮，
@@ -171,7 +171,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
     told_waiting = ""  # 换 Kernel 在等配置改好：说过是哪一份了
     held = 0  # 按席位派时：上一圈有几次 Run 占着席位
     keeping = keeper.Watch(k)  # 看护 Agent（ADR-0026）：没开时每一圈只问一句，什么都不做
-    resumer = resuming.Resumer(k)  # 停下的 Run 能不能自己接着做（ADR-0032）
+    resumer = resuming.Resumer(k)  # 停下的 Run 能不能自己接着做（ADR-0033）
     while True:
         _beat(k)
         for attempt_id, proc in list(workers.items()):
@@ -192,7 +192,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             if k._signalled and not k.stop_switch.exists():
                 k.stop_switch.parent.mkdir(parents=True, exist_ok=True)
                 # Ctrl-C、SIGTERM：让每个总控都停下。SIGTERM 是系统结束的（服务重启、关机），总控据此把 Run 记成
-                # 会自己接着做的（ADR-0032）；Ctrl-C 是人按的，等人。
+                # 会自己接着做的（ADR-0033）；Ctrl-C 是人按的，等人。
                 k.stop_switch.write_text(S.SERVICE_STOP if k._signalled == signal.SIGTERM else "all")
             stopping = True
         if stopping:
@@ -309,7 +309,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 dm.report(gates.resumed_text(program))
                 k.record.event("dispatch_resumed", None, program=program)
             # 停下的 Run：停下的原因过去了、接着做也不会更糟的，自己接着做（同一次、同一会话）。哪些能、什么时候能，
-            # 只由 resuming.decide 定（ADR-0032）：决定方答完了的、套餐重置了的、有席位了的、登录好了的、
+            # 只由 resuming.decide 定（ADR-0033）：决定方答完了的、套餐重置了的、有席位了的、登录好了的、
             # 内核进程没了的、被系统结束的、GitHub 又答话了的。人叫停的、看护停机的、到上限的、用完次数的等人。
             busy = {*workers, *adopted, *_requests(k)}
             for a, v in resumer.verdicts(k._attempts(), busy, dm, can_spawn, closed):
@@ -464,7 +464,7 @@ def _never_taken_over(k, attempt_id: str) -> None:
     """总控进程还没接手就退出了（例如配置在这期间被改坏）：按叫停收尾，现场保留。"""
     a = k._attempt(attempt_id)
     if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
-        a["stop_kind"] = "crash"  # 自己接着做，有次数上限（ADR-0032）：起不来的原因没过去，几次之后归人
+        a["stop_kind"] = "crash"  # 自己接着做，有次数上限（ADR-0033）：起不来的原因没过去，几次之后归人
         k._finish(a, "stopped", "这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。")
 
 

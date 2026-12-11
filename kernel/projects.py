@@ -735,7 +735,7 @@ def shares_history(k, p: Project, src: Path, head: str, tip: str) -> bool:
 
 def reachable(k, a: dict) -> bool:
     """这次项目 Run 的仓库现在连得上吗：git 列得出引用、GitHub 的接口也答话（都不取东西）。
-    派活进程在自己续做因连不上而停下的项目 Run 之前问（ADR-0032）。"""
+    派活进程在自己续做因连不上而停下的项目 Run 之前问（ADR-0033）。"""
     try:
         p = _project(a)
         gh = channel(k, p)
@@ -1569,7 +1569,7 @@ def _reject(k, a: dict, sv, why: str):
 
 def _pause(k, a: dict, sv, reason: str, status: str = "stopped", kind: str = ""):
     """kind：停下的原因是哪一种（Run 的 stop_kind）。"github" 是连不上 GitHub、交付没成：派活进程等 GitHub
-    又答话了自己接着做，交付本来就能重做（ADR-0032）。不写的等人。"""
+    又答话了自己接着做，交付本来就能重做（ADR-0033）。不写的等人。"""
     if kind:
         a["stop_kind"] = kind
     k._finish(a, status, reason)

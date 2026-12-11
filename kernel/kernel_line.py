@@ -88,7 +88,7 @@ FROZEN = (
     "kernel/plan_usage.py",
     "kernel/supervisor.py",
     "kernel/parallel.py",
-    "kernel/resuming.py",  # 停下的 Run 能不能自己接着做（ADR-0032）
+    "kernel/resuming.py",  # 停下的 Run 能不能自己接着做（ADR-0033）
     "kernel/gates.py",
     "kernel/picking.py",
     "kernel/order_drafts.py",

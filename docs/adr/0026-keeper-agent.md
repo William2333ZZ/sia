@@ -4,7 +4,7 @@
 
 Update 2026-12-11: the `approve_order` action is replaced by the `order` verdict and the `keeper.orders` tiers of ADR-0032.
 
-Amended by ADR-0032 (2026-12-11): whether a paused Run carries on is decided by the Kernel itself (`kernel/resuming.decide`). The keeper's `resume` is always refused: what the Kernel carries on by itself is not the keeper's, and what needs a person stays with a person. SIGTERM to the dispatcher no longer counts as a person's stop (item 5 below); Ctrl-C and `sia stop` still do.
+Amended by ADR-0033 (2026-12-11): whether a paused Run carries on is decided by the Kernel itself (`kernel/resuming.decide`). The keeper's `resume` is always refused: what the Kernel carries on by itself is not the keeper's, and what needs a person stays with a person. SIGTERM to the dispatcher no longer counts as a person's stop (item 5 below); Ctrl-C and `sia stop` still do.
 
 ## 背景
 
@@ -46,7 +46,7 @@ SIA 常驻运行时，决定方手上有一批例行事：一家程序因为一�
    - `unpause`：只认“连续没做成”这道闸（撞限、登录、选活停下都不归它；这份内核里没有“人手动暂停一家程序”
      这种状态）。同一家程序只恢复一次，除非上次恢复之后它做成过（换上了新版本的）Run；恢复之后又停下的，
      不再恢复，由内核上交给人。
-   - `resume`（ADR-0032 起一律拒绝，见开头）：只认内核进程意外退出、或原因不明而停在半路、又没有待答问题的 Run，每次 Run 只续一次。
+   - `resume`（ADR-0033 起一律拒绝，见开头）：只认内核进程意外退出、或原因不明而停在半路、又没有待答问题的 Run，每次 Run 只续一次。
      **决定方叫停的一概不续**：`sia stop`（按事件的先后认），以及记录的原因是“决定方叫停”的——在 `sia serve`
      的终端里按 Ctrl-C、派活进程收到 SIGTERM 都记成这个原因（`supervisor.STOPPED_REASON`，测试核对这几个字）。
      到上限的不续（要人先调上限）；等套餐或登录恢复的、等决定方答复的，内核本来就自己接着做，不归它。

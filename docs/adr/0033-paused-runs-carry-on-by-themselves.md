@@ -1,4 +1,4 @@
-# ADR-0032: A paused Run carries on by itself when its cause has gone and carrying on cannot make things worse
+# ADR-0033: A paused Run carries on by itself when its cause has gone and carrying on cannot make things worse
 
 Status: proposed (2026-12-11). Code: `kernel/resuming.py` (the decision), `kernel/parallel.py` (acts on it),
 `stop_kind` written where Runs stop (`kernel/supervisor.py`, `kernel/parallel.py`, `kernel/projects.py`,

@@ -471,7 +471,7 @@ class TheDispatcherDies(Case):
         p = self.dispatcher()
         self.home.wait_for(lambda: self.done(one) and self.done(two), 120)
         self.stop(p)
-        # Recorded as a crash, then carried on by itself once (ADR-0032); it used to wait for the person.
+        # Recorded as a crash, then carried on by itself once (ADR-0033); it used to wait for the person.
         a = self.runs()[one]
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual([e["cause"] for e in self.home.events("self_resumed")], ["crash"])

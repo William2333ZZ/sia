@@ -1,4 +1,4 @@
-"""A paused Run carries on by itself when what stopped it has gone away (ADR-0032).
+"""A paused Run carries on by itself when what stopped it has gone away (ADR-0033).
 
 Only fake agents and the fake GitHub; no real Claude Code, nothing spent. Same seam as tests/test_parallel: `sia`
 commands in a temporary SIA home, looking at exit codes, Run records, events and reports.
@@ -186,7 +186,7 @@ def run(**fields) -> dict:
 
 
 class Decide(unittest.TestCase):
-    """The table in ADR-0032, row by row."""
+    """The table in ADR-0033, row by row."""
 
     def verdict(self, a: dict, **now) -> tuple[str, str]:
         v = decide(a, Now(T, **{"can_start": True, **now}))
