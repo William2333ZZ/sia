@@ -3,7 +3,7 @@
 源仓库是测试里新建的 git 仓库：v1 是这份代码的 sia/，v2 多一个文件，bare 没有 sia/。
 前几项在进程内跑，把“检查并换上”那一步（version_flow.drive）换成直接换上或直接失败的替身，
 所以不依赖沙箱、网络和登录；最后一项走真正的检查和假智能体，沙箱用不了时跳过（跳过不算通过）。
-一条命令重跑：python3 -m unittest tests.added.test_sia_switch -v
+一条命令重跑：python3 -m unittest tests.test_sia_switch -v
 """
 
 from __future__ import annotations
