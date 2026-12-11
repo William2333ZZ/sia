@@ -146,17 +146,6 @@ KERNEL_LINE_SHAPE_RULE = f"""\
 5. 文件：最多改 {KERNEL_LINE_MAX_CHANGED_FILES} 个；不收符号链接、空目录、带可执行权限的文件、文件头的 BOM 和 coding 声明。
 6. 给批准人读的差异总共最多 {KERNEL_LINE_MAX_DIFF_LINES} 行：改动要小。
 7. tests/added/ 下的新测试只能导入标准库、kernel、guard、tests，不用相对导入和 import *。"""
-# 命令名分两段写：test_target 不许 workflow.py 里整词出现测试框架名
-KERNEL_LINE_MUST_RUN = "python3 -m unit" + "test tests.test_boundaries tests.test_seed_project tests.test_kernel_line"
-KERNEL_LINE_MUST_RUN_RULE = f"""\
-必跑的三组测试：动手方交之前、把关方审查时，除了相关测试，必须再跑 {KERNEL_LINE_MUST_RUN}（都很快），把结果写进说明。
-这三组不在“只跑相关测试”的范围里省掉：换上前的全量检查会跑它们，没过整个候选被拒。"""
-KERNEL_LINE_ENV_RULE = """\
-新加的测试会在换上前的检查环境里被再跑一遍：外层沙箱，只能写一次性目录、不能联网、不能起实例、不能按进程组杀进程、不是 root。
-被跳过的新测试不算通过。所以新加的测试不许依赖 root、真实登录、网络、固定的系统目录归属；要测这类条件，就替换掉读它的那个调用。"""
-KERNEL_LINE_FORBIDDEN_RULE = """\
-内核不在自己的进程里加载或执行代码，所以 kernel/ 里不许出现这些写法：exec(、eval(、compile(、importlib、__import__。"""
-KERNEL_LINE_EXTRA_RULE = "\n".join([KERNEL_LINE_MUST_RUN_RULE, KERNEL_LINE_ENV_RULE, KERNEL_LINE_FORBIDDEN_RULE])
 KERNEL_LINE_TEST_RULE = {
     IMPLEMENTER: """\
 这张单带 kernel-line 标签：交给把关方之前，只跑和你改动有关的测试文件（改了哪个模块跑哪个模块的测试，加上这次新增的测试），不跑全量测试（bin/test）。
@@ -165,8 +154,7 @@ KERNEL_LINE_TEST_RULE = {
 新写或改动的每一行都算（代码、注释、字符串、测试都一样）；
 交给把关方之前，对着差异里新加的行自查一遍，有名单外的字符就改掉。活做完才被静态把关拒，整次 Run 作废。
 """ + KERNEL_LINE_SHAPE_RULE + """
-自查办法：用一小段 Python 读 git diff 里以 + 开头的行，逐条按上面的字符和格式规矩查一遍再交；有一条不过就改掉。
-""" + KERNEL_LINE_EXTRA_RULE,
+自查办法：用一小段 Python 读 git diff 里以 + 开头的行，逐条按上面的字符和格式规矩查一遍再交；有一条不过就改掉。""",
     REVIEWER: """\
 这张单带 kernel-line 标签：审查时只跑和改动有关的测试文件（改了哪个模块跑哪个模块的测试，加上这次新增的测试），并在报告里写明跑了哪些、没跑哪些。
 不跑全量测试（bin/test），也不在基线上跑全量做对比；全量测试在审查通过之后由内核的候选检查统一跑。
@@ -174,8 +162,7 @@ KERNEL_LINE_TEST_RULE = {
 """ + KERNEL_LINE_CHAR_RULE + """
 审查时查差异里新加的行有没有名单外的字符，有就退回，不要放到静态把关才发现。
 """ + KERNEL_LINE_SHAPE_RULE + """
-审查时逐条查差异里新加的行是否守上面这些规矩，有一条不过就退回。
-""" + KERNEL_LINE_EXTRA_RULE,
+审查时逐条查差异里新加的行是否守上面这些规矩，有一条不过就退回。""",
 }
 
 

@@ -139,27 +139,6 @@ class KernelLineShapeRule(unittest.TestCase):
         self.assertIn("git diff", implementer_prompt(item(["kernel-line"])))
         self.assertIn("逐条查", reviewer_prompt(item(["kernel-line"])))
 
-    def test_both_roles_get_must_run_env_and_forbidden_rules(self):
-        words = ("python3 -m unittest tests.test_boundaries tests.test_seed_project tests.test_kernel_line",
-                 "必须再跑", "结果写进说明",
-                 "外层沙箱", "只能写一次性目录", "不能联网", "不能起实例", "不能按进程组杀进程", "不是 root",
-                 "被跳过的新测试不算通过", "不许依赖 root、真实登录、网络、固定的系统目录归属",
-                 "替换掉读它的那个调用",
-                 "exec(", "eval(", "compile(", "importlib", "__import__", "不在自己的进程里加载或执行代码")
-        for p in (implementer_prompt(item(["kernel-line"])), reviewer_prompt(item(["kernel-line"]))):
-            for w in words:
-                self.assertIn(w, p)
-
-    def test_deleting_any_extra_rule_is_caught(self):
-        for part in (workflow.KERNEL_LINE_MUST_RUN_RULE, workflow.KERNEL_LINE_ENV_RULE,
-                     workflow.KERNEL_LINE_FORBIDDEN_RULE):
-            for role in (workflow.IMPLEMENTER, workflow.REVIEWER):
-                self.assertIn(part, workflow.KERNEL_LINE_TEST_RULE[role])
-        for it in (None, item([]), item(["bug"])):
-            for p in (implementer_prompt(it), reviewer_prompt(it)):
-                self.assertNotIn("必跑的三组测试", p)
-                self.assertNotIn("__import__", p)
-
     def test_deleting_statement_rule_is_caught(self):
         # 删掉第 4 条后，字符规矩里仍有“分号”，所以检查必须认完整的规矩句
         stripped = workflow.KERNEL_LINE_SHAPE_RULE.replace("4. 一行只写一条语句，不用分号连写。\n", "")
