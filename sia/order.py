@@ -34,7 +34,16 @@ STATUSES = ("draft", "ready", "blocked")
 QA_STATUSES = ("answered", "inferred", "pending")
 FIELDS = ("raw_request", "qa", "deliverable", "out_of_scope", "acceptance", "line", "depends_on", "references",
           "status")
-OPTIONAL_FIELDS = ("source", "serves")
+OPTIONAL_FIELDS = ("source", "serves", "labels")
+KERNEL_LINE_LABEL = "kernel-line"
+LABELS = (KERNEL_LINE_LABEL,)  # 草稿目前只许带这一个标签（#676）
+NO_KERNEL_FILES = "kernel_names_file"  # kernel-line 草稿写了改哪个文件：选活读不到 Kernel 代码，只写行为和验收
+# 文件路径的样子：带目录的路径，或常见代码/配置后缀的文件名
+# 只按 ASCII 判边界：汉字算 \w，会让“在kernel/keeper.py里”这类夹在中文中间的路径漏过。
+_FILE_LIKE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\.[A-Za-z0-9_]{1,5}"
+    r"|[A-Za-z0-9_-]+\.(?:py|json|md|sh|toml|ya?ml|txt))(?![A-Za-z0-9_])"
+)
 SOURCES = ("requester", "picking")
 MIN_DELIVERABLE = 10  # 字
 MIN_ACCEPTANCE = 6  # 字，每一条
@@ -223,6 +232,8 @@ def check_format(obj) -> list:
         bad("source", f"必须是 {'、'.join(SOURCES)} 之一")
     if "serves" in obj and not (isinstance(obj["serves"], str) and _SERVES.fullmatch(obj["serves"].strip())):
         bad("serves", "必须是验收清单里的条件编号，如 B2.3")
+    if "labels" in obj and not (isinstance(obj["labels"], list) and all(x in LABELS for x in obj["labels"])):
+        bad("labels", f"必须是列表，只能写 {'、'.join(LABELS)}")
     if "qa" in obj:
         qa = obj["qa"]
         if not isinstance(qa, list):
@@ -266,6 +277,20 @@ def load(path: str) -> dict:
     if problems:
         raise OrderError("Order 格式有问题：" + "；".join(problems))
     return obj
+
+
+_ITEM_LINE = re.compile(r"^\s*-\s*#(\d+)\s")
+
+
+def open_kernel_items(open_items_md: str) -> list:
+    """planning/open-items.md 里带 kernel-line 标签、还没关闭的工作项编号（该文件列的都是未关闭的）。
+    选活提 Kernel 单之前用它核对：非空就不再提，Kernel 改动只能一张一张换上（#676）。"""
+    out = []
+    for ln in open_items_md.splitlines():
+        m = _ITEM_LINE.match(ln)
+        if m and re.search(rf"标签：[^）)]*\b{KERNEL_LINE_LABEL}\b", ln):
+            out.append(int(m.group(1)))
+    return out
 
 
 def known_lines() -> set:
@@ -333,6 +358,14 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
         oos = obj.get("out_of_scope")
         if not (isinstance(oos, list) and any(isinstance(x, str) and x.strip() for x in oos)):
             reasons.append(Reason(EMPTY_OUT_OF_SCOPE, "选活自提的单 out_of_scope 不能为空：写明不在本项内的是什么"))
+
+    if obj.get("source") == "picking" and isinstance(obj.get("labels"), list) and KERNEL_LINE_LABEL in obj["labels"]:
+        # 选活读不到 Kernel 代码：deliverable、acceptance 只写行为和可观察的验收，不写改哪个文件
+        parts = [obj.get("deliverable")]
+        parts += obj["acceptance"] if _is_strs(obj.get("acceptance")) else []
+        hit = [m.group(0) for p in parts if isinstance(p, str) for m in _FILE_LIKE.finditer(p)]
+        if hit:
+            reasons.append(Reason(NO_KERNEL_FILES, f"kernel-line 草稿只写要达到的行为和可观察的验收，不写改哪个文件（选活读不到 Kernel 代码）；写到了：{'、'.join(hit[:3])}"))
 
     for q in obj.get("qa") if isinstance(obj.get("qa"), list) else []:
         if isinstance(q, dict) and q.get("status") == "pending":
