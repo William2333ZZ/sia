@@ -388,7 +388,108 @@ class PastedOutputInTheChangeNote(unittest.TestCase):
         self.assertIn("把关方审查通过", nxt["prompt"])
 
 
+# #738：输出里自带反引号行、输出被截断（#735 的两条）。
+MONEY_LINE = "AssertionError: '$5' != '$0'"
+BEFORE3 = f"FAIL: test_render\n期望的 markdown：\n```\n{MONEY_LINE}\n```\nFAILED (failures=1)"
+REPRO3 = {**REPRO, "before": BEFORE3}
+NO_MONEY = "- 变更说明里不要写花了多少钱"
+
+
+def long_before():
+    """超过上限的输出：第 REPRO_OUTPUT_LIMIT 个字符落在 MONEY_LINE 那一行的中间。"""
+    head = ("x" * 49 + "\n") * ((workflow.REPRO_OUTPUT_LIMIT - 20) // 50)
+    head += "y" * (workflow.REPRO_OUTPUT_LIMIT - 20 - len(head) - 1) + "\n"
+    return head + MONEY_LINE + "\n" + "z" * 200 + "\nFAILED (failures=1)"
+
+
+def shown_before(repro):
+    """审查提示里给把关方看的那一份“修之前失败的输出”。"""
+    p = review_prompt(handoff(repro))
+    return p.split("【修之前失败的输出】\n", 1)[1].split("\n【修之后通过的输出】", 1)[0]
+
+
+class OutputWithItsOwnFenceLines(unittest.TestCase):
+    """围栏照通用 Markdown 的规矩认：收尾行整行只有反引号、不比起始行短；起始行的反引号后面不能再有反引号。"""
+
+    def test_output_holding_backtick_lines_in_a_longer_fence_is_not_sent_back(self):
+        note = fenced(before=BEFORE3).replace(f"```\n{BEFORE3}\n```", f"````\n{BEFORE3}\n````")
+        self.assertIn(f"````\n{BEFORE3}\n````", note)
+        nxt = after_pass(note, repro=REPRO3)
+        self.assertNotIn("变更说明里不要写花了多少钱", nxt["prompt"])
+        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
+        self.assertIn("把关方审查通过", nxt["prompt"])
+
+    def test_longer_fence_with_a_language_name_and_a_longer_closing_line(self):
+        note = fenced(before=BEFORE3).replace(f"```\n{BEFORE3}\n```", f"````text\n{BEFORE3}\n`````")
+        self.assertEqual(after_pass(note, repro=REPRO3)["step"], "work")
+
+    def test_line_starting_with_inline_code_does_not_open_a_fence(self):
+        outside = f"```c``` 通过\n{MONEY_LINE}\n- 又跑了一遍：\n```\nOK\n```\n"
+        nxt = after_pass(fenced(outside=outside))
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertIn(NO_MONEY, nxt["prompt"])
+
+    def test_three_backtick_fence_ends_at_the_outputs_own_backtick_line(self):
+        """用三个反引号围、输出里又有三个反引号的行：围栏在那一行就收了，后面的行在围栏外，照旧查。"""
+        nxt = after_pass(fenced(before=BEFORE3), repro=REPRO3)
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertIn(NO_MONEY, nxt["prompt"])
+
+    def test_shorter_closing_line_does_not_close_and_an_unclosed_fence_is_not_a_fence(self):
+        for opened in ("````\n", "````\n```\n", "```\n"):
+            note = SAMPLE.replace("：通过\n", f"：通过\n{opened}{MONEY_LINE}\n", 1)
+            nxt = after_pass(note, repro=REPRO3)
+            self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"), opened)
+            self.assertIn(NO_MONEY, nxt["prompt"])
+
+    def test_line_added_inside_the_longer_fence_is_still_caught(self):
+        note = fenced(before=BEFORE3).replace(f"```\n{BEFORE3}\n```", f"````\n{BEFORE3}\n这次花了 $3\n````")
+        nxt = after_pass(note, repro=REPRO3)
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertIn(NO_MONEY, nxt["prompt"])
+
+
+class PastedFromTheClippedCopy(unittest.TestCase):
+    """把关方只看得到提示里截断后的那一份：照它贴的行也算照抄。"""
+
+    def setUp(self):
+        self.before = long_before()
+        self.repro = {**REPRO, "before": self.before}
+        self.shown = shown_before(self.repro)
+        self.half = self.shown.splitlines()[-2]
+
+    def test_the_cut_falls_inside_the_money_line(self):
+        self.assertGreater(len(self.before), workflow.REPRO_OUTPUT_LIMIT)
+        self.assertEqual(self.half, "AssertionError: '$5'")
+        self.assertNotIn(self.half, self.before.splitlines())
+        self.assertIn("（这段输出被截断：原文", self.shown.splitlines()[-1])
+
+    def test_pasting_what_the_prompt_showed_is_not_sent_back(self):
+        nxt = after_pass(fenced(before=self.shown), repro=self.repro)
+        self.assertNotIn("变更说明里不要写花了多少钱", nxt["prompt"])
+        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
+        self.assertIn("把关方审查通过", nxt["prompt"])
+
+    def test_the_half_line_outside_a_fence_is_still_caught(self):
+        nxt = after_pass(fenced(before=self.shown, outside=self.half + "\n"), repro=self.repro)
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertIn(NO_MONEY, nxt["prompt"])
+
+    def test_line_in_neither_copy_is_still_caught(self):
+        for inside in ("这次花了 $3\n", "AssertionError: '$5' !\n", "AssertionError: '$5\n"):
+            nxt = after_pass(fenced(before=self.shown, inside=inside), repro=self.repro)
+            self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"), inside)
+            self.assertIn(NO_MONEY, nxt["prompt"])
+
+
 class ReviewPromptSaysHowToPaste(unittest.TestCase):
+    def test_bugfix_review_says_to_use_a_longer_fence_when_the_output_has_backtick_lines(self):
+        for extra in ({}, {"project": PROJECT}):
+            p = review_prompt(handoff(REPRO), **extra)
+            self.assertIn("输出里自己带有三个反引号开头的行时，围栏改用更长的一串反引号（比如四个），起止两行一样长", p)
+        for p in (review_prompt(handoff()), review_prompt(handoff(REPRO), item=PLAIN), review_prompt(handoff(REPRO), item=None)):
+            self.assertNotIn("更长的一串反引号", p)
+
     def test_bugfix_review_says_to_use_fenced_blocks(self):
         for extra in ({}, {"project": PROJECT}):
             p = review_prompt(handoff(REPRO), **extra)
