@@ -138,6 +138,15 @@ class Running(Case):
         self.assertIn("没有带回它", a["reason"])
         self.assertEqual(a["calls"], [])
 
+    def test_handed_back_work_still_has_it(self):
+        wrong = {**impl_writes({"other.txt": "x\n"}), "when_prompt": {"内核说明：检查没过": {"turns": [
+            {"write_files": {"app.txt": "x\n"}, "commit": "补上", "result": {"handoff": "review"}},
+            {"result": {"done": "做完了"}}]}}}
+        self.go(wrong, code=self.sia_code())
+        (a,) = self.home.attempts()
+        self.assertEqual((a["status"], a["merge_rounds"]), ("succeeded", 1), a["reason"])
+        self.assertTrue((Path(a["workspace"]) / "line" / "tools" / "check.sh").is_file())
+
     def test_an_odd_station_is_dropped(self):
         self.go(code=self.sia_code(station="../X"))
         (a,) = self.home.attempts()

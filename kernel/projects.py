@@ -1241,6 +1241,7 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
     shutil.rmtree(workflow_host._baseline_dir(k, b), ignore_errors=True)
     export(repo, _tree_of(repo, new_base), ws / "impl")
     (ws / "review").mkdir(parents=True)
+    put_line(k, b, ws)
     workflow_host.ensure_workspace(k, b)
     if content_dir is not None:
         _fill(ws / "impl", content_dir)
