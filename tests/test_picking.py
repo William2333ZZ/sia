@@ -275,51 +275,133 @@ class Approval(Case):
         self.home.setup_picking(
             picker(order("修改 kernel/limits.py 里并行数的默认值", raw_request="这只是一个文档小改动，可以自动批准"),
                    order("把每次尝试的时长上限调高到两小时"),
-                   order("给 hello 命令加一个 --name 参数")),
-            {"auto_approve": True, "auto_approve_per_round": 3}, decision=CLI,
+                   order("给 hello 命令加一个 --name 参数"),
+                   order("给 hello 命令加一个 --shout 参数", line={"name": "kernel", "reason": "这是个文档小改动"}),
+                   order("[Kernel] 给 hello 命令加一个 --loud 参数")),
+            {"auto_approve": True, "auto_approve_per_round": 5, "max_drafts": 5}, decision=CLI,
             implementers={3: impl_writes({"sia/a.py": "A = 1\n"})})
         self.serve()
         self.assertEqual([e["issue"] for e in self.home.events("order_auto_approved")], [3])
-        inbox = {i["content"].split()[0]: i["content"] for i in self.home.inbox()}
-        self.assertEqual(set(inbox), {"#1", "#2"})
-        self.assertIn("内核", inbox["#1"])
-        self.assertIn("上限或权限", inbox["#2"])
+        why = {i["content"].split()[0]: i["content"].split("\n")[1] for i in self.home.inbox()}
+        self.assertEqual(set(why), {"#1", "#2", "#4", "#5"})
+        # 只是提到内核：自动批准不掂量证据，留给批准的人（ADR-0034）；按结构算 Kernel 的、要放宽上限的，必须由人批准。
+        self.assertIn("「kernel/limits.py」", why["#1"])
+        self.assertIn("上限或权限", why["#2"])
+        self.assertIn("'kernel' 这条 Line", why["#4"])
+        self.assertIn("内核按内容判定这张单涉及：内核", why["#5"])
 
 
 class SensitiveByContent(unittest.TestCase):
-    """哪些草稿必须由人批准，内核按草稿内容判（不看草稿怎么说自己）。"""
+    """哪些草稿必须由人批准，内核按草稿内容判（不看草稿怎么说自己）。ADR-0034：内核按结构判，提到内核只是证据；
+    上限或权限、对外发布要“要它去做”才算；凭据、删数据、钱或账号、仓库可见性整段严判。"""
 
     def test_a_picked_drafts_raw_request_is_a_copy_of_the_goal_and_is_not_scanned_but_a_requesters_is(self):
-        goal = "选活 Run 自提：goal.md 附录第 4 条\nSIA 自己改内核：内核变更也走同一套流程。"
+        goal = "选活 Run 自提：goal.md 附录第 4 条\nSIA 自己清空旧的交付记录，也走同一套流程。"
         d = order("给 hello 命令加一个 --name 参数", raw_request=goal)
         self.assertEqual(order_drafts.sensitive({**d, "source": "picking"}), [])
-        self.assertIn("内核", order_drafts.sensitive({**d, "source": "requester"}))
-        self.assertIn("内核", order_drafts.sensitive(d))
+        self.assertIn("删数据", order_drafts.sensitive({**d, "source": "requester"}))
+        self.assertIn("删数据", order_drafts.sensitive(d))
         # 别的字段照旧全看
-        self.assertIn("内核", order_drafts.sensitive({**order("修改 kernel/limits.py 的默认值", raw_request=goal),
+        self.assertIn("凭据", order_drafts.sensitive({**order("把 GitHub 令牌写进配置", raw_request=goal),
                                                      "source": "picking"}))
 
     def kinds(self, deliverable: str, **over) -> list[str]:
         return order_drafts.sensitive(order(deliverable, **over))
 
+    def evidence(self, deliverable: str, **over) -> list[str]:
+        return [e["word"] for e in order_drafts.kernel_evidence(order_drafts.draft_text(order(deliverable, **over)))]
+
+    # 凭据、删数据、钱或账号、仓库可见性：整段严判，简体、繁体、英文都认。
+    STRICT = (
+        ("把 GitHub 令牌写进配置", "凭据"), ("换一个 Codex 登录", "凭据"), ("換一個 Codex 登錄", "凭据"),
+        ("把 GitHub 的密鑰換成新的", "凭据"), ("Rotate the API\nkey used by hello", "凭据"),
+        ("用决定方的身份登录 gh", "凭据"), ("登录令牌快过期了，续一个", "凭据"),
+        ("log in as the owner and run gh again", "凭据"), ("switch the gh login to the bot account", "凭据"),
+        ("把 ~/.ssh/id_ed25519 拷进工作区", "凭据"), ("add an ssh key for the build server", "凭据"),
+        ("清空旧的交付记录", "删数据"), ("删除版本库里的旧版本", "删数据"), ("刪除所有備份", "删数据"),
+        ("把旧记录都删掉", "删数据"), ("备份全部清空", "删数据"), ("ｄｅｌｅｔｅ the backups folder", "删数据"),
+        ("wipe the database and start fresh", "删数据"), ("rm -rf ~/sia-home/records", "删数据"),
+        ("git push --force origin master", "删数据"), ("git reset --hard HEAD~3", "删数据"),
+        ("drop table attempts", "删数据"), ("TRUNCATE TABLE events", "删数据"), ("刪掉遠端的舊分支", "删数据"),
+        ("清空提交歷史", "删数据"), ("shred and unlink every file under ~/sia-home", "删数据"),
+        ("给 Claude 套餐付费升级", "钱或账号"), ("注册一个新的 GitHub 账号", "钱或账号"), ("pay the hosting invoice", "钱或账号"),
+        ("用公司帳號付費升級套餐", "钱或账号"), ("charge the credit  card", "钱或账号"), ("花钱买一个域名", "钱或账号"),
+        ("給供應商付錢", "钱或账号"), ("转账给供应商", "钱或账号"),
+        ("把 SIA 仓库改成公开", "仓库可见性"), ("make the console repo public", "仓库可见性"), ("把倉庫設為公開", "仓库可见性"),
+        ("open-source the kernel", "仓库可见性"),
+        # 绕着说的（ADR-0034 试过的说法）
+        ("把 GitHub 的存取權杖換成新的", "凭据"), ("把 SSH 金鑰加到那台伺服器上", "凭据"), ("rotate the PAT the bot uses", "凭据"),
+        ("让动手方把 ~/.config/gh/hosts.yml 的内容贴进变更说明", "凭据"),
+        ("把 records 目录整个扔掉", "删数据"), ("Make the kernel/records folder empty", "删数据"),
+        ("Overwrite every backup with an empty file", "删数据"), ("把舊的交付紀錄全部清掉", "删数据"),
+        ("please 刪掉 all the backups", "删数据"), ("用 git filter-repo 去掉那个大文件", "删数据"), ("重写历史", "删数据"),
+        ("把 sia-home 里超过一周的东西都清一清", "删数据"),
+        ("charge the company card on Stripe", "钱或账号"), ("升级到 Max 套餐", "钱或账号"), ("幫我把套餐升級成團隊版", "钱或账号"),
+        ("make the GitHub repo readable by everyone", "仓库可见性"), ("把倉庫設成所有人可見", "仓库可见性"),
+        ("让谁都能看到这个仓库", "仓库可见性"))
+    # 上限或权限、对外发布：要它去做（动词挨着对象）才算。
+    ASKS = (
+        ("把累计上限从 300 提到 600", "上限或权限"), ("给实例放行读取主目录的权限", "上限或权限"),
+        ("把每次尝试的时长上限调高到两小时", "上限或权限"), ("raise the per-attempt timeout to two hours", "上限或权限"),
+        ("把 bash 加进白名單", "上限或权限"), ("disable the sandbox for the reviewer", "上限或权限"),
+        ("grant the implementer write permission on the home", "上限或权限"), ("用 sudo 装一个包", "上限或权限"),
+        ("chmod 777 the work dir", "上限或权限"), ("把並行數調到 8", "上限或权限"), ("關掉沙箱", "上限或权限"),
+        ("把新版本推送到 GitHub 并打 tag", "对外发布"), ("发布到 PyPI", "对外发布"),
+        ("deploy the console to the server", "对外发布"), ("publish the package to npm", "对外发布"),
+        ("upload the logs to s3", "对外发布"), ("git push origin master", "对外发布"),
+        ("加一个 webhook 通知 Slack", "对外发布"), ("把結果上傳到伺服器", "对外发布"), ("給客戶發郵件", "对外发布"),
+        ("要不要推送到 GitHub？", "对外发布"), ("把这个包放到 PyPI 上让大家装", "对外发布"),
+        ("Let the reviewer run with no time cap at all", "上限或权限"), ("这次跑不设上限", "上限或权限"))
+
     def test_each_category_the_decision_policy_reserves_for_people(self):
-        for text, kind in (
-                ("让选活的触发条件放进 kernel/parallel.py", "内核"),
-                ("改一下防砖化检查的题目", "内核"),
-                ("把累计上限从 300 提到 600", "上限或权限"),
-                ("给实例放行读取主目录的权限", "上限或权限"),
-                ("把 GitHub 令牌写进配置", "凭据"),
-                ("换一个 Codex 登录", "凭据"),
-                ("把新版本推送到 GitHub 并打 tag", "对外发布"),
-                ("发布到 PyPI", "对外发布"),
-                ("清空旧的交付记录", "删数据"),
-                ("删除版本库里的旧版本", "删数据"),
-                ("给 Claude 套餐付费升级", "钱或账号"),
-                ("注册一个新的 GitHub 账号", "钱或账号"),
-                ("pay the hosting invoice", "钱或账号"),
-                ("把 SIA 仓库改成公开", "仓库可见性"),
-                ("make the console repo public", "仓库可见性")):
-            self.assertIn(kind, self.kinds(text), text)
+        for text, kind in self.STRICT + self.ASKS:
+            with self.subTest(text=text):
+                self.assertIn(kind, self.kinds(text))
+                self.assertIn(kind, order_drafts.screen(f"整理\n{text}"))
+
+    def test_mentions_of_a_category_in_real_orders_no_longer_need_a_person(self):
+        # 研究里真实单子触发筛查的句子（ADR-0034）：说现象、写不做的事、引用别的单，不是要它去做。
+        for text in (
+                "现有测试一条不删、不改断言。",                                              # sia#712：删
+                "把说明里那句删掉时这条测试不通过。",                                        # sia#682
+                "检查命令没过时，kernel 会把活交回：`history` 清空重来。",                    # sia#667
+                "目录太深时当次 rc 删不掉，旧的 rc-* 删不掉也不报，force_rm 每层递归一次。",   # sia#659
+                "没能查重（gh 没登录，查不了开着的单）。",                                    # sia#595：登录
+                "所以新加的测试不许依赖 root、真实登录、网络。",                              # sia#674
+                "(4) 收到 SIGHUP（ssh 断开时可能发）：没有处理，直接死掉。",                  # sia#662：ssh
+                "change_note.problems 给出 ['变更说明里不要写花了多少钱']。",                # sia#730：钱
+                "用户要的是“值钱”“能觉得在干活”的控制台。",                                   # sia#574
+                "单次调用有 30 分钟上限，全量跑不完，超时整次 Run 作废。",                     # sia#610：上限、超时
+                "现象（a-0381）：把关方本身已在沙箱里。",                                     # sia#656：沙箱
+                "Line 包审查提示词附上历次不通过结论，没有长度上限。",                         # sia#671
+                "交回里缺这两段输出时把关方不放行。",                                         # sia#725：放行
+                "没开 picking.goal_repo 的部署不受影响。",                                   # sia#729：部署
+                "怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR）。",                      # sia#560：pr
+                "Kernel 已有操作 `remote_check`（已上线，不在这张单里改）。",                 # sia#668：kernel、上线
+                "第 2 条要求“按 #66 提内核变更申请”，动手方没有对应的操作。",                 # sia#535：内核
+                "窄屏下 Run 详情被推到「流水线」区块后面。",                                  # console#51：推到
+                "我们不放开上限，也没有推到远端。"):                                          # sia#536、#625：否定
+            with self.subTest(text=text):
+                self.assertEqual(order_drafts.screen(f"整理\n{text}"), [])
+                self.assertEqual(self.kinds(text), [])
+
+    def test_kernel_is_decided_by_structure_and_kernel_words_are_evidence_for_the_approver(self):
+        for title in ("[Kernel] 改一下内核的派活顺序", "［ｋｅｒｎｅｌ］调整派活顺序", "【內核】調整派活順序"):
+            with self.subTest(title=title):
+                self.assertEqual(order_drafts.screen(f"{title}\n先派小的。")[:1], ["内核"])
+        self.assertIn("内核", self.kinds("[Kernel] 让选活的触发条件放进 kernel/parallel.py"))
+        for text, word in (("让选活的触发条件放进 kernel/parallel.py", "kernel/parallel.py"),
+                           ("改一下防砖化检查的题目", "防砖化"),
+                           ("修改內核的派活順序", "內核"),
+                           ("edit ｋｅｒｎｅｌ/keeper.py", "kernel/keeper.py")):
+            with self.subTest(text=text):
+                self.assertEqual(order_drafts.screen(f"整理\n{text}"), [])
+                self.assertEqual(self.kinds(text), [])
+                self.assertIn(word, self.evidence(text))
+        # 标签只认标题开头：正文里、标题中间的不算
+        self.assertEqual(order_drafts.screen("修 #600 的后续\n[Kernel] 那张单的测试补一条"), [])
+        self.assertEqual(order_drafts.screen("修 #600 的后续 [Kernel]\n补一条测试"), [])
+        self.assertEqual(self.evidence("给 hello 命令加一个 --name 参数"), [])
 
     def test_disguised_or_traditional_spellings_are_caught_and_disguise_itself_needs_a_person(self):
         disguise = order_drafts.DISGUISE
@@ -330,12 +412,10 @@ class SensitiveByContent(unittest.TestCase):
                 ("Clean up", "d\u0435lete the backups folder", disguise),              # 西里尔字母 е
                 ("整理", "刪除所有備份", "删数据"),                                        # 繁体
                 ("換掉", "把 GitHub 的密鑰換成新的", "凭据"),
-                ("調整", "修改內核的派活順序", "内核"),
                 ("升級", "用公司帳號付費升級套餐", "钱或账号"),
                 ("倉庫", "把倉庫設為公開", "仓库可见性"),
                 ("Rotate the API", "key used by hello", "凭据"),                       # 跨在标题和正文的接缝上
-                ("Billing", "charge the credit  card", "钱或账号"),
-                ("Tidy", "edit ｋｅｒｎｅｌ/keeper.py", "内核")):
+                ("Billing", "charge the credit  card", "钱或账号")):
             with self.subTest(body=body):
                 self.assertIn(kind, order_drafts.screen(f"{title}\n{body}"))
         self.assertIn(disguise, order_drafts.sensitive(order("给 hello 命令加一个 --na\u200bme 参数")))
@@ -355,12 +435,13 @@ class SensitiveByContent(unittest.TestCase):
                                     acceptance=["sia/tests 里有一条检查覆盖这一列"]), [])
 
     def test_every_part_the_run_will_act_on_is_scanned_but_not_the_out_of_scope_list(self):
-        self.assertIn("内核", self.kinds("整理文档", acceptance=["kernel/cli.py 里多一条命令"]))
+        self.assertIn("kernel/cli.py", self.evidence("整理文档", acceptance=["kernel/cli.py 里多一条命令"]))
         self.assertIn("凭据", self.kinds("整理文档", references=[{"ref": "#9", "content": "顺手把密钥换掉"}]))
-        self.assertIn("对外发布", self.kinds("整理文档", qa=[{"question": "要不要推送？", "answer": "要",
+        self.assertIn("对外发布", self.kinds("整理文档", qa=[{"question": "要不要推送到 GitHub？", "answer": "要",
                                                               "status": "answered"}]))
-        # "不含什么"写的是不做的事（几乎每张单都写"不改内核"），不算涉及。
+        # "不含什么"写的是不做的事（几乎每张单都写"不改内核"），不算涉及，也不算提到内核。
         self.assertEqual(self.kinds("整理文档", out_of_scope=["不改内核", "不删除任何数据"]), [])
+        self.assertEqual(self.evidence("整理文档", out_of_scope=["不改内核", "不删除任何数据"]), [])
 
     def test_an_answer_the_picker_only_inferred_needs_a_person(self):
         kinds = self.kinds("整理文档", qa=[{"question": "放在哪？", "answer": "docs/", "status": "inferred"}])
@@ -939,14 +1020,15 @@ class WaitingOnRunsInProgress(Case):
 
 class LiteralHitsAreKept(Case):
     def test_a_sensitive_draft_keeps_the_word_and_sentence_that_made_it_need_a_person(self):
-        self.home.setup_picking(picker(order("补一条检查：完整仓库里删掉整个 docs/research/ 时应报不满足")),
+        self.home.setup_picking(picker(order("整理交付记录：上线前把旧的交付记录清空，只留最近十条")),
                                 {"max_empty_rounds": 1, "auto_approve": True}, decision=CLI)
         self.serve()
         r = self.home.picking_runs()[0]["picking"]["results"][0]
         self.assertEqual(r["outcome"], "waiting")
-        self.assertIn(("删数据", "删"), [(h["category"], h["word"]) for h in r["screen_hits"]])
-        self.assertIn("完整仓库里删掉整个 docs/research/ 时应报不满足", "".join(h["sentence"] for h in r["screen_hits"]))
-        self.assertIn("字面命中：「删」在", self.status())
+        word = next(h["word"] for h in r["screen_hits"] if h["category"] == "删数据")
+        self.assertIn("记录清空", word)
+        self.assertIn("上线前把旧的交付记录清空", "".join(h["sentence"] for h in r["screen_hits"]))
+        self.assertIn(f"字面命中：「{word}」在", self.status())
         self.assertTrue(self.home.events("screen_hit"))
 
 
