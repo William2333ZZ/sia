@@ -64,6 +64,8 @@ def what_to_do(k, program: str) -> str:
     if program in ("codex", "fake-codex"):
         return ("请在终端运行一次下面这条命令重新登录 SIA 专用的 Codex：\n"
                 f"  {launcher.codex_login_command(k.codex_login_dir)}\n")
+    if program in ("opencode", "fake-opencode"):
+        return "请核对内核配置 opencode 里的网关和密钥文件（SIA 不碰密钥的内容）。\n"
     if not claude_login.has_token(k.kernel_dir):
         return (f"请在终端运行一次 `{_sia(k)} claude-login`：用 Claude 订阅账号登录一次，"
                 "长期令牌直接存进内核，之后实例不再依赖钥匙串里会过期的登录。\n")

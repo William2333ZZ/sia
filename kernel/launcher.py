@@ -79,9 +79,9 @@ CODEX_LOGIN_FILES = ("auth.json", "auth.json.lock", "auth.lock")
 # （"Failed to synchronize managed preferences"）。只对 Codex 实例放行这个服务，并按域收紧：
 # 不许写任何偏好设置，只许读 Codex 自己的域和全局域（实测别的应用的域读不到、什么都写不进去）。
 CODEX_PREFERENCE_DOMAINS = ("com.openai.codex", "kCFPreferencesAnyApplication")
-PROGRAMS = ("claude-code", "codex")
+PROGRAMS = ("claude-code", "codex", "opencode")
 # Linux 上现在能跑的程序（agents 的名字）：真的 Claude Code、Codex 在 Linux 上还没接。
-LINUX_PROGRAMS = ("fake", "fake-codex")
+LINUX_PROGRAMS = ("fake", "fake-codex", "fake-opencode", "opencode")
 
 # 实例只能用这些内置工具；不加载任何 MCP 服务器；只读"user"层设置（即每次新建的
 # 假主目录里的设置，内容由内核写），忽略工作目录里的 project/local 设置，
@@ -577,12 +577,12 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session
     _check_layout(inst, protected)
     keep = []
     if keep_session:
-        sid = _checked_session_id(keep_session)
+        sid = checked_session_id(keep_session)
         projects = inst.home / ".claude/projects"
         if projects.is_dir() and not any(p.is_symlink() for p in (inst.home, projects.parent, projects)):
             keep = [p for d in projects.iterdir() if d.is_dir() and not d.is_symlink()
                     for p in (d / f"{sid}.jsonl", d / sid) if p.exists() or p.is_symlink()]
-        keep += _codex_session_files(inst, sid)
+        keep += _codex_session_files(inst, sid) + _opencode_sessions(inst)
     if keep:
         _remove_all_but(inst.state_dir, keep)
     elif inst.state_dir.exists():
@@ -613,6 +613,16 @@ def _codex_session_files(inst: Instance, sid: str) -> list[Path]:
         if sessions.is_dir() and not sessions.is_symlink() else []
     keep += [p for p in home.glob("state*.sqlite*") if p.is_file() and not p.is_symlink()]
     return keep
+
+
+def _opencode_sessions(inst: Instance) -> list[Path]:
+    """续 OpenCode 会话时只保留它放会话的那个目录；设置、插件、缓存在别处，照样清掉。"""
+    if inst.program != "opencode":
+        return []
+    chain = [inst.home]
+    for name in (".local", "share", "opencode"):
+        chain.append(chain[-1] / name)
+    return [chain[-1]] if all(p.is_dir() and not p.is_symlink() for p in chain) else []
 
 
 def _prepare_codex_home(inst: Instance) -> None:
@@ -667,7 +677,7 @@ def codex_argv(inst: Instance, prompt: str, resume_session: str | None = None) -
             "-s", "danger-full-access", "-c", 'approval_policy="never"',
             "-m", CODEX_MODELS[inst.role], "-C", str(inst.write_zone)]
     if resume_session:
-        return [str(CODEX_BINARY), "exec", *opts, "resume", _checked_session_id(resume_session), prompt]
+        return [str(CODEX_BINARY), "exec", *opts, "resume", checked_session_id(resume_session), prompt]
     return [str(CODEX_BINARY), "exec", *opts, prompt]
 
 
@@ -702,9 +712,12 @@ def usd_arg(amount) -> str:
     return format(Decimal(str(amount)), "f")
 
 
-def _checked_session_id(s: str) -> str:
-    """会话编号只接受 UUID 格式（它会进命令行和文件名），否则拒绝。"""
-    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", s):
+SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|ses_[0-9A-Za-z]{8,64}")
+
+
+def checked_session_id(s: str) -> str:
+    """会话编号只接受 UUID 格式，或 OpenCode 的 ses_…（它会进命令行和文件名），否则拒绝。"""
+    if not SESSION_ID.fullmatch(s):
         raise ValueError(f"会话编号格式不对：{s!r}")
     return s
 
@@ -730,7 +743,7 @@ def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float,
         "--strict-mcp-config",
         "--add-dir", str(inst.attempt_dir),
         *(a for d in PLUGIN_DIRS for a in ("--plugin-dir", str(d))),
-        *(("--resume", _checked_session_id(resume_session)) if resume_session else ()),
+        *(("--resume", checked_session_id(resume_session)) if resume_session else ()),
     ]
 
 

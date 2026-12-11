@@ -33,7 +33,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from kernel import decision, desks, filelock, github_channel, ownership, zone_copy
+from kernel import decision, desks, filelock, github_channel, launcher, ownership, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -416,7 +416,7 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
     """读出智能体的结构化结论和问题；有问题就经决定方通道拿到回答。返回要并进 history 的字段。"""
     c = _ctx(a)
     zone = _zone(a, role)
-    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", session or ""):
+    if not launcher.SESSION_ID.fullmatch(session or ""):
         session = ""  # 会话号要进命令行和文件名，格式不对就当没有（这一方下次只能开新会话）
     extra: dict = {"session": session, "state_dir": str(state_dir)}
     raw = _take(zone, RESULT_FILE)

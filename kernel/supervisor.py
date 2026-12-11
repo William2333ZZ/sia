@@ -217,7 +217,10 @@ class Kernel:
             if other:
                 raise limits.ConfigError("SIA 没有启动：在 Linux 上还不能用 "
                                          + "、".join(agents.plain(p) for p in other) + " 这样的程序。")
-        if team.programs & {"claude-code", "codex"}:
+        if "opencode" in team.programs:
+            if why := agents.opencode_problem(team.adapters["opencode"].settings, self.sandbox_read):
+                raise limits.ConfigError(f"SIA 没有启动：{why}。")
+        if team.programs & {"claude-code", "codex", "opencode"}:
             launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
             raise limits.ConfigError(
@@ -1191,6 +1194,8 @@ class Kernel:
         if pprog == "codex":
             reading = plan_usage.codex_reading(inst.codex_home, result.session_id)
             tokens = plan_usage.codex_tokens(result.usage)
+        elif pprog == "opencode":
+            reading, tokens = None, result.tokens
         else:
             reading, tokens = plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout)
         if reading:
@@ -1265,7 +1270,7 @@ class Kernel:
         a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
         a["calls"].append({"role": launcher.TRIAGE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                            "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                           **({"tokens": plan_usage.claude_tokens(stdout)} if program == "claude-code" else {})})
+                           **({"tokens": t} if (t := agents.call_tokens(program, stdout, result)) else {})})
         self._save(a)
         self.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
                           seconds=round(time.monotonic() - started, 2), output=brief(result.output))

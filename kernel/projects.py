@@ -42,7 +42,7 @@ KIND = "project"
 LABEL_PREFIX = "project:"
 BRANCH_PREFIX = "sia/"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-FAKE_PROGRAMS = ("fake", "fake-codex")
+FAKE_PROGRAMS = ("fake", "fake-codex", "fake-opencode")
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 # GitHub 的所有者：字母数字和连字符，不以连字符开头；仓库名：字母数字和 . _ -，不以 - 或 . 开头。

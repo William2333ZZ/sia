@@ -8,8 +8,9 @@
 适配：
 - claude-code：真实的 Claude Code，参数由 kernel.launcher 写死，每次都带 --max-budget-usd；
 - codex：真实的 Codex（#95，ADR-0017），参数同样由 kernel.launcher 写死；
-- fake / fake-codex：不花钱的假智能体（kernel/fake_agent.py），按内核配置里给每个角色写的行为运行，
-  输出格式分别与 Claude Code、Codex 相同，所以读结果走的是同一段代码。
+- opencode：OpenCode（ADR-0030），用哪个程序、哪个模型写在内核配置的 "opencode" 里，现在只在 Linux 上能用；
+- fake / fake-codex / fake-opencode：不花钱的假智能体（kernel/fake_agent.py），按内核配置里给每个角色写的行为运行，
+  输出格式分别与 Claude Code、Codex、OpenCode 相同，所以读结果走的是同一段代码。
 
 都由内核放进同一个沙箱里运行（kernel.launcher）。一次尝试的动手方和把关方可以来自不同的程序：
 内核配置里按工位写每个角色用哪个程序（Team）。
@@ -17,7 +18,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -150,6 +153,61 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
     return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None)
 
 
+def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
+    """读 `opencode run --format json` 的输出：每行一条 {"type", "sessionID", "part"}。
+
+    做成了要三样齐：退出码 0、没有 error、最后一个 step_finish 的 reason 是 stop。回答是那一步里的文字。
+    词元是各步相加（只含主会话）。OpenCode 不按美元计，花费记 0。"""
+    sid, texts, answer, reason, errors, tokens = "", [], "", "", [], {}
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(ev, dict):
+            continue
+        if not sid and isinstance(ev.get("sessionID"), str):
+            sid = ev["sessionID"]
+        kind, part = ev.get("type"), ev.get("part") if isinstance(ev.get("part"), dict) else {}
+        if kind == "step_start":
+            texts, reason = [], "unfinished"
+        elif kind == "text":
+            texts.append(str(part.get("text") or ""))
+        elif kind == "step_finish":
+            answer, texts, reason = "".join(texts), [], str(part.get("reason") or "")
+            for key, n in _opencode_tokens(part.get("tokens")).items():
+                tokens[key] = tokens.get(key, 0) + n
+        elif kind == "error":
+            errors.append(_opencode_error(ev.get("error")))
+    ok = exit_code == 0 and not errors and reason == "stop"
+    if errors:
+        problem = errors[-1]
+    elif reason in ("", "unfinished"):
+        problem = "OpenCode 没有做完就停了（" + ("没有给出任何一步的结果" if not reason else "最后一步没有收尾") + "）。"
+    elif reason != "stop":
+        problem = f"OpenCode 没有做完（最后一步的收尾是 {reason[:40]}，不是 stop）。"
+    else:
+        problem = f"OpenCode 退出码是 {exit_code}。"
+    if not sid:
+        return CallOutcome(False, None, problem, tokens=tokens or None)
+    return CallOutcome(ok, Decimal("0"), answer if ok else problem, sid, tokens=tokens or None)
+
+
+def _opencode_tokens(raw) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    cache = raw.get("cache") if isinstance(raw.get("cache"), dict) else {}
+    found = {"input": raw.get("input"), "cache_read": cache.get("read"), "cache_write": cache.get("write"),
+             "output": raw.get("output"), "reasoning": raw.get("reasoning")}
+    return {key: int(n) for key, n in found.items() if isinstance(n, (int, float)) and not isinstance(n, bool)}
+
+
+def _opencode_error(raw) -> str:
+    if isinstance(raw, dict):
+        data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
+        raw = data.get("message") or raw.get("message") or raw.get("name") or json.dumps(raw, ensure_ascii=False)
+    return str(raw or "OpenCode 报错了，没说原因。")
+
+
 # 额度用完时两家的说法（只在调用失败时才看）。用完的程序记下来，新的尝试暂时改用另一家（#95）。
 QUOTA_EXHAUSTED = re.compile(r"usage limit|hit your limit|limit reached|out of credits|quota", re.I)
 
@@ -179,7 +237,14 @@ CODEX_PREAMBLE = (
     f"技能说明都在 {launcher.PLUGIN_COPY / 'skills'} 下的 <分类>/<技能名>/SKILL.md，只读。）\n\n")
 
 
-def codex_prompt(prompt: str, resumed: bool) -> str:
+OPENCODE_PREAMBLE = (
+    "（内核说明：你是 OpenCode。下面的说明原本也写给 Claude Code，有两处要按你的情况理解："
+    "提到 Agent 工具、子智能体时，用你自己的 task 工具；"
+    "提到用斜杠命令 /mattpocock-skills:<技能名> 启动技能时，意思是去读那个技能的说明文件，照着做。"
+    f"技能说明都在 {launcher.PLUGIN_COPY / 'skills'} 下的 <分类>/<技能名>/SKILL.md，只读。）\n\n")
+
+
+def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> str:
     """把 `/mattpocock-skills:<技能> 参数` 换成"读这个技能的说明文件照做"；新会话前面加上内核说明。"""
     if prompt.startswith(SKILL_PREFIX):
         rest = prompt[len(SKILL_PREFIX):].split(None, 1)
@@ -188,7 +253,15 @@ def codex_prompt(prompt: str, resumed: bool) -> str:
         if found:
             prompt = (f"请使用技能 {skill}：先完整读一遍 {found[0]}，照它做（它提到的其他文件在同一目录 "
                       f"{found[0].parent} 下）。\n技能的参数：{args}").rstrip()
-    return prompt if resumed else CODEX_PREAMBLE + prompt
+    return prompt if resumed else preamble + prompt
+
+
+def call_tokens(program: str, stdout: str, result: CallOutcome) -> dict | None:
+    """分诊、复审这类单次调用记进账的词元数。program 是实例状态的名字（INSTANCE_PROGRAM）。"""
+    from kernel import plan_usage
+    if program == "claude-code":
+        return plan_usage.claude_tokens(stdout)
+    return result.tokens
 
 
 class Adapter(Protocol):
@@ -254,9 +327,107 @@ class FakeCodexAdapter(FakeAdapter):
         return parse_codex_json(stdout, exit_code)
 
 
+@dataclass(frozen=True)
+class OpenCode:
+    """内核配置的 "opencode"。"""
+    binary: Path
+    provider: str
+    model: str
+    api: str = "responses"  # 网关的哪种接口：responses 或 chat
+
+
+# 沙箱里 OpenCode 连的地址：它自己那个沙箱里的端口，外面够不着。密钥是假的，真的不进沙箱。
+OPENCODE_URL = "http://127.0.0.1:8765"
+OPENCODE_KEY = "not-a-key"
+OPENCODE_NPM = {"responses": "@ai-sdk/openai", "chat": "@ai-sdk/openai-compatible"}
+# 最后两个：现场里的 opencode.json、.opencode/ 一律不读。把关方的审查副本是动手方写的，
+# 里面放一个插件，就等于让动手方的代码跑进把关方的程序。
+OPENCODE_OFF = ("AUTOUPDATE", "MODELS_FETCH", "LSP_DOWNLOAD", "DEFAULT_PLUGINS", "CLAUDE_CODE", "PROJECT_CONFIG")
+# Linux 上一个启动参数最多 128 KB（内核写死的），提示是一个参数。
+LONGEST_PROMPT = 120_000
+
+
+def opencode_settings(raw) -> OpenCode:
+    """读内核配置的 "opencode"；写得不对抛 ConfigError。文件在不在、读不读得到由开工前的 opencode_problem 看。"""
+    if not isinstance(raw, dict):
+        raise ConfigError("SIA 没有启动：席位里用到了 OpenCode，但内核配置里没有 \"opencode\" 这一节。要写："
+                          "{\"binary\": \"/绝对路径\", \"provider\": \"名字\", \"model\": \"模型名\"}。")
+    binary, provider, model, api = (raw.get("binary"), raw.get("provider"), raw.get("model"), raw.get("api", "responses"))
+    if not isinstance(binary, str) or not Path(binary).is_absolute():
+        raise ConfigError("SIA 没有启动：内核配置 opencode.binary 要写 OpenCode 程序的绝对路径。")
+    if not isinstance(provider, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", provider):
+        raise ConfigError("SIA 没有启动：内核配置 opencode.provider 要写一个名字（小写字母、数字和连字符）。")
+    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][\w.:/@+-]{0,199}", model):
+        raise ConfigError("SIA 没有启动：内核配置 opencode.model 要写模型名。")
+    if api not in OPENCODE_NPM:
+        raise ConfigError("SIA 没有启动：内核配置 opencode.api 只能是 \"responses\" 或 \"chat\"。")
+    return OpenCode(Path(binary), provider, model, api)
+
+
+def opencode_problem(settings: OpenCode, read: tuple[Path, ...]) -> str:
+    """开工前看：程序在不在、沙箱里看不看得见。"""
+    if launcher.SYSTEM != "linux":
+        return "OpenCode 现在只能在 Linux 上用"
+    if not settings.binary.is_file():
+        return f"找不到 OpenCode 程序 {settings.binary}"
+    real = Path(os.path.realpath(settings.binary))
+    seen = [*(Path(x) for x in launcher.LINUX_SYSTEM), *read]
+    if not all(any(x == p or x in p.parents for x in seen) for p in (settings.binary, real)):
+        return f"OpenCode 程序 {settings.binary} 在沙箱里看不见：请把它所在的目录写进内核配置的 sandbox_read"
+    return ""
+
+
+def opencode_config(settings: OpenCode) -> str:
+    """交给 OpenCode 的配置（环境变量 OPENCODE_CONFIG_CONTENT）。权限全许：边界是沙箱，不是它自己的询问。"""
+    name = f"{settings.provider}/{settings.model}"
+    return json.dumps({
+        "model": name, "small_model": name, "share": "disabled", "autoupdate": False,
+        "provider": {settings.provider: {
+            "npm": OPENCODE_NPM[settings.api], "name": settings.provider,
+            "options": {"baseURL": OPENCODE_URL, "apiKey": OPENCODE_KEY},
+            "models": {settings.model: {"name": settings.model}}}},
+        "permission": {"*": "allow", "webfetch": "deny", "websearch": "deny"},
+    }, sort_keys=True)
+
+
+class OpenCodeAdapter:
+    name = "opencode"
+
+    def __init__(self, settings: OpenCode) -> None:
+        self.settings = settings
+
+    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+             resume: str | None = None) -> list[str]:
+        prompt = codex_prompt(prompt, bool(resume), OPENCODE_PREAMBLE)
+        if len(prompt.encode()) > LONGEST_PROMPT:
+            raise ConfigError(f"给 OpenCode 的提示太长了（{len(prompt.encode())} 字节，最多 {LONGEST_PROMPT}），没有启动。")
+        s = self.settings
+        return ["/usr/bin/env", f"OPENCODE_CONFIG_CONTENT={opencode_config(s)}",
+                *(f"OPENCODE_DISABLE_{x}=true" for x in OPENCODE_OFF),
+                str(s.binary), "run", "--format", "json", "--model", f"{s.provider}/{s.model}",
+                *(("--session", launcher.checked_session_id(resume)) if resume else ()), prompt]
+
+    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
+        return dataclasses.replace(parse_opencode_json(stdout, exit_code), model=self.settings.model)
+
+
+class FakeOpenCodeAdapter(FakeAdapter):
+    """假 OpenCode：同一个假智能体，按 OpenCode 的格式输出。"""
+    name = "fake-opencode"
+
+    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+             resume: str | None = None) -> list[str]:
+        return [*super().argv(inst, codex_prompt(prompt, bool(resume), OPENCODE_PREAMBLE), max_budget_usd, resume),
+                "--format", "opencode"]
+
+    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
+        return parse_opencode_json(stdout, exit_code)
+
+
 # 每种程序用哪个实例状态（沙箱规则、CODEX_HOME）：假 Codex 和真 Codex 一样。
-INSTANCE_PROGRAM = {"claude-code": "claude-code", "fake": "claude-code", "codex": "codex", "fake-codex": "codex"}
-# 额度用完时互相替补的另一家。
+INSTANCE_PROGRAM = {"claude-code": "claude-code", "fake": "claude-code", "codex": "codex", "fake-codex": "codex",
+                    "opencode": "opencode", "fake-opencode": "opencode"}
+# 额度用完时互相替补的另一家。OpenCode 没有替补。
 OTHER = {"claude-code": "codex", "codex": "claude-code", "fake": "fake-codex", "fake-codex": "fake"}
 ROLES = ("implementer", "reviewer")
 
@@ -336,7 +507,8 @@ class Team:
         return self.adapters[program]
 
 
-PLAIN = {"claude-code": "Claude Code", "codex": "Codex", "fake": "假 Claude", "fake-codex": "假 Codex"}
+PLAIN = {"claude-code": "Claude Code", "codex": "Codex", "fake": "假 Claude", "fake-codex": "假 Codex",
+         "opencode": "OpenCode", "fake-opencode": "假 OpenCode"}
 
 
 def plain(program: str) -> str:
@@ -347,7 +519,7 @@ def _plain_role(role: str) -> str:
     return "动手方" if role == "implementer" else "把关方"
 
 
-def _adapter(kind, behaviors: dict) -> Adapter:
+def _adapter(kind, behaviors: dict, opencode=None) -> Adapter:
     if kind == "claude-code":
         return ClaudeCodeAdapter()
     if kind == "codex":
@@ -356,8 +528,12 @@ def _adapter(kind, behaviors: dict) -> Adapter:
         return FakeAdapter(behaviors)
     if kind == "fake-codex":
         return FakeCodexAdapter(behaviors)
+    if kind == "opencode":
+        return OpenCodeAdapter(opencode_settings(opencode))
+    if kind == "fake-opencode":
+        return FakeOpenCodeAdapter(behaviors)
     raise ConfigError(f"SIA 没有启动：内核配置里的智能体适配（程序）{kind!r} 不认识"
-                      "（只能是 \"claude-code\"、\"codex\"，测试用 \"fake\"、\"fake-codex\"）。")
+                      "（只能是 \"claude-code\"、\"codex\"、\"opencode\"，测试用 \"fake\"、\"fake-codex\"、\"fake-opencode\"）。")
 
 
 def from_config(agent) -> Team:
@@ -378,5 +554,5 @@ def from_config(agent) -> Team:
     for slot in slots:
         for role in ROLES:
             if slot[role] not in adapters:
-                adapters[slot[role]] = _adapter(slot[role], behaviors)
+                adapters[slot[role]] = _adapter(slot[role], behaviors, agent.get("opencode"))
     return Team(slots, adapters)

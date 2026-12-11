@@ -68,6 +68,12 @@ def _positive(value) -> Decimal | None:
     return d if d.is_finite() and d > 0 else None
 
 
+def agent_of(raw: dict):
+    """内核配置里的智能体设置；OpenCode 的那一节（写在最外层）一起带上，kernel/agents.py 要用。"""
+    agent = raw.get("agent")
+    return {**agent, "opencode": raw["opencode"]} if isinstance(agent, dict) and "opencode" in raw else agent
+
+
 def load(path: Path) -> KernelConfig:
     try:
         raw = json.loads(path.read_text()) if path.exists() else {}
@@ -91,7 +97,7 @@ def load(path: Path) -> KernelConfig:
         raise ConfigError("\n".join(lines))
 
     # 智能体适配也必须写明，不默认用真实的 Claude Code（那会花钱）。
-    agent = raw.get("agent")
+    agent = agent_of(raw)
     timeout = _positive(raw.get("call_timeout_seconds"))
     code_dir = raw.get("sia_code_dir")
     parallel = raw.get("parallel_attempts", 1)

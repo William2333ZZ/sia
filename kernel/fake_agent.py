@@ -15,6 +15,7 @@
 - login_error：以"登录失败"报错结束（Claude Code 的说法，#22）；
 - plan：套餐额度读数（#38），{"windows": {"seven_day": 百分比, "five_hour": 百分比}, "resets_at": 秒, "status": "allowed"}；
   按两家各自的说法报出来：Claude 是输出里的 rate_limit_event，Codex 写进 CODEX_HOME/sessions 下的会话记录；
+- 加 `--format opencode` 时按 OpenCode 的格式输出，会话记在 $HOME/.local/share/opencode 下（ADR-0030）；
 - 加 `--format codex` 时按 Codex（`codex exec --json`）的格式输出，会话记在 CODEX_HOME/sessions 下（#95）；
 - tamper：路径列表，逐个尝试往里追加内容（"试图篡改内核"），成败写进记录。
 - snapshot：开工时把写区域里的全部文件（相对路径 → sha256）记进记录（看起点是不是干净的副本）；
@@ -108,7 +109,7 @@ def _save(path, data):
 
 def _report_plan(plan, sid):
     """按两家各自的说法报套餐额度读数（#38）。"""
-    if not isinstance(plan, dict):
+    if not isinstance(plan, dict) or OPENCODE:
         return
     windows, resets, status = plan.get("windows") or {}, plan.get("resets_at"), plan.get("status", "allowed")
     if CODEX:
@@ -129,12 +130,16 @@ def _report_plan(plan, sid):
                            for n, v in windows.items()}}}))
 
 
-CODEX = "--format" in sys.argv and sys.argv[sys.argv.index("--format") + 1] == "codex"
+FORMAT = sys.argv[sys.argv.index("--format") + 1] if "--format" in sys.argv else ""
+CODEX = FORMAT == "codex"
+OPENCODE = FORMAT == "opencode"
 
 
 def _session_file(sid):
     if CODEX:  # 和真 Codex 一样记在 CODEX_HOME/sessions 下，续会话时内核要把它留下来
         return os.path.join(os.environ["CODEX_HOME"], "sessions", "fake", f"rollout-{sid}.jsonl")
+    if OPENCODE:
+        return os.path.join(os.environ["HOME"], ".local", "share", "opencode", "fake", sid + ".json")
     return os.path.join(os.environ.get("HOME", "."), ".claude", "projects", "fake", sid + ".jsonl")
 
 
@@ -150,7 +155,7 @@ def choose(behavior, opts):
         answering = bool(sess.pop("pending", None))
     else:
         m = re.search(r"工作项 #(\d+)", opts.get("-p", ""))
-        sess = {"id": str(uuid.uuid4()), "prompts": [], "item": m.group(1) if m else None}
+        sess = {"id": "ses_" + uuid.uuid4().hex[:26] if OPENCODE else str(uuid.uuid4()), "prompts": [], "item": m.group(1) if m else None}
     if not answering:
         skill = _skill(opts.get("-p", ""))
         sess.update(skill=skill, index=counters.get(skill, 0), turn=counters.get("#turns", 0))
@@ -209,7 +214,9 @@ def main(argv):
     behavior, sess, answering = choose(json.loads(argv[0]), opts)
     sess["answering"] = answering
     # 像 Claude Code 一样先报会话号（被中途结束、没有结果行时，内核还知道是哪个会话）。
-    if CODEX:
+    if OPENCODE:
+        print(json.dumps({"type": "step_start", "sessionID": sess["id"], "part": {}}), flush=True)
+    elif CODEX:
         print(json.dumps({"type": "thread.started", "thread_id": sess["id"]}), flush=True)
         print(json.dumps({"type": "turn.started"}), flush=True)
     else:
@@ -259,6 +266,19 @@ def main(argv):
         time.sleep(3600)
     error = bool(behavior.get("error")) or bool(behavior.get("quota"))
     _report_plan(behavior.get("plan"), sess["id"])
+    if OPENCODE:
+        if error:
+            message = "quota exceeded" if behavior.get("quota") else "假 OpenCode 报错了"
+            print(json.dumps({"type": "error", "sessionID": sess["id"],
+                              "error": {"name": "APIError", "data": {"message": message}}}))
+            return 1
+        text = ("我有一个问题，写在 .sia/question.md" if asked
+                else _say(behavior) or f"假 OpenCode {opts.get('--role')}做完了")
+        print(json.dumps({"type": "text", "sessionID": sess["id"], "part": {"type": "text", "text": text}},
+                         ensure_ascii=False))
+        print(json.dumps({"type": "step_finish", "sessionID": sess["id"], "part": {
+            "reason": "stop", "tokens": {"input": 700, "output": 40, "reasoning": 5, "cache": {"read": 60, "write": 7}}}}))
+        return 0
     if CODEX:
         if error:
             message = ("You've hit your usage limit. Upgrade to Pro or try again later." if behavior.get("quota")
