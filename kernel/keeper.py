@@ -1445,12 +1445,20 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
         known = known_orders(k, desks.sia(k).gh.list_issues(), k._attempts())
     room = _Room(s, s.orders_per_round, s.orders_per_day - _today(k).get("approved", 0)) if tier == "act" else None
     tally: dict[str, int] = {}
+    decided = []
     for o in orders:
         mine = given.get(o.number, [])
         if failure:
-            verdict, of, why, p = "person", None, f"这一轮看护 Agent 没跑成：{failure}", None
+            decided.append([o, mine, "person", None, f"这一轮看护 Agent 没跑成：{failure}", None])
         else:
-            verdict, of, why, p = final_verdict(o, [(q, w) for _, _, q, w in mine], known, room)
+            decided.append([o, mine, *final_verdict(o, [(q, w) for _, _, q, w in mine], known, room)])
+    # 重复只能指向关不掉的单：这一轮被判不批准或重复（要关掉）的，不能当别人重复的那一张。互相说重复的两张都交给人。
+    closing = {d[0].number for d in decided if d[2] in ("decline", "duplicate")}
+    for d in decided:
+        if d[2] == "duplicate" and d[3] in closing:
+            d[2:5] = "person", None, (f"它说和 #{d[3]} 重复，可 #{d[3]} 这一轮也要关掉：重复只能指向开着、"
+                                      "或者已经交付了的单")
+    for o, mine, verdict, of, why, p in decided:
         if len(mine) > 1 or (mine and mine[0][2] is None):  # 没用上的每一条各记一条拒绝
             for index, raw, q, w in mine:
                 _action_event(k, s, round_id, index, raw, q, "refused", w or why)

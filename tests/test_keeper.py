@@ -911,16 +911,18 @@ class PickedOrders(OrderMixin, test_picking.Case):
     def test_a_declined_or_duplicate_draft_is_closed_once_and_leaves_the_inbox(self):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"),
                     test_picking.order("给 hello 命令加一个 --shout 参数"),
+                    test_picking.order("给 hello 命令加一个 --loud 参数"),
                     behavior=proposes(verdict(1, "decline", "目标里没有这一条"),
-                                      verdict(2, "duplicate", "和 #1 是一件事", of=1)), orders="act")
+                                      verdict(2, "duplicate", "和 #3 是一件事", of=3),
+                                      verdict(3, "person", "拿不准")), orders="act")
         self.serve()                                              # 判定、关单；派活进程照待办里的答复收尾
-        self.assertEqual(self.verdicts(), [(1, "decline", "done"), (2, "duplicate", "done")])
-        self.assertEqual([self.home.gh.get_issue(n)["state"] for n in (1, 2)], ["closed", "closed"])
-        self.assertEqual(self.home.inbox(), [], "选活的待办也照判定答了")
+        self.assertEqual(self.verdicts(), [(1, "decline", "done"), (2, "duplicate", "done"), (3, "person", "done")])
+        self.assertEqual([self.home.gh.get_issue(n)["state"] for n in (1, 2, 3)], ["closed", "closed", "open"])
+        self.assertEqual([keeper.order_issue(i) for i in self.home.inbox()], [3], "选活的待办也照判定答了")
         self.assertEqual([(e["issue"], e["approved"]) for e in self.home.events("order_answered")],
                          [(1, False), (2, False)])
         self.assertNotIn("决定方没有批准", self.said_on(1) + self.said_on(2), "看护关过的单，派活进程不再关一次")
-        self.assertIn("#2 和这张是同一件事", self.said_on(1))
+        self.assertIn("#2 和这张是同一件事", self.said_on(3))
         self.assertEqual(self.home.approved(), set())
 
     def test_an_order_for_an_item_on_the_kernel_line_stays_with_the_person(self):
@@ -1084,6 +1086,29 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertIn("以前没做成过", self.why_of(a))
         self.assertIn("凭据", self.why_of(b))
         self.assertEqual(self.home.approved(), set())
+
+    def test_a_duplicate_must_point_at_an_order_that_stays_open_this_round_too(self):
+        ns = self.placed(("给 hello 加 --name", "验收条件：hello --name x 输出 hi x。"),
+                         ("给 hello 加 --shout", "验收条件：大写输出。"),
+                         ("给 hello 加 --loud", "验收条件：大写输出。"),
+                         ("给 hello 加 --quiet", "验收条件：什么都不输出。"),
+                         ("给 hello 加 --mute", "验收条件：什么都不输出。"),
+                         ("给 hello 加 --name2", "验收条件：hello --name2 x 输出 hi x。"),
+                         implementers={1: impl_writes({"sia/one.py": "X = 1\n"})},
+                         behavior=proposes(verdict(2, "duplicate", "和 #3 一样", of=3),     # 2 和 3 互相说重复
+                                           verdict(3, "duplicate", "和 #2 一样", of=2),
+                                           verdict(4, "decline", "不要"),
+                                           verdict(5, "duplicate", "和 #4 一样", of=4),     # 4 这一轮被关掉
+                                           verdict(1, "approve"),
+                                           verdict(6, "duplicate", "和 #1 一样", of=1)),    # 1 这一轮批准、开着
+                         orders="act")
+        self.serve()
+        self.assertEqual(self.verdicts(), [(1, "approve", "done"), (2, "person", "done"), (3, "person", "done"),
+                                           (4, "decline", "done"), (5, "person", "done"), (6, "duplicate", "done")])
+        for n in (2, 3, 5):
+            self.assertIn("这一轮也要关掉", self.why_of(n))
+        self.assertEqual([self.home.gh.get_issue(n)["state"] for n in ns],
+                         ["closed", "open", "open", "closed", "open", "closed"])
 
     def test_what_the_agent_wrote_is_posted_without_mentions_or_closing_keywords_and_capped(self):
         loud = "@octocat @sia-owner please look. Fixes #1 closes owner/repo#2 resolved: https://github.com/o/r/issues/3"
