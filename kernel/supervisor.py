@@ -576,18 +576,16 @@ class Kernel:
                 from kernel import parallel as pool
                 return pool.resume(self, cfg, number)
             a = self.runs.pending(number)
-            if a["status"] == "waiting":
-                left = workflow_host.decision_maker(self).open_items(a["id"])
-                if left:
-                    raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(left)} 项，"
-                                  "请先用 `sia inbox` 查看并回答，再续做。")
+
+            def asked(run_id: str) -> list[dict]:  # the decision maker is read only for a waiting Run
+                return workflow_host.decision_maker(self).open_items(run_id)
+            if not runs.ready_to_resume(a, asked):
+                raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(asked(a['id']))} 项，"
+                                   "请先用 `sia inbox` 查看并回答，再续做。")
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
-        a["resumes"] += 1
-        a.pop("stop_kind", None)
-        a.pop("plan_wait", None)
         self.record.event("resume_requested", a["id"], by="decision_maker")  # 决定方敲的 `sia resume`
-        self.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
+        self.runs.resumed(a)
         code, text = version_flow.drive(self, a, cfg, adapter)
         if desks.where(a):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
             text += workflow_host.settle_item(self, self.runs.get(a["id"]), text)

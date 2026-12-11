@@ -123,6 +123,14 @@ def pid_alive(pid: int | None) -> bool:
     return True
 
 
+def ready_to_resume(a: dict, open_items) -> bool:
+    """May a person's `sia resume` carry this paused Run on now? Yes, unless it is waiting and the decision maker
+    still has items open for it. `open_items(run_id)` lists those; it is asked only for a waiting Run.
+    The dispatcher carrying an answered wait on by itself asks one thing more (parallel._pool): that the Kernel
+    Line is not holding the Run for an approval or the guard (kernel_flow.holding)."""
+    return a["status"] != "waiting" or not open_items(a["id"])
+
+
 class RunStore:
     def __init__(self, k) -> None:
         self.k = k
@@ -155,6 +163,15 @@ class RunStore:
             a["in_line"] = True
         a.pop("starter_pid", None)
         self.save(a)
+
+    def resumed(self, a: dict) -> None:
+        """The Run carries on where it paused: what stopped it no longer holds, and it counts one more resume.
+        Not saved here: the transition that follows (entering running, or ending the segment) saves it, so a
+        process that dies before then leaves the Run as it stopped, stop_kind and all."""
+        a["resumes"] += 1
+        a.pop("stop_kind", None)
+        a.pop("plan_wait", None)
+        self.k.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
 
     def end_segment(self, a: dict, ending: Paused | Finished, *, more: bool = False) -> None:
         """记下这一段的结局。每次尝试只有一条 attempt_ended：停在半路记 attempt_paused；

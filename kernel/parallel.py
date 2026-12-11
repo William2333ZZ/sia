@@ -59,10 +59,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
     if (action == "start" and a["status"] != "running") or (action == "resume" and a["status"] not in PENDING):
         return EXIT_PAUSED
     if action == "resume":
-        a.pop("stop_kind", None)
-        a.pop("plan_wait", None)
-        a["resumes"] += 1
-        k.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
+        k.runs.resumed(a)
     code, text = version_flow.drive(k, a, cfg, adapter)
     if desks.where(a):
         workflow_host.settle_item(k, k.runs.get(attempt_id), text)
@@ -131,7 +128,7 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
             [a for a in k.runs.all() if a["status"] in runs.PENDING]
         if not chosen:
             raise runs.Refused("现在没有停在半路的尝试，没有可以续做或放弃的。")
-        ready = [a for a in chosen if a["status"] != "waiting" or not dm.open_items(a["id"])]
+        ready = [a for a in chosen if runs.ready_to_resume(a, dm.open_items)]
         if not ready:
             a = chosen[0]
             raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(dm.open_items(a['id']))} 项，"
@@ -250,7 +247,8 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 break
             if a["id"] in workers or a["id"] in adopted:
                 continue
-            answered = (a["status"] == "waiting" and not dm.open_items(a["id"])
+            # A person's resume rule, for a wait only, and not while the Kernel Line holds it.
+            answered = (a["status"] == "waiting" and runs.ready_to_resume(a, dm.open_items)
                         and not kernel_flow.holding(k, a))  # 等批准的 Kernel 改动：有了结论才接着做（ADR-0023）
             if a["id"] in resume or (desk is not None and answered):
                 seat = room.resume_seat(a)
@@ -518,7 +516,7 @@ def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[i
         if not chosen:
             raise runs.Refused("现在没有停在半路的尝试，没有可以续做的。")
         dm = workflow_host.decision_maker(k)
-        ready = [a for a in chosen if a["status"] != "waiting" or not dm.open_items(a["id"])]
+        ready = [a for a in chosen if runs.ready_to_resume(a, dm.open_items)]
         if not ready:
             a = chosen[0]
             raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(dm.open_items(a['id']))} 项，"
