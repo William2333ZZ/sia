@@ -303,6 +303,48 @@ NETWORK_ALLOWLIST = (
 )
 PROXY_URL = NETWORK_ALLOWLIST[0]["proxy_url"]
 
+# 内核配置 program_env：按智能体程序另给的代理变量（checked_program_env 核对，use_program_env 记下）。
+# 只许写代理变量，值只许指向本机的端口；写了的端口对这个程序的实例放行。实例自己改不到。
+PROXY_NAMES = ("https_proxy", "http_proxy", "all_proxy", "no_proxy", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")
+_LOCAL_PROXY = re.compile(r"(?:http|socks5h?)://(?:127\.0\.0\.1|localhost):(\d{2,5})")
+_NO_PROXY = re.compile(r"[A-Za-z0-9.:,*_-]{1,200}")
+_program_env: dict = {}
+
+
+def checked_program_env(value) -> dict:
+    """内核配置 program_env：{"codex": {"all_proxy": "socks5://127.0.0.1:7891", ...}}。写得不对抛 ConfigError。"""
+    if value is None:
+        return {}
+    hint = "要写成 {\"codex\": {\"https_proxy\": \"http://127.0.0.1:端口\", \"all_proxy\": \"socks5://127.0.0.1:端口\"}}"
+    if not isinstance(value, dict) or not all(isinstance(v, dict) for v in value.values()):
+        raise ConfigError(f"SIA 没有启动：内核配置里的 program_env {hint}。")
+    for program, env in value.items():
+        if program not in ("claude-code", "codex"):
+            raise ConfigError(f"SIA 没有启动：内核配置 program_env 里不认识程序 {program!r}，只认 claude-code 和 codex。")
+        for name, text in env.items():
+            if name not in PROXY_NAMES:
+                raise ConfigError(f"SIA 没有启动：内核配置 program_env 只许写代理变量 {list(PROXY_NAMES[:4])}（大小写都行），"
+                                  f"写的是 {name!r}。")
+            pattern = _NO_PROXY if name.lower() == "no_proxy" else _LOCAL_PROXY
+            if not isinstance(text, str) or not pattern.fullmatch(text):
+                raise ConfigError(f"SIA 没有启动：内核配置 program_env 里 {program} 的 {name} 写的是 {text!r}，{hint}。")
+    return {program: dict(env) for program, env in value.items()}
+
+
+def use_program_env(checked: dict) -> None:
+    _program_env.clear()
+    _program_env.update(checked)
+
+
+def program_env(program: str) -> dict:
+    return dict(_program_env.get(program, {}))
+
+
+def program_ports(program: str) -> tuple[str, ...]:
+    """这个程序的代理变量指向的本机端口（写成 sandbox 规则里的 localhost:端口）。"""
+    found = (_LOCAL_PROXY.fullmatch(v) for k, v in _program_env.get(program, {}).items() if k.lower() != "no_proxy")
+    return tuple(sorted({f"localhost:{m.group(1)}" for m in found if m}))
+
 # 系统服务（mach / XPC）：默认一律拒绝，只放行下面这些（任务单 #24）。系统服务在沙箱外运行，
 # 能替调用方读写它管的数据（通讯录、日历、照片、定位、剪贴板、偏好设置），或启动别的应用；
 # 默认允许时实例可以借道。清单是实测得出的最小集合：从全部拒绝出发，跑 Claude Code 登录与小任务、
@@ -449,6 +491,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
         '(deny network-outbound (remote ip "localhost:*"))',
         *(f'(allow network-outbound (remote ip {_q(n["remote"])}))' for n in NETWORK_ALLOWLIST),
+        *(f'(allow network-outbound (remote ip {_q(port)}))' for port in program_ports(inst.program)),
         *(_codex_rules(inst) if codex else ()),
     ]
     return "\n".join(lines) + "\n"
@@ -557,6 +600,7 @@ def _linux_env(inst: Instance) -> dict[str, str]:
         "LANG": "C.UTF-8",
         "GIT_TERMINAL_PROMPT": "0",
         **({"CODEX_HOME": str(inst.codex_home)} if inst.program == "codex" else {}),
+        **program_env(inst.program),
     }
 
 

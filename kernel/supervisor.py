@@ -211,6 +211,7 @@ class Kernel:
         if why := survivors.blind(self.home):
             raise limits.ConfigError(why)
         launcher.use_models(launcher.checked_models(workflow_host._raw_config(self).get("models")))
+        launcher.use_program_env(launcher.checked_program_env(workflow_host._raw_config(self).get("program_env")))
         if launcher.SYSTEM == "linux":
             launcher.require_bwrap()
             self.sandbox_read  # 写得不对在开工前就说
