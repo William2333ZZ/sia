@@ -345,6 +345,8 @@ def orchestrator_input(a: dict) -> dict:
     project = projects.orchestrator_field(None, a)
     if project is not None:  # 外部项目的 Run 才有这个键（形状见 ADR-0025 第 2 节）
         out["project"] = project
+        if line := projects.line_field(a):
+            out["line"] = line
     return out
 
 
@@ -355,6 +357,10 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
     c = _ctx(a)
     step = nxt.get("step")
     out = {"role": nxt["role"], "prompt": nxt["prompt"], "step": step if isinstance(step, str) else ""}
+    from kernel import projects
+    station = nxt.get("station")
+    if "line" in a and isinstance(station, str) and projects.NAME_RE.fullmatch(station):
+        out["station"] = station  # 只用来记：这一步是 Line 的哪一站
     if nxt.get("continue") is True:
         for h in reversed(c["history"]):
             if h.get("role") == nxt["role"] and h.get("session") and h.get("state_dir"):
@@ -476,7 +482,8 @@ def pending_resume(k, a: dict) -> dict | None:
                                                 "answer": answer})
     last["resumed"] = True
     step = {"role": last["role"], "step": last.get("step", ""), "_skill": last.get("skill", ""),
-            "prompt": f"决定方的回答：{last['answer']}\n请在同一会话里接着刚才的工作做下去。"}
+            "prompt": f"决定方的回答：{last['answer']}\n请在同一会话里接着刚才的工作做下去。",
+            **({"station": last["station"]} if "station" in last else {})}
     if last.get("session"):  # 会话号格式不对时（after_call 已清空）只能开新会话把回答交过去
         step["_resume"] = {"session": last["session"], "state_dir": last["state_dir"]}
     return step

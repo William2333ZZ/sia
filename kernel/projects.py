@@ -36,7 +36,7 @@ from pathlib import Path
 
 from kernel import agents, filelock, github_channel, launcher, publish, zone_copy
 from kernel.limits import ConfigError
-from kernel.records import attempt_text, brief
+from kernel.records import attempt_text, brief, now
 
 KIND = "project"
 LABEL_PREFIX = "project:"
@@ -142,7 +142,7 @@ def target_of(item: dict | None) -> str | None:
 
 
 def not_dispatchable(k, item: dict) -> str:
-    """指向项目、但现在不能派的原因（项目没登记、配置写错）；能派或不是项目的活返回空串。"""
+    """指向项目、但现在不能派的原因（项目没登记、配置写错、Line 没装）；能派或不是项目的活返回空串。"""
     name = target_of(item)
     if name is None:
         return ""
@@ -151,7 +151,144 @@ def not_dispatchable(k, item: dict) -> str:
         return f"内核配置里的 projects 写错了（{problem}），项目的活都不派"
     if name not in reg:
         return f"指向的项目 {brief(name, 40)} 没有登记（`sia project add` 登记）"
+    return line_problem(k)
+
+
+# ====================================================================== Line 包（ADR-0030）：装在别处写的一条 Line
+#
+# 存在 <内核存储>/lines/<名字>/<编号>/ 下：line/ 是抄来的那一份，meta.json 记指纹和时间；
+# current 写着现在用第几份。内核只管抄、放进现场，包里写的上限、沙箱、检查命令一概不看。
+
+LINE_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _lines(k) -> Path:
+    return k.kernel_dir / "lines"
+
+
+def line_current(k, name: str) -> int | None:
+    """这条 Line 现在用第几份；没装是 None。"""
+    try:
+        n = int((_lines(k) / name / "current").read_text())
+    except (OSError, ValueError):
+        return None
+    return n if line_files(k, name, n).is_dir() else None
+
+
+def line_files(k, name: str, n: int) -> Path:
+    return _lines(k) / name / str(n) / "line"
+
+
+def line_problem(k) -> str:
+    """内核配置里写了 "line" 但现在用不了的原因；没写、能用是空串。"""
+    name = _raw(k).get("line")
+    if name is None:
+        return ""
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        return "内核配置里的 line 要写一条 Line 的名字（小写字母、数字和连字符），项目的活都不派"
+    if line_current(k, name) is None:
+        return f"内核配置里写的 Line {name} 还没装（`sia line install <目录>`），项目的活都不派"
     return ""
+
+
+def _digest(root: Path) -> tuple[str, int]:
+    """（指纹, 字节数）。"""
+    import hashlib
+    h, size = hashlib.sha256(), 0
+    for f in sorted(x for x in root.rglob("*") if x.is_file()):
+        data = f.read_bytes()
+        size += len(data)
+        h.update(f"{f.relative_to(root).as_posix()}\0{f.stat().st_mode & 0o100}\0{len(data)}\0".encode() + data)
+    return h.hexdigest(), size
+
+
+def install_line(k, source: str) -> tuple[bool, str]:
+    """决定方的 `sia line install <目录>`。"""
+    from kernel import versions
+    src = Path(source) / "line"
+    if src.is_symlink() or not src.is_dir():
+        return False, f"没有装：{source} 里没有 line/ 这个目录。"
+    root = _lines(k)
+    root.mkdir(parents=True, exist_ok=True)
+    with filelock.hold(root / ".lock"), tempfile.TemporaryDirectory(prefix=".new-", dir=root) as tmp:
+        new = Path(tmp) / "one"
+        new.mkdir()
+        try:
+            versions.copy_plain(src, new / "line")
+        except versions.NotPlain as e:
+            return False, f"没有装：{str(e).replace('实现区', 'Line 包')}。"
+        digest, size = _digest(new / "line")
+        if size > LINE_MAX_BYTES:
+            return False, f"没有装：line/ 一共 {size} 字节，最多 {LINE_MAX_BYTES}。"
+        try:
+            name = json.loads((new / "line" / "definition.json").read_text(encoding="utf-8"))["name"]
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            name = None
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+            return False, "没有装：line/definition.json 里要有 name（小写字母、数字和连字符）。"
+        home = root / name
+        home.mkdir(exist_ok=True)
+        have = {n: json.loads((home / str(n) / "meta.json").read_text())["digest"] for n in _line_numbers(home)}
+        n = next((i for i in sorted(have, reverse=True) if have[i] == digest), None)
+        if n is not None and n == line_current(k, name):
+            return True, f"Line {name} 现在用的第 {n} 份就是这一份，没有重装。"
+        if n is None:
+            n = max(have, default=0) + 1
+            (new / "meta.json").write_text(json.dumps({"digest": digest, "at": now()}))
+            new.rename(home / str(n))
+        filelock.replace_text(home / "current", str(n))
+    k.record.event("line_installed", None, line=name, number=n, digest=digest[:12])
+    return True, f"装好了：Line {name} 第 {n} 份。之后开工的项目 Run 用它（内核配置里写 \"line\": \"{name}\"）。"
+
+
+def _line_numbers(home: Path) -> list[int]:
+    return sorted(int(x.name) for x in home.iterdir() if x.name.isdigit())
+
+
+def lines_text(k) -> str:
+    """`sia line list`。"""
+    out = []
+    for home in sorted(x for x in _lines(k).glob("*") if x.is_dir() and NAME_RE.fullmatch(x.name)):
+        n, used = line_current(k, home.name), _raw(k).get("line") == home.name
+        meta = json.loads((home / str(n) / "meta.json").read_text()) if n else {}
+        out.append(f"- {home.name}：第 {n} 份（指纹 {meta.get('digest', '')[:12]}，{meta.get('at', '')} 装的；"
+                   f"一共 {len(_line_numbers(home))} 份）" + ("，项目的活用它" if used else ""))
+    return "\n".join(["装了的 Line：", *out]) if out else "还没有装 Line（`sia line install <目录>`）。"
+
+
+def line_back(k, name: str) -> tuple[bool, str]:
+    """`sia line back <名字>`：回到上一份。"""
+    n = line_current(k, name) if NAME_RE.fullmatch(name or "") else None
+    if n is None:
+        return False, f"没有改：没装过叫 {name} 的 Line。"
+    with filelock.hold(_lines(k) / ".lock"):
+        before = [x for x in _line_numbers(_lines(k) / name) if x < n]
+        if not before:
+            return False, f"没有改：Line {name} 前面没有更早的一份了。"
+        filelock.replace_text(_lines(k) / name / "current", str(before[-1]))
+    k.record.event("line_back", None, line=name, was=n, number=before[-1])
+    return True, f"Line {name} 回到第 {before[-1]} 份，之后开工的项目 Run 用它。"
+
+
+def put_line(k, a: dict, ws: Path) -> None:
+    """把这次 Run 开工时定下的那一份 Line 放进现场 ws 的 line/；不走 Line 的 Run 什么都不做。"""
+    if "line" not in a:
+        return
+    shutil.rmtree(ws / "line", ignore_errors=True)
+    shutil.copytree(line_files(k, a["line"]["name"], a["line"]["number"]), ws / "line")
+
+
+def line_field(a: dict) -> dict | None:
+    """给编排方案的输入里的 line；不走 Line 的 Run 是 None。"""
+    return {"name": a["line"]["name"], "dir": str(Path(a["workspace"]) / "line")} if "line" in a else None
+
+
+def line_not_echoed(a: dict, step) -> str:
+    """编排方案这次的输出没有带回 Line：原因；带回了、不走 Line 是空串。旧的 SIA 会不吭声地按默认 Line 做完。"""
+    name = (a.get("line") or {}).get("name")
+    if name is None or (isinstance(step, dict) and step.get("line") == name):
+        return ""
+    return f"这次 Run 走 Line {name}，SIA 的这一步没有带回它：这一版 SIA 可能还不认 Line。"
 
 
 def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool, str]:
@@ -289,8 +426,10 @@ def status_line(k) -> str:
                for f in sorted((k.kernel_dir / "state" / "projects").glob("*/queue/*/*/" + desks.sia(k).items.file.name))
                if f not in here for n, rec in json.loads(f.read_text()).items() if rec.get("approved")]
     down = [x for d in here.values() if (x := project_queues.trouble_text(d))]
+    if line := line_problem(k):
+        down.append(line + "。")
     if not reg and not problem and not blocked and not orphans:
-        return ""
+        return "\n".join(down)
     line = (f"内核配置里的 projects 写错了：{problem}。" if problem else
             "外部项目：" + ("、".join(f"{p.name}（{p.repo}）" for p in reg.values()) or "没有登记") + "。")
     if blocked:
@@ -666,6 +805,12 @@ def prepare(k, a: dict) -> bool:
             a["project_refused"] = not_dispatchable(k, item) or f"项目 {name} 没有登记"
             return True
         a["project"] = {"name": name, "repo": p.repo, "branch": p.branch, "check": list(p.check)}
+        line = _raw(k).get("line")
+        if line is not None:
+            if why := line_problem(k):  # 派活和开工之间改了配置
+                a["project_refused"] = why
+                return True
+            a["line"] = {"name": line, "number": line_current(k, line)}  # 定死在这一份：之后再装、退回都不换
         if a.get("order"):
             a["project_refused"] = desks.old_kernel_mark(a)
     except Exception as e:  # noqa: BLE001 —— 项目的任何问题都不许影响派活循环
@@ -815,6 +960,7 @@ def _checkout(k, a: dict, sv):
         return sv.EXIT_FAILED, attempt_text(a)
     impl = Path(a["workspace"]) / "impl"
     shutil.rmtree(impl, ignore_errors=True)
+    put_line(k, a, impl.parent)
     repo = _mirror(k, p)
     try:
         tree = _tree_of(repo, head)
@@ -828,7 +974,8 @@ def _checkout(k, a: dict, sv):
         return sv.EXIT_FAILED, attempt_text(a)
     a["project"].update(base_commit=head, first_base=head, checked_out=True)
     k._save(a)
-    k.record.event("project_started", a["id"], project=p.name, repo=p.repo, base=head)
+    k.record.event("project_started", a["id"], project=p.name, repo=p.repo, base=head,
+                   **({"line": a["line"]} if "line" in a else {}))
     return None
 
 
@@ -957,11 +1104,11 @@ def _land(k, a: dict, cfg, sv):
         if k._stop_requested():  # 检查之后、推送之前叫停的：不推
             return _pause(k, a, sv, sv.STOPPED_REASON)
         try:
-            now = fetch(k, p, gh)
+            latest = fetch(k, p, gh)
         except ConfigError as e:
             return _pause(k, a, sv, f"连不上项目仓库 {p.repo}：{brief(str(e), 200)}。网络好了 `sia resume` 接着交付")
-        if now != head:  # 检查期间有人往目标分支推了东西：没测过的组合不合进去，回去重合、重查
-            k.record.event("project_branch_moved", a["id"], project=p.name, was=head, now=now)
+        if latest != head:  # 检查期间有人往目标分支推了东西：没测过的组合不合进去，回去重合、重查
+            k.record.event("project_branch_moved", a["id"], project=p.name, was=head, now=latest)
             continue
         try:
             number = _deliver(k, a, p, gh, repo, head, final)

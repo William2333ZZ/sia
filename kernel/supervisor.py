@@ -457,6 +457,16 @@ class Kernel:
         ok, text = projects.add(self, name, repo, check, branch)
         return (EXIT_OK if ok else EXIT_REFUSED), text
 
+    def line(self, action: str, name: str | None) -> tuple[int, str]:
+        """决定方的 `sia line install <目录> / list / back <名字>`（ADR-0030）。"""
+        from kernel import projects
+        if action == "list":
+            return EXIT_OK, projects.lines_text(self)
+        if not name:
+            return EXIT_REFUSED, "没有改：要写 `sia line install <目录>` 或 `sia line back <名字>`。"
+        ok, text = projects.install_line(self, name) if action == "install" else projects.line_back(self, name)
+        return (EXIT_OK if ok else EXIT_REFUSED), text
+
     def order(self, action: str, project: str | None, title: str, body_file: str | None) -> tuple[int, str]:
         """决定方的 `sia order add / list`：本地队列（github.kind 是 local）开单、看单。开出来的没有批准（ADR-0030）。"""
         from kernel import projects
@@ -967,8 +977,9 @@ class Kernel:
                                                        f"{'这个上限' if 'opencode.limits' in why else ' plan_limits'}，再用 `sia resume`。")
                 break
             resume = step["next"].get("_resume")
+            station = {"station": step["next"]["station"]} if "station" in step["next"] else {}
             ending, result, seconds, inst_dir = self._call_agent(a, adapter, role, prompt, budget, cfg,
-                                                                 time_left, resume)
+                                                                 time_left, resume, station)
             # 结果行报的是整个会话的累计数，这一次的花费是与同一会话上一次的差额（#35）。
             # 单次上限 budget 传的是这次尝试剩下的额度：续会话时 Claude Code 也只拿这一次的花费和它比（#35 实测）。
             charge = agents.SessionLedger(a.setdefault("session_totals", {})).charge(
@@ -999,7 +1010,7 @@ class Kernel:
             if ending not in ("stopped", "time_limit", "quota", "login"):
                 # 被叫停或被时长上限打断的调用只记账，不交给编排方案；续做时重做这一步。
                 entry = {"step": step["next"].get("step", ""), "role": role, "ok": ending == "ok",
-                         "output": result.output, "skill": workflow_host.skill_of(prompt) or step["next"].get("_skill", "")}
+                         "output": result.output, "skill": workflow_host.skill_of(prompt) or step["next"].get("_skill", ""), **station}
                 entry.update(workflow_host.after_call(self, a, role, ending, result.session_id, inst_dir))
                 _ctx(a)["history"].append(entry)
             self._save(a)
@@ -1186,7 +1197,8 @@ class Kernel:
         proc.wait()
 
     def _call_agent(self, a: dict, team, role: str, prompt: str, budget: Decimal,
-                    cfg: limits.KernelConfig, time_left, resume: dict | None = None
+                    cfg: limits.KernelConfig, time_left, resume: dict | None = None,
+                    station: dict | None = None
                     ) -> tuple[str, agents.CallOutcome, float, Path]:
         if not isinstance(team, agents.Team):
             team = agents.Team.single(team)
@@ -1205,7 +1217,7 @@ class Kernel:
             inst = self._new_instance(a, role, program, login)
         self.record.event("call_started", a["id"], role=role, adapter=adapter.name,
                           max_budget_usd=str(budget), prompt=brief(prompt),
-                          resume=resume["session"] if resume else None)
+                          resume=resume["session"] if resume else None, **(station or {}))
         started = time.monotonic()
         prompt = _with_answers(a, prompt)
         try:
@@ -1336,6 +1348,9 @@ class Kernel:
             step = json.loads(stdout.strip().splitlines()[-1])
         except (IndexError, json.JSONDecodeError):
             return None, f"编排方案没有给出能看懂的下一步（退出码 {code}）。"
+        from kernel import projects
+        if why := projects.line_not_echoed(a, step):
+            return None, why
         nxt = step.get("next") if isinstance(step, dict) else None
         if isinstance(nxt, dict) and nxt.get("role") in launcher.ROLES and isinstance(nxt.get("prompt"), str):
             return {"next": workflow_host.sanitize_next(a, nxt)}, ""

@@ -340,6 +340,7 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
             zone_copy.copy_tree(tree, ws / "impl")
         except zone_copy.CopyFailed as e:
             return "finished", f"实现区内核收不下来：{e}"
+        projects.put_line(kernel, a, ws)  # 检查命令可以用 ../line/ 里的工具
     else:
         try:  # 交审前那次拷的是动手方手里的实现区：不跟着链接走，有链接就不跑（#598）
             versions.copy_plain(tree, ws / "impl")

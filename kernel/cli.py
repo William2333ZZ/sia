@@ -89,6 +89,9 @@ def main(argv: list[str]) -> int:
     sp.add_argument("repo", nargs="?", help="GitHub 上的 所有者/仓库；goal 时是目标的文字")
     sp.add_argument("--check", default="", help="检查命令，例如 \"npm test\"（内核只跑这一条，不从仓库里读）")
     sp.add_argument("--branch", default="main", help="交付的目标分支（默认 main）")
+    ln = sub.add_parser("line", help="Line 包（ADR-0030）：install <目录> 装上，list 列出，back <名字> 回到上一份")
+    ln.add_argument("action", choices=("install", "list", "back"))
+    ln.add_argument("name", nargs="?", help="install 写目录（里面有 line/），back 写 Line 的名字")
     od = sub.add_parser("order", help="本地队列（内核配置 github.kind 是 local）：add 开单，list 看单")
     od.add_argument("action", choices=("add", "list"))
     od.add_argument("--project", help="给哪个登记的项目；不写就是 SIA 自己")
@@ -160,6 +163,8 @@ def main(argv: list[str]) -> int:
         code, report = kernel.triage_note(args.number, args.verdict == "agree", args.text)
     elif args.cmd == "project":
         code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
+    elif args.cmd == "line":
+        code, report = kernel.line(args.action, args.name)
     elif args.cmd == "order":
         code, report = kernel.order(args.action, args.project, args.title, args.body_file)
     elif args.cmd == "keeper":
