@@ -7,6 +7,8 @@
   总控进程（下面的 worker_main），同时最多 parallel_attempts 个，然后等它们结束、再派新的。
 - 每次尝试照旧是一对动手方加把关方做一个工作项；一个工作项有尝试在做（或停在半路）就不再派。
 - 一次尝试等决定方时，别的照常做；决定方答完，派活的进程把那一次接着做（同一次、同一会话）。
+- 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run，能不能自己接着做、什么时候，只由 kernel/resuming.decide
+  定（ADR-0033），这里照办。等套餐、等席位、等登录的照旧由下面各自的循环接着做。
 - 叫停一次停下全部：每个总控都看同一个叫停开关；派活的进程等它们都停下了才清开关。
 - 换版本排队、合并、累计上限的共用预留，在 kernel/version_flow.py 和 kernel/supervisor.py。
 - 看护 Agent（ADR-0026，kernel/keeper.py）也由这里的循环叫起：到了间隔、有新的事可看才另开一个进程跑一轮，
@@ -23,8 +25,8 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking, project_queues,
-                    publish, seats, version_flow, workflow_host)
+from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking,
+                    project_queues, publish, resuming, seats, version_flow, workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -149,8 +151,7 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
 def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[int, str]:
     """派活直到没有可做的（resident 时不停，等新的批准）。desk 为 None 时只续做 resume 里的尝试，不拿新的工作项。"""
     from kernel import supervisor as S
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, k._on_signal)
+    k.catch_stop_signals()
     if not any(a["status"] == "running" for a in k._attempts()):
         k.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
     workers: dict[str, subprocess.Popen] = {}
@@ -170,6 +171,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
     told_waiting = ""  # 换 Kernel 在等配置改好：说过是哪一份了
     held = 0  # 按席位派时：上一圈有几次 Run 占着席位
     keeping = keeper.Watch(k)  # 看护 Agent（ADR-0026）：没开时每一圈只问一句，什么都不做
+    resumer = resuming.Resumer(k)  # 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run（ADR-0033）
     while True:
         _beat(k)
         for attempt_id, proc in list(workers.items()):
@@ -189,7 +191,9 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         if k._stop_requested():
             if k._signalled and not k.stop_switch.exists():
                 k.stop_switch.parent.mkdir(parents=True, exist_ok=True)
-                k.stop_switch.write_text("all")  # Ctrl-C：让每个总控都停下
+                # Ctrl-C、SIGTERM：让每个总控都停下。SIGTERM 是系统结束的（服务重启、关机），总控据此把 Run 记成
+                # 会自己接着做的（ADR-0033）；Ctrl-C、关掉终端是人做的，等人。
+                k.stop_switch.write_text(S.SERVICE_STOP if k._signalled == signal.SIGTERM else "all")
             stopping = True
         if stopping:
             kept = desk is not None and keeping.wind_down()  # 看护 Agent 正跑着的一轮也一起停
@@ -233,9 +237,11 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 next_look = 0.0  # 席位空出来了（也可能是等总控接手等过了时限）
             held = len(room.runs)
 
-        def launch(attempt_id: str, action: str, seat: int) -> bool:
+        def launch(attempt_id: str, action: str, seat: int, verdict: resuming.Verdict | None = None) -> bool:
             sat, token = room.sit(attempt_id, seat)
             if sat:
+                if verdict is not None:
+                    resumer.note(attempt_id, verdict)  # 坐下了才记：没坐下的不算用掉一次
                 workers[attempt_id] = _spawn(k, attempt_id, action, token)
                 touched.append(attempt_id)
             return sat
@@ -270,7 +276,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             if desk is not None:
                 picking.catch_up(k, desk, dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
                 kernel_flow.catch_up(k, dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
-        login_ok = True
+        login_ok, can_spawn = True, False  # can_spawn：这一圈核对过，新起的总控起得来
         if desk is not None and not room.full and look:
             # 派新 Run 前的登录自检（#22）：登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。
             # 配置之外的毛病（Codex 登录没了、技能副本被改过）也在这里查：新起的总控一定起不来，一样不派。
@@ -285,6 +291,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 login_told = False
             if restored:
                 dm.report("智能体的登录恢复了，SIA 接着派活；因登录停下的工作自动接着做。")
+            can_spawn = login_ok
             if login_ok:  # 因登录停下的 Run：登录好了就接着做（同一次、同一会话）
                 for a in k._attempts():
                     if a["status"] == "stopped" and a.get("stop_kind") == "login" \
@@ -321,6 +328,17 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             for program in reopened:
                 dm.report(gates.resumed_text(program))
                 k.record.event("dispatch_resumed", None, program=program)
+            # 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run：原因过去了、接着做也不会更糟的，自己接着做
+            # （同一次、同一会话），有次数上限。能不能、什么时候，只由 resuming.decide 定（ADR-0033）。
+            busy = {*workers, *adopted, *_requests(k)}
+            for a, v in resumer.verdicts(k._attempts(), busy, can_spawn, closed):
+                if v.used_up:
+                    resumer.hand_over(a, v, dm)
+                if not v.resume or room.full:
+                    continue
+                seat = room.resume_seat(a)
+                if seat is not None:
+                    launch(a["id"], "resume", seat, v)
             can_start = room.can_start(closed)
         if desk is not None and look and login_ok and can_start:
             # 一张工作项同一时刻最多一个没结束的 Run：在做的、停着的、等决定方的、过了审还没换上的都占着它。
@@ -465,6 +483,7 @@ def _never_taken_over(k, attempt_id: str) -> None:
     """总控进程还没接手就退出了（例如配置在这期间被改坏）：按叫停收尾，现场保留。"""
     a = k._attempt(attempt_id)
     if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
+        a["stop_kind"] = "crash"  # 自己接着做，有次数上限（ADR-0033）：起不来的原因没过去，几次之后归人
         k._finish(a, "stopped", "这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。")
 
 

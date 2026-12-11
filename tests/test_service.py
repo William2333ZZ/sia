@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from kernel import service
 from kernel.supervisor import Kernel
@@ -199,6 +200,19 @@ class Install(Case):
                 m = Manager()
                 code, said = self.service("uninstall", m, system=system)  # again: nothing left to do
                 self.assertEqual((code, m.calls), (0, []), said)
+
+    def test_uninstall_stops_the_services_runs_the_way_sia_stop_does_before_the_manager_ends_serve(self):
+        # The manager ends serve with SIGTERM, which the Kernel carries on from by itself at the next start
+        # (ADR-0033). Uninstalling is a person's stop, so the Runs are stopped first and wait for that person.
+        for answer, want in ((RUNNING, ["print", "stop", "bootout"]), (LOADED, ["print", "bootout"])):
+            with self.subTest(want):
+                self.service("install", Manager(print=ABSENT))
+                order, m = [], Manager(print=answer)
+                stop = lambda: (order.append("stop"), (0, ""))[1]  # noqa: E731
+                with mock.patch.object(self.kernel, "stop", stop):
+                    code, said = self.service("uninstall", lambda argv: (order.append(argv[1]), m(argv))[1])
+                self.assertEqual(code, 0, said)
+                self.assertEqual(order, want)
 
     def test_status_tells_installed_running_and_held_apart(self):
         code, said = self.service("status", Manager())

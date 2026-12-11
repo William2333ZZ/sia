@@ -532,6 +532,16 @@ class DiedOnTheWayToApproval(Case):
         self.serve()
         self.assertNotIn("a-0001", [p["run"] for p in self.waiting()])
 
+    def test_died_after_handing_in_the_candidate_comes_back_to_waiting_for_approval_by_itself(self):
+        # ADR-0033: nothing about the stop needs a person, so the dispatcher carries it on; nobody runs `sia resume`.
+        self.died("kernel_waiting")
+        self.serve()
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), a["reason"])
+        self.assertEqual([p["run"] for p in self.waiting()], ["a-0001"])
+        self.assertEqual([e["cause"] for e in self.home.events("self_resumed")], ["crash"])
+        self.assertEqual(self.home.events("resume_requested"), [])
+
     def test_died_after_handing_in_the_candidate_then_resume_brings_it_back_to_waiting_for_approval(self):
         self.died("kernel_waiting")
         r = self.home.sia("resume", "1", timeout=300)
