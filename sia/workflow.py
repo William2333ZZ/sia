@@ -485,10 +485,16 @@ def _walk(defn, h: list[dict], item: dict | None):
         newly, cur = None, _current(defn, done)
         st["awaiting"] = st["retry"] = None
         st["by_done"] = False
+        st["skill_verdict"] = False
         if cur and cur.kind == "agent" and _data_review(defn, cur) and e.get("role") == cur.role \
                 and e.get("ok") and not e.get("kernel"):
             r = e.get("result") if isinstance(e.get("result"), dict) else {}
             if _pre_request(cur.role, r, item):
+                continue
+            if _LINE.get() is not None and str(e.get("step", "")).startswith("skill:") \
+                    and r.get("verdict") in ("pass", "fail"):
+                # 按 Line 包走时，技能轮里写的判定不作数（内核只认 code-review 开头的审查轮）：不通过也不算退回，催审查方回审查轮重下
+                st["awaiting"], st["skill_verdict"] = cur, True
                 continue
             verdict = r.get("verdict") if r.get("verdict") in ("pass", "fail") else verdicts.get(cur.id)
             if verdict == "fail":
@@ -753,6 +759,10 @@ def _advance(defn, h, item, request) -> dict | None:
             else:
                 why = f"评审节点 {n.id} 被催后连续 {MAX_IDLE_TURNS} 轮没有给出判定，按不通过收尾。"
             return _finish(defn, False, why, h[-1].get("role"))
+        if st.get("skill_verdict"):
+            return _next(n.role, n.id, f"你刚才在技能轮里写的判定不作数，这一站还没有判定。请回到审查轮，在 .sia/result.json 里重新下判定："
+                         "{\"verdict\": \"pass\" 或 \"fail\", \"report\": \"审查结论全文\"}，并给全产物 "
+                         + ", ".join(n.produces or ("（无）",)) + "。", True)
         return _next(n.role, n.id, f"节点 {n.id} 还没做完：需要在 .sia/result.json 里写 "
                      "{\"verdict\": \"pass\" 或 \"fail\"}（已记下通过的判定则不用重写），并给全产物 "
                      + ", ".join(n.produces or ("（无）",)) + "。", True)
