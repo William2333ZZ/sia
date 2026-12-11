@@ -296,7 +296,7 @@ class T7_Plugin(unittest.TestCase):
     对用户插件目录（以及整个 ~/.claude）的放行已删除（任务单 #23）。"""
 
     # One skill file per plugin copy that an instance must be able to read.
-    SKILL_FILES = {"mattpocock-skills": "skills/engineering/tdd/SKILL.md"}
+    SKILL_FILES = {"mattpocock-skills": "skills/engineering/tdd/SKILL.md", "pstack": "skills/poteto-mode/SKILL.md"}
 
     def test_plugin_copy_readable_not_writable(self):
         for name, skill in self.SKILL_FILES.items():
@@ -344,6 +344,20 @@ class T7_Plugin(unittest.TestCase):
             with self.assertRaises(L.PluginCopyChanged):
                 L.claude_argv(F.instance("implementer"), "x", 0.01)
         record("插件：校验不通过时启动器不给出 Claude Code 的启动参数", True)
+
+    def test_changed_pstack_copy_refuses_launch_and_names_it(self):
+        held = L.PLUGINS["pstack"]
+        work = F.root / "changed-copy"  # the path must not contain "pstack", or the name check below proves nothing
+        shutil.rmtree(work, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, work, True)
+        shutil.copytree(held.copy, work)
+        (work / "skills/poteto-mode/SKILL.md").write_text("tampered\n")
+        with mock.patch.dict(L.PLUGINS, {held.name: dataclasses.replace(held, copy=work)}):
+            with self.assertRaises(L.PluginCopyChanged) as cm:
+                L.claude_argv(F.instance("implementer"), "x", 0.01)
+        self.assertIn("pstack", str(cm.exception))
+        self.assertNotIn("mattpocock-skills", str(cm.exception))
+        record("插件：pstack 副本改动后内核拒绝启动，说明里写明是 pstack", True, detail=str(cm.exception)[:300])
 
     def test_user_plugin_dir_no_longer_allowed(self):
         allowed = [str(L.claude_binary()) if e["path"] == "CLAUDE_BINARY" else e["path"] for e in L.READ_ALLOWLIST]

@@ -210,6 +210,10 @@ class KernelPlugin:
 PLUGINS = {p.name: p for p in (
     KernelPlugin("mattpocock-skills", KERNEL_CODE_DIR / "vendor/mattpocock-skills", "1.3.2",
                  "69ac3638832c3b2294a8fe5814fe926c4772db48278b7012f91e9ef7938f5f8a"),
+    # Lauren Tan's skills (MIT): .claude-plugin/, skills/, agents/, docs/harness/ and LICENSE of 0.15.51,
+    # without skills/statechart/scripts/test/ (that script's own test suite, which no skill reads).
+    KernelPlugin("pstack", KERNEL_CODE_DIR / "vendor/pstack", "0.15.51",
+                 "50f45cf5809ab6c52125e680335c583cb8be0b550f820c88042d6d401614bf96"),
 )}
 
 
