@@ -65,7 +65,7 @@ from datetime import datetime
 from pathlib import Path
 
 from kernel import (agents, desks, filelock, gates, kernel_flow, launcher, order_drafts, picking, plan_usage, projects,
-                    resuming, workflow_host)
+                    resuming, runs, workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
 
@@ -946,7 +946,7 @@ def _run_outcome(a: dict, installed: dict) -> str:
     if a["id"] in installed and a["status"] == "succeeded":
         return f"换上了新版本（第 {installed[a['id']]} 版）"
     if a["status"] == "succeeded":
-        return "做完了，但没有换上新版本" if not workflow_host.unfinished(a) else "过了审，还没换上"
+        return "做完了，但没有换上新版本" if not runs.unfinished(a) else "过了审，还没换上"
     return {"failed": "没做成", "abandoned": "被放弃了", "running": "进行中"}.get(a["status"], "停在半路")
 
 
@@ -986,7 +986,7 @@ def _issue_problem(issue: dict, rec: dict, attempts: list[dict], closed_before=(
         return "它是外部项目的工作项（ADR-0025），项目的事都留给人"
     if kernel_flow.LABEL in (issue.get("labels") or ()) or any(run_did(a, n) and on_kernel_line(a) for a in attempts):
         return f"它是改 Kernel 的工作项，{KERNEL_LINE_ONLY_PEOPLE}"
-    busy = next((a for a in attempts if run_did(a, n) and workflow_host.unfinished(a)), None)
+    busy = next((a for a in attempts if run_did(a, n) and runs.unfinished(a)), None)
     if busy:
         return f"第 {busy['number']} 次 Run 还在做它（没结束）"
     if rec.get("approved"):

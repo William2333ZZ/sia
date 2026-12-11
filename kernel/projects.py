@@ -488,12 +488,12 @@ def _registered_in(raw: dict, name: str) -> None:
 
 def _still_in_sia(k, name: str) -> list[str]:
     """SIA 仓库里还没了结的这个项目的活：没结束的 Run、批准了还开着的单（查不到开没开的也算）。"""
-    from kernel import desks, workflow_host
+    from kernel import desks
     desk = desks.sia(k)
-    runs = [a for a in k.runs.all() if a.get("kind") == KIND and a["project"]["name"] == name
-            and not a.get("order") and workflow_host.unfinished(a)]
-    busy = desks.on(desk, runs)
-    out = [f"第 {a['number']} 次 Run（{desks.show(a)}）" for a in runs]
+    doing = [a for a in k.runs.all() if a.get("kind") == KIND and a["project"]["name"] == name
+             and not a.get("order") and runs.unfinished(a)]
+    busy = desks.on(desk, doing)
+    out = [f"第 {a['number']} 次 Run（{desks.show(a)}）" for a in doing]
     for n, rec in sorted((int(x), r) for x, r in desk.items.load().items()):
         if n in busy or not rec.get("approved") or (rec.get("lock") or {}).get("project") != name:
             continue

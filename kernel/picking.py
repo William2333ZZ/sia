@@ -46,7 +46,8 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import decision, desks, filelock, gates, launcher, merge, order_drafts, projects, version_flow, workflow_host
+from kernel import (decision, desks, filelock, gates, launcher, merge, order_drafts, projects, runs, version_flow,
+                    workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, now
 
@@ -317,7 +318,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
 
     # 进行中的 Run 和它们动到的文件：选活演练里最大的缺口——看不见就会提出和正在做的活撞文件的单。
     lines = ["# 进行中的 Run（还没结束的：在做、停在半路、等决定方、过了审还没换上）", ""]
-    busy = [x for x in attempts if x["id"] != a["id"] and x.get("kind") != KIND and workflow_host.unfinished(x)]
+    busy = [x for x in attempts if x["id"] != a["id"] and x.get("kind") != KIND and runs.unfinished(x)]
     for x in busy[:MAX_LISTED]:
         lines.append(f"- 第 {x['number']} 次 Run（{x['id']}）「{brief(x['request'], 120)}」："
                      f"{STATUS_PLAIN.get(x['status'], x['status'])}")
@@ -764,12 +765,12 @@ def _waiting_on(k, a: dict) -> tuple[list[str], list[str]]:
                  and isinstance(h.get("result"), dict) and WAITING_FIELD in h["result"]), None)
     if not isinstance(said, list):
         return [], ([str(said)[:80]] if said is not None else [])
-    runs = {o["id"]: o for o in k.runs.all() if o["id"] != a["id"]}
+    by_id = {o["id"]: o for o in k.runs.all() if o["id"] != a["id"]}
     live, not_live = [], []
     for x in said[:20]:
         x = str(x).strip()
-        o = runs.get(x)
-        (live if o is not None and o.get("kind") != KIND and workflow_host.unfinished(o) else not_live).append(x)
+        o = by_id.get(x)
+        (live if o is not None and o.get("kind") != KIND and runs.unfinished(o) else not_live).append(x)
     return list(dict.fromkeys(live)), list(dict.fromkeys(not_live))
 
 
@@ -780,7 +781,7 @@ def waiting_on_runs(attempts: list[dict]) -> list[str]:
         return []
     waiting = (rounds[-1].get("picking") or {}).get("waiting_on") or []
     by_id = {o["id"]: o for o in attempts}
-    return [x for x in waiting if x in by_id and workflow_host.unfinished(by_id[x])]
+    return [x for x in waiting if x in by_id and runs.unfinished(by_id[x])]
 
 
 def _settle(k, a: dict, ok: bool, summary: str = ""):

@@ -746,7 +746,7 @@ class Kernel:
         busy = sum(1 for a in attempts if a["status"] == "running")
         # 有尝试在做、停着或已经做成的，不算排队（做成的 issue 已关掉，但批准记录还在）。
         desk = desks.sia(self)
-        taken = desks.on(desk, [a for a in attempts if workflow_host.unfinished(a) or a["status"] == "succeeded"])
+        taken = desks.on(desk, [a for a in attempts if runs.unfinished(a) or a["status"] == "succeeded"])
         items = desk.items.load()
         queued, held = [], []
         filed = workflow_host.filed_by(self)
@@ -768,7 +768,7 @@ class Kernel:
         if held:  # 后续工作项：等提出它的那次 Run 换上再派（#100）
             line += "等来源 Run 换上的：" + "、".join(f"#{n}（等第 {src['number']} 次尝试换上）" for n, src in held) + "。"
         for desk in desks.own_queues(self):  # 项目自己的队列（ADR-0027）
-            doing = desks.on(desk, [a for a in attempts if workflow_host.unfinished(a)])
+            doing = desks.on(desk, [a for a in attempts if runs.unfinished(a)])
             mine = [desk.show(n) for n, rec in sorted((int(x), r) for x, r in desk.items.load().items())
                     if rec.get("approved") and n not in doing]
             line += f"\n{desk.name} 的队列（{desk.repo}）：" + (f"已批准、排着 {len(mine)} 项：" + "、".join(mine) if mine

@@ -1624,12 +1624,11 @@ def catch_up(k, dm) -> None:
     只在 Run 确实结束了的时候撤：失败、放弃、成功并且阶段是 done。找不到这个 Run 不算结束（可能只是这一眼没读到）；
     状态是 succeeded 但阶段还没到 done 也不算——那是干活那一段刚收尾，worker 正在交候选、开 PR（a-0362 就撤在这一刻）。"""
     try:
-        from kernel import workflow_host
         d = state_dir(k)
-        runs = {a["id"]: a for a in k.runs.all() if a.get("kind") == KIND}
+        by_id = {a["id"]: a for a in k.runs.all() if a.get("kind") == KIND}
         for p in kernel_approval.pending(d):
-            a = runs.get(p["run"])
-            if a is None or workflow_host.unfinished(a):
+            a = by_id.get(p["run"])
+            if a is None or runs.unfinished(a):
                 continue
             why = {"abandoned": "这次 Run 被放弃了", "failed": "这次 Run 已经失败收场",
                    "succeeded": "这次 Run 已经结束"}.get(a["status"], "这次 Run 已经结束")

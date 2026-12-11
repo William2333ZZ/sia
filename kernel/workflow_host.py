@@ -522,7 +522,7 @@ def run_state(o: dict | None) -> str:
         return "（内核这里没有这次 Run 的记录）"
     if o["status"] in ("failed", "abandoned"):
         return RUN_STATE_PLAIN[o["status"]]
-    return RUN_STATE_PLAIN["running" if unfinished(o) else "landed"]
+    return RUN_STATE_PLAIN["running" if runs.unfinished(o) else "landed"]
 
 
 def _landscape(desk: desks.Desk, source: str | None, exclude: int | None = None) -> tuple[str, dict[int, str]]:
@@ -536,7 +536,7 @@ def _landscape(desk: desks.Desk, source: str | None, exclude: int | None = None)
     except ConfigError as e:
         return running + f"\n\n当前未关闭的工作项：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）", {}
     items = desk.items.load()
-    busy = desks.on(desk, [o for o in k.runs.all() if unfinished(o)])
+    busy = desks.on(desk, [o for o in k.runs.all() if runs.unfinished(o)])
 
     def state(i: dict) -> str:
         if i["state"] != "open":
@@ -562,7 +562,7 @@ def _runs_in_progress(k) -> str:
     """进行中的 Run（还没结束的）各在做哪张工作项：分诊 Agent 说它看不到这份清单。只取内核自己的记录。"""
     from kernel.records import STATUS_PLAIN
     lines = ["进行中的 Run（还没结束的，内核记录）："]
-    for o in [o for o in k.runs.all() if unfinished(o)][:40]:
+    for o in [o for o in k.runs.all() if runs.unfinished(o)][:40]:
         item = desks.order_of(o)
         what = (f"做工作项 {desks.show(o)}「{brief(item.get('title', ''), 80)}」" if item
                 else "自己选活" if o.get("kind") == "picking" else f"需求「{brief(o.get('request', ''), 80)}」")
@@ -1292,21 +1292,13 @@ def next_item(k, gh, taken=()) -> dict | None:
     return take_next(desks.sia(k), taken)
 
 
-def unfinished(a: dict) -> bool:
-    """这次 Run 还没结束：除了失败、放弃、成功且换上（或没有要换上的）之外都算——包括等决定方、停在半路、
-    过了审在发布或排队换上的。一张工作项同一时刻最多一个没结束的 Run（正式运行 a-0114 的教训）。"""
-    if a["status"] in ("failed", "abandoned"):
-        return False
-    return not (a["status"] == "succeeded" and a.get("phase", "done") == "done")
-
-
 def duplicate_of(k, a: dict) -> dict | None:
     """同一张工作项上更早开工、还没结束的另一次 Run；没有返回 None。"""
     at = desks.where(a)
     if at is None:
         return None
     return next((o for o in k.runs.all() if o["id"] != a["id"] and desks.where(o) == at
-                 and o["number"] < a["number"] and unfinished(o)), None)
+                 and o["number"] < a["number"] and runs.unfinished(o)), None)
 
 
 def filed_by(k, name: str = desks.SIA) -> dict[int, str]:
@@ -1515,7 +1507,7 @@ def serve(k) -> tuple[int, str]:
         except runs.Refused as e:
             return runs.EXIT_REFUSED, str(e)
         try:
-            taken = {d.name: desks.on(d, [a for a in k.runs.all() if unfinished(a)]) for d in others}
+            taken = {d.name: desks.on(d, [a for a in k.runs.all() if runs.unfinished(a)]) for d in others}
             item = take_next(desk) or next(
                 (x for d in others if (x := project_queues.look(d, taken[d.name])[0]) is not None), None)
         except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）

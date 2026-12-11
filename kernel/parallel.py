@@ -339,7 +339,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         if desk is not None and look and login_ok and can_start:
             # 一张工作项同一时刻最多一个没结束的 Run：在做的、停着的、等决定方的、过了审还没换上的都占着它。
             doing = [a for a in k.runs.all()
-                     if workflow_host.unfinished(a) or a["id"] in workers or a["id"] in adopted]
+                     if runs.unfinished(a) or a["id"] in workers or a["id"] in adopted]
             taken = desks.on(desk, doing)
             seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if team.assigned else None
             try:

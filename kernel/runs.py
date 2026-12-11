@@ -131,6 +131,14 @@ def ready_to_resume(a: dict, open_items) -> bool:
     return a["status"] != "waiting" or not open_items(a["id"])
 
 
+def unfinished(a: dict) -> bool:
+    """这次 Run 还没结束：除了失败、放弃、成功且换上（或没有要换上的）之外都算——包括等决定方、停在半路、
+    过了审在发布或排队换上的。一张工作项同一时刻最多一个没结束的 Run（正式运行 a-0114 的教训）。"""
+    if a["status"] in ("failed", "abandoned"):
+        return False
+    return not (a["status"] == "succeeded" and a.get("phase", "done") == "done")
+
+
 class RunStore:
     def __init__(self, k) -> None:
         self.k = k
