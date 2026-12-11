@@ -45,9 +45,12 @@ def detached_pid(file: Path) -> int:
 
 
 MAC = unittest.skipUnless(launcher.SYSTEM == "darwin", "Linux 上实例有自己的进程空间，见 test_linux_isolation.py")
+# The rest of the suite clears with fewer quiet passes (tests/__init__.py); here the count is production's.
+PRODUCTION = mock.patch.dict(os.environ, {survivors.QUIET_PASSES_ENV: str(survivors.QUIET_PASSES)})
 
 
 @MAC
+@PRODUCTION
 class NothingIsLeftRunning(VersionTestCase):
     def test_a_detached_process_does_not_outlive_its_call(self):
         # 写文件的程序先起来，动手方的程序再写出 pid 才结束：它一定活到了调用结束的那一刻。
@@ -102,6 +105,7 @@ while True:
 """
 
 
+@PRODUCTION
 class KeepsForking(unittest.TestCase):
     @MAC
     def test_a_process_that_forks_and_exits_all_the_time_is_never_taken_for_gone(self):
