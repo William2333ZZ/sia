@@ -466,6 +466,12 @@ def _review_text(r: dict) -> str:
     return "\n".join(str(v) for v in arts.values()) if isinstance(arts, dict) else ""
 
 
+def _note_pending(notes: dict, node) -> dict | None:
+    """这一站已记下通过、还在等合格的变更说明时，返回那条记录（tries、bad）；否则 None。"""
+    rec = notes.get(node.id)
+    return rec if rec and not rec.get("ok") else None
+
+
 def _walk(defn, h: list[dict], item: dict | None):
     """按历史重放：返回（已做完的节点, 最后一条记录刚做完的节点, 各节点的产物, 状态）。
     一轮审查结束后前半段重新开始，所以退回修复后再交审查仍走同一条路。
@@ -481,9 +487,12 @@ def _walk(defn, h: list[dict], item: dict | None):
     st["by_done"] = False
     verdicts: dict = {}  # 审查节点已记下、产物还没交全的判定
     st["verdicts"] = verdicts  # 同一份状态带出去，提示语不再另行推算
+    # 按 Line 包走时，审查站判通过后变更说明的核对（#671 第 2 条）：节点 -> {"tries": 不合格的次数, "bad": 最近一次的问题, "ok": 已合格}
+    notes: dict = {}
+    st["note"] = None  # 最后一条记录之后仍在等合格的变更说明时：{"tries", "bad"}
     for e in h:
         newly, cur = None, _current(defn, done)
-        st["awaiting"] = st["retry"] = None
+        st["awaiting"] = st["retry"] = st["note"] = None
         st["by_done"] = False
         st["skill_verdict"] = False
         if cur and cur.kind == "agent" and _data_review(defn, cur) and e.get("role") == cur.role \
@@ -496,9 +505,27 @@ def _walk(defn, h: list[dict], item: dict | None):
                 # 按 Line 包走时，技能轮里写的判定不作数（内核只认 code-review 开头的审查轮）：不通过也不算退回，催审查方回审查轮重下
                 st["awaiting"], st["skill_verdict"] = cur, True
                 continue
+            if str(e.get("step", "")).startswith("skill:") and _note_pending(notes, cur):
+                # 等变更说明时的技能轮：这一轮交的不作数也不计次数（理由同上），回审查轮再交
+                st["awaiting"], st["note"] = cur, _note_pending(notes, cur)
+                continue
             verdict = r.get("verdict") if r.get("verdict") in ("pass", "fail") else verdicts.get(cur.id)
+            if verdict == "pass" and _LINE.get() is not None and not notes.get(cur.id, {}).get("ok"):
+                bad = _bad_note(r)
+                if bad:
+                    # 判定先记下，变更说明不合格就留在这一站重写；含第一次共 tries 次不合格，超过 MAX_NOTE_RETRIES 次退回就按不通过收尾
+                    rec = notes[cur.id] = {"tries": notes.get(cur.id, {}).get("tries", 0) + 1, "bad": bad}
+                    verdicts[cur.id] = "pass"
+                    if rec["tries"] > MAX_NOTE_RETRIES:
+                        st["failed"] = (f"评审节点 {cur.id} 判定通过，但{_tgt()['note']['label']}不合格："
+                                        f"已退回重写 {MAX_NOTE_RETRIES} 次，仍不合格（" + "；".join(bad) + "）")
+                    else:
+                        st["awaiting"], st["note"] = cur, rec
+                    continue
+                notes[cur.id] = {"ok": True}  # 合格过一次就不再查：之后只补产物的轮次不用重交
             if verdict == "fail":
                 verdicts.pop(cur.id, None)
+                notes.pop(cur.id, None)
                 target = cur.reject_to
                 if st["reworks"].get(target, 0) >= cur.max_reworks:
                     st["failed"] = f"评审节点 {cur.id} 不通过，已到退回上限（{cur.max_reworks} 次）：{_review_text(r)}"
@@ -510,6 +537,7 @@ def _walk(defn, h: list[dict], item: dict | None):
                     for k in reset:
                         arts.pop(k, None)
                         verdicts.pop(k, None)  # 被退回范围里其它评审站残留的“通过”不带进复审（#159）
+                        notes.pop(k, None)
                     newly = cur
             elif verdict == "pass":
                 given = _artifacts(cur, r) if cur.produces else {}
@@ -518,6 +546,7 @@ def _walk(defn, h: list[dict], item: dict | None):
                     st["awaiting"] = cur
                 else:
                     verdicts.pop(cur.id, None)
+                    notes.pop(cur.id, None)
                     newly, arts[cur.id] = cur, given
                     st["feedback"].pop(cur.id, None)
             else:
@@ -633,6 +662,40 @@ def _line_prior_reports(h: list[dict], node) -> list[str]:
     return out
 
 
+# Line 包审查提示词里“历次不通过结论”这一段的字节预算（UTF-8 字节数；#671 第 4 条）。
+# 依据：内核规定单条提示词超过 120000 字节就启动不了。这一段最多占 60000 字节（编号行、省略和截断的说明都算在内），
+# 给其余部分（锁定正文、项目说明、工具清单、规则、合格标准、上一步产物、变更说明模板）留 60000 字节：
+# 测试里的 Line 包不带历次结论时整条审查提示词约 4500 字节，其中固定的规则和模板约 4000 字节；
+# 锁定正文是其余部分里最长的，按 2 万字节上下的长任务单算也有一倍以上的余量。其余部分本身不设上限（不在 #695 内）。
+LINE_PRIOR_REPORTS_BUDGET = 60000
+
+
+def _line_prior_text(prior: list[str]) -> str:
+    """把历次不通过结论拼成“【上次的结论 i】\\n原文”。没超预算时全部原文照附；超了先保最近的：
+    从最早的开始整条省略并写明省略了哪几条（编号不变）；只剩最近一条仍超，就把它截到预算内（不截半个字符）并写明原文多长。"""
+    def size(parts: list[str]) -> int:
+        return len("\n\n".join(parts).encode("utf-8"))
+
+    entries = [f"【上次的结论 {i}】\n{t}" for i, t in enumerate(prior, 1)]
+    if size(entries) <= LINE_PRIOR_REPORTS_BUDGET:
+        return "\n\n".join(entries)
+    total = len(prior)
+
+    def omitted(k: int) -> str:
+        span = "第 1 条" if k == 1 else f"第 1 到第 {k} 条"
+        return f"（为了不超过提示词的长度上限，更早的 {k} 条不通过结论（{span}）已省略，下面从第 {k + 1} 条起。）"
+
+    for k in range(1, total):
+        parts = [omitted(k)] + entries[k:]
+        if size(parts) <= LINE_PRIOR_REPORTS_BUDGET:
+            return "\n\n".join(parts)
+    raw = prior[-1].encode("utf-8")
+    head = (omitted(total - 1) + "\n\n" if total > 1 else "") + (
+        f"【上次的结论 {total}】（这条结论被截断：原文 {len(raw)} 字节，下面只是开头的一部分）\n")
+    room = max(LINE_PRIOR_REPORTS_BUDGET - len(head.encode("utf-8")), 0)
+    return head + raw[:room].decode("utf-8", errors="ignore")  # 末尾不完整的字符丢掉
+
+
 def _enter_line(defn, node, item, request, h, arts, st=None) -> dict:
     """按 Line 包走时一个智能体节点的提示词：项目说明、工具清单、角色提示词、这一站的合格标准、要做的工作。
     审查站的提示词以 /mattpocock-skills:code-review 开头（内核只认这样的审查轮）。"""
@@ -661,8 +724,7 @@ def _enter_line(defn, node, item, request, h, arts, st=None) -> dict:
                   if item else f"需求：\n{work}")
         prior = _line_prior_reports(h, node)
         if prior:
-            locked += "\n\n你此前给出过下面的不通过结论（原文）：\n" + "\n\n".join(
-                f"【上次的结论 {i}】\n{t}" for i, t in enumerate(prior, 1)) + (
+            locked += "\n\n你此前给出过下面的不通过结论（原文）：\n" + _line_prior_text(prior) + (
                 "\n\n请先逐条判断上面每条理由这次是否已处理（已处理/未处理，并说明依据），再核对修复有没有带来新问题；"
                 "不借复审扩大范围。")
         body = [f"审查 {REVIEW_COPY}/ 目录里的仓库：{tgt['review_range']}。", locked]
@@ -751,6 +813,9 @@ def _advance(defn, h, item, request) -> dict | None:
         if "give_up" in last:  # 评审自己放弃：不再催，交给 _implementer 按放弃收尾
             return None
         stalled = _stalled(h, n)
+        note = st.get("note")
+        if note and stalled == "idle":
+            stalled = ""  # 重写变更说明的轮次由 MAX_NOTE_RETRIES 封顶（每交一次不合格的都计数），不按空转算
         if stalled:
             if stalled == "skills":
                 why = f"评审节点 {n.id} 连续请求技能超过 {MAX_SKILL_REQUESTS} 次，按不通过收尾。"
@@ -763,6 +828,14 @@ def _advance(defn, h, item, request) -> dict | None:
             return _next(n.role, n.id, f"你刚才在技能轮里写的判定不作数，这一站还没有判定。请回到审查轮，在 .sia/result.json 里重新下判定："
                          "{\"verdict\": \"pass\" 或 \"fail\", \"report\": \"审查结论全文\"}，并给全产物 "
                          + ", ".join(n.produces or ("（无）",)) + "。", True)
+        if note:
+            label = _tgt()["note"]["label"]
+            return _next(n.role, n.id,
+                         f"你判定通过，但{label}不合格（第 {note['tries']} 次退回重写，最多 {MAX_NOTE_RETRIES} 次）：\n- "
+                         + "\n- ".join(note["bad"])
+                         + "\n请重写把关区根目录的 change-note.md，并把同样的全文放进 .sia/result.json 的 change_note 字段。"
+                         "已记下的通过判定保留，不用重写 verdict；要改成不通过就明确写 {\"verdict\": \"fail\", \"report\": \"...\"}。"
+                         "这一轮请在审查轮里直接交，不要放在技能轮里。\n" + _tgt()["note"]["template"], True)
         return _next(n.role, n.id, f"节点 {n.id} 还没做完：需要在 .sia/result.json 里写 "
                      "{\"verdict\": \"pass\" 或 \"fail\"}（已记下通过的判定则不用重写），并给全产物 "
                      + ", ".join(n.produces or ("（无）",)) + "。", True)

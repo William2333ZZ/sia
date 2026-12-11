@@ -76,7 +76,11 @@ def kern(op="review_copy", ok=True):
 ANALYZED = ent("implementer", "analysis", {"artifacts": {"analysis": "分析结果"}})
 TRANSPILED = ent("implementer", "transpile", {"done": "转好了"})
 FAIL = ent("reviewer", "check-it", {"verdict": "fail", "report": "第一处不对"})
-PASS = ent("reviewer", "check-it", {"verdict": "pass", "report": "好"})
+GOOD_NOTE = "## 做了什么\n转译好了。\n\n## 怎么试\n运行 true，应该不报错。\n\n## 没做什么\n无：都做了。\n"
+BAD_NOTE = "## 做了什么\n转译好了。\n"
+PASS = ent("reviewer", "check-it", {"verdict": "pass", "report": "好", "change_note": GOOD_NOTE})
+PASS_NO_NOTE = ent("reviewer", "check-it", {"verdict": "pass", "report": "好"})
+LIMIT = 120000  # 内核规定的单条提示词字节上限
 
 
 class Reading(Base):
@@ -322,7 +326,7 @@ class Run(Base):
         self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("check-it", True))
         self.assertTrue(out["next"]["prompt"].startswith(CR))
         self.assertIn("copy/", out["next"]["prompt"])
-        h.append(ent("reviewer", "check-it", {"verdict": "pass"}))  # 判定先记下、缺产物不适用：直接通过
+        h.append(ent("reviewer", "check-it", {"verdict": "pass", "change_note": GOOD_NOTE}))  # 判定先记下、缺产物不适用：直接通过
         self.assertEqual(self.decide(*h)["next"]["station"], "wrapup-ok")
 
     def test_kernel_answer_in_the_review_station_is_prefixed_too(self):
@@ -391,6 +395,167 @@ class Run(Base):
         self.assertIn("没有说明下一步", out["next"]["prompt"])
         out = self.decide(ent("implementer", "analysis", {}), ANALYZED)
         self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("transpile", False))
+
+
+class PassNeedsNote(Base):
+    """#671 第 2 条：Line 包审查站判 pass 时核对 change_note。"""
+    H = [ANALYZED, TRANSPILED, kern(), PASS_NO_NOTE]
+
+    def assert_sent_back(self, out, tries):
+        self.assertNotIn("done", out)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertIn("change-note.md", n["prompt"])
+        self.assertIn("change_note", n["prompt"])
+        self.assertIn(f"第 {tries} 次退回重写", n["prompt"])
+        self.assertIn("## 怎么试", n["prompt"])  # 附上模板
+
+    def test_pass_without_change_note_is_sent_back_to_the_same_station(self):
+        out = self.decide(*self.H)
+        self.assert_sent_back(out, 1)
+        problems = workflow.change_note.problems("", workflow.target.for_input(self.msg())["note"])
+        self.assertTrue(problems)
+        for p in problems:
+            self.assertIn(p, out["next"]["prompt"])
+        self.assertIn("缺少“怎么试”一节", out["next"]["prompt"])
+
+    def test_good_note_alone_in_the_rewrite_round_passes_like_a_first_time_pass(self):
+        first = self.decide(ANALYZED, TRANSPILED, kern(), PASS)
+        self.assertEqual(first["next"]["station"], "wrapup-ok")
+        out = self.decide(*self.H, ent("reviewer", "check-it", {"change_note": GOOD_NOTE}))
+        self.assertEqual(out, first)
+
+    def test_fail_in_the_rewrite_round_is_a_fail(self):
+        out = self.decide(*self.H, ent("reviewer", "check-it", {"verdict": "fail", "report": "细看不对"}))
+        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("implementer", "transpile"))
+        self.assertIn("细看不对", out["next"]["prompt"])
+
+    def test_still_bad_after_max_retries_closes_as_failure_naming_the_note(self):
+        label = workflow.target.for_input(self.msg())["note"]["label"]
+        h = list(self.H)
+        for k in range(1, workflow.MAX_NOTE_RETRIES + 1):
+            self.assert_sent_back(self.decide(*h), k)
+            h.append(ent("reviewer", "check-it", {"change_note": BAD_NOTE}))
+        out = self.decide(*h)
+        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("reviewer", "wrapup-fail"))
+        self.assertIn(label, out["next"]["prompt"])
+        self.assertIn("不合格", out["next"]["prompt"])
+        self.assertIn(f"已退回重写 {workflow.MAX_NOTE_RETRIES} 次", out["next"]["prompt"])
+        h.append(ent("reviewer", "wrapup-fail", {"done": True}))
+        self.assertEqual(self.decide(*h)["done"]["ok"], False)
+
+    def test_note_retries_start_over_in_a_new_round_of_review(self):
+        h = list(self.H)
+        for _ in range(workflow.MAX_NOTE_RETRIES - 1):
+            h.append(ent("reviewer", "check-it", {"change_note": BAD_NOTE}))
+        h += [ent("reviewer", "check-it", {"verdict": "fail", "report": "不对"}), TRANSPILED, kern(), PASS_NO_NOTE]
+        self.assert_sent_back(self.decide(*h), 1)
+
+    def test_skill_round_while_the_note_is_pending_neither_passes_nor_counts(self):
+        h = self.H + [ent("reviewer", "check-it", {"skill": "triage"}),
+                      ent("reviewer", "skill-triage", {"change_note": GOOD_NOTE})]
+        self.assert_sent_back(self.decide(*h), 1)  # 技能轮里交的不作数，回审查轮再交
+        self.assertEqual(self.decide(*h, ent("reviewer", "check-it", {"change_note": GOOD_NOTE}))["next"]["station"],
+                         "wrapup-ok")
+
+    def test_note_checked_once_then_artifacts_can_follow_without_it(self):
+        nodes = json.loads(json.dumps(NODES))
+        nodes[3]["produces"] = ["summary"]
+        d = make_pkg(Path(self.root) / "prod", nodes)
+        h = [ANALYZED, TRANSPILED, kern(), PASS_NO_NOTE]
+        self.assert_sent_back(self.decide(*h, d=d), 1)
+        h.append(ent("reviewer", "check-it", {"change_note": GOOD_NOTE}))
+        out = self.decide(*h, d=d)
+        self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("check-it", True))
+        self.assertIn("summary", out["next"]["prompt"])
+        self.assertNotIn("退回重写", out["next"]["prompt"])
+        h.append(ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}}))
+        self.assertEqual(self.decide(*h, d=d)["next"]["station"], "wrapup-ok")
+
+    def test_custom_definition_without_line_is_untouched(self):
+        defn = definition.parse({"name": "自定义", "nodes": [
+            {"id": "draft", "kind": "agent", "role": "implementer"},
+            {"id": "judge", "kind": "agent", "station": "review", "needs": ["draft"], "reject_to": "draft",
+             "max_reworks": 2}]})
+        h = [{"role": "implementer", "step": "draft", "ok": True, "output": "", "result": {"handoff": "review"}},
+             {"role": "reviewer", "step": "judge", "ok": True, "output": "", "result": {"verdict": "pass", "report": "好"}}]
+        out = workflow.decide({"request": "r", "history": h}, defn)
+        self.assertEqual(out, {"done": {"ok": True, "summary": "编排方案“自定义”的节点都已做完。"}})
+
+
+def big_report(i, size=50000):
+    head = f"第{i}次不通过的开头。"
+    return head + f"这是第{i}次的问题，各不相同。" * (size // len(f"这是第{i}次的问题，各不相同。".encode("utf-8")))
+
+
+class PriorReportsBudget(Base):
+    """#671 第 4 条：审查提示词里附的历次不通过结论有字节预算。"""
+
+    def setUp(self):
+        super().setUp()
+        nodes = json.loads(json.dumps(NODES))
+        nodes[3]["max_reworks"] = 10
+        self.big = make_pkg(Path(self.root) / "big", nodes)
+
+    def review_prompt(self, reports):
+        h = [ANALYZED]
+        for r in reports:
+            h += [TRANSPILED, kern(), ent("reviewer", "check-it", {"verdict": "fail", "report": r})]
+        out = self.decide(*h, TRANSPILED, kern(), d=self.big)
+        self.assertEqual(out["next"]["station"], "check-it")
+        return out["next"]["prompt"]
+
+    def test_many_long_reports_keep_the_latest_and_say_how_many_were_left_out(self):
+        reports = [big_report(i) for i in range(1, 5)]
+        for r in reports:
+            self.assertGreater(len(r.encode("utf-8")), 45000)
+        p = self.review_prompt(reports)
+        self.assertLessEqual(len(p.encode("utf-8")), LIMIT)
+        self.assertTrue(p.startswith(CR))
+        self.assertIn("【上次的结论 4】\n第4次不通过的开头。", p)  # 编号不变
+        self.assertTrue(reports[3] in p)  # 最近一次没超预算：原文完整
+        self.assertTrue("更早的 3 条不通过结论（第 1 到第 3 条）已省略" in p)
+        for i in (1, 2, 3):
+            self.assertFalse(f"第{i}次不通过的开头。" in p)
+        self.assertEqual(p.encode("utf-8").decode("utf-8"), p)
+
+    def test_as_many_recent_reports_as_fit_are_kept_whole(self):
+        reports = [big_report(i, 25000) for i in range(1, 5)]
+        p = self.review_prompt(reports)
+        self.assertLessEqual(len(p.encode("utf-8")), LIMIT)
+        self.assertIn("更早的 2 条不通过结论（第 1 到第 2 条）已省略", p)
+        self.assertTrue("【上次的结论 3】\n" + reports[2] in p)
+        self.assertTrue("【上次的结论 4】\n" + reports[3] in p)
+        self.assertNotIn("被截断", p)
+
+    def test_a_single_report_over_the_budget_is_cut_and_says_so(self):
+        report = big_report(1, 150000)
+        size = len(report.encode("utf-8"))
+        self.assertGreater(size, workflow.LINE_PRIOR_REPORTS_BUDGET)
+        p = self.review_prompt([report])
+        self.assertLessEqual(len(p.encode("utf-8")), LIMIT)
+        self.assertIn("第1次不通过的开头。", p)
+        self.assertIn(f"这条结论被截断：原文 {size} 字节", p)
+        self.assertNotIn("已省略", p)
+        self.assertEqual(p.encode("utf-8").decode("utf-8"), p)
+        self.assertNotIn("�", p)
+
+    def test_cut_never_splits_a_character_whatever_the_offset(self):
+        for pad in range(4):  # 让截断点落在一个汉字的不同字节上
+            prior = ["早先的。", "a" * pad + "字" * 40000]
+            text = workflow._line_prior_text(prior)
+            raw = text.encode("utf-8")
+            self.assertLessEqual(len(raw), workflow.LINE_PRIOR_REPORTS_BUDGET)
+            self.assertGreater(len(raw), workflow.LINE_PRIOR_REPORTS_BUDGET - 4)
+            self.assertEqual(raw.decode("utf-8"), text)
+            self.assertIn("更早的 1 条不通过结论（第 1 条）已省略", text)
+            self.assertIn("【上次的结论 2】", text)
+            self.assertIn("被截断", text)
+
+    def test_within_budget_everything_is_verbatim_with_no_notice(self):
+        prior = ["第一处不对", "第二处不对\n\n细节"]
+        self.assertEqual(workflow._line_prior_text(prior), "【上次的结论 1】\n第一处不对\n\n【上次的结论 2】\n第二处不对\n\n细节")
 
 
 class Unchanged(unittest.TestCase):
