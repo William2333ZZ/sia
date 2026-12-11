@@ -18,6 +18,8 @@
   sia lines 的显示和非默认 Line 节点的提示词都用它。
 - brief：智能体节点的角色说明（可省略）。没写 brief 时，同目录有同名角色文件（foo.json 配 foo.roles.json）就取节点 role
   对应的角色提示词；节点最终的说明 = 角色定义 + Station 通用要求 + Line 加的要求（workflow._enter），角色文件缺这个角色在入口报错。
+- seat：智能体节点的沙箱身份，只能是 implementer 或 reviewer（可省略）。内核只认这两个身份；role 只用来取角色文件里的提示词。
+  没写 seat 的推法见 sia/linepackage.py（按现场里的 Line 包走时才用到 seat）。
 - reject_to / max_reworks：智能体节点审不过时指名退回到哪一步、最多退回几次（可省略，写 max_reworks 必须写 reject_to）。
   写了 reject_to 就必须写 max_reworks，且不小于 1；写了 max_reworks 必须写 reject_to。
   reject_to 必须是本节点的严格上游（沿 needs 能走到）。来源：LoopForge 的 rejectTo / maxReworks，见研究记录的来源表。
@@ -85,7 +87,8 @@ GATE_OPS = {"review_copy": (), "open_pr": ("title", "body")}
 WRAPUP_REQUESTS = ("skill", "file_issue", "suggest_label")
 TOP_KEYS = ("name", "purpose", "nodes", "after", "wrapup", "deliverable", "说明")  # 顶层认的键，只此一份
 KINDS = ("agent", "gate")
-_FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject_to", "max_reworks", "station", "criteria"},
+SEATS = ("implementer", "reviewer")  # 内核认的沙箱身份；智能体节点的 seat 只能是它们
+_FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject_to", "max_reworks", "station", "criteria", "seat"},
            "gate": {"id", "kind", "role", "needs", "op", "params"}}
 
 
@@ -113,6 +116,7 @@ class Node:
     reviews: bool = False  # 引用的 Station 是审查类（从站定义读，不按名字认）
     params: tuple = ()  # 闸门参数：((参数名, ("节点.产物", ...)), ...)
     criteria: tuple = ()  # 这条 Line 在这一站上加的要求（通用层在 Station 里）
+    seat: str = ""  # 沙箱身份（SEATS 之一）；没写就空，按现场里的 Line 包走时由 sia/linepackage.py 推出
 
 
 @dataclass(frozen=True)
@@ -226,6 +230,10 @@ def _parse_node(raw, i: int, lib: dict, seen) -> tuple:
     if len(set(produces)) != len(produces):
         dup = sorted({x for x in produces if produces.count(x) > 1})
         err(f"{where}声明了重复的产物名：{'、'.join(dup)}", f"produces 里每个名字只留一个（重复的：{'、'.join(dup)}）")
+    seat = raw.get("seat", "")
+    if kind == "agent" and "seat" in raw and seat not in SEATS:
+        err(f"{where}的 seat 写成了 {seat!r}，只能是 {'、'.join(SEATS)}", f"seat 写 \"implementer\" 或 \"reviewer\"，或删掉它")
+        seat = ""
     reject_to = raw.get("reject_to", "")
     max_reworks = raw.get("max_reworks", 0)
     types_ok = True
@@ -245,7 +253,7 @@ def _parse_node(raw, i: int, lib: dict, seen) -> tuple:
     if errs:
         return None, errs
     return Node(nid, kind, role, needs, produces, brief, op,
-                reject_to, max_reworks, sname, reviews, params, extra_criteria), []
+                reject_to, max_reworks, sname, reviews, params, extra_criteria, seat), []
 
 
 def _top_key_errors(obj: dict) -> list:
@@ -685,11 +693,12 @@ def check_roles_wired(defn: Definition, path: str) -> None:
                               nodes=tuple(n.id for n in bare if n.role in missing))
 
 
-def load(path: str) -> Definition:
+def load(path: str, library: dict | None = None) -> Definition:
+    """library：站库；不给就用 sia/stations/ 里的（按现场里的 Line 包走时给包里的站叠上去的那份）。"""
     try:
         with open(path, encoding="utf-8") as f:
-            defn = parse(json.load(f))
-    except (OSError, json.JSONDecodeError) as e:
+            defn = parse(json.load(f), library)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
         raise DefinitionError(f"读不了定义文件 {path}：{e}", where="定义文件", fix="检查路径和 JSON 格式") from e
     try:
         roles = tuple((r.name, r.prompt) for r in rolelib.load(str(_roles_file(path))).values())
