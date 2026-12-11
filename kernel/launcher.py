@@ -707,6 +707,28 @@ def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] =
     )
 
 
+# ---------------------------------------------------------------- 远程检查连出去的那一下（ADR-0030 第 5 节）
+
+SSH = "/usr/bin/ssh"
+
+
+def ssh_argv(host: str, command: str) -> list[str]:
+    """host 只能是 ~/.ssh/config 里的别名（candidate_checks.remote_checks 查过）。不问口令、主机指纹必须认得、什么都不转发。"""
+    options = ("BatchMode=yes", "StrictHostKeyChecking=yes", "ConnectTimeout=15", "ServerAliveInterval=15",
+               "ServerAliveCountMax=4", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes",
+               "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none")
+    return [SSH, "-T", *(x for o in options for x in ("-o", o)), "--", host, command]
+
+
+def start_ssh(host: str, command: str) -> subprocess.Popen:
+    """在沙箱外起 ssh：用的是用户的登录，所以只有内核自己写死的命令能到这里。环境从零写。"""
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(HOME), "LANG": "C.UTF-8"}
+    if os.environ.get("SSH_AUTH_SOCK"):
+        env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
+    return subprocess.Popen(ssh_argv(host, command), env=env, cwd="/", bufsize=0, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+
+
 def usd_arg(amount) -> str:
     """命令行里的金额：原样写出，不四舍五入（四舍五入可能比剩余额度多一点点）。"""
     return format(Decimal(str(amount)), "f")

@@ -743,16 +743,18 @@ class Kernel:
     def status(self) -> tuple[int, str]:
         self._recover()
         attempts = self._attempts()
-        from kernel import projects, triage
+        from kernel import candidate_checks, projects, triage
         queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
                                       triage.status_line(self),
                                       keeper.status_line(self)) if x)
         if not attempts:
-            return EXIT_OK, "\n\n".join(x for x in ("还没有任何尝试。", queue, self._gates_text()) if x).strip()
+            return EXIT_OK, "\n\n".join(x for x in (
+                "还没有任何尝试。", queue, self._gates_text(), candidate_checks.remote_status(self)) if x).strip()
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
         text = summary_text(attempts)
         plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
         head = "\n".join(x for x in (queue, self._gates_text(), *(workflow_host.todo_text(d) for d in desks.every(self)), plan,
+                                     candidate_checks.remote_status(self),
                                      agents.token_status(self.kernel_dir, workflow_host._raw_config(self))) if x)
         if head:
             text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # 放在开头的总数后面

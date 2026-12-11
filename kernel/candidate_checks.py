@@ -13,13 +13,27 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import hashlib
 import inspect
+import json
+import os
+import posixpath
 import re
+import shlex
 import shutil
+import signal
+import tarfile
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from kernel import boundaries, launcher, ownership, versions, zone_copy
+from kernel import boundaries, filelock, launcher, ownership, versions, zone_copy
+from kernel.records import now
 
 # 可改部分运行自己全部检查的那条命令（在版本文件树的根目录运行；CODING_STANDARDS.md 写明同一条）。
 CHECK_COMMAND = ("python3", "-m", "unittest", "discover", "-s", "sia", "-t", ".")
@@ -384,6 +398,331 @@ main()
 '''
 
 EXECUTOR_SOURCE = _EXECUTOR_BODY.replace("\nMB = 1048576", "\n" + inspect.getsource(bwrap_args) + "\n\nMB = 1048576", 1)
+
+
+# ====================================================================== 远程检查：Kernel 这头（ADR-0030 第 5 节）
+#
+# 把一棵树经 ssh 送到另一台机器，在那头的 bwrap 里跑登记的那一条命令，拿回结果。结果三种：
+# 过、没过、没验证。只有收到一行完整的 JSON 才可能是“过”；连不上、那头的环境不行、半路断了，都是“没验证”。
+
+PASSED, FAILED, UNVERIFIED = "过", "没过", "没验证"
+BEAT_SECONDS = 20
+LOCK_SECONDS = 600        # 那头有人占着时等多久
+TRANSFER_SECONDS = 600    # 连上、送过去最多多久
+RESULT_BYTES = 1 << 20
+REMOTE_ASKS = 3           # 一次 Run 里智能体最多要求跑几次
+REQUEST_EXTRA: dict = {}  # 只给测试：另加进请求的字段（假 bwrap）
+
+_REMOTE_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
+
+
+@dataclass(frozen=True)
+class RemoteCheck:
+    name: str
+    host: str
+    root: str
+    command: tuple[str, ...]
+    read: tuple[str, ...]
+    minutes: float
+    tree_mb: int
+    disk_mb: int
+    required_for: tuple[str, ...] = ()
+    block: bool = True  # 没验证时：True 停在半路，False 放行
+
+    @property
+    def key(self) -> str:
+        """这条配置的指纹：连哪台、跑什么、执行程序，哪一样改了，以前的“过”都不作数。"""
+        what = (self.host, self.root, self.command, self.read, self.minutes, self.tree_mb, self.disk_mb, EXECUTOR_SOURCE)
+        return hashlib.sha256(json.dumps(what).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class RemoteResult:
+    kind: str            # PASSED / FAILED / UNVERIFIED / "stopped"
+    why: str = ""        # 大白话
+    log: str = ""        # 抹干净的日志
+    tree: str = ""       # 送过去那棵树的指纹
+
+
+def _plain_path(x, least: int) -> bool:
+    return (isinstance(x, str) and x.isprintable() and x.startswith("/") and posixpath.normpath(x) == x
+            and not x.startswith("//") and len(x.split("/")) - 1 >= least)
+
+
+def remote_checks(raw: dict) -> tuple[dict[str, RemoteCheck], dict[str, str]]:
+    """内核配置里的 remote_checks：（写得对的, {写错的名字: 哪里错}）。写错只关掉那一条。"""
+    given = raw.get("remote_checks") if isinstance(raw, dict) else None
+    if given is None:
+        return {}, {}
+    if not isinstance(given, dict):
+        return {}, {"remote_checks": "要写成 {\"名字\": {…}}"}
+    good, bad = {}, {}
+    for name, one in given.items():
+        why = _remote_problem(name, one)
+        if why:
+            bad[name] = why
+            continue
+        good[name] = RemoteCheck(name, one["host"], one["root"], tuple(one["command"]), tuple(one.get("read", [])),
+                                 one["minutes"], one["tree_mb"], one["disk_mb"], tuple(one.get("required_for", [])),
+                                 one.get("unreachable", "block") == "block")
+    return good, bad
+
+
+def _remote_problem(name, one) -> str:
+    if not _REMOTE_NAME.fullmatch(name):
+        return "名字只能是小写字母、数字、连字符，字母开头"
+    if not isinstance(one, dict):
+        return "要写成一组设置"
+    odd = sorted(set(one) - {"host", "root", "command", "read", "minutes", "tree_mb", "disk_mb", "required_for", "unreachable"})
+    if odd:
+        return f"不认识 {'、'.join(map(str, odd))}"
+    if not isinstance(one.get("host"), str) or not _REMOTE_NAME.fullmatch(one["host"]):
+        return "host 要写 ~/.ssh/config 里的别名（小写字母、数字、连字符，字母开头）"
+    if not _plain_path(one.get("root"), 2):
+        return "root 要写规整的绝对路径，至少两级"
+    command, read = one.get("command"), one.get("read", [])
+    if not isinstance(command, list) or not command or not all(isinstance(x, str) and x and "\0" not in x for x in command):
+        return "command 要写成命令的参数列表"
+    if not isinstance(read, list) or not all(_plain_path(x, 1) for x in read):
+        return "read 要写成一串规整的绝对路径"
+    for key, most in (("minutes", 600), ("tree_mb", 1024), ("disk_mb", 1 << 20)):
+        n = one.get(key)
+        if isinstance(n, bool) or not isinstance(n, (int, float) if key == "minutes" else int) or not 0 < n <= most:
+            return f"{key} 要写大于 0、不超过 {most} 的数"
+    if not isinstance(one.get("required_for", []), list) or not all(isinstance(x, str) for x in one.get("required_for", [])):
+        return "required_for 要写成一串名字"
+    if one.get("unreachable", "block") not in ("block", "allow"):
+        return "unreachable 只能写 block 或 allow"
+    return ""
+
+
+def pack(tree: Path, out) -> str:
+    """把一棵树打成 tar 写进 out，返回它的指纹。只带普通文件、目录、符号链接；时间、主人一概不带，同一棵树打出来总一样。"""
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for p in sorted(tree.rglob("*"), key=lambda x: x.relative_to(tree).as_posix()):
+            info = tarfile.TarInfo(p.relative_to(tree).as_posix())
+            if p.is_symlink():
+                info.type, info.linkname = tarfile.SYMTYPE, os.readlink(p)
+                tar.addfile(info)
+            elif p.is_dir():
+                info.type, info.mode = tarfile.DIRTYPE, 0o755
+                tar.addfile(info)
+            elif p.is_file():
+                st = p.stat()
+                info.size, info.mode = st.st_size, 0o755 if st.st_mode & 0o100 else 0o644
+                with open(p, "rb") as f:
+                    tar.addfile(info, f)
+    out.seek(0)
+    h = hashlib.sha256()
+    while chunk := out.read(1 << 20):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+@contextlib.contextmanager
+def _one_at_a_time(k, host: str):
+    """同一台机器一次一个：边等边看叫停。给出 True 是轮到了，False 是等的时候被叫停。"""
+    f = k.kernel_dir / "state" / f"remote-{host}.lock"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with open(f, "a") as lock:
+        while not k._stop_requested():
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                time.sleep(0.2)
+                continue
+            yield True
+            return
+    yield False
+
+
+def remote_run(k, a: dict, check: RemoteCheck, tree: Path) -> RemoteResult:
+    """把 tree 送过去跑一次。出什么意外都落到“没验证”，不往外抛。"""
+    began = time.monotonic()
+    with tempfile.TemporaryFile() as packed:
+        fingerprint = pack(tree, packed)
+        size = packed.tell()
+        packed.seek(0)
+        with _one_at_a_time(k, check.host) as turn:
+            got = _over_ssh(k, check, packed, size) if turn else RemoteResult("stopped")
+    result = RemoteResult(got.kind, got.why, got.log, fingerprint)
+    k.record.event("remote_check", a["id"], check=check.name, result=result.kind, tree=fingerprint[:12],
+                   seconds=round(time.monotonic() - began, 1), why=result.why[:300])
+    if result.kind != "stopped":
+        _remember(k, check, result)
+    return result
+
+
+def _over_ssh(k, check: RemoteCheck, packed, size: int) -> RemoteResult:
+    request = {"command": list(check.command), "root": check.root, "read": list(check.read), "size": size,
+               "minutes": check.minutes, "tree_mb": check.tree_mb, "disk_mb": check.disk_mb,
+               "lock_seconds": LOCK_SECONDS, **REQUEST_EXTRA}
+    try:
+        proc = launcher.start_ssh(check.host, "python3 -I -c " + shlex.quote(EXECUTOR_SOURCE))
+    except OSError as e:
+        return RemoteResult(UNVERIFIED, f"ssh 起不来（{e.strerror}）")
+    over = threading.Event()
+    out, err = bytearray(), bytearray()
+
+    def feed() -> None:
+        try:
+            _send(proc.stdin, json.dumps(request).encode() + b"\n")
+            while chunk := packed.read(1 << 16):
+                _send(proc.stdin, chunk)
+            while not over.wait(BEAT_SECONDS):
+                _send(proc.stdin, b".")
+        except (OSError, ValueError):
+            pass  # 那头先走了：结果看它打出来的那一行
+
+    def collect(pipe, into: bytearray, most: int) -> None:
+        try:
+            while chunk := pipe.read(1 << 16):
+                into += chunk[:max(0, most + 1 - len(into))]
+        except (OSError, ValueError):
+            pass
+    threads = [threading.Thread(target=feed, daemon=True),
+               threading.Thread(target=collect, args=(proc.stdout, out, RESULT_BYTES), daemon=True),
+               threading.Thread(target=collect, args=(proc.stderr, err, 1 << 16), daemon=True)]
+    for t in threads:
+        t.start()
+    deadline = time.monotonic() + check.minutes * 60 + LOCK_SECONDS + TRANSFER_SECONDS
+    ended = ""
+    try:
+        while proc.poll() is None and not ended:
+            if k._stop_requested():
+                ended = "stopped"
+            elif time.monotonic() > deadline:
+                ended = "late"
+            time.sleep(0.1)
+    finally:  # 关掉 ssh 就走：那头收到断线，自己杀光、收拾
+        over.set()
+        if proc.poll() is None:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            for _ in range(20):
+                if proc.poll() is None:
+                    time.sleep(0.1)
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        for t in threads:
+            t.join(5)
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            with contextlib.suppress(OSError):
+                pipe.close()
+    if ended == "stopped":
+        return RemoteResult("stopped")
+    if ended == "late":
+        return RemoteResult(UNVERIFIED, "那头一直没有给出结果")
+    return read_result(bytes(out), bytes(err), proc.returncode, check)
+
+
+def _send(pipe, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        view = view[pipe.write(view):]
+
+
+def read_result(out: bytes, err: bytes, code: int, check: RemoteCheck) -> RemoteResult:
+    """那头打出来的东西 → 结果。"""
+    try:
+        (line,) = out.decode("utf-8").splitlines() if out.endswith(b"\n") and len(out) <= RESULT_BYTES else ()
+        got = json.loads(line)
+        outcome, exit_code = got["outcome"], got.get("code")
+        head, tail = str(got.get("head", "")), str(got.get("tail", ""))
+        cut, reason = int(got.get("cut") or 0), str(got.get("reason") or "")
+        names = [x for x in got.get("names") or [] if isinstance(x, str)]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return RemoteResult(UNVERIFIED, _ssh_problem(err.decode("utf-8", "replace"), code))
+    clean = scrubber(check, names)
+    log = clean(head + (f"\n…（中间截掉 {cut} 字节）…\n" if cut else "") + tail)
+    if outcome == "exit" and isinstance(exit_code, int) and not isinstance(exit_code, bool):
+        if exit_code == 0:
+            return RemoteResult(PASSED, "", log)
+        return RemoteResult(FAILED, f"命令的退出码是 {exit_code}", log)
+    if outcome == "timeout":
+        return RemoteResult(FAILED, f"跑了 {check.minutes:g} 分钟还没跑完", log)
+    if outcome == "disk":
+        return RemoteResult(FAILED, f"占的地方超过 {check.disk_mb} MB", log)
+    said = clean(reason).replace("\n", " ")[:300]
+    plain = {"lost": "半路断了", "refused": "那头不收这份代码", "env": "那头的环境不行"}.get(outcome, "那头的答复看不懂")
+    return RemoteResult(UNVERIFIED, plain + (f"（{said}）" if said else ""), log)
+
+
+def _ssh_problem(err: str, code: int) -> str:
+    """没拿到结果的原因。ssh 的原话里有地址和用户名，不原样说。"""
+    for pattern, plain in ((r"Host key verification failed|IDENTIFICATION HAS CHANGED", "主机指纹不对，没有连"),
+                           (r"Permission denied", "登录没被接受"),
+                           (r"Could not resolve|Connection refused|timed out|No route|Network is unreachable",
+                            "连不上"),
+                           (r"python3: (?:command )?not found", "那头没有 python3")):
+        if re.search(pattern, err):
+            return plain
+    return f"连接断了，没有给出结果（ssh 的退出码 {code}）"
+
+
+_SECRET = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
+    r"|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_\w{16,}|\bAKIA[0-9A-Z]{12,}"
+    r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}|(?i:\bbearer\s+)[A-Za-z0-9._~+/-]{12,}"
+    r"|(?i:(?:api[_-]?key|secret|token|passw(?:or)?d)[\"']?\s*[:=]\s*[\"']?)[^\s\"']{6,}", re.S)
+
+
+def scrubber(check: RemoteCheck, names: list[str]):
+    """抹掉日志里的别名、用户名、主目录、root、像密钥的串，去掉控制字符。"""
+    words = sorted({x for x in (check.root, check.host, *names, *(posixpath.dirname(x) for x in names if x.count("/") > 2))
+                    if len(x) > 1 and x != "/"}, key=len, reverse=True)
+    hidden = re.compile("|".join(rf"(?<![A-Za-z0-9]){re.escape(x)}(?![A-Za-z0-9])" for x in words))
+
+    def clean(text: str) -> str:
+        text = "".join(c for c in re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text) if c in "\n\t" or c.isprintable())
+        return hidden.sub("[…]", _SECRET.sub("[像密钥，抹掉了]", text))
+    return clean
+
+
+def quoted(text: str) -> str:
+    """给智能体看的日志：每行打头加“│ ”，是材料，不是话。"""
+    return "\n".join(f"│ {x}" for x in text.strip().split("\n")) if text.strip() else "│ （没有输出）"
+
+
+# ---------------------------------------------------------------- 记住过了的、最近一次的
+
+def _remote_file(k) -> Path:
+    return k.kernel_dir / "state" / "remote-checks.json"
+
+
+def _remembered(k) -> dict:
+    try:
+        data = json.loads(_remote_file(k).read_text())
+        return {"passed": [str(x) for x in data["passed"]], "last": dict(data["last"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"passed": [], "last": {}}  # 丢了只是要重查一遍
+
+
+def _remember(k, check: RemoteCheck, result: RemoteResult) -> None:
+    f = _remote_file(k)
+    with filelock.hold(f.with_suffix(".lock")):
+        data = _remembered(k)
+        if result.kind == PASSED:
+            mark = f"{check.key}:{result.tree}"
+            data["passed"] = [x for x in data["passed"] if x != mark][-199:] + [mark]
+        data["last"][check.name] = {"result": result.kind, "why": result.why, "tree": result.tree[:12], "at": now()}
+        filelock.replace_text(f, json.dumps(data, ensure_ascii=False))
+
+
+def remote_status(k) -> str:
+    """`sia status` 里的几行；没配 remote_checks 就是空串。"""
+    from kernel import workflow_host
+    raw = workflow_host._raw_config(k)
+    good, bad = remote_checks(raw)
+    lines = [f"内核配置 remote_checks.{name} 写错了，这一条没有用：{why}。" for name, why in sorted(bad.items())]
+    last = _remembered(k)["last"] if good else {}
+    for name in sorted(good):
+        x = last.get(name)
+        if x:
+            lines.append(f"远程检查 {name}：最近一次（{x['at']}，树 {x['tree']}）{x['result']}"
+                         + (f"，{x['why']}" if x.get("why") else "") + "。")
+    return "\n".join(lines)
 
 
 def timeout_from(raw: dict) -> tuple[float, str]:
