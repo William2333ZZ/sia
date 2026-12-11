@@ -185,10 +185,12 @@ class Kernel:
 
     def _recover(self) -> None:
         """总控进程意外退出时，它留下的"运行中"尝试按叫停处理：结束残留进程，保留现场。"""
-        from kernel import projects
+        from kernel import kernel_flow, projects
         for a in self._attempts():
             if projects.interrupted(a) and not _pid_alive(a.get("supervisor_pid")):
                 self._finish(a, "stopped", "SIA 的内核进程在交付到项目仓库的途中意外退出，内核按叫停处理；现场保留。")
+            elif kernel_flow.interrupted(a) and not _pid_alive(a.get("supervisor_pid")):
+                self._finish(a, "stopped", "SIA 的内核进程在把 Kernel 改动交去等批准的途中意外退出，内核按叫停处理；现场保留。")
             elif a["status"] == "running" and not _pid_alive(a.get("supervisor_pid")):
                 self._kill_run(a)
                 self._finish(a, "stopped", "SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。")

@@ -1287,6 +1287,13 @@ def holding(k, a: dict) -> bool:
     return st.require_guard and not kernel_approval.guard_in_place(k.kernel_dir, base=line.get("base"))
 
 
+def interrupted(a: dict) -> bool:
+    """A Kernel Line Run whose work segment is recorded as succeeded but that has not paused for approval yet.
+    If its process is gone, supervisor._recover pauses it the way it pauses a project Run; resuming re-runs
+    _verify or _settle, which both start over from what is on disk."""
+    return a.get("kind") == KIND and a["status"] == "succeeded" and a.get("phase") in ("kernel_verify", "kernel_waiting")
+
+
 def _evidence(k, line: dict) -> dict:
     return {**(line.get("evidence") or {}), "guard": kernel_approval.guard_in_place(k.kernel_dir, base=line.get("base"))}
 
