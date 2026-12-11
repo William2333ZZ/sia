@@ -839,6 +839,26 @@ class Robust(Case):
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt"])
 
+    def test_a_fetch_failure_carries_on_by_itself_once_the_repository_answers(self):
+        # ADR-0032: this is the stop a person carried on by hand three times on the live home; now nobody has to.
+        self.home.setup({1: impl_writes({"app.txt": "x\n"})}, parallel=2)
+        self.seed({"README.md": "前台\n"})
+        self.register()
+        self.cut_off()
+        self.file_for()
+        self.home.sia("serve", "--until-idle", timeout=300)
+        a = self.home.attempts()[0]
+        self.assertEqual((a["status"], a.get("stop_kind")), ("stopped", "github"), a["reason"])
+        self.assertEqual(self.home.events("self_resumed"), [], "the repository still does not answer")
+        self.reconnect()
+        r = self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt"])
+        self.assertEqual([e["cause"] for e in self.home.events("self_resumed")], ["github"])
+        self.assertEqual(self.home.events("resume_requested"), [])
+
     # ---- 6：归属只看批准时锁定记下的
     def test_a_label_added_after_approval_does_not_move_the_item(self):
         self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"})}, parallel=2)

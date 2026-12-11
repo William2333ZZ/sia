@@ -733,6 +733,19 @@ def shares_history(k, p: Project, src: Path, head: str, tip: str) -> bool:
                for repo, older, newer in asks)
 
 
+def reachable(k, a: dict) -> bool:
+    """这次项目 Run 的仓库现在连得上吗：git 列得出引用、GitHub 的接口也答话（都不取东西）。
+    派活进程在自己续做因连不上而停下的项目 Run 之前问（ADR-0032）。"""
+    try:
+        p = _project(a)
+        gh = channel(k, p)
+        _remote_refs(k, p, gh)
+        gh.visibility()
+    except Exception:  # noqa: BLE001 —— 哪里不对都算没连上
+        return False
+    return True
+
+
 def missing_branch(p: Project, refs: set[str]) -> str:
     """登记的分支不在、仓库却不是空的：说明原因；没问题（在，或真是空仓库）返回空串。"""
     if not refs or f"refs/heads/{p.branch}" in refs:

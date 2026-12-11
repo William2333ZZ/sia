@@ -45,7 +45,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, claude_login, login_check, decision, desks, filelock, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
-from kernel import keeper, picking, survivors
+from kernel import keeper, picking, resuming, survivors
 from kernel.records import now as records_now
 from kernel.records import (COST_BASIS, OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
                             summary_text)
@@ -761,7 +761,7 @@ class Kernel:
         attempts = self._attempts()
         from kernel import candidate_checks, projects, triage
         queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
-                                      triage.status_line(self),
+                                      triage.status_line(self), resuming.status_line(self),
                                       keeper.status_line(self)) if x)
         if not attempts:
             return EXIT_OK, "\n\n".join(x for x in (

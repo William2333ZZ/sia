@@ -207,6 +207,9 @@ class Decide(unittest.TestCase):
             (run(stop_kind="github"), {"github": {"sia": True}}, ("now", "github")),
             (run(stop_kind="github", order={"desk": "front", "repo": "o/front", "number": 3}),
              {"github": {"sia": True}}, ("check", "github")),  # another repo's answer does not count
+            (run(stop_kind="github", project={"name": "front"}, item={"number": 3}),
+             {"github": {"sia": True}}, ("check", "github")),  # a project waits for its own repository
+            (run(stop_kind="github", project={"name": "front"}), {"github": {"project:front": True}}, ("now", "github")),
             (run(stop_kind="crash", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})},
              ("later", "crash")),  # a dispatch gate holds its program (ADR-0021)
         ]

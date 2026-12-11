@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Mapping
 
-from kernel import agents, desks, kernel_flow, plan_usage, workflow_host
+from kernel import agents, desks, kernel_flow, plan_usage, projects, workflow_host
 from kernel.limits import ConfigError
 
 # Every reason the Kernel writes for a person's stop starts with this (supervisor.STOPPED_REASON and the stop that
@@ -100,7 +100,7 @@ class Now:
     holding: frozenset = frozenset()         # Kernel Line Runs held for an approval or the guard (ADR-0023)
     person: frozenset = frozenset()          # Runs a person stopped: `sia stop` after they last started, or a hard stop
     rolled_back: frozenset = frozenset()     # Runs that had started when the guard last rolled the Kernel back
-    github: Mapping[str, bool] = field(default_factory=dict)  # desk -> did GitHub answer a probe just now
+    github: Mapping[str, bool] = field(default_factory=dict)  # probe_key -> did GitHub answer a probe just now
 
 
 @dataclass(frozen=True)
@@ -156,7 +156,7 @@ def decide(a: dict, now: Now) -> Verdict:
         if due > now.time:
             return Verdict("later", kind, f"{plain}；约 {plan_usage.when(due).strip()} 第 {len(done) + 1} 次自己接着做")
     if kind == "github":
-        answered = now.github.get(desk_of(a))
+        answered = now.github.get(probe_key(a))
         if answered is None:
             return Verdict("check", kind, f"{plain}；先看 GitHub 连上了没有")
         if not answered:
@@ -166,7 +166,11 @@ def decide(a: dict, now: Now) -> Verdict:
     return Verdict("now", kind, plain)
 
 
-def desk_of(a: dict) -> str:
+def probe_key(a: dict) -> str:
+    """Whose GitHub a GitHub stop waits for: an external project's repository, else the desk its work item is on."""
+    project = a.get("project")
+    if isinstance(project, dict):
+        return f"project:{project.get('name')}"
     at = desks.where(a)
     return at[0] if at else desks.SIA
 
@@ -312,19 +316,23 @@ class Resumer:
         return {d: ok for d, (at, ok) in self.probed.items() if at >= fresh}
 
     def _probe(self, a: dict) -> None:
-        """Ask GitHub for this Run's own work item (the read the Run's check makes before each implementer call)."""
-        name = desk_of(a)
-        if name in self._answers():
+        """Ask the GitHub this Run stopped on: an external project's repository (git and the API, ADR-0025), else
+        the Run's own work item on its desk (the read the Run's check makes before each implementer call)."""
+        key = probe_key(a)
+        if key in self._answers():
             return
-        at = desks.where(a)
-        try:
-            gh = desks.of_run(self.k, a).gh
-            gh.get_issue(at[1]) if at else gh.list_issues()
-        except Exception:  # noqa: BLE001 —— whatever went wrong, GitHub did not answer
-            ok = False
+        if isinstance(a.get("project"), dict):
+            ok = projects.reachable(self.k, a)
         else:
-            ok = True
-        self.probed[name] = (time.monotonic(), ok)
+            at = desks.where(a)
+            try:
+                gh = desks.of_run(self.k, a).gh
+                gh.get_issue(at[1]) if at else gh.list_issues()
+            except Exception:  # noqa: BLE001 —— whatever went wrong, GitHub did not answer
+                ok = False
+            else:
+                ok = True
+        self.probed[key] = (time.monotonic(), ok)
 
     def note(self, attempt_id: str, v: Verdict) -> None:
         """Write an automatic resume down, after its seat is taken and before its worker starts. An answered
