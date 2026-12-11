@@ -577,7 +577,9 @@ python3 <控制台仓库>/tools/serve.py <home> --port <port> --passcode-file <�
 2. 用 `sia status` 或事件里的 `kernel_switched` 确认换了，等派活进程进入下一轮；
 3. 再改 `config.json`，看到 `config_reloaded` 才算生效。
 
-反过来，回退 Kernel 之前，先把只有新 Kernel 认识的配置项去掉。项目登记里的 `line` 就是一个：不认识它的旧 Kernel 不报错，而是让这个项目走配置里默认的 `line`。
+反过来，回退 Kernel 之前，先把只有新 Kernel 认识的配置项去掉。项目登记里的 `line` 就是一个：不认识它的旧 Kernel 不报错，而是让这个项目走配置里默认的 `line`；在旧 Kernel 上对这个项目运行 `sia project add`，还会把它的 `line` 从登记里删掉。回到新 Kernel 后用 `sia project line` 再写上。
+
+换上认识项目自己 Line 的 Kernel 后，配置里写了默认 `line` 的主目录有两处说法变了，行为不变：`sia project list` 在跟默认走的项目后面写“走 Line X（主目录默认的）”；`sia line install` 装好后的提示改成让一个项目走它用 `sia project line <项目名> <名字>`，不再说在配置里写 `"line"`。
 
 没有看护程序的机器上（Linux 目前就是），新 Kernel 出问题不会自动换回，换完要自己盯一会儿。
 不要直接在正在运行的那份代码目录里切提交：有 Run 在跑时，进程会读到换了一半的代码。用 `switch-kernel`，它会另存一份。
