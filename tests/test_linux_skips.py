@@ -1,6 +1,6 @@
 """现有测试里，测的就是 macOS 本身、在别的系统上不用跑的（ADR-0030）。
 
-    python3 tests/added/test_linux_skips.py     # 在 Linux 上跑名单之外的全部测试，加 tests/added/test_linux_*.py
+    python3 tests/test_linux_skips.py     # 在 Linux 上跑名单之外的全部测试
 
 别的没过的不许写进名单：那是毛病，要改。名单是照着测试的代码列的，哪一条其实不该在这里，以 Linux 上跑的为准。"""
 
@@ -10,7 +10,7 @@ import sys
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
 
 # "tests.模块"、"tests.模块:类" 或 "tests.模块:类.测试": 一句理由
 MAC_ONLY = {
@@ -64,11 +64,7 @@ def main() -> int:
     os.chdir(REPO)
     sys.path.insert(0, str(REPO))
     rest = [i for i in all_ids() if not any(covers(e, i) for e in MAC_ONLY)]
-    codes = [subprocess.run([sys.executable, "bin/test", *rest]).returncode]
-    for f in sorted((REPO / "tests" / "added").glob("test_linux_*.py")):
-        print(f"\n{f.name}", flush=True)
-        codes.append(subprocess.run([sys.executable, "-m", "unittest", "-v", str(f.relative_to(REPO))]).returncode)
-    return 0 if not any(codes) else 1
+    return subprocess.run([sys.executable, "bin/test", *rest]).returncode
 
 
 if __name__ == "__main__":

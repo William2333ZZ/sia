@@ -158,6 +158,15 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
             out += [f"  - {p}" for p in problems[:MAX_LISTED]]
             if len(problems) > MAX_LISTED:
                 out.append(f"  - ……还有 {len(problems) - MAX_LISTED} 条没列")
+    if not partial:
+        picked = kernel_line.pick_tests(base, candidate)
+        out += ["", "**批准之后跑哪些测试**（Kernel 照改动从两棵树算的，别的不跑）"]
+        for reason in (kernel_line.WHY_RULES, kernel_line.WHY_CHANGED, kernel_line.WHY_USES):
+            names = [n for n, w in (*picked.suite, *picked.boxed) if w == reason]
+            if names:
+                out.append(f"- {reason}：{_names(names)}")
+        if picked.elsewhere:
+            out.append(f"- 写明只在别的系统上跑、这里不跑的：{_names(list(picked.elsewhere))}")
     ok, lacking = kernel_approval.auto_verdict(evidence)
     if not ok:
         out += ["", "**自动检查不会放行**：没过或没跑的有 " + "、".join(LABELS[n] for n in lacking) + "。"]

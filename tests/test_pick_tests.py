@@ -1,0 +1,115 @@
+"""换上前只跑和改动相关的测试（kernel_line.pick_tests、bin/test --start-within）。"""
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from kernel import kernel_flow, kernel_line
+
+REPO = Path(__file__).resolve().parent.parent
+TWO = """from kernel import alpha
+import unittest
+
+def helper():
+    return alpha.x
+
+class Uses(unittest.TestCase):
+    def test_a(self):
+        helper()
+
+class Doesnt(unittest.TestCase):
+    def test_b(self):
+        pass
+
+class Inside(unittest.TestCase):
+    def test_c(self):
+        from kernel.beta import y
+"""
+
+
+class Pick(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="sia-pick-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        files = {"kernel/alpha.py": "x = 1\n", "kernel/beta.py": "y = 1\n", "kernel/lone.py": "",
+                 "guard/__main__.py": "", "tests/helper.py": "",
+                 "tests/test_two.py": TWO, "tests/test_plain.py": "import unittest\n", "tests/test_lone.py": "", "tests/test_guard.py": "",
+                 "tests/test_bare.py": "import kernel.alpha\n", "tests/test_help.py": "from tests.helper import z\n",
+                 "tests/added/test_old.py": "from kernel import beta\n"}
+        for side in ("old", "new"):
+            for rel, text in files.items():
+                self.write(side, rel, text)
+
+    def write(self, side, rel, text):
+        f = self.tmp / side / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+
+    def pick(self, **changed):
+        for rel, text in changed.items():
+            self.write("new", rel, text)
+        p = kernel_line.pick_tests(self.tmp / "old", self.tmp / "new")
+        return [n for n, w in p.suite if w != kernel_line.WHY_RULES], [n for n, _ in p.boxed], p
+
+    def test_nothing_changed_runs_only_the_rules(self):
+        suite, boxed, p = self.pick()
+        self.assertEqual((suite, boxed), ([], []))
+        self.assertEqual(tuple(n for n, _ in p.suite), kernel_line.ALWAYS_TESTS)
+
+    def test_only_the_classes_that_use_the_changed_module(self):
+        self.assertEqual(self.pick(**{"kernel/alpha.py": "x = 2\n"})[:2], (["tests.test_bare", "tests.test_two.Uses"], []))
+
+    def test_an_import_inside_a_test_counts_and_installed_added_tests_too(self):
+        self.assertEqual(self.pick(**{"kernel/beta.py": "y = 2\n"})[:2], (["tests.test_two.Inside"], ["sia_added_test_old"]))
+
+    def test_same_name_and_helpers(self):
+        self.assertEqual(self.pick(**{"kernel/lone.py": "1\n"})[0], ["tests.test_lone"])
+        self.assertIn("tests.test_guard", self.pick(**{"guard/__main__.py": "1\n"})[0])
+        self.assertIn("tests.test_help", self.pick(**{"tests/helper.py": "z = 1\n"})[0])
+
+    def test_new_and_changed_tests_run_whole_and_first(self):
+        suite, boxed, p = self.pick(**{"tests/test_plain.py": "# 改了\n", "tests/added/test_mine.py": "", "kernel/alpha.py": "x = 3\n"})
+        self.assertEqual(suite[0], "tests.test_plain")
+        self.assertEqual((boxed, p.fresh), (["sia_added_test_mine"], ("sia_added_test_mine",)))
+
+    def test_a_test_for_another_system_is_named_not_run(self):
+        _, boxed, p = self.pick(**{"tests/added/test_mine.py": 'ONLY_ON = "nowhere"\n'})
+        self.assertEqual((boxed, p.elsewhere), ([], ("tests/added/test_mine.py",)))
+        self.assertEqual(self.pick(**{"tests/added/test_mine.py": f'ONLY_ON = "{sys.platform}"\n'})[1], ["sia_added_test_mine"])
+
+    def test_a_file_that_cannot_be_read_runs_whole(self):
+        self.write("old", "tests/test_bad.py", "def (")
+        self.assertIn("tests.test_bad", self.pick(**{"tests/test_bad.py": "def (", "kernel/alpha.py": "x = 2\n"})[0])
+
+    def test_every_rule_test_exists(self):
+        for name in kernel_line.ALWAYS_TESTS:
+            self.assertTrue((REPO / (name.replace(".", "/") + ".py")).is_file(), name)
+
+
+class SkippedOnTheCandidateOnly(unittest.TestCase):
+    def test_it(self):
+        row = lambda i, s: {"id": i, "status": s}
+        new = [row("a", "ok"), row("b", "skip"), row("c", "skip")]
+        self.assertEqual(kernel_flow._newly_skipped([row("b", "skip"), row("c", "ok")], new), ["c"])
+        self.assertEqual(kernel_flow._newly_skipped(None, new), ["b", "c"])
+
+
+class StartWithin(unittest.TestCase):
+    def run_(self, seconds):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "rows.json"
+            r = subprocess.run([sys.executable, "bin/test", "--start-within", seconds, "--json", str(out),
+                                "tests.test_pick_tests.SkippedOnTheCandidateOnly"], cwd=REPO, capture_output=True, text=True)
+            return r.returncode, [x["status"] for x in json.loads(out.read_text())]
+
+    def test_groups_not_reached_are_named_and_are_not_failures(self):
+        self.assertEqual(self.run_("-1"), (0, ["late"]))
+        self.assertEqual(self.run_("60"), (0, ["ok"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
