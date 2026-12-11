@@ -8,6 +8,8 @@
 3. SIA 可改部分不依赖内核的内部实现；两边只通过标准输入输出上的 JSON 往来。
 4. 两边都只用 Python 标准库。
 
+Also here: inside the Kernel, a Run's record has one owner, kernel/runs.py (RunRecordOwner).
+
 只扫描源码，不运行任何东西。每条检查失败时的提示都写明该怎么改。
 扫描逻辑在 kernel/boundaries.py：替换之前，内核用同一份逻辑检查候选版本（任务单 #26）。
 """
@@ -88,6 +90,109 @@ def starts_processes(tree: ast.AST) -> bool:
     return False
 
 
+RUNS = KERNEL / "runs.py"
+RUN_STATUSES = ("running", "stopped", "limit_reached", "waiting", "succeeded", "failed", "abandoned")
+PENDING = ("stopped", "limit_reached", "waiting")
+FINISHED = ("succeeded", "failed", "abandoned")
+# A Run's lifecycle fields, and what to call instead of writing one: only kernel/runs.py writes them.
+RUN_FIELDS = {
+    "status": "k.runs.enter_running(a) starts a segment, k.runs.end_segment(a, runs.Paused.… or runs.Finished.…) "
+              "ends one",
+    "stop_kind": "k.runs.end_segment(a, runs.Paused.for_plan/for_login/for_seat/for_github/crashed(…)) sets it, "
+                 "k.runs.resumed(a) clears it",
+    "plan_wait": "k.runs.end_segment(a, runs.Paused.for_plan(…)) sets it, k.runs.resumed(a) clears it",
+    "supervisor_pid": "k.runs.enter_running(a) sets it, k.runs.end_segment(a, …) clears it",
+}
+
+# Kernel files that still build a Run record by hand, and why. Move the record into k.runs.create, then drop the entry.
+RUNS_MADE_ELSEWHERE = {
+    "kernel/sia_switch.py": "_forward builds the switch-sia Run (phase verify, no starter_pid) itself",
+}
+
+
+def is_status_of(node: ast.AST) -> bool:
+    """X["status"] or X.get("status")."""
+    if isinstance(node, ast.Subscript):
+        return isinstance(node.slice, ast.Constant) and node.slice.value == "status"
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get"
+            and bool(node.args) and isinstance(node.args[0], ast.Constant) and node.args[0].value == "status")
+
+
+def statuses_in(node: ast.AST, constants: dict[str, list[str]]) -> list[str]:
+    """The Run statuses a comparand names: a literal, a tuple, list or set of them, runs.PENDING, or a constant
+    this file assigns from them."""
+    if isinstance(node, ast.Constant):
+        return [node.value] if node.value in RUN_STATUSES else []
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return [x for e in node.elts for x in statuses_in(e.value if isinstance(e, ast.Starred) else e, constants)]
+    name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+    return list(PENDING) if name == "PENDING" else constants.get(name, [])
+
+
+def ask_runs(named: set[str]) -> str:
+    if len(named) == 1:
+        return f"runs.is_{next(iter(named))}(a)"
+    for name, group in (("is_pending", PENDING), ("is_finished", FINISHED)):
+        if named == set(group):
+            return f"runs.{name}(a)"
+    return "runs.is_<status>(a) for each, joined with or"
+
+
+def run_record_problems(path: Path) -> list[str]:
+    """Where a file writes a Run's lifecycle fields or compares a Run's status to a string. A status written as a
+    string that is no Run status belongs to something else (a decision maker's item, a keeper report): not a Run."""
+    tree, out = parse(path), []
+    constants = {t.id: found for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                 for t in n.targets if isinstance(t, ast.Name) and (found := statuses_in(n.value, {}))}
+
+    def written(node: ast.AST, field, value: ast.AST | None) -> None:
+        if field not in RUN_FIELDS:
+            return
+        if (field == "status" and isinstance(value, ast.Constant) and isinstance(value.value, str)
+                and value.value not in RUN_STATUSES):
+            return
+        out.append(f"{where(path, node.lineno)} writes {field} on a Run: {RUN_FIELDS[field]}")
+
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+            for t in n.targets if isinstance(n, (ast.Assign, ast.Delete)) else [n.target]:
+                if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant):
+                    written(n, t.slice.value, n.value if isinstance(n, ast.Assign) else None)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+            if n.func.attr in ("pop", "setdefault") and n.args and isinstance(n.args[0], ast.Constant):
+                written(n, n.args[0].value, n.args[1] if n.func.attr == "setdefault" and len(n.args) > 1 else None)
+            elif n.func.attr == "update":
+                for kw in n.keywords:
+                    written(n, kw.arg, kw.value)
+                if n.args and isinstance(n.args[0], ast.Dict):
+                    for key, value in zip(n.args[0].keys, n.args[0].values):
+                        if isinstance(key, ast.Constant):
+                            written(n, key.value, value)
+        if isinstance(n, ast.Compare):
+            operands = [n.left, *n.comparators]
+            if any(is_status_of(o) for o in operands):
+                named = {x for o in operands if not is_status_of(o) for x in statuses_in(o, constants)}
+                if named:
+                    shown = ", ".join(sorted(named, key=RUN_STATUSES.index))
+                    out.append(f"{where(path, n.lineno)} compares a Run's status to {shown}: call {ask_runs(named)}")
+    return out
+
+
+def runs_made_by_hand(path: Path) -> list[int]:
+    """Lines where a file builds a Run record itself: a dict holding a Run's status as a literal, or holding
+    stop_kind, plan_wait or supervisor_pid."""
+    out = []
+    for n in ast.walk(parse(path)):
+        if isinstance(n, ast.Dict):
+            keys = {k.value: v for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant)}
+            status = keys.get("status")
+            if (set(keys) & (set(RUN_FIELDS) - {"status"})
+                    or isinstance(status, ast.Constant) and status.value in RUN_STATUSES):
+                out.append(n.lineno)
+    return out
+
+
+
 class KernelBoundary(unittest.TestCase):
     def test_kernel_never_imports_modifiable_code(self):
         found = imports_of(KERNEL, {"sia"})
@@ -128,6 +233,26 @@ class StandardLibraryOnly(unittest.TestCase):
         found = boundaries.non_stdlib_imports(KERNEL, {"kernel"}, REPO, skip=(VENDOR,))
         self.assertEqual(found, [], "\n内核和 SIA 可改部分只用 Python 标准库。"
                                     "确实需要第三方包时，先向决定方提出，不要直接导入。")
+
+
+class RunRecordOwner(unittest.TestCase):
+    """A Run's record has one owner, kernel/runs.py: it alone writes the lifecycle fields, and says what a status
+    means. Everyone else asks it."""
+
+    def test_only_runs_writes_lifecycle_fields_or_compares_a_status(self):
+        found = [x for p in sources(KERNEL) if p != RUNS for x in run_record_problems(p)]
+        self.assertEqual(found, [], "\nA Run's status, stop_kind, plan_wait and supervisor_pid change only inside "
+                                    "kernel/runs.py, and only it compares a status to a string. Each line above "
+                                    "names the runs function to call instead.")
+
+    def test_only_runs_makes_a_run(self):
+        made = {str(p.relative_to(REPO)): runs_made_by_hand(p) for p in sources(KERNEL) if p != RUNS}
+        unlisted = [where(REPO / f, line) for f, lines in made.items() if f not in RUNS_MADE_ELSEWHERE
+                    for line in lines]
+        self.assertEqual(unlisted, [], "\nA Run record is made by k.runs.create (kernel/runs.py), which sets its "
+                                       "status and supervisor_pid. Make it there, not by hand.")
+        stale = sorted(f for f in RUNS_MADE_ELSEWHERE if not made.get(f))
+        self.assertEqual(stale, [], "\nThese files no longer build a Run by hand: drop them from RUNS_MADE_ELSEWHERE.")
 
 
 if __name__ == "__main__":
