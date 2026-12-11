@@ -25,7 +25,7 @@ import json
 import re
 from pathlib import Path
 
-from sia import change_note, definition, domain, station, target
+from sia import change_note, definition, domain, linepackage, station, target
 from sia import role as roledef
 
 PLUGIN = "mattpocock-skills"
@@ -49,6 +49,10 @@ _TARGET: contextvars.ContextVar = contextvars.ContextVar("target", default=targe
 
 def _tgt() -> dict:
     return _TARGET.get()
+
+
+# 这次按现场里的哪个 Line 包走（sia/linepackage.py）；没有就是 None，提示词和输出与以往逐字相同。
+_LINE: contextvars.ContextVar = contextvars.ContextVar("line", default=None)
 
 PROTOCOL = """\
 每一轮结束时，在 .sia/result.json 里写下你要的下一件事（一个 JSON 对象）。可以写：
@@ -554,6 +558,8 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
         fields = {k: "\n\n".join(str(arts.get(s, {}).get(a, "")) for s, a in (r.split(".") for r in refs))
                   for k, refs in node.params}
         return _kernel(node.op, node.id, **fields)
+    if _LINE.get() is not None:
+        return _enter_line(defn, node, item, request, h, arts, st)
     if _sia_gate(defn, node):
         return _next(REVIEWER, "review", _review_prompt(item, _work(request, item, defn), h), False)
     work = _work(request, item, defn)
@@ -582,6 +588,87 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
         prompt += ("\n\n你是评审：在 .sia/result.json 里写 {\"verdict\": \"pass\" 或 \"fail\", \"report\": \"评审结论\"}"
                    "（判定可以先写，产物之后补交）。不通过时 report 要写明具体问题，它会原文交回被退回的一站。")
     return _next(node.role, node.id, prompt, False)
+
+
+def _tool_rules(tgt: dict) -> str:
+    note = tgt["note"]
+    return TOOL_RULE.replace("@@NOTE_LABEL@@", note["label"]).replace(
+        "@@NOTE_SECTION@@", note["skipped_section"]) + "\n" + FOLLOWUP_RULE
+
+
+def _line_tools_text(ctx) -> str:
+    """现场里 line/tools/ 的脚本：动手方、把关方的工作目录都在现场的同一层，路径一样。"""
+    if not ctx.tools:
+        return "这条 Line 的现场里，line/tools/ 下没有脚本。"
+    return ("这条 Line 的现场里，line/tools/ 下有这些脚本（路径相对你的工作目录）：\n"
+            + "\n".join(f"- ../line/tools/{t}" for t in ctx.tools))
+
+
+def _line_prior_reports(h: list[dict], node) -> list[str]:
+    """这一站此前给过的不通过结论原文。"""
+    out = []
+    for e in h:
+        r = e.get("result") if isinstance(e.get("result"), dict) else {}
+        if e.get("step") == node.id and e.get("role") == node.role and not e.get("kernel") and r.get("verdict") == "fail":
+            out.append(_review_text(r) or str(e.get("output", "")))
+    return out
+
+
+def _enter_line(defn, node, item, request, h, arts, st=None) -> dict:
+    """按 Line 包走时一个智能体节点的提示词：项目说明、工具清单、角色提示词、这一站的合格标准、要做的工作。
+    审查站的提示词以 /mattpocock-skills:code-review 开头（内核只认这样的审查轮）。"""
+    ctx, tgt, seat = _LINE.get(), _tgt(), node.role
+    work = _work(request, item, defn)
+    head = [tgt["intro"][seat], tgt["read_first"][seat], _line_tools_text(ctx), _tool_rules(tgt), DATA_RULE]
+    rname = ctx.role_of.get(node.id, seat)
+    rprompt = ctx.role_prompts.get(rname)
+    head.append(f"你的角色：{rname}。" + (f"\n{rprompt}" if rprompt else ""))
+    if node.brief:
+        head.append(node.brief)
+    st_def = ctx.library.get(node.station)
+    crit = ""
+    if st_def is not None:
+        crit = "这一站的合格标准：\n" + "\n".join(
+            f"- {c}" for c, _ in definition.effective_criteria(st_def, node.criteria))
+    upstream = [f"- {name}（来自 {src}）：{val}" for src in node.needs for name, val in arts.get(src, {}).items()]
+    upstream += [f"- 节点 {src} 只写了 done、没有交它声明的产物（{', '.join(up.produces)}）"
+                 for src in node.needs for up in defn.nodes if up.id == src and up.produces and not arts.get(src)]
+    tail = ""
+    if node.produces:
+        tail = ("做完时在 .sia/result.json 写 {\"artifacts\": {" +
+                ", ".join(f"\"{k}\": \"...\"" for k in node.produces) + "}}。")
+    if _data_review(defn, node):
+        locked = (f"工作项 #{item['number']} 的锁定内容（对照其中的验收条件）：\n{item['body']}"
+                  if item else f"需求：\n{work}")
+        prior = _line_prior_reports(h, node)
+        if prior:
+            locked += "\n\n你此前给出过下面的不通过结论（原文）：\n" + "\n\n".join(
+                f"【上次的结论 {i}】\n{t}" for i, t in enumerate(prior, 1)) + (
+                "\n\n请先逐条判断上面每条理由这次是否已处理（已处理/未处理，并说明依据），再核对修复有没有带来新问题；"
+                "不借复审扩大范围。")
+        body = [f"审查 {REVIEW_COPY}/ 目录里的仓库：{tgt['review_range']}。", locked]
+        if crit:
+            body.append(crit)
+        if upstream:
+            body.append("上一步产物：\n" + "\n".join(upstream))
+        body += head
+        body.append("把结论写进 .sia/result.json：{\"verdict\": \"pass\" 或 \"fail\", \"report\": \"审查结论全文\", "
+                    "\"followups\": [{\"title\": \"...\", \"body\": \"...\"}]（可选，验收之外的问题）}。"
+                    "不通过时 report 要写明具体问题，它会原文交回被退回的一站。"
+                    + ("判定可以先写，产物之后补交。" + tail if tail else ""))
+        body.append(tgt.get("source_close", "") + tgt["note"]["prompt"] + "\n" + tgt["note"]["template"])
+        return _next(node.role, node.id, slash("code-review", "\n\n".join(b for b in body if b)), False)
+    parts = head + ([crit] if crit else []) + [f"要做的工作：\n{work}"]
+    if upstream:
+        parts.append("上一步产物：\n" + "\n".join(upstream))
+    feedback = (st or {}).get("feedback", {}).get(node.id)
+    if feedback:
+        parts.append(f"上一次交出的成果被评审退回了，评审结论原文如下，请据此修改后重新交出：\n{feedback}")
+    skills = "、".join(ROLES[seat].skills)
+    parts.append(tail or "做完这一站：在 .sia/result.json 写 {\"done\": \"一句话说明做了什么\"}。")
+    parts.append(f"要请求技能时在 .sia/result.json 写 {{\"skill\": \"技能名\", \"args\": \"...\"}}（可请求：{skills}）；"
+                 "要问决定方，把问题写进 .sia/question.md 后结束本轮。")
+    return _next(node.role, node.id, "\n\n".join(parts), False)
 
 
 def _deliverable(defn, arts: dict) -> str:
@@ -664,7 +751,71 @@ def _advance(defn, h, item, request) -> dict | None:
     return _enter(defn, nxt, item, request, h, arts, st)
 
 
-def decide(msg: dict, defn=None) -> dict:
+def decide(msg: dict, defn=None, line=None) -> dict:
+    """line：按现场里的 Line 包走（sia/linepackage.py）；输入里有 "line" 就在这里读，读不了抛 DefinitionError。"""
+    if line is None and "line" in msg:
+        line = linepackage.load(msg)
+    if line is None:
+        return _decide_target(msg, defn)
+    h = [_line_entry(e) for e in msg.get("history") or []]
+    token = _LINE.set(line)
+    try:
+        out = _decide_target({**msg, "history": h}, line.defn)
+    finally:
+        _LINE.reset(token)
+    return _line_output(out, line, h)
+
+
+def _decode_station(s):
+    """内核记的 station 不许带冒号，输出时 wrapup:ok 写成 wrapup-ok、skill:x 写成 skill-x；读历史时换回来。"""
+    if not isinstance(s, str):
+        return s
+    if s in ("wrapup-ok", "wrapup-fail"):
+        return s.replace("-", ":", 1)
+    return "skill:" + s[len("skill-"):] if s.startswith("skill-") else s
+
+
+def _encode_station(s: str) -> str:
+    return s.replace(":", "-")
+
+
+def _line_entry(e: dict) -> dict:
+    """历史按站认：站记在 station 里（没有就看 step），换回编排内部的步骤名。"""
+    s = e.get("station", e.get("step"))
+    return e if s is None else {**e, "step": _decode_station(s)}
+
+
+def _owner(step, ids: set, prev):
+    """这一步属于哪一站的会话：智能体节点自己、收尾；闸门、技能、催促、答复都属于上一站。"""
+    if step in ids:
+        return step
+    return "wrapup" if isinstance(step, str) and step.startswith("wrapup:") else prev
+
+
+def _line_output(out: dict, line, h: list[dict]) -> dict:
+    """按 Line 包走时的输出：最外层带回 line 名字；next 里 station 记站；进入新的一站一律开新会话；
+    审查站里催审查的话也以 code-review 开头（内核只认这样的审查轮）。"""
+    out = {**out, "line": line.name}
+    n = out.get("next")
+    if not n:
+        return out
+    ids = {x.id for x in line.defn.nodes if x.kind == "agent"}
+    reviewing = {x.id for x in line.defn.nodes if x.kind == "agent" and x.reviews}
+    seat, last = n["role"], {}
+    for e in h:
+        if not e.get("kernel") and e.get("role"):
+            last[e["role"]] = _owner(e.get("step"), ids, last.get(e["role"]))
+    owner = _owner(n["step"], ids, last.get(seat))
+    prompt = n["prompt"]
+    if seat == REVIEWER and owner in reviewing and not prompt.startswith(f"/{PLUGIN}:"):
+        prompt = slash("code-review", f"审查 {REVIEW_COPY}/ 目录里的仓库。\n{prompt}")
+    station = _encode_station(n["step"])
+    out["next"] = {"role": seat, "station": station, "step": station, "prompt": prompt,
+                   "continue": bool(n["continue"]) and owner is not None and last.get(seat) == owner}
+    return out
+
+
+def _decide_target(msg: dict, defn=None) -> dict:
     try:
         tgt = target.for_input(msg)
     except target.TargetError as e:  # 内核给的 project 不合形状：不猜，直接按失败收尾并说明
