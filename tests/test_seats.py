@@ -22,8 +22,6 @@ from tests import test_picking, test_projects
 from tests.test_orchestration import REPO
 from tests.test_parallel import impl_writes
 
-setUpModule = test_picking.setUpModule
-
 FAKE = {"implementer": "fake", "reviewer": "fake"}
 CODEX = {"implementer": "fake-codex", "reviewer": "fake-codex"}
 FRONT = {**FAKE, "agency": "front"}
@@ -130,6 +128,11 @@ class EachOnItsOwnSeat(Case):
 
 
 class WhatIsDoneFirst(Case):
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        test_picking.with_code(cls)
+
     def setUp(self) -> None:
         super().setUp()
         self.home.cleanup()
