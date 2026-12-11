@@ -492,6 +492,9 @@ def _walk(defn, h: list[dict], item: dict | None):
     st["note"] = None  # 最后一条记录之后仍在等合格的变更说明时：{"tries", "bad"}
     kept: dict = {}  # 等合格变更说明期间，审查轮里交全的产物：说明合格后不用再交一次（#696 第 1 条）
     st["note_ok_at"] = {}  # 节点 -> 重写后变更说明合格的那一轮在 h 里的下标：之后的空转从这一轮之后数起
+    # 节点 -> 第一次记下判定的那一轮在 h 里的下标：给出判定的那一轮不算空转（#700 第 2 条）。
+    # 只在这一站从“没有判定”变成“判定已记下”时记；之后重复写同一个判定不更新，空转计数不会重新开始
+    st["verdict_at"] = {}
     for i, e in enumerate(h):
         newly, cur = None, _current(defn, done)
         st["awaiting"] = st["retry"] = st["note"] = None
@@ -518,6 +521,8 @@ def _walk(defn, h: list[dict], item: dict | None):
                 if bad:
                     # 判定先记下，变更说明不合格就留在这一站重写；含第一次共 tries 次不合格，超过 MAX_NOTE_RETRIES 次退回就按不通过收尾
                     rec = notes[cur.id] = {"tries": notes.get(cur.id, {}).get("tries", 0) + 1, "bad": bad}
+                    if cur.id not in verdicts:
+                        st["verdict_at"][cur.id] = i
                     verdicts[cur.id] = "pass"
                     if cur.produces and _artifacts(cur, r) is not None:
                         kept[cur.id] = _artifacts(cur, r)  # 这一轮交全的产物先记下
@@ -535,6 +540,7 @@ def _walk(defn, h: list[dict], item: dict | None):
                 notes.pop(cur.id, None)
                 kept.pop(cur.id, None)
                 st["note_ok_at"].pop(cur.id, None)
+                st["verdict_at"].pop(cur.id, None)
                 target = cur.reject_to
                 if st["reworks"].get(target, 0) >= cur.max_reworks:
                     st["failed"] = f"评审节点 {cur.id} 不通过，已到退回上限（{cur.max_reworks} 次）：{_review_text(r)}"
@@ -549,12 +555,15 @@ def _walk(defn, h: list[dict], item: dict | None):
                         notes.pop(k, None)
                         kept.pop(k, None)
                         st["note_ok_at"].pop(k, None)
+                        st["verdict_at"].pop(k, None)
                     newly = cur
             elif verdict == "pass":
                 given = _artifacts(cur, r) if cur.produces else {}
                 if given is None:
                     given = kept.get(cur.id)  # 等变更说明时已经交全过的
                 if given is None:
+                    if cur.id not in verdicts:
+                        st["verdict_at"][cur.id] = i
                     verdicts[cur.id] = "pass"  # 判定先记下，产物之后补交
                     st["awaiting"] = cur
                 else:
@@ -562,6 +571,7 @@ def _walk(defn, h: list[dict], item: dict | None):
                     notes.pop(cur.id, None)
                     kept.pop(cur.id, None)
                     st["note_ok_at"].pop(cur.id, None)
+                    st["verdict_at"].pop(cur.id, None)
                     newly, arts[cur.id] = cur, given
                     st["feedback"].pop(cur.id, None)
             else:
@@ -781,8 +791,8 @@ def _stalled(h: list[dict], node, since: int = -1) -> str:
     换了角色、出现内核记录或别的节点就停，范围内任何一轮都不会让计数清零。
     数法：节点第一次进入的那一轮不算；技能执行的那一轮不算空转；请求技能的那一轮不算空转，
     但这段范围内请求技能超过 MAX_SKILL_REQUESTS 次也收尾（不论请求是否被接受）；其余轮次（被催后的空交、被拒请求后的 work 空交）各算一轮。
-    since：h 里下标不大于它的轮次不算空转（重写变更说明的轮次由 MAX_NOTE_RETRIES 封顶，空转从说明合格那一轮之后数起）；
-    请求技能的次数不受它影响。"""
+    since：h 里下标不大于它的轮次不算空转（第一次记下判定的那一轮不算空转；重写变更说明的轮次由 MAX_NOTE_RETRIES 封顶，
+    空转从说明合格那一轮之后数起）；请求技能的次数不受它影响。"""
     run: list[tuple[int, dict]] = []
     for i in range(len(h) - 1, -1, -1):
         e = h[i]
@@ -830,7 +840,7 @@ def _advance(defn, h, item, request) -> dict | None:
         last = h[-1].get("result") if isinstance(h[-1].get("result"), dict) else {}
         if "give_up" in last:  # 评审自己放弃：不再催，交给 _implementer 按放弃收尾
             return None
-        stalled = _stalled(h, n, st["note_ok_at"].get(n.id, -1))
+        stalled = _stalled(h, n, max(st["note_ok_at"].get(n.id, -1), st["verdict_at"].get(n.id, -1)))
         note = st.get("note")
         if note and stalled == "idle":
             stalled = ""  # 重写变更说明的轮次由 MAX_NOTE_RETRIES 封顶（每交一次不合格的都计数），不按空转算
@@ -851,6 +861,14 @@ def _advance(defn, h, item, request) -> dict | None:
                          + "\n请回到审查轮，重写把关区根目录的 change-note.md，并把同样的全文放进 .sia/result.json 的 change_note 字段。"
                          "已记下的通过判定保留，不用重写 verdict；要改成不通过就在审查轮里明确写 {\"verdict\": \"fail\", \"report\": \"...\"}。"
                          "这一轮请在审查轮里直接交，不要放在技能轮里。\n" + _tgt()["note"]["template"], True)
+        if st.get("skill_verdict") and st["verdicts"].get(n.id) == "pass":
+            # 通过已记下、变更说明已合格（还不合格的在上一个分支）、只欠产物：照这个状态说（#700 第 1 条）
+            return _next(n.role, n.id,
+                         f"你刚才在技能轮里写的判定不作数。此前的通过判定已记下，{_tgt()['note']['label']}已合格，只差产物。"
+                         "请回到审查轮，在 .sia/result.json 里补交产物 " + ", ".join(n.produces or ("（无）",))
+                         + "：{\"artifacts\": {" + ", ".join(f"\"{k}\": \"...\"" for k in n.produces) + "}}。"
+                         "已记下的通过判定保留，不用重写 verdict；要改成不通过就在审查轮里明确写 {\"verdict\": \"fail\", \"report\": \"...\"}。"
+                         "这一轮请在审查轮里直接交，不要放在技能轮里。", True)
         if st.get("skill_verdict"):
             return _next(n.role, n.id, f"你刚才在技能轮里写的判定不作数，这一站还没有判定。请回到审查轮，在 .sia/result.json 里重新下判定："
                          "{\"verdict\": \"pass\" 或 \"fail\", \"report\": \"审查结论全文\"}，并给全产物 "
