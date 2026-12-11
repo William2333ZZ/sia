@@ -648,7 +648,7 @@ class ByTheRules(unittest.TestCase):
     def test_every_write_to_a_project_repository_goes_past_the_private_check(self):
         """GitHubChannel 上每一个会往单上写东西的操作，都在要先查私有的名单里。"""
         here = {name for name in vars(github_channel.GitHubChannel) if not name.startswith("_")}
-        reads = {"get_issue", "list_issues", "visibility"}
+        reads = {"get_issue", "list_issues", "visibility", "read_file"}
         prs = {"git_remote", "open_pr", "find_pr", "get_pr", "edit_pr", "pr_comment", "merge_pr", "close_pr"}
         self.assertEqual(here - reads - prs, set(desks._PrivateOnly.WRITES))
 
