@@ -189,13 +189,18 @@ def _append(d: Path, rec: dict) -> dict:
 def submit(d: Path, *, run: str, fingerprint: str, summary: str, evidence: dict, tier: str = "open",
            bound: str | None = None) -> None:
     """换版本流程把一个等批准的候选交上来（同一个 Run 再交，就换成新的那棵树）。
-    tier：open（只动了放开档的文件）或 core（动了核心清单里的文件，要有一条核心复审通过的记录）。"""
+    tier：open（只动了放开档的文件）或 core（动了核心清单里的文件，要有一条核心复审通过的记录）。
+    The same Run handing in the same tree again (resumed after its process died before recording the hand-in)
+    refreshes what waits but is not a new submission: the daily limit counts submissions."""
     f = _pending_file(d, run)
     f.parent.mkdir(parents=True, exist_ok=True)
+    again = any(r.get("kind") == "submitted" and r.get("run") == run and r.get("fingerprint") == fingerprint
+                for r in records(d))
     filelock.replace_text(f, json.dumps({"run": run, "fingerprint": fingerprint, "summary": summary,
                                          "evidence": evidence, "tier": tier, "bound": bound},
                                         ensure_ascii=False, indent=1))
-    _append(d, {"kind": "submitted", "run": run, "fingerprint": fingerprint, "tier": tier})
+    if not again:
+        _append(d, {"kind": "submitted", "run": run, "fingerprint": fingerprint, "tier": tier})
 
 
 def note_core_review(d: Path, **fields) -> dict:

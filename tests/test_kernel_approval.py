@@ -105,6 +105,18 @@ class CoordinatorApproves(Case):
         self.submit(fp=changed)  # 重新交上来的是新的树：旧批准不带过来
         self.assertFalse(ka.decide(self.dir, "a-0007", changed, "coordinator").approved)
 
+    def test_the_same_run_handing_in_the_same_tree_again_is_one_submission(self):
+        self.submit()
+        self.submit()  # e.g. resumed after the process died between handing in and recording it
+        (self.tree / "kernel" / "query.py").write_text("X = 2\n")
+        changed = ka.fingerprint(self.tree)
+        self.submit(fp=changed)
+        self.submit("a-0008")
+        submitted = [(r["run"], r["fingerprint"]) for r in ka.records(self.dir) if r["kind"] == "submitted"]
+        self.assertEqual(submitted, [("a-0007", self.fp), ("a-0007", changed), ("a-0008", self.fp)])
+        self.assertEqual([(p["run"], p["fingerprint"]) for p in ka.pending(self.dir)],
+                         [("a-0007", changed), ("a-0008", self.fp)])
+
     def test_an_approval_for_one_run_does_not_cover_another(self):
         self.submit("a-0007")
         self.submit("a-0008")

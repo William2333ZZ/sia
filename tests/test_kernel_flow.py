@@ -512,13 +512,17 @@ class DiedOnTheWayToApproval(Case):
             a["kernel_line"] = {key: a["kernel_line"][key] for key in ("approver", "base")}
         f.write_text(json.dumps(a, ensure_ascii=False))
 
-    def test_died_while_freezing_then_resume_brings_it_back_to_waiting_for_approval(self):
+    def test_died_while_freezing_then_resume_hands_the_same_candidate_in_once_and_waits_for_approval(self):
         self.died("kernel_verify")
         r = self.home.sia("resume", "1", timeout=300)
         a = self.run_()
         self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), r.stdout)
-        self.assertEqual([p["run"] for p in self.waiting()], ["a-0001"])
-        self.assertEqual(self.waiting()[0]["fingerprint"], a["kernel_line"]["fingerprint"])
+        fp = a["kernel_line"]["fingerprint"]
+        self.assertEqual([(p["run"], p["fingerprint"]) for p in self.waiting()], [("a-0001", fp)])
+        # The tree was handed in before the process died: it uses one of the day's slots (per_day), not two.
+        submitted = [(rec["run"], rec["fingerprint"]) for rec in kernel_approval.records(
+            kernel_approval.state_dir(self.home.kernel)) if rec["kind"] == "submitted"]
+        self.assertEqual(submitted, [("a-0001", fp)])
 
     def test_died_while_freezing_then_abandon_ends_it_and_withdraws_the_candidate(self):
         self.died("kernel_verify")
