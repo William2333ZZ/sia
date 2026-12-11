@@ -484,6 +484,93 @@ class PassNeedsNote(Base):
         self.assertEqual(out, {"done": {"ok": True, "summary": "编排方案“自定义”的节点都已做完。"}})
 
 
+class NoteRewriteKeepsArtifacts(Base):
+    """#696：带 produces 的审查站等合格变更说明时，交过的产物不丢，重写轮不算空转；技能轮里写判定时提示词照实际状态说。"""
+
+    def setUp(self):
+        super().setUp()
+        nodes = json.loads(json.dumps(NODES))
+        nodes[3]["produces"] = ["summary"]
+        self.dir = make_pkg(Path(self.root) / "prod", nodes)
+
+    HEAD = [ANALYZED, TRANSPILED, kern()]
+    PASS_ARTS = ent("reviewer", "check-it", {"verdict": "pass", "report": "好", "artifacts": {"summary": "小结"}})
+    BAD = ent("reviewer", "check-it", {"change_note": BAD_NOTE})
+    GOOD = ent("reviewer", "check-it", {"change_note": GOOD_NOTE})
+    ARTS = ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}})
+    EMPTY = ent("reviewer", "check-it", {})
+
+    def test_artifacts_given_with_the_pass_survive_a_bad_and_then_a_good_note(self):
+        out = self.decide(*self.HEAD, self.PASS_ARTS, self.BAD, self.GOOD)
+        self.assertEqual(out["next"]["station"], "wrapup-ok")
+
+    def test_artifacts_given_with_the_pass_need_not_be_given_again_with_the_good_note(self):
+        out = self.decide(*self.HEAD, self.PASS_ARTS, self.GOOD)
+        self.assertEqual(out["next"]["station"], "wrapup-ok")
+
+    def test_artifacts_given_in_a_rewrite_round_are_kept_too(self):
+        bad_with_arts = ent("reviewer", "check-it", {"change_note": BAD_NOTE, "artifacts": {"summary": "小结"}})
+        out = self.decide(*self.HEAD, PASS_NO_NOTE, bad_with_arts, self.GOOD)
+        self.assertEqual(out["next"]["station"], "wrapup-ok")
+
+    def test_rewrite_rounds_are_not_idle_turns_when_artifacts_are_still_owed(self):
+        h = [*self.HEAD, PASS_NO_NOTE, self.BAD, self.GOOD]
+        out = self.decide(*h)
+        self.assertNotIn("done", out)
+        self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("check-it", True))
+        self.assertIn("summary", out["next"]["prompt"])
+        self.assertNotIn("退回重写", out["next"]["prompt"])
+        self.assertEqual(self.decide(*h, self.ARTS)["next"]["station"], "wrapup-ok")
+
+    def test_idle_cap_still_applies_after_the_note_is_good(self):
+        h = [*self.HEAD, PASS_NO_NOTE, self.BAD, self.GOOD, self.EMPTY]
+        out = self.decide(*h)
+        self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("check-it", True))  # 合格之后第 1 轮空交：再催
+        out = self.decide(*h, self.EMPTY)
+        self.assertEqual(out["next"]["station"], "wrapup-fail")
+        self.assertIn("没有补交产物（summary）", out["next"]["prompt"])
+
+    def test_kept_artifacts_do_not_leak_into_the_next_round_of_review(self):
+        h = [*self.HEAD, self.PASS_ARTS, ent("reviewer", "check-it", {"verdict": "fail", "report": "细看不对"}),
+             TRANSPILED, kern(), PASS_NO_NOTE, self.GOOD]
+        out = self.decide(*h)
+        self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("check-it", True))
+        self.assertIn("summary", out["next"]["prompt"])
+
+    def _skill_verdict_while_note_pending(self, verdict):
+        h = [*self.HEAD, PASS_NO_NOTE, ent("reviewer", "check-it", {"skill": "triage"}),
+             ent("reviewer", "skill-triage", {"verdict": verdict, "report": "技能轮里的意见"})]
+        out = self.decide(*h, d=make_pkg(Path(self.root) / "plain"))  # 不带 produces 的审查站
+        self.assertNotIn("done", out)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertNotIn("这一站还没有判定", n["prompt"])
+        self.assertIn("技能轮里写的判定不作数", n["prompt"])
+        self.assertIn("通过判定已记下", n["prompt"])
+        self.assertIn("不合格", n["prompt"])
+        self.assertIn("第 1 次退回重写", n["prompt"])
+        self.assertIn("change-note.md", n["prompt"])
+        self.assertIn("缺少“怎么试”一节", n["prompt"])  # 不合格的原因
+        self.assertIn('{"verdict": "fail", "report": "..."}', n["prompt"])
+        self.assertNotIn("技能轮里的意见", n["prompt"])
+        out = self.decide(*h, ent("reviewer", "check-it", {"change_note": GOOD_NOTE}),
+                          d=make_pkg(Path(self.root) / "plain"))
+        self.assertEqual(out["next"]["station"], "wrapup-ok")
+
+    def test_pass_in_a_skill_round_while_the_note_is_pending_is_told_the_actual_state(self):
+        self._skill_verdict_while_note_pending("pass")
+
+    def test_fail_in_a_skill_round_while_the_note_is_pending_is_told_the_actual_state(self):
+        self._skill_verdict_while_note_pending("fail")
+
+    def test_skill_round_verdict_does_not_add_a_note_retry(self):
+        d = make_pkg(Path(self.root) / "plain")
+        h = [*self.HEAD, PASS_NO_NOTE, ent("reviewer", "check-it", {"skill": "triage"}),
+             ent("reviewer", "skill-triage", {"verdict": "pass"}), self.BAD]
+        self.assertIn("第 2 次退回重写", self.decide(*h, d=d)["next"]["prompt"])
+
+
 def big_report(i, size=50000):
     head = f"第{i}次不通过的开头。"
     return head + f"这是第{i}次的问题，各不相同。" * (size // len(f"这是第{i}次的问题，各不相同。".encode("utf-8")))
