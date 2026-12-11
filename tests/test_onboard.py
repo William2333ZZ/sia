@@ -260,6 +260,23 @@ class LocalQueue(Case):
         self.assertIn("agent.slots", self.onboard(str(work), "--check", CHECK, "--seats", "5", expect=2))
         self.assertEqual(tree(self.home.kernel), before, "no local repo is made just to look")
 
+    def test_another_directory_with_the_same_folder_name_is_another_project(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        other = self.workdir(self.home.path / "elsewhere" / "front", {"OTHER.md": "另一个项目\n"})
+        before = tree(self.home.kernel)
+        for args in ((str(other),), (str(other), "--name", "front")):
+            out = self.onboard(*args, "--check", CHECK, expect=2)
+            self.assertIn("没有共同的历史", out)
+            self.assertIn("--name", out)
+        self.assertEqual(tree(self.home.kernel), before)
+        out = self.onboard(str(other), "--name", "other-front", "--check", CHECK)
+        self.assertEqual(self.raw()["projects"]["other-front"]["repo"], "local/other-front")
+        (work / "more.md").write_text("又写了一点\n")  # the first directory moves on: still the same project
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "又一个提交")
+        self.assertIn("什么都没改", self.onboard(str(work), "--check", CHECK))
+
     def test_a_directory_seeds_the_local_repo_and_the_first_order_lands(self):
         work = self.local_home({1: impl_writes({"app.txt": "首页\n"})})
         out = self.onboard(str(work), "--check", CHECK)

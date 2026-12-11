@@ -97,7 +97,7 @@ def _plan(k, target: str, name, check, branch, queue, seats, line) -> Plan:
         if not local:
             raise Refused("这个 SIA 的单在 GitHub 上：请写项目在 GitHub 上的 所有者/仓库，不写本机目录")
         seed = Path(target).resolve()
-        repo = f"local/{_slug(seed.name)}"
+        repo = f"local/{name or _slug(seed.name)}"  # a local repo's name is only a label: it follows the project
     else:
         raise Refused(f"{brief(target, 80) or '（没写）'} 既不是 所有者/仓库，也不是一个目录")
     before = _registered(reg, repo, name, branch)
@@ -194,6 +194,9 @@ def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
         plan.seed_commit = mine
         return [Step(f"项目的本机仓库有 {p.branch} 分支，是 {src} 的 HEAD（{mine[:12]}）", True,
                      f"SIA 撤不了：要撤销，人手删掉本机仓库里的 {p.branch} 分支（仓库在哪，`sia project list` 写着）")]
+    if there != mine and not projects.shares_history(k, p, src, mine, there):
+        raise Refused(f"{p.repo} 已经登记成项目 {p.name}，可 {src} 和它的仓库没有共同的历史，看着是另一个项目："
+                      "带 --name 给它另起一个名字")
     plan.seed = None
     if there == mine:
         return [Step(f"项目的本机仓库有 {p.branch} 分支，是 {src} 的 HEAD（{mine[:12]}）")]

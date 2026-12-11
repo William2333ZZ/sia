@@ -673,6 +673,16 @@ def seed_branch(k, p: Project, src: Path, commit: str) -> None:
     _git(repo, "update-ref", f"refs/heads/{p.branch}", commit, "")
 
 
+def shares_history(k, p: Project, src: Path, head: str, tip: str) -> bool:
+    """Is the directory src (HEAD at head) the same project as p's branch in the Kernel's local repo (at tip)?
+    Yes when one of the two commits is an ancestor of the other, as far as either repository knows it."""
+    remote = channel(k, p).look_remote()
+    own = src / ".git" if (src / ".git").exists() else src
+    asks = [(own, tip, head)] + ([(Path(remote[0]), head, tip)] if remote else [])  # (repository, older, newer)
+    return any(_git(repo, "merge-base", "--is-ancestor", older, newer, ok=(0, 1, 128))[0] == 0
+               for repo, older, newer in asks)
+
+
 def missing_branch(p: Project, refs: set[str]) -> str:
     """登记的分支不在、仓库却不是空的：说明原因；没问题（在，或真是空仓库）返回空串。"""
     if not refs or f"refs/heads/{p.branch}" in refs:
