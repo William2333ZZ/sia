@@ -210,7 +210,17 @@ class Kernel:
         cfg, team = check_config(self.config_file)
         if why := survivors.blind(self.home):
             raise limits.ConfigError(why)
-        if team.programs & {"claude-code", "codex"}:
+        if launcher.SYSTEM == "linux":
+            launcher.require_bwrap()
+            self.sandbox_read  # 写得不对在开工前就说
+            other = sorted(p for p in team.programs if p not in launcher.LINUX_PROGRAMS)
+            if other:
+                raise limits.ConfigError("SIA 没有启动：在 Linux 上还不能用 "
+                                         + "、".join(agents.plain(p) for p in other) + " 这样的程序。")
+        if "opencode" in team.programs:
+            if why := agents.opencode_problem(team.adapters["opencode"].settings, self.sandbox_read, self.home):
+                raise limits.ConfigError(f"SIA 没有启动：{why}。")
+        if team.programs & {"claude-code", "codex", "opencode"}:
             launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
             raise limits.ConfigError(
@@ -242,8 +252,17 @@ class Kernel:
 
     @property
     def keychain(self) -> bool:
-        """实例要不要读钥匙串：内核存着 Claude Code 的专用长期登录时不要（#22）。"""
+        """实例要不要读钥匙串：内核存着 Claude Code 的专用长期登录时不要（#22）。Linux 上没有钥匙串。"""
+        if launcher.SYSTEM == "linux":
+            return False
         return not claude_login.has_token(self.kernel_dir)
+
+    @property
+    def sandbox_read(self) -> tuple[Path, ...]:
+        """内核配置 sandbox_read：Linux 的实例另外读得到的目录（launcher.checked_read）。macOS 上不用。"""
+        if launcher.SYSTEM != "linux":
+            return ()
+        return launcher.checked_read(workflow_host._raw_config(self).get("sandbox_read"), self.home)
 
     @property
     def codex_login_dir(self) -> Path:
@@ -304,6 +323,10 @@ class Kernel:
         if until:
             return ("wait", f"{agents.plain(name)} 刚报过套餐额度用完（或被限速），约 {plan_usage.when(until).strip()}恢复。",
                     until, program)
+        if name == "opencode":
+            cap, why = agents.token_gate(team.adapters[name].settings, self.kernel_dir, a["id"])
+            if cap:
+                return ("wait", why, agents.tomorrow(), program) if cap == "per_day" else ("limit", why, None, program)
         limit = self._live(cfg).plan_limits or plan_usage.load_limits({})
         why = plan_usage.attempt_block(a, program, limit[program]) if program in limit else ""
         return ("limit", why, None, program) if why else None
@@ -433,6 +456,45 @@ class Kernel:
             return EXIT_REFUSED, "没有登记：要写 `sia project add <名字> <所有者/仓库> --check \"<命令>\"`。"
         ok, text = projects.add(self, name, repo, check, branch)
         return (EXIT_OK if ok else EXIT_REFUSED), text
+
+    def line(self, action: str, name: str | None) -> tuple[int, str]:
+        """决定方的 `sia line install <目录> / list / back <名字>`（ADR-0030）。"""
+        from kernel import projects
+        if action == "list":
+            return EXIT_OK, projects.lines_text(self)
+        if not name:
+            return EXIT_REFUSED, "没有改：要写 `sia line install <目录>` 或 `sia line back <名字>`。"
+        ok, text = projects.install_line(self, name) if action == "install" else projects.line_back(self, name)
+        return (EXIT_OK if ok else EXIT_REFUSED), text
+
+    def order(self, action: str, project: str | None, title: str, body_file: str | None) -> tuple[int, str]:
+        """决定方的 `sia order add / list`：本地队列（github.kind 是 local）开单、看单。开出来的没有批准（ADR-0030）。"""
+        from kernel import projects
+        raw = workflow_host._raw_config(self)
+        if (raw.get("github") or {}).get("kind") != "local":
+            return EXIT_REFUSED, "这个 SIA 的单在 GitHub 上，请去那里开、去那里看；`sia order` 只给本地队列用。"
+        try:
+            if action == "list":
+                lines = [f"{d.show(i['number'])}　{'开着' if i['state'] == 'open' else '关了'}　"
+                         f"{'已批准　' if (d.items.load().get(str(i['number'])) or {}).get('approved') else ''}{i['title']}"
+                         for d in desks.every(self) for i in d.gh.list_issues()]
+                return EXIT_OK, "\n".join(lines) or "还没有单。"
+            p = projects.registered(self).get(project) if project else None
+            if project and p is None:
+                raise Refused(f"没有开单：项目 {project} 没有登记（先 `sia project add`）。")
+            if not (title or "").strip() or not body_file:
+                raise Refused("没有开单：要写 `sia order add --title \"标题\" --body-file 文件`。")
+            try:
+                body = Path(body_file).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                raise Refused(f"没有开单：正文文件读不了（{e}）。") from None
+            desk = desks.named(self, project) if p and p.own_queue else desks.sia(self)
+            labels = (f"{projects.LABEL_PREFIX}{project}",) if p and not p.own_queue else ()
+            n = desk.gh.create_issue(title.strip(), body, labels=labels)
+        except (limits.ConfigError, Refused) as e:
+            return EXIT_REFUSED, str(e)
+        self.record.event("order_opened", None, **desk.ref(n))
+        return EXIT_OK, f"开好了：{desk.show(n)}。还没有批准，批准写 `sia approve {desk.show(n).lstrip('#')}`。"
 
     def triage_note(self, number: int, agree: bool, text: str) -> tuple[int, str]:
         """决定方的 `sia triage-note <编号> agree|disagree "原因"`：更正某一件的对照结果，统计以更正为准。"""
@@ -681,16 +743,19 @@ class Kernel:
     def status(self) -> tuple[int, str]:
         self._recover()
         attempts = self._attempts()
-        from kernel import projects, triage
+        from kernel import candidate_checks, projects, triage
         queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
                                       triage.status_line(self),
                                       keeper.status_line(self)) if x)
         if not attempts:
-            return EXIT_OK, "\n\n".join(x for x in ("还没有任何尝试。", queue, self._gates_text()) if x).strip()
+            return EXIT_OK, "\n\n".join(x for x in (
+                "还没有任何尝试。", queue, self._gates_text(), candidate_checks.remote_status(self)) if x).strip()
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
         text = summary_text(attempts)
         plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
-        head = "\n".join(x for x in (queue, self._gates_text(), *(workflow_host.todo_text(d) for d in desks.every(self)), plan) if x)
+        head = "\n".join(x for x in (queue, self._gates_text(), *(workflow_host.todo_text(d) for d in desks.every(self)), plan,
+                                     candidate_checks.remote_status(self),
+                                     agents.token_status(self.kernel_dir, workflow_host._raw_config(self))) if x)
         if head:
             text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # 放在开头的总数后面
         unpublished = publish.pending_text(self)
@@ -910,12 +975,13 @@ class Kernel:
                     status, reason = "stopped", (f"{why}这不是这次工作做错了：内核停下等额度重置，现场和批准都保留；"
                                                  "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。")
                 else:
-                    status, reason = "limit_reached", (f"{why}内核已停下，现场保留。要接着做，先调高内核配置里的 "
-                                                       "plan_limits，再用 `sia resume`。")
+                    status, reason = "limit_reached", (f"{why}内核已停下，现场保留。要接着做，先调高内核配置里的"
+                                                       f"{'这个上限' if 'opencode.limits' in why else ' plan_limits'}，再用 `sia resume`。")
                 break
             resume = step["next"].get("_resume")
+            station = {"station": step["next"]["station"]} if "station" in step["next"] else {}
             ending, result, seconds, inst_dir = self._call_agent(a, adapter, role, prompt, budget, cfg,
-                                                                 time_left, resume)
+                                                                 time_left, resume, station)
             # 结果行报的是整个会话的累计数，这一次的花费是与同一会话上一次的差额（#35）。
             # 单次上限 budget 传的是这次尝试剩下的额度：续会话时 Claude Code 也只拿这一次的花费和它比（#35 实测）。
             charge = agents.SessionLedger(a.setdefault("session_totals", {})).charge(
@@ -946,7 +1012,7 @@ class Kernel:
             if ending not in ("stopped", "time_limit", "quota", "login"):
                 # 被叫停或被时长上限打断的调用只记账，不交给编排方案；续做时重做这一步。
                 entry = {"step": step["next"].get("step", ""), "role": role, "ok": ending == "ok",
-                         "output": result.output, "skill": workflow_host.skill_of(prompt) or step["next"].get("_skill", "")}
+                         "output": result.output, "skill": workflow_host.skill_of(prompt) or step["next"].get("_skill", ""), **station}
                 entry.update(workflow_host.after_call(self, a, role, ending, result.session_id, inst_dir))
                 _ctx(a)["history"].append(entry)
             self._save(a)
@@ -959,11 +1025,17 @@ class Kernel:
             if ending == "time_limit":
                 status, reason = "limit_reached", self._time_reason(self._live(cfg).limits)
                 break
+            if ending == "quota" and self.gateway and self.gateway.hit in ("per_call", "per_run"):
+                # 这一次、这个 Run 的词元上限（ADR-0030）：等多久都一样，也不该连累别的 Run，所以不算套餐用完。
+                status, reason = "limit_reached", (f"{self.gateway.hit_text}内核已停下，现场保留。要接着做，"
+                                                   "先调高这个上限，再用 `sia resume`。")
+                break
             if ending == "quota":
                 # 这一家的套餐额度用完了（#95、#38）：不算失败。停下等重置（读数里有重置时间就用它，没有就一小时后再试），
                 # 到点接着做；这期间新的工作先改用另一家。
                 after = (result.quota or {}).get("after") or {}
-                until = after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
+                until = agents.tomorrow() if self.gateway and self.gateway.hit else \
+                    after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
                 self._mark_exhausted(program, a, result.output, until)
                 a["stop_kind"] = "plan"
                 a["plan_wait"] = {"program": plan_usage.program_of(program), "until": until}
@@ -1017,12 +1089,31 @@ class Kernel:
         run_dir = self.home / "run" / a["id"]
         seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
         state = run_dir / f"{seq:03d}-{role}"
-        inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), state, program, login, self.keychain)
+        inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), state, program, login, self.keychain,
+                                 self.sandbox_read)
         launcher.prepare_state(inst, (self.kernel_dir,))
         return inst
 
+    gateway: agents.Gateway | None = None  # 最近一次 _run_process 的模型转发（ADR-0030）；不经转发的是 None
+
     def _run_process(self, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
                      timeout: float, time_left, label: str = "", agent_login: bool = False) -> tuple[str, str, int]:
+        """在沙箱里运行一个进程（_run_sandboxed）；OpenCode 的这一次另起模型转发，词元到顶就结束它，结局记 quota。"""
+        self.gateway = None
+        if agents.GATEWAY_BOOT not in argv:
+            return self._run_sandboxed(a, inst, argv, stdin, timeout, time_left, label, agent_login)
+        settings = agents.opencode_settings(workflow_host._raw_config(self).get("opencode"))
+        self.gateway = gw = agents.Gateway(settings, self.kernel_dir, a["id"])
+        gw.start(inst.state_dir / agents.GATEWAY_SOCKET)
+        try:
+            kind, stdout, code = self._run_sandboxed(a, inst, argv, stdin, timeout,
+                                                     lambda: 0.0 if gw.cut() else time_left(), label, agent_login)
+        finally:
+            gw.stop()
+        return "quota" if gw.hit and kind == "time_limit" else kind, stdout, code
+
+    def _run_sandboxed(self, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
+                       timeout: float, time_left, label: str, agent_login: bool) -> tuple[str, str, int]:
         """在沙箱里运行一个进程，边等边看叫停、时长上限和超时。
         过程记录的文件名用 label（默认是实例的角色），例如内核自己跑的检查记成 NNN-checks.out。
 
@@ -1032,7 +1123,8 @@ class Kernel:
         seq = len(list(log_dir.glob("*.out"))) + 1
         out_file = log_dir / f"{seq:03d}-{label or inst.role}.out"
         env, fds = launcher.build_env(inst), ()
-        if agent_login and inst.program == "claude-code" and not inst.keychain:
+        if agent_login and inst.program == "claude-code" and not inst.keychain \
+                and claude_login.has_token(self.kernel_dir):
             # Claude Code 的专用长期登录（#22）：令牌写进一个管道，只把读端交给实例；不进环境变量。
             r, w = os.pipe()
             try:
@@ -1107,7 +1199,8 @@ class Kernel:
         proc.wait()
 
     def _call_agent(self, a: dict, team, role: str, prompt: str, budget: Decimal,
-                    cfg: limits.KernelConfig, time_left, resume: dict | None = None
+                    cfg: limits.KernelConfig, time_left, resume: dict | None = None,
+                    station: dict | None = None
                     ) -> tuple[str, agents.CallOutcome, float, Path]:
         if not isinstance(team, agents.Team):
             team = agents.Team.single(team)
@@ -1120,13 +1213,13 @@ class Kernel:
         login = self.codex_login_dir if program == "codex" else None
         if resume:  # 续接会话：复用同一个实例状态目录，只保留会话记录，其余照样清掉重建（#23）
             inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), Path(resume["state_dir"]), program, login,
-                                     self.keychain)
+                                     self.keychain, self.sandbox_read)
             launcher.prepare_state(inst, (self.kernel_dir,), keep_session=resume["session"])
         else:
             inst = self._new_instance(a, role, program, login)
         self.record.event("call_started", a["id"], role=role, adapter=adapter.name,
                           max_budget_usd=str(budget), prompt=brief(prompt),
-                          resume=resume["session"] if resume else None)
+                          resume=resume["session"] if resume else None, **(station or {}))
         started = time.monotonic()
         prompt = _with_answers(a, prompt)
         try:
@@ -1135,8 +1228,11 @@ class Kernel:
             return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
         pprog = plan_usage.program_of(adapter.name)
         before = plan_usage.latest(self.kernel_dir).get(pprog)
-        kind, stdout, code = self._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left,
-                                               agent_login=True)
+        try:
+            kind, stdout, code = self._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left,
+                                                   agent_login=True)
+        except limits.ConfigError as e:  # 模型转发起不来（密钥文件、词元记录出了问题）
+            return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
         if launcher.adopt_codex_login(inst):  # Codex 刷新了登录、写成了自己的新文件：存回专用登录
             self.record.event("codex_login_refreshed", a["id"], role=role)
         result = adapter.parse(stdout, code)
@@ -1144,10 +1240,14 @@ class Kernel:
         if pprog == "codex":
             reading = plan_usage.codex_reading(inst.codex_home, result.session_id)
             tokens = plan_usage.codex_tokens(result.usage)
+        elif pprog == "opencode":
+            reading, tokens = None, agents.call_tokens(program, stdout, result, self.gateway)
         else:
             reading, tokens = plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout)
         if reading:
             plan_usage.save(self.kernel_dir, pprog, reading)
+        if self.gateway and self.gateway.hit and not result.ok and kind in ("finished", "quota"):
+            kind, result = "quota", dataclasses.replace(result, output=self.gateway.hit_text)
         result = dataclasses.replace(result, tokens=tokens, quota={
             "before": {k: v for k, v in before.items() if k != "at"} if before else None,
             "after": reading} if reading else None)
@@ -1197,7 +1297,8 @@ class Kernel:
         run_dir = self.home / "run" / a["id"]
         seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
         inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-triage", program,
-                                 self.codex_login_dir if program == "codex" else None, self.keychain)
+                                 self.codex_login_dir if program == "codex" else None, self.keychain,
+                                 self.sandbox_read)
         launcher.prepare_state(inst, (self.kernel_dir,))
         budget = max(self._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
         prompt = triage.prompt(kind, project)
@@ -1217,7 +1318,7 @@ class Kernel:
         a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
         a["calls"].append({"role": launcher.TRIAGE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                            "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                           **({"tokens": plan_usage.claude_tokens(stdout)} if program == "claude-code" else {})})
+                           **({"tokens": t} if (t := agents.call_tokens(program, stdout, result, self.gateway)) else {})})
         self._save(a)
         self.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
                           seconds=round(time.monotonic() - started, 2), output=brief(result.output))
@@ -1249,6 +1350,9 @@ class Kernel:
             step = json.loads(stdout.strip().splitlines()[-1])
         except (IndexError, json.JSONDecodeError):
             return None, f"编排方案没有给出能看懂的下一步（退出码 {code}）。"
+        from kernel import projects
+        if why := projects.line_not_echoed(a, step):
+            return None, why
         nxt = step.get("next") if isinstance(step, dict) else None
         if isinstance(nxt, dict) and nxt.get("role") in launcher.ROLES and isinstance(nxt.get("prompt"), str):
             return {"next": workflow_host.sanitize_next(a, nxt)}, ""

@@ -569,12 +569,12 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     答复只取它的最终消息——那是这个进程从智能体程序的标准输出里读到的，它目录里的任何文件都不读：
     它要是（不听提示）运行了候选的代码，那些代码能写它目录里的文件，写不了它的最终消息。调用没成功时没有答复。"""
     from decimal import Decimal
-    from kernel import agents, plan_usage
+    from kernel import agents
     program = agents.INSTANCE_PROGRAM[adapter.name]
     run_dir = k.home / "run" / a["id"]
     seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
     inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-{core_review.ROLE}", program,
-                             k.codex_login_dir if program == "codex" else None, k.keychain)
+                             k.codex_login_dir if program == "codex" else None, k.keychain, k.sandbox_read)
     launcher.prepare_state(inst, (k.kernel_dir,))
     budget = max(k._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
     k.record.event("call_started", a["id"], role=core_review.ROLE, adapter=adapter.name, max_budget_usd=str(budget),
@@ -593,7 +593,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
     a["calls"].append({"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                        "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                       **({"tokens": plan_usage.claude_tokens(stdout)} if program == "claude-code" else {})})
+                       **({"tokens": t} if (t := agents.call_tokens(program, stdout, result, k.gateway)) else {})})
     k._save(a)
     k.record.event("call_finished", a["id"], role=core_review.ROLE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))
@@ -1250,6 +1250,8 @@ def holding(k, a: dict) -> bool:
     line, st = a.get("kernel_line", {}), _settings(k)
     if gate_state(k)["closed"]:
         return True  # 关着闸：批没批都不往下走，等人开
+    if line.get("remote_retry_at", 0) > time.time():
+        return True  # 必跑的远程检查刚才没得出结果：隔一会儿再试
     last = kernel_approval.verdict_for(state_dir(k), a["id"], line.get("fingerprint", ""))
     if last is None:
         return not (st.approver == "checks" and kernel_approval.auto_verdict(_evidence(k, line))[0])
@@ -1339,6 +1341,9 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
         line.update(evidence={**line.get("evidence", {}), **found["evidence"]}, counts=found["counts"], checked=fp)
         k._save(a)
         kernel_approval.note_checks(d, a["id"], fp, line["evidence"], found["counts"])
+    held = _remote_gate(k, a, sv, cand)
+    if held is not None:
+        return held
     with filelock.hold(kernels.store(k).parent / "kernels.lock"):
         current = kernels.current(k)
         if current != line["base"]:
@@ -1391,6 +1396,31 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
     k.record.event("kernel_switched", a["id"], kernel=kid, previous=current, mode="kernel_line",
                    fingerprint=fp[:12], approved_by=verdict.by)
     return _installed(k, a, sv)
+
+
+REMOTE_RETRY_SECONDS = 600
+
+
+def _remote_gate(k, a: dict, sv, cand: Path):
+    """必跑的远程检查（ADR-0030）：过了（或没配）给 None，接着往下走；否则给这次 Run 的结局。
+    没验证不算没过：批准照旧留着，过一会儿派活循环自己再试。"""
+    from kernel import candidate_checks as cc
+    line = a["kernel_line"]
+    if line.get("merged"):
+        return None  # 已经合并了，只差换上：再查也拦不住什么
+    far = cc.run_required(k, a, cc.KERNEL_LINE, cand)
+    if far.kind == cc.FAILED:
+        return _reject(k, a, sv, f"远程检查 {far.name} 没过：{far.why}。程序最后的输出：\n{cc.quoted(far.log[-900:])}")
+    if far.kind == "stopped":
+        return _pause(k, a, sv, "stopped", sv.STOPPED_REASON)
+    if far.kind == cc.UNVERIFIED:
+        line["remote_retry_at"] = time.time() + REMOTE_RETRY_SECONDS
+        return _pause(k, a, sv, "waiting", f"候选 Kernel 已经批准，但没验证：远程检查 {far.name} 没有得出结果——{far.why}。"
+                                           "没有合并，批准照旧算数；过一会儿会自己再试")
+    if far.notes:
+        line["remote_notes"] = list(far.notes)
+        k._save(a)
+    return None
 
 
 def _was_current(k, kid: str) -> bool:
@@ -1538,7 +1568,7 @@ def _merge_pr(k, a: dict, st: Settings, base: Path, cand: Path, note: str) -> No
         return
     line["head"] = head
     gh.merge_pr(line["pr"], line["head"], f"Kernel Line：{_title(a)}（{a['id']}）",
-                f"批准：{note}\n候选指纹：{line['fingerprint']}")
+                f"批准：{note}\n候选指纹：{line['fingerprint']}" + "".join(f"\n{x}" for x in line.get("remote_notes") or []))
     line["merged"] = True
     k._save(a)
     k.record.event("kernel_pr_merged", a["id"], pr=line["pr"])

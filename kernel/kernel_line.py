@@ -1080,9 +1080,9 @@ def _bound_names(node: ast.AST) -> list[str]:
         return [node.name] if node.name else []
     if isinstance(node, ast.MatchMapping):
         return [node.rest] if node.rest else []
-    if isinstance(node, ast.TypeAlias):
+    if isinstance(node, getattr(ast, "TypeAlias", ())):  # Python 3.12 才有
         return [node.name.id] if isinstance(node.name, ast.Name) else []
-    if isinstance(node, (ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple)):
+    if isinstance(node, tuple(getattr(ast, x) for x in ("TypeVar", "ParamSpec", "TypeVarTuple") if hasattr(ast, x))):
         return [node.name]
     return []
 

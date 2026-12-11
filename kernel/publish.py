@@ -47,7 +47,7 @@ COMMENT_LIMIT = 60000  # GitHub 评论上限 65536 个字符，留些余量
 IDENTITY = {"GIT_AUTHOR_NAME": "SIA 内核", "GIT_AUTHOR_EMAIL": "sia-kernel@localhost",
             "GIT_COMMITTER_NAME": "SIA 内核", "GIT_COMMITTER_EMAIL": "sia-kernel@localhost"}
 
-PROGRAMS = {"claude-code": "Claude Code", "codex": "Codex", "fake": "假智能体（测试用）"}
+PROGRAMS = {"claude-code": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "fake": "假智能体（测试用）"}
 
 _BRANCH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
@@ -60,7 +60,7 @@ class Settings:
 def settings(raw: dict) -> Settings | None:
     """内核配置里的发布设置；没有 GitHub 通道或写了 "publish": false 时是 None。写错了抛 ConfigError。"""
     gh = raw.get("github") if isinstance(raw, dict) else None
-    if not isinstance(gh, dict) or gh.get("kind") not in ("fake", "gh"):
+    if not isinstance(gh, dict) or gh.get("kind") not in ("fake", "gh", "local"):
         return None
     pub = gh.get("publish", {})
     if pub is False:

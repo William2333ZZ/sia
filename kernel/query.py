@@ -126,7 +126,7 @@ class Progress:
 def progress(home) -> Progress:
     """SIA 现在做到哪了：每次 Run 走到哪一站、开工和结束时间、等决定方的事、Line 的容量和占用、两家套餐用量。"""
     import json as _json
-    from kernel import agents as _agents, decision as _decision, plan_usage as _plan
+    from kernel import agents as _agents, decision as _decision, limits as _limits, plan_usage as _plan
     from kernel.records import ROLE_PLAIN as _ROLE, STATUS_PLAIN as _STATUS, phase_plain as _phase
 
     kernel_dir = _Path(home) / "kernel"
@@ -188,7 +188,7 @@ def progress(home) -> Progress:
     capacity = raw.get("parallel_attempts", 1)
     capacity = capacity if isinstance(capacity, int) and not isinstance(capacity, bool) and capacity >= 1 else 1
     try:
-        team_slots = _agents.from_config(raw.get("agent")).slots
+        team_slots = _agents.from_config(_limits.agent_of(raw)).slots
     except Exception:
         team_slots = []
     busy = {a.get("slot"): a["number"] for a in attempts if a["status"] == "running" and "slot" in a}

@@ -28,6 +28,7 @@ from pathlib import Path
 
 from kernel.limits import ConfigError
 
+SYSTEM = sys.platform
 HOME = Path(os.path.realpath(Path.home()))
 KERNEL_CODE_DIR = Path(os.path.realpath(Path(__file__).parent))
 
@@ -78,7 +79,9 @@ CODEX_LOGIN_FILES = ("auth.json", "auth.json.lock", "auth.lock")
 # （"Failed to synchronize managed preferences"）。只对 Codex 实例放行这个服务，并按域收紧：
 # 不许写任何偏好设置，只许读 Codex 自己的域和全局域（实测别的应用的域读不到、什么都写不进去）。
 CODEX_PREFERENCE_DOMAINS = ("com.openai.codex", "kCFPreferencesAnyApplication")
-PROGRAMS = ("claude-code", "codex")
+PROGRAMS = ("claude-code", "codex", "opencode")
+# Linux 上现在能跑的程序（agents 的名字）：真的 Claude Code、Codex 在 Linux 上还没接。
+LINUX_PROGRAMS = ("fake", "fake-codex", "fake-opencode", "opencode")
 
 # 实例只能用这些内置工具；不加载任何 MCP 服务器；只读"user"层设置（即每次新建的
 # 假主目录里的设置，内容由内核写），忽略工作目录里的 project/local 设置，
@@ -161,6 +164,19 @@ BASE_PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # 直接失败；Homebrew 的 python3 能跑，但不一定和内核是同一个版本。
 PYTHON = sys.executable
 PYTHON_NAMES = ("python3", "python")
+
+# ---------------------------------------------------------------- Linux（ADR-0030）
+
+# 沙箱程序写死这一个位置，不从配置、环境里来：找不到就不开工，没有不隔离的退路。
+BWRAP = "/usr/bin/bwrap"
+LINUX_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# Linux 的沙箱和 macOS 相反：默认什么都看不见，只挂进下面这些（只读），加上这次的现场和实例自己的目录。
+# 不挂的就是没有：主目录、别的现场、/run、/var（docker 的套接字在那里）。
+LINUX_SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
+LINUX_ETC = ("ssl", "ca-certificates", "passwd", "group", "alternatives", "ld.so.cache", "localtime")
+# 配置 sandbox_read 里不许写的：系统的运行时目录，和用户放登录的地方。主目录、SIA 主目录和它们的上级另外查。
+NEVER_READ = ("/run", "/var/run", "/proc", "/sys", "/dev", "/etc", "/root",
+              *(str(HOME / n) for n in (".ssh", ".config", ".claude", ".codex", ".gnupg", ".docker", ".aws", ".sia")))
 # gh 的位置按 BASE_PATH 查找，不写死；找不到时实例里没有 gh，git 也就取不到 GitHub 凭据。
 GH_BIN = shutil.which("gh", path=BASE_PATH)
 
@@ -291,6 +307,8 @@ class Instance:
     # 读不读钥匙串（#22）。内核存着 Claude Code 的专用长期登录时为 False：钥匙串目录、钥匙串服务、
     # gh 的登录配置一概不放行（标着 "keychain" 的放行项都去掉），实例里也就没有 GitHub 登录。
     keychain: bool = True
+    # Linux：内核配置 sandbox_read 里列的只读目录（编译工具、Node）。macOS 上不看它。
+    read: tuple[Path, ...] = ()
 
     @property
     def codex_home(self) -> Path:
@@ -412,7 +430,99 @@ def _codex_rules(inst: Instance) -> list[str]:
     ]
 
 
+def _covers(a: Path, b: Path) -> bool:
+    return a == b or a in b.parents
+
+
+def checked_read(value, sia_home: Path) -> tuple[Path, ...]:
+    """内核配置 sandbox_read：Linux 的实例另外读得到的目录或文件。写得不对抛 ConfigError。"""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(x, str) and x for x in value):
+        raise ConfigError("SIA 没有启动：内核配置里的 sandbox_read 要写成一串绝对路径，例如 [\"/opt/node\"]。")
+    out = []
+    for text in value:
+        p = Path(text)
+        if not p.is_absolute() or str(p) != text or os.path.realpath(p) != text or not p.exists():
+            raise ConfigError(f"SIA 没有启动：内核配置 sandbox_read 里的 {text} 要是存在的、规整的绝对路径"
+                              "（不经过符号链接，不含 ..）。")
+        home_like = any(_covers(p, Path(x)) for x in (HOME, sia_home, KERNEL_CODE_DIR))
+        if home_like or _covers(sia_home, p) or any(_covers(Path(x), p) or _covers(p, Path(x)) for x in NEVER_READ):
+            raise ConfigError(f"SIA 没有启动：内核配置 sandbox_read 里不许写 {text}：它是（或者含着）主目录、"
+                              "SIA 的主目录、登录或系统运行时的位置，智能体不许读。")
+        out.append(p)
+    return tuple(out)
+
+
+def python_roots() -> list[Path]:
+    """内核自己的 Python 装在系统目录之外时，要挂进沙箱的目录。"""
+    out = []
+    for text in (sys.prefix, sys.base_prefix):
+        p = Path(os.path.realpath(text))
+        if any(_covers(Path(x), p) for x in LINUX_SYSTEM) or p in out:
+            continue
+        if any(_covers(p, x) for x in (HOME, KERNEL_CODE_DIR)):
+            raise ConfigError(f"SIA 没有启动：它用的 Python 装在 {p}，把这里给智能体看会连主目录一起给出去。"
+                              "请用系统自带的 python3 运行 SIA。")
+        out.append(p)
+    return out
+
+
+def bwrap_base(system: tuple[str, ...] = LINUX_SYSTEM, etc: tuple[str, ...] = LINUX_ETC) -> list[str]:
+    """Linux 沙箱共用的那一半：什么都不共享（含网络、进程号），只读的系统目录，空的 /tmp。"""
+    args = ["--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+    for d in system:
+        if os.path.islink(d):
+            args += ["--symlink", os.readlink(d), d]
+        elif os.path.isdir(d):
+            args += ["--ro-bind", d, d]
+    for name in etc:
+        if os.path.exists(f"/etc/{name}"):
+            args += ["--ro-bind", f"/etc/{name}", f"/etc/{name}"]
+    return args
+
+
+def require_bwrap() -> None:
+    if not os.access(BWRAP, os.X_OK):
+        raise ConfigError(f"SIA 没有启动：找不到沙箱程序 {BWRAP}。智能体只在沙箱里运行，请先装好 bubblewrap。")
+
+
+def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (), cwd: Path | None = None) -> list[str]:
+    """Linux：这个实例的 bwrap 命令。挂载按先后：只读的现场在前，可写的区在后，不然可写的会被盖成只读。"""
+    _check_layout(inst, protected)
+    require_bwrap()
+    args = bwrap_base()
+    for p in (*python_roots(), PLUGIN_COPY, *inst.read):
+        args += ["--ro-bind", str(p), str(p)]
+    args += ["--ro-bind", str(inst.attempt_dir), str(inst.attempt_dir),
+             "--bind", str(inst.state_dir), str(inst.state_dir)]
+    if not _covers(inst.state_dir, inst.write_zone):
+        if inst.write_zone.is_symlink():
+            raise ValueError(f"写入区是一个符号链接：{inst.write_zone}")
+        args += ["--bind", str(inst.write_zone), str(inst.write_zone)]
+    return [BWRAP, *args, "--chdir", str(cwd or inst.write_zone), "--", *argv]
+
+
+def _linux_env(inst: Instance) -> dict[str, str]:
+    """Linux 的环境：没有代理（沙箱里没有网络），没有 gh 的登录。"""
+    tools = [str(d) for p in inst.read for d in ((p,) if p.name == "bin" else (p / "bin",)) if d.is_dir()]
+    return {
+        "HOME": str(inst.home),
+        "TMPDIR": str(inst.tmp) + "/",
+        "PATH": ":".join([str(inst.bin), *tools, LINUX_PATH]),
+        "USER": os.environ.get("USER", HOME.name),
+        "LOGNAME": os.environ.get("USER", HOME.name),
+        "SHELL": "/bin/bash",
+        "LANG": "C.UTF-8",
+        "GIT_TERMINAL_PROMPT": "0",
+        **({"CODEX_HOME": str(inst.codex_home)} if inst.program == "codex" else {}),
+    }
+
+
 def build_env(inst: Instance) -> dict[str, str]:
+    if SYSTEM == "linux":
+        return _linux_env(inst)
     return {
         "HOME": str(inst.home),
         "TMPDIR": str(inst.tmp) + "/",
@@ -467,12 +577,12 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session
     _check_layout(inst, protected)
     keep = []
     if keep_session:
-        sid = _checked_session_id(keep_session)
+        sid = checked_session_id(keep_session)
         projects = inst.home / ".claude/projects"
         if projects.is_dir() and not any(p.is_symlink() for p in (inst.home, projects.parent, projects)):
             keep = [p for d in projects.iterdir() if d.is_dir() and not d.is_symlink()
                     for p in (d / f"{sid}.jsonl", d / sid) if p.exists() or p.is_symlink()]
-        keep += _codex_session_files(inst, sid)
+        keep += _codex_session_files(inst, sid) + _opencode_sessions(inst)
     if keep:
         _remove_all_but(inst.state_dir, keep)
     elif inst.state_dir.exists():
@@ -480,14 +590,14 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session
     inst.tmp.mkdir(parents=True, exist_ok=True)
     inst.bin.mkdir(exist_ok=True)
     for name in PYTHON_NAMES:
-        (inst.bin / name).symlink_to(PYTHON)
+        (inst.bin / name).symlink_to(os.path.realpath(PYTHON) if SYSTEM == "linux" else PYTHON)
     (inst.home / "Library").mkdir(parents=True)
     # 钥匙串的查找路径取自 HOME，所以把真实钥匙串目录接进假主目录（只读放行见清单）。
     if inst.keychain:
         (inst.home / "Library/Keychains").symlink_to(HOME / "Library/Keychains")
     (inst.home / ".claude").mkdir(exist_ok=True)
     (inst.home / ".claude/settings.json").write_text("{}\n")
-    (inst.home / ".gitconfig").write_text(GITCONFIG)
+    (inst.home / ".gitconfig").write_text("" if SYSTEM == "linux" else GITCONFIG)
     if inst.program == "codex":
         _prepare_codex_home(inst)
 
@@ -503,6 +613,16 @@ def _codex_session_files(inst: Instance, sid: str) -> list[Path]:
         if sessions.is_dir() and not sessions.is_symlink() else []
     keep += [p for p in home.glob("state*.sqlite*") if p.is_file() and not p.is_symlink()]
     return keep
+
+
+def _opencode_sessions(inst: Instance) -> list[Path]:
+    """续 OpenCode 会话时只保留它放会话的那个目录；设置、插件、缓存在别处，照样清掉。"""
+    if inst.program != "opencode":
+        return []
+    chain = [inst.home]
+    for name in (".local", "share", "opencode"):
+        chain.append(chain[-1] / name)
+    return [chain[-1]] if all(p.is_dir() and not p.is_symlink() for p in chain) else []
 
 
 def _prepare_codex_home(inst: Instance) -> None:
@@ -557,11 +677,21 @@ def codex_argv(inst: Instance, prompt: str, resume_session: str | None = None) -
             "-s", "danger-full-access", "-c", 'approval_policy="never"',
             "-m", CODEX_MODELS[inst.role], "-C", str(inst.write_zone)]
     if resume_session:
-        return [str(CODEX_BINARY), "exec", *opts, "resume", _checked_session_id(resume_session), prompt]
+        return [str(CODEX_BINARY), "exec", *opts, "resume", checked_session_id(resume_session), prompt]
     return [str(CODEX_BINARY), "exec", *opts, prompt]
 
 
-def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()) -> list[str]:
+def require_supported_system() -> None:
+    if SYSTEM not in ("darwin", "linux"):
+        raise ConfigError(f"SIA 还不能在这个系统上跑（{SYSTEM}）")
+
+
+def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (),
+                   cwd: Path | None = None) -> list[str]:
+    """cwd：在沙箱里的当前目录，只有 Linux 用得上（macOS 上由起进程时的 cwd 定）；不写就是写入区。"""
+    require_supported_system()
+    if SYSTEM == "linux":
+        return bwrap_argv(inst, argv, protected, cwd)
     return ["/usr/bin/sandbox-exec", "-p", build_profile(inst, protected), *argv]
 
 
@@ -571,10 +701,32 @@ def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] =
     if not inst.home.exists():
         prepare_state(inst, protected)
     return subprocess.run(
-        sandboxed_argv(inst, argv, protected), env=build_env(inst),
+        sandboxed_argv(inst, argv, protected, cwd), env=build_env(inst),
         cwd=str(cwd or inst.write_zone), stdin=subprocess.DEVNULL, capture_output=True, text=True,
         timeout=timeout,
     )
+
+
+# ---------------------------------------------------------------- 远程检查连出去的那一下（ADR-0030 第 5 节）
+
+SSH = "/usr/bin/ssh"
+
+
+def ssh_argv(host: str, command: str) -> list[str]:
+    """host 只能是 ~/.ssh/config 里的别名（candidate_checks.remote_checks 查过）。不问口令、主机指纹必须认得、什么都不转发。"""
+    options = ("BatchMode=yes", "StrictHostKeyChecking=yes", "ConnectTimeout=15", "ServerAliveInterval=15",
+               "ServerAliveCountMax=4", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes",
+               "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none")
+    return [SSH, "-T", *(x for o in options for x in ("-o", o)), "--", host, command]
+
+
+def start_ssh(host: str, command: str) -> subprocess.Popen:
+    """在沙箱外起 ssh：用的是用户的登录，所以只有内核自己写死的命令能到这里。环境从零写。"""
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(HOME), "LANG": "C.UTF-8"}
+    if os.environ.get("SSH_AUTH_SOCK"):
+        env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
+    return subprocess.Popen(ssh_argv(host, command), env=env, cwd="/", bufsize=0, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
 
 
 def usd_arg(amount) -> str:
@@ -582,9 +734,12 @@ def usd_arg(amount) -> str:
     return format(Decimal(str(amount)), "f")
 
 
-def _checked_session_id(s: str) -> str:
-    """会话编号只接受 UUID 格式（它会进命令行和文件名），否则拒绝。"""
-    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", s):
+SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|ses_[0-9A-Za-z]{8,64}")
+
+
+def checked_session_id(s: str) -> str:
+    """会话编号只接受 UUID 格式，或 OpenCode 的 ses_…（它会进命令行和文件名），否则拒绝。"""
+    if not SESSION_ID.fullmatch(s):
         raise ValueError(f"会话编号格式不对：{s!r}")
     return s
 
@@ -610,7 +765,7 @@ def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float,
         "--strict-mcp-config",
         "--add-dir", str(inst.attempt_dir),
         *(a for d in PLUGIN_DIRS for a in ("--plugin-dir", str(d))),
-        *(("--resume", _checked_session_id(resume_session)) if resume_session else ()),
+        *(("--resume", checked_session_id(resume_session)) if resume_session else ()),
     ]
 
 

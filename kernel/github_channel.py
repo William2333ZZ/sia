@@ -4,7 +4,9 @@
 接口碰 issue、标签、PR；日后换成内核的 GitHub 窄通道（ADR-0009，任务单 #19）时，只换
 这个文件里的实现，调用方不变。
 
-两种实现：
+三种实现：
+- local：不连 GitHub 的机器用（ADR-0030）：单、PR 存在内核存储里的一个 JSON 文件，仓库是旁边的裸仓库。
+  和 fake 是同一份代码，只是没有测试用的"让下一次失败"，存储坏了会停下来说。开单用 `sia order add`；
 - fake：假的 GitHub，issue 和 PR 存在内核存储里的一个 JSON 文件（kernel/state/fake-github.json），
   SIA 的智能体和编排方案都写不到那里。测试和"不花钱"的演练用它。
   假 GitHub 的 git 仓库是同一目录下的 fake-github.git（裸仓库），发布分支推到那里。
@@ -102,6 +104,8 @@ def _fallible(op: str):
 
 
 class FakeGitHub:
+    REPO = "fake-github.git"
+
     def __init__(self, store: Path) -> None:
         self.store = store
 
@@ -224,7 +228,7 @@ class FakeGitHub:
         return str(self._repo()), ()
 
     def _repo(self) -> Path:
-        repo = self.store.with_name("fake-github.git")
+        repo = self.store.with_name(self.REPO)
         if not (repo / "HEAD").exists():
             repo.mkdir(parents=True, exist_ok=True)
             _git(repo, "init", "-q", "--bare")
@@ -303,6 +307,27 @@ class FakeGitHub:
         p = subprocess.run(["git", "--git-dir", str(self._repo()), "rev-parse", "-q", "--verify", f"refs/heads/{name}"],
                            capture_output=True, text=True)
         return p.stdout.strip() or None
+
+
+class LocalGitHub(FakeGitHub):
+    """本地队列：和假 GitHub 同一份存法，不演练失败；存储读不了就停下，不当成空的。"""
+    REPO = "local.git"
+
+    def _load(self) -> dict:
+        try:
+            data = super()._load()
+            good = isinstance(data["next"], int) and isinstance(data["issues"], dict) and isinstance(data["prs"], dict)
+        except (OSError, ValueError, KeyError, TypeError):
+            good = False
+        if not good:
+            raise ConfigError(f"本地队列的记录 {self.store} 坏了，内核没有动它。请从备份恢复，或人工修好再运行 SIA。")
+        return data
+
+    def _maybe_fail(self, op: str) -> None:
+        pass
+
+    def _write_fails(self, data: dict, op: str) -> None:
+        pass
 
 
 _FAKE_IDENTITY = {"GIT_AUTHOR_NAME": "fake-github", "GIT_AUTHOR_EMAIL": "fake-github@localhost",
@@ -515,7 +540,9 @@ def from_config(raw: dict, kernel_dir: Path) -> GitHubChannel:
     kind = gh.get("kind") if isinstance(gh, dict) else None
     if kind == "fake":
         return Retrying(FakeGitHub(kernel_dir / "state" / "fake-github.json"))
+    if kind == "local":
+        return LocalGitHub(kernel_dir / "state" / "local-queue.json")
     if kind == "gh":
         return Retrying(GhGitHub(gh.get("repo")))
     raise ConfigError("SIA 没有开始：内核配置里没有写 GitHub 通道（\"github\": {\"kind\": \"gh\", "
-                      "\"repo\": \"所有者/仓库\"}，测试用 {\"kind\": \"fake\"}）。")
+                      "\"repo\": \"所有者/仓库\"}，不连 GitHub 用 {\"kind\": \"local\"}，测试用 {\"kind\": \"fake\"}）。")

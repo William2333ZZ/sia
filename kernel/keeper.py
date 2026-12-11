@@ -651,7 +651,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     (ws / "review").mkdir(parents=True)
     write_materials(k, cfg, s, facts, seen, ws / "materials")
     inst = launcher.Instance(launcher.KEEPER, Path(os.path.realpath(ws)), Path(os.path.realpath(state)),
-                             agents.INSTANCE_PROGRAM[adapter.name], None, k.keychain)
+                             agents.INSTANCE_PROGRAM[adapter.name], None, k.keychain, k.sandbox_read)
     launcher.prepare_state(inst, (k.kernel_dir,))
     a = {"id": round_id, "kind": KIND, "agent_pgid": None, "log_dir": str(k.runs_dir / KIND / round_id)}
     started = time.monotonic()
