@@ -371,8 +371,9 @@ class KernelLine(Resume):
         self.assertEqual((a["status"], a["resumes"]), ("stopped", 0))
         self.assertIn("Kernel Line", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))
 
-    def test_nothing_is_resumed_while_the_guard_says_stopped_nor_what_was_running_when_it_stopped(self):
+    def test_nothing_is_resumed_while_the_guard_says_stopped(self):
         # 第八轮审查：被 `guard stop` 结束的 Run 没有 stop_requested 事件，看起来和“内核进程意外退出”一样。
+        # 现在它在记下的那一刻就记成 guard（人停的），见 tests/test_self_resume.GuardStop。
         self.stopped_run("crash")
         guard = self.home.kernel / "guard"
         guard.mkdir()
@@ -384,17 +385,12 @@ class KernelLine(Resume):
         self.serve(expect=3)
         self.assertEqual(self.rounds(), [], "“已停”标记在：不起实例")
         self.assertEqual(self.home.attempts()[0]["status"], "stopped")
-        # 人运行了 guard resume（标记撤了，留下停机的时刻）：停机之前开工的这次 Run 仍然算人停的。
+        # 人运行了 guard resume：这次 Run 是在停机之前、因为内核进程没了而停下的，记下时就是 crash，不是看护停的。
+        # 现在内核自己接着做，看护 Agent 照样不插手（ADR-0033：停法在记下的那一刻定，不比开工时刻）。
         (guard / "last-stop.json").write_text((guard / "stopped").read_text())
         (guard / "stopped").unlink()
-        self.assertIn("决定方叫停的", keeper.check(k, cfg, act("resume", "a-0001")))
-        self.assertEqual(keeper.look(k, cfg).resumable, ())
-        # 停机时刻在它开工之前的（很久以前停过一次机）：不影响，内核自己接着做。
-        (guard / "last-stop.json").write_text(json.dumps({"at": "2001-01-01T00:00:00+00:00"}))
         self.assertIn("内核会自己接着做", keeper.check(k, cfg, act("resume", "a-0001")))
-        for junk in ("{坏的", "[1]", json.dumps({"at": 7}), json.dumps({"at": "不是时间"})):
-            (guard / "last-stop.json").write_text(junk)   # 读不懂的记录：按“刚停过”算，不续
-            self.assertIn("决定方叫停的", keeper.check(k, cfg, act("resume", "a-0001")), junk)
+        self.assertEqual(keeper.look(k, cfg).resumable, ())
 
     def test_an_item_on_the_kernel_line_is_never_closed(self):
         issue = {"number": 7, "state": "open", "state_reason": None, "closed_at": None, "labels": ["bug"]}

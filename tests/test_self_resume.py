@@ -123,34 +123,87 @@ class Crash(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.run_()["status"], "succeeded")
 
-    def test_a_run_that_had_started_before_a_hard_stop_waits_for_a_person(self):
-        self.interrupted("crash")
-        guard = self.home.kernel / "guard"
-        guard.mkdir()
-        now = datetime.now().astimezone().isoformat(timespec="seconds")
-        (guard / "stopped").write_text(json.dumps({"at": now, "by": "guard stop"}))
-        self.serve(expect=3)
-        self.assertEqual(self.run_()["status"], "stopped")
-        self.assertEqual(self.causes(), [])
-        self.assertIn("决定方叫停的", self.status())
-        # A hard stop long before it started does not count.
-        (guard / "stopped").unlink()
-        (guard / "last-stop.json").write_text(json.dumps({"at": "2001-01-01T00:00:00+00:00"}))
-        self.serve()
-        self.assertEqual(self.run_()["status"], "succeeded")
-
-    def test_a_run_that_had_stopped_before_a_later_sia_stop_waits_for_a_person(self):
-        # `sia stop` names only the Runs still running; its mark (kernel/service/stopped, ADR-0031) holds the rest.
+    def test_a_run_that_had_crashed_before_a_later_sia_stop_still_carries_on_by_itself(self):
+        # A stop is a person's when it happens while the person stops SIA: `sia stop` names the Runs still running.
+        # This one had stopped already; the stop did not end it.
         self.interrupted("crash")
         r = self.home.sia("stop")
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertEqual((self.run_()["status"], self.run_().get("stop_kind")), ("stopped", "crash"))
         self.assertEqual(self.home.events("stop_requested"), [], "it was no longer running when the stop came")
+        self.serve()
+        self.assertEqual(self.run_()["status"], "succeeded")
+        self.assertEqual(self.causes(), [("crash", 1)])
+
+
+class GuardStop(Case):
+    """`guard stop` (ADR-0023) writes guard/stopped, waits up to 10 s for its own lock, then SIGTERMs the dispatcher
+    and every supervisor, and SIGKILLs what is left 5 s later. Whatever it ends is a person's stop, whenever the Run
+    started: decided when the stop is recorded, from the mark being there (ADR-0033)."""
+
+    def guard(self) -> Path:
+        d = self.home.kernel / "guard"
+        d.mkdir(exist_ok=True)
+        return d
+
+    def halt(self) -> str:
+        at = datetime.now().astimezone().isoformat(timespec="seconds")
+        (self.guard() / "stopped").write_text(json.dumps({"at": at, "by": "guard stop"}))
+        return at
+
+    def guard_resume(self, at: str) -> None:
+        time.sleep(1.1)  # guard times have one-second resolution
+        resumed = datetime.now().astimezone().isoformat(timespec="seconds")
+        (self.guard() / "last-stop.json").write_text(json.dumps({"at": at, "resumed_at": resumed}))
+        (self.guard() / "stopped").unlink()
+
+    def started_inside_the_window(self, sig: int) -> str:
+        """A Run the running dispatcher starts after the mark, then ended by the guard with sig."""
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=2)
+        proc = self.home.background("serve")
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.home.wait_for(lambda: (self.home.kernel / "state").exists())
+        time.sleep(2)
+        at = self.halt()
+        time.sleep(1.1)  # the guard waits for its own lock; the dispatcher keeps going
+        self.approve(1)
+        self.home.wait_for(lambda: len(self.home.events("call_started")) >= 1)
+        worker = self.run_()["supervisor_pid"]
+        for pid in (proc.pid, worker):
+            os.kill(pid, sig)
+        proc.communicate(timeout=60)
+        self.home.wait_for(lambda: gone(worker))
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
+        return at
+
+    def test_a_run_started_after_the_mark_and_ended_by_sigterm_waits_for_a_person(self):
+        at = self.started_inside_the_window(signal.SIGTERM)
+        self.assertEqual((self.run_()["status"], self.run_().get("stop_kind")), ("stopped", "guard"))
+        self.guard_resume(at)
+        self.serve(expect=3)
+        self.assertEqual(self.run_()["status"], "stopped")
+        self.assertEqual(self.home.events("self_resumed"), [])
+        self.assertIn("看护程序紧急停机", self.status())
+
+    def test_a_run_the_guard_had_to_kill_outright_waits_for_a_person_even_if_recorded_after_guard_resume(self):
+        at = self.started_inside_the_window(signal.SIGKILL)
+        self.assertEqual(self.run_()["status"], "running", "nobody has recorded the stop yet")
+        self.guard_resume(at)
+        self.serve(expect=3)
+        self.assertEqual((self.run_()["status"], self.run_().get("stop_kind")), ("stopped", "guard"))
+        self.assertEqual(self.home.events("self_resumed"), [])
+        r = self.home.sia("resume", "1", timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.run_()["status"], "succeeded")
+
+    def test_nothing_carries_on_by_itself_while_the_mark_is_there(self):
+        self.interrupted("crash")
+        self.status()  # recorded before the guard stopped anything: a crash
+        at = self.halt()
         self.serve(expect=3)
         self.assertEqual(self.causes(), [])
-        self.assertIn("决定方叫停的", self.status())
-        # `sia service install` lifts the mark: SIA is to keep running from then on.
-        (self.home.kernel / "service" / "stopped").unlink()
+        self.assertIn("看护程序处于“已停”状态", self.status())
+        self.guard_resume(at)
         self.serve()
         self.assertEqual(self.run_()["status"], "succeeded")
         self.assertEqual(self.causes(), [("crash", 1)])
@@ -298,6 +351,7 @@ class Decide(unittest.TestCase):
             (run(stop_kind="github", project={"name": "front"}), {"github": {"project:front": True}}, ("now", "github")),
             (run(stop_kind="crash", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})},
              ("later", "crash")),  # a dispatch gate holds its program (ADR-0021)
+            (run(stop_kind="crash"), {"halted": True}, ("later", "crash")),  # nothing while the guard's mark is there
         ]
         for a, now, want in rows:
             with self.subTest(a=a, now=now):
@@ -313,6 +367,7 @@ class Decide(unittest.TestCase):
             (run(stop_kind="service", reason=STOPPED_REASON), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"rolled_back": frozenset({"a-0001"})}, ("person", "guard")),
+            (run(stop_kind="guard", reason=STOPPED_REASON), {}, ("person", "guard")),  # `guard stop` ended it
             (run(reason="SIA 的内核进程意外退出"), {}, ("person", "other")),  # stopped before stops were marked
             (run(reason="这次改动碰了核心文件，要由另一家程序来做核心复审"), {}, ("person", "other")),
             (run(stop_kind="crash"), {"settings": Settings(enabled=False)}, ("person", "crash")),
@@ -374,15 +429,15 @@ class EventLog(unittest.TestCase):
         self.add("attempt_started", "a-0002", "2026-12-11T10:00:00+08:00")
         self.add("stop_requested", "a-0001", "2026-12-11T10:05:00+08:00")
         self.add("stop_requested", None, "2026-12-11T10:05:00+08:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002"], 0), ({"a-0001"}, set()))
+        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002"]), ({"a-0001"}, set()))
         self.add("attempt_resumed", "a-0001", "2026-12-11T11:00:00+08:00")
         self.add("guard_rolled_back", None, "2026-12-11T11:30:00+08:00")
         self.add("attempt_started", "a-0003", "2026-12-11T12:00:00+08:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002", "a-0003"], 0),
+        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002", "a-0003"]),
                          (set(), {"a-0001", "a-0002"}))
-        # A hard stop at 10:30 holds what had started by then and was not started again.
-        hard = datetime.fromisoformat("2026-12-11T10:30:00+08:00").timestamp()
-        self.assertEqual(self.history.stopped_by(["a-0001", "a-0002", "a-0003"], hard)[0], {"a-0002"})
+        # By the order of the events, not their times: a clock that went back changes nothing.
+        self.add("attempt_resumed", "a-0002", "2001-01-01T00:00:00+00:00")
+        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002", "a-0003"]), (set(), {"a-0001"}))
         # A half-written last line waits for the next read.
         with open(self.log, "a") as f:
             f.write('{"time": "2026-12-11T12:01:00+08:00", "event": "stop_requested", "attempt": "a-0003"')
@@ -390,6 +445,32 @@ class EventLog(unittest.TestCase):
         with open(self.log, "a") as f:
             f.write("}\n")
         self.assertEqual(self.history.read().person, {"a-0003"})
+
+
+class EndedByGuard(unittest.TestCase):
+    """Decided when the stop is recorded: the guard's mark is there, or the record predates the last `guard resume`."""
+
+    def test_the_mark_or_a_record_from_before_guard_resume(self):
+        d = Path(tempfile.mkdtemp(prefix="sia-guard-"))
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        k = SimpleNamespace(kernel_dir=d, state_dir=d / "state")
+        (d / "guard").mkdir()
+        k.state_dir.mkdir()
+        record = k.state_dir / "a-0001.json"
+        record.write_text("{}")
+        a = {"id": "a-0001"}
+        self.assertFalse(resuming.ended_by_guard(k, a), "never stopped by the guard")
+        (d / "guard" / "stopped").write_text("{}")
+        self.assertTrue(resuming.ended_by_guard(k, a), "the mark is there")
+        (d / "guard" / "stopped").unlink()
+        last = d / "guard" / "last-stop.json"
+        for resumed, want in ((record.stat().st_mtime + 60, True), (record.stat().st_mtime - 60, False)):
+            text = datetime.fromtimestamp(resumed).astimezone().isoformat(timespec="seconds")
+            last.write_text(json.dumps({"at": "2001-01-01T00:00:00+00:00", "resumed_at": text}))
+            self.assertEqual(resuming.ended_by_guard(k, a), want, text)
+        for junk in ("{坏的", "[1]", json.dumps({"resumed_at": 7})):
+            last.write_text(junk)  # unreadable: counts as just now, a person decides
+            self.assertTrue(resuming.ended_by_guard(k, a), junk)
 
 
 if __name__ == "__main__":

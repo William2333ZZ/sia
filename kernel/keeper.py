@@ -359,7 +359,7 @@ def _facts(k, busy=()) -> dict:
     attempts = k._attempts()
     asked = {i.get("attempt") for i in items}
     return {"attempts": attempts, "items": items, "asked": asked, "verdicts": resuming.verdicts(k, attempts, asked),
-            "taken": set(busy) | _resume_requests(k), "halted": resuming.stop_marks(k)[0]}
+            "taken": set(busy) | _resume_requests(k), "halted": resuming.guard_halted(k)}
 
 
 def look(k, cfg, busy=(), facts: dict | None = None, orders=()) -> Look:

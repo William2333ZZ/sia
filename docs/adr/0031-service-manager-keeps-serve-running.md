@@ -4,7 +4,7 @@ Status: proposed (2026-12-11). Code: `kernel/service.py`, `sia service install|u
 
 Amended by ADR-0033: SIGTERM is no longer handled like `sia stop`. A Run it stops is marked `service` and carries
 on by itself at the next start. `sia service uninstall` therefore stops the job's Runs through `Kernel.stop`
-first, so they wait for a person as before; the `sia stop` mark also holds Runs that started before it.
+first, so they wait for a person as before.
 
 ## Context
 

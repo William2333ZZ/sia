@@ -7,7 +7,7 @@ github); Runs waiting for a plan window, a seat or a login keep their own loops 
 ADR-0027 and #22, and `decide` only says so. The keeper (ADR-0026) and `sia status` take their reasons from it.
 
 Below `decide` sits everything that is not the decision: reading the facts it needs (the event log, the
-deliberate-stop marks, whether GitHub answers) and writing down an automatic resume (one entry in the Run record, one event).
+guard's mark, whether GitHub answers) and writing down an automatic resume (one entry in the Run record, one event).
 What stopped a Run is written at the moment it stops, as the record's `stop_kind`: the code that stops it is the
 only code that knows.
 """
@@ -43,11 +43,11 @@ CAUSE_PLAIN = {
     "service": "派活进程被系统结束（服务重启、关机）",
     "github": "GitHub 连不上",
 }
-PERSON_PLAIN = ("它是决定方叫停的（`sia stop`、`guard stop`，或在 `sia serve` 的终端里按 Ctrl-C），"
+PERSON_PLAIN = ("它是决定方叫停的（`sia stop`，或在 `sia serve` 的终端里按 Ctrl-C、关掉终端），"
                 "由人决定要不要接着做：`sia resume` 或 `sia abandon`")
+GUARD_PLAIN = "看护程序紧急停机（`guard stop`）时结束了它，由人决定要不要接着做：`sia resume` 或 `sia abandon`"
 # The same GitHub probe is not repeated for this long (seconds); a failed one is tried again after it.
 PROBE_SECONDS = 30
-NEVER = float("-inf")
 
 
 # ====================================================================== settings (kernel config "self_resume")
@@ -100,8 +100,9 @@ class Now:
     closed: frozenset = frozenset()          # programs a dispatch gate holds (ADR-0021)
     asked: frozenset = frozenset()           # Runs with open decision-maker items
     holding: frozenset = frozenset()         # Kernel Line Runs held for an approval or the guard (ADR-0023)
-    person: frozenset = frozenset()          # Runs a person stopped: `sia stop` after they last started, or a hard stop
+    person: frozenset = frozenset()          # Runs a person stopped with `sia stop` after they last started
     rolled_back: frozenset = frozenset()     # Runs that had started when the guard last rolled the Kernel back
+    halted: bool = False                     # the guard's "stopped" mark is there (`guard stop`, ADR-0023)
     github: Mapping[str, bool] = field(default_factory=dict)  # probe_key -> did GitHub answer a probe just now
 
 
@@ -135,6 +136,8 @@ def decide(a: dict, now: Now) -> Verdict:
     kind = a.get("stop_kind") or ""
     if kind in WAITS:  # the dispatcher's own loops carry these on, as before ADR-0033
         return Verdict("later", kind, CAUSE_PLAIN[kind])
+    if kind == "guard":
+        return Verdict("person", "guard", GUARD_PLAIN)
     if rid in now.person or (kind != "service" and str(a.get("reason", "")).startswith(PERSON_STOP)):
         return Verdict("person", "person", PERSON_PLAIN)
     if rid in now.rolled_back:
@@ -144,6 +147,8 @@ def decide(a: dict, now: Now) -> Verdict:
     plain, s = CAUSE_PLAIN[kind], now.settings
     if not s.enabled:
         return Verdict("person", kind, f"{plain}；自动续做关着（内核配置 self_resume.enabled 是 false），等你 `sia resume`")
+    if now.halted:
+        return Verdict("later", kind, f"{plain}；看护程序处于“已停”状态（有人紧急停过机），撤掉之前不自己接着做")
     held = sorted(p for p in (a.get("programs") or {}).values() if p in now.closed)
     if held:
         return Verdict("later", kind, f"{plain}；{agents.plain(held[0])} 现在暂停派活，开闸后接着做")
@@ -185,23 +190,31 @@ def when(text) -> float:
         return float("inf")
 
 
-def stop_marks(k) -> tuple[bool, float]:
-    """(is the guard's "stopped" mark there, when the last deliberate stop was; 0 if never).
+def guard_halted(k) -> bool:
+    """Is the guard's "stopped" mark there? `guard stop`, and `sia stop` with the guard installed, leave it;
+    `guard resume` removes it (ADR-0023)."""
+    return (k.kernel_dir / "guard" / "stopped").exists()
 
-    `sia stop` always leaves kernel/service/stopped (ADR-0031; `sia service install` lifts it). `guard stop`, and
-    `sia stop` with the guard installed, leave guard/stopped (ADR-0023); `guard resume` removes it and keeps the time
-    in last-stop.json. Read here by path: kernel/service.py stays outside the Kernel Line's trusted base."""
-    d = k.kernel_dir / "guard"
-    halted, at = (d / "stopped").exists(), 0.0
-    for f in (d / "stopped", d / "last-stop.json", k.kernel_dir / "service" / "stopped"):
-        try:
-            data = json.loads(f.read_text(encoding="utf-8"))
-        except OSError:
-            continue
-        except ValueError:
-            data = None
-        at = max(at, when(data.get("at") if isinstance(data, dict) else None))
-    return halted, at
+
+def ended_by_guard(k, a: dict) -> bool:
+    """Did the guard's hard stop end this Run? Asked when the Kernel records the Run as stopped (supervisor._finish),
+    so the answer is a fact of that moment, not a comparison of when the Run started: yes while the mark is there.
+    Also yes when the guard had to kill the Run's processes outright and nobody recorded the stop before
+    `guard resume`: then the Run's record was last written before that resume, because nothing writes a Run's record
+    while the guard holds everything stopped. An unreadable resume time counts as "just now" (a person decides)."""
+    if guard_halted(k):
+        return True
+    try:
+        text = (k.kernel_dir / "guard" / "last-stop.json").read_text(encoding="utf-8")
+        written = (k.state_dir / f"{a['id']}.json").stat().st_mtime
+    except OSError:
+        return False
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    resumed = when(data.get("resumed_at") if isinstance(data, dict) else None)
+    return written <= resumed + 1  # guard times have one-second resolution
 
 
 class History:
@@ -216,9 +229,9 @@ class History:
 
     def _reset(self) -> None:
         self.offset = 0
-        self.started: dict[str, float] = {}      # Run -> when it last started or resumed
+        self.started: set[str] = set()           # Runs that have started at least once
         self.person: set[str] = set()            # a person stopped it (`sia stop`) after it last started
-        self.rolled_back_at = 0.0                # the guard's last rollback
+        self.rolled: set[str] = set()            # the guard rolled the Kernel back after it last started
         self.told: set[tuple[str, int]] = set()  # (Run, resumes) already handed to a person
 
     def read(self) -> History:
@@ -247,22 +260,20 @@ class History:
     def _take(self, e: dict) -> None:
         kind, rid = e.get("event"), e.get("attempt")
         if kind in ("attempt_started", "attempt_resumed") and rid:
-            self.started[rid] = when(e.get("time"))
+            self.started.add(rid)
             self.person.discard(rid)
+            self.rolled.discard(rid)
         elif kind == "stop_requested" and rid:
             self.person.add(rid)
         elif kind == "guard_rolled_back":
-            self.rolled_back_at = max(self.rolled_back_at, when(e.get("time")))
+            self.rolled |= self.started
         elif kind == "self_resume_gave_up" and rid:
             self.told.add((rid, e.get("resumes")))
 
-    def stopped_by(self, runs, hard_stop_at: float) -> tuple[set[str], set[str]]:
-        """(stopped by a person, started before the last rollback) among these Runs. A Run that last started at or
-        before the last deliberate stop (`sia stop`, `guard stop`) counts as stopped by a person: `sia stop` names
-        only the Runs still running, `guard stop` names none, and a Run either one killed looks like a crash."""
-        person = {r for r in runs if r in self.person or (hard_stop_at and self.started.get(r, NEVER) <= hard_stop_at)}
-        rolled = {r for r in runs if self.rolled_back_at and self.started.get(r, NEVER) <= self.rolled_back_at}
-        return person, rolled
+    def stopped_by(self, runs) -> tuple[set[str], set[str]]:
+        """(named by a `sia stop` after they last started, started before the last rollback) among these Runs.
+        Both by the order of the events, not their times."""
+        return self.person & set(runs), self.rolled & set(runs)
 
 
 def _paused(attempts) -> list[dict]:
@@ -271,10 +282,10 @@ def _paused(attempts) -> list[dict]:
 
 def _now(k, history: History, paused: list[dict], asked, can_start: bool, closed, github) -> Now:
     s, _ = settings(workflow_host._raw_config(k))
-    person, rolled = history.read().stopped_by([a["id"] for a in paused], stop_marks(k)[1])
+    person, rolled = history.read().stopped_by([a["id"] for a in paused])
     holding = {a["id"] for a in paused if a["status"] == "waiting" and kernel_flow.holding(k, a)}
     return Now(time.time(), s, can_start, frozenset(closed), frozenset(asked), frozenset(holding),
-               frozenset(person), frozenset(rolled), dict(github))
+               frozenset(person), frozenset(rolled), guard_halted(k), dict(github))
 
 
 def verdicts(k, attempts: list[dict], asked) -> dict[str, Verdict]:
@@ -380,7 +391,7 @@ def status_line(k) -> str:
         return ("自动续做关着（内核配置 self_resume.enabled 是 false）：内核进程意外退出、被系统结束、"
                 "GitHub 连不上而停下的 Run，都等你 `sia resume`。")
     attempts = k._attempts()
-    mine = [a for a in attempts if a.get("status") == "stopped" and a.get("stop_kind") in COUNTED]
+    mine = [a for a in attempts if a.get("status") == "stopped" and a.get("stop_kind") in (*COUNTED, "guard")]
     if not mine:
         return ""
     try:

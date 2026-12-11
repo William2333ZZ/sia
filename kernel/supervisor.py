@@ -180,6 +180,9 @@ class Kernel:
         owner = os.getpid() if (not final and status not in PENDING) else None
         if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self._stopped_by_service():
             a["stop_kind"] = "service"  # 系统结束了派活进程（服务重启、关机），不是人叫停：会自己接着做（ADR-0033）
+        if status == "stopped" and a.get("stop_kind") not in resuming.WAITS and resuming.ended_by_guard(self, a):
+            # The guard's hard stop ended it, whenever it started: a person's stop, decided now (ADR-0033).
+            a["stop_kind"] = "guard"
         a.update(status=status, reason=reason, supervisor_pid=owner, agent_pgid=None)
         self._save(a)
         kind = "attempt_paused" if status in PENDING else ("attempt_ended" if final else "segment_ended")
