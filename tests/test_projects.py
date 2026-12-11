@@ -111,6 +111,15 @@ class Registry(Case):
             self.assertNotEqual(r.returncode, 0, args)
         self.assertNotIn("projects", json.loads((self.home.kernel / "config.json").read_text()))
 
+    def test_a_bad_branch_is_refused_for_what_is_wrong_with_it(self):
+        self.home.setup({}, parallel=2)
+        for branch, said in (("sia/x", "不能以 sia/ 开头"), ("-x", "不是一个能用的分支名"), ("a..b", "不是一个能用的分支名")):
+            r = self.home.sia("project", "add", "front", "a/b", "--check", "x", f"--branch={branch}")
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn(said, r.stdout, branch)
+            if branch != "sia/x":
+                self.assertNotIn("sia/", r.stdout, branch)
+
     def test_an_item_for_an_unregistered_project_is_not_dispatched(self):
         self.home.setup({1: impl_writes({"app.txt": "hi\n"})}, parallel=2)
         self.file_for("nobody")

@@ -104,8 +104,11 @@ def registry(raw: dict) -> tuple[dict[str, Project], str]:
         if not isinstance(p, dict) or not isinstance(p.get("repo"), str) or not REPO_RE.fullmatch(p["repo"]):
             return {}, f"项目 {name} 的 repo 要写成 \"所有者/仓库\""
         branch = p.get("branch", "main")
-        if not _branch_ok(branch):
+        if isinstance(branch, str) and branch.lower().startswith(BRANCH_PREFIX):
             return {}, f"项目 {name} 的 branch 不合格（不能以 {BRANCH_PREFIX} 开头，那是 SIA 交付用的分支）"
+        if not _branch_ok(branch):
+            return {}, (f"项目 {name} 的 branch {brief(repr(branch), 60)} 不是一个能用的分支名（每一段以字母、数字或下划线开头，"
+                        "不能是 HEAD，不能以 . 或 .lock 结尾，不能含 ..）")
         if not _check_ok(p.get("check")):
             return {}, f"项目 {name} 的 check 要写成命令的参数列表，例如 [\"npm\", \"test\"]"
         if p.get("queue", "sia") not in ("sia", "own"):
