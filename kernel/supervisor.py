@@ -997,7 +997,7 @@ class Kernel:
                                **({"tokens": result.tokens} if result.tokens else {}),
                                **({"quota": result.quota} if result.quota else {}),
                                "seconds": round(seconds, 2), "max_budget_usd": str(budget),
-                               "model": result.model or (launcher.CODEX_MODELS.get(role, "")
+                               "model": result.model or ((launcher.codex_model_for(role) if role in launcher.CODEX_MODELS else "")
                                                          if program == "codex" else ""),
                                "session": result.session_id,
                                "session_total_usd": None if result.session_total_usd is None
