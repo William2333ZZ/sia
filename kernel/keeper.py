@@ -1246,12 +1246,9 @@ def waiting_orders(k, items: list[dict], issues: list[dict]) -> list[Order]:
         if issue["state"] != "open" or str(n) in decided:
             continue
         item = drafts.get(n)
-        if item is not None:
-            person = order_problem(item) or _draft_problem(item, issue, rec or {})
-        elif set(issue.get("labels") or ()) & set(RUN_MADE) or n in filed or rec is not None:
+        if item is None and (set(issue.get("labels") or ()) & set(RUN_MADE) or n in filed or rec is not None):
             continue
-        else:
-            person = _placed_problem(issue)
+        person = person_only(issue, item, rec)
         out.append(Order(n, issue["title"], issue["body"], item_digest(issue), item["number"] if item else None,
                          person))
         if len(out) == MAX_ORDERS:
@@ -1265,6 +1262,14 @@ TOO_LONG = f"太长：超过看护 Agent 能看到的 {ORDER_SHOWN} 字，内核
 def order_text(title, body) -> str:
     """有人直接开的单递给看护 Agent 的那一段：标题和正文。多长、筛什么、递什么，都按这一段。"""
     return f"{title}\n\n{body}"
+
+
+def person_only(issue: dict, item: dict | None, rec: dict | None) -> str:
+    """这张单此刻为什么只能由人定（空串表示可以交给看护 Agent 判）。递进去之前判一次，照判定办之前对着重新取到的
+    那一份再判一次：标签、正文在这中间变了的，一样拦下（ADR-0032）。item：选活的草稿在待办里的那一项。"""
+    if item is not None:
+        return order_problem(item) or _draft_problem(item, issue, rec or {})
+    return _placed_problem(issue)
 
 
 def _placed_problem(issue: dict) -> str:
@@ -1399,7 +1404,10 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
         item = next((i for i in (dm.open_items() if dm is not None else []) if i["number"] == o.item), None)
         if item is None:
             return verdict, why or f"决定方待办第 {o.item} 项已经有人答过了，内核没有动它", "skipped"
-    if verdict != "person" and item_digest(issue) != o.digest:
+    person = person_only(issue, item, rec) if verdict != "person" else ""
+    if person:
+        verdict, of, why = "person", None, f"只能由人定（照办之前又看了一遍）：{person}"
+    elif verdict != "person" and item_digest(issue) != o.digest:
         verdict, of, why = "person", None, "判定之后，它的标题、正文或指向项目的标签被改过：照现在的内容由人定"
     text = verdict_comment(o, verdict, of, why, p, round_id)
     if verdict == "approve" and item is None:  # 看护 Agent 的理由不写进锁定的正文：动手方照正文做

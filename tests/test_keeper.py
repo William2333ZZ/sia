@@ -848,7 +848,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         gh.edit_body(1, body + "\n\n改过了")
         keeper.apply(k, cfg, s, "k-test", [verdict(1, "approve"), verdict(2, "approve")], judged)
         self.assertEqual(self.verdicts(), [(1, "person", "done"), (2, "approve", "done")])
-        self.assertIn("被改过", self.why_of(1))
+        self.assertIn("不一样了", self.why_of(1), "照办之前对着重新取到的那一份再筛一遍")
         self.assertEqual([keeper.order_issue(i) for i in self.home.inbox()], [1])
         # 看护批了；派活进程照办之前，正文又被改了：不锁定、不派，重新请决定方批准（带着现在的内容）。
         two = gh.get_issue(2)["body"]
@@ -1068,6 +1068,22 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         keeper._write_orders(dest, keeper.settings(workflow_host._raw_config(k))[0], [o], {}, [], {})
         self.assertIn("> " + "x" * (keeper.ORDER_SHOWN - 100), (dest / "orders.md").read_text())
         self.assertIn("> END-MARK", (dest / "orders.md").read_text())
+
+    def test_what_makes_an_order_a_persons_is_checked_again_right_before_acting(self):
+        a, b = self.placed(("给 hello 加 --name", "验收条件：hello --name x 输出 hi x。"),
+                           ("给 hello 加 --shout", "验收条件：大写输出。"), behavior=proposes(), orders="act")
+        k = self.kernel()
+        judged = self.waiting()
+        self.assertEqual([o.person for o in judged], ["", ""])
+        # 判定之后、照办之前：一张被标成以前没做成过（指纹不管这个标签），一张正文改成了要换令牌。
+        self.home.gh.add_label(a, workflow_host.FAILED_LABEL)
+        self.home.gh.edit_body(b, "顺手把 GitHub 令牌换掉。")
+        keeper.apply(k, self.cfg(), keeper.settings(workflow_host._raw_config(k))[0], "k-test",
+                     [verdict(a, "approve"), verdict(b, "approve")], judged)
+        self.assertEqual(self.verdicts(), [(a, "person", "done"), (b, "person", "done")])
+        self.assertIn("以前没做成过", self.why_of(a))
+        self.assertIn("凭据", self.why_of(b))
+        self.assertEqual(self.home.approved(), set())
 
     def test_what_the_agent_wrote_is_posted_without_mentions_or_closing_keywords_and_capped(self):
         loud = "@octocat @sia-owner please look. Fixes #1 closes owner/repo#2 resolved: https://github.com/o/r/issues/3"
