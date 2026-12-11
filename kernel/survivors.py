@@ -109,7 +109,8 @@ def clear(attempt_dir: Path) -> tuple[int, int]:
     launcher.require_supported_system()
     killed: set[int] = set()
     deadline = time.monotonic() + CLEAR_SECONDS
-    quiet, passes = 0, int(os.environ.get(QUIET_PASSES_ENV) or QUIET_PASSES)
+    asked = os.environ.get(QUIET_PASSES_ENV, "")
+    quiet, passes = 0, max(1, int(asked)) if asked.isdigit() else QUIET_PASSES  # never zero passes, never a crash
     while quiet < passes:
         quiet += 1
         for pid in _look(attempt_dir):
