@@ -182,7 +182,7 @@ def _role_brief(name: str, item: dict | None = None) -> str:
 
 # 远程检查（#668，ADR-0030）：任务单里单独一行“远程检查：<名字>”才给动手方加说明；这段话不进 PROTOCOL（decide_golden 不变）。
 REMOTE_CHECK_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
-REMOTE_CHECK_LINE = re.compile(r"^\s*远程检查[:：]\s*(\S+)\s*$", re.M)
+REMOTE_CHECK_LINE = re.compile(r"^[^\S\n]*远程检查[:：][^\S\n]*(\S+)[^\S\n]*$", re.M)
 
 
 def _remote_check_names(item: dict | None) -> list[str]:

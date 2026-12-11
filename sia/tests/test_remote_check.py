@@ -28,6 +28,16 @@ def answer(result, ok=True, output="日志"):
             "data": {"check": "mac-full", "result": result, "summary": "s", "output": output} if ok else {}}
 
 
+class NamesDoNotCrossLines(unittest.TestCase):
+    def test_empty_name_does_not_take_next_line(self):
+        for body in ("远程检查：\nlinux-smoke\n", "远程检查：  \n\nlinux-smoke", "远程检查:\r\nlinux-smoke"):
+            self.assertEqual(workflow._remote_check_names({"body": body}), [], body)
+
+    def test_same_line_name_still_found(self):
+        self.assertEqual(workflow._remote_check_names({"body": "x\n  远程检查： linux-smoke \n远程检查:mac-full"}),
+                         ["linux-smoke", "mac-full"])
+
+
 class Request(unittest.TestCase):
     def test_request_goes_to_kernel(self):
         self.assertEqual(decide(ASK)["kernel"], {"op": "remote_check", "step": "remote-check", "check": "mac-full"})
