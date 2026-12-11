@@ -34,7 +34,7 @@ sia lines check my-line.json
 拿到什么、交出什么。常用的几个：
 
 - `implement`：把需求做成改动（拿到需求，交出成果）。
-- `review`：独立审查成果（拿到成果，交出成果和审查结论）。是审查站，必须写 `reject_to` 和 `max_reworks`（见第三节）。
+- `review`：独立审查成果（拿到成果，交出成果和审查结论）。是审查站；做成 Line 包时必须写 `reject_to` 和 `max_reworks`（见第三节）。
 - `check`、`install`：由内核做的检查和换上新版本，不写在 `nodes` 里，写在最后的 `after` 里。
 - `requirement-clarify`、`solution-design`、`delivery-summary`：定需求、写方案、汇总交付。
 
@@ -65,14 +65,14 @@ sia lines check my-line.json
 
 ## 三、定审查和退回
 
-审查站（`review` 这类引用审查类 Station 的站）审不过时，要退回到它上游的某一站重做，所以每个审查站都必须写这两样，缺一不可（Line 包在入口就按这个检查，缺了会被拒，退出码 2）：
+审查站（`review` 这类引用审查类 Station 的站）审不过时，要退回到它上游的某一站重做，所以 Line 包里的每个审查站都必须写这两样，缺一不可（Line 包在入口就按这个检查，缺了会被拒，退出码 2；默认 Line 和 `sia/definitions/` 里的定义可以省略 `reject_to`）。注意 `sia lines check` 查不出“审查站没写 reject_to”，`check` 通过不等于 Line 包入口会收，交包前自己对一遍：
 
 - `reject_to`：退回到哪一站（写那一站的 `id`，必须是它上游的站）；
 - `max_reworks`：最多退几次（至少 1）。超过就按不通过收尾。
 
 只有审查站能写这两样。审的和做的不能是同一个 Station。
 
-常见的写错（`check` 都会指出来）：
+常见的写错（前三条 `check` 会指出来，最后一条只有 Line 包入口才拒）：
 
 ```text
 写了 reject_to 没写 max_reworks     → “写了退回目标但没写最多退几次”
