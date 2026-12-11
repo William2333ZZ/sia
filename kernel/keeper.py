@@ -838,13 +838,18 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
 
     # 现在的状况：`sia status` 的开头，加最近十来次 Run（全部历史太长，也用不上）。里面有实例和工作项写的字：整份当引用。
     # Kernel Line 的 Run 整段不递：等批准的那一段里有指纹和批准的命令，那是给批准人看的。
+    # 选活 Run 的细节也不递：里面摘着它提的草稿的原话，只能由人定的单的正文不进看护的任何材料（ADR-0032）。
     head, *runs = k.status()[1].split("\n## 第 ")
-    hidden = {a["number"]: a["id"] for a in attempts if on_kernel_line(a)}
+    hidden = {a["number"]: f"- 改 Kernel 的 Run：{KERNEL_LINE_ONLY_PEOPLE}，细节不递给你。" for a in attempts
+              if on_kernel_line(a)}
+    hidden.update({a["number"]: "- 选活 Run：它提的 Order 要你判的在 orders.md 里，细节不在这里重复。" for a in attempts
+                   if a.get("kind") == picking.KIND and a["number"] not in hidden})
+    ids = {a["number"]: a["id"] for a in attempts}
 
     def shown(section: str) -> str:
         m = re.match(r"(\d+) 次", section)
         n = int(m.group(1)) if m else None
-        return section if n not in hidden else f"{n} 次尝试（{hidden[n]}）\n- 改 Kernel 的 Run：{KERNEL_LINE_ONLY_PEOPLE}，细节不递给你。"
+        return section if n not in hidden else f"{n} 次尝试（{ids[n]}）\n{hidden[n]}"
     runs = [shown(x) for x in runs]
     (dest / "status.md").write_text("\n".join(["# SIA 现在的状况（`sia status` 的原文）", "", UNTRUSTED, "",
                                                *quoted("\n## 第 ".join([head, *runs[-12:]]), 20000)]) + "\n")
@@ -965,8 +970,9 @@ def _write_orders(dest: Path, s: Settings, orders, known: dict, items: list[dict
             lines += [f"这一张不用你判：只能由人定——{o.person}。内核会把它交给人，你写什么都不改。", ""]
             continue
         item = drafts.get(o.item) if o.item is not None else None
-        # 递全文：比 ORDER_SHOWN 长的单前面已经判成只能由人定，这里不会截断。
-        lines += [*quoted(item.get("content", "") if item else order_text(o.title, o.body), ORDER_SHOWN), ""]
+        # 递全文，而且是内核筛查的那一份（order_drafts.normal）：比 ORDER_SHOWN 长的单已经判成只能由人定，不会截断。
+        text = item.get("content", "") if item else order_text(o.title, o.body)
+        lines += [*quoted(order_drafts.normal(text), ORDER_SHOWN), ""]
         note = picking._own_note(by_id.get(item.get("attempt")) or {}) if item else ""
         if note:
             lines += [f"选活那一轮（{item.get('attempt')}）自己的说明：", "", *quoted(note, OWN_NOTE_SHOWN), ""]
@@ -1200,7 +1206,7 @@ def _draft_problem(item: dict, issue: dict, rec: dict) -> str:
     """选活提出的这张单此刻在 GitHub 上的样子（issue），为什么不能由看护 Agent 判；能判返回空串。
     待办里筛查过的是哪一份，判定、锁定的就得是哪一份：标题和整份正文逐字对。"""
     n = issue["number"]
-    if len(str(item.get("content", ""))) > ORDER_SHOWN:
+    if len(order_drafts.normal(item.get("content", ""))) > ORDER_SHOWN:  # 按递给它的那一份数
         return TOO_LONG
     if _project_of(issue.get("labels"), rec) is not None:
         return f"#{n} 是外部项目的工作项（ADR-0025），项目的事都留给人"
@@ -1209,6 +1215,8 @@ def _draft_problem(item: dict, issue: dict, rec: dict) -> str:
     if screened_body(item.get("content", ""), n, issue["title"]) != issue["body"]:  # 标题和整份正文，逐字
         return (f"#{n} 在 GitHub 上的标题或正文，和待办里内核筛查过的那一份不一样了"
                 "（批准后锁定的是 GitHub 上的那一份）")
+    if order_drafts.disguise(issue["title"]):
+        return f"#{n} 的标题{order_drafts.disguise(issue['title'])}"
     return order_problem({"content": issue["body"]})  # GitHub 上的这一份本身也过一遍筛查
 
 
@@ -1285,9 +1293,10 @@ def _placed_problem(issue: dict) -> str:
     title, body = str(issue.get("title") or ""), str(issue.get("body") or "")
     if not title.strip() or not body.strip():
         return "标题或正文是空的：内核读不出它要做什么"
-    if len(order_text(title, body)) > ORDER_SHOWN or len((title + body).encode()) > order_drafts.MAX_DRAFT_BYTES:
+    if len(order_drafts.normal(order_text(title, body))) > ORDER_SHOWN \
+            or len((title + body).encode()) > order_drafts.MAX_DRAFT_BYTES:
         return TOO_LONG
-    kinds = order_drafts.screen(f"{title}\n{body}")
+    kinds = order_drafts.screen(order_text(title, body))  # 标题和正文连在一起筛，伪装的文字也在这里拦下
     return f"内核按内容判定它涉及：{'、'.join(kinds)}" if kinds else ""
 
 
@@ -1307,7 +1316,7 @@ def known_orders(k, issues: list[dict], attempts: list[dict]) -> dict[int, tuple
 
 
 def _title_key(title) -> str:
-    return " ".join(str(title).split()).casefold()
+    return " ".join(order_drafts.normal(title).split())
 
 
 @dataclass

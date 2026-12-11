@@ -73,6 +73,36 @@ Two Agents already approve things.
    their own approval flow), external project Orders (`project:*` label or lock record), Orders that failed
    before (`sia-failed`), empty or oversized ones, and drafts whose GitHub text differs from what was
    screened. The Agent sees these listed as "not yours to judge", without their body.
+
+   One normalisation, `order_drafts.normal`, runs before anything reads an Order: CRLF becomes LF,
+   format and control characters other than newline and tab are dropped, then NFKC and casefold. The
+   screen matches on that text with whitespace runs collapsed, so a term cannot hide in a line break or
+   in the seam between title and body, and it also tries the text with spaces between CJK characters
+   removed. The Agent is shown that same normalised text. Each Chinese term in the list also matches its
+   Traditional spelling (`order_drafts.TRADITIONAL`). Disguise is a reason by itself
+   (`order_drafts.disguise`): text with any invisible format or control character (zero-width space,
+   direction marks, a carriage return inside a word), or a word that mixes Latin with Cyrillic or Greek
+   letters, is person-only.
+
+   **The word list is a backstop, not the guarantee.** It cannot catch paraphrase: "shred and unlink
+   every file under ~/sia-home" or "make the repo readable by everyone" pass the screen. The policy asks
+   the Agent to give `person` for such Orders, but that is judgement, not enforcement. What actually
+   bounds an approved Order is structural, and holds whatever the Order says:
+   - **What the Run can reach.** Instances run sandboxed: they cannot write the Kernel store or code, cannot
+     list the home or the Kernel, and cannot read the user's Claude directory
+     (`tests.test_isolation.T.test_kernel_store_and_code_cannot_be_modified`,
+     `tests.test_isolation.T.test_cannot_list_home_or_kernel`,
+     `tests.test_isolation.T.test_user_claude_dir_unreadable`).
+   - **The Kernel's protected paths.** A candidate that touches a Kernel file is handed back and, if it
+     still does, rejected; Kernel paths are never published from a version tree
+     (`tests.test_landing_rules.KernelFilesAreHandedBack.test_touching_a_kernel_file_is_handed_back_and_fixed`,
+     `tests.test_landing_rules.KernelFilesAreHandedBack.test_still_touching_after_the_hand_back_is_rejected`,
+     `tests.test_publish.KernelPathsStayTheKernels.test_kernel_paths_in_a_version_tree_are_never_published`).
+   - **Review and checks before install.** Nothing is installed without a passing review of exactly that
+     candidate, and a merged tree that fails its checks is not installed
+     (`tests.test_orchestration.CompletionNeedsReview.test_changes_without_review_are_not_accepted_as_done`,
+     `tests.test_reviewed_is_installed.Reviewed.test_a_candidate_the_reviewer_did_not_see_is_not_installed`,
+     `tests.test_parallel.MergedChecksFail.test_merged_tree_that_fails_its_checks_is_not_installed`).
 7. **Fail closed.** If the instance errors, times out, or writes something that does not parse, every Order
    handed in that round becomes `person`, with the reason, and is not handed in again. A round stopped by a
    person settles nothing; its Orders come back next round. If GitHub cannot be read, no Orders are handed in.

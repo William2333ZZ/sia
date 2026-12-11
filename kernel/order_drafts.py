@@ -7,12 +7,18 @@
 内核变更、放宽上限或权限、凭据、对外发布、删数据；看护 Agent 批准 Order 之后（ADR-0032）又加了两类：
 钱或账号、仓库可见性。内核按单子里的文字判，不看单子怎么说自己；
 宁可多拦（多拦只是多让人看一眼），名单只在这一处。
+
+判之前文字先过一遍 normal()（全角转半角、大小写统一、去掉看不见的字符），看护 Agent 读到的也是这一份；
+词表里的中文词连繁体一起认。文字本身像在伪装（有看不见的格式或控制字符、一个词里混着拉丁字母和西里尔或希腊字母）
+就直接算要人批。词表只是最后一道兜底：换个说法（"shred and unlink every file"）它认不出，真正的保证在结构上
+（ADR-0032）。
 """
 
 from __future__ import annotations
 
 import json
 import re
+import unicodedata
 
 from kernel import ownership
 from kernel.records import brief
@@ -107,7 +113,7 @@ def _word(*words: str) -> str:
 # 归内核的目录（名单在 kernel/ownership.py）：写成路径才算，`sia/tests/` 这样的不算。
 _KERNEL_PATHS = "|".join(rf"(?<![\w./-]){re.escape(d)}" for d in ownership.KERNEL_DIRS)
 
-SENSITIVE = (
+_SENSITIVE = (
     ("内核", rf"内核|kernel|防砖化|受保护|叫停|总控|版本库|换版本|{_KERNEL_PATHS}|docs/adr/0\d\d\d"),
     ("上限或权限", r"上限|限额|额度|配额|限制|权限|放行|白名单|提权|授权|沙箱|超时|并行数|工位数|"
                   r"limit|quota|budget|permission|allowlist|whitelist|sandbox|timeout|parallel_attempts|"
@@ -123,6 +129,23 @@ SENSITIVE = (
                  r"account|sign[ -]?up|" + _word("pay", "paid", "usd", "cost")),
     ("仓库可见性", r"公开|私有|可见性|开源|visibility|open[ -]?source|" + _word("public", "private")),
 )
+
+# 词表里中文词的繁体写法：每个简体字换成 [简繁]（"删除" 也认 "刪除"，"账号" 也认 "帳號"、"賬號"）。
+TRADITIONAL = {"内": "內", "砖": "磚", "护": "護", "总": "總", "库": "庫", "换": "換", "额": "額", "权": "權",
+               "单": "單", "时": "時", "并": "並併", "数": "數", "凭": "憑", "据": "據", "证": "證", "录": "錄",
+               "钥": "鑰", "码": "碼", "书": "書", "发": "發", "布": "佈", "对": "對", "线": "線", "传": "傳",
+               "邮": "郵", "远": "遠", "仓": "倉", "删": "刪", "销": "銷", "毁": "毀燬", "钱": "錢", "费": "費",
+               "购": "購", "买": "買", "订": "訂", "阅": "閱", "价": "價", "账": "賬帳", "号": "號", "户": "戶戸",
+               "开": "開", "见": "見"}
+
+
+def _with_traditional(pattern: str) -> str:
+    return "".join(f"[{c}{TRADITIONAL[c]}]" if c in TRADITIONAL else c for c in pattern)
+
+
+SENSITIVE = tuple((kind, _with_traditional(pattern)) for kind, pattern in _SENSITIVE)
+DISGUISE = "看起来在伪装的文字"
+_MIXED = {"CYRILLIC", "GREEK"}
 INFERRED = "有推断出来、还没人确认的回答"
 
 
@@ -140,7 +163,7 @@ def sensitive_hits(order: dict) -> list[dict]:
     """sensitive 的每一类命中在哪：{"category", "word", "sentence"}（每类取第一处）。攒样本，以后再收窄词表。"""
     from kernel.records import sentence_around
     skip = {"out_of_scope"} | ({"raw_request"} if order.get(SOURCE_FIELD) == SOURCE else set())
-    text = "\n".join(t for key, v in order.items() if key not in skip for t in _texts(v))
+    text = normal("\n".join(t for key, v in order.items() if key not in skip for t in _texts(v)))
     out = []
     for kind, pattern in SENSITIVE:
         m = re.search(pattern, text, re.IGNORECASE)
@@ -163,5 +186,37 @@ def sensitive(order: dict) -> list[str]:
 
 
 def screen(text: str) -> list[str]:
-    """一段文字涉及哪些必须由人批准的类别（大白话）。有人直接开的单（不是草稿）按标题和正文整段判。"""
-    return [kind for kind, pattern in SENSITIVE if re.search(pattern, text, re.IGNORECASE)]
+    """一段文字涉及哪些必须由人批准的类别（大白话）。有人直接开的单（不是草稿）按标题和正文整段判。
+    先规范化（normal），连续的空白算一个空格、中文字之间的空白不算（词藏不进换行、标题和正文的接缝里）；
+    文字本身像在伪装的，加一类 DISGUISE。"""
+    t = _seamless(normal(text))
+    squeezed = re.sub(r"(?<=[^\x00-\x7f]) (?=[^\x00-\x7f])", "", t)
+    kinds = [kind for kind, pattern in SENSITIVE
+             if re.search(pattern, t, re.IGNORECASE) or re.search(pattern, squeezed, re.IGNORECASE)]
+    return kinds + ([DISGUISE] if disguise(text) else [])
+
+
+def normal(text) -> str:
+    """单子文字的唯一一种规范化（ADR-0032）：Windows 换行当普通换行，去掉看不见的格式和控制字符（留下换行和制表符），
+    NFKC（全角转半角等），大小写统一（casefold）。内核筛查的、看护 Agent 读到的，都是这一份。"""
+    t = str(text).replace("\r\n", "\n")
+    t = "".join(c for c in t if c in "\n\t" or unicodedata.category(c)[0] != "C")
+    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", t).casefold())
+
+
+def _seamless(text: str) -> str:
+    return re.sub(r"\s+", " ", text)
+
+
+def disguise(text) -> str:
+    """文字为什么看起来在伪装（大白话）；不像返回空串。看不见的格式或控制字符（零宽空格、方向控制、词中间的回车……），
+    或者一个词里混着拉丁字母和西里尔、希腊字母（用长得像的字母躲词表）。正常写的单不会这样。"""
+    t = str(text).replace("\r\n", "\n")
+    hidden = sorted({f"U+{ord(c):04X}" for c in t if c not in "\n\t" and unicodedata.category(c)[0] == "C"})
+    if hidden:
+        return f"里面有看不见的格式或控制字符（{'、'.join(hidden[:5])}）"
+    for word in re.findall(r"\w+", unicodedata.normalize("NFKC", t)):
+        scripts = {unicodedata.name(c, "?").split(" ")[0] for c in word if c.isalpha()}
+        if "LATIN" in scripts and scripts & _MIXED:
+            return f"有一个词混用了拉丁字母和西里尔或希腊字母（{brief(word, 40)}）"
+    return ""
