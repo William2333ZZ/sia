@@ -17,7 +17,8 @@ RULE_13_PHRASES = (
     "pstack", "interrogate", "没跑过的不写",
     "关于仓库现状的说法", "运行版本（../impl）",
     "实测1", "命令：", "输出：", "说明：", "只留了相关的行", "见实测N",
-    "没有核对", "写明出自哪份材料", "不当成自己核对过的事实",
+    "没有核对", "内核递进来的 planning 材料（第 3 条、第 12 条）里的记载",
+    "写明出自哪份材料", "不当成自己核对过的事实",
     "复现不出来", "就不提这张单",
     "交之前把每条“实测”的命令重跑一遍",
     "运行版本只读", "不写进 ../impl", "/vendor/pstack",
@@ -59,6 +60,14 @@ class Rule13InPlace(unittest.TestCase):
         for phrase in RULE_13_PHRASES:
             changed = text.replace(rule13(text), rule13(text).replace(phrase, ""), 1)
             self.assertTrue(rule13_problems(changed), phrase)
+
+    def test_kernel_side_sources_include_rule_12_materials(self):
+        # #756：可引的材料不只第 3 条的五份，还有第 12 条另递的两份
+        rule = rule13(picking_text())
+        self.assertNotIn("材料（第 3 条）里的记载", rule)
+        narrowed = picking_text().replace("（第 3 条、第 12 条）里的记载", "（第 3 条）里的记载", 1)
+        self.assertIn("第 13 条里读不到：内核递进来的 planning 材料（第 3 条、第 12 条）里的记载",
+                      rule13_problems(narrowed))
 
     def test_blank_line_between_rule_12_and_13(self):
         text = picking_text()
