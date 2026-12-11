@@ -1229,7 +1229,8 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
         mine = [r for r in (_rows(box, "added.json") or [])
                 if isinstance(r["id"], str) and r["id"].startswith(tuple(m + "." for m in mods))
                 and kernel_line._PLAIN_PATH.fullmatch(r["id"]) and len(r["id"]) <= 200]
-        added_count = len(mine)
+        just = tuple("sia_added_" + Path(r).stem + "." for r in added_tests if r in boxed_tests)
+        added_count = sum(1 for r in mine if r["id"].startswith(just))  # 只数这次新加的，以前装着的也跑但不算
         bad = sorted(r["id"] for r in mine if r["status"] != "ok")
         if code != 0 or bad or not mine:
             why = ("没通过的有 " + "、".join(bad[:5])) if bad else ("一项都没跑出来" if not mine else "检查命令没有正常结束")
