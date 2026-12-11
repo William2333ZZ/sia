@@ -1285,6 +1285,10 @@ class Kernel:
             plan_usage.save(self.kernel_dir, pprog, reading)
         if self.gateway and self.gateway.hit and not result.ok and kind in ("finished", "quota"):
             kind, result = "quota", dataclasses.replace(result, output=self.gateway.hit_text)
+        said = self.gateway.refusal() if self.gateway else None
+        if said and not result.ok and kind in ("finished", "time_limit"):
+            # 网关自己连着回 429（#715）：按这一家额度用完停下（不算失败）。恢复时间在这份读数里，停下的那一段照它等。
+            kind, reading, result = "quota", said, dataclasses.replace(result, output=self.gateway.hit_text)
         result = dataclasses.replace(result, tokens=tokens, quota={
             "before": {k: v for k, v in before.items() if k != "at"} if before else None,
             "after": reading} if reading else None)

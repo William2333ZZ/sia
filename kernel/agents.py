@@ -513,6 +513,41 @@ UPSTREAM_TIMEOUT_SECONDS = 600
 STOP_WAIT_SECONDS = 5
 AFTER_CAP_SECONDS = 5  # 到顶以后留给程序自己收尾的时间；OpenCode 遇到 429 会一直重试，不能等它
 KEEP_RUNS = 300
+# 网关自己说额度用完（#715）：连着 UPSTREAM_REFUSALS 次回 429、头尾隔了至少 UPSTREAM_SECONDS 秒、中间没有一次答应，
+# 就按这一家额度用完处理。偶尔一次限速、同时发出的几条一起被拒，凑不够这两条；真用完的，程序一直重试，很快凑够。
+UPSTREAM_REFUSALS = 3
+UPSTREAM_SECONDS = 10
+# 读不出恢复时间时等多久：和 Claude Code、Codex 撞限时一样先等一小时（supervisor.EXHAUSTED_HOURS），到点再试，还不行再记一次。
+UPSTREAM_RETRY = 3600
+# 读出来的恢复时间只信这个范围（最短, 最长）：太近的（限速常写几秒）按最短的等，免得停下、续做来回打转；一周以后的不信。
+UPSTREAM_WAIT = (300, 7 * 86400)
+REFUSAL_BODY = 16 * 1024  # 拒绝的正文只看开头这么多，只用来找时间，不留
+
+
+def reset_time(headers: dict, body: bytes, now: float) -> float | None:
+    """网关拒绝时说的恢复时间（时间戳）：看 Retry-After 头和正文里的时间，取最晚的；读不出、或者不在可信范围里是 None。
+    正文里认两种：带日期的时间（没写时区按 UTC），和名字里有 reset / retry 的数字（时间戳，或者还要等的秒数）。"""
+    found, epoch = [], datetime(1970, 1, 1)
+    after = str(headers.get("retry-after", "")).strip()
+    if re.fullmatch(r"\d{1,9}", after):
+        found.append(now + int(after))
+    elif after:
+        try:
+            found.append((datetime.strptime(after, "%a, %d %b %Y %H:%M:%S GMT") - epoch).total_seconds())
+        except ValueError:
+            pass
+    text = body.decode("utf-8", "replace")
+    for m in re.finditer(r"(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?)(?:\.\d+)?(?:Z|([+-])(\d\d):(\d\d))?", text):
+        try:
+            at = (datetime.fromisoformat(m.group(1)) - epoch).total_seconds()
+        except ValueError:
+            continue
+        ahead = (int(m.group(3)) * 3600 + int(m.group(4)) * 60) * (-1 if m.group(2) == "-" else 1) if m.group(2) else 0
+        found.append(at - ahead)
+    for m in re.finditer(r'(?i)"[^"]{0,40}(?:reset|retry)[^"]{0,40}"\s*:\s*"?(\d{1,13})(?:\.\d+)?"?[\s,}]', text):
+        n = int(m.group(1))
+        found.append(n / 1000 if n > 10**11 else n if n > 10**9 else now + n)
+    return max((t for t in found if now < t <= now + UPSTREAM_WAIT[1]), default=None)
 
 
 def read_key(path: Path) -> str:
@@ -698,6 +733,8 @@ class Gateway:
         self.ledger.used(run)  # 记录坏了在起程序之前就说
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "reasoning": 0}
         self.hit, self.hit_text, self.hit_at = "", "", 0.0
+        # 网关自己回 429（#715）：连着几次、从什么时候起、它说几时恢复；wait_until 不是 0 就是认定它额度用完了，不再转发
+        self.refused, self.refused_since, self.told, self.wait_until = 0, 0.0, 0.0, 0.0
         self.closed, self.server = False, None
         self._lock, self._idle = threading.Lock(), threading.Condition()
         self._busy, self._conns = 0, set()
@@ -708,7 +745,7 @@ class Gateway:
         """实例发来的请求头一个也不往上带（包括 Authorization）。"""
         if method != "POST" or target not in PATHS:
             return _refusal(403, "SIA 只转发 POST /responses 和 POST /chat/completions")
-        if self._over():
+        if self.wait_until or self._over():
             return _refusal(429, self.hit_text)
         headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "*/*",
                    "Accept-Encoding": "identity", "User-Agent": "sia"}
@@ -723,21 +760,51 @@ class Gateway:
             return _refusal(502, "模型网关的答复 SIA 不转（转去了别处，或者压缩过）")
         kind = got.get("content-type", "application/json").replace(self.key, "[key]")
         reader, scrub = _UsageReader("event-stream" in kind), _Scrub(self.key)
+        said = bytearray()
 
         def relay() -> Iterator[bytes]:
             for chunk in chunks:
                 reader.feed(chunk)
+                if status == 429 and len(said) < REFUSAL_BODY:
+                    said.extend(chunk[:REFUSAL_BODY])
                 yield scrub.feed(chunk)
             yield scrub.rest
 
         charged: list[int] = []
 
         def done() -> None:
-            if charged or status >= 300:  # 网关没答应的不算
+            if charged:
                 return
             charged.append(1)
-            self._charge(reader.end() or _estimate(len(body), reader.size))
+            self._heard(status, got, bytes(said))
+            if status < 300:  # 网关没答应的不算
+                self._charge(reader.end() or _estimate(len(body), reader.size))
         return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
+
+    def _heard(self, status: int, headers: dict, said: bytes) -> None:
+        """记下网关这一次答应没有（#715）。拒绝的正文只用来找恢复时间：不记、不留，说明里只写状态码和时间。"""
+        now = time.time()
+        with self._lock:
+            if status < 300:
+                self.refused, self.told = 0, 0.0
+            if status != 429 or self.hit or self.wait_until:
+                return
+            self.refused += 1
+            if self.refused == 1:
+                self.refused_since = time.monotonic()
+            self.told = max(self.told, reset_time(headers, said, now) or 0.0)
+            if self.refused < UPSTREAM_REFUSALS or time.monotonic() - self.refused_since < UPSTREAM_SECONDS:
+                return
+            self.wait_until = max(self.told, now + UPSTREAM_WAIT[0]) if self.told else now + UPSTREAM_RETRY
+            at = datetime.fromtimestamp(self.wait_until).astimezone().strftime("%m月%d日 %H:%M")
+            how = "恢复时间是按它说的算的" if self.told else f"它没说什么时候恢复，先等 {UPSTREAM_RETRY // 60} 分钟"
+            text = f"模型网关连着 {self.refused} 次回 HTTP 429（用量额度用完了，或者被限速），内核不再转发，到 {at} 再试（{how}）。"
+            self._mark("", text)  # hit 留空：那是词元上限的名字；这里只借它的说明和计时（cut）
+
+    def refusal(self) -> dict | None:
+        """认定网关额度用完时给总控的读数（和套餐读数一个样子，恢复时间在里面）；没有这回事是 None。"""
+        window = {"used_percent": 100.0, "resets_at": self.wait_until}
+        return {"resets_at": self.wait_until, "windows": {"网关额度": window}} if self.wait_until else None
 
     def _over(self) -> bool:
         with self._lock:
@@ -769,7 +836,7 @@ class Gateway:
 
     def cut(self) -> bool:
         """到顶有一会儿了，该结束这次调用了。"""
-        return bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS
+        return bool(self.hit or self.wait_until) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS
 
     # ---- 套接字这一头
 
