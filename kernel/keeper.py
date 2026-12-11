@@ -1244,7 +1244,7 @@ def _picking_note(k, item: dict) -> str:
     """提出这张草稿的选活那一轮自己的说明（picking._own_note），截到 OWN_NOTE_SHOWN。读不到就是空串。"""
     attempt = str(item.get("attempt") or "")
     try:
-        a = k._attempt(attempt) if re.fullmatch(r"a-[0-9]{1,9}", attempt) else {}
+        a = k.runs.get(attempt) if re.fullmatch(r"a-[0-9]{1,9}", attempt) else {}
     except (OSError, ValueError):
         a = {}
     return clean(picking._own_note(a), OWN_NOTE_SHOWN, lines=True)
