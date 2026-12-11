@@ -17,8 +17,9 @@
 - 选活提出、还没结束的工作项到了上限（max_open_items）就先不选，数量降下来自己恢复。
 - 连续几轮没有合格草稿、或选出的工作项连续没做成，就停下等人：这是派活闸（kernel/gates.py，ADR-0021）里的
   一道，`sia status` 和决定方的通知里怎么说、`sia unpause` 怎么恢复，都和别的闸一样。
-- 写了 goal_repo（主人的私有目标仓库）时：每轮另递 goal.md（那里的 GOAL.md）和 owner.md（只收主人账号写的话）；
-  needs_decision 每件另在那里建一张 question 单问主人；每轮收尾改写那里的一张 plan 单。读写不成都不耽误这一轮。
+- 写了 goal_repo（主人的私有目标仓库）时：每轮另递 goal.md（那里的 GOAL.md）和 owner.md（只收主人账号写的话），
+  这一轮读不成的那份递上一次读成时的、开头写明；needs_decision 每件另在那里建一张 question 单问主人；
+  每轮收尾改写那里的一张 plan 单。读写不成都不耽误这一轮。
 
 选活 Run 就是一次普通的 Run（尝试状态里 kind 为 "picking"、没有工作项）：占一个工位，走同一个总控，
 所以每 Run 的上限、套餐上限、叫停、登录与额度的处理都和别的 Run 一样。不一样的只有一处：
@@ -869,6 +870,8 @@ def _round_text(a: dict) -> str:
 # the picking Run's questions to the owner, plan holds its latest round, any other issue is the owner talking to it.
 # The Kernel's gh is logged in as the owner, so its own writes there carry the owner's name. Hence it never
 # comments there, and the title and body of a question or plan issue are never taken as the owner's words.
+# GitHub blips several times an hour: a round that cannot read there gets goal.md or owner.md as last made from a
+# successful read (state/goal-last-read.json), marked so, since the owner's last known priorities beat none.
 
 GOAL_FILE, GOAL_BRANCH = "GOAL.md", "main"
 QUESTION, PLAN = "question", "plan"
@@ -913,18 +916,50 @@ def _goal_call(fn) -> tuple[object, str]:
 
 
 def _write_goal(k, a: dict, repo: str) -> None:
-    """材料包里另放两份：goal.md（主人定的目标）、owner.md（主人在目标仓库说的话）。读不成的写明原因，这一轮照常。
+    """材料包里另放两份：goal.md（主人定的目标）、owner.md（主人在目标仓库说的话）。这一轮读不成的那份，
+    递上一次读成时的那一份并在开头写明；从没读成过就写明原因。这一轮照常。
     在派活进程里读：连不上不反复重试（同 desks.for_dispatch），下一轮再读。"""
     out = Path(a["workspace"]) / "review" / PLANNING_DIR
     desk = desks.goal(k, repo, retry=False)
     text, goal_problem = _goal_call(lambda: desk.gh.read_file(GOAL_FILE, GOAL_BRANCH))
     issues, list_problem = _goal_call(lambda: desk.gh.list_issues(state="all"))
-    (out / "goal.md").write_text(_goal_text(repo, text, goal_problem))
-    (out / "owner.md").write_text(_owner_text(repo, issues, list_problem))
+    made = {"goal.md": (_goal_text(repo, text, goal_problem), goal_problem),
+            "owner.md": (_owner_text(repo, issues, list_problem), list_problem)}
+    last = _last_read(k, repo, {name: body for name, (body, why) in made.items() if not why})
+    for name, (body, why) in made.items():
+        (out / name).write_text(_as_last_read(repo, why, last[name]) if why and name in last else body)
     problem = "；".join(f"{what}：{why}" for what, why in ((f"读 {GOAL_FILE}", goal_problem), ("读单", list_problem)) if why)
     a["picking"]["goal"] = {"repo": repo, "problem": problem}
     if problem:
         k.record.event("goal_repo_unreadable", a["id"], repo=repo, problem=problem)
+
+
+def _last_read(k, repo: str, fresh: dict[str, str]) -> dict[str, dict]:
+    """每份材料上一次从这个目标仓库读成时的全文：{文件名: {"at": 什么时候读的, "text": 全文}}。
+    fresh 是这一轮读成的，记下来顶替旧的；一份都没读成就不写。换了目标仓库，旧仓库的不算。"""
+    f = k.kernel_dir / "state" / "goal-last-read.json"
+
+    def load() -> dict:
+        try:
+            data = json.loads(f.read_text())
+            kept = data["files"] if str(data["repo"]).lower() == repo.lower() else {}
+            kept = {name: {"at": str(c["at"]), "text": str(c["text"])} for name, c in kept.items()}
+        except (OSError, ValueError, LookupError, TypeError, AttributeError):
+            kept = {}  # 没有、读不了或写坏了：当从没读成过
+        return {"repo": repo, "files": kept}
+
+    if not fresh:
+        return load()["files"]
+    with filelock.rewriting(f, load) as data:
+        at = now()
+        data["files"].update({name: {"at": at, "text": text} for name, text in fresh.items()})
+    return data["files"]
+
+
+def _as_last_read(repo: str, problem: str, last: dict) -> str:
+    """这一轮读不成时递的：上一次读成时递进去的原样，开头写明。它和当时一样只是递给选活 Run 的材料。"""
+    return (f"> 这一轮内核没能读到目标仓库 {repo}（{problem}）。下面是内核 {last['at']} 读成时递进来的那一份，"
+            f"原样照抄；那之后主人可能改过、又说过话。\n\n{last['text']}")
 
 
 def _goal_text(repo: str, text: str | None, problem: str) -> str:
@@ -935,7 +970,7 @@ def _goal_text(repo: str, text: str | None, problem: str) -> str:
         return f"# 主人定的目标\n\n{where}不存在。\n"
     if len(text) > GOAL_CHARS:
         text = text[:GOAL_CHARS] + "\n\n…（太长，内核截断）"
-    return f"# 主人定的目标\n\n下面是内核这一轮读到的{where}，原文照抄。\n\n---\n\n{text.rstrip()}\n"
+    return f"# 主人定的目标\n\n下面是内核读到的{where}，原文照抄。\n\n---\n\n{text.rstrip()}\n"
 
 
 def _quote(text: str) -> str:

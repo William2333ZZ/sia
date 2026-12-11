@@ -103,7 +103,7 @@
 | `planning/goal.md` | `GOAL.md` 原文（最多 2 万字）。读不到、或没有这个文件，都写明 |
 | `planning/owner.md` | 三段：主人开的单（开着的：标题、正文、主人的评论）；选活问主人的问题（`question`，关了的也列，只列主人的评论）；选活的打算（`plan`，只列主人的评论）。最后一行报“另有 N 张单、M 条评论不是主人的账号写的” |
 
-在派活进程里读，连不上不反复重试（同 `desks.for_dispatch`）。读不成不耽误这一轮：文件里写明；这一轮的记录（`picking.goal.problem`）、`sia status` 里那一轮的总结、事件 `goal_repo_unreadable` 里都有。
+在派活进程里读，连不上不反复重试（同 `desks.for_dispatch`）。读不成不耽误这一轮：哪一份读不成，就递上一次读成时的那一份，开头写明这一轮没读成、那一份是什么时候读的（Kernel 存储 `state/goal-last-read.json`，只在读成时写，换了目标仓库就不认）；从没读成过才只在文件里写明原因。读不成的原因在这一轮的记录（`picking.goal.problem`）、`sia status` 里那一轮的总结、事件 `goal_repo_unreadable` 里都有。
 
 **谁写的才算主人的话。** 只有仓库所有者那个账号（`goal_repo` 斜杠前那一段，不分大小写）写的单和评论算。别人写的不递进去，只报个数。Kernel 的 gh 登录的就是主人的账号，Kernel 自己写进去的东西也挂着主人的名字，所以：Kernel 在那里从不留评论；`question`、`plan` 单的标题和正文一律当成 Kernel 写的（转述选活 Run 的话），不算主人的话，单下面主人的评论才算。这一条按标签认，不按 Kernel 记下的编号认：建单之后、记下编号之前崩了，留下的那张单照样认得出。
 
