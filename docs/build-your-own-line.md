@@ -530,6 +530,7 @@ python3 <控制台仓库>/tools/serve.py <home> --port <port> --passcode-file <�
 | 键 | 意思 | 最小例子 |
 |---|---|---|
 | `kernel_line` | 让 SIA 改自己的 Kernel。默认关。字段：`enabled`、`approver`（`coordinator` / `shadow` / `checks`）、`publish`、`base_branch`、`branch_prefix`、`max_waiting`、`per_day`、`require_guard`、`checks_timeout_seconds`、`tests_start_within_seconds`、`core_tier`、`scope`、`core_trap`、`suite_names`。写错就当没开。Linux 上不能用 | `{"enabled": true}` |
+| `keeper` | 看护 Agent（ADR-0026）：定时起一个实例办例行事，内核核对后才办。默认关。字段：`mode`（`off` / `shadow` / `on`）、`interval_minutes`、`allow`、`max_actions_per_round`；批准 Order（ADR-0032）：`orders`（`off` / `advise` / `act`，advise 只记下判定、由人决定，act 照判定办，还要 `mode` 是 `on`）、`orders_per_round`、`orders_per_day`。写错整个当没开。`allow` 里不再写 `approve_order`。要 `parallel_attempts` 大于 1 | `{"mode": "on", "orders": "advise"}` |
 | `picking` | 队列空时 SIA 自己选活。默认关。字段：`enabled`、`auto_approve`、`auto_approve_per_round`、`max_drafts`、`max_open_items`、`max_empty_rounds`、`max_failed_items`、`goal_repo`（可不写：`"所有者/仓库"`，主人定目标、回答选活提问的私有仓库，见 ADR-0024 附）。只跑一条项目 Line 的部署不要开 | `{"enabled": true}` |
 
 一份只跑项目 Line 的 Linux 配置，就是 README“快速开始二”那一份加上 `projects` 和 `line`。

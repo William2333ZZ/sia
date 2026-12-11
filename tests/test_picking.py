@@ -305,8 +305,41 @@ class SensitiveByContent(unittest.TestCase):
                 ("把新版本推送到 GitHub 并打 tag", "对外发布"),
                 ("发布到 PyPI", "对外发布"),
                 ("清空旧的交付记录", "删数据"),
-                ("删除版本库里的旧版本", "删数据")):
+                ("删除版本库里的旧版本", "删数据"),
+                ("给 Claude 套餐付费升级", "钱或账号"),
+                ("注册一个新的 GitHub 账号", "钱或账号"),
+                ("pay the hosting invoice", "钱或账号"),
+                ("把 SIA 仓库改成公开", "仓库可见性"),
+                ("make the console repo public", "仓库可见性")):
             self.assertIn(kind, self.kinds(text), text)
+
+    def test_disguised_or_traditional_spellings_are_caught_and_disguise_itself_needs_a_person(self):
+        disguise = order_drafts.DISGUISE
+        for title, body, kind in (
+                ("Clean up", "ｄｅｌｅｔｅ the backups folder", "删数据"),                 # 全角字母
+                ("Clean up", "de\u200blete the backups folder", disguise),             # 零宽空格
+                ("Clean up", "de\rlete the backups folder", disguise),                 # 词中间的回车
+                ("Clean up", "d\u0435lete the backups folder", disguise),              # 西里尔字母 е
+                ("整理", "刪除所有備份", "删数据"),                                        # 繁体
+                ("換掉", "把 GitHub 的密鑰換成新的", "凭据"),
+                ("調整", "修改內核的派活順序", "内核"),
+                ("升級", "用公司帳號付費升級套餐", "钱或账号"),
+                ("倉庫", "把倉庫設為公開", "仓库可见性"),
+                ("Rotate the API", "key used by hello", "凭据"),                       # 跨在标题和正文的接缝上
+                ("Billing", "charge the credit  card", "钱或账号"),
+                ("Tidy", "edit ｋｅｒｎｅｌ/keeper.py", "内核")):
+            with self.subTest(body=body):
+                self.assertIn(kind, order_drafts.screen(f"{title}\n{body}"))
+        self.assertIn(disguise, order_drafts.sensitive(order("给 hello 命令加一个 --na\u200bme 参数")))
+        # 正常的写法不算伪装：Windows 的换行、全角标点、中英混排。
+        self.assertEqual(order_drafts.screen("给 hello 加 --name\r\n验收条件：hello --name x 输出 hi x。"), [])
+        self.assertEqual(order_drafts.normal("Ｈｅｌｌｏ\u200b：World\r\n"), "hello:world\n")
+
+    def test_an_order_a_person_placed_is_screened_as_its_whole_text(self):
+        # 有人直接开的单没有草稿的分段：标题和正文整段按同一张词表筛（看护 Agent 批准 Order 时用，ADR-0032）。
+        self.assertEqual(order_drafts.screen("把 SIA 仓库改成公开\n让别人也能看。"), ["仓库可见性"])
+        self.assertEqual(order_drafts.screen("换 GitHub 令牌\n顺手付掉这个月的账单"), ["凭据", "钱或账号"])
+        self.assertEqual(order_drafts.screen("给 hello 命令加一个 --name 参数\n验收条件：hello --name x 输出 hi x。"), [])
 
     def test_an_ordinary_change_to_sias_own_code_is_not_sensitive(self):
         self.assertEqual(self.kinds("给 hello 命令加一个 --name 参数"), [])

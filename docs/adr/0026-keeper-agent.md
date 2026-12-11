@@ -2,6 +2,8 @@
 
 状态：已采纳（默认 off；先影子运行）
 
+Update 2026-12-11: the `approve_order` action is replaced by the `order` verdict and the `keeper.orders` tiers of ADR-0032.
+
 ## 背景
 
 SIA 常驻运行时，决定方手上有一批例行事：一家程序因为一时的毛病连着没做成、被暂停派活，看一眼原因再

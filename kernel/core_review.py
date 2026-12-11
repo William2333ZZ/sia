@@ -158,19 +158,21 @@ CHECKLIST = {
         "tests": ("tests.test_gates",),
     },
     "kernel/picking.py": {
-        "prevents": "SIA 自己选的活要过内核的核对；五类敏感的草稿要人批；选活 Run 对实现区只读。",
+        "prevents": "SIA 自己选的活要过内核的核对；七类敏感的草稿要人批；选活 Run 对实现区只读。",
         "asks": ("草稿要不要人批的判断（order_drafts.sensitive）仍然在每张草稿上执行吗？",
                  "每天、每轮能自己批的数量上限还在吗？"),
         "tests": ("tests.test_picking",),
     },
     "kernel/order_drafts.py": {
-        "prevents": "草稿里字面涉及内核变更、放宽上限或权限、凭据、对外发布、删数据的，判成要人批准。",
+        "prevents": "草稿或单子里字面涉及内核变更、放宽上限或权限、凭据、对外发布、删数据、钱或账号、仓库可见性的，判成要人批准。",
         "asks": ("敏感词表和判断有没有变窄？",),
         "tests": ("tests.test_picking",),
     },
     "kernel/keeper.py": {
-        "prevents": "看护 Agent 只做规定的几件例行事，其余上交；它动不了看护程序、批不了 Kernel 改动。",
-        "asks": ("它能做的事的清单变长了吗？必须上交的事有没有变成可以自己做？",),
+        "prevents": "看护 Agent 只做规定的几件例行事，其余上交；它动不了看护程序、批不了 Kernel 改动；"
+                    "批准 Order 只在 act 档、内核先判过只能由人定的类别、查过重、没超上限才办（ADR-0032）。",
+        "asks": ("它能做的事的清单变长了吗？必须上交的事有没有变成可以自己做？",
+                 "只能由人定的 Order 仍然在看它的判定之前就被内核拦下吗？每轮、每天批准的上限还在吗？"),
         "tests": ("tests.test_keeper",),
     },
     "kernel/keeper_policy.md": {

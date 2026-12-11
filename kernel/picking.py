@@ -689,7 +689,7 @@ def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str) -> None:
         by_keeper = keeper.screened(k, r.get("key"))
         _approve(k, desk, a, r["issue"], "看护 Agent 代批选活提出的工作项" if by_keeper else "决定方批准选活提出的工作项",
                  False, "" if by_keeper else note, expect=by_keeper)
-    else:
+    elif (desk.gh.get_issue(r["issue"]) or {}).get("state") != "closed":  # 看护 Agent 判定不批准时自己关过了
         desk.gh.close(r["issue"], f"决定方没有批准这张选活提出的工作项：{note}")
 
 
