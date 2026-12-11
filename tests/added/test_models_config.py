@@ -1,0 +1,43 @@
+"""内核配置 models：按角色、按站给 Claude Code 实例指定模型。"""
+import unittest
+from pathlib import Path
+
+from kernel import launcher
+from kernel.launcher import ConfigError
+
+
+class ModelsConfig(unittest.TestCase):
+    def tearDown(self):
+        launcher.use_models({})
+
+    def test_nothing_written_keeps_the_built_in_tiers(self):
+        launcher.use_models(launcher.checked_models(None))
+        self.assertEqual(launcher.model_for("implementer"), launcher.MODELS["implementer"])
+        self.assertEqual(launcher.model_for("reviewer", "review"), launcher.MODELS["reviewer"])
+
+    def test_role_then_station(self):
+        launcher.use_models(launcher.checked_models(
+            {"implementer": "model-a", "stations": {"review": "model-c"}}))
+        self.assertEqual(launcher.model_for("implementer"), "model-a")
+        self.assertEqual(launcher.model_for("implementer", "analysis"), "model-a")
+        self.assertEqual(launcher.model_for("reviewer", "review"), "model-c")
+        self.assertEqual(launcher.model_for("reviewer"), launcher.MODELS["reviewer"])
+        self.assertEqual(launcher.model_for(launcher.TRIAGE), launcher.MODELS[launcher.TRIAGE])
+
+    def test_bad_shapes_are_refused(self):
+        for bad in ("model-a", ["model-a"], {"nobody": "model-a"}, {"implementer": ""}, {"implementer": 3},
+                    {"implementer": "a b"}, {"implementer": "--flag"}, {"stations": ["x"]}, {"stations": {"s": "; rm"}}):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                launcher.checked_models(bad)
+
+    def test_the_command_carries_the_chosen_model(self):
+        launcher.use_models(launcher.checked_models({"reviewer": "model-b", "stations": {"deep": "model-d"}}))
+        seen = {}
+        for station in ("", "deep"):
+            inst = launcher.Instance("reviewer", Path("/nonexistent/a"), Path("/nonexistent/s"), station=station)
+            seen[station] = launcher.model_for(inst.role, inst.station)
+        self.assertEqual(seen, {"": "model-b", "deep": "model-d"})
+
+
+if __name__ == "__main__":
+    unittest.main()

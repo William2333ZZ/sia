@@ -210,6 +210,7 @@ class Kernel:
         cfg, team = check_config(self.config_file)
         if why := survivors.blind(self.home):
             raise limits.ConfigError(why)
+        launcher.use_models(launcher.checked_models(workflow_host._raw_config(self).get("models")))
         if launcher.SYSTEM == "linux":
             launcher.require_bwrap()
             self.sandbox_read  # 写得不对在开工前就说
@@ -1213,10 +1214,11 @@ class Kernel:
         login = self.codex_login_dir if program == "codex" else None
         if resume:  # 续接会话：复用同一个实例状态目录，只保留会话记录，其余照样清掉重建（#23）
             inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), Path(resume["state_dir"]), program, login,
-                                     self.keychain, self.sandbox_read)
+                                     self.keychain, self.sandbox_read, (station or {}).get("station", ""))
             launcher.prepare_state(inst, (self.kernel_dir,), keep_session=resume["session"])
         else:
             inst = self._new_instance(a, role, program, login)
+            inst = dataclasses.replace(inst, station=(station or {}).get("station", ""))
         self.record.event("call_started", a["id"], role=role, adapter=adapter.name,
                           max_budget_usd=str(budget), prompt=brief(prompt),
                           resume=resume["session"] if resume else None, **(station or {}))
