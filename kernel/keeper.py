@@ -875,21 +875,17 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
         lines.append("（现在没有。）")
     (dest / "stopped.md").write_text("\n".join(lines) + "\n")
 
-    handed = {o.number for o in orders}
+    handed = {o.number for o in orders if not o.person}
+    # 只列有哪几项、不递正文（ADR-0032）：这里每一项都只能由人处理；要看护判的 Order，正文只在 orders.md 里。
     lines = ["# 决定方待办里还没处理的事", "", UNTRUSTED, ""]
     for i in facts["items"]:
         if i.get("kind") == "question":
-            lines += [f"## 第 {i['number']} 项：问题（Run {clean(i.get('attempt'), 40)}）", "",
-                      *quoted(f"{i.get('context', '')}\n{i.get('question', '')}"), "",
-                      "这是开放式的问题，只能由人回答；你不能代答。", ""]
+            lines += [f"- 第 {i['number']} 项：问题（Run {clean(i.get('attempt'), 40)}）。只能由人回答，你不能代答。"]
             continue
-        lines += [f"## 第 {i['number']} 项：请批准——{clean(i.get('what'), 80)}（Run {clean(i.get('attempt'), 40)}）", "",
-                  *quoted(i.get("content", ""), 20000), ""]
-        if i.get("triage_note"):
-            lines += ["分诊 Agent 的备注：", "", *quoted(i["triage_note"], 2000), ""]
         n = order_issue(i) if _is_order(i) else None
-        lines += [f"这是选活提出的 Order #{n}：要你判的话，在 orders.md 里（这里的项号不用写进判定）。"
-                  if n in handed else "这一项只能由人批准，你不能代批。", ""]
+        lines.append(f"- 第 {i['number']} 项：请批准——{clean(i.get('what'), 80)}（Run {clean(i.get('attempt'), 40)}）。"
+                     + (f"它是 Order #{n}，要你判，正文和判定的写法在 orders.md 里。" if n in handed
+                        else "这一项只能由人批准，你不能代批。"))
     if not facts["items"]:
         lines.append("（现在没有。）")
     (dest / "inbox.md").write_text("\n".join(lines) + "\n")

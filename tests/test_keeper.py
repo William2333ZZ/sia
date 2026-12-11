@@ -885,6 +885,18 @@ class PickedOrders(OrderMixin, test_picking.Case):
             workflow_host._approve_and_lock(k, gh, 1, "测试", None, expect=keeper.item_digest(gh.get_issue(1)))
         self.assertIsNone(workflow_host.Items(self.home.kernel).get(1)["lock"])
 
+    def test_no_order_body_is_in_inbox_md_and_a_person_only_ones_is_nowhere_in_the_materials(self):
+        self.picked(test_picking.order("把新版本推送到 GitHub 并打 tag", acceptance=["MARK-PERSON-ONLY 通过"]),
+                    test_picking.order("给 hello 命令加一个 --name 参数", acceptance=["MARK-JUDGED 通过"]),
+                    behavior=proposes(), orders="act")
+        self.serve()
+        inbox, orders = self.materials("inbox.md"), self.materials()
+        every = "".join(p.read_text() for p in (self.launched()[-1] / "materials").iterdir())
+        self.assertNotIn("MARK-PERSON-ONLY", every, "只能由人定的单，正文不进看护的任何材料")
+        self.assertNotIn("MARK-JUDGED", inbox, "要判的单只在 orders.md 里有正文")
+        self.assertIn("MARK-JUDGED", orders)
+        self.assertIn("只能由人批准", inbox)
+
     def test_a_declined_or_duplicate_draft_is_closed_once_and_leaves_the_inbox(self):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"),
                     test_picking.order("给 hello 命令加一个 --shout 参数"),
