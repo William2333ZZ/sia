@@ -139,6 +139,22 @@ class Crash(Case):
         self.serve()
         self.assertEqual(self.run_()["status"], "succeeded")
 
+    def test_a_run_that_had_stopped_before_a_later_sia_stop_waits_for_a_person(self):
+        # `sia stop` names only the Runs still running; its mark (kernel/service/stopped, ADR-0031) holds the rest.
+        self.interrupted("crash")
+        r = self.home.sia("stop")
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual((self.run_()["status"], self.run_().get("stop_kind")), ("stopped", "crash"))
+        self.assertEqual(self.home.events("stop_requested"), [], "it was no longer running when the stop came")
+        self.serve(expect=3)
+        self.assertEqual(self.causes(), [])
+        self.assertIn("决定方叫停的", self.status())
+        # `sia service install` lifts the mark: SIA is to keep running from then on.
+        (self.home.kernel / "service" / "stopped").unlink()
+        self.serve()
+        self.assertEqual(self.run_()["status"], "succeeded")
+        self.assertEqual(self.causes(), [("crash", 1)])
+
 
 class Stops(Case):
     def test_a_run_stopped_by_sigterm_carries_on_but_one_a_person_stopped_waits(self):

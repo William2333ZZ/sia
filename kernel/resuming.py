@@ -5,8 +5,8 @@ carries on now, later by itself, or only when a person says so, with a plain rea
 nothing. The parallel dispatcher (kernel/parallel.py) asks it about every paused Run each round and resumes what it
 says; the keeper (ADR-0026) asks it before it would propose a resume; `sia status` shows its reasons.
 
-Below `decide` sits everything that is not the decision: reading the facts it needs (the event log, the guard's
-marks, whether GitHub answers) and writing down an automatic resume (one entry in the Run record, one event).
+Below `decide` sits everything that is not the decision: reading the facts it needs (the event log, the
+deliberate-stop marks, whether GitHub answers) and writing down an automatic resume (one entry in the Run record, one event).
 What stopped a Run is written at the moment it stops, as the record's `stop_kind`: the code that stops it is the
 only code that knows.
 """
@@ -186,12 +186,15 @@ def when(text) -> float:
         return float("inf")
 
 
-def guard_marks(k) -> tuple[bool, float]:
-    """The guard's stop (guard/, ADR-0023): (is the "stopped" mark there, when the last hard stop was; 0 if never).
-    `guard stop` and `sia stop` both leave the mark; `guard resume` removes it and keeps the time in last-stop.json."""
+def stop_marks(k) -> tuple[bool, float]:
+    """(is the guard's "stopped" mark there, when the last deliberate stop was; 0 if never).
+
+    `sia stop` always leaves kernel/service/stopped (ADR-0031; `sia service install` lifts it). `guard stop`, and
+    `sia stop` with the guard installed, leave guard/stopped (ADR-0023); `guard resume` removes it and keeps the time
+    in last-stop.json. Read here by path: kernel/service.py stays outside the Kernel Line's trusted base."""
     d = k.kernel_dir / "guard"
     halted, at = (d / "stopped").exists(), 0.0
-    for f in (d / "stopped", d / "last-stop.json"):
+    for f in (d / "stopped", d / "last-stop.json", k.kernel_dir / "service" / "stopped"):
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
         except OSError:
@@ -256,8 +259,8 @@ class History:
 
     def stopped_by(self, runs, hard_stop_at: float) -> tuple[set[str], set[str]]:
         """(stopped by a person, started before the last rollback) among these Runs. A Run that last started at or
-        before a hard stop (`guard stop`, or `sia stop` with the guard installed) counts as stopped by a person:
-        that stop leaves no event per Run, and a Run it killed looks like one whose process died."""
+        before the last deliberate stop (`sia stop`, `guard stop`) counts as stopped by a person: `sia stop` names
+        only the Runs still running, `guard stop` names none, and a Run either one killed looks like a crash."""
         person = {r for r in runs if r in self.person or (hard_stop_at and self.started.get(r, NEVER) <= hard_stop_at)}
         rolled = {r for r in runs if self.rolled_back_at and self.started.get(r, NEVER) <= self.rolled_back_at}
         return person, rolled
@@ -269,7 +272,7 @@ def _paused(attempts) -> list[dict]:
 
 def _now(k, history: History, paused: list[dict], asked, can_start: bool, closed, github) -> Now:
     s, _ = settings(workflow_host._raw_config(k))
-    person, rolled = history.read().stopped_by([a["id"] for a in paused], guard_marks(k)[1])
+    person, rolled = history.read().stopped_by([a["id"] for a in paused], stop_marks(k)[1])
     holding = {a["id"] for a in paused if a["status"] == "waiting" and kernel_flow.holding(k, a)}
     return Now(time.time(), s, can_start, frozenset(closed), frozenset(asked), frozenset(holding),
                frozenset(person), frozenset(rolled), dict(github))

@@ -36,8 +36,8 @@ before this ADR. "After" is what `resuming.decide` says now.
 | 6 | `sia stop` (`stopped`, no kind) | `stop()`, `stop_requested` event | 8 | person | person | Rule below. |
 | 7 | Ctrl-C in the terminal of `sia serve` (SIGINT) | `_on_signal`, switch `all` | ≤1 (a-0073, Ctrl-C or SIGTERM) | person | person | A person pressed it. |
 | 8 | `sia stop` timed out, agents killed | `stop()` | 0 | person | person | A person asked for the stop. |
-| 9 | SIGTERM to the dispatcher: service restart, logout, shutdown, `sia service uninstall`, `kill` (`service`) | `_on_signal`, switch `SIGTERM`, `_finish` | ≤1 | person | **by itself**, counted | Nothing about the work failed; the next start can carry on. |
-| 10 | Guard hard stop (`guard stop`; `sia stop` also leaves the mark) | `guard/stopped`, `last-stop.json` | 0 | person | person | Any Run that last started at or before the mark. |
+| 9 | SIGTERM to the dispatcher: service restart, logout, shutdown, `kill` (`service`) | `_on_signal`, switch `SIGTERM`, `_finish` | ≤1 | person | **by itself**, counted | Nothing about the work failed; the next start can carry on. |
+| 10 | Deliberate-stop marks: `sia stop` (`service/stopped`, ADR-0031), `guard stop` (`guard/stopped`, `last-stop.json`) | `cli`, guard | 0 | person | person | Any Run that last started at or before the last mark, even one that had already stopped for another cause. |
 | 11 | Guard rollback, which restarts the dispatcher with SIGTERM | `guard_rolled_back` event | 0 | person | person | Any Run that last started at or before the rollback; it may run the broken Kernel's code. |
 | 12 | Run's process died (`crash`) | `_recover` | 0 | keeper (on: once), else person | **by itself**, counted | Steps are re-runnable; `sia resume` does the same thing. |
 | 13 | Process died during a project hand-off (`crash`) | `_recover`, `projects.interrupted` | 0 | person | **by itself**, counted | Landing fetches again, checks the branch, reuses an open PR. |
@@ -97,7 +97,11 @@ gate holds waits until the gate opens (`decide`, rule "gate").
    (`stop_requested`). The live log agrees: today `sia stop` was the first half of "stop, then abandon" (14:01,
    14:15). Nobody runs `sia stop` in an unattended week, so holding costs nothing there. A Run counts as stopped
    by a person when a `stop_requested` for it came after it last started, when its reason starts with
-   "决定方叫停" and it is not marked `service`, or when it last started at or before the guard's stop mark.
+   "决定方叫停" and it is not marked `service`, or when it last started at or before the last deliberate-stop
+   mark: `kernel/service/stopped`, which every `sia stop` writes (ADR-0031), or the guard's. `sia stop` names only
+   the Runs still running; the mark also holds a Run that had stopped for another cause before it. `sia service
+   uninstall` stops the job's Runs through the same `Kernel.stop` before the service manager ends serve, so they
+   are held the same way instead of being marked `service` by its SIGTERM.
 5. **Bounded.** Crash, service and GitHub resumes are counted per Run: at most `max_per_run` (3) in the Run's
    life, a person's `sia resume` does not reset the count. Before the n-th one the dispatcher waits
    `backoff_seconds × 4^(n-2)` after the previous one (0, 60 s, 240 s by default). Each one is an entry
@@ -136,10 +140,12 @@ gates; and a Kernel Line Run still needs its approval to switch anything.
 
 - A Run whose processes died, that a restart or shutdown stopped, or that lost GitHub for a while, carries on
   without a person, up to three times.
-- `sia service uninstall` (ADR-0031, in flight) sends SIGTERM, so the Runs it pauses carry on at the next start.
-  If uninstall should hold them, it should stop through `sia stop` first.
-- After a guard hard stop or `sia stop` with the guard installed, every Run that had started before it waits for
-  a person, including one waiting for its plan window. This is new for plan, seat and login stops.
+- `sia service uninstall` holds the Runs it stops, like `sia stop`. A SIGTERM from anything else (the manager
+  restarting serve, logout, shutdown) does not.
+- After `sia stop` or a guard hard stop, every Run that had started before it waits for a person, including one
+  waiting for its plan window. This is new for plan, seat and login stops. `sia service install` deletes the
+  `sia stop` mark, so from then on only the Runs the stop named (`stop_requested`) stay held; the guard keeps its
+  time in `last-stop.json` after `guard resume`.
 - A Run whose program a failure streak holds waits for `sia unpause` before it carries on.
 - Answered questions and approvals still resume as before; they moved later in the dispatcher's round (after
   the login check and the person's resume requests), which the replay pins confirm changes no record.
