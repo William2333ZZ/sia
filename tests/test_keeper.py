@@ -11,11 +11,9 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -769,15 +767,6 @@ class OrderMixin(Mixin):
 
 class PickedOrders(OrderMixin, test_picking.Case):
     """选活提出、在决定方待办里等批准的 Order。"""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        # 选活要用的、带着 order.py 的 sia/（和 tests/test_picking.setUpModule 拼的是同一份）。
-        root = Path(tempfile.mkdtemp(prefix="sia-keeper-code-"))
-        cls.addClassCleanup(shutil.rmtree, root, ignore_errors=True)
-        shutil.copytree(REPO / "sia", root / "sia", ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copy2(REPO / "tests" / "fixtures" / "order_checker" / "order.py", root / "sia" / "order.py")
-        test_picking.CODE = root / "sia"
 
     def picked(self, *orders, note: str = "", **keep) -> None:
         self.home.setup_picking(test_picking.picker(*orders, **({"result": {"note": note}} if note else {})),

@@ -23,6 +23,9 @@ from kernel import launcher
 
 CLEAR_SECONDS = 5.0
 QUIET_PASSES = 20
+# Tests only (tests/__init__.py): fewer quiet passes. Every pass asks the sandbox about each process of this user,
+# which costs about 30 ms on a busy Mac, and every agent call ends with a clear().
+QUIET_PASSES_ENV = "SIA_TEST_QUIET_PASSES"
 _PROC_UID_ONLY = 4
 _PATH = 1 | 0x40000000  # SANDBOX_FILTER_PATH；后一位是不往系统日志里记
 PROC = Path("/proc")  # Linux 上看进程的地方
@@ -106,8 +109,9 @@ def clear(attempt_dir: Path) -> tuple[int, int]:
     launcher.require_supported_system()
     killed: set[int] = set()
     deadline = time.monotonic() + CLEAR_SECONDS
-    quiet = 0
-    while quiet < QUIET_PASSES:
+    asked = os.environ.get(QUIET_PASSES_ENV, "")
+    quiet, passes = 0, max(1, int(asked)) if asked.isdigit() else QUIET_PASSES  # never zero passes, never a crash
+    while quiet < passes:
         quiet += 1
         for pid in _look(attempt_dir):
             quiet = 0
