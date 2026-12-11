@@ -181,5 +181,30 @@ class KernelLineShapeRule(unittest.TestCase):
             self.assertNotIn(c, text)
 
 
+class KernelLineMustRunEnvFailures(unittest.TestCase):
+    """#760：必跑三组的说明写明哪些失败是实例环境造成的、该怎么办；兜底的检查不变。"""
+
+    def prompts(self):
+        it = item(["kernel-line"])
+        return implementer_prompt(it), reviewer_prompt(it)
+
+    def test_env_failures_are_named_and_no_false_claim_about_speed(self):
+        for p in self.prompts():
+            self.assertNotIn("都很快", p)
+            for w in ("退出码 71", ".sia-kernel.json", "本环境跑不了", "基线上重跑"):
+                self.assertIn(w, p)
+
+    def test_checks_are_not_loosened(self):
+        for p in self.prompts():
+            for w in ("必须再跑", "结果写进说明", "换上前的全量检查会跑它们", "不属于这两类的失败照旧算数"):
+                self.assertIn(w, p)
+
+    def test_other_items_do_not_get_env_failure_text(self):
+        for it in (None, item([]), item(["bug"])):
+            for p in (implementer_prompt(it), reviewer_prompt(it)):
+                self.assertNotIn("退出码 71", p)
+                self.assertNotIn("本环境跑不了", p)
+
+
 if __name__ == "__main__":
     unittest.main()
