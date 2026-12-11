@@ -1,6 +1,7 @@
 """换上前只跑和改动相关的测试（kernel_line.pick_tests、bin/test --start-within）。"""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -109,6 +110,29 @@ class StartWithin(unittest.TestCase):
     def test_groups_not_reached_are_named_and_are_not_failures(self):
         self.assertEqual(self.run_("-1"), (0, ["late"]))
         self.assertEqual(self.run_("60"), (0, ["ok"]))
+
+
+class Named(unittest.TestCase):
+    """For PickedTestsOnly: each test leaves a mark in the folder SIA_TEST_MARKS names, and nothing without it."""
+
+    def mark(self, name: str) -> None:
+        if os.environ.get("SIA_TEST_MARKS"):
+            (Path(os.environ["SIA_TEST_MARKS"]) / name).touch()
+
+    def test_one(self):
+        self.mark("one")
+
+    def test_two(self):
+        self.mark("two")
+
+
+class PickedTestsOnly(unittest.TestCase):
+    def test_naming_one_test_runs_that_test_and_not_the_rest_of_its_class(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, "bin/test", "tests.test_pick_tests.Named.test_one"], cwd=REPO,
+                               capture_output=True, text=True, env={**os.environ, "SIA_TEST_MARKS": d})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(os.listdir(d), ["one"])
 
 
 if __name__ == "__main__":

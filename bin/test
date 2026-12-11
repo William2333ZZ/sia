@@ -175,7 +175,8 @@ class Recorder(unittest.TextTestResult):
             self._row(test, kind, (self.failures if kind == "FAIL" else self.errors)[-1][1])
 
 
-def worker(unit: str, report: Path) -> int:
+def worker(unit: str, report: Path, ids: list[str]) -> int:
+    """ids: the picked tests when only some of the unit's were asked for; empty runs the whole unit."""
     sys.path.insert(0, os.getcwd())  # 和 `python3 -m unittest` 一样，从仓库根目录 import
     loader = unittest.TestLoader()
     if unit.startswith(ADDED_PREFIX):
@@ -185,6 +186,8 @@ def worker(unit: str, report: Path) -> int:
         load_added(unit.split(":")[0][len(ADDED_PREFIX):])
     if unit.startswith("!"):
         suite = loader.loadTestsFromName(unit[1:].replace("unittest.loader._FailedTest.", ""))
+    elif ids:
+        suite = loader.loadTestsFromNames(ids)
     elif ":" in unit:
         mod_name, cls_name = unit.split(":")
         mod = __import__(mod_name, fromlist=["x"])
@@ -214,12 +217,12 @@ def unit_bad(r: dict) -> bool:
     return bool(r["timed_out"] or r["rows"] is None or r["code"] or any(x["status"] in BAD for x in r["rows"]))
 
 
-def run_unit(unit: str, tmp: Path, timeout: float, tag: str = "") -> dict:
+def run_unit(unit: str, tmp: Path, timeout: float, tag: str = "", ids: list[str] = ()) -> dict:
     report = tmp / (tag + unit.replace(":", "__").replace("/", "_") + ".json")
     log = report.with_suffix(".log")
     t0 = time.monotonic()
     with open(log, "wb") as out:
-        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--worker", unit, str(report)],
+        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--worker", unit, str(report), *ids],
                              stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                              cwd=os.getcwd(), start_new_session=True)
         try:
@@ -266,12 +269,13 @@ def main() -> int:
         print(f"tests/added/ 里有 {len(added_files())} 个经 Kernel Line 加进来的测试文件，这里不跑："
               "它们只在外层沙箱里跑，用 `bin/test --added`。", flush=True)
     units = units_of(discover_added() if args.added else discover())
+    partial: dict[str, list[str]] = {}  # 只挑了一组里的几条：这一组只跑这几条
     if args.names:
         def wanted(tid: str) -> bool:
             return any(tid == n or tid.startswith(n + ".") for n in args.names)
-        units = {u: [t for t in ids if wanted(t)] for u, ids in units.items()}
-        partial = {u for u, ids in units.items() if ids}
-        units = {u: ids for u, ids in units.items() if u in partial}
+        picked = {u: [t for t in ids if wanted(t)] for u, ids in units.items()}
+        partial = {u: ids for u, ids in picked.items() if ids and len(ids) < len(units[u]) and not u.startswith("!")}
+        units = {u: ids for u, ids in picked.items() if ids}
         if not units:
             print(f"没有匹配的测试：{' '.join(args.names)}", file=sys.stderr)
             return 1
@@ -306,7 +310,7 @@ def main() -> int:
             if args.start_within is not None and time.monotonic() - t0 > args.start_within:
                 return {"unit": u, "code": 0, "timed_out": False, "seconds": 0.0, "log": "",
                         "rows": [{"id": t, "status": "late", "detail": "", "seconds": 0.0} for t in units[u]]}
-            return run_unit(u, Path(tmp), args.timeout)
+            return run_unit(u, Path(tmp), args.timeout, ids=partial.get(u, ()))
         futures = [pool.submit(start, u) for u in order]
         for f in as_completed(futures):
             r = f.result()
@@ -322,7 +326,7 @@ def main() -> int:
             for i, r in enumerate(done):
                 if not unit_bad(r):
                     continue
-                again = run_unit(r["unit"], Path(tmp), args.timeout, tag="retry")
+                again = run_unit(r["unit"], Path(tmp), args.timeout, tag="retry", ids=partial.get(r["unit"], ()))
                 print(f"[单独重跑] {'仍失败' if unit_bad(again) else 'ok':4s} {again['seconds']:6.1f}s  {r['unit']}",
                       flush=True)
                 first_bad = [x for x in (r["rows"] or []) if x["status"] in BAD] or \
@@ -335,7 +339,7 @@ def main() -> int:
     rows = [dict(x, unit=r["unit"]) for r in done for x in (r["rows"] or [])]
     wanted_names = bool(args.names)
     ran = Counter(x["id"] for x in rows if not x.get("fixture"))
-    if wanted_names:  # 只挑了一部分时，同组里没被挑中的也会跑，对账只看挑中的
+    if wanted_names:  # 只挑了一部分时，对账只看挑中的
         ran = Counter({k: v for k, v in ran.items() if k in expected})
         rows = [x for x in rows if x.get("fixture") or x["id"] in expected]
     problems = []
@@ -393,6 +397,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "--worker":
-        sys.exit(worker(sys.argv[2], Path(sys.argv[3])))
+    if len(sys.argv) >= 4 and sys.argv[1] == "--worker":
+        sys.exit(worker(sys.argv[2], Path(sys.argv[3]), sys.argv[4:]))
     sys.exit(main())
