@@ -2,6 +2,7 @@
 有 `project` 键时两方的提示里只有项目的话，不出现 SIA 专有的文件名、命令和说法。
 """
 
+import ast
 import json
 import unittest
 from pathlib import Path
@@ -218,10 +219,67 @@ class Followups(unittest.TestCase):
 
 
 class NoSiaLiteralsInWorkflow(unittest.TestCase):
+    WORDS = ("lessons.md", "CODING_STANDARDS", "unittest", "防砖化", "换上新版本")
+
+    @classmethod
+    def _parts(cls, node):
+        """把字符串字面量、隐式拼接、f-string、+ 链摊成片段列表；非字面量的位置放 None。"""
+        if isinstance(node, ast.Constant):
+            return [node.value] if isinstance(node.value, str) else [None]
+        if isinstance(node, ast.JoinedStr):
+            return [p for v in node.values for p in cls._parts(v)]
+        if isinstance(node, ast.FormattedValue):
+            return cls._parts(node.value)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return cls._parts(node.left) + cls._parts(node.right)
+        return [None]
+
+    @classmethod
+    def scanned(cls, src):
+        """放行顶层 KERNEL_LINE_* 常量（任务单 #677），返回其余源码和其余处所有字符串拼出的整串。"""
+        tree = ast.parse(src)
+        skip_nodes, skip_lines = set(), set()
+        for i, node in enumerate(tree.body):
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if not all(isinstance(t, ast.Name) and t.id.startswith("KERNEL_LINE_") for t in targets):
+                continue
+            others = [n for j, n in enumerate(tree.body) if j != i]
+            if any(n.lineno <= node.end_lineno and node.lineno <= n.end_lineno for n in others):
+                continue
+            skip_nodes.update(ast.walk(node))
+            skip_lines.update(range(node.lineno, node.end_lineno + 1))
+        rest = "\n".join(l for i, l in enumerate(src.splitlines(), 1) if i not in skip_lines)
+        joined = []
+        for n in ast.walk(tree):
+            if n in skip_nodes or not isinstance(n, (ast.Constant, ast.JoinedStr, ast.BinOp)):
+                continue
+            run = ""
+            for p in cls._parts(n) + [None]:
+                if p is None:
+                    joined.append(run)
+                    run = ""
+                else:
+                    run += p
+        return rest + "\n" + "\n".join(joined)
+
     def test_workflow_py_has_no_hardcoded_sia_files_or_commands(self):
         src = (Path(workflow.__file__)).read_text(encoding="utf-8")
-        for word in ("lessons.md", "CODING_STANDARDS", "unittest", "防砖化", "换上新版本"):
-            self.assertNotIn(word, src, f"workflow.py 里不应写死 {word}：这类话放在对象说明里（sia/targets/sia.json）")
+        text = self.scanned(src)
+        for word in self.WORDS:
+            self.assertNotIn(word, text, f"workflow.py 里不应写死 {word}：这类话放在对象说明里（sia/targets/sia.json）")
+
+    def test_guard_lets_kernel_line_constants_through_but_catches_split_words(self):
+        ok = 'KERNEL_LINE_X = "python3 -m unittest a"\nY = 1\n'
+        self.assertNotIn("unittest", self.scanned(ok))
+        for bad in ('Z = "python3 -m unit" + "test a"\n', 'Z = "unittest"\n',
+                    'KERNEL_LINE_X = 1\nZ = ("lessons" + ".md")\n',
+                    'Z = ("unit" "test")\n', 'Z = "lessons" ".md"\n', 'Z = x + "unit" + "test"\n',
+                    "Z = f\"unit{'test'}\"\n", 'KERNEL_LINE_X = 1; Y = "unittest"\n',
+                    'KERNEL_LINE_X = Y = "unittest"\n'):
+            text = self.scanned(bad)
+            self.assertTrue(any(w in text for w in self.WORDS), bad)
 
     def test_sia_target_holds_what_used_to_be_hardcoded(self):
         raw = (Path(target.DIR) / "sia.json").read_text(encoding="utf-8")

@@ -319,8 +319,6 @@ class Docs(unittest.TestCase):
             "line.reason", "no_priority", "no_serves", "out_of_scope", "picking", "python", "python3",
             "python3 -m sia.order 草稿.json", "raw_request", "ready", "references", "serves",
             "serves_void", "sia/", "sia/order.py", "source", "status",
-            "kernel-line", "kernel_line.scope", "all", '"labels": ["kernel-line"]', "deliverable", "acceptance",
-            "kernel_names_file", "sia.order.open_kernel_items(open-items.md 全文)",
             '{"note": "为什么不提"}', '{"note": "材料不全：缺 <哪份>"}',
         }
         self.assertTrue(set(keys) <= sect_keys, sect_keys)

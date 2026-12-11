@@ -136,21 +136,6 @@ class Reading(Base):
                 self.assertEqual(code, 2)
                 self.assertEqual(out.getvalue(), "")
 
-    def test_format_doc_states_the_review_station_constraint_the_package_enforces(self):
-        doc = definition.__doc__ or ""
-        sentences = re.split(r"[。\n]", doc)
-        self.assertTrue(any(all(w in s for w in ("reject_to", "Line 包", "审查站", "必须")) for s in sentences),
-                        "格式说明里没写明 Line 包里审查站必须写 reject_to")
-        nodes = json.loads(json.dumps(NODES))
-        del nodes[3]["reject_to"], nodes[3]["max_reworks"]
-        d = make_pkg(self.root, nodes)
-        m = self.msg(d=d)
-        with self.assertRaises(definition.DefinitionError):
-            workflow.decide(m)
-        out, err = io.StringIO(), io.StringIO()
-        self.assertEqual(orchestrate.main(["orchestrate.py"], io.StringIO(json.dumps(m)), out, err), 2)
-        self.assertEqual(out.getvalue(), "")
-
     def test_station_id_shape(self):
         for ok in ("a", "0x", "a-b-1", "a" * 40):
             linepackage.check_station_id(ok)

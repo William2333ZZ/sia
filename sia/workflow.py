@@ -146,8 +146,8 @@ KERNEL_LINE_SHAPE_RULE = f"""\
 5. 文件：最多改 {KERNEL_LINE_MAX_CHANGED_FILES} 个；不收符号链接、空目录、带可执行权限的文件、文件头的 BOM 和 coding 声明。
 6. 给批准人读的差异总共最多 {KERNEL_LINE_MAX_DIFF_LINES} 行：改动要小。
 7. tests/added/ 下的新测试只能导入标准库、kernel、guard、tests，不用相对导入和 import *。"""
-# 命令名分两段写：test_target 不许 workflow.py 里整词出现测试框架名
-KERNEL_LINE_MUST_RUN = "python3 -m unit" + "test tests.test_boundaries tests.test_seed_project tests.test_kernel_line"
+# 任务单 #677：KERNEL_LINE_* 常量是 Kernel 这条线的说明，test_target 放行它们；别处仍不许写死测试框架名
+KERNEL_LINE_MUST_RUN = "python3 -m unittest tests.test_boundaries tests.test_seed_project tests.test_kernel_line"
 KERNEL_LINE_MUST_RUN_RULE = f"""\
 必跑的三组测试：动手方交之前、把关方审查时，除了相关测试，必须再跑 {KERNEL_LINE_MUST_RUN}（都很快），把结果写进说明。
 这三组不在“只跑相关测试”的范围里省掉：换上前的全量检查会跑它们，没过整个候选被拒。"""

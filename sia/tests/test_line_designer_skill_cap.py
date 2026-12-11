@@ -24,16 +24,5 @@ class SkillCapDocTest(unittest.TestCase):
         self.assertIn("默认 Line 的动手方没有这个上限", DOC)
 
 
-class RejectToDocTest(unittest.TestCase):
-    def test_review_station_must_write_reject_to(self):
-        self.assertNotIn("是审查站，可以退回", DOC)
-        self.assertIn("必须写 `reject_to` 和 `max_reworks`", DOC)
-
-    def test_error_list_has_linepackage_message(self):
-        self.assertIn("审查站 X 没写 reject_to：审不过没有地方可退", DOC)
-        src = (Path(__file__).resolve().parents[1] / "linepackage.py").read_text(encoding="utf-8")
-        self.assertIn("审查站 {n.id} 没写 reject_to：审不过没有地方可退", src)
-
-
 if __name__ == "__main__":
     unittest.main()

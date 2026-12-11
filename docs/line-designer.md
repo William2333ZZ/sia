@@ -34,7 +34,7 @@ sia lines check my-line.json
 拿到什么、交出什么。常用的几个：
 
 - `implement`：把需求做成改动（拿到需求，交出成果）。
-- `review`：独立审查成果（拿到成果，交出成果和审查结论）。是审查站，必须写 `reject_to` 和 `max_reworks`（见第三节）。
+- `review`：独立审查成果（拿到成果，交出成果和审查结论）。是审查站，可以退回。
 - `check`、`install`：由内核做的检查和换上新版本，不写在 `nodes` 里，写在最后的 `after` 里。
 - `requirement-clarify`、`solution-design`、`delivery-summary`：定需求、写方案、汇总交付。
 
@@ -65,7 +65,7 @@ sia lines check my-line.json
 
 ## 三、定审查和退回
 
-审查站（`review` 这类引用审查类 Station 的站）审不过时，要退回到它上游的某一站重做，所以每个审查站都必须写这两样，缺一不可（Line 包在入口就按这个检查，缺了会被拒，退出码 2）：
+审查站（`review`）审不过时，可以退回到它上游的某一站重做。写两样，缺一不可：
 
 - `reject_to`：退回到哪一站（写那一站的 `id`，必须是它上游的站）；
 - `max_reworks`：最多退几次（至少 1）。超过就按不通过收尾。
@@ -78,7 +78,6 @@ sia lines check my-line.json
 写了 reject_to 没写 max_reworks     → “写了退回目标但没写最多退几次”
 退回目标不在上游                    → “退回目标……不在它的上游”
 在 implement 这类非审查站写 reject_to → “这一站不是审查站”
-Line 包里审查站没写 reject_to         → “审查站 X 没写 reject_to：审不过没有地方可退”（入口拒收，退出码 2）
 ```
 
 ### 技能请求的上限
