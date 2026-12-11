@@ -642,8 +642,7 @@ def _core_review(k, a: dict, cfg, sv, st: Settings, base: Path, cand: Path, fp: 
                                                     "Kernel 不会退回让同一家来审：等它恢复之后 `sia resume`"))
     k._clear_stop()
     k.catch_stop_signals()
-    a.update(status="running", reason="", supervisor_pid=os.getpid())
-    k.runs.save(a)
+    k.runs.enter_running(a)
     start, spent = time.monotonic(), a["active_seconds"]
 
     def time_left() -> float:
@@ -1357,8 +1356,7 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
     # 批准了，才第一次运行候选的代码（在沙箱外）：三项检查全过才往下走。
     k._clear_stop()
     k.catch_stop_signals()
-    a.update(status="running", reason="", supervisor_pid=os.getpid())
-    k.runs.save(a)
+    k.runs.enter_running(a)
     if line.get("checked") != fp:  # 这棵树已经查过（例如合并没成、续做）就不再查一遍
         start = time.monotonic()
         # 检查花的时间不算进每次 Run 的时长上限（那是管智能体的）：每一项检查自己有 checks_timeout_seconds 管着

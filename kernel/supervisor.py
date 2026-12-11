@@ -806,9 +806,7 @@ class Kernel:
         self._clear_stop()  # 之前没人接的叫停不作用于这一次
         workflow_host.ensure_workspace(self, a)  # 记下实现区的基线（审查副本与"完成"核对都以它为起点）
         self.catch_stop_signals()
-        a.update(status="running", reason="", supervisor_pid=os.getpid())
-        a.pop("starter_pid", None)  # 从这里起由这个进程推进
-        self.runs.save(a)
+        self.runs.enter_running(a)  # 从这里起由这个进程推进
         self.record.write_summary(self.runs.all())
         lim = cfg.limits
         segment_start = time.monotonic()

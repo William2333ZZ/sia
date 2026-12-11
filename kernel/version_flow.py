@@ -244,8 +244,7 @@ def _landing_turn(kernel, a: dict, sv):
     line = update(add=True)
     try:
         if line[0] != me:
-            a.update(status="running", reason="", supervisor_pid=os.getpid(), in_line=True)
-            kernel.runs.save(a)
+            kernel.runs.enter_running(a, in_line=True)
             kernel.record.event("landing_queued", a["id"], ahead=[e["attempt"] for e in line[:line.index(me)]])
             while line[0] != me and not kernel._stop_requested():
                 time.sleep(sv.POLL_SECONDS)
@@ -489,8 +488,7 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
     if not failure:
         kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
         kernel.catch_stop_signals()
-        a.update(status="running", reason="", supervisor_pid=os.getpid())
-        kernel.runs.save(a)
+        kernel.runs.enter_running(a)
         kernel.record.event("candidate_checks_started", a["id"])
         start, base = time.monotonic(), a["active_seconds"]
         lim = cfg.limits

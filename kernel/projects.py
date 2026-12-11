@@ -1176,14 +1176,6 @@ def _drive(k, a: dict, cfg, adapter, sv) -> tuple[int, str]:
     return runs.EXIT_FAILED, attempt_text(a)
 
 
-def _running(k, a: dict) -> None:
-    """记下这次 Run 正由这个进程推进：叫停认得到它，进程意外退出时 k.runs.recover 按叫停收尾、能续做。"""
-    k.catch_stop_signals()
-    a.update(status="running", supervisor_pid=os.getpid())
-    a.pop("starter_pid", None)
-    k.runs.save(a)
-
-
 def interrupted(a: dict) -> bool:
     """一段做完（状态是"已完成"）、后面的交付还没走完的项目 Run：总控进程不在了就要按暂停处理（k.runs.recover）。"""
     return a.get("kind") == KIND and a["status"] == "succeeded" and a.get("phase") in ("work", "project_land")
@@ -1193,7 +1185,8 @@ def interrupted(a: dict) -> bool:
 def _landing(k, a: dict):
     """拿这个项目的落地锁：边等边看叫停。给出 True 是拿到了，False 是等的时候被叫停。"""
     import time
-    _running(k, a)
+    k.catch_stop_signals()
+    k.runs.enter_running(a, keep_reason=True)
     f = _dir(k, a["project"]["name"]) / "land.lock"
     f.parent.mkdir(parents=True, exist_ok=True)
     with open(f, "a") as lock:
@@ -1215,7 +1208,8 @@ def _landing(k, a: dict):
 def _checkout(k, a: dict, sv):
     """在这次 Run 自己的进程里取项目仓库、把目标分支头放成实现区。连不上按暂停，能续做；树有问题按拒绝。"""
     p = _project(a)
-    _running(k, a)
+    k.catch_stop_signals()
+    k.runs.enter_running(a, keep_reason=True)
     try:
         head = fetch(k, p, channel(k, p))
     except ConfigError as e:
@@ -1427,8 +1421,8 @@ def _checks(k, a: dict, cfg, sv, tree: Path, keep: dict | None = None) -> tuple[
     timeout, problem = candidate_checks.timeout_from(workflow_host._raw_config(k))
     if problem:
         return "finished", problem
-    a["reason"] = ""  # 叫停的标记这里只看不清：处理完叫停的 _pause 才清
-    _running(k, a)
+    k.catch_stop_signals()
+    k.runs.enter_running(a)  # 叫停的标记这里只看不清：处理完叫停的 _pause 才清
     k.record.event("candidate_checks_started", a["id"], project=a["project"]["name"])
     start, base = time.monotonic(), a["active_seconds"]
     lim = cfg.limits

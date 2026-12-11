@@ -141,6 +141,21 @@ class RunStore:
         f = self.k.state_dir / f"{a['id']}.json"
         filelock.replace_text(f, json.dumps(a, ensure_ascii=False, indent=1))
 
+    def enter_running(self, a: dict, *, in_line: bool = False, keep_reason: bool = False) -> None:
+        """This process drives the Run from here: status running, its pid recorded so a stop and recovery find it,
+        the dispatcher's claim from creating it (starter_pid) dropped, saved. The caller clears the stop switch and
+        installs the stop signals itself: the places that start a segment differ there.
+        in_line: waiting for its turn to land (version_flow). keep_reason: a project Run keeps its last reason while
+        it checks out or waits for the landing lock (projects._done builds the final reason from it)."""
+        a["status"] = "running"
+        if not keep_reason:
+            a["reason"] = ""
+        a["supervisor_pid"] = os.getpid()
+        if in_line:
+            a["in_line"] = True
+        a.pop("starter_pid", None)
+        self.save(a)
+
     def end_segment(self, a: dict, ending: Paused | Finished, *, more: bool = False) -> None:
         """记下这一段的结局。每次尝试只有一条 attempt_ended：停在半路记 attempt_paused；
         后面还有段落（more：换版本流程接着做，见 kernel/version_flow.py）记 segment_ended。"""
