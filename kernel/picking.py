@@ -17,6 +17,8 @@
 - 选活提出、还没结束的工作项到了上限（max_open_items）就先不选，数量降下来自己恢复。
 - 连续几轮没有合格草稿、或选出的工作项连续没做成，就停下等人：这是派活闸（kernel/gates.py，ADR-0021）里的
   一道，`sia status` 和决定方的通知里怎么说、`sia unpause` 怎么恢复，都和别的闸一样。
+- 写了 goal_repo（主人的私有目标仓库）时：每轮另递 goal.md（那里的 GOAL.md）和 owner.md（只收主人账号写的话）；
+  needs_decision 每件另在那里建一张 question 单问主人；每轮收尾改写那里的一张 plan 单。读写不成都不耽误这一轮。
 
 选活 Run 就是一次普通的 Run（尝试状态里 kind 为 "picking"、没有工作项）：占一个工位，走同一个总控，
 所以每 Run 的上限、套餐上限、叫停、登录与额度的处理都和别的 Run 一样。不一样的只有一处：
@@ -29,7 +31,8 @@
                 "max_drafts": 3,                 # 每轮最多收几张草稿，多出来的丢弃
                 "max_open_items": 6,             # 选活提出、还没结束的工作项到这个数就先不选
                 "max_empty_rounds": 2,           # 连续几轮没有合格草稿就停下
-                "max_failed_items": 2}           # 选出的工作项连续几张没做成就停下
+                "max_failed_items": 2,           # 选出的工作项连续几张没做成就停下
+                "goal_repo": "所有者/仓库"}       # 可不写：主人定目标、回答提问的私有仓库（ADR-0024 附）
 """
 
 from __future__ import annotations
