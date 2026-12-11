@@ -707,6 +707,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     orders, known = (), None
     if s.order_tier != "off":
         try:
+            reconcile_orders(k)  # 上一轮没记下结局的判定先对账（每天的上限要按真实批了几张算）
             issues = desks.sia(k).gh.list_issues()
             orders = tuple(waiting_orders(k, facts["items"], issues))
             known = known_orders(k, issues, facts["attempts"])
@@ -1464,22 +1465,78 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
                 _action_event(k, s, round_id, index, raw, q, "refused", w or why)
         outcome = "recorded"
         if tier == "act":
+            # 先记下要办什么（批准的这就算进今天的张数），再动手：办到一半进程没了，下一轮对账（reconcile_orders）。
+            _remember(k, o.number, round_id, tier, verdict, "pending", title=clean(o.title, 200), item=o.item,
+                      of=of, key=str(_item_key(k, o.item)) if o.item is not None else None)
             try:
                 verdict, why, outcome = settle_order(k, o, verdict, of, why, p, round_id)
             except Exception as e:
                 outcome, why = "failed", f"内核没办成（{e.__class__.__name__}：{brief(str(e), 200)}）"
                 _carefully("上交", escalate, k, f"#{o.number}「{o.title}」的判定没办成：{why}。请你决定。",
                            f"order:{o.number}", round_id, "kernel")
-        day = time.strftime("%Y-%m-%d")
-        _update(k, lambda st: st.setdefault("orders", {}).update({str(o.number): {
-            "round": round_id, "at": now(), "day": day, "tier": tier, "verdict": verdict, "outcome": outcome}}))
         k.record.event("order_verdict", None, round=round_id, target=o.number, title=clean(o.title, 200),
                        source="picking" if o.item is not None else "placed", item=o.item, tier=tier,
                        verdict=verdict, of=of, by="kernel" if why else KIND, proposed=(p or {}).get("verdict", ""),
                        reason=(p or {}).get("reason", ""), evidence=(p or {}).get("evidence", []),
                        why=clean(why, 500), outcome=outcome)
+        _remember(k, o.number, round_id, tier, verdict, outcome)
         tally[verdict] = tally.get(verdict, 0) + 1
     return tally
+
+
+def _remember(k, n: int, round_id: str, tier: str, verdict: str, outcome: str, **more) -> None:
+    """状态里这张单的判定（每张单只判一次就靠它）。outcome 是 pending：记下了要办、还不知道办没办成。"""
+    def change(st: dict) -> None:
+        mine = st.setdefault("orders", {})
+        old = mine.get(str(n)) if isinstance(mine.get(str(n)), dict) else {}
+        mine[str(n)] = {**old, **more, "round": round_id, "at": now(), "day": old.get("day") or time.strftime("%Y-%m-%d"),
+                        "tier": tier, "verdict": verdict, "outcome": outcome}
+    _update(k, change)
+
+
+def _item_key(k, number: int):
+    dm = _dm(k)
+    return next((i.get("key") for i in (dm.open_items() if dm is not None else []) if i["number"] == number), None)
+
+
+def reconcile_orders(k) -> None:
+    """上一轮记下了要办、却没记下结局的判定（进程在中间没了）：照此刻的样子对账，每张补记一条 order_verdict。
+    办成了的照实记（批准的照样算进当天的张数）；没办成的不再办，交给人。GitHub 连不上就留到下一轮。"""
+    pending = {int(n): r for n, r in (_load(k).get("orders") or {}).items()
+               if isinstance(r, dict) and r.get("outcome") == "pending"}
+    if not pending:
+        return
+    desk, dm = desks.sia(k), _dm(k)
+    open_items = {i["number"] for i in (dm.open_items() if dm is not None else [])}
+    logged = {(e.get("round"), e.get("target")): e for e in _events(k, ("order_verdict",))}
+    for n, r in sorted(pending.items()):
+        v, item, round_id = r.get("verdict"), r.get("item"), r.get("round")
+        if (round_id, n) in logged:  # 结局记进了交付记录，状态没来得及改
+            e = logged[(round_id, n)]
+            _remember(k, n, round_id, "act", e.get("verdict"), e.get("outcome"))
+            continue
+        issue = desk.gh.get_issue(n)
+        rec = desk.items.get(n)
+        if v == "approve":
+            landed = bool(rec.get("approved") or rec.get("lock")) if item is None else \
+                (item not in open_items and screened(k, r.get("key")) is not None)
+        elif v in ("decline", "duplicate"):
+            landed = issue is None or issue["state"] != "open"
+        else:
+            landed = True  # 交给人：上交按编号去重，再记一次不会重复
+        why = ("上一轮办完了、没来得及记下结局（进程中断），内核照单子此刻的样子补记" if landed else
+               f"上一轮看护 Agent 判定「{VERDICT_PLAIN.get(v, v)}」，内核没办完进程就中断了：没有再办，交给人")
+        if not landed and item is not None and r.get("key"):
+            _update(k, lambda st: (st.get("screened") or {}).pop(str(r["key"]), None))
+        if not landed or v == "person":
+            if item is None:
+                escalate(k, f"#{n}「{r.get('title', '')}」交给你决定：{why}。", f"order:{n}", round_id, by="kernel")
+        verdict = v if landed else "person"
+        k.record.event("order_verdict", None, round=round_id, target=n, title=r.get("title", ""),
+                       source="picking" if item is not None else "placed", item=item, tier="act", verdict=verdict,
+                       of=r.get("of") if landed else None, by="kernel", proposed="", reason="", evidence=[],
+                       why=why, outcome="done")
+        _remember(k, n, round_id, "act", verdict, "done")
 
 
 def _today(k) -> dict[str, int]:
@@ -1488,7 +1545,7 @@ def _today(k) -> dict[str, int]:
     for r in (_load(k).get("orders") or {}).values():
         if isinstance(r, dict) and r.get("day") == day:
             out[r.get("verdict")] = out.get(r.get("verdict"), 0) + 1
-            if (r.get("verdict"), r.get("tier"), r.get("outcome")) == ("approve", "act", "done"):
+            if r.get("verdict") == "approve" and r.get("tier") == "act" and r.get("outcome") in ("done", "pending"):
                 out["approved"] = out.get("approved", 0) + 1
     return out
 

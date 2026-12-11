@@ -1087,6 +1087,41 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertIn("凭据", self.why_of(b))
         self.assertEqual(self.home.approved(), set())
 
+    def test_an_approval_cut_off_before_it_is_recorded_still_counts_and_is_reconciled(self):
+        a, b, c = self.placed(*[(f"给 hello 加第 {i} 个参数", f"验收条件：p{i}。") for i in range(1, 4)],
+                              behavior=proposes(), orders="act", orders_per_round=1, orders_per_day=1)
+        k = self.kernel()
+        s = keeper.settings(workflow_host._raw_config(k))[0]
+        real = keeper.settle_order
+
+        def acts_then_dies(*args, **kw):  # 这一轮的进程办完了、还没记下结局就没了
+            real(*args, **kw)
+            raise SystemExit("killed")
+        with mock.patch.object(keeper, "settle_order", acts_then_dies), self.assertRaises(SystemExit):
+            keeper.apply(k, self.cfg(), s, "k-1", [verdict(a, "approve")], self.waiting()[:1])
+        self.assertEqual(self.home.approved(), {a})
+        self.assertEqual(keeper._today(k).get("approved"), 1, "批了就算进今天的张数，哪怕结局没来得及记")
+        self.assertNotIn(a, [o.number for o in self.waiting()], "判过的不再递")
+        keeper.apply(k, self.cfg(), s, "k-2", [verdict(b, "approve")], self.waiting()[:1])
+        self.assertEqual(self.home.approved(), {a}, "orders_per_day=1")
+        self.assertIn("今天已经批了 1 张", self.why_of(b))
+
+        def dies_first(*args, **kw):  # 记下了要办什么，还没动手进程就没了
+            raise SystemExit("killed")
+        with mock.patch.object(keeper, "settle_order", dies_first), self.assertRaises(SystemExit):
+            keeper.apply(k, self.cfg(), keeper.Settings("on", 1, orders="act", orders_per_day=5), "k-3",
+                         [verdict(c, "approve")], self.waiting()[:1])
+        # 下一轮开始前对账：办成了的补记（还是批准），没办成的不再办，交给人。
+        keeper.reconcile_orders(k)
+        self.assertEqual(self.verdicts(), [(b, "person", "done"), (a, "approve", "done"), (c, "person", "done")])
+        self.assertIn("没来得及记", self.why_of(a))
+        self.assertIn("没办完", self.why_of(c))
+        self.assertEqual(self.home.approved(), {a})
+        self.assertEqual(keeper._today(k).get("approved"), 1)
+        self.assertIn(f"#{c}", self.sia_ok("inbox"))
+        keeper.reconcile_orders(k)
+        self.assertEqual(len(self.verdicts()), 3, "对过一次账就不再对")
+
     def test_a_duplicate_must_point_at_an_order_that_stays_open_this_round_too(self):
         ns = self.placed(("给 hello 加 --name", "验收条件：hello --name x 输出 hi x。"),
                          ("给 hello 加 --shout", "验收条件：大写输出。"),
