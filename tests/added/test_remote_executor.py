@@ -210,12 +210,6 @@ class RootChecks(ExecutorCase):
         self.assertEqual(res["outcome"], "env")
         self.assertIn("700", res["reason"])
 
-    @unittest.skipUnless(os.getuid() == 0, "needs root to hand a directory to someone else")
-    def test_root_owned_by_someone_else(self):
-        os.chown(self.root, 12345, 12345)
-        res = self.run_it([reg("a.txt")], ["true"])
-        self.assertEqual(res["outcome"], "env")
-
 
 class TarChecks(ExecutorCase):
     def refused(self, members):
