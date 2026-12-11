@@ -340,6 +340,40 @@ class Run(Base):
         out = self.decide(ent("implementer", "analysis", {"skill": "tdd"}), ent("implementer", "skill-tdd", {"artifacts": {"analysis": "a"}}))
         self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("transpile", False))
 
+    def _in_skill_round(self, result):
+        return [ANALYZED, TRANSPILED, kern(), ent("reviewer", "check-it", {"skill": "triage"}),
+                ent("reviewer", "skill-triage", result)]
+
+    def test_verdict_in_a_skill_round_is_not_a_verdict_and_reviewer_is_sent_back(self):
+        out = self.decide(*self._in_skill_round({"verdict": "pass"}))
+        n = out["next"]
+        self.assertNotIn("done", out)
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertIn("重新下判定", n["prompt"])
+
+    def test_verdict_in_the_review_round_after_a_skill_round_goes_on_as_usual(self):
+        h = self._in_skill_round({"verdict": "pass"}) + [PASS]
+        self.assertEqual(self.decide(*h)["next"]["station"], "wrapup-ok")
+        h = self._in_skill_round({"verdict": "pass"}) + [FAIL]
+        out = self.decide(*h)
+        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("implementer", "transpile"))
+        self.assertIn("第一处不对", out["next"]["prompt"])
+
+    def test_fail_in_a_skill_round_is_not_a_rework(self):
+        out = self.decide(*self._in_skill_round({"verdict": "fail", "report": "技能轮里的意见"}))
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"]), ("reviewer", "check-it"))
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertNotIn("技能轮里的意见", n["prompt"])
+        # 不算退回：三次这样的技能轮之后，仍能退回两次、第三次才到上限
+        h = [ANALYZED]
+        for _ in range(3):
+            h += [TRANSPILED, kern(), ent("reviewer", "check-it", {"skill": "triage"}),
+                  ent("reviewer", "skill-triage", {"verdict": "fail", "report": "x"}), FAIL]
+        self.assertEqual(self.decide(*h)["next"]["station"], "wrapup-fail")
+        self.assertEqual(self.decide(*h[:-1])["next"]["station"], "check-it")
+
     def test_station_names_in_output_never_contain_a_colon(self):
         h = [ANALYZED, TRANSPILED, kern(), FAIL, TRANSPILED, kern(), PASS]
         for i in range(len(h) + 1):
