@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from kernel import resuming
 from kernel.resuming import Now, Settings, decide
 from kernel.supervisor import STOPPED_REASON
-from tests.test_gates import Case as GatesCase
+from tests.test_gates import FAILS, Case as GatesCase
 from tests.test_parallel import impl_writes
 
 
@@ -201,6 +201,76 @@ def run(**fields) -> dict:
     return {"id": "a-0001", "number": 1, "status": "stopped", "reason": "", **fields}
 
 
+class AsBefore(Case):
+    """Plan, seat and login stops were carried on by the dispatcher before ADR-0033. They still are, exactly as
+    before: when, past which gates, and with which records and events, whether self-resume is on or off."""
+
+    def plan_stopped(self, until: float, **config) -> None:
+        self.interrupted("crash")
+        if config:
+            self.config(**config)
+        self.status()  # records the stop
+        self.record(stop_kind="plan", plan_wait={"program": "fake", "until": until}, reason="套餐额度用完了，到时自动接着做")
+
+    def test_a_plan_wait_carries_on_after_an_unrelated_later_sia_stop(self):
+        self.plan_stopped(time.time() - 1)
+        r = self.home.sia("stop")
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.serve()
+        self.assertEqual(self.run_()["status"], "succeeded", self.run_()["reason"])
+
+    def test_a_plan_wait_carries_on_while_its_programs_failure_gate_is_closed(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60), 2: FAILS}, parallel=2)
+        self.config(pause_after_failures=1)
+        one, two = self.approve(2)
+        proc = self.home.background("serve")
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.home.wait_for(lambda: self.home.events("dispatch_paused") and any(
+            a["status"] == "running" and a["item"]["number"] == one for a in self.home.attempts()))
+        self.home.wait_for(lambda: any(e["attempt"] == self.by_item()[one]["id"]
+                                       for e in self.home.events("call_started")))
+        worker = self.by_item()[one]["supervisor_pid"]
+        proc.kill()
+        proc.communicate(timeout=60)
+        os.kill(worker, signal.SIGKILL)
+        self.home.wait_for(lambda: gone(worker))
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}), 2: FAILS}, parallel=2)
+        self.config(pause_after_failures=1)
+        self.status()
+        f = self.home.kernel / "state" / "attempts" / f"{self.by_item()[one]['id']}.json"
+        a = json.loads(f.read_text())
+        a.update(stop_kind="plan", plan_wait={"program": "fake", "until": time.time() - 1}, reason="套餐额度用完了")
+        f.write_text(json.dumps(a, ensure_ascii=False))
+        self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertEqual([e["gate"] for e in self.home.events("dispatch_paused")], ["failures"])
+        self.assertEqual(self.by_item()[one]["status"], "succeeded")
+
+    def test_a_resident_serve_carries_a_plan_wait_on_as_soon_as_the_window_resets(self):
+        until = time.time() + 8
+        self.plan_stopped(until)
+        proc = self.home.background("serve")
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.home.wait_for(lambda: self.home.events("attempt_resumed"), timeout=120)
+        resumed = datetime.fromisoformat(self.home.events("attempt_resumed")[0]["time"]).timestamp()
+        proc.send_signal(signal.SIGINT)
+        proc.communicate(timeout=60)
+        self.assertLess(resumed - until, 5, "not held to the dispatcher's 60-second look rounds")
+
+    def test_a_plan_resume_writes_nothing_new_with_self_resume_on(self):
+        self.plan_stopped(time.time() - 1)
+        self.serve()
+        self.assertEqual(self.run_()["status"], "succeeded")
+        self.assertNotIn("self_resumed", self.run_())
+        self.assertEqual(self.home.events("self_resumed"), [])
+
+    def test_a_plan_resume_writes_nothing_new_with_self_resume_off(self):
+        self.plan_stopped(time.time() - 1, self_resume={"enabled": False})
+        self.serve()
+        self.assertEqual(self.run_()["status"], "succeeded")
+        self.assertNotIn("self_resumed", self.run_())
+        self.assertEqual(self.home.events("self_resumed"), [])
+
+
 class Decide(unittest.TestCase):
     """The table in ADR-0033, row by row."""
 
@@ -211,11 +281,11 @@ class Decide(unittest.TestCase):
     def test_what_carries_on_by_itself(self):
         rows = [
             (run(status="waiting"), {}, ("now", "answered")),
-            (run(stop_kind="plan", plan_wait={"until": T - 1}), {}, ("now", "plan")),
-            (run(stop_kind="plan", plan_wait={"until": T + 60}), {}, ("later", "plan")),
-            (run(stop_kind="seat"), {}, ("now", "seat")),
-            (run(stop_kind="login"), {}, ("now", "login")),
+            # The dispatcher's own loops carry these on, exactly as before ADR-0033; decide only says so.
+            (run(stop_kind="plan", plan_wait={"until": T - 1}), {}, ("later", "plan")),
+            (run(stop_kind="seat"), {}, ("later", "seat")),
             (run(stop_kind="login"), {"can_start": False}, ("later", "login")),
+            (run(stop_kind="plan", plan_wait={"until": 0}), {"person": frozenset({"a-0001"})}, ("later", "plan")),
             (run(stop_kind="crash"), {}, ("now", "crash")),
             (run(stop_kind="service", reason=STOPPED_REASON), {}, ("now", "service")),
             (run(stop_kind="github"), {}, ("check", "github")),
@@ -242,7 +312,6 @@ class Decide(unittest.TestCase):
             (run(reason="决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"), {}, ("person", "person")),
             (run(stop_kind="service", reason=STOPPED_REASON), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"person": frozenset({"a-0001"})}, ("person", "person")),
-            (run(stop_kind="plan", plan_wait={"until": 0}), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"rolled_back": frozenset({"a-0001"})}, ("person", "guard")),
             (run(reason="SIA 的内核进程意外退出"), {}, ("person", "other")),  # stopped before stops were marked
             (run(reason="这次改动碰了核心文件，要由另一家程序来做核心复审"), {}, ("person", "other")),
@@ -261,7 +330,7 @@ class Decide(unittest.TestCase):
             ([entry(T - 59)], "later"), ([entry(T - 61)], "now"),
             ([entry(0), entry(T - 239)], "later"), ([entry(0), entry(T - 241)], "now"),
             ([entry(0), entry(0), entry(0)], "person"),
-            ([entry(0, "plan")] * 5, "now"),  # waiting for the plan or a seat uses up nothing
+            ([entry(0, "plan")] * 5, "now"),  # older records: a plan or seat entry uses up nothing
         ]
         for done, when in cases:
             with self.subTest(done=done):

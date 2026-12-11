@@ -46,17 +46,19 @@ before this ADR. "After" is what `resuming.decide` says now.
 | 16 | GitHub did not answer the pre-call item check (`github`) | `_drive` | 0 | person | **by itself** once GitHub answers, counted | The step is redone from the top. |
 | 17 | GitHub or the network failed during a project checkout, fetch or delivery (`github`) | `projects._checkout`, `_land`, `_deliver` | 3 | person | **by itself** once GitHub answers, counted | The text already said "网络好了 `sia resume`". |
 | 18 | GitHub failed to open or merge the Kernel Line PR (`github`) | `kernel_flow._open_pr`, `_merge_pr` | 0 | person | **by itself** once GitHub answers, counted | Both steps are redone; after approval, resume re-checks the fingerprint and the gate. |
-| 19 | Plan window used up (`plan`, `plan_wait`) | `_drive` (quota) | 0 | dispatcher at the reset | same, not counted | Waiting, not a failure (#38). |
-| 20 | Plan window near its configured limit (`plan`, `plan_wait`) | `_plan_gate` (wait) | 0 | dispatcher at the reset | same, not counted | Same. |
-| 21 | No seat for its Agency (`seat`) | `_needs_a_seat`, `_wait_for_a_seat` | 0 | dispatcher when a seat frees | same, not counted | ADR-0027. |
-| 22 | Agent login broken (`login`) | `_drive` | 0 | dispatcher when the login check passes | same, not counted | #22. |
+| 19 | Plan window used up (`plan`, `plan_wait`) | `_drive` (quota) | 0 | dispatcher at the reset | same loop, unchanged | Waiting, not a failure (#38). |
+| 20 | Plan window near its configured limit (`plan`, `plan_wait`) | `_plan_gate` (wait) | 0 | dispatcher at the reset | same loop, unchanged | Same. |
+| 21 | No seat for its Agency (`seat`) | `_needs_a_seat`, `_wait_for_a_seat` | 0 | dispatcher when a seat frees | same loop, unchanged | ADR-0027. |
+| 22 | Agent login broken (`login`) | `_drive` | 0 | dispatcher when the login check passes | same loop, unchanged | #22. |
 | 23 | Project segment raised an unexpected exception (no kind) | `projects` | 0 | person | person | Unknown cause. |
 | 24 | Project remote check gave no result, `unreachable: block` (no kind) | `projects._land` | 0 | person | person | Left out: the far machine is not GitHub; a person looks first. |
 | 25 | Project branch moved three times during checks (no kind) | `projects._land` | 0 | person | person | It would race again. |
 | 26 | Kernel Line core review cannot run (no kind) | `kernel_flow` | 0 | person | person | Needs a config change. |
 | 27 | Stopped before this Kernel marked stops (no kind) | old records | — | — | person | Unknown cause. |
 
-Rows 1-3 and 19-22 keep their old behaviour; they now go through the same function. Rows 9 and 12-18 are new.
+Rows 1-3 and 19-22 keep their old behaviour and their own loops in `parallel._pool`, untouched: same timing, same
+gates (none), same records and events, whether self-resume is on or off. `decide` only reports them, for the
+keeper and `sia status`. Rows 9 and 12-18 are new, and `decide` is the only place that decides them.
 
 ## Dispatch gates (what holds new work)
 
@@ -81,9 +83,10 @@ gate holds waits until the gate opens (`decide`, rule "gate").
    Run record and a `Now` (time, settings, whether a new worker would start, gated programs, open questions, held
    Kernel Line Runs, who a person stopped, what the guard rolled back, GitHub probe answers) go in. `when` is
    `now`, `later` (by itself once a condition holds), `check` (ask GitHub first) or `person`.
-   The dispatcher calls it once per round for every paused Run nobody works on (`parallel._pool`, after the
-   dispatch gates). The keeper calls it in `resume_problem`. `sia status` shows its reasons
-   (`resuming.status_line`). No other code decides whether a paused Run carries on.
+   The dispatcher calls it once per round for every Run stopped for a crash, a SIGTERM or GitHub that nobody works
+   on (`parallel._pool`, after the dispatch gates). The keeper calls it in `resume_problem`. `sia status` shows its
+   reasons (`resuming.status_line`). No other code decides whether such a Run carries on. Answered questions and
+   plan, seat and login waits keep the loops they had before this ADR; `decide` describes them, nothing more.
 2. **Why a Run stopped is written when it stops.** `stop_kind` is set by the code that stops it: `crash`,
    `service`, `github` (new), next to `plan`, `seat`, `login`. Old workers (Runs started on an older Kernel) do not
    write the new kinds; their stops stay with a person.
@@ -107,8 +110,8 @@ gate holds waits until the gate opens (`decide`, rule "gate").
    `backoff_seconds × 4^(n-2)` after the previous one (0, 60 s, 240 s by default). Each one is an entry
    `{"at", "cause"}` in the Run record's `self_resumed` and a `self_resumed` event (`cause`, `count`, `why`). When
    they are used up, the dispatcher writes one `self_resume_gave_up` event and one report to the person, once per
-   stop. Plan, seat and login resumes are recorded the same way but not counted: they wait for a condition.
-   An answered question writes nothing new; the replay pins (tests/test_replay.py) stay byte for byte.
+   stop. Answered, plan, seat and login resumes write nothing new; the replay pins (tests/test_replay.py) stay
+   byte for byte.
 6. **GitHub answers before a GitHub stop carries on.** For a project Run the dispatcher asks the project's own
    repository (`projects.reachable`: `git ls-remote` and the API, nothing fetched); for any other Run it reads
    the Run's own work item on the Run's own desk. At most every 30 seconds per repository, and only once the Run's
@@ -147,8 +150,7 @@ gates; and a Kernel Line Run still needs its approval to switch anything.
   `sia stop` mark, so from then on only the Runs the stop named (`stop_requested`) stay held; the guard keeps its
   time in `last-stop.json` after `guard resume`.
 - A Run whose program a failure streak holds waits for `sia unpause` before it carries on.
-- Answered questions and approvals still resume as before; they moved later in the dispatcher's round (after
-  the login check and the person's resume requests), which the replay pins confirm changes no record.
+- Answered questions, approvals and plan, seat and login waits resume exactly as before, in the same loops.
 
 ## Left out
 

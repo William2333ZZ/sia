@@ -2,8 +2,9 @@
 
 One question, one place. `decide(run, now)` takes a Run record and what is true right now and says whether the Run
 carries on now, later by itself, or only when a person says so, with a plain reason. It reads nothing and writes
-nothing. The parallel dispatcher (kernel/parallel.py) asks it about every paused Run each round and resumes what it
-says; the keeper (ADR-0026) asks it before it would propose a resume; `sia status` shows its reasons.
+nothing. The parallel dispatcher (kernel/parallel.py) acts on it for the causes this ADR added (crash, service,
+github); Runs waiting for a plan window, a seat or a login keep their own loops there, unchanged since #38,
+ADR-0027 and #22, and `decide` only says so. The keeper (ADR-0026) and `sia status` take their reasons from it.
 
 Below `decide` sits everything that is not the decision: reading the facts it needs (the event log, the
 deliberate-stop marks, whether GitHub answers) and writing down an automatic resume (one entry in the Run record, one event).
@@ -28,8 +29,9 @@ from kernel.limits import ConfigError
 PERSON_STOP = "决定方叫停"
 
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
-# plan / seat / login: carried on by the dispatcher since #38, ADR-0027 and #22; they wait for a condition, not a fix.
-# crash / service / github: ADR-0033. Each one uses up one of the Run's automatic resumes.
+# plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
+#   they wait for a condition, not a fix, and nothing here changes when or how.
+# crash / service / github: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
 WAITS = ("plan", "seat", "login")
 COUNTED = ("crash", "service", "github")
 CAUSE_PLAIN = {
@@ -131,30 +133,27 @@ def decide(a: dict, now: Now) -> Verdict:
     if status != "stopped":
         return Verdict("person", "other", "它没有停在半路")
     kind = a.get("stop_kind") or ""
+    if kind in WAITS:  # the dispatcher's own loops carry these on, as before ADR-0033
+        return Verdict("later", kind, CAUSE_PLAIN[kind])
     if rid in now.person or (kind != "service" and str(a.get("reason", "")).startswith(PERSON_STOP)):
         return Verdict("person", "person", PERSON_PLAIN)
     if rid in now.rolled_back:
         return Verdict("person", "guard", "看护程序回退 Kernel 时它已经开工了（可能跑的就是出事的那一份），由人决定要不要接着做")
-    if kind not in CAUSE_PLAIN:
+    if kind not in COUNTED:
         return Verdict("person", "other", "内核没有标明它为什么停下，由人看过原因再定：`sia resume` 或 `sia abandon`")
     plain, s = CAUSE_PLAIN[kind], now.settings
-    if kind in COUNTED and not s.enabled:
+    if not s.enabled:
         return Verdict("person", kind, f"{plain}；自动续做关着（内核配置 self_resume.enabled 是 false），等你 `sia resume`")
     held = sorted(p for p in (a.get("programs") or {}).values() if p in now.closed)
     if held:
         return Verdict("later", kind, f"{plain}；{agents.plain(held[0])} 现在暂停派活，开闸后接着做")
-    if kind == "plan":
-        until = (a.get("plan_wait") or {}).get("until") or 0
-        if until > now.time:
-            return Verdict("later", kind, f"{plain}（约 {plan_usage.when(until).strip()}）")
-    if kind in COUNTED:
-        done = [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
-        if len(done) >= s.max_per_run:
-            return Verdict("person", kind, f"{plain}；内核已经自己续做过它 {len(done)} 次，再停下就归人看："
-                                           "`sia resume` 或 `sia abandon`", used_up=True)
-        due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done else 0.0
-        if due > now.time:
-            return Verdict("later", kind, f"{plain}；约 {plan_usage.when(due).strip()} 第 {len(done) + 1} 次自己接着做")
+    done = [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
+    if len(done) >= s.max_per_run:
+        return Verdict("person", kind, f"{plain}；内核已经自己续做过它 {len(done)} 次，再停下就归人看："
+                                       "`sia resume` 或 `sia abandon`", used_up=True)
+    due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done else 0.0
+    if due > now.time:
+        return Verdict("later", kind, f"{plain}；约 {plan_usage.when(due).strip()} 第 {len(done) + 1} 次自己接着做")
     if kind == "github":
         answered = now.github.get(probe_key(a))
         if answered is None:
@@ -298,13 +297,15 @@ class Resumer:
         self.k, self.history = k, History(k)
         self.probed: dict[str, tuple[float, bool]] = {}  # probe_key -> (monotonic time, answered)
 
-    def verdicts(self, attempts: list[dict], busy, dm, can_start: bool, closed) -> list[tuple[dict, Verdict]]:
-        """This round's verdict for every paused Run nobody is working on, in Run order."""
-        paused = [a for a in _paused(attempts) if a["id"] not in busy]
+    def verdicts(self, attempts: list[dict], busy, can_start: bool, closed) -> list[tuple[dict, Verdict]]:
+        """This round's verdict, in Run order, for every Run nobody is working on that stopped for a cause this ADR
+        added (crash, service, github). Answered questions and plan, seat and login waits are not here: the
+        dispatcher's own loops carry those on, as before."""
+        paused = [a for a in attempts if a.get("status") == "stopped" and a.get("stop_kind") in COUNTED
+                  and a["id"] not in busy]
         if not paused:
             return []
-        asked = {a["id"] for a in paused if a["status"] == "waiting" and dm.open_items(a["id"])}
-        now = _now(self.k, self.history, paused, asked, can_start, closed, self._answers())
+        now = _now(self.k, self.history, paused, set(), can_start, closed, self._answers())
         out = [(a, decide(a, now)) for a in paused]
         unsure = [a for a, v in out if v.when == "check"]
         if unsure:
