@@ -319,6 +319,17 @@ def line_back(k, name: str) -> tuple[bool, str]:
     return True, f"Line {name} 回到第 {before[-1]} 份，之后开工的项目 Run 用它。"
 
 
+def line_restore(k, name: str, n: int | None) -> None:
+    """Put Line `name` back on copy n (None: as before it was installed) after a change that did not go through."""
+    with filelock.hold(_lines(k) / ".lock"):
+        f = _lines(k) / name / "current"
+        if n is None:
+            f.unlink(missing_ok=True)
+        else:
+            filelock.replace_text(f, str(n))
+    k.record.event("line_restored", None, line=name, number=n)
+
+
 def put_line(k, a: dict, ws: Path) -> None:
     """把这次 Run 开工时定下的那一份 Line 放进现场 ws 的 line/；不走 Line 的 Run 什么都不做。"""
     if "line" not in a:

@@ -324,28 +324,38 @@ def _first_order(raw: dict, p: projects.Project, local: bool, line: str | None, 
 # ====================================================================== do
 
 def _apply(k, plan: Plan) -> None:
-    """The changes, the ones SIA can take back first: a label in SIA's repo comes last, once the config is written."""
-    p, finished = plan.p, False
+    """The changes. Nothing shared moves unless the onboard goes through: under the config's lock, once it is clear
+    nobody changed the config meanwhile, the project's repo is seeded and the Line installed, then the config is
+    written; a Line installed for a config that could not be written is put back on the copy it was on.
+    A label in SIA's repo, which SIA can't take back, comes last."""
+    p, finished, written, installed = plan.p, False, False, None
     try:
-        if plan.package is not None:
-            ok, text = projects.install_line(k, str(plan.package))
-            if not ok:
-                raise Refused(text)
-        if plan.seed is not None:
-            projects.seed_branch(k, p, plan.seed, plan.seed_commit)
-        if plan.entry != plan.old_entry or plan.slots is not None:
-            with projects.config(k) as raw:
-                now = (raw.get("projects") or {}).get(p.name)
-                if now != plan.old_entry or (plan.slots is not None and raw["agent"].get("slots") != plan.old_slots):
-                    raise projects.Unchanged("内核配置在这期间被别人改过了")
-                raw["projects"] = {**(raw.get("projects") or {}), p.name: plan.entry}
-                if plan.slots is not None:
-                    raw["agent"]["slots"] = plan.slots
-                if problem := projects.registry(raw)[1]:
-                    raise projects.Unchanged(problem)
+        with projects.config(k) as raw:
+            now = (raw.get("projects") or {}).get(p.name)
+            if now != plan.old_entry or (plan.slots is not None and raw["agent"].get("slots") != plan.old_slots):
+                raise projects.Unchanged("内核配置在这期间被别人改过了")
+            raw["projects"] = {**(raw.get("projects") or {}), p.name: plan.entry}
+            if plan.slots is not None:
+                raw["agent"]["slots"] = plan.slots
+            if problem := projects.registry(raw)[1]:
+                raise projects.Unchanged(problem)
+            if plan.seed is not None:
+                projects.seed_branch(k, p, plan.seed, plan.seed_commit)
+            if plan.package is not None:
+                line = plan.entry["line"]
+                was = projects.line_current(k, line)
+                ok, text = projects.install_line(k, str(plan.package))
+                if not ok:
+                    raise projects.Unchanged(text)
+                installed = (line, was)
+        written = True
         if plan.label:
             desks.sia(k).gh.create_label(plan.label)
         finished = True
+    except Exception:
+        if installed and not written:
+            projects.line_restore(k, *installed)
+        raise
     finally:
         k.record.event("project_onboarded", None, project=p.name, repo=p.repo, finished=finished,
                        steps=[s.text for s in plan.steps if s.change])

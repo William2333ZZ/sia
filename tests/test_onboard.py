@@ -90,6 +90,47 @@ class Onboarding(Case):
         self.assertIn("agent.slots", self.onboard("someone/brand-new", "--check", CHECK, "--seats", "5", expect=2))
         self.assertEqual(tree(self.home.kernel), before)
 
+    def shared_line(self):
+        """back runs on copy 1 of Line pages; front is registered; a package with a second copy of pages is at hand."""
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "前台\n"})
+        self.seed({"README.md": "后台\n"}, name="back")
+        self.install(self.package({"tools/check.sh": "1"}, name="pages"))
+        for name in ("front", "back"):
+            r = self.home.sia("project", "add", name, f"someone/sia-{name}", "--check", CHECK)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.home.sia("project", "line", "back", "pages")
+        return self.package({"tools/check.sh": "2"}, name="pages")
+
+    def test_nothing_shared_moves_when_the_config_changed_meanwhile(self):
+        from kernel import onboard, projects, supervisor
+        pkg = self.shared_line()
+        k = supervisor.Kernel(self.home.path)
+        plan = onboard._plan(k, "someone/sia-front", "front", None, None, None, None, str(pkg))
+        with projects.config(k) as raw:  # someone else changes front's registration between the look and the change
+            raw["projects"]["front"]["goal"] = "改过了"
+        with self.assertRaises(projects.Unchanged):
+            onboard._apply(k, plan)
+        self.assertEqual(projects.line_current(k, "pages"), 1, "back's Line stays on the copy it runs on")
+        self.assertNotIn("line", self.raw()["projects"]["front"])
+
+    def test_nothing_shared_moves_when_the_config_cannot_be_written(self):
+        from unittest import mock
+        from kernel import filelock, onboard, projects, supervisor
+        pkg = self.shared_line()
+        k = supervisor.Kernel(self.home.path)
+        plan = onboard._plan(k, "someone/sia-front", "front", None, None, None, None, str(pkg))
+        real = filelock.replace_text
+
+        def disk_full(path, text):
+            if Path(path).name == "config.json":
+                raise OSError("No space left on device")
+            real(path, text)
+        with mock.patch.object(filelock, "replace_text", disk_full), self.assertRaises(OSError):
+            onboard._apply(k, plan)
+        self.assertEqual(projects.line_current(k, "pages"), 1, "the copy installed for it is put back")
+        self.assertNotIn("line", self.raw()["projects"]["front"])
+
     def test_dry_run_only_says_what_it_would_do(self):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "前台\n"})
