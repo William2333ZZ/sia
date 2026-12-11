@@ -230,43 +230,61 @@ def _digest(root: Path) -> tuple[str, int]:
     return h.hexdigest(), size
 
 
-def install_line(k, source: str) -> tuple[bool, str]:
-    """决定方的 `sia line install <目录>`。"""
+def read_package(source: str, dest: Path) -> tuple[str, str]:
+    """Copy the package's line/ to dest/line as installing would and read it: (its Line name, its digest).
+    Unchanged says, in plain words, why it can't be installed."""
     from kernel import versions
     src = Path(source) / "line"
     if src.is_symlink() or not src.is_dir():
-        return False, f"没有装：{source} 里没有 line/ 这个目录。"
+        raise Unchanged(f"{source} 里没有 line/ 这个目录")
+    try:
+        versions.copy_plain(src, dest / "line")
+    except versions.NotPlain as e:
+        raise Unchanged(str(e).replace("实现区", "Line 包")) from None
+    digest, size = _digest(dest / "line")
+    if size > LINE_MAX_BYTES:
+        raise Unchanged(f"line/ 一共 {size} 字节，最多 {LINE_MAX_BYTES}")
+    try:
+        name = json.loads((dest / "line" / "definition.json").read_text(encoding="utf-8"))["name"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        name = None
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        raise Unchanged("line/definition.json 里要有 name（小写字母、数字和连字符）")
+    return name, digest
+
+
+def line_copy(k, name: str, digest: str) -> tuple[int, bool]:
+    """(the number of the installed copy of Line `name` with this digest, True); none has it: (the number installing
+    it would get, False). Numbers are never reused."""
+    home = _lines(k) / name
+    have = {n: json.loads((home / str(n) / "meta.json").read_text())["digest"] for n in _line_numbers(home)} \
+        if home.is_dir() else {}
+    n = next((i for i in sorted(have, reverse=True) if have[i] == digest), None)
+    return (n, True) if n is not None else (max(have, default=0) + 1, False)
+
+
+def install_line(k, source: str) -> tuple[bool, str]:
+    """决定方的 `sia line install <目录>`。"""
     root = _lines(k)
     root.mkdir(parents=True, exist_ok=True)
     with filelock.hold(root / ".lock"), tempfile.TemporaryDirectory(prefix=".new-", dir=root) as tmp:
         new = Path(tmp) / "one"
         new.mkdir()
         try:
-            versions.copy_plain(src, new / "line")
-        except versions.NotPlain as e:
-            return False, f"没有装：{str(e).replace('实现区', 'Line 包')}。"
-        digest, size = _digest(new / "line")
-        if size > LINE_MAX_BYTES:
-            return False, f"没有装：line/ 一共 {size} 字节，最多 {LINE_MAX_BYTES}。"
-        try:
-            name = json.loads((new / "line" / "definition.json").read_text(encoding="utf-8"))["name"]
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
-            name = None
-        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-            return False, "没有装：line/definition.json 里要有 name（小写字母、数字和连字符）。"
+            name, digest = read_package(source, new)
+        except Unchanged as e:
+            return False, f"没有装：{e}。"
         home = root / name
         home.mkdir(exist_ok=True)
-        have = {n: json.loads((home / str(n) / "meta.json").read_text())["digest"] for n in _line_numbers(home)}
-        n = next((i for i in sorted(have, reverse=True) if have[i] == digest), None)
-        if n is not None and n == line_current(k, name):
+        n, there = line_copy(k, name, digest)
+        if there and n == line_current(k, name):
             return True, f"Line {name} 现在用的第 {n} 份就是这一份，没有重装。"
-        if n is None:
-            n = max(have, default=0) + 1
+        if not there:
             (new / "meta.json").write_text(json.dumps({"digest": digest, "at": now()}))
             new.rename(home / str(n))
         filelock.replace_text(home / "current", str(n))
     k.record.event("line_installed", None, line=name, number=n, digest=digest[:12])
-    return True, f"装好了：Line {name} 第 {n} 份。之后开工的项目 Run 用它（内核配置里写 \"line\": \"{name}\"）。"
+    return True, f"装好了：Line {name} 第 {n} 份。走这条 Line 的项目之后开工的 Run 用它（让一个项目走它：`sia project line <项目名> {name}`）。"
 
 
 def _line_numbers(home: Path) -> list[int]:
@@ -481,7 +499,7 @@ def _branch_hint(k, p: Project) -> str:
         refs = _remote_refs(k, p, channel(k, p))
     except (ConfigError, OSError) as e:
         return f"\n提示：没连上项目仓库，分支在不在没查（{brief(str(e), 200)}）。"
-    problem = _missing_branch(p, refs)
+    problem = missing_branch(p, refs)
     if problem:
         return f"\n提示：{problem}。这样不会开工；分支名写错了的话，请带 --branch 再登记一次。"
     return "" if refs else "\n提示：项目仓库现在是空的，第一单做完时内核会建出这个分支。"
@@ -622,12 +640,29 @@ def _mirror(k, p: Project) -> Path:
 
 def _remote_refs(k, p: Project, gh) -> set[str]:
     """项目仓库里现有的全部引用名；空仓库是空集。"""
-    url, auth = gh.git_remote()
-    out = _git(_mirror(k, p), *auth, "ls-remote", url, network=True)
-    return {line.split("\t", 1)[1] for line in out.splitlines() if "\t" in line}
+    return set(remote_refs(*gh.git_remote(), repo=_mirror(k, p)))
 
 
-def _missing_branch(p: Project, refs: set[str]) -> str:
+def remote_refs(url: str, auth: tuple[str, ...] = (), repo: Path | None = None) -> dict[str, str]:
+    """{ref name: commit} in the repo at url ({} when it is empty), asked from git dir `repo`, else from a throwaway
+    one so nothing of the Kernel's is made just to look."""
+    with tempfile.TemporaryDirectory(prefix="sia-ls-remote-") as tmp:
+        if repo is None:
+            repo = Path(tmp)
+            _git(repo, "init", "-q", "--bare")
+        out = _git(repo, *auth, "ls-remote", url, network=True)
+    return {name: sha for sha, name in (line.split("\t", 1) for line in out.splitlines() if "\t" in line)}
+
+
+def seed_branch(k, p: Project, src: Path, commit: str) -> None:
+    """A local queue's project that starts from a directory on this machine: its commit becomes p's branch in the
+    Kernel's local repo. Only while that branch is not there (ConfigError otherwise): nothing is overwritten."""
+    repo = Path(channel(k, p).git_remote()[0])
+    _git(repo, "fetch", "-q", "--no-tags", str(src), commit)
+    _git(repo, "update-ref", f"refs/heads/{p.branch}", commit, "")
+
+
+def missing_branch(p: Project, refs: set[str]) -> str:
     """登记的分支不在、仓库却不是空的：说明原因；没问题（在，或真是空仓库）返回空串。"""
     if not refs or f"refs/heads/{p.branch}" in refs:
         return ""
@@ -641,7 +676,7 @@ def fetch(k, p: Project, gh) -> str | None:
     refs = _remote_refs(k, p, gh)
     if not refs:
         return None
-    problem = _missing_branch(p, refs)
+    problem = missing_branch(p, refs)
     if problem:
         raise NoBranch(problem)
     repo = _mirror(k, p)
