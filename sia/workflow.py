@@ -178,7 +178,28 @@ def _bugfix_review_rule(h: list[dict]) -> str:
             "核对办法：把这条检查拿到基线的代码上跑一遍（例如用 git worktree 在把关区取出“基线”提交，再把 HEAD 里新加的检查文件拷过去），"
             "确认它失败，而且失败的原因就是这个毛病；再在 HEAD 上跑一遍，确认通过。"
             "对不上（基线上不失败、失败的原因和这个毛病无关、HEAD 上不通过）按第 1 类判 fail，照样附上你跑出来的输出。\n"
-            f"判通过时，把动手方交回的这两段输出原样贴进{label}，并写上你自己在基线和 HEAD 上重跑的结果。")
+            f"判通过时，把动手方交回的这两段输出原样贴进{label}：两段各放进一个围栏代码块（起止各一行三个反引号，各占一行、顶格写），"
+            f"输出照抄，一行不改、不缩进；围栏里照抄的行不按{label}的格式查，围栏外的内容和围栏里你自己加的行照常查。"
+            "并写上你自己在基线和 HEAD 上重跑的结果。")
+
+
+# 修毛病的单，退回修复的提示末尾多这一句（#730 第 3 条）：不靠动手方记得最初的提示。
+BUGFIX_FIX_RULE = ("这张单是修毛病的单：修完后把那条检查再跑一遍，再交给把关方时照样在 .sia/result.json 的 repro 里带上"
+                   "修之前失败、修之后通过的两段输出原文（check、before、after 三个字段，写法同最初的任务说明）；缺了把关方不放行。")
+_FENCE = re.compile(r"^\s*```")
+
+
+def _without_pasted_repro(text: str, repro: dict) -> str:
+    """去掉变更说明里照抄自 repro 的行（#730 第 2 条）：只去围栏代码块里、与 repro 某个字段的某一行逐字相同
+    （只忽略行尾空白）的行。围栏的起止行、围栏外的行、围栏里别的行都留着；没有收尾的围栏不算围栏。"""
+    copied = {line.rstrip() for key in ("check", "before", "after") if isinstance(repro.get(key), str)
+              for line in repro[key].splitlines()}
+    lines = text.splitlines()
+    fences = [i for i, line in enumerate(lines) if _FENCE.match(line)]
+    drop = set()
+    for start, end in zip(fences[::2], fences[1::2]):
+        drop.update(i for i in range(start + 1, end) if lines[i].rstrip() in copied)
+    return "\n".join(line for i, line in enumerate(lines) if i not in drop)
 
 
 def _hold_bugfix_passes(h: list[dict], item: dict | None) -> list[dict]:
@@ -1091,7 +1112,7 @@ def _decide(msg: dict, defn=None) -> dict:
     h = [e for e in (msg.get("history") or []) if "question" not in e]
     legacy = any(_sia_gate(defn, n) for n in defn.nodes)  # 只有默认 Line 带着把关判定、变更说明和收尾
     if legacy:
-        h = _hold_bugfix_passes(_merge_rewrites(h), item)
+        h = _hold_bugfix_passes(_merge_rewrites(h, item), item)
     work = _work(request, item, defn)
     if not h:
         return _enter(defn, _current(defn, set()), item, request, h, {})
@@ -1203,18 +1224,23 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
     return _next(role, "work", f"你这一轮没有在 .sia/result.json 里写下一步。\n{PROTOCOL}", True)
 
 
-def _bad_note(r: dict) -> list[str]:
-    return change_note.problems(r.get("change_note") or "", _tgt()["note"])
+def _bad_note(r: dict, item: dict | None = None, before: list[dict] | None = None) -> list[str]:
+    """收尾材料不合格的原因。修毛病的单（给了 item 和这一轮之前的历史 before 时）：围栏里照抄自动手方最近一次
+    交回的 repro 的行不参加检查；说明原文不动，只是查的时候不看这些行。"""
+    text = r.get("change_note") or ""
+    if isinstance(text, str) and is_bugfix(item):
+        text = _without_pasted_repro(text, _repro(before or []))
+    return change_note.problems(text, _tgt()["note"])
 
 
 INHERITED = ("verdict", "report", "followups", "followups_title")
 
 
-def _merge_rewrites(h: list[dict]) -> list[dict]:
+def _merge_rewrites(h: list[dict], item: dict | None = None) -> list[dict]:
     """把关方被要求重写变更说明后，重写那一轮的结果没写的 verdict / report / followups 沿用原来的通过结论（#154）。
     重写时明确改成不通过的，就是不通过，不沿用任何东西。一轮新的审查（动手方出场或重新建审查副本）开始后不再沿用。"""
     out, pending = [], None
-    for e in h:
+    for i, e in enumerate(h):
         res = e.get("result") if isinstance(e.get("result"), dict) else {}
         if _round_start(e):
             pending = None
@@ -1222,19 +1248,20 @@ def _merge_rewrites(h: list[dict]) -> list[dict]:
             if pending is not None and res.get("verdict", "pass") == "pass":
                 res = {**{k: pending[k] for k in INHERITED if k in pending and k not in res}, **res}
                 e = {**e, "result": res}
-            pending = res if res.get("verdict") == "pass" and _bad_note(res) else None
+            pending = res if res.get("verdict") == "pass" and _bad_note(res, item, h[:i]) else None
         out.append(e)
     return out
 
 
-def _note_tries(h: list[dict]) -> int:
+def _note_tries(h: list[dict], item: dict | None = None) -> int:
     """本轮审查里，判通过但变更说明不合格的次数（含第一次）。"""
     n = 0
-    for e in reversed(h):
+    for i in range(len(h) - 1, -1, -1):
+        e = h[i]
         if _round_start(e):
             break
         res = e.get("result") if isinstance(e.get("result"), dict) else {}
-        if _conclusion(e) and res.get("verdict") == "pass" and _bad_note(res):
+        if _conclusion(e) and res.get("verdict") == "pass" and _bad_note(res, item, h[:i]):
             n += 1
     return n
 
@@ -1267,11 +1294,11 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
                              _wrapup_prompt(f"不通过，把关方审查时连续请求技能超过 {MAX_SKILL_REQUESTS} 次", False), True)
             return req
     if r.get("verdict") == "pass":
-        bad = _bad_note(r)
+        bad = _bad_note(r, item, h[:-1])
         if bad:
             # 通过的判定必须带格式合格的变更说明；不合格就退回把关方重写（#66）。
             # tries 含第一次判通过：第 k 次退回重写（k ≤ MAX_NOTE_RETRIES）；重写后仍不合格、已退回 MAX 次就收尾。
-            tries, label = _note_tries(h), _tgt()["note"]["label"]
+            tries, label = _note_tries(h, item), _tgt()["note"]["label"]
             if tries > MAX_NOTE_RETRIES:
                 return _next(REVIEWER, "wrapup:fail", _wrapup_prompt(
                     f"不通过：{label}已退回重写 {MAX_NOTE_RETRIES} 次，仍不合格", False), True)
@@ -1296,7 +1323,8 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
            "就写 .sia/question.md 问决定方")
     return _next(IMPLEMENTER, "fix", f"把关方的审查没有通过，结论原文如下：\n{report}\n"
                                      f"结论里的每一条阻断理由，要么修好；要么在这一次尝试里确实做不到，{way}。\n"
-                                     "请修复并提交，然后再交给把关方。", True)
+                                     "请修复并提交，然后再交给把关方。"
+                                     + ("\n" + BUGFIX_FIX_RULE if is_bugfix(item) else ""), True)
 
 
 def _pending_followups(h: list[dict]) -> dict | None:
