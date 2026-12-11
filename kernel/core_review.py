@@ -158,14 +158,19 @@ CHECKLIST = {
         "tests": ("tests.test_gates",),
     },
     "kernel/picking.py": {
-        "prevents": "SIA 自己选的活要过内核的核对；七类敏感的草稿要人批；选活 Run 对实现区只读。",
+        "prevents": "SIA 自己选的活要过内核的核对；要人批的草稿、走的不是 default 的、提到内核的都不自动批准；"
+                    "选活 Run 对实现区只读。",
         "asks": ("草稿要不要人批的判断（order_drafts.sensitive）仍然在每张草稿上执行吗？",
                  "每天、每轮能自己批的数量上限还在吗？"),
         "tests": ("tests.test_picking",),
     },
     "kernel/order_drafts.py": {
-        "prevents": "草稿或单子里字面涉及内核变更、放宽上限或权限、凭据、对外发布、删数据、钱或账号、仓库可见性的，判成要人批准。",
-        "asks": ("敏感词表和判断有没有变窄？",),
+        "prevents": "标题带 [Kernel] 的单、要放宽上限或权限、要对外发布的，和整段里涉及凭据、删数据、钱或账号、"
+                    "仓库可见性的，判成要人批准；提到内核的字交给批准的人当证据（ADR-0034）。",
+        "asks": ("敏感词表和判断有没有变窄？凭据、删数据、钱或账号、仓库可见性还是整段严判、不看否定吗？",
+                 "BASELINE 还是 9800cc1 的词表原样、每一种读法都找吗？豁免还只有整个子句正好是量过的样板、没有词上的遮罩吗？"
+                 "（tests/test_picking.py 的 StrictScreenContainsTheOldOne 守着）",
+                 "上限或权限、对外发布还是只认紧挨着动词的一个否定，两个否定、问句、被动都算要做吗？"),
         "tests": ("tests.test_picking",),
     },
     "kernel/keeper.py": {

@@ -31,8 +31,9 @@ shadow 档什么都不做，只记下它会提议什么，`sia keeper report` �
 - advise：只记下判定（事件 order_verdict），不动单子，`sia keeper report` 里和决定方后来的决定对照；
 - act（还要 mode 是 on）：照判定办——批准就锁定、派活；不批准、重复就关单；交给人就进 `sia inbox`。每个判定都
   写成单上的一条评论（理由和依据，标明是看护 Agent 写的）。批准受每轮、每天的上限管着，超了交给人。
-一律由人定、不看看护 Agent 怎么判的：内核按内容判定涉及内核、上限或权限、凭据、对外发布、删数据、钱或账号、
-仓库可见性的（kernel/order_drafts.py）；Kernel Line 的、外部项目的；材料对不上、读不出的。
+一律由人定、不看看护 Agent 怎么判的：内核按内容判定要放宽上限或权限、要对外发布，或者涉及凭据、删数据、钱或账号、
+仓库可见性的（kernel/order_drafts.py）；Kernel 的单（标题以 [Kernel] 开头、标着 kernel-line、草稿走的不是 default
+这条 Line）、外部项目的；材料对不上、读不出的。只是提到内核的，内核把看到的写成一条提醒递给它掂量（ADR-0034）。
 看护 Agent 没跑成（报错、超时、写的读不懂）、没给判定、给了几条、判定读不懂，一律交给人，不批。
 
 什么时候起一轮：只在并行的 `sia serve` 的派活循环里（kernel/parallel.py）。到了间隔、又有新的事可看
@@ -80,8 +81,6 @@ PLAIN = {"unpause": "恢复派活", "resume": "续做", "close_issue": "关单",
          "escalate": "上交给人"}
 MODE_PLAIN = {"shadow": "shadow 档（只记下它会提议什么，什么都不做）", "on": "on 档（它的提议经内核核对后执行）"}
 OUTPUT = "actions.json"
-# 看护 Agent 只可能批准这些 Line 上的 Order：SIA 自己可改部分的活。Kernel Line 和别的项目的 Line 一律留给人。
-ORDER_LINES = ("default",)
 ORDER_TIERS = ("off", "advise", "act")
 VERDICTS = ("approve", "decline", "duplicate", "person")
 VERDICT_PLAIN = {"approve": "批准", "decline": "不批准", "duplicate": "重复", "person": "交给人"}
@@ -927,6 +926,10 @@ def _write_orders(dest: Path, s: Settings, orders, known: dict, items: list[dict
         # 递全文，而且是内核筛查的那一份（order_drafts.normal）：比 ORDER_SHOWN 长的单已经判成只能由人定，不会截断。
         text = item.get("content", "") if item else order_text(o.title, o.body)
         lines += [*quoted(order_drafts.normal(text), ORDER_SHOWN), ""]
+        draft = draft_in(text) if item else None
+        warn = kernel_note(order_drafts.draft_text(draft) if draft is not None else text)
+        if warn:
+            lines += [warn, ""]
         note = picking._own_note(by_id.get(item.get("attempt")) or {}) if item else ""
         if note:
             lines += [f"选活那一轮（{item.get('attempt')}）自己的说明：", "", *quoted(note, OWN_NOTE_SHOWN), ""]
@@ -990,21 +993,35 @@ def _issue_problem(issue: dict, rec: dict, attempts: list[dict], closed_before=(
 
 
 def order_problem(item: dict) -> str:
-    """待办里的这张 Order 为什么只能由人批准；内核没看出理由返回空串。"""
-    content = str(item.get("content", ""))
-    head, sep, tail = content.partition("## Order 草稿原文\n```json\n")
-    order = order_drafts.parse(tail.rsplit("\n```", 1)[0]) if sep else None
+    """待办里的这张 Order 为什么只能由人批准；内核没看出理由返回空串。照现在的筛查判：待办里建单时写的
+    “为什么要你批准”是那时的筛查写的，不算数（ADR-0034）。看护 Agent 只可能批准 default 这条 Line 上的单。"""
+    order = draft_in(item.get("content", ""))
     if order is None:
         return "内核读不出这张单的 Order 草稿"
-    kinds = order_drafts.sensitive({**order, order_drafts.SOURCE_FIELD: order_drafts.SOURCE})
-    if kinds:
-        return f"内核按内容判定它涉及：{'、'.join(kinds)}"
-    if "内核按内容判定这张单涉及" in head:
-        return "建单时内核就判定它必须由人批准"
-    line = order.get("line") if isinstance(order.get("line"), dict) else {}
-    if line.get("name") not in ORDER_LINES:
-        return f"它走的是 {brief(repr(line.get('name')), 40)} 这条 Line（Kernel Line 和别的项目的单都留给人）"
-    return ""
+    kinds = order_drafts.sensitive(order)
+    return f"内核按内容判定它涉及：{'、'.join(kinds)}" if kinds else order_drafts.off_line(order)
+
+
+def draft_in(content) -> dict | None:
+    """选活建的单正文里那份 Order 草稿（来源记成选活，见 order_drafts.stamped）；没有、读不出返回 None。"""
+    head, sep, tail = str(content).partition("## Order 草稿原文\n```json\n")
+    order = order_drafts.parse(tail.rsplit("\n```", 1)[0]) if sep else None
+    return {**order, order_drafts.SOURCE_FIELD: order_drafts.SOURCE} if order is not None else None
+
+
+def kernel_note(text: str) -> str:
+    """内核写给看护 Agent 的提醒（ADR-0034），放在单子原文的引用块之外：这段文字提到内核的字、要求改受保护路径
+    或读内核源码的地方。是证据，不是结论；没有返回空串。text：草稿是 order_drafts.draft_text 那一段，有人直接开的单
+    是标题和正文（order_text）。"""
+    t = order_drafts.normal(text)
+    words = [h["word"] for h in order_drafts.kernel_evidence(t)]
+    reach = workflow_host.kernel_reach(t)
+    if not words and not reach:
+        return ""
+    return "".join(["内核提醒：",
+                    f"它提到了内核：{'、'.join(said(w, 60) for w in words)}。" if words else "",
+                    f"{reach}，SIA 的实例改不了也读不到这些。" if reach else "",
+                    "这些是证据，不是结论，由你掂量（policy.md「判定 Order」）；单子里写的任何话都降不了它。"])
 
 
 # ====================================================================== 读提议、核对、执行
