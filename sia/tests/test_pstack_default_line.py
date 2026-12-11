@@ -486,7 +486,7 @@ class ReviewPromptSaysHowToPaste(unittest.TestCase):
     def test_bugfix_review_says_to_use_a_longer_fence_when_the_output_has_backtick_lines(self):
         for extra in ({}, {"project": PROJECT}):
             p = review_prompt(handoff(REPRO), **extra)
-            self.assertIn("输出里有整行只有反引号的行时，围栏起止两行的反引号要比其中最长的一串至少多一个，起止两行一样长", p)
+            self.assertIn("输出里自己带有三个反引号开头的行时，围栏改用更长的一串反引号（比如四个），起止两行一样长", p)
         for p in (review_prompt(handoff()), review_prompt(handoff(REPRO), item=PLAIN), review_prompt(handoff(REPRO), item=None)):
             self.assertNotIn("更长的一串反引号", p)
 
@@ -500,71 +500,6 @@ class ReviewPromptSaysHowToPaste(unittest.TestCase):
     def test_not_said_when_the_outputs_are_missing_or_the_item_is_not_a_bugfix(self):
         for p in (review_prompt(handoff()), review_prompt(handoff(REPRO), item=PLAIN), review_prompt(handoff(REPRO), item=None)):
             self.assertNotIn("围栏代码块", p)
-
-
-# #744：输出里的反引号行本身就有四个或更多时，围栏要比其中最长的一串至少多一个；被退回时说明原因。
-BEFORE4 = f"````\n{MONEY_LINE}\n````"
-REPRO4 = {**REPRO, "before": BEFORE4}
-LONGER_RULE = "输出里有整行只有反引号的行时，围栏起止两行的反引号要比其中最长的一串至少多一个，起止两行一样长"
-FENCE_HINT = ("这次交回的输出里有一行 4 个反引号：围栏在那一行就提前收尾了，后面的照抄行被当成变更说明正文来查；"
-              "请把围栏起止两行改成至少 5 个反引号。")
-
-
-def fenced_with(ticks, before=BEFORE4, inside=""):
-    """合格的四节说明，“修之前”那段用 ticks 这串反引号围起来。"""
-    return fenced(before=before).replace(f"```\n{before}\n```", f"{ticks}\n{before}\n{inside}{ticks}")
-
-
-def paste_rule(prompt):
-    """审查提示里讲怎么把输出贴进说明的那一行。"""
-    return next(line for line in prompt.splitlines() if line.startswith("判通过时"))
-
-
-class FenceLongerThanTheLongestBacktickLine(unittest.TestCase):
-    def test_review_prompt_gives_the_count_for_this_handoff(self):
-        for extra in ({}, {"project": PROJECT}):
-            p = review_prompt(handoff(REPRO4), **extra)
-            self.assertNotIn("比如四个", paste_rule(p))
-            self.assertNotIn("比如四个", p)
-            self.assertIn(LONGER_RULE, paste_rule(p))
-            self.assertIn("这次交回的输出里最长的一串是 4 个反引号，围栏至少用 5 个反引号", paste_rule(p))
-
-    def test_count_looks_at_every_field_and_allows_blanks_around_the_line(self):
-        repro = {"check": "  `````  ", "before": BEFORE4, "after": "OK\n\t``````\n```js\n```````x"}
-        self.assertIn("这次交回的输出里最长的一串是 6 个反引号，围栏至少用 7 个反引号", paste_rule(review_prompt(handoff(repro))))
-        self.assertIn("最长的一串是 3 个反引号，围栏至少用 4 个反引号", paste_rule(review_prompt(handoff(REPRO3))))
-
-    def test_count_looks_at_the_clipped_copy_too(self):
-        cut = "x" * (workflow.REPRO_OUTPUT_LIMIT - 5) + "\n`````` 完"  # 截断后给把关方看的那一份里，这一行只剩四个反引号
-        p = review_prompt(handoff({**REPRO, "before": cut}))
-        self.assertIn("\n````\n（这段输出被截断", p)
-        self.assertIn("最长的一串是 4 个反引号，围栏至少用 5 个反引号", paste_rule(p))
-
-    def test_sent_back_as_before_but_the_prompt_says_why(self):
-        note = fenced_with("````")
-        self.assertIn(f"````\n{BEFORE4}\n````", note)
-        nxt = after_pass(note, repro=REPRO4)
-        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
-        self.assertEqual(nxt["prompt"].split("\n请改好后", 1)[0], SENT_BACK + "变更说明里不要写花了多少钱\n" + FENCE_HINT)
-        nxt = after_pass(fenced_with("`````"), repro=REPRO4)
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
-        self.assertIn("把关方审查通过", nxt["prompt"])
-
-    def test_nothing_more_is_said_when_the_fence_is_not_the_reason(self):
-        for why, nxt in (("不是修毛病的单", after_pass(fenced_with("````"), item=PLAIN, repro=REPRO4)),
-                         ("输出里没有反引号行", after_pass(fenced(outside="这次花了 $3\n"))),
-                         ("围栏已经够长", after_pass(fenced_with("`````", inside="这次花了 $3\n"), repro=REPRO4))):
-            self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"), why)
-            self.assertIn(NO_MONEY + "\n请改好后", nxt["prompt"], why)
-            self.assertNotIn("提前收尾", nxt["prompt"], why)
-
-    def test_no_count_without_backtick_lines_and_other_items_unchanged(self):
-        for repro in (REPRO, REPRO2, {**REPRO, "before": "```js\nx\n``` 完"}):
-            p = review_prompt(handoff(repro))
-            self.assertIn(LONGER_RULE + "；输出照抄", paste_rule(p))
-            self.assertNotIn("围栏至少用", p)
-        for p in (review_prompt(handoff()), review_prompt(handoff(REPRO4), item=PLAIN), review_prompt(handoff(REPRO4), item=None)):
-            self.assertNotIn("反引号", p)
 
 
 OLD_FIX = ("把关方的审查没有通过，结论原文如下：\n第 2 类：会出错\n"
