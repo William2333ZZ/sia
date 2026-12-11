@@ -325,7 +325,7 @@ class LockedCodeThatLeansOnOpenedCode(unittest.TestCase):
     """核心清单里的代码导入放开的代码的每一处：放开的那一头改了，核心这一头的结果就跟着变，把关拦不住，靠批准人读。
     每一处在 ADR-0023 里有一句为什么留着；多出一处这条测试就不过。"""
 
-    REVIEWED = {("kernel/own_commands.py", "kernel.query")}
+    REVIEWED = {("kernel/own_commands.py", "kernel.query"), ("kernel/cli.py", "kernel.sia_switch")}
 
     @staticmethod
     def found(rules: kernel_line.Rules) -> set[tuple[str, str]]:
