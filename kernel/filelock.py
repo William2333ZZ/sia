@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import stat
 from contextlib import contextmanager
@@ -31,6 +32,20 @@ def replace_text(path: Path, text: str) -> None:
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(text)
     tmp.replace(path)
+
+
+@contextmanager
+def rewriting(path: Path, load, indent: int | None = None):
+    """Read, change and atomically rewrite one JSON state file while holding its lock.
+
+    The with-block mutates the value it is given; it is written back on a normal exit and left untouched
+    if the block raises. `load` takes no arguments and returns the file's current content (it decides what
+    a missing or unreadable file means). The lock file is `path` with a `.lock` suffix, the same file older
+    Kernels lock, so mixed versions still exclude each other."""
+    with hold(path.with_suffix(".lock")):
+        data = load()
+        yield data
+        replace_text(path, json.dumps(data, ensure_ascii=False, indent=indent))
 
 
 NOTE_MAX_BYTES = 1_000_000

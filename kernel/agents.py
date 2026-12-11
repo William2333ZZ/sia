@@ -556,13 +556,10 @@ class TokenLedger:
         return data["runs"].get(run, 0), data["used"]
 
     def add(self, run: str, n: int) -> None:
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        with filelock.hold(self.file.with_suffix(".lock")):
-            data = self._load()
+        with filelock.rewriting(self.file, self._load) as data:
             data["used"] += n
             total = data["runs"].pop(run, 0) + n
             data["runs"] = dict([*data["runs"].items(), (run, total)][-KEEP_RUNS:])
-            filelock.replace_text(self.file, json.dumps(data))
 
 
 def token_gate(settings: OpenCode, kernel_dir: Path, run: str) -> tuple[str, str]:

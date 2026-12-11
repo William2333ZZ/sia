@@ -137,11 +137,11 @@ def _enqueue(k, a: dict | None, op: dict, tree: Path | None = None, start: int |
         if cfg is None:
             return False
         p = _Paths(k)
-        with filelock.hold(p.outbox.with_suffix(".lock")):
+        with filelock.rewriting(p.outbox, lambda: _load(p.outbox, []), indent=1) as outbox:
             _init_repo(p.repo)
             if tree is not None:
                 op["tree"] = _snapshot(p.repo, tree, _version_files(tree))
-            ledger, outbox = _load(p.ledger, {}), _load(p.outbox, [])
+            ledger = _load(p.ledger, {})
             if not ledger.get("started") and not any(o["op"] == "start" for o in outbox):
                 from kernel import version_flow
                 st = version_flow.store(k)
@@ -149,7 +149,6 @@ def _enqueue(k, a: dict | None, op: dict, tree: Path | None = None, start: int |
                 outbox.append({"op": "start", "version": current,
                                "tree": _snapshot(p.repo, st.tree(current), _version_files(st.tree(current)))})
             outbox.append(op)
-            filelock.replace_text(p.outbox, json.dumps(outbox, ensure_ascii=False, indent=1))
     except Exception as e:  # noqa: BLE001 — 发布是镜像，出错不能挡干活和换版本
         k.record.event("publish_error", a["id"] if a else None, op=op.get("op"), error=brief(str(e), 300))
         return False
@@ -196,11 +195,9 @@ def flush(k, force: bool = False) -> str:
                 ledger.pop("last_error", None)
                 ledger.pop("retry_after", None)
                 _save(p.ledger, ledger)  # 先记下做成了什么（例如已经开始发布），再从队伍里拿掉
-                with filelock.hold(p.outbox.with_suffix(".lock")):
-                    outbox = _load(p.outbox, [])
+                with filelock.rewriting(p.outbox, lambda: _load(p.outbox, []), indent=1) as outbox:
                     if outbox and outbox[0] == op:
                         outbox.pop(0)
-                    filelock.replace_text(p.outbox, json.dumps(outbox, ensure_ascii=False, indent=1))
         except Exception as e:  # noqa: BLE001 — 连不上、gh 出错：留着之后补发
             ledger = pub.ledger if pub else _load(p.ledger, {})  # 做了一半的（例如已开的 PR 号）也记下
             ledger.update(last_error=brief(str(e), 300), retry_after=time.time() + RETRY_SECONDS)
