@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests import test_kernel_skeleton
+from tests import test_kernel_skeleton, test_orchestration, test_parallel
 from tests.test_kernel_skeleton import REPO
 
 FAKE_BWRAP = """#!{python} -I
@@ -49,7 +49,8 @@ def pretend_linux(case: unittest.TestCase) -> Path:
     (proc / "self" / "ns").mkdir(parents=True)
     (proc / "self" / "ns" / "pid").symlink_to("pid:[1]")
     entry.write_text(ENTRY.format(repo=str(REPO), bwrap=str(bwrap), proc=str(proc)))
-    patch = mock.patch.object(test_kernel_skeleton, "SIA", [sys.executable, str(entry)])
-    patch.start()
-    case.addCleanup(patch.stop)
+    for module in (test_kernel_skeleton, test_orchestration, test_parallel):
+        patch = mock.patch.object(module, "SIA", [sys.executable, str(entry)])
+        patch.start()
+        case.addCleanup(patch.stop)
     return tmp

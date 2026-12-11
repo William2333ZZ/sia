@@ -329,7 +329,7 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     """在沙箱里，对候选版本 tree 的一份完整副本（加上内核只读文件）运行 CHECK_COMMAND。
 
     返回（结局, 原因）：结局是 finished / stopped / time_limit；finished 时原因为空串表示通过。
-    keep：给了就把检查的完整输出放进 keep["output"]。where：副本放在哪个现场（"verify" 或 "precheck"）。"""
+    keep：给了就把检查的完整输出放进 keep["output"]，自己跑完的再把退出码放进 keep["code"]。where：副本放在哪个现场（"verify" 或 "precheck"）。"""
     from kernel import projects
     project_check = projects.check_command(a)  # 外部项目的 Run：跑登记的那条命令，只看退出码（ADR-0025）
     ws = Path(a["workspace"]).parent / f"{a['id']}-{where}"
@@ -358,6 +358,8 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     kind, out, code = kernel._run_process(a, inst, argv, None, timeout, time_left, label="checks")
     if keep is not None:
         keep["output"] = out
+        if kind == "finished":
+            keep["code"] = code
     shutil.rmtree(ws, ignore_errors=True) if where != "verify" else None
     if kind in ("stopped", "time_limit"):
         return kind, ""
