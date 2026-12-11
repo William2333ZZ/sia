@@ -18,6 +18,7 @@ from pathlib import Path
 
 from kernel import desks, order_drafts, picking, workflow_host
 from kernel.github_channel import FakeGitHub
+from kernel.limits import ConfigError
 from tests.test_orchestration import LIMITS, REPO
 from tests.test_parallel import Home as ParallelHome, impl_writes
 
@@ -649,6 +650,101 @@ class GoalRepo(Case):
         p = self.home.picking_runs()[0]["picking"]
         self.assertNotIn("goal", p)
         self.assertEqual(sorted(p["asks"][0]), ["answer", "id", "key", "kind", "text"])
+
+
+class OneIssuePerQuestion(Case):
+    """Review A1-A3: the goal repository itself says what is filed already, not the Kernel's records,
+    which can miss an issue GitHub made (a lost reply, a crash before the record was saved)."""
+
+    QUESTION = "先做 board 还是先做分诊？"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.g = self.home.goal()
+        self.g.act_as(OWNER)
+        self.g.put_file("GOAL.md", "# 目标\n\n先自举。")
+
+    def filed(self, label: str = "question") -> list[tuple[int, str]]:
+        return [(i["number"], i["title"]) for i in self.g.list_issues() if label in i["labels"]]
+
+    def kernel(self):
+        from kernel import supervisor
+        self.home.setup_picking(picker(), {"goal_repo": GOAL_REPO}, decision=CLI)
+        return supervisor.Kernel(self.home.path)
+
+    def round(self, n: int) -> dict:
+        return {"id": f"a-{n:04d}", "number": n, "kind": "picking", "phase": "work", "status": "succeeded",
+                "picking": {"goal": {"repo": GOAL_REPO}, "results": [], "qualified": 0,
+                            "asks": [{"kind": "needs_decision", "id": self.QUESTION, "text": self.QUESTION}]},
+                "op_memo": {"done": {}}}  # as inside the intake step
+
+    def ask(self, k, a: dict) -> None:
+        picking._ask_owner(k, a, lambda name, fn: workflow_host._once(k, a, name, fn))
+
+    def lose_the_first_reply(self, op: str):
+        """GitHub makes the issue, and the reply is lost on the way back (a proxy EOF)."""
+        real, calls = FakeGitHub.create_issue, []
+
+        def flaky(gh, *args, **kw):
+            n = real(gh, *args, **kw)
+            calls.append(n)
+            if len(calls) == 1:
+                raise ConfigError(f"GitHub 操作没有成功（gh issue create）：EOF（{op}）")
+            return n
+        FakeGitHub.create_issue = flaky
+        self.addCleanup(setattr, FakeGitHub, "create_issue", real)
+
+    def test_a_lost_reply_to_the_create_does_not_file_the_question_again(self):
+        k = self.kernel()
+        self.lose_the_first_reply("question")
+        a1 = self.round(1)
+        self.ask(k, a1)
+        k._save(a1)
+        a2 = self.round(2)
+        self.ask(k, a2)
+        self.assertEqual(len(self.filed()), 1, self.filed())
+        self.assertEqual(a2["picking"]["asks"][0]["goal_issue"], self.filed()[0][0])
+
+    def test_a_crash_between_the_create_and_the_record_does_not_file_it_again(self):
+        k = self.kernel()
+        a1 = self.round(1)
+        real_save = k._save
+
+        def die(a):
+            raise SystemExit("killed after the create returned, before the Run's state was written")
+        k._save = die
+        with self.assertRaises(SystemExit):
+            self.ask(k, a1)
+        k._save = real_save
+        self.ask(k, self.round(1))  # resuming redoes the step from what is on disk
+        self.assertEqual(len(self.filed()), 1, self.filed())
+
+    def test_the_same_question_with_other_spacing_is_one_issue(self):
+        notes = lambda q: {"needs_decision": [{"question": q, "options": ["先 board", "先分诊"]}]}  # noqa: E731
+        self.home.setup_picking(picker(files={"notes.json": json.dumps(notes(self.QUESTION), ensure_ascii=False)}),
+                                {"goal_repo": GOAL_REPO, "max_empty_rounds": 1}, decision=CLI)
+        self.serve()
+        f = self.home.kernel / "config.json"
+        cfg = json.loads(f.read_text())
+        cfg["agent"]["behaviors"]["reviewer"]["when_prompt"]["【选活】"]["write_files"]["notes.json"] = \
+            json.dumps(notes(self.QUESTION.replace(" 还是", "  还是")), ensure_ascii=False)
+        f.write_text(json.dumps(cfg, ensure_ascii=False))
+        self.home.sia("unpause")
+        time.sleep(1.1)
+        self.serve()
+        self.assertEqual(len(self.home.picking_runs()), 2)
+        self.assertEqual(len(self.filed()), 1, self.filed())
+
+    def test_a_lost_reply_to_the_plan_create_does_not_open_a_second_plan(self):
+        k = self.kernel()
+        self.lose_the_first_reply("plan")
+        a1 = self.round(1)
+        picking._show_plan(k, a1)
+        k._save(a1)
+        a2 = self.round(2)
+        picking._show_plan(k, a2)
+        self.assertEqual(len(self.filed("plan")), 1, self.filed("plan"))
+        self.assertEqual(a2["picking"]["goal"]["plan"], self.filed("plan")[0][0])
 
 
 # ====================================================================== 同一套上限

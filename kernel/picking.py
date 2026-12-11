@@ -218,7 +218,7 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     a["picking"] = {}
     _write_materials(k, a, issues, attempts, approvals, dm, s.goal_repo)
     if s.goal_repo:
-        _write_goal(k, a, s.goal_repo, attempts)
+        _write_goal(k, a, s.goal_repo)
     k._save(a)
     k.record.event("picking_started", a["id"], open_items=sum(1 for i in issues if i["state"] == "open"))
     return a
@@ -888,6 +888,22 @@ def _goal_records(attempts: list[dict], repo: str) -> tuple[dict[str, int], int 
     return asked, plan
 
 
+def _by_owner(repo: str, who) -> bool:
+    """Written by the owner's account: the part of goal_repo before the slash, any case."""
+    return str(who or "").lower() == repo.split("/")[0].lower()
+
+
+def _question_title(question: str) -> str:
+    """A question issue's title, and the key that finds it again: whitespace collapsed, at most 200 characters.
+    brief() of its own result is itself, so a title read back from GitHub normalises to the same key."""
+    return brief(question, 200)
+
+
+def _kernel_issues(issues: list[dict], repo: str, label: str) -> list[dict]:
+    """Issues with this label written by the owner's account, which is the Kernel's own gh login; oldest first."""
+    return [i for i in issues if label in i["labels"] and _by_owner(repo, i.get("author"))]
+
+
 def _goal_call(fn) -> tuple[object, str]:
     """对目标仓库的一次读或写：（结果, 没做成的原因）。"""
     try:
@@ -896,7 +912,7 @@ def _goal_call(fn) -> tuple[object, str]:
         return None, brief(str(e) or type(e).__name__, 300).rstrip("。")
 
 
-def _write_goal(k, a: dict, repo: str, attempts: list[dict]) -> None:
+def _write_goal(k, a: dict, repo: str) -> None:
     """材料包里另放两份：goal.md（主人定的目标）、owner.md（主人在目标仓库说的话）。读不成的写明原因，这一轮照常。
     在派活进程里读：连不上不反复重试（同 desks.for_dispatch），下一轮再读。"""
     out = Path(a["workspace"]) / "review" / PLANNING_DIR
@@ -905,11 +921,8 @@ def _write_goal(k, a: dict, repo: str, attempts: list[dict]) -> None:
     issues, list_problem = _goal_call(lambda: desk.gh.list_issues(state="all"))
     (out / "goal.md").write_text(_goal_text(repo, text, goal_problem))
     (out / "owner.md").write_text(_owner_text(repo, issues, list_problem))
-    _, plan = _goal_records(attempts, repo)
-    if issues is not None and plan not in {i["number"] for i in issues if i["state"] == "open"}:
-        plan = None  # 主人关掉了（或删了）：这一轮收尾时另开一张
     problem = "；".join(f"{what}：{why}" for what, why in ((f"读 {GOAL_FILE}", goal_problem), ("读单", list_problem)) if why)
-    a["picking"]["goal"] = {"repo": repo, "plan": plan, "problem": problem}
+    a["picking"]["goal"] = {"repo": repo, "problem": problem}
     if problem:
         k.record.event("goal_repo_unreadable", a["id"], repo=repo, problem=problem)
 
@@ -938,7 +951,7 @@ def _owner_text(repo: str, issues: list[dict] | None, problem: str) -> str:
              "单下面主人的评论才是主人的话。", ""]
     if issues is None:
         return "\n".join(lines + [f"这一轮内核没能读到那里的单（{problem}）。这不代表主人什么都没说。"]) + "\n"
-    by_owner = lambda who: str(who or "").lower() == owner.lower()  # noqa: E731
+    by_owner = lambda who: _by_owner(repo, who)  # noqa: E731
     sections: dict[str, list[list[str]]] = {"": [], QUESTION: [], PLAN: []}
     strangers = [0, 0]  # 不是主人的账号写的：单、评论
     for i in reversed(issues):  # 新的在前
@@ -979,25 +992,34 @@ def _owner_text(repo: str, issues: list[dict] | None, problem: str) -> str:
 
 
 def _ask_owner(k, a: dict, once) -> None:
-    """这一轮每件要取舍的事（needs_decision）在目标仓库有一张 question 单：之前哪一轮建过就用那一张，不重复建。
-    建不成（连不上、仓库是公开的）记下原因，这一轮照常收尾；下一轮再提同一件时再建。"""
+    """这一轮每件要取舍的事（needs_decision）在目标仓库有一张 question 单，一个问题只有一张。
+    建过没有以目标仓库为准（标题按 _question_title 比）：内核的记录会漏掉 GitHub 建成了、回话却丢了的，
+    和建成之后、记下之前崩了的。读不到那里的单就这一轮不建（建了可能重复），记下原因；下一轮再提同一件时再建。"""
     p = a["picking"]
     repo = p["goal"]["repo"]
     p["goal"].pop("ask_problem", None)  # left by an earlier try of this step
-    asked, _ = _goal_records([x for x in k._attempts() if x["id"] != a["id"]], repo)
+    wanted = [(i, n) for i, n in enumerate(p["asks"]) if n["kind"] == "needs_decision"]
+    if not wanted:
+        return
     desk = desks.goal(k, repo)
-    for i, n in enumerate(p["asks"]):
-        if n["kind"] != "needs_decision":
-            continue
-        if n["id"] not in asked:
+    issues, why = _goal_call(lambda: desk.gh.list_issues(state="all"))
+    if why:
+        p["goal"]["ask_problem"] = why
+        return
+    filed: dict[str, int] = {}
+    for x in _kernel_issues(issues, repo, QUESTION):
+        filed.setdefault(_question_title(x["title"]), x["number"])
+    for i, n in wanted:
+        title = _question_title(n["id"])
+        if title not in filed:
             number, why = _goal_call(lambda: once(f"goal-ask:{i}", lambda: desk.gh.create_issue(
-                brief(n["id"], 200), _question_body(a, n), labels=(QUESTION,))))
+                title, _question_body(a, n), labels=(QUESTION,))))
             if why:
                 p["goal"]["ask_problem"] = why
                 continue
-            asked[n["id"]] = number
+            filed[title] = number
             once(f"goal-ask-event:{i}", lambda: k.record.event("goal_question", a["id"], repo=repo, issue=number))
-        n["goal_issue"] = asked[n["id"]]
+        n["goal_issue"] = filed[title]
 
 
 def _question_body(a: dict, n: dict) -> str:
@@ -1009,21 +1031,33 @@ def _question_body(a: dict, n: dict) -> str:
 
 
 def _show_plan(k, a: dict) -> None:
-    """这一轮收尾时，把结果写进目标仓库那一张 plan 单（没有就开一张）。写不成记下原因，这一轮照常收尾。"""
+    """这一轮收尾时，把结果写进目标仓库那一张 plan 单。哪一张以目标仓库为准：开着的、主人账号写的 plan 单，
+    优先之前记下的那张，否则最新的一张；没有才开新的。读不到那里的单时只改记下的那张，没有就这一轮不开（开了可能重复）。
+    写不成记下原因，这一轮照常收尾。"""
     goal = a["picking"]["goal"]
+    repo = goal["repo"]
     goal.pop("plan_problem", None)  # left by an earlier try of this step
-    gh = lambda: desks.goal(k, goal["repo"]).gh  # noqa: E731
+    desk = desks.goal(k, repo)
     body = (f"第 {a['number']} 次 Run（选活，{a['id']}）这一轮的结果（{now()}）：\n\n{_summary(a)}\n\n"
             "这张单由内核在每轮选活之后改写，只留最新一轮。想对下一步说什么，在下面留言；只有你的账号写的留言算数。\n")
-    n = goal.get("plan")
-    write = (lambda: gh().edit_body(n, body) or n) if n else (lambda: gh().create_issue(PLAN_TITLE, body, labels=(PLAN,)))
+    _, recorded = _goal_records([x for x in k._attempts() if x["id"] != a["id"]], repo)
+    issues, why = _goal_call(lambda: desk.gh.list_issues(state="all"))
+    if why:
+        n = recorded
+        if not n:
+            goal["plan_problem"] = why
+            return
+    else:
+        open_now = [i["number"] for i in _kernel_issues(issues, repo, PLAN) if i["state"] == "open"]
+        n = recorded if recorded in open_now else (open_now[-1] if open_now else None)
+    write = (lambda: desk.gh.edit_body(n, body) or n) if n else \
+        (lambda: desk.gh.create_issue(PLAN_TITLE, body, labels=(PLAN,)))
     number, why = _goal_call(lambda: workflow_host._once(k, a, "goal-plan", write))
     if why:
         goal["plan_problem"] = why
         return
     goal["plan"] = number
-    workflow_host._once(k, a, "goal-plan-event", lambda: k.record.event("goal_plan", a["id"], repo=goal["repo"],
-                                                                         issue=number))
+    workflow_host._once(k, a, "goal-plan-event", lambda: k.record.event("goal_plan", a["id"], repo=repo, issue=number))
 
 
 # ====================================================================== `sia status`
