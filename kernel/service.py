@@ -249,6 +249,8 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
     if action == "status":
         return EXIT_OK, _status(k, u, kind, state, detail)
     if action == "uninstall":
+        if state == "running":
+            k.stop()  # as `sia stop` does: its Runs wait for a person, not carry on at the next start (ADR-0033)
         failed = _apply(run, uninstall_steps(u, state))
         if failed:
             return EXIT_FAILED, "没有卸下常驻服务：" + failed

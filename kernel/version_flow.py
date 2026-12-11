@@ -34,7 +34,6 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import os
-import signal
 import time
 
 from kernel import candidate_checks, filelock, kernel_flow, merge, ownership, projects, publish, self_check, versions
@@ -241,8 +240,7 @@ def _landing_turn(kernel, a: dict, sv):
             return line
 
     kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, kernel._on_signal)
+    kernel.catch_stop_signals()
     line = update(add=True)
     try:
         if line[0] != me:
@@ -490,8 +488,7 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
     failure = failure or candidate_checks.structure_problems(candidate)
     if not failure:
         kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(sig, kernel._on_signal)
+        kernel.catch_stop_signals()
         a.update(status="running", reason="", supervisor_pid=os.getpid())
         kernel._save(a)
         kernel.record.event("candidate_checks_started", a["id"])

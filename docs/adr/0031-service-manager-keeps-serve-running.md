@@ -2,6 +2,10 @@
 
 Status: proposed (2026-12-11). Code: `kernel/service.py`, `sia service install|uninstall|status`.
 
+Amended by ADR-0033: SIGTERM is no longer handled like `sia stop`. A Run it stops is marked `service` and carries
+on by itself at the next start. `sia service uninstall` therefore stops the job's Runs through `Kernel.stop`
+first, so they wait for a person as before.
+
 ## Context
 
 The operator's count on the live home: `sia serve` was started by hand 56 times, resumed 15 times and unpaused
@@ -72,7 +76,8 @@ What the code does today:
 - With `parallel_attempts` 1, serve exits 0 when the queue is empty, and the job stays down until the next login.
 - A crash loop cannot burn the plan: at most one start a minute, and every start passes the same dispatch gates
   (ADR-0021) and seat limits. Adopted Runs count against the seats.
-- `sia service uninstall` sends SIGTERM to the job's serve, which pauses the running Runs.
+- `sia service uninstall` sends SIGTERM to the job's serve, which pauses the running Runs. (ADR-0033: it first
+  stops them the way `sia stop` does, so they wait for a person.)
 - The job names the Python that ran install (`sys.executable`, as the guard's job does). On a Homebrew Mac that is a
   versioned path such as `/opt/homebrew/opt/python@3.15/bin/python3.15`. If that Python is removed, run
   `sia service install` again.

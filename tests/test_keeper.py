@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import gates, keeper, launcher, limits, supervisor, workflow_host
+from kernel import gates, keeper, launcher, limits, resuming, supervisor, workflow_host
 from kernel.supervisor import Kernel
 from tests import test_picking
 from tests.test_gates import FAILS, Case as GatesCase
@@ -271,7 +271,8 @@ class Unpause(Case):
 
 class Resume(Case):
     def stopped_run(self, how: str) -> None:
-        """做到一半停下。how：crash（它的总控进程被系统结束）、stop（`sia stop`）、ctrl_c（在 serve 的终端按 Ctrl-C）。"""
+        """做到一半停下。how：crash（它的总控进程和派活进程一起被系统结束）、stop（`sia stop`）、
+        ctrl_c（在 serve 的终端按 Ctrl-C）。"""
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=2)
         self.approve(1)
         proc = self.home.background("serve")
@@ -281,40 +282,44 @@ class Resume(Case):
             self.sia_ok("stop")
         elif how == "ctrl_c":
             proc.send_signal(signal.SIGINT)
-        else:
-            os.kill(self.home.attempts()[0]["supervisor_pid"], signal.SIGKILL)
-            self.home.wait_for(lambda: self.home.attempts()[0]["status"] == "stopped")
-            proc.send_signal(signal.SIGTERM)
+        else:  # 派活进程活着的话会马上自己接着做（ADR-0033），所以两个一起结束，再由下一条命令记下停了
+            worker = self.home.attempts()[0]["supervisor_pid"]
+            proc.kill()
+            os.kill(worker, signal.SIGKILL)
+            self.home.wait_for(lambda: subprocess.run(["ps", "-p", str(worker)], capture_output=True).returncode)
         proc.communicate(timeout=60)
+        if how == "crash":
+            self.sia_ok("status")
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "stopped")
         self.assertEqual(a["reason"].startswith(keeper.HUMAN_STOP), how != "crash", a["reason"])
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)  # 这回不慢了
 
-    def test_a_run_whose_kernel_process_died_is_carried_on_once(self):
+    def test_a_run_whose_kernel_process_died_is_carried_on_by_the_kernel_not_the_keeper(self):
+        # ADR-0033：这种停下内核自己接着做（有次数上限），看护 Agent 不插手、不为它起一轮。
         self.stopped_run("crash")
         self.keep("on", proposes(act("resume", "a-0001", "内核进程意外退出过，原因已经过去")))
+        self.assertIn("内核会自己接着做", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))
         self.serve()
-        self.assertEqual(self.actions(), [("resume", "a-0001", "executed")])
+        self.assertEqual(self.rounds(), [], "不是看护 Agent 的事，不起实例")
         a = self.home.attempts()[0]
         self.assertEqual((a["status"], a["resumes"]), ("succeeded", 1))
-        self.assertEqual(len(self.rounds()), 1)
-        self.assertEqual([e.get("by") for e in self.home.events("resume_requested")], ["keeper"])
-        # 每次 Run 只续一次：再停下就归人看。
+        self.assertEqual(self.home.events("resume_requested"), [])
+        self.assertEqual([e["cause"] for e in self.home.events("self_resumed")], ["crash"])
         self.assertIn("没有停在半路", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))
-        self.assertEqual(keeper.resume_problem({"id": "a-0001", "status": "stopped"}, {"a-0001"}, set(), set(), set()),
-                         "看护 Agent 已经续做过它一次，再停下就归人看")
 
-    def test_a_stopped_project_run_is_left_to_the_person(self):
+    def test_a_stopped_run_is_never_the_keepers_to_resume(self):
         self.home.setup({}, parallel=2)
         theirs = {"id": "a-0001", "number": 1, "status": "stopped", "kind": "project", "reason": "取不到项目仓库",
                   "project": {"name": "front", "repo": "someone/sia-front"}}
-        ours = {"id": "a-0002", "number": 2, "status": "stopped", "reason": "SIA 的内核进程意外退出"}
-        self.assertIn("外部项目", keeper.resume_problem(theirs, set(), set(), set(), set()))
-        self.assertEqual(keeper.resume_problem(ours, set(), set(), set(), set()), "")
-        facts = {"attempts": [theirs, ours], "items": [], "asked": set(), "human": set(), "taken": set(), "used": set()}
+        net = {**theirs, "id": "a-0002", "number": 2, "stop_kind": "github"}
+        verdicts = resuming.verdicts(self.kernel(), [theirs, net], set())
+        self.assertIn("由人看过原因再定", keeper.resume_problem(theirs, verdicts["a-0001"]))
+        self.assertIn("内核会自己接着做", keeper.resume_problem(net, verdicts["a-0002"]))
+        facts = {"attempts": [theirs, net], "items": [], "asked": set(), "verdicts": verdicts, "taken": set(),
+                 "halted": False}
         seen = keeper.look(self.kernel(), self.cfg(), facts=facts)
-        self.assertEqual(seen.resumable, ("a-0002",), "项目的 Run 不算可看的事，不为它起实例")
+        self.assertEqual(seen.resumable, (), "停下的 Run 不算可看的事，不为它起实例")
 
     def test_a_run_the_decision_maker_stopped_is_left_alone(self):
         self.assertTrue(supervisor.STOPPED_REASON.startswith(keeper.HUMAN_STOP))
@@ -349,17 +354,16 @@ class KernelLine(Resume):
 
     def test_a_stopped_kernel_line_run_is_not_resumed_and_starts_no_round(self):
         by_kind = {"id": "a-0001", "number": 1, "status": "stopped", "kind": keeper.kernel_flow.KIND,
-                   "reason": "SIA 的内核进程意外退出"}
+                   "reason": "SIA 的内核进程意外退出", "stop_kind": "crash"}
         by_label = {"id": "a-0002", "number": 2, "status": "stopped", "reason": "SIA 的内核进程意外退出",
-                    "item": {"number": 7, "labels": ["bug", keeper.kernel_flow.LABEL]}}
-        ours = {"id": "a-0003", "number": 3, "status": "stopped", "reason": "SIA 的内核进程意外退出",
-                "item": {"number": 8, "labels": ["bug"]}}
+                    "stop_kind": "crash", "item": {"number": 7, "labels": ["bug", keeper.kernel_flow.LABEL]}}
         for a in (by_kind, by_label):
-            self.assertIn("Kernel Line", keeper.resume_problem(a, set(), set(), set(), set()))
-        self.assertEqual(keeper.resume_problem(ours, set(), set(), set(), set()), "")
-        # 整条走一遍：内核进程死过的 Run 平常会被续做（上面 Resume 的第一条），是 Kernel Line 的就不起实例、不续。
+            self.assertIn("Kernel Line", keeper.resume_problem(a, resuming.decide(a, resuming.Now(0))))
+        # 整条走一遍：是 Kernel Line 的就不起实例、看护 Agent 不续。自动续做关着，内核也不续
+        # （开着时内核自己接着做，见 tests/test_kernel_flow 的 DiedOnTheWayToApproval）。
         self.stopped_run("crash")
         self.as_kernel_line()
+        self.config(self_resume={"enabled": False})
         self.keep("on", proposes(act("resume", "a-0001", "内核进程意外退出过，原因已经过去")))
         self.serve(expect=3)
         self.assertEqual(self.rounds(), [], "Kernel Line 的 Run 不算可看的事，不起实例")
@@ -367,8 +371,9 @@ class KernelLine(Resume):
         self.assertEqual((a["status"], a["resumes"]), ("stopped", 0))
         self.assertIn("Kernel Line", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))
 
-    def test_nothing_is_resumed_while_the_guard_says_stopped_nor_what_was_running_when_it_stopped(self):
+    def test_nothing_is_resumed_while_the_guard_says_stopped(self):
         # 第八轮审查：被 `guard stop` 结束的 Run 没有 stop_requested 事件，看起来和“内核进程意外退出”一样。
+        # 现在它在记下的那一刻就记成 guard（人停的），见 tests/test_self_resume.GuardStop。
         self.stopped_run("crash")
         guard = self.home.kernel / "guard"
         guard.mkdir()
@@ -380,17 +385,12 @@ class KernelLine(Resume):
         self.serve(expect=3)
         self.assertEqual(self.rounds(), [], "“已停”标记在：不起实例")
         self.assertEqual(self.home.attempts()[0]["status"], "stopped")
-        # 人运行了 guard resume（标记撤了，留下停机的时刻）：停机之前开工的这次 Run 仍然算人停的。
+        # 人运行了 guard resume：这次 Run 是在停机之前、因为内核进程没了而停下的，记下时就是 crash，不是看护停的。
+        # 现在内核自己接着做，看护 Agent 照样不插手（ADR-0033：停法在记下的那一刻定，不比开工时刻）。
         (guard / "last-stop.json").write_text((guard / "stopped").read_text())
         (guard / "stopped").unlink()
-        self.assertIn("决定方叫停的", keeper.check(k, cfg, act("resume", "a-0001")))
+        self.assertIn("内核会自己接着做", keeper.check(k, cfg, act("resume", "a-0001")))
         self.assertEqual(keeper.look(k, cfg).resumable, ())
-        # 停机时刻在它开工之前的（很久以前停过一次机）：不影响。
-        (guard / "last-stop.json").write_text(json.dumps({"at": "2001-01-01T00:00:00+00:00"}))
-        self.assertEqual(keeper.check(k, cfg, act("resume", "a-0001")), "")
-        for junk in ("{坏的", "[1]", json.dumps({"at": 7}), json.dumps({"at": "不是时间"})):
-            (guard / "last-stop.json").write_text(junk)   # 读不懂的记录：按“刚停过”算，不续
-            self.assertIn("决定方叫停的", keeper.check(k, cfg, act("resume", "a-0001")), junk)
 
     def test_an_item_on_the_kernel_line_is_never_closed(self):
         issue = {"number": 7, "state": "open", "state_reason": None, "closed_at": None, "labels": ["bug"]}

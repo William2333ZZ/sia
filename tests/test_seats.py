@@ -469,10 +469,15 @@ class TheDispatcherDies(Case):
         self.assertEqual(dead.wait(60), 9)
         first = self.runs()[one]["id"]
         p = self.dispatcher()
-        self.home.wait_for(lambda: self.done(two), 120)
+        self.home.wait_for(lambda: self.done(one) and self.done(two), 120)
         self.stop(p)
-        self.assertEqual(self.runs()[one]["status"], "stopped")  # 和今天一样：记成停下，等决定方续做
-        self.assertEqual(len(self.at("worker_started", first)), 1)
+        # Recorded as a crash, then carried on by itself once (ADR-0033); it used to wait for the person.
+        a = self.runs()[one]
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual([e["cause"] for e in self.home.events("self_resumed")], ["crash"])
+        self.assertEqual([e["action"] for e in self.home.events("worker_started") if e["attempt"] == first],
+                         ["start", "resume"], "同一次 Run 没有多起一遍")
+        self.assertEqual(len(self.at("attempt_resumed", first)), 1)
         self.assertLess(self.at("worker_code", first)[0], self.at("attempt_started", self.runs()[two]["id"])[0],
                         "前一个总控来过、走了，席位才给别人")
 
