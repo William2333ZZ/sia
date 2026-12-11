@@ -19,7 +19,7 @@
 | `status` | `draft`、`ready` 或 `blocked`。选活 Run 只能写 `draft`。 |
 | `source`（可选） | 来源：`requester`（有 Requester 的需求，缺省）或 `picking`（选活 Run 自提）。来源是 `picking` 时，`raw_request` 固定写成“选活 Run 自提：goal.md 第三节第 2 条”（格式固定为“第N节第M条”或“附录第M条”，紧跟在 goal.md 后）并照抄那一条原文，`judge` 检查这个格式。 |
 | `labels`（可选） | 给草稿带的标签，目前只许 `["kernel-line"]`（#676）：这张单由 Kernel Line 做，仍要决定方批准才派。选活提这类单的规矩见 [picking-work.md](agents/picking-work.md) 第 11 条。 |
-| `serves`（可选；选活来源必填） | 这张单让 [验收清单](bootstrap-acceptance.md) 里哪个条件变化，一个编号，如 `B2.3`。`judge` 核对编号存在、未作废。与 `raw_request` 里的 goal.md 条号各管各的：条号说属于四条里的哪一条，`serves` 说让哪个条件变化。 |
+| `serves`（可选；选活来源必填） | 这张单让 [验收清单](bootstrap-acceptance.md) 里哪个条件变化，一个编号，如 `B2.3`。`judge` 核对编号存在、未作废。与 `raw_request` 里的 goal.md 条号各管各的：条号说属于第三节六条里的哪一条，`serves` 说让哪个条件变化。 |
 
 `order.load(路径)` 从文件读出，缺字段、类型不对时报 `OrderError` 并列出缺什么；`order.check_format(对象)` 只返回问题列表。
 

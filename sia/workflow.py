@@ -179,7 +179,6 @@ def _bugfix_review_rule(h: list[dict]) -> str:
             "确认它失败，而且失败的原因就是这个毛病；再在 HEAD 上跑一遍，确认通过。"
             "对不上（基线上不失败、失败的原因和这个毛病无关、HEAD 上不通过）按第 1 类判 fail，照样附上你跑出来的输出。\n"
             f"判通过时，把动手方交回的这两段输出原样贴进{label}：两段各放进一个围栏代码块（起止各一行三个反引号，各占一行、顶格写），"
-            "输出里自己带有三个反引号开头的行时，围栏改用更长的一串反引号（比如四个），起止两行一样长；"
             f"输出照抄，一行不改、不缩进；围栏里照抄的行不按{label}的格式查，围栏外的内容和围栏里你自己加的行照常查。"
             "并写上你自己在基线和 HEAD 上重跑的结果。")
 
@@ -187,38 +186,18 @@ def _bugfix_review_rule(h: list[dict]) -> str:
 # 修毛病的单，退回修复的提示末尾多这一句（#730 第 3 条）：不靠动手方记得最初的提示。
 BUGFIX_FIX_RULE = ("这张单是修毛病的单：修完后把那条检查再跑一遍，再交给把关方时照样在 .sia/result.json 的 repro 里带上"
                    "修之前失败、修之后通过的两段输出原文（check、before、after 三个字段，写法同最初的任务说明）；缺了把关方不放行。")
-# 围栏照通用 Markdown 的规矩认（#735 第 1 条）：起始行是一串至少三个反引号，后面只能跟不含反引号的语言名；
-# 收尾行整行只有反引号，个数不少于起始行。
-_FENCE_OPEN = re.compile(r"^\s*(`{3,})[^`]*$")
-_FENCE_CLOSE = re.compile(r"^\s*(`{3,})\s*$")
-
-
-def _fences(lines: list[str]) -> list[tuple]:
-    """各个围栏代码块的（起始行号，收尾行号）；没有收尾的起始行不算围栏，当普通行接着往下认。"""
-    found, i = [], 0
-    while i < len(lines):
-        opened = _FENCE_OPEN.match(lines[i])
-        end = None
-        if opened:
-            end = next((j for j in range(i + 1, len(lines)) if (m := _FENCE_CLOSE.match(lines[j]))
-                        and len(m.group(1)) >= len(opened.group(1))), None)
-        if end is None:
-            i += 1
-        else:
-            found.append((i, end))
-            i = end + 1
-    return found
+_FENCE = re.compile(r"^\s*```")
 
 
 def _without_pasted_repro(text: str, repro: dict) -> str:
     """去掉变更说明里照抄自 repro 的行（#730 第 2 条）：只去围栏代码块里、与 repro 某个字段的某一行逐字相同
-    （只忽略行尾空白）的行；审查提示里给把关方看的那一份（_clip 截断后的）的各行也算（#735 第 2 条）。
-    围栏的起止行、围栏外的行、围栏里别的行都留着；没有收尾的围栏不算围栏。"""
+    （只忽略行尾空白）的行。围栏的起止行、围栏外的行、围栏里别的行都留着；没有收尾的围栏不算围栏。"""
     copied = {line.rstrip() for key in ("check", "before", "after") if isinstance(repro.get(key), str)
-              for shown in (repro[key], _clip(repro[key])) for line in shown.splitlines()}
+              for line in repro[key].splitlines()}
     lines = text.splitlines()
+    fences = [i for i, line in enumerate(lines) if _FENCE.match(line)]
     drop = set()
-    for start, end in _fences(lines):
+    for start, end in zip(fences[::2], fences[1::2]):
         drop.update(i for i in range(start + 1, end) if lines[i].rstrip() in copied)
     return "\n".join(line for i, line in enumerate(lines) if i not in drop)
 
