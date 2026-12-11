@@ -107,7 +107,7 @@ def main(argv: list[str]) -> int:
     sp.add_argument("repo", nargs="?", help="GitHub 上的 所有者/仓库；goal 时是目标的文字；line 时是 Line 的名字")
     sp.add_argument("--check", default="", help="检查命令，例如 \"npm test\"（内核只跑这一条，不从仓库里读）")
     sp.add_argument("--branch", default=None, help="交付的目标分支（默认 main）")
-    sp.add_argument("--name", dest="as_name", help="onboard：项目名（默认从仓库名来，已登记的按仓库找回）")
+    sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard：项目名（默认从仓库名来，已登记的按仓库找回）")
     sp.add_argument("--queue", choices=("sia", "own"), help="onboard：单提在 SIA 的队列（sia，默认）还是项目自己的仓库（own）")
     sp.add_argument("--seats", type=int, help="onboard：几个席位只给它用（从公用池最后几个里分，至少给 SIA 留一个；0 是还回去）")
     sp.add_argument("--line", help="onboard：它的单走哪条 Line：装好的 Line 的名字，或一个 Line 包的目录（没装过就装上）")
