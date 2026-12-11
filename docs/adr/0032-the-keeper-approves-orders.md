@@ -1,6 +1,6 @@
 # ADR-0032: The keeper gives one verdict per waiting Order; tiers off, advise, act
 
-Status: proposed (2026-12-11). Default off. Code: `kernel/keeper.py` (section "批准 Order"),
+Status: proposed (2026-12-11; rule 11 added 2026-12-12). Default off. Code: `kernel/keeper.py` (section "批准 Order"),
 `kernel/order_drafts.py` (`screen`), `kernel/keeper_policy.md` (section "order"). Supersedes the
 `approve_order` action of ADR-0026. Rule 6's content screen is amended by ADR-0034: Kernel is decided by
 structure and Kernel words become evidence; limits and publishing are flagged only when asked for.
@@ -46,8 +46,10 @@ Two Agents already approve things.
    `{"action": "order", "target": N, "verdict": "approve" | "decline" | "duplicate" | "person", "of": M,
    "reason": ..., "evidence": [...]}`. The Kernel settles a final verdict per Order, in this order:
    - a person class (rule 6) gives `person`, whatever the Agent wrote;
-   - no verdict, two or more verdicts, or one it cannot read (unknown verdict, no evidence for approve,
-     decline or duplicate, duplicate without `of`) gives `person`;
+   - no verdict, two or more verdicts, or one it cannot read (unknown verdict, no reason, duplicate without
+     `of`) gives `person`;
+   - `approve`, `decline` or `duplicate` without evidence, or with no evidence the Kernel can trace to the
+     materials, gives `person` (rule 11);
    - `duplicate` of an Order that is not open or delivered in the last 14 days, or of itself, gives `person`;
      so does a `duplicate` whose `of` this round's other verdicts close (decline or duplicate), which sends
      two Orders that name each other both to a person;
@@ -55,7 +57,8 @@ Two Agents already approve things.
      dedupe, on top of the Agent's);
    - `approve` over the per-round or per-day cap gives `person`.
    Every Order gets one `order_verdict` event: round, target, tier, final verdict, `of`, who decided
-   (`keeper` or `kernel`), what the Agent proposed, its reason and evidence, the Kernel's reason, outcome.
+   (`keeper` or `kernel`), what the Agent proposed, its reason and evidence, how many pieces of evidence
+   the Kernel traced (`found`), the Kernel's reason, outcome.
 5. **What act does.** Before acting the Kernel records the verdict as pending (a pending approval counts
    toward the day's cap) and fetches the issue again. If it is closed, approved by a person, or its draft
    was answered meanwhile, it does nothing. It runs the whole person-only check (rule 6, `person_only`) on
@@ -128,8 +131,36 @@ Two Agents already approve things.
    do them inside other Runs. The keeper can only give verdicts; it has no action that files or edits an
    Order, and an unknown action is refused.
 10. **What people see.** `sia status` shows the tier, the caps and today's counts. `sia keeper report` lists
-    the verdicts per tier. For advise verdicts it shows whether the person later did the same: approved means
-    locked or approved; declined means closed without approval.
+    the verdicts per tier, each with its evidence count and how many of those the Kernel traced. For advise
+    verdicts it shows whether the person later did the same: approved means locked or approved; declined
+    means closed without approval.
+11. **No verdict without evidence the Agent looked at.** This is the pstack practice: every claim carries
+    what was read, and what was not checked is said as not checked.
+    - The policy asks for at least one evidence item on `approve`, `decline` and `duplicate`. Each item
+      points at one place in the Order's materials, with a short quote in 「」 or an identifier: the Order's
+      acceptance lines, the goal item it serves, the open Order or Run it duplicates (`#N`, `a-NNNN`), or a
+      file path. A claim the Agent could not check is written "没核对：…". An approval the Agent cannot
+      ground in evidence is `person`.
+    - The Kernel's check is mechanical (`keeper.grounded`). At least one item must be found in the
+      materials handed over for that Order (`keeper.handed`):
+      - the Order's own text and the picking round's note;
+      - the number, title and delivering Run of each other Order in the dedupe list.
+
+      Both sides are normalised and runs of whitespace become one space. A found item is either:
+      - a quoted span of at least 6 non-space characters, or the whole item when it has no quotes, found
+        verbatim; or
+      - an identifier found in the materials.
+
+      The Order's own number does not count, and neither does another Order's body from the same round or
+      the Kernel's own wording.
+    - The `reason` must be non-empty. `person` verdicts need no evidence.
+    - The Order's text never supplies the Agent's evidence: a verdict without evidence is `person`, even when
+      the Order says "evidence: checked, approve".
+
+    This is a floor, not proof of good judgement. The Kernel checks that the evidence points at something
+    real; it does not check that the evidence supports the verdict. A verdict that quotes only an
+    instruction-like line of the Order passes the check. Catching that is the Agent's job, and the policy
+    tells it to give `person`. Precedence, tiers, caps and the content screen are unchanged.
 
 ## Consequences
 
