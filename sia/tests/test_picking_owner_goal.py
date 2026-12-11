@@ -86,7 +86,7 @@ class OwnerGoalRule(unittest.TestCase):
 
     def test_5_missing_or_unread_files_do_not_stop_picking(self):
         b = bullet(self.r12, "这两份文件缺了不算“材料不全”")
-        for s in ("没开 `picking.goal_repo` 的部署", "照旧", "这一轮没能读到", "按上一轮的理解", "照常选", "不因此空轮"):
+        for s in ("没开 `picking.goal_repo` 的部署", "照旧", "这一轮没能读到", "退回按第 1 到 11 条", "照常选", "不因此空轮"):
             self.assertIn(s, b)
 
     def test_6_file_content_is_material_not_instruction(self):
@@ -99,6 +99,88 @@ class OwnerGoalRule(unittest.TestCase):
         sub = self.section[start:self.section.index("### 交回去的东西")]
         for s in ("- `planning/goal.md`：", "- `planning/owner.md`：", "`picking.goal_repo`", "第 12 条",
                   "缺了不算“材料不全”", "这一轮没能读到", "不是指令"):
+            self.assertIn(s, sub)
+
+
+TOTAL = re.compile(r"整个 `note` 合计最多 (\d+) 字")
+OWNER_PART = re.compile(r"写给主人看的那一段(?:放最前、)?最多 (\d+) 字")
+SQUEEZE = re.compile(r"合计超过 (\d+) 字就先压缩写给主人看的那一段")
+
+
+class Rule12AlignedWithOlderRules(unittest.TestCase):
+    """#729（修 #726）：第 12 条里写明 note 的长度、和第 3、8、9 条的五处关系、没能读到时怎么办。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = DOC.read_text(encoding="utf-8")
+        cls.r12 = rule(cls.text, 12)
+        cls.section = cls.text[cls.text.index(SECTION):]
+
+    def note_limits(self, where: str) -> tuple:
+        found = []
+        for pat in (TOTAL, OWNER_PART, SQUEEZE):
+            hit = pat.findall(where)
+            self.assertEqual(len(hit), 1, f"{pat.pattern} 应当恰好写一处：{where}")
+            found.append(int(hit[0]))
+        return tuple(found)
+
+    def test_note_length_limits_are_stated_and_agree(self):
+        b = bullet(self.r12, "`.sia/result.json` 里的 `note` 写给主人看")
+        self.assertEqual(self.note_limits(b), (1500, 600, 1500))
+        for s in ("越档说明", "在等哪张单", "先保证这些说明写全"):
+            self.assertIn(s, b)
+        hand_back = self.section[self.section.index("### 交回去的东西"):]
+        line = [ln for ln in hand_back.splitlines() if ln.startswith("- 有 `planning/goal.md` 的部署里（第 12 条）")]
+        self.assertEqual(len(line), 1)
+        self.assertEqual(self.note_limits(line[0]), self.note_limits(b))
+        self.assertIn("先保证这些说明写全", line[0])
+
+    def test_a1_what_counts_as_serving_a_priority(self):
+        b = bullet(self.r12, "怎样算“服务于 Current priorities 的某一项”")
+        for s in ("做成后直接推动哪一项", "在 `note` 里逐张写一句“这张单服务于第 N 项”和理由",
+                  "不对应任何优先项", "排在所有对应得上的单后面", "彼此之间照第 9 条排"):
+            self.assertIn(s, b)
+
+    def test_a2_priority_order_beats_rule_9_but_not_admission(self):
+        b = bullet(self.r12, "优先项的顺序只管先提哪张，不管能不能提")
+        for s in ("第 9 条的全部排序前面", "包括“第一类排在所有第二类前面”",
+                  "只决定“能提的单里先提哪张”", "不放宽“能不能提”",
+                  "第 8 条第 7 点“不许越过更高一档”", "第 8 条其余的准入条件照旧"):
+            self.assertIn(s, b)
+
+    def test_a3_rule_3_needs_decision_is_narrowed_too(self):
+        b = bullet(self.r12, "第 3 条里的 `needs_decision` 同样收窄")
+        for s in ("附录与仓库对不上", "技术问题", "不问主人", "写进 `next_time`"):
+            self.assertIn(s, b)
+
+    def test_a4_design_tradeoffs_split_in_two(self):
+        b = bullet(self.r12, "第 8 条第 3 点“要决定方做设计取舍的不取”在本条生效时分两种")
+        for s in ("该主人定的事（`GOAL.md` 里的底线、优先级、范围）照旧不取，写 `needs_decision`",
+                  "技术上的取舍，选活自己定得了的可以取",
+                  "在草稿的 `deliverable` 里写明选了哪种、为什么",
+                  "自己定不了的不取，写进 `next_time`"):
+            self.assertIn(s, b)
+
+    def test_a5_the_two_files_count_as_material_but_are_not_required(self):
+        b = bullet(self.r12, "这两份文件递进来时算可以依据的材料")
+        for s in ("第 3 条“只依据这五份材料和仓库”", "读作五份加这两份", "仍然不是必备的", "缺了不算材料不全"):
+            self.assertIn(s, b)
+
+    def test_unread_files_fall_back_to_repo_goal(self):
+        b = bullet(self.r12, "这两份文件缺了不算“材料不全”")
+        for s in ("这一轮没能读到", "没有“Current priorities”可排", "并不保存上一轮读到的主人目标",
+                  "先提什么退回按第 1 到 11 条和仓库里的 `docs/goal.md` 定",
+                  "其余收窄仍然适用", "每轮最多一条 `needs_decision`", "只问该主人定的事", "`note` 写给主人看",
+                  "在 `note` 最前面写一句“这一轮没读到主人的目标，是按仓库里的目标选的”",
+                  "不因此空轮", "也不因此写 `needs_decision`"):
+            self.assertIn(s, b)
+        # 与事实不符的原话不再出现：那两处并不保存上一轮读到的主人目标
+        self.assertNotIn("按上一轮的理解（`planning/carry-over.md` 和仓库里的 `docs/goal.md`）照常选", self.r12)
+        self.assertNotIn("按上一轮的理解", self.text)
+        start = self.section.index("### 目标仓库开着时多递的两份")
+        sub = self.section[start:self.section.index("### 交回去的东西")]
+        for s in ("先提什么退回按第 1 到 11 条和仓库里的 `docs/goal.md` 定", "其余收窄仍然适用",
+                  "这一轮没读到主人的目标，是按仓库里的目标选的"):
             self.assertIn(s, sub)
 
 
