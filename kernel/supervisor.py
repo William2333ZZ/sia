@@ -880,7 +880,14 @@ class Kernel:
     # ------------------------------------------------------------ 跑一次尝试
 
     def _on_signal(self, signum=None, *_):
-        self._signalled = signum or True  # Ctrl-C / SIGTERM 与叫停开关效果相同；记下是哪一个（ADR-0033）
+        self._signalled = signum or True  # Ctrl-C / 关掉终端 / SIGTERM 与叫停开关效果相同；记下是哪一个（ADR-0033）
+
+    def catch_stop_signals(self) -> None:
+        """Stop the way `sia stop` does on Ctrl-C (SIGINT), the terminal closing (SIGHUP) and the system ending the
+        process (SIGTERM). Only SIGTERM is not a person (ADR-0033). A SIGHUP that is ignored (`nohup`) stays ignored."""
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            if sig != signal.SIGHUP or signal.getsignal(sig) != signal.SIG_IGN:
+                signal.signal(sig, self._on_signal)
 
     def _stop_requested(self) -> bool:
         return bool(self._signalled) or self.stop_switch.exists()
@@ -898,8 +905,7 @@ class Kernel:
     def _drive(self, a: dict, cfg: limits.KernelConfig, adapter) -> tuple[int, str]:
         self._clear_stop()  # 之前没人接的叫停不作用于这一次
         workflow_host.ensure_workspace(self, a)  # 记下实现区的基线（审查副本与"完成"核对都以它为起点）
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(sig, self._on_signal)
+        self.catch_stop_signals()
         a.update(status="running", reason="", supervisor_pid=os.getpid())
         a.pop("starter_pid", None)  # 从这里起由这个进程推进
         self._save(a)

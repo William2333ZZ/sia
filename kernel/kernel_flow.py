@@ -643,8 +643,7 @@ def _core_review(k, a: dict, cfg, sv, st: Settings, base: Path, cand: Path, fp: 
         return _pause(k, a, sv, "stopped", f"这次改动碰了核心文件，要由 {agents.plain(name)} 来做核心复审，但{blocked}。"
                       "Kernel 不会退回让同一家来审：等它恢复之后 `sia resume`")
     k._clear_stop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, k._on_signal)
+    k.catch_stop_signals()
     a.update(status="running", reason="", supervisor_pid=os.getpid())
     k._save(a)
     start, spent = time.monotonic(), a["active_seconds"]
@@ -1357,8 +1356,7 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
         return _reject(k, a, sv, "批准之后再把一次关没过：" + "；".join(problems[:5]))
     # 批准了，才第一次运行候选的代码（在沙箱外）：三项检查全过才往下走。
     k._clear_stop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, k._on_signal)
+    k.catch_stop_signals()
     a.update(status="running", reason="", supervisor_pid=os.getpid())
     k._save(a)
     if line.get("checked") != fp:  # 这棵树已经查过（例如合并没成、续做）就不再查一遍

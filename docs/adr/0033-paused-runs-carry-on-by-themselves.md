@@ -34,7 +34,7 @@ before this ADR. "After" is what `resuming.decide` says now.
 | 4 | Time limit per Run (`limit_reached`) | `_drive` | 4 | person | person | The same limit stops it again; raising it is a decision. |
 | 5 | Money or token limit per Run, plan call limit (`limit_reached`) | `_drive`, `_plan_gate` | 1 (+6 retired `total_usd`) | person | person | Same. |
 | 6 | `sia stop` (`stopped`, no kind) | `stop()`, `stop_requested` event | 8 | person | person | Rule below. |
-| 7 | Ctrl-C in the terminal of `sia serve` (SIGINT) | `_on_signal`, switch `all` | ≤1 (a-0073, Ctrl-C or SIGTERM) | person | person | A person pressed it. |
+| 7 | Ctrl-C in the terminal of `sia serve` (SIGINT), or closing that terminal (SIGHUP) | `catch_stop_signals`, switch `all` | ≤1 (a-0073, Ctrl-C or SIGTERM) | person | person | A person did it. Before, SIGHUP killed the processes outright and the next start recorded a crash. A `nohup`'d serve still ignores SIGHUP. |
 | 8 | `sia stop` timed out, agents killed | `stop()` | 0 | person | person | A person asked for the stop. |
 | 9 | SIGTERM to the dispatcher: service restart, logout, shutdown, `kill` (`service`) | `_on_signal`, switch `SIGTERM`, `_finish` | ≤1 | person | **by itself**, counted | Nothing about the work failed; the next start can carry on. |
 | 10 | Guard hard stop (`guard stop`; `sia stop` with the guard installed leaves the same mark) → `guard` | `_finish` via `resuming.ended_by_guard` | 0 | person | person | Decided when the stop is recorded: the guard's mark is there, whenever the Run started; or the guard had to SIGKILL it and the stop is recorded after `guard resume` (its record predates that resume). While the mark is there nothing carries on by itself. |
@@ -90,9 +90,10 @@ gate holds waits until the gate opens (`decide`, rule "gate").
 2. **Why a Run stopped is written when it stops.** `stop_kind` is set by the code that stops it: `crash`,
    `service`, `github` (new), next to `plan`, `seat`, `login`. Old workers (Runs started on an older Kernel) do not
    write the new kinds; their stops stay with a person.
-3. **SIGTERM is not a person; SIGINT and `sia stop` are.** The dispatcher writes `SIGTERM` into the stop switch
-   instead of `all` when SIGTERM stopped it; a worker that gets SIGTERM itself, or reads that switch, marks a
-   plain stop `service`. ADR-0026 counted SIGTERM as a person's stop. That no longer holds: with a service manager
+3. **SIGTERM is not a person; SIGINT, SIGHUP and `sia stop` are.** Every Kernel process that runs a Run or the
+   dispatcher installs one handler for all three (`Kernel.catch_stop_signals`; an ignored SIGHUP stays ignored).
+   The dispatcher writes `SIGTERM` into the stop switch instead of `all` when SIGTERM stopped it; a worker that
+   gets SIGTERM itself, or reads that switch, marks a plain stop `service`. ADR-0026 counted SIGTERM as a person's stop. That no longer holds: with a service manager
    (ADR-0031), logout and shutdown send SIGTERM, and a person stops SIA with `sia stop`.
 4. **`sia stop` holds Runs until a person says otherwise. A new start does not carry them on.** The code already
    says so: the stop's own report says "用 `sia resume` 全部接着做"; `STATUS_PLAIN` says a stopped Run "等你决定续做

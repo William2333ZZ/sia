@@ -628,8 +628,7 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
 
     k = RoundKernel(Path(home))
     k.worker = True  # 叫停开关由派活进程清，这里只看
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, k._on_signal)
+    k.catch_stop_signals()
     with filelock.hold(_state_file(k).with_suffix(".lock")):  # 等派活进程把这一轮记下
         mine = (_load(k).get("running") or {}).get("round") == round_id
     if not mine:

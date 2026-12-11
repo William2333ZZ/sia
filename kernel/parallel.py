@@ -151,8 +151,7 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
 def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[int, str]:
     """派活直到没有可做的（resident 时不停，等新的批准）。desk 为 None 时只续做 resume 里的尝试，不拿新的工作项。"""
     from kernel import supervisor as S
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, k._on_signal)
+    k.catch_stop_signals()
     if not any(a["status"] == "running" for a in k._attempts()):
         k.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
     workers: dict[str, subprocess.Popen] = {}

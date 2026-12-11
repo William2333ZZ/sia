@@ -1178,9 +1178,7 @@ def _drive(k, a: dict, cfg, adapter, sv) -> tuple[int, str]:
 
 def _running(k, a: dict) -> None:
     """记下这次 Run 正由这个进程推进：叫停认得到它，进程意外退出时 _recover 按叫停收尾、能续做。"""
-    import signal
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, k._on_signal)
+    k.catch_stop_signals()
     a.update(status="running", supervisor_pid=os.getpid())
     a.pop("starter_pid", None)
     k._save(a)

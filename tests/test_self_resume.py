@@ -229,6 +229,45 @@ class Stops(Case):
                     self.assertEqual(self.causes(), [])
 
 
+class TerminalClosed(Case):
+    """Closing the terminal `sia serve` runs in sends SIGHUP to its process group. A person did that: the Run is
+    stopped like Ctrl-C and waits for them. A serve started with `nohup` ignores SIGHUP and keeps going, as before."""
+
+    def serve_in_a_terminal(self, ignore_hup: bool = False):
+        import subprocess
+        from tests.test_orchestration import SIA
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=2)
+        self.approve(1)
+        hup = (lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN)) if ignore_hup else None
+        proc = subprocess.Popen([*SIA, "--home", str(self.home.path), "serve"], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True, preexec_fn=hup)
+        self.addCleanup(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
+        self.home.wait_for(lambda: len(self.home.events("call_started")) >= 1)
+        return proc
+
+    def test_closing_the_terminal_is_a_persons_stop(self):
+        proc = self.serve_in_a_terminal()
+        worker = self.run_()["supervisor_pid"]
+        os.killpg(proc.pid, signal.SIGHUP)
+        out, err = proc.communicate(timeout=60)
+        self.assertNotIn("Traceback", out + err)
+        self.home.wait_for(lambda: gone(worker))
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
+        self.serve(expect=3)
+        a = self.run_()
+        self.assertEqual((a["status"], a.get("stop_kind"), a["reason"]), ("stopped", None, STOPPED_REASON))
+        self.assertEqual(self.home.events("self_resumed"), [])
+
+    def test_a_serve_started_with_nohup_keeps_going_when_the_terminal_closes(self):
+        proc = self.serve_in_a_terminal(ignore_hup=True)
+        os.killpg(proc.pid, signal.SIGHUP)
+        time.sleep(2)
+        self.assertIsNone(proc.poll())
+        self.assertEqual(self.run_()["status"], "running")
+        os.killpg(proc.pid, signal.SIGINT)
+        proc.communicate(timeout=60)
+
+
 class GitHubBlip(Case):
     def test_a_run_stopped_because_github_did_not_answer_carries_on_once_it_answers(self):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
