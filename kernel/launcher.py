@@ -506,6 +506,10 @@ def _codex_rules(inst: Instance) -> list[str]:
         f"(allow file-read* file-write* {login})",
         # 偏好设置服务：见 CODEX_PREFERENCE_DOMAINS。
         '(allow mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))',
+        # 系统安全服务：Codex 0.171 起经代理连自己的服务时要它校验证书，拦住就报
+        # workspace routing discovery failed（2026-12-11 逐项实测：只放这一个就通）。
+        # 钥匙串的文件照旧读不到；经这个服务取钥匙串条目仍受条目自己的访问名单管。
+        '(allow mach-lookup (global-name "com.apple.SecurityServer"))',
         "(deny user-preference-write)",
         "(deny user-preference-read)",
         "(allow user-preference-read "
@@ -633,6 +637,7 @@ def build_env(inst: Instance) -> dict[str, str]:
         "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         **({"CODEX_HOME": str(inst.codex_home)} if inst.program == "codex" else {}),
+        **program_env(inst.program),
     }
 
 
