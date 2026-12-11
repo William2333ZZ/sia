@@ -161,6 +161,17 @@ def for_dispatch(k, name: str, repo: str) -> Desk:
     return Desk(k, name=name, repo=repo, retry=False)
 
 
+# Not a valid project name (projects.NAME_RE), so the goal repository's test and local stores never share a
+# project's folder.
+GOAL = "_goal"
+
+
+def goal(k, repo: str, retry: bool = True) -> Desk:
+    """The owner's goal repository (ADR-0024, picking.goal_repo). Only its channel is used: it holds the owner's
+    goal and the picking Run's questions, not work items. Like a project's, it is written to only while private."""
+    return Desk(k, name=GOAL, repo=repo, retry=retry)
+
+
 def of_run(k, a: dict) -> Desk:
     """这次 Run 的工作项在哪张桌子上。按开工时记下的，之后改配置、删登记都不影响它收尾。"""
     order = a.get("order")
