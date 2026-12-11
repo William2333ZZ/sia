@@ -80,7 +80,10 @@ class Files(Case):
     def test_the_home_and_the_kernel_store_cannot_be_read_or_written(self):
         for f in (self.marker, self.root / "kernel" / "secret"):
             self.assertFalse(self.both(READ, f), f)
-            self.assertFalse(self.both(WRITE, f), f)
+            # 沙箱里没挂的地方是它自己的空目录，写得“成”，但外面的那一份一个字都不许变
+            self.assertTrue(os.access(f, os.W_OK), "对照：沙箱外写得了")
+            self.inside(WRITE, f)
+            self.assertEqual(f.read_text(), self.secret)
         self.assertFalse(self.both(READ, launcher.KERNEL_CODE_DIR / "supervisor.py"))
         self.assertFalse(self.both(LIST, self.root / "kernel"))
         listed = self.inside("import os, sys; print(os.listdir(sys.argv[1]))", launcher.HOME).stdout
