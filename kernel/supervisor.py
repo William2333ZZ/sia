@@ -210,6 +210,13 @@ class Kernel:
         cfg, team = check_config(self.config_file)
         if why := survivors.blind(self.home):
             raise limits.ConfigError(why)
+        if launcher.SYSTEM == "linux":
+            launcher.require_bwrap()
+            self.sandbox_read  # 写得不对在开工前就说
+            other = sorted(p for p in team.programs if p not in launcher.LINUX_PROGRAMS)
+            if other:
+                raise limits.ConfigError("SIA 没有启动：在 Linux 上还不能用 "
+                                         + "、".join(agents.plain(p) for p in other) + " 这样的程序。")
         if team.programs & {"claude-code", "codex"}:
             launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
@@ -242,8 +249,17 @@ class Kernel:
 
     @property
     def keychain(self) -> bool:
-        """实例要不要读钥匙串：内核存着 Claude Code 的专用长期登录时不要（#22）。"""
+        """实例要不要读钥匙串：内核存着 Claude Code 的专用长期登录时不要（#22）。Linux 上没有钥匙串。"""
+        if launcher.SYSTEM == "linux":
+            return False
         return not claude_login.has_token(self.kernel_dir)
+
+    @property
+    def sandbox_read(self) -> tuple[Path, ...]:
+        """内核配置 sandbox_read：Linux 的实例另外读得到的目录（launcher.checked_read）。macOS 上不用。"""
+        if launcher.SYSTEM != "linux":
+            return ()
+        return launcher.checked_read(workflow_host._raw_config(self).get("sandbox_read"), self.home)
 
     @property
     def codex_login_dir(self) -> Path:
@@ -1017,7 +1033,8 @@ class Kernel:
         run_dir = self.home / "run" / a["id"]
         seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
         state = run_dir / f"{seq:03d}-{role}"
-        inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), state, program, login, self.keychain)
+        inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), state, program, login, self.keychain,
+                                 self.sandbox_read)
         launcher.prepare_state(inst, (self.kernel_dir,))
         return inst
 
@@ -1032,7 +1049,8 @@ class Kernel:
         seq = len(list(log_dir.glob("*.out"))) + 1
         out_file = log_dir / f"{seq:03d}-{label or inst.role}.out"
         env, fds = launcher.build_env(inst), ()
-        if agent_login and inst.program == "claude-code" and not inst.keychain:
+        if agent_login and inst.program == "claude-code" and not inst.keychain \
+                and claude_login.has_token(self.kernel_dir):
             # Claude Code 的专用长期登录（#22）：令牌写进一个管道，只把读端交给实例；不进环境变量。
             r, w = os.pipe()
             try:
@@ -1120,7 +1138,7 @@ class Kernel:
         login = self.codex_login_dir if program == "codex" else None
         if resume:  # 续接会话：复用同一个实例状态目录，只保留会话记录，其余照样清掉重建（#23）
             inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), Path(resume["state_dir"]), program, login,
-                                     self.keychain)
+                                     self.keychain, self.sandbox_read)
             launcher.prepare_state(inst, (self.kernel_dir,), keep_session=resume["session"])
         else:
             inst = self._new_instance(a, role, program, login)
@@ -1197,7 +1215,8 @@ class Kernel:
         run_dir = self.home / "run" / a["id"]
         seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
         inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-triage", program,
-                                 self.codex_login_dir if program == "codex" else None, self.keychain)
+                                 self.codex_login_dir if program == "codex" else None, self.keychain,
+                                 self.sandbox_read)
         launcher.prepare_state(inst, (self.kernel_dir,))
         budget = max(self._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
         prompt = triage.prompt(kind, project)

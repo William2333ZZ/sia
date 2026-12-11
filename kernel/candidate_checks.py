@@ -349,7 +349,8 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     (ws / "review").mkdir()
     run_dir = kernel.home / "run" / a["id"]
     seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
-    inst = launcher.Instance("implementer", ws, run_dir / f"{seq:03d}-checks", keychain=kernel.keychain)
+    inst = launcher.Instance("implementer", ws, run_dir / f"{seq:03d}-checks", keychain=kernel.keychain,
+                             read=kernel.sandbox_read)
     launcher.prepare_state(inst)
     # 沙箱里的 python3 就是内核自己的解释器（launcher 把它排在实例 PATH 的最前面），和实例自己跑测试时
     # 用的是同一个。stderr 并进输出。
