@@ -8,7 +8,8 @@
   最近的 Run、攒着的后续单、上几轮留下的话。
 - 每张草稿由内核在沙箱里用运行版本的 `python3 -m sia.order` 再判一遍，只看退出码；不合格的丢弃并记原因。
 - 合格的建成工作项。批不批准：默认进决定方的待办；内核配置打开自动批准时每轮最多批 N 张，
-  而且内核按内容判为要人批准的（kernel/order_drafts.py）一律进待办。
+  而且走的不是 default 这条 Line 的、内核按内容判为要人批准的（kernel/order_drafts.py）、提到内核的
+  （自动批准不掂量证据，ADR-0034）一律进待办。
 - 选活来的草稿只能是 status: draft；来源是内核记的（这次选活 Run），不看草稿自己怎么报。
 - 草稿之外它还能留几类话（notes.json）："下一次再提"的，内核下一轮原样递回去；"需要内核""需要决定方取舍"
   "需要回填"的，内核原样转进决定方的待办，不建成工作项。
@@ -73,7 +74,7 @@ FOLLOWUP_BODY_CHARS = 3000
 FOLLOWUP_COMMENTS = 5        # 每张攒着的单带最近几条评论（决定方的答复、分诊建议都写在评论里）
 FOLLOWUP_COMMENT_CHARS = 1500
 FINISHED = ("succeeded", "failed")
-MUST_BE_A_PERSON = "内核、放宽上限或权限、凭据、对外发布、删数据"
+MUST_BE_A_PERSON = "内核（提到也算）、放宽上限或权限、对外发布、凭据、删数据、钱或账号、仓库可见性"
 
 
 # ====================================================================== 配置
@@ -652,13 +653,19 @@ def _op_intake(k, a: dict, op: dict):
         results[i]["issue"] = n
         kinds = order_drafts.sensitive(order)
         hits = order_drafts.sensitive_hits(order)
+        mentions = [h["word"] for h in order_drafts.kernel_evidence(order_drafts.draft_text(order))]
         if hits:
             results[i]["screen_hits"] = hits
             once(f"hits:{i}", lambda: k.record.event("screen_hit", a["id"], issue=n, where="picking", hits=hits))
-        if kinds:
+        if order_drafts.off_line(order):  # 先看 Line，再看内容（ADR-0034）
+            why = order_drafts.off_line(order)
+        elif kinds:
             why = f"内核按内容判定这张单涉及：{'、'.join(kinds)}，必须由人批准"
         elif not s.auto_approve:
             why = "内核配置没有打开自动批准（picking.auto_approve）"
+        elif mentions:
+            why = (f"它提到了内核（{'、'.join(f'「{brief(w, 60)}」' for w in mentions)}）："
+                   "自动批准不掂量这种证据，留给批准的人判")
         elif auto_done >= s.auto_approve_per_round:
             why = f"这一轮已经自动批准了 {auto_done} 张（每轮最多自动批准 {s.auto_approve_per_round} 张）"
         else:
