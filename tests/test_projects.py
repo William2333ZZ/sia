@@ -589,6 +589,9 @@ class KernelStub:
     def _clear_stop(self):
         self.cleared += 1
 
+    def catch_stop_signals(self):
+        pass  # the test process keeps its own signal handling
+
     def _save(self, a):
         self.saved = json.loads(json.dumps(a))
 
