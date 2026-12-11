@@ -629,15 +629,60 @@ def _dir(k, name: str) -> Path:
 
 
 def channel(k, p: Project) -> github_channel.GitHubChannel:
-    """这个项目的 GitHub 通道。假 GitHub（测试）每个项目一份，放在内核存储里。"""
+    """这个项目的 GitHub 通道。假 GitHub（测试）每个项目一份，放在内核存储里。
+    Changes to its code and PRs ask GitHub first whether the repo is private (_PrivateRepo); writes on its issues are
+    checked by the desk (desks._PrivateOnly)."""
     gh = _raw(k).get("github") or {}
     if gh.get("kind") == "fake":
-        return github_channel.Retrying(github_channel.FakeGitHub(_dir(k, p.name) / "fake-github.json"))
+        return github_channel.Retrying(_PrivateRepo(github_channel.FakeGitHub(_dir(k, p.name) / "fake-github.json"),
+                                                    p.repo))
     if gh.get("kind") == "local":
-        return github_channel.LocalGitHub(_dir(k, p.name) / "local-queue.json")
+        return _PrivateRepo(github_channel.LocalGitHub(_dir(k, p.name) / "local-queue.json"), p.repo)
     if gh.get("kind") == "gh":
-        return github_channel.Retrying(github_channel.GhGitHub(p.repo, tell_elsewhere=True))
+        return github_channel.Retrying(_PrivateRepo(github_channel.GhGitHub(p.repo, tell_elsewhere=True), p.repo))
     raise ConfigError("内核配置里没有写 GitHub 通道，项目的活做不了。")
+
+
+class _PrivateRepo:
+    """A project repo's channel that asks GitHub, right before each change to the repo's code or PRs, whether the
+    repo is still private, and refuses (desks.NotPrivate) when it isn't: a branch, a PR's text or its review notes on
+    a public repo are published to everyone. Pushes go through _push, which asks the same (must_be_private)."""
+
+    WRITES = ("open_pr", "edit_pr", "pr_comment", "merge_pr", "close_pr")
+
+    def __init__(self, chan, repo: str) -> None:
+        self._chan, self._repo_name = chan, repo  # not "inner": desks strips Retrying through that name
+
+    def must_be_private(self) -> None:
+        from kernel import desks
+        try:
+            private = self._chan.visibility()["private"]
+        except (ConfigError, KeyError, ValueError) as e:
+            raise ConfigError(f"查不出 {self._repo_name} 是不是私有仓库（{brief(str(e), 150)}），先不往它写") from None
+        if not private:
+            raise desks.NotPrivate(f"{self._repo_name} 现在是公开仓库")
+
+    def __getattr__(self, name):
+        attr = getattr(self._chan, name)
+        if name not in self.WRITES:
+            return attr
+
+        def write(*args, **kwargs):
+            self.must_be_private()
+            return attr(*args, **kwargs)
+        return write
+
+
+def _push(gh, repo: Path, sha: str, ref: str, force: bool = False) -> None:
+    """Push sha to ref of the project repo, after asking GitHub again that the repo is private."""
+    gh.must_be_private()
+    url, auth = gh.git_remote()
+    _git(repo, *auth, "push", "-q", *(["--force"] if force else []), url, f"{sha}:{ref}", network=True)
+
+
+def _public_reason(p: Project) -> str:
+    return (f"项目仓库 {p.repo} 现在是公开仓库：内核不往公开仓库推分支、开 PR、合并（那等于对外发布），这次 Run 停在这里等人处理。"
+            "把仓库设回私有后 `sia resume` 接着交付；不交付了就 `sia abandon <第几次>`")
 
 
 def _mirror(k, p: Project) -> Path:
@@ -668,7 +713,9 @@ def remote_refs(url: str, auth: tuple[str, ...] = (), repo: Path | None = None) 
 def seed_branch(k, p: Project, src: Path, commit: str) -> None:
     """A local queue's project that starts from a directory on this machine: its commit becomes p's branch in the
     Kernel's local repo. Only while that branch is not there (ConfigError otherwise): nothing is overwritten."""
-    repo = Path(channel(k, p).git_remote()[0])
+    gh = channel(k, p)
+    gh.must_be_private()
+    repo = Path(gh.git_remote()[0])
     _git(repo, "fetch", "-q", "--no-tags", str(src), commit)
     _git(repo, "update-ref", f"refs/heads/{p.branch}", commit, "")
 
@@ -1239,6 +1286,7 @@ MAX_MOVES = 3  # 检查期间目标分支又动了：最多重合几次，再动
 def _land(k, a: dict, cfg, sv):
     """拿着这个项目的锁：对着目标分支现在的头合并（动过就三方合并、重查形状）、跑检查、推之前再看一眼分支头、
     推分支、开 PR、合并。"""
+    from kernel import desks
     p = _project(a)
     pr = a["project"]
     repo = _mirror(k, p)
@@ -1252,6 +1300,8 @@ def _land(k, a: dict, cfg, sv):
                 return _reject(k, a, sv, f"项目仓库 {p.repo} 的 {p.branch} 分支不见了")
             if head is None:
                 head = _initial_commit(k, p, gh, repo)
+        except desks.NotPrivate:
+            return _pause(k, a, sv, _public_reason(p))
         except NoBranch as e:
             return _reject(k, a, sv, f"项目仓库 {p.repo} 的{e}")
         except ConfigError as e:
@@ -1334,6 +1384,8 @@ def _land(k, a: dict, cfg, sv):
             continue
         try:
             number = _deliver(k, a, p, gh, repo, head, final)
+        except desks.NotPrivate:
+            return _pause(k, a, sv, _public_reason(p))
         except ConfigError as e:
             return _pause(k, a, sv, f"交付到项目仓库 {p.repo} 没有成功：{brief(str(e), 200)}。`sia resume` 接着交付")
         return _done(k, a, sv, f"已合并进项目仓库 {p.repo} 的 {p.branch} 分支（PR #{number}）。")
@@ -1342,9 +1394,8 @@ def _land(k, a: dict, cfg, sv):
 
 def _initial_commit(k, p: Project, gh, repo: Path) -> str:
     """空仓库（目标分支还不存在）：先推一个空的起点提交建出分支，这样 PR 才有目标。"""
-    url, auth = gh.git_remote()
     sha = _git(repo, "commit-tree", EMPTY_TREE, stdin="起点（SIA 建的空提交）\n").strip()
-    _git(repo, *auth, "push", "-q", url, f"{sha}:refs/heads/{p.branch}", network=True)
+    _push(gh, repo, sha, f"refs/heads/{p.branch}")
     k.record.event("project_branch_created", None, project=p.name, branch=p.branch, commit=sha)
     return fetch(k, p, gh) or sha
 
@@ -1405,10 +1456,9 @@ def _body(k, a: dict, p: Project) -> str:
 
 
 def _deliver(k, a: dict, p: Project, gh, repo: Path, head: str, tree: str) -> int:
-    url, auth = gh.git_remote()
     sha = _git(repo, "commit-tree", tree, "-p", head, stdin=f"{_title(a)}\n").strip()
     branch = f"{BRANCH_PREFIX}{a['id']}"
-    _git(repo, *auth, "push", "-q", "--force", url, f"{sha}:refs/heads/{branch}", network=True)
+    _push(gh, repo, sha, f"refs/heads/{branch}", force=True)
     number = gh.find_pr(branch)
     body = _body(k, a, p)
     if number is None or (gh.get_pr(number) or {}).get("state") != "open":

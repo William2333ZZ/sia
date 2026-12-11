@@ -243,15 +243,20 @@ class TheRepositoryMustBePrivate(Case):
         self.front_item()
         before = self.project_gh().get_issue(1)
         self.change(private=False)
-        self.serve()
+        self.serve(expect=3)  # the Run stops before delivering: no branch, PR or merge on a public repo
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "stopped", a["reason"])
+        self.assertIn("现在是公开仓库", a["reason"])
         after = self.project_gh().get_issue(1)
         self.assertEqual((after["state"], after["comments"], after["labels"]),
                          ("open", before["comments"], before["labels"]))
         self.assertEqual(len(self.project_gh().list_issues()), 1, "后续单没有建")
-        self.assertEqual([x["op"] for x in self.todo()], ["comment", "add_label", "close"])
-        self.assertFalse(self.front_items()["1"]["approved"], "没关成的不会再派一遍")
-        self.assertEqual(len(self.home.attempts()), 1)
+        self.assertEqual(self.project_gh()._load().get("prs", {}), {}, "没推分支、没开 PR")
+        self.assertEqual([x["op"] for x in self.todo()], ["comment", "add_label"])
         self.change(private=True)
+        r = self.home.sia("resume", timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.home.attempts()), 1)
         self.serve()
         after = self.project_gh().get_issue(1)
         self.assertEqual((after["state"], self.todo()), ("closed", []))
@@ -646,11 +651,12 @@ class ByTheRules(unittest.TestCase):
         self.assertNotIn("issue", desks.tag(a, {"issue": 3}))
 
     def test_every_write_to_a_project_repository_goes_past_the_private_check(self):
-        """GitHubChannel 上每一个会往单上写东西的操作，都在要先查私有的名单里。"""
+        """GitHubChannel 上每一个会往项目仓库写东西的操作，都在要先查私有的名单里：单上的写由 desks._PrivateOnly 查，
+        代码和 PR 的写由 projects._PrivateRepo 每次现查；推送拿的是 git_remote 的地址，经 projects._push 先查。"""
         here = {name for name in vars(github_channel.GitHubChannel) if not name.startswith("_")}
-        reads = {"get_issue", "list_issues", "visibility", "read_file", "labels"}
-        prs = {"git_remote", "look_remote", "open_pr", "find_pr", "get_pr", "edit_pr", "pr_comment", "merge_pr", "close_pr"}
-        self.assertEqual(here - reads - prs, set(desks._PrivateOnly.WRITES))
+        reads = {"get_issue", "list_issues", "visibility", "read_file", "labels", "find_pr", "get_pr"}
+        remotes = {"git_remote", "look_remote"}
+        self.assertEqual(here - reads - remotes, set(desks._PrivateOnly.WRITES) | set(projects._PrivateRepo.WRITES))
 
 
 if __name__ == "__main__":

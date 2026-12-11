@@ -885,6 +885,73 @@ class Robust(Case):
         self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt", "other.txt"])
 
 
+class PrivateWhenDelivering(Case):
+    """The Kernel writes only to private project repos (ADR-0027), when it delivers too: a repo that is public when
+    the Kernel would push, open a PR or merge gets none of it, and the Run stops for a person."""
+
+    def make_public(self, public: bool = True) -> None:
+        gh = self.project_gh()
+        gh._write({**gh._load(), "private": not public})
+
+    def branches(self) -> list[str]:
+        repo = self.remote()
+        return git(repo, "--git-dir", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+
+    def test_a_repo_that_turns_public_gets_no_push_and_no_pr_until_it_is_private_again(self):
+        self.home.setup({1: impl_writes({"app.txt": "首页\n"})}, parallel=2)
+        self.seed({"README.md": "前台\n"})
+        self.register()
+        self.make_public()
+        self.file_for()
+        self.home.sia("serve", "--until-idle", timeout=300)
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "stopped", a["reason"])
+        self.assertIn("现在是公开仓库", a["reason"])
+        self.assertEqual((self.project_gh()._load().get("prs", {}), self.branches()), ({}, ["main"]))
+        self.make_public(False)
+        r = self.home.sia("resume", timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(self.files_on_main()["app.txt"], "首页\n")
+
+    def test_an_empty_public_repo_gets_no_first_commit(self):
+        self.home.setup({1: impl_writes({"app.txt": "首页\n"})}, parallel=2)
+        self.register()
+        self.remote()  # the repo is there and empty
+        self.make_public()
+        self.file_for()
+        self.home.sia("serve", "--until-idle", timeout=300)
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "stopped", a["reason"])
+        self.assertEqual(self.branches(), [])
+
+    def test_each_change_to_its_code_or_prs_asks_again_first(self):
+        from kernel import desks
+        asked = []
+
+        class Repo:  # a channel that notes what it is asked
+            private = True
+
+            def visibility(self):
+                asked.append("visibility")
+                return {"private": self.private, "issues": True}
+
+            def __getattr__(self, name):
+                return lambda *args: asked.append(name)
+        inner = Repo()
+        gh = projects._PrivateRepo(inner, "someone/sia-front")
+        for op in projects._PrivateRepo.WRITES:
+            getattr(gh, op)(1)
+        gh.must_be_private()
+        self.assertEqual(asked, [x for op in projects._PrivateRepo.WRITES for x in ("visibility", op)] + ["visibility"])
+        inner.private = False
+        for op in projects._PrivateRepo.WRITES:
+            with self.assertRaises(desks.NotPrivate):
+                getattr(gh, op)(1)
+        self.assertNotIn("close_pr", asked[len(projects._PrivateRepo.WRITES) * 2 + 1:])
+
+
 class SameProjectInParallel(Case):
     def test_two_items_change_different_files_both_land(self):
         self.home.setup({1: impl_writes({"app.txt": "x\n"}, sleep=0.5),
