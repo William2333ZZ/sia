@@ -68,7 +68,7 @@ def _guard(k) -> tuple:
     cfg, adapter = k._config()
     k._lock(f"{REFUSED}现在有 Run 在进行（或派活进程在运行）。请等它结束，或先用 `sia stop` 叫停。")
     k.runs.recover()
-    paused = [a for a in k.runs.all() if a["status"] in runs.PENDING]
+    paused = [a for a in k.runs.all() if runs.is_pending(a)]
     if paused:
         raise runs.Refused(f"{REFUSED}第 {paused[0]['number']} 次尝试停在半路。请先用 `sia resume` 续做完，或用 `sia abandon` 放弃。")
     return cfg, adapter
@@ -138,7 +138,7 @@ def _forward(k, cfg, adapter, ref: str, repo: Path) -> tuple[int, str]:
     kernels.stamp(k, a)
     code, text = version_flow.drive(k, a, cfg, adapter)
     now_version = st.current()
-    if now_version == base or a.get("status") != "succeeded":
+    if now_version == base or not runs.is_succeeded(a):
         return code, f"{REFUSED}检查没过，运行版本不变（仍是第 {base} 版）。\n{text}"
     filelock.replace_text(_state_file(k), json.dumps({"previous": base}))
     k.record.event(

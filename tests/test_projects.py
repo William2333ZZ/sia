@@ -15,6 +15,7 @@ import tempfile
 import time
 import unicodedata
 import unittest
+from functools import partial
 from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
@@ -587,6 +588,7 @@ class KernelStub:
         self._on_signal = signal.SIG_DFL
         self.record = mock.Mock()
         self.runs = SimpleNamespace(save=self.save, end_segment=self.end_segment)
+        self.runs.enter_running = partial(runs.RunStore.enter_running, self.runs)  # the real one, saving here
 
     def _clear_stop(self):
         self.cleared += 1
@@ -600,9 +602,9 @@ class KernelStub:
     def _stop_requested(self):
         return self.stop
 
-    def end_segment(self, a, status, reason):
-        self.finished = (status, reason)
-        a.update(status=status, reason=reason)
+    def end_segment(self, a, ending):
+        self.finished = (ending.status, ending.reason)
+        a.update(status=ending.status, reason=ending.reason)
 
 
 class Gates(unittest.TestCase):
@@ -655,7 +657,7 @@ class Gates(unittest.TestCase):
         with mock.patch.object(candidate_checks, "run", return_value=("finished", "")):
             self.assertEqual(projects._checks(k, a, cfg, sv, self.d), ("finished", ""))
         self.assertEqual(k.cleared, 0)
-        projects._pause(k, a, sv, runs.STOPPED_REASON)
+        projects._pause(k, a, sv, runs.Paused.stopped())
         self.assertEqual(k.cleared, 1)
 
     # ---- 12：项目 Run 建的单归同一个项目

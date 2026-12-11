@@ -126,7 +126,7 @@ class Kernel:
         # follow_last_good：派活进程和它起的进程读配置时，真的那份这会儿是坏的就读这一份（config_file）。
         self.follow_last_good, self._real_seen = False, (None, True)
         self.last_good_config = self.kernel_dir / "state" / "config-in-use.json"
-        self.state_dir = self.kernel_dir / "state" / "attempts"
+        self.state_dir = runs.state_dir(self.kernel_dir)
         self.stop_switch = self.kernel_dir / "state" / "stop"
         self.runs_dir = self.kernel_dir / "runs"
         self.record = Record(self.kernel_dir)
@@ -304,7 +304,7 @@ class Kernel:
         """新尝试第一次调用智能体前，定下它的工位和每个角色用的程序。"""
         if "programs" in a:
             return
-        busy = {o["slot"] for o in self.runs.all() if o["id"] != a["id"] and o["status"] == "running"
+        busy = {o["slot"] for o in self.runs.all() if o["id"] != a["id"] and runs.is_running(o)
                 and "slot" in o}
         notes = team.assign(a, busy, self._paused_programs())
         self.runs.save(a)
@@ -528,7 +528,7 @@ class Kernel:
             reply = dm.reply(number, kind, text)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
-        waiting = [a for a in self.runs.all() if a["status"] == "waiting"]
+        waiting = [a for a in self.runs.all() if runs.is_waiting(a)]
         if len(waiting) > 1:  # 并行时：说的是这一项来自的那一次尝试
             mine = [a for a in waiting if not dm.open_items(a["id"])]
             for a in mine:
@@ -549,9 +549,9 @@ class Kernel:
                 # 并行时别的尝试不挡新的（ADR-0016）：等决定方的、停在半路的各占着自己的工作项；
                 # 还在跑的（上一个派活进程意外退出留下的）由新的派活进程接管（#39）。
                 continue
-            if a["status"] == "running":
+            if runs.is_running(a):
                 raise runs.Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试还在进行。")
-            if a["status"] in runs.PENDING:
+            if runs.is_pending(a):
                 raise runs.Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试停在半路，"
                               "请先用 `sia resume` 续做，或用 `sia abandon` 放弃。")
         ok, why, _ = login_check.gate(self, self._config()[1])  # 开工前的登录自检（#22）
@@ -576,18 +576,16 @@ class Kernel:
                 from kernel import parallel as pool
                 return pool.resume(self, cfg, number)
             a = self.runs.pending(number)
-            if a["status"] == "waiting":
-                left = workflow_host.decision_maker(self).open_items(a["id"])
-                if left:
-                    raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(left)} 项，"
-                                  "请先用 `sia inbox` 查看并回答，再续做。")
+
+            def asked(run_id: str) -> list[dict]:  # the decision maker is read only for a waiting Run
+                return workflow_host.decision_maker(self).open_items(run_id)
+            if not runs.ready_to_resume(a, asked):
+                raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(asked(a['id']))} 项，"
+                                   "请先用 `sia inbox` 查看并回答，再续做。")
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
-        a["resumes"] += 1
-        a.pop("stop_kind", None)
-        a.pop("plan_wait", None)
         self.record.event("resume_requested", a["id"], by="decision_maker")  # 决定方敲的 `sia resume`
-        self.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
+        self.runs.resumed(a)
         code, text = version_flow.drive(self, a, cfg, adapter)
         if desks.where(a):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
             text += workflow_host.settle_item(self, self.runs.get(a["id"]), text)
@@ -600,10 +598,10 @@ class Kernel:
         except runs.Refused as e:
             return runs.EXIT_REFUSED, str(e)
         self.record.event("abandon_requested", a["id"])
-        was_waiting = a["status"] == "waiting"
+        was_waiting = runs.is_waiting(a)
         # 先记成放弃，再撤待办：并行时派活的进程看到"待办都答完了"会把它接着做（ADR-0016）。
         publish.closed(self, a, "决定方放弃了这次尝试（`sia abandon`）。")
-        self.runs.end_segment(a, "abandoned", "决定方选择放弃这次尝试；现场原样保留，没有删除。")
+        self.runs.end_segment(a, runs.Finished.abandoned("决定方选择放弃这次尝试；现场原样保留，没有删除。"))
         if was_waiting:
             try:
                 workflow_host.decision_maker(self).withdraw(a["id"])
@@ -614,7 +612,7 @@ class Kernel:
     def stop(self) -> tuple[int, str]:
         """叫停正在进行的全部尝试（并行时不止一次，ADR-0016）。"""
         self.runs.recover()
-        running = [a for a in self.runs.all() if a["status"] == "running"]
+        running = [a for a in self.runs.all() if runs.is_running(a)]
         if not running:
             return self._stop_idle_serve()
         for a in running:
@@ -624,12 +622,12 @@ class Kernel:
         deadline = time.monotonic() + STOP_ACK_SECONDS
         while time.monotonic() < deadline:
             running = [self.runs.get(a["id"]) for a in running]
-            if all(a["status"] != "running" for a in running):
+            if all(not runs.is_running(a) for a in running):
                 return runs.EXIT_OK, "\n\n".join(attempt_text(a) for a in running)
             time.sleep(POLL_SECONDS)
         # 总控没有按时回应：内核直接结束智能体进程组，并按叫停收尾。
         for a in running:
-            if a["status"] != "running":
+            if not runs.is_running(a):
                 continue
             self._kill_run(a)
             if runs.pid_alive(a.get("supervisor_pid")) and a.get("supervisor_pid") != a.get("starter_pid"):
@@ -638,7 +636,7 @@ class Kernel:
                     os.kill(a["supervisor_pid"], signal.SIGKILL)  # 总控不是进程组组长，只能按进程结束
                 except ProcessLookupError:
                     pass
-            self.runs.end_segment(a, "stopped", "决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。")
+            self.runs.end_segment(a, runs.Paused.stopped("决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"))
         self.stop_switch.unlink(missing_ok=True)
         return runs.EXIT_OK, "\n\n".join(attempt_text(self.runs.get(a["id"])) for a in running)
 
@@ -745,10 +743,10 @@ class Kernel:
         parallel = cfg.parallel_attempts
         if parallel <= 1:
             return ""
-        busy = sum(1 for a in attempts if a["status"] == "running")
+        busy = sum(1 for a in attempts if runs.is_running(a))
         # 有尝试在做、停着或已经做成的，不算排队（做成的 issue 已关掉，但批准记录还在）。
         desk = desks.sia(self)
-        taken = desks.on(desk, [a for a in attempts if workflow_host.unfinished(a) or a["status"] == "succeeded"])
+        taken = desks.on(desk, [a for a in attempts if runs.unfinished(a) or runs.is_succeeded(a)])
         items = desk.items.load()
         queued, held = [], []
         filed = workflow_host.filed_by(self)
@@ -770,7 +768,7 @@ class Kernel:
         if held:  # 后续工作项：等提出它的那次 Run 换上再派（#100）
             line += "等来源 Run 换上的：" + "、".join(f"#{n}（等第 {src['number']} 次尝试换上）" for n, src in held) + "。"
         for desk in desks.own_queues(self):  # 项目自己的队列（ADR-0027）
-            doing = desks.on(desk, [a for a in attempts if workflow_host.unfinished(a)])
+            doing = desks.on(desk, [a for a in attempts if runs.unfinished(a)])
             mine = [desk.show(n) for n, rec in sorted((int(x), r) for x, r in desk.items.load().items())
                     if rec.get("approved") and n not in doing]
             line += f"\n{desk.name} 的队列（{desk.repo}）：" + (f"已批准、排着 {len(mine)} 项：" + "、".join(mine) if mine
@@ -806,9 +804,7 @@ class Kernel:
         self._clear_stop()  # 之前没人接的叫停不作用于这一次
         workflow_host.ensure_workspace(self, a)  # 记下实现区的基线（审查副本与"完成"核对都以它为起点）
         self.catch_stop_signals()
-        a.update(status="running", reason="", supervisor_pid=os.getpid())
-        a.pop("starter_pid", None)  # 从这里起由这个进程推进
-        self.runs.save(a)
+        self.runs.enter_running(a)  # 从这里起由这个进程推进
         self.record.write_summary(self.runs.all())
         lim = cfg.limits
         segment_start = time.monotonic()
@@ -824,95 +820,93 @@ class Kernel:
             # 每次核对都读当前配置：决定方运行中调高了，正在做的也立刻按新的算（ADR-0021）。
             return self._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"])
 
-        status, reason = "failed", ""
+        end: runs.Paused | runs.Finished
         while True:
             if self._stop_requested():
-                status, reason = "stopped", runs.STOPPED_REASON
+                end = runs.Paused.stopped()
                 break
             if a.get("survivors_left"):
-                status, reason = "failed", a["survivors_left"]
+                end = runs.Finished.failed(a["survivors_left"])
                 break
             dup = workflow_host.duplicate_of(self, a)
             if dup:  # 重复派的（例如换内核接管时漏看了）：发现就收掉，不碰这张工作项的批准
                 self.record.event("duplicate_closed", a["id"], other=dup["id"],
                                   **desks.of_run(self, a).ref(desks.where(a)[1]))
-                status, reason = "abandoned", (f"{desks.show(a)} 已经有第 {dup['number']} 次 Run 在做，"
-                                               "这次是重复派的，内核已收掉；那一次照常做。")
+                end = runs.Finished.abandoned(f"{desks.show(a)} 已经有第 {dup['number']} 次 Run 在做，"
+                                              "这次是重复派的，内核已收掉；那一次照常做。")
                 break
             if time_left() <= 0:
-                status, reason = "limit_reached", self._time_reason(self._live(cfg).limits)
+                end = runs.Paused.limit_reached(self._time_reason(self._live(cfg).limits))
                 break
             try:
                 # 提问通道：回答交回同一会话，不问编排方案；等决定方批准的内核操作原样重做。
                 resumed = workflow_host.pending_resume(self, a)
             except decision.Waiting as e:
-                status, reason = "waiting", str(e)
+                end = runs.Paused.waiting(str(e))
                 break
             if resumed and "kernel" in resumed:
                 step, err = resumed, ""
             else:
                 step, err = ({"next": resumed}, "") if resumed else self._ask_orchestrator(a, cfg, time_left)
             if err == "stopped":
-                status, reason = "stopped", runs.STOPPED_REASON
+                end = runs.Paused.stopped()
                 break
             if err == "time_limit":
-                status, reason = "limit_reached", self._time_reason(self._live(cfg).limits)
+                end = runs.Paused.limit_reached(self._time_reason(self._live(cfg).limits))
                 break
             if err:
-                status, reason = "failed", f"SIA 的编排方案出了问题：{err}"
+                end = runs.Finished.failed(f"SIA 的编排方案出了问题：{err}")
                 break
             if "done" in step:
                 ok = bool(step["done"].get("ok"))
-                status = "succeeded" if ok else "failed"
-                reason = brief(step["done"].get("summary", ""), 500)
+                summary = brief(step["done"].get("summary", ""), 500)
+                end = runs.Finished.succeeded(summary) if ok else runs.Finished.failed(summary)
                 gate = (a.get("survivors_left") or workflow_host.done_gate(self, a)) if ok else ""  # 底线：有改动就必须审查通过
                 if gate:
-                    status, reason = "failed", gate
+                    end = runs.Finished.failed(gate)
                     self.record.event("done_refused", a["id"], reason=gate)
                 break
             if "kernel" in step:
                 try:
                     _ctx(a)["history"].append(workflow_host.kernel_op(self, a, step["kernel"]))
                 except decision.Waiting as e:  # 要等决定方批准：这一步记下，答完续做时原样重做
-                    status, reason = "waiting", str(e)
+                    end = runs.Paused.waiting(str(e))
                     break
                 finally:
                     self.runs.save(a)
                 continue
             budget = self._reserve(a, money_left)
             if budget <= 0 and self._stop_requested():
-                status, reason = "stopped", runs.STOPPED_REASON
+                end = runs.Paused.stopped()
                 break
             if budget <= 0:
-                status, reason = "limit_reached", self._money_reason(a, lim)
+                end = runs.Paused.limit_reached(self._money_reason(a, lim))
                 break
             role, prompt = step["next"]["role"], step["next"]["prompt"]
             try:
                 refusal = workflow_host.check_before_call(self, a, step["next"])
             except limits.ConfigError as e:  # GitHub 重试几次仍连不上：停在这里，续做时重来这一步（#39）
                 self.record.event("github_unavailable", a["id"], error=brief(str(e), 300))
-                a["stop_kind"] = "github"  # GitHub 又答话了，派活进程自己接着做（ADR-0033）
-                status, reason = "stopped", (f"GitHub 暂时连不上，内核核对工作项时重试了几次都没成功（{brief(str(e), 200)}）。"
+                # GitHub 又答话了，派活进程自己接着做（ADR-0033）
+                end = runs.Paused.for_github(f"GitHub 暂时连不上，内核核对工作项时重试了几次都没成功（{brief(str(e), 200)}）。"
                                              "现场保留，网络好了正在运行的 SIA 会自己接着做；没有在运行的话用 `sia resume`。")
                 break
             if refusal:
-                status, reason = "failed", refusal
+                end = runs.Finished.failed(refusal)
                 break
             if self._needs_a_seat(a, cfg):
-                a["stop_kind"] = seats.STOP_KIND
-                status, reason = "stopped", seats.STOP_REASON
+                end = runs.Paused.for_seat()
                 break
             gate = self._plan_gate(a, adapter, role, cfg)  # 按套餐设的上限（#38）：到了就不调用
             if gate:
                 kind_, why, until, pprog = gate
                 self.record.event("plan_limit_reached", a["id"], program=pprog, limit=kind_, reason=why)
                 if kind_ == "wait":  # 窗口到了上限：停下等重置，到点接着做（不算失败、批准保留）
-                    a["stop_kind"], a["plan_wait"] = "plan", {"program": pprog, "until": until}
-                    status, reason = "stopped", (f"{why}这不是这次工作做错了：内核停下等额度重置，现场和批准都保留；"
-                                                 "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。")
+                    end = runs.Paused.for_plan(pprog, until, f"{why}这不是这次工作做错了：内核停下等额度重置，现场和批准都保留；"
+                                                             "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。")
                 else:
-                    status, reason = "limit_reached", (f"{why}内核已停下，现场保留。要接着做，先调高内核配置里的"
-                                                       f"{'这个上限' if 'opencode.limits' in why else ' plan_limits'}，再用 `sia resume`。")
+                    end = runs.Paused.limit_reached(f"{why}内核已停下，现场保留。要接着做，先调高内核配置里的"
+                                                    f"{'这个上限' if 'opencode.limits' in why else ' plan_limits'}，再用 `sia resume`。")
                 break
             resume = step["next"].get("_resume")
             station = {"station": step["next"]["station"]} if "station" in step["next"] else {}
@@ -956,15 +950,15 @@ class Kernel:
                               cost_usd=str(cost), seconds=round(seconds, 2),
                               output=brief(result.output))
             if ending == "stopped":
-                status, reason = "stopped", runs.STOPPED_REASON
+                end = runs.Paused.stopped()
                 break
             if ending == "time_limit":
-                status, reason = "limit_reached", self._time_reason(self._live(cfg).limits)
+                end = runs.Paused.limit_reached(self._time_reason(self._live(cfg).limits))
                 break
             if ending == "quota" and self.gateway and self.gateway.hit in ("per_call", "per_run"):
                 # 这一次、这个 Run 的词元上限（ADR-0030）：等多久都一样，也不该连累别的 Run，所以不算套餐用完。
-                status, reason = "limit_reached", (f"{self.gateway.hit_text}内核已停下，现场保留。要接着做，"
-                                                   "先调高这个上限，再用 `sia resume`。")
+                end = runs.Paused.limit_reached(f"{self.gateway.hit_text}内核已停下，现场保留。要接着做，"
+                                                "先调高这个上限，再用 `sia resume`。")
                 break
             if ending == "quota":
                 # 这一家的套餐额度用完了（#95、#38）：不算失败。停下等重置（读数里有重置时间就用它，没有就一小时后再试），
@@ -973,40 +967,37 @@ class Kernel:
                 until = agents.tomorrow() if self.gateway and self.gateway.hit else \
                     after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
                 self._mark_exhausted(program, a, result.output, until)
-                a["stop_kind"] = "plan"
-                a["plan_wait"] = {"program": plan_usage.program_of(program), "until": until}
-                status, reason = "stopped", (
+                end = runs.Paused.for_plan(
+                    plan_usage.program_of(program), until,
                     f"{_role(role)}用的 {agents.plain(program)} 套餐额度用完了（它说：{brief(result.output, 120)}）。"
                     f"这不是这次工作做错了：内核停下等额度重置（约 {plan_usage.when(until).strip()}），现场和批准都保留；"
                     "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。这期间不给它派新活，另一家照常。")
                 break
             if ending == "login":  # 登录或凭据出问题（#22）：按叫停处理，可续做，不撤批准；停下派新活
                 login_check.mark_broken(self, program, a, result.output)
-                a["stop_kind"] = "login"
-                status, reason = "stopped", (
+                end = runs.Paused.for_login(
                     f"{_role(role)}用的 {agents.plain(program)} 登录出了问题（它说：{brief(result.output, 160)}）。"
                     "这不是这次工作做错了：内核按叫停处理，现场保留，批准也保留。"
                     f"{login_check.what_to_do(self, program)}登录修好后，正在运行的 SIA 会自己接着做；"
                     "没有在运行的话用 `sia resume`。")
                 break
             if money_left() < 0:
-                status, reason = "limit_reached", self._money_reason(a, lim)
+                end = runs.Paused.limit_reached(self._money_reason(a, lim))
                 break
             if ending == "timeout":
-                status = "failed"
-                reason = (f"{OUTCOME_PLAIN['timeout']}：{_role(role)}一次调用超过了单次超时"
-                          f"（{duration(cfg.call_timeout_seconds)}）还没有结束，按失败处理。")
+                end = runs.Finished.failed(f"{OUTCOME_PLAIN['timeout']}：{_role(role)}一次调用超过了单次超时"
+                                           f"（{duration(cfg.call_timeout_seconds)}）还没有结束，按失败处理。")
                 break
             if ending == "error":
-                status, reason = "failed", f"{_role(role)}报错，这次尝试按失败收尾。它最后说：{brief(result.output)}"
+                end = runs.Finished.failed(f"{_role(role)}报错，这次尝试按失败收尾。它最后说：{brief(result.output)}")
                 break
         a["active_seconds"] = active()
         # 干活一段成功、或防砖化检查一段做完：换版本流程还要接着处理，结束记录由它来写。
-        more = (a.get("phase") == "work" and status == "succeeded") or a.get("phase") == "check"
-        self.runs.end_segment(a, status, reason, final=not more)
+        more = (a.get("phase") == "work" and end.status == "succeeded") or a.get("phase") == "check"
+        self.runs.end_segment(a, end, more=more)
         self._clear_stop()
-        code = {"succeeded": runs.EXIT_OK, "failed": runs.EXIT_FAILED}.get(status, runs.EXIT_PAUSED)
-        return code, attempt_text(a) + "\n" + _next_steps(status)
+        code = {"succeeded": runs.EXIT_OK, "failed": runs.EXIT_FAILED}.get(end.status, runs.EXIT_PAUSED)
+        return code, attempt_text(a) + "\n" + _next_steps(end.status)
 
     @staticmethod
     def _time_reason(lim) -> str:

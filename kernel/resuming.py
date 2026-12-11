@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Mapping
 
-from kernel import agents, desks, kernel_flow, plan_usage, projects, workflow_host
+from kernel import agents, desks, kernel_flow, plan_usage, projects, runs, workflow_host
 from kernel.limits import ConfigError
 
 # Every reason the Kernel writes for a person's stop starts with this (runs.STOPPED_REASON and the stop that
@@ -124,14 +124,14 @@ class Verdict:
 
 def decide(a: dict, now: Now) -> Verdict:
     """Whether this paused Run carries on by itself, and why."""
-    rid, status = a["id"], a.get("status")
-    if status == "waiting":
+    rid = a["id"]
+    if runs.is_waiting(a):
         if rid in now.asked or rid in now.holding:
             return Verdict("person", "waiting", "它在等决定方答复或批准；答完了内核自己接着做")
         return Verdict("now", "answered", CAUSE_PLAIN["answered"])
-    if status == "limit_reached":
+    if runs.is_limit_reached(a):
         return Verdict("person", "limit", "它到了上限，要人先调高上限，再用 `sia resume`")
-    if status != "stopped":
+    if not runs.is_stopped(a):
         return Verdict("person", "other", "它没有停在半路")
     kind = a.get("stop_kind") or ""
     if kind in WAITS:  # the dispatcher's own loops carry these on, as before ADR-0033
@@ -277,13 +277,13 @@ class History:
 
 
 def _paused(attempts) -> list[dict]:
-    return [a for a in attempts if a.get("status") in ("stopped", "limit_reached", "waiting")]
+    return [a for a in attempts if runs.is_pending(a)]
 
 
 def _now(k, history: History, paused: list[dict], asked, can_start: bool, closed, github) -> Now:
     s, _ = settings(workflow_host._raw_config(k))
     person, rolled = history.read().stopped_by([a["id"] for a in paused])
-    holding = {a["id"] for a in paused if a["status"] == "waiting" and kernel_flow.holding(k, a)}
+    holding = {a["id"] for a in paused if runs.is_waiting(a) and kernel_flow.holding(k, a)}
     return Now(time.time(), s, can_start, frozenset(closed), frozenset(asked), frozenset(holding),
                frozenset(person), frozenset(rolled), guard_halted(k), dict(github))
 
@@ -312,7 +312,7 @@ class Resumer:
         """This round's verdict, in Run order, for every Run nobody is working on that stopped for a cause this ADR
         added (crash, service, github). Answered questions and plan, seat and login waits are not here: the
         dispatcher's own loops carry those on, as before."""
-        paused = [a for a in attempts if a.get("status") == "stopped" and a.get("stop_kind") in COUNTED
+        paused = [a for a in attempts if runs.is_stopped(a) and a.get("stop_kind") in COUNTED
                   and a["id"] not in busy]
         if not paused:
             return []
@@ -356,7 +356,7 @@ class Resumer:
             return
         k = self.k
         a = k.runs.get(attempt_id)
-        if a.get("status") not in ("stopped", "limit_reached", "waiting"):
+        if not runs.is_pending(a):
             return  # a person ended it a moment ago; its worker will see that and leave
         a.setdefault("self_resumed", []).append({"at": round(time.time(), 3), "cause": v.cause})
         k.runs.save(a)
@@ -391,7 +391,7 @@ def status_line(k) -> str:
         return ("自动续做关着（内核配置 self_resume.enabled 是 false）：内核进程意外退出、被系统结束、"
                 "GitHub 连不上而停下的 Run，都等你 `sia resume`。")
     attempts = k.runs.all()
-    mine = [a for a in attempts if a.get("status") == "stopped" and a.get("stop_kind") in (*COUNTED, "guard")]
+    mine = [a for a in attempts if runs.is_stopped(a) and a.get("stop_kind") in (*COUNTED, "guard")]
     if not mine:
         return ""
     try:

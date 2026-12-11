@@ -23,7 +23,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from kernel import filelock
+from kernel import filelock, runs
 
 # 状态文件格式版本。只增加旧内核会忽略的字段时不用改；改了旧内核读不懂的写法就加一。
 STATE_FORMAT = 1
@@ -184,7 +184,7 @@ def _store_ref(k, repo: Path, ref: str) -> str:
 
 def _running_runs(k) -> list[dict]:
     from kernel.runs import pid_alive
-    return [a for a in k.runs.all() if a["status"] == "running" and pid_alive(a.get("supervisor_pid"))]
+    return [a for a in k.runs.all() if runs.is_running(a) and pid_alive(a.get("supervisor_pid"))]
 
 
 def _dispatcher_alive(k) -> bool:

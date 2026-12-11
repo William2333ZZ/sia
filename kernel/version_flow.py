@@ -99,11 +99,11 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
         return kernel_flow.drive(kernel, a, cfg, adapter)
     if a.get("phase", "work") == "work":
         code, text = kernel._drive(a, cfg, adapter)
-        if a["status"] not in runs.PENDING and a["status"] != "succeeded" and a.get("published"):
+        if not runs.is_pending(a) and not runs.is_succeeded(a) and a.get("published"):
             # 交回动手方重做的那一段没做成：这次尝试到此为止，它的 PR 关掉并写明原因。
             publish.closed(kernel, a, a["reason"])
             kernel.runs.save(a)
-        if a["status"] != "succeeded" or "base_version" not in a:
+        if not runs.is_succeeded(a) or "base_version" not in a:
             return code, text
         st = store(kernel)
         ws = Path(a["workspace"])
@@ -140,7 +140,7 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
             shutil.rmtree(candidate.parent)
             a["phase"] = "done"
             kernel.record.event("no_candidate", a["id"], version=a["base_version"])
-            kernel.runs.end_segment(a, "succeeded", a["reason"])
+            kernel.runs.end_segment(a, runs.Finished.succeeded(a["reason"]))
             return code, (text + f"\n实现区和运行版本相比没有任何改动，所以没有候选版本；"
                                  f"运行版本保持不变，仍是第 {a['base_version']} 版。")
         pending = a.pop("overwrite_pending", None)
@@ -193,9 +193,9 @@ def _land(kernel, a: dict, cfg, adapter, sv) -> tuple[int, str] | None:
                                 "不会让 SIA 变砖。")
         return _install_in_turn(kernel, a, sv)
     code, text = kernel._drive(a, cfg, adapter)
-    if a["status"] in runs.PENDING:
+    if runs.is_pending(a):
         return code, text  # 叫停或到上限：续做时接着做检查
-    if a["status"] != "succeeded":
+    if not runs.is_succeeded(a):
         failure = f"它没做成——{a['reason']}"
     else:
         failure = self_check.verify(kernel, a)
@@ -244,8 +244,7 @@ def _landing_turn(kernel, a: dict, sv):
     line = update(add=True)
     try:
         if line[0] != me:
-            a.update(status="running", reason="", supervisor_pid=os.getpid(), in_line=True)
-            kernel.runs.save(a)
+            kernel.runs.enter_running(a, in_line=True)
             kernel.record.event("landing_queued", a["id"], ahead=[e["attempt"] for e in line[:line.index(me)]])
             while line[0] != me and not kernel._stop_requested():
                 time.sleep(sv.POLL_SECONDS)
@@ -253,7 +252,7 @@ def _landing_turn(kernel, a: dict, sv):
             a.pop("in_line", None)
             if line[0] != me:
                 kernel._clear_stop()
-                kernel.runs.end_segment(a, "stopped", runs.STOPPED_REASON)
+                kernel.runs.end_segment(a, runs.Paused.stopped())
             else:
                 kernel.runs.save(a)
                 kernel.record.event("landing_turn", a["id"])
@@ -284,8 +283,8 @@ def _install_in_turn(kernel, a: dict, sv) -> tuple[int, str] | None:
             kernel.record.event("version_installed", a["id"], version=number, parent=a["base_version"],
                                 cost_usd=a["spent_usd"], change_note=a["change_note"])
             done = ("只动了研究记录，没有做防砖化检查" if a.get("inert") else "防砖化检查通过")
-            kernel.runs.end_segment(a, "succeeded", f"{done}，已换上第 {number} 版。变更说明：{brief(a['change_note'])}"
-                                           + _check_calls(a).replace("（", "\n（", 1))
+            kernel.runs.end_segment(a, runs.Finished.succeeded(f"{done}，已换上第 {number} 版。变更说明：{brief(a['change_note'])}"
+                                                               + _check_calls(a).replace("（", "\n（", 1)))
             publish.installed(kernel, a, number, send=False)
             installed = True
         else:
@@ -324,8 +323,8 @@ def _catch_up(kernel, a: dict, sv) -> tuple[int, str] | None:
             a.update(phase="done", base_version=current)
             kernel.record.event("no_candidate", a["id"], version=current)
             publish.closed(kernel, a, f"这次尝试的改动已经都在第 {current} 版里了，没有要换上的。")
-            kernel.runs.end_segment(a, "succeeded", f"这次尝试的改动已经都在第 {current} 版里了，没有要换上的；"
-                                           f"运行版本保持不变，仍是第 {current} 版。")
+            kernel.runs.end_segment(a, runs.Finished.succeeded(f"这次尝试的改动已经都在第 {current} 版里了，没有要换上的；"
+                                                               f"运行版本保持不变，仍是第 {current} 版。"))
             return runs.EXIT_OK, attempt_text(a)
         a.update(base_version=current, phase="verify", rebases=a.get("rebases", 0) + 1, merged=True)
         kernel.record.event("candidate_rebased", a["id"], version_from=old, version_to=current)
@@ -489,8 +488,7 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
     if not failure:
         kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
         kernel.catch_stop_signals()
-        a.update(status="running", reason="", supervisor_pid=os.getpid())
-        kernel.runs.save(a)
+        kernel.runs.enter_running(a)
         kernel.record.event("candidate_checks_started", a["id"])
         start, base = time.monotonic(), a["active_seconds"]
         lim = cfg.limits
@@ -503,10 +501,10 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
         a["active_seconds"] = base + time.monotonic() - start
         kernel._clear_stop()
         if kind == "stopped":
-            kernel.runs.end_segment(a, "stopped", runs.STOPPED_REASON)
+            kernel.runs.end_segment(a, runs.Paused.stopped())
             return runs.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps("stopped")
         if kind == "time_limit":
-            kernel.runs.end_segment(a, "limit_reached", kernel._time_reason(lim))
+            kernel.runs.end_segment(a, runs.Paused.limit_reached(kernel._time_reason(lim)))
             return runs.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps("limit_reached")
     if failure:
         if not _hand_back_after_merge(kernel, a, failure):
@@ -544,13 +542,13 @@ def _recover_interrupted(kernel) -> None:
     from kernel.runs import pid_alive
     for a in kernel.runs.all():
         if (a.get("kind") != projects.KIND  # 项目 Run 能续做：k.runs.recover 按暂停处理
-                and a.get("phase") in ("work", "verify", "check") and a["status"] == "succeeded"
+                and a.get("phase") in ("work", "verify", "check") and runs.is_succeeded(a)
                 and not pid_alive(a.get("supervisor_pid"))):
             a["phase"] = "done"
             why = ("这次尝试的活做完了，但内核在检查候选版本之前意外退出，没有换上新版本；"
                    f"运行版本保持不变，仍是第 {a['base_version']} 版。")
             publish.closed(kernel, a, why)
-            kernel.runs.end_segment(a, "failed", why)
+            kernel.runs.end_segment(a, runs.Finished.failed(why))
 
 
 def _check_calls(a: dict) -> str:
@@ -570,7 +568,7 @@ def _reject(kernel, a: dict, sv, why: str) -> tuple[int, str]:
     base = a["base_version"]
     kernel.record.event("candidate_rejected", a["id"], reason=why, version=base)
     publish.closed(kernel, a, f"{why}。所以没有换上新版本，运行版本保持不变，仍是第 {base} 版。")
-    kernel.runs.end_segment(a, "failed", f"{why}。所以没有换上新版本，运行版本保持不变，仍是第 {base} 版。")
+    kernel.runs.end_segment(a, runs.Finished.failed(f"{why}。所以没有换上新版本，运行版本保持不变，仍是第 {base} 版。"))
     return runs.EXIT_FAILED, attempt_text(a)
 
 
@@ -586,7 +584,7 @@ def rollback(kernel, target: str) -> tuple[int, str]:
     except runs.Refused:
         return runs.EXIT_REFUSED, "没有退回：现在有一次尝试正在进行。请等它结束，或先用 `sia stop` 叫停。"
     kernel.runs.recover()
-    paused = [a for a in kernel.runs.all() if a["status"] in runs.PENDING]
+    paused = [a for a in kernel.runs.all() if runs.is_pending(a)]
     if paused:
         # 停在半路的尝试是在旧的运行版本上做的；续做换上时会把这次退回悄悄盖掉，所以先让决定方定。
         return runs.EXIT_REFUSED, (f"没有退回：第 {paused[0]['number']} 次尝试停在半路。"

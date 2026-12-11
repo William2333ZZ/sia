@@ -520,9 +520,9 @@ def run_state(o: dict | None) -> str:
     """一次 Run 的状态，给分诊 Agent 看的四种：已换上 / 失败 / 被放弃 / 进行中。"""
     if o is None:
         return "（内核这里没有这次 Run 的记录）"
-    if o["status"] in ("failed", "abandoned"):
+    if runs.is_failed(o) or runs.is_abandoned(o):
         return RUN_STATE_PLAIN[o["status"]]
-    return RUN_STATE_PLAIN["running" if unfinished(o) else "landed"]
+    return RUN_STATE_PLAIN["running" if runs.unfinished(o) else "landed"]
 
 
 def _landscape(desk: desks.Desk, source: str | None, exclude: int | None = None) -> tuple[str, dict[int, str]]:
@@ -536,7 +536,7 @@ def _landscape(desk: desks.Desk, source: str | None, exclude: int | None = None)
     except ConfigError as e:
         return running + f"\n\n当前未关闭的工作项：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）", {}
     items = desk.items.load()
-    busy = desks.on(desk, [o for o in k.runs.all() if unfinished(o)])
+    busy = desks.on(desk, [o for o in k.runs.all() if runs.unfinished(o)])
 
     def state(i: dict) -> str:
         if i["state"] != "open":
@@ -562,7 +562,7 @@ def _runs_in_progress(k) -> str:
     """进行中的 Run（还没结束的）各在做哪张工作项：分诊 Agent 说它看不到这份清单。只取内核自己的记录。"""
     from kernel.records import STATUS_PLAIN
     lines = ["进行中的 Run（还没结束的，内核记录）："]
-    for o in [o for o in k.runs.all() if unfinished(o)][:40]:
+    for o in [o for o in k.runs.all() if runs.unfinished(o)][:40]:
         item = desks.order_of(o)
         what = (f"做工作项 {desks.show(o)}「{brief(item.get('title', ''), 80)}」" if item
                 else "自己选活" if o.get("kind") == "picking" else f"需求「{brief(o.get('request', ''), 80)}」")
@@ -1292,21 +1292,13 @@ def next_item(k, gh, taken=()) -> dict | None:
     return take_next(desks.sia(k), taken)
 
 
-def unfinished(a: dict) -> bool:
-    """这次 Run 还没结束：除了失败、放弃、成功且换上（或没有要换上的）之外都算——包括等决定方、停在半路、
-    过了审在发布或排队换上的。一张工作项同一时刻最多一个没结束的 Run（正式运行 a-0114 的教训）。"""
-    if a["status"] in ("failed", "abandoned"):
-        return False
-    return not (a["status"] == "succeeded" and a.get("phase", "done") == "done")
-
-
 def duplicate_of(k, a: dict) -> dict | None:
     """同一张工作项上更早开工、还没结束的另一次 Run；没有返回 None。"""
     at = desks.where(a)
     if at is None:
         return None
     return next((o for o in k.runs.all() if o["id"] != a["id"] and desks.where(o) == at
-                 and o["number"] < a["number"] and unfinished(o)), None)
+                 and o["number"] < a["number"] and runs.unfinished(o)), None)
 
 
 def filed_by(k, name: str = desks.SIA) -> dict[int, str]:
@@ -1345,9 +1337,9 @@ def source_state(k, n: int, rec: dict, filed: dict | None = None) -> tuple[str, 
         a = k.runs.get(src)
     except Exception:
         return "none", None
-    if a["status"] == "succeeded" and a.get("phase", "done") == "done":
+    if runs.is_succeeded(a) and a.get("phase", "done") == "done":
         return "landed", a
-    if a["status"] in ("failed", "abandoned"):
+    if runs.is_failed(a) or runs.is_abandoned(a):
         return "missed", a
     return "waiting", a
 
@@ -1410,11 +1402,11 @@ def settle_item(k, a: dict, text: str) -> str:
     """工作项的尝试有了结局：成功就关掉 issue，失败就标 sia-failed、撤下批准并报告决定方。
     停在半路的不动（续做完由 `sia resume` 再来这里）。返回要补进报告的话。"""
     item = desks.order_of(a)
-    if not item or a["status"] not in ("succeeded", "failed"):
+    if not item or not (runs.is_succeeded(a) or runs.is_failed(a)):
         return ""
     n, desk = item["number"], desks.of_run(k, a)
     shown = desk.show(n)
-    if a["status"] == "succeeded":
+    if runs.is_succeeded(a):
         try:
             desk.gh.close(n, f"SIA 完成了这一项（{a['id']}）：{a['reason']}")
         except ConfigError as e:
@@ -1515,7 +1507,7 @@ def serve(k) -> tuple[int, str]:
         except runs.Refused as e:
             return runs.EXIT_REFUSED, str(e)
         try:
-            taken = {d.name: desks.on(d, [a for a in k.runs.all() if unfinished(a)]) for d in others}
+            taken = {d.name: desks.on(d, [a for a in k.runs.all() if runs.unfinished(a)]) for d in others}
             item = take_next(desk) or next(
                 (x for d in others if (x := project_queues.look(d, taken[d.name])[0]) is not None), None)
         except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）
@@ -1529,9 +1521,9 @@ def serve(k) -> tuple[int, str]:
         code, text = k._start(f"{picked.show(item['number'])} {item['title']}", cfg, adapter, item)
         a = k.runs.all()[-1]
         text += settle_item(k, a, text)
-        if a["status"] == "succeeded":
+        if runs.is_succeeded(a):
             done.append(desks.where(a))
-        elif a["status"] == "failed":
+        elif runs.is_failed(a):
             failed.append(desks.where(a))
             from kernel import gates  # 连续没做成（ADR-0021）：不再接着派，等决定方 `sia unpause`
             closed = {p: g for p, g in gates.paused(k, cfg).items() if g.kind == "failures"}
