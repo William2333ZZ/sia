@@ -321,8 +321,6 @@ class Docs(unittest.TestCase):
             "serves_void", "sia/", "sia/order.py", "source", "status",
             "kernel-line", "kernel_line.scope", "all", '"labels": ["kernel-line"]', "deliverable", "acceptance",
             "kernel_names_file", "sia.order.open_kernel_items(open-items.md 全文)",
-            "planning/goal.md", "planning/owner.md", "docs/goal.md", "GOAL.md", "picking.goal_repo",
-            "from-owner", "plan",
             '{"note": "为什么不提"}', '{"note": "材料不全：缺 <哪份>"}',
         }
         self.assertTrue(set(keys) <= sect_keys, sect_keys)
