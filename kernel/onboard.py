@@ -159,7 +159,8 @@ def _reach(k, plan: Plan) -> tuple[Step, dict]:
     p = plan.p
     gh = projects.channel(k, p)
     try:
-        refs = projects.remote_refs(*gh.git_remote())
+        remote = gh.look_remote()  # looking makes nothing: a fake or local repo not made yet is empty
+        refs = projects.remote_refs(*remote) if remote else {}
         private = gh.visibility()["private"]
     except (ConfigError, OSError, KeyError, ValueError) as e:
         raise Refused(f"连不上 {p.repo}（{brief(str(e), 200)}）") from None
@@ -192,7 +193,7 @@ def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
             raise Refused(f"{p.repo} 的{problem}：分支名写错了的话，带 --branch 再运行")
         plan.seed_commit = mine
         return [Step(f"项目的本机仓库有 {p.branch} 分支，是 {src} 的 HEAD（{mine[:12]}）", True,
-                     f"SIA 撤不了：要撤销，人手删掉本机仓库 {projects.channel(k, p).git_remote()[0]} 的 {p.branch} 分支")]
+                     f"SIA 撤不了：要撤销，人手删掉本机仓库里的 {p.branch} 分支（仓库在哪，`sia project list` 写着）")]
     plan.seed = None
     if there == mine:
         return [Step(f"项目的本机仓库有 {p.branch} 分支，是 {src} 的 HEAD（{mine[:12]}）")]

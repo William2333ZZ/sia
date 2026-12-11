@@ -8,6 +8,7 @@ One command reruns it: python3 -m unittest tests.test_onboard -v
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from tests.linux_pretend import pretend_linux
 from tests.test_line_package import Case as LineCase
@@ -16,6 +17,11 @@ from tests.test_projects import CHECK, git
 from tests.test_seats import FAKE
 
 FRONT = ("someone/sia-front", "--name", "front", "--check", CHECK)
+
+
+def tree(root: Path) -> list[str]:
+    """Every path under root but lock files (taking a lock to read is fine)."""
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if not p.name.endswith(".lock"))
 
 
 class Case(LineCase):
@@ -75,6 +81,14 @@ class Onboarding(Case):
         self.assertIn("做了：SIA 的仓库有标签 project:front", self.onboard(*FRONT))
         self.assertEqual(self.labels(), ["project:front"])
         self.assertEqual([e["finished"] for e in self.home.events() if e["event"] == "project_onboarded"], [False, True])
+
+    def test_looking_makes_nothing_in_the_kernel(self):
+        """A dry run or a refusal leaves the Kernel's store as it was: not even an empty repo folder for the project."""
+        self.home.setup({}, parallel=2)
+        before = tree(self.home.kernel)
+        self.assertIn("会做", self.onboard("someone/brand-new", "--check", CHECK, "--dry-run"))
+        self.assertIn("agent.slots", self.onboard("someone/brand-new", "--check", CHECK, "--seats", "5", expect=2))
+        self.assertEqual(tree(self.home.kernel), before)
 
     def test_dry_run_only_says_what_it_would_do(self):
         self.home.setup({}, parallel=2)
@@ -169,16 +183,32 @@ class LocalQueue(Case):
         super().setUp()
         pretend_linux(self)
 
-    def test_a_directory_seeds_the_local_repo_and_the_first_order_lands(self):
-        self.home.setup({1: impl_writes({"app.txt": "首页\n"})}, parallel=1)
+    def local_home(self, implementers=None) -> Path:
+        """A home on the local queue, and a project directory with one commit."""
+        self.home.setup(implementers or {}, parallel=1)
         raw = self.raw()
         raw["github"] = {"kind": "local"}
         (self.home.kernel / "config.json").write_text(json.dumps(raw, ensure_ascii=False))
-        work = self.home.path / "front"
+        return self.workdir(self.home.path / "front", {"README.md": "前台\n"})
+
+    def workdir(self, work: Path, files: dict) -> Path:
+        work.parent.mkdir(parents=True, exist_ok=True)
         git(self.home.path, "init", "-q", str(work))
-        (work / "README.md").write_text("前台\n")
+        for rel, text in files.items():
+            (work / rel).write_text(text)
         git(work, "add", "-A")
         git(work, "commit", "-q", "-m", "原有的")
+        return work
+
+    def test_looking_makes_nothing_in_the_kernel(self):
+        work = self.local_home()
+        before = tree(self.home.kernel)
+        self.assertIn("会做", self.onboard(str(work), "--check", CHECK, "--dry-run"))
+        self.assertIn("agent.slots", self.onboard(str(work), "--check", CHECK, "--seats", "5", expect=2))
+        self.assertEqual(tree(self.home.kernel), before, "no local repo is made just to look")
+
+    def test_a_directory_seeds_the_local_repo_and_the_first_order_lands(self):
+        work = self.local_home({1: impl_writes({"app.txt": "首页\n"})})
         out = self.onboard(str(work), "--check", CHECK)
         self.assertIn("sia order add --project front", out)
         self.assertEqual(self.raw()["projects"]["front"]["repo"], "local/front")

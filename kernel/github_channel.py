@@ -77,6 +77,9 @@ class GitHubChannel(Protocol):
     def git_remote(self) -> tuple[str, tuple[str, ...]]:
         """（git 远端地址, 访问它时要加的 git -c 配置）。"""
 
+    def look_remote(self) -> tuple[str, tuple[str, ...]] | None:
+        """git_remote() to read from, making nothing: None while the repo has not been made yet (it is empty)."""
+
     def open_pr(self, title: str, body: str, head: str, base: str) -> int: ...
 
     def find_pr(self, head: str) -> int | None:
@@ -201,9 +204,13 @@ class FakeGitHub:
             data["labels"].append(label)
         self._write(data)
 
-    @_serialized
     def _maybe_fail(self, op: str) -> None:
         """测试用：存储里 "fail": {操作: 次数} 让接下来的几次操作像网络抖动一样失败（-1 是一直失败）。"""
+        if self.store.exists():  # a store not yet written sets nothing to fail; looking makes no folder for its lock
+            self._fail_now(op)
+
+    @_serialized
+    def _fail_now(self, op: str) -> None:
         data = self._load()
         key = op if data.get("fail", {}).get(op) else "*"  # "*"：所有操作（像整个断网）
         left = data.get("fail", {}).get(key, 0)
@@ -277,6 +284,11 @@ class FakeGitHub:
     def git_remote(self):
         self._maybe_fail("git_remote")  # 发布每一轮先要远端地址：在这里模拟连不上
         return str(self._repo()), ()
+
+    def look_remote(self):
+        self._maybe_fail("git_remote")
+        repo = self.store.with_name(self.REPO)
+        return (str(repo), ()) if (repo / "HEAD").exists() else None
 
     def _repo(self) -> Path:
         repo = self.store.with_name(self.REPO)
@@ -516,6 +528,9 @@ class GhGitHub:
         self._run("issue", "close", str(int(number)))
 
     # ---- PR
+    def look_remote(self):
+        return self.git_remote()
+
     def git_remote(self):
         # 推送时 git 向 gh 要 github.com 的凭据（gh 的登录）；先用空值清掉系统里别的凭据助手。内核不读凭据。
         return f"https://github.com/{self.repo}.git", (
