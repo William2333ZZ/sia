@@ -489,13 +489,15 @@ class CloseIssue(Case):
         # GitHub 好了：这一条核对得过，关掉，单上留的话只写核对过的事。
         self.close_fails(0)
         k, cfg = self.kernel(), self.cfg()
-        again = keeper.normalize(act("close_issue", done, "a-0001 做的就是它", ["a-0001"]))[0]
+        again = keeper.normalize(act("close_issue", done, "a-0001 做的就是它 @octocat Fixes #3", ["a-0001"]))[0]
         self.assertEqual(keeper.check(k, cfg, again), "")
         self.assertEqual(keeper.perform(k, again, "k-test"), "")
         closed = self.home.gh.get_issue(done)
         self.assertEqual(closed["state"], "closed")
         for word in ("看护 Agent", "a-0001 做的就是这张单", "验收条件是不是都满足了，内核没有核对", "内核没有核对过"):
             self.assertIn(word, closed["comments"][-1])
+        self.assertNotIn("@octocat", closed["comments"][-1], "它写的 @ 不提醒任何人")
+        self.assertNotIn("Fixes #3", closed["comments"][-1])
         # 关过的不再关；有人重开了它，看护也不许再关第二次（看 GitHub 的记录，也看自己的记录）。
         self.assertIn("已经关了", keeper.check(k, cfg, again))
         self.reopen(done)
@@ -1034,6 +1036,21 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(self.home.approved() & {2, 3, 4, 5, 6}, set())
         self.serve()
         self.assertEqual(len(self.rounds()), 1, "每张单只判一次：再 serve 不起新的一轮")
+
+    def test_what_the_agent_wrote_is_posted_without_mentions_or_closing_keywords_and_capped(self):
+        loud = "@octocat @sia-owner please look. Fixes #1 closes owner/repo#2 resolved: https://github.com/o/r/issues/3"
+        n, = self.placed(("给 hello 加 --name", "验收条件：hello --name x 输出 hi x。"),
+                         behavior=proposes(verdict(1, "person", "`" + loud + "`" + "很长" * 400,
+                                                   evidence=["@team/all 看这里"] + ["一条依据"] * 12)),
+                         orders="act")
+        self.serve()
+        said = self.said_on(n)
+        for bad in ("@octocat", "@sia-owner", "@team", "Fixes #1", "closes owner/repo#2", "resolved: https"):
+            self.assertNotIn(bad, said)
+        self.assertIn("＠octocat", said)
+        self.assertLessEqual(said.count("- 依据："), keeper.POSTED_EVIDENCE)
+        self.assertLess(len(said), 2500, "它写的字截短了才贴")
+        self.assertEqual(keeper.postable("a@b `x` Closes #4"), "a＠b 'x' `Closes` #4")
 
     def test_fail_closed_nothing_is_approved_and_each_order_goes_to_a_person_with_the_reason(self):
         n, = self.placed(("给 hello 命令加一个 --name 参数", "验收条件：hello --name x 输出 hi x。"),

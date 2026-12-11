@@ -216,6 +216,18 @@ def clean(text, limit: int = 500, lines: bool = False) -> str:
     return kept if len(kept) <= limit else kept[:limit] + "…"
 
 
+POSTED_EVIDENCE = 5  # 看护 Agent 写的依据，贴到 GitHub 上最多几条（每条最多 200 字）
+_MENTION = re.compile(r"@(?=[A-Za-z0-9])")
+_CLOSING = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b", re.IGNORECASE)
+
+
+def postable(text, limit: int = 500) -> str:
+    """实例写的字贴到 GitHub 之前（ADR-0032）：一行、截短；@ 换成全角，不提醒任何人；
+    关单关键词（close、fix、resolve 各种写法）放进代码格式，带不走任何一张单。反引号先换掉，免得它自己开合代码格式。"""
+    t = clean(text, limit).replace("`", "'")
+    return _CLOSING.sub(lambda m: f"`{m.group(0)}`", _MENTION.sub("＠", t))
+
+
 def said(text, limit: int = 200) -> str:
     """材料里的一小段不可信原文：一行，放进「」。"""
     return "「" + clean(text, limit).replace("」", "﹂") + "」"
@@ -1336,12 +1348,15 @@ def verdict_comment(o: Order, verdict: str, of, why: str, p: dict | None, round_
     head = {"approve": "批准", "decline": "不批准（内核关掉这张单）", "duplicate": f"和 #{of} 重复（内核关掉这张单）",
             "person": "交给人决定"}[verdict]
     lines = [f"{MARK}看护 Agent 对这张 Order 的判定（第 {round_id} 轮）：{head}。"]
-    if why:
-        lines.append(f"内核：{why}。")
+    if why:  # 内核的话里可能引着它写的字（读不懂的判定），一样处理
+        lines.append(f"内核：{postable(why)}。")
     if p is not None and p["verdict"] != verdict:
         lines.append(f"看护 Agent 写的判定是「{VERDICT_PLAIN[p['verdict']]}」，内核没有照办。")
     if p is not None:
-        lines += [f"理由（{WRITTEN_BY_AGENT}）：{p['reason']}"] + [f"- 依据：{e}" for e in p["evidence"]]
+        shown = p["evidence"][:POSTED_EVIDENCE]
+        lines += [f"理由（{WRITTEN_BY_AGENT}）：{postable(p['reason'])}"] + [f"- 依据：{postable(e, 200)}" for e in shown]
+        if len(p["evidence"]) > len(shown):
+            lines.append(f"（另有 {len(p['evidence']) - len(shown)} 条依据没贴，`sia keeper report` 里有）")
     lines.append(f"请在 `sia inbox` 里批准或不批准（待办第 {o.item} 项）。" if verdict == "person" and o.item is not None
                  else UNDO[verdict].format(n=o.number))
     return "\n".join(lines)
@@ -1382,7 +1397,7 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
         _update(k, lambda st: st.setdefault("screened", {}).update(
             {key: {"issue": n, "digest": o.digest, "round": round_id, "at": now()}}))
         try:
-            dm.reply(o.item, "accept", f"看护 Agent 批准（第 {round_id} 轮；{WRITTEN_BY_AGENT}）：{p['reason']}")
+            dm.reply(o.item, "accept", f"看护 Agent 批准（第 {round_id} 轮；{WRITTEN_BY_AGENT}）：{postable(p['reason'])}")
         except Exception:
             _update(k, lambda st: (st.get("screened") or {}).pop(key, None))
             raise
@@ -1471,9 +1486,9 @@ def perform(k, p: dict, round_id: str) -> str:
         try:
             desks.sia(k).gh.close(
                 target, f"看护 Agent（替决定方做例行事，第 {round_id} 轮）关掉了这张单。\n"
-                        f"内核核对过的只有这些：{runs} 做的就是这张单，而且已经换上新版本。"
+                        f"内核核对过的只有这些：{postable(runs)} 做的就是这张单，而且已经换上新版本。"
                         "单上的验收条件是不是都满足了，内核没有核对。\n"
-                        f"它的理由（{WRITTEN_BY_AGENT}）：{reason}\n"
+                        f"它的理由（{WRITTEN_BY_AGENT}）：{postable(reason)}\n"
                         "不同意的话重开这张单就行：重开之后看护 Agent 不会再关它。")
         except ConfigError as e:
             return f"GitHub 暂时没能关掉它（{brief(str(e), 150)}）"
