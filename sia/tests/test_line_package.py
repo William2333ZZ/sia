@@ -571,6 +571,150 @@ class NoteRewriteKeepsArtifacts(Base):
         self.assertIn("第 2 次退回重写", self.decide(*h, d=d)["next"]["prompt"])
 
 
+def step(role, name, result=None):
+    """不按 Line 包走时的一条历史记录。"""
+    return {"role": role, "step": name, "ok": True, "output": "", "result": result or {}}
+
+
+class VerdictRecordedArtifactsOwed(Base):
+    """#700：带 produces 的审查站“判定已记下、还差产物”这一段。给出判定的那一轮不算空转（第 2 条）；
+    技能轮里写判定时提示词照实际状态说（第 1 条）。"""
+
+    def setUp(self):
+        super().setUp()
+        nodes = json.loads(json.dumps(NODES))
+        nodes[3]["produces"] = ["summary"]
+        self.dir = make_pkg(Path(self.root) / "prod", nodes)
+
+    HEAD = [ANALYZED, TRANSPILED, kern()]
+    EMPTY = ent("reviewer", "check-it", {})
+    GOOD = ent("reviewer", "check-it", {"change_note": GOOD_NOTE})
+    BAD = ent("reviewer", "check-it", {"change_note": BAD_NOTE})
+    ARTS = ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}})
+    AGAIN = ent("reviewer", "check-it", {"verdict": "pass"})
+    AGAIN_NOTE = ent("reviewer", "check-it", {"verdict": "pass", "change_note": GOOD_NOTE})
+    ASK = ent("reviewer", "check-it", {"skill": "triage"})
+    CUSTOM = {"name": "自定义", "nodes": [
+        {"id": "draft", "kind": "agent", "role": "implementer"},
+        {"id": "judge", "kind": "agent", "station": "review", "needs": ["draft"], "reject_to": "draft",
+         "max_reworks": 2, "produces": ["summary"]}]}
+    DRAFTED = step("implementer", "draft", {"handoff": "review"})
+    J_EMPTY = step("reviewer", "judge", {})
+    J_PASS = step("reviewer", "judge", {"verdict": "pass", "report": "好"})
+
+    def custom(self, *history):
+        return workflow.decide({"request": "r", "history": list(history)}, definition.parse(self.CUSTOM))
+
+    def assert_closed_for_missing_artifacts(self, out):
+        self.assertEqual(out["next"]["station"], "wrapup-fail")
+        self.assertIn("没有补交产物（summary）", out["next"]["prompt"])
+
+    # 第 2 条：给出判定的那一轮不算空转
+
+    def test_the_round_that_gives_the_verdict_is_not_an_idle_turn(self):
+        h = [*self.HEAD, self.EMPTY, PASS, self.EMPTY]  # 判定之后只空交了 1 轮
+        out = self.decide(*h)
+        self.assertNotIn("done", out)
+        self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("check-it", True))
+        self.assertIn("summary", out["next"]["prompt"])
+        self.assert_closed_for_missing_artifacts(self.decide(*h, self.EMPTY))
+        self.assertEqual(self.decide(*h, self.ARTS)["next"]["station"], "wrapup-ok")
+
+    def test_without_a_line_the_round_that_gives_the_verdict_is_not_an_idle_turn_either(self):
+        h = [self.DRAFTED, self.J_EMPTY, self.J_PASS, self.J_EMPTY]
+        out = self.custom(*h)
+        self.assertNotIn("done", out)
+        self.assertEqual(out["next"]["step"], "judge")
+        self.assertIn("summary", out["next"]["prompt"])
+        out = self.custom(*h, self.J_EMPTY)
+        self.assertEqual(out["done"]["ok"], False)
+        self.assertIn("没有补交产物（summary）", out["done"]["summary"])
+
+    def test_note_good_at_once_and_note_good_after_a_rewrite_count_the_same(self):
+        for recorded in ([PASS], [PASS_NO_NOTE, self.GOOD], [PASS_NO_NOTE, self.BAD, self.GOOD]):
+            h = [*self.HEAD, self.EMPTY, *recorded, self.EMPTY]
+            with self.subTest(rounds=len(recorded)):
+                self.assertEqual(self.decide(*h)["next"]["station"], "check-it")
+                self.assert_closed_for_missing_artifacts(self.decide(*h, self.EMPTY))
+
+    # 空转上限没被放掉：重复写已记下的判定不能让空转计数重新开始
+
+    def test_repeating_the_recorded_verdict_does_not_restart_the_idle_count(self):
+        for again in (self.AGAIN, self.AGAIN_NOTE):
+            for head in ([PASS], [self.EMPTY, PASS]):
+                with self.subTest(with_note="change_note" in again["result"], rounds_before=len(head)):
+                    self.assert_closed_for_missing_artifacts(self.decide(*self.HEAD, *head, again, again))
+
+    def test_without_a_line_repeating_the_recorded_verdict_does_not_restart_the_idle_count(self):
+        again = step("reviewer", "judge", {"verdict": "pass"})
+        for head in ([self.J_PASS], [self.J_EMPTY, self.J_PASS]):
+            with self.subTest(rounds_before=len(head)):
+                out = self.custom(self.DRAFTED, *head, again, again)
+                self.assertEqual(out["done"]["ok"], False)
+                self.assertIn("没有补交产物（summary）", out["done"]["summary"])
+
+    def test_a_repeated_verdict_counts_as_one_idle_turn_like_an_empty_round(self):
+        # 判定记下之后：重复写判定 1 轮再催，和空交 1 轮一样；重复 1 轮加空交 1 轮就到上限
+        for again in (self.AGAIN, self.AGAIN_NOTE):
+            with self.subTest(with_note="change_note" in again["result"]):
+                h = [*self.HEAD, self.EMPTY, PASS, again]
+                self.assertEqual(self.decide(*h)["next"]["station"], "check-it")
+                self.assert_closed_for_missing_artifacts(self.decide(*h, self.EMPTY))
+        h = [self.DRAFTED, self.J_EMPTY, self.J_PASS, step("reviewer", "judge", {"verdict": "pass"})]
+        self.assertEqual(self.custom(*h)["next"]["step"], "judge")
+        self.assertEqual(self.custom(*h, self.J_EMPTY)["done"]["ok"], False)
+
+    def test_idle_turns_before_any_verdict_are_counted_as_before(self):
+        out = self.decide(*self.HEAD, self.EMPTY, self.EMPTY, self.EMPTY)
+        self.assertEqual(out["next"]["station"], "wrapup-fail")
+        self.assertIn("没有给出判定", out["next"]["prompt"])
+
+    # 第 1 条：通过已记下、说明已合格、只欠产物时，技能轮里写判定
+
+    def assert_told_only_artifacts_are_owed(self, h):
+        out = self.decide(*h)
+        self.assertNotIn("done", out)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))  # 不算退回
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertIn("技能轮里写的判定不作数", n["prompt"])
+        self.assertIn("通过判定已记下", n["prompt"])
+        self.assertIn("已合格", n["prompt"])
+        self.assertIn("summary", n["prompt"])
+        self.assertIn('{"verdict": "fail", "report": "..."}', n["prompt"])
+        self.assertNotIn("这一站还没有判定", n["prompt"])
+        self.assertNotIn("退回重写", n["prompt"])
+        self.assertNotIn("技能轮里的意见", n["prompt"])
+        self.assertEqual(self.decide(*h, self.ARTS)["next"]["station"], "wrapup-ok")  # 只交产物、不写 verdict
+
+    def test_verdict_in_a_skill_round_when_only_artifacts_are_owed_is_told_the_actual_state(self):
+        for result in ({"verdict": "pass"}, {"verdict": "fail", "report": "技能轮里的意见"}):
+            with self.subTest(verdict=result["verdict"]):
+                self.assert_told_only_artifacts_are_owed(
+                    [*self.HEAD, PASS_NO_NOTE, self.GOOD, self.ASK, ent("reviewer", "skill-triage", result)])
+
+    def test_same_after_one_more_round_with_a_bad_note(self):
+        self.assert_told_only_artifacts_are_owed(
+            [*self.HEAD, PASS_NO_NOTE, self.BAD, self.GOOD, self.ASK, ent("reviewer", "skill-triage", {"verdict": "pass"})])
+
+    def test_fail_in_a_skill_round_when_only_artifacts_are_owed_adds_no_rework(self):
+        skill_fail = ent("reviewer", "skill-triage", {"verdict": "fail", "report": "x"})
+        h = [ANALYZED]
+        for _ in range(3):
+            h += [TRANSPILED, kern(), PASS_NO_NOTE, self.GOOD, self.ASK, skill_fail, FAIL]
+        self.assertEqual(self.decide(*h)["next"]["station"], "wrapup-fail")  # 第三次真退回才到上限
+        self.assertEqual(self.decide(*h[:-1])["next"]["station"], "check-it")
+
+    def test_verdict_in_a_skill_round_with_no_verdict_recorded_is_told_there_is_none(self):
+        out = self.decide(*self.HEAD, self.ASK, ent("reviewer", "skill-triage", {"verdict": "pass"}))
+        n = out["next"]
+        self.assertEqual((n["station"], n["continue"]), ("check-it", True))
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertIn("这一站还没有判定", n["prompt"])
+        self.assertIn("重新下判定", n["prompt"])
+        self.assertNotIn("通过判定已记下", n["prompt"])
+
+
 def big_report(i, size=50000):
     head = f"第{i}次不通过的开头。"
     return head + f"这是第{i}次的问题，各不相同。" * (size // len(f"这是第{i}次的问题，各不相同。".encode("utf-8")))
