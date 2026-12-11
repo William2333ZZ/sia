@@ -103,6 +103,7 @@ FROZEN = (
     # 换 Kernel、回退、看护
     "kernel/kernels.py",
     "kernel/roundtrip_check.py",
+    "kernel/service.py",  # the always-on service and the emergency stop it honours (ADR-0031)
     "guard/",
     # 凭据、GitHub 与对外发布
     "kernel/claude_login.py",
@@ -130,8 +131,9 @@ FROZEN = (
 # kernel_approval、kernel_summary、core_review）导入得到的每一个文件都在这里——被导入的模块最外层的代码
 # 在把关的进程里运行，改它就能改把关本身（候选一放松它，候选二就没人管了）。tests/test_core_review.py 的
 # TrustedBase 从导入关系重新算一遍：多出一条边、让一个不在这里的文件进了底座，测试就红。
-# 现在的大小：kernel/ 下 45 个 .py 里有 42 个在底座里（含下面凭据一类的 5 个）；不在的只有 query.py（放开档）、
+# 现在的大小：kernel/ 下 46 个 .py 里有 42 个在底座里（含下面凭据一类的 5 个）；不在的只有 query.py（放开档）、
 # own_commands.py（其他核心）、fake_agent.py（现有测试的一部分，不许动）。
+# Also outside the base: sia_switch.py (open) and service.py (only kernel/cli.py imports it; guard class, ADR-0031).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
     "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",
@@ -154,14 +156,16 @@ CORE_CREDENTIALS = (
 )
 CORE_GUARD = (
     "guard/",
+    "kernel/service.py",  # keeps serve alive and honours the emergency stop: same care as the guard (ADR-0031)
 )
 KIND_PLAIN = {"gate": "关口", "credentials": "凭据", "guard": "看护", "core": "其他核心"}
 # 回得去的那条路：全范围（kernel_line.scope: all）开着也不经 Kernel Line 改的几样。改坏了别的，靠它们回来；它们坏了就回不来了。
 # 看护程序和它的安装、Kernel 的存储和回退（已知好的那一份）、换上之前的往返检查、每个 Run 的上限、登录凭据的读取、入口脚本。
+# Also the always-on service: a candidate must not make it ignore the emergency stop (ADR-0031).
 # 停机开关的代码散在 supervisor.py、parallel.py 里，拆不出单独的文件，没法列在这里（ADR-0023 写了）。
 WAY_BACK = (
     "guard/", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
-    "kernel/claude_login.py", "kernel/login_check.py", "bin/", ".github/",
+    "kernel/claude_login.py", "kernel/login_check.py", "kernel/service.py", "bin/", ".github/",
 )
 WAY_BACK_WHY = ("这一样留给决定方来改：它是出了问题之后回得去的那条路（看护、回退、换上前的往返检查、上限、登录、入口）。"
                 "别的 Kernel 文件 SIA 都可以自己改、自己换上；这几样坏了就回不来，所以不经 Kernel Line")
