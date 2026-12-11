@@ -1130,7 +1130,7 @@ def drive(k, a: dict, cfg, adapter) -> tuple[int, str]:
     """version_flow.drive 在 kind == "project" 时转到这里。返回（退出码, 大白话报告）。
     项目这一段出的任何意外都在这里接住，这次 Run 停在半路、现场保留，不冒到总控和派活循环。"""
     from kernel import supervisor as sv
-    if a["status"] != "running":
+    if not runs.is_running(a):
         k._clear_stop()  # 续做：这次 Run 还没开始跑，留着的叫停是以前的
     try:
         return _drive(k, a, cfg, adapter, sv)
@@ -1160,7 +1160,7 @@ def _drive(k, a: dict, cfg, adapter, sv) -> tuple[int, str]:
         if k._stop_requested():  # 检出或交回期间叫停的（k._drive 一开始会把它清掉）
             return _pause(k, a, sv, runs.Paused.stopped())
         code, text = k._drive(a, cfg, adapter)
-        if a["status"] != "succeeded":
+        if not runs.is_succeeded(a):
             return code, text
         outcome = _after_review(k, a, sv)
         if outcome == "again":
@@ -1178,7 +1178,7 @@ def _drive(k, a: dict, cfg, adapter, sv) -> tuple[int, str]:
 
 def interrupted(a: dict) -> bool:
     """一段做完（状态是"已完成"）、后面的交付还没走完的项目 Run：总控进程不在了就要按暂停处理（k.runs.recover）。"""
-    return a.get("kind") == KIND and a["status"] == "succeeded" and a.get("phase") in ("work", "project_land")
+    return a.get("kind") == KIND and runs.is_succeeded(a) and a.get("phase") in ("work", "project_land")
 
 
 @contextlib.contextmanager

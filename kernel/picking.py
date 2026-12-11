@@ -74,7 +74,6 @@ MAX_LISTED = 30          # 材料里每一类最多列多少项
 FOLLOWUP_BODY_CHARS = 3000
 FOLLOWUP_COMMENTS = 5        # 每张攒着的单带最近几条评论（决定方的答复、分诊建议都写在评论里）
 FOLLOWUP_COMMENT_CHARS = 1500
-FINISHED = ("succeeded", "failed")
 MUST_BE_A_PERSON = "内核（提到也算）、放宽上限或权限、对外发布、凭据、删数据、钱或账号、仓库可见性"
 
 
@@ -141,12 +140,12 @@ def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
     old = gates.ended_before_clear(k, KIND)
     recent = [a for a in attempts if a["id"] not in old]
     empty = []
-    for a in reversed([a for a in _rounds(recent) if a["status"] in FINISHED]):
+    for a in reversed([a for a in _rounds(recent) if runs.is_succeeded(a) or runs.is_failed(a)]):
         if (a.get("picking") or {}).get("qualified"):
             break
         if (a.get("picking") or {}).get("waiting_on"):
             continue  # 在等进行中的 Run（它要改的文件被占着）：不是空转，不算空轮，也不打断计数
-        if a["status"] == "failed" and not (a.get("picking") or {}).get("settled"):
+        if runs.is_failed(a) and not (a.get("picking") or {}).get("settled"):
             continue  # 程序自己报错、没走到收草稿（正式运行 a-0214、a-0215）：已计入按程序分开的连续失败，不算空轮
         empty.append(a)
     if len(empty) >= s.max_empty_rounds:
@@ -156,8 +155,8 @@ def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
     picked = _picked(attempts)
     failed = []
     for a in reversed([a for a in recent if a.get("item") and a["item"]["number"] in picked
-                       and a["status"] in FINISHED]):
-        if a["status"] != "failed":
+                       and (runs.is_succeeded(a) or runs.is_failed(a))]):
+        if not runs.is_failed(a):
             break
         failed.append(a)
     if len(failed) >= s.max_failed_items:
@@ -191,12 +190,11 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     """派活进程在"有空工位、这一轮没有可派的工作项"时来问：该选活就建好一次选活 Run 交回去（由它开总控进程）。
     taken：已有尝试在做（或停在半路）的工作项。
     elsewhere(项目名)：这个项目有自己的席位（ADR-0027）。它排着的单用不到 SIA 的工位，不挡选活。"""
-    from kernel.runs import PENDING
     s, _ = settings(workflow_host._raw_config(k))
     if not s.enabled:
         return None
     attempts = k.runs.all()
-    if any(a["status"] == "running" or a["status"] in PENDING for a in _rounds(attempts)):
+    if any(runs.is_running(a) or runs.is_pending(a) for a in _rounds(attempts)):
         return None  # 上一次选活还没有结局（在跑、等决定方批准、停在半路）
     if gate(k, attempts) is not None:
         return None  # 停着等人：告诉决定方、写进 `sia status` 都由派活闸做（kernel/gates.py）
@@ -255,11 +253,10 @@ def _noted_open(k) -> list[int]:
 def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], approvals: dict, dm,
                      goal_repo: str) -> None:
     """选活实例读不到 GitHub，也读不到内核存储：把它要的记录写进它自己的区域。"""
-    from kernel.runs import PENDING
     out = Path(a["workspace"]) / "review" / PLANNING_DIR
     out.mkdir(parents=True, exist_ok=True)
     doing = {x["item"]["number"]: x for x in attempts
-             if x.get("item") and (x["status"] == "running" or x["status"] in PENDING)}
+             if x.get("item") and (runs.is_running(x) or runs.is_pending(x))}
     filed = workflow_host.filed_by(k)
     by_id = {x["id"]: x for x in attempts}
     open_issues = [i for i in issues if i["state"] == "open"]
@@ -280,7 +277,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     (out / "open-items.md").write_text("\n".join(lines + ([] if open_issues else ["（没有）"])) + "\n")
 
     lines = ["# 最近的 Run（新的在前）", ""]
-    ended = [x for x in attempts if x["status"] in (*FINISHED, "abandoned")]
+    ended = [x for x in attempts if runs.is_finished(x)]
     for x in list(reversed(ended))[:MAX_LISTED]:
         lines.append(f"- 第 {x['number']} 次 Run「{brief(x['request'], 120)}」：{STATUS_PLAIN.get(x['status'], x['status'])}"
                      + (f"——{brief(x['reason'], 300)}" if x.get("reason") else ""))
@@ -708,7 +705,7 @@ def catch_up(k, desk, dm) -> int:
     done = 0
     for a in _rounds(k.runs.all()):
         p = a.get("picking") or {}
-        if a["status"] not in FINISHED or not p.get("settled"):
+        if not (runs.is_succeeded(a) or runs.is_failed(a)) or not p.get("settled"):
             continue
         changed = False
         for r in _results(a):
@@ -776,7 +773,7 @@ def _waiting_on(k, a: dict) -> tuple[list[str], list[str]]:
 
 def waiting_on_runs(attempts: list[dict]) -> list[str]:
     """最近一轮选活在等、而且还没结束的 Run；空列表表示不用等。"""
-    rounds = [a for a in _rounds(attempts) if a["status"] in FINISHED]
+    rounds = [a for a in _rounds(attempts) if runs.is_succeeded(a) or runs.is_failed(a)]
     if not rounds:
         return []
     waiting = (rounds[-1].get("picking") or {}).get("waiting_on") or []

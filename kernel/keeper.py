@@ -794,7 +794,7 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
     # 现在的状况：`sia status` 的开头，加最近十来次 Run（全部历史太长，也用不上）。里面有实例和工作项写的字：整份当引用。
     # Kernel Line 的 Run 整段不递：等批准的那一段里有指纹和批准的命令，那是给批准人看的。
     # 选活 Run 的细节也不递：里面摘着它提的草稿的原话，只能由人定的单的正文不进看护的任何材料（ADR-0032）。
-    head, *runs = k.status()[1].split("\n## 第 ")
+    head, *sections = k.status()[1].split("\n## 第 ")
     hidden = {a["number"]: f"- 改 Kernel 的 Run：{KERNEL_LINE_ONLY_PEOPLE}，细节不递给你。" for a in attempts
               if on_kernel_line(a)}
     hidden.update({a["number"]: "- 选活 Run：它提的 Order 要你判的在 orders.md 里，细节不在这里重复。" for a in attempts
@@ -805,9 +805,9 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
         m = re.match(r"(\d+) 次", section)
         n = int(m.group(1)) if m else None
         return section if n not in hidden else f"{n} 次尝试（{ids[n]}）\n{hidden[n]}"
-    runs = [shown(x) for x in runs]
+    sections = [shown(x) for x in sections]
     (dest / "status.md").write_text("\n".join(["# SIA 现在的状况（`sia status` 的原文）", "", UNTRUSTED, "",
-                                               *quoted("\n## 第 ".join([head, *runs[-12:]]), 20000)]) + "\n")
+                                               *quoted("\n## 第 ".join([head, *sections[-12:]]), 20000)]) + "\n")
 
     lines = ["# 因为连续没做成被暂停派活的程序", "", UNTRUSTED, ""]
     for program, numbers in sorted(seen.paused.items()):
@@ -831,7 +831,7 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
     (dest / "paused.md").write_text("\n".join(lines) + "\n")
 
     lines = ["# 停在半路的 Run", "", UNTRUSTED, ""]
-    for a in [a for a in attempts if a["status"] in ("stopped", "limit_reached", "waiting")]:
+    for a in [a for a in attempts if runs.is_pending(a)]:
         why_not = resume_problem(a, facts["verdicts"].get(a["id"]), facts["taken"], facts["halted"])
         can = (f"你可以提议续做：{{\"action\": \"resume\", \"target\": \"{a['id']}\"}}" if not why_not
                else f"不归你续做：{why_not}")
@@ -892,7 +892,7 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
     for i in issues[:80]:
         n = i["number"]
         why_not = _issue_problem(i, approvals.get(str(n), {}), attempts, closed_before)
-        done_by = [a["id"] for a in attempts if run_did(a, n) and a["status"] == "succeeded" and a["id"] in installed
+        done_by = [a["id"] for a in attempts if run_did(a, n) and runs.is_succeeded(a) and a["id"] in installed
                    and (a["id"], n) in never_closed]
         if not why_not and not done_by:
             why_not = "没有“换上了新版本、收尾时却没能关掉它”的 Run（做完时关过、后来又开着的，是有人重开的）"
@@ -943,9 +943,9 @@ def _write_orders(dest: Path, s: Settings, orders, known: dict, items: list[dict
 
 
 def _run_outcome(a: dict, installed: dict) -> str:
-    if a["id"] in installed and a["status"] == "succeeded":
+    if a["id"] in installed and runs.is_succeeded(a):
         return f"换上了新版本（第 {installed[a['id']]} 版）"
-    if a["status"] == "succeeded":
+    if runs.is_succeeded(a):
         return "做完了，但没有换上新版本" if not runs.unfinished(a) else "过了审，还没换上"
     return {"failed": "没做成", "abandoned": "被放弃了", "running": "进行中"}.get(a["status"], "停在半路")
 
@@ -954,7 +954,7 @@ def _succeeded_since(k, program: str, at: str) -> bool:
     """这一家在 at 之后有没有做成过（换上了新版本的）Run。"""
     ended, installed = gates._ended(k)
     by_id = {a["id"]: a for a in k.runs.all()}
-    return any(e.get("status") == "succeeded" and e.get("attempt") in installed and str(e.get("time", "")) > at
+    return any(runs.is_succeeded(e) and e.get("attempt") in installed and str(e.get("time", "")) > at
                and ((by_id.get(e.get("attempt")) or {}).get("programs") or {}).get("implementer") == program
                for e in ended)
 
@@ -1128,7 +1128,7 @@ def check(k, cfg, p: dict) -> str:
         for run in p["evidence"]:
             if run not in by_id:
                 return f"依据里的 {run} 不是内核记录里的 Run"
-            if by_id[run]["status"] != "succeeded" or run not in installed:
+            if not runs.is_succeeded(by_id[run]) or run not in installed:
                 return f"依据里的 {run} 没有换上新版本"
             if not run_did(by_id[run], target):
                 return (f"依据里的 {run} 和 #{target} 对不上：它做的不是这一张"
@@ -1291,7 +1291,7 @@ def known_orders(k, issues: list[dict], attempts: list[dict]) -> dict[int, tuple
     out = {i["number"]: (i["title"], "开着，已批准" if (approvals.get(str(i["number"])) or {}).get("approved")
                          else "开着，还没批准") for i in issues if i["state"] == "open"}
     ended = {e.get("attempt"): str(e.get("time", "")) for e in _events(k, ("attempt_ended",))
-             if e.get("status") == "succeeded"}
+             if runs.is_succeeded(e)}
     since = time.time() - RECENT_DAYS * 86400
     for a in attempts:
         n, at = (a.get("item") or {}).get("number"), ended.get(a["id"])
@@ -1804,7 +1804,7 @@ def agreement(k, e: dict, later: dict) -> str:
         # 都不是决定方的决定；按“不做了”关的是相反的事；GitHub 没给关单时间或方式的，查不到。
         if any(x["event"] == "keeper_action" and x.get("action") == "close_issue" and x.get("target") == target
                and x.get("outcome") == "executed" for x in after) or \
-                any(run_did(a, target) and a["status"] == "succeeded" for a in later["attempts"]):
+                any(run_did(a, target) and runs.is_succeeded(a) for a in later["attempts"]):
             return "other"
         how, when, proposed = issue.get("state_reason"), _moment(issue.get("closed_at")), _moment(at)
         if not how or when is None or proposed is None or when < proposed - 1:

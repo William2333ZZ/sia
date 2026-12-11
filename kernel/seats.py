@@ -17,7 +17,7 @@ import os
 import time
 import uuid
 
-from kernel import agents, desks, filelock, gates
+from kernel import agents, desks, filelock, gates, runs
 from kernel.limits import ConfigError
 
 SIA = "sia"
@@ -88,7 +88,7 @@ def claimed_by(a: dict) -> int | None:
 
 def occupied(a: dict, live: set[str]) -> bool:
     """这次 Run 现在占着席位。live：这个派活进程手里还没退出的总控。"""
-    return a["status"] == "running" or a["id"] in live or _promised(a)
+    return runs.is_running(a) or a["id"] in live or _promised(a)
 
 
 def _promised(a: dict) -> bool:
@@ -141,7 +141,7 @@ class Counted:
         if not closed:
             return True
         busy = {a["slot"] for a in self.k.runs.all() if "slot" in a
-                and (a["status"] == "running" or a["id"] in self.live)}
+                and (runs.is_running(a) or a["id"] in self.live)}
         usable, _ = gates.blocked_slots(self.team, busy, self.cfg.parallel_attempts, closed)
         return bool(usable)
 
@@ -197,7 +197,7 @@ class Assigned:
         with filelock.hold(_lock(self.k)):
             everyone = self.k.runs.all()
             a = next(x for x in everyone if x["id"] == attempt_id)
-            running_elsewhere = a["status"] == "running" and a.get("supervisor_pid") != os.getpid()
+            running_elsewhere = runs.is_running(a) and a.get("supervisor_pid") != os.getpid()
             if running_elsewhere or a["id"] in self.live or _promised(a):
                 return False, None  # 这次 Run 已经有总控在做（或正要来）
             if any(x.get("slot") == seat and occupied(x, self.live) for x in everyone if x["id"] != attempt_id):

@@ -520,7 +520,7 @@ def run_state(o: dict | None) -> str:
     """一次 Run 的状态，给分诊 Agent 看的四种：已换上 / 失败 / 被放弃 / 进行中。"""
     if o is None:
         return "（内核这里没有这次 Run 的记录）"
-    if o["status"] in ("failed", "abandoned"):
+    if runs.is_failed(o) or runs.is_abandoned(o):
         return RUN_STATE_PLAIN[o["status"]]
     return RUN_STATE_PLAIN["running" if runs.unfinished(o) else "landed"]
 
@@ -1337,9 +1337,9 @@ def source_state(k, n: int, rec: dict, filed: dict | None = None) -> tuple[str, 
         a = k.runs.get(src)
     except Exception:
         return "none", None
-    if a["status"] == "succeeded" and a.get("phase", "done") == "done":
+    if runs.is_succeeded(a) and a.get("phase", "done") == "done":
         return "landed", a
-    if a["status"] in ("failed", "abandoned"):
+    if runs.is_failed(a) or runs.is_abandoned(a):
         return "missed", a
     return "waiting", a
 
@@ -1402,11 +1402,11 @@ def settle_item(k, a: dict, text: str) -> str:
     """工作项的尝试有了结局：成功就关掉 issue，失败就标 sia-failed、撤下批准并报告决定方。
     停在半路的不动（续做完由 `sia resume` 再来这里）。返回要补进报告的话。"""
     item = desks.order_of(a)
-    if not item or a["status"] not in ("succeeded", "failed"):
+    if not item or not (runs.is_succeeded(a) or runs.is_failed(a)):
         return ""
     n, desk = item["number"], desks.of_run(k, a)
     shown = desk.show(n)
-    if a["status"] == "succeeded":
+    if runs.is_succeeded(a):
         try:
             desk.gh.close(n, f"SIA 完成了这一项（{a['id']}）：{a['reason']}")
         except ConfigError as e:
@@ -1521,9 +1521,9 @@ def serve(k) -> tuple[int, str]:
         code, text = k._start(f"{picked.show(item['number'])} {item['title']}", cfg, adapter, item)
         a = k.runs.all()[-1]
         text += settle_item(k, a, text)
-        if a["status"] == "succeeded":
+        if runs.is_succeeded(a):
             done.append(desks.where(a))
-        elif a["status"] == "failed":
+        elif runs.is_failed(a):
             failed.append(desks.where(a))
             from kernel import gates  # 连续没做成（ADR-0021）：不再接着派，等决定方 `sia unpause`
             closed = {p: g for p, g in gates.paused(k, cfg).items() if g.kind == "failures"}

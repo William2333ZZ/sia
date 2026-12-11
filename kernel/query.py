@@ -126,7 +126,7 @@ class Progress:
 def progress(home) -> Progress:
     """SIA 现在做到哪了：每次 Run 走到哪一站、开工和结束时间、等决定方的事、Line 的容量和占用、两家套餐用量。"""
     import json as _json
-    from kernel import agents as _agents, decision as _decision, limits as _limits, plan_usage as _plan
+    from kernel import agents as _agents, decision as _decision, limits as _limits, plan_usage as _plan, runs as _runs
     from kernel.records import ROLE_PLAIN as _ROLE, STATUS_PLAIN as _STATUS, phase_plain as _phase
 
     kernel_dir = _Path(home) / "kernel"
@@ -161,14 +161,14 @@ def progress(home) -> Progress:
     runs = []
     for a in attempts:
         item = a.get("item") or {}
-        running = a["status"] == "running"
+        running = _runs.is_running(a)
         runs.append(RunInfo(
             a["number"], a["id"], item.get("number"), _brief(str(a.get("request", "")), 200), a["status"],
-            _STATUS.get(a["status"], a["status"]), _phase(a) if a["status"] not in ("succeeded", "failed", "abandoned")
+            _STATUS.get(a["status"], a["status"]), _phase(a) if not _runs.is_finished(a)
             else _STATUS.get(a["status"], a["status"]),
             _ROLE.get(calling.get(a["id"], ""), "") if running else "", a.get("slot"),
             tuple(sorted((a.get("programs") or {}).items())), started.get(a["id"], ""),
-            "" if running or a["status"] in ("stopped", "limit_reached", "waiting") else ended.get(a["id"], ""),
+            "" if running or _runs.is_pending(a) else ended.get(a["id"], ""),
             f"{a['order']['desk']}#{a['order']['number']}" if a.get("order") else ""))
 
     try:
@@ -191,11 +191,11 @@ def progress(home) -> Progress:
         team_slots = _agents.from_config(_limits.agent_of(raw)).slots
     except Exception:
         team_slots = []
-    busy = {a.get("slot"): a["number"] for a in attempts if a["status"] == "running" and "slot" in a}
+    busy = {a.get("slot"): a["number"] for a in attempts if _runs.is_running(a) and "slot" in a}
     slots = tuple(SlotInfo(i, team_slots[i % len(team_slots)]["implementer"] if team_slots else "",
                            team_slots[i % len(team_slots)]["reviewer"] if team_slots else "", busy.get(i))
                   for i in range(capacity))
-    lines = (LineInfo("default", capacity, sum(1 for a in attempts if a["status"] == "running"), slots),)
+    lines = (LineInfo("default", capacity, sum(1 for a in attempts if _runs.is_running(a)), slots),)
 
     readings = _plan.latest(kernel_dir)
     totals: dict = {}

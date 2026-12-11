@@ -114,12 +114,13 @@ class Record:
 
 
 def summary_text(attempts: list[dict]) -> str:
+    from kernel import runs
     calls = sum(len(a["calls"]) for a in attempts)
     seconds = sum(float(a.get("active_seconds") or 0) for a in attempts)
     parts = ["# SIA 交付记录：大白话摘要", "",
              f"一共 {len(attempts)} 次尝试，累计调用智能体 {calls} 次、实际运行 {duration(seconds)}。"
              "逐条事件见同目录的 events.jsonl。", ""]
-    running = [a for a in attempts if a["status"] == "running"]
+    running = [a for a in attempts if runs.is_running(a)]
     if len(running) > 1:  # 几次尝试同时进行（ADR-0016）
         parts[-1:-1] = [f"现在同时在进行 {len(running)} 次尝试：" + "、".join(
             f"第 {a['number']} 次（{phase_plain(a)}）" for a in running) + "。"]
@@ -200,13 +201,13 @@ def usage_by_family(a: dict) -> dict[str, tuple[int, float, dict]]:
 
 
 def attempt_text(a: dict) -> str:
-    from kernel import plan_usage
+    from kernel import plan_usage, runs
     lines = [f"## 第 {a['number']} 次尝试（{a['id']}）",
              f"- 要做的改进：{a['request']}",
              *([f"- 属于外部项目：{a['project']['name']}" + (f"（{a['project']['repo']}）" if a['project'].get('repo') else "")]
                if a.get("project") else []),
              f"- 结果：{STATUS_PLAIN[a['status']]}"]
-    if a["status"] == "running" and a.get("phase"):
+    if runs.is_running(a) and a.get("phase"):
         lines.append(f"- 进行到：{phase_plain(a)}")
     if a.get("reason"):
         lines.append(f"- 说明：{a['reason']}")

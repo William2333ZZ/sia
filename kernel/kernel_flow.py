@@ -328,7 +328,7 @@ def drive(k, a: dict, cfg, adapter) -> tuple[int, str]:
         return runs.EXIT_FAILED, attempt_text(a)
     if a.get("phase", "work") == "work":
         code, text = k._drive(a, cfg, adapter)
-        if a["status"] != "succeeded":
+        if not runs.is_succeeded(a):
             return code, text
         a["phase"] = "kernel_verify"
         k.runs.save(a)
@@ -1275,7 +1275,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
 def holding(k, a: dict) -> bool:
     """这个停着的 Run 是不是 Kernel Line 上还不能接着做的（派活循环问）：还没有批准或否决，
     或者批了但看护程序不在位。checks 档下检查全过的不算等。"""
-    if a.get("kind") != KIND or a.get("phase") != "kernel_waiting" or a.get("status") != "waiting":
+    if a.get("kind") != KIND or a.get("phase") != "kernel_waiting" or not runs.is_waiting(a):
         return False
     line, st = a.get("kernel_line", {}), _settings(k)
     if gate_state(k)["closed"]:
@@ -1294,7 +1294,7 @@ def interrupted(a: dict) -> bool:
     """A Kernel Line Run whose work segment is recorded as succeeded but that has not paused for approval yet.
     If its process is gone, k.runs.recover pauses it the way it pauses a project Run; resuming re-runs
     _verify or _settle, which both start over from what is on disk."""
-    return a.get("kind") == KIND and a["status"] == "succeeded" and a.get("phase") in ("kernel_verify", "kernel_waiting")
+    return a.get("kind") == KIND and runs.is_succeeded(a) and a.get("phase") in ("kernel_verify", "kernel_waiting")
 
 
 def _evidence(k, line: dict) -> dict:
@@ -1678,7 +1678,7 @@ def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) ->
             parts += ["", "=" * 60, p["summary"].rstrip()]
         return 0, "\n".join(parts)
     a = next((x for x in k.runs.all() if x["id"] == run), None)
-    if a is None or a.get("kind") != KIND or a.get("phase") != "kernel_waiting" or a["status"] != "waiting":
+    if a is None or a.get("kind") != KIND or a.get("phase") != "kernel_waiting" or not runs.is_waiting(a):
         return 2, f"没有记下：{run} 不是一个正在等批准的 Kernel 改动（`sia kernel-pending` 查看）。"
     if cmd == "reject-kernel" and not note.strip():
         return 2, "没有记下：否掉要写原因。"

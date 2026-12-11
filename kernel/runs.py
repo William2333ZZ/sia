@@ -123,6 +123,48 @@ def pid_alive(pid: int | None) -> bool:
     return True
 
 
+# What a Run's status says. Outside this module the Kernel asks these instead of comparing the status to a string
+# (tests/test_boundaries.py checks that). `a` is a Run, or an event that carries one's status (attempt_ended).
+
+def is_running(a: dict) -> bool:
+    return a.get("status") == "running"
+
+
+def is_stopped(a: dict) -> bool:
+    return a.get("status") == "stopped"
+
+
+def is_limit_reached(a: dict) -> bool:
+    return a.get("status") == "limit_reached"
+
+
+def is_waiting(a: dict) -> bool:
+    return a.get("status") == "waiting"
+
+
+def is_pending(a: dict) -> bool:
+    """Paused part-way (PENDING): stopped, at a limit, or waiting for the decision maker."""
+    return a.get("status") in PENDING
+
+
+def is_succeeded(a: dict) -> bool:
+    return a.get("status") == "succeeded"
+
+
+def is_failed(a: dict) -> bool:
+    return a.get("status") == "failed"
+
+
+def is_abandoned(a: dict) -> bool:
+    return a.get("status") == "abandoned"
+
+
+def is_finished(a: dict) -> bool:
+    """Succeeded, failed or abandoned: a Finished ending was recorded. Not the opposite of `unfinished`, which also
+    counts a succeeded Run that has not landed yet."""
+    return a.get("status") in ("succeeded", "failed", "abandoned")
+
+
 def ready_to_resume(a: dict, open_items) -> bool:
     """May a person's `sia resume` carry this paused Run on now? Yes, unless it is waiting and the decision maker
     still has items open for it. `open_items(run_id)` lists those; it is asked only for a waiting Run.

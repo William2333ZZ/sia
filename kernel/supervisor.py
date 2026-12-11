@@ -304,7 +304,7 @@ class Kernel:
         """新尝试第一次调用智能体前，定下它的工位和每个角色用的程序。"""
         if "programs" in a:
             return
-        busy = {o["slot"] for o in self.runs.all() if o["id"] != a["id"] and o["status"] == "running"
+        busy = {o["slot"] for o in self.runs.all() if o["id"] != a["id"] and runs.is_running(o)
                 and "slot" in o}
         notes = team.assign(a, busy, self._paused_programs())
         self.runs.save(a)
@@ -528,7 +528,7 @@ class Kernel:
             reply = dm.reply(number, kind, text)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
-        waiting = [a for a in self.runs.all() if a["status"] == "waiting"]
+        waiting = [a for a in self.runs.all() if runs.is_waiting(a)]
         if len(waiting) > 1:  # 并行时：说的是这一项来自的那一次尝试
             mine = [a for a in waiting if not dm.open_items(a["id"])]
             for a in mine:
@@ -549,9 +549,9 @@ class Kernel:
                 # 并行时别的尝试不挡新的（ADR-0016）：等决定方的、停在半路的各占着自己的工作项；
                 # 还在跑的（上一个派活进程意外退出留下的）由新的派活进程接管（#39）。
                 continue
-            if a["status"] == "running":
+            if runs.is_running(a):
                 raise runs.Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试还在进行。")
-            if a["status"] in runs.PENDING:
+            if runs.is_pending(a):
                 raise runs.Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试停在半路，"
                               "请先用 `sia resume` 续做，或用 `sia abandon` 放弃。")
         ok, why, _ = login_check.gate(self, self._config()[1])  # 开工前的登录自检（#22）
@@ -598,7 +598,7 @@ class Kernel:
         except runs.Refused as e:
             return runs.EXIT_REFUSED, str(e)
         self.record.event("abandon_requested", a["id"])
-        was_waiting = a["status"] == "waiting"
+        was_waiting = runs.is_waiting(a)
         # 先记成放弃，再撤待办：并行时派活的进程看到"待办都答完了"会把它接着做（ADR-0016）。
         publish.closed(self, a, "决定方放弃了这次尝试（`sia abandon`）。")
         self.runs.end_segment(a, runs.Finished.abandoned("决定方选择放弃这次尝试；现场原样保留，没有删除。"))
@@ -612,7 +612,7 @@ class Kernel:
     def stop(self) -> tuple[int, str]:
         """叫停正在进行的全部尝试（并行时不止一次，ADR-0016）。"""
         self.runs.recover()
-        running = [a for a in self.runs.all() if a["status"] == "running"]
+        running = [a for a in self.runs.all() if runs.is_running(a)]
         if not running:
             return self._stop_idle_serve()
         for a in running:
@@ -622,12 +622,12 @@ class Kernel:
         deadline = time.monotonic() + STOP_ACK_SECONDS
         while time.monotonic() < deadline:
             running = [self.runs.get(a["id"]) for a in running]
-            if all(a["status"] != "running" for a in running):
+            if all(not runs.is_running(a) for a in running):
                 return runs.EXIT_OK, "\n\n".join(attempt_text(a) for a in running)
             time.sleep(POLL_SECONDS)
         # 总控没有按时回应：内核直接结束智能体进程组，并按叫停收尾。
         for a in running:
-            if a["status"] != "running":
+            if not runs.is_running(a):
                 continue
             self._kill_run(a)
             if runs.pid_alive(a.get("supervisor_pid")) and a.get("supervisor_pid") != a.get("starter_pid"):
@@ -743,10 +743,10 @@ class Kernel:
         parallel = cfg.parallel_attempts
         if parallel <= 1:
             return ""
-        busy = sum(1 for a in attempts if a["status"] == "running")
+        busy = sum(1 for a in attempts if runs.is_running(a))
         # 有尝试在做、停着或已经做成的，不算排队（做成的 issue 已关掉，但批准记录还在）。
         desk = desks.sia(self)
-        taken = desks.on(desk, [a for a in attempts if runs.unfinished(a) or a["status"] == "succeeded"])
+        taken = desks.on(desk, [a for a in attempts if runs.unfinished(a) or runs.is_succeeded(a)])
         items = desk.items.load()
         queued, held = [], []
         filed = workflow_host.filed_by(self)
