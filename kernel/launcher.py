@@ -57,6 +57,44 @@ MODELS = {
     TRIAGE: "opus",
     KEEPER: "opus",
 }
+# 内核配置 models 换掉上面的档位（checked_models 核对，use_models 记下）。实例自己改不到：这张表只在内核进程里。
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}")
+_configured_models: dict = {}
+
+
+def checked_models(value) -> dict:
+    """内核配置 models：按角色、按站给 Claude Code 实例指定模型。写得不对抛 ConfigError。
+
+    {"implementer": "名字", "reviewer": "名字", "triage": "名字", "keeper": "名字", "stations": {"站名": "名字"}}，
+    都可以不写；没写的角色用 MODELS 里的档位。站名在 Line 里，按站写的优先于按角色写的。"""
+    if value is None:
+        return {}
+    hint = "要写成 {\"implementer\": \"模型名\", \"reviewer\": \"模型名\", \"stations\": {\"站名\": \"模型名\"}}"
+    if not isinstance(value, dict):
+        raise ConfigError(f"SIA 没有启动：内核配置里的 models {hint}。")
+    stations = value.get("stations", {})
+    if not isinstance(stations, dict):
+        raise ConfigError(f"SIA 没有启动：内核配置里的 models.stations {hint}。")
+    for where, table in (("models", {k: v for k, v in value.items() if k != "stations"}), ("models.stations", stations)):
+        for key, name in table.items():
+            if where == "models" and key not in MODELS:
+                raise ConfigError(f"SIA 没有启动：内核配置 models 里不认识 {key!r}，只认 {sorted(MODELS)} 和 stations。")
+            if not isinstance(name, str) or not MODEL_NAME.fullmatch(name):
+                raise ConfigError(f"SIA 没有启动：内核配置 {where} 里 {key!r} 的模型名写的是 {name!r}，{hint}。")
+    return {"roles": {k: v for k, v in value.items() if k != "stations"}, "stations": dict(stations)}
+
+
+def use_models(checked: dict) -> None:
+    _configured_models.clear()
+    _configured_models.update(checked)
+
+
+def model_for(role: str, station: str = "") -> str:
+    """这次调用用哪个模型：配置里按站写的、按角色写的、MODELS 里的档位，依次看。"""
+    by_station = _configured_models.get("stations", {})
+    if station and station in by_station:
+        return by_station[station]
+    return _configured_models.get("roles", {}).get(role) or MODELS[role]
 
 # ---------------------------------------------------------------- Codex（第二种智能体程序，#95，ADR-0017）
 
@@ -309,6 +347,8 @@ class Instance:
     keychain: bool = True
     # Linux：内核配置 sandbox_read 里列的只读目录（编译工具、Node）。macOS 上不看它。
     read: tuple[Path, ...] = ()
+    # 这次调用在 Line 的哪一站（没有站就空着）：只用来按内核配置 models.stations 挑模型。
+    station: str = ""
 
     @property
     def codex_home(self) -> Path:
@@ -757,7 +797,7 @@ def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float,
         str(claude_binary()),
         "-p", prompt,
         "--output-format", "stream-json", "--verbose",
-        "--model", MODELS[inst.role],
+        "--model", model_for(inst.role, inst.station),
         "--max-budget-usd", usd_arg(max_budget_usd),
         "--permission-mode", "dontAsk",
         "--allowedTools", TOOLS_BY_ROLE.get(inst.role, ALLOWED_TOOLS),

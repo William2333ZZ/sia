@@ -11,6 +11,7 @@
     sia --home <SIA 主目录> rollback <版本号>   把运行版本退回到任一旧版本（旧版本都保留）
     sia --home <SIA 主目录> claude-login       用户本人运行一次：Claude 实例的专用长期登录（令牌不显示，直接存进内核）
     sia --home <SIA 主目录> switch-kernel <版本>  换内核：新开工的用新内核，正在做的照旧做完（--back 回到上一份）
+    sia --home <SIA 主目录> switch-sia <提交或标签>  把 SIA 可改的部分换成该提交里的版本（--back 回到上一版）
     sia --home <SIA 主目录> publish            把还没发布到 GitHub 的（PR、合并、关闭、退回记录）马上发出去
     sia --home <SIA 主目录> keeper report      看护 Agent 提议过什么、和你实际做的对照、花的用量（ADR-0026）
     sia --home <SIA 主目录> keeper read <编号>  把看护 Agent 上交的一件事记为看过（all 是全部）
@@ -34,6 +35,7 @@ import argparse
 import os
 
 from kernel import claude_login, desks, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
+from kernel import sia_switch
 from kernel.supervisor import Kernel
 
 
@@ -114,6 +116,10 @@ def main(argv: list[str]) -> int:
     sk.add_argument("--back", action="store_true", help="回到上一份内核")
     sk.add_argument("--good", action="store_true", help="回到看护程序记下的最近一份好的内核")
     sk.add_argument("--repo", help="从哪个 git 仓库取内核（第一次之后记住）")
+    ss = sub.add_parser("switch-sia", help="把 SIA 可改的那部分换成指定提交里的版本（有 Run 在进行时拒绝）")
+    ss.add_argument("version", nargs="?", help="提交或标签")
+    ss.add_argument("--back", action="store_true", help="回到换之前的那一版")
+    ss.add_argument("--repo", help="从哪个 git 仓库取（不写就用内核仓库）")
     for name, text_help in (("answer", "回答"), ("accept", "说明（可以不写）"), ("reject", "不批准的原因")):
         sp = sub.add_parser(name)
         sp.add_argument("number", type=int, help="待办的项号（sia inbox 里的）")
@@ -148,6 +154,8 @@ def main(argv: list[str]) -> int:
         code, report = claude_login.run(kernel.kernel_dir, str(launcher.claude_binary()), env)
     elif args.cmd == "switch-kernel":
         code, report = kernels.switch(kernel, args.version, args.back, args.repo, good=args.good)
+    elif args.cmd == "switch-sia":
+        code, report = sia_switch.command(kernel, args.version, args.back, args.repo)
     elif args.cmd in ("kernel-pending", "reopen-kernel-line"):
         code, report = kernel_flow.command(kernel, args.cmd, None, None, "")
     elif args.cmd in ("approve-kernel", "reject-kernel"):
