@@ -494,6 +494,53 @@ class MergedButNotRecorded(Case):
         self.assertTrue(a["kernel_line"]["merged"])
 
 
+class DiedOnTheWayToApproval(Case):
+    """The process driving the Run died after the work segment was recorded as succeeded and before the Run
+    paused to wait for approval. The candidate had already been handed to "waiting for approval"."""
+
+    def died(self, phase: str) -> None:
+        self.start({"tests/added/test_added.py": ADDED}, line={"publish": False})
+        self.serve()
+        f = self.home.kernel / "state" / "attempts" / "a-0001.json"
+        a = json.loads(f.read_text())
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), a["reason"])
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        # On disk until the pause: the work segment's status and its owner's pid.
+        a.update(status="succeeded", phase=phase, supervisor_pid=gone.pid)
+        if phase == "kernel_verify":  # drive() saved only these before the process died in _verify
+            a["kernel_line"] = {key: a["kernel_line"][key] for key in ("approver", "base")}
+        f.write_text(json.dumps(a, ensure_ascii=False))
+
+    def test_died_while_freezing_then_resume_hands_the_same_candidate_in_once_and_waits_for_approval(self):
+        self.died("kernel_verify")
+        r = self.home.sia("resume", "1", timeout=300)
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), r.stdout)
+        fp = a["kernel_line"]["fingerprint"]
+        self.assertEqual([(p["run"], p["fingerprint"]) for p in self.waiting()], [("a-0001", fp)])
+        # The tree was handed in before the process died: it uses one of the day's slots (per_day), not two.
+        submitted = [(rec["run"], rec["fingerprint"]) for rec in kernel_approval.records(
+            kernel_approval.state_dir(self.home.kernel)) if rec["kind"] == "submitted"]
+        self.assertEqual(submitted, [("a-0001", fp)])
+
+    def test_died_while_freezing_then_abandon_ends_it_and_withdraws_the_candidate(self):
+        self.died("kernel_verify")
+        r = self.home.sia("abandon", "1")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.run_()["status"], "abandoned")
+        self.serve()
+        self.assertNotIn("a-0001", [p["run"] for p in self.waiting()])
+
+    def test_died_after_handing_in_the_candidate_then_resume_brings_it_back_to_waiting_for_approval(self):
+        self.died("kernel_waiting")
+        r = self.home.sia("resume", "1", timeout=300)
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), r.stdout)
+        fp = a["kernel_line"]["fingerprint"]
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12]).returncode, 0)
+
+
 class OffByDefault(Case):
     def test_without_the_switch_a_labelled_item_is_an_ordinary_run(self):
         self.start({"sia/extra.py": "X = 1\n"}, line=None)
