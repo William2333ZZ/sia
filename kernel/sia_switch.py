@@ -12,7 +12,6 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 from kernel import filelock, kernels, ownership, publish, supervisor as sv, version_flow
@@ -38,23 +37,17 @@ def _fetch(repo: Path, ref: str, dest: Path) -> str:
     top = set(_git(repo, "ls-tree", "--name-only", sha).split("\n"))
     if "sia" not in top or _git(repo, "cat-file", "-t", f"{sha}:sia") != "tree":
         raise sv.Refused(f"{REFUSED}提交 {sha[:8]} 里没有 sia/ 目录，没有可换的 SIA。")
-    paths = [rel for rel in ownership.SEED_PATHS if _git(repo, "ls-tree", "--name-only", sha, rel)]
+    # SIA 可改的那部分 = 提交里不归内核管的全部文件。只取 SEED_PATHS 不够：SIA 换过版之后自己又添了文件
+    # （docs/goal.md 等），它自带的检查要读它们。
+    listed = _git(repo, "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", sha).split("\n")
+    paths = [rel for rel in listed if rel and not ownership.is_kernel(rel)
+             and not any(ownership.is_noise(part) for part in rel.split("/"))]
     archive = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", sha, "--", *paths], capture_output=True)
     if archive.returncode != 0:
         raise sv.Refused(f"{REFUSED}取不出 {ref}：{archive.stderr.decode(errors='replace')[:200]}")
-    raw = Path(tempfile.mkdtemp(prefix="sia-switch-raw-"))
-    try:
-        subprocess.run(["tar", "-x", "-C", str(raw)], input=archive.stdout, check=True)
-        ignore = shutil.ignore_patterns(*ownership.NOISE)
-        for rel in paths:
-            src = raw / rel
-            if src.is_dir():
-                shutil.copytree(src, dest / rel, ignore=ignore)
-            elif src.is_file():
-                (dest / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dest / rel)
-    finally:
-        shutil.rmtree(raw, ignore_errors=True)
+    done = subprocess.run(["tar", "-x", "-C", str(dest)], input=archive.stdout, capture_output=True)
+    if done.returncode != 0:
+        raise sv.Refused(f"{REFUSED}解不开 {ref}：{done.stderr.decode(errors='replace')[:200]}")
     return sha
 
 
