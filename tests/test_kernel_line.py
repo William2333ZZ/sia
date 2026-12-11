@@ -651,7 +651,7 @@ class TheRealLists(unittest.TestCase):
         "docs/research/claude-code-measurements.md", "docs/research/codex-measurements.md",
         "docs/research/kernel-line-design.md", "docs/research/lauren-tan-engineering-philosophy.md",
         "docs/research/plan-usage-measurements.md",
-        "kernel/query.py",
+        "kernel/query.py", "kernel/sia_switch.py",
     )
 
     def test_every_existing_kernel_file_but_the_listed_ones_is_closed(self):
