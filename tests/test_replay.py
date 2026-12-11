@@ -19,7 +19,6 @@ from tests.test_gates import FAILS
 from tests.test_parallel import impl_writes, reviewer_note
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-setUpModule = test_picking.setUpModule  # 选活要用的那份带 order.py 的代码
 
 # 逐条对照的字段。别的（时间、花费、说明文字、代码目录）每次都不一样，或不是这里要守的。
 FIELDS = ("issue", "item", "slot", "programs", "action", "status", "phase", "op", "ok", "program", "gate", "label",

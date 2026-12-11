@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 import time
@@ -22,13 +23,15 @@ from kernel.limits import ConfigError
 from tests.test_orchestration import LIMITS, REPO
 from tests.test_parallel import Home as ParallelHome, impl_writes
 
-CODE: Path  # 带着 order.py 的 sia/（setUpModule 里拼出来）
+CODE: Path  # sia/ with order.py; the classes that use it build it in setUpClass with with_code
 
 
-def setUpModule() -> None:
+def with_code(cls) -> None:
+    """Build the sia/ with order.py into CODE for this class; it goes when the class is done. A class fixture, not a
+    module one, so bin/test can spread the classes of a module over its workers."""
     global CODE
     root = Path(tempfile.mkdtemp(prefix="sia-picking-code-"))
-    unittest.addModuleCleanup(shutil.rmtree, root, ignore_errors=True)
+    cls.addClassCleanup(shutil.rmtree, root, ignore_errors=True)
     CODE = root / "sia"
     shutil.copytree(REPO / "sia", CODE, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(REPO / "tests" / "fixtures" / "order_checker" / "order.py", CODE / "order.py")
@@ -90,6 +93,11 @@ class Home(ParallelHome):
 
 
 class Case(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        with_code(cls)
+
     def setUp(self) -> None:
         self.home = Home()
         self.addCleanup(self.home.cleanup)
@@ -565,6 +573,7 @@ class AfterTheRehearsal(Case):
 OWNER, GOAL_REPO = "william", "william/sia-goal"
 FIVE = {"planning/open-items.md", "planning/in-progress.md", "planning/recent-runs.md", "planning/followups.md",
         "planning/carry-over.md"}
+READ_AT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")  # when the Kernel read the goal repository
 
 
 def planning(a: dict) -> Path:
@@ -668,12 +677,66 @@ class GoalRepo(Case):
 
         a = self.home.picking_runs()[0]
         self.assertEqual(a["status"], "succeeded")
-        self.assertIn("没能读到", (planning(a) / "goal.md").read_text())
+        goal = (planning(a) / "goal.md").read_text()
+        self.assertIn("没能读到", goal)
+        self.assertTrue(goal.startswith("# 主人定的目标"), "never read there before: no earlier copy to hand over")
+        self.assertNotRegex(goal, READ_AT)
         self.assertEqual(g.list_issues(), [], "a public repository gets neither the question nor the plan")
         self.assertEqual(len(self.home.inbox()), 1, "the question still reaches the decision-maker")
         status = self.status()
         self.assertIn("目标仓库", status)
         self.assertIn("公开", status)
+
+    def test_a_round_that_cannot_read_the_goal_repo_gets_what_was_last_read_there_marked_as_such(self):
+        """GitHub blips (an EOF through the proxy) several times an hour. Without the owner's goal and words a round
+        falls back to the older goal and may pick work the owner no longer wants, so it gets the last ones read."""
+        g = self.goal()
+        mine = g.create_issue("先别做控制台", "等它自己跑稳了再说。", labels=("from-owner",))
+        self.home.setup_picking(picker(result={"note": "现在没有值得做的事"}),
+                                {"goal_repo": GOAL_REPO, "max_empty_rounds": 1})
+
+        def round_(blip: bool) -> tuple[str, str]:
+            if blip:  # only the round's two reads for its materials fail; later reads there work again
+                g.fail_next("read_file", 1)
+                g.fail_next("list_issues", 1)
+            if self.home.picking_runs():
+                self.home.sia("unpause")
+                time.sleep(1.1)
+            self.serve()
+            a = self.home.picking_runs()[-1]
+            return (planning(a) / "goal.md").read_text(), (planning(a) / "owner.md").read_text()
+
+        def marked(text: str) -> str:
+            """The note on top saying this round's read failed; returns when the copy below it was read."""
+            top = text.split("\n\n")[0]
+            self.assertIn("没能读到", top)
+            self.assertRegex(top, READ_AT)
+            return READ_AT.search(top).group()
+
+        goal, owner = round_(blip=False)
+        self.assertIn("先让 SIA 自己一直跑。", goal)
+        self.assertNotRegex(goal, READ_AT)
+
+        goal, owner = round_(blip=True)
+        first_read = marked(goal)
+        self.assertIn("# 工厂的目标\n\n先让 SIA 自己一直跑。", goal)
+        marked(owner)
+        self.assertIn("先别做控制台", owner)
+
+        g.put_file("GOAL.md", "# 工厂的目标\n\n先把选活做稳。")
+        g.comment(mine, "控制台可以开始做了。")
+        goal, owner = round_(blip=False)
+        self.assertTrue(goal.startswith("# 主人定的目标"), goal)
+        self.assertIn("先把选活做稳。", goal)
+        self.assertIn("控制台可以开始做了。", owner)
+
+        goal, owner = round_(blip=True)  # the read in between replaced the copy
+        self.assertGreater(marked(goal), first_read)
+        self.assertIn("先把选活做稳。", goal)
+        self.assertNotIn("先让 SIA 自己一直跑。", goal)
+        self.assertIn("控制台可以开始做了。", owner)
+        self.assertEqual(len(self.home.picking_runs()), 4)
+        self.assertTrue(all(a["status"] == "succeeded" for a in self.home.picking_runs()))
 
     def test_without_a_goal_repo_a_rounds_record_is_what_it_was_before(self):
         notes = {"needs_decision": [{"question": "先做哪个？", "options": ["甲", "乙"]}]}

@@ -30,7 +30,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import core_review, filelock, kernel_approval, kernel_line, kernel_summary, kernels, launcher, publish, zone_copy
+from kernel import (core_review, filelock, kernel_approval, kernel_line, kernel_summary, kernels, launcher, publish,
+                    survivors, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -1158,6 +1159,8 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
         (ws / "mix" / rel).unlink()
     _copy(cand, box / "new")
     env, env_in_box = _check_env(ws), box_env(box)
+    if quiet := os.environ.get(survivors.QUIET_PASSES_ENV):  # tests only; the box keeps its bare environment
+        env[survivors.QUIET_PASSES_ENV] = quiet
     # 不少现有的检查要“正在跑的 Kernel 是一个 git 仓库”（kernels._store_running）；光是一份拷贝，它们在哪一份 Kernel 上都过不了
     for name in ("old", "mix"):
         for argv in (("init", "-q", "-b", "master"), ("add", "-A"),
