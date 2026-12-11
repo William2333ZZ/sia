@@ -536,12 +536,16 @@ def _one_at_a_time(k, host: str):
     yield False
 
 
-def remote_run(k, a: dict, check: RemoteCheck, tree: Path) -> RemoteResult:
-    """把 tree 送过去跑一次。出什么意外都落到“没验证”，不往外抛。"""
+def remote_run(k, a: dict, check: RemoteCheck, tree: Path, reuse: bool = False) -> RemoteResult:
+    """把 tree 送过去跑一次。出什么意外都落到“没验证”，不往外抛。reuse：同一棵树、同一条配置过过的不再跑。"""
     began = time.monotonic()
     with tempfile.TemporaryFile() as packed:
         fingerprint = pack(tree, packed)
         size = packed.tell()
+        if reuse and f"{check.key}:{fingerprint}" in _remembered(k)["passed"]:
+            k.record.event("remote_check", a["id"], check=check.name, result=PASSED, tree=fingerprint[:12], seconds=0,
+                           why="这棵树以前过过")
+            return RemoteResult(PASSED, "", "", fingerprint)
         packed.seek(0)
         with _one_at_a_time(k, check.host) as turn:
             got = _over_ssh(k, check, packed, size) if turn else RemoteResult("stopped")
@@ -551,6 +555,47 @@ def remote_run(k, a: dict, check: RemoteCheck, tree: Path) -> RemoteResult:
     if result.kind != "stopped":
         _remember(k, check, result)
     return result
+
+
+@dataclass(frozen=True)
+class Required:
+    """必跑的远程检查跑完的结局。kind：PASSED（都过了，或没验证但配置说放行）/ FAILED / UNVERIFIED（停住）/ "stopped"。"""
+    kind: str
+    name: str = ""
+    why: str = ""
+    log: str = ""
+    notes: tuple[str, ...] = ()  # 每条一句，写进 PR 说明
+
+
+KERNEL_LINE = "kernel-line"
+
+
+def run_required(k, a: dict, who: str, tree: Path) -> Required:
+    """对要合并的那棵树跑 who（项目名，或 KERNEL_LINE）必跑的远程检查；一条没配就是过。
+    必跑的那一条写错了，当“没验证”：不能因为写错一个字就变成不查。"""
+    from kernel import workflow_host
+    raw = workflow_host._raw_config(k)
+    good, bad = remote_checks(raw)
+    notes = []
+    for name, why in sorted(bad.items()):
+        one = (raw.get("remote_checks") or {}).get(name) if isinstance(raw.get("remote_checks"), dict) else None
+        if isinstance(one, dict) and one.get("required_for") and _names(one["required_for"], who):
+            if one.get("unreachable") != "allow":
+                return Required(UNVERIFIED, name, f"内核配置 remote_checks.{name} 写错了：{why}")
+            notes.append(f"远程检查 {name}：没验证（配置写错了）")
+    for name in sorted(good):
+        check = good[name]
+        if who not in check.required_for:
+            continue
+        r = remote_run(k, a, check, tree, reuse=True)
+        if r.kind in ("stopped", FAILED) or (r.kind == UNVERIFIED and check.block):
+            return Required(r.kind, name, r.why, r.log)
+        notes.append(f"远程检查 {name}：{r.kind}" + (f"（{r.why}）" if r.why else "") + f"，树 {r.tree[:12]}")
+    return Required(PASSED, notes=tuple(notes))
+
+
+def _names(required_for, who: str) -> bool:
+    return who in required_for if isinstance(required_for, list) else True
 
 
 def _over_ssh(k, check: RemoteCheck, packed, size: int) -> RemoteResult:
@@ -712,12 +757,16 @@ def _remember(k, check: RemoteCheck, result: RemoteResult) -> None:
 
 def remote_status(k) -> str:
     """`sia status` 里的几行；没配 remote_checks 就是空串。"""
-    from kernel import workflow_host
+    from kernel import projects, workflow_host
     raw = workflow_host._raw_config(k)
     good, bad = remote_checks(raw)
     lines = [f"内核配置 remote_checks.{name} 写错了，这一条没有用：{why}。" for name, why in sorted(bad.items())]
     last = _remembered(k)["last"] if good else {}
+    known = {KERNEL_LINE, *projects.registered(k)} if any(c.required_for for c in good.values()) else set()
     for name in sorted(good):
+        for who in good[name].required_for:
+            if who not in known:
+                lines.append(f"内核配置 remote_checks.{name} 的 required_for 里写了没登记过的项目 {who}。")
         x = last.get(name)
         if x:
             lines.append(f"远程检查 {name}：最近一次（{x['at']}，树 {x['tree']}）{x['result']}"

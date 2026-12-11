@@ -1250,6 +1250,8 @@ def holding(k, a: dict) -> bool:
     line, st = a.get("kernel_line", {}), _settings(k)
     if gate_state(k)["closed"]:
         return True  # 关着闸：批没批都不往下走，等人开
+    if line.get("remote_retry_at", 0) > time.time():
+        return True  # 必跑的远程检查刚才没得出结果：隔一会儿再试
     last = kernel_approval.verdict_for(state_dir(k), a["id"], line.get("fingerprint", ""))
     if last is None:
         return not (st.approver == "checks" and kernel_approval.auto_verdict(_evidence(k, line))[0])
@@ -1339,6 +1341,9 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
         line.update(evidence={**line.get("evidence", {}), **found["evidence"]}, counts=found["counts"], checked=fp)
         k._save(a)
         kernel_approval.note_checks(d, a["id"], fp, line["evidence"], found["counts"])
+    held = _remote_gate(k, a, sv, cand)
+    if held is not None:
+        return held
     with filelock.hold(kernels.store(k).parent / "kernels.lock"):
         current = kernels.current(k)
         if current != line["base"]:
@@ -1391,6 +1396,31 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
     k.record.event("kernel_switched", a["id"], kernel=kid, previous=current, mode="kernel_line",
                    fingerprint=fp[:12], approved_by=verdict.by)
     return _installed(k, a, sv)
+
+
+REMOTE_RETRY_SECONDS = 600
+
+
+def _remote_gate(k, a: dict, sv, cand: Path):
+    """必跑的远程检查（ADR-0030）：过了（或没配）给 None，接着往下走；否则给这次 Run 的结局。
+    没验证不算没过：批准照旧留着，过一会儿派活循环自己再试。"""
+    from kernel import candidate_checks as cc
+    line = a["kernel_line"]
+    if line.get("merged"):
+        return None  # 已经合并了，只差换上：再查也拦不住什么
+    far = cc.run_required(k, a, cc.KERNEL_LINE, cand)
+    if far.kind == cc.FAILED:
+        return _reject(k, a, sv, f"远程检查 {far.name} 没过：{far.why}。程序最后的输出：\n{cc.quoted(far.log[-900:])}")
+    if far.kind == "stopped":
+        return _pause(k, a, sv, "stopped", sv.STOPPED_REASON)
+    if far.kind == cc.UNVERIFIED:
+        line["remote_retry_at"] = time.time() + REMOTE_RETRY_SECONDS
+        return _pause(k, a, sv, "waiting", f"候选 Kernel 已经批准，但没验证：远程检查 {far.name} 没有得出结果——{far.why}。"
+                                           "没有合并，批准照旧算数；过一会儿会自己再试")
+    if far.notes:
+        line["remote_notes"] = list(far.notes)
+        k._save(a)
+    return None
 
 
 def _was_current(k, kid: str) -> bool:
@@ -1538,7 +1568,7 @@ def _merge_pr(k, a: dict, st: Settings, base: Path, cand: Path, note: str) -> No
         return
     line["head"] = head
     gh.merge_pr(line["pr"], line["head"], f"Kernel Line：{_title(a)}（{a['id']}）",
-                f"批准：{note}\n候选指纹：{line['fingerprint']}")
+                f"批准：{note}\n候选指纹：{line['fingerprint']}" + "".join(f"\n{x}" for x in line.get("remote_notes") or []))
     line["merged"] = True
     k._save(a)
     k.record.event("kernel_pr_merged", a["id"], pr=line["pr"])
