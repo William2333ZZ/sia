@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import gates, keeper, launcher, limits, resuming, supervisor, workflow_host
+from kernel import gates, keeper, launcher, limits, resuming, runs, workflow_host
 from kernel.supervisor import Kernel
 from tests import test_picking
 from tests.test_gates import FAILS, Case as GatesCase
@@ -320,7 +320,7 @@ class Resume(Case):
         self.assertEqual(seen.resumable, (), "停下的 Run 不算可看的事，不为它起实例")
 
     def test_a_run_the_decision_maker_stopped_is_left_alone(self):
-        self.assertTrue(supervisor.STOPPED_REASON.startswith(keeper.HUMAN_STOP))
+        self.assertTrue(runs.STOPPED_REASON.startswith(keeper.HUMAN_STOP))
         for how in ("stop", "ctrl_c"):
             with self.subTest(how):
                 self.setUp()

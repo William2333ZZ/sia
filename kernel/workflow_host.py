@@ -34,7 +34,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from kernel import decision, desks, filelock, github_channel, launcher, ownership, zone_copy
+from kernel import decision, desks, filelock, github_channel, launcher, ownership, runs, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -536,7 +536,7 @@ def _landscape(desk: desks.Desk, source: str | None, exclude: int | None = None)
     except ConfigError as e:
         return running + f"\n\n当前未关闭的工作项：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）", {}
     items = desk.items.load()
-    busy = desks.on(desk, [o for o in k._attempts() if unfinished(o)])
+    busy = desks.on(desk, [o for o in k.runs.all() if unfinished(o)])
 
     def state(i: dict) -> str:
         if i["state"] != "open":
@@ -562,7 +562,7 @@ def _runs_in_progress(k) -> str:
     """进行中的 Run（还没结束的）各在做哪张工作项：分诊 Agent 说它看不到这份清单。只取内核自己的记录。"""
     from kernel.records import STATUS_PLAIN
     lines = ["进行中的 Run（还没结束的，内核记录）："]
-    for o in [o for o in k._attempts() if unfinished(o)][:40]:
+    for o in [o for o in k.runs.all() if unfinished(o)][:40]:
         item = desks.order_of(o)
         what = (f"做工作项 {desks.show(o)}「{brief(item.get('title', ''), 80)}」" if item
                 else "自己选活" if o.get("kind") == "picking" else f"需求「{brief(o.get('request', ''), 80)}」")
@@ -575,7 +575,7 @@ def _sources_text(desk: desks.Desk, n: int) -> str:
     """被问的那张单的来源 Run 和前提（blocked_by）各自的状态。真实提问里常见"前提没换上、这张单被提前派了"，
     没有这一项分诊 Agent 答不出（docs/research/triage-bench-questions.md）。"""
     k = desk.k
-    runs = k._attempts()
+    runs = k.runs.all()
     by_id = {o["id"]: o for o in runs}
     source = filed_by(k, desk.name).get(n) or desk.items.get(n).get("source")
     src = by_id.get(source) if source else None
@@ -722,7 +722,7 @@ def _once(k, a: dict, name: str, fn):
     memo = _ctx(a)["op_memo"]["done"]
     if name not in memo:
         memo[name] = fn()
-        k._save(a)
+        k.runs.save(a)
     return memo[name]
 
 
@@ -893,7 +893,7 @@ def _op_suggest_label(k, a, op):
         key = _key(a, "label")
         source = filed_by(k, desk.name).get(n) or desk.items.get(n).get("source")
         mine = source == a["id"]
-        src = next((o for o in k._attempts() if o["id"] == source), None)
+        src = next((o for o in k.runs.all() if o["id"] == source), None)
         from kernel import keeper, triage
         landscape, open_items = _landscape(desk, source, n)
         touched = kernel_paths(note)
@@ -1020,7 +1020,7 @@ def _op_remote_check(k, a, op):
     if asked >= candidate_checks.REMOTE_ASKS:
         raise OpError(f"这次 Run 已经跑了 {asked} 次远程检查，最多 {candidate_checks.REMOTE_ASKS} 次")
     a["remote_checks_asked"] = asked + 1
-    k._save(a)
+    k.runs.save(a)
     skip = projects.is_own if a.get("kind") == projects.KIND else ownership.is_noise
     with tempfile.TemporaryDirectory(prefix="sia-remote-") as tmp:
         try:
@@ -1305,7 +1305,7 @@ def duplicate_of(k, a: dict) -> dict | None:
     at = desks.where(a)
     if at is None:
         return None
-    return next((o for o in k._attempts() if o["id"] != a["id"] and desks.where(o) == at
+    return next((o for o in k.runs.all() if o["id"] != a["id"] and desks.where(o) == at
                  and o["number"] < a["number"] and unfinished(o)), None)
 
 
@@ -1342,7 +1342,7 @@ def source_state(k, n: int, rec: dict, filed: dict | None = None) -> tuple[str, 
     if not src:
         return "none", None
     try:
-        a = k._attempt(src)
+        a = k.runs.get(src)
     except Exception:
         return "none", None
     if a["status"] == "succeeded" and a.get("phase", "done") == "done":
@@ -1496,15 +1496,15 @@ def todo_text(desk: desks.Desk) -> str:
 
 
 def serve(k) -> tuple[int, str]:
-    from kernel import project_queues, supervisor as S  # 避免循环导入
+    from kernel import project_queues  # 避免循环导入
     try:
         cfg, adapter = k._config()
         desk, dm = desks.sia(k), decision_maker(k)
         _ = desk.gh  # 配置写错了在这里就拒绝
         k._lock()
-    except (ConfigError, S.Refused) as e:
+    except (ConfigError, runs.Refused) as e:
         k.record.event("start_refused", None, request="持续运行", reason=str(e))
-        return S.EXIT_REFUSED, str(e)
+        return runs.EXIT_REFUSED, str(e)
     done, failed = [], []
     k.record.event("serve_started", None)
     while True:
@@ -1512,22 +1512,22 @@ def serve(k) -> tuple[int, str]:
         catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作，补成为止（ADR-0021）；项目的在 look 里补
         try:
             k._preflight(cfg)
-        except S.Refused as e:
-            return S.EXIT_REFUSED, str(e)
+        except runs.Refused as e:
+            return runs.EXIT_REFUSED, str(e)
         try:
-            taken = {d.name: desks.on(d, [a for a in k._attempts() if unfinished(a)]) for d in others}
+            taken = {d.name: desks.on(d, [a for a in k.runs.all() if unfinished(a)]) for d in others}
             item = take_next(desk) or next(
                 (x for d in others if (x := project_queues.look(d, taken[d.name])[0]) is not None), None)
         except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）
             so_far = ([("这一轮完成：" + names(done))] if done else []) + \
                      ([("这一轮没做成：" + names(failed))] if failed else [])
-            return S.EXIT_PAUSED, "\n".join([github_down(k, e), *so_far])
+            return runs.EXIT_PAUSED, "\n".join([github_down(k, e), *so_far])
         if item is None:
             break
         picked = desks.of_run(k, {"order": item} if "desk" in item else {})
         k.record.event("work_picked", None, **picked.ref(item["number"]))
         code, text = k._start(f"{picked.show(item['number'])} {item['title']}", cfg, adapter, item)
-        a = k._attempts()[-1]
+        a = k.runs.all()[-1]
         text += settle_item(k, a, text)
         if a["status"] == "succeeded":
             done.append(desks.where(a))
@@ -1540,7 +1540,7 @@ def serve(k) -> tuple[int, str]:
                 why = "\n".join(gates.text(g) for g in closed.values())
                 dm.report(why)
                 k.record.event("dispatch_paused", None, program=next(iter(closed)), gate="failures")
-                return S.EXIT_PAUSED, text + "\n\n" + why
+                return runs.EXIT_PAUSED, text + "\n\n" + why
         else:
             return code, text
     lines = ["没有可做的已批准工作了。SIA 停下，等待决定方批准新的工作（`sia approve <编号>`）。"]
@@ -1551,4 +1551,4 @@ def serve(k) -> tuple[int, str]:
     report = "\n".join(lines)
     dm.report(report)
     k.record.event("idle", None, **settled(done, failed))
-    return S.EXIT_OK, report
+    return runs.EXIT_OK, report

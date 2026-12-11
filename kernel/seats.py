@@ -71,14 +71,14 @@ def claim(k, attempt_id: str) -> bool:
     if token is None:
         return True
     with filelock.hold(_lock(k)):
-        a = k._attempt(attempt_id)
+        a = k.runs.get(attempt_id)
         holder = a.get("seat_holder") or {}
         late = not _alive(holder.get("dispatcher")) and time.time() - holder.get("at", 0) >= TAKEOVER_SECONDS
         if holder.get("token") != token or late:
             k.record.event("seat_lost", attempt_id, slot=a.get("slot"))
             return False
         holder["worker"] = _me()
-        k._save(a)
+        k.runs.save(a)
     return True
 
 
@@ -142,7 +142,7 @@ class Counted:
             return False
         if not closed:
             return True
-        busy = {a["slot"] for a in self.k._attempts() if "slot" in a
+        busy = {a["slot"] for a in self.k.runs.all() if "slot" in a
                 and (a["status"] == "running" or a["id"] in self.live)}
         usable, _ = gates.blocked_slots(self.team, busy, self.cfg.parallel_attempts, closed)
         return bool(usable)
@@ -162,7 +162,7 @@ class Assigned:
 
     def __init__(self, k, cfg, team, live) -> None:
         self.k, self.team, self.live = k, team, set(live)
-        holding = [a for a in k._attempts() if occupied(a, live)]
+        holding = [a for a in k.runs.all() if occupied(a, live)]
         self.runs = {a["id"] for a in holding}
         self.taken = {a["slot"] for a in holding if "slot" in a}
         self.left = cfg.parallel_attempts - len(holding)  # 刚换成按席位派、或刚改小时，在跑的可能比席位还多
@@ -197,7 +197,7 @@ class Assigned:
         """拿着锁再看一遍才坐：这一圈开头看过之后，前一个派活进程起的总控可能刚刚接手。"""
         token = uuid.uuid4().hex
         with filelock.hold(_lock(self.k)):
-            everyone = self.k._attempts()
+            everyone = self.k.runs.all()
             a = next(x for x in everyone if x["id"] == attempt_id)
             running_elsewhere = a["status"] == "running" and a.get("supervisor_pid") != os.getpid()
             if running_elsewhere or a["id"] in self.live or _promised(a):
@@ -209,7 +209,7 @@ class Assigned:
                 a["programs"] = self.team.programs_at(seat)
             a.update(slot=seat, seat_holder={"token": token, "dispatcher": _me(), "at": time.time(),
                                              "worker": None})
-            self.k._save(a)
+            self.k.runs.save(a)
         if fresh:
             self.k.record.event("programs_assigned", attempt_id, slot=seat, programs=a["programs"], notes=[])
         self.runs.add(attempt_id)
@@ -222,7 +222,7 @@ class Assigned:
 def strays(k, live: set[str]) -> dict[str, int]:
     """上一个派活进程起的、刚刚才接手的总控：{Run: 进程号}。新派活进程启动时还看不见它们，之后接管下来。"""
     out = {}
-    for a in k._attempts():
+    for a in k.runs.all():
         pid = claimed_by(a) if a["id"] not in live else None
         if pid is not None:
             out[a["id"]] = pid

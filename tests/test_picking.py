@@ -1045,7 +1045,7 @@ class OneIssuePerQuestion(Case):
         self.lose_the_first_reply("question")
         a1 = self.round(1)
         self.ask(k, a1)
-        k._save(a1)
+        k.runs.save(a1)
         a2 = self.round(2)
         self.ask(k, a2)
         self.assertEqual(len(self.filed()), 1, self.filed())
@@ -1054,14 +1054,14 @@ class OneIssuePerQuestion(Case):
     def test_a_crash_between_the_create_and_the_record_does_not_file_it_again(self):
         k = self.kernel()
         a1 = self.round(1)
-        real_save = k._save
+        real_save = k.runs.save
 
         def die(a):
             raise SystemExit("killed after the create returned, before the Run's state was written")
-        k._save = die
+        k.runs.save = die
         with self.assertRaises(SystemExit):
             self.ask(k, a1)
-        k._save = real_save
+        k.runs.save = real_save
         self.ask(k, self.round(1))  # resuming redoes the step from what is on disk
         self.assertEqual(len(self.filed()), 1, self.filed())
 
@@ -1086,7 +1086,7 @@ class OneIssuePerQuestion(Case):
         self.lose_the_first_reply("plan")
         a1 = self.round(1)
         picking._show_plan(k, a1)
-        k._save(a1)
+        k.runs.save(a1)
         a2 = self.round(2)
         picking._show_plan(k, a2)
         self.assertEqual(len(self.filed("plan")), 1, self.filed("plan"))

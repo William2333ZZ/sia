@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel import (core_review, filelock, kernel_approval, kernel_line, kernel_summary, kernels, launcher, publish,
-                    survivors, zone_copy)
+                    runs, survivors, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -324,21 +324,21 @@ def drive(k, a: dict, cfg, adapter) -> tuple[int, str]:
     from kernel import supervisor as sv
     if a.get("kernel_refused"):
         a["phase"] = "done"
-        k._finish(a, "failed", a["kernel_refused"] + "。")
-        return sv.EXIT_FAILED, attempt_text(a)
+        k.runs.end_segment(a, "failed", a["kernel_refused"] + "。")
+        return runs.EXIT_FAILED, attempt_text(a)
     if a.get("phase", "work") == "work":
         code, text = k._drive(a, cfg, adapter)
         if a["status"] != "succeeded":
             return code, text
         a["phase"] = "kernel_verify"
-        k._save(a)
+        k.runs.save(a)
     if a["phase"] == "kernel_verify":
         outcome = _verify(k, a, cfg, sv)
         if outcome is not None:
             return outcome
     if a["phase"] == "kernel_waiting":
         return _settle(k, a, sv)
-    return sv.EXIT_FAILED, attempt_text(a)
+    return runs.EXIT_FAILED, attempt_text(a)
 
 
 def _title(a: dict) -> str:
@@ -355,8 +355,8 @@ def _reject(k, a: dict, sv, why: str) -> tuple[int, str]:
     _close_pr(k, a, why)
     _remove(_candidate(k, a).parent)
     k.record.event("kernel_candidate_rejected", a["id"], reason=brief(why, 500), kernel=line.get("base"))
-    k._finish(a, "failed", f"{why.rstrip('。')}。所以没有换 Kernel，正在运行的仍是 {kernels.current(k)}。")
-    return sv.EXIT_FAILED, attempt_text(a)
+    k.runs.end_segment(a, "failed", f"{why.rstrip('。')}。所以没有换 Kernel，正在运行的仍是 {kernels.current(k)}。")
+    return runs.EXIT_FAILED, attempt_text(a)
 
 
 def _pause(k, a: dict, sv, status: str, reason: str, kind: str = "") -> tuple[int, str]:
@@ -364,8 +364,8 @@ def _pause(k, a: dict, sv, status: str, reason: str, kind: str = "") -> tuple[in
     派活进程等 GitHub 又答话了自己接着做（ADR-0033）。批准还是原来那一份，续做不会绕过它。"""
     if kind:
         a["stop_kind"] = kind
-    k._finish(a, status, reason)
-    return sv.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps(status)
+    k.runs.end_segment(a, status, reason)
+    return runs.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps(status)
 
 
 def _read_only(tree: Path) -> None:
@@ -455,8 +455,8 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
         _remove(cand.parent)
         a["phase"] = "done"
         k.record.event("no_candidate", a["id"], kernel=line["base"])
-        k._finish(a, "succeeded", a["reason"])
-        return sv.EXIT_OK, attempt_text(a) + f"\n实现区和正在运行的 Kernel 相比没有任何改动，所以没有候选；Kernel 仍是 {line['base']}。"
+        k.runs.end_segment(a, "succeeded", a["reason"])
+        return runs.EXIT_OK, attempt_text(a) + f"\n实现区和正在运行的 Kernel 相比没有任何改动，所以没有候选；Kernel 仍是 {line['base']}。"
     problems = _gate(k, base, cand)
     if problems:
         shown = "；".join(problems[:8]) + (f"；……还有 {len(problems) - 8} 条" if len(problems) > 8 else "")
@@ -489,7 +489,7 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
                            tier="core" if core else "open", bound=_bound(a) if core else None)
     line.update(fingerprint=fp, evidence=evidence)
     a["phase"] = "kernel_waiting"
-    k._save(a)
+    k.runs.save(a)
     k.record.event("kernel_candidate_submitted", a["id"], fingerprint=fp[:12], approver=st.approver, evidence=evidence)
     try:
         _open_pr(k, a, st, base, cand, summary)
@@ -602,7 +602,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     a["calls"].append({"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                        "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
                        **({"tokens": t} if (t := agents.call_tokens(program, stdout, result, k.gateway)) else {})})
-    k._save(a)
+    k.runs.save(a)
     k.record.event("call_finished", a["id"], role=core_review.ROLE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))
     answer = result.output if ending == "ok" and isinstance(result.output, str) else None
@@ -646,7 +646,7 @@ def _core_review(k, a: dict, cfg, sv, st: Settings, base: Path, cand: Path, fp: 
     k._clear_stop()
     k.catch_stop_signals()
     a.update(status="running", reason="", supervisor_pid=os.getpid())
-    k._save(a)
+    k.runs.save(a)
     start, spent = time.monotonic(), a["active_seconds"]
 
     def time_left() -> float:
@@ -656,7 +656,7 @@ def _core_review(k, a: dict, cfg, sv, st: Settings, base: Path, cand: Path, fp: 
         a["active_seconds"] = spent + time.monotonic() - start
         k._clear_stop()
         if kind == "stopped":
-            return _pause(k, a, sv, "stopped", sv.STOPPED_REASON)
+            return _pause(k, a, sv, "stopped", runs.STOPPED_REASON)
         return _pause(k, a, sv, "limit_reached", k._time_reason(cfg.limits))
 
     k.record.event("core_review_started", a["id"], fingerprint=fp[:12], files=core, program=name)
@@ -1296,7 +1296,7 @@ def holding(k, a: dict) -> bool:
 
 def interrupted(a: dict) -> bool:
     """A Kernel Line Run whose work segment is recorded as succeeded but that has not paused for approval yet.
-    If its process is gone, supervisor._recover pauses it the way it pauses a project Run; resuming re-runs
+    If its process is gone, k.runs.recover pauses it the way it pauses a project Run; resuming re-runs
     _verify or _settle, which both start over from what is on disk."""
     return a.get("kind") == KIND and a["status"] == "succeeded" and a.get("phase") in ("kernel_verify", "kernel_waiting")
 
@@ -1316,16 +1316,16 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
         k.record.event("kernel_switch_unfinished", a["id"], kernel=line["installed"])
         for key in ("installed", "replaced", "approved"):
             line.pop(key, None)
-        k._save(a)
+        k.runs.save(a)
     if line.get("installed"):
         # 换上过，之后又不是它了（看护程序退回的，或者人换走的）：这次 Run 到此为止，绝不把它再换上。
         kernel_approval.withdraw(d, a["id"])
         _remove(_candidate(k, a).parent)
         a["phase"] = "done"
         k.record.event("kernel_not_reinstalled", a["id"], kernel=line["installed"], current=kernels.current(k))
-        k._finish(a, "failed", f"这次改动换上过（{line['installed']}），之后被退回或换走了，现在运行的是 "
+        k.runs.end_segment(a, "failed", f"这次改动换上过（{line['installed']}），之后被退回或换走了，现在运行的是 "
                                f"{kernels.current(k)}。不会再自动换上它。")
-        return sv.EXIT_FAILED, attempt_text(a)
+        return runs.EXIT_FAILED, attempt_text(a)
     if fp in gate["banned"]:
         return _reject(k, a, sv, f"这个候选的指纹（{fp[:12]}）被看护程序退回过，被退回过的指纹不再换上")
     if gate["closed"]:
@@ -1361,7 +1361,7 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
     k._clear_stop()
     k.catch_stop_signals()
     a.update(status="running", reason="", supervisor_pid=os.getpid())
-    k._save(a)
+    k.runs.save(a)
     if line.get("checked") != fp:  # 这棵树已经查过（例如合并没成、续做）就不再查一遍
         start = time.monotonic()
         # 检查花的时间不算进每次 Run 的时长上限（那是管智能体的）：每一项检查自己有 checks_timeout_seconds 管着
@@ -1369,11 +1369,11 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
         line["checks_seconds"] = round(time.monotonic() - start, 1)
         k._clear_stop()
         if kind == "stopped":
-            return _pause(k, a, sv, "stopped", sv.STOPPED_REASON)
+            return _pause(k, a, sv, "stopped", runs.STOPPED_REASON)
         if failure:
             return _reject(k, a, sv, f"批准之后、换上之前的检查没过：{failure}")
         line.update(evidence={**line.get("evidence", {}), **found["evidence"]}, counts=found["counts"], checked=fp)
-        k._save(a)
+        k.runs.save(a)
         kernel_approval.note_checks(d, a["id"], fp, line["evidence"], found["counts"])
     held = _remote_gate(k, a, sv, cand)
     if held is not None:
@@ -1425,7 +1425,7 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
                 return _reject(k, a, sv, problem + "。" + close_line(k, MERGED_NOT_SWITCHED, kernel=kid, fingerprint=fp))
             return _reject(k, a, sv, problem + "，不换")
         line.update(installed=kid, replaced=current, approved=verdict.note)
-        k._save(a)  # 先记下要换成哪一份：下面换到一半进程没了，续做时认得出已经换上
+        k.runs.save(a)  # 先记下要换成哪一份：下面换到一半进程没了，续做时认得出已经换上
         state.update(previous=current, current=kid, pending=None, switched_at=time.time())
         kernels._save_state(k, state)
     k.record.event("kernel_switched", a["id"], kernel=kid, previous=current, mode="kernel_line",
@@ -1447,14 +1447,14 @@ def _remote_gate(k, a: dict, sv, cand: Path):
     if far.kind == cc.FAILED:
         return _reject(k, a, sv, f"远程检查 {far.name} 没过：{far.why}。程序最后的输出：\n{cc.quoted(far.log[-900:])}")
     if far.kind == "stopped":
-        return _pause(k, a, sv, "stopped", sv.STOPPED_REASON)
+        return _pause(k, a, sv, "stopped", runs.STOPPED_REASON)
     if far.kind == cc.UNVERIFIED:
         line["remote_retry_at"] = time.time() + REMOTE_RETRY_SECONDS
         return _pause(k, a, sv, "waiting", f"候选 Kernel 已经批准，但没验证：远程检查 {far.name} 没有得出结果——{far.why}。"
                                            "没有合并，批准照旧算数；过一会儿会自己再试")
     if far.notes:
         line["remote_notes"] = list(far.notes)
-        k._save(a)
+        k.runs.save(a)
     return None
 
 
@@ -1490,10 +1490,10 @@ def _installed(k, a: dict, sv) -> tuple[int, str]:
     late = line.get("not_reached") or []
     gap += (f"另有 {len(late)} 项和改动相关的测试没轮到跑（到了开新组的时限，事件 kernel_checks_not_reached 里有名单）。"
             if late else "")
-    k._finish(a, "succeeded", f"Kernel 改动已经批准并换上（{line['approved']}）：{line['replaced']} → {line['installed']}。{gap}"
+    k.runs.end_segment(a, "succeeded", f"Kernel 改动已经批准并换上（{line['approved']}）：{line['replaced']} → {line['installed']}。{gap}"
               "新开工的 Run 用新 Kernel，派活进程下一轮自己换过去；之后是试用期，出问题由看护程序换回上一份好的。"
               "手动回去：`sia switch-kernel --back`。")
-    return sv.EXIT_OK, attempt_text(a)
+    return runs.EXIT_OK, attempt_text(a)
 
 
 # ====================================================================== GitHub：kernel/<Run> 分支、对 master 的 PR
@@ -1572,7 +1572,7 @@ def _open_pr(k, a: dict, st: Settings, base: Path, cand: Path, summary: str) -> 
     else:
         gh.edit_pr(number, title, summary)
     line["pr"] = number
-    k._save(a)
+    k.runs.save(a)
     k.record.event("kernel_pr_opened", a["id"], pr=number, branch=branch)
 
 
@@ -1595,20 +1595,20 @@ def _merge_pr(k, a: dict, st: Settings, base: Path, cand: Path, note: str) -> No
         _open_pr(k, a, st, base, cand, _pending_summary(k, a))
     if not line.get("pr"):
         line["merged"] = True  # 连 PR 都不用开：base_branch 上已经是候选的内容
-        k._save(a)
+        k.runs.save(a)
         return
     head = _push_branch(k, a, st, base, cand, gh)  # master 这期间可能动过：重新对着它的头做一次
     if not head:
         # 上一次合并已经成了，只是没来得及记下进程就没了：master 上的内容就是候选，算合并过，接着换上。
         line["merged"] = True
-        k._save(a)
+        k.runs.save(a)
         k.record.event("kernel_pr_merged", a["id"], pr=line.get("pr"), already=True)
         return
     line["head"] = head
     gh.merge_pr(line["pr"], line["head"], f"Kernel Line：{_title(a)}（{a['id']}）",
                 f"批准：{note}\n候选指纹：{line['fingerprint']}" + "".join(f"\n{x}" for x in line.get("remote_notes") or []))
     line["merged"] = True
-    k._save(a)
+    k.runs.save(a)
     k.record.event("kernel_pr_merged", a["id"], pr=line["pr"])
 
 
@@ -1632,7 +1632,7 @@ def catch_up(k, dm) -> None:
     try:
         from kernel import workflow_host
         d = state_dir(k)
-        runs = {a["id"]: a for a in k._attempts() if a.get("kind") == KIND}
+        runs = {a["id"]: a for a in k.runs.all() if a.get("kind") == KIND}
         for p in kernel_approval.pending(d):
             a = runs.get(p["run"])
             if a is None or workflow_host.unfinished(a):
@@ -1684,7 +1684,7 @@ def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) ->
         for p in waiting:
             parts += ["", "=" * 60, p["summary"].rstrip()]
         return 0, "\n".join(parts)
-    a = next((x for x in k._attempts() if x["id"] == run), None)
+    a = next((x for x in k.runs.all() if x["id"] == run), None)
     if a is None or a.get("kind") != KIND or a.get("phase") != "kernel_waiting" or a["status"] != "waiting":
         return 2, f"没有记下：{run} 不是一个正在等批准的 Kernel 改动（`sia kernel-pending` 查看）。"
     if cmd == "reject-kernel" and not note.strip():

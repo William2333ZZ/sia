@@ -24,13 +24,14 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+from types import SimpleNamespace
 from decimal import Decimal
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from kernel import agents, decision, launcher, limits, supervisor, workflow_host  # noqa: E402
+from kernel import agents, decision, launcher, limits, runs, supervisor, workflow_host  # noqa: E402
 from kernel.github_channel import FakeGitHub, GhGitHub  # noqa: E402
 from kernel.records import Record  # noqa: E402
 from tests.test_orchestration import Home, implementer_ok  # noqa: E402
@@ -159,8 +160,9 @@ class StubKernel:
         self.kernel_dir = root
         self.record = Record(root)
         self.saved = 0
+        self.runs = SimpleNamespace(save=self.save)
 
-    def _save(self, a: dict) -> None:
+    def save(self, a: dict) -> None:
         self.saved += 1
 
 
@@ -299,11 +301,11 @@ class SkillCopyCheck(unittest.TestCase):
         with unittest.mock.patch.dict(launcher.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}):
             k = supervisor.Kernel(home)
             code, text = k.run("随便")
-            self.assertEqual(code, supervisor.EXIT_REFUSED)
+            self.assertEqual(code, runs.EXIT_REFUSED)
             self.assertIn("技能副本", text)
             self.assertIn("被改动过", text)
             code, text = k.resume()
-            self.assertEqual(code, supervisor.EXIT_REFUSED)
+            self.assertEqual(code, runs.EXIT_REFUSED)
             self.assertIn("技能副本", text)
         self.assertFalse((home / "work").exists())  # 什么都没开始
 

@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 from kernel import resuming
 from kernel.resuming import Now, Settings, decide
-from kernel.supervisor import STOPPED_REASON
+from kernel.runs import STOPPED_REASON
 from tests.test_gates import FAILS, Case as GatesCase
 from tests.test_parallel import impl_writes
 

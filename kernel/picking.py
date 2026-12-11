@@ -172,7 +172,7 @@ def gate(k, attempts: list[dict] | None = None) -> gates.Gate | None:
         return gates.Gate(KIND, "picking-config", problem.rstrip("。"), "改好内核配置后自动恢复", None, "自己选活")
     if not s.enabled:
         return None
-    kind, why = halt_reason(k, s, k._attempts() if attempts is None else attempts)
+    kind, why = halt_reason(k, s, k.runs.all() if attempts is None else attempts)
     if not kind:
         return None
     return gates.Gate(KIND, kind, why, "看过原因后用 `sia unpause` 让它接着选", None, "自己选活")
@@ -190,11 +190,11 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     """派活进程在"有空工位、这一轮没有可派的工作项"时来问：该选活就建好一次选活 Run 交回去（由它开总控进程）。
     taken：已有尝试在做（或停在半路）的工作项。
     elsewhere(项目名)：这个项目有自己的席位（ADR-0027）。它排着的单用不到 SIA 的工位，不挡选活。"""
-    from kernel.supervisor import PENDING
+    from kernel.runs import PENDING
     s, _ = settings(workflow_host._raw_config(k))
     if not s.enabled:
         return None
-    attempts = k._attempts()
+    attempts = k.runs.all()
     if any(a["status"] == "running" or a["status"] in PENDING for a in _rounds(attempts)):
         return None  # 上一次选活还没有结局（在跑、等决定方批准、停在半路）
     if gate(k, attempts) is not None:
@@ -215,13 +215,13 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     _note_open(k, unfinished)
     if len(unfinished) >= s.max_open_items:
         return None  # 选活提出的还有这么多张没结束（等批准、排队、在做）：先不选，降下来自己恢复；不是闸
-    a = k._new_attempt(REQUEST, cfg, None)
+    a = k.runs.create(REQUEST, cfg, None)
     a["kind"] = KIND
     a["picking"] = {}
     _write_materials(k, a, issues, attempts, approvals, dm, s.goal_repo)
     if s.goal_repo:
         _write_goal(k, a, s.goal_repo)
-    k._save(a)
+    k.runs.save(a)
     k.record.event("picking_started", a["id"], open_items=sum(1 for i in issues if i["state"] == "open"))
     return a
 
@@ -254,7 +254,7 @@ def _noted_open(k) -> list[int]:
 def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], approvals: dict, dm,
                      goal_repo: str) -> None:
     """选活实例读不到 GitHub，也读不到内核存储：把它要的记录写进它自己的区域。"""
-    from kernel.supervisor import PENDING
+    from kernel.runs import PENDING
     out = Path(a["workspace"]) / "review" / PLANNING_DIR
     out.mkdir(parents=True, exist_ok=True)
     doing = {x["item"]["number"]: x for x in attempts
@@ -578,7 +578,7 @@ def _op_intake(k, a: dict, op: dict):
     notes, p["notes_problem"] = once("notes", lambda: _read_notes(Path(a["workspace"]) / "review"))
     p["next_time"] = notes["next_time"]
     p["asks"] = [dict(n) for n in notes["asks"]]
-    asked = {(n["kind"], n["id"]): n for x in _rounds(k._attempts()) if x["id"] != a["id"]
+    asked = {(n["kind"], n["id"]): n for x in _rounds(k.runs.all()) if x["id"] != a["id"]
              for n in (x.get("picking") or {}).get("asks") or [] if not n.get("repeat")}
     for i, n in enumerate(p["asks"]):
         before = asked.get((n["kind"], n["id"]))
@@ -705,7 +705,7 @@ def catch_up(k, desk, dm) -> int:
     """派活进程每一轮来问：之前选活留在决定方待办里的草稿，答复了的照办（批准的锁定、派出去；不批准的关掉）。
     选活 Run 早已收尾，这里只改它记录里那一张的结局。返回办了几张。"""
     done = 0
-    for a in _rounds(k._attempts()):
+    for a in _rounds(k.runs.all()):
         p = a.get("picking") or {}
         if a["status"] not in FINISHED or not p.get("settled"):
             continue
@@ -736,7 +736,7 @@ def catch_up(k, desk, dm) -> int:
             changed = True
             done += 1
         if changed:
-            k._save(a)
+            k.runs.save(a)
     return done
 
 
@@ -749,7 +749,7 @@ def _approve(k, desk, a: dict, n: int, why: str, auto: bool, note: str = "", exp
 
 def _known_titles(k, gh, a: dict) -> dict[str, str]:
     """{标题: 它是哪一张}：现在开着的工作项，加上历次选活提过的（不管后来怎样）。"""
-    out = {r["title"]: f"之前选活提过的 #{n}" for n, r in _picked(k._attempts()).items() if r.get("title")}
+    out = {r["title"]: f"之前选活提过的 #{n}" for n, r in _picked(k.runs.all()).items() if r.get("title")}
     out.update({i["title"]: f"开着的工作项 #{i['number']}" for i in gh.list_issues() if i["state"] == "open"})
     return out
 
@@ -764,7 +764,7 @@ def _waiting_on(k, a: dict) -> tuple[list[str], list[str]]:
                  and isinstance(h.get("result"), dict) and WAITING_FIELD in h["result"]), None)
     if not isinstance(said, list):
         return [], ([str(said)[:80]] if said is not None else [])
-    runs = {o["id"]: o for o in k._attempts() if o["id"] != a["id"]}
+    runs = {o["id"]: o for o in k.runs.all() if o["id"] != a["id"]}
     live, not_live = [], []
     for x in said[:20]:
         x = str(x).strip()
@@ -1082,7 +1082,7 @@ def _show_plan(k, a: dict) -> None:
     desk = desks.goal(k, repo)
     body = (f"第 {a['number']} 次 Run（选活，{a['id']}）这一轮的结果（{now()}）：\n\n{_summary(a)}\n\n"
             "这张单由内核在每轮选活之后改写，只留最新一轮。想对下一步说什么，在下面留言；只有你的账号写的留言算数。\n")
-    _, recorded = _goal_records([x for x in k._attempts() if x["id"] != a["id"]], repo)
+    _, recorded = _goal_records([x for x in k.runs.all() if x["id"] != a["id"]], repo)
     issues, why = _goal_call(lambda: desk.gh.list_issues(state="all"))
     if why:
         n = recorded
@@ -1110,7 +1110,7 @@ def status_line(k) -> str:
     s, problem = settings(raw)
     if problem or not s.enabled:
         return ""  # 配置写错时那一句由派活闸写
-    attempts = k._attempts()
+    attempts = k.runs.all()
     if gate(k, attempts) is not None:
         head = ""  # 停着等人：那一句由派活闸写（kernel/gates.py），这里不重复
     elif raw.get("parallel_attempts", 1) == 1:

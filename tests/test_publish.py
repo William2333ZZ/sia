@@ -162,7 +162,7 @@ class PublishedAttempts(Case):
         self.assertEqual(self.home.sia("run", "加一条打招呼的命令").returncode, 0)
         self.home.configure(GOOD_IMPL)
         k = Kernel(str(self.home.path))
-        publish.installed(k, k._attempt("a-0001"), 2)
+        publish.installed(k, k.runs.get("a-0001"), 2)
         self.assertEqual(self.home.prs(), [])
         self.assert_live_is_version(2)
         self.assertIn("开始发布：SIA 运行版本第 2 版", self.home.git("log", "--format=%s", "sia-live"))

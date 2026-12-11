@@ -24,7 +24,7 @@ from typing import Mapping
 from kernel import agents, desks, kernel_flow, plan_usage, projects, workflow_host
 from kernel.limits import ConfigError
 
-# Every reason the Kernel writes for a person's stop starts with this (supervisor.STOPPED_REASON and the stop that
+# Every reason the Kernel writes for a person's stop starts with this (runs.STOPPED_REASON and the stop that
 # timed out). A SIGTERM stop keeps that reason but is marked `stop_kind: service`.
 PERSON_STOP = "决定方叫停"
 
@@ -197,7 +197,7 @@ def guard_halted(k) -> bool:
 
 
 def ended_by_guard(k, a: dict) -> bool:
-    """Did the guard's hard stop end this Run? Asked when the Kernel records the Run as stopped (supervisor._finish),
+    """Did the guard's hard stop end this Run? Asked when the Kernel records the Run as stopped (k.runs.end_segment),
     so the answer is a fact of that moment, not a comparison of when the Run started: yes while the mark is there.
     Also yes when the guard had to kill the Run's processes outright and nobody recorded the stop before
     `guard resume`: then the Run's record was last written before that resume, because nothing writes a Run's record
@@ -355,11 +355,11 @@ class Resumer:
         if v.cause == "answered":
             return
         k = self.k
-        a = k._attempt(attempt_id)
+        a = k.runs.get(attempt_id)
         if a.get("status") not in ("stopped", "limit_reached", "waiting"):
             return  # a person ended it a moment ago; its worker will see that and leave
         a.setdefault("self_resumed", []).append({"at": round(time.time(), 3), "cause": v.cause})
-        k._save(a)
+        k.runs.save(a)
         count = sum(1 for x in a["self_resumed"] if x.get("cause") in COUNTED)
         k.record.event("self_resumed", attempt_id, cause=v.cause, count=count if v.cause in COUNTED else None,
                        why=v.why)
@@ -390,7 +390,7 @@ def status_line(k) -> str:
     if not s.enabled:
         return ("自动续做关着（内核配置 self_resume.enabled 是 false）：内核进程意外退出、被系统结束、"
                 "GitHub 连不上而停下的 Run，都等你 `sia resume`。")
-    attempts = k._attempts()
+    attempts = k.runs.all()
     mine = [a for a in attempts if a.get("status") == "stopped" and a.get("stop_kind") in (*COUNTED, "guard")]
     if not mine:
         return ""

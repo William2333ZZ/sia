@@ -34,7 +34,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import agents, filelock, github_channel, launcher, publish, zone_copy
+from kernel import agents, filelock, github_channel, launcher, publish, runs, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief, now
 
@@ -490,7 +490,7 @@ def _still_in_sia(k, name: str) -> list[str]:
     """SIA 仓库里还没了结的这个项目的活：没结束的 Run、批准了还开着的单（查不到开没开的也算）。"""
     from kernel import desks, workflow_host
     desk = desks.sia(k)
-    runs = [a for a in k._attempts() if a.get("kind") == KIND and a["project"]["name"] == name
+    runs = [a for a in k.runs.all() if a.get("kind") == KIND and a["project"]["name"] == name
             and not a.get("order") and workflow_host.unfinished(a)]
     busy = desks.on(desk, runs)
     out = [f"第 {a['number']} 次 Run（{desks.show(a)}）" for a in runs]
@@ -1150,15 +1150,15 @@ def _drive(k, a: dict, cfg, adapter, sv) -> tuple[int, str]:
     refused = refused or keychain_problem(k, a)
     if refused:
         a["phase"] = "done"
-        k._finish(a, "failed", refused.rstrip("。") + "。")
-        return sv.EXIT_FAILED, attempt_text(a)
+        k.runs.end_segment(a, "failed", refused.rstrip("。") + "。")
+        return runs.EXIT_FAILED, attempt_text(a)
     if a.get("phase", "work") == "work":
         if not a["project"].get("checked_out"):
             outcome = _checkout(k, a, sv)
             if outcome is not None:
                 return outcome
         if k._stop_requested():  # 检出或交回期间叫停的（k._drive 一开始会把它清掉）
-            return _pause(k, a, sv, sv.STOPPED_REASON)
+            return _pause(k, a, sv, runs.STOPPED_REASON)
         code, text = k._drive(a, cfg, adapter)
         if a["status"] != "succeeded":
             return code, text
@@ -1169,23 +1169,23 @@ def _drive(k, a: dict, cfg, adapter, sv) -> tuple[int, str]:
             return outcome
     if a.get("phase") == "project_land":
         with _landing(k, a) as turn:
-            outcome = _land(k, a, cfg, sv) if turn else _pause(k, a, sv, sv.STOPPED_REASON)
+            outcome = _land(k, a, cfg, sv) if turn else _pause(k, a, sv, runs.STOPPED_REASON)
         if outcome == "again":
             return _drive(k, a, cfg, adapter, sv)
         return outcome
-    return sv.EXIT_FAILED, attempt_text(a)
+    return runs.EXIT_FAILED, attempt_text(a)
 
 
 def _running(k, a: dict) -> None:
-    """记下这次 Run 正由这个进程推进：叫停认得到它，进程意外退出时 _recover 按叫停收尾、能续做。"""
+    """记下这次 Run 正由这个进程推进：叫停认得到它，进程意外退出时 k.runs.recover 按叫停收尾、能续做。"""
     k.catch_stop_signals()
     a.update(status="running", supervisor_pid=os.getpid())
     a.pop("starter_pid", None)
-    k._save(a)
+    k.runs.save(a)
 
 
 def interrupted(a: dict) -> bool:
-    """一段做完（状态是"已完成"）、后面的交付还没走完的项目 Run：总控进程不在了就要按暂停处理（supervisor._recover）。"""
+    """一段做完（状态是"已完成"）、后面的交付还没走完的项目 Run：总控进程不在了就要按暂停处理（k.runs.recover）。"""
     return a.get("kind") == KIND and a["status"] == "succeeded" and a.get("phase") in ("work", "project_land")
 
 
@@ -1223,8 +1223,8 @@ def _checkout(k, a: dict, sv):
                                 "网络好了 `sia resume` 接着做", kind="github")
     except NoBranch as e:
         a["phase"] = "done"
-        k._finish(a, "failed", f"项目仓库 {p.repo} 的{e}。没有开工；分支登记错了的话，请用 `sia project add` 带 --branch 重新登记。")
-        return sv.EXIT_FAILED, attempt_text(a)
+        k.runs.end_segment(a, "failed", f"项目仓库 {p.repo} 的{e}。没有开工；分支登记错了的话，请用 `sia project add` 带 --branch 重新登记。")
+        return runs.EXIT_FAILED, attempt_text(a)
     impl = Path(a["workspace"]) / "impl"
     shutil.rmtree(impl, ignore_errors=True)
     put_line(k, a, impl.parent)
@@ -1237,10 +1237,10 @@ def _checkout(k, a: dict, sv):
         export(repo, tree, impl)
     except BadTree as e:
         a["phase"] = "done"
-        k._finish(a, "failed", f"项目仓库 {p.repo} 的 {p.branch} 分支落不成实现区：{e}。")
-        return sv.EXIT_FAILED, attempt_text(a)
+        k.runs.end_segment(a, "failed", f"项目仓库 {p.repo} 的 {p.branch} 分支落不成实现区：{e}。")
+        return runs.EXIT_FAILED, attempt_text(a)
     a["project"].update(base_commit=head, first_base=head, checked_out=True)
-    k._save(a)
+    k.runs.save(a)
     k.record.event("project_started", a["id"], project=p.name, repo=p.repo, base=head,
                    **({"line": a["line"]} if "line" in a else {}))
     return None
@@ -1272,14 +1272,14 @@ def _after_review(k, a: dict, sv):
     if tree == base_tree:
         a["phase"] = "done"
         k.record.event("no_candidate", a["id"], project=p.name)
-        k._finish(a, "succeeded", (a.get("reason") or "").rstrip("。")
+        k.runs.end_segment(a, "succeeded", (a.get("reason") or "").rstrip("。")
                   + f"。实现区和开工时的项目相比没有任何改动，项目仓库 {p.repo} 不变。")
-        return sv.EXIT_OK, attempt_text(a)
+        return runs.EXIT_OK, attempt_text(a)
     note = Path(a["workspace"]) / "review" / "change-note.md"
     a["change_note"] = note.read_text(errors="replace")[:20000] if note.is_file() and not note.is_symlink() else ""
     a["project"]["candidate_tree"] = tree
     a["phase"] = "project_land"
-    k._save(a)
+    k.runs.save(a)
     return None
 
 
@@ -1306,7 +1306,7 @@ def _land(k, a: dict, cfg, sv):
     repo = _mirror(k, p)
     for _ in range(MAX_MOVES):
         if k._stop_requested():  # 等锁期间叫停的：不吞掉
-            return _pause(k, a, sv, sv.STOPPED_REASON)
+            return _pause(k, a, sv, runs.STOPPED_REASON)
         try:
             gh = channel(k, p)
             head = fetch(k, p, gh)
@@ -1363,7 +1363,7 @@ def _land(k, a: dict, cfg, sv):
                 else:
                     pr["remote_notes"] = list(far.notes)
         if kind in ("stopped", "time_limit"):
-            return _pause(k, a, sv, sv.STOPPED_REASON if kind == "stopped" else k._time_reason(cfg.limits),
+            return _pause(k, a, sv, runs.STOPPED_REASON if kind == "stopped" else k._time_reason(cfg.limits),
                           status="stopped" if kind == "stopped" else "limit_reached")
         if failure:
             # 检查自己跑完、没过的才交回；超时、配置写错的交回也没用，照旧失败。
@@ -1389,7 +1389,7 @@ def _land(k, a: dict, cfg, sv):
             rounds = a.get("merge_rounds", 0)
             return _reject(k, a, sv, failure + (f"（已经交回动手方 {rounds} 次，不再交回）" if rounds else ""))
         if k._stop_requested():  # 检查之后、推送之前叫停的：不推
-            return _pause(k, a, sv, sv.STOPPED_REASON)
+            return _pause(k, a, sv, runs.STOPPED_REASON)
         try:
             latest = fetch(k, p, gh)
         except ConfigError as e:
@@ -1483,11 +1483,11 @@ def _deliver(k, a: dict, p: Project, gh, repo: Path, head: str, tree: str) -> in
     else:
         gh.edit_pr(number, _title(a), body)
     a["project"].update(pr=number, head=sha)
-    k._save(a)
+    k.runs.save(a)
     k.record.event("project_pr_opened", a["id"], project=p.name, pr=number, branch=branch)
     gh.merge_pr(number, sha, _title(a), f"工作项检查通过，SIA 内核合并（{a['id']}）")
     a["project"]["merged"] = True
-    k._save(a)
+    k.runs.save(a)
     k.record.event("project_pr_merged", a["id"], project=p.name, pr=number)
     return number
 
@@ -1542,13 +1542,13 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
     # 内容全放好了才存状态：中间死掉，记录还是交回之前的样子，恢复后重做这一次交回，不会丢动手方的改动。
     a.clear()
     a.update(b)
-    k._save(a)
+    k.runs.save(a)
 
 
 def _done(k, a: dict, sv, text: str):
     a["phase"] = "done"
-    k._finish(a, "succeeded", (a.get("reason") or "做完了").rstrip("。") + "。" + text)
-    return sv.EXIT_OK, attempt_text(a)
+    k.runs.end_segment(a, "succeeded", (a.get("reason") or "做完了").rstrip("。") + "。" + text)
+    return runs.EXIT_OK, attempt_text(a)
 
 
 def _reject(k, a: dict, sv, why: str):
@@ -1561,8 +1561,8 @@ def _reject(k, a: dict, sv, why: str):
         except ConfigError as e:
             k.record.event("project_pr_failed", a["id"], error=brief(str(e), 300))
     k.record.event("project_candidate_rejected", a["id"], project=a["project"]["name"], reason=brief(why, 500))
-    k._finish(a, "failed", f"{why}。所以没有交付，项目仓库 {a['project'].get('repo', '')} 不变。")
-    return sv.EXIT_FAILED, attempt_text(a)
+    k.runs.end_segment(a, "failed", f"{why}。所以没有交付，项目仓库 {a['project'].get('repo', '')} 不变。")
+    return runs.EXIT_FAILED, attempt_text(a)
 
 
 def _pause(k, a: dict, sv, reason: str, status: str = "stopped", kind: str = ""):
@@ -1570,7 +1570,7 @@ def _pause(k, a: dict, sv, reason: str, status: str = "stopped", kind: str = "")
     又答话了自己接着做，交付本来就能重做（ADR-0033）。不写的等人。"""
     if kind:
         a["stop_kind"] = kind
-    k._finish(a, status, reason)
-    if reason == sv.STOPPED_REASON:
+    k.runs.end_segment(a, status, reason)
+    if reason == runs.STOPPED_REASON:
         k._clear_stop()  # 叫停处理完了（并行时由派活的进程清，这里不动）
-    return sv.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps(status)
+    return runs.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps(status)
