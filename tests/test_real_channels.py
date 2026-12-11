@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import json
 import os
@@ -277,14 +278,16 @@ class SkillCopyCheck(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def test_ds_store_is_not_a_change(self):
+        held = launcher.PLUGINS["mattpocock-skills"]
         copy = self.tmp / "copy"
-        shutil.copytree(launcher.PLUGIN_COPY, copy)
+        shutil.copytree(held.copy, copy)
+        plugin = dataclasses.replace(held, copy=copy)
         (copy / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
         (copy / "skills" / ".DS_Store").write_bytes(b"x")
-        launcher.verify_plugin_copy(copy)  # 不抛异常
+        plugin.verify()  # 不抛异常
         (copy / "skills" / "extra.md").write_text("x")
         with self.assertRaises(launcher.PluginCopyChanged):
-            launcher.verify_plugin_copy(copy)
+            plugin.verify()
 
     def test_changed_copy_gives_a_plain_refusal_not_a_crash(self):
         home = self.tmp / "home"
@@ -292,9 +295,8 @@ class SkillCopyCheck(unittest.TestCase):
         (home / "kernel" / "config.json").write_text(json.dumps({
             "limits": {"per_attempt_usd": 1, "per_attempt_minutes": 1, "total_usd": 1},
             "agent": {"adapter": "claude-code"}}))
-        saved = launcher.PLUGIN_SHA256
-        launcher.PLUGIN_SHA256 = "0" * 64
-        try:
+        held = launcher.PLUGINS["mattpocock-skills"]
+        with unittest.mock.patch.dict(launcher.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}):
             k = supervisor.Kernel(home)
             code, text = k.run("随便")
             self.assertEqual(code, supervisor.EXIT_REFUSED)
@@ -303,8 +305,6 @@ class SkillCopyCheck(unittest.TestCase):
             code, text = k.resume()
             self.assertEqual(code, supervisor.EXIT_REFUSED)
             self.assertIn("技能副本", text)
-        finally:
-            launcher.PLUGIN_SHA256 = saved
         self.assertFalse((home / "work").exists())  # 什么都没开始
 
     def test_copy_changed_mid_attempt_ends_the_call_as_an_error(self):

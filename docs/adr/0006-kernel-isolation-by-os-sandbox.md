@@ -169,10 +169,16 @@ SIA_LIVE=1 python3 -m unittest tests.test_isolation.T9_LiveClaude.test_6_new_env
 
 ### 技能副本：怎么建立、怎么校验
 
-- **位置**：`kernel/vendor/mattpocock-skills/`，随内核代码进版本库。实例写不了内核代码，所以副本只能经内核变更改动。
-- **内容**：从用户本机装好的插件 1.3.2 复制 `.claude-plugin/`、`skills/` 与 MIT 许可证 `LICENSE`，共 124 个文件、约 660KB。`node_modules`（约 23MB）、`scripts/`、更新记录等只供插件作者开发用，运行时不需要，不复制。副本里不允许有符号链接。
-- **校验**：`kernel/launcher.py` 登记 `PLUGIN_SHA256`（对每个文件的相对路径和内容做 sha256，按路径排序后合成）。每次生成 Claude Code 启动参数（`claude_argv`）前先校验，对不上就抛 `PluginCopyChanged` 并说明原因，不启动。
-- **换版本**：替换副本，用 `plugin_digest()` 算出新值写进 `PLUGIN_SHA256`，同步本节。用户升级自己装的插件不再影响 SIA。
+内核持有的插件副本登记在 `kernel/launcher.py` 的 `PLUGINS` 表里，一份一行：名字、副本位置、版本、校验值。表里每一份都按下面的规则持有、加载、校验和放行。
+
+| 名字 | 位置 | 版本 | 内容 |
+|---|---|---|---|
+| `mattpocock-skills` | `kernel/vendor/mattpocock-skills/` | 1.3.2 | 从用户本机装好的插件复制 `.claude-plugin/`、`skills/` 与 MIT 许可证 `LICENSE`，共 124 个文件、约 660KB。`node_modules`（约 23MB）、`scripts/`、更新记录等只供插件作者开发用，运行时不需要，不复制。 |
+
+- **位置**：副本随内核代码进版本库。实例写不了内核代码，所以副本只能经内核变更改动。副本里不允许有符号链接。
+- **加载**：每次启动 Claude Code，表里每一份都作为一个 `--plugin-dir` 传入。
+- **校验**：每一份登记一个 `sha256`（对每个文件的相对路径和内容做 sha256，按路径排序后合成）。每次生成 Claude Code 启动参数（`claude_argv`）前逐份校验。任何一份对不上，就抛 `PluginCopyChanged`，说明是哪一份（名字、版本、位置）被改动过，不启动。
+- **换版本、加一份**：替换或放入副本，用 `plugin_digest()` 算出校验值写进 `PLUGINS`，同步本节和下文的放行清单。用户升级自己装的插件不影响 SIA。
 
 ### 会话恢复时保留什么
 

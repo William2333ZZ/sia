@@ -223,7 +223,7 @@ class Kernel:
             if why := agents.opencode_problem(team.adapters["opencode"].settings, self.sandbox_read, self.home):
                 raise limits.ConfigError(f"SIA 没有启动：{why}。")
         if team.programs & {"claude-code", "codex", "opencode"}:
-            launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
+            launcher.verify_plugin_copies()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
             raise limits.ConfigError(
                 "SIA 没有开始：内核配置里用到了 Codex，但 SIA 专用的 Codex 登录还没有做。请在终端运行一次：\n"

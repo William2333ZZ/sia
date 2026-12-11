@@ -145,13 +145,8 @@ TOOLS_BY_ROLE = {KEEPER: "Read Write Glob Grep"}
 # （kernel/vendor/mattpocock-skills，取自插件 1.3.2 的 .claude-plugin/、skills/ 与 MIT 许可证
 # LICENSE；node_modules 等只供插件作者开发用的文件不在内），以 --plugin-dir 按会话加载。
 # 用户升级或改动自己装的插件，不影响 SIA；副本只能经内核变更改动（实例写不了内核代码）。
-# 每次启动 Claude Code 前，内核按 PLUGIN_SHA256 校验副本，有任何改动（改、增、删文件，
-# 出现符号链接）就拒绝启动。换版本时：替换副本，用 plugin_digest() 算出新值写进这里，同步 ADR-0006。
-PLUGIN_COPY = KERNEL_CODE_DIR / "vendor/mattpocock-skills"
-PLUGIN_VERSION = "1.3.2"
-PLUGIN_SHA256 = "69ac3638832c3b2294a8fe5814fe926c4772db48278b7012f91e9ef7938f5f8a"
-PLUGIN_DIRS = (PLUGIN_COPY,)
-
+# 每次启动 Claude Code 前，内核按 PLUGINS 里登记的 sha256 校验每一份副本，有任何改动（改、增、删文件，
+# 出现符号链接）就拒绝启动。换版本时：替换副本，用 plugin_digest() 算出新值写进 PLUGINS，同步 ADR-0006。
 
 # 副本里出现也不算改动的文件：访达打开目录时会自动生成 .DS_Store，它不是技能内容，Claude Code 也不读。
 PLUGIN_COPY_IGNORED = (".DS_Store",)
@@ -184,19 +179,44 @@ def plugin_digest(root: Path) -> str:
     return h.hexdigest()
 
 
-def verify_plugin_copy(root: Path | None = None, expected: str | None = None) -> None:
-    """校验内核持有的插件副本没有被改动；不一致就拒绝启动并说明原因。"""
-    root = PLUGIN_COPY if root is None else root
-    expected = PLUGIN_SHA256 if expected is None else expected
-    if not (root / ".claude-plugin/plugin.json").is_file():
-        raise PluginCopyChanged(f"SIA 没有启动 Claude Code：找不到内核持有的技能副本（{root}）。")
-    actual = plugin_digest(root)
-    if actual != expected:
-        raise PluginCopyChanged(
-            f"SIA 没有启动 Claude Code：内核持有的技能副本（mattpocock-skills {PLUGIN_VERSION}，在 {root}）"
-            f"被改动过，和登记的不一样（登记 {expected[:12]}…，实际 {actual[:12]}…）。"
-            "如果是有意换技能版本，须经内核变更：替换副本并更新 kernel/launcher.py 里的 PLUGIN_SHA256；"
-            "否则请把副本恢复原样（例如用 git 检出这个目录）。")
+@dataclass(frozen=True)
+class KernelPlugin:
+    """A plugin copy the Kernel holds and loads into every Claude Code instance with --plugin-dir."""
+
+    name: str  # the plugin's own name, as instances call its skills: /<name>:<skill>
+    copy: Path
+    version: str
+    sha256: str  # plugin_digest(copy) of the copy as it was vendored
+
+    def verify(self) -> None:
+        """Refuse to launch, naming this copy, when it differs from its registered digest."""
+        held = f"内核持有的技能副本（{self.name} {self.version}，在 {self.copy}）"
+        if not (self.copy / ".claude-plugin/plugin.json").is_file():
+            raise PluginCopyChanged(f"SIA 没有启动 Claude Code：找不到{held}。")
+        try:
+            actual = plugin_digest(self.copy)
+        except PluginCopyChanged as e:
+            raise PluginCopyChanged(f"SIA 没有启动 Claude Code：{held}被改动过（{e}）。") from None
+        if actual != self.sha256:
+            raise PluginCopyChanged(
+                f"SIA 没有启动 Claude Code：{held}被改动过，和登记的不一样"
+                f"（登记 {self.sha256[:12]}…，实际 {actual[:12]}…）。"
+                f"如果是有意换技能版本，须经内核变更：替换副本并更新 kernel/launcher.py 的 PLUGINS 里 {self.name} 的 sha256；"
+                "否则请把副本恢复原样（例如用 git 检出这个目录）。")
+
+
+# Every plugin copy the Kernel holds, keyed by name. Each one is verified before every launch, passed as a
+# --plugin-dir, and readable (never writable) inside the sandbox.
+PLUGINS = {p.name: p for p in (
+    KernelPlugin("mattpocock-skills", KERNEL_CODE_DIR / "vendor/mattpocock-skills", "1.3.2",
+                 "69ac3638832c3b2294a8fe5814fe926c4772db48278b7012f91e9ef7938f5f8a"),
+)}
+
+
+def verify_plugin_copies() -> None:
+    """Raise PluginCopyChanged, naming the copy, when any plugin copy in PLUGINS has changed."""
+    for plugin in PLUGINS.values():
+        plugin.verify()
 
 # GitHub 命令行工具 gh 的登录配置目录（ADR-0010：第一版实例直接用本机已登录的 gh 和 git）。
 # 实例的 HOME 是假主目录，所以经环境变量 GH_CONFIG_DIR 指向真实位置，只读放行其中两个文件。
@@ -256,13 +276,13 @@ READ_ALLOWLIST = (
         "why": "Claude Code 本体是装在主目录下的一个可执行文件，不放行就无法启动。",
         "risk": "只放行这一个文件（只读）；实例能读到 Claude Code 程序本身，不含用户数据。",
     },
-    {
-        "path": str(PLUGIN_COPY),
+    *({
+        "path": str(plugin.copy),
         "kind": "subpath",
-        "why": "两个实例都要用 mattpocock-skills 插件，技能文件在内核持有的副本里；不能读就加载不了技能。",
+        "why": f"实例都要用 {plugin.name} 插件，技能文件在内核持有的副本里；不能读就加载不了技能。",
         "risk": "只读，只放这一个目录（内核代码的其余部分仍读不到）。内容是公开发布的插件（技能说明、"
                 "MIT 许可证），不含用户数据；实例改不了它，内核每次启动前校验它没被改动。",
-    },
+    } for plugin in PLUGINS.values()),
     {
         "path": str(GH_CONFIG_DIR),
         "kind": "literal",
@@ -590,7 +610,7 @@ def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()
     _check_layout(inst, protected)
     require_bwrap()
     args = bwrap_base()
-    for p in (*python_roots(), PLUGIN_COPY, *inst.read):
+    for p in (*python_roots(), *(plugin.copy for plugin in PLUGINS.values()), *inst.read):
         args += ["--ro-bind", str(p), str(p)]
     args += ["--ro-bind", str(inst.attempt_dir), str(inst.attempt_dir),
              "--bind", str(inst.state_dir), str(inst.state_dir)]
@@ -850,8 +870,8 @@ def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float,
     resume_session：要恢复的会话编号（上一轮 result 事件里的 session_id）；prompt 就是交回的
     那段话。会话记录写在实例自己的配置目录里（假主目录的 .claude/projects）。
 
-    每次都先校验内核持有的插件副本，被改动过就抛 PluginCopyChanged，不启动。"""
-    verify_plugin_copy()
+    每次都先校验内核持有的每一份插件副本，有一份被改动过就抛 PluginCopyChanged，不启动。"""
+    verify_plugin_copies()
     return [
         str(claude_binary()),
         "-p", prompt,
@@ -863,7 +883,7 @@ def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float,
         "--setting-sources", "user",
         "--strict-mcp-config",
         "--add-dir", str(inst.attempt_dir),
-        *(a for d in PLUGIN_DIRS for a in ("--plugin-dir", str(d))),
+        *(a for plugin in PLUGINS.values() for a in ("--plugin-dir", str(plugin.copy))),
         *(("--resume", checked_session_id(resume_session)) if resume_session else ()),
     ]
 
