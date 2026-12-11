@@ -1037,7 +1037,10 @@ class Kernel:
                                                      lambda: 0.0 if gw.cut() else time_left(), label, agent_login)
         finally:
             gw.stop()
-        return "quota" if gw.hit and kind == "time_limit" else kind, stdout, code
+        if gw.refused:  # 网关回过 429（#715）：记下次数和读出来的重置时间，正文不记
+            self.record.event("gateway_refused", a["id"], role=inst.role, status=429, times=gw.refused,
+                              exhausted=bool(gw.reading), until=(gw.reading or {}).get("resets_at"))
+        return "quota" if (gw.hit or gw.reading) and kind == "time_limit" else kind, stdout, code
 
     def _run_sandboxed(self, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
                        timeout: float, time_left, label: str, agent_login: bool) -> tuple[str, str, int]:
@@ -1169,12 +1172,14 @@ class Kernel:
             reading = plan_usage.codex_reading(inst.codex_home, result.session_id)
             tokens = plan_usage.codex_tokens(result.usage)
         elif pprog == "opencode":
-            reading, tokens = None, agents.call_tokens(program, stdout, result, self.gateway)
+            # 网关连着回 429（#715）：转发给一份“额度用完”的读数，下面和别家撞限一样处理（停下等它写的重置时间）
+            reading = self.gateway.reading if self.gateway else None
+            tokens = agents.call_tokens(program, stdout, result, self.gateway)
         else:
             reading, tokens = plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout)
         if reading:
             plan_usage.save(self.kernel_dir, pprog, reading)
-        if self.gateway and self.gateway.hit and not result.ok and kind in ("finished", "quota"):
+        if self.gateway and (self.gateway.hit or reading) and not result.ok and kind in ("finished", "quota"):
             kind, result = "quota", dataclasses.replace(result, output=self.gateway.hit_text)
         result = dataclasses.replace(result, tokens=tokens, quota={
             "before": {k: v for k, v in before.items() if k != "at"} if before else None,

@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import dataclasses
+import email.utils
 import http.client
 import json
 import os
@@ -513,6 +514,56 @@ UPSTREAM_TIMEOUT_SECONDS = 600
 STOP_WAIT_SECONDS = 5
 AFTER_CAP_SECONDS = 5  # 到顶以后留给程序自己收尾的时间；OpenCode 遇到 429 会一直重试，不能等它
 KEEP_RUNS = 300
+# 网关自己说额度用完（HTTP 429，#715）。连着这么多次才算：偶尔一次限速，程序自己重试就过去了。
+REFUSALS_IN_A_ROW = 3
+# 读不出重置时间时等这么久再试。依据：别家“额度用完”记一次也是停一小时派活（Kernel.EXHAUSTED_HOURS）；
+# 到点续做时网关还回 429，就再停一次、再等一次。
+REFUSED_RETRY_SECONDS = 3600
+# 读出来的重置时间只信这个范围里的（秒）：太近的按下限等，免得停下又马上续做；过去的、太远的当没读出来。
+REFUSED_WAIT = (60, 8 * 86400)
+
+
+def _reset_hints(data, now: float, depth: int = 0):
+    """JSON 正文里名字带 reset、retry 的数，一个个换成时间戳交出来：大的当时间戳（毫秒的换成秒），小的当“再过多少秒”。"""
+    if isinstance(data, list):
+        data = dict(enumerate(data))
+    if not isinstance(data, dict) or depth > 5:
+        return
+    for key, value in data.items():
+        text = str(value) if isinstance(value, (int, float, str)) and not isinstance(value, bool) else ""
+        if re.search("reset|retry", str(key), re.I) and re.fullmatch(r"\d{1,15}(\.\d{1,6})?", text.strip()):
+            n = float(text)
+            n = n / 1000 if str(key).lower().endswith("ms") or n > 1e11 else n
+            yield n if n > 1e9 else now + n
+        yield from _reset_hints(value, now, depth + 1)
+
+
+def reset_time(headers: dict, body: bytes, now: float) -> float | None:
+    """网关的 429 里写的重置时间（时间戳）。先看 Retry-After 头（秒数或日期），再看 JSON 正文里名字带 reset、retry 的数，
+    最后看正文里写成 2026-12-11T15:00:00Z 这样的时间（没写时区的按 UTC）。读不出、不在可信范围里的是 None。"""
+    found: list[float] = []
+    after = str(headers.get("retry-after", "")).strip()
+    if re.fullmatch(r"\d{1,9}", after):
+        found.append(now + int(after))
+    elif after:
+        try:
+            found.append(email.utils.parsedate_to_datetime(after).timestamp())
+        except (ValueError, TypeError, OverflowError):
+            pass
+    text = body.decode("utf-8", "replace")
+    try:
+        found += _reset_hints(json.loads(text), now)
+    except (ValueError, RecursionError, OverflowError):
+        pass
+    iso = r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d(?::\d\d)?)(?:\.\d+)?\s*(Z|UTC|GMT|[+-]\d\d:?\d\d)?"
+    for day, clock, zone in re.findall(iso, text):
+        zone = "+00:00" if zone in ("", "Z", "UTC", "GMT") else zone
+        try:
+            found.append(datetime.fromisoformat(f"{day}T{clock}{zone}").timestamp())
+        except (ValueError, OverflowError):
+            pass
+    good = [t for t in found if now < t <= now + REFUSED_WAIT[1]]
+    return max(good[0], now + REFUSED_WAIT[0]) if good else None
 
 
 def read_key(path: Path) -> str:
@@ -698,6 +749,8 @@ class Gateway:
         self.ledger.used(run)  # 记录坏了在起程序之前就说
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "reasoning": 0}
         self.hit, self.hit_text, self.hit_at = "", "", 0.0
+        # 网关回的 429（#715）：一共几次、连着几次；连着到数了，reading 是一份“额度用完”的套餐读数（kernel/plan_usage.py）
+        self.refused, self.streak, self.reading = 0, 0, None
         self.closed, self.server = False, None
         self._lock, self._idle = threading.Lock(), threading.Condition()
         self._busy, self._conns = 0, set()
@@ -723,21 +776,46 @@ class Gateway:
             return _refusal(502, "模型网关的答复 SIA 不转（转去了别处，或者压缩过）")
         kind = got.get("content-type", "application/json").replace(self.key, "[key]")
         reader, scrub = _UsageReader("event-stream" in kind), _Scrub(self.key)
+        refusal = bytearray()  # 429 的正文：只用来读重置时间，不写进任何记录
 
         def relay() -> Iterator[bytes]:
             for chunk in chunks:
                 reader.feed(chunk)
+                if status == 429 and len(refusal) < 65536:
+                    refusal.extend(chunk)
                 yield scrub.feed(chunk)
             yield scrub.rest
 
         charged: list[int] = []
 
         def done() -> None:
-            if charged or status >= 300:  # 网关没答应的不算
+            if charged:
                 return
             charged.append(1)
-            self._charge(reader.end() or _estimate(len(body), reader.size))
+            self._heard(status, got, bytes(refusal))
+            if status < 300:  # 网关没答应的不算
+                self._charge(reader.end() or _estimate(len(body), reader.size))
         return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
+
+    def _heard(self, status: int, headers: dict, body: bytes) -> None:
+        """网关答了一次。429 连着 REFUSALS_IN_A_ROW 次：这一家额度用完了，这次调用到此为止（cut），Run 等到重置时间（#715）。
+        中间有一次别的答复就从头数。正文可能带账号信息，不留：只留状态码和读出来的时间。
+        hit 不动：它只记内核自己数的词元上限，那几种的等法不一样（Kernel._drive）。"""
+        with self._lock:
+            if status != 429:
+                self.streak = 0
+                return
+            self.refused, self.streak = self.refused + 1, self.streak + 1
+            if self.hit or self.reading or self.streak < REFUSALS_IN_A_ROW:
+                return
+            now = time.time()
+            found = reset_time(headers, body, now)
+            until = int(found or now + REFUSED_RETRY_SECONDS)
+            at = datetime.fromtimestamp(until).astimezone().strftime("%m-%d %H:%M")
+            said = f"它写的重置时间是 {at}" if found else f"没读出重置时间，先等 {REFUSED_RETRY_SECONDS // 60} 分钟（到 {at}）"
+            self.hit_text = f"模型网关连着 {self.streak} 次回 HTTP 429（额度用完或被限速），{said}。"
+            window = {"used_percent": 100.0, "resets_at": until}
+            self.reading = {"status": "rejected", "windows": {"网关额度": window}, "resets_at": until}
 
     def _over(self) -> bool:
         with self._lock:
@@ -768,8 +846,8 @@ class Gateway:
                 self._mark("per_day", f"记不下用了多少词元（{e}）")
 
     def cut(self) -> bool:
-        """到顶有一会儿了，该结束这次调用了。"""
-        return bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS
+        """到顶有一会儿了，该结束这次调用了。网关自己说额度用完的不用等：程序只会接着重试。"""
+        return bool(self.reading) or bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS
 
     # ---- 套接字这一头
 
