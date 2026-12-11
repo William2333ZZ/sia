@@ -451,10 +451,20 @@ class Kernel:
                 return EXIT_REFUSED, "没有改：要写 `sia project goal <名字> \"这个项目要做成什么样\"`。"
             ok, text = projects.set_goal(self, name, repo)
             return (EXIT_OK if ok else EXIT_REFUSED), text
+        if action == "line":
+            if not name:
+                return EXIT_REFUSED, "没有改：要写 `sia project line <名字> <Line>`（不写 Line 就回到主目录默认的）。"
+            ok, text = projects.set_line(self, name, repo)
+            return (EXIT_OK if ok else EXIT_REFUSED), text
         if not (name and repo and check.strip()):
             return EXIT_REFUSED, "没有登记：要写 `sia project add <名字> <所有者/仓库> --check \"<命令>\"`。"
-        ok, text = projects.add(self, name, repo, check, branch)
+        ok, text = projects.add(self, name, repo, check, branch or "main")
         return (EXIT_OK if ok else EXIT_REFUSED), text
+
+    def onboard(self, target: str | None, **how) -> tuple[int, str]:
+        """决定方的 `sia project onboard <所有者/仓库 或 目录>`：一条命令把一个项目接上 SIA（kernel/onboard.py）。"""
+        from kernel import onboard
+        return onboard.command(self, target, **how)
 
     def line(self, action: str, name: str | None) -> tuple[int, str]:
         """决定方的 `sia line install <目录> / list / back <名字>`（ADR-0030）。"""

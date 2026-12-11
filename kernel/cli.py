@@ -97,12 +97,21 @@ def main(argv: list[str]) -> int:
     sub.add_parser("triage", help="分诊 Agent 和你的累计一致率、分歧清单")
     sp = sub.add_parser("project", help="登记外部项目（ADR-0025）：add 登记，list 列出，"
                                           "queue <名字> own 让它的单提在自己的仓库（ADR-0027），"
-                                          "goal <名字> \"目标\" 写它要做成什么样，分诊 Agent 读")
-    sp.add_argument("action", choices=("add", "list", "queue", "goal"))
-    sp.add_argument("name", nargs="?", help="项目名（小写字母、数字和连字符）；工作项标签写 project:<名字>")
-    sp.add_argument("repo", nargs="?", help="GitHub 上的 所有者/仓库；goal 时是目标的文字")
+                                          "goal <名字> \"目标\" 写它要做成什么样，分诊 Agent 读，"
+                                          "line <名字> <Line> 让它的单走这条装好的 Line（不写 Line 就回到主目录默认的），"
+                                          "onboard <所有者/仓库 或 目录> 一条命令接上一个项目：查仓库、登记、分队列和席位、"
+                                          "装 Line、建标签，再说第一张单怎么开（再运行一次什么都不改）")
+    sp.add_argument("action", choices=("add", "list", "queue", "goal", "line", "onboard"))
+    sp.add_argument("name", nargs="?", help="项目名（小写字母、数字和连字符）；工作项标签写 project:<名字>；"
+                                            "onboard 时是 所有者/仓库，本地队列也可以是一个目录")
+    sp.add_argument("repo", nargs="?", help="GitHub 上的 所有者/仓库；goal 时是目标的文字；line 时是 Line 的名字")
     sp.add_argument("--check", default="", help="检查命令，例如 \"npm test\"（内核只跑这一条，不从仓库里读）")
-    sp.add_argument("--branch", default="main", help="交付的目标分支（默认 main）")
+    sp.add_argument("--branch", default=None, help="交付的目标分支（默认 main）")
+    sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard：项目名（默认从仓库名来，已登记的按仓库找回）")
+    sp.add_argument("--queue", choices=("sia", "own"), help="onboard：单提在 SIA 的队列（sia，默认）还是项目自己的仓库（own）")
+    sp.add_argument("--seats", type=int, help="onboard：几个席位只给它用（从公用池最后几个里分，至少给 SIA 留一个；0 是还回去）")
+    sp.add_argument("--line", help="onboard：它的单走哪条 Line：装好的 Line 的名字，或一个 Line 包的目录（没装过就装上）")
+    sp.add_argument("--dry-run", action="store_true", help="onboard：只说会做什么，什么都不改")
     ln = sub.add_parser("line", help="Line 包（ADR-0030）：install <目录> 装上，list 列出，back <名字> 回到上一份")
     ln.add_argument("action", choices=("install", "list", "back"))
     ln.add_argument("name", nargs="?", help="install 写目录（里面有 line/），back 写 Line 的名字")
@@ -181,6 +190,9 @@ def main(argv: list[str]) -> int:
         code, report = getattr(kernel, args.cmd)(args.number)
     elif args.cmd == "triage-note":
         code, report = kernel.triage_note(args.number, args.verdict == "agree", args.text)
+    elif args.cmd == "project" and args.action == "onboard":
+        code, report = kernel.onboard(args.name, name=args.as_name, check=args.check, branch=args.branch,
+                                      queue=args.queue, seats=args.seats, line=args.line, dry_run=args.dry_run)
     elif args.cmd == "project":
         code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
     elif args.cmd == "line":

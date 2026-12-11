@@ -67,9 +67,18 @@ class GitHubChannel(Protocol):
     def visibility(self) -> dict:
         """{"private": 仓库是不是私有的, "issues": 有没有开 issue}。"""
 
+    def labels(self) -> list[str]:
+        """The names of the labels the repo has."""
+
+    def create_label(self, label: str) -> None:
+        """Make a label in the repo (`sia project onboard`; the Kernel otherwise makes the ones it uses as it uses them)."""
+
     # ---- PR：只由内核的发布（kernel/publish.py）调用
     def git_remote(self) -> tuple[str, tuple[str, ...]]:
         """（git 远端地址, 访问它时要加的 git -c 配置）。"""
+
+    def look_remote(self) -> tuple[str, tuple[str, ...]] | None:
+        """git_remote() to read from, making nothing: None while the repo has not been made yet (it is empty)."""
 
     def open_pr(self, title: str, body: str, head: str, base: str) -> int: ...
 
@@ -183,9 +192,25 @@ class FakeGitHub:
         authors += [None] * (len(issue["comments"]) - 1 - len(authors))
         authors.append(data.get("login"))
 
+    def labels(self):
+        self._maybe_fail("labels")
+        return list(self._load().get("labels", []))
+
     @_serialized
+    def create_label(self, label):
+        data = self._load()
+        self._write_fails(data, "create_label")
+        if label not in data.setdefault("labels", []):
+            data["labels"].append(label)
+        self._write(data)
+
     def _maybe_fail(self, op: str) -> None:
         """测试用：存储里 "fail": {操作: 次数} 让接下来的几次操作像网络抖动一样失败（-1 是一直失败）。"""
+        if self.store.exists():  # a store not yet written sets nothing to fail; looking makes no folder for its lock
+            self._fail_now(op)
+
+    @_serialized
+    def _fail_now(self, op: str) -> None:
         data = self._load()
         key = op if data.get("fail", {}).get(op) else "*"  # "*"：所有操作（像整个断网）
         left = data.get("fail", {}).get(key, 0)
@@ -259,6 +284,11 @@ class FakeGitHub:
     def git_remote(self):
         self._maybe_fail("git_remote")  # 发布每一轮先要远端地址：在这里模拟连不上
         return str(self._repo()), ()
+
+    def look_remote(self):
+        self._maybe_fail("git_remote")
+        repo = self.store.with_name(self.REPO)
+        return (str(repo), ()) if (repo / "HEAD").exists() else None
 
     def _repo(self) -> Path:
         repo = self.store.with_name(self.REPO)
@@ -428,10 +458,15 @@ class GhGitHub:
         m = re.match(r"https://github\.com/([^/]+/[^/]+)/issues/", str(blocker.get("url") or ""))
         return (name or (m.group(1) if m else "")).lower() == self.repo.lower()
 
+    def labels(self):
+        return [n["name"] for n in json.loads(self._run("label", "list", "--json", "name", "-L", "500"))]
+
+    def create_label(self, label):
+        self._run("label", "create", label, "--description", "SIA 用的标签（内核按需建）")
+
     def _ensure_label(self, label: str) -> None:
-        names = json.loads(self._run("label", "list", "--json", "name", "-L", "500"))
-        if label not in {n["name"] for n in names}:
-            self._run("label", "create", label, "--description", "SIA 用的标签（内核按需建）")
+        if label not in self.labels():
+            self.create_label(label)
 
     def create_issue(self, title, body, labels=(), blocked_by=()) -> int:
         for label in labels:
@@ -493,6 +528,9 @@ class GhGitHub:
         self._run("issue", "close", str(int(number)))
 
     # ---- PR
+    def look_remote(self):
+        return self.git_remote()
+
     def git_remote(self):
         # 推送时 git 向 gh 要 github.com 的凭据（gh 的登录）；先用空值清掉系统里别的凭据助手。内核不读凭据。
         return f"https://github.com/{self.repo}.git", (
@@ -549,7 +587,7 @@ READ_RETRY_DELAYS = (1, 3, 6)
 class Retrying:
     """给一个 GitHub 通道的只读操作和能安全重做的写操作加上重试；其余操作原样转过去。"""
 
-    READS = ("get_issue", "list_issues", "find_pr", "get_pr", "read_file")
+    READS = ("get_issue", "list_issues", "find_pr", "get_pr", "read_file", "labels")
     WRITES = ("add_label", "remove_label", "comment")
 
     def __init__(self, inner) -> None:

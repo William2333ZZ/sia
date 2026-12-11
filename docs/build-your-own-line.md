@@ -44,7 +44,7 @@ Kernel 只认两个沙箱身份：动手方 `implementer`（能写实现区）�
 Line 包能定的：站、顺序、退回哪一站、退几次、提示词、合格标准、脚本、控制台上站的名字和颜色。
 Line 包不能定的：时长和词元上限、沙箱里看得到什么、给不给网、哪条命令当检查命令、哪个项目用哪条 Line。这些在内核配置里，包里写了 Kernel 也不看。
 
-一个主目录的配置里只能写一条 Line（`"line": "<名字>"`）：写了以后，这个主目录里所有项目的 Run 都走它。SIA 改自己的 Run 不受影响。
+一个主目录里可以装好几条 Line，每个项目在自己的登记里写走哪一条（`sia project line <项目名> <Line>`，或接项目时 `--line`，第 10 节）。配置里的 `"line": "<名字>"` 是默认：没写自己 Line 的项目的 Run 走它；两样都没写就走默认 Line。SIA 改自己的 Run 不受影响。
 
 ## 2. Line 包的样子
 
@@ -316,6 +316,28 @@ print("能用：", [(n.id, n.seat or "gate") for n in p.defn.nodes], p.tools)
 
 ## 10. 登记项目和检查命令
 
+### 一条命令接上（推荐）
+
+```bash
+sia project onboard <所有者>/<仓库> --check "<检查命令>" [--line <pkg 或 Line 名>] [--queue own] [--seats <N>] --dry-run
+```
+
+先带 `--dry-run` 看它会做什么、每一步怎么撤销，再去掉 `--dry-run` 运行。它依次：
+
+1. 查项目的仓库连得上、是私有的、目标分支在（或仓库是空的）。哪一样不对就拒绝，什么都不改（退出码 2）；
+2. 本地队列时可以写一个本机的 git 目录代替 `<所有者>/<仓库>`：登记成 `local/<目录名>`，Kernel 的本机仓库里还没有目标分支时，把这个目录的 HEAD 推进去；
+3. `--line` 写目录就装上这个包（同 `sia line install`），写名字就用装好的那条；都写进这个项目自己的登记；
+4. 登记（同下面的 `sia project add`）、`--queue own` 时单提在项目自己的仓库（同 `sia project queue`）、`--seats N` 时从公用池最后几个席位里分 N 个只给它用（至少给 SIA 留一个；`--seats 0` 还回去）。这些一次写进内核配置，写之前整份重新查一遍；
+5. 单提在 SIA 的 GitHub 队列时，在 SIA 的仓库建标签 `project:<项目名>`，好在网页上开单时选它；
+6. 说第一张单怎么开、正文写什么（第 12 节）。
+
+- 再运行一次同一条命令什么都不改，会说“什么都没改”。中途失败（退出码 1）时做成了的留着，再运行一次接着做。
+- 项目名默认从仓库名来（小写，别的字符换成连字符），要别的名字用 `--name`。已经登记过的按仓库找回来；没写的选项保持原样，所以 `--check` 只在第一次必填。
+- SIA 撤不了的会先写明：SIA 仓库里的标签、推进本机仓库的起点。登记本身也还没有删除的命令（没有 `sia project offboard`），要人手从配置的 `projects` 里删。
+- 它不查 Line 包写得对不对（Run 开工时才查），用第 7 节的办法先查。
+
+### 手动登记
+
 ```bash
 sia project add <项目名> <所有者>/<仓库> --branch main --check "<检查命令>"
 ```
@@ -353,11 +375,13 @@ sia line list               # 装了哪些、现在用第几份、指纹
 sia line back <名字>        # 回到上一份
 ```
 
-然后在内核配置里写 `"line": "<definition.json 里的 name>"`。写了名字但没装，项目的 Order 一律不派，`sia status` 会说。
+然后说哪些项目走它：`sia project line <项目名> <definition.json 里的 name>` 写进这个项目的登记，只有它走；或在内核配置里写 `"line": "<name>"`，作为没写自己 Line 的项目的默认。`sia project line <项目名>`（不写 Line）回到默认。
+写了名字但没装：写在项目登记里的，只有这个项目的 Order 不派；写成默认的，没写自己 Line 的项目的 Order 都不派。`sia status` 会说。`sia project line` 不接受没装的名字。
 
 - Kernel 把 `line/` 抄一份进自己的存储，编号、记指纹。之后改 `<pkg>` 里的文件**不生效**，要再 `sia line install` 一次。
 - 内容没变再装，Kernel 会说“就是这一份，没有重装”。
-- 正在做的 Run 用它开工时那一份；新装的只影响之后开工的 Run。
+- 正在做的 Run 用它开工时那一份；新装的只影响之后开工的 Run。改项目走哪条 Line 也一样，正在做的不换。
+- 几个项目走同一条 Line 时，新装的一份对它们都生效：`sia line list` 写着哪些项目的活用它。
 - 把包从一台机器传到另一台时，注意第 16 节的 `._*` 文件。
 
 更新的顺序：改包 → 用第 7 节的办法本地读一遍 → 传过去 → `sia line install` → `sia line list` 核对指纹 → 开一张小 Order 试。
@@ -502,8 +526,8 @@ python3 <控制台仓库>/tools/serve.py <home> --port <port> --passcode-file <�
 
 | 键 | 类型 | 意思 | 例子 |
 |---|---|---|---|
-| `projects` | 对象 | `{项目名: {"repo", "branch", "check", "queue", "goal"}}`。用 `sia project add` 写。`check` 是参数列表；`queue` 是 `sia`（默认，单提在 SIA 的队列里、用标签指过去）或 `own`；`goal` 是一段文字。写错一处，所有项目的 Order 都不派 | 见第 10 节 |
-| `line` | 字符串 | 项目的 Run 走哪条装好的 Line。不写就走默认 Line | `"page-port"` |
+| `projects` | 对象 | `{项目名: {"repo", "branch", "check", "queue", "goal", "line"}}`。用 `sia project onboard` 或 `sia project add` 写。`check` 是参数列表；`queue` 是 `sia`（默认，单提在 SIA 的队列里、用标签指过去）或 `own`；`goal` 是一段文字；`line` 是这个项目走的那条装好的 Line（`sia project line`），不写就跟下面的 `line`。写错一处，所有项目的 Order 都不派 | 见第 10 节 |
+| `line` | 字符串 | 没写自己 Line 的项目的 Run 走哪条装好的 Line。不写就走默认 Line | `"page-port"` |
 | `remote_checks` | 对象 | 合并前把要合并的那棵树经 `ssh` 送到另一台机器的 `bwrap` 里再验一次。见下 | 见下 |
 
 `remote_checks` 的一条：
@@ -553,7 +577,9 @@ python3 <控制台仓库>/tools/serve.py <home> --port <port> --passcode-file <�
 2. 用 `sia status` 或事件里的 `kernel_switched` 确认换了，等派活进程进入下一轮；
 3. 再改 `config.json`，看到 `config_reloaded` 才算生效。
 
-反过来，回退 Kernel 之前，先把只有新 Kernel 认识的配置项去掉。
+反过来，回退 Kernel 之前，先把只有新 Kernel 认识的配置项去掉。项目登记里的 `line` 就是一个：不认识它的旧 Kernel 不报错，而是让这个项目走配置里默认的 `line`；在旧 Kernel 上对这个项目运行 `sia project add`，还会把它的 `line` 从登记里删掉。回到新 Kernel 后用 `sia project line` 再写上。
+
+换上认识项目自己 Line 的 Kernel 后，配置里写了默认 `line` 的主目录有两处说法变了，行为不变：`sia project list` 在跟默认走的项目后面写“走 Line X（主目录默认的）”；`sia line install` 装好后的提示改成让一个项目走它用 `sia project line <项目名> <名字>`，不再说在配置里写 `"line"`。
 
 没有看护程序的机器上（Linux 目前就是），新 Kernel 出问题不会自动换回，换完要自己盯一会儿。
 不要直接在正在运行的那份代码目录里切提交：有 Run 在跑时，进程会读到换了一半的代码。用 `switch-kernel`，它会另存一份。
@@ -610,7 +636,7 @@ OpenCode 的词元到了 `opencode.limits.per_day`：正在做的 Run 按叫停�
 改好保存，看到 `config_reloaded` 就恢复了。
 
 **项目的 Order 批准了却不派**
-`sia status` 会说原因：`projects` 写错了；单指向的项目没登记；配置里写了 `"line"` 但没装。`parallel_attempts` 是 1 且 `serve` 已经退出时也不会派，重新 `sia serve`。
+`sia status` 会说原因：`projects` 写错了；单指向的项目没登记；项目登记的 Line 没装（“项目 X 登记的 Line Y 还没装”，只有它的单不派）；配置里写了默认的 `"line"` 但没装（没写自己 Line 的项目的单都不派）。`parallel_attempts` 是 1 且 `serve` 已经退出时也不会派，重新 `sia serve`。
 
 **Run 失败，原因里有“这一版 SIA 可能还不认 Line”**
 主目录里的 SIA 运行版本太旧，不懂 Line 包。用 `sia switch-sia` 换成认 Line 的版本。新建主目录时，第一次 Run 之前就要确认代码目录里的 `sia/` 是对的那一版。
@@ -629,7 +655,7 @@ Kernel 只认审查轮（提示词以 code-review 开头的那一轮）里写进
 
 写包：
 
-- [ ] `definition.json` 的 `name` 是小写字母、数字、连字符，和配置里的 `"line"` 一致
+- [ ] `definition.json` 的 `name` 是小写字母、数字、连字符，和项目登记里的 `line`（或配置里默认的 `"line"`）一致
 - [ ] 每个节点的 `id` 合写法、不撞保留名；`seat` 都写明了
 - [ ] 审查站引用的 Station 有 `"reviews": true`；审查站写了 `reject_to` 和 `max_reworks`
 - [ ] 审查站前面有 `review_copy` 闸门
@@ -651,9 +677,10 @@ Kernel 只认审查轮（提示词以 code-review 开头的那一轮）里写进
 - [ ] 内核配置：`limits`、`agent.slots`、`parallel_attempts`（常驻要大于 1）、`github`、`decision_maker`
 - [ ] 用 OpenCode：`opencode` 一节写全，密钥文件权限 600、放在 `<home>/kernel/` 下，由用户本人放
 - [ ] `sandbox_read` 包含：程序本体、构建工具、依赖缓存、Order 里要读的参考材料
-- [ ] `sia project add` 登记了项目和检查命令；项目内容已经推进仓库
+- [ ] `sia project onboard … --dry-run` 看过要做什么，再运行一次真的做；再运行一次说“什么都没改”
+- [ ] 登记了项目和检查命令；项目内容已经推进仓库
 - [ ] 打包时用了 `COPYFILE_DISABLE=1`，目标机器上没有 `._*` 文件
-- [ ] `sia line install`，`sia line list` 看到它；配置里写了 `"line"`
+- [ ] `sia line install`（或 onboard 的 `--line`），`sia line list` 看到它、写着这个项目的活用它
 - [ ] `sia status` 没有报配置、项目、Line 的问题
 
 第一张 Order：

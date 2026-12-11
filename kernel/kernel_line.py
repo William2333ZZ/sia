@@ -111,6 +111,7 @@ FROZEN = (
     "kernel/github_channel.py",
     "kernel/publish.py",
     "kernel/projects.py",  # 外部项目的推送、开 PR、合并（ADR-0025）
+    "kernel/onboard.py",  # 接上一个项目：建标签、往本机仓库推起点、改登记
     # 决定方通道、入口、交付记录、文件锁
     "kernel/decision.py",
     "kernel/triage.py",
@@ -131,7 +132,7 @@ FROZEN = (
 # kernel_approval、kernel_summary、core_review）导入得到的每一个文件都在这里——被导入的模块最外层的代码
 # 在把关的进程里运行，改它就能改把关本身（候选一放松它，候选二就没人管了）。tests/test_core_review.py 的
 # TrustedBase 从导入关系重新算一遍：多出一条边、让一个不在这里的文件进了底座，测试就红。
-# 现在的大小：kernel/ 下 46 个 .py 里有 42 个在底座里（含下面凭据一类的 5 个）；不在的只有 query.py（放开档）、
+# 现在的大小：kernel/ 下 48 个 .py 里有 43 个在底座里（含下面凭据一类的 6 个）；不在的只有 query.py（放开档）、
 # own_commands.py（其他核心）、fake_agent.py（现有测试的一部分，不许动）。
 # Also outside the base: sia_switch.py (open) and service.py (only kernel/cli.py imports it; guard class, ADR-0031).
 CORE_GATE = (
@@ -152,7 +153,7 @@ CORE_GATE = (
 # 凭据一类：碰登录、令牌的，和拿着令牌往外推、合并的。它们也都在把关的底座里（经导入够得着）。
 CORE_CREDENTIALS = (
     "kernel/claude_login.py", "kernel/login_check.py", "kernel/github_channel.py",
-    "kernel/publish.py", "kernel/projects.py",
+    "kernel/publish.py", "kernel/projects.py", "kernel/onboard.py",
 )
 CORE_GUARD = (
     "guard/",

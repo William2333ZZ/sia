@@ -120,7 +120,7 @@ class Desk:
 class _PrivateOnly:
     """项目仓库的通道：往单上写之前先确认仓库是私有的。"""
 
-    WRITES = ("create_issue", "edit_body", "add_label", "remove_label", "comment", "close")
+    WRITES = ("create_issue", "edit_body", "add_label", "remove_label", "comment", "close", "create_label")
 
     def __init__(self, inner, desk: Desk) -> None:
         self.inner, self.desk = inner, desk

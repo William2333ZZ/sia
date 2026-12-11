@@ -453,6 +453,13 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.assertIn(["api", "repos/o/r/contents/GOAL.md?ref=main", "-H", "Accept: application/vnd.github.raw"],
                       [c["args"] for c in calls])  # gh api takes the repository in the path, not -R
 
+    def test_labels_are_listed_and_made_on_the_one_repo(self):
+        self.assertEqual(self.gh.labels(), ["needs-triage"])
+        self.gh.create_label("project:front")
+        self.assertEqual([c["args"] for c in self.log()],
+                         [["label", "list", "--json", "name", "-L", "500", "-R", "o/r"],
+                          ["label", "create", "project:front", "--description", "SIA 用的标签（内核按需建）", "-R", "o/r"]])
+
     def test_pr_operations_become_gh_commands_on_the_one_repo(self):
         self.assertEqual(self.gh.open_pr("标题", "正文", "sia/a-0001", "sia-live"), 77)
         self.assertIsNone(self.gh.find_pr("sia/a-0001"))

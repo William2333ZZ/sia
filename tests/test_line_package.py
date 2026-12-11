@@ -97,7 +97,7 @@ class Installing(Case):
         self.assertEqual([x.name for x in root.glob("*")] if root.exists() else [], [x for x in (".lock",) if root.exists()])
 
 
-class Running(Case):
+class OnLinux(Case):
     def setUp(self):
         super().setUp()
         pretend_linux(self)
@@ -109,6 +109,8 @@ class Running(Case):
         (code / "orchestrate.py").write_text(AWARE.replace("{station!r}", repr(station)))
         return code
 
+
+class Running(OnLinux):
     def go(self, implementer=None, code=None, line="pages", check="sh ../line/tools/check.sh"):
         self.home.setup({1: implementer or impl_writes({"app.txt": "hi\n"})}, parallel=1, code_dir=code)
         self.install(self.package({"tools/check.sh": "test -f app.txt"}))
@@ -194,6 +196,101 @@ class Running(Case):
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertEqual(self.home.store().current(), 2, self.home.attempts()[0]["reason"])
         self.assertNotIn("line", self.home.attempts()[0])
+
+
+class OwnLine(OnLinux):
+    """Each project may name its own Line; the home's "line" stays the default for projects that name none."""
+
+    def two_projects(self, implementers=None):
+        self.home.setup(implementers or {1: impl_writes({"app.txt": "hi\n"}), 2: impl_writes({"app.txt": "hi\n"})},
+                        parallel=1, code_dir=self.sia_code())
+        for name in ("pages", "forms"):
+            self.install(self.package({"tools/check.sh": "test -f app.txt"}, name=name))
+        for name in ("front", "back"):
+            self.seed({"README.md": f"{name}\n"}, name=name)
+            r = self.home.sia("project", "add", name, f"someone/sia-{name}", "--check", "sh ../line/tools/check.sh")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.config(line="pages")
+
+    def set_line(self, project, *line):
+        return self.home.sia("project", "line", project, *line)
+
+    def registration(self, project):
+        return json.loads((self.home.kernel / "config.json").read_text())["projects"][project]
+
+    def test_two_projects_run_on_two_lines_in_one_home(self):
+        self.two_projects()
+        r = self.set_line("back", "forms")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.file_for("front")
+        self.file_for("back")
+        r = self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        runs = {a["project"]["name"]: a for a in self.home.attempts()}
+        for name, line in (("front", "pages"), ("back", "forms")):
+            self.assertEqual(runs[name]["status"], "succeeded", runs[name]["reason"])
+            self.assertEqual(runs[name]["line"], {"name": line, "number": 1})
+        listed = self.home.sia("line", "list").stdout
+        self.assertIn("forms：第 1 份", listed)
+        self.assertIn("back", listed.split("forms：")[1])
+        self.assertIn("走 Line forms", self.home.sia("project", "list").stdout)
+
+    def test_a_line_change_leaves_a_run_under_way_on_its_line(self):
+        self.two_projects()
+        self.set_line("back", "forms")
+        gh = self.project_gh("back")
+        data = gh._load()
+        data["fail"] = {"git_remote": -1}  # cut off: the Run stops before it has fetched anything
+        gh._write(data)
+        self.file_for("back")
+        self.home.sia("serve", "--until-idle", timeout=300)
+        (a,) = self.home.attempts()
+        self.assertEqual((a["status"], a["line"]["name"]), ("stopped", "forms"), a["reason"])
+        self.assertEqual(self.set_line("back", "pages").returncode, 0)
+        data["fail"] = {}
+        gh._write(data)
+        r = self.home.sia("resume", timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(a["line"]["name"], "forms")
+        defn = json.loads((Path(a["workspace"]) / "line" / "definition.json").read_text())
+        self.assertEqual(defn["name"], "forms")
+
+    def test_a_project_whose_line_is_gone_waits_and_the_others_go_on(self):
+        self.two_projects()
+        self.set_line("back", "forms")
+        shutil.rmtree(self.home.kernel / "lines" / "forms")
+        self.file_for("front")
+        self.file_for("back")
+        r = self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual([a["project"]["name"] for a in self.home.attempts()], ["front"])
+        self.assertIn("项目 back 登记的 Line forms 还没装", self.home.sia("status").stdout)
+
+    def test_setting_and_clearing_a_project_line(self):
+        self.two_projects()
+        before = self.registration("back")
+        r = self.set_line("back", "nothing")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("没装", r.stdout)
+        self.assertEqual(self.set_line("nobody", "forms").returncode, 2)
+        self.assertEqual(self.registration("back"), before)
+        self.assertEqual(self.set_line("back", "forms").returncode, 0)
+        r = self.home.sia("project", "add", "back", "someone/sia-back", "--check", "sh ../line/tools/check.sh")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.registration("back")["line"], "forms", "registering again keeps the project's Line")
+        r = self.set_line("back")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("pages", r.stdout)
+        self.assertNotIn("line", self.registration("back"))
+        self.assertEqual(self.home.events("project_line_set")[-1]["line"], None)
+
+    def test_a_malformed_project_line_is_a_registry_problem(self):
+        for line in ("../x", "Pages", 3, ""):
+            with self.subTest(line):
+                _, problem = projects.registry({"projects": {"a": {"repo": "a/b", "check": ["x"], "line": line}}})
+                self.assertIn("line", problem)
 
 
 if __name__ == "__main__":
