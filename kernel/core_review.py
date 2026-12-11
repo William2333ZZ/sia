@@ -169,8 +169,10 @@ CHECKLIST = {
         "tests": ("tests.test_picking",),
     },
     "kernel/keeper.py": {
-        "prevents": "看护 Agent 只做规定的几件例行事，其余上交；它动不了看护程序、批不了 Kernel 改动。",
-        "asks": ("它能做的事的清单变长了吗？必须上交的事有没有变成可以自己做？",),
+        "prevents": "看护 Agent 只做规定的几件例行事，其余上交；它动不了看护程序、批不了 Kernel 改动；"
+                    "批准 Order 只在 act 档、内核先判过只能由人定的类别、查过重、没超上限才办（ADR-0032）。",
+        "asks": ("它能做的事的清单变长了吗？必须上交的事有没有变成可以自己做？",
+                 "只能由人定的 Order 仍然在看它的判定之前就被内核拦下吗？每轮、每天批准的上限还在吗？"),
         "tests": ("tests.test_keeper",),
     },
     "kernel/keeper_policy.md": {
