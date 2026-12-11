@@ -189,7 +189,9 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         if k._stop_requested():
             if k._signalled and not k.stop_switch.exists():
                 k.stop_switch.parent.mkdir(parents=True, exist_ok=True)
-                k.stop_switch.write_text("all")  # Ctrl-C：让每个总控都停下
+                # Ctrl-C、SIGTERM：让每个总控都停下。SIGTERM 是系统结束的（服务重启、关机），总控据此把 Run 记成
+                # 会自己接着做的（ADR-0032）；Ctrl-C 是人按的，等人。
+                k.stop_switch.write_text(S.SERVICE_STOP if k._signalled == signal.SIGTERM else "all")
             stopping = True
         if stopping:
             kept = desk is not None and keeping.wind_down()  # 看护 Agent 正跑着的一轮也一起停
@@ -465,6 +467,7 @@ def _never_taken_over(k, attempt_id: str) -> None:
     """总控进程还没接手就退出了（例如配置在这期间被改坏）：按叫停收尾，现场保留。"""
     a = k._attempt(attempt_id)
     if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
+        a["stop_kind"] = "crash"  # 自己接着做，有次数上限（ADR-0032）：起不来的原因没过去，几次之后归人
         k._finish(a, "stopped", "这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。")
 
 

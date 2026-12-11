@@ -358,7 +358,11 @@ def _reject(k, a: dict, sv, why: str) -> tuple[int, str]:
     return sv.EXIT_FAILED, attempt_text(a)
 
 
-def _pause(k, a: dict, sv, status: str, reason: str) -> tuple[int, str]:
+def _pause(k, a: dict, sv, status: str, reason: str, kind: str = "") -> tuple[int, str]:
+    """kind：停下的原因是哪一种（Run 的 stop_kind）。"github"：开 PR、合并 PR 时 GitHub 没答话，这两步都能重做，
+    派活进程等 GitHub 又答话了自己接着做（ADR-0032）。批准还是原来那一份，续做不会绕过它。"""
+    if kind:
+        a["stop_kind"] = kind
     k._finish(a, status, reason)
     return sv.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps(status)
 
@@ -490,7 +494,8 @@ def _verify(k, a: dict, cfg, sv) -> tuple[int, str] | None:
         _open_pr(k, a, st, base, cand, summary)
     except ConfigError as e:
         k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))
-        return _pause(k, a, sv, "stopped", f"候选已经交到等批准，但 GitHub 上的 PR 没开成：{e}。用 `sia resume` 再试一次。")
+        return _pause(k, a, sv, "stopped", f"候选已经交到等批准，但 GitHub 上的 PR 没开成：{e}。用 `sia resume` 再试一次。",
+                      kind="github")
     return None
 
 
@@ -1409,7 +1414,8 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
             _merge_pr(k, a, st, base, stored, verdict.note)
         except ConfigError as e:
             k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))
-            return _pause(k, a, sv, "stopped", f"候选已经批准，但 GitHub 上的 PR 没合并成：{e}。没有换 Kernel；用 `sia resume` 再试一次。")
+            return _pause(k, a, sv, "stopped", f"候选已经批准，但 GitHub 上的 PR 没合并成：{e}。没有换 Kernel；用 `sia resume` 再试一次。",
+                          kind="github")
         if matches(stored):  # 换上之前最后看一眼。走到这里合并已经做了：明说，并且关闸等人。
             problem = matches(stored)
             if fresh:

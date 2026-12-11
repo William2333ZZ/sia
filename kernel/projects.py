@@ -1209,7 +1209,7 @@ def _checkout(k, a: dict, sv):
         head = fetch(k, p, channel(k, p))
     except ConfigError as e:
         return _pause(k, a, sv, f"取不到项目仓库 {p.repo} 的 {p.branch} 分支（{brief(str(e), 200)}）。"
-                                "网络好了 `sia resume` 接着做")
+                                "网络好了 `sia resume` 接着做", kind="github")
     except NoBranch as e:
         a["phase"] = "done"
         k._finish(a, "failed", f"项目仓库 {p.repo} 的{e}。没有开工；分支登记错了的话，请用 `sia project add` 带 --branch 重新登记。")
@@ -1308,7 +1308,8 @@ def _land(k, a: dict, cfg, sv):
         except NoBranch as e:
             return _reject(k, a, sv, f"项目仓库 {p.repo} 的{e}")
         except ConfigError as e:
-            return _pause(k, a, sv, f"连不上项目仓库 {p.repo}：{brief(str(e), 200)}。网络好了 `sia resume` 接着交付")
+            return _pause(k, a, sv, f"连不上项目仓库 {p.repo}：{brief(str(e), 200)}。网络好了 `sia resume` 接着交付",
+                          kind="github")
         base_tree, head_tree = _tree_of(repo, pr["base_commit"]), _tree_of(repo, head)
         final, merged = pr["candidate_tree"], False
         if head_tree != base_tree:
@@ -1381,7 +1382,8 @@ def _land(k, a: dict, cfg, sv):
         try:
             latest = fetch(k, p, gh)
         except ConfigError as e:
-            return _pause(k, a, sv, f"连不上项目仓库 {p.repo}：{brief(str(e), 200)}。网络好了 `sia resume` 接着交付")
+            return _pause(k, a, sv, f"连不上项目仓库 {p.repo}：{brief(str(e), 200)}。网络好了 `sia resume` 接着交付",
+                          kind="github")
         if latest != head:  # 检查期间有人往目标分支推了东西：没测过的组合不合进去，回去重合、重查
             k.record.event("project_branch_moved", a["id"], project=p.name, was=head, now=latest)
             continue
@@ -1390,7 +1392,8 @@ def _land(k, a: dict, cfg, sv):
         except desks.NotPrivate:
             return _pause(k, a, sv, _public_reason(p))
         except ConfigError as e:
-            return _pause(k, a, sv, f"交付到项目仓库 {p.repo} 没有成功：{brief(str(e), 200)}。`sia resume` 接着交付")
+            return _pause(k, a, sv, f"交付到项目仓库 {p.repo} 没有成功：{brief(str(e), 200)}。`sia resume` 接着交付",
+                          kind="github")
         return _done(k, a, sv, f"已合并进项目仓库 {p.repo} 的 {p.branch} 分支（PR #{number}）。")
     return _pause(k, a, sv, f"检查期间 {p.branch} 连着动了 {MAX_MOVES} 次，这次没有合并。`sia resume` 再试")
 
@@ -1551,7 +1554,11 @@ def _reject(k, a: dict, sv, why: str):
     return sv.EXIT_FAILED, attempt_text(a)
 
 
-def _pause(k, a: dict, sv, reason: str, status: str = "stopped"):
+def _pause(k, a: dict, sv, reason: str, status: str = "stopped", kind: str = ""):
+    """kind：停下的原因是哪一种（Run 的 stop_kind）。"github" 是连不上 GitHub、交付没成：派活进程等 GitHub
+    又答话了自己接着做，交付本来就能重做（ADR-0032）。不写的等人。"""
+    if kind:
+        a["stop_kind"] = kind
     k._finish(a, status, reason)
     if reason == sv.STOPPED_REASON:
         k._clear_stop()  # 叫停处理完了（并行时由派活的进程清，这里不动）
