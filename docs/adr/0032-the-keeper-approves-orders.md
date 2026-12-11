@@ -2,7 +2,8 @@
 
 Status: proposed (2026-12-11). Default off. Code: `kernel/keeper.py` (section "批准 Order"),
 `kernel/order_drafts.py` (`screen`), `kernel/keeper_policy.md` (section "order"). Supersedes the
-`approve_order` action of ADR-0026.
+`approve_order` action of ADR-0026. Rule 6's content screen is amended by ADR-0034: Kernel is decided by
+structure and Kernel words become evidence; limits and publishing are flagged only when asked for.
 
 ## Context
 
