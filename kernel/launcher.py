@@ -454,7 +454,7 @@ def checked_read(value, sia_home: Path) -> tuple[Path, ...]:
     return tuple(out)
 
 
-def _python_roots() -> list[Path]:
+def python_roots() -> list[Path]:
     """内核自己的 Python 装在系统目录之外时，要挂进沙箱的目录。"""
     out = []
     for text in (sys.prefix, sys.base_prefix):
@@ -493,7 +493,7 @@ def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()
     _check_layout(inst, protected)
     require_bwrap()
     args = bwrap_base()
-    for p in (*_python_roots(), PLUGIN_COPY, *inst.read):
+    for p in (*python_roots(), PLUGIN_COPY, *inst.read):
         args += ["--ro-bind", str(p), str(p)]
     args += ["--ro-bind", str(inst.attempt_dir), str(inst.attempt_dir),
              "--bind", str(inst.state_dir), str(inst.state_dir)]

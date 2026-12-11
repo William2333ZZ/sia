@@ -218,7 +218,7 @@ class Kernel:
                 raise limits.ConfigError("SIA 没有启动：在 Linux 上还不能用 "
                                          + "、".join(agents.plain(p) for p in other) + " 这样的程序。")
         if "opencode" in team.programs:
-            if why := agents.opencode_problem(team.adapters["opencode"].settings, self.sandbox_read):
+            if why := agents.opencode_problem(team.adapters["opencode"].settings, self.sandbox_read, self.home):
                 raise limits.ConfigError(f"SIA 没有启动：{why}。")
         if team.programs & {"claude-code", "codex", "opencode"}:
             launcher.verify_plugin_copy()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
@@ -323,6 +323,10 @@ class Kernel:
         if until:
             return ("wait", f"{agents.plain(name)} 刚报过套餐额度用完（或被限速），约 {plan_usage.when(until).strip()}恢复。",
                     until, program)
+        if name == "opencode":
+            cap, why = agents.token_gate(team.adapters[name].settings, self.kernel_dir, a["id"])
+            if cap:
+                return ("wait", why, agents.tomorrow(), program) if cap == "per_day" else ("limit", why, None, program)
         limit = self._live(cfg).plan_limits or plan_usage.load_limits({})
         why = plan_usage.attempt_block(a, program, limit[program]) if program in limit else ""
         return ("limit", why, None, program) if why else None
@@ -738,7 +742,8 @@ class Kernel:
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
         text = summary_text(attempts)
         plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
-        head = "\n".join(x for x in (queue, self._gates_text(), *(workflow_host.todo_text(d) for d in desks.every(self)), plan) if x)
+        head = "\n".join(x for x in (queue, self._gates_text(), *(workflow_host.todo_text(d) for d in desks.every(self)), plan,
+                                     agents.token_status(self.kernel_dir, workflow_host._raw_config(self))) if x)
         if head:
             text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # 放在开头的总数后面
         unpublished = publish.pending_text(self)
@@ -958,8 +963,8 @@ class Kernel:
                     status, reason = "stopped", (f"{why}这不是这次工作做错了：内核停下等额度重置，现场和批准都保留；"
                                                  "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。")
                 else:
-                    status, reason = "limit_reached", (f"{why}内核已停下，现场保留。要接着做，先调高内核配置里的 "
-                                                       "plan_limits，再用 `sia resume`。")
+                    status, reason = "limit_reached", (f"{why}内核已停下，现场保留。要接着做，先调高内核配置里的"
+                                                       f"{'这个上限' if 'opencode.limits' in why else ' plan_limits'}，再用 `sia resume`。")
                 break
             resume = step["next"].get("_resume")
             ending, result, seconds, inst_dir = self._call_agent(a, adapter, role, prompt, budget, cfg,
@@ -1007,11 +1012,17 @@ class Kernel:
             if ending == "time_limit":
                 status, reason = "limit_reached", self._time_reason(self._live(cfg).limits)
                 break
+            if ending == "quota" and self.gateway and self.gateway.hit in ("per_call", "per_run"):
+                # 这一次、这个 Run 的词元上限（ADR-0030）：等多久都一样，也不该连累别的 Run，所以不算套餐用完。
+                status, reason = "limit_reached", (f"{self.gateway.hit_text}内核已停下，现场保留。要接着做，"
+                                                   "先调高这个上限，再用 `sia resume`。")
+                break
             if ending == "quota":
                 # 这一家的套餐额度用完了（#95、#38）：不算失败。停下等重置（读数里有重置时间就用它，没有就一小时后再试），
                 # 到点接着做；这期间新的工作先改用另一家。
                 after = (result.quota or {}).get("after") or {}
-                until = after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
+                until = agents.tomorrow() if self.gateway and self.gateway.hit else \
+                    after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
                 self._mark_exhausted(program, a, result.output, until)
                 a["stop_kind"] = "plan"
                 a["plan_wait"] = {"program": plan_usage.program_of(program), "until": until}
@@ -1070,8 +1081,26 @@ class Kernel:
         launcher.prepare_state(inst, (self.kernel_dir,))
         return inst
 
+    gateway: agents.Gateway | None = None  # 最近一次 _run_process 的模型转发（ADR-0030）；不经转发的是 None
+
     def _run_process(self, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
                      timeout: float, time_left, label: str = "", agent_login: bool = False) -> tuple[str, str, int]:
+        """在沙箱里运行一个进程（_run_sandboxed）；OpenCode 的这一次另起模型转发，词元到顶就结束它，结局记 quota。"""
+        self.gateway = None
+        if agents.GATEWAY_BOOT not in argv:
+            return self._run_sandboxed(a, inst, argv, stdin, timeout, time_left, label, agent_login)
+        settings = agents.opencode_settings(workflow_host._raw_config(self).get("opencode"))
+        self.gateway = gw = agents.Gateway(settings, self.kernel_dir, a["id"])
+        gw.start(inst.state_dir / agents.GATEWAY_SOCKET)
+        try:
+            kind, stdout, code = self._run_sandboxed(a, inst, argv, stdin, timeout,
+                                                     lambda: 0.0 if gw.cut() else time_left(), label, agent_login)
+        finally:
+            gw.stop()
+        return "quota" if gw.hit and kind == "time_limit" else kind, stdout, code
+
+    def _run_sandboxed(self, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
+                       timeout: float, time_left, label: str, agent_login: bool) -> tuple[str, str, int]:
         """在沙箱里运行一个进程，边等边看叫停、时长上限和超时。
         过程记录的文件名用 label（默认是实例的角色），例如内核自己跑的检查记成 NNN-checks.out。
 
@@ -1185,8 +1214,11 @@ class Kernel:
             return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
         pprog = plan_usage.program_of(adapter.name)
         before = plan_usage.latest(self.kernel_dir).get(pprog)
-        kind, stdout, code = self._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left,
-                                               agent_login=True)
+        try:
+            kind, stdout, code = self._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left,
+                                                   agent_login=True)
+        except limits.ConfigError as e:  # 模型转发起不来（密钥文件、词元记录出了问题）
+            return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
         if launcher.adopt_codex_login(inst):  # Codex 刷新了登录、写成了自己的新文件：存回专用登录
             self.record.event("codex_login_refreshed", a["id"], role=role)
         result = adapter.parse(stdout, code)
@@ -1195,11 +1227,13 @@ class Kernel:
             reading = plan_usage.codex_reading(inst.codex_home, result.session_id)
             tokens = plan_usage.codex_tokens(result.usage)
         elif pprog == "opencode":
-            reading, tokens = None, result.tokens
+            reading, tokens = None, agents.call_tokens(program, stdout, result, self.gateway)
         else:
             reading, tokens = plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout)
         if reading:
             plan_usage.save(self.kernel_dir, pprog, reading)
+        if self.gateway and self.gateway.hit and not result.ok and kind in ("finished", "quota"):
+            kind, result = "quota", dataclasses.replace(result, output=self.gateway.hit_text)
         result = dataclasses.replace(result, tokens=tokens, quota={
             "before": {k: v for k, v in before.items() if k != "at"} if before else None,
             "after": reading} if reading else None)
@@ -1270,7 +1304,7 @@ class Kernel:
         a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
         a["calls"].append({"role": launcher.TRIAGE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                            "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                           **({"tokens": t} if (t := agents.call_tokens(program, stdout, result)) else {})})
+                           **({"tokens": t} if (t := agents.call_tokens(program, stdout, result, self.gateway)) else {})})
         self._save(a)
         self.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
                           seconds=round(time.monotonic() - started, 2), output=brief(result.output))

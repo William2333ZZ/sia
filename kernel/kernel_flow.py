@@ -593,7 +593,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
     a["calls"].append({"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                        "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                       **({"tokens": t} if (t := agents.call_tokens(program, stdout, result)) else {})})
+                       **({"tokens": t} if (t := agents.call_tokens(program, stdout, result, k.gateway)) else {})})
     k._save(a)
     k.record.event("call_finished", a["id"], role=core_review.ROLE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))

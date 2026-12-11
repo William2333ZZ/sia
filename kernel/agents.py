@@ -19,16 +19,26 @@
 from __future__ import annotations
 
 import dataclasses
+import http.client
 import json
 import os
 import re
+import socket
+import socketserver
+import ssl
+import stat
 import sys
+import threading
+import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Protocol
+from http.server import BaseHTTPRequestHandler
+from typing import Callable, Iterator, Protocol
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from kernel import launcher
+from kernel import filelock, launcher
 from kernel.limits import ConfigError
 
 FAKE_AGENT_SOURCE = Path(__file__).with_name("fake_agent.py")
@@ -256,8 +266,11 @@ def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> 
     return prompt if resumed else preamble + prompt
 
 
-def call_tokens(program: str, stdout: str, result: CallOutcome) -> dict | None:
-    """分诊、复审这类单次调用记进账的词元数。program 是实例状态的名字（INSTANCE_PROGRAM）。"""
+def call_tokens(program: str, stdout: str, result: CallOutcome, gateway: "Gateway | None" = None) -> dict | None:
+    """一次调用记进账的词元数。program 是实例状态的名字（INSTANCE_PROGRAM）。
+    经内核转发的，以转发数的为准：子智能体花的也在内。"""
+    if gateway is not None:
+        return dict(gateway.tokens)
     from kernel import plan_usage
     if program == "claude-code":
         return plan_usage.claude_tokens(stdout)
@@ -333,11 +346,15 @@ class OpenCode:
     binary: Path
     provider: str
     model: str
+    base_url: str
+    key_file: Path
+    limits: dict            # {"per_call", "per_run", "per_day"}：词元
     api: str = "responses"  # 网关的哪种接口：responses 或 chat
 
 
 # 沙箱里 OpenCode 连的地址：它自己那个沙箱里的端口，外面够不着。密钥是假的，真的不进沙箱。
-OPENCODE_URL = "http://127.0.0.1:8765"
+OPENCODE_PORT = 8765
+OPENCODE_URL = f"http://127.0.0.1:{OPENCODE_PORT}"
 OPENCODE_KEY = "not-a-key"
 OPENCODE_NPM = {"responses": "@ai-sdk/openai", "chat": "@ai-sdk/openai-compatible"}
 # 最后两个：现场里的 opencode.json、.opencode/ 一律不读。把关方的审查副本是动手方写的，
@@ -359,13 +376,35 @@ def opencode_settings(raw) -> OpenCode:
         raise ConfigError("SIA 没有启动：内核配置 opencode.provider 要写一个名字（小写字母、数字和连字符）。")
     if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][\w.:/@+-]{0,199}", model):
         raise ConfigError("SIA 没有启动：内核配置 opencode.model 要写模型名。")
+    _base_url(raw.get("base_url"))
+    if not isinstance(raw.get("key_file"), str) or not Path(raw["key_file"]).is_absolute():
+        raise ConfigError("SIA 没有启动：内核配置 opencode.key_file 要写放模型密钥的文件的绝对路径。")
+    caps = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
+    for key in CAPS:
+        n = caps.get(key)
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise ConfigError(f"SIA 没有启动：内核配置 opencode.limits 要写明{'、'.join(CAPS.values())}的词元上限"
+                              f"（{'、'.join(CAPS)}，都是大于 0 的整数）。")
     if api not in OPENCODE_NPM:
         raise ConfigError("SIA 没有启动：内核配置 opencode.api 只能是 \"responses\" 或 \"chat\"。")
-    return OpenCode(Path(binary), provider, model, api)
+    return OpenCode(Path(binary), provider, model, raw["base_url"], Path(raw["key_file"]),
+                    {key: caps[key] for key in CAPS}, api)
 
 
-def opencode_problem(settings: OpenCode, read: tuple[Path, ...]) -> str:
-    """开工前看：程序在不在、沙箱里看不看得见。"""
+def _base_url(value):
+    """网关地址拆开；不是规整的 https 地址就抛 ConfigError。"""
+    try:
+        u = urlsplit(value) if isinstance(value, str) else None
+        good = u and u.scheme == "https" and u.hostname and (u.port or 1) and not (u.username or u.password or u.query or u.fragment)
+    except ValueError:
+        good = False
+    if not good:
+        raise ConfigError("SIA 没有启动：内核配置 opencode.base_url 要写网关的地址，https:// 开头。")
+    return u
+
+
+def opencode_problem(settings: OpenCode, read: tuple[Path, ...], sia_home: Path) -> str:
+    """开工前看：程序在不在、沙箱里看不看得见；密钥文件反过来，必须看不见。"""
     if launcher.SYSTEM != "linux":
         return "OpenCode 现在只能在 Linux 上用"
     if not settings.binary.is_file():
@@ -374,6 +413,16 @@ def opencode_problem(settings: OpenCode, read: tuple[Path, ...]) -> str:
     seen = [*(Path(x) for x in launcher.LINUX_SYSTEM), *read]
     if not all(any(x == p or x in p.parents for x in seen) for p in (settings.binary, real)):
         return f"OpenCode 程序 {settings.binary} 在沙箱里看不见：请把它所在的目录写进内核配置的 sandbox_read"
+    key = settings.key_file
+    visible = [*seen, *launcher.python_roots(), launcher.PLUGIN_COPY]
+    in_home = sia_home in key.parents and sia_home / "kernel" not in key.parents
+    if os.path.realpath(key) != str(key) or in_home or any(x == key or x in key.parents for x in visible):
+        return (f"模型密钥文件 {key} 放的地方不对：不能经过符号链接，也不能在智能体读得到的目录里"
+                "（SIA 主目录里只能放在 kernel/ 下面）")
+    try:
+        read_key(key)
+    except ConfigError as e:
+        return str(e).rstrip("。")
     return ""
 
 
@@ -402,13 +451,440 @@ class OpenCodeAdapter:
         if len(prompt.encode()) > LONGEST_PROMPT:
             raise ConfigError(f"给 OpenCode 的提示太长了（{len(prompt.encode())} 字节，最多 {LONGEST_PROMPT}），没有启动。")
         s = self.settings
-        return ["/usr/bin/env", f"OPENCODE_CONFIG_CONTENT={opencode_config(s)}",
+        return [sys.executable, "-I", "-c", GATEWAY_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT),
+                "/usr/bin/env", f"OPENCODE_CONFIG_CONTENT={opencode_config(s)}",
                 *(f"OPENCODE_DISABLE_{x}=true" for x in OPENCODE_OFF),
                 str(s.binary), "run", "--format", "json", "--model", f"{s.provider}/{s.model}",
                 *(("--session", launcher.checked_session_id(resume)) if resume else ()), prompt]
 
     def parse(self, stdout: str, exit_code: int) -> CallOutcome:
         return dataclasses.replace(parse_opencode_json(stdout, exit_code), model=self.settings.model)
+
+
+# ====================================================================== 模型转发（ADR-0030）
+#
+# 沙箱里没有网络，也没有模型密钥。每次调用前内核在这个实例的状态目录里放一个本地套接字；沙箱里的 OpenCode
+# 连自己沙箱里的一个端口，GATEWAY_BOOT 把它接到套接字上；内核换上真密钥、转给网关，顺手数词元，到顶就不转了。
+
+GATEWAY_SOCKET = "model.sock"
+# 在沙箱里跑：监听端口、接到套接字，再起后面的命令；命令退出就退出，退出码原样带出。
+GATEWAY_BOOT = """
+import os, socket, subprocess, sys, threading
+path, port, command = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+
+def copy(a, b):
+    try:
+        while data := a.recv(65536):
+            b.sendall(data)
+    except OSError:
+        pass
+    try:
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+def serve(client):
+    with client, socket.socket(socket.AF_UNIX) as up:
+        try:
+            up.connect(path)
+        except OSError:
+            return
+        back = threading.Thread(target=copy, args=(up, client), daemon=True)
+        back.start()
+        copy(client, up)
+        back.join()
+
+def listen(server):
+    while True:
+        threading.Thread(target=serve, args=(server.accept()[0],), daemon=True).start()
+
+server = socket.create_server(("127.0.0.1", port))
+threading.Thread(target=listen, args=(server,), daemon=True).start()
+code = subprocess.Popen(command, stdin=subprocess.DEVNULL).wait()
+sys.stdout.flush()
+os._exit(code if code >= 0 else 128 - code)
+"""
+PATHS = ("/responses", "/chat/completions")
+CAPS = {"per_call": "每次调用", "per_run": "每次 Run", "per_day": "每天"}
+MAX_HEADERS = 32 * 1024
+MAX_BODY = 64 * 1024 * 1024
+UPSTREAM_TIMEOUT_SECONDS = 600
+STOP_WAIT_SECONDS = 5
+AFTER_CAP_SECONDS = 5  # 到顶以后留给程序自己收尾的时间；OpenCode 遇到 429 会一直重试，不能等它
+KEEP_RUNS = 300
+
+
+def read_key(path: Path) -> str:
+    """读模型密钥。任何报错都不带内容。"""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise ConfigError(f"模型密钥文件 {path} 打不开（{e.strerror}）。") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600:
+            raise ConfigError(f"模型密钥文件 {path} 要是你自己的普通文件，权限是 600。")
+        raw = os.read(fd, 8192).strip()
+    finally:
+        os.close(fd)
+    if not re.fullmatch(rb"[!-~]{8,4096}", raw):
+        raise ConfigError(f"模型密钥文件 {path} 里的东西不像一个密钥（要一行、没有空格）。")
+    return raw.decode("ascii")
+
+
+class TokenLedger:
+    """OpenCode 花的词元：今天一共、每次 Run 各多少。记在内核存储里，Kernel 重启不归零，换一天（本机日期）今天的归零。"""
+
+    def __init__(self, kernel_dir: Path) -> None:
+        self.file = Path(kernel_dir) / "state" / "tokens.json"
+
+    def _load(self) -> dict:
+        today = time.strftime("%Y-%m-%d")
+        try:
+            data = json.loads(self.file.read_text())
+            kept = {"day": data["day"], "used": int(data["used"]), "runs": {str(k): int(v) for k, v in data["runs"].items()}}
+        except FileNotFoundError:
+            kept = {"day": today, "used": 0, "runs": {}}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            raise ConfigError(f"词元的记录 {self.file} 坏了：不知道今天用了多少，OpenCode 先不跑。"
+                              "请把它修好，或删掉重新数。") from None
+        return kept if kept["day"] == today else {**kept, "day": today, "used": 0}
+
+    def used(self, run: str) -> tuple[int, int]:
+        """（这次 Run 用了多少, 今天用了多少）。"""
+        data = self._load()
+        return data["runs"].get(run, 0), data["used"]
+
+    def add(self, run: str, n: int) -> None:
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        with filelock.hold(self.file.with_suffix(".lock")):
+            data = self._load()
+            data["used"] += n
+            total = data["runs"].pop(run, 0) + n
+            data["runs"] = dict([*data["runs"].items(), (run, total)][-KEEP_RUNS:])
+            filelock.replace_text(self.file, json.dumps(data))
+
+
+def token_gate(settings: OpenCode, kernel_dir: Path, run: str) -> tuple[str, str]:
+    """到了每次 Run、每天的词元上限没有：返回（是哪个, 大白话），没到是空的。"""
+    of_run, today = TokenLedger(kernel_dir).used(run)
+    if today >= settings.limits["per_day"]:
+        return "per_day", _cap_text(settings, "per_day", today)
+    if of_run >= settings.limits["per_run"]:
+        return "per_run", _cap_text(settings, "per_run", of_run)
+    return "", ""
+
+
+def _cap_text(settings: OpenCode, cap: str, used: int) -> str:
+    return (f"OpenCode 用了 {used} 词元，到了{CAPS[cap]}的上限（内核配置 opencode.limits.{cap}，"
+            f"现在是 {settings.limits[cap]}）。")
+
+
+def token_status(kernel_dir: Path, raw: dict) -> str:
+    """`sia status` 里的一行。内核配置里没有 opencode 就是空串。"""
+    if not isinstance(raw, dict) or not isinstance(raw.get("opencode"), dict):
+        return ""
+    try:
+        settings, (_, today) = opencode_settings(raw["opencode"]), TokenLedger(kernel_dir).used("")
+    except ConfigError as e:
+        return str(e)
+    cap = settings.limits["per_day"]
+    return f"OpenCode 今天用了 {today} 词元（每天的上限 {cap}）" + ("，到顶了，明天接着。" if today >= cap else "。")
+
+
+def tomorrow() -> float:
+    """本机的下一个零点。"""
+    day = datetime.now().astimezone().date() + timedelta(days=1)
+    return datetime(day.year, day.month, day.day).timestamp()
+
+
+def usage_of(data) -> dict | None:
+    """网关一条响应（或流里的一条）报的用量，换成内核的记法；没有就是 None。"""
+    if not isinstance(data, dict):
+        return None
+    inner = data.get("response") if isinstance(data.get("response"), dict) else {}
+    u = data.get("usage") or inner.get("usage")
+    if not isinstance(u, dict):
+        return None
+
+    def num(where, *names) -> int:
+        found = [where.get(x) for x in names] if isinstance(where, dict) else []
+        return max([x for x in found if isinstance(x, int) and not isinstance(x, bool) and x > 0], default=0)
+    total_in, out = num(u, "input_tokens", "prompt_tokens"), num(u, "output_tokens", "completion_tokens")
+    out = max(out, num(u, "total_tokens") - total_in)
+    if not total_in and not out:
+        return None
+    cached = min(total_in, max(num(u.get(x), "cached_tokens") for x in ("input_tokens_details", "prompt_tokens_details")))
+    reasoning = max(num(u.get(x), "reasoning_tokens") for x in ("output_tokens_details", "completion_tokens_details"))
+    return {"input": total_in - cached, "cache_read": cached, "cache_write": 0, "output": out, "reasoning": reasoning}
+
+
+def spent(t: dict) -> int:
+    """一份用量一共多少词元（推理的已经在输出里）。"""
+    return t["input"] + t["cache_read"] + t["cache_write"] + t["output"]
+
+
+class _UsageReader:
+    """边过边找响应里的用量；流式的按行找，别的收齐了再看。找到几份取最大的。"""
+
+    def __init__(self, stream: bool) -> None:
+        self.stream, self.rest, self.best, self.size = stream, b"", None, 0
+
+    def feed(self, chunk: bytes) -> None:
+        self.size += len(chunk)
+        if self.rest is None:
+            return
+        self.rest += chunk
+        if self.stream:
+            *lines, self.rest = self.rest.split(b"\n")
+            for line in lines:
+                self._line(line)
+        if len(self.rest) > MAX_BODY:
+            self.rest = None  # 太大了，不再看，按大小估
+
+    def end(self) -> dict | None:
+        if self.rest:
+            self._line(self.rest) if self.stream else self._take(self.rest)
+        return self.best
+
+    def _line(self, line: bytes) -> None:
+        if line.startswith(b"data:") and b'"usage"' in line:
+            self._take(line[5:])
+
+    def _take(self, text: bytes) -> None:
+        try:
+            found = usage_of(json.loads(text))
+        except (ValueError, RecursionError):
+            return
+        if found and (self.best is None or spent(found) > spent(self.best)):
+            self.best = found
+
+
+class _Scrub:
+    """把流过的字节里的密钥换掉；密钥被切在两块中间也认得出。"""
+
+    def __init__(self, key: str) -> None:
+        self.key, self.rest = key.encode(), b""
+
+    def feed(self, chunk: bytes) -> bytes:
+        data = (self.rest + chunk).replace(self.key, b"[key]")
+        n = next((n for n in range(min(len(data), len(self.key) - 1), 0, -1) if self.key.startswith(data[-n:])), 0)
+        self.rest = data[len(data) - n:]
+        return data[:len(data) - n]
+
+
+@dataclass
+class Reply:
+    status: int
+    kind: str                  # Content-Type
+    chunks: Iterator[bytes]
+    done: Callable[[], None]   # 不管有没有发完，最后都要叫一次：词元在这里记账
+
+
+def _refusal(status: int, text: str) -> Reply:
+    body = json.dumps({"error": {"message": text, "type": "sia"}}, ensure_ascii=False).encode()
+    return Reply(status, "application/json", iter([body]), lambda: None)
+
+
+# 往上游发：（路径, 请求头, 请求体）→（状态, 响应头, 一块块的响应体）
+Send = Callable[[str, dict, bytes], "tuple[int, dict, Iterator[bytes]]"]
+
+
+class Gateway:
+    """一次调用的模型转发。handle 不碰套接字：给一条请求和一个往上游发的函数，返回响应。"""
+
+    def __init__(self, settings: OpenCode, kernel_dir: Path, run: str) -> None:
+        self.settings, self.kernel_dir, self.run = settings, kernel_dir, run
+        self.key = read_key(settings.key_file)
+        self.ledger = TokenLedger(kernel_dir)
+        self.ledger.used(run)  # 记录坏了在起程序之前就说
+        self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "reasoning": 0}
+        self.hit, self.hit_text, self.hit_at = "", "", 0.0
+        self.closed, self.server = False, None
+        self._lock, self._idle = threading.Lock(), threading.Condition()
+        self._busy, self._conns = 0, set()
+
+    # ---- 一条请求
+
+    def handle(self, method: str, target: str, body: bytes, send: Send) -> Reply:
+        """实例发来的请求头一个也不往上带（包括 Authorization）。"""
+        if method != "POST" or target not in PATHS:
+            return _refusal(403, "SIA 只转发 POST /responses 和 POST /chat/completions")
+        if self._over():
+            return _refusal(429, self.hit_text)
+        headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "*/*",
+                   "Accept-Encoding": "identity", "User-Agent": "sia"}
+        try:
+            status, got, chunks = send(target, headers, body)
+        except Exception as e:  # noqa: BLE001 —— 只说是哪一种，不带原话
+            if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError)):
+                self._charge(_estimate(len(body), 0))  # 已经发出去了，可能算了钱：宁可多算
+            return _refusal(502, f"连不上模型网关（{type(e).__name__}）")
+        got = {k.lower(): v for k, v in got.items()}
+        if 300 <= status < 400 or got.get("content-encoding", "identity").lower() != "identity":
+            return _refusal(502, "模型网关的答复 SIA 不转（转去了别处，或者压缩过）")
+        kind = got.get("content-type", "application/json").replace(self.key, "[key]")
+        reader, scrub = _UsageReader("event-stream" in kind), _Scrub(self.key)
+
+        def relay() -> Iterator[bytes]:
+            for chunk in chunks:
+                reader.feed(chunk)
+                yield scrub.feed(chunk)
+            yield scrub.rest
+
+        charged: list[int] = []
+
+        def done() -> None:
+            if charged or status >= 300:  # 网关没答应的不算
+                return
+            charged.append(1)
+            self._charge(reader.end() or _estimate(len(body), reader.size))
+        return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
+
+    def _over(self) -> bool:
+        with self._lock:
+            if self.hit:
+                return True
+            limits = self.settings.limits
+            try:
+                of_run, today = self.ledger.used(self.run)
+            except ConfigError as e:
+                self._mark("per_day", str(e))
+                return True
+            for cap, used in (("per_day", today), ("per_run", of_run), ("per_call", spent(self.tokens))):
+                if used >= limits[cap]:
+                    self._mark(cap, _cap_text(self.settings, cap, used))
+                    return True
+        return False
+
+    def _mark(self, cap: str, text: str) -> None:
+        self.hit, self.hit_text, self.hit_at = cap, text, time.monotonic()
+
+    def _charge(self, t: dict) -> None:
+        with self._lock:
+            for key, n in t.items():
+                self.tokens[key] += n
+            try:
+                self.ledger.add(self.run, spent(t))
+            except (ConfigError, OSError) as e:
+                self._mark("per_day", f"记不下用了多少词元（{e}）")
+
+    def cut(self) -> bool:
+        """到顶有一会儿了，该结束这次调用了。"""
+        return bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS
+
+    # ---- 套接字这一头
+
+    def start(self, path: Path) -> None:
+        if len(str(path).encode()) > 100:
+            raise ConfigError(f"模型转发起不来：{path} 这个路径太长（最多 100 字节），请把 SIA 主目录放浅一点。")
+        self.server = _GatewayServer(str(path), _GatewayRequest)
+        os.chmod(path, 0o600)
+        self.server.gateway = self
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+
+    def stop(self) -> None:
+        """停止转发，等正在转的记完账。"""
+        self.closed = True
+        if self.server is None:
+            return
+        self.server.shutdown()
+        self.server.server_close()
+        for conn in list(self._conns):
+            try:
+                conn.sock.shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):
+                pass
+        with self._idle:
+            self._idle.wait_for(lambda: self._busy == 0, STOP_WAIT_SECONDS)
+
+    def upstream(self, path: str, headers: dict, body: bytes) -> tuple[int, dict, Iterator[bytes]]:
+        """连真网关：HTTPS，校验证书，不跟重定向，不看代理设置。"""
+        u = _base_url(self.settings.base_url)
+        conn = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=UPSTREAM_TIMEOUT_SECONDS,
+                                           context=ssl.create_default_context())
+        self._conns.add(conn)
+        try:
+            if self.closed:
+                raise OSError("closed")
+            conn.request("POST", u.path.rstrip("/") + path, body, headers)
+            r = conn.getresponse()
+        except BaseException:
+            self._conns.discard(conn)
+            conn.close()
+            raise
+
+        def chunks() -> Iterator[bytes]:
+            try:
+                while data := r.read1(65536):
+                    yield data
+            finally:
+                self._conns.discard(conn)
+                conn.close()
+        return r.status, dict(r.getheaders()), chunks()
+
+    def serving(self, n: int) -> None:
+        with self._idle:
+            self._busy += n
+            self._idle.notify_all()
+
+
+def _estimate(asked: int, answered: int) -> dict:
+    """没报用量的：按字节数除以 3 估，宁可多算。"""
+    return {"input": -(-asked // 3), "cache_read": 0, "cache_write": 0, "output": -(-answered // 3), "reasoning": 0}
+
+
+class _GatewayServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+    block_on_close = False
+    request_queue_size = 64
+    gateway: Gateway
+
+    def handle_error(self, request, client_address) -> None:  # 不往内核的输出里写调用栈
+        pass
+
+
+class _GatewayRequest(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = UPSTREAM_TIMEOUT_SECONDS
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def _go(self) -> None:
+        self.close_connection = True
+        gw = self.server.gateway
+        gw.serving(1)
+        try:
+            reply = self._answer(gw)
+            try:
+                self.send_response_only(reply.status)
+                self.send_header("Content-Type", reply.kind)
+                self.send_header("Connection", "close")
+                self.end_headers()
+                for chunk in reply.chunks:
+                    self.wfile.write(chunk)
+            finally:
+                reply.done()
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            gw.serving(-1)
+
+    def _answer(self, gw: Gateway) -> Reply:
+        if sum(len(k) + len(v) for k, v in self.headers.items()) > MAX_HEADERS:
+            return _refusal(431, "请求头太大")
+        length = self.headers.get("Content-Length", "0" if self.command != "POST" else "")
+        if "Transfer-Encoding" in self.headers or not re.fullmatch(r"[0-9]{1,9}", length):
+            return _refusal(411, "请求要写明 Content-Length")
+        if int(length) > MAX_BODY:
+            return _refusal(413, "请求太大")
+        body = self.rfile.read(int(length))
+        if len(body) != int(length):
+            raise OSError("short")
+        return gw.handle(self.command, self.path, body, gw.upstream)
+
+    do_POST = do_GET = do_HEAD = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _go
 
 
 class FakeOpenCodeAdapter(FakeAdapter):

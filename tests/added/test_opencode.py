@@ -66,7 +66,9 @@ class Reading(unittest.TestCase):
 
 
 class Config(unittest.TestCase):
-    GOOD = {"binary": "/opt/oc/bin/opencode", "provider": "gw", "model": "some/model-1"}
+    GOOD = {"binary": "/opt/oc/bin/opencode", "provider": "gw", "model": "some/model-1",
+            "base_url": "https://gateway.invalid/v1", "key_file": "/opt/oc/key",
+            "limits": {"per_call": 10, "per_run": 20, "per_day": 30}}
 
     def test_what_is_missing_is_said(self):
         agent = {"adapter": "opencode"}
@@ -93,13 +95,20 @@ class Config(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d).resolve()
             (d / "opencode").write_text("x")
-            s = agents.OpenCode(d / "opencode", "gw", "m")
+            (d / "o").mkdir()
+            (d / "opencode").rename(d / "o" / "opencode")
+            (d / "key").write_text("k" * 20)
+            (d / "key").chmod(0o600)
+
+            def settings(binary):
+                return agents.OpenCode(binary, "gw", "m", "https://gateway.invalid", d / "key", {})
+            s, home, read = settings(d / "o" / "opencode"), d / "home", (d / "o",)
             with mock.patch.object(launcher, "SYSTEM", "darwin"):
-                self.assertIn("Linux", agents.opencode_problem(s, (d,)))
+                self.assertIn("Linux", agents.opencode_problem(s, read, home))
             with mock.patch.object(launcher, "SYSTEM", "linux"):
-                self.assertEqual(agents.opencode_problem(s, (d,)), "")
-                self.assertIn("sandbox_read", agents.opencode_problem(s, ()))
-                self.assertIn("找不到", agents.opencode_problem(agents.OpenCode(d / "no", "gw", "m"), (d,)))
+                self.assertEqual(agents.opencode_problem(s, read, home), "")
+                self.assertIn("sandbox_read", agents.opencode_problem(s, (), home))
+                self.assertIn("找不到", agents.opencode_problem(settings(d / "no"), read, home))
 
 
 class Starting(unittest.TestCase):
