@@ -75,13 +75,18 @@ def checked_models(value) -> dict:
     stations = value.get("stations", {})
     if not isinstance(stations, dict):
         raise ConfigError(f"SIA 没有启动：内核配置里的 models.stations {hint}。")
-    for where, table in (("models", {k: v for k, v in value.items() if k != "stations"}), ("models.stations", stations)):
+    codex = value.get("codex", {})
+    if not isinstance(codex, dict):
+        raise ConfigError(f"SIA 没有启动：内核配置里的 models.codex 要写成 {{\"implementer\": \"模型名\", \"reviewer\": \"模型名\"}}。")
+    roles = {k: v for k, v in value.items() if k not in ("stations", "codex")}
+    for where, table in (("models", roles), ("models.stations", stations), ("models.codex", codex)):
         for key, name in table.items():
-            if where == "models" and key not in MODELS:
-                raise ConfigError(f"SIA 没有启动：内核配置 models 里不认识 {key!r}，只认 {sorted(MODELS)} 和 stations。")
+            if where != "models.stations" and key not in MODELS:
+                raise ConfigError(f"SIA 没有启动：内核配置 {where} 里不认识 {key!r}，只认 {sorted(MODELS)}"
+                                  f"{'、stations 和 codex' if where == 'models' else ''}。")
             if not isinstance(name, str) or not MODEL_NAME.fullmatch(name):
                 raise ConfigError(f"SIA 没有启动：内核配置 {where} 里 {key!r} 的模型名写的是 {name!r}，{hint}。")
-    return {"roles": {k: v for k, v in value.items() if k != "stations"}, "stations": dict(stations)}
+    return {"roles": roles, "stations": dict(stations), "codex": dict(codex)}
 
 
 def use_models(checked: dict) -> None:
@@ -95,6 +100,11 @@ def model_for(role: str, station: str = "") -> str:
     if station and station in by_station:
         return by_station[station]
     return _configured_models.get("roles", {}).get(role) or MODELS[role]
+
+
+def codex_model_for(role: str) -> str:
+    """Codex 实例这次用哪个模型：内核配置 models.codex 里按角色写的，没写用 CODEX_MODELS 里的。"""
+    return _configured_models.get("codex", {}).get(role) or CODEX_MODELS[role]
 
 # ---------------------------------------------------------------- Codex（第二种智能体程序，#95，ADR-0017）
 
@@ -764,7 +774,7 @@ def codex_argv(inst: Instance, prompt: str, resume_session: str | None = None) -
     - 没有单次预算参数：Codex 不按美元计（用量口径见 #38）；超时、时长上限和叫停由内核管。"""
     opts = ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
             "-s", "danger-full-access", "-c", 'approval_policy="never"',
-            "-m", CODEX_MODELS[inst.role], "-C", str(inst.write_zone)]
+            "-m", codex_model_for(inst.role), "-C", str(inst.write_zone)]
     if resume_session:
         return [str(CODEX_BINARY), "exec", *opts, "resume", checked_session_id(resume_session), prompt]
     return [str(CODEX_BINARY), "exec", *opts, prompt]
