@@ -23,11 +23,14 @@ The functions that produce the job text and the commands are pure.
 
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import plistlib
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,6 +59,35 @@ def marks(home: Path) -> tuple[tuple[Path, str, str], ...]:
 def held(home: Path) -> list[tuple[str, str]]:
     """The marks present now, as (who left it, how to lift it). Empty: the job may start serve."""
     return [(who, lift) for f, who, lift in marks(home) if f.exists()]
+
+
+def held_back(argv: list[str]) -> str:
+    """Called first thing by kernel/cli.py, before the hand-over to the current Kernel. For a serve started by the
+    job while a deliberate-stop mark exists, returns what to print before exiting 0. Otherwise an empty string."""
+    if os.environ.get(ENV) != "1":
+        return ""
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--home", default=os.environ.get("SIA_HOME"))
+    pre.add_argument("cmd", nargs="?")
+    known, _ = pre.parse_known_args(argv)
+    if known.cmd != "serve" or not known.home:
+        return ""
+    why = held(Path(os.path.realpath(known.home)))
+    return "；".join(f"常驻服务没有启动派活：{who}还在。要它重新常驻：{lift}。" for who, lift in why)
+
+
+def mark_stopped(k) -> str:
+    """`sia stop` calls this before it stops anything: the job must not bring serve back, even while it waits to
+    restart a dispatcher that just died. Written whether or not the job is installed. Returns what to tell."""
+    f, installed = marks(k.home)[0][0], unit(k.home).file.exists()
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
+    except OSError as e:
+        return (f"注意：“有意停下”标记没写成（{e.__class__.__name__}），常驻服务可能在一分钟后把派活重新拉起来。"
+                if installed else "")
+    return ("常驻服务装着：已经留下“有意停下”标记，它不会把派活重新拉起来，重启电脑之后也不会。"
+            "要它重新常驻：运行 `sia service install`。" if installed else "")
 
 
 # ---------------------------------------------------------------- the job (pure)

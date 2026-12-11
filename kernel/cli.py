@@ -64,6 +64,12 @@ def _project_order(text: str) -> str:
 
 
 def main(argv: list[str]) -> int:
+    # A serve started by the service manager after a deliberate stop exits 0 here, before the hand-over below,
+    # so whichever Kernel is current cannot skip the stop rule (ADR-0031).
+    held = service.held_back(argv)
+    if held:
+        print(held, flush=True)
+        return 0
     kernels.hand_over(argv)  # 入口不是当前内核时，整条命令交给当前内核执行（不返回）
     p = argparse.ArgumentParser(prog="sia", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -192,7 +198,10 @@ def main(argv: list[str]) -> int:
     else:
         # `sia stop`：看护程序装着的话，先留下“已停”标记再停，免得它在中间把叫停当成崩溃去退回、重启。
         # 这个顺序偏保守：stop 没成功，标记也留着。那时要明说。
+        # The service's mark goes first too, even when nothing runs: the service may be about to restart serve.
+        kept_down = service.mark_stopped(kernel) if args.cmd == "stop" else ""
         marked, note = kernels.guard_mark_stopped(kernel) if args.cmd == "stop" else (False, "")
+        note = "\n".join(x for x in (kept_down, note) if x)
         failed = "注意：这次 stop 没有成功，但“已停”标记已经留下：看护不会重启派活；恢复看护要运行上面那条 resume。"
         try:
             code, report = getattr(kernel, args.cmd)()

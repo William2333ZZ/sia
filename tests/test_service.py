@@ -8,9 +8,11 @@ One command reruns it: python3 -m unittest tests.test_service -v
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import plistlib
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +22,7 @@ from kernel import service
 from kernel.supervisor import Kernel
 
 REPO = Path(__file__).resolve().parent.parent
+SIA = [sys.executable, str(REPO / "bin" / "sia")]
 ENV = {"PATH": "/opt/homebrew/bin:/usr/bin:/bin", "HTTPS_PROXY": "http://127.0.0.1:7890",
        "ALL_PROXY": "socks5://user:hunter2@proxy.example:1080", "GH_TOKEN": "ghp_secret", "HOME": "/Users/someone"}
 
@@ -215,6 +218,80 @@ class Install(Case):
         code, said = self.service("install", m, system="win32")
         self.assertEqual((code, m.calls), (2, []))
         self.assertIn("launchd", said)
+
+
+# ---------------------------------------------------------------- the stop rule, on the real entry
+
+STUB_KERNEL = """import os, sys
+from pathlib import Path
+home = Path(sys.argv[sys.argv.index("--home") + 1])
+with open(home / "ran.log", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + " SIA_SERVICE=" + os.environ.get("SIA_SERVICE", "") + "\\n")
+"""
+
+
+class StopRule(Case):
+    def sia(self, *args: str, by_service: bool = False) -> subprocess.CompletedProcess:
+        env = {k: v for k, v in os.environ.items() if k not in ("SIA_HOME", "SIA_SERVICE")}
+        if by_service:
+            env["SIA_SERVICE"] = "1"  # what the job file sets
+        return subprocess.run([*SIA, "--home", str(self.home), *args], capture_output=True, text=True, timeout=60,
+                              env=env, cwd=self.home)
+
+    def started(self) -> list[dict]:
+        f = self.home / "kernel" / "records" / "events.jsonl"
+        lines = f.read_text().splitlines() if f.exists() else []
+        return [e for e in map(json.loads, lines) if e["event"] in ("serve_started", "start_refused")]
+
+    def test_sia_stop_leaves_the_mark_even_when_nothing_is_running(self):
+        # The service may be between a crash and its restart: the stop must still keep it down.
+        r = self.sia("stop")
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertTrue((self.home / "kernel" / "service" / "stopped").exists())
+
+    def test_after_a_deliberate_stop_the_service_start_exits_cleanly_without_dispatching(self):
+        self.sia("stop")
+        r = self.sia("serve", by_service=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # 0: launchd and systemd leave it down
+        self.assertIn("sia stop", r.stdout)
+        self.assertEqual(self.started(), [])
+        self.assertFalse((self.home / "kernel" / "supervisor.lock").exists())
+
+    def test_the_guards_emergency_stop_holds_the_service_too(self):
+        self.mark("guard")
+        r = self.sia("serve", by_service=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("guard", r.stdout)
+        self.assertEqual(self.started(), [])
+
+    def test_a_dispatcher_that_fails_exits_nonzero_so_the_service_restarts_it(self):
+        r = self.sia("serve", by_service=True)             # no kernel config yet: refused
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual([e["event"] for e in self.started()], ["start_refused"])
+
+    def test_the_operator_starting_serve_by_hand_is_not_held(self):
+        self.mark("service")
+        r = self.sia("serve")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)  # the ordinary serve ran (and refused: no config)
+        self.assertEqual([e["event"] for e in self.started()], ["start_refused"])
+
+    def test_the_service_entry_holds_on_its_own_and_otherwise_starts_the_current_kernel(self):
+        # The job names the Kernel copy that installed it. After a switch that copy hands serve to the current
+        # Kernel, which may be older and know nothing of the stop rule: the hold is decided before the hand-over.
+        stub = self.home / "kernel" / "kernels" / "k9"
+        (stub / "kernel").mkdir(parents=True)
+        (stub / "kernel" / "supervisor.py").write_text("")
+        (stub / "bin").mkdir()
+        (stub / "bin" / "sia").write_text(STUB_KERNEL)
+        (self.home / "kernel" / "kernels" / "current.json").write_text(json.dumps({"current": "k9"}))
+        self.mark("service")
+        r = self.sia("serve", by_service=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.home / "ran.log").exists())
+        (self.home / "kernel" / "service" / "stopped").unlink()
+        r = self.sia("serve", by_service=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.home / "ran.log").read_text(), f"--home {self.home} serve SIA_SERVICE=1\n")
 
 
 if __name__ == "__main__":
