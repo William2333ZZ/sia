@@ -60,7 +60,7 @@ class Settings:
 def settings(raw: dict) -> Settings | None:
     """内核配置里的发布设置；没有 GitHub 通道或写了 "publish": false 时是 None。写错了抛 ConfigError。"""
     gh = raw.get("github") if isinstance(raw, dict) else None
-    if not isinstance(gh, dict) or gh.get("kind") not in ("fake", "gh"):
+    if not isinstance(gh, dict) or gh.get("kind") not in ("fake", "gh", "local"):
         return None
     pub = gh.get("publish", {})
     if pub is False:

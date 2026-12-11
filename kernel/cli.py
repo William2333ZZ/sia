@@ -89,6 +89,11 @@ def main(argv: list[str]) -> int:
     sp.add_argument("repo", nargs="?", help="GitHub 上的 所有者/仓库；goal 时是目标的文字")
     sp.add_argument("--check", default="", help="检查命令，例如 \"npm test\"（内核只跑这一条，不从仓库里读）")
     sp.add_argument("--branch", default="main", help="交付的目标分支（默认 main）")
+    od = sub.add_parser("order", help="本地队列（内核配置 github.kind 是 local）：add 开单，list 看单")
+    od.add_argument("action", choices=("add", "list"))
+    od.add_argument("--project", help="给哪个登记的项目；不写就是 SIA 自己")
+    od.add_argument("--title", default="")
+    od.add_argument("--body-file", help="正文在哪个文件里")
     kp = sub.add_parser("keeper", help="看护 Agent：report 看它提议过什么、和你实际做的对照、花的用量；"
                                        "read 把它上交的事记为看过")
     kp.add_argument("what", choices=("report", "read"))
@@ -155,6 +160,8 @@ def main(argv: list[str]) -> int:
         code, report = kernel.triage_note(args.number, args.verdict == "agree", args.text)
     elif args.cmd == "project":
         code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
+    elif args.cmd == "order":
+        code, report = kernel.order(args.action, args.project, args.title, args.body_file)
     elif args.cmd == "keeper":
         code, report = keeper.command(kernel, args.what, args.number)
     elif args.cmd == "overrule":

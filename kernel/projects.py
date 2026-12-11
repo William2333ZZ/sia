@@ -265,7 +265,14 @@ def list_text(k) -> str:
         return "还没有登记外部项目（`sia project add <名字> <所有者/仓库> --check \"<命令>\"`）。"
     return "登记的外部项目：\n" + "\n".join(
         f"- {p.name}：{p.repo} 的 {p.branch} 分支，检查命令 `{p.check_text}`，工作项标签 {LABEL_PREFIX}{p.name}；目标："
-        + (brief(p.goal, 200) or "还没有写（`sia project goal`）") for p in reg.values())
+        + (brief(p.goal, 200) or "还没有写（`sia project goal`）") + _local_repo(k, p) for p in reg.values())
+
+
+def _local_repo(k, p: Project) -> str:
+    """不连 GitHub 时，项目的仓库是本机上的一个裸仓库：告诉决定方在哪，往里推、从里取。"""
+    if (_raw(k).get("github") or {}).get("kind") != "local":
+        return ""
+    return f"；仓库在本机 {channel(k, p).git_remote()[0]}"
 
 
 def status_line(k) -> str:
@@ -360,6 +367,8 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
     gh = _raw(k).get("github") or {}
     if gh.get("kind") == "fake":
         return github_channel.Retrying(github_channel.FakeGitHub(_dir(k, p.name) / "fake-github.json"))
+    if gh.get("kind") == "local":
+        return github_channel.LocalGitHub(_dir(k, p.name) / "local-queue.json")
     if gh.get("kind") == "gh":
         return github_channel.Retrying(github_channel.GhGitHub(p.repo, tell_elsewhere=True))
     raise ConfigError("内核配置里没有写 GitHub 通道，项目的活做不了。")

@@ -54,7 +54,7 @@ class Desk:
         if self.is_sia:
             return workflow_host.channel(self.k)
         gh = projects.channel(self.k, projects.Project(self.name, self.repo, "main", ()))
-        return _PrivateOnly(gh if self.retry else gh.inner, self)
+        return _PrivateOnly(gh if self.retry else getattr(gh, "inner", gh), self)
 
     @property
     def _dir(self) -> Path:

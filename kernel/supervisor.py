@@ -450,6 +450,35 @@ class Kernel:
         ok, text = projects.add(self, name, repo, check, branch)
         return (EXIT_OK if ok else EXIT_REFUSED), text
 
+    def order(self, action: str, project: str | None, title: str, body_file: str | None) -> tuple[int, str]:
+        """决定方的 `sia order add / list`：本地队列（github.kind 是 local）开单、看单。开出来的没有批准（ADR-0030）。"""
+        from kernel import projects
+        raw = workflow_host._raw_config(self)
+        if (raw.get("github") or {}).get("kind") != "local":
+            return EXIT_REFUSED, "这个 SIA 的单在 GitHub 上，请去那里开、去那里看；`sia order` 只给本地队列用。"
+        try:
+            if action == "list":
+                lines = [f"{d.show(i['number'])}　{'开着' if i['state'] == 'open' else '关了'}　"
+                         f"{'已批准　' if (d.items.load().get(str(i['number'])) or {}).get('approved') else ''}{i['title']}"
+                         for d in desks.every(self) for i in d.gh.list_issues()]
+                return EXIT_OK, "\n".join(lines) or "还没有单。"
+            p = projects.registered(self).get(project) if project else None
+            if project and p is None:
+                raise Refused(f"没有开单：项目 {project} 没有登记（先 `sia project add`）。")
+            if not (title or "").strip() or not body_file:
+                raise Refused("没有开单：要写 `sia order add --title \"标题\" --body-file 文件`。")
+            try:
+                body = Path(body_file).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                raise Refused(f"没有开单：正文文件读不了（{e}）。") from None
+            desk = desks.named(self, project) if p and p.own_queue else desks.sia(self)
+            labels = (f"{projects.LABEL_PREFIX}{project}",) if p and not p.own_queue else ()
+            n = desk.gh.create_issue(title.strip(), body, labels=labels)
+        except (limits.ConfigError, Refused) as e:
+            return EXIT_REFUSED, str(e)
+        self.record.event("order_opened", None, **desk.ref(n))
+        return EXIT_OK, f"开好了：{desk.show(n)}。还没有批准，批准写 `sia approve {desk.show(n).lstrip('#')}`。"
+
     def triage_note(self, number: int, agree: bool, text: str) -> tuple[int, str]:
         """决定方的 `sia triage-note <编号> agree|disagree "原因"`：更正某一件的对照结果，统计以更正为准。"""
         text = (text or "").strip()
