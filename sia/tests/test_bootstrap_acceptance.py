@@ -1,6 +1,7 @@
-"""docs/bootstrap-acceptance.md：条件编号不重复，四条各 3–6 个条件，每条最后一个是端到端。"""
+"""docs/bootstrap-acceptance.md：条件编号不重复，B1 到 B9 九个大组各 3–6 个条件，每组最后一个是端到端。"""
 
 from collections import Counter
+import json
 from pathlib import Path
 import re
 import unittest
@@ -8,6 +9,47 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 TEXT = (ROOT / "docs" / "bootstrap-acceptance.md").read_text(encoding="utf-8")
 ITEM = re.compile(r"^- \*\*(B(\d)\.(\d+)) ", re.MULTILINE)
+GROUPS = list(range(1, 10))  # B1 到 B9
+NEW_GROUPS = (5, 6, 7, 8, 9)  # #737 照主人 GOAL.md 新增的大组
+# #737：改动前 B1.1 到 B4.7 共 31 个条件的标题（编号后到 ** 之前），逐字
+OLD_TITLES = {
+    "B1.1": "单个 Run 内空转会收尾。",
+    "B1.2": "单个 Run 内连续请求技能超过 `MAX_SKILL_REQUESTS` 次会收尾。",
+    "B1.3": "跨 Run 连续失败 5 次后不再派活。",
+    "B1.4": "暂停后人能一步恢复，恢复前不会自己重新开跑。",
+    "B1.5": "额度用尽时自己等，恢复后接着做。",
+    "B1.6": "端到端：无人干预下，真实遇到一次停下的情形并自己恢复。",
+    "B1.7": "仓库内可满足：bootstrap-check 的汇总行把三类分开计数，并给总数。",
+    "B2.1": "分诊规则成文，案例与规则编号对得上。",
+    "B2.2": "作废：有读后续单就给结论的程序入口。",
+    "B2.3": "每次分诊都在工作项上留带规则编号和一句理由的评论。",
+    "B2.4": "只有例外才上交人，上交的单写明例外类别。",
+    "B2.5": "作废：端到端（旧）。",
+    "B2.6": "内核有分诊 Agent，三档可配；“只给建议”档下每一项都留记录。",
+    "B2.7": "真实材料下的分诊基准一致率有记录。",
+    "B2.8": "端到端：无人干预下，SIA 自己提出一张后续单、自己分诊、并让它做成换上。",
+    "B2.9": "仓库内可满足：带来源 Run 状态的“Run 中途提问”分诊基准有记录。",
+    "B2.10": "仓库内可满足：提问类分诊的角色说明补齐缺口后，再盲做一轮，独立答对高于上一轮。",
+    "B3.1": "选活的规矩成文，条款可编号引用。",
+    "B3.2": "草稿可用命令判可派。",
+    "B3.3": "有空位且队列为空时，会自己开选活 Run。",
+    "B3.4": "选活产出的草稿全部过 `judge`，每次最多 3 张，每张写明服务四条中的哪一条。",
+    "B3.5": "作废：端到端（旧）。",
+    "B3.6": "每轮选活的记录留在内核里并递回下一轮。",
+    "B3.7": "端到端：无人干预下，SIA 自己选出一件事，决定方批准后做成并换上，且该单写明它让某个 B 编号条件由不满足变为满足。",
+    "B4.1": "内核变更由 SIA 的 Run 实现。",
+    "B4.2": "内核变更换上前经过比普通变更更严的检查，检查有记录。",
+    "B4.3": "换上后出问题会自动退回。",
+    "B4.4": "作废：内核变更的批准仍由人给。",
+    "B4.5": "作废：端到端（旧）。",
+    "B4.6": "内核变更按当前档位批准，批准有记录。",
+    "B4.7": "端到端：一次真实的内核变更走完全程，再做一次故意出问题的，被自动退回。",
+}
+
+
+def section(heading):
+    """“## heading”这一节到下一个“## ”之前的文字。"""
+    return TEXT.split("## " + heading, 1)[1].split("\n## ", 1)[0]
 
 
 def conditions():
@@ -33,18 +75,116 @@ class BootstrapAcceptance(unittest.TestCase):
         dup = [i for i, n in Counter(c[0] for c in conditions()).items() if n > 1]
         self.assertEqual(dup, [])
 
-    def test_each_of_four_has_3_to_6(self):
+    def test_each_group_has_3_to_6(self):
         by = Counter(c[1] for c in live(conditions()))
-        self.assertEqual(sorted(by), [1, 2, 3, 4])
-        for g in (1, 2, 3, 4):
+        self.assertEqual(sorted(by), GROUPS)
+        for g in GROUPS:
             self.assertGreaterEqual(by[g], 3, f"B{g}")
             self.assertLessEqual(by[g], 6, f"B{g}")
 
     def test_numbers_consecutive_and_last_is_end_to_end(self):
-        for g in (1, 2, 3, 4):
+        for g in GROUPS:
             allitems = [c for c in conditions() if c[1] == g]
             self.assertEqual([c[2] for c in allitems], list(range(1, len(allitems) + 1)), f"B{g}")
             self.assertIn("端到端", live(allitems)[-1][3], f"B{g} 最后一个未作废条件")
+
+    def test_old_conditions_untouched(self):
+        """#737 新测试四：B1.1 到 B4.7 的编号和标题与改动前逐字相同，作废的仍是那五个。"""
+        self.assertEqual(len(OLD_TITLES), 31)
+        old = [(c[0], c[3].split("**")[1][len(c[0]) + 1:]) for c in conditions() if c[1] <= 4]
+        self.assertEqual(old, list(OLD_TITLES.items()))
+        void = sorted(c[0] for c in conditions() if "作废" in c[3].split("**")[1])
+        self.assertEqual(void, ["B2.2", "B2.5", "B3.5", "B4.4", "B4.5"])
+        # 新大组排在旧四组之后、“整体闭合”之前，没有插进旧条件中间
+        self.assertLess(TEXT.index("- **B4.7 "), TEXT.index("## B5 "))
+        self.assertLess(TEXT.index("- **B9.4 "), TEXT.index("## 整体闭合"))
+
+    def test_new_groups(self):
+        """#737 新测试五：B5 到 B9 五个大组的数量、编号、端到端、写法，和两个专节里的登记。"""
+        real = section("只能靠真实运行满足的条件")
+        repo = section("仓库内可满足、选活可以为它提单的条件").split("\n\n", 1)[0]
+        for g in NEW_GROUPS:
+            self.assertIn(f"\n## B{g} ", TEXT)
+            allitems = [c for c in conditions() if c[1] == g]
+            self.assertEqual([c[2] for c in allitems], list(range(1, len(allitems) + 1)), f"B{g}")
+            alive = live(allitems)
+            self.assertTrue(3 <= len(alive) <= 6, f"B{g}")
+            self.assertIn("端到端", alive[-1][3].split("**")[1], f"B{g}")
+            self.assertRegex(real, re.escape(alive[-1][0]) + r"(?!\d)")
+            for cid, _, _, line in allitems:
+                self.assertIn("现在：", line, cid)
+                self.assertTrue("怎么查" in line or "认定" in line, cid)
+                self.assertRegex(self.now(cid), r"^(满足|不满足|查不了)", cid)
+            for cid, _, _, _ in repo_satisfiable(allitems):
+                self.assertRegex(repo, re.escape(cid) + r"(?!\d)")
+                self.assertNotRegex(real, re.escape(cid) + r"(?!\d)")
+        # 只在端到端条件上才进“只能靠真实运行”一节：别的新条件不在里面
+        new_real = {m for m in re.findall(r"B\d\.\d+", real) if int(m[1]) in NEW_GROUPS}
+        self.assertEqual(new_real, {live([c for c in conditions() if c[1] == g])[-1][0] for g in NEW_GROUPS})
+
+    def test_new_groups_claim_satisfied_only_with_repo_evidence(self):
+        """新大组里写“满足”的条件，“怎么查”点名的仓库文件都在；内核、控制台一侧的一律不写满足。"""
+        satisfied = [c for c in conditions() if c[1] in NEW_GROUPS and self.now(c[0]).startswith("满足")]
+        self.assertEqual([c[0] for c in satisfied], ["B7.1"])
+        line = satisfied[0][3]
+        for rel in ("sia/workflow.py", "sia/tests/test_pstack_default_line.py", "docs/adr/1005-pstack-in-default-line.md"):
+            self.assertIn(f"`{rel}`", line)
+            self.assertTrue((ROOT / rel).exists(), rel)
+        workflow = (ROOT / "sia" / "workflow.py").read_text(encoding="utf-8")
+        for name in ("BUGFIX_IMPLEMENTER_RULE", "PROVE_RULE"):
+            self.assertIn(f"`{name}`", line)
+            self.assertIn(name, workflow)
+
+    def test_mapping_paragraph(self):
+        """#737 新测试六：“对应关系”一段写明第 1 到 6 条各对应哪些大组，B3、B4 不单独对应。"""
+        para = next(ln for ln in TEXT.splitlines() if ln.startswith("**对应关系**"))
+        want = {1: ["B1", "B5"], 2: ["B2"], 3: ["B6"], 4: ["B7"], 5: ["B8"], 6: ["B9"]}
+        for n, groups in want.items():
+            m = re.search(rf"第 {n} 条：((?:B\d)(?:、B\d)*)", para)
+            self.assertIsNotNone(m, n)
+            self.assertEqual(m.group(1).split("、"), groups, n)
+        for g in GROUPS:
+            self.assertRegex(para, rf"B{g}(?![\d.])")
+        self.assertIn("B3（自己选下一件事）、B4（自己改内核）不单独对应某一项优先", para)
+        for part in ("It also improves itself the same way", "条件照旧有效", "B3.4 标题里的“四条”现在指第三节的各条"):
+            self.assertIn(part, para)
+        self.assertLess(TEXT.index("**对应关系**"), TEXT.index("## B1 "))
+
+    def test_intro_and_overall_no_longer_say_four(self):
+        head = TEXT[:TEXT.index("## B1 ")]
+        self.assertIn("[目标](goal.md) 第三节的六条", head)
+        self.assertNotIn("第三节的四条", TEXT)
+        overall = section("整体闭合")
+        self.assertFalse(overall.lstrip().startswith("四条"))
+        first = overall.strip().split("\n", 1)[0]
+        for g in GROUPS:
+            self.assertIn(live([c for c in conditions() if c[1] == g])[-1][0], first)
+
+    def test_bootstrap_check_lists_new_groups(self):
+        """对真实清单跑 bootstrap-check 的检查函数：列出 B5 到 B9 的每个条件，没有检查函数的照旧报查不了。"""
+        from sia import bootstrap_check as bc
+        out, code = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT, True)
+        self.assertEqual(code, 1)
+        data = json.loads(out)
+        got = {r["id"]: r for r in data["conditions"]}
+        for cid, g, _, _ in conditions():
+            if g not in NEW_GROUPS:
+                continue
+            self.assertNotIn(cid, bc.CHECKS)
+            self.assertEqual(got[cid]["status"], bc.UNKNOWN, cid)
+            self.assertIn("还没有自动检查", got[cid]["note"], cid)
+            self.assertEqual(got[cid]["recorded_ok"], cid == "B7.1", cid)
+        self.assertIn("清单记录的“现在”是：满足（清单记录，非自动检查）", got["B7.1"]["note"])
+        for g in NEW_GROUPS:
+            step = data["steps"][f"B{g}"]
+            self.assertEqual(step["共"], len([c for c in conditions() if c[1] == g]))
+            self.assertEqual(step["自动查出满足"], 0)
+            self.assertEqual(step["清单记录满足"], 1 if g == 7 else 0)
+        text, code = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT)
+        self.assertEqual(code, 1)
+        for cid, g, _, _ in conditions():
+            if g in NEW_GROUPS:
+                self.assertIn(f"\n{cid}：查不了——", text)
 
     def test_void_conditions_skipped(self):
         mk = lambda n, t: (f"B1.{n}", 1, n, f"- **B1.{n} {t}** 正文")

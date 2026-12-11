@@ -16,8 +16,8 @@ REHEARSAL = ROOT / "docs" / "research" / "picking-rehearsal"
 PICKING = copy.deepcopy(GOOD)
 PICKING.update({
     "source": "picking",
-    "raw_request": "选活 Run 自提：goal.md 第三节第 2 条 “SIA 自己分诊后续单：按 `docs/agents/decision-policy.md`，"
-                   "例外才上交给人。”",
+    "raw_request": "选活 Run 自提：goal.md 第三节第 2 条 “An Agent approves Orders; the owner is asked only for exceptions. "
+                   "由一个 Agent 批准 Order，只有例外才问主人。”",
     "serves": "B2.3",
     "status": "draft",
     "depends_on": [],
@@ -107,7 +107,8 @@ class Rehearsal(unittest.TestCase):
     EXPECTED = {
         # #341 之后：演练时没有 serves、没有照抄 goal.md 原文的核对，新 judge 一律拦下
         "01-goal-appendix-stale.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES],
-        "02-cross-run-pause.json": [order.NO_SERVES],
+        # #737 之后：这张照抄的是旧的第三节第 1 条，第三节改成主人的六条后原文对不上了
+        "02-cross-run-pause.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES],
         "03-batch-picking-check.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES],
         "04-quota-wait.json": [order.STATUS_BLOCKED, order.GOAL_TEXT_MISMATCH, order.NO_SERVES,
                                order.DEPENDENCY_NOT_LANDED],
@@ -216,9 +217,30 @@ class GoalText(unittest.TestCase):
 
     def test_real_goal_items(self):
         items = order.goal_items()
-        self.assertIn("SIA 自己分诊后续单", items[(3, 2)])
-        self.assertEqual(sorted(k for k in items if k[0] == 3), [(3, 1), (3, 2), (3, 3), (3, 4)])
-        self.assertEqual(sorted(k for k in items if k[0] == "附录"), [("附录", i) for i in (1, 2, 3, 4)])
+        self.assertTrue(items[(3, 2)].startswith("An Agent approves Orders; the owner is asked only for exceptions."))
+        self.assertEqual(sorted(k for k in items if k[0] == 3), [(3, i) for i in range(1, 7)])
+        self.assertEqual(sorted(k for k in items if k[0] == "附录"), [("附录", i) for i in range(1, 7)])
+
+    def test_picking_can_cite_new_item_4_and_serve_b7(self):
+        """#737 新测试七：选活能引第三节第 4 条、serves 写 B7 组里的编号，用仓库里的真实文档判可派。"""
+        item4 = order.goal_items()[(3, 4)]
+        self.assertTrue(item4.startswith("SIA's agents work with pstack skills."))
+        conds, real = order.acceptance_conditions(), order.real_run_only_conditions()
+        usable = [c for c, void in conds.items() if c.startswith("B7.") and not void and c not in real]
+        self.assertTrue(usable)
+        for serves in usable:
+            draft = with_(PICKING, raw_request="选活 Run 自提：goal.md 第三节第 4 条 " + item4, serves=serves)
+            j = judge(draft)
+            self.assertTrue(j.ok, j.explain())
+            half = with_(draft, raw_request="选活 Run 自提：goal.md 第三节第 4 条 " + item4[:len(item4) // 2])
+            self.assertEqual(judge(half).codes(), [order.GOAL_TEXT_MISMATCH])
+        # 六条都引得到；B7 的端到端条件在“只能靠真实运行”一节里，第一类单引不了
+        for n in range(1, 7):
+            rr = f"选活 Run 自提：goal.md 第三节第 {n} 条 " + order.goal_items()[(3, n)]
+            self.assertTrue(judge(with_(PICKING, raw_request=rr)).ok, n)
+        e2e = [c for c in conds if c.startswith("B7.") and c in real]
+        self.assertEqual(len(e2e), 1)
+        self.assertIn(order.REAL_ONLY_NOT_B28, judge(with_(PICKING, serves=e2e[0])).codes())
 
     def test_requester_source_not_checked(self):
         self.assertTrue(judge(with_(PICKING, source="requester", raw_request="x", serves="B9.9")).ok)
@@ -450,7 +472,8 @@ class SecondClass(unittest.TestCase):
         return o
 
     def test_real_only_read_from_checklist(self):
-        self.assertEqual(order.real_run_only_conditions(), {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7"})
+        self.assertEqual(order.real_run_only_conditions(),
+                         {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7", "B5.5", "B6.4", "B7.4", "B8.4", "B9.4"})
 
     def test_second_class_ok(self):
         j = judge(self.draft())
@@ -486,7 +509,7 @@ class SecondClass(unittest.TestCase):
             self.assertNotIn(order.NO_PICKED_REFERENCE, c)
 
     def test_b37_b47_blocked_b28_ok(self):
-        for s in ("B3.7", "B4.7"):
+        for s in ("B3.7", "B4.7", "B5.5", "B6.4", "B7.4", "B8.4", "B9.4"):
             self.assertIn(order.REAL_ONLY_NOT_B28, judge(self.draft(serves=s)).codes())
         self.assertNotIn(order.REAL_ONLY_NOT_B28, judge(self.draft(serves="B2.8")).codes())
         for s in ("B3.4", "B1.7", "B2.9", "B2.10"):

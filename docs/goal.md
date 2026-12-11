@@ -1,5 +1,7 @@
 # 目标
 
+**主人的目标以目标仓库里的 `GOAL.md` 为准。** 本文件是这份仓库里照它写的一份，用来给选活和 `judge` 提供可引用的条号（`judge` 只看得到仓库里的文件）。照的是内核 2026-12-11 读到的那一版 `GOAL.md`；两者不一致时以 `GOAL.md` 为准。
+
 SIA 选下一件事时读这份文档（规矩见 [选活的规矩](agents/picking-work.md)）。
 
 ## 一、用户的原话
@@ -11,38 +13,70 @@ SIA 选下一件事时读这份文档（规矩见 [选活的规矩](agents/picki
 - “或者我制作成 产线，来产出结果，产线上 1 是流程 2 是智能体？”
 - “你暂时不要做其他的吧，你先自举起来”
 - “自我迭代就应该一直运行对吧”（2026-12-10）
+- “first is make it as an auto software factory you do it with pstack always”（2026-12-11）
+- “SIA is a kind of auto coding agent as potato use the bot, and sia should have an agent approve the orders as potato use pstack”（2026-12-11）
+- “I also want somewhere to see and set the factory goal, maybe a github repo? and the sia leader agent should use as potato's agent ask me and make issues”（2026-12-11）
 
 ## 二、决定方对这些话的理解（不是原话）
 
-- SIA 是一个由不同 Agent 程序组成的通用“智能部门”（Agency）：人只提需求、验收结果；先做软件，以后做硬件、算法、研究。
-- 自举是路线本身：先让它能改进自己，能力从这里长出来；不插入与自我改进无关的里程碑。
+下面带“GOAL.md 原文”字样的英文句子照抄自主人的 `GOAL.md`，中文是解释；不带的是决定方的理解。
+
+**目标（GOAL.md 原文）：** SIA is an automatic software factory. A person states what they want; SIA plans it, builds it, checks it and delivers it, with nobody at the keyboard. It also improves itself the same way.
+
+SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做、检查、交付，不用人守在键盘前；它也用同样的办法改进自己。
+
+**做成的样子（GOAL.md 原文，What "done" looks like）：** For one week with nobody operating it:
+
+- An Order placed by a person is picked up, worked by a Line, checked and delivered.（人下的 Order 被接走，由一条 Line 做完、检查、交付。）
+- After a stop, a crash, a reboot or a used-up plan window, the factory starts again by itself.（停下、崩溃、重启机器或套餐窗口用尽之后，工厂自己再起来。）
+- A person is asked only for decisions that are theirs to make, and can see why anything is stuck.（只有该人定的事才问人；哪里卡住了，人看得到原因。）
+- A new project gets its own Line by one routine step.（新项目用一个例行步骤就有自己的 Line。）
+
+**现在不做（GOAL.md 原文，Not now）：**
+
+- New product features or new Lines that do not serve a priority above.（不服务于第三节某一条的新产品功能、新 Line。）
+- Hardware, algorithm or research Lines.（硬件、算法、研究的 Line。）
+
+**只有主人能改的底线（GOAL.md 原文，Limits only the owner can change）：** Loosening a safety limit, spending money, accounts and credentials, making a repository public.
+
+放松安全上限、花钱、账号和凭据、把仓库公开，这四样只有主人能定。
+
+**决定方的理解（不是原话，与 GOAL.md 不冲突的旧理解保留）：**
+
+- 自举是路线本身：先让它能改进自己，能力从这里长出来；不插入与第三节各条无关的里程碑。
 - 只把不变的底线写死（上限、叫停、换上前的审查和检查、记录），顺序和用什么技能交给 Agent。
 - 懂技术或懂行的人设计 Line；不懂技术的人下 Order、验收 Deliverable。
 
-## 三、当前阶段的唯一优先：把自举的环闭上
+## 三、当前阶段的唯一优先：照主人 GOAL.md 的六项 Current priorities，按顺序
 
-共四条，按顺序：
+共六条，按顺序。每条开头的英文是主人在 `GOAL.md` 里的原句，逐字照抄；后面的中文是解释。选活草稿引用某一条时，整条（英文加中文）照抄。
 
-1. 无人值守时不失控：连续没做成会自己暂停，额度用尽会自己等、恢复后续做。
-2. SIA 自己分诊后续单：按 `docs/agents/decision-policy.md`，例外才上交给人。
-3. SIA 自己选下一件事：按本文档和 [选活的规矩](agents/picking-work.md)。
-4. SIA 自己改内核：内核变更由 SIA 的 Run 实现，经更严的检查后换上，出问题自动退回；批准仍由人。
+1. Keep running unattended: always on, self-resume, the guard rolls back by itself. 无人值守时一直运行：一直开着、停下后自己恢复、看护程序自己退回。
+2. An Agent approves Orders; the owner is asked only for exceptions. 由一个 Agent 批准 Order，只有例外才问主人。
+3. The Kernel redesign (one owner for Run state, one ending for the three Lines), so the above stands on solid ground. Kernel 重做：Run 的状态只有一个主人，三条 Line 共用一个收尾，让前两条站得稳。
+4. SIA's agents work with pstack skills. SIA 的 Agent 用 pstack 的技能干活。
+5. Each project names its own Line; onboarding a project is one command. 每个项目写明自己走哪条 Line；接入一个项目只要一条命令。
+6. The console becomes the front door: place an Order, answer a question, stop and resume. 控制台成为入口：下 Order、回答问题、停下和恢复。
 
-**决定方的理解（不是原话）：** 四条里靠改仓库能满足的条件都满足之后，SIA 不该空着，接着做攒着的真实改进，让环在真实工作上一直转；剩下的 B1.6、B2.4、B2.8 只有真实工作在流动时才可能发生。这些工作的批准仍由决定方做，直到分诊放手。
+每条怎么算做成见 [验收清单](bootstrap-acceptance.md)，各条对应哪些 B 大组见清单的“对应关系”一段。
 
-做成的样子：连续一天里，工作项的提出、分诊、实现、换上都由 SIA 自己完成，人只处理被上交的例外。
+**决定方的理解（不是原话）：** 各条里靠改仓库能满足的条件都满足之后，SIA 不该空着，接着做攒着的真实改进，让环在真实工作上一直转；剩下的 B1.6、B2.4、B2.8 只有真实工作在流动时才可能发生。这些工作的批准仍由决定方做，直到分诊放手。
+
+做成的样子（照 GOAL.md 的 What "done" looks like）：连续一周没有人操作，人下的 Order 被接走、由一条 Line 做完、检查并交付；停下、崩溃、重启机器或套餐窗口用尽之后工厂自己再起来；只有该人定的事才问人，哪里卡住了人看得到原因；新项目用一个例行步骤就有自己的 Line。
 
 ## 附录：离闭环还差什么
 
-只依据仓库里查得到的；内核那边的东西仓库里没有，写“查不到”。盘点基于基线提交。
+只依据仓库里查得到的；内核、看护程序和控制台那边的东西仓库里没有，写“查不到”。仓库里的文档记了内核一侧的事时，只当“记载”引用，不当已证实的事实。盘点基于基线提交。前六节与第三节六条一一对应；后面两节不带编号，是旧附录里不单独对应某一项优先的内容（属于 GOAL.md 的“It also improves itself the same way”）。
 
-### 1. 无人值守时不失控
+### 1. 无人值守时一直运行
 
 - 已有：单个 Run 内的止损——空转上限 `MAX_IDLE_TURNS`、连续请求技能上限 `MAX_SKILL_REQUESTS`、闸门连续没办成就收尾（`sia/workflow.py`）。
 - 已有（内核，2026-12-10 决定方回填，内核 seed-launch-12）：连续失败暂停、额度用尽自己等并续做、恢复命令 `sia unpause`，都已在内核换上；真实运行里还没触发过。
+- 已有（仓库里的记载，没法在仓库里证实）：`README.md` 写了看护程序（guard）在新 Kernel 试用期里“派活进程起不来或心跳停了，自动换回最近一份好的并告警”，目前只有 macOS 的安装办法；设计记在 `docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md`。
 - 没有：仓库里没有这些逻辑（`sia/` 里查不到），调度本身在内核。真实运行里还没发生过一次停下并自己恢复（B1.6）。
+- 查不到：停下、崩溃、重启机器之后工厂是不是自己再起来；看护程序在正式运行里是不是在位、有没有自己退回过。这些在内核和看护程序一侧（B5）。
 
-### 2. SIA 自己分诊后续单
+### 2. 由 Agent 批准 Order，例外才问主人
 
 - 已有：收尾提示里让实例提改进、给分诊建议，标 ready-for-agent 要决定方批准（`sia/workflow.py`）；标签说明在 `docs/agents/triage-labels.md`；Order 可派判据 `sia/order.py` 的 `judge`。
 - 已有：`docs/agents/decision-policy.md` 已成文（规则 A 到 M，其中规则 L 是必须上交给人的类别），案例数据在 `sia/tests/decision_cases.json`，由 `sia/tests/test_decision_policy.py` 核对；分诊角色说明在 `docs/agents/triage-role.md`。
@@ -50,14 +84,38 @@ SIA 选下一件事时读这份文档（规矩见 [选活的规矩](agents/picki
 - 已有（内核，2026-12-10 回填）：分诊 Agent 已换上，labels 和 questions 两类都开在只给建议档（记录两边的决定和是否一致，命令 `sia triage` 可看一致率）；每个决定作为工作项评论留下。
 - 没有：分诊还没有开到放手档，真实运行里分诊 Agent 还没有上交过一件。
 
-### 3. SIA 自己选下一件事
+### 3. Kernel 重做
+
+- 已有：ADR 记了 Kernel 现在的边界和做法（`docs/adr/0007`、`0014`、`0023`）。
+- 没有：这次重做（Run 的状态只有一个主人、三条 Line 共用一个收尾）在仓库里没有设计记录。
+- 查不到：内核代码不在这份仓库里；Run 的状态现在由几处写、GOAL.md 说的三条 Line 是哪三条、各自怎样收尾，都查不到（B6）。
+
+### 4. SIA 的 Agent 用 pstack 的技能
+
+- 已有：默认 Line 的动手方、把关方两站用上了 pstack 的做法——修毛病的单“先失败后通过”（`sia/workflow.py` 的 `BUGFIX_IMPLEMENTER_RULE`）、审查时每条发现要有跑出来的输出（`PROVE_RULE`）；测试 `sia/tests/test_pstack_default_line.py`；决定记在 `docs/adr/1005-pstack-in-default-line.md`。
+- 没有：别的 Line、Line 包、Station 库没有带这些做法（ADR-1005 写明只动默认 Line 的两站；同一份测试钉着 `sia/definitions/`、`sia/stations/` 下的文件不提 pstack）。
+- 查不到：实例是不是都加载了 pstack（ADR-1005 记了“Kernel 从 seed-launch-45 起给每个 Claude Code 实例加载 pstack 0.15.51”，是内核一侧的事）；内核起的批准、选活这些 Agent 用没用 pstack 的做法（B7）。
+
+### 5. 每个项目自己的 Line，一条命令接入
+
+- 已有（仓库里的记载，没法在仓库里证实）：`README.md` 和 `docs/build-your-own-line.md` 写了 `sia project onboard`（一条命令接上一个项目）和 `sia project line <项目名> <Line>`（项目在自己的登记里写走哪一条 Line）。
+- 已有：编排一侧按 `project` 键给外部项目生成对象说明（`docs/target.md`、`sia/targets/project.json`）。
+- 查不到：这两条命令和项目登记都在内核，仓库里没有它们的代码和运行记录；真实运行里有没有项目用一条命令接入并走自己的 Line，查不到（B8）。
+
+### 6. 控制台成为入口
+
+- 已有：`sia board`（`sia/ui/board.py`）输出一个看板页面，用的是示例数据，只读。
+- 已有（仓库里的记载）：`docs/build-your-own-line.md` 写了一个只读控制台，在控制台仓库里，不在这份仓库也不在 Kernel 里。
+- 查不到：控制台上能不能下 Order、回答问题、停下和恢复。控制台项目不在这份仓库里（B9）；`README.md` 记的这几件事现在走命令行（`order add`、`answer`、`stop`、`resume`）。
+
+### SIA 自己选下一件事（不单独对应某一项优先）
 
 - 已有：`docs/goal.md` 和 `docs/agents/picking-work.md`；`judge` 核对 `serves`、goal 原文和 `out_of_scope`；`sia bootstrap-check` 自动查仓库内能证实的验收条件。
 - 已有（内核，2026-12-10 回填）：内核的选活 Run 已换上并打开（不自动批准）；正式运行里第 164 次 Run 是内核自己起的选活 Run。
 - 已有（2026-12-10）：第一条由选活提出并做成的链（#402）：第 172 次 Run 交出 1 张草稿（serves: B2.9）并过 `judge`，决定方批准，第 174 次 Run 做成并换上第 133 版，B2.9 由不满足变为满足。批准由决定方做，选活没有开自动批准。
 - 没有：自动批准；选活提出并做成的真实案例目前只有三件（#402、#415、#420），第 164 次 Run 没交草稿。
 
-### 4. SIA 自己改内核
+### SIA 自己改内核（不单独对应某一项优先）
 
 - 已有：ADR 写了方向（`docs/adr/0004`、`0006`、`0007`、`0019`）。
 - 没有：内核代码不在这份仓库里，更严的检查、自动退回、内核变更由 Run 实现——都查不到。
