@@ -29,8 +29,9 @@ NO_TESTS_EXIT = 5  # unittest：一个测试都没找到
 
 def bwrap_args(bwrap, rc, reads, command):
     """Pure: build the bwrap command line. Nothing is touched. Must stay self-contained and ASCII only."""
-    args = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
-    for d in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"):
+    args = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+    etc = ("ssl", "ca-certificates", "passwd", "group", "alternatives", "ld.so.cache", "localtime")
+    for d in ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64") + tuple("/etc/" + name for name in etc):
         args += ["--ro-bind-try", d, d]
     for d in reads:
         args += ["--ro-bind", d, d]
@@ -40,12 +41,13 @@ def bwrap_args(bwrap, rc, reads, command):
     return args + ["--"] + list(command)
 
 
-# 远程那头的执行程序（ADR-0030 第 5 节）：只用标准库、Python 3.10 能跑，将来经 `python3 -I -c` 起。
-# 标准输入：一行 JSON（command root read size minutes tree_mb disk_mb，可选 bwrap beat_seconds）、
-# size 字节的 tar、此后每 20 秒一个字节。标准输出：一行 JSON（outcome code reason head tail cut leftover）。
+# 远程那头的执行程序（ADR-0030 第 5 节）：只用标准库、Python 3.10 能跑，经 `python3 -I -c` 起。
+# 标准输入：一行 JSON（command root read size minutes tree_mb disk_mb，可选 lock_seconds beat_seconds，测试用的 bwrap）、
+# size 字节的 tar、此后每 20 秒一个字节。标准输出：不管怎么结束都是一行 JSON（outcome code reason head tail cut
+# leftover，另有 names：那头的用户名、主目录、机器名，这头拿来从日志里抹掉）。
 # outcome：exit（看 code）、timeout、disk、lost（心跳断了或标准输入关了）、refused（tar 不合规）、env（环境不行）。
 _EXECUTOR_BODY = r'''
-import fcntl, io, json, os, posixpath, secrets, shutil, signal, stat, subprocess, sys, tarfile, threading, time
+import fcntl, io, json, os, platform, posixpath, pwd, secrets, select, shutil, signal, stat, subprocess, sys, tarfile, threading, time
 MB = 1048576
 HEAD = 16 * 1024
 TAIL = 48 * 1024
@@ -81,11 +83,50 @@ class Beat:
         self.closed = False
 
 
-def watch(inp, beat):
+class Lost(Exception):
+    pass
+
+
+class Stopped(BaseException):
+    pass
+
+
+class Input:
+    """Standard input, read with a limit on silence: no byte for that many seconds is the same as a closed pipe."""
+    def __init__(self):
+        self.silence = 60
+        self.buf = b""
+
+    def more(self):
+        ready, _, _ = select.select([0], [], [], self.silence)
+        got = os.read(0, 1 << 20) if ready else b""
+        if not got:
+            raise Lost("standard input closed or went silent")
+        return got
+
+    def line(self):
+        while b"\n" not in self.buf:
+            if len(self.buf) > MB:
+                raise ValueError("request line is too long")
+            self.buf += self.more()
+        line, _, self.buf = self.buf.partition(b"\n")
+        return line
+
+    def take(self, size):
+        out = bytearray(self.buf[:size])
+        self.buf = self.buf[size:]
+        while len(out) < size:
+            got = self.more()
+            self.buf = got[size - len(out):]
+            out += got[:size - len(out)]
+        return bytes(out)
+
+
+def watch(beat):
     while True:
         try:
-            got = inp.read1(4096)
-        except (OSError, ValueError):
+            got = os.read(0, 4096)
+        except OSError:
             got = b""
         if not got:
             beat.closed = True
@@ -184,6 +225,7 @@ def unpack(data, rc, limit):
 
 def supervise(proc, rc, req, beat):
     deadline = time.time() + req["minutes"] * 60
+    sized = 0
     while True:
         if proc.poll() is not None:
             return "exit"
@@ -192,8 +234,10 @@ def supervise(proc, rc, req, beat):
             return "lost"
         if now > deadline:
             return "timeout"
-        if tree_size(rc) > req["disk_mb"] * MB:
-            return "disk"
+        if now - sized > 2:
+            if tree_size(rc) > req["disk_mb"] * MB:
+                return "disk"
+            sized = time.time()
         time.sleep(0.2)
 
 
@@ -208,12 +252,14 @@ def pump(fd, log):
         log.add(chunk)
 
 
-def run_in_box(req, rc, bwrap, inp):
+def run_in_box(req, rc, bwrap, beat):
     args = bwrap_args(bwrap, rc, req.get("read", []), req["command"])
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": rc, "TMPDIR": "/tmp", "LANG": "C.UTF-8"}
+    probe = subprocess.run(bwrap_args(bwrap, rc, req.get("read", []), ["true"]), stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60)
+    if probe.returncode:
+        return result("env", "bwrap cannot start: %s" % probe.stdout.decode("utf-8", "replace")[-300:])
     log = Log()
-    beat = Beat()
-    threading.Thread(target=watch, args=(inp, beat), daemon=True).start()
     proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         env=env, start_new_session=True)
     reader = threading.Thread(target=pump, args=(proc.stdout.fileno(), log), daemon=True)
@@ -231,15 +277,12 @@ def run_in_box(req, rc, bwrap, inp):
     return result(outcome, "", code, log)
 
 
-def work(req, inp, root, rc, bwrap):
+def work(req, data, root, rc, bwrap, beat):
     for name in os.listdir(root):
         if name.startswith("rc-"):
             force_rm(os.path.join(root, name), [])
     if shutil.disk_usage(root).free < req["disk_mb"] * MB:
         return result("env", "not enough free disk space under root")
-    data = inp.read(req["size"])
-    if len(data) != req["size"]:
-        return result("lost", "standard input closed before the tree arrived")
     os.mkdir(rc, 0o700)
     try:
         why = unpack(data, rc, req["tree_mb"] * MB)
@@ -247,42 +290,94 @@ def work(req, inp, root, rc, bwrap):
         why = "cannot unpack: %s" % e
     if why:
         return result("refused", why)
-    return run_in_box(req, rc, bwrap, inp)
+    return run_in_box(req, rc, bwrap, beat)
 
 
-def main():
-    signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
-    inp = sys.stdin.buffer
-    req = json.loads(inp.readline())
+def find_bwrap(wanted):
+    if wanted is None:
+        return shutil.which("bwrap", path="/usr/bin:/bin:/usr/local/bin")
+    if os.path.isabs(wanted) and os.path.basename(wanted) == "bwrap":
+        return shutil.which(wanted)
+    return None
+
+
+def take_lock(lock, seconds, beat):
+    deadline = time.time() + seconds
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.time() >= deadline:
+                return False
+        if beat.closed:
+            raise Lost("standard input closed")
+        time.sleep(0.2)
+
+
+def session(inp):
+    req = json.loads(inp.line())
     root = req["root"]
+    inp.silence = req.get("beat_seconds", 60)
     bad = check_root(root)
-    bwrap = shutil.which(req.get("bwrap", "bwrap"))
+    bwrap = find_bwrap(req.get("bwrap"))
     if not bad and bwrap is None:
         bad = "bwrap is not available"
     if bad:
-        return emit(result("env", bad))
+        return result("env", bad)
+    data = inp.take(req["size"])
+    beat = Beat()
+    threading.Thread(target=watch, args=(beat,), daemon=True).start()
     lock = os.open(os.path.join(root, ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return emit(result("env", "root is locked by another run"))
     rc = os.path.join(root, "rc-" + secrets.token_hex(8))
+    left = []
     try:
-        res = work(req, inp, root, rc, bwrap)
-    except Exception as e:
-        res = result("env", "executor error: %r" % (e,))
+        if not take_lock(lock, req.get("lock_seconds", 0), beat):
+            return result("env", "root is locked by another run")
+        res = work(req, data, root, rc, bwrap, beat)
     finally:
-        left = []
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
         if os.path.lexists(rc):
             force_rm(rc, left)
         os.close(lock)
     res["leftover"] = left[:5]
+    return res
+
+
+def stop(*a):
+    raise Stopped()
+
+
+def main():
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
+    try:
+        res = session(Input())
+    except Stopped:
+        res = result("lost", "stopped by a signal")
+    except Lost as e:
+        res = result("lost", str(e))
+    except Exception as e:
+        res = result("env", "executor error: %r" % (e,))
+    res.setdefault("leftover", [])
     emit(res)
 
 
 def emit(res):
-    sys.stdout.write(json.dumps(res) + "\n")
-    sys.stdout.flush()
+    try:
+        me = pwd.getpwuid(os.getuid())
+        res["names"] = [me.pw_name, me.pw_dir, platform.node()]
+    except (KeyError, OSError):
+        res["names"] = []
+    try:
+        sys.stdout.write(json.dumps(res) + "\n")
+        sys.stdout.flush()
+    except OSError:
+        pass
+    if res["outcome"] != "lost":
+        time.sleep(1)  # a last heartbeat may still be on its way: do not let it hit a closed pipe
+    os._exit(0)
 
 
 main()
