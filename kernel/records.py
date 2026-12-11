@@ -69,8 +69,9 @@ OUTCOME_PLAIN = {
 }
 
 # 智能体程序的叫法（#95）。Codex 不按美元计：它的调用只报用时和用量（词元），两家分开记。
-PROGRAM_PLAIN = {"claude-code": "Claude Code", "codex": "Codex", "fake": "假 Claude", "fake-codex": "假 Codex"}
-NO_DOLLARS = ("codex", "fake-codex")
+PROGRAM_PLAIN = {"claude-code": "Claude Code", "codex": "Codex", "fake": "假 Claude", "fake-codex": "假 Codex",
+                 "opencode": "OpenCode", "fake-opencode": "假 OpenCode"}
+NO_DOLLARS = ("codex", "fake-codex", "opencode", "fake-opencode")
 
 
 def now() -> str:

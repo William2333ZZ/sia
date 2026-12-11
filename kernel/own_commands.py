@@ -93,7 +93,7 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
                         ignore=shutil.ignore_patterns(*ownership.NOISE))
         from kernel import claude_login
         inst = launcher.Instance(launcher.ORCHESTRATOR, code_root, site / "state",
-                                 keychain=not claude_login.has_token(home / "kernel"))
+                                 keychain=launcher.SYSTEM != "linux" and not claude_login.has_token(home / "kernel"))
         launcher.prepare_state(inst, (home / "kernel",))
         out_dir = inst.state_dir / "out"
         out_dir.mkdir()

@@ -34,13 +34,13 @@ class DarwinIsUnchanged(unittest.TestCase):
 
 
 class OtherSystems(unittest.TestCase):
-    def test_linux_is_refused_and_nothing_is_started(self):
+    def test_an_unknown_system_is_refused_and_nothing_is_started(self):
         tmp = Path(os.path.realpath(tempfile.mkdtemp()))
         inst = launcher.Instance("implementer", tmp / "a", tmp / "s", keychain=False)
-        with mock.patch.object(launcher, "SYSTEM", "linux"), mock.patch.object(subprocess, "Popen") as popen:
+        with mock.patch.object(launcher, "SYSTEM", "freebsd"), mock.patch.object(subprocess, "Popen") as popen:
             with self.assertRaises(ConfigError) as ctx:
                 launcher.sandboxed_argv(inst, ["echo"])
-            self.assertIn("linux", str(ctx.exception))
+            self.assertIn("freebsd", str(ctx.exception))
             with self.assertRaises(ConfigError):
                 survivors.clear(tmp)
             with self.assertRaises(ConfigError):

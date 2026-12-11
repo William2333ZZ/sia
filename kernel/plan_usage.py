@@ -33,8 +33,9 @@ from kernel import filelock
 from kernel.limits import ConfigError
 
 # 两家的程序名（假智能体按它模仿的那一家算）。
-PROGRAM = {"claude-code": "claude-code", "fake": "claude-code", "codex": "codex", "fake-codex": "codex"}
-PLAIN = {"claude-code": "Claude", "codex": "Codex"}
+PROGRAM = {"claude-code": "claude-code", "fake": "claude-code", "codex": "codex", "fake-codex": "codex",
+           "opencode": "opencode", "fake-opencode": "opencode"}
+PLAIN = {"claude-code": "Claude", "codex": "Codex", "opencode": "OpenCode"}
 WINDOW_PLAIN = {"five_hour": "五小时窗口", "seven_day": "七天窗口", "seven_day_opus": "七天窗口（Opus）",
                 "seven_day_sonnet": "七天窗口（Sonnet）"}
 CODEX_WINDOW = {300: "five_hour", 10080: "seven_day"}
@@ -225,7 +226,7 @@ def load_limits(raw: dict) -> dict[str, PlanLimit]:
         raise ConfigError("SIA 没有启动：内核配置里的 plan_limits 要写成"
                           "{\"claude-code\": {\"per_attempt_calls\": 60}, \"codex\": {...}}。")
     out = {}
-    for program in ("claude-code", "codex"):
+    for program in ("claude-code", "codex", "opencode"):
         one = spec.get(program, {})
         if not isinstance(one, dict):
             raise ConfigError(f"SIA 没有启动：内核配置 plan_limits.{program} 要写成一组设置。")
