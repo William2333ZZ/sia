@@ -131,6 +131,18 @@ class Onboarding(Case):
         self.assertEqual(projects.line_current(k, "pages"), 1, "the copy installed for it is put back")
         self.assertNotIn("line", self.raw()["projects"]["front"])
 
+    def test_installing_a_line_names_every_project_that_starts_on_it(self):
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "前台\n"})
+        self.seed({"README.md": "后台\n"}, name="back")
+        self.home.sia("project", "add", "back", "someone/sia-back", "--check", CHECK)
+        self.config(line="pages")  # the home's default, not installed yet: back's Orders wait for it
+        pkg = self.package({"tools/check.sh": "1"}, name="pages")
+        plan = self.onboard(*FRONT, "--line", str(pkg), "--dry-run").split("第一张单")[0]
+        self.assertIn("back 也走这条 Line", plan)
+        self.assertIn("开始派", plan)
+        self.assertIn("SIA 撤不了", plan)
+
     def test_dry_run_only_says_what_it_would_do(self):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "前台\n"})

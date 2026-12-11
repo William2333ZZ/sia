@@ -218,11 +218,17 @@ def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
     current, (n, there) = projects.line_current(k, lname), projects.line_copy(k, lname, digest)
     if there and n == current:
         return (), lname
-    others = [x for x in projects.line_users(k).get(lname, []) if x != name]
-    step = Step(f"Line {lname} 用第 {n} 份（{src} 里的这一份）"
-                + (f"；{'、'.join(others)} 也走这条 Line，它们之后开工的 Run 也用这一份" if others and current else ""),
-                True, f"撤销：之前用第 {current} 份，`sia line back {lname}` 一次退一份，`sia line list` 看有哪几份"
-                if current else "撤销：不用它就是了，装上的这一份留在内核存储里")
+    # Every project whose Runs resolve to this Line starts on this copy: by its own registration or by the home's
+    # default, and whether it runs on another copy now or waits because the Line isn't installed.
+    others = "、".join(x for x in projects.line_users(k).get(lname, []) if x != name)
+    if current:
+        also = f"；{others} 也走这条 Line，它们之后开工的 Run 也换成这一份" if others else ""
+        undo = f"撤销：之前用第 {current} 份，`sia line back {lname}` 一次退一份，`sia line list` 看有哪几份"
+    else:
+        also = f"；{others} 也走这条 Line，现在因为它没装而不派，装上以后它们的单也开始派、走这一份" if others else ""
+        undo = (f"SIA 撤不了：没有卸下 Line 的命令，装上以后 {others} 的单就会派" if others else
+                "撤销：不用它就是了，装上的这一份留在内核存储里")
+    step = Step(f"Line {lname} 用第 {n} 份（{src} 里的这一份）{also}", True, undo)
     return (src, step), lname
 
 
