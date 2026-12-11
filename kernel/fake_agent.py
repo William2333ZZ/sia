@@ -229,6 +229,8 @@ def main(argv):
         for argv_ in behavior["run"]:
             p = subprocess.run(argv_, capture_output=True, text=True, timeout=120)
             seen["ran"].append({"argv": argv_, "code": p.returncode, "tail": (p.stdout + p.stderr)[-500:]})
+    # Linux 上它在自己的进程空间里，这里的号在外面是别人的：写成外面不会有的号，免得测试照着去看、去杀。
+    outside = (lambda pid: pid + 2 ** 22) if sys.platform == "linux" else (lambda pid: pid)
     child_pids = []
     if behavior.get("spawn_child"):
         child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(10**6)"])
@@ -253,7 +255,7 @@ def main(argv):
     os.makedirs(".sia", exist_ok=True)  # 放在 .sia/ 里：内核从不把它算进候选，不会混进项目仓库
     with open(".sia/fake-calls.jsonl", "a") as f:
         f.write(json.dumps({"role": opts.get("--role"), "max_budget_usd": opts.get("--max-budget-usd"),
-                            "prompt": opts.get("-p"), "pid": os.getpid(), "child_pids": child_pids,
+                            "prompt": opts.get("-p"), "pid": outside(os.getpid()), "child_pids": [outside(p) for p in child_pids],
                             "tamper": tamper, "skill": sess["skill"], "session": sess["id"],
                             "resumed": opts.get("--resume"), "asked": asked, "answering": answering,
                             "turn": sess["turn"], "item": sess["item"],

@@ -42,7 +42,7 @@ sys.path.insert(0, str(HERE))
 import logic  # noqa: E402  （同目录的 logic.py；装到主目录后也这样找）
 
 EVENTS_TAIL_BYTES = 512 * 1024
-LSOF = "/usr/sbin/lsof"  # 查谁开着一个文件（硬停机用它找占着 supervisor.lock 的进程）
+LSOF = next((x for x in ("/usr/sbin/lsof", "/usr/bin/lsof") if os.path.exists(x)), "/usr/sbin/lsof")  # 查谁开着一个文件（硬停机用它找占着 supervisor.lock 的进程）
 # 写进定时任务的环境变量：launchd 起的进程只有最简的环境，没有 Homebrew 的 PATH、没有代理；看护退回之后
 # 重新启动的派活进程继承的就是这一份。只有这几个名字，值里带用户名密码的不写。
 JOB_ENV = ("PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
