@@ -88,6 +88,7 @@ VERDICT_PLAIN = {"approve": "批准", "decline": "不批准", "duplicate": "重�
 TIER_PLAIN = {"advise": "advise 档（只记下看护 Agent 对每张单的判定，由你决定）",
               "act": "act 档（内核核对过就照看护 Agent 的判定办）"}
 MAX_ORDERS = 10            # 每轮最多递几张等批准的 Order；多的下一轮再递
+ORDER_SHOWN = 20000        # 一张 Order 最多给看护 Agent 看多少字；更长的不判，交给人（锁定的必须是它看全了的）
 ORDER_POLL_SECONDS = 60    # 派活循环最多隔多久去 GitHub 取一次单（和派活取工作项一个节奏）
 RECENT_DAYS = 14           # 查重时“最近交付”往回看几天
 # Run 提出的单各有自己的批准路（规格、任务单、后续单走分诊 Agent，选活的草稿在决定方待办里）：不当成有人直接开的单。
@@ -963,7 +964,8 @@ def _write_orders(dest: Path, s: Settings, orders, known: dict, items: list[dict
             lines += [f"这一张不用你判：只能由人定——{o.person}。内核会把它交给人，你写什么都不改。", ""]
             continue
         item = drafts.get(o.item) if o.item is not None else None
-        lines += [*quoted(item.get("content", "") if item else f"{o.title}\n\n{o.body}", 20000), ""]
+        # 递全文：比 ORDER_SHOWN 长的单前面已经判成只能由人定，这里不会截断。
+        lines += [*quoted(item.get("content", "") if item else order_text(o.title, o.body), ORDER_SHOWN), ""]
         note = picking._own_note(by_id.get(item.get("attempt")) or {}) if item else ""
         if note:
             lines += [f"选活那一轮（{item.get('attempt')}）自己的说明：", "", *quoted(note, OWN_NOTE_SHOWN), ""]
@@ -1197,6 +1199,8 @@ def _draft_problem(item: dict, issue: dict, rec: dict) -> str:
     """选活提出的这张单此刻在 GitHub 上的样子（issue），为什么不能由看护 Agent 判；能判返回空串。
     待办里筛查过的是哪一份，判定、锁定的就得是哪一份：标题和整份正文逐字对。"""
     n = issue["number"]
+    if len(str(item.get("content", ""))) > ORDER_SHOWN:
+        return TOO_LONG
     if _project_of(issue.get("labels"), rec) is not None:
         return f"#{n} 是外部项目的工作项（ADR-0025），项目的事都留给人"
     if kernel_flow.LABEL in (issue.get("labels") or ()):
@@ -1255,6 +1259,14 @@ def waiting_orders(k, items: list[dict], issues: list[dict]) -> list[Order]:
     return out
 
 
+TOO_LONG = f"太长：超过看护 Agent 能看到的 {ORDER_SHOWN} 字，内核不交给它判（锁定的必须是它看全了的）"
+
+
+def order_text(title, body) -> str:
+    """有人直接开的单递给看护 Agent 的那一段：标题和正文。多长、筛什么、递什么，都按这一段。"""
+    return f"{title}\n\n{body}"
+
+
 def _placed_problem(issue: dict) -> str:
     """有人直接开的这张单为什么只能由人定；能交给看护 Agent 判返回空串。不是草稿、没有分段：标题和正文整段筛。"""
     labels = issue.get("labels") or ()
@@ -1267,8 +1279,8 @@ def _placed_problem(issue: dict) -> str:
     title, body = str(issue.get("title") or ""), str(issue.get("body") or "")
     if not title.strip() or not body.strip():
         return "标题或正文是空的：内核读不出它要做什么"
-    if len((title + body).encode()) > order_drafts.MAX_DRAFT_BYTES:
-        return "正文太长：内核不交给看护 Agent 判"
+    if len(order_text(title, body)) > ORDER_SHOWN or len((title + body).encode()) > order_drafts.MAX_DRAFT_BYTES:
+        return TOO_LONG
     kinds = order_drafts.screen(f"{title}\n{body}")
     return f"内核按内容判定它涉及：{'、'.join(kinds)}" if kinds else ""
 
