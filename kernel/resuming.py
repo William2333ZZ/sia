@@ -293,7 +293,7 @@ class Resumer:
 
     def __init__(self, k) -> None:
         self.k, self.history = k, History(k)
-        self.probed: dict[str, tuple[float, bool]] = {}  # desk -> (monotonic time, answered)
+        self.probed: dict[str, tuple[float, bool]] = {}  # probe_key -> (monotonic time, answered)
 
     def verdicts(self, attempts: list[dict], busy, dm, can_start: bool, closed) -> list[tuple[dict, Verdict]]:
         """This round's verdict for every paused Run nobody is working on, in Run order."""
