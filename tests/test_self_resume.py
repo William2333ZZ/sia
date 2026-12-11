@@ -11,10 +11,16 @@ from __future__ import annotations
 import json
 import os
 import signal
+import tempfile
 import time
 import unittest
 from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
 
+from kernel import resuming
+from kernel.resuming import Now, Settings, decide
+from kernel.supervisor import STOPPED_REASON
 from tests.test_gates import Case as GatesCase
 from tests.test_parallel import impl_writes
 
@@ -168,6 +174,134 @@ class GitHubBlip(Case):
         self.serve()
         self.assertEqual(self.run_()["status"], "succeeded")
         self.assertEqual(self.causes(), [("github", 1)])
+
+
+# ====================================================================== the decision on its own (no processes)
+
+T = 1_000_000.0
+
+
+def run(**fields) -> dict:
+    return {"id": "a-0001", "number": 1, "status": "stopped", "reason": "", **fields}
+
+
+class Decide(unittest.TestCase):
+    """The table in ADR-0032, row by row."""
+
+    def verdict(self, a: dict, **now) -> tuple[str, str]:
+        v = decide(a, Now(T, **{"can_start": True, **now}))
+        return v.when, v.cause
+
+    def test_what_carries_on_by_itself(self):
+        rows = [
+            (run(status="waiting"), {}, ("now", "answered")),
+            (run(stop_kind="plan", plan_wait={"until": T - 1}), {}, ("now", "plan")),
+            (run(stop_kind="plan", plan_wait={"until": T + 60}), {}, ("later", "plan")),
+            (run(stop_kind="seat"), {}, ("now", "seat")),
+            (run(stop_kind="login"), {}, ("now", "login")),
+            (run(stop_kind="login"), {"can_start": False}, ("later", "login")),
+            (run(stop_kind="crash"), {}, ("now", "crash")),
+            (run(stop_kind="service", reason=STOPPED_REASON), {}, ("now", "service")),
+            (run(stop_kind="github"), {}, ("check", "github")),
+            (run(stop_kind="github"), {"github": {"sia": False}}, ("later", "github")),
+            (run(stop_kind="github"), {"github": {"sia": True}}, ("now", "github")),
+            (run(stop_kind="github", order={"desk": "front", "repo": "o/front", "number": 3}),
+             {"github": {"sia": True}}, ("check", "github")),  # another repo's answer does not count
+            (run(stop_kind="crash", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})},
+             ("later", "crash")),  # a dispatch gate holds its program (ADR-0021)
+        ]
+        for a, now, want in rows:
+            with self.subTest(a=a, now=now):
+                self.assertEqual(self.verdict(a, **now), want)
+
+    def test_what_waits_for_a_person(self):
+        rows = [
+            (run(status="waiting"), {"asked": frozenset({"a-0001"})}, ("person", "waiting")),
+            (run(status="waiting"), {"holding": frozenset({"a-0001"})}, ("person", "waiting")),
+            (run(status="limit_reached"), {}, ("person", "limit")),
+            (run(reason=STOPPED_REASON), {}, ("person", "person")),  # `sia stop`, Ctrl-C
+            (run(reason="决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"), {}, ("person", "person")),
+            (run(stop_kind="service", reason=STOPPED_REASON), {"person": frozenset({"a-0001"})}, ("person", "person")),
+            (run(stop_kind="crash"), {"person": frozenset({"a-0001"})}, ("person", "person")),
+            (run(stop_kind="plan", plan_wait={"until": 0}), {"person": frozenset({"a-0001"})}, ("person", "person")),
+            (run(stop_kind="crash"), {"rolled_back": frozenset({"a-0001"})}, ("person", "guard")),
+            (run(reason="SIA 的内核进程意外退出"), {}, ("person", "other")),  # stopped before stops were marked
+            (run(reason="这次改动碰了核心文件，要由另一家程序来做核心复审"), {}, ("person", "other")),
+            (run(stop_kind="crash"), {"settings": Settings(enabled=False)}, ("person", "crash")),
+            (run(status="running"), {}, ("person", "other")),
+        ]
+        for a, now, want in rows:
+            with self.subTest(a=a, now=now):
+                self.assertEqual(self.verdict(a, **now), want)
+
+    def test_counted_causes_are_spaced_out_and_capped(self):
+        s = Settings(max_per_run=3, backoff_seconds=60)
+        entry = lambda at, cause="crash": {"at": at, "cause": cause}  # noqa: E731
+        cases = [
+            ([], "now"),
+            ([entry(T - 59)], "later"), ([entry(T - 61)], "now"),
+            ([entry(0), entry(T - 239)], "later"), ([entry(0), entry(T - 241)], "now"),
+            ([entry(0), entry(0), entry(0)], "person"),
+            ([entry(0, "plan")] * 5, "now"),  # waiting for the plan or a seat uses up nothing
+        ]
+        for done, when in cases:
+            with self.subTest(done=done):
+                v = decide(run(stop_kind="github", self_resumed=done), Now(T, s, True, github={"sia": True}))
+                self.assertEqual(v.when, when, v.why)
+                self.assertEqual(v.used_up, when == "person")
+        self.assertEqual([resuming.backoff(n, s) for n in range(4)], [0, 60, 240, 960])
+
+    def test_the_config_key_and_its_mistakes(self):
+        self.assertEqual(resuming.settings({}), (Settings(), ""))
+        self.assertEqual(resuming.settings({"self_resume": {"enabled": False}})[0].enabled, False)
+        self.assertEqual(resuming.settings({"self_resume": {"max_per_run": 0, "backoff_seconds": 5}}),
+                         (Settings(True, 0, 5.0), ""))
+        for spec, word in ((True, "对象"), ({"enabled": "no"}, "enabled"), ({"max_per_run": -1}, "max_per_run"),
+                           ({"max_per_run": True}, "max_per_run"), ({"backoff_seconds": "1m"}, "backoff_seconds"),
+                           ({"retries": 3}, "不认识的项")):
+            with self.subTest(spec=spec):
+                s, problem = resuming.settings({"self_resume": spec})
+                self.assertFalse(s.enabled, "written wrong means off")
+                self.assertIn(word, problem)
+
+
+class EventLog(unittest.TestCase):
+    """Who stopped a Run, as the event log tells it; read once, then only what was appended."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="sia-resume-"))
+        self.log = self.dir / "events.jsonl"
+        self.history = resuming.History(SimpleNamespace(record=SimpleNamespace(events_file=self.log)))
+
+    def tearDown(self) -> None:
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def add(self, event: str, attempt: str | None, at: str) -> None:
+        with open(self.log, "a") as f:
+            f.write(json.dumps({"time": at, "event": event, "attempt": attempt}) + "\n")
+
+    def test_a_person_stop_counts_until_the_run_starts_again_and_a_rollback_holds_what_had_started(self):
+        self.add("attempt_started", "a-0001", "2026-12-11T10:00:00+08:00")
+        self.add("attempt_started", "a-0002", "2026-12-11T10:00:00+08:00")
+        self.add("stop_requested", "a-0001", "2026-12-11T10:05:00+08:00")
+        self.add("stop_requested", None, "2026-12-11T10:05:00+08:00")
+        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002"], 0), ({"a-0001"}, set()))
+        self.add("attempt_resumed", "a-0001", "2026-12-11T11:00:00+08:00")
+        self.add("guard_rolled_back", None, "2026-12-11T11:30:00+08:00")
+        self.add("attempt_started", "a-0003", "2026-12-11T12:00:00+08:00")
+        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002", "a-0003"], 0),
+                         (set(), {"a-0001", "a-0002"}))
+        # A hard stop at 10:30 holds what had started by then and was not started again.
+        hard = datetime.fromisoformat("2026-12-11T10:30:00+08:00").timestamp()
+        self.assertEqual(self.history.stopped_by(["a-0001", "a-0002", "a-0003"], hard)[0], {"a-0002"})
+        # A half-written last line waits for the next read.
+        with open(self.log, "a") as f:
+            f.write('{"time": "2026-12-11T12:01:00+08:00", "event": "stop_requested", "attempt": "a-0003"')
+        self.assertEqual(self.history.read().person, set())
+        with open(self.log, "a") as f:
+            f.write("}\n")
+        self.assertEqual(self.history.read().person, {"a-0003"})
 
 
 if __name__ == "__main__":
