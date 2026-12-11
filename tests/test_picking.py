@@ -641,6 +641,15 @@ class GoalRepo(Case):
         self.assertIn("目标仓库", status)
         self.assertIn("公开", status)
 
+    def test_without_a_goal_repo_a_rounds_record_is_what_it_was_before(self):
+        notes = {"needs_decision": [{"question": "先做哪个？", "options": ["甲", "乙"]}]}
+        self.home.setup_picking(picker(files={"notes.json": json.dumps(notes, ensure_ascii=False)}),
+                                {"max_empty_rounds": 1}, decision=CLI)
+        self.serve()
+        p = self.home.picking_runs()[0]["picking"]
+        self.assertNotIn("goal", p)
+        self.assertEqual(sorted(p["asks"][0]), ["answer", "id", "key", "kind", "text"])
+
 
 # ====================================================================== 同一套上限
 

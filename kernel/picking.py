@@ -59,6 +59,7 @@ NOTES_FILE = "notes.json"   # 草稿之外的几类话，格式见 _read_notes
 ASK_PLAIN = {"needs_kernel": "需要内核", "needs_decision": "需要决定方取舍", "needs_backfill": "需要回填"}
 APPROVAL_WHAT = "选活提出的工作项"
 MAX_NOTES, NOTE_CHARS = 5, 2000
+DECISION_SAYS = "选活 Run 说需要你取舍："  # 一件 needs_decision 原样转给决定方时打头的话
 MAX_TOUCHED_FILES = 40
 # 运行版本判一张草稿能不能派的命令（在版本文件树的根目录运行；约定见运行版本的 docs/agents/picking-work.md）：
 # 退出码 0 可派，3 不能派，2 读不了；别的一律是命令没跑起来，不是草稿不合格。
@@ -471,8 +472,8 @@ def _read_notes(zone: Path) -> tuple[dict, str]:
                     "text": f"选活 Run 说需要内核：{cut(x['what'])}\n为什么：{cut(x['why'])}"}
         if kind == "needs_decision" and isinstance(x, dict) and text(x.get("question")) \
                 and isinstance(x.get("options"), list) and len(x["options"]) >= 2 and all(text(o) for o in x["options"]):
-            return {"kind": kind, "id": cut(x["question"]), "options": [cut(o) for o in x["options"][:MAX_NOTES]],
-                    "text": f"选活 Run 说需要你取舍：{cut(x['question'])}\n"
+            return {"kind": kind, "id": cut(x["question"]),
+                    "text": f"{DECISION_SAYS}{cut(x['question'])}\n"
                             + "\n".join(f"选项 {i}：{cut(o)}" for i, o in enumerate(x["options"][:MAX_NOTES], 1))}
         if kind == "needs_backfill" and text(x):
             return {"kind": kind, "id": cut(x), "text": f"选活 Run 说这个条件需要回填：{cut(x)}"}
@@ -1000,8 +1001,9 @@ def _ask_owner(k, a: dict, once) -> None:
 
 
 def _question_body(a: dict, n: dict) -> str:
-    return "\n".join([f"第 {a['number']} 次 Run（选活，{a['id']}）想请你定：", "", n["id"], "", "选项：", "",
-                      *[f"{j}. {o}" for j, o in enumerate(n.get("options") or [], 1)], "",
+    # The options are the lines after the question in the ask's text (kept as it was, so the record is unchanged).
+    options = n["text"].removeprefix(DECISION_SAYS + n["id"]).strip()
+    return "\n".join([f"第 {a['number']} 次 Run（选活，{a['id']}）想请你定：", "", n["id"], "", options, "",
                       "怎么回答：在这张单下面留言，写你选哪个（也可以写别的想法）。下一轮选活会读到你的留言；"
                       "只有你的账号写的留言算数。"])
 
