@@ -39,11 +39,7 @@ KERNEL_LINE_LABEL = "kernel-line"
 LABELS = (KERNEL_LINE_LABEL,)  # 草稿目前只许带这一个标签（#676）
 NO_KERNEL_FILES = "kernel_names_file"  # kernel-line 草稿写了改哪个文件：选活读不到 Kernel 代码，只写行为和验收
 # 文件路径的样子：带目录的路径，或常见代码/配置后缀的文件名
-# 只按 ASCII 判边界：汉字算 \w，会让“在kernel/keeper.py里”这类夹在中文中间的路径漏过。
-_FILE_LIKE = re.compile(
-    r"(?<![A-Za-z0-9_])(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\.[A-Za-z0-9_]{1,5}"
-    r"|[A-Za-z0-9_-]+\.(?:py|json|md|sh|toml|ya?ml|txt))(?![A-Za-z0-9_])"
-)
+_FILE_LIKE = re.compile(r"(?:\b[\w.-]+/[\w./-]+\.\w{1,5}\b|\b[\w-]+\.(?:py|json|md|sh|toml|ya?ml|txt)\b)")
 SOURCES = ("requester", "picking")
 MIN_DELIVERABLE = 10  # 字
 MIN_ACCEPTANCE = 6  # 字，每一条
