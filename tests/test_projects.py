@@ -937,6 +937,10 @@ class PrivateWhenDelivering(Case):
         self.assertEqual(a["status"], "stopped", a["reason"])
         self.assertIn("现在是公开仓库", a["reason"])
         self.assertEqual((self.project_gh()._load().get("prs", {}), self.branches()), ({}, ["main"]))
+        # A person's stop: no stop_kind, so the next serve does not carry it on by itself (ADR-0033).
+        self.assertNotIn("stop_kind", a)
+        self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertEqual((self.home.attempts()[0]["status"], self.home.events("self_resumed")), ("stopped", []))
         self.make_public(False)
         r = self.home.sia("resume", timeout=300)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
