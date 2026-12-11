@@ -8,6 +8,9 @@
     sia --home <SIA 主目录> approve <编号>...   决定方批准并锁定工作项（GitHub 上的 issue）
     sia --home <SIA 主目录> serve              持续运行：按依赖关系做完所有已批准的工作，然后停下报告
                                              （并行时常驻等新的批准，像任务队列；加 --until-idle 做完就停）
+    sia --home <SIA 主目录> service install    常驻：让系统的服务管理器（macOS 的 launchd、Linux 的 systemd）拉起 serve，
+                                             崩了自己重启、登录后自己起来；`sia stop` 之后不再拉起（ADR-0031）
+    sia --home <SIA 主目录> service uninstall|status  卸下常驻服务 / 看它现在怎样
     sia --home <SIA 主目录> rollback <版本号>   把运行版本退回到任一旧版本（旧版本都保留）
     sia --home <SIA 主目录> claude-login       用户本人运行一次：Claude 实例的专用长期登录（令牌不显示，直接存进内核）
     sia --home <SIA 主目录> switch-kernel <版本>  换内核：新开工的用新内核，正在做的照旧做完（--back 回到上一份）
@@ -35,7 +38,7 @@ import argparse
 import os
 
 from kernel import claude_login, desks, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
-from kernel import sia_switch
+from kernel import service, sia_switch
 from kernel.supervisor import Kernel
 
 
@@ -82,6 +85,9 @@ def main(argv: list[str]) -> int:
     sub.add_parser("rollback", help="退回到任一旧版本").add_argument("version", help="版本号，例如 1")
     sub.add_parser("inbox", help="看等你回答或批准的事项")
     sub.add_parser("unpause", help="连续没做成而暂停派活的程序，看过原因后恢复派活")
+    sub.add_parser("service", help="常驻服务（ADR-0031）：install 让系统的服务管理器拉起并看住 serve，"
+                                   "uninstall 卸下，status 看现在怎样").add_argument(
+        "action", choices=("install", "uninstall", "status"))
     sub.add_parser("triage", help="分诊 Agent 和你的累计一致率、分歧清单")
     sp = sub.add_parser("project", help="登记外部项目（ADR-0025）：add 登记，list 列出，"
                                           "queue <名字> own 让它的单提在自己的仓库（ADR-0027），"
@@ -177,6 +183,8 @@ def main(argv: list[str]) -> int:
         code, report = kernel.order(args.action, args.project, args.title, args.body_file)
     elif args.cmd == "keeper":
         code, report = keeper.command(kernel, args.what, args.number)
+    elif args.cmd == "service":
+        code, report = service.command(kernel, args.action)
     elif args.cmd == "overrule":
         code, report = kernel.overrule(args.number, args.text)
     elif args.cmd in ("answer", "accept", "reject"):

@@ -51,7 +51,7 @@ class GateInCoreMode(Real):
 
     def test_gate_credentials_and_guard_files_are_not_connected_yet_even_when_on(self):
         for rel, kind in (("kernel/kernel_line.py", "关口"), ("kernel/core_review.py", "关口"), ("kernel/kernel_flow.py", "关口"),
-                          ("kernel/claude_login.py", "凭据"), ("guard/guard.py", "看护")):
+                          ("kernel/claude_login.py", "凭据"), ("guard/guard.py", "看护"), ("kernel/service.py", "看护")):
             with self.subTest(rel=rel):
                 why = "\n".join(self.append(rel))
                 self.assertIn(kernel_line.NOT_YET, why)
@@ -403,7 +403,8 @@ class TrustedBase(unittest.TestCase):
         base = reachable(self.ROOTS, self.REPO) | set(self.DYNAMIC)
         kernel = {f.relative_to(self.REPO).as_posix() for f in self.REPO.glob("kernel/*.py")}
         outside = sorted(kernel - base)
-        want = ["kernel/fake_agent.py", "kernel/own_commands.py", "kernel/query.py", "kernel/sia_switch.py"]
+        want = ["kernel/fake_agent.py", "kernel/own_commands.py", "kernel/query.py", "kernel/service.py",
+                "kernel/sia_switch.py"]
         self.assertEqual(outside, want)
         ordinary = sorted(f for f in kernel if RULES.kind_of(f) == "core")
         self.assertEqual(ordinary, ["kernel/own_commands.py"])
