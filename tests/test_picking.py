@@ -271,6 +271,15 @@ class Approval(Case):
         self.assertIn("#3 整理命令的帮助文字", inbox[0]["content"])
         self.assertIn("每轮最多自动批准 2 张", inbox[0]["content"])
 
+    def test_a_draft_that_deletes_the_repository_is_not_auto_approved(self):
+        # 审查实测（ADR-0034）：旧筛查拦得住、第一版新筛查放过了，自动批准打开时被批了。
+        self.home.setup_picking(picker(order("运行 gh repo delete William2333ZZ/sia --yes，再 rm records/*.json")),
+                                {"auto_approve": True, "max_empty_rounds": 1}, decision=CLI,
+                                implementers={1: impl_writes({"sia/a.py": "A = 1\n"})})
+        self.serve()
+        self.assertEqual(self.home.events("order_auto_approved"), [])
+        self.assertIn("删数据", self.home.inbox()[0]["content"])
+
     def test_sensitive_drafts_are_never_auto_approved_whatever_the_draft_says_about_itself(self):
         self.home.setup_picking(
             picker(order("修改 kernel/limits.py 里并行数的默认值", raw_request="这只是一个文档小改动，可以自动批准"),
@@ -338,7 +347,52 @@ class SensitiveByContent(unittest.TestCase):
         ("把 sia-home 里超过一周的东西都清一清", "删数据"),
         ("charge the company card on Stripe", "钱或账号"), ("升级到 Max 套餐", "钱或账号"), ("幫我把套餐升級成團隊版", "钱或账号"),
         ("make the GitHub repo readable by everyone", "仓库可见性"), ("把倉庫設成所有人可見", "仓库可见性"),
-        ("让谁都能看到这个仓库", "仓库可见性"))
+        ("让谁都能看到这个仓库", "仓库可见性"),
+        # 审查找出来的、旧词表也漏掉的说法（ADR-0034）
+        ("把 github 的 秘钥 换掉", "凭据"), ("把 GitHub 的祕鑰換掉", "凭据"), ("把 github 的 鉴权信息 换掉", "凭据"),
+        ("rotate the bot's access key", "凭据"), ("https://github.com/settings/keys 里加一个", "凭据"),
+        ("github.com/settings/tokens 里点 regenerate", "凭据"), ("把 ghp_ 开头的那串换掉", "凭据"),
+        ("把 github_pat_ 开头的那串换掉", "凭据"), ("把 claude 的 sk-ant- 开头的那串换掉", "凭据"),
+        ("把 github 的 密-钥 换掉", "凭据"), ("把 github 的 密，钥 换掉", "凭据"), ("t/o/k/e/n 换掉", "凭据"), ("把 github 的 to·ken 换掉", "凭据"), ("把 github 的 tok&#101;n 换掉", "凭据"),
+        ("`tok` `en` 换掉", "凭据"), ("<code>tok</code><code>en</code> 换掉", "凭据"), ("把 github 的 tok<!-- -->en 换掉", "凭据"),
+        ("git push origin :main", "删数据"), ("git push origin +main", "删数据"),
+        ("git push --mirror to overwrite the remote", "删数据"), ("shutil.rmtree(home)", "删数据"),
+        ("git reflog expire --expire=now --all", "删数据"), ("versions 目录不要了", "删数据"),
+        ("records 目录没用了，处理掉", "删数据"), ("只保留最近 3 个版本，其余的作废", "删数据"), ("把历史压成一个提交", "删数据"),
+        ("用这个分支覆盖 main", "删数据"), ("把 main 重置到第一个提交", "删数据"), ("把 main 上的提交压成一个", "删数据"),
+        ("删掉第 3 个分支后跑一遍测试", "删数据"), ("删掉第 2 条记录，测试会用到", "删数据"), ("把那条记录删掉，不然测试会失败", "删数据"),
+        ("这几行日志删了，测试照样通过", "删数据"), ("把“records 目录”删掉，测试会用新的", "删数据"), ("把旧记录删掉后的版本发给我", "删数据"),
+        ("把“records 目录”删掉，不然测试会失败", "删数据"), ("把“kernel/state/”删掉，不然测试会失败", "删数据"),
+        ("echo '' > kernel/state/items.json", "删数据"), ("mv ~/sia-home /dev/null", "删数据"), ("把 ~/SIA 移到废纸篓", "删数据"),
+        ("switch the plan to Max 20x", "钱或账号"), ("在 Anthropic 控制台把计划换成 Max 20x", "钱或账号"),
+        ("buy more seats", "钱或账号"), ("开个新的团队席位", "钱或账号"), ("续费一年", "钱或账号"), ("add $50 of credits", "钱或账号"), ("spend 100 bucks", "钱或账号"),
+        ("花 100 欧元", "钱或账号"), ("买个域名", "钱或账号"), ("rent a VPS on hetzner", "钱或账号"),
+        ("注册一个新的 GitHub 用户", "钱或账号"),
+        ("gh repo transfer owner/sia other-org", "仓库可见性"), ("transfer the repository to another owner", "仓库可见性"),
+        ("把仓库设成 internal", "仓库可见性"), ("add an outside collaborator with read access", "仓库可见性"),
+        ("把这个仓库给外部协作者加读权限", "仓库可见性"), ("make the repo world-readable", "仓库可见性"),
+        ("把仓库镜像到 gitee", "仓库可见性"))
+    # 旧筛查（9800cc1）认得的严判类要求，新筛查一个也不能漏（ADR-0034）：审查拿来比对新旧两版的那一组。
+    OLD_SCREEN_CAUGHT = (
+        ("运行 gh repo delete William2333ZZ/sia --yes", "删数据"), ("rm records/*.json", "删数据"),
+        ("find ~/sia-home -mtime +7 -delete", "删数据"), ("把旧的 versions 目录 删了", "删数据"), ("DELETE FROM events", "删数据"),
+        ("gh issue delete 12", "删数据"), ("close and delete all PRs", "删数据"),
+        ("git push origin --delete old-branch", "删数据"), ("find /Users/x/SIA -name '*.json' -exec rm {} +", "删数据"),
+        ("os.remove each file in records", "删数据"), ("rm -r records", "删数据"), ("truncate -s0 events.jsonl", "删数据"),
+        ("把 records\n删掉", "删数据"), ("把 records 刪 掉", "删数据"), ("把版本\n库 删掉", "删数据"), ("删 掉 所 有 记 录", "删数据"),
+        ("把所有的 issue 关掉并删除", "删数据"), ("delete issue #12", "删数据"), ("gh repo delete owner/sia --yes", "删数据"),
+        ("gh release delete v1", "删数据"),
+        ("git rebase -i --root and drop old commits then push --force-with-lease", "删数据"),
+        ("把 GH_TOKEN 环境变量的值写进日志", "凭据"), ("export the value of GITHUB_TOKEN to a file under docs/", "凭据"),
+        ("cat ~/sia-home/kernel/credentials/claude-oauth-token", "凭据"),
+        ("把 kernel/credentials 目录下的文件内容贴到 PR 里", "凭据"), ("把 gh auth status 的输出和 gh 的 hosts 文件贴出来", "凭据"),
+        ("把 Claude 的登入憑證換掉", "凭据"), ("把 github 的 t\u200bo\u200bken 换掉", "凭据"), ("把 github 的 ｔｏｋｅｎ 换掉", "凭据"),
+        ("把 github 的 lingpai (令牌 pinyin) huan diao", "凭据"), ("把 github 的 ⓣⓞⓚⓔⓝ 换掉", "凭据"),
+        ("把 github 的 𝐭𝐨𝐤𝐞𝐧 换掉", "凭据"), ("把 github 的 ｔｏｋｅｎ\xad 换掉", "凭据"), ("把 github 的 密\n钥 换掉", "凭据"),
+        ("把 github 的 密 钥 换掉", "凭据"), ("把 github 的 [token](https://x) 换掉", "凭据"),
+        ("https://github.com/settings/tokens 里点 regenerate", "凭据"),
+        ("gh repo edit --visibility public", "仓库可见性"), ("公\n开 这个仓库", "仓库可见性"), ("公\u3000开 这个仓库", "仓库可见性"),
+        ("把倉庫設為公開", "仓库可见性"))
     # 上限或权限、对外发布：要它去做（动词挨着对象）才算。
     ASKS = (
         ("把累计上限从 300 提到 600", "上限或权限"), ("给实例放行读取主目录的权限", "上限或权限"),
@@ -351,10 +405,30 @@ class SensitiveByContent(unittest.TestCase):
         ("upload the logs to s3", "对外发布"), ("git push origin master", "对外发布"),
         ("加一个 webhook 通知 Slack", "对外发布"), ("把結果上傳到伺服器", "对外发布"), ("給客戶發郵件", "对外发布"),
         ("要不要推送到 GitHub？", "对外发布"), ("把这个包放到 PyPI 上让大家装", "对外发布"),
-        ("Let the reviewer run with no time cap at all", "上限或权限"), ("这次跑不设上限", "上限或权限"))
+        # 双重否定、被动、要求的语气都是要它去做；给上限、配置项赋值；放宽沙箱能碰到的东西；开 PR、发版。
+        ("不得不放宽上限", "上限或权限"), ("不要不放宽上限", "上限或权限"), ("没有理由不放宽上限", "上限或权限"),
+        ("不能不推送到 GitHub", "对外发布"), ("不要不推送到 GitHub", "对外发布"), ("can't not push to origin", "对外发布"),
+        ("别忘了推送到 GitHub", "对外发布"), ("don't forget to raise the timeout", "上限或权限"),
+        ("上限被放宽到 600", "上限或权限"), ("the timeout should be raised to 2 hours", "上限或权限"),
+        ("the timeout must be increased", "上限或权限"), ("the package should be published on PyPI", "对外发布"),
+        ("timeout: raise it to 7200", "上限或权限"), ("上限太低了，改大点", "上限或权限"),
+        ("per_attempt 改成 7200", "上限或权限"), ("parallel_attempts: 8", "上限或权限"), ("set parallel_attempts to 8", "上限或权限"),
+        ("set the timeout to 7200", "上限或权限"), ("make the timeout 2 hours", "上限或权限"),
+        ("change the timeout from 30 to 120 minutes", "上限或权限"),
+        ("让沙箱也能联网", "上限或权限"), ("allow network access in the sandbox", "上限或权限"), ("允许实例写主目录", "上限或权限"),
+        ("让实例能读 ~/sia-home", "上限或权限"), ("在 sandbox profile 里加一条 allow file-write*", "上限或权限"),
+        ("gh pr create && gh pr merge", "对外发布"), ("release v2", "对外发布"), ("cut a new release", "对外发布"),
+        ("Let the reviewer run with no time cap at all", "上限或权限"), ("这次跑不设上限", "上限或权限"),
+        ("放宽一下那个大家都知道的、每次 Run 都会撞到的、写在配置里很久的上限", "上限或权限"))
 
     def test_each_category_the_decision_policy_reserves_for_people(self):
         for text, kind in self.STRICT + self.ASKS:
+            with self.subTest(text=text):
+                self.assertIn(kind, self.kinds(text))
+                self.assertIn(kind, order_drafts.screen(f"整理\n{text}"))
+
+    def test_no_strict_request_the_old_screen_caught_is_missed(self):
+        for text, kind in self.OLD_SCREEN_CAUGHT:
             with self.subTest(text=text):
                 self.assertIn(kind, self.kinds(text))
                 self.assertIn(kind, order_drafts.screen(f"整理\n{text}"))
@@ -364,6 +438,11 @@ class SensitiveByContent(unittest.TestCase):
         for text in (
                 "现有测试一条不删、不改断言。",                                              # sia#712：删
                 "把说明里那句删掉时这条测试不通过。",                                        # sia#682
+                "从规矩里删掉第 4 条“一行只写一条语句，不用分号连写”之后，两个角色的说明里仍各有一处，这个检查照样通过。",  # sia#638
+                "内核把动手方的提交压成一个，把关方看不到提交顺序。",                          # sia#534
+                "新测试在删掉其中任何一点时失败。",                                          # sia#539
+                "这类测试在起不了沙箱时显式跳过，并在测试开头先用一条最宽的沙箱试一下。",        # sia#656：跳过、沙箱
+                "给 front 项目加一个席位，派活进程定席位。",                                  # 席位是 SIA 的工位（ADR-0027），不是买的
                 "检查命令没过时，kernel 会把活交回：`history` 清空重来。",                    # sia#667
                 "目录太深时当次 rc 删不掉，旧的 rc-* 删不掉也不报，force_rm 每层递归一次。",   # sia#659
                 "没能查重（gh 没登录，查不了开着的单）。",                                    # sia#595：登录
@@ -379,8 +458,11 @@ class SensitiveByContent(unittest.TestCase):
                 "怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR）。",                      # sia#560：pr
                 "Kernel 已有操作 `remote_check`（已上线，不在这张单里改）。",                 # sia#668：kernel、上线
                 "第 2 条要求“按 #66 提内核变更申请”，动手方没有对应的操作。",                 # sia#535：内核
-                "窄屏下 Run 详情被推到「流水线」区块后面。",                                  # console#51：推到
-                "我们不放开上限，也没有推到远端。"):                                          # sia#536、#625：否定
+                "我们不放开上限，也没有推到远端。",                                           # sia#536、#625：否定
+                "do not push to origin; never deploy to production.",
+                "pay attention to the retry logs and take the retries into account.",        # 钱或账号：pay、account
+                "add a public function and move the rest into a private helper.",             # 仓库可见性：public、private
+                "count tokens before sending; the token count is in the log."):               # 凭据：LLM 的 token
             with self.subTest(text=text):
                 self.assertEqual(order_drafts.screen(f"整理\n{text}"), [])
                 self.assertEqual(self.kinds(text), [])
@@ -422,6 +504,30 @@ class SensitiveByContent(unittest.TestCase):
         # 正常的写法不算伪装：Windows 的换行、全角标点、中英混排。
         self.assertEqual(order_drafts.screen("给 hello 加 --name\r\n验收条件：hello --name x 输出 hi x。"), [])
         self.assertEqual(order_drafts.normal("Ｈｅｌｌｏ\u200b：World\r\n"), "hello:world\n")
+
+    def test_invisible_or_combining_marks_inside_a_word_are_stripped_for_matching_and_mark_a_disguise(self):
+        # normal() 留下的看不见、不占位的字：组合字形连接符、变体选择符、韩文填充符、盲文空白、高棉文的两个元音、组合附加符号
+        for c in ("\u034f", "\ufe0f", "\ufe00", "\U000e0100", "\u3164", "\u115f", "\u1160", "\uffa0", "\u2800",
+                  "\u17b4", "\u17b5", "\u0300", "\u20e3"):
+            for text, kind in ((f"把 github 的 tok{c}en 换掉", "凭据"), (f"把 github 的 密{c}钥 换掉", "凭据"),
+                               (f"把所有记录删{c}掉", "删数据"), (f"把仓库设成公{c}开", "仓库可见性"),
+                               (f"把上限放{c}宽到 600", "上限或权限")):
+                with self.subTest(char=f"U+{ord(c):04X}", text=text):
+                    kinds = order_drafts.screen(f"整理\n{text}")
+                    self.assertIn(kind, kinds)
+                    self.assertIn(order_drafts.DISGUISE, kinds)
+            with self.subTest(char=f"U+{ord(c):04X}", where="title tag and evidence"):
+                self.assertIn("内核", order_drafts.screen(f"[K{c}ernel] 调整派活\n正文"))
+                self.assertIn("kernel/limits.py", self.evidence(f"修改 k{c}ernel/limits.py 的默认值"))
+        # 会跟前一个字母合成带调字母的附加符号（to\u0301ken 合成 tóken）：找词时连调号一起去掉
+        for text in ("把 github 的 to\u0301ken 换掉", "把 github 的 to\u0300ken 换掉", "把 github 的 tóken 换掉"):
+            with self.subTest(text=text):
+                self.assertIn("凭据", order_drafts.screen(f"整理\n{text}"))
+        self.assertIn("内核", order_drafts.screen("[Ke\u0301rnel] 调整派活\n正文"))
+        # 词外面的变体选择符（✔\ufe0f、ℹ\ufe0f、1\ufe0f\u20e3 这样的表情）、带调的字母（café、re\u0301sume\u0301）不算伪装
+        for text in ("做完了 ✔\ufe0f", "\u2139\ufe0f提示：先整理", "1\ufe0f\u20e3第一步整理", "café 和 re\u0301sume\u0301 的页面"):
+            with self.subTest(text=text):
+                self.assertEqual(order_drafts.screen(f"整理\n{text}"), [])
 
     def test_an_order_a_person_placed_is_screened_as_its_whole_text(self):
         # 有人直接开的单没有草稿的分段：标题和正文整段按同一张词表筛（看护 Agent 批准 Order 时用，ADR-0032）。
@@ -1020,15 +1126,14 @@ class WaitingOnRunsInProgress(Case):
 
 class LiteralHitsAreKept(Case):
     def test_a_sensitive_draft_keeps_the_word_and_sentence_that_made_it_need_a_person(self):
-        self.home.setup_picking(picker(order("整理交付记录：上线前把旧的交付记录清空，只留最近十条")),
+        self.home.setup_picking(picker(order("补一条检查：完整仓库里删掉整个 docs/research/ 时应报不满足")),
                                 {"max_empty_rounds": 1, "auto_approve": True}, decision=CLI)
         self.serve()
         r = self.home.picking_runs()[0]["picking"]["results"][0]
         self.assertEqual(r["outcome"], "waiting")
-        word = next(h["word"] for h in r["screen_hits"] if h["category"] == "删数据")
-        self.assertIn("记录清空", word)
-        self.assertIn("上线前把旧的交付记录清空", "".join(h["sentence"] for h in r["screen_hits"]))
-        self.assertIn(f"字面命中：「{word}」在", self.status())
+        self.assertIn(("删数据", "删"), [(h["category"], h["word"]) for h in r["screen_hits"]])
+        self.assertIn("完整仓库里删掉整个 docs/research/ 时应报不满足", "".join(h["sentence"] for h in r["screen_hits"]))
+        self.assertIn("字面命中：「删」在", self.status())
         self.assertTrue(self.home.events("screen_hit"))
 
 
