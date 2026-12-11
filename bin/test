@@ -249,6 +249,8 @@ def main() -> int:
     ap.add_argument("--list", action="store_true", help="只列出分组，不跑")
     ap.add_argument("--json", metavar="FILE", help="把每条测试的结果另存一份到这个文件")
     ap.add_argument("--added", action="store_true", help="只跑 tests/added/ 里的测试（在外层沙箱里）")
+    ap.add_argument("--start-within", type=float, metavar="SECONDS",
+                    help="过了这么久就不再开新的一组（按写的名字的先后跑）；没轮到的在 --json 里记成 late，不算没过")
     args = ap.parse_args()
 
     os.chdir(REPO)
@@ -281,6 +283,10 @@ def main() -> int:
         last = {}
     order = sorted(units, key=lambda u: -last.get(u, 5.0 * len(units[u])))  # 慢的先跑，尾巴才短
 
+    if args.start_within is not None:  # 先写的先跑
+        first = {u: min((i for i, n in enumerate(args.names) for t in ids if t == n or t.startswith(n + ".")), default=0)
+                 for u, ids in units.items()}
+        order.sort(key=first.get)
     if args.list:
         for u in order:
             print(f"{len(units[u]):4d} 条  {u}")
@@ -296,7 +302,12 @@ def main() -> int:
     t0 = time.monotonic()
     done: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="sia-testrun-") as tmp, ThreadPoolExecutor(args.jobs) as pool:
-        futures = [pool.submit(run_unit, u, Path(tmp), args.timeout) for u in order]
+        def start(u: str) -> dict:
+            if args.start_within is not None and time.monotonic() - t0 > args.start_within:
+                return {"unit": u, "code": 0, "timed_out": False, "seconds": 0.0, "log": "",
+                        "rows": [{"id": t, "status": "late", "detail": "", "seconds": 0.0} for t in units[u]]}
+            return run_unit(u, Path(tmp), args.timeout)
+        futures = [pool.submit(start, u) for u in order]
         for f in as_completed(futures):
             r = f.result()
             done.append(r)
@@ -370,7 +381,7 @@ def main() -> int:
     print("\n" + "-" * 70)
     print(f"Ran {sum(ran.values())} tests in {wall:.1f}s（各组相加 {total_cpu:.0f}s，同时跑 {args.jobs} 组）")
     ok = not failed and not problems
-    parts = [f"{k}={status[k]}" for k in ("FAIL", "ERROR", "skip", "expected-failure", "unexpected-success")
+    parts = [f"{k}={status[k]}" for k in ("FAIL", "ERROR", "skip", "late", "expected-failure", "unexpected-success")
              if status[k]]
     fixture_errors = sum(1 for x in rows if x.get("fixture"))
     if flaky:

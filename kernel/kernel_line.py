@@ -330,6 +330,113 @@ EMPTY = "empty-dir"  # 空目录（或里面只有缓存）：键是路径加一
 SPECIAL = "special"  # 管道、套接字、设备：不读（读管道会一直卡住），一律拒
 
 
+# 每个候选换上前都跑的几组规矩测试（都很快）
+ALWAYS_TESTS = ("tests.test_boundaries", "tests.test_seed_project", "tests.test_kernel_line", "tests.test_kernel_line_open",
+                "tests.test_core_review")
+WHY_RULES, WHY_CHANGED, WHY_USES = "每次都跑的规矩", "这次新加或改了的测试", "直接用到了改动的模块"
+
+
+@dataclass(frozen=True)
+class Picked:
+    """换上前要跑的测试。suite：(bin/test 认的名字, 为什么)，先后就是跑的先后；boxed：tests/added/ 里要跑的（同样的写法）；
+    fresh：其中这次新加的（被跳过不算通过）；elsewhere：写明了只在别的系统上跑、这次不跑的文件。"""
+    suite: tuple = ()
+    boxed: tuple = ()
+    fresh: tuple = ()
+    elsewhere: tuple = ()
+
+
+def _module(rel: str) -> str:
+    return rel[:-3].replace("/", ".").removesuffix(".__init__").removesuffix(".__main__")
+
+
+def _imports(node: ast.AST):
+    """node 里的每条 import：（导入了哪些模块, 在这里叫什么）。"""
+    for n in ast.walk(node):
+        if isinstance(n, ast.Import):
+            for x in n.names:
+                yield {x.name}, (x.asname or x.name.split(".")[0])
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            for x in n.names:
+                yield {n.module, f"{n.module}.{x.name}"}, x.asname or x.name
+
+
+def _users(text: str, changed: set[str]) -> list[str] | None:
+    """一个测试文件里，哪些类直接用到了 changed 里的模块：类名的列表；空列表是没用到，None 是整个文件都算
+    （用到了但分不清是哪个类、或文件读不懂）。只看这一个文件：从别的测试文件借来的帮手不往下追。"""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    if not any(mods & changed for mods, _ in _imports(tree)):
+        return []
+    tops = {n.name: n for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))}
+    used = {name for n in tree.body if not isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            for mods, name in _imports(n) if mods & changed}
+    for n in tree.body:  # 模块里用它算出来的名字也算：X = kernels.path_of
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and any(isinstance(x, ast.Name) and x.id in used for x in ast.walk(n)):
+            used |= {x.id for x in ast.walk(n) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)}
+    grew = True
+    while grew:
+        grew = False
+        for name, node in tops.items():
+            if name not in used and (any(isinstance(x, ast.Name) and x.id in used for x in ast.walk(node))
+                                     or any(mods & changed for mods, _ in _imports(node))):
+                used.add(name)
+                grew = True
+    return [name for name, node in tops.items() if name in used and isinstance(node, ast.ClassDef)] or None
+
+
+def _only_on(text: str) -> str:
+    """测试文件里写明的 `ONLY_ON = "linux"`（sys.platform 的值）；没写是空串。"""
+    try:
+        for n in ast.parse(text).body:
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "ONLY_ON" for t in n.targets) \
+                    and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str):
+                return n.value.value
+    except (SyntaxError, ValueError, RecursionError):
+        pass
+    return ""
+
+
+def pick_tests(base: Path, candidate: Path) -> Picked:
+    """这个候选换上前要跑哪些测试：规矩测试、这次新加或改了的、直接用到了改动的模块的。只读文件，不运行任何代码。"""
+    old, new = files(base), files(candidate)
+    changed = sorted(r for r in {*old, *new} if old.get(r) != new.get(r) and r.endswith(".py"))
+    modules = {_module(r) for r in changed if not r.startswith("tests/test_") and not r.startswith("tests/added/")}
+    stems = {Path(r).stem for r in changed if not r.startswith("tests/")} - {"__init__", "__main__"}
+    stems |= {m for m in modules if "." not in m}  # guard/__main__.py：tests/test_guard.py
+    why: dict[str, dict[str, str]] = {"suite": {t: WHY_RULES for t in ALWAYS_TESTS}, "boxed": {}}
+    uses: dict[str, dict[str, str]] = {"suite": {}, "boxed": {}}
+    fresh, elsewhere = [], []
+    for rel in sorted(new):
+        p = Path(rel)
+        if not (p.name.startswith("test_") and p.suffix == ".py" and p.parent.as_posix() in ("tests", "tests/added")):
+            continue
+        part, name = ("boxed", "sia_added_" + p.stem) if p.parent.name == "added" else ("suite", _module(rel))
+        try:
+            text = (Path(candidate) / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = "("  # 读不懂：整个文件都算
+        if part == "boxed" and _only_on(text) not in ("", sys.platform):
+            if rel in changed:
+                elsewhere.append(rel)
+            continue
+        if rel in changed:
+            why[part].setdefault(name, WHY_CHANGED)
+            if rel not in old:
+                fresh.append(name)
+        elif p.stem.removeprefix("test_") in stems:
+            uses[part] = {name: WHY_USES, **uses[part]}  # 同名的排在前面
+        elif (found := _users(text, modules)) != []:
+            for x in [f"{name}.{c}" for c in found if c.isascii()] if found else [name]:
+                uses[part][x] = WHY_USES
+    ordered = {part: tuple((n, w) for n, w in {**uses[part], **why[part]}.items()) for part in why}
+    rank = {WHY_RULES: 0, WHY_CHANGED: 1, WHY_USES: 2}
+    ordered = {part: tuple(sorted(v, key=lambda x: rank[x[1]])) for part, v in ordered.items()}
+    return Picked(ordered["suite"], ordered["boxed"], tuple(fresh), tuple(elsewhere))
+
+
 def files(root: Path) -> dict[str, str]:
     """root 下的每个文件：{相对路径: sha256}；符号链接（文件或目录）记成 LINK 加它指向哪里，不跟进去
     （用 is_link 认）；空目录记成 {路径/: EMPTY}。不算 ownership.NOISE（缓存、git 元数据、实例的工作笔记）。"""

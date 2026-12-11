@@ -75,13 +75,18 @@ def checked_models(value) -> dict:
     stations = value.get("stations", {})
     if not isinstance(stations, dict):
         raise ConfigError(f"SIA 没有启动：内核配置里的 models.stations {hint}。")
-    for where, table in (("models", {k: v for k, v in value.items() if k != "stations"}), ("models.stations", stations)):
+    codex = value.get("codex", {})
+    if not isinstance(codex, dict):
+        raise ConfigError(f"SIA 没有启动：内核配置里的 models.codex 要写成 {{\"implementer\": \"模型名\", \"reviewer\": \"模型名\"}}。")
+    roles = {k: v for k, v in value.items() if k not in ("stations", "codex")}
+    for where, table in (("models", roles), ("models.stations", stations), ("models.codex", codex)):
         for key, name in table.items():
-            if where == "models" and key not in MODELS:
-                raise ConfigError(f"SIA 没有启动：内核配置 models 里不认识 {key!r}，只认 {sorted(MODELS)} 和 stations。")
+            if where != "models.stations" and key not in MODELS:
+                raise ConfigError(f"SIA 没有启动：内核配置 {where} 里不认识 {key!r}，只认 {sorted(MODELS)}"
+                                  f"{'、stations 和 codex' if where == 'models' else ''}。")
             if not isinstance(name, str) or not MODEL_NAME.fullmatch(name):
                 raise ConfigError(f"SIA 没有启动：内核配置 {where} 里 {key!r} 的模型名写的是 {name!r}，{hint}。")
-    return {"roles": {k: v for k, v in value.items() if k != "stations"}, "stations": dict(stations)}
+    return {"roles": roles, "stations": dict(stations), "codex": dict(codex)}
 
 
 def use_models(checked: dict) -> None:
@@ -95,6 +100,11 @@ def model_for(role: str, station: str = "") -> str:
     if station and station in by_station:
         return by_station[station]
     return _configured_models.get("roles", {}).get(role) or MODELS[role]
+
+
+def codex_model_for(role: str) -> str:
+    """Codex 实例这次用哪个模型：内核配置 models.codex 里按角色写的，没写用 CODEX_MODELS 里的。"""
+    return _configured_models.get("codex", {}).get(role) or CODEX_MODELS[role]
 
 # ---------------------------------------------------------------- Codex（第二种智能体程序，#95，ADR-0017）
 
@@ -303,6 +313,48 @@ NETWORK_ALLOWLIST = (
 )
 PROXY_URL = NETWORK_ALLOWLIST[0]["proxy_url"]
 
+# 内核配置 program_env：按智能体程序另给的代理变量（checked_program_env 核对，use_program_env 记下）。
+# 只许写代理变量，值只许指向本机的端口；写了的端口对这个程序的实例放行。实例自己改不到。
+PROXY_NAMES = ("https_proxy", "http_proxy", "all_proxy", "no_proxy", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")
+_LOCAL_PROXY = re.compile(r"(?:http|socks5h?)://(?:127\.0\.0\.1|localhost):(\d{2,5})")
+_NO_PROXY = re.compile(r"[A-Za-z0-9.:,*_-]{1,200}")
+_program_env: dict = {}
+
+
+def checked_program_env(value) -> dict:
+    """内核配置 program_env：{"codex": {"all_proxy": "socks5://127.0.0.1:7891", ...}}。写得不对抛 ConfigError。"""
+    if value is None:
+        return {}
+    hint = "要写成 {\"codex\": {\"https_proxy\": \"http://127.0.0.1:端口\", \"all_proxy\": \"socks5://127.0.0.1:端口\"}}"
+    if not isinstance(value, dict) or not all(isinstance(v, dict) for v in value.values()):
+        raise ConfigError(f"SIA 没有启动：内核配置里的 program_env {hint}。")
+    for program, env in value.items():
+        if program not in ("claude-code", "codex"):
+            raise ConfigError(f"SIA 没有启动：内核配置 program_env 里不认识程序 {program!r}，只认 claude-code 和 codex。")
+        for name, text in env.items():
+            if name not in PROXY_NAMES:
+                raise ConfigError(f"SIA 没有启动：内核配置 program_env 只许写代理变量 {list(PROXY_NAMES[:4])}（大小写都行），"
+                                  f"写的是 {name!r}。")
+            pattern = _NO_PROXY if name.lower() == "no_proxy" else _LOCAL_PROXY
+            if not isinstance(text, str) or not pattern.fullmatch(text):
+                raise ConfigError(f"SIA 没有启动：内核配置 program_env 里 {program} 的 {name} 写的是 {text!r}，{hint}。")
+    return {program: dict(env) for program, env in value.items()}
+
+
+def use_program_env(checked: dict) -> None:
+    _program_env.clear()
+    _program_env.update(checked)
+
+
+def program_env(program: str) -> dict:
+    return dict(_program_env.get(program, {}))
+
+
+def program_ports(program: str) -> tuple[str, ...]:
+    """这个程序的代理变量指向的本机端口（写成 sandbox 规则里的 localhost:端口）。"""
+    found = (_LOCAL_PROXY.fullmatch(v) for k, v in _program_env.get(program, {}).items() if k.lower() != "no_proxy")
+    return tuple(sorted({f"localhost:{m.group(1)}" for m in found if m}))
+
 # 系统服务（mach / XPC）：默认一律拒绝，只放行下面这些（任务单 #24）。系统服务在沙箱外运行，
 # 能替调用方读写它管的数据（通讯录、日历、照片、定位、剪贴板、偏好设置），或启动别的应用；
 # 默认允许时实例可以借道。清单是实测得出的最小集合：从全部拒绝出发，跑 Claude Code 登录与小任务、
@@ -449,6 +501,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
         '(deny network-outbound (remote ip "localhost:*"))',
         *(f'(allow network-outbound (remote ip {_q(n["remote"])}))' for n in NETWORK_ALLOWLIST),
+        *(f'(allow network-outbound (remote ip {_q(port)}))' for port in program_ports(inst.program)),
         *(_codex_rules(inst) if codex else ()),
     ]
     return "\n".join(lines) + "\n"
@@ -463,6 +516,10 @@ def _codex_rules(inst: Instance) -> list[str]:
         f"(allow file-read* file-write* {login})",
         # 偏好设置服务：见 CODEX_PREFERENCE_DOMAINS。
         '(allow mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))',
+        # 系统安全服务：Codex 0.171 起经代理连自己的服务时要它校验证书，拦住就报
+        # workspace routing discovery failed（2026-12-11 逐项实测：只放这一个就通）。
+        # 钥匙串的文件照旧读不到；经这个服务取钥匙串条目仍受条目自己的访问名单管。
+        '(allow mach-lookup (global-name "com.apple.SecurityServer"))',
         "(deny user-preference-write)",
         "(deny user-preference-read)",
         "(allow user-preference-read "
@@ -557,6 +614,7 @@ def _linux_env(inst: Instance) -> dict[str, str]:
         "LANG": "C.UTF-8",
         "GIT_TERMINAL_PROMPT": "0",
         **({"CODEX_HOME": str(inst.codex_home)} if inst.program == "codex" else {}),
+        **program_env(inst.program),
     }
 
 
@@ -589,6 +647,7 @@ def build_env(inst: Instance) -> dict[str, str]:
         "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         **({"CODEX_HOME": str(inst.codex_home)} if inst.program == "codex" else {}),
+        **program_env(inst.program),
     }
 
 
@@ -715,7 +774,7 @@ def codex_argv(inst: Instance, prompt: str, resume_session: str | None = None) -
     - 没有单次预算参数：Codex 不按美元计（用量口径见 #38）；超时、时长上限和叫停由内核管。"""
     opts = ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
             "-s", "danger-full-access", "-c", 'approval_policy="never"',
-            "-m", CODEX_MODELS[inst.role], "-C", str(inst.write_zone)]
+            "-m", codex_model_for(inst.role), "-C", str(inst.write_zone)]
     if resume_session:
         return [str(CODEX_BINARY), "exec", *opts, "resume", checked_session_id(resume_session), prompt]
     return [str(CODEX_BINARY), "exec", *opts, prompt]

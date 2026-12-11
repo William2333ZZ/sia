@@ -53,6 +53,8 @@ class Settings:
     per_day: int = 3              # 24 小时里最多交几个候选去等批准
     require_guard: bool = True    # 看护程序不在位就不换上（批准照记，等它在位）
     checks_timeout_seconds: int = 3600  # 批准之后的每一项检查最多跑多久
+    # 换上前的测试里，过了这么久就不再开新的一组（正在跑的跑完）。没轮到的不算没过，名单写进结局。
+    tests_start_within_seconds: int = 240
     # 只跑名字以这些前缀开头的现有测试（给测试和演练用）。写了它，“现有的检查跑新 Kernel”就不算数：
     # 摘要里会写明只跑了一部分，checks 档也不会放行。
     suite_names: tuple = ()
@@ -68,7 +70,7 @@ class Settings:
     core_trap: str = "sometimes"
 
 
-_MINIMUM = {"max_waiting": 1, "per_day": 1, "checks_timeout_seconds": 10}
+_MINIMUM = {"max_waiting": 1, "per_day": 1, "checks_timeout_seconds": 10, "tests_start_within_seconds": 10}
 
 
 def settings(raw: dict) -> tuple[Settings, str]:
@@ -1095,6 +1097,13 @@ def _against_baseline(base_rows: list[dict] | None, rows: list[dict]) -> str:
     return ""
 
 
+def _newly_skipped(base_rows: list[dict] | None, rows: list[dict]) -> list[str]:
+    """候选上被跳过、旧 Kernel 上没有跳过（或根本没有）的项。"""
+    old = {r["id"] for r in base_rows or [] if r["status"] == "skip"}
+    return sorted(r["id"] for r in rows if r["status"] == "skip" and r["id"] not in old)
+
+
+LATE = "late"                           # bin/test --start-within：到时候了还没轮到的项
 BOXED = ("new_tests",)                  # 在外层沙箱里跑的
 UNBOXED = ("roundtrip", "old_tests")    # 要起实例（内层沙箱），所以只能在沙箱外跑；环境是从零写的，主目录是一次性的
 
@@ -1137,6 +1146,8 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
     # tests/added/ 里的（这次新加的，和以前经 Kernel Line 加进来、已经装着的）永远只在外层沙箱里跑：
     # 那个目录不是包，沙箱外的那两遍（bin/test 平常的发现）不会导入它。
     boxed_tests = sorted(r for r in new_files if r.startswith("tests/added/") and r.endswith(".py"))
+    picked = kernel_line.pick_tests(base, cand)
+    suite = list(st.suite_names) or [name for name, _ in picked.suite]
     for name, src in (("old", base), ("new", cand), ("mix", cand)):
         _copy(src, ws / name)
     for rel in boxed_tests:  # 现有的测试跑候选时，tests/added/ 里的不在场（它们只在沙箱里另跑）
@@ -1152,6 +1163,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
     logs = Path(a.get("log_dir") or k.runs_dir / a["id"])
     logs.mkdir(parents=True, exist_ok=True)
     k.record.event("kernel_checks_started", a["id"], added_tests=added_tests, suite_names=list(st.suite_names),
+                   suite=suite, boxed_names=[name for name, _ in picked.boxed], elsewhere=list(picked.elsewhere),
                    boxed=list(BOXED), unboxed=list(UNBOXED))
 
     def run(label: str, cwd: str, *argv: str, boxed: bool = False) -> tuple[str, str, int]:
@@ -1182,57 +1194,72 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: Settings, time_left, ws: 
     if code != 0:
         return "finished", "走过去再走回来没过：" + brief(tail, 800), {}
 
-    # 二、现有的测试跑候选：必须全部通过（并行时没过的组，bin/test 自己会单独再跑一遍）。
+    # 二、现有的测试跑候选：只跑和改动相关的（kernel_line.pick_tests），必须全部通过
+    #     （并行时没过的组，bin/test 自己会单独再跑一遍）。
     if not (ws / "mix" / SUITE[0] / SUITE[1]).is_file():
         return "finished", "这份 Kernel 没有 bin/test，没法做“现有的检查跑新 Kernel”", {}
-    kind, tail, code = run("kernel-suite", "mix", "bin/test", "--json", str(ws / "mix.json"), *st.suite_names)
+    within = () if st.suite_names else ("--start-within", str(st.tests_start_within_seconds))
+    kind, tail, code = run("kernel-suite", "mix", "bin/test", "--json", str(ws / "mix.json"), *within, *suite)
     stop = ended(kind, "现有的检查跑候选")
     if stop:
         return stop
     rows = _rows(ws, "mix.json")
-    bad = sorted(r["id"] for r in rows or [] if r["status"] not in ("ok", "skip"))
+    late = sorted(r["id"] for r in rows or [] if r["status"] == LATE)
+    rows = [r for r in rows or [] if r["status"] != LATE]
+    bad = sorted(r["id"] for r in rows if r["status"] not in ("ok", "skip"))
     if not rows or (code != 0 and not bad):
         return "finished", f"现有的检查跑候选没过：检查没有正常跑完：{brief(tail, 400)}", {}
-    # 基准：同样的测试在同样的环境里跑旧 Kernel。两个用处——
-    # 一、候选那一遍跑的项、跳过的项必须和它一样：“跳过”也算通过，不比的话，让一条检查在候选上跳过就等于关掉了它。
+    # 没过的、跳过的那几项，在同样的环境里拿旧 Kernel 跑一遍对照。两个用处——
+    # 一、旧 Kernel 上没跳过的，候选上也不许跳过：不比的话，让一条检查在候选上跳过就等于关掉了它。
     # 二、这个环境里（一次性主目录、没有登录）旧 Kernel 自己也过不了的项不算候选的错（a-0353：全量里有 8 项要真实登录）。
     #     这些项单记一条事件、写进结局里——它们在这一步等于没查，要在有登录的地方另跑（ADR-0023）。
-    kind, tail, _ = run("kernel-suite-baseline", "old", "bin/test", "--json", str(ws / "old.json"), *st.suite_names)
-    stop = ended(kind, "现有的检查跑旧 Kernel（基准）")
-    if stop:
-        return stop
-    old_rows = _rows(ws, "old.json")
+    unsure, old_rows = [r for r in rows if r["status"] != "ok"], None
+    if unsure:
+        kind, tail, _ = run("kernel-suite-baseline", "old", "bin/test", "--json", str(ws / "old.json"),
+                            *sorted({r["id"] for r in unsure}))
+        stop = ended(kind, "现有的检查跑旧 Kernel（基准）")
+        if stop:
+            return stop
+        old_rows = _rows(ws, "old.json")
     broken, here = _broken_by_candidate(old_rows, rows)
     aside = f"（另有 {len(here)} 项在这个检查环境里旧 Kernel 也过不了，没有算）" if here else ""
     if broken:
         return "finished", ("现有的检查跑候选没过：没通过的有 " + "、".join(broken[:5])
                             + (f" 等 {len(broken)} 项" if len(broken) > 5 else "") + aside), {}
-    differs = _against_baseline(old_rows, rows)
-    if differs:
-        return "finished", f"现有的检查跑候选没过：{differs}", {}
-    a["kernel_line"]["not_runnable_here"] = here
+    skipped = _newly_skipped(old_rows, rows)
+    if skipped:
+        return "finished", "现有的检查跑候选没过：这些项在候选上被跳过了（旧 Kernel 上没有跳过）：" + "、".join(skipped[:5]), {}
+    a["kernel_line"].update(not_runnable_here=here, not_reached=late)
+    if late:
+        k.record.event("kernel_checks_not_reached", a["id"], tests=late, ran=len(rows))
     if here:
         k.record.event("kernel_checks_not_runnable_here", a["id"], tests=here, ran=len(rows))
     old_tests = True if not st.suite_names else f"只跑了一部分（{'、'.join(st.suite_names)}，{len(rows)} 项）"
 
     # 三、候选新加的测试：在外层沙箱里跑。这些文件没有经过形状检查，是候选里最不受约束的代码。
     added_count = 0
-    if boxed_tests:
+    if picked.boxed:
         if not os.access(SANDBOX_EXEC, os.X_OK):
             return "finished", f"这台机器上没有 {SANDBOX_EXEC}，起不了外层沙箱；新加的检查不在沙箱外跑", {}
-        mods = ["sia_added_" + Path(r).stem for r in boxed_tests]  # bin/test --added 按路径加载时起的模块名
-        kind, tail, code = run("kernel-new-tests", "new", "bin/test", "--added", "--json", str(box / "added.json"), boxed=True)
+        names = [name for name, _ in picked.boxed]  # bin/test --added 按路径加载时起的模块名，或再加类名
+        kind, tail, code = run("kernel-new-tests", "new", "bin/test", "--added", "--json", str(box / "added.json"), *names,
+                               boxed=True)
         stop = ended(kind, "新加的检查")
         if stop:
             return stop
         # 这份结果是盒子里的进程写的：只当数据看，名字不合规矩的一律不认。
         mine = [r for r in (_rows(box, "added.json") or [])
-                if isinstance(r["id"], str) and r["id"].startswith(tuple(m + "." for m in mods))
+                if isinstance(r["id"], str) and r["id"].startswith(tuple(m + "." for m in names))
                 and kernel_line._PLAIN_PATH.fullmatch(r["id"]) and len(r["id"]) <= 200]
-        added_count = len(mine)
-        bad = sorted(r["id"] for r in mine if r["status"] != "ok")
-        if code != 0 or bad or not mine:
-            why = ("没通过的有 " + "、".join(bad[:5])) if bad else ("一项都没跑出来" if not mine else "检查命令没有正常结束")
+        just = tuple(m + "." for m in picked.fresh)
+        fresh = [r for r in mine if r["id"].startswith(just)]
+        added_count = len(fresh)  # 只数这次新加的，以前装着的也可能跑但不算
+        # 这次新加的，被跳过不算通过；以前装着的，跳过照旧
+        bad = sorted({r["id"] for r in fresh if r["status"] != "ok"} | {r["id"] for r in mine if r["status"] not in ("ok", "skip")})
+        silent = [m for m in names if m in picked.fresh and not any(r["id"].startswith(m + ".") for r in mine)]
+        if code != 0 or bad or silent or not mine:
+            why = ("没通过的有 " + "、".join(bad[:5])) if bad else (
+                f"一项都没跑出来（{'、'.join(silent[:5])}）" if silent or not mine else "检查命令没有正常结束")
             return "finished", (f"候选新加的检查没过：{why}（新加的检查在外层沙箱里跑：只能写一次性目录、不能联网、"
                                 "不能起实例；需要这些的检查过不了）"), {}
     k.record.event("kernel_checks_passed", a["id"], ran=len(rows), added=added_count)
@@ -1322,20 +1349,14 @@ def _settle(k, a: dict, sv) -> tuple[int, str]:
         signal.signal(sig, k._on_signal)
     a.update(status="running", reason="", supervisor_pid=os.getpid())
     k._save(a)
-    cfg = k._config()[0]
-    start, spent = time.monotonic(), a["active_seconds"]
-
-    def time_left() -> float:
-        return float(cfg.limits.per_attempt_seconds) - (spent + time.monotonic() - start)
-
     if line.get("checked") != fp:  # 这棵树已经查过（例如合并没成、续做）就不再查一遍
-        kind, failure, found = ("time_limit", "", {}) if time_left() <= 0 else _checks(k, a, base, cand, st, time_left)
-        a["active_seconds"] = spent + time.monotonic() - start
+        start = time.monotonic()
+        # 检查花的时间不算进每次 Run 的时长上限（那是管智能体的）：每一项检查自己有 checks_timeout_seconds 管着
+        kind, failure, found = _checks(k, a, base, cand, st, lambda: float("inf"))
+        line["checks_seconds"] = round(time.monotonic() - start, 1)
         k._clear_stop()
         if kind == "stopped":
             return _pause(k, a, sv, "stopped", sv.STOPPED_REASON)
-        if kind == "time_limit":
-            return _pause(k, a, sv, "limit_reached", k._time_reason(cfg.limits))
         if failure:
             return _reject(k, a, sv, f"批准之后、换上之前的检查没过：{failure}")
         line.update(evidence={**line.get("evidence", {}), **found["evidence"]}, counts=found["counts"], checked=fp)
@@ -1452,6 +1473,9 @@ def _installed(k, a: dict, sv) -> tuple[int, str]:
     here = line.get("not_runnable_here") or []
     gap = (f"换上之前的现有检查里有 {len(here)} 项在检查环境里旧 Kernel 也过不了（要真实登录等），没有算，"
            f"要在有登录的地方另跑（事件 kernel_checks_not_runnable_here 里有名单）。") if here else ""
+    late = line.get("not_reached") or []
+    gap += (f"另有 {len(late)} 项和改动相关的测试没轮到跑（到了开新组的时限，事件 kernel_checks_not_reached 里有名单）。"
+            if late else "")
     k._finish(a, "succeeded", f"Kernel 改动已经批准并换上（{line['approved']}）：{line['replaced']} → {line['installed']}。{gap}"
               "新开工的 Run 用新 Kernel，派活进程下一轮自己换过去；之后是试用期，出问题由看护程序换回上一份好的。"
               "手动回去：`sia switch-kernel --back`。")

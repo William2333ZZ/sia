@@ -24,6 +24,19 @@ class ModelsConfig(unittest.TestCase):
         self.assertEqual(launcher.model_for("reviewer"), launcher.MODELS["reviewer"])
         self.assertEqual(launcher.model_for(launcher.TRIAGE), launcher.MODELS[launcher.TRIAGE])
 
+    def test_codex_has_its_own_table(self):
+        launcher.use_models(launcher.checked_models({"implementer": "model-a", "codex": {"reviewer": "model-x"}}))
+        self.assertEqual(launcher.codex_model_for("reviewer"), "model-x")
+        self.assertEqual(launcher.codex_model_for("implementer"), launcher.CODEX_MODELS["implementer"])
+        self.assertEqual(launcher.model_for("implementer"), "model-a")
+        root = Path("/nonexistent")
+        inst = launcher.Instance("reviewer", root / "a", root / "s", "codex", root / "login")
+        argv = launcher.codex_argv(inst, "x")
+        self.assertEqual(argv[argv.index("-m") + 1], "model-x")
+        for bad in ({"codex": "model-x"}, {"codex": {"nobody": "model-x"}}, {"codex": {"reviewer": "a b"}}):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                launcher.checked_models(bad)
+
     def test_bad_shapes_are_refused(self):
         for bad in ("model-a", ["model-a"], {"nobody": "model-a"}, {"implementer": ""}, {"implementer": 3},
                     {"implementer": "a b"}, {"implementer": "--flag"}, {"stations": ["x"]}, {"stations": {"s": "; rm"}}):

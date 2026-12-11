@@ -211,6 +211,7 @@ class Kernel:
         if why := survivors.blind(self.home):
             raise limits.ConfigError(why)
         launcher.use_models(launcher.checked_models(workflow_host._raw_config(self).get("models")))
+        launcher.use_program_env(launcher.checked_program_env(workflow_host._raw_config(self).get("program_env")))
         if launcher.SYSTEM == "linux":
             launcher.require_bwrap()
             self.sandbox_read  # 写得不对在开工前就说
@@ -996,7 +997,7 @@ class Kernel:
                                **({"tokens": result.tokens} if result.tokens else {}),
                                **({"quota": result.quota} if result.quota else {}),
                                "seconds": round(seconds, 2), "max_budget_usd": str(budget),
-                               "model": result.model or (launcher.CODEX_MODELS.get(role, "")
+                               "model": result.model or ((launcher.codex_model_for(role) if role in launcher.CODEX_MODELS else "")
                                                          if program == "codex" else ""),
                                "session": result.session_id,
                                "session_total_usd": None if result.session_total_usd is None
