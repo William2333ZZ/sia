@@ -103,6 +103,7 @@ while True:
 
 
 class KeepsForking(unittest.TestCase):
+    @MAC
     def test_a_process_that_forks_and_exits_all_the_time_is_never_taken_for_gone(self):
         for _ in range(5):
             with tempfile.TemporaryDirectory() as t:
