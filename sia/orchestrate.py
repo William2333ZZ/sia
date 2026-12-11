@@ -5,7 +5,8 @@
 
 编排方案定义（格式见 sia/definition.py）：命令行给 --definition 加定义文件路径，或在输入里带 "definition" 对象；
 或给 --domain <领域名> 加 --line <Line 键>（--line 缺省为 default，--domain 缺省为"改进 SIA 自身"）按领域取；
-都没有就用默认定义。定义不合格式时在这里报错、退出码 2，不往下走。
+都没有就用默认定义。
+输入里有 "line"（内核放进现场的 Line 包，见 sia/linepackage.py）时一律按它走，命令行和输入里的别的定义不起作用；包读不了或不合格同样报错、退出码 2。定义不合格式时在这里报错、退出码 2，不往下走。
 """
 
 import json
@@ -42,7 +43,9 @@ def main(argv: list[str], stdin, stdout, stderr) -> int:
     msg = json.load(stdin)
     try:
         opts = _parse_args(argv[1:])
-        if "--domain" in opts or "--line" in opts:
+        if "line" in msg:
+            path = None  # 按现场里的 Line 包走：定义由 workflow.decide 从 line.dir 读，读不了就报错，不改走别的 Line
+        elif "--domain" in opts or "--line" in opts:
             path = domain.line_path(opts.get("--domain", domain.NAME), opts.get("--line", domain.DEFAULT_LINE))
         else:
             path = opts.get("--definition")
@@ -50,8 +53,8 @@ def main(argv: list[str], stdin, stdout, stderr) -> int:
             defn = definition.load(str(path))
             definition.check_executable(defn)
             definition.check_roles_wired(defn, str(path))
-        elif "--domain" in opts or "--line" in opts:
-            defn = None  # 默认领域的默认 Line
+        elif "line" in msg or "--domain" in opts or "--line" in opts:
+            defn = None  # 默认领域的默认 Line；输入里有 line 时见上
         elif "definition" in msg:
             defn = definition.parse(msg["definition"])
             definition.check_roles_present(defn)
