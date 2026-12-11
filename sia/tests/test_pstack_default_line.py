@@ -558,6 +558,30 @@ class FenceLongerThanTheLongestBacktickLine(unittest.TestCase):
             self.assertIn(NO_MONEY + "\n请改好后", nxt["prompt"], why)
             self.assertNotIn("提前收尾", nxt["prompt"], why)
 
+    # #748：这一句只在说明里确实有一个围栏、在输出的反引号行上提前收尾时才说。
+    def test_not_said_when_the_note_has_no_fence(self):
+        for note in ("", "## 改了什么\n改了\n", None, 3):
+            nxt = after_pass(note, repro=REPRO4)
+            self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"), repr(note))
+            self.assertNotIn("提前收尾", nxt["prompt"], repr(note))
+        for note, missing in (("", ("改了什么", "跑了什么", "没跑什么", "退回几次")),
+                              ("## 改了什么\n改了\n", ("跑了什么", "没跑什么", "退回几次"))):
+            prompt = after_pass(note, repro=REPRO4)["prompt"]
+            self.assertEqual(prompt.split("\n请改好后", 1)[0],
+                             SENT_BACK + "\n- ".join(f"缺少“{name}”一节" for name in missing))
+
+    def test_said_even_when_a_longer_unrelated_fence_is_elsewhere(self):
+        nxt = after_pass(fenced_with("````") + "\n``````\nprint(1)\n``````\n", repro=REPRO4)
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertEqual(nxt["prompt"].split("\n请改好后", 1)[0], SENT_BACK + "变更说明里不要写花了多少钱\n" + FENCE_HINT)
+
+    def test_not_said_for_an_unrelated_fence_as_long_as_the_output_line(self):
+        note = fenced_with("`````", inside="这次花了 $3\n") + "\n````\nprint(1)\n````\n"
+        nxt = after_pass(note, repro=REPRO4)
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertIn(NO_MONEY + "\n请改好后", nxt["prompt"])
+        self.assertNotIn("提前收尾", nxt["prompt"])
+
     def test_no_count_without_backtick_lines_and_other_items_unchanged(self):
         for repro in (REPRO, REPRO2, {**REPRO, "before": "```js\nx\n``` 完"}):
             p = review_prompt(handoff(repro))

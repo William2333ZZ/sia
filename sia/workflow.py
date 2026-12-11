@@ -204,12 +204,23 @@ def _longest_backtick_line(repro: dict) -> int:
 
 
 def _fence_too_short(text, repro: dict) -> int:
-    """输出里有整行只有反引号的行、而说明里没有一个比它更长的围栏时，返回输出里最长那一串的个数；否则 0。"""
-    longest = _longest_backtick_line(repro)
-    lines = text.splitlines() if isinstance(text, str) else []
-    if any(len(_FENCE_OPEN.match(lines[start]).group(1)) > longest for start, _ in _fences(lines)):
-        return 0
-    return longest
+    """说明里有一个围栏在输出的某一行反引号行上提前收尾时，返回输出里最长那一串反引号的个数；否则 0（#748）。
+    认“就是那一行”：围栏的收尾行等于输出里那一行（只忽略行尾空白），并且收尾行的上一行（围栏内的行；
+    输出的第一行就是反引号行时，围栏起始行紧挨着收尾行也算）或下一行，正是输出里那一行的上一行或下一行。"""
+    lines = [line.rstrip() for line in text.splitlines()] if isinstance(text, str) else []
+    outputs = [[line.rstrip() for line in shown.splitlines()]
+               for key in ("check", "before", "after") if isinstance(repro.get(key), str)
+               for shown in (repro[key], _clip(repro[key]))]
+    for start, end in _fences(lines):
+        for out in outputs:
+            for k, line in enumerate(out):
+                if line != lines[end] or not _FENCE_CLOSE.match(line):
+                    continue
+                above = end - 1 == start if k == 0 else end - 1 > start and lines[end - 1] == out[k - 1]
+                below = k + 1 < len(out) and end + 1 < len(lines) and lines[end + 1] == out[k + 1]
+                if above or below:
+                    return _longest_backtick_line(repro)
+    return 0
 
 
 def _fences(lines: list[str]) -> list[tuple]:
@@ -1342,7 +1353,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
             if tries > MAX_NOTE_RETRIES:
                 return _next(REVIEWER, "wrapup:fail", _wrapup_prompt(
                     f"不通过：{label}已退回重写 {MAX_NOTE_RETRIES} 次，仍不合格", False), True)
-            # 修毛病的单（#744）：输出里自带反引号行、围栏又不比它长时，说出原因和改法。
+            # 修毛病的单（#744、#748）：说明里有围栏在输出自带的反引号行上提前收尾时，说出原因和改法。
             short = _fence_too_short(r.get("change_note"), _repro(h[:-1])) if is_bugfix(item) else 0
             hint = (f"\n这次交回的输出里有一行 {short} 个反引号：围栏在那一行就提前收尾了，后面的照抄行被当成{label}正文来查；"
                     f"请把围栏起止两行改成至少 {short + 1} 个反引号。" if short else "")
