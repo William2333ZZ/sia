@@ -268,6 +268,34 @@ class TerminalClosed(Case):
         proc.communicate(timeout=60)
 
 
+class OneStart(Case):
+    """A person runs `sia resume` on a Run just as the dispatcher carries it on by itself: it starts once."""
+
+    def race(self, first: str) -> None:
+        self.interrupted("crash")
+        self.status()  # recorded: a crash, due now
+        commands = {"serve": ("serve",), "resume": ("resume", "1")}
+        order = [first, "resume" if first == "serve" else "serve"]
+        procs = [self.home.background(*commands[name]) for name in order]
+        for p in procs:
+            self.addCleanup(lambda p=p: p.poll() is None and p.kill())
+        self.home.wait_for(lambda: self.run_()["status"] == "succeeded", timeout=180)
+        for p in procs:
+            if p.poll() is None:
+                p.send_signal(signal.SIGINT)
+            p.communicate(timeout=60)
+        a = self.run_()
+        self.assertEqual(a["resumes"], 1)
+        self.assertEqual(len(self.home.events("attempt_resumed")), 1)
+        self.assertLessEqual(len(self.home.events("self_resumed")), 1)
+
+    def test_serve_first(self):
+        self.race("serve")
+
+    def test_resume_first(self):
+        self.race("resume")
+
+
 class GitHubBlip(Case):
     def test_a_run_stopped_because_github_did_not_answer_carries_on_once_it_answers(self):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)

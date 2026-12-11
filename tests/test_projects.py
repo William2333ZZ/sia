@@ -859,6 +859,32 @@ class Robust(Case):
         self.assertEqual([e["cause"] for e in self.home.events("self_resumed")], ["github"])
         self.assertEqual(self.home.events("resume_requested"), [])
 
+    def test_a_github_stop_whose_probe_answers_while_the_step_keeps_failing_is_handed_over_after_three(self):
+        # ADR-0033: the probe asks the repository (git and the API). A step that keeps failing past it (a token that
+        # may not touch PRs, a repo that refuses them) uses up the three automatic resumes, spaced out, then goes to
+        # the person once. backoff_seconds 1 here: 0, 1, 4 s apart (60 s, 4 min by default).
+        self.home.setup({1: impl_writes({"app.txt": "x\n"})}, parallel=2)
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "self_resume": {"backoff_seconds": 1}}))
+        self.seed({"README.md": "前台\n"})
+        self.register()
+        gh = self.project_gh()
+        gh._write({**gh._load(), "fail": {"find_pr": -1}})
+        self.file_for()
+        for wait in (0, 1.1, 4.1, 0, 0):
+            time.sleep(wait)
+            r = self.home.sia("serve", "--until-idle", timeout=300)
+            self.assertNotIn("Traceback", r.stdout + r.stderr)
+        a = self.home.attempts()[0]
+        self.assertEqual((a["status"], a.get("stop_kind")), ("stopped", "github"), a["reason"])
+        self.assertEqual([(e["cause"], e["count"]) for e in self.home.events("self_resumed")],
+                         [("github", 1), ("github", 2), ("github", 3)])
+        at = [x["at"] for x in a["self_resumed"]]
+        self.assertGreaterEqual(at[1] - at[0], 1)
+        self.assertGreaterEqual(at[2] - at[1], 4)
+        self.assertEqual(len(self.home.events("self_resume_gave_up")), 1, "handed to the person once")
+        self.assertEqual(self.home.events("resume_requested"), [])
+
     # ---- 6：归属只看批准时锁定记下的
     def test_a_label_added_after_approval_does_not_move_the_item(self):
         self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"})}, parallel=2)
