@@ -67,7 +67,7 @@ def command(k, target: str | None, name: str | None = None, check: str | None = 
             queue: str | None = None, seats: int | None = None, line: str | None = None,
             dry_run: bool = False) -> tuple[int, str]:
     """`sia project onboard <所有者/仓库 或 目录> [--name] [--check] [--branch] [--queue] [--seats] [--line] [--dry-run]`。"""
-    from kernel.supervisor import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
+    from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
     try:
         plan = _plan(k, target or "", name, check, branch, queue, seats, line)
     except Refused as e:

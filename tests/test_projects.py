@@ -15,10 +15,11 @@ import tempfile
 import time
 import unicodedata
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from kernel import projects, workflow_host
+from kernel import projects, runs, workflow_host
 from kernel.github_channel import FakeGitHub
 from tests.test_parallel import Case as ParallelCase, impl_writes
 
@@ -585,6 +586,7 @@ class KernelStub:
         self.cleared = 0
         self._on_signal = signal.SIG_DFL
         self.record = mock.Mock()
+        self.runs = SimpleNamespace(save=self.save, end_segment=self.end_segment)
 
     def _clear_stop(self):
         self.cleared += 1
@@ -592,13 +594,13 @@ class KernelStub:
     def catch_stop_signals(self):
         pass  # the test process keeps its own signal handling
 
-    def _save(self, a):
+    def save(self, a):
         self.saved = json.loads(json.dumps(a))
 
     def _stop_requested(self):
         return self.stop
 
-    def _finish(self, a, status, reason):
+    def end_segment(self, a, status, reason):
         self.finished = (status, reason)
         a.update(status=status, reason=reason)
 
@@ -627,7 +629,7 @@ class Gates(unittest.TestCase):
         a = {"id": "a-0001", "number": 1, "request": "x", "status": "running", "active_seconds": 0.0, "calls": [], "workspace": "/x",
              "project": {"name": "front", "repo": "o/r", "branch": "main", "check": ["t"]}}
         code, _ = projects._land(k, a, None, sv)
-        self.assertEqual((code, k.finished[0]), (sv.EXIT_PAUSED, "stopped"))
+        self.assertEqual((code, k.finished[0]), (runs.EXIT_PAUSED, "stopped"))
 
 
     def test_waiting_for_the_landing_lock_gives_way_to_a_stop(self):
@@ -653,13 +655,13 @@ class Gates(unittest.TestCase):
         with mock.patch.object(candidate_checks, "run", return_value=("finished", "")):
             self.assertEqual(projects._checks(k, a, cfg, sv, self.d), ("finished", ""))
         self.assertEqual(k.cleared, 0)
-        projects._pause(k, a, sv, sv.STOPPED_REASON)
+        projects._pause(k, a, sv, runs.STOPPED_REASON)
         self.assertEqual(k.cleared, 1)
 
     # ---- 12：项目 Run 建的单归同一个项目
     def test_items_a_project_run_files_belong_to_the_same_project(self):
         k = KernelStub(self.d)
-        k._attempts = lambda: []
+        k.runs.all = lambda: []
         gh = FakeGitHub(self.d / "gh.json")
         dm = mock.Mock()
         dm.approve.return_value = (True, "")

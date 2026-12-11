@@ -101,7 +101,7 @@ def _ended(k) -> tuple[list[dict], set[str]]:
 
 def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, list[int]]:
     """{程序: 连着没做成的那几次 Run 的序号}，只列最近 n 次算数的 Run 全都没做成的程序。"""
-    attempts = k._attempts() if attempts is None else attempts
+    attempts = k.runs.all() if attempts is None else attempts
     by_id = {a["id"]: a for a in attempts}
     cleared = _cleared(k)
     ended, installed = _ended(k)

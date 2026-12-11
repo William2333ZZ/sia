@@ -85,7 +85,7 @@ def stamp(k, a: dict) -> None:
     kid = current(k) if path_of(k, current(k)) else running_id(k)
     if kid:
         a["kernel"] = kid
-        k._save(a)
+        k.runs.save(a)
 
 
 def format_of(tree: Path) -> int:
@@ -183,8 +183,8 @@ def _store_ref(k, repo: Path, ref: str) -> str:
 # ---------------------------------------------------------------- 切换
 
 def _running_runs(k) -> list[dict]:
-    from kernel.supervisor import _pid_alive
-    return [a for a in k._attempts() if a["status"] == "running" and _pid_alive(a.get("supervisor_pid"))]
+    from kernel.runs import pid_alive
+    return [a for a in k.runs.all() if a["status"] == "running" and pid_alive(a.get("supervisor_pid"))]
 
 
 def _dispatcher_alive(k) -> bool:

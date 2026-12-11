@@ -25,9 +25,9 @@ class OneRunPerItem(Case):
         cfg, _ = k._config()
         item = workflow_host.next_item(k, workflow_host.channel(k))
         self.assertEqual(item["number"], n)
-        a = k._new_attempt(f"#{n} {item['title']}", cfg, item)
+        a = k.runs.create(f"#{n} {item['title']}", cfg, item)
         a.update(status=status, phase=phase)
-        k._save(a)
+        k.runs.save(a)
         return a
 
     def test_a_run_waiting_to_land_or_for_an_answer_keeps_its_item(self):
@@ -50,9 +50,9 @@ class OneRunPerItem(Case):
         k = self.kernel()
         cfg, adapter = k._config()
         item = {**first["item"]}
-        dup = k._new_attempt(f"#{n} 重复的", cfg, item)
+        dup = k.runs.create(f"#{n} 重复的", cfg, item)
         k._drive(dup, cfg, adapter)
-        dup = k._attempt(dup["id"])
+        dup = k.runs.get(dup["id"])
         self.assertEqual(dup["status"], "abandoned")
         self.assertIn(f"第 {first['number']} 次", dup["reason"])
         self.assertEqual([c for c in dup["calls"]], [])

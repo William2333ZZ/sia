@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking,
-                    project_queues, publish, resuming, seats, version_flow, workflow_host)
+                    project_queues, publish, resuming, runs, seats, version_flow, workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -48,13 +48,13 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
     k = Kernel(Path(home))
     k.worker = True
     if not seats.claim(k, attempt_id):
-        from kernel.supervisor import EXIT_PAUSED
+        from kernel.runs import EXIT_PAUSED
         return EXIT_PAUSED  # 已经另起了一个总控：什么都不动
     k.follow_last_good = True
     cfg, adapter = k._config()
-    a = k._attempt(attempt_id)
+    a = k.runs.get(attempt_id)
     k.record.event("worker_code", attempt_id, kernel=a.get("kernel"), code=str(REPO))
-    from kernel.supervisor import EXIT_PAUSED, PENDING
+    from kernel.runs import EXIT_PAUSED, PENDING
     # 派活的进程读到的状态可能已经过时（例如这期间被放弃、被叫停）：以此刻的为准。
     if (action == "start" and a["status"] != "running") or (action == "resume" and a["status"] not in PENDING):
         return EXIT_PAUSED
@@ -65,7 +65,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
         k.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
     code, text = version_flow.drive(k, a, cfg, adapter)
     if desks.where(a):
-        workflow_host.settle_item(k, k._attempt(attempt_id), text)
+        workflow_host.settle_item(k, k.runs.get(attempt_id), text)
     return code
 
 
@@ -76,7 +76,7 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
     seq = len(list(log_dir.glob("worker-*.log"))) + 1
     log = open(log_dir / f"worker-{seq}.log", "w")
     # 总控进程从这次 Run 开工时记下的那份内核启动（换内核不影响已开工的 Run，#88）。
-    code = kernels.code_root(k, k._attempt(attempt_id))
+    code = kernels.code_root(k, k.runs.get(attempt_id))
     k.record.event("worker_started", attempt_id, action=action, code=str(code))
     with log:
         return subprocess.Popen([sys.executable, "-I", "-c", WORKER_BOOT, str(code), str(k.home), attempt_id,
@@ -89,7 +89,6 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
 def serve(k, until_idle: bool = False) -> tuple[int, str]:
     """派活。已批准的工作项就是队列：哪个工位空了就接走下一项。队列空了、工位也都空了时，
     常驻等新的批准（`sia stop` 或 Ctrl-C 让它停下）；until_idle 时照旧停下报告（#39）。"""
-    from kernel import supervisor as S
     target = kernels.should_reexec(k)
     if target is not None:  # 决定方换过内核：派活进程直接从当前那一份启动（#88）
         kernels.reexec(k, target, "serve_start")
@@ -99,9 +98,9 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         _ = desk.gh  # 配置写错了在这里就拒绝
         k._lock()
         k._preflight(cfg)
-    except (limits.ConfigError, S.Refused) as e:
+    except (limits.ConfigError, runs.Refused) as e:
         k.record.event("start_refused", None, request="持续运行", reason=str(e))
-        return S.EXIT_REFUSED, str(e)
+        return runs.EXIT_REFUSED, str(e)
     k.record.event("serve_started", None, parallel=cfg.parallel_attempts)
     out = _pool(k, cfg, desk, dm, resume=[], resident=not until_idle)
     InUse.over(k)
@@ -126,20 +125,19 @@ def _beat(k) -> None:
 def resume(k, cfg, number: int | None) -> tuple[int, str]:
     """续做停在半路的尝试：写了第几次就只续那一次，没写就续所有能续的（同时最多 parallel_attempts 个）。
     调用方已经拿着运行锁。"""
-    from kernel import supervisor as S
     try:
         dm = workflow_host.decision_maker(k)
-        chosen = [k._pending(number)] if number is not None else \
-            [a for a in k._attempts() if a["status"] in S.PENDING]
+        chosen = [k.runs.pending(number)] if number is not None else \
+            [a for a in k.runs.all() if a["status"] in runs.PENDING]
         if not chosen:
-            raise S.Refused("现在没有停在半路的尝试，没有可以续做或放弃的。")
+            raise runs.Refused("现在没有停在半路的尝试，没有可以续做或放弃的。")
         ready = [a for a in chosen if a["status"] != "waiting" or not dm.open_items(a["id"])]
         if not ready:
             a = chosen[0]
-            raise S.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(dm.open_items(a['id']))} 项，"
+            raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(dm.open_items(a['id']))} 项，"
                             "请先用 `sia inbox` 查看并回答，再续做。")
-    except (limits.ConfigError, S.Refused) as e:
-        return S.EXIT_REFUSED, str(e)
+    except (limits.ConfigError, runs.Refused) as e:
+        return runs.EXIT_REFUSED, str(e)
     for a in ready:  # 决定方敲的 `sia resume`（SIA 没在运行时）：和运行中敲的记同一种事件
         k.record.event("resume_requested", a["id"], by="decision_maker")
     out = _pool(k, cfg, None, dm, resume=[a["id"] for a in ready])
@@ -152,12 +150,12 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
     """派活直到没有可做的（resident 时不停，等新的批准）。desk 为 None 时只续做 resume 里的尝试，不拿新的工作项。"""
     from kernel import supervisor as S
     k.catch_stop_signals()
-    if not any(a["status"] == "running" for a in k._attempts()):
+    if not any(a["status"] == "running" for a in k.runs.all()):
         k.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
     workers: dict[str, subprocess.Popen] = {}
     # 上一个派活进程意外退出时留下、仍在跑的总控进程：接管下来，照样占着工位，做完空出来再补（#39）。
-    k._recover()
-    adopted = {a["id"]: a["supervisor_pid"] for a in k._attempts() if a["status"] == "running"}
+    k.runs.recover()
+    adopted = {a["id"]: a["supervisor_pid"] for a in k.runs.all() if a["status"] == "running"}
     if adopted:
         k.record.event("workers_adopted", None, attempts=sorted(adopted))
     touched: list[str] = list(adopted)
@@ -183,11 +181,11 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             # 等它的总控进程退出才算空出来：尝试记成"已完成"之后它还要收尾工作项（关 issue），
             # 早放手会让同一项被再派一次。
             _reap(pid)  # 换内核重新启动后，之前派出的总控还是这个进程的子进程：退出后要收掉，否则一直像活着
-            if not S._pid_alive(pid):
+            if not runs.pid_alive(pid):
                 del adopted[attempt_id]
                 next_look = 0.0
                 _never_taken_over(k, attempt_id)
-        k._recover()  # 总控进程意外退出的，按叫停收尾
+        k.runs.recover()  # 总控进程意外退出的，按叫停收尾
         if k._stop_requested():
             if k._signalled and not k.stop_switch.exists():
                 k.stop_switch.parent.mkdir(parents=True, exist_ok=True)
@@ -230,7 +228,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             for aid, pid in seats.strays(k, {*workers, *adopted}).items():
                 adopted[aid] = pid
                 touched.append(aid)
-        attempts = k._attempts()
+        attempts = k.runs.all()
         room = seats.room(k, cfg, team, workers, adopted)
         if team.assigned:
             if len(room.runs) < held:
@@ -293,7 +291,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 dm.report("智能体的登录恢复了，SIA 接着派活；因登录停下的工作自动接着做。")
             can_spawn = login_ok
             if login_ok:  # 因登录停下的 Run：登录好了就接着做（同一次、同一会话）
-                for a in k._attempts():
+                for a in k.runs.all():
                     if a["status"] == "stopped" and a.get("stop_kind") == "login" \
                             and a["id"] not in workers and a["id"] not in adopted:
                         seat = room.resume_seat(a)
@@ -303,7 +301,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                 next_look = time.monotonic() + login_check.RECHECK_SECONDS
         # 决定方在 SIA 运行中敲的 `sia resume`：交给这里续做。
         for aid in _resumable(k, cfg, workers, adopted):
-            seat = room.resume_seat(k._attempt(aid))
+            seat = room.resume_seat(k.runs.get(aid))
             if seat is None:
                 continue
             if launch(aid, "resume", seat):
@@ -312,7 +310,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         if desk is not None:
             # 因套餐撞限停下的 Run（#38）：到恢复时间就接着做（同一次、同一会话）。还在撞限会再停下等。
             # 开工时还没按席位派、没赶上分席位的 Run：有席位了就接着做（ADR-0027）。
-            for a in k._attempts():
+            for a in k.runs.all():
                 wait = a.get("plan_wait") or {}
                 if a["status"] == "stopped" and a.get("stop_kind") in ("plan", seats.STOP_KIND) \
                         and wait.get("until", 0) <= time.time() and a["id"] not in workers and a["id"] not in adopted:
@@ -331,7 +329,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             # 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run：原因过去了、接着做也不会更糟的，自己接着做
             # （同一次、同一会话），有次数上限。能不能、什么时候，只由 resuming.decide 定（ADR-0033）。
             busy = {*workers, *adopted, *_requests(k)}
-            for a, v in resumer.verdicts(k._attempts(), busy, can_spawn, closed):
+            for a, v in resumer.verdicts(k.runs.all(), busy, can_spawn, closed):
                 if v.used_up:
                     resumer.hand_over(a, v, dm)
                 if not v.resume or room.full:
@@ -342,7 +340,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             can_start = room.can_start(closed)
         if desk is not None and look and login_ok and can_start:
             # 一张工作项同一时刻最多一个没结束的 Run：在做的、停着的、等决定方的、过了审还没换上的都占着它。
-            doing = [a for a in k._attempts()
+            doing = [a for a in k.runs.all()
                      if workflow_host.unfinished(a) or a["id"] in workers or a["id"] in adopted]
             taken = desks.on(desk, doing)
             seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if team.assigned else None
@@ -382,7 +380,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             if item is not None:
                 picked = desks.of_run(k, {"order": item} if "desk" in item else {})
                 k.record.event("work_picked", None, **picked.ref(item["number"]))
-                a = k._new_attempt(f"{picked.show(item['number'])} {item['title']}", cfg, item)
+                a = k.runs.create(f"{picked.show(item['number'])} {item['title']}", cfg, item)
                 kernels.stamp(k, a)
                 started = launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
                     or _wait_for_a_seat(k, a["id"])
@@ -405,7 +403,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         time.sleep(POLL_SECONDS if started else POLL_SECONDS * 2)
     if github_error and not workers and not adopted and not stopping:
         code, text = _report(k, dm, touched, serving=False, stopped=False)
-        return S.EXIT_PAUSED, (github_error + "\n" + text).rstrip()
+        return runs.EXIT_PAUSED, (github_error + "\n" + text).rstrip()
     return _report(k, dm, touched, serving=desk is not None, stopped=stopping)
 
 
@@ -481,18 +479,18 @@ class InUse:
 
 def _never_taken_over(k, attempt_id: str) -> None:
     """总控进程还没接手就退出了（例如配置在这期间被改坏）：按叫停收尾，现场保留。"""
-    a = k._attempt(attempt_id)
+    a = k.runs.get(attempt_id)
     if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
         a["stop_kind"] = "crash"  # 自己接着做，有次数上限（ADR-0033）：起不来的原因没过去，几次之后归人
-        k._finish(a, "stopped", "这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。")
+        k.runs.end_segment(a, "stopped", "这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。")
 
 
 def _wait_for_a_seat(k, attempt_id: str) -> bool:
     """新开工的 Run 没坐下（席位刚被占了）：停下等，有席位就自动接着做。"""
-    a = k._attempt(attempt_id)
+    a = k.runs.get(attempt_id)
     if a["status"] == "running" and a.get("supervisor_pid") == os.getpid():
         a["stop_kind"] = seats.STOP_KIND
-        k._finish(a, "stopped", seats.STOP_REASON)
+        k.runs.end_segment(a, "stopped", seats.STOP_REASON)
     return False
 
 
@@ -515,34 +513,32 @@ def _take_request(k, attempt_id: str) -> None:
 
 def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[int, str]:
     """SIA 正在运行时的 `sia resume [第几次]`：不另起一摊，把要续做的 Run 交给正在运行的派活进程（占一个工位）。"""
-    from kernel import supervisor as S
     try:
-        chosen = [k._pending(number)] if number is not None else \
-            [a for a in k._attempts() if a["status"] in S.PENDING]
+        chosen = [k.runs.pending(number)] if number is not None else \
+            [a for a in k.runs.all() if a["status"] in runs.PENDING]
         if not chosen:
-            raise S.Refused("现在没有停在半路的尝试，没有可以续做的。")
+            raise runs.Refused("现在没有停在半路的尝试，没有可以续做的。")
         dm = workflow_host.decision_maker(k)
         ready = [a for a in chosen if a["status"] != "waiting" or not dm.open_items(a["id"])]
         if not ready:
             a = chosen[0]
-            raise S.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(dm.open_items(a['id']))} 项，"
+            raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(dm.open_items(a['id']))} 项，"
                             "请先用 `sia inbox` 查看并回答，再续做。")
-    except (limits.ConfigError, S.Refused) as e:
-        return S.EXIT_REFUSED, str(e)
+    except (limits.ConfigError, runs.Refused) as e:
+        return runs.EXIT_REFUSED, str(e)
     with filelock.rewriting(_requests_file(k), lambda: _requests(k)) as waiting:
         waiting += [a["id"] for a in ready if a["id"] not in waiting]
     for a in ready:
         k.record.event("resume_requested", a["id"], by=by)
     names = "、".join(f"第 {a['number']} 次" for a in ready)
-    return S.EXIT_OK, (f"SIA 正在运行：{names}尝试已交给它续做（仍算同一次，占一个工位；工位都忙时排在前面，"
+    return runs.EXIT_OK, (f"SIA 正在运行：{names}尝试已交给它续做（仍算同一次，占一个工位；工位都忙时排在前面，"
                        "空出来就接）。用 `sia status` 看进度。")
 
 
 def _resumable(k, cfg, workers: dict, adopted: dict) -> list[str]:
     """决定方在 SIA 运行中要求续做的 Run（按要求的先后）。"""
-    from kernel import supervisor as S
-    attempts = {a["id"]: a for a in k._attempts()}
-    out = [aid for aid in _requests(k) if aid in attempts and attempts[aid]["status"] in S.PENDING]
+    attempts = {a["id"]: a for a in k.runs.all()}
+    out = [aid for aid in _requests(k) if aid in attempts and attempts[aid]["status"] in runs.PENDING]
     for aid in _requests(k):  # 已经不用续做的（做完、放弃了）从请求里拿掉
         if aid not in out:
             _take_request(k, aid)
@@ -566,11 +562,11 @@ def _reap(pid: int) -> None:
 
 def _taken_over(k, attempt_id: str, proc: subprocess.Popen) -> bool:
     """派出去的总控进程已经接手（或已经退出）：换内核重新启动前要等这一步，不然新进程认不出它。"""
-    return proc.poll() is not None or k._attempt(attempt_id).get("supervisor_pid") == proc.pid
+    return proc.poll() is not None or k.runs.get(attempt_id).get("supervisor_pid") == proc.pid
 
 
 def _idle_report(k, dm, touched: list[str]) -> None:
-    mine = [k._attempt(i) for i in dict.fromkeys(touched)]
+    mine = [k.runs.get(i) for i in dict.fromkeys(touched)]
     done = [desks.where(a) for a in mine if desks.where(a) and a["status"] == "succeeded"]
     failed = [desks.where(a) for a in mine if desks.where(a) and a["status"] == "failed"]
     lines = ["队列空了，工位也都空着。SIA 留着等新的工作：用 `sia approve <编号>` 批准，空工位马上接走。"]
@@ -583,10 +579,9 @@ def _idle_report(k, dm, touched: list[str]) -> None:
 
 
 def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[int, str]:
-    from kernel import supervisor as S
-    k.record.write_summary(k._attempts())
-    mine = [k._attempt(i) for i in dict.fromkeys(touched)]
-    pending = [a for a in k._attempts() if a["status"] in S.PENDING]
+    k.record.write_summary(k.runs.all())
+    mine = [k.runs.get(i) for i in dict.fromkeys(touched)]
+    pending = [a for a in k.runs.all() if a["status"] in runs.PENDING]
     done = [desks.where(a) for a in mine if desks.where(a) and a["status"] == "succeeded"]
     failed = [desks.where(a) for a in mine if desks.where(a) and a["status"] == "failed"]
     lines = []
@@ -609,5 +604,5 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[in
         dm.report(report)
         k.record.event("idle", None, **workflow_host.settled(done, failed))
     if pending:
-        return S.EXIT_PAUSED, report
-    return (S.EXIT_FAILED if any(a["status"] == "failed" for a in mine) and not serving else S.EXIT_OK), report
+        return runs.EXIT_PAUSED, report
+    return (runs.EXIT_FAILED if any(a["status"] == "failed" for a in mine) and not serving else runs.EXIT_OK), report

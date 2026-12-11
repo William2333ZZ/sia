@@ -544,7 +544,7 @@ class ShrinkingUnderARun(Case):
 
 class Choosing(unittest.TestCase):
     def room(self, slots: list[dict], *attempts: dict, live=(), capacity: int | None = None):
-        k = SimpleNamespace(_attempts=lambda: list(attempts))
+        k = SimpleNamespace(runs=SimpleNamespace(all=lambda: list(attempts)))
         return seats.room(k, SimpleNamespace(parallel_attempts=capacity or len(slots)),
                           agents.from_config({"slots": slots}), set(live), set())
 
@@ -611,9 +611,10 @@ class SittingDown(unittest.TestCase):
         self.saved: list[dict] = []
         self.runs = [{"id": "a-0001", "status": "stopped", "slot": 0, "programs": FAKE, "item": {"number": 1}},
                      {"id": "a-0002", "status": "stopped", "slot": 0, "programs": FAKE, "item": {"number": 2}}]
-        self.k = SimpleNamespace(kernel_dir=Path(d.name), _attempts=lambda: json.loads(json.dumps(self.runs)),
-                                 _attempt=lambda i: next(a for a in self.k._attempts() if a["id"] == i),
-                                 _save=self.saved.append, record=SimpleNamespace(event=lambda *a, **b: None))
+        self.k = SimpleNamespace(kernel_dir=Path(d.name), runs=SimpleNamespace(
+                                     all=lambda: json.loads(json.dumps(self.runs)),
+                                     get=lambda i: next(a for a in self.k.runs.all() if a["id"] == i),
+                                     save=self.saved.append), record=SimpleNamespace(event=lambda *a, **b: None))
         self.room = seats.room(self.k, SimpleNamespace(parallel_attempts=2),
                                agents.from_config({"slots": [FAKE, FRONT]}), set(), set())
 

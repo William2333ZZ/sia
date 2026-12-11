@@ -20,7 +20,7 @@ import time
 import unittest
 from pathlib import Path
 
-from kernel import supervisor, version_flow, versions
+from kernel import runs, supervisor, version_flow, versions
 from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_note
 
 
@@ -118,7 +118,7 @@ class FollowUpsApprovedByAccept(Case):
         self.approve(1)
         k = self.kernel()
         cfg, _ = k._config()
-        a = k._new_attempt("提后续的那次", cfg)
+        a = k.runs.create("提后续的那次", cfg)
         n = self.home.gh.create_issue("后续", "后续要做的事。")
         k.record.event("kernel_op", a["id"], op="file_issue", ok=True, data={"issue": n}, output="")  # 旧内核也记这一条
         self.home.sia("approve", str(n))
@@ -127,7 +127,7 @@ class FollowUpsApprovedByAccept(Case):
         self.assertEqual(workflow_host.source_state(k, n, rec)[0], "waiting")
         self.assertIn(f"#{n}（等第 {a['number']} 次尝试换上）", self.home.sia("status").stdout)
         # 那次 Run 失败之后决定方才批准的：明知如此，不撤批准。
-        k._finish(a, "failed", "测试")
+        k.runs.end_segment(a, "failed", "测试")
         time.sleep(1.1)
         self.home.sia("approve", str(n))
         rec = workflow_host.Items(k.kernel_dir).get(n)
@@ -246,7 +246,7 @@ class LandingRules(Case):
         return self.st.install(tmp, "测试", "0", "t", self.st.current())
 
     def attempt_with_candidate(self, files: dict, delete: tuple[str, ...] = ()) -> dict:
-        a = self.k._new_attempt("测试", self.cfg)
+        a = self.k.runs.create("测试", self.cfg)
         impl = Path(a["workspace"]) / "impl"
         for rel, text in files.items():
             (impl / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -257,7 +257,7 @@ class LandingRules(Case):
         from kernel import ownership
         ownership.strip(cand)
         a.update(status="succeeded", phase="verify", change_note="测试", work_calls=0)
-        self.k._save(a)
+        self.k.runs.save(a)
         return a
 
     def seed(self) -> None:
@@ -303,7 +303,7 @@ class LandingRules(Case):
         a2.update(base_version=base, overwrite_rounds=version_flow.MAX_OVERWRITE_HAND_BACKS)
         cand = self.st.candidates / a2["id"] / "tree"
         code, _ = version_flow._overwrite_found(self.k, a2, supervisor, self.st, cand, base, {"sia/b.py": ["B = 1"]})
-        self.assertEqual(code, supervisor.EXIT_FAILED)
+        self.assertEqual(code, runs.EXIT_FAILED)
 
     def test_priority_attempt_goes_right_behind_the_one_landing_now(self):
         line_file = self.k.kernel_dir / "state" / "landing.json"
@@ -314,7 +314,7 @@ class LandingRules(Case):
         self.addCleanup(line_file.unlink, missing_ok=True)
         self.k.worker = True
         self.k.stop_switch.write_text("all")  # 不真的等：排进去就停
-        a = self.k._new_attempt("测试", self.cfg)
+        a = self.k.runs.create("测试", self.cfg)
         a["landing_priority"] = True
         with version_flow._landing_turn(self.k, a, supervisor) as turn:
             self.assertFalse(turn)
@@ -376,7 +376,7 @@ class ChecksBeforeReview(Case):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         k = self.kernel()
         cfg, _ = k._config()
-        a = k._new_attempt("试跑检查", cfg)
+        a = k.runs.create("试跑检查", cfg)
         impl = Path(a["workspace"]) / "impl"
         entry = workflow_host.kernel_op(k, a, {"op": "run_checks", "step": "precheck"})
         self.assertTrue(entry["ok"], entry)

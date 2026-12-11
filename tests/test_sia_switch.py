@@ -49,14 +49,14 @@ def installing_drive(k, a, cfg, adapter):
     candidate = st.candidates / a["id"] / "tree"
     st.install(candidate, a["change_note"], "0", a["id"], a["base_version"])
     a.update(status="succeeded", phase="done")
-    k._save(a)
+    k.runs.save(a)
     return 0, "ok"
 
 
 def failing_drive(k, a, cfg, adapter):
     """替身：检查没过，什么也不换。"""
     a.update(status="failed", phase="done", reason="防砖化检查没通过")
-    k._save(a)
+    k.runs.save(a)
     return 1, "防砖化检查没通过"
 
 
