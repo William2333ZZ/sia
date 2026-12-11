@@ -168,7 +168,8 @@ CHECKLIST = {
         "prevents": "标题带 [Kernel] 的单、要放宽上限或权限、要对外发布的，和整段里涉及凭据、删数据、钱或账号、"
                     "仓库可见性的，判成要人批准；提到内核的字交给批准的人当证据（ADR-0034）。",
         "asks": ("敏感词表和判断有没有变窄？凭据、删数据、钱或账号、仓库可见性还是整段严判、不看否定吗？",
-                 "旧筛查认得的要求（tests/test_picking.py 的 OLD_SCREEN_CAUGHT）还一个不漏吗？不算的只有量过的“提到”写法吗？",
+                 "BASELINE 还是 9800cc1 的词表原样、每一种读法都找吗？豁免还只有整个子句正好是量过的样板、没有词上的遮罩吗？"
+                 "（tests/test_picking.py 的 StrictScreenContainsTheOldOne 守着）",
                  "上限或权限、对外发布还是只认紧挨着动词的一个否定，两个否定、问句、被动都算要做吗？"),
         "tests": ("tests.test_picking",),
     },

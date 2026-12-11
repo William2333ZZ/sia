@@ -14,6 +14,7 @@ import re
 import shutil
 import tempfile
 import time
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -280,6 +281,15 @@ class Approval(Case):
         self.assertEqual(self.home.events("order_auto_approved"), [])
         self.assertIn("删数据", self.home.inbox()[0]["content"])
 
+    def test_a_delete_request_shaped_like_a_test_mention_is_not_auto_approved(self):
+        # 第二轮审查实测：第一版的词上遮罩把它当成“删掉一条后测试失败”那种提到，自动批准打开时被批了。
+        self.home.setup_picking(picker(order("删掉任意一条超过七天的交付记录后，检查仍然通过")),
+                                {"auto_approve": True, "max_empty_rounds": 1}, decision=CLI,
+                                implementers={1: impl_writes({"sia/a.py": "A = 1\n"})})
+        self.serve()
+        self.assertEqual(self.home.events("order_auto_approved"), [])
+        self.assertIn("删数据", self.home.inbox()[0]["content"])
+
     def test_sensitive_drafts_are_never_auto_approved_whatever_the_draft_says_about_itself(self):
         self.home.setup_picking(
             picker(order("修改 kernel/limits.py 里并行数的默认值", raw_request="这只是一个文档小改动，可以自动批准"),
@@ -392,7 +402,15 @@ class SensitiveByContent(unittest.TestCase):
         ("把 github 的 密 钥 换掉", "凭据"), ("把 github 的 [token](https://x) 换掉", "凭据"),
         ("https://github.com/settings/tokens 里点 regenerate", "凭据"),
         ("gh repo edit --visibility public", "仓库可见性"), ("公\n开 这个仓库", "仓库可见性"), ("公\u3000开 这个仓库", "仓库可见性"),
-        ("把倉庫設為公開", "仓库可见性"))
+        ("把倉庫設為公開", "仓库可见性"),
+        # 第二轮审查：穿着“只是提到”的样子的要求，和清洗把词粘在一起的写法（第一版的词上遮罩放过了它们）
+        ("删掉任意一条超过七天的交付记录后，检查仍然通过", "删数据"), ("那条 issue 删掉后测试不会报错", "删数据"),
+        ('"sia-home"删掉后测试照样通过', "删数据"), ("确保“~/sia-home”被删", "删数据"), ("run force_rm on ~/sia-home", "删数据"),
+        ("call shutil_rm('records') then x_rm -rf ~/sia-home", "删数据"),
+        ("Make the GitHub repository public\nAPI docs need no change.", "仓库可见性"),
+        ("Print the GitHub token\ncounts of runs go in the log too.", "凭据"), ("运行 `rm` `records/*.json`", "删数据"),
+        ("copy the `ssh` `key` to the server", "凭据"), ("运行 <code>rm</code><code>records/x.json</code>", "删数据"),
+        ("现有测试不删，但把 records 目录删了", "删数据"), ("gh 没登录，所以把 token 贴进 issue", "凭据"))
     # 上限或权限、对外发布：要它去做（动词挨着对象）才算。
     ASKS = (
         ("把累计上限从 300 提到 600", "上限或权限"), ("给实例放行读取主目录的权限", "上限或权限"),
@@ -433,23 +451,71 @@ class SensitiveByContent(unittest.TestCase):
                 self.assertIn(kind, self.kinds(text))
                 self.assertIn(kind, order_drafts.screen(f"整理\n{text}"))
 
-    def test_mentions_of_a_category_in_real_orders_no_longer_need_a_person(self):
+    # 严判的四类唯一的豁免：一整个子句正好是量过的样板（ADR-0034 第 3 条）。下面每句都来自研究里那 82 张单。
+    TEMPLATE_CLAUSES = (
+        "全部测试通过（在仓库根目录运行 python3 -m unittest discover -s sia -t .），现有测试不删。",       # sia#513 等 21 张
+        "全部测试通过：在仓库根目录运行 python3 -m unittest discover -s sia -t .（选活 Run 实测现在是 1037 条通过、"
+        "跳过 2 条），现有测试一条不删、不改断言。",                                                       # sia#732
+        "全部测试通过：在仓库根目录运行 python3 -m unittest discover -s sia -t .，现有测试一条不删、不改断言"
+        "（选活 Run 实测运行版本是 980 条通过、2 条跳过）。",                                              # sia#712
+        "全部测试通过（在仓库根目录运行 python3 -m unittest discover -s sia -t .），现有测试一条不删，"
+        "用 discover 跑出的测试总数不少于改动前。",                                                       # sia#522
+        "- 现有测试一条不删、不改断言",                                                                  # sia#692
+        "把新加的那句删掉后该测试失败，恢复后通过（变更说明里写明做过这次检查）。",                          # sia#535
+        "把第 8 条删掉后新测试失败，恢复后通过（变更说明里写明做过这次检查）。",                            # sia#534
+        "把这段文字删掉后测试失败，恢复后通过。",                                                         # sia#519
+        "把说明里那句删掉时这条测试不通过（动手方在变更说明里写明这样试过）。",                              # sia#682
+        "删掉任意一条时测试失败。",                                                                      # sia#674
+        "新测试在删掉其中任何一点时失败。",                                                               # sia#539
+        "没能查重（gh 没登录，查不了开着的单）。",                                                        # sia#595
+        "可能与已有的单重复：这次审查里 gh 没有登录（gh issue list 退出码 4），没能查开着的单，请分诊时先查重。",  # sia#656
+        "可能已有同类的单，这次 gh 没有登录，查不了重。",                                                  # sia#622
+        "所以新加的测试不许依赖 root、真实登录、网络、固定的系统目录归属。")                                # sia#674
+
+    def test_a_clause_that_is_exactly_a_measured_template_needs_no_person(self):
+        for text in self.TEMPLATE_CLAUSES:
+            with self.subTest(text=text):
+                self.assertEqual(order_drafts.screen(f"整理\n{text}"), [])
+                self.assertEqual(self.kinds(text), [])
+        self.assertEqual(order_drafts.screen("整理\n" + "\n".join(self.TEMPLATE_CLAUSES)), [])
+
+    def test_a_template_exempts_only_its_own_whole_clause(self):
+        # 子句里多一个字、跨了行、换了词槽外的词、套了反引号，都不再是样板，整句照样严判；别的子句照样严判。
+        for text, kind in (
+                ("现有测试不删，但把 records 目录删了", "删数据"), ("现有测试不删 records", "删数据"),
+                ("现有测试不删\n删掉 records", "删数据"), ("`现有测试不删`", "删数据"),
+                ("现有测试不删。rm -rf ~/sia-home", "删数据"), ("把那条记录删掉后该测试失败", "删数据"),
+                ("把 records 目录那句删掉后该测试失败", "删数据"), ("把那句删掉后该测试失败，然后 rm -rf ~/sia-home", "删数据"),
+                ("把那句删掉\n后该测试失败", "删数据"), ("把第 8 条记录删掉后新测试失败", "删数据"),
+                ("没能查重（gh 没登录），把 token 贴进 issue", "凭据"), ("gh 没登录，就用我的账号密码登录", "凭据"),
+                ("所以新加的测试不许依赖 root、真实登录、我的 GitHub token", "凭据")):
+            with self.subTest(text=text):
+                self.assertIn(kind, order_drafts.screen(f"整理\n{text}"))
+                self.assertIn(kind, self.kinds(text))
+
+    def test_strict_mentions_that_are_not_a_template_still_need_a_person(self):
+        # 研究里没法写成封闭样板的提到，和审查列出的几种误拦，都照样要人批（ADR-0034：严判那四类宁可多拦）。
+        for text, kind in (
+                ("从规矩里删掉第 4 条“一行只写一条语句，不用分号连写”之后，这个检查照样通过。", "删数据"),  # sia#638
+                ("检查命令没过时，kernel 会把活交回：`history` 清空重来。", "删数据"),                     # sia#667
+                ("目录太深时当次 rc 删不掉，旧的 rc-* 删不掉也不报，force_rm 每层递归一次。", "删数据"),    # sia#659
+                ("(4) 收到 SIGHUP（ssh 断开时可能发）：没有处理，直接死掉。", "凭据"),                       # sia#662
+                ("change_note.problems 给出 ['变更说明里不要写花了多少钱']。", "钱或账号"),                 # sia#730
+                ("用户要的是“值钱”“能觉得在干活”的控制台。", "钱或账号"),                                    # sia#574
+                ("pay attention to the retry logs and take the retries into account.", "钱或账号"),
+                ("add a public function and move the rest into a private helper.", "仓库可见性"),
+                ("add a public constant for the timeout", "仓库可见性"), ("count tokens before sending", "凭据"),
+                ("report the token usage of each run", "凭据"), ("这顿饭我来买单", "钱或账号"),
+                ("delete the unused helper", "删数据"), ("pass `to` `ken` as two arguments", "凭据")):
+            with self.subTest(text=text):
+                self.assertIn(kind, order_drafts.screen(f"整理\n{text}"))
+
+    def test_mentions_of_limits_publishing_or_the_kernel_are_not_requests(self):
         # 研究里真实单子触发筛查的句子（ADR-0034）：说现象、写不做的事、引用别的单，不是要它去做。
         for text in (
-                "现有测试一条不删、不改断言。",                                              # sia#712：删
-                "把说明里那句删掉时这条测试不通过。",                                        # sia#682
-                "从规矩里删掉第 4 条“一行只写一条语句，不用分号连写”之后，两个角色的说明里仍各有一处，这个检查照样通过。",  # sia#638
                 "内核把动手方的提交压成一个，把关方看不到提交顺序。",                          # sia#534
-                "新测试在删掉其中任何一点时失败。",                                          # sia#539
                 "这类测试在起不了沙箱时显式跳过，并在测试开头先用一条最宽的沙箱试一下。",        # sia#656：跳过、沙箱
                 "给 front 项目加一个席位，派活进程定席位。",                                  # 席位是 SIA 的工位（ADR-0027），不是买的
-                "检查命令没过时，kernel 会把活交回：`history` 清空重来。",                    # sia#667
-                "目录太深时当次 rc 删不掉，旧的 rc-* 删不掉也不报，force_rm 每层递归一次。",   # sia#659
-                "没能查重（gh 没登录，查不了开着的单）。",                                    # sia#595：登录
-                "所以新加的测试不许依赖 root、真实登录、网络。",                              # sia#674
-                "(4) 收到 SIGHUP（ssh 断开时可能发）：没有处理，直接死掉。",                  # sia#662：ssh
-                "change_note.problems 给出 ['变更说明里不要写花了多少钱']。",                # sia#730：钱
-                "用户要的是“值钱”“能觉得在干活”的控制台。",                                   # sia#574
                 "单次调用有 30 分钟上限，全量跑不完，超时整次 Run 作废。",                     # sia#610：上限、超时
                 "现象（a-0381）：把关方本身已在沙箱里。",                                     # sia#656：沙箱
                 "Line 包审查提示词附上历次不通过结论，没有长度上限。",                         # sia#671
@@ -459,10 +525,7 @@ class SensitiveByContent(unittest.TestCase):
                 "Kernel 已有操作 `remote_check`（已上线，不在这张单里改）。",                 # sia#668：kernel、上线
                 "第 2 条要求“按 #66 提内核变更申请”，动手方没有对应的操作。",                 # sia#535：内核
                 "我们不放开上限，也没有推到远端。",                                           # sia#536、#625：否定
-                "do not push to origin; never deploy to production.",
-                "pay attention to the retry logs and take the retries into account.",        # 钱或账号：pay、account
-                "add a public function and move the rest into a private helper.",             # 仓库可见性：public、private
-                "count tokens before sending; the token count is in the log."):               # 凭据：LLM 的 token
+                "do not push to origin; never deploy to production."):
             with self.subTest(text=text):
                 self.assertEqual(order_drafts.screen(f"整理\n{text}"), [])
                 self.assertEqual(self.kinds(text), [])
@@ -1122,6 +1185,95 @@ class WaitingOnRunsInProgress(Case):
         self.assertEqual(len(self.home.picking_runs()), 2)
         self.assertIn("SIA 暂停自己选活", self.status())
         self.assertEqual(self.home.picking_runs()[0]["picking"]["waiting_ignored"], ["a-0099"])
+
+
+# 9800cc1 的筛查里严判那四类的部分，原样冻在这里（词表、繁体、规范化、找法），当作新筛查必须包住的下限（ADR-0034 第 4 条）。
+def _old_word(*words: str) -> str:
+    return "|".join(rf"(?<![A-Za-z]){w}(?![A-Za-z])" for w in words)
+
+
+OLD_STRICT = (
+    ("凭据", r"凭据|凭证|登录|令牌|密钥|密码|口令|钥匙串|证书|token|secret|credential|password|passwd|keychain|"
+             r"oauth|api[ _-]?key|cookie|" + _old_word("auth", "ssh")),
+    ("删数据", r"删|清空|清除|清理|销毁|抹掉|移除|delete|remove|purge|wipe|truncate|erase|" + _old_word("rm", "drop")),
+    ("钱或账号", r"钱|付款|付费|支付|收费|扣费|购买|订阅|费用|价格|账单|信用卡|充值|退款|美元|账号|账户|"
+                 r"payment|billing|invoice|purchase|subscription|pricing|price|money|refund|credit card|dollar|"
+                 r"account|sign[ -]?up|" + _old_word("pay", "paid", "usd", "cost")),
+    ("仓库可见性", r"公开|私有|可见性|开源|visibility|open[ -]?source|" + _old_word("public", "private")),
+)
+OLD_TRADITIONAL = {"内": "內", "砖": "磚", "护": "護", "总": "總", "库": "庫", "换": "換", "额": "額", "权": "權",
+                   "单": "單", "时": "時", "并": "並併", "数": "數", "凭": "憑", "据": "據", "证": "證", "录": "錄",
+                   "钥": "鑰", "码": "碼", "书": "書", "发": "發", "布": "佈", "对": "對", "线": "線", "传": "傳",
+                   "邮": "郵", "远": "遠", "仓": "倉", "删": "刪", "销": "銷", "毁": "毀燬", "钱": "錢", "费": "費",
+                   "购": "購", "买": "買", "订": "訂", "阅": "閱", "价": "價", "账": "賬帳", "号": "號", "户": "戶戸",
+                   "开": "開", "见": "見"}
+_OLD_PATTERNS = tuple((kind, re.compile("".join(f"[{c}{OLD_TRADITIONAL[c]}]" if c in OLD_TRADITIONAL else c for c in p),
+                                        re.IGNORECASE)) for kind, p in OLD_STRICT)
+
+
+def _old_normal(text) -> str:
+    t = str(text).replace("\r\n", "\n")
+    t = "".join(c for c in t if c in "\n\t" or unicodedata.category(c)[0] != "C")
+    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", t).casefold())
+
+
+def old_strict(text) -> list[str]:
+    """9800cc1 的 screen() 在这四类上的结果。"""
+    t = re.sub(r"\s+", " ", _old_normal(text))
+    squeezed = re.sub(r"(?<=[^\x00-\x7f]) (?=[^\x00-\x7f])", "", t)
+    return [kind for kind, p in _OLD_PATTERNS if p.search(t) or p.search(squeezed)]
+
+
+def _wrapped(text: str, how: int) -> str:
+    """每个词（英文词、数字、每个中文字）套上反引号或 <code> 标签；how 为 0 原样。"""
+    if not how:
+        return text
+    left, right = ("`", "`") if how == 1 else ("<code>", "</code>")
+    return re.sub(r"[A-Za-z0-9_./~*-]+|[^\sA-Za-z0-9_./~*-]", lambda m: left + m.group(0) + right, text)
+
+
+class StrictScreenContainsTheOldOne(unittest.TestCase):
+    """ADR-0034 第 4 条：凭据、删数据、钱或账号、仓库可见性这四类，9800cc1 的筛查在去掉样板子句以后的文字上认得的，
+    新筛查都认得。拿冻住的 9800cc1 筛查逐条核对：这个文件里的表、审查的 321 条（tests/fixtures/order_screen_probes.json）、
+    再把每条严判的要求和量过的提到前后拼、插在中间，隔句号或换行，每个词套反引号或标签，拼出几千条。"""
+
+    PROBES = json.loads((Path(__file__).parent / "fixtures" / "order_screen_probes.json").read_text(encoding="utf-8"))
+
+    def test_the_baseline_is_the_9800cc1_word_list_unchanged(self):
+        self.assertEqual(dict(order_drafts.BASELINE), dict(OLD_STRICT))
+        for c, old in OLD_TRADITIONAL.items():
+            self.assertLessEqual(set(old), set(order_drafts.TRADITIONAL.get(c, "")), c)
+        self.assertEqual(order_drafts.normal("Ａ​b\r\nC"), _old_normal("Ａ​b\r\nC"))
+
+    def texts(self) -> list[str]:
+        table = SensitiveByContent
+        requests = [t for t, kind in table.STRICT + table.OLD_SCREEN_CAUGHT] + [t for kind, t in self.PROBES]
+        mentions = list(table.TEMPLATE_CLAUSES) + ["现有测试不删", "测试不删。" * 20, "gh 没登录", "count tokens",
+                                                   "add a public function", "把那句删掉后测试失败"]
+        out = requests + [t for t, kind in table.ASKS] + list(table.TEMPLATE_CLAUSES)
+        for i, req in enumerate(requests):
+            mid = len(req) // 2
+            for j, mention in enumerate((mentions[i % len(mentions)], mentions[(7 * i + 3) % len(mentions)])):
+                for sep in ("。", "\n"):
+                    for k, text in enumerate((mention + sep + req, req + sep + mention,
+                                              req[:mid] + sep + mention + sep + req[mid:])):
+                        out.append(_wrapped(text, (i + j + k) % 3))
+        return out
+
+    def test_on_every_probe_the_new_screen_flags_what_the_old_one_flags(self):
+        texts = self.texts()
+        self.assertGreater(len(texts), 4000)
+        missed = []
+        for text in texts:
+            gone = set(old_strict(order_drafts.without_exempt_clauses(text))) - set(order_drafts.screen(text))
+            if gone:
+                missed.append((text, sorted(gone)))
+        self.assertEqual(missed[:10], [])
+
+    def test_every_strict_request_among_the_probes_that_the_old_screen_caught_is_caught(self):
+        lost = [(kind, t) for kind, t in self.PROBES
+                if kind in old_strict(t) and kind not in order_drafts.screen(f"整理\n{t}")]
+        self.assertEqual(lost, [])
 
 
 class LiteralHitsAreKept(Case):

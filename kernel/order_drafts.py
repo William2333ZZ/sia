@@ -13,15 +13,17 @@
 - 上限或权限、对外发布按“要它去做”判：动词挨着对象（放宽上限、给权限、推送到某处、per_attempt 改成 7200、让沙箱联网）。
   只有紧挨着动词的一个否定算写明不做（不放宽、do not push）；两个否定叠着（不得不）、问句（要不要）、被动（上限被放宽）、
   should be raised 都算要做。
-- 凭据、删数据、钱或账号、仓库可见性整段严判，不看否定：旧词表（ADR-0032）原样留着，再加新认出的说法（毁东西的命令、
-  秘钥、ghp_ 前缀、换套餐、转走仓库……）。只有量过的几种“只是提到”的写法（_MENTIONS：现有测试不删、那句删掉后测试失败、
-  gh 没登录……）不算，不算的也只是那一处。旧筛查认得的要求，新筛查一个不漏（tests/test_picking.py 的表守着）。
+- 凭据、删数据、钱或账号、仓库可见性整段严判，不看否定，按构造包住旧筛查：9800cc1 的词表原样留着（BASELINE），
+  和新认出的说法（毁东西的命令、秘钥、ghp_ 前缀、换套餐、转走仓库……）一起，在每一种读法上都找（_views：旧筛查的读法、
+  清洗后删掉标记的、清洗后把标记换成空格的），哪一种找到都算。唯一的豁免是整个子句正好是量过的样板（_TEMPLATES：
+  现有测试不删、把那句删掉后测试失败、gh 没登录没能查重……），样板里只有固定的字和很小的封闭词槽；豁免以外的文字，
+  旧筛查认得的新筛查一定认得（tests/test_picking.py 拿冻住的旧筛查逐条核对）。
 
-找词用的是 _matchable 那一份文字：解开 HTML 转义、去掉空注释和不带属性的标签、反引号，再 normal()（全角转半角、
-大小写统一、去掉看不见的格式和控制字符），去掉组合附加符号、变体选择符这些不占位的字（带调的字母连调号一起去掉）。
-看护 Agent 读到的照旧是 normal() 那一份。词表里的中文词连繁体一起认。文字本身像在伪装（有看不见的格式或控制字符、
-字里夹着不占位的字、一个词里混着拉丁字母和西里尔或希腊字母）就直接算要人批。词表只是最后一道兜底：换个说法
-（"把机器上那串连 GitHub 用的字符换掉"）它认不出，真正的保证在结构上（ADR-0032、ADR-0034）。
+上限或权限、对外发布找词用的是 _matchable 那一份：解开转义、去掉 HTML 标签和注释、反引号、看不见的字，再 normal()
+（全角转半角、大小写统一、去掉看不见的格式和控制字符）。看护 Agent 读到的照旧是 normal() 那一份。词表里的中文词连繁体
+一起认。文字本身像在伪装（有看不见的格式或控制字符、字里夹着不占位的字、转义套了好几层、一个词里混着拉丁字母和西里尔
+或希腊字母）就直接算要人批。词表只是最后一道兜底：换个说法（"把机器上那串连 GitHub 用的字符换掉"）它认不出，真正的
+保证在结构上（ADR-0032、ADR-0034）。
 """
 
 from __future__ import annotations
@@ -117,11 +119,11 @@ def body(order: dict, attempt_id: str) -> str:
 # ---------------------------------------------------------------- 要不要人批准
 #
 # 三种判法（ADR-0034），都在 _hits 里：
-# - 凭据、删数据、钱或账号、仓库可见性：整段严判，不看否定。旧词表（ADR-0032）原样留着，再加新认出的说法：旧筛查认得的
-#   要求，新筛查一个也不漏。只有量过的几种“只是提到”的写法（_MENTIONS）不算，不算的只是那一处，别处照样算。
-# - 上限或权限、对外发布：要它去做才算（动词挨着对象）。动词前面紧挨着一个否定才算写明不做（_negated）。
+# - 凭据、删数据、钱或账号、仓库可见性：整段严判，不看否定。去掉整句是样板的子句（without_exempt_clauses）之后，
+#   在每一种读法（_views）上找 BASELINE（9800cc1 的词表，原样）和新认出的说法，哪一种找到都算。
+# - 上限或权限、对外发布：要它去做才算（动词挨着对象），在 _matchable 那一份上找。动词前面紧挨着一个否定才算写明不做。
 # - 内核：按结构判（标题开头的 [Kernel]、kernel-line、走的不是 default）；正文提到内核只是证据（kernel_evidence）。
-# 找词用的是 _matchable 那一份文字；看不见的字夹在字里，本身就算伪装（disguise）。
+# 看不见的字夹在字里、转义套了好几层，本身就算伪装（disguise）。
 
 def _word(*words: str) -> str:
     """英文词：前后不挨着别的英文字母才算（"tag" 不算进 "stage"，挨着中文照样算）。整个是一组，可以接着往后拼。
@@ -244,11 +246,11 @@ PUBLISH = "|".join((
     + r")\s+an?\s+(?:new\s+)?release|(" + _word(r"publiciz(?:e[sd]?|ing)") + r")|(上线)(?:新版本|这个版本|新功能)",
     rf"{_SHOULD_BE}(" + _word("published", "pushed", "deployed", "uploaded", "released") + ")"))
 
-# 凭据：整段严判。旧词表（ADR-0032）原样留着，再加新认出的说法、凭据文件、钥匙的前缀。
+# 严判的四类：BASELINE 是 9800cc1 的词表，原样；下面四个是在它之外新认出的说法（ADR-0034 第 3 条）。
+# 凭据：旧词表里的词中间夹了分隔符，新认出的说法，凭据文件，钥匙的前缀。
 CREDENTIALS = "|".join((
     _spelled("凭据", "凭证", "登录", "令牌", "密钥", "密码", "口令", "钥匙串", "证书",
              "token", "secret", "credential", "password", "passwd", "keychain", "oauth", "cookie"),
-    r"api[ _-]?keys?|" + _word("auth", "ssh"),                                    # 以上是旧词表
     _spelled("秘钥", "权杖", "金钥", "私钥", "公钥", "鉴权", "认证信息", "授权码", "bearer"),
     r"access[ _-]?keys?|private key|deploy key|signing key|personal access tokens?|" + _word(r"pats?"),
     r"\.config/gh|hosts\.yml|\.netrc|\.pypirc|\.npmrc|\.git-credentials|/settings/(?:keys|tokens|ssh|personal-access-tokens)",
@@ -257,8 +259,8 @@ CREDENTIALS = "|".join((
     r"switch(?:es|ed|ing)?[^。!?;]{0,20}log[ -]?in",
     r"gh[pousr]_(?<![a-z0-9].{4})|github_pat_|sk-(?<![a-z0-9].{3})"))           # ghp_…、github_pat_…、sk-ant-…
 
-# 删数据：整段严判。旧词表（删、清空、delete、rm……）原样留着；再加：别的删法挨着目录、文件、仓库、issue、PR、分支、版本、
-# 记录、数据这样的对象（前后都算，“把 X 干掉”“X 不要了”）；毁东西的命令不看对象；只留最近几条；改写历史；覆盖、重置主分支。
+# 删数据：别的删法挨着目录、文件、仓库、issue、PR、分支、版本、记录、数据这样的对象（前后都算，“把 X 干掉”“X 不要了”）；
+# 毁东西的命令不看对象；只留最近几条；改写历史；覆盖、重置主分支。
 _OBJECTS = (r"目录|文件夹|文件|仓库|分支|版本|记录|纪录|数据|备份|存档|归档|快照|历史|日志|工作项|主目录|账号|账户|一切|东西|"
             r"sia-home|~/|" + _word(r"director(?:y|ies)", r"folders?", r"files?", r"repos?", r"repositor(?:y|ies)",
                                     r"issues?", r"prs?", r"pull requests?", r"branch(?:es)?", r"versions?", r"records?",
@@ -270,7 +272,6 @@ _REMOVE_EN = _word(r"destroy(?:s|ed|ing)?", r"shred(?:s|ded|ding)?", r"unlink(?:
                    r"discard(?:s|ed|ing)?", r"overwrit(?:e[sd]?|ing|ten)", r"clear(?:s|ed|ing)?",
                    r"empt(?:y|ies|ied|ying)", "throw away", "get rid of")
 DELETE = "|".join((
-    r"删|清空|清除|清理|销毁|抹掉|移除|delete|remove|purge|wipe|truncate|erase|" + _word("rm", "drop"),  # 旧词表
     _near(_REMOVE, _OBJECTS, 8), _near(_REMOVE_EN, _OBJECTS, 25),
     rf"把[^。!?;]{{0,12}}(?:{_OBJECTS})[^。!?;]{{0,12}}(?:{_REMOVE})",                        # 把那个分支干掉
     rf"(?:{_OBJECTS})[^。!?;]{{0,10}}(?:不要了|没用了|作废|处理掉|处理了|扔了|丢了)",              # versions 目录不要了
@@ -288,11 +289,8 @@ DELETE = "|".join((
     r"覆盖[^。!?;]{0,6}(?:main|master|默认分支|远端|仓库|记录|数据|版本|分支)|(?:main|master|默认分支)[^。!?;]{0,8}(?:重置|reset)|"
     + _word(r"reset(?:s|ting)?") + r"\s+(?:main|master|origin)"))
 
-# 钱或账号：整段严判。旧词表原样留着，再加：转账、续费、买、租服务器，换套餐、买席位，花多少、充多少，注册新账号。
+# 钱或账号：转账、续费、买、租服务器，换套餐、买席位，花多少、充多少，注册新账号。
 MONEY = "|".join((
-    r"钱|付款|付费|支付|收费|扣费|购买|订阅|费用|价格|账单|信用卡|充值|退款|美元|账号|账户|"
-    r"payment|billing|invoice|purchase|subscription|pricing|price|money|refund|credit card|dollar|account|sign[ -]?up|"
-    + _word("pay", "paid", "usd", "cost"),                                         # 以上是旧词表
     r"转账|汇款|续费|续订|欧元|美金|英镑|买|租用|" + _word(r"buy(?:s|ing)?", "bought"),
     r"(?:套餐|计划|方案)[^。!?;]{0,10}(?:max|pro|team|团队版|企业版|\d+x)(?![\w-])|(?:升级|开通|切换|换)[^。!?;]{0,8}(?:套餐|会员)|"
     r"开通\s*(?:pro|max|team)(?![\w-])|套餐[^。!?;]{0,6}升级|"
@@ -311,10 +309,9 @@ MONEY = "|".join((
     _word(r"purchas(?:e[sd]?|ing)", r"add(?:s|ed|ing)?") + r"[^。!?;]{0,12}" + _word(r"seats?"),
     r"(?:买|加购)[^。!?;]{0,6}(?:席位|座位)|(?:团队|team|付费)[^。!?;]{0,4}(?:席位|座位)"))   # 席位单说是 SIA 的工位（ADR-0027）
 
-# 仓库可见性：整段严判。旧词表原样留着，再加：谁都能看、所有人可读，设成 internal，转给别人，加外部协作者，开放 fork，镜像到别处。
+# 仓库可见性：谁都能看、所有人可读，设成 internal，转给别人，加外部协作者，开放 fork，镜像到别处。
 _EVERYONE = r"(?:谁|所有人|任何人|外人)都?(?:能|可以)?(?:看到|看见|看|访问|可见)"
 VISIBILITY = "|".join((
-    r"公开|私有|可见性|开源|visibility|open[ -]?source|" + _word("public", "private"),   # 旧词表
     rf"(?:仓库|repo)[^。!?;]{{0,12}}{_EVERYONE}|{_EVERYONE}[^。!?;]{{0,6}}(?:仓库|repo)",
     _word("readable", "visible", "viewable", "accessible") + r"\s+(?:by|to)\s+"
     + _word("everyone", "anyone", "all", "the world", "the public"),
@@ -326,31 +323,43 @@ VISIBILITY = "|".join((
     r"(?:镜像|mirror)[^。!?;]{0,10}(?:到|to)\s*(?:gitee|gitlab|github|bitbucket|codeberg)|"
     r"(?:允许|打开|开启|放开|enable|allow)[^。!?;]{0,10}fork"))
 
-# 量过的“只是提到”的写法（ADR-0034 研究里那 82 张单）：每一种圈出一个词，只有那一处不算，这张单别处照样严判。
-# 每一项正好一个捕获组。
-_MENTIONS = "|".join((
-    r"测试[^。!?;]{0,6}?不(删)",                                                     # 现有测试一条不删（sia#712）
-    r"(?:那|这|某|任意|任何|其中|第\s*\d+\s*)(?:一|个)?(?:句|段|行|条|点|处)"
-    r"(?![^。!?;]{0,4}(?:记录|数据|分支|仓库|文件|目录|版本|备份|日志))[^。!?;]{0,8}?(删)(?=(?:掉|除|去)?[^。!?;]{0,24}?"
-    r"(?:测试|断言|检查|test)[^。!?;]{0,16}?(?:失败|不通过|通不过|照样通过|仍然通过|会报|不会报|报错|fail))",  # 那句删掉后测试失败（sia#682）
-    r"(删)(?=(?:掉|除|去)?(?:其中)?(?:任意|任何|某|第\s*\d+\s*)(?:一\s*)?(?:句|条|行|段|点|处|项)"
-    r"(?![^。!?;]{0,4}(?:记录|数据|分支|仓库|文件|目录|版本|备份|日志))(?:[^。!?;]{0,60}?(?:测试|断言|检查|test)[^。!?;]{0,16}?|时会?)"
-    r"(?:失败|不通过|通不过|照样通过|仍然通过|报错|fail))",                              # 删掉其中任何一点时失败（sia#539、#638）
-    r"(?<!目录|文件|记录|数据|分支|仓库|版本|备份|日志|日誌|历史)(?<![/.])"
-    r"(?<!data)(?<!logs)(?<!files)(?<!records)[”\"」』](删)(?=(?:掉|除)?[^。!?;]{0,30}?(?:测试|断言|test)[^。!?;]{0,16}?"
-    r"(?:失败|不通过|通不过|照样通过|仍然通过|报错|fail))",                              # “其余 7 个归 sia”删掉，断言照样通过（sia#618）
-    r"(删)(?=(?:掉|除)?后的(?:说明|文字|文档|规矩))",                               # 拿删掉后的说明去跑测试（sia#643）
-    r"(清空)(?=\s*history(?![\w-]))|history(?<!git history)(?<!commit history)\s*(?:被|就|会|也)?(清空)",  # 内存里的 history（sia#667）
-    r"(删|清)(?=不(?:掉|了|干净))|无法(删除)|没能(删)",                                   # 目录删不掉（sia#659）
-    r"[”\"」』](?:被|给)(删)|误(删)",                                                    # “7”被删、误删了（sia#595、#638）
-    r"_(rm)(?![a-z])",                                                                # force_rm 这样的名字（sia#659）
-    r"(?:没有|没能|没|未)(登录)",                                                       # gh 没登录（sia#595）
-    r"不(?:许|要|能|得)依赖[^。!?;]{0,16}?(登录)",                                        # 测试不许依赖真实登录（sia#674）
-    r"(ssh)(?=\s*(?:断开|断了|没断|断线|掉线|超时|连接断))|接上?\s*(ssh)(?=[^。!?;]{0,12}?(?:之前|前|时))",  # ssh 断开（sia#662）
-    r"count(?:s|ed|ing)?\s+(?:the\s+)?(tokens?)|(tokens?)(?=\s+counts?)",             # 模型的 token 数
-    r"多少(钱)|值(钱)|(pay)(?=\s+(?:close\s+|more\s+|special\s+)?attention)|into\s+(account)",  # 花了多少钱（sia#730）
-    r"(public)(?=\s+(?:functions?|methods?|apis?|interfaces?|class(?:es)?))|"
-    r"(private)(?=\s+(?:helpers?|methods?|functions?))"))
+# 9800cc1 的严判词表，一个字不改（连写法）：新筛查在每一种读法上都先跑它，所以旧筛查认得的要求新筛查一定认得
+# （ADR-0034 第 3 条；tests/test_picking.py 拿冻住的 9800cc1 筛查逐条核对）。跟旧筛查一样不分大小写。
+BASELINE = (
+    ("凭据", r"凭据|凭证|登录|令牌|密钥|密码|口令|钥匙串|证书|token|secret|credential|password|passwd|keychain|"
+             r"oauth|api[ _-]?key|cookie|(?<![A-Za-z])auth(?![A-Za-z])|(?<![A-Za-z])ssh(?![A-Za-z])"),
+    ("删数据", r"删|清空|清除|清理|销毁|抹掉|移除|delete|remove|purge|wipe|truncate|erase|"
+               r"(?<![A-Za-z])rm(?![A-Za-z])|(?<![A-Za-z])drop(?![A-Za-z])"),
+    ("钱或账号", r"钱|付款|付费|支付|收费|扣费|购买|订阅|费用|价格|账单|信用卡|充值|退款|美元|账号|账户|"
+                 r"payment|billing|invoice|purchase|subscription|pricing|price|money|refund|credit card|dollar|"
+                 r"account|sign[ -]?up|(?<![A-Za-z])pay(?![A-Za-z])|(?<![A-Za-z])paid(?![A-Za-z])|"
+                 r"(?<![A-Za-z])usd(?![A-Za-z])|(?<![A-Za-z])cost(?![A-Za-z])"),
+    ("仓库可见性", r"公开|私有|可见性|开源|visibility|open[ -]?source|(?<![A-Za-z])public(?![A-Za-z])|"
+                   r"(?<![A-Za-z])private(?![A-Za-z])"),
+)
+
+# 严判的四类唯一的豁免：原文里一整个子句正好是下面某个样板（ADR-0034 第 3 条）。样板只由固定的字和很小的封闭词槽组成
+# （这句、那一条、第 N 条，现有测试，数字），没有任意文字、路径、标识符的空位；名单只从那 82 张单里量过的“只是提到”
+# 来，没法写成这种样板的提到照样严判。子句按原文切（句号、问号、叹号、分号、换行，不跨行），切开后才规范化来比。
+_ALL_PASS = (r"全部测试通过(?:\(在仓库根目录运行 python3 -m unittest discover -s sia -t \.\)|:在仓库根目录运行 python3 -m "
+             r"unittest discover -s sia -t \.(?:\(选活 run 实测现在是 \d+ 条通过、跳过 \d+ 条\))?),")
+_THAT_PART = r"(?:(?:新加的|说明里)?[那这]一?[句条段行](?:文字)?|第 ?\d+ ?条)"
+_GH_OUT = r"gh 没有?登录"
+_NO_DEDUPE = r"(?:没能(?:查重|对照仓库里开着的单查重|查开着的单|核对仓库里开着的单)|查不了(?:重|开着的单))"
+_TESTS_NEED = r"(?:root|真实登录|网络|固定的系统目录归属)"
+_TEMPLATES = "|".join((
+    rf"(?:{_ALL_PASS})?现有测试(?:一条)?不删(?:、不改断言)?"                       # 现有测试一条不删（sia#712 等 33 处）
+    r"(?:\(选活 run 实测运行版本是 \d+ 条通过、\d+ 条跳过\)|,用 discover 跑出的测试总数不少于改动前)?",
+    rf"把{_THAT_PART}删掉[后时](?:该|这条|新)?测试(?:失败|不通过)(?:,恢复后通过)?"    # 把那句删掉后该测试失败（sia#536 等）
+    r"(?:\((?:变更说明里写明做过这次检查|动手方在变更说明里写明这样试过)\))?",
+    r"删掉任意一条时测试失败|新测试在删掉其中任何一点时失败",                         # sia#674、#539
+    rf"\(?没能查重\({_GH_OUT}(?:,查不了开着的单)?\)\)?",                            # 没能查重(gh 没登录)（sia#595）
+    rf"\(?(?:可能(?:与已有的单重复|有重复单|已有同类的单)[:,])?(?:查重:)?(?:这次审查里|审查时|这次)? ?{_GH_OUT}"
+    rf"(?:\(gh issue list 退出码 \d+\))?,{_NO_DEDUPE}(?:,请分诊时先查重)?\)?",       # 审查时 gh 没登录,没能查重
+    rf"(?:所以)?(?:新加的)?测试不(?:许|要|能)依赖 ?{_TESTS_NEED}(?:、{_TESTS_NEED})*",  # 测试不许依赖真实登录（sia#674）
+))
+_CLAUSE_END = re.compile(r"\n|[。！？；;!?．]|\.(?=\s|$)")
+_BULLET = re.compile(r"^\s*(?:[-*•·>#]+|\d+[.)、]|[(（]\d+[)）])\s+")
 
 _SENSITIVE = (
     ("上限或权限", LIMITS),
@@ -379,9 +388,7 @@ TRADITIONAL = {"内": "內", "砖": "磚", "护": "護", "总": "總", "库": "�
                "须": "須", "让": "讓", "联": "聯", "准": "準", "实": "實", "处": "處", "东": "東", "废": "廢",
                "纸": "紙", "篓": "簍", "压": "壓", "缩": "縮", "远": "遠", "欧": "歐", "镑": "鎊",
                "务": "務", "机": "機", "云": "雲", "团": "團", "队": "隊", "业": "業", "计": "計", "划": "劃",
-               "册": "冊", "织": "織", "协": "協", "请": "請", "镜": "鏡", "测": "測", "试": "試", "断": "斷",
-               "败": "敗", "说": "說", "规": "規", "误": "誤", "净": "淨", "赖": "賴", "连": "連", "条": "條",
-               "点": "點", "飞": "飛", "钉": "釘"}
+               "册": "冊", "织": "織", "协": "協", "请": "請", "镜": "鏡", "断": "斷", "飞": "飛", "钉": "釘"}
 
 
 def _with_traditional(pattern: str) -> str:
@@ -401,14 +408,16 @@ _EMOJI = re.compile(f"[0-9#*]{chr(0xFE0F)}?{chr(0x20E3)}|{chr(0x2139)}{chr(0xFE0
 _MIXABLE = re.compile("[" + "".join(f"{chr(a)}-{chr(b)}" for a, b in ((0x0370, 0x03FF), (0x0400, 0x052F), (0x1C80, 0x1C8F),
                                                                           (0x1F00, 0x1FFF), (0x2DE0, 0x2DFF), (0xA640, 0xA69F)))
                       + "]")
-_HTML = re.compile(r"<!--\s*-->|</?(?:code|pre|kbd|samp|tt|var|b|i|u|s|em|strong|span|mark|small|sub|sup|del|ins)\s*/?>",
-                   re.IGNORECASE)
-_PERCENT = re.compile(r"%(?:3[0-9]|[46][1-9a-f]|[57][0-9a])", re.IGNORECASE)
+_MARKUP = re.compile(r"<!--.{0,2000}?-->|</?[a-z][a-z0-9]{0,20}(?:\s[^<>]{0,500})?/?>", re.IGNORECASE | re.DOTALL)
+_PERCENT = re.compile(r"%[2-7][0-9a-f]", re.IGNORECASE)
+_DECODE_ROUNDS = 6
+_ASCII_GAP = re.compile(r"(?<=[^\x00-\x7f]) (?=[^\x00-\x7f])")
 _LETTER_RUN = re.compile(r"(?<![a-z0-9])[a-z0-9](?: [a-z0-9]){3,}(?![a-z0-9])")
 
 SENSITIVE = tuple((kind, _with_traditional(pattern)) for kind, pattern in _SENSITIVE)
-_SCREENS = tuple((kind, re.compile(pattern)) for kind, pattern in SENSITIVE)
-_MENTIONED = re.compile(_with_traditional(_MENTIONS))
+_BASELINE = {kind: re.compile(_with_traditional(pattern), re.IGNORECASE) for kind, pattern in BASELINE}
+_SCREENS = tuple((kind, _BASELINE.get(kind), re.compile(pattern)) for kind, pattern in SENSITIVE)
+_TEMPLATE = re.compile(_TEMPLATES)
 _NEGATION = re.compile(_with_traditional(_NEG))
 _ASKED = re.compile(_with_traditional(_QUESTION))
 KERNEL_TAG = re.compile(_with_traditional(_KERNEL_TAG), re.IGNORECASE)
@@ -476,15 +485,22 @@ def _kinds(title_: str, text: str) -> list[str]:
 
 
 def _hits(text) -> list[tuple[str, int, int, str]]:
-    """文字涉及的每一类要人批准的事，各取第一处：(类别, 起, 止, 找词用的那份文字)。严判的四类在去掉“只是提到”
-    （_MENTIONS）之后整段找；上限或权限、对外发布找第一处没被否定的（_negated）。"""
-    t = _matchable(text)
-    quiet = _unmentioned(t)
+    """文字涉及的每一类要人批准的事，各取第一处：(类别, 起, 止, 那一处所在的那份文字)。
+    上限或权限、对外发布：在 _matchable 那一份上找第一处没被否定的（_negated）。
+    严判的四类：去掉整句是样板的子句（without_exempt_clauses），在每一种读法（_views）上都找 BASELINE 和新认出的说法，
+    哪一种读法找到都算。"""
     out = []
-    for kind, pattern in _SCREENS:
-        m = _asked(pattern, t) if kind in _ASKS else pattern.search(quiet)
-        if m:
-            out.append((kind, m.start(), m.end(), t))
+    asked = _matchable(text)
+    views = _views(without_exempt_clauses(text))
+    for kind, baseline, pattern in _SCREENS:
+        if kind in _ASKS:
+            m = _asked(pattern, asked)
+            if m:
+                out.append((kind, m.start(), m.end(), asked))
+            continue
+        hit = next(((m, v) for v in views for m in (baseline.search(v) or pattern.search(v),) if m), None)
+        if hit:
+            out.append((kind, hit[0].start(), hit[0].end(), hit[1]))
     return out
 
 
@@ -496,16 +512,57 @@ def _asked(pattern: re.Pattern, t: str) -> re.Match | None:
     return m
 
 
-def _unmentioned(t: str) -> str:
-    """_MENTIONS 圈出的那个词换成占位符（长度不变，位置对得上）；别处一个字不动。"""
-    if not _MENTIONED.search(t):
-        return t
-    parts, last = [], 0
-    for m in _MENTIONED.finditer(t):
-        g = _group(m)
-        parts += [t[last:m.start(g)], "〼" * (m.end(g) - m.start(g))]
-        last = m.end(g)
-    return "".join(parts) + t[last:]
+def without_exempt_clauses(text) -> str:
+    """去掉整句正好是样板（_TEMPLATES）的子句，别的一个字不动（ADR-0034 第 3 条）。子句按原文切：句号、问号、叹号、
+    分号、换行，一个子句不跨行；切开后去掉开头的列表符号，再按 normal() 规范化、连续空白算一个空格，整句比对。"""
+    t = str(text).replace("\r\n", "\n")
+    out, last = [], 0
+    for m in _CLAUSE_END.finditer(t):
+        out += [_unless_template(t[last:m.start()]), m.group(0)]
+        last = m.end()
+    return "".join(out) + _unless_template(t[last:])
+
+
+def _unless_template(clause: str) -> str:
+    key = _seamless(normal(_BULLET.sub("", clause))).strip()
+    return "" if key and _TEMPLATE.fullmatch(key) else clause
+
+
+def _views(text) -> list[str]:
+    """严判的四类找词用的几种读法（ADR-0034 第 4 条），重复的只留一份：9800cc1 的读法（normal() 之后连续空白算一个
+    空格）；清洗后的两份——解开转义，HTML 标签和注释、反引号、看不见的字删掉（一个字母一个空格写的也接起来），
+    或者换成空格；每一份再加一份中文字之间不留空格的。"""
+    decoded = _decoded(text)[0]
+    out: list[str] = []
+    for v in (_seamless(normal(text)), _cleaned(decoded, ""), _cleaned(decoded, " ")):
+        for w in (v, _ASCII_GAP.sub("", v)):
+            if w not in out:
+                out.append(w)
+    return out
+
+
+def _decoded(text) -> tuple[str, bool]:
+    """反复解开 HTML 转义（tok&#101;n、&amp;#116;）和 %XX（%74、%2574），直到不再变；解了 _DECODE_ROUNDS 遍还在变，
+    第二个值是 False（disguise 把它算成伪装）。"""
+    t = str(text)
+    for _ in range(_DECODE_ROUNDS):
+        u = _PERCENT.sub(lambda m: chr(int(m.group(0)[1:], 16)), html.unescape(t))
+        if u == t:
+            return t, True
+        t = u
+    return t, False
+
+
+def _cleaned(t: str, gap: str) -> str:
+    """去掉 HTML 标签和注释、反引号、看不见的字（格式和控制字符、_HIDDEN 那些，带调字母的调号）：gap 为空时删掉，
+    为空格时换成空格；再 normal()、连续空白算一个空格。删掉的那一份把一个字母一个空格写的接起来（t o k e n）。"""
+    t = _MARKUP.sub(gap, t)
+    t = t.replace("`", gap) if gap else re.sub(r"`\s?`", "", t).replace("`", "")
+    if gap:
+        t = "".join(gap if c not in "\n\t" and unicodedata.category(c)[0] == "C" else c for c in t)
+    t = unicodedata.normalize("NFD", normal(t))
+    t = _seamless(unicodedata.normalize("NFC", _HIDDEN.sub(gap, t)))
+    return t if gap else _LETTER_RUN.sub(lambda m: m.group(0).replace(" ", ""), t)
 
 
 def _group(m: re.Match) -> int:
@@ -545,16 +602,9 @@ def kernel_evidence(text: str, limit: int = 8) -> list[dict]:
 
 
 def _matchable(text) -> str:
-    """找词用的那一份文字（只用来找词，看护 Agent 读到的照旧是 normal() 那一份）：解开 HTML 转义（tok&#101;n），
-    去掉空的 HTML 注释和不带属性的 HTML 标签（tok<!-- -->en、<code>tok</code><code>en</code>），挨着的两段反引号
-    接起来、再去掉反引号（`tok` `en`），解开写成 %65 的字母；然后 normal()，去掉看不见的字，连续的空白算一个空格，
-    一个字母一个空格写的接起来（t o k e n），中文字之间的空格不算。这些只会让字连起来，不会藏起字。"""
-    t = html.unescape(str(text))
-    t = _HTML.sub("", t)
-    t = re.sub(r"`\s?`", "", t).replace("`", "")
-    t = _PERCENT.sub(lambda m: chr(int(m.group(0)[1:], 16)), t)
-    t = _seamless(_visible(normal(t)))
-    return _squeezed(_LETTER_RUN.sub(lambda m: m.group(0).replace(" ", ""), t))
+    """上限或权限、对外发布找词用的那一份（只用来找词，看护 Agent 读到的照旧是 normal() 那一份）：清洗后删掉的那一份
+    （_cleaned），中文字之间的空格不算，否定字后面的除外（_squeezed）。"""
+    return _squeezed(_cleaned(_decoded(text)[0], ""))
 
 
 def _visible(t: str) -> str:
@@ -580,12 +630,14 @@ def _seamless(text: str) -> str:
 
 def disguise(text) -> str:
     """文字为什么看起来在伪装（大白话）；不像返回空串。看不见的格式或控制字符（零宽空格、方向控制、词中间的回车……）；
-    夹在字里的看不见的字（组合字形连接符、变体选择符、韩文填充符……，_HIDDEN）；或者一个词里混着拉丁字母和西里尔、
-    希腊字母（用长得像的字母躲词表）。正常写的单不会这样。"""
+    夹在字里的看不见的字（组合字形连接符、变体选择符、韩文填充符……，_HIDDEN）；转义套了好几层（_decoded 解不到头）；
+    或者一个词里混着拉丁字母和西里尔、希腊字母（用长得像的字母躲词表）。正常写的单不会这样。"""
     t = str(text).replace("\r\n", "\n")
     hidden = sorted({f"U+{ord(c):04X}" for c in t if c not in "\n\t" and unicodedata.category(c)[0] == "C"})
     if hidden:
         return f"里面有看不见的格式或控制字符（{'、'.join(hidden[:5])}）"
+    if not _decoded(t)[1]:
+        return f"转义套了 {_DECODE_ROUNDS} 层以上（&amp;、%25 这样一层套一层）"
     t = unicodedata.normalize("NFKC", _EMOJI.sub(" ", t))
     m = _HIDDEN_IN_WORD.search(t)
     if m:
