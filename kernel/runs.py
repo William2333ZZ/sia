@@ -112,6 +112,11 @@ class Refused(Exception):
     """命令被拒绝；str() 是给人看的大白话说明。"""
 
 
+def ctx(a: dict) -> dict:
+    """这一段用哪份需求、历史、现场和代码：防砖化检查时是检查用的那份（kernel/version_flow.py）。"""
+    return a["check"] if a.get("phase") == "check" else a
+
+
 def state_dir(kernel_dir: Path) -> Path:
     """Where the Runs' records are: one `<id>.json` per Run. The handle keeps it as k.state_dir."""
     return kernel_dir / "state" / "attempts"

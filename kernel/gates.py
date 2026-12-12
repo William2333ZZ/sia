@@ -21,10 +21,12 @@ import json
 import time
 from dataclasses import dataclass
 
-from kernel import agents, filelock
-from kernel.records import now
+from kernel import agents, filelock, limits, plan_usage
+from kernel.records import brief, now
 
 DEFAULT_PAUSE_AFTER_FAILURES = 5
+# The gate of SIA picking its own work (kernel/picking.py, whose Runs carry the same kind).
+PICKING = "picking"
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,10 @@ class Gate:
 
 def _file(k):
     return k.kernel_dir / "state" / "gates.json"
+
+
+def _programs_file(k):
+    return k.kernel_dir / "state" / "programs.json"
 
 
 def _load(k) -> dict:
@@ -126,10 +132,68 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
     return out
 
 
-def paused(k, cfg) -> dict[str, Gate]:
-    """现在暂停派活的程序和原因。"""
+# ---------------------------------------------------------------- plan quota hits (state/programs.json), the check before a call
+
+def exhausted_until(k) -> dict[str, float]:
+    """套餐撞限、还没到恢复时间的程序：{适配名: 什么时候恢复}（ADR-0021 的第二道闸）。"""
+    now_ = time.time()
+    return {name: v["until"] for name, v in _quota_marks(k).items()
+            if isinstance(v, dict) and isinstance(v.get("until"), (int, float)) and v["until"] > now_}
+
+
+def paused_programs(k) -> set[str]:
+    """派活闸挡着的程序（撞限的、连续没做成的）：新 Run 不排给它们的工位。"""
+    try:
+        n = k.config.checked().pause_after_failures
+    except limits.ConfigError:
+        n = DEFAULT_PAUSE_AFTER_FAILURES
+    return set(exhausted_until(k)) | set(failure_streak(k, n))
+
+
+def _quota_marks(k) -> dict:
+    try:
+        return json.loads(_programs_file(k).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def mark_exhausted(k, program: str, a: dict, text: str, until: float) -> None:
+    with filelock.rewriting(_programs_file(k), lambda: _quota_marks(k)) as data:
+        data[program] = {"until": until, "attempt": a["id"]}
+    k.record.event("program_exhausted", a["id"], program=program, output=brief(text, 300))
+
+
+def plan_gate(k, a: dict, team, role: str, cfg: limits.KernelConfig):
+    """调用前的核对（#38、ADR-0021）：返回 None 表示可以调用；否则（"wait" 或 "limit", 原因, 什么时候能接着, 程序）。
+    wait：这一家刚报过额度用完、还没到恢复时间，调用也只会马上失败，等它恢复；
+    limit：这次尝试调用这一家的次数到了每次尝试的上限，要决定方调高。套餐读数不参与判断。"""
+    if not isinstance(team, agents.Team):
+        team = agents.Team.single(team)
+    k._programs(a, team)
+    try:
+        name = team.adapter_for(a, role).name
+    except limits.ConfigError:
+        return None
+    program = plan_usage.program_of(name)
+    until = exhausted_until(k).get(name)
+    if until:
+        return ("wait", f"{agents.plain(name)} 刚报过套餐额度用完（或被限速），约 {plan_usage.when(until).strip()}恢复。",
+                until, program)
+    if name == "opencode":
+        cap, why = agents.token_gate(team.adapters[name].settings, k.kernel_dir, a["id"])
+        if cap:
+            return ("wait", why, agents.tomorrow(), program) if cap == "per_day" else ("limit", why, None, program)
+    limit = k.config.live(cfg).plan_limits or plan_usage.load_limits({})
+    why = plan_usage.attempt_block(a, program, limit[program]) if program in limit else ""
+    return ("limit", why, None, program) if why else None
+
+
+# ---------------------------------------------------------------- the dispatch gates
+
+def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
+    """现在暂停派活的程序和原因。The caller passes the picking gate (kernel/picking.py's gate, or None to leave it out)."""
     out: dict[str, Gate] = {}
-    for program, until in k._exhausted_until().items():
+    for program, until in exhausted_until(k).items():
         out[program] = Gate(program, "quota", f"{agents.plain(program)} 报套餐额度用完了（或被限速）",
                             f"约 {_when(until)} 自动恢复，因此停下的工作到时自动接着做", until)
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
@@ -138,10 +202,8 @@ def paused(k, cfg) -> dict[str, Gate]:
             program, "failures",
             f"用 {agents.plain(program)} 的最近 {n} 次 Run（第 {'、'.join(map(str, numbers))} 次）全都没做成",
             "看过原因后用 `sia unpause` 恢复派活", None))
-    from kernel import picking  # 这里才引：picking 要用上面的 Gate
-    g = picking.gate(k)
-    if g is not None:
-        out[g.program] = g
+    if picking_gate is not None:
+        out[picking_gate.program] = picking_gate
     return out
 
 
@@ -162,15 +224,13 @@ def text(g: Gate) -> str:
 
 
 def resumed_text(program: str) -> str:
-    from kernel import picking
-    return "SIA 恢复自己选活了。" if program == picking.KIND else f"{agents.plain(program)} 恢复派活了。"
+    return "SIA 恢复自己选活了。" if program == PICKING else f"{agents.plain(program)} 恢复派活了。"
 
 
-def status_lines(k, cfg) -> str:
-    gates = paused(k, cfg)
+def status_lines(k, cfg, picking_gate: Gate | None) -> str:
+    gates = paused(k, cfg, picking_gate)
     return "\n".join(text(g) for g in gates.values())
 
 
 def _when(ts: float) -> str:
-    from kernel import plan_usage
     return plan_usage.when(ts).strip() if ts > time.time() else "现在"

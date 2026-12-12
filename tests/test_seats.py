@@ -328,9 +328,10 @@ class WhenNothingNewCanStart(Case):
 
     def test_nothing_is_dispatched_until_it_is_mended(self):
         self.home.setup({1: impl_writes({"sia/n1.py": "X = 1\n"})}, parallel=2)
-        p = self.dispatcher("from kernel import login_check\nlogin_check.RECHECK_SECONDS = 1\nreal = Kernel._config\n"
-                            "def _config(self):\n    if flag.exists(): raise limits.ConfigError('Codex 登录没了')\n"
-                            "    return real(self)\nKernel._config = _config")
+        p = self.dispatcher("from kernel import config, login_check\nlogin_check.RECHECK_SECONDS = 1\n"
+                            "real = config.Config.startable\n"
+                            "def startable(self, k):\n    if flag.exists(): raise limits.ConfigError('Codex 登录没了')\n"
+                            "    return real(self, k)\nconfig.Config.startable = startable")
         (self.home.kernel / "flag").write_text("")
         one = self.item()
         self.home.wait_for(lambda: "Codex 登录没了" in json.dumps(self.home.decision_log(), ensure_ascii=False))

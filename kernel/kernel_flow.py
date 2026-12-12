@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel import (core_review, filelock, kernel_approval, kernel_line, kernel_summary, kernels, launcher, publish,
-                    runs, survivors, zone_copy)
+                    runs, sandbox_run, step, survivors, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -112,7 +112,7 @@ def settings(raw: dict) -> tuple[Settings, str]:
 
 
 def _settings(k) -> Settings:
-    return settings(publish._raw(k))[0]
+    return settings(k.config.raw())[0]
 
 
 def state_dir(k) -> Path:
@@ -274,7 +274,7 @@ def prepare(k, a: dict) -> None:
     item = a.get("item") or {}
     if LABEL not in (item.get("labels") or ()):
         return
-    cfg, _ = settings(publish._raw(k))
+    cfg, _ = settings(k.config.raw())
     if not cfg.enabled:
         return
     a.update(kind=KIND, kernel_line={"approver": cfg.approver})
@@ -327,7 +327,10 @@ def drive(k, a: dict, cfg, adapter) -> tuple[int, str]:
         k.runs.end_segment(a, runs.Finished.failed(a["kernel_refused"] + "。"))
         return runs.EXIT_FAILED, attempt_text(a)
     if a.get("phase", "work") == "work":
-        code, text = k._drive(a, cfg, adapter)
+        end = step.run_segment(k, a, cfg, adapter)
+        # A work segment that succeeded is not the end of the Run: the line carries on and writes the ending.
+        code, text = step.close(k, a, end, more=end.status == "succeeded" and a.get("phase") == "work",
+                                next_steps=sv._next_steps)
         if not runs.is_succeeded(a):
             return code, text
         a["phase"] = "kernel_verify"
@@ -581,7 +584,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-{core_review.ROLE}", program,
                              k.codex_login_dir if program == "codex" else None, k.keychain, k.sandbox_read)
     launcher.prepare_state(inst, (k.kernel_dir,))
-    budget = max(k._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
+    budget = max(k.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
     k.record.event("call_started", a["id"], role=core_review.ROLE, adapter=adapter.name, max_budget_usd=str(budget),
                    prompt=brief(core_review.PROMPT))
     started = time.monotonic()
@@ -589,8 +592,8 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
         argv = adapter.argv(inst, core_review.PROMPT, budget, None)
     except ConfigError as e:
         return "error", None, {"error": str(e)}
-    ending, stdout, code = k._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left,
-                                          label=core_review.ROLE, agent_login=True)
+    ending, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds, time_left,
+                                           label=core_review.ROLE, agent_login=True)
     result = adapter.parse(stdout, code)
     if ending == "finished":
         ending = "ok" if result.ok else "error"
@@ -635,7 +638,7 @@ def _core_review(k, a: dict, cfg, sv, st: Settings, base: Path, cand: Path, fp: 
     if name is None:
         return _pause(k, a, sv, runs.Paused.stopped("这次改动碰了核心文件，要由另一家程序来做核心复审，但内核配置的 agent 里只有一家程序。"
                                                     "Kernel 不会退回让同一家来审：请决定方在 agent.slots 里配上另一家（例如 Codex）的席位并登录，再 `sia resume`"))
-    blocked = (login_check.broken(k).get(name) and "它的登录坏了") or (name in gates.paused(k, cfg) and "它暂停派活了") \
+    blocked = (login_check.broken(k).get(name) and "它的登录坏了") or (name in gates.paused(k, cfg, None) and "它暂停派活了") \
         or (name == "codex" and not launcher.codex_logged_in(k.codex_login_dir) and "它没有登录")
     if blocked:
         return _pause(k, a, sv, runs.Paused.stopped(f"这次改动碰了核心文件，要由 {agents.plain(name)} 来做核心复审，但{blocked}。"
@@ -1493,7 +1496,7 @@ def _installed(k, a: dict, sv) -> tuple[int, str]:
 # ====================================================================== GitHub：kernel/<Run> 分支、对 master 的 PR
 
 def _publishing(k, st: Settings) -> bool:
-    return st.publish and publish.settings(publish._raw(k)) is not None
+    return st.publish and publish.settings(k.config.raw()) is not None
 
 
 def _changed(base: Path, cand: Path) -> list[str]:

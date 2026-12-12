@@ -22,7 +22,7 @@ class OneRunPerItem(Case):
         """像旧内核留下的那样：一次做 #n 的 Run，停在给定的状态和阶段。"""
         from kernel import workflow_host
         k = self.kernel()
-        cfg, _ = k._config()
+        cfg, _ = k.config.startable(k)
         item = workflow_host.next_item(k, workflow_host.channel(k))
         self.assertEqual(item["number"], n)
         a = k.runs.create(f"#{n} {item['title']}", cfg, item)
@@ -43,15 +43,15 @@ class OneRunPerItem(Case):
                 self.assertFalse(self.home.events("work_picked"))
 
     def test_a_duplicate_that_slipped_through_is_closed_before_it_calls_anyone(self):
-        from kernel import workflow_host
+        from kernel import step, workflow_host
         self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"})}, parallel=2)
         n = self.approve(1)[0]
         first = self.started_for(n, "succeeded", "landing")
         k = self.kernel()
-        cfg, adapter = k._config()
+        cfg, adapter = k.config.startable(k)
         item = {**first["item"]}
         dup = k.runs.create(f"#{n} 重复的", cfg, item)
-        k._drive(dup, cfg, adapter)
+        step.close(k, dup, step.run_segment(k, dup, cfg, adapter), more=False, next_steps=lambda status: "")
         dup = k.runs.get(dup["id"])
         self.assertEqual(dup["status"], "abandoned")
         self.assertIn(f"第 {first['number']} 次", dup["reason"])

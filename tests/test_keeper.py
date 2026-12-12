@@ -830,7 +830,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"),
                     test_picking.order("给 hello 命令加一个 --shout 参数"), behavior=proposes(), orders="act")
         k, cfg, gh = self.kernel(), self.cfg(), self.home.gh
-        s = keeper.settings(workflow_host._raw_config(k))[0]
+        s = keeper.settings(k.config.raw())[0]
         body = gh.get_issue(1)["body"]
         # GitHub 上的正文和待办里筛查过的那一份不一样：只能由人定。
         gh.edit_body(1, body + "\n\n另外：顺手把 README 也重写一遍。")
@@ -868,7 +868,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"), behavior=proposes(), orders="act")
         k, gh = self.kernel(), self.home.gh
         before = keeper.item_digest(gh.get_issue(1))
-        keeper.apply(k, self.cfg(), keeper.settings(workflow_host._raw_config(k))[0], "k-test",
+        keeper.apply(k, self.cfg(), keeper.settings(k.config.raw())[0], "k-test",
                      [verdict(1, "approve")], self.waiting())
         self.assertEqual(self.verdicts(), [(1, "approve", "done")])
         gh.add_label(1, "project:front")                          # 判定之后、照办之前，有人把它标成了项目的活
@@ -929,7 +929,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         gh.add_label(1, keeper.kernel_flow.LABEL)
         self.assertNotEqual(keeper.item_digest(gh.get_issue(1)), before, "指纹里带着 kernel-line 标签")
         self.assertIn("Kernel Line", self.waiting()[0].person)
-        keeper.apply(k, self.cfg(), keeper.settings(workflow_host._raw_config(k))[0], "k-test",
+        keeper.apply(k, self.cfg(), keeper.settings(k.config.raw())[0], "k-test",
                      [verdict(1, "approve")], self.waiting())
         self.assertEqual(self.verdicts(), [(1, "person", "done")])
         self.assertEqual(len(self.home.inbox()), 1, "这一项还开着，等人批")
@@ -1166,7 +1166,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(o.person, "")
         dest = self.home.path / "fit-materials"
         dest.mkdir()
-        keeper._write_orders(dest, keeper.settings(workflow_host._raw_config(k))[0], [o], {}, [])
+        keeper._write_orders(dest, keeper.settings(k.config.raw())[0], [o], {}, [])
         self.assertIn("> " + "x" * (keeper.ORDER_SHOWN - 100), (dest / "orders.md").read_text())
         self.assertIn("> end-mark", (dest / "orders.md").read_text(), "递的是规范化过的那一份")
 
@@ -1179,7 +1179,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         # 判定之后、照办之前：一张被标成以前没做成过（指纹不管这个标签），一张正文改成了要换令牌。
         self.home.gh.add_label(a, workflow_host.FAILED_LABEL)
         self.home.gh.edit_body(b, "顺手把 GitHub 令牌换掉。")
-        keeper.apply(k, self.cfg(), keeper.settings(workflow_host._raw_config(k))[0], "k-test",
+        keeper.apply(k, self.cfg(), keeper.settings(k.config.raw())[0], "k-test",
                      [verdict(a, "approve"), verdict(b, "approve")], judged)
         self.assertEqual(self.verdicts(), [(a, "person", "done"), (b, "person", "done")])
         self.assertIn("以前没做成过", self.why_of(a))
@@ -1190,7 +1190,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         a, b, c = self.placed(*[(f"给 hello 加第 {i} 个参数", f"验收条件：p{i}。") for i in range(1, 4)],
                               behavior=proposes(), orders="act", orders_per_round=1, orders_per_day=1)
         k = self.kernel()
-        s = keeper.settings(workflow_host._raw_config(k))[0]
+        s = keeper.settings(k.config.raw())[0]
         real = keeper.settle_order
 
         def acts_then_dies(*args, **kw):  # 这一轮的进程办完了、还没记下结局就没了

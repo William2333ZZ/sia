@@ -133,7 +133,7 @@ def _enqueue(k, a: dict | None, op: dict, tree: Path | None = None, start: int |
     """排进待发布的队伍，然后（send）试着发一次。发布出什么错都不挡这次尝试：记一条事件就算了。
     start：还没开始发布时，主线分支从第几版起（默认当前运行版本）。"""
     try:
-        cfg = settings(_raw(k))
+        cfg = settings(k.config.raw())
         if cfg is None:
             return False
         p = _Paths(k)
@@ -164,7 +164,7 @@ def flush(k, force: bool = False) -> str:
     """按顺序把排着的发布发出去；返回大白话（发了几项、还剩几项、为什么停下）。
     别的进程正在发就不等它；上次失败后 RETRY_SECONDS 内不自动重试（force 不受限）。"""
     try:
-        cfg = settings(_raw(k))
+        cfg = settings(k.config.raw())
     except ConfigError as e:
         return str(e)
     if cfg is None:
@@ -210,7 +210,7 @@ def flush(k, force: bool = False) -> str:
 def pending_text(k) -> str:
     """给 `sia status` 的一行：还有没发出去的就说一声；都发了返回空串。"""
     try:
-        if settings(_raw(k)) is None:
+        if settings(k.config.raw()) is None:
             return ""
     except ConfigError as e:
         return f"没有发布到 GitHub：{e}"
@@ -407,7 +407,7 @@ def _title(a: dict) -> str:
 
 
 def _body(k, a: dict) -> str:
-    agent = _raw(k).get("agent") or {}
+    agent = k.config.raw().get("agent") or {}
     item = a.get("item")
     lines = [a.get("change_note") or "（没有变更说明）", "", "---", "",
              "- 对应的 issue：" + (f"#{item['number']}" if item else f"没有（`sia run` 的一句话需求：{brief(a['request'], 200)}）"),
@@ -452,11 +452,6 @@ class _Paths:
         self.repo = self.root / "repo.git"
         self.outbox = self.root / "outbox.json"
         self.ledger = self.root / "ledger.json"
-
-
-def _raw(k) -> dict:
-    from kernel import workflow_host
-    return workflow_host._raw_config(k)
 
 
 def _load(path: Path, default):

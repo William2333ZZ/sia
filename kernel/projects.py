@@ -34,7 +34,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import agents, filelock, github_channel, launcher, publish, runs, zone_copy
+from kernel import agents, config, filelock, github_channel, launcher, publish, runs, step, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief, now
 
@@ -126,12 +126,7 @@ def registry(raw: dict) -> tuple[dict[str, Project], str]:
 
 
 def registered(k) -> dict[str, Project]:
-    return registry(_raw(k))[0]
-
-
-def _raw(k) -> dict:
-    from kernel import workflow_host
-    return workflow_host._raw_config(k)
+    return registry(k.config.raw())[0]
 
 
 def label_of(labels) -> str | None:
@@ -152,7 +147,7 @@ def not_dispatchable(k, item: dict) -> str:
     name = target_of(item)
     if name is None:
         return ""
-    reg, problem = registry(_raw(k))
+    reg, problem = registry(k.config.raw())
     if problem:
         return f"内核配置里的 projects 写错了（{problem}），项目的活都不派"
     if name not in reg:
@@ -189,7 +184,7 @@ def line_of(k, project: str | None):
     """Which Line the Runs of `project` run on: the one its registration names, else the home's "line", the default
     for projects that name none (project None asks for that default). None: SIA's built-in default Line.
     The home's "line" is returned as written; line_problem checks it. Every read of a Line choice goes through here."""
-    raw = _raw(k)
+    raw = k.config.raw()
     p = registry(raw)[0].get(project)
     return p.line if p and p.line else raw.get("line")
 
@@ -235,24 +230,24 @@ def _digest(root: Path) -> tuple[str, int]:
 
 def read_package(source: str, dest: Path) -> tuple[str, str]:
     """Copy the package's line/ to dest/line as installing would and read it: (its Line name, its digest).
-    Unchanged says, in plain words, why it can't be installed."""
+    config.Unchanged says, in plain words, why it can't be installed."""
     from kernel import versions
     src = Path(source) / "line"
     if src.is_symlink() or not src.is_dir():
-        raise Unchanged(f"{source} 里没有 line/ 这个目录")
+        raise config.Unchanged(f"{source} 里没有 line/ 这个目录")
     try:
         versions.copy_plain(src, dest / "line")
     except versions.NotPlain as e:
-        raise Unchanged(str(e).replace("实现区", "Line 包")) from None
+        raise config.Unchanged(str(e).replace("实现区", "Line 包")) from None
     digest, size = _digest(dest / "line")
     if size > LINE_MAX_BYTES:
-        raise Unchanged(f"line/ 一共 {size} 字节，最多 {LINE_MAX_BYTES}")
+        raise config.Unchanged(f"line/ 一共 {size} 字节，最多 {LINE_MAX_BYTES}")
     try:
         name = json.loads((dest / "line" / "definition.json").read_text(encoding="utf-8"))["name"]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         name = None
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        raise Unchanged("line/definition.json 里要有 name（小写字母、数字和连字符）")
+        raise config.Unchanged("line/definition.json 里要有 name（小写字母、数字和连字符）")
     return name, digest
 
 
@@ -275,7 +270,7 @@ def install_line(k, source: str) -> tuple[bool, str]:
         new.mkdir()
         try:
             name, digest = read_package(source, new)
-        except Unchanged as e:
+        except config.Unchanged as e:
             return False, f"没有装：{e}。"
         home = root / name
         home.mkdir(exist_ok=True)
@@ -354,27 +349,6 @@ def line_not_echoed(a: dict, step) -> str:
     return f"这次 Run 走 Line {name}，SIA 的这一步没有带回它：这一版 SIA 可能还不认 Line。"
 
 
-class Unchanged(Exception):
-    """Raised inside `config(k)` to leave the Kernel config as it was; the message says why, in plain words."""
-
-
-@contextlib.contextmanager
-def config(k):
-    """Change the Kernel config: the block gets it fresh under its lock and changes it in place; it is written
-    back whole when the block ends and left untouched when the block raises. A config that does not read as a
-    JSON object is never overwritten (Unchanged)."""
-    def load() -> dict:
-        try:
-            raw = json.loads(k.real_config.read_text())
-        except (OSError, ValueError) as e:
-            raise Unchanged(f"内核配置读不出来（{brief(str(e), 200)}）") from None
-        if not isinstance(raw, dict):
-            raise Unchanged("内核配置不是一个 JSON 对象")
-        return raw
-    with filelock.rewriting(k.real_config, load, indent=2) as raw:
-        yield raw
-
-
 def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool, str]:
     """决定方的 `sia project add`：写进内核配置。"""
     try:
@@ -382,16 +356,16 @@ def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool
     except ValueError as e:
         return False, f"没有登记：检查命令写得不对（{e}）。"
     try:
-        with config(k) as raw:
+        with k.config.rewrite() as raw:
             projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
             before = projects.get(name) if isinstance(projects.get(name), dict) else {}
             projects[name] = {"repo": repo, "branch": branch, "check": argv,
                               **{key: before[key] for key in ("queue", "goal", "line") if key in before}}
             _, problem = registry({"projects": projects})
             if problem:
-                raise Unchanged(problem)
+                raise config.Unchanged(problem)
             raw["projects"] = projects
-    except Unchanged as e:
+    except config.Unchanged as e:
         return False, f"没有登记：{e}。"
     k.record.event("project_registered", None, project=name, repo=repo, branch=branch, check=argv)
     hint = _branch_hint(k, Project(name, repo, branch, tuple(argv)))
@@ -407,13 +381,13 @@ def goal_of(k, name: str) -> str:
 def set_goal(k, name: str, goal: str) -> tuple[bool, str]:
     """决定方的 `sia project goal <名字> "<目标>"`。"""
     try:
-        with config(k) as raw:
+        with k.config.rewrite() as raw:
             _registered_in(raw, name)
             raw["projects"][name]["goal"] = goal.strip()
             _, problem = registry(raw)
             if problem:
-                raise Unchanged(problem)
-    except Unchanged as e:
+                raise config.Unchanged(problem)
+    except config.Unchanged as e:
         return False, f"没有改：{e}。"
     k.record.event("project_goal_set", None, project=name, goal=goal.strip())
     return True, f"{name} 的目标记下了，分诊 Agent 判它的后续单时读这一段。"
@@ -421,17 +395,17 @@ def set_goal(k, name: str, goal: str) -> tuple[bool, str]:
 
 def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
     """决定方的 `sia project queue <名字> own|sia`：这个项目的单提在哪个仓库（ADR-0027）。"""
-    reg, problem = registry(_raw(k))
+    reg, problem = registry(k.config.raw())
     if problem or name not in reg:
         return False, f"没有改：{problem or f'项目 {name} 没有登记（先 `sia project add`）'}。"
     p = reg[name]
     if queue == "own" and (why := own_queue_problem(k, p)):
         return False, f"没有改：{why}"
     try:
-        with config(k) as raw:
+        with k.config.rewrite() as raw:
             _registered_in(raw, name)
             raw["projects"][name]["queue"] = queue
-    except Unchanged as e:
+    except config.Unchanged as e:
         return False, f"没有改：{e}。"
     k.record.event("project_queue_set", None, project=name, queue=queue)
     return True, (f"{name} 的单现在提在 {p.repo}，批准写 `sia approve {name}#编号`。" if queue == "own" else
@@ -444,13 +418,13 @@ def set_line(k, name: str, line: str | None) -> tuple[bool, str]:
     if line is not None and not (NAME_RE.fullmatch(line) and line_current(k, line) is not None):
         return False, f"没有改：没装过叫 {brief(line, 40)} 的 Line（先 `sia line install <目录>`，`sia line list` 看装了哪些）。"
     try:
-        with config(k) as raw:
+        with k.config.rewrite() as raw:
             _registered_in(raw, name)
             if line is None:
                 raw["projects"][name].pop("line", None)
             else:
                 raw["projects"][name]["line"] = line
-    except Unchanged as e:
+    except config.Unchanged as e:
         return False, f"没有改：{e}。"
     k.record.event("project_line_set", None, project=name, line=line)
     if line is not None:
@@ -480,10 +454,10 @@ def own_queue_problem(k, p: Project) -> str:
 
 
 def _registered_in(raw: dict, name: str) -> None:
-    """Inside `config(k)`: the registry as it is now must be sound and hold `name`, else Unchanged."""
+    """Inside `k.config.rewrite()`: the registry as it is now must be sound and hold `name`, else config.Unchanged."""
     reg, problem = registry(raw)
     if problem or name not in reg:
-        raise Unchanged(problem or f"项目 {name} 没有登记（先 `sia project add`）")
+        raise config.Unchanged(problem or f"项目 {name} 没有登记（先 `sia project add`）")
 
 
 def _still_in_sia(k, name: str) -> list[str]:
@@ -520,7 +494,7 @@ def _branch_hint(k, p: Project) -> str:
 
 
 def list_text(k) -> str:
-    reg, problem = registry(_raw(k))
+    reg, problem = registry(k.config.raw())
     if problem:
         return f"内核配置里的 projects 写错了：{problem}。项目的活都不派。"
     if not reg:
@@ -538,7 +512,7 @@ def _line_said(k, p: Project) -> str:
 
 def _local_repo(k, p: Project) -> str:
     """不连 GitHub 时，项目的仓库是本机上的一个裸仓库：告诉决定方在哪，往里推、从里取。"""
-    if (_raw(k).get("github") or {}).get("kind") != "local":
+    if (k.config.raw().get("github") or {}).get("kind") != "local":
         return ""
     return f"；仓库在本机 {channel(k, p).git_remote()[0]}"
 
@@ -546,7 +520,7 @@ def _local_repo(k, p: Project) -> str:
 def status_line(k) -> str:
     """`sia status` 里的一行：登记了哪些项目；指向没登记项目的已批准工作项不派。没写 projects、也没有这种单就是空串。"""
     from kernel import desks, project_queues
-    reg, problem = registry(_raw(k))
+    reg, problem = registry(k.config.raw())
     blocked = []
     for n, rec in sorted(desks.sia(k).items.load().items(), key=lambda kv: int(kv[0])):
         name = (rec.get("lock") or {}).get("project")
@@ -635,7 +609,7 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
     """这个项目的 GitHub 通道。假 GitHub（测试）每个项目一份，放在内核存储里。
     Changes to its code and PRs ask GitHub first whether the repo is private (_PrivateRepo); writes on its issues are
     checked by the desk (desks._PrivateOnly)."""
-    gh = _raw(k).get("github") or {}
+    gh = k.config.raw().get("github") or {}
     if gh.get("kind") == "fake":
         return github_channel.Retrying(_PrivateRepo(github_channel.FakeGitHub(_dir(k, p.name) / "fake-github.json"),
                                                     p.repo))
@@ -1068,7 +1042,7 @@ def prepare(k, a: dict) -> bool:
         if kernel_flow.LABEL in (item.get("labels") or ()):
             a["project_refused"] = f"这张工作项同时标了 {kernel_flow.LABEL} 和 {LABEL_PREFIX}{name}，只能二选一"
             return True
-        reg, problem = registry(_raw(k))
+        reg, problem = registry(k.config.raw())
         p = reg.get(name)
         if problem or p is None:
             a["project_refused"] = not_dispatchable(k, item) or f"项目 {name} 没有登记"
@@ -1091,7 +1065,7 @@ def _programs(k, a: dict) -> set[str]:
     programs = set((a.get("programs") or {}).values())
     if programs:
         return programs
-    agent = _raw(k).get("agent") or {}
+    agent = k.config.raw().get("agent") or {}
     slots = agent.get("slots") if isinstance(agent.get("slots"), list) else []
     return {str(s[r]) for s in slots if isinstance(s, dict) for r in agents.ROLES if r in s} or {str(agent.get("adapter"))}
 
@@ -1157,9 +1131,12 @@ def _drive(k, a: dict, cfg, adapter, sv) -> tuple[int, str]:
             outcome = _checkout(k, a, sv)
             if outcome is not None:
                 return outcome
-        if k._stop_requested():  # 检出或交回期间叫停的（k._drive 一开始会把它清掉）
+        if k._stop_requested():  # 检出或交回期间叫停的（step.run_segment 一开始会把它清掉）
             return _pause(k, a, sv, runs.Paused.stopped())
-        code, text = k._drive(a, cfg, adapter)
+        end = step.run_segment(k, a, cfg, adapter)
+        # A work segment that succeeded is not the end of the Run: the line carries on and writes the ending.
+        code, text = step.close(k, a, end, more=end.status == "succeeded" and a.get("phase") == "work",
+                                next_steps=sv._next_steps)
         if not runs.is_succeeded(a):
             return code, text
         outcome = _after_review(k, a, sv)
@@ -1418,7 +1395,7 @@ def _checks(k, a: dict, cfg, sv, tree: Path, keep: dict | None = None) -> tuple[
     """在沙箱里对要合进去的那棵树跑登记的检查命令。和 SIA 自改的候选检查同一个做法（version_flow._verify）。"""
     import time
     from kernel import candidate_checks, workflow_host
-    timeout, problem = candidate_checks.timeout_from(workflow_host._raw_config(k))
+    timeout, problem = candidate_checks.timeout_from(k.config.raw())
     if problem:
         return "finished", problem
     k.catch_stop_signals()
@@ -1448,7 +1425,7 @@ def _title(a: dict) -> str:
 def _body(k, a: dict, p: Project) -> str:
     from kernel import desks
     item = desks.order_of(a) or {}
-    sia_repo = (a.get("order") or _raw(k).get("github") or {}).get("repo")
+    sia_repo = (a.get("order") or k.config.raw().get("github") or {}).get("repo")
     ref = f"{sia_repo}#{item['number']}" if sia_repo and item else (f"#{item['number']}（SIA 的工作项）" if item else "没有")
     programs = a.get("programs") or {}
     lines = [a.get("change_note") or "（把关方没有写变更说明）", "", "---", "",

@@ -13,7 +13,7 @@ import secrets
 import sys
 from pathlib import Path
 
-from kernel import launcher
+from kernel import calls, launcher, sandbox_run
 
 MARKER = "【标准小自改】"
 RUN_TIMEOUT_SECONDS = 30
@@ -38,11 +38,11 @@ def verify(kernel, a: dict) -> str:
     if not (impl / expect["file"]).is_file():
         return f"题目要新建的 {expect['file']} 没有出现在实现区里"
     # 新文件是候选版本写的代码，同样放进沙箱里运行。
-    inst = kernel._new_instance(a, launcher.ORCHESTRATOR)
+    inst = calls.new_instance(kernel, a, launcher.ORCHESTRATOR)
     boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
             "runpy.run_module(sys.argv[2], run_name='__main__')")
-    kind, stdout, code = kernel._run_process(
-        a, inst, [sys.executable, "-I", "-c", boot, str(impl), expect["module"]], None,
+    kind, stdout, code = sandbox_run.run(
+        kernel, a, inst, [sys.executable, "-I", "-c", boot, str(impl), expect["module"]], None,
         RUN_TIMEOUT_SECONDS, lambda: float(RUN_TIMEOUT_SECONDS))
     if kind != "finished":
         return f"运行新加的命令没有正常结束（{kind}）"

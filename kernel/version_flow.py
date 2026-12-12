@@ -36,7 +36,8 @@ from pathlib import Path
 import os
 import time
 
-from kernel import candidate_checks, filelock, kernel_flow, merge, ownership, projects, publish, runs, self_check, versions
+from kernel import (candidate_checks, filelock, kernel_flow, merge, ownership, projects, publish, runs, sandbox_run,
+                    self_check, step, versions)
 from kernel.records import attempt_text, brief
 
 # 一次尝试最多交回动手方几次（合并冲突、合并后的检查没过、碰了归内核的文件，#39 补充）；再不行就按失败收尾。
@@ -61,11 +62,11 @@ def store(kernel) -> versions.VersionStore:
 
 def prepare(kernel, a: dict, cfg) -> None:
     """新尝试开工前：确保版本库里有版本，再把当前运行版本复制成实现区。"""
-    from kernel import supervisor as sv
+    from kernel import workflow_host
     _recover_interrupted(kernel)
     publish.flush(kernel)  # 之前连不上 GitHub 没发出去的，开工前补发（发不出去不挡开工）
     st = store(kernel)
-    code_dir = cfg.sia_code_dir or sv.DEFAULT_SIA_CODE_DIR
+    code_dir = cfg.sia_code_dir or workflow_host.DEFAULT_SIA_CODE_DIR
     seed = st.bootstrap(lambda dest: ownership.build_seed(dest, code_dir))
     if seed:
         kernel.record.event("seed_version_stored", None, version=seed, change_note=versions.SEED_NOTE)
@@ -98,7 +99,10 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
     if a.get("kind") == kernel_flow.KIND:  # 改 Kernel 自己的 Run 走另一条路（ADR-0023）
         return kernel_flow.drive(kernel, a, cfg, adapter)
     if a.get("phase", "work") == "work":
-        code, text = kernel._drive(a, cfg, adapter)
+        end = step.run_segment(kernel, a, cfg, adapter)
+        # A work segment that succeeded is not the end of the Run: the line carries on and writes the ending.
+        code, text = step.close(kernel, a, end, more=end.status == "succeeded" and a.get("phase") == "work",
+                                next_steps=sv._next_steps)
         if not runs.is_pending(a) and not runs.is_succeeded(a) and a.get("published"):
             # 交回动手方重做的那一段没做成：这次尝试到此为止，它的 PR 关掉并写明原因。
             publish.closed(kernel, a, a["reason"])
@@ -192,7 +196,9 @@ def _land(kernel, a: dict, cfg, adapter, sv) -> tuple[int, str] | None:
         publish.note(kernel, a, "防砖化检查：没有做。这一版相对出发版本只动了研究记录（docs/research/），"
                                 "不会让 SIA 变砖。")
         return _install_in_turn(kernel, a, sv)
-    code, text = kernel._drive(a, cfg, adapter)
+    # The check segment is never the end of the Run: installing (or refusing) it writes the ending.
+    code, text = step.close(kernel, a, step.run_segment(kernel, a, cfg, adapter), more=True,
+                            next_steps=sv._next_steps)
     if runs.is_pending(a):
         return code, text  # 叫停或到上限：续做时接着做检查
     if not runs.is_succeeded(a):
@@ -247,7 +253,7 @@ def _landing_turn(kernel, a: dict, sv):
             kernel.runs.enter_running(a, in_line=True)
             kernel.record.event("landing_queued", a["id"], ahead=[e["attempt"] for e in line[:line.index(me)]])
             while line[0] != me and not kernel._stop_requested():
-                time.sleep(sv.POLL_SECONDS)
+                time.sleep(sandbox_run.POLL_SECONDS)
                 line = update()
             a.pop("in_line", None)
             if line[0] != me:
@@ -483,7 +489,7 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
     被叫停或到时长上限就停在这一段，返回给决定方看的报告（续做时重跑这一段）。"""
     candidate = store(kernel).candidates / a["id"] / "tree"
     from kernel import workflow_host
-    timeout, failure = candidate_checks.timeout_from(workflow_host._raw_config(kernel))
+    timeout, failure = candidate_checks.timeout_from(kernel.config.raw())
     failure = failure or candidate_checks.structure_problems(candidate)
     if not failure:
         kernel._clear_stop()  # 之前没人接的叫停不作用于这一次

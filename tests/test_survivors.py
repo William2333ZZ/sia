@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import launcher, supervisor, survivors
+from kernel import config, launcher, supervisor, survivors
 from kernel.limits import ConfigError
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
 
@@ -143,9 +143,10 @@ class WhereTheHomeIs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             home = Path(os.path.realpath(t))
             with mock.patch.object(launcher, "READ_DENY_ROOTS", ("/Users/nobody",)), \
-                    mock.patch.object(supervisor, "check_config", lambda f: (None, mock.Mock(programs=set()))):
+                    mock.patch.object(config, "check", lambda f: (None, mock.Mock(programs=set()))):
                 with self.assertRaisesRegex(ConfigError, "主目录"):
-                    supervisor.Kernel(home)._config()
+                    k = supervisor.Kernel(home)
+                    k.config.startable(k)
 
     def test_every_place_sia_is_really_used_is_fine(self):
         for home in ("/Users/x/SIA/sia-home", "/Volumes/d/home", "/private/var/folders/a/b/T/sia"):

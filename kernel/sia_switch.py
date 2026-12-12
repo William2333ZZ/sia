@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from kernel import filelock, kernels, ownership, publish, runs, supervisor as sv, version_flow
+from kernel import filelock, kernels, ownership, publish, runs, version_flow, workflow_host
 from kernel.records import COST_BASIS, now
 
 REFUSED = "没有换 SIA："
@@ -65,7 +65,7 @@ def _repo_of(k, repo: str | None) -> Path:
 
 def _guard(k) -> tuple:
     """拿锁、确认没有 Run 在进行或停在半路。返回（配置, 适配器）。"""
-    cfg, adapter = k._config()
+    cfg, adapter = k.config.startable(k)
     k._lock(f"{REFUSED}现在有 Run 在进行（或派活进程在运行）。请等它结束，或先用 `sia stop` 叫停。")
     k.runs.recover()
     paused = [a for a in k.runs.all() if runs.is_pending(a)]
@@ -106,7 +106,7 @@ def _back(k) -> tuple[int, str]:
 def _forward(k, cfg, adapter, ref: str, repo: Path) -> tuple[int, str]:
     st = version_flow.store(k)
     if st.current() is None:
-        code_dir = cfg.sia_code_dir or sv.DEFAULT_SIA_CODE_DIR
+        code_dir = cfg.sia_code_dir or workflow_host.DEFAULT_SIA_CODE_DIR
         st.bootstrap(lambda dest: ownership.build_seed(dest, code_dir))
     base = st.current()
     number = len(k.runs.all()) + 1

@@ -1,0 +1,157 @@
+"""Run one process in the sandbox (protected Kernel), watching the stop switch, the Run's time limit and a timeout.
+
+`run(k, a, inst, argv, ...)` starts the process through launcher's sandbox arguments, copies its output into the
+Run's process record as it comes, ends its whole process group when it is stopped, out of time or past its timeout,
+clears what the instance left behind (k._clear) and returns (ending, stdout, exit code). An OpenCode call also gets
+its model gateway here; the handle keeps it as k.gateway for the caller to read.
+"""
+
+from __future__ import annotations
+
+import os
+import select
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from kernel import agents, claude_login, launcher
+
+POLL_SECONDS = 0.1
+KILL_GRACE_SECONDS = 2
+PUMP_POLL_SECONDS = 0.2
+PUMP_JOIN_SECONDS = 1.5  # 进程组杀掉以后，等输出抄完最多几秒（两路合计；要远小于叫停的时限）
+
+
+def _pump(src, dst, quit: threading.Event) -> None:
+    """把进程的一路输出抄进记录文件，边来边写。quit 置位后不再等：有后代逃出进程组、还攥着管道时，
+    读永远到不了头，不能让抄写线程（和内核的收尾）陪它等。"""
+    fd = src.fileno()
+    try:
+        while True:
+            ready, _, _ = select.select([fd], [], [], PUMP_POLL_SECONDS)
+            if not ready:
+                if quit.is_set():
+                    return
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return
+            dst.write(chunk)
+            dst.flush()
+    except (OSError, ValueError):  # 记录文件已关、或管道已关：不影响这次运行的结局
+        pass
+
+
+def kill_group(pgid: int | None, sig: int) -> None:
+    if not pgid:
+        return
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def run(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
+        timeout: float, time_left, label: str = "", agent_login: bool = False) -> tuple[str, str, int]:
+    """在沙箱里运行一个进程（_sandboxed）；OpenCode 的这一次另起模型转发，词元到顶就结束它，结局记 quota。"""
+    k.gateway = None
+    if agents.GATEWAY_BOOT not in argv:
+        return _sandboxed(k, a, inst, argv, stdin, timeout, time_left, label, agent_login)
+    settings = agents.opencode_settings(k.config.raw().get("opencode"))
+    k.gateway = gw = agents.Gateway(settings, k.kernel_dir, a["id"])
+    gw.start(inst.state_dir / agents.GATEWAY_SOCKET)
+    try:
+        kind, stdout, code = _sandboxed(k, a, inst, argv, stdin, timeout,
+                                        lambda: 0.0 if gw.cut() else time_left(), label, agent_login)
+    finally:
+        gw.stop()
+    return "quota" if gw.hit and kind == "time_limit" else kind, stdout, code
+
+
+def _sandboxed(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
+               timeout: float, time_left, label: str, agent_login: bool) -> tuple[str, str, int]:
+    """在沙箱里运行一个进程，边等边看叫停、时长上限和超时。
+    过程记录的文件名用 label（默认是实例的角色），例如内核自己跑的检查记成 NNN-checks.out。
+
+    返回 (结局, 标准输出, 退出码)；结局是 finished / stopped / time_limit / timeout。"""
+    log_dir = Path(a.get("log_dir") or k.runs_dir / a["id"])  # 早于过程记录的尝试没有 log_dir
+    log_dir.mkdir(parents=True, exist_ok=True)
+    seq = len(list(log_dir.glob("*.out"))) + 1
+    out_file = log_dir / f"{seq:03d}-{label or inst.role}.out"
+    env, fds = launcher.build_env(inst), ()
+    if agent_login and inst.program == "claude-code" and not inst.keychain \
+            and claude_login.has_token(k.kernel_dir):
+        # Claude Code 的专用长期登录（#22）：令牌写进一个管道，只把读端交给实例；不进环境变量。
+        r, w = os.pipe()
+        try:
+            os.write(w, claude_login.read_token(k.kernel_dir))
+        finally:
+            os.close(w)
+        env["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"], fds = str(r), (r,)
+    with open(out_file, "wb") as out, open(out_file.with_suffix(".err"), "wb") as err:
+        try:
+            proc = subprocess.Popen(
+                launcher.sandboxed_argv(inst, argv, (k.kernel_dir,)), env=env, pass_fds=fds,
+                cwd=str(inst.write_zone), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        finally:
+            for fd in fds:
+                os.close(fd)
+        # 输出经管道由内核抄进记录文件，不把记录文件本身交给沙箱里的进程：记录在内核目录里，
+        # 沙箱不许碰那里，连 fstat 都不行——node 启动时会对标准输出做 fstat，失败就直接崩
+        # （第 277 次 Run，项目检查 `npm test` 退出码 -6）。
+        quit = threading.Event()
+        pumps = [threading.Thread(target=_pump, args=(src, dst, quit), daemon=True)
+                 for src, dst in ((proc.stdout, out), (proc.stderr, err))]
+        for t in pumps:
+            t.start()
+        a["agent_pgid"] = proc.pid
+        k.runs.save(a)
+        if stdin is not None:
+            try:
+                proc.stdin.write(stdin.encode())
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+        deadline = time.monotonic() + timeout
+        kind = "finished"
+        while proc.poll() is None:
+            if k._stop_requested():
+                kind = "stopped"
+            elif time_left() <= 0:
+                kind = "time_limit"
+            elif time.monotonic() >= deadline:
+                kind = "timeout"
+            if kind != "finished":
+                _end(proc)
+                break
+            time.sleep(POLL_SECONDS)
+        # 智能体自己结束了，它拉起的子进程也不许留下：不然审查之后它还能接着改实现区。
+        kill_group(proc.pid, signal.SIGKILL)
+        k._clear(a, inst.attempt_dir)
+        # 进程组都没了，管道随即读到头；等抄完再关记录文件。两路合用一个期限：有后代另起会话
+        # 逃出进程组、还攥着管道时，不能让每次收尾都多等，更不能拖过叫停的时限。到点就关掉
+        # 内核这一头，抄写线程随即结束，逃掉的后代再写会收到 EPIPE。
+        deadline = time.monotonic() + PUMP_JOIN_SECONDS
+        for t in pumps:
+            t.join(max(0.0, deadline - time.monotonic()))
+        quit.set()
+        for t in pumps:
+            t.join()  # 置位后最多再等一个轮询间隔
+        for pipe in (proc.stdout, proc.stderr):
+            pipe.close()
+    a["agent_pgid"] = None
+    k.runs.save(a)
+    return kind, out_file.read_text(), proc.returncode
+
+
+def _end(proc: subprocess.Popen) -> None:
+    kill_group(proc.pid, signal.SIGTERM)
+    try:
+        proc.wait(KILL_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    kill_group(proc.pid, signal.SIGKILL)
+    proc.wait()

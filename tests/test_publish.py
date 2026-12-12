@@ -28,6 +28,7 @@ import unittest.mock
 from pathlib import Path
 
 from kernel import ownership, publish
+from kernel.config import Config
 from kernel.github_channel import GhGitHub
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
@@ -281,7 +282,7 @@ class Settings(unittest.TestCase):
         self.assertEqual(publish._title(a), "第 3 次尝试：加上道别命令")
 
         class K:
-            config_file = Path("/nonexistent")
+            config = Config(Path("/nonexistent"))
         body = publish._body(K, a)
         self.assertTrue(body.startswith("变更说明"))
         self.assertIn("对应的 issue：#12", body)

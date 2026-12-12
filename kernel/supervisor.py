@@ -31,101 +31,28 @@
 from __future__ import annotations
 
 import fcntl
-import json
 import os
-import select
-import shutil
 import signal
-import subprocess
-import sys
-import threading
-import dataclasses
 import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, claude_login, login_check, decision, desks, filelock, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
-from kernel import keeper, picking, resuming, runs, survivors
+from kernel import agents, claude_login, config, login_check, desks, gates, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
+from kernel import keeper, picking, resuming, runs, sandbox_run, survivors
 from kernel.records import now as records_now
-from kernel.records import (OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
-                            summary_text)
+from kernel.records import Record, attempt_text, duration, summary_text
 
-REPO = Path(__file__).resolve().parent.parent
-# 种子的 SIA 可改部分。版本库还是空的时候，内核把它存成第 1 版（kernel/version_flow.py）；
-# 之后编排方案一律从版本库里的当前运行版本（防砖化检查时是候选版本）运行。
-DEFAULT_SIA_CODE_DIR = REPO / "sia"
-
-ORCHESTRATOR_TIMEOUT_SECONDS = 60
-POLL_SECONDS = 0.1
-KILL_GRACE_SECONDS = 2
-PUMP_POLL_SECONDS = 0.2
-PUMP_JOIN_SECONDS = 1.5  # 进程组杀掉以后，等输出抄完最多几秒（两路合计；要远小于叫停的时限）
 STOP_ACK_SECONDS = 8  # 叫停命令等总控确认的时间；加上结束进程的宽限，总共不超过 10 秒
 
 # 派活进程收到 SIGTERM 时写进叫停开关的内容（别的叫停写 Run 编号或 "all"）：这样停下的 Run 记成 stop_kind "service"（ADR-0033）。
 SERVICE_STOP = "SIGTERM"
 
 
-def _pump(src, dst, quit: threading.Event) -> None:
-    """把进程的一路输出抄进记录文件，边来边写。quit 置位后不再等：有后代逃出进程组、还攥着管道时，
-    读永远到不了头，不能让抄写线程（和内核的收尾）陪它等。"""
-    fd = src.fileno()
-    try:
-        while True:
-            ready, _, _ = select.select([fd], [], [], PUMP_POLL_SECONDS)
-            if not ready:
-                if quit.is_set():
-                    return
-                continue
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                return
-            dst.write(chunk)
-            dst.flush()
-    except (OSError, ValueError):  # 记录文件已关、或管道已关：不影响这次运行的结局
-        pass
-
-
-def _kill_group(pgid: int | None, sig: int) -> None:
-    if not pgid:
-        return
-    try:
-        os.killpg(pgid, sig)
-    except (ProcessLookupError, PermissionError):
-        pass
-
-
-def _with_answers(a: dict, prompt: str) -> str:
-    """决定方在这次 Run 里的答复，附在之后给动手方和把关方的每一份材料后面（原文），两方看到的是同一份。
-    防砖化检查做题时不附（那是另一道题）。把答复交回提问的那一方的那一次本身就是答复，不重复附。"""
-    answers = a.get("answers") or []
-    if not answers or a.get("phase", "work") != "work" or prompt.startswith("决定方的回答："):
-        return prompt
-    lines = ["", "", "【内核附上：决定方在这次 Run 里的答复（原文，动手方和把关方看到的是同一份；以此为准）】"]
-    for i, x in enumerate(answers, 1):
-        who = "动手方" if x.get("role") == "implementer" else "把关方"
-        lines.append(f"{i}. {who}问：{x['question']}")
-        lines.append(f"   决定方答：{x['answer']}")
-    return prompt + "\n".join(lines)
-
-
-def check_config(f: Path) -> tuple[limits.KernelConfig, agents.Adapter]:
-    """读一份内核配置、查它写得对不对；不对就抛 ConfigError。"""
-    cfg = limits.load(f)
-    team = agents.from_config(cfg.agent)
-    seats.check(cfg, team)
-    return cfg, team
-
-
 class Kernel:
     def __init__(self, home: Path) -> None:
         self.home = Path(os.path.realpath(home))
         self.kernel_dir = self.home / "kernel"
-        self.real_config = self.kernel_dir / "config.json"
-        # 派活进程正在用的那一份配置（最近一次查得过的），派活期间一直放在这里（kernel/parallel.py 的 InUse）。
-        # follow_last_good：派活进程和它起的进程读配置时，真的那份这会儿是坏的就读这一份（config_file）。
-        self.follow_last_good, self._real_seen = False, (None, True)
-        self.last_good_config = self.kernel_dir / "state" / "config-in-use.json"
+        self.config = config.Config(self.kernel_dir)
         self.state_dir = runs.state_dir(self.kernel_dir)
         self.stop_switch = self.kernel_dir / "state" / "stop"
         self.runs_dir = self.kernel_dir / "runs"
@@ -141,7 +68,7 @@ class Kernel:
             self.stop_switch.unlink(missing_ok=True)
 
     def _kill_run(self, a: dict) -> None:
-        _kill_group(a.get("agent_pgid"), signal.SIGKILL)
+        sandbox_run.kill_group(a.get("agent_pgid"), signal.SIGKILL)
         if a.get("workspace"):
             self._clear(a, Path(a["workspace"]))
 
@@ -152,52 +79,6 @@ class Kernel:
             self.record.event("survivors_killed", a["id"], killed=killed, left=left)
         if left:
             a["survivors_left"] = f"有 {left} 个智能体留下的进程结束不掉，它们还可能在改实现区，这次 Run 按失败收尾。"
-
-    def _config(self) -> tuple[limits.KernelConfig, agents.Adapter]:
-        cfg, team = check_config(self.config_file)
-        if why := survivors.blind(self.home):
-            raise limits.ConfigError(why)
-        launcher.use_models(launcher.checked_models(workflow_host._raw_config(self).get("models")))
-        launcher.use_program_env(launcher.checked_program_env(workflow_host._raw_config(self).get("program_env")))
-        if launcher.SYSTEM == "linux":
-            launcher.require_bwrap()
-            self.sandbox_read  # 写得不对在开工前就说
-            other = sorted(p for p in team.programs if p not in launcher.LINUX_PROGRAMS)
-            if other:
-                raise limits.ConfigError("SIA 没有启动：在 Linux 上还不能用 "
-                                         + "、".join(agents.plain(p) for p in other) + " 这样的程序。")
-        if "opencode" in team.programs:
-            if why := agents.opencode_problem(team.adapters["opencode"].settings, self.sandbox_read, self.home):
-                raise limits.ConfigError(f"SIA 没有启动：{why}。")
-        if team.programs & {"claude-code", "codex", "opencode"}:
-            launcher.verify_plugin_copies()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
-        if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
-            raise limits.ConfigError(
-                "SIA 没有开始：内核配置里用到了 Codex，但 SIA 专用的 Codex 登录还没有做。请在终端运行一次：\n"
-                f"  {launcher.codex_login_command(self.codex_login_dir)}\n"
-                "它会打开浏览器，用 ChatGPT 账号登录；登录完再运行 SIA。")
-        return cfg, team
-
-    @property
-    def config_file(self) -> Path:
-        """现在读哪一份配置：每次读都现判，坏了读最近一次好的，改好了马上又读真的。只是命令行的一条命令总读真的。"""
-        if not self.follow_last_good or self._real_ok() or not self.last_good_config.is_file():
-            return self.real_config
-        return self.last_good_config
-
-    def _real_ok(self) -> bool:
-        try:
-            st = self.real_config.stat()
-            stamp = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return False
-        if self._real_seen[0] != stamp:
-            try:
-                check_config(self.real_config)
-                self._real_seen = (stamp, True)
-            except Exception:  # noqa: BLE001 —— 写成什么样都只算坏的
-                self._real_seen = (stamp, False)
-        return self._real_seen[1]
 
     @property
     def keychain(self) -> bool:
@@ -211,7 +92,7 @@ class Kernel:
         """内核配置 sandbox_read：Linux 的实例另外读得到的目录（launcher.checked_read）。macOS 上不用。"""
         if launcher.SYSTEM != "linux":
             return ()
-        return launcher.checked_read(workflow_host._raw_config(self).get("sandbox_read"), self.home)
+        return launcher.checked_read(self.config.raw().get("sandbox_read"), self.home)
 
     @property
     def codex_login_dir(self) -> Path:
@@ -220,102 +101,15 @@ class Kernel:
 
     # ---------------------------------------------------------------- 两种智能体程序（#95）
 
-    EXHAUSTED_HOURS = 1  # 一家的套餐额度用完后，多久内新的尝试改用另一家（到点再试，还不行就再记一次）
-
-    def _exhausted(self) -> set[str]:
-        return set(self._exhausted_until())
-
-    def _exhausted_until(self) -> dict[str, float]:
-        """套餐撞限、还没到恢复时间的程序：{适配名: 什么时候恢复}（ADR-0021 的第二道闸）。"""
-        now_ = time.time()
-        return {name: v["until"] for name, v in self._exhausted_marks().items()
-                if isinstance(v, dict) and isinstance(v.get("until"), (int, float)) and v["until"] > now_}
-
-    def _paused_programs(self) -> set[str]:
-        """派活闸挡着的程序（撞限的、连续没做成的）：新 Run 不排给它们的工位。"""
-        from kernel import gates
-        try:
-            n = limits.load(self.config_file).pause_after_failures
-        except limits.ConfigError:
-            n = gates.DEFAULT_PAUSE_AFTER_FAILURES
-        return self._exhausted() | set(gates.failure_streak(self, n))
-
-    def _exhausted_marks(self) -> dict:
-        try:
-            return json.loads((self.state_dir.parent / "programs.json").read_text())
-        except (OSError, ValueError):
-            return {}
-
-    def _mark_exhausted(self, program: str, a: dict, text: str, until: float | None = None) -> None:
-        with filelock.rewriting(self.state_dir.parent / "programs.json", self._exhausted_marks) as data:
-            data[program] = {"until": until or time.time() + self.EXHAUSTED_HOURS * 3600, "attempt": a["id"]}
-        self.record.event("program_exhausted", a["id"], program=program, output=brief(text, 300))
-
-    def _plan_gate(self, a: dict, team, role: str, cfg: limits.KernelConfig):
-        """调用前的核对（#38、ADR-0021）：返回 None 表示可以调用；否则（"wait" 或 "limit", 原因, 什么时候能接着, 程序）。
-        wait：这一家刚报过额度用完、还没到恢复时间，调用也只会马上失败，等它恢复；
-        limit：这次尝试调用这一家的次数到了每次尝试的上限，要决定方调高。套餐读数不参与判断。"""
-        if not isinstance(team, agents.Team):
-            team = agents.Team.single(team)
-        self._programs(a, team)
-        try:
-            name = team.adapter_for(a, role).name
-        except limits.ConfigError:
-            return None
-        program = plan_usage.program_of(name)
-        until = self._exhausted_until().get(name)
-        if until:
-            return ("wait", f"{agents.plain(name)} 刚报过套餐额度用完（或被限速），约 {plan_usage.when(until).strip()}恢复。",
-                    until, program)
-        if name == "opencode":
-            cap, why = agents.token_gate(team.adapters[name].settings, self.kernel_dir, a["id"])
-            if cap:
-                return ("wait", why, agents.tomorrow(), program) if cap == "per_day" else ("limit", why, None, program)
-        limit = self._live(cfg).plan_limits or plan_usage.load_limits({})
-        why = plan_usage.attempt_block(a, program, limit[program]) if program in limit else ""
-        return ("limit", why, None, program) if why else None
-
-    def _live(self, cfg: limits.KernelConfig) -> limits.KernelConfig:
-        """当前的内核配置：决定方运行中改了上限，正在做的 Run 下一次核对就按新的算（读不了就用开工时的）。"""
-        try:
-            stamp = self.config_file.stat().st_mtime_ns
-        except OSError:
-            return cfg
-        cached = getattr(self, "_live_cache", None)
-        if cached and cached[0] == stamp:
-            return cached[1]
-        try:
-            fresh = limits.load(self.config_file)
-        except limits.ConfigError:
-            fresh = cfg
-        self._live_cache = (stamp, fresh)
-        return fresh
-
-    def _needs_a_seat(self, a: dict, cfg: limits.KernelConfig) -> bool:
-        """派活进程起的 Run，开工时还没按席位派，现在改成按席位派了（ADR-0027）：不自己抢，停下来等派活进程给。"""
-        if not self.worker or "programs" in a:
-            return False
-        try:
-            return agents.from_config(self._live(cfg).agent).assigned
-        except limits.ConfigError:
-            return False
-
     def _programs(self, a: dict, team) -> None:
         """新尝试第一次调用智能体前，定下它的工位和每个角色用的程序。"""
         if "programs" in a:
             return
         busy = {o["slot"] for o in self.runs.all() if o["id"] != a["id"] and runs.is_running(o)
                 and "slot" in o}
-        notes = team.assign(a, busy, self._paused_programs())
+        notes = team.assign(a, busy, gates.paused_programs(self))
         self.runs.save(a)
         self.record.event("programs_assigned", a["id"], slot=a["slot"], programs=a["programs"], notes=notes)
-
-    def _reserve(self, a: dict, money_left) -> Decimal:
-        """算出这次调用的预算（每次尝试的兜底美元上限还剩多少）并记下。"""
-        budget = money_left()
-        a["reserved_usd"] = str(max(budget, Decimal("0")))
-        self.runs.save(a)
-        return budget
 
     def _total_spent(self) -> Decimal:
         return sum((Decimal(a["spent_usd"]) for a in self.runs.all()), Decimal("0"))
@@ -333,7 +127,7 @@ class Kernel:
 
     def run(self, request: str) -> tuple[int, str]:
         try:
-            cfg, adapter = self._config()
+            cfg, adapter = self.config.startable(self)
             self._lock()
             self._preflight(cfg)
         except (limits.ConfigError, runs.Refused) as e:
@@ -344,7 +138,7 @@ class Kernel:
     def serve(self, until_idle: bool = False) -> tuple[int, str]:
         """持续运行：按依赖关系一项接一项做决定方批准的工作，没有可做的就停下报告（任务单 #14）。"""
         try:
-            parallel = limits.load(self.config_file).parallel_attempts
+            parallel = self.config.checked().parallel_attempts
         except limits.ConfigError:
             parallel = 1  # 配置有问题时照旧走下面，由它用大白话拒绝
         if parallel > 1:
@@ -424,7 +218,7 @@ class Kernel:
     def order(self, action: str, project: str | None, title: str, body_file: str | None) -> tuple[int, str]:
         """决定方的 `sia order add / list`：本地队列（github.kind 是 local）开单、看单。开出来的没有批准（ADR-0030）。"""
         from kernel import projects
-        raw = workflow_host._raw_config(self)
+        raw = self.config.raw()
         if (raw.get("github") or {}).get("kind") != "local":
             return runs.EXIT_REFUSED, "这个 SIA 的单在 GitHub 上，请去那里开、去那里看；`sia order` 只给本地队列用。"
         try:
@@ -521,7 +315,7 @@ class Kernel:
     def reply(self, number: int, kind: str, text: str) -> tuple[int, str]:
         """决定方回答一个问题（kind="answer"），或批准 / 不批准一个请求（"accept" / "reject"）。"""
         try:
-            if limits.load(self.config_file).parallel_attempts == 1:
+            if self.config.checked().parallel_attempts == 1:
                 # 并行时不拿运行锁：别的尝试照常在跑，答复只改决定方的待办（自带互斥）。
                 self._lock(busy="没有记下：SIA 正在运行。请等它停下再回答。")
             dm = workflow_host.decision_maker(self)
@@ -554,7 +348,7 @@ class Kernel:
             if runs.is_pending(a):
                 raise runs.Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试停在半路，"
                               "请先用 `sia resume` 续做，或用 `sia abandon` 放弃。")
-        ok, why, _ = login_check.gate(self, self._config()[1])  # 开工前的登录自检（#22）
+        ok, why, _ = login_check.gate(self, self.config.startable(self)[1])  # 开工前的登录自检（#22）
         if not ok:
             raise runs.Refused(why)
 
@@ -563,7 +357,7 @@ class Kernel:
 
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
-            cfg, adapter = self._config()
+            cfg, adapter = self.config.startable(self)
             try:
                 self._lock()
             except runs.Refused:
@@ -624,7 +418,7 @@ class Kernel:
             running = [self.runs.get(a["id"]) for a in running]
             if all(not runs.is_running(a) for a in running):
                 return runs.EXIT_OK, "\n\n".join(attempt_text(a) for a in running)
-            time.sleep(POLL_SECONDS)
+            time.sleep(sandbox_run.POLL_SECONDS)
         # 总控没有按时回应：内核直接结束智能体进程组，并按叫停收尾。
         for a in running:
             if not runs.is_running(a):
@@ -644,7 +438,7 @@ class Kernel:
         """没有正在进行的尝试时，叫停的是常驻等新工作的派活进程（并行时，#39）。"""
         nothing = "现在没有正在进行的尝试，不需要叫停。"
         try:
-            parallel = limits.load(self.config_file).parallel_attempts
+            parallel = self.config.checked().parallel_attempts
         except limits.ConfigError:
             return runs.EXIT_REFUSED, nothing
         if parallel <= 1 or not self._run_lock_held():
@@ -656,7 +450,7 @@ class Kernel:
         while time.monotonic() < deadline:
             if not self._run_lock_held():
                 return runs.EXIT_OK, "SIA 已停下：等新工作的 `sia serve` 已经退出。"
-            time.sleep(POLL_SECONDS)
+            time.sleep(sandbox_run.POLL_SECONDS)
         return runs.EXIT_REFUSED, "已经叫停，但等新工作的 `sia serve` 没有按时退出；请在它的终端里按 Ctrl-C。"
 
     def _run_lock_held(self) -> bool:
@@ -687,7 +481,7 @@ class Kernel:
         plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
         head = "\n".join(x for x in (queue, self._gates_text(), *(workflow_host.todo_text(d) for d in desks.every(self)), plan,
                                      candidate_checks.remote_status(self),
-                                     agents.token_status(self.kernel_dir, workflow_host._raw_config(self))) if x)
+                                     agents.token_status(self.kernel_dir, self.config.raw())) if x)
         if head:
             text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # 放在开头的总数后面
         unpublished = publish.pending_text(self)
@@ -696,7 +490,7 @@ class Kernel:
     def _config_text(self) -> str:
         """内核配置现在是坏的就说一句。"""
         try:
-            check_config(self.config_file)
+            config.check(self.config.file)
         except limits.ConfigError as e:
             why = str(e).removeprefix("SIA 没有启动：")
             return (f"内核配置现在有错：{why}正在运行的 SIA 沿用改之前的配置；停下之后，改好才能再启动。"
@@ -705,18 +499,16 @@ class Kernel:
 
     def _gates_text(self) -> str:
         """派活闸（ADR-0021）现在挡着谁，以及旧配置里已经不用的项。"""
-        from kernel import gates
         try:
-            cfg = limits.load(self.config_file)
+            cfg = self.config.checked()
         except limits.ConfigError:
             return ""
-        return "\n".join(x for x in (gates.status_lines(self, cfg), *cfg.retired) if x)
+        return "\n".join(x for x in (gates.status_lines(self, cfg, picking.gate(self)), *cfg.retired) if x)
 
     def unpause(self) -> tuple[int, str]:
         """决定方的 `sia unpause`：连续没做成而暂停的程序恢复派活（从现在起重新数）。撞限的到时自动恢复，不用它。"""
-        from kernel import gates
         try:
-            cfg = limits.load(self.config_file)
+            cfg = self.config.checked()
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
         held = sorted(gates.failure_streak(self, cfg.pause_after_failures))
@@ -737,7 +529,7 @@ class Kernel:
     def _queue_text(self, attempts: list[dict]) -> str:
         """并行时（#39）：几个工位在忙，已批准、还没有工位接走的工作项排着几项。并行数为 1 时不写。"""
         try:
-            cfg = limits.load(self.config_file)
+            cfg = self.config.checked()
         except limits.ConfigError:
             return ""
         parallel = cfg.parallel_attempts
@@ -758,7 +550,7 @@ class Kernel:
         line = f"工位：{busy} 个在忙，共 {parallel} 个。"
         from kernel import projects
         try:
-            line += seats.status_line(agents.from_config(cfg.agent), projects.registry(workflow_host._raw_config(self))[0])
+            line += seats.status_line(agents.from_config(cfg.agent), projects.registry(self.config.raw())[0])
         except limits.ConfigError:
             pass
         if queued:
@@ -800,504 +592,14 @@ class Kernel:
         except OSError:
             return False
 
-    def _drive(self, a: dict, cfg: limits.KernelConfig, adapter) -> tuple[int, str]:
-        self._clear_stop()  # 之前没人接的叫停不作用于这一次
-        workflow_host.ensure_workspace(self, a)  # 记下实现区的基线（审查副本与"完成"核对都以它为起点）
-        self.catch_stop_signals()
-        self.runs.enter_running(a)  # 从这里起由这个进程推进
-        self.record.write_summary(self.runs.all())
-        lim = cfg.limits
-        segment_start = time.monotonic()
-        base_active = a["active_seconds"]
-
-        def active() -> float:
-            return base_active + (time.monotonic() - segment_start)
-
-        def time_left() -> float:
-            return float(self._live(cfg).limits.per_attempt_seconds) - active()
-
-        def money_left() -> Decimal:
-            # 每次核对都读当前配置：决定方运行中调高了，正在做的也立刻按新的算（ADR-0021）。
-            return self._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"])
-
-        end: runs.Paused | runs.Finished
-        while True:
-            if self._stop_requested():
-                end = runs.Paused.stopped()
-                break
-            if a.get("survivors_left"):
-                end = runs.Finished.failed(a["survivors_left"])
-                break
-            dup = workflow_host.duplicate_of(self, a)
-            if dup:  # 重复派的（例如换内核接管时漏看了）：发现就收掉，不碰这张工作项的批准
-                self.record.event("duplicate_closed", a["id"], other=dup["id"],
-                                  **desks.of_run(self, a).ref(desks.where(a)[1]))
-                end = runs.Finished.abandoned(f"{desks.show(a)} 已经有第 {dup['number']} 次 Run 在做，"
-                                              "这次是重复派的，内核已收掉；那一次照常做。")
-                break
-            if time_left() <= 0:
-                end = runs.Paused.limit_reached(self._time_reason(self._live(cfg).limits))
-                break
-            try:
-                # 提问通道：回答交回同一会话，不问编排方案；等决定方批准的内核操作原样重做。
-                resumed = workflow_host.pending_resume(self, a)
-            except decision.Waiting as e:
-                end = runs.Paused.waiting(str(e))
-                break
-            if resumed and "kernel" in resumed:
-                step, err = resumed, ""
-            else:
-                step, err = ({"next": resumed}, "") if resumed else self._ask_orchestrator(a, cfg, time_left)
-            if err == "stopped":
-                end = runs.Paused.stopped()
-                break
-            if err == "time_limit":
-                end = runs.Paused.limit_reached(self._time_reason(self._live(cfg).limits))
-                break
-            if err:
-                end = runs.Finished.failed(f"SIA 的编排方案出了问题：{err}")
-                break
-            if "done" in step:
-                ok = bool(step["done"].get("ok"))
-                summary = brief(step["done"].get("summary", ""), 500)
-                end = runs.Finished.succeeded(summary) if ok else runs.Finished.failed(summary)
-                gate = (a.get("survivors_left") or workflow_host.done_gate(self, a)) if ok else ""  # 底线：有改动就必须审查通过
-                if gate:
-                    end = runs.Finished.failed(gate)
-                    self.record.event("done_refused", a["id"], reason=gate)
-                break
-            if "kernel" in step:
-                try:
-                    _ctx(a)["history"].append(workflow_host.kernel_op(self, a, step["kernel"]))
-                except decision.Waiting as e:  # 要等决定方批准：这一步记下，答完续做时原样重做
-                    end = runs.Paused.waiting(str(e))
-                    break
-                finally:
-                    self.runs.save(a)
-                continue
-            budget = self._reserve(a, money_left)
-            if budget <= 0 and self._stop_requested():
-                end = runs.Paused.stopped()
-                break
-            if budget <= 0:
-                end = runs.Paused.limit_reached(self._money_reason(a, lim))
-                break
-            role, prompt = step["next"]["role"], step["next"]["prompt"]
-            try:
-                refusal = workflow_host.check_before_call(self, a, step["next"])
-            except limits.ConfigError as e:  # GitHub 重试几次仍连不上：停在这里，续做时重来这一步（#39）
-                self.record.event("github_unavailable", a["id"], error=brief(str(e), 300))
-                # GitHub 又答话了，派活进程自己接着做（ADR-0033）
-                end = runs.Paused.for_github(f"GitHub 暂时连不上，内核核对工作项时重试了几次都没成功（{brief(str(e), 200)}）。"
-                                             "现场保留，网络好了正在运行的 SIA 会自己接着做；没有在运行的话用 `sia resume`。")
-                break
-            if refusal:
-                end = runs.Finished.failed(refusal)
-                break
-            if self._needs_a_seat(a, cfg):
-                end = runs.Paused.for_seat()
-                break
-            gate = self._plan_gate(a, adapter, role, cfg)  # 按套餐设的上限（#38）：到了就不调用
-            if gate:
-                kind_, why, until, pprog = gate
-                self.record.event("plan_limit_reached", a["id"], program=pprog, limit=kind_, reason=why)
-                if kind_ == "wait":  # 窗口到了上限：停下等重置，到点接着做（不算失败、批准保留）
-                    end = runs.Paused.for_plan(pprog, until, f"{why}这不是这次工作做错了：内核停下等额度重置，现场和批准都保留；"
-                                                             "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。")
-                else:
-                    end = runs.Paused.limit_reached(f"{why}内核已停下，现场保留。要接着做，先调高内核配置里的"
-                                                    f"{'这个上限' if 'opencode.limits' in why else ' plan_limits'}，再用 `sia resume`。")
-                break
-            resume = step["next"].get("_resume")
-            station = {"station": step["next"]["station"]} if "station" in step["next"] else {}
-            ending, result, seconds, inst_dir = self._call_agent(a, adapter, role, prompt, budget, cfg,
-                                                                 time_left, resume, station)
-            # 结果行报的是整个会话的累计数，这一次的花费是与同一会话上一次的差额（#35）。
-            # 单次上限 budget 传的是这次尝试剩下的额度：续会话时 Claude Code 也只拿这一次的花费和它比（#35 实测）。
-            charge = agents.SessionLedger(a.setdefault("session_totals", {})).charge(
-                result, resume["session"] if resume else None)
-            cost = charge.cost_usd
-            a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
-            a["reserved_usd"] = "0"
-            program = (a.get("programs") or {}).get(role, "")
-            a["calls"].append({"role": role, "program": program, "outcome": ending, "cost_usd": str(cost),
-                               **({"usage": result.usage} if result.usage else {}),
-                               **({"tokens": result.tokens} if result.tokens else {}),
-                               **({"quota": result.quota} if result.quota else {}),
-                               "seconds": round(seconds, 2), "max_budget_usd": str(budget),
-                               "model": result.model or ((launcher.codex_model_for(role) if role in launcher.CODEX_MODELS else "")
-                                                         if program == "codex" else ""),
-                               "session": result.session_id,
-                               "session_total_usd": None if result.session_total_usd is None
-                               else str(result.session_total_usd),
-                               **({"cost_note": charge.note} if charge.note else {})})
-            if charge.note:
-                self.record.event("call_cost_uncertain", a["id"], role=role, session=result.session_id,
-                                  cost_usd=str(cost), note=charge.note)
-            if cost > budget:
-                # Claude Code 只在一轮结束时核对单次预算，子智能体在一轮之内花的钱可以超过它
-                # （#15 实测，ADR-0012）。内核照实记账，超出部分也算进上限，并单独记一条。
-                self.record.event("call_over_budget", a["id"], role=role, max_budget_usd=str(budget),
-                                  cost_usd=str(cost))
-            if ending not in ("stopped", "time_limit", "quota", "login"):
-                # 被叫停或被时长上限打断的调用只记账，不交给编排方案；续做时重做这一步。
-                entry = {"step": step["next"].get("step", ""), "role": role, "ok": ending == "ok",
-                         "output": result.output, "skill": workflow_host.skill_of(prompt) or step["next"].get("_skill", ""), **station}
-                entry.update(workflow_host.after_call(self, a, role, ending, result.session_id, inst_dir))
-                _ctx(a)["history"].append(entry)
-            self.runs.save(a)
-            self.record.event("call_finished", a["id"], role=role, outcome=ending,
-                              cost_usd=str(cost), seconds=round(seconds, 2),
-                              output=brief(result.output))
-            if ending == "stopped":
-                end = runs.Paused.stopped()
-                break
-            if ending == "time_limit":
-                end = runs.Paused.limit_reached(self._time_reason(self._live(cfg).limits))
-                break
-            if ending == "quota" and self.gateway and self.gateway.hit in ("per_call", "per_run"):
-                # 这一次、这个 Run 的词元上限（ADR-0030）：等多久都一样，也不该连累别的 Run，所以不算套餐用完。
-                end = runs.Paused.limit_reached(f"{self.gateway.hit_text}内核已停下，现场保留。要接着做，"
-                                                "先调高这个上限，再用 `sia resume`。")
-                break
-            if ending == "quota":
-                # 这一家的套餐额度用完了（#95、#38）：不算失败。停下等重置（读数里有重置时间就用它，没有就一小时后再试），
-                # 到点接着做；这期间新的工作先改用另一家。
-                after = (result.quota or {}).get("after") or {}
-                until = agents.tomorrow() if self.gateway and self.gateway.hit else \
-                    after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
-                self._mark_exhausted(program, a, result.output, until)
-                end = runs.Paused.for_plan(
-                    plan_usage.program_of(program), until,
-                    f"{_role(role)}用的 {agents.plain(program)} 套餐额度用完了（它说：{brief(result.output, 120)}）。"
-                    f"这不是这次工作做错了：内核停下等额度重置（约 {plan_usage.when(until).strip()}），现场和批准都保留；"
-                    "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。这期间不给它派新活，另一家照常。")
-                break
-            if ending == "login":  # 登录或凭据出问题（#22）：按叫停处理，可续做，不撤批准；停下派新活
-                login_check.mark_broken(self, program, a, result.output)
-                end = runs.Paused.for_login(
-                    f"{_role(role)}用的 {agents.plain(program)} 登录出了问题（它说：{brief(result.output, 160)}）。"
-                    "这不是这次工作做错了：内核按叫停处理，现场保留，批准也保留。"
-                    f"{login_check.what_to_do(self, program)}登录修好后，正在运行的 SIA 会自己接着做；"
-                    "没有在运行的话用 `sia resume`。")
-                break
-            if money_left() < 0:
-                end = runs.Paused.limit_reached(self._money_reason(a, lim))
-                break
-            if ending == "timeout":
-                end = runs.Finished.failed(f"{OUTCOME_PLAIN['timeout']}：{_role(role)}一次调用超过了单次超时"
-                                           f"（{duration(cfg.call_timeout_seconds)}）还没有结束，按失败处理。")
-                break
-            if ending == "error":
-                end = runs.Finished.failed(f"{_role(role)}报错，这次尝试按失败收尾。它最后说：{brief(result.output)}")
-                break
-        a["active_seconds"] = active()
-        # 干活一段成功、或防砖化检查一段做完：换版本流程还要接着处理，结束记录由它来写。
-        more = (a.get("phase") == "work" and end.status == "succeeded") or a.get("phase") == "check"
-        self.runs.end_segment(a, end, more=more)
-        self._clear_stop()
-        code = {"succeeded": runs.EXIT_OK, "failed": runs.EXIT_FAILED}.get(end.status, runs.EXIT_PAUSED)
-        return code, attempt_text(a) + "\n" + _next_steps(end.status)
-
     @staticmethod
     def _time_reason(lim) -> str:
         return (f"到了每次尝试的时长上限（{duration(float(lim.per_attempt_seconds))}），内核已停下所有智能体，"
                 "现场保留。")
 
-    @staticmethod
-    def _money_reason(a: dict, lim) -> str:
-        return ("到了每次尝试的花费上限（兜底用的，内核配置 per_attempt_usd，按公开价折算，你不按它付钱）。"
-                "内核已停下所有智能体，现场保留。要接着做，先调高 per_attempt_usd，再用 `sia resume`。")
-
     # ------------------------------------------------------------ 进程
 
-    def _new_instance(self, a: dict, role: str, program: str = "claude-code",
-                      login: Path | None = None) -> launcher.Instance:
-        run_dir = self.home / "run" / a["id"]
-        seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
-        state = run_dir / f"{seq:03d}-{role}"
-        inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), state, program, login, self.keychain,
-                                 self.sandbox_read)
-        launcher.prepare_state(inst, (self.kernel_dir,))
-        return inst
-
-    gateway: agents.Gateway | None = None  # 最近一次 _run_process 的模型转发（ADR-0030）；不经转发的是 None
-
-    def _run_process(self, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
-                     timeout: float, time_left, label: str = "", agent_login: bool = False) -> tuple[str, str, int]:
-        """在沙箱里运行一个进程（_run_sandboxed）；OpenCode 的这一次另起模型转发，词元到顶就结束它，结局记 quota。"""
-        self.gateway = None
-        if agents.GATEWAY_BOOT not in argv:
-            return self._run_sandboxed(a, inst, argv, stdin, timeout, time_left, label, agent_login)
-        settings = agents.opencode_settings(workflow_host._raw_config(self).get("opencode"))
-        self.gateway = gw = agents.Gateway(settings, self.kernel_dir, a["id"])
-        gw.start(inst.state_dir / agents.GATEWAY_SOCKET)
-        try:
-            kind, stdout, code = self._run_sandboxed(a, inst, argv, stdin, timeout,
-                                                     lambda: 0.0 if gw.cut() else time_left(), label, agent_login)
-        finally:
-            gw.stop()
-        return "quota" if gw.hit and kind == "time_limit" else kind, stdout, code
-
-    def _run_sandboxed(self, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
-                       timeout: float, time_left, label: str, agent_login: bool) -> tuple[str, str, int]:
-        """在沙箱里运行一个进程，边等边看叫停、时长上限和超时。
-        过程记录的文件名用 label（默认是实例的角色），例如内核自己跑的检查记成 NNN-checks.out。
-
-        返回 (结局, 标准输出, 退出码)；结局是 finished / stopped / time_limit / timeout。"""
-        log_dir = Path(a.get("log_dir") or self.runs_dir / a["id"])  # 早于过程记录的尝试没有 log_dir
-        log_dir.mkdir(parents=True, exist_ok=True)
-        seq = len(list(log_dir.glob("*.out"))) + 1
-        out_file = log_dir / f"{seq:03d}-{label or inst.role}.out"
-        env, fds = launcher.build_env(inst), ()
-        if agent_login and inst.program == "claude-code" and not inst.keychain \
-                and claude_login.has_token(self.kernel_dir):
-            # Claude Code 的专用长期登录（#22）：令牌写进一个管道，只把读端交给实例；不进环境变量。
-            r, w = os.pipe()
-            try:
-                os.write(w, claude_login.read_token(self.kernel_dir))
-            finally:
-                os.close(w)
-            env["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"], fds = str(r), (r,)
-        with open(out_file, "wb") as out, open(out_file.with_suffix(".err"), "wb") as err:
-            try:
-                proc = subprocess.Popen(
-                    launcher.sandboxed_argv(inst, argv, (self.kernel_dir,)), env=env, pass_fds=fds,
-                    cwd=str(inst.write_zone), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-            finally:
-                for fd in fds:
-                    os.close(fd)
-            # 输出经管道由内核抄进记录文件，不把记录文件本身交给沙箱里的进程：记录在内核目录里，
-            # 沙箱不许碰那里，连 fstat 都不行——node 启动时会对标准输出做 fstat，失败就直接崩
-            # （第 277 次 Run，项目检查 `npm test` 退出码 -6）。
-            quit = threading.Event()
-            pumps = [threading.Thread(target=_pump, args=(src, dst, quit), daemon=True)
-                     for src, dst in ((proc.stdout, out), (proc.stderr, err))]
-            for t in pumps:
-                t.start()
-            a["agent_pgid"] = proc.pid
-            self.runs.save(a)
-            if stdin is not None:
-                try:
-                    proc.stdin.write(stdin.encode())
-                    proc.stdin.close()
-                except BrokenPipeError:
-                    pass
-            deadline = time.monotonic() + timeout
-            kind = "finished"
-            while proc.poll() is None:
-                if self._stop_requested():
-                    kind = "stopped"
-                elif time_left() <= 0:
-                    kind = "time_limit"
-                elif time.monotonic() >= deadline:
-                    kind = "timeout"
-                if kind != "finished":
-                    self._end(proc)
-                    break
-                time.sleep(POLL_SECONDS)
-            # 智能体自己结束了，它拉起的子进程也不许留下：不然审查之后它还能接着改实现区。
-            _kill_group(proc.pid, signal.SIGKILL)
-            self._clear(a, inst.attempt_dir)
-            # 进程组都没了，管道随即读到头；等抄完再关记录文件。两路合用一个期限：有后代另起会话
-            # 逃出进程组、还攥着管道时，不能让每次收尾都多等，更不能拖过叫停的时限。到点就关掉
-            # 内核这一头，抄写线程随即结束，逃掉的后代再写会收到 EPIPE。
-            deadline = time.monotonic() + PUMP_JOIN_SECONDS
-            for t in pumps:
-                t.join(max(0.0, deadline - time.monotonic()))
-            quit.set()
-            for t in pumps:
-                t.join()  # 置位后最多再等一个轮询间隔
-            for pipe in (proc.stdout, proc.stderr):
-                pipe.close()
-        a["agent_pgid"] = None
-        self.runs.save(a)
-        return kind, out_file.read_text(), proc.returncode
-
-    @staticmethod
-    def _end(proc: subprocess.Popen) -> None:
-        _kill_group(proc.pid, signal.SIGTERM)
-        try:
-            proc.wait(KILL_GRACE_SECONDS)
-        except subprocess.TimeoutExpired:
-            pass
-        _kill_group(proc.pid, signal.SIGKILL)
-        proc.wait()
-
-    def _call_agent(self, a: dict, team, role: str, prompt: str, budget: Decimal,
-                    cfg: limits.KernelConfig, time_left, resume: dict | None = None,
-                    station: dict | None = None
-                    ) -> tuple[str, agents.CallOutcome, float, Path]:
-        if not isinstance(team, agents.Team):
-            team = agents.Team.single(team)
-        self._programs(a, team)
-        try:
-            adapter = team.adapter_for(a, role)
-        except limits.ConfigError as e:
-            return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, Path(a["workspace"])
-        program = agents.INSTANCE_PROGRAM[adapter.name]
-        login = self.codex_login_dir if program == "codex" else None
-        if resume:  # 续接会话：复用同一个实例状态目录，只保留会话记录，其余照样清掉重建（#23）
-            inst = launcher.Instance(role, Path(_ctx(a)["workspace"]), Path(resume["state_dir"]), program, login,
-                                     self.keychain, self.sandbox_read, (station or {}).get("station", ""))
-            launcher.prepare_state(inst, (self.kernel_dir,), keep_session=resume["session"])
-        else:
-            inst = self._new_instance(a, role, program, login)
-            inst = dataclasses.replace(inst, station=(station or {}).get("station", ""))
-        self.record.event("call_started", a["id"], role=role, adapter=adapter.name,
-                          max_budget_usd=str(budget), prompt=brief(prompt),
-                          resume=resume["session"] if resume else None, **(station or {}))
-        started = time.monotonic()
-        prompt = _with_answers(a, prompt)
-        try:
-            argv = adapter.argv(inst, prompt, budget, resume["session"] if resume else None)
-        except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动：不启动，按报错收尾
-            return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
-        pprog = plan_usage.program_of(adapter.name)
-        before = plan_usage.latest(self.kernel_dir).get(pprog)
-        try:
-            kind, stdout, code = self._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left,
-                                                   agent_login=True)
-        except limits.ConfigError as e:  # 模型转发起不来（密钥文件、词元记录出了问题）
-            return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
-        if launcher.adopt_codex_login(inst):  # Codex 刷新了登录、写成了自己的新文件：存回专用登录
-            self.record.event("codex_login_refreshed", a["id"], role=role)
-        result = adapter.parse(stdout, code)
-        # 套餐用量（#38）：这次的词元数、调用后的额度读数（和调用前最近的一次一起记下）。
-        if pprog == "codex":
-            reading = plan_usage.codex_reading(inst.codex_home, result.session_id)
-            tokens = plan_usage.codex_tokens(result.usage)
-        elif pprog == "opencode":
-            reading, tokens = None, agents.call_tokens(program, stdout, result, self.gateway)
-        else:
-            reading, tokens = plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout)
-        if reading:
-            plan_usage.save(self.kernel_dir, pprog, reading)
-        if self.gateway and self.gateway.hit and not result.ok and kind in ("finished", "quota"):
-            kind, result = "quota", dataclasses.replace(result, output=self.gateway.hit_text)
-        result = dataclasses.replace(result, tokens=tokens, quota={
-            "before": {k: v for k, v in before.items() if k != "at"} if before else None,
-            "after": reading} if reading else None)
-        if result.ok is False and plan_usage.exhausted(reading):
-            kind = "quota"
-        if result.ok is False and agents.quota_exhausted(result):
-            kind = "quota"
-        elif result.ok is False and kind == "finished" and agents.login_failed(result):
-            kind = "login"
-        if kind == "finished":
-            kind = "ok" if result.ok else "error"
-        return kind, result, time.monotonic() - started, inst.state_dir
-
-    def _triage(self, a: dict, kind: str, matter: str) -> tuple[str | None, str, str]:
-        """运行一次分诊 Agent（ADR-0022）：返回（它写的 answer.md | None, 决定规则原文, 出错原因）。
-        材料由内核递进去（角色说明、决定规则、目标取自当前运行版本；这件事的材料由调用方给），
-        它只能写这个材料目录；用量和花费记在这次 Run 上。"""
-        from kernel import projects, triage, versions
-        spec = (workflow_host._raw_config(self).get("decision_maker") or {})
-        store = versions.VersionStore(self.kernel_dir)
-        current = store.current()
-        tree = store.tree(current) if current is not None else None
-
-        def doc(key: str, default: str) -> str | None:
-            rel = spec.get(key) or default
-            path = Path(rel) if Path(rel).is_absolute() else (tree / rel if tree else None)
-            return triage.doc_text(path) if path else None
-        role, policy = doc("role", triage.ROLE_DOC), doc("policy", "docs/agents/decision-policy.md")
-        if role is None or policy is None:
-            return None, "", "当前运行版本里没有分诊 Agent 的角色说明或决定规则，内核没有调用它"
-        project = (a.get("order") or {}).get("desk", "")
-        goal = (projects.goal_of(self, project) or f"（项目 {project} 还没有写目标）") if project else \
-            doc("goal", triage.GOAL_DOC) or "（没有目标文档）"
-        ws = Path(a["workspace"]).parent / f"{a['id']}-triage"
-        shutil.rmtree(ws, ignore_errors=True)
-        (ws / "review").mkdir(parents=True)
-        for name, text in (("triage-role.md", role), ("decision-policy.md", policy),
-                           ("goal.md", goal), ("matter.md", matter)):
-            (ws / "review" / name).write_text(text)
-        cfg, _ = self._config()
-        team = agents.from_config(cfg.agent)
-        name = spec.get("program") or (a.get("programs") or {}).get("reviewer") or team.slots[0]["reviewer"]
-        adapter = team.adapters.get(name)
-        if adapter is None:
-            return None, policy, f"分诊 Agent 要用的程序 {name!r} 不在内核配置的 agent 里"
-        program = agents.INSTANCE_PROGRAM[adapter.name]
-        run_dir = self.home / "run" / a["id"]
-        seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
-        inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-triage", program,
-                                 self.codex_login_dir if program == "codex" else None, self.keychain,
-                                 self.sandbox_read)
-        launcher.prepare_state(inst, (self.kernel_dir,))
-        budget = max(self._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
-        prompt = triage.prompt(kind, project)
-        self.record.event("call_started", a["id"], role=launcher.TRIAGE, adapter=adapter.name,
-                          max_budget_usd=str(budget), prompt=brief(prompt))
-        started = time.monotonic()
-        try:
-            argv = adapter.argv(inst, prompt, budget, None)
-        except limits.ConfigError as e:
-            return None, policy, str(e)
-        ending, stdout, code = self._run_process(a, inst, argv, None, cfg.call_timeout_seconds,
-                                                 lambda: float("inf"), agent_login=True)
-        result = adapter.parse(stdout, code)
-        if ending == "finished":
-            ending = "ok" if result.ok else "error"
-        cost = result.session_total_usd or Decimal("0")
-        a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
-        a["calls"].append({"role": launcher.TRIAGE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
-                           "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                           **({"tokens": t} if (t := agents.call_tokens(program, stdout, result, self.gateway)) else {})})
-        self.runs.save(a)
-        self.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
-                          seconds=round(time.monotonic() - started, 2), output=brief(result.output))
-        answer = filelock.read_note(ws / "review", "answer.md")  # 不跟着链接走：它写的文字会进记录和评论
-        if not answer:
-            return None, policy, f"分诊 Agent 没有写出 answer.md（它最后说：{brief(result.output, 150)}）"
-        return answer, policy, ""
-
-    def _ask_orchestrator(self, a: dict, cfg: limits.KernelConfig, time_left) -> tuple[dict | None, str]:
-        if a.get("kind") == picking.KIND:  # 选活 Run 的下一步由内核定，不问编排方案（ADR-0024）
-            return picking.next_step(self, a)
-        inst = self._new_instance(a, launcher.ORCHESTRATOR)
-        code_root = inst.state_dir / "code"
-        src = Path(_ctx(a).get("code_dir") or cfg.sia_code_dir or DEFAULT_SIA_CODE_DIR)
-        if src.is_dir():  # 候选版本可能把自己的代码删光了：那就给空目录，让它照常失败
-            shutil.copytree(src, code_root / "sia", ignore=shutil.ignore_patterns("__pycache__"))
-        else:
-            (code_root / "sia").mkdir(parents=True)
-        boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
-                "runpy.run_module('sia.orchestrate', run_name='__main__')")
-        request = json.dumps(workflow_host.orchestrator_input(a), ensure_ascii=False)
-        kind, stdout, code = self._run_process(a, inst, [sys.executable, "-I", "-c", boot, str(code_root)],
-                                               request, ORCHESTRATOR_TIMEOUT_SECONDS, time_left)
-        if kind in ("stopped", "time_limit"):
-            return None, kind
-        if kind == "timeout":
-            return None, f"编排方案 {ORCHESTRATOR_TIMEOUT_SECONDS} 秒内没有给出下一步。"
-        try:
-            step = json.loads(stdout.strip().splitlines()[-1])
-        except (IndexError, json.JSONDecodeError):
-            return None, f"编排方案没有给出能看懂的下一步（退出码 {code}）。"
-        from kernel import projects
-        if why := projects.line_not_echoed(a, step):
-            return None, why
-        nxt = step.get("next") if isinstance(step, dict) else None
-        if isinstance(nxt, dict) and nxt.get("role") in launcher.ROLES and isinstance(nxt.get("prompt"), str):
-            return {"next": workflow_host.sanitize_next(a, nxt)}, ""
-        if isinstance(step, dict) and isinstance(step.get("done"), dict):
-            return step, ""
-        if isinstance(step, dict) and isinstance(step.get("kernel"), dict):
-            return {"kernel": step["kernel"]}, ""
-        return None, "编排方案给出的下一步格式不对，或者指定了不存在的角色。"
-
-
-def _ctx(a: dict) -> dict:
-    """这一段用哪份需求、历史、现场和代码：防砖化检查时是检查用的那份（kernel/version_flow.py）。"""
-    return a["check"] if a.get("phase") == "check" else a
-
-
-def _role(role: str) -> str:
-    return ROLE_PLAIN.get(role, role)
+    gateway: agents.Gateway | None = None  # 最近一次 sandbox_run.run 的模型转发（ADR-0030）；不经转发的是 None
 
 
 def _next_steps(status: str) -> str:
