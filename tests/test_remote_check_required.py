@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import candidate_checks as cc, kernel_approval, kernel_flow, landing
+from kernel import candidate_checks as cc, kernel_approval, kernel_flow, kernel_gate, landing
 from tests.linux_pretend import pretend_linux
 from tests.remote_pretend import Remote
 from tests.test_parallel import impl_writes
@@ -179,8 +179,8 @@ class KernelLine(unittest.TestCase):
         self.assertEqual(out.ending.status, "waiting")
         a = {**self.a, "kind": kernel_flow.KIND, "phase": "kernel_waiting", "status": "waiting"}
         st = mock.Mock(require_guard=False)
-        with mock.patch.object(kernel_flow, "_settings", return_value=st), \
-                mock.patch.object(kernel_flow, "gate_state", return_value={"closed": None}), \
+        with mock.patch.object(kernel_gate, "_settings", return_value=st), \
+                mock.patch.object(kernel_gate, "gate_state", return_value={"closed": None}), \
                 mock.patch.object(kernel_approval, "verdict_for", return_value={"verdict": "approve"}):
             k = mock.Mock(kernel_dir=Path("/nowhere"))
             self.assertTrue(kernel_flow.holding(k, a))
@@ -193,10 +193,10 @@ class KernelLine(unittest.TestCase):
     def test_never_before_the_approval(self):
         a = {"id": "a-1", "kernel_line": {"fingerprint": "f" * 64, "base": "b"}}
         for waiting, approved in ((True, False), (False, False)):
-            with mock.patch.multiple(kernel_flow, _settings=mock.DEFAULT, state_dir=mock.DEFAULT, _candidate=mock.DEFAULT,
-                                     _core_files=mock.DEFAULT, _evidence=mock.DEFAULT, _bound=mock.DEFAULT,
-                                     kernels=mock.DEFAULT,
+            with mock.patch.multiple(kernel_gate, _settings=mock.DEFAULT, state_dir=mock.DEFAULT, _candidate=mock.DEFAULT,
+                                     _core_files=mock.DEFAULT,
                                      gate_state=mock.Mock(return_value={"closed": None, "banned": {}})), \
+                    mock.patch.multiple(kernel_flow, _evidence=mock.DEFAULT, _bound=mock.DEFAULT, kernels=mock.DEFAULT), \
                     mock.patch.object(kernel_approval, "fingerprint", return_value="f" * 64), \
                     mock.patch.object(kernel_approval, "decide",
                                       return_value=mock.Mock(waiting=waiting, approved=approved, note="")), \

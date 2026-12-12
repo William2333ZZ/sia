@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernel import core_review, kernel_approval as ka, kernel_flow, kernel_line, kernel_summary
+from kernel import core_review, kernel_approval as ka, kernel_flow, kernel_gate, kernel_line, kernel_summary
 from tests.test_kernel_line_open import Real
 
 RULES = kernel_line.RULES
@@ -310,7 +310,7 @@ class ApprovalNeedsAPassRecord(unittest.TestCase):
 
 class Settings(unittest.TestCase):
     def settings(self, **line):
-        return kernel_flow.settings({"kernel_line": {"enabled": True, **line}})
+        return kernel_gate.settings({"kernel_line": {"enabled": True, **line}})
 
     def test_the_core_tier_is_off_unless_the_config_says_on(self):
         st, why = self.settings()
@@ -423,7 +423,8 @@ class TrustedBase(unittest.TestCase):
         self.assertEqual(ordinary, ["kernel/own_commands.py"])
 
     def test_files_that_push_with_tokens_are_in_the_credentials_class(self):
-        for rel in ("kernel/publish.py", "kernel/projects.py", "kernel/github_channel.py"):
+        for rel in ("kernel/publish.py", "kernel/projects.py", "kernel/github_channel.py", "kernel/project_tree.py",
+                    "kernel/project_flow.py"):
             self.assertEqual(RULES.kind_of(rel), "credentials", rel)
 
 
@@ -438,7 +439,9 @@ class GateAfterTheThirdReview(Real):
         for rel in ("kernel/launcher.py", "kernel/kernels.py", "kernel/workflow_host.py", "kernel/publish.py",
                     "kernel/supervisor.py", "kernel/agents.py", "kernel/filelock.py", "kernel/records.py",
                     "kernel/version_flow.py", "kernel/roundtrip_check.py", "kernel/parallel.py", "kernel/keeper.py",
-                    "kernel/projects.py", "kernel/versions.py", "kernel/triage.py", "kernel/merge.py"):
+                    "kernel/projects.py", "kernel/versions.py", "kernel/triage.py", "kernel/merge.py",
+                    "kernel/project_tree.py", "kernel/project_flow.py", "kernel/review_copy.py",
+                    "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py"):
             with self.subTest(rel):
                 self.assertIn(kernel_line.NOT_YET, self.gate(rel, "\n\ndef added():\n    return 1\n"))
 

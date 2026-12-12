@@ -18,7 +18,7 @@ import unicodedata
 import unittest
 from pathlib import Path
 
-from kernel import desks, order_drafts, picking, workflow_host
+from kernel import desks, ops, order_drafts, picking, workflow_host
 from kernel.github_channel import FakeGitHub
 from kernel.limits import ConfigError
 from tests.test_orchestration import LIMITS, REPO
@@ -82,7 +82,7 @@ class Home(ParallelHome):
         return {i["number"]: i for i in self.gh.list_issues()}
 
     def approved(self) -> set[int]:
-        return {int(n) for n, rec in workflow_host.Items(self.kernel).load().items() if rec.get("approved")}
+        return {int(n) for n, rec in desks.Items(self.kernel).load().items() if rec.get("approved")}
 
     def inbox(self) -> list[dict]:
         f = self.kernel / "channel" / "inbox.json"
@@ -217,7 +217,7 @@ class KernelChecksEveryDraft(Case):
     def test_the_intake_operation_is_refused_outside_a_picking_run(self):
         # 编排方案（SIA 可改部分）在普通 Run 里要求这一步：内核不做。
         with self.assertRaises(workflow_host.OpError):
-            workflow_host.OPS["intake_orders"](None, {"id": "a-0001", "history": []}, {"op": "intake_orders"})
+            ops.OPS["intake_orders"].handler(None, {"id": "a-0001", "history": []}, {"op": "intake_orders"})
 
 
 # ====================================================================== 批准
@@ -1125,7 +1125,7 @@ class ApprovalNoteBecomesPartOfTheItem(Case):
         n = self.home.inbox()[0]["number"]
         self.assertEqual(self.home.sia("accept", str(n), "只改 hello，不动帮助文字").returncode, 0)
         self.home.sia("serve", "--until-idle", timeout=300)
-        lock = workflow_host.Items(self.home.kernel).get(1)["lock"]
+        lock = desks.Items(self.home.kernel).get(1)["lock"]
         self.assertIn("## 决定方批准时的说明\n\n只改 hello，不动帮助文字", lock["body"])
         self.assertEqual(self.home.issues()[1]["body"], lock["body"])
 

@@ -15,12 +15,15 @@ SIA 有一张；登记的项目里写了 "queue": "own" 的各有一张，单提
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from functools import cached_property
 from pathlib import Path
 
+from kernel import filelock
 from kernel.limits import ConfigError
+from kernel.records import brief, now
 
 SIA = "sia"
 PRIVATE_FOR_SECONDS = 60  # 项目仓库"是私有的"这个答案最多用多久
@@ -50,10 +53,10 @@ class Desk:
 
     @cached_property
     def gh(self):
-        from kernel import projects, workflow_host  # 避免循环导入
+        from kernel import project_tree, workflow_host  # 避免循环导入
         if self.is_sia:
             return workflow_host.channel(self.k)
-        gh = projects.channel(self.k, projects.Project(self.name, self.repo, "main", ()))
+        gh = project_tree.channel(self.k, project_tree.Project(self.name, self.repo, "main", ()))
         return _PrivateOnly(gh if self.retry else getattr(gh, "inner", gh), self)
 
     @property
@@ -63,8 +66,7 @@ class Desk:
 
     @cached_property
     def items(self):
-        from kernel import workflow_host
-        return workflow_host.Items(self.k.kernel_dir, None if self.is_sia else self._dir)
+        return Items(self.k.kernel_dir, None if self.is_sia else self._dir)
 
     @property
     def todo_file(self) -> Path:
@@ -161,7 +163,7 @@ def for_dispatch(k, name: str, repo: str) -> Desk:
     return Desk(k, name=name, repo=repo, retry=False)
 
 
-# Not a valid project name (projects.NAME_RE), so the goal repository's test and local stores never share a
+# Not a valid project name (line_packages.NAME_RE), so the goal repository's test and local stores never share a
 # project's folder.
 GOAL = "_goal"
 
@@ -259,3 +261,169 @@ def untag(a: dict, data):
         else:
             out[key] = v
     return out
+
+
+# ====================================================================== 批准与锁定（内核存储）
+
+
+KEEP = object()  # Items.lock 的 project 没给：沿用上一次锁定记下的
+
+
+class Items:
+    """kernel/state/items.json：{编号: {"approved": bool, "lock": {...} | None}}。只有内核写。"""
+
+    def __init__(self, kernel_dir: Path, where: Path | None = None) -> None:
+        where = where or kernel_dir / "state"  # 项目自己的队列另放一处（ADR-0027）
+        self.file = where / "items.json"
+        self.lock_file = where / "items.lock"  # 几次尝试同时进行时，各自的总控都可能改它
+
+    def load(self) -> dict:
+        return json.loads(self.file.read_text()) if self.file.exists() else {}
+
+    def _write(self, data: dict) -> None:
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        filelock.replace_text(self.file, json.dumps(data, ensure_ascii=False, indent=1))
+
+    def get(self, n: int) -> dict:
+        return self.load().get(str(n), {"approved": False, "lock": None})
+
+    def lock(self, n: int, title: str, body: str, reason: str, project=KEEP) -> int:
+        with filelock.hold(self.lock_file):
+            return self._lock(n, title, body, reason, project)
+
+    def _lock(self, n: int, title: str, body: str, reason: str, project=KEEP) -> int:
+        """project：批准时给（项目名，或 None 表示 SIA 自改）；不给（KEEP）就沿用上一次锁定记下的（改正文重新锁定不改归属）。"""
+        data = self.load()
+        item = data.setdefault(str(n), {"approved": False, "lock": None})
+        before = item["lock"] or {}
+        if project is KEEP:
+            project = before.get("project", KEEP)
+        version = (item["lock"] or {}).get("version", 0) + 1
+        history = (item["lock"] or {}).get("history", [])
+        item["lock"] = {"version": version, "title": title, "body": body, "locked_at": now(),
+                        "history": history + [{"version": version, "reason": reason, "at": now()}]}
+        if project is not KEEP:  # 属于哪个项目（ADR-0025）：null 是 SIA 自改；没有这个键的锁定一律当 SIA 自改
+            item["lock"]["project"] = project
+        self._write(data)
+        return version
+
+    def set_approved(self, n: int, approved: bool) -> None:
+        with filelock.hold(self.lock_file):
+            data = self.load()
+            data.setdefault(str(n), {"approved": False, "lock": None})["approved"] = approved
+            self._write(data)
+
+    def set_source(self, n: int, attempt_id: str) -> None:
+        """记下这个工作项是哪次 Run 提出的（#100）：那次 Run 结束前不派它。"""
+        with filelock.hold(self.lock_file):
+            data = self.load()
+            data.setdefault(str(n), {"approved": False, "lock": None})["source"] = attempt_id
+            self._write(data)
+
+
+NOTE_SECTION = "## 决定方批准时的说明"
+
+
+def with_note(body: str, note: str, by: str = "决定方") -> str:
+    """把批准时的说明原样接在正文末尾一节里。说明为空、或这段已经在（重做时）就原样返回。"""
+    note = (note or "").strip()
+    if not note:
+        return body
+    section = f"{NOTE_SECTION}\n\n{note}\n\n（{by}批准这张单时写的；收窄范围、补充事实都以这一节为准。）"
+    if section in body:
+        return body
+    return f"{body.rstrip()}\n\n{section}"
+
+
+class ItemChanged(ConfigError):
+    """批准的人看到的那一份，和 GitHub 上此刻的不一样了：不锁定。"""
+
+
+def _wrong_queue(desk: Desk, issue: dict | None) -> str:
+    """SIA 仓库里指向一个有自己队列的项目的单：不再批准，说明该提到哪。"""
+    name = label_of_project((issue or {}).get("labels")) if desk.is_sia else None
+    other = next((d for d in own_queues(desk.k) if d.name == name), None) if name else None
+    return f"它属于项目 {name}，这个项目的单现在提在 {other.repo}，请在那边建一张再批准" if other else ""
+
+
+def label_of_project(labels) -> str | None:
+    from kernel import projects
+    return projects.label_of(labels)
+
+
+def project_problem(k, item: dict) -> str:
+    from kernel import projects
+    return projects.not_dispatchable(k, item)
+
+
+def lock_problem(desk: Desk, n: int) -> str:
+    """动手方开工前的核对：返回不能开工的原因（大白话），没问题返回空串。"""
+    gh = desk.gh
+    item = desk.items.get(n)
+    lock = item.get("lock")
+    if not item.get("approved") or not lock:
+        return f"任务单 {desk.show(n)} 还没有经决定方批准并锁定，动手方不开工。"
+    issue = gh.get_issue(n)
+    if issue is None or issue["body"] != lock["body"] or issue["title"] != lock["title"]:
+        return (f"任务单 {desk.show(n)} 在锁定之后被改过，但没有附理由、也没有经决定方重新批准；"
+                "动手方不开工，这一项按失败收尾。")
+    return ""
+
+
+# ====================================================================== 收尾时没做成的 GitHub 写操作：待补做清单（ADR-0021）
+
+
+def todo_list(desk: Desk) -> list[dict]:
+    try:
+        data = json.loads(desk.todo_file.read_text())
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _put(desk: Desk, attempt: str | None, op: str, n: int, **what) -> None:
+    """往一张单上留言（body）或打标签（label）；项目仓库这会儿不许写，就记进待补做清单。"""
+    try:
+        desk.gh.comment(n, what["body"]) if op == "comment" else desk.gh.add_label(n, what["label"])
+    except NotPrivate as e:
+        todo_add(desk, {"op": op, **desk.ref(n), **what, "attempt": attempt}, e)
+
+
+def todo_add(desk: Desk, entry: dict, error: Exception) -> None:
+    with filelock.rewriting(desk.todo_file, lambda: todo_list(desk)) as todo:
+        todo.append({**entry, "error": brief(str(error), 300)})
+    desk.k.record.event("github_todo_added", entry.get("attempt"), **{x: y for x, y in entry.items() if x != "attempt"})
+
+
+def catch_up(desk: Desk) -> int:
+    """把待补做清单里的 GitHub 写操作再做一遍，做成的拿掉。返回还剩几件。派活进程每一轮调用。"""
+    if not todo_list(desk):
+        return 0
+    with filelock.rewriting(desk.todo_file, lambda: todo_list(desk)) as todo:
+        left = []
+        for t in todo:
+            n = desk.number(t)
+            try:
+                gh = desk.gh
+                issue = gh.get_issue(n)
+                if t["op"] == "close" and issue and issue["state"] != "closed":
+                    gh.close(n, f"SIA 完成了这一项（{t.get('attempt')}），补关。")
+                elif t["op"] == "add_label" and issue and t["label"] not in issue["labels"]:
+                    gh.add_label(n, t["label"])
+                elif t["op"] == "comment" and issue:
+                    gh.comment(n, t["body"])
+            except ConfigError as e:
+                left.append({**t, "error": brief(str(e), 300)})
+                continue
+            desk.k.record.event("github_todo_done", t.get("attempt"), op=t["op"], **desk.ref(n))
+        todo[:] = left
+    return len(left)
+
+
+def todo_text(desk: Desk) -> str:
+    left = todo_list(desk)
+    if not left:
+        return ""
+    plain = {"close": "关单", "comment": "留言"}
+    what = "、".join(f"{desk.show(desk.number(t))} {plain.get(t['op']) or '加标签 ' + t.get('label', '')}" for t in left)
+    return f"{'' if desk.is_sia else desk.repo + '：'}GitHub 上还有 {len(left)} 件收尾没补成（{what}），SIA 会自己接着补。"

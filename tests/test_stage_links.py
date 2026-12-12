@@ -81,19 +81,19 @@ class Stage(unittest.TestCase):
 
     def test_the_candidate_is_the_review_copy_entry_for_entry(self):
         import types
-        from kernel import workflow_host
+        from kernel import review_copy
         ws = self.root / "ws"
         (ws / "review").mkdir(parents=True)
         self.impl.rename(ws / "impl")
         impl = ws / "impl"
         k = types.SimpleNamespace(kernel_dir=self.root / "kernel")
         a = {"id": "a-0001", "workspace": str(ws), "item": {"number": 1}, "kind": "sia"}
-        workflow_host.ensure_workspace(k, a)
+        review_copy.ensure_workspace(k, a)
         (impl / "sia" / "b.sh").write_bytes(b"#!/bin/sh\r\n")
         (impl / "sia" / "b.sh").chmod(0o755)
         (impl / ".gitignore").write_text("*.log\n")
         (impl / "x.log").write_text("x")
-        copy = workflow_host.build_review_copy(k, a)
+        copy = review_copy.build_review_copy(k, a)
         staged = self.store.stage("a-0001", impl)
         git = ["git", "-C", str(staged)]
         subprocess.run([*git, "init", "-q"], check=True)

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import projects
+from kernel import project_tree
 
 
 class OldGit(unittest.TestCase):
@@ -14,7 +14,7 @@ class OldGit(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.repo = Path(tmp.name) / "r.git"
         self.repo.mkdir()
-        projects._git(self.repo, "init", "-q", "--bare")
+        project_tree._git(self.repo, "init", "-q", "--bare")
 
     def tree(self, files: dict) -> str:
         """{路径: 内容 或 (模式, 内容)}"""
@@ -23,20 +23,20 @@ class OldGit(unittest.TestCase):
         rows = ""
         for path, x in files.items():
             mode, data = x if isinstance(x, tuple) else ("100644", x)
-            sha = projects._git(self.repo, "hash-object", "-w", "--stdin", stdin=data).strip()
+            sha = project_tree._git(self.repo, "hash-object", "-w", "--stdin", stdin=data).strip()
             rows += f"{mode} {sha} 0\t{path}\0"
-        projects._git(self.repo, "update-index", "-z", "--index-info", stdin=rows, index=index)
-        return projects._git(self.repo, "write-tree", index=index).strip()
+        project_tree._git(self.repo, "update-index", "-z", "--index-info", stdin=rows, index=index)
+        return project_tree._git(self.repo, "write-tree", index=index).strip()
 
     def merge(self, base, ours, theirs):
-        return projects._merge_trees_old_git(self.repo, *(self.tree(x) for x in (base, ours, theirs)))
+        return project_tree._merge_trees_old_git(self.repo, *(self.tree(x) for x in (base, ours, theirs)))
 
     def show(self, tree):
         out = {}
-        for row in projects._git(self.repo, "ls-tree", "-r", "-z", tree).split("\0"):
+        for row in project_tree._git(self.repo, "ls-tree", "-r", "-z", tree).split("\0"):
             if row:
                 head, path = row.split("\t")
-                out[path] = (head.split()[0], projects._git(self.repo, "cat-file", "blob", head.split()[2]))
+                out[path] = (head.split()[0], project_tree._git(self.repo, "cat-file", "blob", head.split()[2]))
         return out
 
     BASE = {"t": "".join(f"{i}\n" for i in range(12)), "gone": "x\n", "x.sh": "run\n", "奇 怪/名字": "1\n"}
@@ -49,8 +49,8 @@ class OldGit(unittest.TestCase):
         got, conflicts = self.merge(self.BASE, ours, theirs)
         self.assertEqual(conflicts, [])
         self.assertEqual(self.show(got)["x.sh"], ("100755", "run more\n"))
-        if projects._git_can_merge(self.repo):
-            self.assertEqual((got, []), projects.merge_trees(self.repo, *map(self.tree, (self.BASE, ours, theirs))))
+        if project_tree._git_can_merge(self.repo):
+            self.assertEqual((got, []), project_tree.merge_trees(self.repo, *map(self.tree, (self.BASE, ours, theirs))))
 
     def test_both_changed_the_same_line(self):
         got, conflicts = self.merge({"a": "1\n", "b": "1\n"}, {"a": "2\n", "b": "1\n"}, {"a": "3\n", "b": "1\n"})
@@ -76,15 +76,15 @@ class OldGit(unittest.TestCase):
 
     def test_it_is_used_only_when_git_is_old(self):
         a, b = self.tree({"a": "1\n"}), self.tree({"a": "2\n"})
-        with mock.patch.object(projects, "_git_can_merge", return_value=False), \
-                mock.patch.object(projects, "_merge_trees_old_git", return_value=("t", [])) as old:
-            self.assertEqual(projects.merge_trees(self.repo, a, b, a), ("t", []))
+        with mock.patch.object(project_tree, "_git_can_merge", return_value=False), \
+                mock.patch.object(project_tree, "_merge_trees_old_git", return_value=("t", [])) as old:
+            self.assertEqual(project_tree.merge_trees(self.repo, a, b, a), ("t", []))
         old.assert_called_once()
-        real = projects._git
+        real = project_tree._git
         for text, new in (("git version 2.34.1\n", False), ("git version 2.40.0\n", True), ("git version 3.0\n", True),
                           ("git version 2.50.1 (Apple Git-155)\n", True)):
-            with mock.patch.object(projects, "_git", side_effect=lambda r, *x, **kw: text if x == ("version",) else real(r, *x, **kw)):
-                self.assertEqual(projects._git_can_merge(self.repo), new)
+            with mock.patch.object(project_tree, "_git", side_effect=lambda r, *x, **kw: text if x == ("version",) else real(r, *x, **kw)):
+                self.assertEqual(project_tree._git_can_merge(self.repo), new)
 
 
 if __name__ == "__main__":

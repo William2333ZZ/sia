@@ -26,7 +26,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kernel import config, desks, projects
+from kernel import config, desks, line_packages, project_tree, projects
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -46,7 +46,7 @@ class Step:
 @dataclass
 class Plan:
     """What onboarding found and what it will change. Built by looking only; _apply does the changes."""
-    p: projects.Project            # the registration as it will be
+    p: project_tree.Project            # the registration as it will be
     old_entry: dict | None         # the project's config entry as it was (None: not registered yet)
     entry: dict                    # ... and as it will be written
     old_slots: list | None = None  # agent.slots as they were, when they change
@@ -157,10 +157,10 @@ def _registered(reg: dict, repo: str, name: str | None, branch: str | None):
 def _reach(k, plan: Plan) -> tuple[Step, dict]:
     """The repo answers and is private, and its branch is there unless it is empty or about to be seeded. Its refs."""
     p = plan.p
-    gh = projects.channel(k, p)
+    gh = project_tree.channel(k, p)
     try:
         remote = gh.look_remote()  # looking makes nothing: a fake or local repo not made yet is empty
-        refs = projects.remote_refs(*remote) if remote else {}
+        refs = project_tree.remote_refs(*remote) if remote else {}
         private = gh.visibility()["private"]
     except (ConfigError, OSError, KeyError, ValueError) as e:
         raise Refused(f"连不上 {p.repo}（{brief(str(e), 200)}）") from None
@@ -170,7 +170,7 @@ def _reach(k, plan: Plan) -> tuple[Step, dict]:
     if p.own_queue and (plan.old_entry or {}).get("queue") != "own":
         if why := projects.own_queue_problem(k, p):
             raise Refused(why.rstrip("。"))
-    if plan.seed is None and (problem := projects.missing_branch(p, set(refs))):
+    if plan.seed is None and (problem := project_tree.missing_branch(p, set(refs))):
         raise Refused(f"{p.repo} 的{problem}：分支名写错了的话，带 --branch 再运行")
     return Step(f"{p.repo} 连得上，是私有仓库"
                 + ("" if refs or plan.seed else f"；现在是空的，第一张单做完时内核建出 {p.branch} 分支")), refs
@@ -182,19 +182,19 @@ def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
         return []
     p, src = plan.p, plan.seed
     try:
-        mine = projects.remote_refs(str(src)).get("HEAD")
+        mine = project_tree.remote_refs(str(src)).get("HEAD")
     except ConfigError as e:
         raise Refused(f"{src} 读不出提交（{brief(str(e), 200)}）") from None
     if mine is None:
         raise Refused(f"{src} 里还没有提交，没有东西可以推进项目的仓库")
     there = refs.get(f"refs/heads/{p.branch}")
     if there is None:
-        if problem := projects.missing_branch(p, set(refs)):
+        if problem := project_tree.missing_branch(p, set(refs)):
             raise Refused(f"{p.repo} 的{problem}：分支名写错了的话，带 --branch 再运行")
         plan.seed_commit = mine
         return [Step(f"项目的本机仓库有 {p.branch} 分支，是 {src} 的 HEAD（{mine[:12]}）", True,
                      f"SIA 撤不了：要撤销，人手删掉本机仓库里的 {p.branch} 分支（仓库在哪，`sia project list` 写着）")]
-    if there != mine and not projects.shares_history(k, p, src, mine, there):
+    if there != mine and not project_tree.shares_history(k, p, src, mine, there):
         raise Refused(f"{p.repo} 已经登记成项目 {p.name}，可 {src} 和它的仓库没有共同的历史，看着是另一个项目："
                       "带 --name 给它另起一个名字")
     plan.seed = None
@@ -210,15 +210,15 @@ def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
         return (), None
     src = Path(line)
     if not (src / "line").is_dir():
-        if projects.NAME_RE.fullmatch(line) and projects.line_current(k, line) is not None:
+        if line_packages.NAME_RE.fullmatch(line) and line_packages.line_current(k, line) is not None:
             return (), line
         raise Refused(f"没装过叫 {brief(line, 40)} 的 Line，{brief(line, 80)} 也不是一个带 line/ 的目录")
     with tempfile.TemporaryDirectory(prefix="sia-onboard-line-") as tmp:
         try:
-            lname, digest = projects.read_package(line, Path(tmp))
+            lname, digest = line_packages.read_package(line, Path(tmp))
         except config.Unchanged as e:
             raise Refused(f"Line 包装不上：{e}") from None
-    current, (n, there) = projects.line_current(k, lname), projects.line_copy(k, lname, digest)
+    current, (n, there) = line_packages.line_current(k, lname), line_packages.line_copy(k, lname, digest)
     if there and n == current:
         return (), lname
     # Every project whose Runs resolve to this Line starts on this copy: by its own registration or by the home's
@@ -310,7 +310,7 @@ def _label(k, plan: Plan) -> Step:
                 "SIA 撤不了：要删，到仓库的标签页人手删")
 
 
-def _first_order(raw: dict, p: projects.Project, local: bool, line: str | None, new_package: bool) -> list[str]:
+def _first_order(raw: dict, p: project_tree.Project, local: bool, line: str | None, new_package: bool) -> list[str]:
     if local:
         how = f"`sia order add --project {p.name} --title \"<标题>\" --body-file <正文.md>`，再 `sia approve <它给的编号>`"
     elif p.own_queue:
@@ -348,11 +348,11 @@ def _apply(k, plan: Plan) -> None:
             if problem := projects.registry(raw)[1]:
                 raise config.Unchanged(problem)
             if plan.seed is not None:
-                projects.seed_branch(k, p, plan.seed, plan.seed_commit)
+                project_tree.seed_branch(k, p, plan.seed, plan.seed_commit)
             if plan.package is not None:
                 line = plan.entry["line"]
-                was = projects.line_current(k, line)
-                ok, text = projects.install_line(k, str(plan.package))
+                was = line_packages.line_current(k, line)
+                ok, text = line_packages.install_line(k, str(plan.package))
                 if not ok:
                     raise config.Unchanged(text)
                 installed = (line, was)
@@ -362,7 +362,7 @@ def _apply(k, plan: Plan) -> None:
         finished = True
     except Exception:
         if installed and not written:
-            projects.line_restore(k, *installed)
+            line_packages.line_restore(k, *installed)
         raise
     finally:
         k.record.event("project_onboarded", None, project=p.name, repo=p.repo, finished=finished,

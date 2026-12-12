@@ -64,8 +64,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from kernel import (agents, desks, filelock, gates, kernel_flow, launcher, order_drafts, picking, plan_usage, projects,
-                    resuming, runs, sandbox_run, workflow_host)
+from kernel import (agents, desks, filelock, gates, kernel_flow, launcher, order_drafts, order_ops, picking,
+                    plan_usage, projects, resuming, runs, sandbox_run, workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
 
@@ -1275,7 +1275,7 @@ def _placed_problem(issue: dict) -> str:
         return "它是外部项目的工作项（ADR-0025），项目的事都留给人"
     if kernel_flow.LABEL in labels:
         return f"它是改 Kernel 的工作项，{KERNEL_LINE_ONLY_PEOPLE}（它有自己的批准流程）"
-    if workflow_host.FAILED_LABEL in labels:
+    if order_ops.FAILED_LABEL in labels:
         return "它以前没做成过：要不要再做由人定"
     title, body = str(issue.get("title") or ""), str(issue.get("body") or "")
     if not title.strip() or not body.strip():
@@ -1424,7 +1424,7 @@ def _comment(desk, n: int, text: str) -> None:
     try:
         desk.gh.comment(n, text)
     except ConfigError as e:
-        workflow_host.todo_add(desk, {"op": "comment", **desk.ref(n), "body": text, "attempt": None}, e)
+        desks.todo_add(desk, {"op": "comment", **desk.ref(n), "body": text, "attempt": None}, e)
 
 
 def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | None, round_id: str
@@ -1451,7 +1451,7 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
         verdict, of, why = "person", None, "判定之后，它的标题、正文或指向项目的标签被改过：照现在的内容由人定"
     text = verdict_comment(o, verdict, of, why, p, round_id)
     if verdict == "approve" and item is None:  # 看护 Agent 的理由不写进锁定的正文：动手方照正文做
-        workflow_host.approve_and_lock(desk, n, "看护 Agent 批准", None, expect=o.digest)
+        order_ops.approve_and_lock(desk, n, "看护 Agent 批准", None, expect=o.digest)
     elif verdict == "approve":  # 选活的单由派活进程照办（picking.catch_up），锁定前拿这个指纹再对一次
         key = str(item["key"])
         _update(k, lambda st: st.setdefault("screened", {}).update(

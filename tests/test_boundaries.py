@@ -45,18 +45,20 @@ PROCESS_STARTERS = {
     "kernel/github_channel.py": "在沙箱外运行本机已登录的 gh，只操作内核配置里写明的那一个仓库（ADR-0010）",
     "kernel/publish.py": "在内核自己的 kernel/state/publish/repo.git 里运行 git，并向配置里那一个仓库推送、取回发布用的分支"
                          "（ADR-0018）；不碰任何实例的目录",
-    "kernel/projects.py": ("在内核自己的 kernel/state/projects/<名字>/mirror.git 里运行 git（候选先复制进内核的临时目录再存），"
+    "kernel/project_tree.py": ("在内核自己的 kernel/state/projects/<名字>/mirror.git 里运行 git（候选先复制进内核的临时目录再存），"
                            "并向登记的项目仓库取回目标分支、推送 sia/<Run> 分支（ADR-0025）"),
-    "kernel/workflow_host.py": "只在内核自己刚复制出来、还没有任何实例碰过的目录里运行 git（建基线、做审查副本），"
-                               "不读全局配置，关掉钩子",
+    "kernel/review_copy.py": "只在内核自己刚复制出来、还没有任何实例碰过的目录里运行 git（建基线、做审查副本），"
+                             "不读全局配置，关掉钩子",
     "kernel/kernels.py": "在沙箱外对决定方指定的内核仓库运行 git（取出内核版本存进内核存储），"
                          "换内核时用同一条命令行从新内核重新启动派活进程（ADR-0019）",
     "kernel/sia_switch.py": "在沙箱外对决定方指定的仓库运行 git 和 tar，取出指定提交里的 sia/ 等种子文件（sia switch-sia）；"
                             "取出的文件要过普通换版的全部检查才换上",
     "kernel/roundtrip_check.py": "在一次性的主目录里轮流运行新旧两份 Kernel 的 bin/sia（假智能体、假 GitHub）；"
                                  "沙箱里起不了沙箱，所以只在候选 Kernel 被批准之后由 kernel_flow 调用（ADR-0023）",
-    "kernel/kernel_flow.py": "候选 Kernel 被批准之后、换上之前，在沙箱外对它跑三项检查（走过去再走回来、bin/test）；"
-                             "批准之前不运行候选的任何代码（ADR-0023）",
+    "kernel/kernel_checks.py": "候选 Kernel 被批准之后、换上之前，在沙箱外对它跑三项检查（走过去再走回来、bin/test）；"
+                               "批准之前不运行候选的任何代码（ADR-0023）",
+    "kernel/kernel_box.py": "替 kernel_checks 和核心复审运行检查命令（外层沙箱里，或批准之后在沙箱外），"
+                            "用 /bin/ps 找出这些命令留下的进程并结束它们（ADR-0023）",
     "kernel/claude_login.py": "用户本人运行 `sia claude-login` 时，在伪终端里运行 claude setup-token（#22）",
     "kernel/service.py": "决定方运行 `sia service install|uninstall|status` 时，在沙箱外运行 launchctl 或 systemctl --user，"
                          "只动这个主目录自己的那一个常驻服务（ADR-0031）；派活、看护 Agent、Run 都不调用它",

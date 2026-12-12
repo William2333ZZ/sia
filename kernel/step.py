@@ -20,8 +20,8 @@ from __future__ import annotations
 import time
 from decimal import Decimal
 
-from kernel import (agents, calls, decision, desks, gates, launcher, limits, login_check, plan_usage, runs,
-                    workflow_host)
+from kernel import (agents, calls, decision, desks, gates, launcher, limits, login_check, ops, plan_usage,
+                    review_copy, runs, workflow_host)
 from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, brief, duration
 
 Ending = runs.Paused | runs.Finished
@@ -32,7 +32,7 @@ MONEY_REASON = ("到了每次尝试的花费上限（兜底用的，内核配置
 
 def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
     k._clear_stop()  # 之前没人接的叫停不作用于这一次
-    workflow_host.ensure_workspace(k, a)  # 记下实现区的基线（审查副本与"完成"核对都以它为起点）
+    review_copy.ensure_workspace(k, a)  # 记下实现区的基线（审查副本与"完成"核对都以它为起点）
     k.catch_stop_signals()
     k.runs.enter_running(a)  # 从这里起由这个进程推进
     k.record.write_summary(k.runs.all())
@@ -57,7 +57,7 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
             break
         if "kernel" in step:
             try:
-                runs.ctx(a)["history"].append(workflow_host.kernel_op(k, a, step["kernel"]))
+                runs.ctx(a)["history"].append(ops.perform(k, a, step["kernel"]))
             except decision.Waiting as e:  # 要等决定方批准：这一步记下，答完续做时原样重做
                 end = runs.Paused.waiting(str(e))
                 break
@@ -114,7 +114,7 @@ def next_step(k, a: dict, cfg: limits.KernelConfig, time_left) -> dict | Ending:
         ok = bool(step["done"].get("ok"))
         summary = brief(step["done"].get("summary", ""), 500)
         end = runs.Finished.succeeded(summary) if ok else runs.Finished.failed(summary)
-        gate = (a.get("survivors_left") or workflow_host.done_gate(k, a)) if ok else ""  # 底线：有改动就必须审查通过
+        gate = (a.get("survivors_left") or review_copy.done_gate(k, a)) if ok else ""  # 底线：有改动就必须审查通过
         if gate:
             end = runs.Finished.failed(gate)
             k.record.event("done_refused", a["id"], reason=gate)

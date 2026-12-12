@@ -11,7 +11,7 @@
 
 tests/added/ 不是包（没有 __init__.py），上面这些平常的跑法、`python3 -m unittest` 都发现不了它、不会导入它：
 那里的文件是 SIA 的 Run 写的，只许在沙箱里运行（ADR-0023）。`--added` 不在沙箱里时，会把仓库抄进一个一次性目录、
-在外层沙箱里重新运行自己（kernel/kernel_flow.py 的那一套规则：只能写那个目录、读不到用户主目录、不能联网）。
+在外层沙箱里重新运行自己（kernel/kernel_box.py 的那一套规则：只能写那个目录、读不到用户主目录、不能联网）。
 
 怎么保证没少跑：
 - 用 unittest 自己的发现逻辑（和 `python3 -m unittest` 无参数时一样）列出全部测试；
@@ -66,7 +66,7 @@ def discover() -> list[unittest.TestCase]:
 
 
 ADDED = REPO / "tests" / "added"
-BOX_MARK = "SIA_KBOX"  # 外层沙箱里的进程环境里有它（kernel_flow 写的）。只防手滑，不是安全边界：安全靠沙箱本身。
+BOX_MARK = "SIA_KBOX"  # 外层沙箱里的进程环境里有它（kernel_box 写的）。只防手滑，不是安全边界：安全靠沙箱本身。
 
 
 def added_files() -> list[Path]:
@@ -97,16 +97,16 @@ def discover_added() -> list[unittest.TestCase]:
 def rerun_added_in_a_box(argv: list[str]) -> int:
     """不在外层沙箱里：把仓库抄进一次性目录，在沙箱里重新运行 bin/test --added。"""
     import shutil
-    from kernel import kernel_flow
-    if not os.access(kernel_flow.SANDBOX_EXEC, os.X_OK):
-        print(f"这台机器上没有 {kernel_flow.SANDBOX_EXEC}，起不了外层沙箱；tests/added/ 里的测试不在沙箱外跑。", file=sys.stderr)
+    from kernel import kernel_box
+    if not os.access(kernel_box.SANDBOX_EXEC, os.X_OK):
+        print(f"这台机器上没有 {kernel_box.SANDBOX_EXEC}，起不了外层沙箱；tests/added/ 里的测试不在沙箱外跑。", file=sys.stderr)
         return 1
     with tempfile.TemporaryDirectory(prefix="sia-added-box-") as tmp:
         box = Path(os.path.realpath(tmp))
         shutil.copytree(REPO, box / "new", symlinks=True,
                         ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "results", ".claude", ".sia"))
-        command = kernel_flow.box_command(None, box, [sys.executable, "bin/test", *argv])
-        return subprocess.run(command, cwd=box / "new", env=kernel_flow.box_env(box), stdin=subprocess.DEVNULL).returncode
+        command = kernel_box.box_command(None, box, [sys.executable, "bin/test", *argv])
+        return subprocess.run(command, cwd=box / "new", env=kernel_box.box_env(box), stdin=subprocess.DEVNULL).returncode
 
 
 def units_of(tests: list[unittest.TestCase]) -> dict[str, list[str]]:

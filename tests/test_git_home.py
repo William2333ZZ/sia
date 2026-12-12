@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import projects, workflow_host
+from kernel import projects, review_copy
 from tests.test_review_copy_ignored import _files
 
 SHELL = """#!/bin/sh
@@ -36,9 +36,9 @@ class GitHome(unittest.TestCase):
         (ws / "impl" / "a.py").write_text("x = 1\n")
         k = types.SimpleNamespace(kernel_dir=root / "kernel")
         a = {"id": "a-0001", "workspace": str(ws), "item": {"number": 1}, "kind": kind}
-        with mock.patch.dict(workflow_host._GIT_ENV, PATH=f"{root / 'bin'}:/usr/bin:/bin"):
-            workflow_host.ensure_workspace(k, a)
-            copy = workflow_host.build_review_copy(k, a)
+        with mock.patch.dict(review_copy._GIT_ENV, PATH=f"{root / 'bin'}:/usr/bin:/bin"):
+            review_copy.ensure_workspace(k, a)
+            copy = review_copy.build_review_copy(k, a)
         return root, log.read_text().splitlines(), copy
 
     def test_nothing_git_writes_to_its_home_gets_into_the_copies(self):

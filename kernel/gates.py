@@ -8,7 +8,7 @@
 - 套餐撞限（kind "quota"）：调用返回额度用尽 / 限速。那次 Run 按叫停处理（kernel.supervisor），
   这一家到重置时间（不知道就十五分钟后）自动恢复，因撞限停下的 Run 由派活进程接着做。
 
-同一张单反复没做成不在这里：没做成一次内核就撤下批准、加 sia-failed，不会自动重派（workflow_host.settle）。
+同一张单反复没做成不在这里：没做成一次内核就撤下批准、加 sia-failed，不会自动重派（order_queue.settle_item）。
 套餐读数只给人看，不参与这里的任何判断。
 
 SIA 自己选活（ADR-0024）停下等人也是这里的一道闸，名字是 "picking" 而不是哪家程序：该不该停由

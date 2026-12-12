@@ -46,8 +46,8 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import (decision, desks, filelock, gates, landing, launcher, merge, order_drafts, projects, runs,
-                    sandbox_run, version_flow, workflow_host)
+from kernel import (decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
+                    projects, runs, sandbox_run, version_flow, workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, now
 
@@ -269,7 +269,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
             state = f"第 {doing[n]['number']} 次 Run 正在做（{STATUS_PLAIN.get(doing[n]['status'], doing[n]['status'])}）"
         elif approvals.get(str(n), {}).get("approved"):
             state = "已批准，排队中"
-        elif workflow_host.FAILED_LABEL in i["labels"]:
+        elif order_ops.FAILED_LABEL in i["labels"]:
             state = "上次没做成，等决定方决定"
         else:
             state = "还没批准"
@@ -738,7 +738,7 @@ def catch_up(k, desk, dm) -> int:
             try:
                 ok, note = dm.approve(APPROVAL_WHAT, f"#{r['issue']} {r.get('title', '')}", r["key"])
                 _apply_verdict(k, desk, a, r, ok, note)
-            except workflow_host.ItemChanged as e:
+            except desks.ItemChanged as e:
                 # 看护 Agent 代批之后这张单被改过：不锁、不派，换一个待办编号重新请决定方批准（带着现在的内容）。
                 r["key"] = f"{r['key']}:changed"
                 r["reason"] = str(e)
@@ -763,7 +763,7 @@ def catch_up(k, desk, dm) -> int:
 
 
 def _approve(k, desk, a: dict, n: int, why: str, auto: bool, note: str = "", expect: str | None = None) -> None:
-    workflow_host.approve_and_lock(desk, n, why, a["id"], note=note, expect=expect)
+    order_ops.approve_and_lock(desk, n, why, a["id"], note=note, expect=expect)
     if auto:
         k.record.event("order_auto_approved", a["id"], issue=n)
         desk.gh.comment(n, "内核按配置自动批准了这张选活提出的工作项（内容不涉及" + MUST_BE_A_PERSON + "）。")
@@ -1153,5 +1153,5 @@ def status_line(k) -> str:
     return head
 
 
-# 内核操作表在 kernel/workflow_host.py；这一项只有选活 Run 能用（_op_intake 开头把守）。
-workflow_host.OPS[OP] = _op_intake
+# 内核操作表在 kernel/ops.py；这一项只有选活 Run 能用（_op_intake 开头把守）。
+ops.OPS[OP] = ops.Op(_op_intake)

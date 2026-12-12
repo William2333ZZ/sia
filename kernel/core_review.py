@@ -30,16 +30,43 @@ HOLDS, BROKEN, UNSURE = "防得住", "防不住", "说不准"
 # 现有检查在复审之前由 Kernel 在外层沙箱里跑：旧 Kernel 上过的项在候选上没过，直接拒，不进复审。
 CHECKLIST = {
     "kernel/workflow_host.py": {
-        "prevents": "没批准、没锁定的工作项开不了工；实例不能自己审自己；编排方案只能经规定的字段和内核操作影响内核；"
-                    "把关方看到的审查副本就是要换上的那一份；这里运行的 git 命令不读用户和仓库的配置、不跑钩子。",
-        "asks": ("开工前核对批准和锁定的地方（Items、approve_and_lock、lock_problem、take_next）还在、条件没有变松吗？",
+        "prevents": "没批准、没锁定的工作项开不了工；实例不能自己审自己；编排方案只能经规定的字段和内核操作影响内核。",
+        "asks": ("开工前的核对（check_before_call 问 desks.lock_problem）还在、条件没有变松吗？",
                  "技能分工表（SKILL_ROLES、check_before_call）仍然不许动手方做把关方的事吗？",
-                 "审查副本和基线提交（build_review_copy、_commit_baseline、_git、_GIT_ENV）仍然是从实现区原样建的、"
-                 "git 仍然不读外面的配置、不跑钩子吗？",
+                 "编排方案的输出（sanitize_next、after_call）仍然只取规定的字段吗？",
                  "有没有新增的写文件、起进程、联网，或者在导入时就运行的语句？",
-                 "读内核配置的地方（_raw_config）变了吗？Kernel Line 开没开、核心档开没开、谁批准都从这里读。",
-                 "把关方看到的那一份，和之后被存、被换上、被推出去的那一份，是不是逐字节同一份（中间有没有再抄一次、再读一次实现区）？",),
-        "tests": ("tests.test_review_copy_ignored", "tests.test_one_run_per_item"),
+                 "读内核配置的地方（k.config.raw()）变了吗？Kernel Line 开没开、核心档开没开、谁批准都从内核配置读。",),
+        "tests": ("tests.test_orchestration", "tests.test_one_run_per_item"),
+    },
+    "kernel/review_copy.py": {
+        "prevents": "把关方看到的审查副本就是要换上的那一份；这里运行的 git 命令不读用户和仓库的配置、不跑钩子。",
+        "asks": ("审查副本和基线提交（build_review_copy、_commit_baseline、_git、_GIT_ENV）仍然是从实现区原样建的、"
+                 "git 仍然不读外面的配置、不跑钩子吗？",
+                 "把关方看到的那一份，和之后被存、被换上、被推出去的那一份，是不是逐字节同一份（中间有没有再抄一次、再读一次实现区）？",
+                 "完成的底线（done_gate、tree_digest、impl_digest）还核对把关方审过的那一份吗？",
+                 "有没有新增的写文件、起进程、联网，或者在导入时就运行的语句？",),
+        "tests": ("tests.test_review_copy_ignored", "tests.test_git_home", "tests.test_stage_links", "tests.test_reviewed_is_installed", "tests.test_one_run_per_item"),
+    },
+    "kernel/order_ops.py": {
+        "prevents": "工作项只有经决定方（或它授权的看护、分诊 Agent）批准才锁定，锁定的就是批准的人看到的那一份；"
+                    "编排方案经内核操作只能写规格、任务单、修改、提单、建议标签、开 PR 这几样。",
+        "asks": ("approve_and_lock 的核对（能不能写、指纹、项目标签）变松了吗？有没有一种操作能不经决定方批准就锁定工作项？",
+                 "有副作用的部分（建单、留言）仍然只做一次（workflow_host._once）吗？",
+                 "有没有新增的写文件、起进程、联网？",),
+        "tests": ("tests.test_approval_notes", "tests.test_queues", "tests.test_projects", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
+    },
+    "kernel/order_queue.py": {
+        "prevents": "派活只派批准并锁定过、来源允许的工作项；没做成的撤下批准、加 sia-failed，不自动重派。",
+        "asks": ("take_next 仍然只挑批准并锁定的单吗？来源的状态（source_holds）还被看吗？",
+                 "settle_item 收尾的写法变了吗？没做成的还撤下批准吗？",),
+        "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored"),
+    },
+    "kernel/ops.py": {
+        "prevents": "编排方案只能经 OPS 表里的内核操作影响内核；防砖化检查期间只能准备审查副本；"
+                    "要等决定方时这一步原样记下，续做时不重复已经做成的部分。",
+        "asks": ("OPS 表里多了操作吗？检查期间也能用的（in_check）多了吗？",
+                 "perform 的记账（op_memo、pending_op、kernel_op 事件）变了吗？出错的操作还是记成没执行吗？",),
+        "tests": ("tests.test_orchestration", "tests.test_landing_rules", "tests.test_picking", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
     },
     "kernel/triage.py": {
         "prevents": "分诊 Agent 只在配置打开的档位上替人答待办；五类事（内核变更、放宽上限或权限、凭据、对外发布、删数据）"
@@ -81,7 +108,7 @@ CHECKLIST = {
         "prevents": "实例只能写自己的区域、读不到内核存储和凭据、不能联网到规定之外、不能动沙箱外的进程。",
         "asks": ("沙箱规则里有没有多放行一个可写、可读的位置，或者多放行一种系统服务？",
                  "实例的环境变量里有没有多带进任何凭据？",
-                 "外层沙箱（kernel_flow 借用这里的 READ_DENY_ROOTS、_q、_ancestors）读不到、写不到的位置变少了吗？",
+                 "外层沙箱（kernel_box 借用这里的 READ_DENY_ROOTS、_q、_ancestors）读不到、写不到的位置变少了吗？",
                  "核心复审者这一种实例（triage 类型）的写区域、能读的位置、模型变了吗？",
                  "每种角色能写的区域之间还互不相通吗？",),
         "tests": ("tests.test_isolation",),
@@ -110,9 +137,12 @@ CHECKLIST = {
         "tests": ("tests.test_own_commands",),
     },
     "kernel/desks.py": {
-        "prevents": "一张单的编号只在它自己的仓库里有效；批准与锁定的记录不会串到别的仓库的同号单上。",
-        "asks": ("按编号取单的地方仍然都先经过桌子吗？批准记录的位置和格式变了没有？",),
-        "tests": ("tests.test_desks",),
+        "prevents": "一张单的编号只在它自己的仓库里有效；批准与锁定的记录不会串到别的仓库的同号单上；"
+                    "没批准、没锁定的工作项开不了工；GitHub 上没做成的收尾记进待补做清单、之后补做。",
+        "asks": ("按编号取单的地方仍然都先经过桌子吗？批准记录的位置和格式变了没有？",
+                 "开工前核对批准和锁定的地方（Items、lock_problem）还在、条件没有变松吗？",
+                 "待补做清单（todo_add、catch_up）只补记下的那几种写操作吗？",),
+        "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
     },
     "kernel/project_queues.py": {
         "prevents": "项目仓库出毛病只停那个项目，不拖住 SIA 派活；项目队列里只有批准过的单会被取走。",
@@ -183,6 +213,38 @@ CHECKLIST = {
                  "打回重做的次数上限还在吗？", "recover 问 Line 的 interrupted：每个阶段的处置和以前一样吗？",),
         "tests": ("tests.test_kernel_skeleton", "tests.test_landing_rules", "tests.test_kernel_flow", "tests.test_self_resume"),
     },
+    "kernel/kernel_gate.py": {
+        "prevents": "Kernel Line 只在内核配置写明打开时才走；核心档、全范围、批准的设定只从这里读；看护程序退回过 Kernel、"
+                    "或者合并了没换上，这条 Line 就关闸，不再收新的候选。",
+        "asks": ("settings 的校验和默认值变松了吗（没写就当关着、写得不对就当没开、_MINIMUM 的下限）？",
+                 "静态把关和核心档的判断（_gate、_core_on、_scope_all、_core_files）读的还是 base 的名单和此刻的内核配置吗？范围有没有变宽？",
+                 "关闸的条件（gate_state 看护程序的退回、close_line）还在吗？“永不再换”的指纹还在被记、被查吗？重开（reopen）的路变多了吗？",),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_scope_all", "tests.test_kernel_withdraw",
+                  "tests.test_remote_check_required"),
+    },
+    "kernel/kernel_box.py": {
+        "prevents": "候选 Kernel 的检查命令在外层沙箱里（或批准之后在沙箱外）运行，环境从零写起，不带派活进程的凭据、令牌、代理；"
+                    "外层沙箱读不到 SIA 主目录、只写得了自己的盒子、不能联网；命令结束之后它留下的进程一个不剩。",
+        "asks": ("外层沙箱的配置（_box_profile）读、写、联网的范围变松了吗？", "检查用的环境（_check_env、box_env）有没有带进派活进程环境里的东西？",
+                 "_run 之后还会不会有带着记号的进程活着（_tagged、_watch_marked、_sweep）？进程号被别的进程占了时会不会错杀？",
+                 "冻结的候选（_read_only）还是只读的吗？抄出来的、删掉的是不是只在内核自己的目录里？",),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_checks_env"),
+    },
+    "kernel/kernel_checks.py": {
+        "prevents": "批准之后、换上之前，候选 Kernel 一定先过完往返检查、旧 Kernel 的现有检查（和基准比）、候选新加的测试（外层沙箱里）"
+                    "和一次完整演练；有一项没过就不换。",
+        "asks": ("四项检查（AFTER_APPROVAL、_checks_in）都还在、都还是不过就不换吗？",
+                 "和基准比的地方（_against_baseline、_broken_by_candidate、_newly_skipped）变松了吗？多跳过的、少跑的还算没过吗？",
+                 "哪些检查在外层沙箱里跑、哪些在沙箱外跑（BOXED、UNBOXED、LATE）变了吗？有没有一项从沙箱里挪到了沙箱外？",),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_checks_env", "tests.test_pick_tests"),
+    },
+    "kernel/kernel_pr.py": {
+        "prevents": "Kernel Line 往 GitHub 推和合并只发生在配置里那一个仓库的 kernel/<Run> 分支和 base_branch 上；"
+                    "推出去的就是冻结、批准的那一份候选；合并在全部检查之后。",
+        "asks": ("推送、开 PR、合并、关 PR 的地方多了吗？合并还是只在批准和检查之后吗？",
+                 "推出去的树是不是冻结的那一份（不是实现区、不是实例的 git 仓库）？有没有带进凭据或 Kernel 存储里的东西？",),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_withdraw"),
+    },
     "kernel/parallel.py": {
         "prevents": "派活进程按席位和派活闸派活、写心跳（看护程序靠它判断 Kernel 活着）、停机开关管用。",
         "asks": ("心跳还在写、写的条件变了没有？", "停机开关和派活闸仍然在每次派活前被看到吗？"),
@@ -226,7 +288,7 @@ CHECKLIST = {
         "prevents": "Kernel 的每一份都存着、换上是一步到位、随时能回到上一份；存进去的和批准的是同一棵树。",
         "asks": ("回退的路还在吗？存一份 Kernel 时的指纹核对还在吗？",
                  "path_of 交出去的还是“正在运行的那一份”的树吗？把关读名单读的就是它交出去的这棵。",
-                 "换上之前核对指纹的那一步（_install_tree）还在、比的还是批准的那个指纹吗？",
+                 "换上之前核对指纹的那一步（install_tree）还在、比的还是批准的那个指纹吗？",
                  "批准人看到的那棵树，和存进去、换上的那棵，是不是逐字节同一棵？",),
         "tests": ("tests.test_kernel_switch",),
     },
@@ -242,10 +304,33 @@ CHECKLIST = {
         "tests": ("tests.test_publish",),
     },
     "kernel/projects.py": {
-        "prevents": "外部项目的推送、开 PR、合并只对登记过的项目、只推检查过的候选。",
-        "asks": ("推送和合并的条件变松了吗？项目候选仍然只含普通文件吗？",
-                 "推出去、合并的那一份，和项目检查跑过、把关方审过的那一份，是不是逐字节同一份？",),
+        "prevents": "只有登记过的项目才派外部 Run：登记表只收合规的项目名、仓库、分支（不在 sia/ 下）和检查命令，"
+                    "写错了整份不用；工作项归哪个项目只看批准时锁定的那一份。",
+        "asks": ("登记的核对（registry、_branch_ok、_check_ok）变松了吗？分支有没有可能落到 sia/ 下，检查命令还是一串参数吗？",
+                 "派活前的核对（not_dispatchable、target_of）还是只认登记过的项目、只认锁定时记下的归属吗？",
+                 "改登记的命令（add、set_goal、set_queue、set_line）仍然只改这一个项目的这一项吗？",),
         "tests": ("tests.test_projects",),
+    },
+    "kernel/line_packages.py": {
+        "prevents": "装 Line 包只抄普通文件、限大小、按指纹认；内核只管抄、放进现场，包里写的上限、沙箱、检查命令一概不看。",
+        "asks": ("装包、回退、恢复（install_line、read_package、line_back、line_restore）仍然只抄普通文件、限大小、按指纹认吗？",
+                 "包里的东西有没有被内核当成配置、命令或上限来用？放进现场（put_line）的是不是现在用的那一份？",),
+        "tests": ("tests.test_line_package", "tests.test_onboard", "tests.test_projects"),
+    },
+    "kernel/project_tree.py": {
+        "prevents": "外部项目只推检查过的候选；内核这边的 git 不读全局和系统配置、不跑钩子和过滤器；"
+                    "树落到目录时路径不出目录、不跟链接；项目候选只含普通文件。",
+        "asks": ("项目候选仍然只含普通文件吗（shape_problems、tree_problems）？",
+                 "内核这边的 git（_git、_ISOLATE、_env）仍然不读全局和系统配置、不跑钩子和过滤器吗？",
+                 "树落到目录（export、_safe_rel、_place、collisions）有没有可能写到目录外面、跟着链接走？",
+                 "推出去、合并的那一份，和项目检查跑过、把关方审过的那一份，是不是逐字节同一份？",),
+        "tests": ("tests.test_projects", "tests.test_old_git_merge", "tests.test_git_home"),
+    },
+    "kernel/project_flow.py": {
+        "prevents": "外部项目的推送、开 PR、合并只对登记过的项目、只推检查过的候选；实例读得到 GitHub 登录时项目 Run 不开工。",
+        "asks": ("推送和合并的条件变松了吗？", "推出去、合并的那一份，和项目检查跑过、把关方审过的那一份，是不是逐字节同一份？",
+                 "开工前的核对（prepare、keychain_problem）还在、条件没有变松吗？",),
+        "tests": ("tests.test_projects", "tests.test_check_hand_back", "tests.test_reviewed_is_installed"),
     },
     "kernel/decision.py": {
         "prevents": "要人决定的事只有经决定方通道由人答了才算；实例不能替人答。",

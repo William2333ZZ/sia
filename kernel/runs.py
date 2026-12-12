@@ -218,7 +218,7 @@ class RunStore:
         the dispatcher's claim from creating it (starter_pid) dropped, saved. The caller clears the stop switch and
         installs the stop signals itself: the places that start a segment differ there.
         in_line: waiting for its turn to land (version_flow). keep_reason: a project Run keeps its last reason while
-        it checks out or waits for the landing lock (projects._done builds the final reason from it)."""
+        it checks out or waits for the landing lock (project_flow._done builds the final reason from it)."""
         a["status"] = "running"
         if not keep_reason:
             a["reason"] = ""

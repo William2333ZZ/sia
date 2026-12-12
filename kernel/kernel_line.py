@@ -55,7 +55,7 @@ ALLOW_ROOTS = (
 
 # 允许新建的文件（可以用 * 通配一段文件名，不跨目录）。
 # 只许新建 tests/added/ 下面的测试：这个目录不是包（没有 __init__.py），平常的发现不会导入它；
-# 里面的测试永远只在外层沙箱里跑（bin/test --added，kernel_flow）。经 Kernel Line 加进来的代码因此不在沙箱外运行。
+# 里面的测试永远只在外层沙箱里跑（bin/test --added，kernel_checks）。经 Kernel Line 加进来的代码因此不在沙箱外运行。
 ALLOW_NEW = (
     "tests/added/test_*.py",
 )
@@ -67,6 +67,10 @@ FROZEN = (
     "kernel/kernel_approval.py",
     "kernel/kernel_summary.py",
     "kernel/kernel_flow.py",
+    "kernel/kernel_gate.py",  # the Kernel Line's settings and its gate
+    "kernel/kernel_box.py",  # the outer sandbox an approved candidate's checks run in, and reaping what they leave
+    "kernel/kernel_checks.py",  # the checks an approved candidate passes before it is switched in
+    "kernel/kernel_pr.py",  # the Kernel Line's branch and pull request on GitHub
     "kernel/core_review.py",
     ".github/",
     # 什么算 Kernel 文件
@@ -79,6 +83,10 @@ FROZEN = (
     "kernel/agents.py",
     "kernel/own_commands.py",
     "kernel/workflow_host.py",
+    "kernel/review_copy.py",  # the workspace baseline and the review copy: what the reviewer reads is what is stored
+    "kernel/order_ops.py",  # orchestrator ops that write Orders, and approve_and_lock
+    "kernel/order_queue.py",  # which Order is next, settling it, the serial serve loop
+    "kernel/ops.py",  # the orchestrator-op registry
     "kernel/desks.py",
     "kernel/project_queues.py",
     "kernel/seats.py",
@@ -117,7 +125,10 @@ FROZEN = (
     "kernel/login_check.py",
     "kernel/github_channel.py",
     "kernel/publish.py",
-    "kernel/projects.py",  # 外部项目的推送、开 PR、合并（ADR-0025）
+    "kernel/projects.py",  # 外部项目的登记和派活前的核对（ADR-0025）；推送、开 PR、合并在下面两个文件
+    "kernel/line_packages.py",  # installed Line packages (ADR-0030)
+    "kernel/project_tree.py",  # the Kernel's own git for external projects: mirror, fetch, stage, export, merge, push
+    "kernel/project_flow.py",  # an external project's Run: checks, merge, pull request
     "kernel/onboard.py",  # 接上一个项目：建标签、往本机仓库推起点、改登记
     # 决定方通道、入口、交付记录、文件锁
     "kernel/decision.py",
@@ -154,9 +165,12 @@ CORE_GATE = (
     "kernel/self_check.py", "kernel/supervisor.py", "kernel/triage.py", "kernel/version_flow.py", "kernel/versions.py",
     "kernel/survivors.py", "kernel/zone_copy.py",  # 2026-12-10 随 #602 进来：kernel_flow / workflow_host 导入它们
     "kernel/workflow_host.py",
+    "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with
     "kernel/landing.py",  # the outcomes and the settling the three lines share
+    "kernel/kernel_gate.py", "kernel/kernel_box.py", "kernel/kernel_checks.py", "kernel/kernel_pr.py",  # the Kernel Line
+    "kernel/line_packages.py",  # the Line package store, split out of projects
     # 不经导入、但把关靠它的：批准之后当子进程跑的往返检查
     "kernel/roundtrip_check.py",
 )
@@ -164,6 +178,7 @@ CORE_GATE = (
 CORE_CREDENTIALS = (
     "kernel/claude_login.py", "kernel/login_check.py", "kernel/github_channel.py",
     "kernel/publish.py", "kernel/projects.py", "kernel/onboard.py",
+    "kernel/project_tree.py", "kernel/project_flow.py",  # split out of projects: they push and merge with the token
 )
 CORE_GUARD = (
     "guard/",
@@ -1001,7 +1016,7 @@ def _new_test_problems(rel: str, tree: ast.Module) -> list[str]:
     """新加的测试文件（tests/added/ 下的）：只查导入——标准库、kernel、guard、tests 之外的不收，相对导入和 `import *` 不收。
 
     别的不查。这不是因为测试里写什么都安全，而是因为安全不靠这里：这些文件只在外层沙箱里运行
-    （kernel_flow 的检查、bin/test --added），沙箱外没有任何东西导入它们。"""
+    （kernel_checks 的检查、bin/test --added），沙箱外没有任何东西导入它们。"""
     out: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):

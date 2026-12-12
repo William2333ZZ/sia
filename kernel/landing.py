@@ -1,7 +1,7 @@
 """Landing a Run (protected Kernel): the outcomes the three Lines share, and the one place that settles them.
 
 A Line is SIA's own versions (kernel/version_flow.py), the Kernel Line (kernel/kernel_flow.py) or an external
-project (kernel/projects.py). Each keeps its own phases; what they share is here:
+project (kernel/project_flow.py). Each keeps its own phases; what they share is here:
 
 - `start` makes a new Run: numbered and recorded (`k.runs.create`), started from a fresh copy of SIA's running
   version, then claimed and prepared by the first other Line that wants it;
@@ -98,8 +98,8 @@ class Line:
 
 def lines() -> tuple[Line, ...]:
     """The three Lines, SIA's own last."""
-    from kernel import kernel_flow, projects, version_flow  # each Line imports this module for the outcomes
-    return projects.LINE, kernel_flow.LINE, version_flow.LINE
+    from kernel import kernel_flow, project_flow, version_flow  # each Line imports this module for the outcomes
+    return project_flow.LINE, kernel_flow.LINE, version_flow.LINE
 
 
 def line_of(a: dict) -> Line:

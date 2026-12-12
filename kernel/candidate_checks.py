@@ -810,8 +810,8 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
 
     返回（结局, 原因）：结局是 finished / stopped / time_limit；finished 时原因为空串表示通过。
     keep：给了就把检查的完整输出放进 keep["output"]，自己跑完的再把退出码放进 keep["code"]。where：副本放在哪个现场（"verify" 或 "precheck"）。"""
-    from kernel import projects
-    project_check = projects.check_command(a)  # 外部项目的 Run：跑登记的那条命令，只看退出码（ADR-0025）
+    from kernel import line_packages, project_flow
+    project_check = project_flow.check_command(a)  # 外部项目的 Run：跑登记的那条命令，只看退出码（ADR-0025）
     ws = Path(a["workspace"]).parent / f"{a['id']}-{where}"
     if ws.exists():
         shutil.rmtree(ws)
@@ -820,7 +820,7 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
             zone_copy.copy_tree(tree, ws / "impl")
         except zone_copy.CopyFailed as e:
             return "finished", f"实现区内核收不下来：{e}"
-        projects.put_line(kernel, a, ws)  # 检查命令可以用 ../line/ 里的工具
+        line_packages.put_line(kernel, a, ws)  # 检查命令可以用 ../line/ 里的工具
     else:
         try:  # 交审前那次拷的是动手方手里的实现区：不跟着链接走，有链接就不跑（#598）
             versions.copy_plain(tree, ws / "impl")

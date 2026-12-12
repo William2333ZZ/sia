@@ -78,16 +78,16 @@ class FollowUpsWaitForTheirSource(Case):
         k = self.kernel()
         # 直接模拟：第 1 次 Run 提出了 #2、决定方批准了，然后第 1 次 Run 失败了。
         self.home.gh.create_issue("后续", "后续要做的事。")
-        from kernel import workflow_host
+        from kernel import desks
         self.home.sia("approve", "2")
-        workflow_host.Items(k.kernel_dir).set_source(2, "a-0001")
+        desks.Items(k.kernel_dir).set_source(2, "a-0001")
         self.home.setup({1: failing, 2: impl_writes({"sia/two.py": "Y = 1\n"})},
                         reviewers={1: review, 2: reviewer_note(2)}, parallel=2)
         self.serve(expect=0)
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
         self.assertEqual(by_item[1]["status"], "failed")
         self.assertNotIn(2, by_item)
-        self.assertFalse(workflow_host.Items(k.kernel_dir).get(2)["approved"])
+        self.assertFalse(desks.Items(k.kernel_dir).get(2)["approved"])
         withdrawn = self.home.events("approval_withdrawn")
         self.assertIn("它依赖的那一版没有换上", withdrawn[0]["why"])
 
@@ -113,7 +113,7 @@ class FollowUpsApprovedByAccept(Case):
         self.assertLess(installed, started)
 
     def test_follow_up_without_a_recorded_source_is_found_in_the_records(self):
-        from kernel import workflow_host
+        from kernel import desks, order_queue
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         self.approve(1)
         k = self.kernel()
@@ -122,17 +122,17 @@ class FollowUpsApprovedByAccept(Case):
         n = self.home.gh.create_issue("后续", "后续要做的事。")
         k.record.event("kernel_op", a["id"], op="file_issue", ok=True, data={"issue": n}, output="")  # 旧内核也记这一条
         self.home.sia("approve", str(n))
-        rec = workflow_host.Items(k.kernel_dir).get(n)
+        rec = desks.Items(k.kernel_dir).get(n)
         self.assertNotIn("source", rec)
-        self.assertEqual(workflow_host.source_state(k, n, rec)[0], "waiting")
+        self.assertEqual(order_queue.source_state(k, n, rec)[0], "waiting")
         self.assertIn(f"#{n}（等第 {a['number']} 次尝试换上）", self.home.sia("status").stdout)
         # 那次 Run 失败之后决定方才批准的：明知如此，不撤批准。
         k.runs.end_segment(a, runs.Finished.failed("测试"))
         time.sleep(1.1)
         self.home.sia("approve", str(n))
-        rec = workflow_host.Items(k.kernel_dir).get(n)
-        self.assertFalse(workflow_host.source_waiting(k, n, rec))
-        self.assertTrue(workflow_host.Items(k.kernel_dir).get(n)["approved"])
+        rec = desks.Items(k.kernel_dir).get(n)
+        self.assertFalse(order_queue.source_waiting(k, n, rec))
+        self.assertTrue(desks.Items(k.kernel_dir).get(n)["approved"])
 
 
 # ====================================================================== 碰了归内核的文件：先交回
@@ -373,23 +373,23 @@ class ChecksBeforeReview(Case):
     """编排方案用 {"op": "run_checks"} 让内核在沙箱里对实现区跑仓库自带的检查，拿到通过与否和截断的输出。"""
 
     def test_run_checks_reports_pass_and_fail_and_leaves_the_work_area_alone(self):
-        from kernel import workflow_host
+        from kernel import ops, review_copy
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         k = self.kernel()
         cfg, _ = k.config.startable(k)
         a = landing.start(k, "试跑检查", cfg)
         impl = Path(a["workspace"]) / "impl"
-        entry = workflow_host.kernel_op(k, a, {"op": "run_checks", "step": "precheck"})
+        entry = ops.perform(k, a, {"op": "run_checks", "step": "precheck"})
         self.assertTrue(entry["ok"], entry)
         self.assertTrue(entry["data"]["passed"], entry)
         self.assertIn("Ran ", entry["data"]["output"])
         (impl / "sia" / "test_broken.py").write_text(
             "import unittest\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.fail('坏了')\n")
-        entry = workflow_host.kernel_op(k, a, {"op": "run_checks"})
+        entry = ops.perform(k, a, {"op": "run_checks"})
         self.assertTrue(entry["ok"])
         self.assertFalse(entry["data"]["passed"])
         self.assertIn("没通过", entry["data"]["summary"])
-        self.assertLessEqual(len(entry["data"]["output"]), workflow_host.PRECHECK_OUTPUT_CHARS)
+        self.assertLessEqual(len(entry["data"]["output"]), review_copy.PRECHECK_OUTPUT_CHARS)
         # 实现区没被动过，副本也收拾掉了。
         self.assertTrue((impl / "sia" / "test_broken.py").exists())
         self.assertFalse((Path(a["workspace"]).parent / f"{a['id']}-precheck").exists())

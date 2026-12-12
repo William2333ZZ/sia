@@ -273,10 +273,10 @@ class Settings(unittest.TestCase):
                 publish.settings({"github": {"kind": "fake", "publish": bad}})
 
     def test_the_instances_open_pr_request_only_supplies_title_and_description(self):
-        from kernel import workflow_host
+        from kernel import order_ops
         a = {"id": "a-0003", "number": 3, "request": "需求", "item": {"number": 12, "title": "工作项"},
              "base_version": 4, "change_note": "变更说明"}
-        ok, data, output = workflow_host._op_open_pr(None, a, {"title": "加上道别命令", "body": "动手方的说明"})
+        ok, data, output = order_ops._op_open_pr(None, a, {"title": "加上道别命令", "body": "动手方的说明"})
         self.assertTrue(ok)
         self.assertIn("PR 由内核开", output)
         self.assertEqual(publish._title(a), "第 3 次尝试：加上道别命令")

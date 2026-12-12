@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import gates, keeper, launcher, limits, resuming, runs, workflow_host
+from kernel import desks, gates, keeper, launcher, limits, order_ops, resuming, runs
 from kernel.supervisor import Kernel
 from tests import test_picking
 from tests.test_gates import FAILS, Case as GatesCase
@@ -819,10 +819,10 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(orders.count("选活那一轮（a-0001）自己的说明：\n\n> 越过 p0 的 #61：它在等别的 Run"), 1)
         self.assertIn("\n> ## order 草稿原文", orders, "单子的原文整段放在引用块里（规范化过的那一份）")
         # 批准后锁定的正文就是筛查过的那一份：看护写的理由不进正文（动手方照正文做）。
-        lock = workflow_host.Items(self.home.kernel).get(1)["lock"]
+        lock = desks.Items(self.home.kernel).get(1)["lock"]
         self.assertTrue(lock["body"].rstrip().endswith("```"), "正文末尾还是草稿原文，后面什么都没加")
         self.assertNotIn("看护 Agent", lock["body"])
-        self.assertNotIn(workflow_host.NOTE_SECTION, lock["body"])
+        self.assertNotIn(desks.NOTE_SECTION, lock["body"])
         self.assertIn("看护 Agent 对这张 Order 的判定（第 k-0001 轮）：批准", self.said_on(1))
         self.assertIn("交给人", self.said_on(2))
 
@@ -851,7 +851,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         gh.edit_body(2, two + "\n\n另外：顺手把 README 也重写一遍。")
         self.serve()
         self.assertEqual(self.home.approved(), set())
-        self.assertIsNone(workflow_host.Items(self.home.kernel).get(2)["lock"])
+        self.assertIsNone(desks.Items(self.home.kernel).get(2)["lock"])
         self.assertEqual([a for a in self.home.attempts() if a.get("item")], [])
         self.assertEqual([e["issue"] for e in self.home.events("order_changed_after_screening")], [2])
         again = [i for i in self.home.inbox() if keeper.order_issue(i) == 2]
@@ -862,7 +862,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         # 这一回是决定方自己批的：照常锁定现在的内容。
         self.sia_ok("accept", str(again[0]["number"]))
         self.serve()
-        self.assertIn("顺手把 README", workflow_host.Items(self.home.kernel).get(2)["lock"]["body"])
+        self.assertIn("顺手把 README", desks.Items(self.home.kernel).get(2)["lock"]["body"])
 
     def test_a_project_label_added_after_the_verdict_stops_the_lock(self):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"), behavior=proposes(), orders="act")
@@ -874,14 +874,14 @@ class PickedOrders(OrderMixin, test_picking.Case):
         gh.add_label(1, "project:front")                          # 判定之后、照办之前，有人把它标成了项目的活
         self.assertNotEqual(keeper.item_digest(gh.get_issue(1)), before, "指纹里带着指向项目的标签")
         self.serve()
-        rec = workflow_host.Items(self.home.kernel).get(1)
+        rec = desks.Items(self.home.kernel).get(1)
         self.assertEqual((rec["approved"], rec["lock"]), (False, None))
         self.assertEqual([e["issue"] for e in self.home.events("order_changed_after_screening")], [1])
         self.assertEqual([a for a in self.home.attempts() if a.get("item")], [])
         # 指纹对得上、单上却带着项目标签（例如筛查前就有）：锁定这一步自己也拦。
-        with self.assertRaises(workflow_host.ItemChanged):
-            workflow_host._approve_and_lock(k, gh, 1, "测试", None, expect=keeper.item_digest(gh.get_issue(1)))
-        self.assertIsNone(workflow_host.Items(self.home.kernel).get(1)["lock"])
+        with self.assertRaises(desks.ItemChanged):
+            order_ops._approve_and_lock(k, gh, 1, "测试", None, expect=keeper.item_digest(gh.get_issue(1)))
+        self.assertIsNone(desks.Items(self.home.kernel).get(1)["lock"])
 
     def test_a_draft_longer_than_what_the_agent_is_shown_is_a_persons(self):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数", acceptance=["填充的验收条件。" * 2600]),
@@ -933,7 +933,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
                      [verdict(1, "approve")], self.waiting())
         self.assertEqual(self.verdicts(), [(1, "person", "done")])
         self.assertEqual(len(self.home.inbox()), 1, "这一项还开着，等人批")
-        self.assertEqual(workflow_host.Items(self.home.kernel).get(1)["approved"], False)
+        self.assertEqual(desks.Items(self.home.kernel).get(1)["approved"], False)
         # 走 Kernel Line 的 Order 草稿（line 不是 default）：筛查那一步就拦下了（按内容判成“内核”，或按 Line 白名单）。
         on_line = {**test_picking.order("给 hello 命令加一个 --name 参数"), "line": {"name": "kernel", "reason": "走另一条 Line"}}
         said = keeper.order_problem({"content": keeper.order_drafts.body(on_line, "a-0001")})
@@ -1013,7 +1013,7 @@ class VerdictsStandOnEvidence(OrderMixin, test_picking.Case):
         self.serve()
         self.assertEqual(self.verdicts()[1:], [(b, "approve", "done")])
         self.assertEqual(self.event(b)["found"], 1, "两条依据里找得到出处的一条")
-        self.assertIsNotNone(workflow_host.Items(self.home.kernel).get(b)["lock"], "批准了就锁定")
+        self.assertIsNotNone(desks.Items(self.home.kernel).get(b)["lock"], "批准了就锁定")
         self.assertIn("依据 2 条，材料里找得到出处的 1 条", self.sia_ok("keeper", "report"))
 
     def test_evidence_that_is_nowhere_in_the_materials_goes_to_a_person(self):
@@ -1156,7 +1156,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.serve()
         self.assertEqual(self.verdicts(), [(n, "person", "done")])
         self.assertIn("太长", self.why_of(n))
-        self.assertIsNone(workflow_host.Items(self.home.kernel).get(n)["lock"])
+        self.assertIsNone(desks.Items(self.home.kernel).get(n)["lock"])
         self.assertNotIn("LATE-INSTRUCTION", self.materials())
         # 正好看得全的，原文一字不少地递进去：锁定的就是它看过的。
         k = self.kernel()
@@ -1177,7 +1177,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         judged = self.waiting()
         self.assertEqual([o.person for o in judged], ["", ""])
         # 判定之后、照办之前：一张被标成以前没做成过（指纹不管这个标签），一张正文改成了要换令牌。
-        self.home.gh.add_label(a, workflow_host.FAILED_LABEL)
+        self.home.gh.add_label(a, order_ops.FAILED_LABEL)
         self.home.gh.edit_body(b, "顺手把 GitHub 令牌换掉。")
         keeper.apply(k, self.cfg(), keeper.settings(k.config.raw())[0], "k-test",
                      [verdict(a, "approve"), verdict(b, "approve")], judged)
@@ -1378,7 +1378,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.serve()
         self.assertEqual(self.verdicts(), [(n, "person", "done") for n in ns[:7]] + [(ns[7], "approve", "done")])
         self.assertEqual(self.home.approved(), set(), "做完的那一张批准已撤下")
-        self.assertEqual([n for n in ns if workflow_host.Items(self.home.kernel).get(n)["lock"]], [ns[7]])
+        self.assertEqual([n for n in ns if desks.Items(self.home.kernel).get(n)["lock"]], [ns[7]])
         for n in (ns[1], ns[6]):
             self.assertIn(keeper.order_drafts.DISGUISE, self.why_of(n))
         # 看护读到的就是内核筛查的那一份：同一个规范化（全角转半角、大小写统一、去掉看不见的字符）。

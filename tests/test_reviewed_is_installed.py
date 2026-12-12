@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import landing, projects, runs, step, version_flow, versions, workflow_host
+from kernel import landing, project_flow, project_tree, review_copy, runs, step, version_flow, versions
 from tests import test_stage_links
 from tests.test_stage_links import SECRET
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
@@ -33,26 +33,26 @@ class Reviewed(unittest.TestCase):
                                        record=types.SimpleNamespace(
             event=lambda *a, **f: self.events.append((a, f))))
         self.a = {"id": "a-0001", "workspace": str(self.ws), "item": {"number": 1}, "kind": "sia", "history": []}
-        workflow_host.ensure_workspace(self.k, self.a)
+        review_copy.ensure_workspace(self.k, self.a)
         (self.ws / "impl" / "sia" / "a.py").write_text("x = 2\n")
 
     def reviewed(self) -> dict:
-        ok, data, _ = workflow_host._op_review_copy(self.k, self.a, {"op": "review_copy"})
+        ok, data, _ = review_copy._op_review_copy(self.k, self.a, {"op": "review_copy"})
         self.a["history"] = [{"kernel": "review_copy", "ok": ok, "data": data},
                              {"role": "reviewer", "skill": "code-review", "result": {"verdict": "pass"}}]
         return data
 
     def test_what_is_recorded_is_the_copy_the_reviewer_gets(self):
-        real = workflow_host._git
+        real = review_copy._git
 
         def late(cwd, *args, **kw):  # 复制完之后、记指纹之前，实现区又变了
             real(cwd, *args, **kw)
             if args[0] == "commit" and args[-1] != "基线":
                 (self.ws / "impl" / "sia" / "a.py").write_text("x = 3  # 把关方没看到\n")
-        with mock.patch.object(workflow_host, "_git", late):
+        with mock.patch.object(review_copy, "_git", late):
             data = self.reviewed()
-        self.assertEqual(data["digest"], workflow_host.tree_digest(self.ws / "review" / "copy"))
-        self.assertIn("没有经过审查", workflow_host.done_gate(self.k, self.a))
+        self.assertEqual(data["digest"], review_copy.tree_digest(self.ws / "review" / "copy"))
+        self.assertIn("没有经过审查", review_copy.done_gate(self.k, self.a))
 
     def flow(self, between) -> list[str]:
         refused = []
@@ -93,21 +93,21 @@ class Reviewed(unittest.TestCase):
 
     def test_only_making_a_file_executable_still_needs_a_review(self):
         (self.ws / "impl" / "sia" / "a.py").write_text("x = 1\n")
-        self.assertEqual(workflow_host.done_gate(self.k, self.a), "")
+        self.assertEqual(review_copy.done_gate(self.k, self.a), "")
         (self.ws / "impl" / "sia" / "a.py").chmod(0o755)
-        self.assertIn("没有交给把关方审查", workflow_host.done_gate(self.k, self.a))
+        self.assertIn("没有交给把关方审查", review_copy.done_gate(self.k, self.a))
 
     def kernel_line(self):
         """Kernel Line 的 Run 走到冻结候选（kernel_flow._verify）：返回（冻结的候选, 被拒的原因）。"""
-        from kernel import kernel_flow
+        from kernel import kernel_box, kernel_flow, kernel_gate
         self.k.home = self.root
         self.a["kernel_line"] = {"base": "b"}
-        cand = kernel_flow._candidate(self.k, self.a)
-        self.addCleanup(kernel_flow._remove, cand.parent)
+        cand = kernel_gate._candidate(self.k, self.a)
+        self.addCleanup(kernel_box._remove, cand.parent)
 
         class Passed(Exception):
             pass
-        with mock.patch.multiple(kernel_flow, _settings=lambda k: None, _gate=mock.Mock(side_effect=Passed)), \
+        with mock.patch.multiple(kernel_gate, _settings=lambda k: None, _gate=mock.Mock(side_effect=Passed)), \
                 mock.patch.object(kernel_flow.kernels, "path_of", lambda *_: self.root / "base"):
             try:
                 return cand, kernel_flow._verify(self.k, self.a, None).why
@@ -138,17 +138,17 @@ class Reviewed(unittest.TestCase):
         self.reviewed()
         (self.ws / "impl" / "sia" / "a.py").chmod(0)
         self.addCleanup((self.ws / "impl" / "sia" / "a.py").chmod, 0o644)
-        self.assertIn("读不了", workflow_host.done_gate(self.k, self.a))
+        self.assertIn("读不了", review_copy.done_gate(self.k, self.a))
 
     def test_a_project_tree_the_reviewer_did_not_see_is_not_pushed(self):
         a = {**self.a, "project": {"base_commit": "c"}, "reason": "", "merge_rounds": 0}
 
         def after(history, tree):
             a.update(history=history)
-            with mock.patch.multiple(projects, _project=lambda a: types.SimpleNamespace(name="front", repo="x/y"),
+            with mock.patch.multiple(project_tree, _project=lambda a: types.SimpleNamespace(name="front", repo="x/y"),
                                      _mirror=lambda *_: None, _tree_of=lambda *_: "base", stage=lambda *_: tree,
                                      shape_problems=lambda *_: ""):
-                out = projects._after_review(self.k, a)
+                out = project_flow._after_review(self.k, a)
             return ("refused", out.why) if isinstance(out, landing.Rejected) else out
         copy = {"kernel": "review_copy", "ok": True, "data": {"digest": "d", "tree": "seen"}}
         self.assertIsNone(after([copy], "seen"))

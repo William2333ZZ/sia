@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Mapping
 
-from kernel import agents, desks, kernel_flow, plan_usage, projects, runs, workflow_host
+from kernel import agents, desks, kernel_flow, plan_usage, project_tree, runs, workflow_host
 from kernel.limits import ConfigError
 
 # Every reason the Kernel writes for a person's stop starts with this (runs.STOPPED_REASON and the stop that
@@ -337,7 +337,7 @@ class Resumer:
         if key in self._answers():
             return
         if isinstance(a.get("project"), dict):
-            ok = projects.reachable(self.k, a)
+            ok = project_tree.reachable(self.k, a)
         else:
             at = desks.where(a)
             try:

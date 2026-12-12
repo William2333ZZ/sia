@@ -165,7 +165,7 @@ class LoginErrorIsAStopNotAFailure(Case):
         self.assertIn("登录出了问题", a["reason"])
         self.assertIn("批准也保留", a["reason"])
         self.assertIn("claude-login", a["reason"])
-        from kernel.workflow_host import Items
+        from kernel.desks import Items
         self.assertTrue(Items(self.home.kernel).get(n).get("approved"))  # 批准保留
         self.assertNotIn("sia-failed", self.home.gh.get_issue(n).get("labels", []))  # 没有标失败
         self.assertTrue(self.home.events("login_broken"))
