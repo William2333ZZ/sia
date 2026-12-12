@@ -85,14 +85,18 @@ def announce(k, closed: dict) -> tuple[list[Gate], list[str]]:
     return new, reopened
 
 
-def _ended(k) -> tuple[list[dict], set[str]]:
-    """交付记录里按先后的结束事件，和换上过版本的 Run。"""
+def _ended(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], set[str]]:
+    """交付记录里按先后的结束事件，和换上过版本的 Run。
+
+    给了 unpaused 就顺手填上 {程序: 它最近一次恢复派活时，前面已经有几条结束事件}：
+    ended 里下标小于这个数的，都记在那次恢复之前。"""
     ended, installed = [], set()
     f = k.kernel_dir / "records" / "events.jsonl"
     if not f.is_file():
         return ended, installed
+    kinds = ('"attempt_ended"', '"version_installed"', '"dispatch_unpaused"')
     for line in f.read_text(errors="replace").splitlines():
-        if '"attempt_ended"' not in line and '"version_installed"' not in line:
+        if not any(kind in line for kind in kinds):
             continue
         try:
             e = json.loads(line)
@@ -102,6 +106,8 @@ def _ended(k) -> tuple[list[dict], set[str]]:
             ended.append(e)
         elif e.get("event") == "version_installed":
             installed.add(e.get("attempt"))
+        elif e.get("event") == "dispatch_unpaused" and unpaused is not None and isinstance(e.get("program"), str):
+            unpaused[e["program"]] = len(ended)
     return ended, installed
 
 
@@ -110,12 +116,20 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
     attempts = k.runs.all() if attempts is None else attempts
     by_id = {a["id"]: a for a in attempts}
     cleared = _cleared(k)
-    ended, installed = _ended(k)
+    unpaused: dict[str, int] = {}
+    ended, installed = _ended(k, unpaused)
     runs: dict[str, list[tuple[bool, int]]] = {}
-    for e in ended:
+    for i, e in enumerate(ended):
         a = by_id.get(e.get("attempt"))
         program = ((a or {}).get("programs") or {}).get("implementer")
-        if not program or str(e.get("time", "")) <= cleared.get(program, ""):
+        if not program:
+            continue
+        if program in unpaused:
+            # 恢复之前还是之后，看记录里谁先谁后，不比时间：时间只到秒，恢复和下一次没做成会落在同一秒（#766）
+            if i < unpaused[program]:
+                continue
+        elif str(e.get("time", "")) <= cleared.get(program, ""):
+            # 记录里没有这一家的恢复事件（只有状态里的时间）：照旧按时间
             continue
         status = e.get("status")
         if status == "failed":
