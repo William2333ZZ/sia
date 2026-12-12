@@ -181,7 +181,7 @@ def is_finished(a: dict) -> bool:
 def ready_to_resume(a: dict, open_items) -> bool:
     """May a person's `sia resume` carry this paused Run on now? Yes, unless it is waiting and the decision maker
     still has items open for it. `open_items(run_id)` lists those; it is asked only for a waiting Run.
-    The dispatcher carrying an answered wait on by itself asks one thing more (parallel._pool): that the Kernel
+    The dispatcher carrying an answered wait on by itself asks one thing more (parallel.Pool): that the Kernel
     Line is not holding the Run for an approval or the guard (kernel_flow.holding)."""
     return a["status"] != "waiting" or not open_items(a["id"])
 
