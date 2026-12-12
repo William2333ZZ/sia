@@ -6,7 +6,7 @@
 例子里尖括号是占位符：`<repo>` 是 SIA 代码目录，`<home>` 是 SIA 主目录，`<pkg>` 是放 Line 包的目录。
 命令统一写成 `sia …`，实际是 `python3 <repo>/bin/sia --home <home> …`。
 
-词汇：Agency、Line、Station、Workflow、Agent、Kernel、Order、Deliverable、Run、Capacity，含义见仓库根目录的 `README.md`。
+词汇：Agency、Line、Station、Workflow、Agent、Kernel、Order、Deliverable、Run、Capacity，含义见 [operator-guide.zh.md](operator-guide.zh.md)。
 Kernel 只认两个沙箱身份：动手方 `implementer`（能写实现区）和把关方 `reviewer`（只能写把关区）。
 
 ## 目录
@@ -558,7 +558,7 @@ python3 <控制台仓库>/tools/serve.py <home> --port <port> --passcode-file <�
 | `keeper` | 看护 Agent（ADR-0026）：定时起一个实例办例行事，内核核对后才办。默认关。字段：`mode`（`off` / `shadow` / `on`）、`interval_minutes`、`allow`、`max_actions_per_round`；批准 Order（ADR-0032）：`orders`（`off` / `advise` / `act`，advise 只记下判定、由人决定，act 照判定办，还要 `mode` 是 `on`）、`orders_per_round`、`orders_per_day`。写错整个当没开。`allow` 里不再写 `approve_order`。要 `parallel_attempts` 大于 1 | `{"mode": "on", "orders": "advise"}` |
 | `picking` | 队列空时 SIA 自己选活。默认关。字段：`enabled`、`auto_approve`、`auto_approve_per_round`、`max_drafts`、`max_open_items`、`max_empty_rounds`、`max_failed_items`、`goal_repo`（可不写：`"所有者/仓库"`，主人定目标、回答选活提问的私有仓库，见 ADR-0024 附）。只跑一条项目 Line 的部署不要开 | `{"enabled": true}` |
 
-一份只跑项目 Line 的 Linux 配置，就是 README“快速开始二”那一份加上 `projects` 和 `line`。
+一份只跑项目 Line 的 Linux 配置，就是 [operator-guide.zh.md](operator-guide.zh.md)“快速开始二”那一份加上 `projects` 和 `line`。
 
 ## 15. 更新一个在跑的部署
 

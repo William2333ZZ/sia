@@ -648,7 +648,7 @@ class TheRealLists(unittest.TestCase):
     # 现在经 Kernel Line 改得动的现有文件，一个一个写在这里。名单是“目录下面默认放开”，所以给 Kernel 加新文件的人
     # 要么把它写进 FROZEN，要么写到这里：这条测试逼着做一次决定，不会默默放开。
     OPEN = (
-        "docs/build-your-own-line.md",
+        "docs/build-your-own-line.md", "docs/operator-guide.zh.md",
         "docs/research/claude-code-measurements.md", "docs/research/codex-measurements.md",
         "docs/research/kernel-line-design.md", "docs/research/lauren-tan-engineering-philosophy.md",
         "docs/research/plan-usage-measurements.md",

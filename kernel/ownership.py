@@ -59,10 +59,12 @@ KERNEL_VISIBLE = (
     "docs/research/codex-measurements.md",
     "docs/research/plan-usage-measurements.md",
     "docs/research/kernel-line-design.md",
-    # 仓库首页和“怎样搭自己的 Line”：讲的是 Kernel 的命令、配置和校验规则，跟着 Kernel 走。
-    "README.md", "docs/build-your-own-line.md",
+    # 仓库首页、中文操作指南和“怎样搭自己的 Line”：讲的是 Kernel 的命令、配置和校验规则，跟着 Kernel 走。
+    "README.md", "docs/operator-guide.zh.md", "docs/build-your-own-line.md",
     # 仓库的 git 忽略规则：实例在实现区里自己用 git 时也照它办（内核建基线和审查副本用强制添加，不受它影响）。
     ".gitignore",
+    # 许可证和第三方声明：整个仓库的法律文本，实例不该改。
+    "LICENSE", "THIRD_PARTY_NOTICES.md",
 )
 
 # 决策记录的编号分两段，各管各的，不会撞车：0001–1000 归内核（名单之外的这一段编号也不许 SIA 占用），
