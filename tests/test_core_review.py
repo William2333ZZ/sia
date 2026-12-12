@@ -125,7 +125,7 @@ class Checklist(unittest.TestCase):
     # Core files with no checklist entry of their own get the generic one: no pinned tests. This list may
     # only shrink. A new core file needs its own entry in core_review.CHECKLIST.
     GENERIC = {"kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py",
-               "kernel/kernel_flow.py", "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py",
+               "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py",
                "kernel/cli.py", "kernel/__main__.py", "kernel/__init__.py", "bin/", ".github/",
                "kernel/resuming.py"}
 

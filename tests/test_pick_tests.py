@@ -86,6 +86,28 @@ class Pick(unittest.TestCase):
         self.write("old", "tests/test_bad.py", "def (")
         self.assertIn("tests.test_bad", self.pick(**{"tests/test_bad.py": "def (", "kernel/alpha.py": "x = 2\n"})[0])
 
+    def picked_soon(self, **changed) -> list[str]:
+        """pick_tests runs in the Kernel's own process, outside any sandbox: it must come back, whatever the tree holds."""
+        import threading
+        out = []
+        t = threading.Thread(target=lambda: out.append(self.pick(**changed)[0]), daemon=True)
+        t.start()
+        t.join(20)
+        self.assertFalse(t.is_alive(), "pick_tests did not come back")
+        return out[0]
+
+    def test_a_test_file_that_is_a_link_is_never_read_through(self):
+        # The gate refuses links, but the tests run for the reviewer pick before it: a link to a pipe would hold the
+        # Kernel's process for good, one to /dev/zero would fill its memory.
+        os.mkfifo(self.tmp / "pipe")
+        (self.tmp / "new" / "tests" / "test_link.py").symlink_to(self.tmp / "pipe")
+        self.assertNotIn("tests.test_link", self.picked_soon(**{"kernel/alpha.py": "x = 2\n"}))
+
+    def test_a_test_file_too_large_to_read_runs_whole(self):
+        big = "import unittest\n" + "#" * (kernel_line.MAX_FILE_BYTES + 1) + "\n"
+        self.write("old", "tests/test_big.py", big)
+        self.assertIn("tests.test_big", self.picked_soon(**{"tests/test_big.py": big, "kernel/alpha.py": "x = 2\n"}))
+
     def test_every_rule_test_exists(self):
         for name in kernel_line.ALWAYS_TESTS:
             self.assertTrue((REPO / (name.replace(".", "/") + ".py")).is_file(), name)
