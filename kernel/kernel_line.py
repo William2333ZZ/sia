@@ -55,7 +55,7 @@ ALLOW_ROOTS = (
 
 # 允许新建的文件（可以用 * 通配一段文件名，不跨目录）。
 # 只许新建 tests/added/ 下面的测试：这个目录不是包（没有 __init__.py），平常的发现不会导入它；
-# 里面的测试永远只在外层沙箱里跑（bin/test --added，kernel_flow）。经 Kernel Line 加进来的代码因此不在沙箱外运行。
+# 里面的测试永远只在外层沙箱里跑（bin/test --added，kernel_checks）。经 Kernel Line 加进来的代码因此不在沙箱外运行。
 ALLOW_NEW = (
     "tests/added/test_*.py",
 )
@@ -67,6 +67,10 @@ FROZEN = (
     "kernel/kernel_approval.py",
     "kernel/kernel_summary.py",
     "kernel/kernel_flow.py",
+    "kernel/kernel_gate.py",  # the Kernel Line's settings and its gate
+    "kernel/kernel_box.py",  # the outer sandbox an approved candidate's checks run in, and reaping what they leave
+    "kernel/kernel_checks.py",  # the checks an approved candidate passes before it is switched in
+    "kernel/kernel_pr.py",  # the Kernel Line's branch and pull request on GitHub
     "kernel/core_review.py",
     ".github/",
     # 什么算 Kernel 文件
@@ -157,6 +161,7 @@ CORE_GATE = (
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with
     "kernel/landing.py",  # the outcomes and the settling the three lines share
+    "kernel/kernel_gate.py", "kernel/kernel_box.py", "kernel/kernel_checks.py", "kernel/kernel_pr.py",  # the Kernel Line
     # 不经导入、但把关靠它的：批准之后当子进程跑的往返检查
     "kernel/roundtrip_check.py",
 )
@@ -1001,7 +1006,7 @@ def _new_test_problems(rel: str, tree: ast.Module) -> list[str]:
     """新加的测试文件（tests/added/ 下的）：只查导入——标准库、kernel、guard、tests 之外的不收，相对导入和 `import *` 不收。
 
     别的不查。这不是因为测试里写什么都安全，而是因为安全不靠这里：这些文件只在外层沙箱里运行
-    （kernel_flow 的检查、bin/test --added），沙箱外没有任何东西导入它们。"""
+    （kernel_checks 的检查、bin/test --added），沙箱外没有任何东西导入它们。"""
     out: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):

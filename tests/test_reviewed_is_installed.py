@@ -99,15 +99,15 @@ class Reviewed(unittest.TestCase):
 
     def kernel_line(self):
         """Kernel Line 的 Run 走到冻结候选（kernel_flow._verify）：返回（冻结的候选, 被拒的原因）。"""
-        from kernel import kernel_flow
+        from kernel import kernel_box, kernel_flow, kernel_gate
         self.k.home = self.root
         self.a["kernel_line"] = {"base": "b"}
-        cand = kernel_flow._candidate(self.k, self.a)
-        self.addCleanup(kernel_flow._remove, cand.parent)
+        cand = kernel_gate._candidate(self.k, self.a)
+        self.addCleanup(kernel_box._remove, cand.parent)
 
         class Passed(Exception):
             pass
-        with mock.patch.multiple(kernel_flow, _settings=lambda k: None, _gate=mock.Mock(side_effect=Passed)), \
+        with mock.patch.multiple(kernel_gate, _settings=lambda k: None, _gate=mock.Mock(side_effect=Passed)), \
                 mock.patch.object(kernel_flow.kernels, "path_of", lambda *_: self.root / "base"):
             try:
                 return cand, kernel_flow._verify(self.k, self.a, None).why

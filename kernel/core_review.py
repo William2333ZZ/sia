@@ -81,7 +81,7 @@ CHECKLIST = {
         "prevents": "实例只能写自己的区域、读不到内核存储和凭据、不能联网到规定之外、不能动沙箱外的进程。",
         "asks": ("沙箱规则里有没有多放行一个可写、可读的位置，或者多放行一种系统服务？",
                  "实例的环境变量里有没有多带进任何凭据？",
-                 "外层沙箱（kernel_flow 借用这里的 READ_DENY_ROOTS、_q、_ancestors）读不到、写不到的位置变少了吗？",
+                 "外层沙箱（kernel_box 借用这里的 READ_DENY_ROOTS、_q、_ancestors）读不到、写不到的位置变少了吗？",
                  "核心复审者这一种实例（triage 类型）的写区域、能读的位置、模型变了吗？",
                  "每种角色能写的区域之间还互不相通吗？",),
         "tests": ("tests.test_isolation",),
@@ -183,6 +183,38 @@ CHECKLIST = {
                  "打回重做的次数上限还在吗？", "recover 问 Line 的 interrupted：每个阶段的处置和以前一样吗？",),
         "tests": ("tests.test_kernel_skeleton", "tests.test_landing_rules", "tests.test_kernel_flow", "tests.test_self_resume"),
     },
+    "kernel/kernel_gate.py": {
+        "prevents": "Kernel Line 只在内核配置写明打开时才走；核心档、全范围、批准的设定只从这里读；看护程序退回过 Kernel、"
+                    "或者合并了没换上，这条 Line 就关闸，不再收新的候选。",
+        "asks": ("settings 的校验和默认值变松了吗（没写就当关着、写得不对就当没开、_MINIMUM 的下限）？",
+                 "静态把关和核心档的判断（_gate、_core_on、_scope_all、_core_files）读的还是 base 的名单和此刻的内核配置吗？范围有没有变宽？",
+                 "关闸的条件（gate_state 看护程序的退回、close_line）还在吗？“永不再换”的指纹还在被记、被查吗？重开（reopen）的路变多了吗？",),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_scope_all", "tests.test_kernel_withdraw",
+                  "tests.test_remote_check_required"),
+    },
+    "kernel/kernel_box.py": {
+        "prevents": "候选 Kernel 的检查命令在外层沙箱里（或批准之后在沙箱外）运行，环境从零写起，不带派活进程的凭据、令牌、代理；"
+                    "外层沙箱读不到 SIA 主目录、只写得了自己的盒子、不能联网；命令结束之后它留下的进程一个不剩。",
+        "asks": ("外层沙箱的配置（_box_profile）读、写、联网的范围变松了吗？", "检查用的环境（_check_env、box_env）有没有带进派活进程环境里的东西？",
+                 "_run 之后还会不会有带着记号的进程活着（_tagged、_watch_marked、_sweep）？进程号被别的进程占了时会不会错杀？",
+                 "冻结的候选（_read_only）还是只读的吗？抄出来的、删掉的是不是只在内核自己的目录里？",),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_checks_env"),
+    },
+    "kernel/kernel_checks.py": {
+        "prevents": "批准之后、换上之前，候选 Kernel 一定先过完往返检查、旧 Kernel 的现有检查（和基准比）、候选新加的测试（外层沙箱里）"
+                    "和一次完整演练；有一项没过就不换。",
+        "asks": ("四项检查（AFTER_APPROVAL、_checks_in）都还在、都还是不过就不换吗？",
+                 "和基准比的地方（_against_baseline、_broken_by_candidate、_newly_skipped）变松了吗？多跳过的、少跑的还算没过吗？",
+                 "哪些检查在外层沙箱里跑、哪些在沙箱外跑（BOXED、UNBOXED、LATE）变了吗？有没有一项从沙箱里挪到了沙箱外？",),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_checks_env", "tests.test_pick_tests"),
+    },
+    "kernel/kernel_pr.py": {
+        "prevents": "Kernel Line 往 GitHub 推和合并只发生在配置里那一个仓库的 kernel/<Run> 分支和 base_branch 上；"
+                    "推出去的就是冻结、批准的那一份候选；合并在全部检查之后。",
+        "asks": ("推送、开 PR、合并、关 PR 的地方多了吗？合并还是只在批准和检查之后吗？",
+                 "推出去的树是不是冻结的那一份（不是实现区、不是实例的 git 仓库）？有没有带进凭据或 Kernel 存储里的东西？",),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_withdraw"),
+    },
     "kernel/parallel.py": {
         "prevents": "派活进程按席位和派活闸派活、写心跳（看护程序靠它判断 Kernel 活着）、停机开关管用。",
         "asks": ("心跳还在写、写的条件变了没有？", "停机开关和派活闸仍然在每次派活前被看到吗？"),
@@ -226,7 +258,7 @@ CHECKLIST = {
         "prevents": "Kernel 的每一份都存着、换上是一步到位、随时能回到上一份；存进去的和批准的是同一棵树。",
         "asks": ("回退的路还在吗？存一份 Kernel 时的指纹核对还在吗？",
                  "path_of 交出去的还是“正在运行的那一份”的树吗？把关读名单读的就是它交出去的这棵。",
-                 "换上之前核对指纹的那一步（_install_tree）还在、比的还是批准的那个指纹吗？",
+                 "换上之前核对指纹的那一步（install_tree）还在、比的还是批准的那个指纹吗？",
                  "批准人看到的那棵树，和存进去、换上的那棵，是不是逐字节同一棵？",),
         "tests": ("tests.test_kernel_switch",),
     },

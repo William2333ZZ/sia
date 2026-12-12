@@ -55,8 +55,10 @@ PROCESS_STARTERS = {
                             "取出的文件要过普通换版的全部检查才换上",
     "kernel/roundtrip_check.py": "在一次性的主目录里轮流运行新旧两份 Kernel 的 bin/sia（假智能体、假 GitHub）；"
                                  "沙箱里起不了沙箱，所以只在候选 Kernel 被批准之后由 kernel_flow 调用（ADR-0023）",
-    "kernel/kernel_flow.py": "候选 Kernel 被批准之后、换上之前，在沙箱外对它跑三项检查（走过去再走回来、bin/test）；"
-                             "批准之前不运行候选的任何代码（ADR-0023）",
+    "kernel/kernel_checks.py": "候选 Kernel 被批准之后、换上之前，在沙箱外对它跑三项检查（走过去再走回来、bin/test）；"
+                               "批准之前不运行候选的任何代码（ADR-0023）",
+    "kernel/kernel_box.py": "替 kernel_checks 和核心复审运行检查命令（外层沙箱里，或批准之后在沙箱外），"
+                            "用 /bin/ps 找出这些命令留下的进程并结束它们（ADR-0023）",
     "kernel/claude_login.py": "用户本人运行 `sia claude-login` 时，在伪终端里运行 claude setup-token（#22）",
     "kernel/service.py": "决定方运行 `sia service install|uninstall|status` 时，在沙箱外运行 launchctl 或 systemctl --user，"
                          "只动这个主目录自己的那一个常驻服务（ADR-0031）；派活、看护 Agent、Run 都不调用它",

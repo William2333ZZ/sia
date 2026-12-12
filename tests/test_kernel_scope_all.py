@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import unittest
 
-from kernel import kernel_flow, kernel_line, kernel_summary
+from kernel import kernel_gate, kernel_line, kernel_summary
 from tests.test_kernel_flow import Case as FlowCase
 from tests.test_kernel_line_open import Real
 from tests.test_parallel import REPO
@@ -92,9 +92,9 @@ class GateWithScopeAll(Real):
 
 class Settings(unittest.TestCase):
     def test_scope_is_open_unless_the_config_says_all(self):
-        self.assertEqual(kernel_flow.settings({"kernel_line": {"enabled": True}})[0].scope, "open")
-        self.assertEqual(kernel_flow.settings({"kernel_line": {"enabled": True, "scope": "all"}})[0].scope, "all")
-        st, why = kernel_flow.settings({"kernel_line": {"enabled": True, "scope": "everything"}})
+        self.assertEqual(kernel_gate.settings({"kernel_line": {"enabled": True}})[0].scope, "open")
+        self.assertEqual(kernel_gate.settings({"kernel_line": {"enabled": True, "scope": "all"}})[0].scope, "all")
+        st, why = kernel_gate.settings({"kernel_line": {"enabled": True, "scope": "everything"}})
         self.assertFalse(st.enabled)
         self.assertIn("scope", why)
 

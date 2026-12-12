@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernel import core_review, kernel_approval as ka, kernel_flow, kernel_line, kernel_summary
+from kernel import core_review, kernel_approval as ka, kernel_flow, kernel_gate, kernel_line, kernel_summary
 from tests.test_kernel_line_open import Real
 
 RULES = kernel_line.RULES
@@ -310,7 +310,7 @@ class ApprovalNeedsAPassRecord(unittest.TestCase):
 
 class Settings(unittest.TestCase):
     def settings(self, **line):
-        return kernel_flow.settings({"kernel_line": {"enabled": True, **line}})
+        return kernel_gate.settings({"kernel_line": {"enabled": True, **line}})
 
     def test_the_core_tier_is_off_unless_the_config_says_on(self):
         st, why = self.settings()

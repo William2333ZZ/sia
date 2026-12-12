@@ -17,7 +17,7 @@ import types
 import unittest
 from pathlib import Path
 
-from kernel import kernel_approval, kernel_flow, kernel_line, picking
+from kernel import kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, picking
 from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO, SIA, Home, impl_writes
 
@@ -652,16 +652,16 @@ class PureParts(unittest.TestCase):
         def rows(**status):
             return [{"id": f"tests.t.{name}", "status": s} for name, s in status.items()]
         base = rows(a="ok", b="ok", c="skip")
-        self.assertEqual(kernel_flow._against_baseline(base, rows(a="ok", b="ok", c="skip")), "")
-        self.assertIn("tests.t.b", kernel_flow._against_baseline(base, rows(a="ok", b="skip", c="skip")))
-        self.assertIn("跳过", kernel_flow._against_baseline(base, rows(a="ok", b="skip", c="skip")))
-        self.assertIn("tests.t.b", kernel_flow._against_baseline(base, rows(a="ok", c="skip")))        # 少跑了一项
-        self.assertIn("tests.t.d", kernel_flow._against_baseline(base, rows(a="ok", b="ok", c="skip", d="ok")))
-        self.assertIn("tests.t.c", kernel_flow._against_baseline(base, rows(a="ok", b="ok", c="ok")))   # 基准跳过的现在跑了：也不一样
-        self.assertIn("基准", kernel_flow._against_baseline(None, rows(a="ok")))
-        self.assertIn("基准", kernel_flow._against_baseline([], rows(a="ok")))
+        self.assertEqual(kernel_checks._against_baseline(base, rows(a="ok", b="ok", c="skip")), "")
+        self.assertIn("tests.t.b", kernel_checks._against_baseline(base, rows(a="ok", b="skip", c="skip")))
+        self.assertIn("跳过", kernel_checks._against_baseline(base, rows(a="ok", b="skip", c="skip")))
+        self.assertIn("tests.t.b", kernel_checks._against_baseline(base, rows(a="ok", c="skip")))        # 少跑了一项
+        self.assertIn("tests.t.d", kernel_checks._against_baseline(base, rows(a="ok", b="ok", c="skip", d="ok")))
+        self.assertIn("tests.t.c", kernel_checks._against_baseline(base, rows(a="ok", b="ok", c="ok")))   # 基准跳过的现在跑了：也不一样
+        self.assertIn("基准", kernel_checks._against_baseline(None, rows(a="ok")))
+        self.assertIn("基准", kernel_checks._against_baseline([], rows(a="ok")))
         # 基准里本来就没过的项不影响比较（候选那一遍另有“必须全部通过”管着）。
-        self.assertEqual(kernel_flow._against_baseline(rows(a="FAIL", c="skip"), rows(a="ok", c="skip")), "")
+        self.assertEqual(kernel_checks._against_baseline(rows(a="FAIL", c="skip"), rows(a="ok", c="skip")), "")
 
     def test_merged_but_not_switched_says_so_and_closes_the_line(self):
         import types
@@ -670,14 +670,14 @@ class PureParts(unittest.TestCase):
         events = []
         k = types.SimpleNamespace(home=home, kernel_dir=home / "kernel",
                                   record=types.SimpleNamespace(event=lambda kind, run=None, **d: events.append(kind)))
-        self.assertIsNone(kernel_flow.gate_state(k)["closed"])
-        text = kernel_flow.close_line(k, kernel_flow.MERGED_NOT_SWITCHED, kernel="kl-a-0001-abcdef12", fingerprint="f" * 64)
+        self.assertIsNone(kernel_gate.gate_state(k)["closed"])
+        text = kernel_gate.close_line(k, kernel_gate.MERGED_NOT_SWITCHED, kernel="kl-a-0001-abcdef12", fingerprint="f" * 64)
         self.assertIn("master 已经合入", text)
         self.assertIn("Kernel 没有换", text)
-        closed = kernel_flow.gate_state(k)["closed"]
+        closed = kernel_gate.gate_state(k)["closed"]
         self.assertEqual(closed["kernel"], "kl-a-0001-abcdef12")
-        self.assertIn("master 已经合入", kernel_flow._closed_text(closed))
-        self.assertIn("f" * 64, kernel_flow.gate_state(k)["banned"])
+        self.assertIn("master 已经合入", kernel_gate._closed_text(closed))
+        self.assertIn("f" * 64, kernel_gate.gate_state(k)["banned"])
         self.assertIn("kernel_line_closed", events)
 
     def test_only_processes_we_can_trace_to_the_check_are_ended(self):
@@ -692,12 +692,12 @@ class PureParts(unittest.TestCase):
                   "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], start_new_session=True)\n"
                   "time.sleep(300)\n")
         k = types.SimpleNamespace(_stop_requested=lambda: False)
-        before = {row[0] for row in kernel_flow._snapshot()}
-        kind, _, _ = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 4.0, lambda: 999.0,
+        before = {row[0] for row in kernel_box._snapshot()}
+        kind, _, _ = kernel_box._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 4.0, lambda: 999.0,
                                    {"PATH": "/usr/bin:/bin"})
         self.assertEqual(kind, "timeout")
         time.sleep(0.5)
-        left = [row for row in kernel_flow._snapshot() if row[0] not in before and "time.sleep(300)" in row[-1]]
+        left = [row for row in kernel_box._snapshot() if row[0] not in before and "time.sleep(300)" in row[-1]]
         self.assertEqual(left, [])                       # 另起会话的那个也结束了
         self.assertIsNone(bystander.poll())              # 不相干的那个还活着
 
@@ -707,53 +707,53 @@ class PureParts(unittest.TestCase):
         self.addCleanup(shutil.rmtree, box, ignore_errors=True)
         f = box / "added.json"
         f.write_text(json.dumps([{"id": "tests.test_a.T.test_x", "status": "ok"}, {"id": "fx", "status": "ok", "fixture": True}]))
-        self.assertEqual([r["id"] for r in kernel_flow._rows(box, "added.json")], ["tests.test_a.T.test_x"])
+        self.assertEqual([r["id"] for r in kernel_checks._rows(box, "added.json")], ["tests.test_a.T.test_x"])
         f.unlink()
         os.mkfifo(f)                                             # 管道：不读，也不卡住
-        self.assertIsNone(kernel_flow._rows(box, "added.json"))
+        self.assertIsNone(kernel_checks._rows(box, "added.json"))
         f.unlink()
         f.symlink_to("/dev/zero")                                # 读不完的链接：不跟
-        self.assertIsNone(kernel_flow._rows(box, "added.json"))
+        self.assertIsNone(kernel_checks._rows(box, "added.json"))
         f.unlink()
         (box / "real.json").write_text(json.dumps([{"id": "tests.test_a.T.test_x", "status": "ok"}]))
         f.symlink_to(box / "real.json")
-        self.assertIsNone(kernel_flow._rows(box, "added.json"))
+        self.assertIsNone(kernel_checks._rows(box, "added.json"))
         f.unlink()
         for bad in ([{"id": ["x"], "status": "ok"}], [{"id": "x", "status": {"a": 1}}], [{"id": 5, "status": "ok"}],
                     {"id": "x", "status": "ok"}, [["id", "status"]], [{"id": "x" * 500, "status": "ok"}]):
             f.write_text(json.dumps(bad))
-            self.assertIsNone(kernel_flow._rows(box, "added.json"), bad)
+            self.assertIsNone(kernel_checks._rows(box, "added.json"), bad)
         f.write_text("[" * 100_000 + "]" * 100_000)                # 嵌套太深：不让进程带着 traceback 死
-        self.assertIsNone(kernel_flow._rows(box, "added.json"))
+        self.assertIsNone(kernel_checks._rows(box, "added.json"))
         f.write_text("[" + ",".join(['{"id": "a.b", "status": "ok"}'] * 200_000) + "]")   # 太大
-        self.assertIsNone(kernel_flow._rows(box, "added.json"))
+        self.assertIsNone(kernel_checks._rows(box, "added.json"))
         log = box / "big.out"
         log.write_bytes(b"x" * 3_000_000 + b"\nlast line\n")
-        self.assertLessEqual(len(kernel_flow._read(log)), kernel_flow.LOG_TAIL_BYTES)
-        self.assertTrue(kernel_flow._read(log).endswith("last line"))
+        self.assertLessEqual(len(kernel_checks._read(log)), kernel_checks.LOG_TAIL_BYTES)
+        self.assertTrue(kernel_checks._read(log).endswith("last line"))
 
     def test_a_group_whose_leader_is_gone_is_forgotten(self):
         # 带头的进程没了，它的进程组号以后可能被不相干的进程用：从名单里去掉。
         rows = [(100, 1, "Thu Dec 10 10:00:00 2026", 100, "ours")]
         known, groups = {100: "Thu Dec 10 10:00:00 2026", 400: "Thu Dec 10 10:00:01 2026"}, {100, 400}
-        kernel_flow._adopt(known, groups, rows, since=0.0)
+        kernel_box._adopt(known, groups, rows, since=0.0)
         self.assertEqual(groups, {100})                  # 没有任何进程还带着 400 这个组号：丢掉
         # 带头的没了，但组里还有进程：组留着，组里（检查开始之后启动的）孤儿认得回来
         known, groups = {100: "Thu Dec 10 10:00:00 2026", 400: "Thu Dec 10 10:00:01 2026"}, {100, 400}
-        kernel_flow._adopt(known, groups, [*rows, (402, 1, "Thu Dec 10 10:00:02 2026", 400, "orphan")], since=0.0)
+        kernel_box._adopt(known, groups, [*rows, (402, 1, "Thu Dec 10 10:00:02 2026", 400, "orphan")], since=0.0)
         self.assertIn(402, known)
         self.assertEqual(groups, {100, 400})
         # 组号被不相干的进程拿去用了（带头的那个号在，开始时间对不上）：不认，组也丢掉
         known, groups = {100: "Thu Dec 10 10:00:00 2026", 400: "Thu Dec 10 10:00:01 2026"}, {100, 400}
         reused = [*rows, (400, 1, "Thu Dec 10 11:00:00 2026", 400, "someone else, same number"),
                   (401, 400, "Thu Dec 10 11:00:01 2026", 400, "their child")]
-        kernel_flow._adopt(known, groups, reused, since=0.0)
+        kernel_box._adopt(known, groups, reused, since=0.0)
         self.assertNotIn(401, known)
         self.assertEqual(groups, {100})
         known, groups = {100: "Thu Dec 10 10:00:00 2026"}, {100}
         rows.append((400, 1, "Thu Dec 10 11:00:00 2026", 400, "someone else, same number"))
         rows.append((401, 400, "Thu Dec 10 11:00:01 2026", 400, "their child"))
-        kernel_flow._adopt(known, groups, rows, since=0.0)
+        kernel_box._adopt(known, groups, rows, since=0.0)
         self.assertNotIn(401, known)
         self.assertEqual(groups, {100})
 
@@ -772,7 +772,7 @@ class PureParts(unittest.TestCase):
         scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-korphan-")))
         self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
         k = types.SimpleNamespace(_stop_requested=lambda: False)
-        kind, _, _ = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 6.0, lambda: 999.0,
+        kind, _, _ = kernel_box._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 6.0, lambda: 999.0,
                                    {"PATH": "/usr/bin:/bin"})
         self.assertEqual(kind, "timeout")
         time.sleep(0.5)
@@ -860,7 +860,7 @@ class PureParts(unittest.TestCase):
         scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kdaemon-")))
         self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
         k = types.SimpleNamespace(_stop_requested=lambda: False)
-        kind, code, left = kernel_flow._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 20.0,
+        kind, code, left = kernel_box._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 20.0,
                                             lambda: 999.0, {"PATH": "/usr/bin:/bin"})
         self.assertEqual((kind, code, left), ("finished", 0, 0))
         time.sleep(0.5)
@@ -889,7 +889,7 @@ class PureParts(unittest.TestCase):
             "time.sleep(1.5)\n")
         self.addCleanup(lambda: [subprocess.run(["pkill", "-9", "-f", marker], capture_output=True) for _ in range(5)])
         k = types.SimpleNamespace(_stop_requested=lambda: False)
-        kind, code, left = kernel_flow._run(k, [sys.executable, str(scratch / "hop.py"), marker], scratch, scratch / "log",
+        kind, code, left = kernel_box._run(k, [sys.executable, str(scratch / "hop.py"), marker], scratch, scratch / "log",
                                             20.0, lambda: 999.0, {"PATH": "/usr/bin:/bin"})
         self.assertEqual((kind, code), ("finished", 0))
         self.assertGreater(left, 0)                              # 看见了：这次检查会按“没清干净”算没过
@@ -897,30 +897,30 @@ class PureParts(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout, "")
         # 直接看进程表做不了的系统上退回用 ps；那条路只要求不出错
-        real = kernel_flow._watch_marked
+        real = kernel_box._watch_marked
         self.addCleanup(setattr, kernel_flow, "_watch_marked", real)
-        kernel_flow._watch_marked = lambda token, seconds: None
-        kind, code, left = kernel_flow._run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
+        kernel_box._watch_marked = lambda token, seconds: None
+        kind, code, left = kernel_box._run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
                                             lambda: 999.0, {"PATH": "/usr/bin:/bin"})
         self.assertEqual((kind, code, left), ("finished", 0, 0))
-        kernel_flow._watch_marked = real
+        kernel_box._watch_marked = real
         # 没放出任何东西的命令：不会被冤枉
-        kind, code, left = kernel_flow._run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
+        kind, code, left = kernel_box._run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
                                             lambda: 999.0, {"PATH": "/usr/bin:/bin"})
         self.assertEqual((kind, code, left), ("finished", 0, 0))
 
     def test_the_watch_sees_the_mark_whatever_the_command_line_looks_like(self):
         # 第七轮审查：argv[0] 是空串时，原来的解析多跳一项，正好吃掉排在环境第一项的记号，还把它记成“看过、没记号”。
         import time
-        if kernel_flow._watch_marked("probe", 0.0) is None:
+        if kernel_box._watch_marked("probe", 0.0) is None:
             self.skipTest("这台系统上不能直接看进程表")
         token = "t" + os.urandom(8).hex()
-        mark = f"{kernel_flow.MARK}={token}"
-        shapes = {"argv[0] 是空串、记号在环境第一项": ([""], {kernel_flow.MARK: token, "A": "1"}),
-                  "参数全是空串": (["", "", ""], {"A": "1", kernel_flow.MARK: token}),
-                  "平常的样子": (["sleep"], {"A": "1", kernel_flow.MARK: token}),
+        mark = f"{kernel_box.MARK}={token}"
+        shapes = {"argv[0] 是空串、记号在环境第一项": ([""], {kernel_box.MARK: token, "A": "1"}),
+                  "参数全是空串": (["", "", ""], {"A": "1", kernel_box.MARK: token}),
+                  "平常的样子": (["sleep"], {"A": "1", kernel_box.MARK: token}),
                   "没有记号": (["sleep"], {"A": "1"}),
-                  "别的记号": (["sleep"], {kernel_flow.MARK: token + "x"})}
+                  "别的记号": (["sleep"], {kernel_box.MARK: token + "x"})}
         import sys
         procs = {}
         nap = "import time; time.sleep(60)"
@@ -930,7 +930,7 @@ class PureParts(unittest.TestCase):
             procs[name] = subprocess.Popen(argv, executable=sys.executable, env=env)
         self.addCleanup(lambda: [(p.kill(), p.wait()) for p in procs.values() if p.poll() is None])
         time.sleep(0.3)
-        seen = kernel_flow._watch_marked(token, 0.5)
+        seen = kernel_box._watch_marked(token, 0.5)
         marked = {name for name, p in procs.items() if p.pid in seen}
         self.assertEqual(marked, {"argv[0] 是空串、记号在环境第一项", "参数全是空串", "平常的样子"})
         for name in marked:
@@ -939,16 +939,16 @@ class PureParts(unittest.TestCase):
         self.assertIsNone(procs["别的记号"].poll())
         # 每一轮都重新读：先没带记号、后来（换了程序）带上记号的同一个进程号，也看得见
         swap = ("import os, sys, time; time.sleep(0.4); "
-                f"os.execve(sys.executable, [sys.executable, '-c', {nap!r}], {{{kernel_flow.MARK!r}: {token!r}}})")
+                f"os.execve(sys.executable, [sys.executable, '-c', {nap!r}], {{{kernel_box.MARK!r}: {token!r}}})")
         late = subprocess.Popen([sys.executable, "-c", swap], env={"A": "1"})
         self.addCleanup(lambda: (late.kill(), late.wait()))
-        self.assertIn(late.pid, kernel_flow._watch_marked(token, 1.5))
+        self.assertIn(late.pid, kernel_box._watch_marked(token, 1.5))
 
     def test_processes_left_behind_fail_the_checks_whatever_else_happened(self):
-        self.assertEqual(kernel_flow._left_verdict(("finished", "", {"evidence": {}}), []), ("finished", "", {"evidence": {}}))
+        self.assertEqual(kernel_checks._left_verdict(("finished", "", {"evidence": {}}), []), ("finished", "", {"evidence": {}}))
         for was in (("finished", "", {"evidence": {"new_tests": True}}), ("finished", "现有的检查跑候选没过", {}),
                     ("stopped", "", {}), ("time_limit", "", {})):
-            kind, why, found = kernel_flow._left_verdict(was, ["kernel-new-tests（2 个，在外层沙箱里）"])
+            kind, why, found = kernel_checks._left_verdict(was, ["kernel-new-tests（2 个，在外层沙箱里）"])
             self.assertEqual((kind, found), ("finished", {}))
             self.assertTrue(why.startswith("有进程没清干净"), why)
             self.assertIn("kernel-new-tests", why)
@@ -957,11 +957,11 @@ class PureParts(unittest.TestCase):
     def test_a_recorded_start_time_is_never_replaced(self):
         # 进程号记下的开始时间只记一次：检查命令结束以后，占着同一个号的别的进程不会被重新认成它。
         known = {}
-        kernel_flow._remember(known, {7: "Thu Dec 10 10:00:00 2026"})
-        kernel_flow._remember(known, {7: "Thu Dec 10 11:00:00 2026", 8: "Thu Dec 10 11:00:00 2026"})
+        kernel_box._remember(known, {7: "Thu Dec 10 10:00:00 2026"})
+        kernel_box._remember(known, {7: "Thu Dec 10 11:00:00 2026", 8: "Thu Dec 10 11:00:00 2026"})
         self.assertEqual(known, {7: "Thu Dec 10 10:00:00 2026", 8: "Thu Dec 10 11:00:00 2026"})
-        source = Path(kernel_flow.__file__).read_text()
-        body = source[source.index("def _run("):source.index("def _rows(")]
+        source = Path(kernel_box.__file__).read_text()
+        body = source[source.index("def _run("):]
         self.assertNotIn("known.pop", body)
         self.assertNotIn("known.update", body)
 
@@ -970,7 +970,7 @@ class PureParts(unittest.TestCase):
         rows = ["  10 Thu Dec 10 10:00:00 2026 /usr/bin/python3 -c pass PATH=/usr/bin SIA_KCHECK=abc HOME=/x",
                 "  11 Thu Dec 10 10:00:00 2026 /usr/bin/grep SIA_KCHECK=abc",
                 "  12 Thu Dec 10 10:00:00 2026 /usr/bin/python3 -c pass PATH=/usr/bin SIA_KCHECK=other"]
-        self.assertEqual(kernel_flow._tagged_rows(rows, "abc", {10: 3, 11: 2, 12: 3}), {10: "Thu Dec 10 10:00:00 2026"})
+        self.assertEqual(kernel_box._tagged_rows(rows, "abc", {10: 3, 11: 2, 12: 3}), {10: "Thu Dec 10 10:00:00 2026"})
 
     def test_a_reused_pid_is_not_mistaken_for_a_parent(self):
         # 记下的父进程号被别的进程用了（开始时间对不上）：它的孩子不算我们的。
@@ -978,7 +978,7 @@ class PureParts(unittest.TestCase):
                 (300, 150, "Thu Dec 10 10:00:06 2026", 300, "stranger child")]
         known = {100: "Thu Dec 10 10:00:00 2026", 150: "Thu Dec 10 09:00:00 2026"}
         rows.append((150, 1, "Thu Dec 10 10:00:03 2026", 150, "reused pid"))
-        kernel_flow._adopt(known, set(), rows, since=0.0)
+        kernel_box._adopt(known, set(), rows, since=0.0)
         self.assertIn(200, known)
         self.assertNotIn(300, known)
 
@@ -1003,17 +1003,17 @@ class PureParts(unittest.TestCase):
         (root / "review").symlink_to(root / "elsewhere")               # 整个目录是链接
         self.assertEqual(version_flow._read_note(root, "review/change-note.md"), "")
         self.assertEqual(version_flow._read_note(root, "review/missing.md"), "")
-        self.assertIs(kernel_flow._read_note, version_flow._read_note)  # 两条路用同一个读法
+        self.assertIs(kernel_checks._read_note, version_flow._read_note)  # 两条路用同一个读法
 
     def test_settings_default_is_off_and_a_typo_keeps_it_off(self):
-        self.assertFalse(kernel_flow.settings({})[0].enabled)
-        st, why = kernel_flow.settings({"kernel_line": {"enabled": True}})
+        self.assertFalse(kernel_gate.settings({})[0].enabled)
+        st, why = kernel_gate.settings({"kernel_line": {"enabled": True}})
         self.assertTrue(st.enabled and st.approver == "coordinator" and st.require_guard and not why)
         for wrong in ({"enabled": "yes"}, {"enabled": True, "approver": "nobody"}, {"enabled": True, "aprover": "checks"},
                       {"enabled": True, "per_day": 0}, {"enabled": True, "base_branch": "a..b"}, True,
                       {"enabled": True, "suite_names": ["os"]}):
             with self.subTest(wrong=wrong):
-                st, why = kernel_flow.settings({"kernel_line": wrong})
+                st, why = kernel_gate.settings({"kernel_line": wrong})
                 self.assertFalse(st.enabled)
                 self.assertIn("没有开", why)
 
