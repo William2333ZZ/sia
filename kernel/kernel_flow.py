@@ -385,7 +385,7 @@ def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
                    passed=sum(1 for s in new.values() if s == "ok"), odd=sum(1 for i in new if not NAME.fullmatch(i)))
 
     def listed(ids: list[str], cap: int = LISTED) -> str:
-        shown = [i for i in ids if NAME.fullmatch(i)]
+        shown = [i for i in ids if NAME.fullmatch(i) and len(i) <= 120]  # long names are a channel too: count, do not list
         odd = len(ids) - len(shown)
         text = "、".join(shown[:cap]) + (f" 等 {len(shown)} 项" if len(shown) > cap else "")
         return (text + (f"{'；' if text else ''}另有 {odd} 项名字不合规，没有列出" if odd else "")) or "没有"
@@ -393,7 +393,7 @@ def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
         "【内核附上：批准之后要跑的现有检查，内核已经在外层沙箱里跑过，旧 Kernel 和审查副本各一遍。下面的测试名和过没过，"
         "出自候选自己的代码跑出来的结果，不是动手方说的，但存心造假的候选造得出来：它防的是无心的退步。"
         "名字不像测试名的只计数、不列出】",
-        f"跑的是：{listed(names, len(names))}",
+        f"跑的是：{listed(names, 30)}",
         f"基线上通过、候选上没通过的：{listed(broken)}",
         f"候选新加的、没通过的：{listed(added)}",
         f"两边都没通过的 {len(neither)} 项：在外层沙箱里跑不了（多半要起实例），不算候选的错，批准之后内核在沙箱外再跑：{listed(neither)}",
