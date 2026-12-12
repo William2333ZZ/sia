@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel import ownership
+from kernel.filelock import read_note
 
 # ---------------------------------------------------------------- 名单（只写字面量：别的 Kernel 按字面读它）
 
@@ -445,11 +446,10 @@ def pick_tests(base: Path, candidate: Path) -> Picked:
         p = Path(rel)
         if not (p.name.startswith("test_") and p.suffix == ".py" and p.parent.as_posix() in ("tests", "tests/added")):
             continue
+        if is_link(new[rel]) or new[rel] == SPECIAL:
+            continue  # the gate refuses these; a link is never read through (one to a pipe would hold this process)
         part, name = ("boxed", "sia_added_" + p.stem) if p.parent.name == "added" else ("suite", _module(rel))
-        try:
-            text = (Path(candidate) / rel).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            text = "("  # 读不懂：整个文件都算
+        text = _test_text(candidate, rel)
         if part == "boxed" and _only_on(text) not in ("", sys.platform):
             if rel in changed:
                 elsewhere.append(rel)
@@ -467,6 +467,17 @@ def pick_tests(base: Path, candidate: Path) -> Picked:
     rank = {WHY_RULES: 0, WHY_CHANGED: 1, WHY_USES: 2}
     ordered = {part: tuple(sorted(v, key=lambda x: rank[x[1]])) for part, v in ordered.items()}
     return Picked(ordered["suite"], ordered["boxed"], tuple(fresh), tuple(elsewhere))
+
+
+def _test_text(root: Path, rel: str) -> str:
+    """A test file's text, read as instance-written files are (filelock.read_note: no link on the path, a regular file
+    only). One larger than MAX_FILE_BYTES, or that cannot be read, reads as "(": the whole file counts."""
+    try:
+        size = os.lstat(Path(root) / rel).st_size
+    except OSError:
+        return "("
+    text = read_note(Path(root), rel) if size <= MAX_FILE_BYTES else ""
+    return text if text or not size else "("
 
 
 def files(root: Path) -> dict[str, str]:
@@ -498,8 +509,17 @@ def files(root: Path) -> dict[str, str]:
             elif not stat.S_ISREG(p.lstat().st_mode):
                 out[rel] = SPECIAL
             else:  # 可执行位也算内容：只改权限、一个字不动，也是改了
-                out[rel] = hashlib.sha256(p.read_bytes()).hexdigest() + (EXECUTABLE if p.stat().st_mode & 0o111 else "")
+                out[rel] = _digest(p) + (EXECUTABLE if p.stat().st_mode & 0o111 else "")
     return out
+
+
+def _digest(p: Path) -> str:
+    """sha256 of a regular file, read in pieces and never through a link: a huge file costs time, not memory."""
+    h = hashlib.sha256()
+    with open(p, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+        for piece in iter(lambda: f.read(1 << 20), b""):
+            h.update(piece)
+    return h.hexdigest()
 
 
 def _link(p: Path) -> str:
