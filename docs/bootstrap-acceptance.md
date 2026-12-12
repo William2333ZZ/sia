@@ -18,6 +18,8 @@
 
 **回填（2026-12-12，内核 seed-launch-46）**：这次回填的是 B5.1 到 B5.4、B6.1 到 B6.3、B7.2、B7.3、B8.1 到 B8.3、B9.1 到 B9.3 共 15 条，由决定方在仓库外核对；只改各条件的“现在”，条件本身、“怎么查”和编号不动。每条“现在”的写法：开头一个状态词，括号里写“2026-12-12 决定方回填，内核 seed-launch-46”和一句中文概括，后面是决定方答复的英文原文，逐字照抄。开头那个词的取法：答复明说 satisfied 的写“满足”；明说 not satisfied 的写“不满足”；答复是“已做出并有测试、真实里还没发生过”“已交付、还没有人真实用过”“重做还没换上所以谈不上”的，仍写“查不了”，冒号后写明缺的是真实发生的记录，不是缺内核代码。理由：这几条的“怎么查”要的是一次真实发生的记录，现在没有；写“不满足”会让以后的选活为已经做出来的东西再提实现的单，写“满足”又没有证据。B5.5、B6.4、B7.4、B8.4、B9.4 五条端到端条件这次没有回填。
 
+**回填（2026-12-12，内核 seed-launch-57）**：这次改的是 B6.1、B6.2、B6.3 三条的“现在”，条件本身、“怎么查”和编号不动；上一段记的是 seed-launch-46 当时那次回填，原样留着。依据是决定方在目标仓库 3 号问题单下的一句答复，英文原文逐字照抄：The Kernel redesign (priority 3) is complete and in use since seed-launch-57. 这是 Kernel 一侧的事实，仓库里证实不了。答复只有这一句，没有逐条细节：哪一处是 Run 状态的唯一主人、共用的收尾在哪、换上后的复查做没做，都没有说，等决定方回填。开头那个词的取法：GOAL.md 第 3 项的原句是 The Kernel redesign (one owner for Run state, one ending for the three Lines)，括号里的两件事正是 B6.1 和 B6.2，答复说第 3 项 complete and in use，所以这两条写“满足”；B6.3 的“怎么查”要的是换上之后的复查记录，答复里没有，仍写“查不了”。B6.4 这次没有回填。
+
 **bootstrap-check 的口径**：它只自动查仓库内能证实的条件；没有检查函数的条件仍报“查不了”（退出码不为 0），并附上本清单“现在”的回填值，标明“回填，非自动检查”。
 
 **命令**：`测试` 指在仓库根目录运行 `python3 -m unittest discover -s sia/tests -t .`。`sia status` 目前不存在（`sia/commands.py` 只登记了 `versions`、`board`、`lines`），凡引用它的条件都要先由内核或 `sia/commands.py` 提供。
@@ -79,9 +81,9 @@
 
 对应第三节第 3 条：The Kernel redesign（one owner for Run state, one ending for the three Lines）。
 
-- **B6.1 Run 的状态只有一个主人（one owner for Run state）。** Run 的状态只由 Kernel 里的一处写，别处只读，不各记各的。怎么查：需要内核代码和它的测试：列出写 Run 状态的地方，只有一处。现在：不满足（2026-12-12 决定方回填，内核 seed-launch-46；重做已设计好，设计记在决定方的笔记里、不在这份仓库，第一步已合并；让 Run 状态只有一个主人的那一步还没开始）。决定方答复原文：not satisfied. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The redesign is designed (decision-maker's design notes, outside this repository) and its first step is merged (one helper for rewriting state files). The unit that gives Run state one owner (a runs module as the only writer, enforced by a source scan in the Kernel tests) has not started.
-- **B6.2 三条 Line 共用一个收尾（one ending for the three Lines）。** GOAL.md 说的三条 Line 的 Run 结束时走同一段收尾，不各写一套。怎么查：需要内核代码和 Run 记录：三条 Line 各取一个结束的 Run，收尾走的是同一处。现在：不满足（2026-12-12 决定方回填，内核 seed-launch-46；三条 Line 是：SIA 自己的 Line（改这份仓库，换上成新版本）、项目 Line（把活交付到外部项目的仓库）、Kernel Line（改 Kernel，按指纹批准）；现在各有各的收尾代码，共用的收尾设计好了、还没做）。决定方答复原文：not satisfied. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The three Lines are: SIA's own Line (changes to this repository, installed as a new version), the project Line (work delivered to an external project's repository), and the Kernel Line (changes to the Kernel, approved by fingerprint). Today each has its own ending code. The shared ending is designed, not built.
-- **B6.3 重做换上后，第三节第 1、2 条已经满足的条件照旧满足（so the above stands on solid ground）。** 怎么查：重做的 Kernel 换上后，把 B1、B2、B5 里换上前写“满足”的条件按各自的“怎么查”复查一遍，结果仍是满足。现在：查不了：缺的是重做换上之后的复查记录——重做还没有换上，这一条现在谈不上（2026-12-12 决定方回填，内核 seed-launch-46；重做没有换上）。决定方答复原文：not applicable yet: the redesign is not installed. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46.
+- **B6.1 Run 的状态只有一个主人（one owner for Run state）。** Run 的状态只由 Kernel 里的一处写，别处只读，不各记各的。怎么查：需要内核代码和它的测试：列出写 Run 状态的地方，只有一处。现在：满足（2026-12-12 决定方回填，内核 seed-launch-57；Kernel 重做已完成并在用；依据是决定方一句总的答复，没有逐条细节）。决定方答复原文：The Kernel redesign (priority 3) is complete and in use since seed-launch-57.
+- **B6.2 三条 Line 共用一个收尾（one ending for the three Lines）。** GOAL.md 说的三条 Line 的 Run 结束时走同一段收尾，不各写一套。怎么查：需要内核代码和 Run 记录：三条 Line 各取一个结束的 Run，收尾走的是同一处。现在：满足（2026-12-12 决定方回填，内核 seed-launch-57；三条 Line 是：SIA 自己的 Line（改这份仓库，换上成新版本）、项目 Line（把活交付到外部项目的仓库）、Kernel Line（改 Kernel，按指纹批准）；Kernel 重做已完成并在用；依据是决定方一句总的答复，没有逐条细节）。决定方答复原文：The Kernel redesign (priority 3) is complete and in use since seed-launch-57.
+- **B6.3 重做换上后，第三节第 1、2 条已经满足的条件照旧满足（so the above stands on solid ground）。** 怎么查：重做的 Kernel 换上后，把 B1、B2、B5 里换上前写“满足”的条件按各自的“怎么查”复查一遍，结果仍是满足。现在：查不了：缺的是重做换上之后的复查记录——重做已经换上，复查记录还没有回填（2026-12-12 决定方回填，内核 seed-launch-57；Kernel 重做已完成并在用；答复只有一句总的，没有说换上后的复查）。决定方答复原文：The Kernel redesign (priority 3) is complete and in use since seed-launch-57.
 - **B6.4 端到端：重做后的 Kernel 在真实运行里换上，三条 Line 各有一个 Run 做完并走同一个收尾。** 认定：取换上之后的 Run 记录，三条 Line 各至少有一个 Run 结束，每个 Run 的状态自始至终只由那一个主人写，收尾走的是同一处；其间没有因为 Run 的状态对不上而要人动手修。现在：查不了：缺内核的运行记录（由决定方在仓库外核对后回填）。
 
 ## B7 SIA 的 Agent 用 pstack 的技能
@@ -119,4 +121,4 @@
 
 **最小判据（C1）**：在连续 24 小时的一次真实运行里，至少有一件事走完整条链——SIA 选活提出 → 自己分诊（若有后续单）→ Run 实现 → 检查 → 换上；换上的改动改的是 SIA 自己的代码、文档或内核，并且换上后本文某个条件由不满足变为满足；人的操作只有 B3.7 和 B4.6 要求的批准，以及被上交的例外；全程没有触发 B1.3 的暂停，或触发了但按 B1.6 自己恢复。认定：取这 24 小时的全部记录，数人的操作并逐条核对；出现批准和上交例外之外的任何一项人的操作，就不算。
 
-**把握**：中等偏低。判据本身可观察、可数；但现在能证实“满足”的只有 B1.1 到 B1.5、B1.7、B2.1、B2.3、B2.6、B2.7、B2.9、B2.10、B3.1 到 B3.4、B3.6、B3.7、B5.2、B7.1、B7.2、B8.1（B1.3 到 B1.5 是内核侧事实，由决定方回填，真实运行里都还没触发过；B5.2、B7.2、B8.1 这三条是决定方 2026-12-12 回填的内核侧事实，内核 seed-launch-46，仓库里证实不了），其余要么不满足、要么依赖内核记录而仓库里查不到。内核记录里有没有判据需要的字段，我没法证实，可能要内核先补。“24 小时”“换上的改动改的是自己”这两个取值是我的判断，不是决定方给的，决定方可以改。
+**把握**：中等偏低。判据本身可观察、可数；但现在能证实“满足”的只有 B1.1 到 B1.5、B1.7、B2.1、B2.3、B2.6、B2.7、B2.9、B2.10、B3.1 到 B3.4、B3.6、B3.7、B5.2、B6.1、B6.2、B7.1、B7.2、B8.1（B1.3 到 B1.5 是内核侧事实，由决定方回填，真实运行里都还没触发过；B5.2、B7.2、B8.1 这三条是决定方 2026-12-12 回填的内核侧事实，内核 seed-launch-46，仓库里证实不了；B6.1、B6.2 这两条也是决定方 2026-12-12 回填的内核侧事实，内核 seed-launch-57，依据是一句总的答复，仓库里证实不了），其余要么不满足、要么依赖内核记录而仓库里查不到。内核记录里有没有判据需要的字段，我没法证实，可能要内核先补。“24 小时”“换上的改动改的是自己”这两个取值是我的判断，不是决定方给的，决定方可以改。

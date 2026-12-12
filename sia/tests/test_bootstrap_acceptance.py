@@ -125,8 +125,8 @@ class BootstrapAcceptance(unittest.TestCase):
     def test_new_groups_claim_satisfied_only_with_repo_evidence(self):
         """新大组里写“满足”的条件：B7.1“怎么查”点名的仓库文件都在；内核一侧的只有带“决定方回填”标记才许写满足（#747）。"""
         satisfied = [c for c in conditions() if c[1] in NEW_GROUPS and self.now(c[0]).startswith("满足")]
-        self.assertEqual([c[0] for c in satisfied], ["B5.2", "B7.1", "B7.2", "B8.1"])
-        for cid in ("B5.2", "B7.2", "B8.1"):
+        self.assertEqual([c[0] for c in satisfied], ["B5.2", "B6.1", "B6.2", "B7.1", "B7.2", "B8.1"])
+        for cid in ("B5.2", "B6.1", "B6.2", "B7.2", "B8.1"):
             self.assertIn("决定方回填", self.now(cid), cid)
         line = next(c[3] for c in satisfied if c[0] == "B7.1")
         for rel in ("sia/workflow.py", "sia/tests/test_pstack_default_line.py", "docs/adr/1005-pstack-in-default-line.md"):
@@ -175,13 +175,13 @@ class BootstrapAcceptance(unittest.TestCase):
             self.assertNotIn(cid, bc.CHECKS)
             self.assertEqual(got[cid]["status"], bc.UNKNOWN, cid)
             self.assertIn("还没有自动检查", got[cid]["note"], cid)
-            self.assertEqual(got[cid]["recorded_ok"], cid in ("B5.2", "B7.1", "B7.2", "B8.1"), cid)
+            self.assertEqual(got[cid]["recorded_ok"], cid in ("B5.2", "B6.1", "B6.2", "B7.1", "B7.2", "B8.1"), cid)
         self.assertIn("清单记录的“现在”是：满足（清单记录，非自动检查）", got["B7.1"]["note"])
         for g in NEW_GROUPS:
             step = data["steps"][f"B{g}"]
             self.assertEqual(step["共"], len([c for c in conditions() if c[1] == g]))
             self.assertEqual(step["自动查出满足"], 0)
-            self.assertEqual(step["清单记录满足"], {5: 1, 6: 0, 7: 2, 8: 1, 9: 0}[g])
+            self.assertEqual(step["清单记录满足"], {5: 1, 6: 2, 7: 2, 8: 1, 9: 0}[g])
         text, code = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT)
         self.assertEqual(code, 1)
         for cid, g, _, _ in conditions():
@@ -249,14 +249,12 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertIn("端到端", live([c for c in conditions() if c[1] == 3])[-1][3])
 
     # #747：决定方 2026-12-12 的 15 条回填答复。{编号: (状态词, 英文原文——去掉开头的编号，其余逐字)}
+    # 其中 B6.1、B6.2、B6.3 三条后来被 seed-launch-57 的答复盖掉（#783），挪到下面的 BACKFILL_K57，这里剩 12 条。
     BACKFILL_1212 = {
         "B5.1": ("查不了", "partly. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. Since seed-launch-46 a Run stopped by a crash of its owner process, by the service manager stopping the dispatcher (SIGTERM), or by a failed GitHub or network step carries on by itself once the cause is gone, at most 3 times per Run (Kernel ADR-0033, Kernel tests). A stop by a person does NOT count and waits for a person: sia stop, Ctrl-C, a closed terminal, sia service uninstall, a guard stop or rollback. Not yet seen in a real run, so write: built and tested, no real occurrence recorded yet."),
         "B5.2": ("满足", "satisfied for the dispatcher, with one real occurrence. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The dispatcher runs under the operating system's service manager (launchd, installed 2026-12-11). At 00:27:34 on 2026-12-12 the decision-maker killed the dispatcher process (kill -9, pid 8470) while it was idle; the service manager started a new one (pid 10375) within the same second, no person involved. Not yet shown: a kill while a Run is in progress followed by that Run carrying on by itself (covered by Kernel tests only)."),
         "B5.3": ("不满足", "not satisfied, not tested. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The service is a per-user launch agent: it starts at the owner's login, not at boot before login. No reboot has been exercised. Record as: starts by itself after reboot plus login (by design, unverified); starting with nobody logged in is not built."),
         "B5.4": ("查不了", "built and tested, no real rollback in this period. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The guard put seed-launch-45 and seed-launch-46 on probation and passed both; its record shows no trip. Automatic rollback is covered by Kernel tests (guard), but no real bad install has happened since the guard was installed, so there is no real occurrence to cite."),
-        "B6.1": ("不满足", "not satisfied. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The redesign is designed (decision-maker's design notes, outside this repository) and its first step is merged (one helper for rewriting state files). The unit that gives Run state one owner (a runs module as the only writer, enforced by a source scan in the Kernel tests) has not started."),
-        "B6.2": ("不满足", "not satisfied. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The three Lines are: SIA's own Line (changes to this repository, installed as a new version), the project Line (work delivered to an external project's repository), and the Kernel Line (changes to the Kernel, approved by fingerprint). Today each has its own ending code. The shared ending is designed, not built."),
-        "B6.3": ("查不了", "not applicable yet: the redesign is not installed. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46."),
         "B7.2": ("满足", "satisfied for Claude Code instances. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The Kernel keeps its own read-only copy of pstack 0.15.51 and loads it into every Claude Code instance it starts, with a version and checksum check at start (Kernel change merged as SIA PR 718, in use since seed-launch-45). Codex and OpenCode instances do not load it."),
         "B7.3": ("不满足", "not satisfied. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The approving Agent (keeper) and the planning Run have pstack loaded like every Claude Code instance, but their prompts do not call any pstack skill or follow a pstack practice. The approving Agent currently only records verdicts (advise) and has decided nothing by itself because the Kernel's content screen sends almost every Order to a person; a more precise screen is being built and reviewed by the decision-maker."),
         "B8.1": ("满足", "satisfied in the Kernel, unused so far. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. Each registered project has an optional line field, set with: sia project line <project> <Line>; changing it touches only that project (Kernel change merged as SIA PR 723, Kernel tests). Neither registered project (console, harmony) has set one; both use the default."),
@@ -276,7 +274,7 @@ class BootstrapAcceptance(unittest.TestCase):
                      "只改各条件的“现在”", "“怎么查”和编号不动", "明说 satisfied 的写“满足”", "明说 not satisfied 的写“不满足”",
                      "仍写“查不了”", "缺的是真实发生的记录"):
             self.assertIn(part, para)
-        self.assertEqual(len(self.BACKFILL_1212), 15)
+        self.assertEqual(len(self.BACKFILL_1212), 12)
         for cid, (word, original) in self.BACKFILL_1212.items():
             now = self.now(cid)
             self.assertRegex(now, rf"^{word}(?!了)[（：]", cid)
@@ -289,9 +287,9 @@ class BootstrapAcceptance(unittest.TestCase):
                 self.assertNotRegex(now, r"^查不了：缺内核", cid)
         self.assertEqual(sorted(c for c, (w, _) in self.BACKFILL_1212.items() if w == "满足"), ["B5.2", "B7.2", "B8.1"])
         self.assertEqual(sorted(c for c, (w, _) in self.BACKFILL_1212.items() if w == "不满足"),
-                         ["B5.3", "B6.1", "B6.2", "B7.3"])
+                         ["B5.3", "B7.3"])
         # 任务单点名的固定片段
-        for cid, piece in (("B5.2", "pid 10375"), ("B5.3", "per-user launch agent"), ("B6.2", "approved by fingerprint"),
+        for cid, piece in (("B5.2", "pid 10375"), ("B5.3", "per-user launch agent"),
                            ("B7.2", "pstack 0.15.51"), ("B7.3", "do not call any pstack skill"),
                            ("B8.1", "sia project line"), ("B9.1", "Waiting-on-you panel")):
             self.assertIn(piece, self.now(cid), cid)
@@ -307,6 +305,55 @@ class BootstrapAcceptance(unittest.TestCase):
         for cid in ("B5.5", "B6.4", "B7.4", "B8.4", "B9.4"):
             self.assertTrue(self.now(cid).startswith("查不了"), cid)
             self.assertNotIn("2026-12-12", self.now(cid), cid)
+
+    # #783：决定方关于 Kernel 重做的一句答复（目标仓库 3 号问题单下），逐字
+    K57_ORIGINAL = "The Kernel redesign (priority 3) is complete and in use since seed-launch-57."
+    BACKFILL_K57 = {"B6.1": "满足", "B6.2": "满足", "B6.3": "查不了"}
+    K57_STALE = ("还没开始", "还没做", "还没有换上", "谈不上")
+
+    def test_backfill_kernel_redesign_seed_launch_57(self):
+        """#783：B6.1、B6.2、B6.3 按“重做已完成并在用”的答复回填；回填段的位置和要点；goal.md 附录第 3 节跟着改。"""
+        for cid, word in self.BACKFILL_K57.items():
+            now = self.now(cid)
+            self.assertRegex(now, rf"^{word}(?!了)[（：]", cid)
+            self.assertIn("2026-12-12 决定方回填，内核 seed-launch-57", now, cid)
+            self.assertNotIn("seed-launch-46", now, cid)
+            self.assertTrue(now.endswith("决定方答复原文：" + self.K57_ORIGINAL), cid)  # 原文后面不再接别的话
+            for stale in self.K57_STALE:
+                self.assertNotIn(stale, now, cid)
+        for cid in ("B6.1", "B6.2"):
+            self.assertTrue(self.now(cid).startswith("满足（"), cid)
+        b63 = self.now("B6.3")
+        self.assertTrue(b63.startswith("查不了：缺的是"))
+        self.assertRegex(b63, r"^查不了：缺的是[^（]*复查记录")
+        self.assertIn("重做已经换上", b63)
+        # B6.4 这次没有回填，一个字不动
+        self.assertEqual(self.now("B6.4"), "查不了：缺内核的运行记录（由决定方在仓库外核对后回填）。")
+        # 新加的回填段：在 seed-launch-46 那一段之后、“## B1 ”之前
+        lines = TEXT.splitlines()
+        para = next(ln for ln in lines if ln.startswith("**回填（2026-12-12，内核 seed-launch-57）**"))
+        old = next(ln for ln in lines if ln.startswith("**回填（2026-12-12，内核 seed-launch-46）**"))
+        self.assertLess(TEXT.index(old), TEXT.index(para))
+        self.assertLess(TEXT.index(para), TEXT.index("## B1 "))
+        for part in ("B6.1、B6.2、B6.3 三条的“现在”", "目标仓库 3 号问题单", self.K57_ORIGINAL, "答复只有这一句，没有逐条细节",
+                     "等决定方回填", "B6.4 这次没有回填"):
+            self.assertIn(part, para)
+        # seed-launch-46 那一段记的是当时那次回填，没有被改写
+        self.assertIn("B5.1 到 B5.4、B6.1 到 B6.3、B7.2、B7.3、B8.1 到 B8.3、B9.1 到 B9.3 共 15 条", old)
+        self.assertNotIn("seed-launch-57", old)
+        # “把握”一段的括号里补上这两条和内核版本
+        grasp = TEXT.split("现在能证实“满足”的只有", 1)[1].split("）", 1)[0]
+        self.assertRegex(grasp, r"B6\.1、B6\.2 这两条[^；）]*seed-launch-57")
+        # docs/goal.md 附录第 3 节
+        goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
+        sec = goal.split("\n### 3. Kernel 重做\n", 1)[1].split("\n### ", 1)[0]
+        self.assertIn(self.K57_ORIGINAL, sec)
+        self.assertIn("seed-launch-57", sec)
+        self.assertNotIn("seed-launch-46", sec)
+        for stale in ("还没做（B6.2）", "还没开始（B6.1）", "重做没有换上"):
+            self.assertNotIn(stale, sec)
+        for part in ("SIA 自己的 Line", "项目 Line", "Kernel Line", "（B6.3）", "（B6.4）", "内核代码不在这份仓库里"):
+            self.assertIn(part, sec)
 
     def test_real_run_only_section_at_top(self):
         head, _, _ = TEXT.partition("## B1 ")
