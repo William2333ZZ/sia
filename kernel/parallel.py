@@ -94,8 +94,8 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         cfg, _ = k.config.startable(k)
         desk, dm = desks.sia(k), workflow_host.decision_maker(k)
         _ = desk.gh  # 配置写错了在这里就拒绝
-        k._lock()
-        k._preflight(cfg)
+        k.lock()
+        k.preflight(cfg)
     except (limits.ConfigError, runs.Refused) as e:
         k.record.event("start_refused", None, request="持续运行", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
@@ -236,13 +236,13 @@ class Pool:
     def stop(self) -> bool:
         """A stop was asked for: every worker sees it through the stop switch. True: the pool is stopping."""
         k = self.k
-        if k._stop_requested():
+        if k.stop_requested():
             from kernel import supervisor as S
-            if k._signalled and not k.stop_switch.exists():
+            if k.signalled and not k.stop_switch.exists():
                 k.stop_switch.parent.mkdir(parents=True, exist_ok=True)
                 # Ctrl-C、SIGTERM：让每个总控都停下。SIGTERM 是系统结束的（服务重启、关机），总控据此把 Run 记成
                 # 会自己接着做的（ADR-0033）；Ctrl-C、关掉终端是人做的，等人。
-                k.stop_switch.write_text(S.SERVICE_STOP if k._signalled == signal.SIGTERM else "all")
+                k.stop_switch.write_text(S.SERVICE_STOP if k.signalled == signal.SIGTERM else "all")
             self.stopping = True
         return self.stopping
 

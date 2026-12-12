@@ -676,7 +676,7 @@ class PureParts(unittest.TestCase):
         self.assertIn("Kernel 没有换", text)
         closed = kernel_gate.gate_state(k)["closed"]
         self.assertEqual(closed["kernel"], "kl-a-0001-abcdef12")
-        self.assertIn("master 已经合入", kernel_gate._closed_text(closed))
+        self.assertIn("master 已经合入", kernel_gate.closed_text(closed))
         self.assertIn("f" * 64, kernel_gate.gate_state(k)["banned"])
         self.assertIn("kernel_line_closed", events)
 
@@ -691,9 +691,9 @@ class PureParts(unittest.TestCase):
         script = ("import subprocess, sys, time\n"
                   "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], start_new_session=True)\n"
                   "time.sleep(300)\n")
-        k = types.SimpleNamespace(_stop_requested=lambda: False)
+        k = types.SimpleNamespace(stop_requested=lambda: False)
         before = {row[0] for row in kernel_box._snapshot()}
-        kind, _, _ = kernel_box._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 4.0, lambda: 999.0,
+        kind, _, _ = kernel_box.run(k, [sys.executable, "-c", script], scratch, scratch / "log", 4.0, lambda: 999.0,
                                    {"PATH": "/usr/bin:/bin"})
         self.assertEqual(kind, "timeout")
         time.sleep(0.5)
@@ -707,26 +707,26 @@ class PureParts(unittest.TestCase):
         self.addCleanup(shutil.rmtree, box, ignore_errors=True)
         f = box / "added.json"
         f.write_text(json.dumps([{"id": "tests.test_a.T.test_x", "status": "ok"}, {"id": "fx", "status": "ok", "fixture": True}]))
-        self.assertEqual([r["id"] for r in kernel_checks._rows(box, "added.json")], ["tests.test_a.T.test_x"])
+        self.assertEqual([r["id"] for r in kernel_checks.result_rows(box, "added.json")], ["tests.test_a.T.test_x"])
         f.unlink()
         os.mkfifo(f)                                             # 管道：不读，也不卡住
-        self.assertIsNone(kernel_checks._rows(box, "added.json"))
+        self.assertIsNone(kernel_checks.result_rows(box, "added.json"))
         f.unlink()
         f.symlink_to("/dev/zero")                                # 读不完的链接：不跟
-        self.assertIsNone(kernel_checks._rows(box, "added.json"))
+        self.assertIsNone(kernel_checks.result_rows(box, "added.json"))
         f.unlink()
         (box / "real.json").write_text(json.dumps([{"id": "tests.test_a.T.test_x", "status": "ok"}]))
         f.symlink_to(box / "real.json")
-        self.assertIsNone(kernel_checks._rows(box, "added.json"))
+        self.assertIsNone(kernel_checks.result_rows(box, "added.json"))
         f.unlink()
         for bad in ([{"id": ["x"], "status": "ok"}], [{"id": "x", "status": {"a": 1}}], [{"id": 5, "status": "ok"}],
                     {"id": "x", "status": "ok"}, [["id", "status"]], [{"id": "x" * 500, "status": "ok"}]):
             f.write_text(json.dumps(bad))
-            self.assertIsNone(kernel_checks._rows(box, "added.json"), bad)
+            self.assertIsNone(kernel_checks.result_rows(box, "added.json"), bad)
         f.write_text("[" * 100_000 + "]" * 100_000)                # 嵌套太深：不让进程带着 traceback 死
-        self.assertIsNone(kernel_checks._rows(box, "added.json"))
+        self.assertIsNone(kernel_checks.result_rows(box, "added.json"))
         f.write_text("[" + ",".join(['{"id": "a.b", "status": "ok"}'] * 200_000) + "]")   # 太大
-        self.assertIsNone(kernel_checks._rows(box, "added.json"))
+        self.assertIsNone(kernel_checks.result_rows(box, "added.json"))
         log = box / "big.out"
         log.write_bytes(b"x" * 3_000_000 + b"\nlast line\n")
         self.assertLessEqual(len(kernel_checks._read(log)), kernel_checks.LOG_TAIL_BYTES)
@@ -771,8 +771,8 @@ class PureParts(unittest.TestCase):
         self.addCleanup(lambda: subprocess.run(["pkill", "-9", "-f", marker], capture_output=True))
         scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-korphan-")))
         self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
-        k = types.SimpleNamespace(_stop_requested=lambda: False)
-        kind, _, _ = kernel_box._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 6.0, lambda: 999.0,
+        k = types.SimpleNamespace(stop_requested=lambda: False)
+        kind, _, _ = kernel_box.run(k, [sys.executable, "-c", script], scratch, scratch / "log", 6.0, lambda: 999.0,
                                    {"PATH": "/usr/bin:/bin"})
         self.assertEqual(kind, "timeout")
         time.sleep(0.5)
@@ -859,8 +859,8 @@ class PureParts(unittest.TestCase):
         self.addCleanup(lambda: subprocess.run(["pkill", "-9", "-f", marker], capture_output=True))
         scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kdaemon-")))
         self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
-        k = types.SimpleNamespace(_stop_requested=lambda: False)
-        kind, code, left = kernel_box._run(k, [sys.executable, "-c", script], scratch, scratch / "log", 20.0,
+        k = types.SimpleNamespace(stop_requested=lambda: False)
+        kind, code, left = kernel_box.run(k, [sys.executable, "-c", script], scratch, scratch / "log", 20.0,
                                             lambda: 999.0, {"PATH": "/usr/bin:/bin"})
         self.assertEqual((kind, code, left), ("finished", 0, 0))
         time.sleep(0.5)
@@ -888,8 +888,8 @@ class PureParts(unittest.TestCase):
             "    hop()\n"
             "time.sleep(1.5)\n")
         self.addCleanup(lambda: [subprocess.run(["pkill", "-9", "-f", marker], capture_output=True) for _ in range(5)])
-        k = types.SimpleNamespace(_stop_requested=lambda: False)
-        kind, code, left = kernel_box._run(k, [sys.executable, str(scratch / "hop.py"), marker], scratch, scratch / "log",
+        k = types.SimpleNamespace(stop_requested=lambda: False)
+        kind, code, left = kernel_box.run(k, [sys.executable, str(scratch / "hop.py"), marker], scratch, scratch / "log",
                                             20.0, lambda: 999.0, {"PATH": "/usr/bin:/bin"})
         self.assertEqual((kind, code), ("finished", 0))
         self.assertGreater(left, 0)                              # 看见了：这次检查会按“没清干净”算没过
@@ -900,12 +900,12 @@ class PureParts(unittest.TestCase):
         real = kernel_box._watch_marked
         self.addCleanup(setattr, kernel_box, "_watch_marked", real)
         kernel_box._watch_marked = lambda token, seconds: None
-        kind, code, left = kernel_box._run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
+        kind, code, left = kernel_box.run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
                                             lambda: 999.0, {"PATH": "/usr/bin:/bin"})
         self.assertEqual((kind, code, left), ("finished", 0, 0))
         kernel_box._watch_marked = real
         # 没放出任何东西的命令：不会被冤枉
-        kind, code, left = kernel_box._run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
+        kind, code, left = kernel_box.run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
                                             lambda: 999.0, {"PATH": "/usr/bin:/bin"})
         self.assertEqual((kind, code, left), ("finished", 0, 0))
 
@@ -961,7 +961,7 @@ class PureParts(unittest.TestCase):
         kernel_box._remember(known, {7: "Thu Dec 10 11:00:00 2026", 8: "Thu Dec 10 11:00:00 2026"})
         self.assertEqual(known, {7: "Thu Dec 10 10:00:00 2026", 8: "Thu Dec 10 11:00:00 2026"})
         source = Path(kernel_box.__file__).read_text()
-        body = source[source.index("def _run("):]
+        body = source[source.index("def run("):]
         self.assertNotIn("known.pop", body)
         self.assertNotIn("known.update", body)
 
@@ -1003,7 +1003,7 @@ class PureParts(unittest.TestCase):
         (root / "review").symlink_to(root / "elsewhere")               # 整个目录是链接
         self.assertEqual(version_flow._read_note(root, "review/change-note.md"), "")
         self.assertEqual(version_flow._read_note(root, "review/missing.md"), "")
-        self.assertIs(kernel_checks._read_note, version_flow._read_note)  # 两条路用同一个读法
+        self.assertIs(kernel_checks.read_note, version_flow._read_note)  # 两条路用同一个读法
 
     def test_settings_default_is_off_and_a_typo_keeps_it_off(self):
         self.assertFalse(kernel_gate.settings({})[0].enabled)

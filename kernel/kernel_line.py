@@ -262,12 +262,12 @@ class Rules:
 
     def kind_of(self, rel: str) -> str:
         """rel 在核心清单里算哪一类：gate / credentials / guard / core（其他核心）；不在核心清单里是空串。"""
-        if not _any(self.frozen, rel):
+        if not matches_any(self.frozen, rel):
             return ""
-        return next((kind for kind, paths in self.kinds if _any(paths, rel)), "core")
+        return next((kind for kind, paths in self.kinds if matches_any(paths, rel)), "core")
 
     def editable(self, rel: str) -> bool:
-        return rel in self.allow_edit or _any(self.allow_roots, rel)
+        return rel in self.allow_edit or matches_any(self.allow_roots, rel)
 
 
 def _match(pattern: str, rel: str) -> bool:
@@ -280,15 +280,15 @@ def _match(pattern: str, rel: str) -> bool:
     return re.fullmatch("[A-Za-z0-9_]+".join(re.escape(part) for part in pattern.split("*")), rel) is not None
 
 
-_PLAIN_PATH = re.compile(r"[A-Za-z0-9_./@+-]+")
+PLAIN_PATH = re.compile(r"[A-Za-z0-9_./@+-]+")
 
 
 def show(rel: str) -> str:
     """给人看的路径。名字里有别的字符（换行、反引号、引号……）时不原样写出来：实例起的名字进不了报告的格式。"""
-    return rel if _PLAIN_PATH.fullmatch(rel) else "".join(c if _PLAIN_PATH.fullmatch(c) else "?" for c in rel) + "（名字里有怪字符，已换成 ?）"
+    return rel if PLAIN_PATH.fullmatch(rel) else "".join(c if PLAIN_PATH.fullmatch(c) else "?" for c in rel) + "（名字里有怪字符，已换成 ?）"
 
 
-def _any(patterns: tuple[str, ...], rel: str) -> bool:
+def matches_any(patterns: tuple[str, ...], rel: str) -> bool:
     return any(_match(p, rel) for p in patterns)
 
 
@@ -300,11 +300,11 @@ def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), kinds=None
             raise RulesError(f"Kernel Line 的名单 {name} 要写成一组字符串字面量")
     for root in allow_roots:
         # 只认“一个顶层目录/”这种写法：写成 "" 或 "/"、带 * 的、多层的，都可能放开得比想的多。
-        if not re.fullmatch(r"[A-Za-z0-9_]+/", root) or _any(frozen, root):
+        if not re.fullmatch(r"[A-Za-z0-9_]+/", root) or matches_any(frozen, root):
             raise RulesError(f"Kernel Line 的名单写错了：ALLOW_ROOTS 里的 {root!r} 要写成一个顶层目录（例如 kernel/），"
                              "而且不能整个在核心清单里")
     for entry in allow_edit:
-        if _any(frozen, entry) or "*" in entry or entry.endswith("/"):
+        if matches_any(frozen, entry) or "*" in entry or entry.endswith("/"):
             raise RulesError(f"Kernel Line 的名单写错了：{entry} 在允许改的名单里，又在核心清单里"
                              "（或者不是一个写全的文件路径）")
     for pattern in allow_new:
@@ -314,7 +314,7 @@ def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), kinds=None
     kinds = {} if kinds is None else kinds
     for kind, paths in kinds.items():
         if kind not in ("gate", "credentials", "guard") or not isinstance(paths, tuple) \
-                or not all(isinstance(x, str) and x and _any(frozen, x) for x in paths):
+                or not all(isinstance(x, str) and x and matches_any(frozen, x) for x in paths):
             raise RulesError(f"Kernel Line 的名单写错了：核心清单里分出来的 {kind} 一类要写成一组字符串字面量，"
                              "而且每一项都得在核心清单里")
     return Rules(tuple(allow_edit), tuple(allow_new), tuple(frozen), tuple(pinned), tuple(allow_roots),
@@ -526,7 +526,7 @@ def verdict(rel: str, in_base: bool, rules: Rules, core: bool = False, scope_all
     if scope_all:  # 全范围（kernel_line.scope: all，用户定的）：Kernel 的文件都可以改，只留“回得去的那条路”给决定方
         if not ownership.is_kernel(rel):
             return "归 SIA 可改部分：一次 Run 要么走 Kernel Line，要么走 SIA Line，两种路径不能混在一个候选里"
-        if _any(rules.way_back, rel):
+        if matches_any(rules.way_back, rel):
             return WAY_BACK_WHY
         return ""
     if kind and core:
@@ -541,13 +541,13 @@ def verdict(rel: str, in_base: bool, rules: Rules, core: bool = False, scope_all
     if not ownership.is_kernel(rel):
         return "归 SIA 可改部分：一次 Run 要么走 Kernel Line，要么走 SIA Line，两种路径不能混在一个候选里"
     if in_base:
-        if _any(rules.pinned, rel):
+        if matches_any(rules.pinned, rel):
             return "是现有的测试、夹具或假件，必须逐字节不变（只许新加测试文件）"
         if rules.editable(rel):
             return ""
         return ("不在 Kernel Line 允许改的范围里（只许改 " + "、".join(rules.allow_roots + rules.allow_edit)
                 + " 里现有的、不在核心清单里的文件）")
-    if _any(rules.allow_new, rel):
+    if matches_any(rules.allow_new, rel):
         return ""
     return ("不在 Kernel Line 允许新建的名单里（现在只许新建 " + "、".join(rules.allow_new)
             + "；测试怎么写见 tests/added/README.md）")
@@ -567,7 +567,7 @@ def beyond_open(base: Path, candidate: Path, rules: Rules) -> list[tuple[str, st
     for rel in sorted(r for r in set(old) | set(new) if old.get(r) != new.get(r)):
         if not ownership.is_kernel(rel) or (rel in new and not verdict(rel, rel in old, rules)):
             continue
-        out.append((rel, rules.kind_of(rel) or ("tests" if _any(rules.pinned, rel) else "other")))
+        out.append((rel, rules.kind_of(rel) or ("tests" if matches_any(rules.pinned, rel) else "other")))
     return out
 
 
@@ -590,7 +590,7 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = F
     if len(changed) > MAX_CHANGED_FILES:
         problems.append(f"一次改动的文件太多（{len(changed)} 个，上限 {MAX_CHANGED_FILES} 个）：拆成几次做")
     for rel in changed:
-        if not _PLAIN_PATH.fullmatch(rel):
+        if not PLAIN_PATH.fullmatch(rel):
             problems.append(f"{show(rel)}：文件名只能用字母、数字和 . _ / - @ +")
             continue
         if is_link(new.get(rel)):

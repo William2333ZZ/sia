@@ -54,13 +54,13 @@ class Op:
 
 
 OPS = {
-    "remote_check": Op(review_copy._op_remote_check),
-    "review_copy": Op(review_copy._op_review_copy, in_check=True),
-    "run_checks": Op(review_copy._op_run_checks),
-    "submit_spec": Op(order_ops._op_submit_spec),
-    "submit_tickets": Op(order_ops._op_submit_tickets),
-    "amend": Op(order_ops._op_amend),
-    "file_issue": Op(order_ops._op_file_issue),
-    "suggest_label": Op(order_ops._op_suggest_label),
-    "open_pr": Op(order_ops._op_open_pr),
+    "remote_check": Op(review_copy.op_remote_check),
+    "review_copy": Op(review_copy.op_review_copy, in_check=True),
+    "run_checks": Op(review_copy.op_run_checks),
+    "submit_spec": Op(order_ops.op_submit_spec),
+    "submit_tickets": Op(order_ops.op_submit_tickets),
+    "amend": Op(order_ops.op_amend),
+    "file_issue": Op(order_ops.op_file_issue),
+    "suggest_label": Op(order_ops.op_suggest_label),
+    "open_pr": Op(order_ops.op_open_pr),
 }

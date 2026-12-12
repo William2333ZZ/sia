@@ -401,7 +401,7 @@ def _alive(pid) -> bool:
     return True
 
 
-def _born(pid) -> str:
+def born_at(pid) -> str:
     """这个进程是什么时候起的（ps 的原话）。进程号会被系统重用：号码加上起的时刻才认得出是不是同一个。"""
     try:
         return subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, text=True,
@@ -410,14 +410,14 @@ def _born(pid) -> str:
         return ""
 
 
-def _is(pid, born) -> bool:
+def same_process(pid, born) -> bool:
     """pid 现在还是记下的那个进程吗。"""
-    return isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and bool(born) and _born(pid) == born
+    return isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and bool(born) and born_at(pid) == born
 
 
 def _kill_group(pgid, born=None) -> None:
     """结束实例的进程组。记过它起的时刻就先核对：号码被别的进程重用了就不动。"""
-    if pgid and (born is None or _is(pgid, born)):
+    if pgid and (born is None or same_process(pgid, born)):
         try:
             os.killpg(pgid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
@@ -427,7 +427,7 @@ def _kill_group(pgid, born=None) -> None:
 def _signal(running: dict, sig) -> bool:
     """给这一轮的进程发信号。每次发之前都重新核对它还是记下的那一个（号码加起的时刻）：号码被别的进程
     重用了就不发。返回发没发出去。"""
-    if not _is(running.get("pid"), running.get("born")):
+    if not same_process(running.get("pid"), running.get("born")):
         return False
     try:
         os.kill(running["pid"], sig)
@@ -485,7 +485,7 @@ class Watch:
         if not _alive(pid):
             return GONE if self.known == mark or self.pid == pid else LEFT_OVER
         if self.known != mark:  # 进程号还活着：核对它是不是记下的那一个（号码会被重用）
-            if _born(pid) != running["born"]:
+            if born_at(pid) != running["born"]:
                 return LEFT_OVER
             self.known = mark
         return ""
@@ -528,7 +528,7 @@ class Watch:
         st, at = _load(k), time.time()
         if at < st.get("backoff_until", 0) or at < st.get("last_started", 0) + s.interval_minutes * 60:
             return ""
-        if k._stop_requested() or kernels_draining(k):
+        if k.stop_requested() or kernels_draining(k):
             return ""
         name = _adapter_name(cfg)
         if name is None or name in gates.exhausted_until(k):
@@ -566,7 +566,7 @@ class Watch:
             with open(log_dir / "worker.log", "w") as log:
                 proc = subprocess.Popen([sys.executable, "-I", "-c", BOOT, str(REPO), str(k.home), round_id, given],
                                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-            born = _born(proc.pid)
+            born = born_at(proc.pid)
             st.update(next=n + 1, last_started=time.time(),
                       running={"round": round_id, "started": now(), "started_at": time.time(), "things": seen.things,
                                "pid": proc.pid, "born": born})
@@ -623,7 +623,7 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
             def change(st: dict) -> None:
                 if (st.get("running") or {}).get("round") == a["id"]:
                     st["running"].update(agent_pgid=a.get("agent_pgid"),
-                                         agent_born=_born(a["agent_pgid"]) if a.get("agent_pgid") else None)
+                                         agent_born=born_at(a["agent_pgid"]) if a.get("agent_pgid") else None)
             _update(self.k, change)
 
     k = Kernel(Path(home))
@@ -952,7 +952,7 @@ def _run_outcome(a: dict, installed: dict) -> str:
 
 def _succeeded_since(k, program: str, at: str) -> bool:
     """这一家在 at 之后有没有做成过（换上了新版本的）Run。"""
-    ended, installed = gates._ended(k)
+    ended, installed = gates.ended_runs(k)
     by_id = {a["id"]: a for a in k.runs.all()}
     return any(runs.is_succeeded(e) and e.get("attempt") in installed and str(e.get("time", "")) > at
                and ((by_id.get(e.get("attempt")) or {}).get("programs") or {}).get("implementer") == program
@@ -1243,13 +1243,13 @@ def waiting_orders(k, items: list[dict], issues: list[dict]) -> list[Order]:
 
 
 def _picking_note(k, item: dict) -> str:
-    """提出这张草稿的选活那一轮自己的说明（picking._own_note），截到 OWN_NOTE_SHOWN。读不到就是空串。"""
+    """提出这张草稿的选活那一轮自己的说明（picking.own_note），截到 OWN_NOTE_SHOWN。读不到就是空串。"""
     attempt = str(item.get("attempt") or "")
     try:
         a = k.runs.get(attempt) if re.fullmatch(r"a-[0-9]{1,9}", attempt) else {}
     except (OSError, ValueError):
         a = {}
-    return clean(picking._own_note(a), OWN_NOTE_SHOWN, lines=True)
+    return clean(picking.own_note(a), OWN_NOTE_SHOWN, lines=True)
 
 
 TOO_LONG = f"太长：超过看护 Agent 能看到的 {ORDER_SHOWN} 字，内核不交给它判（锁定的必须是它看全了的）"

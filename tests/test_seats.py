@@ -580,7 +580,7 @@ class Choosing(unittest.TestCase):
 
     def test_who_is_still_sitting(self):
         from kernel import keeper
-        now, me = time.time(), {"pid": os.getpid(), "born": keeper._born(os.getpid())}
+        now, me = time.time(), {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}
 
         def a(**h):
             return self.run_(1, "stopped", slot=0, seat_holder={
@@ -629,7 +629,7 @@ class SittingDown(unittest.TestCase):
     def test_the_run_was_just_taken_over(self):
         from kernel import keeper
         self.runs[0]["seat_holder"] = {"token": "t", "dispatcher": {"pid": 1, "born": "x"}, "at": 0, "worker": {
-            "pid": os.getpid(), "born": keeper._born(os.getpid())}}
+            "pid": os.getpid(), "born": keeper.born_at(os.getpid())}}
         self.assertFalse(self.sits())
         self.assertEqual(self.saved, [])
 

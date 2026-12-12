@@ -57,13 +57,13 @@ class NoBranch(Exception):
     """登记的分支在项目仓库里不存在，而仓库不是空的（多半是分支名登记错了）：重试也没用。"""
 
 
-def _show(path: str) -> str:
+def show(path: str) -> str:
     """给人看、写记录用的路径：不是 UTF-8 的字节写成 \\xNN（原样的代理字符写不进记录文件）。"""
     return path.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
-def _listed(paths) -> str:
-    return "、".join(brief(_show(p), 80) for p in list(paths)[:5])
+def listed(paths) -> str:
+    return "、".join(brief(show(p), 80) for p in list(paths)[:5])
 
 
 # 所有项目相关的 git 调用都带这些：不读全局 / 系统的配置和属性、不用全局忽略文件、不跑钩子、不换行转换。
@@ -87,7 +87,7 @@ def _proxy() -> str:
     return os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or launcher.PROXY_URL
 
 
-def _git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = None, work_tree: Path | None = None,
+def git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = None, work_tree: Path | None = None,
          stdin: bytes | str | None = None, binary: bool = False, ok: tuple[int, ...] = (0,), network: bool = False):
     extra = ("-c", f"http.proxy={_proxy()}") if network else ()
     cmd = ["git", *_ISOLATE, *extra, "--git-dir", str(repo)] + (["--work-tree", str(work_tree)] if work_tree else []) \
@@ -97,14 +97,14 @@ def _git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = N
         p = subprocess.run(cmd, input=data, capture_output=True, env=_env(index), cwd=cwd,
                            timeout=publish.GIT_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        raise ConfigError(f"git {publish._verb(args)} 在 {publish.GIT_TIMEOUT_SECONDS} 秒内没有做完"
+        raise ConfigError(f"git {publish.verb(args)} 在 {publish.GIT_TIMEOUT_SECONDS} 秒内没有做完"
                           "（多半是连不上 GitHub）。") from None
     if p.returncode not in ok:
-        raise ConfigError(f"git {publish._verb(args)} 没有成功：{p.stderr.decode(errors='replace').strip()[-300:]}")
+        raise ConfigError(f"git {publish.verb(args)} 没有成功：{p.stderr.decode(errors='replace').strip()[-300:]}")
     return (p.returncode, p.stdout) if ok != (0,) else (p.stdout if binary else p.stdout.decode(errors="surrogateescape"))
 
 
-def _dir(k, name: str) -> Path:
+def project_dir(k, name: str) -> Path:
     return k.kernel_dir / "state" / "projects" / name
 
 
@@ -114,10 +114,10 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
     checked by the desk (desks._PrivateOnly)."""
     gh = k.config.raw().get("github") or {}
     if gh.get("kind") == "fake":
-        return github_channel.Retrying(_PrivateRepo(github_channel.FakeGitHub(_dir(k, p.name) / "fake-github.json"),
+        return github_channel.Retrying(_PrivateRepo(github_channel.FakeGitHub(project_dir(k, p.name) / "fake-github.json"),
                                                     p.repo))
     if gh.get("kind") == "local":
-        return _PrivateRepo(github_channel.LocalGitHub(_dir(k, p.name) / "local-queue.json"), p.repo)
+        return _PrivateRepo(github_channel.LocalGitHub(project_dir(k, p.name) / "local-queue.json"), p.repo)
     if gh.get("kind") == "gh":
         return github_channel.Retrying(_PrivateRepo(github_channel.GhGitHub(p.repo, tell_elsewhere=True), p.repo))
     raise ConfigError("内核配置里没有写 GitHub 通道，项目的活做不了。")
@@ -126,7 +126,7 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
 class _PrivateRepo:
     """A project repo's channel that asks GitHub, right before each change to the repo's code or PRs, whether the
     repo is still private, and refuses (desks.NotPrivate) when it isn't: a branch, a PR's text or its review notes on
-    a public repo are published to everyone. Pushes go through _push, which asks the same (must_be_private)."""
+    a public repo are published to everyone. Pushes go through push, which asks the same (must_be_private)."""
 
     WRITES = ("open_pr", "edit_pr", "pr_comment", "merge_pr", "close_pr")
 
@@ -153,30 +153,30 @@ class _PrivateRepo:
         return write
 
 
-def _push(gh, repo: Path, sha: str, ref: str, force: bool = False) -> None:
+def push(gh, repo: Path, sha: str, ref: str, force: bool = False) -> None:
     """Push sha to ref of the project repo, after asking GitHub again that the repo is private."""
     gh.must_be_private()
     url, auth = gh.git_remote()
-    _git(repo, *auth, "push", "-q", *(["--force"] if force else []), url, f"{sha}:{ref}", network=True)
+    git(repo, *auth, "push", "-q", *(["--force"] if force else []), url, f"{sha}:{ref}", network=True)
 
 
-def _public_reason(p: Project) -> str:
+def public_reason(p: Project) -> str:
     return (f"项目仓库 {p.repo} 现在是公开仓库：内核不往公开仓库推分支、开 PR、合并（那等于对外发布），这次 Run 停在这里等人处理。"
             "把仓库设回私有后 `sia resume` 接着交付；不交付了就 `sia abandon <第几次>`")
 
 
-def _mirror(k, p: Project) -> Path:
-    repo = _dir(k, p.name) / "mirror.git"
+def mirror(k, p: Project) -> Path:
+    repo = project_dir(k, p.name) / "mirror.git"
     if not (repo / "HEAD").exists():
         repo.mkdir(parents=True, exist_ok=True)
-        _git(repo, "init", "-q", "--bare")
-        _git(repo, "config", "core.ignorecase", "false")  # init 在不分大小写的盘上会写成 true
+        git(repo, "init", "-q", "--bare")
+        git(repo, "config", "core.ignorecase", "false")  # init 在不分大小写的盘上会写成 true
     return repo
 
 
-def _remote_refs(k, p: Project, gh) -> set[str]:
+def project_refs(k, p: Project, gh) -> set[str]:
     """项目仓库里现有的全部引用名；空仓库是空集。"""
-    return set(remote_refs(*gh.git_remote(), repo=_mirror(k, p)))
+    return set(remote_refs(*gh.git_remote(), repo=mirror(k, p)))
 
 
 def remote_refs(url: str, auth: tuple[str, ...] = (), repo: Path | None = None) -> dict[str, str]:
@@ -185,8 +185,8 @@ def remote_refs(url: str, auth: tuple[str, ...] = (), repo: Path | None = None) 
     with tempfile.TemporaryDirectory(prefix="sia-ls-remote-") as tmp:
         if repo is None:
             repo = Path(tmp)
-            _git(repo, "init", "-q", "--bare")
-        out = _git(repo, *auth, "ls-remote", url, network=True)
+            git(repo, "init", "-q", "--bare")
+        out = git(repo, *auth, "ls-remote", url, network=True)
     return {name: sha for sha, name in (line.split("\t", 1) for line in out.splitlines() if "\t" in line)}
 
 
@@ -196,8 +196,8 @@ def seed_branch(k, p: Project, src: Path, commit: str) -> None:
     gh = channel(k, p)
     gh.must_be_private()
     repo = Path(gh.git_remote()[0])
-    _git(repo, "fetch", "-q", "--no-tags", str(src), commit)
-    _git(repo, "update-ref", f"refs/heads/{p.branch}", commit, "")
+    git(repo, "fetch", "-q", "--no-tags", str(src), commit)
+    git(repo, "update-ref", f"refs/heads/{p.branch}", commit, "")
 
 
 def shares_history(k, p: Project, src: Path, head: str, tip: str) -> bool:
@@ -206,7 +206,7 @@ def shares_history(k, p: Project, src: Path, head: str, tip: str) -> bool:
     remote = channel(k, p).look_remote()
     own = src / ".git" if (src / ".git").exists() else src
     asks = [(own, tip, head)] + ([(Path(remote[0]), head, tip)] if remote else [])  # (repository, older, newer)
-    return any(_git(repo, "merge-base", "--is-ancestor", older, newer, ok=(0, 1, 128))[0] == 0
+    return any(git(repo, "merge-base", "--is-ancestor", older, newer, ok=(0, 1, 128))[0] == 0
                for repo, older, newer in asks)
 
 
@@ -214,9 +214,9 @@ def reachable(k, a: dict) -> bool:
     """这次项目 Run 的仓库现在连得上吗：git 列得出引用、GitHub 的接口也答话（都不取东西）。
     派活进程在自己续做因连不上而停下的项目 Run 之前问（ADR-0033）。"""
     try:
-        p = _project(a)
+        p = project(a)
         gh = channel(k, p)
-        _remote_refs(k, p, gh)
+        project_refs(k, p, gh)
         gh.visibility()
     except Exception:  # noqa: BLE001 —— 哪里不对都算没连上
         return False
@@ -228,33 +228,33 @@ def missing_branch(p: Project, refs: set[str]) -> str:
     if not refs or f"refs/heads/{p.branch}" in refs:
         return ""
     heads = sorted(x[len("refs/heads/"):] for x in refs if x.startswith("refs/heads/"))
-    return f"分支 {p.branch} 不存在，仓库里有 {_listed(heads) or '别的引用，但没有分支'}"
+    return f"分支 {p.branch} 不存在，仓库里有 {listed(heads) or '别的引用，但没有分支'}"
 
 
 def fetch(k, p: Project, gh) -> str | None:
     """目标分支现在的头（取进内核的镜像）。仓库里一个引用都没有（真的空仓库）是 None；
     有别的引用却没有登记的分支，抛 NoBranch——不许当成空仓库，往里推一个孤立的起点。"""
-    refs = _remote_refs(k, p, gh)
+    refs = project_refs(k, p, gh)
     if not refs:
         return None
     problem = missing_branch(p, refs)
     if problem:
         raise NoBranch(problem)
-    repo = _mirror(k, p)
+    repo = mirror(k, p)
     url, auth = gh.git_remote()
-    _git(repo, *auth, "fetch", "-q", "--no-tags", url, f"+refs/heads/{p.branch}:refs/remotes/origin/{p.branch}",
+    git(repo, *auth, "fetch", "-q", "--no-tags", url, f"+refs/heads/{p.branch}:refs/remotes/origin/{p.branch}",
          network=True)
-    return _git(repo, "rev-parse", f"refs/remotes/origin/{p.branch}").strip()
+    return git(repo, "rev-parse", f"refs/remotes/origin/{p.branch}").strip()
 
 
-def _tree_of(repo: Path, commit: str | None) -> str:
-    return _git(repo, "rev-parse", f"{commit}^{{tree}}").strip() if commit else EMPTY_TREE
+def tree_of(repo: Path, commit: str | None) -> str:
+    return git(repo, "rev-parse", f"{commit}^{{tree}}").strip() if commit else EMPTY_TREE
 
 
 def _entries(repo: Path, tree: str) -> list[tuple[str, str, str]]:
     """树里的每一项（模式, 对象号, 路径），递归到底。"""
     out = []
-    for rec in _git(repo, "ls-tree", "-r", "-z", "--full-tree", tree).split("\0"):
+    for rec in git(repo, "ls-tree", "-r", "-z", "--full-tree", tree).split("\0"):
         if rec:
             meta, path = rec.split("\t", 1)
             mode, _, sha = meta.split()
@@ -297,7 +297,7 @@ _PATH_ERRORS = {errno.EILSEQ, errno.EINVAL, errno.ENAMETOOLONG, errno.EEXIST, er
 def _place(target: Path, root: str, path: str, mode: str, content: bytes) -> None:
     os.makedirs(target.parent, exist_ok=True)
     if os.path.realpath(target.parent) != os.path.join(root, os.path.dirname(path)).rstrip("/"):
-        raise BadTree(f"树里 {_listed([path])} 的上级目录不是普通目录")
+        raise BadTree(f"树里 {listed([path])} 的上级目录不是普通目录")
     if mode == "160000":
         os.mkdir(target)
     elif mode == "120000":
@@ -316,13 +316,13 @@ def export(repo: Path, tree: str, dest: Path) -> None:
     entries = _entries(repo, tree)
     for _, _, path in entries:
         if not _safe_rel(path):
-            raise BadTree(f"树里有不安全的路径 {_listed([path])}")
+            raise BadTree(f"树里有不安全的路径 {listed([path])}")
     clash = collisions([path for _, _, path in entries])
     if clash:
-        raise BadTree(f"树里有只差大小写或 Unicode 写法、落到盘上会互相覆盖的路径（{_listed(clash)}）")
+        raise BadTree(f"树里有只差大小写或 Unicode 写法、落到盘上会互相覆盖的路径（{listed(clash)}）")
     dest.mkdir(parents=True)
     blobs = [sha for mode, sha, _ in entries if mode != "160000"]
-    data = _git(repo, "cat-file", "--batch", stdin="\n".join(blobs) + "\n", binary=True) if blobs else b""
+    data = git(repo, "cat-file", "--batch", stdin="\n".join(blobs) + "\n", binary=True) if blobs else b""
     contents, pos = {}, 0
     for sha in blobs:
         nl = data.index(b"\n", pos)
@@ -337,7 +337,7 @@ def export(repo: Path, tree: str, dest: Path) -> None:
         except (OSError, ValueError) as e:
             if isinstance(e, OSError) and e.errno not in _PATH_ERRORS:
                 raise
-            raise BadTree(f"树里的 {_listed([path])} 落不了盘（{getattr(e, 'strerror', None) or e}）") from None
+            raise BadTree(f"树里的 {listed([path])} 落不了盘（{getattr(e, 'strerror', None) or e}）") from None
 
 
 def is_own(name: str) -> bool:
@@ -353,7 +353,7 @@ def ignore_own(_dir: str, names: list[str]) -> set[str]:
 def _ignored(repo: Path, copy: Path, dirs: list[str]) -> set[str]:
     """这些目录里，被项目自己的 .gitignore 忽略的。"""
     # 前面加 ./：冒号开头的名字才不会被当成路径规格的特殊写法。
-    _, out = _git(repo, "check-ignore", "--no-index", "-z", "--stdin", cwd=copy, work_tree=copy,
+    _, out = git(repo, "check-ignore", "--no-index", "-z", "--stdin", cwd=copy, work_tree=copy,
                   stdin="".join(f"./{d}\0" for d in dirs), ok=(0, 1))
     return {x[2:] for x in out.decode(errors="surrogateescape").split("\0") if x}
 
@@ -373,12 +373,12 @@ def _hash_files(repo: Path, root: Path, paths: list[str]) -> dict[str, str]:
     plain = [p for p in paths if "\n" not in p and "\r" not in p]  # --stdin-paths 按行读，还会吃掉行尾的 CR
     out = {}
     if plain:  # 前面加 ./：引号开头的名字才不会被当成转义写法
-        shas = _git(repo, "hash-object", "-w", "--no-filters", "--stdin-paths", cwd=root,
+        shas = git(repo, "hash-object", "-w", "--no-filters", "--stdin-paths", cwd=root,
                     stdin="".join(f"./{p}\n" for p in plain)).split()
         out = dict(zip(plain, shas, strict=True))
     for p in paths:
         if p not in out:
-            out[p] = _git(repo, "hash-object", "-w", "--no-filters", "--", p, cwd=root).strip()
+            out[p] = git(repo, "hash-object", "-w", "--no-filters", "--", p, cwd=root).strip()
     return out
 
 
@@ -389,14 +389,14 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
     with tempfile.TemporaryDirectory(prefix="sia-project-") as tmp:
         copy = Path(tmp) / "tree"
         index = Path(tmp) / "index"
-        _git(repo, "read-tree", base_tree, index=index)
+        git(repo, "read-tree", base_tree, index=index)
         tracked = {}
-        for rec in _git(repo, "ls-files", "-z", "-s", index=index).split("\0"):
+        for rec in git(repo, "ls-files", "-z", "-s", index=index).split("\0"):
             if rec:
                 meta, path = rec.split("\t", 1)
                 tracked[path] = meta.split()[0]
         found = _copy_candidate(repo, src, copy, tracked)
-        new = [x for x in _git(repo, "ls-files", "-z", "--others", "--exclude-standard", index=index,
+        new = [x for x in git(repo, "ls-files", "-z", "--others", "--exclude-standard", index=index,
                                cwd=copy, work_tree=copy).split("\0") if x]
         info, keep = [], []
         for path, mode in tracked.items():
@@ -410,21 +410,21 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
         shas = _hash_files(repo, copy, [p for p in keep if found[p] == "file"])
         for path in keep:
             if found[path] == "link":
-                sha = _git(repo, "hash-object", "-w", "--no-filters", "--stdin",
+                sha = git(repo, "hash-object", "-w", "--no-filters", "--stdin",
                            stdin=os.fsencode(os.readlink(copy / path))).strip()
                 info.append(f"120000 {sha}\t{path}")
             else:
                 mode = "100755" if os.lstat(copy / path).st_mode & 0o111 else "100644"
                 info.append(f"{mode} {shas[path]}\t{path}")
         if info:
-            _git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(info) + "\0")
-        return _git(repo, "write-tree", index=index).strip()
+            git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(info) + "\0")
+        return git(repo, "write-tree", index=index).strip()
 
 
 def candidate_tree(k, a: dict, src: Path) -> str:
     """src（实现区，或内核手里的一份副本）作为这次 Run 的候选，存成的树。"""
-    repo = _mirror(k, _project(a))
-    return stage(repo, src, _tree_of(repo, a["project"]["base_commit"]))
+    repo = mirror(k, project(a))
+    return stage(repo, src, tree_of(repo, a["project"]["base_commit"]))
 
 
 def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:
@@ -432,7 +432,7 @@ def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, lis
     返回（合出来的树, 合不上的路径）；合不上时树里留着冲突标记。"""
     if not _git_can_merge(repo):
         return _merge_trees_old_git(repo, base, ours, theirs)
-    code, out = _git(repo, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages",
+    code, out = git(repo, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages",
                      f"--merge-base={base}", ours, theirs, ok=(0, 1))
     parts = out.decode(errors="surrogateescape").split("\0")
     return parts[0], ([x for x in parts[1:] if x] if code == 1 else [])
@@ -440,7 +440,7 @@ def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, lis
 
 def _git_can_merge(repo: Path) -> bool:
     """merge-tree --merge-base 要 git 2.40；服务器上常见的是 2.34。"""
-    m = re.search(r"(\d+)\.(\d+)", _git(repo, "version"))
+    m = re.search(r"(\d+)\.(\d+)", git(repo, "version"))
     return bool(m) and (int(m[1]), int(m[2])) >= (2, 40)
 
 
@@ -448,14 +448,14 @@ def _merge_trees_old_git(repo: Path, base: str, ours: str, theirs: str) -> tuple
     """git 太旧时的三方合并：只在索引里做，不落工作区、不看 .gitattributes。不认改名：改了名又改了内容的算合不上。"""
     with tempfile.TemporaryDirectory(prefix="sia-project-merge-") as tmp:
         index, conflicts = Path(tmp) / "index", []
-        _git(repo, "read-tree", "-i", "-m", "--aggressive", base, ours, theirs, index=index)
+        git(repo, "read-tree", "-i", "-m", "--aggressive", base, ours, theirs, index=index)
         stages: dict[str, dict[int, tuple[str, str]]] = {}
-        for row in _git(repo, "ls-files", "-u", "-z", index=index).split("\0"):
+        for row in git(repo, "ls-files", "-u", "-z", index=index).split("\0"):
             if row:
                 head, path = row.split("\t", 1)
                 mode, sha, n = head.split()
                 stages.setdefault(path, {})[int(n)] = (mode, sha)
-        taken = {x for x in _git(repo, "ls-files", "-z", index=index).split("\0") if x}
+        taken = {x for x in git(repo, "ls-files", "-z", index=index).split("\0") if x}
         for path, at in stages.items():
             mine, yours = at.get(2), at.get(3)
             keep = mine or yours
@@ -471,8 +471,8 @@ def _merge_trees_old_git(repo: Path, base: str, ours: str, theirs: str) -> tuple
             blocked = any(x.startswith(path + "/") for x in taken) or \
                 any("/".join(parts[:i]) in taken - set(stages) for i in range(1, len(parts)))
             rows = f"0 {'0' * 40}\t{path}\0" + (f"{keep[0]} {keep[1]} 0\t{path}\0" if keep and not blocked else "")
-            _git(repo, "update-index", "-z", "--index-info", stdin=rows, index=index)
-        return _git(repo, "write-tree", index=index).strip(), sorted(conflicts)
+            git(repo, "update-index", "-z", "--index-info", stdin=rows, index=index)
+        return git(repo, "write-tree", index=index).strip(), sorted(conflicts)
 
 
 def _merge_blobs(repo: Path, tmp: Path, base, mine, yours) -> tuple[bool, str]:
@@ -480,18 +480,18 @@ def _merge_blobs(repo: Path, tmp: Path, base, mine, yours) -> tuple[bool, str]:
     files = []
     for name, entry in (("ours", mine), ("base", base), ("theirs", yours)):
         files.append(tmp / name)
-        files[-1].write_bytes(_git(repo, "cat-file", "blob", entry[1], binary=True) if entry else b"")
-    code, out = _git(repo, "merge-file", "-p", "-L", "ours", "-L", "base", "-L", "theirs", *map(str, files),
+        files[-1].write_bytes(git(repo, "cat-file", "blob", entry[1], binary=True) if entry else b"")
+    code, out = git(repo, "merge-file", "-p", "-L", "ours", "-L", "base", "-L", "theirs", *map(str, files),
                      ok=tuple(range(256)))
     if code > 127:
         return False, mine[1]
-    return code == 0, _git(repo, "hash-object", "-w", "--no-filters", "--stdin", stdin=out).strip()
+    return code == 0, git(repo, "hash-object", "-w", "--no-filters", "--stdin", stdin=out).strip()
 
 
 # ====================================================================== 候选里不许有的三类东西
 
 def _changed(repo: Path, base_tree: str, tree: str) -> set[str]:
-    return {x for x in _git(repo, "diff-tree", "-r", "-z", "--name-only", "--no-renames", base_tree, tree).split("\0")
+    return {x for x in git(repo, "diff-tree", "-r", "-z", "--name-only", "--no-renames", base_tree, tree).split("\0")
             if x}
 
 
@@ -501,18 +501,18 @@ def tree_problems(repo: Path, tree: str) -> str:
     problems = []
     clash = collisions([path for _, _, path in entries])
     if clash:
-        problems.append(f"有只差大小写或 Unicode 写法、落到盘上会互相覆盖的路径（{_listed(clash)}）")
+        problems.append(f"有只差大小写或 Unicode 写法、落到盘上会互相覆盖的路径（{listed(clash)}）")
     links = []
     for mode, sha, path in entries:
         if mode == "120000":
-            target = os.fsdecode(_git(repo, "cat-file", "blob", sha, binary=True))
+            target = os.fsdecode(git(repo, "cat-file", "blob", sha, binary=True))
             if target.startswith("/") or ".." in target.split("/"):
                 links.append(path)
     if links:
-        problems.append(f"有目标以 / 开头或含 .. 的符号链接（{_listed(sorted(links))}）：第一版只许指向仓库里、往下走的链接")
+        problems.append(f"有目标以 / 开头或含 .. 的符号链接（{listed(sorted(links))}）：第一版只许指向仓库里、往下走的链接")
     subs = sorted(path for mode, _, path in entries if mode == "160000" or path == ".gitmodules")
     if subs:
-        problems.append(f"有子模块（{_listed(subs)}）：会让内核去取别的仓库")
+        problems.append(f"有子模块（{listed(subs)}）：会让内核去取别的仓库")
     return "；".join(problems)
 
 
@@ -521,12 +521,12 @@ def shape_problems(repo: Path, base_tree: str, tree: str) -> str:
     github = sorted(c for c in _changed(repo, base_tree, tree) if _normal(c.split("/", 1)[0]) == ".github")
     problems = []
     if github:
-        problems.append(f"改了 .github/ 下的文件（{_listed(github)}）：内核推的分支会触发项目仓库里的"
+        problems.append(f"改了 .github/ 下的文件（{listed(github)}）：内核推的分支会触发项目仓库里的"
                         " GitHub Actions，工作流能用到项目仓库的密钥，所以 SIA 不改它们")
     rest = tree_problems(repo, tree)
     return "；".join([*problems, *([rest] if rest else [])])
 
 
-def _project(a: dict) -> Project:
+def project(a: dict) -> Project:
     pr = a["project"]
     return Project(pr["name"], pr["repo"], pr["branch"], tuple(pr["check"]))

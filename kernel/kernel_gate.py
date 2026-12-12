@@ -2,8 +2,8 @@
 
 `settings` reads the `kernel_line` block of the Kernel config into `Settings`. The Line keeps its own state under
 `state_dir(k)`; `gate.json` there closes the Line after a rollback, or after a merge that was not switched in, and
-`reopen` opens it again. `_gate` is the static gate on a candidate and `_core_files` the core files it touches;
-the candidate of a Run lives under `_candidate(k, a)`.
+`reopen` opens it again. `gate` is the static gate on a candidate and `core_files` the core files it touches;
+the candidate of a Run lives under `candidate(k, a)`.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def settings(raw: dict) -> tuple[Settings, str]:
         return off, wrong + "；现在 Kernel Line 没有开。"
     for key in ("base_branch", "branch_prefix"):
         v = spec.get(key, getattr(off, key))
-        if not isinstance(v, str) or not publish._BRANCH_NAME.match(v) or ".." in v:
+        if not isinstance(v, str) or not publish.BRANCH_NAME.match(v) or ".." in v:
             return off, f"内核配置里的 kernel_line.{key} 写的是 {v!r}，不能当分支名用；现在 Kernel Line 没有开。"
     for key, allowed in (("core_tier", ("off", "on")), ("scope", ("open", "all")),
                          ("core_trap", ("sometimes", "always", "never"))):
@@ -85,7 +85,7 @@ def settings(raw: dict) -> tuple[Settings, str]:
     return Settings(**{**spec, "approver": mode, "suite_names": tuple(names)}), ""
 
 
-def _settings(k) -> Settings:
+def settings_in_force(k) -> Settings:
     return settings(k.config.raw())[0]
 
 
@@ -94,10 +94,10 @@ def state_dir(k) -> Path:
 
 
 def _scope_all(k) -> bool:
-    return _settings(k).scope == "all"
+    return settings_in_force(k).scope == "all"
 
 
-def _beyond_open(k, base: Path, cand: Path) -> list[tuple[str, str]]:
+def beyond_open(k, base: Path, cand: Path) -> list[tuple[str, str]]:
     try:
         return kernel_line.beyond_open(base, cand, kernel_line.load_rules(base))
     except kernel_line.RulesError:
@@ -105,16 +105,16 @@ def _beyond_open(k, base: Path, cand: Path) -> list[tuple[str, str]]:
 
 
 def _core_on(k) -> bool:
-    return _settings(k).core_tier == "on"
+    return settings_in_force(k).core_tier == "on"
 
 
-def _gate(k, base: Path, cand: Path) -> list[str]:
+def gate(k, base: Path, cand: Path) -> list[str]:
     """静态把关：名单读 base 的；核心档、全范围开没开读此刻的内核配置。"""
     return kernel_line.gate(base, cand, core=_core_on(k) and not _scope_all(k), scope_all=_scope_all(k))
 
 
-def _core_files(k, base: Path, cand: Path) -> list[str]:
-    """候选动了哪些核心文件（核心档关着时这些已经被 _gate 拒了）。名单读不了按“没有”算——那样 _gate 也过不了。
+def core_files(k, base: Path, cand: Path) -> list[str]:
+    """候选动了哪些核心文件（核心档关着时这些已经被 gate 拒了）。名单读不了按“没有”算——那样 gate 也过不了。
     全范围开着时一律算“没有”：那时没有核心复审这一道，走的是放开档那条路。"""
     if _scope_all(k):
         return []
@@ -124,7 +124,7 @@ def _core_files(k, base: Path, cand: Path) -> list[str]:
         return []
 
 
-def _candidate(k, a: dict) -> Path:
+def candidate(k, a: dict) -> Path:
     return state_dir(k) / "candidates" / a["id"] / "tree"
 
 
@@ -144,7 +144,7 @@ def _gate_read(k) -> dict:
             "reported": bool(g.get("reported")), "marker": g.get("marker") or None}
 
 
-def _gate_write(k, g: dict) -> None:
+def gate_write(k, g: dict) -> None:
     state_dir(k).mkdir(parents=True, exist_ok=True)
     filelock.replace_text(state_dir(k) / GATE_FILE, json.dumps(g, ensure_ascii=False))
 
@@ -186,7 +186,7 @@ def gate_state(k) -> dict:
         g["closed"] = {"kind": ROLLED_BACK, "kernel": kid, "back_to": back_to, "time": when, "fingerprint": fp}
         g["reported"] = False
     g["seen"] = max(g["seen"], len(rolled))
-    _gate_write(k, g)
+    gate_write(k, g)
     return g
 
 
@@ -210,16 +210,16 @@ def close_line(k, kind: str, *, kernel: str, fingerprint: str | None = None) -> 
         g["banned"][fingerprint] = {"kernel": kernel, "time": when}
     g["closed"] = {"kind": kind, "kernel": kernel, "time": when, "fingerprint": fingerprint}
     g["reported"] = False
-    _gate_write(k, g)
+    gate_write(k, g)
     k.record.event("kernel_line_closed", None, why=kind, kernel=kernel, fingerprint=(fingerprint or "")[:12])
-    return _closed_text(g["closed"])
+    return closed_text(g["closed"])
 
 
 def kernels_meta() -> str:
     return kernel_approval.KERNEL_META
 
 
-def _closed_text(closed: dict) -> str:
+def closed_text(closed: dict) -> str:
     if closed.get("kind") == MERGED_NOT_SWITCHED:
         return (f"Kernel Line 关闸了：{closed.get('kernel')} 这次改动 master 已经合入，但 Kernel 没有换"
                 f"（合并之后再核对，存进 Kernel 存储的那份和批准的指纹对不上；{closed.get('time')}）。"
@@ -235,7 +235,7 @@ def reopen(k) -> tuple[int, str]:
     if not g["closed"]:
         return 0, "Kernel Line 现在没有关闸。"
     was, g["closed"] = g["closed"], None
-    _gate_write(k, g)
+    gate_write(k, g)
     k.record.event("kernel_line_reopened", None, kernel=was.get("kernel"))
     banned = "、".join(fp[:12] for fp in g["banned"]) or "没有"
     return 0, f"Kernel Line 重新开了（之前因为 {was.get('kernel')} 关着）。永不再换的指纹：{banned}。"

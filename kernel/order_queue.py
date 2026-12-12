@@ -63,7 +63,7 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
 
 def _tell_once(desk: desks.Desk, n: int, why: str) -> None:
     """项目的一张单不派，告诉决定方一次（派活进程重启会再说一次）。"""
-    told = desk.k.__dict__.setdefault("_told_not_dispatched", set())
+    told = desk.k.__dict__.setdefault("told_not_dispatched", set())
     if (desk.name, n) in told:
         return
     told.add((desk.name, n))

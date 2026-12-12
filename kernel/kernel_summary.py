@@ -80,7 +80,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     edited = sorted(r for r in old if r in new and old[r] != new[r])
     added = sorted(r for r in new if r not in old)
     deleted = sorted(r for r in old if r not in new)
-    touched_frozen = [r for r in sorted(set(edited + added + deleted)) if kernel_line._any(frozen, r)]
+    touched_frozen = [r for r in sorted(set(edited + added + deleted)) if kernel_line.matches_any(frozen, r)]
     fp = kernel_approval.fingerprint(candidate)[:SHORT]
 
     out = [f"**SIA 想改自己的 Kernel，等批准**　Run {run}　指纹 `{fp}`", "", "**动了什么**（Kernel 自己核对的）"]
@@ -111,7 +111,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     elif touched_frozen:
         out.append(f"- 碰了核心清单里的文件（现在还不能经 Kernel Line 改）：{_names(touched_frozen)}")
     # 放宽之后才许改的文件放在最前面说：它们在 Kernel 进程里运行（沙箱外），把关只是粗筛，要靠批准人细读。
-    widened = [r for r in edited if r not in rules.allow_edit and not kernel_line._any(frozen, r)]
+    widened = [r for r in edited if r not in rules.allow_edit and not kernel_line.matches_any(frozen, r)]
     if widened:
         out.append(f"- **请格外细读：这次改了 {len(widened)} 个新放开的文件**（2026-12-10 放宽之后才许经 Kernel Line 改；"
                    "其中的代码在 Kernel 进程里运行，不在沙箱里）：")

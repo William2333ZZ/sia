@@ -58,7 +58,7 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
                ) -> tuple[str, agents.CallOutcome, float, Path]:
     if not isinstance(team, agents.Team):
         team = agents.Team.single(team)
-    k._programs(a, team)
+    k.programs(a, team)
     try:
         adapter = team.adapter_for(a, role)
     except limits.ConfigError as e:

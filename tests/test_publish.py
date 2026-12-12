@@ -241,7 +241,7 @@ class KernelPathsStayTheKernels(unittest.TestCase):
     def test_kernel_paths_in_a_version_tree_are_never_published(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, tree = Path(tmp) / "repo.git", Path(tmp) / "tree"
-            publish._init_repo(repo)
+            publish.init_repo(repo)
             evil = {"kernel/supervisor.py": "坏了", "docs/adr/0001-standalone-system-with-heterogeneous-agents.md": "改了",
                     "tests/test_version_store.py": "删光", ".gitignore": "*", "sia/new.py": "VALUE = 1\n"}
             for rel, text in evil.items():
@@ -276,7 +276,7 @@ class Settings(unittest.TestCase):
         from kernel import order_ops
         a = {"id": "a-0003", "number": 3, "request": "需求", "item": {"number": 12, "title": "工作项"},
              "base_version": 4, "change_note": "变更说明"}
-        ok, data, output = order_ops._op_open_pr(None, a, {"title": "加上道别命令", "body": "动手方的说明"})
+        ok, data, output = order_ops.op_open_pr(None, a, {"title": "加上道别命令", "body": "动手方的说明"})
         self.assertTrue(ok)
         self.assertIn("PR 由内核开", output)
         self.assertEqual(publish._title(a), "第 3 次尝试：加上道别命令")
@@ -325,13 +325,13 @@ class PublishLive(unittest.TestCase):
 
         def kernel() -> Kernel:  # 每条命令一个 Kernel，像命令行那样用完就放开运行锁
             k = Kernel(str(home.path))
-            self.addCleanup(lambda: getattr(k, "_lock_file", None) and k._lock_file.close())
+            self.addCleanup(lambda: getattr(k, "lock_file", None) and k.lock_file.close())
             return k
 
         with unittest.mock.patch.object(ownership, "KERNEL_SOURCE", master):
             k = kernel()
             code, report = k.run("加一条打招呼的命令")
-            k._lock_file.close()
+            k.lock_file.close()
             self.assertEqual(code, 0, report)
             self.assertEqual(json.loads((home.path / "kernel/state/publish/outbox.json").read_text()), [], report)
             ledger = json.loads((home.path / "kernel/state/publish/ledger.json").read_text())
@@ -346,7 +346,7 @@ class PublishLive(unittest.TestCase):
                               github={"kind": "gh", "repo": self.REPO, "publish": {"branch": branch, "prefix": prefix}})
             k = kernel()
             code, report = k.run("精简一下代码")
-            k._lock_file.close()
+            k.lock_file.close()
             self.assertEqual(code, 1, report)
             ledger = json.loads((home.path / "kernel/state/publish/ledger.json").read_text())
             second = ledger["prs"]["a-0002"]["pr"]

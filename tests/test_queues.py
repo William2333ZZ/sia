@@ -511,7 +511,7 @@ class MovingOver(Case):
         k = Kernel(self.home.path)
         with mock.patch.object(workflow_host, "decision_maker", side_effect=AssertionError("问了决定方")):
             with self.assertRaisesRegex(workflow_host.OpError, "someone/sia-front"):
-                order_ops._op_suggest_label(k, {"id": "a-0001", "op_memo": {"done": {}}},
+                order_ops.op_suggest_label(k, {"id": "a-0001", "op_memo": {"done": {}}},
                                                 {"issue": n, "label": "ready-for-agent"})
         self.assertEqual(self.home.gh.get_issue(n)["comments"], [])
 
@@ -652,7 +652,7 @@ class ByTheRules(unittest.TestCase):
 
     def test_every_write_to_a_project_repository_goes_past_the_private_check(self):
         """GitHubChannel 上每一个会往项目仓库写东西的操作，都在要先查私有的名单里：单上的写由 desks._PrivateOnly 查，
-        代码和 PR 的写由 project_tree._PrivateRepo 每次现查；推送拿的是 git_remote 的地址，经 project_tree._push 先查。"""
+        代码和 PR 的写由 project_tree._PrivateRepo 每次现查；推送拿的是 git_remote 的地址，经 project_tree.push 先查。"""
         here = {name for name in vars(github_channel.GitHubChannel) if not name.startswith("_")}
         reads = {"get_issue", "list_issues", "visibility", "read_file", "labels", "find_pr", "get_pr"}
         remotes = {"git_remote", "look_remote"}

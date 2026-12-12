@@ -37,10 +37,10 @@ def ensure_workspace(k, a: dict) -> None:
     （那里的 .git 由动手方掌握，钩子和配置都可能被改）。"""
     c = runs.ctx(a)
     impl = Path(c["workspace"]) / "impl"
-    base = _baseline_dir(k, a)
+    base = baseline_dir(k, a)
     if base.exists():
         return
-    shutil.copytree(impl, base, symlinks=True, copy_function=_copy_regular)
+    shutil.copytree(impl, base, symlinks=True, copy_function=copy_regular)
     _commit_baseline(impl)
 
 
@@ -60,7 +60,7 @@ def _commit_baseline(repo: Path, exact_names: bool = False) -> None:
     _git(repo, "commit", "-q", "--allow-empty", "-m", "基线")
 
 
-def _baseline_dir(k, a: dict) -> Path:
+def baseline_dir(k, a: dict) -> Path:
     return k.kernel_dir / "state" / "baselines" / Path(runs.ctx(a)["workspace"]).name
 
 
@@ -80,7 +80,7 @@ def _git(cwd: Path, *args: str, input_: bytes | None = None) -> None:
                    cwd=cwd, env=_GIT_ENV, check=True, capture_output=True, input=input_)
 
 
-def _op_review_copy(k, a, op):
+def op_review_copy(k, a, op):
     seen = _seen(k, a, build_review_copy(k, a, in_place=False))
     _place_review_copy(k, a)
     return True, {"dir": REVIEW_COPY_DIR, **seen}, \
@@ -99,7 +99,7 @@ def _seen(k, a: dict, copy: Path) -> dict:
 PRECHECK_OUTPUT_CHARS = 4000
 
 
-def _op_run_checks(k, a, op):
+def op_run_checks(k, a, op):
     """交审前让内核在沙箱里对实现区现在的样子跑一遍仓库自带的检查（和换上前的候选检查是同一条命令、
     同一个沙箱身份），把通过与否和截断的输出交给编排方案。实现区本身不动：内核在一份副本上跑。"""
     from kernel import candidate_checks
@@ -119,7 +119,7 @@ def _op_run_checks(k, a, op):
                   "command": " ".join(project_flow.check_command(a) or candidate_checks.CHECK_COMMAND)}, summary
 
 
-def _op_remote_check(k, a, op):
+def op_remote_check(k, a, op):
     """把实现区此刻的一份送到登记的另一台机器上验（ADR-0030）。智能体只能点名字，连哪台、跑什么都是内核配置里写死的。"""
     from kernel import candidate_checks, project_tree, projects
     good, _ = candidate_checks.remote_checks(k.config.raw())
@@ -148,7 +148,7 @@ def _op_remote_check(k, a, op):
 # ====================================================================== 审查副本
 
 
-def _copy_regular(src, dst) -> None:
+def copy_regular(src, dst) -> None:
     # 只复制普通文件：管道、设备文件之类会让内核读的时候卡住，一律跳过。
     if stat.S_ISREG(os.lstat(src).st_mode):
         shutil.copy2(src, dst)
@@ -192,8 +192,8 @@ def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
     tmp = _review_tmp(k, a)
     if tmp.exists():
         shutil.rmtree(tmp)
-    shutil.copytree(_baseline_dir(k, a), tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"),
-                    copy_function=_copy_regular)
+    shutil.copytree(baseline_dir(k, a), tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"),
+                    copy_function=copy_regular)
     from kernel import project_tree, projects
     is_project = a.get("kind") == projects.KIND
     _commit_baseline(tmp, exact_names=is_project)
@@ -289,7 +289,7 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
         now_digest, now_executables = impl_digest(a, root), executables(root)
     except OSError as e:
         return f"实现区里有内核读不了的东西（{os.path.basename(e.filename or '')}：{e.strerror}）；按失败收尾。"
-    base = _baseline_dir(k, a)
+    base = baseline_dir(k, a)
     if now_digest == impl_digest(a, base) and now_executables == executables(base):
         return ""
     copies = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]

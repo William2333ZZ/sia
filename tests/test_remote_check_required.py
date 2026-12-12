@@ -136,7 +136,7 @@ class Remembered(unittest.TestCase):
     def test_only_a_pass_of_the_same_tree_and_settings_counts(self):
         tmp = Path(tempfile.mkdtemp())
         (tmp / "t").mkdir()
-        k = SimpleNamespace(kernel_dir=tmp / "kernel", _stop_requested=lambda: False,
+        k = SimpleNamespace(kernel_dir=tmp / "kernel", stop_requested=lambda: False,
                             record=SimpleNamespace(event=lambda *a, **kw: None))
 
         def check(**extra):
@@ -179,7 +179,7 @@ class KernelLine(unittest.TestCase):
         self.assertEqual(out.ending.status, "waiting")
         a = {**self.a, "kind": kernel_flow.KIND, "phase": "kernel_waiting", "status": "waiting"}
         st = mock.Mock(require_guard=False)
-        with mock.patch.object(kernel_gate, "_settings", return_value=st), \
+        with mock.patch.object(kernel_gate, "settings_in_force", return_value=st), \
                 mock.patch.object(kernel_gate, "gate_state", return_value={"closed": None}), \
                 mock.patch.object(kernel_approval, "verdict_for", return_value={"verdict": "approve"}):
             k = mock.Mock(kernel_dir=Path("/nowhere"))
@@ -193,8 +193,8 @@ class KernelLine(unittest.TestCase):
     def test_never_before_the_approval(self):
         a = {"id": "a-1", "kernel_line": {"fingerprint": "f" * 64, "base": "b"}}
         for waiting, approved in ((True, False), (False, False)):
-            with mock.patch.multiple(kernel_gate, _settings=mock.DEFAULT, state_dir=mock.DEFAULT, _candidate=mock.DEFAULT,
-                                     _core_files=mock.DEFAULT,
+            with mock.patch.multiple(kernel_gate, settings_in_force=mock.DEFAULT, state_dir=mock.DEFAULT, candidate=mock.DEFAULT,
+                                     core_files=mock.DEFAULT,
                                      gate_state=mock.Mock(return_value={"closed": None, "banned": {}})), \
                     mock.patch.multiple(kernel_flow, _evidence=mock.DEFAULT, _bound=mock.DEFAULT, kernels=mock.DEFAULT), \
                     mock.patch.object(kernel_approval, "fingerprint", return_value="f" * 64), \

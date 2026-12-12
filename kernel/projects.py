@@ -162,13 +162,13 @@ def lines_text(k) -> str:
     """`sia line list`。"""
     out, users = [], line_users(k)
     own = any(p.line for p in registered(k).values())
-    for home in sorted(x for x in line_packages._lines(k).glob("*") if x.is_dir() and line_packages.NAME_RE.fullmatch(x.name)):
+    for home in sorted(x for x in line_packages.lines(k).glob("*") if x.is_dir() and line_packages.NAME_RE.fullmatch(x.name)):
         n, default = line_packages.line_current(k, home.name), line_of(k, None) == home.name
         meta = json.loads((home / str(n) / "meta.json").read_text()) if n else {}
         used = ("，项目的活用它" if default and not own else
                 f"，{'、'.join(users[home.name])} 的活用它" if home.name in users else "")
         out.append(f"- {home.name}：第 {n} 份（指纹 {meta.get('digest', '')[:12]}，{meta.get('at', '')} 装的；"
-                   f"一共 {len(line_packages._line_numbers(home))} 份）" + used + ("；没写自己 Line 的项目默认用它" if default and own else ""))
+                   f"一共 {len(line_packages.line_numbers(home))} 份）" + used + ("；没写自己 Line 的项目默认用它" if default and own else ""))
     return "\n".join(["装了的 Line：", *out]) if out else "还没有装 Line（`sia line install <目录>`）。"
 
 
@@ -307,7 +307,7 @@ def _still_in_sia(k, name: str) -> list[str]:
 def _branch_hint(k, p: project_tree.Project) -> str:
     """登记时看一眼分支在不在：只提示，不拒绝。"""
     try:
-        refs = project_tree._remote_refs(k, p, project_tree.channel(k, p))
+        refs = project_tree.project_refs(k, p, project_tree.channel(k, p))
     except (ConfigError, OSError) as e:
         return f"\n提示：没连上项目仓库，分支在不在没查（{brief(str(e), 200)}）。"
     problem = project_tree.missing_branch(p, refs)

@@ -257,7 +257,7 @@ class OneCall(unittest.TestCase):
         the stop switch, the time left (with the gateway's cut), the per-call timeout."""
         deadline = self.clock.at + timeout
         for _ in range(50):
-            if k._stop_requested():
+            if k.stop_requested():
                 return "stopped", "", -15
             if time_left() <= 0:
                 return "time_limit", "", -15
@@ -341,7 +341,7 @@ class OneCall(unittest.TestCase):
 
     def test_a_stop_that_comes_with_the_429s_stays_a_stop(self):
         self.replies = [(429, {"Retry-After": "300"}, b"")]
-        self.k._stop_requested = lambda: self.clock.at > NOW
+        self.k.stop_requested = lambda: self.clock.at > NOW
         kind, _, end = self.call()
         self.assertEqual((len(self.sent), kind), (3, "stopped"))
         self.assertEqual((end.status, end.stop_kind, end.plan_wait), ("stopped", "", None))

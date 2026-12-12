@@ -28,7 +28,7 @@ class Stub:
     def event(self, name, attempt, **fields):
         self.events.append({"event": name, **fields})
 
-    def _stop_requested(self):
+    def stop_requested(self):
         return self.stop
 
 

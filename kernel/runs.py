@@ -248,7 +248,7 @@ class RunStore:
                 a["plan_wait"] = dict(ending.plan_wait)
         # 后面还有段落时，这个进程还要接着处理（换版本流程）：记着它，别的进程才认得出它还活着。
         owner = os.getpid() if (more and not paused) else None
-        if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self.k._stopped_by_service():
+        if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self.k.stopped_by_service():
             a["stop_kind"] = "service"  # 系统结束了派活进程（服务重启、关机），不是人叫停：会自己接着做（ADR-0033）
         if status == "stopped" and a.get("stop_kind") not in resuming.WAITS and resuming.ended_by_guard(self.k, a):
             # The guard's hard stop ended it, whenever it started: a person's stop, decided now (ADR-0033).
@@ -269,7 +269,7 @@ class RunStore:
                 # 内核进程没了：派活进程会自己接着做（ADR-0033）
                 self.end_segment(a, paused)
             elif a["status"] == "running" and not pid_alive(a.get("supervisor_pid")):
-                self.k._kill_run(a)
+                self.k.kill_run(a)
                 self.end_segment(a, Paused.crashed("SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。"))
 
     def pending(self, number: int | None = None, one: bool = False) -> dict:

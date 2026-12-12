@@ -642,7 +642,7 @@ class StaleRound(Case):
         proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
         self.addCleanup(proc.kill)
         limit = float(self.cfg().limits.per_attempt_seconds) + keeper.ROUND_GRACE_SECONDS
-        record = {"round": "k-0001", "pid": proc.pid, "born": keeper._born(proc.pid), "things": [],
+        record = {"round": "k-0001", "pid": proc.pid, "born": keeper.born_at(proc.pid), "things": [],
                   "started_at": time.time()}
         self.state(record)
         w = keeper.Watch(self.kernel())
@@ -659,11 +659,11 @@ class StaleRound(Case):
         self.keep("on", proposes(), interval_minutes=1000)
         victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
         self.addCleanup(victim.kill)
-        born = keeper._born(victim.pid)
+        born = keeper.born_at(victim.pid)
         ours = {"round": "k-0001", "pid": victim.pid, "born": born, "things": [], "started_at": time.time(),
                 "agent_pgid": victim.pid, "agent_born": "别的时刻"}
         self.assertFalse(keeper._signal({**ours, "born": "别的时刻"}, signal.SIGKILL))
-        self.assertFalse(keeper._signal({"pid": 1, "born": keeper._born(1)}, signal.SIGKILL), "没权限也不抛错")
+        self.assertFalse(keeper._signal({"pid": 1, "born": keeper.born_at(1)}, signal.SIGKILL), "没权限也不抛错")
         # 核对过一次身份之后，号码“换了人”、又过了时限：不发信号，记录照样清掉。
         for call in ("tick", "wind_down"):
             with self.subTest(call):
@@ -679,7 +679,7 @@ class StaleRound(Case):
         self.state(ours)
         w = keeper.Watch(self.kernel())
         self.assertEqual(w.tick(self.cfg(), set()), "running")
-        with mock.patch.object(keeper, "_born", lambda pid: "别的时刻"):
+        with mock.patch.object(keeper, "born_at", lambda pid: "别的时刻"):
             self.assertEqual(w.wind_down(), "")
         self.assertIsNone(self.state()["running"])
         self.assertIsNone(victim.poll())

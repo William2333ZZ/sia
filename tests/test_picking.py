@@ -1025,7 +1025,7 @@ class OneIssuePerQuestion(Case):
                 "op_memo": {"done": {}}}  # as inside the intake step
 
     def ask(self, k, a: dict) -> None:
-        picking._ask_owner(k, a, lambda name, fn: workflow_host._once(k, a, name, fn))
+        picking._ask_owner(k, a, lambda name, fn: workflow_host.once(k, a, name, fn))
 
     def lose_the_first_reply(self, op: str):
         """GitHub makes the issue, and the reply is lost on the way back (a proxy EOF)."""

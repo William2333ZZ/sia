@@ -261,7 +261,7 @@ class LandingRules(Case):
         return a
 
     def seed(self) -> None:
-        self.k._lock()
+        self.k.lock()
         from kernel import version_flow as vf
         vf.prepare(self.k, {"workspace": str(self.home.path / "work" / "seed")}, self.cfg)
 

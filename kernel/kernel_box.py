@@ -1,7 +1,7 @@
 """The outer sandbox an approved Kernel candidate's code runs in (protected Kernel, ADR-0023).
 
 `box_env` and `box_command` build the box's environment and its sandbox profile (`bin/test --added` uses them
-too). `_run` runs one check command and ends every process it left behind, found by the mark in their environment
+too). `run` runs one check command and ends every process it left behind, found by the mark in their environment
 and told apart by their start time. Frozen trees are made read-only, copied writable and removed here.
 """
 
@@ -17,7 +17,7 @@ from pathlib import Path
 from kernel import kernel_line, launcher
 
 
-def _read_only(tree: Path) -> None:
+def read_only(tree: Path) -> None:
     """把一棵树改成只读（目录也是）：冻结的候选谁都不该再动，包括批准之后跑起来的候选代码。"""
     for here, dirs, names in os.walk(tree, followlinks=False):
         for name in names:
@@ -37,13 +37,13 @@ def _writable(tree: Path) -> None:
                 os.chmod(p, stat.S_IMODE(os.lstat(p).st_mode) | 0o200)
 
 
-def _remove(tree: Path) -> None:
+def remove(tree: Path) -> None:
     if os.path.isdir(tree) and not os.path.islink(tree):
         _writable(tree)
     shutil.rmtree(tree, ignore_errors=True)
 
 
-def _copy(src: Path, dest: Path) -> None:
+def copy(src: Path, dest: Path) -> None:
     """照抄一棵树，抄出来的那份可写（源是只读的冻结候选时也一样）。"""
     shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*kernel_line.ownership.NOISE))
     _writable(dest)
@@ -53,7 +53,7 @@ SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 PS = "/bin/ps"
 
 
-def _check_env(scratch: Path) -> dict[str, str]:
+def check_env(scratch: Path) -> dict[str, str]:
     """批准之后的检查用的环境：从零写起，不带派活进程环境里的任何东西（凭据、令牌、代理都进不来）。
     主目录和临时目录是一次性的，检查完连同整个目录删掉。"""
     import sys
@@ -69,7 +69,7 @@ BOX_MARK = "SIA_KBOX"  # 外层沙箱里的进程环境里有它：bin/test --ad
 
 def box_env(box: Path) -> dict[str, str]:
     # LOGNAME：沙箱里查不了用户库，getpass.getuser() 没有它就报错，一大片现有的检查会因此在沙箱里跑不了
-    return {**_check_env(box), BOX_MARK: "1", "LOGNAME": "sia-box"}
+    return {**check_env(box), BOX_MARK: "1", "LOGNAME": "sia-box"}
 
 
 def box_command(home: Path | None, box: Path, argv: list[str]) -> list[str]:
@@ -78,10 +78,10 @@ def box_command(home: Path | None, box: Path, argv: list[str]) -> list[str]:
         pass
     k = _K()
     k.home = home if home is not None else box
-    return [SANDBOX_EXEC, "-p", _box_profile(k, box), *argv]
+    return [SANDBOX_EXEC, "-p", box_profile(k, box), *argv]
 
 
-def _box_profile(k, box: Path) -> str:
+def box_profile(k, box: Path) -> str:
     """外层沙箱（新加的测试在里面跑）。盒子是它自己的一次性目录，里面只有候选的一份拷贝：
     - 写：只许写盒子。旧 Kernel 和“现有的检查”用的那几份拷贝在别的目录，盒子写不到、也读不到；
     - 读：不许读用户的主目录、SIA 的主目录（Kernel 存储、凭据、别的 Run 的现场）、别处的临时目录；
@@ -90,16 +90,16 @@ def _box_profile(k, box: Path) -> str:
     规则是“默认放行、逐条拒绝”，不是“默认拒绝”：Python 自己要读的系统位置太散，默认拒绝在这台系统上起不来。
     在盒子里起不了内层沙箱（macOS 不让嵌套），所以要起实例的检查不能在这里跑。
 
-    没有拒的：fork、另起会话、执行程序。盒子里的检查命令可以放出不停换进程号的进程，清理追不上（_run）；
+    没有拒的：fork、另起会话、执行程序。盒子里的检查命令可以放出不停换进程号的进程，清理追不上（run）；
     那样的进程仍然受上面这些规则管着，但会一直活着、占处理器和内存。"""
     import pwd
     import sys
-    q, real = launcher._q, lambda x: os.path.realpath(str(x))
+    q, real = launcher.q, lambda x: os.path.realpath(str(x))
     box_ = real(box)
     deny = sorted({*launcher.READ_DENY_ROOTS, real(pwd.getpwuid(os.getuid()).pw_dir), real(k.home)})
     python = sorted({real(x) for x in (sys.prefix, sys.base_prefix, sys.exec_prefix, Path(sys.executable).parent)})
     python = [x for x in python if any(x.startswith(d.rstrip("/") + "/") for d in deny)]  # 解释器装在被拒的根里才要放行
-    meta = sorted({a for x in (box_, *python) for a in launcher._ancestors(Path(x))})
+    meta = sorted({a for x in (box_, *python) for a in launcher.ancestors(Path(x))})
     return "\n".join([
         "(version 1)",
         "(allow default)",
@@ -298,7 +298,7 @@ AFTER_LOOKS = 3            # 直接看进程表做不了（不是 macOS）时退
 AFTER_LOOK_SECONDS = 0.3   # 每次隔多久
 
 
-def _run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left,
+def run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left,
          env: dict[str, str]) -> tuple[str, int, int]:
     """跑一条检查命令，输出写进 log。返回（结局, 退出码, 清理之后还看到几个带记号的进程活着）；
     结局：finished / timeout / stopped / time_limit。叫停（`sia stop`）和每 Run 的时长上限照常管着它。
@@ -312,7 +312,7 @@ def _run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left,
     所以清理之后再盯一秒（_watch_marked，直接看进程表）：带着记号还活着的，看到就结束，并数出来交给调用方——
     看到过就算“没清干净”，那次检查算没过、候选不换上。
     这只是把“悄悄留下”变成“多半会被看见”：清空了环境的，仍然看不见、也清不掉。
-    留下的进程被什么关着，见 _box_profile 和 ADR-0023 剩余风险 19。"""
+    留下的进程被什么关着，见 box_profile 和 ADR-0023 剩余风险 19。"""
     import secrets
     import subprocess
     known: dict[int, str] = {}
@@ -341,7 +341,7 @@ def _run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left,
                 if time.monotonic() - looked >= LOOK_SECONDS:
                     look()
                     looked = time.monotonic()
-                if k._stop_requested():
+                if k.stop_requested():
                     kind = "stopped"
                 elif time_left() <= 0:
                     kind = "time_limit"

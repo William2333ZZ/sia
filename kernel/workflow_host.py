@@ -238,7 +238,7 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
     return extra  # 回答由 pending_resume 去取（决定方可能要过一阵才答）
 
 
-def _key(a: dict, what: str, at: int | None = None) -> str:
+def key(a: dict, what: str, at: int | None = None) -> str:
     """一项问题或批准请求的编号：续做时同一处得到同一个编号，决定方的答复才能对上。
     at 是这一项在历史里的位置，默认是下一步（内核操作还没并进历史）。"""
     at = len(runs.ctx(a)["history"]) if at is None else at
@@ -274,7 +274,7 @@ def pending_resume(k, a: dict) -> dict | None:
                        answer=brief(answer, 500))
         item = desks.order_of(c)
         if item and a.get("phase", "work") == "work":
-            _trace(k, a, item["number"], _key(a, "question", len(c["history"]) - 1),
+            trace(k, a, item["number"], key(a, "question", len(c["history"]) - 1),
                    f"实例的提问：{brief(last['question'], 150)}", None, answer)
         if a.get("phase", "work") == "work":  # 记在 Run 上：之后给两方的材料里都附上（交回重做也不丢）
             a.setdefault("answers", []).append({"role": last["role"], "question": last["question"],
@@ -295,7 +295,7 @@ def _ask(k, a: dict, question: str) -> str:
     context = f"工作项 {desk.show(item['number'])}" if item else brief(c["request"], 200)
     role = c["history"][-1].get("role", "")
     from kernel import triage
-    landscape, _ = _landscape(desk, a["id"], item["number"] if item else None)
+    landscape, _ = triage_landscape(desk, a["id"], item["number"] if item else None)
     matter = "\n\n".join([
         "问题类别：Run 中途提问（由内核标明）。",
         f"提问的是：{'动手方' if role == 'implementer' else '把关方' if role == 'reviewer' else role}（第 {a['number']} 次 Run）",
@@ -307,7 +307,7 @@ def _ask(k, a: dict, question: str) -> str:
         _sources_text(desk, item["number"]) if item else "这次 Run 没有对应的工作项，没有来源 Run 和前提。",
         landscape,
         "以上事实以内核递的为准。"])
-    return decision_maker(k).ask(question, context, _key(a, "question", len(c["history"]) - 1), attempt=a,
+    return decision_maker(k).ask(question, context, key(a, "question", len(c["history"]) - 1), attempt=a,
                                  screen=question, matter=matter)
 
 
@@ -323,7 +323,7 @@ def run_state(o: dict | None) -> str:
     return RUN_STATE_PLAIN["running" if runs.unfinished(o) else "landed"]
 
 
-def _landscape(desk: desks.Desk, source: str | None, exclude: int | None = None) -> tuple[str, dict[int, str]]:
+def triage_landscape(desk: desks.Desk, source: str | None, exclude: int | None = None) -> tuple[str, dict[int, str]]:
     """给分诊 Agent 的材料（它在沙箱里读不到 GitHub，一律由内核递进去，ADR-0022）：
     进行中的 Run 和它们做的工作项、当前未关闭的工作项（编号、标题、状态）、同一来源 Run 此前提过的后续单。
     返回（文字, {编号: 状态}）。"""
@@ -413,7 +413,7 @@ def kernel_reach(text: str) -> str:
     return "；".join(parts)
 
 
-def _warn_kernel_reach(desk: desks.Desk, attempt: str | None, n: int, body: str, when: str) -> None:
+def warn_kernel_reach(desk: desks.Desk, attempt: str | None, n: int, body: str, when: str) -> None:
     k, warn = desk.k, kernel_reach(body) if desk.is_sia else ""  # 项目仓库里的同名目录不是 SIA 的内核
     if not warn:
         return
@@ -435,7 +435,7 @@ def kernel_paths(text: str) -> list[str]:
     return out
 
 
-def _trace(k, a: dict, n: int, key: str, what: str, ok: bool | None, note: str) -> None:
+def trace(k, a: dict, n: int, key: str, what: str, ok: bool | None, note: str) -> None:
     """每个决定都在工作项上留痕（ADR-0022）：决定方在待办里答的、分诊 Agent 直接定的，由内核写成一条评论。
     假决定方按剧本答的不写。评论发不出去就记进待补做清单。"""
     dm = decision_maker(k)
@@ -466,21 +466,21 @@ class OpError(Exception):
     pass
 
 
-def _text(op: dict, key: str, limit: int = MAX_TEXT) -> str:
+def text(op: dict, key: str, limit: int = MAX_TEXT) -> str:
     v = op.get(key)
     if not isinstance(v, str) or not v.strip():
         raise OpError(f"缺少 {key}")
     return v[:limit]
 
 
-def _number(op: dict, key: str) -> int:
+def number(op: dict, key: str) -> int:
     v = op.get(key)
     if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
         raise OpError(f"{key} 必须是 issue 编号")
     return v
 
 
-def _once(k, a: dict, name: str, fn):
+def once(k, a: dict, name: str, fn):
     """等决定方或出错后这一步可能要重做：有副作用的部分（建 issue、发评论）只做一次，
     结果一做完就存进尝试状态，中途失败也不会重做已经做成的部分。"""
     memo = runs.ctx(a)["op_memo"]["done"]

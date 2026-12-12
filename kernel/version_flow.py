@@ -83,7 +83,7 @@ def _kernel_visible(kernel, a: dict) -> dict[str, str]:
     if isinstance(a.get("kernel_visible"), dict):
         return a["kernel_visible"]
     from kernel import kernels, review_copy
-    base = review_copy._baseline_dir(kernel, a)
+    base = review_copy.baseline_dir(kernel, a)
     return ownership.visible_of(base if base.is_dir() else kernels.code_root(kernel, a))
 
 
@@ -227,19 +227,19 @@ def _landing_turn(kernel, a: dict):
                 line[:] = [e for e in line if e != me]
             return line
 
-    kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
+    kernel.clear_stop()  # 之前没人接的叫停不作用于这一次
     kernel.catch_stop_signals()
     line = update(add=True)
     try:
         if line[0] != me:
             kernel.runs.enter_running(a, in_line=True)
             kernel.record.event("landing_queued", a["id"], ahead=[e["attempt"] for e in line[:line.index(me)]])
-            while line[0] != me and not kernel._stop_requested():
+            while line[0] != me and not kernel.stop_requested():
                 time.sleep(sandbox_run.POLL_SECONDS)
                 line = update()
             a.pop("in_line", None)
             if line[0] != me:
-                kernel._clear_stop()
+                kernel.clear_stop()
             else:
                 kernel.runs.save(a)
                 kernel.record.event("landing_turn", a["id"])
@@ -471,7 +471,7 @@ def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
     timeout, failure = candidate_checks.timeout_from(kernel.config.raw())
     failure = failure or candidate_checks.structure_problems(candidate)
     if not failure:
-        kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
+        kernel.clear_stop()  # 之前没人接的叫停不作用于这一次
         kernel.catch_stop_signals()
         kernel.runs.enter_running(a)
         kernel.record.event("candidate_checks_started", a["id"])
@@ -484,7 +484,7 @@ def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
         kind, failure = ("time_limit", "") if time_left() <= 0 else \
             candidate_checks.run(kernel, a, candidate, timeout, time_left)
         a["active_seconds"] = base + time.monotonic() - start
-        kernel._clear_stop()
+        kernel.clear_stop()
         if kind == "stopped":
             return landing.Parked(runs.Paused.stopped())
         if kind == "time_limit":
@@ -562,7 +562,7 @@ def rollback(kernel, target: str) -> tuple[int, str]:
         return runs.EXIT_REFUSED, f"没有退回：{target!r} 不是版本号。请写成数字，例如 `sia rollback 1`。"
     number = int(m.group(1))
     try:
-        kernel._lock()
+        kernel.lock()
     except runs.Refused:
         return runs.EXIT_REFUSED, "没有退回：现在有一次尝试正在进行。请等它结束，或先用 `sia stop` 叫停。"
     kernel.runs.recover()

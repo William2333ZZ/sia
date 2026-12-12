@@ -40,7 +40,7 @@ def serve(k) -> tuple[int, str]:
         cfg, adapter = k.config.startable(k)
         desk, dm = desks.sia(k), workflow_host.decision_maker(k)
         _ = desk.gh  # 配置写错了在这里就拒绝
-        k._lock()
+        k.lock()
     except (ConfigError, runs.Refused) as e:
         k.record.event("start_refused", None, request="持续运行", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
@@ -50,7 +50,7 @@ def serve(k) -> tuple[int, str]:
         others = desks.own_queues(k)
         desks.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作，补成为止（ADR-0021）；项目的在 look 里补
         try:
-            k._preflight(cfg)
+            k.preflight(cfg)
         except runs.Refused as e:
             return runs.EXIT_REFUSED, str(e)
         try:

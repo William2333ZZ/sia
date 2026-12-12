@@ -525,7 +525,7 @@ def _one_at_a_time(k, host: str):
     f = k.kernel_dir / "state" / f"remote-{host}.lock"
     f.parent.mkdir(parents=True, exist_ok=True)
     with open(f, "a") as lock:
-        while not k._stop_requested():
+        while not k.stop_requested():
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -634,7 +634,7 @@ def _over_ssh(k, check: RemoteCheck, packed, size: int) -> RemoteResult:
     ended = ""
     try:
         while proc.poll() is None and not ended:
-            if k._stop_requested():
+            if k.stop_requested():
                 ended = "stopped"
             elif time.monotonic() > deadline:
                 ended = "late"

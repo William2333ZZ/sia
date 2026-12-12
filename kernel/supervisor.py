@@ -59,21 +59,21 @@ class Kernel:
         self.runs_dir = self.kernel_dir / "runs"
         self.record = Record(self.kernel_dir)
         self.runs = runs.RunStore(self, landing.interrupted)
-        self._signalled = False
+        self.signalled = False
         # 并行时每次尝试由一个单独的总控进程推进（kernel/parallel.py，ADR-0016）。这样的进程不清叫停开关：
         # 叫停一次要停下全部，开关由派活的进程在所有尝试都停下之后再清。
         self.worker = False
 
-    def _clear_stop(self) -> None:
+    def clear_stop(self) -> None:
         if not self.worker:
             self.stop_switch.unlink(missing_ok=True)
 
-    def _kill_run(self, a: dict) -> None:
+    def kill_run(self, a: dict) -> None:
         sandbox_run.kill_group(a.get("agent_pgid"), signal.SIGKILL)
         if a.get("workspace"):
-            self._clear(a, Path(a["workspace"]))
+            self.clear(a, Path(a["workspace"]))
 
-    def _clear(self, a: dict, attempt_dir: Path) -> None:
+    def clear(self, a: dict, attempt_dir: Path) -> None:
         """结束这个现场的实例留下的进程（另起了会话、进程组管不到的）。清不掉的，这次 Run 就不能成：现场还有谁在写说不准。"""
         killed, left = survivors.clear(attempt_dir)
         if killed:
@@ -102,7 +102,7 @@ class Kernel:
 
     # ---------------------------------------------------------------- 两种智能体程序（#95）
 
-    def _programs(self, a: dict, team) -> None:
+    def programs(self, a: dict, team) -> None:
         """新尝试第一次调用智能体前，定下它的工位和每个角色用的程序。"""
         if "programs" in a:
             return
@@ -114,20 +114,20 @@ class Kernel:
 
     # ------------------------------------------------------------ 命令
 
-    def _lock(self, busy: str = "SIA 没有开始：已经有一次尝试在进行。") -> None:
+    def lock(self, busy: str = "SIA 没有开始：已经有一次尝试在进行。") -> None:
         """同一时刻只能有一个命令改 SIA 的状态（跑尝试、批准、回答）；锁随进程退出自动释放。"""
         self.kernel_dir.mkdir(parents=True, exist_ok=True)
-        self._lock_file = open(self.kernel_dir / "supervisor.lock", "w")
+        self.lock_file = open(self.kernel_dir / "supervisor.lock", "w")
         try:
-            fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise runs.Refused(busy) from None
 
     def run(self, request: str) -> tuple[int, str]:
         try:
             cfg, adapter = self.config.startable(self)
-            self._lock()
-            self._preflight(cfg)
+            self.lock()
+            self.preflight(cfg)
         except (limits.ConfigError, runs.Refused) as e:
             self.record.event("start_refused", None, request=request, reason=str(e))
             return runs.EXIT_REFUSED, str(e)
@@ -315,7 +315,7 @@ class Kernel:
         try:
             if self.config.checked().parallel_attempts == 1:
                 # 并行时不拿运行锁：别的尝试照常在跑，答复只改决定方的待办（自带互斥）。
-                self._lock(busy="没有记下：SIA 正在运行。请等它停下再回答。")
+                self.lock(busy="没有记下：SIA 正在运行。请等它停下再回答。")
             dm = workflow_host.decision_maker(self)
             reply = dm.reply(number, kind, text)
         except (limits.ConfigError, runs.Refused) as e:
@@ -334,7 +334,7 @@ class Kernel:
             reply += f"\n第 {waiting[0]['number']} 次尝试还在等 {len(left)} 项（`sia inbox` 查看）。"
         return runs.EXIT_OK, reply
 
-    def _preflight(self, cfg: limits.KernelConfig) -> None:
+    def preflight(self, cfg: limits.KernelConfig) -> None:
         self.runs.recover()
         for a in self.runs.all():
             if cfg.parallel_attempts > 1:
@@ -354,7 +354,7 @@ class Kernel:
         try:
             cfg, adapter = self.config.startable(self)
             try:
-                self._lock()
+                self.lock()
             except runs.Refused:
                 if cfg.parallel_attempts > 1:  # SIA 正在运行（常驻 serve）：交给它的派活进程续做
                     from kernel import parallel as pool
@@ -416,7 +416,7 @@ class Kernel:
         for a in running:
             if not runs.is_running(a):
                 continue
-            self._kill_run(a)
+            self.kill_run(a)
             if runs.pid_alive(a.get("supervisor_pid")) and a.get("supervisor_pid") != a.get("starter_pid"):
                 # starter_pid：派活的进程刚建好这次尝试、总控还没接手；它拿着运行锁，不能杀。
                 try:
@@ -434,19 +434,19 @@ class Kernel:
             parallel = self.config.checked().parallel_attempts
         except limits.ConfigError:
             return runs.EXIT_REFUSED, nothing
-        if parallel <= 1 or not self._run_lock_held():
+        if parallel <= 1 or not self.run_lock_held():
             return runs.EXIT_REFUSED, nothing
         self.record.event("stop_requested", None)
         self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
         self.stop_switch.write_text("all")
         deadline = time.monotonic() + STOP_ACK_SECONDS
         while time.monotonic() < deadline:
-            if not self._run_lock_held():
+            if not self.run_lock_held():
                 return runs.EXIT_OK, "SIA 已停下：等新工作的 `sia serve` 已经退出。"
             time.sleep(sandbox_run.POLL_SECONDS)
         return runs.EXIT_REFUSED, "已经叫停，但等新工作的 `sia serve` 没有按时退出；请在它的终端里按 Ctrl-C。"
 
-    def _run_lock_held(self) -> bool:
+    def run_lock_held(self) -> bool:
         """有别的进程拿着运行锁（例如正在等新工作的 serve）。只看不拿。"""
         f = self.kernel_dir / "supervisor.lock"
         if not f.exists():
@@ -563,7 +563,7 @@ class Kernel:
     # ------------------------------------------------------------ 跑一次尝试
 
     def _on_signal(self, signum=None, *_):
-        self._signalled = signum or True  # Ctrl-C / 关掉终端 / SIGTERM 与叫停开关效果相同；记下是哪一个（ADR-0033）
+        self.signalled = signum or True  # Ctrl-C / 关掉终端 / SIGTERM 与叫停开关效果相同；记下是哪一个（ADR-0033）
 
     def catch_stop_signals(self) -> None:
         """Stop the way `sia stop` does on Ctrl-C (SIGINT), the terminal closing (SIGHUP) and the system ending the
@@ -572,14 +572,14 @@ class Kernel:
             if sig != signal.SIGHUP or signal.getsignal(sig) != signal.SIG_IGN:
                 signal.signal(sig, self._on_signal)
 
-    def _stop_requested(self) -> bool:
-        return bool(self._signalled) or self.stop_switch.exists()
+    def stop_requested(self) -> bool:
+        return bool(self.signalled) or self.stop_switch.exists()
 
-    def _stopped_by_service(self) -> bool:
+    def stopped_by_service(self) -> bool:
         """这次叫停来自 SIGTERM（服务管理器重启、关机），不是人（`sia stop`、Ctrl-C）。派活进程收到 SIGTERM 时
         在叫停开关里写 SERVICE_STOP；总控自己收到的信号优先。"""
-        if self._signalled:
-            return self._signalled == signal.SIGTERM
+        if self.signalled:
+            return self.signalled == signal.SIGTERM
         try:
             return self.stop_switch.read_text().strip() == SERVICE_STOP
         except OSError:
