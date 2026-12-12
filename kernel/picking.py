@@ -167,7 +167,7 @@ def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
 
 def gate(k, attempts: list[dict] | None = None) -> gates.Gate | None:
     """选活现在是不是被闸挡着（kernel.gates.paused 来问）。没开选活、没出问题都返回 None。"""
-    s, problem = settings(workflow_host._raw_config(k))
+    s, problem = settings(k.config.raw())
     if problem:
         return gates.Gate(KIND, "picking-config", problem.rstrip("。"), "改好内核配置后自动恢复", None, "自己选活")
     if not s.enabled:
@@ -190,7 +190,7 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     """派活进程在"有空工位、这一轮没有可派的工作项"时来问：该选活就建好一次选活 Run 交回去（由它开总控进程）。
     taken：已有尝试在做（或停在半路）的工作项。
     elsewhere(项目名)：这个项目有自己的席位（ADR-0027）。它排着的单用不到 SIA 的工位，不挡选活。"""
-    s, _ = settings(workflow_host._raw_config(k))
+    s, _ = settings(k.config.raw())
     if not s.enabled:
         return None
     attempts = k.runs.all()
@@ -421,7 +421,7 @@ def next_step(k, a: dict) -> tuple[dict | None, str]:
         return {"done": {"ok": bool(p.get("ok")), "summary": _summary(a)}}, ""
     history = a["history"]
     if not any(h.get("role") == ROLE and h.get("ok") for h in history):
-        s, _ = settings(workflow_host._raw_config(k))
+        s, _ = settings(k.config.raw())
         return {"next": {"role": ROLE, "prompt": _prompt(s), "step": "pick"}}, ""
     tried = [h for h in history if h.get("kernel") == OP and not h.get("ok")]
     if len(tried) >= MAX_INTAKE_TRIES:
@@ -565,7 +565,7 @@ def _op_intake(k, a: dict, op: dict):
     if a.get("kind") != KIND or a.get("phase", "work") != "work":
         raise workflow_host.OpError("只有选活 Run 能让内核收 Order 草稿")
     once = lambda name, fn: workflow_host._once(k, a, name, fn)  # noqa: E731
-    s, _ = settings(workflow_host._raw_config(k))
+    s, _ = settings(k.config.raw())
     desk, dm = desks.sia(k), workflow_host.decision_maker(k)
     gh = desk.gh
     p = a.setdefault("picking", {})
@@ -1104,7 +1104,7 @@ def _show_plan(k, a: dict) -> None:
 
 def status_line(k) -> str:
     """`sia status` 里关于选活的一段。没开选活时什么都不写。"""
-    raw = workflow_host._raw_config(k)
+    raw = k.config.raw()
     s, problem = settings(raw)
     if problem or not s.enabled:
         return ""  # 配置写错时那一句由派活闸写

@@ -22,7 +22,7 @@ class OneRunPerItem(Case):
         """像旧内核留下的那样：一次做 #n 的 Run，停在给定的状态和阶段。"""
         from kernel import workflow_host
         k = self.kernel()
-        cfg, _ = k._config()
+        cfg, _ = k.config.startable(k)
         item = workflow_host.next_item(k, workflow_host.channel(k))
         self.assertEqual(item["number"], n)
         a = k.runs.create(f"#{n} {item['title']}", cfg, item)
@@ -48,7 +48,7 @@ class OneRunPerItem(Case):
         n = self.approve(1)[0]
         first = self.started_for(n, "succeeded", "landing")
         k = self.kernel()
-        cfg, adapter = k._config()
+        cfg, adapter = k.config.startable(k)
         item = {**first["item"]}
         dup = k.runs.create(f"#{n} 重复的", cfg, item)
         k._drive(dup, cfg, adapter)

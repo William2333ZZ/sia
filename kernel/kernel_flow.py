@@ -112,7 +112,7 @@ def settings(raw: dict) -> tuple[Settings, str]:
 
 
 def _settings(k) -> Settings:
-    return settings(publish._raw(k))[0]
+    return settings(k.config.raw())[0]
 
 
 def state_dir(k) -> Path:
@@ -274,7 +274,7 @@ def prepare(k, a: dict) -> None:
     item = a.get("item") or {}
     if LABEL not in (item.get("labels") or ()):
         return
-    cfg, _ = settings(publish._raw(k))
+    cfg, _ = settings(k.config.raw())
     if not cfg.enabled:
         return
     a.update(kind=KIND, kernel_line={"approver": cfg.approver})
@@ -581,7 +581,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-{core_review.ROLE}", program,
                              k.codex_login_dir if program == "codex" else None, k.keychain, k.sandbox_read)
     launcher.prepare_state(inst, (k.kernel_dir,))
-    budget = max(k._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
+    budget = max(k.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
     k.record.event("call_started", a["id"], role=core_review.ROLE, adapter=adapter.name, max_budget_usd=str(budget),
                    prompt=brief(core_review.PROMPT))
     started = time.monotonic()
@@ -1493,7 +1493,7 @@ def _installed(k, a: dict, sv) -> tuple[int, str]:
 # ====================================================================== GitHub：kernel/<Run> 分支、对 master 的 PR
 
 def _publishing(k, st: Settings) -> bool:
-    return st.publish and publish.settings(publish._raw(k)) is not None
+    return st.publish and publish.settings(k.config.raw()) is not None
 
 
 def _changed(base: Path, cand: Path) -> list[str]:

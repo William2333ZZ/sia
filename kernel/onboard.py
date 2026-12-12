@@ -9,7 +9,7 @@ it changes nothing and says so. --dry-run stops after looking and says what it w
    the Kernel's local repo for the project, only while that branch does not exist.
 3. A Line given as a package directory is installed (as `sia line install` does); one given by name must be installed.
 4. The registration (repo, branch, check, queue, Line) and the project's seats: one write of the Kernel config through
-   projects.config, refused unless the whole result still checks (registry; check_config when seats change).
+   k.config.rewrite(), refused unless the whole result still checks (registry; config.check when seats change).
 5. Orders filed in SIA's queue on GitHub point at the project with the label project:<name>, so SIA's repo gets that
    label. An own queue needs none: the Kernel makes the labels it uses when it first uses them (ADR-0027).
 
@@ -26,7 +26,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kernel import desks, projects
+from kernel import config, desks, projects
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -76,7 +76,7 @@ def command(k, target: str | None, name: str | None = None, check: str | None = 
         return EXIT_OK, _report(plan, dry_run)
     try:
         _apply(k, plan)
-    except (Refused, projects.Unchanged, ConfigError, OSError) as e:
+    except (Refused, config.Unchanged, ConfigError, OSError) as e:
         return EXIT_FAILED, (f"没接完：{brief(str(e), 400).rstrip('。')}。做成了的留着；再运行一次同一条命令接着做，"
                              "做过的不会重做。")
     return EXIT_OK, _report(plan, dry_run)
@@ -85,7 +85,7 @@ def command(k, target: str | None, name: str | None = None, check: str | None = 
 # ====================================================================== look
 
 def _plan(k, target: str, name, check, branch, queue, seats, line) -> Plan:
-    raw = projects._raw(k)
+    raw = k.config.raw()
     reg, problem = projects.registry(raw)
     if problem:
         raise Refused(f"内核配置里的 projects 写错了：{problem}")
@@ -216,7 +216,7 @@ def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
     with tempfile.TemporaryDirectory(prefix="sia-onboard-line-") as tmp:
         try:
             lname, digest = projects.read_package(line, Path(tmp))
-        except projects.Unchanged as e:
+        except config.Unchanged as e:
             raise Refused(f"Line 包装不上：{e}") from None
     current, (n, there) = projects.line_current(k, lname), projects.line_copy(k, lname, digest)
     if there and n == current:
@@ -289,15 +289,14 @@ def _seats(k, raw: dict, candidate: dict, plan: Plan, want: int | None) -> Step:
 
 
 def _check_whole(k, raw: dict) -> None:
-    """The dispatcher would take the Kernel config `raw` (supervisor.check_config), else Refused."""
-    from kernel import supervisor
+    """The dispatcher would take the Kernel config `raw` (config.check), else Refused."""
     with tempfile.TemporaryDirectory(prefix="sia-onboard-") as tmp:
         f = Path(tmp) / "config.json"
         f.write_text(json.dumps(raw, ensure_ascii=False))
         try:
-            supervisor.check_config(f)
+            config.check(f)
         except ConfigError as e:
-            raise Refused(str(e).removeprefix("SIA 没有启动：").replace(str(f), str(k.real_config)).rstrip("。")) from None
+            raise Refused(str(e).removeprefix("SIA 没有启动：").replace(str(f), str(k.config.real)).rstrip("。")) from None
 
 
 def _label(k, plan: Plan) -> Step:
@@ -339,15 +338,15 @@ def _apply(k, plan: Plan) -> None:
     A label in SIA's repo, which SIA can't take back, comes last."""
     p, finished, written, installed = plan.p, False, False, None
     try:
-        with projects.config(k) as raw:
+        with k.config.rewrite() as raw:
             now = (raw.get("projects") or {}).get(p.name)
             if now != plan.old_entry or (plan.slots is not None and raw["agent"].get("slots") != plan.old_slots):
-                raise projects.Unchanged("内核配置在这期间被别人改过了")
+                raise config.Unchanged("内核配置在这期间被别人改过了")
             raw["projects"] = {**(raw.get("projects") or {}), p.name: plan.entry}
             if plan.slots is not None:
                 raw["agent"]["slots"] = plan.slots
             if problem := projects.registry(raw)[1]:
-                raise projects.Unchanged(problem)
+                raise config.Unchanged(problem)
             if plan.seed is not None:
                 projects.seed_branch(k, p, plan.seed, plan.seed_commit)
             if plan.package is not None:
@@ -355,7 +354,7 @@ def _apply(k, plan: Plan) -> None:
                 was = projects.line_current(k, line)
                 ok, text = projects.install_line(k, str(plan.package))
                 if not ok:
-                    raise projects.Unchanged(text)
+                    raise config.Unchanged(text)
                 installed = (line, was)
         written = True
         if plan.label:

@@ -50,8 +50,8 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
     if not seats.claim(k, attempt_id):
         from kernel.runs import EXIT_PAUSED
         return EXIT_PAUSED  # 已经另起了一个总控：什么都不动
-    k.follow_last_good = True
-    cfg, adapter = k._config()
+    k.config.follow_last_good = True
+    cfg, adapter = k.config.startable(k)
     a = k.runs.get(attempt_id)
     k.record.event("worker_code", attempt_id, kernel=a.get("kernel"), code=str(REPO))
     from kernel.runs import EXIT_PAUSED
@@ -90,7 +90,7 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
     if target is not None:  # 决定方换过内核：派活进程直接从当前那一份启动（#88）
         kernels.reexec(k, target, "serve_start")
     try:
-        cfg, _ = k._config()
+        cfg, _ = k.config.startable(k)
         desk, dm = desks.sia(k), workflow_host.decision_maker(k)
         _ = desk.gh  # 配置写错了在这里就拒绝
         k._lock()
@@ -406,21 +406,21 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
 
 
 class InUse:
-    """派活进程正在用的那一份内核配置：最近一次读得通、查得过的。派活期间一直存在 k.last_good_config：
-    运行中把配置改坏了，这个进程和它起的总控都读那一份，改好了马上又读真的（Kernel.config_file 每次现判）。"""
+    """派活进程正在用的那一份内核配置：最近一次读得通、查得过的。派活期间一直存在 k.config.last_good：
+    运行中把配置改坏了，这个进程和它起的总控都读那一份，改好了马上又读真的（k.config.file 每次现判）。"""
 
     def __init__(self, k, cfg) -> None:
         self.k, self.bad = k, ""  # bad：真的那份现在坏在哪
         self.cfg, self.team = cfg, agents.from_config(cfg.agent)
-        k.last_good_config.unlink(missing_ok=True)  # 上一个派活进程意外退出时留下的
-        k.follow_last_good = True
+        k.config.drop_last_good()  # 上一个派活进程意外退出时留下的
+        k.config.follow_last_good = True
         self.stamp = None
         for _ in range(3):  # 开头查过的那份和存下的要是同一份：读的当口又被改了就重来
             try:
                 stamp, text, cfg, team = self._read()
             except Exception:  # noqa: BLE001 —— 刚被改坏：先按启动时的派，下一圈 refresh 会说
                 return
-            if stamp == _stamp(k.real_config):
+            if stamp == _stamp(k.config.real):
                 self.stamp, self.cfg, self.team = stamp, cfg, team
                 self._keep(text)
                 return
@@ -428,21 +428,20 @@ class InUse:
     def _read(self):
         """真的那一份：（改动时刻, 原文, 读出来的配置, 工位）。坏的就抛。"""
         k = self.k
-        k.follow_last_good = False
+        k.config.follow_last_good = False
         try:
-            return _stamp(k.real_config), k.real_config.read_text(), *k._config()
+            return _stamp(k.config.real), k.config.real.read_text(), *k.config.startable(k)
         finally:
-            k.follow_last_good = True
+            k.config.follow_last_good = True
 
     def _keep(self, text: str) -> None:
         try:
-            self.k.last_good_config.parent.mkdir(parents=True, exist_ok=True)
-            filelock.replace_text(self.k.last_good_config, text)
+            self.k.config.keep_last_good(text)
         except OSError as e:  # 存不下（盘满）不该拖垮派活
             self.k.record.event("config_not_kept", None, error=str(e)[:200])
 
     def refresh(self, dm) -> None:
-        stamp = _stamp(self.k.real_config)
+        stamp = _stamp(self.k.config.real)
         if stamp == self.stamp:
             return
         k = self.k
@@ -460,7 +459,7 @@ class InUse:
     def why_not_start(self) -> str:
         """现在新起的总控起不起得来：起不来的原因（配置改坏不算，它们读最近一次好的那份）。"""
         try:
-            self.k._config()
+            self.k.config.startable(self.k)
         except limits.ConfigError as e:
             return str(e)
         return ""
@@ -471,8 +470,8 @@ class InUse:
 
     @staticmethod
     def over(k) -> None:
-        k.follow_last_good = False
-        k.last_good_config.unlink(missing_ok=True)
+        k.config.follow_last_good = False
+        k.config.drop_last_good()
 
 
 def _never_taken_over(k, attempt_id: str) -> None:

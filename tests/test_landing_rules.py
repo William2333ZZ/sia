@@ -117,7 +117,7 @@ class FollowUpsApprovedByAccept(Case):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         self.approve(1)
         k = self.kernel()
-        cfg, _ = k._config()
+        cfg, _ = k.config.startable(k)
         a = k.runs.create("提后续的那次", cfg)
         n = self.home.gh.create_issue("后续", "后续要做的事。")
         k.record.event("kernel_op", a["id"], op="file_issue", ok=True, data={"issue": n}, output="")  # 旧内核也记这一条
@@ -229,7 +229,7 @@ class LandingRules(Case):
         super().setUp()
         self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"})}, parallel=2)
         self.k = self.kernel()
-        self.cfg, _ = self.k._config()
+        self.cfg, _ = self.k.config.startable(self.k)
         self.st = versions.VersionStore(self.k.kernel_dir)
 
     def version(self, files: dict, delete: tuple[str, ...] = ()) -> int:
@@ -375,7 +375,7 @@ class ChecksBeforeReview(Case):
         from kernel import workflow_host
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         k = self.kernel()
-        cfg, _ = k._config()
+        cfg, _ = k.config.startable(k)
         a = k.runs.create("试跑检查", cfg)
         impl = Path(a["workspace"]) / "impl"
         entry = workflow_host.kernel_op(k, a, {"op": "run_checks", "step": "precheck"})

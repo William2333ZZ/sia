@@ -281,7 +281,7 @@ def _paused(attempts) -> list[dict]:
 
 
 def _now(k, history: History, paused: list[dict], asked, can_start: bool, closed, github) -> Now:
-    s, _ = settings(workflow_host._raw_config(k))
+    s, _ = settings(k.config.raw())
     person, rolled = history.read().stopped_by([a["id"] for a in paused])
     holding = {a["id"] for a in paused if runs.is_waiting(a) and kernel_flow.holding(k, a)}
     return Now(time.time(), s, can_start, frozenset(closed), frozenset(asked), frozenset(holding),
@@ -383,7 +383,7 @@ class Resumer:
 
 def status_line(k) -> str:
     """One line for `sia status` about Runs that stopped for a reason the Kernel carries on from by itself."""
-    raw = workflow_host._raw_config(k)
+    raw = k.config.raw()
     s, problem = settings(raw)
     if problem:
         return problem

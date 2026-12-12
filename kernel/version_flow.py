@@ -483,7 +483,7 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
     被叫停或到时长上限就停在这一段，返回给决定方看的报告（续做时重跑这一段）。"""
     candidate = store(kernel).candidates / a["id"] / "tree"
     from kernel import workflow_host
-    timeout, failure = candidate_checks.timeout_from(workflow_host._raw_config(kernel))
+    timeout, failure = candidate_checks.timeout_from(kernel.config.raw())
     failure = failure or candidate_checks.structure_problems(candidate)
     if not failure:
         kernel._clear_stop()  # 之前没人接的叫停不作用于这一次

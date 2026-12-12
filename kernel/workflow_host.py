@@ -77,21 +77,13 @@ def _ctx(a: dict) -> dict:
     return a["check"] if a.get("phase") == "check" else a
 
 
-def _raw_config(k) -> dict:
-    try:
-        raw = json.loads(k.config_file.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return raw if isinstance(raw, dict) else {}
-
-
 def channel(k) -> github_channel.GitHubChannel:
     """SIA 仓库的通道。内核里一律经 desks 拿（ADR-0027）。"""
-    return github_channel.from_config(_raw_config(k), k.kernel_dir)
+    return github_channel.from_config(k.config.raw(), k.kernel_dir)
 
 
 def decision_maker(k) -> decision.DecisionMaker:
-    raw = _raw_config(k)
+    raw = k.config.raw()
     dm = decision.from_config(raw, k.kernel_dir)
     spec = raw.get("decision_maker") or {}
     from kernel import projects, triage  # 分诊 Agent（ADR-0022）
@@ -993,7 +985,7 @@ def _op_run_checks(k, a, op):
     """交审前让内核在沙箱里对实现区现在的样子跑一遍仓库自带的检查（和换上前的候选检查是同一条命令、
     同一个沙箱身份），把通过与否和截断的输出交给编排方案。实现区本身不动：内核在一份副本上跑。"""
     from kernel import candidate_checks
-    timeout, problem = candidate_checks.timeout_from(_raw_config(k))
+    timeout, problem = candidate_checks.timeout_from(k.config.raw())
     if problem:
         raise OpError(problem)
     impl = Path(_ctx(a)["workspace"]) / "impl"
@@ -1012,7 +1004,7 @@ def _op_run_checks(k, a, op):
 def _op_remote_check(k, a, op):
     """把实现区此刻的一份送到登记的另一台机器上验（ADR-0030）。智能体只能点名字，连哪台、跑什么都是内核配置里写死的。"""
     from kernel import candidate_checks, projects
-    good, _ = candidate_checks.remote_checks(_raw_config(k))
+    good, _ = candidate_checks.remote_checks(k.config.raw())
     check = good.get(op.get("check")) if isinstance(op.get("check"), str) else None
     if check is None:
         raise OpError("没有登记过这个名字的远程检查" + (f"，有的是：{'、'.join(sorted(good))}" if good else ""))
@@ -1490,7 +1482,7 @@ def todo_text(desk: desks.Desk) -> str:
 def serve(k) -> tuple[int, str]:
     from kernel import project_queues  # 避免循环导入
     try:
-        cfg, adapter = k._config()
+        cfg, adapter = k.config.startable(k)
         desk, dm = desks.sia(k), decision_maker(k)
         _ = desk.gh  # 配置写错了在这里就拒绝
         k._lock()

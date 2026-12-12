@@ -44,7 +44,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, claude_login, login_check, decision, desks, filelock, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
+from kernel import agents, claude_login, config, login_check, decision, desks, filelock, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
 from kernel import keeper, picking, resuming, runs, survivors
 from kernel.records import now as records_now
 from kernel.records import (OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
@@ -109,23 +109,11 @@ def _with_answers(a: dict, prompt: str) -> str:
     return prompt + "\n".join(lines)
 
 
-def check_config(f: Path) -> tuple[limits.KernelConfig, agents.Adapter]:
-    """读一份内核配置、查它写得对不对；不对就抛 ConfigError。"""
-    cfg = limits.load(f)
-    team = agents.from_config(cfg.agent)
-    seats.check(cfg, team)
-    return cfg, team
-
-
 class Kernel:
     def __init__(self, home: Path) -> None:
         self.home = Path(os.path.realpath(home))
         self.kernel_dir = self.home / "kernel"
-        self.real_config = self.kernel_dir / "config.json"
-        # 派活进程正在用的那一份配置（最近一次查得过的），派活期间一直放在这里（kernel/parallel.py 的 InUse）。
-        # follow_last_good：派活进程和它起的进程读配置时，真的那份这会儿是坏的就读这一份（config_file）。
-        self.follow_last_good, self._real_seen = False, (None, True)
-        self.last_good_config = self.kernel_dir / "state" / "config-in-use.json"
+        self.config = config.Config(self.kernel_dir)
         self.state_dir = runs.state_dir(self.kernel_dir)
         self.stop_switch = self.kernel_dir / "state" / "stop"
         self.runs_dir = self.kernel_dir / "runs"
@@ -153,52 +141,6 @@ class Kernel:
         if left:
             a["survivors_left"] = f"有 {left} 个智能体留下的进程结束不掉，它们还可能在改实现区，这次 Run 按失败收尾。"
 
-    def _config(self) -> tuple[limits.KernelConfig, agents.Adapter]:
-        cfg, team = check_config(self.config_file)
-        if why := survivors.blind(self.home):
-            raise limits.ConfigError(why)
-        launcher.use_models(launcher.checked_models(workflow_host._raw_config(self).get("models")))
-        launcher.use_program_env(launcher.checked_program_env(workflow_host._raw_config(self).get("program_env")))
-        if launcher.SYSTEM == "linux":
-            launcher.require_bwrap()
-            self.sandbox_read  # 写得不对在开工前就说
-            other = sorted(p for p in team.programs if p not in launcher.LINUX_PROGRAMS)
-            if other:
-                raise limits.ConfigError("SIA 没有启动：在 Linux 上还不能用 "
-                                         + "、".join(agents.plain(p) for p in other) + " 这样的程序。")
-        if "opencode" in team.programs:
-            if why := agents.opencode_problem(team.adapters["opencode"].settings, self.sandbox_read, self.home):
-                raise limits.ConfigError(f"SIA 没有启动：{why}。")
-        if team.programs & {"claude-code", "codex", "opencode"}:
-            launcher.verify_plugin_copies()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
-        if "codex" in team.programs and not launcher.codex_logged_in(self.codex_login_dir):
-            raise limits.ConfigError(
-                "SIA 没有开始：内核配置里用到了 Codex，但 SIA 专用的 Codex 登录还没有做。请在终端运行一次：\n"
-                f"  {launcher.codex_login_command(self.codex_login_dir)}\n"
-                "它会打开浏览器，用 ChatGPT 账号登录；登录完再运行 SIA。")
-        return cfg, team
-
-    @property
-    def config_file(self) -> Path:
-        """现在读哪一份配置：每次读都现判，坏了读最近一次好的，改好了马上又读真的。只是命令行的一条命令总读真的。"""
-        if not self.follow_last_good or self._real_ok() or not self.last_good_config.is_file():
-            return self.real_config
-        return self.last_good_config
-
-    def _real_ok(self) -> bool:
-        try:
-            st = self.real_config.stat()
-            stamp = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return False
-        if self._real_seen[0] != stamp:
-            try:
-                check_config(self.real_config)
-                self._real_seen = (stamp, True)
-            except Exception:  # noqa: BLE001 —— 写成什么样都只算坏的
-                self._real_seen = (stamp, False)
-        return self._real_seen[1]
-
     @property
     def keychain(self) -> bool:
         """实例要不要读钥匙串：内核存着 Claude Code 的专用长期登录时不要（#22）。Linux 上没有钥匙串。"""
@@ -211,7 +153,7 @@ class Kernel:
         """内核配置 sandbox_read：Linux 的实例另外读得到的目录（launcher.checked_read）。macOS 上不用。"""
         if launcher.SYSTEM != "linux":
             return ()
-        return launcher.checked_read(workflow_host._raw_config(self).get("sandbox_read"), self.home)
+        return launcher.checked_read(self.config.raw().get("sandbox_read"), self.home)
 
     @property
     def codex_login_dir(self) -> Path:
@@ -235,7 +177,7 @@ class Kernel:
         """派活闸挡着的程序（撞限的、连续没做成的）：新 Run 不排给它们的工位。"""
         from kernel import gates
         try:
-            n = limits.load(self.config_file).pause_after_failures
+            n = self.config.checked().pause_after_failures
         except limits.ConfigError:
             n = gates.DEFAULT_PAUSE_AFTER_FAILURES
         return self._exhausted() | set(gates.failure_streak(self, n))
@@ -271,32 +213,16 @@ class Kernel:
             cap, why = agents.token_gate(team.adapters[name].settings, self.kernel_dir, a["id"])
             if cap:
                 return ("wait", why, agents.tomorrow(), program) if cap == "per_day" else ("limit", why, None, program)
-        limit = self._live(cfg).plan_limits or plan_usage.load_limits({})
+        limit = self.config.live(cfg).plan_limits or plan_usage.load_limits({})
         why = plan_usage.attempt_block(a, program, limit[program]) if program in limit else ""
         return ("limit", why, None, program) if why else None
-
-    def _live(self, cfg: limits.KernelConfig) -> limits.KernelConfig:
-        """当前的内核配置：决定方运行中改了上限，正在做的 Run 下一次核对就按新的算（读不了就用开工时的）。"""
-        try:
-            stamp = self.config_file.stat().st_mtime_ns
-        except OSError:
-            return cfg
-        cached = getattr(self, "_live_cache", None)
-        if cached and cached[0] == stamp:
-            return cached[1]
-        try:
-            fresh = limits.load(self.config_file)
-        except limits.ConfigError:
-            fresh = cfg
-        self._live_cache = (stamp, fresh)
-        return fresh
 
     def _needs_a_seat(self, a: dict, cfg: limits.KernelConfig) -> bool:
         """派活进程起的 Run，开工时还没按席位派，现在改成按席位派了（ADR-0027）：不自己抢，停下来等派活进程给。"""
         if not self.worker or "programs" in a:
             return False
         try:
-            return agents.from_config(self._live(cfg).agent).assigned
+            return agents.from_config(self.config.live(cfg).agent).assigned
         except limits.ConfigError:
             return False
 
@@ -333,7 +259,7 @@ class Kernel:
 
     def run(self, request: str) -> tuple[int, str]:
         try:
-            cfg, adapter = self._config()
+            cfg, adapter = self.config.startable(self)
             self._lock()
             self._preflight(cfg)
         except (limits.ConfigError, runs.Refused) as e:
@@ -344,7 +270,7 @@ class Kernel:
     def serve(self, until_idle: bool = False) -> tuple[int, str]:
         """持续运行：按依赖关系一项接一项做决定方批准的工作，没有可做的就停下报告（任务单 #14）。"""
         try:
-            parallel = limits.load(self.config_file).parallel_attempts
+            parallel = self.config.checked().parallel_attempts
         except limits.ConfigError:
             parallel = 1  # 配置有问题时照旧走下面，由它用大白话拒绝
         if parallel > 1:
@@ -424,7 +350,7 @@ class Kernel:
     def order(self, action: str, project: str | None, title: str, body_file: str | None) -> tuple[int, str]:
         """决定方的 `sia order add / list`：本地队列（github.kind 是 local）开单、看单。开出来的没有批准（ADR-0030）。"""
         from kernel import projects
-        raw = workflow_host._raw_config(self)
+        raw = self.config.raw()
         if (raw.get("github") or {}).get("kind") != "local":
             return runs.EXIT_REFUSED, "这个 SIA 的单在 GitHub 上，请去那里开、去那里看；`sia order` 只给本地队列用。"
         try:
@@ -521,7 +447,7 @@ class Kernel:
     def reply(self, number: int, kind: str, text: str) -> tuple[int, str]:
         """决定方回答一个问题（kind="answer"），或批准 / 不批准一个请求（"accept" / "reject"）。"""
         try:
-            if limits.load(self.config_file).parallel_attempts == 1:
+            if self.config.checked().parallel_attempts == 1:
                 # 并行时不拿运行锁：别的尝试照常在跑，答复只改决定方的待办（自带互斥）。
                 self._lock(busy="没有记下：SIA 正在运行。请等它停下再回答。")
             dm = workflow_host.decision_maker(self)
@@ -554,7 +480,7 @@ class Kernel:
             if runs.is_pending(a):
                 raise runs.Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试停在半路，"
                               "请先用 `sia resume` 续做，或用 `sia abandon` 放弃。")
-        ok, why, _ = login_check.gate(self, self._config()[1])  # 开工前的登录自检（#22）
+        ok, why, _ = login_check.gate(self, self.config.startable(self)[1])  # 开工前的登录自检（#22）
         if not ok:
             raise runs.Refused(why)
 
@@ -563,7 +489,7 @@ class Kernel:
 
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
-            cfg, adapter = self._config()
+            cfg, adapter = self.config.startable(self)
             try:
                 self._lock()
             except runs.Refused:
@@ -644,7 +570,7 @@ class Kernel:
         """没有正在进行的尝试时，叫停的是常驻等新工作的派活进程（并行时，#39）。"""
         nothing = "现在没有正在进行的尝试，不需要叫停。"
         try:
-            parallel = limits.load(self.config_file).parallel_attempts
+            parallel = self.config.checked().parallel_attempts
         except limits.ConfigError:
             return runs.EXIT_REFUSED, nothing
         if parallel <= 1 or not self._run_lock_held():
@@ -687,7 +613,7 @@ class Kernel:
         plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
         head = "\n".join(x for x in (queue, self._gates_text(), *(workflow_host.todo_text(d) for d in desks.every(self)), plan,
                                      candidate_checks.remote_status(self),
-                                     agents.token_status(self.kernel_dir, workflow_host._raw_config(self))) if x)
+                                     agents.token_status(self.kernel_dir, self.config.raw())) if x)
         if head:
             text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # 放在开头的总数后面
         unpublished = publish.pending_text(self)
@@ -696,7 +622,7 @@ class Kernel:
     def _config_text(self) -> str:
         """内核配置现在是坏的就说一句。"""
         try:
-            check_config(self.config_file)
+            config.check(self.config.file)
         except limits.ConfigError as e:
             why = str(e).removeprefix("SIA 没有启动：")
             return (f"内核配置现在有错：{why}正在运行的 SIA 沿用改之前的配置；停下之后，改好才能再启动。"
@@ -707,7 +633,7 @@ class Kernel:
         """派活闸（ADR-0021）现在挡着谁，以及旧配置里已经不用的项。"""
         from kernel import gates
         try:
-            cfg = limits.load(self.config_file)
+            cfg = self.config.checked()
         except limits.ConfigError:
             return ""
         return "\n".join(x for x in (gates.status_lines(self, cfg), *cfg.retired) if x)
@@ -716,7 +642,7 @@ class Kernel:
         """决定方的 `sia unpause`：连续没做成而暂停的程序恢复派活（从现在起重新数）。撞限的到时自动恢复，不用它。"""
         from kernel import gates
         try:
-            cfg = limits.load(self.config_file)
+            cfg = self.config.checked()
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
         held = sorted(gates.failure_streak(self, cfg.pause_after_failures))
@@ -737,7 +663,7 @@ class Kernel:
     def _queue_text(self, attempts: list[dict]) -> str:
         """并行时（#39）：几个工位在忙，已批准、还没有工位接走的工作项排着几项。并行数为 1 时不写。"""
         try:
-            cfg = limits.load(self.config_file)
+            cfg = self.config.checked()
         except limits.ConfigError:
             return ""
         parallel = cfg.parallel_attempts
@@ -758,7 +684,7 @@ class Kernel:
         line = f"工位：{busy} 个在忙，共 {parallel} 个。"
         from kernel import projects
         try:
-            line += seats.status_line(agents.from_config(cfg.agent), projects.registry(workflow_host._raw_config(self))[0])
+            line += seats.status_line(agents.from_config(cfg.agent), projects.registry(self.config.raw())[0])
         except limits.ConfigError:
             pass
         if queued:
@@ -814,11 +740,11 @@ class Kernel:
             return base_active + (time.monotonic() - segment_start)
 
         def time_left() -> float:
-            return float(self._live(cfg).limits.per_attempt_seconds) - active()
+            return float(self.config.live(cfg).limits.per_attempt_seconds) - active()
 
         def money_left() -> Decimal:
             # 每次核对都读当前配置：决定方运行中调高了，正在做的也立刻按新的算（ADR-0021）。
-            return self._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"])
+            return self.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"])
 
         end: runs.Paused | runs.Finished
         while True:
@@ -836,7 +762,7 @@ class Kernel:
                                               "这次是重复派的，内核已收掉；那一次照常做。")
                 break
             if time_left() <= 0:
-                end = runs.Paused.limit_reached(self._time_reason(self._live(cfg).limits))
+                end = runs.Paused.limit_reached(self._time_reason(self.config.live(cfg).limits))
                 break
             try:
                 # 提问通道：回答交回同一会话，不问编排方案；等决定方批准的内核操作原样重做。
@@ -852,7 +778,7 @@ class Kernel:
                 end = runs.Paused.stopped()
                 break
             if err == "time_limit":
-                end = runs.Paused.limit_reached(self._time_reason(self._live(cfg).limits))
+                end = runs.Paused.limit_reached(self._time_reason(self.config.live(cfg).limits))
                 break
             if err:
                 end = runs.Finished.failed(f"SIA 的编排方案出了问题：{err}")
@@ -953,7 +879,7 @@ class Kernel:
                 end = runs.Paused.stopped()
                 break
             if ending == "time_limit":
-                end = runs.Paused.limit_reached(self._time_reason(self._live(cfg).limits))
+                end = runs.Paused.limit_reached(self._time_reason(self.config.live(cfg).limits))
                 break
             if ending == "quota" and self.gateway and self.gateway.hit in ("per_call", "per_run"):
                 # 这一次、这个 Run 的词元上限（ADR-0030）：等多久都一样，也不该连累别的 Run，所以不算套餐用完。
@@ -1029,7 +955,7 @@ class Kernel:
         self.gateway = None
         if agents.GATEWAY_BOOT not in argv:
             return self._run_sandboxed(a, inst, argv, stdin, timeout, time_left, label, agent_login)
-        settings = agents.opencode_settings(workflow_host._raw_config(self).get("opencode"))
+        settings = agents.opencode_settings(self.config.raw().get("opencode"))
         self.gateway = gw = agents.Gateway(settings, self.kernel_dir, a["id"])
         gw.start(inst.state_dir / agents.GATEWAY_SOCKET)
         try:
@@ -1194,7 +1120,7 @@ class Kernel:
         材料由内核递进去（角色说明、决定规则、目标取自当前运行版本；这件事的材料由调用方给），
         它只能写这个材料目录；用量和花费记在这次 Run 上。"""
         from kernel import projects, triage, versions
-        spec = (workflow_host._raw_config(self).get("decision_maker") or {})
+        spec = (self.config.raw().get("decision_maker") or {})
         store = versions.VersionStore(self.kernel_dir)
         current = store.current()
         tree = store.tree(current) if current is not None else None
@@ -1215,7 +1141,7 @@ class Kernel:
         for name, text in (("triage-role.md", role), ("decision-policy.md", policy),
                            ("goal.md", goal), ("matter.md", matter)):
             (ws / "review" / name).write_text(text)
-        cfg, _ = self._config()
+        cfg, _ = self.config.startable(self)
         team = agents.from_config(cfg.agent)
         name = spec.get("program") or (a.get("programs") or {}).get("reviewer") or team.slots[0]["reviewer"]
         adapter = team.adapters.get(name)
@@ -1228,7 +1154,7 @@ class Kernel:
                                  self.codex_login_dir if program == "codex" else None, self.keychain,
                                  self.sandbox_read)
         launcher.prepare_state(inst, (self.kernel_dir,))
-        budget = max(self._live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
+        budget = max(self.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
         prompt = triage.prompt(kind, project)
         self.record.event("call_started", a["id"], role=launcher.TRIAGE, adapter=adapter.name,
                           max_budget_usd=str(budget), prompt=brief(prompt))

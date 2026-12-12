@@ -65,7 +65,7 @@ def _repo_of(k, repo: str | None) -> Path:
 
 def _guard(k) -> tuple:
     """拿锁、确认没有 Run 在进行或停在半路。返回（配置, 适配器）。"""
-    cfg, adapter = k._config()
+    cfg, adapter = k.config.startable(k)
     k._lock(f"{REFUSED}现在有 Run 在进行（或派活进程在运行）。请等它结束，或先用 `sia stop` 叫停。")
     k.runs.recover()
     paused = [a for a in k.runs.all() if runs.is_pending(a)]

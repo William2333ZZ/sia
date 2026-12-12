@@ -574,7 +574,7 @@ def run_required(k, a: dict, who: str, tree: Path) -> Required:
     """对要合并的那棵树跑 who（项目名，或 KERNEL_LINE）必跑的远程检查；一条没配就是过。
     必跑的那一条写错了，当“没验证”：不能因为写错一个字就变成不查。"""
     from kernel import workflow_host
-    raw = workflow_host._raw_config(k)
+    raw = k.config.raw()
     good, bad = remote_checks(raw)
     notes = []
     for name, why in sorted(bad.items()):
@@ -755,7 +755,7 @@ def _remember(k, check: RemoteCheck, result: RemoteResult) -> None:
 def remote_status(k) -> str:
     """`sia status` 里的几行；没配 remote_checks 就是空串。"""
     from kernel import projects, workflow_host
-    raw = workflow_host._raw_config(k)
+    raw = k.config.raw()
     good, bad = remote_checks(raw)
     lines = [f"内核配置 remote_checks.{name} 写错了，这一条没有用：{why}。" for name, why in sorted(bad.items())]
     last = _remembered(k)["last"] if good else {}

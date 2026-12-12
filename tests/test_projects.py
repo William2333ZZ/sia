@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from kernel import projects, runs, workflow_host
+from kernel import config, projects, runs, workflow_host
 from kernel.github_channel import FakeGitHub
 from tests.test_parallel import Case as ParallelCase, impl_writes
 
@@ -582,7 +582,7 @@ class GitLayer(unittest.TestCase):
 
 class KernelStub:
     def __init__(self, d: Path, stop: bool = False):
-        self.keychain, self.kernel_dir, self.config_file, self.stop = True, d, d / "config.json", stop
+        self.keychain, self.kernel_dir, self.config, self.stop = True, d, config.Config(d), stop
         self.finished = self.saved = None
         self.cleared = 0
         self._on_signal = signal.SIG_DFL

@@ -495,7 +495,7 @@ class Watch:
         if self.pid and not _alive(self.pid):
             self.pid = None
         # 先看配置：没开着的话，留在状态里的一轮（正在跑的、或过时的记录）先处理掉，不能让派活进程一直等它。
-        raw = workflow_host._raw_config(k)
+        raw = k.config.raw()
         s = settings(raw)[0] if "keeper" in raw else Settings()
         running = _load(k).get("running") if _state_file(k).exists() else None
         if running and s.mode == "off":
@@ -647,12 +647,12 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
 
 
 def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
-    raw = workflow_host._raw_config(k)
+    raw = k.config.raw()
     s, problem = settings(raw)
     if problem or s.mode == "off":
         return "stopped", "看护 Agent 在这一轮开始前被关掉了", {}
-    k.follow_last_good = True
-    cfg, _ = k._config()
+    k.config.follow_last_good = True
+    cfg, _ = k.config.startable(k)
     team = agents.from_config(cfg.agent)
     name = _adapter_name(cfg)
     if name is None:
@@ -716,7 +716,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
 
 def _end_round(k, round_id: str | None, outcome: str, why: str, extra: dict) -> None:
     """一轮的收尾，只做一次：记事件；更新状态（跑坏了退避，连着坏就上交；跑成了记下看过什么）。"""
-    raw = workflow_host._raw_config(k)
+    raw = k.config.raw()
     s, _ = settings(raw)
     wrote: list[int] = []
 
@@ -1707,7 +1707,7 @@ def _kernel_escalations(k, cfg, s: Settings, round_id: str) -> None:
 
 def status_line(k) -> str:
     """`sia status` 里关于看护 Agent 的一行（没开时不写），和还没看的上交。"""
-    raw = workflow_host._raw_config(k)
+    raw = k.config.raw()
     s, problem = settings(raw)
     lines = []
     if problem:
@@ -1870,7 +1870,7 @@ def _evidence_count(e: dict) -> str:
 
 def report_text(k) -> str:
     """`sia keeper report`：每类动作提了几次、执行、拒绝、只记不做各几次；只记不做的和决定方后来做的对照；用量。"""
-    raw = workflow_host._raw_config(k)
+    raw = k.config.raw()
     s, problem = settings(raw)
     rounds, actions = _events(k, ("keeper_round",)), _events(k, ("keeper_action",))
     order_line = order_status(k, s) if not problem and s.order_tier != "off" else ""
