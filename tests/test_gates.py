@@ -10,12 +10,51 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import time
+import types
 import unittest
+from pathlib import Path
+from unittest import mock
 
+from kernel import gates, runs
 from tests.test_parallel import Case as ParallelCase, impl_writes
 
 FAILS = {"turns": [{"error": True, "result": {"skill": "implement"}}]}
+
+
+class Died(BaseException):
+    """The process ended at this point."""
+
+
+def died() -> None:
+    raise Died
+
+
+def a_run_fails(k) -> None:
+    """A Run of fake's ends as failed (one in another slot, ending at that moment)."""
+    a = k.runs.create("ends while an unpause is being written")
+    a["programs"] = {"implementer": "fake", "reviewer": "fake"}
+    k.runs.end_segment(a, runs.Finished.failed("报错"))
+
+
+def unpause_cut(k, unpause, between) -> None:
+    """Call unpause(), and between() right after the first of its two writes, whichever order they come in:
+    the dispatch_unpaused event in the record and the time in gates.json (#775)."""
+    first = []
+
+    def after(write, counts):
+        def wrapped(*args, **kwargs):
+            out = write(*args, **kwargs)
+            if counts(*args) and not first:
+                first.append(write)
+                between()
+            return out
+        return wrapped
+
+    with mock.patch.object(gates, "clear", after(gates.clear, lambda *_: True)), \
+            mock.patch.object(k.record, "event", after(k.record.event, lambda kind, *_: kind == "dispatch_unpaused")):
+        unpause()
 
 
 class Case(ParallelCase):
@@ -34,6 +73,24 @@ class Case(ParallelCase):
 
     def by_item(self) -> dict:
         return {a["item"]["number"]: a for a in self.home.attempts()}
+
+    def kernel(self):
+        from kernel.supervisor import Kernel
+        return Kernel(str(self.home.path))
+
+    def paused_by_the_last_of(self, count: int):
+        """count Runs of fake's fail one after another, each but the last followed by `sia unpause`. With a pause
+        after one failure, fake is now paused by the last Run alone."""
+        self.home.setup({n: FAILS for n in range(1, count + 1)}, parallel=2)
+        self.config(pause_after_failures=1)
+        for n in range(1, count + 1):
+            if n > 1:
+                self.assertEqual(self.home.sia("unpause").returncode, 0)
+            self.home.file_and_approve(title=f"第 {n} 项", body=f"验收条件：第 {n} 项。")
+            self.serve()
+        k = self.kernel()
+        self.assertEqual(gates.failure_streak(k, 1), {"fake": [count]})
+        return k
 
 
 class FailureStreak(Case):
@@ -100,9 +157,49 @@ class FailureStreak(Case):
         self.assertEqual(second["status"], "succeeded", second["reason"])
         self.assertEqual(second["programs"]["implementer"], "fake-codex")  # 只给没被挡的那一家派
 
-    def kernel(self):
-        from kernel.supervisor import Kernel
-        return Kernel(str(self.home.path))
+    def test_an_unpause_cut_short_between_its_two_writes_still_holds(self):
+        k = self.paused_by_the_last_of(2)
+        with self.assertRaises(Died):
+            unpause_cut(k, k.unpause, died)
+        self.assertEqual(gates.failure_streak(k, 1), {})
+
+    def test_a_run_that_fails_while_an_unpause_is_written_counts(self):
+        k = self.paused_by_the_last_of(1)
+        unpause_cut(k, k.unpause, lambda: a_run_fails(k))
+        self.assertEqual(gates.failure_streak(k, 1), {"fake": [2]})
+
+
+class RefusedCandidates(unittest.TestCase):
+    """#780: a Kernel candidate the approver or the Kernel Line's static gate refused is the review working, not the
+    program failing. Its Run still ends as failed; it neither counts toward the pause nor breaks a streak."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.k = types.SimpleNamespace(kernel_dir=Path(tmp.name))
+        (self.k.kernel_dir / "records").mkdir()
+        self.attempts, self.lines = [], []
+
+    def failed(self, **cause) -> int:
+        number = len(self.attempts) + 1
+        self.attempts.append({"id": f"a-{number:04d}", "number": number, "programs": {"implementer": "fake"}})
+        self.lines.append({"time": "2026-01-01T00:00:00Z", "event": "attempt_ended", "attempt": f"a-{number:04d}",
+                           "status": "failed", **cause})
+        return number
+
+    def streak(self, n: int) -> dict:
+        (self.k.kernel_dir / "records" / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in self.lines))
+        return gates.failure_streak(self.k, n, self.attempts)
+
+    def test_five_refused_candidates_in_a_row_do_not_pause_and_a_real_failure_among_them_counts(self):
+        for by in ("approver", "gate", "approver", "approver", "gate"):
+            self.failed(refused_by=by)
+        self.assertEqual(self.streak(5), {})
+        real = self.failed()
+        self.failed(refused_by="approver")
+        self.assertEqual(self.streak(1), {"fake": [real]})
+        again = self.failed()
+        self.assertEqual(self.streak(2), {"fake": [real, again]})
 
 
 class OneAtATime(Case):

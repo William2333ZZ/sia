@@ -22,7 +22,7 @@ from unittest import mock
 from kernel import desks, gates, keeper, launcher, limits, order_ops, resuming, runs
 from kernel.supervisor import Kernel
 from tests import test_picking
-from tests.test_gates import FAILS, Case as GatesCase
+from tests.test_gates import FAILS, Case as GatesCase, Died, a_run_fails, died, unpause_cut
 from tests.test_orchestration import REPO
 from tests.test_parallel import impl_writes
 
@@ -263,6 +263,17 @@ class Unpause(Case):
         for target in ("fake-codex", "picking", "claude-code"):
             self.assertIn("不是因为连续没做成而暂停的", keeper.check(k, cfg, act("unpause", target)), target)
         self.assertEqual(keeper.check(k, cfg, act("unpause", "fake")), "")
+
+    def test_an_unpause_cut_short_between_its_two_writes_still_holds(self):
+        k = self.paused_by_the_last_of(2)
+        with self.assertRaises(Died):
+            unpause_cut(k, lambda: keeper.perform(k, act("unpause", "fake"), "k-test"), died)
+        self.assertEqual(gates.failure_streak(k, 1), {})
+
+    def test_a_run_that_fails_while_an_unpause_is_written_counts(self):
+        k = self.paused_by_the_last_of(1)
+        unpause_cut(k, lambda: keeper.perform(k, act("unpause", "fake"), "k-test"), lambda: a_run_fails(k))
+        self.assertEqual(gates.failure_streak(k, 1), {"fake": [2]})
 
 
 # ====================================================================== on：续做、人叫停的不续

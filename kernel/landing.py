@@ -39,6 +39,7 @@ class Done:
 class Rejected:
     """The candidate is refused: the Line cleans it up (`Line.rejected`), the Run fails and is done."""
     why: str
+    refused_by: str = ""  # a review refused it, not a fault of the program: runs.Finished.failed records it
 
 
 @dataclass(frozen=True)
@@ -145,7 +146,7 @@ def settle(k, a: dict, line: Line, out: Outcome) -> tuple[int, str]:
     """Write the Run's ending for `out` and give (exit code, plain-language report)."""
     if isinstance(out, Rejected):
         a["phase"] = "done"
-        k.runs.end_segment(a, runs.Finished.failed(line.rejected(k, a, out.why)))
+        k.runs.end_segment(a, runs.Finished.failed(line.rejected(k, a, out.why), out.refused_by))
         return runs.EXIT_FAILED, attempt_text(a)
     if isinstance(out, Parked):
         k.runs.end_segment(a, out.ending)

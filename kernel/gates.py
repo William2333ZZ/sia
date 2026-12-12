@@ -4,6 +4,7 @@
 
 - 连续没做成（kind "failures"）：这一家最近结束的 N 次 Run（内核配置 pause_after_failures，默认 5）
   全都没做成（失败，含候选被拒绝）。决定方放弃的、做成但没有候选要换上的不算，也不打断计数。
+  Nor does a Kernel Line Run whose candidate the approver or the static gate refused (#780).
   等决定方 `sia unpause` 恢复；恢复之后从头数。
 - 套餐撞限（kind "quota"）：调用返回额度用尽 / 限速。那次 Run 按叫停处理（kernel.supervisor），
   这一家到重置时间（不知道就十五分钟后）自动恢复，因撞限停下的 Run 由派活进程接着做。
@@ -66,12 +67,22 @@ def _update(k, key: str, change) -> None:
 
 def ended_before_clear(k, name: str) -> set[str]:
     """决定方上次恢复 name 这道闸之前就结束了的 Run：恢复之后不再算数。"""
+    unpaused: dict[str, int] = {}
+    ended = ended_runs(k, unpaused)[0]
+    if name in unpaused:
+        # 和 failure_streak 一样看记录里谁先谁后，不比时间：时间只到秒，恢复和下一次结束会落在同一秒（#779）
+        return {e.get("attempt") for e in ended[:unpaused[name]]}
+    # 记录里没有这道闸的恢复事件（只有状态里的时间）：照旧按时间
     at = _cleared(k).get(name, "")
-    return {e.get("attempt") for e in ended_runs(k)[0] if str(e.get("time", "")) <= at} if at else set()
+    return {e.get("attempt") for e in ended if str(e.get("time", "")) <= at} if at else set()
 
 
 def clear(k, programs: list[str]) -> None:
-    """决定方恢复派活：这几家的连续失败从现在起重新数。"""
+    """Write the time of an unpause into gates.json, after its dispatch_unpaused event is in the record (#775).
+
+    A program's failure streak counts from that event alone (failure_streak): nothing in this Kernel reads this time
+    for a streak, so an unpause cut short between the two writes still holds. The time is still read by picking's
+    gate (ended_before_clear, under "picking") and by older Kernels' failure_streak: keep writing it."""
     _update(k, "cleared", lambda c: {**c, **{p: now() for p in programs}})
 
 
@@ -115,29 +126,25 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
     """{程序: 连着没做成的那几次 Run 的序号}，只列最近 n 次算数的 Run 全都没做成的程序。"""
     attempts = k.runs.all() if attempts is None else attempts
     by_id = {a["id"]: a for a in attempts}
-    cleared = _cleared(k)
     unpaused: dict[str, int] = {}
     ended, installed = ended_runs(k, unpaused)
     runs: dict[str, list[tuple[bool, int]]] = {}
     for i, e in enumerate(ended):
         a = by_id.get(e.get("attempt"))
         program = ((a or {}).get("programs") or {}).get("implementer")
-        if not program:
-            continue
-        if program in unpaused:
-            # 恢复之前还是之后，看记录里谁先谁后，不比时间：时间只到秒，恢复和下一次没做成会落在同一秒（#766）
-            if i < unpaused[program]:
-                continue
-        elif str(e.get("time", "")) <= cleared.get(program, ""):
-            # 记录里没有这一家的恢复事件（只有状态里的时间）：照旧按时间
+        # 恢复之前还是之后，看记录里谁先谁后，不比时间：时间只到秒，恢复和下一次没做成会落在同一秒（#766）。
+        # Only the dispatch_unpaused event counts as the unpause, not gates.json's time (#775, see clear).
+        if not program or i < unpaused.get(program, 0):
             continue
         status = e.get("status")
-        if status == "failed":
+        if status == "failed" and not e.get("refused_by"):
             runs.setdefault(program, []).append((False, a["number"]))
         elif status == "succeeded" and (a["id"] in installed or (a.get("project") or {}).get("merged")):
             # 换上了新版本，或者外部项目的 Run 合并进了项目仓库（ADR-0025）：都算做成
             runs.setdefault(program, []).append((True, a["number"]))
-        # 放弃的、做成但没有候选的：不算数
+        # 放弃的、做成但没有候选的：不算数。
+        # Nor a failed Run whose candidate a review refused (refused_by: the Kernel Line's approver or static gate):
+        # that is the review working, not the program failing (#780).
     out = {}
     for program, seq in runs.items():
         last = seq[-n:]
