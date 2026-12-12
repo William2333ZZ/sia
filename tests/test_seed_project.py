@@ -17,7 +17,7 @@ import time
 import unittest
 from pathlib import Path
 
-from kernel import boundaries, candidate_checks, ownership, review_copy
+from kernel import boundaries, candidate_checks, kernel_approval, ownership, review_copy
 from tests.test_kernel_skeleton import REPO
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
 
@@ -87,6 +87,28 @@ class SeedIsAWholeProject(SeedTestCase):
 
 # ====================================================================== 验收 2：每份文件只有一个归属
 
+def is_store_label(root, rel: str) -> bool:
+    """rel 是不是 Kernel 存储贴在一份 Kernel 上的标签（kernels.install_tree 写的）。Kernel Line 的实现区和审查副本
+    是存储里那一份的完整拷贝，标签跟着进来；它不是仓库里的文件，不归哪一方（#755）。
+    只认根目录下这一个名字，内容还得是存储写的那种；同名但不是标签的文件照旧要有归属。"""
+    if rel != kernel_approval.KERNEL_META:
+        return False
+    try:
+        meta = json.loads((root / rel).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(meta, dict) and {"id", "format", "stored_at"} <= set(meta)
+
+
+def unowned(root, files: list[str]) -> tuple[list[str], list[str]]:
+    """files（root 下的相对路径）里归属不对的：（同时归内核和可改部分的, 两边都不归的）。存储的标签不算。"""
+    seed = lambda f: any(f == p or f.startswith(p + "/") for p in ownership.SEED_PATHS)
+    files = [f for f in files if not is_store_label(root, f)]
+    both = [f for f in files if ownership.is_kernel(f) and seed(f)]
+    neither = [f for f in files if not ownership.is_kernel(f) and not seed(f)]
+    return both, neither
+
+
 class OneOwnerPerPath(unittest.TestCase):
     def tracked(self) -> list[str]:
         out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"],
@@ -94,9 +116,7 @@ class OneOwnerPerPath(unittest.TestCase):
         return [f for f in out.splitlines() if f and (REPO / f).exists()]
 
     def test_every_file_in_the_repo_is_either_kernel_or_seed_of_the_modifiable_part(self):
-        seed = lambda f: any(f == p or f.startswith(p + "/") for p in ownership.SEED_PATHS)
-        both = [f for f in self.tracked() if ownership.is_kernel(f) and seed(f)]
-        neither = [f for f in self.tracked() if not ownership.is_kernel(f) and not seed(f)]
+        both, neither = unowned(REPO.resolve(), self.tracked())
         self.assertEqual(both, [], "这些文件同时归内核和可改部分")
         self.assertEqual(neither, [], "这些文件既不在内核名单里，也不在种子里：要么加进 kernel/ownership.py "
                                       "的 KERNEL_VISIBLE，要么加进 SEED_PATHS，并更新 ADR-0014")

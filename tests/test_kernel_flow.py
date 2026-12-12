@@ -381,7 +381,8 @@ class InsideTheBox(Case):
                  "            socket.create_connection(('127.0.0.1', 9), timeout=2)\n"
                  # 环境是从零写的；SIA_KCHECK 是清理进程用的一次性记号，SIA_KBOX 告诉 bin/test --added 已经在外层沙箱里了
                  "        allowed = {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SIA_KCHECK', 'SIA_KBOX', 'LOGNAME',\n"
-                 "                   '__CF_USER_TEXT_ENCODING', 'PYTHONDONTWRITEBYTECODE'}\n"
+                 # SIA_TEST_QUIET_PASSES 是 tests/__init__.py 在盒子里自己设的（新检查一 import tests 就有），不是从外面带进来的
+                 "                   '__CF_USER_TEXT_ENCODING', 'PYTHONDONTWRITEBYTECODE', 'SIA_TEST_QUIET_PASSES'}\n"
                  "        self.assertLessEqual(set(os.environ), allowed)\n"
                  f"        self.assertNotEqual(os.environ['HOME'], {os.path.expanduser('~')!r})\n"
                  "        open(os.path.join(os.environ['TMPDIR'], 'scratch'), 'w').close()   # 一次性目录里可以写\n")

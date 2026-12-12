@@ -321,6 +321,14 @@ LISTED = 10  # at most this many test ids of each kind in the reviewer's prompt
 # only these are shown to the reviewer; any other is counted, never printed.
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 NOT_RUN = "【内核附上：批准之后要跑的现有检查，这次内核没有先替你跑：{why}。】"
+# What the reviewer does with a test module that cannot finish inside its sandbox (#755; tests.test_picking is the one
+# that kept doing it). It goes with every note; the checks after approval are the same as before.
+CANNOT_FINISH = (
+    "内核附上的规矩：有的测试整组在你的沙箱里跑不完（例如 tests.test_picking）。对它们不整组跑，也不等它跑完；"
+    "只跑和这次改动有关的那几条（python3 -m unittest tests.test_picking.类名.方法名），起了的整组命令先停掉。"
+    "没跑成的写进 change-note.md 的“没跑什么”，写明命令原文和原因。只因为它整组跑不完，不判不通过；"
+    "改动碰了它测的代码、你又一条都没能核实时，在结论里明说没核实，不要写成通过了检查。"
+    "批准之后、换上之前的检查照旧由内核在沙箱外跑，没过就不换上。")
 
 
 def _op_review_copy(k, a: dict, op: dict, time_left):
@@ -340,10 +348,11 @@ def _review_tests(k, a: dict, copy: Path, time_left) -> str:
     """The note for the reviewer's prompt (kernel/calls.py) from _tests_for_reviewer. The step only helps the reviewer:
     whatever goes wrong in it, the Run goes on without the results."""
     try:
-        return _tests_for_reviewer(k, a, copy, time_left)
+        note = _tests_for_reviewer(k, a, copy, time_left)
     except Exception as e:  # MemoryError and the like too: this step must never end the Line
         k.record.event("kernel_review_tests", a["id"], broken=None, why=type(e).__name__)
-        return NOT_RUN.format(why=f"跑的时候出了错（{type(e).__name__}）")
+        note = NOT_RUN.format(why=f"跑的时候出了错（{type(e).__name__}）")
+    return f"{note}\n{CANNOT_FINISH}" if note else ""
 
 
 def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
