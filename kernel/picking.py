@@ -74,6 +74,7 @@ MAX_LISTED = 30          # 材料里每一类最多列多少项
 FOLLOWUP_BODY_CHARS = 3000
 FOLLOWUP_COMMENTS = 5        # 每张攒着的单带最近几条评论（决定方的答复、分诊建议都写在评论里）
 FOLLOWUP_COMMENT_CHARS = 1500
+KERNEL_REJECTION_CHARS = 500  # recent-runs.md 里 Kernel 候选被拒的原因最多带多少字
 MUST_BE_A_PERSON = "内核（提到也算）、放宽上限或权限、对外发布、凭据、删数据、钱或账号、仓库可见性"
 
 
@@ -278,9 +279,12 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
 
     lines = ["# 最近的 Run（新的在前）", ""]
     ended = [x for x in attempts if runs.is_finished(x)]
+    rejected = _kernel_rejections(k)
     for x in list(reversed(ended))[:MAX_LISTED]:
         lines.append(f"- 第 {x['number']} 次 Run「{brief(x['request'], 120)}」：{STATUS_PLAIN.get(x['status'], x['status'])}"
                      + (f"——{brief(x['reason'], 300)}" if x.get("reason") else ""))
+        if x["id"] in rejected:  # Kernel Line 的 Run：候选为什么没换上。不写，选活会把同一张 Kernel 单原样再提
+            lines.append(f"  Kernel 候选被拒的原因：{brief(rejected[x['id']], KERNEL_REJECTION_CHARS)}")
     if not ended:
         lines.append("（还没有结束的 Run）")
     earlier = [(r, x) for x in _rounds(attempts) for r in _results(x)]
@@ -299,7 +303,9 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
         src = by_id.get(approvals.get(str(i["number"]), {}).get("source") or filed.get(i["number"]) or "")
         lines += [f"## #{i['number']} {brief(i['title'], 200)}",
                   (f"来源：第 {src['number']} 次 Run（{STATUS_PLAIN.get(src['status'], src['status'])}）" if src
-                   else "来源：不是 Run 提的，或查不到"), "", i["body"][:FOLLOWUP_BODY_CHARS], ""]
+                   else "来源：不是 Run 提的，或查不到"),
+                  "标签：" + ("、".join(brief(x, 60) for x in i["labels"]) or "（没有）"),
+                  "", i["body"][:FOLLOWUP_BODY_CHARS], ""]
         # 单上的评论：决定方补的信息、定的取舍都写在评论里。不递进来，选活会把已经答过的事再问一遍
         # （正式运行第 230 次 Run：#395 早上已答，它看不到，又来问）。
         comments = [c for c in (i.get("comments") or []) if isinstance(c, str) and c.strip()]
@@ -352,6 +358,27 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     if not asks:
         lines.append("（没有）")
     (out / "carry-over.md").write_text("\n".join(lines) + "\n")
+
+
+def _kernel_rejections(k) -> dict[str, str]:
+    """{Run 的编号: Kernel 候选被拒的原因}，取自交付记录里的 kernel_candidate_rejected（kernel/kernel_flow.py 写的，
+    写之前已经洗过、限过长）；同一次 Run 记了几条时取最后一条。"""
+    f = k.kernel_dir / "records" / "events.jsonl"
+    if not f.is_file():
+        return {}
+    out: dict[str, str] = {}
+    for line in f.read_text(errors="replace").splitlines():
+        if '"kernel_candidate_rejected"' not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("event") != "kernel_candidate_rejected":
+            continue
+        if isinstance(e.get("attempt"), str) and isinstance(e.get("reason"), str) and e["reason"].strip():
+            out[e["attempt"]] = e["reason"]
+    return out
 
 
 def _touched_line(k, x: dict) -> str:
@@ -647,7 +674,7 @@ def _op_intake(k, a: dict, op: dict):
             continue
         seen[title] = "这一轮的另一张草稿"
         body = order_drafts.body(order, a["id"])
-        n = once(f"issue:{i}", lambda: gh.create_issue(title, body, labels=(LABEL,)))
+        n = once(f"issue:{i}", lambda: _file_item(gh, order, title, body))
         results[i]["issue"] = n
         kinds = order_drafts.sensitive(order)
         hits = order_drafts.sensitive_hits(order)
@@ -657,6 +684,8 @@ def _op_intake(k, a: dict, op: dict):
             once(f"hits:{i}", lambda: k.record.event("screen_hit", a["id"], issue=n, where="picking", hits=hits))
         if order_drafts.off_line(order):  # 先看 Line，再看内容（ADR-0034）
             why = order_drafts.off_line(order)
+        elif order_drafts.labels(order):  # 带着 kernel-line 这样的标签：不管 Line 怎么写，都不自动批准
+            why = f"它带着标签 {'、'.join(order_drafts.labels(order))}（走 Kernel Line 的单留给人批准）"
         elif kinds:
             why = f"内核按内容判定这张单涉及：{'、'.join(kinds)}，必须由人批准"
         elif not s.auto_approve:
@@ -685,6 +714,12 @@ def _op_intake(k, a: dict, op: dict):
         results[i].update(outcome="approved" if ok else "rejected", reason=note)
     p["qualified"] = sum(1 for r in results if r.get("issue"))
     return _settle(k, a, ok=True)
+
+
+def _file_item(gh, order: dict, title: str, body: str) -> int:
+    """把一张合格的草稿建成工作项。草稿 labels 里在名单上的（order_drafts.ALLOWED_LABELS，如 kernel-line）
+    一并打成 GitHub 标签：不打的话，Kernel 侧的单会被当成普通单批准、派给普通的 Line。名单外的不打。"""
+    return gh.create_issue(title, body, labels=(LABEL, *order_drafts.labels(order)))
 
 
 def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str) -> None:
