@@ -176,6 +176,13 @@ CHECKLIST = {
                  "recover 对每个阶段的 Run 的处置变了吗？", "Run 文件的字段、写法（整份替换）变了吗？旧内核还读得懂吗？",),
         "tests": ("tests.test_kernel_skeleton", "tests.test_boundaries", "tests.test_self_resume", "tests.test_roundtrip_check"),
     },
+    "kernel/landing.py": {
+        "prevents": "三条 Line 的结果只在这里变成 Run 的结局、退出码和交代；被拒的候选一定清掉；进程没了的 Run 按它那条 Line 的规矩收回来。",
+        "asks": ("有没有一种结果（Done、Rejected、Parked、Again、Recorded、Stuck）的收尾变了？被拒之后还会不会留下候选、批准或 PR？",
+                 "路由变了吗：哪条 Line 认领哪种 Run？有没有 Run 能绕过它那条 Line 的检查落地？",
+                 "打回重做的次数上限还在吗？", "recover 问 Line 的 interrupted：每个阶段的处置和以前一样吗？",),
+        "tests": ("tests.test_kernel_skeleton", "tests.test_landing_rules", "tests.test_kernel_flow", "tests.test_self_resume"),
+    },
     "kernel/parallel.py": {
         "prevents": "派活进程按席位和派活闸派活、写心跳（看护程序靠它判断 Kernel 活着）、停机开关管用。",
         "asks": ("心跳还在写、写的条件变了没有？", "停机开关和派活闸仍然在每次派活前被看到吗？"),
