@@ -122,6 +122,19 @@ class WhatTheApproverReads(unittest.TestCase):
 # ====================================================================== 核对单和材料
 
 class Checklist(unittest.TestCase):
+    # Core files with no checklist entry of their own get the generic one: no pinned tests. This list may
+    # only shrink. A new core file needs its own entry in core_review.CHECKLIST.
+    GENERIC = {"kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py",
+               "kernel/kernel_flow.py", "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py",
+               "kernel/cli.py", "kernel/__main__.py", "kernel/__init__.py", "bin/", ".github/",
+               "kernel/resuming.py"}
+
+    def test_a_new_core_file_has_its_own_checklist_entry(self):
+        generic = {r for r in kernel_line.CORE_GATE if core_review.entry(r) is core_review.DEFAULT}
+        self.assertEqual(generic - self.GENERIC, set(),
+                         "these core files need their own entry in core_review.CHECKLIST, with pinned tests")
+        self.assertEqual(self.GENERIC - generic, set(), "these now have an entry: remove them from GENERIC")
+
     def test_every_ordinary_core_file_has_its_own_entry_with_questions(self):
         for rel in kernel_line.FROZEN:
             if RULES.kind_of(rel) != "core":
