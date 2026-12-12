@@ -12,7 +12,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from kernel import kernel_approval, kernel_gate, kernel_line, publish
+from kernel import desks, kernel_approval, kernel_gate, kernel_line, publish
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -90,7 +90,6 @@ def _push_branch(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, g
 def open_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, summary: str) -> None:
     if not _publishing(k, st):
         return
-    from kernel import desks
     gh = desks.sia(k).gh
     line = a["kernel_line"]
     head = _push_branch(k, a, st, base, cand, gh)
@@ -119,7 +118,6 @@ def _pending_summary(k, a: dict) -> str:
 def merge_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, note: str) -> None:
     if not _publishing(k, st):
         return
-    from kernel import desks
     gh = desks.sia(k).gh
     line = a["kernel_line"]
     if line.get("merged"):
@@ -150,7 +148,6 @@ def close_pr(k, a: dict, why: str) -> None:
     if not line.get("pr") or line.get("merged"):
         return
     try:
-        from kernel import desks
         desks.sia(k).gh.close_pr(line["pr"], f"没有换上：{why}")
     except (ConfigError, KeyError) as e:
         k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))

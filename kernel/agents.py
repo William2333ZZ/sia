@@ -39,7 +39,7 @@ from typing import Callable, Iterator, Protocol
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import filelock, launcher
+from kernel import filelock, launcher, plan_usage
 from kernel.limits import ConfigError
 
 FAKE_AGENT_SOURCE = Path(__file__).with_name("fake_agent.py")
@@ -273,7 +273,6 @@ def call_tokens(program: str, stdout: str, result: CallOutcome, gateway: "Gatewa
     经内核转发的，以转发数的为准：子智能体花的也在内。"""
     if gateway is not None:
         return dict(gateway.tokens)
-    from kernel import plan_usage
     if program == "claude-code":
         return plan_usage.claude_tokens(stdout)
     return result.tokens

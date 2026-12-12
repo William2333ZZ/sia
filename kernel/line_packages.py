@@ -13,7 +13,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from kernel import config, filelock
+from kernel import config, filelock, versions
 from kernel.records import now
 
 
@@ -59,7 +59,6 @@ def _digest(root: Path) -> tuple[str, int]:
 def read_package(source: str, dest: Path) -> tuple[str, str]:
     """Copy the package's line/ to dest/line as installing would and read it: (its Line name, its digest).
     config.Unchanged says, in plain words, why it can't be installed."""
-    from kernel import versions
     src = Path(source) / "line"
     if src.is_symlink() or not src.is_dir():
         raise config.Unchanged(f"{source} 里没有 line/ 这个目录")

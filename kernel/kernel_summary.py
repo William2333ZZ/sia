@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kernel import kernel_approval, kernel_line
+from kernel import core_review, kernel_approval, kernel_line
 
 LABELS = {
     "gate": "静态把关",
@@ -100,7 +100,6 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
             out.append("- **动了现有的测试**（换上之前的检查用的就是改过的这一份，请逐个看改得对不对）："
                        + "、".join(f"{w} `{kernel_line.show(r)}`" for w, r in tests))
     elif in_core:
-        from kernel import core_review
         kinds = sorted({kernel_line.KIND_PLAIN[rules.kind_of(r)] for r in in_core})
         out[2:2] = [f"# 核心档 · {'、'.join(kinds)}", "",
                     "这个候选动了核心清单里的文件：它多过了一道核心复审（另一家程序的独立实例，只看 Kernel 给的材料）。"

@@ -34,7 +34,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from kernel import filelock, ownership
+from kernel import desks, filelock, ownership
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -232,7 +232,6 @@ class _Publisher:
     """一轮发布：开头取一次远端的分支情况，之后按自己推上去的记着（主线分支只有内核写）。"""
 
     def __init__(self, k, cfg: Settings, p, ledger: dict) -> None:
-        from kernel import desks
         self.k, self.cfg, self.p = k, cfg, p
         self.ledger = json.loads(json.dumps(ledger))
         init_repo(p.repo)

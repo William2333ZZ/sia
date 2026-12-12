@@ -26,8 +26,9 @@ import time
 from contextlib import ExitStack
 from pathlib import Path
 
-from kernel import (core_review, filelock, kernel_approval, kernel_box, kernel_checks, kernel_gate, kernel_line,
-                    kernel_pr, kernel_summary, kernels, landing, launcher, runs, sandbox_run, step, zone_copy)
+from kernel import (agents, candidate_checks, core_review, filelock, gates, kernel_approval, kernel_box, kernel_checks,
+                    kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check,
+                    review_copy, runs, sandbox_run, step, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -164,7 +165,6 @@ MAX_SUMMARY_CHARS = 60_000  # GitHub 的 PR 正文上限是 65536 字，留一�
 
 def _verify(k, a: dict, cfg) -> landing.Outcome | None:
     """冻结、把关、交到“等批准”。不运行候选的任何代码。返回 None 表示已经进了 kernel_waiting，接着往下走。"""
-    from kernel import review_copy
     line, st = a["kernel_line"], kernel_gate.settings_in_force(k)
     base = kernels.path_of(k, line["base"])
     if base is None:
@@ -237,7 +237,6 @@ def _bound(a: dict) -> str:
 
 def _other_family(team, a: dict) -> tuple[str | None, str]:
     """复审用哪个程序：和这次 Run 的动手方、把关方都不是同一家。返回（程序名, 没有时的原因 "same" / "none"）。"""
-    from kernel import agents
     family = agents.INSTANCE_PROGRAM
     pair = a.get("programs") or {r: team.slots[0][r] for r in agents.ROLES}
     used = {family.get(p, p) for p in pair.values()}
@@ -301,7 +300,6 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     答复只取它的最终消息——那是这个进程从智能体程序的标准输出里读到的，它目录里的任何文件都不读：
     它要是（不听提示）运行了候选的代码，那些代码能写它目录里的文件，写不了它的最终消息。调用没成功时没有答复。"""
     from decimal import Decimal
-    from kernel import agents
     program = agents.INSTANCE_PROGRAM[adapter.name]
     run_dir = k.home / "run" / a["id"]
     seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
@@ -340,7 +338,6 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     候选树里的任何文件都不参与：候选改了复审的提示或算法，审它的仍是旧的。
     没过不能在这次 Run 里翻过来：记一条“没过”，同一棵树（同一个指纹）以后直接拒。"""
     import hashlib
-    from kernel import agents, gates, login_check
     d = kernel_gate.state_dir(k)
     bound = _bound(a)
     n = (a.get("item") or {}).get("number")
@@ -594,16 +591,15 @@ REMOTE_RETRY_SECONDS = 600
 def _remote_gate(k, a: dict, cand: Path) -> landing.Rejected | landing.Parked | None:
     """必跑的远程检查（ADR-0030）：过了（或没配）给 None，接着往下走；否则给这次 Run 的结局。
     没验证不算没过：批准照旧留着，过一会儿派活循环自己再试。"""
-    from kernel import candidate_checks as cc
     line = a["kernel_line"]
     if line.get("merged"):
         return None  # 已经合并了，只差换上：再查也拦不住什么
-    far = cc.run_required(k, a, cc.KERNEL_LINE, cand)
-    if far.kind == cc.FAILED:
-        return landing.Rejected(f"远程检查 {far.name} 没过：{far.why}。程序最后的输出：\n{cc.quoted(far.log[-900:])}")
+    far = candidate_checks.run_required(k, a, candidate_checks.KERNEL_LINE, cand)
+    if far.kind == candidate_checks.FAILED:
+        return landing.Rejected(f"远程检查 {far.name} 没过：{far.why}。程序最后的输出：\n{candidate_checks.quoted(far.log[-900:])}")
     if far.kind == "stopped":
         return landing.Parked(runs.Paused.stopped())
-    if far.kind == cc.UNVERIFIED:
+    if far.kind == candidate_checks.UNVERIFIED:
         line["remote_retry_at"] = time.time() + REMOTE_RETRY_SECONDS
         return landing.Parked(runs.Paused.waiting(f"候选 Kernel 已经批准，但没验证：远程检查 {far.name} 没有得出结果——{far.why}。"
                                                   "没有合并，批准照旧算数；过一会儿会自己再试"))

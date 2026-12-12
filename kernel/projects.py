@@ -23,7 +23,7 @@ import json
 import re
 import shlex
 
-from kernel import config, line_packages, project_tree, runs
+from kernel import config, desks, line_packages, project_queues, project_tree, runs
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -285,7 +285,6 @@ def _registered_in(raw: dict, name: str) -> None:
 
 def _still_in_sia(k, name: str) -> list[str]:
     """SIA 仓库里还没了结的这个项目的活：没结束的 Run、批准了还开着的单（查不到开没开的也算）。"""
-    from kernel import desks
     desk = desks.sia(k)
     doing = [a for a in k.runs.all() if a.get("kind") == KIND and a["project"]["name"] == name
              and not a.get("order") and runs.unfinished(a)]
@@ -342,7 +341,6 @@ def _local_repo(k, p: project_tree.Project) -> str:
 
 def status_line(k) -> str:
     """`sia status` 里的一行：登记了哪些项目；指向没登记项目的已批准工作项不派。没写 projects、也没有这种单就是空串。"""
-    from kernel import desks, project_queues
     reg, problem = registry(k.config.raw())
     blocked = []
     for n, rec in sorted(desks.sia(k).items.load().items(), key=lambda kv: int(kv[0])):

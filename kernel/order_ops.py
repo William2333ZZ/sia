@@ -7,7 +7,7 @@ the keeper and picking.
 
 from __future__ import annotations
 
-from kernel import desks, runs, workflow_host
+from kernel import desks, runs, triage, workflow_host
 from kernel.limits import ConfigError
 
 
@@ -232,7 +232,7 @@ def op_suggest_label(k, a, op):
         source = workflow_host.filed_by(k, desk.name).get(n) or desk.items.get(n).get("source")
         mine = source == a["id"]
         src = next((o for o in k.runs.all() if o["id"] == source), None)
-        from kernel import keeper, triage
+        from kernel import keeper
         landscape, open_items = workflow_host.triage_landscape(desk, source, n)
         touched = workflow_host.kernel_paths(note)
 

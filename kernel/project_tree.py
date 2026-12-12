@@ -19,7 +19,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import github_channel, launcher, publish, zone_copy
+from kernel import desks, github_channel, launcher, publish, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -134,7 +134,6 @@ class _PrivateRepo:
         self._chan, self._repo_name = chan, repo  # not "inner": desks strips Retrying through that name
 
     def must_be_private(self) -> None:
-        from kernel import desks
         try:
             private = self._chan.visibility()["private"]
         except (ConfigError, KeyError, ValueError) as e:

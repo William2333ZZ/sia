@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from kernel import ownership, runs, workflow_host, zone_copy
+from kernel import candidate_checks, ownership, project_tree, projects, runs, workflow_host, zone_copy
 
 
 REVIEW_COPY_DIR = "copy"
@@ -89,7 +89,6 @@ def op_review_copy(k, a, op):
 
 def _seen(k, a: dict, copy: Path) -> dict:
     """把关方将拿到的这一份的指纹。从内核手里的那份算，不回头看实现区：复制之后那边变没变都不相干。"""
-    from kernel import project_tree, projects
     seen = {"digest": impl_digest(a, copy), "executables": executables(copy)}
     if a.get("kind") == projects.KIND and a.get("phase", "work") == "work":
         seen["tree"] = project_tree.candidate_tree(k, a, copy)
@@ -102,7 +101,6 @@ PRECHECK_OUTPUT_CHARS = 4000
 def op_run_checks(k, a, op):
     """交审前让内核在沙箱里对实现区现在的样子跑一遍仓库自带的检查（和换上前的候选检查是同一条命令、
     同一个沙箱身份），把通过与否和截断的输出交给编排方案。实现区本身不动：内核在一份副本上跑。"""
-    from kernel import candidate_checks
     timeout, problem = candidate_checks.timeout_from(k.config.raw())
     if problem:
         raise workflow_host.OpError(problem)
@@ -121,7 +119,6 @@ def op_run_checks(k, a, op):
 
 def op_remote_check(k, a, op):
     """把实现区此刻的一份送到登记的另一台机器上验（ADR-0030）。智能体只能点名字，连哪台、跑什么都是内核配置里写死的。"""
-    from kernel import candidate_checks, project_tree, projects
     good, _ = candidate_checks.remote_checks(k.config.raw())
     check = good.get(op.get("check")) if isinstance(op.get("check"), str) else None
     if check is None:
@@ -194,7 +191,6 @@ def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
         shutil.rmtree(tmp)
     shutil.copytree(baseline_dir(k, a), tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"),
                     copy_function=copy_regular)
-    from kernel import project_tree, projects
     is_project = a.get("kind") == projects.KIND
     _commit_baseline(tmp, exact_names=is_project)
     _clear_except_git(tmp)
@@ -236,7 +232,6 @@ def _place_review_copy(k, a: dict) -> Path:
 
 def impl_digest(a: dict, root: Path) -> str:
     """这次 Run 的实现区指纹：取的范围和它的审查副本一样（项目 Run 只不算 .git、.sia，ADR-0025）。"""
-    from kernel import project_tree, projects
     return tree_digest(root, project_tree.is_own) if a.get("kind") == projects.KIND else tree_digest(root)
 
 

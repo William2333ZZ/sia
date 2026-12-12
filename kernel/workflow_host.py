@@ -33,9 +33,9 @@ import stat
 import sys
 from pathlib import Path
 
-from kernel import calls, decision, desks, github_channel, launcher, ownership, runs, sandbox_run
+from kernel import calls, decision, desks, github_channel, launcher, line_packages, ownership, runs, sandbox_run
 from kernel.limits import ConfigError
-from kernel.records import brief
+from kernel.records import STATUS_PLAIN, brief
 
 
 QUESTION_FILE = "question.md"  # 都在实例区域的 .sia/ 里
@@ -101,7 +101,7 @@ def orchestrator_input(a: dict) -> dict:
     if note:  # 合并冲突交回动手方（ADR-0016）：约定的字段不变，只在需求文字后面写明要解决什么
         request = f"{request}\n\n{note}"
         item = {**item, "body": f"{item['body']}\n\n{note}"} if item else None
-    from kernel import line_packages, project_flow
+    from kernel import project_flow
     out = {"mode": "work", "request": request, "item": item, "history": history}
     project = project_flow.orchestrator_field(None, a)
     if project is not None:  # 外部项目的 Run 才有这个键（形状见 ADR-0025 第 2 节）
@@ -118,7 +118,6 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
     c = runs.ctx(a)
     step = nxt.get("step")
     out = {"role": nxt["role"], "prompt": nxt["prompt"], "step": step if isinstance(step, str) else ""}
-    from kernel import line_packages
     station = nxt.get("station")
     if "line" in a and isinstance(station, str) and line_packages.NAME_RE.fullmatch(station):
         out["station"] = station  # 只用来记：这一步是 Line 的哪一站
@@ -133,7 +132,7 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
 def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
     """The orchestrator's next step for this Run, run in the sandbox from the code it is on: (step, "") or
     (None, why not): "stopped", "time_limit", or what went wrong."""
-    from kernel import line_packages, picking
+    from kernel import picking
     if a.get("kind") == picking.KIND:  # 选活 Run 的下一步由内核定，不问编排方案（ADR-0024）
         return picking.next_step(k, a)
     inst = calls.new_instance(k, a, launcher.ORCHESTRATOR)
@@ -358,7 +357,6 @@ def triage_landscape(desk: desks.Desk, source: str | None, exclude: int | None =
 
 def _runs_in_progress(k) -> str:
     """进行中的 Run（还没结束的）各在做哪张工作项：分诊 Agent 说它看不到这份清单。只取内核自己的记录。"""
-    from kernel.records import STATUS_PLAIN
     lines = ["进行中的 Run（还没结束的，内核记录）："]
     for o in [o for o in k.runs.all() if runs.unfinished(o)][:40]:
         item = desks.order_of(o)

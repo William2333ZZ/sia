@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel import kernels
+from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
 
 ENV = "SIA_SERVICE"  # set to "1" in the job: this serve was started by the service manager
 RESTART_SECONDS = 60
@@ -235,7 +236,6 @@ def _apply(run, steps: list[list[str]]) -> str:
 def command(k, action: str, run=_run, system: str | None = None, user_home: Path | None = None,
             environ=None) -> tuple[int, str]:
     """`sia service install|uninstall|status`. Returns (exit status, plain words)."""
-    from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
     system = system or sys.platform
     if system not in SYSTEMS:
         return EXIT_REFUSED, "常驻服务只支持 macOS（launchd）和 Linux（systemd 用户服务）。"

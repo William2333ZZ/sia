@@ -183,8 +183,7 @@ def _store_ref(k, repo: Path, ref: str) -> str:
 # ---------------------------------------------------------------- 切换
 
 def _running_runs(k) -> list[dict]:
-    from kernel.runs import pid_alive
-    return [a for a in k.runs.all() if runs.is_running(a) and pid_alive(a.get("supervisor_pid"))]
+    return [a for a in k.runs.all() if runs.is_running(a) and runs.pid_alive(a.get("supervisor_pid"))]
 
 
 def _dispatcher_alive(k) -> bool:

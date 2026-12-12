@@ -39,7 +39,9 @@ from pathlib import Path
 
 from kernel import (agents, claude_login, config, dispatch, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, workflow_host, order_ops, order_queue, plan_usage)
-from kernel import keeper, picking, resuming, runs, sandbox_run, survivors
+from kernel import (candidate_checks, keeper, line_packages, onboard, picking, projects, resuming, runs, sandbox_run,
+                    survivors, triage)
+from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
 
@@ -140,7 +142,6 @@ class Kernel:
         except limits.ConfigError:
             parallel = 1  # 配置有问题时照旧走下面，由它用大白话拒绝
         if parallel > 1:
-            from kernel import parallel as pool
             return pool.serve(self, until_idle)
         return dispatch.serve(self)
 
@@ -175,7 +176,6 @@ class Kernel:
 
     def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str) -> tuple[int, str]:
         """决定方的 `sia project add <名字> <所有者/仓库> --check "<命令>"` / `sia project list`（ADR-0025）。"""
-        from kernel import projects
         if action == "list":
             return runs.EXIT_OK, projects.list_text(self)
         if action == "queue":
@@ -200,12 +200,10 @@ class Kernel:
 
     def onboard(self, target: str | None, **how) -> tuple[int, str]:
         """决定方的 `sia project onboard <所有者/仓库 或 目录>`：一条命令把一个项目接上 SIA（kernel/onboard.py）。"""
-        from kernel import onboard
         return onboard.command(self, target, **how)
 
     def line(self, action: str, name: str | None) -> tuple[int, str]:
         """决定方的 `sia line install <目录> / list / back <名字>`（ADR-0030）。"""
-        from kernel import line_packages, projects
         if action == "list":
             return runs.EXIT_OK, projects.lines_text(self)
         if not name:
@@ -215,7 +213,6 @@ class Kernel:
 
     def order(self, action: str, project: str | None, title: str, body_file: str | None) -> tuple[int, str]:
         """决定方的 `sia order add / list`：本地队列（github.kind 是 local）开单、看单。开出来的没有批准（ADR-0030）。"""
-        from kernel import projects
         raw = self.config.raw()
         if (raw.get("github") or {}).get("kind") != "local":
             return runs.EXIT_REFUSED, "这个 SIA 的单在 GitHub 上，请去那里开、去那里看；`sia order` 只给本地队列用。"
@@ -261,7 +258,6 @@ class Kernel:
         """决定方的 `sia overrule <编号> "原因"`：改判分诊 Agent 直接定了的一件（ADR-0022）。
         编号是分诊记录的；项目自己队列的单也可以写 console#3，指它最近直接定了、还没改判的那一件。
         它批准的：撤下批准、去掉 ready-for-agent；它不批的：批准并锁定。都在单上留言。"""
-        from kernel import triage
         text = (text or "").strip()
         try:
             dm = workflow_host.decision_maker(self)
@@ -357,12 +353,10 @@ class Kernel:
                 self.lock()
             except runs.Refused:
                 if cfg.parallel_attempts > 1:  # SIA 正在运行（常驻 serve）：交给它的派活进程续做
-                    from kernel import parallel as pool
                     return pool.request_resume(self, number)
                 raise
             self.runs.recover()
             if cfg.parallel_attempts > 1:
-                from kernel import parallel as pool
                 return pool.resume(self, cfg, number)
             a = self.runs.pending(number)
 
@@ -462,7 +456,6 @@ class Kernel:
     def status(self) -> tuple[int, str]:
         self.runs.recover()
         attempts = self.runs.all()
-        from kernel import candidate_checks, projects, triage
         queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
                                       triage.status_line(self), resuming.status_line(self),
                                       keeper.status_line(self)) if x)
@@ -541,7 +534,6 @@ class Kernel:
             state, src = order_queue.source_state(self, int(n), item, filed)
             (held if state == "waiting" else queued).append((int(n), src))
         line = f"工位：{busy} 个在忙，共 {parallel} 个。"
-        from kernel import projects
         try:
             line += seats.status_line(agents.from_config(cfg.agent), projects.registry(self.config.raw())[0])
         except limits.ConfigError:

@@ -50,16 +50,14 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
     k = Kernel(Path(home))
     k.worker = True
     if not seats.claim(k, attempt_id):
-        from kernel.runs import EXIT_PAUSED
-        return EXIT_PAUSED  # 已经另起了一个总控：什么都不动
+        return runs.EXIT_PAUSED  # 已经另起了一个总控：什么都不动
     k.config.follow_last_good = True
     cfg, adapter = k.config.startable(k)
     a = k.runs.get(attempt_id)
     k.record.event("worker_code", attempt_id, kernel=a.get("kernel"), code=str(REPO))
-    from kernel.runs import EXIT_PAUSED
     # 派活的进程读到的状态可能已经过时（例如这期间被放弃、被叫停）：以此刻的为准。
     if (action == "start" and not runs.is_running(a)) or (action == "resume" and not runs.is_pending(a)):
-        return EXIT_PAUSED
+        return runs.EXIT_PAUSED
     if action == "resume":
         k.runs.resumed(a)
     code, text = landing.drive(k, a, cfg, adapter)

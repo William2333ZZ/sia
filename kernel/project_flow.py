@@ -16,7 +16,8 @@ import stat
 import tempfile
 from pathlib import Path
 
-from kernel import agents, landing, line_packages, project_tree, projects, publish, runs, step, zone_copy
+from kernel import (agents, candidate_checks, desks, kernel_flow, landing, line_packages, project_tree, projects,
+                    publish, review_copy, runs, step, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -28,7 +29,6 @@ FAKE_PROGRAMS = ("fake", "fake-codex", "fake-opencode")
 
 def claims(k, a: dict) -> bool:
     """Is this new Run a project's (landing.start asks)? Its work item names the project it was locked for."""
-    from kernel import desks
     return projects.target_of(desks.order_of(a)) is not None
 
 
@@ -36,7 +36,6 @@ def prepare(k, a: dict, cfg) -> None:
     """项目认下的新 Run（claims），在 SIA 的全新副本之后、在派活循环里跑：只查登记、记下这次 Run 属于哪个项目，
     不联网、不碰项目仓库。取仓库、检出到实现区都在这次 Run 自己的总控进程里做（advance）。
     这里出任何错都只记成这次 Run 被拒，不往外抛。"""
-    from kernel import desks, kernel_flow
     item = desks.order_of(a)
     name = projects.target_of(item)
     a["kind"] = projects.KIND
@@ -116,7 +115,6 @@ def _around(k, a: dict, go) -> tuple[int, str]:
 
 def advance(k, a: dict, cfg, team, turn: contextlib.ExitStack) -> landing.Outcome:
     """Carry a project Run on from its phase (kernel/landing.py drives it and settles the outcome)."""
-    from kernel import desks
     refused = a.get("project_refused")
     if a.get("order") and refused == desks.old_kernel_mark(a):
         refused = ""  # 这一句是写给旧 Kernel 看的
@@ -253,7 +251,6 @@ MAX_MOVES = 3  # 检查期间目标分支又动了：最多重合几次，再动
 def _land(k, a: dict, cfg) -> landing.Outcome:
     """拿着这个项目的锁：对着目标分支现在的头合并（动过就三方合并、重查形状）、跑检查、推之前再看一眼分支头、
     推分支、开 PR、合并。"""
-    from kernel import desks
     p = project_tree.project(a)
     pr = a["project"]
     repo = project_tree.mirror(k, p)
@@ -302,14 +299,13 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             kind, failure = _checks(k, a, cfg, Path(tmp) / "final", ran)
             what = f"登记的检查（`{p.check_text}`）"
             if kind == "finished" and not failure and not k.stop_requested():
-                from kernel import candidate_checks as cc
-                far = cc.run_required(k, a, p.name, Path(tmp) / "final")
+                far = candidate_checks.run_required(k, a, p.name, Path(tmp) / "final")
                 if far.kind == "stopped":
                     kind = "stopped"
-                elif far.kind == cc.UNVERIFIED:
+                elif far.kind == candidate_checks.UNVERIFIED:
                     return landing.Parked(runs.Paused.stopped(f"没验证：远程检查 {far.name} 没有得出结果——{far.why}。这一项必须查过才合并；"
                                                               "好了之后 `sia resume` 接着交付"))
-                elif far.kind == cc.FAILED:
+                elif far.kind == candidate_checks.FAILED:
                     what, failure = f"远程检查 {far.name}", f"远程检查 {far.name} 没过：{far.why}"
                     ran.update(code=1, output=far.log)
                 else:
@@ -376,7 +372,6 @@ def _quoted(text: str) -> str:
 def _checks(k, a: dict, cfg, tree: Path, keep: dict | None = None) -> tuple[str, str]:
     """在沙箱里对要合进去的那棵树跑登记的检查命令。和 SIA 自改的候选检查同一个做法（version_flow._verify）。"""
     import time
-    from kernel import candidate_checks, workflow_host
     timeout, problem = candidate_checks.timeout_from(k.config.raw())
     if problem:
         return "finished", problem
@@ -398,14 +393,12 @@ def _checks(k, a: dict, cfg, tree: Path, keep: dict | None = None) -> tuple[str,
 
 
 def _title(a: dict) -> str:
-    from kernel import desks
     item = desks.order_of(a) or {}
     title = a.get("pr_title") or (f"{item.get('title', '')}" if item else a["request"])
     return brief(f"SIA：{title}（{a['id']}）", 120)
 
 
 def _body(k, a: dict, p: project_tree.Project) -> str:
-    from kernel import desks
     item = desks.order_of(a) or {}
     sia_repo = (a.get("order") or k.config.raw().get("github") or {}).get("repo")
     ref = f"{sia_repo}#{item['number']}" if sia_repo and item else (f"#{item['number']}（SIA 的工作项）" if item else "没有")
@@ -460,7 +453,6 @@ def _fill(impl: Path, src: Path) -> None:
 
 
 def _copy_regular(src, dst) -> None:
-    from kernel import review_copy
     review_copy.copy_regular(src, dst)  # 管道、套接字之类跳过
 
 
@@ -469,7 +461,6 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
     """交回动手方：新现场的实现区先放成新的起点（new_base）、记作基线，再换成要交回的内容——
     content_tree（合出来的树，可能带冲突标记）或 content_dir（动手方交出的实现区原样，连同 node_modules 之类）。
     干活一段从头再走；审查副本里是这次 Run 相对新起点的全部改动。"""
-    from kernel import review_copy
     p = project_tree.project(a)
     repo = project_tree.mirror(k, p)
     rounds = a.get("merge_rounds", 0) + 1

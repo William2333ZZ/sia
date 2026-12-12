@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from kernel import filelock
+from kernel import desks, filelock
 from kernel.records import COST_BASIS
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
@@ -290,7 +290,6 @@ class RunStore:
     def create(self, request: str, item: dict | None = None) -> dict:
         """A new Run record, numbered and its start recorded; not saved yet (landing.start prepares its workspace, then
         saves it). Called by one process only, so numbers do not repeat."""
-        from kernel import desks
         number = len(self.all()) + 1
         attempt_id = f"a-{number:04d}"
         a = {"id": attempt_id, "number": number, "request": request, "status": "running",

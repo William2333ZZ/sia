@@ -17,7 +17,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import filelock
+from kernel import filelock, plan_usage
 
 STATUS_PLAIN = {
     "running": "正在进行",
@@ -141,14 +141,12 @@ def _tokens(c: dict) -> dict | None:
         return c["tokens"]
     u = c.get("usage")
     if u:
-        from kernel import plan_usage
         return plan_usage.codex_tokens(u)
     return None
 
 
 def program_usage(a: dict) -> dict[str, tuple[int, float, dict]]:
     """{程序: (调用次数, 用时秒数, 词元数)}；早于 #95 的调用没有记程序，按 Claude Code 算。"""
-    from kernel import plan_usage
     out: dict[str, tuple[int, float, dict]] = {}
     for c in a["calls"]:
         p = c.get("program") or "claude-code"
@@ -159,7 +157,6 @@ def program_usage(a: dict) -> dict[str, tuple[int, float, dict]]:
 
 def _quota_span(a: dict, program: str) -> str:
     """这次尝试里这一家的套餐额度从多少到多少（第一次调用前 → 最后一次调用后，各窗口）。"""
-    from kernel import plan_usage
     calls = [c for c in a["calls"] if plan_usage.program_of(c.get("program") or "claude-code") == program
              and (c.get("quota") or {}).get("after")]
     if not calls:
@@ -178,7 +175,6 @@ def _quota_span(a: dict, program: str) -> str:
 
 def usage_lines(a: dict) -> list[str]:
     """给人看的用量（#38）：按套餐说——调用了几次、用时、词元、额度用了多少。不说美元。"""
-    from kernel import plan_usage
     lines = []
     for p, (n, secs, tokens) in usage_by_family(a).items():
         text = f"{plan_usage.PLAIN.get(p, p)}：调用 {n} 次、用时 {duration(secs)}"
@@ -191,7 +187,6 @@ def usage_lines(a: dict) -> list[str]:
 
 def usage_by_family(a: dict) -> dict[str, tuple[int, float, dict]]:
     """按两家（Claude / Codex）合起来：假智能体算它模仿的那一家。"""
-    from kernel import plan_usage
     out: dict[str, tuple[int, float, dict]] = {}
     for p, (n, secs, tokens) in program_usage(a).items():
         fam = plan_usage.program_of(p)
@@ -201,7 +196,7 @@ def usage_by_family(a: dict) -> dict[str, tuple[int, float, dict]]:
 
 
 def attempt_text(a: dict) -> str:
-    from kernel import plan_usage, runs
+    from kernel import runs
     lines = [f"## 第 {a['number']} 次尝试（{a['id']}）",
              f"- 要做的改进：{a['request']}",
              *([f"- 属于外部项目：{a['project']['name']}" + (f"（{a['project']['repo']}）" if a['project'].get('repo') else "")]

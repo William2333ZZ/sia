@@ -64,7 +64,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from kernel import (agents, desks, filelock, gates, kernel_flow, launcher, order_drafts, order_ops, picking,
+from kernel import (agents, desks, filelock, gates, kernel_flow, kernels, launcher, order_drafts, order_ops, picking,
                     plan_usage, projects, resuming, runs, sandbox_run, workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
@@ -596,7 +596,6 @@ class Watch:
 
 
 def kernels_draining(k) -> bool:
-    from kernel import kernels
     return kernels.draining(k)
 
 
@@ -610,7 +609,6 @@ def _crashed(k, running: dict, why: str = GONE, stopped: bool = False) -> None:
 
 def round_main(home: str, round_id: str, given: str = "{}") -> int:
     """跑一轮：递材料 → 起实例 → 读提议 → 逐条核对、执行或只记。出什么错都收在这里，按跑坏记一条。"""
-    from kernel import runs
     from kernel.supervisor import Kernel
 
     class RoundRuns(runs.RunStore):
