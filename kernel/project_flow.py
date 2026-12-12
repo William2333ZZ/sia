@@ -242,7 +242,7 @@ def _after_review(k, a: dict) -> landing.Outcome | None:
 
 
 def _reviewed(a: dict, tree: str) -> bool:
-    """tree 是不是把关方最后一次拿到的那一份。换 Kernel 之前做的审查副本没记这一项，只靠 workflow_host.done_gate 的指纹。"""
+    """tree 是不是把关方最后一次拿到的那一份。换 Kernel 之前做的审查副本没记这一项，只靠 review_copy.done_gate 的指纹。"""
     copies = [h["data"] for h in a["history"] if h.get("kernel") == "review_copy" and h.get("ok")]
     return bool(copies) and copies[-1].get("tree", tree) == tree
 
@@ -460,8 +460,8 @@ def _fill(impl: Path, src: Path) -> None:
 
 
 def _copy_regular(src, dst) -> None:
-    from kernel import workflow_host
-    workflow_host._copy_regular(src, dst)  # 管道、套接字之类跳过
+    from kernel import review_copy
+    review_copy._copy_regular(src, dst)  # 管道、套接字之类跳过
 
 
 def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | None = None,
@@ -469,7 +469,7 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
     """交回动手方：新现场的实现区先放成新的起点（new_base）、记作基线，再换成要交回的内容——
     content_tree（合出来的树，可能带冲突标记）或 content_dir（动手方交出的实现区原样，连同 node_modules 之类）。
     干活一段从头再走；审查副本里是这次 Run 相对新起点的全部改动。"""
-    from kernel import workflow_host
+    from kernel import review_copy
     p = project_tree._project(a)
     repo = project_tree._mirror(k, p)
     rounds = a.get("merge_rounds", 0) + 1
@@ -478,11 +478,11 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
     b["project"] = {key: v for key, v in a["project"].items() if key != "candidate_tree"} | {"base_commit": new_base}
     b.update(merge_rounds=rounds, phase="work", workspace=str(ws), history=[], merge_note=note)
     shutil.rmtree(ws, ignore_errors=True)  # 上一回交回到一半死掉留下的：连同它的基线，从头再来
-    shutil.rmtree(workflow_host._baseline_dir(k, b), ignore_errors=True)
+    shutil.rmtree(review_copy._baseline_dir(k, b), ignore_errors=True)
     project_tree.export(repo, project_tree._tree_of(repo, new_base), ws / "impl")
     (ws / "review").mkdir(parents=True)
     line_packages.put_line(k, b, ws)
-    workflow_host.ensure_workspace(k, b)
+    review_copy.ensure_workspace(k, b)
     if content_dir is not None:
         _fill(ws / "impl", content_dir)
     elif content_tree is not None:

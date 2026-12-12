@@ -31,7 +31,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from kernel import agents, calls, decision, launcher, limits, runs, supervisor, workflow_host  # noqa: E402
+from kernel import agents, calls, decision, desks, launcher, limits, ops, order_queue, runs, supervisor, workflow_host  # noqa: E402
 from kernel.github_channel import FakeGitHub, GhGitHub  # noqa: E402
 from kernel.records import Record  # noqa: E402
 from tests.test_orchestration import Home, implementer_ok  # noqa: E402
@@ -197,11 +197,11 @@ class KernelOpsRecoverWithoutRedoing(unittest.TestCase):
         op = {"op": "submit_tickets", "parent": 7, "tickets": [
             {"key": "a", "title": "第一张", "body": "做 a"},
             {"key": "b", "title": "第二张", "body": "做 b", "blocked_by": ["a"]}]}
-        first = workflow_host.kernel_op(self.k, a, op)
+        first = ops.perform(self.k, a, op)
         self.assertFalse(first["ok"])
         self.assertIn("GitHub 暂时连不上", first["output"])
         self.assertGreater(self.k.saved, 0)  # 建好的第一张一建好就存下了
-        again = workflow_host.kernel_op(self.k, a, op)
+        again = ops.perform(self.k, a, op)
         self.assertTrue(again["ok"], again["output"])
         self.assertEqual(sorted(i["title"] for i in self.gh.list_issues()), ["第一张", "第二张"])
         self.assertEqual(again["data"]["issues"]["b"], 2)
@@ -209,7 +209,7 @@ class KernelOpsRecoverWithoutRedoing(unittest.TestCase):
 
     def test_check_phase_never_touches_github_or_the_decision_maker(self):
         a = {"id": "a-0001", "phase": "check", "check": {"history": []}}
-        out = workflow_host.kernel_op(self.k, a, {"op": "file_issue", "title": "t", "body": "b"})
+        out = ops.perform(self.k, a, {"op": "file_issue", "title": "t", "body": "b"})
         self.assertFalse(out["ok"])
         self.assertIn("防砖化检查期间", out["output"])
         self.assertEqual(self.gh.list_issues(), [])
@@ -221,11 +221,11 @@ class KernelOpsRecoverWithoutRedoing(unittest.TestCase):
     def test_a_github_failure_while_settling_is_reported_plainly(self):
         n = self.gh.create_issue("x", "y")
         self.gh.close = lambda *a, **kw: (_ for _ in ()).throw(limits.ConfigError("GitHub 暂时连不上"))
-        workflow_host.Items(self.k.kernel_dir).set_approved(n, True)
+        desks.Items(self.k.kernel_dir).set_approved(n, True)
         a = {"id": "a-0001", "status": "succeeded", "reason": "做完了", "item": {"number": n}}
-        text = workflow_host.settle_item(self.k, a, "")
+        text = order_queue.settle_item(self.k, a, "")
         self.assertIn("没能关掉", text)
-        self.assertFalse(workflow_host.Items(self.k.kernel_dir).get(n).get("approved"))
+        self.assertFalse(desks.Items(self.k.kernel_dir).get(n).get("approved"))
 
 
 # ====================================================================== 记录与小修

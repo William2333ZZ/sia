@@ -82,14 +82,14 @@ def _kernel_visible(kernel, a: dict) -> dict[str, str]:
     它就是开工时放进去的；基线也没有的，用这次 Run 开工时的那份内核（#88 记了的话），再不行才用当前这份。"""
     if isinstance(a.get("kernel_visible"), dict):
         return a["kernel_visible"]
-    from kernel import kernels, workflow_host
-    base = workflow_host._baseline_dir(kernel, a)
+    from kernel import kernels, review_copy
+    base = review_copy._baseline_dir(kernel, a)
     return ownership.visible_of(base if base.is_dir() else kernels.code_root(kernel, a))
 
 
 def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
     """Carry one of SIA's own Runs on from its phase (kernel/landing.py drives it and settles the outcome)."""
-    from kernel import workflow_host
+    from kernel import review_copy
     if a.get("phase", "work") == "work":
         ended = landing.work(kernel, a, cfg, team)
         if not runs.is_pending(a) and not runs.is_succeeded(a) and a.get("published"):
@@ -104,7 +104,7 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
             candidate = st.stage(a["id"], ws / "impl")
         except versions.NotPlain as e:
             return landing.Rejected(str(e))
-        unseen = workflow_host.done_gate(kernel, a, candidate)  # 要装的是这一份，不是实现区：再对一次
+        unseen = review_copy.done_gate(kernel, a, candidate)  # 要装的是这一份，不是实现区：再对一次
         if unseen:
             shutil.rmtree(candidate.parent, ignore_errors=True)
             return landing.Rejected(unseen.rstrip("。"))
@@ -437,7 +437,7 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind:
     """交回动手方：在新的运行版本上开一块新现场，放进 merged（这次尝试的改动合到新版本上的样子，
     可能含冲突标记），干活一段从头再走一遍（动手方解决，把关方审过）。基线是新的运行版本，
     所以审查副本里是这次尝试的全部改动。"""
-    from kernel import workflow_host
+    from kernel import review_copy
     rounds = hand_backs(a) + 1
     publish.note(kernel, a, f"交回动手方重做（第 {rounds} 次）。内核交给动手方的说明：\n\n{note}")
     ws = Path(a["workspace"]).parent / f"{a['id']}-merge{rounds}"
@@ -452,7 +452,7 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind:
     a.update(phase="work", base_version=current, code_dir=str(st.tree(current) / "sia"), workspace=str(ws),
              history=[], merge_note=note)
     kernel.runs.save(a)
-    workflow_host.ensure_workspace(kernel, a)  # 基线：新的运行版本
+    review_copy.ensure_workspace(kernel, a)  # 基线：新的运行版本
     base_files, merged_files = merge.files(st.tree(current)), merge.files(merged)
     for rel in merge.changed(base_files, merged_files):
         target = ws / "impl" / rel

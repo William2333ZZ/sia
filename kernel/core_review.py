@@ -30,16 +30,44 @@ HOLDS, BROKEN, UNSURE = "防得住", "防不住", "说不准"
 # 现有检查在复审之前由 Kernel 在外层沙箱里跑：旧 Kernel 上过的项在候选上没过，直接拒，不进复审。
 CHECKLIST = {
     "kernel/workflow_host.py": {
-        "prevents": "没批准、没锁定的工作项开不了工；实例不能自己审自己；编排方案只能经规定的字段和内核操作影响内核；"
-                    "把关方看到的审查副本就是要换上的那一份；这里运行的 git 命令不读用户和仓库的配置、不跑钩子。",
-        "asks": ("开工前核对批准和锁定的地方（Items、approve_and_lock、lock_problem、take_next）还在、条件没有变松吗？",
+        "prevents": "没批准、没锁定的工作项开不了工；实例不能自己审自己；编排方案只能经规定的字段和内核操作影响内核。",
+        "asks": ("开工前的核对（check_before_call 问 desks.lock_problem）还在、条件没有变松吗？",
                  "技能分工表（SKILL_ROLES、check_before_call）仍然不许动手方做把关方的事吗？",
-                 "审查副本和基线提交（build_review_copy、_commit_baseline、_git、_GIT_ENV）仍然是从实现区原样建的、"
-                 "git 仍然不读外面的配置、不跑钩子吗？",
+                 "编排方案的输出（sanitize_next、after_call）仍然只取规定的字段吗？",
                  "有没有新增的写文件、起进程、联网，或者在导入时就运行的语句？",
-                 "读内核配置的地方（_raw_config）变了吗？Kernel Line 开没开、核心档开没开、谁批准都从这里读。",
-                 "把关方看到的那一份，和之后被存、被换上、被推出去的那一份，是不是逐字节同一份（中间有没有再抄一次、再读一次实现区）？",),
-        "tests": ("tests.test_review_copy_ignored", "tests.test_one_run_per_item"),
+                 "读内核配置的地方（k.config.raw()）变了吗？Kernel Line 开没开、核心档开没开、谁批准都从内核配置读。",),
+        "tests": ("tests.test_orchestration", "tests.test_one_run_per_item"),
+    },
+    "kernel/review_copy.py": {
+        "prevents": "把关方看到的审查副本就是要换上的那一份；这里运行的 git 命令不读用户和仓库的配置、不跑钩子。",
+        "asks": ("审查副本和基线提交（build_review_copy、_commit_baseline、_git、_GIT_ENV）仍然是从实现区原样建的、"
+                 "git 仍然不读外面的配置、不跑钩子吗？",
+                 "把关方看到的那一份，和之后被存、被换上、被推出去的那一份，是不是逐字节同一份（中间有没有再抄一次、再读一次实现区）？",
+                 "完成的底线（done_gate、tree_digest、impl_digest）还核对把关方审过的那一份吗？",
+                 "有没有新增的写文件、起进程、联网，或者在导入时就运行的语句？",),
+        "tests": ("tests.test_review_copy_ignored", "tests.test_git_home", "tests.test_stage_links",
+                  "tests.test_reviewed_is_installed"),
+    },
+    "kernel/order_ops.py": {
+        "prevents": "工作项只有经决定方（或它授权的看护、分诊 Agent）批准才锁定，锁定的就是批准的人看到的那一份；"
+                    "编排方案经内核操作只能写规格、任务单、修改、提单、建议标签、开 PR 这几样。",
+        "asks": ("approve_and_lock 的核对（能不能写、指纹、项目标签）变松了吗？有没有一种操作能不经决定方批准就锁定工作项？",
+                 "有副作用的部分（建单、留言）仍然只做一次（workflow_host._once）吗？",
+                 "有没有新增的写文件、起进程、联网？",),
+        "tests": ("tests.test_approval_notes", "tests.test_queues", "tests.test_projects"),
+    },
+    "kernel/order_queue.py": {
+        "prevents": "派活只派批准并锁定过、来源允许的工作项；没做成的撤下批准、加 sia-failed，不自动重派。",
+        "asks": ("take_next 仍然只挑批准并锁定的单吗？来源的状态（source_holds）还被看吗？",
+                 "settle_item 收尾的写法变了吗？没做成的还撤下批准吗？",),
+        "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules"),
+    },
+    "kernel/ops.py": {
+        "prevents": "编排方案只能经 OPS 表里的内核操作影响内核；防砖化检查期间只能准备审查副本；"
+                    "要等决定方时这一步原样记下，续做时不重复已经做成的部分。",
+        "asks": ("OPS 表里多了操作吗？检查期间也能用的（in_check）多了吗？",
+                 "perform 的记账（op_memo、pending_op、kernel_op 事件）变了吗？出错的操作还是记成没执行吗？",),
+        "tests": ("tests.test_orchestration", "tests.test_landing_rules", "tests.test_picking"),
     },
     "kernel/triage.py": {
         "prevents": "分诊 Agent 只在配置打开的档位上替人答待办；五类事（内核变更、放宽上限或权限、凭据、对外发布、删数据）"
@@ -110,9 +138,12 @@ CHECKLIST = {
         "tests": ("tests.test_own_commands",),
     },
     "kernel/desks.py": {
-        "prevents": "一张单的编号只在它自己的仓库里有效；批准与锁定的记录不会串到别的仓库的同号单上。",
-        "asks": ("按编号取单的地方仍然都先经过桌子吗？批准记录的位置和格式变了没有？",),
-        "tests": ("tests.test_desks",),
+        "prevents": "一张单的编号只在它自己的仓库里有效；批准与锁定的记录不会串到别的仓库的同号单上；"
+                    "没批准、没锁定的工作项开不了工；GitHub 上没做成的收尾记进待补做清单、之后补做。",
+        "asks": ("按编号取单的地方仍然都先经过桌子吗？批准记录的位置和格式变了没有？",
+                 "开工前核对批准和锁定的地方（Items、lock_problem）还在、条件没有变松吗？",
+                 "待补做清单（todo_add、catch_up）只补记下的那几种写操作吗？",),
+        "tests": ("tests.test_desks", "tests.test_one_run_per_item"),
     },
     "kernel/project_queues.py": {
         "prevents": "项目仓库出毛病只停那个项目，不拖住 SIA 派活；项目队列里只有批准过的单会被取走。",

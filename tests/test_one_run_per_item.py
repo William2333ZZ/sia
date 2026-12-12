@@ -20,10 +20,10 @@ class OneRunPerItem(Case):
 
     def started_for(self, n: int, status: str, phase: str) -> dict:
         """像旧内核留下的那样：一次做 #n 的 Run，停在给定的状态和阶段。"""
-        from kernel import landing, workflow_host
+        from kernel import landing, order_queue, workflow_host
         k = self.kernel()
         cfg, _ = k.config.startable(k)
-        item = workflow_host.next_item(k, workflow_host.channel(k))
+        item = order_queue.next_item(k, workflow_host.channel(k))
         self.assertEqual(item["number"], n)
         a = landing.start(k, f"#{n} {item['title']}", cfg, item)
         a.update(status=status, phase=phase)
@@ -43,7 +43,7 @@ class OneRunPerItem(Case):
                 self.assertFalse(self.home.events("work_picked"))
 
     def test_a_duplicate_that_slipped_through_is_closed_before_it_calls_anyone(self):
-        from kernel import landing, step, workflow_host
+        from kernel import desks, landing, step
         self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"})}, parallel=2)
         n = self.approve(1)[0]
         first = self.started_for(n, "succeeded", "landing")
@@ -57,7 +57,7 @@ class OneRunPerItem(Case):
         self.assertIn(f"第 {first['number']} 次", dup["reason"])
         self.assertEqual([c for c in dup["calls"]], [])
         # 收掉重复的不碰这张工作项：批准还在，没有 sia-failed。
-        self.assertTrue(workflow_host.Items(k.kernel_dir).get(n)["approved"])
+        self.assertTrue(desks.Items(k.kernel_dir).get(n)["approved"])
         self.assertNotIn("sia-failed", self.home.gh.get_issue(n)["labels"])
 
 

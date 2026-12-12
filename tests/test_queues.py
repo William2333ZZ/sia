@@ -505,13 +505,13 @@ class MovingOver(Case):
         self.assertEqual([(e["op"], e["ok"]) for e in ops], [("file_issue", True), ("suggest_label", False)])
 
     def test_a_followup_filed_before_is_not_asked_about(self):
-        from kernel import workflow_host
+        from kernel import order_ops, workflow_host
         self.own({})
         n = self.home.gh.create_issue("后续", "…", labels=("project:front",))
         k = Kernel(self.home.path)
         with mock.patch.object(workflow_host, "decision_maker", side_effect=AssertionError("问了决定方")):
             with self.assertRaisesRegex(workflow_host.OpError, "someone/sia-front"):
-                workflow_host._op_suggest_label(k, {"id": "a-0001", "op_memo": {"done": {}}},
+                order_ops._op_suggest_label(k, {"id": "a-0001", "op_memo": {"done": {}}},
                                                 {"issue": n, "label": "ready-for-agent"})
         self.assertEqual(self.home.gh.get_issue(n)["comments"], [])
 

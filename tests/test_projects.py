@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from kernel import config, project_flow, project_tree, projects, runs, workflow_host
+from kernel import config, desks, order_ops, project_flow, project_tree, projects, review_copy, runs, workflow_host
 from kernel.github_channel import FakeGitHub
 from tests.test_parallel import Case as ParallelCase, impl_writes
 
@@ -454,16 +454,16 @@ class GitLayer(unittest.TestCase):
         impl.mkdir()
         k = KernelStub(self.d / "kernel")
         a = {"id": "a-0001", "kind": "project", "workspace": str(ws), "item": None, "request": "x", "history": []}
-        workflow_host.ensure_workspace(k, a)
-        before = workflow_host.impl_digest(a, impl)
+        review_copy.ensure_workspace(k, a)
+        before = review_copy.impl_digest(a, impl)
         for rel in ("a.txt", "__pycache__/m.pyc", "x.pyc", "d/.DS_Store", "fake-calls.jsonl", "d/.sia/n", "d/.GIT/c"):
             (impl / rel).parent.mkdir(parents=True, exist_ok=True)
             (impl / rel).write_text("x")
             if "/.sia/" not in rel and "/.GIT/" not in rel:
-                after = workflow_host.impl_digest(a, impl)
+                after = review_copy.impl_digest(a, impl)
                 self.assertNotEqual(after, before, f"{rel} 变了，指纹要跟着变")
                 before = after
-        copy = workflow_host.build_review_copy(k, a)
+        copy = review_copy.build_review_copy(k, a)
         pushed = set(self.ls(project_tree.stage(self.repo, impl)))
         self.assertEqual(pushed, {"a.txt", "__pycache__/m.pyc", "x.pyc", "d/.DS_Store", "fake-calls.jsonl"})
         self.assertEqual({p for p in pushed if not (copy / p).is_file()}, set())
@@ -480,11 +480,11 @@ class GitLayer(unittest.TestCase):
         base = project_tree.stage(self.repo, impl)
         k = KernelStub(self.d / "kernel")
         a = {"id": "a-0001", "kind": "project", "workspace": str(ws), "item": None, "request": "x", "history": []}
-        workflow_host.ensure_workspace(k, a)
+        review_copy.ensure_workspace(k, a)
         for old, new in (("Makefile", "makefile"), ("Dir", "dir"), (nfc, nfd)):
             os.rename(impl / old, impl / "tmp")
             os.rename(impl / "tmp", impl / new)
-        copy = workflow_host.build_review_copy(k, a)
+        copy = review_copy.build_review_copy(k, a)
         seen = git(copy, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--no-commit-id", "HEAD")
         pushed = project_tree._changed(self.repo, base, project_tree.stage(self.repo, impl, base))
         self.assertEqual(pushed, {"Makefile", "makefile", "Dir/x", "dir/x", nfc, nfd})
@@ -577,7 +577,7 @@ class GitLayer(unittest.TestCase):
         self.assertEqual((ws / "impl" / "mine.txt").read_text(), "动手方的")
         self.assertEqual((k.saved["phase"], k.saved["merge_rounds"], k.saved["history"]), ("work", 1, []))
         self.assertTrue((ws / "impl" / ".git").is_dir())
-        self.assertFalse((workflow_host._baseline_dir(k, a) / "mine.txt").exists())
+        self.assertFalse((review_copy._baseline_dir(k, a) / "mine.txt").exists())
 
 
 class KernelStub:
@@ -670,9 +670,9 @@ class Gates(unittest.TestCase):
 
         def make(a: dict) -> list[int]:
             a.update(id="a-0001", workspace="/x", history=[], op_memo={"done": {}, "seq": 0}, item=None, request="x")
-            return [workflow_host._op_file_issue(k, a, {"title": "后续", "body": "x"})[1]["issue"],
-                    workflow_host._op_submit_spec(k, a, {"spec": {"title": "规格", "body": "x"}})[1]["issue"],
-                    *workflow_host._op_submit_tickets(k, a, {"parent": 1, "tickets": [
+            return [order_ops._op_file_issue(k, a, {"title": "后续", "body": "x"})[1]["issue"],
+                    order_ops._op_submit_spec(k, a, {"spec": {"title": "规格", "body": "x"}})[1]["issue"],
+                    *order_ops._op_submit_tickets(k, a, {"parent": 1, "tickets": [
                         {"key": "t", "title": "子单", "body": "x"}]})[1]["issues"].values()]
 
         with mock.patch.object(workflow_host, "channel", return_value=gh), \
@@ -680,7 +680,7 @@ class Gates(unittest.TestCase):
                 mock.patch.object(workflow_host, "_trace", return_value=None), mock.patch.object(workflow_host, "_key", return_value="k"):
             mine = make({"kind": "project", "project": {"name": "front"}})
             sia = make({})
-        items = workflow_host.Items(self.d).load()
+        items = desks.Items(self.d).load()
         for n in mine:
             self.assertIn("project:front", gh.get_issue(n)["labels"])
         for n in sia:

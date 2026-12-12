@@ -14,7 +14,8 @@
   输出  {"next": {"role": "implementer"|"reviewer", "prompt": "...", "step": "..."}}
      或 {"kernel": {"op": ..., ...}}（内核操作：审查副本、提交批准、GitHub 通道）
      或 {"done": {"ok": true|false, "summary": "..."}}
-提问通道、锁定核对、审查副本、持续运行（`sia serve`）都在 kernel/workflow_host.py。
+提问通道在 kernel/workflow_host.py，锁定核对在 kernel/desks.py，审查副本在 kernel/review_copy.py，
+持续运行（`sia serve`）在 kernel/order_queue.py。
 
 主目录布局（<home>）：
   kernel/config.json         用户本人填写的内核配置（含三项资源上限）
@@ -37,7 +38,8 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, claude_login, config, login_check, desks, gates, landing, launcher, limits, publish, seats, workflow_host, plan_usage
+from kernel import (agents, claude_login, config, login_check, desks, gates, landing, launcher, limits, publish,
+                    seats, workflow_host, order_queue, order_ops, plan_usage)
 from kernel import keeper, picking, resuming, runs, sandbox_run, survivors
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
@@ -144,13 +146,13 @@ class Kernel:
         if parallel > 1:
             from kernel import parallel as pool
             return pool.serve(self, until_idle)
-        return workflow_host.serve(self)
+        return order_queue.serve(self)
 
     def approve(self, numbers: list) -> tuple[int, str]:
         """决定方批准并锁定工作项。SIA 运行期间也可以批准（任务单 #39）：锁定记录的读改写自带文件锁，
         不会和正在运行的 serve 互相覆盖；serve 下一次取工作项时就能拿到，空出来的工位随即补上。"""
         try:
-            ok, text = workflow_host.approve(self, numbers)
+            ok, text = order_ops.approve(self, numbers)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
@@ -293,7 +295,7 @@ class Kernel:
                 desk.items.set_approved(n, False)
                 done = f"{desk.show(n)} 的批准已撤下。"
                 try:
-                    gh.remove_label(n, workflow_host.READY)
+                    gh.remove_label(n, order_ops.READY)
                     gh.comment(n, f"决定方改判：撤下分诊 Agent 的批准。原因：{text}")
                 except desks.NotPrivate as e:  # 项目仓库这会儿不许写：批准已经撤了，不会派
                     done += f"标签和留言没写上：{e}"
@@ -303,7 +305,7 @@ class Kernel:
                 if issue is None or issue["state"] != "open":
                     again = n if desk.is_sia else desk.show(n)
                     raise runs.Refused(f"{desk.show(n)} 已经关掉了：请先在 GitHub 上重开它，再用 `sia approve {again}` 批准。")
-                workflow_host.approve_and_lock(desk, n, "决定方改判分诊 Agent 的不批", rec["attempt"], note=text)
+                order_ops.approve_and_lock(desk, n, "决定方改判分诊 Agent 的不批", rec["attempt"], note=text)
                 gh.comment(n, f"决定方改判：批准（分诊 Agent 原来不批）。原因：{text}")
                 done = f"{desk.show(n)} 已批准并锁定。"
         except (limits.ConfigError, runs.Refused) as e:
@@ -382,7 +384,7 @@ class Kernel:
         self.runs.resumed(a)
         code, text = landing.drive(self, a, cfg, adapter)
         if desks.where(a):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
-            text += workflow_host.settle_item(self, self.runs.get(a["id"]), text)
+            text += order_queue.settle_item(self, self.runs.get(a["id"]), text)
         return code, text
 
     def abandon(self, number: int | None = None) -> tuple[int, str]:
@@ -479,7 +481,7 @@ class Kernel:
         # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
         text = summary_text(attempts)
         plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
-        head = "\n".join(x for x in (queue, self._gates_text(), *(workflow_host.todo_text(d) for d in desks.every(self)), plan,
+        head = "\n".join(x for x in (queue, self._gates_text(), *(desks.todo_text(d) for d in desks.every(self)), plan,
                                      candidate_checks.remote_status(self),
                                      agents.token_status(self.kernel_dir, self.config.raw())) if x)
         if head:
@@ -545,7 +547,7 @@ class Kernel:
         for n, item in sorted(items.items(), key=lambda kv: int(kv[0])):
             if not item.get("approved") or int(n) in taken:
                 continue
-            state, src = workflow_host.source_state(self, int(n), item, filed)
+            state, src = order_queue.source_state(self, int(n), item, filed)
             (held if state == "waiting" else queued).append((int(n), src))
         line = f"工位：{busy} 个在忙，共 {parallel} 个。"
         from kernel import projects

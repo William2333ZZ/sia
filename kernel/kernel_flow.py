@@ -164,13 +164,13 @@ MAX_SUMMARY_CHARS = 60_000  # GitHub 的 PR 正文上限是 65536 字，留一�
 
 def _verify(k, a: dict, cfg) -> landing.Outcome | None:
     """冻结、把关、交到“等批准”。不运行候选的任何代码。返回 None 表示已经进了 kernel_waiting，接着往下走。"""
-    from kernel import workflow_host
+    from kernel import review_copy
     line, st = a["kernel_line"], kernel_gate._settings(k)
     base = kernels.path_of(k, line["base"])
     if base is None:
         return landing.Rejected(f"这次 Run 开工时的那份 Kernel（{line['base']}）已经不在 Kernel 存储里")
     try:
-        cand = _stage(k, a, base, unseen=lambda tree: workflow_host.done_gate(k, a, tree))
+        cand = _stage(k, a, base, unseen=lambda tree: review_copy.done_gate(k, a, tree))
     except Unstageable as e:
         return landing.Rejected(f"Kernel Line 的静态把关没过：实现区里有不是普通文件的东西（管道、套接字之类）或读不了的，不收：{e}")
     except Unreviewed as e:

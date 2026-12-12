@@ -47,8 +47,8 @@ PROCESS_STARTERS = {
                          "（ADR-0018）；不碰任何实例的目录",
     "kernel/project_tree.py": ("在内核自己的 kernel/state/projects/<名字>/mirror.git 里运行 git（候选先复制进内核的临时目录再存），"
                            "并向登记的项目仓库取回目标分支、推送 sia/<Run> 分支（ADR-0025）"),
-    "kernel/workflow_host.py": "只在内核自己刚复制出来、还没有任何实例碰过的目录里运行 git（建基线、做审查副本），"
-                               "不读全局配置，关掉钩子",
+    "kernel/review_copy.py": "只在内核自己刚复制出来、还没有任何实例碰过的目录里运行 git（建基线、做审查副本），"
+                             "不读全局配置，关掉钩子",
     "kernel/kernels.py": "在沙箱外对决定方指定的内核仓库运行 git（取出内核版本存进内核存储），"
                          "换内核时用同一条命令行从新内核重新启动派活进程（ADR-0019）",
     "kernel/sia_switch.py": "在沙箱外对决定方指定的仓库运行 git 和 tar，取出指定提交里的 sia/ 等种子文件（sia switch-sia）；"

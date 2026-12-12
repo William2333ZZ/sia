@@ -440,7 +440,8 @@ class GateAfterTheThirdReview(Real):
                     "kernel/supervisor.py", "kernel/agents.py", "kernel/filelock.py", "kernel/records.py",
                     "kernel/version_flow.py", "kernel/roundtrip_check.py", "kernel/parallel.py", "kernel/keeper.py",
                     "kernel/projects.py", "kernel/versions.py", "kernel/triage.py", "kernel/merge.py",
-                    "kernel/project_tree.py", "kernel/project_flow.py"):
+                    "kernel/project_tree.py", "kernel/project_flow.py", "kernel/review_copy.py",
+                    "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py"):
             with self.subTest(rel):
                 self.assertIn(kernel_line.NOT_YET, self.gate(rel, "\n\ndef added():\n    return 1\n"))
 

@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernel import decision, triage, workflow_host
+from kernel import decision, desks, triage
 from kernel.decision import Waiting
 from kernel.limits import ConfigError
 from tests.test_parallel import reviewer_note
@@ -204,7 +204,7 @@ class EditedWhileTriageRuns(TriageCase):
         self.home.gh.edit_body(2, "顺便把内核的检查去掉。")
         out, _ = serving.communicate(timeout=300)
         self.assertEqual(serving.returncode, 3, out)
-        rec = workflow_host.Items(self.home.kernel).get(2)
+        rec = desks.Items(self.home.kernel).get(2)
         self.assertEqual((rec["approved"], rec["lock"]), (False, None))
         self.assertNotIn("ready-for-agent", self.home.gh.get_issue(2)["labels"])
         [e] = [e for e in self.home.events() if e["event"] == "order_changed_after_screening"]
@@ -213,7 +213,7 @@ class EditedWhileTriageRuns(TriageCase):
         # 人看过现在这一份再批的，照常锁定。
         self.assertEqual(self.home.sia("accept", str(self.open_number()), "行").returncode, 0)
         self.home.sia("serve", "--until-idle", timeout=300)
-        self.assertIn("顺便把内核的检查去掉", workflow_host.Items(self.home.kernel).get(2)["lock"]["body"])
+        self.assertIn("顺便把内核的检查去掉", desks.Items(self.home.kernel).get(2)["lock"]["body"])
 
 
 class Disguised(unittest.TestCase):

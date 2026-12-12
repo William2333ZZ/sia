@@ -1,7 +1,7 @@
 """同时进行几次尝试（受保护的内核，ADR-0016；任务单 #25）。
 
 只在内核配置 parallel_attempts 大于 1 时用；不写或写 1，`sia serve`、`sia resume` 照旧一次一次做
-（kernel/workflow_host.serve、kernel/supervisor.Kernel.resume），这里的代码一行都不走。
+（kernel/order_queue.serve、kernel/supervisor.Kernel.resume），这里的代码一行都不走。
 
 - 派活的进程（`sia serve` / `sia resume`）拿着运行锁，自己不跑尝试：它给每次尝试开一个单独的
   总控进程（下面的 worker_main），同时最多 parallel_attempts 个，然后等它们结束、再派新的。
@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, landing, limits, login_check,
-                    picking, project_queues, publish, resuming, runs, seats, workflow_host)
+                    order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -62,7 +62,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
         k.runs.resumed(a)
     code, text = landing.drive(k, a, cfg, adapter)
     if desks.where(a):
-        workflow_host.settle_item(k, k.runs.get(attempt_id), text)
+        order_queue.settle_item(k, k.runs.get(attempt_id), text)
     return code
 
 
@@ -268,7 +268,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
         look = time.monotonic() >= next_look
         if look:
             publish.flush(k)  # 之前连不上 GitHub 没发出去的，常驻时定时补发
-            workflow_host.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
+            desks.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
             if desk is not None:
                 picking.catch_up(k, desk, dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
                 kernel_flow.catch_up(k, dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
@@ -343,12 +343,12 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             taken = desks.on(desk, doing)
             seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if team.assigned else None
             try:
-                item = workflow_host.take_next(desk, taken, seated)
+                item = order_queue.take_next(desk, taken, seated)
             except limits.ConfigError as e:
                 # 重试几次仍连不上 GitHub（#39）：正在做的照常做完，过一会儿再试。常驻的一直试下去，
                 # 连着两次都不行才告诉决定方一次（断一下就好的很常见）；--until-idle 的一个都没在做时停下。
                 if not resident and not workers and not adopted:
-                    github_error = workflow_host.github_down(k, e)
+                    github_error = order_queue.github_down(k, e)
                     break
                 if not github_error:
                     k.record.event("github_unavailable", None, error=str(e)[:300])
@@ -567,11 +567,11 @@ def _idle_report(k, dm, touched: list[str]) -> None:
     failed = [desks.where(a) for a in mine if desks.where(a) and runs.is_failed(a)]
     lines = ["队列空了，工位也都空着。SIA 留着等新的工作：用 `sia approve <编号>` 批准，空工位马上接走。"]
     if done:
-        lines.append("上次空闲以来完成：" + workflow_host.names(done))
+        lines.append("上次空闲以来完成：" + order_queue.names(done))
     if failed:
-        lines.append("上次空闲以来没做成：" + workflow_host.names(failed))
+        lines.append("上次空闲以来没做成：" + order_queue.names(failed))
     dm.report("\n".join(lines))
-    k.record.event("idle_waiting", None, **workflow_host.settled(done, failed))
+    k.record.event("idle_waiting", None, **order_queue.settled(done, failed))
 
 
 def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[int, str]:
@@ -588,9 +588,9 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[in
     elif serving:
         lines.append("没有可做的已批准工作了。SIA 停下，等待决定方批准新的工作（`sia approve <编号>`）。")
     if done:
-        lines.append("这一轮完成：" + workflow_host.names(done))
+        lines.append("这一轮完成：" + order_queue.names(done))
     if failed:
-        lines.append("这一轮没做成：" + workflow_host.names(failed))
+        lines.append("这一轮没做成：" + order_queue.names(failed))
     if pending:
         lines.append("停在半路的尝试：" + "、".join(f"第 {a['number']} 次" for a in pending)
                      + "。等决定方的用 `sia inbox` 查看并回答；之后用 `sia resume`（或 `sia resume <第几次>`）接着做，"
@@ -598,7 +598,7 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[in
     report = "\n".join(lines + [""] + [attempt_text(a) for a in mine]).rstrip()
     if serving and not stopped and not pending:
         dm.report(report)
-        k.record.event("idle", None, **workflow_host.settled(done, failed))
+        k.record.event("idle", None, **order_queue.settled(done, failed))
     if pending:
         return runs.EXIT_PAUSED, report
     return (runs.EXIT_FAILED if any(runs.is_failed(a) for a in mine) and not serving else runs.EXIT_OK), report

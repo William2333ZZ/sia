@@ -13,8 +13,8 @@ from tests.test_kernel_flow import Case as FlowCase
 from tests.test_kernel_line_open import Real
 from tests.test_parallel import REPO
 
-HOST = "kernel/workflow_host.py"
-# #597 那样的改动：workflow_host 里运行 git 的环境多钉一项
+HOST = "kernel/review_copy.py"
+# #597 那样的改动：review_copy 里运行 git 的环境多钉一项
 OLD_ENV = '_GIT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8",'
 NEW_ENV = '_GIT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8", "GIT_TERMINAL_PROMPT": "0",'
 HOST_TEXT = (REPO / HOST).read_text(encoding="utf-8")
@@ -41,8 +41,8 @@ class GateWithScopeAll(Real):
         return "\n".join(kernel_line.gate(self.base, cand, **mode))
 
     def test_gate_and_credentials_class_files_and_existing_tests_pass_only_with_scope_all(self):
-        for rel in (HOST, "kernel/kernel_line.py", "kernel/kernel_flow.py", "kernel/supervisor.py", "kernel/publish.py",
-                    "kernel/github_channel.py", "kernel/own_commands.py", OLD_TEST, "kernel/fake_agent.py"):
+        for rel in (HOST, "kernel/workflow_host.py", "kernel/kernel_line.py", "kernel/kernel_flow.py",
+                    "kernel/supervisor.py", "kernel/publish.py", "kernel/github_channel.py", "kernel/own_commands.py", OLD_TEST, "kernel/fake_agent.py"):
             with self.subTest(rel):
                 self.assertEqual(self.gate(appended(rel), scope_all=True), "")
                 self.assertNotEqual(self.gate(appended(rel)), "")

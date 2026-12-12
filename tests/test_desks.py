@@ -1,6 +1,7 @@
 """桌子（ADR-0027）：kernel/ 里要用工作项的 GitHub 通道和批准记录，一律从 kernel/desks.py 拿。
 
-workflow_host 里的 channel、Items、next_item、_approve_and_lock、source_waiting 是 SIA 那张桌子的旧入口，
+workflow_host 的 channel、desks 的 Items、order_queue 的 next_item 和 source_waiting、order_ops 的 _approve_and_lock
+是 SIA 那张桌子的旧入口，
 只为现有测试留着；内核自己再用，就可能把一个仓库的编号用到另一个仓库上。
 """
 
@@ -19,6 +20,7 @@ MAY_MAKE = {"kernel/github_channel.py", "kernel/project_tree.py", "kernel/roundt
 FILES = re.compile(r"(^|/)(items|github-todo)\.json$")
 OLD = {"channel", "Items", "next_item", "_approve_and_lock", "source_waiting"}
 HOST = "workflow_host"
+HOSTS = {HOST, "desks", "order_ops", "order_queue"}  # where the old entries in OLD live now
 DESKS = KERNEL / "desks.py"
 
 
@@ -26,14 +28,14 @@ def bare_uses(source: str, rel: str) -> list[int]:
     """绕过桌子的行号。rel：这是哪个文件（有几处本来就该有）。"""
     tree = ast.parse(source)
     in_host = rel == f"kernel/{HOST}.py"
-    hosts, makers, found = {HOST}, {"github_channel"}, []
+    hosts, makers, found = set(HOSTS), {"github_channel"}, []
     names = set()  # 从 github_channel 直接导进来的建通道的名字
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            hosts |= {n.asname for n in node.names if n.asname and n.name.split(".")[-1] == HOST}
+            hosts |= {n.asname for n in node.names if n.asname and n.name.split(".")[-1] in HOSTS}
             makers |= {n.asname for n in node.names if n.asname and n.name.split(".")[-1] == "github_channel"}
             last = (getattr(node, "module", "") or "").split(".")[-1]
-            if last == HOST:
+            if last in HOSTS:
                 found += [node.lineno for n in node.names if n.name in OLD or n.name == "*"]
             if last == "github_channel":
                 names |= {n.asname or n.name for n in node.names if n.name in MAKERS}
@@ -46,7 +48,7 @@ def bare_uses(source: str, rel: str) -> list[int]:
                 if node.value.id in known:
                     known |= {x.id for x in targets if isinstance(x, ast.Name)}
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" \
-                and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id in (HOST, "github_channel"):
+                and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id in (*HOSTS, "github_channel"):
             found.append(node.lineno)
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):

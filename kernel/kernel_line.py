@@ -83,6 +83,10 @@ FROZEN = (
     "kernel/agents.py",
     "kernel/own_commands.py",
     "kernel/workflow_host.py",
+    "kernel/review_copy.py",  # the workspace baseline and the review copy: what the reviewer reads is what is stored
+    "kernel/order_ops.py",  # orchestrator ops that write Orders, and approve_and_lock
+    "kernel/order_queue.py",  # which Order is next, settling it, the serial serve loop
+    "kernel/ops.py",  # the orchestrator-op registry
     "kernel/desks.py",
     "kernel/project_queues.py",
     "kernel/seats.py",
@@ -161,6 +165,7 @@ CORE_GATE = (
     "kernel/self_check.py", "kernel/supervisor.py", "kernel/triage.py", "kernel/version_flow.py", "kernel/versions.py",
     "kernel/survivors.py", "kernel/zone_copy.py",  # 2026-12-10 随 #602 进来：kernel_flow / workflow_host 导入它们
     "kernel/workflow_host.py",
+    "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with
     "kernel/landing.py",  # the outcomes and the settling the three lines share
