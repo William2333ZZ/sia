@@ -254,6 +254,8 @@ def main() -> int:
     ap.add_argument("--added", action="store_true", help="只跑 tests/added/ 里的测试（在外层沙箱里）")
     ap.add_argument("--start-within", type=float, metavar="SECONDS",
                     help="过了这么久就不再开新的一组（按写的名字的先后跑）；没轮到的在 --json 里记成 late，不算没过")
+    ap.add_argument("--unfinished", action="store_true",
+                    help="tests of a group that timed out or crashed go in --json too, as unfinished (it still fails)")
     args = ap.parse_args()
 
     os.chdir(REPO)
@@ -373,7 +375,9 @@ def main() -> int:
         for x in sorted(rows, key=lambda x: -x["seconds"])[:args.durations]:
             print(f"  {x['seconds']:7.2f}s  {x['id']}")
     if args.json:
-        Path(args.json).write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+        lost = [{"id": t, "status": "unfinished", "detail": "", "seconds": 0.0, "unit": r["unit"]}
+                for r in done if args.unfinished and r["rows"] is None for t in units[r["unit"]]]
+        Path(args.json).write_text(json.dumps(rows + lost, ensure_ascii=False, indent=1))
     if not wanted_names and not problems and not args.added:
         try:
             TIMINGS.parent.mkdir(exist_ok=True)
