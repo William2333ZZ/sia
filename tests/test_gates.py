@@ -10,8 +10,11 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import time
+import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from kernel import gates, runs
@@ -164,6 +167,39 @@ class FailureStreak(Case):
         k = self.paused_by_the_last_of(1)
         unpause_cut(k, k.unpause, lambda: a_run_fails(k))
         self.assertEqual(gates.failure_streak(k, 1), {"fake": [2]})
+
+
+class RefusedCandidates(unittest.TestCase):
+    """#780: a Kernel candidate the approver or the Kernel Line's static gate refused is the review working, not the
+    program failing. Its Run still ends as failed; it neither counts toward the pause nor breaks a streak."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.k = types.SimpleNamespace(kernel_dir=Path(tmp.name))
+        (self.k.kernel_dir / "records").mkdir()
+        self.attempts, self.lines = [], []
+
+    def failed(self, **cause) -> int:
+        number = len(self.attempts) + 1
+        self.attempts.append({"id": f"a-{number:04d}", "number": number, "programs": {"implementer": "fake"}})
+        self.lines.append({"time": "2026-01-01T00:00:00Z", "event": "attempt_ended", "attempt": f"a-{number:04d}",
+                           "status": "failed", **cause})
+        return number
+
+    def streak(self, n: int) -> dict:
+        (self.k.kernel_dir / "records" / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in self.lines))
+        return gates.failure_streak(self.k, n, self.attempts)
+
+    def test_five_refused_candidates_in_a_row_do_not_pause_and_a_real_failure_among_them_counts(self):
+        for by in ("approver", "gate", "approver", "approver", "gate"):
+            self.failed(refused_by=by)
+        self.assertEqual(self.streak(5), {})
+        real = self.failed()
+        self.failed(refused_by="approver")
+        self.assertEqual(self.streak(1), {"fake": [real]})
+        again = self.failed()
+        self.assertEqual(self.streak(2), {"fake": [real, again]})
 
 
 class OneAtATime(Case):

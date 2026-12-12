@@ -92,9 +92,10 @@ class Finished:
     """How a segment ended when the Run has its result. With `more` (end_segment) another segment follows."""
     status: str
     reason: str
+    refused_by: str = ""  # "approver" / "gate": a review refused the candidate; the failure pause skips it (#780)
 
     def __post_init__(self) -> None:
-        if self.status not in ("succeeded", "failed", "abandoned"):
+        if self.status not in ("succeeded", "failed", "abandoned") or (self.refused_by and self.status != "failed"):
             raise ValueError(f"not a result: {self!r}")
 
     @classmethod
@@ -102,8 +103,8 @@ class Finished:
         return cls("succeeded", reason)
 
     @classmethod
-    def failed(cls, reason: str) -> Finished:
-        return cls("failed", reason)
+    def failed(cls, reason: str, refused_by: str = "") -> Finished:
+        return cls("failed", reason, refused_by)
 
     @classmethod
     def abandoned(cls, reason: str) -> Finished:
@@ -256,8 +257,9 @@ class RunStore:
         a.update(status=status, reason=reason, supervisor_pid=owner, agent_pgid=None)
         self.save(a)
         kind = "attempt_paused" if paused else ("segment_ended" if more else "attempt_ended")
+        cause = {"refused_by": ending.refused_by} if not paused and ending.refused_by else {}
         self.k.record.event(kind, a["id"], status=status, reason=reason, phase=a.get("phase"),
-                            spent_usd=a["spent_usd"], active_seconds=round(a["active_seconds"], 2))
+                            spent_usd=a["spent_usd"], active_seconds=round(a["active_seconds"], 2), **cause)
         self.k.record.write_summary(self.all())
 
     def recover(self) -> None:

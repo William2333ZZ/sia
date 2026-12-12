@@ -17,7 +17,7 @@ import types
 import unittest
 from pathlib import Path
 
-from kernel import kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, picking
+from kernel import gates, kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, picking
 from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO, SIA, Home, impl_writes
 
@@ -93,6 +93,10 @@ class Case(unittest.TestCase):
 
     def waiting(self) -> list[dict]:
         return kernel_approval.pending(kernel_approval.state_dir(self.home.kernel))
+
+    def streak(self) -> dict:
+        """The failure pause after one failed Run: which programs it would pause (#780)."""
+        return gates.failure_streak(types.SimpleNamespace(kernel_dir=self.home.kernel), 1, self.home.attempts())
 
 
 class ApprovedChangeIsSwitchedIn(Case):
@@ -173,6 +177,7 @@ class Refused(Case):
         self.assertEqual(self.current(), self.base)
         self.assertIn("sia-failed", self.home.gh.get_issue(n)["labels"])
         self.assertEqual(self.home.events("kernel_checks_started"), [])  # 候选的代码一行都没运行
+        self.assertEqual(self.streak(), {})  # the static gate refusing it is no failure of the program (#780)
         # 被拒的原因记在这次 Run 自己的记录里；下一轮选活的材料从 Run 记录里取，引用着递进去。
         self.assertIn("静态把关没过", a["kernel_line"]["rejected"])
         ws = self.home.path / "next-picking"
@@ -216,6 +221,7 @@ class Refused(Case):
         self.assertFalse(self.master_has("tests/added/test_added.py"))
         self.assertEqual(self.home.gh.get_pr(a["kernel_line"]["pr"])["state"], "closed")
         self.assertEqual(self.waiting(), [])
+        self.assertEqual(self.streak(), {})  # the approver's no is no failure of the program (#780)
 
     def test_a_new_check_that_fails_is_refused(self):
         self.start({"tests/added/test_added.py": ADDED.replace("assertTrue(hasattr", "assertFalse(hasattr")})
@@ -230,6 +236,7 @@ class Refused(Case):
         self.assertFalse(self.master_has("tests/added/test_added.py"))
         self.assertEqual(self.home.gh.get_pr(a["kernel_line"]["pr"])["state"], "closed")
         self.assertEqual(self.waiting(), [])
+        self.assertEqual(self.streak(), {"fake": [1]})  # a check that fails after approval still counts (#780)
 
 
     def test_the_old_checks_failing_on_the_candidate_is_refused(self):

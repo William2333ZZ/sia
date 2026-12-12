@@ -183,7 +183,7 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
     problems = kernel_gate.gate(k, base, cand)
     if problems:
         shown = "；".join(problems[:8]) + (f"；……还有 {len(problems) - 8} 条" if len(problems) > 8 else "")
-        return landing.Rejected(f"Kernel Line 的静态把关没过：{shown}")
+        return landing.Rejected(f"Kernel Line 的静态把关没过：{shown}", refused_by="gate")
     fp = kernel_approval.fingerprint(cand)
     line["fingerprint"] = fp
     was = kernel_gate.gate_state(k)["banned"].get(fp)
@@ -494,7 +494,7 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
                                                   f"看摘要：`sia kernel-pending`；批：`sia approve-kernel {a['id']} {fp[:12]}`；"
                                                   f"否：`sia reject-kernel {a['id']} {fp[:12]} \"原因\"`"))
     if not verdict.approved:
-        return landing.Rejected(f"批准人没有批准这个 Kernel 改动（{verdict.note}）")
+        return landing.Rejected(f"批准人没有批准这个 Kernel 改动（{verdict.note}）", refused_by="approver")
     guard_gap = kernel_approval.guard_problem(k.kernel_dir, line["base"]) if st.require_guard else ""
     if guard_gap:
         return landing.Parked(runs.Paused.waiting(f"候选 Kernel 已经批准（{verdict.note}），但看护程序不在位（{guard_gap}），所以先不换上："
@@ -506,7 +506,7 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
                                 "候选是照旧的那一份改的，不能直接换上；请重新做这一项")
     problems = kernel_gate.gate(k, base, cand)  # 运行候选的代码之前再把一次关
     if problems:
-        return landing.Rejected("批准之后再把一次关没过：" + "；".join(problems[:5]))
+        return landing.Rejected("批准之后再把一次关没过：" + "；".join(problems[:5]), refused_by="gate")
     # 批准了，才第一次运行候选的代码（在沙箱外）：三项检查全过才往下走。
     k.clear_stop()
     k.catch_stop_signals()
@@ -542,7 +542,7 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
         return landing.Rejected("跑完检查之后，冻结的候选和批准的指纹对不上了（被动过），不换")
     problems = kernel_gate.gate(k, base, cand)  # 再把一次关：用此刻正在运行的那份的名单
     if problems:
-        return landing.Rejected("换上之前再把一次关没过：" + "；".join(problems[:5]))
+        return landing.Rejected("换上之前再把一次关没过：" + "；".join(problems[:5]), refused_by="gate")
     if kernels.format_of(base) != kernels.format_of(cand):
         return landing.Rejected("候选改了状态格式，Kernel Line 不换这样的 Kernel")
     # 先把它抄进 Kernel 存储（只是存着，还没换上）：抄完、改名之前再算一遍指纹；已经有同名的一份也要对得上。

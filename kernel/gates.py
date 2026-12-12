@@ -4,6 +4,7 @@
 
 - 连续没做成（kind "failures"）：这一家最近结束的 N 次 Run（内核配置 pause_after_failures，默认 5）
   全都没做成（失败，含候选被拒绝）。决定方放弃的、做成但没有候选要换上的不算，也不打断计数。
+  Nor does a Kernel Line Run whose candidate the approver or the static gate refused (#780).
   等决定方 `sia unpause` 恢复；恢复之后从头数。
 - 套餐撞限（kind "quota"）：调用返回额度用尽 / 限速。那次 Run 按叫停处理（kernel.supervisor），
   这一家到重置时间（不知道就十五分钟后）自动恢复，因撞限停下的 Run 由派活进程接着做。
@@ -130,12 +131,14 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
         if not program or i < unpaused.get(program, 0):
             continue
         status = e.get("status")
-        if status == "failed":
+        if status == "failed" and not e.get("refused_by"):
             runs.setdefault(program, []).append((False, a["number"]))
         elif status == "succeeded" and (a["id"] in installed or (a.get("project") or {}).get("merged")):
             # 换上了新版本，或者外部项目的 Run 合并进了项目仓库（ADR-0025）：都算做成
             runs.setdefault(program, []).append((True, a["number"]))
-        # 放弃的、做成但没有候选的：不算数
+        # 放弃的、做成但没有候选的：不算数。
+        # Nor a failed Run whose candidate a review refused (refused_by: the Kernel Line's approver or static gate):
+        # that is the review working, not the program failing (#780).
     out = {}
     for program, seq in runs.items():
         last = seq[-n:]
