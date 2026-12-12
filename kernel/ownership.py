@@ -61,6 +61,8 @@ KERNEL_VISIBLE = (
     "docs/research/kernel-line-design.md",
     # 仓库首页和“怎样搭自己的 Line”：讲的是 Kernel 的命令、配置和校验规则，跟着 Kernel 走。
     "README.md", "docs/build-your-own-line.md",
+    # Copyright and license notices for third-party code across the repository, kernel/vendor/ included.
+    "THIRD_PARTY_NOTICES.md",
     # 仓库的 git 忽略规则：实例在实现区里自己用 git 时也照它办（内核建基线和审查副本用强制添加，不受它影响）。
     ".gitignore",
     # 许可证和第三方声明：整个仓库的法律文本，实例不该改。
