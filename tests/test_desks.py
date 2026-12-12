@@ -28,6 +28,8 @@ def bare_uses(source: str, rel: str) -> list[int]:
     """绕过桌子的行号。rel：这是哪个文件（有几处本来就该有）。"""
     tree = ast.parse(source)
     in_host = rel == f"kernel/{HOST}.py"
+    # the old entries moved out of workflow_host: the files they moved to must not use them by bare name either
+    moved_host = in_host or rel in ("kernel/order_queue.py", "kernel/order_ops.py")
     hosts, makers, found = set(HOSTS), {"github_channel"}, []
     names = set()  # 从 github_channel 直接导进来的建通道的名字
     for node in ast.walk(tree):
@@ -60,7 +62,7 @@ def bare_uses(source: str, rel: str) -> list[int]:
                     in_host and node.attr == "from_config"):
                 found.append(node.lineno)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            if (in_host and node.id in OLD) or (node.id in names and rel not in MAY_MAKE):
+            if (moved_host and node.id in OLD) or (node.id in names and rel not in MAY_MAKE):
                 found.append(node.lineno)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and FILES.search(node.value):
             if not (in_host and node.value == "items.json"):

@@ -45,8 +45,7 @@ CHECKLIST = {
                  "把关方看到的那一份，和之后被存、被换上、被推出去的那一份，是不是逐字节同一份（中间有没有再抄一次、再读一次实现区）？",
                  "完成的底线（done_gate、tree_digest、impl_digest）还核对把关方审过的那一份吗？",
                  "有没有新增的写文件、起进程、联网，或者在导入时就运行的语句？",),
-        "tests": ("tests.test_review_copy_ignored", "tests.test_git_home", "tests.test_stage_links",
-                  "tests.test_reviewed_is_installed"),
+        "tests": ("tests.test_review_copy_ignored", "tests.test_git_home", "tests.test_stage_links", "tests.test_reviewed_is_installed", "tests.test_one_run_per_item"),
     },
     "kernel/order_ops.py": {
         "prevents": "工作项只有经决定方（或它授权的看护、分诊 Agent）批准才锁定，锁定的就是批准的人看到的那一份；"
@@ -54,20 +53,20 @@ CHECKLIST = {
         "asks": ("approve_and_lock 的核对（能不能写、指纹、项目标签）变松了吗？有没有一种操作能不经决定方批准就锁定工作项？",
                  "有副作用的部分（建单、留言）仍然只做一次（workflow_host._once）吗？",
                  "有没有新增的写文件、起进程、联网？",),
-        "tests": ("tests.test_approval_notes", "tests.test_queues", "tests.test_projects"),
+        "tests": ("tests.test_approval_notes", "tests.test_queues", "tests.test_projects", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
     },
     "kernel/order_queue.py": {
         "prevents": "派活只派批准并锁定过、来源允许的工作项；没做成的撤下批准、加 sia-failed，不自动重派。",
         "asks": ("take_next 仍然只挑批准并锁定的单吗？来源的状态（source_holds）还被看吗？",
                  "settle_item 收尾的写法变了吗？没做成的还撤下批准吗？",),
-        "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules"),
+        "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored"),
     },
     "kernel/ops.py": {
         "prevents": "编排方案只能经 OPS 表里的内核操作影响内核；防砖化检查期间只能准备审查副本；"
                     "要等决定方时这一步原样记下，续做时不重复已经做成的部分。",
         "asks": ("OPS 表里多了操作吗？检查期间也能用的（in_check）多了吗？",
                  "perform 的记账（op_memo、pending_op、kernel_op 事件）变了吗？出错的操作还是记成没执行吗？",),
-        "tests": ("tests.test_orchestration", "tests.test_landing_rules", "tests.test_picking"),
+        "tests": ("tests.test_orchestration", "tests.test_landing_rules", "tests.test_picking", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
     },
     "kernel/triage.py": {
         "prevents": "分诊 Agent 只在配置打开的档位上替人答待办；五类事（内核变更、放宽上限或权限、凭据、对外发布、删数据）"
@@ -143,7 +142,7 @@ CHECKLIST = {
         "asks": ("按编号取单的地方仍然都先经过桌子吗？批准记录的位置和格式变了没有？",
                  "开工前核对批准和锁定的地方（Items、lock_problem）还在、条件没有变松吗？",
                  "待补做清单（todo_add、catch_up）只补记下的那几种写操作吗？",),
-        "tests": ("tests.test_desks", "tests.test_one_run_per_item"),
+        "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
     },
     "kernel/project_queues.py": {
         "prevents": "项目仓库出毛病只停那个项目，不拖住 SIA 派活；项目队列里只有批准过的单会被取走。",
@@ -316,7 +315,7 @@ CHECKLIST = {
         "prevents": "装 Line 包只抄普通文件、限大小、按指纹认；内核只管抄、放进现场，包里写的上限、沙箱、检查命令一概不看。",
         "asks": ("装包、回退、恢复（install_line、read_package、line_back、line_restore）仍然只抄普通文件、限大小、按指纹认吗？",
                  "包里的东西有没有被内核当成配置、命令或上限来用？放进现场（put_line）的是不是现在用的那一份？",),
-        "tests": ("tests.test_line_package", "tests.test_onboard"),
+        "tests": ("tests.test_line_package", "tests.test_onboard", "tests.test_projects"),
     },
     "kernel/project_tree.py": {
         "prevents": "外部项目只推检查过的候选；内核这边的 git 不读全局和系统配置、不跑钩子和过滤器；"

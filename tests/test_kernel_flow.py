@@ -898,7 +898,7 @@ class PureParts(unittest.TestCase):
         self.assertEqual(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout, "")
         # 直接看进程表做不了的系统上退回用 ps；那条路只要求不出错
         real = kernel_box._watch_marked
-        self.addCleanup(setattr, kernel_flow, "_watch_marked", real)
+        self.addCleanup(setattr, kernel_box, "_watch_marked", real)
         kernel_box._watch_marked = lambda token, seconds: None
         kind, code, left = kernel_box._run(k, [sys.executable, "-c", "pass"], scratch, scratch / "log", 20.0,
                                             lambda: 999.0, {"PATH": "/usr/bin:/bin"})
