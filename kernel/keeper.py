@@ -531,7 +531,7 @@ class Watch:
         if k._stop_requested() or kernels_draining(k):
             return ""
         name = _adapter_name(cfg)
-        if name is None or name in k._exhausted_until():
+        if name is None or name in gates.exhausted_until(k):
             return ""  # 没有 Claude 这一家，或它正撞着套餐上限：先不看
         seen = look(k, cfg, busy, orders=self._orders(s))
         if not set(seen.things) - set(st.get("seen") or []):

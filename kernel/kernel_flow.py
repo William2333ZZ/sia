@@ -635,7 +635,7 @@ def _core_review(k, a: dict, cfg, sv, st: Settings, base: Path, cand: Path, fp: 
     if name is None:
         return _pause(k, a, sv, runs.Paused.stopped("这次改动碰了核心文件，要由另一家程序来做核心复审，但内核配置的 agent 里只有一家程序。"
                                                     "Kernel 不会退回让同一家来审：请决定方在 agent.slots 里配上另一家（例如 Codex）的席位并登录，再 `sia resume`"))
-    blocked = (login_check.broken(k).get(name) and "它的登录坏了") or (name in gates.paused(k, cfg) and "它暂停派活了") \
+    blocked = (login_check.broken(k).get(name) and "它的登录坏了") or (name in gates.paused(k, cfg, None) and "它暂停派活了") \
         or (name == "codex" and not launcher.codex_logged_in(k.codex_login_dir) and "它没有登录")
     if blocked:
         return _pause(k, a, sv, runs.Paused.stopped(f"这次改动碰了核心文件，要由 {agents.plain(name)} 来做核心复审，但{blocked}。"

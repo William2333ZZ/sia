@@ -34,7 +34,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from kernel import decision, desks, filelock, github_channel, launcher, ownership, runs, zone_copy
+from kernel import decision, desks, filelock, gates, github_channel, launcher, ownership, runs, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -1517,8 +1517,9 @@ def serve(k) -> tuple[int, str]:
             done.append(desks.where(a))
         elif runs.is_failed(a):
             failed.append(desks.where(a))
-            from kernel import gates  # 连续没做成（ADR-0021）：不再接着派，等决定方 `sia unpause`
-            closed = {p: g for p, g in gates.paused(k, cfg).items() if g.kind == "failures"}
+            # 连续没做成（ADR-0021）：不再接着派，等决定方 `sia unpause`。Only the failures gates count here, so
+            # the picking gate is left out.
+            closed = {p: g for p, g in gates.paused(k, cfg, None).items() if g.kind == "failures"}
             if closed:
                 gates.announce(k, closed)
                 why = "\n".join(gates.text(g) for g in closed.values())

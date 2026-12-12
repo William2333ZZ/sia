@@ -44,7 +44,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, claude_login, config, login_check, decision, desks, filelock, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
+from kernel import agents, claude_login, config, login_check, decision, desks, filelock, gates, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
 from kernel import keeper, picking, resuming, runs, survivors
 from kernel.records import now as records_now
 from kernel.records import (OUTCOME_PLAIN, ROLE_PLAIN, Record, attempt_text, brief, duration,
@@ -162,61 +162,6 @@ class Kernel:
 
     # ---------------------------------------------------------------- 两种智能体程序（#95）
 
-    EXHAUSTED_HOURS = 1  # 一家的套餐额度用完后，多久内新的尝试改用另一家（到点再试，还不行就再记一次）
-
-    def _exhausted(self) -> set[str]:
-        return set(self._exhausted_until())
-
-    def _exhausted_until(self) -> dict[str, float]:
-        """套餐撞限、还没到恢复时间的程序：{适配名: 什么时候恢复}（ADR-0021 的第二道闸）。"""
-        now_ = time.time()
-        return {name: v["until"] for name, v in self._exhausted_marks().items()
-                if isinstance(v, dict) and isinstance(v.get("until"), (int, float)) and v["until"] > now_}
-
-    def _paused_programs(self) -> set[str]:
-        """派活闸挡着的程序（撞限的、连续没做成的）：新 Run 不排给它们的工位。"""
-        from kernel import gates
-        try:
-            n = self.config.checked().pause_after_failures
-        except limits.ConfigError:
-            n = gates.DEFAULT_PAUSE_AFTER_FAILURES
-        return self._exhausted() | set(gates.failure_streak(self, n))
-
-    def _exhausted_marks(self) -> dict:
-        try:
-            return json.loads((self.state_dir.parent / "programs.json").read_text())
-        except (OSError, ValueError):
-            return {}
-
-    def _mark_exhausted(self, program: str, a: dict, text: str, until: float | None = None) -> None:
-        with filelock.rewriting(self.state_dir.parent / "programs.json", self._exhausted_marks) as data:
-            data[program] = {"until": until or time.time() + self.EXHAUSTED_HOURS * 3600, "attempt": a["id"]}
-        self.record.event("program_exhausted", a["id"], program=program, output=brief(text, 300))
-
-    def _plan_gate(self, a: dict, team, role: str, cfg: limits.KernelConfig):
-        """调用前的核对（#38、ADR-0021）：返回 None 表示可以调用；否则（"wait" 或 "limit", 原因, 什么时候能接着, 程序）。
-        wait：这一家刚报过额度用完、还没到恢复时间，调用也只会马上失败，等它恢复；
-        limit：这次尝试调用这一家的次数到了每次尝试的上限，要决定方调高。套餐读数不参与判断。"""
-        if not isinstance(team, agents.Team):
-            team = agents.Team.single(team)
-        self._programs(a, team)
-        try:
-            name = team.adapter_for(a, role).name
-        except limits.ConfigError:
-            return None
-        program = plan_usage.program_of(name)
-        until = self._exhausted_until().get(name)
-        if until:
-            return ("wait", f"{agents.plain(name)} 刚报过套餐额度用完（或被限速），约 {plan_usage.when(until).strip()}恢复。",
-                    until, program)
-        if name == "opencode":
-            cap, why = agents.token_gate(team.adapters[name].settings, self.kernel_dir, a["id"])
-            if cap:
-                return ("wait", why, agents.tomorrow(), program) if cap == "per_day" else ("limit", why, None, program)
-        limit = self.config.live(cfg).plan_limits or plan_usage.load_limits({})
-        why = plan_usage.attempt_block(a, program, limit[program]) if program in limit else ""
-        return ("limit", why, None, program) if why else None
-
     def _needs_a_seat(self, a: dict, cfg: limits.KernelConfig) -> bool:
         """派活进程起的 Run，开工时还没按席位派，现在改成按席位派了（ADR-0027）：不自己抢，停下来等派活进程给。"""
         if not self.worker or "programs" in a:
@@ -232,7 +177,7 @@ class Kernel:
             return
         busy = {o["slot"] for o in self.runs.all() if o["id"] != a["id"] and runs.is_running(o)
                 and "slot" in o}
-        notes = team.assign(a, busy, self._paused_programs())
+        notes = team.assign(a, busy, gates.paused_programs(self))
         self.runs.save(a)
         self.record.event("programs_assigned", a["id"], slot=a["slot"], programs=a["programs"], notes=notes)
 
@@ -631,16 +576,14 @@ class Kernel:
 
     def _gates_text(self) -> str:
         """派活闸（ADR-0021）现在挡着谁，以及旧配置里已经不用的项。"""
-        from kernel import gates
         try:
             cfg = self.config.checked()
         except limits.ConfigError:
             return ""
-        return "\n".join(x for x in (gates.status_lines(self, cfg), *cfg.retired) if x)
+        return "\n".join(x for x in (gates.status_lines(self, cfg, picking.gate(self)), *cfg.retired) if x)
 
     def unpause(self) -> tuple[int, str]:
         """决定方的 `sia unpause`：连续没做成而暂停的程序恢复派活（从现在起重新数）。撞限的到时自动恢复，不用它。"""
-        from kernel import gates
         try:
             cfg = self.config.checked()
         except limits.ConfigError as e:
@@ -823,7 +766,7 @@ class Kernel:
             if self._needs_a_seat(a, cfg):
                 end = runs.Paused.for_seat()
                 break
-            gate = self._plan_gate(a, adapter, role, cfg)  # 按套餐设的上限（#38）：到了就不调用
+            gate = gates.plan_gate(self, a, adapter, role, cfg)  # 按套餐设的上限（#38）：到了就不调用
             if gate:
                 kind_, why, until, pprog = gate
                 self.record.event("plan_limit_reached", a["id"], program=pprog, limit=kind_, reason=why)
@@ -892,7 +835,7 @@ class Kernel:
                 after = (result.quota or {}).get("after") or {}
                 until = agents.tomorrow() if self.gateway and self.gateway.hit else \
                     after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
-                self._mark_exhausted(program, a, result.output, until)
+                gates.mark_exhausted(self, program, a, result.output, until)
                 end = runs.Paused.for_plan(
                     plan_usage.program_of(program), until,
                     f"{_role(role)}用的 {agents.plain(program)} 套餐额度用完了（它说：{brief(result.output, 120)}）。"

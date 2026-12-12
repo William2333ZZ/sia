@@ -316,7 +316,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                     if seat is not None:
                         launch(a["id"], "resume", seat)
             # 派活闸（ADR-0021）：被挡住的程序不派新活，别的照常；正在做的不打断。新挡住、恢复了各告诉决定方一次。
-            closed = gates.paused(k, cfg)
+            closed = gates.paused(k, cfg, picking.gate(k))
             new, reopened = gates.announce(k, closed)
             for g in new:
                 dm.report(gates.text(g))

@@ -51,7 +51,7 @@ from kernel import (decision, desks, filelock, gates, launcher, merge, order_dra
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, now
 
-KIND = "picking"
+KIND = gates.PICKING
 OP = "intake_orders"
 ROLE = "reviewer"  # 选活实例用把关方的沙箱身份：整个现场可读，实现区写不了，只能写自己的区域
 MARK = "【选活】"
@@ -166,7 +166,7 @@ def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
 
 
 def gate(k, attempts: list[dict] | None = None) -> gates.Gate | None:
-    """选活现在是不是被闸挡着（kernel.gates.paused 来问）。没开选活、没出问题都返回 None。"""
+    """选活现在是不是被闸挡着（callers hand it to kernel.gates.paused）。没开选活、没出问题都返回 None。"""
     s, problem = settings(k.config.raw())
     if problem:
         return gates.Gate(KIND, "picking-config", problem.rstrip("。"), "改好内核配置后自动恢复", None, "自己选活")
