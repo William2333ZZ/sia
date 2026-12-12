@@ -82,13 +82,11 @@ class SameSecond(unittest.TestCase):
         self.installed(self.ended(T1, "succeeded"), T1)
         self.assertEqual(self.streak(), {})
 
-    def test_without_an_unpause_event_in_the_record_the_cleared_time_decides_as_before(self):
+    def test_a_cleared_time_without_its_unpause_event_does_not_restart_the_count(self):
+        # #775: the count restarts at the dispatch_unpaused event alone; an unpause writes it before gates.json.
         self.ended(T0)
-        self.ended(T1)
         self.unpaused(T1, event=False)
-        self.assertEqual(self.streak(), {})
-        self.ended(T2)
-        self.assertEqual(self.streak(), {"fake": [3]})
+        self.assertEqual(self.streak(), {"fake": [1]})
 
 
 if __name__ == "__main__":
