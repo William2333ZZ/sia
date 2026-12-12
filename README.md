@@ -234,7 +234,7 @@ SIA follows ideas from Lauren Tan (poteto): the [pstack](https://github.com/curs
 
 ## License
 
-TODO(owner): no license yet. Add a `LICENSE` file and replace this line. The copies in `kernel/vendor/` keep their own MIT licenses.
+MIT; see [LICENSE](LICENSE). Third-party code and its licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Read further
 
