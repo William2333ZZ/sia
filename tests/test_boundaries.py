@@ -407,7 +407,10 @@ def kernel_imports(path: Path) -> list[tuple[str, str, int]]:
                 visit(child, scope + [child.name], in_function or not isinstance(child, ast.ClassDef))
                 continue
             targets = []
-            if isinstance(child, ast.ImportFrom) and child.level == 0 and child.module == "kernel":
+            if isinstance(child, ast.ImportFrom) and child.level and path.parent == KERNEL:
+                # `from . import x` / `from .x import y` inside kernel/ count like the spelled-out forms
+                targets = [child.module.split(".")[0]] if child.module else [a.name for a in child.names if a.name in names]
+            elif isinstance(child, ast.ImportFrom) and child.level == 0 and child.module == "kernel":
                 targets = [a.name for a in child.names if a.name in names]
             elif isinstance(child, ast.ImportFrom) and child.level == 0 and (child.module or "").startswith("kernel."):
                 targets = [child.module.split(".")[1]]
@@ -533,6 +536,13 @@ class KernelLayers(unittest.TestCase):
 class KernelImports(unittest.TestCase):
     """Kernel imports go at the top of the file. Only the ones in LOCAL_IMPORTS stay inside a function, each because
     at module level it would close an import cycle."""
+
+    def test_no_kernel_file_imports_the_bare_package(self):
+        # `import kernel` then `kernel.x.y` reaches a module by attribute, which the scans below cannot see
+        bare = [f"{p.name}:{n.lineno}" for p in sorted(KERNEL.glob("*.py")) for n in ast.walk(parse(p))
+                if isinstance(n, ast.Import) and any(a.name == "kernel" for a in n.names)]
+        self.assertEqual(bare, [], "import the module you use: `from kernel import x`")
+
 
     def test_kernel_imports_are_at_the_top_of_the_file(self):
         found = {}

@@ -65,7 +65,8 @@ CHECKLIST = {
         "prevents": "一张工作项同一时刻最多一个没结束的 Run；派出去的单做完了照样关掉或标失败；一次一个地派时连续没做成就停下。",
         "asks": ("doing 还把没结束的 Run（等决定方、停在半路、过了审还没换上的）都算作占着它的单吗？",
                  "settle 和 serve 收尾时还经 order_queue.settle_item 关单或撤批准吗？serve 遇到连续没做成的闸还停下吗？",),
-        "tests": ("tests.test_one_run_per_item", "tests.test_queues", "tests.test_approve_while_serving", "tests.test_gates"),
+        "tests": ("tests.test_one_run_per_item", "tests.test_queues", "tests.test_approve_while_serving", "tests.test_gates",
+                  "tests.test_parallel", "tests.test_seats"),
     },
     "kernel/ops.py": {
         "prevents": "编排方案只能经 OPS 表里的内核操作影响内核；防砖化检查期间只能准备审查副本；"
