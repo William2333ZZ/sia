@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import projects, runs, step, version_flow, versions, workflow_host
+from kernel import landing, projects, runs, step, version_flow, versions, workflow_host
 from tests import test_stage_links
 from tests.test_stage_links import SECRET
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
@@ -70,12 +70,12 @@ class Reviewed(unittest.TestCase):
         def through(*_):
             raise Passed
         with mock.patch.object(step, "run_segment", lambda *_: runs.Finished.succeeded("做完了")), \
-                mock.patch.object(step, "close", lambda *_, **__: (0, "ok")), \
+                mock.patch.object(landing, "close", lambda *_, **__: landing.Recorded("ok")), \
                 mock.patch.object(versions.VersionStore, "stage", stage), \
-                mock.patch.object(version_flow, "_reject", lambda k, a, sv, why: refused.append(why) or (1, why)), \
+                mock.patch.object(landing, "settle", lambda k, a, line, out: refused.append(out.why) or (1, out.why)), \
                 mock.patch.object(version_flow, "_kernel_visible", through):
             try:
-                version_flow.drive(self.k, self.a, None, None)
+                landing.drive(self.k, self.a, None, None)
             except Passed:
                 pass
         return refused
@@ -100,21 +100,19 @@ class Reviewed(unittest.TestCase):
     def kernel_line(self):
         """Kernel Line 的 Run 走到冻结候选（kernel_flow._verify）：返回（冻结的候选, 被拒的原因）。"""
         from kernel import kernel_flow
-        self.k.home, refused = self.root, []
+        self.k.home = self.root
         self.a["kernel_line"] = {"base": "b"}
         cand = kernel_flow._candidate(self.k, self.a)
         self.addCleanup(kernel_flow._remove, cand.parent)
 
         class Passed(Exception):
             pass
-        with mock.patch.multiple(kernel_flow, _settings=lambda k: None, _reject=lambda k, a, sv, why: refused.append(why),
-                                 _gate=mock.Mock(side_effect=Passed)), \
+        with mock.patch.multiple(kernel_flow, _settings=lambda k: None, _gate=mock.Mock(side_effect=Passed)), \
                 mock.patch.object(kernel_flow.kernels, "path_of", lambda *_: self.root / "base"):
             try:
-                kernel_flow._verify(self.k, self.a, None, None)
+                return cand, kernel_flow._verify(self.k, self.a, None).why
             except Passed:
-                pass
-        return cand, "".join(refused)
+                return cand, ""
 
     def test_a_kernel_candidate_the_reviewer_did_not_see_is_not_frozen(self):
         f = self.ws / "impl" / "sia" / "a.py"
@@ -149,8 +147,9 @@ class Reviewed(unittest.TestCase):
             a.update(history=history)
             with mock.patch.multiple(projects, _project=lambda a: types.SimpleNamespace(name="front", repo="x/y"),
                                      _mirror=lambda *_: None, _tree_of=lambda *_: "base", stage=lambda *_: tree,
-                                     shape_problems=lambda *_: "", _reject=lambda k, a, sv, why: ("refused", why)):
-                return projects._after_review(self.k, a, types.SimpleNamespace(EXIT_OK=0))
+                                     shape_problems=lambda *_: ""):
+                out = projects._after_review(self.k, a)
+            return ("refused", out.why) if isinstance(out, landing.Rejected) else out
         copy = {"kernel": "review_copy", "ok": True, "data": {"digest": "d", "tree": "seen"}}
         self.assertIsNone(after([copy], "seen"))
         self.assertEqual(after([copy], "other")[0], "refused")

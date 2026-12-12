@@ -11,8 +11,8 @@
 4. `record_call`: what it cost the Run and what the orchestrator sees of it;
 5. `ending_after_call`: whether the call ended the segment.
 
-The line that drives the Run decides whether more of the Run follows the segment and hands that to `close`, which
-writes the segment's ending and gives the exit code and the plain-language report.
+The Line that drives the Run decides whether more of the Run follows the segment and hands that to `landing.close`,
+which writes the segment's ending (kernel/landing.py).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from decimal import Decimal
 
 from kernel import (agents, calls, decision, desks, gates, launcher, limits, login_check, plan_usage, runs,
                     workflow_host)
-from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, attempt_text, brief, duration
+from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, brief, duration
 
 Ending = runs.Paused | runs.Finished
 
@@ -237,17 +237,6 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
     if ending == "error":
         return runs.Finished.failed(f"{_role(role)}报错，这次尝试按失败收尾。它最后说：{brief(result.output)}")
     return None
-
-
-def close(k, a: dict, end: Ending, *, more: bool, next_steps) -> tuple[int, str]:
-    """Write how the segment ended and clear the stop switch; returns (exit code, plain-language report).
-
-    more: the line carries on with the Run after this segment (runs.RunStore.end_segment). next_steps(status) is the
-    line's "what you can do next" text."""
-    k.runs.end_segment(a, end, more=more)
-    k._clear_stop()
-    code = {"succeeded": runs.EXIT_OK, "failed": runs.EXIT_FAILED}.get(end.status, runs.EXIT_PAUSED)
-    return code, attempt_text(a) + "\n" + next_steps(end.status)
 
 
 def time_reason(lim: limits.Limits) -> str:

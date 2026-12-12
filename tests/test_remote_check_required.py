@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import candidate_checks as cc, kernel_approval, kernel_flow, supervisor
+from kernel import candidate_checks as cc, kernel_approval, kernel_flow, landing
 from tests.linux_pretend import pretend_linux
 from tests.remote_pretend import Remote
 from tests.test_parallel import impl_writes
@@ -159,10 +159,8 @@ class KernelLine(unittest.TestCase):
     def gate(self, result):
         self.a = {"id": "a-1", "kernel_line": {}}
         k = mock.Mock()
-        with mock.patch.object(cc, "run_required", return_value=result) as run, \
-                mock.patch.object(kernel_flow, "_reject", return_value="rejected") as self.reject, \
-                mock.patch.object(kernel_flow, "_pause", return_value="paused") as self.pause:
-            out = kernel_flow._remote_gate(k, self.a, supervisor, Path("/x"))
+        with mock.patch.object(cc, "run_required", return_value=result) as run:
+            out = kernel_flow._remote_gate(k, self.a, Path("/x"))
         self.assertEqual(run.call_args.args[2], "kernel-line")
         return out
 
@@ -171,12 +169,14 @@ class KernelLine(unittest.TestCase):
         self.assertEqual(self.a["kernel_line"], {"remote_notes": ["远程检查 x：过"]})
 
     def test_failed_is_rejected_with_the_log(self):
-        self.assertEqual(self.gate(cc.Required(cc.FAILED, "x", "退出码 1", "坏了")), "rejected")
-        self.assertIn("│ 坏了", self.reject.call_args.args[3])
+        out = self.gate(cc.Required(cc.FAILED, "x", "退出码 1", "坏了"))
+        self.assertIsInstance(out, landing.Rejected)
+        self.assertIn("│ 坏了", out.why)
 
     def test_unreachable_keeps_the_approval_and_tries_later(self):
-        self.assertEqual(self.gate(cc.Required(cc.UNVERIFIED, "x", "连不上")), "paused")
-        self.assertEqual(self.pause.call_args.args[3].status, "waiting")
+        out = self.gate(cc.Required(cc.UNVERIFIED, "x", "连不上"))
+        self.assertIsInstance(out, landing.Parked)
+        self.assertEqual(out.ending.status, "waiting")
         a = {**self.a, "kind": kernel_flow.KIND, "phase": "kernel_waiting", "status": "waiting"}
         st = mock.Mock(require_guard=False)
         with mock.patch.object(kernel_flow, "_settings", return_value=st), \
@@ -195,13 +195,13 @@ class KernelLine(unittest.TestCase):
         for waiting, approved in ((True, False), (False, False)):
             with mock.patch.multiple(kernel_flow, _settings=mock.DEFAULT, state_dir=mock.DEFAULT, _candidate=mock.DEFAULT,
                                      _core_files=mock.DEFAULT, _evidence=mock.DEFAULT, _bound=mock.DEFAULT,
-                                     kernels=mock.DEFAULT, _pause=mock.DEFAULT, _reject=mock.DEFAULT,
+                                     kernels=mock.DEFAULT,
                                      gate_state=mock.Mock(return_value={"closed": None, "banned": {}})), \
                     mock.patch.object(kernel_approval, "fingerprint", return_value="f" * 64), \
                     mock.patch.object(kernel_approval, "decide",
                                       return_value=mock.Mock(waiting=waiting, approved=approved, note="")), \
                     mock.patch.object(cc, "run_required") as run:
-                kernel_flow._settle(mock.Mock(), a, supervisor)
+                kernel_flow._settle(mock.Mock(), a, mock.Mock())
             run.assert_not_called()
 
 

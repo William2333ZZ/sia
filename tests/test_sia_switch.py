@@ -1,7 +1,7 @@
 """sia switch-sia：把主目录里 SIA 可改的部分换成指定提交里的版本（任务单 #675）。
 
 源仓库是测试里新建的 git 仓库：v1 是这份代码的 sia/，v2 多一个文件，bare 没有 sia/。
-前几项在进程内跑，把“检查并换上”那一步（version_flow.drive）换成直接换上或直接失败的替身，
+前几项在进程内跑，把“检查并换上”那一步（landing.drive）换成直接换上或直接失败的替身，
 所以不依赖沙箱、网络和登录；最后一项走真正的检查和假智能体，沙箱用不了时跳过（跳过不算通过）。
 一条命令重跑：python3 -m unittest tests.test_sia_switch -v
 """
@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import sia_switch, version_flow
+from kernel import landing, sia_switch, version_flow
 from kernel.supervisor import Kernel
 from tests.test_orchestration import REPO, Home, implementer_ok
 
@@ -78,7 +78,7 @@ class Case(unittest.TestCase):
     def run_switch(self, *args: str, drive=installing_drive) -> tuple[int, str]:
         k = Kernel(str(self.home.path))
         version, back = (args[0] if args and args[0] != "--back" else None), "--back" in args
-        with mock.patch.object(version_flow, "drive", drive):
+        with mock.patch.object(landing, "drive", drive):
             code, text = sia_switch.command(k, version, back, str(self.repo))
         held = getattr(k, "_lock_file", None)
         if held is not None:

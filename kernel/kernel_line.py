@@ -92,6 +92,7 @@ FROZEN = (
     "kernel/sandbox_run.py",  # one sandboxed process under the stop switch, the time limit and a timeout
     "kernel/calls.py",  # one agent call: its instance, its outcome, what it costs the Run
     "kernel/step.py",  # the step loop of one segment of a Run, and how the segment ends
+    "kernel/landing.py",  # the outcomes the three Lines share and the one place that settles a Run's ending
     "kernel/parallel.py",
     "kernel/resuming.py",  # 停下的 Run 能不能自己接着做（ADR-0033）
     "kernel/gates.py",
@@ -138,7 +139,7 @@ FROZEN = (
 # kernel_approval、kernel_summary、core_review）导入得到的每一个文件都在这里——被导入的模块最外层的代码
 # 在把关的进程里运行，改它就能改把关本身（候选一放松它，候选二就没人管了）。tests/test_core_review.py 的
 # TrustedBase 从导入关系重新算一遍：多出一条边、让一个不在这里的文件进了底座，测试就红。
-# 现在的大小：kernel/ 下 54 个 .py 里有 49 个在底座里（含下面凭据一类的 6 个）；不在的只有 query.py（放开档）、
+# 现在的大小：kernel/ 下 55 个 .py 里有 50 个在底座里（含下面凭据一类的 6 个）；不在的只有 query.py（放开档）、
 # own_commands.py（其他核心）、fake_agent.py（现有测试的一部分，不许动）。
 # Also outside the base: sia_switch.py (open) and service.py (only kernel/cli.py imports it; guard class, ADR-0031).
 CORE_GATE = (
@@ -155,6 +156,7 @@ CORE_GATE = (
     "kernel/workflow_host.py",
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with
+    "kernel/landing.py",  # the outcomes and the settling the three lines share
     # 不经导入、但把关靠它的：批准之后当子进程跑的往返检查
     "kernel/roundtrip_check.py",
 )

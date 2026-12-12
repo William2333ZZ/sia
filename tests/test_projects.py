@@ -626,11 +626,11 @@ class Gates(unittest.TestCase):
 
     # ---- 11：等锁期间叫停的不吞掉
     def test_a_stop_while_waiting_for_the_landing_lock_is_kept(self):
-        from kernel import supervisor as sv
+        from kernel import landing
         k = KernelStub(self.d, stop=True)
         a = {"id": "a-0001", "number": 1, "request": "x", "status": "running", "active_seconds": 0.0, "calls": [], "workspace": "/x",
              "project": {"name": "front", "repo": "o/r", "branch": "main", "check": ["t"]}}
-        code, _ = projects._land(k, a, None, sv)
+        code, _ = landing.settle(k, a, projects.LINE, projects._land(k, a, None))
         self.assertEqual((code, k.finished[0]), (runs.EXIT_PAUSED, "stopped"))
 
 
@@ -648,16 +648,16 @@ class Gates(unittest.TestCase):
 
     # ---- 11：检查这一段不清叫停的标记，处理完才清
     def test_the_checks_do_not_swallow_a_stop(self):
-        from kernel import candidate_checks, supervisor as sv
+        from kernel import candidate_checks, landing
         k = KernelStub(self.d)
         a = {"id": "a-0001", "number": 1, "request": "x", "status": "running", "active_seconds": 0.0, "calls": [],
              "workspace": "/x", "project": {"name": "front"}}
         cfg = mock.Mock()
         cfg.limits.per_attempt_seconds = 100
         with mock.patch.object(candidate_checks, "run", return_value=("finished", "")):
-            self.assertEqual(projects._checks(k, a, cfg, sv, self.d), ("finished", ""))
+            self.assertEqual(projects._checks(k, a, cfg, self.d), ("finished", ""))
         self.assertEqual(k.cleared, 0)
-        projects._pause(k, a, sv, runs.Paused.stopped())
+        landing.settle(k, a, projects.LINE, landing.Parked(runs.Paused.stopped()))
         self.assertEqual(k.cleared, 1)
 
     # ---- 12：项目 Run 建的单归同一个项目

@@ -25,8 +25,8 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking,
-                    project_queues, publish, resuming, runs, seats, version_flow, workflow_host)
+from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, landing, limits, login_check,
+                    picking, project_queues, publish, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -60,7 +60,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
         return EXIT_PAUSED
     if action == "resume":
         k.runs.resumed(a)
-    code, text = version_flow.drive(k, a, cfg, adapter)
+    code, text = landing.drive(k, a, cfg, adapter)
     if desks.where(a):
         workflow_host.settle_item(k, k.runs.get(attempt_id), text)
     return code
