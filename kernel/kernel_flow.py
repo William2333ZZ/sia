@@ -485,6 +485,8 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
         _open_pr(k, a, st, base, cand, summary)
     except ConfigError as e:
         k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))
+        # GitHub did not answer. Opening and merging the PR can both be redone, and the dispatcher carries the Run on
+        # once GitHub answers again (ADR-0033). The approval stays the same one: carrying on does not go around it.
         return landing.Parked(runs.Paused.for_github(f"候选已经交到等批准，但 GitHub 上的 PR 没开成：{e}。用 `sia resume` 再试一次。"))
     return None
 
@@ -1404,6 +1406,7 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
         _merge_pr(k, a, st, base, stored, verdict.note)
     except ConfigError as e:
         k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))
+        # Redoable like opening the PR: the dispatcher carries it on with the same approval (ADR-0033).
         return landing.Parked(runs.Paused.for_github(f"候选已经批准，但 GitHub 上的 PR 没合并成：{e}。没有换 Kernel；用 `sia resume` 再试一次。"))
     if matches(stored):  # 换上之前最后看一眼。走到这里合并已经做了：明说，并且关闸等人。
         problem = matches(stored)
