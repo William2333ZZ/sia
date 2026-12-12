@@ -378,7 +378,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             if item is not None:
                 picked = desks.of_run(k, {"order": item} if "desk" in item else {})
                 k.record.event("work_picked", None, **picked.ref(item["number"]))
-                a = k.runs.create(f"{picked.show(item['number'])} {item['title']}", cfg, item)
+                a = landing.start(k, f"{picked.show(item['number'])} {item['title']}", cfg, item)
                 kernels.stamp(k, a)
                 started = launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
                     or _wait_for_a_seat(k, a["id"])

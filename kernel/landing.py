@@ -3,6 +3,8 @@
 A Line is SIA's own versions (kernel/version_flow.py), the Kernel Line (kernel/kernel_flow.py) or an external
 project (kernel/projects.py). Each keeps its own phases; what they share is here:
 
+- `start` makes a new Run: numbered and recorded (`k.runs.create`), started from a fresh copy of SIA's running
+  version, then claimed and prepared by the first other Line that wants it;
 - `drive` carries a Run on from its phase: the Line's `advance` returns an outcome, a hand back (`Again`) advances
   again, and `settle` turns any other outcome into the Run's ending, exit code and plain-language report;
 - `work` and `close` run a segment of the step loop (kernel/step.py) and record how it ended.
@@ -73,12 +75,18 @@ def _nothing(k, a: dict, ending: runs.Paused) -> None:
     pass
 
 
+def _unclaimed(k, a: dict) -> bool:
+    return False
+
+
 @dataclass(frozen=True)
 class Line:
     """One Line's part in landing a Run. Each Line module defines its LINE."""
-    kind: str | None                                    # the Run's kind; SIA's own Runs carry none
+    kind: str | None                                    # written on the Run by `prepare`; SIA's own Runs carry none
+    prepare: Callable[[Any, dict, Any], None]           # (k, a, cfg): the new Run's workspace
     advance: Callable[[Any, dict, Any, Any, ExitStack], Outcome]  # (k, a, cfg, team, turn): from its phase on
     rejected: Callable[[Any, dict, str], str]           # clean up a refused candidate; returns the Run's reason
+    claims: Callable[[Any, dict], bool] = _unclaimed     # is this new Run the Line's? SIA's own takes the rest
     parked: Callable[[Any, dict, runs.Paused], None] = _nothing  # once a pause is written
     around: Callable[[Any, dict, Callable[[], tuple[int, str]]], tuple[int, str]] = _plain  # wraps driving a Run
 
@@ -93,6 +101,20 @@ def line_of(a: dict) -> Line:
     """The Line a Run belongs to, by the kind its Line wrote on it; a Run without one is SIA's own."""
     *named, sia = lines()
     return next((line for line in named if line.kind == a.get("kind")), sia)
+
+
+def start(k, request: str, cfg, item: dict | None = None) -> dict:
+    """A new Run, saved. Every Run starts from a fresh copy of SIA's running version (SIA's own `prepare`); the first
+    other Line that claims it then makes it its own (`prepare` again); none does: it stays SIA's."""
+    a = k.runs.create(request, item)
+    *named, sia = lines()
+    sia.prepare(k, a, cfg)
+    for line in named:
+        if line.claims(k, a):
+            line.prepare(k, a, cfg)
+            break
+    k.runs.save(a)
+    return a
 
 
 def drive(k, a: dict, cfg, team) -> tuple[int, str]:

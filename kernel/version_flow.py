@@ -36,8 +36,8 @@ from pathlib import Path
 import os
 import time
 
-from kernel import (candidate_checks, filelock, kernel_flow, landing, merge, ownership, projects, publish, runs,
-                    sandbox_run, self_check, step, versions)
+from kernel import (candidate_checks, filelock, landing, merge, ownership, publish, runs, sandbox_run, self_check,
+                    step, versions)
 from kernel.records import brief
 
 # "别人的改动不见了"单独计数（a-0064 的教训）：前面合并冲突用掉了次数（landing.MAX_HAND_BACKS），也至少交回一次，让把关方有机会逐条确认。
@@ -59,7 +59,8 @@ def store(kernel) -> versions.VersionStore:
 
 
 def prepare(kernel, a: dict, cfg) -> None:
-    """新尝试开工前：确保版本库里有版本，再把当前运行版本复制成实现区。"""
+    """新尝试开工前：确保版本库里有版本，再把当前运行版本复制成实现区。每次 Run 都从这里开始（landing.start）；
+    项目的、Kernel Line 的 Run 之后由它们的 Line 把实现区换掉。"""
     from kernel import workflow_host
     _recover_interrupted(kernel)
     publish.flush(kernel)  # 之前连不上 GitHub 没发出去的，开工前补发（发不出去不挡开工）
@@ -74,9 +75,6 @@ def prepare(kernel, a: dict, cfg) -> None:
     a["kernel_visible"] = ownership.overlay(ws / "impl")  # 判断候选碰没碰内核文件时以它为准
     (ws / "review").mkdir(parents=True)
     a.update(phase="work", base_version=base, code_dir=str(st.tree(base) / "sia"))
-    if projects.prepare(kernel, a):  # 标着 project:<名字> 的工作项：实现区换成那个项目的副本（ADR-0025）
-        return
-    kernel_flow.prepare(kernel, a)  # 标着 kernel-line 的工作项（且 Kernel Line 开着）：实现区换成 Kernel 的完整拷贝（ADR-0023）
 
 
 def _kernel_visible(kernel, a: dict) -> dict[str, str]:
@@ -522,6 +520,7 @@ def _recover_interrupted(kernel) -> None:
     """一段已经做完（状态写成了"已完成"），后面的段落还没走完，内核却意外退出（处理候选版本之前、
     合到新运行版本的途中）：这样的尝试没换上任何东西，改记为失败，免得记录里看起来像成功了。
     还有进程在推进的（并行时别的尝试正处在这一步）不算。"""
+    from kernel import projects
     from kernel.runs import pid_alive
     for a in kernel.runs.all():
         if (a.get("kind") != projects.KIND  # 项目 Run 能续做：k.runs.recover 按暂停处理
@@ -589,4 +588,4 @@ def rollback(kernel, target: str) -> tuple[int, str]:
                         f"下一次尝试会从第 {number} 版的全新副本开始。")
 
 
-LINE = landing.Line(kind=None, advance=advance, rejected=_rejected)
+LINE = landing.Line(kind=None, prepare=prepare, advance=advance, rejected=_rejected)

@@ -1026,39 +1026,42 @@ def shape_problems(repo: Path, base_tree: str, tree: str) -> str:
 
 # ====================================================================== 开工
 
-def prepare(k, a: dict) -> bool:
-    """version_flow.prepare 的最后一步，在派活循环里跑：只查登记、记下这次 Run 属于哪个项目，不联网、不碰项目仓库。
-    取仓库、检出到实现区都在这次 Run 自己的总控进程里做（drive）。这里出任何错都只记成这次 Run 被拒，不往外抛。
-    返回是不是项目的活。"""
+def claims(k, a: dict) -> bool:
+    """Is this new Run a project's (landing.start asks)? Its work item names the project it was locked for."""
+    from kernel import desks
+    return target_of(desks.order_of(a)) is not None
+
+
+def prepare(k, a: dict, cfg) -> None:
+    """项目认下的新 Run（claims），在 SIA 的全新副本之后、在派活循环里跑：只查登记、记下这次 Run 属于哪个项目，
+    不联网、不碰项目仓库。取仓库、检出到实现区都在这次 Run 自己的总控进程里做（advance）。
+    这里出任何错都只记成这次 Run 被拒，不往外抛。"""
     from kernel import desks, kernel_flow
     item = desks.order_of(a)
     name = target_of(item)
-    if name is None:
-        return False
     a["kind"] = KIND
     a.pop("kernel_visible", None)
     a["project"] = {"name": str(name)}
     try:
         if kernel_flow.LABEL in (item.get("labels") or ()):
             a["project_refused"] = f"这张工作项同时标了 {kernel_flow.LABEL} 和 {LABEL_PREFIX}{name}，只能二选一"
-            return True
+            return
         reg, problem = registry(k.config.raw())
         p = reg.get(name)
         if problem or p is None:
             a["project_refused"] = not_dispatchable(k, item) or f"项目 {name} 没有登记"
-            return True
+            return
         a["project"] = {"name": name, "repo": p.repo, "branch": p.branch, "check": list(p.check)}
         line = line_of(k, name)
         if line is not None:
             if why := line_problem(k, name):  # 派活和开工之间改了配置
                 a["project_refused"] = why
-                return True
+                return
             a["line"] = {"name": line, "number": line_current(k, line)}  # 定死在这一份：之后再装、退回都不换
         if a.get("order"):
             a["project_refused"] = desks.old_kernel_mark(a)
     except Exception as e:  # noqa: BLE001 —— 项目的任何问题都不许影响派活循环
         a["project_refused"] = f"登记的项目读不出来（{type(e).__name__}：{brief(str(e), 200)}）"
-    return True
 
 
 def _programs(k, a: dict) -> set[str]:
@@ -1519,4 +1522,5 @@ def _parked(k, a: dict, ending: runs.Paused) -> None:
         k._clear_stop()  # 叫停处理完了（并行时由派活的进程清，这里不动）
 
 
-LINE = landing.Line(kind=KIND, advance=advance, rejected=_rejected, parked=_parked, around=_around)
+LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, claims=claims, parked=_parked,
+                    around=_around)

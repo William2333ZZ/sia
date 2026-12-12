@@ -16,7 +16,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import filelock, limits
+from kernel import filelock
 from kernel.records import COST_BASIS
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
@@ -286,9 +286,10 @@ class RunStore:
                           f"`sia abandon {pending[0]['number']}`。")
         return pending[0]
 
-    def create(self, request: str, cfg: limits.KernelConfig, item: dict | None = None) -> dict:
-        """编号、记下开始、把当前运行版本复制成实现区。只由一个进程调用（编号不会重）。"""
-        from kernel import desks, version_flow
+    def create(self, request: str, item: dict | None = None) -> dict:
+        """A new Run record, numbered and its start recorded; not saved yet (landing.start prepares its workspace, then
+        saves it). Called by one process only, so numbers do not repeat."""
+        from kernel import desks
         number = len(self.all()) + 1
         attempt_id = f"a-{number:04d}"
         a = {"id": attempt_id, "number": number, "request": request, "status": "running",
@@ -300,6 +301,4 @@ class RunStore:
         self.k.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"],
                             item=item["number"] if a["item"] else None,
                             **({"ref": desks.show(a)} if a.get("order") else {}))
-        version_flow.prepare(self.k, a, cfg)  # 实现区 = 当前运行版本的全新副本
-        self.save(a)
         return a

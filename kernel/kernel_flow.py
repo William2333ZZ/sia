@@ -270,15 +270,16 @@ def reopen(k) -> tuple[int, str]:
 
 # ====================================================================== 开工：实现区换成 Kernel 的完整拷贝
 
-def prepare(k, a: dict) -> None:
-    """version_flow.prepare 的最后一步。不是 Kernel Line 的 Run（没开、或工作项没标 kernel-line）什么也不做。"""
+def claims(k, a: dict) -> bool:
+    """Is this new Run the Kernel Line's (landing.start asks)? Its work item is labelled kernel-line and the Line is on."""
     item = a.get("item") or {}
-    if LABEL not in (item.get("labels") or ()):
-        return
-    cfg, _ = settings(k.config.raw())
-    if not cfg.enabled:
-        return
-    a.update(kind=KIND, kernel_line={"approver": cfg.approver})
+    return LABEL in (item.get("labels") or ()) and settings(k.config.raw())[0].enabled
+
+
+def prepare(k, a: dict, cfg) -> None:
+    """Kernel Line 认下的新 Run（claims），在 SIA 的全新副本之后：实现区换成正在运行的 Kernel 的完整拷贝。"""
+    st, _ = settings(k.config.raw())
+    a.update(kind=KIND, kernel_line={"approver": st.approver})
     closed = gate_state(k)["closed"]
     if closed:
         a["kernel_refused"] = _closed_text(closed)
@@ -290,17 +291,17 @@ def prepare(k, a: dict) -> None:
                                "请决定方先运行一次 `sia switch-kernel <版本> --repo <内核仓库>`")
         return
     waiting = [p for p in kernel_approval.pending(state_dir(k))]
-    if len(waiting) >= cfg.max_waiting:
-        a["kernel_refused"] = (f"已经有 {len(waiting)} 个 Kernel 改动在等批准（上限 {cfg.max_waiting} 个）："
+    if len(waiting) >= st.max_waiting:
+        a["kernel_refused"] = (f"已经有 {len(waiting)} 个 Kernel 改动在等批准（上限 {st.max_waiting} 个）："
                                + "、".join(p["run"] for p in waiting) + "。等批准人处理完再做这一项")
         return
     recent = [r for r in kernel_approval.records(state_dir(k))
               if r.get("kind") == "submitted" and time.time() - kernels_time(r) < DAY_SECONDS]
     failed = [r for r in kernel_approval.records(state_dir(k)) if r.get("kind") == "core_review"
               and r.get("outcome") != "pass" and time.time() - kernels_time(r) < DAY_SECONDS]
-    if len(recent) + len(failed) >= cfg.per_day:
+    if len(recent) + len(failed) >= st.per_day:
         a["kernel_refused"] = (f"最近 24 小时已经交了 {len(recent)} 个 Kernel 改动去等批准、另有 {len(failed)} 次核心复审没过"
-                               f"（合起来上限 {cfg.per_day} 个），明天再做这一项")
+                               f"（合起来上限 {st.per_day} 个），明天再做这一项")
         return
     impl = Path(a["workspace"]) / "impl"
     shutil.rmtree(impl, ignore_errors=True)
@@ -1686,4 +1687,4 @@ def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) ->
     return 0, (out.getvalue().strip() + f"\n`sia serve` 正在运行的话{tail}；没在运行就用 `sia resume {a['number']}`。")
 
 
-LINE = landing.Line(kind=KIND, advance=advance, rejected=_rejected)
+LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, claims=claims)

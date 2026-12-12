@@ -353,7 +353,7 @@ class Kernel:
             raise runs.Refused(why)
 
     def _start(self, request: str, cfg: limits.KernelConfig, adapter, item: dict | None = None) -> tuple[int, str]:
-        return landing.drive(self, self.runs.create(request, cfg, item), cfg, adapter)
+        return landing.drive(self, landing.start(self, request, cfg, item), cfg, adapter)
 
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:

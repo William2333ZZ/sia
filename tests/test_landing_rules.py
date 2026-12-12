@@ -118,7 +118,7 @@ class FollowUpsApprovedByAccept(Case):
         self.approve(1)
         k = self.kernel()
         cfg, _ = k.config.startable(k)
-        a = k.runs.create("提后续的那次", cfg)
+        a = landing.start(k, "提后续的那次", cfg)
         n = self.home.gh.create_issue("后续", "后续要做的事。")
         k.record.event("kernel_op", a["id"], op="file_issue", ok=True, data={"issue": n}, output="")  # 旧内核也记这一条
         self.home.sia("approve", str(n))
@@ -246,7 +246,7 @@ class LandingRules(Case):
         return self.st.install(tmp, "测试", "0", "t", self.st.current())
 
     def attempt_with_candidate(self, files: dict, delete: tuple[str, ...] = ()) -> dict:
-        a = self.k.runs.create("测试", self.cfg)
+        a = landing.start(self.k, "测试", self.cfg)
         impl = Path(a["workspace"]) / "impl"
         for rel, text in files.items():
             (impl / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -315,7 +315,7 @@ class LandingRules(Case):
         self.addCleanup(line_file.unlink, missing_ok=True)
         self.k.worker = True
         self.k.stop_switch.write_text("all")  # 不真的等：排进去就停
-        a = self.k.runs.create("测试", self.cfg)
+        a = landing.start(self.k, "测试", self.cfg)
         a["landing_priority"] = True
         with version_flow._landing_turn(self.k, a) as turn:
             self.assertFalse(turn)
@@ -377,7 +377,7 @@ class ChecksBeforeReview(Case):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         k = self.kernel()
         cfg, _ = k.config.startable(k)
-        a = k.runs.create("试跑检查", cfg)
+        a = landing.start(k, "试跑检查", cfg)
         impl = Path(a["workspace"]) / "impl"
         entry = workflow_host.kernel_op(k, a, {"op": "run_checks", "step": "precheck"})
         self.assertTrue(entry["ok"], entry)
