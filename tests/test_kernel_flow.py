@@ -518,7 +518,7 @@ class DiedOnTheWayToApproval(Case):
         gone.wait()
         # On disk until the pause: the work segment's status and its owner's pid.
         a.update(status="succeeded", phase=phase, supervisor_pid=gone.pid)
-        if phase == "kernel_verify":  # drive() saved only these before the process died in _verify
+        if phase == "kernel_verify":  # advance() saved only these before the process died in _verify
             a["kernel_line"] = {key: a["kernel_line"][key] for key in ("approver", "base")}
         f.write_text(json.dumps(a, ensure_ascii=False))
 

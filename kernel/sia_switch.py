@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from kernel import filelock, kernels, ownership, publish, runs, version_flow, workflow_host
+from kernel import filelock, kernels, landing, ownership, publish, runs, version_flow, workflow_host
 from kernel.records import COST_BASIS, now
 
 REFUSED = "没有换 SIA："
@@ -136,7 +136,7 @@ def _forward(k, cfg, adapter, ref: str, repo: Path) -> tuple[int, str]:
     k.record.event("attempt_started", attempt_id, request=request, workspace=workspace, item=None)
     k.runs.save(a)
     kernels.stamp(k, a)
-    code, text = version_flow.drive(k, a, cfg, adapter)
+    code, text = landing.drive(k, a, cfg, adapter)
     now_version = st.current()
     if now_version == base or not runs.is_succeeded(a):
         return code, f"{REFUSED}检查没过，运行版本不变（仍是第 {base} 版）。\n{text}"

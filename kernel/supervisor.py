@@ -37,10 +37,10 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, claude_login, config, login_check, desks, gates, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
+from kernel import agents, claude_login, config, login_check, desks, gates, landing, launcher, limits, publish, seats, workflow_host, plan_usage
 from kernel import keeper, picking, resuming, runs, sandbox_run, survivors
 from kernel.records import now as records_now
-from kernel.records import Record, attempt_text, duration, summary_text
+from kernel.records import Record, attempt_text, summary_text
 
 STOP_ACK_SECONDS = 8  # 叫停命令等总控确认的时间；加上结束进程的宽限，总共不超过 10 秒
 
@@ -57,7 +57,7 @@ class Kernel:
         self.stop_switch = self.kernel_dir / "state" / "stop"
         self.runs_dir = self.kernel_dir / "runs"
         self.record = Record(self.kernel_dir)
-        self.runs = runs.RunStore(self)
+        self.runs = runs.RunStore(self, landing.interrupted)
         self._signalled = False
         # 并行时每次尝试由一个单独的总控进程推进（kernel/parallel.py，ADR-0016）。这样的进程不清叫停开关：
         # 叫停一次要停下全部，开关由派活的进程在所有尝试都停下之后再清。
@@ -353,7 +353,7 @@ class Kernel:
             raise runs.Refused(why)
 
     def _start(self, request: str, cfg: limits.KernelConfig, adapter, item: dict | None = None) -> tuple[int, str]:
-        return version_flow.drive(self, self.runs.create(request, cfg, item), cfg, adapter)
+        return landing.drive(self, landing.start(self, request, cfg, item), cfg, adapter)
 
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
@@ -380,7 +380,7 @@ class Kernel:
             return runs.EXIT_REFUSED, str(e)
         self.record.event("resume_requested", a["id"], by="decision_maker")  # 决定方敲的 `sia resume`
         self.runs.resumed(a)
-        code, text = version_flow.drive(self, a, cfg, adapter)
+        code, text = landing.drive(self, a, cfg, adapter)
         if desks.where(a):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
             text += workflow_host.settle_item(self, self.runs.get(a["id"]), text)
         return code, text
@@ -592,21 +592,7 @@ class Kernel:
         except OSError:
             return False
 
-    @staticmethod
-    def _time_reason(lim) -> str:
-        return (f"到了每次尝试的时长上限（{duration(float(lim.per_attempt_seconds))}），内核已停下所有智能体，"
-                "现场保留。")
-
     # ------------------------------------------------------------ 进程
 
     gateway: agents.Gateway | None = None  # 最近一次 sandbox_run.run 的模型转发（ADR-0030）；不经转发的是 None
 
-
-def _next_steps(status: str) -> str:
-    if status == "waiting":
-        return ("接下来你可以：用 `sia inbox` 看等你回答的事，用 `sia answer`、`sia accept` 或 `sia reject` "
-                "逐项回答；都答完后用 `sia resume` 让它接着做（同一会话、同一次尝试）。也可以用 `sia abandon` 放弃。")
-    if status in runs.PENDING:
-        return ("接下来你可以：用 `sia resume` 接着做（仍算同一次尝试，用量合并计算；如果是上限挡住的，"
-                "要先调高上限），或用 `sia abandon` 放弃（现场保留）。")
-    return ""

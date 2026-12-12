@@ -25,8 +25,8 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, limits, login_check, picking,
-                    project_queues, publish, resuming, runs, seats, version_flow, workflow_host)
+from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, landing, limits, login_check,
+                    picking, project_queues, publish, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -60,7 +60,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
         return EXIT_PAUSED
     if action == "resume":
         k.runs.resumed(a)
-    code, text = version_flow.drive(k, a, cfg, adapter)
+    code, text = landing.drive(k, a, cfg, adapter)
     if desks.where(a):
         workflow_host.settle_item(k, k.runs.get(attempt_id), text)
     return code
@@ -378,7 +378,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             if item is not None:
                 picked = desks.of_run(k, {"order": item} if "desk" in item else {})
                 k.record.event("work_picked", None, **picked.ref(item["number"]))
-                a = k.runs.create(f"{picked.show(item['number'])} {item['title']}", cfg, item)
+                a = landing.start(k, f"{picked.show(item['number'])} {item['title']}", cfg, item)
                 kernels.stamp(k, a)
                 started = launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
                     or _wait_for_a_seat(k, a["id"])

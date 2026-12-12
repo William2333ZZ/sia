@@ -627,7 +627,7 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
             _update(self.k, change)
 
     k = Kernel(Path(home))
-    k.runs = RoundRuns(k)
+    k.runs = RoundRuns(k, k.runs.interrupted)
     k.worker = True  # 叫停开关由派活进程清，这里只看
     k.catch_stop_signals()
     with filelock.hold(_state_file(k).with_suffix(".lock")):  # 等派活进程把这一轮记下

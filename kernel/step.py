@@ -11,8 +11,8 @@
 4. `record_call`: what it cost the Run and what the orchestrator sees of it;
 5. `ending_after_call`: whether the call ended the segment.
 
-The line that drives the Run decides whether more of the Run follows the segment and hands that to `close`, which
-writes the segment's ending and gives the exit code and the plain-language report.
+The Line that drives the Run decides whether more of the Run follows the segment and hands that to `landing.close`,
+which writes the segment's ending (kernel/landing.py).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from decimal import Decimal
 
 from kernel import (agents, calls, decision, desks, gates, launcher, limits, login_check, plan_usage, runs,
                     workflow_host)
-from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, attempt_text, brief, duration
+from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, brief, duration
 
 Ending = runs.Paused | runs.Finished
 
@@ -94,7 +94,7 @@ def next_step(k, a: dict, cfg: limits.KernelConfig, time_left) -> dict | Ending:
         return runs.Finished.abandoned(f"{desks.show(a)} 已经有第 {dup['number']} 次 Run 在做，"
                                        "这次是重复派的，内核已收掉；那一次照常做。")
     if time_left() <= 0:
-        return runs.Paused.limit_reached(k._time_reason(k.config.live(cfg).limits))
+        return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
     try:
         # 提问通道：回答交回同一会话，不问编排方案；等决定方批准的内核操作原样重做。
         resumed = workflow_host.pending_resume(k, a)
@@ -107,7 +107,7 @@ def next_step(k, a: dict, cfg: limits.KernelConfig, time_left) -> dict | Ending:
     if err == "stopped":
         return runs.Paused.stopped()
     if err == "time_limit":
-        return runs.Paused.limit_reached(k._time_reason(k.config.live(cfg).limits))
+        return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
     if err:
         return runs.Finished.failed(f"SIA 的编排方案出了问题：{err}")
     if "done" in step:
@@ -203,7 +203,7 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
     if ending == "stopped":
         return runs.Paused.stopped()
     if ending == "time_limit":
-        return runs.Paused.limit_reached(k._time_reason(k.config.live(cfg).limits))
+        return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
     if ending == "quota" and k.gateway and k.gateway.hit in ("per_call", "per_run"):
         # 这一次、这个 Run 的词元上限（ADR-0030）：等多久都一样，也不该连累别的 Run，所以不算套餐用完。
         return runs.Paused.limit_reached(f"{k.gateway.hit_text}内核已停下，现场保留。要接着做，"
@@ -239,15 +239,10 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
     return None
 
 
-def close(k, a: dict, end: Ending, *, more: bool, next_steps) -> tuple[int, str]:
-    """Write how the segment ended and clear the stop switch; returns (exit code, plain-language report).
-
-    more: the line carries on with the Run after this segment (runs.RunStore.end_segment). next_steps(status) is the
-    line's "what you can do next" text."""
-    k.runs.end_segment(a, end, more=more)
-    k._clear_stop()
-    code = {"succeeded": runs.EXIT_OK, "failed": runs.EXIT_FAILED}.get(end.status, runs.EXIT_PAUSED)
-    return code, attempt_text(a) + "\n" + next_steps(end.status)
+def time_reason(lim: limits.Limits) -> str:
+    """Why a Run stopped at its time limit (per_attempt_seconds), in plain language."""
+    return (f"到了每次尝试的时长上限（{duration(float(lim.per_attempt_seconds))}），内核已停下所有智能体，"
+            "现场保留。")
 
 
 def _needs_a_seat(k, a: dict, cfg: limits.KernelConfig) -> bool:

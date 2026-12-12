@@ -46,8 +46,8 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import (decision, desks, filelock, gates, launcher, merge, order_drafts, projects, runs, sandbox_run,
-                    version_flow, workflow_host)
+from kernel import (decision, desks, filelock, gates, landing, launcher, merge, order_drafts, projects, runs,
+                    sandbox_run, version_flow, workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, now
 
@@ -215,7 +215,7 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     _note_open(k, unfinished)
     if len(unfinished) >= s.max_open_items:
         return None  # 选活提出的还有这么多张没结束（等批准、排队、在做）：先不选，降下来自己恢复；不是闸
-    a = k.runs.create(REQUEST, cfg, None)
+    a = landing.start(k, REQUEST, cfg)
     a["kind"] = KIND
     a["picking"] = {}
     _write_materials(k, a, issues, attempts, approvals, dm, s.goal_repo)
