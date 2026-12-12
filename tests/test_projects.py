@@ -15,10 +15,12 @@ import tempfile
 import time
 import unicodedata
 import unittest
+from functools import partial
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from kernel import projects, workflow_host
+from kernel import config, desks, order_ops, project_flow, project_tree, projects, review_copy, runs, workflow_host
 from kernel.github_channel import FakeGitHub
 from tests.test_parallel import Case as ParallelCase, impl_writes
 
@@ -259,17 +261,17 @@ class GitLayer(unittest.TestCase):
             os.chmod(d / rel, 0o755)
         return d
 
-    def tree(self, *args, base: str = projects.EMPTY_TREE, **kw) -> str:
-        return projects.stage(self.repo, self.dir(*args, **kw), base)
+    def tree(self, *args, base: str = project_tree.EMPTY_TREE, **kw) -> str:
+        return project_tree.stage(self.repo, self.dir(*args, **kw), base)
 
     def export(self, tree: str) -> Path:
         self.n += 1
         dest = self.d / f"out{self.n}"
-        projects.export(self.repo, tree, dest)
+        project_tree.export(self.repo, tree, dest)
         return dest
 
     def ls(self, tree: str) -> dict[str, str]:
-        return {path: mode for mode, _, path in projects._entries(self.repo, tree)}
+        return {path: mode for mode, _, path in project_tree._entries(self.repo, tree)}
 
     def snapshot(self, root: Path) -> dict:
         out = {}
@@ -288,16 +290,16 @@ class GitLayer(unittest.TestCase):
         src = self.dir({"a.txt": "a\r\n", "bin/run.sh": "#!/bin/sh\n", "dist/keep.js": "built\n",
                         ".gitignore": "dist/\n", ".gitattributes": "* text eol=crlf\n*.txt filter=lfs\n"},
                        links={"lnk": "a.txt", "d/up": "../a.txt"}, x=("bin/run.sh",))
-        base_index_has_dist = projects.stage(self.repo, src)  # 第一次：dist/ 被忽略，不进
+        base_index_has_dist = project_tree.stage(self.repo, src)  # 第一次：dist/ 被忽略，不进
         self.assertNotIn("dist/keep.js", self.ls(base_index_has_dist))
         # 已跟踪的被忽略文件：基点里强制加了它
         with tempfile.TemporaryDirectory() as t:
             idx = Path(t) / "i"
-            projects._git(self.repo, "read-tree", base_index_has_dist, index=idx)
-            sha = projects._git(self.repo, "hash-object", "-w", "--no-filters", "--", "dist/keep.js", cwd=src).strip()
-            projects._git(self.repo, "update-index", "--add", "--cacheinfo", f"100644,{sha},dist/keep.js", index=idx)
-            base = projects._git(self.repo, "write-tree", index=idx).strip()
-        tree = projects.stage(self.repo, src, base)
+            project_tree.git(self.repo, "read-tree", base_index_has_dist, index=idx)
+            sha = project_tree.git(self.repo, "hash-object", "-w", "--no-filters", "--", "dist/keep.js", cwd=src).strip()
+            project_tree.git(self.repo, "update-index", "--add", "--cacheinfo", f"100644,{sha},dist/keep.js", index=idx)
+            base = project_tree.git(self.repo, "write-tree", index=idx).strip()
+        tree = project_tree.stage(self.repo, src, base)
         self.assertEqual(self.snapshot(self.export(tree)), self.snapshot(src))
         self.assertEqual(self.ls(tree)["bin/run.sh"], "100755")
         self.assertEqual(self.ls(tree)["lnk"], "120000")
@@ -310,9 +312,9 @@ class GitLayer(unittest.TestCase):
         base = self.tree({"a.txt": "a\n", "tests/t.py": "t\n", ".github/w.yml": "w\n",
                           ".gitattributes": "tests export-ignore\n.github export-ignore\n"})
         impl = self.export(base)
-        again = projects.stage(self.repo, impl, base)
+        again = project_tree.stage(self.repo, impl, base)
         self.assertEqual(again, base)
-        self.assertEqual(projects.shape_problems(self.repo, base, again), "")
+        self.assertEqual(project_tree.shape_problems(self.repo, base, again), "")
 
     # ---- 2：暂存不丢已跟踪的文件、不替项目排除名字、不跑全局配置里的过滤器
     def test_tracked_ignored_and_noise_names_are_kept_and_global_filters_do_not_run(self):
@@ -337,7 +339,7 @@ class GitLayer(unittest.TestCase):
         ours = self.tree({"a.txt": "1\n", "real.txt": "r\n", "new.sh": "#!/bin/sh\n"},
                          links={"lnk": "real.txt", "mylink": "a.txt"}, x=("new.sh",))
         theirs = self.tree({"a.txt": "2\n", "real.txt": "r\n"}, links={"lnk": "real.txt"})
-        final, conflicts = projects.merge_trees(self.repo, base, ours, theirs)
+        final, conflicts = project_tree.merge_trees(self.repo, base, ours, theirs)
         self.assertEqual(conflicts, [])
         self.assertEqual(self.ls(final), {"a.txt": "100644", "real.txt": "100644", "lnk": "120000",
                                           "mylink": "120000", "new.sh": "100755"})
@@ -348,45 +350,45 @@ class GitLayer(unittest.TestCase):
         ours = self.tree({"a.txt": "1\n", ".github/workflows/ci.yml": "ci\n", ".gitattributes": ".github export-ignore\n",
                           "f": "x\n"})
         theirs = self.tree({"a.txt": "2\n", ".github/workflows/ci.yml": "ci\n"})
-        final, _ = projects.merge_trees(self.repo, base, ours, theirs)
+        final, _ = project_tree.merge_trees(self.repo, base, ours, theirs)
         self.assertIn(".github/workflows/ci.yml", self.ls(final))
-        self.assertEqual(projects.shape_problems(self.repo, theirs, final), "")
+        self.assertEqual(project_tree.shape_problems(self.repo, theirs, final), "")
         evil = self.tree({"a.txt": "1\n", "f": "x\n"})  # 合出来的树真删了 .github/ 下的文件：重新查形状认得出
-        final2, _ = projects.merge_trees(self.repo, base, evil, theirs)
-        self.assertIn("改了 .github/", projects.shape_problems(self.repo, theirs, final2))
+        final2, _ = project_tree.merge_trees(self.repo, base, evil, theirs)
+        self.assertIn("改了 .github/", project_tree.shape_problems(self.repo, theirs, final2))
 
     def test_dangling_and_looping_links_and_absolute_links_in_the_base_do_not_break_anything(self):
         base = self.tree({"a": "a\n"}, links={"l": "nope", "d/b": "..", "abs": "/etc/hosts"})
         out = self.export(base)
         self.assertEqual(os.readlink(out / "abs"), "/etc/hosts")
-        ours = projects.stage(self.repo, out, base)
+        ours = project_tree.stage(self.repo, out, base)
         self.assertEqual(ours, base)
         theirs = self.tree({"a": "b\n"}, links={"l": "nope", "d/b": "..", "abs": "/etc/hosts"})
-        final, conflicts = projects.merge_trees(self.repo, base, ours, theirs)
+        final, conflicts = project_tree.merge_trees(self.repo, base, ours, theirs)
         self.assertEqual((conflicts, final), ([], theirs))
-        self.assertIn("符号链接（abs、d/b）", projects.shape_problems(self.repo, base, ours), "查整棵树，不只查改动")
+        self.assertIn("符号链接（abs、d/b）", project_tree.shape_problems(self.repo, base, ours), "查整棵树，不只查改动")
 
     def test_unsafe_paths_in_a_tree_are_refused(self):
-        blob = projects._git(self.repo, "hash-object", "-w", "--stdin", stdin="x").strip()
-        sub = projects._git(self.repo, "mktree", stdin=f"100644 blob {blob}\tconfig\n").strip()
-        bad = projects._git(self.repo, "mktree", "--missing", stdin=f"040000 tree {sub}\t.GIT\n").strip()
-        with self.assertRaises(projects.BadTree):
-            projects.export(self.repo, bad, self.d / "bad")
+        blob = project_tree.git(self.repo, "hash-object", "-w", "--stdin", stdin="x").strip()
+        sub = project_tree.git(self.repo, "mktree", stdin=f"100644 blob {blob}\tconfig\n").strip()
+        bad = project_tree.git(self.repo, "mktree", "--missing", stdin=f"040000 tree {sub}\t.GIT\n").strip()
+        with self.assertRaises(project_tree.BadTree):
+            project_tree.export(self.repo, bad, self.d / "bad")
 
     # ---- 9：符号链接只许往下走
     def test_links_with_dotdot_or_absolute_targets_are_not_allowed(self):
-        self.assertEqual(projects.shape_problems(self.repo, projects.EMPTY_TREE,
+        self.assertEqual(project_tree.shape_problems(self.repo, project_tree.EMPTY_TREE,
                                                  self.tree({"a.txt": "a"}, links={"b.txt": "a.txt", "d/c": "x/y"})), "")
-        problem = projects.shape_problems(self.repo, projects.EMPTY_TREE, self.tree(
+        problem = project_tree.shape_problems(self.repo, project_tree.EMPTY_TREE, self.tree(
             {"z": "z"}, links={"d/b": "..", "a": "d/b/d/b/../../SECRET", "p": "/etc/passwd"}))
         self.assertIn("符号链接（a、d/b、p）", problem)
 
     def test_submodules_are_not_allowed(self):
         tree = self.tree({".gitmodules": '[submodule "x"]\n\tpath = x\n\turl = https://example.com/x\n'})
-        self.assertIn("有子模块", projects.shape_problems(self.repo, projects.EMPTY_TREE, tree))
-        commit = projects._git(self.repo, "commit-tree", projects.EMPTY_TREE, stdin="x").strip()
-        gitlink = projects._git(self.repo, "mktree", "--missing", stdin=f"160000 commit {commit}\tsub\n").strip()
-        self.assertIn("有子模块（sub）", projects.shape_problems(self.repo, projects.EMPTY_TREE, gitlink))
+        self.assertIn("有子模块", project_tree.shape_problems(self.repo, project_tree.EMPTY_TREE, tree))
+        commit = project_tree.git(self.repo, "commit-tree", project_tree.EMPTY_TREE, stdin="x").strip()
+        gitlink = project_tree.git(self.repo, "mktree", "--missing", stdin=f"160000 commit {commit}\tsub\n").strip()
+        self.assertIn("有子模块（sub）", project_tree.shape_problems(self.repo, project_tree.EMPTY_TREE, gitlink))
 
     # ---- 10：登记收紧
     def test_odd_repos_and_branches_are_refused(self):
@@ -410,9 +412,9 @@ class GitLayer(unittest.TestCase):
         """用 git 管道直接拼一棵树：(模式, 内容, 名字)；在 APFS 上落不出来的名字也拼得出。"""
         data = b""
         for mode, content, name in entries:
-            sha = projects._git(self.repo, "hash-object", "-w", "--stdin", stdin=content).strip()
+            sha = project_tree.git(self.repo, "hash-object", "-w", "--stdin", stdin=content).strip()
             data += f"{mode} blob {sha}\t".encode() + name + b"\0"
-        return projects._git(self.repo, "mktree", "-z", stdin=data).strip()
+        return project_tree.git(self.repo, "mktree", "-z", stdin=data).strip()
 
     # ---- 1：落树写不到目标目录之外
     def test_export_never_writes_through_a_link_of_the_same_name(self):
@@ -422,10 +424,10 @@ class GitLayer(unittest.TestCase):
             victim.write_text("原样")
             link = ("120000", str(victim).encode(), first)
             tree = self.plumb(link, ("100644", b"PWNED", second))
-            with self.assertRaises(projects.BadTree):
+            with self.assertRaises(project_tree.BadTree):
                 self.export(tree)
             self.assertEqual(victim.read_text(), "原样")
-            self.assertIn("互相覆盖", projects.shape_problems(self.repo, self.plumb(link), tree))
+            self.assertIn("互相覆盖", project_tree.shape_problems(self.repo, self.plumb(link), tree))
 
     def test_a_file_is_only_ever_created_never_written_over(self):
         root = self.d / "place"
@@ -435,14 +437,14 @@ class GitLayer(unittest.TestCase):
         os.symlink(victim, root / "a")
         for mode in ("100644", "120000"):
             with self.assertRaises(FileExistsError):
-                projects._place(root / "a", os.path.realpath(root), "a", mode, b"PWNED")
+                project_tree._place(root / "a", os.path.realpath(root), "a", mode, b"PWNED")
         self.assertEqual(victim.read_text(), "原样")
 
     def test_which_paths_collide(self):
-        self.assertEqual(projects.collisions(["a/x", "a/y", "b", "ab"]), [])
-        self.assertEqual(projects.collisions(["Dir/a", "dir/b"]), ["Dir", "dir"])
-        self.assertEqual(projects.collisions(["a", "a/b"]), ["a"])
-        self.assertEqual(projects.collisions(["a", "a"]), ["a"])
+        self.assertEqual(project_tree.collisions(["a/x", "a/y", "b", "ab"]), [])
+        self.assertEqual(project_tree.collisions(["Dir/a", "dir/b"]), ["Dir", "dir"])
+        self.assertEqual(project_tree.collisions(["a", "a/b"]), ["a"])
+        self.assertEqual(project_tree.collisions(["a", "a"]), ["a"])
 
     # ---- 2：推出去的树里改动的每个路径，把关方的审查副本里都有
     def test_every_changed_path_is_in_the_review_copy(self):
@@ -452,17 +454,17 @@ class GitLayer(unittest.TestCase):
         impl.mkdir()
         k = KernelStub(self.d / "kernel")
         a = {"id": "a-0001", "kind": "project", "workspace": str(ws), "item": None, "request": "x", "history": []}
-        workflow_host.ensure_workspace(k, a)
-        before = workflow_host.impl_digest(a, impl)
+        review_copy.ensure_workspace(k, a)
+        before = review_copy.impl_digest(a, impl)
         for rel in ("a.txt", "__pycache__/m.pyc", "x.pyc", "d/.DS_Store", "fake-calls.jsonl", "d/.sia/n", "d/.GIT/c"):
             (impl / rel).parent.mkdir(parents=True, exist_ok=True)
             (impl / rel).write_text("x")
             if "/.sia/" not in rel and "/.GIT/" not in rel:
-                after = workflow_host.impl_digest(a, impl)
+                after = review_copy.impl_digest(a, impl)
                 self.assertNotEqual(after, before, f"{rel} 变了，指纹要跟着变")
                 before = after
-        copy = workflow_host.build_review_copy(k, a)
-        pushed = set(self.ls(projects.stage(self.repo, impl)))
+        copy = review_copy.build_review_copy(k, a)
+        pushed = set(self.ls(project_tree.stage(self.repo, impl)))
         self.assertEqual(pushed, {"a.txt", "__pycache__/m.pyc", "x.pyc", "d/.DS_Store", "fake-calls.jsonl"})
         self.assertEqual({p for p in pushed if not (copy / p).is_file()}, set())
 
@@ -475,50 +477,50 @@ class GitLayer(unittest.TestCase):
         (impl / "Dir").mkdir(parents=True)
         for rel in ("Makefile", "Dir/x", nfc, "same"):
             (impl / rel).write_text(rel)
-        base = projects.stage(self.repo, impl)
+        base = project_tree.stage(self.repo, impl)
         k = KernelStub(self.d / "kernel")
         a = {"id": "a-0001", "kind": "project", "workspace": str(ws), "item": None, "request": "x", "history": []}
-        workflow_host.ensure_workspace(k, a)
+        review_copy.ensure_workspace(k, a)
         for old, new in (("Makefile", "makefile"), ("Dir", "dir"), (nfc, nfd)):
             os.rename(impl / old, impl / "tmp")
             os.rename(impl / "tmp", impl / new)
-        copy = workflow_host.build_review_copy(k, a)
+        copy = review_copy.build_review_copy(k, a)
         seen = git(copy, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--no-commit-id", "HEAD")
-        pushed = projects._changed(self.repo, base, projects.stage(self.repo, impl, base))
+        pushed = project_tree._changed(self.repo, base, project_tree.stage(self.repo, impl, base))
         self.assertEqual(pushed, {"Makefile", "makefile", "Dir/x", "dir/x", nfc, nfd})
         self.assertEqual({x for x in seen.split("\0") if x}, pushed)
         self.assertEqual(git(copy, "status", "--porcelain"), "", "把关方自己看 git status 也不该乱")
 
     def test_names_with_a_carriage_return_keep_their_own_content(self):
         src = self.dir({"foo": "看得见", "foo\r": "藏着的", "a\rb": "x", "only/z\r": "y"})
-        tree = projects.stage(self.repo, src)
-        self.assertEqual({p: projects._git(self.repo, "cat-file", "blob", sha)
-                          for _, sha, p in projects._entries(self.repo, tree)},
+        tree = project_tree.stage(self.repo, src)
+        self.assertEqual({p: project_tree.git(self.repo, "cat-file", "blob", sha)
+                          for _, sha, p in project_tree._entries(self.repo, tree)},
                          {"foo": "看得见", "foo\r": "藏着的", "a\rb": "x", "only/z\r": "y"})
 
     def test_names_the_disk_takes_for_our_own_are_our_own(self):
         tree = self.plumb(("100644", b"x", "a".encode()))
-        blob = projects._entries(self.repo, tree)[0][1]
-        sub = projects._git(self.repo, "mktree", stdin=f"100644 blob {blob}\tresult.json\n").strip()
+        blob = project_tree._entries(self.repo, tree)[0][1]
+        sub = project_tree.git(self.repo, "mktree", stdin=f"100644 blob {blob}\tresult.json\n").strip()
         for name in (".\u017fia", ".SIA", ".G\u0130T".replace("\u0130", "i")):
-            bad = projects._git(self.repo, "mktree", "-z", stdin=f"040000 tree {sub}\t{name}\0").strip()
-            with self.assertRaisesRegex(projects.BadTree, "不安全的路径"):
+            bad = project_tree.git(self.repo, "mktree", "-z", stdin=f"040000 tree {sub}\t{name}\0").strip()
+            with self.assertRaisesRegex(project_tree.BadTree, "不安全的路径"):
                 self.export(bad)
-            self.assertTrue(projects.is_own(name), name)
-        self.assertEqual(set(self.ls(projects.stage(self.repo, self.dir({".\u017fia/result.json": "x", "a": "1"})))), {"a"})
+            self.assertTrue(project_tree.is_own(name), name)
+        self.assertEqual(set(self.ls(project_tree.stage(self.repo, self.dir({".\u017fia/result.json": "x", "a": "1"})))), {"a"})
 
     # ---- 6：不是 UTF-8 的路径：明确失败，写明哪个
     def test_a_path_that_is_not_utf8_is_a_bad_tree_with_its_name(self):
         tree = self.plumb(("100644", b"x", b"bad\xff"), ("100644", b"y", b"ok"))
         src = self.dir({"ok": "y2"})
-        self.assertIn("ok", self.ls(projects.stage(self.repo, src, tree)))  # 删掉它的候选存得成
-        self.assertEqual(projects.tree_problems(self.repo, tree), "")
+        self.assertIn("ok", self.ls(project_tree.stage(self.repo, src, tree)))  # 删掉它的候选存得成
+        self.assertEqual(project_tree.tree_problems(self.repo, tree), "")
         if os.uname().sysname == "Darwin":
-            with self.assertRaisesRegex(projects.BadTree, r"bad\\xff.*落不了盘"):
+            with self.assertRaisesRegex(project_tree.BadTree, r"bad\\xff.*落不了盘"):
                 self.export(tree)
 
     def test_a_link_that_cannot_be_made_is_a_bad_tree(self):
-        with self.assertRaisesRegex(projects.BadTree, "l 落不了盘"):
+        with self.assertRaisesRegex(project_tree.BadTree, "l 落不了盘"):
             self.export(self.plumb(("120000", b"x" * 5000, b"l")))
 
     # ---- 7：管道、套接字跳过
@@ -526,9 +528,9 @@ class GitLayer(unittest.TestCase):
         src = self.dir({"a": "1", "d/b": "2"})
         os.mkfifo(src / "pipe")
         os.mkfifo(src / "d" / "pipe")
-        self.assertEqual(set(self.ls(projects.stage(self.repo, src))), {"a", "d/b"})
+        self.assertEqual(set(self.ls(project_tree.stage(self.repo, src))), {"a", "d/b"})
         impl = self.dir({"old": "x", ".git/config": "c"}, links={"gone": "nowhere"})
-        projects._fill(impl, src)
+        project_flow._fill(impl, src)
         self.assertEqual(sorted(p.relative_to(impl).as_posix() for p in impl.rglob("*")),
                          [".git", ".git/config", "a", "d", "d/b"])
 
@@ -538,17 +540,17 @@ class GitLayer(unittest.TestCase):
         out = self.export(base)
         os.rename(out / "Foo", out / "foo")
         os.rename(out / "Dir", out / "dir")
-        tree = projects.stage(self.repo, out, base)
+        tree = project_tree.stage(self.repo, out, base)
         self.assertEqual(set(self.ls(tree)), {"foo", "dir/x"})
-        self.assertEqual(projects.shape_problems(self.repo, base, tree), "")
+        self.assertEqual(project_tree.shape_problems(self.repo, base, tree), "")
 
     # ---- 9：批量存，不复制被忽略的目录
     def test_staging_many_files_takes_few_git_calls_and_skips_ignored_directories(self):
         src = self.dir({**{f"d/f{i}": str(i) for i in range(300)}, '"quoted"': "q", "a\nb": "n", "-dash": "d",
                         ":(top)x/y": "m", ".gitignore": "node_modules/\n", "d/node_modules/m.js": "m"})
         os.chmod(src / "d" / "node_modules" / "m.js", 0)  # 复制它就会报错
-        with mock.patch.object(projects.subprocess, "run", wraps=subprocess.run) as run:
-            tree = projects.stage(self.repo, src)
+        with mock.patch.object(project_tree.subprocess, "run", wraps=subprocess.run) as run:
+            tree = project_tree.stage(self.repo, src)
         self.assertLess(run.call_count, 15)
         self.assertEqual(len(self.ls(tree)), 305)
         self.assertFalse(any("node_modules" in p for p in self.ls(tree)))
@@ -556,51 +558,53 @@ class GitLayer(unittest.TestCase):
     # ---- 10：交回到一半死掉，不丢动手方的改动
     def test_a_hand_back_that_dies_half_way_is_done_again(self):
         k = KernelStub(self.d / "kernel")
-        p = projects.Project("front", "o/r", "main", ("true",))
-        repo = projects._mirror(k, p)
-        base = projects.stage(repo, self.dir({"README": "r"}))
-        head = projects._git(repo, "commit-tree", base, stdin="x").strip()
+        p = project_tree.Project("front", "o/r", "main", ("true",))
+        repo = project_tree.mirror(k, p)
+        base = project_tree.stage(repo, self.dir({"README": "r"}))
+        head = project_tree.git(repo, "commit-tree", base, stdin="x").strip()
         impl = self.dir({"README": "r", "mine.txt": "动手方的"})
         a = {"id": "a-0001", "kind": "project", "workspace": str(self.d / "work" / "a-0001"), "phase": "project_land",
              "item": None, "request": "x", "history": [1], "project": {
                  "name": "front", "repo": "o/r", "branch": "main", "check": ["true"], "base_commit": None,
                  "candidate_tree": "t"}}
         before = json.dumps(a)
-        with mock.patch.object(projects, "_fill", side_effect=KeyboardInterrupt), \
+        with mock.patch.object(project_flow, "_fill", side_effect=KeyboardInterrupt), \
                 self.assertRaises(KeyboardInterrupt):
-            projects._hand_back(k, a, head, "说明", content_dir=impl)
+            project_flow._hand_back(k, a, head, "说明", content_dir=impl)
         self.assertEqual((json.dumps(a), k.saved), (before, None), "内容没放好就不许记成已经交回")
-        projects._hand_back(k, a, head, "说明", content_dir=impl)
+        project_flow._hand_back(k, a, head, "说明", content_dir=impl)
         ws = Path(k.saved["workspace"])
         self.assertEqual((ws / "impl" / "mine.txt").read_text(), "动手方的")
         self.assertEqual((k.saved["phase"], k.saved["merge_rounds"], k.saved["history"]), ("work", 1, []))
         self.assertTrue((ws / "impl" / ".git").is_dir())
-        self.assertFalse((workflow_host._baseline_dir(k, a) / "mine.txt").exists())
+        self.assertFalse((review_copy.baseline_dir(k, a) / "mine.txt").exists())
 
 
 class KernelStub:
     def __init__(self, d: Path, stop: bool = False):
-        self.keychain, self.kernel_dir, self.config_file, self.stop = True, d, d / "config.json", stop
+        self.keychain, self.kernel_dir, self.config, self.stop = True, d, config.Config(d), stop
         self.finished = self.saved = None
         self.cleared = 0
         self._on_signal = signal.SIG_DFL
         self.record = mock.Mock()
+        self.runs = SimpleNamespace(save=self.save, end_segment=self.end_segment)
+        self.runs.enter_running = partial(runs.RunStore.enter_running, self.runs)  # the real one, saving here
 
-    def _clear_stop(self):
+    def clear_stop(self):
         self.cleared += 1
 
     def catch_stop_signals(self):
         pass  # the test process keeps its own signal handling
 
-    def _save(self, a):
+    def save(self, a):
         self.saved = json.loads(json.dumps(a))
 
-    def _stop_requested(self):
+    def stop_requested(self):
         return self.stop
 
-    def _finish(self, a, status, reason):
-        self.finished = (status, reason)
-        a.update(status=status, reason=reason)
+    def end_segment(self, a, ending):
+        self.finished = (ending.status, ending.reason)
+        a.update(status=ending.status, reason=ending.reason)
 
 
 class Gates(unittest.TestCase):
@@ -611,23 +615,23 @@ class Gates(unittest.TestCase):
     def test_keychain_gate_uses_the_programs_this_run_got(self):
         (self.d / "config.json").write_text(json.dumps({"agent": {"adapter": "fake"}}))
         k = KernelStub(self.d)
-        self.assertIn("只有内核能推送", projects.keychain_problem(k, {"programs": {"implementer": "claude-code",
+        self.assertIn("只有内核能推送", project_flow.keychain_problem(k, {"programs": {"implementer": "claude-code",
                                                                               "reviewer": "fake"}}))
-        self.assertEqual(projects.keychain_problem(k, {"programs": {"implementer": "fake", "reviewer": "fake"}}), "")
+        self.assertEqual(project_flow.keychain_problem(k, {"programs": {"implementer": "fake", "reviewer": "fake"}}), "")
         (self.d / "config.json").write_text(json.dumps({"agent": {"slots": [{"implementer": "codex",
                                                                                 "reviewer": "claude-code"}]}}))
-        self.assertIn("只有内核能推送", projects.keychain_problem(k, {}))
+        self.assertIn("只有内核能推送", project_flow.keychain_problem(k, {}))
         k.keychain = False
-        self.assertEqual(projects.keychain_problem(k, {"programs": {"implementer": "claude-code"}}), "")
+        self.assertEqual(project_flow.keychain_problem(k, {"programs": {"implementer": "claude-code"}}), "")
 
     # ---- 11：等锁期间叫停的不吞掉
     def test_a_stop_while_waiting_for_the_landing_lock_is_kept(self):
-        from kernel import supervisor as sv
+        from kernel import landing
         k = KernelStub(self.d, stop=True)
         a = {"id": "a-0001", "number": 1, "request": "x", "status": "running", "active_seconds": 0.0, "calls": [], "workspace": "/x",
              "project": {"name": "front", "repo": "o/r", "branch": "main", "check": ["t"]}}
-        code, _ = projects._land(k, a, None, sv)
-        self.assertEqual((code, k.finished[0]), (sv.EXIT_PAUSED, "stopped"))
+        code, _ = landing.settle(k, a, project_flow.LINE, project_flow._land(k, a, None))
+        self.assertEqual((code, k.finished[0]), (runs.EXIT_PAUSED, "stopped"))
 
 
     def test_waiting_for_the_landing_lock_gives_way_to_a_stop(self):
@@ -638,45 +642,45 @@ class Gates(unittest.TestCase):
         with open(f, "a") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             k.record.event.side_effect = lambda *x, **y: setattr(k, "stop", True)  # 记下"在排队"之后叫停
-            with projects._landing(k, a) as turn:
+            with project_flow._landing(k, a) as turn:
                 self.assertFalse(turn)
         self.assertEqual(k.saved["status"], "running", "等锁的 Run 叫停要认得到")
 
     # ---- 11：检查这一段不清叫停的标记，处理完才清
     def test_the_checks_do_not_swallow_a_stop(self):
-        from kernel import candidate_checks, supervisor as sv
+        from kernel import candidate_checks, landing
         k = KernelStub(self.d)
         a = {"id": "a-0001", "number": 1, "request": "x", "status": "running", "active_seconds": 0.0, "calls": [],
              "workspace": "/x", "project": {"name": "front"}}
         cfg = mock.Mock()
         cfg.limits.per_attempt_seconds = 100
         with mock.patch.object(candidate_checks, "run", return_value=("finished", "")):
-            self.assertEqual(projects._checks(k, a, cfg, sv, self.d), ("finished", ""))
+            self.assertEqual(project_flow._checks(k, a, cfg, self.d), ("finished", ""))
         self.assertEqual(k.cleared, 0)
-        projects._pause(k, a, sv, sv.STOPPED_REASON)
+        landing.settle(k, a, project_flow.LINE, landing.Parked(runs.Paused.stopped()))
         self.assertEqual(k.cleared, 1)
 
     # ---- 12：项目 Run 建的单归同一个项目
     def test_items_a_project_run_files_belong_to_the_same_project(self):
         k = KernelStub(self.d)
-        k._attempts = lambda: []
+        k.runs.all = lambda: []
         gh = FakeGitHub(self.d / "gh.json")
         dm = mock.Mock()
         dm.approve.return_value = (True, "")
 
         def make(a: dict) -> list[int]:
             a.update(id="a-0001", workspace="/x", history=[], op_memo={"done": {}, "seq": 0}, item=None, request="x")
-            return [workflow_host._op_file_issue(k, a, {"title": "后续", "body": "x"})[1]["issue"],
-                    workflow_host._op_submit_spec(k, a, {"spec": {"title": "规格", "body": "x"}})[1]["issue"],
-                    *workflow_host._op_submit_tickets(k, a, {"parent": 1, "tickets": [
+            return [order_ops.op_file_issue(k, a, {"title": "后续", "body": "x"})[1]["issue"],
+                    order_ops.op_submit_spec(k, a, {"spec": {"title": "规格", "body": "x"}})[1]["issue"],
+                    *order_ops.op_submit_tickets(k, a, {"parent": 1, "tickets": [
                         {"key": "t", "title": "子单", "body": "x"}]})[1]["issues"].values()]
 
         with mock.patch.object(workflow_host, "channel", return_value=gh), \
                 mock.patch.object(workflow_host, "decision_maker", return_value=dm), \
-                mock.patch.object(workflow_host, "_trace", return_value=None), mock.patch.object(workflow_host, "_key", return_value="k"):
+                mock.patch.object(workflow_host, "trace", return_value=None), mock.patch.object(workflow_host, "key", return_value="k"):
             mine = make({"kind": "project", "project": {"name": "front"}})
             sia = make({})
-        items = workflow_host.Items(self.d).load()
+        items = desks.Items(self.d).load()
         for n in mine:
             self.assertIn("project:front", gh.get_issue(n)["labels"])
         for n in sia:
@@ -1002,16 +1006,16 @@ class PrivateWhenDelivering(Case):
             def __getattr__(self, name):
                 return lambda *args: asked.append(name)
         inner = Repo()
-        gh = projects._PrivateRepo(inner, "someone/sia-front")
-        for op in projects._PrivateRepo.WRITES:
+        gh = project_tree._PrivateRepo(inner, "someone/sia-front")
+        for op in project_tree._PrivateRepo.WRITES:
             getattr(gh, op)(1)
         gh.must_be_private()
-        self.assertEqual(asked, [x for op in projects._PrivateRepo.WRITES for x in ("visibility", op)] + ["visibility"])
+        self.assertEqual(asked, [x for op in project_tree._PrivateRepo.WRITES for x in ("visibility", op)] + ["visibility"])
         inner.private = False
-        for op in projects._PrivateRepo.WRITES:
+        for op in project_tree._PrivateRepo.WRITES:
             with self.assertRaises(desks.NotPrivate):
                 getattr(gh, op)(1)
-        self.assertNotIn("close_pr", asked[len(projects._PrivateRepo.WRITES) * 2 + 1:])
+        self.assertNotIn("close_pr", asked[len(project_tree._PrivateRepo.WRITES) * 2 + 1:])
 
 
 class SameProjectInParallel(Case):

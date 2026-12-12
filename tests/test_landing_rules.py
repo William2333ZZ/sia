@@ -20,7 +20,7 @@ import time
 import unittest
 from pathlib import Path
 
-from kernel import supervisor, version_flow, versions
+from kernel import landing, runs, supervisor, version_flow, versions
 from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_note
 
 
@@ -78,16 +78,16 @@ class FollowUpsWaitForTheirSource(Case):
         k = self.kernel()
         # 直接模拟：第 1 次 Run 提出了 #2、决定方批准了，然后第 1 次 Run 失败了。
         self.home.gh.create_issue("后续", "后续要做的事。")
-        from kernel import workflow_host
+        from kernel import desks
         self.home.sia("approve", "2")
-        workflow_host.Items(k.kernel_dir).set_source(2, "a-0001")
+        desks.Items(k.kernel_dir).set_source(2, "a-0001")
         self.home.setup({1: failing, 2: impl_writes({"sia/two.py": "Y = 1\n"})},
                         reviewers={1: review, 2: reviewer_note(2)}, parallel=2)
         self.serve(expect=0)
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
         self.assertEqual(by_item[1]["status"], "failed")
         self.assertNotIn(2, by_item)
-        self.assertFalse(workflow_host.Items(k.kernel_dir).get(2)["approved"])
+        self.assertFalse(desks.Items(k.kernel_dir).get(2)["approved"])
         withdrawn = self.home.events("approval_withdrawn")
         self.assertIn("它依赖的那一版没有换上", withdrawn[0]["why"])
 
@@ -113,26 +113,26 @@ class FollowUpsApprovedByAccept(Case):
         self.assertLess(installed, started)
 
     def test_follow_up_without_a_recorded_source_is_found_in_the_records(self):
-        from kernel import workflow_host
+        from kernel import desks, order_queue
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         self.approve(1)
         k = self.kernel()
-        cfg, _ = k._config()
-        a = k._new_attempt("提后续的那次", cfg)
+        cfg, _ = k.config.startable(k)
+        a = landing.start(k, "提后续的那次", cfg)
         n = self.home.gh.create_issue("后续", "后续要做的事。")
         k.record.event("kernel_op", a["id"], op="file_issue", ok=True, data={"issue": n}, output="")  # 旧内核也记这一条
         self.home.sia("approve", str(n))
-        rec = workflow_host.Items(k.kernel_dir).get(n)
+        rec = desks.Items(k.kernel_dir).get(n)
         self.assertNotIn("source", rec)
-        self.assertEqual(workflow_host.source_state(k, n, rec)[0], "waiting")
+        self.assertEqual(order_queue.source_state(k, n, rec)[0], "waiting")
         self.assertIn(f"#{n}（等第 {a['number']} 次尝试换上）", self.home.sia("status").stdout)
         # 那次 Run 失败之后决定方才批准的：明知如此，不撤批准。
-        k._finish(a, "failed", "测试")
+        k.runs.end_segment(a, runs.Finished.failed("测试"))
         time.sleep(1.1)
         self.home.sia("approve", str(n))
-        rec = workflow_host.Items(k.kernel_dir).get(n)
-        self.assertFalse(workflow_host.source_waiting(k, n, rec))
-        self.assertTrue(workflow_host.Items(k.kernel_dir).get(n)["approved"])
+        rec = desks.Items(k.kernel_dir).get(n)
+        self.assertFalse(order_queue.source_holds(desks.sia(k), n, rec))
+        self.assertTrue(desks.Items(k.kernel_dir).get(n)["approved"])
 
 
 # ====================================================================== 碰了归内核的文件：先交回
@@ -229,7 +229,7 @@ class LandingRules(Case):
         super().setUp()
         self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"})}, parallel=2)
         self.k = self.kernel()
-        self.cfg, _ = self.k._config()
+        self.cfg, _ = self.k.config.startable(self.k)
         self.st = versions.VersionStore(self.k.kernel_dir)
 
     def version(self, files: dict, delete: tuple[str, ...] = ()) -> int:
@@ -246,7 +246,7 @@ class LandingRules(Case):
         return self.st.install(tmp, "测试", "0", "t", self.st.current())
 
     def attempt_with_candidate(self, files: dict, delete: tuple[str, ...] = ()) -> dict:
-        a = self.k._new_attempt("测试", self.cfg)
+        a = landing.start(self.k, "测试", self.cfg)
         impl = Path(a["workspace"]) / "impl"
         for rel, text in files.items():
             (impl / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -257,11 +257,11 @@ class LandingRules(Case):
         from kernel import ownership
         ownership.strip(cand)
         a.update(status="succeeded", phase="verify", change_note="测试", work_calls=0)
-        self.k._save(a)
+        self.k.runs.save(a)
         return a
 
     def seed(self) -> None:
-        self.k._lock()
+        self.k.lock()
         from kernel import version_flow as vf
         vf.prepare(self.k, {"workspace": str(self.home.path / "work" / "seed")}, self.cfg)
 
@@ -272,7 +272,7 @@ class LandingRules(Case):
         a["base_version"] = base
         self.version({"sia/other.py": "B = 1\n"})
         gone = self.version({}, delete=("sia/old.py",))
-        version_flow._catch_up(self.k, a, supervisor)
+        version_flow._catch_up(self.k, a)
         self.assertEqual(a["phase"], "work")
         self.assertIn(f"这个文件已被第 {gone} 版删除", a["merge_note"])
         self.assertTrue(a["landing_priority"])
@@ -283,7 +283,7 @@ class LandingRules(Case):
         a = self.attempt_with_candidate({"sia/a.py": "A = 2\n"}, delete=("sia/b.py",))  # 删掉了 b.py
         a["base_version"] = base
         self.version({"sia/a.py": "A = 3\n", "sia/b.py": "B = 1\nOTHER = 5\n"})  # 别人往 b.py 加了一行
-        version_flow._catch_up(self.k, a, supervisor)
+        version_flow._catch_up(self.k, a)
         self.assertIn("合并冲突", a["merge_note"])
         self.assertIn("初步核对", a["merge_note"])
         self.assertIn("A = 3", a["merge_note"])  # 合不上的文件里别人的那一行
@@ -293,17 +293,18 @@ class LandingRules(Case):
         self.seed()
         base = self.version({"sia/b.py": "B = 1\n"})
         a = self.attempt_with_candidate({"sia/b.py": "B = 2\n"})
-        a.update(base_version=base, merge_rounds=version_flow.MAX_HAND_BACKS, first_base=base)
+        a.update(base_version=base, merge_rounds=landing.MAX_HAND_BACKS, first_base=base)
         cand = self.st.candidates / a["id"] / "tree"
-        out = version_flow._overwrite_found(self.k, a, supervisor, self.st, cand, base, {"sia/b.py": ["B = 1"]})
+        out = version_flow._overwrite_found(self.k, a, self.st, cand, base, {"sia/b.py": ["B = 1"]})
         self.assertIsNone(out)  # 交回了，不是拒绝
-        self.assertEqual((a["overwrite_rounds"], a["merge_rounds"]), (1, version_flow.MAX_HAND_BACKS))
+        self.assertEqual((a["overwrite_rounds"], a["merge_rounds"]), (1, landing.MAX_HAND_BACKS))
         self.assertEqual(a["phase"], "work")
         a2 = self.attempt_with_candidate({"sia/b.py": "B = 2\n"})
         a2.update(base_version=base, overwrite_rounds=version_flow.MAX_OVERWRITE_HAND_BACKS)
         cand = self.st.candidates / a2["id"] / "tree"
-        code, _ = version_flow._overwrite_found(self.k, a2, supervisor, self.st, cand, base, {"sia/b.py": ["B = 1"]})
-        self.assertEqual(code, supervisor.EXIT_FAILED)
+        code, _ = landing.settle(self.k, a2, version_flow.LINE,
+                                 version_flow._overwrite_found(self.k, a2, self.st, cand, base, {"sia/b.py": ["B = 1"]}))
+        self.assertEqual(code, runs.EXIT_FAILED)
 
     def test_priority_attempt_goes_right_behind_the_one_landing_now(self):
         line_file = self.k.kernel_dir / "state" / "landing.json"
@@ -314,9 +315,9 @@ class LandingRules(Case):
         self.addCleanup(line_file.unlink, missing_ok=True)
         self.k.worker = True
         self.k.stop_switch.write_text("all")  # 不真的等：排进去就停
-        a = self.k._new_attempt("测试", self.cfg)
+        a = landing.start(self.k, "测试", self.cfg)
         a["landing_priority"] = True
-        with version_flow._landing_turn(self.k, a, supervisor) as turn:
+        with version_flow._landing_turn(self.k, a) as turn:
             self.assertFalse(turn)
         ev = self.home.events("landing_priority")
         self.assertEqual(ev[-1]["ahead"], ["a-0101"])
@@ -372,23 +373,23 @@ class ChecksBeforeReview(Case):
     """编排方案用 {"op": "run_checks"} 让内核在沙箱里对实现区跑仓库自带的检查，拿到通过与否和截断的输出。"""
 
     def test_run_checks_reports_pass_and_fail_and_leaves_the_work_area_alone(self):
-        from kernel import workflow_host
+        from kernel import ops, review_copy
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         k = self.kernel()
-        cfg, _ = k._config()
-        a = k._new_attempt("试跑检查", cfg)
+        cfg, _ = k.config.startable(k)
+        a = landing.start(k, "试跑检查", cfg)
         impl = Path(a["workspace"]) / "impl"
-        entry = workflow_host.kernel_op(k, a, {"op": "run_checks", "step": "precheck"})
+        entry = ops.perform(k, a, {"op": "run_checks", "step": "precheck"})
         self.assertTrue(entry["ok"], entry)
         self.assertTrue(entry["data"]["passed"], entry)
         self.assertIn("Ran ", entry["data"]["output"])
         (impl / "sia" / "test_broken.py").write_text(
             "import unittest\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.fail('坏了')\n")
-        entry = workflow_host.kernel_op(k, a, {"op": "run_checks"})
+        entry = ops.perform(k, a, {"op": "run_checks"})
         self.assertTrue(entry["ok"])
         self.assertFalse(entry["data"]["passed"])
         self.assertIn("没通过", entry["data"]["summary"])
-        self.assertLessEqual(len(entry["data"]["output"]), workflow_host.PRECHECK_OUTPUT_CHARS)
+        self.assertLessEqual(len(entry["data"]["output"]), review_copy.PRECHECK_OUTPUT_CHARS)
         # 实现区没被动过，副本也收拾掉了。
         self.assertTrue((impl / "sia" / "test_broken.py").exists())
         self.assertFalse((Path(a["workspace"]).parent / f"{a['id']}-precheck").exists())

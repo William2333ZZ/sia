@@ -34,7 +34,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from kernel import filelock, ownership
+from kernel import desks, filelock, ownership
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -49,7 +49,7 @@ IDENTITY = {"GIT_AUTHOR_NAME": "SIA 内核", "GIT_AUTHOR_EMAIL": "sia-kernel@loc
 
 PROGRAMS = {"claude-code": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "fake": "假智能体（测试用）"}
 
-_BRANCH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+BRANCH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
 
 class Settings:
@@ -70,7 +70,7 @@ def settings(raw: dict) -> Settings | None:
                           "或者 false（不发布）。")
     branch, prefix = pub.get("branch", DEFAULT_BRANCH), pub.get("prefix", DEFAULT_PREFIX)
     for value in (branch, prefix):
-        if not isinstance(value, str) or not _BRANCH_NAME.match(value) or ".." in value:
+        if not isinstance(value, str) or not BRANCH_NAME.match(value) or ".." in value:
             raise ConfigError(f"内核配置里发布用的分支名 {value!r} 不能用：只能有字母、数字和 . _ / -。")
     if branch in ("master", "main"):
         raise ConfigError(f"内核配置里发布的主线分支不能是 {branch}：那是内核与种子的源码，发布只写另起的一条分支"
@@ -133,12 +133,12 @@ def _enqueue(k, a: dict | None, op: dict, tree: Path | None = None, start: int |
     """排进待发布的队伍，然后（send）试着发一次。发布出什么错都不挡这次尝试：记一条事件就算了。
     start：还没开始发布时，主线分支从第几版起（默认当前运行版本）。"""
     try:
-        cfg = settings(_raw(k))
+        cfg = settings(k.config.raw())
         if cfg is None:
             return False
         p = _Paths(k)
         with filelock.rewriting(p.outbox, lambda: _load(p.outbox, []), indent=1) as outbox:
-            _init_repo(p.repo)
+            init_repo(p.repo)
             if tree is not None:
                 op["tree"] = _snapshot(p.repo, tree, _version_files(tree))
             ledger = _load(p.ledger, {})
@@ -164,7 +164,7 @@ def flush(k, force: bool = False) -> str:
     """按顺序把排着的发布发出去；返回大白话（发了几项、还剩几项、为什么停下）。
     别的进程正在发就不等它；上次失败后 RETRY_SECONDS 内不自动重试（force 不受限）。"""
     try:
-        cfg = settings(_raw(k))
+        cfg = settings(k.config.raw())
     except ConfigError as e:
         return str(e)
     if cfg is None:
@@ -210,7 +210,7 @@ def flush(k, force: bool = False) -> str:
 def pending_text(k) -> str:
     """给 `sia status` 的一行：还有没发出去的就说一声；都发了返回空串。"""
     try:
-        if settings(_raw(k)) is None:
+        if settings(k.config.raw()) is None:
             return ""
     except ConfigError as e:
         return f"没有发布到 GitHub：{e}"
@@ -232,10 +232,9 @@ class _Publisher:
     """一轮发布：开头取一次远端的分支情况，之后按自己推上去的记着（主线分支只有内核写）。"""
 
     def __init__(self, k, cfg: Settings, p, ledger: dict) -> None:
-        from kernel import desks
         self.k, self.cfg, self.p = k, cfg, p
         self.ledger = json.loads(json.dumps(ledger))
-        _init_repo(p.repo)
+        init_repo(p.repo)
         self.gh = desks.sia(k).gh
         self.url, self.auth = self.gh.git_remote()
         self.kernel_tree = _snapshot(p.repo, ownership.KERNEL_SOURCE, _kernel_files())
@@ -243,7 +242,7 @@ class _Publisher:
 
     # ---- git
     def _git(self, *args: str, stdin: str | None = None) -> str:
-        return _git(self.p.repo, *self.auth, *args, stdin=stdin)
+        return git(self.p.repo, *self.auth, *args, stdin=stdin)
 
     def _fetch(self, branch: str) -> str | None:
         """远端分支 branch 的头（取到本地）；没有这个分支是 None。"""
@@ -407,7 +406,7 @@ def _title(a: dict) -> str:
 
 
 def _body(k, a: dict) -> str:
-    agent = _raw(k).get("agent") or {}
+    agent = k.config.raw().get("agent") or {}
     item = a.get("item")
     lines = [a.get("change_note") or "（没有变更说明）", "", "---", "",
              "- 对应的 issue：" + (f"#{item['number']}" if item else f"没有（`sia run` 的一句话需求：{brief(a['request'], 200)}）"),
@@ -454,11 +453,6 @@ class _Paths:
         self.ledger = self.root / "ledger.json"
 
 
-def _raw(k) -> dict:
-    from kernel import workflow_host
-    return workflow_host._raw_config(k)
-
-
 def _load(path: Path, default):
     try:
         return json.loads(path.read_text())
@@ -488,7 +482,7 @@ def _try_hold(lock_file: Path):
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def _git(repo: Path, *args: str, stdin: str | None = None, index: Path | None = None,
+def git(repo: Path, *args: str, stdin: str | None = None, index: Path | None = None,
          work_tree: Path | None = None) -> str:
     env = {**os.environ, **IDENTITY, "GIT_TERMINAL_PROMPT": "0"}
     if index is not None:
@@ -498,20 +492,20 @@ def _git(repo: Path, *args: str, stdin: str | None = None, index: Path | None = 
         p = subprocess.run(cmd, input=stdin or "", capture_output=True, text=True, env=env,
                            timeout=GIT_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        raise ConfigError(f"git {_verb(args)} 在 {GIT_TIMEOUT_SECONDS} 秒内没有做完（多半是连不上 GitHub）。") from None
+        raise ConfigError(f"git {verb(args)} 在 {GIT_TIMEOUT_SECONDS} 秒内没有做完（多半是连不上 GitHub）。") from None
     if p.returncode != 0:
-        raise ConfigError(f"git {_verb(args)} 没有成功：{p.stderr.strip()[-300:]}")
+        raise ConfigError(f"git {verb(args)} 没有成功：{p.stderr.strip()[-300:]}")
     return p.stdout
 
 
-def _verb(args) -> str:
+def verb(args) -> str:
     return next((a for a in args if not a.startswith("-") and not a.startswith("credential.")), "?")
 
 
-def _init_repo(repo: Path) -> None:
+def init_repo(repo: Path) -> None:
     if not (repo / "HEAD").exists():
         repo.mkdir(parents=True, exist_ok=True)
-        _git(repo, "init", "-q", "--bare")
+        git(repo, "init", "-q", "--bare")
 
 
 def _snapshot(repo: Path, root: Path, files: list[str]) -> str:
@@ -519,17 +513,17 @@ def _snapshot(repo: Path, root: Path, files: list[str]) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         index = Path(tmp) / "index"
         if files:
-            _git(repo, "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
+            git(repo, "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
                  stdin="\0".join(files), index=index, work_tree=root)
-            return _git(repo, "write-tree", index=index).strip()
-        return _git(repo, "write-tree", index=index).strip()
+            return git(repo, "write-tree", index=index).strip()
+        return git(repo, "write-tree", index=index).strip()
 
 
 def _combine(repo: Path, kernel_tree: str, version_tree: str) -> str:
     """内核树里归内核的条目 + 版本树里不归内核的条目，合成一棵树。"""
     entries = []
     for tree, kernel in ((kernel_tree, True), (version_tree, False)):
-        out = _git(repo, "ls-tree", "-r", "-z", "--full-tree", tree)
+        out = git(repo, "ls-tree", "-r", "-z", "--full-tree", tree)
         for entry in filter(None, out.split("\0")):
             path = entry.split("\t", 1)[1]
             if ownership.is_kernel(path) == kernel:
@@ -537,8 +531,8 @@ def _combine(repo: Path, kernel_tree: str, version_tree: str) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         index = Path(tmp) / "index"
         if entries:
-            _git(repo, "update-index", "-z", "--index-info", stdin="\0".join(entries) + "\0", index=index)
-        return _git(repo, "write-tree", index=index).strip()
+            git(repo, "update-index", "-z", "--index-info", stdin="\0".join(entries) + "\0", index=index)
+        return git(repo, "write-tree", index=index).strip()
 
 
 def _version_files(tree: Path) -> list[str]:

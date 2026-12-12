@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import desks, github_channel, project_queues, projects, query, triage
+from kernel import desks, github_channel, project_queues, project_tree, projects, query, triage
 from kernel.supervisor import Kernel
 from tests import test_triage
 from tests.test_orchestration import REPO
@@ -505,13 +505,13 @@ class MovingOver(Case):
         self.assertEqual([(e["op"], e["ok"]) for e in ops], [("file_issue", True), ("suggest_label", False)])
 
     def test_a_followup_filed_before_is_not_asked_about(self):
-        from kernel import workflow_host
+        from kernel import order_ops, workflow_host
         self.own({})
         n = self.home.gh.create_issue("后续", "…", labels=("project:front",))
         k = Kernel(self.home.path)
         with mock.patch.object(workflow_host, "decision_maker", side_effect=AssertionError("问了决定方")):
             with self.assertRaisesRegex(workflow_host.OpError, "someone/sia-front"):
-                workflow_host._op_suggest_label(k, {"id": "a-0001", "op_memo": {"done": {}}},
+                order_ops.op_suggest_label(k, {"id": "a-0001", "op_memo": {"done": {}}},
                                                 {"issue": n, "label": "ready-for-agent"})
         self.assertEqual(self.home.gh.get_issue(n)["comments"], [])
 
@@ -652,11 +652,11 @@ class ByTheRules(unittest.TestCase):
 
     def test_every_write_to_a_project_repository_goes_past_the_private_check(self):
         """GitHubChannel 上每一个会往项目仓库写东西的操作，都在要先查私有的名单里：单上的写由 desks._PrivateOnly 查，
-        代码和 PR 的写由 projects._PrivateRepo 每次现查；推送拿的是 git_remote 的地址，经 projects._push 先查。"""
+        代码和 PR 的写由 project_tree._PrivateRepo 每次现查；推送拿的是 git_remote 的地址，经 project_tree.push 先查。"""
         here = {name for name in vars(github_channel.GitHubChannel) if not name.startswith("_")}
         reads = {"get_issue", "list_issues", "visibility", "read_file", "labels", "find_pr", "get_pr"}
         remotes = {"git_remote", "look_remote"}
-        self.assertEqual(here - reads - remotes, set(desks._PrivateOnly.WRITES) | set(projects._PrivateRepo.WRITES))
+        self.assertEqual(here - reads - remotes, set(desks._PrivateOnly.WRITES) | set(project_tree._PrivateRepo.WRITES))
 
 
 if __name__ == "__main__":

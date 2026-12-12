@@ -17,15 +17,13 @@ import os
 import time
 import uuid
 
-from kernel import agents, desks, filelock, gates
+from kernel import agents, desks, filelock, gates, runs
 from kernel.limits import ConfigError
 
 SIA = "sia"
 TOKEN = "SIA_SEAT_TOKEN"  # 派活进程给总控的令牌，经环境变量
 # 派活进程写了席位、起了总控就死了：总控最多这么久还没接手，就当它没起来（秒）。
 TAKEOVER_SECONDS = 30
-STOP_KIND = "seat"  # 停下等席位的 Run 的 stop_kind：派活进程有了席位就自动续做
-STOP_REASON = "这次 Run 现在没有席位：内核停下等着，现场和批准都保留；有席位空出来，正在运行的 SIA 会自己接着做。"
 
 
 def agency_of(a: dict) -> str:
@@ -35,13 +33,13 @@ def agency_of(a: dict) -> str:
 
 def check(cfg, team: agents.Team) -> None:
     """席位写错了就拒绝（派活进程在运行中遇到，会沿用改之前的配置）。"""
-    from kernel import projects
+    from kernel import line_packages
     for i, slot in enumerate(team.slots, 1):
         unknown = sorted(set(slot) - {*agents.ROLES, "agency"})
         if unknown:
             raise ConfigError(f"SIA 没有启动：内核配置 agent.slots 的第 {i} 个工位里写了不认识的 {'、'.join(unknown)}"
                               "（只认 implementer、reviewer、agency）。")
-        if not projects.NAME_RE.fullmatch(slot.get("agency", SIA)):
+        if not line_packages.NAME_RE.fullmatch(slot.get("agency", SIA)):
             raise ConfigError(f"SIA 没有启动：内核配置 agent.slots 的第 {i} 个工位的 agency 写的是 {slot['agency']!r}，"
                               "要写项目名（小写字母、数字和连字符），或者 sia。")
     if not team.assigned:
@@ -71,14 +69,14 @@ def claim(k, attempt_id: str) -> bool:
     if token is None:
         return True
     with filelock.hold(_lock(k)):
-        a = k._attempt(attempt_id)
+        a = k.runs.get(attempt_id)
         holder = a.get("seat_holder") or {}
         late = not _alive(holder.get("dispatcher")) and time.time() - holder.get("at", 0) >= TAKEOVER_SECONDS
         if holder.get("token") != token or late:
             k.record.event("seat_lost", attempt_id, slot=a.get("slot"))
             return False
         holder["worker"] = _me()
-        k._save(a)
+        k.runs.save(a)
     return True
 
 
@@ -90,7 +88,7 @@ def claimed_by(a: dict) -> int | None:
 
 def occupied(a: dict, live: set[str]) -> bool:
     """这次 Run 现在占着席位。live：这个派活进程手里还没退出的总控。"""
-    return a["status"] == "running" or a["id"] in live or _promised(a)
+    return runs.is_running(a) or a["id"] in live or _promised(a)
 
 
 def _promised(a: dict) -> bool:
@@ -105,12 +103,12 @@ def _promised(a: dict) -> bool:
 def _me() -> dict:
     """这个进程：进程号会被系统重用，号码加上起的时刻才认得出是不是同一个（换内核重新启动不改变起的时刻）。"""
     from kernel import keeper
-    return {"pid": os.getpid(), "born": keeper._born(os.getpid())}
+    return {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}
 
 
 def _alive(who) -> bool:
     from kernel import keeper
-    return isinstance(who, dict) and keeper._is(who.get("pid"), who.get("born"))
+    return isinstance(who, dict) and keeper.same_process(who.get("pid"), who.get("born"))
 
 
 def _lock(k):
@@ -142,8 +140,8 @@ class Counted:
             return False
         if not closed:
             return True
-        busy = {a["slot"] for a in self.k._attempts() if "slot" in a
-                and (a["status"] == "running" or a["id"] in self.live)}
+        busy = {a["slot"] for a in self.k.runs.all() if "slot" in a
+                and (runs.is_running(a) or a["id"] in self.live)}
         usable, _ = gates.blocked_slots(self.team, busy, self.cfg.parallel_attempts, closed)
         return bool(usable)
 
@@ -162,7 +160,7 @@ class Assigned:
 
     def __init__(self, k, cfg, team, live) -> None:
         self.k, self.team, self.live = k, team, set(live)
-        holding = [a for a in k._attempts() if occupied(a, live)]
+        holding = [a for a in k.runs.all() if occupied(a, live)]
         self.runs = {a["id"] for a in holding}
         self.taken = {a["slot"] for a in holding if "slot" in a}
         self.left = cfg.parallel_attempts - len(holding)  # 刚换成按席位派、或刚改小时，在跑的可能比席位还多
@@ -197,9 +195,9 @@ class Assigned:
         """拿着锁再看一遍才坐：这一圈开头看过之后，前一个派活进程起的总控可能刚刚接手。"""
         token = uuid.uuid4().hex
         with filelock.hold(_lock(self.k)):
-            everyone = self.k._attempts()
+            everyone = self.k.runs.all()
             a = next(x for x in everyone if x["id"] == attempt_id)
-            running_elsewhere = a["status"] == "running" and a.get("supervisor_pid") != os.getpid()
+            running_elsewhere = runs.is_running(a) and a.get("supervisor_pid") != os.getpid()
             if running_elsewhere or a["id"] in self.live or _promised(a):
                 return False, None  # 这次 Run 已经有总控在做（或正要来）
             if any(x.get("slot") == seat and occupied(x, self.live) for x in everyone if x["id"] != attempt_id):
@@ -209,7 +207,7 @@ class Assigned:
                 a["programs"] = self.team.programs_at(seat)
             a.update(slot=seat, seat_holder={"token": token, "dispatcher": _me(), "at": time.time(),
                                              "worker": None})
-            self.k._save(a)
+            self.k.runs.save(a)
         if fresh:
             self.k.record.event("programs_assigned", attempt_id, slot=seat, programs=a["programs"], notes=[])
         self.runs.add(attempt_id)
@@ -222,7 +220,7 @@ class Assigned:
 def strays(k, live: set[str]) -> dict[str, int]:
     """上一个派活进程起的、刚刚才接手的总控：{Run: 进程号}。新派活进程启动时还看不见它们，之后接管下来。"""
     out = {}
-    for a in k._attempts():
+    for a in k.runs.all():
         pid = claimed_by(a) if a["id"] not in live else None
         if pid is not None:
             out[a["id"]] = pid

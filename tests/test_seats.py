@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, projects, seats
+from kernel import agents, project_flow, seats
 from kernel.limits import ConfigError
 from tests import test_picking, test_projects
 from tests.test_orchestration import REPO
@@ -214,7 +214,7 @@ class BadConfig(Case):
         self.home.setup({}, parallel=2)
         self.seats(FAKE, FRONT)
         from kernel.supervisor import Kernel
-        self.assertEqual(projects._programs(Kernel(self.home.path), {}), {"fake"})
+        self.assertEqual(project_flow._programs(Kernel(self.home.path), {}), {"fake"})
 
 
 class BrokenWhileServing(Case):
@@ -328,9 +328,10 @@ class WhenNothingNewCanStart(Case):
 
     def test_nothing_is_dispatched_until_it_is_mended(self):
         self.home.setup({1: impl_writes({"sia/n1.py": "X = 1\n"})}, parallel=2)
-        p = self.dispatcher("from kernel import login_check\nlogin_check.RECHECK_SECONDS = 1\nreal = Kernel._config\n"
-                            "def _config(self):\n    if flag.exists(): raise limits.ConfigError('Codex 登录没了')\n"
-                            "    return real(self)\nKernel._config = _config")
+        p = self.dispatcher("from kernel import config, login_check\nlogin_check.RECHECK_SECONDS = 1\n"
+                            "real = config.Config.startable\n"
+                            "def startable(self, k):\n    if flag.exists(): raise limits.ConfigError('Codex 登录没了')\n"
+                            "    return real(self, k)\nconfig.Config.startable = startable")
         (self.home.kernel / "flag").write_text("")
         one = self.item()
         self.home.wait_for(lambda: "Codex 登录没了" in json.dumps(self.home.decision_log(), ensure_ascii=False))
@@ -544,7 +545,7 @@ class ShrinkingUnderARun(Case):
 
 class Choosing(unittest.TestCase):
     def room(self, slots: list[dict], *attempts: dict, live=(), capacity: int | None = None):
-        k = SimpleNamespace(_attempts=lambda: list(attempts))
+        k = SimpleNamespace(runs=SimpleNamespace(all=lambda: list(attempts)))
         return seats.room(k, SimpleNamespace(parallel_attempts=capacity or len(slots)),
                           agents.from_config({"slots": slots}), set(live), set())
 
@@ -579,7 +580,7 @@ class Choosing(unittest.TestCase):
 
     def test_who_is_still_sitting(self):
         from kernel import keeper
-        now, me = time.time(), {"pid": os.getpid(), "born": keeper._born(os.getpid())}
+        now, me = time.time(), {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}
 
         def a(**h):
             return self.run_(1, "stopped", slot=0, seat_holder={
@@ -611,9 +612,10 @@ class SittingDown(unittest.TestCase):
         self.saved: list[dict] = []
         self.runs = [{"id": "a-0001", "status": "stopped", "slot": 0, "programs": FAKE, "item": {"number": 1}},
                      {"id": "a-0002", "status": "stopped", "slot": 0, "programs": FAKE, "item": {"number": 2}}]
-        self.k = SimpleNamespace(kernel_dir=Path(d.name), _attempts=lambda: json.loads(json.dumps(self.runs)),
-                                 _attempt=lambda i: next(a for a in self.k._attempts() if a["id"] == i),
-                                 _save=self.saved.append, record=SimpleNamespace(event=lambda *a, **b: None))
+        self.k = SimpleNamespace(kernel_dir=Path(d.name), runs=SimpleNamespace(
+                                     all=lambda: json.loads(json.dumps(self.runs)),
+                                     get=lambda i: next(a for a in self.k.runs.all() if a["id"] == i),
+                                     save=self.saved.append), record=SimpleNamespace(event=lambda *a, **b: None))
         self.room = seats.room(self.k, SimpleNamespace(parallel_attempts=2),
                                agents.from_config({"slots": [FAKE, FRONT]}), set(), set())
 
@@ -627,7 +629,7 @@ class SittingDown(unittest.TestCase):
     def test_the_run_was_just_taken_over(self):
         from kernel import keeper
         self.runs[0]["seat_holder"] = {"token": "t", "dispatcher": {"pid": 1, "born": "x"}, "at": 0, "worker": {
-            "pid": os.getpid(), "born": keeper._born(os.getpid())}}
+            "pid": os.getpid(), "born": keeper.born_at(os.getpid())}}
         self.assertFalse(self.sits())
         self.assertEqual(self.saved, [])
 

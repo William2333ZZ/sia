@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import dataclasses
+import email.utils
 import http.client
 import json
 import os
@@ -38,7 +39,7 @@ from typing import Callable, Iterator, Protocol
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import filelock, launcher
+from kernel import filelock, launcher, plan_usage
 from kernel.limits import ConfigError
 
 FAKE_AGENT_SOURCE = Path(__file__).with_name("fake_agent.py")
@@ -272,7 +273,6 @@ def call_tokens(program: str, stdout: str, result: CallOutcome, gateway: "Gatewa
     经内核转发的，以转发数的为准：子智能体花的也在内。"""
     if gateway is not None:
         return dict(gateway.tokens)
-    from kernel import plan_usage
     if program == "claude-code":
         return plan_usage.claude_tokens(stdout)
     return result.tokens
@@ -513,6 +513,101 @@ UPSTREAM_TIMEOUT_SECONDS = 600
 STOP_WAIT_SECONDS = 5
 AFTER_CAP_SECONDS = 5  # 到顶以后留给程序自己收尾的时间；OpenCode 遇到 429 会一直重试，不能等它
 KEEP_RUNS = 300
+# The upstream's own quota refusal (#715, ADR-0035): this many 429s with no success between, the first and the last
+# at least REFUSAL_SPAN_SECONDS apart (a short burst is rate limiting that OpenCode rides out by itself).
+REFUSALS_IN_A_ROW = 3
+REFUSAL_SPAN_SECONDS = 10
+# Any one pause lasts at least a minute (a Run carried on at once only meets the refusal again) and at most a day
+# (a wait still in force then simply pauses again).
+REFUSAL_WAIT = (60, 86400)
+# When nothing in the refusal says when. The gateway passes OpenCode only Content-Type, so OpenCode backs off blindly
+# and a per-minute rate limit can outlast ten seconds: an hour would idle all OpenCode work for a passing limit.
+# A quota that is really used up pauses again after ten minutes, at the cost of three requests.
+REFUSAL_FALLBACK_SECONDS = 600
+REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body read for its reset time, in memory only
+# Body fields read for the reset time: the key without case, "_" and "-" is one of these, optionally ending in
+# s / sec / seconds, or ms / millis / milliseconds (the number is then milliseconds). retry_after, retry_in,
+# resets_in, reset_after are a time from now; resets_at, reset_at, reset_time are a point in time.
+_WAIT_KEY = re.compile(r"(?:retryafter|retryin|resetsin|resetin|resetafter|(?P<at>resetsat|resetat|resettime))"
+                       r"(?P<unit>s|sec|seconds|ms|millis|milliseconds)?")
+_WAIT_ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?"
+                       r"(?:Z|[+-][0-9]{2}:?[0-9]{2})")
+
+
+def refusal_until(headers: dict, body: bytes, now: float) -> float:
+    """When to try the gateway again after it refused for quota (ADR-0035): the first of these that names a time,
+    clamped to REFUSAL_WAIT from now. A Retry-After header (_retry_after), then a
+    retry-after-ms header, then the named fields of a JSON body (_body_wait), else REFUSAL_FALLBACK_SECONDS.
+    headers have lower-case names. Free text is never read: echoed model output cannot set the pause."""
+    until = _retry_after(str(headers.get("retry-after", "")).strip(), now)
+    ms = _number(str(headers.get("retry-after-ms", "")).strip())
+    if until is None:
+        until = now + ms / 1000 if ms else _body_wait(body, now)
+    if until is None:
+        until = now + REFUSAL_FALLBACK_SECONDS
+    least, most = REFUSAL_WAIT
+    return min(max(until, now + least), now + most)
+
+
+def _number(value) -> float | None:
+    """A positive number, or a string of digits that is one. Past 1e15 it only needs to be far: it counts as 1e15."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value):
+        value = float(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+        return None
+    return float(min(value, 1e15))
+
+
+def _retry_after(text: str, now: float) -> float | None:
+    """RFC 9110 Retry-After: whole seconds from now (0 is now), or an HTTP-date with its zone after now. A non-integer
+    such as 1.5 is not RFC but plainly means very soon: now. The clamp makes now a minute. None for anything else:
+    no header, a negative number, words, a date already past."""
+    if re.fullmatch(r"[0-9]+", text):
+        return now + (_number(text) or 0)
+    if re.fullmatch(r"[0-9]+\.[0-9]+", text):
+        return now
+    try:
+        at = email.utils.parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    return at.timestamp() if at.tzinfo and at.timestamp() > now else None
+
+
+def _body_wait(body: bytes, now: float) -> float | None:
+    """The earliest time after now that the named fields (_WAIT_KEY) of a JSON body give, at most eight levels deep."""
+    try:
+        data = json.loads(body[:REFUSAL_BODY_BYTES].decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    found, todo = [], [(data, 0)]
+    while todo:
+        node, depth = todo.pop()
+        for key, value in node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ():
+            if isinstance(value, (dict, list)):
+                if depth < 8:
+                    todo.append((value, depth + 1))
+                continue
+            named = _WAIT_KEY.fullmatch(re.sub(r"[_-]", "", key.lower())) if isinstance(key, str) else None
+            when = _field_time(named, value, now) if named else None
+            if when is not None and when > now:
+                found.append(when)
+    return min(found, default=None)
+
+
+def _field_time(named: re.Match, value, now: float) -> float | None:
+    """One named field as a time: an ISO 8601 time with its zone, or a number of seconds (milliseconds when the key
+    says so). A point-in-time key without a unit takes a number past 1e11 for epoch milliseconds."""
+    if isinstance(value, str) and _WAIT_ISO.fullmatch(value):
+        try:
+            return datetime.fromisoformat(value).timestamp()
+        except (ValueError, OverflowError):
+            return None
+    n = _number(value)
+    if n is None:
+        return None
+    unit = named["unit"] or ""
+    n = n / 1000 if unit.startswith("m") or (named["at"] and not unit and n > 1e11) else n
+    return n if named["at"] else now + n
 
 
 def read_key(path: Path) -> str:
@@ -698,6 +793,9 @@ class Gateway:
         self.ledger.used(run)  # 记录坏了在起程序之前就说
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "reasoning": 0}
         self.hit, self.hit_text, self.hit_at = "", "", 0.0
+        # Upstream 429s in this call; the streak since the last success and when it began; once they read as the
+        # quota used up (_heard), when to try again. hit_text then says why the call ended.
+        self.refused, self.streak, self.streak_at, self.refused_until = 0, 0, 0.0, None
         self.closed, self.server = False, None
         self._lock, self._idle = threading.Lock(), threading.Condition()
         self._busy, self._conns = 0, set()
@@ -723,21 +821,46 @@ class Gateway:
             return _refusal(502, "模型网关的答复 SIA 不转（转去了别处，或者压缩过）")
         kind = got.get("content-type", "application/json").replace(self.key, "[key]")
         reader, scrub = _UsageReader("event-stream" in kind), _Scrub(self.key)
+        head = bytearray()  # the start of a 429's body, read for its reset time only: never kept or written
 
         def relay() -> Iterator[bytes]:
             for chunk in chunks:
                 reader.feed(chunk)
+                if status == 429:
+                    head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
                 yield scrub.feed(chunk)
             yield scrub.rest
 
         charged: list[int] = []
 
         def done() -> None:
-            if charged or status >= 300:  # 网关没答应的不算
+            if charged:
                 return
             charged.append(1)
-            self._charge(reader.end() or _estimate(len(body), reader.size))
+            self._heard(status, got, bytes(head))
+            if status < 300:  # 网关没答应的不算
+                self._charge(reader.end() or _estimate(len(body), reader.size))
         return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
+
+    def _heard(self, status: int, headers: dict, body: bytes) -> None:
+        """One answer from upstream. A success ends a streak of 429s; other failures neither count nor end it.
+        REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up: the call ends (cut) and the Run
+        waits until refused_until. Only the status, the count and that time are kept."""
+        with self._lock:
+            if status < 300:
+                self.streak = 0
+            if status != 429:
+                return
+            now = time.monotonic()
+            self.refused += 1
+            if not self.streak:
+                self.streak_at = now
+            self.streak += 1
+            if self.refused_until is None and self.streak >= REFUSALS_IN_A_ROW \
+                    and now - self.streak_at >= REFUSAL_SPAN_SECONDS:
+                self.refused_until = refusal_until(headers, body, time.time())
+                if not self.hit:  # the gateway's own token cap came first: it stays the reason
+                    self.hit_text = f"模型网关连着 {self.streak} 次回 HTTP 429，额度用完了"
 
     def _over(self) -> bool:
         with self._lock:
@@ -768,8 +891,9 @@ class Gateway:
                 self._mark("per_day", f"记不下用了多少词元（{e}）")
 
     def cut(self) -> bool:
-        """到顶有一会儿了，该结束这次调用了。"""
-        return bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS
+        """到顶有一会儿了，该结束这次调用了。
+        The upstream refusing for quota ends it at once: OpenCode would only retry."""
+        return self.refused_until is not None or (bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS)
 
     # ---- 套接字这一头
 

@@ -12,7 +12,7 @@ import json
 import threading
 import time
 
-from kernel import desks, filelock, workflow_host
+from kernel import desks, filelock, order_queue, workflow_host
 from kernel.records import brief
 
 WAIT_SECONDS = 2        # 派活循环为项目的队列最多等这么久
@@ -69,10 +69,10 @@ def _good(desk: desks.Desk) -> None:
 def look(desk: desks.Desk, taken=(), want: bool = True) -> tuple[dict | None, bool]:
     """看一个项目：补做收尾，want 时再取下一张可做的单。返回（单, 看成了没有），什么错都不往外抛。"""
     try:
-        workflow_host.catch_up(desk)
+        desks.catch_up(desk)
         if not want:
             return None, True
-        item = workflow_host.take_next(desk, taken)
+        item = order_queue.take_next(desk, taken)
         _good(desk)
         return item, True
     except Exception as e:  # noqa: BLE001 —— 项目那边的任何毛病都不许影响 SIA 派活
@@ -170,5 +170,5 @@ class Queues:
     def chores(self) -> None:
         """有收尾没补成的，在后台补。"""
         for d in self.desks.values():
-            if workflow_host.todo_list(d):
+            if desks.todo_list(d):
                 self._start(d, set(), False)

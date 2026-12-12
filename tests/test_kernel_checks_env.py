@@ -11,7 +11,7 @@ from __future__ import annotations
 import subprocess
 import unittest
 
-from kernel import kernel_flow
+from kernel import kernel_checks
 from tests.test_kernel_flow import GIT, Case, make_repo
 from tests.test_parallel import REPO
 
@@ -45,15 +45,15 @@ class OnlyWhatTheCandidateBroke(unittest.TestCase):
     def test_a_failure_the_old_kernel_also_has_here_is_set_aside_and_named(self):
         old = [row("a", "ok"), row("b", "fail"), row("c", "error"), row("d", "skip")]
         new = [row("a", "ok"), row("b", "fail"), row("c", "fail"), row("d", "skip")]
-        self.assertEqual(kernel_flow._broken_by_candidate(old, new), ([], ["b", "c"]))
+        self.assertEqual(kernel_checks._broken_by_candidate(old, new), ([], ["b", "c"]))
 
     def test_a_failure_only_the_candidate_has_counts(self):
         old = [row("a", "ok"), row("b", "fail")]
         new = [row("a", "fail"), row("b", "fail")]
-        self.assertEqual(kernel_flow._broken_by_candidate(old, new), (["a"], ["b"]))
+        self.assertEqual(kernel_checks._broken_by_candidate(old, new), (["a"], ["b"]))
 
     def test_without_a_baseline_every_failure_counts(self):
-        self.assertEqual(kernel_flow._broken_by_candidate(None, [row("a", "fail")]), (["a"], []))
+        self.assertEqual(kernel_checks._broken_by_candidate(None, [row("a", "fail")]), (["a"], []))
 
 
 class InTheCheckEnvironment(Case):

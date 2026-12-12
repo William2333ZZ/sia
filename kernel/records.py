@@ -17,7 +17,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import filelock
+from kernel import filelock, plan_usage
 
 STATUS_PLAIN = {
     "running": "正在进行",
@@ -114,12 +114,13 @@ class Record:
 
 
 def summary_text(attempts: list[dict]) -> str:
+    from kernel import runs
     calls = sum(len(a["calls"]) for a in attempts)
     seconds = sum(float(a.get("active_seconds") or 0) for a in attempts)
     parts = ["# SIA 交付记录：大白话摘要", "",
              f"一共 {len(attempts)} 次尝试，累计调用智能体 {calls} 次、实际运行 {duration(seconds)}。"
              "逐条事件见同目录的 events.jsonl。", ""]
-    running = [a for a in attempts if a["status"] == "running"]
+    running = [a for a in attempts if runs.is_running(a)]
     if len(running) > 1:  # 几次尝试同时进行（ADR-0016）
         parts[-1:-1] = [f"现在同时在进行 {len(running)} 次尝试：" + "、".join(
             f"第 {a['number']} 次（{phase_plain(a)}）" for a in running) + "。"]
@@ -140,14 +141,12 @@ def _tokens(c: dict) -> dict | None:
         return c["tokens"]
     u = c.get("usage")
     if u:
-        from kernel import plan_usage
         return plan_usage.codex_tokens(u)
     return None
 
 
 def program_usage(a: dict) -> dict[str, tuple[int, float, dict]]:
     """{程序: (调用次数, 用时秒数, 词元数)}；早于 #95 的调用没有记程序，按 Claude Code 算。"""
-    from kernel import plan_usage
     out: dict[str, tuple[int, float, dict]] = {}
     for c in a["calls"]:
         p = c.get("program") or "claude-code"
@@ -158,7 +157,6 @@ def program_usage(a: dict) -> dict[str, tuple[int, float, dict]]:
 
 def _quota_span(a: dict, program: str) -> str:
     """这次尝试里这一家的套餐额度从多少到多少（第一次调用前 → 最后一次调用后，各窗口）。"""
-    from kernel import plan_usage
     calls = [c for c in a["calls"] if plan_usage.program_of(c.get("program") or "claude-code") == program
              and (c.get("quota") or {}).get("after")]
     if not calls:
@@ -177,7 +175,6 @@ def _quota_span(a: dict, program: str) -> str:
 
 def usage_lines(a: dict) -> list[str]:
     """给人看的用量（#38）：按套餐说——调用了几次、用时、词元、额度用了多少。不说美元。"""
-    from kernel import plan_usage
     lines = []
     for p, (n, secs, tokens) in usage_by_family(a).items():
         text = f"{plan_usage.PLAIN.get(p, p)}：调用 {n} 次、用时 {duration(secs)}"
@@ -190,7 +187,6 @@ def usage_lines(a: dict) -> list[str]:
 
 def usage_by_family(a: dict) -> dict[str, tuple[int, float, dict]]:
     """按两家（Claude / Codex）合起来：假智能体算它模仿的那一家。"""
-    from kernel import plan_usage
     out: dict[str, tuple[int, float, dict]] = {}
     for p, (n, secs, tokens) in program_usage(a).items():
         fam = plan_usage.program_of(p)
@@ -200,13 +196,13 @@ def usage_by_family(a: dict) -> dict[str, tuple[int, float, dict]]:
 
 
 def attempt_text(a: dict) -> str:
-    from kernel import plan_usage
+    from kernel import runs
     lines = [f"## 第 {a['number']} 次尝试（{a['id']}）",
              f"- 要做的改进：{a['request']}",
              *([f"- 属于外部项目：{a['project']['name']}" + (f"（{a['project']['repo']}）" if a['project'].get('repo') else "")]
                if a.get("project") else []),
              f"- 结果：{STATUS_PLAIN[a['status']]}"]
-    if a["status"] == "running" and a.get("phase"):
+    if runs.is_running(a) and a.get("phase"):
         lines.append(f"- 进行到：{phase_plain(a)}")
     if a.get("reason"):
         lines.append(f"- 说明：{a['reason']}")

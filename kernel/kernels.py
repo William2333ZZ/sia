@@ -23,7 +23,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from kernel import filelock
+from kernel import filelock, runs
 
 # 状态文件格式版本。只增加旧内核会忽略的字段时不用改；改了旧内核读不懂的写法就加一。
 STATE_FORMAT = 1
@@ -52,7 +52,7 @@ def state(k) -> dict:
         return {}
 
 
-def _save_state(k, st: dict) -> None:
+def save_state(k, st: dict) -> None:
     filelock.replace_text(_state_file(k), json.dumps(st, ensure_ascii=False, indent=1))
 
 
@@ -85,7 +85,7 @@ def stamp(k, a: dict) -> None:
     kid = current(k) if path_of(k, current(k)) else running_id(k)
     if kid:
         a["kernel"] = kid
-        k._save(a)
+        k.runs.save(a)
 
 
 def format_of(tree: Path) -> int:
@@ -110,7 +110,7 @@ def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.")[:60] or "kernel"
 
 
-def _install_tree(k, kid: str, fill, meta: dict, verify=None) -> str:
+def install_tree(k, kid: str, fill, meta: dict, verify=None) -> str:
     """把一份内核放进存储：先放在临时目录里，检查完整后一次改名（中途崩溃只留下临时目录，下次清掉）。
 
     verify（可选）：给一个目录，返回空串或一句问题。给了的话，已经存着的同名那份要过它才认（否则拒绝，不覆盖）；
@@ -142,14 +142,14 @@ def _install_tree(k, kid: str, fill, meta: dict, verify=None) -> str:
     return kid
 
 
-def _git_root(path: Path) -> Path | None:
+def git_root(path: Path) -> Path | None:
     r = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     return Path(os.path.realpath(r.stdout.strip())) if r.returncode == 0 else None
 
 
 def _store_running(k) -> str:
     """第一次切换时，先把正在跑的这份存进来（它就是"上一份"，早于 #88 开工的 Run 也算它的）。"""
-    repo = _git_root(RUNNING_ROOT)
+    repo = git_root(RUNNING_ROOT)
     if repo is None:
         raise SwitchRefused("正在跑的内核不是从 git 仓库启动的，也不在内核存储里，内核认不出它是哪一份。")
     sha = _git(repo, "rev-parse", "HEAD")
@@ -164,7 +164,7 @@ def _store_running(k) -> str:
                 continue
             (shutil.copytree(p, tmp / p.name, ignore=ignore, symlinks=True) if p.is_dir()
              else shutil.copy2(p, tmp / p.name))
-    return _install_tree(k, kid, fill, {"ref": name, "commit": sha, "dirty": dirty, "repo": str(repo)})
+    return install_tree(k, kid, fill, {"ref": name, "commit": sha, "dirty": dirty, "repo": str(repo)})
 
 
 def _store_ref(k, repo: Path, ref: str) -> str:
@@ -177,14 +177,13 @@ def _store_ref(k, repo: Path, ref: str) -> str:
         if archive.returncode != 0:
             raise SwitchRefused(f"取不出 {ref}：{archive.stderr.decode(errors='replace')[:200]}")
         subprocess.run(["tar", "-x", "-C", str(tmp)], input=archive.stdout, check=True)
-    return _install_tree(k, kid, fill, {"ref": ref, "commit": sha, "repo": str(repo)})
+    return install_tree(k, kid, fill, {"ref": ref, "commit": sha, "repo": str(repo)})
 
 
 # ---------------------------------------------------------------- 切换
 
 def _running_runs(k) -> list[dict]:
-    from kernel.supervisor import _pid_alive
-    return [a for a in k._attempts() if a["status"] == "running" and _pid_alive(a.get("supervisor_pid"))]
+    return [a for a in k.runs.all() if runs.is_running(a) and runs.pid_alive(a.get("supervisor_pid"))]
 
 
 def _dispatcher_alive(k) -> bool:
@@ -273,7 +272,7 @@ def _switch(k, ref, back, repo, good=False) -> tuple[int, str]:
     if not st.get("current"):
         base = _store_running(k)
         st = {"current": base, "previous": None, "base": base, "repo": state_repo(k, repo, base)}
-        _save_state(k, st)
+        save_state(k, st)
     old = st["current"]
     if good:
         try:
@@ -301,7 +300,7 @@ def _switch(k, ref, back, repo, good=False) -> tuple[int, str]:
     runs = _running_runs(k)
     if old_format == new_format or not runs:
         st.update(previous=old, current=target, pending=None, switched_at=time.time())
-        _save_state(k, st)
+        save_state(k, st)
         k.record.event("kernel_switched", None, kernel=target, previous=old, mode="rolling" if runs else "idle")
         lines = [f"已换内核：{old} → {target}。新开工的 Run 用新内核。"]
         if runs:
@@ -316,7 +315,7 @@ def _switch(k, ref, back, repo, good=False) -> tuple[int, str]:
                      "看护程序不在位：新内核出问题不会自动换回，要你自己看着（装法见 ADR-0023）。")
         return 0, "\n".join(lines)
     st.update(pending={"target": target, "from": old, "since": time.time()})
-    _save_state(k, st)
+    save_state(k, st)
     k.record.event("kernel_drain_started", None, kernel=target, previous=old, waiting=[a["id"] for a in runs])
     return 3, (f"两份内核的状态格式不同（{old} 是 {old_format}，{target} 是 {new_format}），不能边跑边换，改走排空："
                f"不再派新的 Run，等正在做的 {len(runs)} 个做完或停在半路：{_runs_text(runs)}。"
@@ -341,7 +340,7 @@ def apply_pending(k) -> str | None:
         if not pending or _running_runs(k):
             return None
         st.update(previous=st.get("current"), current=pending["target"], pending=None, switched_at=time.time())
-        _save_state(k, st)
+        save_state(k, st)
     k.record.event("kernel_switched", None, kernel=pending["target"], previous=pending["from"], mode="drained")
     return pending["target"]
 

@@ -8,6 +8,10 @@
 3. SIA 可改部分不依赖内核的内部实现；两边只通过标准输入输出上的 JSON 往来。
 4. 两边都只用 Python 标准库。
 
+Also here: inside the Kernel, a Run's record has one owner, kernel/runs.py (RunRecordOwner).
+And the Kernel's layers: which module may import which (KernelLayers), and kernel imports at the top of the file
+unless one would close a cycle (KernelImports).
+
 只扫描源码，不运行任何东西。每条检查失败时的提示都写明该怎么改。
 扫描逻辑在 kernel/boundaries.py：替换之前，内核用同一份逻辑检查候选版本（任务单 #26）。
 """
@@ -33,28 +37,30 @@ CODE_LOADING_BUILTINS = {"exec", "eval", "compile", "__import__"}
 # 内核里可以启动进程的文件，以及它启动的是什么。
 PROCESS_STARTERS = {
     "kernel/launcher.py": "在沙箱里启动实例；启动前的固定探测",
-    "kernel/supervisor.py": "经 launcher 的沙箱参数启动编排方案和实例，并负责叫停",
+    "kernel/sandbox_run.py": "经 launcher 的沙箱参数启动编排方案和实例，并负责叫停",
     "kernel/own_commands.py": "经 launcher 的沙箱参数运行 SIA 自己的命令（ADR-0015）",
     "kernel/parallel.py": "并行时给每次尝试开一个内核自己的总控进程（ADR-0016），它再经 launcher 启动实例",
-    "kernel/keeper.py": "给看护 Agent 的每一轮开一个内核自己的进程（ADR-0026），它再经总控的 _run_process、"
+    "kernel/keeper.py": "给看护 Agent 的每一轮开一个内核自己的进程（ADR-0026），它再经 sandbox_run.run、"
                         "launcher 的沙箱启动实例；不占工位",
     "kernel/merge.py": "只在内核自己新建的临时目录里对内核写的文件运行 git merge-file（ADR-0016）",
     "kernel/fake_agent.py": "测试用的假智能体，本身就在沙箱里运行",
     "kernel/github_channel.py": "在沙箱外运行本机已登录的 gh，只操作内核配置里写明的那一个仓库（ADR-0010）",
     "kernel/publish.py": "在内核自己的 kernel/state/publish/repo.git 里运行 git，并向配置里那一个仓库推送、取回发布用的分支"
                          "（ADR-0018）；不碰任何实例的目录",
-    "kernel/projects.py": ("在内核自己的 kernel/state/projects/<名字>/mirror.git 里运行 git（候选先复制进内核的临时目录再存），"
+    "kernel/project_tree.py": ("在内核自己的 kernel/state/projects/<名字>/mirror.git 里运行 git（候选先复制进内核的临时目录再存），"
                            "并向登记的项目仓库取回目标分支、推送 sia/<Run> 分支（ADR-0025）"),
-    "kernel/workflow_host.py": "只在内核自己刚复制出来、还没有任何实例碰过的目录里运行 git（建基线、做审查副本），"
-                               "不读全局配置，关掉钩子",
+    "kernel/review_copy.py": "只在内核自己刚复制出来、还没有任何实例碰过的目录里运行 git（建基线、做审查副本），"
+                             "不读全局配置，关掉钩子",
     "kernel/kernels.py": "在沙箱外对决定方指定的内核仓库运行 git（取出内核版本存进内核存储），"
                          "换内核时用同一条命令行从新内核重新启动派活进程（ADR-0019）",
     "kernel/sia_switch.py": "在沙箱外对决定方指定的仓库运行 git 和 tar，取出指定提交里的 sia/ 等种子文件（sia switch-sia）；"
                             "取出的文件要过普通换版的全部检查才换上",
     "kernel/roundtrip_check.py": "在一次性的主目录里轮流运行新旧两份 Kernel 的 bin/sia（假智能体、假 GitHub）；"
-                                 "沙箱里起不了沙箱，所以只在候选 Kernel 被批准之后由 kernel_flow 调用（ADR-0023）",
-    "kernel/kernel_flow.py": "候选 Kernel 被批准之后、换上之前，在沙箱外对它跑三项检查（走过去再走回来、bin/test）；"
-                             "批准之前不运行候选的任何代码（ADR-0023）",
+                                 "沙箱里起不了沙箱，所以只在候选 Kernel 被批准之后由 kernel_checks 调用（ADR-0023）",
+    "kernel/kernel_checks.py": "候选 Kernel 被批准之后、换上之前，在沙箱外对它跑三项检查（走过去再走回来、bin/test）；"
+                               "批准之前不运行候选的任何代码（ADR-0023）",
+    "kernel/kernel_box.py": "替 kernel_checks 和核心复审运行检查命令（外层沙箱里，或批准之后在沙箱外），"
+                            "用 /bin/ps 找出这些命令留下的进程并结束它们（ADR-0023）",
     "kernel/claude_login.py": "用户本人运行 `sia claude-login` 时，在伪终端里运行 claude setup-token（#22）",
     "kernel/service.py": "决定方运行 `sia service install|uninstall|status` 时，在沙箱外运行 launchctl 或 systemctl --user，"
                          "只动这个主目录自己的那一个常驻服务（ADR-0031）；派活、看护 Agent、Run 都不调用它",
@@ -88,12 +94,362 @@ def starts_processes(tree: ast.AST) -> bool:
     return False
 
 
+RUNS = KERNEL / "runs.py"
+RUN_STATUSES = ("running", "stopped", "limit_reached", "waiting", "succeeded", "failed", "abandoned")
+PENDING = ("stopped", "limit_reached", "waiting")
+FINISHED = ("succeeded", "failed", "abandoned")
+# A Run's lifecycle fields, and what to call instead of writing one: only kernel/runs.py writes them.
+RUN_FIELDS = {
+    "status": "k.runs.enter_running(a) starts a segment, k.runs.end_segment(a, runs.Paused.… or runs.Finished.…) "
+              "ends one",
+    "stop_kind": "k.runs.end_segment(a, runs.Paused.for_plan/for_login/for_seat/for_github/crashed(…)) sets it, "
+                 "k.runs.resumed(a) clears it",
+    "plan_wait": "k.runs.end_segment(a, runs.Paused.for_plan(…)) sets it, k.runs.resumed(a) clears it",
+    "supervisor_pid": "k.runs.enter_running(a) sets it, k.runs.end_segment(a, …) clears it",
+}
+
+# Kernel files that still build a Run record by hand, and why. Move the record into k.runs.create, then drop the entry.
+RUNS_MADE_ELSEWHERE = {
+    "kernel/sia_switch.py": "_forward builds the switch-sia Run (phase verify, no starter_pid) itself",
+}
+
+
+def is_status_of(node: ast.AST) -> bool:
+    """X["status"] or X.get("status")."""
+    if isinstance(node, ast.Subscript):
+        return isinstance(node.slice, ast.Constant) and node.slice.value == "status"
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get"
+            and bool(node.args) and isinstance(node.args[0], ast.Constant) and node.args[0].value == "status")
+
+
+def statuses_in(node: ast.AST, constants: dict[str, list[str]]) -> list[str]:
+    """The Run statuses a comparand names: a literal, a tuple, list or set of them, runs.PENDING, or a constant
+    this file assigns from them."""
+    if isinstance(node, ast.Constant):
+        return [node.value] if node.value in RUN_STATUSES else []
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return [x for e in node.elts for x in statuses_in(e.value if isinstance(e, ast.Starred) else e, constants)]
+    name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+    return list(PENDING) if name == "PENDING" else constants.get(name, [])
+
+
+def ask_runs(named: set[str]) -> str:
+    if len(named) == 1:
+        return f"runs.is_{next(iter(named))}(a)"
+    for name, group in (("is_pending", PENDING), ("is_finished", FINISHED)):
+        if named == set(group):
+            return f"runs.{name}(a)"
+    return "runs.is_<status>(a) for each, joined with or"
+
+
+def run_record_problems(path: Path) -> list[str]:
+    """Where a file writes a Run's lifecycle fields or compares a Run's status to a string. A status written as a
+    string that is no Run status belongs to something else (a decision maker's item, a keeper report): not a Run.
+    Writes are seen as a[...] = / del / pop / setdefault / update(...) (keywords, a dict, or pairs), a |= {...},
+    a | {...}, {**a, ...} and dict(a, ...). Not seen: a status read into a name and compared later."""
+    tree, out = parse(path), []
+    constants = {t.id: found for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                 for t in n.targets if isinstance(t, ast.Name) and (found := statuses_in(n.value, {}))}
+
+    def written(node: ast.AST, field, value: ast.AST | None) -> None:
+        if field not in RUN_FIELDS:
+            return
+        if (field == "status" and isinstance(value, ast.Constant) and isinstance(value.value, str)
+                and value.value not in RUN_STATUSES):
+            return
+        out.append(f"{where(path, node.lineno)} writes {field} on a Run: {RUN_FIELDS[field]}")
+
+    def merged(node: ast.AST, d: ast.AST) -> None:
+        """A dict merged into a Run: its literal keys are written."""
+        if isinstance(d, ast.Dict):
+            for key, value in zip(d.keys, d.values):
+                if isinstance(key, ast.Constant):
+                    written(node, key.value, value)
+
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+            for t in n.targets if isinstance(n, (ast.Assign, ast.Delete)) else [n.target]:
+                if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant):
+                    written(n, t.slice.value, n.value if isinstance(n, ast.Assign) else None)
+            if isinstance(n, ast.AugAssign) and isinstance(n.op, ast.BitOr):  # a |= {...}
+                merged(n, n.value)
+        elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr):  # a | {...}
+            merged(n, n.right)
+        elif isinstance(n, ast.Dict) and None in n.keys:  # {**a, ...}
+            merged(n, n)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "dict" and n.args:
+            for kw in n.keywords:  # dict(a, status=...)
+                written(n, kw.arg, kw.value)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+            if n.func.attr in ("pop", "setdefault") and n.args and isinstance(n.args[0], ast.Constant):
+                written(n, n.args[0].value, n.args[1] if n.func.attr == "setdefault" and len(n.args) > 1 else None)
+            elif n.func.attr == "update":
+                for kw in n.keywords:
+                    written(n, kw.arg, kw.value)
+                if n.args:
+                    merged(n, n.args[0])
+                if n.args and isinstance(n.args[0], (ast.List, ast.Tuple)):  # a.update([("status", ...)])
+                    for pair in n.args[0].elts:
+                        if (isinstance(pair, ast.Tuple) and len(pair.elts) == 2
+                                and isinstance(pair.elts[0], ast.Constant)):
+                            written(n, pair.elts[0].value, pair.elts[1])
+        if isinstance(n, ast.Compare):
+            operands = [n.left, *n.comparators]
+            if any(is_status_of(o) for o in operands):
+                named = {x for o in operands if not is_status_of(o) for x in statuses_in(o, constants)}
+                if named:
+                    shown = ", ".join(sorted(named, key=RUN_STATUSES.index))
+                    out.append(f"{where(path, n.lineno)} compares a Run's status to {shown}: call {ask_runs(named)}")
+    return out
+
+
+def runs_made_by_hand(path: Path) -> list[int]:
+    """Lines where a file builds a Run record itself: a dict holding a Run's status as a literal, or holding
+    stop_kind, plan_wait or supervisor_pid."""
+    out = []
+    for n in ast.walk(parse(path)):
+        if isinstance(n, ast.Dict):
+            keys = {k.value: v for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant)}
+            status = keys.get("status")
+            if (set(keys) & (set(RUN_FIELDS) - {"status"})
+                    or isinstance(status, ast.Constant) and status.value in RUN_STATUSES):
+                out.append(n.lineno)
+    return out
+
+
+def names_attempts_directory(path: Path) -> list[int]:
+    """Lines where a file joins the attempts directory into a path (`... / "attempts"`)."""
+    return [n.lineno for n in ast.walk(parse(path))
+            if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div)
+            and any(isinstance(x, ast.Constant) and isinstance(x.value, str) and "attempts" in x.value.split("/")
+                    for x in (n.left, n.right))]
+
+
+# The Kernel's layers, from the layer table of the Kernel redesign (2026-12; kept outside this repository).
+# A module may import any module of a lower layer; of its own layer or a higher one, only what its row names
+# ("peers": every module of its own layer).
+PEERS = "peers"
+LAYERS = {
+    # 0: files, records, the checked config, and code that needs no Kernel handle
+    "filelock": (0, ()), "records": (0, ("filelock",)), "limits": (0, ()),
+    "boundaries": (0, (PEERS,)), "survivors": (0, (PEERS,)), "zone_copy": (0, (PEERS,)), "merge": (0, (PEERS,)),
+    "ownership": (0, (PEERS,)), "versions": (0, (PEERS,)), "plan_usage": (0, (PEERS,)),
+    "kernel_line": (0, (PEERS,)),  # not in the table: the Kernel Line's lists; zone_copy and versions read them
+    "fake_agent": (0, ()),  # not in the table: the test agent program, run as a process
+    # 1: the Run record and the config in force
+    "runs": (1, ()), "config": (1, ("launcher", "agents")),
+    "kernel_approval": (1, ()),  # not in the table: the person's approval of a Kernel change
+    "core_review": (1, ()),  # not in the table: the core-review checklist
+    # 2: processes, agents, login, gates, Orders, seats
+    "launcher": (2, ()), "agents": (2, ()), "claude_login": (2, ()), "login_check": (2, ()),
+    "sandbox_run": (2, ("launcher", "agents")), "gates": (2, (PEERS,)),
+    "desks": (2, (PEERS,)), "github_channel": (2, (PEERS,)), "decision": (2, (PEERS,)),
+    "project_queues": (2, (PEERS,)), "order_drafts": (2, (PEERS,)),
+    "seats": (2, ("agents", "desks", "gates")),
+    "kernel_summary": (2, ()),  # not in the table: the plain-language summary of a Kernel change
+    # 3: one agent call, the orchestrator protocol and its ops, one segment's step loop
+    "calls": (3, ()), "workflow_host": (3, ("calls",)), "ops": (3, (PEERS,)),
+    "review_copy": (3, ("candidate_checks",)), "order_ops": (3, ("desks", "decision")),
+    "step": (3, ("workflow_host", "ops", "calls", "gates", "seats", "runs")),
+    "candidate_checks": (3, ()),  # not in the table: checks of a candidate tree; review_copy's row names it
+    # 4: the Lines
+    "landing": (4, ("step", "runs")),
+    "version_flow": (4, ("landing", "publish", "versions", "candidate_checks", "self_check")),
+    "kernel_flow": (4, ("landing", "kernel_gate", "kernel_box", "kernel_checks", "kernel_pr", "kernel_line", "kernels",
+                        "kernel_approval", "core_review")),
+    "kernel_gate": (4, ("kernel_approval",)), "kernel_box": (4, ()),
+    "kernel_checks": (4, ("kernel_box", "roundtrip_check")), "kernel_pr": (4, ("publish", "github_channel")),
+    "projects": (4, ("config", "desks")), "line_packages": (4, ()), "project_tree": (4, ("github_channel",)),
+    "project_flow": (4, ("landing", "projects", "project_tree", "line_packages")),
+    "self_check": (4, ()),  # not in the table: the SIA Line's self check; it imports calls, version_flow names it
+    # 5: dispatching Orders, and what runs beside it
+    "order_queue": (5, ("desks", "runs")), "dispatch": (5, ("landing", "order_queue", "gates", "seats")),
+    "parallel": (5, ("dispatch", "kernels", "keeper", "picking")),
+    "picking": (5, ()), "keeper": (5, ()), "triage": (5, ()), "publish": (5, ()), "kernels": (5, ()),
+    "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ()),
+    "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
+    # 6: the handle and the command line
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor",)),
+    "__main__": (6, ("cli",)),  # not in the table: python3 -m kernel
+    "roundtrip_check": (6, ()),  # not in the table: a program of its own (python3 -m kernel.roundtrip_check)
+}
+# Imports the layers do not allow today, each with where it is made. Untangle one, then drop its entry; the list only
+# shrinks. "local import (cycle)" ones are also in LOCAL_IMPORTS.
+LAYER_EXCEPTIONS = {
+    ("kernel/agents.py", "launcher"):
+        "L2 -> L2, same layer: module level, Adapter.argv, ClaudeCodeAdapter.argv and 6 more",
+    ("kernel/agents.py", "seats"): "L2 -> L2, local import (cycle): Team.agencies, Team.slots_of, Team.assign",
+    ("kernel/calls.py", "projects"): "L3 -> L4, local import (cycle): run_triage",
+    ("kernel/calls.py", "triage"): "L3 -> L5, local import (cycle): run_triage.doc, run_triage",
+    ("kernel/candidate_checks.py", "line_packages"): "L3 -> L4, upward: run",
+    ("kernel/candidate_checks.py", "project_flow"): "L3 -> L4, local import (cycle): run",
+    ("kernel/candidate_checks.py", "projects"): "L3 -> L4, upward: remote_status",
+    ("kernel/config.py", "seats"): "L1 -> L2, upward: check",
+    ("kernel/decision.py", "triage"): "L2 -> L5, local import (cycle): from_config",
+    ("kernel/desks.py", "project_tree"): "L2 -> L4, local import (cycle): Desk.gh",
+    ("kernel/desks.py", "projects"):
+        "L2 -> L4, local import (cycle): Desk.project_of, own_queues, label_of_project and 1 more",
+    ("kernel/desks.py", "workflow_host"): "L2 -> L3, local import (cycle): Desk.gh",
+    ("kernel/keeper.py", "kernels"): "L5 -> L5, same layer: kernels_draining",
+    ("kernel/keeper.py", "parallel"): "L5 -> L5, local import (cycle): perform",
+    ("kernel/keeper.py", "picking"): "L5 -> L5, same layer: module level, _is_order, write_materials and 1 more",
+    ("kernel/keeper.py", "resuming"): "L5 -> L5, same layer: module level, resume_problem, _facts",
+    ("kernel/keeper.py", "supervisor"): "L5 -> L6, local import (cycle): round_main",
+    ("kernel/kernel_checks.py", "kernel_gate"): "L4 -> L4, same layer: checks, _checks_in",
+    ("kernel/kernel_gate.py", "publish"): "L4 -> L5, upward: Settings, settings",
+    ("kernel/kernel_pr.py", "kernel_gate"): "L4 -> L4, same layer: _publishing, _push_branch, open_pr and 2 more",
+    ("kernel/landing.py", "kernel_flow"): "L4 -> L4, local import (cycle): lines",
+    ("kernel/landing.py", "project_flow"): "L4 -> L4, local import (cycle): lines",
+    ("kernel/landing.py", "version_flow"): "L4 -> L4, local import (cycle): lines",
+    ("kernel/limits.py", "plan_usage"): "L0 -> L0, local import (cycle): _plan_limits",
+    ("kernel/login_check.py", "agents"): "L2 -> L2, same layer: _check_claude, _blocked_text",
+    ("kernel/login_check.py", "claude_login"): "L2 -> L2, same layer: what_to_do, _check_claude",
+    ("kernel/login_check.py", "launcher"): "L2 -> L2, same layer: what_to_do, _check_claude, _check_codex",
+    ("kernel/order_ops.py", "keeper"): "L3 -> L5, local import (cycle): approve_and_lock, op_suggest_label",
+    ("kernel/order_ops.py", "projects"): "L3 -> L4, local import (cycle): _own_project",
+    ("kernel/order_ops.py", "triage"): "L3 -> L5, upward: op_suggest_label.ask",
+    ("kernel/order_ops.py", "workflow_host"):
+        "L3 -> L3, same layer: approve_and_lock, _not_moved, op_submit_spec and 7 more",
+    ("kernel/own_commands.py", "query"): "L5 -> L5, same layer: run",
+    ("kernel/parallel.py", "order_queue"): "L5 -> L5, same layer: Pool.start_new, _idle_report, _report",
+    ("kernel/parallel.py", "publish"): "L5 -> L5, same layer: Pool.look_around",
+    ("kernel/parallel.py", "resuming"): "L5 -> L5, same layer: Pool, Pool.open, Pool.launch",
+    ("kernel/parallel.py", "supervisor"): "L5 -> L6, local import (cycle): worker_main, Pool.stop",
+    ("kernel/picking.py", "keeper"): "L5 -> L5, local import (cycle): _apply_verdict",
+    ("kernel/project_flow.py", "kernel_flow"): "L4 -> L4, same layer: prepare",
+    ("kernel/project_flow.py", "publish"): "L4 -> L5, upward: _body",
+    ("kernel/project_queues.py", "order_queue"): "L2 -> L5, upward: look",
+    ("kernel/project_queues.py", "workflow_host"): "L2 -> L3, upward: _bad, _good",
+    ("kernel/project_tree.py", "publish"): "L4 -> L5, upward: _env, git",
+    ("kernel/projects.py", "line_packages"): "L4 -> L4, same layer: registry, line_problem, lines_text and 1 more",
+    ("kernel/projects.py", "project_tree"): "L4 -> L4, same layer: registry, registered, add and 4 more",
+    ("kernel/records.py", "plan_usage"): "L0 -> L0, same layer: _tokens, program_usage, _quota_span and 3 more",
+    ("kernel/records.py", "runs"): "L0 -> L1, local import (cycle): summary_text, attempt_text",
+    ("kernel/review_copy.py", "project_flow"): "L3 -> L4, local import (cycle): op_run_checks",
+    ("kernel/review_copy.py", "project_tree"): "L3 -> L4, upward: _seen, op_remote_check, build_review_copy and 1 more",
+    ("kernel/review_copy.py", "projects"): "L3 -> L4, upward: _seen, op_remote_check, build_review_copy and 1 more",
+    ("kernel/review_copy.py", "workflow_host"):
+        "L3 -> L3, same layer: op_run_checks, op_remote_check, build_review_copy",
+    ("kernel/runs.py", "desks"): "L1 -> L2, upward: RunStore.create",
+    ("kernel/runs.py", "resuming"): "L1 -> L5, local import (cycle): RunStore.end_segment",
+    ("kernel/sandbox_run.py", "claude_login"): "L2 -> L2, same layer: _sandboxed",
+    ("kernel/seats.py", "keeper"): "L2 -> L5, local import (cycle): _me, _alive",
+    ("kernel/seats.py", "line_packages"): "L2 -> L4, local import (cycle): check",
+    ("kernel/service.py", "kernels"): "L5 -> L5, same layer: unit",
+    ("kernel/sia_switch.py", "kernels"): "L5 -> L5, same layer: _repo_of, _forward",
+    ("kernel/sia_switch.py", "publish"): "L5 -> L5, same layer: _back",
+    ("kernel/step.py", "review_copy"): "L3 -> L3, same layer: run_segment, next_step",
+    ("kernel/survivors.py", "launcher"): "L0 -> L2, upward: find, _look, blind and 1 more",
+    ("kernel/version_flow.py", "kernels"): "L4 -> L5, upward: _kernel_visible",
+    ("kernel/version_flow.py", "projects"): "L4 -> L4, same layer: _recover_interrupted",
+    ("kernel/workflow_host.py", "line_packages"):
+        "L3 -> L4, upward: orchestrator_input, sanitize_next, ask_orchestrator",
+    ("kernel/workflow_host.py", "picking"): "L3 -> L5, local import (cycle): ask_orchestrator",
+    ("kernel/workflow_host.py", "project_flow"): "L3 -> L4, local import (cycle): orchestrator_input",
+    ("kernel/workflow_host.py", "projects"): "L3 -> L4, local import (cycle): decision_maker",
+    ("kernel/workflow_host.py", "triage"): "L3 -> L5, local import (cycle): decision_maker, _ask",
+}
+# Function-local kernel imports. Each stays inside its function because at module level it would close an import
+# cycle: the value is the module-level path that leads back. Once that path is gone, move the import to the top of
+# the file and drop the entry. Any other kernel import goes at the top of the file.
+LOCAL_IMPORTS = {
+    ("kernel/agents.py", "Team.agencies", "seats"): "seats -> agents",
+    ("kernel/agents.py", "Team.assign", "seats"): "seats -> agents",
+    ("kernel/agents.py", "Team.slots_of", "seats"): "seats -> agents",
+    ("kernel/calls.py", "run_triage", "projects"): "projects -> project_queues -> workflow_host -> calls",
+    ("kernel/calls.py", "run_triage", "triage"): "triage -> workflow_host -> calls",
+    ("kernel/candidate_checks.py", "run", "project_flow"): "project_flow -> candidate_checks",
+    ("kernel/decision.py", "from_config", "triage"): "triage -> decision",
+    ("kernel/desks.py", "Desk.gh", "project_tree"): "project_tree -> desks",
+    ("kernel/desks.py", "Desk.gh", "workflow_host"): "workflow_host -> desks",
+    ("kernel/desks.py", "Desk.project_of", "projects"): "projects -> desks",
+    ("kernel/desks.py", "label_of_project", "projects"): "projects -> desks",
+    ("kernel/desks.py", "own_queues", "projects"): "projects -> desks",
+    ("kernel/desks.py", "project_problem", "projects"): "projects -> desks",
+    ("kernel/keeper.py", "perform", "parallel"): "parallel -> keeper",
+    ("kernel/keeper.py", "round_main", "supervisor"): "supervisor -> keeper",
+    ("kernel/landing.py", "lines", "kernel_flow"): "kernel_flow -> landing",
+    ("kernel/landing.py", "lines", "project_flow"): "project_flow -> landing",
+    ("kernel/landing.py", "lines", "version_flow"): "version_flow -> landing",
+    ("kernel/limits.py", "_plan_limits", "plan_usage"): "plan_usage -> limits",
+    ("kernel/order_ops.py", "_own_project", "projects"): "projects -> project_queues -> order_queue -> order_ops",
+    ("kernel/order_ops.py", "approve_and_lock", "keeper"): "keeper -> order_ops",
+    ("kernel/order_ops.py", "op_suggest_label", "keeper"): "keeper -> order_ops",
+    ("kernel/parallel.py", "Pool.stop", "supervisor"): "supervisor -> parallel",
+    ("kernel/parallel.py", "worker_main", "supervisor"): "supervisor -> parallel",
+    ("kernel/picking.py", "_apply_verdict", "keeper"): "keeper -> picking",
+    ("kernel/publish.py", "_enqueue", "version_flow"): "version_flow -> publish",
+    ("kernel/publish.py", "candidate", "version_flow"): "version_flow -> publish",
+    ("kernel/publish.py", "installed", "version_flow"): "version_flow -> publish",
+    ("kernel/publish.py", "rolled_back", "version_flow"): "version_flow -> publish",
+    ("kernel/records.py", "attempt_text", "runs"): "runs -> records",
+    ("kernel/records.py", "summary_text", "runs"): "runs -> records",
+    ("kernel/review_copy.py", "op_run_checks", "project_flow"): "project_flow -> review_copy",
+    ("kernel/runs.py", "RunStore.end_segment", "resuming"): "resuming -> runs",
+    ("kernel/seats.py", "_alive", "keeper"): "keeper -> projects -> config -> seats",
+    ("kernel/seats.py", "_me", "keeper"): "keeper -> projects -> config -> seats",
+    ("kernel/seats.py", "check", "line_packages"): "line_packages -> config -> seats",
+    ("kernel/workflow_host.py", "_ask", "triage"): "triage -> workflow_host",
+    ("kernel/workflow_host.py", "ask_orchestrator", "picking"): "picking -> workflow_host",
+    ("kernel/workflow_host.py", "decision_maker", "projects"): "projects -> project_queues -> workflow_host",
+    ("kernel/workflow_host.py", "decision_maker", "triage"): "triage -> workflow_host",
+    ("kernel/workflow_host.py", "orchestrator_input", "project_flow"): "project_flow -> review_copy -> workflow_host",
+}
+
+
+def kernel_imports(path: Path) -> list[tuple[str, str, int]]:
+    """(kernel module imported, the function it is imported in or "" at module level, line) for a file."""
+    out, names = [], {p.stem for p in KERNEL.glob("*.py")}
+
+    def visit(node: ast.AST, scope: list[str], in_function: bool) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                visit(child, scope + [child.name], in_function or not isinstance(child, ast.ClassDef))
+                continue
+            targets = []
+            if isinstance(child, ast.ImportFrom) and child.level and path.parent == KERNEL:
+                # `from . import x` / `from .x import y` inside kernel/ count like the spelled-out forms
+                targets = [child.module.split(".")[0]] if child.module else [a.name for a in child.names if a.name in names]
+            elif isinstance(child, ast.ImportFrom) and child.level == 0 and child.module == "kernel":
+                targets = [a.name for a in child.names if a.name in names]
+            elif isinstance(child, ast.ImportFrom) and child.level == 0 and (child.module or "").startswith("kernel."):
+                targets = [child.module.split(".")[1]]
+            elif isinstance(child, ast.Import):
+                targets = [a.name.split(".")[1] for a in child.names if a.name.startswith("kernel.")]
+            out.extend((t, ".".join(scope) if in_function else "", child.lineno) for t in targets if t != path.stem)
+            visit(child, scope, in_function)
+    visit(parse(path), [], False)
+    return out
+
+
+def may_import(module: str, target: str) -> bool:
+    layer, named = LAYERS[module]
+    return (LAYERS[target][0] < layer or target in named or "*" in named
+            or PEERS in named and LAYERS[target][0] == layer)
+
+
+def module_level_imports() -> dict[str, set[str]]:
+    return {p.stem: {t for t, scope, _ in kernel_imports(p) if not scope} for p in KERNEL.glob("*.py")}
+
+
+def leads_back(graph: dict[str, set[str]], start: str, goal: str) -> bool:
+    seen, todo = {start}, [start]
+    while todo:
+        for nxt in graph.get(todo.pop(), ()):
+            if nxt == goal:
+                return True
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    return start == goal
+
+
 class KernelBoundary(unittest.TestCase):
     def test_kernel_never_imports_modifiable_code(self):
         found = imports_of(KERNEL, {"sia"})
         self.assertEqual(found, [], "\n内核不能导入 SIA 可改部分的代码：内核进程在沙箱之外。"
                                     "要运行可改部分的代码，照 kernel/self_check.py 的做法，"
-                                    "用总控的 _run_process 在沙箱里另起进程。")
+                                    "用 sandbox_run.run 在沙箱里另起进程。")
 
     def test_kernel_never_loads_code_into_its_own_process(self):
         found = imports_of(KERNEL, CODE_LOADING_MODULES)
@@ -128,6 +484,83 @@ class StandardLibraryOnly(unittest.TestCase):
         found = boundaries.non_stdlib_imports(KERNEL, {"kernel"}, REPO, skip=(VENDOR,))
         self.assertEqual(found, [], "\n内核和 SIA 可改部分只用 Python 标准库。"
                                     "确实需要第三方包时，先向决定方提出，不要直接导入。")
+
+
+class RunRecordOwner(unittest.TestCase):
+    """A Run's record has one owner, kernel/runs.py: it alone writes the lifecycle fields, says what a status means,
+    and knows where the records are. Everyone else asks it."""
+
+    def test_only_runs_writes_lifecycle_fields_or_compares_a_status(self):
+        found = [x for p in sources(KERNEL) if p != RUNS for x in run_record_problems(p)]
+        self.assertEqual(found, [], "\nA Run's status, stop_kind, plan_wait and supervisor_pid change only inside "
+                                    "kernel/runs.py, and only it compares a status to a string. Each line above "
+                                    "names the runs function to call instead.")
+
+    def test_only_runs_names_the_attempts_directory(self):
+        self.assertTrue(names_attempts_directory(RUNS), "kernel/runs.py should say where the Runs' records are")
+        found = [where(p, line) for p in sources(KERNEL) if p != RUNS for line in names_attempts_directory(p)]
+        self.assertEqual(found, [], "\nOnly kernel/runs.py knows where the Runs' records are: call "
+                                    "runs.state_dir(kernel_dir), or read and write Runs through k.runs.")
+
+    def test_only_runs_makes_a_run(self):
+        made = {str(p.relative_to(REPO)): runs_made_by_hand(p) for p in sources(KERNEL) if p != RUNS}
+        unlisted = [where(REPO / f, line) for f, lines in made.items() if f not in RUNS_MADE_ELSEWHERE
+                    for line in lines]
+        self.assertEqual(unlisted, [], "\nA Run record is made by k.runs.create (kernel/runs.py), which sets its "
+                                       "status and supervisor_pid. Make it there, not by hand.")
+        stale = sorted(f for f in RUNS_MADE_ELSEWHERE if not made.get(f))
+        self.assertEqual(stale, [], "\nThese files no longer build a Run by hand: drop them from RUNS_MADE_ELSEWHERE.")
+
+
+class KernelLayers(unittest.TestCase):
+    """The Kernel's modules sit in layers (LAYERS): an import goes to a lower layer, or to what the row names."""
+
+    def test_every_kernel_module_has_a_layer(self):
+        modules = {p.stem for p in KERNEL.glob("*.py")} - {"__init__"}
+        self.assertEqual(sorted(modules - set(LAYERS)), [], "\nGive each new kernel module its layer in LAYERS.")
+        self.assertEqual(sorted(set(LAYERS) - modules), [], "\nThese modules are gone: drop them from LAYERS.")
+
+    def test_imports_follow_the_layers(self):
+        found = {}
+        for p in sorted(KERNEL.glob("*.py")):
+            for target, _, line in kernel_imports(p):
+                if p.stem in LAYERS and target in LAYERS and not may_import(p.stem, target):
+                    found.setdefault((p.relative_to(REPO).as_posix(), target), where(p, line))
+        new = [f"{place} imports {key[1]}" for key, place in found.items() if key not in LAYER_EXCEPTIONS]
+        self.assertEqual(new, [], "\nThese imports go against LAYERS. Import from a lower layer, or move the code so "
+                                  "the import goes down; LAYER_EXCEPTIONS only shrinks.")
+        stale = sorted(key for key in LAYER_EXCEPTIONS if key not in found)
+        self.assertEqual(stale, [], "\nThese imports are gone or allowed now: drop them from LAYER_EXCEPTIONS.")
+
+
+class KernelImports(unittest.TestCase):
+    """Kernel imports go at the top of the file. Only the ones in LOCAL_IMPORTS stay inside a function, each because
+    at module level it would close an import cycle."""
+
+    def test_no_kernel_file_imports_the_bare_package(self):
+        # `import kernel` then `kernel.x.y` reaches a module by attribute, which the scans below cannot see
+        bare = [f"{p.name}:{n.lineno}" for p in sorted(KERNEL.glob("*.py")) for n in ast.walk(parse(p))
+                if isinstance(n, ast.Import) and any(a.name == "kernel" for a in n.names)]
+        self.assertEqual(bare, [], "import the module you use: `from kernel import x`")
+
+
+    def test_kernel_imports_are_at_the_top_of_the_file(self):
+        found = {}
+        for p in sorted(KERNEL.glob("*.py")):
+            for target, scope, line in kernel_imports(p):
+                if scope:
+                    found.setdefault((p.relative_to(REPO).as_posix(), scope, target), where(p, line))
+        new = [f"{place} imports {key[2]} inside {key[1]}" for key, place in found.items() if key not in LOCAL_IMPORTS]
+        self.assertEqual(new, [], "\nMove these imports to the top of the file. Only an import that would close a "
+                                  "cycle there stays inside a function, listed in LOCAL_IMPORTS with the path back.")
+        stale = sorted(key for key in LOCAL_IMPORTS if key not in found)
+        self.assertEqual(stale, [], "\nThese function-local imports are gone: drop them from LOCAL_IMPORTS.")
+
+    def test_each_local_import_would_close_a_cycle(self):
+        graph = module_level_imports()
+        free = sorted(key for key in LOCAL_IMPORTS if not leads_back(graph, key[2], Path(key[0]).stem))
+        self.assertEqual(free, [], "\nThese no longer close a cycle: move the import to the top of the file and drop "
+                                   "the entry from LOCAL_IMPORTS.")
 
 
 if __name__ == "__main__":

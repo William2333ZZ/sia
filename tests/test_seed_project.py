@@ -17,7 +17,7 @@ import time
 import unittest
 from pathlib import Path
 
-from kernel import boundaries, candidate_checks, ownership, workflow_host
+from kernel import boundaries, candidate_checks, ownership, review_copy
 from tests.test_kernel_skeleton import REPO
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
 
@@ -312,13 +312,13 @@ class ReviewCopyScope(SeedTestCase):
             impl = Path(d)
             (impl / "sia").mkdir()
             (impl / "sia/greet.py").write_text("x = 1\n")
-            reviewed = workflow_host.tree_digest(impl)
+            reviewed = review_copy.tree_digest(impl)
             for noise in self.NOISE_LEFT_BEHIND:
                 (impl / noise).parent.mkdir(exist_ok=True)
                 (impl / noise).write_text("x")
-            self.assertEqual(workflow_host.tree_digest(impl), reviewed)
+            self.assertEqual(review_copy.tree_digest(impl), reviewed)
             (impl / "sia/greet.py").write_text("x = 2\n")
-            self.assertNotEqual(workflow_host.tree_digest(impl), reviewed)
+            self.assertNotEqual(review_copy.tree_digest(impl), reviewed)
 
 
 # ====================================================================== 补充：各处现场都是完整的文件树

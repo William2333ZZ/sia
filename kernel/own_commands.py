@@ -25,9 +25,9 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import launcher, limits, ownership, query, versions
+from kernel import claude_login, launcher, limits, ownership, query, versions
 from kernel.records import Record
-from kernel.supervisor import EXIT_FAILED
+from kernel.runs import EXIT_FAILED
 
 PROTOCOL = 1
 ENTRY = "sia/commands.py"
@@ -91,7 +91,6 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
         code_root = site / "code"
         shutil.copytree(store.tree(number) / "sia", code_root / "sia",
                         ignore=shutil.ignore_patterns(*ownership.NOISE))
-        from kernel import claude_login
         inst = launcher.Instance(launcher.ORCHESTRATOR, code_root, site / "state",
                                  keychain=launcher.SYSTEM != "linux" and not claude_login.has_token(home / "kernel"))
         launcher.prepare_state(inst, (home / "kernel",))

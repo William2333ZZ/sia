@@ -1,0 +1,66 @@
+"""The orchestrator-op registry (protected Kernel).
+
+`OPS` is every op the Kernel performs for an orchestrator step, in one literal, plus the picking op that
+kernel/picking.py adds when it is imported; `perform` runs one, with the memo that keeps a step that is done again
+from repeating what it already did.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from kernel import decision, desks, order_ops, review_copy, runs, workflow_host
+from kernel.limits import ConfigError
+from kernel.records import brief
+
+
+def perform(k, a: dict, op: dict) -> dict:
+    name = op.get("op") if isinstance(op.get("op"), str) else repr(op.get("op"))[:50]
+    entry = {"step": op.get("step") if isinstance(op.get("step"), str) else str(name), "kernel": name}
+    handler = OPS[name].handler if name in OPS else None
+    c = runs.ctx(a)
+    sig = json.dumps(op, sort_keys=True, ensure_ascii=False, default=str)
+    if c.get("op_memo", {}).get("op") != sig:  # 换了一步操作，之前那步做过什么就不相干了
+        c["op_memo"] = {"op": sig, "done": {}}
+    try:
+        if handler is None:
+            raise workflow_host.OpError(f"内核没有 {name!r} 这种操作")
+        if a.get("phase") == "check" and not OPS[name].in_check:
+            raise workflow_host.OpError("防砖化检查期间只能准备审查副本，不碰 GitHub、不找决定方")
+        ok, data, output = handler(k, a, op)
+    except decision.Waiting:
+        # 要等决定方：记下这一步，续做时原样重做；已经做过的部分在 op_memo 里，不会重复做。
+        # 没做成的同一步再来一次也一样（op_memo 只在做成时清掉）。
+        c["pending_op"] = desks.tag(a, op)
+        k.record.event("kernel_op_waiting", a["id"], op=name)
+        raise
+    except (workflow_host.OpError, KeyError, ConfigError) as e:
+        ok, data, output = False, {}, f"内核没有执行这一步：{e}"
+    c.pop("pending_op", None)
+    if ok:
+        c.pop("op_memo", None)
+    data = desks.tag(a, data)
+    entry.update(ok=ok, data=data, output=output)
+    k.record.event("kernel_op", a["id"], op=name, ok=ok, data=data, output=brief(output, 300))
+    return entry
+
+
+@dataclass(frozen=True)
+class Op:
+    handler: Callable[..., tuple[bool, dict, str]]  # (k, a, op) -> (ok, data, output)
+    in_check: bool = False  # allowed during the anti-brick check: it touches neither GitHub nor the decision maker
+
+
+OPS = {
+    "remote_check": Op(review_copy.op_remote_check),
+    "review_copy": Op(review_copy.op_review_copy, in_check=True),
+    "run_checks": Op(review_copy.op_run_checks),
+    "submit_spec": Op(order_ops.op_submit_spec),
+    "submit_tickets": Op(order_ops.op_submit_tickets),
+    "amend": Op(order_ops.op_amend),
+    "file_issue": Op(order_ops.op_file_issue),
+    "suggest_label": Op(order_ops.op_suggest_label),
+    "open_pr": Op(order_ops.op_open_pr),
+}

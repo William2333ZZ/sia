@@ -8,7 +8,7 @@
 - 套餐撞限（kind "quota"）：调用返回额度用尽 / 限速。那次 Run 按叫停处理（kernel.supervisor），
   这一家到重置时间（不知道就十五分钟后）自动恢复，因撞限停下的 Run 由派活进程接着做。
 
-同一张单反复没做成不在这里：没做成一次内核就撤下批准、加 sia-failed，不会自动重派（workflow_host.settle）。
+同一张单反复没做成不在这里：没做成一次内核就撤下批准、加 sia-failed，不会自动重派（order_queue.settle_item）。
 套餐读数只给人看，不参与这里的任何判断。
 
 SIA 自己选活（ADR-0024）停下等人也是这里的一道闸，名字是 "picking" 而不是哪家程序：该不该停由
@@ -21,10 +21,12 @@ import json
 import time
 from dataclasses import dataclass
 
-from kernel import agents, filelock
-from kernel.records import now
+from kernel import agents, filelock, limits, plan_usage
+from kernel.records import brief, now
 
 DEFAULT_PAUSE_AFTER_FAILURES = 5
+# The gate of SIA picking its own work (kernel/picking.py, whose Runs carry the same kind).
+PICKING = "picking"
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,10 @@ class Gate:
 
 def _file(k):
     return k.kernel_dir / "state" / "gates.json"
+
+
+def _programs_file(k):
+    return k.kernel_dir / "state" / "programs.json"
 
 
 def _load(k) -> dict:
@@ -61,7 +67,7 @@ def _update(k, key: str, change) -> None:
 def ended_before_clear(k, name: str) -> set[str]:
     """决定方上次恢复 name 这道闸之前就结束了的 Run：恢复之后不再算数。"""
     at = _cleared(k).get(name, "")
-    return {e.get("attempt") for e in _ended(k)[0] if str(e.get("time", "")) <= at} if at else set()
+    return {e.get("attempt") for e in ended_runs(k)[0] if str(e.get("time", "")) <= at} if at else set()
 
 
 def clear(k, programs: list[str]) -> None:
@@ -79,14 +85,18 @@ def announce(k, closed: dict) -> tuple[list[Gate], list[str]]:
     return new, reopened
 
 
-def _ended(k) -> tuple[list[dict], set[str]]:
-    """交付记录里按先后的结束事件，和换上过版本的 Run。"""
+def ended_runs(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], set[str]]:
+    """交付记录里按先后的结束事件，和换上过版本的 Run。
+
+    给了 unpaused 就顺手填上 {程序: 它最近一次恢复派活时，前面已经有几条结束事件}：
+    ended 里下标小于这个数的，都记在那次恢复之前。"""
     ended, installed = [], set()
     f = k.kernel_dir / "records" / "events.jsonl"
     if not f.is_file():
         return ended, installed
+    kinds = ('"attempt_ended"', '"version_installed"', '"dispatch_unpaused"')
     for line in f.read_text(errors="replace").splitlines():
-        if '"attempt_ended"' not in line and '"version_installed"' not in line:
+        if not any(kind in line for kind in kinds):
             continue
         try:
             e = json.loads(line)
@@ -96,20 +106,30 @@ def _ended(k) -> tuple[list[dict], set[str]]:
             ended.append(e)
         elif e.get("event") == "version_installed":
             installed.add(e.get("attempt"))
+        elif e.get("event") == "dispatch_unpaused" and unpaused is not None and isinstance(e.get("program"), str):
+            unpaused[e["program"]] = len(ended)
     return ended, installed
 
 
 def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, list[int]]:
     """{程序: 连着没做成的那几次 Run 的序号}，只列最近 n 次算数的 Run 全都没做成的程序。"""
-    attempts = k._attempts() if attempts is None else attempts
+    attempts = k.runs.all() if attempts is None else attempts
     by_id = {a["id"]: a for a in attempts}
     cleared = _cleared(k)
-    ended, installed = _ended(k)
+    unpaused: dict[str, int] = {}
+    ended, installed = ended_runs(k, unpaused)
     runs: dict[str, list[tuple[bool, int]]] = {}
-    for e in ended:
+    for i, e in enumerate(ended):
         a = by_id.get(e.get("attempt"))
         program = ((a or {}).get("programs") or {}).get("implementer")
-        if not program or str(e.get("time", "")) <= cleared.get(program, ""):
+        if not program:
+            continue
+        if program in unpaused:
+            # 恢复之前还是之后，看记录里谁先谁后，不比时间：时间只到秒，恢复和下一次没做成会落在同一秒（#766）
+            if i < unpaused[program]:
+                continue
+        elif str(e.get("time", "")) <= cleared.get(program, ""):
+            # 记录里没有这一家的恢复事件（只有状态里的时间）：照旧按时间
             continue
         status = e.get("status")
         if status == "failed":
@@ -126,10 +146,68 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
     return out
 
 
-def paused(k, cfg) -> dict[str, Gate]:
-    """现在暂停派活的程序和原因。"""
+# ---------------------------------------------------------------- plan quota hits (state/programs.json), the check before a call
+
+def exhausted_until(k) -> dict[str, float]:
+    """套餐撞限、还没到恢复时间的程序：{适配名: 什么时候恢复}（ADR-0021 的第二道闸）。"""
+    now_ = time.time()
+    return {name: v["until"] for name, v in _quota_marks(k).items()
+            if isinstance(v, dict) and isinstance(v.get("until"), (int, float)) and v["until"] > now_}
+
+
+def paused_programs(k) -> set[str]:
+    """派活闸挡着的程序（撞限的、连续没做成的）：新 Run 不排给它们的工位。"""
+    try:
+        n = k.config.checked().pause_after_failures
+    except limits.ConfigError:
+        n = DEFAULT_PAUSE_AFTER_FAILURES
+    return set(exhausted_until(k)) | set(failure_streak(k, n))
+
+
+def _quota_marks(k) -> dict:
+    try:
+        return json.loads(_programs_file(k).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def mark_exhausted(k, program: str, a: dict, text: str, until: float) -> None:
+    with filelock.rewriting(_programs_file(k), lambda: _quota_marks(k)) as data:
+        data[program] = {"until": until, "attempt": a["id"]}
+    k.record.event("program_exhausted", a["id"], program=program, output=brief(text, 300))
+
+
+def plan_gate(k, a: dict, team, role: str, cfg: limits.KernelConfig):
+    """调用前的核对（#38、ADR-0021）：返回 None 表示可以调用；否则（"wait" 或 "limit", 原因, 什么时候能接着, 程序）。
+    wait：这一家刚报过额度用完、还没到恢复时间，调用也只会马上失败，等它恢复；
+    limit：这次尝试调用这一家的次数到了每次尝试的上限，要决定方调高。套餐读数不参与判断。"""
+    if not isinstance(team, agents.Team):
+        team = agents.Team.single(team)
+    k.programs(a, team)
+    try:
+        name = team.adapter_for(a, role).name
+    except limits.ConfigError:
+        return None
+    program = plan_usage.program_of(name)
+    until = exhausted_until(k).get(name)
+    if until:
+        return ("wait", f"{agents.plain(name)} 刚报过套餐额度用完（或被限速），约 {plan_usage.when(until).strip()}恢复。",
+                until, program)
+    if name == "opencode":
+        cap, why = agents.token_gate(team.adapters[name].settings, k.kernel_dir, a["id"])
+        if cap:
+            return ("wait", why, agents.tomorrow(), program) if cap == "per_day" else ("limit", why, None, program)
+    limit = k.config.live(cfg).plan_limits or plan_usage.load_limits({})
+    why = plan_usage.attempt_block(a, program, limit[program]) if program in limit else ""
+    return ("limit", why, None, program) if why else None
+
+
+# ---------------------------------------------------------------- the dispatch gates
+
+def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
+    """现在暂停派活的程序和原因。The caller passes the picking gate (kernel/picking.py's gate, or None to leave it out)."""
     out: dict[str, Gate] = {}
-    for program, until in k._exhausted_until().items():
+    for program, until in exhausted_until(k).items():
         out[program] = Gate(program, "quota", f"{agents.plain(program)} 报套餐额度用完了（或被限速）",
                             f"约 {_when(until)} 自动恢复，因此停下的工作到时自动接着做", until)
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
@@ -138,10 +216,8 @@ def paused(k, cfg) -> dict[str, Gate]:
             program, "failures",
             f"用 {agents.plain(program)} 的最近 {n} 次 Run（第 {'、'.join(map(str, numbers))} 次）全都没做成",
             "看过原因后用 `sia unpause` 恢复派活", None))
-    from kernel import picking  # 这里才引：picking 要用上面的 Gate
-    g = picking.gate(k)
-    if g is not None:
-        out[g.program] = g
+    if picking_gate is not None:
+        out[picking_gate.program] = picking_gate
     return out
 
 
@@ -162,15 +238,13 @@ def text(g: Gate) -> str:
 
 
 def resumed_text(program: str) -> str:
-    from kernel import picking
-    return "SIA 恢复自己选活了。" if program == picking.KIND else f"{agents.plain(program)} 恢复派活了。"
+    return "SIA 恢复自己选活了。" if program == PICKING else f"{agents.plain(program)} 恢复派活了。"
 
 
-def status_lines(k, cfg) -> str:
-    gates = paused(k, cfg)
+def status_lines(k, cfg, picking_gate: Gate | None) -> str:
+    gates = paused(k, cfg, picking_gate)
     return "\n".join(text(g) for g in gates.values())
 
 
 def _when(ts: float) -> str:
-    from kernel import plan_usage
     return plan_usage.when(ts).strip() if ts > time.time() else "现在"

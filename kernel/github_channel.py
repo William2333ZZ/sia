@@ -14,7 +14,7 @@
   只操作配置里写明的那一个仓库。推送分支用 git，凭据由 gh 的登录提供（内核不读凭据）。
 
 PR 只由内核开、改、合、关（把每次尝试发布到 GitHub，kernel/publish.py，ADR-0018）；
-编排方案的"开 PR"请求只记下标题和说明（kernel/workflow_host.py）。
+编排方案的"开 PR"请求只记下标题和说明（kernel/order_ops.py）。
 
 配置（内核配置 config.json）："github": {"kind": "fake"} 或 {"kind": "gh", "repo": "所有者/仓库"}。
 没写就不能跑需要 GitHub 的命令。发布的设置也写在这里（"publish"，见 kernel/publish.py）。

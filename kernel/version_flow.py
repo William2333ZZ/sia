@@ -30,18 +30,17 @@ from __future__ import annotations
 import json
 import re
 import shutil
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import os
 import time
 
-from kernel import candidate_checks, filelock, kernel_flow, merge, ownership, projects, publish, self_check, versions
-from kernel.records import attempt_text, brief
+from kernel import (candidate_checks, filelock, kernels, landing, merge, ownership, projects, publish, review_copy,
+                    runs, sandbox_run, self_check, step, versions, workflow_host)
+from kernel.records import brief
 
-# 一次尝试最多交回动手方几次（合并冲突、合并后的检查没过、碰了归内核的文件，#39 补充）；再不行就按失败收尾。
-MAX_HAND_BACKS = 2
-# "别人的改动不见了"单独计数（a-0064 的教训）：前面合并冲突用掉了次数，也至少交回一次，让把关方有机会逐条确认。
+# "别人的改动不见了"单独计数（a-0064 的教训）：前面合并冲突用掉了次数（landing.MAX_HAND_BACKS），也至少交回一次，让把关方有机会逐条确认。
 MAX_OVERWRITE_HAND_BACKS = 2
 # 只动了这些"惰性路径"的候选版本不做防砖化检查（#90）：研究记录不会让 SIA 变砖。
 # 会被实例读来当规矩的文档（GLOSSARY.md、CODING_STANDARDS.md、docs/agents/**）和一切代码、测试都不算。
@@ -60,12 +59,12 @@ def store(kernel) -> versions.VersionStore:
 
 
 def prepare(kernel, a: dict, cfg) -> None:
-    """新尝试开工前：确保版本库里有版本，再把当前运行版本复制成实现区。"""
-    from kernel import supervisor as sv
+    """新尝试开工前：确保版本库里有版本，再把当前运行版本复制成实现区。每次 Run 都从这里开始（landing.start）；
+    项目的、Kernel Line 的 Run 之后由它们的 Line 把实现区换掉。"""
     _recover_interrupted(kernel)
     publish.flush(kernel)  # 之前连不上 GitHub 没发出去的，开工前补发（发不出去不挡开工）
     st = store(kernel)
-    code_dir = cfg.sia_code_dir or sv.DEFAULT_SIA_CODE_DIR
+    code_dir = cfg.sia_code_dir or workflow_host.DEFAULT_SIA_CODE_DIR
     seed = st.bootstrap(lambda dest: ownership.build_seed(dest, code_dir))
     if seed:
         kernel.record.event("seed_version_stored", None, version=seed, change_note=versions.SEED_NOTE)
@@ -75,9 +74,6 @@ def prepare(kernel, a: dict, cfg) -> None:
     a["kernel_visible"] = ownership.overlay(ws / "impl")  # 判断候选碰没碰内核文件时以它为准
     (ws / "review").mkdir(parents=True)
     a.update(phase="work", base_version=base, code_dir=str(st.tree(base) / "sia"))
-    if projects.prepare(kernel, a):  # 标着 project:<名字> 的工作项：实现区换成那个项目的副本（ADR-0025）
-        return
-    kernel_flow.prepare(kernel, a)  # 标着 kernel-line 的工作项（且 Kernel Line 开着）：实现区换成 Kernel 的完整拷贝（ADR-0023）
 
 
 def _kernel_visible(kernel, a: dict) -> dict[str, str]:
@@ -85,43 +81,37 @@ def _kernel_visible(kernel, a: dict) -> dict[str, str]:
     它就是开工时放进去的；基线也没有的，用这次 Run 开工时的那份内核（#88 记了的话），再不行才用当前这份。"""
     if isinstance(a.get("kernel_visible"), dict):
         return a["kernel_visible"]
-    from kernel import kernels, workflow_host
-    base = workflow_host._baseline_dir(kernel, a)
+    base = review_copy.baseline_dir(kernel, a)
     return ownership.visible_of(base if base.is_dir() else kernels.code_root(kernel, a))
 
 
-def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
-    """跑（或续做）一次尝试的全部段落；返回（退出码, 大白话报告）。"""
-    from kernel import supervisor as sv, workflow_host
-    if a.get("kind") == projects.KIND:  # 外部项目的 Run：交付到项目仓库，不换 SIA 的版本（ADR-0025）
-        return projects.drive(kernel, a, cfg, adapter)
-    if a.get("kind") == kernel_flow.KIND:  # 改 Kernel 自己的 Run 走另一条路（ADR-0023）
-        return kernel_flow.drive(kernel, a, cfg, adapter)
+def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
+    """Carry one of SIA's own Runs on from its phase (kernel/landing.py drives it and settles the outcome)."""
     if a.get("phase", "work") == "work":
-        code, text = kernel._drive(a, cfg, adapter)
-        if a["status"] not in sv.PENDING and a["status"] != "succeeded" and a.get("published"):
+        ended = landing.work(kernel, a, cfg, team)
+        if not runs.is_pending(a) and not runs.is_succeeded(a) and a.get("published"):
             # 交回动手方重做的那一段没做成：这次尝试到此为止，它的 PR 关掉并写明原因。
             publish.closed(kernel, a, a["reason"])
-            kernel._save(a)
-        if a["status"] != "succeeded" or "base_version" not in a:
-            return code, text
+            kernel.runs.save(a)
+        if not runs.is_succeeded(a) or "base_version" not in a:
+            return ended
         st = store(kernel)
         ws = Path(a["workspace"])
         try:
             candidate = st.stage(a["id"], ws / "impl")
         except versions.NotPlain as e:
-            return _reject(kernel, a, sv, str(e))
-        unseen = workflow_host.done_gate(kernel, a, candidate)  # 要装的是这一份，不是实现区：再对一次
+            return landing.Rejected(str(e))
+        unseen = review_copy.done_gate(kernel, a, candidate)  # 要装的是这一份，不是实现区：再对一次
         if unseen:
             shutil.rmtree(candidate.parent, ignore_errors=True)
-            return _reject(kernel, a, sv, unseen.rstrip("。"))
+            return landing.Rejected(unseen.rstrip("。"))
         baseline = _kernel_visible(kernel, a)
         owned = candidate_checks.ownership_problems(candidate, baseline)
         if owned:
             # 碰了归内核的文件：先交回动手方改正（共用交回上限）；交回过一次还碰，才拒绝。
-            if a.get("kernel_files_handed_back") or a.get("merge_rounds", 0) >= MAX_HAND_BACKS:
-                return _reject(kernel, a, sv, owned + ("（已经交回动手方改过一次，仍然碰了）"
-                                                       if a.get("kernel_files_handed_back") else ""))
+            if a.get("kernel_files_handed_back") or a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
+                return landing.Rejected(owned + ("（已经交回动手方改过一次，仍然碰了）"
+                                                 if a.get("kernel_files_handed_back") else ""))
             kernel.record.event("kernel_files_handed_back", a["id"], reason=brief(owned, 300))
             a["kernel_files_handed_back"] = True
             _hand_back(kernel, a, st, candidate, a["base_version"],
@@ -130,19 +120,17 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
                        "SIA 自己的决策记录从 1001 起编号，例如 docs/adr/1001-…），其余照旧，再交把关方审查。"
                        "再碰一次，内核就拒绝替换。", "merge")
             shutil.rmtree(candidate.parent, ignore_errors=True)
-            return drive(kernel, a, cfg, adapter)
+            return landing.Again()
         ownership.strip(candidate, baseline)
         if st.same_as(candidate, a["base_version"]) and hand_backs(a):
             # 合并冲突交回之后，这次尝试自己的改动一点都没留下：工作项没做成，不能显示成功（ADR-0016）。
-            return _reject(kernel, a, sv, "合并冲突交回动手方之后，这次尝试自己的改动一点都没有留下，"
-                                          "工作项没有做成")
+            return landing.Rejected("合并冲突交回动手方之后，这次尝试自己的改动一点都没有留下，工作项没有做成")
         if st.same_as(candidate, a["base_version"]):
             shutil.rmtree(candidate.parent)
-            a["phase"] = "done"
             kernel.record.event("no_candidate", a["id"], version=a["base_version"])
-            kernel._finish(a, "succeeded", a["reason"])
-            return code, (text + f"\n实现区和运行版本相比没有任何改动，所以没有候选版本；"
-                                 f"运行版本保持不变，仍是第 {a['base_version']} 版。")
+            return landing.Done(runs.Finished.succeeded(a["reason"]),
+                                ended.text + f"\n实现区和运行版本相比没有任何改动，所以没有候选版本；"
+                                             f"运行版本保持不变，仍是第 {a['base_version']} 版。")
         pending = a.pop("overwrite_pending", None)
         if pending:  # 交回时列出了别人不见了的行：把关方写了逐条确认，这些行内核才不再拦
             check = _read_note(ws, f"review/{OVERWRITE_CHECK}")
@@ -153,67 +141,64 @@ def drive(kernel, a: dict, cfg, adapter) -> tuple[int, str]:
                 kernel.record.event("overwrite_confirmed", a["id"], paths=sorted(pending), note=brief(check, 300))
         note = _read_note(ws, f"review/{CHANGE_NOTE}")
         if not note:
-            return _reject(kernel, a, sv, f"没有变更说明：把关方没有在把关区写 {CHANGE_NOTE}（或写的是空的）。"
-                                          "没有变更说明的候选版本，内核拒绝替换")
+            return landing.Rejected(f"没有变更说明：把关方没有在把关区写 {CHANGE_NOTE}（或写的是空的）。"
+                                    "没有变更说明的候选版本，内核拒绝替换")
         a.update(phase="verify", change_note=note, work_calls=len(a["calls"]))
         rounds = hand_backs(a)
         publish.candidate(kernel, a, f"交回动手方重做（第 {rounds} 次）之后、把关方重新审过的候选版本" if rounds
                           else "把关方审查通过，进入换上前排队", reworked=bool(rounds))
-        kernel._save(a)
+        kernel.runs.save(a)
     if a["phase"] not in ("verify", "check"):
-        return sv.EXIT_FAILED, attempt_text(a)
+        return landing.Stuck()
     # 合并 → 候选检查 → 防砖化检查 → 换上，一次只让一个尝试走这一段，其余的按到达顺序排队（#39 补充）。
     # 走这一段时运行版本不会被别人换掉，所以每次尝试最多检查一遍（合并冲突交回动手方的除外）。
-    with _landing_turn(kernel, a, sv) as turn:
-        outcome = _land(kernel, a, cfg, adapter, sv) if turn else (
-            sv.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps("stopped"))
-    if outcome is None:  # 合并冲突交回了动手方（或运行版本被退回过）：从头再走
-        return drive(kernel, a, cfg, adapter)
-    return outcome
+    # The turn is held until the outcome is settled, and left before a hand back starts over.
+    if not turn.enter_context(_landing_turn(kernel, a)):
+        return landing.Parked(runs.Paused.stopped())
+    return _land(kernel, a, cfg, team, turn)
 
 
-def _land(kernel, a: dict, cfg, adapter, sv) -> tuple[int, str] | None:
-    """轮到这次尝试时：先合到当时的运行版本上，再检查一遍就换上。返回 None 表示要从头再走。"""
+def _land(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
+    """轮到这次尝试时：先合到当时的运行版本上，再检查一遍就换上。landing.Again 表示要从头再走。"""
     if store(kernel).current() != a["base_version"]:
-        outcome = _catch_up(kernel, a, sv)
-        if outcome is not None or a["phase"] == "work":
+        outcome = _catch_up(kernel, a)
+        if outcome is not None:
             return outcome
+        if a["phase"] == "work":
+            return landing.Again()
     if a["phase"] == "verify":
-        paused = _verify(kernel, a, cfg, sv)
-        if paused:
-            return paused
-        if a["phase"] == "done":
-            return sv.EXIT_FAILED, attempt_text(a)
-        if a["phase"] == "work":  # 合并后的检查没过，交回了动手方
-            return None
+        outcome = _verify(kernel, a, cfg)
+        if outcome is not None:  # 叫停、拒绝，或合并后的检查没过、交回了动手方
+            return outcome
     if a["phase"] != "check":
-        return sv.EXIT_FAILED, attempt_text(a)
+        return landing.Stuck()
     if a.get("inert"):  # 只动了研究记录（#90）：不做防砖化检查，直接换上
         publish.note(kernel, a, "防砖化检查：没有做。这一版相对出发版本只动了研究记录（docs/research/），"
                                 "不会让 SIA 变砖。")
-        return _install_in_turn(kernel, a, sv)
-    code, text = kernel._drive(a, cfg, adapter)
-    if a["status"] in sv.PENDING:
-        return code, text  # 叫停或到上限：续做时接着做检查
-    if a["status"] != "succeeded":
+        return _install_in_turn(kernel, a, turn)
+    # The check segment is never the end of the Run: installing (or refusing) it writes the ending.
+    ended = landing.close(kernel, a, step.run_segment(kernel, a, cfg, team), more=True)
+    if runs.is_pending(a):
+        return ended  # 叫停或到上限：续做时接着做检查
+    if not runs.is_succeeded(a):
         failure = f"它没做成——{a['reason']}"
     else:
         failure = self_check.verify(kernel, a)
     if failure:
         why = f"防砖化检查没通过：让新版本做内核的标准小自改题，{failure.rstrip('。')}" + _check_calls(a)
         if _hand_back_after_merge(kernel, a, why):
-            return None
-        return _reject(kernel, a, sv, why)
+            return landing.Again()
+        return landing.Rejected(why)
     publish.note(kernel, a, "防砖化检查：通过（新版本照常调用智能体，做完了内核的标准小自改题）。")
-    return _install_in_turn(kernel, a, sv)
+    return _install_in_turn(kernel, a, turn)
 
 
 # ---------------------------------------------------------------- 排队换版本（ADR-0016）
 
 @contextmanager
-def _landing_turn(kernel, a: dict, sv):
+def _landing_turn(kernel, a: dict):
     """排队等轮到这次尝试走"合并 → 检查 → 换上"这一段；yield True 表示轮到了，False 表示排队时被叫停
-    （已按叫停收尾，续做时重新排）。队伍记在 kernel/state/landing.json，按到达顺序；
+    （由调用方按叫停收尾，续做时重新排）。队伍记在 kernel/state/landing.json，按到达顺序；
     排在前面的进程意外退出了就从队伍里去掉，不会把队伍卡死。排队的时间不算这次尝试的运行时长。"""
     line_file = kernel.kernel_dir / "state" / "landing.json"
     me = {"attempt": a["id"], "pid": os.getpid()}
@@ -225,7 +210,7 @@ def _landing_turn(kernel, a: dict, sv):
     def update(add: bool = False, leave: bool = False) -> list[dict]:
         with filelock.rewriting(line_file,
                                 lambda: json.loads(line_file.read_text()) if line_file.exists() else []) as line:
-            line[:] = [e for e in line if e == me or (e["attempt"] != a["id"] and sv._pid_alive(e["pid"]))]
+            line[:] = [e for e in line if e == me or (e["attempt"] != a["id"] and runs.pid_alive(e["pid"]))]
             if add and me not in line:
                 if me.get("priority") and line:
                     at = 1  # 不抢正在走这一段的那个
@@ -239,65 +224,62 @@ def _landing_turn(kernel, a: dict, sv):
                 line[:] = [e for e in line if e != me]
             return line
 
-    kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
+    kernel.clear_stop()  # 之前没人接的叫停不作用于这一次
     kernel.catch_stop_signals()
     line = update(add=True)
     try:
         if line[0] != me:
-            a.update(status="running", reason="", supervisor_pid=os.getpid(), in_line=True)
-            kernel._save(a)
+            kernel.runs.enter_running(a, in_line=True)
             kernel.record.event("landing_queued", a["id"], ahead=[e["attempt"] for e in line[:line.index(me)]])
-            while line[0] != me and not kernel._stop_requested():
-                time.sleep(sv.POLL_SECONDS)
+            while line[0] != me and not kernel.stop_requested():
+                time.sleep(sandbox_run.POLL_SECONDS)
                 line = update()
             a.pop("in_line", None)
             if line[0] != me:
-                kernel._clear_stop()
-                kernel._finish(a, "stopped", sv.STOPPED_REASON)
+                kernel.clear_stop()
             else:
-                kernel._save(a)
+                kernel.runs.save(a)
                 kernel.record.event("landing_turn", a["id"])
         yield line[0] == me
     finally:
         update(leave=True)
 
-def _install_in_turn(kernel, a: dict, sv) -> tuple[int, str] | None:
+def _install_in_turn(kernel, a: dict, turn: ExitStack) -> landing.Outcome:
     """换上。正常情况下轮到这次尝试时已经合到了运行版本上（_land），这里直接换上；运行版本在检查期间
-    被退回过（`sia rollback`）时照旧合上去、从检查重来（返回 None）。别的尝试已经换上的改动被盖掉了，就拒绝替换。"""
+    被退回过（`sia rollback`）时照旧合上去、从检查重来（landing.Again）。别的尝试已经换上的改动被盖掉了，就拒绝替换。"""
     st = store(kernel)
     staged = st.candidates / a["id"]
     candidate = staged / "tree"
-    with filelock.hold(kernel.kernel_dir / "state" / "install.lock"):
-        current = st.current()
-        if current == a["base_version"]:
-            first = a.get("first_base", current)
-            lost = {} if first == current else merge.lost_lines(
-                st.tree(first), st.tree(current), staged / "original", candidate)
-            unconfirmed = _not_confirmed(lost, a.get("overwrite_confirmed") or {})
-            if unconfirmed:
-                return _overwrite_found(kernel, a, sv, st, candidate, current, unconfirmed)
-            if lost:  # 把关方逐条确认过这些行是有意挪走或改写的（#39 补充）
-                kernel.record.event("overwrite_accepted", a["id"], paths=sorted(lost))
-            number = st.install(candidate, a["change_note"], a["spent_usd"], a["id"], a["base_version"],
-                                self_check=not a.get("inert"))
-            a["phase"] = "done"
-            kernel.record.event("version_installed", a["id"], version=number, parent=a["base_version"],
-                                cost_usd=a["spent_usd"], change_note=a["change_note"])
-            done = ("只动了研究记录，没有做防砖化检查" if a.get("inert") else "防砖化检查通过")
-            kernel._finish(a, "succeeded", f"{done}，已换上第 {number} 版。变更说明：{brief(a['change_note'])}"
-                                           + _check_calls(a).replace("（", "\n（", 1))
-            publish.installed(kernel, a, number, send=False)
-            installed = True
-        else:
-            installed = False
-    if installed:
-        publish.flush(kernel)  # 离开换版本的锁之后再发，GitHub 慢的时候不挡别的尝试换版本
-        return sv.EXIT_OK, attempt_text(a)
-    outcome = _catch_up(kernel, a, sv)
-    return outcome  # None：合上了要从检查重来，或合不上交回了动手方
+    # The install lock is on the turn: a refusal found under it is settled before it is let go.
+    installing = turn.enter_context(ExitStack())
+    installing.enter_context(filelock.hold(kernel.kernel_dir / "state" / "install.lock"))
+    current = st.current()
+    if current != a["base_version"]:
+        installing.close()
+        return _catch_up(kernel, a) or landing.Again()  # Again：合上了要从检查重来，或合不上交回了动手方
+    first = a.get("first_base", current)
+    lost = {} if first == current else merge.lost_lines(
+        st.tree(first), st.tree(current), staged / "original", candidate)
+    unconfirmed = _not_confirmed(lost, a.get("overwrite_confirmed") or {})
+    if unconfirmed:
+        return _overwrite_found(kernel, a, st, candidate, current, unconfirmed) or landing.Again()
+    if lost:  # 把关方逐条确认过这些行是有意挪走或改写的（#39 补充）
+        kernel.record.event("overwrite_accepted", a["id"], paths=sorted(lost))
+    number = st.install(candidate, a["change_note"], a["spent_usd"], a["id"], a["base_version"],
+                        self_check=not a.get("inert"))
+    a["phase"] = "done"
+    kernel.record.event("version_installed", a["id"], version=number, parent=a["base_version"],
+                        cost_usd=a["spent_usd"], change_note=a["change_note"])
+    done = ("只动了研究记录，没有做防砖化检查" if a.get("inert") else "防砖化检查通过")
+    kernel.runs.end_segment(a, runs.Finished.succeeded(f"{done}，已换上第 {number} 版。变更说明：{brief(a['change_note'])}"
+                                                       + _check_calls(a).replace("（", "\n（", 1)))
+    publish.installed(kernel, a, number, send=False)
+    installing.close()
+    publish.flush(kernel)  # 离开换版本的锁之后再发，GitHub 慢的时候不挡别的尝试换版本
+    return landing.Recorded()
 
 
-def _catch_up(kernel, a: dict, sv) -> tuple[int, str] | None:
+def _catch_up(kernel, a: dict) -> landing.Outcome | None:
     """运行版本已经被别的尝试换过：把这次的改动合到新的运行版本上。合得上就回到确定性检查
     （phase=verify，返回 None）；合上之后和运行版本一模一样就收尾；合不上交回动手方（phase=work，返回 None）。"""
     st = store(kernel)
@@ -308,7 +290,7 @@ def _catch_up(kernel, a: dict, sv) -> tuple[int, str] | None:
         shutil.rmtree(staged / "original", ignore_errors=True)
         shutil.copytree(candidate, staged / "original")
         a["first_base"] = a["base_version"]
-        kernel._save(a)
+        kernel.runs.save(a)
     merged = staged / "merged"
     shutil.rmtree(merged, ignore_errors=True)
     conflicts = merge.merge_trees(st.tree(a["base_version"]), candidate, st.tree(current), merged)
@@ -321,23 +303,22 @@ def _catch_up(kernel, a: dict, sv) -> tuple[int, str] | None:
         shutil.rmtree(previous)
         if st.same_as(candidate, current):
             shutil.rmtree(staged)
-            a.update(phase="done", base_version=current)
+            a["base_version"] = current
             kernel.record.event("no_candidate", a["id"], version=current)
             publish.closed(kernel, a, f"这次尝试的改动已经都在第 {current} 版里了，没有要换上的。")
-            kernel._finish(a, "succeeded", f"这次尝试的改动已经都在第 {current} 版里了，没有要换上的；"
-                                           f"运行版本保持不变，仍是第 {current} 版。")
-            return sv.EXIT_OK, attempt_text(a)
+            return landing.Done(runs.Finished.succeeded(f"这次尝试的改动已经都在第 {current} 版里了，没有要换上的；"
+                                                        f"运行版本保持不变，仍是第 {current} 版。"))
         a.update(base_version=current, phase="verify", rebases=a.get("rebases", 0) + 1, merged=True)
         kernel.record.event("candidate_rebased", a["id"], version_from=old, version_to=current)
         publish.candidate(kernel, a, f"别的尝试先换上了第 {current} 版：内核把这次的改动合到第 {current} 版上，"
                                      "合得上，接着重新检查")
-        kernel._save(a)
+        kernel.runs.save(a)
         return None
     kernel.record.event("merge_conflict", a["id"], version_from=old, version_to=current, paths=conflicts)
-    if a.get("merge_rounds", 0) >= MAX_HAND_BACKS:
+    if a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
         shutil.rmtree(merged)
-        return _reject(kernel, a, sv, f"和新的运行版本合不上（{'、'.join(conflicts[:10])}），"
-                                      f"已经交回动手方 {MAX_HAND_BACKS} 次，不再交回")
+        return landing.Rejected(f"和新的运行版本合不上（{'、'.join(conflicts[:10])}），"
+                                f"已经交回动手方 {landing.MAX_HAND_BACKS} 次，不再交回")
     listed = "\n".join(f"- {p}" + _deleted_note(st, p, old, current) for p in conflicts)
     # 顺便初步核对别人换上的行（冲突没解决前只是初步的），一起列出来，争取一轮解决两类问题：
     # 合并结果里已经不见的，加上合不上的文件里、按你交出的样子会丢掉的别人的行（解决冲突时最容易丢的就是它们）。
@@ -405,15 +386,15 @@ def _not_confirmed(lost: dict, confirmed: dict) -> dict:
 OVERWRITE_CHECK = "overwrite-check.md"  # 把关方确认别人的改动去向时，写在把关区根目录的说明
 
 
-def _overwrite_found(kernel, a: dict, sv, st, candidate: Path, current: int, lost: dict):
+def _overwrite_found(kernel, a: dict, st, candidate: Path, current: int, lost: dict) -> landing.Rejected | None:
     """候选版本里不见了别的尝试已经换上的一些行（#39 补充）。常见的是有意挪走或改写，按行核对看不出来：
     交回动手方（新的运行版本为底，列出这些行），要它保留、或在变更说明里逐条写明去向；把关方审查时
     逐条确认，写在把关区的 overwrite-check.md 里。确认过的行内核不再拦；没确认就少了别人的改动，不换上。"""
     paths = sorted(lost)
     if a.get("overwrite_rounds", 0) >= MAX_OVERWRITE_HAND_BACKS:  # 单独计数，不被合并冲突的次数挤掉
-        return _reject(kernel, a, sv, "这个候选版本会盖掉别的尝试已经换上的改动（"
-                       + "、".join(paths[:10]) + (" 等" if len(paths) > 10 else "")
-                       + f"），为此已经交回动手方 {MAX_OVERWRITE_HAND_BACKS} 次，把关方也没有确认，不再交回")
+        return landing.Rejected("这个候选版本会盖掉别的尝试已经换上的改动（"
+                                + "、".join(paths[:10]) + (" 等" if len(paths) > 10 else "")
+                                + f"），为此已经交回动手方 {MAX_OVERWRITE_HAND_BACKS} 次，把关方也没有确认，不再交回")
     count = sum(len(v) for v in lost.values())
     listed = _lost_listing(lost)
     kernel.record.event("overwrite_handed_back", a["id"], version=current, paths=paths, lines=count)
@@ -425,7 +406,7 @@ def _overwrite_found(kernel, a: dict, sv, st, candidate: Path, current: int, los
                f"把关方：请逐条确认这些行确实还在，或者确实被等价地保留了（挪到了别处、改写后作用不变），"
                f"把逐条的确认写在把关区根目录的 {OVERWRITE_CHECK} 里。没有这份确认，内核不会换上。", "overwrite")
     a["overwrite_pending"] = lost
-    kernel._save(a)
+    kernel.runs.save(a)
     shutil.rmtree(candidate)
     return None
 
@@ -434,7 +415,7 @@ def _hand_back_after_merge(kernel, a: dict, failure: str) -> bool:
     """合到新运行版本上没有冲突、但合并后的检查（候选自带检查或防砖化检查）没过：多半是别的尝试改了行为，
     这次的改动要照新版本调整。交回动手方（新的运行版本为底，带上没过的检查原文）；没合并过、
     或已经交回够次数了，返回 False，由调用方按失败收尾。"""
-    if not a.get("merged") or a.get("merge_rounds", 0) >= MAX_HAND_BACKS:
+    if not a.get("merged") or a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
         return False
     st = store(kernel)
     candidate = st.candidates / a["id"] / "tree"
@@ -453,7 +434,6 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind:
     """交回动手方：在新的运行版本上开一块新现场，放进 merged（这次尝试的改动合到新版本上的样子，
     可能含冲突标记），干活一段从头再走一遍（动手方解决，把关方审过）。基线是新的运行版本，
     所以审查副本里是这次尝试的全部改动。"""
-    from kernel import workflow_host
     rounds = hand_backs(a) + 1
     publish.note(kernel, a, f"交回动手方重做（第 {rounds} 次）。内核交给动手方的说明：\n\n{note}")
     ws = Path(a["workspace"]).parent / f"{a['id']}-merge{rounds}"
@@ -467,8 +447,8 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind:
     a.pop("merged", None)
     a.update(phase="work", base_version=current, code_dir=str(st.tree(current) / "sia"), workspace=str(ws),
              history=[], merge_note=note)
-    kernel._save(a)
-    workflow_host.ensure_workspace(kernel, a)  # 基线：新的运行版本
+    kernel.runs.save(a)
+    review_copy.ensure_workspace(kernel, a)  # 基线：新的运行版本
     base_files, merged_files = merge.files(st.tree(current)), merge.files(merged)
     for rel in merge.changed(base_files, merged_files):
         target = ws / "impl" / rel
@@ -479,18 +459,16 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind:
             target.unlink(missing_ok=True)
 
 
-def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
-    """确定性检查。通过就进入防砖化检查（phase=check）；不通过就拒绝（phase=done）；
-    被叫停或到时长上限就停在这一段，返回给决定方看的报告（续做时重跑这一段）。"""
+def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
+    """确定性检查。通过就进入防砖化检查（phase=check，返回 None）；不通过就拒绝，或合并过的交回动手方；
+    被叫停或到时长上限就停在这一段（续做时重跑这一段）。"""
     candidate = store(kernel).candidates / a["id"] / "tree"
-    from kernel import workflow_host
-    timeout, failure = candidate_checks.timeout_from(workflow_host._raw_config(kernel))
+    timeout, failure = candidate_checks.timeout_from(kernel.config.raw())
     failure = failure or candidate_checks.structure_problems(candidate)
     if not failure:
-        kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
+        kernel.clear_stop()  # 之前没人接的叫停不作用于这一次
         kernel.catch_stop_signals()
-        a.update(status="running", reason="", supervisor_pid=os.getpid())
-        kernel._save(a)
+        kernel.runs.enter_running(a)
         kernel.record.event("candidate_checks_started", a["id"])
         start, base = time.monotonic(), a["active_seconds"]
         lim = cfg.limits
@@ -501,17 +479,13 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
         kind, failure = ("time_limit", "") if time_left() <= 0 else \
             candidate_checks.run(kernel, a, candidate, timeout, time_left)
         a["active_seconds"] = base + time.monotonic() - start
-        kernel._clear_stop()
+        kernel.clear_stop()
         if kind == "stopped":
-            kernel._finish(a, "stopped", sv.STOPPED_REASON)
-            return sv.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps("stopped")
+            return landing.Parked(runs.Paused.stopped())
         if kind == "time_limit":
-            kernel._finish(a, "limit_reached", kernel._time_reason(lim))
-            return sv.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps("limit_reached")
+            return landing.Parked(runs.Paused.limit_reached(step.time_reason(lim)))
     if failure:
-        if not _hand_back_after_merge(kernel, a, failure):
-            _reject(kernel, a, sv, failure)
-        return None
+        return landing.Again() if _hand_back_after_merge(kernel, a, failure) else landing.Rejected(failure)
     kernel.record.event("candidate_checks_passed", a["id"])
     st = store(kernel)
     changed = merge.changed(merge.files(st.tree(a["base_version"])), merge.files(candidate))
@@ -522,7 +496,7 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
     if a["inert"]:  # 只动了研究记录（#90）：不做防砖化检查
         a.update(phase="check")
         kernel.record.event("self_check_skipped", a["id"], paths=sorted(changed)[:20])
-        kernel._save(a)
+        kernel.runs.save(a)
         return None
     again = hand_backs(a) + a.get("rebases", 0)  # 合到新版本后再检查：新现场、新基线
     check_ws = Path(a["workspace"]).parent / f"{a['id']}-check{again or ''}"
@@ -532,7 +506,7 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
     (check_ws / "review").mkdir()
     a.update(phase="check", check={"request": task, "history": [], "workspace": str(check_ws),
                                    "code_dir": str(candidate / "sia"), "expect": expect})
-    kernel._save(a)
+    kernel.runs.save(a)
     kernel.record.event("self_check_started", a["id"], workspace=str(check_ws))
     return None
 
@@ -541,16 +515,15 @@ def _recover_interrupted(kernel) -> None:
     """一段已经做完（状态写成了"已完成"），后面的段落还没走完，内核却意外退出（处理候选版本之前、
     合到新运行版本的途中）：这样的尝试没换上任何东西，改记为失败，免得记录里看起来像成功了。
     还有进程在推进的（并行时别的尝试正处在这一步）不算。"""
-    from kernel.supervisor import _pid_alive
-    for a in kernel._attempts():
-        if (a.get("kind") != projects.KIND  # 项目 Run 能续做：supervisor._recover 按暂停处理
-                and a.get("phase") in ("work", "verify", "check") and a["status"] == "succeeded"
-                and not _pid_alive(a.get("supervisor_pid"))):
+    for a in kernel.runs.all():
+        if (a.get("kind") != projects.KIND  # 项目 Run 能续做：k.runs.recover 按暂停处理
+                and a.get("phase") in ("work", "verify", "check") and runs.is_succeeded(a)
+                and not runs.pid_alive(a.get("supervisor_pid"))):
             a["phase"] = "done"
             why = ("这次尝试的活做完了，但内核在检查候选版本之前意外退出，没有换上新版本；"
                    f"运行版本保持不变，仍是第 {a['base_version']} 版。")
             publish.closed(kernel, a, why)
-            kernel._finish(a, "failed", why)
+            kernel.runs.end_segment(a, runs.Finished.failed(why))
 
 
 def _check_calls(a: dict) -> str:
@@ -564,46 +537,48 @@ def _check_calls(a: dict) -> str:
 _read_note = filelock.read_note
 
 
-def _reject(kernel, a: dict, sv, why: str) -> tuple[int, str]:
-    a["phase"] = "done"
+def _rejected(kernel, a: dict, why: str) -> str:
+    """A refused candidate (landing.Rejected): drop it and close its PR. Returns the Run's reason."""
     shutil.rmtree(store(kernel).candidates / a["id"], ignore_errors=True)
     base = a["base_version"]
     kernel.record.event("candidate_rejected", a["id"], reason=why, version=base)
-    publish.closed(kernel, a, f"{why}。所以没有换上新版本，运行版本保持不变，仍是第 {base} 版。")
-    kernel._finish(a, "failed", f"{why}。所以没有换上新版本，运行版本保持不变，仍是第 {base} 版。")
-    return sv.EXIT_FAILED, attempt_text(a)
+    reason = f"{why}。所以没有换上新版本，运行版本保持不变，仍是第 {base} 版。"
+    publish.closed(kernel, a, reason)
+    return reason
 
 
 # ---------------------------------------------------------------- 退回命令
 
 def rollback(kernel, target: str) -> tuple[int, str]:
-    from kernel import supervisor as sv
     m = re.fullmatch(r"\s*(?:v-?)?0*(\d+)\s*", str(target), re.IGNORECASE)
     if not m:
-        return sv.EXIT_REFUSED, f"没有退回：{target!r} 不是版本号。请写成数字，例如 `sia rollback 1`。"
+        return runs.EXIT_REFUSED, f"没有退回：{target!r} 不是版本号。请写成数字，例如 `sia rollback 1`。"
     number = int(m.group(1))
     try:
-        kernel._lock()
-    except sv.Refused:
-        return sv.EXIT_REFUSED, "没有退回：现在有一次尝试正在进行。请等它结束，或先用 `sia stop` 叫停。"
-    kernel._recover()
-    paused = [a for a in kernel._attempts() if a["status"] in sv.PENDING]
+        kernel.lock()
+    except runs.Refused:
+        return runs.EXIT_REFUSED, "没有退回：现在有一次尝试正在进行。请等它结束，或先用 `sia stop` 叫停。"
+    kernel.runs.recover()
+    paused = [a for a in kernel.runs.all() if runs.is_pending(a)]
     if paused:
         # 停在半路的尝试是在旧的运行版本上做的；续做换上时会把这次退回悄悄盖掉，所以先让决定方定。
-        return sv.EXIT_REFUSED, (f"没有退回：第 {paused[0]['number']} 次尝试停在半路。"
+        return runs.EXIT_REFUSED, (f"没有退回：第 {paused[0]['number']} 次尝试停在半路。"
                                  "请先用 `sia resume` 续做完，或用 `sia abandon` 放弃，再退回。")
     st = store(kernel)
     have, current = st.numbers(), st.current()
     if number not in have:
         listed = "、".join(f"第 {n} 版" for n in have) or "还没有任何版本"
-        return sv.EXIT_REFUSED, f"没有退回：版本库里没有第 {number} 版（现有：{listed}）。"
+        return runs.EXIT_REFUSED, f"没有退回：版本库里没有第 {number} 版（现有：{listed}）。"
     if number == current:
-        return sv.EXIT_REFUSED, f"没有退回：已经在运行第 {number} 版了。"
+        return runs.EXIT_REFUSED, f"没有退回：已经在运行第 {number} 版了。"
     st.set_current(number)
     kernel.record.event("rolled_back", None, version_from=current, version_to=number)
     publish.rolled_back(kernel, current, number)
     meta = st.meta(number)
-    return sv.EXIT_OK, (f"已退回到第 {number} 版（原来运行的是第 {current} 版）。\n"
+    return runs.EXIT_OK, (f"已退回到第 {number} 版（原来运行的是第 {current} 版）。\n"
                         f"- 这一版换上于 {meta['installed_at']}；变更说明：{brief(meta['change_note'])}\n"
                         f"- 第 {current} 版仍留在版本库里，需要时可以用 `sia rollback {current}` 换回去。\n"
                         f"下一次尝试会从第 {number} 版的全新副本开始。")
+
+
+LINE = landing.Line(kind=None, prepare=prepare, advance=advance, rejected=_rejected)

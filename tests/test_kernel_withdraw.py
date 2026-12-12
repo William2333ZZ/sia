@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from kernel import kernel_approval, kernel_flow
+from kernel import kernel_approval, kernel_flow, kernel_gate
 
 
 class Withdraw(unittest.TestCase):
@@ -25,15 +25,15 @@ class Withdraw(unittest.TestCase):
         (self.root / "records").mkdir()
         (self.root / "records" / "events.jsonl").write_text("")
         self.events, self.runs = [], []
-        self.k = SimpleNamespace(kernel_dir=self.root, _attempts=lambda: self.runs,
+        self.k = SimpleNamespace(kernel_dir=self.root, runs=SimpleNamespace(all=lambda: self.runs),
                                  record=SimpleNamespace(event=lambda name, run, **kw: self.events.append((name, run, kw))))
         self.dm = SimpleNamespace(report=lambda text: None)
-        self.d = kernel_flow.state_dir(self.k)
+        self.d = kernel_gate.state_dir(self.k)
 
     def pending(self, run: str = "a-0001", **state) -> Path:
         if state:
             self.runs.append({"id": run, "kind": kernel_flow.KIND, "kernel_line": {}, **state})
-        tree = kernel_flow._candidate(self.k, {"id": run})
+        tree = kernel_gate.candidate(self.k, {"id": run})
         tree.mkdir(parents=True)
         (tree / "f.py").write_text("X = 1\n")
         kernel_approval.submit(self.d, run=run, fingerprint="ab" * 32, summary="s", evidence={})

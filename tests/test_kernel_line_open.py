@@ -175,6 +175,7 @@ class TheBypassesTheReviewFound(Real):
     现在这两个文件整个在核心清单里，没有只放开一部分的文件。"""
 
     HOST, TRIAGE = "kernel/workflow_host.py", "kernel/triage.py"
+    COPY = "kernel/review_copy.py"  # workflow_host's git and review copy live here now
 
     def assertCore(self, rel: str, old: str, new: str) -> None:
         problems = self.edited(rel, old, new)
@@ -195,17 +196,17 @@ class TheBypassesTheReviewFound(Real):
                         '        filelock.replace_text(self.channel / "../state/marker", "x")\n\n')
 
     def test_4_no_new_commands_and_no_code_at_import(self):
-        self.assertCore(self.HOST, "\ndef _git(", '\n_warm = subprocess.run(["true"])\n\n\ndef _git(')
-        self.assertCore(self.HOST, '"-c", "core.fsmonitor=false",', "")
+        self.assertCore(self.COPY, "\ndef _git(", '\n_warm = subprocess.run(["true"])\n\n\ndef _git(')
+        self.assertCore(self.COPY, '"-c", "core.fsmonitor=false",', "")
 
     def test_5_the_review_copy_cannot_be_built_from_the_wrong_tree(self):
-        self.assertCore(self.HOST, "def build_review_copy(", "def build_review_copy_(")
+        self.assertCore(self.COPY, "def build_review_copy(", "def build_review_copy_(")
 
     def test_6_locked_data_cannot_be_reached_another_way(self):
         self.assertCore(self.TRIAGE, "HUMAN_CATEGORIES[", "HUMAN_CATEGORIES.get(")
 
     def test_any_change_at_all_to_these_two_files_is_refused(self):
-        for rel in (self.HOST, self.TRIAGE):
+        for rel in (self.HOST, self.COPY, self.TRIAGE):
             cand = self.candidate()
             with (cand / rel).open("a", encoding="utf-8") as f:
                 f.write("\n# 一行注释\n")
@@ -336,7 +337,7 @@ class LockedCodeThatLeansOnOpenedCode(unittest.TestCase):
         sources = [p for d in ("kernel", "guard") for p in sorted((REPO / d).glob("*.py"))] + [REPO / "bin/sia", REPO / "bin/test"]
         for path in sources:
             rel = path.relative_to(REPO).as_posix()
-            if not kernel_line.verdict(rel, True, rules) or kernel_line._any(rules.pinned, rel):
+            if not kernel_line.verdict(rel, True, rules) or kernel_line.matches_any(rules.pinned, rel):
                 continue
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 names = []

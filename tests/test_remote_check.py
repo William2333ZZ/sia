@@ -28,7 +28,7 @@ class Stub:
     def event(self, name, attempt, **fields):
         self.events.append({"event": name, **fields})
 
-    def _stop_requested(self):
+    def stop_requested(self):
         return self.stop
 
 
@@ -254,7 +254,7 @@ class Asked(ProjectCase):
         pretend_linux(self)
 
     def test_a_run_may_ask_three_times(self):
-        from kernel import supervisor, workflow_host
+        from kernel import ops, supervisor
         self.home.setup({1: impl_writes({"app.txt": "hi\n"})}, parallel=1)
         self.seed({"README.md": "前台\n"})
         self.register()
@@ -265,7 +265,7 @@ class Asked(ProjectCase):
         raw = json.loads(f.read_text())
 
         def ask(name="quick", **state):
-            return workflow_host.kernel_op(k, {**a, **state} if state else a, {"op": "remote_check", "check": name})
+            return ops.perform(k, {**a, **state} if state else a, {"op": "remote_check", "check": name})
         k = supervisor.Kernel(self.home.path)
         self.assertIn("没有登记过", ask()["output"])
         raw["remote_checks"] = {"quick": self.far.config(["sh", "-c", "cat app.txt; exit 1"])}

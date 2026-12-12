@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernel import kernel_flow, kernel_line
+from kernel import kernel_checks, kernel_line
 
 REPO = Path(__file__).resolve().parent.parent
 TWO = """from kernel import alpha
@@ -95,8 +95,8 @@ class SkippedOnTheCandidateOnly(unittest.TestCase):
     def test_it(self):
         row = lambda i, s: {"id": i, "status": s}
         new = [row("a", "ok"), row("b", "skip"), row("c", "skip")]
-        self.assertEqual(kernel_flow._newly_skipped([row("b", "skip"), row("c", "ok")], new), ["c"])
-        self.assertEqual(kernel_flow._newly_skipped(None, new), ["b", "c"])
+        self.assertEqual(kernel_checks._newly_skipped([row("b", "skip"), row("c", "ok")], new), ["c"])
+        self.assertEqual(kernel_checks._newly_skipped(None, new), ["b", "c"])
 
 
 class StartWithin(unittest.TestCase):

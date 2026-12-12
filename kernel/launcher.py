@@ -401,7 +401,7 @@ MACH_SERVICES_ALLOWLIST = (
     },
 )
 
-def _ancestors(p: Path) -> list[str]:
+def ancestors(p: Path) -> list[str]:
     out = []
     for a in [p, *p.parents]:
         out.append(str(a))
@@ -449,7 +449,7 @@ class Instance:
         return self.state_dir / "bin"
 
 
-def _q(s: str) -> str:
+def q(s: str) -> str:
     return json.dumps(s)  # SBPL 字符串字面量与 JSON 字符串兼容（转义引号与反斜杠）
 
 
@@ -481,26 +481,26 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         if entry.get("keychain") and not inst.keychain:
             continue
         path = str(claude_binary()) if entry["path"] == "CLAUDE_BINARY" else entry["path"]
-        rd.append(f'({entry["kind"]} {_q(path)})')
+        rd.append(f'({entry["kind"]} {q(path)})')
     # 尝试目录、状态目录、主目录的各级上级目录只放行"元数据"（能看到它存在、能沿路径走下去），
     # 不放行列目录和读内容。工作目录在主目录之下，不放这条就走不到工作目录。
     # 风险：实例能确认这几个上级目录本身存在、看到它们的权限和时间，看不到里面有什么。
     codex = inst.program == "codex"
     metadata_paths = sorted(
-        set(_ancestors(inst.attempt_dir) + _ancestors(inst.state_dir) + _ancestors(HOME)
-            + (_ancestors(inst.login_dir) if codex else []))
+        set(ancestors(inst.attempt_dir) + ancestors(inst.state_dir) + ancestors(HOME)
+            + (ancestors(inst.login_dir) if codex else []))
     )
     lines = [
         "(version 1)",
         "(allow default)",
         # ---- 读
-        "(deny file-read* " + " ".join(f"(subpath {_q(r)})" for r in READ_DENY_ROOTS) + ")",
-        "(allow file-read-metadata " + " ".join(f"(literal {_q(p)})" for p in metadata_paths) + ")",
+        "(deny file-read* " + " ".join(f"(subpath {q(r)})" for r in READ_DENY_ROOTS) + ")",
+        "(allow file-read-metadata " + " ".join(f"(literal {q(p)})" for p in metadata_paths) + ")",
         "(allow file-read* " + " ".join(rd) + ")",
-        f"(allow file-read* (subpath {_q(str(inst.attempt_dir))}) (subpath {_q(str(inst.state_dir))}))",
+        f"(allow file-read* (subpath {q(str(inst.attempt_dir))}) (subpath {q(str(inst.state_dir))}))",
         # ---- 写
         "(deny file-write*)",
-        f"(allow file-write* (subpath {_q(str(inst.write_zone))}) (subpath {_q(str(inst.state_dir))}))",
+        f"(allow file-write* (subpath {q(str(inst.write_zone))}) (subpath {q(str(inst.state_dir))}))",
         # 写放行几个设备文件：命令把输出丢进 /dev/null、读写终端、经 /dev/fd 传管道都要用；
         # 它们不是存储，写进去的东西不留存。
         '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty")'
@@ -511,7 +511,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         # 系统服务默认拒绝，只放行 MACH_SERVICES_ALLOWLIST（剪贴板、通讯录、日历、照片、提醒事项、
         # 定位、启动应用、偏好设置等服务都在拒绝之列）。
         "(deny mach-lookup)",
-        *(f'(allow mach-lookup (global-name {_q(m["name"])}))' for m in MACH_SERVICES_ALLOWLIST
+        *(f'(allow mach-lookup (global-name {q(m["name"])}))' for m in MACH_SERVICES_ALLOWLIST
           if inst.keychain or not m.get("keychain")),
         # 信号只能发给同一个沙箱里的进程（这个实例自己和它的子孙进程，包括另开会话的）。否则一句
         # `pkill python` 就能杀掉内核的总控（时长上限和超时随之失效）或用户的其他程序（#24 实测能）。
@@ -524,8 +524,8 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         # 它只回答域名查询，不能替调用方运行命令或读文件。
         '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
         '(deny network-outbound (remote ip "localhost:*"))',
-        *(f'(allow network-outbound (remote ip {_q(n["remote"])}))' for n in NETWORK_ALLOWLIST),
-        *(f'(allow network-outbound (remote ip {_q(port)}))' for port in program_ports(inst.program)),
+        *(f'(allow network-outbound (remote ip {q(n["remote"])}))' for n in NETWORK_ALLOWLIST),
+        *(f'(allow network-outbound (remote ip {q(port)}))' for port in program_ports(inst.program)),
         *(_codex_rules(inst) if codex else ()),
     ]
     return "\n".join(lines) + "\n"
@@ -533,7 +533,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
 
 def _codex_rules(inst: Instance) -> list[str]:
     """只加在 Codex 实例上的规则（ADR-0017）。"""
-    login = " ".join(f"(literal {_q(str(inst.login_dir / n))})" for n in CODEX_LOGIN_FILES)
+    login = " ".join(f"(literal {q(str(inst.login_dir / n))})" for n in CODEX_LOGIN_FILES)
     return [
         # SIA 专用的 Codex 登录：只放这几个文件（经实例 CODEX_HOME 里的链接访问），可读写——
         # Codex 刷新登录时要写回去，写不回去会让服务器作废这份登录（#95 实测）。
@@ -547,7 +547,7 @@ def _codex_rules(inst: Instance) -> list[str]:
         "(deny user-preference-write)",
         "(deny user-preference-read)",
         "(allow user-preference-read "
-        + " ".join(f"(preference-domain {_q(d)})" for d in CODEX_PREFERENCE_DOMAINS) + ")",
+        + " ".join(f"(preference-domain {q(d)})" for d in CODEX_PREFERENCE_DOMAINS) + ")",
     ]
 
 

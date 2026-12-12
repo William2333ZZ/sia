@@ -8,7 +8,7 @@
 
 第 3 项以"动手方"的沙箱身份、在候选版本的一份专用副本里运行（写得了那份副本，碰不到别处），
 所以动手方在实现区里自己运行同一条命令，结果应当一样。耗时算进这次尝试的时长上限，
-叫停照常有效（由总控的 _run_process 守着）。单次超时默认 10 分钟，内核配置 checks_timeout_seconds 可改。
+叫停照常有效（由 sandbox_run.run 守着）。单次超时默认 10 分钟，内核配置 checks_timeout_seconds 可改。
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from kernel import boundaries, filelock, launcher, ownership, versions, zone_copy
+from kernel import boundaries, filelock, launcher, line_packages, ownership, projects, sandbox_run, versions, zone_copy
 from kernel.records import now
 
 # 可改部分运行自己全部检查的那条命令（在版本文件树的根目录运行；CODING_STANDARDS.md 写明同一条）。
@@ -525,7 +525,7 @@ def _one_at_a_time(k, host: str):
     f = k.kernel_dir / "state" / f"remote-{host}.lock"
     f.parent.mkdir(parents=True, exist_ok=True)
     with open(f, "a") as lock:
-        while not k._stop_requested():
+        while not k.stop_requested():
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -573,8 +573,7 @@ KERNEL_LINE = "kernel-line"
 def run_required(k, a: dict, who: str, tree: Path) -> Required:
     """对要合并的那棵树跑 who（项目名，或 KERNEL_LINE）必跑的远程检查；一条没配就是过。
     必跑的那一条写错了，当“没验证”：不能因为写错一个字就变成不查。"""
-    from kernel import workflow_host
-    raw = workflow_host._raw_config(k)
+    raw = k.config.raw()
     good, bad = remote_checks(raw)
     notes = []
     for name, why in sorted(bad.items()):
@@ -634,7 +633,7 @@ def _over_ssh(k, check: RemoteCheck, packed, size: int) -> RemoteResult:
     ended = ""
     try:
         while proc.poll() is None and not ended:
-            if k._stop_requested():
+            if k.stop_requested():
                 ended = "stopped"
             elif time.monotonic() > deadline:
                 ended = "late"
@@ -754,8 +753,7 @@ def _remember(k, check: RemoteCheck, result: RemoteResult) -> None:
 
 def remote_status(k) -> str:
     """`sia status` 里的几行；没配 remote_checks 就是空串。"""
-    from kernel import projects, workflow_host
-    raw = workflow_host._raw_config(k)
+    raw = k.config.raw()
     good, bad = remote_checks(raw)
     lines = [f"内核配置 remote_checks.{name} 写错了，这一条没有用：{why}。" for name, why in sorted(bad.items())]
     last = _remembered(k)["last"] if good else {}
@@ -810,8 +808,8 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
 
     返回（结局, 原因）：结局是 finished / stopped / time_limit；finished 时原因为空串表示通过。
     keep：给了就把检查的完整输出放进 keep["output"]，自己跑完的再把退出码放进 keep["code"]。where：副本放在哪个现场（"verify" 或 "precheck"）。"""
-    from kernel import projects
-    project_check = projects.check_command(a)  # 外部项目的 Run：跑登记的那条命令，只看退出码（ADR-0025）
+    from kernel import project_flow
+    project_check = project_flow.check_command(a)  # 外部项目的 Run：跑登记的那条命令，只看退出码（ADR-0025）
     ws = Path(a["workspace"]).parent / f"{a['id']}-{where}"
     if ws.exists():
         shutil.rmtree(ws)
@@ -820,7 +818,7 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
             zone_copy.copy_tree(tree, ws / "impl")
         except zone_copy.CopyFailed as e:
             return "finished", f"实现区内核收不下来：{e}"
-        projects.put_line(kernel, a, ws)  # 检查命令可以用 ../line/ 里的工具
+        line_packages.put_line(kernel, a, ws)  # 检查命令可以用 ../line/ 里的工具
     else:
         try:  # 交审前那次拷的是动手方手里的实现区：不跟着链接走，有链接就不跑（#598）
             versions.copy_plain(tree, ws / "impl")
@@ -836,7 +834,7 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     # 沙箱里的 python3 就是内核自己的解释器（launcher 把它排在实例 PATH 的最前面），和实例自己跑测试时
     # 用的是同一个。stderr 并进输出。
     argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *(project_check or CHECK_COMMAND)]
-    kind, out, code = kernel._run_process(a, inst, argv, None, timeout, time_left, label="checks")
+    kind, out, code = sandbox_run.run(kernel, a, inst, argv, None, timeout, time_left, label="checks")
     if keep is not None:
         keep["output"] = out
         if kind == "finished":

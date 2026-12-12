@@ -78,7 +78,7 @@ def mode_from(raw: dict) -> tuple[str, str]:
                           + " / ".join(MODES) + "；现在按 coordinator（要决定方代理显式批准）处理")
 
 
-KERNEL_META = ".sia-kernel.json"  # Kernel 存储给每一份贴的标签（kernels._install_tree 写的），不是 Kernel 的内容
+KERNEL_META = ".sia-kernel.json"  # Kernel 存储给每一份贴的标签（kernels.install_tree 写的），不是 Kernel 的内容
 
 
 def fingerprint(tree: Path) -> str:
