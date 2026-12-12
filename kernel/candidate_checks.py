@@ -8,7 +8,7 @@
 
 第 3 项以"动手方"的沙箱身份、在候选版本的一份专用副本里运行（写得了那份副本，碰不到别处），
 所以动手方在实现区里自己运行同一条命令，结果应当一样。耗时算进这次尝试的时长上限，
-叫停照常有效（由总控的 _run_process 守着）。单次超时默认 10 分钟，内核配置 checks_timeout_seconds 可改。
+叫停照常有效（由 sandbox_run.run 守着）。单次超时默认 10 分钟，内核配置 checks_timeout_seconds 可改。
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from kernel import boundaries, filelock, launcher, ownership, versions, zone_copy
+from kernel import boundaries, filelock, launcher, ownership, sandbox_run, versions, zone_copy
 from kernel.records import now
 
 # 可改部分运行自己全部检查的那条命令（在版本文件树的根目录运行；CODING_STANDARDS.md 写明同一条）。
@@ -836,7 +836,7 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     # 沙箱里的 python3 就是内核自己的解释器（launcher 把它排在实例 PATH 的最前面），和实例自己跑测试时
     # 用的是同一个。stderr 并进输出。
     argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *(project_check or CHECK_COMMAND)]
-    kind, out, code = kernel._run_process(a, inst, argv, None, timeout, time_left, label="checks")
+    kind, out, code = sandbox_run.run(kernel, a, inst, argv, None, timeout, time_left, label="checks")
     if keep is not None:
         keep["output"] = out
         if kind == "finished":

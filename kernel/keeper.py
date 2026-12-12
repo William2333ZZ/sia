@@ -65,7 +65,7 @@ from datetime import datetime
 from pathlib import Path
 
 from kernel import (agents, desks, filelock, gates, kernel_flow, launcher, order_drafts, picking, plan_usage, projects,
-                    resuming, runs, workflow_host)
+                    resuming, runs, sandbox_run, workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
 
@@ -614,7 +614,7 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
     from kernel.supervisor import Kernel
 
     class RoundRuns(runs.RunStore):
-        """这一轮借用总控的 _run_process（沙箱、叫停、超时都是同一套）。它不是尝试：状态记在看护自己的状态里。"""
+        """这一轮借用 sandbox_run.run（沙箱、叫停、超时都是同一套）。它不是尝试：状态记在看护自己的状态里。"""
 
         def save(self, a: dict) -> None:
             if a.get("kind") != KIND:
@@ -692,8 +692,8 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     started = time.monotonic()
     limit = float(cfg.limits.per_attempt_seconds)  # 每个 Run 的时长、花费上限、单次超时，看护的一轮同样受着
     argv = adapter.argv(inst, prompt(s, bool(orders)), cfg.limits.per_attempt_usd, None)
-    ending, stdout, code = k._run_process(a, inst, argv, None, cfg.call_timeout_seconds,
-                                          lambda: limit - (time.monotonic() - started), agent_login=True)
+    ending, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds,
+                                           lambda: limit - (time.monotonic() - started), agent_login=True)
     result = adapter.parse(stdout, code)
     reading = plan_usage.claude_reading(stdout)
     if reading:

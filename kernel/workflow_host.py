@@ -34,7 +34,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from kernel import decision, desks, filelock, gates, github_channel, launcher, ownership, runs, zone_copy
+from kernel import calls, decision, desks, filelock, gates, github_channel, launcher, ownership, runs, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -72,11 +72,6 @@ FIXED_GIT_DATE = "2000-01-01T00:00:00+0000"
 # ====================================================================== 配置与通道
 
 
-def _ctx(a: dict) -> dict:
-    """这一段用哪份需求、历史、现场：防砖化检查时是检查用的那份（与 kernel.supervisor._ctx 一致）。"""
-    return a["check"] if a.get("phase") == "check" else a
-
-
 def channel(k) -> github_channel.GitHubChannel:
     """SIA 仓库的通道。内核里一律经 desks 拿（ADR-0027）。"""
     return github_channel.from_config(k.config.raw(), k.kernel_dir)
@@ -88,7 +83,7 @@ def decision_maker(k) -> decision.DecisionMaker:
     spec = raw.get("decision_maker") or {}
     from kernel import projects, triage  # 分诊 Agent（ADR-0022）
     if isinstance(dm, decision.CommandLineDecisionMaker) and triage.active(spec):
-        return triage.TriageDecisionMaker(k.kernel_dir, spec, lambda a, kind, matter: k._triage(a, kind, matter),
+        return triage.TriageDecisionMaker(k.kernel_dir, spec, lambda a, kind, matter: calls.run_triage(k, a, kind, matter),
                                            lambda name: projects.goal_of(k, name))
     return dm
 
@@ -274,7 +269,7 @@ def ensure_workspace(k, a: dict) -> None:
     第一次做的时候还没有任何智能体运行过，所以内核只在自己刚复制好的目录里运行 git（实现区是
     版本库给的运行版本副本，见 kernel/version_flow.prepare）。之后内核不再在实现区里运行 git
     （那里的 .git 由动手方掌握，钩子和配置都可能被改）。"""
-    c = _ctx(a)
+    c = runs.ctx(a)
     impl = Path(c["workspace"]) / "impl"
     base = _baseline_dir(k, a)
     if base.exists():
@@ -300,7 +295,7 @@ def _commit_baseline(repo: Path, exact_names: bool = False) -> None:
 
 
 def _baseline_dir(k, a: dict) -> Path:
-    return k.kernel_dir / "state" / "baselines" / Path(_ctx(a)["workspace"]).name
+    return k.kernel_dir / "state" / "baselines" / Path(runs.ctx(a)["workspace"]).name
 
 
 # HOME：macOS 的 /usr/bin/git 是 Xcode 的转发程序，会往 $HOME/Library/Caches 写缓存；不给 HOME，它就用真的主目录。
@@ -323,7 +318,7 @@ def _git(cwd: Path, *args: str, input_: bytes | None = None) -> None:
 
 
 def orchestrator_input(a: dict) -> dict:
-    c = _ctx(a)
+    c = runs.ctx(a)
     history = [{key: desks.untag(a, v) if key == "data" else v for key, v in h.items() if key not in ("state_dir",)}
                for h in c["history"]]
     request, item = c["request"], desks.order_of(c)
@@ -347,7 +342,7 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
     """编排方案给的下一步只取这几个字段。"continue": true 表示接着这一方最近的会话做（例如把下一个
     技能的斜杠命令送进同一会话）；接哪个会话、用哪个状态目录由内核从自己的记录里找，编排方案
     给不了路径。"""
-    c = _ctx(a)
+    c = runs.ctx(a)
     step = nxt.get("step")
     out = {"role": nxt["role"], "prompt": nxt["prompt"], "step": step if isinstance(step, str) else ""}
     from kernel import projects
@@ -366,7 +361,7 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
 
 
 def check_before_call(k, a: dict, nxt: dict) -> str:
-    c = _ctx(a)
+    c = runs.ctx(a)
     skill = skill_of(nxt["prompt"])
     if skill and SKILL_ROLES.get(skill) != nxt["role"]:
         return (f"编排方案要让{'动手方' if nxt['role'] == 'implementer' else '把关方'}启动技能 {skill}，"
@@ -377,7 +372,7 @@ def check_before_call(k, a: dict, nxt: dict) -> str:
 
 
 def _zone(a: dict, role: str) -> Path:
-    c = _ctx(a)
+    c = runs.ctx(a)
     return Path(c["workspace"]) / ("impl" if role == "implementer" else "review")
 
 
@@ -413,7 +408,7 @@ def _take(zone: Path, name: str) -> str | None:
 
 def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path) -> dict:
     """读出智能体的结构化结论和问题；有问题就经决定方通道拿到回答。返回要并进 history 的字段。"""
-    c = _ctx(a)
+    c = runs.ctx(a)
     zone = _zone(a, role)
     if not launcher.SESSION_ID.fullmatch(session or ""):
         session = ""  # 会话号要进命令行和文件名，格式不对就当没有（这一方下次只能开新会话）
@@ -435,7 +430,7 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
 def _key(a: dict, what: str, at: int | None = None) -> str:
     """一项问题或批准请求的编号：续做时同一处得到同一个编号，决定方的答复才能对上。
     at 是这一项在历史里的位置，默认是下一步（内核操作还没并进历史）。"""
-    at = len(_ctx(a)["history"]) if at is None else at
+    at = len(runs.ctx(a)["history"]) if at is None else at
     # 合到新的运行版本上之后历史从头记（kernel/version_flow.py），编号带上第几轮，免得对上前一轮的答复。
     again = a.get("merge_rounds", 0) + a.get("overwrite_rounds", 0) + a.get("rebases", 0)
     return f"{a['id']}:{a.get('phase', 'work')}{f'#{again}' if again else ''}:{at}:{what}"
@@ -449,7 +444,7 @@ def pending_resume(k, a: dict) -> dict | None:
     """不问编排方案、由内核直接决定的下一步：
     - 上一步等决定方批准的内核操作：原样重做（{"kernel": op}）；
     - 上一步是提问：取决定方的回答（还没答复就抛 decision.Waiting），交回同一会话。"""
-    c = _ctx(a)
+    c = runs.ctx(a)
     if c.get("pending_op"):
         return {"kernel": desks.untag(a, c["pending_op"])}
     if not c["history"]:
@@ -484,7 +479,7 @@ def pending_resume(k, a: dict) -> dict | None:
 
 def _ask(k, a: dict, question: str) -> str:
     """把实例的问题转给决定方；编号按提问那一步（历史里最后一项）的位置算。"""
-    c = _ctx(a)
+    c = runs.ctx(a)
     item, desk = desks.order_of(c), desks.of_run(k, a)
     context = f"工作项 {desk.show(item['number'])}" if item else brief(c["request"], 200)
     role = c["history"][-1].get("role", "")
@@ -678,7 +673,7 @@ def kernel_op(k, a: dict, op: dict) -> dict:
     name = op.get("op") if isinstance(op.get("op"), str) else repr(op.get("op"))[:50]
     entry = {"step": op.get("step") if isinstance(op.get("step"), str) else str(name), "kernel": name}
     handler = OPS.get(name)
-    c = _ctx(a)
+    c = runs.ctx(a)
     sig = json.dumps(op, sort_keys=True, ensure_ascii=False, default=str)
     if c.get("op_memo", {}).get("op") != sig:  # 换了一步操作，之前那步做过什么就不相干了
         c["op_memo"] = {"op": sig, "done": {}}
@@ -711,7 +706,7 @@ CHECK_OPS = ("review_copy",)
 def _once(k, a: dict, name: str, fn):
     """等决定方或出错后这一步可能要重做：有副作用的部分（建 issue、发评论）只做一次，
     结果一做完就存进尝试状态，中途失败也不会重做已经做成的部分。"""
-    memo = _ctx(a)["op_memo"]["done"]
+    memo = runs.ctx(a)["op_memo"]["done"]
     if name not in memo:
         memo[name] = fn()
         k.runs.save(a)
@@ -754,7 +749,7 @@ def _not_moved(k, a) -> None:
 
 
 def _op_submit_spec(k, a, op):
-    c = _ctx(a)
+    c = runs.ctx(a)
     desk = desks.of_run(k, a)
     _not_moved(k, a)
     gh, dm = desk.gh, decision_maker(k)
@@ -814,7 +809,7 @@ def _op_submit_tickets(k, a, op):
 
 
 def _op_amend(k, a, op):
-    c = _ctx(a)
+    c = runs.ctx(a)
     desk = desks.of_run(k, a)
     gh, dm = desk.gh, decision_maker(k)
     n = _number(op, "issue")
@@ -913,7 +908,7 @@ def _op_suggest_label(k, a, op):
 
         issue = gh.get_issue(n) or {}
         seen = _once(k, a, "screened", lambda: keeper.item_digest(issue))
-        changed = _ctx(a)["op_memo"]["done"].get("changed", "")
+        changed = runs.ctx(a)["op_memo"]["done"].get("changed", "")
         if not changed:
             applied, dm_note = ask(issue, key)
             _once(k, a, "trace", lambda: _trace(k, a, n, key, f"把 #{n} 标成 ready-for-agent", applied, dm_note))
@@ -988,7 +983,7 @@ def _op_run_checks(k, a, op):
     timeout, problem = candidate_checks.timeout_from(k.config.raw())
     if problem:
         raise OpError(problem)
-    impl = Path(_ctx(a)["workspace"]) / "impl"
+    impl = Path(runs.ctx(a)["workspace"]) / "impl"
     keep: dict = {}
     kind, failure = candidate_checks.run(k, a, impl, timeout, lambda: float("inf"), keep, where="precheck")
     if kind != "finished":
@@ -1016,7 +1011,7 @@ def _op_remote_check(k, a, op):
     skip = projects.is_own if a.get("kind") == projects.KIND else ownership.is_noise
     with tempfile.TemporaryDirectory(prefix="sia-remote-") as tmp:
         try:
-            zone_copy.copy_tree(Path(_ctx(a)["workspace"]) / "impl", Path(tmp) / "t", skip=skip)
+            zone_copy.copy_tree(Path(runs.ctx(a)["workspace"]) / "impl", Path(tmp) / "t", skip=skip)
         except zone_copy.CopyFailed as e:
             raise OpError(f"实现区内核收不下来：{e}") from None
         result = candidate_checks.remote_run(k, a, check, Path(tmp) / "t")
@@ -1077,7 +1072,7 @@ def _review_tmp(k, a: dict) -> Path:
 
 def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
     """in_place：做好就放进把关区；False 先留在内核手里（_place_review_copy 再放）。"""
-    c = _ctx(a)
+    c = runs.ctx(a)
     ws = Path(c["workspace"])
     impl, review = ws / "impl", ws / "review"
     for d in (impl, review):
@@ -1117,7 +1112,7 @@ def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
 
 
 def _place_review_copy(k, a: dict) -> Path:
-    dest = Path(_ctx(a)["workspace"]) / "review" / REVIEW_COPY_DIR
+    dest = Path(runs.ctx(a)["workspace"]) / "review" / REVIEW_COPY_DIR
     if dest.is_symlink() or dest.is_file():
         dest.unlink()
     elif dest.exists():
@@ -1178,7 +1173,7 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
     """编排方案说"做完了"时内核的核对：实现区相对基线有改动，就必须有一次审查副本，而且之后
     把关方的判定是通过、实现区自那以后没再改过。不满足返回原因（大白话），满足返回空串。
     root：查的是这一份（内核手里、要装进去的候选），不给就查实现区。"""
-    c = _ctx(a)
+    c = runs.ctx(a)
     root = root or Path(c["workspace"]) / "impl"
     try:
         now_digest, now_executables = impl_digest(a, root), executables(root)

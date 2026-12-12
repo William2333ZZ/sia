@@ -46,8 +46,8 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import (decision, desks, filelock, gates, launcher, merge, order_drafts, projects, runs, version_flow,
-                    workflow_host)
+from kernel import (decision, desks, filelock, gates, launcher, merge, order_drafts, projects, runs, sandbox_run,
+                    version_flow, workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, now
 
@@ -552,8 +552,8 @@ def _check(k, a: dict, ws: Path, index: int, text: str) -> dict:
     inst = launcher.Instance("implementer", ws, run_dir / f"{seq:03d}-order-check", keychain=k.keychain)
     launcher.prepare_state(inst)
     argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *CHECK_COMMAND, str(draft)]
-    kind, out, code = k._run_process(a, inst, argv, None, CHECK_TIMEOUT_SECONDS, lambda: float("inf"),
-                                     label="order-check")
+    kind, out, code = sandbox_run.run(k, a, inst, argv, None, CHECK_TIMEOUT_SECONDS, lambda: float("inf"),
+                                      label="order-check")
     if kind == "stopped":
         raise workflow_host.OpError("核对草稿时被叫停了")
     return {"code": code if kind == "finished" else None, "out": out[-2000:]}

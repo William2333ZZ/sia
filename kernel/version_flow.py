@@ -36,7 +36,8 @@ from pathlib import Path
 import os
 import time
 
-from kernel import candidate_checks, filelock, kernel_flow, merge, ownership, projects, publish, runs, self_check, versions
+from kernel import (candidate_checks, filelock, kernel_flow, merge, ownership, projects, publish, runs, sandbox_run,
+                    self_check, versions)
 from kernel.records import attempt_text, brief
 
 # 一次尝试最多交回动手方几次（合并冲突、合并后的检查没过、碰了归内核的文件，#39 补充）；再不行就按失败收尾。
@@ -247,7 +248,7 @@ def _landing_turn(kernel, a: dict, sv):
             kernel.runs.enter_running(a, in_line=True)
             kernel.record.event("landing_queued", a["id"], ahead=[e["attempt"] for e in line[:line.index(me)]])
             while line[0] != me and not kernel._stop_requested():
-                time.sleep(sv.POLL_SECONDS)
+                time.sleep(sandbox_run.POLL_SECONDS)
                 line = update()
             a.pop("in_line", None)
             if line[0] != me:

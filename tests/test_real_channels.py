@@ -31,7 +31,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from kernel import agents, decision, launcher, limits, runs, supervisor, workflow_host  # noqa: E402
+from kernel import agents, calls, decision, launcher, limits, runs, supervisor, workflow_host  # noqa: E402
 from kernel.github_channel import FakeGitHub, GhGitHub  # noqa: E402
 from kernel.records import Record  # noqa: E402
 from tests.test_orchestration import Home, implementer_ok  # noqa: E402
@@ -316,7 +316,7 @@ class SkillCopyCheck(unittest.TestCase):
 
         k = supervisor.Kernel(self.tmp / "home2")
         a = {"id": "a-0001", "workspace": str(self.tmp / "ws"), "history": []}
-        ending, result, _, _ = k._call_agent(a, Tampered(), "implementer", "x", Decimal("1"), None, lambda: 1.0)
+        ending, result, _, _ = calls.call_agent(k, a, Tampered(), "implementer", "x", Decimal("1"), None, lambda: 1.0)
         self.assertEqual(ending, "error")
         self.assertIn("技能副本被改动过", result.output)
 

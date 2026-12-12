@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel import (core_review, filelock, kernel_approval, kernel_line, kernel_summary, kernels, launcher, publish,
-                    runs, survivors, zone_copy)
+                    runs, sandbox_run, survivors, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -589,8 +589,8 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
         argv = adapter.argv(inst, core_review.PROMPT, budget, None)
     except ConfigError as e:
         return "error", None, {"error": str(e)}
-    ending, stdout, code = k._run_process(a, inst, argv, None, cfg.call_timeout_seconds, time_left,
-                                          label=core_review.ROLE, agent_login=True)
+    ending, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds, time_left,
+                                           label=core_review.ROLE, agent_login=True)
     result = adapter.parse(stdout, code)
     if ending == "finished":
         ending = "ok" if result.ok else "error"
