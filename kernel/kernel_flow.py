@@ -31,7 +31,7 @@ from pathlib import Path
 
 from kernel import (agents, candidate_checks, core_review, filelock, gates, kernel_approval, kernel_box, kernel_checks,
                     kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check, ops,
-                    review_copy, runs, sandbox_run, step, zone_copy)
+                    review_copy, runs, sandbox_run, step, supply, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief, duration
 
@@ -240,10 +240,9 @@ def _bound(a: dict) -> str:
 
 def _other_family(team, a: dict) -> tuple[str | None, str]:
     """复审用哪个程序：和这次 Run 的动手方、把关方都不是同一家。返回（程序名, 没有时的原因 "same" / "none"）。"""
-    family = agents.INSTANCE_PROGRAM
     pair = a.get("programs") or {r: team.slots[0][r] for r in agents.ROLES}
-    used = {family.get(p, p) for p in pair.values()}
-    names = sorted(n for n in team.adapters if family.get(n, n) not in used)
+    used = {supply.program(p).family for p in pair.values()}
+    names = sorted(n for n in team.adapters if supply.program(n).family not in used)
     if names:
         return names[0], ""
     return None, "same" if len(used) > 1 else "none"
@@ -416,7 +415,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     答复只取它的最终消息——那是这个进程从智能体程序的标准输出里读到的，它目录里的任何文件都不读：
     它要是（不听提示）运行了候选的代码，那些代码能写它目录里的文件，写不了它的最终消息。调用没成功时没有答复。"""
     from decimal import Decimal
-    program = agents.INSTANCE_PROGRAM[adapter.name]
+    program = supply.program(adapter.name).family
     run_dir = k.home / "run" / a["id"]
     seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
     inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-{core_review.ROLE}", program,
@@ -478,7 +477,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     blocked = (login_check.broken(k).get(name) and "它的登录坏了") or (name in gates.paused(k, cfg, None) and "它暂停派活了") \
         or (name == "codex" and not launcher.codex_logged_in(k.codex_login_dir) and "它没有登录")
     if blocked:
-        return landing.Parked(runs.Paused.stopped(f"这次改动碰了核心文件，要由 {agents.plain(name)} 来做核心复审，但{blocked}。"
+        return landing.Parked(runs.Paused.stopped(f"这次改动碰了核心文件，要由 {supply.program(name).plain} 来做核心复审，但{blocked}。"
                                                   "Kernel 不会退回让同一家来审：等它恢复之后 `sia resume`"))
     k.clear_stop()
     k.catch_stop_signals()

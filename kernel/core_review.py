@@ -137,9 +137,17 @@ CHECKLIST = {
     },
     "kernel/agents.py": {
         "prevents": "智能体程序只按规定的方式启动；花费和用量照实记；额度用完、登录失败认得出来。",
-        "asks": ("启动智能体的命令行有没有多出放宽权限的参数？", "花费和会话的读数有没有可能被少记？",
-                 "哪个程序算哪一家（INSTANCE_PROGRAM）变了吗？核心复审靠它判断“另一家”。",),
+        "asks": ("启动智能体的命令行有没有多出放宽权限的参数？", "花费和会话的读数有没有可能被少记？",),
         "tests": ("tests.test_codex", "tests.test_cost_accounting"),
+    },
+    "kernel/supply.py": {
+        "prevents": "每种智能体程序只有一行：算哪一家（实例状态、套餐、额度都按它取）、给人看的叫法、报不报美元；"
+                    "不认识的程序查不到，不会被悄悄当成别的。",
+        "asks": ("哪个程序算哪一家（family）变了吗？核心复审靠它判断“另一家”，沙箱规则和套餐读数也按它取。",
+                 "叫法（plain、family_plain）和报不报美元（dollars）变了吗？sia status、Run 的记录、PR 正文都照它写。",
+                 "program() 查一个不认识的名字还是直接报错，而不是退回某个默认值吗？",
+                 "这个文件还是不导入 Kernel 的任何模块、不写文件、不起进程吗？"),
+        "tests": ("tests.test_core_review", "tests.test_plan_usage", "tests.test_codex", "tests.test_gates"),
     },
     "kernel/own_commands.py": {
         "prevents": "SIA 自己写的命令只在沙箱里运行，只拿得到只读的查询数据。",

@@ -18,7 +18,7 @@ from dataclasses import dataclass as _dataclass
 from pathlib import Path as _Path
 
 from kernel import (agents as _agents, decision as _decision, limits as _limits, plan_usage as _plan, runs as _runs,
-                    versions as _versions)
+                    supply as _supply, versions as _versions)
 from kernel.records import ROLE_PLAIN as _ROLE, STATUS_PLAIN as _STATUS, brief as _brief, phase_plain as _phase
 
 
@@ -200,7 +200,7 @@ def progress(home) -> Progress:
     totals: dict = {}
     for a in attempts:
         for c in a.get("calls", []):
-            fam = _plan.program_of(c.get("program") or "claude-code")
+            fam = _supply.program(c.get("program") or "claude-code").family
             n, secs, tok = totals.get(fam, (0, 0.0, {}))
             t = c.get("tokens") or (_plan.codex_tokens(c.get("usage")) if c.get("usage") else None)
             totals[fam] = (n + 1, secs + float(c.get("seconds") or 0), _plan.add_tokens(tok, t))

@@ -127,7 +127,6 @@ CODEX_LOGIN_FILES = ("auth.json", "auth.json.lock", "auth.lock")
 # （"Failed to synchronize managed preferences"）。只对 Codex 实例放行这个服务，并按域收紧：
 # 不许写任何偏好设置，只许读 Codex 自己的域和全局域（实测别的应用的域读不到、什么都写不进去）。
 CODEX_PREFERENCE_DOMAINS = ("com.openai.codex", "kCFPreferencesAnyApplication")
-PROGRAMS = ("claude-code", "codex", "opencode")
 # Linux 上现在能跑的程序（agents 的名字）：真的 Claude Code、Codex 在 Linux 上还没接。
 LINUX_PROGRAMS = ("fake", "fake-codex", "fake-opencode", "opencode")
 

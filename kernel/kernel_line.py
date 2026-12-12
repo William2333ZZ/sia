@@ -82,6 +82,7 @@ FROZEN = (
     "kernel/survivors.py",  # 一次调用结束后，留下的进程一个不剩
     "kernel/zone_copy.py",  # 把实现区复制到内核手里
     "kernel/agents.py",
+    "kernel/supply.py",  # the agent programs and the supplier each belongs to
     "kernel/own_commands.py",
     "kernel/workflow_host.py",
     "kernel/review_copy.py",  # the workspace baseline and the review copy: what the reviewer reads is what is stored
@@ -152,7 +153,7 @@ FROZEN = (
 # kernel_approval、kernel_summary、core_review）导入得到的每一个文件都在这里——被导入的模块最外层的代码
 # 在把关的进程里运行，改它就能改把关本身（候选一放松它，候选二就没人管了）。tests/test_core_review.py 的
 # TrustedBase 从导入关系重新算一遍：多出一条边、让一个不在这里的文件进了底座，测试就红。
-# 现在的大小：kernel/ 下 67 个 .py 里有 62 个在底座里（含下面凭据一类的 8 个）；不在的只有 query.py（放开档）、
+# 现在的大小：kernel/ 下 68 个 .py 里有 63 个在底座里（含下面凭据一类的 8 个）；不在的只有 query.py（放开档）、
 # own_commands.py（其他核心）、fake_agent.py（现有测试的一部分，不许动）。
 # Also outside the base: sia_switch.py (open) and service.py (only kernel/cli.py imports it; guard class, ADR-0031).
 CORE_GATE = (
@@ -167,6 +168,7 @@ CORE_GATE = (
     "kernel/self_check.py", "kernel/supervisor.py", "kernel/triage.py", "kernel/version_flow.py", "kernel/versions.py",
     "kernel/survivors.py", "kernel/zone_copy.py",  # 2026-12-10 随 #602 进来：kernel_flow / workflow_host 导入它们
     "kernel/workflow_host.py",
+    "kernel/supply.py",  # the agent programs: agents, records and plan_usage import it
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
     "kernel/dispatch.py",  # the serial serve loop and the decisions both serve loops share
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports

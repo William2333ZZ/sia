@@ -29,13 +29,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from kernel import filelock
+from kernel import filelock, supply
 from kernel.limits import ConfigError
 
-# 两家的程序名（假智能体按它模仿的那一家算）。
-PROGRAM = {"claude-code": "claude-code", "fake": "claude-code", "codex": "codex", "fake-codex": "codex",
-           "opencode": "opencode", "fake-opencode": "opencode"}
-PLAIN = {"claude-code": "Claude", "codex": "Codex", "opencode": "OpenCode"}
 WINDOW_PLAIN = {"five_hour": "五小时窗口", "seven_day": "七天窗口", "seven_day_opus": "七天窗口（Opus）",
                 "seven_day_sonnet": "七天窗口（Sonnet）"}
 CODEX_WINDOW = {300: "five_hour", 10080: "seven_day"}
@@ -47,8 +43,9 @@ DEFAULT_PER_ATTEMPT_CALLS = 80
 RETRY_SECONDS = 15 * 60
 
 
-def program_of(name: str) -> str:
-    return PROGRAM.get(name, name)
+def _family(call: dict) -> str:
+    """The supplier a recorded call counts toward; "" for a call recorded without its program."""
+    return supply.program(call["program"]).family if call.get("program") else ""
 
 
 # ====================================================================== 读数
@@ -240,7 +237,7 @@ def attempt_rise(a: dict, program: str) -> float:
     rise: dict[str, float] = {}
     for c in a.get("calls", []):
         q = c.get("quota") or {}
-        if program_of(c.get("program", "")) != program or not q.get("after"):
+        if _family(c) != program or not q.get("after"):
             continue
         before = (q.get("before") or {}).get("windows", {})
         for name, w in q["after"].get("windows", {}).items():
@@ -258,9 +255,9 @@ GOOD_STATUS = (None, "", "allowed", "allowed_warning")
 
 def attempt_block(a: dict, program: str, limit: PlanLimit) -> str:
     """这次尝试里这一家已经调用到上限：返回大白话原因，没到返回空串。"""
-    calls = sum(1 for c in a.get("calls", []) if program_of(c.get("program", "")) == program)
+    calls = sum(1 for c in a.get("calls", []) if _family(c) == program)
     if calls >= limit.per_attempt_calls:
-        return (f"这次尝试已经调用 {PLAIN.get(program, program)} {calls} 次，到了每次尝试的上限"
+        return (f"这次尝试已经调用 {supply.program(program).family_plain} {calls} 次，到了每次尝试的上限"
                 f"（内核配置 plan_limits.{program}.per_attempt_calls，现在是 {limit.per_attempt_calls}）。")
     return ""
 
@@ -306,4 +303,5 @@ def status_line(kernel_dir: Path) -> str:
     data = latest(kernel_dir)
     if not data:
         return ""
-    return "套餐用量（整个账号）：" + "；".join(f"{PLAIN.get(p, p)} {window_text(r)}" for p, r in sorted(data.items())) + "。"
+    return "套餐用量（整个账号）：" + "；".join(f"{supply.program(p).family_plain} {window_text(r)}"
+                                       for p, r in sorted(data.items())) + "。"
