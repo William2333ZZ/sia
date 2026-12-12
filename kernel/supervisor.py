@@ -501,9 +501,9 @@ class Kernel:
         picking_held = picking.waiting_for_a_person(self)  # 选活停下等人也是一道闸（ADR-0024）
         if not held and not picking_held:
             return runs.EXIT_OK, "没有因为连续没做成而暂停的程序，不用恢复。"
-        gates.clear(self, held + ([picking.KIND] if picking_held else []))
         for program in held + ([picking.KIND] if picking_held else []):
-            self.record.event("dispatch_unpaused", None, program=program)
+            self.record.event("dispatch_unpaused", None, program=program)  # first: see gates.clear
+        gates.clear(self, held + ([picking.KIND] if picking_held else []))
         said = []
         if held:
             names = "、".join(agents.plain(p) for p in held)

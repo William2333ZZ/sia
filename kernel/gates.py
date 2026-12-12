@@ -71,7 +71,11 @@ def ended_before_clear(k, name: str) -> set[str]:
 
 
 def clear(k, programs: list[str]) -> None:
-    """决定方恢复派活：这几家的连续失败从现在起重新数。"""
+    """Write the time of an unpause into gates.json, after its dispatch_unpaused event is in the record (#775).
+
+    A program's failure streak counts from that event alone (failure_streak): nothing in this Kernel reads this time
+    for a streak, so an unpause cut short between the two writes still holds. The time is still read by picking's
+    gate (ended_before_clear, under "picking") and by older Kernels' failure_streak: keep writing it."""
     _update(k, "cleared", lambda c: {**c, **{p: now() for p in programs}})
 
 
@@ -115,21 +119,15 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
     """{程序: 连着没做成的那几次 Run 的序号}，只列最近 n 次算数的 Run 全都没做成的程序。"""
     attempts = k.runs.all() if attempts is None else attempts
     by_id = {a["id"]: a for a in attempts}
-    cleared = _cleared(k)
     unpaused: dict[str, int] = {}
     ended, installed = ended_runs(k, unpaused)
     runs: dict[str, list[tuple[bool, int]]] = {}
     for i, e in enumerate(ended):
         a = by_id.get(e.get("attempt"))
         program = ((a or {}).get("programs") or {}).get("implementer")
-        if not program:
-            continue
-        if program in unpaused:
-            # 恢复之前还是之后，看记录里谁先谁后，不比时间：时间只到秒，恢复和下一次没做成会落在同一秒（#766）
-            if i < unpaused[program]:
-                continue
-        elif str(e.get("time", "")) <= cleared.get(program, ""):
-            # 记录里没有这一家的恢复事件（只有状态里的时间）：照旧按时间
+        # 恢复之前还是之后，看记录里谁先谁后，不比时间：时间只到秒，恢复和下一次没做成会落在同一秒（#766）。
+        # Only the dispatch_unpaused event counts as the unpause, not gates.json's time (#775, see clear).
+        if not program or i < unpaused.get(program, 0):
             continue
         status = e.get("status")
         if status == "failed":

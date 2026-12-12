@@ -1591,9 +1591,9 @@ def perform(k, p: dict, round_id: str) -> str:
     """执行一条已经核对过的提议。没做成返回原因，做成返回空串。"""
     action, target, reason = p["action"], p["target"], p["reason"]
     if action == "unpause":
-        gates.clear(k, [target])
+        k.record.event("dispatch_unpaused", None, program=target, by=KIND, round=round_id)  # first: see gates.clear
         _update(k, lambda st: st.setdefault("unpaused", {}).update({target: now()}))
-        k.record.event("dispatch_unpaused", None, program=target, by=KIND, round=round_id)
+        gates.clear(k, [target])
         told = f"看护 Agent 恢复了 {agents.plain(target)} 的派活（连续没做成的次数从现在起重新数）。它的理由：{reason}"
     elif action == "resume":
         from kernel import parallel
