@@ -1,8 +1,8 @@
 """The orchestrator-op registry (protected Kernel).
 
 `OPS` is every op the Kernel performs for an orchestrator step, in one literal, plus the picking op that
-kernel/picking.py adds when it is imported; `perform` runs one, with the memo that keeps a step that is done again
-from repeating what it already did.
+kernel/picking.py adds when it is imported; `OF_LINE` holds a Line's own op for its Runs; `perform` runs one, with the
+memo that keeps a step that is done again from repeating what it already did.
 """
 
 from __future__ import annotations
@@ -16,10 +16,12 @@ from kernel.limits import ConfigError
 from kernel.records import brief
 
 
-def perform(k, a: dict, op: dict) -> dict:
+def perform(k, a: dict, op: dict, time_left=lambda: float("inf")) -> dict:
+    """time_left: the Run's time left (kernel/step.py), handed to an op that runs for a while (Op.timed)."""
     name = op.get("op") if isinstance(op.get("op"), str) else repr(op.get("op"))[:50]
     entry = {"step": op.get("step") if isinstance(op.get("step"), str) else str(name), "kernel": name}
-    handler = OPS[name].handler if name in OPS else None
+    spec = OF_LINE.get((a.get("kind"), name)) or OPS.get(name)
+    handler = spec.handler if spec else None
     c = runs.ctx(a)
     sig = json.dumps(op, sort_keys=True, ensure_ascii=False, default=str)
     if c.get("op_memo", {}).get("op") != sig:  # 换了一步操作，之前那步做过什么就不相干了
@@ -27,9 +29,9 @@ def perform(k, a: dict, op: dict) -> dict:
     try:
         if handler is None:
             raise workflow_host.OpError(f"内核没有 {name!r} 这种操作")
-        if a.get("phase") == "check" and not OPS[name].in_check:
+        if a.get("phase") == "check" and not spec.in_check:
             raise workflow_host.OpError("防砖化检查期间只能准备审查副本，不碰 GitHub、不找决定方")
-        ok, data, output = handler(k, a, op)
+        ok, data, output = handler(k, a, op, time_left) if spec.timed else handler(k, a, op)
     except decision.Waiting:
         # 要等决定方：记下这一步，续做时原样重做；已经做过的部分在 op_memo 里，不会重复做。
         # 没做成的同一步再来一次也一样（op_memo 只在做成时清掉）。
@@ -51,6 +53,7 @@ def perform(k, a: dict, op: dict) -> dict:
 class Op:
     handler: Callable[..., tuple[bool, dict, str]]  # (k, a, op) -> (ok, data, output)
     in_check: bool = False  # allowed during the anti-brick check: it touches neither GitHub nor the decision maker
+    timed: bool = False  # the handler takes the Run's time left as a fourth argument, and stops at it
 
 
 OPS = {
@@ -64,3 +67,13 @@ OPS = {
     "suggest_label": Op(order_ops.op_suggest_label),
     "open_pr": Op(order_ops.op_open_pr),
 }
+# A Line's own op for its Runs, in place of the one in OPS: (the Run's kind, op name) -> Op. The Line's module adds
+# it with for_line when it is imported, as kernel/picking.py adds its op to OPS (kernel/kernel_flow.py: the review copy).
+OF_LINE: dict[tuple[str, str], Op] = {}
+
+
+def for_line(kind: str, name: str, op: Op) -> None:
+    """Put a Line's own op in OF_LINE. One per (kind, name): a second would silently replace the first."""
+    if (kind, name) in OF_LINE:
+        raise ValueError(f"{kind} 的 {name} 已经登记过")
+    OF_LINE[(kind, name)] = op

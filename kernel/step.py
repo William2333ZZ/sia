@@ -57,7 +57,7 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
             break
         if "kernel" in step:
             try:
-                runs.ctx(a)["history"].append(ops.perform(k, a, step["kernel"]))
+                runs.ctx(a)["history"].append(ops.perform(k, a, step["kernel"], time_left))
             except decision.Waiting as e:  # 要等决定方批准：这一步记下，答完续做时原样重做
                 end = runs.Paused.waiting(str(e))
                 break

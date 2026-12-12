@@ -72,8 +72,11 @@ CHECKLIST = {
         "prevents": "编排方案只能经 OPS 表里的内核操作影响内核；防砖化检查期间只能准备审查副本；"
                     "要等决定方时这一步原样记下，续做时不重复已经做成的部分。",
         "asks": ("OPS 表里多了操作吗？检查期间也能用的（in_check）多了吗？",
-                 "perform 的记账（op_memo、pending_op、kernel_op 事件）变了吗？出错的操作还是记成没执行吗？",),
-        "tests": ("tests.test_orchestration", "tests.test_landing_rules", "tests.test_picking", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
+                 "perform 的记账（op_memo、pending_op、kernel_op 事件）变了吗？出错的操作还是记成没执行吗？",
+                 "OF_LINE 里替某条 Line 换掉的操作，还做原来那一步的事吗？会不会用到别的 Line 的 Run 上、被第二次登记悄悄盖掉"
+                 "（for_line）？拿到 Run 剩余时间的（timed）还在那个时间里停吗？",),
+        "tests": ("tests.test_orchestration", "tests.test_landing_rules", "tests.test_picking", "tests.test_one_run_per_item",
+                  "tests.test_review_copy_ignored", "tests.test_kernel_review_tests"),
     },
     "kernel/triage.py": {
         "prevents": "分诊 Agent 只在配置打开的档位上替人答待办；五类事（内核变更、放宽上限或权限、凭据、对外发布、删数据）"
@@ -194,7 +197,7 @@ CHECKLIST = {
         "prevents": "每次智能体调用（含分诊）都起在自己的实例里、记进调用记录、花费记到 Run 上。",
         "asks": ("有没有一次调用不记花费、不记调用记录？", "实例目录、登录态的交接变了吗？",
                  "一次调用结束之后，这个智能体的进程还会不会有活着的？",),
-        "tests": ("tests.test_kernel_skeleton", "tests.test_cost_accounting"),
+        "tests": ("tests.test_kernel_skeleton", "tests.test_cost_accounting", "tests.test_kernel_review_tests"),
     },
     "kernel/sandbox_run.py": {
         "prevents": "沙箱里的进程在叫停、超时、时长上限下一定被结束，连同它起的整组进程。",
@@ -219,6 +222,15 @@ CHECKLIST = {
                  "路由变了吗：哪条 Line 认领哪种 Run？有没有 Run 能绕过它那条 Line 的检查落地？",
                  "打回重做的次数上限还在吗？", "recover 问 Line 的 interrupted：每个阶段的处置和以前一样吗？",),
         "tests": ("tests.test_kernel_skeleton", "tests.test_landing_rules", "tests.test_kernel_flow", "tests.test_self_resume"),
+    },
+    "kernel/kernel_flow.py": {
+        "prevents": "Kernel Line 的 Run：实现区是正在运行的 Kernel 的拷贝；冻结、静态把关、核心复审、等批准、批准之后的检查，"
+                    "一步不少、按这个先后；批准之前候选的代码只在外层沙箱里跑（_in_box），留下进程的不往下走；"
+                    "替把关方跑的检查只是材料，名字不合规的不进提示词，占的是这次 Run 的时长、不超过它。",
+        "asks": ("批准之前有没有多出在外层沙箱之外运行候选代码的地方？_in_box 的两处（核心档、替把关方跑）还在外层沙箱里吗？",
+                 "冻结、把关、复审、批准、检查的先后变了吗？有没有一步可以被跳过，或者没过也往下走？",
+                 "给把关方的那段话里，出自候选的字（测试名、文件名）还只放合规的（NAME）吗？跑的时间还受每 Run 的上限管着吗？",),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_flow_core", "tests.test_kernel_review_tests"),
     },
     "kernel/kernel_gate.py": {
         "prevents": "Kernel Line 只在内核配置写明打开时才走；核心档、全范围、批准的设定只从这里读；看护程序退回过 Kernel、"
