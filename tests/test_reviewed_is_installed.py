@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import projects, version_flow, versions, workflow_host
+from kernel import projects, runs, step, version_flow, versions, workflow_host
 from tests import test_stage_links
 from tests.test_stage_links import SECRET
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
@@ -58,7 +58,6 @@ class Reviewed(unittest.TestCase):
         refused = []
         self.reviewed()
         self.a.update(base_version=1, status="succeeded", phase="work", reason="做完了")
-        self.k._drive = lambda *_: (0, "ok")
         real = versions.VersionStore.stage
 
         def stage(store, attempt, source):
@@ -70,7 +69,9 @@ class Reviewed(unittest.TestCase):
 
         def through(*_):
             raise Passed
-        with mock.patch.object(versions.VersionStore, "stage", stage), \
+        with mock.patch.object(step, "run_segment", lambda *_: runs.Finished.succeeded("做完了")), \
+                mock.patch.object(step, "close", lambda *_, **__: (0, "ok")), \
+                mock.patch.object(versions.VersionStore, "stage", stage), \
                 mock.patch.object(version_flow, "_reject", lambda k, a, sv, why: refused.append(why) or (1, why)), \
                 mock.patch.object(version_flow, "_kernel_visible", through):
             try:

@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from kernel import filelock, kernels, ownership, publish, runs, supervisor as sv, version_flow
+from kernel import filelock, kernels, ownership, publish, runs, version_flow, workflow_host
 from kernel.records import COST_BASIS, now
 
 REFUSED = "没有换 SIA："
@@ -106,7 +106,7 @@ def _back(k) -> tuple[int, str]:
 def _forward(k, cfg, adapter, ref: str, repo: Path) -> tuple[int, str]:
     st = version_flow.store(k)
     if st.current() is None:
-        code_dir = cfg.sia_code_dir or sv.DEFAULT_SIA_CODE_DIR
+        code_dir = cfg.sia_code_dir or workflow_host.DEFAULT_SIA_CODE_DIR
         st.bootstrap(lambda dest: ownership.build_seed(dest, code_dir))
     base = st.current()
     number = len(k.runs.all()) + 1

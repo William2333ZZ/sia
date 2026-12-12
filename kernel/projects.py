@@ -34,7 +34,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import agents, config, filelock, github_channel, launcher, publish, runs, zone_copy
+from kernel import agents, config, filelock, github_channel, launcher, publish, runs, step, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief, now
 
@@ -1131,9 +1131,12 @@ def _drive(k, a: dict, cfg, adapter, sv) -> tuple[int, str]:
             outcome = _checkout(k, a, sv)
             if outcome is not None:
                 return outcome
-        if k._stop_requested():  # 检出或交回期间叫停的（k._drive 一开始会把它清掉）
+        if k._stop_requested():  # 检出或交回期间叫停的（step.run_segment 一开始会把它清掉）
             return _pause(k, a, sv, runs.Paused.stopped())
-        code, text = k._drive(a, cfg, adapter)
+        end = step.run_segment(k, a, cfg, adapter)
+        # A work segment that succeeded is not the end of the Run: the line carries on and writes the ending.
+        code, text = step.close(k, a, end, more=end.status == "succeeded" and a.get("phase") == "work",
+                                next_steps=sv._next_steps)
         if not runs.is_succeeded(a):
             return code, text
         outcome = _after_review(k, a, sv)

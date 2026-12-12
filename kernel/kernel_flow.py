@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel import (core_review, filelock, kernel_approval, kernel_line, kernel_summary, kernels, launcher, publish,
-                    runs, sandbox_run, survivors, zone_copy)
+                    runs, sandbox_run, step, survivors, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -327,7 +327,10 @@ def drive(k, a: dict, cfg, adapter) -> tuple[int, str]:
         k.runs.end_segment(a, runs.Finished.failed(a["kernel_refused"] + "。"))
         return runs.EXIT_FAILED, attempt_text(a)
     if a.get("phase", "work") == "work":
-        code, text = k._drive(a, cfg, adapter)
+        end = step.run_segment(k, a, cfg, adapter)
+        # A work segment that succeeded is not the end of the Run: the line carries on and writes the ending.
+        code, text = step.close(k, a, end, more=end.status == "succeeded" and a.get("phase") == "work",
+                                next_steps=sv._next_steps)
         if not runs.is_succeeded(a):
             return code, text
         a["phase"] = "kernel_verify"

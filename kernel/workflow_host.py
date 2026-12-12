@@ -31,10 +31,12 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
-from kernel import calls, decision, desks, filelock, gates, github_channel, launcher, ownership, runs, zone_copy
+from kernel import (calls, decision, desks, filelock, gates, github_channel, launcher, ownership, runs, sandbox_run,
+                    zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -316,6 +318,13 @@ def _git(cwd: Path, *args: str, input_: bytes | None = None) -> None:
 
 # ====================================================================== 编排方案的输入
 
+REPO = Path(__file__).resolve().parent.parent
+# 种子的 SIA 可改部分。版本库还是空的时候，内核把它存成第 1 版（kernel/version_flow.py）；
+# 之后编排方案一律从版本库里的当前运行版本（防砖化检查时是候选版本）运行。
+DEFAULT_SIA_CODE_DIR = REPO / "sia"
+
+ORCHESTRATOR_TIMEOUT_SECONDS = 60
+
 
 def orchestrator_input(a: dict) -> dict:
     c = runs.ctx(a)
@@ -355,6 +364,44 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
                 out["_resume"] = {"session": h["session"], "state_dir": h["state_dir"]}
                 break
     return out
+
+
+def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
+    """The orchestrator's next step for this Run, run in the sandbox from the code it is on: (step, "") or
+    (None, why not): "stopped", "time_limit", or what went wrong."""
+    from kernel import picking, projects
+    if a.get("kind") == picking.KIND:  # 选活 Run 的下一步由内核定，不问编排方案（ADR-0024）
+        return picking.next_step(k, a)
+    inst = calls.new_instance(k, a, launcher.ORCHESTRATOR)
+    code_root = inst.state_dir / "code"
+    src = Path(runs.ctx(a).get("code_dir") or cfg.sia_code_dir or DEFAULT_SIA_CODE_DIR)
+    if src.is_dir():  # 候选版本可能把自己的代码删光了：那就给空目录，让它照常失败
+        shutil.copytree(src, code_root / "sia", ignore=shutil.ignore_patterns("__pycache__"))
+    else:
+        (code_root / "sia").mkdir(parents=True)
+    boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
+            "runpy.run_module('sia.orchestrate', run_name='__main__')")
+    request = json.dumps(orchestrator_input(a), ensure_ascii=False)
+    kind, stdout, code = sandbox_run.run(k, a, inst, [sys.executable, "-I", "-c", boot, str(code_root)],
+                                         request, ORCHESTRATOR_TIMEOUT_SECONDS, time_left)
+    if kind in ("stopped", "time_limit"):
+        return None, kind
+    if kind == "timeout":
+        return None, f"编排方案 {ORCHESTRATOR_TIMEOUT_SECONDS} 秒内没有给出下一步。"
+    try:
+        step = json.loads(stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        return None, f"编排方案没有给出能看懂的下一步（退出码 {code}）。"
+    if why := projects.line_not_echoed(a, step):
+        return None, why
+    nxt = step.get("next") if isinstance(step, dict) else None
+    if isinstance(nxt, dict) and nxt.get("role") in launcher.ROLES and isinstance(nxt.get("prompt"), str):
+        return {"next": sanitize_next(a, nxt)}, ""
+    if isinstance(step, dict) and isinstance(step.get("done"), dict):
+        return step, ""
+    if isinstance(step, dict) and isinstance(step.get("kernel"), dict):
+        return {"kernel": step["kernel"]}, ""
+    return None, "编排方案给出的下一步格式不对，或者指定了不存在的角色。"
 
 
 # ====================================================================== 智能体调用前后
