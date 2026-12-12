@@ -1,14 +1,14 @@
 """Which Order is next (protected Kernel).
 
-`take_next` picks the next approved and locked Order its source allows, `settle_item` settles an Order after its
-Run, and `serve` is the serial serve loop.
+`take_next` picks the next approved and locked Order its source allows, and `settle_item` settles an Order after its
+Run. The serve loops that use them are kernel/dispatch.py (serial) and kernel/parallel.py (the pool).
 """
 
 from __future__ import annotations
 
 import json
 
-from kernel import desks, gates, order_ops, runs, workflow_host
+from kernel import desks, order_ops, runs, workflow_host
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -186,63 +186,3 @@ def settle_item(k, a: dict, text: str) -> str:
         labelled = f"（GitHub 暂时没能加上 {order_ops.FAILED_LABEL} 标签，SIA 会自己补上）"
     workflow_host.decision_maker(k).report(f"{shown} 没有做成，已撤下批准，等你决定是否重新批准。{labelled}\n\n{text}")
     return f"\n{shown} 没有做成，已撤下批准。{labelled}"
-
-
-def serve(k) -> tuple[int, str]:
-    from kernel import project_queues  # 避免循环导入
-    try:
-        cfg, adapter = k.config.startable(k)
-        desk, dm = desks.sia(k), workflow_host.decision_maker(k)
-        _ = desk.gh  # 配置写错了在这里就拒绝
-        k._lock()
-    except (ConfigError, runs.Refused) as e:
-        k.record.event("start_refused", None, request="持续运行", reason=str(e))
-        return runs.EXIT_REFUSED, str(e)
-    done, failed = [], []
-    k.record.event("serve_started", None)
-    while True:
-        others = desks.own_queues(k)
-        desks.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作，补成为止（ADR-0021）；项目的在 look 里补
-        try:
-            k._preflight(cfg)
-        except runs.Refused as e:
-            return runs.EXIT_REFUSED, str(e)
-        try:
-            taken = {d.name: desks.on(d, [a for a in k.runs.all() if runs.unfinished(a)]) for d in others}
-            item = take_next(desk) or next(
-                (x for d in others if (x := project_queues.look(d, taken[d.name])[0]) is not None), None)
-        except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）
-            so_far = ([("这一轮完成：" + names(done))] if done else []) + \
-                     ([("这一轮没做成：" + names(failed))] if failed else [])
-            return runs.EXIT_PAUSED, "\n".join([github_down(k, e), *so_far])
-        if item is None:
-            break
-        picked = desks.of_run(k, {"order": item} if "desk" in item else {})
-        k.record.event("work_picked", None, **picked.ref(item["number"]))
-        code, text = k._start(f"{picked.show(item['number'])} {item['title']}", cfg, adapter, item)
-        a = k.runs.all()[-1]
-        text += settle_item(k, a, text)
-        if runs.is_succeeded(a):
-            done.append(desks.where(a))
-        elif runs.is_failed(a):
-            failed.append(desks.where(a))
-            # 连续没做成（ADR-0021）：不再接着派，等决定方 `sia unpause`。Only the failures gates count here, so
-            # the picking gate is left out.
-            closed = {p: g for p, g in gates.paused(k, cfg, None).items() if g.kind == "failures"}
-            if closed:
-                gates.announce(k, closed)
-                why = "\n".join(gates.text(g) for g in closed.values())
-                dm.report(why)
-                k.record.event("dispatch_paused", None, program=next(iter(closed)), gate="failures")
-                return runs.EXIT_PAUSED, text + "\n\n" + why
-        else:
-            return code, text
-    lines = ["没有可做的已批准工作了。SIA 停下，等待决定方批准新的工作（`sia approve <编号>`）。"]
-    if done:
-        lines.append("这一轮完成：" + names(done))
-    if failed:
-        lines.append("这一轮没做成：" + names(failed))
-    report = "\n".join(lines)
-    dm.report(report)
-    k.record.event("idle", None, **settled(done, failed))
-    return runs.EXIT_OK, report

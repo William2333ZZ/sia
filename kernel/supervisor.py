@@ -15,7 +15,7 @@
      或 {"kernel": {"op": ..., ...}}（内核操作：审查副本、提交批准、GitHub 通道）
      或 {"done": {"ok": true|false, "summary": "..."}}
 提问通道在 kernel/workflow_host.py，锁定核对在 kernel/desks.py，审查副本在 kernel/review_copy.py，
-持续运行（`sia serve`）在 kernel/order_queue.py。
+持续运行（`sia serve`）在 kernel/dispatch.py（一次一个）和 kernel/parallel.py（同时几个）。
 
 主目录布局（<home>）：
   kernel/config.json         用户本人填写的内核配置（含三项资源上限）
@@ -38,8 +38,8 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import (agents, claude_login, config, login_check, desks, gates, landing, launcher, limits, publish,
-                    seats, workflow_host, order_queue, order_ops, plan_usage)
+from kernel import (agents, claude_login, config, dispatch, login_check, desks, gates, landing, launcher, limits,
+                    publish, seats, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import keeper, picking, resuming, runs, sandbox_run, survivors
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
@@ -135,7 +135,7 @@ class Kernel:
         except (limits.ConfigError, runs.Refused) as e:
             self.record.event("start_refused", None, request=request, reason=str(e))
             return runs.EXIT_REFUSED, str(e)
-        return self._start(request, cfg, adapter)
+        return landing.drive(self, landing.start(self, request, cfg), cfg, adapter)
 
     def serve(self, until_idle: bool = False) -> tuple[int, str]:
         """持续运行：按依赖关系一项接一项做决定方批准的工作，没有可做的就停下报告（任务单 #14）。"""
@@ -146,7 +146,7 @@ class Kernel:
         if parallel > 1:
             from kernel import parallel as pool
             return pool.serve(self, until_idle)
-        return order_queue.serve(self)
+        return dispatch.serve(self)
 
     def approve(self, numbers: list) -> tuple[int, str]:
         """决定方批准并锁定工作项。SIA 运行期间也可以批准（任务单 #39）：锁定记录的读改写自带文件锁，
@@ -354,9 +354,6 @@ class Kernel:
         if not ok:
             raise runs.Refused(why)
 
-    def _start(self, request: str, cfg: limits.KernelConfig, adapter, item: dict | None = None) -> tuple[int, str]:
-        return landing.drive(self, landing.start(self, request, cfg, item), cfg, adapter)
-
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
             cfg, adapter = self.config.startable(self)
@@ -383,9 +380,7 @@ class Kernel:
         self.record.event("resume_requested", a["id"], by="decision_maker")  # 决定方敲的 `sia resume`
         self.runs.resumed(a)
         code, text = landing.drive(self, a, cfg, adapter)
-        if desks.where(a):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
-            text += order_queue.settle_item(self, self.runs.get(a["id"]), text)
-        return code, text
+        return code, text + dispatch.settle(self, a, text)  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
 
     def abandon(self, number: int | None = None) -> tuple[int, str]:
         self.runs.recover()

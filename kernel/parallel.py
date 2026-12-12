@@ -1,7 +1,7 @@
 """同时进行几次尝试（受保护的内核，ADR-0016；任务单 #25）。
 
 只在内核配置 parallel_attempts 大于 1 时用；不写或写 1，`sia serve`、`sia resume` 照旧一次一次做
-（kernel/order_queue.serve、kernel/supervisor.Kernel.resume），这里的代码一行都不走。
+（kernel/dispatch.serve、kernel/supervisor.Kernel.resume），这里的代码一行都不走。
 
 - 派活的进程（`sia serve` / `sia resume`）拿着运行锁，自己不跑尝试：它给每次尝试开一个单独的
   总控进程（下面的 worker_main），同时最多 parallel_attempts 个，然后等它们结束、再派新的。
@@ -25,8 +25,8 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import (agents, desks, filelock, gates, keeper, kernel_flow, kernels, landing, limits, login_check,
-                    order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
+from kernel import (agents, desks, dispatch, filelock, gates, keeper, kernel_flow, kernels, landing, limits,
+                    login_check, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text
 
 REPO = Path(__file__).resolve().parent.parent
@@ -61,8 +61,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
     if action == "resume":
         k.runs.resumed(a)
     code, text = landing.drive(k, a, cfg, adapter)
-    if desks.where(a):
-        order_queue.settle_item(k, k.runs.get(attempt_id), text)
+    dispatch.settle(k, a, text)
     return code
 
 
@@ -338,8 +337,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
             can_start = room.can_start(closed)
         if desk is not None and look and login_ok and can_start:
             # 一张工作项同一时刻最多一个没结束的 Run：在做的、停着的、等决定方的、过了审还没换上的都占着它。
-            doing = [a for a in k.runs.all()
-                     if runs.unfinished(a) or a["id"] in workers or a["id"] in adopted]
+            doing = dispatch.doing(k, {*workers, *adopted})
             taken = desks.on(desk, doing)
             seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if team.assigned else None
             try:
@@ -376,9 +374,7 @@ def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[
                         or _wait_for_a_seat(k, a["id"])
                     next_look = 0.0
             if item is not None:
-                picked = desks.of_run(k, {"order": item} if "desk" in item else {})
-                k.record.event("work_picked", None, **picked.ref(item["number"]))
-                a = landing.start(k, f"{picked.show(item['number'])} {item['title']}", cfg, item)
+                a = dispatch.begin(k, cfg, item)
                 kernels.stamp(k, a)
                 started = launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
                     or _wait_for_a_seat(k, a["id"])
