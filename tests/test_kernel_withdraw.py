@@ -33,7 +33,7 @@ class Withdraw(unittest.TestCase):
     def pending(self, run: str = "a-0001", **state) -> Path:
         if state:
             self.runs.append({"id": run, "kind": kernel_flow.KIND, "kernel_line": {}, **state})
-        tree = kernel_gate._candidate(self.k, {"id": run})
+        tree = kernel_gate.candidate(self.k, {"id": run})
         tree.mkdir(parents=True)
         (tree / "f.py").write_text("X = 1\n")
         kernel_approval.submit(self.d, run=run, fingerprint="ab" * 32, summary="s", evidence={})

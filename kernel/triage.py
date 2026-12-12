@@ -41,7 +41,7 @@ import json
 import re
 import unicodedata
 
-from kernel import filelock
+from kernel import desks, filelock, workflow_host
 from kernel.decision import CommandLineDecisionMaker
 from kernel.limits import ConfigError
 from kernel.records import brief, now, sentence_around
@@ -73,7 +73,6 @@ def issue_text(rec: dict) -> str:
 
 def status_line(k) -> str:
     """`sia status` 里的一行：外部项目的后续单交给分诊 Agent 到哪一档，直接定了哪些。没开 projects 就是空串。"""
-    from kernel import desks, workflow_host
     try:
         dm = workflow_host.decision_maker(k)
     except ConfigError:

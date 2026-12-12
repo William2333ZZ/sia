@@ -339,7 +339,7 @@ class ItemChanged(ConfigError):
     """批准的人看到的那一份，和 GitHub 上此刻的不一样了：不锁定。"""
 
 
-def _wrong_queue(desk: Desk, issue: dict | None) -> str:
+def wrong_queue(desk: Desk, issue: dict | None) -> str:
     """SIA 仓库里指向一个有自己队列的项目的单：不再批准，说明该提到哪。"""
     name = label_of_project((issue or {}).get("labels")) if desk.is_sia else None
     other = next((d for d in own_queues(desk.k) if d.name == name), None) if name else None
@@ -381,7 +381,7 @@ def todo_list(desk: Desk) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
-def _put(desk: Desk, attempt: str | None, op: str, n: int, **what) -> None:
+def put(desk: Desk, attempt: str | None, op: str, n: int, **what) -> None:
     """往一张单上留言（body）或打标签（label）；项目仓库这会儿不许写，就记进待补做清单。"""
     try:
         desk.gh.comment(n, what["body"]) if op == "comment" else desk.gh.add_label(n, what["label"])

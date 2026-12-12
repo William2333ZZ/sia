@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel import kernels
+from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
 
 ENV = "SIA_SERVICE"  # set to "1" in the job: this serve was started by the service manager
 RESTART_SECONDS = 60
@@ -235,7 +236,6 @@ def _apply(run, steps: list[list[str]]) -> str:
 def command(k, action: str, run=_run, system: str | None = None, user_home: Path | None = None,
             environ=None) -> tuple[int, str]:
     """`sia service install|uninstall|status`. Returns (exit status, plain words)."""
-    from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
     system = system or sys.platform
     if system not in SYSTEMS:
         return EXIT_REFUSED, "常驻服务只支持 macOS（launchd）和 Linux（systemd 用户服务）。"
@@ -258,7 +258,7 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
         k.record.event("service_uninstalled", None, name=u.name)
         return EXIT_OK, (f"已卸下常驻服务（{kind}）：服务管理器不再拉起派活。它起的派活如果正在运行，已经随之停下"
                          "（正在做的 Run 停在半路，用 `sia resume` 接着做）。")
-    by_hand = state != "running" and k._run_lock_held()
+    by_hand = state != "running" and k.run_lock_held()
     marks(k.home)[0][0].unlink(missing_ok=True)  # installing means: keep it running from now on
     u.log.parent.mkdir(parents=True, exist_ok=True)  # launchd does not create the log's folder
     u.file.parent.mkdir(parents=True, exist_ok=True)
@@ -294,7 +294,7 @@ def _status(k, u: Unit, kind: str, state: str, detail: str) -> str:
               "absent": "服务管理器：没有加载它。运行 `sia service install` 加载。"}[state]]
     for who, lift in held(k.home):
         lines.append(f"有意停下：{who}在，服务不会把派活拉起来，重启电脑之后也不会。要它重新常驻：{lift}。")
-    if state != "running" and k._run_lock_held():
+    if state != "running" and k.run_lock_held():
         lines.append("有一个不是服务起的派活进程在运行（手动起的，或看护重启的）。")
     lines.append(f"日志：{u.log}")
     return "\n".join(lines)

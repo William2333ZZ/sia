@@ -24,7 +24,7 @@ import re
 import shutil
 from pathlib import Path
 
-from kernel import filelock, ownership, zone_copy
+from kernel import filelock, kernel_line, ownership, zone_copy
 from kernel.records import now
 
 # 不算进版本的东西：ownership.NOISE（缓存、git 元数据、实例的工作笔记 .sia、假智能体的记录）。
@@ -52,7 +52,6 @@ def copy_plain(source: Path, dest: Path) -> None:
         raise NotPlain(f"实现区内核收不下来：{e}。里面只能有内核读得了的普通文件和目录") from None
     odd = [rel for rel, what in found.items() if what != "file"]
     if odd:
-        from kernel import kernel_line
         shutil.rmtree(dest)
         shown = "、".join(kernel_line.show(rel) for rel in sorted(odd)[:5]) + (f" 等 {len(odd)} 处" if len(odd) > 5 else "")
         raise NotPlain(f"实现区里有符号链接（或管道之类不是普通文件的东西）：{shown}。把关方看到的是一条链接，"

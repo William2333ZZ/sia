@@ -2,7 +2,7 @@
 
 `run(k, a, inst, argv, ...)` starts the process through launcher's sandbox arguments, copies its output into the
 Run's process record as it comes, ends its whole process group when it is stopped, out of time or past its timeout,
-clears what the instance left behind (k._clear) and returns (ending, stdout, exit code). An OpenCode call also gets
+clears what the instance left behind (k.clear) and returns (ending, stdout, exit code). An OpenCode call also gets
 its model gateway here; the handle keeps it as k.gateway for the caller to read.
 """
 
@@ -129,7 +129,7 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str 
         deadline = time.monotonic() + timeout
         kind = "finished"
         while proc.poll() is None:
-            if k._stop_requested():
+            if k.stop_requested():
                 kind = "stopped"
             elif time_left() <= 0:
                 kind = "time_limit"
@@ -141,7 +141,7 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str 
             time.sleep(POLL_SECONDS)
         # 智能体自己结束了，它拉起的子进程也不许留下：不然审查之后它还能接着改实现区。
         kill_group(proc.pid, signal.SIGKILL)
-        k._clear(a, inst.attempt_dir)
+        k.clear(a, inst.attempt_dir)
         # 进程组都没了，管道随即读到头；等抄完再关记录文件。两路合用一个期限：有后代另起会话
         # 逃出进程组、还攥着管道时，不能让每次收尾都多等，更不能拖过叫停的时限。到点就关掉
         # 内核这一头，抄写线程随即结束，逃掉的后代再写会收到 EPIPE。

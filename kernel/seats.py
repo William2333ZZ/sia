@@ -103,12 +103,12 @@ def _promised(a: dict) -> bool:
 def _me() -> dict:
     """这个进程：进程号会被系统重用，号码加上起的时刻才认得出是不是同一个（换内核重新启动不改变起的时刻）。"""
     from kernel import keeper
-    return {"pid": os.getpid(), "born": keeper._born(os.getpid())}
+    return {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}
 
 
 def _alive(who) -> bool:
     from kernel import keeper
-    return isinstance(who, dict) and keeper._is(who.get("pid"), who.get("born"))
+    return isinstance(who, dict) and keeper.same_process(who.get("pid"), who.get("born"))
 
 
 def _lock(k):

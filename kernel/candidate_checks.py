@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from kernel import boundaries, filelock, launcher, ownership, sandbox_run, versions, zone_copy
+from kernel import boundaries, filelock, launcher, line_packages, ownership, projects, sandbox_run, versions, zone_copy
 from kernel.records import now
 
 # 可改部分运行自己全部检查的那条命令（在版本文件树的根目录运行；CODING_STANDARDS.md 写明同一条）。
@@ -525,7 +525,7 @@ def _one_at_a_time(k, host: str):
     f = k.kernel_dir / "state" / f"remote-{host}.lock"
     f.parent.mkdir(parents=True, exist_ok=True)
     with open(f, "a") as lock:
-        while not k._stop_requested():
+        while not k.stop_requested():
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -573,7 +573,6 @@ KERNEL_LINE = "kernel-line"
 def run_required(k, a: dict, who: str, tree: Path) -> Required:
     """对要合并的那棵树跑 who（项目名，或 KERNEL_LINE）必跑的远程检查；一条没配就是过。
     必跑的那一条写错了，当“没验证”：不能因为写错一个字就变成不查。"""
-    from kernel import workflow_host
     raw = k.config.raw()
     good, bad = remote_checks(raw)
     notes = []
@@ -634,7 +633,7 @@ def _over_ssh(k, check: RemoteCheck, packed, size: int) -> RemoteResult:
     ended = ""
     try:
         while proc.poll() is None and not ended:
-            if k._stop_requested():
+            if k.stop_requested():
                 ended = "stopped"
             elif time.monotonic() > deadline:
                 ended = "late"
@@ -754,7 +753,6 @@ def _remember(k, check: RemoteCheck, result: RemoteResult) -> None:
 
 def remote_status(k) -> str:
     """`sia status` 里的几行；没配 remote_checks 就是空串。"""
-    from kernel import projects, workflow_host
     raw = k.config.raw()
     good, bad = remote_checks(raw)
     lines = [f"内核配置 remote_checks.{name} 写错了，这一条没有用：{why}。" for name, why in sorted(bad.items())]
@@ -810,7 +808,7 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
 
     返回（结局, 原因）：结局是 finished / stopped / time_limit；finished 时原因为空串表示通过。
     keep：给了就把检查的完整输出放进 keep["output"]，自己跑完的再把退出码放进 keep["code"]。where：副本放在哪个现场（"verify" 或 "precheck"）。"""
-    from kernel import line_packages, project_flow
+    from kernel import project_flow
     project_check = project_flow.check_command(a)  # 外部项目的 Run：跑登记的那条命令，只看退出码（ADR-0025）
     ws = Path(a["workspace"]).parent / f"{a['id']}-{where}"
     if ws.exists():

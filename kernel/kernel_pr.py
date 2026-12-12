@@ -12,7 +12,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from kernel import kernel_approval, kernel_gate, kernel_line, publish
+from kernel import desks, kernel_approval, kernel_gate, kernel_line, publish
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -48,11 +48,11 @@ def _push_branch(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, g
     base_branch 上这些文件必须和正在运行的 Kernel 里的一样（新加的文件必须还不存在），否则不推：
     那说明 master 和正在运行的 Kernel 已经不是一回事，合进去会盖掉别人的改动。"""
     repo = kernel_gate.state_dir(k) / "git"
-    publish._init_repo(repo)
+    publish.init_repo(repo)
     url, auth = gh.git_remote()
 
     def git(*args: str, **kw) -> str:
-        return publish._git(repo, *auth, *args, **kw)
+        return publish.git(repo, *auth, *args, **kw)
 
     if not git("ls-remote", url, f"refs/heads/{st.base_branch}").strip():
         raise ConfigError(f"GitHub 上没有 {st.base_branch} 分支")
@@ -87,10 +87,9 @@ def _push_branch(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, g
     return sha
 
 
-def _open_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, summary: str) -> None:
+def open_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, summary: str) -> None:
     if not _publishing(k, st):
         return
-    from kernel import desks
     gh = desks.sia(k).gh
     line = a["kernel_line"]
     head = _push_branch(k, a, st, base, cand, gh)
@@ -116,16 +115,15 @@ def _pending_summary(k, a: dict) -> str:
         return "见批准记录"
 
 
-def _merge_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, note: str) -> None:
+def merge_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, note: str) -> None:
     if not _publishing(k, st):
         return
-    from kernel import desks
     gh = desks.sia(k).gh
     line = a["kernel_line"]
     if line.get("merged"):
         return
     if not line.get("pr"):
-        _open_pr(k, a, st, base, cand, _pending_summary(k, a))
+        open_pr(k, a, st, base, cand, _pending_summary(k, a))
     if not line.get("pr"):
         line["merged"] = True  # 连 PR 都不用开：base_branch 上已经是候选的内容
         k.runs.save(a)
@@ -145,12 +143,11 @@ def _merge_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, note
     k.record.event("kernel_pr_merged", a["id"], pr=line["pr"])
 
 
-def _close_pr(k, a: dict, why: str) -> None:
+def close_pr(k, a: dict, why: str) -> None:
     line = a.get("kernel_line", {})
     if not line.get("pr") or line.get("merged"):
         return
     try:
-        from kernel import desks
         desks.sia(k).gh.close_pr(line["pr"], f"没有换上：{why}")
     except (ConfigError, KeyError) as e:
         k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))

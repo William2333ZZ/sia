@@ -295,10 +295,10 @@ class GitLayer(unittest.TestCase):
         # 已跟踪的被忽略文件：基点里强制加了它
         with tempfile.TemporaryDirectory() as t:
             idx = Path(t) / "i"
-            project_tree._git(self.repo, "read-tree", base_index_has_dist, index=idx)
-            sha = project_tree._git(self.repo, "hash-object", "-w", "--no-filters", "--", "dist/keep.js", cwd=src).strip()
-            project_tree._git(self.repo, "update-index", "--add", "--cacheinfo", f"100644,{sha},dist/keep.js", index=idx)
-            base = project_tree._git(self.repo, "write-tree", index=idx).strip()
+            project_tree.git(self.repo, "read-tree", base_index_has_dist, index=idx)
+            sha = project_tree.git(self.repo, "hash-object", "-w", "--no-filters", "--", "dist/keep.js", cwd=src).strip()
+            project_tree.git(self.repo, "update-index", "--add", "--cacheinfo", f"100644,{sha},dist/keep.js", index=idx)
+            base = project_tree.git(self.repo, "write-tree", index=idx).strip()
         tree = project_tree.stage(self.repo, src, base)
         self.assertEqual(self.snapshot(self.export(tree)), self.snapshot(src))
         self.assertEqual(self.ls(tree)["bin/run.sh"], "100755")
@@ -369,9 +369,9 @@ class GitLayer(unittest.TestCase):
         self.assertIn("符号链接（abs、d/b）", project_tree.shape_problems(self.repo, base, ours), "查整棵树，不只查改动")
 
     def test_unsafe_paths_in_a_tree_are_refused(self):
-        blob = project_tree._git(self.repo, "hash-object", "-w", "--stdin", stdin="x").strip()
-        sub = project_tree._git(self.repo, "mktree", stdin=f"100644 blob {blob}\tconfig\n").strip()
-        bad = project_tree._git(self.repo, "mktree", "--missing", stdin=f"040000 tree {sub}\t.GIT\n").strip()
+        blob = project_tree.git(self.repo, "hash-object", "-w", "--stdin", stdin="x").strip()
+        sub = project_tree.git(self.repo, "mktree", stdin=f"100644 blob {blob}\tconfig\n").strip()
+        bad = project_tree.git(self.repo, "mktree", "--missing", stdin=f"040000 tree {sub}\t.GIT\n").strip()
         with self.assertRaises(project_tree.BadTree):
             project_tree.export(self.repo, bad, self.d / "bad")
 
@@ -386,8 +386,8 @@ class GitLayer(unittest.TestCase):
     def test_submodules_are_not_allowed(self):
         tree = self.tree({".gitmodules": '[submodule "x"]\n\tpath = x\n\turl = https://example.com/x\n'})
         self.assertIn("有子模块", project_tree.shape_problems(self.repo, project_tree.EMPTY_TREE, tree))
-        commit = project_tree._git(self.repo, "commit-tree", project_tree.EMPTY_TREE, stdin="x").strip()
-        gitlink = project_tree._git(self.repo, "mktree", "--missing", stdin=f"160000 commit {commit}\tsub\n").strip()
+        commit = project_tree.git(self.repo, "commit-tree", project_tree.EMPTY_TREE, stdin="x").strip()
+        gitlink = project_tree.git(self.repo, "mktree", "--missing", stdin=f"160000 commit {commit}\tsub\n").strip()
         self.assertIn("有子模块（sub）", project_tree.shape_problems(self.repo, project_tree.EMPTY_TREE, gitlink))
 
     # ---- 10：登记收紧
@@ -412,9 +412,9 @@ class GitLayer(unittest.TestCase):
         """用 git 管道直接拼一棵树：(模式, 内容, 名字)；在 APFS 上落不出来的名字也拼得出。"""
         data = b""
         for mode, content, name in entries:
-            sha = project_tree._git(self.repo, "hash-object", "-w", "--stdin", stdin=content).strip()
+            sha = project_tree.git(self.repo, "hash-object", "-w", "--stdin", stdin=content).strip()
             data += f"{mode} blob {sha}\t".encode() + name + b"\0"
-        return project_tree._git(self.repo, "mktree", "-z", stdin=data).strip()
+        return project_tree.git(self.repo, "mktree", "-z", stdin=data).strip()
 
     # ---- 1：落树写不到目标目录之外
     def test_export_never_writes_through_a_link_of_the_same_name(self):
@@ -494,16 +494,16 @@ class GitLayer(unittest.TestCase):
     def test_names_with_a_carriage_return_keep_their_own_content(self):
         src = self.dir({"foo": "看得见", "foo\r": "藏着的", "a\rb": "x", "only/z\r": "y"})
         tree = project_tree.stage(self.repo, src)
-        self.assertEqual({p: project_tree._git(self.repo, "cat-file", "blob", sha)
+        self.assertEqual({p: project_tree.git(self.repo, "cat-file", "blob", sha)
                           for _, sha, p in project_tree._entries(self.repo, tree)},
                          {"foo": "看得见", "foo\r": "藏着的", "a\rb": "x", "only/z\r": "y"})
 
     def test_names_the_disk_takes_for_our_own_are_our_own(self):
         tree = self.plumb(("100644", b"x", "a".encode()))
         blob = project_tree._entries(self.repo, tree)[0][1]
-        sub = project_tree._git(self.repo, "mktree", stdin=f"100644 blob {blob}\tresult.json\n").strip()
+        sub = project_tree.git(self.repo, "mktree", stdin=f"100644 blob {blob}\tresult.json\n").strip()
         for name in (".\u017fia", ".SIA", ".G\u0130T".replace("\u0130", "i")):
-            bad = project_tree._git(self.repo, "mktree", "-z", stdin=f"040000 tree {sub}\t{name}\0").strip()
+            bad = project_tree.git(self.repo, "mktree", "-z", stdin=f"040000 tree {sub}\t{name}\0").strip()
             with self.assertRaisesRegex(project_tree.BadTree, "不安全的路径"):
                 self.export(bad)
             self.assertTrue(project_tree.is_own(name), name)
@@ -559,9 +559,9 @@ class GitLayer(unittest.TestCase):
     def test_a_hand_back_that_dies_half_way_is_done_again(self):
         k = KernelStub(self.d / "kernel")
         p = project_tree.Project("front", "o/r", "main", ("true",))
-        repo = project_tree._mirror(k, p)
+        repo = project_tree.mirror(k, p)
         base = project_tree.stage(repo, self.dir({"README": "r"}))
-        head = project_tree._git(repo, "commit-tree", base, stdin="x").strip()
+        head = project_tree.git(repo, "commit-tree", base, stdin="x").strip()
         impl = self.dir({"README": "r", "mine.txt": "动手方的"})
         a = {"id": "a-0001", "kind": "project", "workspace": str(self.d / "work" / "a-0001"), "phase": "project_land",
              "item": None, "request": "x", "history": [1], "project": {
@@ -577,7 +577,7 @@ class GitLayer(unittest.TestCase):
         self.assertEqual((ws / "impl" / "mine.txt").read_text(), "动手方的")
         self.assertEqual((k.saved["phase"], k.saved["merge_rounds"], k.saved["history"]), ("work", 1, []))
         self.assertTrue((ws / "impl" / ".git").is_dir())
-        self.assertFalse((review_copy._baseline_dir(k, a) / "mine.txt").exists())
+        self.assertFalse((review_copy.baseline_dir(k, a) / "mine.txt").exists())
 
 
 class KernelStub:
@@ -590,7 +590,7 @@ class KernelStub:
         self.runs = SimpleNamespace(save=self.save, end_segment=self.end_segment)
         self.runs.enter_running = partial(runs.RunStore.enter_running, self.runs)  # the real one, saving here
 
-    def _clear_stop(self):
+    def clear_stop(self):
         self.cleared += 1
 
     def catch_stop_signals(self):
@@ -599,7 +599,7 @@ class KernelStub:
     def save(self, a):
         self.saved = json.loads(json.dumps(a))
 
-    def _stop_requested(self):
+    def stop_requested(self):
         return self.stop
 
     def end_segment(self, a, ending):
@@ -670,14 +670,14 @@ class Gates(unittest.TestCase):
 
         def make(a: dict) -> list[int]:
             a.update(id="a-0001", workspace="/x", history=[], op_memo={"done": {}, "seq": 0}, item=None, request="x")
-            return [order_ops._op_file_issue(k, a, {"title": "后续", "body": "x"})[1]["issue"],
-                    order_ops._op_submit_spec(k, a, {"spec": {"title": "规格", "body": "x"}})[1]["issue"],
-                    *order_ops._op_submit_tickets(k, a, {"parent": 1, "tickets": [
+            return [order_ops.op_file_issue(k, a, {"title": "后续", "body": "x"})[1]["issue"],
+                    order_ops.op_submit_spec(k, a, {"spec": {"title": "规格", "body": "x"}})[1]["issue"],
+                    *order_ops.op_submit_tickets(k, a, {"parent": 1, "tickets": [
                         {"key": "t", "title": "子单", "body": "x"}]})[1]["issues"].values()]
 
         with mock.patch.object(workflow_host, "channel", return_value=gh), \
                 mock.patch.object(workflow_host, "decision_maker", return_value=dm), \
-                mock.patch.object(workflow_host, "_trace", return_value=None), mock.patch.object(workflow_host, "_key", return_value="k"):
+                mock.patch.object(workflow_host, "trace", return_value=None), mock.patch.object(workflow_host, "key", return_value="k"):
             mine = make({"kind": "project", "project": {"name": "front"}})
             sia = make({})
         items = desks.Items(self.d).load()

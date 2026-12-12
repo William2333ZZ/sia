@@ -80,7 +80,7 @@ class Case(unittest.TestCase):
         version, back = (args[0] if args and args[0] != "--back" else None), "--back" in args
         with mock.patch.object(landing, "drive", drive):
             code, text = sia_switch.command(k, version, back, str(self.repo))
-        held = getattr(k, "_lock_file", None)
+        held = getattr(k, "lock_file", None)
         if held is not None:
             held.close()
         return code, text

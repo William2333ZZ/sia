@@ -37,7 +37,7 @@ class Reviewed(unittest.TestCase):
         (self.ws / "impl" / "sia" / "a.py").write_text("x = 2\n")
 
     def reviewed(self) -> dict:
-        ok, data, _ = review_copy._op_review_copy(self.k, self.a, {"op": "review_copy"})
+        ok, data, _ = review_copy.op_review_copy(self.k, self.a, {"op": "review_copy"})
         self.a["history"] = [{"kernel": "review_copy", "ok": ok, "data": data},
                              {"role": "reviewer", "skill": "code-review", "result": {"verdict": "pass"}}]
         return data
@@ -102,12 +102,12 @@ class Reviewed(unittest.TestCase):
         from kernel import kernel_box, kernel_flow, kernel_gate
         self.k.home = self.root
         self.a["kernel_line"] = {"base": "b"}
-        cand = kernel_gate._candidate(self.k, self.a)
-        self.addCleanup(kernel_box._remove, cand.parent)
+        cand = kernel_gate.candidate(self.k, self.a)
+        self.addCleanup(kernel_box.remove, cand.parent)
 
         class Passed(Exception):
             pass
-        with mock.patch.multiple(kernel_gate, _settings=lambda k: None, _gate=mock.Mock(side_effect=Passed)), \
+        with mock.patch.multiple(kernel_gate, settings_in_force=lambda k: None, gate=mock.Mock(side_effect=Passed)), \
                 mock.patch.object(kernel_flow.kernels, "path_of", lambda *_: self.root / "base"):
             try:
                 return cand, kernel_flow._verify(self.k, self.a, None).why
@@ -145,8 +145,8 @@ class Reviewed(unittest.TestCase):
 
         def after(history, tree):
             a.update(history=history)
-            with mock.patch.multiple(project_tree, _project=lambda a: types.SimpleNamespace(name="front", repo="x/y"),
-                                     _mirror=lambda *_: None, _tree_of=lambda *_: "base", stage=lambda *_: tree,
+            with mock.patch.multiple(project_tree, project=lambda a: types.SimpleNamespace(name="front", repo="x/y"),
+                                     mirror=lambda *_: None, tree_of=lambda *_: "base", stage=lambda *_: tree,
                                      shape_problems=lambda *_: ""):
                 out = project_flow._after_review(self.k, a)
             return ("refused", out.why) if isinstance(out, landing.Rejected) else out

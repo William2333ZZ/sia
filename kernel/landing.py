@@ -169,7 +169,7 @@ def work(k, a: dict, cfg, team) -> Recorded:
 def close(k, a: dict, end: step.Ending, *, more: bool) -> Recorded:
     """Record how a segment ended and clear the stop switch. more: the Line carries on with the Run after it."""
     k.runs.end_segment(a, end, more=more)
-    k._clear_stop()
+    k.clear_stop()
     return Recorded("\n" + _next_steps(end.status))
 
 

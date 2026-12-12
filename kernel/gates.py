@@ -67,7 +67,7 @@ def _update(k, key: str, change) -> None:
 def ended_before_clear(k, name: str) -> set[str]:
     """决定方上次恢复 name 这道闸之前就结束了的 Run：恢复之后不再算数。"""
     at = _cleared(k).get(name, "")
-    return {e.get("attempt") for e in _ended(k)[0] if str(e.get("time", "")) <= at} if at else set()
+    return {e.get("attempt") for e in ended_runs(k)[0] if str(e.get("time", "")) <= at} if at else set()
 
 
 def clear(k, programs: list[str]) -> None:
@@ -85,7 +85,7 @@ def announce(k, closed: dict) -> tuple[list[Gate], list[str]]:
     return new, reopened
 
 
-def _ended(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], set[str]]:
+def ended_runs(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], set[str]]:
     """交付记录里按先后的结束事件，和换上过版本的 Run。
 
     给了 unpaused 就顺手填上 {程序: 它最近一次恢复派活时，前面已经有几条结束事件}：
@@ -117,7 +117,7 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
     by_id = {a["id"]: a for a in attempts}
     cleared = _cleared(k)
     unpaused: dict[str, int] = {}
-    ended, installed = _ended(k, unpaused)
+    ended, installed = ended_runs(k, unpaused)
     runs: dict[str, list[tuple[bool, int]]] = {}
     for i, e in enumerate(ended):
         a = by_id.get(e.get("attempt"))
@@ -183,7 +183,7 @@ def plan_gate(k, a: dict, team, role: str, cfg: limits.KernelConfig):
     limit：这次尝试调用这一家的次数到了每次尝试的上限，要决定方调高。套餐读数不参与判断。"""
     if not isinstance(team, agents.Team):
         team = agents.Team.single(team)
-    k._programs(a, team)
+    k.programs(a, team)
     try:
         name = team.adapter_for(a, role).name
     except limits.ConfigError:

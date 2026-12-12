@@ -142,14 +142,14 @@ def install_tree(k, kid: str, fill, meta: dict, verify=None) -> str:
     return kid
 
 
-def _git_root(path: Path) -> Path | None:
+def git_root(path: Path) -> Path | None:
     r = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     return Path(os.path.realpath(r.stdout.strip())) if r.returncode == 0 else None
 
 
 def _store_running(k) -> str:
     """第一次切换时，先把正在跑的这份存进来（它就是"上一份"，早于 #88 开工的 Run 也算它的）。"""
-    repo = _git_root(RUNNING_ROOT)
+    repo = git_root(RUNNING_ROOT)
     if repo is None:
         raise SwitchRefused("正在跑的内核不是从 git 仓库启动的，也不在内核存储里，内核认不出它是哪一份。")
     sha = _git(repo, "rev-parse", "HEAD")
@@ -183,8 +183,7 @@ def _store_ref(k, repo: Path, ref: str) -> str:
 # ---------------------------------------------------------------- 切换
 
 def _running_runs(k) -> list[dict]:
-    from kernel.runs import pid_alive
-    return [a for a in k.runs.all() if runs.is_running(a) and pid_alive(a.get("supervisor_pid"))]
+    return [a for a in k.runs.all() if runs.is_running(a) and runs.pid_alive(a.get("supervisor_pid"))]
 
 
 def _dispatcher_alive(k) -> bool:

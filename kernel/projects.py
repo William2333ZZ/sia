@@ -23,7 +23,7 @@ import json
 import re
 import shlex
 
-from kernel import config, line_packages, project_tree, runs
+from kernel import config, desks, line_packages, project_queues, project_tree, runs
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -104,7 +104,7 @@ def label_of(labels) -> str | None:
 
 
 def target_of(item: dict | None) -> str | None:
-    """这张工作项属于哪个项目：只看锁定时记下的（next_item 放进 item["project"]）；没有就是 SIA 自改，不看现在的标签。"""
+    """这张工作项属于哪个项目：只看锁定时记下的（order_queue.take_next 放进 item["project"]）；没有就是 SIA 自改，不看现在的标签。"""
     return (item or {}).get("project")
 
 
@@ -162,13 +162,13 @@ def lines_text(k) -> str:
     """`sia line list`。"""
     out, users = [], line_users(k)
     own = any(p.line for p in registered(k).values())
-    for home in sorted(x for x in line_packages._lines(k).glob("*") if x.is_dir() and line_packages.NAME_RE.fullmatch(x.name)):
+    for home in sorted(x for x in line_packages.lines(k).glob("*") if x.is_dir() and line_packages.NAME_RE.fullmatch(x.name)):
         n, default = line_packages.line_current(k, home.name), line_of(k, None) == home.name
         meta = json.loads((home / str(n) / "meta.json").read_text()) if n else {}
         used = ("，项目的活用它" if default and not own else
                 f"，{'、'.join(users[home.name])} 的活用它" if home.name in users else "")
         out.append(f"- {home.name}：第 {n} 份（指纹 {meta.get('digest', '')[:12]}，{meta.get('at', '')} 装的；"
-                   f"一共 {len(line_packages._line_numbers(home))} 份）" + used + ("；没写自己 Line 的项目默认用它" if default and own else ""))
+                   f"一共 {len(line_packages.line_numbers(home))} 份）" + used + ("；没写自己 Line 的项目默认用它" if default and own else ""))
     return "\n".join(["装了的 Line：", *out]) if out else "还没有装 Line（`sia line install <目录>`）。"
 
 
@@ -285,7 +285,6 @@ def _registered_in(raw: dict, name: str) -> None:
 
 def _still_in_sia(k, name: str) -> list[str]:
     """SIA 仓库里还没了结的这个项目的活：没结束的 Run、批准了还开着的单（查不到开没开的也算）。"""
-    from kernel import desks
     desk = desks.sia(k)
     doing = [a for a in k.runs.all() if a.get("kind") == KIND and a["project"]["name"] == name
              and not a.get("order") and runs.unfinished(a)]
@@ -307,7 +306,7 @@ def _still_in_sia(k, name: str) -> list[str]:
 def _branch_hint(k, p: project_tree.Project) -> str:
     """登记时看一眼分支在不在：只提示，不拒绝。"""
     try:
-        refs = project_tree._remote_refs(k, p, project_tree.channel(k, p))
+        refs = project_tree.project_refs(k, p, project_tree.channel(k, p))
     except (ConfigError, OSError) as e:
         return f"\n提示：没连上项目仓库，分支在不在没查（{brief(str(e), 200)}）。"
     problem = project_tree.missing_branch(p, refs)
@@ -342,7 +341,6 @@ def _local_repo(k, p: project_tree.Project) -> str:
 
 def status_line(k) -> str:
     """`sia status` 里的一行：登记了哪些项目；指向没登记项目的已批准工作项不派。没写 projects、也没有这种单就是空串。"""
-    from kernel import desks, project_queues
     reg, problem = registry(k.config.raw())
     blocked = []
     for n, rec in sorted(desks.sia(k).items.load().items(), key=lambda kv: int(kv[0])):

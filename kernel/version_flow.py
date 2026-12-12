@@ -36,8 +36,8 @@ from pathlib import Path
 import os
 import time
 
-from kernel import (candidate_checks, filelock, landing, merge, ownership, publish, runs, sandbox_run, self_check,
-                    step, versions)
+from kernel import (candidate_checks, filelock, kernels, landing, merge, ownership, projects, publish, review_copy,
+                    runs, sandbox_run, self_check, step, versions, workflow_host)
 from kernel.records import brief
 
 # "别人的改动不见了"单独计数（a-0064 的教训）：前面合并冲突用掉了次数（landing.MAX_HAND_BACKS），也至少交回一次，让把关方有机会逐条确认。
@@ -61,7 +61,6 @@ def store(kernel) -> versions.VersionStore:
 def prepare(kernel, a: dict, cfg) -> None:
     """新尝试开工前：确保版本库里有版本，再把当前运行版本复制成实现区。每次 Run 都从这里开始（landing.start）；
     项目的、Kernel Line 的 Run 之后由它们的 Line 把实现区换掉。"""
-    from kernel import workflow_host
     _recover_interrupted(kernel)
     publish.flush(kernel)  # 之前连不上 GitHub 没发出去的，开工前补发（发不出去不挡开工）
     st = store(kernel)
@@ -82,14 +81,12 @@ def _kernel_visible(kernel, a: dict) -> dict[str, str]:
     它就是开工时放进去的；基线也没有的，用这次 Run 开工时的那份内核（#88 记了的话），再不行才用当前这份。"""
     if isinstance(a.get("kernel_visible"), dict):
         return a["kernel_visible"]
-    from kernel import kernels, review_copy
-    base = review_copy._baseline_dir(kernel, a)
+    base = review_copy.baseline_dir(kernel, a)
     return ownership.visible_of(base if base.is_dir() else kernels.code_root(kernel, a))
 
 
 def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
     """Carry one of SIA's own Runs on from its phase (kernel/landing.py drives it and settles the outcome)."""
-    from kernel import review_copy
     if a.get("phase", "work") == "work":
         ended = landing.work(kernel, a, cfg, team)
         if not runs.is_pending(a) and not runs.is_succeeded(a) and a.get("published"):
@@ -227,19 +224,19 @@ def _landing_turn(kernel, a: dict):
                 line[:] = [e for e in line if e != me]
             return line
 
-    kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
+    kernel.clear_stop()  # 之前没人接的叫停不作用于这一次
     kernel.catch_stop_signals()
     line = update(add=True)
     try:
         if line[0] != me:
             kernel.runs.enter_running(a, in_line=True)
             kernel.record.event("landing_queued", a["id"], ahead=[e["attempt"] for e in line[:line.index(me)]])
-            while line[0] != me and not kernel._stop_requested():
+            while line[0] != me and not kernel.stop_requested():
                 time.sleep(sandbox_run.POLL_SECONDS)
                 line = update()
             a.pop("in_line", None)
             if line[0] != me:
-                kernel._clear_stop()
+                kernel.clear_stop()
             else:
                 kernel.runs.save(a)
                 kernel.record.event("landing_turn", a["id"])
@@ -437,7 +434,6 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind:
     """交回动手方：在新的运行版本上开一块新现场，放进 merged（这次尝试的改动合到新版本上的样子，
     可能含冲突标记），干活一段从头再走一遍（动手方解决，把关方审过）。基线是新的运行版本，
     所以审查副本里是这次尝试的全部改动。"""
-    from kernel import review_copy
     rounds = hand_backs(a) + 1
     publish.note(kernel, a, f"交回动手方重做（第 {rounds} 次）。内核交给动手方的说明：\n\n{note}")
     ws = Path(a["workspace"]).parent / f"{a['id']}-merge{rounds}"
@@ -467,11 +463,10 @@ def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
     """确定性检查。通过就进入防砖化检查（phase=check，返回 None）；不通过就拒绝，或合并过的交回动手方；
     被叫停或到时长上限就停在这一段（续做时重跑这一段）。"""
     candidate = store(kernel).candidates / a["id"] / "tree"
-    from kernel import workflow_host
     timeout, failure = candidate_checks.timeout_from(kernel.config.raw())
     failure = failure or candidate_checks.structure_problems(candidate)
     if not failure:
-        kernel._clear_stop()  # 之前没人接的叫停不作用于这一次
+        kernel.clear_stop()  # 之前没人接的叫停不作用于这一次
         kernel.catch_stop_signals()
         kernel.runs.enter_running(a)
         kernel.record.event("candidate_checks_started", a["id"])
@@ -484,7 +479,7 @@ def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
         kind, failure = ("time_limit", "") if time_left() <= 0 else \
             candidate_checks.run(kernel, a, candidate, timeout, time_left)
         a["active_seconds"] = base + time.monotonic() - start
-        kernel._clear_stop()
+        kernel.clear_stop()
         if kind == "stopped":
             return landing.Parked(runs.Paused.stopped())
         if kind == "time_limit":
@@ -520,12 +515,10 @@ def _recover_interrupted(kernel) -> None:
     """一段已经做完（状态写成了"已完成"），后面的段落还没走完，内核却意外退出（处理候选版本之前、
     合到新运行版本的途中）：这样的尝试没换上任何东西，改记为失败，免得记录里看起来像成功了。
     还有进程在推进的（并行时别的尝试正处在这一步）不算。"""
-    from kernel import projects
-    from kernel.runs import pid_alive
     for a in kernel.runs.all():
         if (a.get("kind") != projects.KIND  # 项目 Run 能续做：k.runs.recover 按暂停处理
                 and a.get("phase") in ("work", "verify", "check") and runs.is_succeeded(a)
-                and not pid_alive(a.get("supervisor_pid"))):
+                and not runs.pid_alive(a.get("supervisor_pid"))):
             a["phase"] = "done"
             why = ("这次尝试的活做完了，但内核在检查候选版本之前意外退出，没有换上新版本；"
                    f"运行版本保持不变，仍是第 {a['base_version']} 版。")
@@ -562,7 +555,7 @@ def rollback(kernel, target: str) -> tuple[int, str]:
         return runs.EXIT_REFUSED, f"没有退回：{target!r} 不是版本号。请写成数字，例如 `sia rollback 1`。"
     number = int(m.group(1))
     try:
-        kernel._lock()
+        kernel.lock()
     except runs.Refused:
         return runs.EXIT_REFUSED, "没有退回：现在有一次尝试正在进行。请等它结束，或先用 `sia stop` 叫停。"
     kernel.runs.recover()

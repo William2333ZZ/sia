@@ -1,6 +1,6 @@
 """The checks an approved Kernel candidate passes before it is switched in (protected Kernel, ADR-0023).
 
-`_checks` makes two throwaway directories and runs there: the round trip between the old and the new Kernel (the
+`checks` makes two throwaway directories and runs there: the round trip between the old and the new Kernel (the
 candidate does one full Run on the way), the existing tests on the old Kernel and on the candidate, compared with
 each other (outside the sandbox: they start instances), and the candidate's new tests inside the outer box.
 A process a check leaves behind fails the candidate.
@@ -21,7 +21,7 @@ from kernel.records import brief
 SUITE = ("bin", "test")
 
 
-_read_note = filelock.read_note
+read_note = filelock.read_note
 
 
 LOG_TAIL_BYTES = 64_000
@@ -29,7 +29,7 @@ LOG_TAIL_BYTES = 64_000
 
 def _read(path: Path) -> str:
     """读 Kernel 自己开的文件（日志、等批准的记录）的末尾一段。日志的内容是检查命令打出来的，可能非常大。
-    实例写的文件用 _read_note。"""
+    实例写的文件用 read_note。"""
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -44,11 +44,11 @@ def _read(path: Path) -> str:
 AFTER_APPROVAL = ("old_tests", "new_tests", "canary", "roundtrip")
 
 
-def _rows(root: Path, name: str) -> list[dict] | None:
+def result_rows(root: Path, name: str) -> list[dict] | None:
     """读检查命令写下的结果（bin/test --json）。写它的是候选的代码，所以当敌意数据读：不跟链接、只认普通文件、
     限大小（filelock.read_note），每一项的 id 和 status 都得是不长的字符串。有一处不对就整份不认。"""
     try:
-        data = json.loads(_read_note(root, name))
+        data = json.loads(read_note(root, name))
     except (ValueError, RecursionError, MemoryError):  # 嵌套极深、极大的内容：按“读不了”算，不让进程死在这里
         return None
     ok = isinstance(data, list) and all(
@@ -98,7 +98,7 @@ BOXED = ("new_tests",)                  # 在外层沙箱里跑的
 UNBOXED = ("roundtrip", "old_tests")    # 要起实例（内层沙箱），所以只能在沙箱外跑；环境是从零写的，主目录是一次性的
 
 
-def _checks(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, time_left) -> tuple[str, str, dict]:
+def checks(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, time_left) -> tuple[str, str, dict]:
     """返回（结局, 没过的原因, {"evidence":…, "counts":…}）。结局：finished / stopped / time_limit。
 
     两个一次性目录，每次都新建、名字带随机串、绝不复用（上一次留下的进程就算还活着，也碰不到这一次的）：
@@ -107,15 +107,15 @@ def _checks(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, time_l
     用完不管过没过都删掉。"""
     work = Path(a["workspace"]).parent
     for stale in [*work.glob(f"{a['id']}-kcheck*"), *work.glob(f"{a['id']}-kbox*")]:
-        kernel_box._remove(stale)  # 上一次没收尾留下的
+        kernel_box.remove(stale)  # 上一次没收尾留下的
     out = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kcheck-", dir=work))
     box = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kbox-", dir=work))
     try:
         left_behind: list[str] = []
         return _left_verdict(_checks_in(k, a, base, cand, st, time_left, out, box, left_behind), left_behind)
     finally:
-        kernel_box._remove(out)
-        kernel_box._remove(box)
+        kernel_box.remove(out)
+        kernel_box.remove(box)
 
 
 def _left_verdict(result: tuple[str, str, dict], left_behind: list[str]) -> tuple[str, str, dict]:
@@ -139,11 +139,11 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     picked = kernel_line.pick_tests(base, cand)
     suite = list(st.suite_names) or [name for name, _ in picked.suite]
     for name, src in (("old", base), ("new", cand), ("mix", cand)):
-        kernel_box._copy(src, ws / name)
+        kernel_box.copy(src, ws / name)
     for rel in boxed_tests:  # 现有的测试跑候选时，tests/added/ 里的不在场（它们只在沙箱里另跑）
         (ws / "mix" / rel).unlink()
-    kernel_box._copy(cand, box / "new")
-    env, env_in_box = kernel_box._check_env(ws), kernel_box.box_env(box)
+    kernel_box.copy(cand, box / "new")
+    env, env_in_box = kernel_box.check_env(ws), kernel_box.box_env(box)
     if quiet := os.environ.get(survivors.QUIET_PASSES_ENV):  # tests only; the box keeps its bare environment
         env[survivors.QUIET_PASSES_ENV] = quiet
     # 不少现有的检查要“正在跑的 Kernel 是一个 git 仓库”（kernels._store_running）；光是一份拷贝，它们在哪一份 Kernel 上都过不了
@@ -162,8 +162,8 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         log = logs / f"{len(list(logs.glob('*.out'))) + 1:03d}-{label}.out"
         command = [sys.executable, *argv]
         if boxed:
-            command = [kernel_box.SANDBOX_EXEC, "-p", kernel_box._box_profile(k, box), *command]
-        kind, code, left = kernel_box._run(k, command, (box if boxed else ws) / cwd, log, float(st.checks_timeout_seconds),
+            command = [kernel_box.SANDBOX_EXEC, "-p", kernel_box.box_profile(k, box), *command]
+        kind, code, left = kernel_box.run(k, command, (box if boxed else ws) / cwd, log, float(st.checks_timeout_seconds),
                                 time_left, env_in_box if boxed else env)
         if left:
             left_behind.append(f"{label}（{left} 个，{'在外层沙箱里' if boxed else '在沙箱外，没有任何东西关着它'}）")
@@ -195,7 +195,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     stop = ended(kind, "现有的检查跑候选")
     if stop:
         return stop
-    rows = _rows(ws, "mix.json")
+    rows = result_rows(ws, "mix.json")
     late = sorted(r["id"] for r in rows or [] if r["status"] == LATE)
     rows = [r for r in rows or [] if r["status"] != LATE]
     bad = sorted(r["id"] for r in rows if r["status"] not in ("ok", "skip"))
@@ -212,7 +212,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         stop = ended(kind, "现有的检查跑旧 Kernel（基准）")
         if stop:
             return stop
-        old_rows = _rows(ws, "old.json")
+        old_rows = result_rows(ws, "old.json")
     broken, here = _broken_by_candidate(old_rows, rows)
     aside = f"（另有 {len(here)} 项在这个检查环境里旧 Kernel 也过不了，没有算）" if here else ""
     if broken:
@@ -240,9 +240,9 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         if stop:
             return stop
         # 这份结果是盒子里的进程写的：只当数据看，名字不合规矩的一律不认。
-        mine = [r for r in (_rows(box, "added.json") or [])
+        mine = [r for r in (result_rows(box, "added.json") or [])
                 if isinstance(r["id"], str) and r["id"].startswith(tuple(m + "." for m in names))
-                and kernel_line._PLAIN_PATH.fullmatch(r["id"]) and len(r["id"]) <= 200]
+                and kernel_line.PLAIN_PATH.fullmatch(r["id"]) and len(r["id"]) <= 200]
         just = tuple(m + "." for m in picked.fresh)
         fresh = [r for r in mine if r["id"].startswith(just)]
         added_count = len(fresh)  # 只数这次新加的，以前装着的也可能跑但不算

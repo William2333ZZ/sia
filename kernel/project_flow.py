@@ -16,7 +16,8 @@ import stat
 import tempfile
 from pathlib import Path
 
-from kernel import agents, landing, line_packages, project_tree, projects, publish, runs, step, zone_copy
+from kernel import (agents, candidate_checks, desks, kernel_flow, landing, line_packages, project_tree, projects,
+                    publish, review_copy, runs, step, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -28,7 +29,6 @@ FAKE_PROGRAMS = ("fake", "fake-codex", "fake-opencode")
 
 def claims(k, a: dict) -> bool:
     """Is this new Run a project's (landing.start asks)? Its work item names the project it was locked for."""
-    from kernel import desks
     return projects.target_of(desks.order_of(a)) is not None
 
 
@@ -36,7 +36,6 @@ def prepare(k, a: dict, cfg) -> None:
     """项目认下的新 Run（claims），在 SIA 的全新副本之后、在派活循环里跑：只查登记、记下这次 Run 属于哪个项目，
     不联网、不碰项目仓库。取仓库、检出到实现区都在这次 Run 自己的总控进程里做（advance）。
     这里出任何错都只记成这次 Run 被拒，不往外抛。"""
-    from kernel import desks, kernel_flow
     item = desks.order_of(a)
     name = projects.target_of(item)
     a["kind"] = projects.KIND
@@ -102,7 +101,7 @@ def _around(k, a: dict, go) -> tuple[int, str]:
     """Driving a project Run (landing.drive): any mishap in the project part is caught here, the Run pauses part-way
     with its workspace kept, and nothing reaches the supervisor or the dispatch loop."""
     if not runs.is_running(a):
-        k._clear_stop()  # 续做：这次 Run 还没开始跑，留着的叫停是以前的
+        k.clear_stop()  # 续做：这次 Run 还没开始跑，留着的叫停是以前的
     try:
         return go()
     except (project_tree.BadTree, project_tree.NoBranch) as e:  # 重试也没用：明确失败
@@ -116,7 +115,6 @@ def _around(k, a: dict, go) -> tuple[int, str]:
 
 def advance(k, a: dict, cfg, team, turn: contextlib.ExitStack) -> landing.Outcome:
     """Carry a project Run on from its phase (kernel/landing.py drives it and settles the outcome)."""
-    from kernel import desks
     refused = a.get("project_refused")
     if a.get("order") and refused == desks.old_kernel_mark(a):
         refused = ""  # 这一句是写给旧 Kernel 看的
@@ -128,7 +126,7 @@ def advance(k, a: dict, cfg, team, turn: contextlib.ExitStack) -> landing.Outcom
             outcome = _checkout(k, a)
             if outcome is not None:
                 return outcome
-        if k._stop_requested():  # 检出或交回期间叫停的（step.run_segment 一开始会把它清掉）
+        if k.stop_requested():  # 检出或交回期间叫停的（step.run_segment 一开始会把它清掉）
             return landing.Parked(runs.Paused.stopped())
         ended = landing.work(k, a, cfg, team)
         if not runs.is_succeeded(a):
@@ -157,11 +155,11 @@ def _landing(k, a: dict):
     import time
     k.catch_stop_signals()
     k.runs.enter_running(a, keep_reason=True)
-    f = project_tree._dir(k, a["project"]["name"]) / "land.lock"
+    f = project_tree.project_dir(k, a["project"]["name"]) / "land.lock"
     f.parent.mkdir(parents=True, exist_ok=True)
     with open(f, "a") as lock:
         told = False
-        while not k._stop_requested():
+        while not k.stop_requested():
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -177,7 +175,7 @@ def _landing(k, a: dict):
 
 def _checkout(k, a: dict) -> landing.Parked | landing.Done | None:
     """在这次 Run 自己的进程里取项目仓库、把目标分支头放成实现区。连不上按暂停，能续做；树有问题按拒绝。"""
-    p = project_tree._project(a)
+    p = project_tree.project(a)
     k.catch_stop_signals()
     k.runs.enter_running(a, keep_reason=True)
     try:
@@ -190,9 +188,9 @@ def _checkout(k, a: dict) -> landing.Parked | landing.Done | None:
     impl = Path(a["workspace"]) / "impl"
     shutil.rmtree(impl, ignore_errors=True)
     line_packages.put_line(k, a, impl.parent)
-    repo = project_tree._mirror(k, p)
+    repo = project_tree.mirror(k, p)
     try:
-        tree = project_tree._tree_of(repo, head)
+        tree = project_tree.tree_of(repo, head)
         problem = project_tree.tree_problems(repo, tree)
         if problem:  # 仓库里本来就有：交付时整棵树都要过这一关，交回动手方去删别人的东西不合适，直接说明
             raise project_tree.BadTree(f"仓库里本来就{problem}")
@@ -208,10 +206,10 @@ def _checkout(k, a: dict) -> landing.Parked | landing.Done | None:
 
 def _after_review(k, a: dict) -> landing.Outcome | None:
     """过审之后：存成候选的树，查三类不许有的东西，没改动就直接结束，否则进入合并这一段。"""
-    p = project_tree._project(a)
-    repo = project_tree._mirror(k, p)
+    p = project_tree.project(a)
+    repo = project_tree.mirror(k, p)
     impl = Path(a["workspace"]) / "impl"
-    base_tree = project_tree._tree_of(repo, a["project"]["base_commit"])
+    base_tree = project_tree.tree_of(repo, a["project"]["base_commit"])
     try:
         tree = project_tree.stage(repo, impl, base_tree)
     except zone_copy.CopyFailed as e:
@@ -253,12 +251,11 @@ MAX_MOVES = 3  # 检查期间目标分支又动了：最多重合几次，再动
 def _land(k, a: dict, cfg) -> landing.Outcome:
     """拿着这个项目的锁：对着目标分支现在的头合并（动过就三方合并、重查形状）、跑检查、推之前再看一眼分支头、
     推分支、开 PR、合并。"""
-    from kernel import desks
-    p = project_tree._project(a)
+    p = project_tree.project(a)
     pr = a["project"]
-    repo = project_tree._mirror(k, p)
+    repo = project_tree.mirror(k, p)
     for _ in range(MAX_MOVES):
-        if k._stop_requested():  # 等锁期间叫停的：不吞掉
+        if k.stop_requested():  # 等锁期间叫停的：不吞掉
             return landing.Parked(runs.Paused.stopped())
         try:
             gh = project_tree.channel(k, p)
@@ -268,12 +265,12 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             if head is None:
                 head = _initial_commit(k, p, gh, repo)
         except desks.NotPrivate:
-            return landing.Parked(runs.Paused.stopped(project_tree._public_reason(p)))
+            return landing.Parked(runs.Paused.stopped(project_tree.public_reason(p)))
         except project_tree.NoBranch as e:
             return landing.Rejected(f"项目仓库 {p.repo} 的{e}")
         except ConfigError as e:
             return landing.Parked(runs.Paused.for_github(f"连不上项目仓库 {p.repo}：{brief(str(e), 200)}。网络好了 `sia resume` 接着交付"))
-        base_tree, head_tree = project_tree._tree_of(repo, pr["base_commit"]), project_tree._tree_of(repo, head)
+        base_tree, head_tree = project_tree.tree_of(repo, pr["base_commit"]), project_tree.tree_of(repo, head)
         final, merged = pr["candidate_tree"], False
         if head_tree != base_tree:
             problem = project_tree.tree_problems(repo, head_tree)
@@ -282,11 +279,11 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             final, conflicts = project_tree.merge_trees(repo, base_tree, final, head_tree)
             if conflicts:
                 if a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
-                    return landing.Rejected(f"和 {p.branch} 上别的改动合不上（" + project_tree._listed(conflicts)
+                    return landing.Rejected(f"和 {p.branch} 上别的改动合不上（" + project_tree.listed(conflicts)
                                             + f"），已经交回动手方 {landing.MAX_HAND_BACKS} 次，不再交回")
-                k.record.event("project_merge_conflict", a["id"], paths=[project_tree._show(x) for x in conflicts[:20]], head=head)
+                k.record.event("project_merge_conflict", a["id"], paths=[project_tree.show(x) for x in conflicts[:20]], head=head)
                 _hand_back(k, a, head, f"【内核说明：合并冲突】你做这一项的同时，{p.branch} 上已经合进了别的改动，"
-                                       "下面这些文件两边都改了、合不上：" + "、".join(map(project_tree._show, conflicts)) +
+                                       "下面这些文件两边都改了、合不上：" + "、".join(map(project_tree.show, conflicts)) +
                                        "。实现区现在是新的分支头加上你的改动，冲突的地方留着标记。请解决冲突，"
                                        "别人的改动一行都不能丢，再交把关方审查。", content_tree=final)
                 return landing.Again()
@@ -301,15 +298,14 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             ran: dict = {}
             kind, failure = _checks(k, a, cfg, Path(tmp) / "final", ran)
             what = f"登记的检查（`{p.check_text}`）"
-            if kind == "finished" and not failure and not k._stop_requested():
-                from kernel import candidate_checks as cc
-                far = cc.run_required(k, a, p.name, Path(tmp) / "final")
+            if kind == "finished" and not failure and not k.stop_requested():
+                far = candidate_checks.run_required(k, a, p.name, Path(tmp) / "final")
                 if far.kind == "stopped":
                     kind = "stopped"
-                elif far.kind == cc.UNVERIFIED:
+                elif far.kind == candidate_checks.UNVERIFIED:
                     return landing.Parked(runs.Paused.stopped(f"没验证：远程检查 {far.name} 没有得出结果——{far.why}。这一项必须查过才合并；"
                                                               "好了之后 `sia resume` 接着交付"))
-                elif far.kind == cc.FAILED:
+                elif far.kind == candidate_checks.FAILED:
                     what, failure = f"远程检查 {far.name}", f"远程检查 {far.name} 没过：{far.why}"
                     ran.update(code=1, output=far.log)
                 else:
@@ -340,7 +336,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
                 return landing.Again()
             rounds = a.get("merge_rounds", 0)
             return landing.Rejected(failure + (f"（已经交回动手方 {rounds} 次，不再交回）" if rounds else ""))
-        if k._stop_requested():  # 检查之后、推送之前叫停的：不推
+        if k.stop_requested():  # 检查之后、推送之前叫停的：不推
             return landing.Parked(runs.Paused.stopped())
         try:
             latest = project_tree.fetch(k, p, gh)
@@ -352,7 +348,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         try:
             number = _deliver(k, a, p, gh, repo, head, final)
         except desks.NotPrivate:
-            return landing.Parked(runs.Paused.stopped(project_tree._public_reason(p)))
+            return landing.Parked(runs.Paused.stopped(project_tree.public_reason(p)))
         except ConfigError as e:
             return landing.Parked(runs.Paused.for_github(f"交付到项目仓库 {p.repo} 没有成功：{brief(str(e), 200)}。`sia resume` 接着交付"))
         return _done(a, f"已合并进项目仓库 {p.repo} 的 {p.branch} 分支（PR #{number}）。")
@@ -361,8 +357,8 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
 
 def _initial_commit(k, p: project_tree.Project, gh, repo: Path) -> str:
     """空仓库（目标分支还不存在）：先推一个空的起点提交建出分支，这样 PR 才有目标。"""
-    sha = project_tree._git(repo, "commit-tree", project_tree.EMPTY_TREE, stdin="起点（SIA 建的空提交）\n").strip()
-    project_tree._push(gh, repo, sha, f"refs/heads/{p.branch}")
+    sha = project_tree.git(repo, "commit-tree", project_tree.EMPTY_TREE, stdin="起点（SIA 建的空提交）\n").strip()
+    project_tree.push(gh, repo, sha, f"refs/heads/{p.branch}")
     k.record.event("project_branch_created", None, project=p.name, branch=p.branch, commit=sha)
     return project_tree.fetch(k, p, gh) or sha
 
@@ -376,7 +372,6 @@ def _quoted(text: str) -> str:
 def _checks(k, a: dict, cfg, tree: Path, keep: dict | None = None) -> tuple[str, str]:
     """在沙箱里对要合进去的那棵树跑登记的检查命令。和 SIA 自改的候选检查同一个做法（version_flow._verify）。"""
     import time
-    from kernel import candidate_checks, workflow_host
     timeout, problem = candidate_checks.timeout_from(k.config.raw())
     if problem:
         return "finished", problem
@@ -398,14 +393,12 @@ def _checks(k, a: dict, cfg, tree: Path, keep: dict | None = None) -> tuple[str,
 
 
 def _title(a: dict) -> str:
-    from kernel import desks
     item = desks.order_of(a) or {}
     title = a.get("pr_title") or (f"{item.get('title', '')}" if item else a["request"])
     return brief(f"SIA：{title}（{a['id']}）", 120)
 
 
 def _body(k, a: dict, p: project_tree.Project) -> str:
-    from kernel import desks
     item = desks.order_of(a) or {}
     sia_repo = (a.get("order") or k.config.raw().get("github") or {}).get("repo")
     ref = f"{sia_repo}#{item['number']}" if sia_repo and item else (f"#{item['number']}（SIA 的工作项）" if item else "没有")
@@ -423,9 +416,9 @@ def _body(k, a: dict, p: project_tree.Project) -> str:
 
 
 def _deliver(k, a: dict, p: project_tree.Project, gh, repo: Path, head: str, tree: str) -> int:
-    sha = project_tree._git(repo, "commit-tree", tree, "-p", head, stdin=f"{_title(a)}\n").strip()
+    sha = project_tree.git(repo, "commit-tree", tree, "-p", head, stdin=f"{_title(a)}\n").strip()
     branch = f"{projects.BRANCH_PREFIX}{a['id']}"
-    project_tree._push(gh, repo, sha, f"refs/heads/{branch}", force=True)
+    project_tree.push(gh, repo, sha, f"refs/heads/{branch}", force=True)
     number = gh.find_pr(branch)
     body = _body(k, a, p)
     if number is None or (gh.get_pr(number) or {}).get("state") != "open":
@@ -460,8 +453,7 @@ def _fill(impl: Path, src: Path) -> None:
 
 
 def _copy_regular(src, dst) -> None:
-    from kernel import review_copy
-    review_copy._copy_regular(src, dst)  # 管道、套接字之类跳过
+    review_copy.copy_regular(src, dst)  # 管道、套接字之类跳过
 
 
 def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | None = None,
@@ -469,17 +461,16 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
     """交回动手方：新现场的实现区先放成新的起点（new_base）、记作基线，再换成要交回的内容——
     content_tree（合出来的树，可能带冲突标记）或 content_dir（动手方交出的实现区原样，连同 node_modules 之类）。
     干活一段从头再走；审查副本里是这次 Run 相对新起点的全部改动。"""
-    from kernel import review_copy
-    p = project_tree._project(a)
-    repo = project_tree._mirror(k, p)
+    p = project_tree.project(a)
+    repo = project_tree.mirror(k, p)
     rounds = a.get("merge_rounds", 0) + 1
     ws = Path(a["workspace"]).parent / f"{a['id']}-merge{rounds}"
     b = {key: v for key, v in a.items() if key not in ("op_memo", "merged")}
     b["project"] = {key: v for key, v in a["project"].items() if key != "candidate_tree"} | {"base_commit": new_base}
     b.update(merge_rounds=rounds, phase="work", workspace=str(ws), history=[], merge_note=note)
     shutil.rmtree(ws, ignore_errors=True)  # 上一回交回到一半死掉留下的：连同它的基线，从头再来
-    shutil.rmtree(review_copy._baseline_dir(k, b), ignore_errors=True)
-    project_tree.export(repo, project_tree._tree_of(repo, new_base), ws / "impl")
+    shutil.rmtree(review_copy.baseline_dir(k, b), ignore_errors=True)
+    project_tree.export(repo, project_tree.tree_of(repo, new_base), ws / "impl")
     (ws / "review").mkdir(parents=True)
     line_packages.put_line(k, b, ws)
     review_copy.ensure_workspace(k, b)
@@ -505,7 +496,7 @@ def _rejected(k, a: dict, why: str) -> str:
     pr = (a.get("project") or {}).get("pr")
     if pr and not a["project"].get("merged"):
         try:
-            project_tree.channel(k, project_tree._project(a)).close_pr(pr, f"没有合并：{why}。")
+            project_tree.channel(k, project_tree.project(a)).close_pr(pr, f"没有合并：{why}。")
         except ConfigError as e:
             k.record.event("project_pr_failed", a["id"], error=brief(str(e), 300))
     k.record.event("project_candidate_rejected", a["id"], project=a["project"]["name"], reason=brief(why, 500))
@@ -516,7 +507,7 @@ def _parked(k, a: dict, ending: runs.Paused) -> None:
     """runs.Paused.for_github 是连不上 GitHub、交付没成：派活进程等 GitHub
     又答话了自己接着做，交付本来就能重做（ADR-0033）。runs.Paused.stopped 的等人。"""
     if ending.reason == runs.STOPPED_REASON:
-        k._clear_stop()  # 叫停处理完了（并行时由派活的进程清，这里不动）
+        k.clear_stop()  # 叫停处理完了（并行时由派活的进程清，这里不动）
 
 
 LINE = landing.Line(kind=projects.KIND, prepare=prepare, advance=advance, rejected=_rejected, claims=claims,

@@ -31,7 +31,7 @@ MONEY_REASON = ("到了每次尝试的花费上限（兜底用的，内核配置
 
 
 def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
-    k._clear_stop()  # 之前没人接的叫停不作用于这一次
+    k.clear_stop()  # 之前没人接的叫停不作用于这一次
     review_copy.ensure_workspace(k, a)  # 记下实现区的基线（审查副本与"完成"核对都以它为起点）
     k.catch_stop_signals()
     k.runs.enter_running(a)  # 从这里起由这个进程推进
@@ -83,7 +83,7 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
 
 def next_step(k, a: dict, cfg: limits.KernelConfig, time_left) -> dict | Ending:
     """How the segment ends before its next step, or that step: {"kernel": op} or {"next": call}."""
-    if k._stop_requested():
+    if k.stop_requested():
         return runs.Paused.stopped()
     if a.get("survivors_left"):
         return runs.Finished.failed(a["survivors_left"])
@@ -125,7 +125,7 @@ def next_step(k, a: dict, cfg: limits.KernelConfig, time_left) -> dict | Ending:
 def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, money_left) -> Decimal | Ending:
     """The budget this call may spend, or how the segment ends instead of making it."""
     budget = _reserve(k, a, money_left)
-    if budget <= 0 and k._stop_requested():
+    if budget <= 0 and k.stop_requested():
         return runs.Paused.stopped()
     if budget <= 0:
         return runs.Paused.limit_reached(MONEY_REASON)

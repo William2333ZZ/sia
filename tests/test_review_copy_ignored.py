@@ -95,7 +95,7 @@ class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, True)
         mirror = root / "mirror.git"
         mirror.mkdir()
-        project_tree._git(mirror, "init", "-q", "--bare")
+        project_tree.git(mirror, "init", "-q", "--bare")
         impl = root / "ws" / "impl"
         (root / "ws" / "review").mkdir(parents=True)
         for name, data in {"tools/a.py": "x = 1\n", "kept.log": "t\n", "README.md": "hi\n", "d/one.txt": "1\n",

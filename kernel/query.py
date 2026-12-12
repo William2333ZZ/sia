@@ -17,8 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass as _dataclass
 from pathlib import Path as _Path
 
-from kernel import versions as _versions
-from kernel.records import brief as _brief
+from kernel import (agents as _agents, decision as _decision, limits as _limits, plan_usage as _plan, runs as _runs,
+                    versions as _versions)
+from kernel.records import ROLE_PLAIN as _ROLE, STATUS_PLAIN as _STATUS, brief as _brief, phase_plain as _phase
 
 
 @_dataclass(frozen=True)
@@ -126,8 +127,6 @@ class Progress:
 def progress(home) -> Progress:
     """SIA 现在做到哪了：每次 Run 走到哪一站、开工和结束时间、等决定方的事、Line 的容量和占用、两家套餐用量。"""
     import json as _json
-    from kernel import agents as _agents, decision as _decision, limits as _limits, plan_usage as _plan, runs as _runs
-    from kernel.records import ROLE_PLAIN as _ROLE, STATUS_PLAIN as _STATUS, phase_plain as _phase
 
     kernel_dir = _Path(home) / "kernel"
     attempts = []

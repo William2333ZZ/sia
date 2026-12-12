@@ -13,7 +13,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from kernel import config, filelock
+from kernel import config, filelock, versions
 from kernel.records import now
 
 
@@ -28,21 +28,21 @@ NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 LINE_MAX_BYTES = 5 * 1024 * 1024
 
 
-def _lines(k) -> Path:
+def lines(k) -> Path:
     return k.kernel_dir / "lines"
 
 
 def line_current(k, name: str) -> int | None:
     """这条 Line 现在用第几份；没装是 None。"""
     try:
-        n = int((_lines(k) / name / "current").read_text())
+        n = int((lines(k) / name / "current").read_text())
     except (OSError, ValueError):
         return None
     return n if line_files(k, name, n).is_dir() else None
 
 
 def line_files(k, name: str, n: int) -> Path:
-    return _lines(k) / name / str(n) / "line"
+    return lines(k) / name / str(n) / "line"
 
 
 def _digest(root: Path) -> tuple[str, int]:
@@ -59,7 +59,6 @@ def _digest(root: Path) -> tuple[str, int]:
 def read_package(source: str, dest: Path) -> tuple[str, str]:
     """Copy the package's line/ to dest/line as installing would and read it: (its Line name, its digest).
     config.Unchanged says, in plain words, why it can't be installed."""
-    from kernel import versions
     src = Path(source) / "line"
     if src.is_symlink() or not src.is_dir():
         raise config.Unchanged(f"{source} 里没有 line/ 这个目录")
@@ -82,8 +81,8 @@ def read_package(source: str, dest: Path) -> tuple[str, str]:
 def line_copy(k, name: str, digest: str) -> tuple[int, bool]:
     """(the number of the installed copy of Line `name` with this digest, True); none has it: (the number installing
     it would get, False). Numbers are never reused."""
-    home = _lines(k) / name
-    have = {n: json.loads((home / str(n) / "meta.json").read_text())["digest"] for n in _line_numbers(home)} \
+    home = lines(k) / name
+    have = {n: json.loads((home / str(n) / "meta.json").read_text())["digest"] for n in line_numbers(home)} \
         if home.is_dir() else {}
     n = next((i for i in sorted(have, reverse=True) if have[i] == digest), None)
     return (n, True) if n is not None else (max(have, default=0) + 1, False)
@@ -91,7 +90,7 @@ def line_copy(k, name: str, digest: str) -> tuple[int, bool]:
 
 def install_line(k, source: str) -> tuple[bool, str]:
     """决定方的 `sia line install <目录>`。"""
-    root = _lines(k)
+    root = lines(k)
     root.mkdir(parents=True, exist_ok=True)
     with filelock.hold(root / ".lock"), tempfile.TemporaryDirectory(prefix=".new-", dir=root) as tmp:
         new = Path(tmp) / "one"
@@ -113,7 +112,7 @@ def install_line(k, source: str) -> tuple[bool, str]:
     return True, f"装好了：Line {name} 第 {n} 份。走这条 Line 的项目之后开工的 Run 用它（让一个项目走它：`sia project line <项目名> {name}`）。"
 
 
-def _line_numbers(home: Path) -> list[int]:
+def line_numbers(home: Path) -> list[int]:
     return sorted(int(x.name) for x in home.iterdir() if x.name.isdigit())
 
 
@@ -122,19 +121,19 @@ def line_back(k, name: str) -> tuple[bool, str]:
     n = line_current(k, name) if NAME_RE.fullmatch(name or "") else None
     if n is None:
         return False, f"没有改：没装过叫 {name} 的 Line。"
-    with filelock.hold(_lines(k) / ".lock"):
-        before = [x for x in _line_numbers(_lines(k) / name) if x < n]
+    with filelock.hold(lines(k) / ".lock"):
+        before = [x for x in line_numbers(lines(k) / name) if x < n]
         if not before:
             return False, f"没有改：Line {name} 前面没有更早的一份了。"
-        filelock.replace_text(_lines(k) / name / "current", str(before[-1]))
+        filelock.replace_text(lines(k) / name / "current", str(before[-1]))
     k.record.event("line_back", None, line=name, was=n, number=before[-1])
     return True, f"Line {name} 回到第 {before[-1]} 份，之后开工的项目 Run 用它。"
 
 
 def line_restore(k, name: str, n: int | None) -> None:
     """Put Line `name` back on copy n (None: as before it was installed) after a change that did not go through."""
-    with filelock.hold(_lines(k) / ".lock"):
-        f = _lines(k) / name / "current"
+    with filelock.hold(lines(k) / ".lock"):
+        f = lines(k) / name / "current"
         if n is None:
             f.unlink(missing_ok=True)
         else:

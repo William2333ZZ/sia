@@ -1,0 +1,92 @@
+"""Dispatching Orders (protected Kernel): what both serve loops decide alike, and the serial serve loop.
+
+`sia serve` runs one of two loops. With `parallel_attempts` above 1 it is the pool in kernel/parallel.py (worker
+processes, seats, dispatch gates, the keeper); otherwise it is `serve` here: one Run at a time in this process,
+stopping when nothing is left to do or on a failure streak. The two loops write different events and reports, so
+they stay two; what they decide alike is here and used by both:
+
+- `doing`: the Runs that hold their Order, so an Order never gets a second unfinished Run;
+- `begin`: an Order becomes a new Run;
+- `settle`: after a Run is driven, its Order is closed or marked failed (`order_queue.settle_item`).
+"""
+
+from __future__ import annotations
+
+from kernel import desks, gates, landing, order_queue, project_queues, runs, workflow_host
+from kernel.limits import ConfigError
+
+
+def doing(k, live=()) -> list[dict]:
+    """The Runs that hold their Order: not finished yet (waiting, paused, landing), or `live` in this dispatcher."""
+    return [a for a in k.runs.all() if runs.unfinished(a) or a["id"] in live]
+
+
+def begin(k, cfg, item: dict) -> dict:
+    """The Order `item` becomes a new Run (landing.start), its pick recorded."""
+    picked = desks.of_run(k, {"order": item} if "desk" in item else {})
+    k.record.event("work_picked", None, **picked.ref(item["number"]))
+    return landing.start(k, f"{picked.show(item['number'])} {item['title']}", cfg, item)
+
+
+def settle(k, a: dict, text: str) -> str:
+    """After the Run `a` is driven: the Order it was for is closed or marked failed, read from the Run as saved now.
+    `text` is the Run's report; returns what to add to it."""
+    return order_queue.settle_item(k, k.runs.get(a["id"]), text) if desks.where(a) else ""
+
+
+def serve(k) -> tuple[int, str]:
+    """The serial serve loop: the next Order, driven to its end in this process, then the next, until none is left."""
+    try:
+        cfg, adapter = k.config.startable(k)
+        desk, dm = desks.sia(k), workflow_host.decision_maker(k)
+        _ = desk.gh  # 配置写错了在这里就拒绝
+        k.lock()
+    except (ConfigError, runs.Refused) as e:
+        k.record.event("start_refused", None, request="持续运行", reason=str(e))
+        return runs.EXIT_REFUSED, str(e)
+    done, failed = [], []
+    k.record.event("serve_started", None)
+    while True:
+        others = desks.own_queues(k)
+        desks.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作，补成为止（ADR-0021）；项目的在 look 里补
+        try:
+            k.preflight(cfg)
+        except runs.Refused as e:
+            return runs.EXIT_REFUSED, str(e)
+        try:
+            taken = {d.name: desks.on(d, doing(k)) for d in others}
+            item = order_queue.take_next(desk) or next(
+                (x for d in others if (x := project_queues.look(d, taken[d.name])[0]) is not None), None)
+        except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）
+            so_far = ([("这一轮完成：" + order_queue.names(done))] if done else []) + \
+                     ([("这一轮没做成：" + order_queue.names(failed))] if failed else [])
+            return runs.EXIT_PAUSED, "\n".join([order_queue.github_down(k, e), *so_far])
+        if item is None:
+            break
+        code, text = landing.drive(k, begin(k, cfg, item), cfg, adapter)
+        a = k.runs.all()[-1]
+        text += order_queue.settle_item(k, a, text)
+        if runs.is_succeeded(a):
+            done.append(desks.where(a))
+        elif runs.is_failed(a):
+            failed.append(desks.where(a))
+            # 连续没做成（ADR-0021）：不再接着派，等决定方 `sia unpause`。Only the failures gates count here, so
+            # the picking gate is left out.
+            closed = {p: g for p, g in gates.paused(k, cfg, None).items() if g.kind == "failures"}
+            if closed:
+                gates.announce(k, closed)
+                why = "\n".join(gates.text(g) for g in closed.values())
+                dm.report(why)
+                k.record.event("dispatch_paused", None, program=next(iter(closed)), gate="failures")
+                return runs.EXIT_PAUSED, text + "\n\n" + why
+        else:
+            return code, text
+    lines = ["没有可做的已批准工作了。SIA 停下，等待决定方批准新的工作（`sia approve <编号>`）。"]
+    if done:
+        lines.append("这一轮完成：" + order_queue.names(done))
+    if failed:
+        lines.append("这一轮没做成：" + order_queue.names(failed))
+    report = "\n".join(lines)
+    dm.report(report)
+    k.record.event("idle", None, **order_queue.settled(done, failed))
+    return runs.EXIT_OK, report

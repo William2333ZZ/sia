@@ -337,7 +337,7 @@ class LockedCodeThatLeansOnOpenedCode(unittest.TestCase):
         sources = [p for d in ("kernel", "guard") for p in sorted((REPO / d).glob("*.py"))] + [REPO / "bin/sia", REPO / "bin/test"]
         for path in sources:
             rel = path.relative_to(REPO).as_posix()
-            if not kernel_line.verdict(rel, True, rules) or kernel_line._any(rules.pinned, rel):
+            if not kernel_line.verdict(rel, True, rules) or kernel_line.matches_any(rules.pinned, rel):
                 continue
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 names = []

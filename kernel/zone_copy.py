@@ -12,6 +12,8 @@ import shutil
 import stat
 from pathlib import Path
 
+from kernel import kernel_line
+
 MAX_DEPTH = 100  # 目录套多少层；再深，路径长得内核自己也打不开了
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
@@ -52,7 +54,6 @@ def _opened(path, shown: str, parent: int | None = None, flags: int = _DIR) -> i
 
 
 def _failed(rel: str, e: OSError) -> CopyFailed:
-    from kernel import kernel_line
     return CopyFailed(f"{kernel_line.show(rel)} 复制不了（{e.strerror or e}）")
 
 

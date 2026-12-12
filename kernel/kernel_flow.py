@@ -26,8 +26,9 @@ import time
 from contextlib import ExitStack
 from pathlib import Path
 
-from kernel import (core_review, filelock, kernel_approval, kernel_box, kernel_checks, kernel_gate, kernel_line,
-                    kernel_pr, kernel_summary, kernels, landing, launcher, runs, sandbox_run, step, zone_copy)
+from kernel import (agents, candidate_checks, core_review, filelock, gates, kernel_approval, kernel_box, kernel_checks,
+                    kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check,
+                    review_copy, runs, sandbox_run, step, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -52,7 +53,7 @@ def prepare(k, a: dict, cfg) -> None:
     a.update(kind=KIND, kernel_line={"approver": st.approver})
     closed = kernel_gate.gate_state(k)["closed"]
     if closed:
-        a["kernel_refused"] = kernel_gate._closed_text(closed)
+        a["kernel_refused"] = kernel_gate.closed_text(closed)
         return
     base = kernels.current(k)
     root = kernels.path_of(k, base)
@@ -118,8 +119,8 @@ def _rejected(k, a: dict, why: str) -> str:
     line = a.setdefault("kernel_line", {})
     line["rejected"] = brief(why, 500)  # 下一轮选活从 Run 记录里读它（kernel/picking.py），不翻整份交付记录；settle 收尾时一起存
     kernel_approval.withdraw(kernel_gate.state_dir(k), a["id"])
-    kernel_pr._close_pr(k, a, why)
-    kernel_box._remove(kernel_gate._candidate(k, a).parent)
+    kernel_pr.close_pr(k, a, why)
+    kernel_box.remove(kernel_gate.candidate(k, a).parent)
     k.record.event("kernel_candidate_rejected", a["id"], reason=line["rejected"], kernel=line.get("base"))
     return f"{why.rstrip('。')}。所以没有换 Kernel，正在运行的仍是 {kernels.current(k)}。"
 
@@ -137,25 +138,25 @@ def _stage(k, a: dict, base: Path, unseen=lambda tree: "") -> Path:
     缓存（__pycache__、*.pyc，ownership.NOISE）不带：植入的字节码进不了候选。
     管道、套接字、设备不拷（读管道会一直卡住）：有就抛 Unstageable，这次 Run 拒掉。
     unseen(冻结的这一份)：哪里没经过把关方审查，没有是空串；有就抛 Unreviewed（#600）。拒掉的不留下。"""
-    impl, dest = Path(a["workspace"]) / "impl", kernel_gate._candidate(k, a)
-    kernel_box._remove(dest.parent)
+    impl, dest = Path(a["workspace"]) / "impl", kernel_gate.candidate(k, a)
+    kernel_box.remove(dest.parent)
     try:
         found = zone_copy.copy_tree(impl, dest, skip=kernel_line.ownership.is_noise)
     except zone_copy.CopyFailed as e:
-        kernel_box._remove(dest.parent)
+        kernel_box.remove(dest.parent)
         raise Unstageable(str(e)) from None
     special = sorted(rel for rel, what in found.items() if what == "odd")
     if special:
-        kernel_box._remove(dest.parent)
+        kernel_box.remove(dest.parent)
         raise Unstageable("、".join(kernel_line.show(rel) for rel in special[:5]))
     why = unseen(dest)
     if why:
-        kernel_box._remove(dest.parent)
+        kernel_box.remove(dest.parent)
         raise Unreviewed(why.rstrip("。"))
     for rel in kernel_line.files(dest):
         if rel.startswith(STAGE_DROP) and not rel.endswith("/") and not (base / rel).exists():
             (dest / rel).unlink()
-    kernel_box._read_only(dest)
+    kernel_box.read_only(dest)
     return dest
 
 
@@ -164,8 +165,7 @@ MAX_SUMMARY_CHARS = 60_000  # GitHub 的 PR 正文上限是 65536 字，留一�
 
 def _verify(k, a: dict, cfg) -> landing.Outcome | None:
     """冻结、把关、交到“等批准”。不运行候选的任何代码。返回 None 表示已经进了 kernel_waiting，接着往下走。"""
-    from kernel import review_copy
-    line, st = a["kernel_line"], kernel_gate._settings(k)
+    line, st = a["kernel_line"], kernel_gate.settings_in_force(k)
     base = kernels.path_of(k, line["base"])
     if base is None:
         return landing.Rejected(f"这次 Run 开工时的那份 Kernel（{line['base']}）已经不在 Kernel 存储里")
@@ -176,11 +176,11 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
     except Unreviewed as e:
         return landing.Rejected(str(e))
     if kernel_approval.fingerprint(cand) == kernel_approval.fingerprint(base):
-        kernel_box._remove(cand.parent)
+        kernel_box.remove(cand.parent)
         k.record.event("no_candidate", a["id"], kernel=line["base"])
         return landing.Done(runs.Finished.succeeded(a["reason"]),
                             f"\n实现区和正在运行的 Kernel 相比没有任何改动，所以没有候选；Kernel 仍是 {line['base']}。")
-    problems = kernel_gate._gate(k, base, cand)
+    problems = kernel_gate.gate(k, base, cand)
     if problems:
         shown = "；".join(problems[:8]) + (f"；……还有 {len(problems) - 8} 条" if len(problems) > 8 else "")
         return landing.Rejected(f"Kernel Line 的静态把关没过：{shown}")
@@ -191,9 +191,9 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
         return landing.Rejected(f"这个候选和被看护程序退回过的 {was.get('kernel')} 一模一样（指纹 {fp[:12]}），"
                                 "被退回过的指纹不再换上")
     k.record.event("kernel_gate_passed", a["id"], fingerprint=fp[:12])
-    line["beyond"] = [list(x) for x in kernel_gate._beyond_open(k, base, cand)] if st.scope == "all" else []
+    line["beyond"] = [list(x) for x in kernel_gate.beyond_open(k, base, cand)] if st.scope == "all" else []
     evidence = {"gate": True, "guard": kernel_approval.guard_in_place(k.kernel_dir, base=line["base"])}
-    core = kernel_gate._core_files(k, base, cand)
+    core = kernel_gate.core_files(k, base, cand)
     review = None
     if core:  # 核心档：交给批准人之前多过一道核心复审。没过、等另一家，都在这里收尾。
         review = _core_review(k, a, cfg, st, base, cand, fp, core)
@@ -201,7 +201,7 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
             return review
         evidence["core_review"] = True
         line["tier"] = "core"
-    claim = kernel_checks._read_note(Path(a["workspace"]), "review/change-note.md")
+    claim = kernel_checks.read_note(Path(a["workspace"]), "review/change-note.md")
     summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
                                    later=kernel_checks.AFTER_APPROVAL, partial=st.suite_names, core=review, scope_all=st.scope == "all")
     if len(summary) > MAX_SUMMARY_CHARS:
@@ -215,7 +215,7 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
     k.runs.save(a)
     k.record.event("kernel_candidate_submitted", a["id"], fingerprint=fp[:12], approver=st.approver, evidence=evidence)
     try:
-        kernel_pr._open_pr(k, a, st, base, cand, summary)
+        kernel_pr.open_pr(k, a, st, base, cand, summary)
     except ConfigError as e:
         k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))
         # GitHub did not answer. Opening and merging the PR can both be redone, and the dispatcher carries the Run on
@@ -237,7 +237,6 @@ def _bound(a: dict) -> str:
 
 def _other_family(team, a: dict) -> tuple[str | None, str]:
     """复审用哪个程序：和这次 Run 的动手方、把关方都不是同一家。返回（程序名, 没有时的原因 "same" / "none"）。"""
-    from kernel import agents
     family = agents.INSTANCE_PROGRAM
     pair = a.get("programs") or {r: team.slots[0][r] for r in agents.ROLES}
     used = {family.get(p, p) for p in pair.values()}
@@ -265,17 +264,17 @@ def _pinned_in_box(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path,
     try:
         rows = {}
         for sub, src in (("old", base), ("new", cand)):
-            kernel_box._copy(src, box / sub)
+            kernel_box.copy(src, box / sub)
             log = logs / f"{len(list(logs.glob('*.out'))) + 1:03d}-core-pinned-{sub}.out"
             command = kernel_box.box_command(k.home, box, [sys.executable, "bin/test", "--json", str(box / f"{sub}.json"), *names])
-            kind, _, left = kernel_box._run(k, command, box / sub, log, float(st.checks_timeout_seconds), time_left, kernel_box.box_env(box))
+            kind, _, left = kernel_box.run(k, command, box / sub, log, float(st.checks_timeout_seconds), time_left, kernel_box.box_env(box))
             if kind in ("stopped", "time_limit"):
                 return "", "", kind
             if left:
                 return "", "现有的检查在外层沙箱里放出来的进程，清理之后还活着；这个候选不往下走", "finished"
             if kind == "timeout":
                 return "", f"现有的检查在外层沙箱里跑了 {st.checks_timeout_seconds} 秒还没跑完", "finished"
-            rows[sub] = kernel_checks._rows(box, f"{sub}.json")
+            rows[sub] = kernel_checks.result_rows(box, f"{sub}.json")
         if rows["old"] is None or rows["new"] is None:
             which = "旧 Kernel" if rows["old"] is None else "候选"
             return "", f"现有的检查（{'、'.join(names)}）在{which}上没有留下结果，没法比", "finished"
@@ -292,7 +291,7 @@ def _pinned_in_box(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path,
                 + (f"另有 {cannot} 项在外层沙箱里跑不了（旧 Kernel 上也一样，多半是要起实例的），"
                    "它们留给批准之后沙箱外的全量检查。" if cannot else "")), "", "finished"
     finally:
-        kernel_box._remove(box)
+        kernel_box.remove(box)
 
 
 def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, str | None, dict]:
@@ -301,7 +300,6 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     答复只取它的最终消息——那是这个进程从智能体程序的标准输出里读到的，它目录里的任何文件都不读：
     它要是（不听提示）运行了候选的代码，那些代码能写它目录里的文件，写不了它的最终消息。调用没成功时没有答复。"""
     from decimal import Decimal
-    from kernel import agents
     program = agents.INSTANCE_PROGRAM[adapter.name]
     run_dir = k.home / "run" / a["id"]
     seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
@@ -340,7 +338,6 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     候选树里的任何文件都不参与：候选改了复审的提示或算法，审它的仍是旧的。
     没过不能在这次 Run 里翻过来：记一条“没过”，同一棵树（同一个指纹）以后直接拒。"""
     import hashlib
-    from kernel import agents, gates, login_check
     d = kernel_gate.state_dir(k)
     bound = _bound(a)
     n = (a.get("item") or {}).get("number")
@@ -367,7 +364,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     if blocked:
         return landing.Parked(runs.Paused.stopped(f"这次改动碰了核心文件，要由 {agents.plain(name)} 来做核心复审，但{blocked}。"
                                                   "Kernel 不会退回让同一家来审：等它恢复之后 `sia resume`"))
-    k._clear_stop()
+    k.clear_stop()
     k.catch_stop_signals()
     k.runs.enter_running(a)
     start, spent = time.monotonic(), a["active_seconds"]
@@ -377,7 +374,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
 
     def stop(kind: str) -> landing.Parked:
         a["active_seconds"] = spent + time.monotonic() - start
-        k._clear_stop()
+        k.clear_stop()
         if kind == "stopped":
             return landing.Parked(runs.Paused.stopped())
         return landing.Parked(runs.Paused.limit_reached(step.time_reason(cfg.limits)))
@@ -396,7 +393,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     mats = core_review.materials(base, cand, core, ticket, tests_report, trap)
     digest = hashlib.sha256("\0".join(f"{n}\0{t}" for n, t in sorted(mats.items())).encode()).hexdigest()
     ws = Path(a["workspace"]).parent / f"{a['id']}-core-review"
-    kernel_box._remove(ws)
+    kernel_box.remove(ws)
     for rel, text in mats.items():
         f = ws / "review" / "material" / rel
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -414,7 +411,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
             if ending == "ok":  # 调用成了：答成什么样就是什么样，不重来
                 break
     finally:
-        kernel_box._remove(ws)
+        kernel_box.remove(ws)
     a["active_seconds"] = spent + time.monotonic() - start
     outcome = "pass" if scored.outcome == "pass" else "fail"
     why = scored.why if scored.outcome != "malformed" else f"复审者没有给出合格的答复（{scored.why}）"
@@ -434,7 +431,7 @@ def holding(k, a: dict) -> bool:
     或者批了但看护程序不在位。checks 档下检查全过的不算等。"""
     if a.get("kind") != KIND or a.get("phase") != "kernel_waiting" or not runs.is_waiting(a):
         return False
-    line, st = a.get("kernel_line", {}), kernel_gate._settings(k)
+    line, st = a.get("kernel_line", {}), kernel_gate.settings_in_force(k)
     if kernel_gate.gate_state(k)["closed"]:
         return True  # 关着闸：批没批都不往下走，等人开
     if line.get("remote_retry_at", 0) > time.time():
@@ -461,7 +458,7 @@ def _evidence(k, line: dict) -> dict:
 
 
 def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
-    line, st = a["kernel_line"], kernel_gate._settings(k)
+    line, st = a["kernel_line"], kernel_gate.settings_in_force(k)
     d, fp = kernel_gate.state_dir(k), line["fingerprint"]
     gate = kernel_gate.gate_state(k)
     if line.get("installed") and kernels.current(k) == line["installed"]:
@@ -475,22 +472,22 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
     if line.get("installed"):
         # 换上过，之后又不是它了（看护程序退回的，或者人换走的）：这次 Run 到此为止，绝不把它再换上。
         kernel_approval.withdraw(d, a["id"])
-        kernel_box._remove(kernel_gate._candidate(k, a).parent)
+        kernel_box.remove(kernel_gate.candidate(k, a).parent)
         k.record.event("kernel_not_reinstalled", a["id"], kernel=line["installed"], current=kernels.current(k))
         return landing.Done(runs.Finished.failed(f"这次改动换上过（{line['installed']}），之后被退回或换走了，现在运行的是 "
                                                  f"{kernels.current(k)}。不会再自动换上它。"))
     if fp in gate["banned"]:
         return landing.Rejected(f"这个候选的指纹（{fp[:12]}）被看护程序退回过，被退回过的指纹不再换上")
     if gate["closed"]:
-        return landing.Parked(runs.Paused.waiting(kernel_gate._closed_text(gate["closed"]) + "。这个候选先放着，开闸之后再看"))
-    cand = kernel_gate._candidate(k, a)
+        return landing.Parked(runs.Paused.waiting(kernel_gate.closed_text(gate["closed"]) + "。这个候选先放着，开闸之后再看"))
+    cand = kernel_gate.candidate(k, a)
     if not cand.is_dir():
         return landing.Rejected("存着的候选不见了（被撤掉或删掉了；事件记录里的 kernel_candidate_withdrawn 会写原因），批准作废")
     if kernel_approval.fingerprint(cand) != fp:
         return landing.Rejected("存着的候选和交去等批准时的指纹对不上（被动过），批准作废")
     base_now = kernels.path_of(k, line["base"])
     # 是不是核心档，在这里从两棵树重新算，不看交上去时记的那个字：核心档的批准只有在这棵树有一条复审通过的记录时才算数。
-    is_core = bool(kernel_gate._core_files(k, base_now, cand)) if base_now is not None else True
+    is_core = bool(kernel_gate.core_files(k, base_now, cand)) if base_now is not None else True
     verdict = kernel_approval.decide(d, a["id"], fp, st.approver, _evidence(k, line), core=is_core, bound=_bound(a))
     if verdict.waiting:
         return landing.Parked(runs.Paused.waiting(f"候选 Kernel 已经冻结（指纹 {fp[:12]}），{verdict.note}。"
@@ -507,19 +504,19 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
     if kernels.current(k) != line["base"] or base is None:
         return landing.Rejected(f"等批准的这段时间 Kernel 换过了（{line['base']} → {kernels.current(k)}），"
                                 "候选是照旧的那一份改的，不能直接换上；请重新做这一项")
-    problems = kernel_gate._gate(k, base, cand)  # 运行候选的代码之前再把一次关
+    problems = kernel_gate.gate(k, base, cand)  # 运行候选的代码之前再把一次关
     if problems:
         return landing.Rejected("批准之后再把一次关没过：" + "；".join(problems[:5]))
     # 批准了，才第一次运行候选的代码（在沙箱外）：三项检查全过才往下走。
-    k._clear_stop()
+    k.clear_stop()
     k.catch_stop_signals()
     k.runs.enter_running(a)
     if line.get("checked") != fp:  # 这棵树已经查过（例如合并没成、续做）就不再查一遍
         start = time.monotonic()
         # 检查花的时间不算进每次 Run 的时长上限（那是管智能体的）：每一项检查自己有 checks_timeout_seconds 管着
-        kind, failure, found = kernel_checks._checks(k, a, base, cand, st, lambda: float("inf"))
+        kind, failure, found = kernel_checks.checks(k, a, base, cand, st, lambda: float("inf"))
         line["checks_seconds"] = round(time.monotonic() - start, 1)
-        k._clear_stop()
+        k.clear_stop()
         if kind == "stopped":
             return landing.Parked(runs.Paused.stopped())
         if failure:
@@ -539,11 +536,11 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
                                 "候选是照旧的那一份改的，不能直接换上；请重新做这一项")
     base = kernels.path_of(k, current)
     if kernel_gate.gate_state(k)["closed"]:
-        return landing.Parked(runs.Paused.waiting(kernel_gate._closed_text(kernel_gate.gate_state(k)["closed"]) + "。这个候选先放着，开闸之后再看"))
+        return landing.Parked(runs.Paused.waiting(kernel_gate.closed_text(kernel_gate.gate_state(k)["closed"]) + "。这个候选先放着，开闸之后再看"))
     # 检查跑完了（候选的代码在沙箱外运行过）：冻结的那份再算一遍指纹，必须还是批准的那个。
     if kernel_approval.fingerprint(cand) != fp:
         return landing.Rejected("跑完检查之后，冻结的候选和批准的指纹对不上了（被动过），不换")
-    problems = kernel_gate._gate(k, base, cand)  # 再把一次关：用此刻正在运行的那份的名单
+    problems = kernel_gate.gate(k, base, cand)  # 再把一次关：用此刻正在运行的那份的名单
     if problems:
         return landing.Rejected("换上之前再把一次关没过：" + "；".join(problems[:5]))
     if kernels.format_of(base) != kernels.format_of(cand):
@@ -559,14 +556,14 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
         return "" if got == fp else f"存进 Kernel 存储的 {kid} 和批准的指纹对不上（批准的是 {fp[:12]}，这一份是 {got[:12]}）"
 
     try:
-        kernels.install_tree(k, kid, lambda tmp: kernel_box._copy(cand, tmp),
+        kernels.install_tree(k, kid, lambda tmp: kernel_box.copy(cand, tmp),
                               {"ref": f"{st.branch_prefix}{a['id']}", "fingerprint": fp, "from": current,
                                "repo": state.get("repo"), "approved_by": verdict.by}, verify=matches)
     except kernels.SwitchRefused as e:
         return landing.Rejected(f"{e}，不换")
     stored = kernels.path_of(k, kid)
     try:
-        kernel_pr._merge_pr(k, a, st, base, stored, verdict.note)
+        kernel_pr.merge_pr(k, a, st, base, stored, verdict.note)
     except ConfigError as e:
         k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))
         # Redoable like opening the PR: the dispatcher carries it on with the same approval (ADR-0033).
@@ -594,16 +591,15 @@ REMOTE_RETRY_SECONDS = 600
 def _remote_gate(k, a: dict, cand: Path) -> landing.Rejected | landing.Parked | None:
     """必跑的远程检查（ADR-0030）：过了（或没配）给 None，接着往下走；否则给这次 Run 的结局。
     没验证不算没过：批准照旧留着，过一会儿派活循环自己再试。"""
-    from kernel import candidate_checks as cc
     line = a["kernel_line"]
     if line.get("merged"):
         return None  # 已经合并了，只差换上：再查也拦不住什么
-    far = cc.run_required(k, a, cc.KERNEL_LINE, cand)
-    if far.kind == cc.FAILED:
-        return landing.Rejected(f"远程检查 {far.name} 没过：{far.why}。程序最后的输出：\n{cc.quoted(far.log[-900:])}")
+    far = candidate_checks.run_required(k, a, candidate_checks.KERNEL_LINE, cand)
+    if far.kind == candidate_checks.FAILED:
+        return landing.Rejected(f"远程检查 {far.name} 没过：{far.why}。程序最后的输出：\n{candidate_checks.quoted(far.log[-900:])}")
     if far.kind == "stopped":
         return landing.Parked(runs.Paused.stopped())
-    if far.kind == cc.UNVERIFIED:
+    if far.kind == candidate_checks.UNVERIFIED:
         line["remote_retry_at"] = time.time() + REMOTE_RETRY_SECONDS
         return landing.Parked(runs.Paused.waiting(f"候选 Kernel 已经批准，但没验证：远程检查 {far.name} 没有得出结果——{far.why}。"
                                                   "没有合并，批准照旧算数；过一会儿会自己再试"))
@@ -632,7 +628,7 @@ def _was_current(k, kid: str) -> bool:
 def _installed(k, a: dict) -> landing.Done:
     line = a["kernel_line"]
     kernel_approval.withdraw(kernel_gate.state_dir(k), a["id"])
-    kernel_box._remove(kernel_gate._candidate(k, a).parent)
+    kernel_box.remove(kernel_gate.candidate(k, a).parent)
     beyond = a.get("kernel_line", {}).get("beyond") or []
     if beyond:  # 全范围才收的改动换上了：单记一条，控制台和决定方事后看得见
         k.record.event("kernel_all_scope_installed", a["id"], kernel=a["kernel_line"].get("installed"),
@@ -665,15 +661,15 @@ def catch_up(k, dm) -> None:
             why = {"abandoned": "这次 Run 被放弃了", "failed": "这次 Run 已经失败收场",
                    "succeeded": "这次 Run 已经结束"}.get(a["status"], "这次 Run 已经结束")
             kernel_approval.withdraw(d, p["run"])
-            kernel_pr._close_pr(k, a, why)
-            kernel_box._remove(kernel_gate._candidate(k, a).parent)
+            kernel_pr.close_pr(k, a, why)
+            kernel_box.remove(kernel_gate.candidate(k, a).parent)
             k.record.event("kernel_candidate_withdrawn", p["run"], reason=why, status=a["status"], phase=a.get("phase"),
                            fingerprint=str(p.get("fingerprint") or "")[:12])
         g = kernel_gate.gate_state(k)
         if g["closed"] and not g["reported"]:
-            dm.report(kernel_gate._closed_text(g["closed"]) + "。")
+            dm.report(kernel_gate.closed_text(g["closed"]) + "。")
             g["reported"] = True
-            kernel_gate._gate_write(k, g)
+            kernel_gate.gate_write(k, g)
             k.record.event("kernel_line_close_reported", None, kernel=g["closed"].get("kernel"),
                            fingerprint=(g["closed"].get("fingerprint") or "")[:12])
         alert, seen_file = k.kernel_dir / "guard" / "ALERT.md", d / "alerts-seen"
@@ -702,7 +698,7 @@ def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) ->
     if cmd == "kernel-pending":
         waiting = kernel_approval.pending(d)
         closed = kernel_gate.gate_state(k)["closed"]
-        head = [kernel_gate._closed_text(closed) + "。", ""] if closed else []
+        head = [kernel_gate.closed_text(closed) + "。", ""] if closed else []
         if not waiting:
             return 0, "\n".join(head + ["没有等批准的 Kernel 改动。"])
         parts = head + [f"有 {len(waiting)} 个 Kernel 改动在等批准："]

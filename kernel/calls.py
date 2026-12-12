@@ -15,7 +15,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, filelock, launcher, limits, plan_usage, runs, sandbox_run
+from kernel import agents, filelock, launcher, limits, plan_usage, runs, sandbox_run, versions
 from kernel.records import brief
 
 
@@ -58,7 +58,7 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
                ) -> tuple[str, agents.CallOutcome, float, Path]:
     if not isinstance(team, agents.Team):
         team = agents.Team.single(team)
-    k._programs(a, team)
+    k.programs(a, team)
     try:
         adapter = team.adapter_for(a, role)
     except limits.ConfigError as e:
@@ -122,7 +122,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     """运行一次分诊 Agent（ADR-0022）：返回（它写的 answer.md | None, 决定规则原文, 出错原因）。
     材料由内核递进去（角色说明、决定规则、目标取自当前运行版本；这件事的材料由调用方给），
     它只能写这个材料目录；用量和花费记在这次 Run 上。"""
-    from kernel import projects, triage, versions
+    from kernel import projects, triage
     spec = (k.config.raw().get("decision_maker") or {})
     store = versions.VersionStore(k.kernel_dir)
     current = store.current()

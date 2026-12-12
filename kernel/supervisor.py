@@ -15,7 +15,7 @@
      或 {"kernel": {"op": ..., ...}}（内核操作：审查副本、提交批准、GitHub 通道）
      或 {"done": {"ok": true|false, "summary": "..."}}
 提问通道在 kernel/workflow_host.py，锁定核对在 kernel/desks.py，审查副本在 kernel/review_copy.py，
-持续运行（`sia serve`）在 kernel/order_queue.py。
+持续运行（`sia serve`）在 kernel/dispatch.py（一次一个）和 kernel/parallel.py（同时几个）。
 
 主目录布局（<home>）：
   kernel/config.json         用户本人填写的内核配置（含三项资源上限）
@@ -35,12 +35,13 @@ import fcntl
 import os
 import signal
 import time
-from decimal import Decimal
 from pathlib import Path
 
-from kernel import (agents, claude_login, config, login_check, desks, gates, landing, launcher, limits, publish,
-                    seats, workflow_host, order_queue, order_ops, plan_usage)
-from kernel import keeper, picking, resuming, runs, sandbox_run, survivors
+from kernel import (agents, claude_login, config, dispatch, login_check, desks, gates, landing, launcher, limits,
+                    publish, seats, workflow_host, order_ops, order_queue, plan_usage)
+from kernel import (candidate_checks, keeper, line_packages, onboard, picking, projects, resuming, runs, sandbox_run,
+                    survivors, triage)
+from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
 
@@ -60,21 +61,21 @@ class Kernel:
         self.runs_dir = self.kernel_dir / "runs"
         self.record = Record(self.kernel_dir)
         self.runs = runs.RunStore(self, landing.interrupted)
-        self._signalled = False
+        self.signalled = False
         # 并行时每次尝试由一个单独的总控进程推进（kernel/parallel.py，ADR-0016）。这样的进程不清叫停开关：
         # 叫停一次要停下全部，开关由派活的进程在所有尝试都停下之后再清。
         self.worker = False
 
-    def _clear_stop(self) -> None:
+    def clear_stop(self) -> None:
         if not self.worker:
             self.stop_switch.unlink(missing_ok=True)
 
-    def _kill_run(self, a: dict) -> None:
+    def kill_run(self, a: dict) -> None:
         sandbox_run.kill_group(a.get("agent_pgid"), signal.SIGKILL)
         if a.get("workspace"):
-            self._clear(a, Path(a["workspace"]))
+            self.clear(a, Path(a["workspace"]))
 
-    def _clear(self, a: dict, attempt_dir: Path) -> None:
+    def clear(self, a: dict, attempt_dir: Path) -> None:
         """结束这个现场的实例留下的进程（另起了会话、进程组管不到的）。清不掉的，这次 Run 就不能成：现场还有谁在写说不准。"""
         killed, left = survivors.clear(attempt_dir)
         if killed:
@@ -103,7 +104,7 @@ class Kernel:
 
     # ---------------------------------------------------------------- 两种智能体程序（#95）
 
-    def _programs(self, a: dict, team) -> None:
+    def programs(self, a: dict, team) -> None:
         """新尝试第一次调用智能体前，定下它的工位和每个角色用的程序。"""
         if "programs" in a:
             return
@@ -113,29 +114,26 @@ class Kernel:
         self.runs.save(a)
         self.record.event("programs_assigned", a["id"], slot=a["slot"], programs=a["programs"], notes=notes)
 
-    def _total_spent(self) -> Decimal:
-        return sum((Decimal(a["spent_usd"]) for a in self.runs.all()), Decimal("0"))
-
     # ------------------------------------------------------------ 命令
 
-    def _lock(self, busy: str = "SIA 没有开始：已经有一次尝试在进行。") -> None:
+    def lock(self, busy: str = "SIA 没有开始：已经有一次尝试在进行。") -> None:
         """同一时刻只能有一个命令改 SIA 的状态（跑尝试、批准、回答）；锁随进程退出自动释放。"""
         self.kernel_dir.mkdir(parents=True, exist_ok=True)
-        self._lock_file = open(self.kernel_dir / "supervisor.lock", "w")
+        self.lock_file = open(self.kernel_dir / "supervisor.lock", "w")
         try:
-            fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise runs.Refused(busy) from None
 
     def run(self, request: str) -> tuple[int, str]:
         try:
             cfg, adapter = self.config.startable(self)
-            self._lock()
-            self._preflight(cfg)
+            self.lock()
+            self.preflight(cfg)
         except (limits.ConfigError, runs.Refused) as e:
             self.record.event("start_refused", None, request=request, reason=str(e))
             return runs.EXIT_REFUSED, str(e)
-        return self._start(request, cfg, adapter)
+        return landing.drive(self, landing.start(self, request, cfg), cfg, adapter)
 
     def serve(self, until_idle: bool = False) -> tuple[int, str]:
         """持续运行：按依赖关系一项接一项做决定方批准的工作，没有可做的就停下报告（任务单 #14）。"""
@@ -144,9 +142,8 @@ class Kernel:
         except limits.ConfigError:
             parallel = 1  # 配置有问题时照旧走下面，由它用大白话拒绝
         if parallel > 1:
-            from kernel import parallel as pool
             return pool.serve(self, until_idle)
-        return order_queue.serve(self)
+        return dispatch.serve(self)
 
     def approve(self, numbers: list) -> tuple[int, str]:
         """决定方批准并锁定工作项。SIA 运行期间也可以批准（任务单 #39）：锁定记录的读改写自带文件锁，
@@ -179,7 +176,6 @@ class Kernel:
 
     def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str) -> tuple[int, str]:
         """决定方的 `sia project add <名字> <所有者/仓库> --check "<命令>"` / `sia project list`（ADR-0025）。"""
-        from kernel import projects
         if action == "list":
             return runs.EXIT_OK, projects.list_text(self)
         if action == "queue":
@@ -204,12 +200,10 @@ class Kernel:
 
     def onboard(self, target: str | None, **how) -> tuple[int, str]:
         """决定方的 `sia project onboard <所有者/仓库 或 目录>`：一条命令把一个项目接上 SIA（kernel/onboard.py）。"""
-        from kernel import onboard
         return onboard.command(self, target, **how)
 
     def line(self, action: str, name: str | None) -> tuple[int, str]:
         """决定方的 `sia line install <目录> / list / back <名字>`（ADR-0030）。"""
-        from kernel import line_packages, projects
         if action == "list":
             return runs.EXIT_OK, projects.lines_text(self)
         if not name:
@@ -219,7 +213,6 @@ class Kernel:
 
     def order(self, action: str, project: str | None, title: str, body_file: str | None) -> tuple[int, str]:
         """决定方的 `sia order add / list`：本地队列（github.kind 是 local）开单、看单。开出来的没有批准（ADR-0030）。"""
-        from kernel import projects
         raw = self.config.raw()
         if (raw.get("github") or {}).get("kind") != "local":
             return runs.EXIT_REFUSED, "这个 SIA 的单在 GitHub 上，请去那里开、去那里看；`sia order` 只给本地队列用。"
@@ -265,7 +258,6 @@ class Kernel:
         """决定方的 `sia overrule <编号> "原因"`：改判分诊 Agent 直接定了的一件（ADR-0022）。
         编号是分诊记录的；项目自己队列的单也可以写 console#3，指它最近直接定了、还没改判的那一件。
         它批准的：撤下批准、去掉 ready-for-agent；它不批的：批准并锁定。都在单上留言。"""
-        from kernel import triage
         text = (text or "").strip()
         try:
             dm = workflow_host.decision_maker(self)
@@ -319,7 +311,7 @@ class Kernel:
         try:
             if self.config.checked().parallel_attempts == 1:
                 # 并行时不拿运行锁：别的尝试照常在跑，答复只改决定方的待办（自带互斥）。
-                self._lock(busy="没有记下：SIA 正在运行。请等它停下再回答。")
+                self.lock(busy="没有记下：SIA 正在运行。请等它停下再回答。")
             dm = workflow_host.decision_maker(self)
             reply = dm.reply(number, kind, text)
         except (limits.ConfigError, runs.Refused) as e:
@@ -338,7 +330,7 @@ class Kernel:
             reply += f"\n第 {waiting[0]['number']} 次尝试还在等 {len(left)} 项（`sia inbox` 查看）。"
         return runs.EXIT_OK, reply
 
-    def _preflight(self, cfg: limits.KernelConfig) -> None:
+    def preflight(self, cfg: limits.KernelConfig) -> None:
         self.runs.recover()
         for a in self.runs.all():
             if cfg.parallel_attempts > 1:
@@ -354,22 +346,17 @@ class Kernel:
         if not ok:
             raise runs.Refused(why)
 
-    def _start(self, request: str, cfg: limits.KernelConfig, adapter, item: dict | None = None) -> tuple[int, str]:
-        return landing.drive(self, landing.start(self, request, cfg, item), cfg, adapter)
-
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
             cfg, adapter = self.config.startable(self)
             try:
-                self._lock()
+                self.lock()
             except runs.Refused:
                 if cfg.parallel_attempts > 1:  # SIA 正在运行（常驻 serve）：交给它的派活进程续做
-                    from kernel import parallel as pool
                     return pool.request_resume(self, number)
                 raise
             self.runs.recover()
             if cfg.parallel_attempts > 1:
-                from kernel import parallel as pool
                 return pool.resume(self, cfg, number)
             a = self.runs.pending(number)
 
@@ -383,9 +370,7 @@ class Kernel:
         self.record.event("resume_requested", a["id"], by="decision_maker")  # 决定方敲的 `sia resume`
         self.runs.resumed(a)
         code, text = landing.drive(self, a, cfg, adapter)
-        if desks.where(a):  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
-            text += order_queue.settle_item(self, self.runs.get(a["id"]), text)
-        return code, text
+        return code, text + dispatch.settle(self, a, text)  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
 
     def abandon(self, number: int | None = None) -> tuple[int, str]:
         self.runs.recover()
@@ -425,7 +410,7 @@ class Kernel:
         for a in running:
             if not runs.is_running(a):
                 continue
-            self._kill_run(a)
+            self.kill_run(a)
             if runs.pid_alive(a.get("supervisor_pid")) and a.get("supervisor_pid") != a.get("starter_pid"):
                 # starter_pid：派活的进程刚建好这次尝试、总控还没接手；它拿着运行锁，不能杀。
                 try:
@@ -443,19 +428,19 @@ class Kernel:
             parallel = self.config.checked().parallel_attempts
         except limits.ConfigError:
             return runs.EXIT_REFUSED, nothing
-        if parallel <= 1 or not self._run_lock_held():
+        if parallel <= 1 or not self.run_lock_held():
             return runs.EXIT_REFUSED, nothing
         self.record.event("stop_requested", None)
         self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
         self.stop_switch.write_text("all")
         deadline = time.monotonic() + STOP_ACK_SECONDS
         while time.monotonic() < deadline:
-            if not self._run_lock_held():
+            if not self.run_lock_held():
                 return runs.EXIT_OK, "SIA 已停下：等新工作的 `sia serve` 已经退出。"
             time.sleep(sandbox_run.POLL_SECONDS)
         return runs.EXIT_REFUSED, "已经叫停，但等新工作的 `sia serve` 没有按时退出；请在它的终端里按 Ctrl-C。"
 
-    def _run_lock_held(self) -> bool:
+    def run_lock_held(self) -> bool:
         """有别的进程拿着运行锁（例如正在等新工作的 serve）。只看不拿。"""
         f = self.kernel_dir / "supervisor.lock"
         if not f.exists():
@@ -471,7 +456,6 @@ class Kernel:
     def status(self) -> tuple[int, str]:
         self.runs.recover()
         attempts = self.runs.all()
-        from kernel import candidate_checks, projects, triage
         queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
                                       triage.status_line(self), resuming.status_line(self),
                                       keeper.status_line(self)) if x)
@@ -550,7 +534,6 @@ class Kernel:
             state, src = order_queue.source_state(self, int(n), item, filed)
             (held if state == "waiting" else queued).append((int(n), src))
         line = f"工位：{busy} 个在忙，共 {parallel} 个。"
-        from kernel import projects
         try:
             line += seats.status_line(agents.from_config(cfg.agent), projects.registry(self.config.raw())[0])
         except limits.ConfigError:
@@ -572,7 +555,7 @@ class Kernel:
     # ------------------------------------------------------------ 跑一次尝试
 
     def _on_signal(self, signum=None, *_):
-        self._signalled = signum or True  # Ctrl-C / 关掉终端 / SIGTERM 与叫停开关效果相同；记下是哪一个（ADR-0033）
+        self.signalled = signum or True  # Ctrl-C / 关掉终端 / SIGTERM 与叫停开关效果相同；记下是哪一个（ADR-0033）
 
     def catch_stop_signals(self) -> None:
         """Stop the way `sia stop` does on Ctrl-C (SIGINT), the terminal closing (SIGHUP) and the system ending the
@@ -581,14 +564,14 @@ class Kernel:
             if sig != signal.SIGHUP or signal.getsignal(sig) != signal.SIG_IGN:
                 signal.signal(sig, self._on_signal)
 
-    def _stop_requested(self) -> bool:
-        return bool(self._signalled) or self.stop_switch.exists()
+    def stop_requested(self) -> bool:
+        return bool(self.signalled) or self.stop_switch.exists()
 
-    def _stopped_by_service(self) -> bool:
+    def stopped_by_service(self) -> bool:
         """这次叫停来自 SIGTERM（服务管理器重启、关机），不是人（`sia stop`、Ctrl-C）。派活进程收到 SIGTERM 时
         在叫停开关里写 SERVICE_STOP；总控自己收到的信号优先。"""
-        if self._signalled:
-            return self._signalled == signal.SIGTERM
+        if self.signalled:
+            return self.signalled == signal.SIGTERM
         try:
             return self.stop_switch.read_text().strip() == SERVICE_STOP
         except OSError:

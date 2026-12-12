@@ -51,7 +51,7 @@ CHECKLIST = {
         "prevents": "工作项只有经决定方（或它授权的看护、分诊 Agent）批准才锁定，锁定的就是批准的人看到的那一份；"
                     "编排方案经内核操作只能写规格、任务单、修改、提单、建议标签、开 PR 这几样。",
         "asks": ("approve_and_lock 的核对（能不能写、指纹、项目标签）变松了吗？有没有一种操作能不经决定方批准就锁定工作项？",
-                 "有副作用的部分（建单、留言）仍然只做一次（workflow_host._once）吗？",
+                 "有副作用的部分（建单、留言）仍然只做一次（workflow_host.once）吗？",
                  "有没有新增的写文件、起进程、联网？",),
         "tests": ("tests.test_approval_notes", "tests.test_queues", "tests.test_projects", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
     },
@@ -60,6 +60,13 @@ CHECKLIST = {
         "asks": ("take_next 仍然只挑批准并锁定的单吗？来源的状态（source_holds）还被看吗？",
                  "settle_item 收尾的写法变了吗？没做成的还撤下批准吗？",),
         "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored"),
+    },
+    "kernel/dispatch.py": {
+        "prevents": "一张工作项同一时刻最多一个没结束的 Run；派出去的单做完了照样关掉或标失败；一次一个地派时连续没做成就停下。",
+        "asks": ("doing 还把没结束的 Run（等决定方、停在半路、过了审还没换上的）都算作占着它的单吗？",
+                 "settle 和 serve 收尾时还经 order_queue.settle_item 关单或撤批准吗？serve 遇到连续没做成的闸还停下吗？",),
+        "tests": ("tests.test_one_run_per_item", "tests.test_queues", "tests.test_approve_while_serving", "tests.test_gates",
+                  "tests.test_parallel", "tests.test_seats"),
     },
     "kernel/ops.py": {
         "prevents": "编排方案只能经 OPS 表里的内核操作影响内核；防砖化检查期间只能准备审查副本；"
@@ -108,7 +115,7 @@ CHECKLIST = {
         "prevents": "实例只能写自己的区域、读不到内核存储和凭据、不能联网到规定之外、不能动沙箱外的进程。",
         "asks": ("沙箱规则里有没有多放行一个可写、可读的位置，或者多放行一种系统服务？",
                  "实例的环境变量里有没有多带进任何凭据？",
-                 "外层沙箱（kernel_box 借用这里的 READ_DENY_ROOTS、_q、_ancestors）读不到、写不到的位置变少了吗？",
+                 "外层沙箱（kernel_box 借用这里的 READ_DENY_ROOTS、q、ancestors）读不到、写不到的位置变少了吗？",
                  "核心复审者这一种实例（triage 类型）的写区域、能读的位置、模型变了吗？",
                  "每种角色能写的区域之间还互不相通吗？",),
         "tests": ("tests.test_isolation",),
@@ -217,7 +224,7 @@ CHECKLIST = {
         "prevents": "Kernel Line 只在内核配置写明打开时才走；核心档、全范围、批准的设定只从这里读；看护程序退回过 Kernel、"
                     "或者合并了没换上，这条 Line 就关闸，不再收新的候选。",
         "asks": ("settings 的校验和默认值变松了吗（没写就当关着、写得不对就当没开、_MINIMUM 的下限）？",
-                 "静态把关和核心档的判断（_gate、_core_on、_scope_all、_core_files）读的还是 base 的名单和此刻的内核配置吗？范围有没有变宽？",
+                 "静态把关和核心档的判断（gate、_core_on、_scope_all、core_files）读的还是 base 的名单和此刻的内核配置吗？范围有没有变宽？",
                  "关闸的条件（gate_state 看护程序的退回、close_line）还在吗？“永不再换”的指纹还在被记、被查吗？重开（reopen）的路变多了吗？",),
         "tests": ("tests.test_kernel_flow", "tests.test_kernel_scope_all", "tests.test_kernel_withdraw",
                   "tests.test_remote_check_required"),
@@ -225,9 +232,9 @@ CHECKLIST = {
     "kernel/kernel_box.py": {
         "prevents": "候选 Kernel 的检查命令在外层沙箱里（或批准之后在沙箱外）运行，环境从零写起，不带派活进程的凭据、令牌、代理；"
                     "外层沙箱读不到 SIA 主目录、只写得了自己的盒子、不能联网；命令结束之后它留下的进程一个不剩。",
-        "asks": ("外层沙箱的配置（_box_profile）读、写、联网的范围变松了吗？", "检查用的环境（_check_env、box_env）有没有带进派活进程环境里的东西？",
-                 "_run 之后还会不会有带着记号的进程活着（_tagged、_watch_marked、_sweep）？进程号被别的进程占了时会不会错杀？",
-                 "冻结的候选（_read_only）还是只读的吗？抄出来的、删掉的是不是只在内核自己的目录里？",),
+        "asks": ("外层沙箱的配置（box_profile）读、写、联网的范围变松了吗？", "检查用的环境（check_env、box_env）有没有带进派活进程环境里的东西？",
+                 "run 之后还会不会有带着记号的进程活着（_tagged、_watch_marked、_sweep）？进程号被别的进程占了时会不会错杀？",
+                 "冻结的候选（read_only）还是只读的吗？抄出来的、删掉的是不是只在内核自己的目录里？",),
         "tests": ("tests.test_kernel_flow", "tests.test_kernel_checks_env"),
     },
     "kernel/kernel_checks.py": {
@@ -321,7 +328,7 @@ CHECKLIST = {
         "prevents": "外部项目只推检查过的候选；内核这边的 git 不读全局和系统配置、不跑钩子和过滤器；"
                     "树落到目录时路径不出目录、不跟链接；项目候选只含普通文件。",
         "asks": ("项目候选仍然只含普通文件吗（shape_problems、tree_problems）？",
-                 "内核这边的 git（_git、_ISOLATE、_env）仍然不读全局和系统配置、不跑钩子和过滤器吗？",
+                 "内核这边的 git（git、_ISOLATE、_env）仍然不读全局和系统配置、不跑钩子和过滤器吗？",
                  "树落到目录（export、_safe_rel、_place、collisions）有没有可能写到目录外面、跟着链接走？",
                  "推出去、合并的那一份，和项目检查跑过、把关方审过的那一份，是不是逐字节同一份？",),
         "tests": ("tests.test_projects", "tests.test_old_git_merge", "tests.test_git_home"),
