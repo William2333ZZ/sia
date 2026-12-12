@@ -494,7 +494,9 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
                                                   f"看摘要：`sia kernel-pending`；批：`sia approve-kernel {a['id']} {fp[:12]}`；"
                                                   f"否：`sia reject-kernel {a['id']} {fp[:12]} \"原因\"`"))
     if not verdict.approved:
-        return landing.Rejected(f"批准人没有批准这个 Kernel 改动（{verdict.note}）", refused_by="approver")
+        # a failed core review counts as a failure wherever it is found (as in _verify); only a person's no does not
+        return landing.Rejected(f"批准人没有批准这个 Kernel 改动（{verdict.note}）",
+                                refused_by="" if verdict.by == "core_review" else "approver")
     guard_gap = kernel_approval.guard_problem(k.kernel_dir, line["base"]) if st.require_guard else ""
     if guard_gap:
         return landing.Parked(runs.Paused.waiting(f"候选 Kernel 已经批准（{verdict.note}），但看护程序不在位（{guard_gap}），所以先不换上："
