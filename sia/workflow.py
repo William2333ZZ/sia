@@ -1113,8 +1113,9 @@ def _encode_station(s: str) -> str:
 
 
 def _line_entry(e: dict) -> dict:
-    """历史按站认：站记在 station 里（没有就看 step），换回编排内部的步骤名。"""
-    s = e.get("station", e.get("step"))
+    """历史按步骤认：条目里有 step 就按 step（没有才看 station），换回编排内部的步骤名。
+    station 记的是所属站的节点 id，催促轮、技能轮的 step 与它不同。"""
+    s = e.get("step", e.get("station"))
     return e if s is None else {**e, "step": _decode_station(s)}
 
 
@@ -1126,8 +1127,9 @@ def _owner(step, ids: set, prev):
 
 
 def _line_output(out: dict, line, h: list[dict]) -> dict:
-    """按 Line 包走时的输出：最外层带回 line 名字；next 里 station 记站；进入新的一站一律开新会话；
-    审查站里催审查的话也以 code-review 开头（内核只认这样的审查轮）。"""
+    """按 Line 包走时的输出：最外层带回 line 名字；next 里 step 是编排内部的步骤名（冒号换成连字符），
+    station 是这一轮所属那一站的节点 id（同一站里的催促轮、技能轮也是），收尾或推不出所属的站时与 step 相同；
+    进入新的一站一律开新会话；审查站里催审查的话也以 code-review 开头（内核只认这样的审查轮）。"""
     out = {**out, "line": line.name}
     n = out.get("next")
     if not n:
@@ -1142,8 +1144,8 @@ def _line_output(out: dict, line, h: list[dict]) -> dict:
     prompt = n["prompt"]
     if seat == REVIEWER and owner in reviewing and not prompt.startswith(f"/{PLUGIN}:"):
         prompt = slash("code-review", f"审查 {REVIEW_COPY}/ 目录里的仓库。\n{prompt}")
-    station = _encode_station(n["step"])
-    out["next"] = {"role": seat, "station": station, "step": station, "prompt": prompt,
+    step = _encode_station(n["step"])
+    out["next"] = {"role": seat, "station": owner if owner in ids else step, "step": step, "prompt": prompt,
                    "continue": bool(n["continue"]) and owner is not None and last.get(seat) == owner}
     return out
 
