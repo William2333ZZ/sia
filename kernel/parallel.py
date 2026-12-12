@@ -23,7 +23,9 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from kernel import (agents, desks, dispatch, filelock, gates, keeper, kernel_flow, kernels, landing, limits,
                     login_check, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
@@ -98,7 +100,7 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         k.record.event("start_refused", None, request="持续运行", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
     k.record.event("serve_started", None, parallel=cfg.parallel_attempts)
-    out = _pool(k, cfg, desk, dm, resume=[], resident=not until_idle)
+    out = Pool.open(k, cfg, desk, dm, resume=[], resident=not until_idle).run()
     InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)  # 正常停下：不留心跳。崩掉、被杀时走不到这里，文件留着给看护程序看
     return out
@@ -136,269 +138,360 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
         return runs.EXIT_REFUSED, str(e)
     for a in ready:  # 决定方敲的 `sia resume`（SIA 没在运行时）：和运行中敲的记同一种事件
         k.record.event("resume_requested", a["id"], by="decision_maker")
-    out = _pool(k, cfg, None, dm, resume=[a["id"] for a in ready])
+    out = Pool.open(k, cfg, None, dm, resume=[a["id"] for a in ready]).run()
     InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)
     return out
 
 
-def _pool(k, cfg, desk, dm, resume: list[str], resident: bool = False) -> tuple[int, str]:
-    """派活直到没有可做的（resident 时不停，等新的批准）。desk 为 None 时只续做 resume 里的尝试，不拿新的工作项。"""
-    from kernel import supervisor as S
-    k.catch_stop_signals()
-    if not any(runs.is_running(a) for a in k.runs.all()):
-        k.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
-    workers: dict[str, subprocess.Popen] = {}
-    # 上一个派活进程意外退出时留下、仍在跑的总控进程：接管下来，照样占着工位，做完空出来再补（#39）。
-    k.runs.recover()
-    adopted = {a["id"]: a["supervisor_pid"] for a in k.runs.all() if runs.is_running(a)}
-    if adopted:
-        k.record.event("workers_adopted", None, attempts=sorted(adopted))
-    touched: list[str] = list(adopted)
-    stopping = False
-    conf = InUse(k, cfg)
-    queues = project_queues.Queues(k)  # 项目自己的队列（ADR-0027）
-    next_look, seen_approvals, github_error = 0.0, None, ""
-    github_fails = 0  # 取工作项时连着几次连不上 GitHub
-    idle_since = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
-    drain_told = login_told = False
-    told_waiting = ""  # 换 Kernel 在等配置改好：说过是哪一份了
-    held = 0  # 按席位派时：上一圈有几次 Run 占着席位
-    keeping = keeper.Watch(k)  # 看护 Agent（ADR-0026）：没开时每一圈只问一句，什么都不做
-    resumer = resuming.Resumer(k)  # 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run（ADR-0033）
-    while True:
-        _beat(k)
-        for attempt_id, proc in list(workers.items()):
+@dataclass
+class Pool:
+    """The parallel serve loop's state. Each pass of `run` (`tick`) takes the steps below in this order: reap the
+    workers that ended, stop, switch the Kernel, carry on paused Runs, start new ones, then the keeper and idling.
+    desk None: `sia resume`, which carries on only the Runs in `resume` and takes no new Order."""
+    k: Any
+    desk: Any
+    dm: Any
+    resume: list[str]
+    resident: bool  # 常驻：队列空了也不停，等新的批准
+    cfg: Any
+    conf: InUse
+    queues: project_queues.Queues  # 项目自己的队列（ADR-0027）
+    keeping: keeper.Watch  # 看护 Agent（ADR-0026）：没开时每一圈只问一句，什么都不做
+    resumer: resuming.Resumer  # 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run（ADR-0033）
+    adopted: dict[str, int]
+    touched: list[str]
+    workers: dict[str, subprocess.Popen] = field(default_factory=dict)
+    team: Any = None
+    room: Any = None  # 这一圈的席位
+    stopping: bool = False
+    next_look: float = 0.0
+    seen_approvals: list | None = None
+    github_error: str = ""
+    github_fails: int = 0  # 取工作项时连着几次连不上 GitHub
+    idle_since: int | None = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
+    drain_told: bool = False
+    login_told: bool = False
+    told_waiting: str = ""  # 换 Kernel 在等配置改好：说过是哪一份了
+    held: int = 0  # 按席位派时：上一圈有几次 Run 占着席位
+
+    @classmethod
+    def open(cls, k, cfg, desk, dm, resume: list[str], resident: bool = False) -> Pool:
+        k.catch_stop_signals()
+        if not any(runs.is_running(a) for a in k.runs.all()):
+            k.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
+        # 上一个派活进程意外退出时留下、仍在跑的总控进程：接管下来，照样占着工位，做完空出来再补（#39）。
+        k.runs.recover()
+        adopted = {a["id"]: a["supervisor_pid"] for a in k.runs.all() if runs.is_running(a)}
+        if adopted:
+            k.record.event("workers_adopted", None, attempts=sorted(adopted))
+        return cls(k, desk, dm, resume, resident, cfg, conf=InUse(k, cfg), queues=project_queues.Queues(k),
+                   keeping=keeper.Watch(k), resumer=resuming.Resumer(k), adopted=adopted, touched=list(adopted))
+
+    def run(self) -> tuple[int, str]:
+        """派活直到没有可做的（resident 时不停，等新的批准）。"""
+        while self.tick():
+            pass
+        if self.github_error and not self.workers and not self.adopted and not self.stopping:
+            code, text = _report(self.k, self.dm, self.touched, serving=False, stopped=False)
+            return runs.EXIT_PAUSED, (self.github_error + "\n" + text).rstrip()
+        return _report(self.k, self.dm, self.touched, serving=self.desk is not None, stopped=self.stopping)
+
+    def tick(self) -> bool:
+        """One pass of the loop. False: the pool is done."""
+        _beat(self.k)
+        self.reap()
+        if self.stop():
+            return self.wind_down()
+        if not self.switch_kernel():
+            return True
+        self.resume_answered(self.count_seats())
+        look = self.look_around()
+        login_ok, can_spawn = self.check_login(look)
+        self.resume_requested()
+        closed, can_start = self.resume_paused(can_spawn) if self.desk is not None else (None, False)
+        started = self.start_new(look and login_ok and can_start, closed)
+        if started is None:
+            return False
+        return self.idle(look, started)
+
+    def reap(self) -> None:
+        """Workers that ended free their seat."""
+        k = self.k
+        for attempt_id, proc in list(self.workers.items()):
             if proc.poll() is not None:
-                del workers[attempt_id]
-                next_look = 0.0  # 工位空出来了：马上看有没有下一项
+                del self.workers[attempt_id]
+                self.next_look = 0.0  # 工位空出来了：马上看有没有下一项
                 _never_taken_over(k, attempt_id)
-        for attempt_id, pid in list(adopted.items()):
+        for attempt_id, pid in list(self.adopted.items()):
             # 等它的总控进程退出才算空出来：尝试记成"已完成"之后它还要收尾工作项（关 issue），
             # 早放手会让同一项被再派一次。
             _reap(pid)  # 换内核重新启动后，之前派出的总控还是这个进程的子进程：退出后要收掉，否则一直像活着
             if not runs.pid_alive(pid):
-                del adopted[attempt_id]
-                next_look = 0.0
+                del self.adopted[attempt_id]
+                self.next_look = 0.0
                 _never_taken_over(k, attempt_id)
         k.runs.recover()  # 总控进程意外退出的，按叫停收尾
+
+    def stop(self) -> bool:
+        """A stop was asked for: every worker sees it through the stop switch. True: the pool is stopping."""
+        k = self.k
         if k._stop_requested():
+            from kernel import supervisor as S
             if k._signalled and not k.stop_switch.exists():
                 k.stop_switch.parent.mkdir(parents=True, exist_ok=True)
                 # Ctrl-C、SIGTERM：让每个总控都停下。SIGTERM 是系统结束的（服务重启、关机），总控据此把 Run 记成
                 # 会自己接着做的（ADR-0033）；Ctrl-C、关掉终端是人做的，等人。
                 k.stop_switch.write_text(S.SERVICE_STOP if k._signalled == signal.SIGTERM else "all")
-            stopping = True
-        if stopping:
-            kept = desk is not None and keeping.wind_down()  # 看护 Agent 正跑着的一轮也一起停
-            if not workers and not adopted and not kept:
-                k.stop_switch.unlink(missing_ok=True)
-                break
-            time.sleep(POLL_SECONDS)
-            continue
+            self.stopping = True
+        return self.stopping
+
+    def wind_down(self) -> bool:
+        """Stopping: wait until every worker (and the keeper's round) has stopped, then clear the switch. False: done."""
+        kept = self.desk is not None and self.keeping.wind_down()  # 看护 Agent 正跑着的一轮也一起停
+        if not self.workers and not self.adopted and not kept:
+            self.k.stop_switch.unlink(missing_ok=True)
+            return False
+        time.sleep(POLL_SECONDS)
+        return True
+
+    def switch_kernel(self) -> bool:
+        """Reread a changed Kernel config, and switch Kernels (#88). False: draining, nothing new this round."""
+        k, dm, conf = self.k, self.dm, self.conf
         # 改了内核配置（工位、并行数、上限）：派新 Run 前重读，已在跑的 Run 不受影响（#88）。
         conf.refresh(dm)
-        cfg, team = conf.cfg, conf.team
+        self.cfg, self.team = conf.cfg, conf.team
         # 换内核（#88）：排空时不派新的；排空到底就换上；当前那份和自己不同就换成它（正在跑的工位由新进程接管）。
-        if desk is not None:  # 只在派新活的 serve 里换；`sia resume` 只续做点名的那几次
+        if self.desk is not None:  # 只在派新活的 serve 里换；`sia resume` 只续做点名的那几次
             if kernels.draining(k):
-                if not workers and not adopted and kernels.apply_pending(k):
-                    drain_told = False
-                elif not drain_told:
-                    drain_told = True
-                    k.record.event("kernel_draining", None, running=sorted([*workers, *adopted]))
+                if not self.workers and not self.adopted and kernels.apply_pending(k):
+                    self.drain_told = False
+                elif not self.drain_told:
+                    self.drain_told = True
+                    k.record.event("kernel_draining", None, running=sorted([*self.workers, *self.adopted]))
             target = kernels.should_reexec(k)
             if target is not None and conf.why_not():
                 # 配置坏着时不换：换上的那一份（可能是更早的）要按真的那份配置启动，会起不来，SIA 就没人派活了。
-                if told_waiting != target.name:
-                    told_waiting = target.name
+                if self.told_waiting != target.name:
+                    self.told_waiting = target.name
                     k.record.event("kernel_switch_waiting", None, kernel=target.name, why=conf.why_not()[:300])
                     dm.report(f"要换成 Kernel {target.name}，但现在换上去会起不来，SIA 先不换、照常派活；"
                               f"改好之后自动换上。原因：{conf.why_not()}")
-            elif target is not None and all(_taken_over(k, i, p) for i, p in workers.items()):
+            elif target is not None and all(_taken_over(k, i, p) for i, p in self.workers.items()):
                 kernels.reexec(k, target, "rolling")
-        if desk is not None and kernels.draining(k):
+        if self.desk is not None and kernels.draining(k):
             time.sleep(POLL_SECONDS * 2)
-            continue
-        if team.assigned:
-            for aid, pid in seats.strays(k, {*workers, *adopted}).items():
-                adopted[aid] = pid
-                touched.append(aid)
+            return False
+        return True
+
+    def count_seats(self) -> list[dict]:
+        """This round's seats (and workers an earlier dispatcher started that took over just now). Returns the Runs."""
+        k = self.k
+        if self.team.assigned:
+            for aid, pid in seats.strays(k, {*self.workers, *self.adopted}).items():
+                self.adopted[aid] = pid
+                self.touched.append(aid)
         attempts = k.runs.all()
-        room = seats.room(k, cfg, team, workers, adopted)
-        if team.assigned:
-            if len(room.runs) < held:
-                next_look = 0.0  # 席位空出来了（也可能是等总控接手等过了时限）
-            held = len(room.runs)
+        self.room = seats.room(k, self.cfg, self.team, self.workers, self.adopted)
+        if self.team.assigned:
+            if len(self.room.runs) < self.held:
+                self.next_look = 0.0  # 席位空出来了（也可能是等总控接手等过了时限）
+            self.held = len(self.room.runs)
+        return attempts
 
-        def launch(attempt_id: str, action: str, seat: int, verdict: resuming.Verdict | None = None) -> bool:
-            sat, token = room.sit(attempt_id, seat)
-            if sat:
-                if verdict is not None:
-                    resumer.note(attempt_id, verdict)  # 坐下了才记：没坐下的不算用掉一次
-                workers[attempt_id] = _spawn(k, attempt_id, action, token)
-                touched.append(attempt_id)
-            return sat
+    def launch(self, attempt_id: str, action: str, seat: int, verdict: resuming.Verdict | None = None) -> bool:
+        sat, token = self.room.sit(attempt_id, seat)
+        if sat:
+            if verdict is not None:
+                self.resumer.note(attempt_id, verdict)  # 坐下了才记：没坐下的不算用掉一次
+            self.workers[attempt_id] = _spawn(self.k, attempt_id, action, token)
+            self.touched.append(attempt_id)
+        return sat
 
-        # 先接着做停下的（决定方答完了的；以及 `sia resume` 点名的）。
+    def resume_answered(self, attempts: list[dict]) -> None:
+        """先接着做停下的（决定方答完了的；以及 `sia resume` 点名的）。"""
         for a in attempts:
-            if room.full:
+            if self.room.full:
                 break
-            if a["id"] in workers or a["id"] in adopted:
+            if a["id"] in self.workers or a["id"] in self.adopted:
                 continue
             # A person's resume rule, for a wait only, and not while the Kernel Line holds it.
-            answered = (runs.is_waiting(a) and runs.ready_to_resume(a, dm.open_items)
-                        and not kernel_flow.holding(k, a))  # 等批准的 Kernel 改动：有了结论才接着做（ADR-0023）
-            if a["id"] in resume or (desk is not None and answered):
-                seat = room.resume_seat(a)
+            answered = (runs.is_waiting(a) and runs.ready_to_resume(a, self.dm.open_items)
+                        and not kernel_flow.holding(self.k, a))  # 等批准的 Kernel 改动：有了结论才接着做（ADR-0023）
+            if a["id"] in self.resume or (self.desk is not None and answered):
+                seat = self.room.resume_seat(a)
                 if seat is None:
                     continue  # 它那个 Agency 的席位都有人：等空出来
-                if launch(a["id"], "resume", seat) and a["id"] in resume:
-                    resume.remove(a["id"])
-        started = False
+                if self.launch(a["id"], "resume", seat) and a["id"] in self.resume:
+                    self.resume.remove(a["id"])
+
+    def look_around(self) -> bool:
+        """Project queues and new approvals: whether to look for new work this round. Looking also sends what GitHub
+        missed earlier."""
+        k, desk = self.k, self.desk
         if desk is not None:
-            queues.refresh()
-            if queues.collect():
-                next_look = 0.0  # 项目那边看到了可做的单
+            self.queues.refresh()
+            if self.queues.collect():
+                self.next_look = 0.0  # 项目那边看到了可做的单
         stamp = [f.stat().st_mtime_ns if f.exists() else None
-                 for f in (d.items.file for d in (desks.sia(k), *queues.desks.values()))]
-        if stamp != seen_approvals:  # 决定方在运行期间批准了新的工作项（#39）
-            seen_approvals, next_look = stamp, 0.0
-        look = time.monotonic() >= next_look
+                 for f in (d.items.file for d in (desks.sia(k), *self.queues.desks.values()))]
+        if stamp != self.seen_approvals:  # 决定方在运行期间批准了新的工作项（#39）
+            self.seen_approvals, self.next_look = stamp, 0.0
+        look = time.monotonic() >= self.next_look
         if look:
             publish.flush(k)  # 之前连不上 GitHub 没发出去的，常驻时定时补发
             desks.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
             if desk is not None:
-                picking.catch_up(k, desk, dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
-                kernel_flow.catch_up(k, dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
+                picking.catch_up(k, desk, self.dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
+                kernel_flow.catch_up(k, self.dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
+        return look
+
+    def check_login(self, look: bool) -> tuple[bool, bool]:
+        """派新 Run 前的登录自检（#22）。Returns (login fine, a worker started now can start)."""
+        k, dm, room = self.k, self.dm, self.room
         login_ok, can_spawn = True, False  # can_spawn：这一圈核对过，新起的总控起得来
-        if desk is not None and not room.full and look:
-            # 派新 Run 前的登录自检（#22）：登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。
+        if self.desk is not None and not room.full and look:
+            # 登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。
             # 配置之外的毛病（Codex 登录没了、技能副本被改过）也在这里查：新起的总控一定起不来，一样不派。
-            why, restored = conf.why_not_start(), False
+            why, restored = self.conf.why_not_start(), False
             login_ok = not why
             if login_ok:
-                login_ok, why, restored = login_check.gate(k, team)
-            if not login_ok and not login_told:
-                login_told = True
+                login_ok, why, restored = login_check.gate(k, self.team)
+            if not login_ok and not self.login_told:
+                self.login_told = True
                 dm.report(why)
             if login_ok:
-                login_told = False
+                self.login_told = False
             if restored:
                 dm.report("智能体的登录恢复了，SIA 接着派活；因登录停下的工作自动接着做。")
             can_spawn = login_ok
             if login_ok:  # 因登录停下的 Run：登录好了就接着做（同一次、同一会话）
                 for a in k.runs.all():
                     if runs.is_stopped(a) and a.get("stop_kind") == "login" \
-                            and a["id"] not in workers and a["id"] not in adopted:
+                            and a["id"] not in self.workers and a["id"] not in self.adopted:
                         seat = room.resume_seat(a)
                         if seat is not None:
-                            launch(a["id"], "resume", seat)
+                            self.launch(a["id"], "resume", seat)
             if not login_ok:
-                next_look = time.monotonic() + login_check.RECHECK_SECONDS
-        # 决定方在 SIA 运行中敲的 `sia resume`：交给这里续做。
-        for aid in _resumable(k, cfg, workers, adopted):
-            seat = room.resume_seat(k.runs.get(aid))
+                self.next_look = time.monotonic() + login_check.RECHECK_SECONDS
+        return login_ok, can_spawn
+
+    def resume_requested(self) -> None:
+        """决定方在 SIA 运行中敲的 `sia resume`：交给这里续做。"""
+        for aid in _resumable(self.k, self.cfg, self.workers, self.adopted):
+            seat = self.room.resume_seat(self.k.runs.get(aid))
             if seat is None:
                 continue
-            if launch(aid, "resume", seat):
-                _take_request(k, aid)
-        can_start = False
-        if desk is not None:
-            # 因套餐撞限停下的 Run（#38）：到恢复时间就接着做（同一次、同一会话）。还在撞限会再停下等。
-            # 开工时还没按席位派、没赶上分席位的 Run：有席位了就接着做（ADR-0027）。
-            for a in k.runs.all():
-                wait = a.get("plan_wait") or {}
-                if runs.is_stopped(a) and a.get("stop_kind") in ("plan", "seat") \
-                        and wait.get("until", 0) <= time.time() and a["id"] not in workers and a["id"] not in adopted:
-                    seat = room.resume_seat(a)
-                    if seat is not None:
-                        launch(a["id"], "resume", seat)
-            # 派活闸（ADR-0021）：被挡住的程序不派新活，别的照常；正在做的不打断。新挡住、恢复了各告诉决定方一次。
-            closed = gates.paused(k, cfg, picking.gate(k))
-            new, reopened = gates.announce(k, closed)
-            for g in new:
-                dm.report(gates.text(g))
-                k.record.event("dispatch_paused", None, program=g.program, gate=g.kind, reason=g.why)
-            for program in reopened:
-                dm.report(gates.resumed_text(program))
-                k.record.event("dispatch_resumed", None, program=program)
-            # 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run：原因过去了、接着做也不会更糟的，自己接着做
-            # （同一次、同一会话），有次数上限。能不能、什么时候，只由 resuming.decide 定（ADR-0033）。
-            busy = {*workers, *adopted, *_requests(k)}
-            for a, v in resumer.verdicts(k.runs.all(), busy, can_spawn, closed):
-                if v.used_up:
-                    resumer.hand_over(a, v, dm)
-                if not v.resume or room.full:
-                    continue
+            if self.launch(aid, "resume", seat):
+                _take_request(self.k, aid)
+
+    def resume_paused(self, can_spawn: bool) -> tuple[dict, bool]:
+        """Runs paused for the plan, a seat, or a cause that passed, carry on; the dispatch gates are read and
+        announced. Returns (the closed gates, a new Run can start)."""
+        k, dm, room = self.k, self.dm, self.room
+        # 因套餐撞限停下的 Run（#38）：到恢复时间就接着做（同一次、同一会话）。还在撞限会再停下等。
+        # 开工时还没按席位派、没赶上分席位的 Run：有席位了就接着做（ADR-0027）。
+        for a in k.runs.all():
+            wait = a.get("plan_wait") or {}
+            if runs.is_stopped(a) and a.get("stop_kind") in ("plan", "seat") and wait.get("until", 0) <= time.time() \
+                    and a["id"] not in self.workers and a["id"] not in self.adopted:
                 seat = room.resume_seat(a)
                 if seat is not None:
-                    launch(a["id"], "resume", seat, v)
-            can_start = room.can_start(closed)
-        if desk is not None and look and login_ok and can_start:
-            # 一张工作项同一时刻最多一个没结束的 Run：在做的、停着的、等决定方的、过了审还没换上的都占着它。
-            doing = dispatch.doing(k, {*workers, *adopted})
-            taken = desks.on(desk, doing)
-            seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if team.assigned else None
-            try:
-                item = order_queue.take_next(desk, taken, seated)
-            except limits.ConfigError as e:
-                # 重试几次仍连不上 GitHub（#39）：正在做的照常做完，过一会儿再试。常驻的一直试下去，
-                # 连着两次都不行才告诉决定方一次（断一下就好的很常见）；--until-idle 的一个都没在做时停下。
-                if not resident and not workers and not adopted:
-                    github_error = order_queue.github_down(k, e)
-                    break
-                if not github_error:
-                    k.record.event("github_unavailable", None, error=str(e)[:300])
-                github_error, github_fails = str(e), github_fails + 1
-                if resident and github_fails == 2:
-                    dm.report("GitHub 连不上，暂时看不到有没有新的工作可派。正在做的照常做，SIA 不停下，会一直自己再试，"
-                              f"连上了再告诉你。原因：{github_error[:300]}")
-                next_look = time.monotonic() + GITHUB_RETRY_SECONDS
-                item = None
-            else:
-                if github_error:
-                    k.record.event("github_back", None)
-                if github_fails >= 2:
-                    dm.report("GitHub 又连上了，SIA 接着派活。")
-                github_error, github_fails = "", 0
-                next_look = time.monotonic() + ITEM_POLL_SECONDS
-            if item is None:
-                item = queues.next(doing, seated)
-            if item is None and not github_error and room.new_seat(seats.SIA, closed) is not None:
-                # 队列空、又有空工位：该选活就起一次选活 Run，照样占一个工位（kernel/picking.py，ADR-0024）。
-                a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
-                if a is not None:
-                    kernels.stamp(k, a)
-                    started = launch(a["id"], "start", room.new_seat(seats.SIA, closed)) \
-                        or _wait_for_a_seat(k, a["id"])
-                    next_look = 0.0
-            if item is not None:
-                a = dispatch.begin(k, cfg, item)
+                    self.launch(a["id"], "resume", seat)
+        # 派活闸（ADR-0021）：被挡住的程序不派新活，别的照常；正在做的不打断。新挡住、恢复了各告诉决定方一次。
+        closed = gates.paused(k, self.cfg, picking.gate(k))
+        new, reopened = gates.announce(k, closed)
+        for g in new:
+            dm.report(gates.text(g))
+            k.record.event("dispatch_paused", None, program=g.program, gate=g.kind, reason=g.why)
+        for program in reopened:
+            dm.report(gates.resumed_text(program))
+            k.record.event("dispatch_resumed", None, program=program)
+        # 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run：原因过去了、接着做也不会更糟的，自己接着做
+        # （同一次、同一会话），有次数上限。能不能、什么时候，只由 resuming.decide 定（ADR-0033）。
+        busy = {*self.workers, *self.adopted, *_requests(k)}
+        for a, v in self.resumer.verdicts(k.runs.all(), busy, can_spawn, closed):
+            if v.used_up:
+                self.resumer.hand_over(a, v, dm)
+            if not v.resume or room.full:
+                continue
+            seat = room.resume_seat(a)
+            if seat is not None:
+                self.launch(a["id"], "resume", seat, v)
+        return closed, room.can_start(closed)
+
+    def start_new(self, now: bool, closed) -> bool | None:
+        """The next Order, a project's Order, or a picking Run, on a free seat. Returns whether a Run was started;
+        None: GitHub is down and nothing is running (`--until-idle`), the pool ends."""
+        if self.desk is None or not now:
+            return False
+        k, cfg, dm, desk, room = self.k, self.cfg, self.dm, self.desk, self.room
+        started = False
+        # 一张工作项同一时刻最多一个没结束的 Run：在做的、停着的、等决定方的、过了审还没换上的都占着它。
+        doing = dispatch.doing(k, {*self.workers, *self.adopted})
+        taken = desks.on(desk, doing)
+        seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if self.team.assigned else None
+        try:
+            item = order_queue.take_next(desk, taken, seated)
+        except limits.ConfigError as e:
+            # 重试几次仍连不上 GitHub（#39）：正在做的照常做完，过一会儿再试。常驻的一直试下去，
+            # 连着两次都不行才告诉决定方一次（断一下就好的很常见）；--until-idle 的一个都没在做时停下。
+            if not self.resident and not self.workers and not self.adopted:
+                self.github_error = order_queue.github_down(k, e)
+                return None
+            if not self.github_error:
+                k.record.event("github_unavailable", None, error=str(e)[:300])
+            self.github_error, self.github_fails = str(e), self.github_fails + 1
+            if self.resident and self.github_fails == 2:
+                dm.report("GitHub 连不上，暂时看不到有没有新的工作可派。正在做的照常做，SIA 不停下，会一直自己再试，"
+                          f"连上了再告诉你。原因：{self.github_error[:300]}")
+            self.next_look = time.monotonic() + GITHUB_RETRY_SECONDS
+            item = None
+        else:
+            if self.github_error:
+                k.record.event("github_back", None)
+            if self.github_fails >= 2:
+                dm.report("GitHub 又连上了，SIA 接着派活。")
+            self.github_error, self.github_fails = "", 0
+            self.next_look = time.monotonic() + ITEM_POLL_SECONDS
+        if item is None:
+            item = self.queues.next(doing, seated)
+        if item is None and not self.github_error and room.new_seat(seats.SIA, closed) is not None:
+            # 队列空、又有空工位：该选活就起一次选活 Run，照样占一个工位（kernel/picking.py，ADR-0024）。
+            a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
+            if a is not None:
                 kernels.stamp(k, a)
-                started = launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
+                started = self.launch(a["id"], "start", room.new_seat(seats.SIA, closed)) \
                     or _wait_for_a_seat(k, a["id"])
-                next_look = 0.0  # 可能还有空工位：接着看下一项
+                self.next_look = 0.0
+        if item is not None:
+            a = dispatch.begin(k, cfg, item)
+            kernels.stamp(k, a)
+            started = self.launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
+                or _wait_for_a_seat(k, a["id"])
+            self.next_look = 0.0  # 可能还有空工位：接着看下一项
+        return started
+
+    def idle(self, look: bool, started: bool) -> bool:
+        """Chores, the keeper's round, and the idle report; then sleep until the next round. False: done."""
         if look:
-            queues.chores()
+            self.queues.chores()
         # 看护 Agent：到了间隔、有新的事可看才另开一个进程跑一轮；不占工位，出什么错都不影响这里。
-        kept = keeping.tick(cfg, {*workers, *adopted}) if desk is not None else ""
+        kept = self.keeping.tick(self.cfg, {*self.workers, *self.adopted}) if self.desk is not None else ""
         if kept == "finished":
-            next_look = 0.0  # 它可能恢复了派活、批了单：马上再看一遍
-        if started or workers or adopted:
-            if idle_since is None:
-                idle_since = len(touched) - (1 if started else 0)
-        if not workers and not adopted and not started and not resume and not kept and not queues.pending:
-            if not resident:
-                break
-            if idle_since is not None and not github_error:  # 刚空下来（连不上 GitHub 时不知道队列空没空，不说）：报告一次，之后安静地等，不重复刷
-                _idle_report(k, dm, touched[idle_since:])
-                idle_since = None
+            self.next_look = 0.0  # 它可能恢复了派活、批了单：马上再看一遍
+        if started or self.workers or self.adopted:
+            if self.idle_since is None:
+                self.idle_since = len(self.touched) - (1 if started else 0)
+        if not self.workers and not self.adopted and not started and not self.resume and not kept \
+                and not self.queues.pending:
+            if not self.resident:
+                return False
+            if self.idle_since is not None and not self.github_error:  # 刚空下来（连不上 GitHub 时不知道队列空没空，不说）：报告一次，之后安静地等，不重复刷
+                _idle_report(self.k, self.dm, self.touched[self.idle_since:])
+                self.idle_since = None
         time.sleep(POLL_SECONDS if started else POLL_SECONDS * 2)
-    if github_error and not workers and not adopted and not stopping:
-        code, text = _report(k, dm, touched, serving=False, stopped=False)
-        return runs.EXIT_PAUSED, (github_error + "\n" + text).rstrip()
-    return _report(k, dm, touched, serving=desk is not None, stopped=stopping)
+        return True
 
 
 class InUse:
