@@ -40,7 +40,7 @@ from pathlib import Path
 from kernel import agents, claude_login, config, login_check, desks, gates, launcher, limits, publish, seats, version_flow, workflow_host, plan_usage
 from kernel import keeper, picking, resuming, runs, sandbox_run, survivors
 from kernel.records import now as records_now
-from kernel.records import Record, attempt_text, duration, summary_text
+from kernel.records import Record, attempt_text, summary_text
 
 STOP_ACK_SECONDS = 8  # 叫停命令等总控确认的时间；加上结束进程的宽限，总共不超过 10 秒
 
@@ -591,11 +591,6 @@ class Kernel:
             return self.stop_switch.read_text().strip() == SERVICE_STOP
         except OSError:
             return False
-
-    @staticmethod
-    def _time_reason(lim) -> str:
-        return (f"到了每次尝试的时长上限（{duration(float(lim.per_attempt_seconds))}），内核已停下所有智能体，"
-                "现场保留。")
 
     # ------------------------------------------------------------ 进程
 

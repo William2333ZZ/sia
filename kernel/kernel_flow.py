@@ -657,7 +657,7 @@ def _core_review(k, a: dict, cfg, sv, st: Settings, base: Path, cand: Path, fp: 
         k._clear_stop()
         if kind == "stopped":
             return _pause(k, a, sv, runs.Paused.stopped())
-        return _pause(k, a, sv, runs.Paused.limit_reached(k._time_reason(cfg.limits)))
+        return _pause(k, a, sv, runs.Paused.limit_reached(step.time_reason(cfg.limits)))
 
     k.record.event("core_review_started", a["id"], fingerprint=fp[:12], files=core, program=name)
     tests_report, block, kind = _pinned_in_box(k, a, st, base, cand, core_review.tests_for(core), time_left)

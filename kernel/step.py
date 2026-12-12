@@ -94,7 +94,7 @@ def next_step(k, a: dict, cfg: limits.KernelConfig, time_left) -> dict | Ending:
         return runs.Finished.abandoned(f"{desks.show(a)} 已经有第 {dup['number']} 次 Run 在做，"
                                        "这次是重复派的，内核已收掉；那一次照常做。")
     if time_left() <= 0:
-        return runs.Paused.limit_reached(k._time_reason(k.config.live(cfg).limits))
+        return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
     try:
         # 提问通道：回答交回同一会话，不问编排方案；等决定方批准的内核操作原样重做。
         resumed = workflow_host.pending_resume(k, a)
@@ -107,7 +107,7 @@ def next_step(k, a: dict, cfg: limits.KernelConfig, time_left) -> dict | Ending:
     if err == "stopped":
         return runs.Paused.stopped()
     if err == "time_limit":
-        return runs.Paused.limit_reached(k._time_reason(k.config.live(cfg).limits))
+        return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
     if err:
         return runs.Finished.failed(f"SIA 的编排方案出了问题：{err}")
     if "done" in step:
@@ -203,7 +203,7 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
     if ending == "stopped":
         return runs.Paused.stopped()
     if ending == "time_limit":
-        return runs.Paused.limit_reached(k._time_reason(k.config.live(cfg).limits))
+        return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
     if ending == "quota" and k.gateway and k.gateway.hit in ("per_call", "per_run"):
         # 这一次、这个 Run 的词元上限（ADR-0030）：等多久都一样，也不该连累别的 Run，所以不算套餐用完。
         return runs.Paused.limit_reached(f"{k.gateway.hit_text}内核已停下，现场保留。要接着做，"
@@ -248,6 +248,12 @@ def close(k, a: dict, end: Ending, *, more: bool, next_steps) -> tuple[int, str]
     k._clear_stop()
     code = {"succeeded": runs.EXIT_OK, "failed": runs.EXIT_FAILED}.get(end.status, runs.EXIT_PAUSED)
     return code, attempt_text(a) + "\n" + next_steps(end.status)
+
+
+def time_reason(lim: limits.Limits) -> str:
+    """Why a Run stopped at its time limit (per_attempt_seconds), in plain language."""
+    return (f"到了每次尝试的时长上限（{duration(float(lim.per_attempt_seconds))}），内核已停下所有智能体，"
+            "现场保留。")
 
 
 def _needs_a_seat(k, a: dict, cfg: limits.KernelConfig) -> bool:

@@ -1334,7 +1334,7 @@ def _land(k, a: dict, cfg, sv):
                     pr["remote_notes"] = list(far.notes)
         if kind in ("stopped", "time_limit"):
             return _pause(k, a, sv, runs.Paused.stopped() if kind == "stopped"
-                          else runs.Paused.limit_reached(k._time_reason(cfg.limits)))
+                          else runs.Paused.limit_reached(step.time_reason(cfg.limits)))
         if failure:
             # 检查自己跑完、没过的才交回；超时、配置写错的交回也没用，照旧失败。
             back = "code" in ran and a.get("merge_rounds", 0) < _max_hand_backs()

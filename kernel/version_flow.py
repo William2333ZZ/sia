@@ -510,7 +510,7 @@ def _verify(kernel, a: dict, cfg, sv) -> tuple[int, str] | None:
             kernel.runs.end_segment(a, runs.Paused.stopped())
             return runs.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps("stopped")
         if kind == "time_limit":
-            kernel.runs.end_segment(a, runs.Paused.limit_reached(kernel._time_reason(lim)))
+            kernel.runs.end_segment(a, runs.Paused.limit_reached(step.time_reason(lim)))
             return runs.EXIT_PAUSED, attempt_text(a) + "\n" + sv._next_steps("limit_reached")
     if failure:
         if not _hand_back_after_merge(kernel, a, failure):
