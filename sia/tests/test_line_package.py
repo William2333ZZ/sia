@@ -338,9 +338,9 @@ class Run(Base):
 
     def test_same_station_followups_continue_but_new_stations_do_not(self):
         out = self.decide(ent("implementer", "analysis", {}))  # 空手而归，催一次
-        self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("work", True))
+        self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("analysis", True))
         out = self.decide(ent("implementer", "analysis", {"skill": "tdd", "args": "x"}))
-        self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("skill-tdd", True))
+        self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("analysis", True))
         out = self.decide(ent("implementer", "analysis", {"skill": "tdd"}), ent("implementer", "skill-tdd", {"artifacts": {"analysis": "a"}}))
         self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("transpile", False))
 
@@ -388,13 +388,71 @@ class Run(Base):
     def test_adjacent_stations_with_the_same_seat_are_told_apart(self):
         # 分析、转译同一个身份相邻：转译的第一次空手而归不会被当成分析的催促
         out = self.decide(ANALYZED, ent("implementer", "transpile", {}))
-        self.assertEqual(out["next"]["station"], "work")
+        self.assertEqual(out["next"]["station"], "transpile")
         self.assertTrue(out["next"]["continue"])
         out = self.decide(ANALYZED, ent("implementer", "transpile", {}), ent("implementer", "work", {}))
         self.assertEqual(out["next"]["station"], "wrapup-fail")  # 连续两轮空手：按失败收尾
         self.assertIn("没有说明下一步", out["next"]["prompt"])
         out = self.decide(ent("implementer", "analysis", {}), ANALYZED)
         self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("transpile", False))
+
+
+def both(role, step, station, result=None):
+    """内核记下的新写法的一条历史：step 是编排内部的步骤名，station 是所属站的节点 id，各存一份。"""
+    return {**ent(role, station, result), "step": step}
+
+
+class StationIsTheNodeId(Base):
+    """#671 第 3 条：同一站里的催促轮、技能轮，next.station 也是这一站的节点 id；内部步骤名只记在 next.step 里。"""
+
+    def triple(self, *history):
+        n = self.decide(*history)["next"]
+        return n["station"], n["step"], n["continue"]
+
+    def test_nudge_and_skill_rounds_carry_the_node_id_as_station_and_the_inner_name_as_step(self):
+        self.assertEqual(self.triple(ent("implementer", "analysis", {})), ("analysis", "work", True))
+        self.assertEqual(self.triple(ent("implementer", "analysis", {"skill": "tdd", "args": "x"})),
+                         ("analysis", "skill-tdd", True))
+        n = self.decide(ANALYZED, TRANSPILED, kern(), ent("reviewer", "check-it", {"skill": "triage"}))["next"]
+        self.assertEqual((n["station"], n["step"]), ("check-it", "skill-triage"))
+
+    def test_history_with_step_and_station_apart_is_read_by_step(self):
+        arts = {"artifacts": {"analysis": "a"}}
+        for h in ([ent("implementer", "analysis", {}), both("implementer", "work", "analysis", arts)],
+                  [ent("implementer", "analysis", {"skill": "tdd"}), both("implementer", "skill-tdd", "analysis", arts)]):
+            with self.subTest(step=h[-1]["step"]):
+                self.assertEqual(self.triple(*h), ("transpile", "transpile", False))
+        out = self.decide(ANALYZED, TRANSPILED, kern(), ent("reviewer", "check-it", {"skill": "triage"}),
+                          both("reviewer", "skill-triage", "check-it", {"verdict": "pass"}))
+        n = out["next"]
+        self.assertNotIn("done", out)
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertIn("重新下判定", n["prompt"])
+
+    def test_history_with_step_equal_to_station_reads_like_station_alone(self):
+        for head, role, name, result in (
+                ([ANALYZED, ent("implementer", "transpile", {})], "implementer", "work", {"done": "转好了"}),
+                ([ANALYZED, TRANSPILED, kern(), ent("reviewer", "check-it", {"skill": "triage"})], "reviewer",
+                 "skill-triage", {"verdict": "pass"})):
+            with self.subTest(name=name):
+                self.assertEqual(self.decide(*head, both(role, name, name, result)),
+                                 self.decide(*head, ent(role, name, result)))
+
+    def test_wrapup_keeps_its_own_station_and_every_station_has_the_station_shape(self):
+        ok = [ent("implementer", "analysis", {}), both("implementer", "work", "analysis", ANALYZED["result"]),
+              TRANSPILED, kern(), FAIL, TRANSPILED, kern(), ent("reviewer", "check-it", {"skill": "triage"}),
+              both("reviewer", "skill-triage", "check-it", {}), PASS]
+        fail = [ANALYZED]
+        for _ in range(3):
+            fail += [TRANSPILED, kern(), FAIL]
+        for h, last in ((ok, "wrapup-ok"), (fail, "wrapup-fail")):
+            with self.subTest(last=last):
+                self.assertEqual(self.decide(*h)["next"]["station"], last)
+                for i in range(len(h) + 1):
+                    out = self.decide(*h[:i])
+                    if "next" in out:
+                        self.assertRegex(out["next"]["station"], r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
 class PassNeedsNote(Base):
