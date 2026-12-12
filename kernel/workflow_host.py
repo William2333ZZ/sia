@@ -283,7 +283,7 @@ def ensure_workspace(k, a: dict) -> None:
 def _commit_baseline(repo: Path, exact_names: bool = False) -> None:
     """exact_names：文件名按原样记（大小写、Unicode 写法都算数），和项目候选存成树时一样（ADR-0025）。"""
     _git(repo, "init", "-q")
-    # 提交里存的必须是盘上的字节：装进去、推出去的都是盘上那份（versions.stage 整份拷贝，projects.stage 用 --no-filters）。
+    # 提交里存的必须是盘上的字节：装进去、推出去的都是盘上那份（versions.stage 整份拷贝，project_tree.stage 用 --no-filters）。
     # info/attributes 压过树里所有 .gitattributes，把会改内容的属性（换行、$Id$、过滤器、转码）全关掉；
     # diff、merge 回到默认，动手方不能用 -diff 让把关方的 git diff 只显示"二进制文件不同"。
     (repo / ".git" / "info").mkdir(exist_ok=True)
@@ -337,12 +337,12 @@ def orchestrator_input(a: dict) -> dict:
     if note:  # 合并冲突交回动手方（ADR-0016）：约定的字段不变，只在需求文字后面写明要解决什么
         request = f"{request}\n\n{note}"
         item = {**item, "body": f"{item['body']}\n\n{note}"} if item else None
-    from kernel import projects
+    from kernel import line_packages, project_flow
     out = {"mode": "work", "request": request, "item": item, "history": history}
-    project = projects.orchestrator_field(None, a)
+    project = project_flow.orchestrator_field(None, a)
     if project is not None:  # 外部项目的 Run 才有这个键（形状见 ADR-0025 第 2 节）
         out["project"] = project
-        if line := projects.line_field(a):
+        if line := line_packages.line_field(a):
             out["line"] = line
     return out
 
@@ -354,9 +354,9 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
     c = runs.ctx(a)
     step = nxt.get("step")
     out = {"role": nxt["role"], "prompt": nxt["prompt"], "step": step if isinstance(step, str) else ""}
-    from kernel import projects
+    from kernel import line_packages
     station = nxt.get("station")
-    if "line" in a and isinstance(station, str) and projects.NAME_RE.fullmatch(station):
+    if "line" in a and isinstance(station, str) and line_packages.NAME_RE.fullmatch(station):
         out["station"] = station  # 只用来记：这一步是 Line 的哪一站
     if nxt.get("continue") is True:
         for h in reversed(c["history"]):
@@ -369,7 +369,7 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
 def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
     """The orchestrator's next step for this Run, run in the sandbox from the code it is on: (step, "") or
     (None, why not): "stopped", "time_limit", or what went wrong."""
-    from kernel import picking, projects
+    from kernel import line_packages, picking
     if a.get("kind") == picking.KIND:  # 选活 Run 的下一步由内核定，不问编排方案（ADR-0024）
         return picking.next_step(k, a)
     inst = calls.new_instance(k, a, launcher.ORCHESTRATOR)
@@ -392,7 +392,7 @@ def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
         step = json.loads(stdout.strip().splitlines()[-1])
     except (IndexError, json.JSONDecodeError):
         return None, f"编排方案没有给出能看懂的下一步（退出码 {code}）。"
-    if why := projects.line_not_echoed(a, step):
+    if why := line_packages.line_not_echoed(a, step):
         return None, why
     nxt = step.get("next") if isinstance(step, dict) else None
     if isinstance(nxt, dict) and nxt.get("role") in launcher.ROLES and isinstance(nxt.get("prompt"), str):
@@ -769,10 +769,10 @@ def _op_review_copy(k, a, op):
 
 def _seen(k, a: dict, copy: Path) -> dict:
     """把关方将拿到的这一份的指纹。从内核手里的那份算，不回头看实现区：复制之后那边变没变都不相干。"""
-    from kernel import projects
+    from kernel import project_tree, projects
     seen = {"digest": impl_digest(a, copy), "executables": executables(copy)}
     if a.get("kind") == projects.KIND and a.get("phase", "work") == "work":
-        seen["tree"] = projects.candidate_tree(k, a, copy)
+        seen["tree"] = project_tree.candidate_tree(k, a, copy)
     return seen
 
 
@@ -1038,14 +1038,14 @@ def _op_run_checks(k, a, op):
     out = keep.get("output", "")
     tail = out[-PRECHECK_OUTPUT_CHARS:] if len(out) > PRECHECK_OUTPUT_CHARS else out
     summary = failure or "检查通过。"
-    from kernel import projects
+    from kernel import project_flow
     return True, {"passed": not failure, "summary": summary, "output": tail,
-                  "command": " ".join(projects.check_command(a) or candidate_checks.CHECK_COMMAND)}, summary
+                  "command": " ".join(project_flow.check_command(a) or candidate_checks.CHECK_COMMAND)}, summary
 
 
 def _op_remote_check(k, a, op):
     """把实现区此刻的一份送到登记的另一台机器上验（ADR-0030）。智能体只能点名字，连哪台、跑什么都是内核配置里写死的。"""
-    from kernel import candidate_checks, projects
+    from kernel import candidate_checks, project_tree, projects
     good, _ = candidate_checks.remote_checks(k.config.raw())
     check = good.get(op.get("check")) if isinstance(op.get("check"), str) else None
     if check is None:
@@ -1055,7 +1055,7 @@ def _op_remote_check(k, a, op):
         raise OpError(f"这次 Run 已经跑了 {asked} 次远程检查，最多 {candidate_checks.REMOTE_ASKS} 次")
     a["remote_checks_asked"] = asked + 1
     k.runs.save(a)
-    skip = projects.is_own if a.get("kind") == projects.KIND else ownership.is_noise
+    skip = project_tree.is_own if a.get("kind") == projects.KIND else ownership.is_noise
     with tempfile.TemporaryDirectory(prefix="sia-remote-") as tmp:
         try:
             zone_copy.copy_tree(Path(runs.ctx(a)["workspace"]) / "impl", Path(tmp) / "t", skip=skip)
@@ -1131,17 +1131,17 @@ def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
         shutil.rmtree(tmp)
     shutil.copytree(_baseline_dir(k, a), tmp, symlinks=True, ignore=shutil.ignore_patterns(".git"),
                     copy_function=_copy_regular)
-    from kernel import projects
+    from kernel import project_tree, projects
     is_project = a.get("kind") == projects.KIND
     _commit_baseline(tmp, exact_names=is_project)
     _clear_except_git(tmp)
     try:
-        zone_copy.copy_tree(impl, tmp, skip=projects.is_own if is_project else ownership.is_noise)
+        zone_copy.copy_tree(impl, tmp, skip=project_tree.is_own if is_project else ownership.is_noise)
     except zone_copy.CopyFailed as e:
         shutil.rmtree(tmp, ignore_errors=True)
         raise OpError(f"实现区内核收不下来：{e}") from None
     # 项目 Run 不加 -f：实现区里被 .gitignore 命中、基线里又没有的文件（__pycache__ 之类）不进候选提交
-    # （和 projects.stage 推出去的树一致）。基线里已跟踪的路径照旧跟踪（被忽略了也不丢）。
+    # （和 project_tree.stage 推出去的树一致）。基线里已跟踪的路径照旧跟踪（被忽略了也不丢）。
     if is_project:  # 索引从空的重新存：只改大小写的改名，旧名字在盘上"还在"，不清就看不出它没了
         tracked = subprocess.run(["git", "-C", str(tmp), "ls-tree", "-r", "-z", "--name-only", "HEAD"],
                                  check=True, capture_output=True, env=_GIT_ENV).stdout
@@ -1173,8 +1173,8 @@ def _place_review_copy(k, a: dict) -> Path:
 
 def impl_digest(a: dict, root: Path) -> str:
     """这次 Run 的实现区指纹：取的范围和它的审查副本一样（项目 Run 只不算 .git、.sia，ADR-0025）。"""
-    from kernel import projects
-    return tree_digest(root, projects.is_own) if a.get("kind") == projects.KIND else tree_digest(root)
+    from kernel import project_tree, projects
+    return tree_digest(root, project_tree.is_own) if a.get("kind") == projects.KIND else tree_digest(root)
 
 
 def executables(root: Path) -> list[str]:

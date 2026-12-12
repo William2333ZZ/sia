@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import landing, projects, runs, step, version_flow, versions, workflow_host
+from kernel import landing, project_flow, project_tree, runs, step, version_flow, versions, workflow_host
 from tests import test_stage_links
 from tests.test_stage_links import SECRET
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
@@ -145,10 +145,10 @@ class Reviewed(unittest.TestCase):
 
         def after(history, tree):
             a.update(history=history)
-            with mock.patch.multiple(projects, _project=lambda a: types.SimpleNamespace(name="front", repo="x/y"),
+            with mock.patch.multiple(project_tree, _project=lambda a: types.SimpleNamespace(name="front", repo="x/y"),
                                      _mirror=lambda *_: None, _tree_of=lambda *_: "base", stage=lambda *_: tree,
                                      shape_problems=lambda *_: ""):
-                out = projects._after_review(self.k, a)
+                out = project_flow._after_review(self.k, a)
             return ("refused", out.why) if isinstance(out, landing.Rejected) else out
         copy = {"kernel": "review_copy", "ok": True, "data": {"digest": "d", "tree": "seen"}}
         self.assertIsNone(after([copy], "seen"))

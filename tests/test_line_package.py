@@ -6,7 +6,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from kernel import projects, supervisor, workflow_host
+from kernel import line_packages, projects, supervisor, workflow_host
 from tests.linux_pretend import pretend_linux
 from tests.test_kernel_skeleton import REPO
 from tests.test_parallel import impl_writes
@@ -71,7 +71,7 @@ class Installing(Case):
             self.assertIn(f"回到第 {n} 份", self.home.sia("line", "back", "pages").stdout)
         self.assertEqual(self.home.sia("line", "back", "pages").returncode, 2)
         self.assertEqual(self.home.sia("line", "back", "../pages").returncode, 2)
-        files = projects.line_files(supervisor.Kernel(self.home.path), "pages", 2)
+        files = line_packages.line_files(supervisor.Kernel(self.home.path), "pages", 2)
         self.assertTrue(os.access(files / "tools/a.sh", os.X_OK))
 
     def test_what_is_refused_leaves_nothing(self):
@@ -164,7 +164,7 @@ class Running(OnLinux):
         self.assertIn("第 2 份", self.install(package).stdout)
         ws = self.home.path / "again"
         ws.mkdir()
-        projects.put_line(k, a, ws)
+        line_packages.put_line(k, a, ws)
         self.assertEqual(sorted(x.name for x in (ws / "line" / "tools").iterdir()), ["check.sh"])
 
     def test_written_but_not_installed_is_not_dispatched(self):

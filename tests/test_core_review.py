@@ -423,7 +423,8 @@ class TrustedBase(unittest.TestCase):
         self.assertEqual(ordinary, ["kernel/own_commands.py"])
 
     def test_files_that_push_with_tokens_are_in_the_credentials_class(self):
-        for rel in ("kernel/publish.py", "kernel/projects.py", "kernel/github_channel.py"):
+        for rel in ("kernel/publish.py", "kernel/projects.py", "kernel/github_channel.py", "kernel/project_tree.py",
+                    "kernel/project_flow.py"):
             self.assertEqual(RULES.kind_of(rel), "credentials", rel)
 
 
@@ -438,7 +439,8 @@ class GateAfterTheThirdReview(Real):
         for rel in ("kernel/launcher.py", "kernel/kernels.py", "kernel/workflow_host.py", "kernel/publish.py",
                     "kernel/supervisor.py", "kernel/agents.py", "kernel/filelock.py", "kernel/records.py",
                     "kernel/version_flow.py", "kernel/roundtrip_check.py", "kernel/parallel.py", "kernel/keeper.py",
-                    "kernel/projects.py", "kernel/versions.py", "kernel/triage.py", "kernel/merge.py"):
+                    "kernel/projects.py", "kernel/versions.py", "kernel/triage.py", "kernel/merge.py",
+                    "kernel/project_tree.py", "kernel/project_flow.py"):
             with self.subTest(rel):
                 self.assertIn(kernel_line.NOT_YET, self.gate(rel, "\n\ndef added():\n    return 1\n"))
 

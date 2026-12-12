@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import desks, github_channel, project_queues, projects, query, triage
+from kernel import desks, github_channel, project_queues, project_tree, projects, query, triage
 from kernel.supervisor import Kernel
 from tests import test_triage
 from tests.test_orchestration import REPO
@@ -652,11 +652,11 @@ class ByTheRules(unittest.TestCase):
 
     def test_every_write_to_a_project_repository_goes_past_the_private_check(self):
         """GitHubChannel 上每一个会往项目仓库写东西的操作，都在要先查私有的名单里：单上的写由 desks._PrivateOnly 查，
-        代码和 PR 的写由 projects._PrivateRepo 每次现查；推送拿的是 git_remote 的地址，经 projects._push 先查。"""
+        代码和 PR 的写由 project_tree._PrivateRepo 每次现查；推送拿的是 git_remote 的地址，经 project_tree._push 先查。"""
         here = {name for name in vars(github_channel.GitHubChannel) if not name.startswith("_")}
         reads = {"get_issue", "list_issues", "visibility", "read_file", "labels", "find_pr", "get_pr"}
         remotes = {"git_remote", "look_remote"}
-        self.assertEqual(here - reads - remotes, set(desks._PrivateOnly.WRITES) | set(projects._PrivateRepo.WRITES))
+        self.assertEqual(here - reads - remotes, set(desks._PrivateOnly.WRITES) | set(project_tree._PrivateRepo.WRITES))
 
 
 if __name__ == "__main__":

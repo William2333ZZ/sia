@@ -677,7 +677,8 @@ class TheRealLists(unittest.TestCase):
                     "kernel/kernel_checks.py", "kernel/kernel_pr.py", "kernel/triage.py",
                     "kernel/workflow_host.py", "kernel/parallel.py",
                     "kernel/desks.py", "kernel/keeper.py", "kernel/keeper_policy.md", "kernel/records.py",
-                    "kernel/projects.py", "kernel/agents.py", "kernel/boundaries.py", "kernel/login_check.py",
+                    "kernel/projects.py", "kernel/line_packages.py", "kernel/project_tree.py",
+                    "kernel/project_flow.py", "kernel/agents.py", "kernel/boundaries.py", "kernel/login_check.py",
                     "bin/test", "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md"):
             with self.subTest(rel=rel):
                 self.assertIn("核心清单", kernel_line.verdict(rel, True, kernel_line.RULES))

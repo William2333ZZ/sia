@@ -121,7 +121,10 @@ FROZEN = (
     "kernel/login_check.py",
     "kernel/github_channel.py",
     "kernel/publish.py",
-    "kernel/projects.py",  # 外部项目的推送、开 PR、合并（ADR-0025）
+    "kernel/projects.py",  # 外部项目的登记和派活前的核对（ADR-0025）；推送、开 PR、合并在下面两个文件
+    "kernel/line_packages.py",  # installed Line packages (ADR-0030)
+    "kernel/project_tree.py",  # the Kernel's own git for external projects: mirror, fetch, stage, export, merge, push
+    "kernel/project_flow.py",  # an external project's Run: checks, merge, pull request
     "kernel/onboard.py",  # 接上一个项目：建标签、往本机仓库推起点、改登记
     # 决定方通道、入口、交付记录、文件锁
     "kernel/decision.py",
@@ -162,6 +165,7 @@ CORE_GATE = (
     "kernel/step.py",  # the step loop the three lines drive a segment with
     "kernel/landing.py",  # the outcomes and the settling the three lines share
     "kernel/kernel_gate.py", "kernel/kernel_box.py", "kernel/kernel_checks.py", "kernel/kernel_pr.py",  # the Kernel Line
+    "kernel/line_packages.py",  # the Line package store, split out of projects
     # 不经导入、但把关靠它的：批准之后当子进程跑的往返检查
     "kernel/roundtrip_check.py",
 )
@@ -169,6 +173,7 @@ CORE_GATE = (
 CORE_CREDENTIALS = (
     "kernel/claude_login.py", "kernel/login_check.py", "kernel/github_channel.py",
     "kernel/publish.py", "kernel/projects.py", "kernel/onboard.py",
+    "kernel/project_tree.py", "kernel/project_flow.py",  # split out of projects: they push and merge with the token
 )
 CORE_GUARD = (
     "guard/",

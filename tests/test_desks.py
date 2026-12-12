@@ -13,9 +13,9 @@ from kernel import boundaries, desks
 
 REPO = Path(__file__).resolve().parent.parent
 KERNEL = REPO / "kernel"
-# 建通道的几样：只有通道自己那个文件、项目仓库的通道（kernel/projects.py）、一次性主目录里的假通道用得着。
+# 建通道的几样：只有通道自己那个文件、项目仓库的通道（kernel/project_tree.py）、一次性主目录里的假通道用得着。
 MAKERS = {"GhGitHub", "FakeGitHub", "Retrying", "from_config"}
-MAY_MAKE = {"kernel/github_channel.py", "kernel/projects.py", "kernel/roundtrip_check.py"}
+MAY_MAKE = {"kernel/github_channel.py", "kernel/project_tree.py", "kernel/roundtrip_check.py"}
 FILES = re.compile(r"(^|/)(items|github-todo)\.json$")
 OLD = {"channel", "Items", "next_item", "_approve_and_lock", "source_waiting"}
 HOST = "workflow_host"
@@ -84,7 +84,7 @@ class OnlyThroughADesk(unittest.TestCase):
             self.assertTrue(bare_uses(bad, here), bad)
         self.assertTrue(bare_uses("gh = channel(k)", "kernel/workflow_host.py"))
         self.assertTrue(bare_uses("github_channel.GhGitHub(r)", "kernel/workflow_host.py"))
-        for fine in ("projects.channel(k, p)\nchannel(k, p)", "desks.sia(k).items.get(1)",
+        for fine in ("project_tree.channel(k, p)\nchannel(k, p)", "desks.sia(k).items.get(1)",
                      "agents.from_config(a)", "'说明：items.json 里记着'"):
             self.assertEqual(bare_uses(fine, here), [], fine)
 

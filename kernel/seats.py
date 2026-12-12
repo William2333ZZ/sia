@@ -33,13 +33,13 @@ def agency_of(a: dict) -> str:
 
 def check(cfg, team: agents.Team) -> None:
     """席位写错了就拒绝（派活进程在运行中遇到，会沿用改之前的配置）。"""
-    from kernel import projects
+    from kernel import line_packages
     for i, slot in enumerate(team.slots, 1):
         unknown = sorted(set(slot) - {*agents.ROLES, "agency"})
         if unknown:
             raise ConfigError(f"SIA 没有启动：内核配置 agent.slots 的第 {i} 个工位里写了不认识的 {'、'.join(unknown)}"
                               "（只认 implementer、reviewer、agency）。")
-        if not projects.NAME_RE.fullmatch(slot.get("agency", SIA)):
+        if not line_packages.NAME_RE.fullmatch(slot.get("agency", SIA)):
             raise ConfigError(f"SIA 没有启动：内核配置 agent.slots 的第 {i} 个工位的 agency 写的是 {slot['agency']!r}，"
                               "要写项目名（小写字母、数字和连字符），或者 sia。")
     if not team.assigned:

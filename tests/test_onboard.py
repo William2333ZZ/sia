@@ -103,7 +103,7 @@ class Onboarding(Case):
         return self.package({"tools/check.sh": "2"}, name="pages")
 
     def test_nothing_shared_moves_when_the_config_changed_meanwhile(self):
-        from kernel import config, onboard, projects, supervisor
+        from kernel import config, line_packages, onboard, supervisor
         pkg = self.shared_line()
         k = supervisor.Kernel(self.home.path)
         plan = onboard._plan(k, "someone/sia-front", "front", None, None, None, None, str(pkg))
@@ -111,12 +111,12 @@ class Onboarding(Case):
             raw["projects"]["front"]["goal"] = "改过了"
         with self.assertRaises(config.Unchanged):
             onboard._apply(k, plan)
-        self.assertEqual(projects.line_current(k, "pages"), 1, "back's Line stays on the copy it runs on")
+        self.assertEqual(line_packages.line_current(k, "pages"), 1, "back's Line stays on the copy it runs on")
         self.assertNotIn("line", self.raw()["projects"]["front"])
 
     def test_nothing_shared_moves_when_the_config_cannot_be_written(self):
         from unittest import mock
-        from kernel import filelock, onboard, projects, supervisor
+        from kernel import filelock, line_packages, onboard, supervisor
         pkg = self.shared_line()
         k = supervisor.Kernel(self.home.path)
         plan = onboard._plan(k, "someone/sia-front", "front", None, None, None, None, str(pkg))
@@ -128,7 +128,7 @@ class Onboarding(Case):
             real(path, text)
         with mock.patch.object(filelock, "replace_text", disk_full), self.assertRaises(OSError):
             onboard._apply(k, plan)
-        self.assertEqual(projects.line_current(k, "pages"), 1, "the copy installed for it is put back")
+        self.assertEqual(line_packages.line_current(k, "pages"), 1, "the copy installed for it is put back")
         self.assertNotIn("line", self.raw()["projects"]["front"])
 
     def test_installing_a_line_names_every_project_that_starts_on_it(self):

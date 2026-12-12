@@ -50,10 +50,10 @@ class Desk:
 
     @cached_property
     def gh(self):
-        from kernel import projects, workflow_host  # 避免循环导入
+        from kernel import project_tree, workflow_host  # 避免循环导入
         if self.is_sia:
             return workflow_host.channel(self.k)
-        gh = projects.channel(self.k, projects.Project(self.name, self.repo, "main", ()))
+        gh = project_tree.channel(self.k, project_tree.Project(self.name, self.repo, "main", ()))
         return _PrivateOnly(gh if self.retry else getattr(gh, "inner", gh), self)
 
     @property
@@ -161,7 +161,7 @@ def for_dispatch(k, name: str, repo: str) -> Desk:
     return Desk(k, name=name, repo=repo, retry=False)
 
 
-# Not a valid project name (projects.NAME_RE), so the goal repository's test and local stores never share a
+# Not a valid project name (line_packages.NAME_RE), so the goal repository's test and local stores never share a
 # project's folder.
 GOAL = "_goal"
 

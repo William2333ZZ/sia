@@ -274,10 +274,33 @@ CHECKLIST = {
         "tests": ("tests.test_publish",),
     },
     "kernel/projects.py": {
-        "prevents": "外部项目的推送、开 PR、合并只对登记过的项目、只推检查过的候选。",
-        "asks": ("推送和合并的条件变松了吗？项目候选仍然只含普通文件吗？",
-                 "推出去、合并的那一份，和项目检查跑过、把关方审过的那一份，是不是逐字节同一份？",),
+        "prevents": "只有登记过的项目才派外部 Run：登记表只收合规的项目名、仓库、分支（不在 sia/ 下）和检查命令，"
+                    "写错了整份不用；工作项归哪个项目只看批准时锁定的那一份。",
+        "asks": ("登记的核对（registry、_branch_ok、_check_ok）变松了吗？分支有没有可能落到 sia/ 下，检查命令还是一串参数吗？",
+                 "派活前的核对（not_dispatchable、target_of）还是只认登记过的项目、只认锁定时记下的归属吗？",
+                 "改登记的命令（add、set_goal、set_queue、set_line）仍然只改这一个项目的这一项吗？",),
         "tests": ("tests.test_projects",),
+    },
+    "kernel/line_packages.py": {
+        "prevents": "装 Line 包只抄普通文件、限大小、按指纹认；内核只管抄、放进现场，包里写的上限、沙箱、检查命令一概不看。",
+        "asks": ("装包、回退、恢复（install_line、read_package、line_back、line_restore）仍然只抄普通文件、限大小、按指纹认吗？",
+                 "包里的东西有没有被内核当成配置、命令或上限来用？放进现场（put_line）的是不是现在用的那一份？",),
+        "tests": ("tests.test_line_package", "tests.test_onboard"),
+    },
+    "kernel/project_tree.py": {
+        "prevents": "外部项目只推检查过的候选；内核这边的 git 不读全局和系统配置、不跑钩子和过滤器；"
+                    "树落到目录时路径不出目录、不跟链接；项目候选只含普通文件。",
+        "asks": ("项目候选仍然只含普通文件吗（shape_problems、tree_problems）？",
+                 "内核这边的 git（_git、_ISOLATE、_env）仍然不读全局和系统配置、不跑钩子和过滤器吗？",
+                 "树落到目录（export、_safe_rel、_place、collisions）有没有可能写到目录外面、跟着链接走？",
+                 "推出去、合并的那一份，和项目检查跑过、把关方审过的那一份，是不是逐字节同一份？",),
+        "tests": ("tests.test_projects", "tests.test_old_git_merge", "tests.test_git_home"),
+    },
+    "kernel/project_flow.py": {
+        "prevents": "外部项目的推送、开 PR、合并只对登记过的项目、只推检查过的候选；实例读得到 GitHub 登录时项目 Run 不开工。",
+        "asks": ("推送和合并的条件变松了吗？", "推出去、合并的那一份，和项目检查跑过、把关方审过的那一份，是不是逐字节同一份？",
+                 "开工前的核对（prepare、keychain_problem）还在、条件没有变松吗？",),
+        "tests": ("tests.test_projects", "tests.test_check_hand_back", "tests.test_reviewed_is_installed"),
     },
     "kernel/decision.py": {
         "prevents": "要人决定的事只有经决定方通道由人答了才算；实例不能替人答。",

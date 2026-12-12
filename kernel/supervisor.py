@@ -207,12 +207,12 @@ class Kernel:
 
     def line(self, action: str, name: str | None) -> tuple[int, str]:
         """决定方的 `sia line install <目录> / list / back <名字>`（ADR-0030）。"""
-        from kernel import projects
+        from kernel import line_packages, projects
         if action == "list":
             return runs.EXIT_OK, projects.lines_text(self)
         if not name:
             return runs.EXIT_REFUSED, "没有改：要写 `sia line install <目录>` 或 `sia line back <名字>`。"
-        ok, text = projects.install_line(self, name) if action == "install" else projects.line_back(self, name)
+        ok, text = line_packages.install_line(self, name) if action == "install" else line_packages.line_back(self, name)
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def order(self, action: str, project: str | None, title: str, body_file: str | None) -> tuple[int, str]:

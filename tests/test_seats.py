@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, projects, seats
+from kernel import agents, project_flow, seats
 from kernel.limits import ConfigError
 from tests import test_picking, test_projects
 from tests.test_orchestration import REPO
@@ -214,7 +214,7 @@ class BadConfig(Case):
         self.home.setup({}, parallel=2)
         self.seats(FAKE, FRONT)
         from kernel.supervisor import Kernel
-        self.assertEqual(projects._programs(Kernel(self.home.path), {}), {"fake"})
+        self.assertEqual(project_flow._programs(Kernel(self.home.path), {}), {"fake"})
 
 
 class BrokenWhileServing(Case):
