@@ -34,7 +34,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from kernel import desks, filelock, ownership
+from kernel import desks, filelock, ownership, supply
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -46,8 +46,6 @@ COMMENT_LIMIT = 60000  # GitHub 评论上限 65536 个字符，留些余量
 
 IDENTITY = {"GIT_AUTHOR_NAME": "SIA 内核", "GIT_AUTHOR_EMAIL": "sia-kernel@localhost",
             "GIT_COMMITTER_NAME": "SIA 内核", "GIT_COMMITTER_EMAIL": "sia-kernel@localhost"}
-
-PROGRAMS = {"claude-code": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "fake": "假智能体（测试用）"}
 
 BRANCH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
@@ -425,7 +423,7 @@ def _program(agent: dict, role: str) -> str:
     own = own if isinstance(own, dict) else {}
     kind = own.get("adapter") or agent.get("adapter") or "未知"
     model = own.get("model") or agent.get("model")
-    name = PROGRAMS.get(kind, str(kind))
+    name = supply.program(kind).plain if kind in supply.PROGRAMS else str(kind)
     return f"{name}（{model}）" if model else name
 
 

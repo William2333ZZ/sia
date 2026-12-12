@@ -22,7 +22,7 @@ import json
 import time
 from dataclasses import dataclass
 
-from kernel import agents, filelock, limits, plan_usage
+from kernel import agents, filelock, limits, plan_usage, supply
 from kernel.records import brief, now
 
 DEFAULT_PAUSE_AFTER_FAILURES = 5
@@ -195,10 +195,10 @@ def plan_gate(k, a: dict, team, role: str, cfg: limits.KernelConfig):
         name = team.adapter_for(a, role).name
     except limits.ConfigError:
         return None
-    program = plan_usage.program_of(name)
+    program = supply.program(name).family
     until = exhausted_until(k).get(name)
     if until:
-        return ("wait", f"{agents.plain(name)} 刚报过套餐额度用完（或被限速），约 {plan_usage.when(until).strip()}恢复。",
+        return ("wait", f"{supply.program(name).plain} 刚报过套餐额度用完（或被限速），约 {plan_usage.when(until).strip()}恢复。",
                 until, program)
     if name == "opencode":
         cap, why = agents.token_gate(team.adapters[name].settings, k.kernel_dir, a["id"])
@@ -215,13 +215,13 @@ def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
     """现在暂停派活的程序和原因。The caller passes the picking gate (kernel/picking.py's gate, or None to leave it out)."""
     out: dict[str, Gate] = {}
     for program, until in exhausted_until(k).items():
-        out[program] = Gate(program, "quota", f"{agents.plain(program)} 报套餐额度用完了（或被限速）",
+        out[program] = Gate(program, "quota", f"{supply.program(program).plain} 报套餐额度用完了（或被限速）",
                             f"约 {_when(until)} 自动恢复，因此停下的工作到时自动接着做", until)
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
     for program, numbers in failure_streak(k, n).items():
         out.setdefault(program, Gate(
             program, "failures",
-            f"用 {agents.plain(program)} 的最近 {n} 次 Run（第 {'、'.join(map(str, numbers))} 次）全都没做成",
+            f"用 {supply.program(program).plain} 的最近 {n} 次 Run（第 {'、'.join(map(str, numbers))} 次）全都没做成",
             "看过原因后用 `sia unpause` 恢复派活", None))
     if picking_gate is not None:
         out[picking_gate.program] = picking_gate
@@ -240,12 +240,12 @@ def blocked_slots(team, busy: set[int], capacity: int, gates: dict[str, Gate]) -
 
 
 def text(g: Gate) -> str:
-    what = g.what or f"给 {agents.plain(g.program)} 派新活"
+    what = g.what or f"给 {supply.program(g.program).plain} 派新活"
     return f"SIA 暂停{what}：{g.why}。正在做的照常做完。{g.recover}。"
 
 
 def resumed_text(program: str) -> str:
-    return "SIA 恢复自己选活了。" if program == PICKING else f"{agents.plain(program)} 恢复派活了。"
+    return "SIA 恢复自己选活了。" if program == PICKING else f"{supply.program(program).plain} 恢复派活了。"
 
 
 def status_lines(k, cfg, picking_gate: Gate | None) -> str:

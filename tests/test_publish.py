@@ -93,7 +93,7 @@ class PublishedAttempts(Case):
         self.assertEqual((pr["head"], pr["base"], pr["state"]), ("sia/a-0001", "sia-live", "merged"))
         # 正文是变更说明，写明对应的 issue、动手方和把关方是哪种程序。
         self.assertTrue(pr["body"].startswith(NOTE.strip()))
-        for words in ("对应的 issue：没有", "加一条打招呼的命令", "动手方：假智能体（测试用）", "把关方：假智能体（测试用）",
+        for words in ("对应的 issue：没有", "加一条打招呼的命令", "动手方：假 Claude", "把关方：假 Claude",
                       "第 1 次尝试（a-0001）", "SIA 自己的版本库是准的"):
             self.assertIn(words, pr["body"])
         self.assertTrue(pr["title"].startswith("第 1 次尝试："))

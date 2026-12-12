@@ -65,7 +65,7 @@ from datetime import datetime
 from pathlib import Path
 
 from kernel import (agents, desks, filelock, gates, kernel_flow, kernels, launcher, order_drafts, order_ops, picking,
-                    plan_usage, projects, resuming, runs, sandbox_run, workflow_host)
+                    plan_usage, projects, resuming, runs, sandbox_run, supply, workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
 
@@ -380,7 +380,7 @@ def _adapter_name(cfg) -> str | None:
         team = agents.from_config(cfg.agent)
     except ConfigError:
         return None
-    return next((n for n in team.adapters if plan_usage.program_of(n) == "claude-code"), None)
+    return next((n for n in team.adapters if supply.program(n).family == "claude-code"), None)
 
 
 # ====================================================================== 派活循环里的那一头
@@ -684,7 +684,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     (ws / "review").mkdir(parents=True)
     write_materials(k, cfg, s, facts, seen, ws / "materials", orders, known)
     inst = launcher.Instance(launcher.KEEPER, Path(os.path.realpath(ws)), Path(os.path.realpath(state)),
-                             agents.INSTANCE_PROGRAM[adapter.name], None, k.keychain, k.sandbox_read)
+                             supply.program(adapter.name).family, None, k.keychain, k.sandbox_read)
     launcher.prepare_state(inst, (k.kernel_dir,))
     a = {"id": round_id, "kind": KIND, "agent_pgid": None, "log_dir": str(k.runs_dir / KIND / round_id)}
     started = time.monotonic()
@@ -695,7 +695,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     result = adapter.parse(stdout, code)
     reading = plan_usage.claude_reading(stdout)
     if reading:
-        plan_usage.save(k.kernel_dir, plan_usage.program_of(name), reading)
+        plan_usage.save(k.kernel_dir, supply.program(name).family, reading)
     extra.update(seconds=round(time.monotonic() - started, 2), tokens=plan_usage.claude_tokens(stdout),
                  session=result.session_id)
     if ending == "stopped":
@@ -809,7 +809,7 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
 
     lines = ["# 因为连续没做成被暂停派活的程序", "", UNTRUSTED, ""]
     for program, numbers in sorted(seen.paused.items()):
-        lines += [f"## {program}（{agents.plain(program)}）", "",
+        lines += [f"## {program}（{supply.program(program).plain}）", "",
                   f"最近 {len(numbers)} 次算数的 Run 全都没做成，内核暂停给它派新活。恢复的动作："
                   f"{{\"action\": \"unpause\", \"target\": \"{program}\"}}。"]
         at = (st.get("unpaused") or {}).get(program)
@@ -1595,7 +1595,7 @@ def perform(k, p: dict, round_id: str) -> str:
         _update(k, lambda st: st.setdefault("unpaused", {}).update({target: now()}))
         k.record.event("dispatch_unpaused", None, program=target, by=KIND, round=round_id)  # before gates.clear: see there
         gates.clear(k, [target])
-        told = f"看护 Agent 恢复了 {agents.plain(target)} 的派活（连续没做成的次数从现在起重新数）。它的理由：{reason}"
+        told = f"看护 Agent 恢复了 {supply.program(target).plain} 的派活（连续没做成的次数从现在起重新数）。它的理由：{reason}"
     elif action == "resume":
         from kernel import parallel
         number = next(a["number"] for a in k.runs.all() if a["id"] == target)
@@ -1690,7 +1690,7 @@ def _action_event(k, s: Settings, round_id: str, index: int, raw, p: dict | None
 
 def _escalate_used_up(k, program: str, round_id: str) -> None:
     at = (_load(k).get("unpaused") or {}).get(program, "")
-    escalate(k, f"{agents.plain(program)} 又因为连续没做成被暂停派活了。{USED_UP}（上次恢复在 {at}）。"
+    escalate(k, f"{supply.program(program).plain} 又因为连续没做成被暂停派活了。{USED_UP}（上次恢复在 {at}）。"
                 "请你看过原因再决定要不要 `sia unpause`。", f"unpause-used:{program}:{at}", round_id, by="kernel")
 
 

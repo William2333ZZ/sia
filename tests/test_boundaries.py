@@ -10,7 +10,7 @@
 
 Also here: inside the Kernel, a Run's record has one owner, kernel/runs.py (RunRecordOwner).
 And the Kernel's layers: which module may import which (KernelLayers), and kernel imports at the top of the file
-unless one would close a cycle (KernelImports).
+unless one would close a cycle (KernelImports). And only the supplier modules name a supplier program (SupplierNames).
 
 只扫描源码，不运行任何东西。每条检查失败时的提示都写明该怎么改。
 扫描逻辑在 kernel/boundaries.py：替换之前，内核用同一份逻辑检查候选版本（任务单 #26）。
@@ -19,6 +19,7 @@ unless one would close a cycle (KernelImports).
 from __future__ import annotations
 
 import ast
+import re
 import unittest
 from pathlib import Path
 
@@ -231,7 +232,8 @@ def names_attempts_directory(path: Path) -> list[int]:
 PEERS = "peers"
 LAYERS = {
     # 0: files, records, the checked config, and code that needs no Kernel handle
-    "filelock": (0, ()), "records": (0, ("filelock",)), "limits": (0, ()),
+    "filelock": (0, ()), "records": (0, ("filelock", "supply")), "limits": (0, ()),
+    "supply": (0, ()),  # not in the table: the agent programs and the supplier each belongs to
     "boundaries": (0, (PEERS,)), "survivors": (0, (PEERS,)), "zone_copy": (0, (PEERS,)), "merge": (0, (PEERS,)),
     "ownership": (0, (PEERS,)), "versions": (0, (PEERS,)), "plan_usage": (0, (PEERS,)),
     "kernel_line": (0, (PEERS,)),  # not in the table: the Kernel Line's lists; zone_copy and versions read them
@@ -395,6 +397,43 @@ LOCAL_IMPORTS = {
     ("kernel/workflow_host.py", "decision_maker", "triage"): "triage -> workflow_host",
     ("kernel/workflow_host.py", "orchestrator_input", "project_flow"): "project_flow -> review_copy -> workflow_host",
 }
+
+# Supplier programs by name: Claude Code, Codex, OpenCode, however spelled. Only the modules that speak to a supplier
+# name one; the rest of the Kernel asks kernel/supply.py and does not care who does the work.
+SUPPLIER = re.compile(r"claude|codex|opencode", re.IGNORECASE)
+SUPPLIER_MODULES = {
+    "kernel/supply.py": "the agent programs and the supplier each belongs to",
+    "kernel/agents.py": "the adapters: each supplier's command line and output",
+    "kernel/fake_agent.py": "the test programs that imitate each supplier",
+    "kernel/launcher.py": "each supplier's sandbox rules and instance state",
+    "kernel/claude_login.py": "Claude Code's own login",
+    "kernel/login_check.py": "each supplier's login check",
+    "kernel/plan_usage.py": "each supplier's quota and token readings",
+}
+# Lines that still name a supplier outside SUPPLIER_MODULES, by file. Move each behind kernel/supply.py or into a
+# supplier module, then lower the count; it only shrinks.
+SUPPLIER_LEAKS = {
+    "kernel/calls.py": 10, "kernel/cli.py": 4, "kernel/config.py": 6, "kernel/core_review.py": 2, "kernel/gates.py": 1,
+    "kernel/keeper.py": 4, "kernel/kernel_flow.py": 3, "kernel/kernel_line.py": 3, "kernel/limits.py": 1,
+    "kernel/own_commands.py": 2, "kernel/ownership.py": 4, "kernel/project_flow.py": 2, "kernel/query.py": 2,
+    "kernel/records.py": 3, "kernel/sandbox_run.py": 6, "kernel/step.py": 3, "kernel/supervisor.py": 4,
+}
+
+
+def supplier_lines(path: Path) -> list[int]:
+    """Lines where a file's code names a supplier: a name, attribute, argument, import or string. Not a comment or a
+    docstring."""
+    tree = parse(path)
+    docs = {id(n.body[0].value) for n in ast.walk(tree)
+            if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body
+            and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
+    out = set()
+    for n in ast.walk(tree):
+        words = [n.value] if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs else \
+            [w for f in ("id", "attr", "arg", "name", "asname", "module") if isinstance(w := getattr(n, f, None), str)]
+        if any(SUPPLIER.search(w) for w in words):
+            out.add(n.lineno)
+    return sorted(out)
 
 
 def kernel_imports(path: Path) -> list[tuple[str, str, int]]:
@@ -561,6 +600,21 @@ class KernelImports(unittest.TestCase):
         free = sorted(key for key in LOCAL_IMPORTS if not leads_back(graph, key[2], Path(key[0]).stem))
         self.assertEqual(free, [], "\nThese no longer close a cycle: move the import to the top of the file and drop "
                                    "the entry from LOCAL_IMPORTS.")
+
+
+class SupplierNames(unittest.TestCase):
+    """The Kernel does not care who does the work: outside SUPPLIER_MODULES no file names a supplier program."""
+
+    def test_only_the_supplier_modules_name_a_supplier(self):
+        found = {p.relative_to(REPO).as_posix(): supplier_lines(p) for p in sorted(KERNEL.glob("*.py"))}
+        over = [where(REPO / f, line) for f, lines in found.items()
+                if f not in SUPPLIER_MODULES and len(lines) > SUPPLIER_LEAKS.get(f, 0) for line in lines]
+        self.assertEqual(over, [], "\nThese files name a supplier program (Claude Code, Codex, OpenCode) on more lines "
+                                   "than SUPPLIER_LEAKS allows. Ask kernel/supply.py (supply.program(name)) instead, "
+                                   "or move the supplier's own code into one of SUPPLIER_MODULES.")
+        # A count that is now too high is not a failure: a Kernel Line Run that removes a leak cannot edit this
+        # file (tests/ is pinned), so failing here would block the very change we want. Lower counts by hand.
+        self.assertEqual(sorted(f for f in SUPPLIER_MODULES if f not in found), [], "\nGone: drop from SUPPLIER_MODULES.")
 
 
 if __name__ == "__main__":

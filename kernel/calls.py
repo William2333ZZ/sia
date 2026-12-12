@@ -15,7 +15,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, filelock, launcher, limits, plan_usage, runs, sandbox_run, versions
+from kernel import agents, filelock, launcher, limits, plan_usage, runs, sandbox_run, supply, versions
 from kernel.records import brief, duration
 
 
@@ -74,7 +74,7 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
         adapter = team.adapter_for(a, role)
     except limits.ConfigError as e:
         return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, Path(a["workspace"])
-    program = agents.INSTANCE_PROGRAM[adapter.name]
+    program = supply.program(adapter.name).family
     login = k.codex_login_dir if program == "codex" else None
     if resume:  # 续接会话：复用同一个实例状态目录，只保留会话记录，其余照样清掉重建（#23）
         inst = launcher.Instance(role, Path(runs.ctx(a)["workspace"]), Path(resume["state_dir"]), program, login,
@@ -92,8 +92,7 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
         argv = adapter.argv(inst, prompt, budget, resume["session"] if resume else None)
     except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动：不启动，按报错收尾
         return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
-    pprog = plan_usage.program_of(adapter.name)
-    before = plan_usage.latest(k.kernel_dir).get(pprog)
+    before = plan_usage.latest(k.kernel_dir).get(program)
     try:
         kind, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds, time_left,
                                              agent_login=True)
@@ -103,15 +102,15 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
         k.record.event("codex_login_refreshed", a["id"], role=role)
     result = adapter.parse(stdout, code)
     # 套餐用量（#38）：这次的词元数、调用后的额度读数（和调用前最近的一次一起记下）。
-    if pprog == "codex":
+    if program == "codex":
         reading = plan_usage.codex_reading(inst.codex_home, result.session_id)
         tokens = plan_usage.codex_tokens(result.usage)
-    elif pprog == "opencode":
+    elif program == "opencode":
         reading, tokens = None, agents.call_tokens(program, stdout, result, k.gateway)
     else:
         reading, tokens = plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout)
     if reading:
-        plan_usage.save(k.kernel_dir, pprog, reading)
+        plan_usage.save(k.kernel_dir, program, reading)
     gw = k.gateway  # its token cap or the upstream's quota refusal (#715) ended the call: say that, not the output
     if gw and (gw.hit or gw.refused_until) and not result.ok and kind in ("finished", "quota"):
         kind, result = "quota", dataclasses.replace(result, output=gw.hit_text)
@@ -161,7 +160,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     adapter = team.adapters.get(name)
     if adapter is None:
         return None, policy, f"分诊 Agent 要用的程序 {name!r} 不在内核配置的 agent 里"
-    program = agents.INSTANCE_PROGRAM[adapter.name]
+    program = supply.program(adapter.name).family
     inst = new_instance(k, a, launcher.TRIAGE, program, k.codex_login_dir if program == "codex" else None,
                         Path(os.path.realpath(ws)))
     budget = max(k.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
