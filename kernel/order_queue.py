@@ -82,11 +82,6 @@ def settled(done: list, failed: list) -> dict:
     return {**out, "refs": refs} if any(refs.values()) else out
 
 
-def next_item(k, gh, taken=()) -> dict | None:
-    """旧入口，只给现有测试用：SIA 那张桌子的 take_next（给的 gh 不用）。"""
-    return take_next(desks.sia(k), taken)
-
-
 def source_state(k, n: int, rec: dict, filed: dict | None = None) -> tuple[str, dict | None]:
     """提出这个工作项的那次 Run 走到哪了（#100）：none（不是 Run 提的）/ waiting（还没结束）/
     landed（换上了，或做完了没有要换上的）/ missed（没换上：失败或放弃）。"""
@@ -124,11 +119,6 @@ def source_holds(desk: desks.Desk, n: int, rec: dict, filed: dict | None = None)
                                  f"（`sia approve {desk.show(n).lstrip('#')}`）。")
         return True
     return False
-
-
-def source_waiting(k, n: int, rec: dict, filed: dict | None = None) -> bool:
-    """旧入口，只给现有测试用：SIA 那张桌子的 source_holds。"""
-    return source_holds(desks.sia(k), n, rec, filed)
 
 
 STATUS_PLAIN_SHORT = {"failed": "失败了", "abandoned": "被放弃了"}

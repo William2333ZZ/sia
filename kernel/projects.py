@@ -104,7 +104,7 @@ def label_of(labels) -> str | None:
 
 
 def target_of(item: dict | None) -> str | None:
-    """这张工作项属于哪个项目：只看锁定时记下的（next_item 放进 item["project"]）；没有就是 SIA 自改，不看现在的标签。"""
+    """这张工作项属于哪个项目：只看锁定时记下的（order_queue.take_next 放进 item["project"]）；没有就是 SIA 自改，不看现在的标签。"""
     return (item or {}).get("project")
 
 

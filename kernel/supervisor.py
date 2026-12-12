@@ -35,7 +35,6 @@ import fcntl
 import os
 import signal
 import time
-from decimal import Decimal
 from pathlib import Path
 
 from kernel import (agents, claude_login, config, dispatch, login_check, desks, gates, landing, launcher, limits,
@@ -112,9 +111,6 @@ class Kernel:
         notes = team.assign(a, busy, gates.paused_programs(self))
         self.runs.save(a)
         self.record.event("programs_assigned", a["id"], slot=a["slot"], programs=a["programs"], notes=notes)
-
-    def _total_spent(self) -> Decimal:
-        return sum((Decimal(a["spent_usd"]) for a in self.runs.all()), Decimal("0"))
 
     # ------------------------------------------------------------ 命令
 

@@ -1,8 +1,8 @@
 """桌子（ADR-0027）：kernel/ 里要用工作项的 GitHub 通道和批准记录，一律从 kernel/desks.py 拿。
 
-workflow_host 的 channel、desks 的 Items、order_queue 的 next_item 和 source_waiting、order_ops 的 _approve_and_lock
-是 SIA 那张桌子的旧入口，
-只为现有测试留着；内核自己再用，就可能把一个仓库的编号用到另一个仓库上。
+workflow_host 的 channel、desks 的 Items、order_ops 的 _approve_and_lock 是 SIA 那张桌子的旧入口，
+只为现有测试留着；内核自己再用，就可能把一个仓库的编号用到另一个仓库上。order_queue 的 next_item 和
+source_waiting 已经删了，名字还在 OLD 里：不许再回来。
 """
 
 import ast

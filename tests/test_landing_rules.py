@@ -131,7 +131,7 @@ class FollowUpsApprovedByAccept(Case):
         time.sleep(1.1)
         self.home.sia("approve", str(n))
         rec = desks.Items(k.kernel_dir).get(n)
-        self.assertFalse(order_queue.source_waiting(k, n, rec))
+        self.assertFalse(order_queue.source_holds(desks.sia(k), n, rec))
         self.assertTrue(desks.Items(k.kernel_dir).get(n)["approved"])
 
 
