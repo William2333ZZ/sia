@@ -67,8 +67,14 @@ def _update(k, key: str, change) -> None:
 
 def ended_before_clear(k, name: str) -> set[str]:
     """决定方上次恢复 name 这道闸之前就结束了的 Run：恢复之后不再算数。"""
+    unpaused: dict[str, int] = {}
+    ended = ended_runs(k, unpaused)[0]
+    if name in unpaused:
+        # 和 failure_streak 一样看记录里谁先谁后，不比时间：时间只到秒，恢复和下一次结束会落在同一秒（#779）
+        return {e.get("attempt") for e in ended[:unpaused[name]]}
+    # 记录里没有这道闸的恢复事件（只有状态里的时间）：照旧按时间
     at = _cleared(k).get(name, "")
-    return {e.get("attempt") for e in ended_runs(k)[0] if str(e.get("time", "")) <= at} if at else set()
+    return {e.get("attempt") for e in ended if str(e.get("time", "")) <= at} if at else set()
 
 
 def clear(k, programs: list[str]) -> None:
