@@ -612,10 +612,8 @@ class SupplierNames(unittest.TestCase):
         self.assertEqual(over, [], "\nThese files name a supplier program (Claude Code, Codex, OpenCode) on more lines "
                                    "than SUPPLIER_LEAKS allows. Ask kernel/supply.py (supply.program(name)) instead, "
                                    "or move the supplier's own code into one of SUPPLIER_MODULES.")
-        under = sorted(f"{f}: {len(found.get(f, []))} lines, {n} allowed" for f, n in SUPPLIER_LEAKS.items()
-                       if len(found.get(f, [])) < n)
-        self.assertEqual(under, [], "\nThese files name a supplier on fewer lines now: lower SUPPLIER_LEAKS to match "
-                                    "(it only shrinks).")
+        # A count that is now too high is not a failure: a Kernel Line Run that removes a leak cannot edit this
+        # file (tests/ is pinned), so failing here would block the very change we want. Lower counts by hand.
         self.assertEqual(sorted(f for f in SUPPLIER_MODULES if f not in found), [], "\nGone: drop from SUPPLIER_MODULES.")
 
 
