@@ -1000,6 +1000,8 @@ def order_problem(item: dict) -> str:
     order = draft_in(item.get("content", ""))
     if order is None:
         return "内核读不出这张单的 Order 草稿"
+    if order_drafts.kernel_order(order):  # 草稿自己带着 kernel-line：GitHub 上的单丢了标签也一样
+        return order_drafts.kernel_order(order)
     kinds = order_drafts.sensitive(order)
     return f"内核按内容判定它涉及：{'、'.join(kinds)}" if kinds else order_drafts.off_line(order)
 

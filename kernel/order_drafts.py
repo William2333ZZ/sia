@@ -89,6 +89,26 @@ def serves(order: dict) -> str:
     return " ".join(v.split())[:80] if isinstance(v, str) else ""
 
 
+# 草稿的 labels 里内核肯打成 GitHub 标签的名单；名单外的一律忽略（草稿是实例写的，不能让它随手打标签）。
+# kernel-line 就是 kernel/kernel_flow.py 的 LABEL：带它的单走 Kernel Line，由人批准。
+ALLOWED_LABELS = ("kernel-line",)
+
+
+def labels(order: dict) -> list[str]:
+    """草稿 labels 里在名单（ALLOWED_LABELS）上的那些，按名单的顺序，不重复；别的、写得不成样的都不要。
+    一字不差才算：" kernel-line "、"kernel-line\\n" 都不算，内核不替草稿修。"""
+    v = order.get("labels")
+    asked = {x for x in v if isinstance(x, str)} if isinstance(v, list) else set()
+    return [name for name in ALLOWED_LABELS if name in asked]
+
+
+def kernel_order(order: dict) -> str:
+    """草稿自己的 labels 里带着名单上的标签（kernel-line）时，为什么只能由人批准；没带返回空串。
+    按草稿判，不按 GitHub 上那张单现在的标签：选活不自动批准它（kernel/picking.py），看护 Agent 不判它（kernel/keeper.py）。"""
+    named = labels(order)
+    return f"它的草稿带着标签 {'、'.join(named)}：改 Kernel 的 Order 必须由人批准" if named else ""
+
+
 def body(order: dict, attempt_id: str) -> str:
     """工作项的正文：给人看的几段，加上草稿原文。批准后锁定的就是它，动手方照它做。"""
     parts = ([f"服务条件：{serves(order)}", ""] if serves(order) else []) + [f"（这张工作项由 SIA 的选活 Run {attempt_id} 提出——来源是内核记的，不看草稿自报；内核已对草稿跑过 Order 可派判据。）", "",

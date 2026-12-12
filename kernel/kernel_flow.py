@@ -353,11 +353,12 @@ def _reject(k, a: dict, sv, why: str) -> tuple[int, str]:
     # 原因里可能带着候选自己打出来的字（日志尾巴、测试名）：洗掉控制字符和标记，限长，再往记录和 PR 里放。
     why = brief(kernel_line.clean(why, False), 1500)
     a["phase"] = "done"
-    line = a.get("kernel_line", {})
+    line = a.setdefault("kernel_line", {})
+    line["rejected"] = brief(why, 500)  # 下一轮选活从 Run 记录里读它（kernel/picking.py），不翻整份交付记录
     kernel_approval.withdraw(state_dir(k), a["id"])
     _close_pr(k, a, why)
     _remove(_candidate(k, a).parent)
-    k.record.event("kernel_candidate_rejected", a["id"], reason=brief(why, 500), kernel=line.get("base"))
+    k.record.event("kernel_candidate_rejected", a["id"], reason=line["rejected"], kernel=line.get("base"))
     k.runs.end_segment(a, runs.Finished.failed(f"{why.rstrip('。')}。所以没有换 Kernel，正在运行的仍是 {kernels.current(k)}。"))
     return runs.EXIT_FAILED, attempt_text(a)
 
