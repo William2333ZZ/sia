@@ -79,6 +79,10 @@ def _unclaimed(k, a: dict) -> bool:
     return False
 
 
+def _uninterrupted(a: dict) -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class Line:
     """One Line's part in landing a Run. Each Line module defines its LINE."""
@@ -87,6 +91,7 @@ class Line:
     advance: Callable[[Any, dict, Any, Any, ExitStack], Outcome]  # (k, a, cfg, team, turn): from its phase on
     rejected: Callable[[Any, dict, str], str]           # clean up a refused candidate; returns the Run's reason
     claims: Callable[[Any, dict], bool] = _unclaimed     # is this new Run the Line's? SIA's own takes the rest
+    interrupted: Callable[[dict], runs.Paused | None] = _uninterrupted  # its process died part-way: how it pauses
     parked: Callable[[Any, dict, runs.Paused], None] = _nothing  # once a pause is written
     around: Callable[[Any, dict, Callable[[], tuple[int, str]]], tuple[int, str]] = _plain  # wraps driving a Run
 
@@ -101,6 +106,11 @@ def line_of(a: dict) -> Line:
     """The Line a Run belongs to, by the kind its Line wrote on it; a Run without one is SIA's own."""
     *named, sia = lines()
     return next((line for line in named if line.kind == a.get("kind")), sia)
+
+
+def interrupted(a: dict) -> runs.Paused | None:
+    """For k.runs.recover: how a Run whose process died part-way through landing pauses, if its Line says so."""
+    return line_of(a).interrupted(a)
 
 
 def start(k, request: str, cfg, item: dict | None = None) -> dict:

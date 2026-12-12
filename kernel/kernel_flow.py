@@ -1282,11 +1282,13 @@ def holding(k, a: dict) -> bool:
     return st.require_guard and not kernel_approval.guard_in_place(k.kernel_dir, base=line.get("base"))
 
 
-def interrupted(a: dict) -> bool:
+def _interrupted(a: dict) -> runs.Paused | None:
     """A Kernel Line Run whose work segment is recorded as succeeded but that has not paused for approval yet.
     If its process is gone, k.runs.recover pauses it the way it pauses a project Run; resuming re-runs
     _verify or _settle, which both start over from what is on disk."""
-    return a.get("kind") == KIND and runs.is_succeeded(a) and a.get("phase") in ("kernel_verify", "kernel_waiting")
+    if runs.is_succeeded(a) and a.get("phase") in ("kernel_verify", "kernel_waiting"):
+        return runs.Paused.crashed("SIA 的内核进程在把 Kernel 改动交去等批准的途中意外退出，内核按叫停处理；现场保留。")
+    return None
 
 
 def _evidence(k, line: dict) -> dict:
@@ -1687,4 +1689,5 @@ def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) ->
     return 0, (out.getvalue().strip() + f"\n`sia serve` 正在运行的话{tail}；没在运行就用 `sia resume {a['number']}`。")
 
 
-LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, claims=claims)
+LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, claims=claims,
+                    interrupted=_interrupted)

@@ -7,6 +7,7 @@ recovering Runs whose process died, finding paused Runs, and the exit codes the 
 
 `k.runs` is the store of one home. It keeps the Kernel handle for what still lives there: the stop switch and
 signals that tell a service stop from a person's, the guard's mark, and the leftover-process cleanup recovery does.
+It is given `interrupted` (landing.interrupted): how a Run whose process died part-way through landing is paused.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from kernel import filelock
 from kernel.records import COST_BASIS
@@ -193,8 +195,9 @@ def unfinished(a: dict) -> bool:
 
 
 class RunStore:
-    def __init__(self, k) -> None:
+    def __init__(self, k, interrupted: Callable[[dict], Paused | None]) -> None:
         self.k = k
+        self.interrupted = interrupted
 
     def all(self) -> list[dict]:
         if not self.k.state_dir.exists():
@@ -258,15 +261,13 @@ class RunStore:
         self.k.record.write_summary(self.all())
 
     def recover(self) -> None:
-        """总控进程意外退出时，它留下的"运行中"尝试按叫停处理：结束残留进程，保留现场。"""
-        from kernel import kernel_flow, projects
+        """总控进程意外退出时，它留下的"运行中"尝试按叫停处理：结束残留进程，保留现场。
+        A Run its Line says was interrupted part-way through landing is paused the Line's way (`interrupted`)."""
         for a in self.all():
-            if projects.interrupted(a) and not pid_alive(a.get("supervisor_pid")):
+            paused = self.interrupted(a)
+            if paused is not None and not pid_alive(a.get("supervisor_pid")):
                 # 内核进程没了：派活进程会自己接着做（ADR-0033）
-                self.end_segment(a, Paused.crashed("SIA 的内核进程在交付到项目仓库的途中意外退出，内核按叫停处理；现场保留。"))
-            elif kernel_flow.interrupted(a) and not pid_alive(a.get("supervisor_pid")):
-                self.end_segment(a, Paused.crashed(
-                    "SIA 的内核进程在把 Kernel 改动交去等批准的途中意外退出，内核按叫停处理；现场保留。"))
+                self.end_segment(a, paused)
             elif a["status"] == "running" and not pid_alive(a.get("supervisor_pid")):
                 self.k._kill_run(a)
                 self.end_segment(a, Paused.crashed("SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。"))

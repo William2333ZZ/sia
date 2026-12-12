@@ -1149,9 +1149,11 @@ def advance(k, a: dict, cfg, team, turn: contextlib.ExitStack) -> landing.Outcom
     return landing.Stuck()
 
 
-def interrupted(a: dict) -> bool:
+def _interrupted(a: dict) -> runs.Paused | None:
     """一段做完（状态是"已完成"）、后面的交付还没走完的项目 Run：总控进程不在了就要按暂停处理（k.runs.recover）。"""
-    return a.get("kind") == KIND and runs.is_succeeded(a) and a.get("phase") in ("work", "project_land")
+    if runs.is_succeeded(a) and a.get("phase") in ("work", "project_land"):
+        return runs.Paused.crashed("SIA 的内核进程在交付到项目仓库的途中意外退出，内核按叫停处理；现场保留。")
+    return None
 
 
 @contextlib.contextmanager
@@ -1522,5 +1524,5 @@ def _parked(k, a: dict, ending: runs.Paused) -> None:
         k._clear_stop()  # 叫停处理完了（并行时由派活的进程清，这里不动）
 
 
-LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, claims=claims, parked=_parked,
-                    around=_around)
+LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, claims=claims,
+                    interrupted=_interrupted, parked=_parked, around=_around)

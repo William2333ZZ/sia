@@ -57,7 +57,7 @@ class Kernel:
         self.stop_switch = self.kernel_dir / "state" / "stop"
         self.runs_dir = self.kernel_dir / "runs"
         self.record = Record(self.kernel_dir)
-        self.runs = runs.RunStore(self)
+        self.runs = runs.RunStore(self, landing.interrupted)
         self._signalled = False
         # 并行时每次尝试由一个单独的总控进程推进（kernel/parallel.py，ADR-0016）。这样的进程不清叫停开关：
         # 叫停一次要停下全部，开关由派活的进程在所有尝试都停下之后再清。
