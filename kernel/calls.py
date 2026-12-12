@@ -16,7 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, filelock, launcher, limits, plan_usage, runs, sandbox_run, versions
-from kernel.records import brief
+from kernel.records import brief, duration
 
 
 def spend(a: dict, cost: Decimal, call: dict) -> None:
@@ -37,6 +37,17 @@ def _with_answers(a: dict, prompt: str) -> str:
         lines.append(f"{i}. {who}问：{x['question']}")
         lines.append(f"   决定方答：{x['answer']}")
     return prompt + "\n".join(lines)
+
+
+def _for_reviewer(a: dict, role: str, prompt: str, cfg: limits.KernelConfig) -> str:
+    """A Line's note for the reviewer (a["review_note"]: kernel/kernel_flow.py puts the tests it ran there), and the
+    one call's time limit with it: the reviewers that ran past it (a-0509) were waiting on test runs they had left
+    going in the background, and while one runs the call does not end."""
+    note = a.get("review_note")
+    if role != "reviewer" or not note or a.get("phase", "work") != "work":
+        return prompt
+    return (f"{prompt}\n\n{note}\n【内核附上：这次调用最长 {duration(cfg.call_timeout_seconds)}，到点内核就结束它、按失败处理。"
+            "后台还有你起的命令在跑，这次调用就不会结束：结束这一轮之前先把它们停掉。时间不够时，把没做的写进结论，别等。】")
 
 
 def new_instance(k, a: dict, role: str, program: str = "claude-code",
@@ -76,7 +87,7 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
                    max_budget_usd=str(budget), prompt=brief(prompt),
                    resume=resume["session"] if resume else None, **(station or {}))
     started = time.monotonic()
-    prompt = _with_answers(a, prompt)
+    prompt = _for_reviewer(a, role, _with_answers(a, prompt), cfg)
     try:
         argv = adapter.argv(inst, prompt, budget, resume["session"] if resume else None)
     except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动：不启动，按报错收尾
