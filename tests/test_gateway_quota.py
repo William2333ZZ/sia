@@ -1,8 +1,8 @@
 """The model gateway's own quota refusal (#715, ADR-0035).
 
 Upstream answers HTTP 429 three times with no success between, over at least ten seconds: the OpenCode call ends
-and the Run pauses as a plan pause until the reset time the refusal gives, clamped to a minute .. a day, or an hour
-when it gives none. Each case asserts the exact pause. No network and no login: the gateway's upstream call is
+and the Run pauses as a plan pause until the reset time the refusal gives, clamped to a minute .. a day, or ten
+minutes when it gives none. Each case asserts the exact pause. No network and no login: the gateway's upstream call is
 patched, the sandboxed OpenCode is a fake in this process, and the gateway's clock is a fake one.
 """
 
@@ -22,6 +22,7 @@ from tests.test_gateway import ASK, KEY, Case
 
 NOW = float(int(time.time()))  # the moment the third 429 arrives (the dispatch gate compares with the real clock)
 MINUTE, HOUR, DAY = 60, 3600, 86400
+FALLBACK = 600  # nothing in the refusal names a time
 SECRET = "acct-7781-holder-secret"
 SID = "ses_4f2a9c01dffeJq1xZbTnVwKpLm"
 
@@ -38,12 +39,12 @@ CASES = (
     ({"Retry-After": "300000"}, b"", DAY),
     ({"Retry-After": "172800"}, b"", DAY),
     ({"Retry-After": "691200"}, b"", DAY),
-    ({"Retry-After": "0"}, b"", HOUR),
-    ({"Retry-After": "-5"}, b"", HOUR),
-    ({"Retry-After": "soon"}, b"", HOUR),
-    ({"Retry-After": "1.5"}, b"", HOUR),
+    ({"Retry-After": "0"}, b"", MINUTE),
+    ({"Retry-After": "-5"}, b"", FALLBACK),
+    ({"Retry-After": "soon"}, b"", FALLBACK),
+    ({"Retry-After": "1.5"}, b"", MINUTE),
     ({"Retry-After": formatdate(NOW + 900, usegmt=True)}, b"", 900),
-    ({"Retry-After": formatdate(NOW - 900, usegmt=True)}, b"", HOUR),
+    ({"Retry-After": formatdate(NOW - 900, usegmt=True)}, b"", FALLBACK),
     ({"retry-after-ms": "300000"}, b"", 300),
     ({}, {"retry_after_ms": 300000}, 300),
     ({}, {"error": {"retryAfterMs": 60000}}, MINUTE),
@@ -54,22 +55,25 @@ CASES = (
     ({}, {"resets_at": at(2 * HOUR).strftime("%Y-%m-%dT%H:%M:%SZ")}, 2 * HOUR),
     ({}, {"resets_at": at(2 * HOUR, EIGHT).isoformat()}, 2 * HOUR),
     ({}, {"resets_at": at(2 * HOUR, EIGHT).strftime("%Y-%m-%dT%H:%M:%S%z")}, 2 * HOUR),
-    ({}, {"resets_at": at(2 * HOUR).strftime("%Y-%m-%dT%H:%M:%S")}, HOUR),
+    ({}, {"resets_at": at(2 * HOUR).strftime("%Y-%m-%dT%H:%M:%S")}, FALLBACK),
     ({}, {"resets_at": int(NOW) + 6 * DAY}, DAY),
     ({"Retry-After": "60"}, {"resets_at": int(NOW) + 6 * DAY}, MINUTE),
-    ({}, {"resets_at": int(NOW) - MINUTE}, HOUR),
-    ({}, b"<html><body>Too Many Requests</body></html>", HOUR),
-    ({}, b"", HOUR),
-    ({}, '{"retry_after": 300}'.encode("utf-16"), HOUR),
-    ({}, {"error": {"message": "quota used up", "retry_count": 3}}, HOUR),
-    # precedence: a valid Retry-After, then retry-after-ms, then the body; an invalid header is no header
+    ({}, {"resets_at": int(NOW) - MINUTE}, FALLBACK),
+    ({}, b"<html><body>Too Many Requests</body></html>", FALLBACK),
+    ({}, b"", FALLBACK),
+    ({}, '{"retry_after": 300}'.encode("utf-16"), FALLBACK),
+    ({}, {"error": {"message": "quota used up", "retry_count": 3}}, FALLBACK),
+    # precedence: Retry-After, then retry-after-ms, then the body. 0 and non-integers read as now (the minute);
+    # negative values, words and past dates are no header
     ({"Retry-After": "300"}, {"retry_after": 2400}, 300),
     ({"Retry-After": "300", "retry-after-ms": "60000"}, {}, 300),
     ({"retry-after-ms": "300000"}, {"resets_at": int(NOW) + 2 * HOUR}, 300),
     ({"Retry-After": "soon"}, {"retry_after": 2400}, 2400),
+    ({"Retry-After": "0"}, {"retry_after": 2400}, MINUTE),
+    ({"Retry-After": "-5"}, {"retry_after": 2400}, 2400),
     # free text is never read, however clear it looks
-    ({}, {"error": {"message": f"Quota used up. Resets at {at(2 * HOUR):%Y-%m-%dT%H:%M:%SZ}."}}, HOUR),
-    ({}, f"quota used up, retry_after: 2400, resets at {at(2 * HOUR):%Y-%m-%dT%H:%M:%SZ}".encode(), HOUR),
+    ({}, {"error": {"message": f"Quota used up. Resets at {at(2 * HOUR):%Y-%m-%dT%H:%M:%SZ}."}}, FALLBACK),
+    ({}, f"quota used up, retry_after: 2400, resets at {at(2 * HOUR):%Y-%m-%dT%H:%M:%SZ}".encode(), FALLBACK),
     # several named fields: the earliest future one
     ({}, {"error": {"retry_after": 2400, "details": [{"resets_at": int(NOW) + 2 * HOUR}]}}, 2400),
 )
@@ -126,21 +130,21 @@ class Wait(Refusals):
     def test_hostile_answers_return_quickly_and_stay_within_a_minute_and_a_day(self):
         pad = b"x" * 1_000_000
         for headers, body, want in (
-                ({}, b'{"retry_after": 300, "pad": "' + pad + b'"}', HOUR),
-                ({}, b"[" * 30_000 + b"]" * 30_000, HOUR),
+                ({}, b'{"retry_after": 300, "pad": "' + pad + b'"}', FALLBACK),
+                ({}, b"[" * 30_000 + b"]" * 30_000, FALLBACK),
                 ({}, b'{"a":' * 5_000 + b'{"retry_after": 300}' + b"}" * 5_000, None),
-                ({}, b'{"retry_after": ' + b"9" * 5_000 + b"}", HOUR),
+                ({}, b'{"retry_after": ' + b"9" * 5_000 + b"}", FALLBACK),
                 ({}, b'{"retry_after": 1e308}', DAY),
                 ({}, b'{"retry_after": 1e999}', DAY),
-                ({}, b'{"retry_after": NaN}', HOUR),
-                ({}, b'{"resets_at": -1e308}', HOUR),
+                ({}, b'{"retry_after": NaN}', FALLBACK),
+                ({}, b'{"resets_at": -1e308}', FALLBACK),
                 ({}, b'{"retry_after": "' + b"9" * 50_000 + b'"}', DAY),
                 ({}, b'{"retry_after": 2400.5}', 2400.5),
-                ({}, b'{"retry_after": true}', HOUR),
-                ({}, json.dumps([{"retry_after": x} for x in range(-2000, 1)]).encode(), HOUR),
+                ({}, b'{"retry_after": true}', FALLBACK),
+                ({}, json.dumps([{"retry_after": x} for x in range(-2000, 1)]).encode(), FALLBACK),
                 ({"Retry-After": "9" * 5_000}, b"", DAY),
-                ({"Retry-After": "x" * 60_000}, b"", HOUR),
-                ({"retry-after-ms": "1e999"}, b"", HOUR)):
+                ({"Retry-After": "x" * 60_000}, b"", FALLBACK),
+                ({"retry-after-ms": "1e999"}, b"", FALLBACK)):
             with self.subTest(headers={k: v[:20] for k, v in headers.items()}, body=body[:40]):
                 started = time.perf_counter()
                 pause = self.pause(headers, body)
@@ -159,7 +163,7 @@ class Trigger(Refusals):
             self.assertIsNone(gw.refused_until, "a burst under ten seconds is rate limiting, not a used-up quota")
             self.assertFalse(gw.cut())
         self.answer(gw, 429, every=2)
-        self.assertEqual((gw.refused, gw.refused_until), (6, NOW + 10 + HOUR))
+        self.assertEqual((gw.refused, gw.refused_until), (6, NOW + 10 + FALLBACK))
         self.assertTrue(gw.cut())
 
     def test_a_success_starts_the_count_again(self):
@@ -168,7 +172,7 @@ class Trigger(Refusals):
             self.answer(gw, status)
         self.assertIsNone(gw.refused_until)
         self.answer(gw, 429)
-        self.assertEqual(gw.refused_until, NOW + 25 + HOUR)
+        self.assertEqual(gw.refused_until, NOW + 25 + FALLBACK)
 
     def test_other_failures_neither_count_nor_start_it_again(self):
         gw = self.gateway()
@@ -176,7 +180,7 @@ class Trigger(Refusals):
             self.answer(gw, status)
         self.assertIsNone(gw.refused_until)
         self.answer(gw, 429)
-        self.assertEqual(gw.refused_until, NOW + 20 + HOUR)
+        self.assertEqual(gw.refused_until, NOW + 20 + FALLBACK)
 
     def test_body_text_alone_never_pauses(self):
         gw = self.gateway()
@@ -185,6 +189,20 @@ class Trigger(Refusals):
         for status in (200, 403, 500, 503) * 3:
             self.answer(gw, status, words, **{"Retry-After": "300"})
         self.assertEqual((gw.refused, gw.refused_until, gw.cut()), (0, None, False))
+
+    def test_a_refusal_after_the_token_cap_leaves_the_cap_as_the_reason(self):
+        gw = self.gateway(per_call=100)
+        late = [gw.handle("POST", "/responses", ASK, self.upstream(b"{}", status=429)) for _ in range(3)]
+        self.ask(gw, self.json_usage())
+        self.assertEqual(self.ask(gw, self.json_usage())[0].status, 429)
+        self.assertEqual(gw.hit, "per_call")
+        for r in late:  # sent before the cap was reached, answered after
+            b"".join(r.chunks)
+            r.done()
+            self.clock.at += 5
+        self.assertIsNotNone(gw.refused_until)
+        self.assertIn("每次调用的上限", gw.hit_text)
+        self.assertNotIn("429", gw.hit_text)
 
     def test_the_gateways_own_token_cap_is_not_an_upstream_refusal(self):
         gw = self.gateway(per_call=10)
@@ -235,10 +253,16 @@ class OneCall(unittest.TestCase):
 
     def opencode(self, k, a, inst, argv, stdin, timeout, time_left, label, agent_login):
         """Like OpenCode against a refusing gateway: asks again five seconds after each answer, prints nothing,
-        until the Kernel's time check ends it."""
+        until the Kernel ends it. Between answers it checks what sandbox_run._sandboxed checks, in its order:
+        the stop switch, the time left (with the gateway's cut), the per-call timeout."""
+        deadline = self.clock.at + timeout
         for _ in range(50):
+            if k._stop_requested():
+                return "stopped", "", -15
             if time_left() <= 0:
                 return "time_limit", "", -15
+            if self.clock.at >= deadline:
+                return "timeout", "", -9
             r = k.gateway.handle("POST", "/responses", ASK, k.gateway.upstream)
             self.heard.append(b"".join(r.chunks))
             r.done()
@@ -273,10 +297,10 @@ class OneCall(unittest.TestCase):
         self.assertEqual({k: v for k, v in refused.items() if k not in ("time", "event", "attempt")},
                          {"http_status": 429, "count": 3, "until": NOW + 300})
 
-    def test_without_a_reset_time_it_waits_an_hour(self):
+    def test_without_a_reset_time_it_waits_ten_minutes(self):
         self.replies = [(429, {}, {"error": {"message": "quota used up"}})]
         kind, _, end = self.call()
-        self.assertEqual((kind, end.plan_wait), ("quota", {"program": "opencode", "until": NOW + HOUR}))
+        self.assertEqual((kind, end.plan_wait), ("quota", {"program": "opencode", "until": NOW + FALLBACK}))
 
     def test_a_429_now_and_then_is_only_written_down(self):
         self.replies = [(429, {"Retry-After": "300"}, b""), (429, {}, b""), (200, {}, {"usage": {"input_tokens": 5}})]
@@ -313,6 +337,22 @@ class OneCall(unittest.TestCase):
         self.assertEqual((end.status, end.stop_kind), ("limit_reached", ""))
         self.assertIn("时长上限", end.reason)
         self.assertEqual(gates.exhausted_until(self.k), {})
+
+
+    def test_a_stop_that_comes_with_the_429s_stays_a_stop(self):
+        self.replies = [(429, {"Retry-After": "300"}, b"")]
+        self.k._stop_requested = lambda: self.clock.at > NOW
+        kind, _, end = self.call()
+        self.assertEqual((len(self.sent), kind), (3, "stopped"))
+        self.assertEqual((end.status, end.stop_kind, end.plan_wait), ("stopped", "", None))
+        self.assertEqual(gates.exhausted_until(self.k), {})
+
+    def test_the_refusal_comes_before_the_per_call_timeout(self):
+        self.replies = [(429, {"Retry-After": "300"}, b"")]
+        self.cfg.call_timeout_seconds = 15  # runs out as the refusal is read: started at NOW - 10
+        kind, _, end = self.call()
+        self.assertEqual((len(self.sent), kind), (3, "quota"))
+        self.assertEqual(end.plan_wait, {"program": "opencode", "until": NOW + 300})
 
 
 if __name__ == "__main__":

@@ -23,13 +23,17 @@ only its own token caps. Four SIA candidates were rejected on how they read the 
    `quota` and goes through the existing plan pause: `gates.mark_exhausted` and `runs.Paused.for_plan(program,
    until, reason)`. The Run is not failed, keeps its approval, and the dispatcher carries it on after `until`.
    If the Run's own time limit has run out by then, the call ends as `time_limit` as before: the time limit wins.
-3. **When to try again.** The first of these that names a time after now:
-   - a `Retry-After` header: whole seconds (RFC 9110 delta-seconds; `0`, negative, fractional or other text is no
-     header) or an HTTP-date with its zone;
+3. **When to try again.** The first of these that names a time:
+   - a `Retry-After` header: whole seconds (RFC 9110 delta-seconds; `0` is now) or an HTTP-date with its zone,
+     after now. A non-negative non-integer such as `1.5` is not RFC but plainly means very soon, so it reads as now.
+     Now becomes the one-minute minimum. A negative number, words or a date already past is no header;
    - a `retry-after-ms` header (milliseconds);
    - named fields of the body, parsed as JSON (UTF-8 only, at most 64 KB, eight levels deep), the earliest time
      after now if several;
-   - otherwise 1 hour (`REFUSAL_FALLBACK_SECONDS`).
+   - otherwise 10 minutes (`REFUSAL_FALLBACK_SECONDS`). The gateway passes OpenCode only `Content-Type`, so
+     OpenCode backs off without seeing any `Retry-After`, and a per-minute rate limit can outlast the ten-second
+     span. An hour would idle all OpenCode work for a passing limit; a quota that is really used up pauses again
+     after ten minutes, at the cost of three requests.
 4. **The named fields.** A key, compared without case, `_` and `-`, is one of `retry_after`, `retry_in`,
    `resets_in`, `reset_after` (a time from now) or `resets_at`, `reset_at`, `reset_time` (a point in time), each
    optionally ending in `s`, `sec`, `seconds` or in `ms`, `millis`, `milliseconds` (then the number is in
@@ -40,12 +44,13 @@ only its own token caps. Four SIA candidates were rejected on how they read the 
    still in force after a day pauses again; the probe costs three requests.
 6. **Records.** The refusal's body stays in memory, is read for the time only, and is never written. Its headers
    are never written. The `gateway_refused` event holds `http_status` 429, `count` and `until` only; the Run's
-   reason says "模型网关连着 N 次回 HTTP 429，额度用完了" and the reset time.
+   reason says "模型网关连着 N 次回 HTTP 429，额度用完了" and the reset time. If the gateway's own token cap was
+   reached first, the cap stays the reason.
 
 ## Consequences
 
 - Free text is never scanned for dates or numbers, so model output echoed into an error message cannot set the
-  pause. A gateway that states its reset time only in prose gets the one-hour fallback.
+  pause. A gateway that states its reset time only in prose gets the ten-minute fallback, and pauses again.
 - What OpenCode itself prints still lands in its process record, as before this ADR; the Kernel adds nothing from
   the refusal to it.
 - Claude Code and Codex, which run without the gateway, are unchanged.

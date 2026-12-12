@@ -521,9 +521,10 @@ REFUSAL_SPAN_SECONDS = 10
 # Any one pause lasts at least a minute (a Run carried on at once only meets the refusal again) and at most a day
 # (a wait still in force then simply pauses again).
 REFUSAL_WAIT = (60, 86400)
-# When nothing in the refusal says when: a used-up quota seldom comes back within minutes, and an hour keeps the
-# probing to three requests an hour while losing at most an hour once it does.
-REFUSAL_FALLBACK_SECONDS = 3600
+# When nothing in the refusal says when. The gateway passes OpenCode only Content-Type, so OpenCode backs off blindly
+# and a per-minute rate limit can outlast ten seconds: an hour would idle all OpenCode work for a passing limit.
+# A quota that is really used up pauses again after ten minutes, at the cost of three requests.
+REFUSAL_FALLBACK_SECONDS = 600
 REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body read for its reset time, in memory only
 # Body fields read for the reset time: the key without case, "_" and "-" is one of these, optionally ending in
 # s / sec / seconds, or ms / millis / milliseconds (the number is then milliseconds). retry_after, retry_in,
@@ -535,14 +536,16 @@ _WAIT_ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9
 
 
 def refusal_until(headers: dict, body: bytes, now: float) -> float:
-    """When to try the gateway again after it refused for quota (ADR-0035): the first of these that names a time
-    after now, clamped to REFUSAL_WAIT from now. A Retry-After header (whole seconds or an HTTP-date), then a
+    """When to try the gateway again after it refused for quota (ADR-0035): the first of these that names a time,
+    clamped to REFUSAL_WAIT from now. A Retry-After header (_retry_after), then a
     retry-after-ms header, then the named fields of a JSON body (_body_wait), else REFUSAL_FALLBACK_SECONDS.
     headers have lower-case names. Free text is never read: echoed model output cannot set the pause."""
-    after = str(headers.get("retry-after", "")).strip()
+    until = _retry_after(str(headers.get("retry-after", "")).strip(), now)
     ms = _number(str(headers.get("retry-after-ms", "")).strip())
-    until = (_retry_after(after, now) or (now + ms / 1000 if ms else None) or _body_wait(body, now)
-             or now + REFUSAL_FALLBACK_SECONDS)
+    if until is None:
+        until = now + ms / 1000 if ms else _body_wait(body, now)
+    if until is None:
+        until = now + REFUSAL_FALLBACK_SECONDS
     least, most = REFUSAL_WAIT
     return min(max(until, now + least), now + most)
 
@@ -557,10 +560,13 @@ def _number(value) -> float | None:
 
 
 def _retry_after(text: str, now: float) -> float | None:
-    """RFC 9110 Retry-After: whole seconds from now, or an HTTP-date with its zone. None unless a time after now."""
+    """RFC 9110 Retry-After: whole seconds from now (0 is now), or an HTTP-date with its zone after now. A non-integer
+    such as 1.5 is not RFC but plainly means very soon: now. The clamp makes now a minute. None for anything else:
+    no header, a negative number, words, a date already past."""
     if re.fullmatch(r"[0-9]+", text):
-        n = _number(text)
-        return now + n if n else None
+        return now + (_number(text) or 0)
+    if re.fullmatch(r"[0-9]+\.[0-9]+", text):
+        return now
     try:
         at = email.utils.parsedate_to_datetime(text)
     except (TypeError, ValueError, IndexError, OverflowError):
@@ -854,7 +860,8 @@ class Gateway:
             if self.refused_until is None and self.streak >= REFUSALS_IN_A_ROW \
                     and now - self.streak_at >= REFUSAL_SPAN_SECONDS:
                 self.refused_until = refusal_until(headers, body, time.time())
-                self.hit_text = f"模型网关连着 {self.streak} 次回 HTTP 429，额度用完了"
+                if not self.hit:  # the gateway's own token cap came first: it stays the reason
+                    self.hit_text = f"模型网关连着 {self.streak} 次回 HTTP 429，额度用完了"
 
     def _over(self) -> bool:
         with self._lock:
