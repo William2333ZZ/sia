@@ -101,8 +101,9 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
         reading, tokens = plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout)
     if reading:
         plan_usage.save(k.kernel_dir, pprog, reading)
-    if k.gateway and k.gateway.hit and not result.ok and kind in ("finished", "quota"):
-        kind, result = "quota", dataclasses.replace(result, output=k.gateway.hit_text)
+    gw = k.gateway  # its token cap or the upstream's quota refusal (#715) ended the call: say that, not the output
+    if gw and (gw.hit or gw.refused_until) and not result.ok and kind in ("finished", "quota"):
+        kind, result = "quota", dataclasses.replace(result, output=gw.hit_text)
     result = dataclasses.replace(result, tokens=tokens, quota={
         "before": {key: v for key, v in before.items() if key != "at"} if before else None,
         "after": reading} if reading else None)

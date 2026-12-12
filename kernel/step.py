@@ -211,9 +211,11 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
     if ending == "quota":
         # 这一家的套餐额度用完了（#95、#38）：不算失败。停下等重置（读数里有重置时间就用它，没有就一小时后再试），
         # 到点接着做；这期间新的工作先改用另一家。
-        after = (result.quota or {}).get("after") or {}
-        until = agents.tomorrow() if k.gateway and k.gateway.hit else \
-            after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
+        # OpenCode's gateway: its own per-day cap waits for tomorrow, the upstream's quota refusal for the time it
+        # read from the refusal (#715, ADR-0035).
+        after, gw = (result.quota or {}).get("after") or {}, k.gateway
+        until = agents.tomorrow() if gw and gw.hit else \
+            (gw and gw.refused_until) or after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
         gates.mark_exhausted(k, program, a, result.output, until)
         return runs.Paused.for_plan(
             plan_usage.program_of(program), until,

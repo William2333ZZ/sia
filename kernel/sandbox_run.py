@@ -55,19 +55,30 @@ def kill_group(pgid: int | None, sig: int) -> None:
 
 def run(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
         timeout: float, time_left, label: str = "", agent_login: bool = False) -> tuple[str, str, int]:
-    """在沙箱里运行一个进程（_sandboxed）；OpenCode 的这一次另起模型转发，词元到顶就结束它，结局记 quota。"""
+    """在沙箱里运行一个进程（_sandboxed）；OpenCode 的这一次另起模型转发，词元到顶就结束它，结局记 quota。
+    A call whose upstream refuses for quota (agents.Gateway._heard) ends as quota too, unless the Run's time ran out."""
     k.gateway = None
     if agents.GATEWAY_BOOT not in argv:
         return _sandboxed(k, a, inst, argv, stdin, timeout, time_left, label, agent_login)
     settings = agents.opencode_settings(k.config.raw().get("opencode"))
     k.gateway = gw = agents.Gateway(settings, k.kernel_dir, a["id"])
     gw.start(inst.state_dir / agents.GATEWAY_SOCKET)
+    gateway_ended = []
+
+    def left() -> float:
+        """The Run's own time limit comes first; with time left, a call the gateway ends (gw.cut) ends as quota."""
+        real = time_left()
+        if real > 0 and gw.cut():
+            gateway_ended.append(True)
+            return 0.0
+        return real
     try:
-        kind, stdout, code = _sandboxed(k, a, inst, argv, stdin, timeout,
-                                        lambda: 0.0 if gw.cut() else time_left(), label, agent_login)
+        kind, stdout, code = _sandboxed(k, a, inst, argv, stdin, timeout, left, label, agent_login)
     finally:
         gw.stop()
-    return "quota" if gw.hit and kind == "time_limit" else kind, stdout, code
+    if gw.refused:  # the upstream's 429s (#715): their status, how many, and when to try again; nothing they said
+        k.record.event("gateway_refused", a["id"], http_status=429, count=gw.refused, until=gw.refused_until)
+    return "quota" if gateway_ended else kind, stdout, code
 
 
 def _sandboxed(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
