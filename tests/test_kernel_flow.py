@@ -13,10 +13,11 @@ import os
 import shutil
 import subprocess
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
-from kernel import kernel_approval, kernel_flow, kernel_line
+from kernel import kernel_approval, kernel_flow, kernel_line, picking
 from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO, SIA, Home, impl_writes
 
@@ -172,6 +173,15 @@ class Refused(Case):
         self.assertEqual(self.current(), self.base)
         self.assertIn("sia-failed", self.home.gh.get_issue(n)["labels"])
         self.assertEqual(self.home.events("kernel_checks_started"), [])  # 候选的代码一行都没运行
+        # 被拒的原因记在这次 Run 自己的记录里；下一轮选活的材料从 Run 记录里取，引用着递进去。
+        self.assertIn("静态把关没过", a["kernel_line"]["rejected"])
+        ws = self.home.path / "next-picking"
+        picking._write_materials(types.SimpleNamespace(kernel_dir=self.home.kernel), {"id": "a-0099", "workspace": str(ws)},
+                                 [], self.home.attempts(), {}, None, "")
+        recent = (ws / "review" / picking.PLANNING_DIR / "recent-runs.md").read_text().splitlines()
+        quoted = [line for line in recent if line.startswith("  > ")]
+        self.assertEqual(len(quoted), 1, recent)
+        self.assertIn("静态把关没过", quoted[0])
 
     def test_a_summary_too_long_for_a_pr_is_refused_outright(self):
         # 每一行、总行数都在把关的上限以内，但加起来超过 GitHub 的 PR 正文上限：直接拒并说明，不进“开 PR 失败、暂停、再试”的循环。

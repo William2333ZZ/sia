@@ -95,10 +95,18 @@ ALLOWED_LABELS = ("kernel-line",)
 
 
 def labels(order: dict) -> list[str]:
-    """草稿 labels 里在名单（ALLOWED_LABELS）上的那些，按名单的顺序，不重复；别的、写得不成样的都不要。"""
+    """草稿 labels 里在名单（ALLOWED_LABELS）上的那些，按名单的顺序，不重复；别的、写得不成样的都不要。
+    一字不差才算：" kernel-line "、"kernel-line\\n" 都不算，内核不替草稿修。"""
     v = order.get("labels")
-    asked = {x.strip() for x in v if isinstance(x, str)} if isinstance(v, list) else set()
+    asked = {x for x in v if isinstance(x, str)} if isinstance(v, list) else set()
     return [name for name in ALLOWED_LABELS if name in asked]
+
+
+def kernel_order(order: dict) -> str:
+    """草稿自己的 labels 里带着名单上的标签（kernel-line）时，为什么只能由人批准；没带返回空串。
+    按草稿判，不按 GitHub 上那张单现在的标签：选活不自动批准它（kernel/picking.py），看护 Agent 不判它（kernel/keeper.py）。"""
+    named = labels(order)
+    return f"它的草稿带着标签 {'、'.join(named)}：改 Kernel 的 Order 必须由人批准" if named else ""
 
 
 def body(order: dict, attempt_id: str) -> str:
