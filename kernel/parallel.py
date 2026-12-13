@@ -522,6 +522,7 @@ class InUse:
         self.k, self.bad = k, ""  # bad：真的那份现在坏在哪
         self.cfg, self.team = cfg, agents.from_config(cfg.agent)
         k.config.drop_last_good()  # 上一个派活进程意外退出时留下的
+        k.config.note_read()
         k.config.follow_last_good = True
         self.stamp = None
         for _ in range(3):  # 开头查过的那份和存下的要是同一份：读的当口又被改了就重来
@@ -557,13 +558,23 @@ class InUse:
         try:
             _, text, cfg, team = self._read()
         except Exception as e:  # noqa: BLE001 —— 配置改成什么样都不许拖垮派活
-            self.stamp, self.bad = stamp, str(e) or type(e).__name__
+            self.stamp, was, self.bad = stamp, self.bad, str(e) or type(e).__name__
+            if self.bad == was:  # 同一个原因：恢复之前只记一条、只告警一次（#802）
+                return
             k.record.event("config_reload_failed", None, reason=self.bad[:300])
-            dm.report(f"内核配置改坏了，派活进程继续按改之前的配置派活：{self.bad}")
+            self._note(k.config.note_unread, self.bad)
+            kernel_flow.alert(k, dm, f"{k.config.UNREAD}：派活进程继续按改之前的配置派活，改好之后自动读进来。原因：{self.bad}")
         else:
             self.stamp, self.bad, self.cfg, self.team = stamp, "", cfg, team
             self._keep(text)
+            self._note(k.config.note_read)
             k.record.event("config_reloaded", None, parallel=cfg.parallel_attempts)
+
+    def _note(self, write, *args) -> None:
+        try:
+            write(*args)
+        except OSError as e:  # 记不下（盘满）不该拖垮派活
+            self.k.record.event("config_not_kept", None, error=str(e)[:200])
 
     def why_not_start(self) -> str:
         """现在新起的总控起不起得来：起不来的原因（配置改坏不算，它们读最近一次好的那份）。"""
@@ -581,6 +592,7 @@ class InUse:
     def over(k) -> None:
         k.config.follow_last_good = False
         k.config.drop_last_good()
+        k.config.note_read()
 
 
 def _never_taken_over(k, attempt_id: str) -> None:

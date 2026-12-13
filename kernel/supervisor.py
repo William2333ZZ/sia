@@ -459,6 +459,11 @@ class Kernel:
             return False
 
     def status(self) -> tuple[int, str]:
+        code, text = self._status()
+        why = self.config.why_unread()  # 派活进程读不进配置：写在最前面，不夹在别的状态中间（#802）
+        return code, (f"{self.config.UNREAD}。原因：{why}\n\n" if why else "") + text
+
+    def _status(self) -> tuple[int, str]:
         self.runs.recover()
         attempts = self.runs.all()
         queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
