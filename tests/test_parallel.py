@@ -429,7 +429,7 @@ class LaunchedSeedAndOldHomes(Case):
 
         r = self.home.sia("status")
         self.assertEqual(r.returncode, 0)
-        self.assertIn("第 1 次尝试", r.stdout)
+        self.assertIn("## Run 1 (a-0001)", r.stdout)
         self.home.setup({n: impl_writes({f"sia/new{n}.py": "NEW = 1\n"}, sleep=1) for n in (2, 3)},
                         parallel=2, code_dir=self.old / "sia")
         self.home.file_and_approve(title="二"), self.home.file_and_approve(title="三")
