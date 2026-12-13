@@ -75,7 +75,7 @@ _ISOLATE = ("-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/nu
 
 
 def _env(index: Path | None) -> dict[str, str]:
-    env = {key: v for key, v in os.environ.items() if not key.startswith("GIT_")}
+    env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
     env.update(publish.IDENTITY, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
                GIT_ATTR_NOSYSTEM="1")
     if index is not None:
@@ -83,13 +83,10 @@ def _env(index: Path | None) -> dict[str, str]:
     return env
 
 
-def _proxy() -> str:
-    return os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or launcher.PROXY_URL
-
-
 def git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = None, work_tree: Path | None = None,
          stdin: bytes | str | None = None, binary: bool = False, ok: tuple[int, ...] = (0,), network: bool = False):
-    extra = ("-c", f"http.proxy={_proxy()}") if network else ()
+    proxy = launcher.network().proxy
+    extra = ("-c", f"http.proxy={proxy.url}") if network and proxy else ()  # as the config says (launcher.outside_env)
     cmd = ["git", *_ISOLATE, *extra, "--git-dir", str(repo)] + (["--work-tree", str(work_tree)] if work_tree else []) \
         + list(args)
     data = stdin.encode(errors="surrogateescape") if isinstance(stdin, str) else (stdin or b"")

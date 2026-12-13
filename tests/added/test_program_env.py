@@ -38,7 +38,7 @@ class ProgramEnv(unittest.TestCase):
         root = Path("/nonexistent")
         codex = launcher.Instance("implementer", root / "a", root / "s", "codex", root / "login")
         claude = launcher.Instance("implementer", root / "a", root / "s")
-        self.assertIn('(remote ip "localhost:7891")', launcher.build_profile(codex))
+        self.assertIn('(remote ip4 "localhost:7891")', launcher.build_profile(codex))
         self.assertEqual(launcher.build_env(codex)["all_proxy"], "socks5://127.0.0.1:7891")
         self.assertNotIn("all_proxy", launcher.build_env(claude))
         self.assertNotIn("7891", launcher.build_profile(claude))

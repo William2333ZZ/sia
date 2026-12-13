@@ -51,54 +51,53 @@ The full glossary is [GLOSSARY.md](GLOSSARY.md) (Chinese).
 ### Prerequisites
 
 - macOS. Agents run under `/usr/bin/sandbox-exec`. A Linux setup with `bwrap` and OpenCode exists; see [docs/operator-guide.zh.md](docs/operator-guide.zh.md).
-- Python 3.10 or newer, installed outside your home folder (Homebrew works). The sandbox cannot read your home folder, so a Python from pyenv, uv, or conda under `~` fails inside it. The `/usr/bin/python3` that ships with macOS is 3.9 and fails at import.
-- `git`, and `gh` logged in. The Kernel uses your `gh` login to read issues, push branches, and open and merge pull requests.
-- Claude Code from its native installer, so that `~/.local/bin/claude` exists, and logged in. Runs use your Claude plan's usage.
-- An HTTP proxy listening on `127.0.0.1:7890`. The Kernel points every agent at it, and the sandbox allows no other local port. Without a proxy there, agents cannot reach the model API. There is no setting for this; the address is `NETWORK_ALLOWLIST` in `kernel/launcher.py`.
+- Python 3.10 or newer, installed outside `/Users` and `/Volumes` (Homebrew works). The sandbox cannot read `/Users` (your home folder and `/Users/Shared` too), `/Volumes` (other disks), or the temp folders, so a Python from pyenv, uv, or conda under `~` fails inside it. The `/usr/bin/python3` that ships with macOS is 3.9 and fails at import.
+- `git`, and `gh` logged in if your Orders or projects are on GitHub. The Kernel uses your `gh` login to read issues, push branches, and open and merge pull requests.
+- Claude Code, logged in. Its native installer (`curl -fsSL https://claude.ai/install.sh | bash`) puts it at `~/.local/bin/claude`, where the Kernel looks first; otherwise it looks on `PATH`, or you name the file in the Kernel config (`"tools": {"claude-code": "/path/to/claude"}`, and the same for `codex` and `gh`; git is always the one on the Kernel's `PATH`). Runs use your Claude plan's usage.
+- If this machine reaches the internet only through an HTTP proxy, its address. The Kernel config says it (`"network": {"proxy": "http://127.0.0.1:7890"}`) or says there is none (`{"proxy": null}`). Agents, `sia claude-login`, and the Kernel's own `gh` and `git` all go that way. On macOS the sandbox closes every address of this machine except a proxy's port on `127.0.0.1`, and closes IPv6. Only HTTP proxies are supported; a SOCKS-only proxy is not.
 
-### 1. Get the code and check your machine
+### 1. Get the code and make a home
 
-The `sia-live` branch holds the Kernel plus the current version of SIA's own part. `master` holds the Kernel plus the seed, which cannot work on other projects.
+The `sia-live` branch holds the Kernel plus the current version of SIA's own part. `master` holds the Kernel plus the seed, which cannot work on other projects. All state for one deployment lives in a home folder.
 
 ```bash
 git clone --branch sia-live https://github.com/William2333ZZ/sia.git
 cd sia
-python3 -c 'import sys; print(sys.version, sys.prefix)'   # 3.10+, not under your home folder
-bin/test tests.test_kernel_skeleton tests.test_isolation
-```
-
-The two test modules run full Runs with stand-in agents and probe the real sandbox. They make no model calls. One probe checks that Claude Code still sees its login inside the sandbox.
-
-### 2. Create a home and a Kernel config
-
-All state for one deployment lives in a home folder. Set it once per shell:
-
-```bash
 export SIA_HOME="$HOME/sia-home"
 alias sia="python3 $PWD/bin/sia"
-mkdir -p "$SIA_HOME/kernel"
-gh repo create <owner>/sia-orders --private   # the queue: its issues are Orders
+sia init "$SIA_HOME" --usd 5 --minutes 60          # add --proxy http://HOST:PORT if you need one
 ```
 
-Write `$SIA_HOME/kernel/config.json`. Only you write this file; agents cannot reach it.
+`sia init` writes `$SIA_HOME/kernel/config.json` and nothing else: one seat, Claude Code as implementer and reviewer, the local queue, and your caps for each Run. It creates nothing on GitHub and changes no login, and it refuses a home that already has a Kernel. Only you write this file; agents cannot reach it. Then it prints the next commands.
+
+### 2. Check the machine
+
+```bash
+sia doctor
+```
+
+It checks, without changing anything: the Python version and where it is installed, the sandbox, `git`, `gh` and its login, the home and its Kernel config, the proxy if one is set, each agent program (installed, in a form the sandbox can run), free disk space, and last, once all of that passes, each agent program's login, through one tiny call in the sandbox that uses a little of your plan (`sia doctor --no-login-check` leaves it out). Each failed check prints its fix, and the command exits 1 while anything required is missing. If your shell sets proxy variables that the config does not use, it says so.
+
+The config `sia init` writes, and what to change in it:
 
 ```json
 {
   "limits": {"per_attempt_usd": 5, "per_attempt_minutes": 60},
   "agent": {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]},
-  "parallel_attempts": 2,
-  "github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false},
+  "parallel_attempts": 1,
+  "network": {"proxy": null},
+  "github": {"kind": "local"},
   "decision_maker": {"kind": "cli"}
 }
 ```
 
 - `limits` caps each Run's spend and time. They have no defaults, and SIA refuses to start without them. The dollar cap is a backstop computed at public prices.
 - `parallel_attempts` is the number of seats. `agent.slots` says which program plays each role.
-- `"publish": false` keeps the Kernel from pushing SIA's versions to the queue repository. Without it, each version becomes a pull request into a `sia-live` branch there, which the Kernel starts from that repository's `master`.
+- `network` is required once a real agent program is configured. SIA refuses to start without it, and says the line to add.
+- With `"github": {"kind": "local"}` you file Orders with `sia order add --title "<title>" --body-file <file>`. To use a GitHub issue queue instead, create a private repository yourself (`gh repo create <owner>/sia-orders --private`) and write `"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false}`. `"publish": false` keeps the Kernel from pushing SIA's versions there. Without it, each version becomes a pull request into a `sia-live` branch there, which the Kernel starts from that repository's `master`.
 - `decision_maker` `cli` sends questions and approval requests to `sia inbox`.
-- To skip GitHub, use `"github": {"kind": "local"}` and file Orders with `sia order add --title "<title>" --body-file <file>`.
 
-Run `sia status`. It prints, in Chinese, that there are no Runs yet and that 0 of 2 seats are busy.
+Run `sia status`. It prints, in Chinese, that there are no Runs yet and that 0 of 1 seats are busy.
 
 ### 3. Give agents their own Claude login
 
@@ -110,7 +109,7 @@ Run it once, yourself. It runs `claude setup-token` and stores the token in the 
 
 ### 4. File, approve, and run an Order
 
-This first Order is work on SIA itself. Open an issue in the queue, for example titled `Add an English summary to GLOSSARY.md`, with the body "Add one English sentence under the title that says what the file is. Done when the first paragraph is English and nothing else changed." Then:
+This first Order is work on SIA itself. File it, for example titled `Add an English summary to GLOSSARY.md`, with the body "Add one English sentence under the title that says what the file is. Done when the first paragraph is English and nothing else changed." Use `sia order add` with the local queue, or open an issue in a GitHub queue. Then:
 
 ```bash
 sia approve <issue-number>
@@ -143,7 +142,7 @@ sia serve --until-idle
 
 ### What the Kernel enforces
 
-- Every agent runs in an OS sandbox, with the gaps listed in the next section. On macOS the profile denies reads of your home folder, other users' folders, external volumes, and temp folders, with a short allowlist. It denies writes outside the agent's own folder, most system services, Apple events, signals to other processes, and local ports other than the proxy.
+- Every agent runs in an OS sandbox, with the gaps listed in the next section. On macOS the profile denies reads of your home folder, other users' folders, external volumes, and temp folders, with a short allowlist. It denies writes outside the agent's own folder, most system services, Apple events, signals to other processes, unix sockets other than DNS, IPv6, and every address of this machine other than the proxy's port.
 - Agents cannot write the Kernel store (`$SIA_HOME/kernel/`: config, records, versions, Line packages, keys). They get no push or merge step; the Kernel does both, outside the sandbox.
 - Per-Run time and spend caps, a per-call timeout, and the dispatch pauses above stop work when they trip.
 - Every Run is recorded in the append-only `kernel/records/events.jsonl`.
@@ -154,7 +153,7 @@ sia serve --until-idle
 
 ### What it does not protect against
 
-- On macOS the sandbox allows by default and denies listed categories. Other categories, such as hardware devices and shared memory, stay open (issue #31). Agents can reach the internet. On Linux the sandbox has no network; the Kernel forwards model requests from outside it and holds the key.
+- On macOS the sandbox allows by default and denies listed categories. Other categories, such as hardware devices and shared memory, stay open (issue #31). Agents can reach the internet over IPv4, and other machines on your local network: the sandbox cannot tell those addresses apart. They can reach whatever your proxy forwards to; if it forwards to this machine's own addresses, local services are reachable through it (`sia doctor` checks this). On Linux the sandbox has no network; the Kernel forwards model requests from outside it and holds the key.
 - Without `sia claude-login`, macOS agents can read your login keychain, which holds your `gh` token. They then hold your whole GitHub account ([ADR-0010](docs/adr/0010-instances-may-hold-user-credentials-in-first-version.md)). SIA refuses to start Runs in that mode while its repository is public or `github.public` is set.
 - The Kernel merges with your own GitHub login, and SIA sets up no branch protection. A bug in the Kernel's gates has no second line of defense.
 - A Kernel change approver reads a diff and summary that contain text written by the agent under review. An approved bad Kernel runs outside the sandbox as you. The guard catches a Kernel that does not start, not one that misbehaves.
@@ -199,6 +198,7 @@ Every command is `python3 bin/sia --home <home> <command>`, or `sia <command>` w
 | `kernel-pending`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Review Kernel changes |
 | `keeper report`, `triage` | What the opt-in keeper and triage agents did |
 | `claude-login` | Store a dedicated Claude Code login in the Kernel |
+| `init <home>`, `doctor [--no-login-check]` | Make a new home with a minimal config; check this machine and the home |
 | `publish` | Send pending GitHub writes now |
 
 Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.
@@ -223,7 +223,7 @@ Branches: `master` is the Kernel and the seed, written only from outside SIA. `s
 ## Status and limitations
 
 - This is one person's working system, built for the owner's own Mac and projects. Agents wrote most of it. Of the 283 non-merge commits on `master` up to `5891a44`, 277 carry a `Co-Authored-By: Claude` line. Up to `6d20d27`, `sia-live` holds 225 commits that each record a new version of SIA's own part. Its [merged pull requests into `sia-live`](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live) show real Orders and their results.
-- It assumes macOS: `sandbox-exec`, launchd for the guard, `~/.local/bin/claude`, and the proxy on `127.0.0.1:7890`. On Linux, only OpenCode works, Orders use the local queue, and the guard has no installer.
+- It assumes macOS: `sandbox-exec` and launchd for the guard. On Linux, only OpenCode works, Orders use the local queue, and the guard has no installer.
 - The language is mostly Chinese. Every command prints Chinese, and 29 of the 33 decision records in `docs/adr/` are in Chinese. Recent code comments and a few decision records are in English.
 - Picking, the keeper, the triage agent, and the Kernel Line are off until you turn them on in the config.
 - Codex needs its own dedicated login, which the Kernel checks before it starts a Run.

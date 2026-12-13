@@ -26,11 +26,12 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import claude_login
+from kernel import claude_login, supply
 from kernel.limits import ConfigError
 
 SYSTEM = sys.platform
@@ -38,8 +39,6 @@ HOME = Path(os.path.realpath(Path.home()))
 KERNEL_CODE_DIR = Path(os.path.realpath(Path(__file__).parent))
 
 # ---------------------------------------------------------------- 启动参数（写死）
-
-CLAUDE_LINK = HOME / ".local/bin/claude"
 
 ROLES = ("implementer", "reviewer")
 
@@ -180,15 +179,164 @@ LINUX_ETC = ("ssl", "ca-certificates", "passwd", "group", "alternatives", "ld.so
 # 配置 sandbox_read 里不许写的：系统的运行时目录，和用户放登录的地方。主目录、SIA 主目录和它们的上级另外查。
 NEVER_READ = ("/run", "/var/run", "/proc", "/sys", "/dev", "/etc", "/root",
               *(str(HOME / n) for n in (".ssh", ".config", ".claude", ".codex", ".gnupg", ".docker", ".aws", ".sia")))
-# gh 的位置按 BASE_PATH 查找，不写死；找不到时实例里没有 gh，git 也就取不到 GitHub 凭据。
-GH_BIN = shutil.which("gh", path=BASE_PATH)
 
-# 实例的 git 配置（内核每次写进假主目录）：访问 github.com 时只用 gh 的登录取凭据。
-# 先用空值清掉系统配置里的 osxkeychain 助手：实测 /usr/bin/git 自带的那个助手不在钥匙串条目的
-# 信任列表里，无人值守时取不到密码（fatal: failed to get: 100001）。改用 gh 后 git 与 gh 共用
-# 同一份登录，不需要再放行别的位置。
-GITCONFIG = ('[credential "https://github.com"]\n\thelper =\n'
-             + (f"\thelper = !{GH_BIN} auth git-credential\n" if GH_BIN else ""))
+# ---------------------------------------------------------------- where the programs the Kernel runs are
+# One place finds each program the Kernel runs, every time it runs one (find), so an update by the program's own
+# installer counts from the next launch: the path the Kernel config's "tools" names ({"claude-code": "/abs/path",
+# "codex": ..., "gh": ...}; there and nowhere else), else the places its installer puts it
+# (supply.Program.known; gh: BASE_PATH's directories, then /usr/local/bin), else the Kernel's own PATH. git is not
+# named in "tools": the Kernel runs git in many places, some below this module, as plain "git" from its PATH, so a
+# path in the config would not be the git that runs; find("git") reports that one (PATH only). A program
+# that is not there is "not installed (looked in ...)", never a login failure. Inside the sandbox an instance gets
+# exactly the file found: a read rule for it alone when it lies in a place the sandbox hides (program_files).
+TOOLS = ("git", "gh")  # the Kernel's own tools, besides the agent programs (supply.PROGRAMS with a command)
+_TOOL_PLAIN = {"gh": "gh (the GitHub command line)", "git": "git"}
+_FROM_PATH = ("git",)  # tools the Kernel runs from its PATH: found there, never named in "tools"
+_tools: dict[str, str] = {}
+
+
+def tool_names() -> tuple[str, ...]:
+    """What the Kernel config's "tools" may name."""
+    return (*(p.name for p in supply.PROGRAMS.values() if p.command and not p.fake),
+            *(t for t in TOOLS if t not in _FROM_PATH))
+
+
+def checked_tools(value) -> dict[str, str]:
+    """The Kernel config's "tools": {name: absolute path}. Raises ConfigError when it is wrong."""
+    if value is None:
+        return {}
+    if isinstance(value, dict) and "git" in value:
+        raise ConfigError('SIA did not start: the Kernel config\'s tools cannot name git. The Kernel runs the git it '
+                          'finds on its PATH; put the one you want first on PATH, and take "git" out of "tools".')
+    names = tool_names()
+    if not isinstance(value, dict) or not all(n in names and isinstance(v, str) and v.startswith("/") and
+                                              "\n" not in v and "\x00" not in v for n, v in value.items()):
+        raise ConfigError(f'SIA did not start: the Kernel config\'s tools must name programs by absolute path, such as '
+                          f'"tools": {{"gh": "/usr/local/bin/gh"}}; the names it knows are {", ".join(names)}.')
+    return dict(value)
+
+
+def use_tools(checked: dict[str, str]) -> None:
+    _tools.clear()
+    _tools.update(checked)
+
+
+@dataclass(frozen=True)
+class Found:
+    name: str
+    plain: str
+    path: str | None          # absolute, where it was found (it may be a link); None when it is not installed
+    looked: tuple[str, ...]   # where find looked, in order
+
+    @property
+    def real(self) -> str | None:
+        """The file itself, links resolved: what an agent program runs as, and what a read rule names."""
+        return os.path.realpath(self.path) if self.path else None
+
+    def missing(self) -> str:
+        return f"{self.plain} is not installed (looked in {', '.join(self.looked)})"
+
+
+def find(name: str) -> Found:
+    """Where the program or tool name (tool_names) is on this machine now."""
+    program = supply.PROGRAMS.get(name)
+    plain = program.plain if program else _TOOL_PLAIN[name]
+    if name in _tools:
+        path = _tools[name]
+        return Found(name, plain, path if _runnable(path) else None, (path,))
+    if program:
+        command, known = program.command, tuple(str(HOME / k[2:]) if k.startswith("~/") else k for k in program.known)
+    else:
+        command = name
+        known = tuple(f"{d}/{name}" for d in (*BASE_PATH.split(":"), "/usr/local/bin")) if name == "gh" else ()
+    path_dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d.startswith("/")]
+    for place in (*known, *(f"{d.rstrip('/')}/{command}" for d in path_dirs)):
+        if _runnable(place):
+            return Found(name, plain, os.path.abspath(place), (*known, "PATH"))
+    return Found(name, plain, None, (*known, f"PATH ({os.pathsep.join(path_dirs) or 'empty'})"))
+
+
+def _runnable(path: str) -> bool:
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def program_file(name: str) -> Path:
+    """The file an agent program runs as: what find found, links resolved; where it would be when it is not installed
+    (the launch then fails, and startable's unready says so before any Run)."""
+    found = find(name)
+    return Path(found.real or found.looked[0])
+
+
+def hidden(path: str) -> bool:
+    """In a place the sandbox denies reading (READ_DENY_ROOTS)."""
+    return any(_covers(Path(root), Path(path)) for root in READ_DENY_ROOTS)
+
+
+# The first bytes of a native executable: Mach-O (64- and 32-bit, either byte order), universal Mach-O, ELF.
+_NATIVE = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe",
+           b"\x7fELF")
+
+
+def unreadable_in_sandbox(found: Found) -> str:
+    """Why an instance cannot run the program find found, or "" when it can. A file in a place the sandbox hides gets
+    a read rule for itself alone (program_files): enough for one native executable, such as Claude Code's native
+    build, and not for a script, whose interpreter and package lie beside it where the sandbox hides them (an npm
+    install in the home folder). The sandbox is not widened for it."""
+    real = found.real
+    if not real or not hidden(real):
+        return ""
+    try:
+        with open(real, "rb") as f:
+            native = f.read(4) in _NATIVE
+    except OSError:
+        native = False
+    return "" if native else (f"{found.plain} is installed where the sandbox cannot read it ({found.path}, which "
+                              f"runs {real}: a script whose interpreter and files are in a folder the sandbox hides)")
+
+
+def program_files() -> list[str]:
+    """The files the read rule PROGRAM_FILES opens: each agent program and gh that is installed in a place the sandbox
+    hides (Claude Code's native installer puts its file in the home folder), and nothing else."""
+    out = []
+    for name in (*(p.name for p in supply.PROGRAMS.values() if p.command and not p.fake), "gh"):
+        real = find(name).real
+        if real and hidden(real) and real not in out:
+            out.append(real)
+    return out
+
+
+def gh_path() -> str | None:
+    """The gh an instance runs (git's credential helper; a link in its bin when it is not on BASE_PATH): where it was
+    found, or the file itself when that place is hidden from the sandbox (its read rule names the file)."""
+    found = find("gh")
+    if not found.path:
+        return None
+    return found.real if hidden(found.path) or hidden(found.real) else found.path
+
+
+def gitconfig() -> str:
+    """实例的 git 配置（内核每次写进假主目录）：访问 github.com 时只用 gh 的登录取凭据。
+    先用空值清掉系统配置里的 osxkeychain 助手：实测 /usr/bin/git 自带的那个助手不在钥匙串条目的
+    信任列表里，无人值守时取不到密码（fatal: failed to get: 100001）。改用 gh 后 git 与 gh 共用
+    同一份登录，不需要再放行别的位置。没有 gh 时实例里的 git 也就取不到 GitHub 凭据。"""
+    gh = gh_path()
+    return '[credential "https://github.com"]\n\thelper =\n' + (f"\thelper = !{gh} auth git-credential\n" if gh else "")
+
+
+def version(found: Found) -> str:
+    """The first line the program prints for --version, run outside the sandbox with an empty home folder of its own
+    (nothing of the person's is read or written); "" when it says nothing within 20 seconds."""
+    if not found.path:
+        return ""
+    home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-version-")))
+    try:
+        p = subprocess.run([found.real, "--version"], capture_output=True, text=True, timeout=20,
+                           stdin=subprocess.DEVNULL, env={"PATH": BASE_PATH, "HOME": str(home), "LANG": "en_US.UTF-8"})
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    return (p.stdout.strip().splitlines() or [""])[0][:120]
 
 # ---------------------------------------------------------------- 放行清单
 
@@ -201,15 +349,21 @@ READ_DENY_ROOTS = (
     "/private/var/folders",
     str(HOME),
 )
+# Where READ_DENY_ROOTS leaves a program, in words, for the fixes that say where to install one instead. On Linux the
+# sandbox reads only what python_roots and the program rules name, so the words there are the home and temp folders.
+OUTSIDE_HIDDEN = ("outside /Users (your home folder and /Users/Shared too), /Volumes and the temp folders"
+                  if SYSTEM == "darwin" else "outside your home folder and the temp folders")
 
 # 读：在上面被拒绝的根里额外放行的路径。每一条都写明为什么必须放、有什么风险，
 # 增删必须同步更新 ADR-0006。（本次尝试目录与实例状态目录按次放行，不在此列。）
 READ_ALLOWLIST = (
     {
-        "path": "CLAUDE_BINARY",  # 启动时解析为 ~/.local/bin/claude 指向的那一个版本文件
+        "path": "PROGRAM_FILES",  # program_files() at each launch: one literal rule per file, none when none is hidden
         "kind": "literal",
-        "why": "Claude Code 本体是装在主目录下的一个可执行文件，不放行就无法启动。",
-        "risk": "只放行这一个文件（只读）；实例能读到 Claude Code 程序本身，不含用户数据。",
+        "why": "An agent program or gh installed in a place the sandbox hides cannot start without its file: Claude "
+               "Code's native installer puts its one file in the home folder (~/.local/bin/claude links to it).",
+        "risk": "Read-only, that one file each: the program itself, no user data. Programs installed elsewhere "
+                "(Homebrew, /Applications) need no rule.",
     },
     *({
         "path": str(plugin.copy),
@@ -253,20 +407,130 @@ READ_ALLOWLIST = (
     },
 )
 
-# 网络：实例可以联网（规格 #1"联网"一节），但本机上的端口一律不许连（本机服务在沙箱外运行，
-# 连上它们就等于让沙箱外的进程替自己做事），只放行下面这一个。
-NETWORK_ALLOWLIST = (
-    {
-        "remote": "localhost:7890",
-        "proxy_url": "http://127.0.0.1:7890",
-        "why": "本机上网经过 127.0.0.1:7890 的本地代理（系统代理设置即此）；不经代理时 Anthropic "
-               "返回 403 network_edge_blocked，Claude Code 无法工作。",
-        "risk": "实例能经这个代理访问任意外网地址（本来就允许联网）；如果代理软件在同一端口上"
-                "还提供管理接口，实例也能碰到它。其他本机端口（包括代理的 7891 SOCKS 端口和"
-                "可能的管理端口）仍然不通。",
-    },
-)
-PROXY_URL = NETWORK_ALLOWLIST[0]["proxy_url"]
+# ---------------------------------------------------------------- this machine's way to the internet
+# Instances may reach the internet (spec #1, "network"), but no port on this machine: services here run outside the
+# sandbox, so reaching one is getting a process outside to act for the instance. The Kernel config's "network" says
+# how this machine reaches the internet, and config.startable reads it into use_network before any Run:
+#   {"proxy": "http://HOST:PORT"}  through an HTTP proxy. Instances get HTTPS_PROXY and HTTP_PROXY; when the proxy is
+#                                  on this machine the sandbox opens its one port (NETWORK_RULE), and no other.
+#   {"proxy": null}                directly. No proxy variable, and no port on this machine opens.
+# The Claude login (`sia claude-login`), the login checks and the Kernel's own gh and git go the same way
+# (outside_env). Nothing falls back to a built-in address. A config with a real agent program must say it; a home of
+# test programs only may leave it out, which is "directly" for instances and the Kernel's environment as it is for the
+# rest.
+#
+# How the sandbox says it (network_rules): every address of this machine is closed over IPv4, all of IPv6 is closed,
+# and the proxy's port (and a program's own proxy ports, program_env) opens on 127.0.0.1. IPv6 is closed as a whole
+# because an IPv6 socket can name an IPv4 address of this machine in IPv4-mapped form, and the sandbox's "localhost"
+# does not match that form; its address filters take only "*" or "localhost", so the mapped form cannot be closed on
+# its own. Every rule is written in the per-family forms (ip4, ip6): on macOS 26, a profile that mixes them with the
+# generic form (ip, tcp, udp) stops applying the generic rule to the other family. tests/test_isolation.py probes all
+# of this in the real sandbox; test_network_setting keeps the rules in the per-family forms.
+# What stays open: the internet over IPv4, other machines on the local network included (the filters cannot name
+# them), and DNS through the system resolver. A proxy can forward to addresses the sandbox closes; that is the proxy's
+# own rule to set, and `sia doctor` says when it forwards to this machine.
+NETWORK_RULE = {
+    "why": "With the proxy on this machine, instances reach the internet only through it; without the port open they "
+           "cannot reach the model API. IPv6 is closed: on this platform it is the way to name this machine's "
+           "addresses past the loopback rule.",
+    "risk": "Instances can reach any internet address through the proxy (they may reach the internet anyway), and "
+            "whatever the proxy forwards to, this machine's own addresses included unless its rules refuse them. If the "
+            "proxy program also serves an admin interface on the same port, instances can reach that too. Every other "
+            "port on this machine stays closed, the proxy's other ports (SOCKS, admin) included. With IPv6 closed, a "
+            "network with IPv6 only reaches the internet only through a proxy or the system's own translation.",
+}
+_PROXY = re.compile(r"http://(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?):(?P<port>[0-9]{1,5})/?")
+NETWORK_HINT = ('"network": {"proxy": "http://127.0.0.1:7890"} when this machine reaches the internet through an HTTP '
+                'proxy (write its address), or "network": {"proxy": null} when it connects directly')
+UNSAID = object()  # the config has no "network"
+
+
+@dataclass(frozen=True)
+class Proxy:
+    url: str   # http://HOST:PORT, as instances and the Kernel's own programs get it
+    host: str
+    port: int
+
+    @property
+    def here(self) -> bool:
+        """On this machine: the sandbox opens its port. A proxy elsewhere needs no rule, other addresses are open."""
+        return self.host in ("127.0.0.1", "localhost")
+
+
+@dataclass(frozen=True)
+class Network:
+    said: bool  # the Kernel config says it; False only for a home of test programs that leaves it out
+    proxy: Proxy | None = None
+
+
+_network = Network(said=False)
+
+
+def checked_network(value=UNSAID, required: bool = True) -> Network:
+    """The Kernel config's "network" (UNSAID when it has none). Raises ConfigError when it is wrong, or missing and
+    required (a config with a real agent program). The value is never echoed: a proxy URL can hold a password."""
+    if value is UNSAID:
+        if required:
+            raise ConfigError("SIA did not start: the Kernel config does not say how this machine reaches the "
+                              f"internet. Add {NETWORK_HINT}.")
+        return Network(said=False)
+    if not isinstance(value, dict) or set(value) != {"proxy"}:
+        raise ConfigError(f"SIA did not start: the Kernel config's network must be exactly {NETWORK_HINT}.")
+    url = value["proxy"]
+    if url is None:
+        return Network(said=True)
+    m = _PROXY.fullmatch(url) if isinstance(url, str) else None
+    if not m or not 1 <= int(m["port"]) <= 65535:
+        raise ConfigError("SIA did not start: the Kernel config's network.proxy must be http://HOST:PORT (a host name "
+                          "or IPv4 address and a port from 1 to 65535; no user name, password or path), or null. "
+                          f"Write {NETWORK_HINT}.")
+    host, port = m["host"].lower(), int(m["port"])
+    return Network(said=True, proxy=Proxy(f"http://{host}:{port}", host, port))
+
+
+def use_network(checked: Network) -> None:
+    global _network
+    _network = checked
+
+
+def network() -> Network:
+    return _network
+
+
+def proxy_ports() -> tuple[str, ...]:
+    """The port on this machine the sandbox opens for the proxy, as a rule writes it: none without a proxy here."""
+    p = _network.proxy
+    return (f"localhost:{p.port}",) if p and p.here else ()
+
+
+def network_rules(program: str) -> list[str]:
+    """The macOS profile's network rules for an instance of program (NETWORK_RULE): DNS through the system resolver
+    and no other unix socket; this machine closed over IPv4 but for the proxy's port and program's own proxy ports;
+    IPv6 closed. Per-family forms only (see above)."""
+    ports = (*proxy_ports(), *program_ports(program))
+    return [
+        "(deny network-outbound (remote unix-socket))",
+        # 唯一放行的 unix 套接字：系统域名解析服务。不放行就解析不了域名、上不了网；
+        # 它只回答域名查询，不能替调用方运行命令或读文件。
+        '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
+        '(deny network-outbound (remote ip4 "localhost:*"))',
+        '(deny network-outbound (remote ip6 "*:*"))',
+        *(f'(allow network-outbound (remote ip4 {q(port)}))' for port in ports),
+    ]
+
+
+def outside_env(env: dict | None = None) -> dict[str, str]:
+    """The environment for a program the Kernel runs outside the sandbox that goes to the internet (the Claude login,
+    gh, git): env (the Kernel's own by default) with its proxy variables replaced by the configured proxy, or removed
+    without one. Unchanged while the config does not say (a home of test programs)."""
+    env = dict(os.environ if env is None else env)
+    if not _network.said:
+        return env
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
+        env.pop(name, None)
+    if _network.proxy:
+        env.update(HTTPS_PROXY=_network.proxy.url, HTTP_PROXY=_network.proxy.url)
+    return env
 
 # 内核配置 program_env：按智能体程序另给的代理变量（checked_program_env 核对，use_program_env 记下）。
 # 只许写代理变量，值只许指向本机的端口；写了的端口对这个程序的实例放行。实例自己改不到。
@@ -501,7 +765,7 @@ def q(s: str) -> str:
 
 
 def claude_binary() -> Path:
-    return Path(os.path.realpath(CLAUDE_LINK))
+    return program_file("claude-code")
 
 
 def _check_layout(inst: Instance, protected: tuple[Path, ...], launch: Launch = PLAIN) -> None:
@@ -530,8 +794,8 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
     for entry in READ_ALLOWLIST:
         if entry.get("keychain") and not inst.keychain:
             continue
-        path = str(claude_binary()) if entry["path"] == "CLAUDE_BINARY" else entry["path"]
-        rd.append(f'({entry["kind"]} {q(path)})')
+        paths = program_files() if entry["path"] == "PROGRAM_FILES" else [entry["path"]]
+        rd += [f'({entry["kind"]} {q(path)})' for path in paths]
     # 尝试目录、状态目录、主目录的各级上级目录只放行"元数据"（能看到它存在、能沿路径走下去），
     # 不放行列目录和读内容。工作目录在主目录之下，不放这条就走不到工作目录。
     # 风险：实例能确认这几个上级目录本身存在、看到它们的权限和时间，看不到里面有什么。
@@ -570,13 +834,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         # 放行同一沙箱的风险：实例的子孙进程之间可以互相终止，只影响这个实例自己。
         "(deny signal)",
         "(allow signal (target same-sandbox))",
-        "(deny network-outbound (remote unix-socket))",
-        # 唯一放行的 unix 套接字：系统域名解析服务。不放行就解析不了域名、上不了网；
-        # 它只回答域名查询，不能替调用方运行命令或读文件。
-        '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
-        '(deny network-outbound (remote ip "localhost:*"))',
-        *(f'(allow network-outbound (remote ip {q(n["remote"])}))' for n in NETWORK_ALLOWLIST),
-        *(f'(allow network-outbound (remote ip {q(port)}))' for port in program_ports(inst.program)),
+        *network_rules(inst.program),
         *_launch_rules(inst, launch),
     ]
     return "\n".join(lines) + "\n"
@@ -730,8 +988,7 @@ def build_env(inst: Instance, launch: Launch = PLAIN) -> dict[str, str]:
         "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
         "GH_PROMPT_DISABLED": "1",
         "GIT_TERMINAL_PROMPT": "0",
-        "HTTPS_PROXY": PROXY_URL,
-        "HTTP_PROXY": PROXY_URL,
+        **({"HTTPS_PROXY": _network.proxy.url, "HTTP_PROXY": _network.proxy.url} if _network.proxy else {}),
         "NO_PROXY": "localhost,127.0.0.1,::1,.local",
         "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -802,6 +1059,64 @@ def _put(root: int, rel: str, text: str | None = None, link: Path | None = None,
         os.close(d)
 
 
+_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _remove_tree(dir_fd: int, name: str) -> None:
+    """Remove the directory dir_fd/name and everything under it, following no link: each directory is opened from its
+    parent's descriptor with O_NOFOLLOW, and a link is removed as itself. What shutil.rmtree(name, dir_fd=...) does from
+    Python 3.11, here for 3.10 too. A name that is a link or not a directory raises OSError and nothing is removed, as
+    rmtree does.
+
+    Each directory is listed once (linear in the tree), and at most two descriptors are open whatever the depth: the
+    walk holds only the directory it is in, and climbs back through ".." only after checking that it is the directory
+    it came down from (device and inode); if the tree was moved meanwhile it stops with OSError. No recursion, so a
+    deep tree an instance made exhausts neither the stack nor the descriptors."""
+    fd = os.open(name, _DIRECTORY, dir_fd=dir_fd)
+    try:
+        # one frame per level from the top: its name in its parent, its identity, its subdirectories still to remove
+        stack = [(name, _identity(fd), _files_removed(fd))]
+        while stack:
+            here, _, pending = stack[-1]
+            if pending:
+                sub = pending.pop()
+                child = os.open(sub, _DIRECTORY, dir_fd=fd)
+                os.close(fd)
+                fd = child
+                stack.append((sub, _identity(fd), _files_removed(fd)))
+                continue
+            stack.pop()
+            if not stack:
+                os.close(fd)
+                fd = -1
+                os.rmdir(here, dir_fd=dir_fd)
+                break
+            parent = os.open("..", _DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = parent
+            if _identity(fd) != stack[-1][1]:
+                raise OSError(errno.ESTALE, "the tree being removed was moved; stopped")
+            os.rmdir(here, dir_fd=fd)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _identity(fd: int) -> tuple[int, int]:
+    st = os.fstat(fd)
+    return st.st_dev, st.st_ino
+
+
+def _files_removed(fd: int) -> list[str]:
+    """Unlink every entry of the directory fd that is not a directory (a link included); return the directories."""
+    with os.scandir(fd) as entries:
+        listed = [(e.name, e.is_dir(follow_symlinks=False)) for e in entries]
+    for entry, is_dir in listed:
+        if not is_dir:
+            os.unlink(entry, dir_fd=fd)
+    return [entry for entry, is_dir in listed if is_dir]
+
+
 def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = ()) -> None:
     """Remove everything in the directory d except the kept paths (parts under the state directory) and the
     directories on the way to them. A link is removed itself; a directory is entered only through _at."""
@@ -817,7 +1132,7 @@ def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = ()) -> None
             finally:
                 os.close(sub)
         elif is_dir:
-            shutil.rmtree(name, dir_fd=d)
+            _remove_tree(d, name)
         else:
             os.unlink(name, dir_fd=d)
 
@@ -845,7 +1160,7 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
                 os.close(state)
         else:
             try:
-                shutil.rmtree(inst.state_dir.name, dir_fd=parent)
+                _remove_tree(parent, inst.state_dir.name)
             except FileNotFoundError:
                 pass
         root = _at(parent, (inst.state_dir.name,))
@@ -861,7 +1176,10 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         if inst.keychain:
             _put(root, f"{home}/Library/Keychains", link=HOME / "Library/Keychains")
         _put(root, f"{home}/.claude/settings.json", "{}\n")
-        _put(root, f"{home}/.gitconfig", "" if SYSTEM == "linux" else GITCONFIG)
+        _put(root, f"{home}/.gitconfig", "" if SYSTEM == "linux" else gitconfig())
+        gh = gh_path() if SYSTEM != "linux" else None
+        if gh and os.path.dirname(gh) not in BASE_PATH.split(":"):  # gh off the instance's PATH: just that one file
+            _put(root, f"{inst.bin.name}/gh", link=Path(gh))
         for rel, text in launch.files:  # beside the Kernel's own files and a kept session's, never over them
             _put(root, f"{home}/{rel}", text, new=True)
         if login:  # links to the program's own login: the instance reaches only these files of its login directory
@@ -1023,6 +1341,38 @@ def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[
     finally:
         os.close(w)
     return {secret.pipe: str(r)}, (r,)
+
+
+def sandbox_problem() -> str:
+    """Why instances cannot be sandboxed on this machine, for `sia doctor`: "" when a program that does nothing runs
+    in the sandbox program (sandbox-exec on macOS, bwrap with its namespaces on Linux)."""
+    try:
+        require_supported_system()
+        if SYSTEM == "linux":
+            require_bwrap()
+            argv = [BWRAP, *bwrap_base(), "--", "/bin/true"]
+        else:
+            argv = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"]
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    except ConfigError as e:
+        return str(e)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"the sandbox program does not run ({type(e).__name__}: {e})"
+    return "" if p.returncode == 0 else f"the sandbox program failed: {' '.join(p.stderr.split())[-200:]}"
+
+
+def python_problem() -> str:
+    """Why the Python running the Kernel cannot run inside the sandbox (orchestration, checks and SIA's own commands
+    run on it there): "" when it can. On macOS its folders must not be ones the sandbox hides (a home folder's
+    pyenv, uv or conda); on Linux python_roots says."""
+    if SYSTEM == "linux":
+        try:
+            python_roots()
+        except ConfigError as e:
+            return str(e)
+        return ""
+    inside = [p for p in {os.path.realpath(x) for x in (sys.prefix, sys.base_prefix, PYTHON)} if hidden(p)]
+    return f"it is installed in {sorted(inside)[0]}, which the sandbox cannot read" if inside else ""
 
 
 def require_supported_system() -> None:

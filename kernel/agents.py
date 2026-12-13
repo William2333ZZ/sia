@@ -376,8 +376,13 @@ def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> 
 
 # ====================================================================== 启动参数和模型（写死在这里）
 
-# Codex 本体。ChatGPT 应用里的 codex-cli/bin/codex 只是一个转到这里的 shell 脚本，内核直接启动本体。
-CODEX_BINARY = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+
+
+def codex_binary() -> Path:
+    """Codex itself (launcher.find; supply.Program.known names the ChatGPT app's copy: its codex-cli/bin/codex is only
+    a shell script that forwards there, so the Kernel starts the binary directly)."""
+    return launcher.program_file("codex")
+
 
 # 动手方与把关方用不同的模型档位（规格 #1 "降低同模型盲点"第 5 条）。
 MODELS = {
@@ -483,8 +488,8 @@ def codex_argv(inst: launcher.Instance, prompt: str, resume_session: str | None 
             "-s", "danger-full-access", "-c", 'approval_policy="never"',
             "-m", codex_model_for(inst.role), "-C", str(inst.write_zone)]
     if resume_session:
-        return [str(CODEX_BINARY), "exec", *opts, "resume", launcher.checked_session_id(resume_session), prompt]
-    return [str(CODEX_BINARY), "exec", *opts, prompt]
+        return [str(codex_binary()), "exec", *opts, "resume", launcher.checked_session_id(resume_session), prompt]
+    return [str(codex_binary()), "exec", *opts, prompt]
 
 
 def codex_logged_in(login_dir: Path) -> bool:
@@ -493,7 +498,7 @@ def codex_logged_in(login_dir: Path) -> bool:
 
 
 def codex_login_command(login_dir: Path) -> str:
-    return f"CODEX_HOME={login_dir} {CODEX_BINARY} login"
+    return f"CODEX_HOME={login_dir} {codex_binary()} login"
 
 
 # ====================================================================== 每家程序的一次启动（launcher.Launch）
@@ -620,6 +625,28 @@ class Adapter(Protocol):
         token caps, ADR-0030), with until when the cap resets by itself."""
 
 
+def install_fix(program: str) -> str:
+    how = supply.program(program).install
+    return (f"Install it ({how}), " if how else "Install it, ") + "or name its file in the Kernel config: " \
+        f'"tools": {{"{program}": "/absolute/path"}}.'
+
+
+def not_installed(program: str) -> Unready | None:
+    """None when the program is on this machine (launcher.find) in a form an instance can run; else that it is not
+    installed, where the Kernel looked and how to tell it where it is, or that the sandbox cannot read the install
+    found (launcher.unreadable_in_sandbox) and to install the native build."""
+    found = launcher.find(program)
+    if not found.path:
+        return Unready(found.missing(), install_fix(program) + " `sia doctor` checks this machine.")
+    if why := launcher.unreadable_in_sandbox(found):
+        how = supply.program(program).install
+        return Unready(why, (f"Install the native build ({how}); the Kernel looks there first. " if how else
+                             f"Install it as one native program, or {launcher.OUTSIDE_HIDDEN}, "
+                             "and name its file in the Kernel config: "
+                             f'"tools": {{"{program}": "/absolute/path"}}. ') + "`sia doctor` checks this machine.")
+    return None
+
+
 class ClaudeCodeAdapter:
     name = "claude-code"
 
@@ -631,7 +658,7 @@ class ClaudeCodeAdapter:
         return claude_outcome(stdout, exit_code)
 
     def unready(self, k) -> Unready | None:
-        return None
+        return not_installed(self.name)
 
     def capped(self, k, run: str) -> Unready | None:
         return None
@@ -679,7 +706,9 @@ class CodexAdapter:
         return dataclasses.replace(codex_outcome(inst, stdout, exit_code), model=model)
 
     def unready(self, k) -> Unready | None:
-        """SIA's own Codex login is stored (ADR-0017)."""
+        """Codex is installed, and SIA's own Codex login is stored (ADR-0017)."""
+        if missing := not_installed(self.name):
+            return missing
         login = k.login_dir("codex")
         if codex_logged_in(login):
             return None
@@ -912,8 +941,9 @@ REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body read for its rese
 # resets_in, reset_after are a time from now; resets_at, reset_at, reset_time are a point in time.
 _WAIT_KEY = re.compile(r"(?:retryafter|retryin|resetsin|resetin|resetafter|(?P<at>resetsat|resetat|resettime))"
                        r"(?P<unit>s|sec|seconds|ms|millis|milliseconds)?")
-_WAIT_ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?"
-                       r"(?:Z|[+-][0-9]{2}:?[0-9]{2})")
+_WAIT_ISO = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})[T ](?P<minute>[0-9]{2}:[0-9]{2})"
+                       r"(?::(?P<second>[0-9]{2})(?:\.(?P<fraction>[0-9]{1,9}))?)?"
+                       r"(?:(?P<utc>Z)|(?P<zone>[+-][0-9]{2}):?(?P<zone_minutes>[0-9]{2}))")
 
 
 def refusal_until(headers: dict, body: bytes, now: float) -> float:
@@ -979,9 +1009,13 @@ def _body_wait(body: bytes, now: float) -> float | None:
 def _field_time(named: re.Match, value, now: float) -> float | None:
     """One named field as a time: an ISO 8601 time with its zone, or a number of seconds (milliseconds when the key
     says so). A point-in-time key without a unit takes a number past 1e11 for epoch milliseconds."""
-    if isinstance(value, str) and _WAIT_ISO.fullmatch(value):
+    if isinstance(value, str) and (iso := _WAIT_ISO.fullmatch(value)):
+        # Written out in the one form Python 3.10's fromisoformat reads (no Z, 3 or 6 digits of fraction).
+        zone = "+00:00" if iso["utc"] else f"{iso['zone']}:{iso['zone_minutes']}"
+        fraction = (iso["fraction"] or "").ljust(6, "0")[:6]
         try:
-            return datetime.fromisoformat(value).timestamp()
+            return datetime.fromisoformat(f"{iso['day']}T{iso['minute']}:{iso['second'] or '00'}.{fraction}{zone}"
+                                          ).timestamp()
         except (ValueError, OverflowError):
             return None
     n = _number(value)

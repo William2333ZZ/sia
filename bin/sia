@@ -1,7 +1,20 @@
 #!/usr/bin/env python3
-"""SIA 命令行。用法：bin/sia --home <SIA 主目录> run|stop|resume|abandon|status ..."""
+"""The SIA command line: bin/sia --home <SIA home> <command> ... (bin/sia --help lists the commands).
+
+Before anything of the Kernel loads, this file checks the Python version and stops with one line when it is too old,
+so it is written to parse on any Python: no f-strings, annotations or non-ASCII text.
+"""
 import sys
-from pathlib import Path
+
+MINIMUM = (3, 10)  # kernel/doctor.py says the same; nothing older runs the Kernel
+
+if sys.version_info < MINIMUM:
+    sys.stderr.write("sia: SIA needs Python %d.%d or newer; %s is Python %d.%d. Run it with a newer python3 "
+                     "(for example Homebrew's: brew install python).\n"
+                     % (MINIMUM + (sys.executable or "this python",) + tuple(sys.version_info[:2])))
+    sys.exit(2)
+
+from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from kernel.cli import main  # noqa: E402

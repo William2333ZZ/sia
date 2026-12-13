@@ -26,6 +26,11 @@ from kernel import agents
 from kernel import launcher as L
 
 LIVE = os.environ.get("SIA_LIVE") == "1"
+
+
+def setUpModule() -> None:
+    from tests.test_isolation import this_machines_network  # the proxy this machine's environment names, if any
+    L.use_network(this_machines_network())
 RESULTS_FILE = Path(__file__).parent / "results" / "live-claude-latest.json"
 RESULTS: list[dict] = []
 CALLS: list[dict] = []

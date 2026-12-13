@@ -854,7 +854,7 @@ class TheRealLists(unittest.TestCase):
 
     def test_every_file_that_can_push_or_merge_on_github_is_frozen(self):
         # GitHub 上没有硬关口（Kernel 手里是管理员登录）：能推、能合并的代码路径都必须在核心清单里。
-        words = ('"push"', "merge_pr", "GH_BIN", "git_remote", "auth git-credential")
+        words = ('"push"', "merge_pr", 'find("gh")', "git_remote", "auth git-credential")
         for f in sorted((REPO / "kernel").glob("*.py")):
             text = f.read_text(encoding="utf-8")
             if any(w in text for w in words):

@@ -878,7 +878,8 @@ class PureParts(unittest.TestCase):
         self.assertIn("没等到", note)
         # stop 本身没成功：标记是先留下的，要明说
         (home / "kernel" / "guard" / "stopped").unlink()
-        fake = types.SimpleNamespace(home=home, kernel_dir=home / "kernel", stop=lambda: (1, "没停成"))
+        fake = types.SimpleNamespace(home=home, kernel_dir=home / "kernel", stop=lambda: (1, "没停成"),
+                                     config=types.SimpleNamespace(read_machine=lambda required=False: ""))
         self.addCleanup(setattr, cli, "Kernel", cli.Kernel)
         cli.Kernel = lambda home_arg: fake
         out = io.StringIO()
