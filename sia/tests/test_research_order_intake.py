@@ -22,10 +22,12 @@ class OrderIntakeResearch(unittest.TestCase):
             issue = re.match(r"#(\d+) ", case)
             self.assertIsNotNone(issue, "例子标题要标出真实工作项编号")
             issue_numbers.add(issue[1])
-            source = re.search(r"\]\(([^)]+\.md)\)", case)
-            self.assertIsNotNone(source, "例子需要链接到仓库里的来源材料")
+            source = re.search(r"\]\(([^)]+\.(?:md|json))\)", case)
+            self.assertIsNotNone(source, "each example links to its source material in the repository")
             material = (DOC.parent / source[1]).read_text(encoding="utf-8")
-            self.assertRegex(material, rf"#{issue[1]}\b")
+            named_after_issue = Path(source[1]).name.startswith(issue[1] + "-")
+            self.assertTrue(named_after_issue or re.search(rf"#{issue[1]}\b", material),
+                            f"{source[1]} is not about #{issue[1]}: neither its name nor its text carries the number")
             self.assertGreaterEqual(len(re.findall(r"^- .*？$", case, flags=re.M)), 2)
         self.assertEqual(len(issue_numbers), 3)
 

@@ -3,7 +3,7 @@
 在这个仓库里写代码、审代码的智能体和人，都按这份规范做。
 
 它故意很短。能用程序把守的规矩不写在这里，写在检查里；这里只留需要判断的。
-为什么这样定，见 [ADR-0013](docs/adr/0013-rules-sink-into-structure-and-checks-prose-last.md)；
+为什么这样定，见 ADR-0013；
 出处见 [docs/research/lauren-tan-engineering-philosophy.md](docs/research/lauren-tan-engineering-philosophy.md)。
 
 ## 规矩往下沉
@@ -52,7 +52,7 @@ python3 -m unittest discover -s sia -t .
 ## SIA 自己的命令
 
 用户敲 `sia <词> ...`，`<词>` 不是内核自带的命令时，内核在沙箱里运行**运行版本**的 `sia/commands.py`
-（约定见 [ADR-0015](docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md)）：
+（约定见 ADR-0015）：
 
 - **命令写在哪**：在 `sia/commands.py` 里写一个函数 `(args, data) -> 退出码`，用 `@command("名字")` 装饰器登记进 `COMMANDS`
   （不要手写改 `COMMANDS`），它往标准输出写的就是用户看到的。内核自带的命令（`sia --help` 里那些）优先，同名的登记了也不会被运行。
@@ -71,6 +71,6 @@ python3 -m unittest discover -s sia -t .
 - `tests/test_boundaries.py`：内核不导入、不在自己的进程里执行 **SIA 可改部分**的代码；内核里能启动进程的文件是一份固定名单；可改部分不导入内核；两边只用 Python 标准库。
 - 沙箱：**把关方**写不了实现区；谁也写不了内核和内核存储；主目录里放行清单之外的内容读不到。
 - 内核：资源上限和叫停；没有变更说明的**候选版本**不替换；**防砖化检查**不通过不替换；全程留记录。
-- 内核在替换之前对**候选版本**做的检查（[ADR-0014](docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md)）：
-  没碰归内核的文件（`kernel/`、`bin/`、`tests/` 和 `docs/adr/0001`–`0015` 等，名单在内核里）；
+- 内核在替换之前对**候选版本**做的检查（ADR-0014）：
+  没碰归内核的文件（`kernel/`、`bin/`、`tests/` 和 ADR-0001 到 ADR-0015 的决策记录等，名单在内核里）；
   `sia/` 不导入内核、只用标准库（与 `tests/test_boundaries.py` 同一份扫描）；上面那条命令通过。
