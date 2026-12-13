@@ -434,14 +434,26 @@ def _only_on(text: str) -> str:
     return ""
 
 
-def pick_tests(base: Path, candidate: Path) -> Picked:
-    """这个候选换上前要跑哪些测试：规矩测试、这次新加或改了的、直接用到了改动的模块的。只读文件，不运行任何代码。"""
+def test_methods(root: Path, name: str) -> dict[str, list[str]] | None:
+    """The test methods a test file (tests.test_x) defines in its own top-level classes, read as pick_tests reads it
+    (no code run, no link followed): {class: [method, ...]}. None when it does not read."""
+    try:
+        tree = ast.parse(_test_text(root, name.replace(".", "/") + ".py"))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    return {n.name: [f.name for f in n.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and f.name.startswith("test")] for n in tree.body if isinstance(n, ast.ClassDef)}
+
+
+def pick_tests(base: Path, candidate: Path, rules: tuple = ALWAYS_TESTS) -> Picked:
+    """这个候选换上前要跑哪些测试：规矩测试、这次新加或改了的、直接用到了改动的模块的。只读文件，不运行任何代码。
+    rules: the rule groups put first. The tests run for the reviewer pass () (kernel_flow): only the related ones."""
     old, new = files(base), files(candidate)
     changed = sorted(r for r in {*old, *new} if old.get(r) != new.get(r) and r.endswith(".py"))
     modules = {_module(r) for r in changed if not r.startswith("tests/test_") and not r.startswith("tests/added/")}
     stems = {Path(r).stem for r in changed if not r.startswith("tests/")} - {"__init__", "__main__"}
     stems |= {m for m in modules if "." not in m}  # guard/__main__.py：tests/test_guard.py
-    why: dict[str, dict[str, str]] = {"suite": {t: WHY_RULES for t in ALWAYS_TESTS}, "boxed": {}}
+    why: dict[str, dict[str, str]] = {"suite": {t: WHY_RULES for t in rules}, "boxed": {}}
     uses: dict[str, dict[str, str]] = {"suite": {}, "boxed": {}}
     fresh, elsewhere = [], []
     for rel in sorted(new):
