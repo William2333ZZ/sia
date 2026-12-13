@@ -799,6 +799,7 @@ def _open_dirs(anchor: Path, parts: tuple[str, ...]) -> int | None:
             try:
                 nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             except FileNotFoundError:
+                os.close(fd)
                 return None
             os.close(fd)
             fd = nxt

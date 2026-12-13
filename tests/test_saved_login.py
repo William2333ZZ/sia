@@ -132,5 +132,16 @@ class LeftByARealInstance(Case):
         self.untouched()
 
 
+class NoDescriptorIsLeftOpen(unittest.TestCase):
+    """A missing directory on the way must not cost the Kernel a descriptor: an instance can delete its .codex at will."""
+
+    def test_a_missing_part_closes_what_was_opened(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            before = len(os.listdir("/dev/fd"))
+            for _ in range(50):
+                self.assertIsNone(launcher._open_dirs(Path(tmp), ("gone", ".codex")))
+            self.assertEqual(len(os.listdir("/dev/fd")), before)
+
+
 if __name__ == "__main__":
     unittest.main()
