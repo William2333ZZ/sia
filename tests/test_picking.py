@@ -737,7 +737,7 @@ class AfterTheRehearsal(Case):
         self.assertEqual([i["title"] for i in issues.values()], ["补一条排序的检查"])
         body = next(iter(issues.values()))["body"]
         self.assertIn("picking Run", body)
-        self.assertIn("来源是内核记的", body)
+        self.assertIn("The Kernel recorded the source", body)
         self.assertIn('"source": "picking"', body, "草稿自报 requester，内核写成 picking 再判、再建单")
 
     def test_needs_kernel_goes_to_the_decision_makers_inbox_verbatim_and_never_becomes_a_work_item(self):
