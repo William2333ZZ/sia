@@ -68,6 +68,11 @@ def what_to_do(k, program: str) -> str:
     return (f"SIA 专用的 Claude 长期登录可能已失效或被撤销：请在终端重新运行一次 `{_sia(k)} claude-login`。\n")
 
 
+def keychain_fix(k) -> str:
+    """What stops instances reading the keychain (and with it the owner's GitHub login): SIA's own Claude login."""
+    return what_to_do(k, "claude-code")
+
+
 def _sia(k) -> str:
     return f"sia --home {k.home}"
 

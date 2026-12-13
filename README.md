@@ -155,12 +155,12 @@ sia serve --until-idle
 ### What it does not protect against
 
 - On macOS the sandbox allows by default and denies listed categories. Other categories, such as hardware devices and shared memory, stay open (issue #31). Agents can reach the internet. On Linux the sandbox has no network; the Kernel forwards model requests from outside it and holds the key.
-- Without `sia claude-login`, macOS agents can read your login keychain, which holds your `gh` token. They then hold your whole GitHub account ([ADR-0010](docs/adr/0010-instances-may-hold-user-credentials-in-first-version.md)).
+- Without `sia claude-login`, macOS agents can read your login keychain, which holds your `gh` token. They then hold your whole GitHub account ([ADR-0010](docs/adr/0010-instances-may-hold-user-credentials-in-first-version.md)). SIA refuses to start Runs in that mode while its repository is public or `github.public` is set.
 - The Kernel merges with your own GitHub login, and SIA sets up no branch protection. A bug in the Kernel's gates has no second line of defense.
 - A Kernel change approver reads a diff and summary that contain text written by the agent under review. An approved bad Kernel runs outside the sandbox as you. The guard catches a Kernel that does not start, not one that misbehaves.
 - One agent call can overshoot the spend cap before the Kernel stops it.
 - A project's check command can run scripts from the project repository. An implementer that edits those scripts edits the check. The reviewer is told to treat that as a change to the check.
-- Anyone who can open an issue in the queue repository can file an Order. The keeper does not check who opened it, and the Kernel posts Run notes on SIA's own queue without checking that it is private. Keep the queue private, or keep `keeper.orders` off.
+- Only the repository's owner and the logins in `github.trusted_authors` count on GitHub. The Kernel drops every issue, comment and pull request anyone else writes, by the author login GitHub reports. It lists each trusted login's issues separately, so other accounts' issues cannot push them out. It withdraws an approval only when that issue itself reads as closed or gone ([ADR-0036](docs/adr/0036-only-trusted-authors-count.md)). This does not stop an agent from reading a stranger's public text over the network and copying it into a follow-up. SIA's own queue may be public only with `"github": {"public": true}`; a project's queue must be private. Before you make the queue public, limit interactions to collaborators and turn Actions off (ADR-0036, "Settings at flip time").
 - A sandbox escape is out of scope ([ADR-0006](docs/adr/0006-kernel-isolation-by-os-sandbox.md)).
 
 ## Onboard your own project

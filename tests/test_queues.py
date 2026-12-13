@@ -301,7 +301,7 @@ class ProjectsInTrouble(Case):
 
     def test_real_github_says_where_a_blocker_is(self):
         gh = github_channel.GhGitHub("me/front", gh="/usr/bin/true", tell_elsewhere=True)
-        raw = {"number": 3, "title": "t", "body": "b", "state": "OPEN"}
+        raw = {"number": 3, "title": "t", "body": "b", "state": "OPEN", "author": {"login": "me"}}  # untrusted: None
 
         def blocked(*nodes) -> list:
             return gh._issue({**raw, "blockedBy": {"nodes": list(nodes)}}).get("blocked_elsewhere", [])

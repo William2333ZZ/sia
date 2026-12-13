@@ -11,6 +11,8 @@
 Also here: inside the Kernel, a Run's record has one owner, kernel/runs.py (RunRecordOwner).
 And the Kernel's layers: which module may import which (KernelLayers), and kernel imports at the top of the file
 unless one would close a cycle (KernelImports). And only the supplier modules name a supplier program (SupplierNames).
+And GitHub data comes in only through kernel/github_channel.py, which drops what untrusted accounts wrote
+(GitHubThroughTheChannel, ADR-0036).
 
 只扫描源码，不运行任何东西。每条检查失败时的提示都写明该怎么改。
 扫描逻辑在 kernel/boundaries.py：替换之前，内核用同一份逻辑检查候选版本（任务单 #26）。
@@ -615,6 +617,76 @@ class SupplierNames(unittest.TestCase):
         # A count that is now too high is not a failure: a Kernel Line Run that removes a leak cannot edit this
         # file (tests/ is pinned), so failing here would block the very change we want. Lower counts by hand.
         self.assertEqual(sorted(f for f in SUPPLIER_MODULES if f not in found), [], "\nGone: drop from SUPPLIER_MODULES.")
+
+
+# Every method of GhGitHub that reads GitHub, with the gh commands it runs ("?" is an argument that is not a literal).
+# tests/test_trusted_authors.py (RealChannel) calls each one with untrusted content in every answer.
+GH_READS = {
+    "visibility": {("repo", "view")}, "labels": {("label", "list")}, "get_issue": {("issue", "view")},
+    "list_issues": {("issue", "list")}, "read_file": {("api", "?")}, "find_pr": {("pr", "list")},
+    "get_pr": {("pr", "view")},
+}
+GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("label", "create"),
+             ("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "merge"), ("pr", "close")}
+
+
+class GitHubThroughTheChannel(unittest.TestCase):
+    """GitHub data enters the Kernel only through kernel/github_channel.py, which drops what untrusted accounts wrote
+    (ADR-0036).
+
+    These scans catch honest mistakes: a new `gh` call or GitHub API URL written in the plain way, outside the channel.
+    They are not proof against code written to slip past them (a name built from pieces, a call through a variable);
+    the core review of every Kernel change is what stands in the way of that."""
+
+    def test_no_kernel_file_but_the_channel_runs_gh_or_calls_githubs_api(self):
+        found = []
+        scripts = sorted(p for p in (REPO / "bin").iterdir() if p.is_file())  # Python scripts without the .py
+        for p in [*boundaries.sources(KERNEL, skip=(VENDOR,)), *boundaries.sources(REPO / "guard"), *scripts]:
+            rel = p.relative_to(REPO).as_posix()
+            if rel == "kernel/github_channel.py":
+                continue
+            for node in ast.walk(parse(p)):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and (
+                        "api.github.com" in node.value or "graphql" in node.value.lower()):
+                    found.append(f"{rel}:{node.lineno} names GitHub's API")
+                elif isinstance(node, (ast.List, ast.Tuple)) and node.elts and isinstance(node.elts[0], ast.Constant) \
+                        and node.elts[0].value == "gh":
+                    found.append(f"{rel}:{node.lineno} builds a gh command")
+                elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant) \
+                        and node.args[0].value == "gh" and rel != "kernel/launcher.py":
+                    found.append(f"{rel}:{node.lineno} looks for gh")
+                elif isinstance(node, (ast.Name, ast.Attribute)) and (getattr(node, "id", None) or
+                                                                       getattr(node, "attr", None)) == "GH_BIN" \
+                        and rel != "kernel/launcher.py":
+                    found.append(f"{rel}:{node.lineno} uses GH_BIN")
+        self.assertEqual(found, [], "\nOnly kernel/github_channel.py reads GitHub: it drops what untrusted accounts "
+                                    "wrote (ADR-0036). Add the read there instead.")
+
+    def test_every_gh_read_in_the_channel_is_pinned_and_swept(self):
+        tree = parse(KERNEL / "github_channel.py")
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "GhGitHub")
+        reads: dict[str, set] = {}
+        for fn in (n for n in cls.body if isinstance(n, ast.FunctionDef)):
+            lists = {t.id: n.value.elts for n in ast.walk(fn) if isinstance(n, ast.Assign) and isinstance(n.value, ast.List)
+                     for t in n.targets if isinstance(t, ast.Name)}  # args = ["issue", "create", ...]; _run(*args)
+            for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
+                if not (isinstance(call.func, ast.Attribute) and call.func.attr == "_run" and fn.name != "_run"):
+                    continue
+                args = call.args
+                if args and isinstance(args[0], ast.Starred) and isinstance(args[0].value, ast.Name):
+                    args = lists.get(args[0].value.id, args)
+                words = tuple(a.value if isinstance(a, ast.Constant) else "?" for a in args[:2])
+                if "--comments" in [a.value for a in args if isinstance(a, ast.Constant)]:
+                    reads.setdefault(fn.name, set()).add(("--comments",))
+                if words not in GH_WRITES:
+                    reads.setdefault(fn.name, set()).add(words)
+        self.assertEqual(reads, GH_READS, "\nA gh read in GhGitHub changed. Pass what it returns through trusted_view "
+                                          "(issues, comments) or trusts (pull requests), call it in tests/"
+                                          "test_trusted_authors.py RealChannel.test_nothing_an_untrusted_account_wrote_"
+                                          "comes_out_of_any_read, then pin it in GH_READS (ADR-0036).")
+        fields = next(n.value.value for n in cls.body if isinstance(n, ast.Assign)
+                      and [t.id for t in n.targets if isinstance(t, ast.Name)] == ["FIELDS"])
+        self.assertIn("author", fields.split(","), "without the author every issue is untrusted")
 
 
 if __name__ == "__main__":

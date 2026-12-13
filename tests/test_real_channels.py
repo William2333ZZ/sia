@@ -369,14 +369,15 @@ elif args[:2] == ["issue", "view"]:
         sys.exit(1)
     print(json.dumps({"number": int(args[2]), "title": "t", "body": "b", "state": "OPEN",
                       "labels": [{"name": "needs-triage"}], "blockedBy": {"nodes": [{"number": 7}]},
-                      "comments": [{"body": "c1"}]}))
+                      "author": {"login": "o"}, "comments": [{"body": "c1", "author": {"login": "O"}}]}))
 elif args[:2] == ["issue", "list"] and "all" in args:
     print(json.dumps([{"number": 3, "title": "t", "body": "b", "state": "CLOSED", "labels": [],
-                       "blockedBy": {"nodes": []}, "author": {"login": "owner"},
-                       "comments": [{"body": "c1", "author": {"login": "someone"}}, {"body": "c2", "author": None}]}]))
+                       "blockedBy": {"nodes": []}, "author": {"login": "o"},
+                       "comments": [{"body": "c0", "author": {"login": "o"}}, {"body": "c1", "author": {"login": "someone"}},
+                                    {"body": "c2", "author": None}]}]))
 elif args[:2] == ["issue", "list"]:
     print(json.dumps([{"number": 3, "title": "t", "body": "b", "state": "OPEN", "labels": [],
-                       "blockedBy": {"nodes": []}, "comments": []}]))
+                       "blockedBy": {"nodes": []}, "author": {"login": "o"}, "comments": []}]))
 elif args[:1] == ["api"] and "/contents/NOPE.md" in args[1]:
     sys.stderr.write("gh: Not Found (HTTP 404)")
     sys.exit(1)
@@ -416,8 +417,8 @@ class GhChannelWithFakeGh(unittest.TestCase):
         issue = self.gh.get_issue(5)
         self.assertEqual(issue, {"number": 5, "title": "t", "body": "b", "labels": ["needs-triage"],
                                  "state": "open", "blocked_by": [7], "comments": ["c1"],
-                                 "closed_at": None, "state_reason": None, "author": None,
-                                 "comment_authors": [None]})
+                                 "closed_at": None, "state_reason": None, "author": "o",
+                                 "comment_authors": ["O"]})
         self.assertIsNone(self.gh.get_issue(404))
         self.assertEqual([i["number"] for i in self.gh.list_issues()], [3])
         self.gh.edit_body(5, "新正文")
@@ -441,17 +442,18 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.assertEqual([c["stdin"] for c in calls if c["args"][:2] == ["issue", "comment"]], ["评论", "收尾"])
 
     def test_who_wrote_each_issue_and_comment_and_a_file_on_a_branch(self):
-        """The goal repository (ADR-0024): closed issues too, who wrote what, and GOAL.md on main."""
+        """The goal repository (ADR-0024): closed issues too, who wrote what, and GOAL.md on main.
+        Only the owner's comments come through (ADR-0036): not someone else's, not one with no author."""
         [issue] = self.gh.list_issues(state="all")
-        self.assertEqual((issue["state"], issue["author"]), ("closed", "owner"))
-        self.assertEqual(list(zip(issue["comments"], issue["comment_authors"])), [("c1", "someone"), ("c2", None)])
+        self.assertEqual((issue["state"], issue["author"]), ("closed", "o"))
+        self.assertEqual(list(zip(issue["comments"], issue["comment_authors"])), [("c0", "o")])
         self.assertEqual(self.gh.read_file("GOAL.md", "main"), "# goal")
         self.assertIsNone(self.gh.read_file("NOPE.md", "main"))
         with self.assertRaises(ValueError):
             self.gh.list_issues(state="closed; rm -rf /")
         calls = self.log()
-        self.assertIn(["issue", "list", "--state", "all", "-L", "1000", "--json", GhGitHub.FIELDS, "-R", "o/r"],
-                      [c["args"] for c in calls])
+        self.assertIn(["issue", "list", "--state", "all", "--author=o", "-L", "1000", "--json", GhGitHub.FIELDS,
+                       "-R", "o/r"], [c["args"] for c in calls])  # only the owner's issues are asked for (ADR-0036)
         self.assertIn(["api", "repos/o/r/contents/GOAL.md?ref=main", "-H", "Accept: application/vnd.github.raw"],
                       [c["args"] for c in calls])  # gh api takes the repository in the path, not -R
 
