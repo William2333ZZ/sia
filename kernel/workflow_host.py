@@ -1,26 +1,32 @@
-"""编排方案的底线（受保护的内核，任务单 #14）：编排方案要用、但 SIA 自己不能掌握的那些事。
+"""The Workflow's bottom lines (protected Kernel, locked Order #14): what the Workflow needs but SIA must not control.
 
-编排方案（sia/workflow.py，SIA 可改部分）只决定"下一步让谁用哪个技能做什么"；凡是要守住
-不变量的事都在这里，由内核执行：
+The Workflow (sia/workflow.py, SIA's own part) only decides "who does what next, with which skill". Everything that
+holds an invariant is here, and the Kernel carries it out:
 
-- 提问通道：实例把问题写到自己区域里的约定位置 `.sia/question.md` 后结束本轮；内核把问题
-  经决定方通道（kernel/decision.py）转给决定方，再用 `--resume <会话>` 把回答交回同一会话。
-  决定方还没答复时（真实决定方），尝试停在"等决定方"，答复后续做；要决定方批准的内核操作同理，
-  续做时内核把那一步原样重做，之前已经做过的部分（例如已建的 issue）不重复做。
-- 锁定：决定方批准的工作项、规格、任务单都在内核存储里留一份锁定内容；动手方开工前，内核
-  核对 GitHub 上的内容和锁定内容一致，不一致就不开工。锁定后要改，必须附理由并经决定方
-  重新批准。第一级闸门期间，标成 ready-for-agent 必须经决定方批准。
-- 审查副本：把关方的 code-review 在内核准备的副本上进行。副本只有两个提交——"基线"和
-  "任务单 #N"，作者和时间固定；不带动手方的 .sia/（计划、笔记、结论）、提交说明和 PR 描述，
-  也不带尝试序号。
-- 持续运行：决定方批准的工作，按依赖关系一项接一项做；没有可做的就停下、报告、等待。
-- 对 GitHub 的操作全部经 kernel/github_channel.py。
+- Question channel: an instance writes its question to the agreed place in its own area, `.sia/question.md`, and
+  ends its turn. The Kernel passes the question to the decision maker through the decision channel
+  (kernel/decision.py), then hands the answer back to the same session with `--resume <session>`.
+  While the decision maker has not answered (a real decision maker), the Run stops at "waiting for the decision
+  maker" and resumes after the answer. A Kernel operation that needs the decision maker's approval works the same
+  way: on resume the Kernel redoes that step as it was, and parts already done (for example an issue already made)
+  are not done twice.
+- Lock: Orders, specs and locked Orders the decision maker approved keep a locked copy in the Kernel's storage.
+  Before the implementer starts, the Kernel checks that the content on GitHub matches the locked copy, and does not
+  start when it does not. A change after the lock needs a reason and the decision maker's approval again. During
+  the first gate, labelling ready-for-agent needs the decision maker's approval.
+- Review copy: the reviewer's code-review runs on a copy the Kernel prepares. The copy has only two commits,
+  "baseline" and "locked Order #N", with fixed author and time. It leaves out the implementer's .sia/ (plans, notes,
+  verdicts), commit messages and PR descriptions, and the Run number.
+- Serving: the work the decision maker approved is done one Order after another, by dependency; when nothing can be
+  done it stops, reports and waits.
+- Every GitHub operation goes through kernel/github_channel.py.
 
-编排协议在任务单 #12 的基础上扩充（内核校验每一个字段，编排方案的输出一律不可信）：
-  输入  {"mode": "work", "request", "item": 工作项或 null, "history": [...]}
-  输出  {"next": {"role", "prompt", "step"}} | {"kernel": {"op", "step", ...}} | {"done": {"ok", "summary"}}
-history 里每一项：智能体调用 {"step", "role", "ok", "output", "result"(.sia/result.json), "question"?, "answer"?}；
-内核操作 {"step", "kernel": op, "ok", "data", "output"}。
+The orchestration protocol extends locked Order #12 (the Kernel checks every field; the Workflow's output is never
+trusted):
+  input   {"mode": "work", "request", "item": an Order or null, "history": [...]}
+  output  {"next": {"role", "prompt", "step"}} | {"kernel": {"op", "step", ...}} | {"done": {"ok", "summary"}}
+Each history entry: an agent call {"step", "role", "ok", "output", "result"(.sia/result.json), "question"?,
+"answer"?}; a Kernel operation {"step", "kernel": op, "ok", "data", "output"}.
 """
 
 from __future__ import annotations
@@ -38,13 +44,14 @@ from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief
 
 
-QUESTION_FILE = "question.md"  # 都在实例区域的 .sia/ 里
+QUESTION_FILE = "question.md"  # both in the instance area's .sia/
 RESULT_FILE = "result.json"
 
 MAX_TEXT = 200_000
 
-# ADR-0008 的分工表：斜杠命令启动的技能只能交给这一方。放在内核里，SIA 改不了：
-# 否则 SIA 可以让动手方自己启动 code-review，审查就成了自审。
+# ADR-0008's division of work: a skill started by a slash command goes only to this side. It lives in the Kernel, so
+# SIA cannot change it: otherwise SIA could have the implementer start code-review itself, and review would be
+# self-review.
 SKILL_PREFIX = "/mattpocock-skills:"
 SKILL_ROLES = {
     "grill-with-docs": "implementer", "to-spec": "implementer", "to-tickets": "implementer",
@@ -54,18 +61,19 @@ SKILL_ROLES = {
 
 
 def skill_of(prompt: str) -> str:
-    """提示词开头的斜杠命令启动的技能名；不是斜杠命令就是空串。"""
+    """The name of the skill the slash command at the start of the prompt starts; an empty string when it is not a
+    slash command."""
     if not prompt.startswith(SKILL_PREFIX):
         return ""
     rest = prompt[len(SKILL_PREFIX):].split(None, 1)
     return rest[0] if rest else ""
 
 
-# ====================================================================== 配置与通道
+# ====================================================================== Config and channels
 
 
 def channel(k) -> github_channel.GitHubChannel:
-    """SIA 仓库的通道。内核里一律经 desks 拿（ADR-0027）。"""
+    """The SIA repository's channel. Inside the Kernel it is always taken through desks (ADR-0027)."""
     return github_channel.from_config(k.config.raw(), k.kernel_dir)
 
 
@@ -73,18 +81,19 @@ def decision_maker(k) -> decision.DecisionMaker:
     raw = k.config.raw()
     dm = decision.from_config(raw, k.kernel_dir)
     spec = raw.get("decision_maker") or {}
-    from kernel import projects, triage  # 分诊 Agent（ADR-0022）
+    from kernel import projects, triage  # triage agent (ADR-0022)
     if isinstance(dm, decision.CommandLineDecisionMaker) and triage.active(spec):
         return triage.TriageDecisionMaker(k.kernel_dir, spec, lambda a, kind, matter: calls.run_triage(k, a, kind, matter),
                                            lambda name: projects.goal_of(k, name))
     return dm
 
 
-# ====================================================================== 编排方案的输入
+# ====================================================================== The Workflow's input
 
 REPO = Path(__file__).resolve().parent.parent
-# 种子的 SIA 可改部分。版本库还是空的时候，内核把它存成第 1 版（kernel/version_flow.py）；
-# 之后编排方案一律从版本库里的当前运行版本（防砖化检查时是候选版本）运行。
+# SIA's own part from the seed. While the version store is empty, the Kernel saves it as version 1
+# (kernel/version_flow.py); after that the Workflow always runs from the current version in the version store (the
+# candidate during the self-change check).
 DEFAULT_SIA_CODE_DIR = REPO / "sia"
 
 ORCHESTRATOR_TIMEOUT_SECONDS = 60
@@ -95,16 +104,16 @@ def orchestrator_input(a: dict) -> dict:
     history = [{key: desks.untag(a, v) if key == "data" else v for key, v in h.items() if key not in ("state_dir",)}
                for h in c["history"]]
     request, item = c["request"], desks.order_of(c)
-    if item and c.get("order"):  # 编排方案看到的和 SIA 的工作项一个样子
+    if item and c.get("order"):  # the Workflow sees an Order shaped like SIA's own
         item = {key: v for key, v in item.items() if key not in ("desk", "repo")}
     note = a.get("merge_note") if a.get("phase", "work") == "work" else None
-    if note:  # 合并冲突交回动手方（ADR-0016）：约定的字段不变，只在需求文字后面写明要解决什么
+    if note:  # a merge conflict sent back (ADR-0016): same fields; the request text says what to resolve
         request = f"{request}\n\n{note}"
         item = {**item, "body": f"{item['body']}\n\n{note}"} if item else None
     from kernel import project_flow
     out = {"mode": "work", "request": request, "item": item, "history": history}
     project = project_flow.orchestrator_field(None, a)
-    if project is not None:  # 外部项目的 Run 才有这个键（形状见 ADR-0025 第 2 节）
+    if project is not None:  # only an outside project's Run has this key (shape in ADR-0025 section 2)
         out["project"] = project
         if line := line_packages.line_field(a):
             out["line"] = line
@@ -112,15 +121,15 @@ def orchestrator_input(a: dict) -> dict:
 
 
 def sanitize_next(a: dict, nxt: dict) -> dict:
-    """编排方案给的下一步只取这几个字段。"continue": true 表示接着这一方最近的会话做（例如把下一个
-    技能的斜杠命令送进同一会话）；接哪个会话、用哪个状态目录由内核从自己的记录里找，编排方案
-    给不了路径。"""
+    """Only these fields of the Workflow's next step are taken. "continue": true means go on in this side's latest
+    session (for example to send the next skill's slash command into the same session); which session and which
+    state folder come from the Kernel's own records, and the Workflow cannot give a path."""
     c = runs.ctx(a)
     step = nxt.get("step")
     out = {"role": nxt["role"], "prompt": nxt["prompt"], "step": step if isinstance(step, str) else ""}
     station = nxt.get("station")
     if "line" in a and isinstance(station, str) and line_packages.NAME_RE.fullmatch(station):
-        out["station"] = station  # 只用来记：这一步是 Line 的哪一站
+        out["station"] = station  # only recorded: which Station of the Line this step is
     if nxt.get("continue") is True:
         for h in reversed(c["history"]):
             if h.get("role") == nxt["role"] and h.get("session") and h.get("state_dir"):
@@ -133,12 +142,12 @@ def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
     """The orchestrator's next step for this Run, run in the sandbox from the code it is on: (step, "") or
     (None, why not): "stopped", "time_limit", or what went wrong."""
     from kernel import picking
-    if a.get("kind") == picking.KIND:  # 选活 Run 的下一步由内核定，不问编排方案（ADR-0024）
+    if a.get("kind") == picking.KIND:  # the Kernel decides a picking Run's next step, without the Workflow (ADR-0024)
         return picking.next_step(k, a)
     inst = calls.new_instance(k, a, launcher.ORCHESTRATOR)
     code_root = inst.state_dir / "code"
     src = Path(runs.ctx(a).get("code_dir") or cfg.sia_code_dir or DEFAULT_SIA_CODE_DIR)
-    if src.is_dir():  # 候选版本可能把自己的代码删光了：那就给空目录，让它照常失败
+    if src.is_dir():  # a candidate may have deleted all its own code: give it an empty folder and let it fail as usual
         shutil.copytree(src, code_root / "sia", ignore=shutil.ignore_patterns("__pycache__"))
     else:
         (code_root / "sia").mkdir(parents=True)
@@ -151,11 +160,11 @@ def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
     if kind in ("stopped", "time_limit"):
         return None, kind
     if kind == "timeout":
-        return None, f"编排方案 {ORCHESTRATOR_TIMEOUT_SECONDS} 秒内没有给出下一步。"
+        return None, f"The Workflow gave no next step within {ORCHESTRATOR_TIMEOUT_SECONDS} seconds."
     try:
         step = json.loads(stdout.strip().splitlines()[-1])
     except (IndexError, json.JSONDecodeError):
-        return None, f"编排方案没有给出能看懂的下一步（退出码 {code}）。"
+        return None, f"The Workflow gave no next step that could be read (exit code {code})."
     if why := line_packages.line_not_echoed(a, step):
         return None, why
     nxt = step.get("next") if isinstance(step, dict) else None
@@ -165,18 +174,19 @@ def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
         return step, ""
     if isinstance(step, dict) and isinstance(step.get("kernel"), dict):
         return {"kernel": step["kernel"]}, ""
-    return None, "编排方案给出的下一步格式不对，或者指定了不存在的角色。"
+    return None, "The Workflow's next step is in the wrong form, or names a role that does not exist."
 
 
-# ====================================================================== 智能体调用前后
+# ====================================================================== Before and after an agent call
 
 
 def check_before_call(k, a: dict, nxt: dict) -> str:
     c = runs.ctx(a)
     skill = skill_of(nxt["prompt"])
     if skill and SKILL_ROLES.get(skill) != nxt["role"]:
-        return (f"编排方案要让{'动手方' if nxt['role'] == 'implementer' else '把关方'}启动技能 {skill}，"
-                "这不符合分工表（ADR-0008）；内核没有启动，这一项按失败收尾。")
+        return (f"The Workflow asked the {'implementer' if nxt['role'] == 'implementer' else 'reviewer'} to start "
+                f"skill {skill}, which breaks the division of work (ADR-0008). The Kernel did not start it; this "
+                "Order ends as failed.")
     if nxt["role"] != "implementer" or not desks.order_of(c):
         return ""
     return desks.lock_problem(desks.of_run(k, a), desks.order_of(c)["number"])
@@ -188,11 +198,13 @@ def _zone(a: dict, role: str) -> Path:
 
 
 def _take(zone: Path, name: str) -> str | None:
-    """读出并删掉区域里 .sia/<name> 这个约定位置的文件（智能体可能想借内核之手读别处的文件）。
+    """Read and delete the file at the agreed place .sia/<name> in the area (an agent may try to use the Kernel to
+    read a file elsewhere).
 
-    即使智能体留下了逃出进程组的后台进程、在内核读的同时调包，也不会得逞：先以不跟随符号链接
-    的方式打开 .sia 目录本身，之后的打开和删除都相对这个已打开的目录进行；文件以非阻塞方式
-    打开（管道不会卡住内核），打开后再核对确实是普通文件。"""
+    Even an agent that left a background process outside its process group, swapping the file while the Kernel
+    reads, cannot win: the .sia folder itself is opened without following symlinks, and every later open and delete
+    is relative to that open folder. The file is opened non-blocking (a pipe cannot hang the Kernel), and after
+    opening it is checked to be a regular file."""
     flags = os.O_RDONLY | os.O_NOFOLLOW
     try:
         dfd = os.open(zone / ".sia", flags | os.O_DIRECTORY)
@@ -218,16 +230,17 @@ def _take(zone: Path, name: str) -> str | None:
 
 
 def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path) -> dict:
-    """读出智能体的结构化结论和问题；有问题就经决定方通道拿到回答。返回要并进 history 的字段。"""
+    """Read the agent's structured verdict and question; for a question, get the answer through the decision
+    channel. Returns the fields to merge into history."""
     c = runs.ctx(a)
     zone = _zone(a, role)
     if not launcher.SESSION_ID.fullmatch(session or ""):
-        session = ""  # 会话号要进命令行和文件名，格式不对就当没有（这一方下次只能开新会话）
+        session = ""  # it goes into a command line and a file name: a wrong form counts as none (a new session next)
     extra: dict = {"session": session, "state_dir": str(state_dir)}
     raw = _take(zone, RESULT_FILE)
     try:
         result = json.loads(raw) if raw else None
-    except (ValueError, RecursionError):  # 写坏的或嵌套极深的 JSON 都当没写
+    except (ValueError, RecursionError):  # broken or very deeply nested JSON counts as not written
         result = None
     extra["result"] = result if isinstance(result, dict) else None
     question = _take(zone, QUESTION_FILE)
@@ -235,14 +248,16 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
         return extra
     extra["question"] = question.strip()
     k.record.event("question_asked", a["id"], role=role, session=session, question=brief(question, 500))
-    return extra  # 回答由 pending_resume 去取（决定方可能要过一阵才答）
+    return extra  # pending_resume fetches the answer (the decision maker may answer only later)
 
 
 def key(a: dict, what: str, at: int | None = None) -> str:
-    """一项问题或批准请求的编号：续做时同一处得到同一个编号，决定方的答复才能对上。
-    at 是这一项在历史里的位置，默认是下一步（内核操作还没并进历史）。"""
+    """The id of one question or approval request: on resume the same place gets the same id, so the decision
+    maker's answer matches it. at is the entry's place in the history; by default the next step (a Kernel
+    operation not yet merged into the history)."""
     at = len(runs.ctx(a)["history"]) if at is None else at
-    # 合到新的运行版本上之后历史从头记（kernel/version_flow.py），编号带上第几轮，免得对上前一轮的答复。
+    # After a merge onto a new current version the history starts over (kernel/version_flow.py); the id carries the
+    # round, so it does not match the previous round's answer.
     again = a.get("merge_rounds", 0) + a.get("overwrite_rounds", 0) + a.get("rebases", 0)
     return f"{a['id']}:{a.get('phase', 'work')}{f'#{again}' if again else ''}:{at}:{what}"
 
@@ -252,9 +267,11 @@ CHECK_ANSWER = ("这是 SIA 自己的防砖化检查，不会转给决定方。�
 
 
 def pending_resume(k, a: dict) -> dict | None:
-    """不问编排方案、由内核直接决定的下一步：
-    - 上一步等决定方批准的内核操作：原样重做（{"kernel": op}）；
-    - 上一步是提问：取决定方的回答（还没答复就抛 decision.Waiting），交回同一会话。"""
+    """The next step the Kernel decides itself, without asking the Workflow:
+    - the last step was a Kernel operation waiting for the decision maker's approval: redo it as it was
+      ({"kernel": op});
+    - the last step was a question: fetch the decision maker's answer (raise decision.Waiting while there is
+      none) and hand it back to the same session."""
     c = runs.ctx(a)
     if c.get("pending_op"):
         return {"kernel": desks.untag(a, c["pending_op"])}
@@ -267,7 +284,8 @@ def pending_resume(k, a: dict) -> dict | None:
         try:
             answer = CHECK_ANSWER if a.get("phase") == "check" else _ask(k, a, last["question"])
         except ConfigError as e:
-            last.update(ok=False, output=f"实例提了问题，但问题转不出去：{e}", resumed=True)
+            last.update(ok=False, output=f"The instance asked a question, but the question could not be passed on: {e}",
+                        resumed=True)
             return None
         last["answer"] = answer
         k.record.event("question_answered", a["id"], role=last["role"], session=last.get("session"),
@@ -275,24 +293,25 @@ def pending_resume(k, a: dict) -> dict | None:
         item = desks.order_of(c)
         if item and a.get("phase", "work") == "work":
             trace(k, a, item["number"], key(a, "question", len(c["history"]) - 1),
-                   f"实例的提问：{brief(last['question'], 150)}", None, answer)
-        if a.get("phase", "work") == "work":  # 记在 Run 上：之后给两方的材料里都附上（交回重做也不丢）
+                   f"the instance's question: {brief(last['question'], 150)}", None, answer)
+        if a.get("phase", "work") == "work":  # kept on the Run: both sides' later material carries it, even after a send-back
             a.setdefault("answers", []).append({"role": last["role"], "question": last["question"],
                                                 "answer": answer})
     last["resumed"] = True
     step = {"role": last["role"], "step": last.get("step", ""), "_skill": last.get("skill", ""),
             "prompt": f"{calls.ANSWER_PREFIX}{last['answer']}\n请在同一会话里接着刚才的工作做下去。",
             **({"station": last["station"]} if "station" in last else {})}
-    if last.get("session"):  # 会话号格式不对时（after_call 已清空）只能开新会话把回答交过去
+    if last.get("session"):  # a session id of the wrong form (after_call cleared it): only a new session takes the answer
         step["_resume"] = {"session": last["session"], "state_dir": last["state_dir"]}
     return step
 
 
 def _ask(k, a: dict, question: str) -> str:
-    """把实例的问题转给决定方；编号按提问那一步（历史里最后一项）的位置算。"""
+    """Pass the instance's question to the decision maker; the id goes by the place of the asking step (the last
+    entry in the history)."""
     c = runs.ctx(a)
     item, desk = desks.order_of(c), desks.of_run(k, a)
-    context = f"工作项 {desk.show(item['number'])}" if item else brief(c["request"], 200)
+    context = f"Order {desk.show(item['number'])}" if item else brief(c["request"], 200)
     role = c["history"][-1].get("role", "")
     from kernel import triage
     landscape, _ = triage_landscape(desk, a["id"], item["number"] if item else None)
@@ -315,7 +334,7 @@ RUN_STATE_PLAIN = {"landed": "已换上", "failed": "失败", "abandoned": "被�
 
 
 def run_state(o: dict | None) -> str:
-    """一次 Run 的状态，给分诊 Agent 看的四种：已换上 / 失败 / 被放弃 / 进行中。"""
+    """A Run's state, in the four kinds the triage agent sees: landed / failed / abandoned / in progress."""
     if o is None:
         return "（内核这里没有这次 Run 的记录）"
     if runs.is_failed(o) or runs.is_abandoned(o):
@@ -324,9 +343,10 @@ def run_state(o: dict | None) -> str:
 
 
 def triage_landscape(desk: desks.Desk, source: str | None, exclude: int | None = None) -> tuple[str, dict[int, str]]:
-    """给分诊 Agent 的材料（它在沙箱里读不到 GitHub，一律由内核递进去，ADR-0022）：
-    进行中的 Run 和它们做的工作项、当前未关闭的工作项（编号、标题、状态）、同一来源 Run 此前提过的后续单。
-    返回（文字, {编号: 状态}）。"""
+    """Material for the triage agent (in its sandbox it cannot read GitHub, so the Kernel hands everything in,
+    ADR-0022): Runs in progress and the Orders they work on, the Orders not closed yet (number, title, state), and the
+    follow-up Orders the same source Run filed before.
+    Returns (text, {number: state})."""
     k = desk.k
     running = _runs_in_progress(k)
     try:
@@ -357,20 +377,22 @@ def triage_landscape(desk: desks.Desk, source: str | None, exclude: int | None =
 
 
 def _runs_in_progress(k) -> str:
-    """进行中的 Run（还没结束的）各在做哪张工作项：分诊 Agent 说它看不到这份清单。只取内核自己的记录。"""
+    """Which Order each Run in progress (not ended yet) works on: the triage agent said it cannot see this list.
+    Only the Kernel's own records."""
     lines = ["进行中的 Run（还没结束的，内核记录）："]
     for o in [o for o in k.runs.all() if runs.unfinished(o)][:40]:
         item = desks.order_of(o)
         what = (f"做工作项 {desks.show(o)}「{brief(item.get('title', ''), 80)}」" if item
                 else "自己选活" if o.get("kind") == "picking" else f"需求「{brief(o.get('request', ''), 80)}」")
-        where = f"，项目 {o['project']['name']}" if o.get("project") else ""  # 没有项目时和原来一字不差
+        where = f"，项目 {o['project']['name']}" if o.get("project") else ""  # without a project, word for word as before
         lines.append(f"- 第 {o['number']} 次 Run（{o['id']}{where}）：{what}，{STATUS_PLAIN.get(o['status'], o['status'])}")
     return "\n".join(lines if len(lines) > 1 else lines + ["- （没有）"])
 
 
 def _sources_text(desk: desks.Desk, n: int) -> str:
-    """被问的那张单的来源 Run 和前提（blocked_by）各自的状态。真实提问里常见"前提没换上、这张单被提前派了"，
-    没有这一项分诊 Agent 答不出（docs/research/triage-bench-questions.md）。"""
+    """The states of the asked Order's source Run and of its prerequisites (blocked_by). Real questions often come
+    from "a prerequisite was not swapped in, and this Order was dispatched too early"; without this the triage agent
+    cannot answer (docs/research/triage-bench-questions.md)."""
     k = desk.k
     runs = k.runs.all()
     by_id = {o["id"]: o for o in runs}
@@ -404,32 +426,36 @@ KERNEL_DIR_WORD = re.compile(r"(?<![\w./-])(?:kernel|bin|tests)/(?![\w.-])")
 
 
 def kernel_reach(text: str) -> str:
-    """#379：正文（验收条件）要求改受保护路径、或要读内核源码、在真实入口下确认的，大白话说出来；没有返回空串。
-    SIA 的实例改不了也读不到这些，这种单做下去多半白费一个 Run。只提醒决定方，不自动改。"""
+    """#379: say in plain words when the body (acceptance items) asks to change protected paths, to read the Kernel's
+    source, or to confirm under the real entry point; an empty string when not.
+    SIA's instances can neither change nor read these, so such an Order mostly wastes a Run. It only reminds the
+    decision maker and changes nothing by itself."""
     parts = []
     paths = kernel_paths(text) + [m for m in KERNEL_DIR_WORD.findall(text or "")]
     if paths:
-        parts.append(f"正文要求改受保护的路径（{'、'.join(dict.fromkeys(paths[:8]))}）")
+        parts.append(f"the body asks to change protected paths ({', '.join(dict.fromkeys(paths[:8]))})")
     words = list(dict.fromkeys(REACH_WORDS.findall(text or "")))
     if words:
-        parts.append(f"正文要求读内核源码或在真实入口下确认（{'、'.join(words)}）")
-    return "；".join(parts)
+        parts.append(f"the body asks to read the Kernel's source or to confirm under the real entry point "
+                     f"({', '.join(words)})")
+    return "; ".join(parts)
 
 
 def warn_kernel_reach(desk: desks.Desk, attempt: str | None, n: int, body: str, when: str) -> None:
-    k, warn = desk.k, kernel_reach(body) if desk.is_sia else ""  # 项目仓库里的同名目录不是 SIA 的内核
+    k, warn = desk.k, kernel_reach(body) if desk.is_sia else ""  # a same-named folder in a project is not SIA's Kernel
     if not warn:
         return
     k.record.event("kernel_reach_flagged", attempt, issue=n, when=when, warning=warn)
-    decision_maker(k).report(f"#{n}（{when}时内核提醒）：{warn}。SIA 的实例改不了也读不到这些；"
-                             "如果这确实要内核配合，请改单或转成内核的事（只提醒，内核没有改这张单）。")
+    decision_maker(k).report(f"#{n} (Kernel note on {when}): {warn}. SIA's instances can neither change nor read "
+                             "these. If this really needs the Kernel's help, change the Order or turn it into a "
+                             "Kernel matter (only a note; the Kernel did not change this Order).")
 
 
 KERNEL_PATH = re.compile(r"[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+|[A-Za-z0-9_\-]+\.(?:py|md|json|sh|toml)")
 
 
 def kernel_paths(text: str) -> list[str]:
-    """文字里写明的文件路径中，落在内核范围（ownership.is_kernel）的。"""
+    """The file paths written in the text that fall in the Kernel's range (ownership.is_kernel)."""
     out = []
     for m in KERNEL_PATH.findall(text or ""):
         rel = m.strip("./`'\"（）()，。")
@@ -439,21 +465,23 @@ def kernel_paths(text: str) -> list[str]:
 
 
 def trace(k, a: dict, n: int, key: str, what: str, ok: bool | None, note: str) -> None:
-    """每个决定都在工作项上留痕（ADR-0022）：决定方在待办里答的、分诊 Agent 直接定的，由内核写成一条评论。
-    假决定方按剧本答的不写。评论发不出去就记进待补做清单。"""
+    """Every decision leaves a trace on its Order (ADR-0022): what the decision maker answered in the inbox and what
+    the triage agent decided directly is written by the Kernel as one comment. A fake decision maker's scripted
+    answers are not written. A comment that cannot be posted goes on the catch-up list."""
     dm = decision_maker(k)
     who = dm.decided_by(key) if hasattr(dm, "decided_by") else None
     if who is None:
         return
-    verdict = "" if ok is None else ("批准" if ok else "不批准")
+    verdict = "" if ok is None else ("approved" if ok else "not approved")
     if who == "triage":
         p = (dm.record_for(key) or {}).get("proposal") or {}
-        text = (f"分诊 Agent（代决定方）对「{what}」的决定：{p.get('decision_text', verdict)}\n"
-                f"规则：{p.get('rule', '')}\n理由：{p.get('reason', '')}\n"
-                "（决定方不同意可以 `sia overrule` 改判。）")
+        text = (f"Triage agent's decision (for the decision maker) on \"{what}\": "
+                f"{p.get('decision_text', verdict)}\n"
+                f"Rules: {p.get('rule', '')}\nReason: {p.get('reason', '')}\n"
+                "(If you disagree, change it with `sia overrule`.)")
     else:
-        text = (f"决定方对「{what}」的决定：{verdict or '回答'}\n"
-                + (f"说明：{note}" if note else "说明：（决定方没有写说明）"))
+        text = (f"The decision maker's decision on \"{what}\": {verdict or 'answer'}\n"
+                + (f"Note: {note}" if note else "Note: (the decision maker wrote no note)"))
     desk = desks.of_run(k, a)
     try:
         desk.gh.comment(n, text)
@@ -462,7 +490,7 @@ def trace(k, a: dict, n: int, key: str, what: str, ok: bool | None, note: str) -
     k.record.event("decision_traced", a["id"], **desk.ref(n), by=who, what=what)
 
 
-# ====================================================================== 内核操作
+# ====================================================================== Kernel operations
 
 
 class OpError(Exception):
@@ -472,20 +500,21 @@ class OpError(Exception):
 def text(op: dict, key: str, limit: int = MAX_TEXT) -> str:
     v = op.get(key)
     if not isinstance(v, str) or not v.strip():
-        raise OpError(f"缺少 {key}")
+        raise OpError(f"{key} is missing")
     return v[:limit]
 
 
 def number(op: dict, key: str) -> int:
     v = op.get(key)
     if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
-        raise OpError(f"{key} 必须是 issue 编号")
+        raise OpError(f"{key} must be an issue number")
     return v
 
 
 def once(k, a: dict, name: str, fn):
-    """等决定方或出错后这一步可能要重做：有副作用的部分（建 issue、发评论）只做一次，
-    结果一做完就存进尝试状态，中途失败也不会重做已经做成的部分。"""
+    """After waiting for the decision maker, or after an error, this step may be redone: its side effects (making an
+    issue, posting a comment) happen only once. Each result is saved in the Run's state as soon as it is done, so a
+    failure halfway never redoes a part already done."""
     memo = runs.ctx(a)["op_memo"]["done"]
     if name not in memo:
         memo[name] = fn()
@@ -494,7 +523,7 @@ def once(k, a: dict, name: str, fn):
 
 
 def duplicate_of(k, a: dict) -> dict | None:
-    """同一张工作项上更早开工、还没结束的另一次 Run；没有返回 None。"""
+    """Another Run on the same Order that started earlier and has not ended; None when there is none."""
     at = desks.where(a)
     if at is None:
         return None
@@ -503,8 +532,9 @@ def duplicate_of(k, a: dict) -> dict | None:
 
 
 def filed_by(k, name: str = desks.SIA) -> dict[int, str]:
-    """{这张桌子上的 issue 编号: 提出它的那次 Run}，取自交付记录里做成的 file_issue 操作。
-    早于 #100 的内核（以及用旧内核开工、做完全程的 Run）提后续时没有记来源，靠它补上。"""
+    """{issue number on this desk: the Run that filed it}, from the file_issue operations that succeeded in the
+    delivery record. Kernels older than #100 (and Runs that started and finished on an old Kernel) did not record the
+    source when filing follow-ups; this fills it in."""
     out: dict[int, str] = {}
     f = k.kernel_dir / "records" / "events.jsonl"
     if not f.is_file():

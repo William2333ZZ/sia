@@ -1387,7 +1387,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(len(notes), 1, "只有提到内核的那张有提醒；单子里自己写的“内核提醒”在引用块里")
         self.assertIn("「kernel/parallel.py」", notes[0])
         self.assertIn("「内核」", notes[0])
-        self.assertIn("正文要求改受保护的路径（kernel/parallel.py）", notes[0])
+        self.assertIn("the body asks to change protected paths (kernel/parallel.py)", notes[0])
         self.assertIn("> " + keeper.order_drafts.normal(claim), orders)
         policy = self.materials("policy.md")
         self.assertIn("内核提醒", policy)

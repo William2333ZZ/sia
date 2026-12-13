@@ -20,9 +20,9 @@ import time
 from kernel import desks, filelock, order_queue, workflow_host
 from kernel.records import brief
 
-WAIT_SECONDS = 2        # the dispatch loop waits at most this long for a project's queue
-RETRY_SECONDS = 30      # read one that just failed again after this long
-FRESH_SECONDS = 60      # Orders seen count only for this long, then read again
+WAIT_SECONDS = 2  # the dispatch loop waits at most this long for a project's queue
+RETRY_SECONDS = 30  # read one that just failed again after this long
+FRESH_SECONDS = 60  # Orders seen count only for this long, then read again
 TELL_AFTER_SECONDS = 60  # tell the decision maker only after trouble lasts this long: GitHub often drops briefly
 
 
@@ -70,8 +70,8 @@ def _good(desk: desks.Desk) -> None:
     desk.down_file.unlink(missing_ok=True)
     desk.k.record.event("project_queue_back", None, project=desk.name)
     if seen.get("told"):
-        workflow_host.decision_maker(desk.k).report(f"{desk.name}'s queue can be read again ({desk.repo}). "
-                                                    "Its Orders are dispatched again.")
+        workflow_host.decision_maker(desk.k).report(
+            f"{desk.name}'s queue can be read again ({desk.repo}). Its Orders are dispatched again.")
 
 
 def look(desk: desks.Desk, taken=(), want: bool = True) -> tuple[dict | None, bool]:

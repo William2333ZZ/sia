@@ -443,7 +443,7 @@ class KernelHoldsTheLineAgainstAMisbehavingOrchestration(Case):
         self.home.file_and_approve()
         self.serve()
         self.assertEqual(self.home.calls(), [])
-        self.assertIn("分工表", self.home.attempts()[0]["reason"])
+        self.assertIn("division of work", self.home.attempts()[0]["reason"])
 
     def test_a_pass_not_given_in_a_code_review_turn_does_not_count(self):
         self.home.config(implementer={"write_files": {"feature.py": "x = 1\n"}},

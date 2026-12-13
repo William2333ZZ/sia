@@ -50,8 +50,9 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
         if seated is not None and not seated(item_project):
             continue
         if not desk.is_sia and issue.get("blocked_elsewhere"):
-            _tell_once(desk, issue["number"], "it has a prerequisite in another repository (or its repository is unclear), "
-                                              "and prerequisites across repositories are not read yet")
+            _tell_once(desk, issue["number"],
+                       "it has a prerequisite in another repository (or its repository is unclear), "
+                       "and prerequisites across repositories are not read yet")
             continue
         blockers = [gh.get_issue(b) for b in issue["blocked_by"]]
         if any(b is None or b["state"] != "closed" for b in blockers):
@@ -73,8 +74,8 @@ def _tell_once(desk: desks.Desk, n: int, why: str) -> None:
         return
     told.add((desk.name, n))
     desk.k.record.event("order_not_dispatched", None, **desk.ref(n), why=why)
-    workflow_host.decision_maker(desk.k).report(f"{desk.show(n)} is approved but was not dispatched: {why}. "
-                                                "Remove that prerequisite and it will be dispatched.")
+    workflow_host.decision_maker(desk.k).report(
+        f"{desk.show(n)} is approved but was not dispatched: {why}. Remove that prerequisite and it will be dispatched.")
 
 
 def names(places: list[tuple[str, int]]) -> str:
@@ -200,6 +201,6 @@ def settle_item(k, a: dict, text: str) -> str:
         k.record.event("settle_failed", a["id"], **desk.ref(n), error=brief(str(e), 300))
         desks.todo_add(desk, {"op": "add_label", **desk.ref(n), "label": order_ops.FAILED_LABEL, "attempt": a["id"]}, e)
         labelled = f" (GitHub could not add the {order_ops.FAILED_LABEL} label yet; SIA will add it by itself)"
-    workflow_host.decision_maker(k).report(f"{shown} was not done. Its approval is withdrawn; "
-                                           f"you decide whether to approve it again.{labelled}\n\n{text}")
+    workflow_host.decision_maker(k).report(
+        f"{shown} was not done. Its approval is withdrawn; you decide whether to approve it again.{labelled}\n\n{text}")
     return f"\n{shown} was not done. Its approval is withdrawn.{labelled}"
