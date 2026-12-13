@@ -1009,6 +1009,22 @@ def catch_up(k, dm) -> None:
 
 
 GUARD_SAYS = "The guard's alert (Kernel trial period):\n\n"
+OWN_SAYS = "The dispatcher's alert:\n\n"
+
+
+def _pass_on(k, dm, text: str) -> None:
+    """Tell the decision maker a stretch of ALERT.md, each entry under the heading of who wrote it (#847). Entries are
+    told in file order, neighbours from one writer in one message. The dispatcher's own entries are known by how their
+    text starts (alert() below writes them; today only the unread-config one); everything else is the guard's."""
+    said = []
+    for entry in re.split(r"(?m)^(?=## )", text):
+        head = OWN_SAYS if entry.partition("\n\n")[2].startswith(k.config.UNREAD) else GUARD_SAYS
+        if said and said[-1][0] == head:
+            said[-1][1] += entry
+        elif entry.strip():
+            said.append([head, entry])
+    for head, body in said or [[GUARD_SAYS, ""]]:  # a stretch of blanks only is told as it was before
+        dm.report(head + body.strip())
 
 
 def _guard_alerts(k, dm) -> int:
@@ -1023,7 +1039,7 @@ def _guard_alerts(k, dm) -> int:
     except (OSError, ValueError):
         seen = 0
     if len(text) > seen:
-        dm.report(GUARD_SAYS + text[seen:].strip())
+        _pass_on(k, dm, text[seen:])
         _alerts_seen(k, len(text))
         k.record.event("guard_alert_reported", None)
     return len(text)
@@ -1053,7 +1069,7 @@ def alert(k, dm, text: str) -> None:
             rest = (d / "ALERT.md").read_text(encoding="utf-8", errors="replace")[told:]
             at = rest.find(entry)
             if rest[:max(at, 0)].strip():
-                dm.report(GUARD_SAYS + rest[:at].strip())
+                _pass_on(k, dm, rest[:at])
                 k.record.event("guard_alert_reported", None)
             if at >= 0:
                 _alerts_seen(k, told + at + len(entry))
