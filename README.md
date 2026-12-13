@@ -2,7 +2,8 @@
 
 SIA runs coding agents on your Mac to turn GitHub issues into merged changes, and it improves its own code with the same loop. A small protected Kernel has one Claude Code agent build each Order in a sandbox and a second agent review it, then runs the checks itself and merges the result. Once an Order is approved, by you or by an agent you allow to approve, no one has to watch it.
 
-SIA is one person's working system, not a packaged product. It assumes macOS, and most of its docs and all of its command output are in Chinese.
+SIA is one person's working system, not a packaged product. It assumes macOS.
+It is moving from Chinese to English, so some output and older records are still in Chinese.
 
 ```mermaid
 flowchart TD
@@ -44,7 +45,7 @@ The other roles in the diagram:
 - The guard is a small separate program that rolls back a new Kernel that fails to come up.
 - A seat is room for one Run. Agents are Claude Code or Codex on macOS, and OpenCode on Linux.
 
-The full glossary is [GLOSSARY.md](GLOSSARY.md) (Chinese).
+The full glossary is [GLOSSARY.md](GLOSSARY.md).
 
 ## Quick start (macOS)
 
@@ -97,7 +98,7 @@ The config `sia init` writes, and what to change in it:
 - With `"github": {"kind": "local"}` you file Orders with `sia order add --title "<title>" --body-file <file>`. To use a GitHub issue queue instead, create a private repository yourself (`gh repo create <owner>/sia-orders --private`) and write `"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false}`. `"publish": false` keeps the Kernel from pushing SIA's versions there. Without it, each version becomes a pull request into a `sia-live` branch there, which the Kernel starts from that repository's `master`.
 - `decision_maker` `cli` sends questions and approval requests to `sia inbox`.
 
-Run `sia status`. It prints, in Chinese, that there are no Runs yet and that 0 of 1 seats are busy.
+Run `sia status`. It prints that there are no Runs yet and that 0 of 1 seats are busy.
 
 ### 3. Give agents their own Claude login
 
@@ -174,7 +175,8 @@ sia project onboard <owner>/<repo> --check "npm test"
 It checks that the repository answers and is private, registers the project with its branch (default `main`) and check command, and installs a Line package if you pass `--line <dir>`. It then prints how to file the first Order. Running it again changes nothing. There is no offboarding command yet; remove the entry from `projects` in the config by hand.
 
 - By default, Orders for the project are issues in SIA's queue with the label `project:<name>`. With `--queue own` they are issues in the project's repository, approved as `sia approve <name>#<number>`.
-- Without `--line`, Runs use the default Line: implement, review, run your check, merge. Writing a Line package is covered in [docs/build-your-own-line.md](docs/build-your-own-line.md) (Chinese), including troubleshooting.
+- Without `--line`, Runs use the default Line: implement, review, run your check, merge.
+  Writing a Line package is covered in [docs/build-your-own-line.md](docs/build-your-own-line.md), including troubleshooting.
 - The Kernel runs only the check command you registered. It never reads one from the repository.
 
 ## Command cheat-sheet
@@ -224,7 +226,9 @@ Branches: `master` is the Kernel and the seed, written only from outside SIA. `s
 
 - This is one person's working system, built for the owner's own Mac and projects. Agents wrote most of it. Of the 283 non-merge commits on `master` up to `5891a44`, 277 carry a `Co-Authored-By: Claude` line. Up to `6d20d27`, `sia-live` holds 225 commits that each record a new version of SIA's own part. Its [merged pull requests into `sia-live`](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live) show real Orders and their results.
 - It assumes macOS: `sandbox-exec` and launchd for the guard. On Linux, only OpenCode works, Orders use the local queue, and the guard has no installer.
-- The language is mostly Chinese. Every command prints Chinese, and 29 of the 33 decision records in `docs/adr/` are in Chinese. Recent code comments and a few decision records are in English.
+- SIA is moving from Chinese to English ([ADR-0038](docs/adr/0038-the-kernel-reads-both-languages-before-it-writes-english.md)).
+  Until that is done, some command output, code comments, decision records and the docs of SIA's own part on `sia-live`
+  are still in Chinese. Older records stay as they were written.
 - Picking, the keeper, the triage agent, and the Kernel Line are off until you turn them on in the config.
 - Codex needs its own dedicated login, which the Kernel checks before it starts a Run.
 
@@ -240,8 +244,8 @@ MIT; see [LICENSE](LICENSE). Third-party code and its licenses are listed in [TH
 
 | To learn | Read |
 |---|---|
-| How to run and operate SIA, Linux included (Chinese) | [docs/operator-guide.zh.md](docs/operator-guide.zh.md) |
-| How to build a Line for your project (Chinese) | [docs/build-your-own-line.md](docs/build-your-own-line.md) |
+| How to run and operate SIA, Linux included | [docs/operator-guide.zh.md](docs/operator-guide.zh.md) |
+| How to build a Line for your project | [docs/build-your-own-line.md](docs/build-your-own-line.md) |
 | Why the sandbox looks the way it does | [ADR-0006](docs/adr/0006-kernel-isolation-by-os-sandbox.md) |
 | How SIA changes its own Kernel | [ADR-0023](docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md) |
 | Projects, Agencies, and seats | [ADR-0025](docs/adr/0025-runs-for-external-projects.md), [ADR-0027](docs/adr/0027-agencies-and-seats.md) |
