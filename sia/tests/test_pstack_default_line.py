@@ -174,6 +174,56 @@ class ReviewerPrompt(unittest.TestCase):
             self.assertNotIn(BEFORE, p)
 
 
+class FollowupCarriesItsScript(unittest.TestCase):
+    """#822（修 #819）：后续单要自己带上复现脚本的全文，不能只写把关区里的路径——下一次 Run 读不到把关区。"""
+    RULE = ("A follow-up must stand on its own: the next Run cannot read your review area. "
+            "When a follow-up relies on a script you wrote, paste the script's full text into that follow-up's body "
+            "as a fenced code block and say how to run it; do not give only a path. "
+            "If the script is longer than 60 lines, paste the part that shows the fault and say what was left out.")
+    PHRASES = ("A follow-up must stand on its own", "paste the script's full text into that follow-up's body",
+               "do not give only a path", "longer than 60 lines", "say what was left out")
+    WHERE = "复现用的脚本写在把关区根目录（审查副本之外）。"
+
+    def _review_prompts(self):
+        failed = call(REV, {"verdict": "fail", "report": "第 1 类：没做到"}, step="review")
+        return {"SIA 自己的 Run": review_prompt(handoff(REPRO)),
+                "项目 Run": review_prompt(handoff(), item=None, project=PROJECT),
+                "复审": review_prompt(handoff(REPRO), kernel("review_copy"), failed, handoff(REPRO, step="fix"))}
+
+    def test_every_review_that_carries_the_prove_rule_carries_it(self):
+        prompts = self._review_prompts()
+        self.assertIn("你此前给出过下面的不通过结论", prompts["复审"])
+        for case, p in prompts.items():
+            for phrase in self.PHRASES:
+                self.assertEqual(p.count(phrase), 1, (case, phrase))
+            self.assertEqual(p.count(self.RULE), 1, case)
+        for phrase in self.PHRASES:
+            self.assertEqual(workflow.ROLE_BRIEF[REV].count(phrase), 1, phrase)
+
+    def test_it_is_part_of_the_prove_rule_right_after_where_scripts_are_written(self):
+        self.assertEqual(workflow.PROVE_RULE.count(self.WHERE), 1)
+        self.assertEqual(workflow.PROVE_RULE.count(self.RULE), 1)
+        self.assertIn(self.WHERE + self.RULE + "\n", workflow.PROVE_RULE)
+        for it in (BUG, PLAIN, None):
+            self.assertNotIn(self.PHRASES[0], decide(item=it)["next"]["prompt"], it)
+        self.assertNotIn(self.PHRASES[0], workflow.ROLE_BRIEF[IMPL])
+
+    def test_lines_without_the_prove_rule_are_unchanged(self):
+        from sia.tests.test_second_line import HAPPY, replay
+        here = Path(workflow.__file__).parent
+        files = [f for d in ("definitions", "stations") for f in sorted((here / d).rglob("*"))
+                 if f.is_file() and f.suffix != ".pyc"]
+        self.assertIn("review.json", [f.name for f in files])
+        for path in files:
+            if path.name != "default.roles.json":
+                self.assertNotIn(self.PHRASES[0], path.read_text(encoding="utf-8"), path.name)
+        _, turns = replay(HAPPY)
+        packaged = {step: prompt for _, step, prompt in turns}
+        self.assertIn("review", packaged)
+        for step, prompt in packaged.items():
+            self.assertNotIn(self.PHRASES[0], prompt, step)
+
+
 class ReviewerDoesNotLetItThrough(unittest.TestCase):
     """交回里缺那两段输出：把关方写了 pass 也不放行，按不通过退回动手方。"""
 

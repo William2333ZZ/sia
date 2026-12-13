@@ -106,7 +106,7 @@ def _pstack_help(files: tuple) -> str:
 # 把关方（默认 Line 的每一次审查）：interrogate 的做法。只取“动手弄坏、发现要有跑出来的输出、报之前重跑”这三条；
 # 它的多模型分头审（arena 的 worktree 和三家模型）不照搬：把关方一个实例自己做。
 PROVE_RULE = """\
-审查的做法取自 pstack 的 interrogate：动手去弄坏这次改动，不是只读一遍。对着验收条件和改动碰到的行为，自己设计会让它出错的输入和情形，在审查副本上实际跑：一条失败的测试、一段复现脚本、一条命令的输出都算。复现用的脚本写在把关区根目录（审查副本之外）。
+审查的做法取自 pstack 的 interrogate：动手去弄坏这次改动，不是只读一遍。对着验收条件和改动碰到的行为，自己设计会让它出错的输入和情形，在审查副本上实际跑：一条失败的测试、一段复现脚本、一条命令的输出都算。复现用的脚本写在把关区根目录（审查副本之外）。A follow-up must stand on its own: the next Run cannot read your review area. When a follow-up relies on a script you wrote, paste the script's full text into that follow-up's body as a fenced code block and say how to run it; do not give only a path. If the script is longer than 60 lines, paste the part that shows the fault and say what was left out.
 每条发现（不通过的理由和 followups 都算）都要有实际跑出来的输出，写明四样：标题、跑的那条命令原文、它实际打印的输出（照抄）、按验收条件或原有行为应该是什么。没跑过的不报：只凭读代码的推测、风格、命名、结构、要等以后的改动才会出事的风险，都不写。
 报之前把每条发现的命令重跑一遍：输出确实显示出错，而且这个错违背验收条件或原有行为，才留下；同一个根因的合成一条。一条都没留下是正常结果，照实判 pass，不为了有发现而凑。
 """ + _pstack_help(("skills/interrogate/SKILL.md",))
