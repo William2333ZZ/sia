@@ -227,7 +227,7 @@ class CandidateChecks(SeedTestCase):
                                    "reviewer": {"write_files": {"change-note.md": "加了一条命令"}}})
         r = self.home.sia("run", "慢慢查", timeout=120)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("时长上限", r.stdout)
+        self.assertIn("time limit", r.stdout)
         self.assertEqual(self.current(), 1)
         # 停在检查这一段，不是干活那一段。
         state = json.loads((self.home.path / "kernel/state/attempts/a-0001.json").read_text())

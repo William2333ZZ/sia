@@ -312,7 +312,7 @@ class Locking(Case):
         r = self.serve()
         self.assertEqual(self.home.calls(), [])
         self.assertEqual(self.home.attempts()[0]["status"], "failed")
-        self.assertIn("被改过", self.home.attempts()[0]["reason"])
+        self.assertIn("was changed after it was locked", self.home.attempts()[0]["reason"])
         self.assertIn(f"#{n}", r.stdout)
 
     def test_changes_after_locking_need_a_reason_and_reapproval(self):
@@ -475,14 +475,14 @@ class ContinuousRunning(Case):
         self.assertEqual([x["item"]["number"] for x in self.home.attempts()], [b, a])
         self.assertTrue(all(x["status"] == "succeeded" for x in self.home.attempts()))
         self.assertEqual([self.home.gh.get_issue(n)["state"] for n in (a, b)], ["closed", "closed"])
-        self.assertIn("等待决定方批准新的工作", r.stdout)
-        self.assertIn("等待决定方批准新的工作", (self.home.kernel / "channel" / "reports.md").read_text())
+        self.assertIn("No approved work is left to do", r.stdout)
+        self.assertIn("No approved work is left to do", (self.home.kernel / "channel" / "reports.md").read_text())
         self.assertEqual(self.home.events()[-1]["event"], "idle")
         # 再跑一次：没有新批准的工作，不调用任何智能体，直接报告等待。
         before = len(self.home.calls())
         r = self.serve()
         self.assertEqual(len(self.home.calls()), before)
-        self.assertIn("等待决定方批准新的工作", r.stdout)
+        self.assertIn("No approved work is left to do", r.stdout)
 
     def test_unapproved_work_is_never_picked(self):
         self.home.config(implementer=implementer_ok())

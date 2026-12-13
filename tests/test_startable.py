@@ -64,7 +64,7 @@ class EverySupplierAnswersTheSameQuestion(Case):
         with mock.patch.object(launcher, "verify_plugin_copies", lambda: None), \
                 self.assertRaises(limits.ConfigError) as refused:
             k.config.startable(k)
-        self.assertEqual(str(refused.exception), f"SIA 没有启动：{unready.why}。{unready.fix}")
+        self.assertEqual(str(refused.exception), f"SIA did not start: {unready.why}. {unready.fix}")
 
     def test_opencode_set_up_wrong_does_not_start(self):
         k = self.kernel("opencode")
@@ -97,7 +97,7 @@ class BeforeEachCall(Case):
         p = self.pause("opencode", used=2500)
         self.assertEqual(p.status, "limit_reached")
         self.assertIn("opencode.limits.per_run", p.reason)
-        self.assertTrue(p.reason.endswith("要接着做，先调高内核配置里的这个上限，再用 `sia resume`。"), p.reason)
+        self.assertTrue(p.reason.endswith("To carry on, 先调高内核配置里的这个上限, then run `sia resume`."), p.reason)
 
     def test_a_daily_cap_waits_until_midnight(self):
         p = self.pause("opencode", used=3500)
@@ -107,7 +107,7 @@ class BeforeEachCall(Case):
     def test_the_plan_limit_of_an_attempt_names_plan_limits(self):
         p = self.pause("fake-codex", calls=2, plan_limits={"codex": {"per_attempt_calls": 2}})
         self.assertEqual(p.status, "limit_reached")
-        self.assertTrue(p.reason.endswith("要接着做，先调高内核配置里的 plan_limits，再用 `sia resume`。"), p.reason)
+        self.assertTrue(p.reason.endswith("To carry on, raise plan_limits in the Kernel config first, then run `sia resume`."), p.reason)
 
 
 if __name__ == "__main__":

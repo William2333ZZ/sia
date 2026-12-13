@@ -335,7 +335,7 @@ class OneCall(unittest.TestCase):
         self.assertEqual(len(self.sent), 3, "the third 429 arrived as the Run's time ran out")
         self.assertEqual(kind, "time_limit")
         self.assertEqual((end.status, end.stop_kind), ("limit_reached", ""))
-        self.assertIn("时长上限", end.reason)
+        self.assertIn("time limit", end.reason)
         self.assertEqual(gates.exhausted_until(self.k), {})
 
 

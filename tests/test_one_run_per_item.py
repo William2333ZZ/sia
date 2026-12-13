@@ -54,7 +54,7 @@ class OneRunPerItem(Case):
         landing.close(k, dup, step.run_segment(k, dup, cfg, adapter), more=False)
         dup = k.runs.get(dup["id"])
         self.assertEqual(dup["status"], "abandoned")
-        self.assertIn(f"第 {first['number']} 次", dup["reason"])
+        self.assertIn(f"Run {first['number']} already works on", dup["reason"])
         self.assertEqual([c for c in dup["calls"]], [])
         # 收掉重复的不碰这张工作项：批准还在，没有 sia-failed。
         self.assertTrue(desks.Items(k.kernel_dir).get(n)["approved"])

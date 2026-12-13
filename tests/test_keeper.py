@@ -325,7 +325,7 @@ class Resume(Case):
                   "project": {"name": "front", "repo": "someone/sia-front"}}
         net = {**theirs, "id": "a-0002", "number": 2, "stop_kind": "github"}
         verdicts = resuming.verdicts(self.kernel(), [theirs, net], set())
-        self.assertIn("由人看过原因再定", keeper.resume_problem(theirs, verdicts["a-0001"]))
+        self.assertIn("A person reads the reason and decides", keeper.resume_problem(theirs, verdicts["a-0001"]))
         self.assertIn("The Kernel resumes it by itself", keeper.resume_problem(net, verdicts["a-0002"]))
         facts = {"attempts": [theirs, net], "items": [], "asked": set(), "verdicts": verdicts, "taken": set(),
                  "halted": False}
@@ -342,7 +342,7 @@ class Resume(Case):
                 self.serve(expect=3)
                 self.assertEqual(self.rounds(), [], "a Run a person stopped is not something to look at: no instance")
                 self.assertEqual(self.home.attempts()[0]["status"], "stopped")
-                self.assertIn("决定方叫停的", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))
+                self.assertIn("the decision-maker stopped it", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))
         k, cfg = self.kernel(), self.cfg()
         self.assertEqual(keeper.normalize(act("resume", 1))[0]["target"], "a-0001")
         self.assertIn("There is no Run a-0009", keeper.check(k, cfg, act("resume", "a-0009")))

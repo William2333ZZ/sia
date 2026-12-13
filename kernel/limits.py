@@ -1,14 +1,14 @@
-"""资源上限与内核配置（受保护的内核，ADR-0007）。
+"""Resource limits and the Kernel config (protected Kernel, ADR-0007).
 
-内核配置放在 SIA 主目录的 kernel/config.json，由用户本人填写；SIA 的编排部分和
-智能体都写不到这里（沙箱的写规则把整个内核存储列为受保护位置）。
+The Kernel config is kernel/config.json in the SIA home, filled in by the user. SIA's orchestration and its agents
+cannot write here (the sandbox's write rules list the whole Kernel store as protected).
 
-两项资源上限必填，不提供默认值（规格 #1 验收条件 10）：
-- per_attempt_usd：每次尝试的花费上限（美元，按公开价折算的兜底数）；
-- per_attempt_minutes：每次尝试的时长上限（分钟，只算真正在跑的时间，叫停期间不算）。
+Two resource limits are required and have no default (spec #1, acceptance item 10):
+- per_attempt_usd: the cost limit of one Run (US dollars, a backstop figure at public prices);
+- per_attempt_minutes: the time limit of one Run (minutes; only time it really runs counts, not time stopped).
 
-累计花费上限 total_usd 已经去掉（ADR-0021）：正常干活不该撞闸，无人值守靠派活闸（kernel/gates.py）。
-旧配置里有它不报错，忽略，并在 `sia status` 里提示。
+The total cost limit total_usd is gone (ADR-0021): normal work should not hit a limit, and unattended runs rely on
+the dispatch gates (kernel/gates.py). An old config that has it is no error: it is ignored, with a note in `sia status`.
 """
 
 from __future__ import annotations
@@ -21,21 +21,21 @@ from pathlib import Path
 from kernel import supply
 
 REQUIRED = {
-    "per_attempt_usd": ("每次尝试的花费上限", "美元，例如 5"),
-    "per_attempt_minutes": ("每次尝试的时长上限", "分钟，例如 60"),
+    "per_attempt_usd": ("cost limit of one Run", "US dollars, for example 5"),
+    "per_attempt_minutes": ("time limit of one Run", "minutes, for example 60"),
 }
-RETIRED = {"total_usd": "累计花费上限 total_usd 已经去掉（ADR-0021），内核忽略它；可以从配置里删掉。"}
+RETIRED = {"total_usd": "The total cost limit total_usd is gone (ADR-0021). The Kernel ignores it; you can delete it from the config."}
 
-# 单次智能体调用的超时。它不是三项资源上限之一，所以给内核默认值；用户可以在配置里
-# 用 call_timeout_seconds 改。每次调用的实际超时还会被"剩余时长"截短。
+# The timeout of one agent call. It is not one of the three resource limits, so the Kernel gives it a default; the user
+# can change it with call_timeout_seconds in the config. Each call's real timeout is also cut to the "time left".
 DEFAULT_CALL_TIMEOUT_SECONDS = 30 * 60
 
-# SIA 自己的命令（ADR-0015）一次最多跑多久。用户可以在配置里用 command_timeout_seconds 改。
+# How long one of SIA's own commands (ADR-0015) may run at most. The user can change it with command_timeout_seconds in the config.
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 30
 
 
 class ConfigError(Exception):
-    """配置不能用；str() 是给人看的大白话说明。"""
+    """The config cannot be used; str() is a plain explanation for a person."""
 
 
 # How a refusal to start begins: written in Chinese for now, read in both languages (ADR-0038).
@@ -59,13 +59,13 @@ class KernelConfig:
     agent: dict
     call_timeout_seconds: float
     sia_code_dir: Path | None
-    # 同时最多进行几次尝试（ADR-0016）。不写就是 1：一次只做一次尝试，和并行之前完全一样。
+    # At most this many Runs at once (ADR-0016). Left out, it is 1: one Run at a time, exactly as before parallel Runs.
     parallel_attempts: int = 1
-    # 按套餐设的上限（#38，kernel/plan_usage.py）：{程序: PlanLimit}。不写用默认值，所以总有上限。
+    # Limits by plan (#38, kernel/plan_usage.py): {program: PlanLimit}. Left out, the defaults apply, so there is always a limit.
     plan_limits: dict | None = None
-    # 派活闸（ADR-0021）：一家程序最近连着几次 Run 没做成就暂停给它派新活。
+    # The dispatch gate (ADR-0021): after this many failed Runs in a row, a program gets no new work.
     pause_after_failures: int = 5
-    # 旧配置里还写着、内核已经不用的项：{键: 给人看的提示}。
+    # Settings an old config still has that the Kernel no longer uses: {key: a note for a person}.
     retired: tuple = ()
 
 
@@ -91,7 +91,7 @@ def load(path: Path) -> KernelConfig:
     try:
         raw = json.loads(path.read_text()) if path.exists() else {}
     except (OSError, json.JSONDecodeError) as e:
-        raise ConfigError(f"SIA 没有启动：内核配置 {path} 读不出来（{e}）。") from e
+        raise ConfigError(f"SIA did not start: the Kernel config {path} cannot be read ({e}).") from e
     if not isinstance(raw, dict):
         raw = {}
     limits = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
@@ -103,24 +103,24 @@ def load(path: Path) -> KernelConfig:
             missing.append(key)
         values[key] = v
     if missing:
-        lines = [f"SIA 没有启动：资源上限还没填完整。SIA 不替你定上限，请在 {path} 的 \"limits\" 里填上："]
+        lines = [f"SIA did not start: the resource limits are not all filled in. SIA does not set limits for you. In {path}, under \"limits\", fill in:"]
         for key in missing:
             plain, unit = REQUIRED[key]
-            lines.append(f"  - {plain}（{key}）：{unit}；必须是大于 0 的数字。")
+            lines.append(f"  - {plain} ({key}): {unit}; it must be a number greater than 0.")
         raise ConfigError("\n".join(lines))
 
-    # 智能体适配也必须写明，不默认用真实的 Claude Code（那会花钱）。
+    # The agent adapter must be named too: there is no default to the real Claude Code (that would cost money).
     agent = agent_of(raw)
     timeout = _positive(raw.get("call_timeout_seconds"))
     code_dir = raw.get("sia_code_dir")
     parallel = raw.get("parallel_attempts", 1)
     if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
-        raise ConfigError(f"SIA 没有启动：内核配置 {path} 里的并行数 parallel_attempts 写的是 {parallel!r}，"
-                          "必须是 1 或更大的整数（1 就是一次只做一次尝试）。")
+        raise ConfigError(f"SIA did not start: in the Kernel config {path}, the number of parallel Runs parallel_attempts is {parallel!r}. "
+                          "It must be a whole number of 1 or more (1 means one Run at a time).")
     streak = raw.get("pause_after_failures", 5)
     if isinstance(streak, bool) or not isinstance(streak, int) or streak < 1:
-        raise ConfigError(f"SIA 没有启动：内核配置 {path} 里的 pause_after_failures 写的是 {streak!r}，"
-                          "必须是 1 或更大的整数（一家程序连着几次 Run 没做成就暂停给它派新活）。")
+        raise ConfigError(f"SIA did not start: in the Kernel config {path}, pause_after_failures is {streak!r}. "
+                          "It must be a whole number of 1 or more (after this many failed Runs in a row, a program gets no new work).")
     return KernelConfig(
         limits=Limits(values["per_attempt_usd"], values["per_attempt_minutes"] * 60),
         agent=agent,
@@ -134,12 +134,13 @@ def load(path: Path) -> KernelConfig:
 
 
 def _plan_limits(raw: dict) -> dict:
-    from kernel import plan_usage  # plan_usage 用到这里的 ConfigError
+    from kernel import plan_usage  # plan_usage uses the ConfigError here
     return plan_usage.load_limits(raw)
 
 
 def command_timeout_seconds(path: Path) -> float:
-    """SIA 自己的命令的超时。只读这一项：跑 SIA 的命令不需要填好资源上限；读不出或不是大于 0 的数字时用默认值。"""
+    """The timeout of SIA's own commands. Only this setting is read: SIA's commands do not need the limits filled
+    in. If it cannot be read, or is not a number greater than 0, the default is used."""
     try:
         raw = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError):

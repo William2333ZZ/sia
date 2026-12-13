@@ -39,16 +39,16 @@ def serve(k) -> tuple[int, str]:
     try:
         cfg, adapter = k.config.startable(k)
         desk, dm = desks.sia(k), workflow_host.decision_maker(k)
-        _ = desk.gh  # 配置写错了在这里就拒绝
+        _ = desk.gh  # a wrong config is refused here
         k.lock()
     except (ConfigError, runs.Refused) as e:
-        k.record.event("start_refused", None, request="持续运行", reason=str(e))
+        k.record.event("start_refused", None, request="serve", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
     done, failed = [], []
     k.record.event("serve_started", None)
     while True:
         others = desks.own_queues(k)
-        desks.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作，补成为止（ADR-0021）；项目的在 look 里补
+        desks.catch_up(desks.sia(k))  # GitHub writes left undone at the end: retried until done (ADR-0021); a project's in look
         try:
             k.preflight(cfg)
         except runs.Refused as e:
@@ -57,9 +57,9 @@ def serve(k) -> tuple[int, str]:
             taken = {d.name: desks.on(d, doing(k)) for d in others}
             item = order_queue.take_next(desk) or next(
                 (x for d in others if (x := project_queues.look(d, taken[d.name])[0]) is not None), None)
-        except ConfigError as e:  # 重试几次仍连不上 GitHub（#39）
-            so_far = ([("这一轮完成：" + order_queue.names(done))] if done else []) + \
-                     ([("这一轮没做成：" + order_queue.names(failed))] if failed else [])
+        except ConfigError as e:  # still no GitHub after a few retries (#39)
+            so_far = ([("Done this round: " + order_queue.names(done))] if done else []) + \
+                     ([("Not done this round: " + order_queue.names(failed))] if failed else [])
             return runs.EXIT_PAUSED, "\n".join([order_queue.github_down(k, e), *so_far])
         if item is None:
             break
@@ -70,7 +70,7 @@ def serve(k) -> tuple[int, str]:
             done.append(desks.where(a))
         elif runs.is_failed(a):
             failed.append(desks.where(a))
-            # 连续没做成（ADR-0021）：不再接着派，等决定方 `sia unpause`。Only the failures gates count here, so
+            # Failed in a row (ADR-0021): stop dispatching, wait for the decision maker's `sia unpause`. Only the failures gates count here, so
             # the picking gate is left out.
             closed = {p: g for p, g in gates.paused(k, cfg, None).items() if g.kind == "failures"}
             if closed:
@@ -81,11 +81,11 @@ def serve(k) -> tuple[int, str]:
                 return runs.EXIT_PAUSED, text + "\n\n" + why
         else:
             return code, text
-    lines = ["没有可做的已批准工作了。SIA 停下，等待决定方批准新的工作（`sia approve <编号>`）。"]
+    lines = ["No approved work is left to do. SIA stops and waits for you to approve new work (`sia approve <number>`)."]
     if done:
-        lines.append("这一轮完成：" + order_queue.names(done))
+        lines.append("Done this round: " + order_queue.names(done))
     if failed:
-        lines.append("这一轮没做成：" + order_queue.names(failed))
+        lines.append("Not done this round: " + order_queue.names(failed))
     report = "\n".join(lines)
     dm.report(report)
     k.record.event("idle", None, **order_queue.settled(done, failed))

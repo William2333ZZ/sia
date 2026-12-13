@@ -56,7 +56,7 @@ class FollowUpsWaitForTheirSource(Case):
         self.home.sia("approve", "2")
         a1 = self.home.attempts()[0]
         if a1["status"] == "running" or a1.get("phase") != "done":
-            self.assertIn("#2（等第 1 次尝试换上）", self.home.sia("status").stdout)
+            self.assertIn("#2 (waits for Run 1)", self.home.sia("status").stdout)
         out, err = p.communicate(timeout=300)
         self.assertNotIn("Traceback", out + err)
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
@@ -89,7 +89,7 @@ class FollowUpsWaitForTheirSource(Case):
         self.assertNotIn(2, by_item)
         self.assertFalse(desks.Items(k.kernel_dir).get(2)["approved"])
         withdrawn = self.home.events("approval_withdrawn")
-        self.assertIn("它依赖的那一版没有换上", withdrawn[0]["why"])
+        self.assertIn("the version it depends on was not swapped in", withdrawn[0]["why"])
 
 
 class FollowUpsApprovedByAccept(Case):
@@ -125,7 +125,7 @@ class FollowUpsApprovedByAccept(Case):
         rec = desks.Items(k.kernel_dir).get(n)
         self.assertNotIn("source", rec)
         self.assertEqual(order_queue.source_state(k, n, rec)[0], "waiting")
-        self.assertIn(f"#{n}（等第 {a['number']} 次尝试换上）", self.home.sia("status").stdout)
+        self.assertIn(f"#{n} (waits for Run {a['number']})", self.home.sia("status").stdout)
         # 那次 Run 失败之后决定方才批准的：明知如此，不撤批准。
         k.runs.end_segment(a, runs.Finished.failed("测试"))
         time.sleep(1.1)
@@ -359,7 +359,7 @@ class LimitsWhileServing(Case):
         time.sleep(1)  # 让常驻的 SIA 先拿到运行锁
         r = self.home.sia("resume", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("已交给它续做", r.stdout)
+        self.assertIn("handed to it to resume", r.stdout)
         self.wait(lambda: self.home.attempts()[0]["status"] == "succeeded"
                   and self.home.attempts()[0].get("phase") == "done", "续做完成")
         self.stop_resident(p)

@@ -82,7 +82,7 @@ class Off(Case):
         self.assertEqual(self.home.attempts()[0]["status"], "waiting")
         self.assertNotIn("Triage agent", self.inbox())
         self.assertEqual(self.triage_calls(), [])
-        self.assertIn("没开", self.home.sia("triage").stdout)
+        self.assertIn("is off now", self.home.sia("triage").stdout)
 
 
 class Shadow(Case):
@@ -149,7 +149,7 @@ class On(Case):
         r = self.home.sia("overrule", "1", "this one is needed now")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(self.items()["2"]["approved"])
-        self.assertIn("决定方改判：批准", "\n".join(self.home.gh.get_issue(2)["comments"]))
+        self.assertIn("The decision maker overruled: approved", "\n".join(self.home.gh.get_issue(2)["comments"]))
         self.assertNotEqual(self.home.sia("overrule", "1", "change again").returncode, 0)
 
     def test_close_closes_the_issue(self):

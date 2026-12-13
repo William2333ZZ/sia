@@ -31,7 +31,7 @@ class Unchanged(Exception):
 
 
 def check(f: Path) -> tuple[limits.KernelConfig, agents.Adapter]:
-    """读一份内核配置、查它写得对不对；不对就抛 ConfigError。"""
+    """Read a Kernel config and check that it is written right; raise ConfigError if not."""
     cfg = limits.load(f)
     team = agents.from_config(cfg.agent)
     seats.check(cfg, team)
@@ -39,22 +39,24 @@ def check(f: Path) -> tuple[limits.KernelConfig, agents.Adapter]:
 
 
 class Config:
-    UNREAD = "内核配置读不进来，派活停在旧配置上"  # 告警和 `sia status` 开头说的是同一句
+    UNREAD = "The Kernel config cannot be read; dispatch stays on the old config"  # the alert and the head of `sia status` say the same
 
     def __init__(self, kernel_dir: Path) -> None:
         self.real = kernel_dir / "config.json"
-        # 派活进程正在用的那一份配置（最近一次查得过的），派活期间一直放在这里（kernel/parallel.py 的 InUse）。
-        # follow_last_good：派活进程和它起的进程读配置时，真的那份这会儿是坏的就读这一份（file）。
+        # The config the dispatcher is using (the last one that passed the check). It stays here while dispatch runs
+        # (InUse in kernel/parallel.py). follow_last_good: when the dispatcher and the processes it starts read the
+        # config, they read this one (file) if the real one is broken right now.
         self.last_good = kernel_dir / "state" / "config-in-use.json"
         self.follow_last_good = False
-        # 派活进程最近一次重读没读进来、还没恢复时，原因放在这里；`sia status` 是另一个进程，从这里读（#802）。
+        # Why the dispatcher's last reread failed, while it has not recovered. `sia status` is another process and reads it here (#802).
         self.unread = kernel_dir / "state" / "config-unread.json"
         self._real_verdict = (None, True)  # ((mtime_ns, size) of the real file, whether it checked)
         self._live_seen = None  # (mtime_ns of the file in force, what live() returned for it)
 
     @property
     def file(self) -> Path:
-        """现在读哪一份配置：每次读都现判，坏了读最近一次好的，改好了马上又读真的。只是命令行的一条命令总读真的。"""
+        """Which config to read now, decided at each read: the last good one while the real one is broken, the real
+        one again as soon as it is fixed. A single command-line command always reads the real one."""
         if not self.follow_last_good or self._real_checks() or not self.last_good.is_file():
             return self.real
         return self.last_good
@@ -69,7 +71,7 @@ class Config:
             try:
                 check(self.real)
                 self._real_verdict = (stamp, True)
-            except Exception:  # noqa: BLE001 —— 写成什么样都只算坏的
+            except Exception:  # noqa: BLE001 -- whatever it says, it only counts as broken
                 self._real_verdict = (stamp, False)
         return self._real_verdict[1]
 
@@ -84,7 +86,8 @@ class Config:
         return limits.load(self.file)
 
     def live(self, fallback: limits.KernelConfig) -> limits.KernelConfig:
-        """当前的内核配置：决定方运行中改了上限，正在做的 Run 下一次核对就按新的算（读不了就用开工时的）。"""
+        """The current Kernel config. If the decision maker changes the limits while SIA runs, a Run in progress uses
+        the new ones at its next check (the ones from its start if they cannot be read)."""
         try:
             stamp = self.file.stat().st_mtime_ns
         except OSError:
@@ -109,14 +112,14 @@ class Config:
         launcher.use_tools(launcher.checked_tools(self.raw().get("tools")))  # before unready, which asks where they are
         if launcher.SYSTEM == "linux":
             launcher.require_sandbox()
-            k.sandbox_read  # 写得不对在开工前就说
+            k.sandbox_read  # a wrong setting is reported before work starts
             if why := launcher.linux_problem(team.programs, self.raw().get("linux")):  # an opt-in for experimental
                 raise limits.ConfigError(why)
         if any(not supply.program(p).fake for p in team.programs):
-            launcher.verify_plugin_copies()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
+            launcher.verify_plugin_copies()  # a changed skill copy is refused in plain words before work starts (PluginCopyChanged is a ConfigError)
         for p in sorted(team.programs):  # each program's own set-up and stored login, as its adapter reads them
             if unready := team.adapters[p].unready(k):
-                raise limits.ConfigError(f"SIA 没有启动：{unready.why}。{unready.fix}")
+                raise limits.ConfigError(f"SIA did not start: {unready.why}. {unready.fix}")
         launcher.use_network(self.network(required=any(not supply.program(p).fake for p in team.programs)))
         return cfg, team
 
@@ -157,7 +160,7 @@ class Config:
         self.unread.unlink(missing_ok=True)
 
     def why_unread(self) -> str:
-        """派活进程现在读不进真的那份配置的原因；读得进、或者没有派活进程记过，是空的。"""
+        """Why the dispatcher cannot read the real config now. Empty if it can, or if no dispatcher has recorded one."""
         try:
             data = json.loads(self.unread.read_text())
         except (OSError, ValueError):
@@ -173,9 +176,9 @@ class Config:
             try:
                 raw = json.loads(self.real.read_text())
             except (OSError, ValueError) as e:
-                raise Unchanged(f"内核配置读不出来（{brief(str(e), 200)}）") from None
+                raise Unchanged(f"The Kernel config cannot be read ({brief(str(e), 200)})") from None
             if not isinstance(raw, dict):
-                raise Unchanged("内核配置不是一个 JSON 对象")
+                raise Unchanged("The Kernel config is not a JSON object")
             return raw
         with filelock.rewriting(self.real, load, indent=2) as raw:
             yield raw

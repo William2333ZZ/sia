@@ -174,8 +174,8 @@ class LoginErrorIsAStopNotAFailure(Case):
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "stopped", r.stdout)
         self.assertEqual(a["stop_kind"], "login")
-        self.assertIn("登录出了问题", a["reason"])
-        self.assertIn("批准也保留", a["reason"])
+        self.assertIn("has a problem", a["reason"])
+        self.assertIn("kept the workspace and the approval", a["reason"])
         self.assertIn("claude-login", a["reason"])
         from kernel.desks import Items
         self.assertTrue(Items(self.home.kernel).get(n).get("approved"))  # 批准保留

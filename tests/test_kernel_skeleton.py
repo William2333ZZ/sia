@@ -124,8 +124,8 @@ class KernelTestCase(unittest.TestCase):
 
 class LimitsAreRequired(KernelTestCase):
     def test_refuses_to_start_and_names_the_missing_limit(self):
-        names = {"per_attempt_usd": "每次尝试的花费上限",
-                 "per_attempt_minutes": "每次尝试的时长上限"}
+        names = {"per_attempt_usd": "cost limit of one Run",
+                 "per_attempt_minutes": "time limit of one Run"}
         for missing, plain in names.items():
             with self.subTest(missing=missing):
                 limits = {k: v for k, v in LIMITS.items() if k != missing}
@@ -173,7 +173,7 @@ class LimitsStopTheAttempt(KernelTestCase):
         # 停下：超支之后没有再调用把关方。
         self.assertEqual([c["role"] for c in self.home.fake_calls()], ["implementer"])
         # 报告：大白话说清楚是哪个上限、花了多少、现场在哪、接下来能做什么。
-        self.assertIn("每次尝试的花费上限", r.stdout)
+        self.assertIn("reached its cost limit", r.stdout)
         self.assertIn("per_attempt_usd", r.stdout)  # 兜底的美元上限：说哪个配置项，不报美元数（#38）
         self.assertIn(str(self.home.workspace("a-0001")), r.stdout)
         self.assertIn("sia resume", r.stdout)
@@ -188,7 +188,7 @@ class LimitsStopTheAttempt(KernelTestCase):
         self.home.write_config(behaviors={"implementer": {"cost": 0.3}, "reviewer": {"cost": 0.9}})
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("每次尝试的花费上限", r.stdout)
+        self.assertIn("reached its cost limit", r.stdout)
         paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
         self.assertEqual([e["status"] for e in paused], ["limit_reached"])
 
@@ -197,7 +197,7 @@ class LimitsStopTheAttempt(KernelTestCase):
         self.home.write_config({**LIMITS, "total_usd": 0.5})
         self.assertEqual(self.home.sia("run", "第一条").returncode, 0)
         self.assertEqual(self.home.sia("run", "第二条").returncode, 0)
-        self.assertIn("total_usd 已经去掉", self.home.sia("status").stdout)
+        self.assertIn("total_usd is gone", self.home.sia("status").stdout)
 
     def test_duration_limit_stops_a_slow_agent(self):
         # 时长上限 2 秒；单次超时 60 秒（远大于时长上限），所以挡住它的只能是时长上限。
@@ -207,7 +207,7 @@ class LimitsStopTheAttempt(KernelTestCase):
         r = self.home.sia("run", "给 SIA 加一条命令", timeout=30)
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("时长上限", r.stdout)
+        self.assertIn("time limit", r.stdout)
         self.assertIn("sia resume", r.stdout)
         self.assertTrue(self.home.fake_pids())
         for pid in self.home.fake_pids():
@@ -310,7 +310,7 @@ class StopResumeAbandon(KernelTestCase):
         for pid in pids:
             self.assertFalse(alive(pid), f"进程 {pid} 在叫停 10 秒后还活着")
         self.assertEqual(stop.returncode, 0, stop.stdout + stop.stderr)
-        self.assertIn("已叫停", stop.stdout)
+        self.assertIn("stopped, waiting for you", stop.stdout)
         out, _ = run.communicate(timeout=10)
         self.assertEqual(run.returncode, 3, out)
         self.assertIn("sia resume", out)
@@ -328,7 +328,7 @@ class StopResumeAbandon(KernelTestCase):
         self.assertEqual([(c["role"], Decimal(c["max_budget_usd"])) for c in calls],
                          [("implementer", Decimal("1.0")), ("reviewer", Decimal("0.7")),
                           ("reviewer", Decimal("0.7"))])
-        self.assertIn("中途叫停后续做过 1 次（用量已合并计算）", r.stdout)
+        self.assertIn("stopped and resumed 1 times (usage added up)", r.stdout)
         self.assertIn("## Run 1 (a-0001)", r.stdout)
         self.assertFalse(self.home.workspace("a-0002").exists())
         paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
@@ -342,11 +342,11 @@ class StopResumeAbandon(KernelTestCase):
         run.communicate(timeout=10)
         r = self.home.sia("abandon")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("已放弃", r.stdout)
+        self.assertIn("- Result: abandoned", r.stdout)
         self.assertIn("abandon_requested", [e["event"] for e in self.home.events()])
         self.assertTrue((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl").exists())
         self.assertTrue((self.home.workspace("a-0001") / "review" / ".sia" / "fake-calls.jsonl").exists())
-        self.assertIn("已放弃", self.home.sia("status").stdout)
+        self.assertIn("- Result: abandoned", self.home.sia("status").stdout)
         # 放弃之后不能再续做；可以开始新的尝试。
         self.assertEqual(self.home.sia("resume").returncode, 2)
 
@@ -371,7 +371,7 @@ class StopResumeAbandon(KernelTestCase):
         stop = self.home.sia("stop", timeout=30)
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(stop.returncode, 0, stop.stdout + stop.stderr)
-        self.assertIn("已叫停", stop.stdout)
+        self.assertIn("stopped, waiting for you", stop.stdout)
         for pid in [*self.home.fake_pids(), run.pid]:
             self.assertFalse(alive(pid), f"进程 {pid} 在叫停后还活着")
         self.assertEqual(self.home.sia("abandon").returncode, 0)
@@ -405,7 +405,7 @@ class StopResumeAbandon(KernelTestCase):
         self.home.write_config()
         r = self.home.sia("stop")
         self.assertEqual(r.returncode, 2)
-        self.assertIn("没有正在进行的尝试", r.stdout)
+        self.assertIn("No Run is in progress now", r.stdout)
 
 
 # ====================================================================== 验收 5：卡死与报错
@@ -419,8 +419,8 @@ class HungAndFailingAgents(KernelTestCase):
         r = self.home.sia("run", "给 SIA 加一条命令", timeout=30)
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("超时", r.stdout)
-        self.assertIn("失败", r.stdout)
+        self.assertIn("timed out", r.stdout)
+        self.assertIn("failed", r.stdout)
         for pid in self.home.fake_pids():
             self.assertFalse(alive(pid), f"进程 {pid} 还活着")
         calls = [e for e in self.home.events() if e["event"] == "call_finished"]
@@ -432,8 +432,8 @@ class HungAndFailingAgents(KernelTestCase):
         self.home.write_config(behaviors={"implementer": {"error": True, "cost": 0.05}})
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("报错", r.stdout)
-        self.assertIn("失败", r.stdout)
+        self.assertIn("reported an error", r.stdout)
+        self.assertIn("failed", r.stdout)
         self.assertEqual([c["role"] for c in self.home.fake_calls()], ["implementer"])
         calls = [e for e in self.home.events() if e["event"] == "call_finished"]
         self.assertEqual([(c["outcome"], c["cost_usd"]) for c in calls], [("error", "0.05")])
@@ -468,8 +468,8 @@ class DeliveryRecord(KernelTestCase):
         for e in finished:
             self.assertTrue({"role", "outcome", "cost_usd", "seconds", "output"} <= e.keys())
         summary = self.home.summary()
-        for text in ("会失败的一条", "会超支的一条", "会成功的一条", "失败", "已放弃", "已完成",
-                     "## Run 1 (a-0001)", "## Run 2 (a-0002)", "## Run 3 (a-0003)", "动手方", "把关方"):
+        for text in ("会失败的一条", "会超支的一条", "会成功的一条", "failed", "abandoned", "done",
+                     "## Run 1 (a-0001)", "## Run 2 (a-0002)", "## Run 3 (a-0003)", "implementer", "reviewer"):
             self.assertIn(text, summary)
         self.assertEqual(self.home.sia("status").stdout.strip(), summary.strip())
 

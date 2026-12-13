@@ -1,4 +1,4 @@
-"""选活闸恢复之前就结束的 Run（#779）：看交付记录里谁先谁后，不比只到秒的时间。"""
+"""A Run that ended before the picking gate reopened (#779): told by the order in the delivery record, not by times that go only to the second."""
 import json
 import tempfile
 import unittest

@@ -140,7 +140,7 @@ class RollingSwitch(Case):
         self.assertEqual(reexec, ["rolling"])
         self.assertTrue(self.home.events("workers_adopted"))
         self.assertTrue(self.home.events("version_installed"))  # both Runs made the same change: the one that finished later had nothing new to swap in
-        self.assertIn("已叫停", out)
+        self.assertIn("Stopped:", out)
 
     def stopped_on_v1_then_resumed_on_v2(self, keep_record: bool) -> dict:
         """Start on the first Kernel and stop halfway; switch to the second Kernel and carry on, and the carrying on runs the second Kernel's code
@@ -313,7 +313,7 @@ class CommandsRunOnTheCurrentKernel(Case):
     def test_status_from_the_entry_uses_the_current_kernel(self):
         limits = self.repo / "kernel" / "limits.py"
         limits.write_text(limits.read_text().replace(
-            '"累计花费上限 total_usd 已经去掉（ADR-0021）', '"（第四份内核）累计花费上限 total_usd 已经去掉（ADR-0021）'))
+            '"The total cost limit total_usd is gone (ADR-0021)', '"(fourth Kernel) The total cost limit total_usd is gone (ADR-0021)'))
         subprocess.run([*GIT, "-C", str(self.repo), "commit", "-q", "-am", "v4"], check=True)
         subprocess.run([*GIT, "-C", str(self.repo), "tag", "v4"], check=True)
         self.configure()
@@ -326,7 +326,7 @@ class CommandsRunOnTheCurrentKernel(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = self.home.sia("status")  # the entry is this code (REPO/bin/sia), not the fourth Kernel
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("（第四份内核）累计花费上限 total_usd 已经去掉", r.stdout)
+        self.assertIn("(fourth Kernel) The total cost limit total_usd is gone", r.stdout)
         # The switch itself still runs through the entry: if the new Kernel is broken, you can still switch back.
         r = self.switch("--back")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
