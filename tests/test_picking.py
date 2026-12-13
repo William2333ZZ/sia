@@ -193,7 +193,7 @@ class KernelChecksEveryDraft(Case):
         dropped = {e["draft"]: e["reason"] for e in self.home.events("order_draft_dropped") if e["attempt"] == first}
         self.assertEqual(set(dropped), {"2.json", "3.json", "4.json"})
         self.assertIn("no_acceptance", dropped["2.json"])
-        self.assertIn("读不了", dropped["3.json"])
+        self.assertIn("unreadable", dropped["3.json"])
         self.assertIn("over the cap", dropped["4.json"])
         self.assertIn("2.json", self.status())  # which one was dropped and why shows in `sia status`
 

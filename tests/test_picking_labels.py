@@ -135,7 +135,7 @@ class Materials(Case):
                     run(3, "failed", kind=kernel_flow.KIND, kernel_line={"rejected": "  \n "}),
                     run(5, "failed", kind=kernel_flow.KIND, kernel_line="坏的")]
         text = (self.write([], attempts) / "recent-runs.md").read_text()
-        self.assertIn("：失败——没做成\n", text)
+        self.assertIn("：failed——没做成\n", text)
         self.assertNotIn("Kernel 候选被拒的原因", text)
         self.assertNotIn("只在交付记录里的原因", text)
 
