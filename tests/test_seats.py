@@ -150,7 +150,7 @@ class WhatIsDoneFirst(Case):
         one, two = self.file_for(title="Home page"), self.file_for(title="List page")
         self.serve()
         pick = self.home.picking_runs()
-        self.assertEqual([a["slot"] for a in pick], [0])
+        self.assertEqual({a["slot"] for a in pick}, {0})  # a project Order closing lifts the empty-round pause (#885): more rounds may follow
         started = {e["attempt"]: e["time"] for e in self.home.events("attempt_started")}
         self.assertLess(started[pick[0]["id"]], started[self.runs()[two]["id"]], "picking started while the project's second Order was still queued")
         self.assertEqual(self.runs()[one]["status"], "succeeded")

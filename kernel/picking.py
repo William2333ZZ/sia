@@ -192,7 +192,9 @@ def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
     old = gates.ended_before_clear(k, KIND)
     recent = [a for a in attempts if a["id"] not in old]
     empty = []
-    for a in reversed([a for a in _rounds(recent) if runs.is_succeeded(a) or runs.is_failed(a)]):
+    # An automatic lift (#885) starts only this count over: picked Orders that failed before it still count below.
+    lifted = gates.ended_before_clear(k, gates.PICKING_LIFTED)
+    for a in reversed([a for a in _rounds(recent) if a["id"] not in lifted and (runs.is_succeeded(a) or runs.is_failed(a))]):
         if (a.get("picking") or {}).get("qualified"):
             break
         if (a.get("picking") or {}).get("waiting_on"):
@@ -227,13 +229,87 @@ def gate(k, attempts: list[dict] | None = None) -> gates.Gate | None:
     kind, why = halt_reason(k, s, k.runs.all() if attempts is None else attempts)
     if not kind:
         return None
-    return gates.Gate(KIND, kind, why, "Read why, then let it pick again with `sia unpause`", None, "picking its own work")
+    recover = "Read why, then let it pick again with `sia unpause`"
+    if kind == EMPTY:
+        recover = (f"It lifts by itself when one of picking's inputs changes ({', '.join(row[0] for row in LIFTS)}); "
+                   "or read why, then let it pick again with `sia unpause`")
+    return gates.Gate(KIND, kind, why, recover, None, "picking its own work")
 
 
 def waiting_for_a_person(k) -> bool:
     """Asked by `sia unpause`: is picking stopped, waiting for a person to resume it (a config error does not count: fix the config)."""
     g = gate(k)
     return g is not None and g.kind != "picking-config"
+
+
+# ---------------------------------------------------------------------- the empty-round pause lifts by itself (#885)
+
+EMPTY = "picking-empty"  # the one pause that lifts by itself; every other gate is left alone
+NOTED = "picking_noted"  # where gates.json keeps the inputs noted at the first look of a pause
+INSTALLS = ("version_installed", "kernel_switched", "sia_switched")
+# What lifts the empty-round pause, one row per input of picking: (what changed, in plain words; "new" or "gone";
+# which marks of _marks). A mark that is new, or gone, against the marks noted when the pause was first seen lifts it.
+LIFTS = (("an Order approved", "new", "approved"),
+         ("an Order closed", "gone", "open"),
+         ("a version or Kernel change installed", "new", "installed"),
+         ("a decision-maker answer recorded", "new", "answered"),
+         ("a new comment on the goal", "new", "goal"),
+         ("a new trusted issue", "new", "open"))
+
+
+def _marks(k, desk, goal_repo: str) -> dict[str, list[str]]:
+    """Picking's inputs as they are now, under the names LIFTS uses. One that cannot be read now is left out."""
+    out = {"approved": [f"#{n}" for n, rec in desk.items.load().items() if rec.get("approved")]}
+    f = k.kernel_dir / "records" / "events.jsonl"
+    lines = f.read_text(errors="replace").splitlines() if f.is_file() else []
+    found = [x for x in lines if any(f'"event": "{e}"' in x for e in INSTALLS)]
+    out["installed"] = [brief(found[-1], 200)] if found else []  # the latest install only: a later one is a new mark
+    try:
+        inbox = json.loads((k.kernel_dir / "channel" / "inbox.json").read_text())["items"]
+        out["answered"] = [f"inbox item {i['number']}" for i in inbox if i.get("status") == "answered"]
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        out["answered"] = []
+    issues, why = _goal_call(desk.gh.list_issues)
+    if not why:
+        out["open"] = [f"#{i['number']}" for i in issues if i["state"] == "open"]
+    if goal_repo:
+        # Only the owner's words count, as in owner.md; the question and plan issues are the Kernel's own writing.
+        issues, why = _goal_call(lambda: desks.goal(k, goal_repo, retry=False).gh.list_issues(state="all"))
+        if not why:
+            mine = [i for i in issues if _by_owner(goal_repo, i.get("author")) and not {QUESTION, PLAN} & set(i["labels"])]
+            out["goal"] = [f"#{i['number']}" for i in mine] + [
+                f"#{i['number']} comment {n}" for i in issues
+                for n, who in enumerate(i.get("comment_authors") or [], 1) if _by_owner(goal_repo, who)]
+    return out
+
+
+def lift_empty_pause(k, desk) -> dict[str, list[str]]:
+    """The dispatcher asks every time it looks (through catch_up): the empty-round pause lifts by itself once one of
+    picking's inputs (LIFTS) has changed since the pause was first seen here. Returns what changed; {} when it stays.
+
+    The first look at a pause only notes the inputs (in gates.json, under the round that began the pause),
+    so what changed before it lifts nothing. A lift is one event, gates.PICKING_LIFTED: from it on the earlier rounds
+    no longer count as empty rounds (halt_reason); nothing else starts over. It cannot loop: the next pause begins with
+    another round and notes the inputs anew, so one change lifts once, and max_empty_rounds holds after every lift."""
+    s, problem = settings(k.config.raw())
+    attempts = k.runs.all()
+    if problem or not s.enabled or halt_reason(k, s, attempts)[0] != EMPTY:
+        return {}
+    last = [a for a in _rounds(attempts) if runs.is_succeeded(a) or runs.is_failed(a)][-1]["id"]
+    noted = gates.noted(k, NOTED)
+    seen = dict(noted.get("marks") or {}) if noted.get("round") == last else {}
+    marks = _marks(k, desk, s.goal_repo)
+    changed = {}
+    for what, how, name in LIFTS:
+        if name in seen and name in marks:
+            new, old = (marks[name], seen[name]) if how == "new" else (seen[name], marks[name])
+            if set(new) - set(old):
+                changed[what] = sorted(set(new) - set(old))
+    if changed:
+        k.record.event(gates.PICKING_LIFTED, None, program=KIND, round=last, changed=changed)
+    elif any(name not in seen for name in marks):
+        gates.note(k, NOTED, {"round": last, "marks": {**marks, **seen}})
+    return changed
 
 
 # ====================================================================== when to start a picking Run

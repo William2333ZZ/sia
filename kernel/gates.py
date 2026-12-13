@@ -32,6 +32,10 @@ from kernel.records import brief, now
 DEFAULT_PAUSE_AFTER_FAILURES = 5
 # The gate of SIA picking its own work (kernel/picking.py, whose Runs carry the same kind).
 PICKING = "picking"
+# The event of picking's empty-round pause lifting by itself (#885, kernel/picking.py). It is not the decision
+# maker's act and reopens nothing else: ended_before_clear(k, PICKING_LIFTED) gives the Runs that ended before the
+# last one, and only picking's count of empty rounds leaves those out.
+PICKING_LIFTED = "picking_pause_lifted"
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,16 @@ def _cleared(k) -> dict:
 def _update(k, key: str, change) -> None:
     with filelock.rewriting(_file(k), lambda: _load(k)) as data:
         data[key] = change(dict(data.get(key, {})))
+
+
+def noted(k, key: str) -> dict:
+    """What a gate's owner keeps in gates.json under key between looks (picking: the inputs of its pause, #885)."""
+    kept = _load(k).get(key)
+    return dict(kept) if isinstance(kept, dict) else {}
+
+
+def note(k, key: str, value: dict) -> None:
+    _update(k, key, lambda _: value)
 
 
 def ended_before_clear(k, name: str) -> set[str]:
@@ -111,7 +125,7 @@ def ended_runs(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], s
     f = k.kernel_dir / "records" / "events.jsonl"
     if not f.is_file():
         return ended, installed
-    kinds = ('"attempt_ended"', '"version_installed"', '"dispatch_unpaused"')
+    kinds = ('"attempt_ended"', '"version_installed"', '"dispatch_unpaused"', f'"{PICKING_LIFTED}"')
     for line in f.read_text(errors="replace").splitlines():
         if not any(kind in line for kind in kinds):
             continue
@@ -125,6 +139,8 @@ def ended_runs(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], s
             installed.add(e.get("attempt"))
         elif e.get("event") == "dispatch_unpaused" and unpaused is not None and isinstance(e.get("program"), str):
             unpaused[e["program"]] = len(ended)
+        elif e.get("event") == PICKING_LIFTED and unpaused is not None:
+            unpaused[PICKING_LIFTED] = len(ended)  # under its own name: it reopens no gate, see ended_before_clear's callers
     return ended, installed
 
 
