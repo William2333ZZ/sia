@@ -274,11 +274,19 @@ def on(desk: Desk, attempts) -> set[int]:
 
 
 OLD_KERNEL = "这次 Run 的单在 {} 仓库，要用 ADR-0027 之后的 Kernel 接着做"
+# The English form (ADR-0038). A Kernel from before ADR-0038 knows only the Chinese one and would fail a Run that
+# carries this, so it is read from now on and written only once no such Kernel is left to roll back to.
+OLD_KERNEL_EN = "This Run's Order is in the {} repository. Carry it on with a Kernel from ADR-0027 or later"
 
 
 def old_kernel_mark(a: dict) -> str:
     """写在 Run 的 project_refused 里：旧 Kernel 看到它就不接着做（它认不得 order，会当成没有工作项）。新的认得，不当拒绝。"""
     return OLD_KERNEL.format(a["order"]["desk"])
+
+
+def is_old_kernel_mark(a: dict, refused) -> bool:
+    """Whether `refused` is only that mark, in either language: not a refusal for this Kernel."""
+    return bool(a.get("order")) and refused in (old_kernel_mark(a), OLD_KERNEL_EN.format(a["order"]["desk"]))
 
 
 def tag(a: dict, data):
@@ -370,6 +378,7 @@ class Items:
 
 
 NOTE_SECTION = "## 决定方批准时的说明"
+NOTE_SECTION_EN = "## Note from the approval"  # read from now on, written later (ADR-0038)
 
 
 def with_note(body: str, note: str, by: str = "决定方") -> str:
@@ -378,7 +387,7 @@ def with_note(body: str, note: str, by: str = "决定方") -> str:
     if not note:
         return body
     section = f"{NOTE_SECTION}\n\n{note}\n\n（{by}批准这张单时写的；收窄范围、补充事实都以这一节为准。）"
-    if section in body:
+    if section in body or f"{NOTE_SECTION_EN}\n\n{note}\n\n" in body:
         return body
     return f"{body.rstrip()}\n\n{section}"
 

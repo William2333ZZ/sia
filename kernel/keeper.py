@@ -67,7 +67,7 @@ from pathlib import Path
 from kernel import (agents, calls, desks, filelock, gates, kernel_flow, kernels, launcher, login_check, order_drafts,
                     order_ops, picking, plan_usage, projects, resuming, runs, step, supply, workflow_host)
 from kernel.limits import ConfigError
-from kernel.records import STATUS_PLAIN, brief, duration, now
+from kernel.records import STATUS_PLAIN, attempt_text, brief, duration, now, run_heading
 
 REPO = Path(__file__).resolve().parent.parent
 POLICY_FILE = Path(__file__).with_name("keeper_policy.md")
@@ -376,7 +376,7 @@ def look(k, cfg, busy=(), facts: dict | None = None, orders=()) -> Look:
 
 
 def _is_order(item: dict) -> bool:
-    return item.get("kind") == "approval" and item.get("what") == picking.APPROVAL_WHAT
+    return item.get("kind") == "approval" and item.get("what") in (picking.APPROVAL_WHAT, picking.APPROVAL_WHAT_EN)
 
 
 def _adapter_name(cfg) -> str | None:
@@ -802,20 +802,20 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
     # 现在的状况：`sia status` 的开头，加最近十来次 Run（全部历史太长，也用不上）。里面有实例和工作项写的字：整份当引用。
     # Kernel Line 的 Run 整段不递：等批准的那一段里有指纹和批准的命令，那是给批准人看的。
     # 选活 Run 的细节也不递：里面摘着它提的草稿的原话，只能由人定的单的正文不进看护的任何材料（ADR-0032）。
-    head, *sections = k.status()[1].split("\n## 第 ")
+    # Each Run's section is written from its record, not cut out of the status text: no wording of a heading, and no
+    # heading a Run's own words imitate, can let a hidden section through (ADR-0038). Only the head is cut, before
+    # the first Run's heading; when that heading is not there, the head is left out.
     hidden = {a["number"]: f"- 改 Kernel 的 Run：{KERNEL_LINE_ONLY_PEOPLE}，细节不递给你。" for a in attempts
               if on_kernel_line(a)}
     hidden.update({a["number"]: "- 选活 Run：它提的 Order 要你判的在 orders.md 里，细节不在这里重复。" for a in attempts
                    if a.get("kind") == picking.KIND and a["number"] not in hidden})
-    ids = {a["number"]: a["id"] for a in attempts}
-
-    def shown(section: str) -> str:
-        m = re.match(r"(\d+) 次", section)
-        n = int(m.group(1)) if m else None
-        return section if n not in hidden else f"{n} 次尝试（{ids[n]}）\n{hidden[n]}"
-    sections = [shown(x) for x in sections]
+    status = k.status()[1]
+    cut = status.find("\n" + run_heading(attempts[0]) + "\n") if attempts else len(status)
+    head = status[:cut] if cut >= 0 else "(The head of `sia status` could not be told apart from the Runs: left out.)"
+    sections = [attempt_text(a) if a["number"] not in hidden else f"{run_heading(a)}\n{hidden[a['number']]}"
+                for a in attempts[-12:]]
     (dest / "status.md").write_text("\n".join(["# SIA 现在的状况（`sia status` 的原文）", "", UNTRUSTED, "",
-                                               *quoted("\n## 第 ".join([head, *sections[-12:]]), 20000)]) + "\n")
+                                               *quoted("\n\n".join([head.rstrip(), *sections]), 20000)]) + "\n")
 
     lines = ["# 因为连续没做成被暂停派活的程序", "", UNTRUSTED, ""]
     for program, numbers in sorted(seen.paused.items()):
@@ -1014,10 +1014,14 @@ def order_problem(item: dict) -> str:
     return f"内核按内容判定它涉及：{'、'.join(kinds)}" if kinds else order_drafts.off_line(order)
 
 
+_DRAFT_AT = re.compile("(?:" + "|".join(map(re.escape, (order_drafts.DRAFT_HEADING, order_drafts.DRAFT_HEADING_EN)))
+                       + ")\n```json\n")
+
+
 def draft_in(content) -> dict | None:
     """选活建的单正文里那份 Order 草稿（来源记成选活，见 order_drafts.stamped）；没有、读不出返回 None。"""
-    head, sep, tail = str(content).partition("## Order 草稿原文\n```json\n")
-    order = order_drafts.parse(tail.rsplit("\n```", 1)[0]) if sep else None
+    m = _DRAFT_AT.search(str(content))  # the first heading, in either language
+    order = order_drafts.parse(str(content)[m.end():].rsplit("\n```", 1)[0]) if m else None
     return {**order, order_drafts.SOURCE_FIELD: order_drafts.SOURCE} if order is not None else None
 
 
@@ -1196,9 +1200,9 @@ def screened_body(content: str, n: int, title: str) -> str | None:
     """待办里那一份（选活写的：第一行 "#N 标题"，一行“为什么要你批准”，可能有一行选活的说明，空一行，然后是
     整份正文）里的正文。开头不是这个样子就返回 None。"""
     lines = str(content).split("\n")
-    if len(lines) < 3 or lines[0] != f"#{n} {title}" or not lines[1].startswith("为什么要你批准："):
+    if len(lines) < 3 or lines[0] != f"#{n} {title}" or not lines[1].startswith((picking.WHY_ASKED, picking.WHY_ASKED_EN)):
         return None
-    at = 3 if lines[2].startswith("选活这一轮自己的说明：") else 2
+    at = 3 if lines[2].startswith((picking.OWN_NOTE, picking.OWN_NOTE_EN)) else 2
     if len(lines) <= at or lines[at] != "":
         return None
     return "\n".join(lines[at + 1:])

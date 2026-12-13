@@ -132,8 +132,13 @@ def body(order: dict, attempt_id: str) -> str:
     if deps:
         parts += ["## 依赖", *[f"- {_s(d.get('ref'))}（{'已换上' if d.get('landed') is True else '没换上'}"
                               f"；依据：{_s(d.get('evidence'))}）" for d in deps], ""]
-    parts += ["## Order 草稿原文", "```json", json.dumps(order, ensure_ascii=False, indent=1), "```"]
+    parts += [DRAFT_HEADING, "```json", json.dumps(order, ensure_ascii=False, indent=1), "```"]
     return "\n".join(parts)
+
+
+# The heading above the draft in an Order's body. The keeper finds the draft by it (keeper.draft_in). Written in
+# Chinese for now; the English form is read from now on (ADR-0038).
+DRAFT_HEADING, DRAFT_HEADING_EN = "## Order 草稿原文", "## Order draft (original)"
 
 
 # ---------------------------------------------------------------- 要不要人批准

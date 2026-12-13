@@ -94,7 +94,7 @@ def status_line(k) -> str:
             f"【分诊 {r['number']}】{issue_text(r)} {DECISION_PLAIN[r['final']['decision']]}"
             + ("（你已改判）" if r.get("overruled") else "") for r in auto[-5:]) + "。"
     return line
-LABEL_APPROVAL = "把工作项标成 ready-for-agent"
+LABEL_APPROVAL = "label the Order ready-for-agent"  # an inbox item's `what`, compared only in this process
 DEFAULT_MAX_PER_RUN = 10
 DOC_LIMIT_CHARS = 60_000
 
@@ -376,7 +376,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
                         state = (open_items or {}).get(d["into"])
                         if state is None or d["into"] == issue:
                             entry["human_only"] = f"要并入的 #{d['into']} 不在未关闭工作项清单里"
-                        elif state == "进行中":
+                        elif state == workflow_host.IN_PROGRESS:
                             entry["human_only"] = f"要并入的 #{d['into']} 已经开工，不能再并"
         return self._add(entry)
 

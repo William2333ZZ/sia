@@ -81,12 +81,12 @@ def lost_lines(first_base: Path, current: Path, original: Path, candidate: Path)
     for rel in sorted(changed(b, c)):
         if c.get(rel) is None:
             if cand.get(rel) is not None:
-                lost[rel] = ["（别的尝试删掉了这个文件，候选版本里它又回来了）"]
+                lost[rel] = [BACK_AGAIN]
         elif cand.get(rel) is None:
-            lost[rel] = ["（别的尝试改过的这个文件，在候选版本里整个不见了）"]
+            lost[rel] = [GONE]
         elif rel not in ours:
             if cand[rel] != c[rel]:
-                lost[rel] = _missing(c[rel], cand[rel]) or ["（这个文件和新的运行版本不一样）"]
+                lost[rel] = _missing(c[rel], cand[rel]) or [DIFFERENT]
         else:
             missing = _missing_added(b.get(rel) or b"", c[rel], cand[rel])
             if missing:
@@ -94,9 +94,30 @@ def lost_lines(first_base: Path, current: Path, original: Path, candidate: Path)
     return lost
 
 
+# The lines that stand for a whole file in `lost`. A reviewer's confirmation is stored on the Run (overwrite_confirmed)
+# and compared with them later, maybe by another Kernel: written in Chinese for now, either language counts as the
+# same line (ADR-0038).
+BACK_AGAIN = "（别的尝试删掉了这个文件，候选版本里它又回来了）"
+GONE = "（别的尝试改过的这个文件，在候选版本里整个不见了）"
+DIFFERENT = "（这个文件和新的运行版本不一样）"
+BINARY = "（二进制文件和新的运行版本不一样）"
+PLACEHOLDERS_EN = {
+    BACK_AGAIN: "(Another Run deleted this file, and it is back in the candidate)",
+    GONE: "(Another Run changed this file, and it is gone from the candidate)",
+    DIFFERENT: "(This file is not the same as in the new current version)",
+    BINARY: "(This binary file is not the same as in the new current version)",
+}
+_TWINS = {**PLACEHOLDERS_EN, **{en: zh for zh, en in PLACEHOLDERS_EN.items()}}
+
+
+def same_line(line: str) -> set[str]:
+    """The line and its twin in the other language, if it is one of the placeholders above."""
+    return {line, _TWINS[line]} if line in _TWINS else {line}
+
+
 def _missing(theirs: bytes, result: bytes) -> list[str]:
     if not (_text(theirs) and _text(result)):
-        return ["（二进制文件和新的运行版本不一样）"]
+        return [BINARY]
     have = Counter(result.decode().splitlines())
     out = []
     for line in theirs.decode().splitlines():
@@ -108,7 +129,7 @@ def _missing(theirs: bytes, result: bytes) -> list[str]:
 
 def _missing_added(base: bytes, theirs: bytes, result: bytes) -> list[str]:
     if not all(_text(x) for x in (base, theirs, result)):
-        return [] if theirs == result else ["（二进制文件和新的运行版本不一样）"]
+        return [] if theirs == result else [BINARY]
     bl, tl = base.decode().splitlines(), theirs.decode().splitlines()
     added = Counter()
     for op, _, _, j1, j2 in difflib.SequenceMatcher(a=bl, b=tl, autojunk=False).get_opcodes():

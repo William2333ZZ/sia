@@ -251,6 +251,11 @@ class RunStore:
         owner = os.getpid() if (more and not paused) else None
         if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self.k.stopped_by_service():
             a["stop_kind"] = "service"  # 系统结束了派活进程（服务重启、关机），不是人叫停：会自己接着做（ADR-0033）
+        elif status == "stopped" and not ending.stop_kind and resuming.person_reason(reason):
+            # A person's stop is marked by kind, not only by its words, and a kind left from an earlier stop is
+            # replaced: no leftover kind can make it carry on by itself (ADR-0038).
+            a["stop_kind"] = "person"
+            a.pop("plan_wait", None)
         if status == "stopped" and a.get("stop_kind") not in resuming.WAITS and resuming.ended_by_guard(self.k, a):
             # The guard's hard stop ended it, whenever it started: a person's stop, decided now (ADR-0033).
             a["stop_kind"] = "guard"

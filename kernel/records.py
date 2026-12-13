@@ -180,9 +180,14 @@ def usage_by_family(a: dict) -> dict[str, tuple[int, float, dict]]:
     return out
 
 
+def run_heading(a: dict) -> str:
+    """The heading of a Run's section in `sia status` and summary.md."""
+    return f"## Run {a['number']} ({a['id']})"
+
+
 def attempt_text(a: dict) -> str:
     from kernel import runs
-    lines = [f"## 第 {a['number']} 次尝试（{a['id']}）",
+    lines = [run_heading(a),
              f"- 要做的改进：{a['request']}",
              *([f"- 属于外部项目：{a['project']['name']}" + (f"（{a['project']['repo']}）" if a['project'].get('repo') else "")]
                if a.get("project") else []),

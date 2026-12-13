@@ -255,7 +255,7 @@ class TerminalClosed(Case):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         self.serve(expect=3)
         a = self.run_()
-        self.assertEqual((a["status"], a.get("stop_kind"), a["reason"]), ("stopped", None, STOPPED_REASON))
+        self.assertEqual((a["status"], a.get("stop_kind"), a["reason"]), ("stopped", "person", STOPPED_REASON))
         self.assertEqual(self.home.events("self_resumed"), [])
 
     def test_a_serve_started_with_nohup_keeps_going_when_the_terminal_closes(self):

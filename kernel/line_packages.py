@@ -63,9 +63,9 @@ def read_package(source: str, dest: Path) -> tuple[str, str]:
     if src.is_symlink() or not src.is_dir():
         raise config.Unchanged(f"{source} 里没有 line/ 这个目录")
     try:
-        versions.copy_plain(src, dest / "line")
+        versions.copy_plain(src, dest / "line", what="Line 包")
     except versions.NotPlain as e:
-        raise config.Unchanged(str(e).replace("实现区", "Line 包")) from None
+        raise config.Unchanged(str(e)) from None
     digest, size = _digest(dest / "line")
     if size > LINE_MAX_BYTES:
         raise config.Unchanged(f"line/ 一共 {size} 字节，最多 {LINE_MAX_BYTES}")

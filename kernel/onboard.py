@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from kernel import config, desks, line_packages, project_tree, projects
-from kernel.limits import ConfigError
+from kernel.limits import ConfigError, refusal_reason
 from kernel.records import brief
 from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
 
@@ -296,7 +296,7 @@ def _check_whole(k, raw: dict) -> None:
         try:
             config.check(f)
         except ConfigError as e:
-            raise Refused(str(e).removeprefix("SIA 没有启动：").replace(str(f), str(k.config.real)).rstrip("。")) from None
+            raise Refused(refusal_reason(e).replace(str(f), str(k.config.real)).rstrip("。")) from None
 
 
 def _label(k, plan: Plan) -> Step:

@@ -932,7 +932,7 @@ def _core_rows(rel: str, was: str, now: str) -> list[tuple[int, str, str]]:
             (0, "去掉的：" + ("、".join(label(u) for u in gone) or "没有"), "")]
     notes = shape_notes(rel, was, now)
     rows.append((0, "形状检查看到的（核心档里不因此拒绝，请判断）：" + ("没有" if not notes else ""), ""))
-    rows += [(0, "- " + n.split("。形状检查不收")[0], "") for n in notes]
+    rows += [(0, "- " + n.split(SHAPE_REFUSED)[0], "") for n in notes]
     for cname, before, after in changed:
         rows.append((0, f"--- {name} 的 {cname}：改前（第 {before[1]} 到 {before[2]} 行） ---", ""))
         rows += _numbered(before, rel, before=True)
@@ -1352,5 +1352,8 @@ def _growth(rel: str, before: dict, after: dict) -> list[str]:
             continue  # 原来就有的同一样东西，多用几次不算
         if extra > 0:
             out.append(f"{rel}:{lines[-extra]} " + _KIND_TEXT[kind].format(name=name)
-                       + "。形状检查不收：允许改的 Kernel 文件只能照原来已有的写法改")
+                       + SHAPE_REFUSED + "：允许改的 Kernel 文件只能照原来已有的写法改")
     return out
+
+
+SHAPE_REFUSED = "。形状检查不收"  # where a shape note's refusal starts; the core-tier list shows the note without it
