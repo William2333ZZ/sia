@@ -131,7 +131,7 @@ def decide(msg: dict) -> dict:
     # 内核没有照办的请求（例如修改锁定内容没写理由、决定方没批准）交回给提出的一方，由它决定怎么办。
     wrapping = _wrapup(h)
     if last.get("kernel"):
-        if last["kernel"] == "review_copy":
+        if last["kernel"] == "review_copy" and last.get("ok"):  # a refused one goes back with the Kernel's reply
             return _next(REVIEWER, "review", _review_prompt(item, work), False)
         role = REVIEWER if wrapping else IMPLEMENTER
         return _next(role, "work", f"内核的答复：{last.get('output', '')}\n"

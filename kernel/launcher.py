@@ -63,7 +63,14 @@ KEEPER = "keeper"
 ALLOWED_TOOLS = "Bash Read Edit Write Glob Grep Skill Agent"
 # 看护 Agent（ADR-0026）只读材料、写一个 JSON：不给 Bash（跑不了命令，也就用不了 gh、curl）、不给子智能体和技能。
 # 这是 Claude Code 自己按工具名单拦的，不是沙箱规则：沙箱那一层（能连出去的地址、读得到的文件）和别的实例一样。
-TOOLS_BY_ROLE = {KEEPER: "Read Write Glob Grep"}
+# The triage Agent and the core reviewer (which runs as TRIAGE) only read the material they are handed and write an
+# answer: no Bash, no sub-agents, no skills (a skill can grant tools), so neither can run the material's code. In the
+# live home's 81 triage calls before this, Bash only ever printed the four material files (Read does that).
+TOOLS_BY_ROLE = {KEEPER: "Read Write Glob Grep", TRIAGE: "Read Write Edit Glob Grep"}
+# Claude Code also reads the user settings in the instance's home, and a settings file can allow a tool or add a hook
+# that runs a command. So for these roles the sandbox keeps them as the Kernel wrote them: the files, and the folders
+# they sit in, cannot be written, moved or replaced (fixed_settings). No live instance ever wrote one (8,248 homes).
+SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
 
 # 实例加载的插件（用户本人要求两个实例都装 mattpocock-skills）。内核自己持有一份固定版本的副本
 # （kernel/vendor/mattpocock-skills，取自插件 1.3.2 的 .claude-plugin/、skills/ 与 MIT 许可证
@@ -406,6 +413,7 @@ class Launch:
     relay: bool = False                      # the program reaches its model through the Kernel's gateway (ADR-0030)
     files: tuple[tuple[str, str], ...] = ()  # written into the fresh home: (path under the home, text)
     keep: tuple[str, ...] = ()               # a resumed session's files under the home, kept when it is cleared
+    agent: bool = False                      # an agent call (calls.call sets it): its environment carries AGENT_MARK
 
     def __post_init__(self) -> None:
         unknown = [g for g in self.grants if g not in GRANTS] + [s for s in (self.secret,) if s and s not in SECRETS]
@@ -427,6 +435,9 @@ def _login(launch: Launch) -> Secret | None:
 
 # The variables a launch may add to the base environment, by program family: exactly these names, nothing else.
 LAUNCH_ENV = {"codex": ("CODEX_HOME",)}  # Codex's home is the .codex of its fake home
+# In the environment of every agent call (Launch.agent), never of a check the Kernel runs itself: bin/test reads it to
+# refuse a whole-suite run, which outlasts one call. It saves a call's time; it is no safety limit.
+AGENT_MARK = "SIA_AGENT"
 
 
 def _checked(inst: Instance, launch: Launch) -> None:
@@ -528,6 +539,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         set(ancestors(inst.attempt_dir) + ancestors(inst.state_dir) + ancestors(HOME)
             + (ancestors(inst.login_dir) if _login(launch) else []))
     )
+    fixed = fixed_settings(inst)
     lines = [
         "(version 1)",
         "(allow default)",
@@ -539,6 +551,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         # ---- 写
         "(deny file-write*)",
         f"(allow file-write* (subpath {q(str(inst.write_zone))}) (subpath {q(str(inst.state_dir))}))",
+        *([f"(deny file-write* {' '.join(f'(literal {q(str(p))})' for p in fixed)})"] if fixed else []),
         # 写放行几个设备文件：命令把输出丢进 /dev/null、读写终端、经 /dev/fd 传管道都要用；
         # 它们不是存储，写进去的东西不留存。
         '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty")'
@@ -567,6 +580,15 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         *_launch_rules(inst, launch),
     ]
     return "\n".join(lines) + "\n"
+
+
+def fixed_settings(inst: Instance) -> list[Path]:
+    """What an instance of a role with a shorter tool list (TOOLS_BY_ROLE) may not write: its home, the home's .claude
+    folder and the settings files (SETTINGS_FILES). The home and the folder only as themselves (not moved away), not
+    what is in them: Claude Code writes its session there. macOS only for now: on Linux the files stay writable."""
+    if inst.role not in TOOLS_BY_ROLE:
+        return []
+    return [inst.home, inst.home / ".claude", *(inst.home / rel for rel in SETTINGS_FILES)]
 
 
 def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
@@ -679,9 +701,9 @@ def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
 
 def _added(base: dict[str, str], inst: Instance, launch: Launch) -> dict[str, str]:
     """The base environment, then what the launch adds (only the names LAUNCH_ENV allows its program, none of which
-    is a base variable), then the Kernel config's program_env for this program."""
+    is a base variable), then the Kernel config's program_env for this program; AGENT_MARK for an agent call."""
     _checked(inst, launch)
-    return {**base, **dict(launch.env), **program_env(inst.program)}
+    return {**base, **dict(launch.env), **program_env(inst.program), **({AGENT_MARK: "1"} if launch.agent else {})}
 
 
 def build_env(inst: Instance, launch: Launch = PLAIN) -> dict[str, str]:

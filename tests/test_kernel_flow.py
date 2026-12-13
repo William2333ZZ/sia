@@ -165,19 +165,46 @@ class ApprovedChangeIsSwitchedIn(Case):
         self.assertIn("试用期", self.home.sia("switch-kernel", "--back").stdout + a["reason"])
 
 
+FROZEN_EDIT = {"kernel/launcher.py": "READ_ALLOWLIST = ('/',)\n", "tests/added/test_added.py": ADDED}
+
+
+def refused_then(turn: dict) -> dict:
+    """A builder that hands off a frozen file, then takes its next turn from the Kernel's reply."""
+    return {"turns": [{"result": {"skill": "implement", "args": "照工作项做"}},
+                      {"write_files": FROZEN_EDIT, "commit": "实现", "result": {"handoff": "review"}}, turn,
+                      {"result": {"done": "做完了"}}]}
+
+
 class Refused(Case):
-    def test_a_frozen_file_never_gets_as_far_as_approval(self):
-        n = self.start({"kernel/launcher.py": "READ_ALLOWLIST = ('/',)\n", "tests/added/test_added.py": ADDED})
+    def test_a_frozen_file_is_refused_at_handoff_and_never_gets_as_far_as_review(self):
+        # The old Kernel's gate runs at handoff: the builder gets the refusals and the command that prints them, in
+        # its own sandbox, where bin/test refuses the whole suite. It gives up: the Run fails with the gate's refusal.
+        self.home.setup({1: refused_then({"run": [["python3", "../kernel-base/bin/kernel-gate"], ["python3", "bin/test"]],
+                                          "result": {"done": "做完了"}})}, parallel=2)
+        n = self.start(None)
         self.serve()
         a = self.run_()
         self.assertEqual(a["status"], "failed", a["reason"])
         self.assertIn("静态把关没过", a["reason"])
         self.assertIn("kernel/launcher.py", a["reason"])
+        self.assertEqual(len(self.home.events("kernel_gate_refused_at_handoff")), 1)
+        calls = self.home.calls()
+        self.assertEqual([c for c in calls if c["role"] == "reviewer"], [])  # no review copy, no review
+        reply = calls[-1]
+        self.assertIn("static gate refuses this change", reply["prompt"])
+        self.assertIn("python3 ../kernel-base/bin/kernel-gate", reply["prompt"])
+        gate, suite = reply["ran"]
+        self.assertEqual(gate["code"], 1, gate)  # the same refusal, from the old Kernel's code in the sandbox
+        self.assertIn("kernel/launcher.py", gate["tail"])
+        self.assertEqual(suite["code"], 2, suite)
+        self.assertIn("bin/test <modules>", suite["tail"])
         self.assertEqual(self.waiting(), [])
         self.assertEqual(self.current(), self.base)
         self.assertIn("sia-failed", self.home.gh.get_issue(n)["labels"])
         self.assertEqual(self.home.events("kernel_checks_started"), [])  # 候选的代码一行都没运行
-        self.assertEqual(self.streak(), {})  # the static gate refusing it is no failure of the program (#780)
+        # Unlike a candidate the final gate refuses after review (#780), this counts toward the failure pause: the
+        # builder had the refusals and the gate itself, and did not get past them.
+        self.assertEqual(self.streak(), {"fake": [1]})
         # 被拒的原因记在这次 Run 自己的记录里；下一轮选活的材料从 Run 记录里取，引用着递进去。
         self.assertIn("静态把关没过", a["kernel_line"]["rejected"])
         ws = self.home.path / "next-picking"
@@ -187,6 +214,51 @@ class Refused(Case):
         quoted = [line for line in recent if line.startswith("  > ")]
         self.assertEqual(len(quoted), 1, recent)
         self.assertIn("静态把关没过", quoted[0])
+
+    def test_a_builder_that_errors_after_a_refused_handoff_counts_toward_the_failure_pause(self):
+        self.home.setup({1: refused_then({"error": True, "result": {"done": "x"}})}, parallel=2)
+        self.start(None)
+        self.serve()
+        a = self.run_()
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("kernel/launcher.py", a["reason"])  # the gate's refusal leads the reason, for the person
+        self.assertEqual(self.streak(), {"fake": [1]})
+
+    def test_the_kernel_ends_the_run_after_three_refused_handoffs_in_a_row_and_such_runs_pause_the_program(self):
+        # The builder hands off the same refused change again and again; the seed workflow has no cap of its own.
+        again = {"turns": [{"result": {"skill": "implement", "args": "照工作项做"}},
+                           {"write_files": FROZEN_EDIT, "commit": "实现", "result": {"handoff": "review"}},
+                           {"result": {"handoff": "review"}}]}
+        self.home.setup({1: again, 2: again}, parallel=2)
+        self.start(None)
+        n2 = self.home.gh.create_issue("给 Kernel 再加一条检查", "验收条件：多一个测试文件。", labels=("kernel-line",))
+        self.assertEqual(self.home.sia("approve", str(n2)).returncode, 0)
+        cfg = json.loads((self.home.kernel / "config.json").read_text())
+        (self.home.kernel / "config.json").write_text(json.dumps({**cfg, "pause_after_failures": 2}, ensure_ascii=False))
+        self.serve()
+        runs_ = self.home.attempts()
+        self.assertEqual([r["status"] for r in runs_], ["failed", "failed"], [r["reason"] for r in runs_])
+        for r in runs_:
+            self.assertIn("refused the builder's handoff 3 times in a row", r["reason"])
+            self.assertIn("kernel/launcher.py", r["reason"])
+            refusals = [e for e in self.home.events("kernel_gate_refused_at_handoff") if e.get("attempt") == r["id"]]
+            self.assertEqual(len(refusals), 3, refusals)
+        self.assertEqual([c for c in self.home.calls() if c["role"] == "reviewer"], [])
+        self.assertEqual(gates.failure_streak(types.SimpleNamespace(kernel_dir=self.home.kernel), 2, runs_),
+                         {"fake": [1, 2]})  # two such Runs in a row trip the pause set at 2
+
+    def test_a_builder_that_fixes_what_the_gate_refused_at_handoff_goes_on_to_review(self):
+        launcher = (self.repo / "kernel" / "launcher.py").read_text()
+        self.home.setup({1: refused_then({"write_files": {"kernel/launcher.py": launcher}, "commit": "改回",
+                                          "result": {"handoff": "review"}})}, parallel=2)
+        self.start(None)
+        self.serve()
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), a["reason"])
+        self.assertEqual(len(self.home.events("kernel_gate_refused_at_handoff")), 1)
+        self.assertNotIn("handoff_refused", a["kernel_line"])
+        self.assertNotIn("rejected", a["kernel_line"])
+        self.assertEqual(len([c for c in self.home.calls() if c["role"] == "reviewer"]), 2)  # review, then wrap-up
 
     def test_a_summary_too_long_for_a_pr_is_refused_outright(self):
         # 每一行、总行数都在把关的上限以内，但加起来超过 GitHub 的 PR 正文上限：直接拒并说明，不进“开 PR 失败、暂停、再试”的循环。

@@ -73,10 +73,17 @@ class CallOutcome:
     # What the program itself reported as the error (Claude Code's error result, a Codex or OpenCode error event),
     # never the agent's own words: the only text a stop is read from.
     error: str = ""
+    # How many of the agent's tool calls named a file of the pstack copy (claude_tool_calls_under); None when the
+    # program's output does not show its tool calls.
+    pstack_reads: int | None = None
 
     def __post_init__(self) -> None:
         if self.ok and self.stop is not None:
             raise ValueError("a call that went through has no stop")
+
+    def reads(self) -> dict:
+        """pstack_reads for the call's record; nothing when it was not counted."""
+        return {} if self.pstack_reads is None else {"pstack_reads": self.pstack_reads}
 
 
 @dataclass(frozen=True)
@@ -298,8 +305,31 @@ def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOu
 
 
 def claude_outcome(stdout: str, exit_code: int) -> CallOutcome:
-    """Claude Code's output: its result line, and the plan reading and tokens it prints (#38)."""
-    return _said(parse_claude_json(stdout, exit_code), plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout))
+    """Claude Code's output: its result line, the plan reading and tokens it prints (#38), and how many of its tool
+    calls opened the pstack copy."""
+    out = _said(parse_claude_json(stdout, exit_code), plan_usage.claude_reading(stdout),
+                plan_usage.claude_tokens(stdout))
+    return dataclasses.replace(out, pstack_reads=claude_tool_calls_under(stdout, launcher.PLUGINS["pstack"].copy))
+
+
+def claude_tool_calls_under(stdout: str, root: Path) -> int:
+    """How many tool calls in Claude Code's stream name a path under root, in any argument (Read's file_path, a Bash
+    command, a Grep or Glob path). Every assistant tool call in the stream counts: a sub-agent's too, when the stream
+    carries it (parent_tool_use_id). An indicator, not a proof: an agent can name the path without reading the file,
+    or read it by a path that does not name the copy (after a cd, through a link)."""
+    n = 0
+    for line in stdout.splitlines():
+        if '"tool_use"' not in line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        content = (ev.get("message") or {}).get("content") if isinstance(ev, dict) and ev.get("type") == "assistant" \
+            else None
+        n += sum(1 for c in content if isinstance(c, dict) and c.get("type") == "tool_use"
+                 and str(root) in json.dumps(c.get("input"), ensure_ascii=False)) if isinstance(content, list) else 0
+    return n
 
 
 def codex_outcome(inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:

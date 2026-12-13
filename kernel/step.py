@@ -26,6 +26,10 @@ from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, brief, duration
 
 Ending = runs.Paused | runs.Finished
 
+# A Line's own op ends the Run failed with this reason, before the orchestrator's next step: the Kernel bounds what the
+# workflow might not (kernel_flow: the static gate refusing the builder's handoffs MAX_HANDOFF_REFUSALS times in a row).
+ENDED_BY_LINE = "ended_by_line"
+
 MONEY_REASON = ("到了每次尝试的花费上限（兜底用的，内核配置 per_attempt_usd，按公开价折算，你不按它付钱）。"
                 "内核已停下所有智能体，现场保留。要接着做，先调高 per_attempt_usd，再用 `sia resume`。")
 
@@ -87,6 +91,8 @@ def next_step(k, a: dict, cfg: limits.KernelConfig, time_left) -> dict | Ending:
         return runs.Paused.stopped()
     if a.get("survivors_left"):
         return runs.Finished.failed(a["survivors_left"])
+    if a.get(ENDED_BY_LINE):
+        return runs.Finished.failed(a[ENDED_BY_LINE])
     dup = workflow_host.duplicate_of(k, a)
     if dup:  # 重复派的（例如换内核接管时漏看了）：发现就收掉，不碰这张工作项的批准
         k.record.event("duplicate_closed", a["id"], other=dup["id"],
@@ -167,7 +173,7 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
     calls.spend(a, cost, {"role": role, "program": program, "outcome": ending, "cost_usd": str(cost),
                           **({"usage": result.usage} if result.usage else {}),
                           **({"tokens": result.tokens} if result.tokens else {}),
-                          **({"quota": result.quota} if result.quota else {}),
+                          **({"quota": result.quota} if result.quota else {}), **result.reads(),
                           "seconds": round(seconds, 2), "max_budget_usd": str(budget),
                           "model": result.model,
                           "session": result.session_id,

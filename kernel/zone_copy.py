@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import tempfile
 from pathlib import Path
 
 from kernel import kernel_line
@@ -97,3 +98,40 @@ def _copy_file(parent: int, name: str, rel: str, dest: Path) -> bool:
             shutil.copyfileobj(src, out, 1 << 20)
             os.fchmod(out.fileno(), 0o755 if mode & 0o111 else 0o644)
     return True
+
+
+# ---------------------------------------------------------------- a working tree as a Kernel Line candidate
+# kernel_flow freezes the implementation area this way, and gates the frozen tree with kernel_line.gate. The same steps
+# serve the gate at handoff (kernel_flow's review copy op) and bin/kernel-gate, the old Kernel's gate as a command in
+# the builder's sandbox, so all three refuse a tree alike. The final gate still decides.
+
+STAGE_DROP = ("tests/results/",)  # 跑检查时留下的耗时记录：不是改动，冻结候选时不带（基线里有的照旧保留）
+UNSTAGEABLE = "实现区里有不是普通文件的东西（管道、套接字之类）或读不了的，不收：{}"
+
+
+def odd_entries(found: dict[str, str]) -> str:
+    """copy_tree's skipped entries (pipes, sockets, ...), as the refusal names them; "" when there are none."""
+    odd = sorted(rel for rel, what in found.items() if what == "odd")
+    return "、".join(kernel_line.show(rel) for rel in odd[:5])
+
+
+def drop_check_leftovers(tree: Path, base: Path) -> None:
+    """Remove from tree what running checks left under STAGE_DROP that base does not have."""
+    for rel in kernel_line.files(tree):
+        if rel.startswith(STAGE_DROP) and not rel.endswith("/") and not (base / rel).exists():
+            (tree / rel).unlink()
+
+
+def gate_refusals(source: Path, base: Path, gate) -> list[str]:
+    """What the static gate refuses in source, staged in a temporary directory as a candidate is frozen: copied without
+    noise (ownership.NOISE), the check leftovers dropped, then gate(base, staged). [] when it passes."""
+    with tempfile.TemporaryDirectory(prefix="sia-gate-") as tmp:
+        dest = Path(tmp) / "tree"
+        try:
+            odd = odd_entries(copy_tree(source, dest, skip=kernel_line.ownership.is_noise))
+        except CopyFailed as e:
+            odd = str(e)
+        if odd:
+            return [UNSTAGEABLE.format(odd)]
+        drop_check_leftovers(dest, base)
+        return gate(base, dest)

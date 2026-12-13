@@ -697,7 +697,8 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     limit = float(cfg.limits.per_attempt_seconds)  # 每个 Run 的时长、花费上限、单次超时，看护的一轮同样受着
     ending, result = calls.call(k, a, adapter, inst, prompt(s, bool(orders)), cfg.limits.per_attempt_usd, cfg,
                                 lambda: limit - (time.monotonic() - started))
-    extra.update(seconds=round(time.monotonic() - started, 2), tokens=result.tokens, session=result.session_id)
+    extra.update(seconds=round(time.monotonic() - started, 2), tokens=result.tokens, session=result.session_id,
+                 **result.reads())
     if ending == "stopped":
         return "stopped", "被叫停了", extra
     if ending in ("quota", "login"):  # its plan or its login, not the round: nothing is judged, a later round looks

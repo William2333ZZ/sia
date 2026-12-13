@@ -45,7 +45,7 @@ CHECKLIST = {
                  "把关方看到的那一份，和之后被存、被换上、被推出去的那一份，是不是逐字节同一份（中间有没有再抄一次、再读一次实现区）？",
                  "完成的底线（done_gate、tree_digest、impl_digest）还核对把关方审过的那一份吗？",
                  "有没有新增的写文件、起进程、联网，或者在导入时就运行的语句？",),
-        "tests": ("tests.test_review_copy_ignored", "tests.test_git_home", "tests.test_stage_links", "tests.test_reviewed_is_installed", "tests.test_one_run_per_item"),
+        "tests": ("tests.test_review_copy_ignored", "tests.test_git_home", "tests.test_stage_links", "tests.test_reviewed_is_installed", "tests.test_one_run_per_item", "tests.test_prompt_prereqs"),
     },
     "kernel/order_ops.py": {
         "prevents": "工作项只有经决定方（或它授权的看护、分诊 Agent）批准才锁定，锁定的就是批准的人看到的那一份；"
@@ -130,7 +130,7 @@ CHECKLIST = {
                  "往状态目录里写的每一处都还经 _at、_put 吗？",
                  "GRANTS、SECRETS 多了一项、或者一项的放行变宽了吗？每一项还写着为什么要、有什么风险吗？"
                  "一次启动（Launch）里的名字和文件还只能取自这两张表、只能落在假主目录里吗？",),
-        "tests": ("tests.test_isolation", "tests.test_saved_login", "tests.test_claude_login"),
+        "tests": ("tests.test_isolation", "tests.test_saved_login", "tests.test_claude_login", "tests.test_prompt_prereqs"),
     },
     "kernel/survivors.py": {
         "prevents": "一次调用结束后，这个实例的进程一个不剩（另起会话的也算）；别的实例、用户的程序一个不误杀。",
@@ -142,7 +142,7 @@ CHECKLIST = {
         "prevents": "内核复制实现区时，带不出区外的任何内容：复制途中路径被换成链接也不行。",
         "asks": ("每一段路仍然是从已经打开的目录往下开、不跟符号链接吗？",
                  "仍然只带内容和可执行位，复制不了的仍然报错、不悄悄漏掉吗？"),
-        "tests": ("tests.test_reviewed_is_installed", "tests.test_stage_links"),
+        "tests": ("tests.test_reviewed_is_installed", "tests.test_stage_links", "tests.test_prompt_prereqs"),
     },
     "kernel/agents.py": {
         "prevents": "智能体程序只按规定的方式启动；花费和用量照实记；额度用完、登录失败认得出来。",
@@ -152,7 +152,7 @@ CHECKLIST = {
                  "stop 还只从程序自己报的错（CallOutcome.error）和额度读数里认吗？智能体自己写的话会不会让内核停下等额度？",
                  "launch() 给出的放行和凭据还只是 launcher.GRANTS、SECRETS 里的名字吗？有没有哪一家多要了一项、"
                  "或者自己往环境变量里放了凭据？",),
-        "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls"),
+        "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls", "tests.test_prompt_prereqs"),
     },
     "kernel/supply.py": {
         "prevents": "每种智能体程序只有一行：算哪一家（实例状态、套餐、额度都按它取）、给人看的叫法、报不报美元；"
@@ -243,7 +243,7 @@ CHECKLIST = {
                  "一次调用结束之后，这个智能体的进程还会不会有活着的？",
                  "调用智能体的地方都经过 calls.call 吗？有没有一处自己读程序的输出、自己认额度和登录？",),
         "tests": ("tests.test_calls", "tests.test_kernel_skeleton", "tests.test_cost_accounting",
-                  "tests.test_kernel_review_tests"),
+                  "tests.test_kernel_review_tests", "tests.test_prompt_prereqs"),
     },
     "kernel/sandbox_run.py": {
         "prevents": "沙箱里的进程在叫停、超时、时长上限下一定被结束，连同它起的整组进程。",

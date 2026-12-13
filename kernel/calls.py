@@ -104,13 +104,23 @@ class NotStarted(limits.ConfigError):
     """The adapter would not start the call: adapter.launch refused it (a skill copy changed during the Run, ...)."""
 
 
+# In any prompt, this word stands for the folder of the pstack copy the Kernel holds (launcher.PLUGINS), which every
+# sandbox reads. Agents never worked the path out for themselves (no pstack file read in a-0500..a-0551), so the
+# Kernel states it: a prompt says "Read {pstack}/skills/poteto-mode/worker.md" and the agent gets a path it can open.
+PSTACK = "{pstack}"
+
+
+def with_paths(prompt: str) -> str:
+    return prompt.replace(PSTACK, str(launcher.PLUGINS["pstack"].copy))
+
+
 def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: str, budget: Decimal,
          cfg: limits.KernelConfig, time_left, resume: str | None = None, label: str = "") -> tuple[str, agents.CallOutcome]:
     """Run one agent call in the sandbox and say how it ended: (ending, outcome).
 
-    The adapter describes the start (adapter.launch); the Kernel prepares the instance for it, hands over the secret it
-    names, serves the model gateway when it relays, runs it, and saves back a login the program refreshed into a file
-    of its own (launcher.adopt_login).
+    The adapter describes the start (adapter.launch) of the prompt with {pstack} filled in (with_paths); the Kernel
+    marks it an agent call, prepares the instance for it, hands over the secret it names, serves the model gateway when
+    it relays, runs it, and saves back a login the program refreshed into a file of its own (launcher.adopt_login).
 
     ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
     quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
@@ -119,7 +129,7 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError when the model gateway could
     not be set up."""
     try:
-        launch = adapter.launch(inst, prompt, budget, resume)
+        launch = dataclasses.replace(adapter.launch(inst, with_paths(prompt), budget, resume), agent=True)
     except limits.ConfigError as e:
         raise NotStarted(str(e)) from e
     launcher.prepare_state(inst, (k.kernel_dir,), launch)
@@ -194,7 +204,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     cost = result.session_total_usd or Decimal("0")
     spend(a, cost, {"role": launcher.TRIAGE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                     "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                    **({"tokens": result.tokens} if result.tokens else {})})
+                    **({"tokens": result.tokens} if result.tokens else {}), **result.reads()})
     k.runs.save(a)
     k.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))

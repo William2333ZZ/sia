@@ -9,6 +9,10 @@
     bin/test --durations 30       结束时列出最慢的 30 条
     bin/test --added              只跑 tests/added/ 里的（经 Kernel Line 加进来的测试）：永远在外层沙箱里跑
 
+Inside an agent's sandbox (SIA_AGENT is set) the whole suite is refused, and so is a name that picks more than one
+module (`tests`): name the modules the change touches, or use --added. The Kernel's own checks and a person's shell do
+not set SIA_AGENT, so nothing changes for them.
+
 tests/added/ 不是包（没有 __init__.py），上面这些平常的跑法、`python3 -m unittest` 都发现不了它、不会导入它：
 那里的文件是 SIA 的 Run 写的，只许在沙箱里运行（ADR-0023）。`--added` 不在沙箱里时，会把仓库抄进一个一次性目录、
 在外层沙箱里重新运行自己（kernel/kernel_box.py 的那一套规则：只能写那个目录、读不到用户主目录、不能联网）。
@@ -67,6 +71,17 @@ def discover() -> list[unittest.TestCase]:
 
 ADDED = REPO / "tests" / "added"
 BOX_MARK = "SIA_KBOX"  # 外层沙箱里的进程环境里有它（kernel_box 写的）。只防手滑，不是安全边界：安全靠沙箱本身。
+# kernel/launcher.py AGENT_MARK: the Kernel puts it in every agent call's environment, never in its own checks'. There
+# the whole suite is refused: it outlasts one call (the call is killed at its time limit and the Run lost, a-0509).
+AGENT_MARK = "SIA_AGENT"
+WHOLE_SUITE_REFUSED = ("bin/test: the whole suite, or a name that picks more than one module, is not run inside an "
+                       "agent's sandbox (it outlasts one call). Run the modules your change touches: "
+                       "`bin/test <modules>` (e.g. bin/test tests.test_kernel_line), or `bin/test --added`.")
+
+
+def modules_picked(units: dict[str, list[str]], name: str) -> set[str]:
+    """The test modules whose tests the name picks (as `wanted` in main picks them)."""
+    return {unit.split(":")[0] for unit, ids in units.items() if any(t == name or t.startswith(name + ".") for t in ids)}
 
 
 def added_files() -> list[Path]:
@@ -257,6 +272,10 @@ def main() -> int:
     ap.add_argument("--unfinished", action="store_true",
                     help="tests of a group that timed out or crashed go in --json too, as unfinished (it still fails)")
     args = ap.parse_args()
+    in_agent = bool(os.environ.get(AGENT_MARK)) and not args.added and not args.list
+    if in_agent and not args.names:
+        print(WHOLE_SUITE_REFUSED, file=sys.stderr)
+        return 2
 
     os.chdir(REPO)
     sys.path.insert(0, str(REPO))
@@ -271,6 +290,9 @@ def main() -> int:
         print(f"tests/added/ 里有 {len(added_files())} 个经 Kernel Line 加进来的测试文件，这里不跑："
               "它们只在外层沙箱里跑，用 `bin/test --added`。", flush=True)
     units = units_of(discover_added() if args.added else discover())
+    if in_agent and any(len(modules_picked(units, n)) > 1 for n in args.names):  # such as `tests`
+        print(WHOLE_SUITE_REFUSED, file=sys.stderr)
+        return 2
     partial: dict[str, list[str]] = {}  # 只挑了一组里的几条：这一组只跑这几条
     if args.names:
         def wanted(tid: str) -> bool:
