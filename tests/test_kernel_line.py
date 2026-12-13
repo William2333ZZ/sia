@@ -307,12 +307,12 @@ class FileShape(Case):
 
     def test_characters_a_reader_cannot_see_or_tell_apart_are_refused(self):
         # No non-ASCII outside strings and comments (look-alike names); no zero-width, direction or odd spaces in strings and comments either.
-        for extra, where in (("\n\ndеf_x = 1\n", "names and operators"),  # Cyrillic e
-                             ("\n\ndef f():\n    return '​'\n", "invisible"),
-                             ("\n\n# ‮hidden direction\n", "invisible"),
-                             ("\n\ndef f():\n    return 'a b'\n", "invisible"),  # no-break space
-                             ("\n\ndef f():\n    return 'a﻿b'\n", "invisible"),
-                             ("\n\nX = '‏'\n", "invisible"),
+        for extra, where in (("\n\nd\u0435f_x = 1\n", "names and operators"),  # Cyrillic e
+                             ("\n\ndef f():\n    return '\u200b'\n", "invisible"),
+                             ("\n\n# \u202ehidden direction\n", "invisible"),
+                             ("\n\ndef f():\n    return 'a\u00a0b'\n", "invisible"),  # no-break space
+                             ("\n\ndef f():\n    return 'a\ufeffb'\n", "invisible"),
+                             ("\n\nX = '\u200f'\n", "invisible"),
                              ("\n\nX = 1\x0c\n", "invisible"),
                              ("\n\nX = '\x1b[2J'\n", "invisible")):
             with self.subTest(extra=extra):
