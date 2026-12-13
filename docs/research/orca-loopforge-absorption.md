@@ -610,7 +610,7 @@
 - **依赖**：无
 - **要什么**：`kernel/query.py` 的只读接口除了版本列表，再给出每次尝试的步骤、每步花费、判定、退回次数（交付记录里已有的内容的只读视图）。
 - **为什么**：单 8 和以后的指标都靠它；ADR-0015 规定自己的命令只能用这个接口给的数据。
-- **出处**：L7、L9；`docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md`
+- **出处**：L7、L9；ADR-0015
 
 ### 单 10：内核：核对"续聊"时花费会不会重复计入或漏记
 
@@ -618,7 +618,7 @@
 - **依赖**：无
 - **要什么**：用真实的续聊场景（编排方案本来就在同一会话里接着做）核对：Claude Code 的 `total_cost_usd` 含历史合计，内核的资源上限是不是重复计了，或者中途中断时是否漏记。有问题再提改法。
 - **为什么**：资源上限不准，就守不住"别烧钱"的底线。
-- **出处**：L8；`docs/adr/0011-serial-version-swap-parallel-work-inside-an-attempt.md`（实测补充只验证了子智能体）
+- **出处**：L8；ADR-0011（实测补充只验证了子智能体）
 
 ### 单 11：内核：协调者拆活给各自隔离的工作者并行做
 
@@ -733,5 +733,5 @@
 - **原始材料（抄自当前仓库，开工前核对）**：
   - `sia/precheck.py`：`run(command, timeout_seconds=60, cwd=None)` 按参数列表直接执行（`shlex.split`，不经 shell），超时上限 600 秒，输出各截到 4000 字；返回字典含 `exit_code / timed_out / error / stdout / stderr / *_truncated / duration_ms`；`passed(result)` 仅当没超时、没出错、退出码为 0；`failure_text(result)`。模块说明：编排方案在沙箱里能否启动子进程要先实测，所以还没接进 `workflow.py`。
   - 原条目 5 的原文：「动手方说可以审了以后，编排方案先跑 python3 -m unittest discover -s sia -t .，失败就把输出原文退回给动手方。要先实测编排方案在沙箱里能不能启动子进程；不能的话，这一条改记为内核单，只写『请放行编排方案运行仓库的检查命令』。这样省一次把关方的花费。」
-  - 沙箱：`docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md`：自己的命令用编排方案身份 `launcher.ORCHESTRATOR`，"能读的只有这块现场和放行清单里的路径；能写的只有它自己的状态目录"。这是自己的命令的描述，编排方案运行 `workflow.decide` 时的限制要实测，不要直接套用。
+  - 沙箱：ADR-0015：自己的命令用编排方案身份 `launcher.ORCHESTRATOR`，"能读的只有这块现场和放行清单里的路径；能写的只有它自己的状态目录"。这是自己的命令的描述，编排方案运行 `workflow.decide` 时的限制要实测，不要直接套用。
   - 来源：LoopForge L4（脚本节点：确定性的事不用智能体）、Orca O2（失败只认证据），见上文。

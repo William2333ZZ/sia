@@ -36,7 +36,7 @@ Intake 可复用 grill-with-docs 的查文档和澄清、to-spec 的规格归纳
 
 ### #95 验证 Codex 加入 SIA
 
-把起点重构为「我想让 Codex 也能在 SIA 里干活」。实测记录有两种写审搭配和完整换版证据，原始请求未收录。 [#95 的实测记录](codex-measurements.md)
+The starting point is reconstructed as「我想让 Codex 也能在 SIA 里干活」; the original request was not recorded. The Kernel keeps the measurement record for #95, so its facts are stated here: the task was a one-file change, and two pairings each passed the 防砖化检查 and installed version 2. Codex wrote and Claude reviewed in 4.4 minutes; Claude wrote and Codex reviewed in 6.9 minutes. [The Order draft for #95](../../sia/tests/order_cases/95-codex-in-sia.json)
 
 - 这次需要看到 Codex 能动手、能把关，还是两种都要？
 - 希望看到它跑完一件小改动并成功换版，还是能完成其中一站就达到目标？
@@ -51,9 +51,9 @@ Intake 可复用 grill-with-docs 的查文档和澄清、to-spec 的规格归纳
 | 派单 | Line 标识和定义版本、选择理由、优先级及来源、期限（如有）、依赖及执行单标识。未指定优先级时用队列默认值。 |
 | 授权和追踪 | 确认和批准的人与时间、锁定修订、GitHub 编号、Run 及 Deliverable 引用、进展和验收结论。 |
 
-建议把原话、草稿和完整问答放在 Kernel 管理的持久记录，能恢复且按身份控制可见范围。批准时生成锁定快照，执行 Station 收到必需的摘要、约束、验收和可读材料，外来正文一律当数据。Requester 从同一 Order 查看待答问题、当前阶段和交付结果，收到 Deliverable 后可验收或指出哪条约定未满足。约定变更时生成新修订并重新确认，Run 始终指向实际使用的修订。现有受保护记录与 SIA 展示界面的边界可以参考 [ADR-0015](../adr/0015-own-commands-run-in-the-sandbox-with-query-data.md)。
+建议把原话、草稿和完整问答放在 Kernel 管理的持久记录，能恢复且按身份控制可见范围。批准时生成锁定快照，执行 Station 收到必需的摘要、约束、验收和可读材料，外来正文一律当数据。Requester 从同一 Order 查看待答问题、当前阶段和交付结果，收到 Deliverable 后可验收或指出哪条约定未满足。约定变更时生成新修订并重新确认，Run 始终指向实际使用的修订。现有受保护记录与 SIA 展示界面的边界可以参考 ADR-0015。
 
-首版保留 GitHub 执行入口。现有已批准工作项可作为兼容来源继续运行。前台进入的 Order 经批准后映射到一张 GitHub 执行单，拆分时关联多张。执行单携带可执行正文、Order ID 和修订号；完整问答和私有材料留在 Order 记录。GitHub 后续编辑或评论可回到 Intake 重新判断，派发快照保持可追溯。同步重试沿用同一修订和执行单的对应关系，避免重复开单或派发。 [现有编排](../adr/0008-seed-orchestration-is-the-existing-project-workflow.md) · [GitHub 通道](../adr/0009-github-access-through-a-kernel-broker.md)
+首版保留 GitHub 执行入口。现有已批准工作项可作为兼容来源继续运行。前台进入的 Order 经批准后映射到一张 GitHub 执行单，拆分时关联多张。执行单携带可执行正文、Order ID 和修订号；完整问答和私有材料留在 Order 记录。GitHub 后续编辑或评论可回到 Intake 重新判断，派发快照保持可追溯。同步重试沿用同一修订和执行单的对应关系，避免重复开单或派发。 现有编排见 ADR-0008，GitHub 通道见 ADR-0009。
 
 ## 4. 决定方手工分诊的哪些事可以接过来
 
