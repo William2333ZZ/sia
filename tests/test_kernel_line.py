@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -463,10 +464,6 @@ class FileShape(Case):
         self.assertRejected("tests/added/test_new.py", "sia")
 
 
-def squashed(text: str) -> str:
-    return "".join(text.split())
-
-
 class KernelNotesFitTheLine(Case):
     """The line cap is for what the candidate wrote. Notes the Kernel writes about a candidate (headers, lists of
     definitions, what the shape check saw) wrap onto continuation rows and never cause a refusal (Run a-0535, a-0523)."""
@@ -482,14 +479,14 @@ class KernelNotesFitTheLine(Case):
             self.assertLessEqual(kernel_line.width(kernel_line.clean(row)), kernel_line.MAX_REVIEW_LINE_CHARS, row)
 
     def assertShownWhole(self, rows: list[str], note: str) -> None:
-        """note reads in full, in order, on one row and the continuation rows right under it."""
+        """note reads exactly, on one row and the continuation rows right under it (their mark taken off)."""
         logical = []
         for row in rows:
             if row.startswith(kernel_line.CONTINUED):
                 logical[-1] += row[len(kernel_line.CONTINUED):]
             else:
                 logical.append(row)
-        self.assertIn(squashed(note), [squashed(row) for row in logical])
+        self.assertIn(note, logical)
 
     def test_a_note_about_a_stored_imported_name_does_not_refuse_the_candidate(self):
         # Run a-0535: the candidate imported `now` and the Kernel's note about one bare use of it was 188 columns.
@@ -567,6 +564,36 @@ class KernelNotesFitTheLine(Case):
         chain = [n for n in notes if f"_versions.{a}.{b}" in n]
         self.assertEqual(len(chain), 1, notes)
         self.assertShownWhole(rows, "- " + chain[0].split("。形状检查不收")[0])
+
+    def test_a_joined_name_too_long_to_read_is_refused_where_it_starts(self):
+        # Each line fits, but the Kernel would write the whole name out (in scope all and the core tier).
+        line = "import a." + "\\\n".join(["a." * 70] * (kernel_line.MAX_NAME // 140 + 1)) + "a"
+        self.edit_query("\n" + line + "\n")
+        n = (QUERY + "\n").count("\n") + 1
+        for problems in (self.gate(), self.scope_all()):
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn(f"kernel/query.py:{n}", problems[0])
+            self.assertIn(str(kernel_line.MAX_NAME), problems[0])
+        self.edit_query("\nX = (_versions\n     ." + "a" * 150 + "\n     ." + "b" * 150 + ")\n")
+        self.assertEqual(self.scope_all(), [])  # 310 characters: under MAX_NAME, so shown folded
+
+    def test_a_very_long_joined_name_is_decided_at_once(self):
+        # Folding is linear: a 24,000-character name used to take hours to fold three times over.
+        self.edit_query("\nimport a." + "\\\n".join(["a." * 70] * 172) + "a\n")
+        began = time.monotonic()
+        problems = self.scope_all()
+        rows = self.rows("kernel/query.py")
+        self.assertLess(time.monotonic() - began, 1.0)
+        self.assertIn("kernel/query.py:10", problems[0])
+        self.assertEveryRowFits(rows)
+
+    def test_a_path_too_long_for_its_header_row_is_refused_by_name(self):
+        rel = "tests/added/test_" + "q" * 200 + ".py"
+        write(self.cand, {rel: NEW_TEST})
+        for problems in (self.gate(), self.scope_all()):
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("太长", problems[0])
+            self.assertIn(rel[:100], problems[0])
 
     def test_continuation_rows_cannot_be_forged_by_the_candidate(self):
         # The mark that starts a continuation row is one the candidate cannot write, and the only rows that get

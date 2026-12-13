@@ -23,6 +23,7 @@ import ast
 import unicodedata
 import tokenize
 import io
+import keyword
 import codecs
 import builtins
 import fnmatch
@@ -214,6 +215,9 @@ MAX_REVIEW_LINES = 600        # 给批准人读的差异（改的文件按行差
 MAX_REVIEW_LINE_CHARS = 160   # 其中任何一行最多这么多字（按给人看时的样子算）；超了就拒
 MAX_LEADING_SPACES = 40       # 新写的行（续行也一样）开头最多这么多个空格
 MAX_INNER_SPACES = 4          # 新写的行里，缩进之外连着的空格最多这么多个（再多，后面的东西就被推到看不见的地方）
+# A dotted name may be written across lines (`import a.\`), each of them within the line cap, and the Kernel writes it
+# out whole in its own rows (lists, shape-check notes). Longer than this, nobody reads it: refused where it starts.
+MAX_NAME = 2 * MAX_REVIEW_LINE_CHARS
 
 # 候选的 .py 里许可的字符（白名单，字符串和注释里也一样）：ASCII 可打印字符、换行（制表符不许：.py 用空格）、
 # 中文字（CJK 统一表意文字 U+4E00–U+9FFF）和下面这些常用中文标点。别的一律拒：隐形的、仿冒的字符堵不完。
@@ -651,13 +655,13 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = F
     if not problems:  # 批准人要把完整的差异读完：多到读不过来就不收，而不是截掉一段
         in_core = (tuple(r for r in changed if r in old and r in new) if scope_all
                    else tuple(touched_core(base, candidate, rules)) if core else ())
-        lines, cap = review_lines(base, candidate, in_core), MAX_CORE_REVIEW_LINES if in_core else MAX_REVIEW_LINES
-        if len(lines) > cap:
-            problems.append(f"改动太大，人读不过来：给批准人读的有 {len(lines)} 行，上限 {cap} 行。拆成几次做")
+        rows, cap = review_rows(base, candidate, in_core), MAX_CORE_REVIEW_LINES if in_core else MAX_REVIEW_LINES
+        if len(rows) > cap:
+            problems.append(f"改动太大，人读不过来：给批准人读的有 {len(rows)} 行，上限 {cap} 行。拆成几次做")
         # 按给人看时的样子算长度（< 和 & 会展开、看不见的字符会写成 \\x..）：显示不全的不给批，也不截。
-        long = wide_lines(base, candidate, in_core)
+        long = wide_lines(rows)
         if long:
-            spots = list(dict.fromkeys(where for where, _ in long))
+            spots = [s if len(s) <= 120 else s[:120] + "…" for s in dict.fromkeys(where for where, _ in long)]
             problems.append(f"有 {len(spots)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 格，中文字占两格），显示不全的不给批："
                             + "、".join(spots[:5]) + (f" 等 {len(spots)} 行" if len(spots) > 5 else "")
                             + "（头一行是：" + clean(long[0][1][:60], False) + "…）")
@@ -770,15 +774,14 @@ def review_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> 
     由 Kernel 自己从两棵树算出来，不听实例怎么说。读不成文本的文件只记一行。
     in_core：核心档里动了的核心文件（touched_core）。这些文件不列改后的全文（多数太长），改成列：
     完整的差异、每个动了的定义改前和改后的全文、Kernel 算出来的“动了哪些定义、多了哪些顶层语句和导入”（_core_rows）。"""
-    return [line for _, line, _ in _review_rows(base, candidate, in_core)]
+    return [line for _, line, _ in review_rows(base, candidate, in_core)]
 
 
-def wide_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[tuple[str, str]]:
-    """(where, row) for each row the approver reads whose content displays wider than MAX_REVIEW_LINE_CHARS.
+def wide_lines(rows: list[tuple[int, str, str]]) -> list[tuple[str, str]]:
+    """(where, row) for each of review_rows whose content displays wider than MAX_REVIEW_LINE_CHARS.
     The prefix (one column for a diff sign, a few for a line number) is not content. Only the candidate's rows
-    can be here, where being its file:line: the Kernel folds its own rows to fit (_fit)."""
-    return [(where, line) for prefix, line, where in _review_rows(base, candidate, in_core)
-            if width(clean(line)) - prefix > MAX_REVIEW_LINE_CHARS]
+    can be here, where being its file:line (or the path, for a file's header): the Kernel folds its own rows (_fit)."""
+    return [(where, line) for prefix, line, where in rows if width(clean(line)) - prefix > MAX_REVIEW_LINE_CHARS]
 
 
 CONTINUED = "\u21b3 "  # starts each continuation row of a Kernel row; outside _allowed, so no candidate line holds it
@@ -787,23 +790,27 @@ _WORDS = re.compile(r"[!-~]+| +|.", re.S)
 
 def _fit(line: str) -> list[str]:
     """A row the Kernel writes itself (a header, a list, a shape-check note), folded into rows that each display
-    within MAX_REVIEW_LINE_CHARS. It breaks at spaces and around non-ASCII characters, and inside a run of ASCII
-    (a name, a path) only when that run alone is wider than a row. Every character stays, in order. Each
-    continuation row starts with CONTINUED, which no row of the candidate's (diff sign or line number first) does."""
-    def fits(text: str) -> bool:
-        return width(clean(text)) <= MAX_REVIEW_LINE_CHARS
-
-    rows, row = [], ""
+    within MAX_REVIEW_LINE_CHARS. A fold falls before a space, a run of ASCII (a name, a path) or a non-ASCII
+    character that no longer fits; a run is cut only when it alone is wider than a row. Nothing is dropped or added:
+    the rows joined, with CONTINUED taken off the front of each continuation row, are line exactly. CONTINUED is
+    a mark no row of the candidate's starts with (those start with a diff sign or a line number). Linear in line."""
+    rows, row, used, mark = [], "", 0, width(CONTINUED)
     for word in _WORDS.findall(line):
-        if not fits(row + word) and row.strip() not in ("", CONTINUED.strip()):
-            rows.append(row.rstrip(" "))
-            row, word = CONTINUED, word.lstrip(" ")
-        while not fits(row + word):
-            cut = next((n for n in range(len(word) - 1, 0, -1) if fits(row + word[:n])), 1)
+        wide = width(clean(word))
+        if used + wide > MAX_REVIEW_LINE_CHARS and row not in ("", CONTINUED):
+            rows.append(row)
+            row, used = CONTINUED, mark
+        while used + wide > MAX_REVIEW_LINE_CHARS:
+            cut = taken = 0
+            for c in word:
+                w = width(clean(c))
+                if cut and used + taken + w > MAX_REVIEW_LINE_CHARS:
+                    break
+                cut, taken = cut + 1, taken + w
             rows.append(row + word[:cut])
-            row, word = CONTINUED, word[cut:]
-        row += word
-    return rows + [row] if row != CONTINUED else rows
+            row, used, word, wide = CONTINUED, mark, word[cut:], wide - taken
+        row, used = row + word, used + wide
+    return rows + [row] if row not in ("", CONTINUED) or not rows else rows
 
 
 def units(text: str) -> list[tuple[str, int, int, str]] | None:
@@ -894,7 +901,7 @@ def _numbered(u: tuple[str, int, int, str], rel: str, before: bool = False) -> l
 
 
 def _core_rows(rel: str, was: str, now: str) -> list[tuple[int, str, str]]:
-    """一个动了的核心文件，差异之后给批准人读的东西。行的样子同 _review_rows。"""
+    """一个动了的核心文件，差异之后给批准人读的东西。行的样子同 review_rows。"""
     name = show(rel)
     if not rel.endswith(".py"):
         rows = [(0, f"=== 改后的全文 {name}（带行号） ===", "")]
@@ -939,9 +946,10 @@ def _core_rows(rel: str, was: str, now: str) -> list[tuple[int, str, str]]:
 _HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
 
 
-def _review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[tuple[int, str, str]]:
+def review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[tuple[int, str, str]]:
     """review_lines 的每一行：（前缀宽度, 整行, where）。where is the candidate's file:line for a row of its text,
-    and empty for a row the Kernel writes itself; those are folded to fit the line cap here (_fit)."""
+    the path for a file's header row (a path too long for it is the candidate's), and empty for a row the Kernel
+    writes itself; those are folded to fit the line cap here (_fit)."""
     import difflib
     old, new = files(base), files(candidate)
     out: list[tuple[int, str, str]] = []
@@ -955,7 +963,7 @@ def _review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> 
                 return None
         was, now = text(base, rel in old), text(candidate, rel in new)
         word = "删掉了" if rel not in new else "改了" if rel in old else "新加了（全文）"
-        out.append((0, f"=== {word} {show(rel)} ===", ""))
+        out.append((0, f"=== {word} {show(rel)} ===", show(rel)))
         if was is None or now is None:
             out.append((0, "（不是文本文件或读不了，这里列不出内容）", ""))
         elif was == now:
@@ -1063,7 +1071,7 @@ def _content_problems(rel: str, old: Path | None, new: Path, in_core: bool = Fal
     unseen = _visibility_problems(rel, text, was if in_core else None)
     if unseen:
         return unseen
-    hidden = _layout_problems(rel, was, text, tree, only_new=in_core)
+    hidden = _layout_problems(rel, was, text, tree, only_new=in_core) or _long_names(rel, text)
     if hidden:
         return hidden
     if old is None:
@@ -1080,6 +1088,31 @@ def _content_problems(rel: str, old: Path | None, new: Path, in_core: bool = Fal
     except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
         before = {}
     return _growth(rel, before, _marks(tree))
+
+
+def _long_names(rel: str, text: str) -> list[str]:
+    """The first name longer than MAX_NAME: a run of identifiers joined by dots (a.b.c, ..pkg.mod), however it is
+    spread over lines, as the Kernel would write it out."""
+    size = start = 0
+    last = ""
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type in (tokenize.NL, tokenize.COMMENT):
+                continue
+            kind = ("name" if tok.type == tokenize.NAME and not keyword.iskeyword(tok.string)
+                    else "dot" if tok.string in (".", "...") else "")
+            if not kind or kind == last == "name":
+                size = 0
+            if kind:
+                start = start if size else tok.start[0]
+                size += len(tok.string)
+                if size > MAX_NAME:
+                    return [f"{rel}:{start} 有一个名字（连着点写的，可以分在几行）超过 {MAX_NAME} 个字，"
+                            "Kernel 要把它整个列给批准人，人读不过来，不收"]
+            last = kind
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return []
+    return []
 
 
 def _reaches_added_tests(rel: str, tree: ast.Module) -> list[str]:
