@@ -315,7 +315,7 @@ def _settle_rejected(k, a: dict, n: int, key: str) -> None:
                 k.record.event("item_locked", a["id"], **desk.ref(into), version=version, reason=f"并入 #{n}")
             return True
         workflow_host.once(k, a, "merge", merge)
-        workflow_host.once(k, a, "close", lambda: gh.close(n, f"已并入 #{into}（分诊 Agent 的决定）。"))
+        workflow_host.once(k, a, "close", lambda: desks.close(desk, n, f"已并入 #{into}（分诊 Agent 的决定）。", a["id"]))
         k.record.event("item_merged", a["id"], **desks.tag(a, {"issue": n, "into": into}))
 
 

@@ -331,8 +331,16 @@ CHECKLIST = {
         "prevents": "SIA 自己选的活要过内核的核对；要人批的草稿、走的不是 default 的、提到内核的都不自动批准；"
                     "选活 Run 对实现区只读。",
         "asks": ("草稿要不要人批的判断（order_drafts.sensitive）仍然在每张草稿上执行吗？",
-                 "每天、每轮能自己批的数量上限还在吗？"),
-        "tests": ("tests.test_picking", "tests.test_trusted_authors"),
+                 "每天、每轮能自己批的数量上限还在吗？",
+                 "Does the Kernel still close an item on a picking Run's done_by only where the keeper's setting lets "
+                 "it close issues (Settings.acts_on(\"close_issue\")), only a follow-up it recorded a Run filing with "
+                 "no open item waiting on it, after the keeper's close_issue check (keeper.open_item_problem, "
+                 "installed_run_problem), as not planned, within MAX_CLOSES a round and MAX_CLOSES_PER_DAY a day? "
+                 "Does only a claim that passes every check but that switch reach a person, once, within MAX_ASKS a "
+                 "round and MAX_ASKS_PER_DAY a day, and does accepting "
+                 "it close nothing unless _done_check still passes then?"),
+        "tests": ("tests.test_picking", "tests.test_trusted_authors", "tests.test_picking_bodies",
+                  "tests.test_picking_done_by"),
     },
     "kernel/order_drafts.py": {
         "prevents": "标题带 [Kernel] 的单、要放宽上限或权限、要对外发布的，和整段里涉及凭据、删数据、钱或账号、"
@@ -350,7 +358,7 @@ CHECKLIST = {
                  "只能由人定的 Order 仍然在看它的判定之前就被内核拦下吗？每轮、每天批准的上限还在吗？",
                  "批准、不批准、重复仍然要至少一条依据在递给它的材料里找得到出处，找不到的交给人吗？",
                  "它的额度用完、登录坏了的那一轮，还是一张单都不判、不交给人，等恢复之后再看吗？"),
-        "tests": ("tests.test_keeper", "tests.test_trusted_authors"),
+        "tests": ("tests.test_keeper", "tests.test_trusted_authors", "tests.test_picking_done_by"),
     },
     "kernel/keeper_policy.md": {
         "prevents": "看护 Agent 的规矩：什么可以自己做、什么必须上交。",

@@ -38,8 +38,22 @@ import argparse
 import os
 
 from kernel import claude_login, desks, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
-from kernel import service, sia_switch
+from kernel import runs, service, sia_switch
 from kernel.supervisor import Kernel
+
+
+HALF_CHARACTER = ("没有执行，什么也没有记下：命令行里有半个字（一个多字节的字被截断了，常见于终端里删字或粘贴的时候）。"
+                  "请把文字重新输入完整，再运行一次。")
+
+
+def _cut_in_half(arg: str) -> bool:
+    """A multibyte character cut in half reaches Python as a lone surrogate. No record can store one: writing it
+    fails halfway (`sia answer` left kernel/channel/inbox.<pid>.tmp behind), so such an argument stops here."""
+    try:
+        arg.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
 
 
 def _order(text: str):
@@ -71,6 +85,9 @@ def main(argv: list[str]) -> int:
         print(held, flush=True)
         return 0
     kernels.hand_over(argv)  # 入口不是当前内核时，整条命令交给当前内核执行（不返回）
+    if any(_cut_in_half(arg) for arg in argv):
+        print(HALF_CHARACTER, flush=True)
+        return runs.EXIT_REFUSED
     p = argparse.ArgumentParser(prog="sia", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--home", default=os.environ.get("SIA_HOME"), required="SIA_HOME" not in os.environ,
