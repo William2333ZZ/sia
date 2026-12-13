@@ -18,6 +18,7 @@ import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from kernel import cli, config, doctor, github_channel, launcher
@@ -98,9 +99,21 @@ class Init(Case):
         self.assertEqual(raw["github"], {"kind": "local"})
         self.assertEqual(raw["agent"], {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]})
         entry = f"python3 {REPO / 'bin' / 'sia'} --home {self.home}"
-        for line in (f"{entry} doctor", f"1. {entry} claude-login", f"2. {entry} project onboard <owner>/<repo>",
+        for line in (f"{entry} doctor", f"1. {entry} claude-login", f"2. {entry} project onboard <your project folder>",
                      f"3. {entry} serve"):
             self.assertIn(line, out)
+
+    def test_a_new_home_starts_on_the_most_careful_settings(self):
+        from kernel import desks, kernel_gate, keeper, limits, picking, triage
+        self.assertEqual(self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")[0], 0)
+        raw = self.raw()
+        self.assertIs(limits.load(self.home / "kernel" / "config.json").merge_projects, False)
+        self.assertEqual(keeper.settings(raw), (keeper.Settings(mode="off", orders="off"), ""))
+        line = kernel_gate.settings(raw)[0]
+        self.assertEqual((line.enabled, line.approver), (False, "coordinator"))
+        self.assertFalse(picking.settings(raw)[0].enabled)
+        self.assertFalse(triage.active(raw["decision_maker"]))
+        self.assertFalse(desks._declared_public(SimpleNamespace(config=SimpleNamespace(raw=lambda: raw))))
 
     def test_a_proxy_is_checked_and_written(self):
         code, _, err = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60", "--proxy", "socks5://x:1")

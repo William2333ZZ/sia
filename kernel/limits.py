@@ -65,6 +65,9 @@ class KernelConfig:
     plan_limits: dict | None = None
     # The dispatch gate (ADR-0021): after this many failed Runs in a row, a program gets no new work.
     pause_after_failures: int = 5
+    # Whether the Kernel merges a GitHub project's pull request once its checks pass (ADR-0025); false opens it and
+    # stops. Left out, true, as before the key existed; `sia init` writes false.
+    merge_projects: bool = True
     # Settings an old config still has that the Kernel no longer uses: {key: a note for a person}.
     retired: tuple = ()
 
@@ -121,6 +124,10 @@ def load(path: Path) -> KernelConfig:
     if isinstance(streak, bool) or not isinstance(streak, int) or streak < 1:
         raise ConfigError(f"SIA did not start: in the Kernel config {path}, pause_after_failures is {streak!r}. "
                           "It must be a whole number of 1 or more (after this many failed Runs in a row, a program gets no new work).")
+    merge = raw.get("merge_projects", True)
+    if not isinstance(merge, bool):
+        raise ConfigError(f"SIA did not start: in the Kernel config {path}, merge_projects is {merge!r}. It must be true "
+                          "(merge a project's pull request once its checks pass) or false (open it and stop).")
     return KernelConfig(
         limits=Limits(values["per_attempt_usd"], values["per_attempt_minutes"] * 60),
         agent=agent,
@@ -129,6 +136,7 @@ def load(path: Path) -> KernelConfig:
         parallel_attempts=parallel,
         plan_limits=_plan_limits(raw),
         pause_after_failures=streak,
+        merge_projects=merge,
         retired=tuple(RETIRED[key] for key in RETIRED if key in limits),
     )
 

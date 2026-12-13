@@ -29,6 +29,9 @@ from kernel import filelock, runs
 
 # State file format version. No change needed when only adding fields an old Kernel ignores; add one when an old Kernel can no longer read what is written.
 STATE_FORMAT = 1
+# The release this Kernel is. CHANGELOG.md's newest heading and the README's install tag say the same
+# (tests.test_release).
+VERSION = "0.1.0"
 RUNNING_ROOT = Path(os.path.realpath(Path(__file__).parent.parent))  # which tree this process's code comes from
 FORMAT_RE = re.compile(r"^STATE_FORMAT = (\d+)$", re.M)
 # When the dispatcher moves to a new Kernel it restarts itself with its original command line (kernel/cli.py records it at start).
@@ -75,6 +78,51 @@ def running_id(k) -> str | None:
 
 def current(k) -> str | None:
     return state(k).get("current")
+
+
+def about() -> str:
+    """Which release and which Kernel this process runs: `sia --version`, `sia doctor` and `sia status` say it.
+    The bare number only for the release's own tag; other code adds "+<commit>", or "+unreleased" when its commit
+    is unknown. A copy in the Kernel store is judged by the label stored with it (no git); a checkout asks git once."""
+    try:
+        label = json.loads((RUNNING_ROOT / ".sia-kernel.json").read_text())
+    except (OSError, ValueError):
+        label = None
+    if isinstance(label, dict):
+        tagged, commit = label.get("ref") == f"v{VERSION}" and not label.get("dirty"), label.get("commit")
+        where = f"Kernel {RUNNING_ROOT.name}, in the Kernel store at {RUNNING_ROOT.parent}"
+    else:
+        tagged, commit = _checkout()
+        where = f"Kernel code at {RUNNING_ROOT}, outside the Kernel store"
+    number = VERSION if tagged else f"{VERSION}+{commit[:8] if isinstance(commit, str) and commit else 'unreleased'}"
+    return f"SIA {number} ({where})"
+
+
+def _checkout() -> tuple[bool, str | None]:
+    """Code outside the store: whether it is a clean checkout of the release's tag, and its commit (None without git)."""
+    if not (RUNNING_ROOT / ".git").exists():
+        return False, None
+    try:
+        r = subprocess.run(["git", "-C", str(RUNNING_ROOT), "describe", "--tags", "--long", "--always", "--dirty",
+                            "--abbrev=8", "--match", f"v{VERSION}"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False, None
+    out = r.stdout.strip() if r.returncode == 0 else ""
+    dirty = out.endswith("-dirty")
+    out = out.removesuffix("-dirty")
+    m = re.fullmatch(r"v.+-(\d+)-g([0-9a-f]+)", out)
+    if m:
+        return m.group(1) == "0" and not dirty, m.group(2)
+    return False, out if re.fullmatch(r"[0-9a-f]{7,}", out) else None
+
+
+def version_of(tree: Path) -> str | None:
+    """A Kernel copy's release number, read from its source without running it; None for a Kernel before 0.1.0."""
+    try:
+        m = re.search(r'^VERSION = "([^"]+)"$', (tree / "kernel" / "kernels.py").read_text(), re.M)
+    except OSError:
+        return None
+    return m.group(1) if m else None
 
 
 def code_root(k, a: dict) -> Path:
@@ -417,7 +465,8 @@ def hand_over(argv: list[str]) -> None:
     pre.add_argument("--home", default=os.environ.get("SIA_HOME"))
     pre.add_argument("cmd", nargs="?")
     known, _ = pre.parse_known_args(argv)
-    if not known.home or known.cmd in (None, "switch-kernel", "-h", "--help"):
+    if not known.home or known.cmd in ("switch-kernel", "-h", "--help") or (
+            known.cmd is None and "--version" not in argv):
         return
     home = Path(known.home)
     kdir = home / "kernel"
@@ -432,6 +481,9 @@ def hand_over(argv: list[str]) -> None:
         return
     if Path(os.path.realpath(target)) == RUNNING_ROOT:
         return
+    if known.cmd is None and version_of(target) is None:  # a Kernel before 0.1.0 has no --version: the entry answers
+        print(f"{about()}\nThis home's current Kernel, {cur}, is older than 0.1.0 and has no version number.")
+        sys.exit(0)
     sys.stdout.flush()
     sys.stderr.flush()
     os.execv(sys.executable, [sys.executable, str(target / "bin" / "sia"), *argv])

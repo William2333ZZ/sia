@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import shlex
 import shutil
 import stat
 import tempfile
@@ -363,13 +364,21 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         if latest != head:  # someone pushed to the target branch during the checks: an untested mix is not merged; merge and check again
             k.record.event("project_branch_moved", a["id"], project=p.name, was=head, now=latest)
             continue
+        local = (k.config.raw().get("github") or {}).get("kind") == "local"
+        merge = cfg.merge_projects or local
         try:
-            number = _deliver(k, a, p, gh, repo, head, final)
+            number = _deliver(k, a, p, gh, repo, head, final, merge)
         except desks.NotPrivate:
             return landing.Parked(runs.Paused.stopped(project_tree.public_reason(p)))
         except ConfigError as e:
             return landing.Parked(runs.Paused.for_github(f"The delivery to the project repo {p.repo} failed: {brief(str(e), 200)}. "
                                                          "Run `sia resume` to go on with the delivery"))
+        if not merge:
+            return _done(a, f"Opened PR #{number} into branch {p.branch} of the project repo {p.repo}, for you to "
+                            "review and merge (merge_projects is false in the Kernel config).")
+        if local:
+            return _done(a, f"Merged into branch {p.branch} of SIA's copy of the project; your own folder is as it was. "
+                            f"To bring the change in, run there: git pull {shlex.quote(gh.git_remote()[0])} {p.branch}")
         return _done(a, f"Merged into branch {p.branch} of the project repo {p.repo} (PR #{number}).")
     return landing.Parked(runs.Paused.stopped(f"{p.branch} moved {MAX_MOVES} times in a row during the checks, so this was not "
                                               "merged. Run `sia resume` to try again"))
@@ -420,7 +429,7 @@ def _title(a: dict) -> str:
     return brief(f"SIA: {title} ({a['id']})", 120)
 
 
-def _body(k, a: dict, p: project_tree.Project) -> str:
+def _body(k, a: dict, p: project_tree.Project, merge: bool) -> str:
     item = desks.order_of(a) or {}
     sia_repo = (a.get("order") or k.config.raw().get("github") or {}).get("repo")
     ref = f"{sia_repo}#{item['number']}" if sia_repo and item else (f"#{item['number']} (a SIA Order)" if item else "none")
@@ -431,18 +440,19 @@ def _body(k, a: dict, p: project_tree.Project) -> str:
              f"- Run {a['number']} ({a['id']}), started from {str(a['project'].get('first_base') or 'an empty repo')[:12]} on {p.branch}",
              f"- Check command `{p.check_text}`: the Kernel ran it in the sandbox on the tree to merge, and it passed",
              *(f"- {x}" for x in a["project"].get("remote_notes") or []),
-             "- SIA's Kernel pushed, opened and merged this PR; the instances have no push rights to this repo."]
+             "- SIA's Kernel pushed and opened this PR" + (" and merged it" if merge else "; a person merges it")
+             + "; the instances have no push rights to this repo."]
     if a.get("pr_body"):
         lines += ["", "## The implementer's PR description", "", a["pr_body"]]
     return "\n".join(lines)[:publish.COMMENT_LIMIT]
 
 
-def _deliver(k, a: dict, p: project_tree.Project, gh, repo: Path, head: str, tree: str) -> int:
+def _deliver(k, a: dict, p: project_tree.Project, gh, repo: Path, head: str, tree: str, merge: bool) -> int:
     sha = project_tree.git(repo, "commit-tree", tree, "-p", head, stdin=f"{_title(a)}\n").strip()
     branch = f"{projects.BRANCH_PREFIX}{a['id']}"
     project_tree.push(gh, repo, sha, f"refs/heads/{branch}", force=True)
     number = gh.find_pr(branch)
-    body = _body(k, a, p)
+    body = _body(k, a, p, merge)
     if number is None or (gh.get_pr(number) or {}).get("state") != "open":
         number = gh.open_pr(_title(a), body, branch, p.branch)
     else:
@@ -450,6 +460,8 @@ def _deliver(k, a: dict, p: project_tree.Project, gh, repo: Path, head: str, tre
     a["project"].update(pr=number, head=sha)
     k.runs.save(a)
     k.record.event("project_pr_opened", a["id"], project=p.name, pr=number, branch=branch)
+    if not merge:
+        return number
     gh.merge_pr(number, sha, _title(a), f"The Order's checks passed; merged by SIA's Kernel ({a['id']})")
     a["project"]["merged"] = True
     k.runs.save(a)

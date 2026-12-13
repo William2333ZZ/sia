@@ -40,8 +40,8 @@ from pathlib import Path
 
 from kernel import (agents, config, dispatch, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
-from kernel import (candidate_checks, keeper, kernel_gate, line_packages, onboard, picking, projects, resuming, runs,
-                    sandbox_run, survivors, triage)
+from kernel import (candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, picking, projects, resuming,
+                    runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
@@ -267,7 +267,7 @@ class Kernel:
 
     def overrule(self, number: int | str, text: str) -> tuple[int, str]:
         """The decision maker's `sia overrule <number> "reason"`: overrule one item the triage agent decided directly (ADR-0022).
-        The number is the triage record's; for a project's own queue you can also write console#3, meaning its latest
+        The number is the triage record's; for a project's own queue you can also write my-app#3, meaning its latest
         item decided directly and not yet overruled. If it approved: withdraw the approval and remove ready-for-agent;
         if it did not: approve and lock. Both leave a comment on the Order."""
         text = (text or "").strip()
@@ -473,7 +473,7 @@ class Kernel:
     def status(self) -> tuple[int, str]:
         code, text = self._status()
         why = self.config.why_unread()  # the dispatcher cannot read the config: said first, not in the middle of other status (#802)
-        return code, (f"{self.config.UNREAD}. Reason: {why}\n\n" if why else "") + text
+        return code, (f"{self.config.UNREAD}. Reason: {why}\n\n" if why else "") + text + f"\n\n{kernels.about()}"
 
     def _status(self) -> tuple[int, str]:
         self.runs.recover()

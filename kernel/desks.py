@@ -13,7 +13,7 @@ project's Orders:
   so if the registration is changed to point at another repository, the approvals and to-dos of the old one no longer
   count (or #3 would become another Order);
 - go in the Run state as order, with item null (old code touches no Order for a Run without an item);
-- are written in the delivery record as ref: "console#3", not issue: 3 (ref(), tag()).
+- are written in the delivery record as ref: "my-app#3", not issue: 3 (ref(), tag()).
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ class Desk:
     # ---- how numbers are written
 
     def ref(self, n: int) -> dict:
-        """The number written into records: SIA's as {"issue": n}, a project's as {"ref": "console#n"}."""
+        """The number written into records: SIA's as {"issue": n}, a project's as {"ref": "my-app#n"}."""
         return {"issue": n} if self.is_sia else {"ref": f"{self.name}#{n}"}
 
     def number(self, record: dict) -> int:
@@ -240,7 +240,7 @@ TARGET = re.compile(r"(?:([a-z0-9][a-z0-9-]{0,39})[#:]|#)?([1-9][0-9]*)")
 
 
 def parse(text: str) -> tuple[str, int]:
-    """A number the decision maker wrote: 541 is SIA's, console#3 (or console:3) is a project's. Without a queue
+    """A number the decision maker wrote: 541 is SIA's, my-app#3 (or my-app:3) is a project's. Without a queue
     name it is always SIA's; no guessing."""
     m = TARGET.fullmatch(str(text))
     if not m:

@@ -467,7 +467,7 @@ NETWORK_RULE = {
             "network with IPv6 only reaches the internet only through a proxy or the system's own translation.",
 }
 _PROXY = re.compile(r"http://(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?):(?P<port>[0-9]{1,5})/?")
-NETWORK_HINT = ('"network": {"proxy": "http://127.0.0.1:7890"} when this machine reaches the internet through an HTTP '
+NETWORK_HINT = ('"network": {"proxy": "http://HOST:PORT"} when this machine reaches the internet through an HTTP '
                 'proxy (write its address), or "network": {"proxy": null} when it connects directly')
 UNSAID = object()  # the config has no "network"
 
@@ -627,7 +627,7 @@ _program_env: dict = {}
 
 
 def checked_program_env(value) -> dict:
-    """The Kernel config program_env: {"codex": {"all_proxy": "socks5://127.0.0.1:7891", ...}}. Raises ConfigError when wrong."""
+    """The Kernel config program_env: {"codex": {"all_proxy": "socks5://127.0.0.1:PORT", ...}}. Raises ConfigError when wrong."""
     if value is None:
         return {}
     hint = "must look like {\"codex\": {\"https_proxy\": \"http://127.0.0.1:PORT\", \"all_proxy\": \"socks5://127.0.0.1:PORT\"}}"
