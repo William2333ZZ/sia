@@ -2,6 +2,7 @@
 import importlib.util
 import pathlib
 import unittest
+from unittest import mock
 
 from sia import workflow
 from sia.tests.test_workflow import IMPL, call, kernel
@@ -11,6 +12,8 @@ PROJECT = {"name": "front", "repo": "someone/sia-front", "branch": "main",
 
 MARK = "不跑全量测试"
 WHY = "30 分钟上限"
+# 静态把关收的十五个标点，在这里另抄一份：内核的文档归内核改写，不拿它的措辞来对。
+PUNCTUATION = "、。，：；（）“”‘’—…《》"
 
 
 def decide(*history, item=None):
@@ -67,19 +70,23 @@ class KernelLineCharRule(unittest.TestCase):
     """#624：静态把关收哪些字符，写进两个角色的说明；名单和 kernel/kernel_line.py 一致。"""
 
     def test_list_matches_kernel_constant(self):
-        root = pathlib.Path(__file__).resolve().parents[2]
         self.assertEqual(len(workflow.KERNEL_LINE_PUNCTUATION), 15)
         self.assertEqual(len(workflow._PUNCT_NAMES), 15)
-        # 基线里 ADR 写明了这十五个字符；有 kernel/kernel_line.py 时再直接对常量
-        adr = next((root / "docs/adr").glob("0023-*.md")).read_text(encoding="utf-8")
-        self.assertIn("（" + workflow.KERNEL_LINE_PUNCTUATION + "）", adr)
-        src = root / "kernel" / "kernel_line.py"
+        self.assertEqual(workflow.KERNEL_LINE_PUNCTUATION, PUNCTUATION)
+        src = pathlib.Path(__file__).resolve().parents[2] / "kernel" / "kernel_line.py"
         if not src.exists():
-            self.skipTest("没有 kernel/kernel_line.py，未和内核常量 ALLOWED_PUNCTUATION 比对（只比对了 ADR-0023）")
+            self.skipTest("没有 kernel/kernel_line.py，未和内核常量 ALLOWED_PUNCTUATION 比对")
         spec = importlib.util.spec_from_file_location("kernel_line_for_624", src)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         self.assertEqual(set(mod.ALLOWED_PUNCTUATION), set(workflow.KERNEL_LINE_PUNCTUATION))
+
+    def test_one_wrong_character_in_the_list_is_caught(self):
+        with mock.patch.object(workflow, "KERNEL_LINE_PUNCTUATION", PUNCTUATION[:-1] + "〉"):
+            result = unittest.TestResult()
+            KernelLineCharRule("test_list_matches_kernel_constant").run(result)
+        self.assertEqual((len(result.failures), len(result.errors)), (1, 0))
+        self.assertIn(PUNCTUATION, result.failures[0][1])
 
     def test_implementer_brief(self):
         p = implementer_prompt(item(["kernel-line"]))

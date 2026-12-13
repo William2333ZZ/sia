@@ -1,4 +1,4 @@
-"""#857, #866: SIA's own part does not depend on the file path of a Kernel-owned doc.
+"""#857, #866, #864: SIA's own part does not depend on the file path of a Kernel-owned doc.
 
 The Kernel owns its docs and may rename, merge, shorten or delete them, so a file path or a line range into one of them
 breaks without any change on SIA's side. A Kernel decision is named by number only ("ADR-0012"): decision numbers are the
@@ -33,7 +33,8 @@ KEPT_NAMES = tuple(posixpath.basename(doc) for doc in KEPT_DOCS)
 KEPT_DECISIONS = (15, 23)
 ADR_PATH = re.compile(r"adr/(\d+)[\w.-]*")
 ADR_FILE = re.compile(r"(?<![\w-])(\d+)-[A-Za-z][\w-]*\.md")
-MD_LINE = re.compile(r"([\w./-]*\.md):\d+(?:-\d+)?")
+MD_LINE = re.compile(r"([\w./-]*\.md)(?::| lines? )\d+(?:-\d+)?")
+ADR_LINE = re.compile(r"ADR-(\d+)(?:[ `]*:| lines? )\d+(?:-\d+)?")
 MD_PATH = re.compile(r"[A-Za-z0-9_./-]+\.md\b")
 # "orbis:docs/..." in a research note is a path inside another project's repository, not inside this one.
 OTHER_REPO_PATH = re.compile(r"(?<![\w/.])(?:orbis|orca|loopforge):[\w./-]+")
@@ -70,10 +71,11 @@ def names_removable_kernel_doc(cited: str) -> bool:
 
 
 def kernel_citations(text: str) -> list:
-    """The places where the text pins a Kernel-owned doc: a decision record's path or file name, a line of a .md file
-    outside SIA's own part, or a path that ends in the file name of any other Kernel doc that the Kernel does not keep."""
+    """The places where the text pins a Kernel-owned doc: a decision record's path or file name, a line of a decision
+    named by number, a line of a .md file outside SIA's own part, or a path that ends in the file name of any other
+    Kernel doc that the Kernel does not keep."""
     text = OTHER_REPO_PATH.sub("", text)
-    found = [m.group(0) for rule in (ADR_PATH, ADR_FILE) for m in rule.finditer(text)
+    found = [m.group(0) for rule in (ADR_PATH, ADR_FILE, ADR_LINE) for m in rule.finditer(text)
              if int(m.group(1)) <= KERNEL_ADR_MAX]
     found += [m.group(0) for m in MD_LINE.finditer(text) if not in_own_part(m.group(1))]
     found += [m.group(0) for m in MD_PATH.finditer(text) if names_removable_kernel_doc(m.group(0))]
@@ -118,6 +120,21 @@ class KernelCitationRule(unittest.TestCase):
         for cite in ("docs/research/" + KERNEL_NOTES[2] + ".md" + ":57-75", "README.md" + ":12", "notes-0015.md" + ":3",
                      "docs/build-your-own-line.md" + ":30"):
             self.assertTrue(kernel_citations(f"`{cite}`"), cite)
+
+    def test_line_of_a_decision_named_by_number_is_caught(self):
+        for cite in ("ADR-0015" + " `:57-75`", "ADR-0015" + ":57", "ADR-0015" + " lines 57-75", "ADR-0015" + " line 57",
+                     "docs/adr/README.md" + " lines 12-14"):
+            self.assertTrue(kernel_citations(cite), cite)
+            self.assertTrue(kernel_citations(f"# {cite}"), cite)
+
+    def test_a_colon_or_the_word_line_without_a_kernel_line_number_is_allowed(self):
+        for ok in ("ADR-0012", "ADR-0015 says so", "ADR-0023: the old Kernel gates the new one", "ADR-0015: 3 reasons",
+                   "ADR-1005:3", "ADR-1005 lines 3-4", "sia/commands.py lines 222-231", "docs/product.md lines 3-4",
+                   "docs/agents/lessons.md line 3"):
+            self.assertEqual(kernel_citations(ok), [], ok)
+
+    def test_glossary_is_scanned(self):
+        self.assertIn(ROOT / "GLOSSARY.md", scanned_files())
 
     def test_path_of_a_kernel_doc_the_kernel_does_not_keep_is_caught(self):
         note, guide = KERNEL_NOTES[1] + ".md", "operator-guide" + ".zh.md"
@@ -173,6 +190,8 @@ class RewrittenKernelDocs(unittest.TestCase):
             for command_doc in adr.glob("0015-*.md"):
                 lines = command_doc.read_text(encoding="utf-8").splitlines(keepends=True)
                 command_doc.write_text("".join(lines[:55]), encoding="utf-8")
+            for line_doc in adr.glob("0023-*.md"):
+                line_doc.write_text("# ADR-0023\n\nThe Kernel Line: the old Kernel gates the new one.\n", encoding="utf-8")
 
             left = sorted(p.relative_to(copy).as_posix() for p in (copy / "docs").rglob("*.md"))
             self.assertEqual([p for p in left if kernel_owned(p) and not kept_by_kernel(p)], [])
