@@ -3,7 +3,7 @@
 - 派新 Run 前先确认要用到的智能体程序都登录得上：Claude Code 在沙箱里用和实例一样的方式做一次
   极小的调用（最便宜的模型、回答一个字）；Codex 用 `codex login status` 查 SIA 专用登录。
   通过后 CHECK_EVERY_SECONDS 内不再查。
-- 某次调用因为登录或凭据出错（agents.login_failed），那次 Run 按叫停收尾（可续做、不撤批准），
+- 某次调用因为登录或凭据出错（调用结果的 stop 是 agents.Login），那次 Run 按叫停收尾（可续做、不撤批准），
   内核记下"登录坏了"，停下派新活，告诉决定方要做什么；之后每 RECHECK_SECONDS 再查一次，
   查通了就接着派，并把因登录停下的 Run 接着做。
 """

@@ -133,3 +133,27 @@ Claude 实例的沙箱规则一字不变。
 - Codex 的调用不受美元上限约束，只受每次尝试的时长上限和单次超时约束，直到 #38 按套餐用量设上限。
 - 续 Codex 会话时，内核保留这个会话的记录文件（`sessions/` 下文件名带会话号的）和 Codex 的状态库（`state*.sqlite*`），其余照样清掉。
 - 真实验收（两种交叉搭配各做一次标准小自改题）记在 `docs/research/codex-measurements.md`。
+
+## Addendum (2026-12-13): one outcome, one call path
+
+Owner's decision: everything specific to a supplier program (Claude Code, Codex, OpenCode) sits behind one narrow
+interface, and the Kernel does not care who does the work. `kernel/supply.py` holds the table of programs; this
+addendum is the call itself.
+
+- **The adapter reads the call.** `Adapter.outcome(inst, stdout, exit_code)` returns an `agents.CallOutcome` with
+  everything the Kernel needs in its own terms: the result, cost and session as before, plus the plan reading after
+  the call (`reading`), the tokens, the model, and `stop`, what stopped a failed call that was not the work's fault.
+  Where each supplier prints these, and the words that mean "quota used up" or "login failed", stay in
+  `kernel/agents.py` and `kernel/plan_usage.py`.
+- **A stop is one of three kinds**, each carrying only what it can have: `Quota(until)` (the plan quota, or the
+  gateway's daily cap or its upstream's refusal; `until` is when to try again, if said), `Login()`, `Cap()` (the
+  gateway's cap for the call or the Run: waiting does not help). A call that went through has no stop: the outcome
+  refuses to be built with both.
+- **One call path.** `calls.call(k, a, adapter, inst, prompt, ...)` is how every caller runs an agent: it starts the
+  program in the sandbox, reads the outcome through the adapter, folds in the model gateway's count and stop, saves
+  the plan reading, and returns `(ending, outcome)`. The ending is `quota` or `login` exactly when the outcome has
+  that stop. Precedence is unchanged: a quota the program reports wins over the Kernel's own endings; a login failure
+  counts only when the program ended by itself; the gateway's stop counts when it ended the call, when the program
+  failed by itself, or when the program also reported a quota (ADR-0035: the time limit otherwise wins).
+- `calls.call_agent` (the implementer and the reviewer) and `calls.run_triage` go through it; `step` pauses on
+  `outcome.stop` (`Cap`: limit reached; `Quota`: plan pause until `until`, else 15 minutes; `Login`: login pause).

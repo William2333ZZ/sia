@@ -214,9 +214,8 @@ class CodexPieces(unittest.TestCase):
             {"type": "thread.started", "thread_id": "t-2"},
             {"type": "error", "message": "You've hit your usage limit."},
             {"type": "turn.failed", "error": {"message": "You've hit your usage limit."}}])
-        out = agents.parse_codex_json(failed, 1)
-        self.assertFalse(out.ok)
-        self.assertTrue(agents.quota_exhausted(out))
+        out = agents.CodexAdapter().outcome(self.inst, failed, 1)
+        self.assertEqual((out.ok, out.stop, out.model), (False, agents.Quota(), launcher.CODEX_MODELS["implementer"]))
         self.assertEqual(agents.parse_codex_json("garbage", 1).session_total_usd, None)
 
     def test_profile_adds_codex_rules_only_for_codex(self):

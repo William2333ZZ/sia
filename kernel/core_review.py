@@ -141,7 +141,9 @@ CHECKLIST = {
     },
     "kernel/agents.py": {
         "prevents": "智能体程序只按规定的方式启动；花费和用量照实记；额度用完、登录失败认得出来。",
-        "asks": ("启动智能体的命令行有没有多出放宽权限的参数？", "花费和会话的读数有没有可能被少记？",),
+        "asks": ("启动智能体的命令行有没有多出放宽权限的参数？", "花费和会话的读数有没有可能被少记？",
+                 "outcome 给出的 stop（额度、登录、网关上限）还是只在调用没成功时才有吗？一次普通的失败会不会被认成 stop、"
+                 "躲过按失败收尾？",),
         "tests": ("tests.test_codex", "tests.test_cost_accounting"),
     },
     "kernel/supply.py": {
@@ -230,7 +232,8 @@ CHECKLIST = {
         "prevents": "每次智能体调用（含分诊）都起在自己的实例里、记进调用记录、花费记到 Run 上。",
         "asks": ("有没有一次调用不记花费、不记调用记录？", "实例目录、登录态的交接变了吗？",
                  "一次调用结束之后，这个智能体的进程还会不会有活着的？",),
-        "tests": ("tests.test_kernel_skeleton", "tests.test_cost_accounting", "tests.test_kernel_review_tests"),
+        "tests": ("tests.test_calls", "tests.test_kernel_skeleton", "tests.test_cost_accounting",
+                  "tests.test_kernel_review_tests"),
     },
     "kernel/sandbox_run.py": {
         "prevents": "沙箱里的进程在叫停、超时、时长上限下一定被结束，连同它起的整组进程。",

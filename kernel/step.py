@@ -20,7 +20,7 @@ from __future__ import annotations
 import time
 from decimal import Decimal
 
-from kernel import (agents, calls, decision, desks, gates, launcher, limits, login_check, ops, plan_usage,
+from kernel import (agents, calls, decision, desks, gates, limits, login_check, ops, plan_usage,
                     review_copy, runs, supply, workflow_host)
 from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, brief, duration
 
@@ -169,8 +169,7 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
                           **({"tokens": result.tokens} if result.tokens else {}),
                           **({"quota": result.quota} if result.quota else {}),
                           "seconds": round(seconds, 2), "max_budget_usd": str(budget),
-                          "model": result.model or ((launcher.codex_model_for(role) if role in launcher.CODEX_MODELS else "")
-                                                    if program == "codex" else ""),
+                          "model": result.model,
                           "session": result.session_id,
                           "session_total_usd": None if result.session_total_usd is None
                           else str(result.session_total_usd),
@@ -204,18 +203,16 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
         return runs.Paused.stopped()
     if ending == "time_limit":
         return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
-    if ending == "quota" and k.gateway and k.gateway.hit in ("per_call", "per_run"):
+    if ending == "quota" and isinstance(result.stop, agents.Cap):
         # 这一次、这个 Run 的词元上限（ADR-0030）：等多久都一样，也不该连累别的 Run，所以不算套餐用完。
-        return runs.Paused.limit_reached(f"{k.gateway.hit_text}内核已停下，现场保留。要接着做，"
+        return runs.Paused.limit_reached(f"{result.output}内核已停下，现场保留。要接着做，"
                                          "先调高这个上限，再用 `sia resume`。")
     if ending == "quota":
         # 这一家的套餐额度用完了（#95、#38）：不算失败。停下等重置（读数里有重置时间就用它，没有就一小时后再试），
         # 到点接着做；这期间新的工作先改用另一家。
         # OpenCode's gateway: its own per-day cap waits for tomorrow, the upstream's quota refusal for the time it
         # read from the refusal (#715, ADR-0035).
-        after, gw = (result.quota or {}).get("after") or {}, k.gateway
-        until = agents.tomorrow() if gw and gw.hit else \
-            (gw and gw.refused_until) or after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
+        until = result.stop.until or time.time() + plan_usage.RETRY_SECONDS
         gates.mark_exhausted(k, program, a, result.output, until)
         return runs.Paused.for_plan(
             supply.program(program).family, until,
