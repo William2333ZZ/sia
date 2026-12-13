@@ -31,8 +31,9 @@ ANSWER_PREFIX = "决定方的回答："  # how the prompt that hands an answer b
 
 
 def _with_answers(a: dict, prompt: str) -> str:
-    """决定方在这次 Run 里的答复，附在之后给动手方和把关方的每一份材料后面（原文），两方看到的是同一份。
-    防砖化检查做题时不附（那是另一道题）。把答复交回提问的那一方的那一次本身就是答复，不重复附。"""
+    """The decision maker's answers in this Run, appended as written to every later material for the implementer and
+    the reviewer; both see the same copy. Not appended while the self-change check works its task (another task).
+    The call that hands an answer back to the side that asked is itself the answer: not appended again."""
     answers = a.get("answers") or []
     if not answers or a.get("phase", "work") != "work" or prompt.startswith(ANSWER_PREFIX):
         return prompt
@@ -85,7 +86,7 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
     except limits.ConfigError as e:
         return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, Path(a["workspace"])
     program = supply.program(adapter.name).family
-    if resume:  # 续接会话：复用同一个实例状态目录，只保留会话记录，其余照样清掉重建（#23；call 照 launch.keep 做）
+    if resume:  # resume a session: same state directory, only the session record kept, the rest rebuilt (#23; see launch.keep)
         inst = launcher.Instance(role, Path(runs.ctx(a)["workspace"]), Path(resume["state_dir"]), program,
                                  k.login_dir(program), k.keychain, k.sandbox_read, (station or {}).get("station", ""))
     else:
@@ -98,7 +99,7 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
     prompt = _for_reviewer(a, role, _with_answers(a, prompt), cfg)
     try:
         ending, result = call(k, a, adapter, inst, prompt, budget, cfg, time_left, resume["session"] if resume else None)
-    except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动、模型转发起不来：不启动，按报错收尾
+    except limits.ConfigError as e:  # e.g. a skill copy changed during the Run, or the model gateway would not start
         return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
     return ending, result, time.monotonic() - started, inst.state_dir
 
@@ -164,9 +165,9 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
 
 
 def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str]:
-    """运行一次分诊 Agent（ADR-0022）：返回（它写的 answer.md | None, 决定规则原文, 出错原因）。
-    材料由内核递进去（角色说明、决定规则、目标取自当前运行版本；这件事的材料由调用方给），
-    它只能写这个材料目录；用量和花费记在这次 Run 上。"""
+    """Run the triage agent once (ADR-0022): returns (the answer.md it wrote | None, the decision rules as written,
+    why it failed). The Kernel hands in the materials (role doc, decision rules and goal from the current version; the
+    caller gives the matter's own). It can write only this material folder; its usage and cost go on this Run."""
     from kernel import projects, triage
     spec = (k.config.raw().get("decision_maker") or {})
     store = versions.VersionStore(k.kernel_dir)
@@ -179,7 +180,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
         return triage.doc_text(path) if path else None
     role, policy = doc("role", triage.ROLE_DOC), doc("policy", "docs/agents/decision-policy.md")
     if role is None or policy is None:
-        return None, "", "当前运行版本里没有分诊 Agent 的角色说明或决定规则，内核没有调用它"
+        return None, "", "The current version has no role doc or decision rules for the triage agent. The Kernel did not call it"
     project = (a.get("order") or {}).get("desk", "")
     goal = (projects.goal_of(k, project) or f"（项目 {project} 还没有写目标）") if project else \
         doc("goal", triage.GOAL_DOC) or "（没有目标文档）"
@@ -194,7 +195,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     name = spec.get("program") or (a.get("programs") or {}).get("reviewer") or team.slots[0]["reviewer"]
     adapter = team.adapters.get(name)
     if adapter is None:
-        return None, policy, f"分诊 Agent 要用的程序 {name!r} 不在内核配置的 agent 里"
+        return None, policy, f"The program {name!r} the triage agent should use is not among the agents in the Kernel config"
     inst = new_instance(k, a, launcher.TRIAGE, supply.program(adapter.name).family, Path(os.path.realpath(ws)))
     budget = max(k.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
     prompt = triage.prompt(kind, project)
@@ -212,7 +213,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     k.runs.save(a)
     k.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))
-    answer = filelock.read_note(ws / "review", "answer.md")  # 不跟着链接走：它写的文字会进记录和评论
+    answer = filelock.read_note(ws / "review", "answer.md")  # does not follow links: its text goes into records and comments
     if not answer:
-        return None, policy, f"分诊 Agent 没有写出 answer.md（它最后说：{brief(result.output, 150)}）"
+        return None, policy, f"The triage agent did not write answer.md (its last words: {brief(result.output, 150)})"
     return answer, policy, ""
