@@ -332,9 +332,11 @@ CHECKLIST = {
                     "选活 Run 对实现区只读。",
         "asks": ("草稿要不要人批的判断（order_drafts.sensitive）仍然在每张草稿上执行吗？",
                  "每天、每轮能自己批的数量上限还在吗？",
-                 "Does the Kernel still close an item on a picking Run's done_by only after its own records bear the "
-                 "claim out through the keeper's close_issue check (keeper.open_item_problem, installed_run_problem), "
-                 "and at most MAX_CLOSES a round?"),
+                 "Does the Kernel still close an item on a picking Run's done_by only where the keeper's setting lets "
+                 "it close issues (Settings.acts_on(\"close_issue\")), only a follow-up it recorded a Run filing with "
+                 "no open item waiting on it, after the keeper's close_issue check (keeper.open_item_problem, "
+                 "installed_run_problem), as not planned, within MAX_CLOSES a round and MAX_CLOSES_PER_DAY a day, "
+                 "and send every other claim to a person once?"),
         "tests": ("tests.test_picking", "tests.test_trusted_authors", "tests.test_picking_bodies",
                   "tests.test_picking_done_by"),
     },

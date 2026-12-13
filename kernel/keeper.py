@@ -121,6 +121,11 @@ class Settings:
     orders_per_round: int = 2
     orders_per_day: int = 10
 
+    def acts_on(self, action: str) -> bool:
+        """Whether this setting lets action (one of ALLOWABLE) happen with no person: the keeper is on and action is
+        in keeper.allow. The one switch for it: a picking Run's done_by closes through it too (kernel/picking.py)."""
+        return self.mode == "on" and action in self.allow
+
     @property
     def order_tier(self) -> str:
         """批准 Order 实际在哪一档：看护没开就是 off；shadow 档什么都不做，写了 act 也只记下判定。"""
@@ -1144,13 +1149,15 @@ def installed_versions(k) -> dict[str, int]:
     return {e.get("attempt"): e.get("version") for e in _events(k, ("version_installed",))}
 
 
-def open_item_problem(k, target: int, attempts: list[dict]) -> str:
+def open_item_problem(k, target: int, attempts: list[dict], issues: list[dict] | None = None) -> str:
     """Why the Kernel may not close the open item #target on anyone's word: the half of the close_issue check that
-    does not weigh the evidence. A picking Run's done_by goes through it too (kernel/picking.py). "" when none."""
+    does not weigh the evidence. A picking Run's done_by goes through it too (kernel/picking.py), with the open
+    items it already read. "" when none."""
     try:  # 只在工作项的清单里找：PR 和工作项共用一套编号，PR 不在清单里
-        issue = next((i for i in desks.sia(k).gh.list_issues() if i["number"] == target), None)
+        listed = desks.sia(k).gh.list_issues() if issues is None else issues
     except ConfigError as e:
         return f"GitHub 暂时连不上，核对不了 #{target}（{brief(str(e), 100)}）"
+    issue = next((i for i in listed if i["number"] == target), None)
     if issue is None:
         return f"开着的工作项里没有 #{target}（它不存在、已经关了，或者是个 PR）"
     return _issue_problem(issue, desks.sia(k).items.get(target), attempts, set(_load(k).get("closed") or []))
@@ -1686,7 +1693,7 @@ def apply(k, cfg, s: Settings, round_id: str, proposals: list, orders=(), known:
     for index, raw, p, why in read:
         if why:
             outcome = "refused"
-        elif s.mode != "on" or (p["action"] != "escalate" and p["action"] not in s.allow):
+        elif s.mode != "on" or (p["action"] != "escalate" and not s.acts_on(p["action"])):
             outcome = "shadow"
             why = ("shadow 档：只记不做" if s.mode != "on" else
                    f"内核配置的 keeper.allow 里没有 {p['action']}：只记不做")
