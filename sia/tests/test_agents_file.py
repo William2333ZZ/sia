@@ -15,7 +15,7 @@ SENTENCE = "Read AGENTS.md first."
 POINTS_AT = ("docs/agents/lessons.md", "CODING_STANDARDS.md")
 MD_NAME = re.compile(r"[\w./-]+\.md\b")
 BACKTICKS = re.compile(r"`+")
-FILE_SUFFIX = re.compile(r"\.(md|py|json|toml|txt|yml|yaml|sh|cfg)$")
+FILE_SUFFIX = re.compile(r"\.(md|py|json|toml|txt|yml|yaml|sh|cfg|html|css|js|ts|ini|lock|rs|go)$", re.IGNORECASE)
 ORDER = {"number": 9, "title": "t", "body": "Fix it.", "labels": []}
 
 
@@ -23,25 +23,52 @@ def agents_text() -> str:
     return AGENTS.read_text(encoding="utf-8") if AGENTS.is_file() else ""
 
 
-def named_paths(text: str) -> set:
-    """The paths the text names, read line by line from the pieces between runs of backticks.
+def is_path(word: str) -> bool:
+    """A word with a slash, or one ending in a FILE_SUFFIX whatever its case. A web address (://) is neither."""
+    return "://" not in word and ("/" in word or FILE_SUFFIX.search(word) is not None)
 
-    A span with no white space is a path when it has a slash or ends in a FILE_SUFFIX: a dotted word such as e.g. is
-    not a file. In prose, and in a span with white space (a command), only the words ending in .md are paths.
-    On a line whose backtick runs pair up, the pieces at odd positions are the spans and the rest is prose. A stray
-    backtick leaves an odd number of runs: then every piece may be a span, so the real span after it is not lost.
-    Anything with :// is a web address, which a pointer file may link to, not a repository path.
+
+def line_pieces(line: str) -> list:
+    """The line cut at its backtick runs into (piece, is a span) pairs, in order.
+
+    Runs pair as Markdown pairs them: a span opens with a run of n backticks and closes at the next run of exactly n,
+    so a shorter or longer run in between belongs to the span. A run with no partner is a stray backtick, and which
+    runs the writer meant to pair cannot be known. On such a line a piece is a span only when it stands between two
+    runs, has no white space, has a letter or a digit and is a path; the first and the last piece are prose.
+    """
+    runs = list(BACKTICKS.finditer(line))
+    pieces, at, opening = [], 0, 0
+    while opening < len(runs):
+        length = len(runs[opening].group())
+        closing = next((i for i in range(opening + 1, len(runs)) if len(runs[i].group()) == length), None)
+        if closing is None:
+            cut = BACKTICKS.split(line)
+            return [(piece, 0 < position < len(cut) - 1 and not re.search(r"\s", piece)
+                     and re.search(r"[^\W_]", piece) is not None and is_path(piece))
+                    for position, piece in enumerate(cut)]
+        pieces += [(line[at:runs[opening].start()], False), (line[runs[opening].end():runs[closing].start()], True)]
+        at, opening = runs[closing].end(), closing + 1
+    return pieces + [(line[at:], False)]
+
+
+def named_paths(text: str) -> set:
+    """The paths the text names, read line by line from the pieces line_pieces cuts.
+
+    A span is read without the spaces and backticks around its inside, so the form that shows literal backticks
+    (`` `path` ``) names the path. With no white space left it is a path when is_path says so: a dotted word such as
+    e.g. or v1.2 is not a file. In prose, and in a span with white space (a command), only the words ending in .md
+    are paths.
     """
     names = set()
     for line in text.splitlines():
-        pieces = BACKTICKS.split(line)
-        stray = len(pieces) % 2 == 0
-        for position, piece in enumerate(pieces):
-            if (stray or position % 2) and not re.search(r"\s", piece):
-                if "://" not in piece and ("/" in piece or FILE_SUFFIX.search(piece)):
-                    names.add(piece)
+        for piece, is_span in line_pieces(line):
+            inside = piece.strip(" `") if is_span else ""
+            if inside and not re.search(r"\s", inside):
+                if is_path(inside):
+                    names.add(inside)
             else:
-                names.update(name for word in piece.split() if "://" not in word for name in MD_NAME.findall(word))
+                words = piece.replace("`", " ").split()
+                names.update(name for word in words if "://" not in word for name in MD_NAME.findall(word))
     return names
 
 
@@ -64,7 +91,9 @@ class AgentsFile(unittest.TestCase):
         missing = missing_paths(agents_text())
         self.assertEqual(missing, [], f"AGENTS.md names {', '.join(missing)}, which the repository does not hold (a name "
                                       "ending in a slash has to be a directory, any other a file). Create what is "
-                                      "missing or correct the path in AGENTS.md.")
+                                      "missing or correct the path in AGENTS.md. Backticks are paired as Markdown "
+                                      "pairs them (a run of n closes at the next run of n); if a name here is not "
+                                      "one you wrote, pair the stray backtick on its line.")
 
     def test_a_missing_file_and_a_missing_directory_are_both_reported(self):
         text = agents_text() + "See `sia/nope.py` and `docs/nodir/`.\n"
@@ -105,6 +134,29 @@ class AgentsFile(unittest.TestCase):
     def test_a_dotted_word_is_a_path_only_with_a_file_suffix(self):
         self.assertEqual(missing_paths("Use `e.g.` or `v1.2` or `kickoff.builder`."), [])
         self.assertEqual(missing_paths("See `nope.py` and `nope.md`."), ["nope.md", "nope.py"])
+
+    def test_prose_on_a_line_with_a_stray_backtick_is_not_a_path(self):
+        self.assertEqual(missing_paths("`a`/`b` and a stray `"), [])
+        self.assertEqual(missing_paths("It's ` then `foo`/x"), [])
+
+    def test_a_md_name_before_a_stray_backtick_is_checked(self):
+        self.assertEqual(missing_paths("nope.md,`"), ["nope.md"])
+
+    def test_a_path_shown_with_literal_backticks_is_checked(self):
+        self.assertEqual(missing_paths("`` `sia/nope.py` ``"), ["sia/nope.py"])
+        self.assertEqual(missing_paths("`` `sia/kickoff.py` ``"), [])
+
+    def test_a_file_suffix_is_matched_without_case(self):
+        self.assertEqual(missing_paths("`nope.rs`"), ["nope.rs"])
+        self.assertEqual(missing_paths("`nope.html`"), ["nope.html"])
+        self.assertEqual(missing_paths("`a.PY`"), ["a.PY"])
+        self.assertEqual(missing_paths("`NOPE.MD`"), ["NOPE.MD"])
+
+    def test_what_the_pairing_rule_leaves_as_it_was(self):
+        self.assertEqual(missing_paths("A ` alone, then `sia/nope.py`."), ["sia/nope.py"])
+        self.assertEqual(missing_paths("`e.g.` `v1.2` `kickoff.builder` `E.G.`"), [])
+        self.assertEqual(missing_paths("``sia/nope.py`` and `docs/nodir/`"), ["docs/nodir/", "sia/nope.py"])
+        self.assertEqual(missing_paths(agents_text()), [])
 
     def test_a_web_address_in_backticks_or_bare_is_not_a_repository_path(self):
         text = "See `https://example.com/x.md` and https://example.com/y.md and `curl https://example.com/z.md`.\n"
