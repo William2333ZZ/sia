@@ -1,7 +1,9 @@
-"""内核在基线和审查副本里跑 git 时，HOME 既不是那份副本，也不是真的主目录（工作项 #597）。
+"""When the Kernel runs git in the baseline and the review copy, HOME is neither that copy nor the real home (Order #597).
 
-macOS 的 /usr/bin/git 是 Xcode 的转发程序，缓存写不进系统临时目录时会写到 $HOME/Library/Caches。
-这里用一个一定会往 $HOME 写文件的假 git 外壳代替它，不靠这台机器上恰好会不会发生。
+On macOS /usr/bin/git is Xcode's forwarding program; when it cannot write its cache to the system temporary directory it writes
+to $HOME/Library/Caches.
+Here a fake git wrapper that always writes a file under $HOME stands in for it, so the test does not depend on whether this
+machine happens to do so.
 """
 
 import os
@@ -15,7 +17,7 @@ from kernel import projects, review_copy
 from tests.test_review_copy_ignored import _files
 
 SHELL = """#!/bin/sh
-echo "${HOME-（没有）}" >> "%(log)s"
+echo "${HOME-(none)}" >> "%(log)s"
 mkdir -p "$HOME/Library/Caches" 2>/dev/null && echo cache > "$HOME/Library/Caches/xcodebuild" 2>/dev/null
 exec /usr/bin/git "$@"
 """
@@ -56,7 +58,8 @@ class GitHome(unittest.TestCase):
             with self.subTest(kind):
                 root, homes, _ = self.build(kind)
                 for home in homes:
-                    self.assertTrue(os.path.isabs(home), home)  # 没给 HOME，外壳会自己去找真的主目录
+                    # With no HOME given, the wrapper would look for the real home itself.
+                    self.assertTrue(os.path.isabs(home), home)
                     self.assertNotIn(os.path.realpath(root), os.path.realpath(home))
                     self.assertNotEqual(os.path.realpath(home), real)
 

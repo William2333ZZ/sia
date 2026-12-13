@@ -1,4 +1,5 @@
-"""远程检查的执行程序：不管怎么结束都有一行 JSON；收 tar 的时候也看心跳；沙箱程序不许乱指（#662）。"""
+"""The remote check's executor: however it ends there is one line of JSON; it watches the heartbeat while taking the tar too;
+the sandbox program cannot point anywhere (#662)."""
 
 import json
 import os
@@ -31,7 +32,7 @@ class Case(unittest.TestCase):
         self.bwrap = self.tmp / "bwrap"
         self.bwrap.write_text(FAKE_BWRAP)
         self.bwrap.chmod(0o755)
-        self.tar = b"\0" * 1024  # 空的 tar
+        self.tar = b"\0" * 1024  # an empty tar
 
     def start(self, first: bytes | dict):
         p = subprocess.Popen([sys.executable, "-I", "-c", candidate_checks.EXECUTOR_SOURCE], stdin=subprocess.PIPE,
@@ -64,7 +65,7 @@ class Case(unittest.TestCase):
             time.sleep(0.05)
             if any(x.startswith("rc-") for x in os.listdir(self.root)):
                 return time.sleep(0.5)
-        self.fail("没有跑起来")
+        self.fail("it did not start")
 
 
 class Ends(Case):

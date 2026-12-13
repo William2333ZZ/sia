@@ -1,4 +1,4 @@
-"""远程检查那头的执行程序（kernel/candidate_checks.py 的 EXECUTOR_SOURCE），用假 bwrap 在本机跑。"""
+"""The executor on the remote check's side (EXECUTOR_SOURCE in kernel/candidate_checks.py), run on this machine with a fake bwrap."""
 
 import io
 import json

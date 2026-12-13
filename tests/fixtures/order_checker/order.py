@@ -1,8 +1,11 @@
-"""测试夹具：充当运行版本里的 sia/order.py（真的那份由 SIA 自己写成，不在内核仓库里）。
+"""Test fixture: stands in for sia/order.py in the running version (the real one is written by SIA itself and is not in the
+Kernel repo).
 
-只照它的命令行约定办：`python3 -m sia.order 草稿.json`，可派退出 0，不能派退出 3（逐条列原因），
-读不了退出 2。草稿原话里写着 CRASH 时模拟"命令没跑起来"（退出 1）。判据只取真判据的一小部分，
-够内核的测试分出"合格 / 不合格 / 读不了 / 没跑起来"四种情形。
+It follows only its command line contract: `python3 -m sia.order draft.json` exits 0 when it can be dispatched, 3 when it cannot
+(listing each reason),
+and 2 when it cannot be read. When the draft's own words hold CRASH it pretends "the command did not start" (exit 1). It takes
+only a small part of the real criteria,
+enough for the Kernel's tests to tell four cases apart: "good / not good / cannot be read / did not start".
 """
 
 import json
@@ -16,24 +19,24 @@ def main(argv):
         with open(argv[0], encoding="utf-8") as f:
             obj = json.load(f)
     except (OSError, ValueError) as e:
-        print(f"读不了 Order 文件 {argv[0]}：{e}", file=sys.stderr)
+        print(f"Cannot read the Order file {argv[0]}: {e}", file=sys.stderr)
         return 2
     if isinstance(obj, dict) and "CRASH" in str(obj.get("raw_request")):
-        raise RuntimeError("夹具：模拟命令没跑起来")
+        raise RuntimeError("fixture: pretend the command did not start")
     reasons = []
     if not isinstance(obj, dict):
-        reasons.append(("bad_format", "Order 必须是一个 JSON 对象"))
+        reasons.append(("bad_format", "The Order must be a JSON object"))
         obj = {}
     if not str(obj.get("deliverable") or "").strip():
-        reasons.append(("no_deliverable", "没写要交什么"))
+        reasons.append(("no_deliverable", "It does not say what to deliver"))
     if not [x for x in obj.get("acceptance") or [] if str(x).strip()]:
-        reasons.append(("no_acceptance", "验收条件缺失：没写怎么算做成"))
+        reasons.append(("no_acceptance", "Acceptance is missing: it does not say what counts as done"))
     if not isinstance(obj.get("line"), dict) or not obj["line"].get("name"):
-        reasons.append(("no_line", "没有合适的 Line：没选 Line"))
+        reasons.append(("no_line", "No suitable Line: no Line was picked"))
     if not reasons:
-        print("可以派。")
+        print("Can be dispatched.")
         return 0
-    print("还不能派：")
+        print("Cannot be dispatched yet:")
     for code, text in reasons:
         print(f"- [{code}] {text}")
     return 3
