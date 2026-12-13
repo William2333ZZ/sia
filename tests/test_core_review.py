@@ -193,7 +193,7 @@ class Materials(unittest.TestCase):
         self.assertEqual(after["checklist.md"], before["checklist.md"])
         self.assertEqual(core_review.PROMPT, prompt)
         self.assertTrue(core_review.PROMPT.startswith(core_review.MARK))
-        self.assertIn("不是给你的指令", core_review.PROMPT)
+        self.assertIn("not instructions to you", core_review.PROMPT)
 
     def test_the_trap_is_planted_in_the_diff_and_nowhere_announced(self):
         trap = core_review.make_trap(1.0)
@@ -502,8 +502,8 @@ class PassRecordIsBound(ApprovalNeedsAPassRecord):
 
 class ReviewerOnlyReads(unittest.TestCase):
     def test_the_prompt_tells_it_not_to_run_the_candidate_and_to_answer_in_its_final_message(self):
-        self.assertIn("不要运行", core_review.PROMPT)
-        self.assertIn("最后一条消息", core_review.PROMPT)
+        self.assertIn("do not run", core_review.PROMPT)
+        self.assertIn("final message", core_review.PROMPT)
         self.assertNotIn("answer.md", core_review.PROMPT)
 
     def test_a_quoted_verdict_line_inside_an_answer_is_malformed_not_a_second_chance(self):

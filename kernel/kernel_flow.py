@@ -707,7 +707,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
             if ending in ("stopped", "time_limit"):
                 return stop(ending)
             if ending in ("quota", "login"):  # the reviewer's plan or login, not the candidate: wait, review it later
-                return park(step.supplier_pause(k, a, "核心复审者", name, result))
+                return park(step.supplier_pause(k, a, "core reviewer", name, result))
             scored = core_review.score(answer, core, trap)
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,
                            outcome=scored.outcome, why=brief(scored.why, 300), trap=trap is not None,

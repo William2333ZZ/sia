@@ -258,7 +258,7 @@ class ReviewerStopped(Case):
         self.serve()
         a = self.run_()
         self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "plan"), a["reason"])
-        self.assertIn("The plan usage of fake Codex, used by the 核心复审者, is used up", a["reason"])
+        self.assertIn("The plan usage of fake Codex, used by the core reviewer, is used up", a["reason"])
         self.assertEqual([c["outcome"] for c in self.reviews()], ["quota"])
         self.assertEqual((self.records(), self.waiting()), ([], []), "no review is recorded: the tree is not refused")
         self.assertEqual(list(gates.exhausted_until(Kernel(self.home.path))), ["fake-codex"])
