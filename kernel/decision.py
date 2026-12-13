@@ -34,7 +34,7 @@ from kernel import filelock
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
-DEFAULT_ANSWER = "Use your judgment. Pick the simplest choice, the one easiest to undo."
+DEFAULT_ANSWER = "按你的判断，选最简单、最容易退回的做法。"  # handed to the agent as the answer: left to the prompt cut
 REPLY_KINDS = {"answer": "question", "accept": "approval", "reject": "approval"}
 
 
@@ -138,7 +138,7 @@ class CommandLineDecisionMaker(_Channel):
             self._write(data)
             self._log(kind=f"{kind}_waiting", number=item["number"], **fields)
         verb = "an answer" if kind == "question" else "an approval"
-        raise Waiting(f"SIA is waiting for the decision maker's {verb} on item {item['number']}: {brief(_headline(item), 120)}")
+        raise Waiting(f"SIA is waiting for {verb} from the decision maker on item {item['number']}: {brief(_headline(item), 120)}")
 
     def ask(self, question: str, context: str, key: str, **_) -> str:
         item = self._settled(key, "question", {"question": question, "context": context,
