@@ -14,7 +14,8 @@ AGENTS = ROOT / "AGENTS.md"
 SENTENCE = "Read AGENTS.md first."
 POINTS_AT = ("docs/agents/lessons.md", "CODING_STANDARDS.md")
 MD_NAME = re.compile(r"[\w./-]+\.md\b")
-BACKTICK_SPAN = re.compile(r"`([^`]*)`")
+BACKTICKS = re.compile(r"`+")
+FILE_SUFFIX = re.compile(r"\.(md|py|json|toml|txt|yml|yaml|sh|cfg)$")
 ORDER = {"number": 9, "title": "t", "body": "Fix it.", "labels": []}
 
 
@@ -23,20 +24,37 @@ def agents_text() -> str:
 
 
 def named_paths(text: str) -> set:
-    """A backtick span with no white space and a slash or a dot, or outside backticks a name ending in .md.
+    """The paths the text names, read line by line from the pieces between runs of backticks.
 
+    A span with no white space is a path when it has a slash or ends in a FILE_SUFFIX: a dotted word such as e.g. is
+    not a file. In prose, and in a span with white space (a command), only the words ending in .md are paths.
+    On a line whose backtick runs pair up, the pieces at odd positions are the spans and the rest is prose. A stray
+    backtick leaves an odd number of runs: then every piece may be a span, so the real span after it is not lost.
     Anything with :// is a web address, which a pointer file may link to, not a repository path.
     """
-    spans = {span for span in BACKTICK_SPAN.findall(text) if not re.search(r"\s", span) and re.search(r"[/.]", span)}
-    words = BACKTICK_SPAN.sub(" ", text).split()
-    bare = {name for word in words if "://" not in word for name in MD_NAME.findall(word)}
-    return {span for span in spans if "://" not in span} | bare
+    names = set()
+    for line in text.splitlines():
+        pieces = BACKTICKS.split(line)
+        stray = len(pieces) % 2 == 0
+        for position, piece in enumerate(pieces):
+            if (stray or position % 2) and not re.search(r"\s", piece):
+                if "://" not in piece and ("/" in piece or FILE_SUFFIX.search(piece)):
+                    names.add(piece)
+            else:
+                names.update(name for word in piece.split() if "://" not in word for name in MD_NAME.findall(word))
+    return names
+
+
+def in_repository(path: str) -> bool:
+    """A relative path under the repository root: a directory when written with a trailing slash, else a file."""
+    target = (ROOT / path).resolve()
+    return (not Path(path).is_absolute() and target.is_relative_to(ROOT)
+            and (target.is_dir() if path.endswith("/") else target.is_file()))
 
 
 def missing_paths(text: str) -> list:
-    """The repository paths the text names that do not exist: a directory when written with a trailing slash, else a file."""
-    return sorted(path for path in named_paths(text)
-                  if not ((ROOT / path).is_dir() if path.endswith("/") else (ROOT / path).is_file()))
+    """The paths the text names that the repository does not hold: absent, or outside the repository root."""
+    return sorted(path for path in named_paths(text) if not in_repository(path))
 
 
 class AgentsFile(unittest.TestCase):
@@ -62,6 +80,36 @@ class AgentsFile(unittest.TestCase):
     def test_a_trailing_slash_means_a_directory_and_no_slash_means_a_file(self):
         text = "See `docs/agents/lessons.md/` and `docs/agents`.\n"
         self.assertEqual(missing_paths(text), ["docs/agents", "docs/agents/lessons.md/"])
+
+    def test_a_path_outside_the_repository_is_reported_even_when_it_exists(self):
+        self.assertTrue(Path("/etc/hosts").is_file(), "this test needs /etc/hosts on the machine")
+        text = "See `/etc/hosts`, `/etc/`, `../`, `docs/../../` and `docs/../sia/kickoff.py`.\n"
+        self.assertEqual(missing_paths(text), ["../", "/etc/", "/etc/hosts", "docs/../../"])
+        self.assertEqual(missing_paths(f"See `{AGENTS}`."), [str(AGENTS)])
+
+    def test_prose_between_two_spans_is_not_a_span(self):
+        for text in ("Use `foo`/`bar`.", "Config is `yml`/`yaml`.", "Read `AGENTS.md`/`GLOSSARY.md` first.",
+                     "`a`and/or`b`", "See `a`.md"):
+            self.assertEqual(missing_paths(text), [], text)
+        self.assertEqual(missing_paths("`x`,docs/nope.md"), ["docs/nope.md"])
+
+    def test_a_md_name_inside_a_command_span_is_checked(self):
+        self.assertEqual(missing_paths("Run `cat docs/nope.md`."), ["docs/nope.md"])
+        self.assertEqual(missing_paths("Run `cat docs/agents/lessons.md`."), [])
+        self.assertNotIn("cat", named_paths("Run `cat docs/nope.md`."))
+
+    def test_double_backticks_and_a_stray_backtick_do_not_hide_a_span(self):
+        self.assertEqual(missing_paths("See ``sia/nope.py``."), ["sia/nope.py"])
+        self.assertEqual(missing_paths("A ` alone, then `sia/nope.py`."), ["sia/nope.py"])
+
+    def test_a_dotted_word_is_a_path_only_with_a_file_suffix(self):
+        self.assertEqual(missing_paths("Use `e.g.` or `v1.2` or `kickoff.builder`."), [])
+        self.assertEqual(missing_paths("See `nope.py` and `nope.md`."), ["nope.md", "nope.py"])
+
+    def test_a_web_address_in_backticks_or_bare_is_not_a_repository_path(self):
+        text = "See `https://example.com/x.md` and https://example.com/y.md and `curl https://example.com/z.md`.\n"
+        self.assertEqual(missing_paths(text), [])
+        self.assertEqual(missing_paths(agents_text()), [])
 
     def test_the_file_the_builder_kickoff_names_points_at_the_lessons_and_the_standards(self):
         if SENTENCE not in kickoff.builder(ORDER):
