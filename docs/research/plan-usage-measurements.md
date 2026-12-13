@@ -1,11 +1,15 @@
-# 套餐用量的实测记录（任务单 #38，2026-12-09）
+# Plan usage measurements (Order #38, 2026-12-09)
 
-SIA 的实例跑在用户的订阅套餐上，用户不按美元付钱。这里记下两家各自怎么报套餐额度、在哪读、读数长什么样。都是实测，测试里钉住了字段（`tests/test_plan_usage.py`；真实调用的一项在 `tests/test_live_claude.py` 的 `LivePlanReading`，要 `SIA_LIVE=1`）。
+SIA's agents run on the user's subscription plans; the user does not pay by the dollar. This records how each of the two
+vendors reports plan usage, where to read it, and what the readings look like. All of it was measured, and the tests pin
+the fields (`tests/test_plan_usage.py`; the one with real calls is `LivePlanReading` in `tests/test_live_claude.py`, and needs
+`SIA_LIVE=1`).
 
 ## Claude Code
 
-- **在哪：** `--output-format stream-json` 的输出里，每次调用都有 `rate_limit_event` 事件。实测正式运行的全部记录：每次调用至少一条。
-- **长什么样**（正式运行记录里的原样）：
+- **Where:** in the output of `--output-format stream-json`, every call has a `rate_limit_event` event. Measured over all
+  records of the live system: at least one per call.
+- **What it looks like** (as it appears in the live records):
 
   ```
   {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1797084000,
@@ -13,21 +17,36 @@ SIA 的实例跑在用户的订阅套餐上，用户不按美元付钱。这里�
    "isUsingOverage": false, "unifiedWindows": {"seven_day": {"utilization": 0.61, "resetsAt": 1797084000, "status": "allowed"}}}}
   ```
 
-- **有哪些窗口：** 这个账号现在只报 `seven_day` 一个窗口（用户的套餐）。`unifiedWindows` 是一张表，有五小时窗口时会多一项 `five_hour`。内核按表读，不写死窗口名。
-- **读数多久更新：** 每次调用都报一次，是调用时那一刻的数。正式运行一天之内从 0.45 涨到 0.61，粒度是 0.01（一个百分点）。
-- **用完时：** `status` 不再是 `allowed`（`allowed_warning` 表示快到了，仍可用）。调用会报错，报错说法见 `agents.QUOTA_EXHAUSTED`。内核两样都认。
-- **这次调用的词元数：** 结果行的 `model_usage_since_last_result`，按模型分开、含子智能体，字段有 `inputTokens`、`cacheReadInputTokens`、`cacheCreationInputTokens`、`outputTokens`。
-  - 结果行的 `modelUsage` 是整个会话的累计数，续会话时会重复算，所以不用它。
-  - 结果行的 `usage` 只是最后一轮的。
-- **读数是整个账号的：** SIA 之外的用量、同时进行的别的 Run 的用量都算在里面。
+- **Which windows:** this account now reports only one window, `seven_day` (the user's plan). `unifiedWindows` is a table;
+  with a five-hour window there is one more entry, `five_hour`. The Kernel reads the table and does not hard-code window
+  names.
+- **How often the reading updates:** it is reported on every call, as the value at the moment of the call. On the live
+  system it went from 0.45 to 0.61 within one day, in steps of 0.01 (one percentage point).
+- **When it is used up:** `status` is no longer `allowed` (`allowed_warning` means it is close, but still usable). Calls
+  report an error; for the error's wording see `agents.QUOTA_EXHAUSTED`. The Kernel recognises both.
+- **This call's tokens:** `model_usage_since_last_result` on the result line, split by model and including subagents, with
+  the fields `inputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`, `outputTokens`.
+  - `modelUsage` on the result line is the total of the whole session and counts twice on a resumed session, so it is not
+    used.
+  - `usage` on the result line covers only the last turn.
+- **The reading covers the whole account:** usage outside SIA, and the usage of other Runs going on at the same time, are
+  all in it.
 
 ## Codex
 
-- **事件流里只有词元数：** `codex exec --json` 的 `turn.completed` 带 `usage`，没有额度读数。
-  - 实测一次极小调用：`{"input_tokens": 16332, "cached_input_tokens": 13696, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0}`。
-  - `cached_input_tokens` 是 `input_tokens` 里从缓存读入的那部分。内核拆开记：新输入 = input − cached，缓存读入 = cached。
-- **额度读数在它自己的会话记录里：** `CODEX_HOME/sessions/<年>/<月>/<日>/rollout-…-<会话号>.jsonl` 的 `token_count` 事件。
-  - 这次调用的原样（credits 一项略去）：
+- **The event stream has only token counts:** `turn.completed` from `codex exec --json` carries `usage`, with no plan usage
+  reading.
+  - One very small call, measured:
+
+    ```
+    {"input_tokens": 16332, "cached_input_tokens": 13696, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0}
+    ```
+
+  - `cached_input_tokens` is the part of `input_tokens` read from the cache. The Kernel records them apart: new input =
+    input - cached, cache reads = cached.
+- **The plan usage reading is in its own session record:** the `token_count` events in
+  `CODEX_HOME/sessions/<year>/<month>/<day>/rollout-...-<session id>.jsonl`.
+  - This call's event as it was (the credits entry left out):
 
     ```
     {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {"limit_id": "codex",
@@ -35,13 +54,15 @@ SIA 的实例跑在用户的订阅套餐上，用户不按美元付钱。这里�
      "plan_type": "pro", "rate_limit_reached_type": null}, "info": {...}}}
     ```
 
-  - 实例的 CODEX_HOME 在它自己的状态目录里（ADR-0017），内核在调用结束后、清理之前读它。
-  - `primary`、`secondary` 按 `window_minutes` 认窗口：300 是五小时，10080 是七天。这个账号现在只有七天窗口。
-  - `rate_limit_reached_type` 不为空表示用完了。
-  - 旧版本用 `resets_in_seconds` 而不是 `resets_at`，内核两种都认。
-- **会话记录里还有 `credits.balance`：** 内核不读、不记。
+  - An agent's CODEX_HOME is in its own state folder (ADR-0017). The Kernel reads it after the call ends, before clean-up.
+  - `primary` and `secondary` tell the window by `window_minutes`: 300 is five hours, 10080 is seven days. This account now
+    has only the seven-day window.
+  - `rate_limit_reached_type` not being empty means it is used up.
+  - Older versions use `resets_in_seconds` instead of `resets_at`; the Kernel recognises both.
+- **The session record also has `credits.balance`:** the Kernel neither reads nor records it.
 
-## 测量办法
+## How it was measured
 
-- Claude：读正式运行的过程记录（只读）。
-- Codex：在一次性的测试目录里，用 SIA 专用的 Codex 登录做一次极小的真实调用（回答一个字），只打印会话记录里的 `rate_limits` 和 `info`，跑完删掉目录。
+- Claude: read the process records of the live system (read only).
+- Codex: in a throwaway test folder, one very small real call with SIA's dedicated Codex login (answering with one
+  character), printing only `rate_limits` and `info` from the session record; the folder was deleted afterwards.

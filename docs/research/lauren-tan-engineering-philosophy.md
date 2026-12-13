@@ -1,152 +1,258 @@
-# Lauren Tan（poteto）的工程理念，以及对 SIA 的含义
+# Lauren Tan's (poteto) engineering philosophy, and what it means for SIA
 
-研究日期：2026-12-09。起因是用户本人的要求（原话）："我觉得你可收集以Lauren Tan的编程理念，然后来给 sia提要求，或者你现在设计的时候也考虑这个"。
+Research date: 2026-12-09. It started from the user's own request (his words, translated from Chinese): "I think you could
+collect Lauren Tan's programming ideas and use them to set requirements for SIA, or also keep them in mind in the design you
+are doing now".
 
-## 结论
+## Conclusion
 
-Tan 的主张可以压成一句话：**对智能体的信任不靠叮嘱，靠环境。** 规矩尽量落在代码结构和程序检查里，其次靠真实运行来验证；写给智能体看的文字排在最后，只管需要判断的事。
+Tan's position fits in one sentence: **trust in agents comes from the environment, not from reminders.** Rules go into code
+structure and program checks as far as possible, then into verification by really running things; text written for agents
+comes last and covers only what needs judgment.
 
-这和用户给 SIA 定的方向"把 Claude 当人来信任"是同一件事的两半：不规定做法，是因为环境能把错拦下。SIA 的内核已经按这个思路在做；缺的是让 SIA 自己加的检查真正成为闸门，以及让实例看到一份完整的项目。要求写在 [ADR-0013](../adr/0013-rules-sink-into-structure-and-checks-prose-last.md) 和 [CODING_STANDARDS.md](../../CODING_STANDARDS.md)。
+This and the direction the user set for SIA, "trust Claude as you would a person", are two halves of one thing: you do not
+prescribe how to work, because the environment can stop the mistakes. SIA's Kernel already works this way. What is missing
+is making the checks SIA adds itself into real gates, and letting agents see the whole project. The requirements are in
+[ADR-0013](../adr/0013-rules-sink-into-structure-and-checks-prose-last.md) and [CODING_STANDARDS.md](../../CODING_STANDARDS.md).
 
-## 来源与可信度
+## Sources and how far to trust them
 
-只用了普通的网页抓取，没有打开任何视频本身。下文每条主张后面标注等级。
+Only plain web fetches were used; no video itself was opened. Each claim below is tagged with its level.
 
-| 等级 | 来源 | 说明 |
-|---|---|---|
-| 【一手】 | pstack：`cursor/plugins` 仓库的 `pstack` 目录。读了 README、`poteto-mode`、`correct` 和 11 个 `principle-*` 技能文件 | Tan 本人发布的智能体技能库，README 以第一人称写成，MIT 许可 |
-| 【一手】 | GitHub 个人主页 `poteto`，以及仓库 `poteto/verification-skill-example` 的 README | 该 README 说明内容是一份虚构化的私有参考实现 |
-| 【演讲】 | 演讲 "All Code Is Slop (Except Mine) — Lauren Tan, SpaceXSI"，YouTube 的 AI Engineer 频道 | 用 YouTube 的 oEmbed 接口确认了标题和频道。内容读自 sozai.app 的机器转写（00:01–17:14，带时间码），听写错误明显。两处都没有给出活动名称和日期 |
-| 【旁证】 | sozai.app 上另外两份转写（一场访谈、一场带问答的演讲） | 页面没有给出原始视频，后半部分是网站自己写的摘要。只用来印证，不单独作依据 |
-| 【二手】 | aiengineerguide.com 的摘要、teamday.ai 的人物页 | 只用来找线索 |
+- **[primary]** pstack: the `pstack` folder of the `cursor/plugins` repository. Read: the README, `poteto-mode`, `correct`
+  and 11 `principle-*` skill files. Tan's own published library of agent skills; the README is written in the first person;
+  MIT license.
+- **[primary]** The GitHub profile `poteto`, and the README of the repository `poteto/verification-skill-example`. That
+  README says its content is a fictionalised private reference implementation.
+- **[talk]** The talk "All Code Is Slop (Except Mine) - Lauren Tan, SpaceXSI", on the AI Engineer YouTube channel. Title and
+  channel confirmed with YouTube's oEmbed interface. The content was read from a machine transcript on sozai.app
+  (00:01-17:14, with timestamps), with obvious transcription errors. Neither gives the event's name or date.
+- **[corroborating]** Two other transcripts on sozai.app (an interview, and a talk with questions). The pages do not give
+  the original video, and the second half is the site's own summary. Used only to confirm, never on its own.
+- **[secondary]** A summary on aiengineerguide.com, a person page on teamday.ai. Used only to find leads.
 
-## Tan 是谁
+## Who Tan is
 
-- GitHub 主页自述：软件工程师，所在组织写的是 xai-org，同时是 React 编译器核心团队成员；主页显示属于 reactjs、anysphere、xai-org 三个组织。【一手】
-- pstack 的 README 自述：在 Meta、Netflix、Cursor 的大型代码库里工作过，React 核心团队成员。【一手】
-- 演讲开头自述在 SpaceX SI 的 Grok Bot 团队。【演讲 00:01】
+- From the GitHub profile: software engineer; the organisation given is xai-org; also a member of the React compiler core
+  team. The profile shows three organisations: reactjs, anysphere, xai-org. [primary]
+- From the pstack README: has worked in the large codebases of Meta, Netflix and Cursor; a member of the React core team.
+  [primary]
+- At the start of the talk: on the Grok Bot team at SpaceX SI. [talk 00:01]
 
-## 主张
+## Claims
 
-### 1. 约束放在哪一层：倒金字塔
+### 1. Which layer a constraint goes in: the inverted pyramid
 
-- 演讲里是三层，自下而上：代码本身的确定性约束（接口设计、架构、lint、类型、编译器、测试）；验证（运行时的和形式化的）；文字（规则、技能、AGENTS.md），只管需要判断的事。理由：智能体的产出取决于输入，代码库是最大的输入；代码层的检查可以重复，所以更值得信任。【演讲 02:03–03:27】
-- pstack 的 `correct` 技能把同一思路写成纠错的顺序，优先级从高到低：用架构消除（一个状态一个主人，一件事只有一种受支持的做法，藏起内部，删掉旧路径）；用类型强制，写得出来的坏代码再用 lint 或 CI 检查拦，报错要点明怎么改，存量清不完时可以只在新增违规时失败；用测试把守行为；文档和给智能体的规则排最后，只用于需要判断的事。【一手】
-- 同一技能要求维护一张"规则—由什么强制"的对照表：规则已经写了却没有东西强制，再犯就算重犯，要在同一次改动里落到最高的一层；错误不可能再发生之后，把规则删掉。【一手】
-- 外界常说的"信任金字塔"不是 Tan 的原话，演讲里叫倒金字塔；人工审查不在这三层里。
+- The talk has three layers, from the bottom up: deterministic constraints in the code itself (interface design,
+  architecture, lint, types, the compiler, tests); verification (at run time and formal); text (rules, skills, AGENTS.md),
+  only for what needs judgment. The reason: an agent's output depends on its input, and the codebase is the biggest input;
+  checks at the code layer repeat, so they deserve more trust. [talk 02:03-03:27]
+- pstack's `correct` skill writes the same idea as the order of corrections, from highest priority down: remove it by
+  architecture (one owner per state, one supported way to do one thing, hide the internals, delete the old paths); enforce
+  it with types, and catch the bad code that can still be written with lint or CI, with errors that say how to fix it; when
+  the existing violations cannot all be cleaned up, fail only on new ones; guard behaviour with tests; docs and rules for
+  agents come last, only for what needs judgment. [primary]
+- The same skill asks for a table of "rule - what enforces it": a rule that is written but enforced by nothing counts as a
+  repeat when broken again, and must go down to the highest layer in the same change; once the mistake can no longer
+  happen, delete the rule. [primary]
+- The "trust pyramid" people often quote is not Tan's wording; the talk calls it an inverted pyramid. Human review is not
+  one of the three layers.
 
-### 2. 每一次纠正都变成确定性的检查
+### 2. Every correction becomes a deterministic check
 
-- 纠正智能体时，不往规则文件里加一句，而是做成确定性的检查，或者用更好的接口和架构让问题消失。先上 lint 规则，再清理存量。【演讲 09:11–09:24、15:21】
-- 同一句叮嘱写了两遍，就是缺一个结构性修复的症状。教训确实需要判断、编码不了时，才把文字写得更醒目，并配上失败的例子。【一手 `principle-encode-lessons-in-structure`】
-- 写在 markdown 里的小纠正，智能体会过度套用。【演讲 07:01】
-- pstack 的 `no-prose` 技能：能强制的说法换成代码、类型、lint 或测试；没用的文字删掉；通不过盲测的文字也删掉。【一手 README】
+- When you correct an agent, do not add a sentence to a rules file. Make a deterministic check, or make the problem go away
+  with a better interface and architecture. Add the lint rule first, then clean up what exists. [talk 09:11-09:24, 15:21]
+- Writing the same reminder twice is the symptom of a missing structural fix. Only when a lesson truly needs judgment and
+  cannot be encoded do you make the text more prominent, with an example of the failure.
+  [primary `principle-encode-lessons-in-structure`]
+- Agents over-apply small corrections written in markdown. [talk 07:01]
+- pstack's `no-prose` skill: replace statements that can be enforced with code, types, lint or tests; delete useless text;
+  also delete text that fails a blind test. [primary README]
 
-### 3. 代码库是最大的输入，会被照着模仿
+### 3. The codebase is the biggest input, and it is imitated
 
-- 智能体照着现有的写法干活，坏榜样也照学，所以代码库要保持干净。凡是需要拿捏分寸才能用对的东西，都容易产出劣质代码。【演讲 02:59–05:33】
-- Tan 团队的例子（针对其前端代码库）：产品代码里禁用一个容易误用的 React 接口，只许框架内部用；用依赖分析和 lint 禁止两个顶层目录互相导入；禁掉约 99% 的注释，因为注释会过时，还会被用来给捷径找理由，改由 lint 报错引导智能体去修根因。【演讲 05:50–09:11】
-- 动手加之前先删：死代码、多余的校验、空壳引用。替换接口时迁完调用方，同一波删掉旧接口。偏向删除和最小的改动；目标不是代码行数。【一手 `principle-subtract-before-you-add`、`poteto-mode`、README】
+- Agents work from the existing patterns and copy bad examples too, so the codebase must stay clean. Anything that takes a
+  fine sense of measure to use right tends to produce poor code. [talk 02:59-05:33]
+- An example from Tan's team (for their front-end codebase): ban an easily misused React interface in product code and
+  allow it only inside the framework; use dependency analysis and lint to forbid two top-level folders from importing each
+  other; ban about 99% of comments, because comments go stale and are used to justify shortcuts, and use lint errors to lead
+  agents to fix the root cause instead. [talk 05:50-09:11]
+- Delete before you add: dead code, redundant validation, empty references. When you replace an interface, move all its
+  callers and delete the old interface in the same wave. Lean towards deletion and the smallest change; the goal is not the
+  number of lines. [primary `principle-subtract-before-you-add`, `poteto-mode`, README]
 
-### 4. 验证是核心
+### 4. Verification is the core
 
-- 完成的标准是核对了真实产物：运行它、读实际的值、看改动本身。替代指标、自述、"能编译"都不算。检查没过时，先怀疑观察方法；把检查写成可以重跑的脚本。【一手 `principle-prove-it-works`】
-- 智能体自己把应用跑起来检查；人工审查缩成了查看验证产物（录像、截图、图示、形式化结果）；最终大多数改动由智能体自己合并。【演讲 09:31–10:14】
-- 部分流程用了模型检查和定理证明，但 Tan 明说这不是万能药。【演讲 10:51–11:25】
-- 测试断言用户看得见的行为，不断言内部实现。【一手，经 `poteto-mode` 的原则清单】
-- 多步的工作拆成小单元，每个单元都停在可以检查的状态，过了再往下；交付的顺序要能自证，例如先交失败的测试，再交修复。【一手 `principle-sequence-verifiable-units`】
-- 功能地图：每个功能一份很短的文件，写明从哪里进入、怎样确认它正常；界面变了，同一次改动里更新这份文件。理由是大而全的文档对智能体很贵，每次都要重读。【一手 `verification-skill-example`；演讲 10:22 提到】
+- Done means checked on the real artifact: run it, read the actual values, look at the change itself. Proxy measures, self
+  reports and "it compiles" do not count. When a check fails, first suspect the way you observed; write the check as a
+  script that can be run again. [primary `principle-prove-it-works`]
+- Agents start the app themselves to check it; human review has shrunk to looking at the verification artifacts
+  (recordings, screenshots, diagrams, formal results); in the end most changes are merged by the agents themselves.
+  [talk 09:31-10:14]
+- Part of the process uses model checking and theorem proving, but Tan says plainly it is not a cure-all.
+  [talk 10:51-11:25]
+- Tests assert behaviour users can see, not the internal implementation. [primary, via `poteto-mode`'s list of principles]
+- Multi-step work is cut into small units, each of which stops in a state that can be checked, and you go on only once it
+  passes. The order of delivery should prove itself, for example the failing test first, then the fix.
+  [primary `principle-sequence-verifiable-units`]
+- Feature maps: one very short file per feature, saying where you enter it and how to confirm it works. When the interface
+  changes, update that file in the same change. The reason: big all-in-one docs are expensive for agents, which must read
+  them again every time. [primary `verification-skill-example`; mentioned in the talk at 10:22]
 
-### 5. 修根因
+### 5. Fix the root cause
 
-- 把症状追到系统第一处出错的地方，在那里修。先复现，追问到代码里那个错误的决定。触发的状态如果本不该存在，加一道判断只是把它藏起来。同样的模式别处也有就一起修；诊断费了很大劲的，提议加一个便宜的常开信号。【一手 `principle-fix-root-causes`】
+- Trace the symptom back to the first place the system went wrong, and fix it there. Reproduce first, and keep asking until
+  you reach the wrong decision in the code. If the triggering state should never exist, adding a check only hides it. If
+  the same pattern exists elsewhere, fix it too; when a diagnosis took great effort, propose a cheap always-on signal.
+  [primary `principle-fix-root-causes`]
 
-### 6. 什么时候停下来问人
+### 6. When to stop and ask a person
 
-- 可逆的工作不停下来请示：自己决定，往下做，把结果摆出来，人事后纠偏。理由是人是异步监督的，代码可以审查，判断错了通常比卡住便宜。不可逆的动作仍要确认（强推共享分支、删生产数据、对外发消息）。产品方向仍由人定。【一手 `principle-never-block-on-the-human`、`poteto-mode`】
+- Do not stop to ask about reversible work: decide yourself, go on, show the result, and let the person correct afterwards.
+  The reason: people supervise asynchronously, code can be reviewed, and a wrong call usually costs less than being stuck.
+  Irreversible actions still need confirmation (force-pushing a shared branch, deleting production data, sending messages to
+  the outside). People still set the product direction. [primary `principle-never-block-on-the-human`, `poteto-mode`]
 
-### 7. 机械的事交给工具
+### 7. Leave mechanical work to tools
 
-- 非琐碎的工作（批量修改、迁移、分析、检查）先手做一个单元，再做成可以重跑的工具，并在那个单元上重跑来证明工具是对的。工具保持小，不做成框架。【一手 `principle-build-the-lever`】
-- 确定性的工作放进脚本和命令行，判断留给智能体。【旁证】
+- For non-trivial work (bulk changes, migrations, analysis, checks), do one unit by hand first, then turn it into a tool that
+  can be run again, and prove the tool right by running it again on that unit. Keep tools small; do not make them
+  frameworks. [primary `principle-build-the-lever`]
+- Deterministic work goes into scripts and command lines; judgment is left to agents. [corroborating]
 
-### 8. 状态与并发
+### 8. State and concurrency
 
-- 改变状态的操作要幂等：无论跑几遍、上一次停在哪里，都收敛到正确状态。每一步由当前状态推出；遗留的锁、临时文件要能认出是过期的；写入先写临时路径再改名。【一手 `principle-make-operations-idempotent`】
-- 并发先消除共享：每个并发的参与者有自己的文件、键、分支或状态目录，只在读取处合并。只有当共享的写入目标是真实的不变量时才串行化。写给智能体的叮嘱不是并发控制。【一手 `principle-separate-before-serializing-shared-state`】
+- Operations that change state must be idempotent: however many times they run and wherever the last run stopped, they
+  converge to the right state. Each step is derived from the current state; leftover locks and temporary files must be
+  recognisable as stale; writes go to a temporary path first and are then renamed.
+  [primary `principle-make-operations-idempotent`]
+- For concurrency, remove sharing first: each concurrent actor has its own file, key, branch or state folder, and results
+  are combined only where they are read. Serialize only when the shared write target is a real invariant. Reminders written
+  for agents are not concurrency control. [primary `principle-separate-before-serializing-shared-state`]
 
-### 9. 多个智能体怎么配合
+### 9. How several agents work together
 
-- 主持的那个对话拥有任务清单和所有派出。每一轮修复用全新的子智能体，带上最初的任务说明和上一轮的报告。子智能体的工作由派出者负责：自己看改动，自己写总结。"第二意见"指把同一段提示交给另一家厂商的模型；审查小组用三个不同的模型。【一手 `poteto-mode`】
-- 上下文要省着用：大块的阅读交给子智能体，主线只留摘要。【一手 `principle-guard-the-context-window`】
+- The chat that leads owns the task list and every spawn. Each fix round uses a fresh subagent, with the original brief and
+  the previous round's report. The spawner is responsible for a subagent's work: it reads the change itself and writes its
+  own summary. "A second opinion" means giving the same prompt to another vendor's model; a review panel uses three
+  different models. [primary `poteto-mode`]
+- Use context sparingly: big reading goes to subagents, and the main thread keeps only summaries.
+  [primary `principle-guard-the-context-window`]
 
-### 10. 自动化的次序
+### 10. The order of automation
 
-- 内层循环本身还在产出劣质代码时就去自动化，只会把它成倍放大。【演讲 15:28–15:45】
-- 先在本地把验证做实，再让云端智能体按信号开工，最后才自动合并；没有验证，人就是瓶颈，没法并行。【旁证】
+- Automating while the inner loop still produces poor code only multiplies it. [talk 15:28-15:45]
+- First make verification solid locally, then let cloud agents start work on signals, and only last merge automatically.
+  Without verification, people are the bottleneck and nothing can run in parallel. [corroborating]
 
-### 11. 技能本身也要测
+### 11. Skills must be tested too
 
-- 有专门的评测流程，盲测技能的改动对智能体行为的影响；长任务做完后把做法沉淀成对技能的修改。【一手 README】
-- 评测相当于技能的单元测试：用隐藏的测试用例，由另一个模型评判。【旁证】
+- There is a dedicated evaluation process that blind-tests how a change to a skill affects agent behaviour; after a long
+  task, the way it was done is turned into a change to a skill. [primary README]
+- Evaluations are the skills' unit tests: hidden test cases, judged by another model. [corroborating]
 
-## 演讲里的数字
+## Numbers from the talk
 
-都出自那份机器转写，没有其他来源核对：Tan 本人上月向生产环境合入约 3,000 个改动；团队上月约 11,000 个；10 月有约 227 人至少提交过一个；被撤回的比例稳定在约 0.5%；客户端大约每天发一个稳定版。两份旁证转写里的月产量是 1,000 和 2,500，应是更早的时期。
+All from that machine transcript, not checked against any other source: Tan personally merged about 3,000 changes into
+production last month; the team about 11,000 last month; in October about 227 people committed at least one; the share
+reverted holds at about 0.5%; the client ships a stable release about once a day. The two corroborating transcripts give
+monthly output of 1,000 and 2,500, which should be from an earlier period.
 
-## 没能核实的
+## What could not be verified
 
-- 演讲的活动名称和日期。二手来源说是 2026 年 11 月的 AI Engineer 活动。
-- "改动要小而原子""反复出现的审查意见变成 lint 规则"只出现在转写网站自己写的摘要里。前者与一手的 `principle-sequence-verifiable-units` 一致。
-- 没读到的：cursor.com 上介绍 pstack 的页面（跳转到了别的站点）、Tan 的个人网站（两个地址都超时）、x.com 上的帖子、inside.com.tw 的报道（拒绝访问）、Matt Pocock 对 Tan 的直播访谈（标题经 oEmbed 确认，没找到转写）。
+- The talk's event name and date. A secondary source says it was an AI Engineer event in November 2026.
+- "Changes should be small and atomic" and "repeated review comments become lint rules" appear only in the transcript site's
+  own summary. The first agrees with the primary `principle-sequence-verifiable-units`.
+- Not read: the cursor.com page about pstack (it redirected to another site), Tan's personal website (both addresses timed
+  out), posts on x.com, the inside.com.tw article (access refused), Matt Pocock's live interview with Tan (title confirmed by
+  oEmbed; no transcript found).
 
-## 对 SIA 的含义
+## What it means for SIA
 
-### 已经做到的
+### Already done
 
-| 主张 | SIA 里的对应 |
-|---|---|
-| 核对真实产物，不听自述 | **防砖化检查**：内核在沙箱里亲自运行**候选版本**新加的命令来判分，题目带随机码，没法预先放好答案（`kernel/self_check.py`） |
-| 用结构消除，而不是提醒 | **把关方**不改实现，靠的是沙箱不让写，不是角色说明里的一句话；资源上限、叫停、版本替换都由内核执行 |
-| 文字只管需要判断的事 | 编排方案不规定步骤，只交代角色、目标和可用的技能；底线都在内核（任务单 #14） |
-| 一个状态一个主人 | 版本库只有内核写；运行版本由一个文件指明，整体替换写入 |
-| 操作可以安全重跑 | 新版本先写临时目录再改名；内核意外退出后能认出做到一半的尝试；叫停后从停下的那一段续做 |
-| 并发先消除共享 | 每次尝试有自己的工作区；换版本一次一个（ADR-0011） |
-| 评判方独立 | **把关方**看不到**动手方**的说明；验收用的未公开**考题**放在 SIA 之外 |
-| 可逆的自己定 | 提问通道只问"要什么"和取舍；换版本可以一条命令退回 |
+Each claim, and its counterpart in SIA:
 
-### 缺口与要求
+- **Check the real artifact; do not trust self reports.** **Self-change check**: the Kernel itself runs the command the
+  **candidate** added, in the sandbox, to score it. The task carries a random code, so no answer can be put in place
+  beforehand (`kernel/self_check.py`).
+- **Remove by structure, not by reminders.** The **reviewer** does not change the implementation because the sandbox
+  does not let it write, not because of a sentence in its role text; resource limits, stopping and version swaps are all
+  done by the Kernel.
+- **Text covers only what needs judgment.** The Workflow does not prescribe steps; it only gives roles, goals and the
+  skills that can be used; the bottom lines are all in the Kernel (Order #14).
+- **One owner per state.** Only the Kernel writes the version store; the current version is named by one file, written
+  by whole replacement.
+- **Operations can be run again safely.** A new version is written to a temporary folder first and then renamed; after
+  the Kernel exits unexpectedly, it recognises a half-done Run; after a stop, work resumes from the step where it
+  stopped.
+- **Remove sharing first for concurrency.** Each Run has its own work area; versions are swapped one at a time
+  (ADR-0011).
+- **The judge is independent.** The **reviewer** cannot see the **implementer**'s notes; the unpublished **test tasks**
+  used for acceptance are kept outside SIA.
+- **Decide reversible things yourself.** The question channel asks only "what do you want" and trade-offs; a version
+  swap can be rolled back with one command.
 
-| 缺口 | 要求 | 去向 |
-|---|---|---|
-| 实例看到的仓库只有 `sia/` 下的几个源文件，没有测试、术语表、决策记录和规范 | 种子版本是一份完整的项目，实例看到的就是它 | ADR-0013；任务单 #26 |
-| 替换之前，内核只验"有变更说明"和一道标准小自改题；SIA 自己加的检查没有东西强制运行 | 替换之前，内核在沙箱里运行候选版本自带的全部检查和内核自带的结构检查 | ADR-0013；任务单 #26 |
-| 内核与可改部分的边界只写在决策记录里 | 做成程序检查 | 已完成：`tests/test_boundaries.py` |
-| 没有成文的工程规范，审查的"规范"一轴无据可依 | 一份很短的规范，每条写明由什么把守 | 已完成：`CODING_STANDARDS.md` |
-| 复盘的产出没有去向要求 | 同一类错误出现第二次，修复落在结构或检查层，不加叮嘱 | `CODING_STANDARDS.md` |
-| 现有代码里的小毛病会被照着学：没接上的查询接口、每次尝试两条结束记录、写死的 gh 路径 | 接入真实 Claude Code 时一并清掉 | 任务单 #15 |
-| 实例的完整过程记录（工具调用和思考）是否长期留存没有明确 | 每次尝试的过程记录留存、可查 | 任务单 #15 |
-| 候选版本可以悄悄削弱自己的检查 | 检查只增不减，削弱要在变更说明里写明并经**决定方**同意 | 启动后：任务单 #27 |
-| **把关方**和**动手方**是同一个模型 | 换一家模型做复核 | 启动后：任务单 #27，与"Codex 独立出题"合并考虑 |
+### Gaps and requirements
 
-### 不照搬的
+Each gap, its requirement, and where it goes:
 
-- **禁止注释。** Tan 团队能这样做，是因为有框架、类型和 lint 承载约束。SIA 现在是约一千行 Python，没有这些，内核里的说明还承担着向新实例解释边界的作用。只取内核：注释只写持久的"为什么"，不写改动经过，不给捷径找理由。
-- **形式化验证。** 现在不做。尝试的状态流转（干活、检查、换上；叫停、续做、放弃）是以后合适的对象。
-- **直接给实例装 pstack。** 不装。用户选定的是 mattpocock-skills 的"已有项目"流程，两套流程并存违反"一件事只有一种做法"，也加重实例的上下文负担。只吸收原则。
+- **The repository agents see has only a few source files under `sia/`: no tests, glossary, decision records or
+  standards.** Requirement: the seed version is a whole project, and that is what agents see. Where: ADR-0013;
+  Order #26.
+- **Before a swap, the Kernel checks only that there is a change note, and one standard self-change task; nothing forces
+  the checks SIA added itself to run.** Requirement: before a swap, the Kernel runs in the sandbox all the checks the
+  candidate brings and the Kernel's own structure checks. Where: ADR-0013; Order #26.
+- **The boundary between the Kernel and SIA's own part is written only in decision records.** Requirement: make it a
+  program check. Where: done, in
+  `tests/test_boundaries.py`.
+- **There are no written engineering standards, so the "standards" axis of review has nothing to go on.** Requirement:
+  very short standards, each rule saying what guards it. Where: done, in `CODING_STANDARDS.md`.
+- **Nothing says where the output of a retrospective goes.** Requirement: when the same kind of mistake happens a second
+  time, the fix goes into structure or checks, not reminders. Where: `CODING_STANDARDS.md`.
+- **Small flaws in the existing code get copied: the query interface not wired in, two end records per Run, a hard-coded
+  gh path.** Requirement: clear them out when real Claude Code is connected. Where: Order #15.
+- **Whether an agent's full process record (tool calls and thinking) is kept for good is not settled.** Requirement:
+  each Run's process record is kept and can be looked up. Where: Order #15.
+- **A candidate can quietly weaken its own checks.** Requirement: checks are only added, never reduced; weakening must
+  be written in the change note and agreed by the **decision maker**. Where: after launch, Order #27.
+- **The reviewer and the implementer are the same model.** Requirement: use another vendor's model for the
+  second look. Where: after launch, Order #27, considered together with "Codex sets its own tasks".
 
-### 给决定方自己的要求
+### What we do not copy
 
-- SIA 换版本不经人工审查，相当于 Tan 说的"智能体自己合并"。按主张 10，这一步要等内层循环被证明不产出劣质改动之后才能放手。所以启动后的头几个版本逐版查看：变更说明、改动本身、实例的过程记录。回退率稳定之后再让它连续跑。
-- 查看时读过程记录，不只读最终报告。【旁证：Tan 说要读工具调用和思考过程来找智能体在哪里出错】
+- **Banning comments.** Tan's team can do it because a framework, types and lint carry the constraints. SIA is now about a
+  thousand lines of Python without these, and the notes in the Kernel still explain the boundaries to new agents. Take only
+  the core: comments say only the lasting "why"; no history of changes, no justification for shortcuts.
+- **Formal verification.** Not now. The state transitions of a Run (work, check, swap in; stop, resume, abandon) are a good
+  subject for it later.
+- **Installing pstack straight into the agents.** Not done. The user chose mattpocock-skills' "existing project" flow, and
+  running two flows side by side breaks "one way to do one thing" and adds to the agents' context load. Only the principles
+  are taken in.
 
-## 来源
+### Requirements for the decision maker itself
 
-- pstack：https://github.com/cursor/plugins/tree/main/pstack
-- 技能文件：https://raw.githubusercontent.com/cursor/plugins/main/pstack/skills/ 下的 `poteto-mode`、`correct`，以及 `principle-encode-lessons-in-structure`、`principle-prove-it-works`、`principle-boundary-discipline`、`principle-make-operations-idempotent`、`principle-separate-before-serializing-shared-state`、`principle-sequence-verifiable-units`、`principle-guard-the-context-window`、`principle-never-block-on-the-human`、`principle-fix-root-causes`、`principle-subtract-before-you-add`、`principle-build-the-lever`（各自目录里的 `SKILL.md`）
-- GitHub 主页：https://github.com/poteto
-- 验证技能示例：https://github.com/poteto/verification-skill-example
-- 演讲录像（只确认了标题和频道）：https://www.youtube.com/watch?v=O_zcc6Xl12g
-- 演讲的机器转写：https://sozai.app/transcript/all-code-is-slop-lauren-tan-spacexsi/index.md
-- 旁证转写：https://sozai.app/transcript/lauren-tan-30-ai-agents-ship-prs/index.md 、https://sozai.app/transcript/spacex-ai-engineer-lauren-tan-part-1/index.md
-- 二手：https://aiengineerguide.com/til/all-code-is-slop-except-mine-by-lauren-tan/ 、https://www.teamday.ai/ai/people/lauren-tan
+- SIA swaps versions without human review, which is what Tan calls "agents merging by themselves". By claim 10, that step
+  can be let go only once the inner loop is shown not to produce poor changes. So for the first few versions after launch,
+  look at each version: the change note, the change itself, and the agent's process record. Let it run on its own only once
+  the rollback rate is stable.
+- When you look, read the process record, not only the final report. [corroborating: Tan says to read the tool calls and the
+  thinking to find where an agent went wrong]
+
+## Sources
+
+- pstack: https://github.com/cursor/plugins/tree/main/pstack
+- Skill files: under https://raw.githubusercontent.com/cursor/plugins/main/pstack/skills/ - `poteto-mode`, `correct`, and
+  `principle-encode-lessons-in-structure`, `principle-prove-it-works`, `principle-boundary-discipline`,
+  `principle-make-operations-idempotent`, `principle-separate-before-serializing-shared-state`,
+  `principle-sequence-verifiable-units`, `principle-guard-the-context-window`, `principle-never-block-on-the-human`,
+  `principle-fix-root-causes`, `principle-subtract-before-you-add`, `principle-build-the-lever` (the `SKILL.md` in each
+  folder)
+- GitHub profile: https://github.com/poteto
+- Verification skill example: https://github.com/poteto/verification-skill-example
+- Talk recording (only title and channel confirmed): https://www.youtube.com/watch?v=O_zcc6Xl12g
+- Machine transcript of the talk: https://sozai.app/transcript/all-code-is-slop-lauren-tan-spacexsi/index.md
+- Corroborating transcripts: https://sozai.app/transcript/lauren-tan-30-ai-agents-ship-prs/index.md,
+  https://sozai.app/transcript/spacex-ai-engineer-lauren-tan-part-1/index.md
+- Secondary: https://aiengineerguide.com/til/all-code-is-slop-except-mine-by-lauren-tan/,
+  https://www.teamday.ai/ai/people/lauren-tan

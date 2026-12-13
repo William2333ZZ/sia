@@ -1,35 +1,52 @@
-# Codex 实测记录（任务单 #95）
+# Codex measurements (Order #95)
 
-环境：macOS 26.6.2，ChatGPT 应用自带的 Codex CLI 0.171.0-alpha.13.2。日期 2026-12-09。
+Environment: macOS 26.6.2, the Codex CLI 0.171.0-alpha.13.2 that ships with the ChatGPT app. Date 2026-12-09.
 
-## 已经实测的
+## Already measured
 
-| 事项 | 结论 |
-| --- | --- |
-| 在内核沙箱里启动 Codex（不加任何规则） | 拒绝启动："failed to load configuration: Failed to synchronize managed preferences" |
-| 只放行 `cfprefsd.daemon` | 仍然拒绝启动 |
-| 放行 `cfprefsd.agent` 和 `cfprefsd.daemon`，禁止写偏好、读只限 `com.openai.codex` 与全局域 | 能启动（出现 `thread.started`）；沙箱里 `defaults read com.apple.dock` / `com.apple.finder` 读不到，`defaults write` 写不进去 |
-| 在内核沙箱里再套 `sandbox-exec` / `codex sandbox macos` | `sandbox_apply: Operation not permitted`，所以 Codex 自带的沙箱只能关掉（`-s danger-full-access`），由内核的沙箱罩住 |
-| 内核写死的启动参数（新会话、`resume <会话号>` 两种） | Codex 都接受：错误参数会报 `unexpected argument`，内核的参数走到了按会话号找记录那一步 |
-| 真实登录 | 用户自己的 `~/.codex` 登录被服务器判为"刷新令牌已作废"（401 token_revoked），沙箱内外都一样。所以改为 SIA 专用登录（ADR-0017） |
+- **Starting Codex in the Kernel's sandbox (no extra rules).** Refuses to start: "failed to load configuration: Failed to
+  synchronize managed preferences".
+- **Allowing only `cfprefsd.daemon`.** Still refuses to start.
+- **Allowing `cfprefsd.agent` and `cfprefsd.daemon`, forbidding preference writes, reading only `com.openai.codex` and the
+  global domain.** Starts (`thread.started` appears). In the sandbox, `defaults read com.apple.dock` / `com.apple.finder`
+  reads nothing, and `defaults write` cannot write.
+- **Nesting `sandbox-exec` / `codex sandbox macos` inside the Kernel's sandbox.** `sandbox_apply: Operation not permitted`.
+  So Codex's own sandbox must be turned off (`-s danger-full-access`), and the Kernel's sandbox covers it.
+- **The start arguments fixed in the Kernel (both new session and `resume <session id>`).** Codex accepts both: a wrong
+  argument reports `unexpected argument`, while the Kernel's arguments got as far as looking up the record by session id.
+- **Real login.** The server judged the user's own `~/.codex` login as "refresh token revoked" (401 token_revoked), the same
+  inside and outside the sandbox. So SIA uses a dedicated login instead (ADR-0017).
 
-## 真实验收：标准小自改题，两种交叉搭配各一次（2026-12-09）
+## Real acceptance: the standard self-change task, once for each cross pairing (2026-12-09)
 
-- 前提：用户做了 SIA 专用登录 `/Users/hhdz/SIA/sia-home/codex-login`。
-- 两次都用测试主目录，GitHub 和决定方用假的。测试主目录里的 `codex-login` 是指向上面那份专用登录的链接。
-- 题目：新建 `sia/hello_codex.py`，`python3 -m sia.hello_codex` 只输出一行 `SIA-HELLO-CODEX`，不改别的文件。
-- 两次在两个测试主目录里同时跑，共用同一份专用登录。
+- Premise: the user made the dedicated SIA login `/Users/hhdz/SIA/sia-home/codex-login`.
+- Both used test homes, with a fake GitHub and a fake decision maker. `codex-login` in each test home is a link to the
+  dedicated login above.
+- The task: create `sia/hello_codex.py`; `python3 -m sia.hello_codex` prints only the one line `SIA-HELLO-CODEX`; change no
+  other file.
+- The two ran at the same time in two test homes, sharing the same dedicated login.
 
-| 搭配 | 结果 | 用时 | Claude 花费 | Codex 调用 | Codex 用量（输入 / 输出词元，每次） |
-| --- | --- | --- | --- | --- | --- |
-| Codex 写（gpt-6.2-sol）、Claude 审（opus） | 成功：防砖化检查通过，换上第 2 版 | 4.4 分钟 | $0.70（全是把关方） | 4 次，全部完成，每次 20–46 秒 | 13.5 万–20.2 万 / 900–1,300 |
-| Claude 写（sonnet）、Codex 审（gpt-6.2-astra） | 成功：防砖化检查通过，换上第 2 版 | 6.9 分钟 | $0.27（全是动手方） | 7 次，全部完成，每次 19–61 秒 | 14.0 万–22.4 万 / 1,000–1,600 |
+- **Codex writes (gpt-6.2-sol), Claude reviews (opus).** Success: the self-change check passed and version 2 was swapped
+  in. Time: 4.4 minutes. Claude spending: $0.70 (all reviewer). Codex calls: 4, all finished, 20-46 seconds each. Codex
+  usage per call (input / output tokens): 135k-202k / 900-1,300.
+- **Claude writes (sonnet), Codex reviews (gpt-6.2-astra).** Success: the self-change check passed and version 2 was swapped
+  in. Time: 6.9 minutes. Claude spending: $0.27 (all implementer). Codex calls: 7, all finished, 19-61 seconds each. Codex
+  usage per call (input / output tokens): 140k-224k / 1,000-1,600.
 
-观察：
-- 两次的防砖化检查都由候选版本用同一对程序再做一遍题，所以每种搭配都完整走了两遍"写 → 审"。
-- Codex 每次调用的输入在 14 万词元上下，九成以上命中缓存。大头是内核说明、技能说明和仓库内容。
-- 没有出现"刷新后的登录写成了新文件"（`codex_login_refreshed` 0 次）。专用登录的 auth.json 由 Codex 经链接原地更新。用户自己的 `~/.codex/auth.json` 没有被碰过（修改时间仍是 12 月 2 日）。
-- 两次的审查结论都以把关方的报告原文进了记录；通过后变更说明由编排方案照常写出，Codex 当把关方时写的结论格式与 Claude 相同，编排协议没有为它改动。
-- 第一次试跑（没计入上表）失败了，原因是跑的过程中我改了 ADR-0017。那是受保护的内核文件，内核按开始时的副本比对，判为"候选版本改了内核文件"。不是 Codex 的问题，说明这条防线照常工作。
+Observations:
+- In both, the candidate version did the task again with the same pair of programs for the self-change check, so each
+  pairing went through "write -> review" twice in full.
+- The input of each Codex call was around 140k tokens, over 90% of it cache hits. Most of it is the Kernel's notes, the
+  skill descriptions and the repository's content.
+- "A refreshed login written as a new file" did not happen (`codex_login_refreshed` 0 times). Codex updated the dedicated
+  login's auth.json in place through the link. The user's own `~/.codex/auth.json` was never touched (its modified time is
+  still 2 December).
+- In both, the review verdict went into the records as the reviewer's report, word for word. After a pass, the Workflow
+  wrote the change note as usual. With Codex as the reviewer, the verdict format was the same as Claude's; the orchestration
+  protocol did not change for it.
+- The first trial run (not in the table) failed because I changed ADR-0017 while it ran. That is a protected Kernel file,
+  and the Kernel compares against the copy from the start, so it judged that "the candidate changed a Kernel file". Not a
+  Codex problem; it shows this line of defence works as it should.
 
-验收用的脚本不进仓库（它会建测试主目录、调真实智能体）。步骤就是上面写的配置加一项已批准的工作，然后 `sia serve`。
+The acceptance script is not in the repository (it makes test homes and calls real agents). Its steps are the config above
+plus one approved Order, then `sia serve`.
