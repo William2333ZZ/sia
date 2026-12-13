@@ -182,9 +182,9 @@ def lines_text(k) -> str:
         n, default = line_packages.line_current(k, home.name), line_of(k, None) == home.name
         meta = json.loads((home / str(n) / "meta.json").read_text()) if n else {}
         used = ("; project Orders use it" if default and not own else
-                f"; {', '.join(users[home.name])} use it" if home.name in users else "")
+                f"; used by {', '.join(users[home.name])}" if home.name in users else "")
         out.append(f"- {home.name}: copy {n} (fingerprint {meta.get('digest', '')[:12]}, installed {meta.get('at', '')}; "
-                   f"{len(line_packages.line_numbers(home))} copies in all)" + used
+                   f"copies in all: {len(line_packages.line_numbers(home))})" + used
                    + ("; projects with no Line of their own use it by default" if default and own else ""))
     return "\n".join(["Installed Lines:", *out]) if out else "No Line is installed yet (`sia line install <directory>`)."
 

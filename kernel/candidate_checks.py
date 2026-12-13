@@ -674,7 +674,7 @@ def _over_ssh(k, check: RemoteCheck, packed, size: int) -> RemoteResult:
     if ended == "stopped":
         return RemoteResult("stopped")
     if ended == "late":
-        return RemoteResult(UNVERIFIED, "the remote side never gave a result")
+        return RemoteResult(UNVERIFIED, "the remote side gave no result")
     return read_result(bytes(out), bytes(err), proc.returncode, check)
 
 
@@ -720,7 +720,7 @@ def _ssh_problem(err: str, code: int) -> str:
                            (r"python3: (?:command )?not found", "the remote side has no python3")):
         if re.search(pattern, err):
             return plain
-    return f"the connection broke with no result (ssh exit code {code})"
+    return f"the connection broke and gave no result (ssh exit code {code})"
 
 
 _SECRET = re.compile(

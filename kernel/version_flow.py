@@ -196,11 +196,11 @@ def _land(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
     if runs.is_pending(a):
         return ended  # stopped or at a limit: resume carries on with the check
     if not runs.is_succeeded(a):
-        failure = f"it did not finish: {a['reason']}"
+        failure = f"It did not finish: {a['reason']}"
     else:
         failure = self_check.verify(kernel, a)
     if failure:
-        why = f"The self-change check failed: the new version did the Kernel's standard self-change task, and {failure.rstrip('。.')}" + _check_calls(a)
+        why = f"The self-change check failed. The new version did the Kernel's standard self-change task. {failure.rstrip('。.')}" + _check_calls(a)
         if _hand_back_after_merge(kernel, a, why):
             return landing.Again()
         return landing.Rejected(why)
@@ -292,7 +292,7 @@ def _install_in_turn(kernel, a: dict, turn: ExitStack) -> landing.Outcome:
                         cost_usd=a["spent_usd"], change_note=a["change_note"])
     done = ("Only research notes changed, so there was no self-change check" if a.get("inert") else "The self-change check passed")
     kernel.runs.end_segment(a, runs.Finished.succeeded(f"{done}. Swapped in version {number}. Change note: {brief(a['change_note'])}"
-                                                       + _check_calls(a).replace("(", "\n(", 1)))
+                                                       + _check_calls(a).replace(" (", "\n(", 1)))
     publish.installed(kernel, a, number, send=False)
     installing.close()
     publish.flush(kernel)  # publish after leaving the swap lock, so a slow GitHub does not block other Runs' swaps
@@ -566,7 +566,7 @@ def _check_calls(a: dict) -> str:
     if total < first:
         return ""
     which = f"call {first}" if total == first else f"calls {first}-{total}"
-    return f"(of the agent calls listed below, {which}: the self-change check's task; their usage counts in this Run)"
+    return f" (of the agent calls listed below, {which}: the self-change check's task; their usage counts in this Run)"
 
 
 _read_note = filelock.read_note

@@ -1,4 +1,4 @@
-"""必跑的远程检查（ADR-0030）：没过不合并，没验证就停住或照配置放行。"""
+"""Required remote checks (ADR-0030): a fail does not merge; unverified stops, or lets it through as the config says."""
 
 import json
 import tempfile
@@ -26,7 +26,7 @@ class Projects(ProjectCase):
 
     def prepare(self, command, implementer=None, **extra):
         self.home.setup({1: implementer or impl_writes({"app.txt": "x\n"})}, parallel=1)
-        self.seed({"README.md": "前台\n"})
+        self.seed({"README.md": "front end\n"})
         self.register()
         self.file_for()
         self.configure(command, **extra)
@@ -55,19 +55,19 @@ class Projects(ProjectCase):
         a = self.go()
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertIn("app.txt", self.files_on_main())
-        self.assertIn("- 远程检查 linux：过，树 ", self.body(a))
-        self.assertIn("远程检查 linux：最近一次", self.home.sia("status").stdout)
+        self.assertIn("- Remote check linux: 过, tree ", self.body(a))
+        self.assertIn("Remote check linux: latest", self.home.sia("status").stdout)
         self.assertEqual(self.far.leftovers(), [])
 
     def test_not_passed_goes_back_is_fixed_reviewed_and_merged(self):
-        self.prepare(["sh", "-c", "echo 缺了 fixed; test -f fixed"],
+        self.prepare(["sh", "-c", "echo missing fixed; test -f fixed"],
                      {**impl_writes({"app.txt": "x\n"}), "when_prompt": {"远程检查 linux": {"turns": [
-                         {"write_files": {"fixed": "x\n"}, "commit": "补上", "result": {"handoff": "review"}},
-                         {"result": {"done": "做完了"}}]}}})
+                         {"write_files": {"fixed": "x\n"}, "commit": "add it", "result": {"handoff": "review"}},
+                         {"result": {"done": "done"}}]}}})
         a = self.go()
         self.assertEqual((a["status"], a["merge_rounds"]), ("succeeded", 1), a["reason"])
         self.assertIn("内核跑远程检查 linux没过", a["merge_note"])
-        self.assertIn("│ 缺了 fixed", a["merge_note"])
+        self.assertIn("│ missing fixed", a["merge_note"])
         self.assertGreaterEqual(sum(c["role"] == "reviewer" for c in a["calls"]), 2)
         self.assertEqual(self.results(), [cc.FAILED, cc.PASSED])
 
@@ -75,8 +75,8 @@ class Projects(ProjectCase):
         self.prepare(["false"])
         a = self.go()
         self.assertEqual(a["status"], "failed")
-        self.assertIn("远程检查 linux 没过", a["reason"])
-        self.assertIn("已经交回动手方 2 次", a["reason"])
+        self.assertIn("Remote check linux failed", a["reason"])
+        self.assertIn("handed back to the implementer 2 times", a["reason"])
         self.assertNotIn("app.txt", self.files_on_main())
 
     def test_unreachable_waits_and_can_be_resumed(self):
@@ -84,8 +84,8 @@ class Projects(ProjectCase):
         self.far.mode("say Connection refused")
         a = self.go()
         self.assertEqual(a["status"], "stopped", a["reason"])
-        self.assertIn("没验证", a["reason"])
-        self.assertIn("连不上", a["reason"])
+        self.assertIn("Unverified", a["reason"])
+        self.assertIn("cannot connect", a["reason"])
         self.assertNotIn("app.txt", self.files_on_main())
         (self.far.dir / "mode").unlink()
         a = self.go("resume")
@@ -97,13 +97,13 @@ class Projects(ProjectCase):
         self.far.mode("say Connection refused")
         a = self.go()
         self.assertEqual(a["status"], "succeeded", a["reason"])
-        self.assertIn("远程检查 linux：没验证", self.body(a))
+        self.assertIn("Remote check linux: 没验证", self.body(a))
 
     def test_a_required_check_written_wrong_does_not_become_no_check(self):
         self.prepare(PASS, root="/")
         a = self.go()
         self.assertEqual(a["status"], "stopped", a["reason"])
-        self.assertIn("写错了", a["reason"])
+        self.assertIn("is written wrong", a["reason"])
 
     def test_a_moved_branch_is_checked_again(self):
         self.prepare(PASS)
@@ -126,12 +126,12 @@ $G update-ref refs/heads/main $c"""])
         a = self.go()
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(self.results(), [])
-        self.assertNotIn("远程检查", self.body(a))
-        self.assertIn("没登记过的项目 back", self.home.sia("status").stdout)
+        self.assertNotIn("Remote check", self.body(a))
+        self.assertIn("names a project in required_for that is not registered: back", self.home.sia("status").stdout)
 
 
 class Remembered(unittest.TestCase):
-    """同一棵树、同一条配置过过的不再跑；别的不记。"""
+    """The same tree with the same config that passed before is not run again; nothing else is remembered."""
 
     def test_only_a_pass_of_the_same_tree_and_settings_counts(self):
         tmp = Path(tempfile.mkdtemp())
@@ -165,16 +165,16 @@ class KernelLine(unittest.TestCase):
         return out
 
     def test_passed_goes_on(self):
-        self.assertIsNone(self.gate(cc.Required(cc.PASSED, notes=("远程检查 x：过",))))
-        self.assertEqual(self.a["kernel_line"], {"remote_notes": ["远程检查 x：过"]})
+        self.assertIsNone(self.gate(cc.Required(cc.PASSED, notes=("Remote check x: passed",))))
+        self.assertEqual(self.a["kernel_line"], {"remote_notes": ["Remote check x: passed"]})
 
     def test_failed_is_rejected_with_the_log(self):
-        out = self.gate(cc.Required(cc.FAILED, "x", "退出码 1", "坏了"))
+        out = self.gate(cc.Required(cc.FAILED, "x", "exit code 1", "broken"))
         self.assertIsInstance(out, landing.Rejected)
-        self.assertIn("│ 坏了", out.why)
+        self.assertIn("│ broken", out.why)
 
     def test_unreachable_keeps_the_approval_and_tries_later(self):
-        out = self.gate(cc.Required(cc.UNVERIFIED, "x", "连不上"))
+        out = self.gate(cc.Required(cc.UNVERIFIED, "x", "cannot connect"))
         self.assertIsInstance(out, landing.Parked)
         self.assertEqual(out.ending.status, "waiting")
         a = {**self.a, "kind": kernel_flow.KIND, "phase": "kernel_waiting", "status": "waiting"}
@@ -188,7 +188,7 @@ class KernelLine(unittest.TestCase):
             self.assertFalse(kernel_flow.holding(k, a))
 
     def test_let_through(self):
-        self.assertIsNone(self.gate(cc.Required(cc.PASSED, notes=("远程检查 x：没验证",))))
+        self.assertIsNone(self.gate(cc.Required(cc.PASSED, notes=("Remote check x: unverified",))))
 
     def test_never_before_the_approval(self):
         a = {"id": "a-1", "kernel_line": {"fingerprint": "f" * 64, "base": "b"}}
