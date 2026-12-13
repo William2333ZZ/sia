@@ -2,13 +2,19 @@
 隔不隔得住由 test_linux_isolation.py 用真的 bwrap 查。"""
 
 import os
+import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, launcher
+from kernel import agents, launcher, sandbox_run
 from kernel.limits import ConfigError
 from tests.linux_pretend import pretend_linux
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
@@ -57,8 +63,34 @@ class Arguments(Linux):
         self.assertEqual(own[own.index("--cap-drop") + 1], "ALL")
         self.assertEqual(self.tmp_bind(argv), ("--bind", str(self.tmp / "s" / "tmp")))
         self.assertNotIn("--tmpfs", own)
-        self.assertEqual(argv[argv.index("--") + 1:], ["echo", "--bind", "/", "/"])
+        self.assertEqual(argv[argv.index("--") + 1:], launcher.no_core(["echo", "--bind", "/", "/"]))
         self.assertFalse([x for x in own if x.startswith("--share")])
+
+    def test_every_command_starts_with_no_core_dump_it_could_raise_again(self):
+        # Run outside any sandbox: the boot sets the core limit to 0 soft and hard, hands the command its stdin, the
+        # pipes passed to it and SIGPIPE at its default, then becomes that command.
+        r_fd, w_fd = os.pipe()
+        os.write(w_fd, b"handed")
+        os.close(w_fd)
+        check = ("import os, resource, sys\n"
+                 "print(resource.getrlimit(resource.RLIMIT_CORE))\n"
+                 "try:\n"
+                 "    resource.setrlimit(resource.RLIMIT_CORE, (0, resource.RLIM_INFINITY)); print('raised')\n"
+                 "except (OSError, ValueError):\n"
+                 "    print('not raised')\n"
+                 "print(os.read(int(sys.argv[1]), 10).decode(), sys.stdin.read())\n")
+        try:
+            r = subprocess.run(launcher.no_core([sys.executable, "-c", check, str(r_fd)]), input="stdin",
+                               capture_output=True, text=True, pass_fds=(r_fd,), timeout=30)
+        finally:
+            os.close(r_fd)
+        self.assertEqual(r.stdout.splitlines(), ["(0, 0)", "not raised", "handed stdin"], r.stderr)
+        r = subprocess.run(launcher.no_core(["/bin/sh", "-c", "kill -PIPE $$; echo survived"]), capture_output=True,
+                           text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout), (-signal.SIGPIPE, ""))  # not ignored, as Python left it
+        r = subprocess.run(launcher.no_core(["no-such-program-here"]), capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no-such-program-here", r.stderr)
 
     def test_agents_cannot_make_user_namespaces_where_bubblewrap_can_stop_them(self):
         for version, stopped in (((0, 9), True), ((0, 8), True), ((1, 0), True), ((0, 6), False), (None, False)):
@@ -324,6 +356,50 @@ class SandboxProbe(Linux):
         said = self.refusal(str(self.tmp / "missing" / "bwrap"))
         self.assertIn("bubblewrap", said)
         self.assertIn("apt-get install bubblewrap", said)
+
+
+class PromptOnStdin(unittest.TestCase):
+    """On Linux the prompt goes on stdin (ADR-0039) and can be larger than a pipe holds. A program that never reads it
+    still ends at the stop switch and at its timeout; one that reads gets all of it. Run outside any sandbox."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="sia-stdin-"))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.stop = threading.Event()
+
+    def watched(self, code: str, stdin: str, timeout: float = 60, system: str = "linux") -> tuple[str, int, str, float]:
+        k = SimpleNamespace(kernel_dir=self.dir, stop_requested=self.stop.is_set,
+                            runs=SimpleNamespace(save=lambda a: None), clear=lambda a, where: None)
+        inst = SimpleNamespace(write_zone=self.dir, attempt_dir=self.dir)
+        out = self.dir / "001-call.out"
+        started = time.monotonic()
+        with mock.patch.object(launcher, "SYSTEM", system), \
+                mock.patch.object(launcher, "sandboxed_argv", lambda inst, argv, *rest, **named: list(argv)):
+            kind, returncode = sandbox_run._watched(k, {}, inst, launcher.Launch((sys.executable, "-c", code)), stdin,
+                                                    timeout, lambda: 3600, dict(os.environ), (), out)
+        return kind, returncode, out.read_text(), time.monotonic() - started
+
+    def test_a_program_that_never_reads_still_ends_at_the_stop_switch(self):
+        threading.Timer(0.5, self.stop.set).start()
+        kind, _, _, took = self.watched("import time; time.sleep(60)", "x" * (4 << 20))
+        self.assertEqual(kind, "stopped")
+        self.assertLess(took, 15)
+
+    def test_a_program_that_never_reads_still_ends_at_its_timeout(self):
+        kind, _, _, took = self.watched("import time; time.sleep(60)", "x" * (4 << 20), timeout=1)
+        self.assertEqual(kind, "timeout")
+        self.assertLess(took, 15)
+
+    def test_a_program_that_reads_gets_all_of_a_prompt_larger_than_a_pipe(self):
+        prompt = "p" * (3 << 20) + "end"
+        kind, code, printed, _ = self.watched("import sys; d = sys.stdin.read(); print(len(d), d[-3:])", prompt)
+        self.assertEqual((kind, code, printed.split()), ("finished", 0, [str(len(prompt)), "end"]))
+
+    def test_macos_writes_stdin_as_before(self):
+        with mock.patch.object(sandbox_run, "_feed") as feed:
+            kind, code, printed, _ = self.watched("import sys; print(sys.stdin.read())", "hello", system="darwin")
+        feed.assert_not_called()
+        self.assertEqual((kind, code, printed.strip()), ("finished", 0, "hello"))
 
 
 class ExtraReads(Linux):

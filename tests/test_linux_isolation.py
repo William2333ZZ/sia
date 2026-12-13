@@ -201,6 +201,15 @@ class Hardening(Case):
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("bwrap:", r.stderr)
 
+    def test_no_core_dump_and_no_way_to_raise_the_limit_again(self):
+        r = self.inside("import resource\n"
+                        "print(resource.getrlimit(resource.RLIMIT_CORE))\n"
+                        "try:\n"
+                        "    resource.setrlimit(resource.RLIMIT_CORE, (0, resource.RLIM_INFINITY)); print('raised')\n"
+                        "except (OSError, ValueError):\n"
+                        "    print('not raised')\n")
+        self.assertEqual(r.stdout.split("\n")[:2], ["(0, 0)", "not raised"], r.stderr)
+
     def test_tmp_is_the_instances_own_folder(self):
         name = f"sia-lt-{secrets.token_hex(4)}"
         r = self.inside("import sys; open('/tmp/' + sys.argv[1], 'w').write('t')", name)

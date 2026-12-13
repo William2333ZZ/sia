@@ -870,6 +870,17 @@ class Shell(unittest.TestCase):
         self.assertIn('Environment="NO_PROXY=a%%b"', service)
         self.assertIn("50%% ", timer)
 
+    def test_systemd_refuses_a_home_with_a_control_character_and_launchd_is_unchanged(self):
+        home = Path(tempfile.mkdtemp(prefix="sia-guard-nl-")) / "a\nb"
+        self.addCleanup(shutil.rmtree, home.parent, ignore_errors=True)
+        r = subprocess.run([sys.executable, str(GUARD), "systemd", "--home", str(home)], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("control character", r.stderr)
+        self.assertIn("a\\nb'", r.stderr)                           # the path, written so the newline shows
+        r = subprocess.run([sys.executable, str(GUARD), "launchd", "--home", str(home)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)                 # launchd's renderer is left as it was
+        self.assertIn("<plist", r.stdout)
+
     def test_a_broken_current_file_is_reported_not_crashed_on(self):
         (self.home.kernel / "kernels" / "current.json").write_text("{坏的")
         r = self.home.guard("tick")

@@ -1017,6 +1017,30 @@ def bwrap_base(tmp: Path, system: tuple[str, ...] = LINUX_SYSTEM, etc: tuple[str
     return args
 
 
+# Every command in a Linux sandbox starts behind this boot: no core dump, ever (ADR-0039). A program's memory holds
+# the login the Kernel handed it, and a command it runs is the same user: it could raise the soft core limit, signal
+# the program, and find the core file in the folders it may read. The hard limit 0 can only be raised again with a
+# privilege the sandbox drops. The program itself cannot be made non-dumpable from outside: prctl(PR_SET_DUMPABLE)
+# is reset when a program starts, so the hard core limit and Yama's ptrace rule (ptrace_problem) are the defence.
+# Python ignores SIGPIPE and SIGXFSZ; the command gets them back at their defaults, as bwrap would give them.
+NO_CORE_BOOT = (
+    "import os, resource, signal, sys\n"
+    "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n"
+    "for s in (signal.SIGPIPE, signal.SIGXFSZ):\n"
+    "    signal.signal(s, signal.SIG_DFL)\n"
+    "try:\n"
+    "    os.execvp(sys.argv[1], sys.argv[1:])\n"
+    "except OSError as e:\n"
+    "    sys.stderr.write(f'execvp {sys.argv[1]}: {e.strerror}\\n')\n"
+    "    sys.exit(1)\n"
+)
+
+
+def no_core(argv: list[str]) -> list[str]:
+    """argv behind NO_CORE_BOOT, run by the Kernel's own Python (visible in every sandbox: python_roots)."""
+    return [sys.executable, "-I", "-S", "-c", NO_CORE_BOOT, *argv]
+
+
 def require_bwrap() -> None:
     if not os.access(BWRAP, os.X_OK):
         raise ConfigError(f"SIA 没有启动：找不到沙箱程序 {BWRAP}。智能体只在沙箱里运行，请先装好 bubblewrap。")
@@ -1045,7 +1069,7 @@ def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()
         if inst.write_zone.is_symlink():
             raise ValueError(f"写入区是一个符号链接：{inst.write_zone}")
         args += ["--bind", str(inst.write_zone), str(inst.write_zone)]
-    return [BWRAP, *args, "--chdir", str(cwd or inst.write_zone), "--", *argv]
+    return [BWRAP, *args, "--chdir", str(cwd or inst.write_zone), "--", *no_core(argv)]
 
 
 def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:

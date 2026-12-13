@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -76,10 +77,19 @@ class Public(unittest.TestCase):
                         "100.64.0.1", "198.18.0.1", "224.0.0.1", "255.255.255.255", "240.0.0.1", "::1", "::",
                         "fe80::1%en0", "fc00::1", "fd12:3456::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1",
                         "2002:7f00:1::1", "2002:a00:1::1", "64:ff9b::7f00:1", "64:ff9b::a00:1", "64:ff9b:1::a00:1",
-                        "2001:db8::1"):
+                        "2001:db8::1",
+                        # IPv6 outside global unicast 2000::/3, which Python's is_global lets through on 3.10 to 3.15:
+                        # IPv4-compatible, IPv4-translated, site-local; and NAT64 or mapped even with a public IPv4
+                        "::7f00:1", "::a9fe:a9fe", "::808:808", "::ffff:0:7f00:1", "::ffff:0:808:808", "fec0::1",
+                        "64:ff9b::808:808", "::ffff:8.8.8.8", "4000::1"):
             with self.subTest(address), self.assertRaises(egress.Refused) as ctx:
                 egress.public(HOST, infos(address))
             self.assertEqual(ctx.exception.status, 403)
+
+    def test_ipv6_global_unicast_passes(self):
+        for address in (PUBLIC6, "2606:4700:4700::1111", "2a00:1450:4001::1"):
+            with self.subTest(address):
+                self.assertEqual(egress.public(HOST, infos(address)), [address])
 
     def test_one_local_address_among_public_ones_refuses_the_name(self):
         with self.assertRaises(egress.Refused):
@@ -204,6 +214,34 @@ class Relayed(unittest.TestCase):
         self.assertEqual(self.proxy.asked, [])
         self.assertEqual(r.refused, 7)
 
+    def test_the_head_has_one_deadline_however_slowly_it_comes(self):
+        r = self.relay()
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(10)
+        s.connect(self.path)
+        self.addCleanup(s.close)
+        head = f"CONNECT {HOST}:443 HTTP/1.1\r\nHost: {HOST}:443\r\n\r\n".encode()
+        answer = []
+
+        def read():
+            answer.append(s.recv(4096))
+        reader = threading.Thread(target=read)
+        with mock.patch.object(egress, "HEAD_SECONDS", 1.0):
+            reader.start()
+            started = time.monotonic()
+            for byte in head[:-1]:  # one byte every 0.2 s: each read is quick, the head is never whole
+                try:
+                    s.sendall(bytes([byte]))
+                except OSError:
+                    break
+                if not reader.is_alive():
+                    break
+                time.sleep(0.2)
+            reader.join(5)
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertTrue(answer and answer[0].startswith(b"HTTP/1.1 408 "), answer)
+        self.assertEqual((r.refused, self.proxy.asked), (1, []))
+
     def test_a_proxy_that_refuses_is_a_502(self):
         self.proxy.answer = b"HTTP/1.1 403 Forbidden\r\n\r\n"
         self.relay()
@@ -244,6 +282,20 @@ class Relayed(unittest.TestCase):
         self.assertTrue(Path("/etc/hosts").exists())
         r.stop()
         self.assertFalse(os.path.lexists(self.path))
+
+    def test_the_sockets_mode_is_never_set_through_a_link(self):
+        calls = []
+        real = os.chmod
+
+        def chmod(path, mode, *, dir_fd=None, follow_symlinks=True):
+            calls.append(follow_symlinks)
+            return real(path, mode, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+        with mock.patch.object(egress.os, "chmod", chmod):
+            self.relay()
+        self.assertNotIn(True, calls)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.path).st_mode), 0o600)
+        if sys.platform == "linux":
+            self.assertEqual(calls, [])  # set on the socket before bind, not through the path at all
 
     def test_stop_ends_open_tunnels(self):
         r = self.relay()

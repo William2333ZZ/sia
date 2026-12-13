@@ -41,12 +41,16 @@ and S3 (no built-in proxy address) were already merged; this ADR records S2 and 
      Code's is `api.anthropic.com`. The name is compared exactly, in lower case. An address, another port, another
      method, a trailing dot or a longer name is refused.
    - The relay resolves the name itself. It refuses the name when any address is not on the public internet:
-     loopback, private, link-local, shared, reserved, benchmark and multicast, also inside IPv4-mapped, 6to4 and
-     NAT64 forms.
+     loopback, private, link-local, shared, reserved, benchmark and multicast. For IPv6 it opens only global
+     unicast (2000::/3), so every form that carries an IPv4 address is refused: IPv4-compatible `::/96`, the mapped
+     and translated `::ffff` forms, and NAT64. So are site-local `fec0::/10` and a 6to4 address whose IPv4 is not
+     public.
    - It connects to a vetted address on 443. With a configured proxy it asks for `CONNECT <address>:443`, never
      for a name the program sent. Then it copies bytes both ways and reads none of them, so TLS runs end to end and
      no redirect is followed. A redirect to another host would be another CONNECT, refused.
-   - Bounded: an 8 KiB request head, 10 s to send it, 15 s to connect, 600 s idle both ways, and 64 tunnels at once.
+   - Bounded: an 8 KiB request head, which must all arrive within 10 s (a deadline, however slowly it is sent), 15 s
+     to connect, 600 s idle both ways, and 64 tunnels at once. The socket is this user's alone. On Linux it gets
+     mode 0600 before bind, never through its path, which could be a link by then.
      The count of refused connections goes into the Run's events (`egress_refused`), without what was asked.
 3. **S5, Claude Code on Linux.**
    - *Binary.* `launcher.find` resolves it as on macOS. On Linux `hidden()` means "outside the system folders".
@@ -55,7 +59,9 @@ and S3 (no built-in proxy address) were already merged; this ADR records S2 and 
      are off (`DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`), and `CLAUDE_CODE_TMPDIR` is the
      instance's own folder.
    - *Prompt.* It goes on stdin, not in argv: Linux limits one argument to 128 KiB. `claude -p` with no prompt
-     reads stdin. `calls.call` passes `Launch.stdin`. macOS keeps the prompt in argv, unchanged.
+     reads stdin. `calls.call` passes `Launch.stdin`. On Linux, `sandbox_run` writes stdin from a thread that never
+     blocks, so a program that does not read it still ends at the stop switch and its timeout. macOS keeps the
+     prompt in argv, and its stdin writing is unchanged.
    - *Login.* Linux has no keychain, so the stored token (`sia claude-login`) is the only way an instance logs
      in. Custody is the same as on macOS:
      - It rests in `<home>/kernel/credentials/claude-oauth-token`, file 0600 in a 0700 folder, which no sandbox
@@ -63,9 +69,14 @@ and S3 (no built-in proxy address) were already merged; this ADR records S2 and 
      - It goes into a pipe whose read end only the program gets (`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`).
      - It is never in argv, in any environment, in a file an agent can read, in events or in logs.
      - `startable` refuses before a Run when the token is missing, with the command to store one.
-     - Linux adds one rule. A program's memory holds its token, and a command it runs is the same user. So an
-       experimental program starts only where `kernel.yama.ptrace_scope` is 1 or more, which keeps a command from
-       reading its parent's memory. Ubuntu's default is 1. Debian's is 0, and the refusal gives the fix.
+     - Linux adds two rules, because a program's memory holds its token and a command it runs is the same user.
+       - An experimental program starts only where `kernel.yama.ptrace_scope` is 1 or more, which keeps a command
+         from reading its parent's memory. Ubuntu's default is 1. Debian's is 0, and the refusal gives the fix.
+       - Every command in a Linux sandbox starts behind `launcher.NO_CORE_BOOT`, with a core limit of 0, soft and
+         hard. Otherwise a command could raise the limit, signal the program, and read the core file wherever
+         `core_pattern` writes it. The hard limit can only be raised again with a privilege the sandbox drops.
+       - SIA cannot make the program itself non-dumpable: `prctl(PR_SET_DUMPABLE)` is reset when a program
+         starts. Claude Code would have to do that itself. The defence is the hard core limit plus Yama.
    - *Headless login.* `sia claude-login` is unchanged: it wraps `claude setup-token` in a pty. On Linux it first
      says to open the address on any device and paste the code back.
    - *Settings.* The keeper and triage, which run with fewer tools, cannot change their settings on Linux either.
@@ -115,7 +126,12 @@ Unproven until then:
 - Whether `api.anthropic.com` alone is enough. `platform.claude.com` may be needed for a token refresh. If it is,
   add it to `_CLAUDE.egress` and nowhere else.
 - Whether Claude Code writes the token anywhere in its home.
+- The core-dump attack. A command raises its parent's core limit, then sends it SIGSEGV. It must find no core file
+  holding the token. This must hold with `core_pattern` set to `core`, and with the distribution's own pipe helper,
+  apport or systemd-coredump. The kernel does not apply the limit to a pipe helper: whether the helper honours it,
+  and where it keeps the dump, is the helper's choice. It runs outside the sandbox.
 - The AppArmor probe and fix on Ubuntu 24.04.
+- The relay socket's mode 0600 given before bind (`fchmod` on the socket).
 - `--disable-userns` on each distribution's bubblewrap.
 - The mounts that fix the settings files.
 - The systemd units, and `ps -eo` on procps.
@@ -127,6 +143,8 @@ Unproven until then:
 - **Fake-IP DNS is refused.** A proxy setup that resolves names to fake addresses (198.18.0.0/15) has the name
   refused. So does a machine that resolves names only through its proxy. Such a machine needs real DNS for the
   model's host.
+- **No IPv6 through NAT64.** The relay opens only IPv6 global unicast, so a machine with IPv6 only and NAT64
+  (`64:ff9b::/96`) cannot reach the model's host.
 - **Runs do not outlive the dispatcher on Linux.** bwrap's `--die-with-parent` ends them when the dispatcher dies,
   unlike macOS. The next dispatcher resumes them as stopped Runs (ADR-0033).
 - **Protected files.** This is an operator change to:

@@ -153,11 +153,12 @@ CHECKLIST = {
         "asks": ("Does the relay still answer only CONNECT <host>:443 for a listed name, compared exactly, with no "
                  "address, other port, other method or trailing dot let through?",
                  "Does it still resolve the name itself and refuse it when any address is not public (loopback, "
-                 "private, link-local, shared, reserved, multicast, and inside IPv4-mapped, 6to4 and NAT64 forms)?",
+                 "private, link-local, shared, reserved, multicast; for IPv6 anything outside 2000::/3, and a 6to4 "
+                 "address whose IPv4 is not public)?",
                  "Does it still connect to a vetted address (through the proxy: CONNECT <address>:443), never to a "
                  "name or address the program sent, and copy bytes without reading them (no redirect followed)?",
-                 "Are the head size, head time, connect time, idle time and tunnel count still bounded, and is its "
-                 "socket still made readable and writable by this user only?",),
+                 "Are the head size, the deadline for the whole head, connect time, idle time and tunnel count still "
+                 "bounded, and is its socket still made this user's alone without following a link at its path?",),
         "tests": ("tests.test_egress",),
     },
     "kernel/survivors.py": {

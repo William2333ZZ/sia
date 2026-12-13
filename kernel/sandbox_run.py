@@ -46,6 +46,33 @@ def _pump(src, dst, quit: threading.Event) -> None:
         pass
 
 
+def _feed(dst, data: bytes, quit: threading.Event) -> None:
+    """Write data to the program's standard input as it reads, then close it. Linux puts a prompt there (ADR-0039),
+    which can be larger than a pipe holds: a program that never reads must not hold the Kernel past the stop switch
+    or the timeout, so the writes never block, and once quit is set nothing more is waited for."""
+    fd = dst.fileno()
+    view = memoryview(data)
+    try:
+        os.set_blocking(fd, False)
+        while view:
+            _, ready, _ = select.select([], [fd], [], PUMP_POLL_SECONDS)
+            if not ready:
+                if quit.is_set():
+                    return
+                continue
+            try:
+                view = view[os.write(fd, view[:65536]):]
+            except BlockingIOError:
+                continue
+    except OSError:  # it ended, or closed its input, before reading all of it
+        pass
+    finally:
+        try:
+            dst.close()
+        except OSError:
+            pass
+
+
 def kill_group(pgid: int | None, sig: int) -> None:
     if not pgid:
         return
@@ -125,7 +152,10 @@ def _watched(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin
             t.start()
         a["agent_pgid"] = proc.pid
         k.runs.save(a)
-        if stdin is not None:
+        if stdin is not None and launcher.SYSTEM == "linux":
+            pumps.append(threading.Thread(target=_feed, args=(proc.stdin, stdin.encode(), quit), daemon=True))
+            pumps[-1].start()
+        elif stdin is not None:
             try:
                 proc.stdin.write(stdin.encode())
                 proc.stdin.close()

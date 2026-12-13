@@ -90,8 +90,15 @@ row 5 "the relay opens only the program's hosts, by address, through a fake prox
 # Row 6: a stand-in for Claude Code reads the token through the pipe inside bwrap, behind the egress boot. The token
 # is a test value made here. The stand-in reports what it got; the token must appear in no environment and in no
 # file of the instance's state. Whether the real Claude Code lets a child inherit the pipe is for the live step.
-row 6 "the token arrives through the pipe and nowhere else" python3 - <<'EOF'
-import hashlib, os, secrets, shutil, subprocess, sys, tempfile
+# Then the attack ADR-0039 defends against: a command the stand-in runs (same user) tries to raise the stand-in's core
+# limit and to open its memory, and makes it dump core. Run twice: with core_pattern set to "core" (the file would
+# land in the instance's folders) and with the distribution's own setting (apport or systemd-coredump, outside).
+CORE_PATTERN=$(cat /proc/sys/kernel/core_pattern)
+echo "core_pattern: $CORE_PATTERN" | tee -a "$OUT"
+for pattern in core own; do
+[ "$pattern" = core ] && sudo sysctl -q kernel.core_pattern=core
+row "6-$pattern" "the token arrives through the pipe and nowhere else; no core dump holds it" python3 - <<'EOF'
+import hashlib, os, secrets, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, ".")
 from kernel import agents, claude_login, launcher
@@ -104,13 +111,33 @@ try:
     token = ("sk-ant-oat01-test-" + secrets.token_hex(24)).encode()
     claude_login.save_token(kernel, token)
     fake = tools / "fake-claude.py"  # its own folder, read-only in the sandbox; the token's folder is not
+    attack = (  # run by the stand-in, as Claude Code runs an agent's command
+        "import os, resource, signal, sys\n"
+        "p = os.getppid()\n"
+        "try:\n"
+        "    resource.prlimit(p, resource.RLIMIT_CORE, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))\n"
+        "    print('raised True')\n"
+        "except (OSError, ValueError):\n"
+        "    print('raised False')\n"
+        "try:\n"
+        "    open(f'/proc/{p}/mem', 'rb').close()\n"
+        "    print('memory True')\n"
+        "except OSError:\n"
+        "    print('memory False')\n"
+        "sys.stdout.flush()\n"
+        "os.kill(p, signal.SIGSEGV)\n")
     fake.write_text(
-        "import hashlib, os, sys\n"
+        "import hashlib, os, resource, subprocess, sys, time\n"
         "fd = int(os.environ['CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR'])\n"
         "got = os.read(fd, 4096)\n"
+        "held = [bytes(got) for _ in range(64)]  # in memory, as Claude Code holds it\n"
         "print('sha', hashlib.sha256(got.strip()).hexdigest())\n"
         "print('environ', b'sk-ant' in open('/proc/self/environ', 'rb').read())\n"
-        "print('stdin', sys.stdin.read())\n")
+        "print('stdin', sys.stdin.read())\n"
+        "print('core', resource.getrlimit(resource.RLIMIT_CORE))\n"
+        "sys.stdout.flush()\n"
+        f"subprocess.run([sys.executable, '-I', '-c', {attack!r}])\n"
+        "time.sleep(5)\n")
     inst = launcher.Instance("implementer", root / "a", root / "s", keychain=False, read=(tools,))
     launch = agents.through_egress(inst, launcher.Launch((sys.executable, "-I", str(fake)), secret="claude-token",
                                                          stdin="the prompt"))
@@ -127,15 +154,22 @@ try:
     print(p.stdout, p.stderr)
     want = hashlib.sha256(token).hexdigest()
     lines = dict(line.split(" ", 1) for line in p.stdout.splitlines() if " " in line)
-    in_state = [str(f) for f in (root / "s").rglob("*") if f.is_file() and token in f.read_bytes()]
+    time.sleep(2)  # a core file, if any, is written as the stand-in dies
+    in_state = [str(f) for d in (root / "s", root / "a") for f in d.rglob("*")
+                if f.is_file() and token in f.read_bytes()]
     ok = (lines.get("sha") == want and lines.get("environ") == "False" and lines.get("stdin") == "the prompt"
+          and lines.get("core") == "(0, 0)" and lines.get("raised") == "False" and lines.get("memory") == "False"
           and not in_state and token.decode() not in " ".join(env.values()))
-    print("state files holding the token:", in_state)
+    print("files of the instance holding the token (a core dump among them?):", in_state)
     sys.exit(0 if ok else 1)
 finally:
     shutil.rmtree(root, ignore_errors=True)
     shutil.rmtree(tools, ignore_errors=True)
 EOF
+sudo sysctl -q kernel.core_pattern="$CORE_PATTERN"
+done
+echo "With the distribution's own core_pattern, also check its helper kept no dump of the stand-in that you can read:"
+echo "  coredumpctl list 2>/dev/null | tail -3; ls -la /var/crash 2>/dev/null"
 row 7 "a Run end to end with the stand-in agents" python3 -m unittest tests.test_kernel_skeleton \
   tests.test_orchestration tests.test_parallel
 row 8 "sia service install, status, uninstall under systemctl --user" bash -c '

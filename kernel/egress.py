@@ -8,14 +8,15 @@ A Relay serves that socket from outside the sandbox for the length of one start,
     CONNECT <host>:443    for a host in the program's list (supply.Program.egress), compared by name
 
 It resolves the name itself and refuses it when any address it resolves to is not on the public internet (loopback,
-private, link-local, shared, reserved, multicast, and the same inside IPv4-mapped, 6to4 and NAT64 forms). Then it opens
+private, link-local, shared, reserved, multicast; for IPv6 anything outside global unicast 2000::/3, so also every form
+that carries an IPv4 address, site-local and NAT64, and a 6to4 address whose IPv4 is not public). Then it opens
 TCP to one of those addresses on port 443: directly, or through the HTTP proxy the Kernel config names, which it asks
 for that address (CONNECT <address>:443), never for a name. Then it copies bytes both ways and reads none of them: the
 program's TLS runs end to end, so the relay never sees a token or a reply, and never follows a redirect (a redirect to
 another host is another CONNECT, refused unless that host is listed too).
 
 Everything else is refused with an HTTP error and the connection closed: another method, an address or another name,
-another port, a request head over MAX_HEAD bytes or slower than HEAD_SECONDS, more than MAX_TUNNELS at once.
+another port, a request head over MAX_HEAD bytes or not all there within HEAD_SECONDS, more than MAX_TUNNELS at once.
 
 Only the standard library; it imports nothing from the Kernel. The decisions (target, public) are pure functions.
 """
@@ -28,12 +29,15 @@ import re
 import selectors
 import socket
 import socketserver
+import stat
+import sys
 import threading
+import time
 from typing import Callable
 
 PORT = 443
 MAX_HEAD = 8192
-HEAD_SECONDS = 10
+HEAD_SECONDS = 10  # for the whole request head, however it is sent: a deadline, not a limit on each read
 CONNECT_SECONDS = 15
 IDLE_SECONDS = 600  # a tunnel that carries no byte either way for this long is closed
 MAX_TUNNELS = 64
@@ -43,10 +47,11 @@ LONGEST_PATH = 100  # bytes: a unix socket's path must fit in sockaddr_un on bot
 _NAME = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _REQUEST = re.compile(rb"CONNECT ([!-~]{1,300}) HTTP/1\.[01]")
 _PROXY_ANSWER = re.compile(rb"HTTP/1\.[01] 200(?: [ -~]*)?")
-# IPv6 forms that carry an IPv4 address the network may still deliver to: NAT64 (RFC 6052 and RFC 8215).
-_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
-_REASONS = {400: "Bad Request", 403: "Forbidden", 405: "Method Not Allowed", 431: "Request Header Fields Too Large",
-            502: "Bad Gateway", 503: "Service Unavailable"}
+# The only IPv6 addresses opened: global unicast. Outside it are the forms that carry an IPv4 address (::/96, the
+# mapped and translated ::ffff forms, NAT64), site-local fec0::/10, unique-local, link-local and multicast.
+_UNICAST6 = ipaddress.ip_network("2000::/3")
+_REASONS = {400: "Bad Request", 403: "Forbidden", 405: "Method Not Allowed", 408: "Request Timeout",
+            431: "Request Header Fields Too Large", 502: "Bad Gateway", 503: "Service Unavailable"}
 
 
 class Refused(Exception):
@@ -73,10 +78,9 @@ def target(head: bytes, hosts: tuple[str, ...]) -> str:
 
 def _global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if ip.version == 6:
-        embedded = ip.ipv4_mapped or ip.sixtofour
-        if embedded is None and any(ip in net for net in _NAT64):
-            embedded = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
-        if embedded is not None and not _global(embedded):
+        if ip not in _UNICAST6:
+            return False
+        if ip.sixtofour is not None and not _global(ip.sixtofour):  # 6to4 is inside 2000::/3
             return False
     return ip.is_global and not ip.is_multicast
 
@@ -100,14 +104,22 @@ def public(host: str, infos: list) -> list[str]:
     return out
 
 
-def _head(sock: socket.socket) -> tuple[bytes, bytes]:
-    """Read up to the end of an HTTP head: (the head, what came after it). Raises Refused when it is too long or the
-    connection ends first."""
+def _head(sock: socket.socket, seconds: float) -> tuple[bytes, bytes]:
+    """Read up to the end of an HTTP head, all of it within seconds: (the head, what came after it). Raises Refused
+    when it is too long, late, or the connection ends first."""
+    deadline = time.monotonic() + seconds
     data = b""
     while b"\r\n\r\n" not in data:
         if len(data) > MAX_HEAD:
             raise Refused(431, "the request head is too long")
-        chunk = sock.recv(4096)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Refused(408, f"the request head did not come within {seconds:g} seconds")
+        sock.settimeout(left)
+        try:
+            chunk = sock.recv(4096)
+        except TimeoutError:
+            raise Refused(408, f"the request head did not come within {seconds:g} seconds") from None
         if not chunk:
             raise Refused(400, "the connection ended before the request head did")
         data += chunk
@@ -183,8 +195,7 @@ class Relay:
             return
         up = None
         try:
-            client.settimeout(HEAD_SECONDS)
-            head, early = _head(client)
+            head, early = _head(client, HEAD_SECONDS)
             host = target(head, self.hosts)
             up, extra = self._open_to(host, public(host, self.resolve(host, PORT, type=socket.SOCK_STREAM)))
             with self._lock:
@@ -223,7 +234,10 @@ class Relay:
         try:
             authority = _authority(addresses[0])
             up.sendall(f"CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n".encode())
-            answer, extra = _head(up)
+            try:
+                answer, extra = _head(up, CONNECT_SECONDS)
+            except Refused:
+                raise Refused(502, "this machine's proxy gave no usable answer in time") from None
             if not _PROXY_ANSWER.fullmatch(answer.split(b"\r\n", 1)[0]):
                 raise Refused(502, f"this machine's proxy would not connect to {host}")
         except Refused:
@@ -236,7 +250,9 @@ class Relay:
 
     def start(self, path: str) -> None:
         """Serve the unix socket at path, readable and writable by this user only. Whatever an earlier start left at
-        path (a socket, or a link an instance put there) is removed first; a directory there makes the start fail."""
+        path (a socket, or a link an instance put there) is removed first; a directory there makes the start fail.
+        The mode is never set through the path, which could be a link by then: on Linux the socket gets it before
+        bind (_Server.server_bind); elsewhere (tests on macOS) through the path without following a link."""
         if len(os.fsencode(path)) > LONGEST_PATH:
             raise OSError(f"{path} is too long for a socket ({LONGEST_PATH} bytes at most)")
         try:
@@ -244,7 +260,16 @@ class Relay:
         except FileNotFoundError:
             pass
         self.server = _Server(path, _Request)
-        os.chmod(path, 0o600)
+        try:
+            if sys.platform != "linux" and stat.S_IMODE(os.lstat(path).st_mode) & 0o077:
+                os.chmod(path, 0o600, follow_symlinks=False)
+            st = os.lstat(path)
+            if not stat.S_ISSOCK(st.st_mode) or stat.S_IMODE(st.st_mode) & 0o077:
+                raise OSError(f"{path} is not a socket of this user alone")
+        except BaseException:
+            self.server.server_close()
+            self.server = None
+            raise
         self.server.relay = self
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
@@ -272,6 +297,11 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     block_on_close = False
     request_queue_size = 64
     relay: Relay
+
+    def server_bind(self) -> None:
+        if sys.platform == "linux":  # bind gives the file the socket's own mode (less the umask): 0600 from the start
+            os.fchmod(self.socket.fileno(), 0o600)
+        super().server_bind()
 
     def handle_error(self, request, client_address) -> None:  # nothing of a connection goes to the Kernel's output
         pass

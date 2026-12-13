@@ -573,6 +573,11 @@ def systemd_units(p: Paths, env: dict[str, str]) -> tuple[str, str, str]:
 
 
 def cmd_systemd(p: Paths) -> int:
+    for what, path in (("The SIA home", str(p.home)), ("This Python", sys.executable)):
+        if any(ord(c) < 32 or ord(c) == 127 for c in path):
+            print(f"{what} has a control character (such as a newline) in its path, which a systemd unit file cannot "
+                  f"hold: {path!r}. Nothing was printed; use a path without one.", file=sys.stderr)
+            return 2
     name, service, timer = systemd_units(p, _job_env())
     where = "~/.config/systemd/user"
     print(f"# Save as {where}/{name}.service\n{service}"
