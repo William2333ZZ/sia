@@ -52,7 +52,8 @@ The worst cases fail open when one side changes alone:
 5. **The Order screen only gets stricter.** English twins of every warning word, and each verb list paired with
    each object list across the languages ("raise 上限", "把 timeout 调长"). Triage's `IMITATES` adds the labels the
    Kernel's, the decision maker's, triage's and the keeper's voices write, in both languages, at a line start and
-   closed by a colon; a line that only names the Kernel is left alone. Triage's English words do not match inside
+   closed by a colon or a dash, also in markup, numbered or with an aside; a line that only names the Kernel is
+   left alone. Triage's English words do not match inside
    identifiers. No negation, exemption template or BASELINE word changed (ADR-0034).
 6. **A ratchet.** `tests/test_language.py` caps the lines with Chinese per Kernel file. It runs on every Kernel
    candidate, so a Kernel Line Run cannot add Chinese. Slices lower the caps by hand.
