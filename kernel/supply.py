@@ -24,10 +24,19 @@ class Program:
     limits_tools: bool
     settings: str = ""  # the top-level section of the Kernel config its adapter reads, if any
     fake: bool = False  # a test program (kernel/fake_agent.py): it holds no login and loads no plugin copy
+    # Where launcher.find looks for it, after the Kernel config's "tools" and before PATH: its command's name, and the
+    # places its own installer puts it ("~" is the home folder). Empty for a program whose config names its binary.
+    command: str = ""
+    known: tuple[str, ...] = ()
+    login: str = ""  # the `sia` command that stores SIA's own login for it, if there is one
+    install: str = ""  # how a person installs it where `known` looks first
 
 
-_CLAUDE = Program("claude-code", "claude-code", "Claude Code", "Claude", True, linux=False, limits_tools=True)
-_CODEX = Program("codex", "codex", "Codex", "Codex", False, linux=False, limits_tools=False)
+_CLAUDE = Program("claude-code", "claude-code", "Claude Code", "Claude", True, linux=False, limits_tools=True,
+                  command="claude", known=("~/.local/bin/claude",), login="claude-login",  # the native installer's
+                  install="curl -fsSL https://claude.ai/install.sh | bash")
+_CODEX = Program("codex", "codex", "Codex", "Codex", False, linux=False, limits_tools=False, command="codex",
+                 known=("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",))
 _OPENCODE = Program("opencode", "opencode", "OpenCode", "OpenCode", False, linux=True, limits_tools=False,
                     settings="opencode")
 # The test programs count as the supplier they imitate, and run anywhere.
@@ -38,6 +47,7 @@ PROGRAMS = {p.name: p for p in (
     replace(_OPENCODE, name="fake-opencode", plain="假 OpenCode", settings="", fake=True),
 )}
 SETTINGS = tuple(sorted({p.settings for p in PROGRAMS.values() if p.settings}))
+FIRST = _CLAUDE.name  # the program `sia init` puts in a new home's one slot
 
 
 def program(name: str) -> Program:

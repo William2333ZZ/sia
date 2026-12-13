@@ -38,8 +38,7 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import quote
 
-from kernel import filelock
-from kernel.launcher import GH_BIN
+from kernel import filelock, launcher
 from kernel.limits import ConfigError
 
 GH_TIMEOUT_SECONDS = 60
@@ -479,6 +478,25 @@ def _login(raw: dict) -> str | None:
     return (raw.get("author") or {}).get("login") or None
 
 
+def gh_account() -> tuple[launcher.Found, str, str]:
+    """Where gh is on this machine and who it is logged in as, for `sia doctor`: (found, login, "") or (found, "", what
+    is wrong, in plain words). It asks GitHub for the account's name only (gh api user), never a token."""
+    found = launcher.find("gh")
+    login, why = _account(found) if found.path else ("", found.missing())
+    return found, login, why
+
+
+def _account(found: launcher.Found) -> tuple[str, str]:
+    try:
+        p = subprocess.run([found.path, "api", "user", "--jq", ".login"], capture_output=True, text=True,
+                           timeout=GH_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL, env=launcher.outside_env())
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return "", f"gh did not answer ({type(e).__name__})"
+    if p.returncode != 0 or not p.stdout.strip():
+        return "", f"gh is not logged in, or cannot reach GitHub (it said: {' '.join(p.stderr.split())[-200:]})"
+    return p.stdout.strip(), ""
+
+
 class GhGitHub:
     """真实 GitHub：经本机已登录的 gh 操作一个仓库。gh 失败时抛 ConfigError（大白话，带 gh 的原话）。"""
 
@@ -493,9 +511,11 @@ class GhGitHub:
                               "\"github\": {\"kind\": \"gh\", \"repo\": \"所有者/仓库\"}。")
         self.repo, self.tell_elsewhere = repo, tell_elsewhere
         self.trusted = trusted_set(repo, allow)
-        self.gh = gh or GH_BIN
+        found = launcher.find("gh")
+        self.gh = gh or found.path
         if not self.gh:
-            raise ConfigError("SIA 没有开始：本机找不到 gh（GitHub 命令行工具），真实 GitHub 通道用不了。")
+            raise ConfigError(f"SIA did not start: {found.missing()}, and the GitHub channel runs it. Install it "
+                              "(https://cli.github.com) and log in with `gh auth login`.")
 
     def visibility(self):
         seen = json.loads(self._run("repo", "view", self.repo, "--json", "isPrivate,hasIssuesEnabled", anywhere=True))
@@ -505,7 +525,7 @@ class GhGitHub:
         try:
             # 总给一个标准输入（没有内容就是空的），gh 不会停下来等终端输入。
             p = subprocess.run([self.gh, *args, *(() if anywhere else ("-R", self.repo))], input=stdin or "", capture_output=True,
-                               text=True, timeout=GH_TIMEOUT_SECONDS)
+                               text=True, timeout=GH_TIMEOUT_SECONDS, env=launcher.outside_env())
         except subprocess.TimeoutExpired:
             raise ConfigError(f"GitHub 没有在 {GH_TIMEOUT_SECONDS} 秒内回应（gh {args[0]} {args[1]}）。") from None
         if p.returncode != 0:

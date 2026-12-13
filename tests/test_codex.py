@@ -190,7 +190,7 @@ class CodexPieces(unittest.TestCase):
 
     def test_argv_keeps_kernel_in_charge(self):
         argv = agents.codex_argv(self.inst, "做点事")
-        self.assertEqual(argv[:2], [str(agents.CODEX_BINARY), "exec"])
+        self.assertEqual(argv[:2], [str(agents.codex_binary()), "exec"])
         for flag in ("--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check"):
             self.assertIn(flag, argv)
         self.assertEqual(argv[argv.index("-s") + 1], "danger-full-access")

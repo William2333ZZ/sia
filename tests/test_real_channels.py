@@ -325,9 +325,10 @@ class SkillCopyCheck(unittest.TestCase):
 class InstanceUsesHomebrewTools(unittest.TestCase):
     def test_path_prefers_homebrew_and_gh_is_found_not_hardcoded(self):
         self.assertTrue(launcher.BASE_PATH.startswith("/opt/homebrew/bin:"))
-        self.assertEqual(launcher.GH_BIN, shutil.which("gh", path=launcher.BASE_PATH))
-        if launcher.GH_BIN:
-            self.assertIn(f"!{launcher.GH_BIN} auth git-credential", launcher.GITCONFIG)
+        on_base = shutil.which("gh", path=launcher.BASE_PATH)
+        if on_base:
+            self.assertEqual(launcher.find("gh").path, on_base)
+            self.assertIn(f"!{on_base} auth git-credential", launcher.gitconfig())
         src = (REPO / "kernel").rglob("*.py")
         hardcoded = [str(p) for p in src if "/opt/homebrew/bin/gh" in p.read_text()]
         self.assertEqual(hardcoded, [])

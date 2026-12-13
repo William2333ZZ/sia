@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""The Kernel Line's static gate on a working tree, run from the Kernel copy this script is in.
+
+A Kernel Line Run's builder runs the old Kernel's own gate on its implementation area before it hands off, in impl/:
+    python3 ../kernel-base/bin/kernel-gate [--scope-all | --core] [tree]
+kernel-base/ is the Kernel the Run started from, put beside impl/ by the Kernel (kernel/kernel_flow.py prepare); no
+instance can write it. The tree is staged and gated as the Kernel gates the candidate at handoff and when it freezes it
+(kernel/zone_copy.py gate_refusals), so it prints the same refusals; the flags are the settings the Kernel's handoff
+reply names. Exit 0 when the gate passes, 1 with one refusal per line when it does not. The final gate still decides.
+Standard library and the Kernel's kernel_line, ownership, filelock and zone_copy only: it runs in an agent's sandbox.
+"""
+import argparse
+import sys
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BASE))
+from kernel import kernel_line, zone_copy  # noqa: E402
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="kernel-gate", description="the Kernel Line's static gate on a working tree")
+    ap.add_argument("tree", nargs="?", default=".", help="the working tree to gate (default: the current folder)")
+    tier = ap.add_mutually_exclusive_group()
+    tier.add_argument("--scope-all", action="store_true", help="kernel_line.scope is all in the Kernel config")
+    tier.add_argument("--core", action="store_true", help="kernel_line.core_tier is on in the Kernel config")
+    args = ap.parse_args(argv)
+    problems = zone_copy.gate_refusals(
+        Path(args.tree).resolve(), BASE,
+        lambda base, tree: kernel_line.gate(base, tree, core=args.core, scope_all=args.scope_all))
+    for p in problems:
+        print(p)
+    if not problems:
+        print("The Kernel Line's static gate passes this tree.")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

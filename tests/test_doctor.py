@@ -1,0 +1,285 @@
+"""`sia init` makes a new home with a minimal valid Kernel config and says what to run next; `sia doctor` checks this
+machine and a home, says how to fix what is missing, and exits 1 when something required is. Neither creates anything
+on GitHub or changes a login; doctor writes nothing.
+
+python3 -m unittest tests.test_doctor -v
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from kernel import cli, config, doctor, github_channel, launcher
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): (p.read_bytes() if p.is_file() else b"") for p in sorted(root.rglob("*"))}
+
+
+class StandInProxy:
+    """An HTTP proxy on 127.0.0.1 that answers CONNECT: it connects to whatever is asked and says 200 (forward), or
+    says 403 and connects nowhere."""
+
+    def __init__(self, forward: bool) -> None:
+        self.forward = forward
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.url = f"http://127.0.0.1:{self.sock.getsockname()[1]}"
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self) -> None:
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            with c:
+                head = c.recv(4096).decode(errors="replace")
+                target = head.split()[1] if head.startswith("CONNECT ") else ""
+                if self.forward and target:
+                    host, port = target.rsplit(":", 1)
+                    try:
+                        socket.create_connection((host, int(port)), timeout=3).close()
+                    except OSError:
+                        pass
+                    c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                else:
+                    c.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+class Case(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(os.path.realpath(tmp.name))
+        self.home = self.d / "sia-home"
+        for was in (launcher.network(), dict(launcher._tools)):
+            self.addCleanup(launcher.use_network if isinstance(was, launcher.Network) else launcher.use_tools, was)
+
+    def sia(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def raw(self) -> dict:
+        return json.loads((self.home / "kernel" / "config.json").read_text())
+
+    def rewrite(self, **changes) -> None:
+        (self.home / "kernel" / "config.json").write_text(json.dumps({**self.raw(), **changes}))
+
+
+class Init(Case):
+    def test_a_new_home_gets_a_valid_config_and_the_next_commands(self):
+        code, out, _ = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")
+        self.assertEqual(code, 0)
+        self.assertEqual(list(tree(self.home)), ["kernel", "kernel/config.json"])
+        config.check(self.home / "kernel" / "config.json")
+        raw = self.raw()
+        self.assertEqual(raw["limits"], {"per_attempt_usd": 5, "per_attempt_minutes": 60})
+        self.assertEqual(raw["network"], {"proxy": None})
+        self.assertEqual(raw["github"], {"kind": "local"})
+        self.assertEqual(raw["agent"], {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]})
+        entry = f"python3 {REPO / 'bin' / 'sia'} --home {self.home}"
+        for line in (f"{entry} doctor", f"1. {entry} claude-login", f"2. {entry} project onboard <owner>/<repo>",
+                     f"3. {entry} serve"):
+            self.assertIn(line, out)
+
+    def test_a_proxy_is_checked_and_written(self):
+        code, _, err = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60", "--proxy", "socks5://x:1")
+        self.assertEqual(code, 2)
+        self.assertIn("--proxy", err)
+        self.assertFalse(self.home.exists())
+        code, _, _ = self.sia("init", str(self.home), "--usd", "2.5", "--minutes", "30",
+                              "--proxy", "http://127.0.0.1:7890")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.raw()["network"], {"proxy": "http://127.0.0.1:7890"})
+        self.assertEqual(self.raw()["limits"]["per_attempt_usd"], 2.5)
+
+    def test_a_home_with_a_kernel_is_left_alone(self):
+        (self.home / "kernel").mkdir(parents=True)
+        (self.home / "kernel" / "config.json").write_text("{}")
+        code, out, err = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("nothing was written", err)
+        self.assertEqual((self.home / "kernel" / "config.json").read_text(), "{}")
+
+    def test_the_caps_are_the_persons_own(self):
+        for argv in (["--usd", "5"], ["--minutes", "60"], ["--usd", "0", "--minutes", "60"],
+                     ["--usd", "nan", "--minutes", "60"]):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                cli.main(["init", str(self.home), *argv])
+            self.assertFalse(self.home.exists())
+
+    def test_with_home_first_it_says_the_form(self):
+        code, out, _ = self.sia("--home", str(self.home), "init")
+        self.assertEqual(code, 2)
+        self.assertIn("sia init <home>", out)
+        self.assertFalse(self.home.exists())
+
+
+class Doctor(Case):
+    def make(self, **changes) -> None:
+        self.assertEqual(self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")[0], 0)
+        self.rewrite(**changes)
+
+    def doctor(self) -> tuple[int, str]:
+        before = tree(self.home) if self.home.exists() else None
+        found = launcher.Found("gh", "gh", "/usr/bin/true", ())
+        with mock.patch.object(github_channel, "gh_account", lambda: (found, "someone", "")):
+            code, out, _ = self.sia("--home", str(self.home), "doctor")
+        self.assertEqual(tree(self.home) if self.home.exists() else None, before, "doctor wrote in the home")
+        return code, out
+
+    def test_a_missing_program_says_not_installed_where_it_looked_and_the_fix(self):
+        self.make(tools={"claude-code": str(self.d / "gone" / "claude")})
+        code, out = self.doctor()
+        self.assertEqual(code, 1)
+        self.assertIn(f"FAIL  Claude Code is not installed (looked in {self.d / 'gone' / 'claude'})", out)
+        self.assertIn('fix: Install it (curl -fsSL https://claude.ai/install.sh | bash), or name its file in the '
+                      'Kernel config: "tools"', out)
+        self.assertNotIn("登录", out)
+        self.assertIn("required check(s) failed", out)
+
+    def test_a_home_of_test_programs_on_this_machine_lacks_nothing(self):
+        self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]})
+        code, out = self.doctor()
+        self.assertEqual(code, 0, out)
+        for line in ("ok    Python 3.", "ok    sandbox: a program runs in it", "ok    git version",
+                     "is complete", "GB free", "Nothing required is missing."):
+            self.assertIn(line, out)
+
+    def test_no_config_is_named_with_the_command_that_makes_one(self):
+        code, out = self.doctor()
+        self.assertEqual(code, 1)
+        self.assertIn(f"FAIL  no Kernel config at {self.home / 'kernel' / 'config.json'}", out)
+        self.assertIn(f"init {self.home} --usd 5 --minutes 60", out)
+        self.assertFalse(self.home.exists())
+
+    def test_a_config_without_the_network_line_and_a_proxy_that_does_not_answer(self):
+        self.make()
+        raw = self.raw()
+        del raw["network"]
+        (self.home / "kernel" / "config.json").write_text(json.dumps(raw))
+        with mock.patch.object(launcher, "find", lambda name: launcher.Found(name, name, "/usr/bin/true", ())), \
+                mock.patch("kernel.login_check.check", lambda k, program, root=None: ""):
+            code, out = self.doctor()
+            self.assertEqual(code, 1)
+            self.assertIn("does not say how this machine reaches the internet", out)
+            self.rewrite(network={"proxy": "http://127.0.0.1:1"})
+            code, out = self.doctor()
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL  the proxy http://127.0.0.1:1 does not answer", out)
+
+    def test_a_proxy_that_forwards_to_this_machine_is_reported(self):
+        for forward, line in ((True, "note  the proxy {} forwards to this machine's own addresses"),
+                              (False, "ok    the proxy {} does not forward to this machine")):
+            with self.subTest(forward=forward):
+                proxy = StandInProxy(forward)
+                self.addCleanup(proxy.close)
+                if self.home.exists():
+                    self.rewrite(network={"proxy": proxy.url})
+                else:
+                    self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]},
+                              network={"proxy": proxy.url})
+                code, out = self.doctor()
+                self.assertEqual(code, 0, out)
+                self.assertIn(line.format(proxy.url), out)
+                self.assertEqual(forward, "fix: Make the proxy refuse loopback and private destinations" in out)
+
+    def test_the_login_check_runs_last_and_only_when_everything_else_passed(self):
+        asked = []
+
+        def login(k, program, root=None):
+            asked.append(program)
+            return ""
+        self.make()
+        raw = self.raw()
+        del raw["network"]
+        (self.home / "kernel" / "config.json").write_text(json.dumps(raw))
+        with mock.patch.object(launcher, "find", lambda name: launcher.Found(name, name, "/usr/bin/true", ())), \
+                mock.patch("kernel.login_check.check", login):
+            code, out = self.doctor()  # the config lacks the network line: no call
+            self.assertEqual((code, asked), (1, []))
+            self.assertIn("note  the agent programs' login is checked once the checks above pass", out)
+            self.rewrite(network={"proxy": None})
+            code, out = self.doctor()
+            self.assertEqual((code, asked), (0, ["claude-code"]), out)
+            self.assertLess(out.index("is complete"), out.index("Claude Code is logged in and answers"))
+            self.assertLess(out.index("GB free"), out.index("Claude Code is logged in and answers"))
+            found = launcher.Found("gh", "gh", "/usr/bin/true", ())
+            with mock.patch.object(github_channel, "gh_account", lambda: (found, "someone", "")):
+                code, out, _ = self.sia("--home", str(self.home), "doctor", "--no-login-check")
+            self.assertEqual((code, asked), (0, ["claude-code"]), out)
+            self.assertIn("note  the agent programs' login was not checked (--no-login-check)", out)
+
+    def test_proxy_variables_the_shell_sets_are_named_and_not_used(self):
+        env = {k: v for k, v in os.environ.items() if k not in doctor.SHELL_PROXY}
+        env.update(ALL_PROXY="socks5://someone:hunter2@127.0.0.1:7891", https_proxy="http://127.0.0.1:7890")
+        with mock.patch.dict(os.environ, env, clear=True):
+            code, out, _ = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")
+            self.assertEqual(code, 0)
+            self.assertIn("Your shell sets ALL_PROXY, https_proxy, which SIA does not use: this config connects "
+                          "directly.", out)
+            self.assertIn("a SOCKS-only proxy is not supported", out)
+            self.rewrite(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]})
+            code, out = self.doctor()
+        self.assertEqual(code, 0, out)
+        self.assertIn("note  your shell sets ALL_PROXY, https_proxy, which SIA does not use", out)
+        self.assertIn("a SOCKS-only proxy is not supported", out)
+        self.assertNotIn("hunter2", out)
+
+    def test_a_python_the_sandbox_cannot_read_fails_with_the_fix(self):
+        self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]})
+        with mock.patch.object(launcher, "python_problem", lambda: "it is installed in /Users/x/.pyenv"):
+            code, out = self.doctor()
+        self.assertEqual(code, 1)
+        self.assertIn("/Users/x/.pyenv", out)
+        self.assertIn(launcher.OUTSIDE_HIDDEN, out)
+        if launcher.SYSTEM == "darwin":  # every root the sandbox hides is named, not only the home folder
+            for root in ("/Users", "/Volumes", "temp folders"):
+                self.assertIn(root, launcher.OUTSIDE_HIDDEN)
+
+    def test_doctor_and_the_entry_agree_on_the_oldest_python(self):
+        from tests.test_oldest_python import entry_minimum
+        self.assertEqual(doctor.MINIMUM_PYTHON, entry_minimum())
+
+
+class OnAStrangersMachine(Case):
+    """The whole of it as a stranger meets it: an empty home folder, no programs on PATH, no login anywhere."""
+
+    def test_init_then_doctor(self):
+        empty = self.d / "someone"
+        empty.mkdir()
+        env = {"HOME": str(empty), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"}
+        sia = [sys.executable, str(REPO / "bin" / "sia")]
+        p = subprocess.run([*sia, "init", str(self.home), "--usd", "5", "--minutes", "60"], env=env,
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = subprocess.run([*sia, "--home", str(self.home), "doctor"], env=env, capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"Claude Code is not installed (looked in {empty}/.local/bin/claude, PATH (/usr/bin:/bin))",
+                      p.stdout)
+        self.assertNotIn("Traceback", p.stdout + p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

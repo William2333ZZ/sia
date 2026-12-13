@@ -281,7 +281,7 @@ def pending_resume(k, a: dict) -> dict | None:
                                                 "answer": answer})
     last["resumed"] = True
     step = {"role": last["role"], "step": last.get("step", ""), "_skill": last.get("skill", ""),
-            "prompt": f"决定方的回答：{last['answer']}\n请在同一会话里接着刚才的工作做下去。",
+            "prompt": f"{calls.ANSWER_PREFIX}{last['answer']}\n请在同一会话里接着刚才的工作做下去。",
             **({"station": last["station"]} if "station" in last else {})}
     if last.get("session"):  # 会话号格式不对时（after_call 已清空）只能开新会话把回答交过去
         step["_resume"] = {"session": last["session"], "state_dir": last["state_dir"]}
@@ -340,7 +340,7 @@ def triage_landscape(desk: desks.Desk, source: str | None, exclude: int | None =
         if i["state"] != "open":
             return "已关闭"
         if i["number"] in busy:
-            return "进行中"
+            return IN_PROGRESS
         if items.get(str(i["number"]), {}).get("approved"):
             return "已批准、排队"
         return "等分诊" if "needs-triage" in i["labels"] else "开着、未批准"
@@ -395,7 +395,11 @@ def _sources_text(desk: desks.Desk, n: int) -> str:
     return "\n".join(lines)
 
 
-REACH_WORDS = re.compile(r"内核的?源码|读(?:取)?内核|kernel source|真实的?入口")
+IN_PROGRESS = "进行中"  # the state of an open item a Run is working on (triage compares it)
+
+
+REACH_WORDS = re.compile(r"[内內]核的?源[码碼]|[读讀](?:取)?[内內]核|kernel source|真[实實]的?入口|kernel(?:['\u2019]s)?\s+source|"
+                         r"(?<![a-z])read(?:s|ing)?\s+(?:the\s+)?kernel|(?<![a-z])real\s+entry", re.IGNORECASE)
 KERNEL_DIR_WORD = re.compile(r"(?<![\w./-])(?:kernel|bin|tests)/(?![\w.-])")
 
 

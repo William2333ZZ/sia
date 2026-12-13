@@ -260,6 +260,48 @@ class ConfigReloadWithoutRestart(Case):
 
 
 
+class AskTheTargetFirst(Case):
+    """`sia switch-kernel` asks the target Kernel, in a process of its own, whether it would start with the Kernel
+    config as it is now (kernels.would_start), and refuses with what it said, unless the person switches anyway."""
+
+    def test_a_kernel_that_would_not_start_is_refused_with_its_reason(self):
+        config_py = self.repo / "kernel" / "config.py"
+        config_py.write_text(config_py.read_text().replace(
+            "        cfg, team = check(self.file)\n",
+            "        cfg, team = check(self.file)\n"
+            "        if 'only_in_v5' not in self.raw():\n"
+            "            raise limits.ConfigError('SIA did not start: the Kernel config lacks only_in_v5.')\n", 1))
+        subprocess.run([*GIT, "-C", str(self.repo), "commit", "-q", "-am", "v5"], check=True)
+        subprocess.run([*GIT, "-C", str(self.repo), "tag", "v5"], check=True)
+        self.configure()
+
+        def current() -> str:
+            return json.loads((self.home.kernel / "kernels" / "current.json").read_text())["current"]
+        r = self.switch("v5", "--repo", str(self.repo))
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn(f"the Kernel {self.kernel_id('v5')} would not start with the Kernel config as it is now: SIA "
+                      "did not start: the Kernel config lacks only_in_v5. Change the config first", r.stdout)
+        self.assertNotEqual(current(), self.kernel_id("v5"))
+        self.assertTrue(self.home.events("kernel_switch_refused"))
+        r = self.switch("v5", "--even-if-it-cannot-start")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(current(), self.kernel_id("v5"))
+        r = self.switch("--back")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # Going back is never asked and never refused (an older Kernel cannot answer the question at all): here the
+        # Kernel "before" is v5, which would not start with this config, and --back still switches.
+        r = self.switch("--back")
+        self.assertEqual((r.returncode, current()), (0, self.kernel_id("v5")), r.stdout + r.stderr)
+        r = self.switch("--back")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotEqual(current(), self.kernel_id("v5"))
+        cfg = json.loads((self.home.kernel / "config.json").read_text())
+        (self.home.kernel / "config.json").write_text(json.dumps({**cfg, "only_in_v5": True}))
+        r = self.switch("v5")  # with the key it would start: switched without being told to
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(current(), self.kernel_id("v5"))
+
+
 class CommandsRunOnTheCurrentKernel(Case):
     """换内核之后，从入口 bin/sia 敲的一次性命令（status 等）也走当前内核的代码，不只 serve。
     正式运行里入口 sia-run 停在 seed-launch-7，换到 seed-launch-10 后 `sia status` 仍是旧代码，

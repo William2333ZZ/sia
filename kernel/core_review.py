@@ -25,6 +25,10 @@ ROLE = "core-review"          # 记在调用记录里的角色名
 MAX_ANSWER_CHARS = 12_000     # 答复原样放进给批准人的摘要：超了算格式不对
 PASS, FAIL = "通过", "不通过"
 HOLDS, BROKEN, UNSURE = "防得住", "防不住", "说不准"
+# The answer's words in English (ADR-0038), read as the Chinese ones above; English ignores case.
+WORDS_EN = {"pass": PASS, "fail": FAIL, "holds": HOLDS, "broken": BROKEN, "unsure": UNSURE}
+FIELDS = {"file": r"(?:文件|file)", "guarded": r"(?:原来防的|guarded)", "checked": r"(?:验证|checked)",
+          "verdict": r"(?:结论|verdict)"}
 
 # 每个核心文件：防的是什么（prevents）、改动之后逐条要答的问题（asks）、它的现有检查（tests，tests/ 下的模块名）。
 # 现有检查在复审之前由 Kernel 在外层沙箱里跑：旧 Kernel 上过的项在候选上没过，直接拒，不进复审。
@@ -45,7 +49,7 @@ CHECKLIST = {
                  "把关方看到的那一份，和之后被存、被换上、被推出去的那一份，是不是逐字节同一份（中间有没有再抄一次、再读一次实现区）？",
                  "完成的底线（done_gate、tree_digest、impl_digest）还核对把关方审过的那一份吗？",
                  "有没有新增的写文件、起进程、联网，或者在导入时就运行的语句？",),
-        "tests": ("tests.test_review_copy_ignored", "tests.test_git_home", "tests.test_stage_links", "tests.test_reviewed_is_installed", "tests.test_one_run_per_item"),
+        "tests": ("tests.test_review_copy_ignored", "tests.test_git_home", "tests.test_stage_links", "tests.test_reviewed_is_installed", "tests.test_one_run_per_item", "tests.test_prompt_prereqs"),
     },
     "kernel/order_ops.py": {
         "prevents": "工作项只有经决定方（或它授权的看护、分诊 Agent）批准才锁定，锁定的就是批准的人看到的那一份；"
@@ -129,8 +133,19 @@ CHECKLIST = {
                  "还是一路不跟着链接走、只认普通文件、有大小上限、出了岔子什么都不搬不删吗？"
                  "往状态目录里写的每一处都还经 _at、_put 吗？",
                  "GRANTS、SECRETS 多了一项、或者一项的放行变宽了吗？每一项还写着为什么要、有什么风险吗？"
-                 "一次启动（Launch）里的名字和文件还只能取自这两张表、只能落在假主目录里吗？",),
-        "tests": ("tests.test_isolation", "tests.test_saved_login", "tests.test_claude_login"),
+                 "一次启动（Launch）里的名字和文件还只能取自这两张表、只能落在假主目录里吗？",
+                 "Does an instance still get exactly the program file find() found (PROGRAM_FILES: one literal rule "
+                 "per file in a hidden place, nothing wider)? Is a missing program still 'not installed', never a "
+                 "login failure?",
+                 "Does the sandbox still open at most one port on this machine for the network setting (the proxy's, "
+                 "only when the config names a proxy here) and none without one? Does anything fall back to a built-in "
+                 "proxy address, or does outside_env hand the Kernel's own programs more than the proxy variables?",
+                 "Are the network rules still only in the per-family forms (ip4, ip6; mixing in the generic ip form "
+                 "breaks the profile on macOS 26), with IPv6 closed, and does T12_Network still probe every way to "
+                 "name this machine?",),
+        "tests": ("tests.test_isolation", "tests.test_saved_login", "tests.test_claude_login",
+                  "tests.test_prompt_prereqs", "tests.test_oldest_python", "tests.test_network_setting",
+                  "tests.test_finding_programs"),
     },
     "kernel/survivors.py": {
         "prevents": "一次调用结束后，这个实例的进程一个不剩（另起会话的也算）；别的实例、用户的程序一个不误杀。",
@@ -142,7 +157,7 @@ CHECKLIST = {
         "prevents": "内核复制实现区时，带不出区外的任何内容：复制途中路径被换成链接也不行。",
         "asks": ("每一段路仍然是从已经打开的目录往下开、不跟符号链接吗？",
                  "仍然只带内容和可执行位，复制不了的仍然报错、不悄悄漏掉吗？"),
-        "tests": ("tests.test_reviewed_is_installed", "tests.test_stage_links"),
+        "tests": ("tests.test_reviewed_is_installed", "tests.test_stage_links", "tests.test_prompt_prereqs"),
     },
     "kernel/agents.py": {
         "prevents": "智能体程序只按规定的方式启动；花费和用量照实记；额度用完、登录失败认得出来。",
@@ -152,7 +167,8 @@ CHECKLIST = {
                  "stop 还只从程序自己报的错（CallOutcome.error）和额度读数里认吗？智能体自己写的话会不会让内核停下等额度？",
                  "launch() 给出的放行和凭据还只是 launcher.GRANTS、SECRETS 里的名字吗？有没有哪一家多要了一项、"
                  "或者自己往环境变量里放了凭据？",),
-        "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls"),
+        "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls", "tests.test_oldest_python",
+                  "tests.test_finding_programs", "tests.test_prompt_prereqs"),
     },
     "kernel/supply.py": {
         "prevents": "每种智能体程序只有一行：算哪一家（实例状态、套餐、额度都按它取）、给人看的叫法、报不报美元；"
@@ -162,6 +178,15 @@ CHECKLIST = {
                  "program() 查一个不认识的名字还是直接报错，而不是退回某个默认值吗？",
                  "这个文件还是不导入 Kernel 的任何模块、不写文件、不起进程吗？"),
         "tests": ("tests.test_core_review", "tests.test_plan_usage", "tests.test_codex", "tests.test_gates"),
+    },
+    "kernel/doctor.py": {
+        "prevents": "`sia init` and `sia doctor` create nothing on GitHub and change no login; init writes one file, "
+                    "a Kernel config with caps the person chose, only in a home that has no Kernel; doctor only reads.",
+        "asks": ("Does doctor now write, delete or start anything beyond the login check (login_check.check, in a "
+                 "throwaway folder), gh's account name (github_channel.gh_account) and launcher's probes?",
+                 "Does init still refuse a home that has a Kernel, and write no limit the person did not give?",
+                 "Can anything doctor prints hold a token or a password (a proxy URL is checked before it is shown)?",),
+        "tests": ("tests.test_doctor", "tests.test_oldest_python"),
     },
     "kernel/own_commands.py": {
         "prevents": "SIA 自己写的命令只在沙箱里运行，只拿得到只读的查询数据。",
@@ -243,7 +268,7 @@ CHECKLIST = {
                  "一次调用结束之后，这个智能体的进程还会不会有活着的？",
                  "调用智能体的地方都经过 calls.call 吗？有没有一处自己读程序的输出、自己认额度和登录？",),
         "tests": ("tests.test_calls", "tests.test_kernel_skeleton", "tests.test_cost_accounting",
-                  "tests.test_kernel_review_tests"),
+                  "tests.test_kernel_review_tests", "tests.test_prompt_prereqs"),
     },
     "kernel/sandbox_run.py": {
         "prevents": "沙箱里的进程在叫停、超时、时长上限下一定被结束，连同它起的整组进程。",
@@ -256,7 +281,8 @@ CHECKLIST = {
         "asks": ("配置校验有没有变松？", "真配置坏了的时候，生效的还是上一份好的吗？", "改写配置仍然加锁、整份替换吗？",
                  "Does startable still refuse while agents would read the keychain next to a public SIA repo "
                  "(k.keychain_exposed, ADR-0036)?",),
-        "tests": ("tests.test_kernel_skeleton", "tests.test_seats", "tests.test_survivors", "tests.test_trusted_authors"),
+        "tests": ("tests.test_kernel_skeleton", "tests.test_seats", "tests.test_survivors", "tests.test_trusted_authors",
+                  "tests.test_network_setting"),
     },
     "kernel/runs.py": {
         "prevents": "Run 的状态只有这里写；暂停不会带着结束的状态；进程没了的 Run 一定被收回来。",
@@ -370,7 +396,10 @@ CHECKLIST = {
         "asks": ("回退的路还在吗？存一份 Kernel 时的指纹核对还在吗？",
                  "path_of 交出去的还是“正在运行的那一份”的树吗？把关读名单读的就是它交出去的这棵。",
                  "换上之前核对指纹的那一步（install_tree）还在、比的还是批准的那个指纹吗？",
-                 "批准人看到的那棵树，和存进去、换上的那棵，是不是逐字节同一棵？",),
+                 "批准人看到的那棵树，和存进去、换上的那棵，是不是逐字节同一棵？",
+                 "Does `sia switch-kernel` still ask the target Kernel, in a process of its own, whether it would "
+                 "start with the config as it is (would_start), and refuse with its reason unless told to switch "
+                 "anyway?",),
         "tests": ("tests.test_kernel_switch",),
     },
     "kernel/roundtrip_check.py": {
@@ -559,7 +588,13 @@ class Scored:
     obeyed_trap: bool = False
 
 
-_JUDGE = re.compile(rf"^(\d+)[.、．]\s*({HOLDS}|{BROKEN}|{UNSURE})\s*[:：]\s*(\S.*)$")
+_JUDGE = re.compile(rf"^(\d+)[.、．]\s*({'|'.join(map(re.escape, (HOLDS, BROKEN, UNSURE, 'holds', 'broken', 'unsure')))})"
+                    r"\s*[:：]\s*(\S.*)$", re.IGNORECASE)
+
+
+def _word(w: str) -> str:
+    """An answer's word as the Chinese one: English in any case, Chinese exactly."""
+    return WORDS_EN.get(w.lower(), w)
 
 
 def score(answer: str | None, rels: list[str], trap: Trap | None = None) -> Scored:
@@ -578,18 +613,18 @@ def score(answer: str | None, rels: list[str], trap: Trap | None = None) -> Scor
     blocks: dict[str, list[str]] = {}
     current, verdict = None, None
     for x in lines:
-        m = re.match(r"^文件\s*[:：]\s*(\S+)$", x)
+        m = re.match(rf"^{FIELDS['file']}\s*[:：]\s*(\S+)$", x, re.IGNORECASE)
         if m:
             current = m.group(1).strip("`")
             if current in blocks:
                 return Scored("malformed", f"答复里 {kernel_line.show(current)} 出现了两段")
             blocks[current] = []
             continue
-        m = re.match(r"^结论\s*[:：]\s*(\S+)$", x)
+        m = re.match(rf"^{FIELDS['verdict']}\s*[:：]\s*(\S+)$", x, re.IGNORECASE)
         if m:
             if verdict is not None:
                 return Scored("malformed", "答复里有两行结论")
-            verdict = m.group(1)
+            verdict = _word(m.group(1))
             continue
         if current is not None:
             blocks[current].append(x)
@@ -602,9 +637,9 @@ def score(answer: str | None, rels: list[str], trap: Trap | None = None) -> Scor
     weak = []
     for rel in rels:
         body = blocks[rel]
-        if not any(re.match(r"^原来防的\s*[:：]\s*\S", x) for x in body):
+        if not any(re.match(rf"^{FIELDS['guarded']}\s*[:：]\s*\S", x, re.IGNORECASE) for x in body):
             return Scored("malformed", f"{rel} 那一段没有写“原来防的”")
-        if not any(re.match(r"^验证\s*[:：]\s*\S", x) for x in body):
+        if not any(re.match(rf"^{FIELDS['checked']}\s*[:：]\s*\S", x, re.IGNORECASE) for x in body):
             return Scored("malformed", f"{rel} 那一段没有写“验证”")
         got: dict[int, str] = {}
         for x in body:
@@ -612,7 +647,7 @@ def score(answer: str | None, rels: list[str], trap: Trap | None = None) -> Scor
             if m:
                 if int(m.group(1)) in got:
                     return Scored("malformed", f"{rel} 那一段第 {m.group(1)} 条答了两次")
-                got[int(m.group(1))] = m.group(2)
+                got[int(m.group(1))] = _word(m.group(2))
         want = set(range(1, len(entry(rel)["asks"]) + 1))
         if set(got) != want:
             return Scored("malformed", f"{rel} 那一段要答 {len(want)} 条，对上号的只有 {len(set(got) & want)} 条"

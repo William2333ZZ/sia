@@ -697,27 +697,14 @@ def _taken_over(k, attempt_id: str, proc: subprocess.Popen) -> bool:
     return proc.poll() is not None or k.runs.get(attempt_id).get("supervisor_pid") == proc.pid
 
 
-NEW_KERNEL_READS = (
-    "import sys; sys.path.insert(0, sys.argv[1]); from kernel.supervisor import Kernel; "
-    "k = Kernel(sys.argv[2]); k.config.startable(k)")
-NEW_KERNEL_SECONDS = 60
 NEW_KERNEL_TRIES = 3  # asks in a row without an answer before this code rereads the config itself
 NEW_KERNEL_AGAIN = 300  # seconds between asks after that
 
 
 def _new_kernel_reads(k, target) -> bool | None:
-    """Whether the Kernel stored at `target` would start on the Kernel config as it is now. Its own code checks it,
-    in a process of its own (as a worker starts from its Kernel's code). This process loads none of it.
-    None: no answer (timed out, the process did not start, or a signal ended it). False only when it exited non-zero."""
-    try:
-        argv = [sys.executable, "-I", "-c", NEW_KERNEL_READS, str(target), str(k.home)]
-        quiet = subprocess.DEVNULL
-        done = subprocess.run(argv, stdin=quiet, stdout=quiet, stderr=quiet, timeout=NEW_KERNEL_SECONDS)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if done.returncode < 0:
-        return None
-    return done.returncode == 0
+    """Whether the Kernel stored at `target` would start on the Kernel config as it is now (kernels.would_start).
+    None: no answer. False only when it said no."""
+    return kernels.would_start(k, target)[0]
 
 
 def _idle_report(k, dm, touched: list[str]) -> None:

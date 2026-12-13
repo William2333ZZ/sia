@@ -329,7 +329,7 @@ class StopResumeAbandon(KernelTestCase):
                          [("implementer", Decimal("1.0")), ("reviewer", Decimal("0.7")),
                           ("reviewer", Decimal("0.7"))])
         self.assertIn("中途叫停后续做过 1 次（用量已合并计算）", r.stdout)
-        self.assertIn("第 1 次尝试", r.stdout)
+        self.assertIn("## Run 1 (a-0001)", r.stdout)
         self.assertFalse(self.home.workspace("a-0002").exists())
         paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
         self.assertEqual([(e["attempt"], e["status"]) for e in paused], [("a-0001", "stopped")])
@@ -469,7 +469,7 @@ class DeliveryRecord(KernelTestCase):
             self.assertTrue({"role", "outcome", "cost_usd", "seconds", "output"} <= e.keys())
         summary = self.home.summary()
         for text in ("会失败的一条", "会超支的一条", "会成功的一条", "失败", "已放弃", "已完成",
-                     "第 1 次尝试", "第 2 次尝试", "第 3 次尝试", "动手方", "把关方"):
+                     "## Run 1 (a-0001)", "## Run 2 (a-0002)", "## Run 3 (a-0003)", "动手方", "把关方"):
             self.assertIn(text, summary)
         self.assertEqual(self.home.sia("status").stdout.strip(), summary.strip())
 

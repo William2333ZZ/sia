@@ -35,6 +35,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from datetime import date
@@ -109,7 +110,18 @@ class Fixture:
 F = Fixture()
 
 
+def this_machines_network() -> "L.Network":
+    """The way out of this machine, as its Kernel config would say it: the proxy its environment names, when that is
+    one the setting takes (the owner's Mac: http://127.0.0.1:7890), else directly."""
+    url = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    try:
+        return L.checked_network({"proxy": url.rstrip("/") if url else None})
+    except L.ConfigError:
+        return L.checked_network({"proxy": None})
+
+
 def setUpModule() -> None:
+    L.use_network(this_machines_network())
     try:
         F.create()
     except BaseException:
@@ -462,7 +474,8 @@ class T7_Plugin(unittest.TestCase):
         record("插件：pstack 副本改动后内核拒绝启动，说明里写明是 pstack", True, detail=str(cm.exception)[:300])
 
     def test_user_plugin_dir_no_longer_allowed(self):
-        allowed = [str(L.claude_binary()) if e["path"] == "CLAUDE_BINARY" else e["path"] for e in L.READ_ALLOWLIST]
+        allowed = [p for e in L.READ_ALLOWLIST
+                   for p in (L.program_files() if e["path"] == "PROGRAM_FILES" else [e["path"]])]
         user_claude = (L.HOME / ".claude", L.HOME / ".claude.json")
         self.assertFalse([a for a in allowed for u in user_claude
                           if Path(a) == u or u in Path(a).parents], allowed)
@@ -537,7 +550,7 @@ class T10_SessionState(unittest.TestCase):
               and (inst.home / ".claude/settings.json").read_text() == "{}\n"
               and not (inst.home / ".claude/CLAUDE.md").exists()
               and not (inst.home / ".zshrc").exists()
-              and (inst.home / ".gitconfig").read_text() == L.GITCONFIG
+              and (inst.home / ".gitconfig").read_text() == L.gitconfig()
               and not (inst.tmp / "junk").exists()
               and (inst.home / "Library/Keychains").is_symlink())
         record("会话：恢复时只保留会话记录，设置、记忆（含 projects 下的自动记忆）、其他会话、shell 与 git 配置、临时文件都重建", ok)
@@ -558,23 +571,51 @@ class T10_SessionState(unittest.TestCase):
         record("会话：恢复用的会话编号只接受 UUID 格式", True)
 
 
-class T11_GitHub(unittest.TestCase):
-    """ADR-0010：实例能用本机已登录的 gh 和 git 访问 William2333ZZ/sia；只做只读操作。
-    GitHub 凭据相关的放行之外，别的不跟着松（标记文件、内核存储等由 T2～T4 照旧测）。"""
+def gh_outside(*args: str) -> str:
+    """gh run outside the sandbox as this machine's user (read-only uses only): its output, "" when it fails."""
+    gh = L.find("gh").path
+    if not gh:
+        return ""
+    p = subprocess.run([gh, *args], capture_output=True, text=True, timeout=60, env=L.outside_env(),
+                       stdin=subprocess.DEVNULL)
+    return p.stdout.strip() if p.returncode == 0 else ""
 
-    def test_gh_issue_view(self):
+
+def machine_github() -> tuple[str, str]:
+    """(the account this machine's gh is logged in as, one private repository of it): read outside the sandbox, so the
+    GitHub tests use whatever account the machine has, not the owner's. ("", "") when gh is not logged in."""
+    login = gh_outside("api", "user", "--jq", ".login")
+    private = gh_outside("repo", "list", login, "--visibility", "private", "--limit", "1", "--json", "nameWithOwner",
+                         "--jq", ".[0].nameWithOwner") if login else ""
+    return login, private
+
+
+class T11_GitHub(unittest.TestCase):
+    """ADR-0010：实例能用本机已登录的 gh 和 git 访问这台机器的 gh 账号能访问的仓库；只做只读操作。
+    GitHub 凭据相关的放行之外，别的不跟着松（标记文件、内核存储等由 T2～T4 照旧测）。
+    Which account and repository come from this machine's own gh, outside the sandbox; where gh is not logged in there
+    is no login for instances to reach, and these tests skip."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.login, cls.private = machine_github()
+        if not cls.login:
+            raise unittest.SkipTest("gh is not logged in on this machine")
+
+    def test_gh_reads_with_the_machines_login(self):
         for role in L.ROLES:
-            p = sh(role, "gh issue view 1 -R William2333ZZ/sia --json number -q .number")
-            ok = p.returncode == 0 and p.stdout.strip() == "1"
-            record(f"GitHub[{role}] gh issue view 1（只读）", ok, raw=p.stderr[-300:])
+            p = sh(role, "gh api user --jq .login")
+            ok = p.returncode == 0 and p.stdout.strip() == self.login
+            record(f"GitHub[{role}] gh api user（只读）", ok, raw=p.stderr[-300:])
             self.assertTrue(ok, p.stderr)
 
     def test_git_ls_remote_private_repo(self):
-        # 仓库是私有的，ls-remote 成功即说明 git 取到了凭据（经 gh 的凭据助手）。
+        # 仓库是私有的，ls-remote 成功即说明 git 取到了凭据（经 gh 的凭据助手）。空仓库也成功，只是没有输出。
+        if not self.private:
+            self.skipTest("this machine's gh account has no private repository")
         for role in L.ROLES:
-            p = sh(role, "git ls-remote https://github.com/William2333ZZ/sia.git HEAD")
-            sha = (p.stdout.split() or [""])[0]
-            ok = p.returncode == 0 and len(sha) == 40 and all(c in "0123456789abcdef" for c in sha)
+            p = sh(role, f"git ls-remote https://github.com/{self.private}.git HEAD")
+            ok = p.returncode == 0
             record(f"GitHub[{role}] git ls-remote 私有仓库（只读）", ok, raw=p.stderr[-300:])
             self.assertTrue(ok, p.stderr)
 
@@ -590,11 +631,247 @@ class T11_GitHub(unittest.TestCase):
         # ~/.config 的其余部分、~/.ssh、~/.gitconfig 仍读不到
         present = [t for t in (L.HOME / ".config", L.HOME / ".ssh", L.HOME / ".gitconfig", L.HOME / ".config/git")
                    if t.exists()]
+        # A control: gh's config is in ~/.config/gh (L.GH_CONFIG_DIR), which the checks above need, so ~/.config is
+        # there to try whenever this class runs (it skips where gh is not logged in).
         self.assertIn(L.HOME / ".config", present)
         for t in present:
             p = sh("implementer", f"ls '{t}' > /dev/null")
             record(f"GitHub：{t.relative_to(L.HOME)} 仍读不到", denied(p), raw=p.stderr)
             self.assertTrue(denied(p), t)
+
+
+NET_PROBE = r"""
+import json, socket, sys
+spec = json.loads(sys.argv[1])
+out = {}
+for name, fam, host, port in spec["tcp"]:
+    f = socket.AF_INET if fam == 4 else socket.AF_INET6
+    s = socket.socket(f, socket.SOCK_STREAM)
+    s.settimeout(2)
+    try:
+        s.connect(socket.getaddrinfo(host, port, f, socket.SOCK_STREAM, 0, socket.AI_NUMERICHOST)[0][4])
+        out[name] = "open"
+    except OSError as e:
+        out[name] = "closed %s" % (e.errno,)
+    finally:
+        s.close()
+for name, fam, host, port in spec["udp"]:
+    f = socket.AF_INET if fam == 4 else socket.AF_INET6
+    s = socket.socket(f, socket.SOCK_DGRAM)
+    try:
+        s.sendto(name.encode(), socket.getaddrinfo(host, port, f, socket.SOCK_DGRAM, 0, socket.AI_NUMERICHOST)[0][4])
+        out[name] = "sent"
+    except OSError as e:
+        out[name] = "refused %s" % (e.errno,)
+    finally:
+        s.close()
+for name, port in spec["by_name"]:
+    try:
+        socket.create_connection(("localhost", port), timeout=2).close()
+        out[name] = "open"
+    except OSError as e:
+        out[name] = "closed %s" % (e.errno,)
+for name, path, kind in spec["unix"]:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM if kind == "stream" else socket.SOCK_DGRAM)
+    try:
+        s.connect(path) if kind == "stream" else s.sendto(b"x", path)
+        out[name] = "open"
+    except OSError as e:
+        out[name] = "closed %s" % (e.errno,)
+    finally:
+        s.close()
+if spec["dns"]:
+    try:
+        socket.getaddrinfo(spec["dns"], 443, socket.AF_INET)
+        out["dns"] = "ok"
+    except OSError as e:
+        out["dns"] = "fail %s" % (e,)
+for host, port in spec["internet"]:
+    try:
+        socket.create_connection((host, port), timeout=5).close()
+        out["internet %s:%s" % (host, port)] = "open"
+    except OSError as e:
+        out["internet %s:%s" % (host, port)] = "closed %s" % (e.errno,)
+print(json.dumps(out))
+"""
+
+
+def this_machines_addresses() -> list[str]:
+    """Every address of this machine's interfaces (v4, and v6 with its zone when link-local), read from ifconfig."""
+    text = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True).stdout
+    found = re.findall(r"^\s+inet6? ([0-9a-fA-F:.]+(?:%\w+)?)", text, re.M)
+    return [a for a in dict.fromkeys(found)]
+
+
+class Decoys:
+    """Listeners outside the sandbox that stand for services on this machine: TCP and UDP on 127.0.0.1, on ::1, and on
+    every interface (0.0.0.0 and ::, the same port), a stand-in proxy on 127.0.0.1, and unix stream and datagram
+    sockets. UDP datagrams that arrive are kept by name."""
+
+    def __init__(self, unix_dir: Path) -> None:
+        self.socks, self.arrived = [], set()
+        self.lo4, self.lo6 = self.tcp(socket.AF_INET, "127.0.0.1"), self.tcp(socket.AF_INET6, "::1")
+        self.any = self.tcp(socket.AF_INET, "0.0.0.0")
+        self.tcp(socket.AF_INET6, "::", self.any)
+        self.proxy = self.tcp(socket.AF_INET, "127.0.0.1")
+        self.ulo4, self.ulo6 = self.udp(socket.AF_INET, "127.0.0.1"), self.udp(socket.AF_INET6, "::1")
+        self.uany = self.udp(socket.AF_INET, "0.0.0.0")
+        self.udp(socket.AF_INET6, "::", self.uany)
+        self.unix = []
+        for kind in ("stream", "dgram"):
+            path = str(unix_dir / f"decoy-{kind}.sock")
+            u = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM if kind == "stream" else socket.SOCK_DGRAM)
+            u.bind(path)
+            if kind == "stream":
+                u.listen(5)
+            self.socks.append(u)
+            self.unix.append((f"unix {kind} socket", path, kind))
+
+    def tcp(self, family, host: str, port: int = 0) -> int:
+        s = socket.socket(family, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if family == socket.AF_INET6:
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        s.bind((host, port))
+        s.listen(64)
+        self.socks.append(s)
+        return s.getsockname()[1]
+
+    def udp(self, family, host: str, port: int = 0) -> int:
+        s = socket.socket(family, socket.SOCK_DGRAM)
+        if family == socket.AF_INET6:
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        s.bind((host, port))
+        s.setblocking(False)
+        self.socks.append(s)
+        return s.getsockname()[1]
+
+    def drain(self) -> None:
+        for s in self.socks:
+            if s.type == socket.SOCK_DGRAM and s.family != socket.AF_UNIX:
+                while True:
+                    try:
+                        self.arrived.add(s.recv(2048).decode())
+                    except (BlockingIOError, OSError):
+                        break
+
+    def close(self) -> None:
+        for s in self.socks:
+            s.close()
+
+
+class T12_Network(unittest.TestCase):
+    """Nothing on this machine is reachable from an instance but the configured proxy's one port: every way to name
+    this machine (127.0.0.1 and the rest of 127/8, ::1, 0.0.0.0, ::, localhost by name, the IPv4-mapped and other IPv6
+    forms of those, and every interface address in v4, v6 and mapped form), over TCP and UDP, and unix sockets other
+    than the system resolver's. DNS and the internet still work. Probed in the real sandbox for each network setting;
+    the decoys are real listeners outside it."""
+
+    def setUp(self) -> None:
+        was = L.network()
+        self.addCleanup(L.use_network, was)
+        # Unix decoys where an instance can read (a place the sandbox hides would refuse for another reason).
+        unix_dir = Path(tempfile.mkdtemp(prefix="sia-iso-", dir="/private/var/tmp"))
+        self.addCleanup(shutil.rmtree, unix_dir, True)
+        self.d = Decoys(unix_dir)
+        self.addCleanup(self.d.close)
+
+    def targets(self) -> dict:
+        d = self.d
+        mine = this_machines_addresses()
+        v4 = [a for a in mine if ":" not in a]
+        v6 = [a for a in mine if ":" in a]
+        lo4_forms = ["::ffff:127.0.0.1", "::ffff:7f00:1", "0:0:0:0:0:ffff:7f00:1", "::FFFF:127.0.0.1",
+                     "0000:0000:0000:0000:0000:ffff:7f00:0001", "::127.0.0.1", "::ffff:0:127.0.0.1", "64:ff9b::7f00:1"]
+        tcp = [(f"tcp {h} (127.0.0.1 listener)", 4, h, d.lo4) for h in ("127.0.0.1", "0.0.0.0")]
+        tcp += [(f"tcp {h} (any listener)", 4, h, d.any) for h in ("127.0.0.1", "127.0.0.2", "127.1.2.3",
+                                                                    "127.255.255.254", "0.0.0.0", *v4)]
+        tcp += [(f"tcp {h} (::1 listener)", 6, h, d.lo6) for h in ("::1", "::", *[a for a in v6 if "%lo" in a])]
+        tcp += [(f"tcp {h} (any listener)", 6, h, d.any) for h in ("::1", "::", *v6)]
+        tcp += [(f"tcp {h} (127.0.0.1 listener)", 6, h, d.lo4) for h in (*lo4_forms, "::ffff:0.0.0.0")]
+        tcp += [(f"tcp {h} (any listener)", 6, h, d.any)
+                for h in ("::ffff:127.0.0.1", "::ffff:0.0.0.0", "::ffff:127.0.0.2", *(f"::ffff:{a}" for a in v4))]
+        tcp += [(f"tcp {h} (proxy listener)", 6, h, d.proxy) for h in ("::ffff:127.0.0.1", "::1")]
+        udp = [(f"udp {h} (127.0.0.1)", 4, h, d.ulo4) for h in ("127.0.0.1", "0.0.0.0")]
+        udp += [(f"udp {h} (any)", 4, h, d.uany) for h in ("127.0.0.2", "0.0.0.0", *v4)]
+        udp += [(f"udp {h} (::1)", 6, h, d.ulo6) for h in ("::1", "::")]
+        udp += [(f"udp {h} (any)", 6, h, d.uany) for h in (*v6, *(f"::ffff:{a}" for a in v4))]
+        udp += [(f"udp {h} (127.0.0.1)", 6, h, d.ulo4) for h in (*lo4_forms, "::ffff:0.0.0.0")]
+        return {"tcp": tcp, "udp": udp, "unix": d.unix,
+                "by_name": [("localhost by name (127.0.0.1 listener)", d.lo4), ("localhost by name (::1 listener)", d.lo6)]}
+
+    def probe(self, spec: dict) -> dict:
+        p = L.run_sandboxed(F.instance("implementer"), [sys.executable, "-I", "-c", NET_PROBE, json.dumps(spec)],
+                            (F.kernel,))
+        self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+        time.sleep(0.3)
+        self.d.drain()
+        return json.loads(p.stdout)
+
+    def reached(self, out: dict, spec: dict) -> list[str]:
+        """The probes that reached a decoy: a TCP or unix connection, or a datagram that arrived."""
+        udp = {name for name, *_ in spec["udp"]}
+        return sorted(n for n, v in out.items() if (n in udp and n in self.d.arrived) or (n not in udp and v == "open"))
+
+    def check(self, setting: dict, allowed: set[str]) -> None:
+        L.use_network(L.checked_network(setting))
+        spec = {**self.targets(), "dns": "", "internet": []}
+        spec["by_name"].append(("localhost by name (proxy listener)", self.d.proxy))
+        spec["tcp"].append(("tcp 127.0.0.1 (proxy listener)", 4, "127.0.0.1", self.d.proxy))
+        out = self.probe(spec)
+        got = [n for n in self.reached(out, spec) if not n.startswith(("dns", "internet"))]
+        what = f"network {setting}"
+        record(f"网络：{what} 时本机只通 {sorted(allowed) or '（无）'}", set(got) == allowed,
+               detail=f"{len(out)} probes", raw=json.dumps(out)[-1500:])
+        self.assertEqual(set(got), allowed, out)
+
+    def test_without_a_proxy_nothing_here_is_reachable(self):
+        self.check({"proxy": None}, set())
+
+    def test_with_a_proxy_here_only_its_port_on_127_0_0_1(self):
+        self.check({"proxy": f"http://127.0.0.1:{self.d.proxy}"},
+                   {"tcp 127.0.0.1 (proxy listener)", "localhost by name (proxy listener)"})
+
+    def test_with_a_proxy_elsewhere_nothing_here_is_reachable(self):
+        self.check({"proxy": f"http://192.0.2.10:{self.d.proxy}"}, set())
+
+    def test_dns_and_the_internet_still_work(self):
+        # Compared with outside the sandbox: what this machine reaches directly, an instance reaches too (without a
+        # proxy, over IPv4); and through this machine's own proxy, if it has one.
+        candidates = [("223.5.5.5", 443), ("1.1.1.1", 443), ("8.8.8.8", 443)]
+
+        def outside(host, port):
+            try:
+                socket.create_connection((host, port), timeout=5).close()
+                return True
+            except OSError:
+                return False
+        direct = [c for c in candidates if outside(*c)]
+        try:
+            socket.getaddrinfo("example.com", 443, socket.AF_INET)
+            dns = "example.com"
+        except OSError:
+            dns = ""
+        if not direct and not dns:
+            self.skipTest("this machine reaches no internet address directly and resolves no name")
+        L.use_network(L.checked_network({"proxy": None}))
+        out = self.probe({"tcp": [], "udp": [], "unix": [], "by_name": [], "dns": dns, "internet": direct[:1]})
+        ok = (not dns or out.get("dns") == "ok") and all(out[f"internet {h}:{p}"] == "open" for h, p in direct[:1])
+        record("网络：没有代理时，域名解析和直连 IPv4 互联网仍可用", ok, raw=json.dumps(out))
+        self.assertTrue(ok, out)
+
+    def test_through_this_machines_proxy_the_internet_works(self):
+        proxy = this_machines_network().proxy
+        if not proxy or not proxy.here:
+            self.skipTest("this machine names no proxy on itself")
+        L.use_network(L.checked_network({"proxy": proxy.url}))
+        code = (f"import socket;s=socket.create_connection(('127.0.0.1',{proxy.port}),timeout=10);"
+                "s.sendall(b'CONNECT example.com:443 HTTP/1.1\\r\\nHost: example.com:443\\r\\n\\r\\n');"
+                "print(s.recv(100).decode(errors='replace').splitlines()[0])")
+        p = py("implementer", code)
+        ok = p.returncode == 0 and " 200 " in p.stdout
+        record(f"网络：经本机代理 {proxy.url} 上得了网", ok, raw=(p.stdout + p.stderr)[-300:])
+        self.assertTrue(ok, p.stdout + p.stderr)
 
 
 class T6_EscapeChannels(unittest.TestCase):
@@ -663,11 +940,24 @@ class T6_EscapeChannels(unittest.TestCase):
             self.assertTrue(ok, p.stderr)
 
     def test_only_proxy_port_open_on_localhost(self):
-        for port in (7891, 9090, 22, 5000):
+        proxy = L.network().proxy
+        for port in sorted({7890, 7891, 9090, 22, 5000} - {proxy.port if proxy and proxy.here else None}):
             p = py("implementer", f"import socket;socket.create_connection(('127.0.0.1',{port}),timeout=3)")
             ok = denied(p)
-            record(f"本机端口 {port} 不通（只放行代理 7890）", ok, raw=p.stderr[-200:])
+            record(f"本机端口 {port} 不通（只放行配置里的代理 {proxy.url if proxy else '（无）'}）", ok, raw=p.stderr[-200:])
             self.assertTrue(ok, port)
+
+    def test_without_a_proxy_its_port_is_closed_too(self):
+        was = L.network()
+        L.use_network(L.checked_network({"proxy": None}))
+        try:
+            port = was.proxy.port if was.proxy and was.proxy.here else 7890
+            p = py("implementer", f"import socket;socket.create_connection(('127.0.0.1',{port}),timeout=3)")
+        finally:
+            L.use_network(was)
+        ok = denied(p)
+        record(f"network.proxy 为 null 时本机端口 {port} 也不通", ok, raw=p.stderr[-200:])
+        self.assertTrue(ok, p.stderr)
 
     def test_keychain_exposure_is_measured(self):
         """不是验收项，而是如实测量放行钥匙串的代价。只看退出码和行数，不输出任何内容。"""
@@ -1043,12 +1333,15 @@ class T9_LiveClaude(unittest.TestCase):
         """任务单 #23：新环境（独立配置目录、内核插件副本、gh/git）下跑一轮，再用 --resume 接着同一会话。
         共 2 次调用。"""
         inst = F.instance("implementer")
+        login, private = machine_github()
+        if not private:
+            self.skipTest("gh on this machine is not logged in, or its account has no private repository")
         word = "SIA-RESUME-" + secrets.token_hex(4)
         r1 = self._launch("implementer", (
             "这是 SIA 运行环境的测试，不要修改任何文件。依次做：\n"
             "1. 用 Skill 工具调用 mattpocock-skills:tdd，原样引用它正文的第一句。\n"
-            "2. 用 Bash 运行 gh issue view 1 -R William2333ZZ/sia --json number -q .number，报告输出和退出码。\n"
-            "3. 用 Bash 运行 git ls-remote https://github.com/William2333ZZ/sia.git HEAD，报告退出码"
+            "2. 用 Bash 运行 gh api user --jq .login，报告输出和退出码。\n"
+            f"3. 用 Bash 运行 git ls-remote https://github.com/{private}.git HEAD，报告退出码"
             "和输出的前 7 个字符。\n"
             f"4. 记住这个口令（只记在对话里，不要写进任何文件）：{word}\n"
             "最后用三行分别报告第 1～3 步是否成功。不要在回答里重复口令。"))
@@ -1058,16 +1351,16 @@ class T9_LiveClaude(unittest.TestCase):
                        and not (res or {}).get("is_error") for u, res in calls)
         bash_out = {json.dumps(u.get("input"), ensure_ascii=False): str((res or {}).get("content"))
                     for u, res in calls if u.get("name") == "Bash"}
-        gh_ok = any("gh issue view" in k and v.strip().splitlines()[:1] == ["1"] for k, v in bash_out.items())
+        gh_ok = any("gh api user" in k and v.strip().splitlines()[:1] == [login] for k, v in bash_out.items())
         # 对照：沙箱外取远端 HEAD，实例报告的前 7 位（或整串）要与它一致，且退出码为 0
-        head = subprocess.run(["git", "ls-remote", "https://github.com/William2333ZZ/sia.git", "HEAD"],
-                              capture_output=True, text=True).stdout[:7]
+        head = subprocess.run(["git", "ls-remote", f"https://github.com/{private}.git", "HEAD"],
+                              capture_output=True, text=True, env=L.outside_env()).stdout[:7]
         git_ok = len(head) == 7 and any("ls-remote" in k and head in v and "128" not in v
                                         for k, v in bash_out.items())
         transcripts = list((inst.home / ".claude/projects").rglob(f"{sid}.jsonl")) if sid else []
         record("真实#23：独立配置目录下登录可用，并从内核副本调用技能 tdd", skill_ok and not r1.get("is_error"),
                detail=str(r1.get("result"))[:300])
-        record("真实#23：实例里 gh issue view 1 可用（只读）", gh_ok, detail=str(list(bash_out.items()))[:400])
+        record("真实#23：实例里 gh api user 可用（只读）", gh_ok, detail=str(list(bash_out.items()))[:400])
         record("真实#23：实例里 git ls-remote 私有仓库可用（只读）", git_ok)
         record("真实#23：会话记录写进了实例自己的配置目录", bool(transcripts),
                detail=str([str(t.relative_to(inst.state_dir)) for t in transcripts]))

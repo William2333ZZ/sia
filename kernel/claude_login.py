@@ -18,6 +18,8 @@ import re
 import select
 import sys
 
+from kernel import supply
+
 TOKEN_RE = re.compile(rb"sk-ant-oat[0-9A-Za-z_\-]{20,}")
 ANSI_RE = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][A-Za-z0-9]")
 # 出现其中任一句，就不再往屏幕上转发（令牌紧跟在后面）。
@@ -96,8 +98,15 @@ class Filter:
         return m.group(0) if m else None
 
 
-def run(kernel_dir, binary: str, env: dict | None = None, out=None, stdin_fd: int | None = None) -> tuple[int, str]:
-    """在伪终端里运行 `<binary> setup-token`，取出令牌存进内核存储。返回（退出状态，大白话）。"""
+def run(kernel_dir, binary, env: dict | None = None, out=None, stdin_fd: int | None = None) -> tuple[int, str]:
+    """在伪终端里运行 `<binary> setup-token`，取出令牌存进内核存储。返回（退出状态，大白话）。
+    binary: the file, or what launcher.find found (a missing program is "not installed", and nothing runs)."""
+    if not isinstance(binary, str):
+        if not binary.path:
+            how = supply.program(binary.name).install
+            return 2, (f"{binary.missing()}. Install it ({how}), or name its file in the Kernel config: "
+                       f'"tools": {{"{binary.name}": "/absolute/path"}}. `sia doctor` checks this machine.')
+        binary = binary.real
     import fcntl
     import pty
     import struct

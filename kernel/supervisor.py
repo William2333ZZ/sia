@@ -486,7 +486,7 @@ class Kernel:
         try:
             config.check(self.config.file)
         except limits.ConfigError as e:
-            why = str(e).removeprefix("SIA 没有启动：")
+            why = limits.refusal_reason(e)
             return (f"内核配置现在有错：{why}正在运行的 SIA 沿用改之前的配置；停下之后，改好才能再启动。"
                     "换 Kernel 也在等它改好：改好之前，正在运行的 SIA 不会换成新的 Kernel。")
         return ""

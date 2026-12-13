@@ -1,0 +1,297 @@
+"""Setting up (protected Kernel): `sia init <home>` makes a new home, `sia doctor` checks this machine and a home.
+
+Neither creates anything on GitHub or changes any login. `sia init` writes one file, a minimal Kernel config in a home
+that has none. `sia doctor` only reads: every check gives a plain result and, when it fails, the fix. It exits 1 when
+something required is missing. Two checks start programs, each through the module that owns it: gh's account
+(github_channel.gh_account: the account's name only, never a token), and, last and only once every other check of
+the home passed, the agent programs' live login check (login_check.check: one tiny call in the sandbox, as before
+every dispatch, which uses a little of the plan; `sia doctor --no-login-check` leaves it out).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import socket
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from kernel import agents, config, github_channel, launcher, limits, login_check, supply
+
+MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
+LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
+ENTRY = launcher.KERNEL_CODE_DIR.parent / "bin" / "sia"
+INIT_FORM = "Write it as: sia init <home> --usd N --minutes N [--proxy http://HOST:PORT], the home first."
+SHELL_PROXY = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")
+
+
+@dataclass(frozen=True)
+class Check:
+    ok: bool | None  # None: worth knowing, not required
+    says: str
+    fix: str = ""
+
+
+def check(k, login: bool = True) -> tuple[int, str]:
+    """`sia doctor`: this machine, then the home k. Exit 0 when nothing required is missing, else 1. The agent
+    programs' live login check runs last, only when every other check passed; login=False leaves it out."""
+    raw = k.config.raw() if k.config.real.is_file() else None
+    programs = _programs(k, raw)
+    checks = [_python(), _sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
+                                                        "package manager's git."),
+              *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *_shell_proxy(), *programs[1:],
+              _disk(k.home)]
+    if raw is not None and programs[1:]:
+        if not login:
+            checks.append(Check(None, "the agent programs' login was not checked (--no-login-check)"))
+        elif any(c.ok is False for c in checks):
+            checks.append(Check(None, "the agent programs' login is checked once the checks above pass"))
+        else:
+            checks += _logins(k, raw)
+    lines = [f"sia doctor: this machine, and the SIA home {k.home}", ""]
+    for c in checks:
+        lines.append(f"  {'ok  ' if c.ok else 'FAIL' if c.ok is False else 'note'}  {c.says}")
+        if c.fix and not c.ok:
+            lines += [f"        fix: {line}" for line in c.fix.splitlines()]
+    failed = sum(c.ok is False for c in checks)
+    lines += ["", f"{failed} required check(s) failed: fix them and run `sia doctor` again." if failed
+              else "Nothing required is missing."]
+    return (1 if failed else 0), "\n".join(lines)
+
+
+def _python() -> Check:
+    here = f"Python {'.'.join(map(str, sys.version_info[:3]))} at {sys.executable}"
+    fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's (`brew install python`): "
+           "python3 {} ...".format(*MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, ENTRY))
+    if sys.version_info < MINIMUM_PYTHON:
+        return Check(False, f"{here}: SIA needs Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer", fix)
+    if why := launcher.python_problem():
+        return Check(False, f"{here}: {why}, and agents' orchestration and checks run on it there", fix)
+    return Check(True, here)
+
+
+def _sandbox() -> Check:
+    if why := launcher.sandbox_problem():
+        return Check(False, f"sandbox: {why}", "On macOS /usr/bin/sandbox-exec ships with the system; on Linux install "
+                                                "bubblewrap (/usr/bin/bwrap) and allow user namespaces.")
+    return Check(True, "sandbox: a program runs in it")
+
+
+def _tool(name: str, required: bool, fix: str, found: launcher.Found | None = None) -> Check:
+    found = found or launcher.find(name)
+    if not found.path:
+        return Check(False if required else None, found.missing(), fix)
+    return Check(True, f"{launcher.version(found) or found.plain} at {found.path}")
+
+
+def _gh(raw: dict | None) -> list[Check]:
+    """gh: required when the home's queue is on GitHub; useful anyway, to onboard a project from GitHub."""
+    queue = (raw or {}).get("github") if isinstance((raw or {}).get("github"), dict) else None
+    required = bool(queue) and queue.get("kind") != "local"
+    found, login, why = github_channel.gh_account()
+    installed = _tool(found.name, required, "Install it (https://cli.github.com; `brew install gh`), then "
+                                            "`gh auth login`.", found)
+    if not installed.ok:
+        return [installed]
+    if why:
+        return [installed, Check(False if required else None, why, "Log in: `gh auth login`.")]
+    return [installed, Check(True, f"gh is logged in as {login}")]
+
+
+def _home(k, raw: dict | None, installed: bool) -> list[Check]:
+    """The home, and its Kernel config: all startable checks once every agent program is installed, else (the program
+    checks below say what is missing) how the config reads, and its network setting."""
+    place = _existing(k.home)
+    writable = os.access(place, os.W_OK)
+    out = [Check(writable, f"the home {'is' if place == k.home else 'would be made in'} {place}, "
+                           f"{'writable' if writable else 'not writable'}",
+                 f"Choose a home you can write, or fix the permissions of {place}.")]
+    if raw is None:
+        out.append(Check(False, f"no Kernel config at {k.config.real}",
+                         f"Make one: python3 {ENTRY} init {k.home} --usd 5 --minutes 60"))
+        return out
+    try:
+        if installed:
+            k.config.startable(k)
+        else:
+            config.check(k.config.real)
+            launcher.use_network(k.config.network(required=True))
+    except limits.ConfigError as e:
+        return [*out, Check(False, "the Kernel config: " + " ".join(str(e).split()),
+                            f"Edit {k.config.real} as it says.")]
+    out.append(Check(True, f"the Kernel config at {k.config.real} is complete" if installed else
+                     f"the Kernel config at {k.config.real} reads; the rest of its checks wait for the programs below"))
+    p = launcher.network().proxy
+    if p:
+        out.append(_reachable(p))
+        if out[-1].ok:
+            out.append(_forwards_here(p))
+    return out
+
+
+def _reachable(p: launcher.Proxy) -> Check:
+    try:
+        socket.create_connection((p.host, p.port), timeout=3).close()
+    except OSError as e:
+        return Check(False, f"the proxy {p.url} does not answer ({e.strerror or type(e).__name__})",
+                     'Start it, or change "network" in the Kernel config ({"proxy": null} connects directly).')
+    return Check(True, f"the proxy {p.url} answers")
+
+
+def _forwards_here(p: launcher.Proxy) -> Check:
+    """Whether the proxy forwards to this machine's own addresses: the sandbox closes them, but agents may reach the
+    proxy, so what it forwards to they reach too. Asked with a listener of doctor's own on 127.0.0.1, nothing else."""
+    with socket.socket() as decoy:
+        decoy.bind(("127.0.0.1", 0))
+        decoy.listen(4)
+        decoy.settimeout(3)
+        port = decoy.getsockname()[1]
+        for name in ("127.0.0.1", "localhost"):
+            try:
+                with socket.create_connection((p.host, p.port), timeout=3) as s:
+                    s.sendall(f"CONNECT {name}:{port} HTTP/1.1\r\nHost: {name}:{port}\r\n\r\n".encode())
+                    decoy.accept()[0].close()
+            except OSError:
+                continue
+            return Check(None, f"the proxy {p.url} forwards to this machine's own addresses: agents reach services "
+                               "on this machine through it, though the sandbox closes them",
+                         "Make the proxy refuse loopback and private destinations (127.0.0.0/8, ::1 and this "
+                         "machine's own addresses), or accept that agents can reach local services.")
+    return Check(True, f"the proxy {p.url} does not forward to this machine")
+
+
+def _real_programs(k, raw: dict | None) -> list[str]:
+    """The real agent programs the home's config uses (the one `sia init` writes, without a config)."""
+    try:
+        programs = sorted(agents.from_config(k.config.checked().agent).programs) if raw is not None else [supply.FIRST]
+    except limits.ConfigError:
+        programs = []  # the config check says why
+    return [p for p in programs if not supply.program(p).fake]
+
+
+def _programs(k, raw: dict | None) -> list[Check]:
+    """Each real agent program the home's config uses: installed, in a form the sandbox runs. The first entry says
+    whether all of them are."""
+    out = []
+    for name in _real_programs(k, raw):
+        installed = _tool(name, True, agents.install_fix(name))
+        if installed.ok and (unready := agents.not_installed(name)):  # found, but not in a form the sandbox runs
+            installed = Check(False, unready.why, unready.fix)
+        out.append(installed)
+    return [Check(all(c.ok for c in out), ""), *out]
+
+
+def _logins(k, raw: dict) -> list[Check]:
+    """Each real agent program logged in: the live check before every dispatch (login_check.check), in a throwaway
+    folder."""
+    out = []
+    for name in _real_programs(k, raw):
+        root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
+        try:
+            why = login_check.check(k, name, root / "check")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        plain = supply.program(name).plain
+        out.append(Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip()) if why
+                   else Check(True, f"{plain} is logged in and answers in the sandbox"))
+    return out
+
+
+def _shell_proxy() -> list[Check]:
+    """A note when the shell names a proxy the Kernel config does not: SIA uses only the config's."""
+    net = launcher.network()
+    names = shell_proxy_names()
+    if not net.said or net.proxy or not names:
+        return []
+    return [Check(None, f"your shell sets {', '.join(names)}, which SIA does not use: the Kernel config says this "
+                        "machine connects directly",
+                  'If it needs a proxy, set "network" in the Kernel config to {"proxy": "http://HOST:PORT"}. Only '
+                  "an HTTP proxy works; a SOCKS-only proxy is not supported.")]
+
+
+def shell_proxy_names() -> list[str]:
+    """The proxy variables this shell sets (names only: a value can hold a password)."""
+    return [n for n in SHELL_PROXY if os.environ.get(n)]
+
+
+def _disk(home: Path) -> Check:
+    free = shutil.disk_usage(_existing(home)).free
+    says = f"{free / 1024 ** 3:.1f} GB free where the home is"
+    if free < LEAST_FREE_BYTES:
+        return Check(False, says, f"Free at least {LEAST_FREE_BYTES // 1024 ** 3} GB: each Run copies a repository.")
+    return Check(True, says)
+
+
+def _existing(path: Path) -> Path:
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+# ---------------------------------------------------------------- sia init
+
+def init(argv: list[str]) -> int:
+    """`sia init <home> --usd N --minutes N [--proxy URL]`: a new home with a minimal valid Kernel config, then the
+    next commands. Writes nothing when the home already has a Kernel."""
+    p = argparse.ArgumentParser(prog="sia init", description=(
+        "Make a new SIA home with a minimal Kernel config: one seat, the first agent program as implementer and "
+        "reviewer, the local queue (nothing on GitHub), your caps for each Run. It creates nothing on GitHub and "
+        "changes no login."))
+    p.add_argument("home", help="the folder to make, such as ~/sia-home")
+    p.add_argument("--usd", required=True, type=_positive, help="each Run's spend cap in dollars at public prices, "
+                                                                 "such as 5 (a backstop: plans count usage instead)")
+    p.add_argument("--minutes", required=True, type=_positive, help="each Run's time cap in minutes, such as 60")
+    p.add_argument("--proxy", help="http://HOST:PORT when this machine reaches the internet through an HTTP proxy "
+                                   "(a SOCKS-only proxy is not supported); leave it out to connect directly")
+    args = p.parse_args(argv)
+    home = Path(os.path.realpath(os.path.expanduser(args.home)))
+    kernel_dir = home / "kernel"
+    if kernel_dir.exists():
+        print(f"sia init: {home} already has a Kernel ({kernel_dir}); nothing was written.", file=sys.stderr)
+        return 2
+    try:
+        launcher.checked_network({"proxy": args.proxy})
+    except limits.ConfigError as e:
+        print(f"sia init: --proxy: {str(e).split(': ', 1)[-1]}", file=sys.stderr)
+        return 2
+    first = supply.program(supply.FIRST)
+    raw = {"limits": {"per_attempt_usd": args.usd, "per_attempt_minutes": args.minutes},
+           "agent": {"slots": [{"implementer": first.name, "reviewer": first.name}]},
+           "parallel_attempts": 1,
+           "network": {"proxy": args.proxy},
+           "github": {"kind": "local"},
+           "decision_maker": {"kind": "cli"}}
+    kernel_dir.mkdir(parents=True)
+    file = kernel_dir / "config.json"
+    file.write_text(json.dumps(raw, indent=2) + "\n")
+    config.check(file)  # what serve reads: a mistake here is a bug in this command
+    sia = f"python3 {ENTRY} --home {home}"
+    shell = shell_proxy_names()
+    lines = [f"Made the SIA home {home}. Its Kernel config, {file}, has one seat with {first.plain} as implementer "
+             f"and reviewer, the local queue, Runs capped at ${args.usd} and {args.minutes} minutes, and "
+             + (f"the proxy {args.proxy}." if args.proxy else "a direct connection to the internet.")]
+    if shell and not args.proxy:
+        lines.append(f"Your shell sets {', '.join(shell)}, which SIA does not use: this config connects directly. If "
+                     'this machine needs a proxy, set "network" in the config to {"proxy": "http://HOST:PORT"}. Only '
+                     "an HTTP proxy works; a SOCKS-only proxy is not supported.")
+    lines += ["", "Check this machine and the home:", f"  {sia} doctor", "", "Then:"]
+    steps = ([f"{sia} {first.login}    (you run it once: a login of SIA's own)"] if first.login else []) + [
+        f'{sia} project onboard <owner>/<repo> --check "<test command>" --dry-run',
+        f"{sia} serve"]
+    lines += [f"  {n}. {step}" for n, step in enumerate(steps, 1)]
+    print("\n".join(lines))
+    return 0
+
+
+def _positive(text: str) -> int | float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not value > 0 or value != value or value == float("inf"):
+        raise argparse.ArgumentTypeError(f"{text} must be more than 0")
+    return int(value) if value.is_integer() else value

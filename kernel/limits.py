@@ -38,6 +38,15 @@ class ConfigError(Exception):
     """配置不能用；str() 是给人看的大白话说明。"""
 
 
+# How a refusal to start begins: written in Chinese for now, read in both languages (ADR-0038).
+REFUSED, REFUSED_EN = "SIA 没有启动：", "SIA did not start: "
+
+
+def refusal_reason(e: Exception) -> str:
+    """The message of a refusal to start without its opening words."""
+    return str(e).removeprefix(REFUSED).removeprefix(REFUSED_EN)
+
+
 @dataclass(frozen=True)
 class Limits:
     per_attempt_usd: Decimal

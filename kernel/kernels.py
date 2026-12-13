@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -256,17 +257,41 @@ def guard_mark_stopped(k) -> tuple[bool, str]:
                   + ("" if waited else "（没等到看护自己的锁，没有等正在进行的那一次检查做完就往下停了。）"))
 
 
-def switch(k, ref: str | None, back: bool = False, repo: str | None = None, good: bool = False) -> tuple[int, str]:
-    """`sia switch-kernel`。返回（退出状态，大白话）。"""
+WOULD_START = (
+    "import sys; sys.path.insert(0, sys.argv[1]); from kernel.supervisor import Kernel; "
+    "k = Kernel(sys.argv[2]); k.config.startable(k)")
+WOULD_START_SECONDS = 60
+
+
+def would_start(k, target: Path) -> tuple[bool | None, str]:
+    """Whether the Kernel stored at target would start on the Kernel config as it is now, and what it said when not.
+    Its own code checks it, in a process of its own (as a worker starts from its Kernel's code); this process loads
+    none of it. (None, "") when there is no answer: it timed out, did not start, or a signal ended it. False only when
+    it exited non-zero; what it said is the last line it wrote, without the exception's name."""
+    try:
+        done = subprocess.run([sys.executable, "-I", "-c", WOULD_START, str(target), str(k.home)],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=WOULD_START_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+    if done.returncode < 0:
+        return None, ""
+    last = (done.stderr.strip().splitlines() or [""])[-1]
+    return done.returncode == 0, re.sub(r"^[\w.]+(Error|Exception|Changed): ", "", last)
+
+
+def switch(k, ref: str | None, back: bool = False, repo: str | None = None, good: bool = False,
+           anyway: bool = False) -> tuple[int, str]:
+    """`sia switch-kernel`。返回（退出状态，大白话）。anyway: switch even when the target says it would not start
+    on the Kernel config as it is now (--even-if-it-cannot-start)."""
     with filelock.hold(store(k).parent / "kernels.lock"):
         try:
-            return _switch(k, ref, back, repo, good)
+            return _switch(k, ref, back, repo, good, anyway)
         except SwitchRefused as e:
             k.record.event("kernel_switch_refused", None, ref=ref, reason=str(e))
             return 2, f"没有换内核：{e}"
 
 
-def _switch(k, ref, back, repo, good=False) -> tuple[int, str]:
+def _switch(k, ref, back, repo, good=False, anyway=False) -> tuple[int, str]:
     store(k).mkdir(parents=True, exist_ok=True)
     st = state(k)
     if not st.get("current"):
@@ -296,6 +321,15 @@ def _switch(k, ref, back, repo, good=False) -> tuple[int, str]:
         st["repo"] = str(source)
     if target == old and not st.get("pending"):
         return 0, f"运行的已经是这一份内核（{old}），没有要换的。"
+    # Going back (--back, --good) is never held up: that Kernel ran here before, an older one cannot answer the
+    # question at all, and a way back that can be refused is no way back.
+    if not (anyway or back or good):
+        starts, said = would_start(k, store(k) / target)
+        if not starts:
+            raise SwitchRefused(
+                f"the Kernel {target} would not start with the Kernel config as it is now: "
+                + (said.rstrip("。.") or f"it gave no answer within {WOULD_START_SECONDS} seconds") + ". Change the config first "
+                "(a Kernel ignores keys it does not know), or switch anyway with --even-if-it-cannot-start.")
     old_format, new_format = format_of(store(k) / old), format_of(store(k) / target)
     runs = _running_runs(k)
     if old_format == new_format or not runs:

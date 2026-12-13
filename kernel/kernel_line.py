@@ -138,6 +138,7 @@ FROZEN = (
     "kernel/decision.py",
     "kernel/triage.py",
     "kernel/cli.py",
+    "kernel/doctor.py",  # sia init and sia doctor: the first config of a home, and the checks of a machine
     "kernel/__main__.py",
     "kernel/__init__.py",
     "kernel/records.py",
@@ -154,13 +155,15 @@ FROZEN = (
 # kernel_approval、kernel_summary、core_review）导入得到的每一个文件都在这里——被导入的模块最外层的代码
 # 在把关的进程里运行，改它就能改把关本身（候选一放松它，候选二就没人管了）。tests/test_core_review.py 的
 # TrustedBase 从导入关系重新算一遍：多出一条边、让一个不在这里的文件进了底座，测试就红。
-# 现在的大小：kernel/ 下 68 个 .py 里有 63 个在底座里（含下面凭据一类的 9 个）；不在的只有 query.py（放开档）、
+# 现在的大小：kernel/ 下 69 个 .py 里有 63 个在底座里（含下面凭据一类的 9 个）；不在的只有 query.py（放开档）、
 # own_commands.py（其他核心）、fake_agent.py（现有测试的一部分，不许动）。
-# Also outside the base: sia_switch.py (open) and service.py (only kernel/cli.py imports it; guard class, ADR-0031).
+# Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
+# doctor.py (only kernel/cli.py imports it; listed with the gate, as the entry is).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
     "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",
     "kernel/__init__.py", "bin/", ".github/",
+    "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
     # 经导入够得着的：
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
     "kernel/gates.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
@@ -372,7 +375,7 @@ SPECIAL = "special"  # 管道、套接字、设备：不读（读管道会一直
 
 # 每个候选换上前都跑的几组规矩测试（都很快）
 ALWAYS_TESTS = ("tests.test_boundaries", "tests.test_seed_project", "tests.test_kernel_line", "tests.test_kernel_line_open",
-                "tests.test_core_review")
+                "tests.test_core_review", "tests.test_language")
 WHY_RULES, WHY_CHANGED, WHY_USES = "每次都跑的规矩", "这次新加或改了的测试", "直接用到了改动的模块"
 
 
@@ -929,7 +932,7 @@ def _core_rows(rel: str, was: str, now: str) -> list[tuple[int, str, str]]:
             (0, "去掉的：" + ("、".join(label(u) for u in gone) or "没有"), "")]
     notes = shape_notes(rel, was, now)
     rows.append((0, "形状检查看到的（核心档里不因此拒绝，请判断）：" + ("没有" if not notes else ""), ""))
-    rows += [(0, "- " + n.split("。形状检查不收")[0], "") for n in notes]
+    rows += [(0, "- " + n.split(SHAPE_REFUSED)[0], "") for n in notes]
     for cname, before, after in changed:
         rows.append((0, f"--- {name} 的 {cname}：改前（第 {before[1]} 到 {before[2]} 行） ---", ""))
         rows += _numbered(before, rel, before=True)
@@ -1349,5 +1352,8 @@ def _growth(rel: str, before: dict, after: dict) -> list[str]:
             continue  # 原来就有的同一样东西，多用几次不算
         if extra > 0:
             out.append(f"{rel}:{lines[-extra]} " + _KIND_TEXT[kind].format(name=name)
-                       + "。形状检查不收：允许改的 Kernel 文件只能照原来已有的写法改")
+                       + SHAPE_REFUSED + "：允许改的 Kernel 文件只能照原来已有的写法改")
     return out
+
+
+SHAPE_REFUSED = "。形状检查不收"  # where a shape note's refusal starts; the core-tier list shows the note without it

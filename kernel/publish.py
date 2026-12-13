@@ -34,7 +34,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from kernel import desks, filelock, ownership, supply
+from kernel import desks, filelock, launcher, ownership, supply
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -482,7 +482,7 @@ def _try_hold(lock_file: Path):
 
 def git(repo: Path, *args: str, stdin: str | None = None, index: Path | None = None,
          work_tree: Path | None = None) -> str:
-    env = {**os.environ, **IDENTITY, "GIT_TERMINAL_PROMPT": "0"}
+    env = {**launcher.outside_env(), **IDENTITY, "GIT_TERMINAL_PROMPT": "0"}
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     cmd = ["git", "--git-dir", str(repo)] + (["--work-tree", str(work_tree)] if work_tree else []) + list(args)

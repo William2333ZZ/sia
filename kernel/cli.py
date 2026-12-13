@@ -38,7 +38,7 @@ import argparse
 import os
 
 from kernel import claude_login, desks, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
-from kernel import runs, service, sia_switch
+from kernel import doctor, runs, service, sia_switch
 from kernel.supervisor import Kernel
 
 
@@ -84,6 +84,8 @@ def main(argv: list[str]) -> int:
     if held:
         print(held, flush=True)
         return 0
+    if argv[:1] == ["init"]:  # a new home: no --home yet, and no Kernel in force to hand over to
+        return doctor.init(argv[1:])
     kernels.hand_over(argv)  # 入口不是当前内核时，整条命令交给当前内核执行（不返回）
     if any(_cut_in_half(arg) for arg in argv):
         print(HALF_CHARACTER, flush=True)
@@ -93,6 +95,9 @@ def main(argv: list[str]) -> int:
     p.add_argument("--home", default=os.environ.get("SIA_HOME"), required="SIA_HOME" not in os.environ,
                    help="SIA 主目录（内核配置、交付记录和工作区都在这里）")
     sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="make a new home: sia init <home> --usd N --minutes N [--proxy URL] (sia init --help)")
+    sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(
+        "--no-login-check", action="store_true", help="leave out the agent programs' live login check (a tiny call)")
     sub.add_parser("run", help="开始一次尝试").add_argument("request", help="一句话的改进需求")
     for name in ("stop", "status", "publish"):
         sub.add_parser(name)
@@ -154,6 +159,8 @@ def main(argv: list[str]) -> int:
     sk.add_argument("--back", action="store_true", help="回到上一份内核")
     sk.add_argument("--good", action="store_true", help="回到看护程序记下的最近一份好的内核")
     sk.add_argument("--repo", help="从哪个 git 仓库取内核（第一次之后记住）")
+    sk.add_argument("--even-if-it-cannot-start", action="store_true", dest="anyway",
+                    help="switch even when the target Kernel says it would not start with the Kernel config as it is")
     ss = sub.add_parser("switch-sia", help="把 SIA 可改的那部分换成指定提交里的版本（有 Run 在进行时拒绝）")
     ss.add_argument("version", nargs="?", help="提交或标签")
     ss.add_argument("--back", action="store_true", help="回到换之前的那一版")
@@ -179,19 +186,21 @@ def main(argv: list[str]) -> int:
     args = p.parse_args(argv)
     kernels.ARGV[:] = argv  # 换内核时派活进程用同一条命令行从新内核重新启动（#88）
     kernel = Kernel(args.home)
-    if args.cmd == "run":
+    kernel.config.read_machine()  # the Kernel's own gh and git: found and sent out as the config says
+    if args.cmd in ("init", "doctor"):
+        code, report = doctor.check(kernel, not args.no_login_check) if args.cmd == "doctor" else (2, doctor.INIT_FORM)
+    elif args.cmd == "run":
         code, report = kernel.run(args.request)
     elif args.cmd == "serve":
         code, report = kernel.serve(until_idle=args.until_idle)
     elif args.cmd == "approve":
         code, report = kernel.approve(args.numbers)
     elif args.cmd == "claude-login":
-        env = dict(os.environ)
-        for name in ("HTTPS_PROXY", "HTTP_PROXY"):  # 和实例一样经本机代理上网（不经代理时会被拒）
-            env.setdefault(name, env.get(name.lower()) or launcher.PROXY_URL)
-        code, report = claude_login.run(kernel.kernel_dir, str(launcher.claude_binary()), env)
+        unread = kernel.config.read_machine(required=True)
+        code, report = (2, unread) if unread else claude_login.run(kernel.kernel_dir, launcher.find("claude-code"),
+                                                                   launcher.outside_env())
     elif args.cmd == "switch-kernel":
-        code, report = kernels.switch(kernel, args.version, args.back, args.repo, good=args.good)
+        code, report = kernels.switch(kernel, args.version, args.back, args.repo, good=args.good, anyway=args.anyway)
     elif args.cmd == "switch-sia":
         code, report = sia_switch.command(kernel, args.version, args.back, args.repo)
     elif args.cmd in ("kernel-pending", "reopen-kernel-line"):
