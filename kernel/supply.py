@@ -1,8 +1,9 @@
 """The agent programs the Kernel can run, and the supplier each one belongs to (protected Kernel).
 
 The one table of them: which supplier a program counts as, what a person calls it, whether its calls report dollars,
-and the facts about it the Kernel decides with. Everything else asks `program(name)`. Imports nothing from the
-Kernel: it is the lowest layer.
+and the facts about it the Kernel decides with. Everything else asks `program(name)`. What only a program's adapter can
+read (its set-up, its stored login, its caps) the adapter answers, the same way for every supplier
+(kernel/agents.py: `Adapter.unready`, `Adapter.capped`). Imports nothing from the Kernel: it is the lowest layer.
 """
 
 from __future__ import annotations

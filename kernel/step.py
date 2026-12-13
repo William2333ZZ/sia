@@ -143,13 +143,13 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
         return runs.Paused.for_seat()
     gate = gates.plan_gate(k, a, team, role, cfg)  # 按套餐设的上限（#38）：到了就不调用
     if gate:
-        kind_, why, until, pprog = gate
-        k.record.event("plan_limit_reached", a["id"], program=pprog, limit=kind_, reason=why)
-        if kind_ == "wait":  # 窗口到了上限：停下等重置，到点接着做（不算失败、批准保留）
-            return runs.Paused.for_plan(pprog, until, f"{why}这不是这次工作做错了：内核停下等额度重置，现场和批准都保留；"
-                                                      "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。")
-        return runs.Paused.limit_reached(f"{why}内核已停下，现场保留。要接着做，先调高内核配置里的"
-                                         f"{'这个上限' if 'opencode.limits' in why else ' plan_limits'}，再用 `sia resume`。")
+        held, pprog = gate
+        k.record.event("plan_limit_reached", a["id"], program=pprog, limit="wait" if held.until else "limit",
+                       reason=held.why)
+        if held.until:  # 窗口到了上限：停下等重置，到点接着做（不算失败、批准保留）
+            return runs.Paused.for_plan(pprog, held.until, f"{held.why}这不是这次工作做错了：内核停下等额度重置，现场和批准都保留；"
+                                                           "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。")
+        return runs.Paused.limit_reached(f"{held.why}内核已停下，现场保留。要接着做，{held.fix}，再用 `sia resume`。")
     return budget
 
 

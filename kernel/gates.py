@@ -184,29 +184,28 @@ def mark_exhausted(k, program: str, a: dict, text: str, until: float) -> None:
     k.record.event("program_exhausted", a["id"], program=program, output=brief(text, 300))
 
 
-def plan_gate(k, a: dict, team, role: str, cfg: limits.KernelConfig):
-    """调用前的核对（#38、ADR-0021）：返回 None 表示可以调用；否则（"wait" 或 "limit", 原因, 什么时候能接着, 程序）。
-    wait：这一家刚报过额度用完、还没到恢复时间，调用也只会马上失败，等它恢复；
-    limit：这次尝试调用这一家的次数到了每次尝试的上限，要决定方调高。套餐读数不参与判断。"""
+def plan_gate(k, a: dict, team, role: str, cfg: limits.KernelConfig) -> tuple[agents.Unready, str] | None:
+    """The check before each call (#38, ADR-0021): None when the call may go ahead; else (why not, the program's
+    family). With until, wait for it: the program said its quota is used up and it has not reset yet, or it reached a
+    daily cap; a call now would only fail at once. Without, a cap of this attempt or this Run is reached and fix says
+    which one the decision maker raises. Plan readings do not count."""
     if not isinstance(team, agents.Team):
         team = agents.Team.single(team)
     k.programs(a, team)
     try:
-        name = team.adapter_for(a, role).name
+        adapter = team.adapter_for(a, role)
     except limits.ConfigError:
         return None
-    program = supply.program(name).family
+    name, program = adapter.name, supply.program(adapter.name).family
     until = exhausted_until(k).get(name)
     if until:
-        return ("wait", f"{supply.program(name).plain} 刚报过套餐额度用完（或被限速），约 {plan_usage.when(until).strip()}恢复。",
-                until, program)
-    if name == "opencode":
-        cap, why = agents.token_gate(team.adapters[name].settings, k.kernel_dir, a["id"])
-        if cap:
-            return ("wait", why, agents.tomorrow(), program) if cap == "per_day" else ("limit", why, None, program)
+        return agents.Unready(f"{supply.program(name).plain} 刚报过套餐额度用完（或被限速），约 "
+                              f"{plan_usage.when(until).strip()}恢复。", until=until), program
+    if capped := adapter.capped(k, a["id"]):
+        return capped, program
     limit = k.config.live(cfg).plan_limits or plan_usage.load_limits({})
     why = plan_usage.attempt_block(a, program, limit[program]) if program in limit else ""
-    return ("limit", why, None, program) if why else None
+    return (agents.Unready(why, fix="先调高内核配置里的 plan_limits"), program) if why else None
 
 
 # ---------------------------------------------------------------- the dispatch gates

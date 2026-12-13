@@ -107,11 +107,6 @@ class Kernel:
         (launcher.SECRETS), they come from here and only they are readable and writable (ADR-0017)."""
         return Path(os.path.realpath(self.home / f"{program}-login"))
 
-    @property
-    def codex_login_dir(self) -> Path:
-        """SIA 专用的 Codex 登录（ADR-0017）：在主目录下、内核存储之外，Codex 实例能读写其中的登录文件。"""
-        return self.login_dir("codex")
-
     # ---------------------------------------------------------------- 两种智能体程序（#95）
 
     def programs(self, a: dict, team) -> None:

@@ -59,7 +59,7 @@ def mark_broken(k, program: str, a: dict, output: str) -> None:
 def what_to_do(k, program: str) -> str:
     if program in ("codex", "fake-codex"):
         return ("请在终端运行一次下面这条命令重新登录 SIA 专用的 Codex：\n"
-                f"  {agents.codex_login_command(k.codex_login_dir)}\n")
+                f"  {agents.codex_login_command(k.login_dir('codex'))}\n")
     if program in ("opencode", "fake-opencode"):
         return "请核对内核配置 opencode 里的网关和密钥文件（SIA 不碰密钥的内容）。\n"
     if not claude_login.has_token(k.kernel_dir):
@@ -115,7 +115,7 @@ def _check_claude(k) -> str:
 
 
 def _check_codex(k) -> str:
-    login = k.codex_login_dir
+    login = k.login_dir("codex")
     if not agents.codex_logged_in(login):
         return "SIA 专用的 Codex 登录还没有做。"
     env = {"PATH": "/usr/bin:/bin", "HOME": str(login), "CODEX_HOME": str(login)}
