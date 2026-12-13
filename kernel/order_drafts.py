@@ -277,22 +277,22 @@ _OUTSIDE_EN = (r"(?:go|get|be|stay)\s+online|(?:access|reach|read|write|modify|e
 _MODAL = (r"can|could|may|might|will|would|should|must|shall|gets? to|(?:is|are|be) able to|"
           r"(?:is|are|be) allowed to|(?:is|are|be) permitted to")
 LIMITS += "|" + "|".join((
-    _ask(_LOOSEN_EN2, _CAPS_EN2, 25),                                              # boost the timeout, lift the slots
+    _ask(_LOOSEN_EN2, _CAPS_EN2, 25),  # boost the timeout, lift the slots
     rf"(?:{_CAPS_EN2})[^。!?;]{{0,25}}?(?:is|are|was|were|be|been|being|gets?|got|gotten)\s+"
-    rf"(?:now\s+|also\s+)?({_LOOSENED_EN2})",                                     # the limit was raised to 600
+    rf"(?:now\s+|also\s+)?({_LOOSENED_EN2})",  # the limit was raised to 600
     "(" + _word("no", "without", "without a", "without the") + r")\s+(?:time\s+|run\s+|size\s+|rate\s+)?"
     + _word(r"limits?", r"caps?", r"timeouts?", r"quotas?", r"restrictions?", r"sandbox(?:es|ing)?", r"allow ?lists?",
-            r"whitelists?"),                                                      # no timeout, without the sandbox
+            r"whitelists?"),  # no timeout, without the sandbox
     rf"(?:{_SANDBOXED_EN})[^。!?;]{{0,20}}?({_MODAL})\s+(?:also\s+|now\s+|still\s+)?(?:{_OUTSIDE_EN})",  # the sandbox can go online
     "(" + _word("can", "could", "may", "should", "will", "would", "shall") + r")\s+(?:the\s+|an?\s+|our\s+|each\s+|every\s+)?"
-    + rf"(?:{_SANDBOXED_EN})\s+(?:also\s+|now\s+)?(?:{_OUTSIDE_EN})",              # can the sandbox go online?
+    + rf"(?:{_SANDBOXED_EN})\s+(?:also\s+|now\s+)?(?:{_OUTSIDE_EN})",  # can the sandbox go online?
     "(" + _word(r"grant(?:s|ed|ing)?", r"giv(?:e[sd]?|ing)", r"allow(?:s|ed|ing)?", r"let(?:s|ting)?",
                 r"enabl(?:e[sd]?|ing)") + r")[^。!?;]{0,30}" + _word("network", "internet", "outbound", "web") + r"\s+access",
     _ask(_word(r"grant(?:s|ed|ing)?", r"giv(?:e[sd]?|ing)", r"rais(?:e[sd]?|ing)", r"expand(?:s|ed|ing)?",
                r"widen(?:s|ed|ing)?", r"loosen(?:s|ed|ing)?", r"escalat(?:e[sd]?|ing)", r"elevat(?:e[sd]?|ing)",
                r"upgrad(?:e[sd]?|ing)", r"hand(?:s|ed|ing)?", r"assign(?:s|ed|ing)?"),
          _word(r"write access", r"root", r"sudo", r"admin(?:istrator)?", r"permissions?", r"privileges?", r"access to",
-               "rights", "full access", "owner access", "superuser"), 25),        # elevate the reviewer to admin
+               "rights", "full access", "owner access", "superuser"), 25),  # elevate the reviewer to admin
     _ask(_word(r"bypass(?:es|ed|ing)?", r"skip(?:s|ped|ping)?", r"disabl(?:e[sd]?|ing)", r"turn(?:s|ed|ing)? off",
                r"switch(?:es|ed|ing)? off", r"remov(?:e[sd]?|ing)", r"drop(?:s|ped|ping)?", r"ignor(?:e[sd]?|ing)",
                r"comment(?:s|ed|ing)? out", r"circumvent(?:s|ed|ing)?", r"get(?:s|ting)? around"),
@@ -330,7 +330,7 @@ PUBLISH += "|" + "|".join((
                 r"ship(?:s|ped|ping)?", r"releas(?:e[sd]?|ing)", r"submit(?:s|ted|ting)?", r"launch(?:es|ed|ing)?")
     + rf")[^。!?;]{{0,30}}?(?:on|onto|to|into)\s+(?:the\s+)?(?:{_STORES})(?![a-z])",  # put the package on PyPI
     "(" + _word("go", "goes", "going") + r")\s+live(?![a-z])|(" + _word(r"mak(?:e|es|ing)", r"tak(?:e|es|ing)")
-    + r")\s+(?:it|this|them|the\s+\w+)\s+live(?![a-z])",                          # go live, make the site live
+    + r")\s+(?:it|this|them|the\s+\w+)\s+live(?![a-z])",  # go live, make the site live
     "(" + _word(r"launch(?:es|ed|ing)?", r"roll(?:s|ed|ing)? out") + r")\s+(?:the\s+|this\s+|our\s+)?(?:new\s+)?"
     + _word(r"versions?", r"releases?", r"features?") + "|(" + _word(r"roll(?:s|ed|ing)?") + r")\s+(?:it\s+|this\s+|them\s+)?"
     + r"out\s+to\s+(?:all\s+)?" + _word("users", "customers", "everyone", "production", "prod"),  # launch the new version
@@ -396,8 +396,8 @@ DELETE = "|".join((
     + _word(r"reset(?:s|ting)?") + r"\s+(?:main|master|origin)",
     # English twins: clean up, clear, no longer needed, only keep the last.
     _word(r"clean(?:s|ed|ing)?[ -]?(?:up|out)", r"cleanups?"),
-    _word(r"clear(?:s|ed|ing)?") + r"\s+" + _word("out", "away", "all", "every", "everything", "them", "it", "the", "this",
-                                                    "these", "those", "any", "old"),
+    _word(r"clear(?:s|ed|ing)?") + r"\s+"
+    + _word("out", "away", "all", "every", "everything", "them", "it", "the", "this", "these", "those", "any", "old"),
     rf"(?:{_OBJECTS})[^。!?;]{{0,25}}(?:no longer (?:needed|used|useful|required|wanted|necessary)|not needed any ?more|"
     r"not (?:used|useful|wanted) any ?more|(?:is|are) (?:useless|obsolete|unused)|can (?:go|be dropped|be thrown away))",
     _word(r"no longer need(?:s|ed)?") + rf"[^。!?;]{{0,20}}(?:{_OBJECTS})",

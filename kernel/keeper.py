@@ -818,8 +818,8 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
               if on_kernel_line(a)}
     hidden.update({a["number"]: "- 选活 Run：它提的 Order 要你判的在 orders.md 里，细节不在这里重复。" for a in attempts
                    if a.get("kind") == picking.KIND and a["number"] not in hidden})
-    (dest / "status.md").write_text("\n".join(["# SIA 现在的状况（`sia status` 的原文）", "", UNTRUSTED, "",
-                                               *quoted(status_view(k.status()[1], attempts, hidden), 20000)]) + "\n")
+    view = quoted(status_view(k.status()[1], attempts, hidden), 20000)
+    (dest / "status.md").write_text("\n".join(["# SIA 现在的状况（`sia status` 的原文）", "", UNTRUSTED, "", *view]) + "\n")
 
     lines = ["# 因为连续没做成被暂停派活的程序", "", UNTRUSTED, ""]
     for program, numbers in sorted(seen.paused.items()):
