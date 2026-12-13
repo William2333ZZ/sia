@@ -18,23 +18,34 @@ TEMPLATE = SIA_NOTE["template"]
 _HEAD = re.compile(r"^#{1,6}\s*(\S.*?)\s*$")
 # “改了什么”标题的唯一规则：parse 和 commands._one_line 共用。
 # 认“改了什么”“改了什么（…）”“改了什么？”“改了什么：xxx”等；group(1) 是标题行里“：”后的正文。
-WHAT_HEADING = re.compile(r"^改了什么\s*(?:（[^）]*）|\([^)]*\))?\s*(?:[？?]|[：:]\s*(.*))?$")
+# #828：英文写法“What changed”同样认（大小写不分）；group(1) 仍是标题行里“：”后的正文。
+WHAT_HEADING = re.compile(r"^(?:改了什么|What changed)\s*(?:（[^）]*）|\([^)]*\))?\s*(?:[？?]|[：:]\s*(.*))?$", re.I)
+WHAT = "改了什么"
 
 
-def parse(text, sections=SECTIONS):
-    """按小节标题切开，返回 {小节名: 正文}（只认固定小节；默认是 SIA 变更说明的四节）。"""
+def _names(sections, aliases) -> dict:
+    """标题写法 -> 小节名：小节名本身、它的别名（#828：改成英文后仍认原来的中文节名），英文不分大小写。"""
+    known = {s.casefold(): s for s in sections}
+    known.update({a.casefold(): s for a, s in (aliases or {}).items() if s in sections})
+    return known
+
+
+def parse(text, sections=SECTIONS, aliases=None):
+    """按小节标题切开，返回 {小节名: 正文}（只认固定小节；默认是 SIA 变更说明的四节）。
+    aliases：别的标题写法 -> 小节名；用别名写的标题按它对应的小节算。"""
     out, cur = {}, None
+    known = _names(sections, aliases)
     for line in str(text).splitlines():
         m = _HEAD.match(line)
         if m:
             title, rest = m.group(1), ""
-            w = WHAT_HEADING.match(title) if "改了什么" in sections else None
+            w = WHAT_HEADING.match(title) if WHAT.casefold() in known else None
             if w:
-                title, rest = "改了什么", (w.group(1) or "").strip()
+                title, rest = WHAT, (w.group(1) or "").strip()
             name, _, tail = re.split(r"([:：])", title, maxsplit=1) if re.search(r"[:：]", title) else (title, "", "")
-            if title not in sections and name.strip() in sections:
+            if title.casefold() not in known and name.strip().casefold() in known:
                 title, rest = name.strip(), tail.strip()
-            cur = title if title in sections else None
+            cur = known.get(title.casefold())
             if cur:
                 out.setdefault(cur, [])
                 if rest:
@@ -49,7 +60,15 @@ def problems(text, note=None):
     """返回收尾材料不合格的原因列表；空列表表示合格。note 是对象说明里的 note（默认 SIA 的变更说明）。"""
     note = note or SIA_NOTE
     sections, num = tuple(note["sections"]), note["number_section"]
-    found = parse(text, sections)
+    found = parse(text, sections, note.get("aliases"))
+    if note.get("lang") == "en":  # #828：英文的说明，原因也用英文说
+        bad = [f'section "{s}" is missing' for s in sections if s not in found]
+        bad += [f'section "{s}" is empty' for s in sections if s in found and not found[s]]
+        if num and found.get(num) and not re.match(r"\s*\d+", found[num]):
+            bad.append(f'"{num}" must start with a number')
+        if note["forbid_cost"] and _COST.search(str(text)):
+            bad.append(f"the {note['label']} must not say what anything cost")
+        return bad
     bad = [f"缺少“{s}”一节" for s in sections if s not in found]
     bad += [f"“{s}”一节是空的" for s in sections if s in found and not found[s]]
     if num and num in found and found[num] and not re.match(r"\s*\d+", found[num]):

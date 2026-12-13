@@ -20,7 +20,12 @@ SIA_NOTE = ("## 改了什么\n改了一处。\n\n## 跑了什么\npython3 -m uni
 GOOD_NOTE = "## 做了什么\n做了一个登录页。\n\n## 怎么试\n运行 npm start，打开 http://localhost:3000。\n\n## 没做什么\n无：都做了。\n"
 
 
-def decide(*history, project=PROJECT, item=None):
+# #828：普通单（项目的也算）改用 sia/kickoff.py 的英文短说明，检查在 test_kickoff.py；对象说明里的话只发给带
+# kernel-line 标签的单，所以这里默认用这样一张单（项目 Run 里它不附 kernel-line 的测试规矩，#611）。
+KL = {"number": 497, "title": "t", "body": "b", "labels": ["kernel-line"]}
+
+
+def decide(*history, project=PROJECT, item=KL):
     msg = {"mode": "work", "request": "做一个登录页", "item": item, "history": list(history)}
     if project is not None:
         msg["project"] = project

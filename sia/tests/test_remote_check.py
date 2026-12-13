@@ -99,7 +99,8 @@ class Prompt(unittest.TestCase):
 
     def test_lines_add_a_section(self):
         for proj in (False, True):
-            p = decide(item=item(self.BODY), project=proj)["next"]["prompt"]
+            # #828：这一段长说明只发给带 kernel-line 标签的单；普通单的那一行在 test_kickoff.py 查
+            p = decide(item={**item(self.BODY), "labels": ["kernel-line"]}, project=proj)["next"]["prompt"]
             self.assertIn("mac-full", p)
             self.assertIn("linux-smoke", p)
             section = p.split("远程检查：这张任务单")[1].split("要做的工作")[0]

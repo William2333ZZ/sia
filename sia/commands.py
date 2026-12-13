@@ -116,7 +116,7 @@ def _newest_first(versions):
 
 
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$")
-_WHAT = re.compile(r"^改了什么\s*(?:[：:]\s*(.*))?$")
+_WHAT = re.compile(r"^(?:改了什么|What changed)\s*(?:[：:]\s*(.*))?$", re.I)  # #828：英文的变更说明同样认
 _WHAT_HEADING = change_note.WHAT_HEADING  # 标题规则只在 change_note 写一处
 
 

@@ -281,10 +281,8 @@ class KernelLineBugfixStep5(unittest.TestCase):
     def test_plain_bugfix_item_is_unchanged(self):
         self.assertEqual(workflow.BUGFIX_IMPLEMENTER_RULE.count("\n" + self.OLD_STEP5 + "\n"), 1)
         for labels in (["bug"], [{"name": "bug"}]):
-            p = implementer_prompt(item(labels))
-            self.assertIn("\n" + self.OLD_STEP5 + "\n", p)
-            self.assertIn(workflow.BUGFIX_IMPLEMENTER_RULE, p)
-            self.assertNotIn("不另跑相关测试", p)
+            # #828：不带 kernel-line 的修毛病单改用英文短说明，长说明的这一段只由 _role_brief 给出
+            self.assertNotIn("不另跑相关测试", implementer_prompt(item(labels)))
             self.assertEqual(workflow._role_brief(workflow.IMPLEMENTER, item(labels)),
                              workflow.ROLE_BRIEF[workflow.IMPLEMENTER] + "\n" + workflow.BUGFIX_IMPLEMENTER_RULE)
 
