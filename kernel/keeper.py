@@ -375,12 +375,13 @@ def _is_order(item: dict) -> bool:
 
 
 def _adapter_name(cfg) -> str | None:
-    """看护 Agent 用哪个程序：内核配置的智能体里属于 Claude 那一家的第一个（测试里是假 Claude）。"""
+    """The program the keeper runs on: the first in the Kernel config whose command line limits an instance to a list of
+    tools (supply.Program.limits_tools); in tests, the fake Claude."""
     try:
         team = agents.from_config(cfg.agent)
     except ConfigError:
         return None
-    return next((n for n in team.adapters if supply.program(n).family == "claude-code"), None)
+    return next((n for n in team.adapters if supply.program(n).limits_tools), None)
 
 
 # ====================================================================== 派活循环里的那一头
@@ -654,7 +655,8 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     team = agents.from_config(cfg.agent)
     name = _adapter_name(cfg)
     if name is None:
-        return "failed", "内核配置的智能体里没有 Claude 这一家，看护 Agent 起不来", {}
+        families = "、".join(sorted({p.family_plain for p in supply.PROGRAMS.values() if p.limits_tools}))
+        return "failed", f"内核配置的智能体里没有 {families} 这一家，看护 Agent 起不来", {}
     adapter = team.adapters[name]
     busy = [x for x in given.get("busy") or [] if isinstance(x, str)]
     facts = _facts(k, busy)

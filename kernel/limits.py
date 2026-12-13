@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from kernel import supply
+
 REQUIRED = {
     "per_attempt_usd": ("每次尝试的花费上限", "美元，例如 5"),
     "per_attempt_minutes": ("每次尝试的时长上限", "分钟，例如 60"),
@@ -69,9 +71,11 @@ def _positive(value) -> Decimal | None:
 
 
 def agent_of(raw: dict):
-    """内核配置里的智能体设置；OpenCode 的那一节（写在最外层）一起带上，kernel/agents.py 要用。"""
+    """The Kernel config's agent settings, with the programs' own sections from the top level of the config
+    (supply.SETTINGS: OpenCode's) for kernel/agents.py."""
     agent = raw.get("agent")
-    return {**agent, "opencode": raw["opencode"]} if isinstance(agent, dict) and "opencode" in raw else agent
+    sections = {s: raw[s] for s in supply.SETTINGS if s in raw}
+    return {**agent, **sections} if isinstance(agent, dict) and sections else agent
 
 
 def load(path: Path) -> KernelConfig:

@@ -234,7 +234,7 @@ def names_attempts_directory(path: Path) -> list[int]:
 PEERS = "peers"
 LAYERS = {
     # 0: files, records, the checked config, and code that needs no Kernel handle
-    "filelock": (0, ()), "records": (0, ("filelock", "supply")), "limits": (0, ()),
+    "filelock": (0, ()), "records": (0, ("filelock", "supply")), "limits": (0, ("supply",)),
     "supply": (0, ()),  # not in the table: the agent programs and the supplier each belongs to
     "boundaries": (0, (PEERS,)), "survivors": (0, (PEERS,)), "zone_copy": (0, (PEERS,)), "merge": (0, (PEERS,)),
     "ownership": (0, (PEERS,)), "versions": (0, (PEERS,)), "plan_usage": (0, (PEERS,)),
@@ -414,9 +414,9 @@ SUPPLIER_MODULES = {
 # Lines that still name a supplier outside SUPPLIER_MODULES, by file. Move each behind kernel/supply.py or into a
 # supplier module, then lower the count; it only shrinks.
 SUPPLIER_LEAKS = {
-    "kernel/cli.py": 4, "kernel/config.py": 6, "kernel/core_review.py": 3, "kernel/gates.py": 1,
-    "kernel/keeper.py": 2, "kernel/kernel_flow.py": 2, "kernel/kernel_line.py": 3, "kernel/limits.py": 1,
-    "kernel/own_commands.py": 2, "kernel/ownership.py": 4, "kernel/project_flow.py": 2, "kernel/query.py": 2,
+    "kernel/cli.py": 4, "kernel/config.py": 5, "kernel/core_review.py": 3, "kernel/gates.py": 1,
+    "kernel/kernel_flow.py": 2, "kernel/kernel_line.py": 3,
+    "kernel/own_commands.py": 2, "kernel/ownership.py": 4, "kernel/project_flow.py": 1, "kernel/query.py": 2,
     "kernel/records.py": 3, "kernel/step.py": 1, "kernel/supervisor.py": 4,
 }
 

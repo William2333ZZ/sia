@@ -107,14 +107,14 @@ class Config:
         if launcher.SYSTEM == "linux":
             launcher.require_bwrap()
             k.sandbox_read  # 写得不对在开工前就说
-            other = sorted(p for p in team.programs if p not in launcher.LINUX_PROGRAMS)
+            other = sorted(p for p in team.programs if not supply.program(p).linux)
             if other:
                 raise limits.ConfigError("SIA 没有启动：在 Linux 上还不能用 "
                                          + "、".join(supply.program(p).plain for p in other) + " 这样的程序。")
         if "opencode" in team.programs:
             if why := agents.opencode_problem(team.adapters["opencode"].settings, k.sandbox_read, k.home):
                 raise limits.ConfigError(f"SIA 没有启动：{why}。")
-        if team.programs & {"claude-code", "codex", "opencode"}:
+        if any(not supply.program(p).fake for p in team.programs):
             launcher.verify_plugin_copies()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         if "codex" in team.programs and not agents.codex_logged_in(k.codex_login_dir):
             raise limits.ConfigError(
