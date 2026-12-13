@@ -163,6 +163,8 @@ def _programs(k, raw: dict | None) -> list[Check]:
     out, missing = [], 0
     for name in (p for p in programs if not supply.program(p).fake):
         installed = _tool(name, True, agents.install_fix(name))
+        if installed.ok and (unready := agents.not_installed(name)):  # found, but not in a form the sandbox runs
+            installed = Check(False, unready.why, unready.fix)
         out.append(installed)
         missing += not installed.ok
         if not installed.ok or raw is None:

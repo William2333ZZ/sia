@@ -34,6 +34,14 @@ class Case(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def kernel(self, program: str) -> Kernel:
+        (self.d / "sia" / "kernel").mkdir(parents=True)
+        (self.d / "sia" / "kernel" / "config.json").write_text(json.dumps({
+            "limits": {"per_attempt_usd": 5, "per_attempt_minutes": 60}, "network": {"proxy": None},
+            "agent": {"slots": [{"implementer": program, "reviewer": program}]},
+            "tools": {program: str(self.d / "gone")}}))
+        return Kernel(self.d / "sia")
+
     def program(self, rel: str) -> Path:
         f = self.d / rel
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -106,14 +114,6 @@ class Finding(Case):
 
 
 class NotInstalledIsNotALoginFailure(Case):
-    def kernel(self, program: str) -> Kernel:
-        (self.d / "sia" / "kernel").mkdir(parents=True)
-        (self.d / "sia" / "kernel" / "config.json").write_text(json.dumps({
-            "limits": {"per_attempt_usd": 5, "per_attempt_minutes": 60}, "network": {"proxy": None},
-            "agent": {"slots": [{"implementer": program, "reviewer": program}]},
-            "tools": {program: str(self.d / "gone")}}))
-        return Kernel(self.d / "sia")
-
     def test_every_real_program_says_it_is_not_installed(self):
         for program, plain in (("claude-code", "Claude Code"), ("codex", "Codex")):
             with self.subTest(program=program):
@@ -140,6 +140,60 @@ class NotInstalledIsNotALoginFailure(Case):
         with self.assertRaises(limits.ConfigError) as e:
             k.config.startable(k)
         self.assertIn(f"Claude Code is not installed (looked in {self.d / 'gone'})", str(e.exception))
+
+
+class AnInstallTheSandboxCannotRead(Case):
+    """A program found in a place the sandbox hides runs there only as one native file (its read rule names that file
+    alone). A script there, such as Claude Code installed by npm into the home folder, is reported as such, with the
+    fix, never as a login failure; the sandbox is not widened for it."""
+
+    def npm_install(self) -> Path:
+        script = self.program("person/.npm-global/lib/node_modules/@anthropic-ai/claude-code/cli.js")
+        script.write_text("#!/usr/bin/env node\n")
+        (self.d / "nowhere").mkdir()
+        (self.d / "nowhere" / "claude").symlink_to(script)
+        return script
+
+    def test_a_script_in_the_home_folder_is_named_with_the_native_build_as_the_fix(self):
+        script = self.npm_install()
+        unready = agents.not_installed("claude-code")
+        self.assertEqual(unready.why, f"Claude Code is installed where the sandbox cannot read it "
+                                      f"({self.d / 'nowhere' / 'claude'}, which runs {script}: a script whose "
+                                      f"interpreter and files are in a folder the sandbox hides)")
+        self.assertTrue(unready.fix.startswith("Install the native build (curl -fsSL https://claude.ai/install.sh | "
+                                               "bash); the Kernel looks there first."), unready.fix)
+        with mock.patch.object(login_check, "_check_claude") as live:
+            text = login_check.check(None, "claude-code")
+        live.assert_not_called()
+        self.assertTrue(text.startswith("Claude Code is installed where the sandbox cannot read it"), text)
+        self.assertEqual(launcher.program_files(), [str(script)])  # no wider rule than before: the file alone
+
+    def test_the_native_build_there_is_fine(self):
+        self.npm_install()
+        native = self.program("person/.local/bin/claude")
+        native.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(60))  # a Mach-O header: what the native installer puts there
+        self.assertEqual(launcher.find("claude-code").path, str(native))
+        self.assertIsNone(agents.not_installed("claude-code"))
+
+    def test_a_script_in_a_place_the_sandbox_reads_is_fine(self):
+        self.npm_install()
+        with mock.patch.object(launcher, "hidden", lambda path: False):
+            self.assertIsNone(agents.not_installed("claude-code"))
+
+    def test_doctor_says_it_instead_of_a_login_failure(self):
+        from kernel import doctor
+        self.npm_install()
+        k = self.kernel("claude-code")
+        raw = json.loads(k.config.real.read_text())
+        del raw["tools"]
+        k.config.real.write_text(json.dumps(raw))
+        with mock.patch.object(login_check, "_check_claude") as live:
+            checks = doctor._programs(k, raw)
+        live.assert_not_called()
+        self.assertFalse(checks[0].ok)
+        self.assertEqual([c.ok for c in checks[1:]], [False])
+        self.assertTrue(checks[1].says.startswith("Claude Code is installed where the sandbox cannot read it"))
+        self.assertIn("Install the native build", checks[1].fix)
 
 
 class TheSandboxGetsExactlyTheFileFound(Case):

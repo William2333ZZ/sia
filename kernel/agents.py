@@ -632,12 +632,19 @@ def install_fix(program: str) -> str:
 
 
 def not_installed(program: str) -> Unready | None:
-    """None when the program is on this machine (launcher.find); else that it is not installed, where the Kernel
-    looked, and how to tell it where it is."""
+    """None when the program is on this machine (launcher.find) in a form an instance can run; else that it is not
+    installed, where the Kernel looked and how to tell it where it is, or that the sandbox cannot read the install
+    found (launcher.unreadable_in_sandbox) and to install the native build."""
     found = launcher.find(program)
-    if found.path:
-        return None
-    return Unready(found.missing(), install_fix(program) + " `sia doctor` checks this machine.")
+    if not found.path:
+        return Unready(found.missing(), install_fix(program) + " `sia doctor` checks this machine.")
+    if why := launcher.unreadable_in_sandbox(found):
+        how = supply.program(program).install
+        return Unready(why, (f"Install the native build ({how}); the Kernel looks there first. " if how else
+                             "Install it as one native program, or outside your home folder and the temp folders, "
+                             "and name its file in the Kernel config: "
+                             f'"tools": {{"{program}": "/absolute/path"}}. ') + "`sia doctor` checks this machine.")
+    return None
 
 
 class ClaudeCodeAdapter:

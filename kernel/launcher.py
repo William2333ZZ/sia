@@ -272,6 +272,28 @@ def hidden(path: str) -> bool:
     return any(_covers(Path(root), Path(path)) for root in READ_DENY_ROOTS)
 
 
+# The first bytes of a native executable: Mach-O (64- and 32-bit, either byte order), universal Mach-O, ELF.
+_NATIVE = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe",
+           b"\x7fELF")
+
+
+def unreadable_in_sandbox(found: Found) -> str:
+    """Why an instance cannot run the program find found, or "" when it can. A file in a place the sandbox hides gets
+    a read rule for itself alone (program_files): enough for one native executable, such as Claude Code's native
+    build, and not for a script, whose interpreter and package lie beside it where the sandbox hides them (an npm
+    install in the home folder). The sandbox is not widened for it."""
+    real = found.real
+    if not real or not hidden(real):
+        return ""
+    try:
+        with open(real, "rb") as f:
+            native = f.read(4) in _NATIVE
+    except OSError:
+        native = False
+    return "" if native else (f"{found.plain} is installed where the sandbox cannot read it ({found.path}, which "
+                              f"runs {real}: a script whose interpreter and files are in a folder the sandbox hides)")
+
+
 def program_files() -> list[str]:
     """The files the read rule PROGRAM_FILES opens: each agent program and gh that is installed in a place the sandbox
     hides (Claude Code's native installer puts its file in the home folder), and nothing else."""
