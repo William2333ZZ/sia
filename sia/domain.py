@@ -1,7 +1,7 @@
-"""领域：种子里只有一个领域，"改进 SIA 自身"。
+"""Domain: the seed has one domain, "improve SIA itself".
 
-领域与编排方案之间只留这一道很薄的边界：编排方案只通过 brief() 了解"这类工作要交付
-什么"。不做插件框架。接入第二个领域时，这道边界预期会改。
+The domain and the Workflow keep only this thin boundary: the Workflow learns "what this kind of work must deliver"
+only through brief(). No plugin framework. When a second domain joins, this boundary is expected to change.
 """
 
 NAME = "改进 SIA 自身"

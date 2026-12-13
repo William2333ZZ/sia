@@ -1,7 +1,7 @@
-"""编排方案的入口：由内核在沙箱里运行（任务单 #12 的协议，#14 扩充）。
+"""The Workflow's entry: the Kernel runs it in the sandbox (the protocol of Order #12, extended in #14).
 
-从标准输入读内核给的 {"mode", "request", "item", "history"}，向标准输出写一行下一步：
-{"next": {...}}、{"kernel": {...}} 或 {"done": {...}}。怎么决定见 sia/workflow.py。
+It reads {"mode", "request", "item", "history"} from the Kernel on standard input and writes one line with the next
+step to standard output: {"next": {...}}, {"kernel": {...}} or {"done": {...}}. sia/workflow.py decides how.
 """
 
 import json

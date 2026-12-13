@@ -1,7 +1,9 @@
-"""编排方案的检查：给定内核的输入，编排方案给出的下一步（sia/workflow.py）。
+"""Checks of the Workflow: given the Kernel's input, the next step the Workflow gives (sia/workflow.py).
 
-只调用 decide 这个纯函数，不依赖内核、不联网、不花钱。内核替换版本之前会在沙箱里运行这里的全部检查
-（命令见 CODING_STANDARDS.md）；经内核跑完整流程的集成测试在内核那边（tests/test_orchestration.py）。
+They call only the pure function decide, with no Kernel, no network and no cost. The Kernel runs all these checks in
+the sandbox before it swaps a version
+(CODING_STANDARDS.md has the command); the integration tests that run the whole flow through the Kernel are on the
+Kernel's side (tests/test_orchestration.py).
 """
 
 import json
@@ -23,7 +25,7 @@ def kernel(op, ok=True, data=None, output=""):
     return {"step": op, "kernel": op, "ok": ok, "data": data or {}, "output": output}
 
 
-def decide(*history, item=None, request="加一条命令"):
+def decide(*history, item=None, request="add a command"):
     return workflow.decide({"mode": "work", "request": request, "item": item, "history": list(history)})
 
 
@@ -34,19 +36,19 @@ class FirstStep(unittest.TestCase):
     def test_starts_with_the_implementer_and_hands_over_the_work(self):
         nxt = decide()["next"]
         self.assertEqual(nxt["role"], IMPL)
-        self.assertIn("加一条命令", nxt["prompt"])
+        self.assertIn("add a command", nxt["prompt"])
         self.assertFalse(nxt["continue"])
 
     def test_a_locked_work_item_is_handed_over_verbatim(self):
-        item = {"number": 7, "title": "版本清单", "body": "验收：列出所有版本"}
-        self.assertIn("验收：列出所有版本", decide(item=item)["next"]["prompt"])
+        item = {"number": 7, "title": "version list", "body": "Acceptance: list all versions"}
+        self.assertIn("Acceptance: list all versions", decide(item=item)["next"]["prompt"])
 
 
 class Skills(unittest.TestCase):
     def test_skill_request_becomes_a_slash_command_in_the_same_session(self):
-        nxt = decide(call(IMPL, {"skill": "tdd", "args": "先写测试"}))["next"]
+        nxt = decide(call(IMPL, {"skill": "tdd", "args": "write the test first"}))["next"]
         self.assertEqual((nxt["role"], nxt["prompt"], nxt["continue"]),
-                         (IMPL, "/mattpocock-skills:tdd 先写测试", True))
+                         (IMPL, "/mattpocock-skills:tdd write the test first", True))
 
     def test_skill_of_the_other_side_is_not_started(self):
         nxt = decide(call(IMPL, {"skill": "code-review"}))["next"]
@@ -73,27 +75,27 @@ class Review(unittest.TestCase):
         self.assertIn("static gate refuses", nxt["prompt"])
 
     def test_reviewer_never_sees_the_implementers_words_or_the_round(self):
-        secret = "我的自我说明：这样写最稳妥"
+        secret = "my own note: this is the safest way"
         first = decide(call(IMPL, {"handoff": "review"}, output=secret), kernel("review_copy"))
         later = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"),
-                       call(REV, {"verdict": "fail", "report": "漏了边界"}, step="review"),
+                       call(REV, {"verdict": "fail", "report": "missed an edge"}, step="review"),
                        call(IMPL, {"handoff": "review"}, step="fix", output=secret), kernel("review_copy"))
         self.assertNotIn(secret, first["next"]["prompt"])
         self.assertEqual(first["next"]["prompt"], later["next"]["prompt"])
 
     def test_failed_review_goes_back_to_the_implementer_with_the_report(self):
-        nxt = decide(call(REV, {"verdict": "fail", "report": "漏了边界"}, step="review"))["next"]
+        nxt = decide(call(REV, {"verdict": "fail", "report": "missed an edge"}, step="review"))["next"]
         self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "fix"))
-        self.assertIn("漏了边界", nxt["prompt"])
+        self.assertIn("missed an edge", nxt["prompt"])
 
     def test_too_many_failed_reviews_end_in_failure_wrapup(self):
-        fails = [call(REV, {"verdict": "fail", "report": "不行"}, step="review")
+        fails = [call(REV, {"verdict": "fail", "report": "no good"}, step="review")
                  for _ in range(workflow.MAX_RETURNS + 1)]
         nxt = decide(*fails)["next"]
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "wrapup:fail"))
 
     def test_pass_then_done_then_reviewer_wraps_up_successfully(self):
-        h = [call(REV, {"verdict": "pass"}, step="review"), call(IMPL, {"done": "做完了"})]
+        h = [call(REV, {"verdict": "pass"}, step="review"), call(IMPL, {"done": "done"})]
         nxt = decide(*h)["next"]
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "wrapup:ok"))
         done = decide(*h, call(REV, {"done": True}, step="wrapup:ok"))["done"]
@@ -102,10 +104,10 @@ class Review(unittest.TestCase):
 
 class Ending(unittest.TestCase):
     def test_done_without_any_review_ends_directly(self):
-        self.assertEqual(decide(call(IMPL, {"done": "没什么要改的"}))["done"]["ok"], True)
+        self.assertEqual(decide(call(IMPL, {"done": "nothing to change"}))["done"]["ok"], True)
 
     def test_a_failed_call_ends_the_item_as_failed(self):
-        self.assertFalse(decide(call(IMPL, ok=False, output="报错了"))["done"]["ok"])
+        self.assertFalse(decide(call(IMPL, ok=False, output="it failed"))["done"]["ok"])
 
     def test_idle_implementer_is_stopped_after_max_idle_turns(self):
         idle = [call(IMPL) for _ in range(workflow.MAX_IDLE_TURNS)]
@@ -113,14 +115,14 @@ class Ending(unittest.TestCase):
         self.assertIn("next", decide(*idle[:-1]))
 
     def test_question_turns_do_not_count(self):
-        asked = {**call(IMPL), "question": "要中文还是英文？"}
+        asked = {**call(IMPL), "question": "Chinese or English?"}
         self.assertEqual(decide(asked)["next"]["role"], IMPL)
         self.assertFalse(decide(asked)["next"]["continue"])
 
 
 class Entry(unittest.TestCase):
     def test_kernel_can_run_the_entry_and_read_one_json_line(self):
-        msg = json.dumps({"mode": "work", "request": "加一条命令", "item": None, "history": []})
+        msg = json.dumps({"mode": "work", "request": "add a command", "item": None, "history": []})
         out = subprocess.run([sys.executable, "-I", "-c",
                               "import runpy, sys; sys.path.insert(0, sys.argv[1]); "
                               "runpy.run_module('sia.orchestrate', run_name='__main__')", str(TOP)],
