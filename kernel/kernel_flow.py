@@ -403,14 +403,15 @@ def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
                "--start-within", str(REVIEW_START_WITHIN))
     box = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kbox-", dir=Path(a["workspace"]).parent))
     try:
-        rows, new, why, kind, again = [], [], "", "finished", []
+        rows, new, why, kind, again, unread = [], [], "", "finished", [], []
         if todo:
             rows, why, kind = _side(k, a, box, "old", base, todo, "review-tests", REVIEW_SIDE_SECONDS, time_left, options)
         if todo and rows is not None:
             old.update({r["id"]: r["status"] for r in rows})
             filelock.replace_text(saved, json.dumps({"base": base_id, "ran": sorted({*ran, *todo}), "rows": old}))
         if rows is not None:
-            again = _new_side(names, old) + _fresh(copy, changed, old)
+            fresh, unread = _fresh(copy, changed, old)
+            again = _new_side(names, old) + fresh
         if again:
             new, why, kind = _side(k, a, box, "new", copy, again, "review-tests", REVIEW_SIDE_SECONDS, time_left, options)
     finally:
@@ -422,7 +423,7 @@ def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
         # stopped or out of time: nothing from a run cut short reaches the reviewer after a resume
         return NOT_RUN.format(why=why) if kind == "finished" and why != LEFT_BEHIND else ""
     return _note(k, a, names, len(todo), {i: s for i, s in old.items() if any(_under(i, n) for n in names)},
-                 {r["id"]: r["status"] for r in new}, again, changed)
+                 {r["id"]: r["status"] for r in new}, again, changed, unread)
 
 
 def _under(test: str, name: str) -> bool:
@@ -462,38 +463,45 @@ def _new_side(names: list[str], rows: dict[str, str]) -> list[str]:
             + [n for n in names if not any(_under(i, n) for i in rows)])
 
 
-def _fresh(copy: Path, changed: list[str], rows: dict[str, str]) -> list[str]:
+def _fresh(copy: Path, changed: list[str], rows: dict[str, str]) -> tuple[list[str], list[str]]:
     """The tests a changed test file has on the review copy and the old Kernel does not: a new class whole, a new method
-    by itself. Read from the file, not run; a test a class only inherits is left to the checks after approval."""
-    out = []
+    by itself; and the changed files that did not read. Read from the file, not run; a test a class only inherits is
+    left to the checks after approval."""
+    out, unread = [], []
     for name in changed:
         if not any(_under(i, name) for i in rows):
             continue  # nothing of it on the old Kernel: the copy runs it whole (_new_side)
-        for cls, methods in kernel_line.test_methods(copy, name).items():
+        found = kernel_line.test_methods(copy, name)
+        if found is None:
+            unread.append(name)
+            continue
+        for cls, methods in found.items():
             if not any(_under(i, f"{name}.{cls}") for i in rows):
                 out += [f"{name}.{cls}"] if methods else []
             else:
                 out += [f"{name}.{cls}.{m}" for m in methods if f"{name}.{cls}.{m}" not in rows]
-    return [x for x in out if NAME.fullmatch(x)]
+    return [x for x in out if NAME.fullmatch(x)], unread
 
 
 def _note(k, a: dict, names: list[str], old_ran: int, old: dict[str, str], new: dict[str, str], asked: list[str],
-          changed: list[str]) -> str:
+          changed: list[str], unread: list[str] = ()) -> str:
     """The reviewer's note from the old Kernel's results (old) and the review copy's (new). asked: what the copy was
-    told to run; bin/test leaves out a name it cannot find, so what did not come back is reported, never dropped."""
+    told to run; bin/test leaves out a name it cannot find, so what did not come back is reported, never dropped.
+    unread: changed test files whose new tests could not be read, so not all of them ran."""
     late_ = kernel_checks.LATE
     late = sorted({*(i for i, s in new.items() if s == late_), *(i for i, s in old.items() if s == late_)})
     bad = [i for i, s in new.items() if s not in (*GOOD, late_)]
     broken = sorted(i for i in bad if old.get(i) in GOOD)
-    gone = sorted(i for i in asked if old.get(i) in GOOD and i not in new)  # deleted, renamed, or does not import
+    missing = [x for x in asked if not any(_under(i, x) for i in new)]
+    gone = sorted(i for i in missing if old.get(i) in GOOD)  # deleted, renamed, or does not import
+    lost = [x for x in missing if x not in old]  # new: a test file, a class or a method that did not run
     skipped = sorted(i for i, s in new.items() if s == "skip" and old.get(i) == "ok")
     fresh = [i for i in new if i not in old]
-    added = sorted([i for i in bad if i not in old]  # with the test files the change adds that ran nothing
-                   + [n for n in asked if n in names and not any(_under(i, n) for i in new)])
+    added = sorted([i for i in bad if i not in old] + lost)
     failing = sorted(i for i, s in old.items() if s not in (*GOOD, late_, UNFINISHED))
     unfinished = sorted(i for i, s in old.items() if s == UNFINISHED)
-    short = {*late, *unfinished, *gone, *(i for i, s in new.items() if s == UNFINISHED)}
-    cut = [f for f in changed if any(_under(i, f) for i in short)]
+    short = {*late, *unfinished, *gone, *lost, *(i for i, s in new.items() if s == UNFINISHED)}
+    cut = [f for f in changed if f in unread or any(_under(i, f) for i in short)]
     k.record.event("kernel_review_tests", a["id"], names=names, old_ran=old_ran, ran=len(new),
                    broken=[i for i in broken if NAME.fullmatch(i)], added=[i for i in added if NAME.fullmatch(i)],
                    gone=[i for i in gone if NAME.fullmatch(i)], skipped=[i for i in skipped if NAME.fullmatch(i)],

@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from kernel import kernel_flow, ops
+from kernel import kernel_flow, kernel_line, ops
 from tests.test_kernel_flow import ADDED, QUICK, Case
 from tests.test_kernel_flow_core import BROKEN, CORE
 from tests.test_kernel_switch import GIT
@@ -204,11 +206,34 @@ class Plan(unittest.TestCase):
     def test_a_changed_test_files_new_classes_and_methods_run_on_the_copy(self):
         repo, mod = Path(__file__).resolve().parents[1], "tests.test_kernel_review_tests"
         had = f"{mod}.Plan.test_a_name_whose_file_the_old_kernel_lacks_is_not_run_there"
-        fresh = kernel_flow._fresh(repo, [mod], {had: "ok"})
+        fresh, unread = kernel_flow._fresh(repo, [mod], {had: "ok"})
         self.assertIn(f"{mod}.LineOps", fresh)              # nothing of it on the old Kernel: whole
         self.assertIn(f"{mod}.Plan.test_a_changed_test_files_new_classes_and_methods_run_on_the_copy", fresh)
         self.assertNotIn(had, fresh)
         self.assertNotIn(f"{mod}.Review", fresh)            # no test method of its own
+        self.assertEqual(unread, [])
+
+    def test_a_changed_test_file_that_does_not_read_is_counted_as_not_fully_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tests").mkdir()
+            (Path(tmp) / "tests" / "test_x.py").write_text("class C(:\n")
+            self.assertIsNone(kernel_line.test_methods(Path(tmp), "tests.test_x"))
+            self.assertEqual(kernel_flow._fresh(Path(tmp), ["tests.test_x"], {"tests.test_x.C.test_a": "ok"}),
+                             ([], ["tests.test_x"]))
+        note = self.note(unread=["tests.test_x"])
+        self.assertIn("没有全跑到的（批准之后内核在沙箱外整个跑）：tests.test_x", note)
+
+    def note(self, new=None, asked=(), unread=()) -> str:
+        """The note for one changed test file tests.test_x whose C.test_a passed on the old Kernel."""
+        old = {"tests.test_x.C.test_a": "ok"}
+        return kernel_flow._note(mock.Mock(), {"id": "a-0001"}, ["tests.test_x"], 1, old, new or dict(old),
+                                 ["tests.test_x.C.test_a", *asked], ["tests.test_x"], list(unread))
+
+    def test_a_new_test_asked_for_that_did_not_come_back_is_named_and_its_file_counted(self):
+        note = self.note(asked=["tests.test_x.D", "tests.test_x.C.test_new"])
+        self.assertIn("候选新加的 0 项里，没通过或没跑到的：tests.test_x.C.test_new、tests.test_x.D", note)
+        self.assertIn("没有全跑到的（批准之后内核在沙箱外整个跑）：tests.test_x", note)
+        self.assertIn("基线上通过、候选上没跑到的（删了、改了名、或者候选上导入不了，和没通过一样要看）：没有", note)
 
 
 class LineOps(unittest.TestCase):

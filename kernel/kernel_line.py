@@ -434,13 +434,13 @@ def _only_on(text: str) -> str:
     return ""
 
 
-def test_methods(root: Path, name: str) -> dict[str, list[str]]:
+def test_methods(root: Path, name: str) -> dict[str, list[str]] | None:
     """The test methods a test file (tests.test_x) defines in its own top-level classes, read as pick_tests reads it
-    (no code run, no link followed): {class: [method, ...]}. Empty when it does not read."""
+    (no code run, no link followed): {class: [method, ...]}. None when it does not read."""
     try:
         tree = ast.parse(_test_text(root, name.replace(".", "/") + ".py"))
-    except (SyntaxError, ValueError, RecursionError):
-        return {}
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
     return {n.name: [f.name for f in n.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
                      and f.name.startswith("test")] for n in tree.body if isinstance(n, ast.ClassDef)}
 
