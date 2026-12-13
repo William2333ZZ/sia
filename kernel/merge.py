@@ -1,13 +1,13 @@
-"""候选版本换上之前的三方合并与"不盖掉别人的改动"核对（受保护的内核，ADR-0016；任务单 #25）。
+"""Three-way merge before a candidate is swapped in, and the check that it overwrites nobody's changes (protected Kernel, ADR-0016; Order #25).
 
-几次尝试同时进行时，一次尝试做完，运行版本可能已经被别的尝试换过了。这时内核把这次尝试的改动
-（出发时的版本 → 候选版本）合到新的运行版本上：
-- 一个文件只有一边改了，取改了的那边；两边改得一样，照样取。
-- 两边都改了同一个文本文件：按行合并（git merge-file）；改的地方不重叠就合得上。
-- 合不上的（改了同一处、一边删一边改、二进制文件两边都改）：文本文件里留下冲突标记，其余取新的
-  运行版本那边，交回这次尝试的动手方解决。
+With several Runs at once, when one Run is done another Run may have swapped the current version already. Then the
+Kernel merges this Run's changes (the version it started from -> the candidate) onto the new current version:
+- A file only one side changed: take the changed side. Both sides changed it the same way: take that.
+- Both sides changed the same text file: merge by line (git merge-file). Changes that do not overlap merge.
+- What does not merge (the same place changed, deleted on one side and changed on the other, a binary changed on both
+  sides): text files keep conflict marks, the rest take the new current version's side, and it is handed back to this Run's implementer to solve.
 
-只在内核自己新建的临时目录里对内核写的文件运行 git merge-file：不读全局配置，没有仓库，没有钩子。
+git merge-file runs only on files the Kernel wrote, in a temporary directory the Kernel made: no global config, no repository, no hooks.
 """
 
 from __future__ import annotations
@@ -22,13 +22,13 @@ from pathlib import Path
 
 from kernel import ownership
 
-OURS_LABEL = "这次尝试的改动"
-BASE_LABEL = "这次尝试出发时的版本"
-THEIRS_LABEL = "新的运行版本（别的尝试已经换上的改动）"
+OURS_LABEL = "this Run's changes"
+BASE_LABEL = "the version this Run started from"
+THEIRS_LABEL = "the new current version (changes other Runs swapped in)"
 
 
 def files(root: Path) -> dict[str, bytes]:
-    """root 下所有普通文件的内容（不算 ownership.NOISE）。"""
+    """The contents of every plain file under root (without ownership.NOISE)."""
     out = {}
     if not root.is_dir():
         return out
@@ -46,20 +46,20 @@ def changed(old: dict[str, bytes], new: dict[str, bytes]) -> set[str]:
 
 
 def merge_trees(base: Path, ours: Path, theirs: Path, dest: Path) -> list[str]:
-    """把 ours 相对 base 的改动合到 theirs 上，结果写成 dest（dest 必须还不存在）。
-    返回合不上的路径（空列表就是干净地合上了）。"""
+    """Merge ours' changes against base onto theirs, and write the result as dest (dest must not exist yet).
+    Return the paths that do not merge (an empty list means a clean merge)."""
     b, o, t = files(base), files(ours), files(theirs)
     shutil.copytree(theirs, dest, ignore=shutil.ignore_patterns(*ownership.NOISE))
     conflicts = []
     for rel in sorted(set(b) | set(o) | set(t)):
         bb, oo, tt = b.get(rel), o.get(rel), t.get(rel)
         if oo == tt or oo == bb:
-            continue  # 这次尝试没改它，或者两边改得一样：dest 里已经是对的
+            continue  # this Run did not change it, or both sides changed it the same way: dest is right already
         if tt == bb:
-            _put(dest / rel, oo)  # 只有这次尝试改了
+            _put(dest / rel, oo)  # only this Run changed it
             continue
         if bb is None or oo is None or tt is None or not all(_text(x) for x in (bb, oo, tt)):
-            conflicts.append(rel)  # 一边删一边改、两边各自新建、二进制：留新的运行版本那边
+            conflicts.append(rel)  # deleted on one side and changed on the other, new on both sides, binary: keep the new current version's side
             continue
         merged, clean = _merge_text(bb, oo, tt)
         _put(dest / rel, merged)
@@ -69,12 +69,12 @@ def merge_trees(base: Path, ours: Path, theirs: Path, dest: Path) -> list[str]:
 
 
 def lost_lines(first_base: Path, current: Path, original: Path, candidate: Path) -> dict[str, list[str]]:
-    """别的尝试在这次尝试出发之后换上的改动（first_base → current），在 candidate 里有没有被盖掉。
+    """Whether the changes other Runs swapped in after this Run started (first_base -> current) are overwritten in candidate.
 
-    original 是这次尝试最初交出的候选版本，用来认出它自己本来改了哪些文件：
-    - 它本来没碰的文件，candidate 里必须和 current 一模一样；
-    - 两边都改了的文件，别的尝试加进来的每一行都必须还在（删掉的文件必须还是删掉的）。
-    返回 {路径: 不见了的那些行的原文}（整个文件的情况用一句括号里的说明代替行）。"""
+    original is the candidate this Run first handed in, to tell which files it changed itself:
+    - a file it did not touch must be the same in candidate as in current;
+    - in a file both sides changed, every line another Run added must still be there (a deleted file must stay deleted).
+    Return {path: the text of the lines that are gone} (for a whole file, one note in brackets stands for the lines)."""
     b, c, o, cand = files(first_base), files(current), files(original), files(candidate)
     ours = changed(b, o)
     lost: dict[str, list[str]] = {}
@@ -169,6 +169,6 @@ def _merge_text(base: bytes, ours: bytes, theirs: bytes) -> tuple[bytes, bool]:
         r = subprocess.run(["git", "merge-file", "-p", "-L", OURS_LABEL, "-L", BASE_LABEL, "-L", THEIRS_LABEL,
                             *paths], cwd=d, env=env, capture_output=True)
     if r.returncode < 0 or r.returncode > 127:
-        raise OSError(f"git merge-file 出错：{r.stderr.decode(errors='replace')}")
+        raise OSError(f"git merge-file failed: {r.stderr.decode(errors='replace')}")
     return r.stdout, r.returncode == 0
 
