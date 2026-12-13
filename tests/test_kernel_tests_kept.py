@@ -349,6 +349,18 @@ class WhatTheApproverIsShown(Real):
         self.assertTrue(line.endswith(f", ... and {57 - kernel_line.SHOWN} more"), line)
 
 
+    def test_the_checks_tier_waits_for_a_person_who_may_still_approve(self):
+        home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kept-")))
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        d, fp = home / "kernel" / "state" / "kernel_line", "ab" * 32
+        evidence = {**{name: True for name in ka.REQUIRED_EVIDENCE}, "tests_kept": False}
+        verdict = ka.decide(d, "a-0001", fp, "checks", evidence)
+        self.assertEqual((verdict.approved, verdict.waiting), (False, True))
+        self.assertIn("tests_kept", verdict.note)
+        ka.submit(d, run="a-0001", fingerprint=fp, summary="**1 test removed:** ...", evidence=evidence)
+        ka.give_verdict(d, run="a-0001", fingerprint=fp[:12], verdict="approve", note="dropping it on purpose")
+        self.assertTrue(ka.decide(d, "a-0001", fp, "checks", evidence).approved)
+
 DEEP = "self.skipTest(" + "-" * 400 + "1)"  # nested deeper than Python's own recursion limit lets a copy of it be made
 
 
@@ -371,19 +383,6 @@ class FailsClosed(Shown):
         with mock.patch.object(kernel_line._Tests, "inventory", side_effect=MemoryError):
             c = kernel_line.compare_tests(self.base, self.candidate())
         self.assertEqual((c.kept, c.error), (False, "the tests of the running Kernel could not be listed: MemoryError"))
-
-
-    def test_the_checks_tier_waits_for_a_person_who_may_still_approve(self):
-        home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kept-")))
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        d, fp = home / "kernel" / "state" / "kernel_line", "ab" * 32
-        evidence = {**{name: True for name in ka.REQUIRED_EVIDENCE}, "tests_kept": False}
-        verdict = ka.decide(d, "a-0001", fp, "checks", evidence)
-        self.assertEqual((verdict.approved, verdict.waiting), (False, True))
-        self.assertIn("tests_kept", verdict.note)
-        ka.submit(d, run="a-0001", fingerprint=fp, summary="**1 test removed:** ...", evidence=evidence)
-        ka.give_verdict(d, run="a-0001", fingerprint=fp[:12], verdict="approve", note="dropping it on purpose")
-        self.assertTrue(ka.decide(d, "a-0001", fp, "checks", evidence).approved)
 
 
 class OnTheKernelLine(ScopeAllCase):
