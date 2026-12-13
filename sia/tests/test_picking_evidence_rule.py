@@ -1,5 +1,6 @@
 """#754：选活的规矩第 13 条——草稿里每条关于仓库现状的说法都带在运行版本里跑出来的命令和输出
-（做法取自 pstack 的 interrogate）。只做成 B7.3 的选活这一半，B7.3 仍是不满足。"""
+（做法取自 pstack 的 interrogate）。只做成 B7.3 的选活这一半。"""
+# #883: the keeper half is recorded since 2026-12-14 and B7.3 is met.
 
 import hashlib
 import unittest
@@ -112,18 +113,12 @@ class ChecklistAndGoalHonest(unittest.TestCase):
     def test_b73_now_says_which_half_is_done(self):
         line = [c[3] for c in acceptance.conditions() if c[0] == "B7.3"][0]
         now = line.rsplit("现在：", 1)[1]
-        # #814：答复原文换成决定方 2026-12-13 的那一段；批准 Agent 那一半由“决定方直接做”改成“有没有做成没有核对”
-        original = acceptance.BootstrapAcceptance.KEEPER_ANSWER_1
-        self.assertTrue(now.startswith("不满足（"))
-        self.assertTrue(now.endswith(original))
-        before, sep, _ = now.partition("决定方答复原文：")
+        # #883: both halves are recorded; the picking half is still this rule (#754, rule 13)
+        self.assertTrue(now.startswith("满足（"))
+        before, sep, _ = now.partition("Kernel record excerpt: ")
         self.assertTrue(sep)
-        for part in ("选活这一半已做", "#754", "第 13 条", "2026-12-12",
-                     "批准 Order 的 Agent 那一半在 Kernel", "有没有做成没有核对", "两半都做成才算满足"):
+        for part in ("The picking half", "#754", "rule 13", "2026-12-12", "The approving Agent (keeper)", "Both halves"):
             self.assertIn(part, before, part)
-        self.assertNotIn("由决定方直接做", before)
-        # 选活那句在括号里的中文概括之后
-        self.assertLess(before.index("决定方没有核对）"), before.index("选活这一半已做"))
 
     def test_goal_appendix_line_matches(self):
         text = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
@@ -135,9 +130,10 @@ class ChecklistAndGoalHonest(unittest.TestCase):
         self.assertNotIn("它们的提示还没有用", line)  # 旧说法：两个 Agent 的提示都没有用
         self.assertNotIn("选活 Run 的提示还没有用", line)
         self.assertNotIn("批准 Order 的 Agent 的提示还没有用", line)  # #814：决定方没有对着提示原文核对过
-        for part in ("选活 Run 的规矩已写进", "第 13 条", "批准 Order 的 Agent 的提示有没有照 pstack 的做法办，决定方没有核对",
-                     "仍是不满足"):
+        for part in ("`docs/agents/picking-work.md` 第 13 条", "#754", "kickoff starts with the pstack `worker.md` line",
+                     "B7.3 is met"):
             self.assertIn(part, line, part)
+        self.assertNotIn("决定方没有核对", line)
 
 
 if __name__ == "__main__":

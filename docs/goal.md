@@ -74,7 +74,7 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 已有（内核，2026-12-10 决定方回填，内核 seed-launch-12）：连续失败暂停、额度用尽自己等并续做、恢复命令 `sia unpause`，都已在内核换上；真实运行里还没触发过。
 - 已有（仓库里的记载，没法在仓库里证实）：`README.md` 写了看护程序（guard）在新 Kernel 试用期里“派活进程起不来或心跳停了，自动换回最近一份好的并告警”，目前只有 macOS 的安装办法；设计记在 ADR-0023。
 - 没有：仓库里没有这些逻辑（`sia/` 里查不到），调度本身在内核。真实运行里还没发生过一次停下并自己恢复（B1.6）。
-- 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：派活进程在系统的服务管理器下运行（launchd，2026-12-11 装上）；2026-12-12 00:27:34 决定方在它空闲时结束了它，同一秒内它自己再起来一次，没有人动手（B5.2）。从 seed-launch-46 起，因为进程崩溃、服务管理器停掉派活进程（SIGTERM）、GitHub 或网络步骤失败而停下的 Run，原因消失后自己续做，每个 Run 最多 3 次；人叫停的（`sia stop`、Ctrl-C、关掉终端、`sia service uninstall`、看护程序停下或退回）不算，等人。这一段有 Kernel 测试，真实运行里还没发生过（B5.1）。看护程序在位：seed-launch-45 和 seed-launch-46 都过了它的试用期；自动退回有 Kernel 测试，还没有真实退回过（B5.4）。
+- 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：派活进程在系统的服务管理器下运行（launchd，2026-12-11 装上）；2026-12-12 00:27:34 决定方在它空闲时结束了它，同一秒内它自己再起来一次，没有人动手（B5.2）。从 seed-launch-46 起，因为进程崩溃、服务管理器停掉派活进程（SIGTERM）、GitHub 或网络步骤失败而停下的 Run，原因消失后自己续做，每个 Run 最多 3 次；人叫停的（`sia stop`、Ctrl-C、关掉终端、`sia service uninstall`、看护程序停下或退回）不算，等人。这一段有 Kernel 测试。Real occurrences (2026-12-14, Order #883, Kernel record excerpts given by the decision-maker): Runs a-0481 and a-0497, each stopped by a failed GitHub step on 2026-12-12, were resumed by the Kernel five seconds later without a person. The whole factory stopping with a Run in progress and starting again has not happened in a real run, so B5.1 stays unmet（B5.1）。看护程序在位：seed-launch-45 和 seed-launch-46 都过了它的试用期；自动退回有 Kernel 测试，还没有真实退回过（B5.4）。
 - 没有（同上）：开机后没人登录时不会起来（没做）：服务是按用户装的，主人登录时才起来；重启机器还没有试过（B5.3）。Run 做到一半时派活进程被结束、随后那个 Run 自己续做，还只有 Kernel 测试，没有真实发生过。
 
 ### 2. 由 Agent 批准 Order，例外才问主人
@@ -99,7 +99,8 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 已有：默认 Line 的动手方、把关方两站用上了 pstack 的做法——修毛病的单“先失败后通过”（`sia/workflow.py` 的 `BUGFIX_IMPLEMENTER_RULE`）、审查时每条发现要有跑出来的输出（`PROVE_RULE`）；测试 `sia/tests/test_pstack_default_line.py`；决定记在 `docs/adr/1005-pstack-in-default-line.md`。
 - 没有：别的 Line、Line 包、Station 库没有带这些做法（ADR-1005 写明只动默认 Line 的两站；同一份测试钉着 `sia/definitions/`、`sia/stations/` 下的文件不提 pstack）。
 - 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：每个 Claude Code 实例都加载 pstack 0.15.51——Kernel 自己留一份只读的，启动时核对版本和校验和，从 seed-launch-45 起在用（B7.2）。
-- 没有（同上）：Codex 和 OpenCode 的实例不加载 pstack。批准 Order 的 Agent 和选活 Run 都加载了 pstack；选活 Run 的规矩已写进 pstack 的一条做法（`docs/agents/picking-work.md` 第 13 条：草稿里每条关于仓库现状的说法都带跑出来的命令和输出，#754），批准 Order 的 Agent 的提示有没有照 pstack 的做法办，决定方没有核对，所以 B7.3 仍是不满足（B7.3）；批准 Order 的 Agent 已经自己批准过 2 张 Order，两张都做成并换上，多数 Order 仍交给人（2026-12-13 决定方回填）。
+- 没有（同上）：Codex 和 OpenCode 的实例不加载 pstack。
+- 已有 (Kernel, 2026-12-14, Order #883, Kernel record excerpts given by the decision-maker; this repository cannot confirm them): the approving Agent's kickoff starts with the pstack `worker.md` line, and in round k-0033 (Kernel seed-launch-75-0f342572) its first tool call read that file; the picking Run's rules carry a pstack practice (`docs/agents/picking-work.md` 第 13 条, #754). Both halves are recorded, so B7.3 is met（B7.3）; the approving Agent has approved 2 Orders by itself, both built and switched on, and most Orders are still handed to a person (2026-12-13 决定方回填).
 
 ### 5. 每个项目自己的 Line，一条命令接入
 
