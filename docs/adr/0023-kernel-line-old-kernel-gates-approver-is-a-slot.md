@@ -43,7 +43,7 @@ file, so the record keeps its own file. The other decisions in force are in [REA
 
 | Scope | Docs a candidate may change |
 |---|---|
-| `open` (default) | `docs/operator-guide.md`, `docs/build-your-own-line.md`, `docs/research/lauren-tan-engineering-philosophy.md` |
+| `open` (default) | `docs/operator-guide.md`, `docs/build-your-own-line.md`, the Lauren Tan note in `docs/research/`, and `docs/linux/vm-test.sh` |
 | `core_tier: on` | also the records in `docs/adr/` and `kernel/keeper_policy.md`, after a core review |
 | `scope: all` | also `README.md`, `SECURITY.md`, `tests/added/README.md` and every other Kernel file outside `WAY_BACK` |
 

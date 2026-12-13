@@ -819,7 +819,7 @@ class TheRealLists(unittest.TestCase):
     # Existing files the Kernel Line can change now, written out one by one. The lists "open by default under a folder", so whoever adds a new Kernel file
     # must either put it in FROZEN or write it here: this test forces a decision, so nothing opens quietly.
     OPEN = (
-        "docs/build-your-own-line.md", "docs/linux/vm-test.sh", "docs/operator-guide.zh.md",
+        "docs/build-your-own-line.md", "docs/linux/vm-test.sh", "docs/operator-guide.md",
         "docs/research/lauren-tan-engineering-philosophy.md",
         "kernel/query.py", "kernel/sia_switch.py",
     )
