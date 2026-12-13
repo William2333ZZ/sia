@@ -1,4 +1,4 @@
-"""`sia project onboard`：把一个项目接上 SIA，一条命令做完以前人手做的那些事（ADR-0025、0027、0030）。
+"""`sia project onboard`: connect a project to SIA. One command does what people used to do by hand (ADR-0025, 0027, 0030).
 
 What it does, in this order. Each step first looks at how things are and leaves alone what is already so: run again,
 it changes nothing and says so. --dry-run stops after looking and says what it would do.
@@ -67,18 +67,18 @@ class Plan:
 def command(k, target: str | None, name: str | None = None, check: str | None = None, branch: str | None = None,
             queue: str | None = None, seats: int | None = None, line: str | None = None,
             dry_run: bool = False) -> tuple[int, str]:
-    """`sia project onboard <所有者/仓库 或 目录> [--name] [--check] [--branch] [--queue] [--seats] [--line] [--dry-run]`。"""
+    """`sia project onboard <owner/repo or directory> [--name] [--check] [--branch] [--queue] [--seats] [--line] [--dry-run]`."""
     try:
         plan = _plan(k, target or "", name, check, branch, queue, seats, line)
     except Refused as e:
-        return EXIT_REFUSED, f"没有接：{e}。什么都没改。"
+        return EXIT_REFUSED, f"Not connected: {e}. Nothing was changed."
     if dry_run or not plan.changes:
         return EXIT_OK, _report(plan, dry_run)
     try:
         _apply(k, plan)
     except (Refused, config.Unchanged, ConfigError, OSError) as e:
-        return EXIT_FAILED, (f"没接完：{brief(str(e), 400).rstrip('。')}。做成了的留着；再运行一次同一条命令接着做，"
-                             "做过的不会重做。")
+        return EXIT_FAILED, (f"Not fully connected: {brief(str(e), 400).rstrip('。.')}. What was done stays. Run the same command "
+                             "again to go on; what was done is not done twice.")
     return EXIT_OK, _report(plan, dry_run)
 
 
@@ -88,22 +88,22 @@ def _plan(k, target: str, name, check, branch, queue, seats, line) -> Plan:
     raw = k.config.raw()
     reg, problem = projects.registry(raw)
     if problem:
-        raise Refused(f"内核配置里的 projects 写错了：{problem}")
+        raise Refused(f"projects in the Kernel config is written wrong: {problem}")
     local = (raw.get("github") or {}).get("kind") == "local"
     seed = None
     if projects.REPO_RE.fullmatch(target):
         repo = target
     elif target and Path(target).is_dir():
         if not local:
-            raise Refused("这个 SIA 的单在 GitHub 上：请写项目在 GitHub 上的 所有者/仓库，不写本机目录")
+            raise Refused("This SIA's Orders are on GitHub: write the project's owner/repo on GitHub, not a local directory")
         seed = Path(target).resolve()
         repo = f"local/{name or _slug(seed.name)}"  # a local repo's name is only a label: it follows the project
     else:
-        raise Refused(f"{brief(target, 80) or '（没写）'} 既不是 所有者/仓库，也不是一个目录")
+        raise Refused(f"{brief(target, 80) or '(not written)'} is neither owner/repo nor a directory")
     before = _registered(reg, repo, name, branch)
     name = name or (before.name if before else _slug(repo.split("/", 1)[1]))
     if before is None and name in reg:
-        raise Refused(f"项目名 {name} 已经登记成 {reg[name].repo} 的了：带 --name 另起一个")
+        raise Refused(f"The project name {name} is already registered for {reg[name].repo}: give another one with --name")
     # Only what this run says is written: keys it doesn't name stay as they are, so a rerun rewrites nothing.
     old = dict(raw["projects"][name]) if before else None
     entry = dict(old) if old else {"repo": repo, "branch": "main"}
@@ -113,9 +113,10 @@ def _plan(k, target: str, name, check, branch, queue, seats, line) -> Plan:
         try:
             entry["check"] = shlex.split(check)
         except ValueError as e:
-            raise Refused(f"检查命令写得不对（{e}）") from None
+            raise Refused(f"The check command is written wrong ({e})") from None
     if not entry.get("check"):
-        raise Refused("第一次接这个项目要写检查命令：--check \"<命令>\"（内核只跑这一条，过了才合并）")
+        raise Refused("The first time this project is connected it needs a check command: --check \"<command>\" "
+                      "(the Kernel runs only this one, and merges only when it passes)")
     if queue and (queue == "own" or "queue" in entry):
         entry["queue"] = queue
     install, entry_line = _line(k, name, line)
@@ -146,11 +147,11 @@ def _registered(reg: dict, repo: str, name: str | None, branch: str | None):
     if name:
         p = reg.get(name)
         if p and p.repo.lower() != repo.lower():
-            raise Refused(f"项目名 {name} 已经登记成 {p.repo} 的了：换一个 --name")
+            raise Refused(f"The project name {name} is already registered for {p.repo}: pick another --name")
         return p
     same = [p for p in reg.values() if p.repo.lower() == repo.lower() and branch in (None, p.branch)]
     if len(same) > 1:
-        raise Refused(f"{repo} 登记了不止一个项目（{'、'.join(p.name for p in same)}）：带 --name 说是哪一个")
+        raise Refused(f"{repo} is registered as more than one project ({', '.join(p.name for p in same)}): say which one with --name")
     return same[0] if same else None
 
 
@@ -163,17 +164,18 @@ def _reach(k, plan: Plan) -> tuple[Step, dict]:
         refs = project_tree.remote_refs(*remote) if remote else {}
         private = gh.visibility()["private"]
     except (ConfigError, OSError, KeyError, ValueError) as e:
-        raise Refused(f"连不上 {p.repo}（{brief(str(e), 200)}）") from None
+        raise Refused(f"Cannot reach {p.repo} ({brief(str(e), 200)})") from None
     if not private:
-        raise Refused(f"{p.repo} 是公开仓库：内核往那里推分支、开 PR，PR 里写着改动说明和审查结论，在公开仓库里就是对外发布。"
-                      "先把仓库设成私有")
+        raise Refused(f"{p.repo} is a public repo. The Kernel pushes branches and opens PRs there, and the PRs hold the "
+                      "change notes and review verdicts; in a public repo that is publishing. "
+                      "Make the repo private first")
     if p.own_queue and (plan.old_entry or {}).get("queue") != "own":
         if why := projects.own_queue_problem(k, p):
-            raise Refused(why.rstrip("。"))
+            raise Refused(why.rstrip("。."))
     if plan.seed is None and (problem := project_tree.missing_branch(p, set(refs))):
-        raise Refused(f"{p.repo} 的{problem}：分支名写错了的话，带 --branch 再运行")
-    return Step(f"{p.repo} 连得上，是私有仓库"
-                + ("" if refs or plan.seed else f"；现在是空的，第一张单做完时内核建出 {p.branch} 分支")), refs
+        raise Refused(f"{p.repo}: {problem}. If the branch name is wrong, run it again with --branch")
+    return Step(f"{p.repo} can be reached and is a private repo"
+                + ("" if refs or plan.seed else f"; it is empty now, and the Kernel creates the {p.branch} branch when the first Order is done")), refs
 
 
 def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
@@ -184,23 +186,23 @@ def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
     try:
         mine = project_tree.remote_refs(str(src)).get("HEAD")
     except ConfigError as e:
-        raise Refused(f"{src} 读不出提交（{brief(str(e), 200)}）") from None
+        raise Refused(f"Cannot read commits from {src} ({brief(str(e), 200)})") from None
     if mine is None:
-        raise Refused(f"{src} 里还没有提交，没有东西可以推进项目的仓库")
+        raise Refused(f"{src} has no commit yet, so there is nothing to push into the project's repo")
     there = refs.get(f"refs/heads/{p.branch}")
     if there is None:
         if problem := project_tree.missing_branch(p, set(refs)):
-            raise Refused(f"{p.repo} 的{problem}：分支名写错了的话，带 --branch 再运行")
+            raise Refused(f"{p.repo}: {problem}. If the branch name is wrong, run it again with --branch")
         plan.seed_commit = mine
-        return [Step(f"项目的本机仓库有 {p.branch} 分支，是 {src} 的 HEAD（{mine[:12]}）", True,
-                     f"SIA 撤不了：要撤销，人手删掉本机仓库里的 {p.branch} 分支（仓库在哪，`sia project list` 写着）")]
+        return [Step(f"The project's local repo has the {p.branch} branch, at {src}'s HEAD ({mine[:12]})", True,
+                     f"SIA cannot undo it. To undo it, delete the {p.branch} branch in the local repo by hand (`sia project list` says where the repo is)")]
     if there != mine and not project_tree.shares_history(k, p, src, mine, there):
-        raise Refused(f"{p.repo} 已经登记成项目 {p.name}，可 {src} 和它的仓库没有共同的历史，看着是另一个项目："
-                      "带 --name 给它另起一个名字")
+        raise Refused(f"{p.repo} is registered as project {p.name} already, but {src} shares no history with its repo and looks like another project: "
+                      "give it another name with --name")
     plan.seed = None
     if there == mine:
-        return [Step(f"项目的本机仓库有 {p.branch} 分支，是 {src} 的 HEAD（{mine[:12]}）")]
-    return [Step(f"项目的本机仓库的 {p.branch} 分支已经有提交（{there[:12]}），不是 {src} 的 HEAD；没有拿它去盖")]
+        return [Step(f"The project's local repo has the {p.branch} branch, at {src}'s HEAD ({mine[:12]})")]
+    return [Step(f"The {p.branch} branch of the project's local repo has commits already ({there[:12]}), not {src}'s HEAD; it was not overwritten")]
 
 
 def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
@@ -212,53 +214,54 @@ def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
     if not (src / "line").is_dir():
         if line_packages.NAME_RE.fullmatch(line) and line_packages.line_current(k, line) is not None:
             return (), line
-        raise Refused(f"没装过叫 {brief(line, 40)} 的 Line，{brief(line, 80)} 也不是一个带 line/ 的目录")
+        raise Refused(f"No Line named {brief(line, 40)} was ever installed, and {brief(line, 80)} is not a directory with line/")
     with tempfile.TemporaryDirectory(prefix="sia-onboard-line-") as tmp:
         try:
             lname, digest = line_packages.read_package(line, Path(tmp))
         except config.Unchanged as e:
-            raise Refused(f"Line 包装不上：{e}") from None
+            raise Refused(f"The Line package cannot be installed: {e}") from None
     current, (n, there) = line_packages.line_current(k, lname), line_packages.line_copy(k, lname, digest)
     if there and n == current:
         return (), lname
     # Every project whose Runs resolve to this Line starts on this copy: by its own registration or by the home's
     # default, and whether it runs on another copy now or waits because the Line isn't installed.
-    others = "、".join(x for x in projects.line_users(k).get(lname, []) if x != name)
+    others = ", ".join(x for x in projects.line_users(k).get(lname, []) if x != name)
     if current:
-        also = f"；{others} 也走这条 Line，它们之后开工的 Run 也换成这一份" if others else ""
-        undo = f"撤销：之前用第 {current} 份，`sia line back {lname}` 一次退一份，`sia line list` 看有哪几份"
+        also = f"; {others} are on this Line too, and their later Runs use this copy too" if others else ""
+        undo = f"Undo: copy {current} was in use before; `sia line back {lname}` goes back one copy at a time, `sia line list` shows the copies"
     else:
-        also = f"；{others} 也走这条 Line，现在因为它没装而不派，装上以后它们的单也开始派、走这一份" if others else ""
-        undo = (f"SIA 撤不了：没有卸下 Line 的命令，装上以后 {others} 的单就会派" if others else
-                "撤销：不用它就是了，装上的这一份留在内核存储里")
-    step = Step(f"Line {lname} 用第 {n} 份（{src} 里的这一份）{also}", True, undo)
+        also = (f"; {others} are on this Line too and are not dispatched now because it is not installed; "
+                "once it is, their Orders are dispatched too and use this copy") if others else ""
+        undo = (f"SIA cannot undo it: there is no command to remove a Line, and once it is installed {others}'s Orders are dispatched" if others else
+                "Undo: just do not use it; the copy installed stays in the Kernel's storage")
+    step = Step(f"Line {lname} uses copy {n} (the one in {src}){also}", True, undo)
     return (src, step), lname
 
 
 def _register(plan: Plan, before) -> Step:
     p = plan.p
     changed = before is None or (before.branch, before.check) != (p.branch, p.check)
-    undo = (f"撤销：SIA 还没有删除登记的命令，要人手从内核配置的 projects 里删掉 {p.name}" if before is None else
-            f"撤销：照原来的再登记一次 `sia project add {p.name} {before.repo} --branch {before.branch} "
+    undo = (f"Undo: SIA has no command yet to delete a registration; remove {p.name} from projects in the Kernel config by hand" if before is None else
+            f"Undo: register it again as before with `sia project add {p.name} {before.repo} --branch {before.branch} "
             f"--check {shlex.quote(before.check_text)}`")
-    return Step(f"登记：{p.repo} 的 {p.branch} 分支，检查命令 `{p.check_text}`", changed, undo)
+    return Step(f"Registered: branch {p.branch} of {p.repo}, check command `{p.check_text}`", changed, undo)
 
 
 def _queue(plan: Plan, before) -> Step:
     p, was_own = plan.p, bool(before and before.own_queue)
     if p.own_queue:
-        return Step(f"单提在 {p.repo} 自己的 issue 里", not was_own, f"撤销：`sia project queue {p.name} sia`")
-    return Step(f"单提在 SIA 的队列里，用标签 {projects.LABEL_PREFIX}{p.name} 指过去", was_own,
-                f"撤销：`sia project queue {p.name} own`")
+        return Step(f"Orders are filed as issues in {p.repo} itself", not was_own, f"Undo: `sia project queue {p.name} sia`")
+    return Step(f"Orders are filed in SIA's queue and pointed there with the label {projects.LABEL_PREFIX}{p.name}", was_own,
+                f"Undo: `sia project queue {p.name} own`")
 
 
 def _line_step(k, plan: Plan) -> Step:
     was, now = (plan.old_entry or {}).get("line"), plan.entry.get("line")
     if now:
-        return Step(f"它的单走 Line {now}", now != was,
-                    f"撤销：`sia project line {plan.p.name}" + (f" {was}`" if was else "`"))
+        return Step(f"Its Orders use Line {now}", now != was,
+                    f"Undo: `sia project line {plan.p.name}" + (f" {was}`" if was else "`"))
     default = projects.line_of(k, None)
-    return Step(f"它的单走主目录默认的 Line {default}" if default else "它的单走 SIA 自带的 Line")
+    return Step(f"Its Orders use the home's default Line {default}" if default else "Its Orders use the Line that comes with SIA")
 
 
 def _seats(k, raw: dict, candidate: dict, plan: Plan, want: int | None) -> Step:
@@ -267,25 +270,25 @@ def _seats(k, raw: dict, candidate: dict, plan: Plan, want: int | None) -> Step:
     name, slots = plan.p.name, (raw.get("agent") or {}).get("slots")
     mine = [i for i, s in enumerate(slots) if isinstance(s, dict) and s.get("agency") == name] \
         if isinstance(slots, list) else []
-    pool_text = "席位：没有只给它的，和 SIA 一起用公用池"
+    pool_text = "Seats: none only for it; it shares the common pool with SIA"
     if want is not None and want < 0:
-        raise Refused("--seats 要写 0 或更大的数")
+        raise Refused("--seats must be 0 or more")
     if want is None or want == len(mine):
-        return Step(f"席位：{len(mine)} 个只给它用" if mine else pool_text)
+        return Step(f"Seats: {len(mine)} only for it" if mine else pool_text)
     if not isinstance(slots, list) or not all(isinstance(s, dict) for s in slots):
-        raise Refused("内核配置的 agent 没有按工位写（agent.slots），没有席位可分")
+        raise Refused("agent in the Kernel config is not written by slots (agent.slots), so there are no seats to give")
     new = [dict(s) for s in slots]
     pool = [i for i, s in enumerate(new) if s.get("agency", desks.SIA) == desks.SIA]
     need = want - len(mine)
     if need > len(pool) - 1:
-        raise Refused(f"公用池现在 {len(pool)} 个席位，至少留一个给 SIA，分不出 {need} 个")
+        raise Refused(f"The common pool has {len(pool)} seats now. At least one stays for SIA, so {need} cannot be given")
     for i in pool[len(pool) - need:] if need > 0 else ():
         new[i]["agency"] = name
     for i in mine[want:]:
         del new[i]["agency"]
     _check_whole(k, {**candidate, "agent": {**raw["agent"], "slots": new}})
     plan.old_slots, plan.slots = slots, new
-    return Step(f"席位：{want} 个只给它用" if want else pool_text, True, f"撤销：带 --seats {len(mine)} 再运行一次")
+    return Step(f"Seats: {want} only for it" if want else pool_text, True, f"Undo: run it again with --seats {len(mine)}")
 
 
 def _check_whole(k, raw: dict) -> None:
@@ -296,7 +299,7 @@ def _check_whole(k, raw: dict) -> None:
         try:
             config.check(f)
         except ConfigError as e:
-            raise Refused(refusal_reason(e).replace(str(f), str(k.config.real)).rstrip("。")) from None
+            raise Refused(refusal_reason(e).replace(str(f), str(k.config.real)).rstrip("。.")) from None
 
 
 def _label(k, plan: Plan) -> Step:
@@ -304,29 +307,30 @@ def _label(k, plan: Plan) -> Step:
     try:
         have = label in desks.sia(k).gh.labels()
     except ConfigError as e:
-        raise Refused(f"看不了 SIA 仓库里有哪些标签（{brief(str(e), 200)}）") from None
+        raise Refused(f"Cannot see which labels SIA's repo has ({brief(str(e), 200)})") from None
     plan.label = "" if have else label
-    return Step(f"SIA 的仓库有标签 {label}（开单时加上它，单就归 {plan.p.name}）", not have,
-                "SIA 撤不了：要删，到仓库的标签页人手删")
+    return Step(f"SIA's repo has the label {label} (add it when you file an Order, and the Order belongs to {plan.p.name})", not have,
+                "SIA cannot undo it. To delete it, delete it by hand on the repo's labels page")
 
 
 def _first_order(raw: dict, p: project_tree.Project, local: bool, line: str | None, new_package: bool) -> list[str]:
     if local:
-        how = f"`sia order add --project {p.name} --title \"<标题>\" --body-file <正文.md>`，再 `sia approve <它给的编号>`"
+        how = f"`sia order add --project {p.name} --title \"<title>\" --body-file <body.md>`, then `sia approve <the number it gives>`"
     elif p.own_queue:
-        how = f"在 {p.repo} 开一个 issue，再 `sia approve {p.name}#<编号>`"
+        how = f"open an issue in {p.repo}, then `sia approve {p.name}#<number>`"
     else:
         sia_repo = (raw.get("github") or {}).get("repo")
-        how = (f"在 {sia_repo} 开" if sia_repo else "在 SIA 的仓库开") \
-            + f"一个 issue，加标签 {projects.LABEL_PREFIX}{p.name}，再 `sia approve <编号>`"
-    return ["第一张单：",
-            f"- 怎么开：{how}。",
-            "- 一张单只做一件事（一个页面或一个功能）。正文写：做哪一件、它在源码里的位置；参考材料的绝对路径和提交号；"
-            "验收条件，一条一条写看得见的结果；不做什么。动手方和把关方只看得到批准时锁定的正文。",
-            f"- 内核在沙箱里跑检查命令 `{p.check_text}`，退出码是 0 才合并进 {p.repo} 的 {p.branch}"
-            + (f"；这张单走 Line {line}。" if line else "。"),
-            *(["- Line 包写得对不对，SIA 到 Run 开工读包时才查；想在第一张单之前查，"
-               "照 docs/build-your-own-line.md 第 7 节跑一次加载代码。"] if new_package else [])]
+        how = (f"open an issue in {sia_repo}" if sia_repo else "open an issue in SIA's repo") \
+            + f" with the label {projects.LABEL_PREFIX}{p.name}, then `sia approve <number>`"
+    return ["The first Order:",
+            f"- How to file it: {how}.",
+            "- One Order does one thing (one page or one feature). The body says: which thing, and where it is in the "
+            "source; the absolute paths and commit ids of reference material; "
+            "acceptance items, one visible result each; what not to do. The implementer and the reviewer see only the body locked at approval.",
+            f"- The Kernel runs the check command `{p.check_text}` in the sandbox, and merges into {p.branch} of {p.repo} only when the exit code is 0"
+            + (f"; this Order uses Line {line}." if line else "."),
+            *(["- Whether the Line package is written right is checked only when a Run starts and reads it. To check it before the first Order, "
+               "run the loading code once as section 7 of docs/build-your-own-line.md says."] if new_package else [])]
 
 
 # ====================================================================== do
@@ -341,7 +345,7 @@ def _apply(k, plan: Plan) -> None:
         with k.config.rewrite() as raw:
             now = (raw.get("projects") or {}).get(p.name)
             if now != plan.old_entry or (plan.slots is not None and raw["agent"].get("slots") != plan.old_slots):
-                raise config.Unchanged("内核配置在这期间被别人改过了")
+                raise config.Unchanged("Someone else changed the Kernel config in the meantime")
             raw["projects"] = {**(raw.get("projects") or {}), p.name: plan.entry}
             if plan.slots is not None:
                 raw["agent"]["slots"] = plan.slots
@@ -371,12 +375,12 @@ def _apply(k, plan: Plan) -> None:
 
 def _report(plan: Plan, dry_run: bool) -> str:
     p = plan.p
-    out = [f"项目 {p.name}（{p.repo} 的 {p.branch} 分支）" + ("，只看不改（--dry-run）：" if dry_run else "：")]
+    out = [f"Project {p.name} (branch {p.branch} of {p.repo})" + (", a look only, no change (--dry-run):" if dry_run else ":")]
     for s in plan.steps:
-        mark = ("会做：" if dry_run else "做了：") if s.change else "已经是："
-        out.append(f"- {mark}{s.text}" + (f"。{s.undo}" if s.change and s.undo else ""))
+        mark = ("Will do: " if dry_run else "Done: ") if s.change else "Already: "
+        out.append(f"- {mark}{s.text}" + (f". {s.undo}" if s.change and s.undo else ""))
     if not plan.changes:
-        out.append(f"什么都没改：{p.name} 已经接好了。")
+        out.append(f"Nothing changed: {p.name} is connected already.")
     elif dry_run:
-        out.append("什么都没改（--dry-run）。去掉 --dry-run 再运行一次，就照上面做。")
+        out.append("Nothing changed (--dry-run). Run it again without --dry-run to do the steps above.")
     return "\n".join(out + [""] + plan.first_order)
