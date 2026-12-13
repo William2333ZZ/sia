@@ -1,90 +1,136 @@
-# 每次尝试在 GitHub 上是一个 PR，合进另起的主线分支 sia-live；版本库仍是真相
+# Each Run is a PR on GitHub, merged into a separate live branch, sia-live; the version store is still the truth
 
-用户问："然后上线这种是不是 PR 合并那种？""我觉得你可以以 codex 来启动 sia 来一起做提供 PR 了"。决定方在任务单 #28 的评论里定了（2026-12-09）：
+The user asked: "然后上线这种是不是 PR 合并那种？" ("So is going live the kind where a PR is merged?") and
+"我觉得你可以以 codex 来启动 sia 来一起做提供 PR 了" ("I think you can start SIA with Codex and have it work with us
+and provide PRs now"). The decision maker decided in a comment on locked Order #28 (2026-12-09):
 
-- SIA 自己的版本库仍然是准的。GitHub 上的 PR 是每次尝试的对外镜像。GitHub 连不上时不挡干活和换版本，连上后补发。
-- 每次尝试一个分支、一个 PR。过审、进入"换上前排队"时，由内核推分支、开 PR，实例不拿推送权。
-- PR 正文是变更说明，写明对应的 issue，以及动手方、把关方各是哪种程序。把关方的结论和两道检查的结果作为评论贴上。
-- 换上就是内核把这个 PR 合并，主线分支和运行版本一一对应。没换上的 PR 关闭并写明原因。交回动手方重做时，更新同一个 PR。
-- 主线分支另起一条，不和 master 混在一起。怎么对应由实现者定。
+- SIA's own version store is still what counts. A PR on GitHub is the outside mirror of each Run. When GitHub cannot
+  be reached, work and version swaps go on; what was missed is sent once GitHub can be reached again.
+- One branch and one PR per Run. When a Run passes review and enters the "queue before swap-in", the Kernel pushes
+  the branch and opens the PR; the instance gets no push rights.
+- The PR body is the change note. It names the issue it belongs to, and which program the implementer and the
+  reviewer each are. The reviewer's verdict and the results of the two checks are posted as comments.
+- Swapping in means the Kernel merges this PR, so the live branch and the current version match one to one. A PR that
+  is not swapped in is closed, with the reason. When work is sent back to the implementer to redo, the same PR is
+  updated.
+- The live branch is a separate branch, not mixed with master. The builder decides how the two map.
 
-这份记录写下实现者的决定。它取代 #28 正文里"启动初期由决定方逐版查看后合并"那一条：现在由内核直接合并。实现在 `kernel/publish.py`。
+This record writes down the builder's decisions. It replaces the item in #28's body that said "at the start, the
+decision maker looks at each version and then merges it": now the Kernel merges directly. The code is in
+`kernel/publish.py`.
 
-## 三种分支
+## Three kinds of branch
 
-| 分支 | 是什么 | 谁写 |
+| Branch | What it is | Who writes it |
 |---|---|---|
-| `master` | 内核与种子的源码 | SIA 之外的会话（搭建方、决定方代理）。发布从不写它，只在第一次建主线分支时拿它当起点 |
-| `sia-live` | 运行版本的镜像 | 只有内核 |
-| `sia/<尝试编号>` | 一次尝试的候选版本，PR 的来源分支，目标是 `sia-live` | 只有内核 |
+| `master` | The source of the Kernel and the seed | Sessions outside SIA (the one that set SIA up, the decision maker's agent). Publishing never writes it; it only uses it as the starting point the first time it creates the live branch |
+| `sia-live` | The mirror of the current version | Only the Kernel |
+| `sia/<Run id>` | One Run's candidate; the PR's source branch, with `sia-live` as its target | Only the Kernel |
 
-分支名可以在内核配置里改：`"github": {..., "publish": {"branch": "sia-live", "prefix": "sia/"}}`。写 `"publish": false` 就不发布。主线分支不能是 master 或 main。
+The branch names can be changed in the Kernel config: `"github": {..., "publish": {"branch": "sia-live", "prefix":
+"sia/"}}`. Write `"publish": false` to turn publishing off. The live branch cannot be master or main.
 
-为什么不直接用 master 当主线分支：master 上的内核代码由 SIA 之外的会话维护和升级，种子的源码也在那里。运行版本写回 master 会和这些维护混在一起；两边都改同一个文件时，谁对谁错就说不清了。ADR-0014 已经定了，可改部分的真相是版本库，内核部分的真相是内核这份代码。另起一条主线分支，两份真相各自清楚。
+Why not use master as the live branch: the Kernel code on master is kept and upgraded by sessions outside SIA, and the
+seed's source is there too. Writing the current version back to master would mix it with that upkeep; when both sides
+change the same file, no one can say which is right. ADR-0014 already settled that the truth for SIA's own part is the
+version store, and the truth for the Kernel part is this copy of the Kernel code. With a separate live branch, each
+truth stays clear.
 
-## 每个提交的树
+## The tree of each commit
 
-`sia-live` 和 `sia/…` 上每个提交的树，都是两部分合起来：
+The tree of every commit on `sia-live` and `sia/…` is two parts put together:
 
-- 内核名单上的文件，取自正在运行 SIA 的那份内核代码。是 git 检出时，按它记录的文件取，内容是磁盘上实际在跑的那一份（检出里有没提交的改动，也照实发布）。
-- 版本（或候选版本）文件树里不归内核的文件。
+- The files on the Kernel's list, taken from the Kernel code that is running SIA. When that is a git checkout, the
+  files are the ones it tracks, and the content is what is actually running on disk (uncommitted changes in the
+  checkout are published as they are).
+- The files in the version's (or the candidate's) file tree that do not belong to the Kernel.
 
-合成时，版本树里落在内核路径上的条目一律丢掉（`publish._combine`），所以内核路径不会被发布覆盖。
+When the two are put together, every entry in the version's tree that falls on a Kernel path is dropped
+(`publish._combine`), so publishing never overwrites a Kernel path.
 
-`sia-live` 上的提交只有四种：
+There are only four kinds of commit on `sia-live`:
 
-1. **开始发布**：第一次发布时，以 master 为父提交，树是当时的运行版本。
-2. **内核文件对齐**：内核升级后，主线分支上的内核文件和正在运行的不一样了，就单独提交一次。这样 PR 里只有这次尝试的改动。
-3. **合并 PR**：提交说明是"第 N 版：……"。合并后的树就是第 N 版。
-4. **退回**：提交说明是"退回到第 M 版（原来运行第 N 版）"。树是第 M 版。
+1. **Start publishing**: on the first publish, with master as its parent. The tree is the current version at that
+   time.
+2. **Kernel files aligned**: after a Kernel upgrade, when the Kernel files on the live branch differ from the running
+   ones, they get a commit of their own. That way a PR holds only its own Run's changes.
+3. **Merge PR**: the commit message is "第 N 版：……" ("Version N: ..."). The tree after the merge is version N.
+4. **Roll back**: the commit message is "退回到第 M 版（原来运行第 N 版）" ("Rolled back to version M (was running
+   version N)"). The tree is version M.
 
-## 什么时候发什么
+## What is published when
 
-| 内核里发生的事 | GitHub 上 |
+| What happens in the Kernel | On GitHub |
 |---|---|
-| 过审、进入换上前排队（`version_flow.drive`） | 推 `sia/<尝试>`，开 PR，贴上把关方的结论（code-review 的报告） |
-| 候选版本自带的检查通过 | 评论"候选版本自带的检查：通过" |
-| 防砖化检查通过 | 评论"防砖化检查：通过" |
-| 别的尝试先换上了，合到新版本上合得上 | 更新同一个分支，评论说明 |
-| 交回动手方（合并冲突、合并后检查没过、别人的改动不见了） | 评论贴出交给动手方的说明；重做完重新进队时，更新同一个分支和 PR |
-| 换上第 N 版 | 先把分支更新成第 N 版的最终样子，再用合并提交合进 `sia-live`（`gh pr merge --merge --match-head-commit`） |
-| 没换上（任何拒绝、放弃、交回重做的那一段没做成、改动已经都在运行版本里、内核意外退出） | 关闭 PR，评论写明原因 |
-| 进队之前就被拒绝（没有变更说明、碰了内核文件） | 不开 PR，失败只在交付记录里 |
-| `sia rollback` | `sia-live` 上加一个"退回"提交，并在被退回的那一版的 PR 上留评论 |
+| A Run passes review and enters the queue before swap-in (`version_flow.drive`) | Push `sia/<Run>`, open the PR, post the reviewer's verdict (the code-review report) |
+| The candidate's own checks pass | Comment "候选版本自带的检查：通过" ("The candidate's own checks: passed") |
+| The self-change check passes | Comment "防砖化检查：通过" ("Self-change check: passed") |
+| Another Run was swapped in first, and this one merges cleanly onto the new version | Update the same branch, with a comment saying so |
+| Sent back to the implementer (merge conflict, checks failed after the merge, someone else's changes went missing) | Post the note given to the implementer as a comment; when the redone work enters the queue again, update the same branch and PR |
+| Version N swapped in | First update the branch to version N's final form, then merge it into `sia-live` with a merge commit (`gh pr merge --merge --match-head-commit`) |
+| Not swapped in (any refusal, an abandon, the redo after a send-back did not succeed, the changes are already all in the current version, the Kernel exited unexpectedly) | Close the PR, with a comment giving the reason |
+| Refused before entering the queue (no change note, Kernel files touched) | No PR is opened; the failure is only in the delivery record |
+| `sia rollback` | Add a "Roll back" commit on `sia-live`, and leave a comment on the PR of the version that was rolled back |
 
-**只加提交，不改写历史，不强推。** 更新尝试分支时，新提交的父提交是分支原来的头，再加上 `sia-live` 的头（如果它还不是祖先）。所以 `sia-live` 的头总是 PR 分支头的祖先：PR 总合得上，合并后的树就等于分支的树，也就等于换上的版本。
+**Only add commits; never rewrite history, never force-push.** When a Run's branch is updated, the new commit's
+parents are the branch's old head, plus the head of `sia-live` (if it is not already an ancestor). So the head of
+`sia-live` is always an ancestor of the PR branch's head: the PR always merges, and the tree after the merge equals the
+branch's tree, which equals the version swapped in.
 
-## GitHub 连不上
+## When GitHub cannot be reached
 
-要发布的事按发生的顺序排进 `kernel/state/publish/outbox.json`。那一刻的文件树先存进内核自己的 git 仓库 `kernel/state/publish/repo.git`。这一步只在本机做，不用联网，所以候选版本之后被删掉、被合并改写都不要紧。
+What is to be published is queued in `kernel/state/publish/outbox.json`, in the order it happened. The file tree of
+that moment is first stored in the Kernel's own git repository, `kernel/state/publish/repo.git`. This step is local
+only and needs no network, so it does not matter if the candidate is later deleted or changed by a merge.
 
-队伍按顺序发出去，发不出去就停在那一项，记下原因，5 分钟内不自动再试。补发的时机有四个：
+The queue is sent in order. When an item cannot be sent, the queue stops at it, records the reason, and does not
+retry by itself for 5 minutes. There are four times when the queue is sent again:
 
-- 有新的要发布时；
-- 新尝试开工时；
-- 并行的 `sia serve` 常驻时定时看一眼；
-- `sia publish`，马上发，不受 5 分钟限制。
+- when there is something new to publish;
+- when a new Run starts;
+- on a timer, while a parallel `sia serve` keeps running;
+- `sia publish`, which sends at once and is not held by the 5 minutes.
 
-换上那一步拿着换版本的锁，只把要发的事记下，离开锁之后才联网发，GitHub 慢的时候不挡别的尝试换版本。还有没发出去的，`sia status` 会说（发布设置写错了也会说）。发布出任何错都不挡这次尝试：错误只记成事件（`publish_error`、`publish_pending`）。
+The swap-in step holds the swap lock and only records what is to be sent. It goes to the network after it lets go of
+the lock, so a slow GitHub does not hold up other Runs' swaps. When something is still unsent, `sia status` says so
+(it also says so when the publish settings are wrong). No publish error holds up the Run: errors are only recorded as
+events (`publish_error`, `publish_pending`).
 
-发到一半断了，再发时不会重复开 PR：内核先按分支名找已有的 PR。合并、关闭之前先看 PR 是不是已经合并或关闭了。评论可能重复一次，因为 GitHub 那边收到了、回应却丢了时分不出来。
+If sending breaks off halfway, sending again does not open a second PR: the Kernel first looks for an existing PR by
+branch name. Before it merges or closes a PR, it checks whether the PR is already merged or closed. A comment may be
+posted twice, because when GitHub got it but the answer was lost, the Kernel cannot tell.
 
-## 实例
+## Instances
 
-编排方案的 `open_pr` 请求不再开 PR，只记下动手方写的标题和说明。内核开 PR 时，标题用动手方写的，正文是变更说明，后面附上动手方写的说明。推送、开 PR、合并、关闭都只由内核做。
+The Workflow's `open_pr` request no longer opens a PR; it only records the title and description the implementer
+wrote. When the Kernel opens the PR, the title is the implementer's, and the body is the change note, followed by the
+implementer's description. Only the Kernel pushes, opens PRs, merges and closes.
 
 ## Considered Options
 
-- **主线就是 master**：不采用，理由见上。
-- **压成一个提交合并（squash）或变基合并**：不采用。合并提交保留 PR 分支的历史，而且合并后的树可以保证等于分支的树。
-- **换上之后才开 PR**：不采用。决定方要的是进队时就能在 GitHub 上看到。
-- **强推分支，让 PR 只剩一个提交**：不采用。只加提交，记录不丢，也不需要强推的权限。
-- **单独开一个常驻的发布进程**：不采用。用一个队伍、在已有的几个时机补发就够了，不多一个要管的进程。
+- **The live branch is master**: not taken, for the reasons above.
+- **Merge as one squashed commit (squash), or rebase merge**: not taken. A merge commit keeps the PR branch's
+  history, and the tree after the merge is sure to equal the branch's tree.
+- **Open the PR only after swap-in**: not taken. The decision maker wants to see it on GitHub as soon as it enters
+  the queue.
+- **Force-push the branch so the PR has only one commit**: not taken. With commits only added, no record is lost, and
+  no right to force-push is needed.
+- **A separate, always-running publish process**: not taken. One queue, sent again at the times that already exist,
+  is enough, and leaves no extra process to look after.
 
-## 后果
+## Consequences
 
-- 正式主目录换上这版内核后，什么都不写也会开始发布。第一次发布时建 `sia-live`，起点是 master，树是当时的运行版本；之后每次尝试一个 `sia/a-NNNN` 分支和 PR。测试用的主目录如果用真实 GitHub，必须换分支名，例如 `sia-test-…`，否则会和正式的尝试编号撞上。
-- **实例实际上仍然可以推送**：ADR-0010 让实例在第一版里持有 gh 的登录（实例的 git 用 gh 取凭据）。所以"实例不拿推送权"现在只靠编排方案不这么做，没有沙箱把守。实例推到 `sia-live` 的提交不会被强推抹掉，但下一个发布提交会把树改回运行版本。要真正收回推送权，得改实例的凭据配置（`kernel/launcher.py`），并重新评估 ADR-0010。
-- 内核升级时，`sia-live` 上会多一个"内核文件对齐"的提交。
-- 真 GitHub 上 PR 编号和 issue 编号共用一套；假 GitHub 上 PR 从 1001 起另编，免得开 PR 挪动 issue 的编号。
-- ADR-0009 里"默认分支 master 只由内核在换上新版本之后推送"不再成立：内核从不推 master，换上的是 `sia-live`。
+- Once the real home runs this Kernel, publishing starts even with nothing written in the config. The first publish
+  creates `sia-live`, starting from master, with the current version of that time as its tree; after that, each Run
+  gets a `sia/a-NNNN` branch and a PR. A test home that uses the real GitHub must change the branch names, for
+  example to `sia-test-…`, or they will clash with the real Run ids.
+- **Instances can in fact still push**: ADR-0010 lets instances hold the gh login in the first version (an instance's
+  git gets its credentials from gh). So "the instance gets no push rights" today rests only on the Workflow not doing
+  it; no sandbox guards it. A commit an instance pushes to `sia-live` is not wiped out by a force-push, but the next
+  publish commit sets the tree back to the current version. To really take push rights away, the instances'
+  credentials setup (`kernel/launcher.py`) must change, and ADR-0010 must be weighed again.
+- When the Kernel is upgraded, `sia-live` gets one more "Kernel files aligned" commit.
+- On the real GitHub, PRs and issues share one set of numbers; on the fake GitHub, PRs are numbered on their own from
+  1001, so opening a PR does not shift the issue numbers.
+- ADR-0009's "the default branch master is pushed only by the Kernel after it swaps in a new version" no longer
+  holds: the Kernel never pushes master; what a swap-in updates is `sia-live`.

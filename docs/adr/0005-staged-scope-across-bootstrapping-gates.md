@@ -1,43 +1,63 @@
-# 种子只做自改这条线和防改坏的机制，其余能力由 SIA 自己长
+# The seed has only the self-change line and the guards against breaking it; SIA grows the other abilities itself
 
-考核机制（ADR-0004）和各项能力不全压进种子，按 ADR-0003 的两级闸门分摊（2026-12-09，代理代用户决定，随种子方向修订）。
+The assessment system (ADR-0004) and the abilities are not all packed into the seed. They are spread across the two
+gates of ADR-0003 (2026-12-09, the agent decided for the user, revised along with the seed direction).
 
-**种子必须有的**（由 SIA 之外的会话搭建）：
-- 自改这条线：接下一条对 SIA 自身的改进需求，在 SIA 可改部分的已有代码上做改动，把关，换上新版本。
-- 防改坏：
-  - 新版本先在运行中的版本之外验证，通过才替换；验证不过，旧版本原样保留；
-  - 可以退回任一旧版本；
-  - 每次换版本都附带大白话变更说明。
-- 资源上限与叫停。
-- 受保护的内核及其真隔离，含读权限限制（ADR-0006）。
-- 交付全过程记录。
-- 动手方与把关方两个独立实例，把关方对实现只读。
-- 防止单次调用超支。
-- 领域与编排方案之间只留薄边界；保留智能体适配边界。
-- 内核变更申请的通道（ADR-0007）。
+**What the seed must have** (built by sessions outside SIA):
+- The self-change line: take the next request to improve SIA itself, change the existing code in SIA's own part,
+  review the change, and swap in the new version.
+- Guards against breaking it:
+  - a new version is first verified outside the running version and replaces it only if it passes; if
+    verification fails, the old version stays as it was;
+  - it can roll back to any old version;
+  - every version swap comes with a change note in plain words.
+- Limits and stop.
+- The protected Kernel and its real isolation, including limits on reading (ADR-0006).
+- A record of the whole delivery.
+- The implementer and the reviewer as two separate instances, with the reviewer read-only on the implementation.
+- A guard against a single call overspending.
+- Only a thin boundary between fields and Workflows; keep the agent adapter boundary.
+- The channel for Kernel change requests (ADR-0007).
 
-**从种子里拿掉，由 SIA 自己长出来**：本机网页部署、成品库与成品重开、面向不懂技术需求方的澄清流程、对外交付软件的整条线、接入第二种智能体。
+**Taken out of the seed, for SIA to grow itself**: local web page deployment, a library of finished products and
+reopening them, a clarifying process for requesters who do not know technology, the whole line for delivering
+software to others, and connecting a second kind of agent.
 
-**考题**：两级闸门期间都由决定方（目前是代理，ADR-0007）在 SIA 之外出题和判分，不专门建出题方。
+**Test tasks**: through both gates, the decision maker (for now the agent, ADR-0007) writes and scores them outside
+SIA. No separate test writer is built.
 
-**第二级闸门的前置条件**：独立出题方、隐藏考题、在内核里自动判分。
+**Preconditions for the second gate**: a separate test writer, hidden test tasks, and automatic scoring in the
+Kernel.
 
-## 出题与判分的规则（第二级起生效）
+## Rules for writing and scoring tests (from the second gate on)
 
-- 出题方使用 SIA 内部没在用的智能体。种子内部只用 Claude Code，所以出题方用 Codex 优先，dsh 也可以。不接受"用内部同一种智能体出题"的折扣。
-- 一道考题由两部分组成：大白话的需求描述，和能自动执行的验收检查。两部分都由出题方写，存放在受保护的内核里；判分也在内核里运行。SIA 只交成品，不参与判分。
-- 隐藏考题只向 SIA 返回汇总结果，不返回具体哪道错在哪。
-- 人类抽查只用不懂技术的人也能做的方式：读一道题的大白话需求，亲手用一下对应的成品，判断"对不对得上"。
-- 考题来源：起步靠出题方，真实需求攒够后逐步替换。
+- The test writer uses an agent that SIA does not use inside. The seed uses only Claude Code inside, so the test
+  writer uses Codex first, and dsh also works. The shortcut of "writing tests with the same kind of agent used
+  inside" is not accepted.
+- A test task has two parts: a request described in plain words, and an acceptance check that runs on its own. The
+  test writer writes both parts, and they are stored in the protected Kernel; scoring also runs in the Kernel. SIA
+  only hands in the finished product and takes no part in scoring.
+- For hidden test tasks, SIA gets back only the overall result, not which task failed where.
+- People spot-check only in ways that someone who does not know technology can also do: read one task's plain
+  request, use the matching product by hand, and judge whether "they match".
+- Where test tasks come from: at first from the test writer; once enough real requests pile up, they replace them
+  step by step.
 
-## 待准备
+## To prepare
 
-- Codex：本机没有安装可执行文件，但 `~/.codex/auth.json` 存在，说明此前登录过（2026-12-09 查证）。第二级之前要装好，并实测能否无人值守运行。
+- Codex: there is no executable installed on this machine, but `~/.codex/auth.json` exists, which shows it was
+  logged in before (checked on 2026-12-09). It must be installed before the second gate, and tested for whether it
+  can run unattended.
 
-## 修订记录
+## Revision history
 
-- 上一版以"完整交付一个外部小软件"为第一级，按用户纠正撤回（见 ADR-0003）。这次修订把版本切换、退回、变更说明、在已有代码上改动这几项从后续阶段提前进种子，因为种子第一步就在改自己，没有这些，改坏一次就没有 SIA 了。
+- The previous version made "fully deliver a small outside piece of software" the first gate; it was withdrawn
+  after the user's correction (see ADR-0003). This revision moves version switching, rollback, change notes and
+  changing existing code from later stages into the seed, because the seed's very first step is changing itself:
+  without these, one bad change and there is no SIA left.
 
 ## Consequences
 
-- 新版本验证时，必须包含一项"新版本仍能完成一次标准的小自改"。否则 SIA 可能把自己改成再也改不了自己，而一般的功能检查发现不了。
+- When a new version is verified, it must include a check that "the new version can still do one standard small
+  self-change". Otherwise SIA could change itself into something that can never change itself again, and ordinary
+  feature checks would not find it.

@@ -1,31 +1,66 @@
-# 第一版：换版本一次一个，一次尝试内部可以并行；多开留到跑通之后
+# First version: swap versions one at a time, work in parallel inside a Run; running many waits until it works
 
-用户本人问（2026-12-09，原话）："除此之后我觉得sia第一版本是不是就需要并行了，这个启动更快 或者说多开sia"。
+The user asked (2026-12-09, their words):
+"除此之后我觉得sia第一版本是不是就需要并行了，这个启动更快 或者说多开sia" ("Besides that, I think, doesn't SIA's first version
+need to be parallel, so it starts faster, or run several SIAs").
 
-决定（决定方代理）：第一版的 **SIA** 同一时间只进行一次尝试、只产生一个**候选版本**、只做一次验证和替换。并行放在一次尝试的内部：**动手方**判断几件事互不相干时，可以自己派出子智能体分头去做（Claude Code 自带的能力，mattpocock-skills 的 implement-spec、code-review 本来就这样用），最后合成同一个**候选版本**，再统一过**把关方**和内核的验证。是否并行、分成几路，由**动手方**自己判断，内核不规定。
+Decision (the decision maker's delegate): the first version of **SIA** does only one Run at a time, makes only
+one **candidate**, and checks and swaps it in once. Parallel work happens inside a Run: when the
+**implementer** judges that some pieces of work do not touch each other, it can send out subagents itself to do
+them separately (a built-in Claude Code ability; mattpocock-skills' implement-spec and code-review already work
+this way). In the end they are combined into the same **candidate**, which then goes through the **reviewer** and
+the Kernel's checks together. Whether to work in parallel, and in how many parts, is the **implementer**'s call.
+The Kernel sets no rule for it.
 
-多个尝试同时进行，以及同时开多个 **SIA**，第一版都不做，登记为跑通之后的待办。
+Several Runs at the same time, and several **SIA**s at the same time, are both left out of the first version and
+logged as to-dos for after it works end to end.
 
-## 为什么
+## Why
 
-- **换版本这一步天然是串行的。** 每个**候选版本**都是在某个**运行版本**上改出来的。两个尝试同时进行，先换上的那个就让另一个的起点过时了，后者必须重新合并、重新验证。合并两份同时进行的自我修改，正是"把自己改坏"最大的来源，而第一版要先证明的恰恰是"改自己不会改坏"。
-- **做它会推迟跑通。** 内核要新增并发的总控、合并队列、跨尝试的花费核算、同时叫停多个尝试，这些都还没有；用户的优先级是先跑通流程。
-- **便宜的并行已经在手里。** 实例的允许工具里有 Skill 和 Agent，子智能体与主实例同一进程，受同一沙箱约束，花费计入同一次调用的上限。这种并行不需要内核做任何事，也符合"把 Claude 当人来信任"：要不要分头做，由它自己定。
-- **搭建 SIA 的过程本身已经是并行的。** 现在由 SIA 之外的多个会话在各自的工作副本里同时做不同的任务单，这部分速度已经拿到了。
+- **Swapping versions is serial by nature.** Every **candidate** is changed from some **current version**. If two
+  Runs go at once, the one swapped in first makes the other's starting point out of date, and the other must be
+  merged and checked again. Merging two self-changes made at the same time is the biggest source of "breaking
+  itself", and what the first version must prove first is exactly that "changing itself does not break it".
+- **Doing it delays getting it to work.** The Kernel would need a concurrent supervisor, a merge queue, spending
+  across Runs, and stopping several Runs at once. None of that exists yet, and the user's priority is to get the
+  flow working first.
+- **Cheap parallel work is already at hand.** The instance's allowed tools include Skill and Agent. Subagents run
+  in the same process as the main instance, under the same sandbox, and their spending counts toward the same
+  call's limit. This parallel work needs nothing from the Kernel, and it fits "trust Claude like a person":
+  whether to split the work is its own decision.
+- **Building SIA is already parallel.** Today several sessions outside SIA work on different locked Orders at
+  the same time, each in its own working copy. That speed is already gained.
 
 ## Considered Options
 
-- **内核级并行（多个尝试同时进行，加合并队列）：** 推后。理由见上。跑通之后适合由 **SIA** 自己提出：它需要改内核，走内核变更申请。
-- **多开 SIA，各自改同一份自己：** 否决。每个 **SIA** 有自己的主目录和版本库（运行锁按主目录加，机械上现在就能多开），同时改会各改各的、分叉成几个不同的"自己"，最后必须有人来合并——那个人就又成了开发侧人员，违背最终目标。
-- **多开 SIA，同一条改进各做一遍，取最好的（赛马）：** 推后，有前景。不需要合并：按**考题**成绩选一个胜出，其余的丢弃并从胜出者重新开始。代价是花费成倍，并且内核要支持"从另一个 SIA 引入一个已验证的版本"。
-- **多开 SIA，每个负责不同的项目或领域：** 推后到有第二个项目时。到那时多开是对的，各自的版本库本来就该分开。
+- **Parallel work at the Kernel level (several Runs at once, plus a merge queue):** postponed, for the reasons
+  above. After it works end to end, **SIA** itself is the right one to propose it: it needs Kernel changes, so it
+  goes through a Kernel change request.
+- **Several SIAs, each changing the same copy of itself:** rejected. Each **SIA** has its own home directory and
+  version store (the run lock is per home directory, so mechanically several can run already). Changing at the
+  same time, each would change its own copy and fork into several different "selves". In the end someone would
+  have to merge them, and that someone would be a developer again, which goes against the final goal.
+- **Several SIAs, each doing the same improvement, keeping the best (a race):** postponed, promising. It needs no
+  merge: one winner is picked by its **test tasks** score, and the rest are dropped and start again from the
+  winner. The cost is spending several times as much, and the Kernel has to support "bring in a checked version
+  from another SIA".
+- **Several SIAs, each for a different project or area:** postponed until there is a second project. Then running
+  several is right, and their version stores should be separate anyway.
 
-## 后果
+## Consequences
 
-- 一次尝试只做一个工作项。并行拆分的是这个工作项里互不相干的部分，每一部分各自通过检查之后再合到一起。把几个不相干的工作项放进同一个**候选版本**，验证失败时会一起作废，退回时也只能一起退回（2026-12-09 补充，依据见 ADR-0013）。
-- 一次尝试内部并行时，子智能体的花费是否确实计入单次调用的上限，尚未实测，由接入真实 Claude Code 的任务单（#15）验证；验证不成立就要在内核里另行核算。
-- 累计花费上限是按 **SIA** 主目录记的。将来多开之前，必须先有一个跨所有 **SIA** 的总上限，否则多开就等于把上限乘以个数。
+- A Run does only one Order. Parallel work splits the parts of that Order that do not touch each other. Each part
+  passes its own checks before they are combined. Putting several unrelated Orders into the same **candidate**
+  means they are all thrown away together when the check fails, and can only be rolled back together (added
+  2026-12-09; see ADR-0013 for why).
+- When a Run works in parallel, whether the subagents' spending really counts toward the single call's limit has
+  not been tested yet. The locked Order that connects real Claude Code (#15) checks it. If it does not hold, the
+  Kernel has to count it separately.
+- The total spending limit is kept per **SIA** home directory. Before running several in the future, there must
+  first be one overall limit across all **SIA**s. Otherwise running several multiplies the limit by their number.
 
-## 实测补充（任务单 #15，2026-12-09）
+## Measured later (locked Order #15, 2026-12-09)
 
-子智能体的花费计入单次调用的 `total_cost_usd`（实测成立），所以内核的记账含子智能体；但单次 `--max-budget-usd` 挡不住子智能体在一轮之内超支（实测上限 $0.15、实花 $0.27）。详见 ADR-0012 末尾"实测"一节和内核的核算办法。
+Subagents' spending counts toward the call's `total_cost_usd` (measured: holds), so the Kernel's accounts include
+subagents. But a single `--max-budget-usd` cannot stop subagents overspending within one turn (measured: limit
+$0.15, spent $0.27). See the "Measured" section at the end of ADR-0012 and how the Kernel counts.

@@ -1,32 +1,64 @@
-# 规矩先落到结构和检查里，文字放最后；替换之前内核运行候选版本自带的检查
+# Rules go into structure and checks first, prose last; before a swap, the Kernel runs the candidate's own checks
 
-用户本人要求（2026-12-09，原话）："我觉得你可收集以Lauren Tan的编程理念，然后来给 sia提要求，或者你现在设计的时候也考虑这个"。研究和出处见 `docs/research/lauren-tan-engineering-philosophy.md`。
+The user's own request (2026-12-09, their words):
+"我觉得你可收集以Lauren Tan的编程理念，然后来给 sia提要求，或者你现在设计的时候也考虑这个" ("I think you could
+collect Lauren Tan's programming ideas and use them to set requirements for SIA, or also take them into account in
+your design now"). The research and sources are in `docs/research/lauren-tan-engineering-philosophy.md`.
 
-决定（决定方代理）：
+Decision (by the decision maker's proxy):
 
-1. **SIA** 里的每条规矩，按"改结构、加检查、靠验证、写文字"的顺序，落在排得最前又做得到的一层。写给实例的文字（角色说明、`CODING_STANDARDS.md`）只管需要判断的事，并且保持很短；每条写明由什么把守。
-2. **受保护的内核**在替换之前，除了**防砖化检查**，还要在沙箱里运行**候选版本**自带的全部检查，以及内核自带的结构检查。任何一项不通过就不替换。
-3. 种子版本是一份完整的项目：代码、测试、术语表、决策记录、规范都在版本的文件树里。实例在实现区里看到的仓库就是它。
-4. 同一类错误出现第二次，修复必须落在结构或检查层，不能只是再加一句叮嘱。
+1. Each rule in **SIA** goes into the first layer that can carry it, in this order: change the structure, add a
+   check, rely on verification, write prose. Prose written for instances (role descriptions, `CODING_STANDARDS.md`)
+   covers only matters that need judgment, and stays very short; each rule says what guards it.
+2. Before a swap, the **protected Kernel** runs, besides the **self-change check**, all of the **candidate**'s own
+   checks in the sandbox, and the Kernel's own structure checks. If any one of them fails, there is no swap.
+3. The seed version is a complete project: code, tests, glossary, decision records and specs are all in the
+   version's file tree. The repository instances see in the work copy is that tree.
+4. When the same kind of error happens a second time, the fix must land in the structure or check layer. One more
+   reminder is not enough.
 
-## 为什么
+## Why
 
-- **这是"把 Claude 当人来信任"的另一半。** 编排方案不规定做法（ADR-0012），靠的是环境能把错拦下。信任来自可以重复的检查，不来自叮嘱。
-- **对会改自己的系统尤其要紧。** 写给实例的文字属于 **SIA 可改部分**：会被改掉，会被过度套用，会越积越长。检查只要有东西运行它，就一直有效。而现在 **SIA** 自己加的检查没有东西强制运行，替换之前只验"有变更说明"和一道标准小自改题。第 2 条让检查成为闸门，**SIA** 才有办法把教训沉淀下来，而不是每一版重新犯一遍。
-- **实例照着眼前的仓库干活。** 现在种子版本只有 `sia/` 下的几个源文件，没有测试、术语表、决策记录和规范，"已有项目"的工作流（ADR-0008）无从谈起，把关方的规范审查也无据可依。
+- **This is the other half of "trust Claude as you would trust a person."** The Workflow does not prescribe how to
+  do the work (ADR-0012); it relies on the environment to stop mistakes. Trust comes from checks that can be
+  repeated, not from reminders.
+- **It matters most for a system that changes itself.** Prose written for instances belongs to **SIA's own part**:
+  it gets changed, it gets over-applied, and it keeps growing. A check stays in force as long as something runs
+  it. Today nothing makes the checks **SIA** adds itself run: before a swap, only "there is a change note" and one
+  standard self-change task are checked. Item 2 makes the checks a gate. Then **SIA** has a way to keep its
+  lessons, instead of making the same mistake again in every version.
+- **Instances work from the repository in front of them.** Today the seed version has only a few source files
+  under `sia/`. It has no tests, glossary, decision records or specs. So the "existing project" process
+  (ADR-0008) has nothing to work with, and the reviewer's spec review has nothing to go by.
 
 ## Considered Options
 
-- **直接给实例装 Tan 的技能库 pstack：** 不装。用户选定的是 mattpocock-skills 的"已有项目"流程；两套流程并存违反"一件事只有一种做法"，也加重实例的上下文负担。只吸收原则。（2026-12-11 改为装：内核从此持有并给每个 Claude Code 实例加载一份 pstack 副本，见 ADR-0006“技能副本”一节；编排方案什么时候、怎么用这些技能，另行决定。）
-- **禁止注释：** 不照搬。Tan 的团队有框架、类型和 lint 承载约束；**SIA** 现在没有，内核里的说明还承担着向新实例解释边界的作用。只规定注释写持久的"为什么"。
-- **检查只增不减（候选版本不能悄悄削弱自己的检查）：** 推后到启动之后（任务单 #27）。第一版由**把关方**的审查把守：删掉或放松检查而没有理由，就是不通过。
-- **换一家模型做复核：** 推后（任务单 #27），与"Codex 独立出题"的计划合并考虑。用户已定第一版的两个实例都是 Claude Code。
-- **形式化验证：** 推后。尝试的状态流转是以后合适的对象。
+- **Install Tan's skill library pstack for instances directly:** not installed. The user chose the "existing
+  project" process of mattpocock-skills. Two processes side by side would break "one way to do each thing", and
+  would also add to the instances' context load. Take in only the principles. (Changed on 2026-12-11 to install
+  it: from then on the Kernel holds a copy of pstack and loads it into every Claude Code instance, see the "skill
+  copies" section of ADR-0006. When and how the Workflow uses these skills is decided separately.)
+- **Ban comments:** not copied as is. Tan's team has frameworks, types and lint to carry the constraints; **SIA**
+  has none of these yet, and the notes in the Kernel still explain the boundaries to new instances. The only rule:
+  comments state the lasting "why".
+- **Checks only grow (a candidate cannot quietly weaken its own checks):** put off until after launch (Order #27).
+  In the first version the **reviewer**'s review guards it: removing or loosening a check without a reason is a
+  fail.
+- **Use a model from another vendor for a second review:** put off (Order #27), to be weighed together with the
+  plan for "Codex writes test tasks on its own". The user has decided that both instances in the first version
+  are Claude Code.
+- **Formal verification:** put off. The state changes of a Run are a good target for it later.
 
-## 后果
+## Consequences
 
-- 已落地：`CODING_STANDARDS.md`；`tests/test_boundaries.py` 把内核与可改部分之间的四条边界规矩做成了程序检查。
-- 第 2、3 条是内核和种子的改动，在任务单 #26 里做。哪些文件属于可改部分、在仓库里怎么摆，由实现时确定；原则是每份文件只有一个归属，不出现两份会各自漂移的副本。
-- 候选版本自带的检查由候选版本自己写，它可以写得很松。第一版接受这一点，靠**把关方**审查和任务单 #27 补上。
-- **SIA** 换版本不经人工审查。在内层循环被证明不产出劣质改动之前，**决定方**逐版查看变更说明、改动和实例的过程记录；回退率稳定之后再让它连续跑。
-- ADR-0011 相应补充：一次尝试只做一个工作项。
+- Landed: `CODING_STANDARDS.md`; `tests/test_boundaries.py` turns the four boundary rules between the Kernel and
+  SIA's own part into program checks.
+- Items 2 and 3 are changes to the Kernel and the seed, done in Order #26. Which files belong to SIA's own part,
+  and where they sit in the repository, is settled during implementation. The principle: each file has exactly
+  one owner, and there are never two copies that drift apart.
+- The candidate writes its own checks, and it can write them loosely. The first version accepts this, and relies
+  on the **reviewer**'s review and Order #27 to close the gap.
+- **SIA** changes versions without human review. Until the inner loop is shown not to produce bad changes, the
+  **decision maker** looks at each version's change note, the changes and the instances' process records. Once
+  the rollback rate is steady, SIA may run without stopping.
+- ADR-0011 gets a matching addition: one Run works on one Order only.

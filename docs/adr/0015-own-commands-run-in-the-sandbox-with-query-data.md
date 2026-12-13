@@ -1,23 +1,45 @@
-# SIA 自己的命令：一个固定入口，在沙箱里运行，数据由内核经只读查询接口给
+# SIA's own commands: one fixed entry point, run in the sandbox, with data from the Kernel through a read-only query interface
 
-SIA 要能给自己的命令行加命令（例如"列出所有版本"）。命令的代码归可改部分，随版本换上、随退回消失；但它不能因此碰到内核存储，也不能盖住内核自带的命令（任务单 #32）。决定方代理先定了：内核不认识的子命令交给运行版本的代码、在沙箱里运行；内核自带的命令优先、不可被覆盖；数据由内核经只读查询接口（`kernel/query.py`）取出、作为数据交给进程，通道只读；入口固定一个，内部怎么分派由 SIA 自己决定，种子版本带上这个入口；用现有的沙箱身份，不新加沙箱规则；SIA 的命令出错、超时、输出太多时内核自带的命令照常可用。以下其余各条由实现者决定。
+SIA must be able to add commands to its own command line (for example "list all versions"). The code of these
+commands belongs to SIA's own part: it comes in when its version is swapped in, and goes away on a rollback. But
+that must not let it touch the Kernel's storage, or hide the Kernel's own commands (Order #32). The decision
+maker's proxy settled these first: a subcommand the Kernel does not know goes to the current version's code and
+runs in the sandbox; the Kernel's own commands come first and cannot be overridden; the Kernel takes the data out
+through a read-only query interface (`kernel/query.py`) and hands it to the process as data, over a read-only
+channel; there is one fixed entry point, SIA decides how to dispatch inside it, and the seed version ships this
+entry point; it uses the existing sandbox identity and adds no new sandbox rules; when SIA's command fails, times
+out or prints too much, the Kernel's own commands still work. The implementer decided the rest below.
 
-## 入口约定
+## Entry point rules
 
-- **认命令的顺序**：`sia [--home <目录>] <词> ...` 里，`<词>` 是内核自带的命令（`run`、`stop`、`status`、`rollback` 等，以 `kernel/cli.py` 里登记的为准）就由内核处理；以 `-` 开头的（如 `--help`）也由内核处理；其余一律交给 SIA。所以 SIA 加一条叫 `status` 的命令也不会被运行，盖不住内核。
-- **固定入口**：运行版本里的 `sia/commands.py`，内核以模块 `sia.commands` 运行它（`python -I`，`sys.path` 只加 SIA 代码所在的目录）。入口里怎么分派由 SIA 决定；种子版本的入口是一张 `COMMANDS` 表，没有登记的命令给一句大白话、退出码 2。
-- **运行哪一版**：当前运行版本。内核把这一版的 `sia/` 复制到 SIA 主目录下一块一次性的现场 `commands/<编号>/`，运行完整个删掉。还没有运行版本（从没跑过 `sia run`）、或者运行版本里没有入口文件时，内核不启动进程，直接给大白话说明、退出码 1。
-- **沙箱身份**：编排方案的身份 `launcher.ORCHESTRATOR`（先例：防砖化检查用它运行候选版本的代码）。能读的只有这块现场和放行清单里的路径；能写的只有它自己的状态目录。内核存储、版本库、主目录里的私人文件都读不到、写不了。没有新加任何沙箱规则。
-- **结果**：标准输出原样给用户；命令自己的退出码原样作为 `sia` 的退出码（负数，即被信号杀掉，按 1 算）。标准错误不给用户看，截短后记进交付记录的事件 `own_command`。
+- **How a command is matched**: in `sia [--home <directory>] <word> ...`, if `<word>` is one of the Kernel's own
+  commands (`run`, `stop`, `status`, `rollback` and so on, as registered in `kernel/cli.py`), the Kernel handles
+  it. The Kernel also handles words that start with `-` (such as `--help`). Everything else goes to SIA. So if SIA
+  adds a command named `status`, it never runs, and it cannot hide the Kernel's command.
+- **Fixed entry point**: `sia/commands.py` in the current version. The Kernel runs it as the module `sia.commands`
+  (`python -I`, with only the directory that holds SIA's code added to `sys.path`). SIA decides how to dispatch
+  inside the entry point. The seed version's entry point is a `COMMANDS` table; a command that is not in it gets
+  one plain sentence and exit code 2.
+- **Which version runs**: the current version. The Kernel copies this version's `sia/` into a one-off workspace
+  `commands/<number>/` under SIA's home directory, and deletes all of it after the run. When there is no current
+  version yet (`sia run` has never run), or the current version has no entry file, the Kernel does not start a
+  process. It gives a plain explanation and exit code 1.
+- **Sandbox identity**: the Workflow's identity `launcher.ORCHESTRATOR` (precedent: the self-change check uses it
+  to run the candidate's code). It can read only this workspace and the paths on the allow list; it can write only
+  its own state directory. It can neither read nor write the Kernel's storage, the version store, or private files
+  in the home directory. No new sandbox rule was added.
+- **Result**: standard output goes to the user as it is. The command's own exit code becomes `sia`'s exit code as
+  it is (a negative one, meaning a signal killed it, counts as 1). Standard error is not shown to the user; it is
+  cut short and recorded in the `own_command` event of the delivery record.
 
-## 数据格式（协议第 1 版）
+## Data format (protocol version 1)
 
-内核向入口的标准输入写一段 UTF-8 的 JSON，写完就关掉：
+The Kernel writes a piece of UTF-8 JSON to the entry point's standard input, then closes it:
 
 ```json
 {
   "protocol": 1,
-  "argv": ["<命令名>", "<参数>", "..."],
+  "argv": ["<command name>", "<argument>", "..."],
   "data": {
     "versions": [
       {"version": 1, "installed_at": "2026-12-09T14:04:07+08:00", "summary": "种子版本……",
@@ -27,77 +49,119 @@ SIA 要能给自己的命令行加命令（例如"列出所有版本"）。命�
 }
 ```
 
-- `argv`：用户在命令名之后敲的全部内容，原样，命令名是第一个。
-- `data.versions`：就是 `kernel.query.versions()` 的结果，每项的字段由内核固定（版本号、换上时间、变更说明摘要、花费的十进制字符串、是否为当前运行版本），按版本号从小到大。
-- 数据是内核每次现取的副本。SIA 改它碰不到版本库；没有任何回写的路。
-- 要加字段或加别的数据（例如交付记录），走内核变更申请：在 `data` 里加新的键，旧键不改含义；要改含义就升 `protocol`。
+- `argv`: everything the user typed after the command name, as it is, with the command name first.
+- `data.versions`: exactly the result of `kernel.query.versions()`. The Kernel fixes the fields of each item
+  (version number, swap-in time, change note summary, cost as a decimal string, whether it is the current
+  version). Items are sorted by version number, smallest first.
+- The data is a copy the Kernel takes fresh each time. If SIA changes it, the version store is not touched; there
+  is no way to write back.
+- To add fields or other data (for example the delivery record), go through a Kernel change request: add new keys
+  in `data`, and do not change what old keys mean. To change what a key means, raise `protocol`.
 
-## 出错、超时、输出太多
+## Errors, timeouts, too much output
 
-- **超时**：默认 30 秒，内核配置 `command_timeout_seconds` 可改（必须是大于 0 的数字，否则用默认值）。到点内核停下它连同它拉起的所有进程。
-- **输出太多**：标准输出、标准错误各不超过 1 MB。内核给子进程设了文件大小上限（超过就写不进去），同时边跑边看文件大小，到上限就停下它；输出一概不显示。
-- **出错退出**：退出码非 0、又什么都没输出时，内核说明它出错退出了、详情在交付记录里。（退出码非 0 但有输出，算命令自己给了说明，输出和退出码原样交出。）
-- **没能启动**（复制代码、准备现场出错）：同样给大白话说明。
-- 以上几种都给大白话说明、退出码 1，并记事件。命令是一个单独的进程，内核自带的命令完全不经过它，所以不受影响。
+- **Timeout**: 30 seconds by default. The Kernel config `command_timeout_seconds` can change it (it must be a
+  number greater than 0, otherwise the default is used). When time is up, the Kernel stops the command and every
+  process it started.
+- **Too much output**: standard output and standard error are each at most 1 MB. The Kernel sets a file size
+  limit on the child process (writes past it fail), and also watches the file sizes while it runs, and stops it
+  at the limit. No output is shown at all.
+- **Exits with an error**: when the exit code is not 0 and nothing was printed, the Kernel says the command
+  exited with an error and that the details are in the delivery record. (An exit code that is not 0, with output,
+  counts as the command giving its own explanation; the output and exit code are passed on as they are.)
+- **Could not start** (copying the code or preparing the workspace failed): also a plain explanation.
+- All of the above give a plain explanation and exit code 1, and record an event. The command is a separate
+  process, and the Kernel's own commands never go through it, so they are not affected.
 
 ## Considered Options
 
-- **把查询数据放成一个只读文件给命令读**：要给沙箱多放行一个位置，也让"数据从哪来"多一种做法。不采用；标准输入一处就够。
-- **在内核进程里导入 SIA 的代码**：会让 SIA 的代码拿到内核的全部权限，`tests/test_boundaries.py` 也不许。不采用。
-- **新加一个专用的沙箱身份**（例如断网、不放行钥匙串）：更严，但要改沙箱规则（另一张任务单正在改它），而且 #26 已有用户决定不为检查切断网络。不采用，用现有的编排方案身份。
-- **允许 SIA 的命令覆盖内核命令**：SIA 改一版就能让 `sia stop` 失灵。不采用。
+- **Put the query data in a read-only file for the command to read**: the sandbox would have to allow one more
+  location, and there would be a second way for "where the data comes from". Not taken; standard input alone is
+  enough.
+- **Import SIA's code in the Kernel process**: it would give SIA's code all of the Kernel's permissions, and
+  `tests/test_boundaries.py` does not allow it. Not taken.
+- **Add a new sandbox identity just for this** (for example without network and without the keychain): stricter,
+  but it would change the sandbox rules (another Order is changing them now), and in #26 the user already decided
+  not to cut off the network for checks. Not taken; use the existing Workflow identity.
+- **Let SIA's commands override Kernel commands**: one SIA version could make `sia stop` stop working. Not taken.
 
-## 后果
+## Consequences
 
-- 这份决策记录归内核，登记在 `kernel/ownership.py` 的 `KERNEL_VISIBLE` 里（编号在内核段 0001–1000）。
-- 实例写命令时按 `CODING_STANDARDS.md` 里"SIA 自己的命令"一节；种子版本自带的检查 `sia/tests/test_commands.py` 覆盖入口，入口坏了的候选版本换不上。
-- 编排方案的身份放行联网和钥匙串（ADR-0006、ADR-0010），所以 SIA 的命令也能联网、能用用户的登录。这与动手方、编排方案现在的权限相同，不比它们多。
-- SIA 主目录如果放在主目录、`/Users`、`/Volumes`、系统临时目录之外，内核存储就不在沙箱的读拒绝范围里。这对所有实例都一样，不是这里新开的口子；SIA 主目录应放在主目录下。
+- This decision record belongs to the Kernel and is registered in `KERNEL_VISIBLE` in `kernel/ownership.py` (its
+  number is in the Kernel range 0001-1000).
+- When instances write commands, they follow the "SIA's own commands" section in `CODING_STANDARDS.md`. The seed
+  version's own check `sia/tests/test_commands.py` covers the entry point, so a candidate with a broken entry
+  point cannot be swapped in.
+- The Workflow identity allows the network and the keychain (ADR-0006, ADR-0010), so SIA's commands can also use
+  the network and the user's login. These are the same permissions the implementer and the Workflow have now, no
+  more.
+- If SIA's home directory is outside the user's home directory, `/Users`, `/Volumes` and the system temporary
+  directory, the Kernel's storage is not in the range the sandbox denies reads to. This is the same for all
+  instances, not a new gap opened here. SIA's home directory should be under the user's home directory.
 
-## 补充：进度数据（2026-12-09，给 `sia board`）
+## Addendum: progress data (2026-12-09, for `sia board`)
 
-`data` 里加一个键 `progress`（旧键不改含义，协议仍是第 1 版），就是 `kernel.query.progress()` 的结果，字段由内核固定：
+`data` gets a key `progress` (old keys keep their meaning, and the protocol is still version 1). It is the result
+of `kernel.query.progress()`, and the Kernel fixes its fields:
 
-- `runs`：每次 Run 一项，按编号从小到大。
-  - 字段：`number`、`id`、`item`（工作项编号）、`title`、`status` 和大白话 `status_plain`、`station`（走到哪一站：干活 / 检查候选版本 / 防砖化检查 / 排队等换版本 / 收尾）、`role`（正在调用哪一方）、`slot`、`programs`、`started_at`、`ended_at`；
-  - 还没结束的 `ended_at` 为空串。
-- `questions`：等决定方回答或批准的事，字段 `number`、`run`、`kind`、`text`、`asked_at`。
-- `lines`：每条 Line 的容量和占用。
-  - 现在只有一条默认 Line：`name`、`capacity`（parallel_attempts）、`busy`；
-  - `slots` 是每个工位用的程序和正在做的 Run。
-- `quota`：两家分开。
-  - `windows`：各窗口用了百分之几、什么时候重置，整个账号的，过了重置时间的按 0 算；
-  - `read_at`、`calls`、`seconds`；
-  - `tokens`：输入 / 缓存读入 / 缓存写入 / 输出 / 推理。
-  - 不带美元（ADR-0020）。
+- `runs`: one item per Run, sorted by number, smallest first.
+  - fields: `number`, `id`, `item` (the Order number), `title`, `status` and its plain-words form `status_plain`,
+    `station` (which Station it has reached: working / checking the candidate / self-change check / waiting in
+    line to swap versions / wrapping up), `role` (which party is being called now), `slot`, `programs`,
+    `started_at`, `ended_at`;
+  - `ended_at` is an empty string while the Run has not ended.
+- `questions`: things waiting for the decision maker to answer or approve, with fields `number`, `run`, `kind`,
+  `text`, `asked_at`.
+- `lines`: the capacity and use of each Line.
+  - Today there is only one default Line: `name`, `capacity` (parallel_attempts), `busy`;
+  - `slots` gives, for each slot, the program it uses and the Run it is working on.
+- `quota`: the two vendors are kept apart.
+  - `windows`: what percentage of each window is used and when it resets, for the whole account; a window past
+    its reset time counts as 0;
+  - `read_at`, `calls`, `seconds`;
+  - `tokens`: input / cache read / cache write / output / reasoning.
+  - No dollars (ADR-0020).
 
-只读：取数据时不新建任何文件。开工和结束时间取自交付记录的事件。
+Read-only: taking the data creates no files. Start and end times come from the delivery record's events.
 
 
-## 补充：和用户的文件打交道（2026-12-09，`sia lines new/check` 在真实入口下用不了）
+## Addendum: working with the user's files (2026-12-09, `sia lines new/check` could not be used through the real entry point)
 
-命令仍然只在沙箱里跑、碰不到用户目录；由内核在两头替它读写。协议仍是第 1 版，`data` 里加三个键：
+Commands still run only in the sandbox and cannot touch the user's directories; the Kernel reads and writes for
+them at both ends. The protocol is still version 1, and `data` gets three keys:
 
-- `cwd`：用户敲命令时的当前目录（绝对路径字符串）。只是告诉命令，命令打不开它。
-- `files`：命令行上用户点名的、确实存在的普通文件。
-  - 形如 `{用户写的那个词: {"path": 绝对路径, "text": 内容}}`；也认 `--选项=路径` 里的路径；相对路径按 `cwd` 算。
-  - 读不了的给 `{"path", "error": 大白话原因}`，不给 `text`：不是 UTF-8 文本、单个超过 1 MB、加起来超过 4 MB、或者在 SIA 内核存储里。
-  - 内核不扫目录，只看用户自己敲的词；没点名到存在的文件就是空表。
-- `output_dir`：命令要交给用户的文件写在这里（只写第一层的普通文件）。
-  - 命令以退出码 0 结束后，内核把它们搬到 `cwd`：同名文件已存在就不覆盖；
-  - 链接、目录、隐藏文件、超过 1 MB 的、第 21 个起的都不写。
-  - 每个文件写没写，内核在命令的输出后面各加一行“（内核）已写到 …”/“（内核）没有写 …：原因”，交付记录的 `own_command` 事件里也有。
-  - 命令自己不要再说“已生成”之类的话当作写成了的凭据；以内核那一行为准。
+- `cwd`: the user's current directory when they typed the command (an absolute path string). It only tells the
+  command where that is; the command cannot open it.
+- `files`: ordinary files that the user named on the command line and that exist.
+  - Shaped like `{word the user wrote: {"path": absolute path, "text": content}}`. The path in `--option=path` is
+    also recognised. Relative paths are resolved against `cwd`.
+  - A file that cannot be read gets `{"path", "error": plain-words reason}` and no `text`: when it is not UTF-8
+    text, is over 1 MB on its own, brings the total over 4 MB, or is in SIA's Kernel storage.
+  - The Kernel does not scan directories; it looks only at the words the user typed. If no existing file is named,
+    the table is empty.
+- `output_dir`: the command writes the files it hands to the user here (only ordinary files at the top level).
+  - After the command ends with exit code 0, the Kernel moves them to `cwd`. If a file with the same name already
+    exists, it is not overwritten;
+  - links, directories, hidden files, files over 1 MB, and the 21st file onward are not written.
+  - For each file, the Kernel adds one line after the command's output to say whether it was written:
+    "（内核）已写到 …" ("(Kernel) written to ...") / "（内核）没有写 …：原因" ("(Kernel) not written ...: reason").
+    The `own_command` event in the delivery record has these too.
+  - The command itself should not say things like "已生成" ("generated") as proof that a file was written; the
+    Kernel's line is what counts.
 
-## 补充：交审前跑仓库自带的检查（2026-12-09，a-0092 / #210 的申请）
+## Addendum: run the repository's own checks before review (2026-12-09, request from a-0092 / #210)
 
-编排方案不开子进程；它在步骤里交一个内核操作 `{"kernel": {"op": "run_checks"}}`（ADR-0012 的内核操作，和 `review_copy` 同一条路）：
+The Workflow does not start child processes. In a step it hands in a Kernel operation
+`{"kernel": {"op": "run_checks"}}` (a Kernel operation from ADR-0012, the same path as `review_copy`):
 
-- 内核在实现区的一份副本上运行 `python3 -m unittest discover -s sia -t .`（加上内核只读文件），沙箱身份、超时（`checks_timeout_seconds`）和换上前的候选检查完全一样；实现区本身不动。
-- 回到编排方案状态里的那一条：`ok` 为真表示检查跑完了；`data` 是
-  - `passed`：通过与否；
-  - `summary`：大白话结论（不通过时列出没通过的测试）；
-  - `output`：输出的最后 4000 个字符；
-  - `command`：跑的是哪条命令。
-- 检查被叫停时 `ok` 为假、`passed` 为假。
-- 不通过就交回动手方、不送审，由编排方案自己决定；内核在换上前仍会再跑一遍候选检查，这条底线不变。
+- The Kernel runs `python3 -m unittest discover -s sia -t .` on a copy of the work copy (plus the Kernel's
+  read-only files), with exactly the same sandbox identity and timeout (`checks_timeout_seconds`) as the candidate
+  checks before a swap. The work copy itself is not touched.
+- The entry that comes back in the Workflow's state: `ok` true means the checks ran to the end; `data` is
+  - `passed`: whether they passed;
+  - `summary`: the result in plain words (on a fail, it lists the tests that failed);
+  - `output`: the last 4000 characters of the output;
+  - `command`: which command ran.
+- When the checks are stopped, `ok` is false and `passed` is false.
+- On a fail, the Workflow itself decides whether to send the work back to the implementer instead of sending it
+  to review. The Kernel still runs the candidate checks again before a swap; that floor does not change.

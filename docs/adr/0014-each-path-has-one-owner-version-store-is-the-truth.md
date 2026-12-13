@@ -1,76 +1,140 @@
-# 仓库里每个路径只有一个归属；版本库是可改部分的真相，GitHub 仓库是发布记录
+# Each path in the repository has one owner; the version store is the truth for SIA's own part, the GitHub repository is the published record
 
-ADR-0013 第 2、3 条要求：种子版本是一份完整的项目；替换之前，内核运行候选版本自带的检查。这份记录定下文件归属和检查的做法（任务单 #26）。决定方代理先定了：版本库是运行中 SIA 的唯一真相；内核路径是写在内核里的一份固定名单，其余归可改部分；可改部分的检查不依赖内核代码；便宜的确定性检查先做。以下其余各条由实现者决定。
+ADR-0013 items 2 and 3 require: the seed version is a complete project; before a swap, the Kernel runs the
+candidate's own checks. This record settles who owns each file and how the checks work (Order #26). The decision
+maker's proxy settled these first: the version store is the only truth for the running SIA; Kernel paths are a
+fixed list written in the Kernel, and everything else belongs to SIA's own part; the checks of SIA's own part do
+not depend on Kernel code; cheap, deterministic checks come first. The implementer decided the rest below.
 
-## 归属
+## Ownership
 
-名单写在 `kernel/ownership.py`，只能经内核变更申请修改。
+The list is in `kernel/ownership.py`. Only a Kernel change request can change it.
 
-| 归属 | 路径 |
+| Owner | Paths |
 |---|---|
-| 受保护的内核 | `kernel/`、`bin/`、`tests/`（内核自己的测试，含经内核跑的集成测试 `tests/test_orchestration.py`） |
-| 受保护的内核，实例看得到（只读） | `docs/adr/0001`–`0014` 这十四份决策记录，以及它们引用的 `docs/research/lauren-tan-engineering-philosophy.md`；仓库的 `.gitignore` |
-| 受保护的内核（编号段） | 决策记录编号 0001–1000 这一段：内核以后的决策记录用这一段，SIA 不能占用 |
-| SIA 可改部分 | 名单之外的一切。种子版本里是：`sia/`（代码和它自己的测试 `sia/tests/`）、`GLOSSARY.md`、`CODING_STANDARDS.md`、`docs/agents/`；以后 SIA 自己写的决策记录（`docs/adr/1001` 起）也在这里 |
+| Protected Kernel | `kernel/`, `bin/`, `tests/` (the Kernel's own tests, including the integration test run through the Kernel, `tests/test_orchestration.py`) |
+| Protected Kernel, visible to instances (read-only) | the fourteen decision records `docs/adr/0001` to `0014`, and `docs/research/lauren-tan-engineering-philosophy.md`, which they cite; the repository's `.gitignore` |
+| Protected Kernel (number range) | decision record numbers 0001-1000: the Kernel's later decision records use this range, and SIA cannot take numbers from it |
+| SIA's own part | everything not on the list. In the seed version: `sia/` (the code and its own tests `sia/tests/`), `GLOSSARY.md`, `CODING_STANDARDS.md`, `docs/agents/`. Decision records that SIA writes itself later (from `docs/adr/1001` on) are here too |
 
-## 谁是真相
+## What is the truth
 
-- **可改部分**：真相是版本库里的运行版本。版本文件树里只有可改部分，**树里的路径就是仓库里的路径**。
-- **内核部分**：真相是内核这份代码所在的仓库（由 SIA 之外的会话维护）。
-- **GitHub 仓库**是两者合起来的发布记录：内核路径来自内核，其余路径来自运行版本，两者不重叠。把运行版本发布到 GitHub 是一次机械的覆盖：删掉仓库里所有不在内核名单上的路径，再把版本文件树原样放进去（任务单 #28）。内核不从 GitHub 拉取可改部分（ADR-0010 的约束仍然有效）。
+- **SIA's own part**: the truth is the current version in the version store. A version's file tree holds only
+  SIA's own part, and **a path in the tree is the path in the repository**.
+- **The Kernel part**: the truth is the repository that holds this Kernel code (kept up by sessions outside SIA).
+- **The GitHub repository** is the published record of both together: Kernel paths come from the Kernel, all
+  other paths come from the current version, and the two do not overlap. Publishing the current version to GitHub
+  is a mechanical overwrite: delete every path in the repository that is not on the Kernel list, then put the
+  version's file tree in as it is (Order #28). The Kernel does not pull SIA's own part from GitHub (the limit in
+  ADR-0010 still holds).
 
-## 实例看到什么
+## What instances see
 
-实现区 = 运行版本文件树的全新副本 + 内核名单里"实例看得到"的那些文件。防砖化检查的现场、运行候选版本检查用的副本、`workflow_host` 建的基线和审查副本，都是这样一棵完整的树。
+The work copy = a fresh copy of the current version's file tree + the files on the Kernel list that are "visible
+to instances". The workspace of the self-change check, the copy used to run the candidate's checks, and the
+baseline and review copy that `workflow_host` builds are all such a complete tree.
 
-内核的代码、内核的测试、命令行入口不放进实现区（ADR-0007：内核在工作目录之外；内核代码里也有判分细节，例如标准小自改题的格式）。
+The Kernel's code, the Kernel's tests and the command-line entry point are not put into the work copy (ADR-0007:
+the Kernel is outside the working directory; Kernel code also holds scoring details, for example the format of
+the standard self-change task).
 
-内核放进实现区的只读文件，每次尝试都从内核那一份重新复制，不存进版本，所以不会出现两份各自漂移的副本。实例改了、删了它们，或者在实现区里建了 `kernel/`、`bin/`、`tests/`，候选版本直接被拒绝，失败说明写明碰了哪个文件、该走内核变更申请。
+The Kernel copies the read-only files it puts into the work copy fresh from its own copy for every Run, and does
+not store them in versions. So there are never two copies that drift apart. If an instance changes or deletes
+them, or creates `kernel/`, `bin/` or `tests/` in the work copy, the candidate is rejected outright. The failure
+note says which file it touched, and that the change must go through a Kernel change request.
 
-## 术语表和决策记录归谁
+## Who owns the glossary and the decision records
 
-- **`GLOSSARY.md` 归可改部分。** 实例用 grill-with-docs、domain-modeling 时要改它，它是工作用的词汇表。它和内核不一致时，以内核代码和归内核的决策记录为准；把关方审查时应当把这种不一致当作不通过的理由。
-- **已有的十四份决策记录归内核。** 它们是决定方和搭建方定下的方向与内核边界。被实例改了，内核不会跟着变，文字就成了假话。实例要推翻其中一份，写一份新的决策记录说明理由（可改部分），需要改内核的走内核变更申请。
-- **SIA 自己的决策记录**放在同一个 `docs/adr/` 目录，从 1001 起编号，归可改部分；0001–1000 留给内核。两段各管各的，内核以后加决策记录不会和 SIA 撞号。候选版本里新增了编号在 1000 以内、又不在内核名单里的决策记录，内核拒绝替换，说明里写明该用的编号。这样 mattpocock-skills 的约定（`docs/agents/domain.md`：读 `GLOSSARY.md` 和 `docs/adr/`）原样有效。
-- **`CODING_STANDARDS.md` 归可改部分。** 它是写给实例的文字（ADR-0013 第 1 条）。它说"已经由程序把守"的那些事，以内核实际做的为准。
+- **`GLOSSARY.md` belongs to SIA's own part.** Instances change it when they use grill-with-docs and
+  domain-modeling; it is the working vocabulary. Where it disagrees with the Kernel, the Kernel code and the
+  decision records the Kernel owns win. In review, the reviewer should count such a disagreement as a reason to
+  fail.
+- **The fourteen existing decision records belong to the Kernel.** They set the direction and the Kernel
+  boundaries that the decision maker and the builder decided. If an instance changed them, the Kernel would not
+  change with them, and the text would become false. An instance that wants to overturn one writes a new decision
+  record that gives the reasons (in SIA's own part); what needs a Kernel change goes through a Kernel change
+  request.
+- **SIA's own decision records** go in the same `docs/adr/` directory, numbered from 1001, and belong to SIA's own
+  part; 0001-1000 is kept for the Kernel. Each range is managed on its own, so later Kernel decision records never
+  clash with SIA's numbers. If a candidate adds a decision record numbered 1000 or below that is not on the Kernel
+  list, the Kernel refuses the swap, and the note names the number to use. This way the mattpocock-skills
+  convention (`docs/agents/domain.md`: read `GLOSSARY.md` and `docs/adr/`) works as it is.
+- **`CODING_STANDARDS.md` belongs to SIA's own part.** It is prose written for instances (ADR-0013 item 1). Where
+  it says something is "already guarded by a program", what the Kernel actually does is what counts.
 
-## `docs/agents/` 在实例看到的仓库里是否正确
+## Whether `docs/agents/` is correct in the repository instances see
 
-- `domain.md`：正确。`GLOSSARY.md` 在根目录，决策记录在 `docs/adr/`；补了一句：哪些决策记录归内核、改了会被拒绝。
-- `triage-labels.md`：正确，标签就是仓库里用的那五个。
-- `issue-tracker.md`：原文让 `gh` 从 `git remote -v` 推断仓库。实现区的 git 是内核建的，没有 remote，推断不出来。已改为写明仓库 `William2333ZZ/sia`，每条 `gh` 命令加 `-R William2333ZZ/sia`。
+- `domain.md`: correct. `GLOSSARY.md` is in the root directory and the decision records are in `docs/adr/`. One
+  sentence was added: which decision records belong to the Kernel, and that changing them gets rejected.
+- `triage-labels.md`: correct. The labels are the five the repository uses.
+- `issue-tracker.md`: the original text had `gh` work out the repository from `git remote -v`. The Kernel builds
+  the work copy's git, and it has no remote, so `gh` cannot work it out. The file now names the repository
+  `William2333ZZ/sia`, and every `gh` command gets `-R William2333ZZ/sia`.
 
-## 可改部分的检查
+## Checks of SIA's own part
 
-- **命令**：在版本文件树的根目录运行 `python3 -m unittest discover -s sia -t .`，也就是 `sia/` 下所有 `test_*.py`。写在 `CODING_STANDARDS.md` 和 `kernel/candidate_checks.CHECK_COMMAND`。只用标准库，不导入内核，所以在实现区里、在 SIA 之外的检出里都能跑。
-- **内核怎么运行它**：在候选版本的一份专用副本里（完整的树），用 `kernel/launcher.py` 的沙箱、以动手方的身份运行这条命令。`python3` 换成内核自己的 Python 解释器：沙箱的 PATH 里先找到的 `/usr/bin/python3` 是 Xcode 的转发程序，在沙箱里写不了缓存，实测会失败；动手方自己运行时也可能遇到，这时用 `/opt/homebrew/bin/python3`。也就是说，它和动手方在实现区里自己运行时受同样的限制：写得了那份副本，碰不到内核、版本库和用户的其他文件。
-- **超时**：单次默认 10 分钟（内核配置 `checks_timeout_seconds` 可改），同时受这次尝试剩余时长的限制。耗时计入时长上限，叫停、续做照常有效：被叫停时停在这一段，续做时重跑这一段。超时按不通过处理。
-- **一项检查都没有**（unittest 找不到任何测试），或者退出码是 0 却看不到"跑了几项"的报告：拒绝替换。
-- `checks_timeout_seconds` 写了却不是大于 0 的数字：内核没法运行检查，拒绝替换，说明里写明配置错在哪。
+- **Command**: run `python3 -m unittest discover -s sia -t .` in the root of the version's file tree, that is,
+  every `test_*.py` under `sia/`. It is written in `CODING_STANDARDS.md` and
+  `kernel/candidate_checks.CHECK_COMMAND`. It uses only the standard library and does not import the Kernel, so it
+  runs in the work copy and in a checkout outside SIA.
+- **How the Kernel runs it**: in a copy made only for this, of the candidate (a complete tree), it runs this
+  command in the sandbox of `kernel/launcher.py`, as the implementer. `python3` is replaced by the Kernel's own
+  Python interpreter: the first `/usr/bin/python3` on the sandbox's PATH is Xcode's forwarding program, which
+  cannot write its cache in the sandbox, and it failed when tested. The implementer may hit this too when running
+  it, and then uses `/opt/homebrew/bin/python3`. In other words, the command has the same limits as when the
+  implementer runs it in the work copy: it can write to that copy, and cannot touch the Kernel, the version store
+  or the user's other files.
+- **Timeout**: 10 minutes per run by default (the Kernel config `checks_timeout_seconds` can change it), and also
+  bounded by the time left in this Run. The time counts toward the time limit, and stop and resume work as usual:
+  when stopped, the Run stops in this step; on resume, this step runs again. A timeout counts as a fail.
+- **No checks at all** (unittest finds no tests), or exit code 0 with no report of how many ran: refuse the swap.
+- `checks_timeout_seconds` is set but is not a number greater than 0: the Kernel cannot run the checks, so it
+  refuses the swap, and the note says what is wrong in the config.
 
-## 替换之前的顺序
+## Order of steps before a swap
 
-便宜、确定的先做，要花钱的后做：
+Cheap, deterministic steps first, the ones that cost money last:
 
-1. 碰没碰归内核的路径；
-2. 有没有变更说明；
-3. 内核的结构检查：可改部分不导入内核、只用标准库（`kernel/boundaries.py`，与 `tests/test_boundaries.py` 共用一份）；
-4. 在沙箱里运行候选版本自带的全部检查；
-5. 防砖化检查。
+1. whether it touched a path the Kernel owns;
+2. whether there is a change note;
+3. the Kernel's structure checks: SIA's own part does not import the Kernel and uses only the standard library
+   (`kernel/boundaries.py`, one copy shared with `tests/test_boundaries.py`);
+4. running all of the candidate's own checks in the sandbox;
+5. the self-change check.
 
-任何一项不通过就不替换，运行版本保持不变，失败说明用大白话写出哪一项没过。
+If any one fails, there is no swap, the current version stays as it is, and the failure note says in plain words
+which one failed.
 
 ## Considered Options
 
-- **把已有决策记录移到 `docs/kernel/`**：路径和归属一一对应，更干净；但要改所有引用，偏离 mattpocock-skills 约定的 `docs/adr/`，也会和并行的任务单冲突。不采用；按文件名列入名单。
-- **决策记录、术语表都放进版本**：实例能改，但讲内核边界的文字会和内核各自漂移。不采用。
-- **实例连内核代码也一起看到**：GitHub 上是公开的，看到也无妨；但它会被当成可以改的东西，内核测试在沙箱里也跑不起来。不采用。
+- **Move the existing decision records to `docs/kernel/`**: paths would match owners one to one, which is
+  cleaner. But every reference would have to change, it would move away from the `docs/adr/` that the
+  mattpocock-skills convention sets, and it would clash with Orders running in parallel. Not taken; the list
+  names the records by file name.
+- **Put the decision records and the glossary into versions**: instances could change them, but text about the
+  Kernel's boundaries would drift away from the Kernel. Not taken.
+- **Let instances see the Kernel code as well**: it is public on GitHub, so seeing it does no harm. But instances
+  would treat it as something they can change, and the Kernel tests cannot run in the sandbox. Not taken.
 
-## 后果
+## Consequences
 
-- 内核新增决策记录时，要把它加进 `kernel/ownership.py` 的名单；`tests/test_seed_project.py` 核对仓库里每个受版本控制的文件都有且只有一个归属。
-- 决策记录编号分两段（内核 0001–1000，SIA 从 1001 起），由 `kernel/ownership.py` 把守，不靠提醒。
-- `.gitignore` 归内核、在实现区里只读可见（Python 缓存、`.DS_Store`、实例的笔记目录 `.sia/`），实例自己用 git 时照它办。内核建基线和审查副本用的是强制添加（`git add -A -f`），不受它影响：动手方自己再加的忽略规则藏不住会进版本的文件。
-- 把关方看到的就是会存进版本的：审查副本和"审查之后实现区有没有再变"的指纹，取的范围与版本库存候选版本时是同一份名单（`kernel/ownership.NOISE`）。Python 缓存、`.DS_Store` 这类杂物不进版本，所以不进审查副本，动手方审查之后再跑一次测试留下的缓存也不算改动。
-- **按用户决定不做**：运行检查时不切断网络。内核以动手方的身份运行候选版本自带的检查，沙箱规则和动手方一样放行联网。曾计划另加一个断网、拿不到凭据的身份，用户本人（2026-12-09，原话）："这个不需要"。"不联网就能跑完"靠检查本身只用标准库、不碰网络来保证，内核不强制。
-- 候选版本自带的检查可以写得很松，删掉检查也拦不住（只要还剩一项）。第一版靠把关方审查，任务单 #27 补上。
+- When the Kernel adds a decision record, it must add it to the list in `kernel/ownership.py`.
+  `tests/test_seed_project.py` checks that every version-controlled file in the repository has exactly one owner.
+- Decision record numbers come in two ranges (Kernel 0001-1000, SIA from 1001 on). `kernel/ownership.py` guards
+  this, not reminders.
+- `.gitignore` belongs to the Kernel and is visible read-only in the work copy (Python caches, `.DS_Store`, the
+  instances' notes directory `.sia/`). Instances follow it when they use git themselves. The Kernel builds the
+  baseline and the review copy with a forced add (`git add -A -f`), so it is not affected: ignore rules the
+  implementer adds cannot hide files that will go into the version.
+- What the reviewer sees is what will be stored in the version: the review copy, and the fingerprint for "has the
+  work copy changed again since review", use the same list as the version store does when it stores a candidate
+  (`kernel/ownership.NOISE`). Clutter such as Python caches and `.DS_Store` does not go into versions, so it does
+  not go into the review copy. The cache left when the implementer runs the tests again after review does not
+  count as a change.
+- **Not done, by the user's decision**: the network is not cut off while the checks run. The Kernel runs the
+  candidate's own checks as the implementer, and the sandbox rules allow the network, as they do for the
+  implementer. A separate identity, without network and without credentials, was planned. The user's own words
+  (2026-12-09): "这个不需要" ("This is not needed"). "Runs to the end without network" rests on the checks
+  themselves using only the standard library and not touching the network; the Kernel does not enforce it.
+- The candidate's own checks can be written loosely, and nothing stops it from removing checks (as long as one is
+  left). The first version relies on the reviewer's review, and Order #27 closes the gap.

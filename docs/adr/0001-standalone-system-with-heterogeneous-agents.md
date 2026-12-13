@@ -1,15 +1,27 @@
-# SIA 是独立运行的系统；异构智能体是最终目标，种子只用 Claude Code
+# SIA is a standalone system; mixed kinds of agents are the end goal, and the seed uses only Claude Code
 
-SIA 是自己启动、自己调度智能体的独立程序，不是寄生在某一个 Claude Code 会话里的子代理组合。SIA 的开发过程本身就是自举（ADR-0003）。
+SIA is a standalone program that starts itself and runs its own agents. It is not a set of subagents living inside
+one Claude Code session. SIA is developed by bootstrapping itself (ADR-0003).
 
-由多种智能体（Claude Code、Codex、dsh 这类）组成仍是最终目标的一部分。但种子只用 Claude Code：动手方和把关方是两个相互独立的 Claude Code 实例。让第二种智能体在 SIA 里承担实质工作，由种子自己长出来，这本身就是一次名副其实的自举。为此，种子保留智能体适配这道边界。
+Being made of several kinds of agents (Claude Code, Codex, dsh and the like) is still part of the end goal. But the
+seed uses only Claude Code: the implementer and the reviewer are two separate Claude Code instances. Having a second
+kind of agent do real work in SIA is something the seed grows on its own, and that is a true act of bootstrapping in
+itself. For this, the seed keeps the agent adapter as a boundary.
 
-## 修订记录
+## Revision history
 
-- 2026-12-09 初版要求"第一版就必须同时接入至少两种智能体"，理由是只接一种，"智能体"这层抽象就得不到检验。
-- 2026-12-09 修订，依据用户原话："SIA 内部由 Claude Code 动手，claude code 也负责把关，就是现在这样的"。修订后，种子不要求第二种智能体承担关键工作。原来的理由由两点承接：智能体适配边界保留；接入第二种智能体列为种子自举的候选。代价是种子的动手方和把关方模型相同、盲点相同，降低这种风险的做法见规格 #1。
+- 2026-12-09 The first version required "the first version must connect at least two kinds of agents at once". The
+  reason: with only one kind, the "agent" layer of abstraction is never tested.
+- 2026-12-09 Revised, based on the user's own words: "SIA 内部由 Claude Code 动手，claude code 也负责把关，就是现在这样的"
+  ("Inside SIA, Claude Code does the work and claude code also does the review, just as it is now"). After the
+  revision, the seed does not require a second kind of agent to do key work. Two points take over the old reason:
+  the agent adapter boundary stays; connecting a second kind of agent is listed as a candidate for the seed's
+  bootstrapping. The cost is that the seed's implementer and reviewer use the same model and have the same blind
+  spots. Spec #1 says how to lower this risk.
 
 ## Considered Options
 
-- **在一个 Claude Code 会话里用子代理实现**：被否决。这样 SIA 就不再是一个能独立启动的东西。
-- **种子就接入 Claude Code 和 dsh 两种**：本 ADR 初版的做法，按用户最新的决定撤回。
+- **Build it with subagents inside one Claude Code session**: rejected. Then SIA would no longer be something that
+  can start on its own.
+- **The seed connects both Claude Code and dsh**: the approach of this ADR's first version, withdrawn after the
+  user's latest decision.

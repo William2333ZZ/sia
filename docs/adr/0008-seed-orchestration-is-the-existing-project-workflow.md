@@ -1,68 +1,96 @@
-# 种子的编排方案就是 mattpocock-skills 的"已有项目"工作流
+# The seed's Workflow is mattpocock-skills' "existing project" workflow
 
-用户定义的第一版成果（原话）："你现在启动的是claude code，之后你启动 sia"；"启动sia里面的有两个claude code 他们有 mattpocock-skill，然后按照 已有项目继续迭代"；"你来代替我来决策不断实现sia这这最终目标"。所以种子的编排方案不再由我们自拟，而是采用 Matt Pocock skills 的"已有项目"工作流：
+The user defined the first version's outcome (their own words): "你现在启动的是claude code，之后你启动 sia" ("what you
+are starting now is claude code; after that, you start sia");
+"启动sia里面的有两个claude code 他们有 mattpocock-skill，然后按照 已有项目继续迭代" ("inside the started sia there
+are two claude code, they have mattpocock-skill, and then they keep iterating as an existing project");
+"你来代替我来决策不断实现sia这这最终目标" ("you make the decisions in my place and keep working toward sia's final goal"). So we no longer draft the seed's
+Workflow ourselves. It uses the "existing project" workflow of Matt Pocock's skills:
 
-- 新功能：grill-with-docs →（小）implement 或（大）to-spec → to-tickets → implement；
-- 明确的小改动：tdd → code-review；
-- 疑难故障：diagnosing-bugs → 修复 → retro；
-- 外部反馈：triage → implement；
-- 发 PR：用 pr 技能写描述。
+- new feature: grill-with-docs -> (small) implement, or (large) to-spec -> to-tickets -> implement;
+- clear small change: tdd -> code-review;
+- hard fault: diagnosing-bugs -> fix -> retro;
+- outside feedback: triage -> implement;
+- opening a PR: the pr skill writes the description.
 
-SIA 迭代的"已有项目"就是 SIA 自己的仓库。（2026-12-09，依据用户原话；下列映射为记录者自行决定的技术事项。）
+The "existing project" SIA iterates on is SIA's own repository. (2026-12-09, based on the user's words; the
+mapping below covers technical matters the recorder decided alone.)
 
-## 两个实例的分工
+## How the two instances split the work
 
-原则不变：把关方不改实现；判定不看动手方的自我解释；两个实例使用全新且相互独立的会话，模型档位由内核决定。
+The principles stay: the reviewer does not change the implementation; the verdict does not look at the
+implementer's own explanations; the two instances use fresh sessions, independent of each other, and the Kernel
+sets the model tier.
 
-| 技能 | 由谁跑 | 说明 |
+| Skill | Run by | Notes |
 |---|---|---|
-| grill-with-docs、to-spec、to-tickets | 动手方 | 追问对象是决定方，经提问通道转达。规格和任务单经决定方批准后锁定。 |
-| implement、tdd、diagnosing-bugs、pr | 动手方 | implement 自带的那次自审可以保留，但不算数。 |
-| code-review | 把关方 | 在内核准备的审查副本上进行：提交被压成一个，提交说明换成中性的"任务单 #N"，不提供 PR 描述，因此把关方看不到动手方的自我解释。Spec 轴对照已锁定的任务单验收条件。 |
-| triage | 把关方 | 只给出建议的状态和简要说明；第一级闸门期间，改成 ready-for-agent 必须经决定方批准。 |
-| retro | 把关方 | 在一轮结束、判定已经做出之后才跑，可以读动手方的会话记录。产出改进建议，以新 issue 的形式交决定方分诊。 |
+| grill-with-docs, to-spec, to-tickets | implementer | The questions go to the decision maker, passed on through the question channel. The spec and the Orders' text are locked once the decision maker approves them. |
+| implement, tdd, diagnosing-bugs, pr | implementer | The self-review that implement does on its own may stay, but it does not count. |
+| code-review | reviewer | Runs on the review copy the Kernel prepares: the commits are squashed into one, the commit message is replaced by the neutral "任务单 #N" ("Order #N"), and no PR description is given, so the reviewer cannot see the implementer's own explanations. The Spec axis checks against the acceptance items of the locked Order. |
+| triage | reviewer | Gives only a suggested state and a short note. During gate level 1, a change to ready-for-agent needs the decision maker's approval. |
+| retro | reviewer | Runs only after a round ends and the verdict is made, and may read the implementer's session log. It produces improvement suggestions as new issues for the decision maker to triage. |
 
-**原规格中与技能重叠的做法并掉，不两套并存**：
-- "把关方先写检查并锁定"由两样东西取代：经决定方批准、锁定的任务单验收条件，以及动手方用 tdd 先写的测试。
-- "把关方盲判、只看行为"由 code-review 在审查副本上进行来落实。
+**Practices in the earlier spec that overlap the skills are merged into them, not kept as a second set**:
+- "The reviewer writes the checks first and locks them" is replaced by two things: the acceptance items of the
+  locked Order, approved and locked by the decision maker, and the tests the implementer writes first with tdd.
+- "The reviewer judges blind, by behaviour only" is carried out by running code-review on the review copy.
 
-**保留**：
-- 对抗式的角色设定；
-- 不透露尝试序号；
-- 埋缺陷抽检；
-- 闸门以决定方在 SIA 之外的检查为准。
+**Kept**:
+- the adversarial role setup;
+- not revealing the Run number;
+- planted-defect spot checks;
+- the gate goes by the decision maker's checks outside SIA.
 
-## "只允许人手动调用"的技能怎么在无人值守时用上（2026-12-09 实测）
+## How skills that "only a person may invoke" get used unattended (measured 2026-12-09)
 
-- 在 `claude -p` 的提示词开头写斜杠命令，可以调用标有 `disable-model-invocation: true` 的技能。项目级技能、用 `--plugin-dir` 加载的插件、已安装的 mattpocock 插件，三种来源都实测成功；例如 `claude -p "/mattpocock-skills:grill-with-docs …"` 能把技能加载进来。
-- 让模型自己去调用这类技能不行：实测回复 NO-SKILL。
-- 因此，工作流中每一步由 SIA 的编排方案用斜杠命令发起一次调用，相当于替人按下按钮。技能内部再调用的那些技能（grilling、domain-modeling、tdd、code-review）都允许模型调用，不受影响。
-- 技能不从用户的 `~/.claude/plugins` 读取。内核保存一份固定版本的副本（MIT 许可，附带原许可证），用 `--plugin-dir` 以只读方式加载。动手方和把关方加载的都是这份副本。SIA 改不了把关方用的 code-review 等技能，否则 SIA 可以通过把审查技能改松来给自己放行。以后 SIA 想改技能，走内核变更申请；也可以在 SIA 可改部分里新增自己的技能。
+- A slash command at the start of the `claude -p` prompt can invoke a skill marked
+  `disable-model-invocation: true`. All three sources were measured to work: project-level skills, plugins loaded
+  with `--plugin-dir`, and the installed mattpocock plugin. For example,
+  `claude -p "/mattpocock-skills:grill-with-docs …"` loads the skill.
+- Asking the model to invoke such a skill itself does not work: the measured reply was NO-SKILL.
+- So for each step of the workflow, SIA's Workflow starts one call with a slash command. This stands in for a
+  person pressing the button. The skills that a skill invokes inside itself (grilling, domain-modeling, tdd,
+  code-review) all allow model invocation, so they are not affected.
+- Skills are not read from the user's `~/.claude/plugins`. The Kernel keeps a copy pinned to one version (MIT
+  license, with the original license file) and loads it read-only with `--plugin-dir`. The implementer and the
+  reviewer both load this copy. SIA cannot change code-review or the other skills the reviewer uses; otherwise
+  SIA could pass its own work by loosening the review skill. If SIA later wants to change a skill, it goes through
+  a Kernel change request. It can also add skills of its own in SIA's own part.
 
-## 提问通道
+## Question channel
 
-grill-with-docs、tdd（确认测试缝）等技能会向"用户"提问。规则如下：
-- 实例提问时结束本轮，把问题写到它所在区域里约定好的位置；
-- 内核通过与决定方之间的通道把问题转给决定方；
-- 决定方回答后，内核用 `--resume <会话>` 把回答交回同一个实例。
+Skills such as grill-with-docs and tdd (confirming the test seam) ask the "user" questions. The rules:
+- when an instance asks, it ends its turn and writes the question to an agreed place in its area;
+- the Kernel passes the question to the decision maker through the channel between them;
+- once the decision maker answers, the Kernel hands the answer back to the same instance with
+  `--resume <session>`.
 
-所以实例的会话必须保存。实例只能问"要什么"和"取舍"，不能把技术事实推给决定方。
+So the instances' sessions must be kept. An instance may only ask about "what is wanted" and "tradeoffs". It must
+not push technical facts onto the decision maker.
 
-## 实例的配置目录与读放行清单
+## The instances' config directories and the read allowance list
 
-每个实例使用自己独立的 Claude 配置目录（用 `CLAUDE_CONFIG_DIR` 指定），这个目录放在 SIA 的运行区域，而不是用户的 `~/.claude`。原因是用户的 `~/.claude` 里有用户本人所有项目的会话记录、记忆和设置，放行读取等于把它们全部暴露。
+Each instance uses its own Claude config directory (set with `CLAUDE_CONFIG_DIR`). This directory is in SIA's run
+area, not in the user's `~/.claude`. The reason: the user's `~/.claude` holds the session logs, memories and
+settings of all the user's own projects, and allowing reads there would expose all of them.
 
-最小读放行清单：
-1. 本次工作目录；
-2. 本实例自己的配置目录；
-3. 内核里的技能副本（只读）；
-4. Claude Code 本身的安装位置；
-5. 工具链：python、git 等；
-6. Claude Code 登录所需的凭据位置。
+The minimal read allowance list:
+1. this Run's working directory;
+2. this instance's own config directory;
+3. the skill copy in the Kernel (read-only);
+4. where Claude Code itself is installed;
+5. the toolchain: python, git and so on;
+6. where the credentials Claude Code needs to log in are kept.
 
-第 6 项待 #11 实测确定。如果凭据在钥匙串里，读取走的是系统服务，不是读文件，可能不需要放行主目录里的文件；如果改用一个长期令牌并通过环境变量交给实例，实例就能看到这个令牌，风险是令牌外泄。git 的作者身份用环境变量提供，不读 `~/.gitconfig`。不放行 `~/.claude`、`~/.claude.json`、`~/.config/gh`、`~/.ssh`。
+Item 6 waits for the #11 measurements. If the credentials are in the keychain, reading them goes through a
+system service, not a file read, so files in the home directory may not need allowing. If a long-lived token is
+used instead and handed to the instance through an environment variable, the instance can see the token, and the
+risk is that the token leaks. git's author identity comes from environment variables; `~/.gitconfig` is not read.
+`~/.claude`, `~/.claude.json`, `~/.config/gh` and `~/.ssh` are not allowed.
 
 ## Considered Options
 
-- **自拟的"把关方先写检查 → 动手 → 盲判"流程**：上一版规格的写法，按用户原话改为现成的工作流。
-- **直接读用户的 `~/.claude/plugins`**：实现最省事，但读放行清单会扩大到整个 `~/.claude`；而且 SIA 能经插件更新间接改变把关技能。被否决。
+- **Our own "reviewer writes the checks first -> implement -> blind verdict" flow**: how the previous version of
+  the spec put it. Replaced with the ready-made workflow, per the user's words.
+- **Reading the user's `~/.claude/plugins` directly**: the least work to build, but the read allowance list would
+  grow to all of `~/.claude`, and SIA could change the review skills indirectly through plugin updates. Rejected.

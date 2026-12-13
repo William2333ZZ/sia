@@ -1,138 +1,196 @@
-# ADR-0017：Codex 作为第二种智能体程序，接在同一个适配接口后面
+# ADR-0017: Codex as a second agent program, behind the same adapter interface
 
-状态：已采用（任务单 #95，2026-12-09）
+Status: adopted (locked Order #95, 2026-12-09)
 
-## 背景
+## Context
 
-决定方定的组织方式（#95）：
-- 一个 SIA、一个队列，两种智能体程序。
-- 一次尝试里动手方和把关方默认来自不同的程序：一家写，另一家审。
-- 两家的用量分开记，不报美元。
-- 隔离不放松。
+How the decision maker set things up (#95):
+- One SIA, one queue, two agent programs.
+- In one Run the implementer and the reviewer come from different programs by default: one supplier writes, the
+  other reviews.
+- Usage of the two is recorded separately, with no dollar figures.
+- Isolation is not loosened.
 
-## 决定
+## Decision
 
-### 接在哪里
+### Where it plugs in
 
-`kernel/agents.py` 里加 `CodexAdapter`，和 `ClaudeCodeAdapter` 并列，都满足同一个 `Adapter` 接口（`argv` / `parse`）。其余（工位、队列、审查、检查、换版本）全部共用。
+`kernel/agents.py` gets `CodexAdapter`, next to `ClaudeCodeAdapter`. Both meet the same `Adapter` interface
+(`argv` / `parse`). Everything else (slots, queue, review, checks, version swaps) is shared.
 
-- 按工位配程序：内核配置 `agent.slots` 写每个工位的一对程序，例如：
+- Programs per slot: the Kernel config key `agent.slots` gives a pair of programs for each slot, for example:
   ```json
   "agent": {"slots": [{"implementer": "claude-code", "reviewer": "codex"},
                       {"implementer": "codex", "reviewer": "claude-code"}]}
   ```
-  - 工位比并行数少时循环使用。
-  - 旧写法 `{"adapter": "claude-code"}` 照旧：所有工位、所有角色都用它。
-- 一次尝试第一次调用智能体前，内核给它定工位和这一对程序，记在尝试状态的 `slot` 和 `programs` 里（事件 `programs_assigned`）。续做、防砖化检查都用同一对。
-- 编排协议不变。Codex 实例收到的提示和 Claude 实例的同一份，适配里只转换两处只对 Claude Code 成立的写法：
-  - 开头的斜杠命令 `/mattpocock-skills:<技能>`，换成"先完整读一遍这个技能的 SKILL.md，照它做"。技能文件用内核持有的同一份副本，只读。
-  - 新会话开头加一段内核说明：提到 Agent 工具、子智能体时，Codex 没有这个工具，自己依次做完。
-  - `sia/workflow.py` 归 SIA，不改它。
-- 模型写死在 `kernel/agents.py`（原在 `kernel/launcher.py`，见文末 2026-12-13 第二则补记）：动手方 `gpt-6.2-sol`（套餐说明里的 "go-to model for coding"），把关方 `gpt-6.2-astra`（"most capable model for complex coding"）。和 Claude 一侧的 sonnet / opus 对应。
+  - When there are fewer slots than parallel Runs, the slots are used again in turn.
+  - The old form `{"adapter": "claude-code"}` still works: every slot and every role uses it.
+- Before a Run first calls an agent, the Kernel gives it a slot and that pair of programs, and records them in the
+  Run's state as `slot` and `programs` (event `programs_assigned`). Resume and the self-change check use the same
+  pair.
+- The orchestration protocol does not change. A Codex instance gets the same prompt as a Claude instance. The
+  adapter converts only two things that hold only for Claude Code:
+  - A leading slash command `/mattpocock-skills:<skill>` becomes "first read this skill's SKILL.md in full, and
+    follow it". The skill file is the same copy the Kernel holds, read-only.
+  - A new session starts with a note from the Kernel: where the prompt mentions the Agent tool or subagents, Codex
+    has no such tool, so it does the work itself, one step after another.
+  - `sia/workflow.py` belongs to SIA, and is not changed.
+- The models are fixed in `kernel/agents.py` (formerly in `kernel/launcher.py`, see the second 2026-12-13
+  addendum at the end): the implementer uses `gpt-6.2-sol` ("go-to model for coding" in the plan's description),
+  the reviewer uses `gpt-6.2-astra` ("most capable model for complex coding"). They match sonnet / opus on the
+  Claude side.
 
-### 启动参数（写死在 `agents.codex_argv`）
+### Launch arguments (fixed in `agents.codex_argv`)
 
 ```
 codex exec --json --skip-git-repo-check --ignore-user-config --ignore-rules
-           -s danger-full-access -c approval_policy="never" -m <模型> -C <写区域> [resume <会话>] <提示>
+           -s danger-full-access -c approval_policy="never" -m <model> -C <write area> [resume <session>] <prompt>
 ```
 
-- 启动的是 Codex 本体 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`。`codex-cli/bin/codex` 只是转过去的 shell 脚本。
-- 读结果：`--json` 的事件流。
-  - `thread.started` 给会话号，续做用 `exec … resume <会话号> <回答>`。
-  - 最后一条 `agent_message` 是回答，`turn.completed` 带用量（词元数）。
-  - `turn.failed` 或 `error` 表示失败。
-- 超时、时长上限、叫停仍由内核管，和 Claude 实例同一段代码。
-- Codex 没有单次预算参数，也不按美元计：它的调用花费记 0，报告里只写调用次数、用时和词元数。用量按套餐额度的统一口径见 #38。
+- What runs is Codex itself, `/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`.
+  `codex-cli/bin/codex` is only a shell script that hands off to it.
+- Reading the result: the event stream from `--json`.
+  - `thread.started` gives the session id. Resume uses `exec … resume <session id> <answer>`.
+  - The last `agent_message` is the answer. `turn.completed` carries the usage (token counts).
+  - `turn.failed` or `error` means the call failed.
+- Timeouts, the time limit and stopping are still handled by the Kernel, in the same code as for Claude instances.
+- Codex has no per-call budget flag and does not count in dollars: its calls are recorded at cost 0, and reports
+  give only the number of calls, the time used and the tokens. For one shared way to count usage against the plan,
+  see #38.
 
-### 两层沙箱怎么叠
+### How the two sandboxes stack
 
-Codex 自带的沙箱在 macOS 上也是 `sandbox-exec`。macOS 不许已经在沙箱里的进程再套一层：实测在内核沙箱里运行 `sandbox-exec` 或 `codex sandbox macos` 都报 `sandbox_apply: Operation not permitted`。开着 Codex 自带的沙箱，它运行的每条命令都会失败。
+Codex's own sandbox on macOS is also `sandbox-exec`. macOS does not let a process that is already in a sandbox add
+another one. Tested: inside the Kernel sandbox, running `sandbox-exec` or `codex sandbox macos` both report
+`sandbox_apply: Operation not permitted`. With Codex's own sandbox on, every command it runs fails.
 
-所以 Codex 自带的沙箱关掉（`-s danger-full-access`），内核的沙箱照旧整个罩住 Codex 和它拉起的一切。
-- 这一项不放宽内核的任何规则：读写范围、网络、信号、系统服务仍由内核的规则决定。
-- Codex 自带沙箱原本要挡的，内核的沙箱都已经挡住。
-- `tests/test_codex.py` 的 `CodexSandbox` 钉住了"嵌套不行"这一事实。
+So Codex's own sandbox is turned off (`-s danger-full-access`), and the Kernel's sandbox still covers Codex and
+everything it starts.
+- This does not loosen any Kernel rule: what may be read and written, network, signals and system services are
+  still decided by the Kernel's rules.
+- What Codex's own sandbox would block, the Kernel's sandbox already blocks.
+- `CodexSandbox` in `tests/test_codex.py` pins the fact that nesting does not work.
 
-### Codex 实例比 Claude 实例多的规则（只加在 Codex 实例上）
+### Rules Codex instances have on top of Claude instances (added only to Codex instances)
 
-1. **偏好设置服务，按域收紧。**
-   - Codex 启动时要经系统的偏好设置服务读自己的托管设置（`com.openai.codex`）。读不到就拒绝启动："Failed to synchronize managed preferences"，实测只放行 `cfprefsd.daemon` 也不行。
-   - 内核放行 `com.apple.cfprefsd.agent` / `cfprefsd.daemon` 两个服务，同时：
-     - `(deny user-preference-write)`：什么偏好都写不了；
-     - `(deny user-preference-read)`，只放回 `com.openai.codex` 和全局域。
-   - 实测：沙箱里 `defaults read com.apple.dock`、`com.apple.finder` 都读不到，`defaults write` 写不进去，沙箱外也没有被写入。
-   - 风险：能读全局域（语言、地区等一般设置）和 Codex 自己的设置。
-   - #24 记过"系统服务默认允许时，实例能经偏好设置服务在沙箱外写文件"。这里没有退回那种情况：写一律拒绝，读只限两个域。
-2. **登录。** 见下一节。
+1. **The preferences service, narrowed by domain.**
+   - At start, Codex reads its managed settings (`com.openai.codex`) through the system's preferences service. If
+     it cannot, it refuses to start: "Failed to synchronize managed preferences". Tested: allowing only
+     `cfprefsd.daemon` is not enough.
+   - The Kernel allows the two services `com.apple.cfprefsd.agent` / `cfprefsd.daemon`, and at the same time:
+     - `(deny user-preference-write)`: no preference can be written;
+     - `(deny user-preference-read)`, with only `com.openai.codex` and the global domain allowed back.
+   - Tested: in the sandbox, `defaults read com.apple.dock` and `com.apple.finder` both read nothing, and
+     `defaults write` writes nothing. Nothing was written outside the sandbox either.
+   - Risk: the instance can read the global domain (general settings such as language and region) and Codex's own
+     settings.
+   - #24 recorded "when system services are allowed by default, an instance can write files outside the sandbox
+     through the preferences service". This does not go back to that: every write is refused, and reads are
+     limited to two domains.
+2. **Login.** See the next section.
 
-Claude 实例的沙箱规则一字不变。
+The sandbox rules for Claude instances do not change at all.
 
-### 登录：SIA 专用的一份，不碰用户自己的 ~/.codex
+### Login: a copy only for SIA, never touching the user's own ~/.codex
 
-实例的 `CODEX_HOME` 是它自己状态目录里的 `.codex`：
-- 每次新建，里面是内核写的空 `config.toml`；
-- 加上 `--ignore-user-config` / `--ignore-rules`。
+An instance's `CODEX_HOME` is `.codex` in its own state directory:
+- it is made fresh each time, with an empty `config.toml` that the Kernel writes;
+- plus `--ignore-user-config` / `--ignore-rules`.
 
-所以实例读不到用户的 Codex 配置、会话、MCP 设置，自己写进去的设置下次也不生效。
+So the instance cannot read the user's Codex config, sessions or MCP settings, and settings it writes there do
+not take effect the next time.
 
-登录用 SIA 专用的一份，在 SIA 主目录下的 `codex-login/`，不在内核存储里。
-- 实例 `CODEX_HOME` 里的 `auth.json`、`auth.json.lock`、`auth.lock` 是指向那里的链接。
-- 沙箱只放行这三个文件可读写，`codex-login/` 下的其他文件写不了。
-- 几个工位共用一份登录，Codex 刷新登录时靠它自己的锁文件互相让开。
-- Codex 如果把刷新后的登录写成了自己的新文件（而不是写进链接），内核在调用结束后把它存回 `codex-login/`（事件 `login_refreshed`，原名 `codex_login_refreshed`）。内核只搬文件，不读内容。这一步在沙箱外做，所以不跟着任何链接走，见文末 2026-12-13 补记。
-- 内核配置里用到 Codex、专用登录还没做时，内核用大白话拒绝开始，并给出登录命令：
+The login is a copy only for SIA, in `codex-login/` under SIA's home directory, not in the Kernel's storage.
+- `auth.json`, `auth.json.lock` and `auth.lock` in the instance's `CODEX_HOME` are links to there.
+- The sandbox allows reading and writing only these three files. Other files under `codex-login/` cannot be
+  written.
+- Several slots share one login. When Codex refreshes the login, its own lock files keep them out of each other's
+  way.
+- If Codex writes the refreshed login as a new file of its own (instead of writing through the link), the Kernel
+  saves it back to `codex-login/` after the call (event `login_refreshed`, formerly `codex_login_refreshed`). The
+  Kernel only moves the file and does not read its contents. This step runs outside the sandbox, so it follows no
+  link; see the 2026-12-13 addendum at the end.
+- When the Kernel config uses Codex and SIA's login has not been made yet, the Kernel refuses to start, says why in
+  plain words, and gives the login command:
   ```
-  CODEX_HOME=<SIA 主目录>/codex-login /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex login
+  CODEX_HOME=<SIA home>/codex-login /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex login
   ```
 
-为什么不直接只读用户自己的 `~/.codex/auth.json`：
-- Codex 刷新登录时服务器会作废旧的刷新令牌。新令牌写不回去，这份登录就失效了。
-- 用户自己用的 Codex 和 SIA 的几个工位共用一份时，任何一边写不回去或抢着刷新，另一边就被登出。
-- #95 实测时用户自己的登录已经被服务器判为"刷新令牌已作废"。是不是那几次只读试跑引起的，查不清。
-- 专用一份的代价：同一个 ChatGPT 账号多一份登录。
+Why not just let the instance read the user's own `~/.codex/auth.json`, read-only:
+- When Codex refreshes a login, the server voids the old refresh token. If the new token cannot be written back,
+  that login stops working.
+- When the user's own Codex and SIA's slots share one copy, and either side cannot write back or both race to
+  refresh, the other side is logged out.
+- When #95 was tested, the server had already marked the user's own login as "refresh token revoked". Whether the
+  few read-only trial runs caused it cannot be found out.
+- The cost of a separate copy: one more login on the same ChatGPT account.
 
-#### 这次登录失效的经过和教训（2026-12-09）
+#### How the login broke this time, and the lessons (2026-12-09)
 
-经过：
-1. 摸 Codex 能不能在内核沙箱里跑时，做过几次试跑：实例的 `CODEX_HOME` 里放了指向用户 `~/.codex/auth.json` 的链接，沙箱只许读、不许写。
-2. 之后再用用户自己的登录跑 Codex，沙箱内外都报"刷新令牌已作废"（401 token_revoked）。`~/.codex/auth.json` 的修改时间没有变。
-3. 最可能的原因：某次试跑时访问令牌到期，Codex 去刷新。服务器发了新的刷新令牌、同时作废旧的，但新令牌写不回只读的文件，手里只剩已作废的旧令牌。也可能在试跑前就已被作废，查不清。
-4. 结果：用户重新做了一次登录（SIA 专用的那份）。
+What happened:
+1. While finding out whether Codex could run in the Kernel sandbox, we did a few trial runs: the instance's
+   `CODEX_HOME` held a link to the user's `~/.codex/auth.json`, and the sandbox allowed reading it but not
+   writing it.
+2. After that, running Codex with the user's own login reported "refresh token revoked" both inside and outside
+   the sandbox (401 token_revoked). The modification time of `~/.codex/auth.json` had not changed.
+3. The most likely cause: during one trial run the access token expired, and Codex went to refresh it. The server
+   issued a new refresh token and voided the old one at the same time, but the new token could not be written
+   back to the read-only file, so only the voided old token was left. It may also have been voided before the
+   trial runs; this cannot be found out.
+4. The result: the user logged in again (the copy only for SIA).
 
-教训：
-- 登录文件不能只读挂给会自己刷新令牌的程序。要么让它能写回，要么完全不给。
-- 不和用户自己正在用的登录共用一份。
-- 摸底试跑也照这两条做：只读挂载看起来更安全，实际会把登录弄坏。
+Lessons:
+- Never mount a login file read-only for a program that refreshes its own tokens. Either let it write back, or
+  give it nothing.
+- Do not share one copy with a login the user is using.
+- Trial runs to find things out follow these two rules too: a read-only mount looks safer, but in fact it breaks
+  the login.
 
-正式主目录的专用登录在 `/Users/hhdz/SIA/sia-home/codex-login`。
+SIA's login for the real home directory is at `/Users/hhdz/SIA/sia-home/codex-login`.
 
-风险：实例能读到这份专用登录（和 Claude 实例能经钥匙串读到 Claude Code 登录同理，ADR-0010 已接受），也能改坏或删掉它。坏了只影响 SIA，重新登录即可，用户自己的 Codex 不受影响。
+Risk: an instance can read this login (just as a Claude instance can read the Claude Code login through the
+keychain, which ADR-0010 accepted), and can also break or delete it. If it breaks, only SIA is affected and
+logging in again fixes it. The user's own Codex is not affected.
 
-### 用量分两本账；一家额度用完时不停工
+### Usage in two ledgers; work goes on when one supplier's plan is used up
 
-- 每次调用记下它用的程序（`calls[].program`）。Codex 的调用另记词元数。
-- `status` 和摘要里按程序分开写调用次数、用时、词元数。Codex 的调用不写美元。
-- 调用失败、输出里是"额度用完"的说法时：
-  - 记下这一家用完了（`kernel/state/programs.json`，1 小时后再试，事件 `program_exhausted`）；
-  - 这次尝试按"到了上限"停下，现场保留，可以续做；
-  - 之后新开的尝试，凡是配到这一家的角色先改用另一家（`programs_assigned` 事件里写明）。
-- 已经开始的尝试续做时仍用原来那一对：会话接不到另一家去。
+- Each call records the program it used (`calls[].program`). Codex calls also record their token counts.
+- `status` and the summary give the number of calls, the time and the tokens per program. Codex calls show no
+  dollars.
+- When a call fails and its output says the plan usage is used up:
+  - the Kernel records that this supplier is used up (`kernel/state/programs.json`, try again after 1 hour, event
+    `program_exhausted`);
+  - this Run stops as "limit reached", with its workspace kept, and can be resumed;
+  - Runs started after that first switch any role assigned to this supplier to the other one (stated in the
+    `programs_assigned` event).
+- A Run that has already started keeps its original pair when it is resumed: a session cannot move to the other
+  supplier.
 
 ## Considered Options
 
-- **另起一个 Codex 版 SIA**：两套各管各的版本会互相打架，决定方否了。
-- **关掉内核的沙箱、靠 Codex 自带的沙箱**：#95 明确不许，而且 Codex 的沙箱只管它运行的命令，管不到它本身的读写和网络。
-- **放行偏好设置服务不加域限制**：等于退回 #24 堵上的口子（能改任何应用的偏好）。不采用。
-- **只读用户自己的 ~/.codex/auth.json**：见上，刷新时会把登录弄失效。不采用。
-- **把技能装进 Codex 的技能目录（`$CODEX_HOME/skills`）**：Codex 会把它们列进上下文。但启动写法不同，而且实例能往那个目录里添技能，影响同一会话。改用"读技能文件照做"，技能文件只在内核的只读副本里。
+- **A separate Codex version of SIA**: two copies, each managing its own versions, would fight each other. The
+  decision maker rejected it.
+- **Turn off the Kernel's sandbox and rely on Codex's own**: #95 forbids this outright, and Codex's sandbox covers
+  only the commands it runs, not its own reads, writes and network.
+- **Allow the preferences service with no domain limit**: this would reopen the hole #24 closed (being able to
+  change any app's preferences). Not adopted.
+- **Read-only use of the user's own ~/.codex/auth.json**: see above; a refresh breaks the login. Not adopted.
+- **Install the skills in Codex's skill directory (`$CODEX_HOME/skills`)**: Codex would list them in its context.
+  But the launch form is different, and the instance could add skills to that directory and so affect the same
+  session. Instead it is "read the skill file and follow it", and the skill files are only in the Kernel's
+  read-only copy.
 
-## 后果
+## Consequences
 
-- 额度用完的识别靠输出里的说法（`usage limit` 等）。两家改了说法就认不出来，会按普通报错处理（这次尝试失败，不会被当成成功）。#38 做完后应改用额度读数。
-- Codex 的调用不受美元上限约束，只受每次尝试的时长上限和单次超时约束，直到 #38 按套餐用量设上限。
-- 续 Codex 会话时，内核保留这个会话的记录文件（`sessions/` 下文件名带会话号的）和 Codex 的状态库（`state*.sqlite*`），其余照样清掉。
-- 真实验收（两种交叉搭配各做一次标准小自改题）记在 `docs/research/codex-measurements.md`。
+- Telling that the plan is used up depends on the wording in the output (`usage limit` and so on). If either
+  supplier changes the wording, it is not recognised and is handled as an ordinary error (the Run fails; it is
+  never taken as a success). Once #38 is done, this should use the plan usage reading instead.
+- Codex calls have no dollar limit. They are held only by each Run's time limit and the per-call timeout, until
+  #38 sets limits by plan usage.
+- When a Codex session is resumed, the Kernel keeps this session's record file (the file under `sessions/` whose
+  name has the session id) and Codex's state database (`state*.sqlite*`), and clears the rest as before.
+- The real acceptance test (one standard self-change task for each of the two cross pairings) is recorded in
+  `docs/research/codex-measurements.md`.
 
 ## Addendum (2026-12-13): one outcome, one call path
 
@@ -276,11 +334,11 @@ what a seat needs, it now asks the supply interface.
   read). `Adapter.capped(k, run)`: may this Run start one more call of it (OpenCode: the gateway's daily cap, until the
   next midnight, or the Run's, until a person raises it; the others: none).
 - **The Kernel asks and words what it does from the answer.** `config.startable` verifies the plugin copies when any
-  program is not a fake, then asks each program in name order and refuses with "SIA 没有启动：why。fix". The core review
-  asks the other family the same question before it starts (was: Codex's stored login only). `gates.plan_gate` returns
-  the answer with the program's family; `step` waits for `until`, or pauses at a limit with `fix` naming the cap to
-  raise (it no longer looks for "opencode.limits" in the text). The Kernel's own holds (a used-up quota, a failure
-  streak, a broken login) stay in `gates` and `login_check`.
+  program is not a fake, then asks each program in name order and refuses with "SIA 没有启动：why。fix" ("SIA did
+  not start: why. fix"). The core review asks the other family the same question before it starts (was: Codex's
+  stored login only). `gates.plan_gate` returns the answer with the program's family; `step` waits for `until`, or
+  pauses at a limit with `fix` naming the cap to raise (it no longer looks for "opencode.limits" in the text). The
+  Kernel's own holds (a used-up quota, a failure streak, a broken login) stay in `gates` and `login_check`.
 - **What stays in `login_check`** (a supplier module, in WAY_BACK and the credentials class, so a Run cannot change
   it): the live check of each program's login (a small Claude Code call in the sandbox, `codex login status` outside
   it, the fakes' simulated failure) and the remedy for each family. Its Claude Code call now takes Claude Code's launch
@@ -297,8 +355,11 @@ what a seat needs, it now asks the supply interface.
   team, Codex login, plugin copies, OpenCode set-up and GitHub; the login check with the sandbox profile, environment
   and handed-over token it starts with; the gate before each call through `step`; the core review's check; the keeper;
   the keychain rule; old call records; `agent_of`). Everything is byte-equal except:
-  - the Codex refusal reads "SIA 没有启动：SIA 专用的 Codex 登录还没有做。…" (was "SIA 没有开始：内核配置里用到了 Codex，
-    但 …"), and the core review says "但它现在起不来：SIA 专用的 Codex 登录还没有做" (was "但它没有登录");
+  - the Codex refusal reads "SIA 没有启动：SIA 专用的 Codex 登录还没有做。…" ("SIA did not start: SIA's own Codex
+    login has not been set up yet. ...") (was "SIA 没有开始：内核配置里用到了 Codex，但 …" ("SIA has not started:
+    the Kernel config uses Codex, but ...")), and the core review says "但它现在起不来：SIA 专用的 Codex 登录还没有做"
+    ("but it cannot start now: SIA's own Codex login has not been set up") (was "但它没有登录" ("but it is not
+    logged in"));
   - when two start checks fail at once, the plugin copies are reported before a program's own set-up, and Codex before
     OpenCode (was: OpenCode, plugin copies, Codex);
   - the core review also parks on an OpenCode whose set-up is wrong (in the dump only on macOS, a team

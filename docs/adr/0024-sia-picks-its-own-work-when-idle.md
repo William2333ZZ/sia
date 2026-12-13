@@ -1,129 +1,290 @@
-# SIA 空闲时自己选下一批活；怎么选归 SIA，收不收、批不批归 Kernel
+# When idle, SIA picks its next batch of work itself; how to pick belongs to SIA, whether to take and approve belongs to the Kernel
 
-自举第三步（目标文档"现在的优先"第 3 条：SIA 自己选下一件事）。在这之前，队列空了 SIA 就停着，等人批准新的工作项。SIA 已经自己写好了选活的规矩（运行版本里的 `docs/agents/picking-work.md`、`docs/goal.md`）和 Order 的可派判据（`sia/order.py`），缺的是 Kernel 这一头：什么时候起选活、选出来的东西怎么变成工作项、谁来批准、什么时候该停。
+Bootstrap step three (item 3 of "Current priorities" in the goal document: SIA picks its own next thing). Before
+this, when the queue was empty SIA sat still and waited for a person to approve new Orders. SIA has already
+written its own rules for picking (`docs/agents/picking-work.md` and `docs/goal.md` in the current version) and
+the Order's dispatch check (`sia/order.py`). What is missing is the Kernel's side: when to start picking, how
+what is picked becomes an Order, who approves it, and when to stop.
 
-## 决定
+## Decision
 
-**一、选活 Run 是一次普通的 Run，只是下一步由 Kernel 定。**
+**1. A picking Run is an ordinary Run, except that the Kernel decides its next step.**
 
-- 派活进程在"有空工位、没有可派的工作项、也没有已批准的工作项排着"时起一次选活 Run（`kernel/picking.py` 的 `maybe_start`）。有已批准的真实工作项排着（包括被依赖挡住的）就不起。上一次选活还没有结局（在跑、停在半路）也不起。选活提出、还没结束（等批准、排队、在做）的工作项达到 `max_open_items` 张（默认 6）也不起：这不是闸，不用 `sia unpause`，数量降下来自己恢复，`sia status` 里写"选活已提 N 张未结束，先不选"。
-- 它在尝试状态里记 `kind: "picking"`，没有工作项。它占一个工位，走同一个总控循环。所以每 Run 的时长和花费上限、套餐上限、叫停、登录和额度出问题时的处理，都和别的 Run 完全一样，没有另写一套。
-- 唯一不同：总控问"下一步做什么"时，选活 Run 不问编排方案，由 Kernel 按这次 Run 的状态推出（`next_step`）：先让实例选，再由 Kernel 收草稿，然后结束。
-- **选活 Run 不等人。** 交回草稿和 `notes.json` 之后这次 Run 立刻收尾、让出工位。等批准的草稿、等回答的问题挂在决定方的待办里，和这次 Run 脱钩；无人值守时不能让一个 Run 占着工位等人。
-- 选活实例用把关方的沙箱身份：整个现场可读，实现区写不了，只能写自己的区域。所以它只读仓库、改不了代码，不用另加一种角色。
-- Kernel 给它的提示词只说去哪读规矩、材料在哪、草稿放哪。怎么选、选什么，全在 SIA 自己的文档里，SIA 可以自己改。
+- The dispatcher starts one picking Run when "there is a free slot, no dispatchable Order, and no approved Order
+  waiting" (`maybe_start` in `kernel/picking.py`). If a real approved Order is waiting (including one blocked by
+  a dependency), it does not start one. It also does not start one while the previous picking Run has no outcome
+  yet (running, or stopped halfway). It also does not start one while the Orders picking proposed that are not
+  yet finished (waiting for approval, queued, in progress) reach `max_open_items` (default 6). This is not a
+  gate: no `sia unpause` is needed, it resumes by itself once the number drops, and `sia status` says
+  "选活已提 N 张未结束，先不选" ("Picking has proposed N Orders that are not finished; not picking for now").
+- It records `kind: "picking"` in the Run state and has no Order. It takes a slot and runs through the same
+  supervisor loop. So the time and spend limits per Run, the plan limits, stopping, and the handling of login and
+  plan usage problems are all exactly the same as for other Runs. There is no separate set.
+- The only difference: when the supervisor asks "what is the next step", a picking Run does not ask the
+  Workflow. The Kernel works it out from this Run's state (`next_step`): first the instance picks, then the
+  Kernel takes in the drafts, then the Run ends.
+- **A picking Run does not wait for people.** Once it has handed back its drafts and `notes.json`, the Run
+  wraps up at once and gives up its slot. Drafts waiting for approval and questions waiting for an answer sit in
+  the decision maker's inbox, cut loose from this Run. When no one is watching, a Run must not hold a slot while
+  it waits for a person.
+- The picking instance uses the reviewer's sandbox identity: it can read the whole workspace, cannot write to the
+  work copy, and can only write to its own area. So it only reads the repository and cannot change code, and no
+  new role is needed.
+- The Kernel's prompt to it says only where to read the rules, where the material is and where to put the
+  drafts. How to pick and what to pick are all in SIA's own documents, which SIA can change itself.
 
-**二、它读不到的记录，由 Kernel 递进去；它交回来的东西放在约定的位置。** 沙箱里没有 GitHub 登录，也读不到 Kernel 存储。选活演练（运行版本里的 `docs/research/picking-rehearsal.md`）里最大的缺口就是看不见队列和进行中的 Run。起 Run 时 Kernel 在选活实例的当前目录下写好材料包 `planning/`，五份都是给人和 Agent 读的 Markdown，一行一项。五份文件每次都在，没有内容时写"（没有）"：
+**2. The Kernel hands in the records the instance cannot read; what it hands back goes in agreed places.** The
+sandbox has no GitHub login and cannot read the Kernel store. In the picking rehearsal
+(`docs/research/picking-rehearsal.md` in the current version), the biggest gap was that it could not see the
+queue or the Runs in progress. When the Run starts, the Kernel writes a material pack `planning/` in the picking
+instance's current directory. All five files are Markdown for people and agents to read, one item per line. All
+five files are always there; when one has nothing in it, it says "（没有）" ("(none)"):
 
-| 文件 | 内容 | 每项的写法 |
+| File | Content | How each item is written |
 | --- | --- | --- |
-| `planning/open-items.md` | 未关闭工作项的标题清单 | `- #编号 标题（状态；标签：…）`，状态是"第 N 次 Run 正在做 / 已批准，排队中 / 上次没做成，等决定方决定 / 还没批准" |
-| `planning/in-progress.md` | 进行中的 Run（在做、停在半路、等决定方、过了审还没换上） | `- 第 N 次 Run「请求」：状态`，下一行 `  动到的文件：路径、路径…`（实现区相对它开工时那一版改了的文件，最多列 40 个；读不出来时写明"当它可能动到任何文件"） |
-| `planning/recent-runs.md` | 最近结束的 Run（新的在前，最多 30 次），加上之前选活提过的草稿各自怎样了 | `- 第 N 次 Run「请求」：做成 / 没做成——原因`；草稿那一段是 `- 第 N 次 Run：标题（服务条件：B2.3）——结局` |
-| `planning/followups.md` | 攒着的后续单（Run 提出、还没批准的，带正文） | `## #编号 标题`、来源、正文（最多 3000 字）、单上最近 5 条评论（每条最多 1500 字，决定方的答复在这里） |
-| `planning/carry-over.md` | 三段：上一轮留下的"下一次再提"；决定方对之前草稿的答复；转给决定方的事和回答 | `- 原话`；`- 第 N 次 Run 提的「标题」：建成 #编号，决定方已批准 / 没批准（原因） / 等决定方批准`；`- 第 N 次 Run 提的（需要内核 / 需要决定方取舍 / 需要回填）：原话` / `  决定方的回答：…`（或"还没有回答"） |
+| `planning/open-items.md` | The titles of Orders not yet closed | `- #编号 标题（状态；标签：…）` ("- #number title (state; labels: ...)"), where the state is "第 N 次 Run 正在做 / 已批准，排队中 / 上次没做成，等决定方决定 / 还没批准" ("Run N is working on it / approved, queued / last Run failed, waiting for the decision maker to decide / not approved yet") |
+| `planning/in-progress.md` | Runs in progress (working, stopped halfway, waiting for the decision maker, passed review but not swapped in yet) | `- 第 N 次 Run「请求」：状态` ("- Run N 'request': state"), and on the next line `  动到的文件：路径、路径…` ("  Files touched: path, path ...") (the files in the work copy changed against the version it started from, at most 40; when they cannot be read, it says "当它可能动到任何文件" ("treat it as possibly touching any file")) |
+| `planning/recent-runs.md` | Runs that ended recently (newest first, at most 30), plus what happened to each draft picking proposed before | `- 第 N 次 Run「请求」：做成 / 没做成——原因` ("- Run N 'request': done / not done - reason"); the drafts part is `- 第 N 次 Run：标题（服务条件：B2.3）——结局` ("- Run N: title (serves condition: B2.3) - outcome") |
+| `planning/followups.md` | Held follow-ups (proposed by a Run, not yet approved, with their bodies) | `## #编号 标题` ("## #number title"), the source, the body (at most 3000 characters), the latest 5 comments on the Order (each at most 1500 characters; the decision maker's replies are here) |
+| `planning/carry-over.md` | Three sections: what the previous round left to "raise next time"; the decision maker's replies to earlier drafts; matters passed to the decision maker, and the answers | `- 原话` ("- the original words"); `- 第 N 次 Run 提的「标题」：建成 #编号，决定方已批准 / 没批准（原因） / 等决定方批准` ("- 'title' raised by Run N: made into #number, approved by the decision maker / not approved (reason) / waiting for the decision maker's approval"); `- 第 N 次 Run 提的（需要内核 / 需要决定方取舍 / 需要回填）：原话` ("- raised by Run N (needs the Kernel / needs a decision / needs backfill): the original words") / `  决定方的回答：…` ("  The decision maker's answer: ...") (or "还没有回答" ("no answer yet")) |
 
-内核配置写了 `picking.goal_repo`（主人的目标仓库）时另有两份：`planning/goal.md`、`planning/owner.md`，见文末“附：目标仓库”。
+When the Kernel config sets `picking.goal_repo` (the owner's goal repository), there are two more files:
+`planning/goal.md` and `planning/owner.md`. See "Appendix: the goal repository" at the end.
 
-选活实例交回来的东西（都在它自己的当前目录下，别处它写不了）：
+What the picking instance hands back (all in its own current directory; it cannot write anywhere else):
 
-- `orders/*.json`：每张草稿一个文件，格式是运行版本的 `docs/order-format.md`。
-- `notes.json`：草稿之外的话，四个键都可省：
-  `{"next_time": ["下一次再提的事"], "needs_kernel": [{"what": "要内核做什么", "why": "为什么"}], "needs_decision": [{"question": "要决定方取舍的问题", "options": ["选项一", "选项二"]}], "needs_backfill": ["需要回填的条件编号"]}`。每类最多 5 条，每条最多 2000 字；写法不对的条目不收，并在这一轮的结果里说明。
-- `.sia/result.json` 里的 `{"note": "为什么不提"}`：一张都不提时的说明。
+- `orders/*.json`: one file per draft, in the format of `docs/order-format.md` in the current version.
+- `notes.json`: what it has to say beyond the drafts. All four keys are optional:
+  `{"next_time": ["what to raise next time"], "needs_kernel": [{"what": "what the Kernel should do", "why":
+  "why"}], "needs_decision": [{"question": "a question for the decision maker to decide", "options": ["option one",
+  "option two"]}], "needs_backfill": ["ids of conditions that need backfilling"]}`.
+  At most 5 entries per kind, each at most 2000 characters. Entries written the wrong way are not taken, and
+  this round's result says so.
+- `{"note": "why none were proposed"}` in `.sia/result.json`: the explanation when it proposes no drafts at all.
 
-"下一次再提"的，Kernel 记在这次 Run 的状态里，下一轮原样写进 `carry-over.md`。后三类（需要内核、需要决定方取舍、需要回填）Kernel **原样转进决定方的待办**（`sia inbox` 里的一个问题，`sia answer` 回答），不建成工作项，更不会派给动手方；原样提过的不重复进待办；决定方的回答下一轮在 `carry-over.md` 里递给选活 Run。
+The Kernel records the "raise next time" items in this Run's state and writes them unchanged into
+`carry-over.md` in the next round. The other three kinds (needs the Kernel, needs a decision from the decision
+maker, needs backfill) the Kernel **passes unchanged into the decision maker's inbox** (a question in
+`sia inbox`, answered with `sia answer`). They do not become Orders, and they are never dispatched to an
+implementer. An entry already passed on with the same words does not go into the inbox again. The decision
+maker's answer is handed to the picking Run in the next round's `carry-over.md`.
 
-**三、草稿合不合格由 Kernel 判，不靠选活 Run 自觉**（内核操作 `intake_orders`，只有选活 Run 能用）：
+**3. The Kernel judges whether a draft is acceptable; it does not rely on the picking Run to police itself**
+(the Kernel operation `intake_orders`, which only picking Runs can use):
 
-- Kernel 自己读出草稿（防调包的读法，每张有大小上限），每轮最多收 3 张，多出来的丢弃。
-- 每张草稿在沙箱里用运行版本的 `python3 -m sia.order` 判一遍，Kernel 只看退出码：0 可派，3 不能派，2 读不了。别的退出码一律算"命令没跑起来"，那不是草稿的毛病，这一轮一张都不建，这次 Run 按失败收尾。
-- Kernel 调用的是运行版本里的判据，自己不复制一份规则：判据以后收紧，Kernel 不用跟着改。
-- 选活来的草稿只能是 `status: draft`，别的一律丢弃。来源是 Kernel 自己记的：交给判据之前，Kernel 把草稿的 `source` 字段写成 `picking`（不管它自己报的是什么），所以判据一定按选活来的单判；工作项正文开头也写明是哪次选活 Run 提的。
-- 草稿里的 `serves`（服务的条件编号，如 B2.3；存在且未作废由判据核对）Kernel 原样透传：写在工作项正文第一行"服务条件：B2.3"，也带进下一轮的 `recent-runs.md`。
-- 和开着的工作项、或之前选活提过的草稿标题相同的，丢弃（不原样重提）。
-- 每张被丢的草稿都记下原因，`sia status` 里看得到。
+- The Kernel reads the drafts itself (in a way that guards against files being swapped, with a size limit on
+  each). It takes at most 3 per round and drops the rest.
+- Each draft is checked once in the sandbox with the current version's `python3 -m sia.order`. The Kernel looks
+  only at the exit code: 0 dispatchable, 3 not dispatchable, 2 unreadable. Any other exit code counts as "the
+  command did not run". That is not the draft's fault: in that round no Order is made, and the Run ends as
+  failed.
+- The Kernel calls the check in the current version and keeps no copy of the rules itself: when the check is
+  made stricter later, the Kernel does not need to change with it.
+- Drafts from picking can only be `status: draft`; anything else is dropped. The Kernel records the source
+  itself: before handing a draft to the check, the Kernel sets the draft's `source` field to `picking` (whatever
+  the draft said), so the check always judges it as an Order from picking. The start of the Order's body also
+  says which picking Run proposed it.
+- The Kernel passes the draft's `serves` (the condition ids it serves, such as B2.3; the check verifies that they
+  exist and are not withdrawn) through unchanged: it writes them on the first line of the Order's body as
+  "服务条件：B2.3" ("Serves condition: B2.3"), and carries them into the next round's `recent-runs.md`.
+- A draft with the same title as an open Order, or as a draft picking proposed before, is dropped (no proposing
+  the same thing again unchanged).
+- The reason for every dropped draft is recorded and can be seen in `sia status`.
 
-**四、合格的草稿建成工作项；批准默认归决定方。**
+**4. Acceptable drafts become Orders; by default the decision maker approves them.**
 
-- 默认不自动批准：每张进决定方的待办（`sia inbox`）。这次 Run 不等，照常收尾；决定方答复之后由派活进程照办（`picking.catch_up`，每轮看一次）：批准的锁定并派出去，不批准的关掉并写明原因。
-- 内核配置 `picking.auto_approve` 打开时，每轮最多自动批准 `auto_approve_per_round` 张（默认 2），其余的照旧进待办。
-- **五类事一律不自动批准**：内核变更、放宽上限或权限、凭据、对外发布、删数据（决定方分诊规则 L）。这个分类由 Kernel 按草稿里的文字判（`kernel/order_drafts.py` 的一份词表），不看草稿怎么说自己。草稿里有"推断出来、还没人确认"的回答，也不自动批准。
-- 判的时候看动手方会照着做的每一段（问答、要交什么、验收条件、Line、依赖、抄进来的引用），不看"不含什么"。选活来的草稿也不看原话（`raw_request`）：它是 goal.md 某一条的照抄（运行版本的判据核对它确实等于原文），那些条目里常有"内核"二字，算进去自动批准就形同虚设。来源是 Requester 的草稿照旧连原话一起看。
+- By default nothing is approved automatically: each one goes into the decision maker's inbox (`sia inbox`).
+  This Run does not wait and wraps up as usual. After the decision maker replies, the dispatcher carries it out
+  (`picking.catch_up`, checked once per round): approved ones are locked and dispatched, rejected ones are closed
+  with the reason written down.
+- When `picking.auto_approve` is on in the Kernel config, at most `auto_approve_per_round` (default 2) are
+  approved automatically per round. The rest go into the inbox as before.
+- **Five kinds of matter are never approved automatically**: Kernel changes, loosening limits or permissions,
+  credentials, publishing, and deleting data (the decision maker's triage rule L). The Kernel decides this
+  category from the draft's words (a word list in `kernel/order_drafts.py`), not from what the draft says about
+  itself. A draft with answers that were "inferred and not yet confirmed by anyone" is not approved automatically
+  either.
+- The judging looks at every section the implementer will follow (questions and answers, what to hand in,
+  acceptance conditions, Line, dependencies, quoted references), not at "不含什么" ("Not included"). For drafts
+  from picking it also does not look at the original words (`raw_request`): those are copied from an item in
+  goal.md (the current version's check verifies that they equal the original), and those items often contain the
+  word "内核" ("Kernel"). Counting them would make automatic approval meaningless. Drafts whose source is the
+  Requester are judged with their original words, as before.
 
-**五、该停就停，等人——用的是派活闸（ADR-0021），不另做一套。** 两种情况关上"选活"这道闸：连续 2 轮没有产出合格草稿；选活提出的工作项连续 2 张没做成。和别的闸一样：只停起新的选活 Run，正在做的不打断，别的工作项照常派；`sia status` 里一句"SIA 暂停自己选活：原因。……用 `sia unpause` 让它接着选"；关上和恢复各告诉决定方一次；`sia unpause` 恢复，恢复之前结束的 Run 不再算。该不该停只由记录推出，状态里只存闸本来就存的两样（上次恢复的时间、已经告诉过决定方什么）。内核配置里的 `picking` 写错了也显示成这道闸，改好配置自动恢复。
+**5. Stop when it should, and wait for a person, using the dispatch gate (ADR-0021), not a separate mechanism.**
+Two cases close the "picking" gate: 2 rounds in a row with no acceptable draft; 2 Orders in a row proposed by
+picking that failed. As with the other gates: it only stops new picking Runs from starting, does not interrupt
+work in progress, and other Orders are dispatched as usual; `sia status` shows one line,
+"SIA 暂停自己选活：原因。……用 `sia unpause` 让它接着选" ("SIA has paused its own picking: reason. ... Use
+`sia unpause` to let it pick again"); the decision maker is told once when it closes and once when it reopens;
+`sia unpause` reopens it, and Runs that ended before the reopening no longer count. Whether to stop is worked out
+from the records only; the state stores only the two things the gate already stores (when it was last reopened,
+and what the decision maker has already been told). A wrong `picking` entry in the Kernel config also shows as
+this gate, and it reopens by itself once the config is fixed.
 
-**六、默认关着。** 内核配置里不写 `"picking": {"enabled": true}` 就完全不选活，和以前一样。只在并行（`parallel_attempts` 大于 1）的 `sia serve` 里起作用。
+**6. Off by default.** Unless the Kernel config has `"picking": {"enabled": true}`, there is no picking at all,
+the same as before. It only works in a parallel `sia serve` (`parallel_attempts` greater than 1).
 
 ## Considered Options
 
-- **给编排方案加一种"选活"模式，让 SIA 的 Workflow 来推进：** 编排方案在运行版本里，Kernel 改不了它；而且"收不收、批不批"本来就不该由 SIA 自己说了算。不采用。SIA 能改的是规矩文档和判据。
-- **选活 Run 不建尝试记录，由派活进程直接调一次实例：** 那样要把上限、叫停、记账、额度用完这些再写一遍，而且容易写漏。不采用；复用总控，只在"下一步问谁"这一处分叉。
-- **不自动批准的草稿只打标签、等人用 `sia approve`：** 决定方得自己去 GitHub 上找。采用待办：待办里写着内容和"为什么要你批准"，逐张答复。
-- **敏感类让选活 Run 自己标：** 标错或不标就漏过去了。不采用；由 Kernel 按文字判。
-- **按文字判会误拦**（例如"删掉没人用的字段"会被当成删数据）。接受：误拦只是多让人看一眼，漏拦才是问题。而且这不是最后一道防线：碰内核文件的候选版本照旧被换上前的归属检查拒绝，凭据和对外推送照旧被沙箱挡着。
-- **"不含什么"也算进去：** 几乎每张单都写"不改内核"，全算进去自动批准就形同虚设。不算；这一条取舍如果要改，只动词表所在的那一个函数。
-- **选活停下另做一条命令（`sia resume-picking`）、另存一份状态：** 第一版是这样做的。决定方要记两条恢复命令、看两种说法，不采用；改成派活闸里的一道，`kernel/gates.py` 只多了"这道闸不是哪家程序"的几行。
-- **"需要内核"的事建成一张带标签的工作项：** 它会出现在队列里，早晚被当成普通工作项批准、派给动手方，而动手方改不了内核。不采用；进决定方的待办。
-- **选活 Run 停在"等决定方"，答完才收尾：** 第一版是这样做的。无人值守时一个 Run 会一直挂着等人。不采用；草稿和问题都留在待办里，Run 照常收尾，答复由派活进程接、下一轮带给选活 Run。
-- **上一批做完才选下一批：** 工位会白白空着。不采用；改成一个总量上限（`max_open_items`），到了就先不选。
-- **停下后自动恢复（例如有新版本换上就再试）：** 要求写的是"等人"。不采用。
+- **Add a "picking" mode to the Workflow and let SIA's Workflow drive it:** the Workflow lives in the current
+  version, and the Kernel cannot change it. And "whether to take it, whether to approve it" should not be SIA's
+  own call in the first place. Rejected. What SIA can change is its rules documents and the check.
+- **The picking Run makes no Run record, and the dispatcher calls an instance directly:** that would mean
+  writing limits, stopping, accounting and running out of plan usage all over again, and it is easy to miss
+  something. Rejected; reuse the supervisor and fork only at the one point of "whom to ask for the next step".
+- **Drafts that are not approved automatically only get a label and wait for someone to run `sia approve`:** the
+  decision maker would have to go and find them on GitHub. Taken instead: the inbox. An inbox item states the
+  content and "why you are asked to approve", and each is answered on its own.
+- **Let the picking Run mark the sensitive kinds itself:** a wrong mark or a missing mark lets it slip through.
+  Rejected; the Kernel judges from the words.
+- **Judging from the words will block things by mistake** (for example "delete the field nobody uses" is taken
+  as deleting data). Accepted: a wrong block only means a person takes one more look; a miss is the real
+  problem. And this is not the last line of defence: a candidate that touches Kernel files is still refused by
+  the ownership check before it is swapped in, and credentials and pushing to outside are still blocked by the
+  sandbox.
+- **Count "Not included" too:** almost every Order says "不改内核" ("no Kernel changes"); counting all of them
+  would make automatic approval meaningless. Not counted. If this tradeoff ever needs to change, only the one
+  function that holds the word list changes.
+- **A separate command for stopped picking (`sia resume-picking`) and a separate stored state:** the first
+  version did this. The decision maker had to remember two resume commands and read two kinds of message.
+  Rejected; it became one gate among the dispatch gates, and `kernel/gates.py` gained only a few lines for "this
+  gate is not a particular program".
+- **Make a matter that "needs the Kernel" into a labelled Order:** it would show up in the queue, sooner or later
+  be approved as an ordinary Order and dispatched to an implementer, and the implementer cannot change the
+  Kernel. Rejected; it goes into the decision maker's inbox.
+- **The picking Run stops at "waiting for the decision maker" and wraps up only once answered:** the first
+  version did this. When no one is watching, a Run would hang there waiting for a person. Rejected; drafts and
+  questions stay in the inbox, the Run wraps up as usual, the dispatcher picks up the replies, and the next round
+  hands them to the picking Run.
+- **Pick the next batch only once the previous batch is done:** slots would sit empty for nothing. Rejected;
+  replaced with a total limit (`max_open_items`): once it is reached, no picking for now.
+- **Reopen by itself after a stop (for example, try again once a new version is swapped in):** what was asked for
+  is "wait for a person". Rejected.
 
-## 后果
+## Consequences
 
-- 新模块 `kernel/picking.py`（流程）和 `kernel/order_drafts.py`（读草稿、写工作项正文、判要不要人批准）。对已有文件只做接入：`kernel/parallel.py`（没有可派的工作项时问一句要不要选活；每轮看一次决定方对选活草稿的答复；恢复时的那句话改由 `gates` 给）、`kernel/gates.py`（多一道"选活"闸）、`kernel/supervisor.py`（选活 Run 的下一步不问编排方案；`sia status` 多一段；`sia unpause` 也恢复选活）、`kernel/ownership.py`（登记这份记录）。没有新命令。
-- 选活建的工作项带标签 `sia-picked`，不带 `needs-triage`，免得和分诊 Agent 处理的后续单混在一起。
-- 假决定方当场作答，测试和演练时待办不会真的停下。
-- 没做的：并行数为 1 时不选活；选活规矩的第 5 条（同一时间不提两张改同一个文件的单）Kernel 没有检查，仍靠选活 Run 照规矩做；标题查重只比完全相同的标题。
+- New modules `kernel/picking.py` (the flow) and `kernel/order_drafts.py` (reading drafts, writing Order bodies,
+  judging whether a person must approve). Existing files only get hooked in: `kernel/parallel.py` (asks whether
+  to pick when there is no dispatchable Order; checks the decision maker's replies to picking drafts once per
+  round; the line shown on reopening now comes from `gates`), `kernel/gates.py` (one more gate, "picking"),
+  `kernel/supervisor.py` (a picking Run's next step does not ask the Workflow; one more section in `sia status`;
+  `sia unpause` also reopens picking), `kernel/ownership.py` (registers this record). No new commands.
+- Orders made by picking carry the label `sia-picked` and not `needs-triage`, so they do not get mixed up with
+  the follow-ups the triage agent handles.
+- The fake decision maker answers on the spot, so the inbox never really stops in tests and rehearsals.
+- Not done: no picking when parallelism is 1; the Kernel does not check rule 5 of the picking rules (do not
+  propose two Orders that change the same file at the same time), which still relies on the picking Run
+  following the rules; the duplicate-title check only compares titles that are exactly the same.
 
-## 附：等进行中的 Run 不算空轮（waiting_on）
+## Appendix: waiting on Runs in progress does not count as an empty round (waiting_on)
 
-两种情形这一轮不提单，都在 .sia/result.json 里除 note 外写 waiting_on：
+In two cases a round proposes no Order, and in both it writes waiting_on in .sia/result.json besides note:
 
-1. 要改的文件被进行中的 Run 占着。
-2. 能推动目标的条件已经有进行中的 Run 在做（例如目标下一步要的能力正由某个 Run 实现），再提一张只会重复或抢跑。
+1. The files it would change are held by a Run in progress.
+2. A Run in progress is already working on the condition that would move the goal forward (for example, the
+   ability the goal needs next is being built by some Run), and proposing another Order would only duplicate it
+   or jump ahead of it.
 
-写法是
-`{"waiting_on": ["a-0174", ...]}`（进行中的 Run 的编号，材料 in-progress.md 里每个 Run 后面括号里就是）。
-所列 Run 确实在进行中（还没结束：在做、停在半路、等决定方、过了审还没换上）时，这一轮不算空轮，不关选活闸；
-在所列 Run 全部结束之前不再起新一轮，结束后自动再起。写了但所列 Run 都不在进行中的，照旧算空轮
-（正式运行 a-0173、a-0175、a-0177：两轮就关闸，要人手动恢复）。
-内核只核对所列 Run 是否在进行中，不判断属于哪一种情形；两种情形的处理相同。
+It is written as
+`{"waiting_on": ["a-0174", ...]}` (the ids of the Runs in progress; in the material in-progress.md, it is the one
+in parentheses after each Run).
+When the listed Runs really are in progress (not yet ended: working, stopped halfway, waiting for the decision
+maker, passed review but not swapped in yet), this round does not count as an empty round and does not close
+the picking gate; no new round starts until all the listed Runs have ended, and once they have, one starts by
+itself. If it is written but none of the listed Runs is in progress, it still counts as an empty round
+(live Runs a-0173, a-0175, a-0177: the gate closed after two rounds and needed a person to reopen it).
+The Kernel only checks whether the listed Runs are in progress. It does not judge which case applies; both cases
+are handled the same way.
 
-## 附：目标仓库（picking.goal_repo，2026-12-11）
+## Appendix: the goal repository (picking.goal_repo, 2026-12-11)
 
-主人只用 GitHub。他要“一个能看、能定工厂目标的地方”，还要选活（SIA 的 leader Agent）“问我、开单”。目标放在一个单独的私有仓库（现在是 `William2333ZZ/sia-goal`）：`main` 分支上的 `GOAL.md` 是目标；标签 `question` 的单是选活问主人的问题，主人在单下留言回答；`plan` 是选活下一步的打算；`from-owner` 是主人对它说的话。
+The owner uses only GitHub. The owner wants "一个能看、能定工厂目标的地方" ("a place where I can see and set the
+factory's goal"), and wants picking (SIA's leader agent) to "问我、开单" ("ask me, open issues"). The goal
+lives in a separate private repository (now `William2333ZZ/sia-goal`): `GOAL.md` on the `main` branch is the
+goal; issues labelled `question` are picking's questions to the owner, and the owner answers by commenting on
+them; `plan` is picking's next plan; `from-owner` is what the owner says to it.
 
-内核配置 `"picking": {"enabled": true, "goal_repo": "所有者/仓库"}`。不写就和以前完全一样。
+Kernel config: `"picking": {"enabled": true, "goal_repo": "owner/repo"}`. Without it, everything is
+exactly as before.
 
-**读。** 每轮起选活 Run 时，Kernel 经目标仓库的桌子（`desks.goal`：和项目仓库同一套通道代码；仓库不是私有的就不往里写）读 `GOAL.md` 和那里的全部单（关了的也读），在材料包里另写两份：
+**Reading.** Each time a picking Run starts, the Kernel reads `GOAL.md` and all the issues there (closed ones
+too) through the goal repository's desk (`desks.goal`: the same channel code as the project repository; if the
+repository is not private, it does not write to it), and writes two more files in the material pack:
 
-| 文件 | 内容 |
+| File | Content |
 | --- | --- |
-| `planning/goal.md` | `GOAL.md` 原文（最多 2 万字）。读不到、或没有这个文件，都写明 |
-| `planning/owner.md` | 三段：主人开的单（开着的：标题、正文、主人的评论）；选活问主人的问题（`question`，关了的也列，只列主人的评论）；选活的打算（`plan`，只列主人的评论）。最后一行报“另有 N 张单、M 条评论不是主人的账号写的” |
+| `planning/goal.md` | The text of `GOAL.md` as it is (at most 20,000 characters). If it cannot be read, or there is no such file, it says so |
+| `planning/owner.md` | Three sections: issues the owner opened (open ones: title, body, the owner's comments); picking's questions to the owner (`question`, closed ones listed too, only the owner's comments); picking's plans (`plan`, only the owner's comments). The last line reports "另有 N 张单、M 条评论不是主人的账号写的" ("N more issues and M comments were not written by the owner's account") |
 
-在派活进程里读，连不上不反复重试（同 `desks.for_dispatch`）。读不成不耽误这一轮：哪一份读不成，就递上一次读成时的那一份，开头写明这一轮没读成、那一份是什么时候读的（Kernel 存储 `state/goal-last-read.json`，只在读成时写，换了目标仓库就不认）；从没读成过才只在文件里写明原因。读不成的原因在这一轮的记录（`picking.goal.problem`）、`sia status` 里那一轮的总结、事件 `goal_repo_unreadable` 里都有。
+It is read in the dispatcher, with no repeated retries when the connection fails (as with
+`desks.for_dispatch`). A failed read does not hold up the round: for whichever file could not be read, it hands
+in the copy from the last successful read, and the start says that this round's read failed and when that copy
+was read (Kernel store `state/goal-last-read.json`, written only on a successful read and ignored once the goal
+repository changes). Only if it was never read successfully does the file just state the reason. The reason the
+read failed is in this round's record (`picking.goal.problem`), in that round's summary in `sia status`, and in
+the event `goal_repo_unreadable`.
 
-**谁写的才算主人的话。** 只有仓库所有者那个账号（`goal_repo` 斜杠前那一段，不分大小写）写的单和评论算。别人写的不递进去，只报个数。Kernel 的 gh 登录的就是主人的账号，Kernel 自己写进去的东西也挂着主人的名字，所以：Kernel 在那里从不留评论；`question`、`plan` 单的标题和正文一律当成 Kernel 写的（转述选活 Run 的话），不算主人的话，单下面主人的评论才算。这一条按标签认，不按 Kernel 记下的编号认：建单之后、记下编号之前崩了，留下的那张单照样认得出。
+**Whose words count as the owner's.** Only issues and comments written by the account that owns the repository
+(the part of `goal_repo` before the slash, compared without case) count. What others wrote is not handed in;
+only their number is reported. The Kernel's gh login is the owner's account, and what the Kernel writes there
+also carries the owner's name. So: the Kernel never leaves comments there; the titles and bodies of `question`
+and `plan` issues are always taken as written by the Kernel (repeating what the picking Run said) and do not
+count as the owner's words; only the owner's comments under them count. This is told by label, not by the
+numbers the Kernel recorded: if it crashes after making an issue and before recording its number, the issue left
+behind is still recognised.
 
-**问。** 选活 Run 写的每件 `needs_decision`，照旧进决定方的待办，另在目标仓库建一张 `question` 单：标题是问题；正文是选项、哪次 Run 问的、怎么回答。同一个问题只建一张，建过没有以目标仓库为准：建之前先列出那里的单，有主人账号写的 `question` 单标题和这个问题一样（空白合并、最多 200 字，和起标题用的是同一个函数），就用那一张。不看 Kernel 的记录：GitHub 建成了、回话却丢了，或建成之后、记下之前崩了，记录里都没有那张单（评审 A1–A3）。列不出来就这一轮不建，建不成（连不上、仓库是公开的）也一样，都记下原因（`picking.goal.ask_problem`），这一轮照常；下一轮再提同一件时再建。
+**Asking.** Each `needs_decision` a picking Run writes still goes into the decision maker's inbox, and also
+becomes a `question` issue in the goal repository: the title is the question; the body has the options, which
+Run asked, and how to answer. Only one issue is made per question, and the goal repository decides whether one
+was already made: before making one, the Kernel lists the issues there. If there is a `question` issue written by
+the owner's account with the same title as this question (whitespace merged, at most 200 characters, the same
+function that makes titles), it uses that one. It does not look at the Kernel's records: if GitHub made the issue
+but the reply was lost, or the Kernel crashed after making it and before recording it, the records do not have
+that issue (review A1-A3). If the listing fails, no issue is made this round; the same goes when making it
+fails (no connection, the repository is public). Both record the reason (`picking.goal.ask_problem`), and the
+round goes on as usual; the issue is made when the same matter is raised again in a later round.
 
-**答。** 主人在单下留言就是回答，下一轮在 `owner.md` 里；问题关了也列，所以“留言后顺手关单”不会丢。`carry-over.md` 里那件事下面多一行“也在目标仓库问了主人：#N”。
+**Answering.** The owner's comment on the issue is the answer, and it shows in the next round's `owner.md`.
+Closed questions are listed too, so "comment and then close the issue" loses nothing. In `carry-over.md`, one more
+line goes under that matter: "也在目标仓库问了主人：#N" ("Also asked the owner in the goal repository: #N").
 
-**打算。** 每轮收尾时，Kernel 把这一轮的总结（就是 `sia status` 里“最近一轮”那段文字）改写进那一张 `plan` 单。哪一张同样以目标仓库为准：开着的、主人账号写的 `plan` 单里，优先之前记下的那张，否则最新的一张；都没有才另开一张。列不出来时只改记下的那张，没有记下的就这一轮不开。写不成记在 `picking.goal.plan_problem`。
+**Plan.** When each round wraps up, the Kernel rewrites that one `plan` issue with this round's summary (the text
+of the "最近一轮" ("latest round") part of `sia status`). Which issue is again decided by the goal repository:
+among the open `plan` issues written by the owner's account, the one recorded before comes first, otherwise the
+newest; only if there is none is a new one opened. If the listing fails, only the recorded one is changed; if
+none is recorded, none is opened this round. A failed write is recorded in `picking.goal.plan_problem`.
 
-**没做的。** 不改 `GOAL.md`。不按 `GOAL.md` 的提交者判真假：GitHub 上提交者常常对不上账号（现在这份就对不上），能往 `main` 写的本来只有主人给了权限的人。主人在目标仓库的回答不会顺带答掉决定方待办里的同一项。实例的规矩（运行版本的 `docs/agents/picking-work.md`）怎么用这两份文件，归 SIA 自己改。
+**Not done.** It does not change `GOAL.md`. It does not judge `GOAL.md` by who committed it: on GitHub the
+committer often does not match the account (the current file does not), and only people the owner has given
+access can write to `main` anyway. The owner's answer in the goal repository does not also answer the same item
+in the decision maker's inbox. How the instance's rules (`docs/agents/picking-work.md` in the current version)
+use these two files is for SIA to change itself.
 
 ### Considered Options
 
-- **主人的回答走“答复递给下一轮”那条路**（`catch_up`，把回答写回待办或旧一轮的记录）：每个问题要单独查一次 GitHub，还要改旧记录。不采用；`owner.md` 每轮一次列出全部单（连关了的），回答本来就存在 GitHub 那张单上。
-- **按 Kernel 记下的编号认哪些单是 Kernel 写的：** 建单和记编号之间崩了就认不出来，那张单的正文（选活 Run 写的字）会被当成主人的话。改按标签认。
-- **看 GitHub 给的 authorAssociation（OWNER）：** 组织名下的仓库没有 OWNER。改用账号名比；组织名下的仓库没有人算主人，宁可一句都不收。
-- **别人写的标明“不是主人的”照样递进去：** 等于给任何能留言的人一条往选活材料里写字的路。不采用，只报个数。
+- **The owner's answers take the "reply handed to the next round" path** (`catch_up`, writing the answer back
+  into the inbox or into an older round's record): each question would need its own GitHub check, and old records
+  would have to change. Rejected; `owner.md` lists all issues once per round (closed ones too), and the answer is
+  already stored on that GitHub issue.
+- **Tell which issues the Kernel wrote by the numbers the Kernel recorded:** if it crashes between making the
+  issue and recording the number, the issue is not recognised, and its body (words the picking Run wrote) would
+  be taken as the owner's. Changed to telling by label.
+- **Look at the authorAssociation GitHub gives (OWNER):** a repository owned by an organisation has no OWNER.
+  Changed to comparing account names; in a repository owned by an organisation nobody counts as the owner, and it
+  is better to take no words at all.
+- **Hand in what others wrote, marked "not the owner's":** that would give anyone who can comment a way to write
+  into picking's material. Rejected; only their number is reported.
 
-### 已知的缺口
+### Known gaps
 
-- 实例和 Kernel 用的都是主人的 GitHub 登录（ADR-0010）。能联网的实例用这份登录写进目标仓库的东西，和主人写的分不出来。要等实例不再拿主人的登录。
-- 换回不认识 `goal_repo` 的旧 Kernel 之前，先从内核配置里删掉 `picking.goal_repo`：旧 Kernel 把它当成不认识的项，选活闸因配置写错而关上（评审 A5）。
-- 仓库是不是私有的，Kernel 查一次记 60 秒（`desks.PRIVATE_FOR_SECONDS`，和项目仓库一样）：主人在这 60 秒里把仓库改成公开，Kernel 还可能往里写一次。和 master 上项目仓库的做法相同，接受（评审 A6）。
+- The instances and the Kernel both use the owner's GitHub login (ADR-0010). What an instance with network
+  access writes into the goal repository with that login cannot be told apart from what the owner wrote. This
+  waits until instances no longer get the owner's login.
+- Before switching back to an old Kernel that does not know `goal_repo`, first delete `picking.goal_repo` from
+  the Kernel config: the old Kernel takes it as an unknown entry, and the picking gate closes because the config
+  is wrong (review A5).
+- The Kernel checks whether the repository is private once and keeps the answer for 60 seconds
+  (`desks.PRIVATE_FOR_SECONDS`, the same as for the project repository): if the owner makes the repository public
+  within those 60 seconds, the Kernel may still write to it once. This is the same as what master does for project
+  repositories. Accepted (review A6).

@@ -1,26 +1,38 @@
-# 自举由 SIA 改不到的受保护内核来考核
+# Bootstrapping is assessed by a protected Kernel that SIA cannot change
 
-SIA 自己改自己时，"变好了"由人类写的长期目标定方向、由考题出证据来判断；长期目标、考题及其评分方式、退回旧版本的机制、叫停开关、资源上限这几样放在受保护的内核里，SIA 的自我修改够不着。否则让分数变好的最省事办法，就是把考题改简单或把叫停开关去掉。（2026-12-09，代理代用户决定，Q9 选"目标 + 考题"并补充以下规则。）
+When SIA changes itself, whether it "got better" is judged this way: a goal written by people sets the direction,
+and the test tasks give the evidence. The goal, the test tasks and how they are scored, the way to roll back to an
+old version, the stop switch and the limits all sit in the protected Kernel, out of reach of SIA's changes to
+itself. Otherwise the easiest way to raise the score would be to make the test tasks easier or remove the stop
+switch. (2026-12-09, the agent decided for the user: Q9 chose "goal + test tasks" and added the rules below.)
 
-换上新版本必须同时满足：
+To swap in a new version, all of these must hold:
 
-- 这一轮开始前已声明"要补长期目标里的哪个差距"；
-- 改完后拿出该差距确实缩小的证据；
-- 公开考题和隐藏考题都不比上一版差。
+- before this round starts, it has declared "which gap in the goal it will close";
+- after the change, it gives evidence that this gap really got smaller;
+- both the public and the hidden test tasks are no worse than the previous version.
 
-不满足就自动退回上一版。只要求"不比上一版差"会放任它原地打转、白烧资源，所以必须先声明差距再交证据。
+If not, it rolls back to the previous version on its own. Asking only for "no worse than the previous version"
+would let it go round in circles and waste resources, so it must first declare the gap and then hand in evidence.
 
-考题分两组：公开考题用于日常迭代；隐藏考题 SIA 平时看不到、定期更换，用来确认进步不是靠背熟公开考题。
+There are two groups of test tasks. Public test tasks are for everyday iteration. Hidden test tasks are ones SIA
+normally cannot see; they are replaced from time to time, and they confirm that progress does not come from
+learning the public test tasks by heart.
 
-每换一次版本，给人类一份大白话的变更说明（改了什么、为什么、证据是什么）。无人把关不等于无人知情。
+Each time the version is swapped, people get a change note in plain words (what changed, why, and what the
+evidence is). No one reviewing does not mean no one knows.
 
-到达资源上限（每轮和累计的花费、时间）自动停下。
+When it reaches the limits (spend and time per round and in total), it stops on its own.
 
-## 待用户确认
+## Waiting for the user to confirm
 
-- 资源上限的具体数字（每轮花费、每轮时长、累计花费）：须由用户本人定，记录者不代填。
+- The actual numbers for the limits (spend per round, time per round, total spend): the user must set them. The
+  recorder does not fill them in.
 
 ## Consequences
 
-- 隐藏考题要定期更换，但 SIA 不能参与，所以出题和换题的人或智能体必须在 SIA 之外。这和"不需要开发侧人员"有张力，见下一轮问题。
-- "受保护"必须在物理上成立（SIA 运行时没有写权限），而不只是约定；具体做法属于技术决定，进入 to-spec 前定下。
+- Hidden test tasks must be replaced from time to time, but SIA must not take part. So the person or agent who
+  writes and replaces them must be outside SIA. This is in tension with "no developer-side staff needed"; see the
+  next round of questions.
+- "Protected" must hold physically (SIA has no write access while it runs), not only by agreement. The exact way
+  is a technical decision, settled before to-spec.

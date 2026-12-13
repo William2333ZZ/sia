@@ -1,31 +1,53 @@
-# 内核守不变量、不守做法；决定方在内核之外，通过内核的通道与 SIA 交互
+# The Kernel guards invariants, not methods; the decision maker sits outside the Kernel and deals with SIA through the Kernel's channel
 
-内核与 SIA 可改部分的分界，决定了 SIA 以后能把自己改成什么样：内核划得太大，SIA 长不出新能力；划得太小，守不住。我们的划法是：**内核只守不变量和执行这些不变量的机制，不规定 SIA 用什么做法完成工作**。（2026-12-09，记录者提出，待代理审阅。）
+The line between the Kernel and SIA's own part decides what SIA can later make of itself. Draw the Kernel too
+large, and SIA cannot grow new abilities. Draw it too small, and it cannot hold. Our line: **the Kernel guards
+only the invariants and the mechanisms that enforce them. It does not set the methods SIA uses to get its work
+done.** (2026-12-09, proposed by the recorder, awaiting the proxy's review.)
 
-**内核**（SIA 改不了）：
-- 启动器：智能体的启动参数、隔离规则、读写放行清单；
-- 隔离模板，以及验证隔离的篡改测试；
-- 资源上限与计费；
-- 叫停开关；
-- 交付记录的写入；
-- 版本的构建、验证、替换和退回，其中验证包括防砖化检查（新版本仍能完成一次标准小自改）；
-- 考题库与判分运行器；
-- 长期目标；
-- 与决定方之间的通道。
+**The Kernel** (SIA cannot change it):
+- the launcher: the agents' launch arguments, the isolation rules, the read and write allowance lists;
+- the isolation templates, and the tampering tests that check isolation;
+- limits and billing;
+- the stop switch;
+- writing the delivery records;
+- building, checking, swapping in and rolling back versions; the check includes the self-change check (the new
+  version can still finish one standard self-change task);
+- the test-task bank and the scoring runner;
+- the goal;
+- the channel to the decision maker.
 
-**SIA 可改部分**：
-- 领域、编排方案、角色与提示词、智能体适配里"怎么给任务、怎么读结果"的部分；
-- SIA 自己的命令和工具；
-- 变更说明的内容。
+**SIA's own part**:
+- the domain, the Workflows, the roles and prompts, and the part of the agent adapters that says "how to give the
+  task, how to read the result";
+- SIA's own commands and tools;
+- the content of change notes.
 
-扩展点按"可以加，但要过内核的测试"处理，而不是"一律禁止"。例如接入一种新的智能体：SIA 可以自己写适配，并从内核提供的隔离模板里选一个；内核先自动对它跑篡改测试，通过才启用。如果现有模板都不适用（dsh 就是这种情况，需要一个专用系统用户），就必须走内核变更申请。
+Extension points follow "may be added, but must pass the Kernel's tests", not "always forbidden". For example, to
+connect a new kind of agent, SIA can write the adapter itself and pick one of the isolation templates the Kernel
+provides. The Kernel first runs the tampering tests on it automatically, and turns it on only if they pass. If no
+existing template fits (as with dsh, which needs a dedicated system user), it must go through a Kernel change
+request.
 
-**内核变更申请**：SIA 想改内核时，用大白话写一份申请（想改什么、为什么、风险是什么），经内核的通道交给决定方。批准后，由 SIA 之外的会话动手修改内核，并重跑全部篡改测试。SIA 永远不能直接改内核。涉及花钱、对外发布、不可逆操作的申请，必须由用户本人批准。
+**Kernel change request**: when SIA wants to change the Kernel, it writes a request in plain words (what to
+change, why, what the risks are) and hands it to the decision maker through the Kernel's channel. Once it is
+approved, a session outside SIA changes the Kernel and reruns all the tampering tests. SIA can never change the
+Kernel directly. A request that involves spending money, publishing to the outside, or an action that cannot be
+undone must be approved by the user in person.
 
-**决定方放在内核之外，另成一层。** 决定方不是代码，而是人或 SIA 之外的会话：现在由用户本人和代理共同担任，之后由代理担任。它负责提出或批准改什么、出考题和判分（在独立出题方出现之前）、接收变更说明、叫停。内核只提供它与 SIA 之间的通道，并保证 SIA 冒充不了决定方：决定方的输入只能从 SIA 写不到的位置进来。之所以不放进内核，是因为内核也是代码，而且由外部会话维护；如果决定方的权力存在内核里，"改内核"和"改决定方"就成了同一件事。另成一层之后，即使内核出错，决定方也仍然能叫停。
+**The decision maker sits outside the Kernel, in a layer of its own.** The decision maker is not code. It is a
+person or a session outside SIA: today the user and the proxy share the role; later the proxy takes it. It
+proposes or approves what to change, sets the test tasks and scores them (until an independent test setter
+exists), receives change notes, and stops SIA. The Kernel only provides the channel between it and SIA, and makes
+sure SIA cannot pose as the decision maker: the decision maker's input can come in only from places SIA cannot
+write to. It is not put in the Kernel because the Kernel is code too, and outside sessions maintain it. If the
+decision maker's power lived in the Kernel, "changing the Kernel" and "changing the decision maker" would be the
+same thing. As a layer of its own, the decision maker can still stop SIA even when the Kernel goes wrong.
 
 ## Considered Options
 
-- **内核尽量大，把编排方案也锁住**：守得住，但 SIA 长不出新的编排方案，违背最终目标。
-- **内核只有叫停开关**：太小。SIA 可以绕过资源上限、跳过验证、改写记录。
-- **决定方作为内核中的一个模块**：被否决，原因见上。
+- **A Kernel as large as possible, locking the Workflows too**: it holds, but SIA cannot grow new Workflows. That
+  goes against the final goal.
+- **A Kernel with only the stop switch**: too small. SIA could get around the limits, skip checks and rewrite
+  records.
+- **The decision maker as a module in the Kernel**: rejected, for the reason above.

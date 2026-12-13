@@ -1,123 +1,245 @@
-# 并行：一个版本库里同时进行多次尝试，排队换版本
+# Parallel: several Runs at once in one version store, queuing to swap versions
 
-用户本人要多个 SIA 同时迭代它自己。各自独立的几个 SIA 会改出几个合不回来的 SIA，所以决定方定了：**一个 SIA、一个版本库，同时进行多次尝试**，做完排队换版本，并给了十条底线（任务单 #25）。这份记录定下实现方式。它修订 ADR-0011 里"换版本串行、一次只做一次尝试"中的后半句；换版本仍是串行的。
+The user wants several SIAs to improve SIA itself at the same time. Several separate SIAs would change into
+several SIAs that cannot be merged back. So the decision maker decided: **one SIA, one version store, several Runs
+at once**, and each finished Run queues to swap versions. The decision maker also set ten hard rules (locked
+Order #25). This record sets how it is built. It amends the second half of "swapping versions is serial, and only
+one Run at a time" in ADR-0011; swapping versions stays serial.
 
-## 并行数
+## How many at once
 
-内核配置 `parallel_attempts`：同时最多几次尝试。不写就是 1：`sia serve`、`sia resume` 照旧在一个进程里一次一次做，不走派活的进程（底线 8）。共用的部分（文件锁、预留、排队换版本）照样经过，只有一次尝试时它们和原来的做法结果相同。写错（不是 1 或更大的整数）用大白话拒绝启动。`sia run` 仍是一次一次的。
+Kernel config `parallel_attempts`: the most Runs at once. If it is not set, it is 1: `sia serve` and `sia resume`
+work as before, one Run after another in one process, without the dispatcher (hard rule 8). The shared parts (file
+locks, reservations, queuing to swap versions) still run; with only one Run their result is the same as before. A
+wrong value (not an integer of 1 or more) refuses to start, with a plain message. `sia run` still does one Run
+after another.
 
-## 谁在跑
+## Who runs what
 
-- **派活的进程**（`sia serve` / `sia resume`，`kernel/parallel.py`）拿着运行锁，自己不跑尝试。它给每次尝试开一个**单独的总控进程**（就是原来的总控，`Kernel.worker = True`），同时最多 `parallel_attempts` 个，结束一个再派一个。
-- 尝试的编号、实现区都由派活的进程建，所以编号不会重。
-- 每个总控进程推进一次尝试，做法和原来一样（干活 → 确定性检查 → 防砖化检查 → 换上），有了结局就照 `serve` 的做法关掉工作项或标失败。
-- **同一个工作项不会被两次尝试拿到**（底线 2）：有尝试在做或停在半路的工作项，派活时跳过。
-- 选进程而不选线程：总控里的叫停、信号、进程组、状态文件本来就按"一个进程推进一次尝试"写，多开进程不用改它们。
+- **The dispatcher** (`sia serve` / `sia resume`, `kernel/parallel.py`) holds the run lock and runs no Run
+  itself. It starts a **separate supervisor process** for each Run (the old supervisor, `Kernel.worker = True`),
+  at most `parallel_attempts` at once, and starts another when one ends.
+- The dispatcher creates each Run's id and work copy, so ids never repeat.
+- Each supervisor process moves one Run forward the same way as before (work -> deterministic checks ->
+  self-change check -> swap in). When the Run has an outcome, the supervisor closes the Order or marks it failed,
+  as `serve` does.
+- **No Order is taken by two Runs** (hard rule 2): dispatch skips an Order that has a Run in progress or stopped
+  partway.
+- Processes, not threads: the supervisor's stop, signals, process groups and state files were already written for
+  "one process moves one Run forward". More processes need no change to them.
 
-## 排队换版本（底线 1、3）
+## Queuing to swap versions (hard rules 1, 3)
 
-- 每次尝试从开工时的运行版本出发（读定版本号再复制，不会记下一版、复制另一版）。
-- 换上这一步拿着 `kernel/state/install.lock`，一次只换一个。
-- 运行版本还是出发时那一版：照原样换上。
-- 已经被别的尝试换过：把这次的改动（出发版本 → 候选版本）三方合并到新的运行版本上（`kernel/merge.py`，按行合并用 `git merge-file`）。
-  - **合得上**：合并后的树作为新的候选版本，从确定性检查重新走，再做一遍防砖化检查，过了才换上。换上时运行版本又变了，就再合一次。
-  - **合不上**：在新的运行版本上开一块新现场 `work/<尝试>-merge<轮>`。基线是新的运行版本，里面放进合并结果（文本冲突留 `<<<<<<<` 标记）。干活一段从头再走：动手方解决，把关方审过（审查副本里是这次尝试相对新运行版本的全部改动），再走检查。冲突说明附在交给编排方案的需求文字和工作项正文后面，约定的字段不变（底线 9）。
-- **不盖掉别人的改动**：只要合并过，换上之前内核核对一次。对象是"别的尝试在这次出发之后换上的改动"（最初出发的版本 → 当前运行版本）。
-  - 这次尝试最初没碰的文件，候选版本里必须和运行版本一模一样。
-  - 两边都改的文件，别的尝试加进来的每一行都必须还在。
-  - 别的尝试删掉的文件必须还是删掉的。
-  - 不满足就拒绝替换，失败说明写明是哪些文件。所以两项改同一处时，结局要么两项都在，要么后到的那次失败并写明原因。
+- Each Run starts from the current version at the time it starts (it reads the version number and then copies
+  that version, so it never records one version and copies another).
+- The swap-in step holds `kernel/state/install.lock`, so only one swap happens at a time.
+- The current version is still the one the Run started from: swap in as is.
+- Another Run has already swapped in: three-way merge this Run's change (starting version -> candidate) onto the
+  new current version (`kernel/merge.py`; line merges use `git merge-file`).
+  - **It merges**: the merged tree becomes the new candidate. It goes again from the deterministic checks and
+    through the self-change check once more, and is swapped in only if they pass. If the current version changed
+    again at swap-in, merge again.
+  - **It does not merge**: open a new workspace `work/<Run>-merge<round>` on the new current version. Its
+    baseline is the new current version, and it holds the merge result (text conflicts keep `<<<<<<<` markers).
+    The work stage runs again from the start: the implementer resolves it, the reviewer reviews it (the review
+    copy holds all of this Run's changes against the new current version), then the checks run. A conflict note
+    is added after the request text given to the Workflow and after the Order body; the agreed fields do not
+    change (hard rule 9).
+- **Do not overwrite others' changes**: whenever a merge happened, the Kernel checks once before swap-in. What it
+  checks is "the changes other Runs swapped in after this Run started" (the version this Run first started from
+  -> the current version).
+  - A file this Run did not touch at first must be exactly the same in the candidate as in the current version.
+  - In a file both sides changed, every line the other Runs added must still be there.
+  - A file the other Runs deleted must still be deleted.
+  - If any of this fails, the swap is refused, and the failure note names the files. So when two Orders change
+    the same place, either both changes end up in, or the later Run fails and says why.
 
-## 共用的东西
+## Shared things
 
-- **累计上限**（底线 4）：每次调用前，在 `kernel/state/budget.lock` 下算预算，并把它记成这次尝试的预留（`reserved_usd`）。别的正在进行的尝试的预留也算进"已经用掉"，所以同时发出去的预算合起来不超过累计上限。调用结束就清掉预留。钱只是被别人预留着（还没花掉）时，这次调用等别人放出来，不按到了上限停下。每次尝试的上限不变。
-- **决定方的待办**（底线 5）：待办本来就记着来自哪次尝试。并行时 `sia answer/accept/reject` 不拿运行锁，只锁待办文件。派活的进程看到某次等决定方的尝试都答完了，就把**那一次**接着做（同一次、同一会话）；`sia resume <第几次>` 也可以。等决定方的尝试不挡新的尝试开工。
-- **叫停**（底线 6）：所有总控看同一个叫停开关，总控自己不清它。`sia stop` 等所有正在进行的尝试停下，派活的进程等它们都停下了才清开关。`sia resume` 不写编号就接着做所有停下的；`sia abandon` 停着几次时要写编号。
-- **记录**（底线 7）：
-  - 事件逐条追加，一条一次写入；每条带尝试编号。
-  - 工作项的批准与锁定、决定方待办、假 GitHub 的读改写都在文件锁下做。
-  - 状态文件、摘要先写成带进程号的临时文件再改名。
-  - `sia status` 按此刻的状态重写摘要：同时在进行几次，各到哪一段（干活 / 检查候选版本 / 防砖化检查）。
-- **旧主目录**（底线 10）：新字段（`reserved_usd`、`first_base`、`rebases`、`merge_rounds`）都有默认值。旧状态、旧记录、旧版本库原样能用；决定方答复的编号只在合并过之后才多带一段，旧的不变。
+- **Total limit** (hard rule 4): before each call, the budget is worked out under `kernel/state/budget.lock` and
+  recorded as this Run's reservation (`reserved_usd`). The reservations of other Runs in progress count as
+  "already spent", so the budgets handed out at the same time never add up to more than the total limit. The
+  reservation is cleared when the call ends. When money is only reserved by others (not spent yet), this call
+  waits for them to release it; it does not stop as if it had reached the limit. The per-Run limits do not
+  change.
+- **The decision maker's inbox items** (hard rule 5): an inbox item already records which Run it came from. In
+  parallel mode `sia answer/accept/reject` do not take the run lock; they lock only the inbox file. When the
+  dispatcher sees that a Run waiting for the decision maker has all its questions answered, it resumes **that**
+  Run (the same Run, the same session); `sia resume <Run number>` does too. A Run waiting for the decision maker
+  does not keep new Runs from starting.
+- **Stop** (hard rule 6): all supervisors watch the same stop switch, and no supervisor clears it. `sia stop`
+  waits for every Run in progress to stop; the dispatcher clears the switch only after they have all stopped.
+  `sia resume` without a number resumes every stopped Run; `sia abandon` needs a number when several Runs are
+  stopped.
+- **Records** (hard rule 7):
+  - Events are appended one at a time, each in one write; each carries the Run id.
+  - Approving and locking Orders, the decision maker's inbox items, and the fake GitHub's read-modify-write all
+    happen under file locks.
+  - State files and summaries are first written as temporary files named with the process id, then renamed.
+  - `sia status` rewrites the summary from the state at that moment: how many Runs are in progress, and which
+    stage each is at (work / checking the candidate / self-change check).
+- **Old home directories** (hard rule 10): the new fields (`reserved_usd`, `first_base`, `rebases`,
+  `merge_rounds`) all have defaults. Old state, old records and old version stores work as they are. The id in a
+  decision maker's answer gets one more part only after a merge; old ids do not change.
 
 ## Considered Options
 
-- **几个各自独立的 SIA**：决定方否了，见开头。
-- **线程**：总控的信号处理、叫停、进程组都要重写，状态是共享的 Python 对象。不采用。
-- **合不上就直接判失败**：最省事，验收也允许；但底线 3 要求交回动手方解决。采用交回，并用"不盖掉别人的改动"核对兜底。
-- **全靠把关方保证不丢别人的改动**：审查会漏。不采用；内核做机械核对，宁可误拒。
+- **Several separate SIAs**: the decision maker rejected this; see the start.
+- **Threads**: the supervisor's signal handling, stop and process groups would all need rewriting, and the state
+  would be shared Python objects. Not taken.
+- **Fail straight away when the merge fails**: the simplest, and acceptance allows it; but hard rule 3 requires
+  sending it back to the implementer. Taken: send it back, with the "do not overwrite others' changes" check as
+  the backstop.
+- **Rely on the reviewer alone to keep others' changes**: reviews miss things. Not taken; the Kernel does a
+  mechanical check and would rather refuse wrongly.
 
-## 后果
+## Consequences
 
-- 核对是按文件、按行的。别的尝试**删掉的行**被这次合回来，查不出来；两边都改的文件里，别人加的行被合理改写了，按行核对也会认成"不见了"。后一种不直接判失败，见下面"别人的改动不见了"。
-- 一次尝试可能被合并、重新检查好几轮，每轮都花钱、计时，受每次尝试的上限约束。
-- 一段做完、后面还没走完（换版本途中）时内核意外退出：这次尝试改记为失败，工作项照常可以再做。
-- 派活的进程意外退出时，各总控进程照常做完自己那一次（工作项也由它们自己收尾）；之后 `_recover` 会处理没人接手的尝试。
-- `sia run` 和 `sia serve` 仍互斥（同一把运行锁）。
-- 补位（#39）：`sia approve` 不拿运行锁，SIA 运行期间也能批准。批准记录本来就在文件锁下读改写。派活进程看到批准记录变了、或有工位空出来，就马上去取下一项。其余时候空工位每 60 秒看一次 GitHub。并行数为 1 时同样放开：`sia serve` 做完手上这一项就会取到新批准的。
-- 并行时 `sia serve` 像任务队列一样常驻（#39）。已批准的工作项就是队列。
-  - 队列空了、工位也都空了时不退出：报告一次"空闲，等新工作"（事件 `idle_waiting`），之后安静地等。
-  - `sia stop` 或 Ctrl-C 让它停下并清掉叫停开关；没有停在半路的尝试时退出状态是 0。
-  - `sia serve --until-idle` 照旧做完就停。并行数为 1 时行为不变，做完就停。
-  - `sia status` 写出几个工位在忙、队列里还排着哪几项。
-- GitHub 临时失败（#39）：只读操作（取 issue、列 issue）重试 3 次，间隔 1、3、6 秒。写操作不重试：不知道那边做成了没有。仍失败时：
-  - 一个都没在做：大白话停下，退出状态是停在半路那一类。
-  - 还有工位在做：派活进程不退出，等它们做完，期间每 30 秒再试。
-  - 动手方开工前核对工作项时连不上：这次尝试按叫停停下，可以续做。
-- 排队换上（#39 补充）："合并 → 候选检查 → 防砖化检查 → 换上"这一段一次只让一个尝试走。
-  - 做完审查的尝试按到达顺序排在 `kernel/state/landing.json` 里（读改写在 `landing.lock` 下）。轮到时先合到当时的运行版本上，再检查一遍就换上。
-  - 走这一段时运行版本不会被别人换掉，所以每次尝试最多检查一遍。合并冲突交回动手方、以及 `sia rollback` 退回运行版本的情况除外。
-  - 排队时尝试照常算"正在进行"，`sia status` 写"排队等换版本"。叫停开关照常生效：排队的按叫停停下，续做时重新排。排队的时间不算运行时长。
-  - 排在前面的进程意外退出了，就从队伍里去掉，不会卡死队伍。
-  - 取舍：先前的做法是检查和别人并行、换上时再合，换上快的会让慢的一遍遍重做检查（正式运行里一次尝试重做了 3 遍）。现在换上这一段是串行的，4 个工位同时做完审查时，后面的要等前面的检查做完。检查从不白做，合并后的内容也总是检查过才换上。
-- 合并后的检查没过（#39 补充）：合得上、但合并后的候选自带检查或防砖化检查没过，和合并冲突一样交回动手方。
-  - 新现场以新的运行版本为底，带上没过的检查原文；改完再过把关方和检查。
-  - 一次尝试最多交回 2 次（合并冲突和检查没过合起来算），超过就按失败收尾。
-  - 交回后在新运行版本上做的改动自己不过检查，就不是合并造成的，按失败收尾。
-- 别人的改动不见了（#39 补充）：换上前核对发现别的尝试换上的行在候选里不见了，交回动手方。（第三批起单独计数，见文末。）
-  - 新现场以新的运行版本为底，说明里列出不见了的行（文件和原文）。动手方要么保留，要么在变更说明里逐条写明为什么挪走或改写。
-  - 把关方看到同一份清单，逐条确认这些行确实还在或被等价保留，写在把关区的 `overwrite-check.md`。
-  - 把关方写了确认，这些行内核不再按行拦（事件 `overwrite_confirmed`、`overwrite_accepted`）；清单以外又少了别人的行，照样再拦。
-  - 没有把关方的确认，就不换上。交回次数用完仍有没确认的行，按失败收尾，运行版本不变。
-  - 取舍：最终依据是把关方的书面确认，内核没法自己判断"等价保留"。保护的底线是"没经把关方逐条确认，就不能少了别人的改动"，这一条不变。
-- 派活进程重启（#39 补充）：上一个派活进程意外退出后，它派出去的总控进程还在跑。新的 `sia serve` 不被它们挡住：接管下来（事件 `workers_adopted`），照样占着工位、做完空出来再补。
-  - 并行时停在半路、等决定方的尝试也不挡 `sia serve`，它们各自占着自己的工作项，等 `sia resume` 或 `sia abandon`。
+- The check works by file and by line. If this Run merges back **lines** another Run **deleted**, the check
+  cannot see it. In a file both sides changed, a line another Run added that was reasonably rewritten also looks
+  "missing" to a line check. The second case does not fail straight away; see "Others' changes are missing"
+  below.
+- One Run may be merged and checked again for several rounds. Each round costs money and time and counts against
+  the per-Run limits.
+- If the Kernel exits unexpectedly after one stage is done but before the rest is done (in the middle of swapping
+  versions), this Run is recorded as failed instead, and the Order can be done again as usual.
+- If the dispatcher exits unexpectedly, each supervisor process finishes its own Run as usual (and closes out its
+  Order itself); after that `_recover` handles Runs nobody took over.
+- `sia run` and `sia serve` still exclude each other (the same run lock).
+- Refilling slots (#39): `sia approve` does not take the run lock, so you can approve while SIA runs. The approval
+  records were already read and written under a file lock. When the dispatcher sees the approval records change,
+  or a slot free up, it takes the next item at once. At other times free slots look at GitHub every 60 seconds.
+  This also holds when the parallel count is 1: `sia serve` picks up a newly approved Order once it finishes the
+  one in hand.
+- In parallel mode `sia serve` stays running like a task queue (#39). The approved Orders are the queue.
+  - When the queue is empty and every slot is free, it does not exit: it reports "空闲，等新工作" ("idle, waiting
+    for new work") once (event `idle_waiting`), then waits quietly.
+  - `sia stop` or Ctrl-C makes it stop and clears the stop switch; with no Run stopped partway, the exit status is
+    0.
+  - `sia serve --until-idle` stops when done, as before. With a parallel count of 1 the behaviour does not change:
+    it stops when done.
+  - `sia status` shows how many slots are busy and which items are still in the queue.
+- GitHub fails for a while (#39): read-only calls (get an issue, list issues) are retried 3 times, 1, 3 and 6
+  seconds apart. Writes are not retried: there is no way to know if the other side did them. If it still fails:
+  - No Run is in progress: stop with a plain message, with the exit status of the "stopped partway" kind.
+  - Some slots are still working: the dispatcher does not exit. It waits for them to finish and tries again every
+    30 seconds meanwhile.
+  - GitHub cannot be reached when the implementer checks the Order before starting: this Run stops as if stopped,
+    and can be resumed.
+- Queuing to swap in (#39 addition): only one Run at a time goes through the stage "merge -> candidate checks ->
+  self-change check -> swap in".
+  - Runs that have passed review queue in order of arrival in `kernel/state/landing.json` (read and written under
+    `landing.lock`). On its turn a Run is first merged onto the current version of that moment, checked once
+    more, then swapped in.
+  - While a Run is in this stage, nobody else can swap the current version, so each Run is checked at most once.
+    The exceptions: a merge conflict sent back to the implementer, and `sia rollback` rolling back the current
+    version.
+  - A queued Run still counts as "in progress", and `sia status` writes "排队等换版本" ("queued to swap
+    versions"). The stop switch works as usual: a queued Run stops when stopped and queues again when resumed.
+    Time in the queue does not count as run time.
+  - If the process at the front of the queue exits unexpectedly, it is taken out of the queue, so the queue
+    cannot get stuck.
+  - Tradeoff: before, the checks ran in parallel with others and the merge came at swap-in. A Run that swapped in
+    fast made a slow one redo its checks again and again (in a live run one Run redid them 3 times). Now the
+    swap-in stage is serial: when 4 slots finish review at once, the later ones wait for the earlier ones'
+    checks. Checks are never wasted, and merged content is always checked before it is swapped in.
+- Checks fail after a merge (#39 addition): the merge works, but the merged candidate's own checks or the
+  self-change check fail. This is sent back to the implementer, the same as a merge conflict.
+  - The new workspace is based on the new current version and carries the original text of the failed checks.
+    After the fix it goes through the reviewer and the checks again.
+  - A Run is sent back at most 2 times (merge conflicts and failed checks counted together); beyond that it is
+    closed out as failed.
+  - If, after a send-back, the changes made on the new current version fail the checks themselves, the merge did
+    not cause the failure, and the Run is closed out as failed.
+- Others' changes are missing (#39 addition): the check before swap-in finds that lines another Run swapped in
+  are missing from the candidate. This is sent back to the implementer. (Counted separately from batch 3 on; see
+  the end.)
+  - The new workspace is based on the new current version, and its note lists the missing lines (file and
+    original text). The implementer either keeps them or explains in the change note, one by one, why each was
+    moved or rewritten.
+  - The reviewer sees the same list, confirms one by one that these lines are still there or kept in an equal
+    form, and writes this in `overwrite-check.md` in the reviewer's area.
+  - Once the reviewer has written the confirmation, the Kernel no longer blocks those lines by line (events
+    `overwrite_confirmed`, `overwrite_accepted`). If more of others' lines go missing beyond the list, it blocks
+    again as before.
+  - Without the reviewer's confirmation, nothing is swapped in. If the send-backs are used up and some lines are
+    still unconfirmed, the Run is closed out as failed and the current version does not change.
+  - Tradeoff: the final word is the reviewer's written confirmation; the Kernel cannot judge "kept in an equal
+    form" by itself. The protected rule is "no one's changes may go missing unless the reviewer confirms each
+    one", and that does not change.
+- The dispatcher restarts (#39 addition): after the previous dispatcher exits unexpectedly, the supervisor
+  processes it started keep running. A new `sia serve` is not blocked by them: it takes them over (event
+  `workers_adopted`). They keep their slots, and each slot is refilled when it frees up.
+  - In parallel mode, Runs stopped partway or waiting for the decision maker do not block `sia serve` either.
+    Each keeps its own Order and waits for `sia resume` or `sia abandon`.
 
-## 第三批第二部分补充（白开工、白做的几类，正式运行里暴露的）
+## Batch 3, part 2 additions (kinds of wasted starts and wasted work that live runs showed)
 
-- 后续工作项等来源 Run 换上（#100）：Run 在做的过程中用 `file_issue` 提出的工作项，记下来源（`kernel/state/items.json` 里的 `source`）。
-  - 来源 Run 还没结束（含排队换上、停在半路）时不派它；`sia status` 的排队行写"#N（等第 M 次尝试换上）"。
-  - 来源 Run 换上了，或做完了但没有要换上的改动：照常派。
-  - 来源 Run 失败或被放弃：撤下批准（事件 `approval_withdrawn`），在 issue 上留言、告诉决定方，要做得重新批准。
-  - 防砖化检查做题时提的工作项不记来源（那是另一道题）。
-- 已批准、但 issue 已经关掉的（做完的、决定方手动关的）：取下一项时撤下批准（事件 `approval_cleared`），排队行不再列它。
-- 碰了归内核的文件：不再直接拒绝，先交回动手方改正一次（事件 `kernel_files_handed_back`，共用合并类的交回上限）。说明里写明 SIA 自己的决策记录从 1001 起编号。交回后仍然碰，才拒绝。
-- 合并冲突的说明：冲突的文件在运行版本里已经被删掉时，写明"这个文件已被第 N 版删除"。
-- 决定方的答复：Run 做的过程中决定方答过的问题（原文）记在这次 Run 上，之后给动手方和把关方的每一份材料后面都附上；交回重做也不丢。
-- 只动研究记录不做防砖化检查（#90）：相对出发版本只动了 `docs/research/` 的候选，只跑自带检查，不做防砖化检查，并行时没冲突就直接换上。
-  - 惰性路径清单在内核里（`kernel/version_flow.py` 的 `INERT_PREFIXES`），SIA 改不了。会被实例当规矩读的文档和一切代码、测试都不在里面。
-  - 版本记录里写明 `self_check: false`，`sia versions` 的数据（`kernel/query.py`）带上这一项；变更记录写"只有研究记录，没有做防砖化检查"。
-  - 多动了一个别的文件，就照常做检查。
-- "别人的改动不见了"单独计数（a-0064 的教训）：
-  - 计数和合并类（冲突、合并后检查没过、碰内核文件）分开，上限各 2 次。前面合并冲突用完了次数，也至少还能为它交回一次。
-  - 合并冲突交回时，顺便初步列出别人换上的行：合并结果里已经不见的，加上合不上的文件里按动手方交出的样子会被丢掉的。动手方保留或说明，把关方逐条确认（同样写 `overwrite-check.md`）。换上前照旧做正式核对。
-  - 因合并冲突交回过、再次过审的 Run，排队换上时排到正在走这一段的那个之后、其他优先者之后（事件 `landing_priority`），免得一再被别人插队、一直追不上。上限照旧。
+- Follow-up Orders wait for their source Run to swap in (#100): an Order a Run files with `file_issue` while it
+  works records its source (`source` in `kernel/state/items.json`).
+  - While the source Run has not ended (including queued to swap in, or stopped partway), the Order is not
+    dispatched; the queue line in `sia status` says "#N（等第 M 次尝试换上）" ("#N (waiting for Run M to swap
+    in)").
+  - The source Run swapped in, or finished with nothing to swap in: dispatch as usual.
+  - The source Run failed or was abandoned: withdraw the approval (event `approval_withdrawn`), leave a comment on
+    the issue and tell the decision maker. To be done, it must be approved again.
+  - Orders filed while working on a self-change check task do not record a source (that is a separate task).
+- Approved, but the issue is already closed (done, or closed by hand by the decision maker): the approval is
+  withdrawn when the next item is taken (event `approval_cleared`), and the queue line no longer lists it.
+- Touched files that belong to the Kernel: no longer refused straight away. It is first sent back to the
+  implementer once to fix (event `kernel_files_handed_back`; it shares the send-back limit of the merge kind). The
+  note says that SIA's own decision records are numbered from 1001. Only if it still touches them after the
+  send-back is it refused.
+- Note for merge conflicts: when a conflicting file has already been deleted in the current version, the note
+  says "这个文件已被第 N 版删除" ("this file was deleted by version N").
+- The decision maker's answers: questions the decision maker answered while a Run was working are recorded on
+  that Run (original text). They are attached at the end of every later material given to the implementer and the
+  reviewer, and they are not lost when the work is sent back to be redone.
+- No self-change check when only research records change (#90): a candidate that changes only `docs/research/`
+  against its starting version runs only its own checks and skips the self-change check. In parallel mode it is
+  swapped in directly if there is no conflict.
+  - The list of inert paths is in the Kernel (`INERT_PREFIXES` in `kernel/version_flow.py`), so SIA cannot change
+    it. Docs that instances read as rules, and all code and tests, are not on it.
+  - The version record says `self_check: false`, and the data of `sia versions` (`kernel/query.py`) carries this
+    item; the change log says "只有研究记录，没有做防砖化检查" ("only research records, no self-change check
+    done").
+  - If one other file changes too, the checks run as usual.
+- "Others' changes are missing" is counted separately (the lesson of a-0064):
+  - Its count is kept apart from the merge kind (conflicts, failed checks after a merge, touching Kernel files),
+    with a limit of 2 each. Even if merge conflicts used up their count earlier, it can still be sent back at
+    least once.
+  - When a merge conflict is sent back, a first list of lines others swapped in is made at the same time: those
+    already missing from the merge result, plus those in files that did not merge that would be lost if the
+    implementer's version were taken as it is. The implementer keeps or explains them, and the reviewer confirms
+    each one (also written in `overwrite-check.md`). The formal check before swap-in still runs as before.
+  - A Run that was sent back for a merge conflict and passed review again queues to swap in right after the Run
+    now in this stage and after other priority Runs (event `landing_priority`). That way others cannot jump ahead
+    of it again and again so that it never catches up. The limits stay as before.
 
 
-## 补充：运行中调高上限、运行中续做（2026-12-09，正式运行 a-0080 的教训）
+## Addition: raising limits while running, resuming while running (2026-12-09, the lesson of live Run a-0080)
 
-- 累计上限 `total_usd` 已经去掉（ADR-0021），所有尝试共用一笔预算、互相预留的做法随之取消。
-- 每次尝试的上限（时长、兜底美元、每家调用次数）每次核对都读当前配置：决定方运行中调高，正在做的 Run 立刻按新的算。
-- SIA 常驻运行时，`sia resume [第几次]` 不再回答“已经有一次尝试在进行”，而是把 Run 交给派活进程续做：
-  - 记 `resume_requested`，排在新派的活前面，工位空出来就接；
-  - 仍算同一次尝试（`resumes` 加 1）。
+- The total limit `total_usd` has been removed (ADR-0021). With it went the shared budget across all Runs and
+  their reservations against each other.
+- The per-Run limits (time, backstop dollars, calls per provider) are read from the current config at every
+  check: if the decision maker raises them while SIA runs, a Run in progress uses the new values at once.
+- While SIA runs as a long-lived service, `sia resume [Run number]` no longer answers "已经有一次尝试在进行" ("a
+  Run is already in progress"). Instead it hands the Run to the dispatcher to resume:
+  - it records `resume_requested`, goes ahead of newly dispatched work, and is picked up when a slot frees up;
+  - it still counts as the same Run (`resumes` goes up by 1).
 
-## 补充：一张工作项同一时刻最多一个没结束的 Run（2026-12-09，正式运行 a-0114）
+## Addition: an Order has at most one unfinished Run at a time (2026-12-09, live Run a-0114)
 
-a-0111 做 #262：过了审、在发布和排队换上的那几分钟里，它的状态是"成功"、还没换上。新内核的派活进程只把"在做、停着、等决定方"的当作占着工作项，于是把 #262 又派成 a-0114，白跑了 23 分钟。和新旧内核无关，换内核只是让新派活进程恰好在那几分钟里开始第一轮。
+a-0111 did #262. It passed review, and in the few minutes while it was publishing and queued to swap in, its state
+was "success" but it was not swapped in yet. The new Kernel's dispatcher treated only Runs "in progress, stopped,
+or waiting for the decision maker" as holding an Order. So it dispatched #262 again as a-0114, which ran 23
+minutes for nothing. This had nothing to do with old or new Kernels; switching the Kernel only made the new
+dispatcher happen to start its first round in those minutes.
 
-- "没结束"：除了失败、放弃、成功且换上（或没有要换上的）之外都算（`runs.unfinished`）。派活前对所有 Run 这样查，不论哪份内核开工的。
-- 万一还是重复派了：总控每一步之前查同一张工作项上有没有更早开工、还没结束的 Run，有就把这次按"放弃"收掉（`duplicate_closed`）。
-  - 不调用智能体；
-  - 不碰这张工作项的批准和标签；
-  - 不算进连续没做成（ADR-0021）。
+- "Unfinished": everything except failed, abandoned, and succeeded and swapped in (or with nothing to swap in)
+  (`runs.unfinished`). Before dispatching, all Runs are checked this way, whichever Kernel started them.
+- If an Order is still dispatched twice: before each step the supervisor checks whether the same Order has an
+  earlier Run that has not finished. If so, it closes this Run as "abandoned" (`duplicate_closed`):
+  - it calls no agent;
+  - it does not touch this Order's approval or labels;
+  - it does not count toward consecutive failures (ADR-0021).

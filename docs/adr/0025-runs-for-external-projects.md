@@ -1,34 +1,67 @@
-# ADR-0025：SIA 接外部项目的工作项，交付到那个项目的仓库
+# ADR-0025: SIA takes Orders for outside projects and delivers them to that project's repository
 
-状态：**已采用**（2026-12-10，决定方裁决了六个取舍，见文末）。用户原话：“你就是应该跑通这个，从自举到迭代其他项目”。
+Status: **adopted** (2026-12-10; the decision maker ruled on six tradeoffs, see the end). The user's own words:
+"你就是应该跑通这个，从自举到迭代其他项目" ("you should just make this work end to end, from bootstrapping to
+iterating on other projects").
 
-## 背景
+## Context
 
-现在每次 Run 都在 SIA 自己的副本上做：实现区是运行版本的副本（`version_flow.prepare`），检查固定跑 `sia/` 的单测（`candidate_checks.CHECK_COMMAND`），
-过审后防砖化检查、换上成新版本，再镜像成 `sia-live` 上的 PR（ADR-0014、0016、0018）。外部项目没有路可走。
-Kernel Line（ADR-0023）已经证明了“另一种 Run、实现区是别的仓库、产物是对那个仓库的 PR、只有 Kernel 推送”这条路可行；本记录照它的样子加第三种 Run。
+Today every Run works on SIA's own copy. The work copy is a copy of the current version (`version_flow.prepare`),
+and the checks always run the unit tests in `sia/` (`candidate_checks.CHECK_COMMAND`).
+After review passes, the self-change check runs, the candidate is swapped in as the new version, and it is mirrored
+as a PR on `sia-live` (ADR-0014, 0016, 0018). Outside projects have no path.
+The Kernel Line (ADR-0023) has already shown that this path works: "another kind of Run, whose work copy is another
+repository, whose product is a PR to that repository, and where only the Kernel pushes". This record adds a third
+kind of Run on that model.
 
-## 决定
+## Decision
 
-### 1. 数据：项目登记在 Kernel 配置里，工作项用标签指向项目
+### 1. Data: projects are registered in the Kernel config, and an Order points to a project with a label
 
-- 内核配置 `config.json` 加 `"projects": {"<名字>": {"repo": "所有者/仓库", "branch": "main", "check": ["npm", "test"]}}`。
-  只有决定方用 `sia project add <名字> <所有者/仓库> --check "<命令>" [--branch <分支>]` 写；实例在沙箱里写不了配置（ADR-0006）。不写 `projects` 时一切照旧。
-- 工作项仍提在 SIA 仓库、仍由决定方批准（入口不变，#178 第一版允许）。带标签 `project:<名字>` 的就是这个项目的活；没有这个标签的照旧是 SIA 自改。
-  批准时锁定记录（`kernel/state/items.json` 的 lock）里**一定**写 `project` 键：项目名，或 `null`（SIA 自改）；改正文重新锁定沿用原值。之后改标签不改归属。
-  锁定里**没有**这个键的（早于这项功能）一律当 SIA 自改，不看现在的标签。标签指向未登记的项目：不派，`sia status` 写明原因。
-- 登记校验：所有者、仓库名不以 `-` 或 `.` 开头，不含 `..`；分支每一段是普通名字（不以 `.` 开头、不以 `.` 或 `.lock` 结尾、不含 `..` `@{` 换行），不是 `HEAD`，不在 `sia/` 下（不分大小写）。
-  同一仓库的同一分支只许登记一个名字（两把落地锁会互不相让）。
-- 尝试记录加 `project` 字段；`sia status`、`sia inbox`、分诊材料里项目 Run 写“项目 X”；SIA 自改的 Run 写法和原来一字不差（没登记项目时分诊材料零改动）。
+- Add `"projects": {"<name>": {"repo": "owner/repo", "branch": "main", "check": ["npm", "test"]}}` to the Kernel
+  config `config.json`.
+  Only the decision maker writes it, with
+  `sia project add <name> <owner/repo> --check "<command>" [--branch <branch>]`; an instance in its sandbox cannot
+  write the config (ADR-0006). Without `projects`, everything stays as it was.
+- Orders are still filed in the SIA repository and still approved by the decision maker (the entry point does not
+  change; the first version of #178 allows this). An Order with the label `project:<name>` is work for that
+  project; an Order without that label is a SIA self-change, as before.
+  On approval, the lock record (the lock in `kernel/state/items.json`) **always** gets a `project` key: the project
+  name, or `null` (SIA self-change). A new lock after the body is edited keeps the old value. Changing the label
+  afterwards does not change which project the Order belongs to.
+  A lock **without** this key (older than this feature) is always taken as a SIA self-change; the current label is
+  not read. A label that points to a project that is not registered: the Order is not dispatched, and `sia status`
+  says why.
+- Registration checks: the owner and the repository name do not start with `-` or `.` and do not contain `..`. Each
+  segment of the branch is a plain name (it does not start with `.`, does not end with `.` or `.lock`, and does not
+  contain `..`, `@{` or a newline), is not `HEAD`, and is not under `sia/` (ignoring case).
+  Only one name may be registered for the same branch of the same repository (the two land locks would block each
+  other).
+- The Run record gets a `project` field. For a project Run, `sia status`, `sia inbox` and the triage material write
+  "项目 X" ("project X"). A SIA self-change Run is written exactly as before (with no project registered, the triage
+  material does not change at all).
 
-### 2. Run 的工作区和检查
+### 2. The Run's workspace and checks
 
-- 开工：派活循环里只查登记、记下这次 Run 属于哪个项目，**不联网、不碰项目仓库**，出任何错都只记成这次 Run 被拒（`project_refused`），不影响派活循环和 SIA 自己的 Run。
-  取仓库、检出都在这次 Run 自己的总控进程里做：Kernel 在自己的存储里为每个项目留一份裸仓库镜像（`kernel/state/projects/<名字>/mirror.git`），用 Kernel 的 GitHub 登录 fetch 目标分支，
-  把那一刻的提交（记为 `base_commit`）放成实现区。取不到（断网、仓库不可达）这次 Run 暂停，`sia resume` 接着做；树本身有问题（不安全的路径）才算失败。空仓库（远端一个引用都没有）：实现区是空目录，`base_commit` 为空；合并时 Kernel 先推一个空的起点提交建出目标分支，PR 才有目标。
-  有别的引用却没有登记的分支（多半是分支名登记错了）：不当成空仓库，拒绝开工并写明仓库里有哪些分支；`sia project add` 时也查一次、只提示。
-  不放内核只读文件（`ownership.overlay` 不做），归属检查不做（项目里没有内核文件）。
-- 编排照旧：总控照样跑 SIA 运行版本里的 `sia/workflow.py`。项目 Run 的编排输入多一个键 `project`，SIA 自改的 Run **没有这个键**（不是 null）：
+- Start: the dispatch loop only looks up the registration and records which project this Run belongs to. It **does
+  not go to the network and does not touch the project repository**. Any error there is only recorded as this Run
+  being refused (`project_refused`); it does not affect the dispatch loop or SIA's own Runs.
+  Fetching the repository and checking it out both happen in this Run's own supervisor process. The Kernel keeps a
+  bare mirror of each project's repository in its own storage (`kernel/state/projects/<name>/mirror.git`), fetches
+  the target branch with the Kernel's GitHub login, and lays out the commit of that moment (recorded as
+  `base_commit`) as the work copy.
+  If the fetch fails (no network, repository unreachable), this Run pauses and `sia resume` carries on; only a
+  problem with the tree itself (an unsafe path) counts as a failure. An empty repository (the remote has no refs at
+  all): the work copy is an empty directory and `base_commit` is empty; at merge time the Kernel first pushes an
+  empty starting commit to create the target branch, so that the PR has a target.
+  A repository that has other refs but not the registered branch (most likely the branch name was registered
+  wrong) is not taken as empty: the Run refuses to start and lists the branches the repository has.
+  `sia project add` also checks this once, and only warns.
+  No read-only Kernel files are laid out (`ownership.overlay` is not done), and the ownership check is not done (the
+  project has no Kernel files).
+- Orchestration is unchanged: the supervisor still runs `sia/workflow.py` from SIA's current version. A project
+  Run's orchestration input has one more key, `project`; a SIA self-change Run **does not have this key** (it is not
+  null):
 
   ```json
   {"mode": "work", "request": "…", "item": {…}, "history": […],
@@ -36,96 +69,192 @@ Kernel Line（ADR-0023）已经证明了“另一种 Run、实现区是别的仓
                "check": ["npm", "test"], "check_text": "npm test", "empty": false}}
   ```
 
-  | 键 | 类型 | 含义 |
+  | Key | Type | Meaning |
   |---|---|---|
-  | `name` | 字符串 | 登记名，也是工作项标签 `project:<name>` 里的那一段 |
-  | `repo` | 字符串 | GitHub 上的 `所有者/仓库` |
-  | `branch` | 字符串 | 交付的目标分支 |
-  | `check` | 字符串数组 | Kernel 跑的检查命令（argv），只取登记的那一条，不从项目仓库里读 |
-  | `check_text` | 字符串 | 同一条命令写成一行，给提示词直接用（动手方、把关方都要能看到“检查命令是什么”：`npm test` 这类会执行仓库里的脚本，改了脚本就等于改了检查） |
-  | `empty` | 布尔 | 开工时项目仓库还没有任何提交（第一单） |
+  | `name` | string | The registered name; also the part after the colon in the Order label `project:<name>` |
+  | `repo` | string | `owner/repo` on GitHub |
+  | `branch` | string | The target branch for delivery |
+  | `check` | array of strings | The check command the Kernel runs (argv). Only the registered one; it is never read from the project repository |
+  | `check_text` | string | The same command written as one line, for prompts to use directly (the implementer and the reviewer both need to see what the check command is: a command like `npm test` runs scripts in the repository, so changing those scripts changes the check) |
+  | `empty` | boolean | The project repository had no commits yet when the Run started (the first Order) |
 
-  **SIA 一侧要配合**：软件开发 Line 看到 `project` 时，提示词里不提 SIA 自己的文件和检查命令，改写项目的检查命令；把关方要被告知检查命令，改了检查用的脚本要当成改了检查来审（SIA 可改部分的活，另开工作项）。
-- 检查：`run_checks` 和交审后的候选检查都跑登记的 `check` 命令，身份、沙箱、超时、叫停和现在一样（`candidate_checks.run`，只把固定命令换成项目的）。
-  判定只看退出码（项目不一定是 unittest，不再要求“至少跑了一项”）。超时、输出上限和 SIA 自改的检查一样。
-- 防砖化检查、换上运行版本、`sia-live` 发布：**都不做**。项目的产物不是 SIA 的新版本。
+  **SIA's side has to go along**: when the software development Line sees `project`, its prompts do not mention
+  SIA's own files and check command, and give the project's check command instead. The reviewer must be told the
+  check command, and must review a change to the scripts the check uses as a change to the check (this is work in
+  SIA's own part, in a separate Order).
+- Checks: `run_checks` and the candidate checks after the work is handed in for review both run the registered
+  `check` command. Identity, sandbox, timeout and stop work as today (`candidate_checks.run`, with only the fixed
+  command swapped for the project's).
+  The verdict reads only the exit code (a project does not always use unittest, so "at least one test ran" is no
+  longer required). The timeout and the output limit are the same as for SIA self-change checks.
+- The self-change check, swapping in the current version, and publishing to `sia-live`: **none of these are done**.
+  A project's product is not a new version of SIA.
 
-### 3. 交付：Kernel 推分支、开 PR、检查过了 Kernel 合并
+### 3. Delivery: the Kernel pushes a branch, opens a PR, and merges once the checks pass
 
-- 过审后：Kernel 把候选提交成 `base_commit` 的子提交，推到项目仓库的 `sia/<Run 编号>`，开 PR 到登记的分支。PR 正文格式沿用 ADR-0018（工作项、两方程序、把关结论、检查结果）。
-- **检查的树就是推出去的树**：Kernel 这边的 git 一律隔离（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM`、`GIT_ATTR_NOSYSTEM`、不读全局属性和忽略文件、不跑钩子），不跑任何过滤器。
-  树落成目录、目录存成树都由 `kernel/projects.py` 自己做（`ls-tree` + `cat-file`；`read-tree` + `hash-object --no-filters` + `update-index`），不用 `git archive`，所以 `.gitattributes` 的 `export-ignore`、换行转换都不起作用。
-  落树在沙箱外跑，所以写文件只新建、不跟随符号链接（`O_EXCL|O_NOFOLLOW`）；整棵树先查，归一（不分大小写、NFC）后同名的路径一律拒绝——在 APFS 上它们会互相覆盖，链接和同名文件凑一对就能写到目录外。
-  名字落不了盘的（不是 UTF-8 等）算坏树，明确失败并写明是哪个路径。
-  有不变量测试：把一个目录存成树再落回来，逐字节、逐模式一致（符号链接、可执行位、已跟踪但被忽略的文件都在内）。
-- 候选存的时候先把索引读成 `base_commit` 的树：已跟踪的文件照样跟踪；只有新出现、又被项目自己的 `.gitignore` 忽略的不进（`node_modules/` 之类）。Kernel 只排除 `.git`、`.sia`（不分大小写）。
-  **把关方的审查副本和实现区指纹用同一条排除规则**：推出去的树里改动的每个路径，把关方都看得到（SIA 自改的 Run 不变，仍按 `ownership.NOISE`）。
-- 合并前拿着这个项目的落地锁（每个项目一把，`kernel/state/projects/<名字>/land.lock`），fetch 目标分支：
-  - 没动过：合并 PR。
-  - 被别的 Run 合过：在镜像里用 `git merge-tree`（对象层面，模式和符号链接都保留）把“`base_commit` → 候选”三方合并到新的分支头。合出来的树**重新过形状检查**（第 4 节三类）再跑检查；合不上交回动手方（实现区是新分支头加冲突标记），和 ADR-0016 一样共用交回上限。
-  - 检查跑完、推之前再 fetch 一次：分支头又动了就回去重合、重查（最多 3 次，再动就暂停），没测过的组合不合进去。
-  - 等锁时、拿到锁之后、推之前都看叫停标记；检查这一段只看不清，处理完叫停的那一方才清。
-  - 交付途中总控进程意外退出（包括还在等锁）：按暂停处理，`sia resume` 接着交付。交回动手方时先放好内容、再存状态。
-  - 项目这一段出的任何意外都在 Run 里接住，按暂停收尾、现场保留，不冒到总控和派活循环。
-- 没过审、检查没过、交回超限：PR 关掉并写明原因，项目分支不动。
-- 合并后关掉 SIA 仓库里的工作项，照现在的 `settle_item`。合并这一段连不上项目仓库：这次 Run 停在半路（status 写明），`sia resume` 接着交付。
+- After review passes: the Kernel commits the candidate as a child of `base_commit`, pushes it to `sia/<Run id>` in
+  the project repository, and opens a PR to the registered branch. The PR body follows the format of ADR-0018 (the
+  Order, the programs of the two sides, the review verdict, the check results).
+- **The tree that was checked is the tree that is pushed**: the Kernel's git is always isolated
+  (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM`, `GIT_ATTR_NOSYSTEM`, no global attributes or ignore files,
+  no hooks), and it runs no filters.
+  `kernel/projects.py` itself turns a tree into a directory and a directory into a tree (`ls-tree` + `cat-file`;
+  `read-tree` + `hash-object --no-filters` + `update-index`). It does not use `git archive`, so `export-ignore` in
+  `.gitattributes` and line-ending conversion have no effect.
+  Laying out a tree runs outside the sandbox, so writing a file only creates a new file and never follows a
+  symbolic link (`O_EXCL|O_NOFOLLOW`). The whole tree is checked first: paths that have the same name after
+  normalising (ignoring case, NFC) are always refused. On APFS they overwrite each other, and a link paired with a
+  file of the same name can write outside the directory.
+  A name that cannot be written to disk (not UTF-8, and the like) makes the tree bad: it fails clearly and names the
+  path.
+  There is an invariant test: store a directory as a tree and lay it out again, and it matches byte for byte and
+  mode for mode (symbolic links, the executable bit, and tracked files that are ignored all included).
+- When the candidate is stored, the index is first read as the tree of `base_commit`: tracked files stay tracked;
+  only files that are new and also ignored by the project's own `.gitignore` are left out (`node_modules/` and the
+  like). The Kernel excludes only `.git` and `.sia` (ignoring case).
+  **The reviewer's review copy and the work copy fingerprint use the same exclusion rule**: the reviewer sees every
+  path that changed in the pushed tree (SIA self-change Runs are unchanged and still use `ownership.NOISE`).
+- Before merging, the Kernel holds this project's land lock (one per project,
+  `kernel/state/projects/<name>/land.lock`) and fetches the target branch:
+  - Unchanged: merge the PR.
+  - Another Run has merged into it: in the mirror, `git merge-tree` (at the object level, keeping modes and symbolic
+    links) does a three-way merge of "`base_commit` -> candidate" onto the new branch head. The merged tree **goes
+    through the shape checks again** (the three kinds in section 4) and then the checks run. If it does not merge,
+    the work is sent back to the implementer (the work copy is the new branch head with conflict markers), sharing
+    the send-back limit, as in ADR-0016.
+  - After the checks finish and before the push, fetch once more: if the branch head moved again, go back, merge
+    again and check again (at most 3 times; if it moves again, pause). A combination that was not tested is never
+    merged.
+  - The stop marker is read while waiting for the lock, after getting the lock, and before the push. The check stage
+    only reads it and does not clear it; the side that handles the stop clears it.
+  - If the supervisor process exits unexpectedly during delivery (including while it is still waiting for the
+    lock), this is handled as a pause, and `sia resume` carries on with delivery. When the work is sent back to the
+    implementer, the content is put in place first and the state is saved after.
+  - Any unexpected error in the project stage is caught in the Run, which ends as a pause with the workspace kept;
+    it does not reach the supervisor or the dispatch loop.
+- Review not passed, checks failed, or send-back limit reached: the PR is closed with the reason, and the project
+  branch is not touched.
+- After the merge, the Order in the SIA repository is closed, with today's `settle_item`. If the merge stage cannot
+  reach the project repository, this Run stops halfway (status says so), and `sia resume` carries on with delivery.
 
-### 4. 沙箱和凭据（一条不放松）
+### 4. Sandbox and credentials (nothing is loosened)
 
-- 实现区、把关区、实例状态目录的位置和现在一样，都在 SIA 主目录的 `work/` 下。写放行仍只有自己那一区；读不到 SIA 主目录其余部分、Kernel、其他项目的镜像。
-- **凭据**：只有 Kernel 推送、开 PR、合并，用它现有的 GitHub 登录。实例不拿 GitHub 凭据：现在正式运行存着 Claude 专用登录，实例本来就读不到钥匙串（#22）。
-  开着钥匙串的配置（`keychain=True`，实例持有用户完整 GitHub 登录，ADR-0010）下，用真实程序的**项目 Run 拒绝开工**，免得实例直接推项目仓库绕过审查（测试用的假程序不算）。
-  按这次 Run **实际分到的程序**判（还没分到时按配置里所有可能分到的），每次开工和续做都再判一次。
-  - 实测（2026-12-10，`launcher.run_sandboxed`，只记退出码、不打印任何输出）：钥匙串关着时，实例里 `gh auth status` 1、`gh auth token` 1、`security find-internet-password -s github.com` 44、读 gh 的 `hosts.yml` 1、`git ls-remote` 私有的 SIA 仓库（无凭据 / 经 gh 凭据助手）都是 128——拿不到 GitHub 凭据。
-    钥匙串开着时这六条全是 0，所以这道闸是必要的。
-- **工具链**：第一版只支持 node，**不加任何新的沙箱放行**。`/opt/homebrew` 本来就能读；npm 缓存在实例的假主目录里，每次调用重新下（慢，但不跨 Run 共享）。
-  rust 要新放行 `~/.cargo/bin`、`~/.rustup`（只读），以后单独提给用户定。
-  - 风险：依赖包的安装脚本（npm postinstall 等）会在沙箱里运行。它们能读写的范围和实例一样（自己的区域、工具链），能经代理联网，所以能把**这个项目的代码**发出去；读不到用户的其他文件，写不到别处。
-- **联网**：和现在一样，只通 127.0.0.1:7890 代理，再无别的本机端口。检查命令也能联网（npm install 需要）；不想让检查联网要项目自己把依赖装进仓库。
-- **交回再碰就拒绝的三类候选**（和碰内核文件同一个做法，共用交回上限）：
-  - 改了 `.github/` 下任何文件：Kernel 推的分支会触发项目仓库里的 GitHub Actions，实例写的工作流能用到项目仓库的密钥；
-  - 新加或改了目标以 `/` 开头或含 `..` 一段的符号链接（第一版只许往下走的链接；按字面算会被 `d/b -> ..` 这类链套链骗过）：Kernel 在沙箱外读候选时会跟着它读到别处；
-  - 后两类（和归一后同名的路径）查**整棵树**，不只查改动；仓库里本来就有的、做的途中别人新合进去的，都直接失败并说明，不让动手方去删别人的东西；
-  - 有子模块（`.gitmodules`，或 git 子模块条目）：会让 Kernel 去取别的仓库。
-- **连续失败暂停**：项目 Run 的失败、作废和 SIA 自改的 Run 一样，计入按程序分开的连续失败。
+- The work copy, the review area and the instance state directory are where they are today, under `work/` in SIA's
+  home directory. Write access is still only to an instance's own area; it cannot read the rest of SIA's home
+  directory, the Kernel, or other projects' mirrors.
+- **Credentials**: only the Kernel pushes, opens PRs and merges, with its existing GitHub login. Instances get no
+  GitHub credentials: the live setup now stores Claude's own login, and instances cannot read the keychain anyway
+  (#22).
+  With the keychain on (`keychain=True`, the instance holds the user's full GitHub login, ADR-0010), a **project Run
+  with a real program refuses to start**, so that an instance cannot push to the project repository directly and
+  get around review (a fake program for tests does not count).
+  The check uses the program **actually assigned** to this Run (before one is assigned, every program the config
+  could assign), and is made again at every start and every resume.
+  - Measured (2026-12-10, `launcher.run_sandboxed`, recording exit codes only and printing no output): with the
+    keychain off, in an instance `gh auth status` gives 1, `gh auth token` 1,
+    `security find-internet-password -s github.com` 44, reading gh's `hosts.yml` 1, and `git ls-remote` on the
+    private SIA repository (without credentials / through gh's credential helper) 128 both: no GitHub credentials
+    can be had.
+    With the keychain on, all six give 0, so this gate is needed.
+- **Toolchains**: the first version supports node only and **adds no new sandbox access**. `/opt/homebrew` is
+  already readable; the npm cache is in the instance's fake home directory and is downloaded again on every call
+  (slow, but not shared across Runs).
+  rust needs new read-only access to `~/.cargo/bin` and `~/.rustup`; that goes to the user separately, later.
+  - Risk: dependency install scripts (npm postinstall and the like) run in the sandbox. They can read and write what
+    the instance can (its own area, the toolchains) and can reach the network through the proxy, so they can send
+    **this project's code** out. They cannot read the user's other files, and cannot write anywhere else.
+- **Network**: as today, only the proxy at 127.0.0.1:7890, and no other local port. The check command can also reach
+  the network (npm install needs it); a project that does not want its checks on the network has to commit its
+  dependencies to its repository.
+- **Three kinds of candidate that are sent back, and refused if they are touched again** (the same approach as for
+  touching Kernel files, sharing the send-back limit):
+  - It changes any file under `.github/`: the branch the Kernel pushes would trigger GitHub Actions in the project
+    repository, and a workflow the instance wrote could use the project repository's secrets;
+  - It adds or changes a symbolic link whose target starts with `/` or has a `..` segment (the first version allows
+    only links that point down; judging by the literal text would be fooled by chained links such as `d/b -> ..`):
+    the Kernel, reading the candidate outside the sandbox, would follow it and read somewhere else;
+  - The last two kinds (and paths with the same name after normalising) are checked on the **whole tree**, not only
+    on the changes. Ones that are already in the repository, or that others merged in during the work, fail at once
+    with an explanation; the implementer is not asked to delete other people's things;
+  - It has submodules (`.gitmodules`, or git submodule entries): they would make the Kernel fetch other
+    repositories.
+- **Pause on consecutive failures**: failed and voided project Runs count, like SIA self-change Runs, toward the
+  consecutive failures kept per program.
 
-### 5. 并行、分诊、选活、提问通道
+### 5. Parallel work, triage, picking, the question channel
 
-- 同一项目的多张工作项可以同时做：每个 Run 有自己的 `base_commit` 和分支，合并时按第 3 条拿锁、三方合并（ADR-0016 的做法直接复用，真相从版本库换成项目分支）。
-- 项目 Run 里建的后续单、规格、任务单，Kernel 自动带上同一个 `project:<名字>` 标签，锁定里也记同一个项目。
-- 分诊、提问通道、inbox、status 都不分项目照常工作；分诊材料和选活材料里给出项目名。选活第一版**只给 SIA 自己选活**，不替外部项目提单。
+- Several Orders for the same project can be worked on at the same time: each Run has its own `base_commit` and
+  branch, and at merge time it takes the lock and does a three-way merge as in section 3 (ADR-0016's approach,
+  reused directly, with the source of truth moved from the version store to the project branch).
+- Follow-up Orders, specs and locked Orders created in a project Run get the same `project:<name>` label from the
+  Kernel automatically, and their locks record the same project.
+- Triage, the question channel, the inbox and status all work as usual, without splitting by project; the triage
+  material and the picking material give the project name. In the first version picking **picks only for SIA
+  itself**, and does not file Orders for outside projects.
 
-## 分几步做、每步怎么验
+## Steps, and how each step is checked
 
-| 步 | 做什么 | 怎么验（都用假智能体、假 GitHub） |
+| Step | What | How it is checked (always with fake agents and a fake GitHub) |
 |---|---|---|
-| 1 | 项目登记：`sia project add/list`，配置校验，工作项标签解析，记录里带项目 | 未登记的项目不派；没写 `projects` 时全量测试零改动 |
-| 2 | 工作区和检查：镜像、检出到 `base_commit`、项目检查命令、跳过换版本 | 假项目仓库（一个 `npm test` 样的脚本）一单做完，SIA 版本库和 `sia-live` 一字节不变 |
-| 3 | 交付：推分支、开 PR、合并；`.github/` 交回；钥匙串开着拒绝 | 假 GitHub 上看到 PR 合进 main；实例在沙箱里推项目仓库失败（篡改测试） |
-| 4 | 并行：两单同项目同时做，一单合不上交回 | 合得上的两单都进 main；冲突的那单交回后再合进去 |
-| 5 | 真机演练（决定方代理来做） | 一个真实空仓库上，真实动手方做一张最小工作项，合并后人看一眼 |
+| 1 | Project registration: `sia project add/list`, config checks, parsing the Order label, the project in records | An unregistered project is not dispatched; without `projects` the full test suite does not change at all |
+| 2 | Workspace and checks: mirror, checkout at `base_commit`, the project's check command, skipping the version swap | A fake project repository (with a script like `npm test`) completes one Order; SIA's version store and `sia-live` do not change by a single byte |
+| 3 | Delivery: push the branch, open the PR, merge; send back on `.github/`; refuse with the keychain on | The fake GitHub shows the PR merged into main; an instance in the sandbox fails to push to the project repository (tamper test) |
+| 4 | Parallel: two Orders on the same project at the same time, one does not merge and is sent back | Both Orders that merge go into main; the conflicting one is sent back and then merged |
+| 5 | Live rehearsal (done by the decision maker's proxy) | On a real empty repository, a real implementer does a minimal Order; after the merge a person looks at it |
 
-第 1–4 步改的现有模块：`workflow_host`（工作区、检查、编排输入）、`version_flow.drive`（项目 Run 走新分支）、`candidate_checks`（命令可换）、`supervisor`/`cli`（新命令、status）、`github_channel`（按项目建通道）、`launcher`（第 5 步的读放行）。
-`launcher` 不改（第一版不加放行）。新文件 `kernel/projects.py` 放登记、镜像、交付。这些都在 FROZEN 里，走现有的内核变更路径。
-默认关闭：没写 `projects` 时行为和全量测试零改动，有测试守着。
+Existing modules changed in steps 1-4: `workflow_host` (workspace, checks, orchestration input), `version_flow.drive`
+(project Runs take the new branch), `candidate_checks` (the command can be swapped), `supervisor`/`cli` (new
+commands, status), `github_channel` (a channel per project), `launcher` (read access for step 5).
+`launcher` is not changed (the first version adds no access). A new file, `kernel/projects.py`, holds registration,
+mirrors and delivery. These are all in FROZEN and go through the existing Kernel change path.
+Off by default: without `projects`, the behaviour and the full test suite do not change at all, and tests guard
+this.
 
-## 未验证
+## Not verified
 
-- GitHub 分支保护：目标分支要求审批或状态检查时，Kernel 的合并会被拒；现在按“交付没有成功”暂停，没在真仓库上试过。
-- PR 被人关掉：Kernel 开出的 PR 在合并前被人手动关掉，续做会重开一个；没测过人关 PR 之后的行为是否合适。
-- 续做的整条路：各段暂停都有测试，但“暂停在合并段 → 换了机器状态 → `sia resume`”没有端到端跑过。
-- 很大的文件和很大的仓库：落成目录时整棵树的内容一次读进内存（`cat-file --batch`），几百 MB 的仓库没试过。
-- 残余竞争：推之前最后一次重取到 `gh pr merge` 之间，目标分支仍可能动（`--match-head-commit` 只守 PR 的头，不守目标分支）。这时合进去的组合没测过，靠项目自己的分支保护兜底。
-- 并行派活对恢复出来的 Run（交付途中总控死掉、改记成暂停的）的处理：没有单独审过。
-- 过审之后、进入交付之前（`_after_review` 那一小段）崩溃，续做会让 `k._drive` 把干活一段重跑一遍：没测过重跑的结果。
-- 交回动手方、`_fill` 换实现区内容之前，上一段的实例进程组是否确实都已经死了：没有核对。
-- 真机演练（第 5 步）还没做。
+- GitHub branch protection: when the target branch requires approvals or status checks, the Kernel's merge is
+  refused. Today this pauses as "delivery did not succeed"; it has not been tried on a real repository.
+- A PR closed by a person: if a person closes the PR the Kernel opened before it is merged, resume opens a new one.
+  Whether that is the right behaviour after a person closed a PR has not been tested.
+- The whole resume path: the pause in each stage has tests, but "paused in the merge stage -> machine state changed
+  -> `sia resume`" has not been run end to end.
+- Very large files and very large repositories: laying out a tree as a directory reads the whole tree's content into
+  memory at once (`cat-file --batch`); repositories of several hundred MB have not been tried.
+- Remaining race: between the last re-fetch before the push and `gh pr merge`, the target branch can still move
+  (`--match-head-commit` guards only the PR's head, not the target branch). The combination merged then has not
+  been tested; the project's own branch protection is the backstop.
+- How parallel dispatch treats recovered Runs (the supervisor died during delivery and the Run was recorded as
+  paused): not reviewed on its own.
+- A crash after review passes and before delivery starts (the short `_after_review` stretch): resume makes
+  `k._drive` run the work stage again. The result of that rerun has not been tested.
+- On a send-back to the implementer, before `_fill` replaces the work copy's content: whether the previous stage's
+  instance process group is really all dead has not been checked.
+- The live rehearsal (step 5) has not been done yet.
 
-## 取舍和决定方的裁决（2026-12-10）
+## Tradeoffs and the decision maker's rulings (2026-12-10)
 
-1. **工作项提在哪**：A. 提在 SIA 仓库，用 `project:<名字>` 标签指过去（建议：一个收件箱，批准、分诊、选活都不用改入口）。**裁决：A。**；B. 提在项目自己的仓库，Kernel 同时盯多个仓库（项目的人能直接提单，但每个入口都要重做批准和锁定）。
-2. **合并由谁按**：A. 检查过了 Kernel 自己合并（建议：和 ADR-0018 一致，才能“从工作项到合并”跑通）；B. Kernel 只开 PR，人来合（更稳，但每单都要人点，第一版跑不通全自动）。**裁决：A。**
-3. **项目的真相**：A. 项目仓库在 GitHub 上的目标分支（建议：外部项目本来就以仓库为准，人也可能直接往里推）；B. 像 SIA 一样在 Kernel 里另存一个版本库，GitHub 只是镜像（多一份要同步的东西，人直接推会冲突）。**裁决：A。**
-4. **检查要不要联网**：A. 允许（建议：npm/cargo 装依赖离不开，风险是第 4 条写的依赖脚本能把这个项目的代码发出去）；B. 不许，项目必须把依赖提交进仓库或由 Kernel 先在沙箱外装好（更安全，但 Kernel 要在沙箱外跑包管理器，等于在沙箱外运行不受信的安装脚本，更糟）。**裁决：A，只经 7890 代理；依赖安装脚本能把这个项目的代码发出去这条风险留在第 4 节。**
-5. **rust 工具链的新放行**：A. 放行 `~/.cargo/bin`、`~/.rustup` 只读（建议：只在登记了 rust 的项目上加）；B. 第一版只支持 node，不加任何新放行（前台项目用 node 就够）。**裁决：B。**
-6. **项目 Run 的提示词谁改**：A. SIA 自己改软件开发 Line（建议：提示词是 SIA 可改部分，Kernel 只给 `project` 字段）；B. Kernel 在提示词前面加一段固定说明（快，但 Kernel 开始替编排写话，违背 ADR-0012）。**裁决：A；`project` 字段的形状写死在第 2 节。**
+1. **Where Orders are filed**: A. In the SIA repository, pointed at the project with a `project:<name>` label
+   (recommended: one inbox; approval, triage and picking need no new entry point). **Ruling: A.**; B. In the
+   project's own repository, with the Kernel watching several repositories (project people can file Orders
+   directly, but every entry point has to redo approval and locking).
+2. **Who presses merge**: A. The Kernel merges by itself once the checks pass (recommended: consistent with
+   ADR-0018, and needed for "from Order to merge" to work end to end); B. The Kernel only opens the PR and a person
+   merges it (safer, but every Order needs a person's click, and the first version cannot run fully automatically).
+   **Ruling: A.**
+3. **The project's source of truth**: A. The project repository's target branch on GitHub (recommended: outside
+   projects already take the repository as the truth, and people may push to it directly); B. Like SIA, a separate
+   version store kept in the Kernel, with GitHub only a mirror (one more thing to keep in sync, and people's direct
+   pushes would conflict). **Ruling: A.**
+4. **Whether checks may use the network**: A. Allowed (recommended: npm/cargo cannot install dependencies without
+   it; the risk is the one in section 4, that dependency scripts can send this project's code out); B. Not allowed:
+   the project must commit its dependencies to the repository, or the Kernel installs them outside the sandbox
+   first (safer, but the Kernel would have to run the package manager outside the sandbox, which means running
+   untrusted install scripts outside the sandbox: worse). **Ruling: A, only through the 7890 proxy; the risk that
+   dependency install scripts can send this project's code out stays in section 4.**
+5. **New access for the rust toolchain**: A. Read-only access to `~/.cargo/bin` and `~/.rustup` (recommended: added
+   only for projects registered as rust); B. The first version supports node only and adds no new access (node is
+   enough for the front-end project). **Ruling: B.**
+6. **Who changes the prompts for project Runs**: A. SIA changes the software development Line itself (recommended:
+   the prompts are SIA's own part, and the Kernel only provides the `project` field); B. The Kernel adds a fixed
+   note in front of the prompt (fast, but the Kernel would start writing words for the orchestration, against
+   ADR-0012). **Ruling: A; the shape of the `project` field is fixed in section 2.**

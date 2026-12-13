@@ -1,33 +1,59 @@
-# 实例经内核的 GitHub 通道使用 GitHub，自己拿不到任何凭据
+# Instances use GitHub through the Kernel's GitHub channel and get no credentials of their own
 
-"已有项目"工作流（ADR-0008）离不开 GitHub Issues（规格、任务单、分诊）和分支 / PR。用户授权由代理全权安排 GitHub 访问（原话："你来直接给就行，你替我开，之后你让把开的凭证给他们"）。代理的决定是：**不新开凭证，也不把任何凭证交给实例**。（2026-12-09，代理代用户决定；具体机制由记录者设计。）
+The "existing project" workflow (ADR-0008) depends on GitHub Issues (spec, locked Order, triage) and on branches
+and PRs. The user let the delegate arrange GitHub access fully (their words:
+"你来直接给就行，你替我开，之后你让把开的凭证给他们" ("Just give it directly, open it for me, then have the opened credential
+handed to them")). The delegate decided: **open no new credential, and hand no credential to the instances**.
+(2026-12-09, the delegate decided for the user; the recorder designed the mechanism.)
 
-- **GitHub 通道是内核的一部分**，运行在沙箱之外，使用本机 `gh` 已有的登录（账号 William2333ZZ，凭据存放在系统钥匙串里），代替实例执行 GitHub 操作。
-- 实例在沙箱里读不到凭据，也没有直接使用 `gh` 或 `git push` 的能力。实例 PATH 中的 `gh` 是内核提供的替身，它只发出结构化请求，经唯一被放行的本地套接字交给通道。
-- 通道只暴露一个固定的小操作集，并且写死只对 William2333ZZ/sia 生效：
-  - issue：查看、列出、创建、评论、增删标签、关闭；为 to-tickets 而设置父子关系和阻塞关系；
-  - 推送非默认分支，限 `sia/` 前缀，不能强推；
-  - 创建 PR。
-- 不暴露：合并到默认分支、删分支、改仓库设置、操作其他仓库、任意 `gh api` 调用。
-- 参数由内核逐项校验（编号、标签名、分支名、正文），**不把实例给的字符串直接拼进命令**；正文只作为数据传递，不做任何解释执行。
-- 每次通道调用都写入交付记录，被拒绝的也要写。
-- 默认分支 `master` 只由内核在换上新版本之后推送。
-- 内核代码与 SIA 可改部分在同一个仓库里，内核位于受保护的目录；通道拒绝推送任何改动内核路径的提交。不另建仓库（决定方批复）。
+- **The GitHub channel is part of the Kernel.** It runs outside the sandbox, uses the existing login of this
+  machine's `gh` (account William2333ZZ, credentials kept in the system keychain), and does GitHub operations for
+  the instances.
+- In the sandbox, instances cannot read credentials and cannot use `gh` or `git push` directly. The `gh` in an
+  instance's PATH is a stand-in from the Kernel. It only sends structured requests to the channel, over the one
+  local socket that is let through.
+- The channel exposes only a small fixed set of operations, and they are hard-wired to work on William2333ZZ/sia
+  only:
+  - issues: view, list, create, comment, add and remove labels, close; set parent-child and blocking links for
+    to-tickets;
+  - push a non-default branch, only with the `sia/` prefix, never a force-push;
+  - create a PR.
+- Not exposed: merge into the default branch, delete branches, change repository settings, act on other
+  repositories, any `gh api` call.
+- The Kernel checks every argument one by one (number, label name, branch name, body). **It never puts a string
+  from an instance straight into a command.** A body is passed only as data and is never interpreted or run.
+- Every channel call is written to the delivery record, refused calls too.
+- Only the Kernel pushes the default branch `master`, after it swaps in a new version.
+- The Kernel's code and SIA's own part are in the same repository, with the Kernel in a protected directory. The
+  channel refuses to push any commit that changes a Kernel path. No separate repository (the decision maker's
+  reply).
 
-记录者在代理的操作集上加了两点，决定方已同意：
-1. 关闭 issue 只限 SIA 自己创建的那些，不能编辑决定方写的正文；
-2. 每轮创建 issue 有数量上限，SIA 创建的 issue 自动打上来源标记。
+The recorder added two points to the delegate's operation set, and the decision maker agreed:
+1. Closing an issue is limited to issues SIA created. The body the decision maker wrote cannot be edited;
+2. The number of issues created per round has a cap, and issues SIA creates get a source label automatically.
 
-## 已知弱点
+## Known weaknesses
 
-1. **现有登录的权限远大于这一个仓库。** 2026-12-09 查证，权限范围为 `gist`、`read:org`、`repo`、`workflow`，可以操作该账号下的所有仓库、Actions 工作流和 gist。所以这条通道的安全性完全取决于内核代码的校验是否严密：校验一旦有漏洞，影响面就是整个账号。加固项（不挡第一版）：由用户本人生成一个只限 William2333ZZ/sia、只含 issue 和 contents 权限的细粒度令牌，换掉通道当前使用的登录。
-2. **经 issue 外发**：实例可以把它读得到的内容写进 issue 正文。仓库是私有的，实例读得到的范围也已限制在工作目录内。
-3. **刷屏和误导**：靠数量上限和来源标记缓解。
-4. **提示注入**：issue 内容会被实例读到。目前只有 SIA 和决定方会写 issue；一旦开放外部 issue 或 PR 作为需求入口，就要重新评估。
-5. **套接字**：沙箱为通道开了一个本地套接字的口子，需要实测，确认放行它之后，其他读写限制依然有效。
-6. **不开分支保护**（决定方批复）：开启要改仓库设置，而且通道本来就不暴露推送默认分支。所以默认分支 `master` 的安全完全依赖通道的校验。
+1. **The existing login can do far more than this one repository.** Checked on 2026-12-09: its scopes are `gist`,
+   `read:org`, `repo` and `workflow`, so it can act on every repository, Actions workflow and gist of the account.
+   So this channel is only as safe as the Kernel code's checks are tight: once the checks have a hole, the whole
+   account is exposed. Hardening (does not block the first version): the user makes a fine-grained token limited
+   to William2333ZZ/sia with only issue and contents permissions, and it replaces the login the channel uses now.
+2. **Leaking out through issues**: an instance can write what it can read into an issue body. The repository is
+   private, and what an instance can read is already limited to its work directory.
+3. **Spam and misleading issues**: eased by the cap and the source label.
+4. **Prompt injection**: instances read issue content. Today only SIA and the decision maker write issues. Once
+   outside issues or PRs are opened as a way in for requests, this has to be judged again.
+5. **The socket**: the sandbox opens a gap for the channel's local socket. This needs a real test to confirm that
+   the other read and write limits still hold once it is let through.
+6. **No branch protection** (the decision maker's reply): turning it on means changing repository settings, and
+   the channel does not expose pushing the default branch anyway. So the safety of the default branch `master`
+   rests entirely on the channel's checks.
 
 ## Considered Options
 
-- **新开一个凭证交给实例**：用户已授权，但代理没有采用。凭证一旦在实例手里，外泄后可以在沙箱之外被使用；而且细粒度权限表达不了"不能推 master""只能关闭自己创建的 issue"。
-- **实例完全不碰 GitHub，由内核事后同步**：最安全，但 to-tickets 需要立即拿到 issue 编号来设置阻塞关系，工作流跑不通。
+- **Open a new credential and give it to the instances**: the user allowed it, but the delegate did not take it.
+  Once an instance holds a credential, a leaked one can be used outside the sandbox. And fine-grained permissions
+  cannot express "never push master" or "close only the issues you created".
+- **Instances never touch GitHub, and the Kernel syncs afterwards**: the safest, but to-tickets needs the issue
+  number at once to set blocking links, so the workflow cannot run.

@@ -1,30 +1,48 @@
-# 用量按订阅套餐统计和设上限，不向用户报美元
+# Usage is counted and limited by subscription plan, and not reported to the user in dollars
 
-任务单 #38。用户本人的要求："sia 统计的应该是 coding plan 的进度和用量，不是说价格。" SIA 的实例跑在用户的订阅套餐上。Claude Code 报的美元数只是按公开价折算的，用户不按它付钱。
+Locked Order #38. The user's own request: "sia 统计的应该是 coding plan 的进度和用量，不是说价格。" ("What sia counts should
+be the coding plan's progress and usage, not price."). SIA's instances run on the user's subscription plan. The dollar
+figure Claude Code reports is only a conversion at public prices; the user does not pay by it.
 
-## 决定
+## Decision
 
-- **读数**（`kernel/plan_usage.py`，字段见 `docs/research/plan-usage-measurements.md`）：
-  - 每次调用后，内核按两家各自的说法读出额度读数（各窗口用了百分之几、什么时候重置、还能不能用）和这次的词元数。
-  - 词元数分"输入 / 缓存读入 / 缓存写入 / 输出 / 推理"，Codex 的缓存读入单独记。
-  - 调用记录里存调用前最近的一次读数和这次的读数，内核存储 `kernel/state/plan.json` 存两家各自最近的一次。
-- **给人看的地方只说套餐用量：**
-  - 报告、`sia status`、摘要里写"调用几次、用时、词元、套餐窗口从多少到多少、什么时候重置"；
-  - `sia status` 多一行两家套餐现在用了多少；
-  - 美元数照旧记在内部记录（尝试状态、事件）里备查，不出现在报告里。
-- **上限按套餐设**：原来按窗口百分比停下（`stop_at_percent`）、按一次尝试让额度涨了多少停下（`per_attempt_points`）。
-  这两条已被 ADR-0021 取代：套餐读数只给人看，不参与任何判断；每次尝试的上限改成每家调用次数（`plan_limits.<程序>.per_attempt_calls`）。
-- **额度用完**（Claude Code 的 `status` 不是 allowed，Codex 的 `rate_limit_reached_type` 不为空，或报错说额度用完）：停下等重置，不算失败。读数里有重置时间就等到那时，没有就十五分钟后再试（ADR-0021 的第二道闸）。
-- **美元上限**：`per_attempt_usd` 保留为兜底，照旧必填；`total_usd` 已去掉（ADR-0021）。
+- **Readings** (`kernel/plan_usage.py`; the fields are in `docs/research/plan-usage-measurements.md`):
+  - After each call, the Kernel reads the plan usage reading in each of the two programs' own terms (what percent of
+    each window is used, when it resets, whether it can still be used) and this call's token counts.
+  - Token counts are split into "input / cache read / cache write / output / reasoning"; Codex's cache reads are
+    recorded separately.
+  - The call record stores the latest reading from before the call and this call's reading. The Kernel store's
+    `kernel/state/plan.json` stores the latest reading for each of the two.
+- **Where people read it, only plan usage is shown:**
+  - reports, `sia status` and summaries say "how many calls, time taken, tokens, the plan window from what to what,
+    when it resets";
+  - `sia status` has one more line: how much of each of the two plans is used now;
+  - dollar figures are still recorded in internal records (Run state, events) for reference, and do not appear in
+    reports.
+- **Limits are set by plan**: before, it stopped at a window percent (`stop_at_percent`) and on how much one Run raised plan usage (`per_attempt_points`).
+  ADR-0021 replaces both: plan readings are only shown to people and take part in no decision; the per-Run limit is
+  now a call count per program (`plan_limits.<program>.per_attempt_calls`).
+- **Plan usage used up** (Claude Code's `status` is not allowed, Codex's `rate_limit_reached_type` is not empty, or
+  an error says plan usage is used up): stop and wait for the reset; this is not a failure. If the reading has a
+  reset time, wait until then; if not, try again in fifteen minutes (ADR-0021's second gate).
+- **Dollar limit**: `per_attempt_usd` stays as a backstop and is still required; `total_usd` is removed (ADR-0021).
 
 ## Considered Options
 
-- **去掉美元上限，只留套餐上限：** 读数拿不到时（新版本改了说法、调用中途被杀）就没有上限了。不采用；美元上限留作兜底，以后套餐读数稳定了再议。
-- **"一次尝试涨了多少"按调用前后读数之差算：** 读数是整个账号的，同时有几次 Run 时，每一次都会把别人的用量算进去，只会多算、不会少算。采用这个"宁可多算"的口径，默认值放宽到 20 个百分点。拿不到更细的数，因为两家都不按会话报额度。
-- **到上限就按失败收尾：** 额度会重置，工作本身没有错。不采用；按"等重置"停下，到点自动接着做。
+- **Drop the dollar limits and keep only plan limits:** when no reading is available (a new version changed its
+  format, a call was killed part way), there would be no limit at all. Not adopted; the dollar limit stays as a
+  backstop, to be discussed again once plan readings are stable.
+- **Compute "how much one Run raised it" as the difference between the readings before and after the call:** the
+  reading covers the whole account, so with several Runs at once, each one counts the others' usage too; it can only
+  count too much, never too little. This "better to count too much" measure is adopted, with the default widened to
+  20 percentage points. Finer numbers are not available, because neither of the two reports plan usage per session.
+- **Finish as a failure at the limit:** plan usage resets, and the work itself is not wrong. Not adopted; it stops as
+  "waiting for the reset" and carries on by itself when the time comes.
 
-## 后果
+## Consequences
 
-- 这份决策记录和实测记录归内核，登记在 `kernel/ownership.py` 的 `KERNEL_VISIBLE` 里。
-- 给 SIA 自己命令的只读数据里多了 `progress.quota`（ADR-0015 补充）。
-- Codex 照旧 2 个工位。按套餐统计和上限有了以后，加不加工位由决定方定。
+- This decision record and the measurement record belong to the Kernel, and are registered in `KERNEL_VISIBLE` in
+  `kernel/ownership.py`.
+- The read-only data given to SIA's own commands gains `progress.quota` (ADR-0015 appendix).
+- Codex keeps 2 slots. Now that counting and limits by plan exist, whether to add slots is for the decision maker to
+  decide.

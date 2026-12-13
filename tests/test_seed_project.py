@@ -128,7 +128,7 @@ class OneOwnerPerPath(unittest.TestCase):
         adr = REPO / "docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md"
         self.assertIn(str(adr.relative_to(REPO)), ownership.KERNEL_VISIBLE)
         text = adr.read_text()
-        for words in ("真相", "GitHub", "发布记录", "kernel/ownership.py", COMMAND):
+        for words in ("truth", "GitHub", "published record", "kernel/ownership.py", COMMAND):
             self.assertIn(words, text)
 
 

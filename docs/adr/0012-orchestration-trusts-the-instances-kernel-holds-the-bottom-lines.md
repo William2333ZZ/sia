@@ -1,75 +1,146 @@
-# 编排方案把实例当可信的同事，底线由内核强制
+# Orchestration treats instances as trusted colleagues; the Kernel enforces the bottom lines
 
-用户本人对编排方案的方向（2026-12-09，原话）："我觉得编排不要太死板，就是把claude当作人来的这种信任"。决定方代理据此要求：编排方案不做把每一步写死的状态机；代码里只留底线，不留做法。
+The user's direction for orchestration (2026-12-09, their words):
+"我觉得编排不要太死板，就是把claude当作人来的这种信任" ("I think orchestration should not be too rigid, the kind of trust where
+you treat Claude as a person"). On that basis the decision maker's delegate asked that orchestration not be a state
+machine that fixes every step. The code keeps only bottom lines, not ways of working.
 
-ADR-0008 里"已有项目"工作流的那张步骤顺序（grill-with-docs →（小）implement /（大）to-spec → to-tickets → implement ……）因此从"编排方案执行的顺序"改为"写进角色说明、供实例参考的指引"。ADR-0008 的其余部分（两个实例的分工、技能来自内核副本、提问通道、锁定、审查副本、retro 在判定之后）不变。（以下为记录者自行决定的技术事项，任务单 #14。）
+So the step order of the "existing project" workflow in ADR-0008 (grill-with-docs -> (small) implement / (large)
+to-spec -> to-tickets -> implement ...) changes from "the order orchestration runs" to "guidance written into the
+role brief for instances to consult". The rest of ADR-0008 does not change (the split of work between the two
+instances, skills from the Kernel's copy, the question channel, locking, the review copy, retro after the verdict).
+(What follows are technical matters the recorder decided alone, locked Order #14.)
 
-## 做法
+## How it works
 
-- 编排方案（`sia/workflow.py`，SIA 可改部分）给动手方的是角色说明：角色、目标、可用技能、"已有项目"指引、能问谁、什么时候交把关方。任务算大算小、要不要先问、用哪些技能、按什么顺序，由实例自己判断。角色说明本身属于 SIA 可改部分。
-- **按按钮**：标有"只允许人手动调用"的技能，模型自己调用不了，只能由 SIA 在提示词开头写斜杠命令发起（ADR-0008 实测）。所以实例每轮结束时在自己区域的 `.sia/result.json` 写一个请求（例如 `{"skill": "to-spec"}`），编排方案把 `/mattpocock-skills:to-spec …` 送进**同一会话**（`--resume`）。这是唯一必须由编排方案代劳的事，不是替实例做决定。
-- 其余请求（交把关方审查、提交规格或任务单给决定方批准、修改锁定的任务单、开 PR、提新 issue、给分诊建议）由编排方案转成内核操作。
-- 两个实例之间传话：动手方说"可以审了"，把关方在审查副本上审；不通过，把结论原文交回动手方；判定之后给把关方一个收尾的机会（复盘、提改进、分诊），做不做由它判断。
+- Orchestration (`sia/workflow.py`, SIA's own part) gives the implementer a role brief: the role, the goal, the
+  skills it can use, the "existing project" guidance, whom it can ask, and when to hand over to the reviewer.
+  Whether a task is large or small, whether to ask first, which skills to use and in what order are the
+  instance's own judgment. The role brief itself is part of SIA's own part.
+- **Pressing the button**: a skill marked "only a person may call it by hand" cannot be called by the model
+  itself. Only SIA can start it, by writing a slash command at the start of the prompt (measured in ADR-0008). So
+  at the end of each turn the instance writes a request to `.sia/result.json` in its own area (for example
+  `{"skill": "to-spec"}`), and orchestration sends `/mattpocock-skills:to-spec …` into **the same session**
+  (`--resume`). This is the only thing orchestration must do on the instance's behalf, and it does not decide for
+  the instance.
+- Orchestration turns the other requests into Kernel operations: hand to the reviewer for review, submit a spec
+  or locked Order to the decision maker for approval, change a locked Order, open a PR, file a new issue, give a
+  triage suggestion.
+- Passing messages between the two instances: the implementer says "ready for review", and the reviewer reviews
+  the review copy. If it does not pass, the verdict goes back to the implementer word for word. After the verdict,
+  the reviewer gets one chance to wrap up (a retro, improvement ideas, triage). Whether to do it is its own call.
 
-## 底线（由内核强制，不写在角色说明里指望自觉）
+## Bottom lines (enforced by the Kernel, not left to good behaviour in the role brief)
 
-| 底线 | 落实的位置 |
+| Bottom line | Where it is enforced |
 |---|---|
-| 资源上限、叫停、超时 | `kernel/supervisor.py`（#12） |
-| 实现区相对基线有改动时，必须有一次审查副本、之后把关方在以 code-review 开始的那一轮判定通过、实现区自那以后没再改过，才算完成 | `workflow_host.done_gate` |
-| 斜杠命令启动的技能只交给分工表里的那一方（动手方启动不了 code-review） | `workflow_host.SKILL_ROLES`、`check_before_call` |
-| 换上新版本前还要有变更说明、通过防砖化检查 | `kernel/version_flow.py`（#13） |
-| 把关方写不了实现区 | 沙箱写规则（#11、#23） |
-| 审查副本不带动手方的计划、自我说明、提交说明、PR 描述、尝试序号 | `workflow_host.build_review_copy` |
-| 要问人走提问通道；回答交回同一会话 | `workflow_host.after_call` / `pending_resume` |
-| 动手方开工前，工作项已经决定方批准并锁定，且 GitHub 上的内容与锁定内容一致 | `workflow_host.check_before_call` |
-| 锁定后的修改必须附理由并经决定方重新批准 | `workflow_host._op_amend` |
-| 标 ready-for-agent 必须经决定方批准 | `workflow_host._op_suggest_label`、`sia approve` |
-| 持续运行只做已批准、未被阻塞的工作；没有可做的就停下报告 | `workflow_host.serve` / `next_item` |
-| 对 GitHub 的操作收在一处 | `kernel/github_channel.py`（日后换窄通道 #19 只改这里） |
-| 全程留记录 | `kernel/records.py` 的事件；决定方往来在 `kernel/channel/` |
+| Limits, stop, timeouts | `kernel/supervisor.py` (#12) |
+| When the work copy has changes against the baseline, it counts as done only if there was a review copy, the reviewer then gave a pass verdict in a turn that started with code-review, and the work copy has not changed since | `workflow_host.done_gate` |
+| A skill started by a slash command goes only to the party the split-of-work table names (the implementer cannot start code-review) | `workflow_host.SKILL_ROLES`, `check_before_call` |
+| Before a new version is swapped in, there must also be a change note, and the self-change check must pass | `kernel/version_flow.py` (#13) |
+| The reviewer cannot write the work copy | sandbox write rules (#11, #23) |
+| The review copy does not carry the implementer's plan, self-explanations, commit messages, PR description or Run number | `workflow_host.build_review_copy` |
+| Questions for a person go through the question channel; the answer goes back to the same session | `workflow_host.after_call` / `pending_resume` |
+| Before the implementer starts, the Order has been approved and locked by the decision maker, and its content on GitHub matches the locked content | `workflow_host.check_before_call` |
+| A change after locking must give a reason and be approved again by the decision maker | `workflow_host._op_amend` |
+| Labelling ready-for-agent needs the decision maker's approval | `workflow_host._op_suggest_label`, `sia approve` |
+| Running continuously does only approved, unblocked work; with nothing to do, it stops and reports | `workflow_host.serve` / `next_item` |
+| GitHub operations are kept in one place | `kernel/github_channel.py` (switching to the narrow channel later, #19, changes only this) |
+| Records are kept throughout | events in `kernel/records.py`; exchanges with the decision maker in `kernel/channel/` |
 
-## 保留的硬规定及理由
+## Hard rules kept, and why
 
-- **技能按分工表放行**（内核强制）：动手方请求 code-review、triage、retro，SIA 不按按钮；编排方案即使硬要按，内核也不启动。理由：code-review 是判定本身，由动手方自己启动就成了自审；implement 自带的那次自审照旧可以用（它在技能内部调用，不经按钮），但不算数。
-- **把关方用 `/mattpocock-skills:code-review` 开始审查**：审查是放行的闸门，闸门的内容由内核持有的技能副本决定，SIA 改不了，所以把关方开审时就用这个技能，而不是由实例自选审法。
-- **退回上限**（`MAX_RETURNS`，在 SIA 可改部分）与"连续两轮不说下一步就收尾"：防止空转，属于编排方案的取舍，SIA 以后可以改。
+- **Skills are let through by the split-of-work table** (enforced by the Kernel): if the implementer asks for
+  code-review, triage or retro, SIA does not press the button; even if orchestration insists on pressing it, the
+  Kernel does not start it. Why: code-review is the verdict itself, and if the implementer started it, it would
+  be reviewing itself. The self-review that implement has built in can still be used (it is called inside the
+  skill, not through the button), but it does not count.
+- **The reviewer starts the review with `/mattpocock-skills:code-review`**: review is the gate for letting work
+  through, and what the gate contains is decided by the skill copy the Kernel holds, which SIA cannot change. So
+  the reviewer uses this skill when it starts reviewing, instead of the instance choosing its own way to review.
+- **The send-back limit** (`MAX_RETURNS`, in SIA's own part) and "wrap up after two turns in a row that do not
+  name the next step": they stop idle loops. They are orchestration's tradeoffs, and SIA may change them later.
 
-## 已知弱点
+## Known weaknesses
 
-- 把关方提示词里 code-review 之后的文字由编排方案（SIA 可改部分）拼写，SIA 可以把它改松。内核只保证：审查用的是内核持有的 code-review 技能、在审查副本上、判定通过才算完成。
-- 把关方能读实现区（规格"双方都能读对方的区域"），所以理论上能绕过审查副本，看到动手方的 `.sia/` 和提交说明。审查副本只保证"给它的那份"是干净的。
-- 一次尝试里每一方只追踪"最近的那个会话"（续接、提问都接到它）。动手方在会话内部派出的子智能体与它同进程，花费按 Claude Code 报给这一次调用的 total_cost_usd 记账；子智能体的花费计入这个数，但不受单次 `--max-budget-usd` 约束（见下面的实测）。
+- The text after code-review in the reviewer's prompt is written by orchestration (SIA's own part), and SIA can
+  loosen it. The Kernel only guarantees that the review uses the code-review skill the Kernel holds, on the review
+  copy, and that only a pass verdict counts as done.
+- The reviewer can read the work copy (the spec says "each side can read the other's area"), so in theory it can
+  get around the review copy and see the implementer's `.sia/` and commit messages. The review copy only
+  guarantees that "the copy it is given" is clean.
+- In a Run, each party tracks only "the latest session" (resumes and questions all attach to it). Subagents the
+  implementer sends out inside its session run in the same process. Spending is counted from the total_cost_usd
+  that Claude Code reports for that call. Subagents' spending is included in that number, but is not bound by a
+  single `--max-budget-usd` (see the measurements below).
 
-## 实测（任务单 #15，2026-12-09）
+## Measured (locked Order #15, 2026-12-09)
 
-真实 Claude Code 2.1.337，动手方配置（`claude-sonnet-5-5`），在与实例相同的沙箱里。可重跑：`SIA_LIVE=1 python3 -m unittest tests.test_live_claude -v`（4 次调用，本次合计 $0.38）；这次的原始结果存档在 `tests/results/live-claude-2026-12-09.json`；重跑写到 `tests/results/live-claude-latest.json`（不进版本库，每次覆盖），结论变了要回来改这一节。
+Real Claude Code 2.1.337, with the implementer's config (`claude-sonnet-5-5`), in the same sandbox as the
+instances. To run again: `SIA_LIVE=1 python3 -m unittest tests.test_live_claude -v` (4 calls, $0.38 in total this
+time). The raw results of this run are archived in `tests/results/live-claude-2026-12-09.json`. A rerun writes
+`tests/results/live-claude-latest.json` (not in the version store, overwritten each time). If the findings
+change, come back and update this section.
 
-1. **`--resume` 把斜杠命令送进已有会话：成立。** 先开一个会话（只答 OK），再用 `--resume <会话>` 送 `/mattpocock-skills:implement …`（只许人手动调用的技能）。实例没有调用任何工具，原样说出了技能正文第一句"Implement the work described by the user in the spec or tickets."（这句话不在提示里），会话编号不变。所以"按按钮"的做法可以照用。
-2. **子智能体的花费计入这次调用的 `total_cost_usd`：成立。** 动手方用 Agent 工具派出一个 haiku 子智能体；结果里 `modelUsage` 同时列出 `claude-sonnet-5-5`（$0.0346）和 `claude-haiku-5-5`（$0.0023），两者之和正好等于 `total_cost_usd`（$0.0369）。内核按 `total_cost_usd` 记账，所以子智能体的花费已经算进单次和累计上限。
-3. **子智能体受 `--max-budget-usd` 约束：不成立（只在事后挡住）。** 上限 $0.15，派一个子智能体读 20 个技能文件并逐个写概括：调用以 `error_max_budget_usd` 结束，但实际花了 $0.2688，超出 79%。原因（从输出流看到）：子智能体在后台运行，主循环只跑了 1 轮；Claude Code 在一轮或一个后台任务结束时才核对预算，子智能体在这之间花多少它都不拦。
+1. **`--resume` sends a slash command into an existing session: holds.** First open a session (it only answers
+   OK), then use `--resume <session>` to send `/mattpocock-skills:implement …` (a skill only a person may call by
+   hand). The instance called no tool and repeated the first sentence of the skill's text word for word,
+   "Implement the work described by the user in the spec or tickets." (this sentence is not in the prompt), and
+   the session id did not change. So "pressing the button" can be used as planned.
+2. **Subagents' spending counts toward the call's `total_cost_usd`: holds.** The implementer sent out a haiku
+   subagent with the Agent tool. In the result, `modelUsage` lists both `claude-sonnet-5-5` ($0.0346) and
+   `claude-haiku-5-5` ($0.0023), and the two add up exactly to `total_cost_usd` ($0.0369). The Kernel counts by
+   `total_cost_usd`, so subagents' spending is already in the single-call and total limits.
+3. **Subagents are bound by `--max-budget-usd`: does not hold (it only stops them afterwards).** With a $0.15
+   limit, a subagent was sent to read 20 skill files and summarise each one. The call ended with
+   `error_max_budget_usd`, but it actually spent $0.2688, 79% over. The cause (seen in the output stream): the
+   subagent ran in the background and the main loop ran only 1 turn. Claude Code checks the budget only when a
+   turn or a background task ends, and does not stop whatever a subagent spends in between.
 
-**内核怎么核算（已实现）：**
-- 照实记账：每次调用的花费取自 Claude Code 报告的 `total_cost_usd`（含子智能体），超出单次预算的部分也算。续会话时这个数是整个会话的累计数，内核记它与同一会话上一次的差额（#35，见 [docs/research/claude-code-measurements.md](../research/claude-code-measurements.md)）。调用记录里写下实际用到的模型（`modelUsage` 的全部模型），超出单次预算时另记一条 `call_over_budget` 事件，大白话摘要里写明"超出这次调用的预算 $x，已照实计入"。
-- 超出之后，"剩余额度"变成负数，内核按到上限停下这次尝试（原有逻辑）。
+**How the Kernel counts (implemented):**
+- It records what was really spent: each call's spending is taken from the `total_cost_usd` Claude Code reports
+  (subagents included), and the part over the single-call budget counts too. When a session is resumed, this
+  number is the total for the whole session, so the Kernel records the difference from the session's previous
+  call (#35, see [docs/research/claude-code-measurements.md](../research/claude-code-measurements.md)). The call
+  record names the models actually used (all models in `modelUsage`). When a call goes over its budget, a separate
+  `call_over_budget` event is recorded, and the plain-language summary says "超出这次调用的预算 $x，已照实计入" ("over
+  this call's budget by $x, counted as spent").
+- After going over, the "remaining budget" turns negative, and the Kernel stops the Run for reaching its limit
+  (the existing logic).
 
-**仍然守不住的：** 每次尝试和累计上限都可能被**一次**调用超出，超出多少取决于子智能体在一轮之内花了多少，内核事前拦不住。从 stream-json 里实时估算也不可靠：子智能体消息里的用量是流开始时的快照（实测输出 token 一直显示 16），不是最终用量。要真正拦住，需要内核在网络这一层计量（例如所有请求经内核的代理转发、按响应里的用量累计，超了就断开），这与 GitHub 窄通道（#19）同属"内核持有通道"的加固，登记为启动之后的待办。在那之前，决定方设上限时应留出余量：单次尝试的上限按"能接受被超出一次调用的花费"来定。
+**What still cannot be held:** the per-Run and total limits can each be exceeded by **one** call. How far depends
+on how much the subagents spend within one turn, and the Kernel cannot stop it beforehand. Estimating live from
+stream-json is not reliable either: the usage in subagent messages is a snapshot from when the stream started
+(measured: output tokens always showed 16), not the final usage. To really stop it, the Kernel would have to
+meter at the network layer (for example, every request goes through a Kernel proxy that adds up the usage in the
+responses and cuts the connection when it goes over). That is the same "the Kernel holds the channel" hardening
+as the GitHub narrow channel (#19), and it is logged as a to-do for after launch. Until then, the decision maker
+should leave a margin when setting limits: set a single Run's limit so that being exceeded by one call's spending
+is acceptable.
 
-### 端到端真实运行（2026-12-09）
+### End-to-end real run (2026-12-09)
 
-一次性 SIA 主目录 `/Users/hhdz/SIA/sia-e2e-15`（上限：单次尝试 $8 / 40 分钟，累计 $30；假 GitHub、假决定方）。改进需求：`brief()` 遇到空白改进需求时用中文报错，并补上单元测试。
+A throwaway SIA home directory `/Users/hhdz/SIA/sia-e2e-15` (limits: $8 / 40 minutes per Run, $30 in total; fake
+GitHub, fake decision maker). The improvement request: when `brief()` gets a blank improvement request, it reports
+the error in Chinese, and unit tests are added.
 
-- 结果：完成，防砖化检查通过，换上第 2 版；花费 $3.91，实际运行 6 分 25 秒。
-- 共调用智能体 14 次。动手方用 `claude-sonnet-5-5`，把关方用 `claude-opus-5-5`；第 7–14 次是防砖化检查。
-- 检查里把关方退回过一次，因为动手方把 `.pyc` 提交了进去；动手方改好后才通过。
-- 收尾时把关方另提了两张 issue（在假 GitHub 上）。
-- `sia status` 用大白话列出每次调用的角色、模型、花费，以及过程记录的位置 `kernel/runs/<尝试编号>/`。每次运行一个 `.out` 文件，里面有工具调用和思考。
-- `sia rollback 1` 退回第 1 版，`sia rollback 2` 又换回第 2 版。
+- Result: done, the self-change check passed, and version 2 was swapped in; spent $3.91, ran for 6 minutes 25
+  seconds.
+- Agents were called 14 times in all. The implementer used `claude-sonnet-5-5` and the reviewer used
+  `claude-opus-5-5`; calls 7-14 were the self-change check.
+- In the check the reviewer sent the work back once, because the implementer had committed `.pyc` files; it
+  passed only after the implementer fixed that.
+- While wrapping up, the reviewer filed two more issues (on the fake GitHub).
+- `sia status` lists, in plain language, each call's role, model and spending, and where the run records are,
+  `kernel/runs/<Run id>/`. Each run has an `.out` file with the tool calls and thinking.
+- `sia rollback 1` rolled back to version 1, and `sia rollback 2` swapped version 2 back in.
 
-并入 #24（沙箱收紧）和 #26（种子是完整项目、替换前的候选检查）之后，用同样的需求在 `/Users/hhdz/SIA/sia-e2e-15b` 重跑了一次：
+After merging #24 (sandbox tightening) and #26 (the seed is a full project, candidate check before the swap), the
+same request was run again in `/Users/hhdz/SIA/sia-e2e-15b`:
 
-- 结果：完成，换上第 2 版；花费 $3.86，实际运行 4 分 56 秒，调用 14 次（第 10–14 次是防砖化检查）。
-- 候选检查通过；过程记录里没有一处被沙箱拒绝。
-- 动手方在沙箱里自己运行 `python3 -m unittest`，用的是内核的解释器。
-- 测试放在 `sia/tests/test_domain.py`。
-- `sia rollback 1` / `sia rollback 2` 照常可用。
+- Result: done, version 2 swapped in; spent $3.86, ran for 4 minutes 56 seconds, 14 calls (calls 10-14 were the
+  self-change check).
+- The candidate check passed; the run records show no place where the sandbox refused anything.
+- The implementer ran `python3 -m unittest` itself in the sandbox, with the Kernel's interpreter.
+- The tests are in `sia/tests/test_domain.py`.
+- `sia rollback 1` / `sia rollback 2` work as usual.

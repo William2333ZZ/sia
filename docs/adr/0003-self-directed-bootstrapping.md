@@ -1,20 +1,33 @@
-# SIA 从种子自举形成，分两级闸门到达"自己定改什么"
+# SIA grows from a seed by bootstrapping, and reaches "deciding for itself what to change" through two gates
 
-自举不是 SIA 建成之后的某个阶段，而是 SIA 形成的方式。SIA 之外的会话只负责搭一颗种子：一个能把"改进 SIA 自己"当作一项工作接下来、做完、验证、换上新版本的最小系统。之后超级智能部门的各项能力（包括对外交付软件、接入更多种智能体、新领域、新编排方案）都由它自己长出来。
+Bootstrapping is not a stage after SIA is built. It is how SIA comes to exist. Sessions outside SIA only build a
+seed: a minimal system that can take "improve SIA itself" as a piece of work, finish it, verify it and swap in the
+new version. After that, SIA grows every ability of the super-intelligence Agency on its own (including delivering
+software to others, connecting more kinds of agents, new fields and new Workflows).
 
-最终形态是 SIA 自己发现问题、自己决定改什么、自己完成；人类保留随时查看和叫停的权力（用户在 Q8 选 C）。到达路径是两级闸门，前一级有证据做成了才开下一级：
+The final form is that SIA finds problems itself, decides itself what to change, and does the change itself; people
+keep the power to look at any time and to stop it (the user chose C in Q8). The path there has two gates. The next
+gate opens only when there is evidence that the one before it works:
 
-1. 决定方提出一条对 SIA 自身的改进，SIA 自己改好，通过考题，换上新版本；
-2. SIA 自己决定改什么。
+1. The decision maker proposes an improvement to SIA itself; SIA makes the change itself, passes the test tasks, and
+   swaps in the new version;
+2. SIA decides itself what to change.
 
-自举没有需求方，由决定方和考核机制把关（ADR-0004、0007）。
+Bootstrapping has no requester. The decision maker and the assessment system act as the reviewers (ADR-0004, 0007).
 
-## 修订记录
+## Revision history
 
-- 第一版：曾写"从第一版起就直接按自己定改什么的形态做"。这是记录者对用户回答"C"的过度解读，已撤回。
-- 第二版：分三级，第一级是"完整交付一个外部小软件（记账网页）"。这个先后顺序是代理在考核意见里加的，用户没有同意过。用户看到规格后纠正（原话）："不对，我的目标是自举形成sia超级智能部门"。随后用户确认了种子方向（原话）："对，就是这个意思"。因此改为本版。
+- First version: it once said "from the first version on, build it directly in the form where it decides for itself
+  what to change". This was the recorder reading too much into the user's answer "C", and it was withdrawn.
+- Second version: three gates, the first being "fully deliver a small outside piece of software (a bookkeeping web
+  page)". This order was added by the agent in its assessment notes; the user never agreed to it. After seeing the
+  spec, the user corrected it (their words): "不对，我的目标是自举形成sia超级智能部门" ("No, my goal is to bootstrap
+  into the SIA super-intelligence Agency"). Then the user confirmed the seed direction (their words): "对，就是这个意思"
+  ("Yes, that's what I mean"). So it was changed to this version.
 
 ## Considered Options
 
-- **人类提出每条改进，SIA 只负责改，并以此为终点**：用户否决。在本方案里它只是第一级闸门。
-- **先由外部会话把对外交付能力搭好，再开始自举**：即上面的第二版，按用户纠正撤回。
+- **People propose every improvement, SIA only makes the change, and that is the end point**: rejected by the user.
+  In this plan it is only the first gate.
+- **First have an outside session build the ability to deliver to others, then start bootstrapping**: this is the
+  second version above, withdrawn after the user's correction.

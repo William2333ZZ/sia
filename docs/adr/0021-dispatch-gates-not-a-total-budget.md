@@ -1,78 +1,120 @@
-# 去掉累计花费上限，改成只在出问题时关上的派活闸
+# Drop the total spending limit, and use dispatch gates that close only when something goes wrong
 
-用户的决定，原话："累计用量 256（上限 600）这个为什么设计上线，我觉得不需要"；看过建议后说"按照你的建议来做"。之后又说"给你留用量这个不太需要"。这是无人值守的第一步：SIA 自己跑，人只处理例外。
+The user's decision, in their words: "累计用量 256（上限 600）这个为什么设计上线，我觉得不需要" ("Why was this 'total
+usage 256 (limit 600)' designed in as a limit? I don't think it is needed."). After reading the proposal they said
+"按照你的建议来做" ("Do it as you suggest."). Later they also said "给你留用量这个不太需要" ("Keeping usage in reserve
+for you is not really needed."). This is the first step toward running unattended: SIA runs by itself, and people
+handle only the exceptions.
 
-## 为什么去掉累计上限
+## Why the total limit goes
 
-`total_usd` 是按公开价折算的美元数，用户不按它付钱，所以正常干活迟早会撞上它。2026-12-09 晚上正式运行里出了两件事：
+`total_usd` is a dollar figure converted at public prices. The user does not pay by it, so normal work hits it sooner
+or later. On the evening of 2026-12-09 two things happened in the live run:
 
-- 用户刚把上限从 300 调到 600，开工早的 a-0080 仍按 300 被叫停；
-- 叫停时所有智能体当场停下，在做的活作废了。
+- the user had just raised the limit from 300 to 600, but a-0080, which had started earlier, was still stopped at 300;
+- when it was stopped, every agent stopped on the spot, and the work in progress was thrown away.
 
-它挡的是"正常工作做得多"，这本来不是问题。真正要防的是出了毛病还在一直跑。
+What it blocked was "a lot of normal work", and that was never a problem. What really needs guarding against is
+something that is broken and keeps running.
 
-## 决定
+## Decision
 
-原则：
+Principles:
 
-- 正常干活永远不该撞闸，闸只认异常。
-- 闸关上只是暂停派新活，不打断正在做的 Run。
-- 按程序分开：一条 Line 用一家程序（Claude Code、Codex）。一家停了，另一家照常。
-- 每道闸关上和恢复，都在 `sia status` 和决定方的 inbox 里用大白话写明：哪道闸、依据的数字、怎样恢复。同一道闸只说一次，派活进程换内核重启也不重复说。
-- 能自动恢复的自动恢复，其余等决定方一条命令。
-- 不用美元。美元数照旧记在内部记录里备查，不参与判断，不出现在给人看的文字里。
+- Normal work should never hit a gate. Gates respond only to something abnormal.
+- A closed gate only pauses dispatching new work. It does not interrupt Runs in progress.
+- Separate per program: a Line uses one program (Claude Code, Codex). When one stops, the other carries on as usual.
+- Each time a gate closes or opens again, `sia status` and the decision maker's inbox say so in plain words: which
+  gate, the numbers behind it, and how to open it again. The same gate is reported only once; it is not repeated even
+  when the dispatcher restarts to switch the Kernel.
+- What can recover by itself does; the rest waits for one command from the decision maker.
+- No dollars. Dollar figures are still recorded in internal records for reference. They take no part in decisions and
+  do not appear in text people read.
 
-两道闸（`kernel/gates.py`，派活进程 `kernel/parallel.py` 每一轮核对）：
+Two gates (`kernel/gates.py`; the dispatcher, `kernel/parallel.py`, checks them every round):
 
-1. **连续没做成**。
-   - 防的是：某一家程序出了毛病（登录以外的故障、模型退化、规则写坏了），一张接一张做不成，白白消耗。
-   - 什么时候关：一家最近 N 次结束的 Run 全都没做成（失败，含候选被拒绝）。N 是内核配置 `pause_after_failures`，默认 5。
-   - 不算数的：决定方放弃的、做成但没有候选要换上的。它们既不计数，也不打断计数。做成并换上了一次，计数就清零。
-   - 恢复：决定方看过原因后 `sia unpause`，从那一刻起重新数。
-2. **套餐撞限**。
-   - 防的是：额度用完时还在一次次调用。
-   - 什么时候关：调用返回额度用尽或被限速。
-   - 那次 Run 按叫停处理（`stop_kind: "plan"`），不算失败、不撤批准。这一家暂停派新活，之后要调用它的 Run 也先停下等（调用了也只会马上失败）。
-   - 恢复：到读数里的重置时间，不知道就十五分钟后。派活进程自动恢复派活，并续做因此停下的 Run；还在撞限就再停下等。
+1. **Failures in a row**.
+   - It guards against: one program has gone wrong (a fault other than login, a degraded model, rules written badly),
+     fails one Order after another, and wastes usage.
+   - When it closes: the last N finished Runs of one program all failed (failure, including a refused candidate). N
+     is the Kernel config `pause_after_failures`, default 5.
+   - What does not count: Runs the decision maker abandoned, and Runs that succeeded but have no candidate to swap in.
+     They neither add to the count nor break it. One success that is swapped in resets the count to zero.
+   - Opening again: after the decision maker has looked at the cause, `sia unpause`; the count starts again from that
+     moment.
+2. **Plan limit hit**.
+   - It guards against: calling again and again when plan usage is used up.
+   - When it closes: a call returns that plan usage is used up or rate-limited.
+   - That Run is handled as stopped (`stop_kind: "plan"`). It is not a failure, and the approval is not withdrawn.
+     This program pauses dispatching new work, and Runs that would call it next also stop and wait first (a call
+     would only fail at once).
+   - Opening again: at the reset time in the reading, or fifteen minutes later if that is not known. The dispatcher
+     resumes dispatch by itself and resumes the Runs that stopped because of it; if the limit is still hit, they stop
+     and wait again.
 
-不另设闸、保持原样的：
+No extra gate; these stay as they are:
 
-- **同一张单反复没做成**：内核在一张单没做成一次时就撤下批准、加 `sia-failed`、告诉决定方，不会自动重派（`workflow_host.settle`）。这比"连续两次"更严，不改。
-- **每个 Run 自己的上限**：
-  - 时长上限照旧；
-  - 美元上限 `per_attempt_usd` 留作兜底；
-  - 新加每家调用次数上限 `plan_limits.<程序>.per_attempt_calls`，默认 80。正式运行里单个 Run 最多调用过 36 次。
-  - 三项每次核对都读当前配置，决定方运行中调高，正在做的立刻按新的算。
-- **叫停开关、`sia rollback`** 照旧。
+- **The same Order failing again and again**: the first time an Order fails, the Kernel withdraws the approval, adds
+  `sia-failed` and tells the decision maker, and does not dispatch it again by itself (`workflow_host.settle`). That is
+  stricter than "twice in a row", so it does not change.
+- **Each Run's own limits**:
+  - the time limit, as before;
+  - the dollar limit `per_attempt_usd` stays as a backstop;
+  - new: a limit on calls per program, `plan_limits.<program>.per_attempt_calls`, default 80. In the live run, one
+    Run made at most 36 calls.
+  - All three read the current config at every check. If the decision maker raises one while SIA runs, Runs in
+    progress are counted against the new value at once.
+- **The stop switch and `sia rollback`** stay as before.
 
-去掉的：
+Removed:
 
-- `total_usd`：旧配置里有它不报错，内核忽略，`sia status` 提示可以删掉。
-- 所有尝试共用一笔预算、互相预留的做法：它会在余额少时压住并行数。
-- 按套餐窗口百分比停下（原 `stop_at_percent`）、按一次尝试让额度涨了多少停下（原 `per_attempt_points`）：旧配置里有也忽略。
+- `total_usd`: an old config that has it does not raise an error. The Kernel ignores it, and `sia status` says it can
+  be deleted.
+- One shared budget for all Runs, with Runs reserving from it against each other: it holds down the parallel count
+  when little is left.
+- Stopping at a plan window percent (formerly `stop_at_percent`) and on how much one Run raised plan usage (formerly
+  `per_attempt_points`): ignored if an old config has them.
 
-套餐用量的计量和显示（ADR-0020）照旧，只给人看。
+Measuring and showing plan usage (ADR-0020) stays as before, only for people to read.
 
-收尾时的 GitHub 写操作（正式运行 a-0111：换上第 81 版后关 #262 时 `graphql: EOF`，单子一直开着，人手工补关）：
+GitHub writes at the end of a Run (live run a-0111: after version 81 was swapped in, closing #262 failed with
+`graphql: EOF`; the Order stayed open, and a person closed it by hand):
 
-- 能安全重做的写操作和读操作一样重试三次（1、3、6 秒）：加标签、去标签、留言、关单。
-  - 关单先留言、再关；重试时只重试"关"，关上了就不再关，所以不会多出留言。
-  - 留言单独重试时，最坏会多一条（宁可多一条，不漏）。
-  - 新建 issue、开 PR 不重试，重做可能建出两个；PR 另有发布补发（ADR-0018）。
-- 收尾时重试了还没做成的（关单、加 `sia-failed`）记进待补做清单 `kernel/state/github-todo.json`：
-  - 派活进程每一轮自己补（并行数为 1 时，每开始一项前补），补成为止；
-  - `sia status` 写着还有几件没补。
-- 关不掉的单照旧先撤下批准，免得做完的又被拿来重做。
+- Writes that are safe to redo are retried three times, like reads (1, 3, 6 seconds): add a label, remove a label,
+  comment, close an Order.
+  - Closing an Order comments first, then closes. A retry retries only the "close", and an Order already closed is
+    not closed again, so no extra comment appears.
+  - A comment retried on its own may at worst appear one extra time (better one extra than one missing).
+  - Creating an issue and opening a PR are not retried: redoing them might create two. PRs have their own publish
+    resend (ADR-0018).
+- End-of-Run writes that still fail after the retries (closing an Order, adding `sia-failed`) go into the to-do list
+  `kernel/state/github-todo.json`:
+  - the dispatcher does them itself every round (with a parallel count of 1, before each item starts), until they
+    are done;
+  - `sia status` says how many are still left.
+- An Order that cannot be closed still has its approval withdrawn first, as before, so finished work is not taken up
+  again.
 
 ## Considered Options
 
-- **保留累计上限，只是调大**：照样会在正常工作中撞上，撞上照样打断在做的活。不采用。
-- **按套餐窗口留量（用到 80% 就暂停，读不到余量就自己计数估算）**：用户说不需要给他留用量。不做，也不留成默认关闭的开关。
-- **闸关上时停下所有在做的 Run**：会作废在做的活，正是要避免的。不采用；只停派新活。撞限那一道例外：要调用已经用完的那一家的 Run 先停下等，因为调用了也只会马上失败。
-- **一家停了，新活改派给另一家**：会让另一家超出它的工位数（容量是按家分的）。不采用；被挡那一家的工位空着，另一家照常。只有一个工位、或不经派活进程开工时，才退回"换成另一家"。
+- **Keep the total limit, just raise it**: normal work still hits it, and hitting it still interrupts work in
+  progress. Not adopted.
+- **Keep plan usage in reserve by plan window (pause at 80%, and estimate with its own count when the amount left
+  cannot be read)**: the user said there is no need to keep usage in reserve for them. Not done, and not left as a
+  switch that is off by default.
+- **Stop every Run in progress when a gate closes**: this throws away work in progress, which is exactly what is to be
+  avoided. Not adopted; only new dispatch stops. The plan limit gate is the exception: Runs that would call the
+  program whose plan usage is used up stop and wait first, because a call would only fail at once.
+- **When one program stops, dispatch new work to the other**: this would push the other past its slot count (capacity
+  is per program). Not adopted; the blocked program's slots stay empty, and the other carries on as usual. Only with
+  a single slot, or when a Run starts without the dispatcher, does it fall back to "switch to the other program".
 
-## 后果
+## Consequences
 
-- 两道闸都在派活进程里（`parallel_attempts` 大于 1，正式运行就是这样）。并行数为 1 时，`sia serve` 一项接一项做，连续没做成那一道同样生效（关上就停下）；撞限照旧按叫停停下。
-- 新命令 `sia unpause`。新状态文件 `kernel/state/gates.json`，记决定方恢复的时间和已经告诉过的闸。新事件 `dispatch_paused`、`dispatch_resumed`、`dispatch_unpaused`。
-- 这份决策记录归内核，登记在 `kernel/ownership.py` 的 `KERNEL_VISIBLE` 里。
+- Both gates are in the dispatcher (`parallel_attempts` above 1, which is how the live run works). With a parallel
+  count of 1, `sia serve` does one item after another; the failures-in-a-row gate works there too (when it closes, it
+  stops), and a plan limit hit stops the Run as a stop, as before.
+- New command `sia unpause`. New state file `kernel/state/gates.json`, which records when the decision maker opened a
+  gate again and which gates were already reported. New events `dispatch_paused`, `dispatch_resumed`,
+  `dispatch_unpaused`.
+- This decision record belongs to the Kernel, and is registered in `KERNEL_VISIBLE` in `kernel/ownership.py`.

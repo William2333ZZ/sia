@@ -1,202 +1,285 @@
-# ADR-0030：SIA 上 Linux，具体的产线由 Line 包带来；安卓转鸿蒙是第一个
+# ADR-0030: SIA on Linux; each concrete Line comes in a Line package; Android to HarmonyOS is the first
 
-状态：**提议**（2026-12-10）。只有设计。改掉 ADR-0029 的前提；0029 里还算数的见最后一节。要做的活拆成 Order，见 `docs/research/linux-orders.md`。
+Status: **proposed** (2026-12-10). Design only. Replaces the premise of ADR-0029; what in 0029 still holds is in
+the last section. The work is split into Orders, see `docs/research/linux-orders.md`.
 
-## 要解决什么
+## What we need to solve
 
-用户原话：
+The user's own words:
 
-- “harmony 的产线是 在哪台机器上的独立，而且他有自己的控制台，和自己的数字员工你理解我意思吧，比如 opencode 是一种类似 codex 和 claudecode 的，所以不是我们这条产线”
-- “我理解你运行在 服务器上他会开端口，我再他的服务器端口看他的产线”
-- “这个版本的 sia 要兼容 linux 的软件生产产线，然后 sia-for-honmony 那个项目实际上是有具体产线的版本”
-- “你自己来用 sia 来做就行”
+- "harmony 的产线是 在哪台机器上的独立，而且他有自己的控制台，和自己的数字员工你理解我意思吧，比如 opencode 是一种类似 codex 和 claudecode 的，所以不是我们这条产线"
+  ("the harmony line is separate, on some machine, and it has its own console and its own digital workers, you
+  get what I mean, for example opencode is something like codex and claudecode, so it is not this line of ours")
+- "我理解你运行在 服务器上他会开端口，我再他的服务器端口看他的产线"
+  ("as I understand it, you run on the server and it opens a port, and I look at its line on its server port")
+- "这个版本的 sia 要兼容 linux 的软件生产产线，然后 sia-for-honmony 那个项目实际上是有具体产线的版本"
+  ("this version of sia must support software production lines on linux, and the sia-for-honmony project is
+  really the version that has a concrete line")
+- "你自己来用 sia 来做就行" ("just do it yourself with sia")
 
-决定方代理的理解（**不是用户的话**）：两层。SIA 是通用的，要能在 Linux 上跑软件生产的 Line；`sia-for-harmony-projects` 是“SIA 加一条具体的 Line”，
-部署到服务器上的是它。这些活由 SIA 自己做，外面的会话不写代码。
+The decision maker's proxy's reading (**not the user's words**): two layers. SIA is general and must be able to
+run software production Lines on Linux; `sia-for-harmony-projects` is "SIA plus one concrete Line",
+and that is what gets deployed to the server. SIA does this work itself; sessions outside it write no code.
 
-## 两层
+## Two layers
 
-| | SIA（这个仓库） | Line 包（`sia-for-harmony-projects`） |
+| | SIA (this repository) | Line package (`sia-for-harmony-projects`) |
 |---|---|---|
-| 是什么 | 通用的：Kernel、沙箱（macOS 和 Linux）、程序（Claude Code、Codex、OpenCode）、本地队列 | 一条 Line 的内容，加一个写死的 SIA 版本 |
-| 不许有 | 任何鸿蒙的字眼 | 任何 Kernel 代码 |
-| 谁改 | SIA 自己（Kernel Line 和普通 Line） | 本机的 SIA，当外部项目改 |
-| 在哪跑 | 本机、服务器 | 只在服务器 |
+| What it is | General: Kernel, sandbox (macOS and Linux), programs (Claude Code, Codex, OpenCode), local queue | The content of one Line, plus a pinned SIA version |
+| Must not have | Any HarmonyOS wording | Any Kernel code |
+| Who changes it | SIA itself (Kernel Line and ordinary Lines) | SIA on this machine, as an outside project |
+| Where it runs | This machine, the server | Only on the server |
 
-**同一份 SIA，两个主目录。** 服务器那套只跑一条 Line、一个程序，不选活、不改自己。
+**One SIA, two home directories.** The server's copy runs only one Line and one program; it does not pick work
+and does not change itself.
 
-### Line 包里有什么
+### What is in a Line package
 
 ```
-line/definition.json        站、顺序、退回、每站要求（SIA 现有的定义格式，不另造）
-line/definition.roles.json  每个角色的提示词
-line/stations/*.json        这条 Line 自己的站
-line/tools/*                脚本（编译、查对照表）；只在沙箱里跑
-line/console.json           站的中文名、颜色
-sia.lock                    用哪一版 SIA：`sia-live` 分支上的一个提交
-deploy/                     部署脚本；决定角色在本机运行，不归 Run
+line/definition.json        Stations, sequence, send-backs, each Station's requirements (SIA's existing definition format, nothing new)
+line/definition.roles.json  each role's prompt
+line/stations/*.json        this Line's own Stations
+line/tools/*                scripts (compile, look up the mapping table); run only in the sandbox
+line/console.json           the Stations' Chinese names, colours
+sia.lock                    which SIA version to use: a commit on the `sia-live` branch
+deploy/                     deploy scripts; the decision maker runs them on this machine, not part of a Run
 ```
 
-| 包可以定 | 包不能定（Kernel 和服务器的配置定） |
+| The package may set | The package may not set (the Kernel and the server's config set these) |
 |---|---|
-| 站、顺序、退回几次 | 每 Run 的时长、调用次数、词元上限（包里写了也不看） |
-| 提示词、合格标准 | 沙箱里看得到哪些目录、给不给网 |
-| 站的名字和颜色 | 角色只有动手方、把关方两个；有改动就必须审过才合 |
-| 脚本 | 哪条命令当检查命令、哪个项目用哪条 Line：决定角色登记 |
+| Stations, sequence, how many send-backs | Each Run's time, number of calls, token limits (ignored if the package sets them) |
+| Prompts, pass criteria | Which directories are visible in the sandbox, whether there is network |
+| Station names and colours | There are only two roles, implementer and reviewer; any change must be reviewed before it merges |
+| Scripts | Which command is the check command, which project uses which Line: the decision maker registers these |
 
-**怎么插上**：决定角色运行 `sia line install <目录>`，Kernel 把 `line/` 抄一份进自己的存储，编号、记指纹、能退回；只收普通文件，不跟链接。
-每次 Run 开工时把当时那份放进现场的 `line/`（实例能读不能写），中途换了不影响在跑的。主目录的配置写死用哪一条：服务器就一条，不做标签。
-SIA 从现场的 `line/` 读定义，输出里带回 Line 的名字；不带就失败。
+**How it plugs in**: the decision maker runs `sia line install <dir>`; the Kernel copies `line/` into its own
+store, numbers it, records its fingerprint, and can roll it back; it takes only regular files and does not follow
+links. At the start of each Run, the copy current at that moment goes into the workspace's `line/` (the instance
+can read it but not write it); a change midway does not affect Runs in progress. The home directory's config pins
+which Line to use: the server has just one, no labels.
+SIA reads the definition from the workspace's `line/`, and its output carries back the Line's name; without it,
+the Run fails.
 
-**为什么抄进去、不直接读仓库**：Line 包是 SIA 自己会改的东西。改动合并了也不生效，要有人装上才算，这样一次 Run 改不了自己怎么被审。
+**Why copy it in, not read the repository directly**: the Line package is something SIA itself changes. A merged
+change does not take effect until someone installs it, so a Run cannot change how it itself is reviewed.
 
-### 怎么写死、怎么更新 SIA 版本
+### How the SIA version is pinned and updated
 
-`sia-live` 分支的每个提交已经是一整份“Kernel 加 SIA 运行版本”（`kernel/publish.py` 的 `_combine`），所以一个提交号就够了。
-新主目录第一次起，Kernel 拿这一份里的 `sia/` 当第 1 版，不用加东西。更新：在 Line 包里开一张单改 `sia.lock` → 合并 → 决定角色跑 `deploy/`（见第 5 节）。
+Every commit on the `sia-live` branch is already a whole "Kernel plus SIA current version" (`_combine` in
+`kernel/publish.py`), so one commit id is enough.
+When a new home directory starts for the first time, the Kernel takes the `sia/` in that copy as version 1;
+nothing needs adding. To update: open an Order in the Line package that changes only `sia.lock` -> merge -> the
+decision maker runs `deploy/` (see section 5).
 
-**编译就是项目登记的检查命令。** Kernel 和编译工具在同一台机器上，今天的 Kernel 交付前本来就会跑检查命令，不过就合不进去（`kernel/projects.py:877` 的 `_land`）。
-要补一处：今天只有和别人的改动合在一起才没过的会退回动手方，自己就没过的直接按失败收尾；改成一样退回、一样有次数上限。
-0029 的代办程序、租约、`must_pass`、远程席位因此都不要。
+**Compiling is the project's registered check command.** The Kernel and the compile tools are on the same
+machine, and today's Kernel already runs the check command before delivery; if it fails, the change does not
+merge (`_land` at `kernel/projects.py:877`).
+One thing to add: today only a failure that comes from combining with others' changes is sent back to the
+implementer, and a change that fails on its own ends as failed. Change it so both are sent back, with the same
+cap on the number of times.
+So 0029's delegate program, leases, `must_pass` and remote seats are all dropped.
 
-## 1. Kernel 上 Linux 要改什么
+## 1. What the Kernel must change to run on Linux
 
-| 处 | 今天 | 改成 |
+| Where | Today | Change to |
 |---|---|---|
-| 沙箱 `launcher.py:564` | `sandbox-exec` | 按系统选；Linux 用 `bwrap`。只有这一个口子，各处都经过它 |
-| 规则 `launcher.py:342` | 默认全许、列出不许的 | 反过来：只挂进要用的。只读：系统目录、Node、OpenCode、鸿蒙工具、技能副本、现场；可写：自己那个区和自己的假主目录；`/tmp` 是空的。路径和外面一样 |
-| 网络 | 能上网、不许连本机 | 不给网，只递进一个本地套接字（见 2）。比本机严 |
-| 发信号、找系统服务 | 逐条禁 | 自己的进程空间、网络空间，天然看不见 |
-| 留下的进程 `survivors.py:25` | 载入 macOS 的库，**Linux 上一导入就崩** | 进程空间的头一个进程一死，里面全死；只要查它确实没了 |
-| 钥匙串 `supervisor.py` 的 `keychain` | 没有专用登录就当实例读得到钥匙串，项目的活会被拒 | 不是 macOS 就是“没有” |
-| 看护（服务器上线前才要） | `launchd`、`/usr/sbin/lsof` | `crontab` 每分钟一次；`lsof` 按 PATH 找 |
-| 路径 | Homebrew、`/private/…` | 按系统取 |
+| Sandbox `launcher.py:564` | `sandbox-exec` | Choose by system; on Linux use `bwrap`. This is the only opening, and everything goes through it |
+| Rules `launcher.py:342` | Allow everything by default, list what is not allowed | The other way round: mount only what is needed. Read-only: system directories, Node, OpenCode, the HarmonyOS tools, the skill copies, the workspace; writable: its own area and its own fake home directory; `/tmp` is empty. Paths are the same as outside |
+| Network | Internet allowed, no connections to this machine | No network; only one local socket is passed in (see 2). Stricter than this machine |
+| Sending signals, finding system services | Blocked one by one | Its own process space and network space, so it cannot see them at all |
+| Leftover processes `survivors.py:25` | Loads macOS libraries; **crashes on import on Linux** | When the first process in the process space dies, everything in it dies; only check that it is really gone |
+| Keychain, `keychain` in `supervisor.py` | Without its own login, instances are taken to be able to read the keychain, and project work is refused | Not macOS means "no" |
+| Guard (needed only before the server goes live) | `launchd`, `/usr/sbin/lsof` | `crontab` once a minute; find `lsof` on PATH |
+| Paths | Homebrew, `/private/…` | Take them by system |
 
-不用改：文件锁、进程组、版本库、记录（源码在 Python 3.9 下语法全过，3.10 够用；只是没在 Linux 上跑过）。
-实例一律拿不到 GitHub、Claude、Codex 的登录，服务器上也不放这些。
+No change needed: file locks, process groups, the version store, records (the source parses cleanly under Python
+3.9, and 3.10 is enough; it has just never run on Linux).
+Instances never get a GitHub, Claude or Codex login, and none of these are put on the server either.
 
-**一条要紧的**：我们在服务器上的用户属于 `docker` 组，等于有 root。沙箱里绝不能出现 docker 的套接字（上面的挂法天然没有，测试要钉住）；
-反过来，这台机器上同组的其他人也看得到我们的一切，包括 `.env` 里的模型密钥。这点拦不住，只能知道。
+**One thing that matters**: our user on the server is in the `docker` group, which is as good as root. The docker
+socket must never appear in the sandbox (the mounts above leave it out by design; a test must pin this);
+the other way round, others in the same group on that machine can see everything of ours, including the model
+keys in `.env`. This cannot be stopped, only known.
 
-## 2. OpenCode 这个程序
+## 2. The OpenCode program
 
-读的是 1.18.3 的源码和文档，没跑过：
+Read from the 1.18.3 source and docs; not run:
 
-- **怎么起**：`opencode run --format json --model <网关>/<模型> [--session <号>] <提示>`，标准输入接空设备（它会把标准输入读到底）。它在自己进程里起服务，不开端口。
-- **权限**：没给自动同意时，凡要问的它一律拒绝。配置里写明全许（联网抓取除外），边界由沙箱守。关掉自动更新、拉模型表、读 `.claude`。
-- **结果**：每行一条 JSON。答复取最后一步的文字；成功要三样齐：退出码 0、没有 `error`、最后一个 `step_finish` 的原因是 `stop`。
-- **续会话**：会话存在假主目录的数据库里；`prepare_state` 要学会留住它。
-- **密钥不进沙箱**：沙箱外一个转发进程拿着密钥，只打那一个网关；沙箱里只有一个占位密钥。
-- **用量在转发处数，不靠它报**：它的输出只含主会话，子智能体花的看不到；转发处看得到每一次请求。上限也设在这里，到了就不再转发：单次调用、单次 Run、每天，都按词元。
+- **How it starts**: `opencode run --format json --model <gateway>/<model> [--session <id>] <prompt>`, with
+  standard input from the null device (it reads standard input to the end). It starts a server inside its own
+  process and opens no port.
+- **Permissions**: without auto-approval it refuses everything it would ask about. The config allows everything
+  explicitly (except web fetch), and the sandbox guards the boundary. Turn off auto-update, fetching the model
+  list, and reading `.claude`.
+- **Result**: one JSON object per line. The reply is the text of the last step; success needs all three: exit
+  code 0, no `error`, and the last `step_finish` has the reason `stop`.
+- **Resuming a session**: sessions are stored in a database in the fake home directory; `prepare_state` must
+  learn to keep it.
+- **Keys stay out of the sandbox**: a forwarding process outside the sandbox holds the key and calls only that
+  one gateway; inside the sandbox there is only a placeholder key.
+- **Usage is counted at the forwarder, not taken from its reports**: its output covers only the main session, so
+  what subagents spend is not visible; the forwarder sees every request. The limits are set there too, and once
+  one is reached it stops forwarding: per call, per Run, and per day, all in tokens.
 
-**“套餐用量”在这里的意思**：没有窗口、没有百分比，只有“今天用了多少词元、上限多少”。网关说额度没了或限流，走现成的停派闸。不显示钱。
-上限先不编数字：手动试一次量出来，取三倍。
+**What "plan usage" means here**: no window, no percentage, only "how many tokens were used today, and the
+limit". When the gateway says the quota is gone or rate-limits, the existing stop-dispatch gate applies. No
+money is shown.
+No limit numbers are made up yet: measure one manual try, and take three times that.
 
-**这个模型当得了动手方和把关方吗？** 不知道，只做过两次几百词元的冒烟。先按这个预期：
+**Can this model serve as implementer and reviewer?** Unknown; it has had only two smoke tests of a few hundred
+tokens. Expect this for now:
 
-- 一次一个小页面，反复改几轮，多半编得过；整个应用一次转完不行。
-- **编译挡得住**编造的接口：ArkTS 编译会查类型，SDK 里没有的过不去。
-- **编译挡不住**漏功能、空的点击处理、写死的假数据、行为变了。同一个模型审自己，会看走眼同样的地方：审查只算一道筛子，不算证明。
+- One small page at a time, revised over a few rounds, will probably compile; converting a whole app in one go
+  will not.
+- **Compiling catches** made-up APIs: the ArkTS compile checks types, and what is not in the SDK does not pass.
+- **Compiling does not catch** missing features, empty click handlers, hard-coded fake data, or changed
+  behaviour. The same model reviewing itself will miss the same places: review counts only as a filter, not as
+  proof.
 
-所以靠机器补：检查命令除了编译，还查对照表里“这次做”的每条都指得到真文件真符号，没有 `TODO`、空处理、被删掉的旧页面。
-连着三张 Order 编过了却被人看出漏功能，就不再加提示词，去跟用户说这个模型不够。
+So machines fill the gap: besides compiling, the check command checks that every "这次做" ("do this time") item
+in the mapping table points to a real file and a real symbol, and that there is no `TODO`, empty handler, or
+deleted old page.
+If three Orders in a row compile but a person spots missing features, stop adding to the prompts and tell the
+user this model is not good enough.
 
-**站**（编译提前到审查前由动手方自己跑，审查后由 Kernel 再跑一遍，只认后者）：
+**Stations** (compiling moves before review, and the implementer runs it itself; after review the Kernel runs it
+again, and only the second counts):
 
-| 站 | 谁 | 过的标准 |
+| Station | Who | Pass criteria |
 |---|---|---|
-| 收件 | 开单的人 | 哪个应用、哪个提交、这次转哪一页 |
-| 分析 | 动手方 | 对照表，每条有出处 |
-| 转译（含自己编译） | 动手方 | 编得过 |
-| 审查 | 把关方，新会话 | 逐条对照安卓源码 |
-| 编译、检查交付 | Kernel，无 Agent | 上面那条检查命令；**硬闸** |
-| 设备 | — | 等设备，先空着 |
+| Intake | Whoever opens the Order | Which app, which commit, which page to convert this time |
+| Analysis | implementer | Mapping table, each item with its source |
+| Conversion (including its own compile) | implementer | Compiles |
+| Review | reviewer, new session | Item by item against the Android source |
+| Compile, check delivery | Kernel, no Agent | The check command above; **hard gate** |
+| Device | - | Waiting for devices; empty for now |
 
-## 3. Order 从哪来、成果从哪走
+## 3. Where Orders come from and where results go
 
-**用服务器本地的队列，不连 GitHub。** 连它慢，更要紧的是那台机器不该有 GitHub 登录。
+**Use a local queue on the server, not GitHub.** Connecting to GitHub is slow; more importantly, that machine
+should not have a GitHub login.
 
-- Kernel 已有一个把单、PR、仓库都存在本地文件里的通道，测试用的（`github_channel.py` 的 `FakeGitHub`）。给它一个正式名字 `local`，不另写；去掉测试用的故障注入，补一个开单命令（今天只能从 GitHub 开）。
-- 开单、批准：决定角色经 SSH 运行 `sia` 命令。
-- 成果：合并进服务器上的本地仓库，连同编出来的包。决定角色在本机经 SSH 取回，再推到 harmony 的 GitHub 仓库。服务器从不往外推。
+- The Kernel already has a channel that keeps issues, PRs and repositories in local files, used for tests
+  (`FakeGitHub` in `github_channel.py`). Give it a proper name, `local`, rather than writing a new one; remove the
+  test-only fault injection, and add a command to open an Order (today Orders can only be opened from GitHub).
+- Opening and approving Orders: the decision maker runs `sia` commands over SSH.
+- Results: merged into the local repository on the server, together with the built package. The decision maker
+  fetches them over SSH on this machine, then pushes them to harmony's GitHub repository. The server never pushes
+  out.
 
-## 4. 控制台
+## 4. Console
 
-服务器上跑现成的 `export_live.py` 加一个只读网页服务（放 console 仓库，不进 Kernel）：只给控制台的文件和 `live.json`；要口令，错几次就等一会儿；没有任何写的接口。
-站名、图例从 Line 定义来（0029 决定四的这部分照旧）。“流水线”面板改成这条 Line 的站。
+The server runs the existing `export_live.py` plus a read-only web server (kept in the console repository, not in
+the Kernel): it serves only the console's files and `live.json`; it needs a password, and after a few wrong tries
+it makes you wait a while; it has no write endpoint at all.
+Station names and the legend come from the Line definition (this part of 0029's decision 4 stands). The
+"pipeline" panel changes to show this Line's Stations.
 
-- **端口**：绑一个固定的高位端口。从外面通不通不知道，得管理员放行；在那之前用 SSH 隧道看，同一个页面。绝不绕。
-- 没有 HTTPS 时口令在路上是明文，所以口令单独起、不和别处共用，页面里也不放任何凭据。
+- **Port**: bind a fixed high port. Whether it can be reached from outside is unknown and needs the admin to open
+  it; until then, view it through an SSH tunnel, the same page. Never work around it.
+- Without HTTPS the password travels in clear text, so the password is made just for this and not shared with
+  anything else, and the page holds no credentials at all.
 
-## 5. 怎么部署、更新、验证
+## 5. How to deploy, update and verify
 
-用户原话（据协调会话转述）：“有凭证传过去验证就行，你设计一个验证通道就行”。决定方代理的理解：现有的 SSH 登录可以拿来做验证。
+The user's words (as relayed by the coordinating session): "有凭证传过去验证就行，你设计一个验证通道就行" ("just
+send the credentials over and verify, you just need to design a verification channel"). The decision maker's
+proxy's reading: the existing SSH login can be used for verification.
 
-### 远程检查：Kernel 把代码送过去验，拿回结果
+### Remote checks: the Kernel sends the code over to be checked and gets the result back
 
-**Kernel 在沙箱外用 `ssh` 连过去，Agent 只看得到结果文字。** 服务器上不装任何东西：每次由 Kernel 把一小段自己的执行程序连同代码一起送去。
+**The Kernel connects with `ssh` from outside the sandbox; the Agent sees only the result text.** Nothing is
+installed on the server: each time, the Kernel sends a small runner of its own along with the code.
 
 ```json
 "remote_checks": {"linux": {
-  "host": "<~/.ssh/config 里的别名>", "root": "/绝对路径", "command": ["python3", "bin/test"],
+  "host": "<alias in ~/.ssh/config>", "root": "/absolute/path", "command": ["python3", "bin/test"],
   "read": [], "minutes": 55, "tree_mb": 200, "disk_mb": 4096,
   "required_for": ["kernel-line"], "unreachable": "block"}}
 ```
 
-写在内核配置里，Agent 改不了：连哪台、跑什么、多久都是死的，能选的只有名字。
+It is written in the Kernel config, and Agents cannot change it: which host, what to run and for how long are all
+fixed; the only thing that can be chosen is the name.
 
-| 事 | 怎么定 |
+| Matter | How it is decided |
 |---|---|
-| 送的是哪份 | Kernel 手里冻结的那一份，和审查看到的是同一份；结果连树的指纹一起记，树变了就不算 |
-| 怎么连 | 只用别名（地址、用户名不进仓库和记录）；不问口令、主机指纹必须认得、不转发任何东西；环境从零写 |
-| 在哪跑 | `root` 下新建的一个目录（本身不许是链接、必须归自己、权限 700）；跑完删掉，只删自己建的 |
-| 沙箱 | **一定**在 `bwrap` 里、不联网，规则和第 1 节同一份；没有 `bwrap` 就不跑 |
-| 断了怎么办 | Kernel 每 20 秒往连接里发一个字节；那头 60 秒没收到、或连接关了，就杀光、删目录。叫停也走这条。时限那头自己也守着 |
-| 同时几个 | 一台一个，两头各一把锁；下一次开始时顺手清掉上次死机留下的 |
-| 拿回什么 | 退出码，日志的开头和最后一段（合计 64 KB）；去掉控制字符，抹掉别名、用户名、主目录和 `root` 的路径、像密钥的串；给 Agent 时每行打头加“│ ”，是材料不是话 |
+| Which copy is sent | The frozen copy the Kernel holds, the same one review saw; the result is recorded together with the tree's fingerprint, and it does not count if the tree changed |
+| How to connect | Only by alias (the address and user name stay out of the repository and the records); no password prompt, the host fingerprint must be known, nothing is forwarded; the environment is written from scratch |
+| Where it runs | A new directory under `root` (it must not itself be a link, must be owned by us, mode 700); deleted after the run, and only what it created is deleted |
+| Sandbox | **Always** in `bwrap`, without network, with the same rules as section 1; no `bwrap`, no run |
+| If the connection drops | The Kernel sends one byte down the connection every 20 seconds; if the far end gets nothing for 60 seconds, or the connection closes, it kills everything and deletes the directory. Stopping goes the same way. The far end also enforces the time limit itself |
+| How many at once | One per host, with a lock at each end; the next run clears up what a crash left behind last time |
+| What comes back | The exit code, the start and the last part of the log (64 KB in total); control characters removed; the alias, user name, home directory, the `root` path, and strings that look like keys blanked out; when it is given to the Agent each line starts with "│ ": it is material, not instructions |
 
-**结果三种，别混**：`过`；`没过`（命令退出码不是 0、超时、占盘超限）→ 退回动手方；`没验证`（连不上、主机指纹不对、没有 bwrap、磁盘满、锁着太久）→ 明写“没验证”，
-按 `unreachable`：`block` 停在半路、好了再续，**不算这次 Run 失败**；`allow` 放行，交付说明里照样写“没验证”。
+**Three results, do not mix them up**: `过` ("passed"); `没过` ("failed") (the command's exit code is not 0, a
+timeout, disk use over the limit) -> sent back to the implementer; `没验证` ("unverified") (cannot connect, wrong
+host fingerprint, no bwrap, disk full, locked too long) -> written out plainly as "没验证" ("unverified"),
+and handled by `unreachable`: `block` stops partway and resumes once it works again, **this does not count as the
+Run failing**; `allow` lets it through, and the delivery note still says "没验证" ("unverified").
 
-**什么时候跑**：
-- *必跑*：`required_for` 里写的（某个项目，或 `kernel-line`），在审查、批准之后、合并之前；查的是真要合并的那棵树。
-- *Agent 要求跑*：经一个 Kernel 操作，一次 Run 最多 3 次，时间算在这次 Run 里。一次 Run 现在一共只有 60 分钟，**整套测试放不进去**，所以另登记一个快的（`linux-quick`）给它用。
+**When it runs**:
+- *Required*: whatever `required_for` names (a project, or `kernel-line`), after review and approval and before
+  merging; it checks the tree that will actually merge.
+- *Requested by the Agent*: through a Kernel operation, at most 3 times per Run, with the time counted in that
+  Run. A Run has only 60 minutes in total now, so **the full test suite does not fit**; register a separate fast
+  one (`linux-quick`) for this.
 
-**两点要知道**：
+**Two things to know**:
 
-1. Kernel Line 有一条“批准之前候选的代码一行都不跑”，理由是没有沙箱可放。远程有 `bwrap`，而且动手方本来就在自己的沙箱里跑自己的代码，所以让它在批准前用 `linux-quick` 不算破例。但这条写在 ADR-0023 里，要决定角色认一下；不认，就只留必跑那种。
-2. 这把钥匙能以我们的用户做任何事，那个用户又在 `docker` 组。候选代码真从 `bwrap` 里逃出来，等于拿到那台共用机器。建议（不挡）：另配一把只能起这段执行程序的钥匙。
+1. The Kernel Line has a rule: "not one line of the candidate's code runs before approval", because there is no
+   sandbox to put it in. The remote end has `bwrap`, and the implementer already runs its own code in its own
+   sandbox, so letting it use `linux-quick` before approval is not an exception. But the rule is written in
+   ADR-0023, so the decision maker must agree to this; if not, only the required kind stays.
+2. This key can do anything as our user, and that user is in the `docker` group. If candidate code really escapes
+   from `bwrap`, it has that shared machine. Suggestion (not blocking): set up a separate key that can only start
+   this runner.
 
-### 部署和更新
+### Deploying and updating
 
-在 Run 之外，由决定角色在本机运行 Line 包的 `deploy/`。Kernel 只用那把钥匙做远程检查，不部署。
+Outside any Run, the decision maker runs the Line package's `deploy/` on this machine. The Kernel uses that key
+only for remote checks, never to deploy.
 
-- **更新**：把 `sia.lock` 那个提交经 SSH 推进服务器上的裸仓库（不经 GitHub）→ `sia switch-kernel`（排空、试用期、看护自动退回都是现成的）→ `sia line install`。
-  SIA 那部分换新版，还缺一个“装上这个版本”的命令（装之前照样过防砖化检查），第一次部署用不着，先不做。
-- **验证**：Linux 上的对错由远程检查拦在合并之前。要真密钥、要外网端口的（V3、V5）不能在不联网的检查里做，部署之后由决定角色手动看一眼。
+- **Update**: push the `sia.lock` commit over SSH into the bare repository on the server (not through GitHub) ->
+  `sia switch-kernel` (drain, trial period and the guard's automatic roll back all exist already) -> `sia line install`.
+  Swapping in a new version of SIA's own part still needs an "install this version" command (which would still
+  pass the self-change check before installing); the first deployment does not need it, so it is left for later.
+- **Verify**: whether things are right on Linux is caught by the remote check before merging. What needs real keys
+  or an outside port (V3, V5) cannot be done in a check without network; after deploying, the decision maker takes
+  a look by hand.
 
-## 分步
+## Steps
 
-| 步 | 做成的样子 |
+| Step | What done looks like |
 |---|---|
-| A | 服务器上，假 Agent 在 `bwrap` 里走完一次 Run；随后现有测试在 Linux 上该过的都过 |
-| B | OpenCode 当上程序，密钥不进沙箱，词元到顶就停 |
-| C | Line 包插上：一张真 Order 从开单到合并，故意写错一处会被编译退回 |
-| D | 控制台上端口 |
+| A | On the server, a fake Agent goes through one Run in `bwrap`; after that, the existing tests that should pass on Linux all pass |
+| B | OpenCode works as a program, keys stay out of the sandbox, and it stops when tokens reach the limit |
+| C | Line package plugged in: one real Order goes from opening to merge, and a deliberate error in one place is sent back by the compile |
+| D | The console gets a port |
 
-A 里“现有测试全绿”做不到字面意义上的全部：有一批测的就是 macOS（`sandbox-exec`、`launchctl`、钥匙串、Homebrew 路径），要列成名单、写明理由跳过。
-所以第一片取得更小：**先只要一次假 Run 走通**，再补测试。
+A's "existing tests all green" cannot mean literally all: a set of them test macOS itself (`sandbox-exec`,
+`launchctl`, the keychain, Homebrew paths); list them and skip them with written reasons.
+So the first slice is smaller: **first just get one fake Run through**, then add the tests.
 
-另有一件不用写 Kernel 代码、可以马上并行做的：在服务器上手动试一次“OpenCode 在 `bwrap` 里转一页、再编译”。它不挡 A，但最早告诉我们这个模型够不够用。
+There is also one thing that needs no Kernel code and can be done in parallel right away: on the server, try by
+hand "OpenCode converts one page in `bwrap`, then compiles it". It does not block A, but it tells us earliest
+whether this model is good enough.
 
-## 0029 还算数的 / 作废的
+## What still holds from 0029 / what is void
 
-- **算数**：Line 是数据定义、Station 记进历史、图例从定义来、角色仍是两个、工作台不用、harness 只当参考书、许可证的提醒。
-- **作废**：应用代码放进 harmony 仓库的 `apps/`（Line 包和要转的应用分开，应用各有自己的本地仓库）；决定三全部（作业、租约、远程席位、`must_pass`）；“占本机席位转译”；按标签选 Line、锁定里的 `line`、两套图例画在一张图上。
-- **停在分支上的代码**（`kernel/adr-0029-stage-1`）：不合并。“告诉 SIA 走哪条 Line、要它确认、记站名”那几段可以抄进 C 的单子，标签和锁定那半作废。
+- **Holds**: a Line is a data definition, Stations are recorded in history, the legend comes from the definition,
+  there are still two roles, the workbench is not used, the harness is only a reference book, the licence
+  reminder.
+- **Void**: app code in the harmony repository's `apps/` (the Line package and the apps to convert are kept
+  apart; each app has its own local repository); all of decision 3 (jobs, leases, remote seats, `must_pass`);
+  "converting in a seat on this machine"; picking a Line by label, `line` in the lock, two legends drawn in one
+  chart.
+- **Code parked on a branch** (`kernel/adr-0029-stage-1`): not merged. The parts "tell SIA which Line to use, have
+  it confirm, record Station names" can be copied into C's Order; the label and lock half is void.
 
-## 最没把握的
+## Least sure about
 
-1. 模型够不够用；那次手动试才知道。
-2. 带依赖的工程编译要联网下包，沙箱不联网。第一个应用先不带依赖；之后由 Kernel 在沙箱外按固定清单预取。
-3. 共用机器：CPU、内存怎么限没查（`systemd --user` 能不能用不知道），`crontab` 许不许也没查。
+1. Whether the model is good enough; only that manual try will tell.
+2. Compiling projects with dependencies needs network to download packages, and the sandbox has no network. The
+   first app has no dependencies; later the Kernel prefetches them outside the sandbox from a fixed list.
+3. Shared machine: how to limit CPU and memory has not been checked (whether `systemd --user` can be used is
+   unknown), and whether `crontab` is allowed has not been checked either.

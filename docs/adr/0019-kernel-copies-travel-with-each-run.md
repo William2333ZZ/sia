@@ -1,79 +1,112 @@
-# ADR-0019：内核按版本存放，每次 Run 用它开工时的那一份；换内核不停工
+# ADR-0019: The Kernel is stored by version, each Run uses the copy it started with, and switching the Kernel does not stop work
 
-状态：已采用（任务单 #88，2026-12-09）
+Status: adopted (locked Order #88, 2026-12-09)
 
-## 背景
+## Context
 
-换内核以前靠决定方手工做：等 SIA 完全停下，把固定的内核副本（sia-run）切过去，再重启。一天换 7 次，每次都要清场、空转十来分钟。运行期间也改不了配置。
+Switching the Kernel used to be manual work for the decision maker: wait until SIA had stopped completely, switch the
+fixed Kernel copy (sia-run) over, then restart. It was switched 7 times in one day, and each time meant clearing
+everything out and sitting idle for about ten minutes. The config could not be changed while SIA ran either.
 
-## 决定
+## Decision
 
-### 每次 Run 带着自己的内核
+### Each Run carries its own Kernel
 
-- 内核副本按版本存进内核存储：`<主目录>/kernel/kernels/<编号>/`，是一整份仓库文件树（内核代码、`bin/sia`、内核持有的文档和技能副本）。
-  - 编号是"标签或提交名-提交号前 8 位"。
-  - 先放进临时目录、检查完整再一次改名；中途崩溃只留下临时目录，下次清掉。
-  - SIA 的实例读不到、改不了（内核存储在沙箱外，ADR-0006）。
-- 当前用哪一份、上一份是哪一份，记在 `kernels/current.json`。
-- 派活进程派一次新 Run 时，在尝试状态里记下当前那一份（`kernel`）。这次 Run 的总控进程从开工到结束、包括续做，都从那一份启动。
-  - 跟着 Run 走、中途绝不换的：编排协议、沙箱与启动参数、记账方式、换版本那一段的合并与检查逻辑（#88 第 4 条）。
-  - 早于本决定开工的 Run 没有记，用派活进程自己的那一份。
+- Kernel copies are stored by version in the Kernel store: `<home>/kernel/kernels/<id>/`. Each is a whole repository
+  file tree (the Kernel code, `bin/sia`, and the Kernel's own copies of its documents and skills).
+  - The id is "tag or commit name-first 8 characters of the commit hash".
+  - A copy is first put in a temporary directory, checked to be complete, then renamed in one step. A crash part way
+    leaves only the temporary directory, which is cleared next time.
+  - SIA's instances cannot read or change it (the Kernel store is outside the sandbox, ADR-0006).
+- Which copy is in use now, and which one was the previous one, is recorded in `kernels/current.json`.
+- When the dispatcher dispatches a new Run, it records the current copy in the Run state (`kernel`). That Run's
+  supervisor starts from that copy from start to finish, including on resume.
+  - What travels with the Run and never changes part way: the orchestration protocol, the sandbox and launch
+    arguments, the way usage is recorded, and the merge and check logic of the version-swap step (#88 item 4).
+  - Runs that started before this decision have no such record; they use the dispatcher's own copy.
 
-### `sia switch-kernel <版本>`
+### `sia switch-kernel <version>`
 
-只有决定方在终端运行。实例在沙箱里写不了内核存储，所以碰不到这条命令的效果。
+Only the decision maker runs it, in a terminal. Instances cannot write the Kernel store from their sandbox, so they
+cannot reach the effect of this command.
 
-- 版本是内核仓库里的标签或提交（`git archive` 取出）。
-  - 第一次要写 `--repo <内核仓库>`，之后记住。
-  - 第一次切换时，先把正在跑的那一份存进来，作为"上一份"。
-- **滚动切换**（新旧两份的状态格式相同）：
-  - 新开工的 Run 用新内核，正在做的照旧用各自的做完；
-  - 派活进程在下一轮自己换成新内核：用同一条命令行从新内核重新启动自己（进程号不变），接管还在跑的工位。
-  - 重新启动前，先等刚派出的总控进程都接手。之后收掉已退出的子进程，免得它们看着像还活着。
-- **排空**（状态格式不同）：
-  - 不再派新的 Run，等正在跑的都结束或停在半路，然后换上，再接着派。
-  - "等着换上"记在 `current.json` 里：派活进程这期间崩溃，重启后接着排空。
-  - 没有在跑的 Run 时直接换。
-- `sia switch-kernel --back`：回到上一份。
-- 状态格式写在 `kernel/kernels.py` 的 `STATE_FORMAT`，内核读别的版本的格式只看源码里这一行，不运行它。
-  - 只加旧内核会忽略的字段时不用改。
-  - 改了旧内核读不懂的写法，必须加一。
+- The version is a tag or commit in the Kernel repository (taken out with `git archive`).
+  - The first time, give `--repo <Kernel repository>`; after that it is remembered.
+  - On the first switch, the copy that is running now is stored first, as the "previous" one.
+- **Rolling switch** (the old and new copies have the same state format):
+  - Runs that start from now on use the new Kernel; Runs in progress each finish on their own copy, as before;
+  - the dispatcher switches itself to the new Kernel in its next round: it restarts itself from the new Kernel with
+    the same command line (the process id stays the same) and takes over the slots still running.
+  - Before it restarts, it waits until every supervisor it just dispatched has taken over. After that it reaps the
+    child processes that have exited, so they do not look as if they are still alive.
+- **Drain** (the state formats differ):
+  - No new Runs are dispatched. It waits until every running Run has ended or stopped part way, then swaps in the new
+    Kernel, then dispatches again.
+  - "Waiting to swap in" is recorded in `current.json`: if the dispatcher crashes meanwhile, it goes on draining after
+    it restarts.
+  - With no Run running, it switches at once.
+- `sia switch-kernel --back`: go back to the previous copy.
+- The state format is written in `STATE_FORMAT` in `kernel/kernels.py`. To read another version's format, the Kernel
+  only reads this one line of its source; it does not run it.
+  - Adding only fields the old Kernel ignores needs no change.
+  - A change in the way things are written that the old Kernel cannot read must add one to it.
 
-### 改配置不用重启
+### Changing the config needs no restart
 
-派活进程每次派新 Run 前看一眼内核配置有没有改，改了就重读：并行数、工位（`agent.slots`）、上限。已在跑的 Run 不受影响：它的程序搭配开工时就定下了，总控进程自己在开工时读配置。改坏了就照旧用改之前的配置，并告诉决定方。
+Before each new Run, the dispatcher checks whether the Kernel config has changed. If it has, it reads it again: the
+parallel count, the slots (`agent.slots`), the limits. Runs already running are not affected: their set of programs
+was fixed when they started, and the supervisor reads the config itself when it starts. If the change is broken, the
+dispatcher keeps using the config from before the change and tells the decision maker.
 
 ## Considered Options
 
-- **每次 Run 开一个 git worktree**：要求运行目录是 git 仓库，且会把 `.git` 带进内核存储。`git archive` 出来的普通文件树更简单，也不会被 git 操作改动。
-- **派活进程不换、只让新 Run 用新内核**：派活本身（挑工作项、排队、自检）的逻辑就永远停在旧版本，只能靠重启才换得上。所以派活进程也要换。
-- **新旧派活进程同时在**：两个进程同时挑工作项，同一项可能被拿两次。用"同一个进程换代码"（exec）避免。
+- **A git worktree for each Run**: needs the run directory to be a git repository, and would bring `.git` into the
+  Kernel store. A plain file tree from `git archive` is simpler, and git operations do not change it.
+- **Keep the dispatcher as it is, and let only new Runs use the new Kernel**: the logic of dispatch itself (choosing
+  Orders, queueing, self-checks) would then stay on the old version forever, and only a restart could switch it. So
+  the dispatcher must switch too.
+- **Old and new dispatchers at the same time**: two processes would choose Orders at once, and the same Order could be
+  taken twice. "The same process swaps its code" (exec) avoids this.
 
-## 后果
+## Consequences
 
-- 只在并行派活（`parallel_attempts` 大于 1，正式运行就是这样）时滚动切换。
-  - 并行数为 1 的 `sia serve`、`sia run` 在当前进程里跑 Run，下次启动时才用新内核。
-  - `sia resume` 按各 Run 自己记的那一份启动总控。
-- 排空期间停在半路的 Run，换上后续做仍用它开工时的内核。新内核必须读得懂那份内核写下的状态，这是"状态格式加一"时要处理的迁移，本决定不提供。
-- 内核存储里的副本不会自动删。每份几 MB，暂不处理。
-- 正式运行第一次用这条命令：
-  1. 先按旧办法把 sia-run 切到带本功能的版本并重启；
-  2. 之后 `sia --home <主目录> switch-kernel <标签> --repo /Users/hhdz/SIA/sia-run` 一次；
-  3. 以后只写标签。
+- The rolling switch happens only with parallel dispatch (`parallel_attempts` above 1, which is how the live run
+  works).
+  - `sia serve` and `sia run` with a parallel count of 1 run the Run in the current process, and use the new Kernel
+    only at the next start.
+  - `sia resume` starts the supervisor from the copy each Run recorded.
+- A Run that stopped part way during a drain still uses the Kernel it started with when it resumes after the swap.
+  The new Kernel must be able to read the state that Kernel wrote. That is the migration to handle when "the state
+  format goes up by one"; this decision does not provide it.
+- Copies in the Kernel store are not deleted automatically. Each is a few MB; this is left alone for now.
+- The first use of this command in the live run:
+  1. first switch sia-run to a version with this feature the old way, and restart;
+  2. then run `sia --home <home> switch-kernel <tag> --repo /Users/hhdz/SIA/sia-run` once;
+  3. after that, give only the tag.
 
-## 补充：换内核后，候选碰没碰内核文件按它自己的起点判断（2026-12-09）
+## Appendix: after a Kernel switch, whether a candidate touched Kernel files is judged against its own starting point (2026-12-09)
 
-正式运行里换上 seed-launch-7 之后，一次在 seed-launch-6 下开工、停在换上前的 Run（a-0073），续做时被拒绝。理由是"改了 ADR-0006、删掉了 ADR-0019"。其实这是新旧内核之间的差异，不是候选的改动：
-- 判断依据是"实现区里的内核只读文件"和"当时正在运行的内核"比；
-- 而那次 Run 早于本 ADR，没有记下开工时的内核，续做走的是新内核的代码。
+In the live run, after seed-launch-7 was swapped in, a Run (a-0073) that had started under seed-launch-6 and stopped
+before the swap was refused when it resumed. The reason given was "changed ADR-0006, deleted ADR-0019". In fact this
+was the difference between the old and new Kernels, not the candidate's change:
+- the check compared "the Kernel's read-only files in the work copy" with "the Kernel running at that moment";
+- that Run predates this ADR, so it had no record of the Kernel it started with, and its resume ran the new Kernel's
+  code.
 
-改法：
-- 内核把只读文件放进实现区时，记下放了哪些、什么内容（尝试状态里的 `kernel_visible`，只有内核写）。判断候选碰没碰内核文件时和它比。
-- 开工后新内核才有的只读文件，实现区里本来没有，不算"删掉"。
-- 没记的旧 Run：用内核存着的实现区起点（基线）里的那几份；再没有，用开工时的那份内核。
+The fix:
+- When the Kernel puts read-only files in the work copy, it records which files it put there and what they contain
+  (`kernel_visible` in the Run state, written only by the Kernel). The check of whether a candidate touched Kernel
+  files compares against that.
+- Read-only files that only the new Kernel has, added after the Run started, were never in the work copy, so they do
+  not count as "deleted".
+- Old Runs with no record: use those files in the work copy's starting point (baseline) that the Kernel stored;
+  failing that, use the Kernel the Run started with.
 
-测试为什么没抓到：滚动切换的测试里两份内核只差一行内核代码，放给实例看的只读文件一模一样。
-- 现在测试里两份内核的只读文件也不同：第二份加了 ADR-0019、改了 ADR-0006。
-- 补了两条测试：在第一份下开工、停下，换成第二份内核后用第二份的代码续做（有记录的、没记录的各一条），都能换上。
-- 去掉这次修复，两条都失败。
+Why the tests did not catch it: in the rolling-switch test, the two Kernels differed by one line of Kernel code only,
+and the read-only files shown to the instance were the same.
+- Now the two Kernels in the test differ in their read-only files too: the second one adds ADR-0019 and changes
+  ADR-0006.
+- Two tests were added: start under the first Kernel, stop, switch to the second Kernel, then resume with the second
+  one's code (one with a record, one without). In both, the candidate is swapped in.
+- With this fix removed, both fail.
 
