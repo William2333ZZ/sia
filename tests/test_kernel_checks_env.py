@@ -1,9 +1,11 @@
-"""批准之后“现有的检查跑候选”这一步，在它自己的环境里（一次性主目录、没有登录、从零写的环境变量）跑得了什么。
+"""After approval, what the step "the existing checks on the candidate" can run in its own environment (a throwaway home,
+no login, environment variables written from nothing).
 
-a-0353（2026-12-11）：第一个走到这一步、跑全量检查的候选被拒了，59 项没过——没有一项是候选的错：
-51 项要“正在跑的 Kernel 是一个 git 仓库”，检查用的那份拷贝不是；8 项要真实主目录里的登录。旧 Kernel 在那里也过不了。
+a-0353 (2026-12-11): the first candidate to reach this step and run the full checks was refused, with 59 failing, and not one was the candidate's fault:
+51 needed "the running Kernel is a git repository", which the copy used for the checks is not; 8 needed the login in
+the real home. The old Kernel fails them there too.
 
-一条命令重跑：python3 -m unittest tests.test_kernel_checks_env -v
+Rerun with one command: python3 -m unittest tests.test_kernel_checks_env -v
 """
 
 from __future__ import annotations
@@ -73,14 +75,14 @@ class InTheCheckEnvironment(Case):
         return self.run_()
 
     def test_what_cannot_run_there_is_set_aside_and_said_and_the_candidate_is_installed(self):
-        query = (REPO / "kernel" / "query.py").read_text() + "\n# 多一行说明\n"
+        query = (REPO / "kernel" / "query.py").read_text() + "\n# one more line of notes\n"
         self.start({"kernel/query.py": query}, line={"suite_names": ["tests.test_env_probe"]})
         a = self.approve()
         self.assertEqual(a["status"], "succeeded", a["reason"])
         e, = self.home.events("kernel_checks_not_runnable_here")
-        self.assertEqual(e["tests"], ["tests.test_env_probe.Probe.test_needs_the_real_home"])   # git 那一项跑得了
-        self.assertIn("1 项", a["reason"])
-        self.assertIn("旧 Kernel 也过不了", a["reason"])
+        self.assertEqual(e["tests"], ["tests.test_env_probe.Probe.test_needs_the_real_home"])  # the git one can run
+        self.assertIn("1 of the existing checks", a["reason"])
+        self.assertIn("fail on the old Kernel too", a["reason"])
 
     def test_what_the_candidate_breaks_is_still_refused(self):
         query = (REPO / "kernel" / "query.py").read_text() + "\n\nversions = None\n"
@@ -88,7 +90,7 @@ class InTheCheckEnvironment(Case):
         a = self.approve()
         self.assertEqual(a["status"], "failed", a["reason"])
         self.assertIn("test_what_the_candidate_can_break", a["reason"])
-        self.assertNotIn("test_needs_the_real_home", a["reason"].split("没有算")[0])
+        self.assertNotIn("test_needs_the_real_home", a["reason"].split("not counted")[0])
 
 
 if __name__ == "__main__":
