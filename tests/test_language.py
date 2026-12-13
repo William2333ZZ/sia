@@ -174,7 +174,7 @@ CHINESE_LINES = {
     "tests/test_picking_done_by.py": 41,
     "tests/test_picking_labels.py": 32,
     "tests/test_projects.py": 2,
-    "tests/test_publish.py": 3,
+    "tests/test_publish.py": 2,
     "tests/test_queues.py": 61,
     "tests/test_real_channels.py": 55,
     "tests/test_remote_check_required.py": 4,
@@ -190,7 +190,7 @@ CHINESE_LINES = {
     "tests/test_triage.py": 35,
     "tests/test_triage_projects.py": 33,
     "tests/test_trusted_authors.py": 9,
-    "tests/test_version_store.py": 1,
+    "tests/test_version_store.py": 0,
 }
 
 

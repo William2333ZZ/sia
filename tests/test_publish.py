@@ -129,7 +129,7 @@ class PublishedAttempts(Case):
                                github={"kind": "fake"})
         r = self.home.sia("run", "no change note")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("没有变更说明", r.stdout)
+        self.assertIn("No change note", r.stdout)
         self.assertFalse(self.home.bare.exists())
 
     def test_rollback_leaves_a_commit_and_a_note_on_the_rolled_back_pr(self):

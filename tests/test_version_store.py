@@ -94,7 +94,7 @@ class BrickedCandidateTest(VersionTestCase):
         self.assertTrue((self.tree(1) / "sia" / "orchestrate.py").exists())
         # A failure in plain words: it says the self-change check failed, why, and that the current version did not
         # change; no program error is thrown at the person.
-        self.assertIn("编排方案", r.stdout)  # the Workflow failure's own words come from another file
+        self.assertIn("SIA's Workflow has a problem", r.stdout)  # the Workflow failure's own words come from another file
         for words in ("The self-change check failed", "standard self-change task", "The current version stays as it is", "version 1"):
             self.assertIn(words, r.stdout)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
