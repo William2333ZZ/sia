@@ -269,7 +269,10 @@ def program_file(name: str) -> Path:
 
 
 def hidden(path: str) -> bool:
-    """In a place the sandbox denies reading (READ_DENY_ROOTS)."""
+    """In a place the sandbox denies reading: under READ_DENY_ROOTS on macOS; on Linux anywhere outside the system
+    folders (LINUX_SYSTEM), as the sandbox there shows nothing else of the machine (bwrap_argv)."""
+    if SYSTEM == "linux":
+        return not any(_covers(Path(d), Path(os.path.realpath(path))) for d in LINUX_SYSTEM)
     return any(_covers(Path(root), Path(path)) for root in READ_DENY_ROOTS)
 
 
@@ -487,6 +490,63 @@ def checked_network(value=UNSAID, required: bool = True) -> Network:
                           f"Write {NETWORK_HINT}.")
     host, port = m["host"].lower(), int(m["port"])
     return Network(said=True, proxy=Proxy(f"http://{host}:{port}", host, port))
+
+
+# ---------------------------------------------------------------- which agent programs start on Linux (ADR-0039)
+# A program experimental on Linux (supply.EXPERIMENTAL) is built for it but not proven on a real Linux machine: it
+# starts only where the Kernel config opts in by name. Its token rests in its instance's memory, so a command it runs
+# must not be able to read that memory: kernel.yama.ptrace_scope 1 or more (Ubuntu's default; Debian's is 0).
+PTRACE_RULE = "/proc/sys/kernel/yama/ptrace_scope"
+PTRACE_FIX = ("Let no program read the memory of the program that started it, once, as an administrator: "
+              "echo 'kernel.yama.ptrace_scope = 1' | sudo tee /etc/sysctl.d/10-ptrace.conf && sudo sysctl --system")
+
+
+def _opt_in(names) -> str:
+    return '"linux": {"experimental": [' + ", ".join(json.dumps(n) for n in names) + "]}"
+
+
+def checked_linux(value) -> frozenset[str]:
+    """The Kernel config's "linux": {"experimental": [name, ...]}, the programs experimental on Linux that a person
+    opted in to; none without it. Raises ConfigError when it is wrong."""
+    if value is None:
+        return frozenset()
+    experimental = sorted(n for n, p in supply.PROGRAMS.items() if p.linux == supply.EXPERIMENTAL)
+    names = value.get("experimental") if isinstance(value, dict) and set(value) == {"experimental"} else None
+    if not isinstance(names, list) or not all(isinstance(n, str) and n in experimental for n in names):
+        raise ConfigError("SIA did not start: the Kernel config's linux must be exactly "
+                          f"{_opt_in(experimental)}, naming only programs that are experimental on Linux.")
+    return frozenset(names)
+
+
+def ptrace_problem() -> str:
+    """Linux: why a command an instance runs could read its program's memory here (kernel.yama.ptrace_scope missing
+    or 0), or "" when it cannot."""
+    try:
+        scope = int(Path(PTRACE_RULE).read_text().strip())
+    except (OSError, ValueError):
+        return "this Linux does not say that a program cannot read the memory of the program that started it " \
+               f"({PTRACE_RULE} is missing)"
+    return "" if scope >= 1 else f"on this Linux a program can read the memory of the program that started it " \
+                                  f"({PTRACE_RULE} is {scope}), and with it the login the Kernel handed over"
+
+
+def linux_problem(programs, value) -> str:
+    """Linux: why these agent programs cannot start here, in plain words, or "" when they can. value is the Kernel
+    config's "linux" (checked_linux). A program that does not run on Linux is refused; one experimental there only
+    with the opt-in and kernel.yama.ptrace_scope 1 or more."""
+    opted = checked_linux(value)
+    never = sorted(supply.program(p).plain for p in programs if supply.program(p).linux == supply.NO)
+    if never:
+        return f"SIA did not start: {', '.join(never)} does not run on Linux yet."
+    trying = sorted(p for p in programs if supply.program(p).linux == supply.EXPERIMENTAL)
+    off = [p for p in trying if p not in opted]
+    if off:
+        return (f"SIA did not start: {', '.join(supply.program(p).plain for p in off)} on Linux is experimental: "
+                "built for it but not yet proven on a real Linux machine (ADR-0039). To try it anyway, add "
+                f"{_opt_in(sorted({*opted, *off}))} to the Kernel config.")
+    if trying and (why := ptrace_problem()):
+        return f"SIA did not start: {why}. {PTRACE_FIX}"
+    return ""
 
 
 def use_network(checked: Network) -> None:
@@ -851,7 +911,9 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
 def fixed_settings(inst: Instance) -> list[Path]:
     """What an instance of a role with a shorter tool list (TOOLS_BY_ROLE) may not write: its home, the home's .claude
     folder and the settings files (SETTINGS_FILES). The home and the folder only as themselves (not moved away), not
-    what is in them: Claude Code writes its session there. macOS only for now: on Linux the files stay writable."""
+    what is in them: Claude Code writes its session there. macOS writes it as rules (build_profile); Linux as mounts
+    (bwrap_argv): the home and the folder are mount points, which cannot be renamed or removed, and each file is
+    mounted read-only over itself (ADR-0039)."""
     if inst.role not in TOOLS_BY_ROLE:
         return []
     return [inst.home, inst.home / ".claude", *(inst.home / rel for rel in SETTINGS_FILES)]
@@ -967,10 +1029,18 @@ def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()
     _check_layout(inst, protected, launch)
     require_bwrap()
     args = bwrap_base(inst.tmp)
-    for p in (*python_roots(), *(plugin.copy for plugin in PLUGINS.values()), *inst.read):
+    # An agent program installed outside the system folders (program_files: Claude Code's native build in the home
+    # folder), that one file read-only, as macOS's PROGRAM_FILES rule reads it; only for a command that runs it
+    started = [p for p in program_files() if p in argv]
+    for p in (*python_roots(), *(plugin.copy for plugin in PLUGINS.values()), *inst.read, *started):
         args += ["--ro-bind", str(p), str(p)]
     args += ["--ro-bind", str(inst.attempt_dir), str(inst.attempt_dir),
              "--bind", str(inst.state_dir), str(inst.state_dir)]
+    if fixed := fixed_settings(inst):
+        home, folder, *files = fixed
+        args += ["--bind", str(home), str(home), "--bind", str(folder), str(folder)]
+        for f in files:
+            args += ["--ro-bind", str(f), str(f)]
     if not _covers(inst.state_dir, inst.write_zone):
         if inst.write_zone.is_symlink():
             raise ValueError(f"写入区是一个符号链接：{inst.write_zone}")
@@ -1001,9 +1071,11 @@ def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
 
 def _added(base: dict[str, str], inst: Instance, launch: Launch) -> dict[str, str]:
     """The base environment, then what the launch adds (only the names LAUNCH_ENV allows its program, none of which
-    is a base variable), then the Kernel config's program_env for this program; AGENT_MARK for an agent call."""
+    is a base variable), then the Kernel config's program_env for this program (macOS only: it names proxy ports the
+    macOS sandbox opens, and the Linux sandbox's one way out is the egress relay); AGENT_MARK for an agent call."""
     _checked(inst, launch)
-    return {**base, **dict(launch.env), **program_env(inst.program), **({AGENT_MARK: "1"} if launch.agent else {})}
+    own = program_env(inst.program) if SYSTEM != "linux" else {}
+    return {**base, **dict(launch.env), **own, **({AGENT_MARK: "1"} if launch.agent else {})}
 
 
 def build_env(inst: Instance, launch: Launch = PLAIN) -> dict[str, str]:
@@ -1218,6 +1290,8 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         if inst.keychain:
             _put(root, f"{home}/Library/Keychains", link=HOME / "Library/Keychains")
         _put(root, f"{home}/.claude/settings.json", "{}\n")
+        if SYSTEM == "linux" and inst.role in TOOLS_BY_ROLE:  # bwrap_argv mounts both read-only: each must be there
+            _put(root, f"{home}/.claude/settings.local.json", "{}\n")
         _put(root, f"{home}/.gitconfig", "" if SYSTEM == "linux" else gitconfig())
         gh = gh_path() if SYSTEM != "linux" else None
         if gh and os.path.dirname(gh) not in BASE_PATH.split(":"):  # gh off the instance's PATH: just that one file

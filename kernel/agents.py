@@ -45,7 +45,7 @@ from typing import Callable, Iterator, Protocol
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import filelock, launcher, plan_usage, supply
+from kernel import claude_login, filelock, launcher, plan_usage, supply
 from kernel.limits import ConfigError
 
 FAKE_AGENT_SOURCE = Path(__file__).with_name("fake_agent.py")
@@ -449,7 +449,7 @@ def codex_model_for(role: str) -> str:
     return _configured_models.get("codex", {}).get(role) or CODEX_MODELS[role]
 
 
-def claude_argv(inst: launcher.Instance, prompt: str, max_budget_usd: Decimal | float,
+def claude_argv(inst: launcher.Instance, prompt: str | None, max_budget_usd: Decimal | float,
                 resume_session: str | None = None) -> list[str]:
     """max_budget_usd：本次调用的单次预算，由内核取剩余额度传入；原样写出，不四舍五入。
 
@@ -457,11 +457,13 @@ def claude_argv(inst: launcher.Instance, prompt: str, max_budget_usd: Decimal | 
     那段话。会话记录写在实例自己的配置目录里（假主目录的 .claude/projects）。
 
     工具名单按角色取 launcher.TOOLS_BY_ROLE（看护 Agent 只读材料、写一个 JSON）。每次都先校验内核持有的
-    每一份插件副本，有一份被改动过就抛 PluginCopyChanged，不启动。"""
+    每一份插件副本，有一份被改动过就抛 PluginCopyChanged，不启动。
+
+    prompt None: the program reads it from its standard input (Linux, ClaudeCodeAdapter.launch)."""
     launcher.verify_plugin_copies()
     return [
         str(launcher.claude_binary()),
-        "-p", prompt,
+        "-p", *((prompt,) if prompt is not None else ()),
         "--output-format", "stream-json", "--verbose",
         "--model", model_for(inst.role, inst.station),
         "--max-budget-usd", usd_arg(max_budget_usd),
@@ -567,7 +569,7 @@ def launch_claude(inst: launcher.Instance, prompt: str, max_budget_usd: Decimal 
 
     返回最后的 result 事件（含花费、用量、回答），并在 _events 里附上全部事件
     （工具调用及其结果），供记录和检查用。"""
-    launch = claude_launch(inst, claude_argv(inst, prompt, max_budget_usd, resume_session), resume_session)
+    launch = ClaudeCodeAdapter().launch(inst, prompt, Decimal(str(max_budget_usd)), resume_session)
     launcher.prepare_state(inst, protected, launch)
     proc = launcher.run_sandboxed(inst, list(launch.argv), protected, cwd=inst.write_zone, timeout=timeout,
                                   launch=launch)
@@ -652,13 +654,26 @@ class ClaudeCodeAdapter:
 
     def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
                resume: str | None = None) -> launcher.Launch:
-        return claude_launch(inst, claude_argv(inst, prompt, max_budget_usd, resume), resume)
+        if launcher.SYSTEM != "linux":
+            return claude_launch(inst, claude_argv(inst, prompt, max_budget_usd, resume), resume)
+        # Linux (ADR-0039): the prompt on standard input, as one argument there holds at most 128 KiB; the Claude API
+        # only through the Kernel's egress relay
+        launch = through_egress(inst, claude_launch(inst, claude_argv(inst, None, max_budget_usd, resume), resume))
+        return dataclasses.replace(launch, stdin=prompt)
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return claude_outcome(stdout, exit_code)
 
     def unready(self, k) -> Unready | None:
-        return not_installed(self.name)
+        """Claude Code is installed where an instance can run it; on Linux, which has no keychain, SIA's own login is
+        stored too (kernel/claude_login.py): instances log in only with it there."""
+        if missing := not_installed(self.name):
+            return missing
+        if launcher.SYSTEM == "linux" and not claude_login.has_token(k.kernel_dir):
+            return Unready(f"SIA's own {supply.program(self.name).plain} login is not stored yet; on Linux instances "
+                           "log in only with it",
+                           f"Run once in a terminal: sia --home {k.home} {supply.program(self.name).login}")
+        return None
 
     def capped(self, k, run: str) -> Unready | None:
         return None

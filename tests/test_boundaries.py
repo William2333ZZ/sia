@@ -246,7 +246,8 @@ LAYERS = {
     "kernel_approval": (1, ()),  # not in the table: the person's approval of a Kernel change
     "core_review": (1, ()),  # not in the table: the core-review checklist
     # 2: processes, agents, login, gates, Orders, seats
-    "launcher": (2, ("claude_login",)), "agents": (2, ()), "claude_login": (2, ()), "login_check": (2, ()),
+    "launcher": (2, ("claude_login",)), "agents": (2, ("claude_login",)), "claude_login": (2, ()),
+    "login_check": (2, ()),
     "sandbox_run": (2, ("launcher", "agents")), "gates": (2, (PEERS,)),
     "desks": (2, (PEERS,)), "github_channel": (2, (PEERS,)), "decision": (2, (PEERS,)),
     "project_queues": (2, (PEERS,)), "order_drafts": (2, (PEERS,)),

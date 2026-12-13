@@ -57,6 +57,18 @@ class SetupTokenIsCapturedNotShown(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(f.parent.stat().st_mode), 0o700)
 
+    def test_on_linux_it_first_says_how_to_sign_in_from_another_device(self):
+        for system, said in (("linux", True), ("darwin", False)):
+            out = io.BytesIO()
+            r, w = os.pipe()
+            os.close(w)
+            code, text = claude_login.run(self.tmp / system, str(self.fake), dict(os.environ), out, r, system=system)
+            os.close(r)
+            self.assertEqual(code, 0, text)
+            shown = out.getvalue()
+            self.assertEqual(shown.startswith(claude_login.HEADLESS_HINT), said)
+            self.assertNotIn(b"sk-ant", shown)
+
     def test_filter_holds_back_a_token_split_across_reads(self):
         out = io.BytesIO()
         filt = claude_login.Filter(out)

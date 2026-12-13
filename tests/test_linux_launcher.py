@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import launcher
+from kernel import agents, launcher
 from kernel.limits import ConfigError
 from tests.linux_pretend import pretend_linux
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
@@ -86,9 +86,48 @@ class Arguments(Linux):
                            (launcher.KEEPER, "a/review"), (launcher.ORCHESTRATOR, None)):
             binds = self.binds(launcher.sandboxed_argv(self.inst(role), ["true"]))
             site = binds.index(("--ro-bind", str(self.tmp / "a")))
-            writable = [p for kind, p in binds if kind == "--bind"]
-            self.assertEqual(writable, [str(self.tmp / "s")] + ([str(self.tmp / zone)] if zone else []), role)
+            fixed = [str(self.tmp / "s/home"), str(self.tmp / "s/home/.claude")] if role in launcher.TOOLS_BY_ROLE else []
+            writable = [p for kind, p in binds if kind == "--bind"]  # the fixed folders: mount points inside the state
+            self.assertEqual(writable, [str(self.tmp / "s"), *fixed] + ([str(self.tmp / zone)] if zone else []), role)
             self.assertTrue(all(i > site for i, (kind, _) in enumerate(binds) if kind == "--bind"), role)
+
+    def test_a_role_with_fewer_tools_cannot_change_its_settings(self):
+        # macOS denies the writes (build_profile); Linux mounts: the home and its .claude folder become mount points
+        # (no rename, no removal) and each settings file is mounted read-only over itself, after the state.
+        for role in launcher.TOOLS_BY_ROLE:
+            inst = self.inst(role)
+            launcher.prepare_state(inst)
+            argv = launcher.sandboxed_argv(inst, ["true"])
+            binds = self.binds(argv)
+            home = inst.home
+            want = [("--bind", str(home)), ("--bind", str(home / ".claude")),
+                    *(("--ro-bind", str(home / rel)) for rel in launcher.SETTINGS_FILES)]
+            at = binds.index(want[0])
+            self.assertEqual(binds[at:at + len(want)], want, role)
+            self.assertGreater(at, binds.index(("--bind", str(self.tmp / "s"))))
+            for rel in launcher.SETTINGS_FILES:
+                self.assertEqual((home / rel).read_text(), "{}\n")
+        self.assertNotIn(("--bind", str(self.inst().home)), self.binds(launcher.sandboxed_argv(self.inst(), ["true"])))
+
+    def test_an_agent_program_outside_the_system_folders_is_bound_alone_and_only_where_it_runs(self):
+        native = self.tmp / "versions" / "2.1.0"
+        native.parent.mkdir()
+        native.write_bytes(b"\x7fELF" + b"\0" * 60)
+        native.chmod(0o755)
+        with mock.patch.object(launcher, "_tools", {"claude-code": str(native)}):
+            runs = self.binds(launcher.sandboxed_argv(self.inst(), [str(native), "-p"]))
+            other = self.binds(launcher.sandboxed_argv(self.inst(), ["true"]))
+            self.assertEqual(agents.not_installed("claude-code"), None)
+        self.assertIn(("--ro-bind", str(native)), runs)
+        self.assertNotIn(("--ro-bind", str(native.parent)), runs)
+        self.assertNotIn(("--ro-bind", str(native)), other)
+
+    def test_a_script_outside_the_system_folders_is_refused_not_bound(self):
+        script = self.tmp / "claude"
+        script.write_text("#!/usr/bin/env node\n")
+        script.chmod(0o755)
+        with mock.patch.object(launcher, "_tools", {"claude-code": str(script)}):
+            self.assertIn("sandbox cannot read", agents.not_installed("claude-code").why)
 
     def test_no_home_no_kernel_store_no_runtime_directories(self):
         binds = [p for _, p in self.binds(launcher.sandboxed_argv(self.inst(), ["true"]))]
@@ -123,6 +162,116 @@ class Arguments(Linux):
         self.assertFalse([k for k in env if "PROXY" in k.upper() or k.startswith(("GH_", "CLAUDE"))])
         self.assertNotIn("homebrew", env["PATH"])
         self.assertEqual(env["PATH"].split(":")[:2], [str(self.tmp / "s" / "bin"), str(self.tmp / "node" / "bin")])
+
+
+class ClaudeCodeOnLinux(Linux):
+    """ADR-0039: Claude Code on Linux, behind an opt-in. Its prompt goes on stdin, its way out is the egress relay,
+    its login is SIA's own token in a pipe. Nothing here runs the real program or reads a real login."""
+
+    def setUp(self):
+        super().setUp()
+        self.native = self.tmp / "versions" / "2.1.0"
+        self.native.parent.mkdir()
+        self.native.write_bytes(b"\x7fELF" + b"\0" * 60)
+        self.native.chmod(0o755)
+        for name, value in (("_tools", {"claude-code": str(self.native)}), ("verify_plugin_copies", lambda: None)):
+            p = mock.patch.object(launcher, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.ptrace = self.tmp / "ptrace_scope"
+        self.ptrace.write_text("1\n")
+        p = mock.patch.object(launcher, "PTRACE_RULE", str(self.ptrace))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_prompt_goes_on_stdin_and_the_program_behind_the_egress_boot(self):
+        prompt = "x" * 200_000  # more than one Linux argument holds (128 KiB)
+        launch = agents.ClaudeCodeAdapter().launch(self.inst(), prompt, agents.Decimal("1.5"))
+        self.assertEqual(launch.stdin, prompt)
+        self.assertTrue(launch.egress)
+        self.assertEqual(launch.secret, agents.CLAUDE_TOKEN)
+        argv = list(launch.argv)
+        self.assertEqual(argv[:6], [sys.executable, "-I", "-c", agents.EGRESS_BOOT,
+                                    str(self.tmp / "s" / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT)])
+        self.assertEqual(argv[6:8], [str(self.native), "-p"])
+        self.assertEqual(argv[8], "--output-format")
+        self.assertLess(max(len(a.encode()) for a in argv), 128 * 1024)
+        self.assertNotIn(prompt, argv)
+        whole = launcher.sandboxed_argv(self.inst(), argv, launch=launch)
+        self.assertIn(("--ro-bind", str(self.native)), self.binds(whole))
+
+    def test_on_macos_nothing_changes(self):
+        with mock.patch.object(launcher, "SYSTEM", "darwin"):
+            launch = agents.ClaudeCodeAdapter().launch(self.inst(), "the prompt", agents.Decimal("1.5"))
+        self.assertEqual((launch.stdin, launch.egress), (None, False))
+        self.assertEqual(list(launch.argv[:3]), [str(self.native), "-p", "the prompt"])
+
+    def test_its_environment_has_the_boots_port_and_no_login(self):
+        launch = agents.ClaudeCodeAdapter().launch(self.inst(), "p", agents.Decimal("1"))
+        env = launcher.build_env(self.inst(), launch)
+        self.assertEqual(env["HTTPS_PROXY"], f"http://127.0.0.1:{launcher.EGRESS_PORT}")
+        self.assertEqual((env["DISABLE_AUTOUPDATER"], env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]), ("1", "1"))
+        self.assertEqual(env["CLAUDE_CODE_TMPDIR"], str(self.tmp / "s" / "tmp"))
+        self.assertFalse([k for k in env if "TOKEN" in k or "API_KEY" in k or k.startswith("GH_")])
+
+    def test_program_env_is_a_macos_setting(self):
+        with mock.patch.object(launcher, "_program_env", {"claude-code": {"https_proxy": "http://127.0.0.1:7801"}}):
+            env = launcher.build_env(self.inst(), agents.ClaudeCodeAdapter().launch(self.inst(), "p", agents.Decimal(1)))
+        self.assertEqual([k for k in env if "proxy" in k.lower()], ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"])
+        self.assertNotIn("7801", " ".join(env.values()))
+
+    def test_the_token_goes_in_a_pipe_only(self):
+        from kernel import claude_login
+        kernel = self.tmp / "kernel"
+        claude_login.save_token(kernel, b"sk-ant-oat01-" + b"t" * 40)
+        launch = agents.ClaudeCodeAdapter().launch(self.inst(), "p", agents.Decimal("1"))
+        env = launcher.build_env(self.inst(), launch)
+        handed, fds = launcher.handed_over(self.inst(), launch, kernel)
+        try:
+            self.assertEqual(list(handed), ["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"])
+            self.assertEqual(os.read(fds[0], 100), b"sk-ant-oat01-" + b"t" * 40)
+        finally:
+            for fd in fds:
+                os.close(fd)
+        self.assertNotIn("sk-ant", " ".join([*env.values(), *launch.argv, launch.stdin]))
+        f = claude_login.token_file(kernel)
+        self.assertEqual((oct(f.stat().st_mode & 0o777), oct(f.parent.stat().st_mode & 0o777)), ("0o600", "0o700"))
+
+    def test_it_is_refused_unless_opted_in(self):
+        said = launcher.linux_problem({"claude-code"}, None)
+        self.assertIn("Claude Code on Linux is experimental", said)
+        self.assertIn('"linux": {"experimental": ["claude-code"]}', said)
+        self.assertEqual(launcher.linux_problem({"claude-code"}, {"experimental": ["claude-code"]}), "")
+        self.assertEqual(launcher.linux_problem({"fake", "opencode"}, None), "")
+        self.assertIn("Codex does not run on Linux", launcher.linux_problem({"codex"}, {"experimental": ["claude-code"]}))
+
+    def test_a_wrong_opt_in_is_refused(self):
+        for value in ({"experimental": "claude-code"}, {"experimental": ["codex"]}, {"experimental": ["opencode"]},
+                      {"claude-code": "experimental"}, ["claude-code"], {"experimental": ["claude-code"], "x": 1}):
+            with self.subTest(value), self.assertRaises(ConfigError):
+                launcher.checked_linux(value)
+
+    def test_it_needs_a_linux_that_keeps_commands_out_of_its_memory(self):
+        for text, ok in (("0\n", False), ("1\n", True), ("2\n", True), ("3\n", True), ("x", False), (None, False)):
+            with self.subTest(text):
+                if text is None:
+                    self.ptrace.unlink(missing_ok=True)
+                else:
+                    self.ptrace.write_text(text)
+                said = launcher.linux_problem({"claude-code"}, {"experimental": ["claude-code"]})
+                self.assertEqual(said == "", ok, said)
+                if not ok:
+                    self.assertIn("ptrace_scope = 1", said)
+
+    def test_without_sias_own_login_it_says_how_to_store_one(self):
+        from types import SimpleNamespace
+        from kernel import claude_login
+        k = SimpleNamespace(kernel_dir=self.tmp / "kernel", home=self.tmp)
+        unready = agents.ClaudeCodeAdapter().unready(k)
+        self.assertIn("login is not stored", unready.why)
+        self.assertIn(f"sia --home {self.tmp} claude-login", unready.fix)
+        claude_login.save_token(k.kernel_dir, b"sk-ant-oat01-" + b"t" * 40)
+        self.assertIsNone(agents.ClaudeCodeAdapter().unready(k))
 
 
 class SandboxProbe(Linux):
@@ -225,6 +374,18 @@ class AWholeRun(VersionTestCase):
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn(said, r.stdout)
             self.assertNotIn("Traceback", r.stderr)
+
+    def test_claude_code_opted_in_still_needs_sias_own_login_before_anything_starts(self):
+        native = self.fakes / "claude-native"
+        native.write_bytes(b"\x7fELF" + b"\0" * 60)
+        native.chmod(0o755)
+        self.home.write_config(agent={"adapter": "claude-code"}, linux={"experimental": ["claude-code"]},
+                               tools={"claude-code": str(native)}, network={"proxy": None})
+        r = self.home.sia("run", "x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("claude-login", r.stdout)
+        self.assertNotIn("experimental", r.stdout)
+        self.assertNotIn("Traceback", r.stderr)
 
     def test_no_bwrap_no_run(self):
         (self.fakes / "bwrap").unlink()

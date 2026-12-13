@@ -186,7 +186,23 @@ def _programs(k, raw: dict | None) -> list[Check]:
         if installed.ok and (unready := agents.not_installed(name)):  # found, but not in a form the sandbox runs
             installed = Check(False, unready.why, unready.fix)
         out.append(installed)
-    return [Check(all(c.ok for c in out), ""), *out]
+    if launcher.SYSTEM == "linux":
+        out += _on_linux(_real_programs(k, raw), (raw or {}).get("linux"))
+    return [Check(all(c.ok is not False for c in out), ""), *out]
+
+
+def _on_linux(names: list[str], opted) -> list[Check]:
+    """Linux: a program that does not run there, or is experimental without the opt-in, fails (launcher.linux_problem);
+    one experimental there and opted in is a note that it is unproven (ADR-0039)."""
+    try:
+        why = launcher.linux_problem(names, opted)
+    except limits.ConfigError as e:
+        why = str(e)
+    if why:
+        return [Check(False, why.removeprefix("SIA did not start: "))]
+    trying = [supply.program(p).plain for p in names if supply.program(p).linux == supply.EXPERIMENTAL]
+    return [Check(None, f"{', '.join(trying)} on Linux is experimental: built for it but not yet proven on a real "
+                        "Linux machine (ADR-0039); a failure there is worth reporting")] if trying else []
 
 
 def _logins(k, raw: dict) -> list[Check]:

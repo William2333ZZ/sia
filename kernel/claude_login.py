@@ -25,6 +25,9 @@ ANSI_RE = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][A-Za-
 # 出现其中任一句，就不再往屏幕上转发（令牌紧跟在后面）。
 STOP_AT = (b"Long-lived authentication token created", b"Your OAuth token", b"sk-ant-")
 SAVED_NOTE = "（令牌没有显示：内核已把它直接存进内核存储，只有你本人可读。）"
+# Linux is often a machine without a screen (a server, reached over SSH): the sign-in then happens on another device.
+HEADLESS_HINT = (b"No browser here? Open the address below on any device, sign in there, and paste the code it shows "
+                 b"back into this terminal.\r\n")
 
 
 def token_file(kernel_dir) -> "os.PathLike":
@@ -98,9 +101,11 @@ class Filter:
         return m.group(0) if m else None
 
 
-def run(kernel_dir, binary, env: dict | None = None, out=None, stdin_fd: int | None = None) -> tuple[int, str]:
+def run(kernel_dir, binary, env: dict | None = None, out=None, stdin_fd: int | None = None,
+        system: str = sys.platform) -> tuple[int, str]:
     """在伪终端里运行 `<binary> setup-token`，取出令牌存进内核存储。返回（退出状态，大白话）。
-    binary: the file, or what launcher.find found (a missing program is "not installed", and nothing runs)."""
+    binary: the file, or what launcher.find found (a missing program is "not installed", and nothing runs).
+    On Linux it first says how to sign in from another device (HEADLESS_HINT)."""
     if not isinstance(binary, str):
         if not binary.path:
             how = supply.program(binary.name).install
@@ -114,6 +119,9 @@ def run(kernel_dir, binary, env: dict | None = None, out=None, stdin_fd: int | N
     import tty
     out = out or sys.stdout.buffer
     stdin_fd = sys.stdin.fileno() if stdin_fd is None else stdin_fd
+    if system == "linux":
+        out.write(HEADLESS_HINT)
+        out.flush()
     pid, master = pty.fork()
     if pid == 0:  # 子进程：在伪终端里运行 setup-token
         try:
