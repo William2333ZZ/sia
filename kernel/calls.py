@@ -94,8 +94,9 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
         ending, result = call(k, a, adapter, inst, prompt, budget, cfg, time_left, resume["session"] if resume else None)
     except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动、模型转发起不来：不启动，按报错收尾
         return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
-    if launcher.adopt_codex_login(inst):  # Codex 刷新了登录、写成了自己的新文件：存回专用登录
-        k.record.event("codex_login_refreshed", a["id"], role=role)
+    if adopted := launcher.adopt_codex_login(inst):  # Codex 刷新了登录、写成了自己的新文件：存回专用登录
+        refused = {} if adopted == launcher.ADOPTED else {"why": adopted}  # or why nothing was moved
+        k.record.event("codex_login_" + ("refused" if refused else "refreshed"), a["id"], role=role, **refused)
     return ending, result, time.monotonic() - started, inst.state_dir
 
 
