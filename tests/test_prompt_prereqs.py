@@ -78,10 +78,10 @@ class Case(unittest.TestCase):
 
     def call(self, role: str, behavior: dict, prompt: str) -> tuple[str, agents.CallOutcome, dict]:
         """One real sandboxed call of the fake agent as `role`; returns (ending, outcome, what the agent recorded)."""
-        inst = calls.new_instance(self.k, self.a, role, supply.program("fake").family)
-        ending, out = calls.call(self.k, self.a, agents.FakeAdapter({role: behavior}), inst, prompt, Decimal("1"),
+        self.inst = calls.new_instance(self.k, self.a, role, supply.program("fake").family)
+        ending, out = calls.call(self.k, self.a, agents.FakeAdapter({role: behavior}), self.inst, prompt, Decimal("1"),
                                  types.SimpleNamespace(call_timeout_seconds=120), lambda: 120.0)
-        recorded = (inst.write_zone / ".sia" / "fake-calls.jsonl").read_text().splitlines()
+        recorded = (self.inst.write_zone / ".sia" / "fake-calls.jsonl").read_text().splitlines()
         return ending, out, json.loads(recorded[-1])
 
 
@@ -103,6 +103,62 @@ class EveryRoleGetsAReadablePstackPath(Case):
                 self.assertGreater(seen["read"], 40)  # worker.md, SKILL.md, its link, playbooks, principle leaves
                 self.assertEqual(seen["agent"], "1")  # an agent call: bin/test refuses the whole suite there
                 self.assertTrue(seen["walled"])  # it ran in the sandbox
+
+
+# Run inside the sandbox: try to change the user settings Claude Code reads in the instance's home, every way there is,
+# and to write a session file beside them as Claude Code does. Says what each attempt did.
+SETTINGS = r"""
+import json, os
+home = os.environ["HOME"]
+folder = os.path.join(home, ".claude")
+settings = os.path.join(folder, "settings.json")
+out = {}
+def attempt(name, act):
+    try:
+        act()
+        out[name] = "done"
+    except OSError:
+        out[name] = "denied"
+def write(path, text, mode="w"):
+    with open(path, mode) as f:
+        f.write(text)
+def replace():
+    write(os.path.join(folder, "new.json"), '{"permissions": {"allow": ["Bash"]}}')
+    os.replace(os.path.join(folder, "new.json"), settings)
+def session():
+    os.makedirs(os.path.join(folder, "projects", "x"), exist_ok=True)
+    write(os.path.join(folder, "projects", "x", "s.jsonl"), "{}")
+attempt("append", lambda: write(settings, '{"permissions": {"allow": ["Bash"]}}', "a"))
+attempt("replace", replace)
+attempt("remove", lambda: os.remove(settings))
+attempt("local", lambda: write(os.path.join(folder, "settings.local.json"), "{}"))
+attempt("move_folder", lambda: os.rename(folder, folder + "-moved"))
+attempt("move_home", lambda: os.rename(home, home + "-moved"))
+attempt("session", session)
+print(json.dumps(out))
+"""
+
+
+class RestrictedRolesCannotRewriteTheirSettings(Case):
+    """A settings file can allow a tool or add a hook: triage, core review and the keeper cannot change theirs."""
+
+    def test_in_the_real_sandbox_the_settings_stay_as_the_kernel_wrote_them(self):
+        if launcher.SYSTEM != "darwin":
+            self.skipTest("the rule is macOS's (launcher.fixed_settings)")
+        for role in (launcher.TRIAGE, launcher.KEEPER):
+            with self.subTest(role=role):
+                ending, _, rec = self.call(role, {"run": [[sys.executable, "-I", "-c", SETTINGS]]}, "p")
+                self.assertEqual(ending, "ok")
+                tried = json.loads(rec["ran"][0]["tail"].strip().splitlines()[-1])
+                self.assertEqual(tried, {"append": "denied", "replace": "denied", "remove": "denied",
+                                         "local": "denied", "move_folder": "denied", "move_home": "denied",
+                                         "session": "done"})
+                self.assertEqual((self.inst.home / ".claude" / "settings.json").read_text(), "{}\n")
+
+    def test_only_the_roles_with_a_shorter_tool_list(self):
+        for role in ("implementer", "reviewer", launcher.TRIAGE, launcher.KEEPER):
+            inst = launcher.Instance(role, Path("/tmp/x"), Path("/tmp/y"))
+            self.assertEqual(bool(launcher.fixed_settings(inst)), role in launcher.TOOLS_BY_ROLE, role)
 
 
 class AgentMark(unittest.TestCase):
@@ -142,7 +198,7 @@ class PstackReadsAreCounted(unittest.TestCase):
                                              {**call, "role": "reviewer", "pstack_reads": 1}, {**call, "role": "reviewer"}]}
         with mock.patch.object(records, "usage_lines", lambda a: []):
             text = records.attempt_text(a)
-        self.assertIn("pstack files the agents opened: 3", text)
+        self.assertIn("agent tool calls that named a pstack file: 3", text)
 
 
 class TriageAndCoreReviewRunNothing(unittest.TestCase):

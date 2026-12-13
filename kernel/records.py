@@ -198,7 +198,7 @@ def attempt_text(a: dict) -> str:
         lines += usage_lines(a)
         counted = [c["pstack_reads"] for c in a["calls"] if isinstance(c.get("pstack_reads"), int)]
         if counted:  # calls of programs whose tool calls the Kernel reads (agents.claude_tool_calls_under)
-            lines.append(f"- pstack files the agents opened: {sum(counted)}")
+            lines.append(f"- agent tool calls that named a pstack file: {sum(counted)}")
         lines.append(f"- 智能体一共被调用 {len(a['calls'])} 次：")
         by_program = program_usage(a)
         for i, c in enumerate(a["calls"], 1):

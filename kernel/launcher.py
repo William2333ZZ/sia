@@ -67,6 +67,10 @@ ALLOWED_TOOLS = "Bash Read Edit Write Glob Grep Skill Agent"
 # answer: no Bash, no sub-agents, no skills (a skill can grant tools), so neither can run the material's code. In the
 # live home's 81 triage calls before this, Bash only ever printed the four material files (Read does that).
 TOOLS_BY_ROLE = {KEEPER: "Read Write Glob Grep", TRIAGE: "Read Write Edit Glob Grep"}
+# Claude Code also reads the user settings in the instance's home, and a settings file can allow a tool or add a hook
+# that runs a command. So for these roles the sandbox keeps them as the Kernel wrote them: the files, and the folders
+# they sit in, cannot be written, moved or replaced (fixed_settings). No live instance ever wrote one (8,248 homes).
+SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
 
 # 实例加载的插件（用户本人要求两个实例都装 mattpocock-skills）。内核自己持有一份固定版本的副本
 # （kernel/vendor/mattpocock-skills，取自插件 1.3.2 的 .claude-plugin/、skills/ 与 MIT 许可证
@@ -535,6 +539,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         set(ancestors(inst.attempt_dir) + ancestors(inst.state_dir) + ancestors(HOME)
             + (ancestors(inst.login_dir) if _login(launch) else []))
     )
+    fixed = fixed_settings(inst)
     lines = [
         "(version 1)",
         "(allow default)",
@@ -546,6 +551,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         # ---- 写
         "(deny file-write*)",
         f"(allow file-write* (subpath {q(str(inst.write_zone))}) (subpath {q(str(inst.state_dir))}))",
+        *([f"(deny file-write* {' '.join(f'(literal {q(str(p))})' for p in fixed)})"] if fixed else []),
         # 写放行几个设备文件：命令把输出丢进 /dev/null、读写终端、经 /dev/fd 传管道都要用；
         # 它们不是存储，写进去的东西不留存。
         '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty")'
@@ -574,6 +580,15 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         *_launch_rules(inst, launch),
     ]
     return "\n".join(lines) + "\n"
+
+
+def fixed_settings(inst: Instance) -> list[Path]:
+    """What an instance of a role with a shorter tool list (TOOLS_BY_ROLE) may not write: its home, the home's .claude
+    folder and the settings files (SETTINGS_FILES). The home and the folder only as themselves (not moved away), not
+    what is in them: Claude Code writes its session there. macOS only for now: on Linux the files stay writable."""
+    if inst.role not in TOOLS_BY_ROLE:
+        return []
+    return [inst.home, inst.home / ".claude", *(inst.home / rel for rel in SETTINGS_FILES)]
 
 
 def _launch_rules(inst: Instance, launch: Launch) -> list[str]:

@@ -73,7 +73,7 @@ class CallOutcome:
     # What the program itself reported as the error (Claude Code's error result, a Codex or OpenCode error event),
     # never the agent's own words: the only text a stop is read from.
     error: str = ""
-    # How many of the agent's tool calls opened a file of the pstack copy (claude_outcome counts them); None when the
+    # How many of the agent's tool calls named a file of the pstack copy (claude_tool_calls_under); None when the
     # program's output does not show its tool calls.
     pstack_reads: int | None = None
 
@@ -314,7 +314,9 @@ def claude_outcome(stdout: str, exit_code: int) -> CallOutcome:
 
 def claude_tool_calls_under(stdout: str, root: Path) -> int:
     """How many tool calls in Claude Code's stream name a path under root, in any argument (Read's file_path, a Bash
-    command, a Grep or Glob path). Only the main agent's: a sub-agent's tool calls are not in the stream."""
+    command, a Grep or Glob path). Every assistant tool call in the stream counts: a sub-agent's too, when the stream
+    carries it (parent_tool_use_id). An indicator, not a proof: an agent can name the path without reading the file,
+    or read it by a path that does not name the copy (after a cd, through a link)."""
     n = 0
     for line in stdout.splitlines():
         if '"tool_use"' not in line:
