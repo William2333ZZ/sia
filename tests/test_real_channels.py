@@ -69,7 +69,7 @@ class DecisionMakerOnTheCommandLine(Case):
         n = self.home.file_and_approve()
         out = self.sia("serve", expect=3)
         paused_wall = time.monotonic()
-        self.assertIn("等决定方", out)
+        self.assertIn("waiting for the decision maker", out)
         self.assertIn("sia inbox", out)
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "waiting")

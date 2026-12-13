@@ -250,7 +250,7 @@ class GitHubWritesCatchUp(Case):
         self.home.gh.fail_next("close", 2)  # two blips: a retry gets through
         self.serve()
         self.assertEqual(self.home.gh.get_issue(one)["state"], "closed")
-        self.assertEqual(len([c for c in self.home.gh.get_issue(one)["comments"] if "SIA 完成了这一项" in c]), 1)
+        self.assertEqual(len([c for c in self.home.gh.get_issue(one)["comments"] if "SIA finished this Order" in c]), 1)
         # It never closes: it goes on the to-do list, visible in status; once GitHub is fine, the dispatcher closes it at its next round.
         two = self.home.file_and_approve(title="second", body="Acceptance: the second.")
         self.home.gh.fail_next("close", -1)

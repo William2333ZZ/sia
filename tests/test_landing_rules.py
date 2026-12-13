@@ -89,7 +89,7 @@ class FollowUpsWaitForTheirSource(Case):
         self.assertNotIn(2, by_item)
         self.assertFalse(desks.Items(k.kernel_dir).get(2)["approved"])
         withdrawn = self.home.events("approval_withdrawn")
-        self.assertIn("它依赖的那一版没有换上", withdrawn[0]["why"])
+        self.assertIn("the version it depends on was not swapped in", withdrawn[0]["why"])
 
 
 class FollowUpsApprovedByAccept(Case):

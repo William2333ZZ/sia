@@ -108,7 +108,7 @@ class IndependentItems(Case):
                        parallel=4)  # the live SIA is set to 4 slots
         self.approve(4)
         r = self.serve()
-        self.assertIn("Done this round: #1、#2、#3、#4", r.stdout)
+        self.assertIn("Done this round: #1, #2, #3, #4", r.stdout)
 
         ids = [a["id"] for a in self.home.attempts()]
         self.assertEqual(len(ids), 4)
@@ -291,7 +291,7 @@ class MergedChecksFail(Case):
         self.assertEqual(len(mine), 1)
         self.assertEqual(sorted(p["state"] for p in prs), ["merged", "merged"])
         comments = "\n".join(mine[0]["comments"])
-        for words in ("把关方的结论：通过", "交回动手方重做（第 1 次）", "候选版本更新了", "防砖化检查：通过"):
+        for words in ("The reviewer's verdict: pass", "交回动手方重做（第 1 次）", "The candidate was updated", "防砖化检查：通过"):
             self.assertIn(words, comments)
         self.assertIn(f"#{by_item[2]['item']['number']}", mine[0]["body"])
 
@@ -306,10 +306,10 @@ class WaitingDoesNotBlockOthers(Case):
         self.approve(2)
         proc = self.home.background("serve", "--until-idle")
         self.addCleanup(proc.kill)
-        self.home.wait_for(lambda: "第 1 项" in self.home.sia("inbox").stdout)
+        self.home.wait_for(lambda: "[Item 1]" in self.home.sia("inbox").stdout)
         inbox = self.home.sia("inbox").stdout
         asker = next(a for a in self.home.attempts() if a["item"]["number"] == 1)
-        self.assertIn(f"尝试 {asker['id']}", inbox)
+        self.assertIn(f"Run {asker['id']}", inbox)
         other = next(a for a in self.home.attempts() if a["item"]["number"] == 2)
         self.assertEqual(other["status"], "running")  # one waits, the other goes on
         r = self.home.sia("answer", "1", "No need")
