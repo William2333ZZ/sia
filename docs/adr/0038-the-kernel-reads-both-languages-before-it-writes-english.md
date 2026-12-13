@@ -50,8 +50,10 @@ The worst cases fail open when one side changes alone:
 4. **Agents' answers are read in both languages.** English words ignore case; Chinese stays exact. The prompts
    that teach them belong to the prompt cut and must use the English words below.
 5. **The Order screen only gets stricter.** English twins of every warning word, and each verb list paired with
-   each object list across the languages ("raise 上限", "把 timeout 调长"). Triage's `IMITATES` catches multi-word
-   labels in both languages. No negation, exemption template or BASELINE word changed (ADR-0034).
+   each object list across the languages ("raise 上限", "把 timeout 调长"). Triage's `IMITATES` adds the labels the
+   Kernel's, the decision maker's, triage's and the keeper's voices write, in both languages, at a line start and
+   closed by a colon; a line that only names the Kernel is left alone. Triage's English words do not match inside
+   identifiers. No negation, exemption template or BASELINE word changed (ADR-0034).
 6. **A ratchet.** `tests/test_language.py` caps the lines with Chinese per Kernel file. It runs on every Kernel
    candidate, so a Kernel Line Run cannot add Chinese. Slices lower the caps by hand.
 
@@ -144,7 +146,7 @@ These are binding for the prompt cut and the later slices. Parsers accept both f
 | C13 | clause bounds | unchanged | - | - |
 | C14 | Traditional map | unchanged in the screen | - | - |
 | C15 | triage words | added English and Traditional, bounds that work next to Chinese | - | - |
-| C16 | `IMITATES` | added multi-word labels, both languages | - | - |
+| C16 | `IMITATES` | added the voices' labels, both languages, line start and colon | - | - |
 | C17 | `fold`, `BLANKS` | unchanged | - | - |
 | C18 | Kernel source words | added English and Traditional | - | - |
 | C19 | strip set | unchanged | - | - |

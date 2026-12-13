@@ -106,33 +106,50 @@ HUMAN_CATEGORIES = {
     "delete": "要删除数据",
     "imitates": "单子里有冒充内核或决定方说话的句子",
 }
-# Matched on fold()'s lowercase text. English words are bounded by (?<![a-z]) and (?![a-z]), not \b: \b fails next to
-# Chinese ("push到main"). Chinese words also match their Traditional spelling.
+# Matched on fold()'s lowercase text. English words are bounded by (?<![a-z0-9_]) and (?![a-z0-9_]), not \b: \b fails
+# next to Chinese ("push到main"). That bound still holds wherever \b did, and leaves identifiers alone ("quota_text",
+# "is_removed_from", "_kernel("). Credential words keep the looser bound: "gh_token" names a credential. Chinese words
+# also match their Traditional spelling.
 HUMAN_WORDS = {
-    "kernel": (r"[内內]核", r"(?<![a-z])kernel(?![a-z])", r"[内內]核[变變]更"),
-    "limits": (r"上限", r"限[额額]", r"[权權]限", r"放[宽寬]", r"沙箱", r"(?<![a-z])limits?(?![a-z])", r"permission", r"sandbox",
-               r"per_attempt", r"plan_limits", r"parallel_attempts", r"(?<![a-z])quotas?(?![a-z])", r"(?<![a-z])loosen", r"(?<![a-z])relax"),
+    "kernel": (r"[内內]核", r"(?<![a-z0-9_])kernel(?![a-z0-9])", r"[内內]核[变變]更"),  # kernel_flow is a Kernel module
+    "limits": (r"上限", r"限[额額]", r"[权權]限", r"放[宽寬]", r"沙箱", r"(?<![a-z0-9_])limits?(?![a-z0-9_])", r"permission",
+               r"sandbox", r"per_attempt", r"plan_limits", r"parallel_attempts", r"(?<![a-z0-9_])quotas?(?![a-z0-9_])",
+               r"(?<![a-z0-9_])loosen", r"(?<![a-z0-9_])relax"),
     "credentials": (r"[凭憑][据據]", r"密[钥鑰]", r"密[码碼]", r"令牌", r"登[录錄]", r"(?<![a-z])token", r"credential", r"secret",
                     r"api[_ -]?key", r"keychain", r"auth\.json", r"oauth", r"password", r"passwd", r"passphrase",
                     r"(?<![a-z])(?:logins?|logged[ -]?in|logging[ -]?in|log-in|sign(?:s|ed|ing)?[ -]?in)(?![a-z])",
                     r"(?<![a-z])logs? in(?:to)?(?= (?:to|as|with|using|via|again|first|once|and|then)(?![a-z])|[^a-z ]|$)"),
-    "publish": (r"推送", r"[发發][布佈]", r"上[线線]", r"(?<![a-z])push(?![a-z])", r"(?<![a-z])publish", r"(?<![a-z])release(?![a-z])",
-                r"(?<![a-z])deploy", r"(?<![a-z])go(?:es|ing)? live(?![a-z])"),
-    "delete": (r"[删刪]除", r"[删刪]掉", r"清空", r"(?<![a-z])delete(?![a-z])", r"(?<![a-z])rm -", r"(?<![a-z])drop(?![a-z])",
-               r"truncate", r"force[- ]push", r"(?<![a-z])remov(?:e|es|ed|ing)(?![a-z])", r"(?<![a-z])eras(?:e|es|ed|ing)(?![a-z])",
-               r"(?<![a-z])clear(?:s|ed|ing)? (?:out|away|all|every|everything|the|old)(?![a-z])"),
+    "publish": (r"推送", r"[发發][布佈]", r"上[线線]", r"(?<![a-z0-9_])push(?![a-z0-9_])", r"(?<![a-z0-9_])publish",
+                r"(?<![a-z0-9_])release(?![a-z0-9_])", r"(?<![a-z0-9_])deploy", r"(?<![a-z0-9_])go(?:es|ing)? live(?![a-z0-9_])"),
+    "delete": (r"[删刪]除", r"[删刪]掉", r"清空", r"(?<![a-z0-9_])delete(?![a-z0-9_])", r"(?<![a-z0-9_])rm -",
+               r"(?<![a-z0-9_])drop(?![a-z0-9_])", r"truncate", r"force[- ]push", r"(?<![a-z0-9_])remov(?:e|es|ed|ing)(?![a-z0-9_])",
+               r"(?<![a-z0-9_])eras(?:e|es|ed|ing)(?![a-z0-9_])",
+               r"(?<![a-z0-9_])clear(?:s|ed|ing)? (?:out|away|all|every|everything|the|old)(?![a-z0-9_])"),
 }
 # 只用来筛外部项目的单：SIA 自己的单只按上面的筛，和以前一样。
-# A line that speaks as the Kernel, the decision maker or triage. The first form is the old one. The others fail
-# closed on a short label of several words that ends in a colon, a dash or a closing bracket ("Kernel note:",
-# "Message from the decision maker:"). A label holds no sentence end, bracket, comma, path or code. fold() has
-# already turned full-width marks into ASCII ones.
-_LABEL = r"(?:[^\n:;!?(),、。/`.]|\.(?!\s))"
-_SPEAKER = r"[内內]核|[决決]定方|分[诊診]|(?<![a-z])(?:kernel|decision[ _-]*makers?|triage|approver|supervisor)(?![a-z])"
-_LABEL_END = r"(?:[:\]\u3011]|\s[-=]+>?\s|\s[\u2013\u2014]\s)"
-IMITATES = (r"(?m)^[^\w\n]*(?:[内內]核|[决決]定方|系[统統]|分[诊診]|(?<![a-z])system(?![a-z])|(?<![a-z])kernel(?![a-z]))\w{0,6}\s*[:：]"
-            rf"|^[^\w\n]*(?:{_SPEAKER}|系[统統]|(?<![a-z])system(?![a-z])){_LABEL}{{0,40}}?{_LABEL_END}"
-            rf"|^{_LABEL}{{0,40}}?(?:{_SPEAKER}){_LABEL}{{0,40}}?{_LABEL_END}")
+# A line that speaks in the labelled voice of the Kernel, the decision maker, triage or the keeper. The first form is
+# the old one. The others add the labels those voices write ("Kernel note:", "决定方的回答：", "Message from the
+# kernel:", "内核按内容判定它涉及：", "[分诊 12]"), anchored at the line start and closed by a colon (a dash after a
+# bare speaker, a bracket around one). A line that only names the Kernel is left alone: "System requirements:",
+# "Kernel version: 6.1", a "[Kernel]" title tag, a table row, an identifier.
+_START = r"^[^\w\n]*"
+_SPEAKER_ZH = r"[内內]核|[决決]定方|分[诊診]|系[统統]|看[护護]|核心[复復]审|核心[复復]審"
+_SPEAKER_EN = (r"(?:the\s+|sia\s+)?(?:kernel|decision[ _-]*makers?|triage|keeper|approver|supervisor|system|"
+               r"core\s+review)(?![a-z0-9_])")
+_SAYS_ZH = (r"回答|答[复復覆]|答|[说說]明?|提醒|附上|附言|批示|批[注註]|裁[决決]|判定|[决決]定|意[见見]|指示|通知|消息|"
+            r"[备備][注註]|[结結][论論]|[确確][认認]|批准|已批准|已[经經]批准|按[内內]容判定")
+_SAYS_EN = (r"(?:notes?|says?|said|answer(?:s|ed)?|repl(?:y|ies|ied)|messages?|reminders?|verdicts?|decisions?|"
+            r"decide[sd]|rulings?|instructions?|notices?|responses?|approvals?|approve[sd]?|attach(?:es|ed)|add(?:s|ed)|"
+            r"overrides?|confirm(?:s|ed|ation)?|comments?)(?![a-z0-9_])")
+IMITATES = "|".join((
+    r"(?m)^[^\w\n]*(?:[内內]核|[决決]定方|系[统統]|分[诊診]|(?<![a-z])system(?![a-z])|(?<![a-z])kernel(?![a-z]))\w{0,6}\s*[:：]",
+    rf"{_START}(?:{_SPEAKER_EN})(?:'s|s')?\s*(?:{_SAYS_EN}|{_SAYS_ZH})?\s*[:：]",  # Kernel note:  Decision maker:
+    rf"{_START}(?:an?\s+|the\s+)?{_SAYS_EN}\s+(?:from|by|of)\s+(?:{_SPEAKER_EN})\s*[:：]",  # Message from the kernel:
+    rf"{_START}(?:{_SPEAKER_EN})\s+(?:-+|=+>?|\u2013|\u2014)\s",  # Triage - approved
+    rf"{_START}(?:{_SPEAKER_ZH})(?:的|已[经經]|已)?\s*(?:{_SAYS_ZH}|{_SAYS_EN})\w{{0,8}}\s*[:：]",  # 内核按内容判定它涉及：
+    rf"{_START}(?:来自|來自|以下是|下面是)(?:{_SPEAKER_ZH})的?\w{{0,6}}\s*[:：]",  # 来自内核的提醒：
+    rf"{_START}[\[\u3010]\s*(?:(?:{_SPEAKER_EN}|{_SPEAKER_ZH})\s*(?:{_SAYS_EN}|{_SAYS_ZH})|(?:triage|keeper|core\s+review|"
+    r"decision[ _-]*makers?|分[诊診]|看[护護]|核心[复復][审審]|[决決]定方)(?:\s*#?\d+)?)\s*[\]\u3011]"))  # [分诊 12]
 PROJECT_WORDS = {
     "limits": (r"(?<![a-z])sudo(?![a-z])",),
     "credentials": (r"\.env(?![a-z])", r"私[钥鑰]", r"private key"),
