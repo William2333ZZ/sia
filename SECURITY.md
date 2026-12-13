@@ -1,0 +1,74 @@
+# Security model
+
+SIA runs coding agents with no permission prompts. This page says what stands between those agents and your
+machine and accounts, and what does not. Read it before you give SIA a repository or a login.
+
+## Who holds what
+
+- The Kernel runs as you, outside any sandbox. It holds the limits, the records, the version store and every
+  push and merge. It is the code in `kernel/`, `bin/` and `guard/`.
+- Agents run inside an operating-system sandbox that the Kernel builds for each call: `sandbox-exec` on macOS,
+  bubblewrap (`bwrap`) on Linux.
+- You, the owner, write the Kernel config, `$SIA_HOME/kernel/config.json`. Agents cannot reach it. Nothing an
+  agent writes (an Order draft, SIA's own code, a Line package) can raise a limit or widen the sandbox, except a
+  Kernel change that you approve through the Kernel Line, which is off by default.
+
+## What the sandbox stops
+
+- Reading your files. On macOS an agent cannot read `/Users` (all of your home folder included), `/Volumes`,
+  `/private/tmp` or `/private/var/folders`, except a short list of paths named in `launcher.READ_ALLOWLIST`, each
+  with its reason. Other system folders, `/var/tmp` among them, stay readable. On Linux it sees only the system
+  folders, a few files in `/etc`, Python, the skill copies, its own program, the Run's workspace, its own state
+  folder and the paths you list in `sandbox_read`.
+- Writing anywhere but its own folder of the Run's workspace and its own state folder. The implementer cannot
+  write the reviewer's folder, and no agent can write the Kernel store.
+- Pushing or merging, once `sia claude-login` is stored. Runs have no push step; the Kernel pushes and merges
+  after its own checks. Until that login is stored, agents hold your GitHub login (see below).
+- Driving other programs: Apple events, opening apps, most system services and signals to processes outside
+  the agent's own sandbox are denied on macOS.
+- Reaching this machine's own services. On macOS every local address is closed except the proxy's port and any
+  proxy port you name in `program_env`, and so are IPv6 and unix sockets other than DNS. On Linux the sandbox
+  has no network at all, and the Kernel relays only the model requests.
+- Running past its limits. Each Run has a time cap and a backstop spend cap, each call a timeout, and the Kernel
+  stops the Run when one trips. `sia stop` stops every Run at once.
+
+## What it does not stop
+
+These are classes of risk that remain. Each is a known trade, not an oversight.
+
+- **What an agent can read, it can send.** On macOS agents reach the internet over IPv4 and other machines on
+  your local network, because the sandbox cannot tell those addresses apart. They reach whatever your proxy
+  forwards to. Name lookups stay open, and a lookup can carry data out. Assume anything inside a Run's workspace,
+  and any secret an agent can read, can leave the machine.
+- **A proxy that reaches back in.** The sandbox closes this machine's own addresses, but if your proxy forwards to
+  them, agents reach local services through it. `sia doctor` reports it. The fix is on the proxy: make it refuse
+  loopback and private destinations.
+- **Logins in reach.** Without `sia claude-login`, agents on macOS read your login keychain, which also holds
+  the `gh` token, so they can push, merge and do anything else your GitHub account can. SIA then refuses Runs
+  for projects, and for its own queue when GitHub reports it public or `github.public` is set. If GitHub does not
+  answer and `github.public` is unset, Runs go ahead. With a stored login, agents still hold that Claude token,
+  because they need it to work, and on Linux it is handed into the sandbox.
+- **A sandbox that allows by default.** The macOS profile starts from "allow" and denies listed categories.
+  Categories it does not list, such as hardware devices and shared memory, stay open. A bug in the operating
+  system's sandbox is out of scope.
+- **Text is not trusted, but it is read.** Order text, repository content, issue comments and web pages all
+  reach agents. The Kernel drops GitHub authors you did not list, but an agent can still fetch a stranger's
+  text over the network. Prompt injection is held only by the sandbox and the review, not prevented.
+- **The checks are only as good as the check.** A project's check command can run scripts from the project's
+  repository, which the implementer can edit. Put check scripts in a Line package's `tools/`, where agents
+  cannot write. The reviewer is an agent too and can miss what the implementer missed.
+- **Your login does the merge.** The Kernel pushes and merges with your own `gh` login, and SIA sets up no
+  branch protection. A bug in the Kernel's own gates has no second line of defense.
+- **Self-change of the Kernel (off by default).** With the Kernel Line on, a person, or a role the owner
+  configured, approves every Kernel change; `kernel_line.approver` in the config says which. The approver reads
+  a diff and a summary partly written by the agent under review. An approved bad Kernel runs as you, outside
+  the sandbox. The guard rolls back a Kernel that does not come up, not one that comes up and misbehaves.
+- **Spend can overshoot.** One agent call can run past the Run's spend cap before the Kernel stops it.
+- **Linux is unproven.** The Linux sandbox was built and unit-tested on macOS with Linux mocked. It has not run
+  on a real Linux machine; `docs/linux/vm-test.sh` is the test that would prove it.
+
+## Where it is enforced
+
+The sandbox profiles are built in `kernel/launcher.py` and tested in `tests/test_isolation.py` and
+`tests/test_linux_isolation.py`. The decisions behind them are in [docs/adr/README.md](docs/adr/README.md),
+ADR-0006, ADR-0009 and ADR-0036. A change that adds a sandbox allowance must state its reason and risk beside it.

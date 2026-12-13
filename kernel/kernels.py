@@ -355,7 +355,7 @@ def _switch(k, ref, back, repo, good=False, anyway=False) -> tuple[int, str]:
                      "it is rolled back to the last good copy. If the first few Runs all fail, it only alerts and does not roll back."
                      if guard_state(k) is not None else
                      "The guard is not in place: if the new Kernel goes wrong it is not rolled back by itself; "
-                     "you must watch it yourself (how to install: ADR-0023).")
+                     "you must watch it yourself (how to install it: docs/operator-guide.md, Keep it running).")
         return 0, "\n".join(lines)
     st.update(pending={"target": target, "from": old, "since": time.time()})
     save_state(k, st)

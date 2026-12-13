@@ -1,5 +1,5 @@
 """Measurements on real Claude Code: the facts behind the Kernel's accounting, the budget it passes, and the skill
-buttons (findings in docs/research/claude-code-measurements.md).
+buttons (findings in git show 1fb9759:docs/research/claude-code-measurements.md).
 
 Runs only with SIA_LIVE=1, and every run costs money:
     SIA_LIVE=1 python3 -m unittest tests.test_live_claude -v    # 8 real calls in all, about $0.6

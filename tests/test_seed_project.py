@@ -131,10 +131,10 @@ class OneOwnerPerPath(unittest.TestCase):
         self.assertEqual([f for f in ownership.KERNEL_VISIBLE if not (REPO / f).is_file()], [])
 
     def test_the_decision_record_says_what_is_truth_and_what_is_a_mirror(self):
-        adr = REPO / "docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md"
+        adr = REPO / "docs/adr/README.md"
         self.assertIn(str(adr.relative_to(REPO)), ownership.KERNEL_VISIBLE)
-        text = adr.read_text()
-        for words in ("真相", "GitHub", "发布记录", "kernel/ownership.py", COMMAND):
+        text = adr.read_text().split("\n## ADR-0014.", 1)[1].split("\n## ", 1)[0]
+        for words in ("truth", "GitHub", "mirror", "kernel/ownership.py", COMMAND):
             self.assertIn(words, text)
 
 
@@ -264,7 +264,7 @@ class StructureChecks(SeedTestCase):
 
 class KernelOwnedPaths(SeedTestCase):
     def test_changing_a_kernel_decision_record_is_refused(self):
-        adr = "docs/adr/0007-kernel-boundary-and-decision-maker.md"
+        adr = "docs/adr/README.md"
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "the Kernel may be changed at will"}})
         self.assert_rejected(r, f"changed {adr}", "Kernel change request")
 
@@ -291,7 +291,7 @@ class KernelOwnedPaths(SeedTestCase):
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "# SIA's own decision\n"}})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue((self.tree(2) / adr).is_file())
-        self.assertFalse((self.tree(2) / "docs/adr/0007-kernel-boundary-and-decision-maker.md").exists())
+        self.assertFalse((self.tree(2) / "docs/adr/README.md").exists())
 
 
 # ====================================================================== addendum: .gitignore belongs to the Kernel
@@ -358,7 +358,7 @@ class WholeTreesEverywhere(SeedTestCase):
     def test_self_check_ws_baselines_and_review_copy_are_whole_projects(self):
         self.assertEqual(self.run_with(GOOD_IMPL).returncode, 0)
         whole = ("CODING_STANDARDS.md", "GLOSSARY.md", "sia/tests/test_orchestrate.py",
-                 "docs/agents/domain.md", "docs/adr/0007-kernel-boundary-and-decision-maker.md")
+                 "docs/agents/domain.md", "docs/adr/README.md")
         places = {
             "the self-change check's workspace": self.home.workspace("a-0001-check") / "impl",
             "the copy for the checks": self.home.workspace("a-0001-verify") / "impl",

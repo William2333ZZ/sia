@@ -1,7 +1,7 @@
 """Plan usage counted by subscription plan, with limits (locked Order #38).
 
 - Each program's plan readings and token counts are read in its own terms (fields pinned by measurement, see
-  docs/research/plan-usage-measurements.md);
+  git show 1fb9759:docs/research/plan-usage-measurements.md);
 - each call records the readings and tokens before and after it; `sia status` says how much of each plan is used now;
   reports carry no dollars;
 - a window at its limit: stop and wait for the reset (not a failure, approval kept), then carry on by itself; no new

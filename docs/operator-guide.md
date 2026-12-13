@@ -1,0 +1,121 @@
+# Operator guide
+
+How to run SIA day to day once [the README](../README.md) got you to a first Run. Every command below is
+`python3 bin/sia --home <home> <command>`, or `sia <command>` with `SIA_HOME` set and the alias from the README.
+Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `status` | Runs, the queue, paused programs, projects and plan usage, in plain words |
+| `inbox` | Everything waiting for you |
+| `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item, then `resume` |
+| `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The local queue |
+| `approve <N>...` | Approve and lock Orders; `<project>#<N>` for a project's own queue |
+| `serve [--until-idle]` | Work approved Orders; with `--until-idle`, stop when the queue is empty |
+| `run "<request>"` | One Run on SIA itself, without an Order |
+| `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
+| `unpause` | Resume new work for a program paused after repeated failures |
+| `project onboard`, `add`, `list`, `queue`, `goal`, `line` | Register and configure projects |
+| `line install <dir>`, `line list`, `line back <name>` | Line packages |
+| `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back` |
+| `kernel-pending`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA |
+| `keeper report`, `triage` | What the keeper and triage agents did |
+| `service install`, `uninstall`, `status` | Keep `serve` running under launchd or systemd |
+| `doctor`, `claude-login`, `init`, `publish` | Check the machine, store SIA's Claude login, make a home, send pending GitHub writes |
+
+Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.
+
+## Keep it running
+
+- `sia service install` has launchd (macOS) or systemd (Linux) start `sia serve` and restart it after a crash or
+  a reboot. Set `parallel_attempts` to 2 or more first: with 1, `serve` exits when the queue is empty.
+- With `parallel_attempts` 2 or more, a Run stopped by a crash, the service manager, or GitHub not answering
+  resumes by itself, up to 3 times. A Run you stopped waits for you.
+- The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start
+  `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
+
+  ```bash
+  python3 guard install --home "$SIA_HOME"
+  python3 "$SIA_HOME/kernel/guard" launchd --home "$SIA_HOME"
+  ```
+
+  The second command only prints a launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load
+  it with `launchctl`. On Linux, `systemd` in place of `launchd` prints a user service and timer.
+- To stop everything at once, run `sia stop`. With the guard installed, `python3 "$SIA_HOME/kernel/guard" stop
+  --home "$SIA_HOME"` ends every process of the home without any Kernel code.
+
+## Where things are
+
+| Path under `$SIA_HOME` | What it holds |
+|---|---|
+| `kernel/config.json` | The Kernel config. Only you write it |
+| `kernel/records/events.jsonl` | Every event of every Run, append only; `summary.md` beside it in plain words |
+| `kernel/runs/<Run>/` | Each agent call's full log |
+| `work/<Run>/` | The Run's workspace: the implementer's and reviewer's folders |
+| `kernel/state/projects/<name>/local.git` | A local project's repository, where merged results land |
+
+## Config
+
+`$SIA_HOME/kernel/config.json` is one JSON object. While `sia serve` runs it rereads the file; if the new file
+is wrong it keeps the old one and records `config_reload_failed`. The exact rules are in `kernel/limits.py` and
+the modules it names.
+
+| Key | Default | What it sets |
+|---|---|---|
+| `limits` | required | `per_attempt_minutes` and `per_attempt_usd` for each Run |
+| `agent.slots` | required | Per seat, the `implementer` and `reviewer` program: `claude-code`, `codex` or `opencode` |
+| `parallel_attempts` | 1 | How many Runs at once |
+| `network` | required | `{"proxy": "http://HOST:PORT"}`, or `{"proxy": null}` for a direct connection |
+| `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}` |
+| `decision_maker` | required | `{"kind": "cli"}`: questions go to `sia inbox` |
+| `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `gh` |
+| `call_timeout_seconds` | 1800 | One agent call |
+| `checks_timeout_seconds` | 600 | The check command |
+| `plan_limits` | 80 calls | `{"<program>": {"per_attempt_calls": N}}` |
+| `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses |
+| `self_resume` | on | `{"enabled": false}` turns off resuming by itself |
+| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
+| `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
+| `picking`, `keeper`, `kernel_line` | off | SIA picking its own work, the keeper agent, SIA changing its own Kernel |
+| `decision_maker.triage` | off | The triage agent |
+
+## Orders on GitHub
+
+Create a private repository yourself, for example `gh repo create <owner>/sia-orders --private`, and set
+`"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false}`. Open issues there and approve them
+by number. Without `"publish": false` the Kernel also pushes each new version of SIA's own part there as a pull
+request into a `sia-live` branch. Only the repository owner and logins listed in `github.trusted_authors`
+count; the Kernel ignores what anyone else writes.
+
+## Updating
+
+| To change | Run | Note |
+|---|---|---|
+| The Kernel | `sia switch-kernel <tag or commit> --repo <checkout>` | Running Runs finish on the old Kernel. `--back` returns |
+| SIA's own part | `sia switch-sia <commit> --repo <checkout>` | Refused while a Run is open; stop or finish it first |
+| A Line package | `sia line install <dir>` | New Runs use it; `sia line back <name>` returns |
+
+Switch the Kernel first, then add config keys only the new Kernel knows. Before switching back, remove them.
+
+## Linux
+
+Linux is experimental. It was built and unit-tested on macOS with Linux mocked and has not run on a real
+machine.
+
+- Install bubblewrap (`sudo apt-get install bubblewrap`). `sia doctor` checks that the sandbox starts and
+  prints the fix when it does not, such as an AppArmor profile on Ubuntu 24.04. Containers are not supported.
+- The sandbox has no network. List any read-only folder a Run needs, such as build tools, in `sandbox_read`.
+- OpenCode runs with an `opencode` section in the config: the program's path, a model gateway's `https://`
+  address, and a key file the Kernel reads outside the sandbox. The Kernel counts tokens against
+  `opencode.limits` (`per_call`, `per_run`, `per_day`).
+- Claude Code needs `"linux": {"experimental": ["claude-code"]}`, `sia claude-login`, and
+  `kernel.yama.ptrace_scope` set to 1 or more. It reaches only `api.anthropic.com` through the Kernel's relay.
+- `sia service install` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
+  after you log out.
+
+## Remove SIA
+
+Run `sia service uninstall` if you installed the service, unload the guard's launchd job if you installed it,
+and delete `$SIA_HOME`.

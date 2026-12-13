@@ -32,15 +32,15 @@ def make_kernel_repo(root: Path) -> Path:
         subprocess.run([*GIT, "-C", str(repo), "commit", "-q", "-m", tag], check=True)
         subprocess.run([*GIT, "-C", str(repo), "tag", tag], check=True)
     # The read-only files the two Kernels show instances differ too (as with seed-launch-6 -> 7 in real runs):
-    # the first has no ADR-0019; the second adds it and also changes ADR-0006.
-    adr19 = repo / "docs" / "adr" / "0019-kernel-copies-travel-with-each-run.md"
-    kept19 = adr19.read_text()
-    adr19.unlink()
+    # the first lacks one of those files; the second adds it back and also changes another one.
+    added = repo / "docs" / "adr" / "0015-own-commands-run-in-the-sandbox-with-query-data.md"
+    kept = added.read_text()
+    added.unlink()
     commit("v1")
     with open(repo / "kernel" / "records.py", "a") as f:
         f.write("\n# the second Kernel (test)\n")
-    adr19.write_text(kept19)
-    with open(repo / "docs" / "adr" / "0006-kernel-isolation-by-os-sandbox.md", "a") as f:
+    added.write_text(kept)
+    with open(repo / "docs" / "adr" / "README.md", "a") as f:
         f.write("\nA paragraph the second Kernel adds (test).\n")
     commit("v2")
     f = repo / "kernel" / "kernels.py"

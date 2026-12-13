@@ -6,7 +6,7 @@
 
 Tan 的主张可以压成一句话：**对智能体的信任不靠叮嘱，靠环境。** 规矩尽量落在代码结构和程序检查里，其次靠真实运行来验证；写给智能体看的文字排在最后，只管需要判断的事。
 
-这和用户给 SIA 定的方向"把 Claude 当人来信任"是同一件事的两半：不规定做法，是因为环境能把错拦下。SIA 的内核已经按这个思路在做；缺的是让 SIA 自己加的检查真正成为闸门，以及让实例看到一份完整的项目。要求写在 [ADR-0013](../adr/0013-rules-sink-into-structure-and-checks-prose-last.md) 和 [CODING_STANDARDS.md](../../CODING_STANDARDS.md)。
+这和用户给 SIA 定的方向"把 Claude 当人来信任"是同一件事的两半：不规定做法，是因为环境能把错拦下。SIA 的内核已经按这个思路在做；缺的是让 SIA 自己加的检查真正成为闸门，以及让实例看到一份完整的项目。要求写在 [ADR-0013](../adr/README.md#adr-0013-rules-go-into-structure-and-checks-before-prose) 和 [CODING_STANDARDS.md](../../CODING_STANDARDS.md)。
 
 ## 来源与可信度
 
