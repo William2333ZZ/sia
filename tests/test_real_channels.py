@@ -32,6 +32,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 from kernel import agents, calls, decision, desks, launcher, limits, ops, order_queue, runs, supervisor, workflow_host  # noqa: E402
+from kernel import github_channel  # noqa: E402
 from kernel.github_channel import FakeGitHub, GhGitHub  # noqa: E402
 from kernel.records import Record  # noqa: E402
 from tests.test_orchestration import Home, implementer_ok  # noqa: E402
@@ -395,6 +396,9 @@ elif args[:2] == ["pr", "view"]:
 elif args[:2] == ["issue", "edit"] and "boom" in args:
     sys.stderr.write("HTTP 422 something broke")
     sys.exit(1)
+elif args[:3] == ["issue", "close", "13"]:
+    sys.stderr.write("Post \"https://api.github.com/graphql\": EOF")
+    sys.exit(1)
 '''
 
 
@@ -488,6 +492,15 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.assertEqual(url, "https://github.com/o/r.git")
         self.assertEqual(auth[-1], f"credential.https://github.com.helper=!{self.gh_path} auth git-credential")
 
+    def test_an_issue_is_closed_before_the_closing_comment_and_a_failed_close_says_nothing(self):
+        """A comment saying the issue was closed, on an issue still open, misleads whoever reads it."""
+        self.gh.close(5, "收尾", not_planned=True)
+        with self.assertRaises(limits.ConfigError):
+            self.gh.close(13, "收尾")
+        cmds = [c["args"][:-2] for c in self.log()]
+        self.assertEqual(cmds, [["issue", "close", "5", "--reason", "not planned"], ["issue", "comment", "5", "--body-file", "-"],
+                                ["issue", "close", "13"]])
+
     def test_failures_are_plain_refusals(self):
         with self.assertRaises(limits.ConfigError) as cm:
             self.gh._run("issue", "edit", "5", "boom")
@@ -496,6 +509,27 @@ class GhChannelWithFakeGh(unittest.TestCase):
         for bad in ("", "no-slash", "a/b; rm -rf /", None):
             with self.assertRaises(limits.ConfigError):
                 GhGitHub(bad, gh=str(self.gh_path))
+
+
+class RetriedClose(unittest.TestCase):
+    """The channel the Kernel uses retries a close; the closing comment goes on only once the issue is closed."""
+
+    def test_a_close_that_keeps_failing_leaves_no_comment_and_the_retry_comments_once(self):
+        tmp = Path(tempfile.mkdtemp(prefix="sia-close-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        world = FakeGitHub(tmp / "fake-github.json")
+        n = world.create_issue("一张单", "正文")
+        gh = github_channel.Retrying(world)
+        with unittest.mock.patch.object(github_channel, "READ_RETRY_DELAYS", (0, 0)):
+            world.fail_next("close", -1)
+            with self.assertRaises(limits.ConfigError):
+                gh.close(n, "内核关了这张单")
+            self.assertEqual((world.get_issue(n)["state"], world.get_issue(n)["comments"]), ("open", []))
+            world.fail_next("close", 1)  # a hiccup: retried
+            gh.close(n, "内核关了这张单", not_planned=True)
+        issue = world.get_issue(n)
+        self.assertEqual((issue["state"], issue["state_reason"], issue["comments"]),
+                         ("closed", "not_planned", ["内核关了这张单"]))
 
 
 @unittest.skipUnless(os.environ.get("SIA_LIVE_GITHUB") == "1",

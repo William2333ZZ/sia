@@ -76,7 +76,9 @@ class GitHubChannel(Protocol):
 
     def comment(self, number: int, body: str) -> None: ...
 
-    def close(self, number: int, comment: str) -> None: ...
+    def close(self, number: int, comment: str, not_planned: bool = False) -> None:
+        """Close the issue, then leave the comment: a close that fails leaves no comment. not_planned closes it as
+        not planned instead of completed, so it never reads as done work."""
 
     def visibility(self) -> dict:
         """{"private": 仓库是不是私有的, "issues": 有没有开 issue}。"""
@@ -330,14 +332,14 @@ class FakeGitHub:
         self._write(data)
 
     @_serialized
-    def close(self, number, comment):
+    def close(self, number, comment, not_planned=False):
         data = self._load()
         self._write_fails(data, "close")
         issue = self._issue(data, number)
+        issue.update(state="closed", closed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                     state_reason="not_planned" if not_planned else "completed")
         if comment:
             self._say(data, issue, comment)
-        issue.update(state="closed", closed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                     state_reason="completed")
         self._write(data)
 
     # ---- PR（分支在 fake-github.git 这个裸仓库里，和真 GitHub 一样由推送建立）
@@ -612,10 +614,10 @@ class GhGitHub:
     def comment(self, number, body):
         self._run("issue", "comment", str(int(number)), "--body-file", "-", stdin=body)
 
-    def close(self, number, comment):
+    def close(self, number, comment, not_planned=False):
+        self._run("issue", "close", str(int(number)), *(("--reason", "not planned") if not_planned else ()))
         if comment:
             self.comment(number, comment)
-        self._run("issue", "close", str(int(number)))
 
     # ---- PR
     def look_remote(self):
@@ -685,21 +687,23 @@ class Retrying:
     def __init__(self, inner) -> None:
         self.inner = inner
 
-    def close(self, number, comment):
-        """先留言（重试），再关单（重试；已经关上了就不再关）。不会因为重试多出留言。"""
-        if comment:
-            self.comment(number, comment)
+    def close(self, number, comment, not_planned=False):
+        """先关单（重试；已经关上了就不再关），关上了再留言（重试）。关不上就不留言；不会因为重试多出留言。"""
         for delay in READ_RETRY_DELAYS:
             try:
-                return self.inner.close(number, "")
+                self.inner.close(number, "", not_planned)
+                break
             except ConfigError:
                 time.sleep(delay)
                 try:
                     if (self.inner.get_issue(number) or {}).get("state") == "closed":
-                        return None
+                        break
                 except ConfigError:
                     pass
-        return self.inner.close(number, "")
+        else:
+            self.inner.close(number, "", not_planned)
+        if comment:
+            self.comment(number, comment)
 
     def __getattr__(self, name):
         attr = getattr(self.inner, name)
