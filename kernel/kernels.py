@@ -321,7 +321,9 @@ def _switch(k, ref, back, repo, good=False, anyway=False) -> tuple[int, str]:
         st["repo"] = str(source)
     if target == old and not st.get("pending"):
         return 0, f"运行的已经是这一份内核（{old}），没有要换的。"
-    if not anyway:
+    # Going back (--back, --good) is never held up: that Kernel ran here before, an older one cannot answer the
+    # question at all, and a way back that can be refused is no way back.
+    if not (anyway or back or good):
         starts, said = would_start(k, store(k) / target)
         if not starts:
             raise SwitchRefused(

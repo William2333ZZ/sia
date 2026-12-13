@@ -286,8 +286,15 @@ class AskTheTargetFirst(Case):
         r = self.switch("v5", "--even-if-it-cannot-start")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(current(), self.kernel_id("v5"))
-        r = self.switch("--back")  # the Kernel before reads this config: going back is asked too, and allowed
+        r = self.switch("--back")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # Going back is never asked and never refused (an older Kernel cannot answer the question at all): here the
+        # Kernel "before" is v5, which would not start with this config, and --back still switches.
+        r = self.switch("--back")
+        self.assertEqual((r.returncode, current()), (0, self.kernel_id("v5")), r.stdout + r.stderr)
+        r = self.switch("--back")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotEqual(current(), self.kernel_id("v5"))
         cfg = json.loads((self.home.kernel / "config.json").read_text())
         (self.home.kernel / "config.json").write_text(json.dumps({**cfg, "only_in_v5": True}))
         r = self.switch("v5")  # with the key it would start: switched without being told to
