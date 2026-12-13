@@ -38,7 +38,7 @@
 - commit：提交说明，改完文件后在写区域里 git 提交；
 - result：写到 .sia/result.json 的结构化结论（编排方案据此决定下一步）。
 会话记在自己配置目录的会话记录位置（$HOME/.claude/projects/fake/<会话>.jsonl），内核恢复会话时
-只保留这里（kernel/launcher.prepare_state 的 keep_session）。
+只保留这里（kernel/agents.py 里 Claude Code 那一家的 launch.keep）。
 """
 
 import hashlib

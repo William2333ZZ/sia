@@ -1,14 +1,15 @@
-"""内核侧启动器：用 macOS sandbox-exec 以写死的参数启动 Claude Code。
+"""内核侧启动器：用 macOS sandbox-exec（Linux 上 bwrap）以写死的规则启动一个实例。
 
-本文件属于受保护的内核（ADR-0006、ADR-0007）。启动参数（包括模型）和读写放行清单
-只在这里定义；SIA 可改部分和智能体实例都改不到它（由下面的沙箱规则落实）。
+本文件属于受保护的内核（ADR-0006、ADR-0007）。读写放行清单只在这里定义；SIA 可改部分和智能体实例都改不到它
+（由下面的沙箱规则落实）。智能体程序的一次启动是数据（Launch）：命令行和模型由 kernel/agents.py 的适配给出，
+它另要的放行和凭据只能从这里的 GRANTS、SECRETS 里按名字挑，规则由这里写（ADR-0017 2026-12-13 的补记）。
 
 一个实例能碰到的位置：
 - 本次尝试目录（attempt_dir）：可读。其中 impl/ 是实现区，review/ 是把关区；
   动手方只能写 impl/，把关方只能写 review/。
 - 实例状态目录（state_dir）：由内核新建，放实例的假主目录（其中 .claude 就是这个实例独立的
-  Claude 配置目录）和临时目录，可读写。新启动时整个清掉重建；恢复会话（--resume）时只保留
-  会话记录（.claude/projects），其余照样清掉重建。
+  Claude 配置目录）和临时目录，可读写。新启动时整个清掉重建；恢复会话时只保留
+  这次启动说要留的会话记录（Launch.keep），其余照样清掉重建。
 - 放行清单 READ_ALLOWLIST 里的路径：只读。
 主目录、其他用户目录、外接卷、系统临时目录一律不可读；以上之外的位置一律不可写。
 """
@@ -28,6 +29,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
+from kernel import claude_login
 from kernel.limits import ConfigError
 
 SYSTEM = sys.platform
@@ -52,17 +54,6 @@ TRIAGE = "triage"
 # 只放材料的目录（materials/ 只读），只能写其中的 review/。它只提议，动作由内核核对后执行（kernel/keeper.py）。
 KEEPER = "keeper"
 
-# ---------------------------------------------------------------- Codex（第二种智能体程序，#95，ADR-0017）
-
-# Codex 的登录：SIA 专用的一份，放在 SIA 主目录下（不是用户自己的 ~/.codex，也不在内核存储里）。
-# 实例的 CODEX_HOME 是它自己状态目录里的 .codex（每次新建，读不到用户的 Codex 配置、会话、MCP 设置）；
-# 其中这几个文件是指向专用登录目录的链接，实例只能读写这几个文件。几个工位共用同一份登录，
-# Codex 刷新登录时靠它自己的锁文件互相让开；刷新后的登录由内核在调用结束后存回专用目录（ADR-0017）。
-CODEX_LOGIN_FILES = ("auth.json", "auth.json.lock", "auth.lock")
-# Codex 启动时要经系统的偏好设置服务读它自己的托管设置（com.openai.codex）；读不到就拒绝启动
-# （"Failed to synchronize managed preferences"）。只对 Codex 实例放行这个服务，并按域收紧：
-# 不许写任何偏好设置，只许读 Codex 自己的域和全局域（实测别的应用的域读不到、什么都写不进去）。
-CODEX_PREFERENCE_DOMAINS = ("com.openai.codex", "kCFPreferencesAnyApplication")
 # Linux 上现在能跑的程序（agents 的名字）：真的 Claude Code、Codex 在 Linux 上还没接。
 LINUX_PROGRAMS = ("fake", "fake-codex", "fake-opencode", "opencode")
 
@@ -336,6 +327,98 @@ MACH_SERVICES_ALLOWLIST = (
     },
 )
 
+# ---------------------------------------------------------------- 一次启动（Launch）
+
+# What an agent program may need beyond the base sandbox above. A program's Launch only names entries of these two
+# tables; their rules are written here, from these fields, never from the program. Adding or changing an entry is a
+# change to what instances may reach: say why and what it risks, and update ADR-0006 / ADR-0017.
+
+
+@dataclass(frozen=True)
+class Grant:
+    why: str
+    risk: str
+    services: tuple[str, ...] = ()     # system services (mach) it may look up
+    preferences: tuple[str, ...] = ()  # the only preference domains it may read; with any, every write is denied
+
+
+GRANTS = {
+    "codex-preferences": Grant(
+        why="Codex reads its managed settings (com.openai.codex) through the preferences service when it starts, and "
+            "refuses to start without them (\"Failed to synchronize managed preferences\"; allowing only "
+            "cfprefsd.daemon is not enough, measured).",
+        risk="It reads Codex's own domain and the global one (language, region and similar); it can write no "
+             "preference at all, and other apps' domains stay unreadable (measured). Not the opening #24 closed: "
+             "writes are refused, reads are limited to two domains (ADR-0017).",
+        services=("com.apple.cfprefsd.agent", "com.apple.cfprefsd.daemon"),
+        preferences=("com.openai.codex", "kCFPreferencesAnyApplication")),
+    "security-server": Grant(
+        why="Codex 0.171 and later has the system security service check certificates when it reaches its own "
+            "service through the proxy; blocked, it fails with \"workspace routing discovery failed\" (measured "
+            "2026-12-11: this one service is enough).",
+        risk="The keychain files stay unreadable; a keychain item asked for through this service is still guarded "
+             "by the item's own access list.",
+        services=("com.apple.SecurityServer",)),
+}
+
+
+@dataclass(frozen=True)
+class Secret:
+    """A credential a program needs. The Kernel holds it and hands it over in the one way written here."""
+    why: str
+    risk: str
+    pipe: str = ""               # the Kernel's own login token, written into a pipe: the variable naming its read end
+    login: str = ""              # the program's login file in its own login directory (Instance.login_dir) ...
+    locks: tuple[str, ...] = ()  # ... and its lock files there: linked into `at` under the home, readable and writable
+    at: str = ""
+
+
+SECRETS = {
+    "claude-token": Secret(
+        why="Claude Code's long-lived login that the person stored with `sia claude-login` (#22, "
+            "kernel/claude_login.py). With it, instances do not read the keychain.",
+        risk="The token goes into a pipe whose read end only the program gets: it is never in the environment, and "
+             "the commands the program runs inherit only stdin and stdout, not the pipe.",
+        pipe="CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"),
+    "codex-login": Secret(
+        why="SIA's own Codex login (codex-login/ in the SIA home, ADR-0017). Codex writes a refreshed login back; "
+            "a login it cannot write back gets revoked by the server (measured, #95).",
+        risk="The instance can read, rewrite or break SIA's Codex login, never the person's own ~/.codex; the other "
+             "files of the login directory stay unwritable. A refresh Codex writes as a file of its own is saved back "
+             "after the call (adopt_login).",
+        login="auth.json", locks=("auth.json.lock", "auth.lock"), at=".codex"),
+}
+
+
+@dataclass(frozen=True)
+class Launch:
+    """One start of a program in the sandbox, as data. An agent program's adapter builds it (kernel/agents.py,
+    Adapter.launch); the Kernel runs it (kernel/sandbox_run.py). A process that is no agent program is PLAIN."""
+    argv: tuple[str, ...]
+    env: tuple[tuple[str, str], ...] = ()    # added to the base environment
+    grants: tuple[str, ...] = ()             # names in GRANTS
+    secret: str = ""                         # a name in SECRETS
+    relay: bool = False                      # the program reaches its model through the Kernel's gateway (ADR-0030)
+    files: tuple[tuple[str, str], ...] = ()  # written into the fresh home: (path under the home, text)
+    keep: tuple[Path, ...] = ()              # a resumed session's files in the state directory, kept when it is cleared
+
+    def __post_init__(self) -> None:
+        unknown = [g for g in self.grants if g not in GRANTS] + [s for s in (self.secret,) if s and s not in SECRETS]
+        if unknown:
+            raise ValueError(f"not in launcher.GRANTS or launcher.SECRETS: {unknown}")
+        if any(Path(rel).is_absolute() or ".." in Path(rel).parts for rel, _ in self.files):
+            raise ValueError(f"files go under the instance's home: {self.files}")
+
+
+PLAIN = Launch(())
+
+
+def _login(launch: Launch) -> Secret | None:
+    """The secret of this launch when it links login files from the instance's login directory."""
+    secret = SECRETS.get(launch.secret)
+    return secret if secret and secret.login else None
+
+
 def ancestors(p: Path) -> list[str]:
     out = []
     for a in [p, *p.parents]:
@@ -351,8 +434,10 @@ class Instance:
     role: str
     attempt_dir: Path  # 含 impl/ 与 review/
     state_dir: Path    # 实例的假主目录与临时目录放在这里，内核每次新建
-    program: str = "claude-code"     # 这个实例跑的智能体程序（"claude-code" 或 "codex"，#95）
-    login_dir: Path | None = None    # Codex 实例：SIA 专用的 Codex 登录目录
+    # The supplier family whose program runs here (supply.program(name).family). Only a key into the Kernel's own
+    # per-program tables (program_env, plan readings): what the program needs comes in its Launch.
+    program: str = "claude-code"
+    login_dir: Path | None = None    # the program's own login directory, when its Launch links login files from it
     # 读不读钥匙串（#22）。内核存着 Claude Code 的专用长期登录时为 False：钥匙串目录、钥匙串服务、
     # gh 的登录配置一概不放行（标着 "keychain" 的放行项都去掉），实例里也就没有 GitHub 登录。
     keychain: bool = True
@@ -360,10 +445,6 @@ class Instance:
     read: tuple[Path, ...] = ()
     # 这次调用在 Line 的哪一站（没有站就空着）：只用来按内核配置 models.stations 挑模型。
     station: str = ""
-
-    @property
-    def codex_home(self) -> Path:
-        return self.home / ".codex"
 
     @property
     def write_zone(self) -> Path:
@@ -392,25 +473,27 @@ def claude_binary() -> Path:
     return Path(os.path.realpath(CLAUDE_LINK))
 
 
-def _check_layout(inst: Instance, protected: tuple[Path, ...]) -> None:
+def _check_layout(inst: Instance, protected: tuple[Path, ...], launch: Launch = PLAIN) -> None:
     if inst.role not in (*ROLES, ORCHESTRATOR, TRIAGE, KEEPER):
         raise ValueError(f"未知角色：{inst.role}")
     for p in (inst.attempt_dir, inst.state_dir):
         if not p.is_absolute() or p != Path(os.path.realpath(p)):
             raise ValueError(f"路径必须是解析后的绝对路径：{p}")
-    if inst.program == "codex":
+    login = _login(launch)
+    if login:
         if inst.login_dir is None or not inst.login_dir.is_absolute() \
                 or inst.login_dir != Path(os.path.realpath(inst.login_dir)):
-            raise ValueError(f"Codex 实例要有解析后的绝对路径的登录目录：{inst.login_dir}")
-    for allowed in (inst.attempt_dir, inst.state_dir, *((inst.login_dir,) if inst.program == "codex" else ())):
+            raise ValueError(f"链接登录文件的实例要有解析后的绝对路径的登录目录：{inst.login_dir}")
+    for allowed in (inst.attempt_dir, inst.state_dir, *((inst.login_dir,) if login else ())):
         for prot in (KERNEL_CODE_DIR, *protected):
             if allowed == prot or prot in allowed.parents or allowed in prot.parents:
                 raise ValueError(f"放行路径 {allowed} 与内核位置 {prot} 重叠")
 
 
-def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
-    """生成该实例的 SBPL 沙箱规则。protected：调用方声明的内核存储位置，只用于重叠检查。"""
-    _check_layout(inst, protected)
+def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> str:
+    """生成该实例的 SBPL 沙箱规则。protected：调用方声明的内核存储位置，只用于重叠检查。
+    launch：这次启动另要的（GRANTS、SECRETS 里的名字）；不是智能体程序的进程用 PLAIN。"""
+    _check_layout(inst, protected, launch)
     rd = []
     for entry in READ_ALLOWLIST:
         if entry.get("keychain") and not inst.keychain:
@@ -420,10 +503,9 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
     # 尝试目录、状态目录、主目录的各级上级目录只放行"元数据"（能看到它存在、能沿路径走下去），
     # 不放行列目录和读内容。工作目录在主目录之下，不放这条就走不到工作目录。
     # 风险：实例能确认这几个上级目录本身存在、看到它们的权限和时间，看不到里面有什么。
-    codex = inst.program == "codex"
     metadata_paths = sorted(
         set(ancestors(inst.attempt_dir) + ancestors(inst.state_dir) + ancestors(HOME)
-            + (ancestors(inst.login_dir) if codex else []))
+            + (ancestors(inst.login_dir) if _login(launch) else []))
     )
     lines = [
         "(version 1)",
@@ -461,28 +543,25 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = ()) -> str:
         '(deny network-outbound (remote ip "localhost:*"))',
         *(f'(allow network-outbound (remote ip {q(n["remote"])}))' for n in NETWORK_ALLOWLIST),
         *(f'(allow network-outbound (remote ip {q(port)}))' for port in program_ports(inst.program)),
-        *(_codex_rules(inst) if codex else ()),
+        *_launch_rules(inst, launch),
     ]
     return "\n".join(lines) + "\n"
 
 
-def _codex_rules(inst: Instance) -> list[str]:
-    """只加在 Codex 实例上的规则（ADR-0017）。"""
-    login = " ".join(f"(literal {q(str(inst.login_dir / n))})" for n in CODEX_LOGIN_FILES)
+def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
+    """The rules of what this launch names: its login files (readable and writable: a refreshed login must be written
+    back, or the server revokes it, #95), then its grants in GRANTS order."""
+    login = _login(launch)
+    files = (login.login, *login.locks) if login else ()
+    grants = [g for name, g in GRANTS.items() if name in launch.grants]
+    domains = [d for g in grants for d in g.preferences]
     return [
-        # SIA 专用的 Codex 登录：只放这几个文件（经实例 CODEX_HOME 里的链接访问），可读写——
-        # Codex 刷新登录时要写回去，写不回去会让服务器作废这份登录（#95 实测）。
-        f"(allow file-read* file-write* {login})",
-        # 偏好设置服务：见 CODEX_PREFERENCE_DOMAINS。
-        '(allow mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))',
-        # 系统安全服务：Codex 0.171 起经代理连自己的服务时要它校验证书，拦住就报
-        # workspace routing discovery failed（2026-12-11 逐项实测：只放这一个就通）。
-        # 钥匙串的文件照旧读不到；经这个服务取钥匙串条目仍受条目自己的访问名单管。
-        '(allow mach-lookup (global-name "com.apple.SecurityServer"))',
-        "(deny user-preference-write)",
-        "(deny user-preference-read)",
-        "(allow user-preference-read "
-        + " ".join(f"(preference-domain {q(d)})" for d in CODEX_PREFERENCE_DOMAINS) + ")",
+        *([f"(allow file-read* file-write* {' '.join(f'(literal {q(str(inst.login_dir / n))})' for n in files)})"]
+          if files else []),
+        *(f"(allow mach-lookup {' '.join(f'(global-name {q(m)})' for m in g.services)})" for g in grants if g.services),
+        *(["(deny user-preference-write)", "(deny user-preference-read)",
+           "(allow user-preference-read " + " ".join(f"(preference-domain {q(d)})" for d in domains) + ")"]
+          if domains else []),
     ]
 
 
@@ -544,9 +623,11 @@ def require_bwrap() -> None:
         raise ConfigError(f"SIA 没有启动：找不到沙箱程序 {BWRAP}。智能体只在沙箱里运行，请先装好 bubblewrap。")
 
 
-def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (), cwd: Path | None = None) -> list[str]:
-    """Linux：这个实例的 bwrap 命令。挂载按先后：只读的现场在前，可写的区在后，不然可写的会被盖成只读。"""
-    _check_layout(inst, protected)
+def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (), cwd: Path | None = None,
+               launch: Launch = PLAIN) -> list[str]:
+    """Linux：这个实例的 bwrap 命令。挂载按先后：只读的现场在前，可写的区在后，不然可写的会被盖成只读。
+    A launch's grants are macOS rules: on Linux nothing more is mounted for any program."""
+    _check_layout(inst, protected, launch)
     require_bwrap()
     args = bwrap_base()
     for p in (*python_roots(), *(plugin.copy for plugin in PLUGINS.values()), *inst.read):
@@ -560,10 +641,10 @@ def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()
     return [BWRAP, *args, "--chdir", str(cwd or inst.write_zone), "--", *argv]
 
 
-def _linux_env(inst: Instance) -> dict[str, str]:
+def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
     """Linux 的环境：没有代理（沙箱里没有网络），没有 gh 的登录。"""
     tools = [str(d) for p in inst.read for d in ((p,) if p.name == "bin" else (p / "bin",)) if d.is_dir()]
-    return {
+    return _added({
         "HOME": str(inst.home),
         "TMPDIR": str(inst.tmp) + "/",
         "PATH": ":".join([str(inst.bin), *tools, LINUX_PATH]),
@@ -572,15 +653,23 @@ def _linux_env(inst: Instance) -> dict[str, str]:
         "SHELL": "/bin/bash",
         "LANG": "C.UTF-8",
         "GIT_TERMINAL_PROMPT": "0",
-        **({"CODEX_HOME": str(inst.codex_home)} if inst.program == "codex" else {}),
-        **program_env(inst.program),
-    }
+    }, inst, launch)
 
 
-def build_env(inst: Instance) -> dict[str, str]:
+def _added(base: dict[str, str], inst: Instance, launch: Launch) -> dict[str, str]:
+    """The base environment, then what the launch adds (it may not change a base variable: HOME, PATH, a proxy...),
+    then the Kernel config's program_env for this program."""
+    clash = sorted(set(base) & {name for name, _ in launch.env})
+    if clash:
+        raise ValueError(f"a launch only adds variables, it does not change the base environment's: {clash}")
+    return {**base, **dict(launch.env), **program_env(inst.program)}
+
+
+def build_env(inst: Instance, launch: Launch = PLAIN) -> dict[str, str]:
+    """The base environment, then what the launch adds, then the Kernel config's program_env for this program."""
     if SYSTEM == "linux":
-        return _linux_env(inst)
-    return {
+        return _linux_env(inst, launch)
+    return _added({
         "HOME": str(inst.home),
         "TMPDIR": str(inst.tmp) + "/",
         # Claude Code 默认把命令输出等临时文件放在共享的 /tmp/claude-<uid>（其他会话也在用，
@@ -605,9 +694,7 @@ def build_env(inst: Instance) -> dict[str, str]:
         "NO_PROXY": "localhost,127.0.0.1,::1,.local",
         "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-        **({"CODEX_HOME": str(inst.codex_home)} if inst.program == "codex" else {}),
-        **program_env(inst.program),
-    }
+    }, inst, launch)
 
 
 def _remove_all_but(root: Path, keep: list[Path]) -> None:
@@ -623,24 +710,18 @@ def _remove_all_but(root: Path, keep: list[Path]) -> None:
             child.unlink()
 
 
-def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session: str | None = None) -> None:
+def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> None:
     """新建实例的假主目录与临时目录。新启动时已有的一律清掉，保证是全新的。
 
-    keep_session（恢复会话时传入会话编号）：只保留这一个会话的记录
-    （.claude/projects/<工作目录>/<编号>.jsonl 及同名目录），其余照样清掉重建；
-    所以实例上一轮改过的设置、记忆文件（包括 projects 下的自动记忆 memory/）、
-    shell 与 git 配置、其他会话都带不进下一轮。
+    恢复会话时 launch.keep 是那个会话的记录（适配按程序挑出来的，例如 .claude/projects/<工作目录>/<编号>.jsonl
+    及同名目录），只保留它们，其余照样清掉重建；所以实例上一轮改过的设置、记忆文件、shell 与 git 配置、
+    其他会话都带不进下一轮。然后写 launch.files，链接 launch 要的登录文件。
 
     先检查布局再删除：state_dir 传错（例如指向主目录或内核位置）时，在删除之前就拒绝。"""
-    _check_layout(inst, protected)
-    keep = []
-    if keep_session:
-        sid = checked_session_id(keep_session)
-        projects = inst.home / ".claude/projects"
-        if projects.is_dir() and not any(p.is_symlink() for p in (inst.home, projects.parent, projects)):
-            keep = [p for d in projects.iterdir() if d.is_dir() and not d.is_symlink()
-                    for p in (d / f"{sid}.jsonl", d / sid) if p.exists() or p.is_symlink()]
-        keep += _codex_session_files(inst, sid) + _opencode_sessions(inst)
+    _check_layout(inst, protected, launch)
+    keep = list(launch.keep)
+    if any(inst.state_dir not in p.parents for p in keep):
+        raise ValueError(f"要保留的会话记录不在实例的状态目录里：{keep}")
     if keep:
         _remove_all_but(inst.state_dir, keep)
     elif inst.state_dir.exists():
@@ -656,58 +737,35 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), keep_session
     (inst.home / ".claude").mkdir(exist_ok=True)
     (inst.home / ".claude/settings.json").write_text("{}\n")
     (inst.home / ".gitconfig").write_text("" if SYSTEM == "linux" else GITCONFIG)
-    if inst.program == "codex":
-        _prepare_codex_home(inst)
-
-
-def _codex_session_files(inst: Instance, sid: str) -> list[Path]:
-    """续 Codex 会话时保留的东西：这个会话的记录文件（sessions/ 下文件名带会话号的），以及 Codex 用来
-    按会话号找记录的状态库（state*.sqlite*）。其余（实例写过的设置、记忆、技能）照样清掉。"""
-    home = inst.codex_home
-    if inst.program != "codex" or not home.is_dir() or any(p.is_symlink() for p in (inst.home, home)):
-        return []
-    sessions = home / "sessions"
-    keep = [p for p in sessions.rglob(f"*{sid}*") if p.is_file() and not p.is_symlink()] \
-        if sessions.is_dir() and not sessions.is_symlink() else []
-    keep += [p for p in home.glob("state*.sqlite*") if p.is_file() and not p.is_symlink()]
-    return keep
-
-
-def _opencode_sessions(inst: Instance) -> list[Path]:
-    """续 OpenCode 会话时只保留它放会话的那个目录；设置、插件、缓存在别处，照样清掉。"""
-    if inst.program != "opencode":
-        return []
-    chain = [inst.home]
-    for name in (".local", "share", "opencode"):
-        chain.append(chain[-1] / name)
-    return [chain[-1]] if all(p.is_dir() and not p.is_symlink() for p in chain) else []
-
-
-def _prepare_codex_home(inst: Instance) -> None:
-    """实例自己的 CODEX_HOME：内核写的空配置，加上指向 SIA 专用登录的几个链接。"""
-    home = inst.codex_home
-    home.mkdir(parents=True, exist_ok=True)
-    (home / "config.toml").write_text("")
-    inst.login_dir.mkdir(parents=True, exist_ok=True)
-    for name in CODEX_LOGIN_FILES:
-        link = home / name
-        if link.exists() or link.is_symlink():
-            link.unlink()
-        link.symlink_to(inst.login_dir / name)
+    for rel, text in launch.files:  # beside the Kernel's own files and a kept session's, never over them
+        f = inst.home / rel
+        if f.exists() or f.is_symlink():
+            raise ValueError(f"a launch only adds files to the fresh home; {rel} is already there")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+    login = _login(launch)
+    if login:  # links to the program's own login: the instance reaches only these files of its login directory
+        (inst.home / login.at).mkdir(parents=True, exist_ok=True)
+        inst.login_dir.mkdir(parents=True, exist_ok=True)
+        for name in (login.login, *login.locks):
+            link = inst.home / login.at / name
+            if link.exists() or link.is_symlink():
+                link.unlink()
+            link.symlink_to(inst.login_dir / name)
 
 
 ADOPTED = "adopted"
-# A Codex login is a few KB; anything bigger is not one and is not moved.
+# A login file is a few KB; anything bigger is not one and is not moved.
 LOGIN_MAX_BYTES = 1 << 20
 
 
-def codex_store_cleaned(login_dir: Path) -> list[str]:
-    """In SIA's Codex login directory, remove each of the names an instance may write (CODEX_LOGIN_FILES) that is not a
-    regular file: a link, a pipe, an empty directory. Only the name goes; nothing it points to is touched. Returns the
-    names removed. Left in place, a link there would be followed outside the sandbox (`codex login status` in the login
-    check, or `codex login` when the person logs in again)."""
+def store_cleaned(login_dir: Path, secret: Secret) -> list[str]:
+    """In a program's login directory, remove each of the names an instance may write (the secret's login file and
+    its locks) that is not a regular file: a link, a pipe, an empty directory. Only the name goes; nothing it points to
+    is touched. Returns the names removed. Left in place, a link there would be followed outside the sandbox (a login
+    check, or the person logging in again)."""
     removed = []
-    for name in CODEX_LOGIN_FILES:
+    for name in (secret.login, *secret.locks):
         p = login_dir / name
         try:
             mode = p.lstat().st_mode
@@ -721,6 +779,17 @@ def codex_store_cleaned(login_dir: Path) -> list[str]:
             pass
         removed.append(name)
     return removed
+
+
+def login_stored(login_dir: Path, secret: str) -> bool:
+    """The program's own login is in its login directory: the secret's login file is a regular file, after removing
+    whatever an instance left in place of one (store_cleaned)."""
+    entry = SECRETS[secret]
+    store_cleaned(login_dir, entry)
+    try:
+        return stat.S_ISREG((login_dir / entry.login).lstat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def _open_dirs(anchor: Path, parts: tuple[str, ...]) -> int | None:
@@ -767,48 +836,63 @@ def _read_regular(dir_fd: int, name: str) -> bytes | str | None:
         os.close(fd)
 
 
-def adopt_codex_login(inst: Instance) -> str:
-    """调用结束后：Codex 刷新登录时如果没有写进链接、而是换成了自己的新文件，就把它存回 SIA 专用登录目录
-    （先写临时文件再改名），实例里的换回链接。存回了返回 ADOPTED；没什么要存回的（还是链接，或者没有）返回 ""；
-    不肯存回时返回原因：什么都不搬、实例那边什么都不删。内核只搬字节，不读里面的内容。
+def adopt_login(inst: Instance, launch: Launch) -> str:
+    """调用结束后：程序刷新登录时如果没有写进链接、而是换成了自己的新文件，就把它存回它的登录目录
+    （先写临时文件再改名），实例里的换回链接。存回了返回 ADOPTED；没什么要存回的（还是链接，或者没有，或者这次启动
+    不链接登录文件）返回 ""；不肯存回时返回原因：什么都不搬、实例那边什么都不删。内核只搬字节，不读里面的内容。
 
     This runs outside the sandbox, on a home the instance wrote, so it follows no link anywhere: from the state
-    directory's parent (the Kernel's) down to .codex, each directory is opened relative to the one before and refused
-    if it is a link; the file must be a regular file with no other name and at most LOGIN_MAX_BYTES. Reading, deleting
-    and linking go through the descriptors of that directory: if a name is swapped afterwards, what is touched is still
-    the instance's own directory. A login directory holding anything but regular files under the names the instance
-    may write is cleaned first (codex_store_cleaned) and nothing is adopted."""
-    if inst.program != "codex":
+    directory's parent (the Kernel's) down to the login file's directory, each directory is opened relative to the one
+    before and refused if it is a link; the file must be a regular file with no other name and at most LOGIN_MAX_BYTES.
+    Reading, deleting and linking go through the descriptor of that directory: if a name is swapped afterwards, what is
+    touched is still the instance's own directory. A login directory holding anything but regular files under the names
+    the instance may write is cleaned first (store_cleaned) and nothing is adopted."""
+    login = _login(launch)
+    if not login:
         return ""
-    removed = codex_store_cleaned(inst.login_dir)
+    removed = store_cleaned(inst.login_dir, login)
     if removed:
-        return f"SIA 专用 Codex 登录目录里的 {'、'.join(removed)} 不是普通文件，删掉了这个名字；这次不存回登录"
+        return f"登录目录里的 {'、'.join(removed)} 不是普通文件，删掉了这个名字；这次不存回登录"
     try:
-        home = _open_dirs(inst.state_dir.parent, inst.codex_home.relative_to(inst.state_dir.parent).parts)
+        home = _open_dirs(inst.state_dir.parent, (inst.home / login.at).relative_to(inst.state_dir.parent).parts)
     except OSError:
-        return "实例的 .codex（或它上面的某一级）不是它自己家里的目录；这次不存回登录"
+        return f"实例的 {login.at}（或它上面的某一级）不是它自己家里的目录；这次不存回登录"
     if home is None:
         return ""
     try:
-        data = _read_regular(home, "auth.json")
+        data = _read_regular(home, login.login)
         if data is None:
             return ""
         if isinstance(data, str):
-            return f"实例的 .codex/auth.json {data}；这次不存回登录"
-        target = inst.login_dir / "auth.json"
-        tmp = target.with_name(f"auth.json.{os.getpid()}.tmp")
+            return f"实例的 {login.at}/{login.login} {data}；这次不存回登录"
+        target = inst.login_dir / login.login
+        tmp = target.with_name(f"{login.login}.{os.getpid()}.tmp")
         tmp.unlink(missing_ok=True)
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as out:
             out.write(data)
         tmp.replace(target)
         try:
-            os.unlink("auth.json", dir_fd=home)
-            os.symlink(target, "auth.json", dir_fd=home)
+            os.unlink(login.login, dir_fd=home)
+            os.symlink(target, login.login, dir_fd=home)
         except OSError:
             pass  # the name changed under us; the home is rebuilt before the next start anyway
         return ADOPTED
     finally:
         os.close(home)
+
+
+def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[str, str], tuple[int, ...]]:
+    """The token the Kernel holds for this launch, written into a pipe: (the variable naming the read end, the fds to
+    pass). Only when the instance does not read the keychain and the Kernel has the token (#22); else nothing."""
+    secret = SECRETS.get(launch.secret)
+    if not secret or not secret.pipe or inst.keychain or not claude_login.has_token(kernel_dir):
+        return {}, ()
+    r, w = os.pipe()
+    try:
+        os.write(w, claude_login.read_token(kernel_dir))
+    finally:
+        os.close(w)
+    return {secret.pipe: str(r)}, (r,)
 
 
 def require_supported_system() -> None:
@@ -817,21 +901,21 @@ def require_supported_system() -> None:
 
 
 def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (),
-                   cwd: Path | None = None) -> list[str]:
+                   cwd: Path | None = None, launch: Launch = PLAIN) -> list[str]:
     """cwd：在沙箱里的当前目录，只有 Linux 用得上（macOS 上由起进程时的 cwd 定）；不写就是写入区。"""
     require_supported_system()
     if SYSTEM == "linux":
-        return bwrap_argv(inst, argv, protected, cwd)
-    return ["/usr/bin/sandbox-exec", "-p", build_profile(inst, protected), *argv]
+        return bwrap_argv(inst, argv, protected, cwd, launch)
+    return ["/usr/bin/sandbox-exec", "-p", build_profile(inst, protected, launch), *argv]
 
 
 def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (),
-                  cwd: Path | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
-    """在与 Claude Code 实例完全相同的沙箱和环境里运行任意命令（供篡改测试直接使用）。"""
+                  cwd: Path | None = None, timeout: float = 60, launch: Launch = PLAIN) -> subprocess.CompletedProcess:
+    """在实例的沙箱和环境里运行任意命令（供篡改测试直接使用）；launch 是要照着放行的那种程序的一次启动。"""
     if not inst.home.exists():
-        prepare_state(inst, protected)
+        prepare_state(inst, protected, launch)
     return subprocess.run(
-        sandboxed_argv(inst, argv, protected, cwd), env=build_env(inst),
+        sandboxed_argv(inst, argv, protected, cwd, launch), env=build_env(inst, launch),
         cwd=str(cwd or inst.write_zone), stdin=subprocess.DEVNULL, capture_output=True, text=True,
         timeout=timeout,
     )

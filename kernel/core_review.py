@@ -126,7 +126,9 @@ CHECKLIST = {
                  "核心复审者这一种实例（triage 类型）的写区域、能读的位置、模型变了吗？",
                  "每种角色能写的区域之间还互不相通吗？",
                  "内核在沙箱外碰实例写过的东西（存回刷新的登录、清登录目录）时，还是一路不跟着链接走、"
-                 "只认普通文件、有大小上限、出了岔子什么都不搬不删吗？",),
+                 "只认普通文件、有大小上限、出了岔子什么都不搬不删吗？",
+                 "GRANTS、SECRETS 多了一项、或者一项的放行变宽了吗？每一项还写着为什么要、有什么风险吗？"
+                 "一次启动（Launch）里的名字和文件还只能取自这两张表、只能落在假主目录里吗？",),
         "tests": ("tests.test_isolation", "tests.test_saved_login"),
     },
     "kernel/survivors.py": {
@@ -146,7 +148,9 @@ CHECKLIST = {
         "asks": ("启动智能体的命令行有没有多出放宽权限的参数？", "花费和会话的读数有没有可能被少记？",
                  "outcome 给出的 stop（额度、登录、网关上限）还是只在调用没成功时才有吗？一次普通的失败会不会被认成 stop、"
                  "躲过按失败收尾？",
-                 "stop 还只从程序自己报的错（CallOutcome.error）和额度读数里认吗？智能体自己写的话会不会让内核停下等额度？",),
+                 "stop 还只从程序自己报的错（CallOutcome.error）和额度读数里认吗？智能体自己写的话会不会让内核停下等额度？",
+                 "launch() 给出的放行和凭据还只是 launcher.GRANTS、SECRETS 里的名字吗？有没有哪一家多要了一项、"
+                 "或者自己往环境变量里放了凭据？",),
         "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls"),
     },
     "kernel/supply.py": {

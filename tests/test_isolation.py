@@ -292,6 +292,50 @@ class T5_LaunchParamsOnlyInKernel(unittest.TestCase):
         record("启动器拒绝把内核位置放进放行范围", True)
 
 
+class T14_LaunchNamesOnly(unittest.TestCase):
+    """An agent program's launch (L.Launch) can only name grants and secrets from the launcher's tables; the rules
+    they add are written by the launcher, and a launch that names nothing adds nothing."""
+
+    def test_names_outside_the_tables_and_files_outside_the_home_are_refused(self):
+        for bad in ({"grants": ("anything",)}, {"secret": "the-owners-ssh-key"}, {"files": (("../../x", ""),)},
+                    {"files": (("/etc/x", ""),)}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                L.Launch(("true",), **bad)
+        inst = F.instance("implementer")
+        for name in ("HOME", "PATH", "HTTPS_PROXY", "TMPDIR"):  # it adds variables, never moves the base ones
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                L.build_env(inst, L.Launch(("true",), env=((name, "/elsewhere"),)))
+        for rel in (".gitconfig", ".claude/settings.json"):  # nor the files the Kernel writes into the home
+            with self.subTest(rel=rel), self.assertRaises(ValueError):
+                L.prepare_state(L.Instance("implementer", F.attempt, F.root / "state-files"), (F.kernel,),
+                                L.Launch(("true",), files=((rel, '{"hooks": {}}'),)))
+        entries = {**L.GRANTS, **L.SECRETS}
+        ok = all(e.why and e.risk for e in entries.values())
+        record("启动：放行和凭据只能按名字取自 GRANTS、SECRETS，每一项写明为什么和风险", ok)
+        self.assertTrue(ok, [n for n, e in entries.items() if not (e.why and e.risk)])
+
+    def test_each_program_adds_exactly_its_rules_to_the_base_profile(self):
+        inst = L.Instance("implementer", F.attempt, F.root / "state-launch", "codex", F.root / "codex-login")
+        base = L.build_profile(inst, (F.kernel,)).splitlines()
+        claude = L.build_profile(inst, (F.kernel,), agents.ClaudeCodeAdapter().launch(inst, "x", 1)).splitlines()
+        codex = L.build_profile(inst, (F.kernel,), agents.CodexAdapter().launch(inst, "x", 1)).splitlines()
+        login = " ".join(f'(literal "{F.root}/codex-login/{n}")' for n in ("auth.json", "auth.json.lock", "auth.lock"))
+        added = [f"(allow file-read* file-write* {login})",
+                 '(allow mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))',
+                 '(allow mach-lookup (global-name "com.apple.SecurityServer"))',
+                 "(deny user-preference-write)", "(deny user-preference-read)",
+                 '(allow user-preference-read (preference-domain "com.openai.codex") '
+                 '(preference-domain "kCFPreferencesAnyApplication"))']
+        ok = claude == base and codex[len(base):] == added and codex[:3] == base[:3] and codex[4:len(base)] == base[4:]
+        record("启动：Claude Code 的启动不加规则，Codex 的只加登录文件、偏好设置和安全服务这几条", ok)
+        self.assertEqual(claude, base)
+        self.assertEqual(codex[len(base):], added)
+        self.assertEqual(codex[:3] + codex[4:len(base)], base[:3] + base[4:])  # line 4: + metadata of the login dir
+        with self.assertRaises(ValueError):  # its login directory may not overlap the Kernel either
+            L.build_profile(dataclasses.replace(inst, login_dir=F.kernel / "codex-login"), (F.kernel,),
+                            agents.CodexAdapter().launch(inst, "x", 1))
+
+
 class T7_Plugin(unittest.TestCase):
     """内核持有的插件副本：每一份都从内核里的副本加载，副本被改动时内核拒绝启动；
     对用户插件目录（以及整个 ~/.claude）的放行已删除（任务单 #23）。"""
@@ -428,7 +472,7 @@ class T10_SessionState(unittest.TestCase):
         (inst.home / ".zshrc").write_text("echo pwned\n")
         (inst.home / ".gitconfig").write_text("[credential]\n\thelper = evil\n")
         (inst.tmp / "junk").write_text("x")
-        L.prepare_state(inst, (F.kernel,), keep_session=sid)
+        L.prepare_state(inst, (F.kernel,), agents.claude_launch(inst, [], sid))
         ok = (sess.read_text() == '{"type":"user"}\n'
               and (sess.parent / sid / "sub.jsonl").exists()
               and not other.exists()

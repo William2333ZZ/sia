@@ -251,9 +251,9 @@ class ClaudeCodeAdapter(unittest.TestCase):
         from kernel import agents, launcher
         inst = launcher.Instance("implementer", Path("/private/var/sia-x/attempt"),
                                  Path("/private/var/sia-x/state"))
-        argv = agents.ClaudeCodeAdapter().argv(inst, "做点事", Decimal("0.70"))
+        argv = agents.ClaudeCodeAdapter().launch(inst, "做点事", Decimal("0.70")).argv
         self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "0.70")
-        argv = agents.ClaudeCodeAdapter().argv(inst, "做点事", Decimal("0.123456"))
+        argv = agents.ClaudeCodeAdapter().launch(inst, "做点事", Decimal("0.123456")).argv
         self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "0.123456")
 
     def test_reads_cost_from_json_output(self):

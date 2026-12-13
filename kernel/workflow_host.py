@@ -145,8 +145,9 @@ def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
     boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
             "runpy.run_module('sia.orchestrate', run_name='__main__')")
     request = json.dumps(orchestrator_input(a), ensure_ascii=False)
-    kind, stdout, code = sandbox_run.run(k, a, inst, [sys.executable, "-I", "-c", boot, str(code_root)],
-                                         request, ORCHESTRATOR_TIMEOUT_SECONDS, time_left)
+    argv = (sys.executable, "-I", "-c", boot, str(code_root))
+    kind, stdout, code = sandbox_run.run(k, a, inst, launcher.Launch(argv), request, ORCHESTRATOR_TIMEOUT_SECONDS,
+                                         time_left)
     if kind in ("stopped", "time_limit"):
         return None, kind
     if kind == "timeout":

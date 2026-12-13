@@ -245,7 +245,7 @@ LAYERS = {
     "kernel_approval": (1, ()),  # not in the table: the person's approval of a Kernel change
     "core_review": (1, ()),  # not in the table: the core-review checklist
     # 2: processes, agents, login, gates, Orders, seats
-    "launcher": (2, ()), "agents": (2, ()), "claude_login": (2, ()), "login_check": (2, ()),
+    "launcher": (2, ("claude_login",)), "agents": (2, ()), "claude_login": (2, ()), "login_check": (2, ()),
     "sandbox_run": (2, ("launcher", "agents")), "gates": (2, (PEERS,)),
     "desks": (2, (PEERS,)), "github_channel": (2, (PEERS,)), "decision": (2, (PEERS,)),
     "project_queues": (2, (PEERS,)), "order_drafts": (2, (PEERS,)),
@@ -281,7 +281,7 @@ LAYERS = {
 # shrinks. "local import (cycle)" ones are also in LOCAL_IMPORTS.
 LAYER_EXCEPTIONS = {
     ("kernel/agents.py", "launcher"):
-        "L2 -> L2, same layer: module level, Adapter.argv, ClaudeCodeAdapter.argv and 6 more",
+        "L2 -> L2, same layer: module level, claude_argv, codex_argv, the launches and the adapters' launch",
     ("kernel/agents.py", "seats"): "L2 -> L2, local import (cycle): Team.agencies, Team.slots_of, Team.assign",
     ("kernel/calls.py", "projects"): "L3 -> L4, local import (cycle): run_triage",
     ("kernel/calls.py", "triage"): "L3 -> L5, local import (cycle): run_triage.doc, run_triage",
@@ -336,7 +336,6 @@ LAYER_EXCEPTIONS = {
         "L3 -> L3, same layer: op_run_checks, op_remote_check, build_review_copy",
     ("kernel/runs.py", "desks"): "L1 -> L2, upward: RunStore.create",
     ("kernel/runs.py", "resuming"): "L1 -> L5, local import (cycle): RunStore.end_segment",
-    ("kernel/sandbox_run.py", "claude_login"): "L2 -> L2, same layer: _sandboxed",
     ("kernel/seats.py", "keeper"): "L2 -> L5, local import (cycle): _me, _alive",
     ("kernel/seats.py", "line_packages"): "L2 -> L4, local import (cycle): check",
     ("kernel/service.py", "kernels"): "L5 -> L5, same layer: unit",
@@ -415,10 +414,10 @@ SUPPLIER_MODULES = {
 # Lines that still name a supplier outside SUPPLIER_MODULES, by file. Move each behind kernel/supply.py or into a
 # supplier module, then lower the count; it only shrinks.
 SUPPLIER_LEAKS = {
-    "kernel/calls.py": 5, "kernel/cli.py": 4, "kernel/config.py": 6, "kernel/core_review.py": 2, "kernel/gates.py": 1,
-    "kernel/keeper.py": 2, "kernel/kernel_flow.py": 3, "kernel/kernel_line.py": 3, "kernel/limits.py": 1,
+    "kernel/cli.py": 4, "kernel/config.py": 6, "kernel/core_review.py": 2, "kernel/gates.py": 1,
+    "kernel/keeper.py": 2, "kernel/kernel_flow.py": 2, "kernel/kernel_line.py": 3, "kernel/limits.py": 1,
     "kernel/own_commands.py": 2, "kernel/ownership.py": 4, "kernel/project_flow.py": 2, "kernel/query.py": 2,
-    "kernel/records.py": 3, "kernel/sandbox_run.py": 5, "kernel/step.py": 1, "kernel/supervisor.py": 4,
+    "kernel/records.py": 3, "kernel/step.py": 1, "kernel/supervisor.py": 4,
 }
 
 

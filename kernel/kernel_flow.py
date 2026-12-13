@@ -537,12 +537,8 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, a
     答复只取它的最终消息——那是这个进程从智能体程序的标准输出里读到的，它目录里的任何文件都不读：
     它要是（不听提示）运行了候选的代码，那些代码能写它目录里的文件，写不了它的最终消息。调用没成功时没有答复。"""
     from decimal import Decimal
-    program = supply.program(adapter.name).family
-    run_dir = k.home / "run" / a["id"]
-    seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
-    inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-{core_review.ROLE}", program,
-                             k.codex_login_dir if program == "codex" else None, k.keychain, k.sandbox_read)
-    launcher.prepare_state(inst, (k.kernel_dir,))
+    inst = calls.new_instance(k, a, launcher.TRIAGE, supply.program(adapter.name).family, Path(os.path.realpath(ws)),
+                              core_review.ROLE)
     budget = max(k.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
     k.record.event("call_started", a["id"], role=core_review.ROLE, adapter=adapter.name, max_budget_usd=str(budget),
                    prompt=brief(core_review.PROMPT))

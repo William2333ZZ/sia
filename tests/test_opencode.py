@@ -128,7 +128,7 @@ class Starting(unittest.TestCase):
                   self.inst.home / ".cache/z"):
             f.parent.mkdir(parents=True)
             f.write_text("x")
-        launcher.prepare_state(self.inst, keep_session=SID)
+        launcher.prepare_state(self.inst, launch=self.adapter.launch(self.inst, "好", Decimal("1"), SID))
         left = [p.relative_to(self.inst.home).as_posix() for p in self.inst.home.rglob("*") if p.is_file()]
         self.assertEqual(sorted(left), [".claude/settings.json", ".gitconfig", ".local/share/opencode/storage/a.json"])
 
@@ -138,7 +138,7 @@ class Starting(unittest.TestCase):
         outside.mkdir(parents=True)
         (self.inst.home / ".local").mkdir()
         (self.inst.home / ".local/share").symlink_to(self.d / "outside")
-        launcher.prepare_state(self.inst, keep_session=SID)
+        launcher.prepare_state(self.inst, launch=self.adapter.launch(self.inst, "好", Decimal("1"), SID))
         self.assertFalse((self.inst.home / ".local").exists())
         self.assertTrue(outside.is_dir())
 
@@ -150,7 +150,7 @@ class Starting(unittest.TestCase):
 
     def test_a_prompt_too_long_for_one_argument_is_refused(self):
         with self.assertRaises(ConfigError):
-            self.adapter.argv(self.inst, "字" * 50_000, Decimal("1"))
+            self.adapter.launch(self.inst, "字" * 50_000, Decimal("1"))
 
 
 class OneRun(unittest.TestCase):

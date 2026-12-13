@@ -102,10 +102,15 @@ class Kernel:
             return ()
         return launcher.checked_read(self.config.raw().get("sandbox_read"), self.home)
 
+    def login_dir(self, program: str) -> Path:
+        """A program's own login in the SIA home, outside the Kernel store: when its launch links login files
+        (launcher.SECRETS), they come from here and only they are readable and writable (ADR-0017)."""
+        return Path(os.path.realpath(self.home / f"{program}-login"))
+
     @property
     def codex_login_dir(self) -> Path:
         """SIA 专用的 Codex 登录（ADR-0017）：在主目录下、内核存储之外，Codex 实例能读写其中的登录文件。"""
-        return Path(os.path.realpath(self.home / "codex-login"))
+        return self.login_dir("codex")
 
     # ---------------------------------------------------------------- 两种智能体程序（#95）
 

@@ -186,6 +186,7 @@ class CodexPieces(unittest.TestCase):
         (self.tmp / "attempt" / "review").mkdir()
         self.inst = launcher.Instance("implementer", self.tmp / "attempt", self.tmp / "state", "codex",
                                       self.tmp / "codex-login")
+        self.launch = agents.CodexAdapter().launch(self.inst, "做点事", Decimal("1"))
 
     def test_argv_keeps_kernel_in_charge(self):
         argv = agents.codex_argv(self.inst, "做点事")
@@ -198,6 +199,8 @@ class CodexPieces(unittest.TestCase):
         sid = "01a25a24-1601-7c60-b1bb-d4e8913adeb8"
         resumed = agents.codex_argv(self.inst, "回答", sid)
         self.assertEqual(resumed[-3:], ["resume", sid, "回答"])
+        with self.assertRaises(ValueError):
+            launcher.checked_session_id("--last")
         with self.assertRaises(ValueError):
             agents.codex_argv(self.inst, "x", "--last")
 
@@ -219,25 +222,27 @@ class CodexPieces(unittest.TestCase):
         self.assertEqual(agents.parse_codex_json("garbage", 1).session_total_usd, None)
 
     def test_profile_adds_codex_rules_only_for_codex(self):
-        codex = launcher.build_profile(self.inst)
-        claude = launcher.build_profile(launcher.Instance("implementer", self.tmp / "attempt", self.tmp / "state"))
+        codex = launcher.build_profile(self.inst, launch=self.launch)
+        claude_inst = launcher.Instance("implementer", self.tmp / "attempt", self.tmp / "state")
+        claude = launcher.build_profile(claude_inst, launch=agents.ClaudeCodeAdapter().launch(claude_inst, "x", 1))
         for rule in ('com.apple.cfprefsd.agent', "(deny user-preference-write)", "(deny user-preference-read)",
                      '(preference-domain "com.openai.codex")', str(self.tmp / "codex-login" / "auth.json")):
             self.assertIn(rule, codex)
             self.assertNotIn(rule, claude)
-        self.assertEqual(launcher.build_env(self.inst)["CODEX_HOME"], str(self.inst.codex_home))
+        self.assertEqual(launcher.build_env(self.inst, self.launch)["CODEX_HOME"], str(agents.codex_home(self.inst)))
 
     def test_login_links_and_adopting_a_refreshed_login(self):
-        launcher.prepare_state(self.inst)
-        login = self.tmp / "codex-login"
-        for name in launcher.CODEX_LOGIN_FILES:
-            self.assertEqual(os.readlink(self.inst.codex_home / name), str(login / name))
-        self.assertEqual((self.inst.codex_home / "config.toml").read_text(), "")
-        self.assertEqual(launcher.adopt_codex_login(self.inst), "")  # 还是链接：没什么要存回的
-        link = self.inst.codex_home / "auth.json"
+        launcher.prepare_state(self.inst, launch=self.launch)
+        login, home = self.tmp / "codex-login", agents.codex_home(self.inst)
+        for name in ("auth.json", "auth.json.lock", "auth.lock"):
+            self.assertEqual(os.readlink(home / name), str(login / name))
+        self.assertEqual((home / "config.toml").read_text(), "")
+        self.assertEqual(launcher.adopt_login(self.inst, self.launch), "")  # 还是链接：没什么要存回的
+        link = home / "auth.json"
         link.unlink()
         link.write_text("新登录")  # Codex 换成了自己的新文件
-        self.assertEqual(launcher.adopt_codex_login(self.inst), launcher.ADOPTED)
+        self.assertEqual(launcher.adopt_login(self.inst, launcher.Launch(("true",))), "")  # no login file
+        self.assertEqual(launcher.adopt_login(self.inst, self.launch), launcher.ADOPTED)
         self.assertEqual((login / "auth.json").read_text(), "新登录")
         self.assertEqual(os.readlink(link), str(login / "auth.json"))
         self.assertTrue(agents.codex_logged_in(login))
@@ -272,10 +277,11 @@ class CodexSandbox(unittest.TestCase):
         (self.tmp / "attempt" / "review").mkdir()
         self.login = self.tmp / "codex-login"
         self.inst = launcher.Instance("implementer", self.tmp / "attempt", self.tmp / "state", "codex", self.login)
-        launcher.prepare_state(self.inst)
+        self.launch = agents.CodexAdapter().launch(self.inst, "x", Decimal("1"))
+        launcher.prepare_state(self.inst, launch=self.launch)
 
     def run_in(self, *argv: str) -> subprocess.CompletedProcess:
-        return launcher.run_sandboxed(self.inst, list(argv), timeout=30)
+        return launcher.run_sandboxed(self.inst, list(argv), timeout=30, launch=self.launch)
 
     def test_other_apps_preferences_cannot_be_read_or_written(self):
         self.assertNotEqual(self.run_in("/usr/bin/defaults", "read", "com.apple.dock").returncode, 0)
@@ -284,7 +290,7 @@ class CodexSandbox(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)  # 沙箱外也没有被写进去
 
     def test_only_the_login_files_are_writable_in_the_login_dir(self):
-        r = self.run_in("/bin/sh", "-c", f"echo x >> {self.inst.codex_home}/auth.json.lock && echo ok")
+        r = self.run_in("/bin/sh", "-c", f"echo x >> {agents.codex_home(self.inst)}/auth.json.lock && echo ok")
         self.assertEqual(r.returncode, 0, r.stderr)
         r = self.run_in("/bin/sh", "-c", f"echo x > {self.login}/other.txt")
         self.assertNotEqual(r.returncode, 0)

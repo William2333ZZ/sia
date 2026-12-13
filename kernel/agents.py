@@ -12,8 +12,9 @@
 - fake / fake-codex / fake-opencode：不花钱的假智能体（kernel/fake_agent.py），按内核配置里给每个角色写的行为运行，
   输出格式分别与 Claude Code、Codex、OpenCode 相同，所以读结果走的是同一段代码。
 
-都由内核放进同一个沙箱里运行（kernel.launcher）。一次尝试的动手方和把关方可以来自不同的程序：
-内核配置里按工位写每个角色用哪个程序（Team）。
+每个适配的 launch() 把一次启动写成数据（launcher.Launch）：命令行，加上它在基本沙箱之外要的东西，只按名字从
+launcher 的 GRANTS、SECRETS 里挑，规则本身由 launcher 写。内核照着它放进同一个沙箱里运行（kernel/sandbox_run.py），
+凭据始终由内核保管。一次尝试的动手方和把关方可以来自不同的程序：内核配置里按工位写每个角色用哪个程序（Team）。
 """
 
 from __future__ import annotations
@@ -289,7 +290,7 @@ def claude_outcome(stdout: str, exit_code: int) -> CallOutcome:
 def codex_outcome(inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
     """Codex's output; its plan reading is in the session it wrote under its CODEX_HOME (#38)."""
     out = parse_codex_json(stdout, exit_code)
-    return _said(out, plan_usage.codex_reading(inst.codex_home, out.session_id), plan_usage.codex_tokens(out.usage))
+    return _said(out, plan_usage.codex_reading(codex_home(inst), out.session_id), plan_usage.codex_tokens(out.usage))
 
 
 def opencode_outcome(stdout: str, exit_code: int) -> CallOutcome:
@@ -442,17 +443,64 @@ def codex_argv(inst: launcher.Instance, prompt: str, resume_session: str | None 
 
 
 def codex_logged_in(login_dir: Path) -> bool:
-    """SIA's own Codex login is there: auth.json is a regular file, after removing whatever an instance left in place
-    of one (launcher.codex_store_cleaned)."""
-    launcher.codex_store_cleaned(login_dir)
-    try:
-        return stat.S_ISREG((login_dir / "auth.json").lstat().st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
+    """SIA's own Codex login is there (launcher.login_stored: a regular file, nothing an instance left in its place)."""
+    return launcher.login_stored(login_dir, CODEX_LOGIN)
 
 
 def codex_login_command(login_dir: Path) -> str:
     return f"CODEX_HOME={login_dir} {CODEX_BINARY} login"
+
+
+# ====================================================================== 每家程序的一次启动（launcher.Launch）
+
+CLAUDE_TOKEN = "claude-token"  # launcher.SECRETS
+CODEX_LOGIN = "codex-login"    # launcher.SECRETS: SIA's own Codex login, linked into CODEX_HOME
+CODEX_GRANTS = ("codex-preferences", "security-server")  # launcher.GRANTS
+
+
+def codex_home(inst: launcher.Instance) -> Path:
+    """The instance's CODEX_HOME: the Kernel's empty config.toml and the links to SIA's own Codex login."""
+    return inst.home / launcher.SECRETS[CODEX_LOGIN].at
+
+
+def _claude_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
+    """续 Claude Code 会话时保留的东西：这个会话的记录（.claude/projects/<工作目录>/<编号>.jsonl 及同名目录）。
+    其余（实例改过的设置、记忆文件，包括 projects 下的自动记忆 memory/）照样清掉。"""
+    sid = launcher.checked_session_id(resume)
+    projects = inst.home / ".claude/projects"
+    if not projects.is_dir() or any(p.is_symlink() for p in (inst.home, projects.parent, projects)):
+        return []
+    return [p for d in projects.iterdir() if d.is_dir() and not d.is_symlink()
+            for p in (d / f"{sid}.jsonl", d / sid) if p.exists() or p.is_symlink()]
+
+
+def _codex_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
+    """续 Codex 会话时保留的东西：这个会话的记录文件（sessions/ 下文件名带会话号的），以及 Codex 用来
+    按会话号找记录的状态库（state*.sqlite*）。其余（实例写过的设置、记忆、技能）照样清掉。"""
+    sid = launcher.checked_session_id(resume)
+    home = codex_home(inst)
+    if not home.is_dir() or any(p.is_symlink() for p in (inst.home, home)):
+        return []
+    sessions = home / "sessions"
+    keep = [p for p in sessions.rglob(f"*{sid}*") if p.is_file() and not p.is_symlink()] \
+        if sessions.is_dir() and not sessions.is_symlink() else []
+    keep += [p for p in home.glob("state*.sqlite*") if p.is_file() and not p.is_symlink()]
+    return keep
+
+
+def _opencode_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
+    """续 OpenCode 会话时只保留它放会话的那个目录；设置、插件、缓存在别处，照样清掉。"""
+    launcher.checked_session_id(resume)
+    chain = [inst.home]
+    for name in (".local", "share", "opencode"):
+        chain.append(chain[-1] / name)
+    return [chain[-1]] if all(p.is_dir() and not p.is_symlink() for p in chain) else []
+
+
+def claude_launch(inst: launcher.Instance, argv: list[str], resume: str | None) -> launcher.Launch:
+    """Claude Code, and the fake that imitates it: the Kernel's own login token when it holds one."""
+    return launcher.Launch(tuple(argv), secret=CLAUDE_TOKEN,
+                           keep=tuple(_claude_sessions(inst, resume)) if resume else ())
 
 
 def launch_claude(inst: launcher.Instance, prompt: str, max_budget_usd: Decimal | float,
@@ -464,9 +512,10 @@ def launch_claude(inst: launcher.Instance, prompt: str, max_budget_usd: Decimal 
 
     返回最后的 result 事件（含花费、用量、回答），并在 _events 里附上全部事件
     （工具调用及其结果），供记录和检查用。"""
-    argv = claude_argv(inst, prompt, max_budget_usd, resume_session)
-    launcher.prepare_state(inst, protected, keep_session=resume_session)
-    proc = launcher.run_sandboxed(inst, argv, protected, cwd=inst.write_zone, timeout=timeout)
+    launch = claude_launch(inst, claude_argv(inst, prompt, max_budget_usd, resume_session), resume_session)
+    launcher.prepare_state(inst, protected, launch)
+    proc = launcher.run_sandboxed(inst, list(launch.argv), protected, cwd=inst.write_zone, timeout=timeout,
+                                  launch=launch)
     events = []
     for line in proc.stdout.splitlines():
         try:
@@ -483,33 +532,43 @@ def launch_claude(inst: launcher.Instance, prompt: str, max_budget_usd: Decimal 
     return result
 
 
+def codex_launch(inst: launcher.Instance, argv: list[str], resume: str | None) -> launcher.Launch:
+    """Codex, and its fake: its own CODEX_HOME with an empty config, SIA's own Codex login linked in, the preferences
+    and security services it needs (ADR-0017)."""
+    return launcher.Launch(tuple(argv), env=(("CODEX_HOME", str(codex_home(inst))),), grants=CODEX_GRANTS,
+                           secret=CODEX_LOGIN, files=((f"{launcher.SECRETS[CODEX_LOGIN].at}/config.toml", ""),),
+                           keep=tuple(_codex_sessions(inst, resume)) if resume else ())
+
+
+def opencode_launch(inst: launcher.Instance, argv: list[str], resume: str | None, relay: bool) -> launcher.Launch:
+    """OpenCode, and its fake: no credential in the sandbox; the real one reaches its model only through the Kernel's
+    gateway (ADR-0030)."""
+    return launcher.Launch(tuple(argv), relay=relay, keep=tuple(_opencode_sessions(inst, resume)) if resume else ())
+
+
 class Adapter(Protocol):
     name: str
 
-    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
-             resume: str | None = None) -> list[str]: ...
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
+        """How to start this program for one call, as data: its command line, and what it needs beyond the base
+        sandbox, by name only (launcher.GRANTS, launcher.SECRETS). Raises ConfigError when it will not start this call
+        (a skill copy changed, a prompt too long)."""
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         """What the call came to, in the Kernel's terms (CallOutcome): its result, cost, tokens, plan reading and stop.
         Everything a supplier prints in its own way is read here, not by the Kernel."""
 
-    def relay(self, kernel_dir: Path, run: str, config: dict) -> Gateway | None:
-        """The Kernel's model gateway this program's call goes through (ADR-0030), set up from the Kernel config in
-        force (config); None when it needs none. Raises ConfigError when the gateway cannot be set up."""
-
 
 class ClaudeCodeAdapter:
     name = "claude-code"
 
-    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
-             resume: str | None = None) -> list[str]:
-        return claude_argv(inst, prompt, max_budget_usd, resume)
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
+        return claude_launch(inst, claude_argv(inst, prompt, max_budget_usd, resume), resume)
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return claude_outcome(stdout, exit_code)
-
-    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
-        return None
 
 
 class FakeAdapter:
@@ -519,51 +578,46 @@ class FakeAdapter:
     def __init__(self, behaviors: dict) -> None:
         self.behaviors = behaviors
 
-    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
-             resume: str | None = None) -> list[str]:
+    def fake_argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+                  resume: str | None = None) -> list[str]:
         # 沙箱里读不到仓库目录，所以把假智能体的源码直接作为 -c 参数交给 Python。
         return [sys.executable, "-I", "-c", FAKE_AGENT_SOURCE.read_text(),
                 json.dumps(self.behaviors.get(inst.role, {})),
                 "--role", inst.role, "--max-budget-usd", usd_arg(max_budget_usd), "-p", prompt,
                 *(("--resume", resume) if resume else ())]
 
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
+        return claude_launch(inst, self.fake_argv(inst, prompt, max_budget_usd, resume), resume)
+
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return claude_outcome(stdout, exit_code)
-
-    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
-        return None
 
 
 class CodexAdapter:
     name = "codex"
 
-    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
-             resume: str | None = None) -> list[str]:
-        return codex_argv(inst, codex_prompt(prompt, bool(resume)), resume)
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
+        return codex_launch(inst, codex_argv(inst, codex_prompt(prompt, bool(resume)), resume), resume)
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
-        """Codex does not say which model it used: the one launcher runs for this role."""
+        """Codex does not say which model it used: the one its launch runs for this role."""
         model = codex_model_for(inst.role) if inst.role in CODEX_MODELS else ""
         return dataclasses.replace(codex_outcome(inst, stdout, exit_code), model=model)
 
-    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
-        return None
-
 
 class FakeCodexAdapter(FakeAdapter):
-    """假 Codex：同一个假智能体，按 Codex 的格式输出；提示照样经过 Codex 的转换。"""
+    """假 Codex：同一个假智能体，按 Codex 的格式输出；提示照样经过 Codex 的转换，沙箱和 Codex 的一样。"""
     name = "fake-codex"
 
-    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
-             resume: str | None = None) -> list[str]:
-        return [*super().argv(inst, codex_prompt(prompt, bool(resume)), max_budget_usd, resume),
-                "--format", "codex"]
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
+        argv = [*self.fake_argv(inst, codex_prompt(prompt, bool(resume)), max_budget_usd, resume), "--format", "codex"]
+        return codex_launch(inst, argv, resume)
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return codex_outcome(inst, stdout, exit_code)
-
-    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
-        return None
 
 
 @dataclass(frozen=True)
@@ -671,25 +725,28 @@ class OpenCodeAdapter:
     def __init__(self, settings: OpenCode) -> None:
         self.settings = settings
 
-    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
-             resume: str | None = None) -> list[str]:
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
         prompt = codex_prompt(prompt, bool(resume), OPENCODE_PREAMBLE)
         if len(prompt.encode()) > LONGEST_PROMPT:
             raise ConfigError(f"给 OpenCode 的提示太长了（{len(prompt.encode())} 字节，最多 {LONGEST_PROMPT}），没有启动。")
         s = self.settings
-        return [sys.executable, "-I", "-c", GATEWAY_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT),
+        argv = [sys.executable, "-I", "-c", GATEWAY_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT),
                 "/usr/bin/env", f"OPENCODE_CONFIG_CONTENT={opencode_config(s)}",
                 *(f"OPENCODE_DISABLE_{x}=true" for x in OPENCODE_OFF),
                 str(s.binary), "run", "--format", "json", "--model", f"{s.provider}/{s.model}",
                 *(("--session", launcher.checked_session_id(resume)) if resume else ()), prompt]
+        return opencode_launch(inst, argv, resume, relay=True)
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return dataclasses.replace(opencode_outcome(stdout, exit_code), model=self.settings.model)
 
-    def relay(self, kernel_dir: Path, run: str, config: dict) -> Gateway:
-        """Every OpenCode call goes through the gateway, with the "opencode" settings in force now (a cap raised
-        during a Run counts from its next call)."""
-        return Gateway(opencode_settings(config.get("opencode")), kernel_dir, run)
+
+
+def gateway(kernel_dir: Path, run: str, config: dict) -> Gateway:
+    """The model gateway of one call whose launch relays (OpenCode), with the "opencode" settings in force now (config):
+    a cap raised during a Run counts from its next call. Raises ConfigError when it cannot be set up."""
+    return Gateway(opencode_settings(config.get("opencode")), kernel_dir, run)
 
 
 # ====================================================================== 模型转发（ADR-0030）
@@ -1252,16 +1309,14 @@ class FakeOpenCodeAdapter(FakeAdapter):
     """假 OpenCode：同一个假智能体，按 OpenCode 的格式输出。"""
     name = "fake-opencode"
 
-    def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
-             resume: str | None = None) -> list[str]:
-        return [*super().argv(inst, codex_prompt(prompt, bool(resume), OPENCODE_PREAMBLE), max_budget_usd, resume),
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
+        argv = [*self.fake_argv(inst, codex_prompt(prompt, bool(resume), OPENCODE_PREAMBLE), max_budget_usd, resume),
                 "--format", "opencode"]
+        return opencode_launch(inst, argv, resume, relay=False)
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return opencode_outcome(stdout, exit_code)
-
-    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
-        return None
 
 
 # 额度用完时互相替补的另一家。OpenCode 没有替补。
