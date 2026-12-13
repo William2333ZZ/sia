@@ -802,6 +802,35 @@ def _put(root: int, rel: str, text: str | None = None, link: Path | None = None,
         os.close(d)
 
 
+_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _remove_tree(dir_fd: int, name: str) -> None:
+    """Remove the directory dir_fd/name and everything under it, following no link: each directory is opened from its
+    parent's descriptor with O_NOFOLLOW and a link is removed as itself. What shutil.rmtree(name, dir_fd=...) does
+    from Python 3.11, here for 3.10 too, and without recursion, so a deep tree an instance made cannot exhaust the
+    stack. A name that is a link or not a directory raises OSError and nothing is removed, as rmtree does."""
+    stack = [(dir_fd, name, os.open(name, _DIRECTORY, dir_fd=dir_fd))]
+    try:
+        while stack:
+            parent, here, fd = stack[-1]
+            with os.scandir(fd) as entries:
+                listed = [(e.name, e.is_dir(follow_symlinks=False)) for e in entries]
+            for entry, is_dir in listed:
+                if not is_dir:
+                    os.unlink(entry, dir_fd=fd)
+            sub = next((entry for entry, is_dir in listed if is_dir), None)
+            if sub is not None:
+                stack.append((fd, sub, os.open(sub, _DIRECTORY, dir_fd=fd)))
+                continue
+            stack.pop()
+            os.close(fd)
+            os.rmdir(here, dir_fd=parent)
+    finally:
+        for _, _, fd in stack:
+            os.close(fd)
+
+
 def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = ()) -> None:
     """Remove everything in the directory d except the kept paths (parts under the state directory) and the
     directories on the way to them. A link is removed itself; a directory is entered only through _at."""
@@ -817,7 +846,7 @@ def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = ()) -> None
             finally:
                 os.close(sub)
         elif is_dir:
-            shutil.rmtree(name, dir_fd=d)
+            _remove_tree(d, name)
         else:
             os.unlink(name, dir_fd=d)
 
@@ -845,7 +874,7 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
                 os.close(state)
         else:
             try:
-                shutil.rmtree(inst.state_dir.name, dir_fd=parent)
+                _remove_tree(parent, inst.state_dir.name)
             except FileNotFoundError:
                 pass
         root = _at(parent, (inst.state_dir.name,))

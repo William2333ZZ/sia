@@ -130,7 +130,8 @@ CHECKLIST = {
                  "往状态目录里写的每一处都还经 _at、_put 吗？",
                  "GRANTS、SECRETS 多了一项、或者一项的放行变宽了吗？每一项还写着为什么要、有什么风险吗？"
                  "一次启动（Launch）里的名字和文件还只能取自这两张表、只能落在假主目录里吗？",),
-        "tests": ("tests.test_isolation", "tests.test_saved_login", "tests.test_claude_login", "tests.test_prompt_prereqs"),
+        "tests": ("tests.test_isolation", "tests.test_saved_login", "tests.test_claude_login",
+                  "tests.test_prompt_prereqs", "tests.test_oldest_python"),
     },
     "kernel/survivors.py": {
         "prevents": "一次调用结束后，这个实例的进程一个不剩（另起会话的也算）；别的实例、用户的程序一个不误杀。",
@@ -152,7 +153,8 @@ CHECKLIST = {
                  "stop 还只从程序自己报的错（CallOutcome.error）和额度读数里认吗？智能体自己写的话会不会让内核停下等额度？",
                  "launch() 给出的放行和凭据还只是 launcher.GRANTS、SECRETS 里的名字吗？有没有哪一家多要了一项、"
                  "或者自己往环境变量里放了凭据？",),
-        "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls", "tests.test_prompt_prereqs"),
+        "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls", "tests.test_prompt_prereqs",
+                  "tests.test_oldest_python"),
     },
     "kernel/supply.py": {
         "prevents": "每种智能体程序只有一行：算哪一家（实例状态、套餐、额度都按它取）、给人看的叫法、报不报美元；"

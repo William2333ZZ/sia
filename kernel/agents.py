@@ -912,8 +912,9 @@ REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body read for its rese
 # resets_in, reset_after are a time from now; resets_at, reset_at, reset_time are a point in time.
 _WAIT_KEY = re.compile(r"(?:retryafter|retryin|resetsin|resetin|resetafter|(?P<at>resetsat|resetat|resettime))"
                        r"(?P<unit>s|sec|seconds|ms|millis|milliseconds)?")
-_WAIT_ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?"
-                       r"(?:Z|[+-][0-9]{2}:?[0-9]{2})")
+_WAIT_ISO = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})[T ](?P<minute>[0-9]{2}:[0-9]{2})"
+                       r"(?::(?P<second>[0-9]{2})(?:\.(?P<fraction>[0-9]{1,9}))?)?"
+                       r"(?:(?P<utc>Z)|(?P<zone>[+-][0-9]{2}):?(?P<zone_minutes>[0-9]{2}))")
 
 
 def refusal_until(headers: dict, body: bytes, now: float) -> float:
@@ -979,9 +980,13 @@ def _body_wait(body: bytes, now: float) -> float | None:
 def _field_time(named: re.Match, value, now: float) -> float | None:
     """One named field as a time: an ISO 8601 time with its zone, or a number of seconds (milliseconds when the key
     says so). A point-in-time key without a unit takes a number past 1e11 for epoch milliseconds."""
-    if isinstance(value, str) and _WAIT_ISO.fullmatch(value):
+    if isinstance(value, str) and (iso := _WAIT_ISO.fullmatch(value)):
+        # Written out in the one form Python 3.10's fromisoformat reads (no Z, 3 or 6 digits of fraction).
+        zone = "+00:00" if iso["utc"] else f"{iso['zone']}:{iso['zone_minutes']}"
+        fraction = (iso["fraction"] or "").ljust(6, "0")[:6]
         try:
-            return datetime.fromisoformat(value).timestamp()
+            return datetime.fromisoformat(f"{iso['day']}T{iso['minute']}:{iso['second'] or '00'}.{fraction}{zone}"
+                                          ).timestamp()
         except (ValueError, OverflowError):
             return None
     n = _number(value)
