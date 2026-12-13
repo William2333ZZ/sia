@@ -129,6 +129,9 @@ BUGFIX_IMPLEMENTER_RULE = """\
 输出照抄，不转述、不拼接；太长就留下能看出失败原因和通过结果的那一段。每次交给把关方都要带，退回修复后再交也一样；缺 before 或 after，把关方不放行。
 审查副本里你的提交会被压成一个，“先提交失败的检查、再提交修复”的提交顺序把关方看不到，不算证据；证据就是这两段输出，把关方会把这条检查拿到基线上重跑。
 """ + _pstack_help(("skills/tdd/SKILL.md", "skills/poteto-mode/playbooks/bug-fix.md"))
+# #798：kernel-line 的修毛病单把第 5 步的后半句换掉，和 kernel-line 的测试范围规矩说法一致
+BUGFIX_STEP5_TAIL = "；然后跑相关测试。\n"
+BUGFIX_STEP5_TAIL_KERNEL_LINE = "；别的测试照上面 kernel-line 的规矩跑，不另跑相关测试。\n"
 
 
 def _label_names(item: dict | None) -> list:
@@ -377,11 +380,14 @@ def _role_brief(name: str, item: dict | None = None) -> str:
     tgt = _tgt()
     base = ROLE_BRIEF[name] if tgt is target.SIA else brief(ROLES[name], tgt)
     # 外部项目那份对象说明下一律不加：同时标了 project: 和 kernel-line 的单按外部项目走（ADR-0023、#611）
-    if tgt is target.SIA and name in KERNEL_LINE_TEST_RULE and is_kernel_line(item):
+    kernel_line_rule = tgt is target.SIA and name in KERNEL_LINE_TEST_RULE and is_kernel_line(item)
+    if kernel_line_rule:
         base += "\n" + KERNEL_LINE_TEST_RULE[name]
     if name == IMPLEMENTER:
         if is_bugfix(item):
-            base += "\n" + BUGFIX_IMPLEMENTER_RULE
+            # #798：附了 kernel-line 测试规矩的单，第 5 步不再叫动手方另跑相关测试
+            rule = BUGFIX_IMPLEMENTER_RULE
+            base += "\n" + (rule.replace(BUGFIX_STEP5_TAIL, BUGFIX_STEP5_TAIL_KERNEL_LINE) if kernel_line_rule else rule)
         base += _remote_check_help(item)
     return base
 
