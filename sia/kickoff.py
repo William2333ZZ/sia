@@ -17,6 +17,8 @@ One line is added on a failed wrap-up (NOT_ADOPTED) and one on a bug-fix fix tur
 A project's Order gets the same kickoffs plus the project's own rules (#852): its check command, the .github
 rule, and in an empty repository that there is no start commit. The turns on a resumed session are the same for
 both, and so is the change note with its four sections; a project's three-section delivery note is not asked for.
+A request with no Order that runs in a project gets the project's rules too: the builder needs the check command
+whichever way the work arrived (#862).
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ REVIEW_SKILL = "/mattpocock-skills:code-review"
 # Order text once, so the copy is cut from what it is shown and put back when it amends the Order.
 JSON_COPY_HEADING = re.compile(r"^##\s*Order 草稿原文\s*$")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+_JSON_FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*json\s*$")
 _NEXT_SECTION = re.compile(r"^#{1,2}\s")
 SOURCE_ISSUE = re.compile(r"取自\s*#\d+")
 
@@ -114,15 +117,31 @@ def _outside_fences(lines: list[str]) -> list[int]:
     return found
 
 
+def _copy_behind_an_unclosed_fence(lines: list[str]) -> int | None:
+    """Index of the last heading line when all that follows it is one JSON code fence, else None."""
+    start = next((i for i in reversed(range(len(lines))) if JSON_COPY_HEADING.match(lines[i])), None)
+    rest = [] if start is None else [line.strip() for line in lines[start + 1:] if line.strip()]
+    opened = _JSON_FENCE.match(rest[0]) if rest else None
+    if not opened:
+        return None
+    fence = opened.group(1)
+    closing = [n for n, line in enumerate(rest) if n and set(line) == {fence[0]} and len(line) >= len(fence)]
+    return start if closing == [len(rest) - 1] else None
+
+
 def split_order(body) -> tuple[str, str]:
     """(the Order text, the JSON copy section the Kernel appended to it). No copy: (body, "").
 
     The Kernel appends its copy at the end, so the copy starts at the last heading line. An Order text may quote
-    the heading in a code block (#832), so a line inside a fence is never the heading.
+    the heading in a code block (#832), so a line inside a fence is never the heading. An Order text that leaves a
+    fence unclosed puts the appended copy inside that fence (#848): with no heading outside a fence, the copy is
+    still taken when it is the last heading line followed by one JSON code fence that runs to the end.
     """
     lines = str(body or "").splitlines()
     outside = _outside_fences(lines)
     start = next((i for i in reversed(outside) if JSON_COPY_HEADING.match(lines[i])), None)
+    if start is None:
+        start, outside = _copy_behind_an_unclosed_fence(lines), []
     if start is None:
         return str(body or ""), ""
     end = next((i for i in outside if i > start and _NEXT_SECTION.match(lines[i])), len(lines))

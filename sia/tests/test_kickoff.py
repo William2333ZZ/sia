@@ -244,6 +244,14 @@ class ProjectRules(unittest.TestCase):
                 self.assertNotIn(P, p)
                 self.assertNotIn("is handed back", p)
 
+    def test_a_request_with_no_order_in_a_project_gets_the_lines_too(self):
+        """#862: the builder in a project needs the check command whichever way the work arrived."""
+        builder = prompt(item=None, project=PROJECT)
+        self.assertIn("Check command: npm test", builder)
+        self.assertIn("Do not change files under .github/; such a change is handed back.", builder)
+        self.assertIn("Check command: npm test", prompt(*self.REVIEW, item=None, project=PROJECT))
+        self.assertIn("there is no start commit", prompt(item=None, project=EMPTY_PROJECT))
+
     def test_the_added_lines_are_at_most_500_characters(self):
         for h in ([], self.REVIEW):
             added = len(prompt(*h, project=EMPTY_PROJECT)) - len(prompt(*h)) - len("npm test")
@@ -455,6 +463,47 @@ class QuotedHeading(unittest.TestCase):
     def test_an_amended_text_that_quotes_the_heading_gets_the_copy_back(self):
         new = self.SHOWN.replace("All tests", "All the tests")
         self.assertEqual(kickoff.with_json_copy(new, self.ITEM), new + "\n\n" + self.COPY + "\n")
+
+
+class UnclosedFence(unittest.TestCase):
+    """#848: an Order text that opens a code fence and never closes it still has its appended JSON copy cut."""
+    HEADING = "## Order 草稿原文"
+    COPY = HEADING + '\n\n```json\n{"title": "t"}\n```'
+    FENCES = ("```", "~~~~")
+
+    @staticmethod
+    def shown(fence):
+        return "Do it.\n\n" + fence + "\nprint(1)\n\n## Acceptance criteria\n\n- All tests pass."
+
+    def item(self, fence):
+        return {"number": 9, "title": "t", "body": self.shown(fence) + "\n\n" + self.COPY + "\n", "labels": []}
+
+    def test_the_appended_copy_is_cut(self):
+        for fence in self.FENCES:
+            with self.subTest(fence=fence):
+                self.assertEqual(kickoff.split_order(self.item(fence)["body"]), (self.shown(fence), self.COPY))
+
+    def test_both_kickoffs_show_the_acceptance_criteria_without_the_copy(self):
+        for fence in self.FENCES:
+            for p in (kickoff.builder(self.item(fence)), kickoff.reviewer(self.item(fence))):
+                with self.subTest(fence=fence):
+                    self.assertIn("\n- All tests pass.\n", p)
+                    self.assertNotIn('{"title": "t"}', p)
+
+    def test_an_amended_text_gets_the_copy_back(self):
+        for fence in self.FENCES:
+            with self.subTest(fence=fence):
+                self.assertEqual(kickoff.with_json_copy("New text.", self.item(fence)),
+                                 "New text.\n\n" + self.COPY + "\n")
+
+    def test_without_an_appended_copy_nothing_is_cut(self):
+        for fence in self.FENCES:
+            shown = self.shown(fence)
+            quoted = shown + "\n" + self.HEADING + "\nmore text"
+            with self.subTest(fence=fence):
+                self.assertEqual(kickoff.split_order(shown), (shown, ""))
+                self.assertEqual(kickoff.split_order(quoted), (quoted, ""))
+                self.assertEqual(kickoff.split_order(shown + "\n\n" + self.COPY + "\n\nlast words\n")[1], "")
 
 
 class Amend(unittest.TestCase):
