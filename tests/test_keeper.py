@@ -99,7 +99,9 @@ class OffAndIdle(Case):
                 self.assertEqual(self.rounds() + self.home.events("keeper_action"), [])
                 self.assertEqual(self.launched(), [])
                 self.assertFalse((self.home.kernel / "state" / "keeper.json").exists())
-                self.assertNotIn("keeper", (self.sia_ok("status") + self.sia_ok("inbox")).lower())
+                shown = self.sia_ok("status") + self.sia_ok("inbox")
+                self.assertNotIn("keeper", shown.lower())
+                self.assertNotIn("看护", shown)
         self.assertIn("The keeper is off", self.sia_ok("keeper", "report"))
 
     def test_with_nothing_to_look_at_no_instance_is_launched(self):

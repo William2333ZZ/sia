@@ -199,7 +199,7 @@ class GitHubBlips(Case):
                 self.approve(1)
                 self.home.gh.fail_next("list_issues", -1)
                 r = self.serve(expect=3)
-                self.assertIn("GitHub 连不上，重试了几次都没成功", r.stdout)
+                self.assertIn("GitHub could not be reached while taking an Order, even after several retries", r.stdout)
                 self.assertTrue(self.home.events("github_unavailable"))
                 self.assertFalse(self.home.attempts())
 
