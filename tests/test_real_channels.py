@@ -396,7 +396,7 @@ elif args[:2] == ["pr", "view"]:
 elif args[:2] == ["issue", "edit"] and "boom" in args:
     sys.stderr.write("HTTP 422 something broke")
     sys.exit(1)
-elif args[:3] == ["issue", "close", "13"]:
+elif args[:3] == ["issue", "close", "13"] or args[:3] == ["issue", "comment", "14"]:
     sys.stderr.write("Post \"https://api.github.com/graphql\": EOF")
     sys.exit(1)
 '''
@@ -495,11 +495,15 @@ class GhChannelWithFakeGh(unittest.TestCase):
     def test_an_issue_is_closed_before_the_closing_comment_and_a_failed_close_says_nothing(self):
         """A comment saying the issue was closed, on an issue still open, misleads whoever reads it."""
         self.gh.close(5, "收尾", not_planned=True)
-        with self.assertRaises(limits.ConfigError):
+        with self.assertRaises(limits.ConfigError) as failed:
             self.gh.close(13, "收尾")
+        self.assertNotIsInstance(failed.exception, github_channel.CommentLost)
+        with self.assertRaises(github_channel.CommentLost):  # closed; only the comment is missing
+            self.gh.close(14, "收尾")
         cmds = [c["args"][:-2] for c in self.log()]
         self.assertEqual(cmds, [["issue", "close", "5", "--reason", "not planned"], ["issue", "comment", "5", "--body-file", "-"],
-                                ["issue", "close", "13"]])
+                                ["issue", "close", "13"], ["issue", "close", "14"],
+                                ["issue", "comment", "14", "--body-file", "-"]])
 
     def test_failures_are_plain_refusals(self):
         with self.assertRaises(limits.ConfigError) as cm:

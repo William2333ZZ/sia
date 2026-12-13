@@ -1490,7 +1490,7 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
             _update(k, lambda st: (st.get("screened") or {}).pop(key, None))
             raise
     if verdict in ("decline", "duplicate"):
-        desk.gh.close(n, text)
+        desks.close(desk, n, text, None)
         if item is not None:
             dm.reply(o.item, "reject", f"看护 Agent 判定{VERDICT_PLAIN[verdict]}（第 {round_id} 轮），见 #{n} 上的评论")
         if verdict == "duplicate":
@@ -1637,12 +1637,12 @@ def perform(k, p: dict, round_id: str) -> str:
     elif action == "close_issue":
         runs = "、".join(p["evidence"])
         try:
-            desks.sia(k).gh.close(
-                target, f"看护 Agent（替决定方做例行事，第 {round_id} 轮）关掉了这张单。\n"
+            desks.close(
+                desks.sia(k), target, f"看护 Agent（替决定方做例行事，第 {round_id} 轮）关掉了这张单。\n"
                         f"内核核对过的只有这些：{postable(runs)} 做的就是这张单，而且已经换上新版本。"
                         "单上的验收条件是不是都满足了，内核没有核对。\n"
                         f"它的理由（{WRITTEN_BY_AGENT}）：{postable(reason)}\n"
-                        "不同意的话重开这张单就行：重开之后看护 Agent 不会再关它。")
+                        "不同意的话重开这张单就行：重开之后看护 Agent 不会再关它。", None)
         except ConfigError as e:
             return f"GitHub 暂时没能关掉它（{brief(str(e), 150)}）"
         _update(k, lambda st: st.setdefault("closed", []).append(target))

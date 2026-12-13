@@ -866,7 +866,7 @@ def _done_by(k, a: dict, desk, dm, claims: list[dict], once) -> None:
                 p["next_time"].append(f"{said}：内核核对过，可是照选活的话关单到了上限（每轮 {MAX_CLOSES} 张、"
                                       f"每天 {MAX_CLOSES_PER_DAY} 张），这一轮没有关，下一轮再提")
                 continue
-            problem = once(f"close:{i}", lambda: _close(desk, c, _done_comment(a, rec)))
+            problem = once(f"close:{i}", lambda: _close(desk, a, c, _done_comment(a, rec)))
             if problem:
                 rec["outcome"] = "put_off"
                 p["next_time"].append(f"{said}：内核核对过，{problem}，下一轮再提")
@@ -924,11 +924,11 @@ def _done_check(k, desk, c: dict, attempts: list[dict], issues: list[dict], file
     return found + [f"没有开着的单以 #{n} 为前提"], ""
 
 
-def _close(desk, c: dict, comment: str) -> str:
+def _close(desk, a: dict, c: dict, comment: str) -> str:
     """Close #issue as not planned, the comment naming #by; why it could not, or "". Not planned, never completed:
-    nothing reads it as work done."""
+    nothing reads it as work done. A comment that failed after the close is left later (desks.close)."""
     try:
-        desk.gh.close(c["issue"], comment, not_planned=True)
+        desks.close(desk, c["issue"], comment, a["id"], not_planned=True)
     except ConfigError as e:
         return f"GitHub 没能关上它（{brief(str(e), 150)}）"
     return ""
@@ -954,7 +954,7 @@ def _answered(k, desk, a: dict, rec: dict, dm) -> bool:
         why = _done_check(k, desk, rec, k.runs.all(), desk.gh.list_issues(), workflow_host.filed_by(k))[1] if ok else ""
     except (decision.Waiting, ConfigError):
         return False
-    if ok and not why and _close(desk, rec, f"决定方同意关掉这张单：它已经由 #{rec['by']} 做完（选活第 {a['number']} 次 Run "
+    if ok and not why and _close(desk, a, rec, f"决定方同意关掉这张单：它已经由 #{rec['by']} 做完（选活第 {a['number']} 次 Run "
                                             f"说的，{a['id']}；内核在关之前又核对了一遍），记为不做了。"
                                             + (f"\n决定方说：{note}" if note else "")):
         return False
@@ -989,7 +989,7 @@ def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str) -> None:
         _approve(k, desk, a, r["issue"], "看护 Agent 代批选活提出的工作项" if by_keeper else "决定方批准选活提出的工作项",
                  False, "" if by_keeper else note, expect=by_keeper)
     elif (desk.gh.get_issue(r["issue"]) or {}).get("state") != "closed":  # 看护 Agent 判定不批准时自己关过了
-        desk.gh.close(r["issue"], f"决定方没有批准这张选活提出的工作项：{note}")
+        desks.close(desk, r["issue"], f"决定方没有批准这张选活提出的工作项：{note}", a["id"])
 
 
 def catch_up(k, desk, dm) -> int:
