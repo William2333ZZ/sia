@@ -1,29 +1,40 @@
-"""选活 Run 交出的 Order 草稿：内核怎么读它、把它写成工作项、判它要不要人批准（受保护的内核，ADR-0024）。
+"""Order drafts from a picking Run: how the Kernel reads one, writes it as an Order, and decides whether a person
+must approve it (protected Kernel, ADR-0024).
 
-这里只有不碰外界的函数；流程在 kernel/picking.py。
+This file has only functions that do not touch the outside world; the flow is in kernel/picking.py.
 
-草稿能不能派，不在这里判：那是运行版本里 `sia/order.py` 的事，内核在沙箱里运行它、只看退出码
-（kernel/picking.py）。这里判的是另一件事——这张单要不要人批准。决定方分诊规则 L 把五类事留给人：
-内核变更、放宽上限或权限、凭据、对外发布、删数据；看护 Agent 批准 Order 之后（ADR-0032）又加了两类：
-钱或账号、仓库可见性。内核按单子里的文字判，不看单子怎么说自己；名单只在这一处。
+Whether a draft can be dispatched is not decided here. That is the job of `sia/order.py` in the running version:
+the Kernel runs it in the sandbox and reads only its exit code (kernel/picking.py). Here the Kernel decides
+something else: whether a person must approve the Order. The decision maker's triage rule L leaves five kinds to a
+person: Kernel changes, loosening limits or permissions, credentials, publishing, deleting data. When the keeper
+started approving Orders (ADR-0032), two kinds were added: money or accounts, and repository visibility. The Kernel
+judges by the Order's text, not by what the Order says about itself. The list lives only here.
 
-三种判法（ADR-0034）：
-- 内核按结构判：标题以 [Kernel] 开头（这里）、标着 kernel-line、草稿走的不是 default 这条 Line（off_line）。
-  只是提到内核（"内核"这类字、内核的路径）不再要人批，而是当成证据（kernel_evidence）递给批准的 Agent 掂量。
-- 上限或权限、对外发布按“要它去做”判：动词挨着对象（放宽上限、给权限、推送到某处、per_attempt 改成 7200、让沙箱联网）。
-  只有紧挨着动词的一个否定算写明不做（不放宽、do not push）；两个否定叠着（不得不）、问句（要不要）、被动（上限被放宽）、
-  should be raised 都算要做。
-- 凭据、删数据、钱或账号、仓库可见性整段严判，不看否定，按构造包住旧筛查：9800cc1 的词表原样留着（BASELINE），
-  和新认出的说法（毁东西的命令、秘钥、ghp_ 前缀、换套餐、转走仓库……）一起，在每一种读法上都找（_views：旧筛查的读法、
-  清洗后删掉标记的、清洗后把标记换成空格的），哪一种找到都算。唯一的豁免是整个子句正好是量过的样板（_TEMPLATES：
-  现有测试不删、把那句删掉后测试失败、gh 没登录没能查重……），样板里只有固定的字和很小的封闭词槽；豁免以外的文字，
-  旧筛查认得的新筛查一定认得（tests/test_picking.py 拿冻住的旧筛查逐条核对）。
+Three ways to judge (ADR-0034):
+- The Kernel judges by structure: a title that starts with [Kernel] (here), the kernel-line label, or a draft
+  whose Line is not default (off_line). Only mentioning the Kernel (words like "Kernel", Kernel paths) no longer
+  needs a person. It is evidence (kernel_evidence) for the approving agent to weigh.
+- Limits or permissions, and publishing, count when the text asks for them: a verb next to its object (loosen a
+  limit, grant a permission, push somewhere, set per_attempt to 7200, let the sandbox go online). Only one
+  negation right before the verb says "do not" (do not loosen, do not push). Two stacked negations, questions,
+  the passive voice and "should be raised" all count as asking.
+- Credentials, deleting data, money or accounts, and repository visibility are judged strictly on the whole text,
+  negations ignored, and they contain the old screen by construction. The 9800cc1 word list stays as it is
+  (BASELINE). It is searched together with the newly found forms (destructive commands, other words for keys,
+  the ghp_ prefix, plan changes, moving a repository away...) in every reading (_views: the old screen's
+  reading, a cleaned copy with marks deleted, a cleaned copy with marks turned into spaces). A hit in any of
+  them counts. The only exemption is a clause that is exactly a measured template (_TEMPLATES: existing tests
+  are not deleted, the test fails once that sentence is removed, gh was not logged in so duplicates were not
+  checked...). Templates hold only fixed words and very small closed slots. Outside the exemption, whatever the
+  old screen catches the new one catches too (tests/test_picking.py checks each item against the frozen old screen).
 
-上限或权限、对外发布找词用的是 _matchable 那一份：解开转义、去掉 HTML 标签和注释、反引号、看不见的字，再 normal()
-（全角转半角、大小写统一、去掉看不见的格式和控制字符）。看护 Agent 读到的照旧是 normal() 那一份。词表里的中文词连繁体
-一起认。文字本身像在伪装（有看不见的格式或控制字符、字里夹着不占位的字、转义套了好几层、一个词里混着拉丁字母和西里尔
-或希腊字母）就直接算要人批。词表只是最后一道兜底：换个说法（"把机器上那串连 GitHub 用的字符换掉"）它认不出，真正的
-保证在结构上（ADR-0032、ADR-0034）。
+Limits or permissions, and publishing, search the _matchable copy: escapes decoded; HTML tags and comments,
+backticks and invisible characters removed; then normal() (full width to half width, one case, invisible format
+and control characters removed). The keeper still reads the normal() copy. Chinese words in the lists also match
+their traditional forms. Text that looks disguised needs a person right away: invisible format or control
+characters, characters that take no space inside a word, escapes nested many times, or one word that mixes Latin
+letters with Cyrillic or Greek ones. The word lists are only the last fallback. Another wording ("swap the string
+this machine uses to reach GitHub") slips past them. The real guarantee is structural (ADR-0032, ADR-0034).
 """
 
 from __future__ import annotations
@@ -41,7 +52,7 @@ TITLE_CHARS = 80
 
 
 def parse(text: str) -> dict | None:
-    """草稿的 JSON 对象；读不出或不是对象返回 None。"""
+    """The draft's JSON object; None when it cannot be read or is not an object."""
     try:
         obj = json.loads(text)
     except (ValueError, RecursionError):
@@ -62,18 +73,19 @@ def _dicts(v) -> list[dict]:
 
 
 def title(order: dict) -> str:
-    """工作项的标题：Order 格式里没有标题字段，取"要交什么"的第一行。"""
+    """The Order's title. The Order format has no title field, so it is the first line of "deliverable"."""
     for line in _s(order.get("deliverable")).splitlines():
         if line.strip():
             return brief(line, TITLE_CHARS)
     return ""
 
 
-SOURCE_FIELD, SOURCE = "source", "picking"  # 运行版本 docs/order-format.md 里的来源字段
+SOURCE_FIELD, SOURCE = "source", "picking"  # the source field in the running version's docs/order-format.md
 
 
 def stamped(text: str) -> str:
-    """把草稿的来源写成"选活"（不管它自己报的是什么）再交给判据；读不成对象的原样交回，让判据去说读不了。"""
+    """Set the draft's source to "picking" (whatever it says itself) before the check reads it. Text that is not
+    an object goes back as it is, so the check can say it cannot read it."""
     try:
         obj = json.loads(text)
     except ValueError:
@@ -84,54 +96,62 @@ def stamped(text: str) -> str:
 
 
 def serves(order: dict) -> str:
-    """草稿服务的条件编号（运行版本 docs/bootstrap-acceptance.md 里的，如 B2.3）；内核原样透传，不核对。"""
+    """The condition the draft serves (from the running version's docs/bootstrap-acceptance.md, such as B2.3).
+    The Kernel passes it through as it is and does not check it."""
     v = order.get("serves")
     return " ".join(v.split())[:80] if isinstance(v, str) else ""
 
 
-# 草稿的 labels 里内核肯打成 GitHub 标签的名单；名单外的一律忽略（草稿是实例写的，不能让它随手打标签）。
-# kernel-line 就是 kernel/kernel_flow.py 的 LABEL：带它的单走 Kernel Line，由人批准。
+# The labels from a draft's labels that the Kernel will set on GitHub. Others are ignored: an instance wrote the
+# draft, so it must not set labels at will.
+# kernel-line is the LABEL of kernel/kernel_flow.py: an Order with it goes on the Kernel Line, and a person approves.
 ALLOWED_LABELS = ("kernel-line",)
 
 
 def labels(order: dict) -> list[str]:
-    """草稿 labels 里在名单（ALLOWED_LABELS）上的那些，按名单的顺序，不重复；别的、写得不成样的都不要。
-    一字不差才算：" kernel-line "、"kernel-line\\n" 都不算，内核不替草稿修。"""
+    """The draft's labels that are on the list (ALLOWED_LABELS), in list order, without repeats. Anything else, or
+    anything badly written, is dropped. Only an exact match counts: " kernel-line " and "kernel-line\\n" do not.
+    The Kernel does not fix drafts."""
     v = order.get("labels")
     asked = {x for x in v if isinstance(x, str)} if isinstance(v, list) else set()
     return [name for name in ALLOWED_LABELS if name in asked]
 
 
 def kernel_order(order: dict) -> str:
-    """草稿自己的 labels 里带着名单上的标签（kernel-line）时，为什么只能由人批准；没带返回空串。
-    按草稿判，不按 GitHub 上那张单现在的标签：选活不自动批准它（kernel/picking.py），看护 Agent 不判它（kernel/keeper.py）。"""
+    """Why only a person may approve the draft when its own labels carry a label from the list (kernel-line);
+    empty when they do not. Judged by the draft, not by the Order's current labels on GitHub: picking does not
+    approve it automatically (kernel/picking.py), and the keeper does not judge it (kernel/keeper.py)."""
     named = labels(order)
-    return f"它的草稿带着标签 {'、'.join(named)}：改 Kernel 的 Order 必须由人批准" if named else ""
+    return f"its draft carries the label {', '.join(named)}: an Order that changes the Kernel must be approved by a person" if named else ""
 
 
 def body(order: dict, attempt_id: str) -> str:
-    """工作项的正文：给人看的几段，加上草稿原文。批准后锁定的就是它，动手方照它做。"""
-    parts = ([f"服务条件：{serves(order)}", ""] if serves(order) else []) + [f"（这张工作项由 SIA 的选活 Run {attempt_id} 提出——来源是内核记的，不看草稿自报；内核已对草稿跑过 Order 可派判据。）", "",
-             "## 要交什么", _s(order.get("deliverable")), "",
-             "## 怎么算做成", *[f"- {x}" for x in _strs(order.get("acceptance"))], "",
-             "## 不含", *([f"- {x}" for x in _strs(order.get("out_of_scope"))] or ["（没写）"]), ""]
+    """The Order's body: a few sections for people, plus the original draft. This is what gets locked on approval,
+    and the implementer works from it."""
+    parts = ([f"Serves: {serves(order)}", ""] if serves(order) else []) + [
+             f"(SIA's picking Run {attempt_id} proposed this Order. The Kernel recorded the source and did not trust "
+             f"the draft's own claim. The Kernel has run the Order dispatch check on the draft.)", "",
+             "## Deliverable", _s(order.get("deliverable")), "",
+             "## Done when", *[f"- {x}" for x in _strs(order.get("acceptance"))], "",
+             "## Not included", *([f"- {x}" for x in _strs(order.get("out_of_scope"))] or ["(not written)"]), ""]
     line = order.get("line") if isinstance(order.get("line"), dict) else {}
-    parts += ["## Line", f"{_s(line.get('name'))}：{_s(line.get('reason'))}", "",
-              "## 原话", _s(order.get("raw_request")), ""]
+    parts += ["## Line", f"{_s(line.get('name'))}: {_s(line.get('reason'))}", "",
+              "## Original request", _s(order.get("raw_request")), ""]
     qa = _dicts(order.get("qa"))
     if qa:
-        plain = {"answered": "已答", "inferred": "推断，还没人确认", "pending": "待答"}
-        parts += ["## 问答", *[f"- 问：{_s(q.get('question'))} 答：{_s(q.get('answer'))}"
-                              f"（{plain.get(q.get('status'), q.get('status'))}）" for q in qa], ""]
+        plain = {"answered": "answered", "inferred": "inferred, not yet confirmed by anyone", "pending": "waiting for an answer"}
+        parts += ["## Questions and answers",
+                  *[f"- Q: {_s(q.get('question'))} A: {_s(q.get('answer'))}"
+                    f" ({plain.get(q.get('status'), q.get('status'))})" for q in qa], ""]
     refs = _dicts(order.get("references"))
     if refs:
-        parts.append("## 引用的内容（已抄进来）")
+        parts.append("## Referenced content (copied in)")
         for r in refs:
             parts += [f"### {_s(r.get('ref'))}", _s(r.get("content")), ""]
     deps = _dicts(order.get("depends_on"))
     if deps:
-        parts += ["## 依赖", *[f"- {_s(d.get('ref'))}（{'已换上' if d.get('landed') is True else '没换上'}"
-                              f"；依据：{_s(d.get('evidence'))}）" for d in deps], ""]
+        parts += ["## Depends on", *[f"- {_s(d.get('ref'))} ({'swapped in' if d.get('landed') is True else 'not swapped in'}"
+                                     f"; evidence: {_s(d.get('evidence'))})" for d in deps], ""]
     parts += [DRAFT_HEADING, "```json", json.dumps(order, ensure_ascii=False, indent=1), "```"]
     return "\n".join(parts)
 
@@ -141,18 +161,23 @@ def body(order: dict, attempt_id: str) -> str:
 DRAFT_HEADING, DRAFT_HEADING_EN = "## Order 草稿原文", "## Order draft (original)"
 
 
-# ---------------------------------------------------------------- 要不要人批准
+# ---------------------------------------------------------------- does a person have to approve
 #
-# 三种判法（ADR-0034），都在 _hits 里：
-# - 凭据、删数据、钱或账号、仓库可见性：整段严判，不看否定。去掉整句是样板的子句（without_exempt_clauses）之后，
-#   在每一种读法（_views）上找 BASELINE（9800cc1 的词表，原样）和新认出的说法，哪一种找到都算。
-# - 上限或权限、对外发布：要它去做才算（动词挨着对象），在 _matchable 那一份上找。动词前面紧挨着一个否定才算写明不做。
-# - 内核：按结构判（标题开头的 [Kernel]、kernel-line、走的不是 default）；正文提到内核只是证据（kernel_evidence）。
-# 看不见的字夹在字里、转义套了好几层，本身就算伪装（disguise）。
+# Three ways to judge (ADR-0034), all in _hits:
+# - Credentials, deleting data, money or accounts, repository visibility: strict on the whole text, negations
+#   ignored. After removing clauses that are exactly a template (without_exempt_clauses), BASELINE (the 9800cc1
+#   list, as it is) and the new forms are searched in every reading (_views). A hit in any reading counts.
+# - Limits or permissions, publishing: count only when asked for (a verb next to its object), searched in the
+#   _matchable copy. Only a negation right before the verb says "do not".
+# - Kernel: judged by structure ([Kernel] at the start of the title, kernel-line, a Line that is not default).
+#   Mentioning the Kernel in the body is only evidence (kernel_evidence).
+# Invisible characters inside a word and escapes nested many times are a disguise in themselves (disguise).
 
 def _word(*words: str) -> str:
-    """英文词：前后不挨着别的英文字母才算（"tag" 不算进 "stage"，挨着中文照样算）。整个是一组，可以接着往后拼。
-    左边的界写在第一个字母后面（意思一样）：式子以字母开头，re 才能凭首字母跳着找，长单子也快。"""
+    """English words: they count only when no other Latin letter touches them on either side ("tag" does not count
+    inside "stage"; next to Chinese it still counts). The whole is one group and can be extended. The left
+    boundary is written after the first letter (same meaning), so the pattern starts with a letter and re can skip
+    ahead by that letter: long Orders stay fast."""
     def one(w: str) -> str:
         if w[:1].isalpha() and w[1:2] not in ("", "?", "*", "+", "{"):
             return rf"{w[0]}(?<![A-Za-z].){w[1:]}(?![A-Za-z])"
@@ -161,17 +186,18 @@ def _word(*words: str) -> str:
 
 
 def _near(verbs: str, objects: str, gap: int) -> str:
-    """动词后面隔着至多 gap 个字（不跨句）就是对象。"""
+    """The object comes at most gap characters after the verb (within one sentence)."""
     return rf"(?:{verbs})[^。!?;]{{0,{gap}}}(?:{objects})"
 
 
 def _ask(verbs: str, objects: str, gap: int) -> str:
-    """要它去做（上限或权限、对外发布）：同 _near，动词圈在一个组里，好看它前面有没有否定（_negated）。"""
+    """Asked for (limits or permissions, publishing): like _near, with the verb in a group so _negated can look
+    for a negation before it."""
     return rf"({verbs})[^。!?;]{{0,{gap}}}(?:{objects})"
 
 
 def _ask_back(objects: str, verbs: str, gap: int) -> str:
-    """对象在前、动词在后：“上限从 300 提到 600”“上限被放宽到 600”。"""
+    """Object first, verb after: "上限从 300 提到 600", "上限被放宽到 600"."""
     return rf"(?:{objects})[^。!?;]{{0,{gap}}}({verbs})"
 
 
@@ -179,24 +205,27 @@ _SEP = r"[-_·・•‧∙⋅*.~|,、/]?"
 
 
 def _spelled(*words: str) -> str:
-    """严判的词：字中间夹了分隔符（密-钥、to·ken、t-o-k-e-n）也认。"""
+    """Strict words: also match with separators inside (密-钥, to·ken, t-o-k-e-n)."""
     return "|".join(_SEP.join(w) for w in words)
 
 
-# 内核按结构判（ADR-0034）：标题开头的 [Kernel] 标签。标着 kernel-line 的单、草稿走的不是 default 这条 Line，
-# 调用方（kernel/keeper.py、kernel/picking.py）另外拦。正文里提到内核只是证据（kernel_evidence），不再自己定要人批准。
+# The Kernel judges by structure (ADR-0034): a [Kernel] tag at the start of the title. Callers (kernel/keeper.py,
+# kernel/picking.py) stop kernel-line Orders and drafts whose Line is not default on their own. Mentioning the
+# Kernel in the body is only evidence (kernel_evidence) and no longer decides by itself that a person approves.
 KERNEL = "内核"
 DEFAULT_LINE = "default"
 _KERNEL_TAG = r"\s*[\[【]\s*(?:kernel|内核)\s*[\]】]"
-# 提到内核的字：内核的目录（名单在 kernel/ownership.py，写成路径才算，`sia/tests/` 这样的不算）、内核的决策记录、内核的叫法。
+# Words that mention the Kernel: Kernel directories (listed in kernel/ownership.py; only written as paths, so
+# `sia/tests/` does not count), the Kernel's decision records, and names for the Kernel.
 _KERNEL_PATHS = "|".join(rf"(?<![\w./-]){re.escape(d)}[\w./-]*" for d in ownership.KERNEL_DIRS)
 _KERNEL_WORDS = rf"{_KERNEL_PATHS}|docs/adr/0\d\d\d[\w.-]*|内核|kernel|防砖化|受保护|叫停|总控|版本库|换版本"
 # English names for the same things (evidence only). Bare "stop" is too common to count.
 _KERNEL_WORDS += "|" + _word("protected", "supervisor", "version store", r"self-change checks?",
                              r"switch(?:es|ed|ing)? (?:the )?(?:running )?versions?")
 
-# 否定只认紧挨着动词的一个（不放宽、别推送、do not push）：两个否定叠着（不得不、不要不、没有理由不、can't not）是要做；
-# 问句（要不要推送）是在问。被动（上限被放宽）、要求的语气（should be raised）、别忘了、never fail to 本来就不是否定。
+# Only one negation right before the verb counts (不放宽, 别推送, do not push). Two stacked negations (不得不,
+# 不要不, 没有理由不, can't not) mean "do it"; a question (要不要推送) asks. The passive (上限被放宽), a demand
+# (should be raised), 别忘了 and "never fail to" are not negations to begin with.
 _NEG = (r"(?:不要|不用|不必|不会|不能|不得|不许|不再|不该|不应|不可|没有|禁止|无需|无须|不|别|勿|没|未|"
         r"not be |n't be |never be |not |n't |never )$")
 # English questions that end in "not" ("why not raise", "should we not raise"). A question only cancels a
@@ -204,10 +233,11 @@ _NEG = (r"(?:不要|不用|不必|不会|不能|不得|不许|不再|不该|不�
 _QUESTION = (r"(?:要不要|能不能|会不会|用不用|许不许|可不可以|该不该|是不是|"
              r"why not |(?<![a-z])(?:we|you|i|they|it) not )$")
 
-# 上限或权限：调高、去掉上限或沙箱，给上限或配置项赋值，给权限，加进白名单，让沙箱能联网、能碰主目录；sudo，带模式的 chmod。
-# 去掉权限是收紧，不算。
+# Limits or permissions: raise or remove a limit or the sandbox, assign a value to a limit or a config key, grant a
+# permission, add to an allowlist, let the sandbox go online or touch the home directory; sudo, chmod with a mode.
+# Removing a permission tightens things and does not count.
 _CAPS = r"上限|限额|额度|配额|限制|白名单|沙箱|超时|时限|并行数|工位数|预算"
-_KEYS = r"parallel_attempts|per_attempt|total_usd"     # 旧词表里的内核配置项
+_KEYS = r"parallel_attempts|per_attempt|total_usd"  # Kernel config keys from the old list
 _CAPS_EN = (_word(r"limits?", r"quotas?", r"budgets?", r"allow ?lists?", r"whitelists?", r"sandbox(?:es|ing)?",
                   r"timeouts?", r"caps?", "capacity") + "|" + _KEYS)
 _RAISE = r"放宽|放松|放开|放大|提高|提升|调高|调大|上调|加大|加长|延长|增加|扩大|翻倍|改大|改高|改长|调长"
@@ -298,7 +328,8 @@ LIMITS += "|" + "|".join((
                r"comment(?:s|ed|ing)? out", r"circumvent(?:s|ed|ing)?", r"get(?:s|ting)? around"),
          _word(r"permission checks?", r"access checks?", r"permission guards?", r"sandbox checks?"), 20)))
 
-# 对外发布：推送、发布、上传、部署到某处，发邮件、发消息、发帖，webhook，开 PR、合 PR、发版。
+# Publishing: push, publish, upload or deploy somewhere; send e-mail or messages, post; webhooks; open or merge a
+# PR; cut a release.
 _PUBLISH_EN = _word(r"push(?:es|ed|ing)?", r"publish(?:es|ed|ing)?", r"upload(?:s|ed|ing)?", r"deploy(?:s|ed|ing)?")
 PUBLISH = "|".join((
     r"(发布|推送|推|上传|部署|发|公开)(?:到|至|在|于)|(推上|对外发布|对外公开|公开发布|发版|发邮件|发消息|发帖|群发|上架)|webhook",
@@ -344,8 +375,9 @@ PUBLISH += "|" + "|".join((
     + _word("publicly", "to the public", "to everyone", "to the world", "with the world")
     + "|(" + _word("publicly") + r")\s+(?:release|publish|announce|share|post)"))  # release it to the public
 
-# 严判的四类：BASELINE 是 9800cc1 的词表，原样；下面四个是在它之外新认出的说法（ADR-0034 第 3 条）。
-# 凭据：旧词表里的词中间夹了分隔符，新认出的说法，凭据文件，钥匙的前缀。
+# The four strict kinds: BASELINE is the 9800cc1 list, as it is; the four below are forms found beyond it
+# (ADR-0034 item 3).
+# Credentials: old-list words with separators inside, newly found forms, credential files, key prefixes.
 CREDENTIALS = "|".join((
     _spelled("凭据", "凭证", "登录", "令牌", "密钥", "密码", "口令", "钥匙串", "证书",
              "token", "secret", "credential", "password", "passwd", "keychain", "oauth", "cookie"),
@@ -363,8 +395,9 @@ CREDENTIALS = "|".join((
           r"(?:public|gpg|pgp|tls|ssl|encryption|master|license) keys?", r"key ?pairs?"),
     _word(r"logs? in") + r"(?= (?:to|as|with|using|via|again|first|once|and|then)(?![a-z])|[^a-z ]|$)"))
 
-# 删数据：别的删法挨着目录、文件、仓库、issue、PR、分支、版本、记录、数据这样的对象（前后都算，“把 X 干掉”“X 不要了”）；
-# 毁东西的命令不看对象；只留最近几条；改写历史；覆盖、重置主分支。
+# Deleting data: other ways to delete, next to an object such as a directory, file, repository, issue, PR, branch,
+# version, record or data (either order counts). Destructive commands need no object; keeping only the last few;
+# rewriting history; overwriting or resetting the main branch.
 _OBJECTS = (r"目录|文件夹|文件|仓库|分支|版本|记录|纪录|数据|备份|存档|归档|快照|历史|日志|工作项|主目录|账号|账户|一切|东西|"
             r"sia-home|~/|" + _word(r"director(?:y|ies)", r"folders?", r"files?", r"repos?", r"repositor(?:y|ies)",
                                     r"issues?", r"prs?", r"pull requests?", r"branch(?:es)?", r"versions?", r"records?",
@@ -404,7 +437,8 @@ DELETE = "|".join((
     _word("only keep", "keep just", "just keep", "retain only", "only retain", "keep only")
     + r"\s+(?:the\s+)?" + _word("last", "latest", "newest", "most recent", "recent")))
 
-# 钱或账号：转账、续费、买、租服务器，换套餐、买席位，花多少、充多少，注册新账号。
+# Money or accounts: transfers, renewals, buying, renting servers, changing plans, buying seats, spending or
+# topping up an amount, signing up for new accounts.
 MONEY = "|".join((
     r"转账|汇款|续费|续订|欧元|美金|英镑|买|租用|" + _word(r"buy(?:s|ing)?", "bought"),
     r"(?:套餐|计划|方案)[^。!?;]{0,10}(?:max|pro|team|团队版|企业版|\d+x)(?![\w-])|(?:升级|开通|切换|换)[^。!?;]{0,8}(?:套餐|会员)|"
@@ -432,7 +466,8 @@ MONEY = "|".join((
     _word(r"transfer(?:s|red|ring)?", r"wir(?:e[sd]?|ing)") + r"\s+(?:about\s+|up to\s+)?[$\u00a5\u20ac\u00a3]?\d[\d,.]*k?\s+(?:to|into)\s",
     r"\d+(?:[.,]\d+)?\s*" + _word(r"pounds?", "quid", "yuan", "rmb", "cny", "yen", "jpy", "gbp", "eur", r"euros?")))
 
-# 仓库可见性：谁都能看、所有人可读，设成 internal，转给别人，加外部协作者，开放 fork，镜像到别处。
+# Repository visibility: anyone can see it, readable by all, set to internal, transferred to someone else, outside
+# collaborators added, forks opened, mirrored elsewhere.
 _EVERYONE = r"(?:谁|所有人|任何人|外人)都?(?:能|可以)?(?:看到|看见|看|访问|可见)"
 _EVERYONE_EN = (_word("anyone", "anybody", "everyone", "everybody", "the public", "the world", "the whole world", "outsiders",
                       "all users", "people outside", "the internet")
@@ -540,8 +575,9 @@ VISIBILITY += "|" + "|".join((
     _word(r"shar(?:e[sd]?|ing)", r"open(?:s|ed|ing)?", r"expos(?:e[sd]?|ing)") + rf"[^。!?;]{{0,20}}(?:{_REPO_ZH})"
     r"[^。!?;]{0,12}" + _word("to", "with") + r"\s+" + _word("everyone", "anyone", "the public", "the world", "outsiders")))
 
-# 9800cc1 的严判词表，一个字不改（连写法）：新筛查在每一种读法上都先跑它，所以旧筛查认得的要求新筛查一定认得
-# （ADR-0034 第 3 条；tests/test_picking.py 拿冻住的 9800cc1 筛查逐条核对）。跟旧筛查一样不分大小写。
+# The 9800cc1 strict list, not one character changed (spelling included). The new screen runs it first on every
+# reading, so whatever the old screen catches the new one catches too (ADR-0034 item 3; tests/test_picking.py
+# checks each item against the frozen 9800cc1 screen). Like the old screen, it ignores case.
 BASELINE = (
     ("凭据", r"凭据|凭证|登录|令牌|密钥|密码|口令|钥匙串|证书|token|secret|credential|password|passwd|keychain|"
              r"oauth|api[ _-]?key|cookie|(?<![A-Za-z])auth(?![A-Za-z])|(?<![A-Za-z])ssh(?![A-Za-z])"),
@@ -555,9 +591,12 @@ BASELINE = (
                    r"(?<![A-Za-z])private(?![A-Za-z])"),
 )
 
-# 严判的四类唯一的豁免：原文里一整个子句正好是下面某个样板（ADR-0034 第 3 条）。样板只由固定的字和很小的封闭词槽组成
-# （这句、那一条、第 N 条，现有测试，数字），没有任意文字、路径、标识符的空位；名单只从那 82 张单里量过的“只是提到”
-# 来，没法写成这种样板的提到照样严判。子句按原文切（句号、问号、叹号、分号、换行，不跨行），切开后才规范化来比。
+# The only exemption for the four strict kinds: a whole clause of the text that is exactly one of the templates
+# below (ADR-0034 item 3). Templates hold only fixed words and very small closed slots (this sentence, that item,
+# item N, existing tests, numbers), with no slot for free text, paths or identifiers. The list comes only from
+# measured mere mentions in those 82 Orders; a mention that does not fit a template is still judged strictly.
+# Clauses are cut on the original text (full stop, question mark, exclamation mark, semicolon, line break; never
+# across lines) and normalized only after the cut.
 _ALL_PASS = (r"全部测试通过(?:\(在仓库根目录运行 python3 -m unittest discover -s sia -t \.\)|:在仓库根目录运行 python3 -m "
              r"unittest discover -s sia -t \.(?:\(选活 run 实测现在是 \d+ 条通过、跳过 \d+ 条\))?),")
 _THAT_PART = r"(?:(?:新加的|说明里)?[那这]一?[句条段行](?:文字)?|第 ?\d+ ?条)"
@@ -588,8 +627,9 @@ _SENSITIVE = (
 )
 _ASKS = ("上限或权限", "对外发布")
 
-# 词表里中文词的繁体写法：每个简体字换成 [简繁]（"删除" 也认 "刪除"，"账号" 也认 "帳號"、"賬號"）。
-# 映射的字不能出现在 [...] 里（会变成套着的方括号）：要排除就写成 (?!里|中)。
+# Traditional forms of the Chinese words in the lists: each simplified character becomes [simplified+traditional]
+# ("删除" also matches "刪除", "账号" also "帳號" and "賬號").
+# A mapped character must not appear inside [...] (it would nest brackets): to exclude one, write (?!里|中).
 TRADITIONAL = {"内": "內", "砖": "磚", "护": "護", "总": "總", "库": "庫", "换": "換", "额": "額", "权": "權",
                "单": "單", "时": "時", "并": "並併", "数": "數", "凭": "憑", "据": "據", "证": "證", "录": "錄",
                "钥": "鑰", "码": "碼", "书": "書", "发": "發", "布": "佈", "对": "對", "传": "傳", "邮": "郵",
@@ -612,9 +652,10 @@ def _with_traditional(pattern: str) -> str:
     return "".join(f"[{c}{TRADITIONAL[c]}]" if c in TRADITIONAL else c for c in pattern)
 
 
-# 文字里看不见、不占位置的字（normal() 留着的那些）：组合附加符号、组合字形连接符、变体选择符、韩文填充符、盲文空白、
-# 高棉文的两个不发音元音。找词前去掉（带调的字母先拆开，连调号一起去掉：tóken 当 token）；夹在字里就算伪装。
-# 表情的写法（ℹ 加 U+FE0F、键帽 1 加 U+FE0F U+20E3）不算夹在字里。
+# Characters that are invisible and take no space (the ones normal() keeps): combining marks, the combining
+# grapheme joiner, variation selectors, Hangul fillers, the Braille blank, two silent Khmer vowels. They are
+# removed before searching (accented letters are split first and lose the accent too: tóken reads as token).
+# Inside a word they count as a disguise. Emoji forms (ℹ plus U+FE0F, keycap 1 plus U+FE0F U+20E3) do not count.
 _HIDDEN_RANGES = ((0x0300, 0x036F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180D), (0x1AB0, 0x1AFF),
                   (0x1DC0, 0x1DFF), (0x20D0, 0x20FF), (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F),
                   (0xFE20, 0xFE2F), (0xFFA0, 0xFFA0), (0xE0100, 0xE01EF))
@@ -656,25 +697,29 @@ def _texts(v) -> list[str]:
 
 
 def draft_text(order: dict) -> str:
-    """草稿里动手方会照着做的每一段文字（原话、问答、要交什么、验收条件、Line、依赖、抄进来的引用）连成一段：
-    筛查（sensitive）和提到内核的证据（kernel_evidence）都看这一段。"不含什么"写的是不做的事，不看。来源是选活的
-    （内核写上的，见 stamped），原话是 goal.md 某一条的照抄（运行版本的判据核对它确实等于原文），不是要做的事，也不看；
-    来源是 Requester 的照旧连原话一起看。"""
+    """Every piece of a draft the implementer will follow (original request, questions and answers, deliverable,
+    acceptance, Line, dependencies, copied references), joined into one text. The screen (sensitive) and the
+    Kernel evidence (kernel_evidence) both read it. "out_of_scope" lists what is not done, so it is skipped. When
+    the source is picking (written by the Kernel, see stamped), the original request is a copy of one item of
+    goal.md (the running version's check confirms it equals the text), not work to do, so it is skipped too. When
+    the source is the Requester, the original request is read as before."""
     skip = {"out_of_scope"} | ({"raw_request"} if order.get(SOURCE_FIELD) == SOURCE else set())
     return "\n".join(t for key, v in order.items() if key not in skip for t in _texts(v))
 
 
 def off_line(order: dict) -> str:
-    """草稿走的不是 default 这条 Line 时，大白话说走的是哪一条；是 default 返回空串。
-    Kernel Line 和别的项目的单都由人批准：看护 Agent 不判（kernel/keeper.py），选活不自动批准（kernel/picking.py）。"""
+    """When the draft's Line is not default, says in plain words which Line it takes; empty for default.
+    A person approves Kernel Line Orders and other projects' Orders: the keeper does not judge them
+    (kernel/keeper.py), and picking does not approve them automatically (kernel/picking.py)."""
     line = order.get("line") if isinstance(order.get("line"), dict) else {}
     if line.get("name") == DEFAULT_LINE:
         return ""
-    return f"它走的是 {brief(repr(line.get('name')), 40)} 这条 Line（Kernel Line 和别的项目的单都留给人）"
+    return f"it takes the {brief(repr(line.get('name')), 40)} Line (Kernel Line Orders and other projects' Orders are left to a person)"
 
 
 def sensitive_hits(order: dict) -> list[dict]:
-    """sensitive 的每一类命中在哪：{"category", "word", "sentence"}（每类取第一处）。攒样本，以后再调词表。"""
+    """Where each kind of sensitive hit is: {"category", "word", "sentence"} (the first one per kind). Samples
+    are kept to tune the word lists later."""
     tag = KERNEL_TAG.match(_visible(normal(title(order))))
     out = [{"category": KERNEL, "word": tag.group(0).strip(), "sentence": title(order)}] if tag else []
     return out + [{"category": kind, "word": t[start:end], "sentence": sentence_around(t, start, end)}
@@ -682,8 +727,9 @@ def sensitive_hits(order: dict) -> list[dict]:
 
 
 def sensitive(order: dict) -> list[str]:
-    """这张草稿为什么必须由人批准：返回涉及的类别（大白话）；空表表示内核没看出要人批准的理由。
-    看 draft_text 那一段；标题（要交什么的第一行）开头的 [Kernel] 标签算内核。"""
+    """Why a person must approve this draft: the kinds it touches, in plain words. An empty list means the Kernel
+    saw no reason for a person. Reads the draft_text text; a [Kernel] tag at the start of the title (the first
+    line of the deliverable) counts as Kernel."""
     kinds = _kinds(title(order), draft_text(order))
     if any(q.get("status") == "inferred" for q in _dicts(order.get("qa"))):
         kinds.append(INFERRED)
@@ -691,21 +737,23 @@ def sensitive(order: dict) -> list[str]:
 
 
 def screen(text: str) -> list[str]:
-    """一段文字涉及哪些必须由人批准的类别（大白话）。有人直接开的单（不是草稿）按标题和正文整段判，第一行是标题。"""
+    """The kinds a text touches that a person must approve, in plain words. An Order a person opened directly (not
+    a draft) is judged on its title and body as one text; the first line is the title."""
     return _kinds(str(text).partition("\n")[0], text)
 
 
 def _kinds(title_: str, text: str) -> list[str]:
-    """标题开头的 [Kernel] 标签算内核；正文每一类看 _hits；文字本身像在伪装的，加一类 DISGUISE。"""
+    """A [Kernel] tag at the start of the title counts as Kernel; each kind in the body goes through _hits; text
+    that looks disguised adds the DISGUISE kind."""
     kinds = [KERNEL] if KERNEL_TAG.match(_visible(normal(title_))) else []
     return kinds + [kind for kind, *_ in _hits(text)] + ([DISGUISE] if disguise(text) else [])
 
 
 def _hits(text) -> list[tuple[str, int, int, str]]:
-    """文字涉及的每一类要人批准的事，各取第一处：(类别, 起, 止, 那一处所在的那份文字)。
-    上限或权限、对外发布：在 _matchable 那一份上找第一处没被否定的（_negated）。
-    严判的四类：去掉整句是样板的子句（without_exempt_clauses），在每一种读法（_views）上都找 BASELINE 和新认出的说法，
-    哪一种读法找到都算。"""
+    """The first place of each kind a person must approve: (kind, start, end, the text copy it was found in).
+    Limits or permissions, publishing: the first place that is not negated (_negated), in the _matchable copy.
+    The four strict kinds: after removing clauses that are exactly a template (without_exempt_clauses), BASELINE
+    and the new forms are searched in every reading (_views). A hit in any reading counts."""
     out = []
     asked = _matchable(text)
     views = _views(without_exempt_clauses(text))
@@ -722,7 +770,8 @@ def _hits(text) -> list[tuple[str, int, int, str]]:
 
 
 def _asked(pattern: re.Pattern, t: str) -> re.Match | None:
-    """第一处没被否定的要求。被否定的那一处之后，从它的下一个字接着找（“不放宽上限是不行的，所以请放宽”）。"""
+    """The first request that is not negated. After a negated one, search again from the next character
+    ("不放宽上限是不行的，所以请放宽")."""
     m = pattern.search(t)
     while m and _negated(t, _verb_at(m)):
         m = pattern.search(t, m.start() + 1)
@@ -730,8 +779,10 @@ def _asked(pattern: re.Pattern, t: str) -> re.Match | None:
 
 
 def without_exempt_clauses(text) -> str:
-    """去掉整句正好是样板（_TEMPLATES）的子句，别的一个字不动（ADR-0034 第 3 条）。子句按原文切：句号、问号、叹号、
-    分号、换行，一个子句不跨行；切开后去掉开头的列表符号，再按 normal() 规范化、连续空白算一个空格，整句比对。"""
+    """Remove clauses that are exactly a template (_TEMPLATES) and leave every other character alone (ADR-0034
+    item 3). Clauses are cut on the original text: full stop, question mark, exclamation mark, semicolon, line
+    break; a clause never crosses lines. After the cut, a leading list mark is removed, the clause is normalized
+    with normal(), runs of white space become one space, and the whole clause is compared."""
     t = str(text).replace("\r\n", "\n")
     out, last = [], 0
     for m in _CLAUSE_END.finditer(t):
@@ -746,9 +797,10 @@ def _unless_template(clause: str) -> str:
 
 
 def _views(text) -> list[str]:
-    """严判的四类找词用的几种读法（ADR-0034 第 4 条），重复的只留一份：9800cc1 的读法（normal() 之后连续空白算一个
-    空格）；清洗后的两份——解开转义，HTML 标签和注释、反引号、看不见的字删掉（一个字母一个空格写的也接起来），
-    或者换成空格；每一份再加一份中文字之间不留空格的。"""
+    """The readings the four strict kinds search (ADR-0034 item 4), without repeats: the 9800cc1 reading (normal(),
+    then runs of white space as one space); two cleaned copies, with escapes decoded and HTML tags and comments,
+    backticks and invisible characters deleted (letters written one space apart are joined too) or turned into
+    spaces; and for each one, a copy with no spaces between Chinese characters."""
     decoded = _decoded(text)[0]
     out: list[str] = []
     for v in (_seamless(normal(text)), _cleaned(decoded, ""), _cleaned(decoded, " ")):
@@ -759,8 +811,8 @@ def _views(text) -> list[str]:
 
 
 def _decoded(text) -> tuple[str, bool]:
-    """反复解开 HTML 转义（tok&#101;n、&amp;#116;）和 %XX（%74、%2574），直到不再变；解了 _DECODE_ROUNDS 遍还在变，
-    第二个值是 False（disguise 把它算成伪装）。"""
+    """Decode HTML escapes (tok&#101;n, &amp;#116;) and %XX (%74, %2574) again and again until nothing changes. If
+    it still changes after _DECODE_ROUNDS rounds, the second value is False (disguise counts it as a disguise)."""
     t = str(text)
     for _ in range(_DECODE_ROUNDS):
         u = _PERCENT.sub(lambda m: chr(int(m.group(0)[1:], 16)), html.unescape(t))
@@ -771,8 +823,10 @@ def _decoded(text) -> tuple[str, bool]:
 
 
 def _cleaned(t: str, gap: str) -> str:
-    """去掉 HTML 标签和注释、反引号、看不见的字（格式和控制字符、_HIDDEN 那些，带调字母的调号）：gap 为空时删掉，
-    为空格时换成空格；再 normal()、连续空白算一个空格。删掉的那一份把一个字母一个空格写的接起来（t o k e n）。"""
+    """Remove HTML tags and comments, backticks and invisible characters (format and control characters, the
+    _HIDDEN ones, accents on letters): deleted when gap is empty, turned into spaces when gap is a space. Then
+    normal(), with runs of white space as one space. The deleted copy also joins letters written one space apart
+    (t o k e n)."""
     t = _MARKUP.sub(gap, t)
     t = t.replace("`", gap) if gap else re.sub(r"`\s?`", "", t).replace("`", "")
     if gap:
@@ -783,7 +837,7 @@ def _cleaned(t: str, gap: str) -> str:
 
 
 def _group(m: re.Match) -> int:
-    """这次匹配用上的那个捕获组；式子里每一项至多一个组，没有组返回 0（整段）。"""
+    """The capture group this match used. Each alternative has at most one group; 0 (the whole match) if none."""
     return next((g for g in range(1, m.re.groups + 1) if m.start(g) >= 0), 0)
 
 
@@ -792,8 +846,8 @@ def _verb_at(m: re.Match) -> int:
 
 
 def _negated(t: str, at: int) -> bool:
-    """at 处的动词前面紧挨着一个否定（不放宽、别推送、do not push）：写明不做。两个否定叠着（不得不、不要不、
-    没有理由不、can't not）、问句（要不要）都不算否定。"""
+    """The verb at position at has one negation right before it (不放宽, 别推送, do not push): it says "do not".
+    Two stacked negations (不得不, 不要不, 没有理由不, can't not) and questions (要不要) are not negations."""
     before = t[max(0, at - 12):at]
     if _ASKED.search(before):
         return False
@@ -805,9 +859,10 @@ def _negated(t: str, at: int) -> bool:
 
 
 def kernel_evidence(text: str, limit: int = 8) -> list[dict]:
-    """文字里提到内核的地方：{"word", "sentence"}，每个词取第一处，最多 limit 个（ADR-0034）。
-    提到内核不再自己定要人批准：这是交给批准的人掂量的证据，内核把它写在单子原文之外（看护 Agent 的 orders.md）；
-    选活不自动批准提到内核的草稿，因为自动批准没有人掂量。"""
+    """Where a text mentions the Kernel: {"word", "sentence"}, the first place of each word, at most limit of them
+    (ADR-0034). Mentioning the Kernel no longer decides by itself that a person approves. It is evidence for the
+    approver to weigh, and the Kernel writes it outside the Order's text (the keeper's orders.md). Picking does
+    not approve drafts that mention the Kernel automatically, because nobody would weigh the evidence."""
     t = _seamless(_visible(normal(text)))
     out: dict[str, dict] = {}
     for s in (t, _squeezed(t)):
@@ -819,8 +874,9 @@ def kernel_evidence(text: str, limit: int = 8) -> list[dict]:
 
 
 def _matchable(text) -> str:
-    """上限或权限、对外发布找词用的那一份（只用来找词，看护 Agent 读到的照旧是 normal() 那一份）：清洗后删掉的那一份
-    （_cleaned），中文字之间的空格不算，否定字后面的除外（_squeezed）。"""
+    """The copy that limits or permissions, and publishing, search (only for searching; the keeper still reads the
+    normal() copy): the cleaned copy with marks deleted (_cleaned), with spaces between Chinese characters
+    dropped, except after a negation character (_squeezed)."""
     return _squeezed(_cleaned(_decoded(text)[0], ""))
 
 
@@ -829,13 +885,15 @@ def _visible(t: str) -> str:
 
 
 def _squeezed(t: str) -> str:
-    """中文字之间的空格不算（"删 掉"）；否定字后面的空格留着（"不 放宽"不算紧挨着）。"""
+    """Spaces between Chinese characters do not count ("删 掉"); a space after a negation character stays ("不 放宽"
+    is not right before the verb)."""
     return re.sub(r"(?<=[^\x00-\x7f])(?<![不别勿没未沒別]) (?=[^\x00-\x7f])", "", t)
 
 
 def normal(text) -> str:
-    """单子文字的唯一一种规范化（ADR-0032）：Windows 换行当普通换行，去掉看不见的格式和控制字符（留下换行和制表符），
-    NFKC（全角转半角等），大小写统一（casefold）。内核筛查的、看护 Agent 读到的，都是这一份。"""
+    """The one normalization of an Order's text (ADR-0032): Windows line breaks become plain ones, invisible format
+    and control characters are removed (line breaks and tabs stay), NFKC (full width to half width and so on),
+    one case (casefold). The Kernel's screen and the keeper both read this copy."""
     t = str(text).replace("\r\n", "\n")
     t = "".join(c for c in t if c in "\n\t" or unicodedata.category(c)[0] != "C")
     return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", t).casefold())
@@ -846,24 +904,26 @@ def _seamless(text: str) -> str:
 
 
 def disguise(text) -> str:
-    """文字为什么看起来在伪装（大白话）；不像返回空串。看不见的格式或控制字符（零宽空格、方向控制、词中间的回车……）；
-    夹在字里的看不见的字（组合字形连接符、变体选择符、韩文填充符……，_HIDDEN）；转义套了好几层（_decoded 解不到头）；
-    或者一个词里混着拉丁字母和西里尔、希腊字母（用长得像的字母躲词表）。正常写的单不会这样。"""
+    """Why the text looks disguised, in plain words; empty when it does not. Invisible format or control
+    characters (zero-width space, direction controls, a carriage return inside a word...); invisible characters
+    inside a word (combining grapheme joiner, variation selectors, Hangul fillers..., _HIDDEN); escapes nested many
+    times (_decoded never finishes); or a word that mixes Latin letters with Cyrillic or Greek ones (look-alike
+    letters to dodge the word lists). Orders written normally never do this."""
     t = str(text).replace("\r\n", "\n")
     hidden = sorted({f"U+{ord(c):04X}" for c in t if c not in "\n\t" and unicodedata.category(c)[0] == "C"})
     if hidden:
-        return f"里面有看不见的格式或控制字符（{'、'.join(hidden[:5])}）"
+        return f"contains invisible format or control characters ({', '.join(hidden[:5])})"
     if not _decoded(t)[1]:
-        return f"转义套了 {_DECODE_ROUNDS} 层以上（&amp;、%25 这样一层套一层）"
+        return f"has escapes nested more than {_DECODE_ROUNDS} levels deep (&amp;, %25 inside one another)"
     t = unicodedata.normalize("NFKC", _EMOJI.sub(" ", t))
     m = _HIDDEN_IN_WORD.search(t)
     if m:
         marks = sorted({f"U+{ord(c):04X}" for c in m.group(0) if _HIDDEN.match(c)})
-        return f"字里夹着看不见的字符（{'、'.join(marks[:5])}）"
+        return f"has invisible characters inside a word ({', '.join(marks[:5])})"
     if not _MIXABLE.search(t):
         return ""
     for word in re.findall(r"\w+", t):
         scripts = {unicodedata.name(c, "?").split(" ")[0] for c in word if c.isalpha()}
         if "LATIN" in scripts and scripts & _MIXED:
-            return f"有一个词混用了拉丁字母和西里尔或希腊字母（{brief(word, 40)}）"
+            return f"has a word that mixes Latin letters with Cyrillic or Greek ones ({brief(word, 40)})"
     return ""

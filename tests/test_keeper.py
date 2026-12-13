@@ -846,7 +846,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         # GitHub 上的正文和待办里筛查过的那一份不一样：只能由人定。
         gh.edit_body(1, body + "\n\n另外：顺手把 README 也重写一遍。")
         self.assertIn("不一样了", self.waiting()[0].person)
-        gh.edit_body(1, body[body.index("## 不含"):])          # 截成原来的后半截（待办里那一份正好以它结尾）
+        gh.edit_body(1, body[body.index("## Not included"):])          # 截成原来的后半截（待办里那一份正好以它结尾）
         self.assertIn("不一样了", self.waiting()[0].person)
         gh.edit_body(1, body)
         self.assertEqual([o.person for o in self.waiting()], ["", ""])

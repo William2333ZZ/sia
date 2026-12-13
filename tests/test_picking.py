@@ -306,7 +306,7 @@ class Approval(Case):
         # 只是提到内核：自动批准不掂量证据，留给批准的人（ADR-0034）；按结构算 Kernel 的、要放宽上限的，必须由人批准。
         self.assertIn("「kernel/limits.py」", why["#1"])
         self.assertIn("上限或权限", why["#2"])
-        self.assertIn("'kernel' 这条 Line", why["#4"])
+        self.assertIn("'kernel' Line", why["#4"])
         self.assertIn("内核按内容判定这张单涉及：内核", why["#5"])
 
 
@@ -785,7 +785,7 @@ class AfterTheRehearsal(Case):
     def test_serves_travels_from_the_draft_to_the_first_line_of_the_item_and_the_next_rounds_records(self):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数", serves="B2.3")), decision=CLI)
         self.serve()
-        self.assertEqual(self.home.issues()[1]["body"].splitlines()[0], "服务条件：B2.3")
+        self.assertEqual(self.home.issues()[1]["body"].splitlines()[0], "Serves: B2.3")
         recent = (Path(self.home.picking_runs()[1]["workspace"]) / "review" / "planning" / "recent-runs.md").read_text()
         self.assertIn("给 hello 命令加一个 --name 参数（服务条件：B2.3）", recent)
 

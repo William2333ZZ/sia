@@ -1,4 +1,4 @@
-"""本地队列：不连 GitHub 也能开单、批准、派活、合并（ADR-0030）。"""
+"""The local queue: open, approve, dispatch and merge Orders without GitHub (ADR-0030)."""
 
 import json
 import subprocess
@@ -32,33 +32,33 @@ class Local(Case):
 
     def order(self, *args) -> subprocess.CompletedProcess:
         body = self.home.path / "body.md"
-        body.write_text("验收条件：有 app.txt。")
-        return self.home.sia("order", "add", "--title", "做首页", "--body-file", str(body), *args)
+        body.write_text("Acceptance: there is an app.txt.")
+        return self.home.sia("order", "add", "--title", "make the home page", "--body-file", str(body), *args)
 
     def test_from_opening_an_order_to_a_merged_project(self):
-        self.configure({1: impl_writes({"app.txt": "首页\n"})})
+        self.configure({1: impl_writes({"app.txt": "home page\n"})})
         r = self.home.sia("project", "add", "front", "local/front", "--check", CHECK)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         repo = Path(self.home.sia("project", "list").stdout.strip().rsplit("仓库在本机 ", 1)[1])
         work = self.home.path / "w"
         git(self.home.path, "init", "-q", str(work))
-        (work / "README.md").write_text("前台\n")
+        (work / "README.md").write_text("front\n")
         git(work, "add", "-A")
-        git(work, "commit", "-q", "-m", "原有的")
+        git(work, "commit", "-q", "-m", "initial")
         git(work, "push", "-q", str(repo), "HEAD:refs/heads/main")
         r = self.order("--project", "front")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("开好了：#1。还没有批准", r.stdout)
         self.home.sia("serve", "--until-idle", timeout=60)
-        self.assertEqual(self.home.attempts(), [], "没批准就不派")
+        self.assertEqual(self.home.attempts(), [], "not dispatched before approval")
         self.assertEqual(self.home.sia("approve", "1").returncode, 0)
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         (a,) = self.home.attempts()
         self.assertEqual(a["status"], "succeeded", a["reason"])
-        self.assertEqual(git(repo, "--git-dir", str(repo), "show", "main:app.txt"), "首页\n")
+        self.assertEqual(git(repo, "--git-dir", str(repo), "show", "main:app.txt"), "home page\n")
         self.assertIn("#1　关了", self.listed_closed())
-        self.assertFalse(self.gh_ran.exists(), "没有碰过 gh")
+        self.assertFalse(self.gh_ran.exists(), "gh was never touched")
 
     def listed_closed(self) -> str:
         return self.home.sia("order", "list").stdout
@@ -93,7 +93,7 @@ class Store(Case):
             for use in (lambda: gh.list_issues(), lambda: gh.create_issue("a", "b")):
                 with self.assertRaises(ConfigError):
                     use()
-            self.assertEqual(f.read_text(), text, "没有动它")
+            self.assertEqual(f.read_text(), text, "the file was not touched")
 
     def test_it_never_pretends_to_fail(self):
         f = self.home.path / "q.json"
