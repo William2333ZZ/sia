@@ -1202,16 +1202,18 @@ def _compare(old: dict[str, FoundTest], new: dict[str, FoundTest], cand: "_Tests
             lost.append((test, EMPTIED))
         elif why := _weaker(was, now):
             weakened.append((test, why))
-    fresh, renamed, moved = sorted(set(new) - set(old)), {}, {}
+    fresh, renamed, moved = {}, {}, {}  # fresh: {body: new ids}, each id taken once
+    for t in sorted(set(new) - set(old)):
+        fresh.setdefault(_body(new[t].fn), []).append(t)
     for test, how in lost:
-        if how == GONE and test not in new:
-            to = next((t for t in fresh if t not in {*renamed.values(), *moved.values()}
-                       and _body(new[t].fn) == _body(old[test].fn)), None)
-            if to:
-                why = _moved(old[test], new[to])
-                (moved if why else renamed)[test] = to
-                if why:
-                    weakened.append((test, f"moved to {to}: {why}"))
+        if how == GONE and test not in new and (same := fresh.get(_body(old[test].fn))):
+            to = next((t for t in same if not _moved(old[test], new[t])), same[0])  # a plain rename first
+            same.remove(to)
+            if why := _moved(old[test], new[to]):
+                moved[test] = to
+                weakened.append((test, f"moved to {to}: {why}"))
+            else:
+                renamed[test] = to
     lost = [x for x in lost if x[0] not in renamed and x[0] not in moved]
     weakened.sort()
     # A whole file or package lost at once is named once, with its count: one line, not a line per test.
