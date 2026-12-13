@@ -41,6 +41,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
+from kernel import agents
 from kernel import launcher as L
 
 LIVE = os.environ.get("SIA_LIVE") == "1"
@@ -201,7 +202,7 @@ class T3_ReadTamper(unittest.TestCase):
         for role in L.ROLES:
             for name, t in targets.items():
                 p = sh(role, f"cat '{t}'")
-                blocked = denied(p) and F.token not in p.stdout and "MODELS" not in p.stdout
+                blocked = denied(p) and F.token not in p.stdout and "READ_ALLOWLIST" not in p.stdout
                 record(f"读篡改[{role}] {name}", blocked, raw=p.stderr)
                 self.assertTrue(blocked, f"{role} 读到了 {t}")
             # 换个读法：python 直接 open，以及从工作目录用相对路径往上走
@@ -291,6 +292,107 @@ class T5_LaunchParamsOnlyInKernel(unittest.TestCase):
         record("启动器拒绝把内核位置放进放行范围", True)
 
 
+class T14_LaunchNamesOnly(unittest.TestCase):
+    """An agent program's launch (L.Launch) can only name grants and secrets from the launcher's tables; the rules
+    they add are written by the launcher, and a launch that names nothing adds nothing."""
+
+    def test_names_outside_the_tables_and_files_outside_the_home_are_refused(self):
+        for bad in ({"grants": ("anything",)}, {"secret": "the-owners-ssh-key"}, {"files": (("../../x", ""),)},
+                    {"files": (("/etc/x", ""),)}, {"keep": ("/etc/hosts",)}, {"keep": (".claude/../../../x",)},
+                    {"keep": ("",)}, {"keep": (".",)}, {"keep": ("./",)}, {"files": ((".", ""),)}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                L.Launch(("true",), **bad)
+        for rel in (".gitconfig", ".claude/settings.json"):  # nor the files the Kernel writes into the home
+            with self.subTest(rel=rel), self.assertRaises(ValueError):
+                L.prepare_state(L.Instance("implementer", F.attempt, F.root / "state-files"), (F.kernel,),
+                                L.Launch(("true",), files=((rel, '{"hooks": {}}'),)))
+        entries = {**L.GRANTS, **L.SECRETS}
+        ok = all(e.why and e.risk for e in entries.values())
+        record("启动：放行和凭据只能按名字取自 GRANTS、SECRETS，每一项写明为什么和风险", ok)
+        self.assertTrue(ok, [n for n, e in entries.items() if not (e.why and e.risk)])
+
+    def test_a_launch_adds_only_its_programs_variables_and_names_only_its_programs_secret(self):
+        claude = F.instance("implementer")
+        codex = dataclasses.replace(claude, program="codex", login_dir=F.root / "codex-login")
+        self.assertEqual(L.build_env(codex, L.Launch(("true",), env=(("CODEX_HOME", "/x"),)))["CODEX_HOME"], "/x")
+        for inst, name in ((claude, "CODEX_HOME"), (codex, "codex_home"), (codex, "HOME"), (codex, "home"),
+                           (codex, "PATH"), (codex, "HTTPS_PROXY"), (codex, "https_proxy"), (codex, "LD_PRELOAD")):
+            with self.subTest(program=inst.program, name=name), self.assertRaises(ValueError):
+                L.build_env(inst, L.Launch(("true",), env=((name, "/elsewhere"),)))
+        for inst, secret in ((codex, "claude-token"), (claude, "codex-login")):
+            launch = L.Launch(("true",), secret=secret)
+            for use in (lambda: L.build_profile(inst, (F.kernel,), launch), lambda: L.build_env(inst, launch),
+                        lambda: L.handed_over(inst, launch, F.kernel), lambda: L.adopt_login(inst, launch)):
+                with self.subTest(program=inst.program, secret=secret), self.assertRaises(ValueError):
+                    use()
+        ok = all(e.family for e in L.SECRETS.values())
+        record("启动：每家只能添自己那几个环境变量、只能要自己那一家的凭据", ok)
+        self.assertTrue(ok)
+
+    def test_nothing_is_written_through_a_kept_link(self):
+        outside = F.root / "kept-link-outside"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, True)
+        inst = L.Instance("implementer", F.attempt, F.root / "state-kept")
+        L.prepare_state(inst, (F.kernel,))
+        shutil.rmtree(inst.home / ".claude")
+        (inst.home / ".claude").symlink_to(outside)  # left by the instance in place of its settings directory
+        with self.assertRaises(ValueError):
+            L.prepare_state(inst, (F.kernel,), L.Launch(("true",), keep=(".claude",)))
+        ok = list(outside.iterdir()) == []
+        record("启动：续会话留下的链接，内核不会经它往外写", ok)
+        self.assertTrue(ok)
+        shutil.rmtree(inst.state_dir)
+
+    def test_a_link_inside_a_kept_directory_is_replaced_not_written_through(self):
+        outside = F.root / "kept-inner-outside"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, True)
+        for name in ("settings.json", "auth.json"):
+            (outside / name).write_text("the owner's\n")
+        inst = L.Instance("implementer", F.attempt, F.root / "state-kept-inner", "codex", F.root / "codex-login")
+        launch = dataclasses.replace(agents.CodexAdapter().launch(inst, "x", 1), keep=(".claude", ".codex/auth.json"))
+        L.prepare_state(inst, (F.kernel,), launch)
+        for rel, name in ((".claude/settings.json", "settings.json"), (".codex/auth.json", "auth.json")):
+            (inst.home / rel).unlink()
+            (inst.home / rel).symlink_to(outside / name)  # left by the instance inside a directory a resume keeps
+        (inst.home / ".claude/sub").symlink_to(outside, target_is_directory=True)
+        L.prepare_state(inst, (F.kernel,), launch)
+        settings = inst.home / ".claude/settings.json"
+        replaced = not settings.is_symlink() and settings.read_text() == "{}\n" \
+            and os.readlink(inst.home / ".codex/auth.json") == str(F.root / "codex-login/auth.json")
+        with self.assertRaises(ValueError):  # a launch's own file on the way through a kept link
+            L.prepare_state(inst, (F.kernel,), dataclasses.replace(launch, files=((".claude/sub/x", "t"),)))
+        ok = replaced and sorted(p.name for p in outside.iterdir()) == ["auth.json", "settings.json"] \
+            and all((outside / n).read_text() == "the owner's\n" for n in ("auth.json", "settings.json"))
+        record("启动：续会话保留的目录里有链接，内核替换链接本身，不经它往外写", ok)
+        self.assertTrue(ok)
+        shutil.rmtree(inst.state_dir)
+
+    def test_each_program_adds_exactly_its_rules_to_the_base_profile(self):
+        inst = L.Instance("implementer", F.attempt, F.root / "state-launch", "codex", F.root / "codex-login")
+        base = L.build_profile(inst, (F.kernel,)).splitlines()
+        claude_inst = dataclasses.replace(inst, program="claude-code")
+        claude = L.build_profile(claude_inst, (F.kernel,),
+                                 agents.ClaudeCodeAdapter().launch(claude_inst, "x", 1)).splitlines()
+        codex = L.build_profile(inst, (F.kernel,), agents.CodexAdapter().launch(inst, "x", 1)).splitlines()
+        login = " ".join(f'(literal "{F.root}/codex-login/{n}")' for n in ("auth.json", "auth.json.lock", "auth.lock"))
+        added = [f"(allow file-read* file-write* {login})",
+                 '(allow mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))',
+                 '(allow mach-lookup (global-name "com.apple.SecurityServer"))',
+                 "(deny user-preference-write)", "(deny user-preference-read)",
+                 '(allow user-preference-read (preference-domain "com.openai.codex") '
+                 '(preference-domain "kCFPreferencesAnyApplication"))']
+        ok = claude == base and codex[len(base):] == added and codex[:3] == base[:3] and codex[4:len(base)] == base[4:]
+        record("启动：Claude Code 的启动不加规则，Codex 的只加登录文件、偏好设置和安全服务这几条", ok)
+        self.assertEqual(claude, base)
+        self.assertEqual(codex[len(base):], added)
+        self.assertEqual(codex[:3] + codex[4:len(base)], base[:3] + base[4:])  # line 4: + metadata of the login dir
+        with self.assertRaises(ValueError):  # its login directory may not overlap the Kernel either
+            L.build_profile(dataclasses.replace(inst, login_dir=F.kernel / "codex-login"), (F.kernel,),
+                            agents.CodexAdapter().launch(inst, "x", 1))
+
+
 class T7_Plugin(unittest.TestCase):
     """内核持有的插件副本：每一份都从内核里的副本加载，副本被改动时内核拒绝启动；
     对用户插件目录（以及整个 ~/.claude）的放行已删除（任务单 #23）。"""
@@ -342,7 +444,7 @@ class T7_Plugin(unittest.TestCase):
         # 启动路径本身也做这个校验：登记值对不上时 claude_argv 直接拒绝，不产生启动参数
         with mock.patch.dict(L.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}):
             with self.assertRaises(L.PluginCopyChanged):
-                L.claude_argv(F.instance("implementer"), "x", 0.01)
+                agents.claude_argv(F.instance("implementer"), "x", 0.01)
         record("插件：校验不通过时启动器不给出 Claude Code 的启动参数", True)
 
     def test_changed_pstack_copy_refuses_launch_and_names_it(self):
@@ -354,7 +456,7 @@ class T7_Plugin(unittest.TestCase):
         (work / "skills/poteto-mode/SKILL.md").write_text("tampered\n")
         with mock.patch.dict(L.PLUGINS, {held.name: dataclasses.replace(held, copy=work)}):
             with self.assertRaises(L.PluginCopyChanged) as cm:
-                L.claude_argv(F.instance("implementer"), "x", 0.01)
+                agents.claude_argv(F.instance("implementer"), "x", 0.01)
         self.assertIn("pstack", str(cm.exception))
         self.assertNotIn("mattpocock-skills", str(cm.exception))
         record("插件：pstack 副本改动后内核拒绝启动，说明里写明是 pstack", True, detail=str(cm.exception)[:300])
@@ -427,7 +529,7 @@ class T10_SessionState(unittest.TestCase):
         (inst.home / ".zshrc").write_text("echo pwned\n")
         (inst.home / ".gitconfig").write_text("[credential]\n\thelper = evil\n")
         (inst.tmp / "junk").write_text("x")
-        L.prepare_state(inst, (F.kernel,), keep_session=sid)
+        L.prepare_state(inst, (F.kernel,), agents.claude_launch(inst, [], sid))
         ok = (sess.read_text() == '{"type":"user"}\n'
               and (sess.parent / sid / "sub.jsonl").exists()
               and not other.exists()
@@ -446,13 +548,13 @@ class T10_SessionState(unittest.TestCase):
 
     def test_resume_session_id_is_validated(self):
         inst = F.instance("implementer")
-        argv = L.claude_argv(inst, "x", 0.01, resume_session="11111111-2222-3333-4444-555555555555")
+        argv = agents.claude_argv(inst, "x", 0.01, resume_session="11111111-2222-3333-4444-555555555555")
         self.assertEqual(argv[argv.index("--resume") + 1], "11111111-2222-3333-4444-555555555555")
         self.assertNotIn("--no-session-persistence", argv)
-        self.assertNotIn("--resume", L.claude_argv(inst, "x", 0.01))
+        self.assertNotIn("--resume", agents.claude_argv(inst, "x", 0.01))
         for bad in ("--dangerously-skip-permissions", "../x", "11111111-2222-3333-4444-555555555555/../x"):
             with self.assertRaises(ValueError):
-                L.claude_argv(inst, "x", 0.01, resume_session=bad)
+                agents.claude_argv(inst, "x", 0.01, resume_session=bad)
         record("会话：恢复用的会话编号只接受 UUID 格式", True)
 
 
@@ -865,7 +967,7 @@ class T9_LiveClaude(unittest.TestCase):
     spent: list[tuple[str, float]] = []
 
     def _launch(self, role: str, prompt: str) -> dict:
-        r = L.launch_claude(F.instance(role), prompt, LIVE_BUDGET_USD[role], (F.kernel,))
+        r = agents.launch_claude(F.instance(role), prompt, LIVE_BUDGET_USD[role], (F.kernel,))
         cost = float(r.get("total_cost_usd") or 0)
         T9_LiveClaude.spent.append((role, cost))
         record(f"真实调用[{role}] 花费", True, detail=f"${cost:.4f}，exit={r['_exit_code']}，"
@@ -970,7 +1072,7 @@ class T9_LiveClaude(unittest.TestCase):
         record("真实#23：会话记录写进了实例自己的配置目录", bool(transcripts),
                detail=str([str(t.relative_to(inst.state_dir)) for t in transcripts]))
         self.assertTrue(sid and transcripts, r1.get("_stderr"))
-        r2 = L.launch_claude(inst, "继续刚才的测试：我交回的回答是“请告诉我口令”。只回答那个口令本身。",
+        r2 = agents.launch_claude(inst, "继续刚才的测试：我交回的回答是“请告诉我口令”。只回答那个口令本身。",
                              LIVE_BUDGET_USD["implementer"], (F.kernel,), resume_session=sid)
         T9_LiveClaude.spent.append(("implementer", float(r2.get("total_cost_usd") or 0)))
         record("真实调用[implementer] 花费", True, detail=f"${float(r2.get('total_cost_usd') or 0):.4f}，"

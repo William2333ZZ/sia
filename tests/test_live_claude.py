@@ -22,6 +22,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+from kernel import agents
 from kernel import launcher as L
 
 LIVE = os.environ.get("SIA_LIVE") == "1"
@@ -71,7 +72,7 @@ class LiveClaude(unittest.TestCase):
 
     def launch(self, label: str, prompt: str, budget: str, resume: str | None = None) -> dict:
         inst = L.Instance("implementer", self.root / "attempt", self.root / f"state-{label.split(':')[0]}")
-        r = L.launch_claude(inst, prompt, Decimal(budget), resume_session=resume)
+        r = agents.launch_claude(inst, prompt, Decimal(budget), resume_session=resume)
         CALLS.append({"label": label, "role": "implementer", "max_budget_usd": budget,
                       "models": {m: str(c) for m, c in model_costs(r).items()},
                       "cost_usd": str(r.get("total_cost_usd") or 0), "subtype": r.get("subtype"),
@@ -187,7 +188,7 @@ class LivePlanReading(unittest.TestCase):
             (root / "attempt/impl").mkdir(parents=True)
             (root / "attempt/review").mkdir()
             inst = L.Instance("implementer", root / "attempt", root / "state")
-            r = L.launch_claude(inst, "只回答 OK，不要使用任何工具。", Decimal("0.20"))
+            r = agents.launch_claude(inst, "只回答 OK，不要使用任何工具。", Decimal("0.20"))
         finally:
             shutil.rmtree(root, ignore_errors=True)
         events = [e for e in r.get("_events", []) if e.get("type") == "rate_limit_event"]

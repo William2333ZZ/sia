@@ -52,17 +52,22 @@ def _for_reviewer(a: dict, role: str, prompt: str, cfg: limits.KernelConfig) -> 
             "后台还有你起的命令在跑，这次调用就不会结束：结束这一轮之前先把它们停掉。时间不够时，把没做的写进结论，别等。】")
 
 
-def new_instance(k, a: dict, role: str, program: str = "claude-code",
-                 login: Path | None = None, workspace: Path | None = None) -> launcher.Instance:
-    """A fresh instance state directory under run/<Run>/ (numbered in order) for one process of this Run.
+def new_instance(k, a: dict, role: str, program: str | None = None, workspace: Path | None = None,
+                 label: str = "") -> launcher.Instance:
+    """A fresh instance state directory under run/<Run>/ (numbered in order, named by label or else the role) for one
+    process of this Run. With a program, an agent call: `call` prepares it for the program's launch. Without, a process
+    that is no agent program (the orchestrator, a self check): prepared here for the base sandbox (launcher.PLAIN).
     workspace: what the instance works in; the Run's own workspace when not given."""
     run_dir = k.home / "run" / a["id"]
     seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
-    state = run_dir / f"{seq:03d}-{role}"
-    inst = launcher.Instance(role, workspace or Path(runs.ctx(a)["workspace"]), state, program, login, k.keychain,
-                             k.sandbox_read)
-    launcher.prepare_state(inst, (k.kernel_dir,))
-    return inst
+    state = run_dir / f"{seq:03d}-{label or role}"
+    inst = launcher.Instance(role, workspace or Path(runs.ctx(a)["workspace"]), state, keychain=k.keychain,
+                             read=k.sandbox_read)
+    if program is None:
+        launcher.prepare_state(inst, (k.kernel_dir,))
+        return inst
+    state.mkdir(parents=True, exist_ok=True)
+    return dataclasses.replace(inst, program=program, login_dir=k.login_dir(program))
 
 
 def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
@@ -77,13 +82,11 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
     except limits.ConfigError as e:
         return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, Path(a["workspace"])
     program = supply.program(adapter.name).family
-    login = k.codex_login_dir if program == "codex" else None
-    if resume:  # 续接会话：复用同一个实例状态目录，只保留会话记录，其余照样清掉重建（#23）
-        inst = launcher.Instance(role, Path(runs.ctx(a)["workspace"]), Path(resume["state_dir"]), program, login,
-                                 k.keychain, k.sandbox_read, (station or {}).get("station", ""))
-        launcher.prepare_state(inst, (k.kernel_dir,), keep_session=resume["session"])
+    if resume:  # 续接会话：复用同一个实例状态目录，只保留会话记录，其余照样清掉重建（#23；call 照 launch.keep 做）
+        inst = launcher.Instance(role, Path(runs.ctx(a)["workspace"]), Path(resume["state_dir"]), program,
+                                 k.login_dir(program), k.keychain, k.sandbox_read, (station or {}).get("station", ""))
     else:
-        inst = new_instance(k, a, role, program, login)
+        inst = new_instance(k, a, role, program)
         inst = dataclasses.replace(inst, station=(station or {}).get("station", ""))
     k.record.event("call_started", a["id"], role=role, adapter=adapter.name,
                    max_budget_usd=str(budget), prompt=brief(prompt),
@@ -94,18 +97,20 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
         ending, result = call(k, a, adapter, inst, prompt, budget, cfg, time_left, resume["session"] if resume else None)
     except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动、模型转发起不来：不启动，按报错收尾
         return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
-    if launcher.adopt_codex_login(inst):  # Codex 刷新了登录、写成了自己的新文件：存回专用登录
-        k.record.event("codex_login_refreshed", a["id"], role=role)
     return ending, result, time.monotonic() - started, inst.state_dir
 
 
 class NotStarted(limits.ConfigError):
-    """The adapter would not start the call: adapter.argv refused it (a skill copy changed during the Run, ...)."""
+    """The adapter would not start the call: adapter.launch refused it (a skill copy changed during the Run, ...)."""
 
 
 def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: str, budget: Decimal,
          cfg: limits.KernelConfig, time_left, resume: str | None = None, label: str = "") -> tuple[str, agents.CallOutcome]:
     """Run one agent call in the sandbox and say how it ended: (ending, outcome).
+
+    The adapter describes the start (adapter.launch); the Kernel prepares the instance for it, hands over the secret it
+    names, serves the model gateway when it relays, runs it, and saves back a login the program refreshed into a file
+    of its own (launcher.adopt_login).
 
     ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
     quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
@@ -114,13 +119,17 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError when the model gateway could
     not be set up."""
     try:
-        argv = adapter.argv(inst, prompt, budget, resume)
+        launch = adapter.launch(inst, prompt, budget, resume)
     except limits.ConfigError as e:
         raise NotStarted(str(e)) from e
+    launcher.prepare_state(inst, (k.kernel_dir,), launch)
     before = plan_usage.latest(k.kernel_dir).get(inst.program)
-    gw = adapter.relay(k.kernel_dir, a["id"], k.config.raw())
-    kind, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds, time_left, label,
-                                         agent_login=True, relay=gw)
+    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw()) if launch.relay else None
+    kind, stdout, code = sandbox_run.run(k, a, inst, launch, None, cfg.call_timeout_seconds, time_left, label, relay=gw)
+    if adopted := launcher.adopt_login(inst, launch):  # it refreshed its login into a file of its own: saved back
+        refused = {} if adopted == launcher.ADOPTED else {"why": adopted}  # or why nothing was moved (ADR-0017)
+        k.record.event("login_" + ("refused" if refused else "refreshed"), a["id"], role=inst.role,
+                       program=inst.program, **refused)
     out = adapter.outcome(inst, stdout, code)
     if gw is not None:  # the call went through the Kernel's model gateway: count what it counted, sub-agents included
         out = dataclasses.replace(out, tokens=dict(gw.tokens))
@@ -172,9 +181,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     adapter = team.adapters.get(name)
     if adapter is None:
         return None, policy, f"分诊 Agent 要用的程序 {name!r} 不在内核配置的 agent 里"
-    program = supply.program(adapter.name).family
-    inst = new_instance(k, a, launcher.TRIAGE, program, k.codex_login_dir if program == "codex" else None,
-                        Path(os.path.realpath(ws)))
+    inst = new_instance(k, a, launcher.TRIAGE, supply.program(adapter.name).family, Path(os.path.realpath(ws)))
     budget = max(k.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
     prompt = triage.prompt(kind, project)
     k.record.event("call_started", a["id"], role=launcher.TRIAGE, adapter=adapter.name,

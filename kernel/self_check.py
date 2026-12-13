@@ -42,7 +42,7 @@ def verify(kernel, a: dict) -> str:
     boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
             "runpy.run_module(sys.argv[2], run_name='__main__')")
     kind, stdout, code = sandbox_run.run(
-        kernel, a, inst, [sys.executable, "-I", "-c", boot, str(impl), expect["module"]], None,
+        kernel, a, inst, launcher.Launch((sys.executable, "-I", "-c", boot, str(impl), expect["module"])), None,
         RUN_TIMEOUT_SECONDS, lambda: float(RUN_TIMEOUT_SECONDS))
     if kind != "finished":
         return f"运行新加的命令没有正常结束（{kind}）"

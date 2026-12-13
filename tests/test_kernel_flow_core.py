@@ -18,7 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, calls, core_review, gates, kernel_approval, kernel_flow, sandbox_run
+from kernel import agents, calls, core_review, gates, kernel_approval, kernel_flow, launcher, sandbox_run
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
 from tests.test_core_review import good_answer
@@ -233,9 +233,9 @@ class ReviewerCallNotStarted(unittest.TestCase):
     def ask(self, refuse: str):
         adapter = agents.FakeCodexAdapter({})
         if refuse == "argv":
-            adapter.argv = mock.Mock(side_effect=ConfigError("技能副本在这次 Run 中途被改动了"))
-        else:
-            adapter.relay = mock.Mock(side_effect=ConfigError("模型转发起不来：密钥文件读不了"))
+            adapter.launch = mock.Mock(side_effect=ConfigError("技能副本在这次 Run 中途被改动了"))
+        else:  # it relays, and the config in force has no "opencode" section: the gateway cannot be set up
+            adapter.launch = mock.Mock(return_value=launcher.Launch(("true",), relay=True))
         with mock.patch.object(sandbox_run, "run", side_effect=AssertionError("nothing may start")):
             return kernel_flow._ask_reviewer(self.k, self.a, self.cfg, adapter, self.ws, lambda: 60.0)
 

@@ -34,7 +34,7 @@ from kernel import (agents, calls, candidate_checks, core_review, filelock, gate
                     kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check, ops,
                     review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
-from kernel.records import brief, duration
+from kernel.records import brief, duration, now
 
 
 KIND = "kernel"
@@ -537,12 +537,8 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, a
     答复只取它的最终消息——那是这个进程从智能体程序的标准输出里读到的，它目录里的任何文件都不读：
     它要是（不听提示）运行了候选的代码，那些代码能写它目录里的文件，写不了它的最终消息。调用没成功时没有答复。"""
     from decimal import Decimal
-    program = supply.program(adapter.name).family
-    run_dir = k.home / "run" / a["id"]
-    seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
-    inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-{core_review.ROLE}", program,
-                             k.codex_login_dir if program == "codex" else None, k.keychain, k.sandbox_read)
-    launcher.prepare_state(inst, (k.kernel_dir,))
+    inst = calls.new_instance(k, a, launcher.TRIAGE, supply.program(adapter.name).family, Path(os.path.realpath(ws)),
+                              core_review.ROLE)
     budget = max(k.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
     k.record.event("call_started", a["id"], role=core_review.ROLE, adapter=adapter.name, max_budget_usd=str(budget),
                    prompt=brief(core_review.PROMPT))
@@ -592,7 +588,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
         return landing.Parked(runs.Paused.stopped("这次改动碰了核心文件，要由另一家程序来做核心复审，但内核配置的 agent 里只有一家程序。"
                                                   "Kernel 不会退回让同一家来审：请决定方在 agent.slots 里配上另一家（例如 Codex）的席位并登录，再 `sia resume`"))
     blocked = (login_check.broken(k).get(name) and "它的登录坏了") or (name in gates.paused(k, cfg, None) and "它暂停派活了") \
-        or (name == "codex" and not launcher.codex_logged_in(k.codex_login_dir) and "它没有登录")
+        or (name == "codex" and not agents.codex_logged_in(k.codex_login_dir) and "它没有登录")
     if blocked:
         return landing.Parked(runs.Paused.stopped(f"这次改动碰了核心文件，要由 {supply.program(name).plain} 来做核心复审，但{blocked}。"
                                                   "Kernel 不会退回让同一家来审：等它恢复之后 `sia resume`"))
@@ -910,20 +906,49 @@ def catch_up(k, dm) -> None:
             kernel_gate.gate_write(k, g)
             k.record.event("kernel_line_close_reported", None, kernel=g["closed"].get("kernel"),
                            fingerprint=(g["closed"].get("fingerprint") or "")[:12])
-        alert, seen_file = k.kernel_dir / "guard" / "ALERT.md", d / "alerts-seen"
-        if alert.is_file():
-            text = alert.read_text(encoding="utf-8", errors="replace")
-            try:
-                seen = int(seen_file.read_text())
-            except (OSError, ValueError):
-                seen = 0
-            if len(text) > seen:
-                dm.report("看护程序的告警（Kernel 试用期）：\n\n" + text[seen:].strip())
-                d.mkdir(parents=True, exist_ok=True)
-                filelock.replace_text(seen_file, str(len(text)))
-                k.record.event("guard_alert_reported", None)
+        _guard_alerts(k, dm)
     except (OSError, ValueError, ConfigError) as e:
         k.record.event("kernel_line_catch_up_failed", None, error=brief(str(e), 300))
+
+
+def _guard_alerts(k, dm) -> int:
+    """把看护程序的 ALERT.md 里还没转过的那一段转给决定方；返回转到了哪里（全文长度）。没有这个文件是 0。"""
+    try:
+        text = (k.kernel_dir / "guard" / "ALERT.md").read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return 0
+    try:
+        seen = int((kernel_gate.state_dir(k) / "alerts-seen").read_text())
+    except (OSError, ValueError):
+        seen = 0
+    if len(text) > seen:
+        dm.report("看护程序的告警（Kernel 试用期）：\n\n" + text[seen:].strip())
+        _alerts_seen(k, len(text))
+        k.record.event("guard_alert_reported", None)
+    return len(text)
+
+
+def _alerts_seen(k, length: int) -> None:
+    d = kernel_gate.state_dir(k)
+    d.mkdir(parents=True, exist_ok=True)
+    filelock.replace_text(d / "alerts-seen", str(length))
+
+
+def alert(k, dm, text: str) -> None:
+    """派活进程自己的告警，和看护程序的走同一条通道：照它的写法记进 ALERT.md，并说给决定方一次。
+    看护程序写了还没转的先转掉，再记这一条并把“已转”挪过它，所以 catch_up 不会把这一条再说一遍。
+    没装看护程序（没有它的目录）就只说给决定方：目录不许凭空建，`sia stop` 凭它在不在认看护装没装。出错不挡派活。"""
+    try:
+        d = k.kernel_dir / "guard"
+        if d.is_dir():
+            told = _guard_alerts(k, dm)
+            entry = f"## {now()}\n\n{text}\n\n"
+            with open(d / "ALERT.md", "a", encoding="utf-8") as out:
+                out.write(entry)
+            _alerts_seen(k, told + len(entry))
+    except (OSError, ValueError) as e:
+        k.record.event("alert_not_written", None, error=brief(str(e), 300))
+    dm.report(text)
 
 
 # ====================================================================== 批准人的命令

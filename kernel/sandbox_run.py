@@ -1,6 +1,7 @@
 """Run one process in the sandbox (protected Kernel), watching the stop switch, the Run's time limit and a timeout.
 
-`run(k, a, inst, argv, ...)` starts the process through launcher's sandbox arguments, copies its output into the
+`run(k, a, inst, launch, ...)` starts one launch (launcher.Launch: an agent program's, or PLAIN for any other
+process) through launcher's sandbox arguments, with the secret it names handed over, copies its output into the
 Run's process record as it comes, ends its whole process group when it is stopped, out of time or past its timeout,
 clears what the instance left behind (k.clear) and returns (ending, stdout, exit code). An agent call that goes
 through the Kernel's model gateway (calls.call hands it in as relay) has it served here for the length of the call.
@@ -16,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from kernel import agents, claude_login, launcher
+from kernel import agents, launcher
 
 POLL_SECONDS = 0.1
 KILL_GRACE_SECONDS = 2
@@ -53,14 +54,13 @@ def kill_group(pgid: int | None, sig: int) -> None:
         pass
 
 
-def run(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
-        timeout: float, time_left, label: str = "", agent_login: bool = False,
-        relay: agents.Gateway | None = None) -> tuple[str, str, int]:
+def run(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str | None,
+        timeout: float, time_left, label: str = "", relay: agents.Gateway | None = None) -> tuple[str, str, int]:
     """在沙箱里运行一个进程（_sandboxed）。With a model gateway (relay, ADR-0030) it serves the call, and a call the
     gateway cuts (its token cap, or the upstream refusing for quota: agents.Gateway._heard) ends as quota, unless the
     Run's time ran out."""
     if relay is None:
-        return _sandboxed(k, a, inst, argv, stdin, timeout, time_left, label, agent_login)
+        return _sandboxed(k, a, inst, launch, stdin, timeout, time_left, label)
     gw = relay
     gw.start(inst.state_dir / agents.GATEWAY_SOCKET)
     gateway_ended = []
@@ -73,7 +73,7 @@ def run(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
             return 0.0
         return real
     try:
-        kind, stdout, code = _sandboxed(k, a, inst, argv, stdin, timeout, left, label, agent_login)
+        kind, stdout, code = _sandboxed(k, a, inst, launch, stdin, timeout, left, label)
     finally:
         gw.stop()
     if gw.refused:  # the upstream's 429s (#715): their status, how many, and when to try again; nothing they said
@@ -81,8 +81,8 @@ def run(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
     return "quota" if gateway_ended else kind, stdout, code
 
 
-def _sandboxed(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
-               timeout: float, time_left, label: str, agent_login: bool) -> tuple[str, str, int]:
+def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str | None,
+               timeout: float, time_left, label: str) -> tuple[str, str, int]:
     """在沙箱里运行一个进程，边等边看叫停、时长上限和超时。
     过程记录的文件名用 label（默认是实例的角色），例如内核自己跑的检查记成 NNN-checks.out。
 
@@ -91,20 +91,13 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str 
     log_dir.mkdir(parents=True, exist_ok=True)
     seq = len(list(log_dir.glob("*.out"))) + 1
     out_file = log_dir / f"{seq:03d}-{label or inst.role}.out"
-    env, fds = launcher.build_env(inst), ()
-    if agent_login and inst.program == "claude-code" and not inst.keychain \
-            and claude_login.has_token(k.kernel_dir):
-        # Claude Code 的专用长期登录（#22）：令牌写进一个管道，只把读端交给实例；不进环境变量。
-        r, w = os.pipe()
-        try:
-            os.write(w, claude_login.read_token(k.kernel_dir))
-        finally:
-            os.close(w)
-        env["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"], fds = str(r), (r,)
+    env = launcher.build_env(inst, launch)
+    handed, fds = launcher.handed_over(inst, launch, k.kernel_dir)  # a token goes in a pipe, never in the environment
+    env.update(handed)
     with open(out_file, "wb") as out, open(out_file.with_suffix(".err"), "wb") as err:
         try:
             proc = subprocess.Popen(
-                launcher.sandboxed_argv(inst, argv, (k.kernel_dir,)), env=env, pass_fds=fds,
+                launcher.sandboxed_argv(inst, list(launch.argv), (k.kernel_dir,), launch=launch), env=env, pass_fds=fds,
                 cwd=str(inst.write_zone), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         finally:

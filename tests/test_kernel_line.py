@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -461,6 +462,156 @@ class FileShape(Case):
         self.assertRejected("tests/added/test_new.py", "requests")
         write(self.cand, {"tests/added/test_new.py": "from sia import commands\n" + NEW_TEST})
         self.assertRejected("tests/added/test_new.py", "sia")
+
+
+class KernelNotesFitTheLine(Case):
+    """The line cap is for what the candidate wrote. Notes the Kernel writes about a candidate (headers, lists of
+    definitions, what the shape check saw) wrap onto continuation rows and never cause a refusal (Run a-0535, a-0523)."""
+
+    def scope_all(self) -> list[str]:
+        return kernel_line.gate(self.base, self.cand, scope_all=True)
+
+    def rows(self, *rels: str) -> list[str]:
+        return kernel_line.review_lines(self.base, self.cand, rels)
+
+    def assertEveryRowFits(self, rows: list[str]) -> None:
+        for row in rows:
+            self.assertLessEqual(kernel_line.width(kernel_line.clean(row)), kernel_line.MAX_REVIEW_LINE_CHARS, row)
+
+    def assertShownWhole(self, rows: list[str], note: str) -> None:
+        """note reads exactly, on one row and the continuation rows right under it (their mark taken off)."""
+        logical = []
+        for row in rows:
+            if row.startswith(kernel_line.CONTINUED):
+                logical[-1] += row[len(kernel_line.CONTINUED):]
+            else:
+                logical.append(row)
+        self.assertIn(note, logical)
+
+    def test_a_note_about_a_stored_imported_name_does_not_refuse_the_candidate(self):
+        # Run a-0535: the candidate imported `now` and the Kernel's note about one bare use of it was 188 columns.
+        self.edit_query("\n\ndef start_new(now):\n    return not now\n")
+        text = (self.cand / "kernel/query.py").read_text(encoding="utf-8")
+        (self.cand / "kernel/query.py").write_text(
+            text.replace("from kernel import versions as _versions\n",
+                         "from kernel import versions as _versions\nfrom kernel.records import now\n"), encoding="utf-8")
+        self.assertEqual(self.scope_all(), [])
+        rows = self.rows("kernel/query.py")
+        self.assertEveryRowFits(rows)
+        notes = kernel_line.shape_notes("kernel/query.py", QUERY, (self.cand / "kernel/query.py").read_text())
+        loose = [n for n in notes if "存起来或传出去" in n and " now " in n]
+        self.assertEqual(len(loose), 1, notes)
+        self.assertShownWhole(rows, "- " + loose[0].split("。形状检查不收")[0])
+
+    def test_notes_about_an_annotation_and_an_argument_in_an_edited_test_do_not_refuse_it(self):
+        # Run a-0523: `root: Path` and `seed(REPO)` in an existing test each made a 199-column Kernel note.
+        (self.cand / "tests/test_old.py").write_text(
+            "import unittest\nfrom pathlib import Path\n\nfrom tests.test_kernel_line import REPO, write\n\n\n"
+            "def seed(root: Path) -> None:\n    write(root, {})\n\n\nclass T(unittest.TestCase):\n"
+            "    def test_a(self):\n        seed(REPO)\n        self.assertTrue(True)\n", encoding="utf-8")
+        self.assertEqual(self.scope_all(), [])
+        rows = self.rows("tests/test_old.py")
+        self.assertEveryRowFits(rows)
+        for name in ("Path", "REPO"):
+            self.assertTrue(any(f"导入进来的 {name}" in row for row in rows), name)
+
+    def test_long_headers_and_lists_wrap_too(self):
+        # Run a-0506: "--- <path> 去掉的 <Class.method>（改前第 … 行） ---" was itself over the cap.
+        rel = "tests/test_streak_of_two_runs_finishing_in_the_same_second.py"
+        method = "test_two_runs_that_finish_in_the_same_second_still_count_as_a_streak_of_two"
+        old = f"import unittest\n\n\nclass SameSecond(unittest.TestCase):\n    def {method}(self):\n        pass\n\n" \
+              "    def test_kept(self):\n        pass\n"
+        write(self.base, {rel: old})
+        write(self.cand, {rel: old.replace(f"    def {method}(self):\n        pass\n\n", "")})
+        self.assertEqual(self.scope_all(), [])
+        rows = self.rows(rel)
+        self.assertEveryRowFits(rows)
+        self.assertShownWhole(rows, f"--- {rel} 去掉的 SameSecond.{method}（改前第 5 到 6 行） ---")
+
+    def test_a_candidate_line_over_the_cap_is_refused_by_its_file_and_line(self):
+        long = "X = '" + "x" * (kernel_line.MAX_REVIEW_LINE_CHARS - 5) + "'"
+        self.edit_query(f"\n\n{long}\n")
+        n = (QUERY + f"\n\n{long}\n").split("\n").index(long) + 1
+        for problems in (self.gate(), self.scope_all()):
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("太长", problems[0])
+            self.assertIn(f"kernel/query.py:{n}", problems[0])
+            self.assertNotIn("新增了", problems[0])
+        shutil.copy2(self.base / "kernel/query.py", self.cand / "kernel/query.py")
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST + f"\n{long}\n"})
+        n = (NEW_TEST + f"\n{long}\n").split("\n").index(long) + 1
+        self.assertRejected("太长", f"tests/added/test_new.py:{n}")
+
+    def test_an_imported_name_too_long_for_a_line_is_the_candidates_line_not_the_kernels_note(self):
+        name = "v" * kernel_line.MAX_REVIEW_LINE_CHARS
+        line = f"from kernel import versions as {name}"
+        self.edit_query(f"\n{line}\n\n\ndef keep():\n    return [{name}]\n")
+        n = (QUERY + f"\n{line}\n").split("\n").index(line) + 1
+        problems = self.scope_all()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(f"kernel/query.py:{n}", problems[0])
+        self.assertNotIn("新增了", problems[0])
+
+    def test_a_name_the_kernel_joins_from_short_lines_is_shown_whole_across_rows(self):
+        # Every line the candidate wrote fits; only the dotted name the Kernel puts together from them does not.
+        # Nothing the candidate wrote is over the cap, so it passes, and the approver still reads the whole name.
+        a, b = "a" * 100, "b" * 100
+        self.edit_query(f"\n\nX = (_versions\n     .{a}\n     .{b})\n")
+        self.assertEqual(self.scope_all(), [])
+        rows = self.rows("kernel/query.py")
+        self.assertEveryRowFits(rows)
+        notes = kernel_line.shape_notes("kernel/query.py", QUERY, (self.cand / "kernel/query.py").read_text())
+        chain = [n for n in notes if f"_versions.{a}.{b}" in n]
+        self.assertEqual(len(chain), 1, notes)
+        self.assertShownWhole(rows, "- " + chain[0].split("。形状检查不收")[0])
+
+    def test_a_joined_name_too_long_to_read_is_refused_where_it_starts(self):
+        # Each line fits, but the Kernel would write the whole name out (in scope all and the core tier).
+        line = "import a." + "\\\n".join(["a." * 70] * (kernel_line.MAX_NAME // 140 + 1)) + "a"
+        self.edit_query("\n" + line + "\n")
+        n = (QUERY + "\n").count("\n") + 1
+        for problems in (self.gate(), self.scope_all()):
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn(f"kernel/query.py:{n}", problems[0])
+            self.assertIn(str(kernel_line.MAX_NAME), problems[0])
+        self.edit_query("\nX = (_versions\n     ." + "a" * 150 + "\n     ." + "b" * 150 + ")\n")
+        self.assertEqual(self.scope_all(), [])  # 310 characters: under MAX_NAME, so shown folded
+
+    def test_a_very_long_joined_name_is_decided_at_once(self):
+        # Folding is linear: a 24,000-character name used to take hours to fold three times over.
+        self.edit_query("\nimport a." + "\\\n".join(["a." * 70] * 172) + "a\n")
+        began = time.monotonic()
+        problems = self.scope_all()
+        rows = self.rows("kernel/query.py")
+        self.assertLess(time.monotonic() - began, 1.0)
+        self.assertIn("kernel/query.py:10", problems[0])
+        self.assertEveryRowFits(rows)
+
+    def test_a_path_too_long_for_its_header_row_is_refused_by_name(self):
+        rel = "tests/added/test_" + "q" * 200 + ".py"
+        write(self.cand, {rel: NEW_TEST})
+        for problems in (self.gate(), self.scope_all()):
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("太长", problems[0])
+            self.assertIn(rel[:100], problems[0])
+
+    def test_continuation_rows_cannot_be_forged_by_the_candidate(self):
+        # The mark that starts a continuation row is one the candidate cannot write, and the only rows that get
+        # continued are the Kernel's: a candidate row over the cap is refused (above), never folded.
+        self.edit_query(f"\n\n# {kernel_line.CONTINUED}新增了导入 os\n")
+        self.assertRejected("kernel/query.py", "许可范围")
+        self.edit_query("\n\ndef start_new(now):\n    return not now\n")
+        text = (self.cand / "kernel/query.py").read_text(encoding="utf-8")
+        (self.cand / "kernel/query.py").write_text("from kernel.records import now\n" + text, encoding="utf-8")
+        self.assertEqual(self.scope_all(), [])
+        rows = self.rows("kernel/query.py")
+        folded = [i - 1 for i, row in enumerate(rows) if row.startswith(kernel_line.CONTINUED)
+                  and not rows[i - 1].startswith(kernel_line.CONTINUED)]
+        notes = kernel_line.shape_notes("kernel/query.py", QUERY, (self.cand / "kernel/query.py").read_text())
+        loose = [n for n in notes if "存起来或传出去" in n]
+        self.assertEqual(len(folded), len(loose), rows)
+        for i in folded:
+            self.assertTrue(rows[i].startswith("- kernel/query.py:") and "存起来或传出去" in rows[i], rows[i])
 
 
 class ShapeCheck(Case):

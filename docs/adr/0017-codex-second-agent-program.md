@@ -28,9 +28,9 @@
   - 开头的斜杠命令 `/mattpocock-skills:<技能>`，换成"先完整读一遍这个技能的 SKILL.md，照它做"。技能文件用内核持有的同一份副本，只读。
   - 新会话开头加一段内核说明：提到 Agent 工具、子智能体时，Codex 没有这个工具，自己依次做完。
   - `sia/workflow.py` 归 SIA，不改它。
-- 模型写死在 `kernel/launcher.py`：动手方 `gpt-6.2-sol`（套餐说明里的 "go-to model for coding"），把关方 `gpt-6.2-astra`（"most capable model for complex coding"）。和 Claude 一侧的 sonnet / opus 对应。
+- 模型写死在 `kernel/agents.py`（原在 `kernel/launcher.py`，见文末 2026-12-13 第二则补记）：动手方 `gpt-6.2-sol`（套餐说明里的 "go-to model for coding"），把关方 `gpt-6.2-astra`（"most capable model for complex coding"）。和 Claude 一侧的 sonnet / opus 对应。
 
-### 启动参数（写死在 `launcher.codex_argv`）
+### 启动参数（写死在 `agents.codex_argv`）
 
 ```
 codex exec --json --skip-git-repo-check --ignore-user-config --ignore-rules
@@ -80,7 +80,7 @@ Claude 实例的沙箱规则一字不变。
 - 实例 `CODEX_HOME` 里的 `auth.json`、`auth.json.lock`、`auth.lock` 是指向那里的链接。
 - 沙箱只放行这三个文件可读写，`codex-login/` 下的其他文件写不了。
 - 几个工位共用一份登录，Codex 刷新登录时靠它自己的锁文件互相让开。
-- Codex 如果把刷新后的登录写成了自己的新文件（而不是写进链接），内核在调用结束后把它存回 `codex-login/`（事件 `codex_login_refreshed`）。内核只搬文件，不读内容。
+- Codex 如果把刷新后的登录写成了自己的新文件（而不是写进链接），内核在调用结束后把它存回 `codex-login/`（事件 `login_refreshed`，原名 `codex_login_refreshed`）。内核只搬文件，不读内容。这一步在沙箱外做，所以不跟着任何链接走，见文末 2026-12-13 补记。
 - 内核配置里用到 Codex、专用登录还没做时，内核用大白话拒绝开始，并给出登录命令：
   ```
   CODEX_HOME=<SIA 主目录>/codex-login /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex login
@@ -177,7 +177,84 @@ addendum is the call itself.
   (before, the call counted as a malformed answer and the tree was refused for good). When it stops a keeper round,
   the round ends as `paused`: no Order is judged or handed to a person, and no round starts while the plan is used up
   or the login is broken.
-- **The model gateway is handed in, not found.** `Adapter.relay(kernel_dir, run, config)` gives the gateway an
-  OpenCode call goes through (from the `opencode` settings in force, as before); `calls.call` passes it to
+- **The model gateway is handed in, not found.** `agents.gateway(kernel_dir, run, config)` gives the gateway an
+  OpenCode call goes through (from the `opencode` settings in force, as before) when its launch says it relays
+  (`Launch.relay`; until the addendum below, `Adapter.relay`); `calls.call` passes it to
   `sandbox_run.run` and reads its count and its stop itself. `sandbox_run` no longer looks for the gateway's boot
   script in the command line, and the Kernel handle no longer carries the last call's gateway (`k.gateway`).
+
+## Addendum (2026-12-13): saving a refreshed login back follows no link
+
+Saving a refreshed login back runs in the Kernel, outside the sandbox, on a home the instance has written. Before this
+addendum it resolved names as it went, so an instance that arranged its home suitably could make the Kernel copy a file
+from outside its home into `codex-login/` and delete the original. Now (`launcher.adopt_codex_login`):
+
+- From the state directory's parent (the Kernel's own) down to `.codex`, each directory is opened relative to the one
+  before and refused if it is a link (`O_NOFOLLOW`). `auth.json` must be a regular file with no other name (no hard
+  link), at most `LOGIN_MAX_BYTES`, and is opened without following a link or waiting on a pipe.
+- Reading it, deleting it and putting the link back go through the descriptor of that directory, so a name swapped after
+  the check still only touches the instance's own directory.
+- On anything else nothing is saved and nothing is deleted; the call records `codex_login_refused` with the reason. A
+  `.codex/auth.json` that is still a link (the normal case) is left alone, wherever it points.
+
+What an instance can and cannot do to the stored login (`codex-login/`):
+
+- It can read `auth.json`, `auth.json.lock` and `auth.lock`, rewrite them with any bytes, delete them, or put a link,
+  a pipe or an empty directory in their place: the sandbox rule is on those three names, and Codex must be able to
+  write a refresh back. So it can log SIA's Codex out, or leave a login of its choosing for the next Codex call. The
+  Kernel never interprets the content; it only moves bytes.
+- It cannot write any other name in `codex-login/`, reach the person's own `~/.codex`, or make the Kernel copy, read
+  or delete anything outside its own home. Whatever it leaves in place of a regular file under those three names is
+  removed (the name only, nothing it points to) after every Codex call that saves back, and whenever the Kernel checks
+  whether the login is there (`agents.codex_logged_in`, before the login check runs `codex login status` outside the
+  sandbox or the person is asked to log in again); such a login never counts as present.
+
+## Addendum (2026-12-13): each launch is data
+
+The second half of the owner's decision above: what a supplier's program needs to start sits behind the adapter too,
+and the Kernel only runs it.
+
+- **The adapter describes the start.** `Adapter.launch(inst, prompt, budget, resume)` returns a `launcher.Launch`:
+  the command line, variables added to the base environment, the sandbox grants it needs, the secret it needs, whether
+  it relays its model calls, files the Kernel writes into the fresh home, and on a resumed session that session's files
+  to keep. `Adapter.argv` and `Adapter.relay` are gone. Command lines and model choice (`claude_argv`, `codex_argv`,
+  `MODELS`, `CODEX_MODELS`, `models` config) moved from `kernel/launcher.py` into `kernel/agents.py`.
+- **Grants and secrets are names from closed tables in `kernel/launcher.py`.** `GRANTS` (`codex-preferences`:
+  the preferences service with reads limited to Codex's own and the global domain, every write denied;
+  `security-server`) and `SECRETS` (`claude-token`: the Kernel's stored Claude login, written into a pipe;
+  `codex-login`: SIA's own Codex login files linked into `CODEX_HOME`, readable and writable). Each entry says why it
+  exists and what it risks; the launcher writes every rule from the entry's fields. An adapter can only pick names,
+  never write profile text. The adapters are Kernel code, so these checks guard against a mistake in one, not against
+  an instance: a name not in the tables, or a file or kept session file that is not a plain path under the home, is
+  refused when the Launch is built; a variable not in `launcher.LAUNCH_ENV` for the program's family (compared exactly;
+  today only Codex's `CODEX_HOME`), a secret of another family (`Secret.family`: `claude-token` is Claude Code's,
+  `codex-login` is Codex's), or a file over one already there is refused when the instance is prepared or run. `.` and
+  an empty path name the whole home and are refused in both.
+- **Every write into an instance's state follows no link.** A resumed session keeps files an instance wrote, so
+  `prepare_state` clears and writes the state directory through one pair of helpers (`launcher._at`, `launcher._put`):
+  directories are opened one at a time from the run's directory without following a link, and a link where a
+  directory is expected is refused; each file or link the Kernel writes there (`settings.json`, `.gitconfig`, the
+  keychain link, a launch's files, the login links, the Python links) is made under a temporary name in its
+  already-open directory and renamed over its name, so a link left at that name is replaced, never written through.
+- **The Kernel keeps custody and the rest.** The base sandbox, the grant and secret tables and profile building, the
+  token pipe (`launcher.handed_over`), the login directory (`Kernel.login_dir(program)`, `codex-login/` as before),
+  saving back a refreshed login (`launcher.adopt_login`), the model gateway and its caps, stop, time limit, timeout and
+  kill, the other-family rule, plugin digests and the keeper's read-only tool list (`launcher.TOOLS_BY_ROLE`). A process
+  that is no agent program (the orchestrator, checks, an Order check, a self check, own commands) runs
+  `launcher.PLAIN`: the base sandbox only.
+- **One place prepares an agent's instance.** `calls.call` takes the launch, prepares the instance's state for it
+  (`launcher.prepare_state(inst, protected, launch)`), runs it (`sandbox_run.run(k, a, inst, launch, ...)`), then
+  saves back a refreshed login. Before, `adopt_codex_login` ran only for the implementer and the reviewer: a core
+  reviewer or triage on Codex that refreshed its login into a file of its own lost it. `adopt_codex_login` became
+  `launcher.adopt_login` (the same rules as in the addendum above, for any secret with a login file) and
+  `codex_store_cleaned` became `launcher.store_cleaned`; the events are now `login_refreshed` and `login_refused`, with
+  the program.
+- **Proved byte-equal.** A dump of every launch (platform, program incl. fakes, role, keychain or token, fresh or
+  resumed, the core reviewer, triage, and the processes that are no agent program: 196 combinations; the SBPL profile
+  or bwrap arguments, the full environment, the argv, what goes into the token pipe, the model gateway, the state left
+  behind) is the same before and after, except: the refresh event's name; a Codex core reviewer's or triage's
+  refreshed login is now saved back; and a resumed session keeps only its own program's session files (before, a
+  Codex or OpenCode instance also kept Claude Code session files it had written itself).
+- **Still in the base for every instance** (moving them would change what non-Claude instances see): read access to
+  the Claude Code binary, `CLAUDE_CODE_TMPDIR` and two other Claude Code variables in the macOS environment, and an
+  empty `.claude/settings.json` in every fake home.

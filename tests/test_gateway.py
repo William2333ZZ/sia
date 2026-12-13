@@ -162,7 +162,7 @@ class TheKey(Case):
         (self.d / "ws" / "impl").mkdir(parents=True)
         (self.d / "ws" / "review").mkdir()
         inst = launcher.Instance("implementer", self.d / "ws", self.d / "state", "opencode", keychain=False)
-        argv = agents.OpenCodeAdapter(s).argv(inst, "/mattpocock-skills:tdd 做首页", 1)
+        argv = list(agents.OpenCodeAdapter(s).launch(inst, "/mattpocock-skills:tdd 做首页", 1).argv)
         self.assertIn(agents.GATEWAY_BOOT, argv)
         at = argv.index("/usr/bin/env")
         self.assertEqual(argv[4:at], [str(self.d / "state" / "model.sock"), "8765"])
@@ -177,7 +177,7 @@ class TheKey(Case):
         self.assertEqual(rest[:-1], ["/opt/oc/opencode", "run", "--format", "json", "--model", "gw/m"])
         self.assertIn("请使用技能 tdd", rest[-1])
         sid = "ses_abcdefgh12345678"
-        self.assertEqual(agents.OpenCodeAdapter(s).argv(inst, "好", 1, sid)[-3:], ["--session", sid, "好"])
+        self.assertEqual(list(agents.OpenCodeAdapter(s).launch(inst, "好", 1, sid).argv[-3:]), ["--session", sid, "好"])
         everything = " ".join(argv) + json.dumps(launcher.build_env(inst))
         self.assertNotIn(KEY, everything)
         self.assertNotIn("gateway.invalid", everything)

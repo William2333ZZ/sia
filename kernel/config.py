@@ -37,12 +37,16 @@ def check(f: Path) -> tuple[limits.KernelConfig, agents.Adapter]:
 
 
 class Config:
+    UNREAD = "内核配置读不进来，派活停在旧配置上"  # 告警和 `sia status` 开头说的是同一句
+
     def __init__(self, kernel_dir: Path) -> None:
         self.real = kernel_dir / "config.json"
         # 派活进程正在用的那一份配置（最近一次查得过的），派活期间一直放在这里（kernel/parallel.py 的 InUse）。
         # follow_last_good：派活进程和它起的进程读配置时，真的那份这会儿是坏的就读这一份（file）。
         self.last_good = kernel_dir / "state" / "config-in-use.json"
         self.follow_last_good = False
+        # 派活进程最近一次重读没读进来、还没恢复时，原因放在这里；`sia status` 是另一个进程，从这里读（#802）。
+        self.unread = kernel_dir / "state" / "config-unread.json"
         self._real_verdict = (None, True)  # ((mtime_ns, size) of the real file, whether it checked)
         self._live_seen = None  # (mtime_ns of the file in force, what live() returned for it)
 
@@ -98,7 +102,7 @@ class Config:
             raise limits.ConfigError(why)
         if why := k.keychain_exposed:  # the owner's whole GitHub login in reach of a public repo (ADR-0036)
             raise limits.ConfigError(why)
-        launcher.use_models(launcher.checked_models(self.raw().get("models")))
+        agents.use_models(agents.checked_models(self.raw().get("models")))
         launcher.use_program_env(launcher.checked_program_env(self.raw().get("program_env")))
         if launcher.SYSTEM == "linux":
             launcher.require_bwrap()
@@ -112,10 +116,10 @@ class Config:
                 raise limits.ConfigError(f"SIA 没有启动：{why}。")
         if team.programs & {"claude-code", "codex", "opencode"}:
             launcher.verify_plugin_copies()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
-        if "codex" in team.programs and not launcher.codex_logged_in(k.codex_login_dir):
+        if "codex" in team.programs and not agents.codex_logged_in(k.codex_login_dir):
             raise limits.ConfigError(
                 "SIA 没有开始：内核配置里用到了 Codex，但 SIA 专用的 Codex 登录还没有做。请在终端运行一次：\n"
-                f"  {launcher.codex_login_command(k.codex_login_dir)}\n"
+                f"  {agents.codex_login_command(k.codex_login_dir)}\n"
                 "它会打开浏览器，用 ChatGPT 账号登录；登录完再运行 SIA。")
         return cfg, team
 
@@ -125,6 +129,21 @@ class Config:
 
     def drop_last_good(self) -> None:
         self.last_good.unlink(missing_ok=True)
+
+    def note_unread(self, reason: str) -> None:
+        self.unread.parent.mkdir(parents=True, exist_ok=True)
+        filelock.replace_text(self.unread, json.dumps({"reason": reason}, ensure_ascii=False))
+
+    def note_read(self) -> None:
+        self.unread.unlink(missing_ok=True)
+
+    def why_unread(self) -> str:
+        """派活进程现在读不进真的那份配置的原因；读得进、或者没有派活进程记过，是空的。"""
+        try:
+            data = json.loads(self.unread.read_text())
+        except (OSError, ValueError):
+            return ""
+        return str(data.get("reason") or "") if isinstance(data, dict) else ""
 
     @contextlib.contextmanager
     def rewrite(self):

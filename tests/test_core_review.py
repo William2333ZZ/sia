@@ -104,7 +104,7 @@ class WhatTheApproverReads(unittest.TestCase):
         self.assertEqual(gone, [])
 
     def test_rows_give_the_list_and_the_full_before_and_after_text_of_each_changed_definition(self):
-        text = "\n".join(row for _, row in kernel_line._core_rows("kernel/x.py", self.WAS, self.NOW))
+        text = "\n".join(row for _, row, _ in kernel_line._core_rows("kernel/x.py", self.WAS, self.NOW))
         for want in ("check", "Box.b", "fresh", "import subprocess", "subprocess.run(['true'])",
                      "raise ValueError(x)", "return 3", "return 2"):
             self.assertIn(want, text)
@@ -463,7 +463,7 @@ class GateAfterTheThirdReview(Real):
     def test_a_definition_that_shadows_an_existing_one_is_listed_as_a_change_to_it(self):
         was = "def check(x):\n    assert x\n    return x\n"
         now = was + "\n\ndef check(x):\n    return x\n"
-        text = "\n".join(row for _, row in kernel_line._core_rows("kernel/x.py", was, now))
+        text = "\n".join(row for _, row, _ in kernel_line._core_rows("kernel/x.py", was, now))
         self.assertIn("盖住", text)
         self.assertIn("check", text.split("盖住")[0].split("\n")[-1] + text.split("盖住")[1].split("\n")[0])
 

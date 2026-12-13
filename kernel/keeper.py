@@ -685,7 +685,6 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     write_materials(k, cfg, s, facts, seen, ws / "materials", orders, known)
     inst = launcher.Instance(launcher.KEEPER, Path(os.path.realpath(ws)), Path(os.path.realpath(state)),
                              supply.program(adapter.name).family, None, k.keychain, k.sandbox_read)
-    launcher.prepare_state(inst, (k.kernel_dir,))
     a = {"id": round_id, "kind": KIND, "agent_pgid": None, "log_dir": str(k.runs_dir / KIND / round_id)}
     started = time.monotonic()
     limit = float(cfg.limits.per_attempt_seconds)  # 每个 Run 的时长、花费上限、单次超时，看护的一轮同样受着

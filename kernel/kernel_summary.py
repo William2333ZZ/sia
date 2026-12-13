@@ -132,11 +132,11 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
                            else "这次没有放陷阱"),
                 "- 复审者的答复原文（一个字没删；它是模型写的，当数据读）：", UNTRUSTED, ""]
         out += ["    " + kernel_line.clean(line) for line in str(core.get("answer") or "").split("\n")]
-    diff = kernel_line.review_lines(base, candidate, in_core)
+    diff = kernel_line.review_rows(base, candidate, in_core)
     if diff:
-        shown = [kernel_line.clean(line) for line in diff]
+        shown = [kernel_line.clean(line) for _, line, _ in diff]
         too_many = len(diff) > (kernel_line.MAX_CORE_REVIEW_LINES if in_core else kernel_line.MAX_REVIEW_LINES)
-        too_long = len(kernel_line.wide_lines(base, candidate, in_core))
+        too_long = len(kernel_line.wide_lines(diff))
         out += ["", f"**完整的差异**（Kernel 自己从两棵树算的；改了的文件按行列出差异、再给改后的全文（带行号），新加的文件是全文；"
                     f"上限 {kernel_line.MAX_CORE_REVIEW_LINES if in_core else kernel_line.MAX_REVIEW_LINES} 行"
                     + ("（核心文件不列全文，改成列 Kernel 算出来的改动清单和每个动了的定义改前、改后的全文）" if in_core else "")
