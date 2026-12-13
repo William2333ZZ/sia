@@ -781,7 +781,7 @@ def wide_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> li
             if width(clean(line)) - prefix > MAX_REVIEW_LINE_CHARS]
 
 
-CONTINUED = "↳ "  # starts each continuation row of a Kernel row; outside _allowed, so no candidate line holds it
+CONTINUED = "\u21b3 "  # starts each continuation row of a Kernel row; outside _allowed, so no candidate line holds it
 _WORDS = re.compile(r"[!-~]+| +|.", re.S)
 
 
@@ -965,17 +965,17 @@ def _review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> 
                 out.append((0, "（字没变，变的只是文件末尾的换行）", ""))
             diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
             prose = not rel.endswith(".py")  # 不是源码的文本：行长上限只管这次新写的行，原来就宽的行不算这个候选的
-            gone = come = 0  # line numbers in the file as it was and as changed, read off each hunk header
+            was_n = now_n = 0  # line numbers in the file as it was and as changed, read off each hunk header
             for line in diff:
                 hunk = _HUNK.match(line)
                 if hunk:
-                    gone, come = int(hunk[1]), int(hunk[2])
+                    was_n, now_n = int(hunk[1]), int(hunk[2])
                     out.append((0, line, ""))
                     continue
                 removed = line[:1] == "-"
                 out.append((10 ** 6 if prose and line[:1] in (" ", "-") else 1, line,
-                            _at(rel, gone if removed else come, removed)))
-                gone, come = gone + (line[:1] != "+"), come + (not removed)
+                            _at(rel, was_n if removed else now_n, removed)))
+                was_n, now_n = was_n + (line[:1] != "+"), now_n + (not removed)
             if rel in in_core and rel in old and rel in new:
                 out += _core_rows(rel, "\n".join(was), "\n".join(now))
             elif rel in old and rel in new:  # 改了的文件再给改后的全文（带行号）：只看差异看不出上下文
