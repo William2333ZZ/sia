@@ -185,7 +185,7 @@ CHINESE_LINES = {
     "tests/test_core_review.py": 80,
     "tests/test_cost_accounting.py": 30,
     "tests/test_desks.py": 11,
-    "tests/test_english_contracts.py": 23,
+    "tests/test_english_contracts.py": 25,
     "tests/test_filelock.py": 3,
     "tests/test_gates.py": 41,
     "tests/test_gateway.py": 10,

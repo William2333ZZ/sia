@@ -795,8 +795,12 @@ def status_view(status: str, attempts: list[dict], hidden: dict[int, str]) -> st
     """`sia status` as the keeper gets it: its head, then the last twelve Runs, each written from its record, with
     `hidden[number]` in place of a hidden Run's details. Nothing is cut out of the status text but the head, before
     the first Run's heading, so no wording of a heading and no heading a Run's own words imitate lets a hidden
-    section through; when that heading is not there, the head is left out (ADR-0038)."""
-    cut = status.find("\n" + run_heading(attempts[0]) + "\n") if attempts else len(status)
+    section through; when that heading is not there, the head is left out (ADR-0038). With no Run on record, a Run
+    started since may already be listed: the head then ends at the first second-level heading of any wording."""
+    if attempts:
+        cut = status.find("\n" + run_heading(attempts[0]) + "\n")
+    else:
+        cut = next((m.start() for m in re.finditer(r"^## ", status, re.MULTILINE)), len(status))
     head = status[:cut] if cut >= 0 else "(The head of `sia status` could not be told apart from the Runs: left out.)"
     sections = [attempt_text(a) if a["number"] not in hidden else f"{run_heading(a)}\n{hidden[a['number']]}"
                 for a in attempts[-12:]]

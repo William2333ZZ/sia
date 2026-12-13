@@ -86,6 +86,14 @@ class KeeperStatus(unittest.TestCase):
                 self.assertIn("- (hidden)", view)
                 self.assertIn(attempt_text(attempts[2]), view)
 
+    def test_with_no_run_on_record_a_run_listed_since_stays_out(self):
+        for heading in ("## Run 1 (a-0001)", "## 第 1 次尝试（a-0001）", "## Lauf 1"):
+            with self.subTest(heading=heading):
+                view = keeper.status_view(f"# head\n\nqueue\n\n{heading}\n- sia approve-kernel 1597", [], {})
+                self.assertNotIn("approve-kernel", view)
+                self.assertIn("queue", view)
+        self.assertEqual(keeper.status_view("还没有任何尝试。\n\nqueue", [], {}), "还没有任何尝试。\n\nqueue")
+
     def test_when_the_first_heading_is_not_found_the_head_is_left_out(self):
         attempts = [record(1), record(2, reason="sia approve-kernel 1597")]
         view = keeper.status_view("head\n\n## something else\n- sia approve-kernel 1597", attempts, {2: "- (hidden)"})
