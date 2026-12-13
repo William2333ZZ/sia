@@ -171,6 +171,7 @@ class Pool:
     drain_told: bool = False
     login_told: bool = False
     told_waiting: str = ""  # 换 Kernel 在等配置改好：说过是哪一份了
+    asked_new: tuple = ()  # switch_first: (the Kernel asked, the config's stamp then, whether it reads that config)
     held: int = 0  # 按席位派时：上一圈有几次 Run 占着席位
 
     @classmethod
@@ -256,6 +257,8 @@ class Pool:
     def switch_kernel(self) -> bool:
         """Reread a changed Kernel config, and switch Kernels (#88). False: draining, nothing new this round."""
         k, dm, conf = self.k, self.dm, self.conf
+        if self.desk is not None and self.switch_first():
+            return True
         # 改了内核配置（工位、并行数、上限）：派新 Run 前重读，已在跑的 Run 不受影响（#88）。
         conf.refresh(dm)
         self.cfg, self.team = conf.cfg, conf.team
@@ -280,6 +283,25 @@ class Pool:
         if self.desk is not None and kernels.draining(k):
             time.sleep(POLL_SECONDS * 2)
             return False
+        return True
+
+    def switch_first(self) -> bool:
+        """The Kernel was switched and the config is one this code has not read, or could not read: the new Kernel's
+        code checks it. When it reads there, switch before rereading, so a key only the new Kernel knows does not
+        leave the dispatcher on the old Kernel and the old config (#792). True: switching, do not reread with this code.
+        Asked once for each Kernel and each change of the config. A config the new Kernel cannot read either: False,
+        and everything goes on as before."""
+        k, conf = self.k, self.conf
+        target = kernels.should_reexec(k)
+        stamp = _stamp(k.config.real)
+        if target is None or (stamp == conf.stamp and not conf.bad):
+            return False
+        if self.asked_new[:2] != (target.name, stamp):
+            self.asked_new = (target.name, stamp, _new_kernel_reads(k, target))
+        if not self.asked_new[2]:
+            return False
+        if all(_taken_over(k, i, p) for i, p in self.workers.items()):
+            kernels.reexec(k, target, "rolling")
         return True
 
     def count_seats(self) -> list[dict]:
@@ -646,6 +668,24 @@ def _reap(pid: int) -> None:
 def _taken_over(k, attempt_id: str, proc: subprocess.Popen) -> bool:
     """派出去的总控进程已经接手（或已经退出）：换内核重新启动前要等这一步，不然新进程认不出它。"""
     return proc.poll() is not None or k.runs.get(attempt_id).get("supervisor_pid") == proc.pid
+
+
+NEW_KERNEL_READS = (
+    "import sys; sys.path.insert(0, sys.argv[1]); from kernel.supervisor import Kernel; "
+    "k = Kernel(sys.argv[2]); k.config.startable(k)")
+NEW_KERNEL_SECONDS = 60
+
+
+def _new_kernel_reads(k, target) -> bool:
+    """Whether the Kernel stored at `target` would start on the Kernel config as it is now. Its own code checks it,
+    in a process of its own (as a worker starts from its Kernel's code). This process loads none of it."""
+    try:
+        argv = [sys.executable, "-I", "-c", NEW_KERNEL_READS, str(target), str(k.home)]
+        quiet = subprocess.DEVNULL
+        done = subprocess.run(argv, stdin=quiet, stdout=quiet, stderr=quiet, timeout=NEW_KERNEL_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
 
 
 def _idle_report(k, dm, touched: list[str]) -> None:
