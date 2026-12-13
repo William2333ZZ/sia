@@ -166,7 +166,7 @@ class OldHomesKeepWorking(Case):
         r = self.home.sia("status")
         self.assertEqual(r.returncode, 0, r.stderr)
         # 旧主目录照样读得出；美元数（偏多的旧算法记的）留在内部记录里，不再给人看（#38）。
-        self.assertIn("第 1 次尝试", r.stdout)
+        self.assertIn("## Run 1 (a-0001)", r.stdout)
         self.assertNotIn("$9.99", r.stdout)
 
     def test_new_attempt_after_an_old_one(self):
@@ -179,7 +179,7 @@ class OldHomesKeepWorking(Case):
         self.assertEqual(new["cost_basis"], "per_call")
         status = self.home.sia("status").stdout
         self.assertNotIn(OLD_COST_NOTE, status)  # 美元不再给人看，旧算法的说明也就不用了（#38）
-        self.assertIn("第 2 次尝试", status)
+        self.assertIn("## Run 2 (a-0002)", status)
 
 
 if __name__ == "__main__":

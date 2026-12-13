@@ -254,7 +254,7 @@ def op_suggest_label(k, a, op):
             escalate = changed or ("要批准的工作项不是这次 Run 提的，由人决定" if not mine else
                         f"把关方建议里写明会动内核的文件（{'、'.join(touched[:5])}），由人决定" if touched else "")
             return workflow_host.decision_maker(k).approve(
-                "把工作项标成 ready-for-agent", f"{desk.show(n)}：{note}" + (f"\n⚠ 内核提醒：{reach}" if reach else ""),
+                triage.LABEL_APPROVAL, f"{desk.show(n)}：{note}" + (f"\n⚠ 内核提醒：{reach}" if reach else ""),
                 key, attempt=a, issue=desk.issue(n), escalate=escalate,
                 screen=f"{issue.get('title', '')}\n{note}" + ("" if desk.is_sia else f"\n{issue.get('body') or ''}"),
                 matter=matter, open_items=open_items, ref="" if desk.is_sia else desk.show(n))

@@ -27,6 +27,15 @@ from kernel.limits import ConfigError
 # Every reason the Kernel writes for a person's stop starts with this (runs.STOPPED_REASON and the stop that
 # timed out). A SIGTERM stop keeps that reason but is marked `stop_kind: service`.
 PERSON_STOP = "决定方叫停"
+# The English form of the same prefix (docs/adr/0038). Written by a later Kernel; read from now on, so a Kernel this one
+# is rolled back to still knows a person's stop. Since ADR-0038 a person's stop is also marked `stop_kind: person`.
+PERSON_STOP_EN = "stopped by the decision maker"
+
+
+def person_reason(reason) -> bool:
+    """Whether a stop reason is a person's stop, in either language."""
+    text = str(reason or "")
+    return text.startswith(PERSON_STOP) or text.lower().startswith(PERSON_STOP_EN)
 
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
@@ -138,7 +147,7 @@ def decide(a: dict, now: Now) -> Verdict:
         return Verdict("later", kind, CAUSE_PLAIN[kind])
     if kind == "guard":
         return Verdict("person", "guard", GUARD_PLAIN)
-    if rid in now.person or (kind != "service" and str(a.get("reason", "")).startswith(PERSON_STOP)):
+    if rid in now.person or kind == "person" or (kind != "service" and person_reason(a.get("reason"))):
         return Verdict("person", "person", PERSON_PLAIN)
     if rid in now.rolled_back:
         return Verdict("person", "guard", "看护程序回退 Kernel 时它已经开工了（可能跑的就是出事的那一份），由人决定要不要接着做")

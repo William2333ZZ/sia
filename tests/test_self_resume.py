@@ -223,7 +223,7 @@ class Stops(Case):
                     self.assertEqual(self.run_()["status"], "succeeded")
                     self.assertEqual(self.causes(), [("service", 1)])
                 else:
-                    self.assertNotIn("stop_kind", a)
+                    self.assertEqual(a.get("stop_kind"), "person")  # marked by kind since ADR-0038
                     self.serve(expect=3)
                     self.assertEqual(self.run_()["status"], "stopped")
                     self.assertEqual(self.causes(), [])
@@ -255,7 +255,7 @@ class TerminalClosed(Case):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         self.serve(expect=3)
         a = self.run_()
-        self.assertEqual((a["status"], a.get("stop_kind"), a["reason"]), ("stopped", None, STOPPED_REASON))
+        self.assertEqual((a["status"], a.get("stop_kind"), a["reason"]), ("stopped", "person", STOPPED_REASON))
         self.assertEqual(self.home.events("self_resumed"), [])
 
     def test_a_serve_started_with_nohup_keeps_going_when_the_terminal_closes(self):

@@ -38,7 +38,7 @@ class NotPlain(Exception):
     """实现区里有符号链接、管道之类，不是普通文件和目录。"""
 
 
-def copy_plain(source: Path, dest: Path) -> None:
+def copy_plain(source: Path, dest: Path, what: str = "实现区") -> None:
     """把实现区 source 复制成 dest（dest 必须还不存在），不算 ownership.NOISE；里面只许有普通文件和目录，
     否则抛 NotPlain，dest 也不留（#598）。
 
@@ -49,12 +49,12 @@ def copy_plain(source: Path, dest: Path) -> None:
         found = zone_copy.copy_tree(source, dest, skip=ownership.is_noise)
     except zone_copy.CopyFailed as e:
         shutil.rmtree(dest, ignore_errors=True)
-        raise NotPlain(f"实现区内核收不下来：{e}。里面只能有内核读得了的普通文件和目录") from None
+        raise NotPlain(f"{what}内核收不下来：{e}。里面只能有内核读得了的普通文件和目录") from None
     odd = [rel for rel, what in found.items() if what != "file"]
     if odd:
         shutil.rmtree(dest)
         shown = "、".join(kernel_line.show(rel) for rel in sorted(odd)[:5]) + (f" 等 {len(odd)} 处" if len(odd) > 5 else "")
-        raise NotPlain(f"实现区里有符号链接（或管道之类不是普通文件的东西）：{shown}。把关方看到的是一条链接，"
+        raise NotPlain(f"{what}里有符号链接（或管道之类不是普通文件的东西）：{shown}。把关方看到的是一条链接，"
                        "装进版本的会是它指向的内容，两边对不上，所以内核不收；请换成普通文件")
     for d, _, _ in os.walk(dest, topdown=False):
         if d != str(dest) and not os.listdir(d):

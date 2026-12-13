@@ -70,7 +70,8 @@ def snapshot():
 def edit_files(behavior, prompt):
     writes = dict(behavior.get("write_files", {}))
     # 题目格式见 kernel/self_check.py 的 new_task()；假智能体在沙箱里读不到内核代码，只能照抄格式。
-    task = re.search(r"【标准小自改】文件=(\S+) 输出=(\S+)", prompt or "")
+    # Both forms of the task's last line: the English one since ADR-0038, the Chinese one before it.
+    task = re.search(r"(?:【标准小自改】文件=|(?i:\[self-change task\] file=))(\S+) (?:输出=|(?i:output=))(\S+)", prompt or "")
     if behavior.get("follow_self_check") and task:
         writes[task.group(1)] = f"print({task.group(2)!r})\n"
     for rel, content in writes.items():
@@ -84,9 +85,9 @@ def edit_files(behavior, prompt):
 
 def _skill(prompt):
     # 假 Codex 收到的是内核转换过的提示（"请使用技能 X：…"，前面可能有内核说明，#95）。
-    m = re.search(r"请使用技能 (\S+?)：", prompt)
+    m = re.search(r"请使用技能 (\S+?)：|(?i:use skill) (\S+):(?:\s|$)", prompt)
     if m:
-        return m.group(1)
+        return m.group(1) or m.group(2)
     if not prompt.startswith(SKILL_PREFIX):
         return ""
     rest = prompt[len(SKILL_PREFIX):].split(None, 1)
@@ -154,8 +155,10 @@ def choose(behavior, opts):
             raise SystemExit("假智能体：找不到要续接的会话 " + resume)
         answering = bool(sess.pop("pending", None))
     else:
-        m = re.search(r"工作项 #(\d+)", opts.get("-p", ""))
-        sess = {"id": "ses_" + uuid.uuid4().hex[:26] if OPENCODE else str(uuid.uuid4()), "prompts": [], "item": m.group(1) if m else None}
+        # An old seed writes "工作项 #N" anywhere (the roundtrip check runs it); English is "Order #N" at a line start.
+        m = re.search(r"工作项 #(\d+)|(?im:^order #(\d+))", opts.get("-p", ""))
+        sess = {"id": "ses_" + uuid.uuid4().hex[:26] if OPENCODE else str(uuid.uuid4()), "prompts": [],
+                "item": (m.group(1) or m.group(2)) if m else None}
     if not answering:
         skill = _skill(opts.get("-p", ""))
         sess.update(skill=skill, index=counters.get(skill, 0), turn=counters.get("#turns", 0))

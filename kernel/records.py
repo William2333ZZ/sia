@@ -46,8 +46,8 @@ def phase_plain(a: dict) -> str:
 def sentence_around(text: str, start: int, end: int, limit: int = 160) -> str:
     """text 里 [start, end) 那段所在的句子（按 。！？；; 和换行切），太长就截在命中处附近。"""
     import re as _re
-    left = max((m.end() for m in _re.finditer(r"[。！？；;\n]", text[:start])), default=0)
-    m = _re.search(r"[。！？；;\n]", text[end:])
+    left = max((m.end() for m in _re.finditer(r"[。\uff01\uff1f；;\n]|[.!?](?=\s)", text[:start])), default=0)
+    m = _re.search(r"[。\uff01\uff1f；;\n]|[.!?](?=\s)", text[end:])
     right = end + m.start() + 1 if m else len(text)
     s = text[left:right].strip()
     if len(s) > limit:
@@ -180,9 +180,14 @@ def usage_by_family(a: dict) -> dict[str, tuple[int, float, dict]]:
     return out
 
 
+def run_heading(a: dict) -> str:
+    """The heading of a Run's section in `sia status` and summary.md."""
+    return f"## Run {a['number']} ({a['id']})"
+
+
 def attempt_text(a: dict) -> str:
     from kernel import runs
-    lines = [f"## 第 {a['number']} 次尝试（{a['id']}）",
+    lines = [run_heading(a),
              f"- 要做的改进：{a['request']}",
              *([f"- 属于外部项目：{a['project']['name']}" + (f"（{a['project']['repo']}）" if a['project'].get('repo') else "")]
                if a.get("project") else []),

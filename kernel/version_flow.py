@@ -377,7 +377,7 @@ def _not_confirmed(lost: dict, confirmed: dict) -> dict:
     """lost 里把关方还没确认过的那些行。"""
     out = {}
     for rel, lines in lost.items():
-        rest = [line for line in lines if line not in (confirmed.get(rel) or [])]
+        rest = [line for line in lines if not merge.same_line(line) & set(confirmed.get(rel) or [])]
         if rest:
             out[rel] = rest
     return out

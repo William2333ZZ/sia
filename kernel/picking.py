@@ -86,6 +86,14 @@ SETTLED = ("closed", "asked", "person_closed", "kept_open", "not_closed")
 APPROVAL_WHAT = "选活提出的工作项"
 MAX_NOTES, NOTE_CHARS = 5, 2000
 DECISION_SAYS = "选活 Run 说需要你取舍："  # 一件 needs_decision 原样转给决定方时打头的话
+WHY_ASKED = "为什么要你批准："  # the inbox item's second line; the keeper reads it (screened_body)
+OWN_NOTE = "选活这一轮自己的说明："  # the optional third line
+# The English forms of the four above (ADR-0038). Written once no Kernel that reads only the Chinese ones is left to
+# roll back to; read from now on.
+APPROVAL_WHAT_EN = "Order proposed by picking"
+DECISION_SAYS_EN = "The picking Run says you need to choose: "
+WHY_ASKED_EN = "Why you are asked to approve:"
+OWN_NOTE_EN = "Picking Run's own note:"
 MAX_TOUCHED_FILES = 40
 # 运行版本判一张草稿能不能派的命令（在版本文件树的根目录运行；约定见运行版本的 docs/agents/picking-work.md）：
 # 退出码 0 可派，3 不能派，2 读不了；别的一律是命令没跑起来，不是草稿不合格。
@@ -805,8 +813,8 @@ def _op_intake(k, a: dict, op: dict):
         # 进决定方的待办，这次 Run 不等：答复由派活进程接（catch_up）。假决定方当场作答，就当场办完。
         results[i].update(outcome="waiting", reason=why, key=workflow_host.key(a, f"order:{i}"))
         try:
-            ok, note = dm.approve(APPROVAL_WHAT, f"#{n} {title}\n为什么要你批准：{why}。\n"
-                                  + (f"选活这一轮自己的说明：{brief(own_note(a), NOTE_SHOWN)}\n" if own_note(a) else "")
+            ok, note = dm.approve(APPROVAL_WHAT, f"#{n} {title}\n{WHY_ASKED}{why}。\n"
+                                  + (f"{OWN_NOTE}{brief(own_note(a), NOTE_SHOWN)}\n" if own_note(a) else "")
                                   + f"\n{body}", results[i]["key"])
         except decision.Waiting:
             continue
@@ -1015,7 +1023,7 @@ def catch_up(k, desk, dm) -> int:
                 changed = True
                 try:
                     now_ = desk.gh.get_issue(r["issue"]) or {}
-                    dm.approve(APPROVAL_WHAT, f"#{r['issue']} {now_.get('title', '')}\n为什么要你批准：{e}。\n"
+                    dm.approve(APPROVAL_WHAT, f"#{r['issue']} {now_.get('title', '')}\n{WHY_ASKED}{e}。\n"
                                               f"\n{now_.get('body', '')}", r["key"])
                 except (decision.Waiting, ConfigError):
                     pass
@@ -1373,7 +1381,7 @@ def _ask_owner(k, a: dict, once) -> None:
 
 def _question_body(a: dict, n: dict) -> str:
     # The options are the lines after the question in the ask's text (kept as it was, so the record is unchanged).
-    options = n["text"].removeprefix(DECISION_SAYS + n["id"]).strip()
+    options = n["text"].removeprefix(DECISION_SAYS + n["id"]).removeprefix(DECISION_SAYS_EN + n["id"]).strip()
     return "\n".join([f"第 {a['number']} 次 Run（选活，{a['id']}）想请你定：", "", n["id"], "", options, "",
                       "怎么回答：在这张单下面留言，写你选哪个（也可以写别的想法）。下一轮选活会读到你的留言；"
                       "只有你的账号写的留言算数。"])

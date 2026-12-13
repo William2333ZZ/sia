@@ -27,11 +27,14 @@ def spend(a: dict, cost: Decimal, call: dict) -> None:
     a["calls"].append(call)
 
 
+ANSWER_PREFIX = "决定方的回答："  # how the prompt that hands an answer back starts (kernel/workflow_host.py)
+
+
 def _with_answers(a: dict, prompt: str) -> str:
     """决定方在这次 Run 里的答复，附在之后给动手方和把关方的每一份材料后面（原文），两方看到的是同一份。
     防砖化检查做题时不附（那是另一道题）。把答复交回提问的那一方的那一次本身就是答复，不重复附。"""
     answers = a.get("answers") or []
-    if not answers or a.get("phase", "work") != "work" or prompt.startswith("决定方的回答："):
+    if not answers or a.get("phase", "work") != "work" or prompt.startswith(ANSWER_PREFIX):
         return prompt
     lines = ["", "", "【内核附上：决定方在这次 Run 里的答复（原文，动手方和把关方看到的是同一份；以此为准）】"]
     for i, x in enumerate(answers, 1):
