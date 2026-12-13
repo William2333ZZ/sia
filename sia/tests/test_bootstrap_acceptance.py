@@ -133,13 +133,14 @@ class BootstrapAcceptance(unittest.TestCase):
             self.assertIn("决定方回填", self.now(cid), cid)
         self.assertIn("read from the Kernel records by the decision-maker", self.now("B7.3"))
         line = next(c[3] for c in satisfied if c[0] == "B7.1")
-        for rel in ("sia/workflow.py", "sia/tests/test_pstack_default_line.py", "docs/adr/1005-pstack-in-default-line.md"):
+        for rel in ("sia/kickoff.py", "sia/tests/test_kickoff.py", "sia/tests/test_pstack_default_line.py",
+                    "docs/adr/1005-pstack-in-default-line.md"):
             self.assertIn(f"`{rel}`", line)
             self.assertTrue((ROOT / rel).exists(), rel)
-        workflow = (ROOT / "sia" / "workflow.py").read_text(encoding="utf-8")
-        for name in ("BUGFIX_IMPLEMENTER_RULE", "PROVE_RULE"):
+        kickoff = (ROOT / "sia" / "kickoff.py").read_text(encoding="utf-8")
+        for name in ("BUILDER_HEAD", "BUILDER_REPRO", "REVIEWER_HEAD"):
             self.assertIn(f"`{name}`", line)
-            self.assertIn(name, workflow)
+            self.assertIn(name, kickoff)
 
     def test_mapping_paragraph(self):
         """#737 新测试六：“对应关系”一段写明第 1 到 6 条各对应哪些大组，B3、B4 不单独对应。"""

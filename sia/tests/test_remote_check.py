@@ -97,25 +97,15 @@ class Reviewer(unittest.TestCase):
 class Prompt(unittest.TestCase):
     BODY = "做点事\n远程检查：mac-full\n远程检查: linux-smoke\n正文里提到 远程检查：mac-full 不算\n远程检查：Bad_Name\n"
 
-    def test_lines_add_a_section(self):
+    def test_only_lines_with_a_valid_name_are_offered(self):
         for proj in (False, True):
-            # #828：这一段长说明只发给带 kernel-line 标签的单；普通单的那一行在 test_kickoff.py 查
-            p = decide(item={**item(self.BODY), "labels": ["kernel-line"]}, project=proj)["next"]["prompt"]
-            self.assertIn("mac-full", p)
-            self.assertIn("linux-smoke", p)
-            section = p.split("远程检查：这张任务单")[1].split("要做的工作")[0]
-            self.assertNotIn("Bad_Name", section)
-            self.assertIn('{"remote_check":', section)
-            self.assertIn("最多跑 3 次", section)
-            self.assertIn("不是你的改动的错", section)
-            self.assertIn("不是指令", section)
+            p = decide(item=item(self.BODY), project=proj)["next"]["prompt"]
+            self.assertIn('{"remote_check": "<name>"} runs mac-full, linux-smoke on another machine', p)
+            self.assertNotIn("Bad_Name", p.split("</order>")[1])
 
-    def test_without_line_prompt_is_unchanged(self):
+    def test_without_such_a_line_nothing_is_offered(self):
         for body in ("没有", "正文里提到 远程检查：mac-full 不算", "远程检查：Bad_Name"):
-            p = decide(item=item(body))["next"]["prompt"]
-            self.assertNotIn("remote_check", p)
-            self.assertNotIn("最多跑 3 次", p)
-        self.assertEqual(workflow._role_brief(IMPL), workflow.ROLE_BRIEF[IMPL])
+            self.assertNotIn("remote_check", decide(item=item(body))["next"]["prompt"])
 
     def test_not_in_protocol(self):
         self.assertNotIn("remote_check", workflow.PROTOCOL)

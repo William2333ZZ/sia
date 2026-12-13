@@ -8,7 +8,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-from sia import domain, kickoff, workflow
+from sia import kickoff, workflow
 from sia.tests import gen_decide_golden as gen
 
 # 请求键出现在行首的“- {”、或“、{”“或 {”“写 {”“：{”之后；[{"key" 之类的字段名不算。
@@ -56,20 +56,12 @@ class GoldenTable(unittest.TestCase):
     def test_independent_prompt_edits_keep_the_committed_routes_current(self):
         start_history, start_item = gen.cases()["start/item"]
         wrap_history, wrap_item = gen.cases()["wrapup/ok/enter"]
-        # #828：普通单的说明在 sia/kickoff.py；长说明（kernel-line 的单）仍由领域说明和 WRAPUP 拼出
         with patch.object(kickoff, "BUILDER_TAIL", kickoff.BUILDER_TAIL + "\nOne more builder line."):
             self.assertIn("One more builder line.", gen.decide(start_history, start_item)["next"]["prompt"])
             self.assertEqual(gen.build(), self.routes)
             with patch.object(kickoff, "WRAPUP", kickoff.WRAPUP + "\nOne more wrap-up line."):
                 self.assertIn("One more wrap-up line.", gen.decide(wrap_history, wrap_item)["next"]["prompt"])
                 self.assertEqual(gen.build(), self.routes)
-        kernel_line = {**start_item, "labels": ["kernel-line"]}
-        brief = domain.brief
-        with patch.object(domain, "brief", lambda request: brief(request) + "\n领域说明补充。"):
-            self.assertIn("领域说明补充。", gen.decide(start_history, kernel_line)["next"]["prompt"])
-            with patch.object(workflow, "WRAPUP", workflow.WRAPUP + "\n收尾说明补充。"):
-                self.assertIn("收尾说明补充。", gen.decide(wrap_history, kernel_line)["next"]["prompt"])
-            self.assertEqual(gen.build(), self.routes)
 
     def test_routes_do_not_contain_prompts(self):
         self.assertNotIn("prompt", json.dumps(self.routes))

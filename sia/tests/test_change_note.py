@@ -93,9 +93,6 @@ class ChangeNoteFormat(unittest.TestCase):
     def test_versions_still_gets_one_sentence_from_sample(self):
         self.assertEqual(commands._one_line(SAMPLE), "给 sia versions 加了按工作项汇总的数据来源。")
 
-    def test_reviewer_prompt_carries_the_template(self):
-        prompt = workflow._review_prompt(None, "需求")
-        self.assertIn(change_note.TEMPLATE.strip(), prompt)
 
 
 if __name__ == "__main__":

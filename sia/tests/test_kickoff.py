@@ -1,4 +1,5 @@
-"""#828: ordinary Orders (SIA's own and a project's) get the short English kickoffs of sia/kickoff.py.
+"""#828: Orders on the default Line (SIA's own and a project's) get the short English kickoffs of sia/kickoff.py.
+What a Kernel Line Order adds is checked in test_kernel_line_kickoff.py.
 
 The expected texts are written out here in full, not built from the module's constants, so a changed line fails.
 P is the placeholder the Kernel replaces with the path of its pstack copy (ADR-0037).
@@ -230,19 +231,13 @@ class ProjectRules(unittest.TestCase):
                 self.assertIn("Check command: " + check + "\n", p)
                 self.assertNotIn("npm test", p)
 
-    def test_kernel_line_orders_and_resumed_turns_do_not_get_the_lines(self):
-        kl = {**ORDER, "labels": [{"name": "kernel-line"}]}
+    def test_resumed_turns_do_not_get_the_lines(self):
         resumed = ([handoff(), COPY, FAIL], [handoff(), COPY, passed()], [call(IMPL, {})],
                    [handoff(), COPY, passed(), call(IMPL, {"done": "done"})],
                    [handoff(), COPY, FAIL, call(IMPL, {"give_up": "cannot"}, step="fix")])
         for project in (PROJECT, EMPTY_PROJECT):
             for h in resumed:
                 self.assertEqual(prompt(*h, project=project), prompt(*h))
-            for h in ([], self.REVIEW):
-                p = prompt(*h, item=kl, project=project)
-                self.assertNotIn("Check command:", p)
-                self.assertNotIn(P, p)
-                self.assertNotIn("is handed back", p)
 
     def test_a_request_with_no_order_in_a_project_gets_the_lines_too(self):
         """#862: the builder in a project needs the check command whichever way the work arrived."""
@@ -422,12 +417,6 @@ class ChangeNote(unittest.TestCase):
         self.assertEqual(commands._one_line("## Why\nslow\n## What changed: added a command"), "added a command")
         self.assertEqual(commands._one_line("**What changed**: added a command.\nmore"), "added a command.")
 
-    def test_a_kernel_line_order_is_still_checked_against_the_chinese_note(self):
-        kl = {**ORDER, "labels": ["kernel-line"]}
-        self.assertEqual(decide(handoff(), COPY, passed(OLD_NOTE), item=kl)["next"]["role"], IMPL)
-        nxt = decide(handoff(), COPY, passed(""), item=kl)["next"]
-        self.assertIn("缺少“改了什么”一节", nxt["prompt"])
-
 
 class OrderText(unittest.TestCase):
     def test_split_cuts_only_the_json_copy_section(self):
@@ -548,11 +537,6 @@ class Amend(unittest.TestCase):
         nxt = decide(call(IMPL, {"amend": {"body": "1. It prints.", "reason": "r"}}), item=long_copy)["next"]
         self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))  # less than half of what it was shown: sent back
 
-    def test_a_kernel_line_order_is_amended_as_written(self):
-        kl = {**ORDER, "labels": ["kernel-line"]}
-        body = ORDER["body"].replace("prints a line", "prints two lines")
-        self.assertEqual(decide(call(IMPL, {"amend": {"body": body, "reason": "r"}}), item=kl)["kernel"]["body"], body)
-
 
 class HeldBugFixPass(unittest.TestCase):
     def test_a_pass_without_the_repro_goes_back_to_the_builder_in_english(self):
@@ -565,13 +549,7 @@ class HeldBugFixPass(unittest.TestCase):
 
 
 class WhoGetsIt(unittest.TestCase):
-    def test_kernel_line_orders_and_other_lines_do_not(self):
-        kl = {**ORDER, "labels": [{"name": "kernel-line"}]}
-        for extra in ({}, {"project": PROJECT}):
-            for h in ([], [handoff(), COPY]):
-                p = prompt(*h, item=kl, **extra)
-                self.assertNotIn(P, p)
-                self.assertIn("Order 草稿原文", p)  # the long instructions still carry the body as it is
+    def test_other_lines_do_not(self):
         from sia import definition
         two_steps = definition.parse({"name": "two", "nodes": [
             {"id": "work", "kind": "agent", "role": "implementer", "brief": "照做。"},
