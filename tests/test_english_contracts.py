@@ -210,12 +210,17 @@ class TriageAnswer(unittest.TestCase):
 
 
 class KeeperEvidence(unittest.TestCase):
-    """B10. A quote points at something: six Chinese characters as before, or four English words."""
+    """B10. A quote points at something: six characters as before, blanks not counted; in English four words too."""
 
     def test_quote_length(self):
         for quote, want in (("不要删除现有测试", True), ("#12 的标题", True), ("删除", False),
                             ("do not delete tests", True), ("delete", False), ("kernel/runs.py", False)):
             self.assertEqual(keeper.long_enough(quote), want, quote)
+
+    def test_never_weaker_than_six_characters(self):
+        # Four "words" of markup are not a quote: a table cell or a checkbox could otherwise ground an approve.
+        for quote in ("| - | - |", "a b c d", "- [ ] x"):
+            self.assertFalse(keeper.long_enough(quote), quote)
 
 
 class FakeAgentReadsBoth(unittest.TestCase):

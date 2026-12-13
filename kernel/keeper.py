@@ -1365,11 +1365,11 @@ _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 
 
 def long_enough(quote: str) -> bool:
-    """A quote that points at something. With Chinese in it, as before: QUOTE_MIN characters, blanks not counted.
-    Without: QUOTE_WORDS words."""
-    if _CJK.search(quote):
-        return len("".join(quote.split())) >= QUOTE_MIN
-    return len(quote.split()) >= QUOTE_WORDS
+    """A quote that points at something: QUOTE_MIN characters, blanks not counted, as before. Without Chinese in it,
+    also QUOTE_WORDS words. Never weaker than the old rule alone."""
+    if len("".join(quote.split())) < QUOTE_MIN:
+        return False
+    return bool(_CJK.search(quote)) or len(quote.split()) >= QUOTE_WORDS
 _QUOTED = re.compile(r"「([^」]*)」|『([^』]*)』|“([^”]*)”|\"([^\"]*)\"|‘([^’]*)’|`([^`]*)`")
 _ASCII = r"A-Za-z0-9_"
 _IDENT = re.compile(rf"#[0-9]{{1,9}}(?![0-9])|(?<![{_ASCII}-])[ak]-[0-9]{{3,9}}(?![0-9])|"

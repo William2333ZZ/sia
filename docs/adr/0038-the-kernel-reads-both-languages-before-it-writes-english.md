@@ -64,7 +64,7 @@ These are binding for the prompt cut and the later slices. Parsers accept both f
 | triage fields | `Decision:`, `Rules:` with `rule A`, `Reason:` |
 | triage decisions | `approve`, `approve (only items 1, 3)`, `merge into #N`, `reject and close`, `reject and wait for #N`, `missing: a; b`, `escalate` |
 | policy rule heading | `### A. ...` |
-| keeper evidence | quoted text of at least 6 Chinese characters, or of at least 4 words |
+| keeper evidence | quoted text of at least 6 characters, blanks not counted; without Chinese also at least 4 words |
 | self-change task | `[self-change task] file=X output=Y` |
 | skill hint | `Use skill X:` |
 | Order reference | `Order #N` at a line start |
@@ -124,7 +124,7 @@ These are binding for the prompt cut and the later slices. Parsers accept both f
 | B7 | answer length cap | 30,000 characters (was 12,000) | - | PR summary cap stays 60,000: GitHub's |
 | B8 | triage answer | both | agents | SIA's own part teaches English |
 | B9 | policy rule heading | already both | - | - |
-| B10 | keeper evidence length | Chinese as before; English 4 words | - | - |
+| B10 | keeper evidence length | 6 characters as before; without Chinese also 4 words | - | - |
 | B11 | self-change task | both | English | - |
 | B12 | skill hint | both | Chinese | prompt cut |
 | B13 | Order reference | both; English at a line start | old seeds: Chinese | read for good |
