@@ -119,7 +119,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     # the gate is only a rough screen, and the approver must read closely.
     widened = [r for r in edited if r not in rules.allow_edit and not kernel_line.matches_any(frozen, r)]
     if widened:
-        out.append(f"- **Read these closely: {len(widened)} newly opened files changed this time** "
+        out.append(f"- **Read these closely: newly opened files changed this time: {len(widened)}** "
                    "(changeable through the Kernel Line only since the 2026-12-10 widening; "
                    "their code runs in the Kernel process, not in the sandbox):")
         out += [f"  - `{kernel_line.show(rel)}`" for rel in widened]
