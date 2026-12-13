@@ -1,4 +1,4 @@
-"""The guard's thin shell (ADR-0023 point 6): reads files in the home, acts on processes. All judgment is in logic.py.
+"""The guard's thin shell (ADR-0023): reads files in the home, acts on processes. All judgment is in logic.py.
 
     python3 <this folder> tick    --home <SIA home>   look once; roll back if needed (the scheduled job runs it every minute)
     python3 <this folder> stop    --home <SIA home>   hard stop: end all of this home's processes without any Kernel code,
@@ -23,7 +23,7 @@ the trial period looks to the guard like the new Kernel crashed: it rolls back a
 leaves the same "stopped" mark.)
 
 Standard library only, and it never imports kernel: it runs whichever Kernel is broken.
-The only Kernel files it reads or writes are these (if their format changes, change this too; see ADR-0023's list):
+The only Kernel files it reads or writes are these (if their format changes, change this list too):
   kernel/kernels/current.json (read; written on rollback), kernel/kernels.lock (held on rollback),
   kernel/supervisor.lock (probed only), kernel/state/attempts/*.json (read), kernel/state/keeper.json (read on a hard
   stop: the keeper's round in progress), kernel/records/events.jsonl (tail read, one line appended),

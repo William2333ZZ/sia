@@ -18,7 +18,6 @@ failed drops back to the coordinator tier and waits for a person.
   The static gate (kernel_line.gate) is one of them: a change outside the allowlist or in FROZEN is never approved by itself.
 
 The dispatcher never makes a coordinator approval itself: only this file's command line calls give_verdict (tests/test_kernel_approval.py guards it).
-Not yet wired into the version flow, and no `sia` subcommand yet (another session is changing kernel/cli.py; see ADR-0023's wiring list).
 """
 
 from __future__ import annotations

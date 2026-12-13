@@ -8,7 +8,7 @@ resets, how many calls, how long it really ran". So:
   percentage points of rise in one Run;
 - what the user sees speaks only of plan usage, never dollars (the dollar figures stay in the internal records).
 
-Where each program's readings come from (measured, see docs/research/plan-usage-measurements.md):
+Where each program's readings come from (measured, see git show 1fb9759:docs/research/plan-usage-measurements.md):
 - Claude Code: `--output-format stream-json` has a `rate_limit_event` every time; `rate_limit_info.unifiedWindows`
   holds each window's reading (utilization 0 to 1, resetsAt in seconds); a `status` other than allowed means the
   plan usage is used up. This call's tokens are in the result line's `model_usage_since_last_result` (per model,

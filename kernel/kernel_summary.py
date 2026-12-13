@@ -4,7 +4,7 @@ Written by the running Kernel: which files changed, the fingerprint and the stat
 The other check results come from the caller,
 and only True counts. The instance's own note goes only in the quote block at the bottom, marked unverified, so it cannot pass for the content above.
 
-Pure functions: they only read files, run none of the candidate's code, and write nothing. Not yet wired into the version flow (see ADR-0023's wiring list).
+Pure functions: they only read files, run none of the candidate's code, and write nothing.
 """
 
 from __future__ import annotations

@@ -1,0 +1,286 @@
+# Kernel decisions in force
+
+Each entry is one decision the Kernel holds today: what it is, why, what a change may not do, and the code or
+test that enforces it. Code and tests cite entries by number, such as `ADR-0023`. Numbers 0001 to 1000 belong to
+the Kernel. SIA numbers its own decision records from 1001 and keeps them in this folder too.
+
+Decisions that were replaced, and the reasoning behind each one, are in git history. To see a record as it was,
+run `git log --all -- 'docs/adr/<number>-*'`, then `git show <commit>:<path>`.
+
+To change a decision here, change the Kernel and this file in the same Kernel change. A Run of SIA's own part
+cannot edit this file or any record numbered below 1001. A Kernel Line Run can, but only with
+`kernel_line.core_tier` on or `kernel_line.scope` set to `all`;
+[ADR-0023](0023-kernel-line-old-kernel-gates-approver-is-a-slot.md#which-docs-the-kernel-line-may-change) lists
+which docs each scope may change.
+
+## ADR-0004, ADR-0007. The Kernel holds the bottom lines
+
+The Kernel is `kernel/`, `bin/`, `guard/`, `tests/`, `.github/` and the files in `ownership.KERNEL_VISIBLE`.
+It holds the limits, the stop switch, the records, the version store, the checks and every merge.
+Everything else is SIA's own part, which Runs may change.
+A system that changes itself must not be able to change the rules that judge it.
+A candidate of SIA's own part that touches a Kernel path is refused, and Runs change the Kernel only through the
+Kernel Line (ADR-0023).
+Enforced by `kernel/ownership.py` (`is_kernel`), `kernel/candidate_checks.py` (`ownership_problems`),
+`tests/test_seed_project.py` and `tests/test_boundaries.py`.
+
+## ADR-0005. A new version must still be able to change itself
+
+Before a new version of SIA's own part is swapped in, it does one standard self-change task with its own
+orchestration: the self-change check.
+A version that breaks its own Run loop could never be fixed by a later Run.
+A version that changes only `docs/research/` skips the check (`version_flow.INERT_PREFIXES`); nothing else may.
+Enforced by `kernel/self_check.py`, `kernel/version_flow.py` and `tests/test_orchestration.py`.
+
+## ADR-0006. Agents run in an OS sandbox
+
+Every agent call runs under `/usr/bin/sandbox-exec` on macOS or `bwrap` on Linux, in a profile the Kernel builds
+for that one call.
+Agents run with no permission prompts, so the operating system has to hold the line, not the prompt.
+A change may not add an allowance without its reason and risk written beside it, as in `READ_ALLOWLIST`,
+`MACH_SERVICES_ALLOWLIST` and `NETWORK_RULE`.
+Enforced by `kernel/launcher.py` (`build_profile`, `bwrap_argv`), `tests/test_isolation.py` and
+`tests/test_linux_isolation.py`. [SECURITY.md](../../SECURITY.md) says what the sandbox stops and what it does not.
+
+## ADR-0008. Only the reviewer starts review skills
+
+`workflow_host.SKILL_ROLES` says which role may start each skill. Only the reviewer starts `code-review`,
+`triage` and `retro`, and skills load from the Kernel's own copies in `kernel/vendor/`.
+The author of a change must not be able to review it.
+SIA's own part cannot widen the table: it lives in the Kernel.
+Enforced by `kernel/workflow_host.py` (`SKILL_ROLES`, `check_before_call`) and `tests/test_orchestration.py`.
+
+## ADR-0009, ADR-0010. Agents may hold the owner's logins in this version
+
+On macOS, unless `sia claude-login` stored a token of SIA's own, agents read the login keychain, which also holds
+the `gh` login, so they can do anything the owner's GitHub account can. With the token stored, the keychain
+files and the `gh` settings become unreadable. The GitHub broker that ADR-0009 planned was not built.
+The first version traded this exposure for a simpler Kernel.
+While agents can read the keychain, no project Run starts, and no Run starts while GitHub reports SIA's queue
+repository public or `github.public` is set. When GitHub does not answer and nothing declares it public, Runs
+go ahead.
+Enforced by `launcher.reads_keychain`, `desks.keychain_exposed`, `project_flow.keychain_problem`,
+`tests/test_claude_login.py`, `tests/test_trusted_authors.py` and `tests/test_projects.py`.
+
+## ADR-0012. The orchestration is trusted; the Kernel holds the floor
+
+SIA's orchestration chooses the order of steps. The Kernel accepts a Run as done only when
+`review_copy.done_gate` holds: a review copy exists, the verdict comes from a code-review round, and nothing
+changed after it. Kernel actions go only through `ops.OPS`.
+Agents work best when trusted like people; the few invariants are cheaper to hold in code than in a script.
+One agent call can overshoot a spend cap; the Kernel records the overshoot and stops the Run.
+Enforced by `kernel/review_copy.py`, `kernel/ops.py` and `tests/test_orchestration.py`.
+
+## ADR-0013. Rules go into structure and checks before prose
+
+Before a swap the Kernel runs the candidate's own checks and a source scan of its boundaries. A mistake made
+twice gets a check, not more text.
+Prose that nothing checks drifts from the code.
+A rule that a check can hold is not written only as an instruction to agents.
+Enforced by `kernel/candidate_checks.py`, `kernel/boundaries.py` and `tests/test_boundaries.py`.
+
+## ADR-0014. Each path has one owner; the version store is the truth
+
+Every tracked path is either the Kernel's (`kernel/ownership.py`) or seed of SIA's own part
+(`ownership.SEED_PATHS`). For SIA's own part the version store in the home is the truth, and GitHub is a mirror.
+Before a swap the Kernel runs `python3 -m unittest discover -s sia -t .` on the candidate, timed by
+`checks_timeout_seconds` (default 600 seconds).
+Two owners of one path would let a Run rewrite the Kernel's text.
+A path that is neither the Kernel's nor seed fails the tests; Kernel decision records stay below 1001.
+Enforced by `kernel/ownership.py`, `kernel/candidate_checks.py` and `tests/test_seed_project.py`.
+
+## ADR-0015. SIA's own commands
+
+Any word `kernel/cli.py` does not know runs `sia/commands.py` of the current version in the sandbox, with data
+from the Kernel on standard input.
+The protocol and its limits are in [its own record](0015-own-commands-run-in-the-sandbox-with-query-data.md).
+
+## ADR-0016. Runs work in parallel; installs happen one at a time
+
+`parallel_attempts` is the number of seats. Runs work side by side; landing a version into the store happens
+under a lock, with a three-way merge (`kernel/merge.py`). A failed check or a merge conflict goes back to the
+implementer at most `landing.MAX_HAND_BACKS` (2) times. An Order has at most one unfinished Run.
+Parallel work is cheap; two writers to the store are not.
+A change may not let two Runs land at once.
+Enforced by `kernel/parallel.py`, `kernel/landing.py`, `tests/test_parallel.py`, `tests/test_landing_rules.py`
+and `tests/test_one_run_per_item.py`.
+
+## ADR-0017. Agent programs sit behind one adapter
+
+`agent.slots` names the program for each role on each seat: `claude-code`, `codex` or `opencode`. Every program
+runs in the same sandbox with its own settings folder, never the person's. Codex needs a login of SIA's own;
+Claude Code uses one once `sia claude-login` stored it, and the owner's keychain login until then.
+The queue, the sandbox and the records must not depend on which supplier does the work.
+A program may only use the grants and secrets named in `launcher.GRANTS` and `launcher.SECRETS`.
+Enforced by `kernel/agents.py`, `kernel/supply.py` (`PROGRAMS`), `kernel/launcher.py`, `tests/test_codex.py`,
+`tests/test_opencode.py` and `tests/test_boundaries.py`.
+
+## ADR-0018. Each Run of SIA's own part is a pull request into `sia-live`
+
+The Kernel alone pushes `sia/<Run>` and opens a pull request into `sia-live`. Installing a version merges it;
+other pull requests are closed. `github.publish` sets the branch and prefix or turns publishing off, and
+`master` and `main` are refused.
+GitHub shows the history; the version store stays the truth.
+The Kernel never force-pushes, and a publishing failure never blocks work: an outbox retries it.
+Enforced by `kernel/publish.py` and `tests/test_publish.py`.
+
+## ADR-0019. Each Run keeps the Kernel copy it started on
+
+Kernel copies live in `<home>/kernel/kernels/`. `sia switch-kernel` rolls over when `kernels.STATE_FORMAT` is
+unchanged and drains running Runs when it changed; `--back` returns to the previous copy.
+A Kernel can change without stopping work.
+A change that an older Kernel cannot read must raise `STATE_FORMAT`.
+Enforced by `kernel/kernels.py` and `tests/test_kernel_switch.py`.
+
+## ADR-0020, ADR-0021. Plan usage, not dollars; gates, not a total budget
+
+People see calls, time, tokens and plan windows, never dollars. Each Run is capped by
+`limits.per_attempt_minutes`, by `limits.per_attempt_usd` as a backstop at public prices, and by
+`plan_limits.<program>.per_attempt_calls` (default 80). New dispatch for one program pauses after
+`pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`, and while its plan's quota is used
+up, until the reset.
+The owner pays for a plan, not by the token, and normal work should never meet a gate.
+The failure-streak gate pauses new dispatch only. A used-up quota also pauses a running Run before its next
+call to that program, until the reset. `total_usd` and `stop_at_percent` are ignored.
+Enforced by `kernel/limits.py`, `kernel/gates.py`, `kernel/plan_usage.py`, `tests/test_gates.py` and
+`tests/test_plan_usage.py`.
+
+## ADR-0022. The triage agent is off, shadow or on
+
+`decision_maker.triage` sets `labels`, `questions` and `projects`, each `off`, `shadow` or `on`; all are off by
+default. An answer that is not exactly the decision, rules and reason lines goes to a person.
+Shadow mode measures agreement before the agent decides anything.
+Triage never decides credentials, limits, publishing or the Kernel.
+Enforced by `kernel/triage.py` and `tests/test_triage.py`.
+
+## ADR-0023. The Kernel Line
+
+SIA changes its own Kernel only through the Kernel Line: off by default, judged by the running Kernel, approved
+for one exact fingerprint by a person or a role the owner configured (`kernel_line.approver` says which), watched
+by the guard after the swap.
+The details are in [its own record](0023-kernel-line-old-kernel-gates-approver-is-a-slot.md).
+
+## ADR-0024. SIA picks its own work when idle
+
+With `picking.enabled` (default false), an empty queue starts a picking Run that drafts Orders from SIA's goal.
+The Kernel screens each draft (`order_drafts.screen`) and asks the current version to judge it
+(`python3 -m sia.order`). A person approves each one unless `picking.auto_approve` is on.
+An idle queue should refill without a person.
+SIA chooses what to propose; the Kernel decides what becomes an Order.
+Enforced by `kernel/picking.py`, `kernel/order_drafts.py` and `tests/test_picking.py`.
+
+## ADR-0025. Runs for registered projects
+
+A project is registered in `projects.<name>` (`repo`, `branch`, `check`) by `sia project add` or
+`sia project onboard`. The Kernel runs only that check command, then pushes `sia/<Run>` and merges into the
+target branch. Project repositories must be private.
+One Run loop should deliver to any repository, not only to SIA.
+The check command comes from the Kernel config, never from the repository; changes to `.github/`, links that
+leave the tree and submodules are refused.
+Enforced by `kernel/projects.py`, `kernel/project_tree.py`, `kernel/project_flow.py` and `tests/test_projects.py`.
+
+## ADR-0026, ADR-0032. The keeper
+
+The keeper is an agent the Kernel wakes every `keeper.interval_minutes` (30). It proposes actions; the Kernel
+checks and does them. `keeper.mode` is `off` (default), `shadow` or `on`, and `keeper.allow` lists what it may
+do: `unpause`, `resume`, `close_issue`. With `keeper.orders` set to `act` and `keeper.mode` `on`, it approves
+Orders, at most `orders_per_round` (2) a round and `orders_per_day` (10) a day. Rounds run only in a parallel
+`sia serve` (`parallel_attempts` 2 or more).
+Routine care should not need a person on watch.
+The Kernel decides first which Orders only a person may approve, each verdict must cite evidence the Kernel finds
+in the materials, and the keeper never touches project or Kernel Line work. Its policy is the Kernel file
+`kernel/keeper_policy.md`.
+Enforced by `kernel/keeper.py` (`person_only`, `grounded`) and `tests/test_keeper.py`.
+
+## ADR-0027. Agencies, desks and seats
+
+Each registered project is an Agency with its own queue, which Kernel code reaches only through a desk
+(`kernel/desks.py`). `agent.slots[i].agency` reserves a seat for one project, and at least one seat stays SIA's.
+With `projects.<name>.queue` set to `own`, a project's Orders are issues in its own repository, approved as
+`sia approve <name>#<number>`.
+The same issue number in two repositories must never reach the wrong one.
+Kernel code may not read a queue except through its desk.
+Enforced by `kernel/desks.py`, `kernel/seats.py`, `tests/test_desks.py`, `tests/test_seats.py` and
+`tests/test_queues.py`.
+
+## ADR-0030. Linux, the local queue and Line packages
+
+On Linux agents run under `bwrap`. `"github": {"kind": "local"}` with `sia order add` is a queue with no
+GitHub. OpenCode runs on Linux with its model key outside the sandbox, in a Kernel gateway that counts tokens.
+`sia line install` copies a Line package: plain files only, at most 5 MB.
+A Line should run on a server with no GitHub login and no model key inside the sandbox.
+Nothing in a Line package sets limits, sandbox reach or the check command.
+Enforced by `kernel/launcher.py` (`bwrap_argv`), `kernel/line_packages.py`, `tests/test_local_queue.py`,
+`tests/test_line_package.py`, `tests/test_opencode.py` and `tests/test_gateway.py`.
+
+## ADR-0031. The service manager keeps `sia serve` running
+
+`sia service install` has launchd or systemd start `sia serve` and restart it after a crash or a reboot.
+`sia service uninstall` and `sia service status` undo and show it.
+No person should have to restart the dispatcher.
+A stop mark from `sia stop` or the guard keeps the service down until a person starts it.
+Enforced by `kernel/service.py` and `tests/test_service.py`.
+
+## ADR-0033. A stopped Run carries on by itself
+
+In a parallel `sia serve`, a Run stopped by a crash, by the service manager, or by GitHub not answering resumes
+by itself, at most `self_resume.max_per_run` (3) times, with growing waits.
+Unattended work should survive a restart.
+A stop by a person or by the guard, a limit, or a pending approval always waits for a person.
+Enforced by `kernel/resuming.py` and `tests/test_self_resume.py`.
+
+## ADR-0034. The Order screen flags requests, not mentions
+
+An Order that changes the Kernel is found by structure: the `[Kernel]` title tag, the `kernel-line` label, or its
+Line. Words that only mention the Kernel are handed to the approver as evidence. Credentials, deleting data,
+money or accounts, and repository visibility are screened strictly.
+Flagging every mention sent nine in ten Orders to a person.
+The screen only gets stricter than its frozen baseline (`order_drafts.BASELINE`).
+Enforced by `kernel/order_drafts.py`, `tests/test_picking.py` (`StrictScreenContainsTheOldOne`,
+`SensitiveByContent`) and `tests/fixtures/order_screen_probes.json`.
+
+## ADR-0035. A gateway quota refusal pauses the plan
+
+Three quota refusals (HTTP 429) from upstream with no success between, the first and the last at least 10
+seconds apart, pause the program until the time the upstream names, or for 600 seconds when it names none. A
+pause lasts at least 60 seconds and at most one day.
+A retry loop against a spent quota burns the Run's time.
+Free text from upstream never sets the pause.
+Enforced by `kernel/agents.py` (`refusal_until`) and `tests/test_gateway_quota.py`.
+
+## ADR-0036. Only trusted authors count
+
+On GitHub only the repository's owner and the logins in `github.trusted_authors` count. The Kernel drops every
+other author's issues, comments and pull requests in `kernel/github_channel.py`. SIA's own queue may be public
+only with `"github": {"public": true}`; a project's queue stays private.
+On a public repository anyone can write text in front of SIA.
+No GitHub call goes around the channel.
+Enforced by `tests/test_trusted_authors.py` and `tests/test_boundaries.py`.
+
+## ADR-0037. Structure before shorter prompts
+
+The Kernel hands every agent the path of its pstack copy, gives each role a fixed tool list
+(`launcher.TOOLS_BY_ROLE`), runs the Kernel Line gate when an implementer hands work back, and `bin/test` refuses
+the whole suite inside an agent's sandbox (`SIA_AGENT`).
+Prompts can only shrink once what they enforced is enforced elsewhere.
+A rule moves out of a prompt only after a check holds it.
+Enforced by `tests/test_prompt_prereqs.py`.
+
+## ADR-0038. The Kernel reads both languages before it writes English
+
+The Kernel reads every stored contract in Chinese and in English; the English forms are pinned beside their
+Chinese twins in `tests/test_english_contracts.py`. A stored contract keeps its Chinese written form until no
+Kernel older than the reader can be rolled back to.
+A rollback must never meet text it cannot read.
+No Kernel file may gain a line with Chinese in it; the caps in `tests/test_language.py` only go down.
+Enforced by `tests/test_language.py`, `tests/test_english_contracts.py` and `tests/test_screen_english.py`.
+
+## ADR-0039. Claude Code on Linux is behind an opt-in
+
+Claude Code on Linux starts only with `"linux": {"experimental": ["claude-code"]}` in the Kernel config and
+`kernel.yama.ptrace_scope` 1 or more. Its only way out is `api.anthropic.com` on port 443, through the Kernel's
+relay. Codex does not run on Linux.
+It has never run on a real Linux machine; `docs/linux/vm-test.sh` is the test that would prove it.
+The opt-in stays until that test passes on each target.
+Enforced by `launcher.linux_problem`, `kernel/egress.py`, `tests/test_egress.py` and
+`tests/test_linux_launcher.py`.

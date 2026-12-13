@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parent.parent
 CJK = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
 SCANNED = ("kernel/**/*.py", "kernel/*.md", "guard/*.py", "bin/*", "tests/**/*.py", "tests/**/*.json", "tests/added/*.md")
 EXEMPT = ("kernel/vendor/", "tests/results/")  # vendored skills; dated evidence of past live Runs that ADRs cite
-GLOSSARY = "docs/adr/0038-the-kernel-reads-both-languages-before-it-writes-english.md"
+GLOSSARY = "README.md"
 
 # Text that stays Chinese for good, or until the condition named. Everything else in CHINESE_LINES is waiting for
 # its translation slice.
@@ -51,38 +51,8 @@ STAYS_CHINESE = {
 # THE RULE: a cap only goes down. Lower it when a slice translates a file; never raise it to let a line in. A test
 # cannot see the table's history, so the review of every change to this table is what holds the rule.
 CHINESE_LINES = {
-    "docs/adr/0001-standalone-system-with-heterogeneous-agents.md": 8,
-    "docs/adr/0002-first-agents-claude-code-and-dsh.md": 11,
-    "docs/adr/0003-self-directed-bootstrapping.md": 11,
-    "docs/adr/0004-bootstrapping-is-judged-by-a-protected-kernel.md": 14,
-    "docs/adr/0005-staged-scope-across-bootstrapping-gates.md": 29,
-    "docs/adr/0006-kernel-isolation-by-os-sandbox.md": 231,
-    "docs/adr/0007-kernel-boundary-and-decision-maker.md": 22,
-    "docs/adr/0008-seed-orchestration-is-the-existing-project-workflow.md": 47,
-    "docs/adr/0009-github-access-through-a-kernel-broker.md": 25,
-    "docs/adr/0010-instances-may-hold-user-credentials-in-first-version.md": 13,
-    "docs/adr/0011-serial-version-swap-parallel-work-inside-an-attempt.md": 19,
-    "docs/adr/0012-orchestration-trusts-the-instances-kernel-holds-the-bottom-lines.md": 54,
-    "docs/adr/0013-rules-sink-into-structure-and-checks-prose-last.md": 22,
-    "docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md": 50,
-    "docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md": 68,
-    "docs/adr/0016-parallel-attempts-one-store-install-in-turn.md": 101,
-    "docs/adr/0017-codex-second-agent-program.md": 96,
-    "docs/adr/0018-each-attempt-is-a-pr-on-a-separate-live-branch.md": 59,
-    "docs/adr/0019-kernel-copies-travel-with-each-run.md": 58,
-    "docs/adr/0020-plan-usage-not-dollars.md": 22,
-    "docs/adr/0021-dispatch-gates-not-a-total-budget.md": 56,
-    "docs/adr/0022-triage-agent-off-shadow-on.md": 94,
-    "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md": 904,
-    "docs/adr/0024-sia-picks-its-own-work-when-idle.md": 86,
-    "docs/adr/0026-keeper-agent.md": 107,
-    "docs/build-your-own-line.md": 423,
-    "docs/operator-guide.zh.md": 107,
-    "docs/research/claude-code-measurements.md": 32,
-    "docs/research/codex-measurements.md": 25,
-    "docs/research/kernel-line-design.md": 250,
+    "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md": 1,
     "docs/research/lauren-tan-engineering-philosophy.md": 102,
-    "docs/research/plan-usage-measurements.md": 24,
     "kernel/agents.py": 11,
     "kernel/calls.py": 9,
     "kernel/candidate_checks.py": 1,
@@ -165,7 +135,6 @@ CHINESE_LINES = {
     "tests/test_reviewed_is_installed.py": 1,
     "tests/test_screen_english.py": 23,
     "tests/test_seats.py": 0,
-    "tests/test_seed_project.py": 1,
     "tests/test_self_resume.py": 3,
     "tests/test_sia_switch.py": 1,
     "tests/test_startable.py": 0,
@@ -202,7 +171,7 @@ class NoNewChinese(unittest.TestCase):
             if len(found) > CHINESE_LINES.get(rel, 0):
                 over.append(f"{rel}: {len(found)} lines with Chinese, {CHINESE_LINES.get(rel, 0)} allowed")
                 over += [f"  {rel}:{n}: {line.strip()[:100]}" for n, line in found]
-        self.assertEqual(over, [], f"\nWrite these in English, with the terms in {GLOSSARY} (Glossary). A count "
+        self.assertEqual(over, [], f"\nWrite these in English, with the terms in {GLOSSARY} (Words). A count "
                                    "above its cap means a line was added; only text named in STAYS_CHINESE keeps "
                                    "Chinese. Lower the cap, never raise it.")
 

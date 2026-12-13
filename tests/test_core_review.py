@@ -457,7 +457,7 @@ class GateAfterTheThirdReview(Real):
                     self.assertIn("tests/added", self.gate(rel, f"\n\ndef f():\n    {line}\n"))
 
     def test_hidden_characters_are_refused_in_every_text_file_not_only_python(self):
-        for rel, core in (("kernel/keeper_policy.md", True), ("docs/research/kernel-line-design.md", False)):
+        for rel, core in (("kernel/keeper_policy.md", True), ("docs/build-your-own-line.md", False)):
             for bad in ("\u202e", "\u200b", "\u2066"):
                 with self.subTest(rel=rel, bad=repr(bad)):
                     self.assertIn("invisible", self.gate(rel, f"\none line{bad}hides something\n", core))
