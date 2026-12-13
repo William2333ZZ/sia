@@ -26,7 +26,8 @@ and a good check command do the job, skip this guide.
 ```
 
 `sia line install <pkg>` copies only `<pkg>/line/`. Each Run gets the installed copy as `../line/`, beside the
-agents' working folders, so scripts are at `../line/tools/<file>`.
+agents' working folders, so scripts are at `../line/tools/<file>`. When the project has a goal
+(`sia project goal`), the Run also gets it as `../goal.md`, as it was when the Run started.
 
 The example below is a Line that ports one page at a time: plan, build, review against the plan.
 
@@ -77,6 +78,10 @@ The example below is a Line that ports one page at a time: plan, build, review a
 
 Each role has a `name` and a `prompt`; `description` and `skills` are optional. Every node without a `brief`
 must find its role here. Without this file an agent gets only the role's name.
+
+SIA puts its own text before the role's prompt: the project, its check command, the `.github/` rule, the tools,
+the data rule and the result format. So a prompt says only what its Station adds. `{pstack}` in a prompt becomes
+the path of the Kernel's pstack copy, so `Read {pstack}/skills/poteto-mode/worker.md` opens.
 
 ## 5. stations/*.json
 

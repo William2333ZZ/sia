@@ -55,8 +55,9 @@ def _for_reviewer(a: dict, role: str, prompt: str, cfg: limits.KernelConfig) -> 
     note = a.get("review_note")
     if role != "reviewer" or not note or a.get("phase", "work") != "work":
         return prompt
-    return (f"{prompt}\n\n{note}\n【内核附上：这次调用最长 {duration(cfg.call_timeout_seconds)}，到点内核就结束它、按失败处理。"
-            "后台还有你起的命令在跑，这次调用就不会结束：结束这一轮之前先把它们停掉。时间不够时，把没做的写进结论，别等。】")
+    return (f"{prompt}\n\n{note}\n[Kernel: this call lasts at most {duration(cfg.call_timeout_seconds)}; then the Kernel "
+            "ends it and counts it as failed. It does not end while a command you started runs in the background: stop "
+            "them before you finish. Short of time, write what you did not do into your verdict instead of waiting.]")
 
 
 def new_instance(k, a: dict, role: str, program: str | None = None, workspace: Path | None = None,

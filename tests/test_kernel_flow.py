@@ -193,6 +193,7 @@ class Refused(Case):
         reply = calls[-1]
         self.assertIn("static gate refuses this change", reply["prompt"])
         self.assertIn("python3 ../kernel-base/bin/kernel-gate", reply["prompt"])
+        self.assertIn(f"refusal 1 in a row; at {kernel_flow.MAX_HANDOFF_REFUSALS} the Run ends", reply["prompt"])
         gate, suite = reply["ran"]
         self.assertEqual(gate["code"], 1, gate)  # the same refusal, from the old Kernel's code in the sandbox
         self.assertIn("kernel/launcher.py", gate["tail"])
