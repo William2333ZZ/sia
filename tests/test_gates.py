@@ -284,5 +284,23 @@ class GitHubWritesCatchUp(Case):
         self.assertEqual(gh.get_issue(second)["comments"], ["SIA 完成了这一项（a-0002），补关。"])
 
 
+    def test_a_closing_comment_is_dropped_when_the_issue_was_reopened_meanwhile(self):
+        from kernel import desks, github_channel
+        from kernel.supervisor import Kernel
+        self.home.setup({})
+        gh = self.home.gh
+        n = gh.create_issue("一", "x")
+        desk = desks.sia(Kernel(self.home.path))
+        with mock.patch.object(github_channel, "READ_RETRY_DELAYS", (0,)):
+            gh.fail_next("comment", -1)
+            desks.close(desk, n, "SIA 完成了这一项", "a-0001")
+            gh.fail_next("comment", 0)
+            data = gh._load()                                                  # a person opens it again
+            data["issues"][str(n)].update(state="open", state_reason="reopened")
+            gh._write(data)
+            self.assertEqual(desks.catch_up(desk), 0)
+        self.assertEqual((gh.get_issue(n)["state"], gh.get_issue(n)["comments"]), ("open", []))
+
+
 if __name__ == "__main__":
     unittest.main()

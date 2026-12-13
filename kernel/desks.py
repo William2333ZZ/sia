@@ -443,7 +443,7 @@ def close(desk: Desk, n: int, comment: str, attempt: str | None, not_planned: bo
     try:
         desk.gh.close(n, comment, not_planned)
     except CommentLost as e:
-        todo_add(desk, {"op": "comment", **desk.ref(n), "attempt": attempt, "body": comment}, e)
+        todo_add(desk, {"op": "comment", **desk.ref(n), "attempt": attempt, "body": comment, "after_close": True}, e)
 
 
 def todo_add(desk: Desk, entry: dict, error: Exception) -> None:
@@ -468,12 +468,15 @@ def catch_up(desk: Desk) -> int:
                     try:
                         gh.close(n, body)
                     except CommentLost as e:  # closed now: only the comment is left to leave
-                        left.append({**t, "op": "comment", "body": body, "error": brief(str(e), 300)})
+                        left.append({**t, "op": "comment", "body": body, "after_close": True,
+                                     "error": brief(str(e), 300)})
                         continue
                 elif t["op"] == "add_label" and issue and t["label"] not in issue["labels"]:
                     gh.add_label(n, t["label"])
                 elif t["op"] == "comment" and issue:
-                    gh.comment(n, t["body"])
+                    # a closing comment says "closed": someone has reopened the issue since, so it is no longer true
+                    if not (t.get("after_close") and issue["state"] != "closed"):
+                        gh.comment(n, t["body"])
             except ConfigError as e:
                 left.append({**t, "error": brief(str(e), 300)})
                 continue
