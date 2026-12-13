@@ -109,7 +109,18 @@ class Fixture:
 F = Fixture()
 
 
+def this_machines_network() -> "L.Network":
+    """The way out of this machine, as its Kernel config would say it: the proxy its environment names, when that is
+    one the setting takes (the owner's Mac: http://127.0.0.1:7890), else directly."""
+    url = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    try:
+        return L.checked_network({"proxy": url.rstrip("/") if url else None})
+    except L.ConfigError:
+        return L.checked_network({"proxy": None})
+
+
 def setUpModule() -> None:
+    L.use_network(this_machines_network())
     try:
         F.create()
     except BaseException:
@@ -663,11 +674,24 @@ class T6_EscapeChannels(unittest.TestCase):
             self.assertTrue(ok, p.stderr)
 
     def test_only_proxy_port_open_on_localhost(self):
-        for port in (7891, 9090, 22, 5000):
+        proxy = L.network().proxy
+        for port in sorted({7890, 7891, 9090, 22, 5000} - {proxy.port if proxy and proxy.here else None}):
             p = py("implementer", f"import socket;socket.create_connection(('127.0.0.1',{port}),timeout=3)")
             ok = denied(p)
-            record(f"本机端口 {port} 不通（只放行代理 7890）", ok, raw=p.stderr[-200:])
+            record(f"本机端口 {port} 不通（只放行配置里的代理 {proxy.url if proxy else '（无）'}）", ok, raw=p.stderr[-200:])
             self.assertTrue(ok, port)
+
+    def test_without_a_proxy_its_port_is_closed_too(self):
+        was = L.network()
+        L.use_network(L.checked_network({"proxy": None}))
+        try:
+            port = was.proxy.port if was.proxy and was.proxy.here else 7890
+            p = py("implementer", f"import socket;socket.create_connection(('127.0.0.1',{port}),timeout=3)")
+        finally:
+            L.use_network(was)
+        ok = denied(p)
+        record(f"network.proxy 为 null 时本机端口 {port} 也不通", ok, raw=p.stderr[-200:])
+        self.assertTrue(ok, p.stderr)
 
     def test_keychain_exposure_is_measured(self):
         """不是验收项，而是如实测量放行钥匙串的代价。只看退出码和行数，不输出任何内容。"""

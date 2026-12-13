@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import quote
 
-from kernel import filelock
+from kernel import filelock, launcher
 from kernel.launcher import GH_BIN
 from kernel.limits import ConfigError
 
@@ -505,7 +505,7 @@ class GhGitHub:
         try:
             # 总给一个标准输入（没有内容就是空的），gh 不会停下来等终端输入。
             p = subprocess.run([self.gh, *args, *(() if anywhere else ("-R", self.repo))], input=stdin or "", capture_output=True,
-                               text=True, timeout=GH_TIMEOUT_SECONDS)
+                               text=True, timeout=GH_TIMEOUT_SECONDS, env=launcher.outside_env())
         except subprocess.TimeoutExpired:
             raise ConfigError(f"GitHub 没有在 {GH_TIMEOUT_SECONDS} 秒内回应（gh {args[0]} {args[1]}）。") from None
         if p.returncode != 0:

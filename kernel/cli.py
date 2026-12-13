@@ -179,6 +179,7 @@ def main(argv: list[str]) -> int:
     args = p.parse_args(argv)
     kernels.ARGV[:] = argv  # 换内核时派活进程用同一条命令行从新内核重新启动（#88）
     kernel = Kernel(args.home)
+    kernel.config.read_network()  # the Kernel's own gh and git go to the internet as the config says
     if args.cmd == "run":
         code, report = kernel.run(args.request)
     elif args.cmd == "serve":
@@ -186,10 +187,9 @@ def main(argv: list[str]) -> int:
     elif args.cmd == "approve":
         code, report = kernel.approve(args.numbers)
     elif args.cmd == "claude-login":
-        env = dict(os.environ)
-        for name in ("HTTPS_PROXY", "HTTP_PROXY"):  # 和实例一样经本机代理上网（不经代理时会被拒）
-            env.setdefault(name, env.get(name.lower()) or launcher.PROXY_URL)
-        code, report = claude_login.run(kernel.kernel_dir, str(launcher.claude_binary()), env)
+        unread = kernel.config.read_network(required=True)
+        code, report = (2, unread) if unread else claude_login.run(kernel.kernel_dir, str(launcher.claude_binary()),
+                                                                   launcher.outside_env())
     elif args.cmd == "switch-kernel":
         code, report = kernels.switch(kernel, args.version, args.back, args.repo, good=args.good)
     elif args.cmd == "switch-sia":

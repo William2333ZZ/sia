@@ -10,7 +10,9 @@ soon as it checks. A command typed on the command line always reads the real one
 - `raw()`: that file as a dict, {} when it does not read as a JSON object; section parsers take this;
 - `checked()`: the limits and settings, ConfigError when they are wrong;
 - `live(fallback)`: the same for a Run already going, which keeps `fallback` while the file is broken;
-- `startable(k)`: everything a Run needs checked before it starts, and the models and program env it runs with;
+- `startable(k)`: everything a Run needs checked before it starts, and the models, program env and network it
+  runs with;
+- `read_network()`: the network setting alone, for a command outside a Run;
 - `rewrite()`: change the real file under its lock.
 """
 
@@ -116,7 +118,26 @@ class Config:
         for p in sorted(team.programs):  # each program's own set-up and stored login, as its adapter reads them
             if unready := team.adapters[p].unready(k):
                 raise limits.ConfigError(f"SIA 没有启动：{unready.why}。{unready.fix}")
+        launcher.use_network(self.network(required=any(not supply.program(p).fake for p in team.programs)))
         return cfg, team
+
+    def network(self, required: bool) -> launcher.Network:
+        """How this machine reaches the internet, as the config says (launcher.checked_network); ConfigError when
+        it is wrong, or missing and required."""
+        raw = self.raw()
+        return launcher.checked_network(raw["network"] if "network" in raw else launcher.UNSAID, required)
+
+    def read_network(self, required: bool = False) -> str:
+        """For a command outside a Run (the Claude login, onboarding a project, SIA's own commands): read the network
+        setting into the launcher, so gh, git and the login go the way the config says. A wrong or missing one leaves
+        the Kernel's environment as it is and is returned, in plain words, when required; startable says what is
+        wrong before any Run."""
+        try:
+            launcher.use_network(self.network(required))
+        except limits.ConfigError as e:
+            launcher.use_network(launcher.Network(said=False))
+            return str(e) if required else ""
+        return ""
 
     def keep_last_good(self, text: str) -> None:
         self.last_good.parent.mkdir(parents=True, exist_ok=True)

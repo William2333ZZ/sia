@@ -129,9 +129,12 @@ CHECKLIST = {
                  "还是一路不跟着链接走、只认普通文件、有大小上限、出了岔子什么都不搬不删吗？"
                  "往状态目录里写的每一处都还经 _at、_put 吗？",
                  "GRANTS、SECRETS 多了一项、或者一项的放行变宽了吗？每一项还写着为什么要、有什么风险吗？"
-                 "一次启动（Launch）里的名字和文件还只能取自这两张表、只能落在假主目录里吗？",),
+                 "一次启动（Launch）里的名字和文件还只能取自这两张表、只能落在假主目录里吗？",
+                 "Does the sandbox still open at most one port on this machine for the network setting (the proxy's, "
+                 "only when the config names a proxy here) and none without one? Does anything fall back to a built-in "
+                 "proxy address, or does outside_env hand the Kernel's own programs more than the proxy variables?",),
         "tests": ("tests.test_isolation", "tests.test_saved_login", "tests.test_claude_login",
-                  "tests.test_prompt_prereqs", "tests.test_oldest_python"),
+                  "tests.test_prompt_prereqs", "tests.test_oldest_python", "tests.test_network_setting"),
     },
     "kernel/survivors.py": {
         "prevents": "一次调用结束后，这个实例的进程一个不剩（另起会话的也算）；别的实例、用户的程序一个不误杀。",
@@ -153,8 +156,8 @@ CHECKLIST = {
                  "stop 还只从程序自己报的错（CallOutcome.error）和额度读数里认吗？智能体自己写的话会不会让内核停下等额度？",
                  "launch() 给出的放行和凭据还只是 launcher.GRANTS、SECRETS 里的名字吗？有没有哪一家多要了一项、"
                  "或者自己往环境变量里放了凭据？",),
-        "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls", "tests.test_prompt_prereqs",
-                  "tests.test_oldest_python"),
+        "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls", "tests.test_oldest_python",
+                  "tests.test_prompt_prereqs"),
     },
     "kernel/supply.py": {
         "prevents": "每种智能体程序只有一行：算哪一家（实例状态、套餐、额度都按它取）、给人看的叫法、报不报美元；"
@@ -258,7 +261,8 @@ CHECKLIST = {
         "asks": ("配置校验有没有变松？", "真配置坏了的时候，生效的还是上一份好的吗？", "改写配置仍然加锁、整份替换吗？",
                  "Does startable still refuse while agents would read the keychain next to a public SIA repo "
                  "(k.keychain_exposed, ADR-0036)?",),
-        "tests": ("tests.test_kernel_skeleton", "tests.test_seats", "tests.test_survivors", "tests.test_trusted_authors"),
+        "tests": ("tests.test_kernel_skeleton", "tests.test_seats", "tests.test_survivors", "tests.test_trusted_authors",
+                  "tests.test_network_setting"),
     },
     "kernel/runs.py": {
         "prevents": "Run 的状态只有这里写；暂停不会带着结束的状态；进程没了的 Run 一定被收回来。",

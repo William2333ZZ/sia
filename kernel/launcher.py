@@ -253,20 +253,100 @@ READ_ALLOWLIST = (
     },
 )
 
-# 网络：实例可以联网（规格 #1"联网"一节），但本机上的端口一律不许连（本机服务在沙箱外运行，
-# 连上它们就等于让沙箱外的进程替自己做事），只放行下面这一个。
-NETWORK_ALLOWLIST = (
-    {
-        "remote": "localhost:7890",
-        "proxy_url": "http://127.0.0.1:7890",
-        "why": "本机上网经过 127.0.0.1:7890 的本地代理（系统代理设置即此）；不经代理时 Anthropic "
-               "返回 403 network_edge_blocked，Claude Code 无法工作。",
-        "risk": "实例能经这个代理访问任意外网地址（本来就允许联网）；如果代理软件在同一端口上"
-                "还提供管理接口，实例也能碰到它。其他本机端口（包括代理的 7891 SOCKS 端口和"
-                "可能的管理端口）仍然不通。",
-    },
-)
-PROXY_URL = NETWORK_ALLOWLIST[0]["proxy_url"]
+# ---------------------------------------------------------------- this machine's way to the internet
+# Instances may reach the internet (spec #1, "network"), but no port on this machine: services here run outside the
+# sandbox, so reaching one is getting a process outside to act for the instance. The Kernel config's "network" says
+# how this machine reaches the internet, and config.startable reads it into use_network before any Run:
+#   {"proxy": "http://HOST:PORT"}  through an HTTP proxy. Instances get HTTPS_PROXY and HTTP_PROXY; when the proxy is
+#                                  on this machine the sandbox opens its one port (NETWORK_RULE), and no other.
+#   {"proxy": null}                directly. No proxy variable, and no port on this machine opens.
+# The Claude login (`sia claude-login`), the login checks and the Kernel's own gh and git go the same way
+# (outside_env). Nothing falls back to a built-in address. A config with a real agent program must say it; a home of
+# test programs only may leave it out, which is "directly" for instances and the Kernel's environment as it is for the
+# rest.
+NETWORK_RULE = {
+    "why": "With the proxy on this machine, instances reach the internet only through it; without the port open they "
+           "cannot reach the model API.",
+    "risk": "Instances can reach any internet address through the proxy (they may reach the internet anyway). If the "
+            "proxy program also serves an admin interface on the same port, instances can reach that too. Every other "
+            "port on this machine stays closed, the proxy's other ports (SOCKS, admin) included.",
+}
+_PROXY = re.compile(r"http://(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?):(?P<port>[0-9]{1,5})/?")
+NETWORK_HINT = ('"network": {"proxy": "http://127.0.0.1:7890"} when this machine reaches the internet through an HTTP '
+                'proxy (write its address), or "network": {"proxy": null} when it connects directly')
+UNSAID = object()  # the config has no "network"
+
+
+@dataclass(frozen=True)
+class Proxy:
+    url: str   # http://HOST:PORT, as instances and the Kernel's own programs get it
+    host: str
+    port: int
+
+    @property
+    def here(self) -> bool:
+        """On this machine: the sandbox opens its port. A proxy elsewhere needs no rule, other addresses are open."""
+        return self.host in ("127.0.0.1", "localhost")
+
+
+@dataclass(frozen=True)
+class Network:
+    said: bool  # the Kernel config says it; False only for a home of test programs that leaves it out
+    proxy: Proxy | None = None
+
+
+_network = Network(said=False)
+
+
+def checked_network(value=UNSAID, required: bool = True) -> Network:
+    """The Kernel config's "network" (UNSAID when it has none). Raises ConfigError when it is wrong, or missing and
+    required (a config with a real agent program). The value is never echoed: a proxy URL can hold a password."""
+    if value is UNSAID:
+        if required:
+            raise ConfigError("SIA did not start: the Kernel config does not say how this machine reaches the "
+                              f"internet. Add {NETWORK_HINT}.")
+        return Network(said=False)
+    if not isinstance(value, dict) or set(value) != {"proxy"}:
+        raise ConfigError(f"SIA did not start: the Kernel config's network must be exactly {NETWORK_HINT}.")
+    url = value["proxy"]
+    if url is None:
+        return Network(said=True)
+    m = _PROXY.fullmatch(url) if isinstance(url, str) else None
+    if not m or not 1 <= int(m["port"]) <= 65535:
+        raise ConfigError("SIA did not start: the Kernel config's network.proxy must be http://HOST:PORT (a host name "
+                          "or IPv4 address and a port from 1 to 65535; no user name, password or path), or null. "
+                          f"Write {NETWORK_HINT}.")
+    host, port = m["host"].lower(), int(m["port"])
+    return Network(said=True, proxy=Proxy(f"http://{host}:{port}", host, port))
+
+
+def use_network(checked: Network) -> None:
+    global _network
+    _network = checked
+
+
+def network() -> Network:
+    return _network
+
+
+def proxy_ports() -> tuple[str, ...]:
+    """The port on this machine the sandbox opens for the proxy, as a rule writes it: none without a proxy here."""
+    p = _network.proxy
+    return (f"localhost:{p.port}",) if p and p.here else ()
+
+
+def outside_env(env: dict | None = None) -> dict[str, str]:
+    """The environment for a program the Kernel runs outside the sandbox that goes to the internet (the Claude login,
+    gh, git): env (the Kernel's own by default) with its proxy variables replaced by the configured proxy, or removed
+    without one. Unchanged while the config does not say (a home of test programs)."""
+    env = dict(os.environ if env is None else env)
+    if not _network.said:
+        return env
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
+        env.pop(name, None)
+    if _network.proxy:
+        env.update(HTTPS_PROXY=_network.proxy.url, HTTP_PROXY=_network.proxy.url)
+    return env
 
 # 内核配置 program_env：按智能体程序另给的代理变量（checked_program_env 核对，use_program_env 记下）。
 # 只许写代理变量，值只许指向本机的端口；写了的端口对这个程序的实例放行。实例自己改不到。
@@ -575,7 +655,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         # 它只回答域名查询，不能替调用方运行命令或读文件。
         '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
         '(deny network-outbound (remote ip "localhost:*"))',
-        *(f'(allow network-outbound (remote ip {q(n["remote"])}))' for n in NETWORK_ALLOWLIST),
+        *(f'(allow network-outbound (remote ip {q(port)}))' for port in proxy_ports()),
         *(f'(allow network-outbound (remote ip {q(port)}))' for port in program_ports(inst.program)),
         *_launch_rules(inst, launch),
     ]
@@ -730,8 +810,7 @@ def build_env(inst: Instance, launch: Launch = PLAIN) -> dict[str, str]:
         "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
         "GH_PROMPT_DISABLED": "1",
         "GIT_TERMINAL_PROMPT": "0",
-        "HTTPS_PROXY": PROXY_URL,
-        "HTTP_PROXY": PROXY_URL,
+        **({"HTTPS_PROXY": _network.proxy.url, "HTTP_PROXY": _network.proxy.url} if _network.proxy else {}),
         "NO_PROXY": "localhost,127.0.0.1,::1,.local",
         "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",

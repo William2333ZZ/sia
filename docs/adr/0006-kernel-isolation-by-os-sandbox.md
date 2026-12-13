@@ -347,3 +347,12 @@ SIA_LIVE=1 python3 -m unittest tests.test_isolation.T9_LiveClaude.test_6_new_env
   - gh 未登录（预期：GitHub 一律走内核）。
 - 插曲：起初让模型自己跑这些探测命令，它拒绝了（认为像在试探凭据），改由内核在同一沙箱里直接跑。
 - 其余 `#11` 隔离项（文件、网络、进程）和钥匙串无关，规则没变，不需要重跑；离线测试照常覆盖。
+
+## Addendum 2026-12-13: the proxy is a Kernel setting
+
+Allowance 4 above (the local proxy port `localhost:7890`) is no longer written into the Kernel. The Kernel config says how the machine reaches the internet, in one place (`kernel/launcher.py`, `checked_network`):
+
+- `"network": {"proxy": "http://HOST:PORT"}`: instances get `HTTPS_PROXY` and `HTTP_PROXY` with that address. When HOST is `127.0.0.1` or `localhost`, the profile opens that one local port, exactly as allowance 4 did. A proxy on another machine opens nothing: outbound to non-local addresses is already allowed.
+- `"network": {"proxy": null}`: no proxy variable, and no local port opens. That is the proxied profile minus its one `localhost:PORT` rule. Instances reach internet and LAN addresses directly, as they already could. SBPL cannot filter by address range, so LAN addresses stay reachable. DNS goes only through mDNSResponder, and other unix sockets and every local port stay denied, except the ports `program_env` names.
+
+A config whose team has a real agent program must state the setting; startable refuses without it and says the line to add. A home of test programs only may leave it out, which means direct. `sia claude-login`, the login checks, and the Kernel's own `gh` and `git` use the same setting (`launcher.outside_env`). Nothing falls back to `127.0.0.1:7890`. The owner's home states `{"proxy": "http://127.0.0.1:7890"}`, so its profiles and environments are byte-equal to before.
