@@ -7,9 +7,15 @@ python3 -m unittest tests.test_kernel_scope_all -v
 
 from __future__ import annotations
 
+import itertools
+import os
+import shutil
+import tempfile
+import types
 import unittest
+from pathlib import Path
 
-from kernel import kernel_gate, kernel_line, kernel_summary
+from kernel import kernel_approval as ka, kernel_gate, kernel_line, kernel_summary
 from tests.test_kernel_flow import Case as FlowCase
 from tests.test_kernel_line_open import Real
 from tests.test_parallel import REPO
@@ -98,6 +104,57 @@ class Settings(unittest.TestCase):
         st, why = kernel_gate.settings({"kernel_line": {"enabled": True, "scope": "everything"}})
         self.assertFalse(st.enabled)
         self.assertIn("scope", why)
+
+    def test_the_checks_approver_cannot_go_with_scope_all(self):
+        st, why = kernel_gate.settings({"kernel_line": {"enabled": True, "scope": "all", "approver": "checks"}})
+        self.assertFalse(st.enabled)
+        self.assertIn('approver "checks" cannot go with kernel_line.scope "all"', why)
+        self.assertIn("the Kernel Line is off for now", why)
+        with self.assertRaises(ValueError):
+            kernel_gate.Settings(enabled=True, scope="all", approver="checks")
+
+
+class NothingBeyondTheOpenTierInstallsWithoutAPerson(Real):
+    """Over every scope, approver and core tier: a change beyond the open tier is never approved by the checks alone,
+    with or without a passing core review. Only a person's approval lets it on. The open tier is what the checks tier
+    is for (ADR-0023 point 5), so an open-tier change is not part of this rule."""
+
+    def test_every_scope_approver_and_core_tier(self):
+        tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kmatrix-")))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        changes = {"a core file": appended("kernel/own_commands.py"), "an existing test": {OLD_TEST: None},
+                   "a gate file": appended(HOST)}
+        trees = {}
+        for what, files in changes.items():
+            trees[what] = cand = tmp / what.replace(" ", "-")
+            shutil.copytree(self.base, cand, symlinks=True)
+            for rel, text in files.items():
+                (cand / rel).unlink() if text is None else (cand / rel).write_text(text, encoding="utf-8")
+        all_passed = dict.fromkeys(ka.REQUIRED_EVIDENCE, True)
+        reached = set()
+        for n, (scope, approver, core_tier, what) in enumerate(itertools.product(
+                ("open", "all"), ka.MODES, ("off", "on"), changes)):
+            with self.subTest(scope=scope, approver=approver, core_tier=core_tier, change=what):
+                raw = {"kernel_line": {"enabled": True, "scope": scope, "approver": approver, "core_tier": core_tier}}
+                st, why = kernel_gate.settings(raw)
+                if not st.enabled:
+                    self.assertEqual((scope, approver), ("all", "checks"), why)
+                    continue
+                k = types.SimpleNamespace(config=types.SimpleNamespace(raw=lambda raw=raw: raw), kernel_dir=tmp / f"k{n}")
+                cand = trees[what]
+                if kernel_gate.gate(k, self.base, cand):
+                    continue  # refused before anyone is asked
+                reached.add((scope, what))
+                d, fp, run = ka.state_dir(k.kernel_dir), ka.fingerprint(cand), f"a-{n:04d}"
+                core = bool(kernel_gate.core_files(k, self.base, cand))  # as kernel_flow._settle works it out
+                self.assertFalse(ka.decide(d, run, fp, st.approver, all_passed, core=core, bound="b").approved)
+                ka.note_core_review(d, fingerprint=fp, outcome="pass", bound="b")
+                self.assertFalse(ka.decide(d, run, fp, st.approver, all_passed, core=core, bound="b").approved)
+                ka.submit(d, run=run, fingerprint=fp, summary="s", evidence=all_passed, tier="core" if core else "open", bound="b")
+                ka.give_verdict(d, run=run, fingerprint=fp[:12], verdict="approve")
+                self.assertTrue(ka.decide(d, run, fp, st.approver, all_passed, core=core, bound="b").approved)
+        # the rule was put to the test where the gate lets such changes through, not only where it refuses them
+        self.assertEqual(reached, {("open", "a core file"), *(("all", what) for what in changes)})
 
 
 # ====================================================================== the full rehearsal

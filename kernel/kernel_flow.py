@@ -219,7 +219,8 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
                                 "A fingerprint that was rolled back is never swapped in again")
     k.record.event("kernel_gate_passed", a["id"], fingerprint=fp[:12])
     line["beyond"] = [list(x) for x in kernel_gate.beyond_open(k, base, cand)] if st.scope == "all" else []
-    evidence = {"gate": True, "guard": kernel_approval.guard_in_place(k.kernel_dir, base=line["base"])}
+    evidence = {"gate": True, "tests_kept": not kernel_line.lost_tests(base, cand),
+                "guard": kernel_approval.guard_in_place(k.kernel_dir, base=line["base"])}
     core = kernel_gate.core_files(k, base, cand)
     review = None
     if core:  # core tier: one more core review before the approver. A fail, or waiting for another program, ends here.

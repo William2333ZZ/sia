@@ -735,22 +735,6 @@ class InstanceCannotTouchTheGuard(unittest.TestCase):
 
 
 class PureParts(unittest.TestCase):
-    def test_existing_checks_must_run_and_skip_exactly_what_they_do_on_the_old_kernel(self):
-        # ADR-0023 point 4, part three: first run "old tests on the old Kernel" for the base; the candidate's run must run and skip the same items as the base.
-        def rows(**status):
-            return [{"id": f"tests.t.{name}", "status": s} for name, s in status.items()]
-        base = rows(a="ok", b="ok", c="skip")
-        self.assertEqual(kernel_checks._against_baseline(base, rows(a="ok", b="ok", c="skip")), "")
-        self.assertIn("tests.t.b", kernel_checks._against_baseline(base, rows(a="ok", b="skip", c="skip")))
-        self.assertIn("skipped", kernel_checks._against_baseline(base, rows(a="ok", b="skip", c="skip")))
-        self.assertIn("tests.t.b", kernel_checks._against_baseline(base, rows(a="ok", c="skip")))  # one item fewer ran
-        self.assertIn("tests.t.d", kernel_checks._against_baseline(base, rows(a="ok", b="ok", c="skip", d="ok")))
-        self.assertIn("tests.t.c", kernel_checks._against_baseline(base, rows(a="ok", b="ok", c="ok")))  # skipped in the base, run now: also different
-        self.assertIn("base", kernel_checks._against_baseline(None, rows(a="ok")))
-        self.assertIn("base", kernel_checks._against_baseline([], rows(a="ok")))
-        # Items that already failed in the base do not affect the comparison (the candidate's run has "all must pass" on its own).
-        self.assertEqual(kernel_checks._against_baseline(rows(a="FAIL", c="skip"), rows(a="ok", c="skip")), "")
-
     def test_merged_but_not_switched_says_so_and_closes_the_line(self):
         import types
         home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kgate-")))

@@ -16,6 +16,8 @@ instances' reach; moving up a tier widens permissions):
 - checks: when every check in REQUIRED_EVIDENCE passes, that counts as approval, recorded the same way. One missing or
 failed drops back to the coordinator tier and waits for a person.
   The static gate (kernel_line.gate) is one of them: a change outside the allowlist or in FROZEN is never approved by itself.
+  So is "tests kept": a candidate that loses a test of the running Kernel waits for a person.
+  It is refused with kernel_line.scope "all" (kernel_gate.Settings): there every Kernel file may change and no core review runs.
 
 The dispatcher never makes a coordinator approval itself: only this file's command line calls give_verdict (tests/test_kernel_approval.py guards it).
 """
@@ -39,15 +41,17 @@ MODES = ("coordinator", "shadow", "checks")
 DEFAULT_MODE = "coordinator"
 # Under the checks tier all must be True to count as approval. One missing drops back to the coordinator tier.
 REQUIRED_EVIDENCE = (
-    "gate",  # the static gate passed (only the allowlist touched, no FROZEN, old tests and fakes byte for byte the same, no new dangerous power)
-    "old_tests",  # the old Kernel's test suite on the candidate: all pass, same count and skips as the base
+    "gate",  # the static gate passed (kernel_line.gate: the path rules of the scope in force, size and visibility limits)
+    "tests_kept",  # every test the running Kernel has is still collected on the candidate, not newly skipped, not emptied (kernel_line.lost_tests)
+    "old_tests",  # the related existing tests (kernel_line.pick_tests) on the candidate: all pass, none skipped that the old Kernel runs
     "new_tests",  # the candidate's new tests: all pass
     "canary",  # the candidate Kernel finishes one fake Run in full
     "roundtrip",  # there and back again (kernel/roundtrip_check.py)
     "guard",  # the guard is in place (guard_in_place)
 )
-EVIDENCE_PLAIN = {"gate": "static gate", "old_tests": "old tests on the candidate", "new_tests": "new tests", "canary": "the candidate finished a rehearsal",
-                  "roundtrip": "there and back again", "guard": "guard in place"}
+EVIDENCE_PLAIN = {"gate": "static gate", "tests_kept": "existing tests kept", "old_tests": "old tests on the candidate",
+                  "new_tests": "new tests", "canary": "the candidate finished a rehearsal", "roundtrip": "there and back again",
+                  "guard": "guard in place"}
 MIN_FINGERPRINT_CHARS = 12
 GUARD_MAX_SILENCE_SECONDS = 300
 

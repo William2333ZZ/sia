@@ -374,7 +374,8 @@ CHECKLIST = {
                     "outer sandbox) "
                     "and one full rehearsal; if one fails, there is no swap.",
         "asks": ("四项检查（AFTER_APPROVAL、_checks_in）都还在、都还是不过就不换吗？",
-                 "和基准比的地方（_against_baseline、_broken_by_candidate、_newly_skipped）变松了吗？多跳过的、少跑的还算没过吗？",
+                 "Have the comparisons with the base (_broken_by_candidate, _newly_skipped) loosened? Is a test skipped only "
+                 "on the candidate still a fail?",
                  "哪些检查在外层沙箱里跑、哪些在沙箱外跑（BOXED、UNBOXED、LATE）变了吗？有没有一项从沙箱里挪到了沙箱外？",),
         "tests": ("tests.test_kernel_flow", "tests.test_kernel_checks_env", "tests.test_pick_tests"),
     },
