@@ -69,8 +69,8 @@ class CrossPairs(Case):
         # becomes "read the skill's instructions and follow them", with the Kernel's note in front.
         prompts = [c["prompt"] for c in self.calls_by_role("implementer")]
         self.assertTrue(prompts[0].startswith(agents.CODEX_PREAMBLE))
-        skill = next(p for p in prompts if "请使用技能 implement" in p)
-        self.assertIn("请使用技能 implement：先完整读一遍", skill)
+        skill = next(p for p in prompts if "Use skill implement" in p)
+        self.assertIn("Use skill implement: read ", skill)
         self.assertIn("engineering/implement/SKILL.md", skill)
         self.assertFalse(any(p.startswith("/mattpocock-skills:") for p in prompts))
         self.assertFalse(self.calls_by_role("reviewer")[0]["prompt"].startswith(agents.CODEX_PREAMBLE))

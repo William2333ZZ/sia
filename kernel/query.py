@@ -74,7 +74,7 @@ class RunInfo:
     programs: tuple        # ((role, program), ...), for example (("implementer", "claude-code"), ("reviewer", "claude-code"))
     started_at: str        # start time (ISO 8601); an empty string when an old record does not know
     ended_at: str          # end time; an empty string when it has not ended
-    ref: str = ""          # for an Order in a project's own queue, for example "console#3" (item is then None); otherwise empty
+    ref: str = ""          # for an Order in a project's own queue, for example "my-app#3" (item is then None); otherwise empty
 
 
 @_dataclass(frozen=True)

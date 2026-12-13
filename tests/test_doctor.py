@@ -18,6 +18,7 @@ import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from kernel import cli, config, doctor, github_channel, launcher
@@ -98,9 +99,21 @@ class Init(Case):
         self.assertEqual(raw["github"], {"kind": "local"})
         self.assertEqual(raw["agent"], {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]})
         entry = f"python3 {REPO / 'bin' / 'sia'} --home {self.home}"
-        for line in (f"{entry} doctor", f"1. {entry} claude-login", f"2. {entry} project onboard <owner>/<repo>",
+        for line in (f"{entry} doctor", f"1. {entry} claude-login", f"2. {entry} project onboard <your project folder>",
                      f"3. {entry} serve"):
             self.assertIn(line, out)
+
+    def test_a_new_home_starts_on_the_most_careful_settings(self):
+        from kernel import desks, kernel_gate, keeper, limits, picking, triage
+        self.assertEqual(self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")[0], 0)
+        raw = self.raw()
+        self.assertIs(limits.load(self.home / "kernel" / "config.json").merge_projects, False)
+        self.assertEqual(keeper.settings(raw), (keeper.Settings(mode="off", orders="off"), ""))
+        line = kernel_gate.settings(raw)[0]
+        self.assertEqual((line.enabled, line.approver), (False, "coordinator"))
+        self.assertFalse(picking.settings(raw)[0].enabled)
+        self.assertFalse(triage.active(raw["decision_maker"]))
+        self.assertFalse(desks._declared_public(SimpleNamespace(config=SimpleNamespace(raw=lambda: raw))))
 
     def test_a_proxy_is_checked_and_written(self):
         code, _, err = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60", "--proxy", "socks5://x:1")
@@ -165,6 +178,18 @@ class Doctor(Case):
         for line in ("ok    Python 3.", "ok    sandbox: a program runs in it", "ok    git version",
                      "is complete", "GB free", "Nothing required is missing."):
             self.assertIn(line, out)
+
+    def test_a_kernel_line_setting_that_turns_the_line_off_is_said_by_doctor_and_status(self):
+        self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]},
+                  kernel_line={"enabled": True, "scope": "all", "approver": "checks"})
+        why = 'kernel_line.approver "checks" cannot go with kernel_line.scope "all"'
+        code, out = self.doctor()
+        self.assertEqual(code, 0, out)  # SIA runs without the Kernel Line: a note, not a failure
+        self.assertEqual(out.count(why), 1, out)
+        self.assertIn(f"note  {why}", out)
+        self.assertIn("the Kernel Line is off for now", out)
+        code, out, _ = self.sia("--home", str(self.home), "status")
+        self.assertEqual(out.count(why), 1, out)
 
     def test_no_config_is_named_with_the_command_that_makes_one(self):
         code, out = self.doctor()

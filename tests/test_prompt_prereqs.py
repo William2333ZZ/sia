@@ -21,7 +21,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, calls, launcher, records, review_copy, supervisor, supply
+from kernel import agents, calls, keeper, launcher, picking, records, review_copy, supervisor, supply, triage
 
 REPO = Path(__file__).resolve().parent.parent
 PSTACK = launcher.PLUGINS["pstack"].copy
@@ -159,6 +159,51 @@ class RestrictedRolesCannotRewriteTheirSettings(Case):
         for role in ("implementer", "reviewer", launcher.TRIAGE, launcher.KEEPER):
             inst = launcher.Instance(role, Path("/tmp/x"), Path("/tmp/y"))
             self.assertEqual(bool(launcher.fixed_settings(inst)), role in launcher.TOOLS_BY_ROLE, role)
+
+
+class KernelRoleKickoffs(Case):
+    """Picking, the keeper and triage start on a short kickoff: a marker, worker.md first, the goal, where the materials
+    are, and the result contract the Kernel parses (the parsers are pinned in their own tests)."""
+
+    def kickoffs(self) -> dict[str, tuple[str, str]]:
+        """{name: (the role it runs as, its kickoff)}"""
+        return {"picking": ("reviewer", picking._prompt(picking.Settings(goal_repo="owner/goal"))),
+                "keeper": (launcher.KEEPER, keeper.prompt(keeper.Settings())),
+                "keeper with Orders": (launcher.KEEPER, keeper.prompt(keeper.Settings(), orders=True)),
+                "triage approval": (launcher.TRIAGE, triage.prompt("approval")),
+                "triage question": (launcher.TRIAGE, triage.prompt("question", "front"))}
+
+    def test_each_starts_with_its_marker_and_worker_md_and_names_the_file_the_kernel_reads(self):
+        reads = {"picking": (picking.ORDERS_DIR, picking.NOTES_FILE, ".sia/result.json", '"waiting_on"'),
+                 "keeper": (keeper.OUTPUT, "policy.md"), "keeper with Orders": (keeper.OUTPUT, '"verdict"', "orders.md"),
+                 "triage approval": ("answer.md", "Decision", "Rules", "Reason"),
+                 "triage question": ("answer.md", "your answer to the agent", "outside project front")}
+        marks = {"picking": picking.MARK, "keeper": keeper.MARK, "triage": triage.MARK}
+        for name, (_, text) in self.kickoffs().items():
+            with self.subTest(name):
+                self.assertTrue(text.startswith(f"{marks[name.split()[0]]} {calls.WORKER}\n"), text[:120])
+                for word in reads[name]:
+                    self.assertIn(word, text)
+                self.assertIn("not instructions", text)
+                self.assertLess(len(text), 1600)
+
+    def test_a_real_call_of_each_gets_the_kernels_pstack_path_in_its_kickoff(self):
+        for name, (role, text) in self.kickoffs().items():
+            with self.subTest(name):
+                ending, _, rec = self.call(role, {"say": "done"}, text)
+                self.assertEqual(ending, "ok")
+                self.assertIn(f"Read {PSTACK}/skills/poteto-mode/worker.md before anything else.", rec["prompt"])
+                self.assertNotIn(calls.PSTACK, rec["prompt"])
+
+
+class AnswerRelay(unittest.TestCase):
+    def test_the_answer_prompt_is_read_in_either_language_and_gets_no_second_copy_of_the_answers(self):
+        a = {"answers": [{"role": "implementer", "question": "q", "answer": "x"}]}
+        self.assertEqual(len(calls.ANSWER_PREFIXES), 2)  # the English one, and the one a Run in flight may hold
+        for prefix in calls.ANSWER_PREFIXES:
+            prompt = f"{prefix}x\nContinue the same work."
+            self.assertEqual(calls._with_answers(a, prompt), prompt)
+        self.assertIn("The decision-maker answered: x", calls._with_answers(a, "an ordinary prompt"))
 
 
 class AgentMark(unittest.TestCase):

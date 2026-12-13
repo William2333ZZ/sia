@@ -296,6 +296,8 @@ class LocalQueue(Case):
         (a,) = self.home.attempts()
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(git(repo, "--git-dir", str(repo), "show", "main:app.txt"), "home page\n")
+        self.assertIn(f"your own folder is as it was. To bring the change in, run there: git pull {repo} main", a["reason"])
+        self.assertFalse((work / "app.txt").exists())
 
 
 if __name__ == "__main__":

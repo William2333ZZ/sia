@@ -68,7 +68,8 @@ the modules it names.
 | `agent.slots` | required | Per seat, the `implementer` and `reviewer` program: `claude-code`, `codex` or `opencode` |
 | `parallel_attempts` | 1 | How many Runs at once |
 | `network` | required | `{"proxy": "http://HOST:PORT"}`, or `{"proxy": null}` for a direct connection |
-| `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}` |
+| `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}`; see below |
+| `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops, and the project's next Order starts without it. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, never in your folder |
 | `decision_maker` | required | `{"kind": "cli"}`: questions go to `sia inbox` |
 | `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `gh` |
 | `call_timeout_seconds` | 1800 | One agent call |
@@ -84,20 +85,43 @@ the modules it names.
 ## Orders on GitHub
 
 Create a private repository yourself, for example `gh repo create <owner>/sia-orders --private`, and set
-`"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false}`. Open issues there and approve them
-by number. Without `"publish": false` the Kernel also pushes each new version of SIA's own part there as a pull
-request into a `sia-live` branch. Only the repository owner and logins listed in `github.trusted_authors`
-count; the Kernel ignores what anyone else writes.
+`"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false, "public": false}`. Open issues there
+and approve them by number. Without `"publish": false` the Kernel also pushes each new version of SIA's own part
+there as a pull request into a `sia-live` branch.
+
+- Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
+  every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
+- A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
+  put text in front of agents. A project's repository must be private; the Kernel stops before it writes to a
+  public one.
+- The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
+  account that can reach only SIA's repositories limits what a mistake can touch.
 
 ## Updating
 
 | To change | Run | Note |
 |---|---|---|
-| The Kernel | `sia switch-kernel <tag or commit> --repo <checkout>` | Running Runs finish on the old Kernel. `--back` returns |
+| The Kernel | `sia switch-kernel <tag or commit> --repo <checkout>` | Refused if it would not start with your config. Running Runs finish on the old Kernel. `--back` returns |
 | SIA's own part | `sia switch-sia <commit> --repo <checkout>` | Refused while a Run is open; stop or finish it first |
 | A Line package | `sia line install <dir>` | New Runs use it; `sia line back <name>` returns |
 
 Switch the Kernel first, then add config keys only the new Kernel knows. Before switching back, remove them.
+A Kernel older than 0.1.0 ignores `merge_projects`, so switching back to one merges project pull requests again.
+
+## Releases
+
+A release is a tag `v<version>` on `master`. `VERSION` in `kernel/kernels.py`, the newest heading of
+[CHANGELOG.md](../CHANGELOG.md) and the README's clone tag name the same number; `tests.test_release` checks it.
+To cut one:
+
+1. Bump the three, with a CHANGELOG entry of a few lines.
+2. Run `python3 tests/clean_home.py`. It follows the README in a throwaway home and fails at the first step that
+   does not work as written.
+3. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
+
+Not set up, and each needs the maintainer's own account or decision: a package on PyPI (an account and a
+`pyproject.toml`), GitHub Releases pages, CI that runs the clean-home check on macOS and Linux runners, and a
+real Linux run.
 
 ## Linux
 

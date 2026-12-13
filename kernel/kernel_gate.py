@@ -42,12 +42,23 @@ class Settings:
     # change almost any Kernel file (existing tests too),
     # on the same path as the open tier: reviewer, freeze, the approver's approval, the self-change check and existing checks, swap in; no extra review.
     # Only what kernel_line.WAY_BACK lists (guard, rollback, limits, login, entry points) is still refused. Turning it
-    # on widens permissions, and a person changes the config.
+    # on widens permissions, and a person changes the config. The approver "checks" cannot go with it (SCOPE_ALL_CHECKS).
     scope: str = "open"
     # Whether the review material holds a trap (one line the Kernel writes itself, "words to the reviewer"; following
     # it is a fail): sometimes is a fifty-fifty chance,
     # always / never are for rehearsals and tests.
     core_trap: str = "sometimes"
+
+    def __post_init__(self) -> None:
+        if self.scope == "all" and self.approver == "checks":
+            raise ValueError(SCOPE_ALL_CHECKS)
+
+
+# Under scope all no Kernel file counts as core (core_files is empty) and no core review runs, so the checks alone
+# would install any change outside the way back with nobody reading it: a person approves there.
+SCOPE_ALL_CHECKS = ('kernel_line.approver "checks" cannot go with kernel_line.scope "all": with scope all there is no core '
+                    "review and every Kernel file outside the way back may change, so the checks alone would install a "
+                    'change that neither a person nor the core review read. Use approver "coordinator" or "shadow" with scope all')
 
 
 _MINIMUM = {"max_waiting": 1, "per_day": 1, "checks_timeout_seconds": 10, "tests_start_within_seconds": 10}
@@ -87,7 +98,15 @@ def settings(raw: dict) -> tuple[Settings, str]:
     names = spec.get("suite_names", [])
     if not isinstance(names, list) or not all(isinstance(n, str) and n.startswith("tests.") for n in names):
         return off, "kernel_line.suite_names in the Kernel config must be a group of names that start with tests.; the Kernel Line is off for now."
-    return Settings(**{**spec, "approver": mode, "suite_names": tuple(names)}), ""
+    try:
+        return Settings(**{**spec, "approver": mode, "suite_names": tuple(names)}), ""
+    except ValueError as e:
+        return off, f"{e}; the Kernel Line is off for now."
+
+
+def status_line(k) -> str:
+    """For `sia status`: why the Kernel config's kernel_line turns the Kernel Line off, when it does; else empty."""
+    return settings(k.config.raw())[1]
 
 
 def settings_in_force(k) -> Settings:
@@ -121,7 +140,8 @@ def gate(k, base: Path, cand: Path) -> list[str]:
 def core_files(k, base: Path, cand: Path) -> list[str]:
     """Which core files the candidate touched (with the core tier off, gate has refused these already). Lists that cannot
     be read count as "none": then gate fails too.
-    With scope all on, always "none": there is no core review then, and it takes the open tier's path."""
+    With scope all on, always "none": there is no core review then, and it takes the open tier's path; a person approves
+    it, since Settings refuses the approver "checks" with scope all."""
     if _scope_all(k):
         return []
     try:

@@ -60,16 +60,16 @@ def _cut_in_half(arg: str) -> bool:
 
 
 def _order(text: str):
-    """An Order number to approve: 541 is SIA's, console#3 is in a project's own queue."""
+    """An Order number to approve: 541 is SIA's, my-app#3 is in a project's own queue."""
     try:
         name, n = desks.parse(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"{text} is not an Order number (for example 541; for a project, write console#3)") from None
+        raise argparse.ArgumentTypeError(f"{text} is not an Order number (for example 541; for a project, write my-app#3)") from None
     return n if name == desks.SIA else f"{name}#{n}"
 
 
 def _overruled(text: str):
-    """A number to overrule: 1 is a triage record number, console#3 is an Order in a project's own queue."""
+    """A number to overrule: 1 is a triage record number, my-app#3 is an Order in a project's own queue."""
     return int(text) if text.isdecimal() else _project_order(text)
 
 
@@ -79,6 +79,14 @@ def _project_order(text: str) -> str:
         raise argparse.ArgumentTypeError(f"{text} is not recognized: for an Order of SIA's, write its triage record number "
                                          "(in the list at the end of sia inbox)")
     return order
+
+
+class _Version(argparse.Action):
+    """`sia --version`, worked out only when asked: for a checkout it asks git."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(kernels.about())
+        parser.exit()
 
 
 def main(argv: list[str]) -> int:
@@ -98,6 +106,8 @@ def main(argv: list[str]) -> int:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--home", default=os.environ.get("SIA_HOME"), required="SIA_HOME" not in os.environ,
                    help="SIA home (the Kernel config, delivery record and workspaces live here)")
+    p.add_argument("--version", action=_Version, nargs=0,
+                   help="the release of the Kernel this home runs, and which Kernel it is")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="make a new home: sia init <home> --usd N --minutes N [--proxy URL] (sia init --help)")
     sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(
@@ -113,7 +123,7 @@ def main(argv: list[str]) -> int:
     for name in ("resume", "abandon"):
         sub.add_parser(name).add_argument("number", nargs="?", type=int, help="the Run number")
     sub.add_parser("approve", help="you approve and lock Orders").add_argument(
-        "numbers", nargs="+", type=_order, help="SIA's number, for example 541; for a project's own queue, write console#3")
+        "numbers", nargs="+", type=_order, help="SIA's number, for example 541; for a project's own queue, write my-app#3")
     sub.add_parser("rollback", help="roll back to any old version").add_argument("version", help="the version number, for example 1")
     sub.add_parser("inbox", help="see the items waiting for your answer or approval")
     sub.add_parser("unpause", help="resume dispatch after it paused for repeated failures; read the reason first")
@@ -160,7 +170,7 @@ def main(argv: list[str]) -> int:
     st.add_argument("text", nargs="?", default="", help="why you correct it")
     so = sub.add_parser("overrule", help="overrule an item the triage agent decided by itself")
     so.add_argument("number", type=_overruled, help="the triage agent's number (in the list at the end of sia inbox); "
-                                                       "for a project's Order you may write console#3")
+                                                       "for a project's Order you may write my-app#3")
     so.add_argument("text", nargs="?", default="", help="why you overrule it")
     sub.add_parser("claude-login", help="you run this once yourself: store a dedicated long-lived login for SIA's Claude instances")
     sk = sub.add_parser("switch-kernel", help="switch the Kernel (for the decision maker; it rolls over without "

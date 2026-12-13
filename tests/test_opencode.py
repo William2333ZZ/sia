@@ -171,7 +171,7 @@ class OneRun(unittest.TestCase):
         self.assertTrue(all(c["tokens"]["input"] == 700 for c in a["calls"]))
         calls = [c for c in home.calls() if c["role"] == "implementer"]
         self.assertTrue(any(c["resumed"] == calls[0]["session"] and c["answering"] for c in calls), calls)
-        self.assertIn("你是 OpenCode", calls[0]["prompt"])
+        self.assertIn("you are OpenCode", calls[0]["prompt"])
 
 
 if __name__ == "__main__":

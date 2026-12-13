@@ -67,32 +67,6 @@ def _broken_by_candidate(base_rows: list[dict] | None, rows: list[dict]) -> tupl
     return [i for i in bad if i not in old_bad], [i for i in bad if i in old_bad]
 
 
-def _against_baseline(base_rows: list[dict] | None, rows: list[dict]) -> str:
-    """Compare the candidate run with the base (old tests on the old Kernel): the same items must run and the same must
-    be skipped. Empty string if so, else the reason.
-    Pass or fail is not looked at here: that is _broken_by_candidate's job."""
-    if not base_rows:
-        return "the base did not come out (the existing checks on the old Kernel left no result), so what ran and what was skipped cannot be compared"
-
-    def some(ids) -> str:
-        ids = sorted(ids)
-        return ", ".join(ids[:5]) + (f" and more, {len(ids)} in all" if len(ids) > 5 else "")
-    old, new = {r["id"] for r in base_rows}, {r["id"] for r in rows}
-    old_skip = {r["id"] for r in base_rows if r["status"] == "skip"}
-    new_skip = {r["id"] for r in rows if r["status"] == "skip"}
-    if old - new:
-        return f"these items ran on the old Kernel but not on the candidate: {some(old - new)}"
-    if new - old:
-        return (f"the candidate ran items the old Kernel does not have: {some(new - old)} "
-                "(the existing checks did not change one character, so there should be none)")
-    if new_skip - old_skip:
-        return f"these items ran on the old Kernel but were skipped on the candidate: {some(new_skip - old_skip)}"
-    if old_skip - new_skip:
-        return (f"these items were skipped on the old Kernel but ran on the candidate: {some(old_skip - new_skip)} "
-                "(not the same as the base; a person should look)")
-    return ""
-
-
 def _newly_skipped(base_rows: list[dict] | None, rows: list[dict]) -> list[str]:
     """Items skipped on the candidate that were not skipped (or did not exist) on the old Kernel."""
     old = {r["id"] for r in base_rows or [] if r["status"] == "skip"}
@@ -100,6 +74,9 @@ def _newly_skipped(base_rows: list[dict] | None, rows: list[dict]) -> list[str]:
 
 
 LATE = "late"  # bin/test --start-within: items not yet reached when time ran out
+# One path per line: the candidate's files the copy the existing checks run in holds back (tests/added/*.py, which run
+# only in the outer sandbox). A check about which files exist reads it, so it means the same there as in the repository.
+HELD_BACK_ENV = "SIA_KCHECK_HELD_BACK"
 BOXED = ("new_tests",)  # run in the outer sandbox
 # they start instances (an inner sandbox), so they can only run outside the sandbox; the environment is written from
 # nothing and the home is used once
@@ -155,6 +132,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     env, env_in_box = kernel_box.check_env(ws), kernel_box.box_env(box)
     if quiet := os.environ.get(survivors.QUIET_PASSES_ENV):  # tests only; the box keeps its bare environment
         env[survivors.QUIET_PASSES_ENV] = quiet
+    envs = {"old": env, "mix": {**env, HELD_BACK_ENV: "\n".join(boxed_tests)}}
     # Many existing checks need "the running Kernel is a git repo" (kernels._store_running); on a bare copy they fail on any Kernel
     for name in ("old", "mix"):
         for argv in (("init", "-q", "-b", "master"), ("add", "-A"),
@@ -173,7 +151,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         if boxed:
             command = [kernel_box.SANDBOX_EXEC, "-p", kernel_box.box_profile(k, box), *command]
         kind, code, left = kernel_box.run(k, command, (box if boxed else ws) / cwd, log, float(st.checks_timeout_seconds),
-                                time_left, env_in_box if boxed else env)
+                                time_left, env_in_box if boxed else envs[cwd])
         if left:
             left_behind.append(f"{label} ({left}, {'in the outer sandbox' if boxed else 'outside the sandbox, with nothing holding it'})")
             k.record.event("kernel_check_left_processes", a["id"], check=label, count=left, boxed=boxed)

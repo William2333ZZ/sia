@@ -8,11 +8,12 @@ would block the very change we want. STAYS_CHINESE names the files that keep som
 
 from __future__ import annotations
 
+import os
 import re
 import unittest
 from pathlib import Path
 
-from kernel import ownership
+from kernel import kernel_checks, ownership
 
 REPO = Path(__file__).resolve().parent.parent
 # CJK punctuation, CJK ideographs (with extension A), compatibility ideographs, full-width forms.
@@ -28,13 +29,15 @@ STAYS_CHINESE = {
     "kernel/triage.py": "triage's Chinese warning words; the Chinese answer format, while SIA's own part teaches it",
     "kernel/workflow_host.py": "the Chinese words that ask for the Kernel's source (REACH_WORDS)",
     "kernel/records.py": "Chinese sentence ends for the screen's quotes",
-    "kernel/keeper.py": "Chinese quote marks in evidence; reads the Chinese inbox and draft forms",
+    "kernel/keeper.py": "the corner brackets that quote Order text, read back in evidence; the full-width at sign",
     "kernel/core_review.py": "reads the Chinese answer words, while any prompt teaches them",
     "kernel/fake_agent.py": "reads an old seed's Chinese Order reference (the roundtrip check runs old seeds)",
     "kernel/resuming.py": "reads the Chinese person-stop prefix, while a Kernel older than ADR-0038 can be rolled back to",
     "kernel/runs.py": "writes the Chinese person-stop reason, until no Kernel older than ADR-0038 is a rollback target",
     "kernel/desks.py": "the Chinese project mark and approval note section, read and written as above",
-    "kernel/picking.py": "the Chinese inbox and question forms, read and written as above",
+    "kernel/picking.py": "the Chinese inbox forms, read and written as above; the label word in open-items.md that "
+                         "SIA's own part reads (sia.order.open_kernel_items)",
+    "kernel/calls.py": "reads the Chinese answer prefix, while a Kernel older than ADR-0038 can be rolled back to",
     "kernel/merge.py": "the Chinese overwrite placeholders, read and written as above",
     "kernel/limits.py": "reads the Chinese refusal prefix",
     "kernel/candidate_checks.py": "remote check results SIA's own part reads (passed/failed/unverified come later)",
@@ -53,15 +56,14 @@ STAYS_CHINESE = {
 CHINESE_LINES = {
     "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md": 1,
     "docs/research/lauren-tan-engineering-philosophy.md": 102,
-    "kernel/agents.py": 11,
-    "kernel/calls.py": 9,
+    "kernel/agents.py": 1,
+    "kernel/calls.py": 3,
     "kernel/candidate_checks.py": 1,
     "kernel/core_review.py": 179,
-    "kernel/decision.py": 1,
     "kernel/desks.py": 4,
     "kernel/fake_agent.py": 3,
-    "kernel/keeper.py": 93,
-    "kernel/keeper_policy.md": 89,
+    "kernel/keeper.py": 5,
+    "kernel/keeper_policy.md": 1,
     "kernel/kernel_flow.py": 35,
     "kernel/kernels.py": 1,
     "kernel/limits.py": 1,
@@ -69,9 +71,9 @@ CHINESE_LINES = {
     "kernel/merge.py": 4,
     "kernel/onboard.py": 3,
     "kernel/order_drafts.py": 184,
-    "kernel/order_ops.py": 39,
+    "kernel/order_ops.py": 30,
     "kernel/own_commands.py": 6,
-    "kernel/picking.py": 133,
+    "kernel/picking.py": 11,
     "kernel/project_flow.py": 20,
     "kernel/records.py": 2,
     "kernel/resuming.py": 1,
@@ -79,9 +81,9 @@ CHINESE_LINES = {
     "kernel/runs.py": 1,
     "kernel/self_check.py": 3,
     "kernel/supervisor.py": 1,
-    "kernel/triage.py": 43,
+    "kernel/triage.py": 28,
     "kernel/version_flow.py": 28,
-    "kernel/workflow_host.py": 39,
+    "kernel/workflow_host.py": 2,
     "tests/added/test_agent_sandbox_messages.py": 6,
     "tests/added/test_alert_guard_races.py": 5,
     "tests/fixtures/one_pass_orchestrator/domain.py": 3,
@@ -93,7 +95,7 @@ CHINESE_LINES = {
     "tests/test_approve_while_serving.py": 0,
     "tests/test_check_hand_back.py": 3,
     "tests/test_claude_login.py": 0,
-    "tests/test_codex.py": 18,
+    "tests/test_codex.py": 16,
     "tests/test_core_review.py": 15,
     "tests/test_cost_accounting.py": 0,
     "tests/test_doctor.py": 1,
@@ -101,17 +103,17 @@ CHINESE_LINES = {
     "tests/test_filelock.py": 3,
     "tests/test_finding_programs.py": 1,
     "tests/test_gates.py": 0,
-    "tests/test_gateway.py": 4,
+    "tests/test_gateway.py": 3,
     "tests/test_gateway_quota.py": 0,
     "tests/test_half_character.py": 4,
     "tests/test_isolation.py": 16,
-    "tests/test_keeper.py": 238,
+    "tests/test_keeper.py": 223,
     "tests/test_kernel_flow_core.py": 3,
     "tests/test_kernel_line.py": 5,
     "tests/test_kernel_review_tests.py": 18,
     "tests/test_kernel_skeleton.py": 29,
     "tests/test_kernel_switch.py": 1,
-    "tests/test_landing_rules.py": 5,
+    "tests/test_landing_rules.py": 4,
     "tests/test_line_package.py": 1,
     "tests/test_linux_launcher.py": 1,
     "tests/test_linux_leftovers.py": 1,
@@ -119,18 +121,18 @@ CHINESE_LINES = {
     "tests/test_local_queue.py": 0,
     "tests/test_old_git_merge.py": 2,
     "tests/test_one_run_per_item.py": 0,
-    "tests/test_opencode.py": 19,
+    "tests/test_opencode.py": 18,
     "tests/test_orchestration.py": 58,
     "tests/test_own_commands.py": 1,
     "tests/test_parallel.py": 7,
-    "tests/test_picking.py": 367,
-    "tests/test_picking_bodies.py": 40,
-    "tests/test_picking_done_by.py": 41,
-    "tests/test_picking_labels.py": 32,
+    "tests/test_picking.py": 354,
+    "tests/test_picking_bodies.py": 37,
+    "tests/test_picking_done_by.py": 13,
+    "tests/test_picking_labels.py": 25,
     "tests/test_projects.py": 2,
     "tests/test_publish.py": 1,
     "tests/test_queues.py": 61,
-    "tests/test_real_channels.py": 52,
+    "tests/test_real_channels.py": 51,
     "tests/test_remote_check_required.py": 4,
     "tests/test_reviewed_is_installed.py": 1,
     "tests/test_screen_english.py": 23,
@@ -139,7 +141,7 @@ CHINESE_LINES = {
     "tests/test_sia_switch.py": 1,
     "tests/test_startable.py": 0,
     "tests/test_survivors.py": 2,
-    "tests/test_triage.py": 35,
+    "tests/test_triage.py": 25,
     "tests/test_triage_projects.py": 33,
     "tests/test_trusted_authors.py": 8,
     "tests/test_version_store.py": 0,
@@ -151,6 +153,11 @@ def scanned() -> list[str]:
     files |= {REPO / rel for rel in ownership.KERNEL_VISIBLE if (REPO / rel).is_file()}
     rels = (p.relative_to(REPO).as_posix() for p in files)
     return sorted(r for r in rels if not r.startswith(EXEMPT) and "__pycache__" not in r)
+
+
+def held_back() -> set[str]:
+    """Files the Kernel's checks before the swap hold back from their copy of this tree; none in the repository."""
+    return set(os.environ.get(kernel_checks.HELD_BACK_ENV, "").splitlines())
 
 
 def chinese_lines(rel: str) -> list[tuple[int, str]]:
@@ -176,7 +183,7 @@ class NoNewChinese(unittest.TestCase):
                                    "Chinese. Lower the cap, never raise it.")
 
     def test_allowances_name_real_files(self):
-        real = set(scanned())
+        real = set(scanned()) | held_back()
         self.assertEqual(sorted(set(CHINESE_LINES) - real), [], "\nGone: drop from CHINESE_LINES.")
         self.assertEqual(sorted(set(STAYS_CHINESE) - set(CHINESE_LINES)), [],
                          "\nEvery file in STAYS_CHINESE keeps a row in CHINESE_LINES.")

@@ -262,8 +262,8 @@ def key(a: dict, what: str, at: int | None = None) -> str:
     return f"{a['id']}:{a.get('phase', 'work')}{f'#{again}' if again else ''}:{at}:{what}"
 
 
-CHECK_ANSWER = ("这是 SIA 自己的防砖化检查，不会转给决定方。按你的判断，选最简单、最容易退回的做法，"
-                "把题做完。")
+CHECK_ANSWER = ("This is SIA's own self-change check; no question goes to the decision-maker. Use your judgement: take "
+                "the simplest option, the easiest to undo, and finish the task.")
 
 
 def pending_resume(k, a: dict) -> dict | None:
@@ -299,7 +299,7 @@ def pending_resume(k, a: dict) -> dict | None:
                                                 "answer": answer})
     last["resumed"] = True
     step = {"role": last["role"], "step": last.get("step", ""), "_skill": last.get("skill", ""),
-            "prompt": f"{calls.ANSWER_PREFIX}{last['answer']}\n请在同一会话里接着刚才的工作做下去。",
+            "prompt": f"{calls.ANSWER_PREFIX}{last['answer']}\nContinue the same work.",
             **({"station": last["station"]} if "station" in last else {})}
     if last.get("session"):  # a session id of the wrong form (after_call cleared it): only a new session takes the answer
         step["_resume"] = {"session": last["session"], "state_dir": last["state_dir"]}
@@ -316,27 +316,27 @@ def _ask(k, a: dict, question: str) -> str:
     from kernel import triage
     landscape, _ = triage_landscape(desk, a["id"], item["number"] if item else None)
     matter = "\n\n".join([
-        "问题类别：Run 中途提问（由内核标明）。",
-        f"提问的是：{'动手方' if role == 'implementer' else '把关方' if role == 'reviewer' else role}（第 {a['number']} 次 Run）",
-        f"提问原文：\n{triage.said(question)}",
-        (f"被问的那张单 {desk.show(item['number'])} 的正文原文（锁定的内容，“│ ”打头的都是单子里写的）：\n"
-         + triage.quoted(f"{item.get('title', '')}\n\n{item.get('body', '')}")
-         if item else f"这次 Run 的需求（没有对应的工作项）：{c['request']}"),
-        f"提问的这次 Run：第 {a['number']} 次，{run_state(a)}。",
-        _sources_text(desk, item["number"]) if item else "这次 Run 没有对应的工作项，没有来源 Run 和前提。",
+        "Kind of matter: a question in the middle of a Run (the Kernel says so).",
+        f"Asked by: {'the builder' if role == 'implementer' else 'the reviewer' if role == 'reviewer' else role} (Run {a['number']})",
+        f"The question as asked:\n{triage.said(question)}",
+        (f"The body of Order {desk.show(item['number'])} the question is about (the locked text; lines starting with "
+         "\"│ \" are the Order's own):\n" + triage.quoted(f"{item.get('title', '')}\n\n{item.get('body', '')}")
+         if item else f"This Run's request (it has no Order): {c['request']}"),
+        f"The Run that asks: Run {a['number']}, {run_state(a)}.",
+        _sources_text(desk, item["number"]) if item else "This Run has no Order, so no source Run and no prerequisites.",
         landscape,
-        "以上事实以内核递的为准。"])
+        "The facts above are the Kernel's."])
     return decision_maker(k).ask(question, context, key(a, "question", len(c["history"]) - 1), attempt=a,
                                  screen=question, matter=matter)
 
 
-RUN_STATE_PLAIN = {"landed": "已换上", "failed": "失败", "abandoned": "被放弃", "running": "进行中（还没换上）"}
+RUN_STATE_PLAIN = {"landed": "landed", "failed": "failed", "abandoned": "abandoned", "running": "in progress (not landed yet)"}
 
 
 def run_state(o: dict | None) -> str:
     """A Run's state, in the four kinds the triage agent sees: landed / failed / abandoned / in progress."""
     if o is None:
-        return "（内核这里没有这次 Run 的记录）"
+        return "(the Kernel has no record of this Run)"
     if runs.is_failed(o) or runs.is_abandoned(o):
         return RUN_STATE_PLAIN[o["status"]]
     return RUN_STATE_PLAIN["running" if runs.unfinished(o) else "landed"]
@@ -352,41 +352,41 @@ def triage_landscape(desk: desks.Desk, source: str | None, exclude: int | None =
     try:
         issues = desk.gh.list_issues()
     except ConfigError as e:
-        return running + f"\n\n当前未关闭的工作项：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）", {}
+        return running + f"\n\nOpen Orders: cannot be read (GitHub did not answer: {brief(str(e), 100)})", {}
     items = desk.items.load()
     busy = desks.on(desk, [o for o in k.runs.all() if runs.unfinished(o)])
 
     def state(i: dict) -> str:
         if i["state"] != "open":
-            return "已关闭"
+            return "closed"
         if i["number"] in busy:
             return IN_PROGRESS
         if items.get(str(i["number"]), {}).get("approved"):
-            return "已批准、排队"
-        return "等分诊" if "needs-triage" in i["labels"] else "开着、未批准"
+            return "approved, queued"
+        return "waiting for triage" if "needs-triage" in i["labels"] else "open, not approved"
     open_items = {i["number"]: state(i) for i in issues if i["state"] == "open" and i["number"] != exclude}
     titles = {i["number"]: i for i in issues}
-    lines = [running, "", "当前未关闭的工作项（编号、标题、状态）："]
-    lines += [f"- #{n} {titles[n]['title']}（{st}）" for n, st in sorted(open_items.items())][:80] or ["- （没有）"]
+    lines = [running, "", "Open Orders (number, title, state):"]
+    lines += [f"- #{n} {titles[n]['title']} ({st})" for n, st in sorted(open_items.items())][:80] or ["- (none)"]
     if source:
         mine = sorted(n for n, src in filed_by(k, desk.name).items() if src == source and n != exclude)
-        lines += ["", "同一来源 Run 此前提过的后续单："]
-        lines += [f"- #{n} {titles[n]['title'] if n in titles else ''}（{state(titles[n]) if n in titles else '查不到'}）"
-                  for n in mine] or ["- （没有）"]
+        lines += ["", "Follow-ups the same source Run filed before:"]
+        lines += [f"- #{n} {titles[n]['title'] if n in titles else ''} ({state(titles[n]) if n in titles else 'not found'})"
+                  for n in mine] or ["- (none)"]
     return "\n".join(lines), open_items
 
 
 def _runs_in_progress(k) -> str:
     """Which Order each Run in progress (not ended yet) works on: the triage agent said it cannot see this list.
     Only the Kernel's own records."""
-    lines = ["进行中的 Run（还没结束的，内核记录）："]
+    lines = ["Runs in progress (not ended, from the Kernel's records):"]
     for o in [o for o in k.runs.all() if runs.unfinished(o)][:40]:
         item = desks.order_of(o)
-        what = (f"做工作项 {desks.show(o)}「{brief(item.get('title', ''), 80)}」" if item
-                else "自己选活" if o.get("kind") == "picking" else f"需求「{brief(o.get('request', ''), 80)}」")
-        where = f"，项目 {o['project']['name']}" if o.get("project") else ""  # without a project, word for word as before
-        lines.append(f"- 第 {o['number']} 次 Run（{o['id']}{where}）：{what}，{STATUS_PLAIN.get(o['status'], o['status'])}")
-    return "\n".join(lines if len(lines) > 1 else lines + ["- （没有）"])
+        what = (f"on Order {desks.show(o)} \"{brief(item.get('title', ''), 80)}\"" if item
+                else "picking" if o.get("kind") == "picking" else f"request \"{brief(o.get('request', ''), 80)}\"")
+        where = f", project {o['project']['name']}" if o.get("project") else ""
+        lines.append(f"- Run {o['number']} ({o['id']}{where}): {what}, {STATUS_PLAIN.get(o['status'], o['status'])}")
+    return "\n".join(lines if len(lines) > 1 else lines + ["- (none)"])
 
 
 def _sources_text(desk: desks.Desk, n: int) -> str:
@@ -398,26 +398,26 @@ def _sources_text(desk: desks.Desk, n: int) -> str:
     by_id = {o["id"]: o for o in runs}
     source = filed_by(k, desk.name).get(n) or desk.items.get(n).get("source")
     src = by_id.get(source) if source else None
-    lines = [f"来源 Run 的状态：#{n} 是第 {src['number']} 次 Run（{source}）提的，那次 {run_state(src)}。" if src else
-             f"来源 Run 的状态：#{n} 不是哪次 Run 提的后续单（原始立项），或查不到来源。"]
+    lines = [f"Source Run: #{n} was filed by Run {src['number']} ({source}), now {run_state(src)}." if src else
+             f"Source Run: #{n} is no Run's follow-up (an original Order), or its source cannot be found."]
     try:
         issue = desk.gh.get_issue(n) or {}
         blockers = [(b, desk.gh.get_issue(b)) for b in issue.get("blocked_by") or []]
     except ConfigError as e:
-        return lines[0] + f"\n前提（blocked_by）：读不到（GitHub 暂时连不上：{brief(str(e), 100)}）"
+        return lines[0] + f"\nPrerequisites (blocked_by): cannot be read (GitHub did not answer: {brief(str(e), 100)})"
     if not blockers:
-        return lines[0] + "\n前提（blocked_by）：没有。"
-    lines.append("前提（blocked_by）：")
+        return lines[0] + "\nPrerequisites (blocked_by): none."
+    lines.append("Prerequisites (blocked_by):")
     for b, bi in blockers:
         last = max((o for o in runs if desks.where(o) == (desk.name, b)), key=lambda o: o["number"],
                    default=None)
-        state = "已关闭" if bi and bi["state"] != "open" else "还开着"
-        lines.append(f"- #{b} {bi['title'] if bi else ''}：{state}；最近一次 Run "
-                     + (f"第 {last['number']} 次，{run_state(last)}" if last else "没有"))
+        state = "closed" if bi and bi["state"] != "open" else "open"
+        lines.append(f"- #{b} {bi['title'] if bi else ''}: {state}; latest Run: "
+                     + (f"Run {last['number']}, {run_state(last)}" if last else "none"))
     return "\n".join(lines)
 
 
-IN_PROGRESS = "进行中"  # the state of an open item a Run is working on (triage compares it)
+IN_PROGRESS = "in progress"  # the state of an open item a Run is working on (triage compares it)
 
 
 REACH_WORDS = re.compile(r"[内內]核的?源[码碼]|[读讀](?:取)?[内內]核|kernel source|真[实實]的?入口|kernel(?:['\u2019]s)?\s+source|"

@@ -361,18 +361,12 @@ def opencode_outcome(stdout: str, exit_code: int) -> CallOutcome:
 # item 4).
 SKILL_PREFIX = "/mattpocock-skills:"
 MATTPOCOCK_SKILLS = launcher.PLUGINS["mattpocock-skills"].copy / "skills"
-CODEX_PREAMBLE = (
-    "（内核说明：你是 Codex。下面的说明原本也写给 Claude Code，有两处要按你的情况理解："
-    "提到 Agent 工具、子智能体时，你没有这个工具，就自己把那几件事依次做完；"
-    "提到用斜杠命令 /mattpocock-skills:<技能名> 启动技能时，意思是去读那个技能的说明文件，照着做。"
-    f"技能说明都在 {MATTPOCOCK_SKILLS} 下的 <分类>/<技能名>/SKILL.md，只读。）\n\n")
-
-
-OPENCODE_PREAMBLE = (
-    "（内核说明：你是 OpenCode。下面的说明原本也写给 Claude Code，有两处要按你的情况理解："
-    "提到 Agent 工具、子智能体时，用你自己的 task 工具；"
-    "提到用斜杠命令 /mattpocock-skills:<技能名> 启动技能时，意思是去读那个技能的说明文件，照着做。"
-    f"技能说明都在 {MATTPOCOCK_SKILLS} 下的 <分类>/<技能名>/SKILL.md，只读。）\n\n")
+_SKILLS_NOTE = (f"Where they start a skill with /mattpocock-skills:<skill>, read that skill's file and follow it; the files "
+                f"are {MATTPOCOCK_SKILLS}/<category>/<skill>/SKILL.md, read-only.)\n\n")
+CODEX_PREAMBLE = ("(Kernel note: you are Codex; the instructions below were written for Claude Code too. Where they mention "
+                  "the Agent tool or subagents, you have none: do those steps yourself, one after another. " + _SKILLS_NOTE)
+OPENCODE_PREAMBLE = ("(Kernel note: you are OpenCode; the instructions below were written for Claude Code too. Where they "
+                     "mention the Agent tool or subagents, use your own task tool. " + _SKILLS_NOTE)
 
 
 def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> str:
@@ -383,8 +377,8 @@ def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> 
         skill, args = (rest[0], rest[1] if len(rest) > 1 else "") if rest else ("", "")
         found = sorted(MATTPOCOCK_SKILLS.glob(f"*/{skill}/SKILL.md")) if skill else []
         if found:
-            prompt = (f"请使用技能 {skill}：先完整读一遍 {found[0]}，照它做（它提到的其他文件在同一目录 "
-                      f"{found[0].parent} 下）。\n技能的参数：{args}").rstrip()
+            prompt = (f"Use skill {skill}: read {found[0]} in full and follow it (the other files it names are in "
+                      f"{found[0].parent}).\nThe skill's arguments: {args}").rstrip()
     return prompt if resumed else preamble + prompt
 
 

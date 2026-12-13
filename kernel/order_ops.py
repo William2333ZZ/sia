@@ -63,7 +63,7 @@ def _approve_and_lock(k, gh, n: int, *args, **kw) -> None:
 
 
 def approve(k, numbers: list) -> tuple[bool, str]:
-    """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like console#3."""
+    """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like my-app#3."""
     chosen = []
     for text in numbers:
         name, n = desks.parse(text)
@@ -247,16 +247,18 @@ def op_suggest_label(k, a, op):
         def ask(issue: dict, key: str, changed: str = "") -> tuple[bool, str]:
             reach = workflow_host.kernel_reach(issue.get("body", "")) if desk.is_sia else ""  # #379: asks for protected paths or the Kernel source: warn
             matter = "\n\n".join([
-                "问题类别：批不批（把关方建议把这张后续单标成 ready-for-agent；由内核标明）。",
-                f"被问的那张单 {desk.show(n)} 的标题：{triage.said(issue.get('title', ''))}",
-                f"#{n} 的正文原文（“│ ”打头的都是单子里写的）：\n{triage.quoted(issue.get('body') or '')}",
-                f"把关方建议原文：\n{triage.said(note)}",
-                *([f"内核提醒：{reach}。SIA 的实例改不了也读不到这些。"] if reach else []),
-                (f"来源 Run 的状态：第 {src['number']} 次 Run（{source}），{workflow_host.run_state(src)}。" if src else
-                 "来源 Run 的状态：查不到这张单是哪次 Run 提的。")
-                + ("这次建议就是这次 Run 提的；批准后要等它换上才会被派（规则 D）。" if mine else ""),
+                "Kind of matter: approve or not (the reviewer suggests labelling this follow-up ready-for-agent; the "
+                "Kernel says so).",
+                f"Title of Order {desk.show(n)}: {triage.said(issue.get('title', ''))}",
+                f"Body of #{n} (lines starting with \"│ \" are the Order's own):\n{triage.quoted(issue.get('body') or '')}",
+                f"The reviewer's suggestion as written:\n{triage.said(note)}",
+                *([f"Kernel note: {reach}. SIA's instances can neither change nor read these."] if reach else []),
+                (f"Source Run: Run {src['number']} ({source}), {workflow_host.run_state(src)}." if src else
+                 "Source Run: the Kernel cannot find which Run filed this Order.")
+                + (" This Run filed the suggestion; once approved, it is dispatched only after this Run lands (rule D)."
+                   if mine else ""),
                 landscape,
-                "以上事实以内核递的为准；把关方建议里对来源状态等事实的自述不作数。"])
+                "The facts above are the Kernel's; what the suggestion says about its source or other facts does not count."])
             escalate = changed or ("The Order to approve was not filed by this Run: a person decides" if not mine else
                         f"The reviewer's suggestion says it changes Kernel files ({', '.join(touched[:5])}): a person decides" if touched else "")
             return workflow_host.decision_maker(k).approve(
