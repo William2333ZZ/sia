@@ -154,7 +154,7 @@ FROZEN = (
 # kernel_approval、kernel_summary、core_review）导入得到的每一个文件都在这里——被导入的模块最外层的代码
 # 在把关的进程里运行，改它就能改把关本身（候选一放松它，候选二就没人管了）。tests/test_core_review.py 的
 # TrustedBase 从导入关系重新算一遍：多出一条边、让一个不在这里的文件进了底座，测试就红。
-# 现在的大小：kernel/ 下 68 个 .py 里有 63 个在底座里（含下面凭据一类的 8 个）；不在的只有 query.py（放开档）、
+# 现在的大小：kernel/ 下 68 个 .py 里有 63 个在底座里（含下面凭据一类的 9 个）；不在的只有 query.py（放开档）、
 # own_commands.py（其他核心）、fake_agent.py（现有测试的一部分，不许动）。
 # Also outside the base: sia_switch.py (open) and service.py (only kernel/cli.py imports it; guard class, ADR-0031).
 CORE_GATE = (
@@ -163,7 +163,7 @@ CORE_GATE = (
     "kernel/__init__.py", "bin/", ".github/",
     # 经导入够得着的：
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
-    "kernel/gates.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/launcher.py", "kernel/limits.py",
+    "kernel/gates.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
     "kernel/merge.py", "kernel/order_drafts.py", "kernel/parallel.py", "kernel/picking.py", "kernel/plan_usage.py",
     "kernel/project_queues.py", "kernel/records.py", "kernel/resuming.py", "kernel/runs.py", "kernel/seats.py",
     "kernel/self_check.py", "kernel/supervisor.py", "kernel/triage.py", "kernel/version_flow.py", "kernel/versions.py",
@@ -185,6 +185,7 @@ CORE_CREDENTIALS = (
     "kernel/claude_login.py", "kernel/login_check.py", "kernel/github_channel.py",
     "kernel/publish.py", "kernel/projects.py", "kernel/onboard.py",
     "kernel/project_tree.py", "kernel/project_flow.py",  # split out of projects: they push and merge with the token
+    "kernel/launcher.py",  # holds the token pipe and links and saves back the programs' logins (ADR-0017 addenda)
 )
 CORE_GUARD = (
     "guard/",

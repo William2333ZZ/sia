@@ -251,7 +251,7 @@ class OneCall(unittest.TestCase):
         status, more, said = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         return status, {"Content-Type": "application/json", **more}, iter([body_of(said)])
 
-    def opencode(self, k, a, inst, argv, stdin, timeout, time_left, label, agent_login):
+    def opencode(self, k, a, inst, launch, stdin, timeout, time_left, label):
         """Like OpenCode against a refusing gateway: asks again five seconds after each answer, prints nothing,
         until the Kernel ends it. Between answers it checks what sandbox_run._sandboxed checks, in its order:
         the stop switch, the time left (with the gateway's cut), the per-call timeout."""

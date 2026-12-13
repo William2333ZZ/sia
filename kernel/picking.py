@@ -572,8 +572,8 @@ def _check(k, a: dict, ws: Path, index: int, text: str) -> dict:
     inst = launcher.Instance("implementer", ws, run_dir / f"{seq:03d}-order-check", keychain=k.keychain)
     launcher.prepare_state(inst)
     argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *CHECK_COMMAND, str(draft)]
-    kind, out, code = sandbox_run.run(k, a, inst, argv, None, CHECK_TIMEOUT_SECONDS, lambda: float("inf"),
-                                      label="order-check")
+    kind, out, code = sandbox_run.run(k, a, inst, launcher.Launch(tuple(argv)), None, CHECK_TIMEOUT_SECONDS,
+                                      lambda: float("inf"), label="order-check")
     if kind == "stopped":
         raise workflow_host.OpError("核对草稿时被叫停了")
     return {"code": code if kind == "finished" else None, "out": out[-2000:]}

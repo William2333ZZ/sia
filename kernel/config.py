@@ -102,7 +102,7 @@ class Config:
             raise limits.ConfigError(why)
         if why := k.keychain_exposed:  # the owner's whole GitHub login in reach of a public repo (ADR-0036)
             raise limits.ConfigError(why)
-        launcher.use_models(launcher.checked_models(self.raw().get("models")))
+        agents.use_models(agents.checked_models(self.raw().get("models")))
         launcher.use_program_env(launcher.checked_program_env(self.raw().get("program_env")))
         if launcher.SYSTEM == "linux":
             launcher.require_bwrap()
@@ -116,10 +116,10 @@ class Config:
                 raise limits.ConfigError(f"SIA 没有启动：{why}。")
         if team.programs & {"claude-code", "codex", "opencode"}:
             launcher.verify_plugin_copies()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
-        if "codex" in team.programs and not launcher.codex_logged_in(k.codex_login_dir):
+        if "codex" in team.programs and not agents.codex_logged_in(k.codex_login_dir):
             raise limits.ConfigError(
                 "SIA 没有开始：内核配置里用到了 Codex，但 SIA 专用的 Codex 登录还没有做。请在终端运行一次：\n"
-                f"  {launcher.codex_login_command(k.codex_login_dir)}\n"
+                f"  {agents.codex_login_command(k.codex_login_dir)}\n"
                 "它会打开浏览器，用 ChatGPT 账号登录；登录完再运行 SIA。")
         return cfg, team
 

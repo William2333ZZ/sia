@@ -834,7 +834,8 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     # 沙箱里的 python3 就是内核自己的解释器（launcher 把它排在实例 PATH 的最前面），和实例自己跑测试时
     # 用的是同一个。stderr 并进输出。
     argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *(project_check or CHECK_COMMAND)]
-    kind, out, code = sandbox_run.run(kernel, a, inst, argv, None, timeout, time_left, label="checks")
+    kind, out, code = sandbox_run.run(kernel, a, inst, launcher.Launch(tuple(argv)), None, timeout, time_left,
+                                      label="checks")
     if keep is not None:
         keep["output"] = out
         if kind == "finished":

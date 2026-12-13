@@ -62,11 +62,13 @@ class Case(unittest.TestCase):
         self.a = {"id": "a-0001", "spent_usd": "0", "calls": []}
         self.d = d
         self.cfg = types.SimpleNamespace(call_timeout_seconds=60)
-        self.inst = {name: launcher.Instance("implementer", d / "ws", d / "state", supply.program(name).family)
+        self.inst = {name: launcher.Instance("implementer", d / "ws", d / "state", supply.program(name).family,
+                                             self.k.login_dir(supply.program(name).family))
                      for name in ("claude-code", "codex", "fake-opencode")}
 
-    def call(self, adapter, printed: str, sandbox: str = "finished", code: int = 1):
-        def run(k, a, inst_, argv, stdin, timeout, time_left, label="", agent_login=False, relay=None):
+    def call(self, adapter, printed: str, sandbox: str = "finished", code: int = 1, during=lambda: None):
+        def run(k, a, inst_, launch, stdin, timeout, time_left, label="", relay=None):
+            during()  # what the program does in its (already prepared) home while it runs
             return sandbox, printed, code
         with mock.patch.object(sandbox_run, "run", run):
             return calls.call(self.k, self.a, adapter, self.inst[adapter.name], "做点事", Decimal("1"), self.cfg,
@@ -118,14 +120,15 @@ class Endings(Case):
         self.assertEqual(out.quota["before"], {"status": "allowed", "windows": {}})
         self.assertEqual(plan_usage.latest(self.k.kernel_dir)["claude-code"]["status"], "allowed_warning")
         _, out = self.call(agents.CodexAdapter(), codex(USAGE_LIMIT))
-        self.assertEqual(out.model, launcher.CODEX_MODELS["implementer"])
+        self.assertEqual(out.model, agents.CODEX_MODELS["implementer"])
 
     def test_a_reading_the_agent_could_write_cannot_pause_a_program_for_longer_than_a_plan_window(self):
-        sessions = self.inst["codex"].codex_home / "sessions" / "2026"
-        sessions.mkdir(parents=True)
-        (sessions / "rollout-t-1.jsonl").write_text(json.dumps({"payload": {"type": "token_count", "rate_limits": {
-            "primary": {"used_percent": 100, "window_minutes": 300, "resets_at": 99_999_999_999}}}}) + "\n")
-        ending, out = self.call(agents.CodexAdapter(), codex("出错了"))
+        def reading():
+            sessions = agents.codex_home(self.inst["codex"]) / "sessions" / "2026"
+            sessions.mkdir(parents=True)
+            (sessions / "rollout-t-1.jsonl").write_text(json.dumps({"payload": {"type": "token_count", "rate_limits": {
+                "primary": {"used_percent": 100, "window_minutes": 300, "resets_at": 99_999_999_999}}}}) + "\n")
+        ending, out = self.call(agents.CodexAdapter(), codex("出错了"), during=reading)
         latest = time.time() + plan_usage.LONGEST_WAIT_SECONDS
         self.assertEqual(ending, "quota")
         self.assertLessEqual(out.stop.until, latest)

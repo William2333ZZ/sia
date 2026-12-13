@@ -311,7 +311,7 @@ class SkillCopyCheck(unittest.TestCase):
 
     def test_copy_changed_mid_attempt_ends_the_call_as_an_error(self):
         class Tampered(agents.ClaudeCodeAdapter):
-            def argv(self, *a, **kw):
+            def launch(self, *a, **kw):
                 raise launcher.PluginCopyChanged("SIA 没有启动 Claude Code：内核持有的技能副本被改动过。")
 
         k = supervisor.Kernel(self.tmp / "home2")

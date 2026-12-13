@@ -1,4 +1,4 @@
-"""Saving a refreshed Codex login back (launcher.adopt_codex_login) and checking the stored one (codex_logged_in).
+"""Saving a refreshed login back (launcher.adopt_login) and checking the stored one (launcher.login_stored), on Codex.
 
 Both run in the Kernel, outside the sandbox, on files an instance has written: they follow no link, take only regular
 files, and on anything else move nothing and delete nothing from the instance's side (ADR-0017, 2026-12-13 addendum).
@@ -9,10 +9,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from kernel import launcher
+from kernel import agents, launcher
 
 
 class Case(unittest.TestCase):
@@ -23,11 +24,12 @@ class Case(unittest.TestCase):
         (self.tmp / "attempt" / "review").mkdir()
         self.login = self.tmp / "codex-login"
         self.inst = launcher.Instance("implementer", self.tmp / "attempt", self.tmp / "state", "codex", self.login)
-        launcher.prepare_state(self.inst)
+        self.launch = agents.CodexAdapter().launch(self.inst, "x", Decimal("1"))
+        launcher.prepare_state(self.inst, launch=self.launch)
         self.outside = self.tmp / "outside"  # someone else's login, e.g. the person's own ~/.codex
         self.outside.mkdir()
         (self.outside / "auth.json").write_text("THEIRS")
-        self.codex = self.inst.codex_home
+        self.codex = agents.codex_home(self.inst)
 
     def untouched(self) -> None:
         theirs = self.outside / "auth.json"
@@ -41,7 +43,7 @@ class AdoptFollowsNoLink(Case):
     nothing unless .codex/auth.json is a regular file of the instance's own, reached without following any link."""
 
     def refused(self) -> str:
-        why = launcher.adopt_codex_login(self.inst)
+        why = launcher.adopt_login(self.inst, self.launch)
         self.assertNotIn(why, ("", launcher.ADOPTED))
         self.untouched()
         return why
@@ -62,7 +64,7 @@ class AdoptFollowsNoLink(Case):
     def test_a_linked_file_is_not_saved_and_not_deleted(self):
         (self.codex / "auth.json").unlink()
         (self.codex / "auth.json").symlink_to(self.outside / "auth.json")
-        self.assertEqual(launcher.adopt_codex_login(self.inst), "")
+        self.assertEqual(launcher.adopt_login(self.inst, self.launch), "")
         self.untouched()
         self.assertTrue((self.codex / "auth.json").is_symlink())
 
@@ -93,14 +95,14 @@ class AdoptFollowsNoLink(Case):
             return fd
 
         with mock.patch.object(launcher, "_open_dirs", then_swap):
-            self.assertEqual(launcher.adopt_codex_login(self.inst), launcher.ADOPTED)
+            self.assertEqual(launcher.adopt_login(self.inst, self.launch), launcher.ADOPTED)
         self.assertEqual((self.login / "auth.json").read_text(), "REFRESHED")  # the instance's own file
         self.assertEqual(os.readlink(real / "auth.json"), str(self.login / "auth.json"))
         theirs = self.outside / "auth.json"
         self.assertEqual((theirs.is_symlink(), theirs.read_text()), (False, "THEIRS"))
 
     def test_a_link_left_in_the_login_directory_is_removed_not_followed(self):
-        for name in launcher.CODEX_LOGIN_FILES:
+        for name in ("auth.json", "auth.json.lock", "auth.lock"):
             with self.subTest(name=name):
                 (self.login / name).unlink(missing_ok=True)
                 (self.login / name).symlink_to(self.outside / "auth.json")
@@ -109,25 +111,25 @@ class AdoptFollowsNoLink(Case):
                 self.assertIn(name, self.refused())
                 self.assertFalse((self.login / name).is_symlink())
         (self.login / "auth.json").symlink_to(self.outside / "auth.json")
-        self.assertFalse(launcher.codex_logged_in(self.login))  # never counts as logged in, and the link is gone
+        self.assertFalse(agents.codex_logged_in(self.login))  # never counts as logged in, and the link is gone
         self.untouched()
 
 
 @unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "需要 macOS sandbox-exec")
 class LeftByARealInstance(Case):
     def sh(self, script: str) -> subprocess.CompletedProcess:
-        return launcher.run_sandboxed(self.inst, ["/bin/sh", "-c", script], timeout=30)
+        return launcher.run_sandboxed(self.inst, ["/bin/sh", "-c", script], timeout=30, launch=self.launch)
 
     def test_a_linked_codex_directory_moves_nothing_from_outside(self):
         r = self.sh(f'rm -rf "$HOME/.codex" && ln -s {self.outside} "$HOME/.codex" && echo planted')
         self.assertEqual(r.stdout.strip(), "planted", r.stderr)
-        self.assertIn(".codex", launcher.adopt_codex_login(self.inst))
+        self.assertIn(".codex", launcher.adopt_login(self.inst, self.launch))
         self.untouched()
 
     def test_a_link_in_the_login_directory_is_removed_not_followed(self):
         r = self.sh(f"ln -sf {self.outside}/auth.json {self.login}/auth.json && echo planted")
         self.assertEqual(r.stdout.strip(), "planted", r.stderr)  # the rule lets it write that name, a link included
-        self.assertFalse(launcher.codex_logged_in(self.login))
+        self.assertFalse(agents.codex_logged_in(self.login))
         self.assertFalse((self.login / "auth.json").is_symlink())
         self.untouched()
 

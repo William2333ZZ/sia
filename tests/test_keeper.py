@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import desks, gates, keeper, launcher, limits, order_ops, resuming, runs
+from kernel import agents, desks, gates, keeper, launcher, limits, order_ops, resuming, runs
 from kernel.supervisor import Kernel
 from tests import test_picking
 from tests.test_gates import FAILS, Case as GatesCase, Died, a_run_fails, died, unpause_cut
@@ -611,8 +611,8 @@ class Careful(Case):
     def test_the_instance_gets_no_shell_and_no_sub_agents(self):
         inst = launcher.Instance(launcher.KEEPER, Path("/tmp/x"), Path("/tmp/y"))
         with mock.patch.object(launcher, "verify_plugin_copies"):
-            argv = launcher.claude_argv(inst, "p", 1)
-            other = launcher.claude_argv(launcher.Instance("reviewer", Path("/tmp/x"), Path("/tmp/y")), "p", 1)
+            argv = agents.claude_argv(inst, "p", 1)
+            other = agents.claude_argv(launcher.Instance("reviewer", Path("/tmp/x"), Path("/tmp/y")), "p", 1)
         self.assertEqual(argv[argv.index("--allowedTools") + 1], "Read Write Glob Grep")
         self.assertIn("Bash", other[other.index("--allowedTools") + 1])
 
