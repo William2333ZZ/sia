@@ -2,9 +2,11 @@
 
 Before a candidate is swapped in, the Kernel has it do a small task fixed in the Kernel, with its own Workflow and its
 agents called as usual: add one harmless command to SIA. Then the Kernel runs that command itself in the sandbox and
-scores it. It does not take the Workflow's own word that it is done. So a candidate that broke its own way to change itself is stopped.
+scores it. It does not take the Workflow's own word that it is done. So a candidate that broke its own way to change
+itself is stopped.
 
-The file name and the output in the task carry a random code that differs each time, so a candidate cannot place an answer in advance.
+The file name and the output in the task carry a random code that differs each time, so a candidate cannot place an
+answer in advance.
 """
 
 from __future__ import annotations
@@ -31,7 +33,8 @@ def new_task() -> tuple[str, dict]:
 
 
 def verify(kernel, a: dict) -> str:
-    """Score it. Return an empty string on a pass, or the reason in plain words on a fail. kernel/a: the supervisor and the Run being checked."""
+    """Score it. Return an empty string on a pass, or the reason in plain words on a fail. kernel/a: the supervisor
+    and the Run being checked."""
     ctx = a["check"]
     expect = ctx["expect"]
     impl = Path(ctx["workspace"]) / "impl"

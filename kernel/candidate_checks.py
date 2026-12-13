@@ -2,7 +2,8 @@
 
 The cheap ones come first; the self-change check that costs plan usage (kernel/self_check.py) comes after:
 1. Ownership: the candidate did not touch paths the Kernel owns (kernel/ownership.py).
-2. Structure: SIA's own part does not import the Kernel and uses only the Python standard library (kernel/boundaries.py, shared with tests/test_boundaries.py).
+2. Structure: SIA's own part does not import the Kernel and uses only the Python standard library
+(kernel/boundaries.py, shared with tests/test_boundaries.py).
 3. All the candidate's own checks: run SIA's own part's one fixed command CHECK_COMMAND in the sandbox.
    Having no check at all is a fail too.
 
@@ -36,7 +37,8 @@ from pathlib import Path
 from kernel import boundaries, filelock, launcher, line_packages, ownership, projects, sandbox_run, versions, zone_copy
 from kernel.records import now
 
-# The command SIA's own part runs all its checks with (run at the version's file tree root; CODING_STANDARDS.md names the same one).
+# The command SIA's own part runs all its checks with (run at the version's file tree root; CODING_STANDARDS.md names
+# the same one).
 CHECK_COMMAND = ("python3", "-m", "unittest", "discover", "-s", "sia", "-t", ".")
 DEFAULT_TIMEOUT_SECONDS = 10 * 60
 NO_TESTS_EXIT = 5  # unittest: it found no test at all
@@ -56,11 +58,15 @@ def bwrap_args(bwrap, rc, reads, command):
     return args + ["--"] + list(command)
 
 
-# The executor on the remote side (ADR-0030 section 5): standard library only, runs on Python 3.10, started with `python3 -I -c`.
-# Standard input: one JSON line (command root read size minutes tree_mb disk_mb, optional lock_seconds beat_seconds, and bwrap for tests),
-# a tar of size bytes, then one byte every 20 seconds. Standard output: one JSON line however it ends (outcome code reason head tail cut
+# The executor on the remote side (ADR-0030 section 5): standard library only, runs on Python 3.10, started with
+# `python3 -I -c`.
+# Standard input: one JSON line (command root read size minutes tree_mb disk_mb, optional lock_seconds beat_seconds,
+# and bwrap for tests),
+# a tar of size bytes, then one byte every 20 seconds. Standard output: one JSON line however it ends (outcome code
+# reason head tail cut
 # leftover, and names: the remote user name, home directory and host name, which this side wipes from the log).
-# outcome: exit (see code), timeout, disk, lost (the heartbeat broke or standard input closed), refused (a bad tar), env (an unfit environment).
+# outcome: exit (see code), timeout, disk, lost (the heartbeat broke or standard input closed), refused (a bad tar),
+# env (an unfit environment).
 _EXECUTOR_BODY = r'''
 import fcntl, io, json, os, platform, posixpath, pwd, secrets, select, shutil, signal, stat, subprocess, sys, tarfile, threading, time
 MB = 1048576
@@ -401,10 +407,13 @@ main()
 EXECUTOR_SOURCE = _EXECUTOR_BODY.replace("\nMB = 1048576", "\n" + inspect.getsource(bwrap_args) + "\n\nMB = 1048576", 1)
 
 
-# ====================================================================== remote checks: the Kernel's side (ADR-0030 section 5)
+# ====================================================================== remote checks: the Kernel's side (ADR-0030
+# section 5)
 #
-# Send a tree over ssh to another machine, run the one registered command in bwrap there, and get the result. Three results:
-# passed, failed, unverified. Only a whole JSON line can be a pass; no connection, an unfit remote environment, or a break halfway are all unverified.
+# Send a tree over ssh to another machine, run the one registered command in bwrap there, and get the result. Three
+# results:
+# passed, failed, unverified. Only a whole JSON line can be a pass; no connection, an unfit remote environment, or a
+# break halfway are all unverified.
 
 PASSED, FAILED, UNVERIFIED = "过", "没过", "没验证"
 BEAT_SECONDS = 20
@@ -432,7 +441,8 @@ class RemoteCheck:
 
     @property
     def key(self) -> str:
-        """This config's fingerprint: which host, what to run, the executor. When any of them changes, earlier passes no longer count."""
+        """This config's fingerprint: which host, what to run, the executor. When any of them changes, earlier passes
+        no longer count."""
         what = (self.host, self.root, self.command, self.read, self.minutes, self.tree_mb, self.disk_mb, EXECUTOR_SOURCE)
         return hashlib.sha256(json.dumps(what).encode()).hexdigest()
 
@@ -451,7 +461,8 @@ def _plain_path(x, least: int) -> bool:
 
 
 def remote_checks(raw: dict) -> tuple[dict[str, RemoteCheck], dict[str, str]]:
-    """remote_checks in the Kernel config: (the ones written right, {wrong name: what is wrong}). A wrong one turns off only that one."""
+    """remote_checks in the Kernel config: (the ones written right, {wrong name: what is wrong}). A wrong one turns
+    off only that one."""
     given = raw.get("remote_checks") if isinstance(raw, dict) else None
     if given is None:
         return {}, {}
@@ -523,7 +534,8 @@ def pack(tree: Path, out) -> str:
 
 @contextlib.contextmanager
 def _one_at_a_time(k, host: str):
-    """One at a time on the same machine, watching for a stop while it waits. True means its turn came, False that it was stopped while waiting."""
+    """One at a time on the same machine, watching for a stop while it waits. True means its turn came, False that it
+    was stopped while waiting."""
     f = k.kernel_dir / "state" / f"remote-{host}.lock"
     f.parent.mkdir(parents=True, exist_ok=True)
     with open(f, "a") as lock:
@@ -575,7 +587,8 @@ KERNEL_LINE = "kernel-line"
 
 
 def run_required(k, a: dict, who: str, tree: Path) -> Required:
-    """Run the required remote checks of who (a project name, or KERNEL_LINE) on the tree to merge. None configured is a pass.
+    """Run the required remote checks of who (a project name, or KERNEL_LINE) on the tree to merge. None configured is
+    a pass.
     A required one written wrong counts as unverified: one wrong character must not turn the check off."""
     raw = k.config.raw()
     good, bad = remote_checks(raw)
@@ -718,7 +731,8 @@ _SECRET = re.compile(
 
 
 def scrubber(check: RemoteCheck, names: list[str]):
-    """Wipe the alias, user name, home directory, root and key-like strings from the log, and drop control characters."""
+    """Wipe the alias, user name, home directory, root and key-like strings from the log, and drop control
+    characters."""
     words = sorted({x for x in (check.root, check.host, *names, *(posixpath.dirname(x) for x in names if x.count("/") > 2))
                     if len(x) > 1 and x != "/"}, key=len, reverse=True)
     hidden = re.compile("|".join(rf"(?<![A-Za-z0-9]){re.escape(x)}(?![A-Za-z0-9])" for x in words))
@@ -790,7 +804,8 @@ def timeout_from(raw: dict) -> tuple[float, str]:
 
 
 def ownership_problems(impl: Path, baseline: dict | None = None) -> str:
-    """Whether the work copy (with the Kernel's read-only files) touched paths the Kernel owns. An empty string on a pass, otherwise the reason in plain words.
+    """Whether the work copy (with the Kernel's read-only files) touched paths the Kernel owns. An empty string on a
+    pass, otherwise the reason in plain words.
     baseline: the Kernel's read-only files put into the work copy at the start (what ownership.overlay returned)."""
     owned = ownership.problems(impl, baseline)
     if owned:
@@ -800,7 +815,8 @@ def ownership_problems(impl: Path, baseline: dict | None = None) -> str:
 
 
 def structure_problems(tree: Path) -> str:
-    """Structure checks (they only parse the source and never run it). An empty string on a pass, otherwise the reason in plain words."""
+    """Structure checks (they only parse the source and never run it). An empty string on a pass, otherwise the reason
+    in plain words."""
     found = boundaries.modifiable_problems(tree)
     if found:
         return "The candidate breaks the Kernel's structure checks: " + "; ".join(found[:5]) + (" and more" if len(found) > 5 else "")
@@ -837,7 +853,8 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     inst = launcher.Instance("implementer", ws, run_dir / f"{seq:03d}-checks", keychain=kernel.keychain,
                              read=kernel.sandbox_read)
     launcher.prepare_state(inst)
-    # python3 in the sandbox is the Kernel's own interpreter (launcher puts it first on the instance's PATH), the same one
+    # python3 in the sandbox is the Kernel's own interpreter (launcher puts it first on the instance's PATH), the same
+    # one
     # the instance uses when it runs its own tests. stderr goes into the output.
     argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *(project_check or CHECK_COMMAND)]
     kind, out, code = sandbox_run.run(kernel, a, inst, launcher.Launch(tuple(argv)), None, timeout, time_left,
@@ -860,7 +877,8 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
                             f"Its last output: {tail or '(no output)'}")
     ran = re.search(r"^Ran (\d+) tests?", out, re.MULTILINE)
     if code == 0 and not ran:
-        # Exit code 0 but no line that tests ran (for example the process exited while importing): not "the checks passed".
+        # Exit code 0 but no line that tests ran (for example the process exited while importing): not "the checks
+        # passed".
         return "finished", "The candidate's own checks did not run to their end (no unittest report of how many ran), so the Kernel counts it as a fail"
     if code == NO_TESTS_EXIT or (ran and ran.group(1) == "0"):
         return "finished", "The candidate has no checks at all (no test_*.py test under sia/)"

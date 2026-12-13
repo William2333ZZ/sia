@@ -1,13 +1,16 @@
-"""Three-way merge before a candidate is swapped in, and the check that it overwrites nobody's changes (protected Kernel, ADR-0016; Order #25).
+"""Three-way merge before a candidate is swapped in, and the check that it overwrites nobody's changes (protected
+Kernel, ADR-0016; Order #25).
 
 With several Runs at once, when one Run is done another Run may have swapped the current version already. Then the
 Kernel merges this Run's changes (the version it started from -> the candidate) onto the new current version:
 - A file only one side changed: take the changed side. Both sides changed it the same way: take that.
 - Both sides changed the same text file: merge by line (git merge-file). Changes that do not overlap merge.
 - What does not merge (the same place changed, deleted on one side and changed on the other, a binary changed on both
-  sides): text files keep conflict marks, the rest take the new current version's side, and it is handed back to this Run's implementer to solve.
+  sides): text files keep conflict marks, the rest take the new current version's side, and it is handed back to this
+  Run's implementer to solve.
 
-git merge-file runs only on files the Kernel wrote, in a temporary directory the Kernel made: no global config, no repository, no hooks.
+git merge-file runs only on files the Kernel wrote, in a temporary directory the Kernel made: no global config, no
+repository, no hooks.
 """
 
 from __future__ import annotations
@@ -69,7 +72,8 @@ def merge_trees(base: Path, ours: Path, theirs: Path, dest: Path) -> list[str]:
 
 
 def lost_lines(first_base: Path, current: Path, original: Path, candidate: Path) -> dict[str, list[str]]:
-    """Whether the changes other Runs swapped in after this Run started (first_base -> current) are overwritten in candidate.
+    """Whether the changes other Runs swapped in after this Run started (first_base -> current) are overwritten in
+    candidate.
 
     original is the candidate this Run first handed in, to tell which files it changed itself:
     - a file it did not touch must be the same in candidate as in current;

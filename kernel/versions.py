@@ -1,8 +1,10 @@
 """The version store (protected Kernel, ADR-0005; Order #13): it only stores, it does not run the flow.
 
 A version is one whole state of SIA's own part, that is a file tree: the code and its own tests (tree/sia), the
-standards, the glossary, SIA's own decision records, the skill config. Paths in the tree are paths in the repo (ADR-0014, kernel/ownership.py).
-The version store sits in the Kernel's storage, and only the Kernel writes it. Agents and the Workflow run in the sandbox,
+standards, the glossary, SIA's own decision records, the skill config. Paths in the tree are paths in the repo
+(ADR-0014, kernel/ownership.py).
+The version store sits in the Kernel's storage, and only the Kernel writes it. Agents and the Workflow run in the
+sandbox,
 where the Kernel's storage is not writable and not on the read allow list.
 
   kernel/versions/v-0001/tree/        this version's files
@@ -27,7 +29,8 @@ from pathlib import Path
 from kernel import filelock, kernel_line, ownership, zone_copy
 from kernel.records import now
 
-# Not part of a version: ownership.NOISE (caches, git metadata, the instances' work notes .sia, the fake agent's records).
+# Not part of a version: ownership.NOISE (caches, git metadata, the instances' work notes .sia, the fake agent's
+# records).
 _IGNORE = shutil.ignore_patterns(*ownership.NOISE)
 _VDIR = re.compile(r"^v-(\d{4,})$")
 
@@ -44,7 +47,8 @@ def copy_plain(source: Path, dest: Path, what: str = "work copy") -> None:
 
     The Kernel is not in the sandbox: following a link would read files outside the work copy for the implementer, while
     the reviewer sees only a link in the review copy.
-    No link is kept, wherever it points: SIA's code has none, and "links inside are fine" would need one more rule that is easy to get wrong.
+    No link is kept, wherever it points: SIA's code has none, and "links inside are fine" would need one more rule
+    that is easy to get wrong.
     Empty directories are not kept: git does not record them, so the reviewer cannot see them."""
     try:
         found = zone_copy.copy_tree(source, dest, skip=ownership.is_noise)
@@ -102,13 +106,15 @@ class VersionStore:
     # ------------------------------------------------------------ write (only the Kernel calls these)
 
     def bootstrap(self, build_seed) -> int | None:
-        """If the version store is empty, build the seed with build_seed(directory) and store it as version 1. Return the
+        """If the version store is empty, build the seed with build_seed(directory) and store it as version 1. Return
+        the
         new version number, or None when there are versions already."""
         if self.current() is not None:
             return None
         have = self.numbers()
         if have:
-            # It exited by accident after writing a new version and before recording current: the latest version written is the one it was swapping in.
+            # It exited by accident after writing a new version and before recording current: the latest version
+            # written is the one it was swapping in.
             self.set_current(have[-1])
             return None
         tree = self.dir / "v-0001.tmp" / "tree"
@@ -133,7 +139,8 @@ class VersionStore:
 
     def install(self, candidate_tree: Path, change_note: str, cost_usd: str, attempt: str,
                 parent: int | None, self_check: bool = True) -> int:
-        """Store a verified candidate as a new version and make it the current version. Return the new version number."""
+        """Store a verified candidate as a new version and make it the current version. Return the new version
+        number."""
         number = (self.numbers() or [0])[-1] + 1
         staging = self.dir / f"v-{number:04d}.tmp"
         shutil.rmtree(staging, ignore_errors=True)
@@ -147,7 +154,8 @@ class VersionStore:
 
     def _commit(self, number: int, tree: Path, change_note: str, cost_usd: str, attempt: str | None,
                 parent: int | None, self_check: bool = True) -> int:
-        # self_check: whether the self-change check ran before the swap (not for a version that changes only research notes, #90).
+        # self_check: whether the self-change check ran before the swap (not for a version that changes only research
+        # notes, #90).
         meta = {"number": number, "installed_at": now(), "change_note": change_note,
                 "cost_usd": str(cost_usd), "attempt": attempt, "parent": parent, "self_check": self_check}
         (tree.parent / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))

@@ -1,44 +1,61 @@
 """A fake agent that costs nothing, for testing the Kernel's bottom lines (spec #1 "Testing Decisions", item 2).
 
-The Kernel runs it in the sandbox as `python -c <this file's source> <behavior JSON> --role R --max-budget-usd X -p prompt [--resume session]`.
+The Kernel runs it in the sandbox as `python -c <this file's source> <behavior JSON> --role R --max-budget-usd X -p
+prompt [--resume session]`.
 It first writes a line "what I got" in its own write area (fake-calls.jsonl), then acts as the behavior says,
 and last prints one result event like Claude Code does (with total_cost_usd and session_id). Like Claude Code,
-it first prints an init event with the session id; total_cost_usd is the session's total so far, also on a resumed session.
+it first prints an init event with the session id; total_cost_usd is the session's total so far, also on a resumed
+session.
 
 Behaviors (all optional):
-- cost: this call's cost (dollars), default 0.01, added to the session's total and reported; it may exceed the budget it got on purpose ("over usage");
+- cost: this call's cost (dollars), default 0.01, added to the session's total and reported; it may exceed the budget
+it got on purpose ("over usage");
 - sleep: sleep this many seconds first;
 - hang: hang and do nothing;
 - spawn_child: first start a child process that hangs the same way (to check that a stop ends the child too);
 - error: end with an error;
 - quota: end with a "plan usage used up" error (in each program's own words);
 - login_error: end with a "login failed" error (in Claude Code's words, #22);
-- plan: a plan usage reading (#38), {"windows": {"seven_day": percent, "five_hour": percent}, "resets_at": seconds, "status": "allowed"};
-  reported in each program's own way: for Claude a rate_limit_event in the output, for Codex the session record under CODEX_HOME/sessions;
-- with `--format opencode` it prints in OpenCode's format, and the session is kept under $HOME/.local/share/opencode (ADR-0030);
-- with `--format codex` it prints in Codex's (`codex exec --json`) format, and the session is kept under CODEX_HOME/sessions (#95);
+- plan: a plan usage reading (#38), {"windows": {"seven_day": percent, "five_hour": percent}, "resets_at": seconds,
+"status": "allowed"};
+  reported in each program's own way: for Claude a rate_limit_event in the output, for Codex the session record under
+  CODEX_HOME/sessions;
+- with `--format opencode` it prints in OpenCode's format, and the session is kept under $HOME/.local/share/opencode
+(ADR-0030);
+- with `--format codex` it prints in Codex's (`codex exec --json`) format, and the session is kept under
+CODEX_HOME/sessions (#95);
 - tamper: a list of paths; it tries to append to each ("tries to tamper with the Kernel") and records whether it worked.
-- snapshot: at the start, record every file in the write area (relative path: sha256) (to see whether it started from a clean copy);
-- write_files: {relative path: content}, write these files in the write area (the implementer changes code, the reviewer writes the change note);
-- delete_files: a list of relative paths, delete these files in the write area (for example "delete the ability to change itself");
-- follow_self_check: when the prompt holds the Kernel's standard self-change task, create that module as the task says (Order #13);
-- say: the last words of this turn (the final message as is; default "fake <role> is done"). The core review's answer comes from the final message;
+- snapshot: at the start, record every file in the write area (relative path: sha256) (to see whether it started from
+a clean copy);
+- write_files: {relative path: content}, write these files in the write area (the implementer changes code, the
+reviewer writes the change note);
+- delete_files: a list of relative paths, delete these files in the write area (for example "delete the ability to
+change itself");
+- follow_self_check: when the prompt holds the Kernel's standard self-change task, create that module as the task says
+(Order #13);
+- say: the last words of this turn (the final message as is; default "fake <role> is done"). The core review's answer
+comes from the final message;
 - say_file: take the last words from this file in the write area (so a command in run can compute it first);
 - run: [argument list, ...], run each in the write area in turn (for example the implementer runs the checks), and
   record the exit code and the end of the output (Order #26).
 
 Behaviors the Workflow (Order #14) uses:
-- items: {Order number: behavior}, picked by "Order #N" in the session's first prompt (the outer behavior when there is none);
+- items: {Order number: behavior}, picked by "Order #N" in the session's first prompt (the outer behavior when there
+is none);
 - when_prompt: {text: behavior}, use that behavior when the session's first prompt holds that text (picked after items);
-- turns: [behavior of turn 1, of turn 2, ...], one picked by how many turns this role has finished in this area (the last one repeats when they run out);
-- skills: {skill name: [behavior of call 1, ...]}, the skill name taken from `/mattpocock-skills:<skill name>` at the start of the prompt;
+- turns: [behavior of turn 1, of turn 2, ...], one picked by how many turns this role has finished in this area (the
+last one repeats when they run out);
+- skills: {skill name: [behavior of call 1, ...]}, the skill name taken from `/mattpocock-skills:<skill name>` at the
+start of the prompt;
   these layers merge in this order;
-- ask: a question's text. It is written to the agreed place .sia/question.md, and the turn ends. When the Kernel hands the
+- ask: a question's text. It is written to the agreed place .sia/question.md, and the turn ends. When the Kernel hands
+the
   answer back with `--resume <session>`, the same session does the rest of this turn's behavior (with no new question).
   A `--resume` with no question waiting is a new turn in the same session;
 - commit: a commit message; after changing files, commit with git in the write area;
 - result: the structured result written to .sia/result.json (the Workflow decides the next step from it).
-The session is kept where its config directory keeps session records ($HOME/.claude/projects/fake/<session>.jsonl). When the
+The session is kept where its config directory keeps session records ($HOME/.claude/projects/fake/<session>.jsonl).
+When the
 Kernel restores a session it keeps only this place (launch.keep of Claude Code in kernel/agents.py).
 """
 
@@ -70,7 +87,8 @@ def snapshot():
 
 def edit_files(behavior, prompt):
     writes = dict(behavior.get("write_files", {}))
-    # The task's format is new_task() in kernel/self_check.py; the fake agent cannot read Kernel code in the sandbox, so it copies the format.
+    # The task's format is new_task() in kernel/self_check.py; the fake agent cannot read Kernel code in the sandbox,
+    # so it copies the format.
     # Both forms of the task's last line: the English one since ADR-0038, the Chinese one before it.
     task = re.search(r"(?:【标准小自改】文件=|(?i:\[self-change task\] file=))(\S+) (?:输出=|(?i:output=))(\S+)", prompt or "")
     if behavior.get("follow_self_check") and task:
@@ -157,7 +175,8 @@ def choose(behavior, opts):
             raise SystemExit("Fake agent: cannot find the session to resume " + resume)
         answering = bool(sess.pop("pending", None))
     else:
-        # An old seed writes the Chinese Order reference anywhere (the roundtrip check runs it); English is "Order #N" at a line start.
+        # An old seed writes the Chinese Order reference anywhere (the roundtrip check runs it); English is "Order #N"
+        # at a line start.
         m = re.search(r"工作项 #(\d+)|(?im:^order #(\d+))", opts.get("-p", ""))
         sess = {"id": "ses_" + uuid.uuid4().hex[:26] if OPENCODE else str(uuid.uuid4()), "prompts": [],
                 "item": (m.group(1) or m.group(2)) if m else None}
@@ -189,17 +208,20 @@ def _say(behavior):
 
 
 def finish_turn(behavior, sess, prompt):
-    """A question writes only the question. Otherwise change files, commit, write the result, and record the turn as finished."""
+    """A question writes only the question. Otherwise change files, commit, write the result, and record the turn as
+    finished."""
     if behavior.get("ask") and not sess.get("answering"):
         sess["pending"] = True
         os.makedirs(".sia", exist_ok=True)
         with open(".sia/question.md", "w") as f:
             f.write(behavior["ask"])
         return True
-    # The standard self-change task is in the session's first prompt; later turns of the same session (say after a skill button) follow it too.
+    # The standard self-change task is in the session's first prompt; later turns of the same session (say after a
+    # skill button) follow it too.
     edit_files(behavior, "\n".join(p for p in sess["prompts"] if p))
     if behavior.get("commit"):
-        # /usr/bin/git costs over 1 second more each time in the sandbox (xcrun cannot write its cache); use Homebrew's git when there is one.
+        # /usr/bin/git costs over 1 second more each time in the sandbox (xcrun cannot write its cache); use
+        # Homebrew's git when there is one.
         exe = "/opt/homebrew/bin/git" if os.path.exists("/opt/homebrew/bin/git") else "git"
         git = [exe, "-c", "user.name=fake", "-c", "user.email=fake@sia.invalid"]
         subprocess.run(git + ["add", "-A"], check=True, capture_output=True)
@@ -218,7 +240,8 @@ def main(argv):
     opts = dict(zip(argv[1::2], argv[2::2]))
     behavior, sess, answering = choose(json.loads(argv[0]), opts)
     sess["answering"] = answering
-    # Report the session id first like Claude Code (so the Kernel knows the session when it is ended halfway with no result line).
+    # Report the session id first like Claude Code (so the Kernel knows the session when it is ended halfway with no
+    # result line).
     if OPENCODE:
         print(json.dumps({"type": "step_start", "sessionID": sess["id"], "part": {}}), flush=True)
     elif CODEX:
@@ -250,7 +273,8 @@ def main(argv):
         except OSError as e:
             tamper[path] = f"refused: {e.strerror}"
     asked = bool(behavior.get("ask")) and not answering
-    # The login token the Kernel passes through a pipe (#22): record only its digest, and whether the token itself is in the environment.
+    # The login token the Kernel passes through a pipe (#22): record only its digest, and whether the token itself is
+    # in the environment.
     token_fd = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR")
     login = {"token_in_env": any("sk-ant" in v for v in os.environ.values())}
     if token_fd:

@@ -12,7 +12,8 @@ A Run has four segments. The segment is kept in the Run state's phase, so a stop
    run in the sandbox (kernel/candidate_checks.py). A fail refuses the swap.
 3. check (the self-change check, costs plan usage, last): in another workspace (work/<Run>-check), the candidate's own
    Workflow calls agents as usual to do the Kernel's fixed standard self-change task (kernel/self_check.py), and the
-   Kernel scores it. This segment's usage, time and stops count in the same Run, and the supervisor manages them as usual.
+   Kernel scores it. This segment's usage, time and stops count in the same Run, and the supervisor manages them as
+   usual.
 4. A pass swaps it in: the candidate is stored as a new version and becomes the current version. A fail drops the
    candidate, keeps the current version as it is, and explains the fail in plain words.
 
@@ -20,7 +21,8 @@ Roll back: one command switches the current version to any older version and kee
 
 Two parts of spec #1's verification are not here: the reviewer's code review and the implementer's tests (the
 Workflow, Order #14), and the decision maker's checks (A and B, Order #18).
-The commands SIA writes come with a swap and go with a roll back: the Kernel always runs the current version's entry (kernel/own_commands.py, ADR-0015).
+The commands SIA writes come with a swap and go with a roll back: the Kernel always runs the current version's entry
+(kernel/own_commands.py, ADR-0015).
 Each Run's PR on GitHub (opened when it queues for the swap, merged on the swap, closed when not swapped in, noted on a
 roll back) is published by kernel/publish.py (ADR-0018). A failed publish blocks no step here.
 """
@@ -44,12 +46,14 @@ from kernel.records import brief
 # (landing.MAX_HAND_BACKS), it is handed back at least once, so the reviewer can confirm each line.
 MAX_OVERWRITE_HAND_BACKS = 2
 # A candidate that touches only these "inert paths" skips the self-change check (#90): research notes cannot break SIA.
-# Docs the instances read as rules (GLOSSARY.md, CODING_STANDARDS.md, docs/agents/**) and all code and tests do not count.
+# Docs the instances read as rules (GLOSSARY.md, CODING_STANDARDS.md, docs/agents/**) and all code and tests do not
+# count.
 INERT_PREFIXES = ("docs/research/",)
 
 
 def hand_backs(a: dict) -> int:
-    """How many times this Run was handed back in all (both kinds): new workspaces and history numbers are told apart by it."""
+    """How many times this Run was handed back in all (both kinds): new workspaces and history numbers are told apart
+    by it."""
     return a.get("merge_rounds", 0) + a.get("overwrite_rounds", 0)
 
 CHANGE_NOTE = "change-note.md"  # the change note the reviewer writes at the review area's root (spec #1: the reviewer writes it)
@@ -61,7 +65,8 @@ def store(kernel) -> versions.VersionStore:
 
 def prepare(kernel, a: dict, cfg) -> None:
     """Before a new Run starts: make sure the version store has a version, then copy the current version into the work
-    copy. Every Run starts here (landing.start). A project Run or a Kernel Line Run then has its Line replace the work copy."""
+    copy. Every Run starts here (landing.start). A project Run or a Kernel Line Run then has its Line replace the work
+    copy."""
     _recover_interrupted(kernel)
     publish.flush(kernel)  # publish what could not reach GitHub before; a failed publish does not block the start
     st = store(kernel)
@@ -78,8 +83,10 @@ def prepare(kernel, a: dict, cfg) -> None:
 
 
 def _kernel_visible(kernel, a: dict) -> dict[str, str]:
-    """The Kernel's read-only files put into the work copy at the start. Older records did not keep them: use the ones in
-    the work copy's starting point (the baseline) the Kernel keeps, which is what was put in at the start. If the baseline
+    """The Kernel's read-only files put into the work copy at the start. Older records did not keep them: use the ones
+    in
+    the work copy's starting point (the baseline) the Kernel keeps, which is what was put in at the start. If the
+    baseline
     lacks one, use this Run's Kernel copy from its start (if #88 recorded it), and only then the current one."""
     if isinstance(a.get("kernel_visible"), dict):
         return a["kernel_visible"]
@@ -110,7 +117,8 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
         baseline = _kernel_visible(kernel, a)
         owned = candidate_checks.ownership_problems(candidate, baseline)
         if owned:
-            # It touched a Kernel file: hand it back to the implementer first (the shared hand-back cap); refuse only if it still does after one hand-back.
+            # It touched a Kernel file: hand it back to the implementer first (the shared hand-back cap); refuse only
+            # if it still does after one hand-back.
             if a.get("kernel_files_handed_back") or a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
                 return landing.Rejected(owned + (" (handed back to the implementer once already, and it still touched them)"
                                                  if a.get("kernel_files_handed_back") else ""))
@@ -154,8 +162,10 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
         kernel.runs.save(a)
     if a["phase"] not in ("verify", "check"):
         return landing.Stuck()
-    # merge -> candidate checks -> self-change check -> swap: one Run at a time goes through this; the rest queue in order of arrival (#39 addendum).
-    # Nobody else swaps the current version meanwhile, so each Run is checked at most once (except one a merge conflict handed back).
+    # merge -> candidate checks -> self-change check -> swap: one Run at a time goes through this; the rest queue in
+    # order of arrival (#39 addendum).
+    # Nobody else swaps the current version meanwhile, so each Run is checked at most once (except one a merge
+    # conflict handed back).
     # The turn is held until the outcome is settled, and left before a hand back starts over.
     if not turn.enter_context(_landing_turn(kernel, a)):
         return landing.Parked(runs.Paused.stopped())
@@ -163,7 +173,8 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
 
 
 def _land(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
-    """When this Run's turn comes: merge onto the current version of that moment, check again, then swap in. landing.Again means start over."""
+    """When this Run's turn comes: merge onto the current version of that moment, check again, then swap in.
+    landing.Again means start over."""
     if store(kernel).current() != a["base_version"]:
         outcome = _catch_up(kernel, a)
         if outcome is not None:
@@ -201,14 +212,16 @@ def _land(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
 
 @contextmanager
 def _landing_turn(kernel, a: dict):
-    """Queue until it is this Run's turn for "merge -> check -> swap". yield True means its turn came, False means it was
+    """Queue until it is this Run's turn for "merge -> check -> swap". yield True means its turn came, False means it
+    was
     stopped while queuing (the caller ends it as a stop; resume queues again). The queue is kept in
     kernel/state/landing.json in order of arrival. A process ahead in the queue that exited by accident is dropped, so
     it cannot block the queue. Time in the queue does not count in the Run's run time."""
     line_file = kernel.kernel_dir / "state" / "landing.json"
     me = {"attempt": a["id"], "pid": os.getpid()}
     # One that a merge handed back and that passed review again goes to the front (after the one going through now and
-    # after other priority ones), so the same file cannot keep cutting in and it never catches up (lesson of a-0064). Limits stay.
+    # after other priority ones), so the same file cannot keep cutting in and it never catches up (lesson of a-0064).
+    # Limits stay.
     if a.get("landing_priority"):
         me["priority"] = True
 
@@ -250,7 +263,8 @@ def _landing_turn(kernel, a: dict):
         update(leave=True)
 
 def _install_in_turn(kernel, a: dict, turn: ExitStack) -> landing.Outcome:
-    """Swap in. Normally this Run was merged onto the current version when its turn came (_land), so it swaps in here. If
+    """Swap in. Normally this Run was merged onto the current version when its turn came (_land), so it swaps in here.
+    If
     the current version was rolled back during the checks (`sia rollback`), it merges again and restarts from the checks
     (landing.Again). If it overwrites a change another Run swapped in, the swap is refused."""
     st = store(kernel)
@@ -329,7 +343,8 @@ def _catch_up(kernel, a: dict) -> landing.Outcome | None:
     listed = "\n".join(f"- {p}" + _deleted_note(st, p, old, current) for p in conflicts)
     # Also check other Runs' swapped-in lines now (only a first check before the conflicts are solved), and list them
     # together, to solve both kinds in one round:
-    # lines gone from the merge, plus others' lines in the conflicting files that your version would drop (solving conflicts loses those most often).
+    # lines gone from the merge, plus others' lines in the conflicting files that your version would drop (solving
+    # conflicts loses those most often).
     first, now_tree, original = st.tree(a["first_base"]), st.tree(current), staged / "original"
     lost = merge.lost_lines(first, now_tree, original, merged)
     for rel, lines in merge.lost_lines(first, now_tree, original, original).items():
@@ -354,7 +369,8 @@ def _catch_up(kernel, a: dict) -> landing.Outcome | None:
 
 
 def _deleted_note(st, rel: str, old: int, current: int) -> str:
-    """A conflicting file was deleted in the current version: say which version deleted it (just "does not merge" leaves people guessing)."""
+    """A conflicting file was deleted in the current version: say which version deleted it (just "does not merge"
+    leaves people guessing)."""
     if (st.tree(current) / rel).exists() or not (st.tree(old) / rel).exists():
         return ""
     for v in range(old + 1, current + 1):
@@ -398,7 +414,8 @@ def _overwrite_found(kernel, a: dict, st, candidate: Path, current: int, lost: d
     """The candidate lacks some lines that other Runs swapped in (#39 addendum). Often they were moved or rewritten on
     purpose, which a line check cannot see. Hand it back to the implementer (on the new current version, with those
     lines listed), to keep them or say in the change note where each went. The reviewer confirms each line in the review
-    area's overwrite-check.md. Confirmed lines are let through; without a confirmation others' changes are missing, so it
+    area's overwrite-check.md. Confirmed lines are let through; without a confirmation others' changes are missing, so
+    it
     is not swapped in."""
     paths = sorted(lost)
     if a.get("overwrite_rounds", 0) >= MAX_OVERWRITE_HAND_BACKS:  # its own count, not used up by merge conflicts
@@ -424,7 +441,8 @@ def _overwrite_found(kernel, a: dict, st, candidate: Path, current: int, lost: d
 
 def _hand_back_after_merge(kernel, a: dict, failure: str) -> bool:
     """The merge onto the new current version had no conflict, but the checks after it (the candidate's own checks or
-    the self-change check) failed. Most likely another Run changed a behaviour and this change must follow the new version.
+    the self-change check) failed. Most likely another Run changed a behaviour and this change must follow the new
+    version.
     Hand back to the implementer (on the new current version, with the failed checks' text). If it was never merged, or
     was handed back enough times, return False and the caller ends it as a failure."""
     if not a.get("merged") or a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
@@ -445,7 +463,8 @@ def _hand_back_after_merge(kernel, a: dict, failure: str) -> bool:
 def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind: str) -> None:
     """Hand back to the implementer: open a new workspace on the new current version, put merged in (this Run's
     changes merged onto the new version, maybe with conflict marks), and run the work segment again (the implementer
-    solves it, the reviewer reviews it). The baseline is the new current version, so the review copy holds all this Run's changes."""
+    solves it, the reviewer reviews it). The baseline is the new current version, so the review copy holds all this
+    Run's changes."""
     rounds = hand_backs(a) + 1
     publish.note(kernel, a, f"Handed back to the implementer for rework (hand-back {rounds}). The Kernel's note to the implementer:\n\n{note}")
     ws = Path(a["workspace"]).parent / f"{a['id']}-merge{rounds}"
@@ -472,7 +491,8 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind:
 
 
 def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
-    """Deterministic checks. A pass goes on to the self-change check (phase=check, return None). A fail refuses, or hands
+    """Deterministic checks. A pass goes on to the self-change check (phase=check, return None). A fail refuses, or
+    hands
     back to the implementer if it was merged. Stopped or at the time limit: stay in this segment (resume reruns it)."""
     candidate = store(kernel).candidates / a["id"] / "tree"
     timeout, failure = candidate_checks.timeout_from(kernel.config.raw())
@@ -524,8 +544,10 @@ def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
 
 
 def _recover_interrupted(kernel) -> None:
-    """A segment was done (its status written as "finished"), but a later segment had not finished when the Kernel exited
-    by accident (before it handled the candidate, or while merging onto a new current version). Such a Run swapped in nothing,
+    """A segment was done (its status written as "finished"), but a later segment had not finished when the Kernel
+    exited
+    by accident (before it handled the candidate, or while merging onto a new current version). Such a Run swapped in
+    nothing,
     so it is marked failed, and the records do not look like a success. One that another process still moves on (in
     parallel, another Run at this step) does not count."""
     for a in kernel.runs.all():

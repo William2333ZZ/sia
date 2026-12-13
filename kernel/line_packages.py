@@ -20,7 +20,8 @@ from kernel.records import now
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
 
-# ====================================================================== Line packages (ADR-0030): install a Line written elsewhere
+# ====================================================================== Line packages (ADR-0030): install a Line
+# written elsewhere
 #
 # Stored under <Kernel storage>/lines/<name>/<number>/: line/ is the copy taken, meta.json records the fingerprint and
 # the time; current says which copy is in use. The Kernel only copies it and puts it in the workspace. It never reads
@@ -144,7 +145,8 @@ def line_restore(k, name: str, n: int | None) -> None:
 
 
 def put_line(k, a: dict, ws: Path) -> None:
-    """Put the copy of the Line fixed at this Run's start into the workspace ws's line/. A Run on no Line does nothing."""
+    """Put the copy of the Line fixed at this Run's start into the workspace ws's line/. A Run on no Line does
+    nothing."""
     if "line" not in a:
         return
     shutil.rmtree(ws / "line", ignore_errors=True)

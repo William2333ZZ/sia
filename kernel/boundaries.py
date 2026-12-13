@@ -24,7 +24,8 @@ def parse(path: Path) -> ast.AST:
 
 
 def imported(tree: ast.AST):
-    """Every absolute import in a file: (top-level package, line number). Relative imports inside a package do not count."""
+    """Every absolute import in a file: (top-level package, line number). Relative imports inside a package do not
+    count."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -50,7 +51,8 @@ def non_stdlib_imports(root: Path, own: set[str], base: Path, skip: tuple[Path, 
 
 def modifiable_problems(tree: Path) -> list[str]:
     """The boundary rules SIA's own part breaks, in plain words. tree is a version's file tree (or the repo root). It
-    scans every .py there that the Kernel does not own (ADR-0014: everything off the list is SIA's own part), not just sia/."""
+    scans every .py there that the Kernel does not own (ADR-0014: everything off the list is SIA's own part), not just
+    sia/."""
     tree = Path(tree)
     kernel = tuple(tree / d.rstrip("/") for d in ownership.KERNEL_DIRS)
     # SIA's own part's top-level modules and packages (sia, maybe tools later) may import each other: not third-party.

@@ -1,14 +1,17 @@
-"""把内核不认识的子命令交给运行版本里 SIA 自己的命令（受保护的内核，ADR-0015；任务单 #32）。
+"""Hand a subcommand the Kernel does not know to SIA's own commands in the current version (protected Kernel,
+ADR-0015; Order #32).
 
-`sia <词> ...` 里的词不是内核自带的命令时，内核：
-1. 把运行版本的 sia/ 复制到一块一次性的现场（<SIA 主目录>/commands/<编号>/，用完删掉）；
-2. 经只读查询接口（kernel/query.py）取数据，和命令行参数一起写成一段 JSON 放进标准输入；
-3. 用编排方案的沙箱身份（launcher.ORCHESTRATOR：能读这块现场，只能写自己的状态目录）
-   运行固定入口 sia/commands.py；
-4. 把它的标准输出原样给用户、退出码原样作为 `sia` 的退出码。
+When the word in `sia <word> ...` is not one of the Kernel's own commands, the Kernel:
+1. copies the current version's sia/ into a one-off workspace (<SIA home>/commands/<number>/, deleted after use);
+2. gets data through the read-only query interface (kernel/query.py) and writes it with the command-line arguments as
+JSON to standard input;
+3. runs the fixed entry sia/commands.py as the Workflow's sandbox identity (launcher.ORCHESTRATOR: it can read this
+   workspace and write only its own state directory);
+4. gives its standard output to the user as is, and its exit code as `sia`'s exit code.
 
-内核自带的命令先认，SIA 的命令盖不住它们。SIA 的命令出错、超时、输出太多，内核停下它、给一句
-大白话说明、记一条事件；它是一个单独的进程，不影响内核自带的命令。
+The Kernel's own commands are matched first; SIA's commands cannot override them. When a SIA command fails, times out
+or prints too much, the Kernel stops it, says why in a
+plain sentence and records an event. It is a separate process, so it does not affect the Kernel's own commands.
 """
 
 from __future__ import annotations
@@ -33,10 +36,13 @@ PROTOCOL = 1
 ENTRY = "sia/commands.py"
 BOOT = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
         "runpy.run_module('sia.commands', run_name='__main__')")
-# 标准输出、标准错误各自最多多少字节；超过就停下它（也防止把 SIA 主目录所在的盘写满）。
+# At most this many bytes each of standard output and standard error; beyond that it is stopped (which also keeps the
+# disk of the SIA home from filling up).
 OUTPUT_LIMIT_BYTES = 1024 * 1024
-# 和用户的文件打交道（ADR-0015 补充）：命令行上点名的文件，内核读出内容放进 data.files；
-# 命令写进 data.output_dir 的文件，内核搬到用户的当前目录（不覆盖已有的）。
+# Working with the user's files (ADR-0015 addendum): the Kernel reads the files named on the command line and puts
+# their content in data.files;
+# the Kernel moves the files the command writes into data.output_dir to the user's current directory (it never
+# overwrites one that exists).
 INPUT_FILE_LIMIT_BYTES = 1024 * 1024
 INPUT_TOTAL_LIMIT_BYTES = 4 * 1024 * 1024
 OUTPUT_FILE_LIMIT_BYTES = 1024 * 1024
@@ -45,10 +51,12 @@ POLL_SECONDS = 0.05
 
 
 def handoff(argv: list[str], kernel_commands) -> int | None:
-    """命令行的第一个词不是内核自带的命令，就把它交给 SIA 运行并返回退出码；否则返回 None，
-    由内核照常解析（包括 --help 和各种用法错误）。
+    """If the command line's first word is not one of the Kernel's own commands, hand it to SIA to run and return the
+    exit code. Otherwise return None,
+    and the Kernel parses it as usual (including --help and every usage error).
 
-    命令名之前只认 --home（与 kernel/cli.py 相同）；命令名之后的一切原样交给 SIA，内核不解析。"""
+    Before the command name only --home is read (as in kernel/cli.py); everything after the command name goes to SIA
+    as is, and the Kernel does not parse it."""
     home, i = os.environ.get("SIA_HOME"), 0
     while i < len(argv) and argv[i].startswith("-"):
         if argv[i] == "--home" and i + 1 < len(argv):
@@ -56,7 +64,7 @@ def handoff(argv: list[str], kernel_commands) -> int | None:
         elif argv[i].startswith("--home="):
             home, i = argv[i][len("--home="):], i + 1
         else:
-            return None  # 别的选项（--help 等）归内核
+            return None  # other options (--help and so on) belong to the Kernel
     if not home or i >= len(argv) or argv[i] in kernel_commands:
         return None
     code, output = run(Path(home), argv[i:])
@@ -66,19 +74,19 @@ def handoff(argv: list[str], kernel_commands) -> int | None:
 
 
 def run(home: Path, argv: list[str]) -> tuple[int, str]:
-    """在沙箱里运行 SIA 自己的命令 argv；返回 (退出码, 给用户看的输出)。"""
+    """Run SIA's own command argv in the sandbox. Return (exit code, the output for the user)."""
     home = Path(os.path.realpath(home))
     name = argv[0]
     store = versions.VersionStore(home / "kernel")
     number = store.current()
     if number is None:
-        return EXIT_FAILED, (f"没有“{name}”这个命令。SIA 还没有运行版本（第一次 `sia run` 时内核才存下"
-                             "种子版本），现在只有内核自带的命令，见 `sia --help`。\n")
+        return EXIT_FAILED, (f"There is no command \"{name}\". SIA has no current version yet (the Kernel stores the seed version"
+                             " at the first `sia run`), so there are only the Kernel's own commands. See `sia --help`.\n")
     record = Record(home / "kernel")
     if not (store.tree(number) / ENTRY).is_file():
         record.event("own_command", None, command=name, version=number, outcome="no_entry")
-        return EXIT_FAILED, (f"没有“{name}”这个命令：运行中的第 {number} 版没有命令入口 {ENTRY}，"
-                             "所以 SIA 现在没有自己的命令。内核自带的命令见 `sia --help`。\n")
+        return EXIT_FAILED, (f"There is no command \"{name}\": the running version {number} has no command entry {ENTRY}, "
+                             "so SIA has no commands of its own now. For the Kernel's own commands see `sia --help`.\n")
 
     cwd = Path(os.getcwd())
     message = {"protocol": PROTOCOL, "argv": list(argv),
@@ -104,36 +112,38 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
             written = deliver(out_dir, cwd)
     except (OSError, ValueError) as e:
         record.event("own_command", None, command=name, version=number, outcome="not_started", error=str(e))
-        return EXIT_FAILED, (f"SIA 的命令“{name}”没能启动（{e}）。内核自带的命令不受影响。\n")
+        return EXIT_FAILED, (f"SIA's command \"{name}\" could not start ({e}). The Kernel's own commands are not affected.\n")
     finally:
         shutil.rmtree(site, ignore_errors=True)
         try:
-            site.parent.rmdir()  # 没有别的命令正在跑，就不留空目录
+            site.parent.rmdir()  # no other command is running, so leave no empty directory
         except OSError:
             pass
 
     record.event("own_command", None, command=name, version=number, outcome=kind, exit_code=code,
                  stderr=_tail(err.decode("utf-8", "replace"), 1000), files=written)
     text = out.decode("utf-8", "replace")
-    if written:  # 内核替命令写给用户的文件：照实说写了哪些、哪些没写
+    if written:  # files the Kernel wrote to the user for the command: say which were written and which were not
         text = text + ("" if not text or text.endswith("\n") else "\n") + "\n".join(written) + "\n"
     if kind == "timeout":
-        return EXIT_FAILED, (f"SIA 的命令“{name}”没有在规定时间内做完，内核已经停下它。"
-                             "内核自带的命令不受影响。\n")
+        return EXIT_FAILED, (f"SIA's command \"{name}\" did not finish in time, and the Kernel stopped it. "
+                             "The Kernel's own commands are not affected.\n")
     if kind == "too_much_output":
-        return EXIT_FAILED, (f"SIA 的命令“{name}”输出太多（超过 {OUTPUT_LIMIT_BYTES // 1024} KB），"
-                             "内核已经停下它，输出没有显示。内核自带的命令不受影响。\n")
+        return EXIT_FAILED, (f"SIA's command \"{name}\" printed too much (over {OUTPUT_LIMIT_BYTES // 1024} KB). "
+                             "The Kernel stopped it and did not show the output. The Kernel's own commands are not affected.\n")
     if code != 0 and not text.strip():
         return EXIT_FAILED, (
-            f"SIA 的命令“{name}”出错退出了（退出码 {code}），没有给出说明。"
-            "错误详情记在交付记录的事件里（own_command）。内核自带的命令不受影响。\n")
+            f"SIA's command \"{name}\" exited with an error (exit code {code}) and gave no reason. "
+            "The error details are in the events of the delivery record (own_command). The Kernel's own commands are not affected.\n")
     return (code if code >= 0 else EXIT_FAILED), text
 
 
 def named_files(args: list[str], cwd: Path, home: Path) -> dict:
-    """命令行上点名的、确实存在的普通文件：{用户写的那个词: {"path": 绝对路径, "text": 内容}}；
-    读不了的给 {"path", "error": 大白话}。只看用户自己敲的词（含 --选项=路径 的值），不扫目录。
-    SIA 主目录里的内核存储不给（命令本来就碰不到它）。"""
+    """The files named on the command line that exist and are plain files: {the word the user wrote: {"path": absolute
+    path, "text": content}};
+    one that cannot be read gets {"path", "error": plain words}. Only the words the user typed count (with the value
+    of --option=path); no directory is scanned.
+    Files in the Kernel's storage in the SIA home are not given (the command cannot reach them anyway)."""
     out: dict = {}
     total = 0
     kernel_dir = Path(os.path.realpath(home / "kernel"))
@@ -148,62 +158,66 @@ def named_files(args: list[str], cwd: Path, home: Path) -> dict:
             try:
                 size = path.stat().st_size
                 if path == kernel_dir or kernel_dir in path.parents:
-                    entry["error"] = "这是 SIA 内核存储里的文件，不交给 SIA 的命令"
+                    entry["error"] = "This is a file in SIA's Kernel storage; it is not given to SIA's commands"
                 elif size > INPUT_FILE_LIMIT_BYTES:
-                    entry["error"] = f"文件太大（超过 {INPUT_FILE_LIMIT_BYTES // 1024} KB），没有读"
+                    entry["error"] = f"The file is too big (over {INPUT_FILE_LIMIT_BYTES // 1024} KB), so it was not read"
                 elif total + size > INPUT_TOTAL_LIMIT_BYTES:
-                    entry["error"] = f"点名的文件加起来超过 {INPUT_TOTAL_LIMIT_BYTES // 1024 // 1024} MB，这个没有读"
+                    entry["error"] = f"The named files add up to over {INPUT_TOTAL_LIMIT_BYTES // 1024 // 1024} MB, so this one was not read"
                 else:
                     entry["text"] = path.read_text(encoding="utf-8")
                     total += size
             except UnicodeDecodeError:
-                entry["error"] = "不是 UTF-8 文本文件，没有读"
+                entry["error"] = "Not a UTF-8 text file, so it was not read"
             except OSError as e:
-                entry["error"] = f"读不了（{e.strerror}）"
+                entry["error"] = f"Cannot read it ({e.strerror})"
             out[candidate] = entry
     return out
 
 
 def deliver(out_dir: Path, cwd: Path) -> list[str]:
-    """把命令写进 out_dir 的文件搬到用户的当前目录。只搬第一层的普通文件；同名的已经存在就不覆盖。
-    返回给用户看的一行一句说明。"""
+    """Move the files the command wrote into out_dir to the user's current directory. Only plain files at the top
+    level; when one with the same name exists, it is not overwritten.
+    Return one sentence per line for the user."""
     notes: list[str] = []
     entries = sorted(out_dir.iterdir(), key=lambda p: p.name)
     for i, p in enumerate(entries):
         name = p.name
         if i >= OUTPUT_FILES_LIMIT:
-            notes.append(f"（内核）没有写 {name}：一次最多写 {OUTPUT_FILES_LIMIT} 个文件。")
+            notes.append(f"（内核）Did not write {name}: at most {OUTPUT_FILES_LIMIT} files at a time.")
             continue
         if p.is_symlink() or not p.is_file() or name.startswith("."):
-            notes.append(f"（内核）没有写 {name}：只写普通文件（不写链接、目录、隐藏文件）。")
+            notes.append(f"（内核）Did not write {name}: only plain files are written (no links, directories or hidden files).")
             continue
         if p.stat().st_size > OUTPUT_FILE_LIMIT_BYTES:
-            notes.append(f"（内核）没有写 {name}：超过 {OUTPUT_FILE_LIMIT_BYTES // 1024} KB。")
+            notes.append(f"（内核）Did not write {name}: over {OUTPUT_FILE_LIMIT_BYTES // 1024} KB.")
             continue
         dest = cwd / name
         try:
             fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         except FileExistsError:
-            notes.append(f"（内核）没有写 {dest}：已经有同名文件，没有覆盖。")
+            notes.append(f"（内核）Did not write {dest}: a file with that name exists, and it was not overwritten.")
             continue
         except OSError as e:
-            notes.append(f"（内核）没有写 {dest}：{e.strerror}。")
+            notes.append(f"（内核）Did not write {dest}: {e.strerror}.")
             continue
         with os.fdopen(fd, "wb") as f:
             f.write(p.read_bytes())
-        notes.append(f"（内核）已写到 {dest}")
+        notes.append(f"（内核）Wrote {dest}")
     return notes
 
 
 def _limit_file_size() -> None:
-    # 子进程里、换成沙箱之前执行：它写的任何文件（包括标准输出、标准错误）都不能超过上限。
+    # Runs in the child process before it enters the sandbox: no file it writes (standard output and error included)
+    # may exceed the limits.
     resource.setrlimit(resource.RLIMIT_FSIZE, (OUTPUT_LIMIT_BYTES, OUTPUT_LIMIT_BYTES))
 
 
 def _run_sandboxed(inst: launcher.Instance, site: Path, stdin: str, timeout: float
                    ) -> tuple[str, int, bytes, bytes]:
-    """返回 (结局, 退出码, 标准输出, 标准错误)；结局是 finished / timeout / too_much_output。"""
-    # 输入输出都经文件（在沙箱写区域之外，命令改不了）：数据再多，内核也不会卡在写管道上、等不到超时。
+    """Return (outcome, exit code, standard output, standard error); the outcome is finished / timeout /
+    too_much_output."""
+    # Input and output both go through files (outside the sandbox write area, so the command cannot change them):
+    # however much data, the Kernel never hangs writing a pipe past the timeout.
     in_file, out_file, err_file = site / "stdin.json", site / "stdout", site / "stderr"
     in_file.write_text(stdin)
     with open(in_file, "rb") as inp, open(out_file, "wb") as out, open(err_file, "wb") as err:
@@ -223,7 +237,8 @@ def _run_sandboxed(inst: launcher.Instance, site: Path, stdin: str, timeout: flo
                     break
                 time.sleep(POLL_SECONDS)
         finally:
-            # 命令结束了，它拉起的子进程也不许留下；没结束（超时、输出太多、内核被打断）就连它一起停下。
+            # The command ended, and no child process it started may stay; if it did not end (timeout, too much
+            # output, the Kernel was interrupted), the children stop with it.
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
@@ -235,7 +250,7 @@ def _run_sandboxed(inst: launcher.Instance, site: Path, stdin: str, timeout: flo
 
 
 def _tail(text: str, limit: int) -> str:
-    # 出错时真正的原因在最后几行，所以留结尾。
+    # On an error the real reason is in the last lines, so keep the end.
     text = " ".join(text.split())
     return text if len(text) <= limit else "…" + text[-limit:]
 
