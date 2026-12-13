@@ -911,6 +911,9 @@ def catch_up(k, dm) -> None:
         k.record.event("kernel_line_catch_up_failed", None, error=brief(str(e), 300))
 
 
+GUARD_SAYS = "看护程序的告警（Kernel 试用期）：\n\n"
+
+
 def _guard_alerts(k, dm) -> int:
     """把看护程序的 ALERT.md 里还没转过的那一段转给决定方；返回转到了哪里（全文长度）。没有这个文件是 0。"""
     try:
@@ -922,7 +925,7 @@ def _guard_alerts(k, dm) -> int:
     except (OSError, ValueError):
         seen = 0
     if len(text) > seen:
-        dm.report("看护程序的告警（Kernel 试用期）：\n\n" + text[seen:].strip())
+        dm.report(GUARD_SAYS + text[seen:].strip())
         _alerts_seen(k, len(text))
         k.record.event("guard_alert_reported", None)
     return len(text)
@@ -937,6 +940,8 @@ def _alerts_seen(k, length: int) -> None:
 def alert(k, dm, text: str) -> None:
     """派活进程自己的告警，和看护程序的走同一条通道：照它的写法记进 ALERT.md，并说给决定方一次。
     看护程序写了还没转的先转掉，再记这一条并把“已转”挪过它，所以 catch_up 不会把这一条再说一遍。
+    看护程序是另一个进程、追加时不加锁：记完重读一遍，它插在这一条前面的照常转掉，“已转”只挪到这一条的末尾；
+    重读找不到这一条就不挪，宁可 catch_up 再说一遍也不丢。
     没装看护程序（没有它的目录）就只说给决定方：目录不许凭空建，`sia stop` 凭它在不在认看护装没装。出错不挡派活。"""
     try:
         d = k.kernel_dir / "guard"
@@ -945,7 +950,13 @@ def alert(k, dm, text: str) -> None:
             entry = f"## {now()}\n\n{text}\n\n"
             with open(d / "ALERT.md", "a", encoding="utf-8") as out:
                 out.write(entry)
-            _alerts_seen(k, told + len(entry))
+            rest = (d / "ALERT.md").read_text(encoding="utf-8", errors="replace")[told:]
+            at = rest.find(entry)
+            if rest[:max(at, 0)].strip():
+                dm.report(GUARD_SAYS + rest[:at].strip())
+                k.record.event("guard_alert_reported", None)
+            if at >= 0:
+                _alerts_seen(k, told + at + len(entry))
     except (OSError, ValueError) as e:
         k.record.event("alert_not_written", None, error=brief(str(e), 300))
     dm.report(text)
