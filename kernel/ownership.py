@@ -32,30 +32,10 @@ KERNEL_DIRS = ("kernel/", "bin/", "tests/", "guard/", ".github/")
 # instance changed them, the Kernel would not follow and the text would be false.
 # SIA's own decisions are written as new decision records in the same docs/adr/ folder, and belong to SIA's own part.
 KERNEL_VISIBLE = (
-    "docs/adr/0001-standalone-system-with-heterogeneous-agents.md",
-    "docs/adr/0002-first-agents-claude-code-and-dsh.md",
-    "docs/adr/0003-self-directed-bootstrapping.md",
-    "docs/adr/0004-bootstrapping-is-judged-by-a-protected-kernel.md",
-    "docs/adr/0005-staged-scope-across-bootstrapping-gates.md",
-    "docs/adr/0006-kernel-isolation-by-os-sandbox.md",
-    "docs/adr/0007-kernel-boundary-and-decision-maker.md",
-    "docs/adr/0008-seed-orchestration-is-the-existing-project-workflow.md",
-    "docs/adr/0009-github-access-through-a-kernel-broker.md",
-    "docs/adr/0010-instances-may-hold-user-credentials-in-first-version.md",
-    "docs/adr/0011-serial-version-swap-parallel-work-inside-an-attempt.md",
-    "docs/adr/0012-orchestration-trusts-the-instances-kernel-holds-the-bottom-lines.md",
-    "docs/adr/0013-rules-sink-into-structure-and-checks-prose-last.md",
-    "docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md",
+    "docs/adr/README.md",  # the Kernel's decisions in force, by number
+    # Their own files: CODING_STANDARDS.md and sia/commands.py link to 0015; SIA's own test reads 0023's list.
     "docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md",
-    "docs/adr/0016-parallel-attempts-one-store-install-in-turn.md",
-    "docs/adr/0017-codex-second-agent-program.md",
-    "docs/adr/0018-each-attempt-is-a-pr-on-a-separate-live-branch.md",
-    "docs/adr/0019-kernel-copies-travel-with-each-run.md",
-    "docs/adr/0020-plan-usage-not-dollars.md", "docs/adr/0021-dispatch-gates-not-a-total-budget.md",
     "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md",
-    "docs/adr/0024-sia-picks-its-own-work-when-idle.md",
-    "docs/adr/0022-triage-agent-off-shadow-on.md",
-    "docs/adr/0026-keeper-agent.md",
     "docs/research/lauren-tan-engineering-philosophy.md",
     "docs/research/claude-code-measurements.md",
     "docs/research/codex-measurements.md",

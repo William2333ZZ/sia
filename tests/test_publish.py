@@ -247,7 +247,7 @@ class KernelPathsStayTheKernels(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, tree = Path(tmp) / "repo.git", Path(tmp) / "tree"
             publish.init_repo(repo)
-            evil = {"kernel/supervisor.py": "broken", "docs/adr/0001-standalone-system-with-heterogeneous-agents.md": "changed",
+            evil = {"kernel/supervisor.py": "broken", "docs/adr/README.md": "changed",
                     "tests/test_version_store.py": "all gone", ".gitignore": "*", "sia/new.py": "VALUE = 1\n"}
             for rel, text in evil.items():
                 (tree / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -259,7 +259,7 @@ class KernelPathsStayTheKernels(unittest.TestCase):
             def show(rel: str) -> bytes:
                 return subprocess.run(["git", "--git-dir", str(repo), "show", f"{full}:{rel}"],
                                       capture_output=True, check=True).stdout
-            for rel in ("kernel/supervisor.py", "docs/adr/0001-standalone-system-with-heterogeneous-agents.md",
+            for rel in ("kernel/supervisor.py", "docs/adr/README.md",
                         "tests/test_version_store.py", ".gitignore"):
                 self.assertEqual(show(rel), (REPO / rel).read_bytes(), rel)
             self.assertEqual(show("sia/new.py"), b"VALUE = 1\n")
