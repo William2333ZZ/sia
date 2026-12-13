@@ -51,7 +51,8 @@ def prepare(k, a: dict, cfg) -> None:
         if problem or p is None:
             a["project_refused"] = projects.not_dispatchable(k, item) or f"Project {name} is not registered"
             return
-        a["project"] = {"name": name, "repo": p.repo, "branch": p.branch, "check": list(p.check)}
+        a["project"] = {"name": name, "repo": p.repo, "branch": p.branch, "check": list(p.check),
+                        **({"goal": p.goal} if p.goal else {})}  # fixed at the start, like the Line's copy
         line = projects.line_of(k, name)
         if line is not None:
             if why := projects.line_problem(k, name):  # the config changed between dispatch and start
@@ -62,6 +63,16 @@ def prepare(k, a: dict, cfg) -> None:
             a["project_refused"] = desks.old_kernel_mark(a)
     except Exception as e:  # noqa: BLE001 - no project problem may affect the dispatch loop
         a["project_refused"] = f"The registered project cannot be read ({type(e).__name__}: {brief(str(e), 200)})"
+
+
+GOAL_FILE = "goal.md"
+
+
+def put_goal(a: dict, ws: Path) -> None:
+    """The project's goal (`sia project goal`), as it was when the Run started, as goal.md in the workspace ws,
+    beside impl/ and review/: both agents read it as ../goal.md. A project with no goal gets no file."""
+    if goal := a["project"].get("goal"):
+        (ws / GOAL_FILE).write_text(goal + "\n", encoding="utf-8")
 
 
 def _programs(k, a: dict) -> set[str]:
@@ -196,6 +207,7 @@ def _checkout(k, a: dict) -> landing.Parked | landing.Done | None:
     impl = Path(a["workspace"]) / "impl"
     shutil.rmtree(impl, ignore_errors=True)
     line_packages.put_line(k, a, impl.parent)
+    put_goal(a, impl.parent)
     repo = project_tree.mirror(k, p)
     try:
         tree = project_tree.tree_of(repo, head)
@@ -510,6 +522,7 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
     project_tree.export(repo, project_tree.tree_of(repo, new_base), ws / "impl")
     (ws / "review").mkdir(parents=True)
     line_packages.put_line(k, b, ws)
+    put_goal(b, ws)
     review_copy.ensure_workspace(k, b)
     if content_dir is not None:
         _fill(ws / "impl", content_dir)
