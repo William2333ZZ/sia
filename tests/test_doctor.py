@@ -10,9 +10,11 @@ from __future__ import annotations
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -25,6 +27,41 @@ REPO = Path(__file__).resolve().parent.parent
 
 def tree(root: Path) -> dict[str, bytes]:
     return {str(p.relative_to(root)): (p.read_bytes() if p.is_file() else b"") for p in sorted(root.rglob("*"))}
+
+
+class StandInProxy:
+    """An HTTP proxy on 127.0.0.1 that answers CONNECT: it connects to whatever is asked and says 200 (forward), or
+    says 403 and connects nowhere."""
+
+    def __init__(self, forward: bool) -> None:
+        self.forward = forward
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.url = f"http://127.0.0.1:{self.sock.getsockname()[1]}"
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self) -> None:
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            with c:
+                head = c.recv(4096).decode(errors="replace")
+                target = head.split()[1] if head.startswith("CONNECT ") else ""
+                if self.forward and target:
+                    host, port = target.rsplit(":", 1)
+                    try:
+                        socket.create_connection((host, int(port)), timeout=3).close()
+                    except OSError:
+                        pass
+                    c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                else:
+                    c.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+
+    def close(self) -> None:
+        self.sock.close()
 
 
 class Case(unittest.TestCase):
@@ -150,6 +187,22 @@ class Doctor(Case):
             code, out = self.doctor()
         self.assertEqual(code, 1)
         self.assertIn("FAIL  the proxy http://127.0.0.1:1 does not answer", out)
+
+    def test_a_proxy_that_forwards_to_this_machine_is_reported(self):
+        for forward, line in ((True, "note  the proxy {} forwards to this machine's own addresses"),
+                              (False, "ok    the proxy {} does not forward to this machine")):
+            with self.subTest(forward=forward):
+                proxy = StandInProxy(forward)
+                self.addCleanup(proxy.close)
+                if self.home.exists():
+                    self.rewrite(network={"proxy": proxy.url})
+                else:
+                    self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]},
+                              network={"proxy": proxy.url})
+                code, out = self.doctor()
+                self.assertEqual(code, 0, out)
+                self.assertIn(line.format(proxy.url), out)
+                self.assertEqual(forward, "fix: Make the proxy refuse loopback and private destinations" in out)
 
     def test_a_python_the_sandbox_cannot_read_fails_with_the_fix(self):
         self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]})

@@ -54,7 +54,7 @@ The full glossary is [GLOSSARY.md](GLOSSARY.md) (Chinese).
 - Python 3.10 or newer, installed outside your home folder (Homebrew works). The sandbox cannot read your home folder, so a Python from pyenv, uv, or conda under `~` fails inside it. The `/usr/bin/python3` that ships with macOS is 3.9 and fails at import.
 - `git`, and `gh` logged in if your Orders or projects are on GitHub. The Kernel uses your `gh` login to read issues, push branches, and open and merge pull requests.
 - Claude Code, logged in. Its native installer (`curl -fsSL https://claude.ai/install.sh | bash`) puts it at `~/.local/bin/claude`, where the Kernel looks first; otherwise it looks on `PATH`, or you name the file in the Kernel config (`"tools": {"claude-code": "/path/to/claude"}`, and the same for `codex` and `gh`). Runs use your Claude plan's usage.
-- If this machine reaches the internet only through an HTTP proxy, its address. The Kernel config says it (`"network": {"proxy": "http://127.0.0.1:7890"}`) or says there is none (`{"proxy": null}`). Agents, `sia claude-login`, and the Kernel's own `gh` and `git` all go that way. The sandbox opens no local port except a proxy's on this machine.
+- If this machine reaches the internet only through an HTTP proxy, its address. The Kernel config says it (`"network": {"proxy": "http://127.0.0.1:7890"}`) or says there is none (`{"proxy": null}`). Agents, `sia claude-login`, and the Kernel's own `gh` and `git` all go that way. On macOS the sandbox closes every address of this machine except a proxy's port on `127.0.0.1`, and closes IPv6. Only HTTP proxies are supported; a SOCKS-only proxy is not.
 
 ### 1. Get the code and make a home
 
@@ -142,7 +142,7 @@ sia serve --until-idle
 
 ### What the Kernel enforces
 
-- Every agent runs in an OS sandbox, with the gaps listed in the next section. On macOS the profile denies reads of your home folder, other users' folders, external volumes, and temp folders, with a short allowlist. It denies writes outside the agent's own folder, most system services, Apple events, signals to other processes, and local ports other than the proxy.
+- Every agent runs in an OS sandbox, with the gaps listed in the next section. On macOS the profile denies reads of your home folder, other users' folders, external volumes, and temp folders, with a short allowlist. It denies writes outside the agent's own folder, most system services, Apple events, signals to other processes, unix sockets other than DNS, IPv6, and every address of this machine other than the proxy's port.
 - Agents cannot write the Kernel store (`$SIA_HOME/kernel/`: config, records, versions, Line packages, keys). They get no push or merge step; the Kernel does both, outside the sandbox.
 - Per-Run time and spend caps, a per-call timeout, and the dispatch pauses above stop work when they trip.
 - Every Run is recorded in the append-only `kernel/records/events.jsonl`.
@@ -153,7 +153,7 @@ sia serve --until-idle
 
 ### What it does not protect against
 
-- On macOS the sandbox allows by default and denies listed categories. Other categories, such as hardware devices and shared memory, stay open (issue #31). Agents can reach the internet. On Linux the sandbox has no network; the Kernel forwards model requests from outside it and holds the key.
+- On macOS the sandbox allows by default and denies listed categories. Other categories, such as hardware devices and shared memory, stay open (issue #31). Agents can reach the internet over IPv4, and other machines on your local network: the sandbox cannot tell those addresses apart. They can reach whatever your proxy forwards to; if it forwards to this machine's own addresses, local services are reachable through it (`sia doctor` checks this). On Linux the sandbox has no network; the Kernel forwards model requests from outside it and holds the key.
 - Without `sia claude-login`, macOS agents can read your login keychain, which holds your `gh` token. They then hold your whole GitHub account ([ADR-0010](docs/adr/0010-instances-may-hold-user-credentials-in-first-version.md)). SIA refuses to start Runs in that mode while its repository is public or `github.public` is set.
 - The Kernel merges with your own GitHub login, and SIA sets up no branch protection. A bug in the Kernel's gates has no second line of defense.
 - A Kernel change approver reads a diff and summary that contain text written by the agent under review. An approved bad Kernel runs outside the sandbox as you. The guard catches a Kernel that does not start, not one that misbehaves.

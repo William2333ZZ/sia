@@ -42,7 +42,7 @@ class Case(unittest.TestCase):
         launcher.use_network(launcher.checked_network(value))
 
     def ports(self) -> list[str]:
-        return re.findall(r'\(allow network-outbound \(remote ip "(localhost:[0-9*]+)"\)\)',
+        return re.findall(r'\(allow network-outbound \(remote ip4 "(localhost:[0-9*]+)"\)\)',
                           launcher.build_profile(self.inst))
 
 
@@ -98,7 +98,8 @@ class Instances(Case):
                 launcher.use_network(launcher.checked_network(value, required=False))
                 profile = launcher.build_profile(self.inst)
                 self.assertEqual(self.ports(), [])
-                self.assertIn('(deny network-outbound (remote ip "localhost:*"))', profile)
+                self.assertIn('(deny network-outbound (remote ip4 "localhost:*"))', profile)
+                self.assertIn('(deny network-outbound (remote ip6 "*:*"))', profile)
                 self.assertIn('(deny network-outbound (remote unix-socket))', profile)
                 self.assertFalse([k for k in launcher.build_env(self.inst) if "PROXY" in k and k != "NO_PROXY"])
 
@@ -108,9 +109,28 @@ class Instances(Case):
         self.use(HERE)
         proxied, proxied_env = launcher.build_profile(self.inst).splitlines(), launcher.build_env(self.inst)
         self.assertEqual([x for x in proxied if x not in direct],
-                         ['(allow network-outbound (remote ip "localhost:7890"))'])
+                         ['(allow network-outbound (remote ip4 "localhost:7890"))'])
         self.assertEqual([x for x in direct if x not in proxied], [])
         self.assertEqual(set(proxied_env) - set(direct_env), {"HTTPS_PROXY", "HTTP_PROXY"})
+
+
+    def test_network_rules_use_only_the_per_family_forms(self):
+        # On macOS 26 a profile that mixes the generic forms (ip, tcp, udp) with the per-family ones (ip4, ip6, tcp4,
+        # ...) stops applying the generic rule to the other family: this machine's IPv4 addresses reopened in the real
+        # sandbox. So no network filter here is generic, for any setting or program.
+        launcher.use_program_env(launcher.checked_program_env({"codex": {"https_proxy": "http://127.0.0.1:7890",
+                                                                         "all_proxy": "socks5://127.0.0.1:7891"}}))
+        self.addCleanup(launcher.use_program_env, {name: launcher.program_env(name) for name in ("codex",)})
+        codex = launcher.Instance("implementer", self.d / "attempt", self.d / "state", "codex", self.d / "login")
+        for value in (HERE, ELSEWHERE, DIRECT):
+            for inst in (self.inst, codex):
+                with self.subTest(value=value, program=inst.program):
+                    self.use(value)
+                    rules = [x for x in launcher.build_profile(inst).splitlines() if "network" in x]
+                    self.assertTrue(rules)
+                    generic = [x for x in rules if re.search(r'\(remote (ip|tcp|udp) ', x)]
+                    self.assertEqual(generic, [])
+                    self.assertIn('(deny network-outbound (remote ip6 "*:*"))', rules)
 
 
 class TheKernelsOwnPrograms(Case):

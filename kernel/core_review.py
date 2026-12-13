@@ -135,7 +135,10 @@ CHECKLIST = {
                  "login failure?",
                  "Does the sandbox still open at most one port on this machine for the network setting (the proxy's, "
                  "only when the config names a proxy here) and none without one? Does anything fall back to a built-in "
-                 "proxy address, or does outside_env hand the Kernel's own programs more than the proxy variables?",),
+                 "proxy address, or does outside_env hand the Kernel's own programs more than the proxy variables?",
+                 "Are the network rules still only in the per-family forms (ip4, ip6; mixing in the generic ip form "
+                 "breaks the profile on macOS 26), with IPv6 closed, and does T12_Network still probe every way to "
+                 "name this machine?",),
         "tests": ("tests.test_isolation", "tests.test_saved_login", "tests.test_claude_login",
                   "tests.test_prompt_prereqs", "tests.test_oldest_python", "tests.test_network_setting",
                   "tests.test_finding_programs"),

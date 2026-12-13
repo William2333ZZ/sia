@@ -384,12 +384,26 @@ READ_ALLOWLIST = (
 # (outside_env). Nothing falls back to a built-in address. A config with a real agent program must say it; a home of
 # test programs only may leave it out, which is "directly" for instances and the Kernel's environment as it is for the
 # rest.
+#
+# How the sandbox says it (network_rules): every address of this machine is closed over IPv4, all of IPv6 is closed,
+# and the proxy's port (and a program's own proxy ports, program_env) opens on 127.0.0.1. IPv6 is closed as a whole
+# because an IPv6 socket can name an IPv4 address of this machine in IPv4-mapped form, and the sandbox's "localhost"
+# does not match that form; its address filters take only "*" or "localhost", so the mapped form cannot be closed on
+# its own. Every rule is written in the per-family forms (ip4, ip6): on macOS 26, a profile that mixes them with the
+# generic form (ip, tcp, udp) stops applying the generic rule to the other family. tests/test_isolation.py probes all
+# of this in the real sandbox; test_network_setting keeps the rules in the per-family forms.
+# What stays open: the internet over IPv4, other machines on the local network included (the filters cannot name
+# them), and DNS through the system resolver. A proxy can forward to addresses the sandbox closes; that is the proxy's
+# own rule to set, and `sia doctor` says when it forwards to this machine.
 NETWORK_RULE = {
     "why": "With the proxy on this machine, instances reach the internet only through it; without the port open they "
-           "cannot reach the model API.",
-    "risk": "Instances can reach any internet address through the proxy (they may reach the internet anyway). If the "
+           "cannot reach the model API. IPv6 is closed: on this platform it is the way to name this machine's "
+           "addresses past the loopback rule.",
+    "risk": "Instances can reach any internet address through the proxy (they may reach the internet anyway), and "
+            "whatever the proxy forwards to, this machine's own addresses included unless its rules refuse them. If the "
             "proxy program also serves an admin interface on the same port, instances can reach that too. Every other "
-            "port on this machine stays closed, the proxy's other ports (SOCKS, admin) included.",
+            "port on this machine stays closed, the proxy's other ports (SOCKS, admin) included. With IPv6 closed, a "
+            "network with IPv6 only reaches the internet only through a proxy or the system's own translation.",
 }
 _PROXY = re.compile(r"http://(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?):(?P<port>[0-9]{1,5})/?")
 NETWORK_HINT = ('"network": {"proxy": "http://127.0.0.1:7890"} when this machine reaches the internet through an HTTP '
@@ -453,6 +467,22 @@ def proxy_ports() -> tuple[str, ...]:
     """The port on this machine the sandbox opens for the proxy, as a rule writes it: none without a proxy here."""
     p = _network.proxy
     return (f"localhost:{p.port}",) if p and p.here else ()
+
+
+def network_rules(program: str) -> list[str]:
+    """The macOS profile's network rules for an instance of program (NETWORK_RULE): DNS through the system resolver
+    and no other unix socket; this machine closed over IPv4 but for the proxy's port and program's own proxy ports;
+    IPv6 closed. Per-family forms only (see above)."""
+    ports = (*proxy_ports(), *program_ports(program))
+    return [
+        "(deny network-outbound (remote unix-socket))",
+        # 唯一放行的 unix 套接字：系统域名解析服务。不放行就解析不了域名、上不了网；
+        # 它只回答域名查询，不能替调用方运行命令或读文件。
+        '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
+        '(deny network-outbound (remote ip4 "localhost:*"))',
+        '(deny network-outbound (remote ip6 "*:*"))',
+        *(f'(allow network-outbound (remote ip4 {q(port)}))' for port in ports),
+    ]
 
 
 def outside_env(env: dict | None = None) -> dict[str, str]:
@@ -770,13 +800,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         # 放行同一沙箱的风险：实例的子孙进程之间可以互相终止，只影响这个实例自己。
         "(deny signal)",
         "(allow signal (target same-sandbox))",
-        "(deny network-outbound (remote unix-socket))",
-        # 唯一放行的 unix 套接字：系统域名解析服务。不放行就解析不了域名、上不了网；
-        # 它只回答域名查询，不能替调用方运行命令或读文件。
-        '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
-        '(deny network-outbound (remote ip "localhost:*"))',
-        *(f'(allow network-outbound (remote ip {q(port)}))' for port in proxy_ports()),
-        *(f'(allow network-outbound (remote ip {q(port)}))' for port in program_ports(inst.program)),
+        *network_rules(inst.program),
         *_launch_rules(inst, launch),
     ]
     return "\n".join(lines) + "\n"

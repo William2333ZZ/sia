@@ -117,6 +117,8 @@ def _home(k, raw: dict | None, installed: bool) -> list[Check]:
     p = launcher.network().proxy
     if p:
         out.append(_reachable(p))
+        if out[-1].ok:
+            out.append(_forwards_here(p))
     return out
 
 
@@ -127,6 +129,28 @@ def _reachable(p: launcher.Proxy) -> Check:
         return Check(False, f"the proxy {p.url} does not answer ({e.strerror or type(e).__name__})",
                      'Start it, or change "network" in the Kernel config ({"proxy": null} connects directly).')
     return Check(True, f"the proxy {p.url} answers")
+
+
+def _forwards_here(p: launcher.Proxy) -> Check:
+    """Whether the proxy forwards to this machine's own addresses: the sandbox closes them, but agents may reach the
+    proxy, so what it forwards to they reach too. Asked with a listener of doctor's own on 127.0.0.1, nothing else."""
+    with socket.socket() as decoy:
+        decoy.bind(("127.0.0.1", 0))
+        decoy.listen(4)
+        decoy.settimeout(3)
+        port = decoy.getsockname()[1]
+        for name in ("127.0.0.1", "localhost"):
+            try:
+                with socket.create_connection((p.host, p.port), timeout=3) as s:
+                    s.sendall(f"CONNECT {name}:{port} HTTP/1.1\r\nHost: {name}:{port}\r\n\r\n".encode())
+                    decoy.accept()[0].close()
+            except OSError:
+                continue
+            return Check(None, f"the proxy {p.url} forwards to this machine's own addresses: agents reach services "
+                               "on this machine through it, though the sandbox closes them",
+                         "Make the proxy refuse loopback and private destinations (127.0.0.0/8, ::1 and this "
+                         "machine's own addresses), or accept that agents can reach local services.")
+    return Check(True, f"the proxy {p.url} does not forward to this machine")
 
 
 def _programs(k, raw: dict | None) -> list[Check]:
