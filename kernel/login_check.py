@@ -99,7 +99,7 @@ def _check_claude(k, root: Path | None = None) -> str:
     (root / "ws" / "review").mkdir()
     inst = launcher.Instance("implementer", Path(os.path.realpath(root / "ws")),
                              Path(os.path.realpath(root / "state")), keychain=k.keychain)
-    argv = [str(launcher.claude_binary()), "-p", "只回答一个字：好", "--output-format", "json",
+    argv = [str(launcher.claude_binary()), "-p", "Reply with one word: ok", "--output-format", "json",
             "--model", "haiku", "--max-budget-usd", "0.05", "--tools", ""]
     # its stored login handed over as for every Claude Code start; on Linux its way out of the sandbox too (ADR-0039)
     launch = agents.through_egress(inst, agents.claude_launch(inst, argv, None))

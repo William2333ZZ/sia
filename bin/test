@@ -10,11 +10,12 @@ Usage (from the repository root):
     bin/test --added  run only the tests in tests/added/ (added through the Kernel Line): always in the outer sandbox
 
 Inside an agent's sandbox (SIA_AGENT is set) the whole suite is refused, and so is a name that picks more than one
-module (`tests`): name the modules the change touches, or use --added. The Kernel's own checks and a person's shell do
+module (`tests`): name the modules the change touches, and run a test in tests/added/ by name (`python3 -m unittest
+tests.added.<module>`); --added cannot start its outer sandbox there. The Kernel's own checks and a person's shell do
 not set SIA_AGENT, so nothing changes for them.
 
-tests/added/ is not a package (it has no __init__.py), so none of the usual runs above, nor `python3 -m unittest`,
-finds or imports it: SIA's Runs wrote those files, and they may run only in the sandbox (ADR-0023). Outside the sandbox,
+tests/added/ is not a package (it has no __init__.py), so none of the usual runs above, nor `python3 -m unittest`
+discovery, finds it: SIA's Runs wrote those files, and they may run only in the sandbox (ADR-0023). Outside the sandbox,
 `--added` copies the repository into a throwaway directory and runs itself again in the outer sandbox (the rules of
 kernel/kernel_box.py: it may write only that directory, cannot read the user's home folder, and has no network).
 
@@ -79,7 +80,8 @@ BOX_MARK = "SIA_KBOX"  # in the environment of processes in the outer sandbox (k
 AGENT_MARK = "SIA_AGENT"
 WHOLE_SUITE_REFUSED = ("bin/test: the whole suite, or a name that picks more than one module, is not run inside an "
                        "agent's sandbox (it outlasts one call). Run the modules your change touches: "
-                       "`bin/test <modules>` (e.g. bin/test tests.test_kernel_line), or `bin/test --added`.")
+                       "`bin/test <modules>` (e.g. bin/test tests.test_kernel_line); a test you added in tests/added/: "
+                       "`python3 -m unittest tests.added.<module>`.")
 
 
 def modules_picked(units: dict[str, list[str]], name: str) -> set[str]:
@@ -91,7 +93,7 @@ def added_files() -> list[Path]:
     return sorted(p for p in ADDED.glob("test_*.py") if p.is_file() and not p.is_symlink())
 
 
-ADDED_PREFIX = "sia_added_"  # the module name when loaded by path: not tests.added.xxx, so nobody thinks it can be imported
+ADDED_PREFIX = "sia_added_"  # the module name when loaded by path (an agent runs one by name: tests.added.<stem>)
 
 
 def load_added(stem: str):

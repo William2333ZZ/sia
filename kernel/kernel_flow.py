@@ -363,20 +363,16 @@ LISTED = 10  # at most this many test ids of each kind in the reviewer's prompt
 # A test's name as bin/test writes it. The names come from the candidate's own run (a test can override id()), so
 # only these are shown to the reviewer; any other is counted, never printed.
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
-NOT_RUN = "【内核附上：和这次改动直接相关的现有测试，这次内核没有先替你跑：{why}。】"
-# The one rule for what the reviewer runs itself; it goes with every note. Its instructions may tell it to run fixed
-# groups (a-0523 spent its time on them), and some modules cannot finish in its sandbox (#755: tests.test_picking).
+NOT_RUN = "[Kernel: it did not run the existing tests related to this change first: {why}.]"
+# The one rule for what the reviewer runs itself; it goes with every note. Whole modules outlast its one call (a-0509,
+# a-0523), and some cannot finish in its sandbox at all (#755: tests.test_picking).
 CANNOT_FINISH = (
-    "内核附上的规矩，以这段为准：说明里如果要你必跑某几组测试（例如 tests.test_boundaries、tests.test_seed_project、"
-    "tests.test_kernel_line），这次不用跑。批准之后、换上之前，内核在沙箱外（那里起得了沙箱、有 git 仓库）跑规矩测试、"
-    "和改动相关的全部现有测试、新加的测试，没过就不换上：那才是把关的一道，你不用替它补跑。"
-    "你自己只跑两样：这次改动新加的测试（tests/added/ 里的，和改了的测试文件里新写的测试）；要核实一条发现时和它有关的那一条。"
-    "上面列出的没轮到的、没跑完的、旧 Kernel 上也没通过的，只是让你知道：不用重跑，批准之后内核在沙箱外跑它们；"
-    "要核实一条发现时，也只单跑其中在你的沙箱里跑得了的那一条。"
-    "有的测试整组在你的沙箱里跑不完（例如 tests.test_picking）：对它们不整组跑，也不等它跑完；"
-    "只跑和这次改动有关的那几条（python3 -m unittest tests.test_picking.类名.方法名），起了的整组命令先停掉。"
-    "没跑成的写进 change-note.md 的“没跑什么”，写明命令原文和原因。只因为它整组跑不完，不判不通过；"
-    "改动碰了它测的代码、你又一条都没能核实时，在结论里明说没核实，不要写成通过了检查。")
+    "Run yourself only the tests this change adds (tests/added/, new tests in changed test files) and, to confirm a "
+    "finding, that one test by id (python3 -m unittest tests.test_x.Class.test_y). Do not rerun the lists above: after "
+    "approval, before the swap, the Kernel runs the rule tests, every related test and the new tests outside your "
+    "sandbox, and swaps in nothing that fails. A module that cannot finish in your sandbox (such as tests.test_picking) "
+    "is no reason to fail: stop it, and write in the change note what you did not run, with the command and the "
+    "reason. If you verified none of what the change touches, say so; do not call it checked.")
 
 
 def _op_review_copy(k, a: dict, op: dict, time_left):
@@ -427,7 +423,8 @@ def _refused_at_handoff(k, a: dict) -> tuple[bool, dict, str] | None:
     command = gate_command(k)
     return False, {"command": command}, (
         f"The Kernel Line's static gate refuses this change, as the final gate would, so there is no review copy yet: "
-        f"{shown}. Fix each one, then hand off again. To run the same gate yourself first: `{command}` in impl/.")
+        f"{shown}. Fix each one, then hand off again. To run the same gate yourself first: `{command}` in impl/. "
+        f"This is refusal {n} in a row; at {MAX_HANDOFF_REFUSALS} the Run ends.")
 
 
 def _review_tests(k, a: dict, copy: Path, time_left) -> str:
@@ -437,7 +434,7 @@ def _review_tests(k, a: dict, copy: Path, time_left) -> str:
         note = _tests_for_reviewer(k, a, copy, time_left)
     except Exception as e:  # MemoryError and the like too: this step must never end the Line
         k.record.event("kernel_review_tests", a["id"], broken=None, why=type(e).__name__)
-        note = NOT_RUN.format(why=f"跑的时候出了错（{type(e).__name__}）")
+        note = NOT_RUN.format(why=f"running them failed ({type(e).__name__})")
     return f"{note}\n{CANNOT_FINISH}" if note else ""
 
 
@@ -457,13 +454,13 @@ def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
         return ""  # the Kernel this Run started from is gone: freezing the candidate rejects it
     if time_left() < 2 * REVIEW_SIDE_SECONDS:
         k.record.event("kernel_review_tests", a["id"], broken=None, why="time")
-        return NOT_RUN.format(why=f"这次 Run 剩下的时间不到 {duration(2 * REVIEW_SIDE_SECONDS)}，先跑它们就没有时间审了")
+        return NOT_RUN.format(why=f"this Run has less than {duration(2 * REVIEW_SIDE_SECONDS)} left, which the review needs")
     picked = kernel_line.pick_tests(base, copy, rules=()).suite
     names = [n for n in (list(st.suite_names) or [name for name, _ in picked]) if NAME.fullmatch(n)]
     changed = [n for n, w in picked if w == kernel_line.WHY_CHANGED and n in names]  # the test files the change edits
     if not names:
         k.record.event("kernel_review_tests", a["id"], names=[], broken=None, why="none")
-        return NOT_RUN.format(why="没有和它直接相关的：没改现有的测试文件，也没有测试直接导入改了的模块")
+        return NOT_RUN.format(why="none is related: no existing test file changed and no test imports a changed module")
     saved = Path(a.get("log_dir") or k.runs_dir / a["id"]) / OLD_RESULTS
     ran, old = _saved(saved, base_id)
     todo = [n for n in _old_side(names, ran, old) if _in(base, n)]  # a test file the change adds: the copy only
@@ -579,24 +576,25 @@ def _note(k, a: dict, names: list[str], old_ran: int, old: dict[str, str], new: 
     def listed(ids: list[str], cap: int = LISTED) -> str:
         shown = [i for i in ids if NAME.fullmatch(i) and len(i) <= 120]  # long names are a channel too: count, do not list
         odd = len(ids) - len(shown)
-        text = "、".join(shown[:cap]) + (f" 等 {len(shown)} 项" if len(shown) > cap else "")
-        return (text + (f"{'；' if text else ''}另有 {odd} 项名字不合规，没有列出" if odd else "")) or "没有"
+        text = ", ".join(shown[:cap]) + (f" ({len(shown)} in all)" if len(shown) > cap else "")
+        return (text + (f"{'; ' if text else ''}{odd} more not shown: not test names" if odd else "")) or "none"
     return "\n".join([
-        "【内核附上：和这次改动直接相关的现有测试（改了的测试文件、直接导入了改动模块的测试），内核已经在外层沙箱里跑过："
-        "先跑旧 Kernel，再在审查副本上跑旧 Kernel 上通过或跳过的那些，和旧 Kernel 上没有的（新的测试文件、"
-        "改了的测试文件里新写的类和方法）。下面的测试名和过没过，"
-        "出自候选自己的代码跑出来的结果，不是动手方说的，但存心造假的候选造得出来：它防的是无心的退步。"
-        "名字不像测试名的只计数、不列出】",
-        f"挑的是：{listed(names, 30)}",
-        f"在审查副本上跑了 {len(new)} 项。基线上通过、候选上没通过的：{listed(broken)}",
-        f"基线上通过、候选上没跑到的（删了、改了名、或者候选上导入不了，和没通过一样要看）：{listed(gone)}",
-        f"基线上通过、候选上跳过的：{listed(skipped)}",
-        f"候选新加的 {len(fresh)} 项里，没通过或没跑到的：{listed(added)}",
-        f"改了的测试文件，在审查副本上没有全跑到的（批准之后内核在沙箱外整个跑）：{listed(cut)}",
-        f"没在审查副本上跑的：旧 Kernel 在外层沙箱里也没通过的 {len(failing)} 项"
-        f"（多半要起下一层沙箱或要 git 仓库，在你的沙箱里同样跑不了）：{listed(failing)}",
-        f"旧 Kernel 上 {REVIEW_GROUP_SECONDS} 秒内没跑完的 {len(unfinished)} 项：{listed(unfinished)}",
-        f"没轮到的 {len(late)} 项（{REVIEW_START_WITHIN} 秒内没开始的组）：{listed(late)}"])
+        "[Kernel: it ran the existing tests related to this change (changed test files, tests importing a changed "
+        "module) in the outer sandbox: first on the old Kernel, then on the review copy only those that passed or were "
+        "skipped there, plus the tests the old Kernel lacks (new test files, new classes and methods in changed test "
+        "files). The results come from the candidate's own code: they catch careless regressions, not deliberate "
+        "faking.]",
+        f"Picked: {listed(names, 30)}",
+        f"Ran on the review copy: {len(new)}. Passed on the old Kernel, failed on the copy: {listed(broken)}",
+        f"Passed on the old Kernel, missing on the copy (deleted, renamed or not importable; as bad as a failure): "
+        f"{listed(gone)}",
+        f"Passed on the old Kernel, skipped on the copy: {listed(skipped)}",
+        f"New on the copy, {len(fresh)}; failed or did not run: {listed(added)}",
+        f"Changed test files not fully run on the copy (run whole after approval): {listed(cut)}",
+        f"Not run on the copy, failing on the old Kernel in the outer sandbox too (most need a nested sandbox or git, "
+        f"which your sandbox lacks too), {len(failing)}: {listed(failing)}",
+        f"Unfinished on the old Kernel within {REVIEW_GROUP_SECONDS} s, {len(unfinished)}: {listed(unfinished)}",
+        f"Not reached (groups not started within {REVIEW_START_WITHIN} s), {len(late)}: {listed(late)}"])
 
 
 def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, agents.CallOutcome | None, str | None]:
@@ -711,7 +709,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
             if ending in ("stopped", "time_limit"):
                 return stop(ending)
             if ending in ("quota", "login"):  # the reviewer's plan or login, not the candidate: wait, review it later
-                return park(step.supplier_pause(k, a, "核心复审者", name, result))
+                return park(step.supplier_pause(k, a, "core reviewer", name, result))
             scored = core_review.score(answer, core, trap)
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,
                            outcome=scored.outcome, why=brief(scored.why, 300), trap=trap is not None,
