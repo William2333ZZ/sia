@@ -322,13 +322,16 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
             and (approvals.get(str(i["number"]), {}).get("source") or filed.get(i["number"])
                  or "needs-triage" in i["labels"])]
     rest = [i for i in open_issues if i not in held]
-    shown = _within_budget({i["number"]: _item_block(i, by_id.get(approvals.get(str(i["number"]), {}).get("source")
-                                                                  or filed.get(i["number"]) or ""))
-                            for i in held + rest})
-    lines = ["# 攒着的后续单（Run 提出、还没批准的；带正文）", "", QUOTED_NOTE, ""]
-    lines += [x for i in held for x in shown[i["number"]]] or ["（没有）"]
-    lines += ["", "# 其他未关闭工作项的正文（已批准、在做，或不是 Run 提的后续单）", ""]
-    lines += [x for i in rest for x in shown[i["number"]]] or ["（没有）"]
+    head = ["# 攒着的后续单（Run 提出、还没批准的；带正文）", "", QUOTED_NOTE, ""]
+    middle = ["", "# 其他未关闭工作项的正文（已批准、在做，或不是 Run 提的后续单）", ""]
+    frame = head + middle + ["（没有）", "（没有）", "", _dropped_text(len(open_issues))]
+    blocks = {i["number"]: _item_block(i, by_id.get(approvals.get(str(i["number"]), {}).get("source")
+                                                    or filed.get(i["number"]) or "")) for i in held + rest}
+    shown = _within_budget(blocks, sorted((i["number"] for i in held), reverse=True), FOLLOWUPS_CHARS - _size(frame))
+    lines = head + ([x for i in held for x in shown.get(i["number"], [])] or ["（没有）"]) + middle
+    lines += [x for i in rest for x in shown.get(i["number"], [])] or ["（没有）"]
+    if len(shown) < len(blocks):
+        lines += ["", _dropped_text(len(blocks) - len(shown))]
     (out / "followups.md").write_text("\n".join(lines) + "\n")
 
     # 进行中的 Run 和它们动到的文件：选活演练里最大的缺口——看不见就会提出和正在做的活撞文件的单。
@@ -409,17 +412,29 @@ def _item_block(i: dict, src: dict | None) -> list[str]:
     return lines
 
 
-def _within_budget(blocks: dict[int, list[str]]) -> dict[int, list[str]]:
-    """{item number: its lines in followups.md}, FOLLOWUPS_CHARS in all. The newest items get room first; one that
-    does not fit keeps its heading and says its body was left out."""
-    shown, left = {}, FOLLOWUPS_CHARS
-    for n in sorted(blocks, reverse=True):
-        size = sum(len(x) + 1 for x in blocks[n])
-        if size <= left:
-            shown[n], left = blocks[n], left - size
-        else:
-            shown[n] = [blocks[n][0], BODY_LEFT_OUT, ""]
+def _within_budget(blocks: dict[int, list[str]], first: list[int], budget: int) -> dict[int, list[str]]:
+    """{item number: its lines in followups.md}, budget characters in all, the lines of items left out counted too.
+    The items in `first` get room first, in that order, then the rest newest first. One whose body does not fit keeps
+    its heading and says its body was left out; if even those do not all fit, the last in line are not shown."""
+    order = first + sorted((n for n in blocks if n not in set(first)), reverse=True)
+    short = {n: [blocks[n][0], BODY_LEFT_OUT, ""] for n in order}
+    left = budget - sum(_size(x) for x in short.values())
+    while left < 0 and order:
+        left += _size(short.pop(order.pop()))
+    shown = {}
+    for n in order:
+        more = _size(blocks[n]) - _size(short[n])
+        shown[n], left = (blocks[n], left - more) if more <= left else (short[n], left)
     return shown
+
+
+def _size(lines: list[str]) -> int:
+    """Characters the lines take in a file, a newline after each."""
+    return sum(len(x) + 1 for x in lines)
+
+
+def _dropped_text(n: int) -> str:
+    return f"（followups.md 的总长到了上限：还有 {n} 张开着的单这里连标题也放不下，标题在 open-items.md。）"
 
 
 def _kernel_rejection(x: dict) -> str:

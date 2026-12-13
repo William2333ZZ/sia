@@ -88,13 +88,36 @@ class Bodies(unittest.TestCase):
         many = [self.world.create_issue(f"大单 {n}", f"正文{n:02d}" + "字" * picking.FOLLOWUP_BODY_CHARS,
                                         labels=("needs-triage",)) for n in range(30)]
         text = self.followups()
-        self.assertLess(len(text), picking.FOLLOWUPS_CHARS + 2_000)
+        self.assertLessEqual(len(text), picking.FOLLOWUPS_CHARS)
         kept = [n for i, n in enumerate(many) if f"正文{i:02d}" in text]
         left = [n for i, n in enumerate(many) if f"正文{i:02d}" not in text]
         self.assertTrue(kept and left)
         self.assertGreater(min(kept), max(left))
         for n in left:
             self.assertIn(f"## #{n} 大单 {n - 1}\n{picking.BODY_LEFT_OUT}", text)
+
+    def test_the_held_items_get_room_before_the_rest(self):
+        """The picking Run acts on the held items; the oldest of them still go before a newer approved one."""
+        held = [self.world.create_issue(f"后续 {n}", f"后续正文{n:02d}" + "字" * picking.FOLLOWUP_BODY_CHARS,
+                                        labels=("needs-triage",)) for n in range(10)]
+        rest = [self.world.create_issue(f"已批准 {n}", f"批准正文{n:02d}" + "字" * picking.FOLLOWUP_BODY_CHARS)
+                for n in range(25)]
+        text = self.followups({str(n): {"approved": True} for n in rest})
+        self.assertLessEqual(len(text), picking.FOLLOWUPS_CHARS)
+        self.assertTrue(all(f"后续正文{i:02d}" in text for i in range(len(held))))
+        kept = [n for i, n in enumerate(rest) if f"批准正文{i:02d}" in text]
+        left = [n for i, n in enumerate(rest) if f"批准正文{i:02d}" not in text]
+        self.assertTrue(kept and left)
+        self.assertGreater(min(kept), max(left))
+
+    def test_the_total_holds_even_when_the_headings_of_the_items_left_out_would_pass_it(self):
+        many = [self.world.create_issue(f"{n:03d}" + "长" * 300, "正文", labels=("needs-triage",)) for n in range(300)]
+        text = self.followups()
+        self.assertLessEqual(len(text), picking.FOLLOWUPS_CHARS)
+        shown = [n for n in many if f"## #{n} " in text]
+        self.assertTrue(shown)
+        self.assertEqual(shown, many[len(many) - len(shown):], "the newest are shown")
+        self.assertIn(f"还有 {len(many) - len(shown)} 张开着的单这里连标题也放不下", text)
 
 
 if __name__ == "__main__":
