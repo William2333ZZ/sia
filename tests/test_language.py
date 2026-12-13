@@ -81,7 +81,6 @@ CHINESE_LINES = {
     "docs/build-your-own-line.md": 7,
     "docs/research/claude-code-measurements.md": 32,
     "docs/research/codex-measurements.md": 25,
-    "docs/research/kernel-line-design.md": 250,
     "docs/research/lauren-tan-engineering-philosophy.md": 102,
     "docs/research/plan-usage-measurements.md": 24,
     "guard/__main__.py": 87,
