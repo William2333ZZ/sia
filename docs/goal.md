@@ -79,7 +79,7 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 
 ### 2. 由 Agent 批准 Order，例外才问主人
 
-- 已有：收尾提示里让实例提改进、给分诊建议，标 ready-for-agent 要决定方批准（`sia/workflow.py`）；标签说明在 `docs/agents/triage-labels.md`；Order 可派判据 `sia/order.py` 的 `judge`。
+- 已有：收尾提示里让实例提改进、给分诊建议，Run 可以建议给自己提的后续单标 ready-for-agent，由分诊决定，分诊只把固定的几类上交给人（`sia/workflow.py`）；标签说明在 `docs/agents/triage-labels.md`；Order 可派判据 `sia/order.py` 的 `judge`。
 - 已有：`docs/agents/decision-policy.md` 已成文（规则 A 到 M，其中规则 L 是必须上交给人的类别），案例数据在 `sia/tests/decision_cases.json`，由 `sia/tests/test_decision_policy.py` 核对；分诊角色说明在 `docs/agents/triage-role.md`。
 - 已有：真实分诊基准 `sia/tests/triage_bench/` 与 `docs/research/triage-bench-summary.md`。
 - 已有（内核，2026-12-10 回填）：分诊 Agent 已换上，labels 和 questions 两类都开在只给建议档（记录两边的决定和是否一致，命令 `sia triage` 可看一致率）；每个决定作为工作项评论留下。
