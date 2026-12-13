@@ -182,6 +182,7 @@ class Pool:
     told_waiting: str = ""  # the Kernel switch waits for the config to be fixed: which Kernel was already told
     asked_new: tuple = ()  # switch_first: (the Kernel asked, the config's stamp then, whether it reads that config)
     unsure: tuple = ()  # switch_first: (the Kernel, the stamp, asks in a row that gave no answer, not asked before)
+    asking: tuple = ()  # switch_first: the ask still open: ((the Kernel, the stamp), its check process, when to give up)
     held: int = 0  # when dispatching by seat: how many Runs held a seat last round
 
     @classmethod
@@ -200,8 +201,11 @@ class Pool:
 
     def run(self) -> tuple[int, str]:
         """Dispatch until nothing is left to do (resident: does not stop, waits for new approvals)."""
-        while self.tick():
-            pass
+        try:
+            while self.tick():
+                pass
+        finally:
+            self.end_ask()  # however the loop ends, no check process is left behind
         if self.github_error and not self.workers and not self.adopted and not self.stopping:
             code, text = _report(self.k, self.dm, self.touched, serving=False, stopped=False)
             return runs.EXIT_PAUSED, (self.github_error + "\n" + text).rstrip()
@@ -212,6 +216,7 @@ class Pool:
         _beat(self.k)
         self.reap()
         if self.stop():
+            self.end_ask()
             return self.wind_down()
         if not self.switch_kernel():
             return True
@@ -295,6 +300,7 @@ class Pool:
                     dm.report(f"SIA should switch to Kernel {target.name}, but it would not start now, so SIA does not switch yet and "
                               f"goes on dispatching. It switches by itself once this is fixed. Reason: {conf.why_not()}")
             elif target is not None and all(_taken_over(k, i, p) for i, p in self.workers.items()):
+                self.end_ask()
                 kernels.reexec(k, target, "rolling")
         if self.desk is not None and kernels.draining(k):
             time.sleep(POLL_SECONDS * 2)
@@ -308,31 +314,51 @@ class Pool:
         Answered once for each Kernel and each change of the config. A config the new Kernel cannot read either:
         False, and everything goes on as before. An ask that gave no answer (timed out, no process) is not kept as
         "cannot read" (#800): the next rounds ask again without rereading here, and after NEW_KERNEL_TRIES in a row
-        this code rereads as before while the ask is repeated every NEW_KERNEL_AGAIN seconds."""
+        this code rereads as before while the ask is repeated every NEW_KERNEL_AGAIN seconds.
+        The ask does not hold the loop (#878): the check process is started, and each round looks once whether it
+        has ended. While it is open this returns as after an ask with no answer. One process at a time, ended when
+        it runs past kernels.WOULD_START_SECONDS."""
         k, conf = self.k, self.conf
         target = kernels.should_reexec(k)
         stamp = _stamp(k.config.real)
+        key = (target.name if target else None, stamp)
+        if self.asking[:1] != (key,):
+            self.end_ask()  # the Kernel or the config is not the one asked about any more
         if target is None or (stamp == conf.stamp and not conf.bad):
+            self.end_ask()
             return False
-        key = (target.name, stamp)
         if self.asked_new[:2] != key:
             tries, again = self.unsure[2:] if self.unsure[:2] == key else (0, 0.0)
-            if time.monotonic() < again:
-                return False
-            reads = _new_kernel_reads(k, target)
-            if reads is None:
+            if not self.asking:
+                if time.monotonic() < again:
+                    return False
+                self.asking = (key, _new_kernel_reads(k, target), time.monotonic() + kernels.WOULD_START_SECONDS)
+            proc, until = self.asking[1:]
+            code = proc.poll() if proc is not None else -1  # one look, no waiting
+            if code is None and time.monotonic() < until:
+                return tries < NEW_KERNEL_TRIES  # still open: the round goes on and a later round looks again
+            self.end_ask()
+            if code is None or code < 0:  # out of time, not started, or ended by a signal: no answer
                 tries += 1
                 wait = 0 if tries < NEW_KERNEL_TRIES else NEW_KERNEL_AGAIN
                 self.unsure = (*key, tries, time.monotonic() + wait)
                 if tries == 1:
                     k.record.event("kernel_switch_unsure", None, kernel=target.name)
                 return tries < NEW_KERNEL_TRIES
-            self.asked_new = (*key, reads)
+            self.asked_new = (*key, code == 0)
         if not self.asked_new[2]:
             return False
         if all(_taken_over(k, i, p) for i, p in self.workers.items()):
             kernels.reexec(k, target, "rolling")
         return True
+
+    def end_ask(self) -> None:
+        """End and reap the check process of switch_first when one is still there, so none is left behind (#878)."""
+        proc = self.asking[1] if self.asking else None
+        self.asking = ()
+        if proc is not None:
+            proc.kill()  # does nothing when it has ended already
+            proc.wait()
 
     def count_seats(self) -> list[dict]:
         """This round's seats (and workers an earlier dispatcher started that took over just now). Returns the Runs."""
@@ -727,10 +753,16 @@ NEW_KERNEL_TRIES = 3  # asks in a row without an answer before this code rereads
 NEW_KERNEL_AGAIN = 300  # seconds between asks after that
 
 
-def _new_kernel_reads(k, target) -> bool | None:
-    """Whether the Kernel stored at `target` would start on the Kernel config as it is now (kernels.would_start).
-    None: no answer. False only when it said no."""
-    return kernels.would_start(k, target)[0]
+def _new_kernel_reads(k, target) -> subprocess.Popen | None:
+    """Ask whether the Kernel stored at `target` would start on the Kernel config as it is now: the check process of
+    kernels.would_start, started here and not waited for (#878). It ends 0 when it would start, non-zero when not.
+    What it says is not kept. None: it could not be started."""
+    try:
+        return subprocess.Popen(
+            [sys.executable, "-I", "-c", kernels.WOULD_START, str(target), str(k.home)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def _idle_report(k, dm, touched: list[str]) -> None:

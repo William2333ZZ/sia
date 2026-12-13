@@ -68,7 +68,14 @@ class Case(unittest.TestCase):
             resumer=None, adopted={}, touched=[])
         self.addCleanup(parallel.InUse.over, self.k)
         mock.patch.object(kernels, "reexec", side_effect=self.gone).start()
-        self.asked = mock.patch.object(parallel, "_new_kernel_reads", wraps=parallel._new_kernel_reads).start()
+        self.asked = mock.patch.object(parallel, "_new_kernel_reads", side_effect=self.ask_and_wait).start()
+
+    def ask_and_wait(self, k, target, real=parallel._new_kernel_reads):
+        """The check process has ended before the round looks at it, so the round that asks sees the answer (#878)."""
+        proc = real(k, target)
+        if proc is not None:
+            proc.wait(120)
+        return proc
 
     def gone(self, k, target: Path, why: str) -> None:
         raise Switched(target.name, why)
