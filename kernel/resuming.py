@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Mapping
 
-from kernel import agents, desks, kernel_flow, plan_usage, project_tree, runs, workflow_host
+from kernel import desks, kernel_flow, plan_usage, project_tree, runs, supply, workflow_host
 from kernel.limits import ConfigError
 
 # Every reason the Kernel writes for a person's stop starts with this (runs.STOPPED_REASON and the stop that
@@ -151,7 +151,7 @@ def decide(a: dict, now: Now) -> Verdict:
         return Verdict("later", kind, f"{plain}；看护程序处于“已停”状态（有人紧急停过机），撤掉之前不自己接着做")
     held = sorted(p for p in (a.get("programs") or {}).values() if p in now.closed)
     if held:
-        return Verdict("later", kind, f"{plain}；{agents.plain(held[0])} 现在暂停派活，开闸后接着做")
+        return Verdict("later", kind, f"{plain}；{supply.program(held[0]).plain} 现在暂停派活，开闸后接着做")
     done = [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
     if len(done) >= s.max_per_run:
         return Verdict("person", kind, f"{plain}；内核已经自己续做过它 {len(done)} 次，再停下就归人看："

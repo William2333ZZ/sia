@@ -24,11 +24,12 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
     items = store.load()
     issues = gh.list_issues()
     # 已批准、但已经不开着的（做完关掉的、决定方手动关掉的）：撤下批准，排队里不再列它（#100 一批）。
+    # Only on what GitHub says about that issue itself: a listing that left it out is no evidence (ADR-0036).
     open_numbers = {i["number"] for i in issues if i["state"] == "open"}
     for n, rec in items.items():
-        if rec.get("approved") and int(n) not in open_numbers and int(n) not in taken:
+        if rec.get("approved") and int(n) not in open_numbers and int(n) not in taken and (why := _over(gh, int(n))):
             store.set_approved(int(n), False)
-            k.record.event("approval_cleared", None, **desk.ref(int(n)), why="issue 已关闭")
+            k.record.event("approval_cleared", None, **desk.ref(int(n)), why=why)
     filed = workflow_host.filed_by(k, desk.name)
     for issue in issues:
         if issue["number"] in taken:
@@ -97,6 +98,18 @@ def source_state(k, n: int, rec: dict, filed: dict | None = None) -> tuple[str, 
     if runs.is_failed(a) or runs.is_abandoned(a):
         return "missed", a
     return "waiting", a
+
+
+def _over(gh, n: int) -> str:
+    """Why approved Order n is over, read from issue n itself: it is closed, or GitHub has no issue n that a trusted
+    account opened. "" when it is still open or GitHub did not answer: then the approval stays."""
+    try:
+        issue = gh.get_issue(n)
+    except ConfigError:
+        return ""
+    if issue is None:
+        return "issue 不在了，或不是信得过的账号开的"
+    return "issue 已关闭" if issue["state"] != "open" else ""
 
 
 def source_holds(desk: desks.Desk, n: int, rec: dict, filed: dict | None = None) -> bool:

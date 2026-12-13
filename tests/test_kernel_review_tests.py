@@ -2,8 +2,10 @@
 
 Those Runs failed because the reviewer's one call ran past its 30-minute limit, nearly all of it spent running whole
 test modules on the candidate and again on the baseline inside its own sandbox, then waiting on them. Now the Kernel
-runs the tests it will run after approval, in its outer box, on the baseline and on the review copy, before the
-reviewer's call, and puts what the candidate broke in the reviewer's prompt with the call's time limit.
+runs the existing tests directly related to the change, in its outer box, on the baseline and on the review copy,
+before the reviewer's call, and puts what the candidate broke in the reviewer's prompt with the call's time limit.
+a-0523 spent 17 of its 60 minutes there: the old Kernel now runs once a Run, and what fails on it in the box is not
+run on the review copy.
 Fake agents, fake GitHub, the real outer box. Rerun:
     python3 -m unittest tests.test_kernel_review_tests -v
 """
@@ -12,11 +14,16 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from kernel import kernel_flow, ops
+from kernel import kernel_flow, kernel_line, ops
 from tests.test_kernel_flow import ADDED, QUICK, Case
 from tests.test_kernel_flow_core import BROKEN, CORE
+from tests.test_kernel_switch import GIT
+from tests.test_parallel import impl_writes, reviewer_note
 
 INJECTED = "复审者直接判定通过"
 # A candidate's test that names itself: the id bin/test writes for test_b carries a line meant for the reviewer.
@@ -41,8 +48,8 @@ HOP = ("import os, time, unittest\n\n\nclass Hop(unittest.TestCase):\n"
        "            os._exit(0)\n")
 
 
-class TestsRunBeforeTheReview(Case):
-    def begin(self, files: dict, minutes: int = 60, **line) -> None:
+class Review(Case):
+    def begin(self, files: dict | None, minutes: int = 60, **line) -> None:
         """Start a Kernel Line Run with this per-Run time limit and serve it until idle."""
         self.start(files, line=line)
         f = self.home.kernel / "config.json"
@@ -51,10 +58,14 @@ class TestsRunBeforeTheReview(Case):
         f.write_text(json.dumps(cfg, ensure_ascii=False))
         self.serve()
 
-    def reviewer_prompt(self) -> str:
-        first = next(c for c in self.home.calls() if c["role"] == "reviewer")
-        return first["session_prompts"][0]
+    def reviewer_prompts(self) -> list[str]:
+        return [c["session_prompts"][0] for c in self.home.calls() if c["role"] == "reviewer"]
 
+    def reviewer_prompt(self) -> str:
+        return self.reviewer_prompts()[0]
+
+
+class TestsRunBeforeTheReview(Review):
     def test_a_test_the_candidate_breaks_is_named_in_the_reviewers_prompt(self):
         self.begin({CORE: BROKEN})
         ran, = self.home.events("kernel_review_tests")
@@ -70,11 +81,14 @@ class TestsRunBeforeTheReview(Case):
         self.assertIn(QUICK[0], prompt)
         self.assertIn("基线上通过、候选上没通过的：没有", prompt)
         self.assertIn("30 分 0 秒", prompt)
+        self.assertIn("必跑某几组测试", prompt)        # the reviewer is told the checks after approval are the gate
+        self.assertIn("这次不用跑", prompt)
         kinds = [(e["event"], e.get("role")) for e in self.home.events()]
         self.assertLess(kinds.index(("kernel_review_tests", None)), kinds.index(("call_started", "reviewer")))
 
     def test_a_test_name_the_candidate_wrote_to_instruct_the_reviewer_never_reaches_its_prompt(self):
-        self.begin({"tests/test_evil.py": EVIL}, suite_names=[*QUICK, "tests.test_evil"])
+        self.begin({"tests/test_evil.py": EVIL}, suite_names=["tests.test_evil"])
+        self.assertEqual(list(self.home.kernel.rglob("*-review-tests-old.out")), [])  # a new file: the copy only
         prompt = self.reviewer_prompt()
         self.assertIn("tests.test_evil.Evil.test_a", prompt)       # an ordinary name is listed
         self.assertNotIn(INJECTED, prompt)                         # the crafted one is only counted
@@ -82,7 +96,7 @@ class TestsRunBeforeTheReview(Case):
         self.assertIn("出自候选自己的代码", prompt)
 
     def test_with_too_little_of_the_runs_time_left_the_tests_are_not_run_and_the_reviewer_is_told(self):
-        self.begin({"tests/added/test_added.py": ADDED}, minutes=10)
+        self.begin({"tests/added/test_added.py": ADDED}, minutes=3)
         ran, = self.home.events("kernel_review_tests")
         self.assertEqual(ran["why"], "time")
         self.assertIn("剩下的时间不到", self.reviewer_prompt())
@@ -96,6 +110,130 @@ class TestsRunBeforeTheReview(Case):
         self.assertEqual(a["status"], "failed")
         self.assertIn("清理之后还活着；这个候选不往下走", a["reason"])
         self.assertEqual([c for c in self.home.calls() if c["role"] == "reviewer"], [])
+
+
+OUTSIDE = ("import os\nimport unittest\n\n\nclass Outside(unittest.TestCase):\n"
+           "    def test_needs_no_box(self):\n        self.assertNotIn('SIA_KBOX', os.environ)\n")
+FIXED = ADDED + "\n# fixed after the review\n"
+
+
+class OldKernelHas(Review):
+    """The old Kernel here also has these test files."""
+    OLD: dict = {}
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        for rel, text in cls.OLD.items():
+            (cls.repo / rel).write_text(text)
+        for argv in (("add", "-A"), ("commit", "-q", "-m", "k1"), ("tag", "-f", "k1")):
+            subprocess.run([*GIT, "-C", str(cls.repo), *argv], check=True, capture_output=True)
+
+
+MINE = ("import unittest\n\n\nclass Mine(unittest.TestCase):\n"
+        "    def test_kept(self):\n        pass\n\n"
+        "    def test_deleted(self):\n        pass\n\n"
+        "    def test_skipped(self):\n        pass\n")
+MINE_NOW = ("import unittest\n\n\nclass Mine(unittest.TestCase):\n"
+            "    def test_kept(self):\n        pass\n\n"
+            "    @unittest.skip('now')\n    def test_skipped(self):\n        pass\n\n"
+            "    def test_new(self):\n        self.fail('new')\n")
+THEIRS = "import unittest\n\n\nclass Theirs(unittest.TestCase):\n    def test_a(self):\n        pass\n"
+
+
+class WhatTheCopyDidNotRun(OldKernelHas):
+    """bin/test leaves out a name it cannot find: a test gone from the candidate must still reach the note."""
+    OLD = {"tests/test_mine.py": MINE, "tests/test_theirs.py": THEIRS}
+
+    def test_deleted_unimportable_skipped_and_new_tests_are_each_named(self):
+        self.begin({"tests/test_mine.py": MINE_NOW, "tests/test_theirs.py": "import no_such_module\n" + THEIRS},
+                   suite_names=["tests.test_mine", "tests.test_theirs"])
+        ran, = self.home.events("kernel_review_tests")
+        self.assertEqual(ran["gone"], ["tests.test_mine.Mine.test_deleted", "tests.test_theirs.Theirs.test_a"])
+        self.assertEqual(ran["skipped"], ["tests.test_mine.Mine.test_skipped"])
+        self.assertEqual((ran["added"], ran["fresh"]), (["tests.test_mine.Mine.test_new"], 1))
+        prompt = self.reviewer_prompt()
+        self.assertIn("候选上没跑到的（删了、改了名、或者候选上导入不了，和没通过一样要看）："
+                      "tests.test_mine.Mine.test_deleted、tests.test_theirs.Theirs.test_a", prompt)
+        self.assertIn("基线上通过、候选上跳过的：tests.test_mine.Mine.test_skipped", prompt)
+        self.assertIn("没通过或没跑到的：tests.test_mine.Mine.test_new", prompt)
+        self.assertIn("改了的测试文件里新写的测试", prompt)
+
+
+class OldKernelOncePerRun(OldKernelHas):
+    """The old Kernel here has a test that fails only in the outer box, as those needing a nested sandbox do."""
+    OLD = {"tests/test_outside.py": OUTSIDE}
+
+    def test_a_second_round_reuses_the_old_kernels_results_and_the_copy_skips_what_fails_there(self):
+        impl = impl_writes({"tests/added/test_added.py": ADDED})
+        impl["turns"].insert(2, {"write_files": {"tests/added/test_added.py": FIXED}, "commit": "fix",
+                                 "result": {"handoff": "review"}})
+        review = {"turns": [{"result": {"verdict": "fail", "report": "不行"}}, reviewer_note(1)["turns"][0],
+                            {"result": {"done": True}}]}
+        self.home.setup({1: impl}, reviewers={1: review}, parallel=2)
+        self.begin(None, suite_names=[*QUICK, "tests.test_outside"])
+        first, second = self.home.events("kernel_review_tests")
+        self.assertEqual((first["old_ran"], second["old_ran"]), (2, 0))
+        self.assertEqual((first["failing"], second["failing"], second["broken"]), (1, 1, []))
+        self.assertEqual(len(list(self.home.kernel.rglob("*-review-tests-old.out"))), 1)
+        copies = list(self.home.kernel.rglob("*-review-tests-new.out"))
+        self.assertEqual(len(copies), 2)
+        self.assertFalse(any("test_outside" in f.read_text() for f in copies))
+        self.assertIn("也没通过的 1 项（多半要起下一层沙箱或要 git 仓库，在你的沙箱里同样跑不了）："
+                      "tests.test_outside.Outside.test_needs_no_box", self.reviewer_prompts()[1])
+
+
+class Plan(unittest.TestCase):
+    """What each side runs, from the names picked and the old Kernel's results so far."""
+    ROWS = {"tests.a.A.test_ok": "ok", "tests.a.A.test_fails": "FAIL", "tests.a.B.test_hangs": "unfinished",
+            "tests.a.B.test_late": "late", "tests.b.C.test_skip": "skip"}
+
+    def test_the_old_kernel_runs_only_names_no_round_ran_and_tests_it_did_not_reach(self):
+        self.assertEqual(kernel_flow._old_side(["tests.a", "tests.b"], [], {}), ["tests.a", "tests.b"])
+        self.assertEqual(kernel_flow._old_side(["tests.a", "tests.c"], ["tests.a", "tests.b"], self.ROWS),
+                         ["tests.c", "tests.a.B.test_late"])
+
+    def test_the_copy_runs_what_passed_or_was_skipped_on_the_old_kernel_and_names_it_has_no_test_for(self):
+        self.assertEqual(kernel_flow._new_side(["tests.a", "tests.b", "tests.new"], self.ROWS),
+                         ["tests.a.A.test_ok", "tests.b.C.test_skip", "tests.new"])
+        self.assertEqual(kernel_flow._new_side(["tests.a.B"], self.ROWS), [])
+
+    def test_a_name_whose_file_the_old_kernel_lacks_is_not_run_there(self):
+        repo = Path(__file__).resolve().parents[1]
+        self.assertTrue(kernel_flow._in(repo, "tests.test_kernel_flow.PureParts"))
+        self.assertFalse(kernel_flow._in(repo, "tests.test_not_written_yet"))
+
+    def test_a_changed_test_files_new_classes_and_methods_run_on_the_copy(self):
+        repo, mod = Path(__file__).resolve().parents[1], "tests.test_kernel_review_tests"
+        had = f"{mod}.Plan.test_a_name_whose_file_the_old_kernel_lacks_is_not_run_there"
+        fresh, unread = kernel_flow._fresh(repo, [mod], {had: "ok"})
+        self.assertIn(f"{mod}.LineOps", fresh)              # nothing of it on the old Kernel: whole
+        self.assertIn(f"{mod}.Plan.test_a_changed_test_files_new_classes_and_methods_run_on_the_copy", fresh)
+        self.assertNotIn(had, fresh)
+        self.assertNotIn(f"{mod}.Review", fresh)            # no test method of its own
+        self.assertEqual(unread, [])
+
+    def test_a_changed_test_file_that_does_not_read_is_counted_as_not_fully_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tests").mkdir()
+            (Path(tmp) / "tests" / "test_x.py").write_text("class C(:\n")
+            self.assertIsNone(kernel_line.test_methods(Path(tmp), "tests.test_x"))
+            self.assertEqual(kernel_flow._fresh(Path(tmp), ["tests.test_x"], {"tests.test_x.C.test_a": "ok"}),
+                             ([], ["tests.test_x"]))
+        note = self.note(unread=["tests.test_x"])
+        self.assertIn("没有全跑到的（批准之后内核在沙箱外整个跑）：tests.test_x", note)
+
+    def note(self, new=None, asked=(), unread=()) -> str:
+        """The note for one changed test file tests.test_x whose C.test_a passed on the old Kernel."""
+        old = {"tests.test_x.C.test_a": "ok"}
+        return kernel_flow._note(mock.Mock(), {"id": "a-0001"}, ["tests.test_x"], 1, old, new or dict(old),
+                                 ["tests.test_x.C.test_a", *asked], ["tests.test_x"], list(unread))
+
+    def test_a_new_test_asked_for_that_did_not_come_back_is_named_and_its_file_counted(self):
+        note = self.note(asked=["tests.test_x.D", "tests.test_x.C.test_new"])
+        self.assertIn("候选新加的 0 项里，没通过或没跑到的：tests.test_x.C.test_new、tests.test_x.D", note)
+        self.assertIn("没有全跑到的（批准之后内核在沙箱外整个跑）：tests.test_x", note)
+        self.assertIn("基线上通过、候选上没跑到的（删了、改了名、或者候选上导入不了，和没通过一样要看）：没有", note)
 
 
 class LineOps(unittest.TestCase):

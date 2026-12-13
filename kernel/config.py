@@ -20,7 +20,7 @@ import contextlib
 import json
 from pathlib import Path
 
-from kernel import agents, filelock, launcher, limits, seats, survivors
+from kernel import agents, filelock, launcher, limits, seats, supply, survivors
 from kernel.records import brief
 
 
@@ -96,6 +96,8 @@ class Config:
         cfg, team = check(self.file)
         if why := survivors.blind(k.home):
             raise limits.ConfigError(why)
+        if why := k.keychain_exposed:  # the owner's whole GitHub login in reach of a public repo (ADR-0036)
+            raise limits.ConfigError(why)
         launcher.use_models(launcher.checked_models(self.raw().get("models")))
         launcher.use_program_env(launcher.checked_program_env(self.raw().get("program_env")))
         if launcher.SYSTEM == "linux":
@@ -104,7 +106,7 @@ class Config:
             other = sorted(p for p in team.programs if p not in launcher.LINUX_PROGRAMS)
             if other:
                 raise limits.ConfigError("SIA 没有启动：在 Linux 上还不能用 "
-                                         + "、".join(agents.plain(p) for p in other) + " 这样的程序。")
+                                         + "、".join(supply.program(p).plain for p in other) + " 这样的程序。")
         if "opencode" in team.programs:
             if why := agents.opencode_problem(team.adapters["opencode"].settings, k.sandbox_read, k.home):
                 raise limits.ConfigError(f"SIA 没有启动：{why}。")

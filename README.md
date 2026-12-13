@@ -1,184 +1,248 @@
-# SIA（Super Intelligent Agency）
+# SIA
 
-SIA 是一个由多个 Agent 程序（Claude Code、Codex、OpenCode）协作的 Agency：人下 Order，它按一条 Line 做完，交出 Deliverable。
-受保护的 Kernel 负责派活、沙箱、上限、记录和合并；Agent 只在沙箱里干活，改不到 Kernel。
-一条 Line 由若干 Station 按 Workflow 连成，常见的是“实现 → 审查 → 检查 → 合并”。
-SIA 可以改进它自己（改 `sia/` 下的可改部分，由 Kernel 检查后换上新版本），也可以给登记过的外部项目干活。
-外部项目可以带自己的 Line 包，定义自己的 Station 和检查；第一条是“安卓应用转鸿蒙”，已在一台 Linux 服务器上做完过真实的 Order。
+SIA runs coding agents on your Mac to turn GitHub issues into merged changes, and it improves its own code with the same loop. A small protected Kernel has one Claude Code agent build each Order in a sandbox and a second agent review it, then runs the checks itself and merges the result. Once an Order is approved, by you or by an agent you allow to approve, no one has to watch it.
 
-想给自己的项目搭一条 Line，直接读 [build-your-own-line.md](docs/build-your-own-line.md)。
+SIA is one person's working system, not a packaged product. It assumes macOS, and most of its docs and all of its command output are in Chinese.
 
-## 词汇
-
-| 词 | 意思 |
-|---|---|
-| Agency | 整个部门，即 SIA。一个 Kernel 可以带多个 Agency：SIA 自己，以及每个登记的外部项目 |
-| Line（产线） | 接收一个 Order、产出一个 Deliverable 的流水线：若干 Station 用 Workflow 连起来 |
-| Station | 可复用的一站：职责和合格标准、谁来做（Agent 或 Kernel）、要什么输入、交什么输出 |
-| Workflow | Station 的先后顺序；审查不通过退回哪一站、最多退几次 |
-| Agent | 在 Station 上干活的程序实例：Claude Code、Codex 或 OpenCode |
-| Kernel | 所有 Line 共用的底座：沙箱、排队、上限、记录、检查、合并、退回。Line 和 Agent 都改不了它 |
-| Order | 交给 Line 的一个需求。GitHub 上的一张 issue，或本地队列里的一张单 |
-| Deliverable | Line 交付的结果。给外部项目干活时，就是合并进项目目标分支的改动 |
-| Run | 一个 Order 在一条 Line 上走一遍 |
-| Capacity | 某一家程序的额度。同时能跑几个 Run 由内核配置的 `parallel_attempts` 定 |
-
-另有两个身份词：决定方（SIA 之外批准 Order、回答问题、叫停的一方）；动手方 / 把关方（Kernel 只认的两个沙箱身份，
-配置里写作 `implementer` / `reviewer`）。完整词汇见 `GLOSSARY.md`。
-
-## 各部分怎么拼在一起
-
-```text
-Kernel（kernel/、bin/sia、guard/）    受保护。派活、沙箱、上限、记录、检查、合并。Agent 写不到
-SIA 可改部分（sia/）                  编排：怎样带着 Agent 走完一条 Line、提示词、Station 库。
-                                      由 Kernel 存成一个个版本，检查通过才换上，可以退回
-Line 包（<某个仓库>/line/）           一条具体的 Line：定义、角色提示词、自己的 Station、脚本。
-                                      决定方用 sia line install 装进 Kernel 的存储，装了才生效
-项目（登记在内核配置的 projects 里）  Line 干活的对象：一个仓库、一个目标分支、一条检查命令
-SIA 主目录（--home）                  一次部署的全部状态：kernel/config.json、记录、各版本、Run 的现场
+```mermaid
+flowchart TD
+    goal["Goal: docs/goal.md"] --> pick["Picking Run proposes Order drafts<br/>when the queue is empty (opt-in)"]
+    person["A person opens a GitHub issue"] --> order
+    pick --> order["Order"]
+    order --> approve{"Approved?<br/>by you, or by the keeper agent (opt-in)"}
+    approve -->|yes| impl["Implementer agent changes a copy<br/>in a sandbox"]
+    impl --> review["Reviewer agent reads a clean review copy<br/>in a sandbox"]
+    review -->|fails| impl
+    review -->|passes| checks["Kernel runs the checks in a sandbox"]
+    checks -->|fail| impl
+    checks -->|pass| land["Kernel lands the change"]
+    land --> own["SIA's own part: a new numbered version"]
+    land --> proj["Your project: a merged pull request"]
+    land --> kern["The Kernel itself: approved, then swapped in (opt-in)"]
+    kern --> guard["Guard rolls back a new Kernel<br/>that does not come up"]
 ```
 
-- 分支：`master` 是 Kernel；`sia-live` 的每个提交是一整份“Kernel 加 SIA 可改部分”，SIA 自己的文档（`docs/`、`GLOSSARY.md`）也只在这个分支上。
-- 一次项目 Run 的顺序：Kernel 取项目的副本放进现场 → 按 Line 的 Station 依次调 Agent → 把关方在审查副本上审 →
-  Kernel 在沙箱里跑项目登记的检查命令 → 通过才合并进目标分支。检查没过或合并冲突会交回动手方，有次数上限。
-- 内核配置只有决定方能写。Line 包定站、顺序、提示词、脚本；上限、沙箱看得到什么、哪条命令当检查，都由内核配置定，包里写了也不看。
+## Vocabulary
 
-## 在哪里跑
+| Term | Meaning |
+|---|---|
+| Kernel | The protected base that every Line shares: dispatch, sandboxes, limits, records, checks, merges, rollback. Agents cannot write it. SIA can change it only through the Kernel Line, which is off by default. |
+| Agency | One body of work the Kernel serves: SIA itself, and each project you register. Each has its own queue. |
+| Order | One request, as a GitHub issue or an entry in a local queue. Nothing runs until an Order is approved, and approval locks its text. |
+| Line | The way an Order becomes a result: a set of Stations joined by a Workflow. |
+| Station | One reusable step: its job, its pass criteria, who does it (an agent or the Kernel), and its inputs and outputs. |
+| Workflow | The order of Stations, where a failed review sends work back, and how many times. |
+| Run | One pass of one Order through a Line. |
 
-| | macOS | Linux |
-|---|---|---|
-| 沙箱 | `sandbox-exec` | `bwrap`（要有 `/usr/bin/bwrap`，没有就不启动） |
-| 能用的程序 | Claude Code、Codex | OpenCode（Linux 上目前只能用它） |
-| Order 队列 | GitHub issue（`github.kind` 写 `gh`） | 本地队列（`github.kind` 写 `local`），不连 GitHub |
-| Agent 的网络 | 经本机代理 `127.0.0.1:7890` 上网，本机其他端口不通 | 不给网。模型请求经 Kernel 在沙箱外转发，密钥不进沙箱 |
-| 看护程序（guard） | 由 `launchd` 每分钟跑一次 | 没有安装办法，出问题要人看 |
-| Kernel Line（SIA 改 Kernel） | 可以开 | 不能用 |
+SIA's code has two halves. The Kernel (`kernel/`, `bin/`, `guard/`, `tests/`) is protected. SIA's own part is everything else, mainly `sia/` and SIA's own docs. It holds the orchestration, prompts, and Station library. Runs can change SIA's own part, and the Kernel stores each accepted change as a numbered version. Version 1 is called the seed.
 
-## 快速开始一：macOS，GitHub 队列
+The other roles in the diagram:
 
-前提：Claude Code 装在 `~/.local/bin/claude`；`gh` 已登录；本机代理开在 `127.0.0.1:7890`（Kernel 里写死的地址）；用 Codex 的话还要装好 Codex。
+- The implementer writes the change in its own folder of the Run's workspace. The reviewer is a separate agent that judges it and can write only its own folder.
+- A picking Run (opt-in) reads SIA's goal in `docs/goal.md` when the queue is empty and proposes Order drafts.
+- The keeper (opt-in) is an agent the Kernel wakes on a timer to make routine decisions, such as approving Orders.
+- The guard is a small separate program that rolls back a new Kernel that fails to come up.
+- A seat is room for one Run. Agents are Claude Code or Codex on macOS, and OpenCode on Linux.
 
-1. 取代码，建主目录，写内核配置 `<home>/kernel/config.json`：
+The full glossary is [GLOSSARY.md](GLOSSARY.md) (Chinese).
+
+## Quick start (macOS)
+
+### Prerequisites
+
+- macOS. Agents run under `/usr/bin/sandbox-exec`. A Linux setup with `bwrap` and OpenCode exists; see [docs/operator-guide.zh.md](docs/operator-guide.zh.md).
+- Python 3.10 or newer, installed outside your home folder (Homebrew works). The sandbox cannot read your home folder, so a Python from pyenv, uv, or conda under `~` fails inside it. The `/usr/bin/python3` that ships with macOS is 3.9 and fails at import.
+- `git`, and `gh` logged in. The Kernel uses your `gh` login to read issues, push branches, and open and merge pull requests.
+- Claude Code from its native installer, so that `~/.local/bin/claude` exists, and logged in. Runs use your Claude plan's usage.
+- An HTTP proxy listening on `127.0.0.1:7890`. The Kernel points every agent at it, and the sandbox allows no other local port. Without a proxy there, agents cannot reach the model API. There is no setting for this; the address is `NETWORK_ALLOWLIST` in `kernel/launcher.py`.
+
+### 1. Get the code and check your machine
+
+The `sia-live` branch holds the Kernel plus the current version of SIA's own part. `master` holds the Kernel plus the seed, which cannot work on other projects.
+
+```bash
+git clone --branch sia-live https://github.com/William2333ZZ/sia.git
+cd sia
+python3 -c 'import sys; print(sys.version, sys.prefix)'   # 3.10+, not under your home folder
+bin/test tests.test_kernel_skeleton tests.test_isolation
+```
+
+The two test modules run full Runs with stand-in agents and probe the real sandbox. They make no model calls. One probe checks that Claude Code still sees its login inside the sandbox.
+
+### 2. Create a home and a Kernel config
+
+All state for one deployment lives in a home folder. Set it once per shell:
+
+```bash
+export SIA_HOME="$HOME/sia-home"
+alias sia="python3 $PWD/bin/sia"
+mkdir -p "$SIA_HOME/kernel"
+gh repo create <owner>/sia-orders --private   # the queue: its issues are Orders
+```
+
+Write `$SIA_HOME/kernel/config.json`. Only you write this file; agents cannot reach it.
 
 ```json
 {
   "limits": {"per_attempt_usd": 5, "per_attempt_minutes": 60},
   "agent": {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]},
   "parallel_attempts": 2,
-  "github": {"kind": "gh", "repo": "<owner>/<repo>"},
+  "github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false},
   "decision_maker": {"kind": "cli"}
 }
 ```
 
-2. 用户本人运行一次，给 Claude 实例存专用登录（令牌不显示）。没有它时实例读得到钥匙串，给外部项目干活的 Run 会被拒绝开工：
+- `limits` caps each Run's spend and time. They have no defaults, and SIA refuses to start without them. The dollar cap is a backstop computed at public prices.
+- `parallel_attempts` is the number of seats. `agent.slots` says which program plays each role.
+- `"publish": false` keeps the Kernel from pushing SIA's versions to the queue repository. Without it, each version becomes a pull request into a `sia-live` branch there, which the Kernel starts from that repository's `master`.
+- `decision_maker` `cli` sends questions and approval requests to `sia inbox`.
+- To skip GitHub, use `"github": {"kind": "local"}` and file Orders with `sia order add --title "<title>" --body-file <file>`.
+
+Run `sia status`. It prints, in Chinese, that there are no Runs yet and that 0 of 2 seats are busy.
+
+### 3. Give agents their own Claude login
 
 ```bash
-python3 <repo>/bin/sia --home <home> claude-login
+sia claude-login
 ```
 
-3. 在 GitHub 仓库里开一张 issue 当 Order，然后批准、开工：
+Run it once, yourself. It runs `claude setup-token` and stores the token in the Kernel store without showing it. Without it, agents on macOS can read your login keychain, and Runs for other projects refuse to start.
+
+### 4. File, approve, and run an Order
+
+This first Order is work on SIA itself. Open an issue in the queue, for example titled `Add an English summary to GLOSSARY.md`, with the body "Add one English sentence under the title that says what the file is. Done when the first paragraph is English and nothing else changed." Then:
 
 ```bash
-python3 <repo>/bin/sia --home <home> approve <issue 编号>
-python3 <repo>/bin/sia --home <home> serve
+sia approve <issue-number>
+sia serve --until-idle
 ```
 
-用到 Codex 而还没做专用登录时，`sia` 会拒绝启动并打印要运行的那条登录命令。
+`sia status` shows progress, and `sia inbox` lists anything waiting for you. The first Run stores SIA's own part from your checkout as version 1. Each Run keeps its workspace in `$SIA_HOME/work/<Run>/` and its full log in `$SIA_HOME/kernel/runs/<Run>/`, and its summary lists the calls, time, and tokens it used. To remove SIA, run `sia service uninstall` if you installed the service, unload the guard's launchd job if you installed it, and delete `$SIA_HOME`.
 
-## 快速开始二：Linux，本地队列加 OpenCode
+## What it does
 
-前提：`python3`（3.10 够用）、`git`、`/usr/bin/bwrap`、一个 OpenCode 程序、一个 `https://` 的模型网关和它的密钥。
+- Works each approved Order through a Line: implement, review, Kernel checks, land. In the default Line a failed review goes back to the implementer up to 2 times, and a failed check or merge conflict up to 2 times.
+- Runs three kinds of Run. SIA's own Runs change SIA's own part and become a new version. Project Runs end in a merged pull request on the project's target branch. Kernel Line Runs change the Kernel and are off by default.
+- Keeps running without you. `sia service install` keeps `sia serve` up under launchd or systemd. A Run stopped by a crash, a service stop, or a GitHub or network failure resumes by itself up to 3 times.
+- Pauses new work for one program, without stopping its running Runs, when it hits its plan's usage limit (until the reset) or when its last 5 Runs all failed (until `sia unpause`).
+- Can pick its own work (off by default). The Kernel screens each draft from a picking Run before it becomes an Order.
+- Can approve Orders with the keeper (off by default). Its tiers are `off`, `advise`, and `act`, with default caps of 2 approvals per round and 10 per day.
+- Gives each project its own Line. A Line package adds Stations, prompts, and scripts. Limits, sandbox reach, and the check command stay in the Kernel config.
 
-1. 取一份 `sia-live` 分支上的提交（Kernel 和 `sia/` 都在里面）。第一次 Run 会把这份代码里的 `sia/` 存成第 1 版。
-2. 建主目录，放模型密钥：`<home>/kernel/model.key`，一行、权限 600、属于自己。密钥由用户本人放。
-3. 写 `<home>/kernel/config.json`（`chmod 600`）：
+## How the loop works
 
-```json
-{
-  "limits": {"per_attempt_usd": 5, "per_attempt_minutes": 120},
-  "call_timeout_seconds": 2400,
-  "agent": {"slots": [{"implementer": "opencode", "reviewer": "opencode"}]},
-  "parallel_attempts": 2,
-  "opencode": {
-    "binary": "<opencode 程序的绝对路径>",
-    "provider": "gateway",
-    "model": "<model>",
-    "base_url": "https://<gateway-url>",
-    "api": "responses",
-    "key_file": "<home>/kernel/model.key",
-    "limits": {"per_call": 1000000, "per_run": 5000000, "per_day": 20000000}
-  },
-  "sandbox_read": ["<opencode 所在目录>", "<项目的构建工具目录>"],
-  "github": {"kind": "local"},
-  "decision_maker": {"kind": "cli"}
-}
-```
+1. An Order waits in the queue until it is approved. You approve with `sia approve`, or `sia accept` for a picking draft, unless the keeper does it.
+2. `sia serve` starts a Run when a seat is free. The Kernel copies the current code into the Run's workspace.
+3. The implementer changes the copy.
+4. The Kernel builds a review copy: the baseline plus one commit, with none of the implementer's notes. The reviewer judges it against the Order's locked text.
+5. The Kernel runs the checks in a sandbox. For SIA's own part these are SIA's unit tests, plus a small fixed task that proves the new version can still change itself. For a project, it is the check command you registered.
+6. The Kernel lands the change after checking that it is the tree that was reviewed. SIA's own part becomes a new version, and older versions stay available. Project changes merge through a pull request. Kernel changes wait for an approver, who runs `sia approve-kernel` with the change's fingerprint.
+7. After a Kernel swap, the guard watches the new Kernel through a trial period. You install the guard to run every minute under launchd: `python3 guard install --home "$SIA_HOME"`, then `python3 guard launchd --home "$SIA_HOME"` prints the job.
 
-4. 接上项目（登记、把项目目录的提交推进 Kernel 的本机仓库、装 Line 包并让这个项目走它）、开单、批准、开工
-（细节和每一步的坑见 [build-your-own-line.md](docs/build-your-own-line.md)）：
+## Safety model
+
+### What the Kernel enforces
+
+- Every agent runs in an OS sandbox, with the gaps listed in the next section. On macOS the profile denies reads of your home folder, other users' folders, external volumes, and temp folders, with a short allowlist. It denies writes outside the agent's own folder, most system services, Apple events, signals to other processes, and local ports other than the proxy.
+- Agents cannot write the Kernel store (`$SIA_HOME/kernel/`: config, records, versions, Line packages, keys). They get no push or merge step; the Kernel does both, outside the sandbox.
+- Per-Run time and spend caps, a per-call timeout, and the dispatch pauses above stop work when they trip.
+- Every Run is recorded in the append-only `kernel/records/events.jsonl`.
+- `sia stop` stops all Runs and keeps their workspaces. The guard has its own stop that uses no Kernel code.
+- Old versions stay: `sia rollback`, `switch-sia --back`, `switch-kernel --back`, and `line back`.
+- A Kernel change passes a static gate run by the old Kernel and waits for an approval of its exact fingerprint. It then must pass the existing tests and a check that the old Kernel can still read the state the new one writes. The Kernel will not swap without the guard installed. In the trial period the guard rolls back if the new Kernel's dispatcher is not up after 3 minutes or its heartbeat is 10 minutes old. A few paths never change through the Kernel Line: the guard, the Kernel store and swap code, that state check, the limits, the login readers, the service installer, `bin/`, and `.github/`.
+- Project repositories must be private. The Kernel refuses to onboard a public one and will not write on its issues.
+
+### What it does not protect against
+
+- On macOS the sandbox allows by default and denies listed categories. Other categories, such as hardware devices and shared memory, stay open (issue #31). Agents can reach the internet. On Linux the sandbox has no network; the Kernel forwards model requests from outside it and holds the key.
+- Without `sia claude-login`, macOS agents can read your login keychain, which holds your `gh` token. They then hold your whole GitHub account ([ADR-0010](docs/adr/0010-instances-may-hold-user-credentials-in-first-version.md)). SIA refuses to start Runs in that mode while its repository is public or `github.public` is set.
+- The Kernel merges with your own GitHub login, and SIA sets up no branch protection. A bug in the Kernel's gates has no second line of defense.
+- A Kernel change approver reads a diff and summary that contain text written by the agent under review. An approved bad Kernel runs outside the sandbox as you. The guard catches a Kernel that does not start, not one that misbehaves.
+- One agent call can overshoot the spend cap before the Kernel stops it.
+- A project's check command can run scripts from the project repository. An implementer that edits those scripts edits the check. The reviewer is told to treat that as a change to the check.
+- Only the repository's owner and the logins in `github.trusted_authors` count on GitHub. The Kernel drops every issue, comment and pull request anyone else writes, by the author login GitHub reports. It lists each trusted login's issues separately, so other accounts' issues cannot push them out. It withdraws an approval only when that issue itself reads as closed or gone ([ADR-0036](docs/adr/0036-only-trusted-authors-count.md)). This does not stop an agent from reading a stranger's public text over the network and copying it into a follow-up. SIA's own queue may be public only with `"github": {"public": true}`; a project's queue must be private. Before you make the queue public, limit interactions to collaborators and turn Actions off (ADR-0036, "Settings at flip time").
+- A sandbox escape is out of scope ([ADR-0006](docs/adr/0006-kernel-isolation-by-os-sandbox.md)).
+
+## Onboard your own project
+
+One command registers a project as its own Agency. Run it with `--dry-run` first: it prints each step and how to undo it.
 
 ```bash
-python3 <repo>/bin/sia --home <home> project onboard <本机的项目目录> --check "<检查命令>" --line <含 line/ 的目录> --dry-run
-python3 <repo>/bin/sia --home <home> project onboard <本机的项目目录> --check "<检查命令>" --line <含 line/ 的目录>
-python3 <repo>/bin/sia --home <home> order add --project <项目名> --title "<标题>" --body-file <正文文件>
-python3 <repo>/bin/sia --home <home> approve <编号>
-python3 <repo>/bin/sia --home <home> serve
+sia project onboard <owner>/<repo> --check "npm test" --dry-run
+sia project onboard <owner>/<repo> --check "npm test"
 ```
 
-第一行只说会做什么，第二行真的做，最后说第一张单怎么开；再运行一次什么都不改。手动做是 `project add`、`line install`、`project line <项目名> <Line 的名字>`。`parallel_attempts` 写 1 时 `serve` 做完就退出；写 2 或更大才常驻等新的批准。
+It checks that the repository answers and is private, registers the project with its branch (default `main`) and check command, and installs a Line package if you pass `--line <dir>`. It then prints how to file the first Order. Running it again changes nothing. There is no offboarding command yet; remove the entry from `projects` in the config by hand.
 
-## 决定方每天用的命令
+- By default, Orders for the project are issues in SIA's queue with the label `project:<name>`. With `--queue own` they are issues in the project's repository, approved as `sia approve <name>#<number>`.
+- Without `--line`, Runs use the default Line: implement, review, run your check, merge. Writing a Line package is covered in [docs/build-your-own-line.md](docs/build-your-own-line.md) (Chinese), including troubleshooting.
+- The Kernel runs only the check command you registered. It never reads one from the repository.
 
-所有命令都是 `python3 <repo>/bin/sia --home <home> <命令>`；也可以设环境变量 `SIA_HOME` 省掉 `--home`。
-退出状态：0 完成，1 失败，2 被拒绝，3 停在半路。
+## Command cheat-sheet
 
-| 命令 | 做什么 |
+Every command is `python3 bin/sia --home <home> <command>`, or `sia <command>` with the alias and `SIA_HOME` above. Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
+
+| Command | What it does |
 |---|---|
-| `status` | 大白话摘要：每个 Run 的状态、排队、暂停的闸、项目、OpenCode 今天用的词元 |
-| `inbox` | 所有等你回答或批准的事项 |
-| `answer <项> "<回答>"` / `accept <项>` / `reject <项> "<原因>"` | 答复 `inbox` 里的一项；答完用 `resume` 让 Run 接着做 |
-| `approve <编号>...` | 批准并锁定 Order。SIA 的写编号；项目自己队列的写 `<项目名>#<编号>` |
-| `order add --project <名> --title "…" --body-file <文件>` | 本地队列开单（开出来还没批准）；`order list` 看单 |
-| `serve` | 持续做已批准的 Order；`--until-idle` 做完就停 |
-| `run "<需求>"` | 只做一次，做完或停下才返回 |
-| `stop` | 叫停正在做的全部 Run（现场保留） |
-| `resume [第几次]` | 续做停在半路的 Run；不写编号就是全部能续的 |
-| `abandon [第几次]` | 放弃停在半路的 Run（现场保留） |
-| `unpause` | 某家程序连续没做成被暂停派活，看过原因后恢复 |
-| `project onboard <所有者/仓库 或 目录>` | 一条命令接上一个项目：查仓库、登记、分队列和席位、装 Line、建标签，说第一张单怎么开；`--dry-run` 只说不做 |
-| `project add / list / queue / goal / line` | 登记外部项目、列出、定它的单提在哪、写它的目标、定它走哪条 Line |
-| `line install <目录>` / `line list` / `line back <名字>` | 装 Line 包、列出、回到上一份 |
-| `switch-kernel <标签或提交> [--repo <仓库>]` | 换 Kernel：新开工的 Run 用新的，正在做的照旧做完；`--back` 回上一份 |
-| `switch-sia <提交或标签> [--repo <仓库>]` | 把 SIA 可改部分换成那个提交里的版本（先过检查；有 Run 在进行时拒绝）；`--back` 回上一版 |
-| `rollback <版本号>` | 把 SIA 的运行版本退回任一旧版本 |
-| `publish` | 把还没发到 GitHub 的记录马上发出去 |
-| `kernel-pending` / `approve-kernel` / `reject-kernel` | Kernel Line：看、批准、否掉 SIA 对 Kernel 的改动 |
-| `triage` / `keeper report` | 分诊 Agent、看护 Agent 做过什么 |
+| `status` | Plain summary of Runs, the queue, paused programs, and projects |
+| `inbox`, `answer`, `accept`, `reject` | Items waiting for you, and your reply; then `resume` |
+| `approve <N>...` | Approve and lock Orders (`<project>#<N>` for a project's own queue) |
+| `serve [--until-idle]` | Work approved Orders. With 2 or more seats it waits for new approvals; `--until-idle` stops when the queue is empty |
+| `run "<request>"` | One Run on SIA itself, without an issue |
+| `stop`, `resume [N]`, `abandon [N]` | Stop all Runs, continue stopped ones, or give one up; workspaces are kept |
+| `unpause` | Resume new work for a program paused after repeated failures |
+| `service install`, `uninstall`, `status` | Keep `serve` running under launchd or systemd |
+| `project onboard`, `add`, `list`, `queue`, `goal`, `line` | Register and configure projects |
+| `order add`, `list` | Local queue |
+| `line install`, `list`, `back` | Line packages |
+| `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; `--back` returns |
+| `kernel-pending`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Review Kernel changes |
+| `keeper report`, `triage` | What the opt-in keeper and triage agents did |
+| `claude-login` | Store a dedicated Claude Code login in the Kernel |
+| `publish` | Send pending GitHub writes now |
 
-不在上面的词（例如 `sia lines`）是 SIA 自己的命令，由运行版本在沙箱里执行。
+Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.
 
-## 安全模型
+## Repository map
 
-- **沙箱**：每个 Agent 都在沙箱里。动手方只能写现场的 `impl/`，把关方只能写 `review/`；用户主目录、别的用户目录、登录凭据的位置读不到。
-- **Agent 碰不到的**：Kernel 的代码和存储（`<home>/kernel/`：配置、记录、各版本、装好的 Line 包、模型密钥）；项目仓库的推送和合并（只有 Kernel 做）。
-- **Linux 更严**：沙箱没有网络；OpenCode 的模型请求经 Kernel 转发，转发处换上真密钥并数词元，到上限就不再转发。
-- **改动必须审过才合并**：把关方在 Kernel 准备的审查副本上审；Kernel 核对要合并的那一份就是审过的那一份，再跑检查命令。
-- **上限**：每个 Run 的时长、单次调用的超时、每家程序的调用次数、OpenCode 的词元（每次调用、每个 Run、每天）。到了就停，不会悄悄超。
-- **叫停和退回**：`sia stop` 随时叫停；SIA 的版本、Kernel、Line 包都保留旧的，分别用 `rollback` / `switch-sia --back`、`switch-kernel --back`、`line back` 回去。
-- **看护程序（guard）**：独立于 Kernel 的小程序。新 Kernel 换上后进入试用期，派活进程起不来或心跳停了，自动换回最近一份好的并告警。目前只有 macOS 的安装办法。
-- **记录**：所有 Run（成、败、叫停、放弃）都记在 `<home>/kernel/records/events.jsonl`，只追加。
-
-## 去哪看细节
-
-| 想知道 | 看 |
+| Path | What it is |
 |---|---|
-| 给自己的项目搭一条 Line | [build-your-own-line.md](docs/build-your-own-line.md) |
-| 词汇 | `sia-live` 分支的 `GLOSSARY.md` |
-| 产品说明、现在做到哪了 | `sia-live` 分支的 `docs/product.md` |
-| Line 定义的写法（`sia lines check`） | `sia-live` 分支的 `docs/line-designer.md` |
-| Order 草稿的格式（SIA 自己的 Line 用） | `sia-live` 分支的 `docs/order-format.md` |
-| 为什么这样设计 | `docs/adr/`：0006 沙箱、0007 Kernel 边界、0016 并行、0023 Kernel Line、0025 外部项目、0027 Agency 与席位、0030 Linux 和 Line 包 |
-| 每条命令的参数 | `python3 bin/sia --home <home> <命令> --help`，或 `kernel/cli.py` |
-| 配置项的精确规则 | `kernel/limits.py`、`kernel/agents.py`、`kernel/launcher.py`、`kernel/projects.py`、`kernel/candidate_checks.py` |
+| `bin/sia`, `bin/test` | The command line, and a parallel runner for the test suite |
+| `kernel/` | The Kernel. `kernel/launcher.py` builds the sandboxes; `kernel/cli.py` defines the commands |
+| `kernel/vendor/` | Pinned copies of the pstack and mattpocock-skills skill packs that every Claude Code agent loads |
+| `guard/` | The guard. It uses only the Python standard library and never imports `kernel` |
+| `sia/` | SIA's own part: orchestration, prompts, and the Station library |
+| `tests/` | Kernel tests. `tests/added/` holds tests that Kernel Line Runs added; they run only in a sandbox |
+| `docs/adr/` | Decision records. 0001 to 1000 belong to the Kernel; SIA's own start at 1001 |
+| `docs/build-your-own-line.md` | How to write a Line package |
+| `docs/operator-guide.zh.md` | The operator guide, including the Linux setup |
+| `GLOSSARY.md`, `CODING_STANDARDS.md` | Domain terms, and the rules for code in this repository |
 
-读 `sia-live` 上的文件不用切分支：`git show origin/sia-live:docs/product.md`。
+Branches: `master` is the Kernel and the seed, written only from outside SIA. `sia-live` mirrors the current version of SIA's own part and is written only by the Kernel. `sia/<Run>` and `kernel/<Run>` are the Kernel's pull request branches.
+
+## Status and limitations
+
+- This is one person's working system, built for the owner's own Mac and projects. Agents wrote most of it. Of the 283 non-merge commits on `master` up to `5891a44`, 277 carry a `Co-Authored-By: Claude` line. Up to `6d20d27`, `sia-live` holds 225 commits that each record a new version of SIA's own part. Its [merged pull requests into `sia-live`](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live) show real Orders and their results.
+- It assumes macOS: `sandbox-exec`, launchd for the guard, `~/.local/bin/claude`, and the proxy on `127.0.0.1:7890`. On Linux, only OpenCode works, Orders use the local queue, and the guard has no installer.
+- The language is mostly Chinese. Every command prints Chinese, and 29 of the 33 decision records in `docs/adr/` are in Chinese. Recent code comments and a few decision records are in English.
+- Picking, the keeper, the triage agent, and the Kernel Line are off until you turn them on in the config.
+- Codex needs its own dedicated login, which the Kernel checks before it starts a Run.
+
+## Credits
+
+SIA follows ideas from Lauren Tan (poteto): the [pstack](https://github.com/cursor/plugins/tree/main/pstack) skills and the talk "All Code Is Slop (Except Mine)". Two show up directly in the design. Rules go into code structure and checks before prose ([ADR-0013](docs/adr/0013-rules-sink-into-structure-and-checks-prose-last.md)). The keeper approves Orders by the rules of pstack's triage bot ([ADR-0032](docs/adr/0032-the-keeper-approves-orders.md)). The Kernel loads a pinned copy of pstack 0.15.51 into every Claude Code agent, and a copy of Matt Pocock's mattpocock-skills 1.3.2 the same way. Both copies keep their MIT licenses in `kernel/vendor/`. This project is not affiliated with or endorsed by either author.
+
+## License
+
+MIT; see [LICENSE](LICENSE). Third-party code and its licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Read further
+
+| To learn | Read |
+|---|---|
+| How to run and operate SIA, Linux included (Chinese) | [docs/operator-guide.zh.md](docs/operator-guide.zh.md) |
+| How to build a Line for your project (Chinese) | [docs/build-your-own-line.md](docs/build-your-own-line.md) |
+| Why the sandbox looks the way it does | [ADR-0006](docs/adr/0006-kernel-isolation-by-os-sandbox.md) |
+| How SIA changes its own Kernel | [ADR-0023](docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md) |
+| Projects, Agencies, and seats | [ADR-0025](docs/adr/0025-runs-for-external-projects.md), [ADR-0027](docs/adr/0027-agencies-and-seats.md) |
+| What SIA is aiming at, and how far it got | `docs/goal.md` and `docs/product.md` on the `sia-live` branch |

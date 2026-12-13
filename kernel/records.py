@@ -17,7 +17,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import filelock, plan_usage
+from kernel import filelock, plan_usage, supply
 
 STATUS_PLAIN = {
     "running": "正在进行",
@@ -67,11 +67,6 @@ OUTCOME_PLAIN = {
     "quota": "这一家的套餐额度用完了，内核停下",
     "login": "登录出了问题，内核按叫停处理",
 }
-
-# 智能体程序的叫法（#95）。Codex 不按美元计：它的调用只报用时和用量（词元），两家分开记。
-PROGRAM_PLAIN = {"claude-code": "Claude Code", "codex": "Codex", "fake": "假 Claude", "fake-codex": "假 Codex",
-                 "opencode": "OpenCode", "fake-opencode": "假 OpenCode"}
-NO_DOLLARS = ("codex", "fake-codex", "opencode", "fake-opencode")
 
 
 def now() -> str:
@@ -157,7 +152,7 @@ def program_usage(a: dict) -> dict[str, tuple[int, float, dict]]:
 
 def _quota_span(a: dict, program: str) -> str:
     """这次尝试里这一家的套餐额度从多少到多少（第一次调用前 → 最后一次调用后，各窗口）。"""
-    calls = [c for c in a["calls"] if plan_usage.program_of(c.get("program") or "claude-code") == program
+    calls = [c for c in a["calls"] if supply.program(c.get("program") or "claude-code").family == program
              and (c.get("quota") or {}).get("after")]
     if not calls:
         return ""
@@ -177,7 +172,7 @@ def usage_lines(a: dict) -> list[str]:
     """给人看的用量（#38）：按套餐说——调用了几次、用时、词元、额度用了多少。不说美元。"""
     lines = []
     for p, (n, secs, tokens) in usage_by_family(a).items():
-        text = f"{plan_usage.PLAIN.get(p, p)}：调用 {n} 次、用时 {duration(secs)}"
+        text = f"{supply.program(p).family_plain}：调用 {n} 次、用时 {duration(secs)}"
         if tokens:
             text += f"、词元 {plan_usage.tokens_text(tokens)}"
         span = _quota_span(a, p)
@@ -189,7 +184,7 @@ def usage_by_family(a: dict) -> dict[str, tuple[int, float, dict]]:
     """按两家（Claude / Codex）合起来：假智能体算它模仿的那一家。"""
     out: dict[str, tuple[int, float, dict]] = {}
     for p, (n, secs, tokens) in program_usage(a).items():
-        fam = plan_usage.program_of(p)
+        fam = supply.program(p).family
         n0, s0, t0 = out.get(fam, (0, 0.0, {}))
         out[fam] = (n0 + n, s0 + secs, plan_usage.add_tokens(dict(t0), tokens))
     return out
@@ -215,8 +210,8 @@ def attempt_text(a: dict) -> str:
         by_program = program_usage(a)
         for i, c in enumerate(a["calls"], 1):
             program = c.get("program", "")
-            named = program and (len(by_program) > 1 or program in NO_DOLLARS)  # 只用一家 Claude 时照旧不写
-            who = ROLE_PLAIN.get(c["role"], c["role"]) + (f"（{PROGRAM_PLAIN.get(program, program)}）" if named else "")
+            named = program and (len(by_program) > 1 or not supply.program(program).dollars)  # 只用一家 Claude 时照旧不写
+            who = ROLE_PLAIN.get(c["role"], c["role"]) + (f"（{supply.program(program).plain}）" if named else "")
             spent = f"用时 {duration(c['seconds'])}"
             tokens = _tokens(c)
             if tokens:

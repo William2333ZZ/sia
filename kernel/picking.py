@@ -74,6 +74,8 @@ MAX_LISTED = 30          # 材料里每一类最多列多少项
 FOLLOWUP_BODY_CHARS = 3000
 FOLLOWUP_COMMENTS = 5        # 每张攒着的单带最近几条评论（决定方的答复、分诊建议都写在评论里）
 FOLLOWUP_COMMENT_CHARS = 1500
+# An issue whose comments the channel could not all read (github_channel: comments_incomplete).
+COMMENTS_INCOMPLETE = "（这张单的评论太多，内核这一轮没能读全：上面可能缺了最新的几条。）"
 KERNEL_REJECTION_CHARS = 500  # recent-runs.md 里 Kernel 候选被拒的原因最多带多少字
 MUST_BE_A_PERSON = "内核（提到也算）、放宽上限或权限、对外发布、凭据、删数据、钱或账号、仓库可见性"
 
@@ -317,6 +319,8 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
             for c in comments[-FOLLOWUP_COMMENTS:]:
                 lines += ["", "> " + c.strip()[:FOLLOWUP_COMMENT_CHARS].replace("\n", "\n> ")]
             lines.append("")
+        if i.get("comments_incomplete"):
+            lines += [COMMENTS_INCOMPLETE, ""]
     if not held:
         lines.append("（没有）")
     (out / "followups.md").write_text("\n".join(lines) + "\n")
@@ -1040,6 +1044,8 @@ def _owner_text(repo: str, issues: list[dict] | None, problem: str) -> str:
             block.append("")
         elif kind:
             block += ["主人还没有评论。", ""]
+        if i.get("comments_incomplete"):
+            block += [COMMENTS_INCOMPLETE, ""]
         sections[kind].append(block)
     titles = {"": "主人开的单（开着的，新的在前）", QUESTION: f"选活问主人的问题（{QUESTION}，新的在前，关了的也列）",
               PLAN: f"选活的打算（{PLAN}）"}

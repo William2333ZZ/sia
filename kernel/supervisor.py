@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 
 from kernel import (agents, claude_login, config, dispatch, login_check, desks, gates, landing, launcher, limits,
-                    publish, seats, workflow_host, order_ops, order_queue, plan_usage)
+                    publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (candidate_checks, keeper, line_packages, onboard, picking, projects, resuming, runs, sandbox_run,
                     survivors, triage)
 from kernel import parallel as pool
@@ -89,6 +89,11 @@ class Kernel:
         if launcher.SYSTEM == "linux":
             return False
         return not claude_login.has_token(self.kernel_dir)
+
+    @property
+    def keychain_exposed(self) -> str:
+        """Why no Run may start: the keychain's GitHub login next to a public SIA repo (desks.keychain_exposed)."""
+        return desks.keychain_exposed(self)
 
     @property
     def sandbox_read(self) -> tuple[Path, ...]:
@@ -506,7 +511,7 @@ class Kernel:
         gates.clear(self, held + ([picking.KIND] if picking_held else []))
         said = []
         if held:
-            names = "、".join(agents.plain(p) for p in held)
+            names = "、".join(supply.program(p).plain for p in held)
             said.append(f"{names} 恢复派活了（连续没做成的次数从现在起重新数）。正在运行的 SIA 下一轮就会派。")
         if picking_held:
             said.append("SIA 恢复自己选活了（之前的几轮不再算）。队列空、又有空工位时会再起选活 Run。")

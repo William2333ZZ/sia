@@ -21,7 +21,7 @@ import time
 from decimal import Decimal
 
 from kernel import (agents, calls, decision, desks, gates, launcher, limits, login_check, ops, plan_usage,
-                    review_copy, runs, workflow_host)
+                    review_copy, runs, supply, workflow_host)
 from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, brief, duration
 
 Ending = runs.Paused | runs.Finished
@@ -218,14 +218,14 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
             (gw and gw.refused_until) or after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
         gates.mark_exhausted(k, program, a, result.output, until)
         return runs.Paused.for_plan(
-            plan_usage.program_of(program), until,
-            f"{_role(role)}用的 {agents.plain(program)} 套餐额度用完了（它说：{brief(result.output, 120)}）。"
+            supply.program(program).family, until,
+            f"{_role(role)}用的 {supply.program(program).plain} 套餐额度用完了（它说：{brief(result.output, 120)}）。"
             f"这不是这次工作做错了：内核停下等额度重置（约 {plan_usage.when(until).strip()}），现场和批准都保留；"
             "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。这期间不给它派新活，另一家照常。")
     if ending == "login":  # 登录或凭据出问题（#22）：按叫停处理，可续做，不撤批准；停下派新活
         login_check.mark_broken(k, program, a, result.output)
         return runs.Paused.for_login(
-            f"{_role(role)}用的 {agents.plain(program)} 登录出了问题（它说：{brief(result.output, 160)}）。"
+            f"{_role(role)}用的 {supply.program(program).plain} 登录出了问题（它说：{brief(result.output, 160)}）。"
             "这不是这次工作做错了：内核按叫停处理，现场保留，批准也保留。"
             f"{login_check.what_to_do(k, program)}登录修好后，正在运行的 SIA 会自己接着做；"
             "没有在运行的话用 `sia resume`。")

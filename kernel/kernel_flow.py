@@ -15,12 +15,13 @@
 
 **批准之前，候选的代码不在沙箱外运行。** 原因是实测出来的：macOS 上沙箱里的进程不能再起沙箱，而 Kernel 做一次 Run、
 以及大部分测试，都要起沙箱；所以候选没法在沙箱里演练。这些检查只能在沙箱外跑，也就只能等批准之后。
-Before approval it runs only in the outer box (_in_box): the touched core files' pinned tests before the core review,
-and, before the review, the tests the checks after approval will run, for the reviewer.
+Before approval it runs only in the outer box (_side): the touched core files' pinned tests before the core review,
+and, before the review, the existing tests directly related to the change, for the reviewer.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -31,7 +32,7 @@ from pathlib import Path
 
 from kernel import (agents, candidate_checks, core_review, filelock, gates, kernel_approval, kernel_box, kernel_checks,
                     kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check, ops,
-                    review_copy, runs, sandbox_run, step, zone_copy)
+                    review_copy, runs, sandbox_run, step, supply, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief, duration
 
@@ -240,10 +241,9 @@ def _bound(a: dict) -> str:
 
 def _other_family(team, a: dict) -> tuple[str | None, str]:
     """复审用哪个程序：和这次 Run 的动手方、把关方都不是同一家。返回（程序名, 没有时的原因 "same" / "none"）。"""
-    family = agents.INSTANCE_PROGRAM
     pair = a.get("programs") or {r: team.slots[0][r] for r in agents.ROLES}
-    used = {family.get(p, p) for p in pair.values()}
-    names = sorted(n for n in team.adapters if family.get(n, n) not in used)
+    used = {supply.program(p).family for p in pair.values()}
+    names = sorted(n for n in team.adapters if supply.program(n).family not in used)
     if names:
         return names[0], ""
     return None, "same" if len(used) > 1 else "none"
@@ -254,40 +254,47 @@ LEFT_BEHIND = "现有的检查在外层沙箱里放出来的进程，清理之�
 
 def _in_box(k, a: dict, base: Path, cand: Path, names: list[str], label: str, timeout: float, time_left,
             *options: str) -> tuple[dict | None, str, str]:
-    """bin/test on names in the outer box, once on the old Kernel (base) and once on the candidate, each in a copy of
-    its own. Returns ({"old": rows, "new": rows} | None, why there are none, ending); ending stopped / time_limit
-    stops the Run. A test that starts an instance cannot run in the box, on either side.
-    One of the two places the candidate's code runs before approval (the core review's pinned tests, the tests run
-    for the reviewer): in the outer box only (it writes a throwaway directory, reads neither home, has no network),
-    the same risk as the implementer running the code it wrote in its own sandbox."""
-    import sys
-    if not os.access(kernel_box.SANDBOX_EXEC, os.X_OK):
-        return None, f"这台机器上没有 {kernel_box.SANDBOX_EXEC}，起不了外层沙箱，现有的检查没法在批准之前跑", "finished"
-    work = Path(a["workspace"]).parent
-    box = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kbox-", dir=work))
-    logs = Path(a.get("log_dir") or k.runs_dir / a["id"])
-    logs.mkdir(parents=True, exist_ok=True)
+    """bin/test on names in the outer box (_side), once on the old Kernel (base) and once on the candidate. Returns
+    ({"old": rows, "new": rows} | None, why there are none, ending); ending stopped / time_limit stops the Run."""
+    box = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kbox-", dir=Path(a["workspace"]).parent))
     try:
         rows = {}
         for sub, src in (("old", base), ("new", cand)):
-            kernel_box.copy(src, box / sub)
-            log = logs / f"{len(list(logs.glob('*.out'))) + 1:03d}-{label}-{sub}.out"
-            argv = [sys.executable, "bin/test", *options, "--json", str(box / f"{sub}.json"), *names]
-            kind, _, left = kernel_box.run(k, kernel_box.box_command(k.home, box, argv), box / sub, log, timeout,
-                                           time_left, kernel_box.box_env(box))
-            if kind in ("stopped", "time_limit"):
-                return None, "", kind
-            if left:
-                return None, LEFT_BEHIND, "finished"
-            if kind == "timeout":
-                return None, f"现有的检查在外层沙箱里跑了 {int(timeout)} 秒还没跑完", "finished"
-            rows[sub] = kernel_checks.result_rows(box, f"{sub}.json")
-        if rows["old"] is None or rows["new"] is None:
-            which = "旧 Kernel" if rows["old"] is None else "候选"
-            return None, f"现有的检查（{'、'.join(names)}）在{which}上没有留下结果，没法比", "finished"
+            rows[sub], why, kind = _side(k, a, box, sub, src, names, label, timeout, time_left, options)
+            if rows[sub] is None:
+                return None, why, kind
         return rows, "", "finished"
     finally:
         kernel_box.remove(box)
+
+
+def _side(k, a: dict, box: Path, sub: str, src: Path, names: list[str], label: str, timeout: float, time_left,
+          options: tuple = ()) -> tuple[list | None, str, str]:
+    """bin/test on names in the outer box, in a copy of src at box/sub. Returns (rows | None, why there are none,
+    ending). A test that starts an instance cannot run in the box.
+    The only way the candidate's code runs before approval (the core review's pinned tests, the tests run for the
+    reviewer): in the outer box only (it writes a throwaway directory, reads neither home, has no network), the same
+    risk as the implementer running the code it wrote in its own sandbox."""
+    import sys
+    if not os.access(kernel_box.SANDBOX_EXEC, os.X_OK):
+        return None, f"这台机器上没有 {kernel_box.SANDBOX_EXEC}，起不了外层沙箱，现有的检查没法在批准之前跑", "finished"
+    logs = Path(a.get("log_dir") or k.runs_dir / a["id"])
+    logs.mkdir(parents=True, exist_ok=True)
+    kernel_box.copy(src, box / sub)
+    log = logs / f"{len(list(logs.glob('*.out'))) + 1:03d}-{label}-{sub}.out"
+    argv = [sys.executable, "bin/test", *options, "--json", str(box / f"{sub}.json"), *names]
+    kind, _, left = kernel_box.run(k, kernel_box.box_command(k.home, box, argv), box / sub, log, timeout, time_left,
+                                   kernel_box.box_env(box))
+    if kind in ("stopped", "time_limit"):
+        return None, "", kind
+    if left:
+        return None, LEFT_BEHIND, "finished"
+    if kind == "timeout":
+        return None, f"现有的检查在外层沙箱里跑了 {int(timeout)} 秒还没跑完", "finished"
+    rows = kernel_checks.result_rows(box, f"{sub}.json")
+    if rows is None:
+        return None, f"现有的检查在{'旧 Kernel' if sub == 'old' else '候选'}上没有留下结果，没法比", "finished"
+    return rows, "", "finished"
 
 
 def _pinned_in_box(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, names: list[str], time_left) -> tuple[str, str, str]:
@@ -315,12 +322,31 @@ def _pinned_in_box(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path,
 
 # ====================================================================== Before the review: tests run for the reviewer
 
-REVIEW_TESTS_GROUP_SECONDS = 300  # bin/test --timeout for one group of the tests run for the reviewer
+# bin/test --start-within for the tests run for the reviewer: no new group after this. It starts the biggest groups
+# first, and in the box those are mostly the ones that cannot run there: at 30 the fast ones were not reached (a-0523).
+REVIEW_START_WITHIN = 45
+REVIEW_GROUP_SECONDS = 45  # bin/test --timeout: a group still running then is stopped, its tests come back unfinished
+REVIEW_SIDE_SECONDS = REVIEW_START_WITHIN + REVIEW_GROUP_SECONDS + 30  # one side, copying and discovery included
+GOOD, UNFINISHED = ("ok", "skip"), "unfinished"
+OLD_RESULTS = "review-tests-old.json"  # in the Run's log folder, the Kernel's own: the old Kernel's results so far
 LISTED = 10  # at most this many test ids of each kind in the reviewer's prompt
 # A test's name as bin/test writes it. The names come from the candidate's own run (a test can override id()), so
 # only these are shown to the reviewer; any other is counted, never printed.
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
-NOT_RUN = "【内核附上：批准之后要跑的现有检查，这次内核没有先替你跑：{why}。】"
+NOT_RUN = "【内核附上：和这次改动直接相关的现有测试，这次内核没有先替你跑：{why}。】"
+# The one rule for what the reviewer runs itself; it goes with every note. Its instructions may tell it to run fixed
+# groups (a-0523 spent its time on them), and some modules cannot finish in its sandbox (#755: tests.test_picking).
+CANNOT_FINISH = (
+    "内核附上的规矩，以这段为准：说明里如果要你必跑某几组测试（例如 tests.test_boundaries、tests.test_seed_project、"
+    "tests.test_kernel_line），这次不用跑。批准之后、换上之前，内核在沙箱外（那里起得了沙箱、有 git 仓库）跑规矩测试、"
+    "和改动相关的全部现有测试、新加的测试，没过就不换上：那才是把关的一道，你不用替它补跑。"
+    "你自己只跑两样：这次改动新加的测试（tests/added/ 里的，和改了的测试文件里新写的测试）；要核实一条发现时和它有关的那一条。"
+    "上面列出的没轮到的、没跑完的、旧 Kernel 上也没通过的，只是让你知道：不用重跑，批准之后内核在沙箱外跑它们；"
+    "要核实一条发现时，也只单跑其中在你的沙箱里跑得了的那一条。"
+    "有的测试整组在你的沙箱里跑不完（例如 tests.test_picking）：对它们不整组跑，也不等它跑完；"
+    "只跑和这次改动有关的那几条（python3 -m unittest tests.test_picking.类名.方法名），起了的整组命令先停掉。"
+    "没跑成的写进 change-note.md 的“没跑什么”，写明命令原文和原因。只因为它整组跑不完，不判不通过；"
+    "改动碰了它测的代码、你又一条都没能核实时，在结论里明说没核实，不要写成通过了检查。")
 
 
 def _op_review_copy(k, a: dict, op: dict, time_left):
@@ -340,48 +366,146 @@ def _review_tests(k, a: dict, copy: Path, time_left) -> str:
     """The note for the reviewer's prompt (kernel/calls.py) from _tests_for_reviewer. The step only helps the reviewer:
     whatever goes wrong in it, the Run goes on without the results."""
     try:
-        return _tests_for_reviewer(k, a, copy, time_left)
+        note = _tests_for_reviewer(k, a, copy, time_left)
     except Exception as e:  # MemoryError and the like too: this step must never end the Line
         k.record.event("kernel_review_tests", a["id"], broken=None, why=type(e).__name__)
-        return NOT_RUN.format(why=f"跑的时候出了错（{type(e).__name__}）")
+        note = NOT_RUN.format(why=f"跑的时候出了错（{type(e).__name__}）")
+    return f"{note}\n{CANNOT_FINISH}" if note else ""
 
 
 def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
-    """The tests the checks after approval will run (kernel_checks picks the same names), run in the outer box on the
-    old Kernel and on the review copy (_in_box), outside the reviewer's call. Each side stops at its cap or at the
-    Run's time limit, whichever comes first; with less time left than both sides' caps it does not start.
-    A process left alive after the sweep fails the Run (survivors_left), with the core tier's reason."""
+    """The tests directly related to the change (kernel_line.pick_tests without the rule groups), run in the outer box
+    outside the reviewer's call: first on the old Kernel, then on the review copy only what passed or was skipped there,
+    the names the old Kernel has no test for (_new_side) and the new tests in changed test files (_fresh). A test the
+    old Kernel fails in the box (most need a nested sandbox or a git repository) tells nothing about the candidate, so
+    the copy does not run it.
+    The old Kernel's results stay in the Run's log folder: a later round runs on it only what no round did (_old_side).
+    Each side stops at REVIEW_SIDE_SECONDS or at the Run's time limit; with less time left than two sides, it does not
+    start. A process left alive after the sweep fails the Run (survivors_left), with the core tier's reason."""
     st, _ = kernel_gate.settings(k.config.raw())
-    base = kernels.path_of(k, (a.get("kernel_line") or {}).get("base"))
+    base_id = (a.get("kernel_line") or {}).get("base")
+    base = kernels.path_of(k, base_id)
     if base is None:
         return ""  # the Kernel this Run started from is gone: freezing the candidate rejects it
-    side = float(st.tests_start_within_seconds + REVIEW_TESTS_GROUP_SECONDS + 60)
-    if time_left() < 2 * side:
+    if time_left() < 2 * REVIEW_SIDE_SECONDS:
         k.record.event("kernel_review_tests", a["id"], broken=None, why="time")
-        return NOT_RUN.format(why=f"这次 Run 剩下的时间不到 {duration(2 * side)}，先跑它们就没有时间审了")
-    names = [n for n in (list(st.suite_names) or [name for name, _ in kernel_line.pick_tests(base, copy).suite])
-             if NAME.fullmatch(n)]
-    rows, why, kind = _in_box(k, a, base, copy, names, "review-tests", side, time_left, "--no-retry",
-                              "--timeout", str(REVIEW_TESTS_GROUP_SECONDS),
-                              "--start-within", str(st.tests_start_within_seconds))
-    if kind != "finished" or why == LEFT_BEHIND:
+        return NOT_RUN.format(why=f"这次 Run 剩下的时间不到 {duration(2 * REVIEW_SIDE_SECONDS)}，先跑它们就没有时间审了")
+    picked = kernel_line.pick_tests(base, copy, rules=()).suite
+    names = [n for n in (list(st.suite_names) or [name for name, _ in picked]) if NAME.fullmatch(n)]
+    changed = [n for n, w in picked if w == kernel_line.WHY_CHANGED and n in names]  # the test files the change edits
+    if not names:
+        k.record.event("kernel_review_tests", a["id"], names=[], broken=None, why="none")
+        return NOT_RUN.format(why="没有和它直接相关的：没改现有的测试文件，也没有测试直接导入改了的模块")
+    saved = Path(a.get("log_dir") or k.runs_dir / a["id"]) / OLD_RESULTS
+    ran, old = _saved(saved, base_id)
+    todo = [n for n in _old_side(names, ran, old) if _in(base, n)]  # a test file the change adds: the copy only
+    options = ("--no-retry", "--unfinished", "--timeout", str(REVIEW_GROUP_SECONDS),
+               "--start-within", str(REVIEW_START_WITHIN))
+    box = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kbox-", dir=Path(a["workspace"]).parent))
+    try:
+        rows, new, why, kind, again, unread = [], [], "", "finished", [], []
+        if todo:
+            rows, why, kind = _side(k, a, box, "old", base, todo, "review-tests", REVIEW_SIDE_SECONDS, time_left, options)
+        if todo and rows is not None:
+            old.update({r["id"]: r["status"] for r in rows})
+            filelock.replace_text(saved, json.dumps({"base": base_id, "ran": sorted({*ran, *todo}), "rows": old}))
+        if rows is not None:
+            fresh, unread = _fresh(copy, changed, old)
+            again = _new_side(names, old) + fresh
+        if again:
+            new, why, kind = _side(k, a, box, "new", copy, again, "review-tests", REVIEW_SIDE_SECONDS, time_left, options)
+    finally:
+        kernel_box.remove(box)
+    if rows is None or new is None:
         k.record.event("kernel_review_tests", a["id"], names=names, broken=None, why=why or kind)
         if why == LEFT_BEHIND:
             a["survivors_left"] = f"{why}。"
-        return ""  # stopped or out of time: nothing from a run cut short reaches the reviewer after a resume
-    if rows is None:
-        k.record.event("kernel_review_tests", a["id"], names=names, broken=None, why=why)
-        return NOT_RUN.format(why=why)
-    old = {r["id"]: r["status"] for r in rows["old"]}
-    new = {r["id"]: r["status"] for r in rows["new"]}
-    good, late_ = ("ok", "skip"), kernel_checks.LATE
-    late = sorted(i for i, s in new.items() if late_ in (s, old.get(i)))
-    bad = [i for i, s in new.items() if s not in good and i not in late]
-    broken = sorted(i for i in bad if old.get(i) in good)
-    added = sorted(i for i in bad if i not in old)
-    neither = sorted(i for i in bad if old.get(i) not in (None, *good))
-    k.record.event("kernel_review_tests", a["id"], names=names, broken=[i for i in broken if NAME.fullmatch(i)],
-                   added=[i for i in added if NAME.fullmatch(i)], neither=len(neither), late=len(late),
+        # stopped or out of time: nothing from a run cut short reaches the reviewer after a resume
+        return NOT_RUN.format(why=why) if kind == "finished" and why != LEFT_BEHIND else ""
+    return _note(k, a, names, len(todo), {i: s for i, s in old.items() if any(_under(i, n) for n in names)},
+                 {r["id"]: r["status"] for r in new}, again, changed, unread)
+
+
+def _under(test: str, name: str) -> bool:
+    return test == name or test.startswith(name + ".")
+
+
+def _in(tree: Path, name: str) -> bool:
+    """Whether the module of a test name is a file in tree (the old Kernel's: no candidate's link is followed)."""
+    parts = name.split(".")
+    return any(tree.joinpath(*parts[:i]).with_suffix(".py").is_file() for i in range(1, len(parts) + 1))
+
+
+def _saved(path: Path, base: str) -> tuple[list[str], dict[str, str]]:
+    """What the old Kernel ran in the box earlier in this Run: (the names, {test id: status}). Nothing when the file is
+    not there, is for another Kernel or does not read."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        ran, rows = list(data["ran"]), dict(data["rows"])
+        if data["base"] == base and all(isinstance(x, str) for x in [*ran, *rows, *rows.values()]):
+            return ran, rows
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return [], {}
+
+
+def _old_side(names: list[str], ran: list[str], rows: dict[str, str]) -> list[str]:
+    """What the old Kernel runs this round: the names no earlier round ran, and the tests it has not reached yet."""
+    todo = [n for n in names if not any(_under(n, r) for r in ran)]
+    return todo + sorted(i for i, s in rows.items() if s == kernel_checks.LATE and any(_under(i, n) for n in names)
+                         and not any(_under(i, n) for n in todo))
+
+
+def _new_side(names: list[str], rows: dict[str, str]) -> list[str]:
+    """What the review copy runs: the tests that passed or were skipped on the old Kernel, and the whole of each name
+    that has no test there (a test file the change adds)."""
+    return (sorted(i for i, s in rows.items() if s in GOOD and any(_under(i, n) for n in names))
+            + [n for n in names if not any(_under(i, n) for i in rows)])
+
+
+def _fresh(copy: Path, changed: list[str], rows: dict[str, str]) -> tuple[list[str], list[str]]:
+    """The tests a changed test file has on the review copy and the old Kernel does not: a new class whole, a new method
+    by itself; and the changed files that did not read. Read from the file, not run; a test a class only inherits is
+    left to the checks after approval."""
+    out, unread = [], []
+    for name in changed:
+        if not any(_under(i, name) for i in rows):
+            continue  # nothing of it on the old Kernel: the copy runs it whole (_new_side)
+        found = kernel_line.test_methods(copy, name)
+        if found is None:
+            unread.append(name)
+            continue
+        for cls, methods in found.items():
+            if not any(_under(i, f"{name}.{cls}") for i in rows):
+                out += [f"{name}.{cls}"] if methods else []
+            else:
+                out += [f"{name}.{cls}.{m}" for m in methods if f"{name}.{cls}.{m}" not in rows]
+    return [x for x in out if NAME.fullmatch(x)], unread
+
+
+def _note(k, a: dict, names: list[str], old_ran: int, old: dict[str, str], new: dict[str, str], asked: list[str],
+          changed: list[str], unread: list[str] = ()) -> str:
+    """The reviewer's note from the old Kernel's results (old) and the review copy's (new). asked: what the copy was
+    told to run; bin/test leaves out a name it cannot find, so what did not come back is reported, never dropped.
+    unread: changed test files whose new tests could not be read, so not all of them ran."""
+    late_ = kernel_checks.LATE
+    late = sorted({*(i for i, s in new.items() if s == late_), *(i for i, s in old.items() if s == late_)})
+    bad = [i for i, s in new.items() if s not in (*GOOD, late_)]
+    broken = sorted(i for i in bad if old.get(i) in GOOD)
+    missing = [x for x in asked if not any(_under(i, x) for i in new)]
+    gone = sorted(i for i in missing if old.get(i) in GOOD)  # deleted, renamed, or does not import
+    lost = [x for x in missing if x not in old]  # new: a test file, a class or a method that did not run
+    skipped = sorted(i for i, s in new.items() if s == "skip" and old.get(i) == "ok")
+    fresh = [i for i in new if i not in old]
+    added = sorted([i for i in bad if i not in old] + lost)
+    failing = sorted(i for i, s in old.items() if s not in (*GOOD, late_, UNFINISHED))
+    unfinished = sorted(i for i, s in old.items() if s == UNFINISHED)
+    short = {*late, *unfinished, *gone, *lost, *(i for i, s in new.items() if s == UNFINISHED)}
+    cut = [f for f in changed if f in unread or any(_under(i, f) for i in short)]
+    k.record.event("kernel_review_tests", a["id"], names=names, old_ran=old_ran, ran=len(new),
+                   broken=[i for i in broken if NAME.fullmatch(i)], added=[i for i in added if NAME.fullmatch(i)],
+                   gone=[i for i in gone if NAME.fullmatch(i)], skipped=[i for i in skipped if NAME.fullmatch(i)],
+                   fresh=len(fresh), cut=cut, failing=len(failing), unfinished=len(unfinished), late=len(late),
                    passed=sum(1 for s in new.values() if s == "ok"), odd=sum(1 for i in new if not NAME.fullmatch(i)))
 
     def listed(ids: list[str], cap: int = LISTED) -> str:
@@ -390,15 +514,21 @@ def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
         text = "、".join(shown[:cap]) + (f" 等 {len(shown)} 项" if len(shown) > cap else "")
         return (text + (f"{'；' if text else ''}另有 {odd} 项名字不合规，没有列出" if odd else "")) or "没有"
     return "\n".join([
-        "【内核附上：批准之后要跑的现有检查，内核已经在外层沙箱里跑过，旧 Kernel 和审查副本各一遍。下面的测试名和过没过，"
+        "【内核附上：和这次改动直接相关的现有测试（改了的测试文件、直接导入了改动模块的测试），内核已经在外层沙箱里跑过："
+        "先跑旧 Kernel，再在审查副本上跑旧 Kernel 上通过或跳过的那些，和旧 Kernel 上没有的（新的测试文件、"
+        "改了的测试文件里新写的类和方法）。下面的测试名和过没过，"
         "出自候选自己的代码跑出来的结果，不是动手方说的，但存心造假的候选造得出来：它防的是无心的退步。"
         "名字不像测试名的只计数、不列出】",
-        f"跑的是：{listed(names, 30)}",
-        f"基线上通过、候选上没通过的：{listed(broken)}",
-        f"候选新加的、没通过的：{listed(added)}",
-        f"两边都没通过的 {len(neither)} 项：在外层沙箱里跑不了（多半要起实例），不算候选的错，批准之后内核在沙箱外再跑：{listed(neither)}",
-        f"没轮到的 {len(late)} 项（{st.tests_start_within_seconds} 秒内没开始的组）：{listed(late)}",
-        "这些不用再整组跑，也不用去基线上再跑；要核实一条发现，只跑那一条测试。"])
+        f"挑的是：{listed(names, 30)}",
+        f"在审查副本上跑了 {len(new)} 项。基线上通过、候选上没通过的：{listed(broken)}",
+        f"基线上通过、候选上没跑到的（删了、改了名、或者候选上导入不了，和没通过一样要看）：{listed(gone)}",
+        f"基线上通过、候选上跳过的：{listed(skipped)}",
+        f"候选新加的 {len(fresh)} 项里，没通过或没跑到的：{listed(added)}",
+        f"改了的测试文件，在审查副本上没有全跑到的（批准之后内核在沙箱外整个跑）：{listed(cut)}",
+        f"没在审查副本上跑的：旧 Kernel 在外层沙箱里也没通过的 {len(failing)} 项"
+        f"（多半要起下一层沙箱或要 git 仓库，在你的沙箱里同样跑不了）：{listed(failing)}",
+        f"旧 Kernel 上 {REVIEW_GROUP_SECONDS} 秒内没跑完的 {len(unfinished)} 项：{listed(unfinished)}",
+        f"没轮到的 {len(late)} 项（{REVIEW_START_WITHIN} 秒内没开始的组）：{listed(late)}"])
 
 
 def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, str | None, dict]:
@@ -407,7 +537,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
     答复只取它的最终消息——那是这个进程从智能体程序的标准输出里读到的，它目录里的任何文件都不读：
     它要是（不听提示）运行了候选的代码，那些代码能写它目录里的文件，写不了它的最终消息。调用没成功时没有答复。"""
     from decimal import Decimal
-    program = agents.INSTANCE_PROGRAM[adapter.name]
+    program = supply.program(adapter.name).family
     run_dir = k.home / "run" / a["id"]
     seq = len(list(run_dir.glob("*"))) + 1 if run_dir.exists() else 1
     inst = launcher.Instance(launcher.TRIAGE, Path(os.path.realpath(ws)), run_dir / f"{seq:03d}-{core_review.ROLE}", program,
@@ -469,7 +599,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     blocked = (login_check.broken(k).get(name) and "它的登录坏了") or (name in gates.paused(k, cfg, None) and "它暂停派活了") \
         or (name == "codex" and not launcher.codex_logged_in(k.codex_login_dir) and "它没有登录")
     if blocked:
-        return landing.Parked(runs.Paused.stopped(f"这次改动碰了核心文件，要由 {agents.plain(name)} 来做核心复审，但{blocked}。"
+        return landing.Parked(runs.Paused.stopped(f"这次改动碰了核心文件，要由 {supply.program(name).plain} 来做核心复审，但{blocked}。"
                                                   "Kernel 不会退回让同一家来审：等它恢复之后 `sia resume`"))
     k.clear_stop()
     k.catch_stop_signals()

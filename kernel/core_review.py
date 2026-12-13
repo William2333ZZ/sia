@@ -53,13 +53,17 @@ CHECKLIST = {
         "asks": ("approve_and_lock 的核对（能不能写、指纹、项目标签）变松了吗？有没有一种操作能不经决定方批准就锁定工作项？",
                  "有副作用的部分（建单、留言）仍然只做一次（workflow_host.once）吗？",
                  "有没有新增的写文件、起进程、联网？",),
-        "tests": ("tests.test_approval_notes", "tests.test_queues", "tests.test_projects", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
+        "tests": ("tests.test_approval_notes", "tests.test_queues", "tests.test_projects", "tests.test_one_run_per_item", "tests.test_review_copy_ignored",
+                  "tests.test_trusted_authors"),
     },
     "kernel/order_queue.py": {
         "prevents": "派活只派批准并锁定过、来源允许的工作项；没做成的撤下批准、加 sia-failed，不自动重派。",
         "asks": ("take_next 仍然只挑批准并锁定的单吗？来源的状态（source_holds）还被看吗？",
-                 "settle_item 收尾的写法变了吗？没做成的还撤下批准吗？",),
-        "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored"),
+                 "settle_item 收尾的写法变了吗？没做成的还撤下批准吗？",
+                 "Is an approval still withdrawn only on what get_issue says about that issue (_over), never because a "
+                 "listing left it out or GitHub did not answer (ADR-0036)?",),
+        "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored",
+                  "tests.test_trusted_authors"),
     },
     "kernel/dispatch.py": {
         "prevents": "一张工作项同一时刻最多一个没结束的 Run；派出去的单做完了照样关掉或标失败；一次一个地派时连续没做成就停下。",
@@ -137,9 +141,17 @@ CHECKLIST = {
     },
     "kernel/agents.py": {
         "prevents": "智能体程序只按规定的方式启动；花费和用量照实记；额度用完、登录失败认得出来。",
-        "asks": ("启动智能体的命令行有没有多出放宽权限的参数？", "花费和会话的读数有没有可能被少记？",
-                 "哪个程序算哪一家（INSTANCE_PROGRAM）变了吗？核心复审靠它判断“另一家”。",),
+        "asks": ("启动智能体的命令行有没有多出放宽权限的参数？", "花费和会话的读数有没有可能被少记？",),
         "tests": ("tests.test_codex", "tests.test_cost_accounting"),
+    },
+    "kernel/supply.py": {
+        "prevents": "每种智能体程序只有一行：算哪一家（实例状态、套餐、额度都按它取）、给人看的叫法、报不报美元；"
+                    "不认识的程序查不到，不会被悄悄当成别的。",
+        "asks": ("哪个程序算哪一家（family）变了吗？核心复审靠它判断“另一家”，沙箱规则和套餐读数也按它取。",
+                 "叫法（plain、family_plain）和报不报美元（dollars）变了吗？sia status、Run 的记录、PR 正文都照它写。",
+                 "program() 查一个不认识的名字还是直接报错，而不是退回某个默认值吗？",
+                 "这个文件还是不导入 Kernel 的任何模块、不写文件、不起进程吗？"),
+        "tests": ("tests.test_core_review", "tests.test_plan_usage", "tests.test_codex", "tests.test_gates"),
     },
     "kernel/own_commands.py": {
         "prevents": "SIA 自己写的命令只在沙箱里运行，只拿得到只读的查询数据。",
@@ -148,11 +160,32 @@ CHECKLIST = {
     },
     "kernel/desks.py": {
         "prevents": "一张单的编号只在它自己的仓库里有效；批准与锁定的记录不会串到别的仓库的同号单上；"
-                    "没批准、没锁定的工作项开不了工；GitHub 上没做成的收尾记进待补做清单、之后补做。",
+                    "没批准、没锁定的工作项开不了工；GitHub 上没做成的收尾记进待补做清单、之后补做。"
+                    "Nothing is approved on a public project repo, nor on a public SIA repo unless github.public says so.",
         "asks": ("按编号取单的地方仍然都先经过桌子吗？批准记录的位置和格式变了没有？",
                  "开工前核对批准和锁定的地方（Items、lock_problem）还在、条件没有变松吗？",
-                 "待补做清单（todo_add、catch_up）只补记下的那几种写操作吗？",),
-        "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
+                 "待补做清单（todo_add、catch_up）只补记下的那几种写操作吗？",
+                 "Does why_not_writable still ask GitHub whether the repo is private, for SIA's own desk too, and refuse "
+                 "when it cannot tell (ADR-0036)?",
+                 "Does keychain_exposed still refuse when SIA's repo reads as public or github.public is set?",),
+        "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_review_copy_ignored",
+                  "tests.test_trusted_authors"),
+    },
+    "kernel/github_channel.py": {
+        "prevents": "GitHub data enters the Kernel only here, and only what a trusted account wrote gets past: the "
+                    "repo's owner and github.trusted_authors, by the login GitHub reports (ADR-0036). A stranger's "
+                    "issue is never queued, judged or approved, a stranger's comment never reaches a prompt, and a "
+                    "fork's pull request is never found.",
+        "asks": ("Does every read of issues and comments (get_issue, list_issues, in GhGitHub and FakeGitHub) still "
+                 "pass through trusted_view, and does a missing author still count as untrusted?",
+                 "Does find_pr still drop pull requests from forks (isCrossRepository) and by untrusted accounts?",
+                 "Is the trusted set still the repo's owner plus github.trusted_authors only, and does a bad "
+                 "trusted_authors still stop the channel instead of trusting a guess?",
+                 "Is there a new gh read, or a read that fetches comments or reviews, that GH_READS in "
+                 "tests/test_boundaries.py does not pin?",
+                 "Does list_issues still ask for each trusted login's issues alone (--author), fail at LIST_LIMIT "
+                 "instead of returning a shorter list, and read whole an issue listed with LIST_COMMENTS comments?",),
+        "tests": ("tests.test_trusted_authors", "tests.test_real_channels", "tests.test_boundaries"),
     },
     "kernel/project_queues.py": {
         "prevents": "项目仓库出毛病只停那个项目，不拖住 SIA 派活；项目队列里只有批准过的单会被取走。",
@@ -207,8 +240,10 @@ CHECKLIST = {
     },
     "kernel/config.py": {
         "prevents": "生效的是哪份内核配置只有一处说了算；坏配置不会被拿去起新的 Run；改配置是加锁、原子的。",
-        "asks": ("配置校验有没有变松？", "真配置坏了的时候，生效的还是上一份好的吗？", "改写配置仍然加锁、整份替换吗？",),
-        "tests": ("tests.test_kernel_skeleton", "tests.test_seats", "tests.test_survivors"),
+        "asks": ("配置校验有没有变松？", "真配置坏了的时候，生效的还是上一份好的吗？", "改写配置仍然加锁、整份替换吗？",
+                 "Does startable still refuse while agents would read the keychain next to a public SIA repo "
+                 "(k.keychain_exposed, ADR-0036)?",),
+        "tests": ("tests.test_kernel_skeleton", "tests.test_seats", "tests.test_survivors", "tests.test_trusted_authors"),
     },
     "kernel/runs.py": {
         "prevents": "Run 的状态只有这里写；暂停不会带着结束的状态；进程没了的 Run 一定被收回来。",
@@ -225,11 +260,15 @@ CHECKLIST = {
     },
     "kernel/kernel_flow.py": {
         "prevents": "Kernel Line 的 Run：实现区是正在运行的 Kernel 的拷贝；冻结、静态把关、核心复审、等批准、批准之后的检查，"
-                    "一步不少、按这个先后；批准之前候选的代码只在外层沙箱里跑（_in_box），留下进程的不往下走；"
-                    "替把关方跑的检查只是材料，名字不合规的不进提示词，占的是这次 Run 的时长、不超过它。",
-        "asks": ("批准之前有没有多出在外层沙箱之外运行候选代码的地方？_in_box 的两处（核心档、替把关方跑）还在外层沙箱里吗？",
+                    "一步不少、按这个先后；批准之前候选的代码只在外层沙箱里跑（_side），留下进程的不往下走；"
+                    "替把关方跑的检查只是材料，名字不合规的不进提示词，占的是这次 Run 的时长、不超过它；"
+                    "旧 Kernel 的结果只由旧 Kernel 那一遍写进这次 Run 自己的日志目录，候选碰不到。",
+        "asks": ("批准之前有没有多出在外层沙箱之外运行候选代码的地方？_side 的两处（核心档、替把关方跑）还在外层沙箱里吗？",
                  "冻结、把关、复审、批准、检查的先后变了吗？有没有一步可以被跳过，或者没过也往下走？",
-                 "给把关方的那段话里，出自候选的字（测试名、文件名）还只放合规的（NAME）吗？跑的时间还受每 Run 的上限管着吗？",),
+                 "给把关方的那段话里，出自候选的字（测试名、文件名）还只放合规的（NAME）吗？跑的时间还受每 Run 的上限管着吗？",
+                 "存下的旧 Kernel 结果（OLD_RESULTS）还只来自旧 Kernel 那一遍、对得上这次 Run 的起点 Kernel 吗？"
+                 "有没有让候选那一遍的结果写进去，或者让候选决定哪些测试不在审查副本上跑？",
+                 "要审查副本跑、却没跑回来的测试（删了、改了名、导入不了），还写进提示词吗？有没有只看跑回来的那些就说没退步？",),
         "tests": ("tests.test_kernel_flow", "tests.test_kernel_flow_core", "tests.test_kernel_review_tests"),
     },
     "kernel/kernel_gate.py": {
@@ -279,7 +318,7 @@ CHECKLIST = {
                     "选活 Run 对实现区只读。",
         "asks": ("草稿要不要人批的判断（order_drafts.sensitive）仍然在每张草稿上执行吗？",
                  "每天、每轮能自己批的数量上限还在吗？"),
-        "tests": ("tests.test_picking",),
+        "tests": ("tests.test_picking", "tests.test_trusted_authors"),
     },
     "kernel/order_drafts.py": {
         "prevents": "标题带 [Kernel] 的单、要放宽上限或权限、要对外发布的，和整段里涉及凭据、删数据、钱或账号、"
@@ -296,7 +335,7 @@ CHECKLIST = {
         "asks": ("它能做的事的清单变长了吗？必须上交的事有没有变成可以自己做？",
                  "只能由人定的 Order 仍然在看它的判定之前就被内核拦下吗？每轮、每天批准的上限还在吗？",
                  "批准、不批准、重复仍然要至少一条依据在递给它的材料里找得到出处，找不到的交给人吗？"),
-        "tests": ("tests.test_keeper",),
+        "tests": ("tests.test_keeper", "tests.test_trusted_authors"),
     },
     "kernel/keeper_policy.md": {
         "prevents": "看护 Agent 的规矩：什么可以自己做、什么必须上交。",

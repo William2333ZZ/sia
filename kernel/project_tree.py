@@ -112,14 +112,16 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
     """这个项目的 GitHub 通道。假 GitHub（测试）每个项目一份，放在内核存储里。
     Changes to its code and PRs ask GitHub first whether the repo is private (_PrivateRepo); writes on its issues are
     checked by the desk (desks._PrivateOnly)."""
-    gh = k.config.raw().get("github") or {}
+    raw = k.config.raw()
+    gh = raw.get("github") or {}
     if gh.get("kind") == "fake":
-        return github_channel.Retrying(_PrivateRepo(github_channel.FakeGitHub(project_dir(k, p.name) / "fake-github.json"),
-                                                    p.repo))
+        fake = github_channel.FakeGitHub(project_dir(k, p.name) / "fake-github.json", p.repo, github_channel.allowlist(raw))
+        return github_channel.Retrying(_PrivateRepo(fake, p.repo))
     if gh.get("kind") == "local":
         return _PrivateRepo(github_channel.LocalGitHub(project_dir(k, p.name) / "local-queue.json"), p.repo)
     if gh.get("kind") == "gh":
-        return github_channel.Retrying(_PrivateRepo(github_channel.GhGitHub(p.repo, tell_elsewhere=True), p.repo))
+        real = github_channel.GhGitHub(p.repo, tell_elsewhere=True, allow=github_channel.allowlist(raw))
+        return github_channel.Retrying(_PrivateRepo(real, p.repo))
     raise ConfigError("内核配置里没有写 GitHub 通道，项目的活做不了。")
 
 

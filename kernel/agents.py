@@ -39,7 +39,7 @@ from typing import Callable, Iterator, Protocol
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import filelock, launcher, plan_usage
+from kernel import filelock, launcher, plan_usage, supply
 from kernel.limits import ConfigError
 
 FAKE_AGENT_SOURCE = Path(__file__).with_name("fake_agent.py")
@@ -269,7 +269,7 @@ def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> 
 
 
 def call_tokens(program: str, stdout: str, result: CallOutcome, gateway: "Gateway | None" = None) -> dict | None:
-    """一次调用记进账的词元数。program 是实例状态的名字（INSTANCE_PROGRAM）。
+    """一次调用记进账的词元数。program 是实例状态的名字（supply.Program.family）。
     经内核转发的，以转发数的为准：子智能体花的也在内。"""
     if gateway is not None:
         return dict(gateway.tokens)
@@ -1022,9 +1022,6 @@ class FakeOpenCodeAdapter(FakeAdapter):
         return parse_opencode_json(stdout, exit_code)
 
 
-# 每种程序用哪个实例状态（沙箱规则、CODEX_HOME）：假 Codex 和真 Codex 一样。
-INSTANCE_PROGRAM = {"claude-code": "claude-code", "fake": "claude-code", "codex": "codex", "fake-codex": "codex",
-                    "opencode": "opencode", "fake-opencode": "opencode"}
 # 额度用完时互相替补的另一家。OpenCode 没有替补。
 OTHER = {"claude-code": "codex", "codex": "claude-code", "fake": "fake-codex", "fake-codex": "fake"}
 ROLES = ("implementer", "reviewer")
@@ -1093,24 +1090,17 @@ class Team:
             other = OTHER.get(program)
             if program in exhausted and other in self.adapters and other not in exhausted:
                 pair[role] = other
-                notes.append(f"{_plain_role(role)}本来用 {plain(program)}，它暂停派活了，这次改用 {plain(other)}")
+                notes.append(f"{_plain_role(role)}本来用 {supply.program(program).plain}，它暂停派活了，"
+                             f"这次改用 {supply.program(other).plain}")
         a.update(slot=index, programs=pair)
         return notes
 
     def adapter_for(self, a: dict, role: str) -> Adapter:
         program = (a.get("programs") or {}).get(role) or self.slots[0][role]  # 旧尝试没有 programs
         if program not in self.adapters:
-            raise ConfigError(f"这次尝试的{_plain_role(role)}用的是 {plain(program)}，但内核配置里已经没有它了。"
+            raise ConfigError(f"这次尝试的{_plain_role(role)}用的是 {supply.program(program).plain}，但内核配置里已经没有它了。"
                               "请把它加回 agent 配置，或放弃这次尝试。")
         return self.adapters[program]
-
-
-PLAIN = {"claude-code": "Claude Code", "codex": "Codex", "fake": "假 Claude", "fake-codex": "假 Codex",
-         "opencode": "OpenCode", "fake-opencode": "假 OpenCode"}
-
-
-def plain(program: str) -> str:
-    return PLAIN.get(program, program)
 
 
 def _plain_role(role: str) -> str:

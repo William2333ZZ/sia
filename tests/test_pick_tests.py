@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -108,6 +109,12 @@ class Pick(unittest.TestCase):
         self.write("old", "tests/test_big.py", big)
         self.assertIn("tests.test_big", self.picked_soon(**{"tests/test_big.py": big, "kernel/alpha.py": "x = 2\n"}))
 
+    def test_without_the_rule_groups_only_what_the_change_touched_is_picked(self):
+        self.write("new", "kernel/alpha.py", "x = 2\n")
+        self.write("new", "tests/test_boundaries.py", "# a rule group the change touched\n")
+        p = kernel_line.pick_tests(self.tmp / "old", self.tmp / "new", rules=())
+        self.assertEqual([n for n, _ in p.suite], ["tests.test_boundaries", "tests.test_bare", "tests.test_two.Uses"])
+
     def test_every_rule_test_exists(self):
         for name in kernel_line.ALWAYS_TESTS:
             self.assertTrue((REPO / (name.replace(".", "/") + ".py")).is_file(), name)
@@ -132,6 +139,27 @@ class StartWithin(unittest.TestCase):
     def test_groups_not_reached_are_named_and_are_not_failures(self):
         self.assertEqual(self.run_("-1"), (0, ["late"]))
         self.assertEqual(self.run_("60"), (0, ["ok"]))
+
+
+class Slow(unittest.TestCase):
+    """For Unfinished: sleeps as long as SIA_TEST_SLOW says, not at all without it."""
+
+    def test_sleeps(self):
+        time.sleep(float(os.environ.get("SIA_TEST_SLOW", "0")))
+
+
+class Unfinished(unittest.TestCase):
+    def run_(self, *flags):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "rows.json"
+            r = subprocess.run([sys.executable, "bin/test", "--no-retry", "--timeout", "1", *flags, "--json", str(out),
+                                "tests.test_pick_tests.Slow"], cwd=REPO, capture_output=True,
+                               env={**os.environ, "SIA_TEST_SLOW": "30"})
+            return r.returncode, [(x["id"], x["status"]) for x in json.loads(out.read_text())]
+
+    def test_a_group_stopped_at_its_timeout_is_listed_unfinished_only_when_asked_and_still_fails(self):
+        self.assertEqual(self.run_("--unfinished"), (1, [("tests.test_pick_tests.Slow.test_sleeps", "unfinished")]))
+        self.assertEqual(self.run_(), (1, []))
 
 
 class Named(unittest.TestCase):
