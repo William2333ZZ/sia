@@ -224,9 +224,12 @@ and the Kernel only runs it.
   `security-server`) and `SECRETS` (`claude-token`: the Kernel's stored Claude login, written into a pipe;
   `codex-login`: SIA's own Codex login files linked into `CODEX_HOME`, readable and writable). Each entry says why it
   exists and what it risks; the launcher writes every rule from the entry's fields. An adapter can only pick names,
-  never write profile text: a name not in the tables or a file outside the home is refused when the Launch is built,
-  and a variable that would change the base environment (HOME, PATH, a proxy) or a file over one the Kernel wrote is
-  refused when the instance is prepared.
+  never write profile text. The adapters are Kernel code, so these checks guard against a mistake in one, not against
+  an instance: a name not in the tables, or a file or kept session file that is not a plain path under the home, is
+  refused when the Launch is built; a variable not in `launcher.LAUNCH_ENV` for the program's family (compared exactly;
+  today only Codex's `CODEX_HOME`), a secret of another family (`Secret.family`: `claude-token` is Claude Code's,
+  `codex-login` is Codex's), a file over one the Kernel wrote, or a kept session file that is a link on the way to one
+  the Kernel writes is refused when the instance is prepared or run.
 - **The Kernel keeps custody and the rest.** The base sandbox, the grant and secret tables and profile building, the
   token pipe (`launcher.handed_over`), the login directory (`Kernel.login_dir(program)`, `codex-login/` as before),
   saving back a refreshed login (`launcher.adopt_login`), the model gateway and its caps, stop, time limit, timeout and
@@ -241,11 +244,11 @@ and the Kernel only runs it.
   `codex_store_cleaned` became `launcher.store_cleaned`; the events are now `login_refreshed` and `login_refused`, with
   the program.
 - **Proved byte-equal.** A dump of every launch (platform, program incl. fakes, role, keychain or token, fresh or
-  resumed, and the processes that are no agent program: 172 combinations; the SBPL profile or bwrap arguments, the
-  full environment, the argv, what goes into the token pipe, the model gateway, the state left behind) is the same
-  before and after, except: the refresh event's name; a Codex core reviewer's refreshed login is now saved back; and a
-  resumed session keeps only its own program's session files (before, a Codex or OpenCode instance also kept Claude
-  Code session files it had written itself).
+  resumed, the core reviewer, triage, and the processes that are no agent program: 196 combinations; the SBPL profile
+  or bwrap arguments, the full environment, the argv, what goes into the token pipe, the model gateway, the state left
+  behind) is the same before and after, except: the refresh event's name; a Codex core reviewer's or triage's
+  refreshed login is now saved back; and a resumed session keeps only its own program's session files (before, a
+  Codex or OpenCode instance also kept Claude Code session files it had written itself).
 - **Still in the base for every instance** (moving them would change what non-Claude instances see): read access to
   the Claude Code binary, `CLAUDE_CODE_TMPDIR` and two other Claude Code variables in the macOS environment, and an
   empty `.claude/settings.json` in every fake home.

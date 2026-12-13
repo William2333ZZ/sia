@@ -364,7 +364,9 @@ GRANTS = {
 
 @dataclass(frozen=True)
 class Secret:
-    """A credential a program needs. The Kernel holds it and hands it over in the one way written here."""
+    """A credential a program needs. The Kernel holds it and hands it over in the one way written here, and only to
+    the program family it belongs to (Instance.program)."""
+    family: str
     why: str
     risk: str
     pipe: str = ""               # the Kernel's own login token, written into a pipe: the variable naming its read end
@@ -375,12 +377,14 @@ class Secret:
 
 SECRETS = {
     "claude-token": Secret(
+        family="claude-code",
         why="Claude Code's long-lived login that the person stored with `sia claude-login` (#22, "
             "kernel/claude_login.py). With it, instances do not read the keychain.",
         risk="The token goes into a pipe whose read end only the program gets: it is never in the environment, and "
              "the commands the program runs inherit only stdin and stdout, not the pipe.",
         pipe="CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"),
     "codex-login": Secret(
+        family="codex",
         why="SIA's own Codex login (codex-login/ in the SIA home, ADR-0017). Codex writes a refreshed login back; "
             "a login it cannot write back gets revoked by the server (measured, #95).",
         risk="The instance can read, rewrite or break SIA's Codex login, never the person's own ~/.codex; the other "
@@ -393,21 +397,25 @@ SECRETS = {
 @dataclass(frozen=True)
 class Launch:
     """One start of a program in the sandbox, as data. An agent program's adapter builds it (kernel/agents.py,
-    Adapter.launch); the Kernel runs it (kernel/sandbox_run.py). A process that is no agent program is PLAIN."""
+    Adapter.launch); the Kernel runs it (kernel/sandbox_run.py). A process that is no agent program is PLAIN.
+
+    The adapters are Kernel code, so a Launch and its argv are trusted: the checks here and in _checked guard against
+    a mistake in an adapter, not against an instance. What an instance can reach is the sandbox's business."""
     argv: tuple[str, ...]
     env: tuple[tuple[str, str], ...] = ()    # added to the base environment
     grants: tuple[str, ...] = ()             # names in GRANTS
     secret: str = ""                         # a name in SECRETS
     relay: bool = False                      # the program reaches its model through the Kernel's gateway (ADR-0030)
     files: tuple[tuple[str, str], ...] = ()  # written into the fresh home: (path under the home, text)
-    keep: tuple[Path, ...] = ()              # a resumed session's files in the state directory, kept when it is cleared
+    keep: tuple[str, ...] = ()               # a resumed session's files under the home, kept when it is cleared
 
     def __post_init__(self) -> None:
         unknown = [g for g in self.grants if g not in GRANTS] + [s for s in (self.secret,) if s and s not in SECRETS]
         if unknown:
             raise ValueError(f"not in launcher.GRANTS or launcher.SECRETS: {unknown}")
-        if any(Path(rel).is_absolute() or ".." in Path(rel).parts for rel, _ in self.files):
-            raise ValueError(f"files go under the instance's home: {self.files}")
+        for rel in (*(rel for rel, _ in self.files), *self.keep):
+            if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+                raise ValueError(f"files and kept files are paths under the instance's home: {rel!r}")
 
 
 PLAIN = Launch(())
@@ -417,6 +425,20 @@ def _login(launch: Launch) -> Secret | None:
     """The secret of this launch when it links login files from the instance's login directory."""
     secret = SECRETS.get(launch.secret)
     return secret if secret and secret.login else None
+
+
+# The variables a launch may add to the base environment, by program family: exactly these names, nothing else.
+LAUNCH_ENV = {"codex": ("CODEX_HOME",)}  # Codex's home is the .codex of its fake home
+
+
+def _checked(inst: Instance, launch: Launch) -> None:
+    """A launch against the program family it starts (Instance.program): the variables it adds are in LAUNCH_ENV for
+    that family, compared exactly; its secret belongs to that family (Secret.family)."""
+    extra = [name for name, _ in launch.env if name not in LAUNCH_ENV.get(inst.program, ())]
+    if extra:
+        raise ValueError(f"a launch of {inst.program} may not add {extra} to the environment (launcher.LAUNCH_ENV)")
+    if launch.secret and SECRETS[launch.secret].family != inst.program:
+        raise ValueError(f"{launch.secret} is {SECRETS[launch.secret].family}'s secret, not {inst.program}'s")
 
 
 def ancestors(p: Path) -> list[str]:
@@ -476,6 +498,7 @@ def claude_binary() -> Path:
 def _check_layout(inst: Instance, protected: tuple[Path, ...], launch: Launch = PLAIN) -> None:
     if inst.role not in (*ROLES, ORCHESTRATOR, TRIAGE, KEEPER):
         raise ValueError(f"未知角色：{inst.role}")
+    _checked(inst, launch)
     for p in (inst.attempt_dir, inst.state_dir):
         if not p.is_absolute() or p != Path(os.path.realpath(p)):
             raise ValueError(f"路径必须是解析后的绝对路径：{p}")
@@ -657,11 +680,9 @@ def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
 
 
 def _added(base: dict[str, str], inst: Instance, launch: Launch) -> dict[str, str]:
-    """The base environment, then what the launch adds (it may not change a base variable: HOME, PATH, a proxy...),
-    then the Kernel config's program_env for this program."""
-    clash = sorted(set(base) & {name for name, _ in launch.env})
-    if clash:
-        raise ValueError(f"a launch only adds variables, it does not change the base environment's: {clash}")
+    """The base environment, then what the launch adds (only the names LAUNCH_ENV allows its program, none of which
+    is a base variable), then the Kernel config's program_env for this program."""
+    _checked(inst, launch)
     return {**base, **dict(launch.env), **program_env(inst.program)}
 
 
@@ -719,13 +740,18 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
 
     先检查布局再删除：state_dir 传错（例如指向主目录或内核位置）时，在删除之前就拒绝。"""
     _check_layout(inst, protected, launch)
-    keep = list(launch.keep)
-    if any(inst.state_dir not in p.parents for p in keep):
-        raise ValueError(f"要保留的会话记录不在实例的状态目录里：{keep}")
+    keep = [inst.home / rel for rel in launch.keep]
     if keep:
         _remove_all_but(inst.state_dir, keep)
     elif inst.state_dir.exists():
         shutil.rmtree(inst.state_dir)
+    login = _login(launch)
+    writes = [inst.home / rel for rel in (".claude/settings.json", ".gitconfig", "Library/Keychains",
+                                          *(rel for rel, _ in launch.files),
+                                          *((f"{login.at}/{n}" for n in (login.login, *login.locks)) if login else ()))]
+    through = [p for p in keep if p.is_symlink() and any(p == w or p in w.parents for w in writes)]
+    if through:  # a kept link the Kernel would write through, outside the sandbox
+        raise ValueError(f"a kept session file is a link on the way to a file the Kernel writes: {through}")
     inst.tmp.mkdir(parents=True, exist_ok=True)
     inst.bin.mkdir(exist_ok=True)
     for name in PYTHON_NAMES:
@@ -743,7 +769,6 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
             raise ValueError(f"a launch only adds files to the fresh home; {rel} is already there")
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text)
-    login = _login(launch)
     if login:  # links to the program's own login: the instance reaches only these files of its login directory
         (inst.home / login.at).mkdir(parents=True, exist_ok=True)
         inst.login_dir.mkdir(parents=True, exist_ok=True)
@@ -847,6 +872,7 @@ def adopt_login(inst: Instance, launch: Launch) -> str:
     Reading, deleting and linking go through the descriptor of that directory: if a name is swapped afterwards, what is
     touched is still the instance's own directory. A login directory holding anything but regular files under the names
     the instance may write is cleaned first (store_cleaned) and nothing is adopted."""
+    _checked(inst, launch)
     login = _login(launch)
     if not login:
         return ""
@@ -884,6 +910,7 @@ def adopt_login(inst: Instance, launch: Launch) -> str:
 def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[str, str], tuple[int, ...]]:
     """The token the Kernel holds for this launch, written into a pipe: (the variable naming the read end, the fds to
     pass). Only when the instance does not read the keychain and the Kernel has the token (#22); else nothing."""
+    _checked(inst, launch)
     secret = SECRETS.get(launch.secret)
     if not secret or not secret.pipe or inst.keychain or not claude_login.has_token(kernel_dir):
         return {}, ()

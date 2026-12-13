@@ -129,7 +129,7 @@ CHECKLIST = {
                  "只认普通文件、有大小上限、出了岔子什么都不搬不删吗？",
                  "GRANTS、SECRETS 多了一项、或者一项的放行变宽了吗？每一项还写着为什么要、有什么风险吗？"
                  "一次启动（Launch）里的名字和文件还只能取自这两张表、只能落在假主目录里吗？",),
-        "tests": ("tests.test_isolation", "tests.test_saved_login"),
+        "tests": ("tests.test_isolation", "tests.test_saved_login", "tests.test_claude_login"),
     },
     "kernel/survivors.py": {
         "prevents": "一次调用结束后，这个实例的进程一个不剩（另起会话的也算）；别的实例、用户的程序一个不误杀。",

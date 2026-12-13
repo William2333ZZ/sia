@@ -497,10 +497,15 @@ def _opencode_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     return [chain[-1]] if all(p.is_dir() and not p.is_symlink() for p in chain) else []
 
 
+def _kept(inst: launcher.Instance, paths: list[Path]) -> tuple[str, ...]:
+    """Launch.keep: the paths under the instance's home."""
+    return tuple(p.relative_to(inst.home).as_posix() for p in paths)
+
+
 def claude_launch(inst: launcher.Instance, argv: list[str], resume: str | None) -> launcher.Launch:
     """Claude Code, and the fake that imitates it: the Kernel's own login token when it holds one."""
     return launcher.Launch(tuple(argv), secret=CLAUDE_TOKEN,
-                           keep=tuple(_claude_sessions(inst, resume)) if resume else ())
+                           keep=_kept(inst, _claude_sessions(inst, resume)) if resume else ())
 
 
 def launch_claude(inst: launcher.Instance, prompt: str, max_budget_usd: Decimal | float,
@@ -537,13 +542,14 @@ def codex_launch(inst: launcher.Instance, argv: list[str], resume: str | None) -
     and security services it needs (ADR-0017)."""
     return launcher.Launch(tuple(argv), env=(("CODEX_HOME", str(codex_home(inst))),), grants=CODEX_GRANTS,
                            secret=CODEX_LOGIN, files=((f"{launcher.SECRETS[CODEX_LOGIN].at}/config.toml", ""),),
-                           keep=tuple(_codex_sessions(inst, resume)) if resume else ())
+                           keep=_kept(inst, _codex_sessions(inst, resume)) if resume else ())
 
 
 def opencode_launch(inst: launcher.Instance, argv: list[str], resume: str | None, relay: bool) -> launcher.Launch:
     """OpenCode, and its fake: no credential in the sandbox; the real one reaches its model only through the Kernel's
     gateway (ADR-0030)."""
-    return launcher.Launch(tuple(argv), relay=relay, keep=tuple(_opencode_sessions(inst, resume)) if resume else ())
+    return launcher.Launch(tuple(argv), relay=relay,
+                           keep=_kept(inst, _opencode_sessions(inst, resume)) if resume else ())
 
 
 class Adapter(Protocol):

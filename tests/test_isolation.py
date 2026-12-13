@@ -298,13 +298,10 @@ class T14_LaunchNamesOnly(unittest.TestCase):
 
     def test_names_outside_the_tables_and_files_outside_the_home_are_refused(self):
         for bad in ({"grants": ("anything",)}, {"secret": "the-owners-ssh-key"}, {"files": (("../../x", ""),)},
-                    {"files": (("/etc/x", ""),)}):
+                    {"files": (("/etc/x", ""),)}, {"keep": ("/etc/hosts",)}, {"keep": (".claude/../../../x",)},
+                    {"keep": ("",)}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 L.Launch(("true",), **bad)
-        inst = F.instance("implementer")
-        for name in ("HOME", "PATH", "HTTPS_PROXY", "TMPDIR"):  # it adds variables, never moves the base ones
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                L.build_env(inst, L.Launch(("true",), env=((name, "/elsewhere"),)))
         for rel in (".gitconfig", ".claude/settings.json"):  # nor the files the Kernel writes into the home
             with self.subTest(rel=rel), self.assertRaises(ValueError):
                 L.prepare_state(L.Instance("implementer", F.attempt, F.root / "state-files"), (F.kernel,),
@@ -314,10 +311,45 @@ class T14_LaunchNamesOnly(unittest.TestCase):
         record("启动：放行和凭据只能按名字取自 GRANTS、SECRETS，每一项写明为什么和风险", ok)
         self.assertTrue(ok, [n for n, e in entries.items() if not (e.why and e.risk)])
 
+    def test_a_launch_adds_only_its_programs_variables_and_names_only_its_programs_secret(self):
+        claude = F.instance("implementer")
+        codex = dataclasses.replace(claude, program="codex", login_dir=F.root / "codex-login")
+        self.assertEqual(L.build_env(codex, L.Launch(("true",), env=(("CODEX_HOME", "/x"),)))["CODEX_HOME"], "/x")
+        for inst, name in ((claude, "CODEX_HOME"), (codex, "codex_home"), (codex, "HOME"), (codex, "home"),
+                           (codex, "PATH"), (codex, "HTTPS_PROXY"), (codex, "https_proxy"), (codex, "LD_PRELOAD")):
+            with self.subTest(program=inst.program, name=name), self.assertRaises(ValueError):
+                L.build_env(inst, L.Launch(("true",), env=((name, "/elsewhere"),)))
+        for inst, secret in ((codex, "claude-token"), (claude, "codex-login")):
+            launch = L.Launch(("true",), secret=secret)
+            for use in (lambda: L.build_profile(inst, (F.kernel,), launch), lambda: L.build_env(inst, launch),
+                        lambda: L.handed_over(inst, launch, F.kernel), lambda: L.adopt_login(inst, launch)):
+                with self.subTest(program=inst.program, secret=secret), self.assertRaises(ValueError):
+                    use()
+        ok = all(e.family for e in L.SECRETS.values())
+        record("启动：每家只能添自己那几个环境变量、只能要自己那一家的凭据", ok)
+        self.assertTrue(ok)
+
+    def test_nothing_is_written_through_a_kept_link(self):
+        outside = F.root / "kept-link-outside"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, True)
+        inst = L.Instance("implementer", F.attempt, F.root / "state-kept")
+        L.prepare_state(inst, (F.kernel,))
+        shutil.rmtree(inst.home / ".claude")
+        (inst.home / ".claude").symlink_to(outside)  # left by the instance in place of its settings directory
+        with self.assertRaises(ValueError):
+            L.prepare_state(inst, (F.kernel,), L.Launch(("true",), keep=(".claude",)))
+        ok = list(outside.iterdir()) == []
+        record("启动：续会话留下的链接，内核不会经它往外写", ok)
+        self.assertTrue(ok)
+        shutil.rmtree(inst.state_dir)
+
     def test_each_program_adds_exactly_its_rules_to_the_base_profile(self):
         inst = L.Instance("implementer", F.attempt, F.root / "state-launch", "codex", F.root / "codex-login")
         base = L.build_profile(inst, (F.kernel,)).splitlines()
-        claude = L.build_profile(inst, (F.kernel,), agents.ClaudeCodeAdapter().launch(inst, "x", 1)).splitlines()
+        claude_inst = dataclasses.replace(inst, program="claude-code")
+        claude = L.build_profile(claude_inst, (F.kernel,),
+                                 agents.ClaudeCodeAdapter().launch(claude_inst, "x", 1)).splitlines()
         codex = L.build_profile(inst, (F.kernel,), agents.CodexAdapter().launch(inst, "x", 1)).splitlines()
         login = " ".join(f'(literal "{F.root}/codex-login/{n}")' for n in ("auth.json", "auth.json.lock", "auth.lock"))
         added = [f"(allow file-read* file-write* {login})",
