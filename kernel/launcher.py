@@ -978,6 +978,12 @@ def adopt_login(inst: Instance, launch: Launch) -> str:
         os.close(home)
 
 
+def reads_keychain(kernel_dir: Path) -> bool:
+    """Whether instances read the keychain (#22): on macOS, unless the Kernel holds Claude Code's own long-lived login
+    (kernel/claude_login.py), which a launch naming the claude-token secret gets in a pipe instead. Linux has none."""
+    return SYSTEM != "linux" and not claude_login.has_token(kernel_dir)
+
+
 def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[str, str], tuple[int, ...]]:
     """The token the Kernel holds for this launch, written into a pipe: (the variable naming the read end, the fds to
     pass). Only when the instance does not read the keychain and the Kernel has the token (#22); else nothing."""
