@@ -164,7 +164,7 @@ class Delivered(Case):
         prs = list(json.loads((self.home.kernel / "state" / "projects" / "front" / "fake-github.json")
                               .read_text())["prs"].values())
         self.assertEqual([(p["head"], p["base"], p["state"]) for p in prs], [(f"sia/{a['id']}", "main", "merged")])
-        self.assertIn("check command `sh -c 'test -f app.txt'`", prs[0]["body"])
+        self.assertIn("Check command `sh -c 'test -f app.txt'`", prs[0]["body"])
         self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
         self.assertFalse(any(e["event"].startswith("self_check") for e in self.home.events()))
         self.assertIn("Belongs to an external project: front (someone/sia-front)", self.home.sia("status").stdout)
