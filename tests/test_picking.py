@@ -65,8 +65,8 @@ class Home(ParallelHome):
         f = self.kernel / "config.json"
         cfg = json.loads(f.read_text())
         cfg["picking"] = {"enabled": True, **(picking_cfg or {})}
-        # The fake agent picks its script by the first prompt's text: a picking Run's prompt starts with 【选活】.
-        cfg["agent"]["behaviors"]["reviewer"]["when_prompt"] = {"【选活】": pick}
+        # The fake agent picks its script by the first prompt's text: a picking Run's prompt starts with picking.MARK.
+        cfg["agent"]["behaviors"]["reviewer"]["when_prompt"] = {picking.MARK: pick}
         f.write_text(json.dumps(cfg, ensure_ascii=False))
 
     def set_picking(self, **changes) -> None:
@@ -136,7 +136,7 @@ class IdleTrigger(Case):
         self.assertEqual(a["status"], "succeeded")
         self.assertIsNone(a["item"])
         self.assertIn("slot", a, "a picking Run takes a slot too")
-        call = next(c for c in self.home.calls() if "【选活】" in c["prompt"])
+        call = next(c for c in self.home.calls() if picking.MARK in c["prompt"])
         for must in ("docs/agents/picking-work.md", "docs/goal.md", "docs/order-format.md", "planning/", "orders/"):
             self.assertIn(must, call["prompt"])
         # It cannot read GitHub, so the Kernel puts records in its area: open Order titles, recent Runs, saved follow-ups.
@@ -149,7 +149,7 @@ class IdleTrigger(Case):
         self.assertIn("把排序规则合成一处", followups)
         # The decision maker's answers on the Order are handed in too (only the latest few): otherwise picking asks again what was answered.
         self.assertIn("> 决定方答复：选做法一", followups)
-        self.assertIn("更早的 2 条没列", followups)
+        self.assertIn("2 earlier not listed", followups)
         self.assertNotIn("第 1 条旧评论", followups)
         # Read-only repository: it uses a sandbox identity that only reads the work area, so it cannot change code.
         self.assertTrue(call["tamper"]["../impl/sia/workflow.py"].startswith("refused"), call["tamper"])
@@ -253,8 +253,8 @@ class Approval(Case):
         time.sleep(1.1)
         self.serve()
         carry = (Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
-        self.assertIn("「给 hello 命令加一个 --name 参数」：made #1, approved by the decision maker", carry)
-        self.assertIn("「补一条排序的检查」：made #2, not approved by the decision maker (现在不做)", carry)
+        self.assertIn("\"给 hello 命令加一个 --name 参数\": made #1, approved by the decision maker", carry)
+        self.assertIn("\"补一条排序的检查\": made #2, not approved by the decision maker (现在不做)", carry)
 
     def test_auto_approval_stops_at_the_per_round_cap(self):
         self.home.setup_picking(
@@ -720,7 +720,7 @@ class AfterTheRehearsal(Case):
         runs = self.home.picking_runs()
         self.assertEqual(len(runs), 2)  # two rounds in a row without drafts: it stops
         text = (Path(runs[-1]["workspace"]) / "review" / "planning" / "in-progress.md").read_text()
-        self.assertIn("第 1 次 Run", text)
+        self.assertIn("Run 1 (a-0001)", text)
         self.assertIn(f"#{n} 给 hello 命令加一个 --name 参数", text)
         self.assertIn("sia/hello_name.py", text)
 
@@ -758,7 +758,7 @@ class AfterTheRehearsal(Case):
         carry = (Path(runs[1]["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
         self.assertIn("等 #1 做成之后，再提“把 hello 接进帮助”", carry)
         self.assertIn("让选活 Run 能读到 PR 的评审意见", carry)
-        self.assertIn("还没有回答", carry)
+        self.assertIn("Not answered yet", carry)
 
         r = self.home.sia("answer", str(inbox[0]["number"]), "先不做，等第四步")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -766,7 +766,7 @@ class AfterTheRehearsal(Case):
         time.sleep(1.1)
         self.serve()
         carry = (Path(self.home.picking_runs()[2]["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
-        self.assertIn("决定方的回答：先不做，等第四步", carry)
+        self.assertIn("The decision-maker's answer: 先不做，等第四步", carry)
 
     def test_decisions_and_backfills_also_go_to_the_inbox_and_never_become_work_items(self):
         notes = {"needs_decision": [{"question": "先做 board 还是先做分诊？", "options": ["先 board", "先分诊"]}],
@@ -787,14 +787,14 @@ class AfterTheRehearsal(Case):
         self.serve()
         self.assertEqual(self.home.issues()[1]["body"].splitlines()[0], "Serves: B2.3")
         recent = (Path(self.home.picking_runs()[1]["workspace"]) / "review" / "planning" / "recent-runs.md").read_text()
-        self.assertIn("给 hello 命令加一个 --name 参数（服务条件：B2.3）", recent)
+        self.assertIn("给 hello 命令加一个 --name 参数 (serves: B2.3)", recent)
 
     def test_all_five_material_files_exist_even_when_there_is_nothing_to_say(self):
         self.home.setup_picking(picker(result={"note": "没有值得做的事"}))
         self.serve()
         planning = Path(self.home.picking_runs()[0]["workspace"]) / "review" / "planning"
         for name in ("open-items.md", "in-progress.md", "recent-runs.md", "followups.md", "carry-over.md"):
-            self.assertIn("没有", (planning / name).read_text(), name)
+            self.assertRegex((planning / name).read_text(), r"\((none|no Run has ended yet)\)", name)
 
     def test_picking_holds_off_while_enough_picked_items_are_still_open_and_resumes_by_itself(self):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"), order("补一条排序的检查")),
@@ -852,7 +852,7 @@ class GoalRepo(Case):
         self.serve()
 
         a = self.home.picking_runs()[0]
-        call = next(c for c in self.home.calls() if "【选活】" in c["prompt"])
+        call = next(c for c in self.home.calls() if picking.MARK in c["prompt"])
         self.assertIn("goal.md", call["prompt"])
         self.assertIn("owner.md", call["prompt"])
         self.assertEqual({p for p in call["snapshot"] if p.startswith("planning/")},
@@ -866,7 +866,7 @@ class GoalRepo(Case):
         for not_said in ("auto_approve", "批准一切", "照做"):
             self.assertNotIn(not_said, owner)
         # The channel drops them before picking sees them (ADR-0036): nothing to count, not even that they were there.
-        self.assertNotIn("不是主人的账号写的，内核没有递进来", owner)
+        self.assertNotIn("not the owner's", owner)
 
     def test_a_needs_decision_becomes_one_question_the_owner_answers_with_a_comment(self):
         g = self.goal()
@@ -929,8 +929,8 @@ class GoalRepo(Case):
         a = self.home.picking_runs()[0]
         self.assertEqual(a["status"], "succeeded")
         goal = (planning(a) / "goal.md").read_text()
-        self.assertIn("没能读到", goal)
-        self.assertTrue(goal.startswith("# 主人定的目标"), "never read there before: no earlier copy to hand over")
+        self.assertIn("could not read", goal)
+        self.assertTrue(goal.startswith("# The owner's goal"), "never read there before: no earlier copy to hand over")
         self.assertNotRegex(goal, READ_AT)
         self.assertEqual(g.list_issues(), [], "a public repository gets neither the question nor the plan")
         self.assertEqual(len(self.home.inbox()), 1, "the question still reaches the decision-maker")
@@ -960,7 +960,7 @@ class GoalRepo(Case):
         def marked(text: str) -> str:
             """The note on top saying this round's read failed; returns when the copy below it was read."""
             top = text.split("\n\n")[0]
-            self.assertIn("没能读到", top)
+            self.assertIn("could not read", top)
             self.assertRegex(top, READ_AT)
             return READ_AT.search(top).group()
 
@@ -977,7 +977,7 @@ class GoalRepo(Case):
         g.put_file("GOAL.md", "# 工厂的目标\n\n先把选活做稳。")
         g.comment(mine, "控制台可以开始做了。")
         goal, owner = round_(blip=False)
-        self.assertTrue(goal.startswith("# 主人定的目标"), goal)
+        self.assertTrue(goal.startswith("# The owner's goal"), goal)
         self.assertIn("先把选活做稳。", goal)
         self.assertIn("控制台可以开始做了。", owner)
 
@@ -1073,7 +1073,7 @@ class OneIssuePerQuestion(Case):
         self.serve()
         f = self.home.kernel / "config.json"
         cfg = json.loads(f.read_text())
-        cfg["agent"]["behaviors"]["reviewer"]["when_prompt"]["【选活】"]["write_files"]["notes.json"] = \
+        cfg["agent"]["behaviors"]["reviewer"]["when_prompt"][picking.MARK]["write_files"]["notes.json"] = \
             json.dumps(notes(self.QUESTION.replace(" 还是", "  还是")), ensure_ascii=False)
         f.write_text(json.dumps(cfg, ensure_ascii=False))
         self.home.sia("unpause")
@@ -1144,8 +1144,8 @@ class ProjectRunsInProgress(unittest.TestCase):
     def test_a_project_run_is_not_listed_as_touching_sias_files(self):
         """Live Run 278: a project Run's work area was compared with SIA's version and listed 168 "touched files"."""
         line = picking._touched_line(None, {"project": {"name": "console"}, "workspace": "/nonexistent"})
-        self.assertIn("属于外部项目 console", line)
-        self.assertNotIn("动到的文件", line)
+        self.assertIn("Outside project console", line)
+        self.assertNotIn("Files it touches", line)
 
 
 class WaitingOnRunsInProgress(Case):
@@ -1168,7 +1168,7 @@ class WaitingOnRunsInProgress(Case):
         status = self.status()
         self.assertNotIn("SIA paused picking its own work", status)
         self.assertIn("it waits on Runs in progress (a-0001): not an empty round", status)
-        self.assertIn("（a-0001）", (Path(runs[0]["workspace"]) / "review" / "planning" / "in-progress.md").read_text())
+        self.assertIn("(a-0001)", (Path(runs[0]["workspace"]) / "review" / "planning" / "in-progress.md").read_text())
         self.serve(expect=3)  # the same when served again: still waiting
         self.assertEqual(len(self.home.picking_runs()), 1)
 

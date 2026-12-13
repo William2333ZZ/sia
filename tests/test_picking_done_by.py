@@ -88,8 +88,9 @@ class DoneBy(test_picking.Case):
             self.assertIn(fact, asked[first]["content"])
         # Claims the check does not bear out are not a person's: the next round's material says why.
         carry = (Path(rounds[1]["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
-        self.assertIn(f"#{first} 已经由 #{done} 做完：内核核对过，可是the keeper's setting does not let the Kernel close Orders by itself", carry)
-        self.assertIn(f"#{owners} 已经由 #{done} 做完：内核核对没过", carry)
+        self.assertIn(f"#{first} was done by #{done}: the Kernel checked it, but the keeper's setting does not let the Kernel "
+                      "close Orders by itself", carry)
+        self.assertIn(f"#{owners} was done by #{done}: the Kernel's check failed", carry)
         self.assertIn(f"#{owners} is not a follow-up a Run filed", carry)
 
         # One command settles each; the Kernel checks again before it closes.

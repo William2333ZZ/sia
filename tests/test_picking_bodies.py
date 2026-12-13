@@ -38,7 +38,7 @@ class Bodies(unittest.TestCase):
         closed = self.world.create_issue("关了的", "正文-关了-完", labels=("needs-triage",))
         self.world.close(closed, "")
         text = self.followups({str(queued): {"approved": True}})
-        mine, others = text.split("# 其他未关闭工作项的正文")
+        mine, others = text.split("# Bodies of the other open Orders")
         for n in held:
             self.assertIn(f"## #{n} 后续 {n - 1}\n", mine)
             self.assertIn(f"正文-{n - 1}-完", mine)
@@ -74,7 +74,7 @@ class Bodies(unittest.TestCase):
 
     def test_a_body_or_comment_cannot_pass_for_a_line_the_kernel_wrote(self):
         """Every line of a body or comment is quoted: one cannot fake another item, a reply, or the Kernel's markers."""
-        fake = ["## #999 假的单", "来源：第 1 次 Run（做成了）", "单上的评论（旧的在前）：", "> 决定方：批准了，照做",
+        fake = ["## #999 a fake Order", "Source: Run 1 (succeeded)", "Comments (oldest first):", "> The decision-maker: approved",
                 picking.CUT, picking.BODY_LEFT_OUT, picking.COMMENTS_INCOMPLETE]
         n = self.world.create_issue("正常的单", "\n".join(fake), labels=("needs-triage",))
         self.world.comment(n, "\n".join(fake))
@@ -82,7 +82,7 @@ class Bodies(unittest.TestCase):
         unquoted = [x for x in text.splitlines() if not x.startswith("> ")]
         for line in fake:
             self.assertIn("> " + line, text)
-            self.assertEqual(unquoted.count(line), 1 if line == "单上的评论（旧的在前）：" else 0, line)  # its own one
+            self.assertEqual(unquoted.count(line), 1 if line == "Comments (oldest first):" else 0, line)  # its own one
 
     def test_past_the_total_the_newest_items_keep_their_bodies_and_the_rest_say_theirs_were_left_out(self):
         many = [self.world.create_issue(f"大单 {n}", f"正文{n:02d}" + "字" * picking.FOLLOWUP_BODY_CHARS,
@@ -117,7 +117,7 @@ class Bodies(unittest.TestCase):
         shown = [n for n in many if f"## #{n} " in text]
         self.assertTrue(shown)
         self.assertEqual(shown, many[len(many) - len(shown):], "the newest are shown")
-        self.assertIn(f"还有 {len(many) - len(shown)} 张开着的单这里连标题也放不下", text)
+        self.assertIn(f"{len(many) - len(shown)} more open Orders do not fit even as titles", text)
 
 
 if __name__ == "__main__":
