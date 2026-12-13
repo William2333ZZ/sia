@@ -473,7 +473,8 @@ class T7_Plugin(unittest.TestCase):
         record("插件：pstack 副本改动后内核拒绝启动，说明里写明是 pstack", True, detail=str(cm.exception)[:300])
 
     def test_user_plugin_dir_no_longer_allowed(self):
-        allowed = [str(L.claude_binary()) if e["path"] == "CLAUDE_BINARY" else e["path"] for e in L.READ_ALLOWLIST]
+        allowed = [p for e in L.READ_ALLOWLIST
+                   for p in (L.program_files() if e["path"] == "PROGRAM_FILES" else [e["path"]])]
         user_claude = (L.HOME / ".claude", L.HOME / ".claude.json")
         self.assertFalse([a for a in allowed for u in user_claude
                           if Path(a) == u or u in Path(a).parents], allowed)
@@ -548,7 +549,7 @@ class T10_SessionState(unittest.TestCase):
               and (inst.home / ".claude/settings.json").read_text() == "{}\n"
               and not (inst.home / ".claude/CLAUDE.md").exists()
               and not (inst.home / ".zshrc").exists()
-              and (inst.home / ".gitconfig").read_text() == L.GITCONFIG
+              and (inst.home / ".gitconfig").read_text() == L.gitconfig()
               and not (inst.tmp / "junk").exists()
               and (inst.home / "Library/Keychains").is_symlink())
         record("会话：恢复时只保留会话记录，设置、记忆（含 projects 下的自动记忆）、其他会话、shell 与 git 配置、临时文件都重建", ok)

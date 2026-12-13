@@ -10,9 +10,9 @@ soon as it checks. A command typed on the command line always reads the real one
 - `raw()`: that file as a dict, {} when it does not read as a JSON object; section parsers take this;
 - `checked()`: the limits and settings, ConfigError when they are wrong;
 - `live(fallback)`: the same for a Run already going, which keeps `fallback` while the file is broken;
-- `startable(k)`: everything a Run needs checked before it starts, and the models, program env and network it
-  runs with;
-- `read_network()`: the network setting alone, for a command outside a Run;
+- `startable(k)`: everything a Run needs checked before it starts, and the models, program env, tools and
+  network it runs with;
+- `read_machine()`: the network and tools settings alone, for a command outside a Run;
 - `rewrite()`: change the real file under its lock.
 """
 
@@ -106,6 +106,7 @@ class Config:
             raise limits.ConfigError(why)
         agents.use_models(agents.checked_models(self.raw().get("models")))
         launcher.use_program_env(launcher.checked_program_env(self.raw().get("program_env")))
+        launcher.use_tools(launcher.checked_tools(self.raw().get("tools")))  # before unready, which asks where they are
         if launcher.SYSTEM == "linux":
             launcher.require_bwrap()
             k.sandbox_read  # 写得不对在开工前就说
@@ -127,11 +128,15 @@ class Config:
         raw = self.raw()
         return launcher.checked_network(raw["network"] if "network" in raw else launcher.UNSAID, required)
 
-    def read_network(self, required: bool = False) -> str:
-        """For a command outside a Run (the Claude login, onboarding a project, SIA's own commands): read the network
-        setting into the launcher, so gh, git and the login go the way the config says. A wrong or missing one leaves
-        the Kernel's environment as it is and is returned, in plain words, when required; startable says what is
-        wrong before any Run."""
+    def read_machine(self, required: bool = False) -> str:
+        """For a command outside a Run (the Claude login, onboarding a project, SIA's own commands, `sia doctor`): read
+        the network and tools settings into the launcher, so gh, git and the login run as the config says. A wrong
+        one leaves the Kernel's environment as it is (tools: found as if unnamed); a wrong or missing network is
+        returned, in plain words, when required. startable says what is wrong before any Run."""
+        try:
+            launcher.use_tools(launcher.checked_tools(self.raw().get("tools")))
+        except limits.ConfigError:
+            launcher.use_tools({})
         try:
             launcher.use_network(self.network(required))
         except limits.ConfigError as e:

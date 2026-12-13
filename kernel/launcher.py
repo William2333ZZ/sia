@@ -26,11 +26,12 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import claude_login
+from kernel import claude_login, supply
 from kernel.limits import ConfigError
 
 SYSTEM = sys.platform
@@ -38,8 +39,6 @@ HOME = Path(os.path.realpath(Path.home()))
 KERNEL_CODE_DIR = Path(os.path.realpath(Path(__file__).parent))
 
 # ---------------------------------------------------------------- 启动参数（写死）
-
-CLAUDE_LINK = HOME / ".local/bin/claude"
 
 ROLES = ("implementer", "reviewer")
 
@@ -180,15 +179,134 @@ LINUX_ETC = ("ssl", "ca-certificates", "passwd", "group", "alternatives", "ld.so
 # 配置 sandbox_read 里不许写的：系统的运行时目录，和用户放登录的地方。主目录、SIA 主目录和它们的上级另外查。
 NEVER_READ = ("/run", "/var/run", "/proc", "/sys", "/dev", "/etc", "/root",
               *(str(HOME / n) for n in (".ssh", ".config", ".claude", ".codex", ".gnupg", ".docker", ".aws", ".sia")))
-# gh 的位置按 BASE_PATH 查找，不写死；找不到时实例里没有 gh，git 也就取不到 GitHub 凭据。
-GH_BIN = shutil.which("gh", path=BASE_PATH)
 
-# 实例的 git 配置（内核每次写进假主目录）：访问 github.com 时只用 gh 的登录取凭据。
-# 先用空值清掉系统配置里的 osxkeychain 助手：实测 /usr/bin/git 自带的那个助手不在钥匙串条目的
-# 信任列表里，无人值守时取不到密码（fatal: failed to get: 100001）。改用 gh 后 git 与 gh 共用
-# 同一份登录，不需要再放行别的位置。
-GITCONFIG = ('[credential "https://github.com"]\n\thelper =\n'
-             + (f"\thelper = !{GH_BIN} auth git-credential\n" if GH_BIN else ""))
+# ---------------------------------------------------------------- where the programs the Kernel runs are
+# One place finds each program the Kernel runs, every time it runs one (find), so an update by the program's own
+# installer counts from the next launch: the path the Kernel config's "tools" names ({"claude-code": "/abs/path",
+# "codex": ..., "gh": ..., "git": ...}; there and nowhere else), else the places its installer puts it
+# (supply.Program.known; gh: BASE_PATH's directories, then /usr/local/bin), else the Kernel's own PATH. A program
+# that is not there is "not installed (looked in ...)", never a login failure. Inside the sandbox an instance gets
+# exactly the file found: a read rule for it alone when it lies in a place the sandbox hides (program_files).
+TOOLS = ("git", "gh")  # the Kernel's own tools, besides the agent programs (supply.PROGRAMS with a command)
+_TOOL_PLAIN = {"gh": "gh (the GitHub command line)", "git": "git"}
+_tools: dict[str, str] = {}
+
+
+def tool_names() -> tuple[str, ...]:
+    return (*(p.name for p in supply.PROGRAMS.values() if p.command and not p.fake), *TOOLS)
+
+
+def checked_tools(value) -> dict[str, str]:
+    """The Kernel config's "tools": {name: absolute path}. Raises ConfigError when it is wrong."""
+    if value is None:
+        return {}
+    names = tool_names()
+    if not isinstance(value, dict) or not all(n in names and isinstance(v, str) and v.startswith("/") and
+                                              "\n" not in v and "\x00" not in v for n, v in value.items()):
+        raise ConfigError(f'SIA did not start: the Kernel config\'s tools must name programs by absolute path, such as '
+                          f'"tools": {{"gh": "/usr/local/bin/gh"}}; the names it knows are {", ".join(names)}.')
+    return dict(value)
+
+
+def use_tools(checked: dict[str, str]) -> None:
+    _tools.clear()
+    _tools.update(checked)
+
+
+@dataclass(frozen=True)
+class Found:
+    name: str
+    plain: str
+    path: str | None          # absolute, where it was found (it may be a link); None when it is not installed
+    looked: tuple[str, ...]   # where find looked, in order
+
+    @property
+    def real(self) -> str | None:
+        """The file itself, links resolved: what an agent program runs as, and what a read rule names."""
+        return os.path.realpath(self.path) if self.path else None
+
+    def missing(self) -> str:
+        return f"{self.plain} is not installed (looked in {', '.join(self.looked)})"
+
+
+def find(name: str) -> Found:
+    """Where the program or tool name (tool_names) is on this machine now."""
+    program = supply.PROGRAMS.get(name)
+    plain = program.plain if program else _TOOL_PLAIN[name]
+    if name in _tools:
+        path = _tools[name]
+        return Found(name, plain, path if _runnable(path) else None, (path,))
+    if program:
+        command, known = program.command, tuple(str(HOME / k[2:]) if k.startswith("~/") else k for k in program.known)
+    else:
+        command = name
+        known = tuple(f"{d}/{name}" for d in (*BASE_PATH.split(":"), "/usr/local/bin")) if name == "gh" else ()
+    path_dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d.startswith("/")]
+    for place in (*known, *(f"{d.rstrip('/')}/{command}" for d in path_dirs)):
+        if _runnable(place):
+            return Found(name, plain, os.path.abspath(place), (*known, "PATH"))
+    return Found(name, plain, None, (*known, f"PATH ({os.pathsep.join(path_dirs) or 'empty'})"))
+
+
+def _runnable(path: str) -> bool:
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def program_file(name: str) -> Path:
+    """The file an agent program runs as: what find found, links resolved; where it would be when it is not installed
+    (the launch then fails, and startable's unready says so before any Run)."""
+    found = find(name)
+    return Path(found.real or found.looked[0])
+
+
+def hidden(path: str) -> bool:
+    """In a place the sandbox denies reading (READ_DENY_ROOTS)."""
+    return any(_covers(Path(root), Path(path)) for root in READ_DENY_ROOTS)
+
+
+def program_files() -> list[str]:
+    """The files the read rule PROGRAM_FILES opens: each agent program and gh that is installed in a place the sandbox
+    hides (Claude Code's native installer puts its file in the home folder), and nothing else."""
+    out = []
+    for name in (*(p.name for p in supply.PROGRAMS.values() if p.command and not p.fake), "gh"):
+        real = find(name).real
+        if real and hidden(real) and real not in out:
+            out.append(real)
+    return out
+
+
+def gh_path() -> str | None:
+    """The gh an instance runs (git's credential helper; a link in its bin when it is not on BASE_PATH): where it was
+    found, or the file itself when that place is hidden from the sandbox (its read rule names the file)."""
+    found = find("gh")
+    if not found.path:
+        return None
+    return found.real if hidden(found.path) or hidden(found.real) else found.path
+
+
+def gitconfig() -> str:
+    """实例的 git 配置（内核每次写进假主目录）：访问 github.com 时只用 gh 的登录取凭据。
+    先用空值清掉系统配置里的 osxkeychain 助手：实测 /usr/bin/git 自带的那个助手不在钥匙串条目的
+    信任列表里，无人值守时取不到密码（fatal: failed to get: 100001）。改用 gh 后 git 与 gh 共用
+    同一份登录，不需要再放行别的位置。没有 gh 时实例里的 git 也就取不到 GitHub 凭据。"""
+    gh = gh_path()
+    return '[credential "https://github.com"]\n\thelper =\n' + (f"\thelper = !{gh} auth git-credential\n" if gh else "")
+
+
+def version(found: Found) -> str:
+    """The first line the program prints for --version, run outside the sandbox with an empty home folder of its own
+    (nothing of the person's is read or written); "" when it says nothing within 20 seconds."""
+    if not found.path:
+        return ""
+    home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-version-")))
+    try:
+        p = subprocess.run([found.real, "--version"], capture_output=True, text=True, timeout=20,
+                           stdin=subprocess.DEVNULL, env={"PATH": BASE_PATH, "HOME": str(home), "LANG": "en_US.UTF-8"})
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    return (p.stdout.strip().splitlines() or [""])[0][:120]
 
 # ---------------------------------------------------------------- 放行清单
 
@@ -206,10 +324,12 @@ READ_DENY_ROOTS = (
 # 增删必须同步更新 ADR-0006。（本次尝试目录与实例状态目录按次放行，不在此列。）
 READ_ALLOWLIST = (
     {
-        "path": "CLAUDE_BINARY",  # 启动时解析为 ~/.local/bin/claude 指向的那一个版本文件
+        "path": "PROGRAM_FILES",  # program_files() at each launch: one literal rule per file, none when none is hidden
         "kind": "literal",
-        "why": "Claude Code 本体是装在主目录下的一个可执行文件，不放行就无法启动。",
-        "risk": "只放行这一个文件（只读）；实例能读到 Claude Code 程序本身，不含用户数据。",
+        "why": "An agent program or gh installed in a place the sandbox hides cannot start without its file: Claude "
+               "Code's native installer puts its one file in the home folder (~/.local/bin/claude links to it).",
+        "risk": "Read-only, that one file each: the program itself, no user data. Programs installed elsewhere "
+                "(Homebrew, /Applications) need no rule.",
     },
     *({
         "path": str(plugin.copy),
@@ -581,7 +701,7 @@ def q(s: str) -> str:
 
 
 def claude_binary() -> Path:
-    return Path(os.path.realpath(CLAUDE_LINK))
+    return program_file("claude-code")
 
 
 def _check_layout(inst: Instance, protected: tuple[Path, ...], launch: Launch = PLAIN) -> None:
@@ -610,8 +730,8 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
     for entry in READ_ALLOWLIST:
         if entry.get("keychain") and not inst.keychain:
             continue
-        path = str(claude_binary()) if entry["path"] == "CLAUDE_BINARY" else entry["path"]
-        rd.append(f'({entry["kind"]} {q(path)})')
+        paths = program_files() if entry["path"] == "PROGRAM_FILES" else [entry["path"]]
+        rd += [f'({entry["kind"]} {q(path)})' for path in paths]
     # 尝试目录、状态目录、主目录的各级上级目录只放行"元数据"（能看到它存在、能沿路径走下去），
     # 不放行列目录和读内容。工作目录在主目录之下，不放这条就走不到工作目录。
     # 风险：实例能确认这几个上级目录本身存在、看到它们的权限和时间，看不到里面有什么。
@@ -969,7 +1089,10 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         if inst.keychain:
             _put(root, f"{home}/Library/Keychains", link=HOME / "Library/Keychains")
         _put(root, f"{home}/.claude/settings.json", "{}\n")
-        _put(root, f"{home}/.gitconfig", "" if SYSTEM == "linux" else GITCONFIG)
+        _put(root, f"{home}/.gitconfig", "" if SYSTEM == "linux" else gitconfig())
+        gh = gh_path() if SYSTEM != "linux" else None
+        if gh and os.path.dirname(gh) not in BASE_PATH.split(":"):  # gh off the instance's PATH: just that one file
+            _put(root, f"{inst.bin.name}/gh", link=Path(gh))
         for rel, text in launch.files:  # beside the Kernel's own files and a kept session's, never over them
             _put(root, f"{home}/{rel}", text, new=True)
         if login:  # links to the program's own login: the instance reaches only these files of its login directory
@@ -1131,6 +1254,38 @@ def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[
     finally:
         os.close(w)
     return {secret.pipe: str(r)}, (r,)
+
+
+def sandbox_problem() -> str:
+    """Why instances cannot be sandboxed on this machine, for `sia doctor`: "" when a program that does nothing runs
+    in the sandbox program (sandbox-exec on macOS, bwrap with its namespaces on Linux)."""
+    try:
+        require_supported_system()
+        if SYSTEM == "linux":
+            require_bwrap()
+            argv = [BWRAP, *bwrap_base(), "--", "/bin/true"]
+        else:
+            argv = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"]
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    except ConfigError as e:
+        return str(e)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"the sandbox program does not run ({type(e).__name__}: {e})"
+    return "" if p.returncode == 0 else f"the sandbox program failed: {' '.join(p.stderr.split())[-200:]}"
+
+
+def python_problem() -> str:
+    """Why the Python running the Kernel cannot run inside the sandbox (orchestration, checks and SIA's own commands
+    run on it there): "" when it can. On macOS its folders must not be ones the sandbox hides (a home folder's
+    pyenv, uv or conda); on Linux python_roots says."""
+    if SYSTEM == "linux":
+        try:
+            python_roots()
+        except ConfigError as e:
+            return str(e)
+        return ""
+    inside = [p for p in {os.path.realpath(x) for x in (sys.prefix, sys.base_prefix, PYTHON)} if hidden(p)]
+    return f"it is installed in {sorted(inside)[0]}, which the sandbox cannot read" if inside else ""
 
 
 def require_supported_system() -> None:

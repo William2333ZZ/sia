@@ -75,7 +75,8 @@ class TheSetting(Case):
                  for p in sorted((REPO / root).rglob("*")) if p.is_file() and "vendor" not in p.parts
                  and p.suffix in ("", ".py") for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1)
                  if "7890" in line]
-        self.assertEqual(found, ["kernel/launcher.py:268"], "only the example in launcher.NETWORK_HINT")
+        hint = (REPO / "kernel" / "launcher.py").read_text().split("\nNETWORK_HINT = ")[0].count("\n") + 2
+        self.assertEqual(found, [f"kernel/launcher.py:{hint}"], "only the example in launcher.NETWORK_HINT")
 
 
 class Instances(Case):

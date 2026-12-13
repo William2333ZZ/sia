@@ -20,15 +20,14 @@ class Local(Case):
         gh = fakes / "gh"
         gh.write_text(f"#!/bin/sh\ntouch {self.gh_ran}\nexit 1\n")
         gh.chmod(0o755)
-        self.entry = fakes / "entry.py"
-        text = self.entry.read_text()
-        self.entry.write_text(text.replace("from kernel import cli", f"launcher.GH_BIN = {str(gh)!r}\nfrom kernel import cli"))
+        self.gh = gh  # the Kernel config names it (tools.gh): the gh the Kernel would run, which must never run
 
     def configure(self, implementers):
         self.home.setup(implementers, parallel=1)
         f = self.home.kernel / "config.json"
         raw = json.loads(f.read_text())
         raw["github"] = {"kind": "local"}
+        raw["tools"] = {"gh": str(self.gh)}
         f.write_text(json.dumps(raw, ensure_ascii=False))
 
     def order(self, *args) -> subprocess.CompletedProcess:

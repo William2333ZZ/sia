@@ -376,8 +376,13 @@ def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> 
 
 # ====================================================================== 启动参数和模型（写死在这里）
 
-# Codex 本体。ChatGPT 应用里的 codex-cli/bin/codex 只是一个转到这里的 shell 脚本，内核直接启动本体。
-CODEX_BINARY = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+
+
+def codex_binary() -> Path:
+    """Codex itself (launcher.find; supply.Program.known names the ChatGPT app's copy: its codex-cli/bin/codex is only
+    a shell script that forwards there, so the Kernel starts the binary directly)."""
+    return launcher.program_file("codex")
+
 
 # 动手方与把关方用不同的模型档位（规格 #1 "降低同模型盲点"第 5 条）。
 MODELS = {
@@ -483,8 +488,8 @@ def codex_argv(inst: launcher.Instance, prompt: str, resume_session: str | None 
             "-s", "danger-full-access", "-c", 'approval_policy="never"',
             "-m", codex_model_for(inst.role), "-C", str(inst.write_zone)]
     if resume_session:
-        return [str(CODEX_BINARY), "exec", *opts, "resume", launcher.checked_session_id(resume_session), prompt]
-    return [str(CODEX_BINARY), "exec", *opts, prompt]
+        return [str(codex_binary()), "exec", *opts, "resume", launcher.checked_session_id(resume_session), prompt]
+    return [str(codex_binary()), "exec", *opts, prompt]
 
 
 def codex_logged_in(login_dir: Path) -> bool:
@@ -493,7 +498,7 @@ def codex_logged_in(login_dir: Path) -> bool:
 
 
 def codex_login_command(login_dir: Path) -> str:
-    return f"CODEX_HOME={login_dir} {CODEX_BINARY} login"
+    return f"CODEX_HOME={login_dir} {codex_binary()} login"
 
 
 # ====================================================================== 每家程序的一次启动（launcher.Launch）
@@ -620,6 +625,21 @@ class Adapter(Protocol):
         token caps, ADR-0030), with until when the cap resets by itself."""
 
 
+def install_fix(program: str) -> str:
+    how = supply.program(program).install
+    return (f"Install it ({how}), " if how else "Install it, ") + "or name its file in the Kernel config: " \
+        f'"tools": {{"{program}": "/absolute/path"}}.'
+
+
+def not_installed(program: str) -> Unready | None:
+    """None when the program is on this machine (launcher.find); else that it is not installed, where the Kernel
+    looked, and how to tell it where it is."""
+    found = launcher.find(program)
+    if found.path:
+        return None
+    return Unready(found.missing(), install_fix(program) + " `sia doctor` checks this machine.")
+
+
 class ClaudeCodeAdapter:
     name = "claude-code"
 
@@ -631,7 +651,7 @@ class ClaudeCodeAdapter:
         return claude_outcome(stdout, exit_code)
 
     def unready(self, k) -> Unready | None:
-        return None
+        return not_installed(self.name)
 
     def capped(self, k, run: str) -> Unready | None:
         return None
@@ -679,7 +699,9 @@ class CodexAdapter:
         return dataclasses.replace(codex_outcome(inst, stdout, exit_code), model=model)
 
     def unready(self, k) -> Unready | None:
-        """SIA's own Codex login is stored (ADR-0017)."""
+        """Codex is installed, and SIA's own Codex login is stored (ADR-0017)."""
+        if missing := not_installed(self.name):
+            return missing
         login = k.login_dir("codex")
         if codex_logged_in(login):
             return None

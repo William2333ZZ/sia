@@ -79,9 +79,18 @@ def _sia(k) -> str:
 
 # ---------------------------------------------------------------- 自检
 
-def _check_claude(k) -> str:
+def check(k, program: str, root: Path | None = None) -> str:
+    """One real program's live login check, as before dispatch: "" when it passes, else what is wrong. A program that
+    is not installed says so, not that its login failed. root: where the Claude Code check makes its instance (another
+    one than a serving Kernel's, for `sia doctor`)."""
+    if missing := agents.not_installed(program):
+        return f"{missing.why}. {missing.fix}"
+    return _check_claude(k, root) if program == "claude-code" else _check_codex(k)
+
+
+def _check_claude(k, root: Path | None = None) -> str:
     """在沙箱里用和实例一样的登录方式做一次极小的调用。通过返回空字符串。"""
-    root = k.home / "run" / "login-check"
+    root = root or k.home / "run" / "login-check"
     shutil.rmtree(root, ignore_errors=True)
     (root / "ws" / "impl").mkdir(parents=True)
     (root / "ws" / "review").mkdir()
@@ -116,7 +125,7 @@ def _check_codex(k) -> str:
         return "SIA 专用的 Codex 登录还没有做。"
     env = {"PATH": "/usr/bin:/bin", "HOME": str(login), "CODEX_HOME": str(login)}
     try:
-        p = subprocess.run([str(agents.CODEX_BINARY), "login", "status"], env=env, capture_output=True,
+        p = subprocess.run([str(agents.codex_binary()), "login", "status"], env=env, capture_output=True,
                            text=True, timeout=CHECK_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"Codex 的登录自检没有结果（{e}）。"
@@ -128,10 +137,8 @@ def _check_codex(k) -> str:
 def _check(k, team) -> dict[str, str]:
     problems = {}
     for program in sorted(team.programs):
-        if program == "claude-code":
-            why = _check_claude(k)
-        elif program == "codex":
-            why = _check_codex(k)
+        if program in REAL:
+            why = check(k, program)
         else:  # 假程序：测试用内核配置里的 behaviors.login_check 模拟登录坏了
             adapter = team.adapters[program]
             why = "假登录失败" if (getattr(adapter, "behaviors", {}) or {}).get("login_check") == "fail" else ""
