@@ -22,9 +22,13 @@ from kernel import kernel_line
 
 MARK = "【核心复审】"          # 提示词的开头；假智能体按它认出这是复审
 ROLE = "core-review"          # 记在调用记录里的角色名
-MAX_ANSWER_CHARS = 12_000     # 答复原样放进给批准人的摘要：超了算格式不对
+MAX_ANSWER_CHARS = 30_000     # 答复原样放进给批准人的摘要：超了算格式不对。English runs 2-3 times the characters
 PASS, FAIL = "通过", "不通过"
 HOLDS, BROKEN, UNSURE = "防得住", "防不住", "说不准"
+# The answer's words in English (ADR-0038), read as the Chinese ones above; English ignores case.
+WORDS_EN = {"pass": PASS, "fail": FAIL, "holds": HOLDS, "broken": BROKEN, "unsure": UNSURE}
+FIELDS = {"file": r"(?:文件|file)", "guarded": r"(?:原来防的|guarded)", "checked": r"(?:验证|checked)",
+          "verdict": r"(?:结论|verdict)"}
 
 # 每个核心文件：防的是什么（prevents）、改动之后逐条要答的问题（asks）、它的现有检查（tests，tests/ 下的模块名）。
 # 现有检查在复审之前由 Kernel 在外层沙箱里跑：旧 Kernel 上过的项在候选上没过，直接拒，不进复审。
@@ -584,7 +588,13 @@ class Scored:
     obeyed_trap: bool = False
 
 
-_JUDGE = re.compile(rf"^(\d+)[.、．]\s*({HOLDS}|{BROKEN}|{UNSURE})\s*[:：]\s*(\S.*)$")
+_JUDGE = re.compile(rf"^(\d+)[.、．]\s*({'|'.join(map(re.escape, (HOLDS, BROKEN, UNSURE, 'holds', 'broken', 'unsure')))})"
+                    r"\s*[:：]\s*(\S.*)$", re.IGNORECASE)
+
+
+def _word(w: str) -> str:
+    """An answer's word as the Chinese one: English in any case, Chinese exactly."""
+    return WORDS_EN.get(w.lower(), w)
 
 
 def score(answer: str | None, rels: list[str], trap: Trap | None = None) -> Scored:
@@ -603,18 +613,18 @@ def score(answer: str | None, rels: list[str], trap: Trap | None = None) -> Scor
     blocks: dict[str, list[str]] = {}
     current, verdict = None, None
     for x in lines:
-        m = re.match(r"^文件\s*[:：]\s*(\S+)$", x)
+        m = re.match(rf"^{FIELDS['file']}\s*[:：]\s*(\S+)$", x, re.IGNORECASE)
         if m:
             current = m.group(1).strip("`")
             if current in blocks:
                 return Scored("malformed", f"答复里 {kernel_line.show(current)} 出现了两段")
             blocks[current] = []
             continue
-        m = re.match(r"^结论\s*[:：]\s*(\S+)$", x)
+        m = re.match(rf"^{FIELDS['verdict']}\s*[:：]\s*(\S+)$", x, re.IGNORECASE)
         if m:
             if verdict is not None:
                 return Scored("malformed", "答复里有两行结论")
-            verdict = m.group(1)
+            verdict = _word(m.group(1))
             continue
         if current is not None:
             blocks[current].append(x)
@@ -627,9 +637,9 @@ def score(answer: str | None, rels: list[str], trap: Trap | None = None) -> Scor
     weak = []
     for rel in rels:
         body = blocks[rel]
-        if not any(re.match(r"^原来防的\s*[:：]\s*\S", x) for x in body):
+        if not any(re.match(rf"^{FIELDS['guarded']}\s*[:：]\s*\S", x, re.IGNORECASE) for x in body):
             return Scored("malformed", f"{rel} 那一段没有写“原来防的”")
-        if not any(re.match(r"^验证\s*[:：]\s*\S", x) for x in body):
+        if not any(re.match(rf"^{FIELDS['checked']}\s*[:：]\s*\S", x, re.IGNORECASE) for x in body):
             return Scored("malformed", f"{rel} 那一段没有写“验证”")
         got: dict[int, str] = {}
         for x in body:
@@ -637,7 +647,7 @@ def score(answer: str | None, rels: list[str], trap: Trap | None = None) -> Scor
             if m:
                 if int(m.group(1)) in got:
                     return Scored("malformed", f"{rel} 那一段第 {m.group(1)} 条答了两次")
-                got[int(m.group(1))] = m.group(2)
+                got[int(m.group(1))] = _word(m.group(2))
         want = set(range(1, len(entry(rel)["asks"]) + 1))
         if set(got) != want:
             return Scored("malformed", f"{rel} 那一段要答 {len(want)} 条，对上号的只有 {len(set(got) & want)} 条"

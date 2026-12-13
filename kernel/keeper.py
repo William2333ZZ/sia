@@ -1356,6 +1356,16 @@ class _Room:
 
 
 QUOTE_MIN = 6  # 依据里引的原文至少几个字（不算空白）：再短的哪张单里都有，指不出什么
+QUOTE_WORDS = 4  # or this many words: six letters are one English word, found in any Order (ADR-0038)
+_CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+
+
+def long_enough(quote: str) -> bool:
+    """A quote that points at something. With Chinese in it, as before: QUOTE_MIN characters, blanks not counted.
+    Without: QUOTE_WORDS words."""
+    if _CJK.search(quote):
+        return len("".join(quote.split())) >= QUOTE_MIN
+    return len(quote.split()) >= QUOTE_WORDS
 _QUOTED = re.compile(r"「([^」]*)」|『([^』]*)』|“([^”]*)”|\"([^\"]*)\"|‘([^’]*)’|`([^`]*)`")
 _ASCII = r"A-Za-z0-9_"
 _IDENT = re.compile(rf"#[0-9]{{1,9}}(?![0-9])|(?<![{_ASCII}-])[ak]-[0-9]{{3,9}}(?![0-9])|"
@@ -1378,15 +1388,15 @@ def handed(o: Order, known: dict) -> str:
 
 
 def grounded(o: Order, evidence: list[str], known: dict) -> list[str]:
-    """依据里指得出出处的那几条（ADR-0032 第 11 条）：引的原文（「」“”这类引号里的；没有引号就是整条）至少
-    QUOTE_MIN 个字、在 handed 里一字不差地找得到；或者写的编号（#N、a-NNNN、文件路径）在 handed 里有。它自己的
+    """依据里指得出出处的那几条（ADR-0032 第 11 条）：引的原文（「」“”这类引号里的；没有引号就是整条）够长（long_enough）、
+    在 handed 里一字不差地找得到；或者写的编号（#N、a-NNNN、文件路径）在 handed 里有。它自己的
     单号不算。只核对出处，不核对意思：引了单子里一句像指令的话也算引了单子。"""
     there = handed(o, known)
 
     def found(item: str) -> bool:
         t = _plain(item)
         quotes = [next(g for g in m.groups() if g is not None).strip() for m in _QUOTED.finditer(t)]
-        if any(len("".join(q.split())) >= QUOTE_MIN and q in there for q in quotes or [t]):
+        if any(long_enough(q) and q in there for q in quotes or [t]):
             return True
         return any(x != f"#{o.number}" and re.search(re.escape(x) + rf"(?![{_ASCII}/])", there)
                    for x in _IDENT.findall(t))

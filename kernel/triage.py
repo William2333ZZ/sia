@@ -200,8 +200,20 @@ def policy_rules(policy: str) -> set[str]:
 
 
 def _field(text: str, name: str) -> str | None:
-    m = re.search(rf"^\s*{name}\s*[:：]\s*(.+?)\s*$", text, re.MULTILINE)
+    m = re.search(rf"^\s*{FIELDS[name]}\s*[:：]\s*(.+?)\s*$", text, re.MULTILINE)
     return m.group(1) if m else None
+
+
+# The answer's words in Chinese and in English (ADR-0038). English ignores case; Chinese stays exact.
+FIELDS = {"决定": "(?:决定|(?i:decision))", "规则": "(?:规则|(?i:rules?))", "理由": "(?:理由|(?i:reason))"}
+DECISIONS = {"missing": ("缺材料", "missing"), "escalate": ("上交给人", "escalate"), "approve": ("批准", "approve"),
+             "merge": ("并入", "merge into"), "close": ("不批准并关掉", "reject and close"),
+             "later": ("不批准并攒着", "reject and wait for")}
+
+
+def _says(decision: str, which: str) -> bool:
+    zh, en = DECISIONS[which]
+    return decision.startswith(zh) or decision.lower().startswith(en)
 
 
 def parse_answer(text: str, kind: str, policy: str) -> tuple[dict | None, str]:
@@ -216,30 +228,30 @@ def parse_answer(text: str, kind: str, policy: str) -> tuple[dict | None, str]:
     decision, rules, reason = _field(text, "决定"), _field(text, "规则"), _field(text, "理由")
     if not decision or not rules or not reason:
         return None, "分诊智能体的答复不是固定的三行格式（决定 / 规则 / 理由）"
-    cited = re.findall(r"规则\s*([A-Z])", rules)
+    cited = re.findall(r"(?:规则|(?i:rule))\s*([A-Z])", rules)
     if not cited:
         return None, "分诊智能体的答复没有引用规则字母"
     unknown = sorted(set(cited) - policy_rules(policy))
     if unknown:
         return None, f"分诊智能体引用了决定规则里没有的规则 {'、'.join(unknown)}"
     out = {"rule": rules, "reason": reason, "decision_text": decision}
-    if decision.startswith("缺材料"):  # 按上交处理，统计时和"拿不准"分开数
-        return {**out, "decision": "escalate", "missing": decision.split("：", 1)[-1].strip() or decision,
+    if _says(decision, "missing"):  # 按上交处理，统计时和"拿不准"分开数
+        return {**out, "decision": "escalate", "missing": re.split(r"[:：]", decision, 1)[-1].strip() or decision,
                 "note": reason}, ""
-    if decision.startswith("上交给人") or "L" in cited:
+    if _says(decision, "escalate") or "L" in cited:
         return {**out, "decision": "escalate", "note": reason}, ""
     if kind == "question":  # 提问：决定一行就是给实例的答复（triage-role.md 第 90 版）
         return {**out, "decision": "answer", "note": decision}, ""
-    if decision.startswith("批准"):
+    if _says(decision, "approve"):
         return {**out, "decision": "approve", "note": f"{decision}。{reason}"}, ""
-    if decision.startswith("并入"):
+    if _says(decision, "merge"):
         m = re.search(r"#\s*(\d+)", decision)
         if not m:
             return None, "分诊智能体说“并入”却没写并进哪一张（#编号）"
         return {**out, "decision": "merge", "into": int(m.group(1)), "note": reason}, ""
-    if decision.startswith("不批准并关掉"):
+    if _says(decision, "close"):
         return {**out, "decision": "reject", "reject_kind": "close", "note": reason}, ""
-    if decision.startswith("不批准并攒着"):
+    if _says(decision, "later"):
         m = re.search(r"#\s*(\d+)", decision)
         if not m:
             return None, "分诊智能体说“攒着”却没写等哪一张（#编号）"
