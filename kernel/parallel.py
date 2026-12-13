@@ -317,7 +317,9 @@ class Pool:
         this code rereads as before while the ask is repeated every NEW_KERNEL_AGAIN seconds.
         The ask does not hold the loop (#878): the check process is started, and each round looks once whether it
         has ended. While it is open this returns as after an ask with no answer. One process at a time, ended when
-        it runs past kernels.WOULD_START_SECONDS."""
+        it runs past kernels.WOULD_START_SECONDS.
+        A yes is exit status 0 and the process's own line naming this Kernel and this stamp (#881): status 0 without
+        that line is no answer, handled as a timeout."""
         k, conf = self.k, self.conf
         target = kernels.should_reexec(k)
         stamp = _stamp(k.config.real)
@@ -337,8 +339,11 @@ class Pool:
             code = proc.poll() if proc is not None else -1  # one look, no waiting
             if code is None and time.monotonic() < until:
                 return tries < NEW_KERNEL_TRIES  # still open: the round goes on and a later round looks again
+            said = _said(proc) if code == 0 else ""
             self.end_ask()
-            if code is None or code < 0:  # out of time, not started, or ended by a signal: no answer
+            if code == 0 and said != _answer(target, stamp):
+                code = None  # status 0 alone is not a yes (#881): the process itself must have said it, for this ask
+            if code is None or code < 0:  # out of time, not started, ended by a signal, or 0 without its answer: no answer
                 tries += 1
                 wait = 0 if tries < NEW_KERNEL_TRIES else NEW_KERNEL_AGAIN
                 self.unsure = (*key, tries, time.monotonic() + wait)
@@ -359,6 +364,8 @@ class Pool:
         if proc is not None:
             proc.kill()  # does nothing when it has ended already
             proc.wait()
+            if proc.stdout is not None:
+                proc.stdout.close()
 
     def count_seats(self) -> list[dict]:
         """This round's seats (and workers an earlier dispatcher started that took over just now). Returns the Runs."""
@@ -756,13 +763,30 @@ NEW_KERNEL_AGAIN = 300  # seconds between asks after that
 def _new_kernel_reads(k, target) -> subprocess.Popen | None:
     """Ask whether the Kernel stored at `target` would start on the Kernel config as it is now: the check process of
     kernels.would_start, started here and not waited for (#878). It ends 0 when it would start, non-zero when not.
-    What it says is not kept. None: it could not be started."""
+    When it would start it also writes _answer as its last line, on a pipe only it writes (#881): exit status 0 is
+    also what Python reports for a child another wait collected. None: it could not be started."""
     try:
         return subprocess.Popen(
-            [sys.executable, "-I", "-c", kernels.WOULD_START, str(target), str(k.home)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            [sys.executable, "-I", "-c", kernels.WOULD_START + "; print(sys.argv[3])", str(target), str(k.home),
+             _answer(target, _stamp(k.config.real))],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def _answer(target, stamp) -> str:
+    """The one line a check process writes when the Kernel at `target` reads the config that had this stamp."""
+    return f"reads {target.name} {stamp}"
+
+
+def _said(proc) -> str:
+    """The last line an ended check process wrote, read without waiting. "" when it wrote nothing."""
+    try:
+        os.set_blocking(proc.stdout.fileno(), False)
+        lines = os.read(proc.stdout.fileno(), 65536).decode(errors="replace").splitlines()
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return lines[-1] if lines else ""
 
 
 def _idle_report(k, dm, touched: list[str]) -> None:

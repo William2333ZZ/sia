@@ -18,6 +18,7 @@ from tests.added.test_switch_before_config import NEW, Case, Switched
 
 class Ended:
     """A check process that ended with the given exit code. None: it does not end by itself (#878)."""
+    stdout = None
 
     def __init__(self, code) -> None:
         self.returncode = code
