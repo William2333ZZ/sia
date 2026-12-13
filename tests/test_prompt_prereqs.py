@@ -9,6 +9,7 @@ reviewer gets, and bin/test refusing the whole suite in an agent's sandbox. One 
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -303,7 +304,11 @@ class WholeSuiteRefusedInAnAgentsSandbox(unittest.TestCase):
                 said = [line for line in r.stderr.splitlines() if line.startswith("bin/test:")]
                 self.assertEqual(len(said), 1, r.stderr)
                 self.assertIn("bin/test <modules>", said[0])
-                self.assertIn("bin/test --added", said[0])
+                # --added cannot start its outer sandbox inside an agent's: the advice is the name form, which resolves
+                # (tests/added/ is a namespace portion of tests; finding it runs no file there).
+                self.assertIn("`python3 -m unittest tests.added.<module>`", said[0])
+                self.assertNotIn("--added", said[0])
+        self.assertIsNotNone(importlib.util.find_spec("tests.added"))
 
     def test_named_modules_and_the_listing_still_run(self):
         r = self.bin_test("tests.test_filelock", agent=True)

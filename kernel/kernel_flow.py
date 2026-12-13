@@ -580,8 +580,10 @@ def _note(k, a: dict, names: list[str], old_ran: int, old: dict[str, str], new: 
         return (text + (f"{'; ' if text else ''}{odd} more not shown: not test names" if odd else "")) or "none"
     return "\n".join([
         "[Kernel: it ran the existing tests related to this change (changed test files, tests importing a changed "
-        "module) in the outer sandbox, on the old Kernel, then on the review copy. The results come from the "
-        "candidate's own code: they catch careless regressions, not deliberate faking.]",
+        "module) in the outer sandbox: first on the old Kernel, then on the review copy only those that passed or were "
+        "skipped there, plus the tests the old Kernel lacks (new test files, new classes and methods in changed test "
+        "files). The results come from the candidate's own code: they catch careless regressions, not deliberate "
+        "faking.]",
         f"Picked: {listed(names, 30)}",
         f"Ran on the review copy: {len(new)}. Passed on the old Kernel, failed on the copy: {listed(broken)}",
         f"Passed on the old Kernel, missing on the copy (deleted, renamed or not importable; as bad as a failure): "

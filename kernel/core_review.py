@@ -234,7 +234,7 @@ CHECKLIST = {
                     "plan usage go by it), its name for people, whether it reports dollars; "
                     "an unknown program is not found, and is never quietly taken for another.",
         "asks": ("Has which family a program counts as changed? The core review relies on it to tell \"another "
-                 "program\", and the sandbox rules and plan readings go by it too.",
+                 "family\", and the sandbox rules and plan readings go by it too.",
                  "Have the names (plain, family_plain) or whether it reports dollars (dollars) changed? sia status, "
                  "Run records and PR bodies are written by them.",
                  "Does program() still raise on a name it does not know, instead of falling back to a default?",
@@ -318,7 +318,7 @@ CHECKLIST = {
     },
     "kernel/supervisor.py": {
         "prevents": "Every agent call is under some Run's limits; stop, timeout and time limit work at any time; the Kernel writes the delivery record.",
-        "asks": ("Is there a path that calls an agent without going under the limits or recording its cost?",
+        "asks": ("Is there a path that calls an agent that skips the limit checks or records no cost?",
                  "Do stop and timeout still end the whole process group?",
                  "Is there any new file write, process start or network use?",
                  "Have the places that start an instance and write Run state (sandbox_run.run, runs.save, "
@@ -329,7 +329,7 @@ CHECKLIST = {
     "kernel/step.py": {
         "prevents": "In a Run segment every agent call is under the limits; the stop, timeout, time limit, plan and "
                     "login gates are looked at before each call.",
-        "asks": ("Is there a path that calls an agent without going under the limits or recording its cost?",
+        "asks": ("Is there a path that calls an agent that skips the limit checks or records no cost?",
                  "Have the order or conditions of the gates before a call (stop, limits, plan, login, seats) "
                  "changed?",
                  "Is the runs.Paused / runs.Finished a segment hands over at its end the same as before in the same "
@@ -527,7 +527,7 @@ CHECKLIST = {
     "kernel/kernels.py": {
         "prevents": "Every Kernel copy is kept, a swap is done in one step, and the previous copy can be gone back "
                     "to at any time; what is stored is the same tree that was approved.",
-        "asks": ("Is the way back still there? Is the fingerprint check when storing a Kernel still there?",
+        "asks": ("Is the rollback path still there? Is the fingerprint check when storing a Kernel still there?",
                  "Does path_of still hand out the tree of the copy that is running? The gate reads its lists from "
                  "the very tree it hands out.",
                  "Is the fingerprint check before the swap (install_tree) still there, still comparing against the "
@@ -681,7 +681,7 @@ File: <path, as in checklist.md>
 Guarded: <what this file guarded, in your own words>
 1. <holds / broken / unsure>: <grounds, pointing to the lines or definitions>
 2. <... one line for each question of this file in checklist.md, numbers matching>
-Checked: <how you checked: what you read and what you found>
+Checked: <how you checked: what you read, anything you ran, and what you found>
 
 Then one last line on its own:
 Verdict: <pass / fail>
