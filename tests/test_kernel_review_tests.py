@@ -86,7 +86,7 @@ class TestsRunBeforeTheReview(Review):
         prompt = self.reviewer_prompt()
         self.assertIn(QUICK[0], prompt)
         self.assertIn("基线上通过、候选上没通过的：没有", prompt)
-        self.assertIn("30 分 0 秒", prompt)
+        self.assertIn("30 min 0 s", prompt)
         self.assertIn("必跑某几组测试", prompt)        # the reviewer is told the checks after approval are the gate
         self.assertIn("这次不用跑", prompt)
         kinds = [(e["event"], e.get("role")) for e in self.home.events()]

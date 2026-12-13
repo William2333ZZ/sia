@@ -897,7 +897,7 @@ class PureParts(unittest.TestCase):
             code = cli.main(["--home", str(home), "stop"])
         self.assertEqual(code, 1)
         self.assertTrue((home / "kernel" / "guard" / "stopped").exists())
-        self.assertIn("没有成功", out.getvalue())
+        self.assertIn("this stop did not succeed", out.getvalue())
         self.assertIn("resume", out.getvalue())
         # stop raised: the words are still said, and the exception still goes up
 
@@ -909,7 +909,7 @@ class PureParts(unittest.TestCase):
         with contextlib.redirect_stdout(out), self.assertRaises(RuntimeError):
             cli.main(["--home", str(home), "stop"])
         self.assertTrue((home / "kernel" / "guard" / "stopped").exists())
-        self.assertIn("没有成功", out.getvalue())
+        self.assertIn("this stop did not succeed", out.getvalue())
         self.assertIn("resume", out.getvalue())
 
     def test_staging_drops_planted_bytecode_and_refuses_pipes(self):

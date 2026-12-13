@@ -233,7 +233,7 @@ class KeychainNextToAPublicRepo(ParallelCase):
         base = json.loads(f.read_text())
         cases = (  # keychain, store, github.public, refused with
             (True, {"private": True}, False, ""),
-            (True, {"private": False}, False, "SIA 的仓库是公开的"),
+            (True, {"private": False}, False, "SIA's repository is public"),
             (True, {"private": True}, True, "github.public"),
             (True, {"private": False, "fail": {"visibility": -1}}, True, "github.public"),
             (True, {"private": False, "fail": {"visibility": -1}}, False, ""),
