@@ -327,7 +327,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/project_tree.py", "publish"): "L4 -> L5, upward: _env, git",
     ("kernel/projects.py", "line_packages"): "L4 -> L4, same layer: registry, line_problem, lines_text and 1 more",
     ("kernel/projects.py", "project_tree"): "L4 -> L4, same layer: registry, registered, add and 4 more",
-    ("kernel/records.py", "plan_usage"): "L0 -> L0, same layer: _tokens, program_usage, _quota_span and 3 more",
+    ("kernel/records.py", "plan_usage"): "L0 -> L0, same layer: program_usage, _quota_span, usage_lines and 2 more",
     ("kernel/records.py", "runs"): "L0 -> L1, local import (cycle): summary_text, attempt_text",
     ("kernel/review_copy.py", "project_flow"): "L3 -> L4, local import (cycle): op_run_checks",
     ("kernel/review_copy.py", "project_tree"): "L3 -> L4, upward: _seen, op_remote_check, build_review_copy and 1 more",
@@ -412,10 +412,14 @@ SUPPLIER_MODULES = {
     "kernel/plan_usage.py": "each supplier's quota and token readings",
 }
 # Lines that still name a supplier outside SUPPLIER_MODULES, by file. Move each behind kernel/supply.py or into a
-# supplier module, then lower the count; it only shrinks.
+# supplier module, then lower the count; it only shrinks. What is left names a file, a command or an example, not a
+# decision about who works:
 SUPPLIER_LEAKS = {
-    "kernel/cli.py": 4, "kernel/core_review.py": 3, "kernel/kernel_flow.py": 1, "kernel/kernel_line.py": 3,
-    "kernel/ownership.py": 4, "kernel/project_flow.py": 1, "kernel/query.py": 2, "kernel/records.py": 3,
+    "kernel/cli.py": 4,          # the `sia claude-login` command a person types, handed to kernel/claude_login.py
+    "kernel/core_review.py": 3,  # the test modules each core area's review runs (tests.test_claude_login, test_codex)
+    "kernel/kernel_flow.py": 1,  # "例如 Codex": an example of another family, in the words a person reads
+    "kernel/kernel_line.py": 3,  # the path kernel/claude_login.py in the protected lists
+    "kernel/ownership.py": 4,    # the paths of the ADRs and measurements written about each supplier
 }
 
 

@@ -984,6 +984,10 @@ def reads_keychain(kernel_dir: Path) -> bool:
     return SYSTEM != "linux" and not claude_login.has_token(kernel_dir)
 
 
+# What a person does so instances stop reading the keychain (reads_keychain), in the words the Kernel says it.
+KEYCHAIN_OFF = "给 SIA 存 Claude Code 的专用登录（#22）"
+
+
 def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[str, str], tuple[int, ...]]:
     """The token the Kernel holds for this launch, written into a pipe: (the variable naming the read end, the fds to
     pass). Only when the instance does not read the keychain and the Kernel has the token (#22); else nothing."""

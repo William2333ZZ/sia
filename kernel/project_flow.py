@@ -16,8 +16,8 @@ import stat
 import tempfile
 from pathlib import Path
 
-from kernel import (agents, candidate_checks, desks, kernel_flow, landing, line_packages, project_tree, projects,
-                    publish, review_copy, runs, step, supply, zone_copy)
+from kernel import (agents, candidate_checks, desks, kernel_flow, landing, launcher, line_packages, project_tree,
+                    projects, publish, review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -74,7 +74,7 @@ def keychain_problem(k, a: dict) -> str:
     按这次 Run 实际分到的程序判，续做时再判一次。"""
     if k.keychain and not all(p in supply.PROGRAMS and supply.program(p).fake for p in _programs(k, a)):
         return ("实例现在读得到钥匙串（也就持有你的 GitHub 登录，ADR-0010）：项目的活要求只有内核能推送，"
-                "请先给 SIA 存 Claude Code 的专用登录（#22）")
+                f"请先{launcher.KEYCHAIN_OFF}")
     return ""
 
 
