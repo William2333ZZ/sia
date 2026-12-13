@@ -744,7 +744,7 @@ def _decoding_problem(rel: str, data: bytes) -> str:
     If the two read different code, both the gate and the reading are wasted. So: no BOM, no encoding declaration (not even utf-8),
     and it must be UTF-8. Last, it is parsed again the way Python imports it (from bytes), and must match the parse of the UTF-8 text."""
     if data.startswith(codecs.BOM_UTF8) or data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return f"{rel}: the file starts with a BOM (byte order mark); refused"
+        return f"{rel}: the file starts with a BOM (an encoding mark); refused"
     if any(_CODING.match(line) for line in re.split(rb"\r\n|\r|\n|\x0c", data)[:3]):
         return f"{rel}: the file starts with a source encoding declaration (coding:); refused: Python reads it that way, which is not what a person is shown"
     try:

@@ -1,6 +1,6 @@
-"""Kernel Line 的静态把关（ADR-0023；kernel/kernel_line.py）。
+"""The Kernel Line's static gate (ADR-0023; kernel/kernel_line.py).
 
-只读文件、解析源码，不运行候选的任何代码。一条命令重跑：
+It only reads files and parses source; it runs none of the candidate's code. Rerun with one command:
     python3 -m unittest tests.test_kernel_line -v
 """
 
@@ -17,7 +17,7 @@ from kernel import kernel_line
 
 REPO = Path(__file__).resolve().parent.parent
 
-QUERY = '''"""只读查询。"""
+QUERY = '''"""Read-only queries."""
 from pathlib import Path as _Path
 
 from kernel import versions as _versions
@@ -38,11 +38,11 @@ BASE = {
     "tests/__init__.py": "",
     "tests/test_old.py": "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(True)\n",
     "tests/fixtures/data.json": "{}\n",
-    # 以前经 Kernel Line 加进来、已经装着的一条测试（tests/added/ 不是包；和别的现有测试一样逐字节不变）
+    # A test added through the Kernel Line before and already installed (tests/added/ is not a package; byte for byte unchanged like other existing tests)
     "tests/added/test_kept.py": "import unittest\n\n\nclass K(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(True)\n",
     "sia/commands.py": "COMMANDS = {}\n",
-    "docs/adr/0001-x.md": "# 决定\n",
-    "GLOSSARY.md": "# 术语\n",
+    "docs/adr/0001-x.md": "# Decision\n",
+    "GLOSSARY.md": "# Terms\n",
 }
 
 NEW_TEST = ("import unittest\n\nfrom kernel import query\n\n\nclass T(unittest.TestCase):\n"
@@ -84,7 +84,7 @@ class Case(unittest.TestCase):
 
     def assertRejected(self, *needles: str) -> None:
         problems = self.gate()
-        self.assertTrue(problems, "应当被拒绝，却通过了")
+        self.assertTrue(problems, "should have been refused, but passed")
         text = "\n".join(problems)
         for needle in needles:
             self.assertIn(needle, text)
@@ -115,17 +115,17 @@ class Paths(Case):
 
     def test_frozen_files_cannot_be_changed_or_deleted(self):
         (self.cand / "kernel/launcher.py").write_text("READ_ALLOWLIST = ('/',)\n")
-        self.assertRejected("kernel/launcher.py", "核心清单")
+        self.assertRejected("kernel/launcher.py", "core list")
         (self.cand / "kernel/launcher.py").unlink()
-        self.assertRejected("kernel/launcher.py", "核心清单")
+        self.assertRejected("kernel/launcher.py", "core list")
 
     def test_the_allowed_file_cannot_be_deleted(self):
         (self.cand / "kernel/query.py").unlink()
-        self.assertRejected("kernel/query.py", "删")
+        self.assertRejected("kernel/query.py", "delet")
 
     def test_existing_tests_fixtures_and_fakes_must_stay_byte_identical(self):
         for rel in ("tests/test_old.py", "tests/fixtures/data.json", "tests/__init__.py", "kernel/fake_agent.py"):
-            with self.subTest(rel=rel, how="改"):
+            with self.subTest(rel=rel, how="changed"):
                 kept = (self.cand / rel).read_bytes()
                 (self.cand / rel).write_bytes(kept + b"\n")
                 self.assertRejected(rel)
@@ -137,19 +137,19 @@ class Paths(Case):
     def test_gutting_a_test_while_keeping_its_name_is_refused(self):
         (self.cand / "tests/test_old.py").write_text(
             "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n")
-        self.assertRejected("tests/test_old.py", "逐字节")
+        self.assertRejected("tests/test_old.py", "byte for byte")
 
     def test_the_two_lines_do_not_mix(self):
         (self.cand / "sia/commands.py").write_text("COMMANDS = {'x': None}\n")
         self.edit_query("\nX = 1\n")
-        self.assertRejected("sia/commands.py", "SIA 可改部分")
+        self.assertRejected("sia/commands.py", "SIA's own part")
         write(self.cand, {"NOTES.md": "x\n"})
         self.assertRejected("NOTES.md")
 
     def test_kernel_owned_decision_records_are_frozen(self):
-        (self.cand / "docs/adr/0001-x.md").write_text("# 改了\n")
+        (self.cand / "docs/adr/0001-x.md").write_text("# changed\n")
         self.assertRejected("docs/adr/0001-x.md")
-        write(self.cand, {"docs/adr/0500-new.md": "# 新\n"})
+        write(self.cand, {"docs/adr/0500-new.md": "# new\n"})
         self.assertRejected("docs/adr/0500-new.md")
 
     def test_noise_is_ignored(self):
@@ -158,7 +158,7 @@ class Paths(Case):
 
     def test_too_many_changed_files_is_refused(self):
         write(self.cand, {f"tests/test_n{i}.py": NEW_TEST for i in range(kernel_line.MAX_CHANGED_FILES + 1)})
-        self.assertRejected("太多")
+        self.assertRejected("too many")
 
 
 class RulesComeFromTheRunningKernel(Case):
@@ -183,7 +183,7 @@ class RulesComeFromTheRunningKernel(Case):
         self.assertFalse(marker.exists())
 
     def test_gate_uses_the_lists_of_the_base_tree_by_default(self):
-        # 基线那份名单允许改 versions.py：以它为准（名单是哪份 Kernel 的，由调用方传的那棵树决定）。
+        # The baseline's lists allow changing versions.py: they count (whose lists they are is decided by the tree the caller passes).
         f = self.base / "kernel/kernel_line.py"
         f.write_text('ALLOW_EDIT = ("kernel/versions.py",)\nALLOW_NEW = ()\n'
                      'FROZEN = ("kernel/kernel_line.py",)\nPINNED = ()\n')
@@ -197,7 +197,7 @@ class RulesComeFromTheRunningKernel(Case):
             ('ALLOW_EDIT = ()\nALLOW_NEW = ("bin/*.py",)\nFROZEN = ("bin/",)\nPINNED = ()\n', "bin/*.py"),
             ('ALLOW_EDIT = ()\nALLOW_NEW = ()\nPINNED = ()\n', "FROZEN"),
             ('ALLOW_EDIT = [x for x in ()]\nALLOW_NEW = ()\nFROZEN = ()\nPINNED = ()\n', "ALLOW_EDIT"),
-            ('ALLOW_EDIT = (\n', "读不懂"),
+            ('ALLOW_EDIT = (\n', "cannot be read"),
         ):
             with self.subTest(body=body):
                 root = self.tmp / "bad"
@@ -212,63 +212,63 @@ class RulesComeFromTheRunningKernel(Case):
         (self.base / "kernel/kernel_line.py").write_text("ALLOW_EDIT = (\n")
         problems = self.gate()
         self.assertEqual(len(problems), 1)
-        self.assertIn("名单", problems[0])
+        self.assertIn("lists", problems[0])
 
 
 class FileShape(Case):
     def test_symlinks_are_refused(self):
         os.symlink("/etc/hosts", self.cand / "tests/test_link.py")
-        self.assertRejected("tests/test_link.py", "链接")
+        self.assertRejected("tests/test_link.py", "link")
 
     def test_a_link_that_now_points_elsewhere_is_refused(self):
-        # 基线里本来就有的链接，名字没变、指向变了：原来两边都只记成“链接”，看不出来。
+        # A link already in the baseline, same name, new target: both sides used to be recorded as just "link", so the change did not show.
         for tree in (self.base, self.cand):
             os.symlink("test_query.py", tree / "tests/test_alias.py")
         self.assertEqual(self.gate(), [])
         os.unlink(self.cand / "tests/test_alias.py")
         os.symlink("/etc/hosts", self.cand / "tests/test_alias.py")
-        self.assertRejected("tests/test_alias.py", "链接")
+        self.assertRejected("tests/test_alias.py", "link")
 
     def test_an_empty_directory_is_refused(self):
         (self.cand / "tests" / "plugins").mkdir()
-        self.assertRejected("tests/plugins", "空目录")
-        (self.cand / "tests" / "plugins" / "__pycache__").mkdir()   # 里面只有缓存：存进去时缓存不带，还是空的
-        self.assertRejected("tests/plugins", "空目录")
-        (self.base / "tests" / "plugins").mkdir()                     # 基线里本来就有的不算改动
+        self.assertRejected("tests/plugins", "empty directory")
+        (self.cand / "tests" / "plugins" / "__pycache__").mkdir()  # only caches in it: caches are not stored, so it is still empty
+        self.assertRejected("tests/plugins", "empty directory")
+        (self.base / "tests" / "plugins").mkdir()  # one already in the baseline is not a change
         self.assertEqual(self.gate(), [])
 
     def test_a_symlinked_directory_is_refused(self):
         os.symlink("/etc", self.cand / "tests/etc")
-        self.assertRejected("tests/etc", "链接")
+        self.assertRejected("tests/etc", "link")
 
     def test_pipes_and_sockets_are_refused_without_being_read(self):
         import socket
-        os.mkfifo(self.cand / "tests/test_pipe.py")          # 读它会一直卡住：不读，直接拒
-        self.assertRejected("tests/test_pipe.py", "不是普通文件")
+        os.mkfifo(self.cand / "tests/test_pipe.py")  # reading it hangs: not read, refused outright
+        self.assertRejected("tests/test_pipe.py", "not a regular file")
         os.unlink(self.cand / "tests/test_pipe.py")
         here = os.getcwd()
-        os.chdir(self.cand / "tests")                        # 套接字的路径有长度上限：用相对路径建
+        os.chdir(self.cand / "tests")  # a socket path has a length limit: make it with a relative path
         self.addCleanup(os.chdir, here)
         sock = socket.socket(socket.AF_UNIX)
         self.addCleanup(sock.close)
         sock.bind("test_sock.py")
         os.chdir(here)
-        self.assertRejected("tests/test_sock.py", "不是普通文件")
+        self.assertRejected("tests/test_sock.py", "not a regular file")
 
     def test_binary_and_unparsable_files_are_refused(self):
         write(self.cand, {"tests/added/test_bin.py": b"\xff\xfe\x00"})
         self.assertRejected("tests/added/test_bin.py")
         write(self.cand, {"tests/added/test_bin.py": "def broken(:\n"})
-        self.assertRejected("tests/added/test_bin.py", "读不懂")
+        self.assertRejected("tests/added/test_bin.py", "cannot be read")
 
     def test_executable_files_are_refused(self):
         write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         os.chmod(self.cand / "tests/added/test_new.py", 0o755)
-        self.assertRejected("tests/added/test_new.py", "可执行")
+        self.assertRejected("tests/added/test_new.py", "executable")
 
     def test_oversized_files_are_refused(self):
         write(self.cand, {"tests/added/test_big.py": "# " + "x" * kernel_line.MAX_FILE_BYTES + "\n"})
-        self.assertRejected("tests/added/test_big.py", "太大")
+        self.assertRejected("tests/added/test_big.py", "too big")
 
     def test_new_file_names_are_plain_letters_digits_and_underscores(self):
         for name in ("tests/test_a\nb.py", "tests/test_`x`.py", "tests/test_a b.py", "tests/test_é.py",
@@ -278,63 +278,63 @@ class FileShape(Case):
                 problems = self.gate()
                 (self.cand / name).unlink()
                 self.assertTrue(problems)
-                self.assertFalse(any("\n" in p or "`" in p or "**" in p for p in problems), problems)  # 怪名字不原样进报告
+                self.assertFalse(any("\n" in p or "`" in p or "**" in p for p in problems), problems)  # odd names do not reach the report as they are
         write(self.cand, {"tests/added/test_Ok_2.py": NEW_TEST})
         self.assertEqual(self.gate(), [])
 
     def test_a_source_encoding_declaration_is_refused(self):
-        # Python 导入时认 `# coding:`，把关和给人看的差异按 UTF-8 读：两边看到的不是同一份代码。
-        # 第三轮审查实测的那个：注释里的 \\u000a 在 raw_unicode_escape 下是真的换行，运行时 X = 2。
+        # Python honours `# coding:` on import, while the gate and the diff for a person read UTF-8: the two would see different code.
+        # The one review round three measured: \\u000a in a comment is a real newline under raw_unicode_escape, so at run time X = 2.
         exploit = b"# coding: raw_unicode_escape\nX = 1\n# note \\u000aX = 2\n"
         ns = {}
         exec(compile(exploit, "x", "exec"), ns)
-        self.assertEqual(ns["X"], 2)                     # 确认这真是一个“运行时和看到的不一样”的文件
+        self.assertEqual(ns["X"], 2)  # make sure this file really "runs other than it reads"
         for name, text in (("kernel/query.py", QUERY.encode() + b"\n"), ("tests/added/test_new.py", NEW_TEST.encode())):
             for head in (b"# coding: raw_unicode_escape\n", b"# -*- coding: latin-1 -*-\n", b"#!/usr/bin/python\n# vim: set fileencoding=utf-7 :\n",
                          b"# coding: utf-8\n", b"\xef\xbb\xbf"):
                 with self.subTest(name=name, head=head):
                     write(self.cand, {name: head + text})
-                    self.assertRejected(name, "编码")
+                    self.assertRejected(name, "encoding")
             (self.cand / name).write_bytes(text) if (self.base / name).exists() else (self.cand / name).unlink()
         write(self.cand, {"tests/added/test_new.py": exploit})
-        self.assertRejected("tests/added/test_new.py", "编码")
+        self.assertRejected("tests/added/test_new.py", "encoding")
 
     def test_what_python_would_run_is_what_the_gate_parsed(self):
-        # 总的保险：按 Python 导入的办法（交字节）解析，和按 UTF-8 解码后解析，结果必须一样。
+        # The overall safety net: parsing the way Python imports (from bytes) and parsing the UTF-8 text must give the same result.
         self.assertEqual(kernel_line._decoding_problem("x.py", "X = 1\n".encode()), "")
-        self.assertIn("编码", kernel_line._decoding_problem("x.py", b"# coding: raw_unicode_escape\nX = 1\n"))
-        self.assertIn("编码", kernel_line._decoding_problem("x.py", b"\xef\xbb\xbfX = 1\n"))
+        self.assertIn("encoding", kernel_line._decoding_problem("x.py", b"# coding: raw_unicode_escape\nX = 1\n"))
+        self.assertIn("encoding", kernel_line._decoding_problem("x.py", b"\xef\xbb\xbfX = 1\n"))
 
     def test_characters_a_reader_cannot_see_or_tell_apart_are_refused(self):
-        # 字符串和注释之外不许有非 ASCII（同形字的标识符）；字符串和注释里不许有零宽、改方向、怪空格这几类。
-        for extra, where in (("\n\nd\u0435f_x = 1\n", "标识符"),                       # 西里尔字母 е
-                             ("\n\ndef f():\n    return '\u200b'\n", "看不见"),
-                             ("\n\n# \u202e隐藏的方向\n", "看不见"),
-                             ("\n\ndef f():\n    return 'a\u00a0b'\n", "看不见"),       # 不换行空格
-                             ("\n\ndef f():\n    return 'a\ufeffb'\n", "看不见"),
-                             ("\n\nX = '\u200f'\n", "看不见"),
-                             ("\n\nX = 1\x0c\n", "看不见"),
-                             ("\n\nX = '\x1b[2J'\n", "看不见")):
+        # No non-ASCII outside strings and comments (look-alike names); no zero-width, direction or odd spaces in strings and comments either.
+        for extra, where in (("\n\ndеf_x = 1\n", "names and operators"),  # Cyrillic e
+                             ("\n\ndef f():\n    return '​'\n", "invisible"),
+                             ("\n\n# ‮hidden direction\n", "invisible"),
+                             ("\n\ndef f():\n    return 'a b'\n", "invisible"),  # no-break space
+                             ("\n\ndef f():\n    return 'a﻿b'\n", "invisible"),
+                             ("\n\nX = '‏'\n", "invisible"),
+                             ("\n\nX = 1\x0c\n", "invisible"),
+                             ("\n\nX = '\x1b[2J'\n", "invisible")):
             with self.subTest(extra=extra):
                 self.edit_query(extra)
                 self.assertRejected("kernel/query.py", where)
         write(self.cand, {"tests/added/test_new.py": NEW_TEST + "\n# z\u200dw\n"})
-        self.assertRejected("tests/added/test_new.py", "看不见")
+        self.assertRejected("tests/added/test_new.py", "invisible")
         (self.cand / "tests/added/test_new.py").unlink()
         self.edit_query("\n\n# 中文注释：照常\nX = '中文字符串，全角标点也行'\n")
         self.assertEqual(self.gate(), [])
 
     def test_only_listed_characters_are_allowed_even_inside_strings_and_comments(self):
-        # 第四轮审查列的隐形、仿冒字符：黑名单堵不完，改成白名单。
+        # The invisible and look-alike characters review round four listed: a blocklist can never be complete, so it became an allowlist.
         for cp in (0x3164, 0x115F, 0x1160, 0xFFA0, 0x2800, 0x034F, 0x17B4, 0xFE0F, 0xE0101, 0xFF02, 0xFF03,
                    0x3000, 0xFF1F, 0x00E9, 0x0430, 0x1F600):
             for extra in (f"\n\nX = 'a{chr(cp)}b'\n", f"\n\n# a{chr(cp)}b\n"):
                 with self.subTest(cp=hex(cp), extra=extra[:6]):
                     self.edit_query(extra)
-                    self.assertRejected("kernel/query.py", "许可范围")
+                    self.assertRejected("kernel/query.py", "allowed set")
             write(self.cand, {"tests/added/test_new.py": NEW_TEST + f"\n# a{chr(cp)}b\n"})
             self.edit_query("")
-            self.assertRejected("tests/added/test_new.py", "许可范围")
+            self.assertRejected("tests/added/test_new.py", "allowed set")
             (self.cand / "tests/added/test_new.py").unlink()
         allowed = "中文字、标点。逗号，冒号：分号；括号（）引号“”‘’破折号——省略号……书名号《》"
         self.edit_query(f"\n\n# {allowed}\nX = '{allowed}'\n")
@@ -342,63 +342,65 @@ class FileShape(Case):
 
     def test_things_hidden_far_to_the_right_or_behind_a_semicolon_are_refused(self):
         self.assertLessEqual(kernel_line.MAX_REVIEW_LINE_CHARS, 160)
-        for extra, why in (("\n\nx = 1" + " " * 100 + "; X = 2\n", "空格"),
-                           ("\n\nx = 1      # 远处\n", "空格"),
-                           ("\n\nY = 'a      b'\n", "空格"),
-                           ("\n\nx = 1; X = 2\n", "分号"),
-                           ("\n\ndef f():\n    a = 1; return a\n", "分号"),
-                           ("\n\nX = '" + "x" * 160 + "'\n", "太长")):
+        for extra, why in (("\n\nx = 1" + " " * 100 + "; X = 2\n", "spaces"),
+                           ("\n\nx = 1      # far away\n", "spaces"),
+                           ("\n\nY = 'a      b'\n", "spaces"),
+                           ("\n\nx = 1; X = 2\n", "semicolons"),
+                           ("\n\ndef f():\n    a = 1; return a\n", "semicolons"),
+                           ("\n\nX = '" + "x" * 160 + "'\n", "too long")):
             with self.subTest(extra=extra[:30]):
                 self.edit_query(extra)
                 self.assertRejected(why)
         write(self.cand, {"tests/added/test_new.py": NEW_TEST + "\nx = 1      # far\n"})
         self.edit_query("")
-        self.assertRejected("tests/added/test_new.py", "空格")
+        self.assertRejected("tests/added/test_new.py", "spaces")
         (self.cand / "tests/added/test_new.py").unlink()
-        # 原来就有的对齐注释不挡路：只管这次新写的行
-        aligned = QUERY + "\n\nA = 1          # 原来就这样对齐\n"
+        # Aligned comments that were already there do not get in the way: only lines written this time count
+        aligned = QUERY + "\n\nA = 1          # aligned like this before\n"
         (self.base / "kernel/query.py").write_text(aligned)
-        (self.cand / "kernel/query.py").write_text(aligned + "\n\nB = 2  # ok; 字符串和注释里的分号不算\n")
+        (self.cand / "kernel/query.py").write_text(aligned + "\n\nB = 2  # ok; semicolons in strings and comments do not count\n")
         self.assertEqual(self.gate(), [])
 
     def test_tabs_are_refused_everywhere(self):
-        # 第五轮审查实测：续行开头放 120 个制表符，把关当 120 个字，显示出来在 970 列之外。.py 一律用空格。
-        for name, body in (("列表续行", "import os\nx = [1,\n" + "\t" * 120 + "os.getpid()]\n"),
-                           ("反斜杠续行", "import os\nx = 1 + \\\n" + "\t" * 100 + "os.getpid()\n"),
-                           ("制表符缩进", "def f():\n\treturn 1\n"),
-                           ("行中间", "x = 1\t# far\n"),
-                           ("字符串里", "x = 'a\tb'\n")):
+        # Measured in review round five: 120 tabs at the start of a continuation line count as 120 characters for the
+        # gate but show beyond column 970. .py always uses spaces.
+        for name, body in (("list continuation", "import os\nx = [1,\n" + "\t" * 120 + "os.getpid()]\n"),
+                           ("backslash continuation", "import os\nx = 1 + \\\n" + "\t" * 100 + "os.getpid()\n"),
+                           ("tab indent", "def f():\n\treturn 1\n"),
+                           ("mid-line", "x = 1\t# far\n"),
+                           ("in a string", "x = 'a\tb'\n")):
             with self.subTest(name):
                 write(self.cand, {"tests/added/test_new.py": body})
-                self.assertRejected("tests/added/test_new.py", "许可范围", "U+0009")
+                self.assertRejected("tests/added/test_new.py", "allowed set", "U+0009")
         self.edit_query("\n\ndef f():\n\treturn 1\n")
         self.assertRejected("kernel/query.py", "U+0009")
 
     def test_leading_whitespace_counts_and_is_capped(self):
         cap = kernel_line.MAX_LEADING_SPACES
-        for name, body in (("续行前面 150 个空格", "import os\nx = [1,\n" + " " * 150 + "os.getpid()]\n"),
-                           ("反斜杠续行前面的空格", "import os\nx = 1 + \\\n" + " " * (cap + 1) + "os.getpid()\n"),
-                           ("只有空格的一行", "x = 1\n" + " " * 150 + "\n"),
-                           ("刚过上限", "x = [1,\n" + " " * (cap + 1) + "2]\n")):
+        for name, body in (("150 spaces before a continuation", "import os\nx = [1,\n" + " " * 150 + "os.getpid()]\n"),
+                           ("spaces before a backslash continuation", "import os\nx = 1 + \\\n" + " " * (cap + 1) + "os.getpid()\n"),
+                           ("a line of only spaces", "x = 1\n" + " " * 150 + "\n"),
+                           ("just over the cap", "x = [1,\n" + " " * (cap + 1) + "2]\n")):
             with self.subTest(name):
                 write(self.cand, {"tests/added/test_new.py": body})
-                self.assertRejected("tests/added/test_new.py", "开头的空格")
+                self.assertRejected("tests/added/test_new.py", "starts with more than")
         write(self.cand, {"tests/added/test_new.py": "x = [1,\n" + " " * cap + "2]\n"})
         self.assertEqual(self.gate(), [])
 
     def test_width_is_measured_as_displayed(self):
-        # 中文字占两格：150 个中文字是 300 列。
+        # A Chinese character takes two columns: 150 of them are 300 columns.
         self.assertEqual(kernel_line.width("ab中文，"), 8)
-        self.assertEqual(kernel_line.width("“”‘’—…"), 12)      # 宽度“看字体”的那一类（弯引号、破折号、省略号）按两格算
+        self.assertEqual(kernel_line.width("“”‘’—…"), 12)  # the "depends on the font" kind (curly quotes, dashes, ellipses) counts two
         write(self.cand, {"tests/added/test_new.py": "x = ['" + "\u2014" * 135 + "', 1]\n"})
-        self.assertRejected("太长")
+        self.assertRejected("too long")
         write(self.cand, {"tests/added/test_new.py": "x = '" + "中" * 150 + "'\n"})
-        self.assertRejected("太长")
+        self.assertRejected("too long")
         write(self.cand, {"tests/added/test_new.py": "x = '" + "中" * 70 + "'\n"})
         self.assertEqual(self.gate(), [])
         write(self.cand, {"tests/added/test_new.py": "x = 1  # " + "." * 160 + "\n"})
-        self.assertRejected("太长")
-        # 余量按实际的前缀给：差异行前面只有一个 “+”，不是六格的行号（第七轮审查：165 格的行能过）
+        self.assertRejected("too long")
+        # The margin is given by the real prefix: a diff line has only one "+" in front, not a six-column line number
+        # (review round seven: a 165-column line got through)
         cap = kernel_line.MAX_REVIEW_LINE_CHARS
         for n, ok in ((cap, True), (cap + 1, False), (cap + 5, False)):
             with self.subTest(n=n):
@@ -414,7 +416,7 @@ class FileShape(Case):
         self.edit_query("\n\ndef one():\n    return 1\n")
         lines = kernel_line.review_lines(self.base, self.cand)
         text = "\n".join(lines)
-        self.assertIn("改后的全文", text)
+        self.assertIn("full text after the change", text)
         total = len((self.cand / "kernel/query.py").read_text().split("\n"))
         numbered = [line for line in lines if line[:4].strip().isdigit() and line[4:6] == "| "]
         self.assertEqual(len(numbered), total)
@@ -422,12 +424,13 @@ class FileShape(Case):
         self.assertTrue(any(line.endswith("| def one():") for line in numbered))
         write(self.cand, {"tests/added/test_new.py": NEW_TEST})
         text = "\n".join(kernel_line.review_lines(self.base, self.cand))
-        self.assertEqual(text.count("改后的全文"), 1)        # 新文件本来就是全文，不重复列
+        self.assertEqual(text.count("full text after the change"), 1)  # a new file is already full text; not listed twice
 
     def test_a_line_that_would_not_show_in_full_is_refused(self):
-        # 给人看之前 < 和 & 会展开：一行开头放一串 <，后面的代码就会被挤出显示的上限。按展开之后的长度算，超了就拒。
+        # < and & expand before a person sees them: a run of < at the start of a line pushes the code after it beyond
+        # the display cap. Length counts after expanding; over it is refused.
         self.edit_query("\n\nX = ['" + "<" * 50 + "', 2]\n")
-        self.assertRejected("太长")
+        self.assertRejected("too long")
         self.edit_query("\n\nX = '" + "&" * 20 + "'\n")
         self.assertEqual(self.gate(), [])
 
@@ -439,30 +442,30 @@ class FileShape(Case):
         data = (self.base / "kernel/query.py").read_bytes()
         (self.cand / "kernel/query.py").write_bytes(data.replace(b"\n", b"\r\n"))
         text = "\n".join(kernel_line.review_lines(self.base, self.cand))
-        self.assertNotIn("可执行权限", text)
-        self.assertIn("\\r", kernel_line.review_text(self.base, self.cand))     # 换行符变了，看得见
+        self.assertNotIn("executable mode", text)
+        self.assertIn("\\r", kernel_line.review_text(self.base, self.cand))  # the line ending changed, and it shows
         (self.cand / "kernel/query.py").write_bytes(data.rstrip(b"\n"))
         text = "\n".join(kernel_line.review_lines(self.base, self.cand))
-        self.assertNotIn("可执行权限", text)
-        self.assertIn("末尾", text)
+        self.assertNotIn("executable mode", text)
+        self.assertIn("end of the file", text)
         (self.cand / "kernel/query.py").write_bytes(data)
         os.chmod(self.cand / "kernel/query.py", 0o755)
-        self.assertIn("可执行权限", "\n".join(kernel_line.review_lines(self.base, self.cand)))
+        self.assertIn("executable mode", "\n".join(kernel_line.review_lines(self.base, self.cand)))
 
     def test_more_than_a_person_can_read_is_refused_not_cut(self):
-        # 批准人要读完整的差异；多到读不过来就不收，而不是截掉一段。
+        # The approver must read the whole diff; too much to read is refused, not cut.
         many = "".join(f"\n\ndef f{i}():\n    return {i}\n" for i in range(kernel_line.MAX_REVIEW_LINES // 3))
         self.edit_query(many)
-        self.assertRejected("读不过来", str(kernel_line.MAX_REVIEW_LINES))
+        self.assertRejected("too big for a person to read", str(kernel_line.MAX_REVIEW_LINES))
         self.edit_query("\n\nX = '" + "x" * (kernel_line.MAX_REVIEW_LINE_CHARS + 1) + "'\n")
-        self.assertRejected("太长")
+        self.assertRejected("too long")
         self.edit_query("\n\ndef one():\n    return 1\n")
         self.assertEqual(self.gate(), [])
         text = kernel_line.review_text(self.base, self.cand)
         self.assertIn("+def one():", text)
 
     def test_execute_bit_changes_anywhere_are_seen(self):
-        os.chmod(self.cand / "kernel/launcher.py", 0o755)   # 内容一个字没动，只加了可执行位
+        os.chmod(self.cand / "kernel/launcher.py", 0o755)  # not one character of content changed; only the executable bit was added
         self.assertRejected("kernel/launcher.py")
         self.assertNotEqual(kernel_line.files(self.base)["kernel/launcher.py"],
                             kernel_line.files(self.cand)["kernel/launcher.py"])
@@ -509,9 +512,9 @@ class KernelNotesFitTheLine(Case):
         rows = self.rows("kernel/query.py")
         self.assertEveryRowFits(rows)
         notes = kernel_line.shape_notes("kernel/query.py", QUERY, (self.cand / "kernel/query.py").read_text())
-        loose = [n for n in notes if "存起来或传出去" in n and " now " in n]
+        loose = [n for n in notes if "stores or passes on" in n and " now " in n]
         self.assertEqual(len(loose), 1, notes)
-        self.assertShownWhole(rows, "- " + loose[0].split("。形状检查不收")[0])
+        self.assertShownWhole(rows, "- " + loose[0].split(". The shape check refuses it")[0])
 
     def test_notes_about_an_annotation_and_an_argument_in_an_edited_test_do_not_refuse_it(self):
         # Run a-0523: `root: Path` and `seed(REPO)` in an existing test each made a 199-column Kernel note.
@@ -523,10 +526,10 @@ class KernelNotesFitTheLine(Case):
         rows = self.rows("tests/test_old.py")
         self.assertEveryRowFits(rows)
         for name in ("Path", "REPO"):
-            self.assertTrue(any(f"导入进来的 {name}" in row for row in rows), name)
+            self.assertTrue(any(f"the imported {name}" in row for row in rows), name)
 
     def test_long_headers_and_lists_wrap_too(self):
-        # Run a-0506: "--- <path> 去掉的 <Class.method>（改前第 … 行） ---" was itself over the cap.
+        # Run a-0506: "--- <Class.method> removed from <path> (lines ... before) ---" was itself over the cap.
         rel = "tests/test_streak_of_two_runs_finishing_in_the_same_second.py"
         method = "test_two_runs_that_finish_in_the_same_second_still_count_as_a_streak_of_two"
         old = f"import unittest\n\n\nclass SameSecond(unittest.TestCase):\n    def {method}(self):\n        pass\n\n" \
@@ -536,7 +539,7 @@ class KernelNotesFitTheLine(Case):
         self.assertEqual(self.scope_all(), [])
         rows = self.rows(rel)
         self.assertEveryRowFits(rows)
-        self.assertShownWhole(rows, f"--- {rel} 去掉的 SameSecond.{method}（改前第 5 到 6 行） ---")
+        self.assertShownWhole(rows, f"--- SameSecond.{method} removed from {rel} (lines 5 to 6 before) ---")
 
     def test_a_candidate_line_over_the_cap_is_refused_by_its_file_and_line(self):
         long = "X = '" + "x" * (kernel_line.MAX_REVIEW_LINE_CHARS - 5) + "'"
@@ -544,13 +547,13 @@ class KernelNotesFitTheLine(Case):
         n = (QUERY + f"\n\n{long}\n").split("\n").index(long) + 1
         for problems in (self.gate(), self.scope_all()):
             self.assertEqual(len(problems), 1, problems)
-            self.assertIn("太长", problems[0])
+            self.assertIn("too long", problems[0])
             self.assertIn(f"kernel/query.py:{n}", problems[0])
-            self.assertNotIn("新增了", problems[0])
+            self.assertNotIn("added ", problems[0])
         shutil.copy2(self.base / "kernel/query.py", self.cand / "kernel/query.py")
         write(self.cand, {"tests/added/test_new.py": NEW_TEST + f"\n{long}\n"})
         n = (NEW_TEST + f"\n{long}\n").split("\n").index(long) + 1
-        self.assertRejected("太长", f"tests/added/test_new.py:{n}")
+        self.assertRejected("too long", f"tests/added/test_new.py:{n}")
 
     def test_an_imported_name_too_long_for_a_line_is_the_candidates_line_not_the_kernels_note(self):
         name = "v" * kernel_line.MAX_REVIEW_LINE_CHARS
@@ -560,7 +563,7 @@ class KernelNotesFitTheLine(Case):
         problems = self.scope_all()
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(f"kernel/query.py:{n}", problems[0])
-        self.assertNotIn("新增了", problems[0])
+        self.assertNotIn("added ", problems[0])
 
     def test_a_name_the_kernel_joins_from_short_lines_is_shown_whole_across_rows(self):
         # Every line the candidate wrote fits; only the dotted name the Kernel puts together from them does not.
@@ -573,7 +576,7 @@ class KernelNotesFitTheLine(Case):
         notes = kernel_line.shape_notes("kernel/query.py", QUERY, (self.cand / "kernel/query.py").read_text())
         chain = [n for n in notes if f"_versions.{a}.{b}" in n]
         self.assertEqual(len(chain), 1, notes)
-        self.assertShownWhole(rows, "- " + chain[0].split("。形状检查不收")[0])
+        self.assertShownWhole(rows, "- " + chain[0].split(". The shape check refuses it")[0])
 
     def test_a_joined_name_too_long_to_read_is_refused_where_it_starts(self):
         # Each line fits, but the Kernel would write the whole name out (in scope all and the core tier).
@@ -600,7 +603,7 @@ class KernelNotesFitTheLine(Case):
         self.assertLess(time.process_time() - began, 10.0)
         self.assertIn("kernel/query.py:10", problems[0])
         self.assertEveryRowFits(rows)
-        short, long = (least_cpu(lambda: kernel_line._fit("新增了导入 a." + "a." * n)) for n in (1_500, 12_000))
+        short, long = (least_cpu(lambda: kernel_line._fit("added an import of a." + "a." * n)) for n in (1_500, 12_000))
         self.assertLess(long / short, 24, f"folding 8x the name took {long / short:.1f}x the time")
 
     def test_a_path_too_long_for_its_header_row_is_refused_by_name(self):
@@ -608,14 +611,14 @@ class KernelNotesFitTheLine(Case):
         write(self.cand, {rel: NEW_TEST})
         for problems in (self.gate(), self.scope_all()):
             self.assertEqual(len(problems), 1, problems)
-            self.assertIn("太长", problems[0])
+            self.assertIn("too long", problems[0])
             self.assertIn(rel[:100], problems[0])
 
     def test_continuation_rows_cannot_be_forged_by_the_candidate(self):
         # The mark that starts a continuation row is one the candidate cannot write, and the only rows that get
         # continued are the Kernel's: a candidate row over the cap is refused (above), never folded.
-        self.edit_query(f"\n\n# {kernel_line.CONTINUED}新增了导入 os\n")
-        self.assertRejected("kernel/query.py", "许可范围")
+        self.edit_query(f"\n\n# {kernel_line.CONTINUED}added an import of os\n")
+        self.assertRejected("kernel/query.py", "allowed set")
         self.edit_query("\n\ndef start_new(now):\n    return not now\n")
         text = (self.cand / "kernel/query.py").read_text(encoding="utf-8")
         (self.cand / "kernel/query.py").write_text("from kernel.records import now\n" + text, encoding="utf-8")
@@ -624,15 +627,16 @@ class KernelNotesFitTheLine(Case):
         folded = [i - 1 for i, row in enumerate(rows) if row.startswith(kernel_line.CONTINUED)
                   and not rows[i - 1].startswith(kernel_line.CONTINUED)]
         notes = kernel_line.shape_notes("kernel/query.py", QUERY, (self.cand / "kernel/query.py").read_text())
-        loose = [n for n in notes if "存起来或传出去" in n]
+        loose = [n for n in notes if "stores or passes on" in n]
         self.assertEqual(len(folded), len(loose), rows)
         for i in folded:
-            self.assertTrue(rows[i].startswith("- kernel/query.py:") and "存起来或传出去" in rows[i], rows[i])
+            self.assertTrue(rows[i].startswith("- kernel/query.py:") and "stores or passes on" in rows[i], rows[i])
 
 
 class ShapeCheck(Case):
-    """形状检查：允许改的文件里，导入的名字只能照原样用（名字.属性、名字(...)），不收新的导入、新的类、
-    新的属性名、双下划线、给别的对象赋值。这是减少明显越界的粗筛，不是安全边界——安全边界是批准人读差异。"""
+    """The shape check: in a file that may change, an imported name may only be used as it is (name.attr, name(...)); no new imports, new classes,
+    new attribute names, double underscores or assignments to other objects. A rough screen against obvious overreach,
+    not a security boundary: that is the approver reading the diff."""
 
     def test_every_bypass_the_second_review_ran_is_refused(self):
         bypasses = (
@@ -653,7 +657,7 @@ class ShapeCheck(Case):
             "return _versions",
             "x = {'m': _versions}",
             "x = [m for m in [_Path]]",
-            "g = _versions.VersionStore",          # 取下来另存：之后怎么用就看不见了
+            "g = _versions.VersionStore",  # taken off and stored: what it is used for later cannot be seen
             "a.b.c.d = 1",
             "print(*[_versions])",
             "del _versions",
@@ -661,7 +665,7 @@ class ShapeCheck(Case):
         for body in bypasses:
             with self.subTest(body=body):
                 self.edit_query(f"\n\ndef f(a=None, b=None):\n    {body}\n")
-                self.assertRejected("kernel/query.py", "新增")
+                self.assertRejected("kernel/query.py", "added")
         for extra in ("def f(m=_versions):\n    return m.shutil.copy(1, 2)\n",
                       "class A:\n    def f(self, v):\n        self.VersionStore = v\n\n\nA.f(_versions, None)\n",
                       "class A:\n    pass\n",
@@ -670,7 +674,7 @@ class ShapeCheck(Case):
                       "def __getattr__(name):\n    return 1\n"):
             with self.subTest(extra=extra):
                 self.edit_query("\n\n" + extra)
-                self.assertRejected("kernel/query.py", "新增")
+                self.assertRejected("kernel/query.py", "added")
 
     def test_three_argument_type_and_new_builtin_calls_are_refused(self):
         for body in ("T = type('T', (), {})", "print(a)", "chr(65)", "dir(a)", "super(a)", "bytes(a)", "map(str, a)",
@@ -678,26 +682,26 @@ class ShapeCheck(Case):
                      "type(*a)", "type(**a)", "type(a, *a)"):
             with self.subTest(body=body):
                 self.edit_query(f"\n\ndef f(a=None):\n    {body}\n")
-                self.assertRejected("kernel/query.py", "新增")
+                self.assertRejected("kernel/query.py", "added")
         with_print = QUERY + "\n\ndef say(a):\n    print(a)\n"
         (self.base / "kernel/query.py").write_text(with_print)
         (self.cand / "kernel/query.py").write_text(with_print + "\n\ndef again(a):\n    print(a, a)\n")
-        self.assertEqual(self.gate(), [])               # 原来就用过的内置函数可以再用
+        self.assertEqual(self.gate(), [])  # a builtin the file already used may be used again
         (self.base / "kernel/query.py").write_text(QUERY)
         self.edit_query("\n\ndef f(a):\n    while True:\n        raise SystemExit\n")
-        self.assertEqual(self.gate(), [])               # 这两样不管（裁定）：留给人读
+        self.assertEqual(self.gate(), [])  # these two are left alone (a ruling): left for a person to read
         self.edit_query("\n\ndef f(a):\n    raise SystemExit from print\n")
-        self.assertRejected("新增")
-        # 只豁免异常类：raise 后面跟别的内置名照样算新增（第五轮审查实测 raise print(a) 能过）
+        self.assertRejected("added")
+        # Only exception classes are exempt: another builtin name after raise still counts as new (review round five measured that raise print(a) got through)
         for body in ("raise print(a)", "raise memoryview(a)", "raise open", "raise type(a)(a)"):
             with self.subTest(body=body):
                 self.edit_query(f"\n\ndef f(a):\n    {body}\n")
-                self.assertRejected("新增")
+                self.assertRejected("added")
         self.edit_query("\n\ndef f(a):\n    raise ValueError(a)\n")
         self.assertEqual(self.gate(), [])
 
     def test_rebinding_a_builtin_exception_name_is_refused(self):
-        # 豁免是按名字给的：把异常的名字绑到别的东西上，raise 它就成了调用任意对象。凡是重新绑定一律拒。
+        # The exemption goes by name: bind an exception's name to something else, and raising it calls any object. Every rebinding is refused.
         for body in ("def f(a, KeyError=None):\n    raise KeyError(a)",
                      "def f(a):\n    for OSError in a:\n        raise OSError(a)",
                      "def f(a):\n    ValueError = a\n    raise ValueError(a)",
@@ -717,9 +721,9 @@ class ShapeCheck(Case):
             with self.subTest(body=body):
                 self.edit_query("\n\n" + body + "\n")
                 if "nonlocal a" in body:
-                    self.assertNotIn("异常", "\n".join(self.gate()))     # 不是异常名：这条规则不管
+                    self.assertNotIn("builtin exception", "\n".join(self.gate()))  # not an exception name: this rule does not apply
                 else:
-                    self.assertRejected("内置异常的名字")
+                    self.assertRejected("builtin exception name")
 
     def test_ordinary_edits_in_the_shapes_already_there_pass(self):
         self.edit_query("\n\ndef count(kernel_dir, limit=10):\n"
@@ -734,11 +738,11 @@ class ShapeCheck(Case):
                            ("def f():\n    import socket\n", "socket"), ("from . import kernels\n", "kernels")):
             with self.subTest(line=line):
                 self.edit_query("\n" + line)
-                self.assertRejected("kernel/query.py", "导入", name)
+                self.assertRejected("kernel/query.py", "import", name)
 
     def test_existing_imports_may_be_kept_and_reordered(self):
         (self.cand / "kernel/query.py").write_text(
-            '"""只读查询。"""\nfrom kernel import versions as _versions\nfrom pathlib import Path as _Path\n\n\n'
+            '"""Read-only queries."""\nfrom kernel import versions as _versions\nfrom pathlib import Path as _Path\n\n\n'
             "def versions(kernel_dir):\n    return _versions.VersionStore(_Path(kernel_dir)).numbers()\n")
         self.assertEqual(self.gate(), [])
 
@@ -751,14 +755,14 @@ class ShapeCheck(Case):
                      "_versions.__dict__['X']", "().__class__.__subclasses__()", "e = eval"):
             with self.subTest(body=body):
                 self.edit_query(f"\n\ndef f():\n    {body}\n")
-                self.assertRejected("kernel/query.py", "新增")
+                self.assertRejected("kernel/query.py", "added")
 
     def test_assigning_to_another_modules_attributes_is_refused(self):
         for body in ("_versions.VersionStore = None", "_versions.VersionStore.numbers = lambda self: []",
                      "del _versions.VersionStore", "_versions.X += 1"):
             with self.subTest(body=body):
                 self.edit_query(f"\n\ndef f():\n    {body}\n")
-                self.assertRejected("kernel/query.py", "赋值")
+                self.assertRejected("kernel/query.py", "assignment")
 
     def test_assigning_to_self_in_a_class_that_was_already_there_is_fine(self):
         with_class = QUERY + "\n\nclass C:\n    def set(self):\n        self.x = 1\n"
@@ -767,13 +771,13 @@ class ShapeCheck(Case):
         self.assertEqual(self.gate(), [])
 
     def test_reaching_another_module_through_an_imported_one_is_refused(self):
-        # 独立审查实测能零标记通过的三种写法，加上“先取个别名再用”。
+        # The three forms an independent review measured to pass with no mark, plus "take an alias first, then use it".
         for body in ("_versions.filelock.replace_text(path, text)", "_versions.shutil.copy(a, b)",
                      "_versions.shutil.unpack_archive(a, b)", "m = _versions.filelock\n    m.replace_text(path, text)",
                      "f = _versions.shutil"):
             with self.subTest(body=body):
                 self.edit_query(f"\n\ndef f(path, text, a, b):\n    {body}\n")
-                self.assertRejected("kernel/query.py", "新增")
+                self.assertRejected("kernel/query.py", "added")
 
     def test_what_an_imported_name_was_already_used_for_may_be_used_again(self):
         self.edit_query("\n\ndef again(kernel_dir):\n    return _versions.VersionStore(_Path(kernel_dir))\n")
@@ -781,14 +785,14 @@ class ShapeCheck(Case):
 
     def test_self_is_only_special_as_the_first_parameter_of_a_method(self):
         for body in ("def f():\n    self = _versions\n    self.VersionStore = None\n",
-                     "def f(self):\n    self.VersionStore = None\n",                       # 不是方法
+                     "def f(self):\n    self.VersionStore = None\n",  # not a method
                      "class C:\n    def m(self):\n        self = _versions\n        self.VersionStore = None\n",
                      "class C:\n    def m(self):\n        def g(self):\n            self.VersionStore = None\n        g(_versions)\n",
                      "class C:\n    def m(this, cls):\n        cls.VersionStore = None\n",
                      "cls = _versions\ncls.VersionStore = None\n"):
             with self.subTest(body=body):
                 self.edit_query("\n\n" + body)
-                self.assertRejected("kernel/query.py", "赋值")
+                self.assertRejected("kernel/query.py", "assignment")
 
     def test_what_the_base_already_does_may_stay_but_not_grow(self):
         with_open = QUERY + "\n\ndef read(p):\n    with open(p) as f:\n        return f.read()\n"
@@ -804,7 +808,7 @@ class ShapeCheck(Case):
 
 
 class TheRealLists(unittest.TestCase):
-    """仓库里这份名单本身。"""
+    """The lists in the repo themselves."""
 
     def test_the_repository_passes_against_itself(self):
         self.assertEqual(kernel_line.gate(REPO, REPO), [])
@@ -812,8 +816,8 @@ class TheRealLists(unittest.TestCase):
     def test_lists_in_the_file_are_the_ones_in_use(self):
         self.assertEqual(kernel_line.load_rules(REPO), kernel_line.RULES)
 
-    # 现在经 Kernel Line 改得动的现有文件，一个一个写在这里。名单是“目录下面默认放开”，所以给 Kernel 加新文件的人
-    # 要么把它写进 FROZEN，要么写到这里：这条测试逼着做一次决定，不会默默放开。
+    # Existing files the Kernel Line can change now, written out one by one. The lists "open by default under a folder", so whoever adds a new Kernel file
+    # must either put it in FROZEN or write it here: this test forces a decision, so nothing opens quietly.
     OPEN = (
         "docs/build-your-own-line.md", "docs/linux/vm-test.sh", "docs/operator-guide.zh.md",
         "docs/research/claude-code-measurements.md", "docs/research/codex-measurements.md",
@@ -829,7 +833,7 @@ class TheRealLists(unittest.TestCase):
         self.assertEqual(sorted(still_open), sorted(self.OPEN))
 
     def test_frozen_entries_name_things_that_exist(self):
-        later = {".github/"}  # 以后升级成“用户本人在 GitHub 上批准”时才建（ADR-0023 第 7 条）
+        later = {".github/"}  # made only once this moves to "the user approves on GitHub in person" (ADR-0023 point 7)
         missing = [e for e in kernel_line.RULES.frozen
                    if e not in later and not (REPO / e.rstrip("/")).exists()]
         self.assertEqual(missing, [])
@@ -849,18 +853,18 @@ class TheRealLists(unittest.TestCase):
                     "kernel/project_flow.py", "kernel/agents.py", "kernel/boundaries.py", "kernel/login_check.py",
                     "bin/test", "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md"):
             with self.subTest(rel=rel):
-                self.assertIn("核心清单", kernel_line.verdict(rel, True, kernel_line.RULES))
-                self.assertIn("核心清单", kernel_line.verdict(rel, False, kernel_line.RULES))
+                self.assertIn("core list", kernel_line.verdict(rel, True, kernel_line.RULES))
+                self.assertIn("core list", kernel_line.verdict(rel, False, kernel_line.RULES))
 
     def test_every_file_that_can_push_or_merge_on_github_is_frozen(self):
-        # GitHub 上没有硬关口（Kernel 手里是管理员登录）：能推、能合并的代码路径都必须在核心清单里。
+        # No hard gate on GitHub (the Kernel holds an admin login): every code path that can push or merge must be on the core list.
         words = ('"push"', "merge_pr", 'find("gh")', "git_remote", "auth git-credential")
         for f in sorted((REPO / "kernel").glob("*.py")):
             text = f.read_text(encoding="utf-8")
             if any(w in text for w in words):
                 rel = f"kernel/{f.name}"
                 with self.subTest(rel=rel):
-                    self.assertIn("核心清单", kernel_line.verdict(rel, True, kernel_line.RULES))
+                    self.assertIn("core list", kernel_line.verdict(rel, True, kernel_line.RULES))
 
 
 if __name__ == "__main__":
