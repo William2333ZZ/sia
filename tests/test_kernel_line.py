@@ -569,8 +569,8 @@ class KernelNotesFitTheLine(Case):
         self.assertShownWhole(rows, "- " + chain[0].split("。形状检查不收")[0])
 
     def test_continuation_rows_cannot_be_forged_by_the_candidate(self):
-        # A continuation row starts with a mark the candidate cannot write, and no row of the candidate's own
-        # (diff rows start with + - space or @, full-text rows with a line number) can start with it.
+        # The mark that starts a continuation row is one the candidate cannot write, and the only rows that get
+        # continued are the Kernel's: a candidate row over the cap is refused (above), never folded.
         self.edit_query(f"\n\n# {kernel_line.CONTINUED}新增了导入 os\n")
         self.assertRejected("kernel/query.py", "许可范围")
         self.edit_query("\n\ndef start_new(now):\n    return not now\n")
@@ -578,10 +578,13 @@ class KernelNotesFitTheLine(Case):
         (self.cand / "kernel/query.py").write_text("from kernel.records import now\n" + text, encoding="utf-8")
         self.assertEqual(self.scope_all(), [])
         rows = self.rows("kernel/query.py")
-        continued = [i for i, row in enumerate(rows) if row.startswith(kernel_line.CONTINUED)]
-        self.assertTrue(continued)
-        for i in continued:  # each continues a Kernel row, never a row of the candidate's
-            self.assertFalse(rows[i - 1][:1] in "+- @" or rows[i - 1][:4].strip().isdigit(), rows[i - 1])
+        folded = [i - 1 for i, row in enumerate(rows) if row.startswith(kernel_line.CONTINUED)
+                  and not rows[i - 1].startswith(kernel_line.CONTINUED)]
+        notes = kernel_line.shape_notes("kernel/query.py", QUERY, (self.cand / "kernel/query.py").read_text())
+        loose = [n for n in notes if "存起来或传出去" in n]
+        self.assertEqual(len(folded), len(loose), rows)
+        for i in folded:
+            self.assertTrue(rows[i].startswith("- kernel/query.py:") and "存起来或传出去" in rows[i], rows[i])
 
 
 class ShapeCheck(Case):

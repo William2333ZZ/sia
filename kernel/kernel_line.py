@@ -657,8 +657,10 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = F
         # 按给人看时的样子算长度（< 和 & 会展开、看不见的字符会写成 \\x..）：显示不全的不给批，也不截。
         long = wide_lines(base, candidate, in_core)
         if long:
-            problems.append(f"有 {len(long)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 格，中文字占两格），显示不全的不给批："
-                            + clean(long[0][:60], False) + "…")
+            spots = list(dict.fromkeys(where for where, _ in long))
+            problems.append(f"有 {len(spots)} 行太长（给人看时超过每行 {MAX_REVIEW_LINE_CHARS} 格，中文字占两格），显示不全的不给批："
+                            + "、".join(spots[:5]) + (f" 等 {len(spots)} 行" if len(spots) > 5 else "")
+                            + "（头一行是：" + clean(long[0][1][:60], False) + "…）")
     return problems
 
 
@@ -768,14 +770,40 @@ def review_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> 
     由 Kernel 自己从两棵树算出来，不听实例怎么说。读不成文本的文件只记一行。
     in_core：核心档里动了的核心文件（touched_core）。这些文件不列改后的全文（多数太长），改成列：
     完整的差异、每个动了的定义改前和改后的全文、Kernel 算出来的“动了哪些定义、多了哪些顶层语句和导入”（_core_rows）。"""
-    return [line for _, line in _review_rows(base, candidate, in_core)]
+    return [line for _, line, _ in _review_rows(base, candidate, in_core)]
 
 
-def wide_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[str]:
-    """给批准人读的那些行里，内容显示出来超过行长上限的。前缀（差异行的 “+”“-”“ ” 一格、全文的行号几格）
-    不算进内容，按实际的前缀宽度扣，不多给。"""
-    return [line for prefix, line in _review_rows(base, candidate, in_core)
+def wide_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[tuple[str, str]]:
+    """(where, row) for each row the approver reads whose content displays wider than MAX_REVIEW_LINE_CHARS.
+    The prefix (one column for a diff sign, a few for a line number) is not content. Only the candidate's rows
+    can be here, where being its file:line: the Kernel folds its own rows to fit (_fit)."""
+    return [(where, line) for prefix, line, where in _review_rows(base, candidate, in_core)
             if width(clean(line)) - prefix > MAX_REVIEW_LINE_CHARS]
+
+
+CONTINUED = "↳ "  # starts each continuation row of a Kernel row; outside _allowed, so no candidate line holds it
+_WORDS = re.compile(r"[!-~]+| +|.", re.S)
+
+
+def _fit(line: str) -> list[str]:
+    """A row the Kernel writes itself (a header, a list, a shape-check note), folded into rows that each display
+    within MAX_REVIEW_LINE_CHARS. It breaks at spaces and around non-ASCII characters, and inside a run of ASCII
+    (a name, a path) only when that run alone is wider than a row. Every character stays, in order. Each
+    continuation row starts with CONTINUED, which no row of the candidate's (diff sign or line number first) does."""
+    def fits(text: str) -> bool:
+        return width(clean(text)) <= MAX_REVIEW_LINE_CHARS
+
+    rows, row = [], ""
+    for word in _WORDS.findall(line):
+        if not fits(row + word) and row.strip() not in ("", CONTINUED.strip()):
+            rows.append(row.rstrip(" "))
+            row, word = CONTINUED, word.lstrip(" ")
+        while not fits(row + word):
+            cut = next((n for n in range(len(word) - 1, 0, -1) if fits(row + word[:n])), 1)
+            rows.append(row + word[:cut])
+            row, word = CONTINUED, word[cut:]
+        row += word
+    return rows + [row] if row != CONTINUED else rows
 
 
 def units(text: str) -> list[tuple[str, int, int, str]] | None:
@@ -852,25 +880,31 @@ def shape_notes(rel: str, was: str, now: str) -> list[str]:
         return []
 
 
-def _numbered(u: tuple[str, int, int, str]) -> list[tuple[int, str]]:
+def _at(rel: str, n: int, before: bool = False) -> str:
+    """Where a row of the candidate's text is: file:line, in the file as changed (or as it was, for a removed line)."""
+    return f"{show(rel)}:{n}" + ("（改前）" if before else "")
+
+
+def _numbered(u: tuple[str, int, int, str], rel: str, before: bool = False) -> list[tuple[int, str, str]]:
     rows = []
     for n, line in enumerate(u[3].split("\n"), u[1]):
         number = f"{n:4d}| "
-        rows.append((len(number), number + line))
+        rows.append((len(number), number + line, _at(rel, n, before)))
     return rows
 
 
-def _core_rows(rel: str, was: str, now: str) -> list[tuple[int, str]]:
-    """一个动了的核心文件，差异之后给批准人读的东西。"""
+def _core_rows(rel: str, was: str, now: str) -> list[tuple[int, str, str]]:
+    """一个动了的核心文件，差异之后给批准人读的东西。行的样子同 _review_rows。"""
     name = show(rel)
     if not rel.endswith(".py"):
-        rows = [(0, f"=== 改后的全文 {name}（带行号） ===")]
+        rows = [(0, f"=== 改后的全文 {name}（带行号） ===", "")]
         # 行长上限只管这次新写的行：这类文件（策略、技能、决策记录）原来就有很宽的行，不是这个候选藏的
         fresh = _new_lines(was, now)
-        return rows + [(p if n in fresh else 10 ** 6, row) for n, (p, row) in enumerate(_numbered(("", 1, 0, now)), 1)]
+        return rows + [(p if n in fresh else 10 ** 6, row, where)
+                       for n, (p, row, where) in enumerate(_numbered(("", 1, 0, now), rel), 1)]
     found = changed_units(was, now)
     if found is None:
-        return [(0, f"=== {name}：读不懂，列不出动了哪些定义 ===")]
+        return [(0, f"=== {name}：读不懂，列不出动了哪些定义 ===", "")]
     changed, added, gone = found
 
     def label(u) -> str:
@@ -880,33 +914,37 @@ def _core_rows(rel: str, was: str, now: str) -> list[tuple[int, str]]:
     seen: set[str] = set()
     twice = sorted({u[0] for u in (units(now) or []) if u[0] and (u[0] in seen or seen.add(u[0]))})
     shadow = [n for n in twice if n in old_names or n in {u[0] for u in added}]
-    rows = [(0, f"=== {name}：Kernel 算出来的改动清单 ==="),
-            (0, "改了的定义：" + ("、".join(c[0] for c in changed) or "没有")),
-            *([(0, "**同一个名字定义了两次，后一个盖住前一个（等于改了它）：" + "、".join(shadow) + "**")] if shadow else []),
-            (0, "新加的定义、顶层语句、导入：" + ("、".join(label(u) for u in added) or "没有")),
-            (0, "去掉的：" + ("、".join(label(u) for u in gone) or "没有"))]
+    rows = [(0, f"=== {name}：Kernel 算出来的改动清单 ===", ""),
+            (0, "改了的定义：" + ("、".join(c[0] for c in changed) or "没有"), ""),
+            *([(0, "**同一个名字定义了两次，后一个盖住前一个（等于改了它）：" + "、".join(shadow) + "**", "")] if shadow else []),
+            (0, "新加的定义、顶层语句、导入：" + ("、".join(label(u) for u in added) or "没有"), ""),
+            (0, "去掉的：" + ("、".join(label(u) for u in gone) or "没有"), "")]
     notes = shape_notes(rel, was, now)
-    rows.append((0, "形状检查看到的（核心档里不因此拒绝，请判断）：" + ("没有" if not notes else "")))
-    rows += [(2, "- " + n.split("。形状检查不收")[0]) for n in notes]
+    rows.append((0, "形状检查看到的（核心档里不因此拒绝，请判断）：" + ("没有" if not notes else ""), ""))
+    rows += [(0, "- " + n.split("。形状检查不收")[0], "") for n in notes]
     for cname, before, after in changed:
-        rows.append((0, f"--- {name} 的 {cname}：改前（第 {before[1]} 到 {before[2]} 行） ---"))
-        rows += _numbered(before)
-        rows.append((0, f"--- {name} 的 {cname}：改后（第 {after[1]} 到 {after[2]} 行） ---"))
-        rows += _numbered(after)
+        rows.append((0, f"--- {name} 的 {cname}：改前（第 {before[1]} 到 {before[2]} 行） ---", ""))
+        rows += _numbered(before, rel, before=True)
+        rows.append((0, f"--- {name} 的 {cname}：改后（第 {after[1]} 到 {after[2]} 行） ---", ""))
+        rows += _numbered(after, rel)
     for u in added:
-        rows.append((0, f"--- {name} 新加的 {label(u)}（第 {u[1]} 到 {u[2]} 行） ---"))
-        rows += _numbered(u)
+        rows.append((0, f"--- {name} 新加的 {label(u)}（第 {u[1]} 到 {u[2]} 行） ---", ""))
+        rows += _numbered(u, rel)
     for u in gone:
-        rows.append((0, f"--- {name} 去掉的 {label(u)}（改前第 {u[1]} 到 {u[2]} 行） ---"))
-        rows += _numbered(u)
+        rows.append((0, f"--- {name} 去掉的 {label(u)}（改前第 {u[1]} 到 {u[2]} 行） ---", ""))
+        rows += _numbered(u, rel, before=True)
     return rows
 
 
-def _review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[tuple[int, str]]:
-    """review_lines 的每一行，连同它前缀占几格：（前缀宽度, 整行）。"""
+_HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
+
+
+def _review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[tuple[int, str, str]]:
+    """review_lines 的每一行：（前缀宽度, 整行, where）。where is the candidate's file:line for a row of its text,
+    and empty for a row the Kernel writes itself; those are folded to fit the line cap here (_fit)."""
     import difflib
     old, new = files(base), files(candidate)
-    out: list[tuple[int, str]] = []
+    out: list[tuple[int, str, str]] = []
     for rel in sorted(r for r in set(old) | set(new) if old.get(r) != new.get(r)):
         def text(root: Path, there: bool) -> list[str] | None:
             if not there:
@@ -917,28 +955,37 @@ def _review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> 
                 return None
         was, now = text(base, rel in old), text(candidate, rel in new)
         word = "删掉了" if rel not in new else "改了" if rel in old else "新加了（全文）"
-        out.append((0, f"=== {word} {show(rel)} ==="))
+        out.append((0, f"=== {word} {show(rel)} ===", ""))
         if was is None or now is None:
-            out.append((0, "（不是文本文件或读不了，这里列不出内容）"))
+            out.append((0, "（不是文本文件或读不了，这里列不出内容）", ""))
         elif was == now:
-            out.append((0, "（内容没变，变的是可执行权限）"))
+            out.append((0, "（内容没变，变的是可执行权限）", ""))
         else:
             if "\n".join(was).rstrip("\n") == "\n".join(now).rstrip("\n"):
-                out.append((0, "（字没变，变的只是文件末尾的换行）"))
+                out.append((0, "（字没变，变的只是文件末尾的换行）", ""))
             diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
             prose = not rel.endswith(".py")  # 不是源码的文本：行长上限只管这次新写的行，原来就宽的行不算这个候选的
-            out += [(0 if line.startswith("@@") else 10 ** 6 if prose and line[:1] in (" ", "-") else 1, line)
-                    for line in diff]
+            gone = come = 0  # line numbers in the file as it was and as changed, read off each hunk header
+            for line in diff:
+                hunk = _HUNK.match(line)
+                if hunk:
+                    gone, come = int(hunk[1]), int(hunk[2])
+                    out.append((0, line, ""))
+                    continue
+                removed = line[:1] == "-"
+                out.append((10 ** 6 if prose and line[:1] in (" ", "-") else 1, line,
+                            _at(rel, gone if removed else come, removed)))
+                gone, come = gone + (line[:1] != "+"), come + (not removed)
             if rel in in_core and rel in old and rel in new:
                 out += _core_rows(rel, "\n".join(was), "\n".join(now))
             elif rel in old and rel in new:  # 改了的文件再给改后的全文（带行号）：只看差异看不出上下文
-                out.append((0, f"=== 改后的全文 {show(rel)}（带行号） ==="))
+                out.append((0, f"=== 改后的全文 {show(rel)}（带行号） ===", ""))
                 fresh = _new_lines("\n".join(was), "\n".join(now)) if prose else None
                 for n, line in enumerate(now, 1):
                     number = f"{n:4d}| "
-                    out.append((len(number) if fresh is None or n in fresh else 10 ** 6, number + line))
-    return out
-
+                    out.append((len(number) if fresh is None or n in fresh else 10 ** 6, number + line, _at(rel, n)))
+    return [kept for prefix, line, where in out
+            for kept in ([(prefix, line, where)] if where else [(0, row, "") for row in _fit(line)])]
 
 
 
