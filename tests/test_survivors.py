@@ -178,7 +178,7 @@ class WhatCannotBeKilled(VersionTestCase):
         r = subprocess.run(["python3", "-c", patch, str(repo), "--home", str(self.home.path), "run", "加一条命令"],
                            capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("结束不掉", r.stdout)
+        self.assertIn("cannot be ended", r.stdout)
         self.assertEqual(self.current(), 1)
 
 

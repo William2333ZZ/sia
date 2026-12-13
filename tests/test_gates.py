@@ -1,10 +1,11 @@
-"""派活闸（ADR-0021）：无人值守时只在真出问题时暂停派新活，按程序分开，从不打断正在做的 Run。
+"""Dispatch gates (ADR-0021): unattended, pause new work only when something is really wrong, per program, and never cut off a Run in progress.
 
-- 连续没做成：一家最近 N 次 Run 全都没做成 → 暂停给它派新活，等决定方 `sia unpause`；
-- 套餐撞限：Run 按叫停处理（不算失败、不撤批准），这一家暂停派活，到恢复时间自动接着派、自动续做；
-- 每个 Run 的上限、叫停、回退照旧（见 test_plan_usage、test_kernel_skeleton）。
+- Failing in a row: a program's last N Runs all failed -> pause new work for it until the decision maker runs `sia unpause`;
+- Plan limit hit: the Run counts as stopped (not failed, approval not withdrawn), dispatch to that program pauses, and at
+  the reset time dispatch and resume go on by themselves;
+- Each Run's limits, stop and rollback as before (see test_plan_usage, test_kernel_skeleton).
 
-只用假智能体。一条命令重跑：python3 -m unittest tests.test_gates -v
+Fake agents only. Rerun with one command: python3 -m unittest tests.test_gates -v
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ def a_run_fails(k) -> None:
     """A Run of fake's ends as failed (one in another slot, ending at that moment)."""
     a = k.runs.create("ends while an unpause is being written")
     a["programs"] = {"implementer": "fake", "reviewer": "fake"}
-    k.runs.end_segment(a, runs.Finished.failed("报错"))
+    k.runs.end_segment(a, runs.Finished.failed("error"))
 
 
 def unpause_cut(k, unpause, between) -> None:
@@ -86,7 +87,7 @@ class Case(ParallelCase):
         for n in range(1, count + 1):
             if n > 1:
                 self.assertEqual(self.home.sia("unpause").returncode, 0)
-            self.home.file_and_approve(title=f"第 {n} 项", body=f"验收条件：第 {n} 项。")
+            self.home.file_and_approve(title=f"Order {n}", body=f"Acceptance: item {n}.")
             self.serve()
         k = self.kernel()
         self.assertEqual(gates.failure_streak(k, 1), {"fake": [count]})
@@ -95,7 +96,7 @@ class Case(ParallelCase):
 
 class FailureStreak(Case):
     def test_a_streak_pauses_new_work_without_interrupting_the_run_in_progress_and_unpause_resumes(self):
-        # 第 1 项慢、最后自己报错；第 2 项马上失败。
+        # Order 1 is slow and fails by itself at the end; Order 2 fails at once.
         slow = {"turns": [{"result": {"skill": "implement"}, "sleep": 3}, {"error": True, "result": {}}]}
         self.home.setup({1: slow, 2: FAILS, 3: impl_writes({"sia/three.py": "Z = 1\n"})}, parallel=2)
         self.config(pause_after_failures=1)
@@ -105,28 +106,28 @@ class FailureStreak(Case):
         self.assertEqual(by_item[two]["status"], "failed")
         paused = self.home.events("dispatch_paused")
         self.assertEqual([(e["program"], e["gate"]) for e in paused], [("fake", "failures")])
-        # 闸在第 2 项失败时关上，正在做的第 1 项没被打断：之后照常调用，按它自己的结果收尾。
+        # The gate closes when Order 2 fails, and Order 1 in progress is not cut off: it goes on calling and ends on its own result.
         ev = self.home.events()
         closed_at = ev.index(paused[0])
         self.assertTrue(any(e["event"] == "call_started" and e["attempt"] == by_item[one]["id"]
                             for e in ev[closed_at:]))
         self.assertEqual(by_item[one]["status"], "failed")
-        self.assertIn("报错", by_item[one]["reason"])
-        # 关着时：新批准的不派，`sia status` 说清楚哪道闸、依据的数字、怎样恢复。
-        three = self.home.file_and_approve(title="第三项", body="验收条件：第三项。")
+        self.assertIn("error", by_item[one]["reason"])
+        # While closed: new approvals are not dispatched, and `sia status` says which gate, the numbers behind it, and how to reopen.
+        three = self.home.file_and_approve(title="third", body="Acceptance: the third.")
         self.serve()
         self.assertEqual(len(self.home.attempts()), 2)
         status = self.home.sia("status").stdout
-        self.assertIn("SIA 暂停给 假 Claude 派新活", status)
-        self.assertIn(f"最近 1 次 Run（第 {by_item[one]['number']} 次）全都没做成", status)
+        self.assertIn("SIA paused new work for 假 Claude", status)
+        self.assertIn(f"the last 1 Runs with 假 Claude (Runs {by_item[one]['number']}) all failed", status)
         self.assertIn("sia unpause", status)
-        # 决定方恢复：从现在起重新数，接着派。
+        # The decision maker reopens: counting starts over now, and dispatch goes on.
         r = self.home.sia("unpause")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("恢复派活了", r.stdout)
+        self.assertIn("reopened", r.stdout)
         self.serve()
         self.assertEqual(self.by_item()[three]["status"], "succeeded")
-        self.assertNotIn("暂停给", self.home.sia("status").stdout)
+        self.assertNotIn("SIA paused", self.home.sia("status").stdout)
 
     def test_successes_and_abandoned_runs_break_or_skip_the_count(self):
         from kernel import gates
@@ -134,14 +135,14 @@ class FailureStreak(Case):
         self.config(pause_after_failures=2)
         self.approve(1)
         self.serve()
-        self.home.file_and_approve(title="做得成的", body="验收条件：做得成。")
+        self.home.file_and_approve(title="one that works", body="Acceptance: it works.")
         self.serve()
-        self.home.file_and_approve(title="又一个失败", body="验收条件：会失败。")
+        self.home.file_and_approve(title="another failure", body="Acceptance: it fails.")
         self.serve()
         statuses = [a["status"] for a in self.home.attempts()]
         self.assertEqual(statuses, ["failed", "succeeded", "failed"])
         k = self.kernel()
-        self.assertEqual(gates.failure_streak(k, 2), {})  # 中间换上过一次：不算连续
+        self.assertEqual(gates.failure_streak(k, 2), {})  # a version was swapped in between: not in a row
 
     def test_one_program_paused_leaves_the_other_working(self):
         self.home.setup({1: FAILS, 2: impl_writes({"sia/two.py": "Y = 1\n"})}, parallel=2)
@@ -151,11 +152,11 @@ class FailureStreak(Case):
         self.serve()
         self.assertEqual(self.home.attempts()[0]["status"], "failed")
         self.assertEqual(self.home.attempts()[0]["programs"]["implementer"], "fake")
-        self.home.file_and_approve(title="第二项", body="验收条件：第二项。")
+        self.home.file_and_approve(title="second", body="Acceptance: the second.")
         self.serve()
         second = self.home.attempts()[1]
         self.assertEqual(second["status"], "succeeded", second["reason"])
-        self.assertEqual(second["programs"]["implementer"], "fake-codex")  # 只给没被挡的那一家派
+        self.assertEqual(second["programs"]["implementer"], "fake-codex")  # dispatch goes only to the program not held back
 
     def test_an_unpause_cut_short_between_its_two_writes_still_holds(self):
         k = self.paused_by_the_last_of(2)
@@ -209,13 +210,14 @@ class OneAtATime(Case):
         self.approve(3)
         r = self.home.sia("serve", timeout=300)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("最近 2 次 Run", r.stdout)
+        self.assertIn("the last 2 Runs", r.stdout)
         self.assertEqual(len(self.home.attempts()), 2)
 
 
 class QuotaHit(Case):
     def test_a_quota_hit_pauses_that_program_and_everything_resumes_by_itself(self):
-        # 重置时间留足：两次 serve 加上中间的核对要在它之前做完。机器挤时 5 秒不够（全量里出现过）。
+        # Leave plenty of time before the reset: two serves and the checks between must finish before it. 5 seconds was
+        # not enough on a busy machine (it happened in a full run).
         resets = int(time.time() + 20)
         impl = impl_writes({"sia/x.py": "X = 1\n"})
         impl["turns"][0].update(quota=True, plan={"windows": {"five_hour": 100}, "resets_at": resets,
@@ -224,13 +226,13 @@ class QuotaHit(Case):
         one = self.approve(1)[0]
         self.serve(expect=3)
         a = self.home.attempts()[0]
-        self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "plan"))  # 叫停，不是失败
+        self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "plan"))  # stopped, not failed
         self.assertTrue(json.loads((self.home.kernel / "state" / "items.json").read_text())[str(one)]["approved"])
-        two = self.home.file_and_approve(title="第二项", body="验收条件：第二项。")
+        two = self.home.file_and_approve(title="second", body="Acceptance: the second.")
         self.serve(expect=3)
-        self.assertEqual(len(self.home.attempts()), 1)  # 撞限的这一家不派新活
+        self.assertEqual(len(self.home.attempts()), 1)  # the program that hit the limit gets no new work
         self.assertEqual([e["gate"] for e in self.home.events("dispatch_paused")], ["quota"])
-        self.assertIn("报套餐额度用完了", self.home.sia("status").stdout)
+        self.assertIn("reported its plan usage used up", self.home.sia("status").stdout)
         time.sleep(max(0.0, resets - time.time()) + 0.5)
         self.serve()
         by_item = self.by_item()
@@ -240,26 +242,26 @@ class QuotaHit(Case):
 
 
 class GitHubWritesCatchUp(Case):
-    """正式运行 a-0111：换上之后关单时 GitHub 抖了一下（graphql: EOF），#262 一直开着，要人手工补关。"""
+    """Live run a-0111: GitHub blipped (graphql: EOF) when closing the Order after the swap; #262 stayed open and a person had to close it by hand."""
 
     def test_a_brief_hiccup_is_retried_and_a_longer_outage_is_caught_up_later(self):
         self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"}), 2: impl_writes({"sia/y.py": "Y = 1\n"})}, parallel=2)
         one = self.approve(1)[0]
-        self.home.gh.fail_next("close", 2)  # 抖两下：重试就过去了
+        self.home.gh.fail_next("close", 2)  # two blips: a retry gets through
         self.serve()
         self.assertEqual(self.home.gh.get_issue(one)["state"], "closed")
         self.assertEqual(len([c for c in self.home.gh.get_issue(one)["comments"] if "SIA 完成了这一项" in c]), 1)
-        # 一直关不掉：记进待补做清单，status 里看得到；GitHub 好了，派活进程下一轮自己补关。
-        two = self.home.file_and_approve(title="第二项", body="验收条件：第二项。")
+        # It never closes: it goes on the to-do list, visible in status; once GitHub is fine, the dispatcher closes it at its next round.
+        two = self.home.file_and_approve(title="second", body="Acceptance: the second.")
         self.home.gh.fail_next("close", -1)
         self.serve()
         self.assertEqual(self.home.gh.get_issue(two)["state"], "open")
-        self.assertIn("GitHub 上还有 1 件收尾没补成", self.home.sia("status").stdout)
+        self.assertIn("Wrap-up writes not yet done on GitHub: 1", self.home.sia("status").stdout)
         self.home.gh.fail_next("close", 0)
         self.serve()
         self.assertEqual(self.home.gh.get_issue(two)["state"], "closed")
         self.assertTrue(self.home.events("github_todo_done"))
-        self.assertNotIn("收尾没补成", self.home.sia("status").stdout)
+        self.assertNotIn("Wrap-up writes not yet done", self.home.sia("status").stdout)
 
     def test_a_closing_comment_that_fails_after_the_close_is_left_later_and_the_issue_is_not_closed_again(self):
         """The Kernel closes first and comments after (a failed close must leave no "closed" comment); so a close can
@@ -268,11 +270,11 @@ class GitHubWritesCatchUp(Case):
         from kernel.supervisor import Kernel
         self.home.setup({})
         gh = self.home.gh
-        first, second = gh.create_issue("一", "x"), gh.create_issue("二", "x")
+        first, second = gh.create_issue("one", "x"), gh.create_issue("two", "x")
         desk = desks.sia(Kernel(self.home.path))
         with mock.patch.object(github_channel, "READ_RETRY_DELAYS", (0,)):
             gh.fail_next("comment", -1)
-            desks.close(desk, first, "SIA 完成了这一项", "a-0001")              # settling a Run
+            desks.close(desk, first, "SIA finished this Order", "a-0001")       # settling a Run
             desks.todo_add(desk, {"op": "close", "issue": second, "attempt": "a-0002"}, RuntimeError("x"))
             self.assertEqual(desks.catch_up(desk), 2)                          # catching up a close from before
             self.assertEqual([gh.get_issue(n)["state"] for n in (first, second)], ["closed", "closed"])
@@ -280,8 +282,8 @@ class GitHubWritesCatchUp(Case):
             gh.fail_next("comment", 0)
             self.assertEqual(desks.catch_up(desk), 0)
             self.assertEqual(desks.catch_up(desk), 0)
-        self.assertEqual(gh.get_issue(first)["comments"], ["SIA 完成了这一项"])
-        self.assertEqual(gh.get_issue(second)["comments"], ["SIA 完成了这一项（a-0002），补关。"])
+        self.assertEqual(gh.get_issue(first)["comments"], ["SIA finished this Order"])
+        self.assertEqual(gh.get_issue(second)["comments"], ["SIA finished this Order (a-0002); closing it now."])
 
 
     def test_a_closing_comment_is_dropped_when_the_issue_was_reopened_meanwhile(self):
@@ -289,11 +291,11 @@ class GitHubWritesCatchUp(Case):
         from kernel.supervisor import Kernel
         self.home.setup({})
         gh = self.home.gh
-        n = gh.create_issue("一", "x")
+        n = gh.create_issue("one", "x")
         desk = desks.sia(Kernel(self.home.path))
         with mock.patch.object(github_channel, "READ_RETRY_DELAYS", (0,)):
             gh.fail_next("comment", -1)
-            desks.close(desk, n, "SIA 完成了这一项", "a-0001")
+            desks.close(desk, n, "SIA finished this Order", "a-0001")
             gh.fail_next("comment", 0)
             data = gh._load()                                                  # a person opens it again
             data["issues"][str(n)].update(state="open", state_reason="reopened")

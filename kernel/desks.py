@@ -1,16 +1,19 @@
-"""一张桌子：一个工作项队列要用的东西绑在一起——GitHub 通道、批准与锁定的记录、待补做清单（ADR-0027）。
+"""A desk: what one Order queue needs, bound together: the GitHub channel, the approval and lock records, the to-do list (ADR-0027).
 
-工作项在各处只是一个数字；有了第二个仓库，同一个数字就是两张单。所以凡是按编号认单的代码都先拿到桌子，
-再从桌子上取通道和记录，不各拿各的：拿一个仓库的编号去动另一个仓库的单，写法上就做不到。
-kernel/ 里别处不许绕过桌子（tests/test_desks.py 守着）。
+An Order is only a number everywhere; with a second repository, the same number is two Orders. So all code that finds
+an Order by number first takes the desk, then takes the channel and records from it, never each on its own: using one
+repository's number on another repository's Order cannot even be written. Nothing else in kernel/ goes around the
+desks (tests/test_desks.py guards it).
 
-SIA 有一张；登记的项目里写了 "queue": "own" 的各有一张，单提在项目自己的仓库。
+SIA has one; each registered project with "queue": "own" has one, with its Orders in the project's own repository.
 
-没有例外的一条：**旧 Kernel 会当成 SIA 编号去读的地方，永远不放项目的编号。** 所以项目的单：
-- 记在 state/projects/<名字>/queue/<所有者>/<仓库>/ 下面，不进 state/items.json；路径里带着仓库，
-  登记改指到另一个仓库，原来那边的批准和待补做就都不算数（否则 #3 会变成另一张单）；
-- Run 状态里写在 order，item 是 null（旧代码对没有 item 的 Run 一律不碰任何单）；
-- 交付记录里写 ref: "console#3"，不写 issue: 3（ref()、tag()）。
+One rule with no exception: **a place an old Kernel reads as SIA numbers never holds a project's number.** So a
+project's Orders:
+- are kept under state/projects/<name>/queue/<owner>/<repo>/, not in state/items.json. The path holds the repository,
+  so if the registration is changed to point at another repository, the approvals and to-dos of the old one no longer
+  count (or #3 would become another Order);
+- go in the Run state as order, with item null (old code touches no Order for a Run without an item);
+- are written in the delivery record as ref: "console#3", not issue: 3 (ref(), tag()).
 """
 
 from __future__ import annotations
@@ -27,23 +30,23 @@ from kernel.limits import ConfigError
 from kernel.records import brief, now
 
 SIA = "sia"
-PRIVATE_FOR_SECONDS = 60  # 项目仓库"是私有的"这个答案最多用多久
+PRIVATE_FOR_SECONDS = 60  # how long the answer "the project repository is private" may be used at most
 _TAGGED = {"issue": "ref", "parent": "parent_ref", "into": "into_ref", "issues": "refs"}
 _private: dict[tuple[str, str], tuple[float, str]] = {}
 
 
 def queue_dir(k, name: str) -> Path:
-    """项目自己队列的记录放在哪（下面再分仓库）。"""
+    """Where a project's own queue keeps its records (split by repository below)."""
     return k.kernel_dir / "state" / "projects" / name / "queue"
 
 
 class NotPrivate(ConfigError):
-    """项目仓库现在是公开的、或者查不出来：内核不往它的单上写东西。"""
+    """The project repository is public now, or this cannot be found out: the Kernel writes nothing on its Orders."""
 
 
 class Desk:
-    """gh 第一次用到时才建，建不出来就抛 ConfigError；建成以后这张桌子一直用同一个。
-    通道和记录都由桌子自己建，不收外面给的：要用哪个仓库，就拿那一张桌子。"""
+    """gh is built on first use and raises ConfigError if it cannot be built; once built, this desk always uses the same
+    one. The desk builds its channel and records itself and takes none from outside: to use a repository, take its desk."""
 
     def __init__(self, k, *, name: str = SIA, repo: str = "", retry: bool = True) -> None:
         self.k, self.name, self.repo, self.retry = k, name, repo, retry
@@ -54,7 +57,7 @@ class Desk:
 
     @cached_property
     def gh(self):
-        from kernel import project_tree, workflow_host  # 避免循环导入
+        from kernel import project_tree, workflow_host  # avoids a circular import
         if self.is_sia:
             return workflow_host.channel(self.k)
         gh = project_tree.channel(self.k, project_tree.Project(self.name, self.repo, "main", ()))
@@ -75,54 +78,56 @@ class Desk:
 
     @property
     def down_file(self) -> Path:
-        """项目的队列现在看不了，记在这里（kernel/project_queues.py）。"""
+        """The project's queue cannot be read now; recorded here (kernel/project_queues.py)."""
         return self._dir / "down.json"
 
-    # ---- 编号怎么写
+    # ---- how numbers are written
 
     def ref(self, n: int) -> dict:
-        """写进记录的编号：SIA 的 {"issue": n}，项目的 {"ref": "console#n"}。"""
+        """The number written into records: SIA's as {"issue": n}, a project's as {"ref": "console#n"}."""
         return {"issue": n} if self.is_sia else {"ref": f"{self.name}#{n}"}
 
     def number(self, record: dict) -> int:
-        """ref() 写下的，读回编号。"""
+        """Read back the number ref() wrote."""
         return record["issue"] if self.is_sia else int(record["ref"].rsplit("#", 1)[1])
 
     def issue(self, n: int) -> int | None:
-        """只认 SIA 编号的地方用：项目的单是 None。"""
+        """For places that know only SIA numbers: None for a project's Order."""
         return n if self.is_sia else None
 
     def show(self, n) -> str:
-        """给人看的编号。"""
+        """The number as a person reads it."""
         return f"#{n}" if self.is_sia else f"{self.name}#{n}"
 
     def project_of(self, labels) -> str | None:
-        """这张桌子上的单属于哪个项目：SIA 的看标签，项目的就是它自己。"""
+        """Which project an Order on this desk belongs to: SIA's by its label; a project's is the project itself."""
         from kernel import projects
         return projects.label_of(labels) if self.is_sia else self.name
 
-    # ---- 项目仓库必须是私有的；SIA 的仓库公开要内核配置里写明（ADR-0036）
+    # ---- a project repository must be private; SIA's repository may be public only if the Kernel config says so (ADR-0036)
 
     def why_not_writable(self) -> str:
-        """现在不能往这个仓库的单上写东西的原因；能写是空串。
+        """Why the Kernel cannot write on this repository's Orders now; an empty string if it can.
         SIA's own repo may be public, but only when the Kernel config says so (github.public: true): what the Kernel
         writes there is then published, and only trusted accounts' issues and comments count (github_channel)."""
         key = (str(self.k.kernel_dir), self.name, self.repo)
         at, why = _private.get(key, (0.0, ""))
         if at and time.monotonic() - at < PRIVATE_FOR_SECONDS:
             return why
-        where = "SIA 的仓库" if self.is_sia else self.repo
+        where = "SIA's repository" if self.is_sia else self.repo
         try:
             private = self.gh.visibility()["private"]
         except (ConfigError, KeyError, ValueError) as e:
-            return f"查不出 {where} 是不是私有仓库（{str(e)[:150]}），先不往它的单上写"  # 不记下：下次再查
+            # not kept: asked again next time
+            return f"Cannot find out whether {where} is private ({str(e)[:150]}), so nothing is written on its Orders for now"
         if private or (self.is_sia and _declared_public(self.k)):
             why = ""
         elif self.is_sia:
-            why = ("SIA 的仓库现在是公开的，内核配置里却没有写 github.public: true：内核写的理由、答复等于对外发布，"
-                   "所以先不批准新的单。确实要公开，就在内核配置的 github 里加 \"public\": true（ADR-0036）")
+            why = ("SIA's repository is public now, but the Kernel config does not say github.public: true. What the Kernel writes "
+                   "(reasons, replies) would be published, so no new Order is approved for now. If it should be public, add "
+                   "\"public\": true under github in the Kernel config (ADR-0036)")
         else:
-            why = f"{self.repo} 是公开仓库：内核写的理由、答复等于对外发布，所以不往它的单上写"
+            why = f"{self.repo} is a public repository. What the Kernel writes (reasons, replies) would be published, so nothing is written on its Orders"
         _private[key] = (time.monotonic(), why)
         return why
 
@@ -146,7 +151,7 @@ def keychain_exposed(k) -> str:
     if not isinstance(gh, dict) or gh.get("kind") == "local":
         return ""  # no GitHub at all, or the local queue: nothing is public
     if _declared_public(k):
-        where = "内核配置写了 github.public: true"
+        where = "the Kernel config says github.public: true"
     else:
         key = (str(k.kernel_dir), str(gh.get("repo") or ""))
         at, private = _visible.get(key, (0.0, False))
@@ -158,17 +163,18 @@ def keychain_exposed(k) -> str:
             _visible[key] = (time.monotonic(), private)
         if private:
             return ""
-        where = "SIA 的仓库是公开的"
+        where = "SIA's repository is public"
     return _exposed(k, where)
 
 
 def _exposed(k, where: str) -> str:
-    return (f"SIA 没有开始：{where}，而实例现在读得到钥匙串，也就持有你整个 GitHub 登录（ADR-0010）。"
-            "仓库公开时谁都能往 SIA 眼前放文字，这样太危险（ADR-0036）。" + login_check.keychain_fix(k))
+    return (f"SIA did not start: {where}, and the instances can read the keychain now, so they hold your whole GitHub login "
+            "(ADR-0010). With the repository public, anyone can put text in front of SIA, which is too dangerous (ADR-0036). "
+            + login_check.keychain_fix(k))
 
 
 class _PrivateOnly:
-    """项目仓库的通道：往单上写之前先确认仓库是私有的。"""
+    """A project repository's channel: checks that the repository is private before writing on an Order."""
 
     WRITES = ("create_issue", "edit_body", "add_label", "remove_label", "comment", "close", "create_label")
 
@@ -183,31 +189,32 @@ class _PrivateOnly:
         def write(*args, **kwargs):
             why = self.desk.why_not_writable()
             if why:
-                raise NotPrivate(why + "。")
+                raise NotPrivate(why + ".")
             return attr(*args, **kwargs)
         return write
 
 
-# ====================================================================== 拿桌子
+# ====================================================================== taking a desk
 
 def sia(k) -> Desk:
-    """SIA 自己的桌子。"""
+    """SIA's own desk."""
     return Desk(k)
 
 
 def own_queues(k) -> list[Desk]:
-    """有自己队列的项目（"queue": "own"），按名字。登记写错了就一张也没有。"""
+    """Projects with their own queue ("queue": "own"), by name. A wrong registration gives none."""
     from kernel import projects
     return [Desk(k, name=p.name, repo=p.repo) for _, p in sorted(projects.registered(k).items()) if p.own_queue]
 
 
 def every(k) -> list[Desk]:
-    """全部桌子：SIA 在前，项目按名字。"""
+    """All desks: SIA first, then projects by name."""
     return [sia(k), *own_queues(k)]
 
 
 def for_dispatch(k, name: str, repo: str) -> Desk:
-    """派活进程看单用：连不上不反复重试，免得一个项目仓库拖住整个派活（过一会儿会再看）。"""
+    """For the dispatcher looking at Orders: no repeated retries when unreachable, so one project repository cannot
+    hold up all dispatch (it looks again a little later)."""
     return Desk(k, name=name, repo=repo, retry=False)
 
 
@@ -223,7 +230,8 @@ def goal(k, repo: str, retry: bool = True) -> Desk:
 
 
 def of_run(k, a: dict) -> Desk:
-    """这次 Run 的工作项在哪张桌子上。按开工时记下的，之后改配置、删登记都不影响它收尾。"""
+    """Which desk this Run's Order is on. Taken from what was recorded at the start, so later config changes or
+    removed registrations do not touch its wrap-up."""
     order = a.get("order")
     return Desk(k, name=order["desk"], repo=order["repo"]) if order else sia(k)
 
@@ -232,7 +240,8 @@ TARGET = re.compile(r"(?:([a-z0-9][a-z0-9-]{0,39})[#:]|#)?([1-9][0-9]*)")
 
 
 def parse(text: str) -> tuple[str, int]:
-    """决定方写的编号：541 是 SIA 的，console#3（或 console:3）是项目的。没写队列名的永远是 SIA 的，不猜。"""
+    """A number the decision maker wrote: 541 is SIA's, console#3 (or console:3) is a project's. Without a queue
+    name it is always SIA's; no guessing."""
     m = TARGET.fullmatch(str(text))
     if not m:
         raise ValueError(text)
@@ -244,32 +253,32 @@ def named(k, name: str) -> Desk:
         return sia(k)
     desk = next((d for d in own_queues(k) if d.name == name), None)
     if desk is None:
-        raise ConfigError(f"没有叫 {name} 的队列：要先登记这个项目（`sia project add`），再用 `sia project queue {name} own` 打开。")
+        raise ConfigError(f"No queue is named {name}. Register the project first (`sia project add`), then open it with `sia project queue {name} own`.")
     return desk
 
 
-# ====================================================================== 一次 Run 做的是哪张单
+# ====================================================================== which Order a Run works on
 
 def order_of(a: dict) -> dict | None:
-    """这次 Run 做的工作项（SIA 的在 item，项目自己队列的在 order）；没有是 None。"""
+    """The Order this Run works on (SIA's in item, a project's own queue's in order); None if there is none."""
     return a.get("order") or a.get("item")
 
 
 def where(a: dict) -> tuple[str, int] | None:
-    """这次 Run 做的工作项：（桌子的名字, 编号）。两次 Run 做的是不是同一张，比这个，不比编号。"""
+    """The Order this Run works on: (desk name, number). Whether two Runs work on the same Order is decided by this, not by the number."""
     if a.get("order"):
         return a["order"]["desk"], a["order"]["number"]
     return (SIA, a["item"]["number"]) if a.get("item") else None
 
 
 def show(a: dict) -> str:
-    """给人看：这次 Run 做的是哪张单；没有是空串。"""
+    """For a person: which Order this Run works on; an empty string if none."""
     at = where(a)
     return Desk(None, name=at[0]).show(at[1]) if at else ""
 
 
 def on(desk: Desk, attempts) -> set[int]:
-    """这些 Run 里，做这张桌子上的单的：各自的编号。"""
+    """Of these Runs, those working on an Order on this desk: their numbers."""
     return {at[1] for at in map(where, attempts) if at and at[0] == desk.name}
 
 
@@ -280,7 +289,8 @@ OLD_KERNEL_EN = "This Run's Order is in the {} repository. Carry it on with a Ke
 
 
 def old_kernel_mark(a: dict) -> str:
-    """写在 Run 的 project_refused 里：旧 Kernel 看到它就不接着做（它认不得 order，会当成没有工作项）。新的认得，不当拒绝。"""
+    """Written in the Run's project_refused: an old Kernel that sees it does not carry the Run on (it does not know
+    order and would take it as having no Order). A newer one knows it and does not take it as a refusal."""
     return OLD_KERNEL.format(a["order"]["desk"])
 
 
@@ -290,7 +300,7 @@ def is_old_kernel_mark(a: dict, refused) -> bool:
 
 
 def tag(a: dict, data):
-    """要存进 Run 状态、交付记录的一份数据：项目 Run 的编号换成 ref 的写法。SIA 的原样。"""
+    """Data to store in a Run state or the delivery record: a project Run's numbers in the ref form. SIA's as they are."""
     if not a.get("order") or not isinstance(data, dict):
         return data
     name, out = a["order"]["desk"], {}
@@ -305,7 +315,7 @@ def tag(a: dict, data):
 
 
 def untag(a: dict, data):
-    """tag 的反面：交给编排方案、或拿回来重做时，编号又是数字。"""
+    """The reverse of tag: numbers become plain numbers again when handed to the Workflow or taken back to redo."""
     if not a.get("order") or not isinstance(data, dict):
         return data
     back, out = {v: key for key, v in _TAGGED.items()}, {}
@@ -319,19 +329,19 @@ def untag(a: dict, data):
     return out
 
 
-# ====================================================================== 批准与锁定（内核存储）
+# ====================================================================== approval and lock (Kernel store)
 
 
-KEEP = object()  # Items.lock 的 project 没给：沿用上一次锁定记下的
+KEEP = object()  # Items.lock got no project: keep the one recorded at the last lock
 
 
 class Items:
-    """kernel/state/items.json：{编号: {"approved": bool, "lock": {...} | None}}。只有内核写。"""
+    """kernel/state/items.json: {number: {"approved": bool, "lock": {...} | None}}. Only the Kernel writes it."""
 
     def __init__(self, kernel_dir: Path, where: Path | None = None) -> None:
-        where = where or kernel_dir / "state"  # 项目自己的队列另放一处（ADR-0027）
+        where = where or kernel_dir / "state"  # a project's own queue is kept apart (ADR-0027)
         self.file = where / "items.json"
-        self.lock_file = where / "items.lock"  # 几次尝试同时进行时，各自的总控都可能改它
+        self.lock_file = where / "items.lock"  # with several Runs at once, each one's supervisor may change it
 
     def load(self) -> dict:
         return json.loads(self.file.read_text()) if self.file.exists() else {}
@@ -348,7 +358,8 @@ class Items:
             return self._lock(n, title, body, reason, project)
 
     def _lock(self, n: int, title: str, body: str, reason: str, project=KEEP) -> int:
-        """project：批准时给（项目名，或 None 表示 SIA 自改）；不给（KEEP）就沿用上一次锁定记下的（改正文重新锁定不改归属）。"""
+        """project: given at approval (a project name, or None for a SIA self-change); not given (KEEP), the one
+        recorded at the last lock stays (relocking a changed body does not change whose it is)."""
         data = self.load()
         item = data.setdefault(str(n), {"approved": False, "lock": None})
         before = item["lock"] or {}
@@ -358,7 +369,7 @@ class Items:
         history = (item["lock"] or {}).get("history", [])
         item["lock"] = {"version": version, "title": title, "body": body, "locked_at": now(),
                         "history": history + [{"version": version, "reason": reason, "at": now()}]}
-        if project is not KEEP:  # 属于哪个项目（ADR-0025）：null 是 SIA 自改；没有这个键的锁定一律当 SIA 自改
+        if project is not KEEP:  # which project it belongs to (ADR-0025): null is a SIA self-change; a lock without this key counts as one
             item["lock"]["project"] = project
         self._write(data)
         return version
@@ -370,7 +381,7 @@ class Items:
             self._write(data)
 
     def set_source(self, n: int, attempt_id: str) -> None:
-        """记下这个工作项是哪次 Run 提出的（#100）：那次 Run 结束前不派它。"""
+        """Record which Run proposed this Order (#100): it is not dispatched before that Run ends."""
         with filelock.hold(self.lock_file):
             data = self.load()
             data.setdefault(str(n), {"approved": False, "lock": None})["source"] = attempt_id
@@ -382,7 +393,8 @@ NOTE_SECTION_EN = "## Note from the approval"  # read from now on, written later
 
 
 def with_note(body: str, note: str, by: str = "决定方") -> str:
-    """把批准时的说明原样接在正文末尾一节里。说明为空、或这段已经在（重做时）就原样返回。"""
+    """Append the note from the approval, as written, in a section at the end of the body. With no note, or with the
+    section already there (on a redo), return the body as is."""
     note = (note or "").strip()
     if not note:
         return body
@@ -393,14 +405,14 @@ def with_note(body: str, note: str, by: str = "决定方") -> str:
 
 
 class ItemChanged(ConfigError):
-    """批准的人看到的那一份，和 GitHub 上此刻的不一样了：不锁定。"""
+    """The copy the approver saw is not what GitHub has now: no lock."""
 
 
 def wrong_queue(desk: Desk, issue: dict | None) -> str:
-    """SIA 仓库里指向一个有自己队列的项目的单：不再批准，说明该提到哪。"""
+    """An Order in SIA's repository that points at a project with its own queue: no longer approved; says where it belongs."""
     name = label_of_project((issue or {}).get("labels")) if desk.is_sia else None
     other = next((d for d in own_queues(desk.k) if d.name == name), None) if name else None
-    return f"它属于项目 {name}，这个项目的单现在提在 {other.repo}，请在那边建一张再批准" if other else ""
+    return f"It belongs to project {name}, whose Orders now go in {other.repo}. Open one there, then approve it" if other else ""
 
 
 def label_of_project(labels) -> str | None:
@@ -414,20 +426,20 @@ def project_problem(k, item: dict) -> str:
 
 
 def lock_problem(desk: Desk, n: int) -> str:
-    """动手方开工前的核对：返回不能开工的原因（大白话），没问题返回空串。"""
+    """The check before the implementer starts: returns why it cannot start (plain words), or an empty string if all is well."""
     gh = desk.gh
     item = desk.items.get(n)
     lock = item.get("lock")
     if not item.get("approved") or not lock:
-        return f"任务单 {desk.show(n)} 还没有经决定方批准并锁定，动手方不开工。"
+        return f"Order {desk.show(n)} is not approved and locked by the decision maker yet, so the implementer does not start."
     issue = gh.get_issue(n)
     if issue is None or issue["body"] != lock["body"] or issue["title"] != lock["title"]:
-        return (f"任务单 {desk.show(n)} 在锁定之后被改过，但没有附理由、也没有经决定方重新批准；"
-                "动手方不开工，这一项按失败收尾。")
+        return (f"Order {desk.show(n)} was changed after it was locked, with no reason given and no new approval from the decision "
+                "maker. The implementer does not start, and this Order ends as failed.")
     return ""
 
 
-# ====================================================================== 收尾时没做成的 GitHub 写操作：待补做清单（ADR-0021）
+# ====================================================================== GitHub writes left undone at the end: the to-do list (ADR-0021)
 
 
 def todo_list(desk: Desk) -> list[dict]:
@@ -439,7 +451,7 @@ def todo_list(desk: Desk) -> list[dict]:
 
 
 def put(desk: Desk, attempt: str | None, op: str, n: int, **what) -> None:
-    """往一张单上留言（body）或打标签（label）；项目仓库这会儿不许写，就记进待补做清单。"""
+    """Comment on an Order (body) or label it (label); if the project repository may not be written now, put it on the to-do list."""
     try:
         desk.gh.comment(n, what["body"]) if op == "comment" else desk.gh.add_label(n, what["label"])
     except NotPrivate as e:
@@ -462,7 +474,7 @@ def todo_add(desk: Desk, entry: dict, error: Exception) -> None:
 
 
 def catch_up(desk: Desk) -> int:
-    """把待补做清单里的 GitHub 写操作再做一遍，做成的拿掉。返回还剩几件。派活进程每一轮调用。"""
+    """Do the GitHub writes on the to-do list again and drop the ones that work. Returns how many are left. The dispatcher calls it every round."""
     if not todo_list(desk):
         return 0
     with filelock.rewriting(desk.todo_file, lambda: todo_list(desk)) as todo:
@@ -473,7 +485,7 @@ def catch_up(desk: Desk) -> int:
                 gh = desk.gh
                 issue = gh.get_issue(n)
                 if t["op"] == "close" and issue and issue["state"] != "closed":
-                    body = f"SIA 完成了这一项（{t.get('attempt')}），补关。"
+                    body = f"SIA finished this Order ({t.get('attempt')}); closing it now."
                     try:
                         gh.close(n, body)
                     except CommentLost as e:  # closed now: only the comment is left to leave
@@ -498,6 +510,6 @@ def todo_text(desk: Desk) -> str:
     left = todo_list(desk)
     if not left:
         return ""
-    plain = {"close": "关单", "comment": "留言"}
-    what = "、".join(f"{desk.show(desk.number(t))} {plain.get(t['op']) or '加标签 ' + t.get('label', '')}" for t in left)
-    return f"{'' if desk.is_sia else desk.repo + '：'}GitHub 上还有 {len(left)} 件收尾没补成（{what}），SIA 会自己接着补。"
+    plain = {"close": "close", "comment": "comment"}
+    what = ", ".join(f"{desk.show(desk.number(t))} {plain.get(t['op']) or 'label ' + t.get('label', '')}" for t in left)
+    return f"{'' if desk.is_sia else desk.repo + ': '}Wrap-up writes not yet done on GitHub: {len(left)} ({what}). SIA keeps trying by itself."

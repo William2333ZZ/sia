@@ -1,32 +1,33 @@
-"""总控（受保护的内核）：带着资源上限、叫停开关和单次超时跑完一次尝试。
+"""The supervisor (protected Kernel): runs one Run to its end under the resource limits, the stop switch and the single-call timeout.
 
-一次尝试的循环：
-1. 问编排方案（SIA 可改部分，在沙箱里单独运行）"下一步让谁做什么"；
-2. 内核算出剩余额度 = min(本次尝试剩余, 累计剩余)，作为单次预算交给智能体适配；
-3. 在沙箱里启动智能体，边等边看：叫停开关、时长上限、单次超时，任一触发就结束它的
-   整个进程组；
-4. 读出花费，记账，写交付记录；超支、报错、超时、叫停都在这里收尾。
+A Run's loop:
+1. ask the Workflow (SIA's own part, run apart in the sandbox) "who does what next";
+2. the Kernel works out the amount left = min(left in this Run, left in total) and gives it to the agent adapter as
+   the single-call budget;
+3. start the agent in the sandbox and watch while waiting: the stop switch, the time limit, the single-call timeout;
+   when any one trips, end its whole process group;
+4. read the cost, book it, write the delivery record; overspending, errors, timeouts and stops are all wrapped up here.
 
-内核与 SIA 可改部分之间的边界就是第 1 步的这道进程边界：编排方案只能经标准输入/输出
-收发一段 JSON，拿不到内核的任何对象，也写不到内核存储。
-协议（任务单 #14 扩充，详见 kernel/workflow_host.py）：
-  输入  {"mode": "work", "request": 改进需求, "item": 工作项, "history": [{"role", "ok", "output", ...}, ...]}
-  输出  {"next": {"role": "implementer"|"reviewer", "prompt": "...", "step": "..."}}
-     或 {"kernel": {"op": ..., ...}}（内核操作：审查副本、提交批准、GitHub 通道）
-     或 {"done": {"ok": true|false, "summary": "..."}}
-提问通道在 kernel/workflow_host.py，锁定核对在 kernel/desks.py，审查副本在 kernel/review_copy.py，
-持续运行（`sia serve`）在 kernel/dispatch.py（一次一个）和 kernel/parallel.py（同时几个）。
+The boundary between the Kernel and SIA's own part is the process boundary of step 1: the Workflow can only send and
+receive a piece of JSON on standard input/output; it gets no Kernel object and cannot write the Kernel store.
+Protocol (extended by locked Order #14, see kernel/workflow_host.py):
+  input   {"mode": "work", "request": the improvement asked for, "item": the Order, "history": [{"role", "ok", "output", ...}, ...]}
+  output  {"next": {"role": "implementer"|"reviewer", "prompt": "...", "step": "..."}}
+     or   {"kernel": {"op": ..., ...}} (a Kernel operation: review copy, ask for approval, GitHub channel)
+     or   {"done": {"ok": true|false, "summary": "..."}}
+The question channel is in kernel/workflow_host.py, the lock check in kernel/desks.py, the review copy in
+kernel/review_copy.py, and serving (`sia serve`) in kernel/dispatch.py (one at a time) and kernel/parallel.py (several at once).
 
-主目录布局（<home>）：
-  kernel/config.json         用户本人填写的内核配置（含三项资源上限）
-  kernel/records/            交付记录（只有内核写）
-  kernel/state/attempts/     每次尝试的状态
-  kernel/state/stop          叫停开关
-  kernel/runs/<尝试>/         过程记录：这次尝试里每次运行（智能体和编排方案）的完整原始输出，
-                             按先后编号（stream-json，含工具调用；Claude Code 输出思考时也在内），长期保留
-  kernel/channel/            与决定方的往来（kernel/decision.py）
-  work/<尝试>/impl|review     现场：本次尝试的实现区与把关区
-  run/<尝试>/<序号>-<角色>    每次启动时内核新建的实例状态目录
+Home layout (<home>):
+  kernel/config.json         the Kernel config the user fills in (with the three resource limits)
+  kernel/records/            the delivery record (only the Kernel writes it)
+  kernel/state/attempts/     each Run's state
+  kernel/state/stop          the stop switch
+  kernel/runs/<Run>/         process log: the full raw output of every run in this Run (agents and the Workflow),
+                             numbered in order (stream-json with tool calls; Claude Code's thinking too when it prints it), kept for good
+  kernel/channel/            exchanges with the decision maker (kernel/decision.py)
+  work/<Run>/impl|review     workspace: this Run's work copy and review copy
+  run/<Run>/<seq>-<role>     the instance state folder the Kernel makes at each start
 """
 
 from __future__ import annotations
@@ -45,9 +46,10 @@ from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
 
-STOP_ACK_SECONDS = 8  # 叫停命令等总控确认的时间；加上结束进程的宽限，总共不超过 10 秒
+STOP_ACK_SECONDS = 8  # how long the stop command waits for the supervisor to confirm; with the grace to end processes, 10 seconds at most
 
-# 派活进程收到 SIGTERM 时写进叫停开关的内容（别的叫停写 Run 编号或 "all"）：这样停下的 Run 记成 stop_kind "service"（ADR-0033）。
+# What the dispatcher writes into the stop switch on SIGTERM (other stops write Run ids or "all"): a Run stopped this
+# way is recorded with stop_kind "service" (ADR-0033).
 SERVICE_STOP = "SIGTERM"
 
 
@@ -62,8 +64,9 @@ class Kernel:
         self.record = Record(self.kernel_dir)
         self.runs = runs.RunStore(self, landing.interrupted)
         self.signalled = False
-        # 并行时每次尝试由一个单独的总控进程推进（kernel/parallel.py，ADR-0016）。这样的进程不清叫停开关：
-        # 叫停一次要停下全部，开关由派活的进程在所有尝试都停下之后再清。
+        # In parallel each Run is driven by its own supervisor process (kernel/parallel.py, ADR-0016). Such a process
+        # does not clear the stop switch: one stop must stop everything, and the dispatcher clears the switch after every
+        # Run has stopped.
         self.worker = False
 
     def clear_stop(self) -> None:
@@ -76,16 +79,17 @@ class Kernel:
             self.clear(a, Path(a["workspace"]))
 
     def clear(self, a: dict, attempt_dir: Path) -> None:
-        """结束这个现场的实例留下的进程（另起了会话、进程组管不到的）。清不掉的，这次 Run 就不能成：现场还有谁在写说不准。"""
+        """End the processes this workspace's instance left (that started their own session, out of reach of the
+        process group). If some cannot be ended, this Run cannot succeed: no one can say who still writes in the workspace."""
         killed, left = survivors.clear(attempt_dir)
         if killed:
             self.record.event("survivors_killed", a["id"], killed=killed, left=left)
         if left:
-            a["survivors_left"] = f"有 {left} 个智能体留下的进程结束不掉，它们还可能在改实现区，这次 Run 按失败收尾。"
+            a["survivors_left"] = f"{left} processes left by an agent cannot be ended and may still change the work copy, so this Run ends as failed."
 
     @property
     def keychain(self) -> bool:
-        """实例要不要读钥匙串：内核存着 Claude Code 的专用长期登录时不要（#22）。Linux 上没有钥匙串。"""
+        """Whether instances read the keychain: not when the Kernel keeps Claude Code's own long-lived login (#22). Linux has no keychain."""
         return launcher.reads_keychain(self.kernel_dir)
 
     @property
@@ -95,7 +99,7 @@ class Kernel:
 
     @property
     def sandbox_read(self) -> tuple[Path, ...]:
-        """内核配置 sandbox_read：Linux 的实例另外读得到的目录（launcher.checked_read）。macOS 上不用。"""
+        """Kernel config sandbox_read: folders instances on Linux can also read (launcher.checked_read). Not used on macOS."""
         if launcher.SYSTEM != "linux":
             return ()
         return launcher.checked_read(self.config.raw().get("sandbox_read"), self.home)
@@ -105,10 +109,10 @@ class Kernel:
         (launcher.SECRETS), they come from here and only they are readable and writable (ADR-0017)."""
         return Path(os.path.realpath(self.home / f"{program}-login"))
 
-    # ---------------------------------------------------------------- 两种智能体程序（#95）
+    # ---------------------------------------------------------------- two agent programs (#95)
 
     def programs(self, a: dict, team) -> None:
-        """新尝试第一次调用智能体前，定下它的工位和每个角色用的程序。"""
+        """Before a new Run's first agent call, fix its slot and the program for each role."""
         if "programs" in a:
             return
         busy = {o["slot"] for o in self.runs.all() if o["id"] != a["id"] and runs.is_running(o)
@@ -117,10 +121,10 @@ class Kernel:
         self.runs.save(a)
         self.record.event("programs_assigned", a["id"], slot=a["slot"], programs=a["programs"], notes=notes)
 
-    # ------------------------------------------------------------ 命令
+    # ------------------------------------------------------------ commands
 
-    def lock(self, busy: str = "SIA 没有开始：已经有一次尝试在进行。") -> None:
-        """同一时刻只能有一个命令改 SIA 的状态（跑尝试、批准、回答）；锁随进程退出自动释放。"""
+    def lock(self, busy: str = "SIA did not start: a Run is already in progress.") -> None:
+        """Only one command at a time may change SIA's state (run a Run, approve, answer); the lock is released when the process exits."""
         self.kernel_dir.mkdir(parents=True, exist_ok=True)
         self.lock_file = open(self.kernel_dir / "supervisor.lock", "w")
         try:
@@ -139,18 +143,20 @@ class Kernel:
         return landing.drive(self, landing.start(self, request, cfg), cfg, adapter)
 
     def serve(self, until_idle: bool = False) -> tuple[int, str]:
-        """持续运行：按依赖关系一项接一项做决定方批准的工作，没有可做的就停下报告（任务单 #14）。"""
+        """Serve: do the work the decision maker approved, one Order after another by dependency; with nothing left
+        to do, stop and report (locked Order #14)."""
         try:
             parallel = self.config.checked().parallel_attempts
         except limits.ConfigError:
-            parallel = 1  # 配置有问题时照旧走下面，由它用大白话拒绝
+            parallel = 1  # a config with problems goes the way below, which refuses it in plain words
         if parallel > 1:
             return pool.serve(self, until_idle)
         return dispatch.serve(self)
 
     def approve(self, numbers: list) -> tuple[int, str]:
-        """决定方批准并锁定工作项。SIA 运行期间也可以批准（任务单 #39）：锁定记录的读改写自带文件锁，
-        不会和正在运行的 serve 互相覆盖；serve 下一次取工作项时就能拿到，空出来的工位随即补上。"""
+        """The decision maker approves and locks Orders. This works while SIA runs too (locked Order #39): the lock
+        records are read and rewritten under their own file lock, so they do not overwrite a running serve; serve gets
+        them the next time it takes an Order, and a free slot takes it at once."""
         try:
             ok, text = order_ops.approve(self, numbers)
         except (limits.ConfigError, runs.Refused) as e:
@@ -158,194 +164,200 @@ class Kernel:
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def inbox(self) -> tuple[int, str]:
-        """决定方的待办：所有等着回答或批准的事项。"""
+        """The decision maker's inbox: every item waiting for an answer or approval."""
         try:
             text = workflow_host.decision_maker(self).inbox_text()
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
-        held = keeper.inbox_text(self)  # 看护 Agent 上交、还没看的事（ADR-0026）
+        held = keeper.inbox_text(self)  # what the keeper handed up and no one has looked at yet (ADR-0026)
         return runs.EXIT_OK, text + ("\n\n" + held if held else "")
 
     def triage(self) -> tuple[int, str]:
-        """决定方的 `sia triage`：分诊 Agent 和你的累计一致率、分歧清单（ADR-0022）。"""
+        """The decision maker's `sia triage`: the triage agent's running agreement rate with you, and the list of differences (ADR-0022)."""
         try:
             dm = workflow_host.decision_maker(self)
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
         if not hasattr(dm, "stats_text"):
-            return runs.EXIT_OK, ("分诊 Agent 现在没开（内核配置 decision_maker.triage 是 \"off\"）。"
-                             "开 \"shadow\" 让它只给建议，开 \"on\" 让它的决定直接生效。")
+            return runs.EXIT_OK, ("The triage agent is off now (decision_maker.triage is \"off\" in the Kernel config). "
+                             "Set \"shadow\" for advice only, or \"on\" for its decisions to take effect directly.")
         return runs.EXIT_OK, dm.stats_text()
 
     def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str) -> tuple[int, str]:
-        """决定方的 `sia project add <名字> <所有者/仓库> --check "<命令>"` / `sia project list`（ADR-0025）。"""
+        """The decision maker's `sia project add <name> <owner/repo> --check "<command>"` / `sia project list` (ADR-0025)."""
         if action == "list":
             return runs.EXIT_OK, projects.list_text(self)
         if action == "queue":
             if not name or repo not in ("own", desks.SIA):
-                return runs.EXIT_REFUSED, "没有改：要写 `sia project queue <名字> own`（单提在项目自己的仓库）或 `… sia`（提在 SIA 的仓库）。"
+                return runs.EXIT_REFUSED, ("Not changed: write `sia project queue <name> own` (Orders in the project's own "
+                                           "repository) or `... sia` (in SIA's repository).")
             ok, text = projects.set_queue(self, name, repo)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if action == "goal":
             if not (name and (repo or "").strip()):
-                return runs.EXIT_REFUSED, "没有改：要写 `sia project goal <名字> \"这个项目要做成什么样\"`。"
+                return runs.EXIT_REFUSED, "Not changed: write `sia project goal <name> \"what this project should become\"`."
             ok, text = projects.set_goal(self, name, repo)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if action == "line":
             if not name:
-                return runs.EXIT_REFUSED, "没有改：要写 `sia project line <名字> <Line>`（不写 Line 就回到主目录默认的）。"
+                return runs.EXIT_REFUSED, "Not changed: write `sia project line <name> <Line>` (without a Line it goes back to the home's default)."
             ok, text = projects.set_line(self, name, repo)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if not (name and repo and check.strip()):
-            return runs.EXIT_REFUSED, "没有登记：要写 `sia project add <名字> <所有者/仓库> --check \"<命令>\"`。"
+            return runs.EXIT_REFUSED, "Not registered: write `sia project add <name> <owner/repo> --check \"<command>\"`."
         ok, text = projects.add(self, name, repo, check, branch or "main")
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def onboard(self, target: str | None, **how) -> tuple[int, str]:
-        """决定方的 `sia project onboard <所有者/仓库 或 目录>`：一条命令把一个项目接上 SIA（kernel/onboard.py）。"""
+        """The decision maker's `sia project onboard <owner/repo or folder>`: one command connects a project to SIA (kernel/onboard.py)."""
         return onboard.command(self, target, **how)
 
     def line(self, action: str, name: str | None) -> tuple[int, str]:
-        """决定方的 `sia line install <目录> / list / back <名字>`（ADR-0030）。"""
+        """The decision maker's `sia line install <folder> / list / back <name>` (ADR-0030)."""
         if action == "list":
             return runs.EXIT_OK, projects.lines_text(self)
         if not name:
-            return runs.EXIT_REFUSED, "没有改：要写 `sia line install <目录>` 或 `sia line back <名字>`。"
+            return runs.EXIT_REFUSED, "Not changed: write `sia line install <folder>` or `sia line back <name>`."
         ok, text = line_packages.install_line(self, name) if action == "install" else line_packages.line_back(self, name)
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def order(self, action: str, project: str | None, title: str, body_file: str | None) -> tuple[int, str]:
-        """决定方的 `sia order add / list`：本地队列（github.kind 是 local）开单、看单。开出来的没有批准（ADR-0030）。"""
+        """The decision maker's `sia order add / list`: open and list Orders in the local queue (github.kind is
+        local). Opened Orders are not approved (ADR-0030)."""
         raw = self.config.raw()
         if (raw.get("github") or {}).get("kind") != "local":
-            return runs.EXIT_REFUSED, "这个 SIA 的单在 GitHub 上，请去那里开、去那里看；`sia order` 只给本地队列用。"
+            return runs.EXIT_REFUSED, "This SIA's Orders are on GitHub: open and read them there. `sia order` is only for the local queue."
         try:
             if action == "list":
-                lines = [f"{d.show(i['number'])}　{'开着' if i['state'] == 'open' else '关了'}　"
-                         f"{'已批准　' if (d.items.load().get(str(i['number'])) or {}).get('approved') else ''}{i['title']}"
+                lines = [f"{d.show(i['number'])}  {'open' if i['state'] == 'open' else 'closed'}  "
+                         f"{'approved  ' if (d.items.load().get(str(i['number'])) or {}).get('approved') else ''}{i['title']}"
                          for d in desks.every(self) for i in d.gh.list_issues()]
-                return runs.EXIT_OK, "\n".join(lines) or "还没有单。"
+                return runs.EXIT_OK, "\n".join(lines) or "No Orders yet."
             p = projects.registered(self).get(project) if project else None
             if project and p is None:
-                raise runs.Refused(f"没有开单：项目 {project} 没有登记（先 `sia project add`）。")
+                raise runs.Refused(f"No Order opened: project {project} is not registered (first `sia project add`).")
             if not (title or "").strip() or not body_file:
-                raise runs.Refused("没有开单：要写 `sia order add --title \"标题\" --body-file 文件`。")
+                raise runs.Refused("No Order opened: write `sia order add --title \"title\" --body-file file`.")
             try:
                 body = Path(body_file).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as e:
-                raise runs.Refused(f"没有开单：正文文件读不了（{e}）。") from None
+                raise runs.Refused(f"No Order opened: the body file cannot be read ({e}).") from None
             desk = desks.named(self, project) if p and p.own_queue else desks.sia(self)
             labels = (f"{projects.LABEL_PREFIX}{project}",) if p and not p.own_queue else ()
             n = desk.gh.create_issue(title.strip(), body, labels=labels)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
         self.record.event("order_opened", None, **desk.ref(n))
-        return runs.EXIT_OK, f"开好了：{desk.show(n)}。还没有批准，批准写 `sia approve {desk.show(n).lstrip('#')}`。"
+        return runs.EXIT_OK, f"Opened: {desk.show(n)}. It is not approved yet; to approve it, write `sia approve {desk.show(n).lstrip('#')}`."
 
     def triage_note(self, number: int, agree: bool, text: str) -> tuple[int, str]:
-        """决定方的 `sia triage-note <编号> agree|disagree "原因"`：更正某一件的对照结果，统计以更正为准。"""
+        """The decision maker's `sia triage-note <number> agree|disagree "reason"`: correct one item's comparison; the statistics follow the correction."""
         text = (text or "").strip()
         try:
             dm = workflow_host.decision_maker(self)
             if not hasattr(dm, "correct"):
-                raise runs.Refused("分诊 Agent 现在没开，没有对照结果可更正。")
+                raise runs.Refused("The triage agent is off now, so there is no comparison to correct.")
             if not text:
-                raise runs.Refused("没有更正：请写上原因。")
+                raise runs.Refused("Not corrected: write a reason.")
             dm.correct(number, agree, text)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
         self.record.event("triage_corrected", None, number=number, agree=agree, note=text)
-        return runs.EXIT_OK, f"已把分诊第 {number} 件改记为{'一致' if agree else '不一致'}（`sia triage` 里标着更正过）。"
+        return runs.EXIT_OK, f"Triage item {number} is now recorded as {'agreeing' if agree else 'disagreeing'} (marked as corrected in `sia triage`)."
 
     def overrule(self, number: int | str, text: str) -> tuple[int, str]:
-        """决定方的 `sia overrule <编号> "原因"`：改判分诊 Agent 直接定了的一件（ADR-0022）。
-        编号是分诊记录的；项目自己队列的单也可以写 console#3，指它最近直接定了、还没改判的那一件。
-        它批准的：撤下批准、去掉 ready-for-agent；它不批的：批准并锁定。都在单上留言。"""
+        """The decision maker's `sia overrule <number> "reason"`: overrule one item the triage agent decided directly (ADR-0022).
+        The number is the triage record's; for a project's own queue you can also write console#3, meaning its latest
+        item decided directly and not yet overruled. If it approved: withdraw the approval and remove ready-for-agent;
+        if it did not: approve and lock. Both leave a comment on the Order."""
         text = (text or "").strip()
         try:
             dm = workflow_host.decision_maker(self)
             if not hasattr(dm, "record_for"):
-                raise runs.Refused("分诊 Agent 现在没开，没有可以改判的。")
+                raise runs.Refused("The triage agent is off now, so there is nothing to overrule.")
             if not text:
-                raise runs.Refused("没有改判：请写上原因（会写成工作项上的评论）。")
+                raise runs.Refused("Not overruled: write a reason (it becomes a comment on the Order).")
             if isinstance(number, str):
                 mine = [r for r in dm.records() if r.get("ref") == number
                         and (r.get("final") or {}).get("by") == "triage" and not r.get("overruled")]
                 if not mine:
-                    raise runs.Refused(f"{number} 没有分诊 Agent 直接定了、还没改判的决定（`sia inbox` 末尾有一览）。")
+                    raise runs.Refused(f"{number} has no decision the triage agent made directly and that is not "
+                                       "overruled yet (see the list at the end of `sia inbox`).")
                 number = mine[-1]["number"]
             rec = next((r for r in dm.records() if r["number"] == number), None)
             if rec is None or (rec.get("final") or {}).get("by") != "triage":
-                raise runs.Refused(f"没有分诊 Agent 直接定了的第 {number} 件（`sia inbox` 末尾有一览）。")
+                raise runs.Refused(f"There is no item {number} the triage agent decided directly (see the list at the end of `sia inbox`).")
             if rec.get("overruled"):
-                raise runs.Refused(f"第 {number} 件已经改判过了。")
+                raise runs.Refused(f"Item {number} has already been overruled.")
             if rec["kind"] != "approval" or not triage.issue_text(rec):
-                raise runs.Refused(f"第 {number} 件是对提问的回答，已经交给实例用了，改判不了；"
-                              "要改方向请在那张工作项上另提要求。")
-            # 项目的单：认分诊定它的那时候的仓库（和 desks.of_run 一样），登记之后改指到别处也不会动错单。
+                raise runs.Refused(f"Item {number} is an answer to a question and was already given to the instance, so it "
+                              "cannot be overruled. To change direction, add a request on that Order.")
+            # A project's Order: take the repository from when triage decided it (as desks.of_run does), so a
+            # registration changed to point elsewhere cannot touch the wrong Order.
             desk = desks.Desk(self, name=rec["project"], repo=rec["repo"]) if rec.get("ref") else desks.sia(self)
             n, gh = desk.number(rec), desk.gh
             issue = gh.get_issue(n)
             if rec["final"]["decision"] == "approve":
                 desk.items.set_approved(n, False)
-                done = f"{desk.show(n)} 的批准已撤下。"
+                done = f"The approval of {desk.show(n)} is withdrawn."
                 try:
                     gh.remove_label(n, order_ops.READY)
-                    gh.comment(n, f"决定方改判：撤下分诊 Agent 的批准。原因：{text}")
-                except desks.NotPrivate as e:  # 项目仓库这会儿不许写：批准已经撤了，不会派
-                    done += f"标签和留言没写上：{e}"
+                    gh.comment(n, f"The decision maker overruled: the triage agent's approval is withdrawn. Reason: {text}")
+                except desks.NotPrivate as e:  # the project repository may not be written now: the approval is withdrawn, so it is not dispatched
+                    done += f" The label and comment were not written: {e}"
             else:
                 if not desk.is_sia and desks.named(self, desk.name).repo.lower() != desk.repo.lower():
-                    raise runs.Refused(f"{desk.show(n)} 在 {desk.repo}，项目 {desk.name} 现在的队列不在那里，没有改判。")
+                    raise runs.Refused(f"{desk.show(n)} is in {desk.repo}, but project {desk.name}'s queue is not there now. Not overruled.")
                 if issue is None or issue["state"] != "open":
                     again = n if desk.is_sia else desk.show(n)
-                    raise runs.Refused(f"{desk.show(n)} 已经关掉了：请先在 GitHub 上重开它，再用 `sia approve {again}` 批准。")
-                order_ops.approve_and_lock(desk, n, "决定方改判分诊 Agent 的不批", rec["attempt"], note=text)
-                gh.comment(n, f"决定方改判：批准（分诊 Agent 原来不批）。原因：{text}")
-                done = f"{desk.show(n)} 已批准并锁定。"
+                    raise runs.Refused(f"{desk.show(n)} is closed: reopen it on GitHub first, then approve it with `sia approve {again}`.")
+                order_ops.approve_and_lock(desk, n, "the decision maker overruled the triage agent's rejection", rec["attempt"], note=text)
+                gh.comment(n, f"The decision maker overruled: approved (the triage agent had not approved it). Reason: {text}")
+                done = f"{desk.show(n)} is approved and locked."
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
         dm.update(number, overruled={"note": text, "at": records_now()})
         self.record.event("triage_overruled", rec["attempt"], number=number, **desk.ref(n), note=text)
-        return runs.EXIT_OK, f"已改判第 {number} 件：{done}"
+        return runs.EXIT_OK, f"Overruled item {number}: {done}"
 
     def reply(self, number: int, kind: str, text: str) -> tuple[int, str]:
-        """决定方回答一个问题（kind="answer"），或批准 / 不批准一个请求（"accept" / "reject"）。"""
+        """The decision maker answers a question (kind="answer"), or approves / rejects a request ("accept" / "reject")."""
         try:
             if self.config.checked().parallel_attempts == 1:
-                # 并行时不拿运行锁：别的尝试照常在跑，答复只改决定方的待办（自带互斥）。
-                self.lock(busy="没有记下：SIA 正在运行。请等它停下再回答。")
+                # In parallel the run lock is not taken: other Runs go on, and the answer only changes the decision maker's inbox (which has its own lock).
+                self.lock(busy="Not recorded: SIA is running. Wait for it to stop, then answer.")
             dm = workflow_host.decision_maker(self)
             reply = dm.reply(number, kind, text)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
         waiting = [a for a in self.runs.all() if runs.is_waiting(a)]
-        if len(waiting) > 1:  # 并行时：说的是这一项来自的那一次尝试
+        if len(waiting) > 1:  # in parallel: about the Run this item came from
             mine = [a for a in waiting if not dm.open_items(a["id"])]
             for a in mine:
-                reply += (f"\n第 {a['number']} 次尝试要等的事都答完了。`sia serve` 正在运行的话它会自动接着做；"
-                          f"否则用 `sia resume {a['number']}`。")
+                reply += (f"\nEverything Run {a['number']} waited for is answered. If `sia serve` is running, it carries it on by itself; "
+                          f"otherwise use `sia resume {a['number']}`.")
             return runs.EXIT_OK, reply
         left = dm.open_items(waiting[0]["id"]) if waiting else []
         if waiting and not left:
-            reply += f"\n第 {waiting[0]['number']} 次尝试要等的事都答完了。用 `sia resume` 让它接着做。"
+            reply += f"\nEverything Run {waiting[0]['number']} waited for is answered. Use `sia resume` to carry it on."
         elif left:
-            reply += f"\n第 {waiting[0]['number']} 次尝试还在等 {len(left)} 项（`sia inbox` 查看）。"
+            reply += f"\nRun {waiting[0]['number']} still waits for {len(left)} items (see `sia inbox`)."
         return runs.EXIT_OK, reply
 
     def preflight(self, cfg: limits.KernelConfig) -> None:
         self.runs.recover()
         for a in self.runs.all():
             if cfg.parallel_attempts > 1:
-                # 并行时别的尝试不挡新的（ADR-0016）：等决定方的、停在半路的各占着自己的工作项；
-                # 还在跑的（上一个派活进程意外退出留下的）由新的派活进程接管（#39）。
+                # In parallel other Runs do not block a new one (ADR-0016): those waiting for the decision maker or stopped
+                # part-way each hold their own Order; those still running (left by a dispatcher that exited by accident) are
+                # taken over by the new dispatcher (#39).
                 continue
             if runs.is_running(a):
-                raise runs.Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试还在进行。")
+                raise runs.Refused(f"SIA did not start a new Run: Run {a['number']} is still in progress.")
             if runs.is_pending(a):
-                raise runs.Refused(f"SIA 没有开始新的尝试：第 {a['number']} 次尝试停在半路，"
-                              "请先用 `sia resume` 续做，或用 `sia abandon` 放弃。")
-        ok, why, _ = login_check.gate(self, self.config.startable(self)[1])  # 开工前的登录自检（#22）
+                raise runs.Refused(f"SIA did not start a new Run: Run {a['number']} is stopped part-way. "
+                              "Resume it with `sia resume` first, or abandon it with `sia abandon`.")
+        ok, why, _ = login_check.gate(self, self.config.startable(self)[1])  # the login check before work starts (#22)
         if not ok:
             raise runs.Refused(why)
 
@@ -355,7 +367,7 @@ class Kernel:
             try:
                 self.lock()
             except runs.Refused:
-                if cfg.parallel_attempts > 1:  # SIA 正在运行（常驻 serve）：交给它的派活进程续做
+                if cfg.parallel_attempts > 1:  # SIA is running (a resident serve): hand it to its dispatcher to resume
                     return pool.request_resume(self, number)
                 raise
             self.runs.recover()
@@ -366,14 +378,14 @@ class Kernel:
             def asked(run_id: str) -> list[dict]:  # the decision maker is read only for a waiting Run
                 return workflow_host.decision_maker(self).open_items(run_id)
             if not runs.ready_to_resume(a, asked):
-                raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(asked(a['id']))} 项，"
-                                   "请先用 `sia inbox` 查看并回答，再续做。")
+                raise runs.Refused(f"Run {a['number']} still waits for the decision maker to answer {len(asked(a['id']))} items. "
+                                   "Read and answer them with `sia inbox` first, then resume.")
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
-        self.record.event("resume_requested", a["id"], by="decision_maker")  # 决定方敲的 `sia resume`
+        self.record.event("resume_requested", a["id"], by="decision_maker")  # a `sia resume` the decision maker typed
         self.runs.resumed(a)
         code, text = landing.drive(self, a, cfg, adapter)
-        return code, text + dispatch.settle(self, a, text)  # serve 开始的工作项：做完了就像 serve 一样关掉或标失败
+        return code, text + dispatch.settle(self, a, text)  # an Order serve started: once done, close it or mark it failed as serve does
 
     def abandon(self, number: int | None = None) -> tuple[int, str]:
         self.runs.recover()
@@ -383,18 +395,19 @@ class Kernel:
             return runs.EXIT_REFUSED, str(e)
         self.record.event("abandon_requested", a["id"])
         was_waiting = runs.is_waiting(a)
-        # 先记成放弃，再撤待办：并行时派活的进程看到"待办都答完了"会把它接着做（ADR-0016）。
-        publish.closed(self, a, "决定方放弃了这次尝试（`sia abandon`）。")
-        self.runs.end_segment(a, runs.Finished.abandoned("决定方选择放弃这次尝试；现场原样保留，没有删除。"))
+        # Record it as abandoned first, then withdraw the inbox items: in parallel the dispatcher would carry it on on
+        # seeing "all inbox items answered" (ADR-0016).
+        publish.closed(self, a, "The decision maker abandoned this Run (`sia abandon`).")
+        self.runs.end_segment(a, runs.Finished.abandoned("The decision maker chose to abandon this Run. The workspace is kept as it is, nothing deleted."))
         if was_waiting:
             try:
                 workflow_host.decision_maker(self).withdraw(a["id"])
             except limits.ConfigError:
-                pass  # 决定方通道配置坏了也照样放弃；没有通道就没有待办
+                pass  # abandon even with a broken decision-maker channel; no channel means no inbox items
         return runs.EXIT_OK, attempt_text(a)
 
     def stop(self) -> tuple[int, str]:
-        """叫停正在进行的全部尝试（并行时不止一次，ADR-0016）。"""
+        """Stop every Run in progress (in parallel there can be more than one, ADR-0016)."""
         self.runs.recover()
         running = [a for a in self.runs.all() if runs.is_running(a)]
         if not running:
@@ -409,24 +422,25 @@ class Kernel:
             if all(not runs.is_running(a) for a in running):
                 return runs.EXIT_OK, "\n\n".join(attempt_text(a) for a in running)
             time.sleep(sandbox_run.POLL_SECONDS)
-        # 总控没有按时回应：内核直接结束智能体进程组，并按叫停收尾。
+        # The supervisor did not answer in time: the Kernel ends the agent process groups itself and wraps up as stopped.
         for a in running:
             if not runs.is_running(a):
                 continue
             self.kill_run(a)
             if runs.pid_alive(a.get("supervisor_pid")) and a.get("supervisor_pid") != a.get("starter_pid"):
-                # starter_pid：派活的进程刚建好这次尝试、总控还没接手；它拿着运行锁，不能杀。
+                # starter_pid: the dispatcher has just made this Run and the supervisor has not taken over; it holds the run lock and must not be killed.
                 try:
-                    os.kill(a["supervisor_pid"], signal.SIGKILL)  # 总控不是进程组组长，只能按进程结束
+                    os.kill(a["supervisor_pid"], signal.SIGKILL)  # the supervisor is not a process group leader: end it by process
                 except ProcessLookupError:
                     pass
+            # A person's stop reason: written in Chinese while a Kernel older than ADR-0038 can be rolled back to (resuming.PERSON_STOP).
             self.runs.end_segment(a, runs.Paused.stopped("决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"))
         self.stop_switch.unlink(missing_ok=True)
         return runs.EXIT_OK, "\n\n".join(attempt_text(self.runs.get(a["id"])) for a in running)
 
     def _stop_idle_serve(self) -> tuple[int, str]:
-        """没有正在进行的尝试时，叫停的是常驻等新工作的派活进程（并行时，#39）。"""
-        nothing = "现在没有正在进行的尝试，不需要叫停。"
+        """With no Run in progress, the stop is for the dispatcher that waits resident for new work (in parallel, #39)."""
+        nothing = "No Run is in progress now; there is nothing to stop."
         try:
             parallel = self.config.checked().parallel_attempts
         except limits.ConfigError:
@@ -439,12 +453,12 @@ class Kernel:
         deadline = time.monotonic() + STOP_ACK_SECONDS
         while time.monotonic() < deadline:
             if not self.run_lock_held():
-                return runs.EXIT_OK, "SIA 已停下：等新工作的 `sia serve` 已经退出。"
+                return runs.EXIT_OK, "SIA has stopped: the `sia serve` waiting for new work has exited."
             time.sleep(sandbox_run.POLL_SECONDS)
-        return runs.EXIT_REFUSED, "已经叫停，但等新工作的 `sia serve` 没有按时退出；请在它的终端里按 Ctrl-C。"
+        return runs.EXIT_REFUSED, "Stop requested, but the `sia serve` waiting for new work did not exit in time. Press Ctrl-C in its terminal."
 
     def run_lock_held(self) -> bool:
-        """有别的进程拿着运行锁（例如正在等新工作的 serve）。只看不拿。"""
+        """Whether another process holds the run lock (say, a serve waiting for new work). Only looks; does not take it."""
         f = self.kernel_dir / "supervisor.lock"
         if not f.exists():
             return False
@@ -458,8 +472,8 @@ class Kernel:
 
     def status(self) -> tuple[int, str]:
         code, text = self._status()
-        why = self.config.why_unread()  # 派活进程读不进配置：写在最前面，不夹在别的状态中间（#802）
-        return code, (f"{self.config.UNREAD}。原因：{why}\n\n" if why else "") + text
+        why = self.config.why_unread()  # the dispatcher cannot read the config: said first, not in the middle of other status (#802)
+        return code, (f"{self.config.UNREAD}. Reason: {why}\n\n" if why else "") + text
 
     def _status(self) -> tuple[int, str]:
         self.runs.recover()
@@ -469,30 +483,31 @@ class Kernel:
                                       keeper.status_line(self)) if x)
         if not attempts:
             return runs.EXIT_OK, "\n\n".join(x for x in (
-                "还没有任何尝试。", queue, self._gates_text(), candidate_checks.remote_status(self)) if x).strip()
-        # 按尝试状态现场写出（不读 summary.md）：旧内核写的摘要里没有"旧算法，偏多"的说明（#35）。
+                "No Runs yet.", queue, self._gates_text(), candidate_checks.remote_status(self)) if x).strip()
+        # Written now from the Run states (not read from summary.md): a summary an older Kernel wrote lacks the "old way, too high" note (#35).
         text = summary_text(attempts)
-        plan = plan_usage.status_line(self.kernel_dir)  # 两家套餐现在各用了多少（#38，只给人看）
+        plan = plan_usage.status_line(self.kernel_dir)  # how much of each program's plan is used now (#38, only shown to a person)
         head = "\n".join(x for x in (queue, self._gates_text(), *(desks.todo_text(d) for d in desks.every(self)), plan,
                                      candidate_checks.remote_status(self),
                                      agents.token_status(self.kernel_dir, self.config.raw())) if x)
         if head:
-            text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # 放在开头的总数后面
+            text = text.replace("\n\n", "\n\n" + head + "\n\n", 1)  # after the totals at the top
         unpublished = publish.pending_text(self)
         return runs.EXIT_OK, (text + ("\n\n" + unpublished if unpublished else "")).rstrip()
 
     def _config_text(self) -> str:
-        """内核配置现在是坏的就说一句。"""
+        """Say so when the Kernel config is broken now."""
         try:
             config.check(self.config.file)
         except limits.ConfigError as e:
             why = limits.refusal_reason(e)
-            return (f"内核配置现在有错：{why}正在运行的 SIA 沿用改之前的配置；停下之后，改好才能再启动。"
-                    "换 Kernel 也在等它改好：改好之前，正在运行的 SIA 不会换成新的 Kernel。")
+            return (f"The Kernel config has an error now: {why} The running SIA keeps the config from before the change; once "
+                    "stopped, it can start again only after the fix. A Kernel switch waits for the fix too: until then, the "
+                    "running SIA is not switched to a new Kernel.")
         return ""
 
     def _gates_text(self) -> str:
-        """派活闸（ADR-0021）现在挡着谁，以及旧配置里已经不用的项。"""
+        """Whom the dispatch gates (ADR-0021) hold back now, and settings an old config has that are no longer used."""
         try:
             cfg = self.config.checked()
         except limits.ConfigError:
@@ -500,28 +515,30 @@ class Kernel:
         return "\n".join(x for x in (gates.status_lines(self, cfg, picking.gate(self)), *cfg.retired) if x)
 
     def unpause(self) -> tuple[int, str]:
-        """决定方的 `sia unpause`：连续没做成而暂停的程序恢复派活（从现在起重新数）。撞限的到时自动恢复，不用它。"""
+        """The decision maker's `sia unpause`: programs paused after failing in a row get work again (counting starts
+        over now). A plan limit hit reopens by itself at its time and does not need it."""
         try:
             cfg = self.config.checked()
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
         held = sorted(gates.failure_streak(self, cfg.pause_after_failures))
-        picking_held = picking.waiting_for_a_person(self)  # 选活停下等人也是一道闸（ADR-0024）
+        picking_held = picking.waiting_for_a_person(self)  # picking stopping to wait for a person is a gate too (ADR-0024)
         if not held and not picking_held:
-            return runs.EXIT_OK, "没有因为连续没做成而暂停的程序，不用恢复。"
+            return runs.EXIT_OK, "No program is paused for failing in a row; nothing to reopen."
         for program in held + ([picking.KIND] if picking_held else []):
             self.record.event("dispatch_unpaused", None, program=program)  # first: see gates.clear
         gates.clear(self, held + ([picking.KIND] if picking_held else []))
         said = []
         if held:
-            names = "、".join(supply.program(p).plain for p in held)
-            said.append(f"{names} 恢复派活了（连续没做成的次数从现在起重新数）。正在运行的 SIA 下一轮就会派。")
+            names = ", ".join(supply.program(p).plain for p in held)
+            said.append(f"Dispatch to {names} reopened (failures in a row are counted again from now). The running SIA dispatches at its next round.")
         if picking_held:
-            said.append("SIA 恢复自己选活了（之前的几轮不再算）。队列空、又有空工位时会再起选活 Run。")
+            said.append("SIA picks its own work again (the earlier rounds no longer count). When the queue is empty "
+                        "and a slot is free, it starts a picking Run again.")
         return runs.EXIT_OK, "\n".join(said)
 
     def _queue_text(self, attempts: list[dict]) -> str:
-        """并行时（#39）：几个工位在忙，已批准、还没有工位接走的工作项排着几项。并行数为 1 时不写。"""
+        """In parallel (#39): how many slots are busy, and how many approved Orders wait for a slot. Not written when the parallel count is 1."""
         try:
             cfg = self.config.checked()
         except limits.ConfigError:
@@ -530,7 +547,7 @@ class Kernel:
         if parallel <= 1:
             return ""
         busy = sum(1 for a in attempts if runs.is_running(a))
-        # 有尝试在做、停着或已经做成的，不算排队（做成的 issue 已关掉，但批准记录还在）。
+        # Orders with a Run at work, stopped or succeeded are not queued (a succeeded issue is closed, but its approval record stays).
         desk = desks.sia(self)
         taken = desks.on(desk, [a for a in attempts if runs.unfinished(a) or runs.is_succeeded(a)])
         items = desk.items.load()
@@ -541,29 +558,29 @@ class Kernel:
                 continue
             state, src = order_queue.source_state(self, int(n), item, filed)
             (held if state == "waiting" else queued).append((int(n), src))
-        line = f"工位：{busy} 个在忙，共 {parallel} 个。"
+        line = f"Slots: {busy} busy of {parallel}."
         try:
             line += seats.status_line(agents.from_config(cfg.agent), projects.registry(self.config.raw())[0])
         except limits.ConfigError:
             pass
         if queued:
-            line += f"排队等工位的已批准工作项 {len(queued)} 项：" + "、".join(f"#{n}" for n, _ in queued) + "。"
+            line += f" Approved Orders waiting for a slot: {len(queued)} (" + ", ".join(f"#{n}" for n, _ in queued) + ")."
         elif not held:
-            line += "队列里没有排着的工作项。"
-        if held:  # 后续工作项：等提出它的那次 Run 换上再派（#100）
-            line += "等来源 Run 换上的：" + "、".join(f"#{n}（等第 {src['number']} 次尝试换上）" for n, src in held) + "。"
-        for desk in desks.own_queues(self):  # 项目自己的队列（ADR-0027）
+            line += " No Orders are queued."
+        if held:  # follow-up Orders: dispatched after the Run that proposed them is swapped in (#100)
+            line += " Waiting for their source Run to be swapped in: " + ", ".join(f"#{n} (waits for Run {src['number']})" for n, src in held) + "."
+        for desk in desks.own_queues(self):  # projects' own queues (ADR-0027)
             doing = desks.on(desk, [a for a in attempts if runs.unfinished(a)])
             mine = [desk.show(n) for n, rec in sorted((int(x), r) for x, r in desk.items.load().items())
                     if rec.get("approved") and n not in doing]
-            line += f"\n{desk.name} 的队列（{desk.repo}）：" + (f"已批准、排着 {len(mine)} 项：" + "、".join(mine) if mine
-                                                             else "没有排着的") + "。"
+            line += f"\n{desk.name}'s queue ({desk.repo}): " + (f"approved and queued, {len(mine)}: " + ", ".join(mine) if mine
+                                                             else "nothing queued") + "."
         return line
 
-    # ------------------------------------------------------------ 跑一次尝试
+    # ------------------------------------------------------------ running a Run
 
     def _on_signal(self, signum=None, *_):
-        self.signalled = signum or True  # Ctrl-C / 关掉终端 / SIGTERM 与叫停开关效果相同；记下是哪一个（ADR-0033）
+        self.signalled = signum or True  # Ctrl-C / closing the terminal / SIGTERM act like the stop switch; record which one (ADR-0033)
 
     def catch_stop_signals(self) -> None:
         """Stop the way `sia stop` does on Ctrl-C (SIGINT), the terminal closing (SIGHUP) and the system ending the
@@ -576,8 +593,8 @@ class Kernel:
         return bool(self.signalled) or self.stop_switch.exists()
 
     def stopped_by_service(self) -> bool:
-        """这次叫停来自 SIGTERM（服务管理器重启、关机），不是人（`sia stop`、Ctrl-C）。派活进程收到 SIGTERM 时
-        在叫停开关里写 SERVICE_STOP；总控自己收到的信号优先。"""
+        """This stop came from SIGTERM (the service manager restarting, shutdown), not a person (`sia stop`, Ctrl-C).
+        On SIGTERM the dispatcher writes SERVICE_STOP into the stop switch; a signal the supervisor got itself comes first."""
         if self.signalled:
             return self.signalled == signal.SIGTERM
         try:
@@ -585,6 +602,6 @@ class Kernel:
         except OSError:
             return False
 
-    # ------------------------------------------------------------ 进程
+    # ------------------------------------------------------------ processes
 
 

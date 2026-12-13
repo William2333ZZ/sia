@@ -1,12 +1,15 @@
-"""按订阅套餐统计用量、设上限（任务单 #38）。
+"""Plan usage counted by subscription plan, with limits (locked Order #38).
 
-- 两家的额度读数、词元数照各自的说法读出来（字段按实测钉住，见 docs/research/plan-usage-measurements.md）；
-- 每次调用记下调用前后的读数和词元数；`sia status` 写出两家套餐现在用了多少；报告里不写美元；
-- 某个窗口用到上限：停下等重置（不算失败、批准保留），重置后自动接着做；这期间不派新活；
-- 一次尝试让额度涨得太多：停在上限，等决定方调高；
-- 额度用完（status 不是 allowed）：停下等重置，不算失败。
+- Each program's plan readings and token counts are read in its own terms (fields pinned by measurement, see
+  docs/research/plan-usage-measurements.md);
+- each call records the readings and tokens before and after it; `sia status` says how much of each plan is used now;
+  reports carry no dollars;
+- a window at its limit: stop and wait for the reset (not a failure, approval kept), then carry on by itself; no new
+  work is dispatched meanwhile;
+- a Run that raises usage too much: stop at the limit and wait for the decision maker to raise it;
+- plan usage used up (status is not allowed): stop and wait for the reset, not a failure.
 
-只用假智能体。一条命令重跑：python3 -m unittest tests.test_plan_usage -v
+Fake agents only. Rerun with one command: python3 -m unittest tests.test_plan_usage -v
 """
 
 from __future__ import annotations
@@ -19,12 +22,12 @@ from pathlib import Path
 from kernel import plan_usage
 from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_note
 
-# 正式运行记录里的原样一行（Claude Code 2.x，2026-12-09）。
+# One line as it is in the live run record (Claude Code 2.x, 2026-12-09).
 CLAUDE_LINE = ('{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1797084000, '
                '"rateLimitType": "seven_day", "overageStatus": "rejected", "overageDisabledReason": "out_of_credits", '
                '"isUsingOverage": false, "unifiedWindows": {"seven_day": {"utilization": 0.61, '
                '"resetsAt": 1797084000, "status": "allowed"}}}}')
-# 真实 Codex（codex-cli，2026-12-09）会话记录里 token_count 事件的 rate_limits（credits 等字段略）。
+# rate_limits of a token_count event in a real Codex session record (codex-cli, 2026-12-09; credits and other fields left out).
 CODEX_LINE = json.dumps({"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
     "limit_id": "codex", "primary": {"used_percent": 69.0, "window_minutes": 10080, "resets_at": 1796887638},
     "secondary": None, "plan_type": "pro", "rate_limit_reached_type": None}}})
@@ -62,7 +65,7 @@ class Readings(unittest.TestCase):
     def test_limits_default_and_refuse_nonsense(self):
         d = plan_usage.load_limits({})
         self.assertEqual(d["claude-code"].per_attempt_calls, plan_usage.DEFAULT_PER_ATTEMPT_CALLS)
-        # 早先按窗口百分比停下的写法已经去掉：旧配置里有也不报错（ADR-0021）。
+        # The old way of stopping at a window percentage is gone: an old config that has it raises no error (ADR-0021).
         old = plan_usage.load_limits({"plan_limits": {"codex": {"stop_at_percent": 90, "per_attempt_points": 15}}})
         self.assertEqual(old["codex"].per_attempt_calls, plan_usage.DEFAULT_PER_ATTEMPT_CALLS)
         with self.assertRaises(Exception):
@@ -71,7 +74,7 @@ class Readings(unittest.TestCase):
 
 def with_plan(behavior: dict, windows: dict, resets_at: float | None = None, status: str = "allowed",
               turns: tuple[int, ...] | None = None) -> dict:
-    """给剧本里的轮次加上套餐读数（不写 turns 就是每一轮）。"""
+    """Adds plan readings to the script's turns (every turn when turns is not given)."""
     plan = {"windows": windows, "resets_at": int(resets_at or time.time() + 7 * 86400), "status": status}
     for i, t in enumerate(behavior["turns"]):
         if turns is None or i in turns:
@@ -96,27 +99,27 @@ class RecordedPerCall(Case):
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "succeeded", a["reason"])
         work = [c for c in a["calls"] if c["role"] == "implementer"]
-        self.assertIsNone(work[0]["quota"]["before"])  # 第一次读到这一家：调用前不知道
+        self.assertIsNone(work[0]["quota"]["before"])  # the first reading of this program: unknown before the call
         self.assertEqual(work[0]["quota"]["after"]["windows"]["seven_day"]["used_percent"], 40.0)
         self.assertEqual(work[1]["quota"]["before"]["windows"]["seven_day"]["used_percent"], 40.0)
         self.assertEqual(work[0]["tokens"], {"input": 100, "cache_read": 1000, "cache_write": 50, "output": 20})
         status = self.home.sia("status").stdout
-        self.assertIn("套餐用量（整个账号）：Claude ", status)
-        self.assertIn("七天窗口用了 41%", status)
-        self.assertIn("五小时窗口用了 12%", status)
+        self.assertIn("Plan usage (whole account): Claude ", status)
+        self.assertIn("seven-day window 41% used", status)
+        self.assertIn("five-hour window 12% used", status)
         self.assertNotIn("$", status + r.stdout)
-        self.assertIn("七天窗口 40% → 41%", status)
+        self.assertIn("seven-day window 40% -> 41%", status)
 
 
 class ReadingsDecideNothing(Case):
     def test_a_window_near_full_neither_stops_a_run_nor_pauses_dispatch(self):
-        # 套餐读数只给人看（ADR-0021）：窗口用到 99% 也照常做、照常派。
+        # Plan readings are only shown to people (ADR-0021): a window at 99% still works and dispatches as usual.
         impl = with_plan(impl_writes({"sia/x.py": "X = 1\n"}), {"seven_day": 99})
         self.home.setup({1: impl, 2: impl_writes({"sia/y.py": "Y = 1\n"})}, parallel=2)
         self.approve(2)
         self.serve()
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded", "succeeded"])
-        self.assertIn("七天窗口用了 99%", self.home.sia("status").stdout)
+        self.assertIn("seven-day window 99% used", self.home.sia("status").stdout)
 
 
 class PerAttemptCap(Case):
@@ -127,9 +130,9 @@ class PerAttemptCap(Case):
         self.serve(expect=3)
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "limit_reached")
-        self.assertIn("调用 Claude 2 次", a["reason"])
+        self.assertIn("called Claude 2 times", a["reason"])
         self.assertIn("per_attempt_calls", a["reason"])
-        # 决定方调高（不用重启 SIA，正在做的下一次核对就按新的算），续做到完成。
+        # The decision maker raises it (no SIA restart; the next check of the running Run uses the new figure) and resumes it to the end.
         self.set_plan_limits(per_attempt_calls=50)
         self.assertEqual(self.home.sia("resume").returncode, 0)
         self.assertEqual(self.home.attempts()[0]["status"], "succeeded")
@@ -167,15 +170,15 @@ class CodexReadings(Case):
         self.assertEqual(codex[0]["quota"]["after"]["windows"]["five_hour"]["used_percent"], 5.0)
         self.assertEqual(codex[0]["tokens"]["cache_read"], 200)
         status = self.home.sia("status").stdout
-        self.assertIn("套餐用量（整个账号）：Codex ", status)
-        self.assertIn("七天窗口用了 69%", status)
+        self.assertIn("Plan usage (whole account): Codex ", status)
+        self.assertIn("seven-day window 69% used", status)
 
 
 if __name__ == "__main__":
     unittest.main()
 
 
-# ====================================================================== 给 sia board 的只读进度数据（ADR-0015 补充）
+# ====================================================================== read-only progress data for sia board (ADR-0015 follow-up)
 
 BOARD_ENTRY = '''import json, sys
 
@@ -190,34 +193,34 @@ if __name__ == "__main__":
 
 class BoardData(Case):
     def test_progress_has_runs_stations_times_questions_capacity_and_quota(self):
-        asks = with_plan(impl_writes({"sia/x.py": "X = 1\n"}, ask="X 要等于几？"), {"seven_day": 33})
+        asks = with_plan(impl_writes({"sia/x.py": "X = 1\n"}, ask="What should X be?"), {"seven_day": 33})
         self.home.setup({1: asks, 2: with_plan(impl_writes({"sia/y.py": "Y = 1\n"}), {"seven_day": 34})},
                         parallel=3, decision={"kind": "cli"})
         self.approve(2)
         self.serve(expect=3)
-        # 让运行版本带上一个把进度数据原样打印出来的命令入口（SIA 自己的命令，ADR-0015）。
+        # Give the current version a command entry that prints the progress data as it is (SIA's own command, ADR-0015).
         store = self.home.store()
         tmp = self.home.path / "board-tree" / "tree"
         store.fresh_copy(tmp, store.current())
         (tmp / "sia" / "commands.py").write_text(BOARD_ENTRY)
-        store.install(tmp, "测试：打印进度数据", "0", "t", store.current())
+        store.install(tmp, "test: print the progress data", "0", "t", store.current())
         r = self.home.sia("board")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         p = json.loads(r.stdout)
         runs = {x["item"]: x for x in p["runs"]}
         self.assertEqual(runs[1]["status"], "waiting")
-        self.assertEqual(runs[1]["station"], "干活")
+        self.assertEqual(runs[1]["station"], "working")
         self.assertTrue(runs[1]["started_at"])
         self.assertEqual(runs[1]["ended_at"], "")
         self.assertEqual(runs[2]["status"], "succeeded")
         self.assertTrue(runs[2]["ended_at"] >= runs[2]["started_at"])
         self.assertEqual([(q["run"], q["kind"], q["text"]) for q in p["questions"]],
-                         [(runs[1]["id"], "question", "X 要等于几？")])
+                         [(runs[1]["id"], "question", "What should X be?")])
         self.assertEqual((p["lines"][0]["capacity"], p["lines"][0]["busy"]), (3, 0))
         self.assertEqual(len(p["lines"][0]["slots"]), 3)
         claude = next(q for q in p["quota"] if q["program"] == "claude-code")
         seven = [w["used_percent"] for w in claude["windows"] if w["name"] == "seven_day"]
-        self.assertIn(seven, ([33.0], [34.0]))  # 两次 Run 同时在跑：最后记下的是谁的读数都行
+        self.assertIn(seven, ([33.0], [34.0]))  # two Runs at once: either one's reading may be the last recorded
         self.assertGreater(claude["calls"], 0)
         self.assertIn(["cache_read", claude["calls"] * 1000], [list(t) for t in claude["tokens"]])
-        self.assertNotIn("usd", r.stdout)  # 进度数据不带美元
+        self.assertNotIn("usd", r.stdout)  # progress data carries no dollars

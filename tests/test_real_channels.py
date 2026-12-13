@@ -80,7 +80,7 @@ class DecisionMakerOnTheCommandLine(Case):
         self.assertIn("hello 要不要支持中文输出？", box)
         self.assertIn("sia answer 1", box)
         calls_before = len(self.home.calls())
-        self.assertIn("还在等决定方回答", self.sia("resume", expect=2))
+        self.assertIn("still waits for the decision maker to answer", self.sia("resume", expect=2))
         self.assertEqual(len(self.home.calls()), calls_before)
         self.assertIn("no item 9 waits for you", self.sia("answer", "9", "随便", expect=2))
         self.assertIn("Use sia answer", self.sia("accept", "1", expect=2))

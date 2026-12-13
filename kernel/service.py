@@ -50,10 +50,10 @@ SYSTEMS = {"darwin": "launchd", "linux": "systemd"}
 def marks(home: Path) -> tuple[tuple[Path, str, str], ...]:
     """Each deliberate-stop mark: (file, who left it, how to lift it). While one exists the job does not start serve."""
     return (
-        (home / "kernel" / "service" / "stopped", "`sia stop` 留下的“有意停下”标记",
-         "运行 `sia service install`"),
-        (home / "kernel" / "guard" / "stopped", "看护的“已停”标记（`guard stop`，或装着看护时的 `sia stop` 留下的）",
-         f"由人运行 `python3 {home / 'kernel' / 'guard'} resume --home {home}` 撤掉它，再运行 `sia service install`"),
+        (home / "kernel" / "service" / "stopped", "the \"stopped on purpose\" mark that `sia stop` left",
+         "run `sia service install`"),
+        (home / "kernel" / "guard" / "stopped", "the guard's \"stopped\" mark (left by `guard stop`, or by `sia stop` while the guard is installed)",
+         f"a person runs `python3 {home / 'kernel' / 'guard'} resume --home {home}` to lift it, then runs `sia service install`"),
     )
 
 
@@ -74,7 +74,7 @@ def held_back(argv: list[str]) -> str:
     if known.cmd != "serve" or not known.home:
         return ""
     why = held(Path(os.path.realpath(known.home)))
-    return "；".join(f"常驻服务没有启动派活：{who}还在。要它重新常驻：{lift}。" for who, lift in why)
+    return "; ".join(f"The service did not start dispatch: {who} is still there. To keep it running again: {lift}." for who, lift in why)
 
 
 def mark_stopped(k) -> str:
@@ -85,10 +85,10 @@ def mark_stopped(k) -> str:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
     except OSError as e:
-        return (f"注意：“有意停下”标记没写成（{e.__class__.__name__}），常驻服务可能在一分钟后把派活重新拉起来。"
+        return (f"Note: the \"stopped on purpose\" mark was not written ({e.__class__.__name__}). The service may bring dispatch back within a minute."
                 if installed else "")
-    return ("常驻服务装着：已经留下“有意停下”标记，它不会把派活重新拉起来，重启电脑之后也不会。"
-            "要它重新常驻：运行 `sia service install`。" if installed else "")
+    return ("The service is installed. It now has the \"stopped on purpose\" mark, so it will not bring dispatch back, "
+            "not even after a restart. To keep it running again: run `sia service install`." if installed else "")
 
 
 # ---------------------------------------------------------------- the job (pure)
@@ -203,8 +203,8 @@ def state_of(u: Unit, code: int, out: str) -> tuple[str, str]:
         pid = said.get("MainPID") if said.get("MainPID", "0") != "0" else None
         last = said.get("ExecMainStatus") if not running else None
     if running:
-        return "running", f"进程 {pid}" if pid else ""
-    return "loaded", f"上次退出：{last}" if last else ""
+        return "running", f"process {pid}" if pid else ""
+    return "loaded", f"last exit: {last}" if last else ""
 
 
 def install_steps(u: Unit, state: str) -> list[list[str]]:
@@ -237,7 +237,7 @@ def _apply(run, steps: list[list[str]]) -> str:
     for argv in steps:
         code, out = run(argv)
         if code != 0:
-            return f"`{' '.join(argv)}` 没有照办（退出码 {code}）：{out[:500]}\n可以由人自己再运行这一条。"
+            return f"`{' '.join(argv)}` did not succeed (exit code {code}): {out[:500]}\nA person can run this command again by hand."
     return ""
 
 
@@ -246,13 +246,13 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
     """`sia service install|uninstall|status`. Returns (exit status, plain words)."""
     system = system or sys.platform
     if system not in SYSTEMS:
-        return EXIT_REFUSED, "常驻服务只支持 macOS（launchd）和 Linux（systemd 用户服务）。"
+        return EXIT_REFUSED, "The service works only on macOS (launchd) and Linux (systemd user services)."
     u = unit(k.home, system, user_home, environ)
-    kind = f"{SYSTEMS[system]}：{u.name}"
+    kind = f"{SYSTEMS[system]}: {u.name}"
     if action != "install" and not u.file.exists():
-        return EXIT_OK, ("常驻服务本来就没装。" if action == "uninstall" else
-                         "常驻服务：没装。装上用 `sia service install`：派活由系统的服务管理器拉起，崩了自己重启，"
-                         "重新登录、重启电脑之后也自己起来。")
+        return EXIT_OK, ("The service was not installed." if action == "uninstall" else
+                         "Service: not installed. Install it with `sia service install`: the system's service manager starts "
+                         "dispatch, restarts it if it crashes, and starts it again after a new login or a restart.")
     state, detail = state_of(u, *run(query(u)))
     if action == "status":
         return EXIT_OK, _status(k, u, kind, state, detail)
@@ -261,11 +261,11 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
             k.stop()  # as `sia stop` does: its Runs wait for a person, not carry on at the next start (ADR-0033)
         failed = _apply(run, uninstall_steps(u, state))
         if failed:
-            return EXIT_FAILED, "没有卸下常驻服务：" + failed
+            return EXIT_FAILED, "The service was not uninstalled: " + failed
         u.file.unlink(missing_ok=True)
         k.record.event("service_uninstalled", None, name=u.name)
-        return EXIT_OK, (f"已卸下常驻服务（{kind}）：服务管理器不再拉起派活。它起的派活如果正在运行，已经随之停下"
-                         "（正在做的 Run 停在半路，用 `sia resume` 接着做）。")
+        return EXIT_OK, (f"The service is uninstalled ({kind}). The service manager no longer starts dispatch. If the dispatch it "
+                         "started was running, it has stopped too (a Run in progress stops part-way; `sia resume` carries it on).")
     by_hand = state != "running" and k.run_lock_held()
     marks(k.home)[0][0].unlink(missing_ok=True)  # installing means: keep it running from now on
     u.log.parent.mkdir(parents=True, exist_ok=True)  # launchd does not create the log's folder
@@ -275,34 +275,37 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
     tmp.replace(u.file)
     failed = _apply(run, install_steps(u, state))
     if failed:
-        return EXIT_FAILED, f"常驻服务的定义已经写好（{u.file}），但没有加载：" + failed
+        return EXIT_FAILED, f"The service definition is written ({u.file}) but was not loaded: " + failed
     k.record.event("service_installed", None, name=u.name, file=str(u.file), entry=u.argv[1])
-    lines = [f"已装上常驻服务（{kind}，定义文件 {u.file}）。派活（sia serve）由服务管理器拉起：崩了 {RESTART_SECONDS} 秒后"
-             "重启；重新登录、重启电脑之后自己起来；`sia stop` 叫停之后不再拉起，要它重新常驻就再运行一次 `sia service install`。"
-             f"换 Kernel 不用重装：它每次启动都交给当前那份 Kernel。日志在 {u.log}。"]
+    lines = [f"The service is installed ({kind}, definition file {u.file}). The service manager starts dispatch (sia serve). "
+             f"It restarts it {RESTART_SECONDS} seconds after a crash, and starts it again after a new login or a restart. "
+             "After `sia stop` it no longer starts it; to keep it running again, run `sia service install` once more. "
+             f"A Kernel switch needs no reinstall: each start hands over to the current Kernel. The log is at {u.log}."]
     if state == "running":
-        lines.append(f"派活已经在服务下运行（{detail}），没有重启它；新的定义从它下次启动起生效。")
+        lines.append(f"Dispatch already runs under the service ({detail}). It was not restarted; the new definition applies from its next start.")
     elif by_hand:
-        lines.append(f"现在已经有一个不是服务起的派活进程在运行：服务每 {RESTART_SECONDS} 秒试一次，等它退出就接手。")
+        lines.append(f"A dispatcher the service did not start is running now. The service tries every {RESTART_SECONDS} seconds and takes over when it exits.")
     for who, lift in held(k.home):
-        lines.append(f"但{who}还在：服务起来也会马上退出，不派活。{lift}。")
+        lines.append(f"But {who} is still there: the service would start and exit at once, without dispatching. {lift}.")
     if u.left_out:
-        lines.append(f"注意：{'、'.join(u.left_out)} 的值里带着用户名或密码，没有写进服务定义；需要的话请人自己加。")
-    lines.append("服务定义里的 PATH 和代理变量取自运行这条命令的终端。")
+        lines.append(f"Note: the values of {', '.join(u.left_out)} hold a user name or password, so they were not written "
+                     "into the service definition. A person can add them if needed.")
+    lines.append("PATH and the proxy variables in the service definition come from the terminal that ran this command.")
     if system == "linux":
-        lines.append("服务器重启后没有人登录也要跑：由人运行一次 "
-                     f"`loginctl enable-linger {os.environ.get('USER') or '<用户名>'}`（这是系统设置，SIA 不替你改）。")
+        lines.append("To run with no one logged in after the server restarts, a person runs once "
+                     f"`loginctl enable-linger {os.environ.get('USER') or '<user name>'}` (a system setting; SIA does not change it for you).")
     return EXIT_OK, "\n".join(lines)
 
 
 def _status(k, u: Unit, kind: str, state: str, detail: str) -> str:
-    lines = [f"常驻服务：装着（{kind}，定义文件 {u.file}）。",
-             {"running": f"服务管理器：派活在运行（{detail}）。",
-              "loaded": f"服务管理器：加载着，派活没在运行（{detail or '没有更多信息'}）。",
-              "absent": "服务管理器：没有加载它。运行 `sia service install` 加载。"}[state]]
+    lines = [f"Service: installed ({kind}, definition file {u.file}).",
+             {"running": f"Service manager: dispatch is running ({detail}).",
+              "loaded": f"Service manager: loaded, dispatch is not running ({detail or 'no more information'}).",
+              "absent": "Service manager: not loaded. Run `sia service install` to load it."}[state]]
     for who, lift in held(k.home):
-        lines.append(f"有意停下：{who}在，服务不会把派活拉起来，重启电脑之后也不会。要它重新常驻：{lift}。")
+        lines.append(f"Stopped on purpose: {who} is there, so the service will not bring dispatch back, not even after a "
+                     f"restart. To keep it running again: {lift}.")
     if state != "running" and k.run_lock_held():
-        lines.append("有一个不是服务起的派活进程在运行（手动起的，或看护重启的）。")
-    lines.append(f"日志：{u.log}")
+        lines.append("A dispatcher the service did not start is running (started by hand, or restarted by the guard).")
+    lines.append(f"Log: {u.log}")
     return "\n".join(lines)

@@ -79,7 +79,7 @@ class OwnCommandsCase(unittest.TestCase):
     def assert_kernel_commands_still_work(self) -> None:
         r = self.home.sia("status")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("还没有任何尝试", r.stdout)
+        self.assertIn("No Runs yet", r.stdout)
         r = self.home.sia("--help")
         self.assertEqual(r.returncode, 0)
         self.assertIn("rollback", r.stdout)

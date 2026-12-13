@@ -155,8 +155,8 @@ class SameNumberTwoQueues(Case):
         self.own({})
         self.front_item()
         out = self.home.sia("status").stdout
-        self.assertIn("front 的队列（someone/sia-front）：已批准、排着 1 项：front#1", out)
-        self.assertIn("队列里没有排着的工作项", out)
+        self.assertIn("front's queue (someone/sia-front): approved and queued, 1: front#1", out)
+        self.assertIn("No Orders are queued", out)
 
 
 class NumbersNeverLeak(Case):
@@ -225,12 +225,12 @@ class TheRepositoryMustBePrivate(Case):
         self.assertIn("公开仓库", self.home.sia("project", "queue", "front", "own").stdout)
         r = self.home.sia("approve", f"front#{n}")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("公开仓库", r.stdout + r.stderr)
+        self.assertIn("is a public repository", r.stdout + r.stderr)
         self.change(private=True)
         self.project_gh().fail_next("visibility", -1)
         r = self.home.sia("approve", f"front#{n}")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("查不出", r.stdout + r.stderr)
+        self.assertIn("Cannot find out whether", r.stdout + r.stderr)
         self.assertEqual(self.front_items(), {})
 
     def test_going_public_half_way_nothing_is_written_until_it_is_private_again(self):

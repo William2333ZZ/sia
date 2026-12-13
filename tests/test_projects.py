@@ -162,7 +162,7 @@ class Delivered(Case):
         self.assertIn("检查命令 `sh -c 'test -f app.txt'`", prs[0]["body"])
         self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
         self.assertFalse(any(e["event"].startswith("self_check") for e in self.home.events()))
-        self.assertIn("属于外部项目：front（someone/sia-front）", self.home.sia("status").stdout)
+        self.assertIn("Belongs to an external project: front (someone/sia-front)", self.home.sia("status").stdout)
 
     def test_project_runs_count_in_the_per_program_failure_streak(self):
         from kernel import gates, supervisor

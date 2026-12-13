@@ -1,18 +1,25 @@
-"""同时进行几次尝试（受保护的内核，ADR-0016；任务单 #25）。
+"""Several Runs at once (protected Kernel, ADR-0016; locked Order #25).
 
-只在内核配置 parallel_attempts 大于 1 时用；不写或写 1，`sia serve`、`sia resume` 照旧一次一次做
-（kernel/dispatch.serve、kernel/supervisor.Kernel.resume），这里的代码一行都不走。
+Used only when parallel_attempts in the Kernel config is more than 1. Left out or 1, `sia serve` and `sia resume`
+work one Run at a time as before (kernel/dispatch.serve, kernel/supervisor.Kernel.resume), and no line here runs.
 
-- 派活的进程（`sia serve` / `sia resume`）拿着运行锁，自己不跑尝试：它给每次尝试开一个单独的
-  总控进程（下面的 worker_main），同时最多 parallel_attempts 个，然后等它们结束、再派新的。
-- 每次尝试照旧是一对动手方加把关方做一个工作项；一个工作项有尝试在做（或停在半路）就不再派。
-- 一次尝试等决定方时，别的照常做；决定方答完，派活的进程把那一次接着做（同一次、同一会话）。
-- 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run，能不能自己接着做、什么时候，只由 kernel/resuming.decide
-  定（ADR-0033），这里照办。等套餐、等席位、等登录的照旧由下面各自的循环接着做。
-- 叫停一次停下全部：每个总控都看同一个叫停开关；派活的进程等它们都停下了才清开关。
-- 换版本排队、合并、累计上限的共用预留，在 kernel/version_flow.py 和 kernel/supervisor.py。
-- 看护 Agent（ADR-0026，kernel/keeper.py）也由这里的循环叫起：到了间隔、有新的事可看才另开一个进程跑一轮，
-  不占工位；内核配置里没写 keeper 时每一圈只问一句，什么都不做。
+- The dispatching process (`sia serve` / `sia resume`) holds the run lock and runs no Run itself: it opens a separate
+  supervisor process for each Run (worker_main below), at most parallel_attempts at once, then waits for them to end
+  and dispatches new ones.
+- Each Run is still one implementer plus one reviewer on one Order; an Order with a Run in progress (or stopped
+  part-way) is not dispatched again.
+- While one Run waits for the decision maker, the others go on; once answered, the dispatcher carries that Run on (the
+  same Run, the same session).
+- Whether and when a Run stopped because the Kernel process was gone, the system ended it, or GitHub could not be
+  reached carries on by itself is decided only by kernel/resuming.decide (ADR-0033); this code follows it. Runs
+  waiting for plan usage, a seat or a login are carried on by their own loops below, as before.
+- One stop stops everything: every supervisor watches the same stop switch, and the dispatcher clears the switch only
+  after they have all stopped.
+- The version swap queue, merges and the shared reservation of the total limit are in kernel/version_flow.py and
+  kernel/supervisor.py.
+- The keeper (ADR-0026, kernel/keeper.py) is also started by this loop: when its interval is up and there is something
+  new to look at, it runs a round in a separate process, taking no slot. With no keeper in the Kernel config, each
+  round only asks once and does nothing.
 """
 
 from __future__ import annotations
@@ -35,27 +42,28 @@ REPO = Path(__file__).resolve().parent.parent
 WORKER_BOOT = ("import sys; sys.path.insert(0, sys.argv[1]); from kernel import parallel; "
                "sys.exit(parallel.worker_main(*sys.argv[2:]))")
 POLL_SECONDS = 0.2
-# 工位空着时多久再去 GitHub 看一次有没有新工作（秒）。有工位刚空出来、决定方刚批准了新的工作项
-# （批准记录变了）时马上看；其余时候不必每一轮都问 GitHub。
+# How long to wait (seconds) before looking at GitHub again for new work while slots are free. Look at once when a
+# slot just freed up or the decision maker just approved a new Order (the approval record changed); otherwise there is
+# no need to ask GitHub every round.
 ITEM_POLL_SECONDS = 60
-# GitHub 重试几次仍连不上时，隔多久再试（秒）。这期间正在做的工位照常做。
+# How long to wait (seconds) before trying again when GitHub is still unreachable after a few retries. Slots at work go on meanwhile.
 GITHUB_RETRY_SECONDS = 30
 
 
-# ---------------------------------------------------------------- 一次尝试的总控进程
+# ---------------------------------------------------------------- a Run's supervisor process
 
 def worker_main(home: str, attempt_id: str, action: str) -> int:
-    """推进一次尝试直到它有结局或停下；工作项的尝试有了结局就照 serve 的做法关掉或标失败。"""
+    """Drive a Run until it has an outcome or stops; once an Order's Run has an outcome, close it or mark it failed the way serve does."""
     from kernel.supervisor import Kernel
     k = Kernel(Path(home))
     k.worker = True
     if not seats.claim(k, attempt_id):
-        return runs.EXIT_PAUSED  # 已经另起了一个总控：什么都不动
+        return runs.EXIT_PAUSED  # another supervisor has started already: touch nothing
     k.config.follow_last_good = True
     cfg, adapter = k.config.startable(k)
     a = k.runs.get(attempt_id)
     k.record.event("worker_code", attempt_id, kernel=a.get("kernel"), code=str(REPO))
-    # 派活的进程读到的状态可能已经过时（例如这期间被放弃、被叫停）：以此刻的为准。
+    # What the dispatcher read may be out of date (say, abandoned or stopped meanwhile): go by what it is now.
     if (action == "start" and not runs.is_running(a)) or (action == "resume" and not runs.is_pending(a)):
         return runs.EXIT_PAUSED
     if action == "resume":
@@ -66,12 +74,12 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
 
 
 def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subprocess.Popen:
-    """token：按席位派时（ADR-0027）给总控的令牌。"""
+    """token: the supervisor's token when dispatching by seat (ADR-0027)."""
     log_dir = k.runs_dir / attempt_id
     log_dir.mkdir(parents=True, exist_ok=True)
     seq = len(list(log_dir.glob("worker-*.log"))) + 1
     log = open(log_dir / f"worker-{seq}.log", "w")
-    # 总控进程从这次 Run 开工时记下的那份内核启动（换内核不影响已开工的 Run，#88）。
+    # The supervisor starts from the Kernel recorded when this Run began (a Kernel switch does not touch Runs already started, #88).
     code = kernels.code_root(k, k.runs.get(attempt_id))
     k.record.event("worker_started", attempt_id, action=action, code=str(code))
     with log:
@@ -80,32 +88,33 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
                                 env={**os.environ, seats.TOKEN: token} if token else None)
 
 
-# ---------------------------------------------------------------- 派活
+# ---------------------------------------------------------------- dispatch
 
 def serve(k, until_idle: bool = False) -> tuple[int, str]:
-    """派活。已批准的工作项就是队列：哪个工位空了就接走下一项。队列空了、工位也都空了时，
-    常驻等新的批准（`sia stop` 或 Ctrl-C 让它停下）；until_idle 时照旧停下报告（#39）。"""
+    """Dispatch. The approved Orders are the queue: whichever slot frees up takes the next one. When the queue is empty
+    and all slots are free, it stays and waits for new approvals (`sia stop` or Ctrl-C stops it); with until_idle it
+    stops and reports as before (#39)."""
     target = kernels.should_reexec(k)
-    if target is not None:  # 决定方换过内核：派活进程直接从当前那一份启动（#88）
+    if target is not None:  # the decision maker switched Kernels: the dispatcher starts straight from the current one (#88)
         kernels.reexec(k, target, "serve_start")
     try:
         cfg, _ = k.config.startable(k)
         desk, dm = desks.sia(k), workflow_host.decision_maker(k)
-        _ = desk.gh  # 配置写错了在这里就拒绝
+        _ = desk.gh  # a wrong config is refused here
         k.lock()
         k.preflight(cfg)
     except (limits.ConfigError, runs.Refused) as e:
-        k.record.event("start_refused", None, request="持续运行", reason=str(e))
+        k.record.event("start_refused", None, request="serve", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
     k.record.event("serve_started", None, parallel=cfg.parallel_attempts)
     out = Pool.open(k, cfg, desk, dm, resume=[], resident=not until_idle).run()
     InUse.over(k)
-    _heartbeat(k).unlink(missing_ok=True)  # 正常停下：不留心跳。崩掉、被杀时走不到这里，文件留着给看护程序看
+    _heartbeat(k).unlink(missing_ok=True)  # a normal stop leaves no heartbeat. A crash or a kill does not get here, so the file stays for the guard
     return out
 
 
 def _heartbeat(k) -> Path:
-    """派活循环的心跳文件：看护程序（guard/）看它的修改时间判断派活是不是卡住了（ADR-0023 第 6 条）。"""
+    """The dispatch loop's heartbeat file: the guard (guard/) reads its change time to tell whether dispatch is stuck (ADR-0023 point 6)."""
     return k.kernel_dir / "state" / "dispatcher-heartbeat"
 
 
@@ -115,26 +124,26 @@ def _beat(k) -> None:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.touch()
     except OSError:
-        pass  # 心跳写不了不该拖垮派活
+        pass  # a heartbeat that cannot be written must not bring dispatch down
 
 
 def resume(k, cfg, number: int | None) -> tuple[int, str]:
-    """续做停在半路的尝试：写了第几次就只续那一次，没写就续所有能续的（同时最多 parallel_attempts 个）。
-    调用方已经拿着运行锁。"""
+    """Resume Runs stopped part-way: with a number, only that Run; without one, every Run that can resume (at most
+    parallel_attempts at once). The caller holds the run lock."""
     try:
         dm = workflow_host.decision_maker(k)
         chosen = [k.runs.pending(number)] if number is not None else \
             [a for a in k.runs.all() if runs.is_pending(a)]
         if not chosen:
-            raise runs.Refused("现在没有停在半路的尝试，没有可以续做或放弃的。")
+            raise runs.Refused("No Run is stopped part-way now. There is nothing to resume or abandon.")
         ready = [a for a in chosen if runs.ready_to_resume(a, dm.open_items)]
         if not ready:
             a = chosen[0]
-            raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(dm.open_items(a['id']))} 项，"
-                            "请先用 `sia inbox` 查看并回答，再续做。")
+            raise runs.Refused(f"Run {a['number']} still waits for the decision maker to answer {len(dm.open_items(a['id']))} items. "
+                            "Read and answer them with `sia inbox` first, then resume.")
     except (limits.ConfigError, runs.Refused) as e:
         return runs.EXIT_REFUSED, str(e)
-    for a in ready:  # 决定方敲的 `sia resume`（SIA 没在运行时）：和运行中敲的记同一种事件
+    for a in ready:  # a `sia resume` the decision maker typed (with SIA not running): the same event as one typed while it runs
         k.record.event("resume_requested", a["id"], by="decision_maker")
     out = Pool.open(k, cfg, None, dm, resume=[a["id"] for a in ready]).run()
     InUse.over(k)
@@ -151,36 +160,37 @@ class Pool:
     desk: Any
     dm: Any
     resume: list[str]
-    resident: bool  # 常驻：队列空了也不停，等新的批准
+    resident: bool  # stays running: does not stop when the queue is empty, waits for new approvals
     cfg: Any
     conf: InUse
-    queues: project_queues.Queues  # 项目自己的队列（ADR-0027）
-    keeping: keeper.Watch  # 看护 Agent（ADR-0026）：没开时每一圈只问一句，什么都不做
-    resumer: resuming.Resumer  # 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run（ADR-0033）
+    queues: project_queues.Queues  # projects' own queues (ADR-0027)
+    keeping: keeper.Watch  # the keeper (ADR-0026): when off, each round only asks once and does nothing
+    resumer: resuming.Resumer  # Runs stopped because the Kernel process was gone, the system ended it, or GitHub was unreachable (ADR-0033)
     adopted: dict[str, int]
     touched: list[str]
     workers: dict[str, subprocess.Popen] = field(default_factory=dict)
     team: Any = None
-    room: Any = None  # 这一圈的席位
+    room: Any = None  # this round's seats
     stopping: bool = False
     next_look: float = 0.0
     seen_approvals: list | None = None
     github_error: str = ""
-    github_fails: int = 0  # 取工作项时连着几次连不上 GitHub
-    idle_since: int | None = 0  # 常驻时：上一次空闲报告之后，touched 从第几项算起；None 表示正空闲着（已报告过）
+    github_fails: int = 0  # how many times in a row GitHub was unreachable when taking Orders
+    idle_since: int | None = 0  # while resident: where in touched to count from since the last idle report; None means idle now (already reported)
     drain_told: bool = False
     login_told: bool = False
-    told_waiting: str = ""  # 换 Kernel 在等配置改好：说过是哪一份了
+    told_waiting: str = ""  # the Kernel switch waits for the config to be fixed: which Kernel was already told
     asked_new: tuple = ()  # switch_first: (the Kernel asked, the config's stamp then, whether it reads that config)
     unsure: tuple = ()  # switch_first: (the Kernel, the stamp, asks in a row that gave no answer, not asked before)
-    held: int = 0  # 按席位派时：上一圈有几次 Run 占着席位
+    held: int = 0  # when dispatching by seat: how many Runs held a seat last round
 
     @classmethod
     def open(cls, k, cfg, desk, dm, resume: list[str], resident: bool = False) -> Pool:
         k.catch_stop_signals()
         if not any(runs.is_running(a) for a in k.runs.all()):
-            k.stop_switch.unlink(missing_ok=True)  # 之前没人接的叫停不作用于这一次
-        # 上一个派活进程意外退出时留下、仍在跑的总控进程：接管下来，照样占着工位，做完空出来再补（#39）。
+            k.stop_switch.unlink(missing_ok=True)  # a stop no one took up before does not apply to this one
+        # Supervisors still running that the last dispatcher left when it exited by accident: adopt them; they keep
+        # their slots, which are refilled when they finish (#39).
         k.runs.recover()
         adopted = {a["id"]: a["supervisor_pid"] for a in k.runs.all() if runs.is_running(a)}
         if adopted:
@@ -189,7 +199,7 @@ class Pool:
                    keeping=keeper.Watch(k), resumer=resuming.Resumer(k), adopted=adopted, touched=list(adopted))
 
     def run(self) -> tuple[int, str]:
-        """派活直到没有可做的（resident 时不停，等新的批准）。"""
+        """Dispatch until nothing is left to do (resident: does not stop, waits for new approvals)."""
         while self.tick():
             pass
         if self.github_error and not self.workers and not self.adopted and not self.stopping:
@@ -221,17 +231,19 @@ class Pool:
         for attempt_id, proc in list(self.workers.items()):
             if proc.poll() is not None:
                 del self.workers[attempt_id]
-                self.next_look = 0.0  # 工位空出来了：马上看有没有下一项
+                self.next_look = 0.0  # a slot freed up: look for the next Order at once
                 _never_taken_over(k, attempt_id)
         for attempt_id, pid in list(self.adopted.items()):
-            # 等它的总控进程退出才算空出来：尝试记成"已完成"之后它还要收尾工作项（关 issue），
-            # 早放手会让同一项被再派一次。
-            _reap(pid)  # 换内核重新启动后，之前派出的总控还是这个进程的子进程：退出后要收掉，否则一直像活着
+            # A slot is free only once its supervisor exits: after the Run is recorded "done" it still wraps up the
+            # Order (closes the issue), and letting go early would dispatch the same Order again.
+            # after a Kernel switch restart, supervisors sent out before are still this process's children: reap them
+            # when they exit, or they look alive for good
+            _reap(pid)
             if not runs.pid_alive(pid):
                 del self.adopted[attempt_id]
                 self.next_look = 0.0
                 _never_taken_over(k, attempt_id)
-        k.runs.recover()  # 总控进程意外退出的，按叫停收尾
+        k.runs.recover()  # a supervisor that exited by accident: wrapped up as stopped
 
     def stop(self) -> bool:
         """A stop was asked for: every worker sees it through the stop switch. True: the pool is stopping."""
@@ -240,15 +252,16 @@ class Pool:
             from kernel import supervisor as S
             if k.signalled and not k.stop_switch.exists():
                 k.stop_switch.parent.mkdir(parents=True, exist_ok=True)
-                # Ctrl-C、SIGTERM：让每个总控都停下。SIGTERM 是系统结束的（服务重启、关机），总控据此把 Run 记成
-                # 会自己接着做的（ADR-0033）；Ctrl-C、关掉终端是人做的，等人。
+                # Ctrl-C, SIGTERM: stop every supervisor. SIGTERM comes from the system (service restart, shutdown),
+                # so the supervisor records the Run as one that carries on by itself (ADR-0033); Ctrl-C or closing the
+                # terminal is a person, so it waits for one.
                 k.stop_switch.write_text(S.SERVICE_STOP if k.signalled == signal.SIGTERM else "all")
             self.stopping = True
         return self.stopping
 
     def wind_down(self) -> bool:
         """Stopping: wait until every worker (and the keeper's round) has stopped, then clear the switch. False: done."""
-        kept = self.desk is not None and self.keeping.wind_down()  # 看护 Agent 正跑着的一轮也一起停
+        kept = self.desk is not None and self.keeping.wind_down()  # the keeper's round in progress stops too
         if not self.workers and not self.adopted and not kept:
             self.k.stop_switch.unlink(missing_ok=True)
             return False
@@ -260,11 +273,12 @@ class Pool:
         k, dm, conf = self.k, self.dm, self.conf
         if self.desk is not None and self.switch_first():
             return True
-        # 改了内核配置（工位、并行数、上限）：派新 Run 前重读，已在跑的 Run 不受影响（#88）。
+        # The Kernel config changed (slots, parallel count, limits): reread it before dispatching new Runs; Runs already going are not touched (#88).
         conf.refresh(dm)
         self.cfg, self.team = conf.cfg, conf.team
-        # 换内核（#88）：排空时不派新的；排空到底就换上；当前那份和自己不同就换成它（正在跑的工位由新进程接管）。
-        if self.desk is not None:  # 只在派新活的 serve 里换；`sia resume` 只续做点名的那几次
+        # Kernel switch (#88): while draining, dispatch nothing new; when fully drained, swap in; if the current Kernel
+        # is not this one, switch to it (the new process takes over the slots at work).
+        if self.desk is not None:  # only in the serve that dispatches new work; `sia resume` only resumes the Runs it names
             if kernels.draining(k):
                 if not self.workers and not self.adopted and kernels.apply_pending(k):
                     self.drain_told = False
@@ -273,12 +287,13 @@ class Pool:
                     k.record.event("kernel_draining", None, running=sorted([*self.workers, *self.adopted]))
             target = kernels.should_reexec(k)
             if target is not None and conf.why_not():
-                # 配置坏着时不换：换上的那一份（可能是更早的）要按真的那份配置启动，会起不来，SIA 就没人派活了。
+                # No switch while the config is broken: the Kernel swapped in (maybe an older one) would start with the
+                # real config and fail, leaving SIA with no dispatch.
                 if self.told_waiting != target.name:
                     self.told_waiting = target.name
                     k.record.event("kernel_switch_waiting", None, kernel=target.name, why=conf.why_not()[:300])
-                    dm.report(f"要换成 Kernel {target.name}，但现在换上去会起不来，SIA 先不换、照常派活；"
-                              f"改好之后自动换上。原因：{conf.why_not()}")
+                    dm.report(f"SIA should switch to Kernel {target.name}, but it would not start now, so SIA does not switch yet and "
+                              f"goes on dispatching. It switches by itself once this is fixed. Reason: {conf.why_not()}")
             elif target is not None and all(_taken_over(k, i, p) for i, p in self.workers.items()):
                 kernels.reexec(k, target, "rolling")
         if self.desk is not None and kernels.draining(k):
@@ -330,7 +345,7 @@ class Pool:
         self.room = seats.room(k, self.cfg, self.team, self.workers, self.adopted)
         if self.team.assigned:
             if len(self.room.runs) < self.held:
-                self.next_look = 0.0  # 席位空出来了（也可能是等总控接手等过了时限）
+                self.next_look = 0.0  # a seat freed up (or a wait for a supervisor to take over ran out)
             self.held = len(self.room.runs)
         return attempts
 
@@ -338,13 +353,13 @@ class Pool:
         sat, token = self.room.sit(attempt_id, seat)
         if sat:
             if verdict is not None:
-                self.resumer.note(attempt_id, verdict)  # 坐下了才记：没坐下的不算用掉一次
+                self.resumer.note(attempt_id, verdict)  # noted only once seated: one that did not sit uses up no try
             self.workers[attempt_id] = _spawn(self.k, attempt_id, action, token)
             self.touched.append(attempt_id)
         return sat
 
     def resume_answered(self, attempts: list[dict]) -> None:
-        """先接着做停下的（决定方答完了的；以及 `sia resume` 点名的）。"""
+        """Carry on stopped Runs first (those the decision maker has answered, and those `sia resume` names)."""
         for a in attempts:
             if self.room.full:
                 break
@@ -352,11 +367,11 @@ class Pool:
                 continue
             # A person's resume rule, for a wait only, and not while the Kernel Line holds it.
             answered = (runs.is_waiting(a) and runs.ready_to_resume(a, self.dm.open_items)
-                        and not kernel_flow.holding(self.k, a))  # 等批准的 Kernel 改动：有了结论才接着做（ADR-0023）
+                        and not kernel_flow.holding(self.k, a))  # a Kernel change waiting for approval: carry on only once decided (ADR-0023)
             if a["id"] in self.resume or (self.desk is not None and answered):
                 seat = self.room.resume_seat(a)
                 if seat is None:
-                    continue  # 它那个 Agency 的席位都有人：等空出来
+                    continue  # every seat of its Agency is taken: wait for one to free up
                 if self.launch(a["id"], "resume", seat) and a["id"] in self.resume:
                     self.resume.remove(a["id"])
 
@@ -367,27 +382,28 @@ class Pool:
         if desk is not None:
             self.queues.refresh()
             if self.queues.collect():
-                self.next_look = 0.0  # 项目那边看到了可做的单
+                self.next_look = 0.0  # a project has an Order that can be done
         stamp = [f.stat().st_mtime_ns if f.exists() else None
                  for f in (d.items.file for d in (desks.sia(k), *self.queues.desks.values()))]
-        if stamp != self.seen_approvals:  # 决定方在运行期间批准了新的工作项（#39）
+        if stamp != self.seen_approvals:  # the decision maker approved a new Order while SIA runs (#39)
             self.seen_approvals, self.next_look = stamp, 0.0
         look = time.monotonic() >= self.next_look
         if look:
-            publish.flush(k)  # 之前连不上 GitHub 没发出去的，常驻时定时补发
-            desks.catch_up(desks.sia(k))  # 收尾时没做成的 GitHub 写操作（关单、标签），补成为止（ADR-0021）
+            publish.flush(k)  # what was not sent earlier because GitHub was unreachable is resent at intervals while resident
+            desks.catch_up(desks.sia(k))  # GitHub writes left undone at the end (closes, labels): retried until done (ADR-0021)
             if desk is not None:
-                picking.catch_up(k, desk, self.dm)  # 选活留在决定方待办里的草稿：答复了的照办（ADR-0024）
-                kernel_flow.catch_up(k, self.dm)  # 撤掉没人等的 Kernel 候选；看护程序的告警转给决定方（ADR-0023）
+                picking.catch_up(k, desk, self.dm)  # picking's Order drafts in the decision maker's inbox: act on the answered ones (ADR-0024)
+                kernel_flow.catch_up(k, self.dm)  # withdraw Kernel candidates no one waits for; pass the guard's alerts to the decision maker (ADR-0023)
         return look
 
     def check_login(self, look: bool) -> tuple[bool, bool]:
-        """派新 Run 前的登录自检（#22）。Returns (login fine, a worker started now can start)."""
+        """The login check before dispatching new Runs (#22). Returns (login fine, a worker started now can start)."""
         k, dm, room = self.k, self.dm, self.room
-        login_ok, can_spawn = True, False  # can_spawn：这一圈核对过，新起的总控起得来
+        login_ok, can_spawn = True, False  # can_spawn: checked this round, a new supervisor can start
         if self.desk is not None and not room.full and look:
-            # 登录坏了就不派，告诉决定方一次；修好了把因登录停下的接着做。
-            # 配置之外的毛病（Codex 登录没了、技能副本被改过）也在这里查：新起的总控一定起不来，一样不派。
+            # With a broken login nothing is dispatched, and the decision maker is told once; once fixed, Runs that stopped
+            # for the login carry on. Problems outside the config (a Codex login gone, a changed skill copy) are checked
+            # here too: a new supervisor would surely fail to start, so nothing is dispatched either.
             why, restored = self.conf.why_not_start(), False
             login_ok = not why
             if login_ok:
@@ -398,9 +414,9 @@ class Pool:
             if login_ok:
                 self.login_told = False
             if restored:
-                dm.report("智能体的登录恢复了，SIA 接着派活；因登录停下的工作自动接着做。")
+                dm.report("The agents' login works again. SIA dispatches again, and work that stopped for the login carries on by itself.")
             can_spawn = login_ok
-            if login_ok:  # 因登录停下的 Run：登录好了就接着做（同一次、同一会话）
+            if login_ok:  # Runs that stopped for the login: carry on once it works (the same Run, the same session)
                 for a in k.runs.all():
                     if runs.is_stopped(a) and a.get("stop_kind") == "login" \
                             and a["id"] not in self.workers and a["id"] not in self.adopted:
@@ -412,7 +428,7 @@ class Pool:
         return login_ok, can_spawn
 
     def resume_requested(self) -> None:
-        """决定方在 SIA 运行中敲的 `sia resume`：交给这里续做。"""
+        """A `sia resume` the decision maker typed while SIA runs: resumed here."""
         for aid in _resumable(self.k, self.cfg, self.workers, self.adopted):
             seat = self.room.resume_seat(self.k.runs.get(aid))
             if seat is None:
@@ -424,8 +440,8 @@ class Pool:
         """Runs paused for the plan, a seat, or a cause that passed, carry on; the dispatch gates are read and
         announced. Returns (the closed gates, a new Run can start)."""
         k, dm, room = self.k, self.dm, self.room
-        # 因套餐撞限停下的 Run（#38）：到恢复时间就接着做（同一次、同一会话）。还在撞限会再停下等。
-        # 开工时还没按席位派、没赶上分席位的 Run：有席位了就接着做（ADR-0027）。
+        # Runs stopped at a plan limit (#38): carry on at the reset time (the same Run, the same session); still at the
+        # limit, they stop and wait again. Runs started before dispatch went by seat: carry on once there is a seat (ADR-0027).
         for a in k.runs.all():
             wait = a.get("plan_wait") or {}
             if runs.is_stopped(a) and a.get("stop_kind") in ("plan", "seat") and wait.get("until", 0) <= time.time() \
@@ -433,7 +449,8 @@ class Pool:
                 seat = room.resume_seat(a)
                 if seat is not None:
                     self.launch(a["id"], "resume", seat)
-        # 派活闸（ADR-0021）：被挡住的程序不派新活，别的照常；正在做的不打断。新挡住、恢复了各告诉决定方一次。
+        # Dispatch gates (ADR-0021): a held-back program gets no new work, others go on; work in progress is not cut
+        # off. Newly held back and reopened are each told to the decision maker once.
         closed = gates.paused(k, self.cfg, picking.gate(k))
         new, reopened = gates.announce(k, closed)
         for g in new:
@@ -442,8 +459,9 @@ class Pool:
         for program in reopened:
             dm.report(gates.resumed_text(program))
             k.record.event("dispatch_resumed", None, program=program)
-        # 因内核进程没了、被系统结束、GitHub 连不上而停下的 Run：原因过去了、接着做也不会更糟的，自己接着做
-        # （同一次、同一会话），有次数上限。能不能、什么时候，只由 resuming.decide 定（ADR-0033）。
+        # Runs stopped because the Kernel process was gone, the system ended it, or GitHub was unreachable: once the
+        # cause has passed and carrying on cannot make it worse, carry on by themselves (the same Run, the same
+        # session), with a cap on the count. Whether and when is decided only by resuming.decide (ADR-0033).
         busy = {*self.workers, *self.adopted, *_requests(k)}
         for a, v in self.resumer.verdicts(k.runs.all(), busy, can_spawn, closed):
             if v.used_up:
@@ -462,15 +480,17 @@ class Pool:
             return False
         k, cfg, dm, desk, room = self.k, self.cfg, self.dm, self.desk, self.room
         started = False
-        # 一张工作项同一时刻最多一个没结束的 Run：在做的、停着的、等决定方的、过了审还没换上的都占着它。
+        # One Order has at most one unended Run at a time: Runs at work, stopped, waiting for the decision maker, or
+        # passed review and not yet swapped in all hold it.
         doing = dispatch.doing(k, {*self.workers, *self.adopted})
         taken = desks.on(desk, doing)
         seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if self.team.assigned else None
         try:
             item = order_queue.take_next(desk, taken, seated)
         except limits.ConfigError as e:
-            # 重试几次仍连不上 GitHub（#39）：正在做的照常做完，过一会儿再试。常驻的一直试下去，
-            # 连着两次都不行才告诉决定方一次（断一下就好的很常见）；--until-idle 的一个都没在做时停下。
+            # Still no GitHub after a few retries (#39): work in progress finishes as usual; try again a little later.
+            # A resident dispatcher keeps trying and tells the decision maker once only after two failures in a row (a
+            # short outage is common); with --until-idle and nothing at work, it stops.
             if not self.resident and not self.workers and not self.adopted:
                 self.github_error = order_queue.github_down(k, e)
                 return None
@@ -478,21 +498,21 @@ class Pool:
                 k.record.event("github_unavailable", None, error=str(e)[:300])
             self.github_error, self.github_fails = str(e), self.github_fails + 1
             if self.resident and self.github_fails == 2:
-                dm.report("GitHub 连不上，暂时看不到有没有新的工作可派。正在做的照常做，SIA 不停下，会一直自己再试，"
-                          f"连上了再告诉你。原因：{self.github_error[:300]}")
+                dm.report("GitHub cannot be reached, so SIA cannot see whether there is new work to dispatch for now. Work in progress goes on. "
+                          f"SIA does not stop; it keeps trying by itself and tells you once GitHub is back. Reason: {self.github_error[:300]}")
             self.next_look = time.monotonic() + GITHUB_RETRY_SECONDS
             item = None
         else:
             if self.github_error:
                 k.record.event("github_back", None)
             if self.github_fails >= 2:
-                dm.report("GitHub 又连上了，SIA 接着派活。")
+                dm.report("GitHub can be reached again. SIA dispatches again.")
             self.github_error, self.github_fails = "", 0
             self.next_look = time.monotonic() + ITEM_POLL_SECONDS
         if item is None:
             item = self.queues.next(doing, seated)
         if item is None and not self.github_error and room.new_seat(seats.SIA, closed) is not None:
-            # 队列空、又有空工位：该选活就起一次选活 Run，照样占一个工位（kernel/picking.py，ADR-0024）。
+            # The queue is empty and a slot is free: start a picking Run if it is time, which takes a slot too (kernel/picking.py, ADR-0024).
             a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
             if a is not None:
                 kernels.stamp(k, a)
@@ -504,17 +524,18 @@ class Pool:
             kernels.stamp(k, a)
             started = self.launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
                 or _wait_for_a_seat(k, a["id"])
-            self.next_look = 0.0  # 可能还有空工位：接着看下一项
+            self.next_look = 0.0  # there may be free slots left: look at the next Order
         return started
 
     def idle(self, look: bool, started: bool) -> bool:
         """Chores, the keeper's round, and the idle report; then sleep until the next round. False: done."""
         if look:
             self.queues.chores()
-        # 看护 Agent：到了间隔、有新的事可看才另开一个进程跑一轮；不占工位，出什么错都不影响这里。
+        # The keeper: a round in a separate process, only when its interval is up and there is something new to look at;
+        # it takes no slot, and none of its errors touch this loop.
         kept = self.keeping.tick(self.cfg, {*self.workers, *self.adopted}) if self.desk is not None else ""
         if kept == "finished":
-            self.next_look = 0.0  # 它可能恢复了派活、批了单：马上再看一遍
+            self.next_look = 0.0  # it may have reopened dispatch or approved an Order: look again at once
         if started or self.workers or self.adopted:
             if self.idle_since is None:
                 self.idle_since = len(self.touched) - (1 if started else 0)
@@ -522,7 +543,9 @@ class Pool:
                 and not self.queues.pending:
             if not self.resident:
                 return False
-            if self.idle_since is not None and not self.github_error:  # 刚空下来（连不上 GitHub 时不知道队列空没空，不说）：报告一次，之后安静地等，不重复刷
+            # just went idle (with GitHub unreachable it is unknown whether the queue is empty, so say nothing): report
+            # once, then wait quietly without repeating
+            if self.idle_since is not None and not self.github_error:
                 _idle_report(self.k, self.dm, self.touched[self.idle_since:])
                 self.idle_since = None
         time.sleep(POLL_SECONDS if started else POLL_SECONDS * 2)
@@ -530,20 +553,21 @@ class Pool:
 
 
 class InUse:
-    """派活进程正在用的那一份内核配置：最近一次读得通、查得过的。派活期间一直存在 k.config.last_good：
-    运行中把配置改坏了，这个进程和它起的总控都读那一份，改好了马上又读真的（k.config.file 每次现判）。"""
+    """The Kernel config the dispatcher is using: the last one that read and passed the check. It stays in
+    k.config.last_good while dispatch runs: if the config is broken while SIA runs, this process and the supervisors it
+    starts read that one, and the real one again as soon as it is fixed (k.config.file decides at each read)."""
 
     def __init__(self, k, cfg) -> None:
-        self.k, self.bad = k, ""  # bad：真的那份现在坏在哪
+        self.k, self.bad = k, ""  # bad: what is wrong with the real one now
         self.cfg, self.team = cfg, agents.from_config(cfg.agent)
-        k.config.drop_last_good()  # 上一个派活进程意外退出时留下的
+        k.config.drop_last_good()  # left by the last dispatcher when it exited by accident
         k.config.note_read()
         k.config.follow_last_good = True
         self.stamp = None
-        for _ in range(3):  # 开头查过的那份和存下的要是同一份：读的当口又被改了就重来
+        for _ in range(3):  # the one checked at the start and the one kept must be the same: if it changed while being read, try again
             try:
                 stamp, text, cfg, team = self._read()
-            except Exception:  # noqa: BLE001 —— 刚被改坏：先按启动时的派，下一圈 refresh 会说
+            except Exception:  # noqa: BLE001 -- just broken: dispatch as at the start; the next round's refresh says so
                 return
             if stamp == _stamp(k.config.real):
                 self.stamp, self.cfg, self.team = stamp, cfg, team
@@ -551,7 +575,7 @@ class InUse:
                 return
 
     def _read(self):
-        """真的那一份：（改动时刻, 原文, 读出来的配置, 工位）。坏的就抛。"""
+        """The real one: (change time, text, the config read, slots). Raises if broken."""
         k = self.k
         k.config.follow_last_good = False
         try:
@@ -562,7 +586,7 @@ class InUse:
     def _keep(self, text: str) -> None:
         try:
             self.k.config.keep_last_good(text)
-        except OSError as e:  # 存不下（盘满）不该拖垮派活
+        except OSError as e:  # failing to keep it (disk full) must not bring dispatch down
             self.k.record.event("config_not_kept", None, error=str(e)[:200])
 
     def refresh(self, dm) -> None:
@@ -572,13 +596,14 @@ class InUse:
         k = self.k
         try:
             _, text, cfg, team = self._read()
-        except Exception as e:  # noqa: BLE001 —— 配置改成什么样都不许拖垮派活
+        except Exception as e:  # noqa: BLE001 -- whatever the config is changed to, it must not bring dispatch down
             self.stamp, was, self.bad = stamp, self.bad, str(e) or type(e).__name__
-            if self.bad == was:  # 同一个原因：恢复之前只记一条、只告警一次（#802）
+            if self.bad == was:  # the same reason: until it recovers, one record and one alert only (#802)
                 return
             k.record.event("config_reload_failed", None, reason=self.bad[:300])
             self._note(k.config.note_unread, self.bad)
-            kernel_flow.alert(k, dm, f"{k.config.UNREAD}：派活进程继续按改之前的配置派活，改好之后自动读进来。原因：{self.bad}")
+            kernel_flow.alert(k, dm, f"{k.config.UNREAD}: the dispatcher goes on with the config from before the change, "
+                                     f"and reads it in by itself once it is fixed. Reason: {self.bad}")
         else:
             self.stamp, self.bad, self.cfg, self.team = stamp, "", cfg, team
             self._keep(text)
@@ -588,11 +613,11 @@ class InUse:
     def _note(self, write, *args) -> None:
         try:
             write(*args)
-        except OSError as e:  # 记不下（盘满）不该拖垮派活
+        except OSError as e:  # failing to record it (disk full) must not bring dispatch down
             self.k.record.event("config_not_kept", None, error=str(e)[:200])
 
     def why_not_start(self) -> str:
-        """现在新起的总控起不起得来：起不来的原因（配置改坏不算，它们读最近一次好的那份）。"""
+        """Whether a new supervisor can start now: why not, if it cannot (a broken config does not count; they read the last good one)."""
         try:
             self.k.config.startable(self.k)
         except limits.ConfigError as e:
@@ -600,7 +625,7 @@ class InUse:
         return ""
 
     def why_not(self) -> str:
-        """现在从头启动一个派活进程起不起得来（它只读真的那份配置）。"""
+        """Whether a dispatcher started from scratch now could start (it reads only the real config)."""
         return self.bad or self.why_not_start()
 
     @staticmethod
@@ -611,15 +636,16 @@ class InUse:
 
 
 def _never_taken_over(k, attempt_id: str) -> None:
-    """总控进程还没接手就退出了（例如配置在这期间被改坏）：按叫停收尾，现场保留。"""
+    """The supervisor exited before it took over (say, the config broke meanwhile): wrapped up as stopped, workspace kept."""
     a = k.runs.get(attempt_id)
     if runs.is_running(a) and a.get("supervisor_pid") == os.getpid():
-        # 自己接着做，有次数上限（ADR-0033）：起不来的原因没过去，几次之后归人
-        k.runs.end_segment(a, runs.Paused.crashed("这次尝试的总控进程没能开始，内核按叫停处理；详情见过程记录里的 worker 日志。"))
+        # Carries on by itself, with a cap on the count (ADR-0033): if what stops it from starting does not pass, it goes to a person after a few tries
+        k.runs.end_segment(a, runs.Paused.crashed("This Run's supervisor could not start, so the Kernel treated it as "
+                                                  "stopped. See the worker log in the process log."))
 
 
 def _wait_for_a_seat(k, attempt_id: str) -> bool:
-    """新开工的 Run 没坐下（席位刚被占了）：停下等，有席位就自动接着做。"""
+    """A new Run that did not sit down (the seat was just taken): stop and wait; it carries on by itself once there is a seat."""
     a = k.runs.get(attempt_id)
     if runs.is_running(a) and a.get("supervisor_pid") == os.getpid():
         k.runs.end_segment(a, runs.Paused.for_seat())
@@ -644,34 +670,34 @@ def _take_request(k, attempt_id: str) -> None:
 
 
 def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[int, str]:
-    """SIA 正在运行时的 `sia resume [第几次]`：不另起一摊，把要续做的 Run 交给正在运行的派活进程（占一个工位）。"""
+    """`sia resume [number]` while SIA runs: no second dispatcher; the Runs to resume are handed to the running dispatcher (each takes a slot)."""
     try:
         chosen = [k.runs.pending(number)] if number is not None else \
             [a for a in k.runs.all() if runs.is_pending(a)]
         if not chosen:
-            raise runs.Refused("现在没有停在半路的尝试，没有可以续做的。")
+            raise runs.Refused("No Run is stopped part-way now. There is nothing to resume.")
         dm = workflow_host.decision_maker(k)
         ready = [a for a in chosen if runs.ready_to_resume(a, dm.open_items)]
         if not ready:
             a = chosen[0]
-            raise runs.Refused(f"第 {a['number']} 次尝试还在等决定方回答 {len(dm.open_items(a['id']))} 项，"
-                            "请先用 `sia inbox` 查看并回答，再续做。")
+            raise runs.Refused(f"Run {a['number']} still waits for the decision maker to answer {len(dm.open_items(a['id']))} items. "
+                            "Read and answer them with `sia inbox` first, then resume.")
     except (limits.ConfigError, runs.Refused) as e:
         return runs.EXIT_REFUSED, str(e)
     with filelock.rewriting(_requests_file(k), lambda: _requests(k)) as waiting:
         waiting += [a["id"] for a in ready if a["id"] not in waiting]
     for a in ready:
         k.record.event("resume_requested", a["id"], by=by)
-    names = "、".join(f"第 {a['number']} 次" for a in ready)
-    return runs.EXIT_OK, (f"SIA 正在运行：{names}尝试已交给它续做（仍算同一次，占一个工位；工位都忙时排在前面，"
-                       "空出来就接）。用 `sia status` 看进度。")
+    names = ", ".join(f"Run {a['number']}" for a in ready)
+    return runs.EXIT_OK, (f"SIA is running: {names} handed to it to resume (still the same Run, taking a slot; when every slot is "
+                       "busy it is first in line and starts when one frees up). See progress with `sia status`.")
 
 
 def _resumable(k, cfg, workers: dict, adopted: dict) -> list[str]:
-    """决定方在 SIA 运行中要求续做的 Run（按要求的先后）。"""
+    """Runs the decision maker asked to resume while SIA runs (in the order asked)."""
     attempts = {a["id"]: a for a in k.runs.all()}
     out = [aid for aid in _requests(k) if aid in attempts and runs.is_pending(attempts[aid])]
-    for aid in _requests(k):  # 已经不用续做的（做完、放弃了）从请求里拿掉
+    for aid in _requests(k):  # ones that need no resume any more (done, abandoned) are dropped from the requests
         if aid not in out:
             _take_request(k, aid)
     return [aid for aid in out if aid not in workers and aid not in adopted]
@@ -693,7 +719,7 @@ def _reap(pid: int) -> None:
 
 
 def _taken_over(k, attempt_id: str, proc: subprocess.Popen) -> bool:
-    """派出去的总控进程已经接手（或已经退出）：换内核重新启动前要等这一步，不然新进程认不出它。"""
+    """The supervisor sent out has taken over (or exited): a Kernel switch restart waits for this, or the new process would not know it."""
     return proc.poll() is not None or k.runs.get(attempt_id).get("supervisor_pid") == proc.pid
 
 
@@ -711,11 +737,12 @@ def _idle_report(k, dm, touched: list[str]) -> None:
     mine = [k.runs.get(i) for i in dict.fromkeys(touched)]
     done = [desks.where(a) for a in mine if desks.where(a) and runs.is_succeeded(a)]
     failed = [desks.where(a) for a in mine if desks.where(a) and runs.is_failed(a)]
-    lines = ["队列空了，工位也都空着。SIA 留着等新的工作：用 `sia approve <编号>` 批准，空工位马上接走。"]
+    lines = ["The queue is empty and every slot is free. SIA stays and waits for new work: approve it with "
+             "`sia approve <number>`, and a free slot takes it at once."]
     if done:
-        lines.append("上次空闲以来完成：" + order_queue.names(done))
+        lines.append("Done since the last idle: " + order_queue.names(done))
     if failed:
-        lines.append("上次空闲以来没做成：" + order_queue.names(failed))
+        lines.append("Not done since the last idle: " + order_queue.names(failed))
     dm.report("\n".join(lines))
     k.record.event("idle_waiting", None, **order_queue.settled(done, failed))
 
@@ -728,19 +755,19 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[in
     failed = [desks.where(a) for a in mine if desks.where(a) and runs.is_failed(a)]
     lines = []
     if stopped and pending:
-        lines.append("已叫停：所有正在进行的尝试都已停下，现场保留。用 `sia resume` 全部接着做。")
+        lines.append("Stopped: every Run in progress has stopped, workspaces kept. `sia resume` carries them all on.")
     elif stopped:
-        lines.append("已叫停：SIA 停下了，没有停在半路的尝试。")
+        lines.append("Stopped: SIA has stopped, and no Run is stopped part-way.")
     elif serving:
-        lines.append("没有可做的已批准工作了。SIA 停下，等待决定方批准新的工作（`sia approve <编号>`）。")
+        lines.append("No approved work is left to do. SIA stops and waits for you to approve new work (`sia approve <number>`).")
     if done:
-        lines.append("这一轮完成：" + order_queue.names(done))
+        lines.append("Done this round: " + order_queue.names(done))
     if failed:
-        lines.append("这一轮没做成：" + order_queue.names(failed))
+        lines.append("Not done this round: " + order_queue.names(failed))
     if pending:
-        lines.append("停在半路的尝试：" + "、".join(f"第 {a['number']} 次" for a in pending)
-                     + "。等决定方的用 `sia inbox` 查看并回答；之后用 `sia resume`（或 `sia resume <第几次>`）接着做，"
-                       "也可以用 `sia abandon <第几次>` 放弃。")
+        lines.append("Runs stopped part-way: " + ", ".join(f"Run {a['number']}" for a in pending)
+                     + ". For those waiting for the decision maker, read and answer with `sia inbox`; then `sia resume` (or "
+                       "`sia resume <number>`) carries them on, or `sia abandon <number>` abandons one.")
     report = "\n".join(lines + [""] + [attempt_text(a) for a in mine]).rstrip()
     if serving and not stopped and not pending:
         dm.report(report)

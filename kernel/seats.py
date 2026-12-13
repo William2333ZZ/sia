@@ -1,14 +1,16 @@
-"""席位：每个 Agency（SIA 自己、每个登记的项目）分到哪几个工位（受保护的内核，ADR-0027 第 1b 步）。
+"""Seats: which slots each Agency (SIA itself, each registered project) gets (protected Kernel, ADR-0027 step 1b).
 
-内核配置 agent.slots 里有任何一个工位写了 agency 才用；一个都没写时，这里只剩 Counted 一条路，
-派活和以前一样只数空几个，工位号由每次 Run 自己在第一次调用智能体时定。
+Used only when some slot in the Kernel config's agent.slots names an agency. When none does, only the Counted path is
+left: dispatch counts free places as before, and each Run picks its slot number at its first agent call.
 
-写了以后：
-- 没写 agency（或写 "sia"）的工位是公用池，给 SIA；写了项目名的只给那个项目，空着也不借。
-  一个席位都没分到的项目用公用池。
-- 席位只管并发，不绑程序、会话、目录：新开工的 Run 用席位上写的程序，续做的 Run 拿自己 Agency 的任意一个空席位。
-- 席位由派活进程定，起总控之前写进 Run 状态（slot、seat_holder）；总控起来先核对令牌、写上自己的进程号。
-  派活进程死在哪一刻，新的派活进程都看得出哪个席位还有人，不会再给别人。
+Once agencies are named:
+- A slot with no agency (or "sia") is in the shared pool, for SIA. A slot with a project name is only for that
+  project and is not lent out, even when free. A project that got no seat uses the shared pool.
+- Seats only bound concurrency. They bind no program, session or folder: a new Run uses the programs written on
+  its seat; a resumed Run takes any free seat of its own Agency.
+- The dispatcher picks the seat and writes it into the Run state (slot, seat_holder) before it starts the
+  supervisor. The supervisor first checks the token and writes its own process id. Whenever the dispatcher dies, a
+  new dispatcher can still tell which seats are taken and does not give them to anyone else.
 """
 
 from __future__ import annotations
@@ -21,50 +23,52 @@ from kernel import agents, desks, filelock, gates, runs
 from kernel.limits import ConfigError
 
 SIA = "sia"
-TOKEN = "SIA_SEAT_TOKEN"  # 派活进程给总控的令牌，经环境变量
-# 派活进程写了席位、起了总控就死了：总控最多这么久还没接手，就当它没起来（秒）。
+TOKEN = "SIA_SEAT_TOKEN"  # the token the dispatcher gives the supervisor, through an environment variable
+# The dispatcher wrote the seat, started the supervisor, then died: if the supervisor has not taken over within this
+# many seconds, treat it as never started.
 TAKEOVER_SECONDS = 30
 
 
 def agency_of(a: dict) -> str:
-    """这次 Run 是哪个 Agency 的：项目的 Run 是项目名，别的都是 SIA。"""
+    """Which Agency this Run belongs to: a project's Run is the project name, everything else is SIA."""
     return (desks.order_of(a) or {}).get("project") or (a.get("project") or {}).get("name") or SIA
 
 
 def check(cfg, team: agents.Team) -> None:
-    """席位写错了就拒绝（派活进程在运行中遇到，会沿用改之前的配置）。"""
+    """Refuse wrong seats (a dispatcher that meets this while running keeps the config from before the change)."""
     from kernel import line_packages
     for i, slot in enumerate(team.slots, 1):
         unknown = sorted(set(slot) - {*agents.ROLES, "agency"})
         if unknown:
-            raise ConfigError(f"SIA 没有启动：内核配置 agent.slots 的第 {i} 个工位里写了不认识的 {'、'.join(unknown)}"
-                              "（只认 implementer、reviewer、agency）。")
+            raise ConfigError(f"SIA did not start: slot {i} in the Kernel config's agent.slots has unknown {', '.join(unknown)} "
+                              "(only implementer, reviewer and agency are known).")
         if not line_packages.NAME_RE.fullmatch(slot.get("agency", SIA)):
-            raise ConfigError(f"SIA 没有启动：内核配置 agent.slots 的第 {i} 个工位的 agency 写的是 {slot['agency']!r}，"
-                              "要写项目名（小写字母、数字和连字符），或者 sia。")
+            raise ConfigError(f"SIA did not start: the agency of slot {i} in the Kernel config's agent.slots is {slot['agency']!r}. "
+                              "Write a project name (lowercase letters, digits and hyphens), or sia.")
     if not team.assigned:
         return
     if cfg.parallel_attempts <= 1 or len(team.slots) != cfg.parallel_attempts:
-        raise ConfigError(f"SIA 没有启动：内核配置 agent.slots 里有工位写了 agency，这时工位要一个不多一个不少："
-                          f"现在写了 {len(team.slots)} 个，parallel_attempts 是 {cfg.parallel_attempts}（要大于 1）。")
+        raise ConfigError(f"SIA did not start: some slots in the Kernel config's agent.slots name an agency, so the slots must "
+                          f"match exactly. There are {len(team.slots)}; parallel_attempts is {cfg.parallel_attempts} (it must be more than 1).")
     if not team.slots_of(SIA):
-        raise ConfigError("SIA 没有启动：内核配置 agent.slots 里每个工位都给了项目，至少要留一个给 SIA 自己（不写 agency）。")
+        raise ConfigError("SIA did not start: every slot in the Kernel config's agent.slots is given to a project. "
+                          "Leave at least one for SIA itself (no agency).")
 
 
 def room(k, cfg, team: agents.Team, workers, adopted):
-    """这一圈还有哪些位子。"""
+    """The places left this round."""
     live = {*workers, *adopted}
     if not team.assigned:
         return Counted(k, cfg, team, live)
     return Assigned(k, cfg, team, live)
 
 
-# ---------------------------------------------------------------- 总控接手
+# ---------------------------------------------------------------- the supervisor takes over
 
 def claim(k, attempt_id: str) -> bool:
-    """总控起来后的第一件事：席位还是给我的吗。是就写上自己的进程号；已经另起了一个总控、或派我的派活进程死了
-    而我又来晚了（席位可能已经给了别人）就返回 False，自己退出。
-    没有令牌（没按席位派）就什么都不查。"""
+    """The supervisor's first step once started: is the seat still mine? If so, write my process id. If another
+    supervisor has started already, or the dispatcher that sent me died and I came too late (the seat may be someone
+    else's now), return False and exit. Without a token (not dispatched by seat), check nothing."""
     token = os.environ.pop(TOKEN, None)
     if token is None:
         return True
@@ -81,18 +85,18 @@ def claim(k, attempt_id: str) -> bool:
 
 
 def claimed_by(a: dict) -> int | None:
-    """接手了这次 Run 的席位、还活着的那个总控的进程号。"""
+    """The process id of the live supervisor that took this Run's seat."""
     worker = (a.get("seat_holder") or {}).get("worker")
     return worker["pid"] if _alive(worker) else None
 
 
 def occupied(a: dict, live: set[str]) -> bool:
-    """这次 Run 现在占着席位。live：这个派活进程手里还没退出的总控。"""
+    """This Run holds a seat now. live: this dispatcher's supervisors that have not exited."""
     return runs.is_running(a) or a["id"] in live or _promised(a)
 
 
 def _promised(a: dict) -> bool:
-    """席位有总控坐着，或者别的派活进程刚起的总控可能正要来坐。"""
+    """A supervisor sits in the seat, or one another dispatcher just started may be about to sit."""
     if claimed_by(a) is not None:
         return True
     holder = a.get("seat_holder") or {}
@@ -101,7 +105,8 @@ def _promised(a: dict) -> bool:
 
 
 def _me() -> dict:
-    """这个进程：进程号会被系统重用，号码加上起的时刻才认得出是不是同一个（换内核重新启动不改变起的时刻）。"""
+    """This process. The system reuses process ids, so only the id plus its start time tells it is the same one
+    (a restart for a Kernel switch keeps the start time)."""
     from kernel import keeper
     return {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}
 
@@ -115,10 +120,10 @@ def _lock(k):
     return k.kernel_dir / "state" / "seats.lock"
 
 
-# ---------------------------------------------------------------- 这一圈的位子
+# ---------------------------------------------------------------- the places this round
 
 class Counted:
-    """没有工位写 agency：只数空几个。"""
+    """No slot names an agency: only count free places."""
 
     def __init__(self, k, cfg, team, live) -> None:
         self.k, self.cfg, self.team, self.live = k, cfg, team, live
@@ -135,7 +140,7 @@ class Counted:
         return None if self.full else 0
 
     def can_start(self, closed: dict) -> bool:
-        """有没有能派新活的位子（派活闸没挡着的）。"""
+        """Whether a place can take new work (one no dispatch gate holds back)."""
         if self.full:
             return False
         if not closed:
@@ -149,21 +154,21 @@ class Counted:
         return False
 
     def sit(self, attempt_id: str, seat: int) -> tuple[bool, str | None]:
-        """坐下：返回（坐下了没有, 给总控的令牌——不按席位派就没有）。"""
+        """Sit down: returns (sat down or not, the supervisor's token -- none when not dispatched by seat)."""
         self.live.add(attempt_id)
         self.free -= 1
         return True, None
 
 
 class Assigned:
-    """按席位派：每个 Agency 用自己的席位。"""
+    """Dispatch by seat: each Agency uses its own seats."""
 
     def __init__(self, k, cfg, team, live) -> None:
         self.k, self.team, self.live = k, team, set(live)
         holding = [a for a in k.runs.all() if occupied(a, live)]
         self.runs = {a["id"] for a in holding}
         self.taken = {a["slot"] for a in holding if "slot" in a}
-        self.left = cfg.parallel_attempts - len(holding)  # 刚换成按席位派、或刚改小时，在跑的可能比席位还多
+        self.left = cfg.parallel_attempts - len(holding)  # just switched to seats, or just lowered: more may run than there are seats
 
     def _free(self, agency: str) -> list[int]:
         return [] if self.left <= 0 else [i for i in self.team.slots_of(agency) if i not in self.taken]
@@ -192,16 +197,16 @@ class Assigned:
         return agency != SIA and agency in self.team.agencies
 
     def sit(self, attempt_id: str, seat: int) -> tuple[bool, str | None]:
-        """拿着锁再看一遍才坐：这一圈开头看过之后，前一个派活进程起的总控可能刚刚接手。"""
+        """Look once more under the lock before sitting: since this round began, a supervisor the last dispatcher started may have just taken over."""
         token = uuid.uuid4().hex
         with filelock.hold(_lock(self.k)):
             everyone = self.k.runs.all()
             a = next(x for x in everyone if x["id"] == attempt_id)
             running_elsewhere = runs.is_running(a) and a.get("supervisor_pid") != os.getpid()
             if running_elsewhere or a["id"] in self.live or _promised(a):
-                return False, None  # 这次 Run 已经有总控在做（或正要来）
+                return False, None  # a supervisor works on this Run already (or is about to)
             if any(x.get("slot") == seat and occupied(x, self.live) for x in everyone if x["id"] != attempt_id):
-                return False, None  # 席位刚被别的 Run 占了
+                return False, None  # another Run just took the seat
             fresh = "programs" not in a
             if fresh:
                 a["programs"] = self.team.programs_at(seat)
@@ -218,7 +223,7 @@ class Assigned:
 
 
 def strays(k, live: set[str]) -> dict[str, int]:
-    """上一个派活进程起的、刚刚才接手的总控：{Run: 进程号}。新派活进程启动时还看不见它们，之后接管下来。"""
+    """Supervisors the last dispatcher started that only just took over: {Run: process id}. A new dispatcher cannot see them at start; it adopts them later."""
     out = {}
     for a in k.runs.all():
         pid = claimed_by(a) if a["id"] not in live else None
@@ -228,10 +233,10 @@ def strays(k, live: set[str]) -> dict[str, int]:
 
 
 def status_line(team: agents.Team, registered) -> str:
-    """`sia status`：席位分给了谁。"""
+    """`sia status`: who the seats are given to."""
     if not team.assigned:
         return ""
-    parts = [f"{'SIA' if x == SIA else x} {len(team.slots_of(x))} 个"
-             + ("（没写 agency 或写了 sia 的；没分到席位的项目也用它）" if x == SIA else
-                "" if x in registered else "（这个项目没有登记，空着）") for x in team.agencies]
-    return "席位：" + "、".join(parts) + "。"
+    parts = [f"{'SIA' if x == SIA else x} {len(team.slots_of(x))}"
+             + (" (slots with no agency or with sia; projects with no seat use them too)" if x == SIA else
+                "" if x in registered else " (this project is not registered; left empty)") for x in team.agencies]
+    return "Seats: " + ", ".join(parts) + "."

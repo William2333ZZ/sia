@@ -78,11 +78,11 @@ class On(Case):
             self.assertNotEqual(self.home.sia("overrule", bad, "do not do it").returncode, 0, bad)
         r = self.home.sia("overrule", "front#2", "not now")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("front#2 的批准已撤下", r.stdout)
+        self.assertIn("The approval of front#2 is withdrawn", r.stdout)
         self.assertFalse(self.front_items()["2"]["approved"])
         mine = self.project_gh().get_issue(2)
         self.assertNotIn("ready-for-agent", mine["labels"])
-        self.assertIn("决定方改判", "\n".join(mine["comments"]))
+        self.assertIn("The decision maker overruled", "\n".join(mine["comments"]))
         self.assertIn("ready-for-agent", self.home.gh.get_issue(m)["labels"], "SIA's Order with the same number was not touched")
         self.assertEqual(self.home.gh.get_issue(m)["comments"], [])
         [e] = [e for e in self.home.events() if e["event"] == "triage_overruled"]

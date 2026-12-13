@@ -48,7 +48,7 @@ class Local(Case):
         git(work, "push", "-q", str(repo), "HEAD:refs/heads/main")
         r = self.order("--project", "front")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("开好了：#1。还没有批准", r.stdout)
+        self.assertIn("Opened: #1. It is not approved yet", r.stdout)
         self.home.sia("serve", "--until-idle", timeout=60)
         self.assertEqual(self.home.attempts(), [], "not dispatched before approval")
         self.assertEqual(self.home.sia("approve", "1").returncode, 0)
@@ -57,7 +57,7 @@ class Local(Case):
         (a,) = self.home.attempts()
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(git(repo, "--git-dir", str(repo), "show", "main:app.txt"), "home page\n")
-        self.assertIn("#1　关了", self.listed_closed())
+        self.assertIn("#1  closed", self.listed_closed())
         self.assertFalse(self.gh_ran.exists(), "gh was never touched")
 
     def listed_closed(self) -> str:
@@ -74,14 +74,14 @@ class Local(Case):
 
     def test_bad_requests_say_why(self):
         self.configure({})
-        for args, said in ((("--project", "nobody"), "没有登记"), (("--title", " "), "要写")):
+        for args, said in ((("--project", "nobody"), "is not registered"), (("--title", " "), "write `sia order add")):
             r = self.order(*args)
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn(said, r.stdout)
         r = self.home.sia("order", "add", "--title", "x", "--body-file", "/nonexistent")
         self.assertEqual(r.returncode, 2)
         self.home.setup({}, parallel=1)
-        self.assertIn("在 GitHub 上", self.order().stdout)
+        self.assertIn("on GitHub", self.order().stdout)
 
 
 class Store(Case):

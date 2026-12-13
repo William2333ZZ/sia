@@ -96,7 +96,7 @@ class Crash(Case):
         a = self.run_()
         self.assertEqual((a["status"], a.get("stop_kind")), ("stopped", "crash"), a["reason"])
         self.assertEqual(self.causes(), [])
-        self.assertIn("自动续做关着", self.status())
+        self.assertIn("Self-resume is off", self.status())
         self.config(self_resume={"enabled": True})
         self.serve()
         self.assertEqual(self.run_()["status"], "succeeded")
@@ -109,7 +109,7 @@ class Crash(Case):
         self.serve(expect=3)
         self.assertEqual(self.run_()["status"], "stopped")
         self.assertEqual(self.causes(), [])
-        self.assertIn("第 2 次自己接着做", self.status())
+        self.assertIn("it carries on by itself (resume 2)", self.status())
         # Used up (three automatic resumes so far): the person gets one report, and it waits for them.
         self.record(self_resumed=[{"at": 0, "cause": "crash"}] * 3)
         self.serve(expect=3)
@@ -117,8 +117,8 @@ class Crash(Case):
         gave_up = self.home.events("self_resume_gave_up")
         self.assertEqual([(e["cause"], e["count"]) for e in gave_up], [("crash", 3)])
         reports = (self.home.kernel / "channel" / "reports.md").read_text()
-        self.assertEqual(reports.count("这次不再自己续做"), 1)
-        self.assertIn("再停下就归人看", self.status())
+        self.assertEqual(reports.count("so it does not resume it this time"), 1)
+        self.assertIn("Stopped again, it goes to a person", self.status())
         r = self.home.sia("resume", "1", timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.run_()["status"], "succeeded")
@@ -183,7 +183,7 @@ class GuardStop(Case):
         self.serve(expect=3)
         self.assertEqual(self.run_()["status"], "stopped")
         self.assertEqual(self.home.events("self_resumed"), [])
-        self.assertIn("看护程序紧急停机", self.status())
+        self.assertIn("the guard's emergency stop", self.status())
 
     def test_a_run_the_guard_had_to_kill_outright_waits_for_a_person_even_if_recorded_after_guard_resume(self):
         at = self.started_inside_the_window(signal.SIGKILL)
@@ -202,7 +202,7 @@ class GuardStop(Case):
         at = self.halt()
         self.serve(expect=3)
         self.assertEqual(self.causes(), [])
-        self.assertIn("看护程序处于“已停”状态", self.status())
+        self.assertIn("the guard is in its \"stopped\" state", self.status())
         self.guard_resume(at)
         self.serve()
         self.assertEqual(self.run_()["status"], "succeeded")
@@ -305,7 +305,7 @@ class GitHubBlip(Case):
         a = self.run_()
         self.assertEqual((a["status"], a.get("stop_kind")), ("stopped", "github"), a["reason"])
         self.assertEqual(self.causes(), [], "GitHub still does not answer: it waits")
-        self.assertIn("GitHub 连不上", self.status())
+        self.assertIn("GitHub cannot be reached", self.status())
         self.home.gh.fail_next("get_issue", 0)
         self.serve()
         self.assertEqual(self.run_()["status"], "succeeded")
@@ -330,7 +330,7 @@ class AsBefore(Case):
         if config:
             self.config(**config)
         self.status()  # records the stop
-        self.record(stop_kind="plan", plan_wait={"program": "fake", "until": until}, reason="套餐额度用完了，到时自动接着做")
+        self.record(stop_kind="plan", plan_wait={"program": "fake", "until": until}, reason="Plan usage used up; carries on by itself at the reset")
 
     def test_a_plan_wait_carries_on_after_an_unrelated_later_sia_stop(self):
         self.plan_stopped(time.time() - 1)
@@ -359,7 +359,7 @@ class AsBefore(Case):
         self.status()
         f = self.home.kernel / "state" / "attempts" / f"{self.by_item()[one]['id']}.json"
         a = json.loads(f.read_text())
-        a.update(stop_kind="plan", plan_wait={"program": "fake", "until": time.time() - 1}, reason="套餐额度用完了")
+        a.update(stop_kind="plan", plan_wait={"program": "fake", "until": time.time() - 1}, reason="Plan usage used up")
         f.write_text(json.dumps(a, ensure_ascii=False))
         self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual([e["gate"] for e in self.home.events("dispatch_paused")], ["failures"])
@@ -466,9 +466,9 @@ class Decide(unittest.TestCase):
         self.assertEqual(resuming.settings({"self_resume": {"enabled": False}})[0].enabled, False)
         self.assertEqual(resuming.settings({"self_resume": {"max_per_run": 0, "backoff_seconds": 5}}),
                          (Settings(True, 0, 5.0), ""))
-        for spec, word in ((True, "对象"), ({"enabled": "no"}, "enabled"), ({"max_per_run": -1}, "max_per_run"),
+        for spec, word in ((True, "must be an object"), ({"enabled": "no"}, "enabled"), ({"max_per_run": -1}, "max_per_run"),
                            ({"max_per_run": True}, "max_per_run"), ({"backoff_seconds": "1m"}, "backoff_seconds"),
-                           ({"retries": 3}, "不认识的项")):
+                           ({"retries": 3}, "unknown settings")):
             with self.subTest(spec=spec):
                 s, problem = resuming.settings({"self_resume": spec})
                 self.assertFalse(s.enabled, "written wrong means off")
@@ -535,7 +535,7 @@ class EndedByGuard(unittest.TestCase):
             text = datetime.fromtimestamp(resumed).astimezone().isoformat(timespec="seconds")
             last.write_text(json.dumps({"at": "2001-01-01T00:00:00+00:00", "resumed_at": text}))
             self.assertEqual(resuming.ended_by_guard(k, a), want, text)
-        for junk in ("{坏的", "[1]", json.dumps({"resumed_at": 7})):
+        for junk in ("{broken", "[1]", json.dumps({"resumed_at": 7})):
             last.write_text(junk)  # unreadable: counts as just now, a person decides
             self.assertTrue(resuming.ended_by_guard(k, a), junk)
 

@@ -44,17 +44,17 @@ def person_reason(reason) -> bool:
 WAITS = ("plan", "seat", "login")
 COUNTED = ("crash", "service", "github")
 CAUSE_PLAIN = {
-    "answered": "要等的都答完了",
-    "plan": "等套餐额度重置",
-    "seat": "等席位",
-    "login": "等登录恢复",
-    "crash": "SIA 的内核进程意外退出",
-    "service": "派活进程被系统结束（服务重启、关机）",
-    "github": "GitHub 连不上",
+    "answered": "everything it waited for is answered",
+    "plan": "waiting for the plan usage to reset",
+    "seat": "waiting for a seat",
+    "login": "waiting for the login to work again",
+    "crash": "SIA's Kernel process exited by accident",
+    "service": "the system ended the dispatcher (service restart, shutdown)",
+    "github": "GitHub cannot be reached",
 }
-PERSON_PLAIN = ("它是决定方叫停的（`sia stop`，或在 `sia serve` 的终端里按 Ctrl-C、关掉终端），"
-                "由人决定要不要接着做：`sia resume` 或 `sia abandon`")
-GUARD_PLAIN = "看护程序紧急停机（`guard stop`）时结束了它，由人决定要不要接着做：`sia resume` 或 `sia abandon`"
+PERSON_PLAIN = ("you stopped it (`sia stop`, or Ctrl-C or closing the terminal of `sia serve`). "
+                "A person decides whether to carry on: `sia resume` or `sia abandon`")
+GUARD_PLAIN = "the guard's emergency stop (`guard stop`) ended it. A person decides whether to carry on: `sia resume` or `sia abandon`"
 # The same GitHub probe is not repeated for this long (seconds); a failed one is tried again after it.
 PROBE_SECONDS = 30
 
@@ -73,22 +73,22 @@ def settings(raw: dict) -> tuple[Settings, str]:
     spec = raw.get("self_resume") if isinstance(raw, dict) else None
     if spec is None:
         return Settings(), ""
-    off, tail = Settings(enabled=False), "；现在自动续做关着。"
+    off, tail = Settings(enabled=False), "; self-resume is off now."
     if not isinstance(spec, dict):
-        return off, "内核配置里的 self_resume 要写成一个对象，例如 {\"enabled\": false}" + tail
+        return off, "self_resume in the Kernel config must be an object, for example {\"enabled\": false}" + tail
     unknown = sorted(set(spec) - set(Settings.__dataclass_fields__))
     if unknown:
-        return off, (f"内核配置里的 self_resume 有不认识的项：{'、'.join(unknown)}"
-                     f"（认识的有 {'、'.join(Settings.__dataclass_fields__)}）" + tail)
+        return off, (f"self_resume in the Kernel config has unknown settings: {', '.join(unknown)}"
+                     f" (known: {', '.join(Settings.__dataclass_fields__)})" + tail)
     enabled = spec.get("enabled", True)
     if not isinstance(enabled, bool):
-        return off, f"内核配置里的 self_resume.enabled 写的是 {enabled!r}，只能是 true 或 false" + tail
+        return off, f"self_resume.enabled in the Kernel config is {enabled!r}; it can only be true or false" + tail
     cap = spec.get("max_per_run", Settings.max_per_run)
     if isinstance(cap, bool) or not isinstance(cap, int) or cap < 0:
-        return off, f"内核配置里的 self_resume.max_per_run 写的是 {cap!r}，必须是不小于 0 的整数" + tail
+        return off, f"self_resume.max_per_run in the Kernel config is {cap!r}; it must be a whole number of 0 or more" + tail
     wait = spec.get("backoff_seconds", Settings.backoff_seconds)
     if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
-        return off, f"内核配置里的 self_resume.backoff_seconds 写的是 {wait!r}，必须是不小于 0 的数（秒）" + tail
+        return off, f"self_resume.backoff_seconds in the Kernel config is {wait!r}; it must be a number of 0 or more (seconds)" + tail
     return Settings(enabled, cap, float(wait)), ""
 
 
@@ -136,12 +136,12 @@ def decide(a: dict, now: Now) -> Verdict:
     rid = a["id"]
     if runs.is_waiting(a):
         if rid in now.asked or rid in now.holding:
-            return Verdict("person", "waiting", "它在等决定方答复或批准；答完了内核自己接着做")
+            return Verdict("person", "waiting", "it waits for the decision maker's answer or approval; once answered, the Kernel carries it on by itself")
         return Verdict("now", "answered", CAUSE_PLAIN["answered"])
     if runs.is_limit_reached(a):
-        return Verdict("person", "limit", "它到了上限，要人先调高上限，再用 `sia resume`")
+        return Verdict("person", "limit", "it reached its limit. A person raises the limit first, then runs `sia resume`")
     if not runs.is_stopped(a):
-        return Verdict("person", "other", "它没有停在半路")
+        return Verdict("person", "other", "it is not stopped part-way")
     kind = a.get("stop_kind") or ""
     if kind in WAITS:  # the dispatcher's own loops carry these on, as before ADR-0033
         return Verdict("later", kind, CAUSE_PLAIN[kind])
@@ -150,32 +150,34 @@ def decide(a: dict, now: Now) -> Verdict:
     if rid in now.person or kind == "person" or (kind != "service" and person_reason(a.get("reason"))):
         return Verdict("person", "person", PERSON_PLAIN)
     if rid in now.rolled_back:
-        return Verdict("person", "guard", "看护程序回退 Kernel 时它已经开工了（可能跑的就是出事的那一份），由人决定要不要接着做")
+        return Verdict("person", "guard", "it had started when the guard rolled the Kernel back (it may run the copy that "
+                                          "failed). A person decides whether to carry on")
     if kind not in COUNTED:
-        return Verdict("person", "other", "内核没有标明它为什么停下，由人看过原因再定：`sia resume` 或 `sia abandon`")
+        return Verdict("person", "other", "the Kernel did not say why it stopped. A person reads the reason and decides: `sia resume` or `sia abandon`")
     plain, s = CAUSE_PLAIN[kind], now.settings
     if not s.enabled:
-        return Verdict("person", kind, f"{plain}；自动续做关着（内核配置 self_resume.enabled 是 false），等你 `sia resume`")
+        return Verdict("person", kind, f"{plain}; self-resume is off (self_resume.enabled is false in the Kernel config), waiting for your `sia resume`")
     if now.halted:
-        return Verdict("later", kind, f"{plain}；看护程序处于“已停”状态（有人紧急停过机），撤掉之前不自己接着做")
+        return Verdict("later", kind, f"{plain}; the guard is in its \"stopped\" state (someone used the emergency stop). "
+                                      "It does not carry on by itself until that is lifted")
     held = sorted(p for p in (a.get("programs") or {}).values() if p in now.closed)
     if held:
-        return Verdict("later", kind, f"{plain}；{supply.program(held[0]).plain} 现在暂停派活，开闸后接着做")
+        return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
     done = [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
     if len(done) >= s.max_per_run:
-        return Verdict("person", kind, f"{plain}；内核已经自己续做过它 {len(done)} 次，再停下就归人看："
-                                       "`sia resume` 或 `sia abandon`", used_up=True)
+        return Verdict("person", kind, f"{plain}; the Kernel has resumed it {len(done)} times by itself. Stopped again, it goes to a person: "
+                                       "`sia resume` or `sia abandon`", used_up=True)
     due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done else 0.0
     if due > now.time:
-        return Verdict("later", kind, f"{plain}；约 {plan_usage.when(due).strip()} 第 {len(done) + 1} 次自己接着做")
+        return Verdict("later", kind, f"{plain}; at about {plan_usage.when(due).strip()} it carries on by itself (resume {len(done) + 1})")
     if kind == "github":
         answered = now.github.get(probe_key(a))
         if answered is None:
-            return Verdict("check", kind, f"{plain}；先看 GitHub 连上了没有")
+            return Verdict("check", kind, f"{plain}; first check whether GitHub can be reached")
         if not answered:
-            return Verdict("later", kind, f"{plain}；GitHub 还连不上，连上了接着做")
+            return Verdict("later", kind, f"{plain}; GitHub still cannot be reached. It carries on once it can")
     if not now.can_start:
-        return Verdict("later", kind, f"{plain}；派活进程核对过能起新的总控（登录、配置）就接着做")
+        return Verdict("later", kind, f"{plain}; it carries on once the dispatcher has checked it can start a new supervisor (login, config)")
     return Verdict("now", kind, plain)
 
 
@@ -382,8 +384,9 @@ class Resumer:
         done = sum(1 for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED)
         self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=key[1], count=done)
         try:
-            dm.report(f"第 {a['number']} 次 Run 又停下了（{CAUSE_PLAIN[v.cause]}）。内核已经自己续做过它 {done} 次，"
-                      f"这次不再自己续做：看过原因后用 `sia resume {a['number']}` 接着做，或 `sia abandon {a['number']}` 放弃。")
+            dm.report(f"Run {a['number']} stopped again ({CAUSE_PLAIN[v.cause]}). The Kernel has resumed it {done} times by itself, "
+                      f"so it does not resume it this time. Read the reason, then run `sia resume {a['number']}` to carry on, "
+                      f"or `sia abandon {a['number']}` to abandon it.")
         except (ConfigError, OSError):
             pass  # the event above is the record; a broken channel must not stop the dispatcher
 
@@ -397,8 +400,8 @@ def status_line(k) -> str:
     if problem:
         return problem
     if not s.enabled:
-        return ("自动续做关着（内核配置 self_resume.enabled 是 false）：内核进程意外退出、被系统结束、"
-                "GitHub 连不上而停下的 Run，都等你 `sia resume`。")
+        return ("Self-resume is off (self_resume.enabled is false in the Kernel config): Runs stopped because the Kernel process "
+                "exited by accident, the system ended it, or GitHub could not be reached all wait for your `sia resume`.")
     attempts = k.runs.all()
     mine = [a for a in attempts if runs.is_stopped(a) and a.get("stop_kind") in (*COUNTED, "guard")]
     if not mine:
@@ -408,7 +411,7 @@ def status_line(k) -> str:
     except ConfigError:
         asked = set()
     seen = verdicts(k, attempts, asked)
-    parts = [f"第 {a['number']} 次 Run " + (f"SIA 运行着就会自己接着做（{seen[a['id']].why}）" if seen[a["id"]].by_itself
+    parts = [f"Run {a['number']} " + (f"carries on by itself while SIA runs ({seen[a['id']].why})" if seen[a["id"]].by_itself
                                           else seen[a["id"]].why) for a in mine]
-    head = "自动续做" + ("（只在并行的 `sia serve` 里起作用）" if raw.get("parallel_attempts", 1) in (None, 1) else "")
-    return f"{head}：" + "；".join(parts) + "。"
+    head = "Self-resume" + (" (works only in a parallel `sia serve`)" if raw.get("parallel_attempts", 1) in (None, 1) else "")
+    return f"{head}: " + "; ".join(parts) + "."

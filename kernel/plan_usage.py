@@ -1,24 +1,27 @@
-"""按订阅套餐统计用量、设上限（受保护的内核，任务单 #38）。
+"""Usage and limits by subscription plan (protected Kernel, locked Order #38).
 
-SIA 的实例跑在用户的订阅套餐上。Claude Code 报的美元数只是按公开价折算的，用户不按它付钱；
-用户要看的是"套餐额度用了多少、什么时候重置、调用了几次、实际跑了多久"。所以：
-- 每次调用记下两家各自报的额度读数（调用前最近的一次、调用后这一次）和词元数；
-- 上限按套餐设：某个窗口用到百分之多少就停下等重置；一次尝试最多让额度涨多少个百分点；
-- 给用户看的地方只说套餐用量，不说美元（美元数照旧记在内部记录里备查）。
+SIA's instances run on the user's subscription plan. The dollar figure Claude Code reports is only a conversion at
+public prices; the user does not pay by it. What the user wants to see is "how much plan usage is used, when it
+resets, how many calls, how long it really ran". So:
+- each call records both programs' own usage readings (the latest before the call, and this one after it) and tokens;
+- limits are set by plan: stop and wait for the reset once a window reaches some percentage; at most this many
+  percentage points of rise in one Run;
+- what the user sees speaks only of plan usage, never dollars (the dollar figures stay in the internal records).
 
-两家的读数从哪来（实测，见 docs/research/plan-usage-measurements.md）：
-- Claude Code：`--output-format stream-json` 里每次都有 `rate_limit_event`，`rate_limit_info.unifiedWindows`
-  是各窗口的读数（utilization 0–1，resetsAt 秒）；`status` 不是 allowed 表示额度用完了。
-  这次调用的词元数在结果行的 `model_usage_since_last_result`（按模型分开，含子智能体）。
-- Codex：`codex exec --json` 的事件流里只有词元数（turn.completed 的 usage，其中 cached_input_tokens
-  是 input_tokens 里从缓存读入的那部分）。额度读数在它自己的会话记录里
-  （CODEX_HOME/sessions/…/rollout-*<会话号>.jsonl 的 token_count 事件，rate_limits.primary / secondary：
-  used_percent 0–100、window_minutes、resets_at 秒）。
+Where each program's readings come from (measured, see docs/research/plan-usage-measurements.md):
+- Claude Code: `--output-format stream-json` has a `rate_limit_event` every time; `rate_limit_info.unifiedWindows`
+  holds each window's reading (utilization 0 to 1, resetsAt in seconds); a `status` other than allowed means the
+  plan usage is used up. This call's tokens are in the result line's `model_usage_since_last_result` (per model,
+  subagents included).
+- Codex: the `codex exec --json` event stream has only tokens (usage of turn.completed, where cached_input_tokens is
+  the part of input_tokens read from cache). The usage readings are in its own session records
+  (token_count events in CODEX_HOME/sessions/.../rollout-*<session id>.jsonl, rate_limits.primary / secondary:
+  used_percent 0 to 100, window_minutes, resets_at in seconds).
 
-读数是整个账号的（SIA 之外的用量、几次尝试同时进行时别人的用量也算在里面）。所以"一次尝试让额度
-涨了多少"是宁可多算的数：同时有几次在跑时，每一次都会把别人的那部分算进去。
+Readings cover the whole account (usage outside SIA, and others' usage while several Runs go on at once, count
+too). So "how much one Run raised the usage" errs high: with several running at once, each counts the others' share.
 
-内核存储：kernel/state/plan.json，{程序: 最近一次读数}，只有内核写。
+Kernel store: kernel/state/plan.json, {program: latest reading}, written only by the Kernel.
 """
 
 from __future__ import annotations
@@ -32,14 +35,15 @@ from pathlib import Path
 from kernel import filelock, supply
 from kernel.limits import ConfigError
 
-WINDOW_PLAIN = {"five_hour": "五小时窗口", "seven_day": "七天窗口", "seven_day_opus": "七天窗口（Opus）",
-                "seven_day_sonnet": "七天窗口（Sonnet）"}
+WINDOW_PLAIN = {"five_hour": "five-hour window", "seven_day": "seven-day window", "seven_day_opus": "seven-day window (Opus)",
+                "seven_day_sonnet": "seven-day window (Sonnet)"}
 CODEX_WINDOW = {300: "five_hour", 10080: "seven_day"}
 
-# 每次尝试的上限（ADR-0021）：一次 Run 里每一家最多调用多少次。配置里没写用它，所以总有上限。
-# 正式运行里单个 Run 最多调用过 36 次（2026-12-09）。套餐读数只给人看，不参与任何判断。
+# The per-Run limit (ADR-0021): how many calls each program may make in one Run at most. Used when the config leaves it
+# out, so there is always a limit. In live use one Run made at most 36 calls (2026-12-09). Plan usage readings are
+# only shown to a person; no decision uses them.
 DEFAULT_PER_ATTEMPT_CALLS = 80
-# 额度用完、又不知道什么时候重置时，多久以后再试一次（试的时候还是用完的，会再停下等）。
+# With the plan usage used up and no known reset time, try again after this long (if still used up, it stops and waits again).
 RETRY_SECONDS = 15 * 60
 # The latest reset a reading may name: the longest real plan window is seven days (Claude Code's seven_day windows,
 # Codex's 10080-minute one), so a real reset is at most that far ahead; the hour on top allows for clocks that
@@ -59,7 +63,7 @@ def call_program(call: dict) -> str:
     return call.get("program") or "claude-code"
 
 
-# ====================================================================== 读数
+# ====================================================================== readings
 
 
 def _windows_claude(info: dict) -> dict[str, dict]:
@@ -68,7 +72,7 @@ def _windows_claude(info: dict) -> dict[str, dict]:
         if isinstance(w, dict) and isinstance(w.get("utilization"), (int, float)):
             out[str(name)] = {"used_percent": round(float(w["utilization"]) * 100, 2),
                               "resets_at": int(w["resetsAt"]) if isinstance(w.get("resetsAt"), (int, float)) else None}
-    if not out and isinstance(info.get("utilization"), (int, float)):  # 旧说法：只有一个窗口
+    if not out and isinstance(info.get("utilization"), (int, float)):  # the older form: only one window
         out[str(info.get("rateLimitType") or "window")] = {
             "used_percent": round(float(info["utilization"]) * 100, 2),
             "resets_at": int(info["resetsAt"]) if isinstance(info.get("resetsAt"), (int, float)) else None}
@@ -76,7 +80,7 @@ def _windows_claude(info: dict) -> dict[str, dict]:
 
 
 def claude_reading(stdout: str) -> dict | None:
-    """Claude Code 这次调用最后一条 rate_limit_event 的读数：{"status", "windows": {名: {used_percent, resets_at}}}。"""
+    """The reading of the last rate_limit_event of this Claude Code call: {"status", "windows": {name: {used_percent, resets_at}}}."""
     last = None
     for line in stdout.splitlines():
         if "rate_limit" not in line:
@@ -95,7 +99,7 @@ def claude_reading(stdout: str) -> dict | None:
 
 
 def codex_reading(codex_home: Path, session: str) -> dict | None:
-    """Codex 会话记录里最后一条 token_count 事件的额度读数。"""
+    """The usage reading of the last token_count event in a Codex session record."""
     sessions = Path(codex_home) / "sessions"
     if not session or not sessions.is_dir() or sessions.is_symlink():
         return None
@@ -124,7 +128,7 @@ def codex_reading(codex_home: Path, session: str) -> dict | None:
         name = CODEX_WINDOW.get(minutes, f"{minutes}_minutes" if minutes else key)
         resets = w.get("resets_at")
         if not isinstance(resets, (int, float)) and isinstance(w.get("resets_in_seconds"), (int, float)):
-            resets = time.time() + w["resets_in_seconds"]  # 旧版本的说法
+            resets = time.time() + w["resets_in_seconds"]  # what older versions wrote
         windows[name] = {"used_percent": round(float(w["used_percent"]), 2),
                          "resets_at": int(resets) if isinstance(resets, (int, float)) else None}
         if windows[name]["resets_at"] and windows[name]["used_percent"] >= 100:
@@ -134,7 +138,7 @@ def codex_reading(codex_home: Path, session: str) -> dict | None:
 
 
 def claude_tokens(stdout: str) -> dict | None:
-    """这次调用的词元数（含子智能体），按"输入 / 缓存读入 / 缓存写入 / 输出"分开。"""
+    """This call's tokens (subagents included), split into "input / cache read / cache write / output"."""
     final = None
     for line in stdout.splitlines():
         if '"result"' not in line:
@@ -161,7 +165,7 @@ def claude_tokens(stdout: str) -> dict | None:
 
 
 def codex_tokens(usage: dict | None) -> dict | None:
-    """Codex 的 input_tokens 里含着从缓存读入的那部分（cached_input_tokens）：拆开记。"""
+    """Codex's input_tokens include the part read from cache (cached_input_tokens): record it apart."""
     if not usage:
         return None
     total_in, cached = int(usage.get("input_tokens") or 0), int(usage.get("cached_input_tokens") or 0)
@@ -194,7 +198,7 @@ def bounded(reading: dict | None, now: float | None = None) -> dict | None:
 
 
 def exhausted(reading: dict | None) -> bool:
-    """读数说额度用完了（这一家不再接活）。"""
+    """The reading says the plan usage is used up (this program takes no more work)."""
     if not reading:
         return False
     if reading.get("status") not in GOOD_STATUS:
@@ -202,7 +206,7 @@ def exhausted(reading: dict | None) -> bool:
     return any(w["used_percent"] >= 100 for w in reading.get("windows", {}).values())
 
 
-# ====================================================================== 内核存储
+# ====================================================================== Kernel store
 
 
 def _file(kernel_dir: Path) -> Path:
@@ -210,7 +214,7 @@ def _file(kernel_dir: Path) -> Path:
 
 
 def latest(kernel_dir: Path) -> dict[str, dict]:
-    """{程序: 最近一次读数（带 at：记下的时间，秒）}。"""
+    """{program: latest reading (with at: when it was recorded, in seconds)}."""
     try:
         data = json.loads(_file(kernel_dir).read_text())
     except (OSError, ValueError):
@@ -224,7 +228,7 @@ def save(kernel_dir: Path, program: str, reading: dict) -> None:
 
 
 def now_windows(reading: dict | None, at: float | None = None) -> dict[str, dict]:
-    """读数里各窗口现在的样子：已经过了重置时间的窗口按 0 算。"""
+    """Each window of a reading as it is now: a window past its reset time counts as 0."""
     at = time.time() if at is None else at
     out = {}
     for name, w in ((reading or {}).get("windows") or {}).items():
@@ -233,40 +237,41 @@ def now_windows(reading: dict | None, at: float | None = None) -> dict[str, dict
     return out
 
 
-# ====================================================================== 上限
+# ====================================================================== limits
 
 
 @dataclass(frozen=True)
 class PlanLimit:
-    per_attempt_calls: int  # 一次尝试里这一家最多调用多少次
+    per_attempt_calls: int  # how many calls this program may make in one Run at most
 
 
-# 早先的写法（按窗口百分比停下）已经去掉（ADR-0021）：旧配置里有这些项不报错，忽略。
+# The earlier form (stop at a window percentage) is gone (ADR-0021): an old config that has these keys is no error; they are ignored.
 RETIRED_KEYS = ("stop_at_percent", "per_attempt_points")
 
 
 def load_limits(raw: dict) -> dict[str, PlanLimit]:
-    """内核配置里的 plan_limits：{"claude-code": {"per_attempt_calls": 60}, "codex": {...}}。没写的用默认值。"""
+    """plan_limits in the Kernel config: {"claude-code": {"per_attempt_calls": 60}, "codex": {...}}. Left out, the defaults apply."""
     spec = raw.get("plan_limits", {}) if isinstance(raw, dict) else {}
     if not isinstance(spec, dict):
-        raise ConfigError("SIA 没有启动：内核配置里的 plan_limits 要写成"
-                          "{\"claude-code\": {\"per_attempt_calls\": 60}, \"codex\": {...}}。")
+        raise ConfigError("SIA did not start: plan_limits in the Kernel config must be written as "
+                          "{\"claude-code\": {\"per_attempt_calls\": 60}, \"codex\": {...}}.")
     out = {}
     for program in ("claude-code", "codex", "opencode"):
         one = spec.get(program, {})
         if not isinstance(one, dict):
-            raise ConfigError(f"SIA 没有启动：内核配置 plan_limits.{program} 要写成一组设置。")
+            raise ConfigError(f"SIA did not start: plan_limits.{program} in the Kernel config must be a set of settings.")
         v = one.get("per_attempt_calls", DEFAULT_PER_ATTEMPT_CALLS)
         if isinstance(v, bool) or not isinstance(v, int) or v < 1:
-            raise ConfigError(f"SIA 没有启动：内核配置 plan_limits.{program}.per_attempt_calls 写的是 {v!r}，"
-                              "必须是 1 或更大的整数（一次尝试里这一家最多调用几次）。")
+            raise ConfigError(f"SIA did not start: plan_limits.{program}.per_attempt_calls in the Kernel config is {v!r}. "
+                              "It must be a whole number of 1 or more (how many calls this program may make in one Run at most).")
         out[program] = PlanLimit(v)
     return out
 
 
 def attempt_rise(a: dict, program: str) -> float:
-    """这次尝试让这一家的额度涨了多少个百分点：每次调用前后读数之差加起来，取涨得最多的窗口。
-    调用前没有读数（第一次读到这一家）的不算；两次读数之间窗口重置过，按调用后的读数整个算（宁可多算）。"""
+    """How many percentage points this Run raised this program's usage: the sum of reading differences before and
+    after each call, for the window that rose most. A call with no reading before it (the first reading of this
+    program) does not count; if a window reset between two readings, the reading after counts whole (errs high)."""
     rise: dict[str, float] = {}
     for c in a.get("calls", []):
         q = c.get("quota") or {}
@@ -287,42 +292,42 @@ GOOD_STATUS = (None, "", "allowed", "allowed_warning")
 
 
 def attempt_block(a: dict, program: str, limit: PlanLimit) -> str:
-    """这次尝试里这一家已经调用到上限：返回大白话原因，没到返回空串。"""
+    """This program has reached its call limit in this Run: returns the reason in plain words, or an empty string if not."""
     calls = sum(1 for c in a.get("calls", []) if _family(c) == program)
     if calls >= limit.per_attempt_calls:
-        return (f"这次尝试已经调用 {supply.program(program).family_plain} {calls} 次，到了每次尝试的上限"
-                f"（内核配置 plan_limits.{program}.per_attempt_calls，现在是 {limit.per_attempt_calls}）。")
+        return (f"This Run has called {supply.program(program).family_plain} {calls} times, which is the per-Run limit "
+                f"(Kernel config plan_limits.{program}.per_attempt_calls, now {limit.per_attempt_calls}).")
     return ""
 
 
-# ====================================================================== 给人看的话
+# ====================================================================== words for a person
 
 
 def when(ts: float | None) -> str:
     if not ts:
-        return "额度"
-    return datetime.fromtimestamp(ts).astimezone().strftime("%m月%d日 %H:%M ")
+        return "the reset"
+    return datetime.fromtimestamp(ts).astimezone().strftime("%m-%d %H:%M ")
 
 
 def window_text(reading: dict | None) -> str:
     windows = now_windows(reading)
     if not windows:
-        return "还没有读数"
-    return "、".join(f"{WINDOW_PLAIN.get(n, n)}用了 {w['used_percent']:.0f}%"
-                     + (f"（{when(w['resets_at']).strip()} 重置）" if w.get("resets_at") else "")
+        return "no readings yet"
+    return ", ".join(f"{WINDOW_PLAIN.get(n, n)} {w['used_percent']:.0f}% used"
+                     + (f" (resets {when(w['resets_at']).strip()})" if w.get("resets_at") else "")
                      for n, w in sorted(windows.items()))
 
 
 def tokens_text(t: dict) -> str:
-    parts = [f"输入 {t.get('input', 0)}"]
+    parts = [f"input {t.get('input', 0)}"]
     if t.get("cache_read"):
-        parts.append(f"缓存读入 {t['cache_read']}")
+        parts.append(f"cache read {t['cache_read']}")
     if t.get("cache_write"):
-        parts.append(f"缓存写入 {t['cache_write']}")
-    parts.append(f"输出 {t.get('output', 0)}")
+        parts.append(f"cache write {t['cache_write']}")
+    parts.append(f"output {t.get('output', 0)}")
     if t.get("reasoning"):
-        parts.append(f"其中推理 {t['reasoning']}")
-    return "、".join(parts)
+        parts.append(f"of which reasoning {t['reasoning']}")
+    return ", ".join(parts)
 
 
 def add_tokens(total: dict, t: dict | None) -> dict:
@@ -332,9 +337,9 @@ def add_tokens(total: dict, t: dict | None) -> dict:
 
 
 def status_line(kernel_dir: Path) -> str:
-    """sia status 里的一行：两家套餐现在各用了多少、什么时候重置。"""
+    """One line of sia status: how much of each program's plan is used now, and when it resets."""
     data = latest(kernel_dir)
     if not data:
         return ""
-    return "套餐用量（整个账号）：" + "；".join(f"{supply.program(p).family_plain} {window_text(r)}"
-                                       for p, r in sorted(data.items())) + "。"
+    return "Plan usage (whole account): " + "; ".join(f"{supply.program(p).family_plain} {window_text(r)}"
+                                       for p, r in sorted(data.items())) + "."

@@ -73,11 +73,11 @@ class CrossPairs(Case):
         self.assertFalse(any(p.startswith("/mattpocock-skills:") for p in prompts))
         self.assertFalse(self.calls_by_role("reviewer")[0]["prompt"].startswith(agents.CODEX_PREAMBLE))
         text = self.home.sia("status").stdout
-        self.assertIn("动手方（假 Codex）", text)
-        self.assertIn("把关方（假 Claude）", text)
-        self.assertIn("用量（按套餐算，两家分开）", text)
-        self.assertIn("  - Codex：调用", text)
-        self.assertIn("缓存读入 200", text)  # Codex 的缓存读入单独记（#38）
+        self.assertIn("implementer (假 Codex)", text)
+        self.assertIn("reviewer (假 Claude)", text)
+        self.assertIn("Usage (by plan, per program)", text)
+        self.assertIn("  - Codex: ", text)
+        self.assertIn("cache read 200", text)  # Codex 的缓存读入单独记（#38）
         # Codex 的调用不按美元计。
         self.assertTrue(all(c["cost_usd"] == "0" for c in a["calls"] if c["program"] == "fake-codex"))
 
@@ -159,10 +159,10 @@ class QuotaFallback(Case):
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "stopped")  # 额度用完不算失败：停下等重置（#38）
         self.assertEqual(a["stop_kind"], "plan")
-        self.assertIn("假 Codex 套餐额度用完了", a["reason"])
-        self.assertIn("不是这次工作做错了", a["reason"])
+        self.assertIn("The plan usage of 假 Codex", a["reason"])
+        self.assertIn("This work did not go wrong", a["reason"])
         self.assertTrue(self.home.events("program_exhausted"))
-        self.assertIn("套餐额度用完", r.stdout)
+        self.assertIn("is used up", r.stdout)
 
         self.home.sia("abandon")
         self.home.config(implementer=implementer_ok())

@@ -244,7 +244,7 @@ class Approval(Case):
         self.assertIn("SIA finished this Order", issues[1]["comments"][-1])
         self.assertEqual(issues[2]["state"], "closed")  # the one not approved is closed with the reason
         self.assertIn("现在不做", issues[2]["comments"][-1])
-        self.assertIn("这一轮完成：#1", r.stdout)
+        self.assertIn("Done this round: #1", r.stdout)
         self.assertEqual([a["item"]["number"] for a in self.home.attempts() if a.get("item")], [1])
         self.assertEqual([(e["issue"], e["approved"]) for e in self.home.events("order_answered")],
                          [(1, True), (2, False)])
@@ -653,26 +653,26 @@ class StopsAndWaitsForAPerson(Case):
         self.serve()
         self.assertEqual(len(self.home.picking_runs()), 2)
         status = self.status()
-        self.assertIn("SIA 暂停picking its own work", status)
+        self.assertIn("SIA paused picking its own work", status)
         self.assertIn("2 picking rounds in a row", status)
         self.assertIn("sia unpause", status)
         paused = [e for e in self.home.events("dispatch_paused") if e["program"] == "picking"]
         self.assertEqual([e["gate"] for e in paused], ["picking-empty"])
         reports = (self.home.kernel / "channel" / "reports.md").read_text()
-        self.assertEqual(reports.count("SIA 暂停picking its own work"), 1, "the decision maker is told once")
+        self.assertEqual(reports.count("SIA paused picking its own work"), 1, "the decision maker is told once")
 
         self.serve()  # held: serving again starts no picking Run and says nothing again
         self.assertEqual(len(self.home.picking_runs()), 2)
-        self.assertEqual((self.home.kernel / "channel" / "reports.md").read_text().count("SIA 暂停picking its own work"), 1)
+        self.assertEqual((self.home.kernel / "channel" / "reports.md").read_text().count("SIA paused picking its own work"), 1)
 
         r = self.home.sia("unpause")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("恢复自己选活", r.stdout)
-        self.assertNotIn("SIA 暂停picking its own work", self.status())
+        self.assertIn("SIA picks its own work again", r.stdout)
+        self.assertNotIn("SIA paused picking its own work", self.status())
         time.sleep(1.1)  # the resume time is recorded to the second: only Runs that end after it count again
         self.serve()
         self.assertEqual(len(self.home.picking_runs()), 4)
-        self.assertIn("SIA 恢复自己选活了", (self.home.kernel / "channel" / "reports.md").read_text())
+        self.assertIn("SIA picks its own work again", (self.home.kernel / "channel" / "reports.md").read_text())
 
     def test_picked_items_failing_in_a_row_close_the_picking_gate(self):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"), order("补一条排序的检查")),
@@ -682,19 +682,19 @@ class StopsAndWaitsForAPerson(Case):
         self.assertLessEqual(len(self.home.picking_runs()), 2)
         self.assertEqual([a["status"] for a in self.home.attempts() if a.get("item")], ["failed", "failed"])
         status = self.status()
-        self.assertIn("SIA 暂停picking its own work", status)
+        self.assertIn("SIA paused picking its own work", status)
         self.assertIn("2 Orders proposed by picking failed in a row", status)
 
     def test_unpause_says_so_when_nothing_is_paused(self):
         self.home.setup_picking(picker())
         r = self.home.sia("unpause")
         self.assertEqual(r.returncode, 0)
-        self.assertIn("不用恢复", r.stdout)
+        self.assertIn("nothing to reopen", r.stdout)
 
     def test_a_badly_written_picking_setting_shows_up_as_a_gate_in_status(self):
         self.home.setup_picking(picker(), {"max_drafts": 0})
         status = self.status()
-        self.assertIn("SIA 暂停picking its own work", status)
+        self.assertIn("SIA paused picking its own work", status)
         self.assertIn("picking.max_drafts", status)
         self.serve()
         self.assertEqual(self.home.picking_runs(), [])
@@ -804,7 +804,7 @@ class AfterTheRehearsal(Case):
         status = self.status()
         self.assertIn("Picking has 2 Orders not finished", status)
         self.assertIn("It waits, and goes on by itself once the number drops", status)
-        self.assertNotIn("SIA 暂停picking its own work", status, "this is not a gate: no unpause needed")
+        self.assertNotIn("SIA paused picking its own work", status, "this is not a gate: no unpause needed")
         inbox = self.home.inbox()
         self.assertEqual(self.home.sia("reject", str(inbox[0]["number"]), "不做").returncode, 0)
         self.serve()  # one is closed, the number drops: it picks again by itself
@@ -936,7 +936,7 @@ class GoalRepo(Case):
         self.assertEqual(len(self.home.inbox()), 1, "the question still reaches the decision-maker")
         status = self.status()
         self.assertIn("goal repository", status)
-        self.assertIn("公开", status)
+        self.assertIn("public", status)
 
     def test_a_round_that_cannot_read_the_goal_repo_gets_what_was_last_read_there_marked_as_such(self):
         """GitHub blips (an EOF through the proxy) several times an hour. Without the owner's goal and words a round
@@ -1166,7 +1166,7 @@ class WaitingOnRunsInProgress(Case):
         self.assertEqual(len(runs), 1, "the Run it waits on has not ended: no new round")
         self.assertEqual(runs[0]["picking"]["waiting_on"], ["a-0001"])
         status = self.status()
-        self.assertNotIn("SIA 暂停picking its own work", status)
+        self.assertNotIn("SIA paused picking its own work", status)
         self.assertIn("it waits on Runs in progress (a-0001): not an empty round", status)
         self.assertIn("（a-0001）", (Path(runs[0]["workspace"]) / "review" / "planning" / "in-progress.md").read_text())
         self.serve(expect=3)  # the same when served again: still waiting
@@ -1184,7 +1184,7 @@ class WaitingOnRunsInProgress(Case):
         self.home.setup_picking(picker(result={"note": "等别人", "waiting_on": ["a-0099"]}))
         self.serve()
         self.assertEqual(len(self.home.picking_runs()), 2)
-        self.assertIn("SIA 暂停picking its own work", self.status())
+        self.assertIn("SIA paused picking its own work", self.status())
         self.assertEqual(self.home.picking_runs()[0]["picking"]["waiting_ignored"], ["a-0099"])
 
 
@@ -1301,7 +1301,7 @@ class ProgramErrorsAreNotEmptyRounds(Case):
         self.assertTrue(all(a["status"] == "failed" for a in runs))
         gates = [e["gate"] for e in self.home.events("dispatch_paused") if e["program"] == "picking"]
         self.assertNotIn("picking-empty", gates)
-        self.assertNotIn("SIA 暂停picking its own work", self.status())
+        self.assertNotIn("SIA paused picking its own work", self.status())
 
 
 class SameLimitsAsAnyRun(Case):

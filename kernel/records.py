@@ -1,12 +1,12 @@
-"""交付记录（受保护的内核，规格 #1 "交付记录"）。
+"""The delivery record (protected Kernel, spec #1 "delivery record").
 
-只有内核写：记录放在内核存储（<SIA 主目录>/kernel/records）里，智能体和编排方案都在
-沙箱里运行，这个位置对它们只读不可写（见 kernel.launcher 与 tests/test_kernel_skeleton）。
+Only the Kernel writes it: the record sits in the Kernel store (<SIA home>/kernel/records). Agents and the Workflow
+run in the sandbox, where this place is read-only (see kernel.launcher and tests/test_kernel_skeleton).
 
-两层：
-- events.jsonl：逐条事件，只追加，不改不删；
-- summary.md：大白话摘要，每次有尝试状态变化时由内核按全部尝试重新生成。
-所有尝试（成功、失败、叫停、到上限、放弃）都留在两层里。
+Two layers:
+- events.jsonl: one event per line, append only, never changed or deleted;
+- summary.md: a plain summary, rebuilt by the Kernel from all Runs whenever a Run's state changes.
+Every Run (succeeded, failed, stopped, at its limit, abandoned) stays in both layers.
 """
 
 from __future__ import annotations
@@ -20,31 +20,31 @@ from pathlib import Path
 from kernel import filelock, plan_usage, supply
 
 STATUS_PLAIN = {
-    "running": "正在进行",
-    "stopped": "已叫停，等你决定续做还是放弃",
-    "limit_reached": "到了资源上限，已停下，等你决定续做还是放弃",
-    "succeeded": "已完成",
-    "failed": "失败",
-    "abandoned": "已放弃",
-    "waiting": "在等决定方回答或批准（`sia inbox` 查看），等待期间不计时长、不花钱",
+    "running": "in progress",
+    "stopped": "stopped, waiting for you to resume or abandon it",
+    "limit_reached": "reached a resource limit and stopped, waiting for you to resume or abandon it",
+    "succeeded": "done",
+    "failed": "failed",
+    "abandoned": "abandoned",
+    "waiting": "waiting for the decision maker's answer or approval (see `sia inbox`); no time is counted and nothing is spent while it waits",
 }
 
-# 一次尝试进行到哪一段（kernel/version_flow.py）。
+# Which segment a Run has reached (kernel/version_flow.py).
 PHASE_PLAIN = {
-    "work": "干活",
-    "verify": "检查候选版本",
-    "check": "防砖化检查",
-    "done": "收尾",
+    "work": "working",
+    "verify": "checking the candidate",
+    "check": "self-change check",
+    "done": "wrapping up",
 }
 
 
 def phase_plain(a: dict) -> str:
-    if a.get("in_line"):  # 做完审查，排队等着走"合并 → 检查 → 换上"（#39 补充）
-        return "排队等换版本"
-    return PHASE_PLAIN.get(a.get("phase"), a.get("phase") or "干活")
+    if a.get("in_line"):  # review done, queued for "merge -> check -> swap in" (#39 follow-up)
+        return "queued to swap versions"
+    return PHASE_PLAIN.get(a.get("phase"), a.get("phase") or "working")
 
 def sentence_around(text: str, start: int, end: int, limit: int = 160) -> str:
-    """text 里 [start, end) 那段所在的句子（按 。！？；; 和换行切），太长就截在命中处附近。"""
+    """The sentence of text around [start, end) (split at full-width or ASCII sentence ends, semicolons and newlines), cut near the hit when too long."""
     import re as _re
     left = max((m.end() for m in _re.finditer(r"[。\uff01\uff1f；;\n]|[.!?](?=\s)", text[:start])), default=0)
     m = _re.search(r"[。\uff01\uff1f；;\n]|[.!?](?=\s)", text[end:])
@@ -56,16 +56,16 @@ def sentence_around(text: str, start: int, end: int, limit: int = 160) -> str:
     return s
 
 
-ROLE_PLAIN = {"implementer": "动手方", "reviewer": "把关方", "triage": "分诊 Agent", "keeper": "看护 Agent"}
+ROLE_PLAIN = {"implementer": "implementer", "reviewer": "reviewer", "triage": "triage agent", "keeper": "keeper"}
 
 OUTCOME_PLAIN = {
-    "ok": "完成",
-    "error": "报错",
-    "timeout": "超时，被内核停下",
-    "stopped": "被叫停",
-    "time_limit": "到了时长上限，被内核停下",
-    "quota": "这一家的套餐额度用完了，内核停下",
-    "login": "登录出了问题，内核按叫停处理",
+    "ok": "done",
+    "error": "error",
+    "timeout": "timed out, stopped by the Kernel",
+    "stopped": "stopped",
+    "time_limit": "reached the time limit, stopped by the Kernel",
+    "quota": "this program's plan usage is used up, stopped by the Kernel",
+    "login": "the login has a problem, treated as stopped by the Kernel",
 }
 
 
@@ -79,7 +79,7 @@ def usd(amount) -> str:
 
 def duration(seconds: float) -> str:
     s = int(round(seconds))
-    return f"{s // 60} 分 {s % 60} 秒" if s >= 60 else f"{s} 秒"
+    return f"{s // 60} min {s % 60} s" if s >= 60 else f"{s} s"
 
 
 def brief(text: str, limit: int = 200) -> str:
@@ -112,26 +112,27 @@ def summary_text(attempts: list[dict]) -> str:
     from kernel import runs
     calls = sum(len(a["calls"]) for a in attempts)
     seconds = sum(float(a.get("active_seconds") or 0) for a in attempts)
-    parts = ["# SIA 交付记录：大白话摘要", "",
-             f"一共 {len(attempts)} 次尝试，累计调用智能体 {calls} 次、实际运行 {duration(seconds)}。"
-             "逐条事件见同目录的 events.jsonl。", ""]
+    parts = ["# SIA delivery record: plain summary", "",
+             f"{len(attempts)} Runs in all, {calls} agent calls in all, {duration(seconds)} of real running time. "
+             "Every event is in events.jsonl in the same folder.", ""]
     running = [a for a in attempts if runs.is_running(a)]
-    if len(running) > 1:  # 几次尝试同时进行（ADR-0016）
-        parts[-1:-1] = [f"现在同时在进行 {len(running)} 次尝试：" + "、".join(
-            f"第 {a['number']} 次（{phase_plain(a)}）" for a in running) + "。"]
+    if len(running) > 1:  # several Runs at once (ADR-0016)
+        parts[-1:-1] = [f"{len(running)} Runs are in progress at once: " + ", ".join(
+            f"Run {a['number']} ({phase_plain(a)})" for a in running) + "."]
     for a in attempts:
         parts += [attempt_text(a), ""]
     return "\n".join(parts)
 
 
-# 尝试状态里的记账口径。新内核写 "per_call"：每次调用记它自己的花费（续会话时取与上一次累计数的差额）。
-# 没有这个字段的是旧内核写的：续会话的调用把整个会话之前的花费又记了一遍，数字偏多（#35）；原数保留不改。
+# How costs in a Run state are booked. A newer Kernel writes "per_call": each call books its own cost (on a resumed
+# session, the difference from the last running total). A state without this field was written by an older Kernel: a
+# resumed session's call booked the whole session's earlier cost again, so the figures are high (#35); they stay as they are.
 COST_BASIS = "per_call"
-OLD_COST_NOTE = "（旧算法记的：续会话的调用把整个会话之前的花费又记了一遍，偏多）"
+OLD_COST_NOTE = " (booked the old way: a resumed session's call booked the whole session's earlier cost again; too high)"
 
 
 def program_usage(a: dict) -> dict[str, tuple[int, float, dict]]:
-    """{程序: (调用次数, 用时秒数, 词元数)}；早于 #95 的调用没有记程序，按 Claude Code 算。"""
+    """{program: (calls, seconds used, tokens)}; calls from before #95 did not record a program and count as Claude Code."""
     out: dict[str, tuple[int, float, dict]] = {}
     for c in a["calls"]:
         p = plan_usage.call_program(c)
@@ -141,7 +142,7 @@ def program_usage(a: dict) -> dict[str, tuple[int, float, dict]]:
 
 
 def _quota_span(a: dict, program: str) -> str:
-    """这次尝试里这一家的套餐额度从多少到多少（第一次调用前 → 最后一次调用后，各窗口）。"""
+    """How this program's plan usage went in this Run (before the first call -> after the last call, per window)."""
     calls = [c for c in a["calls"] if supply.program(plan_usage.call_program(c)).family == program
              and (c.get("quota") or {}).get("after")]
     if not calls:
@@ -151,27 +152,27 @@ def _quota_span(a: dict, program: str) -> str:
     parts = []
     for name, w in sorted(last.get("windows", {}).items()):
         b = (first.get("windows") or {}).get(name)
-        start = f"{b['used_percent']:.0f}% → " if b else ""
+        start = f"{b['used_percent']:.0f}% -> " if b else ""
         parts.append(f"{plan_usage.WINDOW_PLAIN.get(name, name)} {start}{w['used_percent']:.0f}%"
-                     + (f"（{plan_usage.when(w['resets_at']).strip()} 重置）" if w.get("resets_at") else ""))
+                     + (f" (resets {plan_usage.when(w['resets_at']).strip()})" if w.get("resets_at") else ""))
     rise = plan_usage.attempt_rise(a, program)
-    return "套餐额度（整个账号）" + "，".join(parts) + (f"，这次尝试约涨 {rise:.0f} 个百分点" if rise else "")
+    return "plan usage (whole account) " + ", ".join(parts) + (f"; this Run raised it about {rise:.0f} percentage points" if rise else "")
 
 
 def usage_lines(a: dict) -> list[str]:
-    """给人看的用量（#38）：按套餐说——调用了几次、用时、词元、额度用了多少。不说美元。"""
+    """Usage for a person (#38), told by plan: how many calls, time used, tokens, how much plan usage. Never dollars."""
     lines = []
     for p, (n, secs, tokens) in usage_by_family(a).items():
-        text = f"{supply.program(p).family_plain}：调用 {n} 次、用时 {duration(secs)}"
+        text = f"{supply.program(p).family_plain}: {n} calls, {duration(secs)} used"
         if tokens:
-            text += f"、词元 {plan_usage.tokens_text(tokens)}"
+            text += f", tokens {plan_usage.tokens_text(tokens)}"
         span = _quota_span(a, p)
-        lines.append(f"  - {text}" + (f"；{span}" if span else ""))
+        lines.append(f"  - {text}" + (f"; {span}" if span else ""))
     return lines
 
 
 def usage_by_family(a: dict) -> dict[str, tuple[int, float, dict]]:
-    """按两家（Claude / Codex）合起来：假智能体算它模仿的那一家。"""
+    """Both programs (Claude / Codex) added up: a fake agent counts as the program it imitates."""
     out: dict[str, tuple[int, float, dict]] = {}
     for p, (n, secs, tokens) in program_usage(a).items():
         fam = supply.program(p).family
@@ -188,37 +189,37 @@ def run_heading(a: dict) -> str:
 def attempt_text(a: dict) -> str:
     from kernel import runs
     lines = [run_heading(a),
-             f"- 要做的改进：{a['request']}",
-             *([f"- 属于外部项目：{a['project']['name']}" + (f"（{a['project']['repo']}）" if a['project'].get('repo') else "")]
+             f"- Improvement asked for: {a['request']}",
+             *([f"- Belongs to an external project: {a['project']['name']}" + (f" ({a['project']['repo']})" if a['project'].get('repo') else "")]
                if a.get("project") else []),
-             f"- 结果：{STATUS_PLAIN[a['status']]}"]
+             f"- Result: {STATUS_PLAIN[a['status']]}"]
     if runs.is_running(a) and a.get("phase"):
-        lines.append(f"- 进行到：{phase_plain(a)}")
+        lines.append(f"- Reached: {phase_plain(a)}")
     if a.get("reason"):
-        lines.append(f"- 说明：{a['reason']}")
-    lines.append(f"- 实际运行 {duration(a['active_seconds'])}"
-                 + (f"；中途叫停后续做过 {a['resumes']} 次（用量已合并计算）" if a.get("resumes") else ""))
+        lines.append(f"- Note: {a['reason']}")
+    lines.append(f"- Ran for {duration(a['active_seconds'])}"
+                 + (f"; stopped and resumed {a['resumes']} times (usage added up)" if a.get("resumes") else ""))
     if a["calls"]:
-        lines.append("- 用量（按套餐算，两家分开）：")
+        lines.append("- Usage (by plan, per program):")
         lines += usage_lines(a)
         counted = [c["pstack_reads"] for c in a["calls"] if isinstance(c.get("pstack_reads"), int)]
         if counted:  # calls of programs whose tool calls the Kernel reads (agents.claude_tool_calls_under)
             lines.append(f"- agent tool calls that named a pstack file: {sum(counted)}")
-        lines.append(f"- 智能体一共被调用 {len(a['calls'])} 次：")
+        lines.append(f"- Agents were called {len(a['calls'])} times:")
         by_program = program_usage(a)
         for i, c in enumerate(a["calls"], 1):
             program = c.get("program", "")
-            named = program and (len(by_program) > 1 or not supply.program(program).dollars)  # 只用一家 Claude 时照旧不写
-            who = ROLE_PLAIN.get(c["role"], c["role"]) + (f"（{supply.program(program).plain}）" if named else "")
-            spent = f"用时 {duration(c['seconds'])}"
+            named = program and (len(by_program) > 1 or not supply.program(program).dollars)  # with only Claude, not written, as before
+            who = ROLE_PLAIN.get(c["role"], c["role"]) + (f" ({supply.program(program).plain})" if named else "")
+            spent = f"took {duration(c['seconds'])}"
             tokens = plan_usage.call_tokens(c)
             if tokens:
-                spent += f"，词元 {plan_usage.tokens_text(tokens)}"
-            lines.append(f"  {i}. {who}：{OUTCOME_PLAIN[c['outcome']]}，{spent}"
-                         + (f"，模型 {c['model']}" if c.get("model") else ""))
+                spent += f", tokens {plan_usage.tokens_text(tokens)}"
+            lines.append(f"  {i}. {who}: {OUTCOME_PLAIN[c['outcome']]}, {spent}"
+                         + (f", model {c['model']}" if c.get("model") else ""))
     else:
-        lines.append("- 智能体还没有被调用过。")
-    lines.append(f"- 现场（工作区）保留在：{a['workspace']}")
+        lines.append("- No agent has been called yet.")
+    lines.append(f"- Workspace kept at: {a['workspace']}")
     if a.get("log_dir"):
-        lines.append(f"- 过程记录（每次运行的完整输出，含工具调用）在：{a['log_dir']}")
+        lines.append(f"- Process log (each run's full output, tool calls included) at: {a['log_dir']}")
     return "\n".join(lines)

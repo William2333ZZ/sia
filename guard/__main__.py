@@ -1,28 +1,33 @@
-"""看护程序的薄壳（ADR-0023 第 6 条）：读主目录里的文件、动进程。判断都在 logic.py。
+"""The guard's thin shell (ADR-0023 point 6): reads files in the home, acts on processes. All judgment is in logic.py.
 
-    python3 <这个目录> tick    --home <SIA 主目录>   看一眼，该回退就回退（定时任务每分钟运行）
-    python3 <这个目录> stop    --home <SIA 主目录>   硬停机：不经任何 Kernel 代码，直接结束这个主目录的全部进程，
-                                                     并留下“已停”标记：有它在，看护不回退、不重启任何东西
-    python3 <这个目录> resume  --home <SIA 主目录>   撤掉“已停”标记，恢复看护（只有人运行这条命令才撤）
-                                                     停过之后（`stop` 或 `sia stop`），看护不再自动回退，要人运行它才恢复
-    python3 <这个目录> status  --home <SIA 主目录>   看护程序现在记着什么、看到什么
-    python3 <这个目录> install --home <SIA 主目录>   把自己复制到 <主目录>/kernel/guard/（人或外部会话运行）
-    python3 <这个目录> launchd --home <SIA 主目录>   打印定时任务的配置（只打印，不安装）。里面带着运行这条命令时的
-                                                     PATH 和代理变量：launchd 起的进程环境是空的，看护退回后重启的
-                                                     派活进程继承这一份（找不到 git、gh、连不上 GitHub 就是缺它）。
-                                                     所以要在平时启动 `sia serve` 的那个终端里运行它
+    python3 <this folder> tick    --home <SIA home>   look once; roll back if needed (the scheduled job runs it every minute)
+    python3 <this folder> stop    --home <SIA home>   hard stop: end all of this home's processes without any Kernel code,
+                                                      and leave the "stopped" mark: while it is there, the guard rolls
+                                                      nothing back and restarts nothing
+    python3 <this folder> resume  --home <SIA home>   lift the "stopped" mark and resume guarding (only a person running
+                                                      this command lifts it). After a stop (`stop` or `sia stop`) the
+                                                      guard no longer rolls back by itself until a person runs it
+    python3 <this folder> status  --home <SIA home>   what the guard has recorded and what it sees now
+    python3 <this folder> install --home <SIA home>   copy itself to <home>/kernel/guard/ (run by a person or an outside session)
+    python3 <this folder> launchd --home <SIA home>   print the scheduled job's config (print only, no install). It carries
+                                                      the PATH and proxy variables of the shell that runs this command:
+                                                      launchd starts processes with an empty environment, and the
+                                                      dispatcher the guard restarts after a rollback inherits this one
+                                                      (without it, git and gh are not found and GitHub cannot be
+                                                      reached). So run it in the terminal you usually start `sia serve` in
     python3 <this folder> systemd --home <SIA home>   Linux: print the same job as a systemd user service and timer
-                                                     (prints only, installs nothing; run it where you start `sia serve`)
+                                                      (prints only, installs nothing; run it where you start `sia serve`)
 
-装了看护程序之后，紧急停止只有 `stop` 这一种办法。试用期里自己动手 `kill -9` 派活进程，看护会当成新 Kernel
-崩了：退回、并重新启动派活。（`sia stop` 也会留下同一个“已停”标记。）
+With the guard installed, `stop` is the only way to make an emergency stop. A `kill -9` of the dispatcher by hand in
+the trial period looks to the guard like the new Kernel crashed: it rolls back and restarts dispatch. (`sia stop` also
+leaves the same "stopped" mark.)
 
-只用 Python 标准库，不导入 kernel：哪一份 Kernel 坏了它都照样能跑。
-它读写的 Kernel 文件只有这几个（格式变了要同步改这里，见 ADR-0023 的接入清单）：
-  kernel/kernels/current.json（读、回退时写）、kernel/kernels.lock（回退时占）、kernel/supervisor.lock（只探）、
-  kernel/state/attempts/*.json（读）、kernel/state/keeper.json（硬停机时读：看护 Agent 正在跑的一轮）、
-  kernel/records/events.jsonl（读尾部、追加一条）、
-  kernel/state/dispatcher-heartbeat（读修改时间；派活循环还没写它，没有这个文件就不看心跳）。
+Standard library only, and it never imports kernel: it runs whichever Kernel is broken.
+The only Kernel files it reads or writes are these (if their format changes, change this too; see ADR-0023's list):
+  kernel/kernels/current.json (read; written on rollback), kernel/kernels.lock (held on rollback),
+  kernel/supervisor.lock (probed only), kernel/state/attempts/*.json (read), kernel/state/keeper.json (read on a hard
+  stop: the keeper's round in progress), kernel/records/events.jsonl (tail read, one line appended),
+  kernel/state/dispatcher-heartbeat (its change time is read; with no such file the heartbeat is not watched).
 """
 
 from __future__ import annotations
@@ -41,16 +46,18 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import logic  # noqa: E402  （同目录的 logic.py；装到主目录后也这样找）
+import logic  # noqa: E402  (logic.py in the same folder; found the same way once installed in the home)
 
 EVENTS_TAIL_BYTES = 512 * 1024
-LSOF = next((x for x in ("/usr/sbin/lsof", "/usr/bin/lsof") if os.path.exists(x)), "/usr/sbin/lsof")  # 查谁开着一个文件（硬停机用它找占着 supervisor.lock 的进程）
-# 写进定时任务的环境变量：launchd 起的进程只有最简的环境，没有 Homebrew 的 PATH、没有代理；看护退回之后
-# 重新启动的派活进程继承的就是这一份。只有这几个名字，值里带用户名密码的不写。
+# Who has a file open (the hard stop uses it to find who holds supervisor.lock)
+LSOF = next((x for x in ("/usr/sbin/lsof", "/usr/bin/lsof") if os.path.exists(x)), "/usr/sbin/lsof")
+# Environment variables written into the scheduled job: launchd starts processes with a bare environment, with no
+# Homebrew PATH and no proxy, and the dispatcher the guard restarts after a rollback inherits exactly this. Only these
+# names; a value holding a user name or password is not written.
 JOB_ENV = ("PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
            "http_proxy", "https_proxy", "all_proxy", "no_proxy")
 TERM_WAIT_SECONDS = 5
-START_WAIT_SECONDS = 5  # 重新启动的派活进程，几秒之内退出算“起不来”
+START_WAIT_SECONDS = 5  # a restarted dispatcher that exits within this many seconds "did not start"
 PROGRAM_FILES = ("__init__.py", "__main__.py", "logic.py")
 
 
@@ -66,7 +73,7 @@ class Paths:
         self.attempts = k / "state" / "attempts"
         self.events = k / "records" / "events.jsonl"
         self.heartbeat = k / "state" / "dispatcher-heartbeat"
-        self.keeper = k / "state" / "keeper.json"  # 看护 Agent（ADR-0026）正在跑的一轮记在这里，不在尝试里
+        self.keeper = k / "state" / "keeper.json"  # the keeper's (ADR-0026) round in progress is kept here, not with the Runs
         self.dir = k / "guard"
         self.state = self.dir / "state.json"
         self.config = self.dir / "config.json"
@@ -74,10 +81,10 @@ class Paths:
         self.log = self.dir / "guard.log"
         self.own_lock = self.dir / "guard.lock"
         self.dispatcher_log = self.dir / "dispatcher.log"
-        self.crash = self.dir / "last-crash"  # 上一次“看护自己出错”的那句话：同一个错只告警一次
-        self.last_stop = self.dir / "last-stop.json"  # 最近一次停机的时刻：resume 撤标记时留下，看护 Agent 读
-        self.restarted = None  # 这一次检查里重新启动的派活进程
-        self.stopped = self.dir / "stopped"  # 硬停机留下的标记：有它在，看护不回退、不重启任何东西
+        self.crash = self.dir / "last-crash"  # the last "the guard itself failed" message: one alert per error
+        self.last_stop = self.dir / "last-stop.json"  # when the last stop was: left by resume when it lifts the mark; the keeper reads it
+        self.restarted = None  # the dispatcher restarted in this check
+        self.stopped = self.dir / "stopped"  # the mark a hard stop leaves: while it is there, the guard rolls nothing back and restarts nothing
 
 
 def _json(path: Path, default):
@@ -141,8 +148,9 @@ def _attempts(p: Paths) -> list[dict]:
 
 
 def _keeper_round(p: Paths) -> list[dict]:
-    """看护 Agent 正在跑的一轮，写成和尝试一样的样子，硬停机时一起结束。它是另开的内核进程，命令行里没有
-    bin/sia，也不进尝试记录：不单独认，硬停机之后它和它的实例还活着。认谁、动不动，仍由 stop_targets 按命令行定。"""
+    """The keeper's round in progress, shaped like a Run, ended together on a hard stop. It is a separate Kernel
+    process with no bin/sia on its command line, and it is not in the Run records: unless found on its own, it and its
+    instance would outlive a hard stop. Who is ended is still decided by stop_targets from the command line."""
     st = _json(p.keeper, None)
     r = st.get("running") if isinstance(st, dict) else None
     if not isinstance(r, dict):
@@ -166,7 +174,7 @@ def _events_tail(p: Paths) -> list[dict]:
         try:
             e = json.loads(line)
         except ValueError:
-            continue  # 从半行开始读的第一行，或写坏的一行
+            continue  # the first line, read from mid-line, or a broken line
         if isinstance(e, dict):
             out.append(e)
     return out
@@ -189,7 +197,7 @@ def observe(p: Paths, now: float) -> dict:
 
 
 def _config(p: Paths) -> dict:
-    """阈值：默认值，加上 <主目录>/kernel/guard/config.json 里写的（只认大于 0 的数字）。"""
+    """Thresholds: the defaults, plus what <home>/kernel/guard/config.json says (only numbers greater than 0)."""
     raw = _json(p.config, {})
     cfg = dict(logic.DEFAULTS)
     for key in cfg:
@@ -199,10 +207,11 @@ def _config(p: Paths) -> dict:
     return cfg
 
 
-# ---------------------------------------------------------------- 动手的部分
+# ---------------------------------------------------------------- the parts that act
 
 def apply_rollback(p: Paths, action: dict) -> bool:
-    """把当前那份指回 action["to"]。占着换 Kernel 的锁做；当前那份已经不是 action["from"]（有人刚换过）就不动。"""
+    """Point the current Kernel back at action["to"], holding the Kernel switch lock. If the current one is no
+    longer action["from"] (someone just switched), do nothing."""
     p.switch_lock.parent.mkdir(parents=True, exist_ok=True)
     with open(p.switch_lock, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -230,7 +239,7 @@ def _alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
-    try:  # 已经退出、还没被父进程收走的不算活着
+    try:  # a process that exited and was not yet reaped by its parent does not count as alive
         return os.waitpid(pid, os.WNOHANG) == (0, 0)
     except ChildProcessError:
         r = subprocess.run(["/bin/ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
@@ -238,7 +247,7 @@ def _alive(pid: int) -> bool:
 
 
 def end_processes(pids: list[int], pgids: list[int]) -> None:
-    """先客气地请它们结束，等几秒，还在的直接结束。"""
+    """Ask them politely to end, wait a few seconds, then end the ones still there."""
     def send(sig) -> None:
         for g in pgids:
             try:
@@ -258,9 +267,9 @@ def end_processes(pids: list[int], pgids: list[int]) -> None:
 
 
 def apply_restart(p: Paths, kernel: str) -> bool:
-    """结束还在跑的派活进程（它跑的可能是坏的那份），从 kernel 那一份重新启动派活。正在做的 Run 不动：
-    新的派活进程会接管它们。启动之后立刻再看一次“已停”标记：就在这一小段里有人停了机的话，
-    把刚启动的结束掉，返回 False。"""
+    """End the dispatcher still running (it may run the broken Kernel) and restart dispatch from the Kernel kernel. Runs
+    in progress are untouched: the new dispatcher takes them over. Right after the start, look at the "stopped" mark
+    once more: if someone stopped everything in that short gap, end the one just started and return False."""
     end_processes(logic.dispatcher_pids(_ps(), str(p.home), os.getpid()), [])
     p.dir.mkdir(parents=True, exist_ok=True)
     with open(p.dispatcher_log, "a") as log:
@@ -279,7 +288,8 @@ def apply_restart(p: Paths, kernel: str) -> bool:
 
 
 def why_it_left(p: Paths) -> str:
-    """刚从退回的那一份启动的派活进程，几秒之内就自己退出了的话：它最后说的话（例如内核配置写错，拒绝启动）。"""
+    """If the dispatcher just started from the Kernel rolled back to exited by itself within a few seconds: its last
+    words (say, a wrong Kernel config, refused to start)."""
     if p.restarted is None:
         return ""
     try:
@@ -290,7 +300,7 @@ def why_it_left(p: Paths) -> str:
         said = p.dispatcher_log.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         said = ""
-    return said[-500:] or f"退出码 {p.restarted.returncode}，什么也没说"
+    return said[-500:] or f"exit code {p.restarted.returncode}, and it said nothing"
 
 
 def apply_alert(p: Paths, text: str) -> None:
@@ -299,7 +309,7 @@ def apply_alert(p: Paths, text: str) -> None:
         f.write(f"## {_now_text()}\n\n{text}\n\n")
 
 
-# ---------------------------------------------------------------- 命令
+# ---------------------------------------------------------------- commands
 
 def cmd_tick(p: Paths) -> int:
     p.dir.mkdir(parents=True, exist_ok=True)
@@ -307,52 +317,54 @@ def cmd_tick(p: Paths) -> int:
         try:
             fcntl.flock(own, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return 0  # 上一次还没看完
+            return 0  # the last check has not finished
         state = _json(p.state, None)
         now = time.time()
         if not logic.well_formed(state):
-            if p.state.exists():  # 有文件但读不懂：留着给人看，告警；下面按“没有记录”处理（不认任何一份是好的，不退回）
+            # A file that cannot be read: keep it for a person and alert; below, treat it as "no record" (no Kernel counts
+            # as good, no rollback)
+            if p.state.exists():
                 broken = p.state.with_name(f"state.json.broken-{int(now)}")
                 os.replace(p.state, broken)
-                text = f"看护程序的状态文件读不懂，已经挪到 {broken.name}。它记下的“最近一份好的”Kernel 不能用了。"
+                text = f"The guard's state file cannot be read; it was moved to {broken.name}. The \"last good\" Kernel it recorded can no longer be used."
                 apply_alert(p, text)
                 _say(p, text)
             state = {}
         state, actions = logic.tick(state, observe(p, now), now, _config(p))
-        # 按实际结果说话、按实际结果记：did_roll 是真的退回了没有，restarted 是派活真的启动了没有。
+        # Speak and record by what really happened: did_roll is whether it really rolled back, restarted whether dispatch really started.
         go, did_roll, restarted = True, False, None
         for a in actions:
             if a["do"] == "log":
                 _say(p, a["text"])
             elif not go:
-                continue  # 没退回成（或者还没退回就看到有人停了机）：后面的都不做；下一次按新的情况重新判断
+                continue  # no rollback (or a stop seen before it): skip the rest; the next check judges afresh
             elif a["do"] == "rollback":
                 if p.stopped.exists():
-                    # 动手之前再看一次“已停”标记：这次检查开始之后有人停了机（stop 等不到这把锁也照停）。
-                    _say(p, "这次检查开始之后有人停了机（“已停”标记在）：不退回、不重启派活")
+                    # Look at the "stopped" mark once more before acting: someone stopped everything after this check began (stop does not wait for this lock).
+                    _say(p, "Someone stopped everything after this check began (the \"stopped\" mark is there): no rollback, no dispatch restart")
                     go = False
                     continue
                 go = did_roll = apply_rollback(p, a)
-                _say(p, f"回退：{a['from']} → {a['to']}（{a['why']}）" if go
-                     else f"没有回退：当前那份已经不是 {a['from']}，有人刚换过")
+                _say(p, f"Rolled back: {a['from']} -> {a['to']} ({a['why']})" if go
+                     else f"Did not roll back: the current Kernel is no longer {a['from']}; someone just switched it")
             elif a["do"] == "restart_dispatcher":
                 if p.stopped.exists():
                     restarted = False
-                    _say(p, "已经退回了，但有人停了机（“已停”标记在）：不重启派活")
+                    _say(p, "Rolled back, but someone stopped everything (the \"stopped\" mark is there): dispatch not restarted")
                 else:
                     restarted = apply_restart(p, a["kernel"])
-                    _say(p, f"从 {a['kernel']} 重新启动了派活" if restarted
-                         else "刚把派活启动起来就看到“已停”标记（有人停了机）：把它结束了，不重启")
+                    _say(p, f"Restarted dispatch from {a['kernel']}" if restarted
+                         else "Saw the \"stopped\" mark right after starting dispatch (someone stopped everything): ended it, no restart")
             elif a["do"] == "alert":
                 text = a["if_not_restarted"] if restarted is False and a.get("if_not_restarted") else a["text"]
                 left = why_it_left(p) if restarted else ""
                 if left:
-                    text += f"\n\n**但重新启动的派活进程马上又退出了，现在没有人在派活。** 它说：{left}"
+                    text += f"\n\n**But the restarted dispatcher exited again at once; nothing is dispatching now.** It said: {left}"
                 apply_alert(p, text)
                 _say(p, text)
         if go:
             if did_roll and restarted is False and isinstance(state.get("tripped"), dict):
-                state["tripped"] = {**state["tripped"], "restarted": False}  # 退回是真的，重启没有发生
+                state["tripped"] = {**state["tripped"], "restarted": False}  # the rollback happened; the restart did not
             _write(p.state, state)
     return 0
 
@@ -361,8 +373,10 @@ STOP_LOCK_WAIT_SECONDS = 10
 
 
 def cmd_stop(p: Paths) -> int:
-    # 顺序：先留“已停”标记（之后的检查看到它就什么都不做；写不成也照停）→ 等看护自己的锁，最多约 10 秒
-    # （让正在进行的那一次检查做完；等不到也照停，紧急停止不能卡在一把锁上）→ 结束进程、确认都没了 → 最后才拿掉心跳文件。
+    # Order: leave the "stopped" mark first (a later check that sees it does nothing; stop goes on even if it cannot be
+    # written) -> wait for the guard's own lock, about 10 seconds at most (let a check in progress finish; stop goes on
+    # if it cannot get it, an emergency stop must not hang on a lock) -> end the processes and confirm they are gone ->
+    # only then remove the heartbeat file.
     marked = True
     try:
         p.dir.mkdir(parents=True, exist_ok=True)
@@ -391,8 +405,9 @@ def cmd_stop(p: Paths) -> int:
         deadline = time.monotonic() + TERM_WAIT_SECONDS
         while time.monotonic() < deadline and any(_alive(x) for x in (*t["pids"], *t["pgids"])):
             time.sleep(0.1)
-        # 按命令行认不全：派活是用相对路径、符号链接或环境变量指的主目录起的，命令行里就没有这个主目录。
-        # 所以再看那把锁：还有人占着，就是还有派活或总控活着。查得出是谁就结束它，查不出就明说没停干净。
+        # The command line cannot find them all: a dispatcher started with a relative path, a symbolic link or an
+        # environment variable for the home has no home on its command line. So also look at the lock: if someone
+        # still holds it, a dispatcher or supervisor is alive. End it if it can be found; if not, say plainly the stop is incomplete.
         if _lock_held(p.run_lock):
             by_lock = _lock_holders(p.run_lock, _ps())
             end_processes(by_lock, [])
@@ -407,22 +422,24 @@ def cmd_stop(p: Paths) -> int:
             own.close()
     pids = sorted({*t["pids"], *by_lock})
     n = len(pids) + len(t["pgids"])
-    text = (f"硬停机：结束了这个主目录的 {n} 个进程或进程组（进程 {pids}，智能体进程组 {t['pgids']}）。"
-            "尝试的现场都在；下次运行 sia 的任何命令时，它们会被记成“已叫停”，可以续做。" if n
-            else "硬停机：这个主目录没有在跑的进程。")
+    text = (f"Hard stop: ended {n} processes or process groups of this home (processes {pids}, agent process groups {t['pgids']}). "
+            "Every Run's workspace is kept; the next sia command records them as \"stopped\", and they can be resumed." if n
+            else "Hard stop: no process of this home was running.")
     if by_lock:
-        text += f"其中 {by_lock} 是按它占着的锁找到的（命令行里没有这个主目录）。"
+        text += f" Of them, {by_lock} were found by the lock they held (their command line has no home)."
     if still:
-        text += (f"\n**没有停干净**：{p.run_lock} 还被占着，说明还有派活或总控进程活着，但按命令行和按锁都没找到它"
-                 "（它多半是用相对路径、符号链接或环境变量指的主目录起的）。请人用 `ps` 找到它并结束；"
-                 "以后启动 `sia serve` 请写 `--home <主目录的绝对真实路径>`。\n")
+        text += (f"\n**Not fully stopped**: {p.run_lock} is still held, so a dispatcher or supervisor is still alive, but "
+                 "neither the command line nor the lock found it (it was most likely started with a relative path, a "
+                 "symbolic link or an environment variable for the home). A person finds it with `ps` and ends it; "
+                 "from now on start `sia serve` with `--home <the home's absolute real path>`.\n")
     if t["unsure"]:
-        text += (f"\n**没有动**进程组 {t['unsure']}：状态文件里记着它是智能体的进程组，但带头的进程已经不在，"
-                 "组里也没有一个进程的命令行带着这个主目录，可能已经是别人的。请人用 `ps -axo pid,pgid,command` 看一下。\n")
-    text += ("留下了“已停”标记：看护程序从现在起不回退、不重启任何东西，直到有人运行 resume。" if marked
-             else "注意：“已停”标记没写成，看护程序下一次检查可能把派活重新启动；请查 " + str(p.stopped) + "。")
+        text += (f"\n**Left alone**: process groups {t['unsure']}. The state file records them as agent process groups, "
+                 "but their leaders are gone and no process in them has this home on its command line, so they may "
+                 "belong to someone else now. A person checks with `ps -axo pid,pgid,command`.\n")
+    text += (" Left the \"stopped\" mark: from now on the guard rolls nothing back and restarts nothing until someone runs resume." if marked
+             else " Note: the \"stopped\" mark was not written, so the guard's next check may restart dispatch. Check " + str(p.stopped) + ".")
     if not locked:
-        text += "（没等到看护自己的锁，没有等正在进行的那一次检查做完就停了。）"
+        text += " (Did not get the guard's own lock, so it stopped without waiting for the check in progress to finish.)"
     try:
         _say(p, text)
     except OSError:
@@ -431,7 +448,7 @@ def cmd_stop(p: Paths) -> int:
 
 
 def _lock_holders(lock: Path, rows: list[tuple[int, str]]) -> list[int]:
-    """谁开着这把锁（lsof）。看护程序自己的进程不算（它探锁时也会开一下）。查不出来返回空。"""
+    """Who has this lock open (lsof). The guard's own processes do not count (it opens the lock too when it probes). Empty if it cannot be found out."""
     try:
         r = subprocess.run([LSOF, "-t", "--", str(lock)], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
@@ -448,17 +465,17 @@ def cmd_resume(p: Paths) -> int:
     with open(p.own_lock, "a") as own:
         fcntl.flock(own, fcntl.LOCK_EX)
         was = p.stopped.exists()
-        if was:  # 留下“最近一次停机是什么时候”：那之前开工的 Run 是人停的，看护 Agent 不替人续做
+        if was:  # leave "when the last stop was": Runs started before it were stopped by a person, and the keeper does not resume them for one
             mark = _json(p.stopped, None)
             _write(p.last_stop, {"at": mark.get("at") if isinstance(mark, dict) else None, "resumed_at": _now_text()})
         p.stopped.unlink(missing_ok=True)
-    _say(p, "撤掉了“已停”标记，看护恢复。" if was else "本来就没有“已停”标记。")
+    _say(p, "Lifted the \"stopped\" mark; the guard is back." if was else "There was no \"stopped\" mark.")
     return 0
 
 
 def cmd_status(p: Paths) -> int:
     if p.stopped.exists():
-        print("已停：紧急停止留下的标记还在，看护程序现在不回退、不重启任何东西（撤掉用 resume）。")
+        print("Stopped: the emergency stop's mark is still there, so the guard rolls nothing back and restarts nothing now (lift it with resume).")
     print(json.dumps({"state": _json(p.state, logic.new_state()), "now": observe(p, time.time()),
                       "config": _config(p)}, ensure_ascii=False, indent=1))
     return 0
@@ -466,7 +483,7 @@ def cmd_status(p: Paths) -> int:
 
 def cmd_install(p: Paths) -> int:
     if HERE == p.dir:
-        print("已经是装好的那一份。")
+        print("This is already the installed copy.")
         return 0
     p.dir.mkdir(parents=True, exist_ok=True)
     for name in PROGRAM_FILES:
@@ -478,9 +495,10 @@ def cmd_install(p: Paths) -> int:
               "timer as it says, so the guard runs every minute. Its emergency stop finds the dispatcher with lsof: "
               "install it if it is missing (Debian and Ubuntu: sudo apt-get install lsof).")
         return 0
-    print(f"看护程序已复制到 {p.dir}。\n"
-          f"还要做一步（这一步改系统设置，由人或外部会话做）：把 `{sys.executable} {p.dir} launchd --home {p.home}` "
-          "打印的内容存成 ~/Library/LaunchAgents/ 下的 .plist 并加载，让它每分钟运行一次。")
+    print(f"The guard is copied to {p.dir}.\n"
+          f"One more step (it changes a system setting, so a person or an outside session does it): save what "
+          f"`{sys.executable} {p.dir} launchd --home {p.home}` prints as a .plist under ~/Library/LaunchAgents/ and "
+          "load it, so it runs every minute.")
     return 0
 
 
@@ -493,7 +511,8 @@ def _job_env() -> dict[str, str]:
         if not value or any(ord(c) < 32 for c in value):
             continue
         if name != "PATH" and name.upper() != "NO_PROXY" and "@" in value:
-            print(f"注意：{name} 的值里带着用户名或密码，没有写进定时任务；需要的话请人自己加。", file=sys.stderr)
+            print(f"Note: the value of {name} holds a user name or password, so it was not written into the scheduled job. "
+                  "A person can add it if needed.", file=sys.stderr)
             continue
         env[name] = value
     return env
@@ -591,14 +610,14 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="sia-guard", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=logic.GUARD_COMMANDS)
-    ap.add_argument("--home", required=True, help="SIA 主目录")
+    ap.add_argument("--home", required=True, help="SIA home")
     args = ap.parse_args(argv)
     p = Paths(Path(args.home))
     try:
         return COMMANDS[args.cmd](p)
-    except Exception as e:  # 看护自己出了没料到的错：不能每分钟悄悄崩一次。告警（同一个错只说一次），按失败退出
-        text = (f"看护程序自己出错了（{args.cmd}：{e.__class__.__name__}: {str(e)[:300]}），这一次什么都没做。"
-                "只要这个错还在，它现在没有在看护：出事不会退回。请人看 " + str(p.log) + "。")
+    except Exception as e:  # the guard itself hit an error it did not expect: it must not crash quietly every minute. Alert (once per error), exit as failed
+        text = (f"The guard itself failed ({args.cmd}: {e.__class__.__name__}: {str(e)[:300]}) and did nothing this time. "
+                "While this error lasts it is not guarding: nothing is rolled back if something goes wrong. A person reads " + str(p.log) + ".")
         try:
             if _json(p.crash, None) != text:
                 apply_alert(p, text)
