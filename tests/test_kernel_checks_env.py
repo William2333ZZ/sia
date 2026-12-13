@@ -11,9 +11,12 @@ Rerun with one command: python3 -m unittest tests.test_kernel_checks_env -v
 from __future__ import annotations
 
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
-from kernel import kernel_checks
+from kernel import kernel_box, kernel_checks, kernel_gate
 from tests.test_kernel_flow import GIT, Case, make_repo
 from tests.test_parallel import REPO
 
@@ -56,6 +59,25 @@ class OnlyWhatTheCandidateBroke(unittest.TestCase):
 
     def test_without_a_baseline_every_failure_counts(self):
         self.assertEqual(kernel_checks._broken_by_candidate(None, [row("a", "fail")]), (["a"], []))
+
+
+class EmptyCandidate(unittest.TestCase):
+    """This repository, handed in unchanged, passes the Kernel's own checks after approval: the rule tests mean the
+    same in the check environment as here. a-0581 (2026-12-13): every candidate was refused because the copy the
+    existing checks run in holds back tests/added/*.py, and tests.test_language then read two rows as files gone."""
+
+    def test_an_empty_candidate_passes_the_checks_before_the_swap(self):
+        work = Path(tempfile.mkdtemp(prefix="sia-empty-candidate-"))
+        self.addCleanup(kernel_box.remove, work)
+        tree = work / "tree"
+        kernel_box.copy(REPO, tree)
+        events: list[tuple[str, dict]] = []
+        k = SimpleNamespace(home=work / "home", runs_dir=work / "runs", stop_requested=lambda: False,
+                            record=SimpleNamespace(event=lambda name, _id, **kw: events.append((name, kw))))
+        a = {"id": "a-0001", "workspace": str(work / "a-0001"), "kernel_line": {}}
+        ending, reason, _ = kernel_checks.checks(k, a, tree, tree, kernel_gate.Settings(), lambda: 3600.0)
+        self.assertEqual((ending, reason), ("finished", ""), f"logs: {k.runs_dir / 'a-0001'}")
+        self.assertEqual([kw for name, kw in events if name == "kernel_checks_not_runnable_here"], [])
 
 
 class InTheCheckEnvironment(Case):
