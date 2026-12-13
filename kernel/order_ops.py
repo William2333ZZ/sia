@@ -63,7 +63,7 @@ def _approve_and_lock(k, gh, n: int, *args, **kw) -> None:
 
 
 def approve(k, numbers: list) -> tuple[bool, str]:
-    """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like console#3."""
+    """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like my-app#3."""
     chosen = []
     for text in numbers:
         name, n = desks.parse(text)

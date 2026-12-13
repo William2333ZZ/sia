@@ -83,7 +83,7 @@ def active(spec: dict) -> bool:
 
 
 def issue_text(rec: dict) -> str:
-    """The number of the Order in a triage record: #2 for SIA's, console#2 for a project's; an empty string when it
+    """The number of the Order in a triage record: #2 for SIA's, my-app#2 for a project's; an empty string when it
     is not an Order."""
     return f"#{rec['issue']}" if rec.get("issue") else rec.get("ref") or ""
 

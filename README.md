@@ -46,13 +46,15 @@ sia claude-login
 - The `sia-live` branch holds the Kernel and the current version of SIA's own part. `master` holds the Kernel
   and the first version, the seed.
 - `sia init` writes `$SIA_HOME/kernel/config.json` and nothing else: one seat, Claude Code as implementer and
-  reviewer, the local queue, and the caps for each Run. `--minutes` caps a Run's time. `--usd` is a backstop
+  reviewer, the local queue, pull requests left for you to merge, and the caps for each Run. `--minutes` caps a Run's time. `--usd` is a backstop
   spend cap at public prices; your plan's usage is what you actually spend. Add `--proxy http://HOST:PORT` if
   this machine reaches the internet only through an HTTP proxy.
 - `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, Claude Code and disk space, then
   makes one tiny call to check the agent's login. Each failure prints its fix. `--no-login-check` skips the call.
-- `sia claude-login` stores a Claude login of SIA's own in the Kernel store. Run it yourself, once. Without it,
-  agents can read your login keychain, which holds your GitHub login too, and SIA refuses Runs for projects.
+- `sia claude-login` gives agents a Claude login of their own, kept in the Kernel store; run it yourself, once.
+  Do not let them use your personal login: without this one they read your login keychain, which also holds your
+  GitHub login, so a misled agent could push or merge anywhere you can. SIA refuses Runs for projects until it
+  is stored.
 
 ## Your first Run
 
@@ -86,6 +88,8 @@ sia status
 - Only you can loosen a limit: by editing `$SIA_HOME/kernel/config.json` yourself, or by approving a change to
   the Kernel. Agents cannot reach that file, nothing in an Order, a Line package or SIA's own code can change
   it, and SIA changing its own Kernel is off by default.
+- On GitHub, SIA pushes a branch, opens the pull request and stops; you merge it. `"merge_projects": true` in
+  the config has the Kernel merge once the checks pass.
 - Picking its own work, the keeper agent, the triage agent and changes to the Kernel itself are off until you
   turn them on in the config.
 - `sia stop` stops every Run and keeps its workspace. `sia rollback <version>` returns SIA's own part to an

@@ -75,8 +75,7 @@ class TheSetting(Case):
                  for p in sorted((REPO / root).rglob("*")) if p.is_file() and "vendor" not in p.parts
                  and p.suffix in ("", ".py") for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1)
                  if "7890" in line]
-        hint = (REPO / "kernel" / "launcher.py").read_text().split("\nNETWORK_HINT = ")[0].count("\n") + 2
-        self.assertEqual(found, [f"kernel/launcher.py:{hint}"], "only the example in launcher.NETWORK_HINT")
+        self.assertEqual(found, [], "the owner's proxy port is nobody else's")
 
 
 class Instances(Case):
@@ -181,7 +180,7 @@ class Homes(Case):
         k = Kernel(self.home(["claude-code"]))
         with self.assertRaises(limits.ConfigError) as e:
             k.config.startable(k)
-        self.assertIn('Add "network": {"proxy": "http://127.0.0.1:7890"}', str(e.exception))
+        self.assertIn('Add "network": {"proxy": "http://HOST:PORT"}', str(e.exception))
         k = Kernel(self.home(["fake"]))
         k.config.startable(k)
         self.assertEqual(launcher.network(), launcher.Network(said=False))

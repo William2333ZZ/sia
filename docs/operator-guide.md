@@ -68,7 +68,8 @@ the modules it names.
 | `agent.slots` | required | Per seat, the `implementer` and `reviewer` program: `claude-code`, `codex` or `opencode` |
 | `parallel_attempts` | 1 | How many Runs at once |
 | `network` | required | `{"proxy": "http://HOST:PORT"}`, or `{"proxy": null}` for a direct connection |
-| `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}` |
+| `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}`; see below |
+| `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops. A local project's result lands in the Kernel's copy, never in your folder |
 | `decision_maker` | required | `{"kind": "cli"}`: questions go to `sia inbox` |
 | `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `gh` |
 | `call_timeout_seconds` | 1800 | One agent call |
@@ -84,10 +85,17 @@ the modules it names.
 ## Orders on GitHub
 
 Create a private repository yourself, for example `gh repo create <owner>/sia-orders --private`, and set
-`"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false}`. Open issues there and approve them
-by number. Without `"publish": false` the Kernel also pushes each new version of SIA's own part there as a pull
-request into a `sia-live` branch. Only the repository owner and logins listed in `github.trusted_authors`
-count; the Kernel ignores what anyone else writes.
+`"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false, "public": false}`. Open issues there
+and approve them by number. Without `"publish": false` the Kernel also pushes each new version of SIA's own part
+there as a pull request into a `sia-live` branch.
+
+- Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
+  every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
+- A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
+  put text in front of agents. A project's repository must be private; the Kernel stops before it writes to a
+  public one.
+- The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
+  account that can reach only SIA's repositories limits what a mistake can touch.
 
 ## Updating
 

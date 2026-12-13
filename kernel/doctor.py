@@ -262,8 +262,8 @@ def init(argv: list[str]) -> int:
     next commands. Writes nothing when the home already has a Kernel."""
     p = argparse.ArgumentParser(prog="sia init", description=(
         "Make a new SIA home with a minimal Kernel config: one seat, the first agent program as implementer and "
-        "reviewer, the local queue (nothing on GitHub), your caps for each Run. It creates nothing on GitHub and "
-        "changes no login."))
+        "reviewer, the local queue (nothing on GitHub), project pull requests left for you to merge, your caps for "
+        "each Run. It creates nothing on GitHub and changes no login."))
     p.add_argument("home", help="the folder to make, such as ~/sia-home")
     p.add_argument("--usd", required=True, type=_positive, help="each Run's spend cap in dollars at public prices, "
                                                                  "such as 5 (a backstop: plans count usage instead)")
@@ -287,6 +287,7 @@ def init(argv: list[str]) -> int:
            "parallel_attempts": 1,
            "network": {"proxy": args.proxy},
            "github": {"kind": "local"},
+           "merge_projects": False,
            "decision_maker": {"kind": "cli"}}
     kernel_dir.mkdir(parents=True)
     file = kernel_dir / "config.json"
@@ -296,7 +297,9 @@ def init(argv: list[str]) -> int:
     shell = shell_proxy_names()
     lines = [f"Made the SIA home {home}. Its Kernel config, {file}, has one seat with {first.plain} as implementer "
              f"and reviewer, the local queue, Runs capped at ${args.usd} and {args.minutes} minutes, and "
-             + (f"the proxy {args.proxy}." if args.proxy else "a direct connection to the internet.")]
+             + (f"the proxy {args.proxy}." if args.proxy else "a direct connection to the internet."),
+             "On GitHub, SIA opens each project's pull request and leaves the merge to you (merge_projects). Picking "
+             "its own work, the keeper and changes to the Kernel stay off until you turn them on."]
     if shell and not args.proxy:
         lines.append(f"Your shell sets {', '.join(shell)}, which SIA does not use: this config connects directly. If "
                      'this machine needs a proxy, set "network" in the config to {"proxy": "http://HOST:PORT"}. Only '

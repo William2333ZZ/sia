@@ -169,6 +169,33 @@ class Delivered(Case):
         self.assertFalse(any(e["event"].startswith("self_check") for e in self.home.events()))
         self.assertIn("Belongs to an external project: front (someone/sia-front)", self.home.sia("status").stdout)
 
+    def test_with_merge_projects_false_the_pull_request_waits_for_a_person(self):
+        from kernel import gates, supervisor
+        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=1)
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "merge_projects": False}))
+        self.seed({"README.md": "front end\n"})
+        self.register()
+        self.file_for()
+        self.serve()
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertIn("Opened PR #", a["reason"])
+        self.assertIn("for you to review and merge (merge_projects is false", a["reason"])
+        prs = list(json.loads((self.home.kernel / "state" / "projects" / "front" / "fake-github.json")
+                              .read_text())["prs"].values())
+        self.assertEqual([(p["head"], p["state"]) for p in prs], [(f"sia/{a['id']}", "open")])
+        self.assertIn("a person merges it", prs[0]["body"])
+        self.assertEqual(self.files_on_main(), {"README.md": "front end\n"}, "main stays as it was")
+        self.assertEqual(gates.failure_streak(supervisor.Kernel(self.home.path), 1), {})
+
+    def test_merge_projects_is_true_or_false(self):
+        self.home.setup({})
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "merge_projects": "no"}))
+        with self.assertRaisesRegex(config.limits.ConfigError, "merge_projects is 'no'. It must be true"):
+            config.check(f)
+
     def test_project_runs_count_in_the_per_program_failure_streak(self):
         from kernel import gates, supervisor
         self.home.setup({1: impl_writes({"other.txt": "x\n"}), 2: impl_writes({"app.txt": "x\n"})}, parallel=1)

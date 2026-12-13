@@ -267,7 +267,7 @@ class Kernel:
 
     def overrule(self, number: int | str, text: str) -> tuple[int, str]:
         """The decision maker's `sia overrule <number> "reason"`: overrule one item the triage agent decided directly (ADR-0022).
-        The number is the triage record's; for a project's own queue you can also write console#3, meaning its latest
+        The number is the triage record's; for a project's own queue you can also write my-app#3, meaning its latest
         item decided directly and not yet overruled. If it approved: withdraw the approval and remove ready-for-agent;
         if it did not: approve and lock. Both leave a comment on the Order."""
         text = (text or "").strip()

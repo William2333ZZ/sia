@@ -57,8 +57,9 @@ These are classes of risk that remain. Each is a known trade, not an oversight.
 - **The checks are only as good as the check.** A project's check command can run scripts from the project's
   repository, which the implementer can edit. Put check scripts in a Line package's `tools/`, where agents
   cannot write. The reviewer is an agent too and can miss what the implementer missed.
-- **Your login does the merge.** The Kernel pushes and merges with your own `gh` login, and SIA sets up no
-  branch protection. A bug in the Kernel's own gates has no second line of defense.
+- **Your login does the merge.** The Kernel pushes and opens pull requests with your own `gh` login, and with
+  `merge_projects` true it merges them too; a home `sia init` makes leaves the merge to you. SIA sets up no branch
+  protection, so with the merge on, a bug in the Kernel's own gates has no second line of defense.
 - **Self-change of the Kernel (off by default).** With the Kernel Line on, a person, or a role the owner
   configured, approves every Kernel change; `kernel_line.approver` in the config says which. The approver reads
   a diff and a summary partly written by the agent under review. An approved bad Kernel runs as you, outside

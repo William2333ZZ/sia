@@ -167,7 +167,7 @@ def settings(raw: dict) -> tuple[Settings, str]:
             return off, f"The Kernel config's picking.{key} is {v!r}; it must be a whole number of at least {least}. Picking is off for now."
     if "goal_repo" in spec and not (isinstance(spec["goal_repo"], str) and projects.REPO_RE.fullmatch(spec["goal_repo"])):
         return off, ("The Kernel config's picking.goal_repo must be \"owner/repo\" (the owner's private repository for "
-                     "goals and answers to picking's questions, e.g. \"William2333ZZ/sia-goal\"). Picking is off for now.")
+                     "goals and answers to picking's questions, e.g. \"you/sia-goal\"). Picking is off for now.")
     return Settings(**spec), ""
 
 

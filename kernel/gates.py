@@ -146,8 +146,9 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
         status = e.get("status")
         if status == "failed" and not e.get("refused_by"):
             runs.setdefault(program, []).append((False, a["number"]))
-        elif status == "succeeded" and (a["id"] in installed or (a.get("project") or {}).get("merged")):
-            # A new version swapped in, or an external project's Run merged into the project repository (ADR-0025): both count as success
+        elif status == "succeeded" and (a["id"] in installed or (a.get("project") or {}).get("pr")):
+            # A new version swapped in, or an external project's Run delivered its pull request, merged or left open
+            # for a person (ADR-0025, merge_projects): both count as success
             runs.setdefault(program, []).append((True, a["number"]))
         # Abandoned, or succeeded with no candidate: does not count.
         # Nor a failed Run whose candidate a review refused (refused_by: the Kernel Line's approver or static gate):
