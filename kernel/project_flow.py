@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import shlex
 import shutil
 import stat
 import tempfile
@@ -363,7 +364,8 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         if latest != head:  # someone pushed to the target branch during the checks: an untested mix is not merged; merge and check again
             k.record.event("project_branch_moved", a["id"], project=p.name, was=head, now=latest)
             continue
-        merge = cfg.merge_projects or (k.config.raw().get("github") or {}).get("kind") == "local"
+        local = (k.config.raw().get("github") or {}).get("kind") == "local"
+        merge = cfg.merge_projects or local
         try:
             number = _deliver(k, a, p, gh, repo, head, final, merge)
         except desks.NotPrivate:
@@ -374,6 +376,9 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         if not merge:
             return _done(a, f"Opened PR #{number} into branch {p.branch} of the project repo {p.repo}, for you to "
                             "review and merge (merge_projects is false in the Kernel config).")
+        if local:
+            return _done(a, f"Merged into branch {p.branch} of SIA's copy of the project; your own folder is as it was. "
+                            f"To bring the change in, run there: git pull {shlex.quote(gh.git_remote()[0])} {p.branch}")
         return _done(a, f"Merged into branch {p.branch} of the project repo {p.repo} (PR #{number}).")
     return landing.Parked(runs.Paused.stopped(f"{p.branch} moved {MAX_MOVES} times in a row during the checks, so this was not "
                                               "merged. Run `sia resume` to try again"))

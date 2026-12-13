@@ -31,7 +31,7 @@ You need:
 - Python 3.10 or newer, installed outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot
   read those. Homebrew's Python works. The `/usr/bin/python3` that ships with macOS is too old.
 - `git`. `gh`, logged in, only if your Orders or projects live on GitHub.
-- Claude Code, logged in. Runs use your Claude plan.
+- Claude Code. Runs use your Claude plan.
 
 ```bash
 git clone --branch v0.1.0 https://github.com/William2333ZZ/sia.git
@@ -39,26 +39,27 @@ cd sia
 export SIA_HOME="$HOME/sia-home"
 alias sia="python3 $PWD/bin/sia"
 sia init "$SIA_HOME" --usd 5 --minutes 60
-sia doctor
 sia claude-login
+sia doctor
 ```
 
 - `v0.1.0` is the newest release; [CHANGELOG.md](CHANGELOG.md) lists them. The clone is the Kernel your home
   starts on, and SIA's own part starts from its first version, the seed.
 - `sia init` writes `$SIA_HOME/kernel/config.json` and nothing else: one seat, Claude Code as implementer and
-  reviewer, the local queue, pull requests left for you to merge, and the caps for each Run. `--minutes` caps a Run's time. `--usd` is a backstop
-  spend cap at public prices; your plan's usage is what you actually spend. Add `--proxy http://HOST:PORT` if
-  this machine reaches the internet only through an HTTP proxy.
-- `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, Claude Code and disk space, then
-  makes one tiny call to check the agent's login. Each failure prints its fix. `--no-login-check` skips the call.
+  reviewer, the local queue, pull requests left for you to merge, and the caps for each Run. `--minutes` caps a
+  Run's time. `--usd` is a backstop spend cap at public prices; your plan's usage is what you actually spend.
+  Add `--proxy http://HOST:PORT` if this machine reaches the internet only through an HTTP proxy.
 - `sia claude-login` gives agents a Claude login of their own, kept in the Kernel store; run it yourself, once.
   Do not let them use your personal login: without this one they read your login keychain, which also holds your
   GitHub login, so a misled agent could push or merge anywhere you can. SIA refuses Runs for projects until it
   is stored.
+- `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, Claude Code and disk space, then
+  makes one tiny call to check the agents' login. Each failure prints its fix. `--no-login-check` skips the call.
 
 ## Your first Run
 
-Register a project folder that is a git repository, give it a check command, and file an Order:
+Register a project folder that is a git repository, give it a check command, write the Order in `order.md`,
+and file it:
 
 ```bash
 sia project onboard ~/code/my-app --check "python3 -m unittest" --dry-run
@@ -74,7 +75,7 @@ git -C ~/code/my-app pull "$SIA_HOME/kernel/state/projects/my-app/local.git" mai
   a repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD.
 - The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. The merge
   happens only when it exits 0.
-- `order.md` is the Order's text. Say what to change, where, and what counts as done. Agents see only this text.
+- In `order.md`, say what to change, where, and what counts as done. Agents see only this text.
 - When the Run ends, `sia status` says what happened. The last command brings the result into your folder;
   until then SIA leaves your folder alone.
 - To deliver to a GitHub repository instead, switch to the GitHub queue (see the
@@ -108,15 +109,22 @@ sia --version
 
 - `switch-kernel` copies the release into the home and checks that it starts with your config; if it would not,
   nothing changes. Runs in progress finish on the Kernel they started on.
-- `sia switch-kernel --back` returns to the Kernel before.
 - Leave the clone at its tag. It is the Kernel your home started on and the way back.
+
+To go back to the Kernel before:
+
+```bash
+sia switch-kernel --back
+sia --version
+```
 
 ## Linux (experimental)
 
 Agents run under bubblewrap with no network; the Kernel relays model requests, and OpenCode's model key stays
 outside the sandbox. OpenCode runs there today. Claude Code runs only with
 `"linux": {"experimental": ["claude-code"]}` in the Kernel config, and has not run on a real Linux machine;
-`docs/linux/vm-test.sh` is the test that would prove it. Codex does not run on Linux. Setup is in the
+`docs/linux/vm-test.sh` is the test that would prove it. `tests/clean_home.py`, which follows this README on a
+clean home, has passed on macOS only. Codex does not run on Linux. Setup is in the
 [operator guide](docs/operator-guide.md#linux).
 
 ## Read next

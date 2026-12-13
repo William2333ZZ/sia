@@ -306,7 +306,7 @@ def init(argv: list[str]) -> int:
                      "an HTTP proxy works; a SOCKS-only proxy is not supported.")
     lines += ["", "Check this machine and the home:", f"  {sia} doctor", "", "Then:"]
     steps = ([f"{sia} {first.login}    (you run it once: a login of SIA's own)"] if first.login else []) + [
-        f'{sia} project onboard <owner>/<repo> --check "<test command>" --dry-run',
+        f'{sia} project onboard <your project folder> --check "<test command>" --dry-run',
         f"{sia} serve"]
     lines += [f"  {n}. {step}" for n, step in enumerate(steps, 1)]
     print("\n".join(lines))

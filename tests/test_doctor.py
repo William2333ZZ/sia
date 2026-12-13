@@ -99,7 +99,7 @@ class Init(Case):
         self.assertEqual(raw["github"], {"kind": "local"})
         self.assertEqual(raw["agent"], {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]})
         entry = f"python3 {REPO / 'bin' / 'sia'} --home {self.home}"
-        for line in (f"{entry} doctor", f"1. {entry} claude-login", f"2. {entry} project onboard <owner>/<repo>",
+        for line in (f"{entry} doctor", f"1. {entry} claude-login", f"2. {entry} project onboard <your project folder>",
                      f"3. {entry} serve"):
             self.assertIn(line, out)
 
