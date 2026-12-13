@@ -74,6 +74,9 @@ def _newly_skipped(base_rows: list[dict] | None, rows: list[dict]) -> list[str]:
 
 
 LATE = "late"  # bin/test --start-within: items not yet reached when time ran out
+# One path per line: the candidate's files the copy the existing checks run in holds back (tests/added/*.py, which run
+# only in the outer sandbox). A check about which files exist reads it, so it means the same there as in the repository.
+HELD_BACK_ENV = "SIA_KCHECK_HELD_BACK"
 BOXED = ("new_tests",)  # run in the outer sandbox
 # they start instances (an inner sandbox), so they can only run outside the sandbox; the environment is written from
 # nothing and the home is used once
@@ -129,6 +132,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     env, env_in_box = kernel_box.check_env(ws), kernel_box.box_env(box)
     if quiet := os.environ.get(survivors.QUIET_PASSES_ENV):  # tests only; the box keeps its bare environment
         env[survivors.QUIET_PASSES_ENV] = quiet
+    envs = {"old": env, "mix": {**env, HELD_BACK_ENV: "\n".join(boxed_tests)}}
     # Many existing checks need "the running Kernel is a git repo" (kernels._store_running); on a bare copy they fail on any Kernel
     for name in ("old", "mix"):
         for argv in (("init", "-q", "-b", "master"), ("add", "-A"),
@@ -147,7 +151,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         if boxed:
             command = [kernel_box.SANDBOX_EXEC, "-p", kernel_box.box_profile(k, box), *command]
         kind, code, left = kernel_box.run(k, command, (box if boxed else ws) / cwd, log, float(st.checks_timeout_seconds),
-                                time_left, env_in_box if boxed else env)
+                                time_left, env_in_box if boxed else envs[cwd])
         if left:
             left_behind.append(f"{label} ({left}, {'in the outer sandbox' if boxed else 'outside the sandbox, with nothing holding it'})")
             k.record.event("kernel_check_left_processes", a["id"], check=label, count=left, boxed=boxed)

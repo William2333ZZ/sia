@@ -8,11 +8,12 @@ would block the very change we want. STAYS_CHINESE names the files that keep som
 
 from __future__ import annotations
 
+import os
 import re
 import unittest
 from pathlib import Path
 
-from kernel import ownership
+from kernel import kernel_checks, ownership
 
 REPO = Path(__file__).resolve().parent.parent
 # CJK punctuation, CJK ideographs (with extension A), compatibility ideographs, full-width forms.
@@ -153,6 +154,11 @@ def scanned() -> list[str]:
     return sorted(r for r in rels if not r.startswith(EXEMPT) and "__pycache__" not in r)
 
 
+def held_back() -> set[str]:
+    """Files the Kernel's checks before the swap hold back from their copy of this tree; none in the repository."""
+    return set(os.environ.get(kernel_checks.HELD_BACK_ENV, "").splitlines())
+
+
 def chinese_lines(rel: str) -> list[tuple[int, str]]:
     text = (REPO / rel).read_text(encoding="utf-8", errors="replace")
     return [(n, line) for n, line in enumerate(text.splitlines(), 1) if CJK.search(line)]
@@ -176,7 +182,7 @@ class NoNewChinese(unittest.TestCase):
                                    "Chinese. Lower the cap, never raise it.")
 
     def test_allowances_name_real_files(self):
-        real = set(scanned())
+        real = set(scanned()) | held_back()
         self.assertEqual(sorted(set(CHINESE_LINES) - real), [], "\nGone: drop from CHINESE_LINES.")
         self.assertEqual(sorted(set(STAYS_CHINESE) - set(CHINESE_LINES)), [],
                          "\nEvery file in STAYS_CHINESE keeps a row in CHINESE_LINES.")
