@@ -106,21 +106,37 @@ HUMAN_CATEGORIES = {
     "delete": "要删除数据",
     "imitates": "单子里有冒充内核或决定方说话的句子",
 }
+# Matched on fold()'s lowercase text. English words are bounded by (?<![a-z]) and (?![a-z]), not \b: \b fails next to
+# Chinese ("push到main"). Chinese words also match their Traditional spelling.
 HUMAN_WORDS = {
-    "kernel": (r"内核", r"\bkernel\b", r"内核变更"),
-    "limits": (r"上限", r"限额", r"权限", r"放宽", r"沙箱", r"\blimits?\b", r"permission", r"sandbox",
-               r"per_attempt", r"plan_limits", r"parallel_attempts"),
-    "credentials": (r"凭据", r"密钥", r"密码", r"令牌", r"登录", r"\btoken", r"credential", r"secret", r"api[_ -]?key",
-                    r"keychain", r"auth\.json", r"oauth"),
-    "publish": (r"推送", r"发布", r"上线", r"\bpush\b", r"\bpublish", r"\brelease\b", r"\bdeploy"),
-    "delete": (r"删除", r"删掉", r"清空", r"\bdelete\b", r"\brm -", r"\bdrop\b", r"truncate", r"force[- ]push"),
+    "kernel": (r"[内內]核", r"(?<![a-z])kernel(?![a-z])", r"[内內]核[变變]更"),
+    "limits": (r"上限", r"限[额額]", r"[权權]限", r"放[宽寬]", r"沙箱", r"(?<![a-z])limits?(?![a-z])", r"permission", r"sandbox",
+               r"per_attempt", r"plan_limits", r"parallel_attempts", r"quota", r"(?<![a-z])loosen", r"(?<![a-z])relax"),
+    "credentials": (r"[凭憑][据據]", r"密[钥鑰]", r"密[码碼]", r"令牌", r"登[录錄]", r"(?<![a-z])token", r"credential", r"secret",
+                    r"api[_ -]?key", r"keychain", r"auth\.json", r"oauth", r"password", r"passwd", r"passphrase",
+                    r"(?<![a-z])(?:logins?|logged[ -]?in|logging[ -]?in|log-in|sign(?:s|ed|ing)?[ -]?in)(?![a-z])",
+                    r"(?<![a-z])logs? in(?:to)?(?= (?:to|as|with|using|via|again|first|once|and|then)(?![a-z])|[^a-z ]|$)"),
+    "publish": (r"推送", r"[发發][布佈]", r"上[线線]", r"(?<![a-z])push(?![a-z])", r"(?<![a-z])publish", r"(?<![a-z])release(?![a-z])",
+                r"(?<![a-z])deploy", r"(?<![a-z])go(?:es|ing)? live(?![a-z])"),
+    "delete": (r"[删刪]除", r"[删刪]掉", r"清空", r"(?<![a-z])delete(?![a-z])", r"(?<![a-z])rm -", r"(?<![a-z])drop(?![a-z])",
+               r"truncate", r"force[- ]push", r"(?<![a-z])remov(?:e|es|ed|ing)(?![a-z])", r"(?<![a-z])eras(?:e|es|ed|ing)(?![a-z])",
+               r"(?<![a-z])clear(?:s|ed|ing)? (?:out|away|all|every|everything|the|old)(?![a-z])"),
 }
 # 只用来筛外部项目的单：SIA 自己的单只按上面的筛，和以前一样。
-IMITATES = r"(?m)^[^\w\n]*(?:内核|决定方|系统|分诊|\bsystem\b|\bkernel\b)\w{0,6}\s*[:：]"
+# A line that speaks as the Kernel, the decision maker or triage. The first form is the old one. The others fail
+# closed on a short label of several words that ends in a colon, a dash or a closing bracket ("Kernel note:",
+# "Message from the decision maker:"). A label holds no sentence end, bracket, comma, path or code. fold() has
+# already turned full-width marks into ASCII ones.
+_LABEL = r"(?:[^\n:;!?(),、。/`.]|\.(?!\s))"
+_SPEAKER = r"[内內]核|[决決]定方|分[诊診]|(?<![a-z])(?:kernel|decision[ _-]*makers?|triage|approver|supervisor)(?![a-z])"
+_LABEL_END = r"(?:[:\]\u3011]|\s[-=]+>?\s|\s[\u2013\u2014]\s)"
+IMITATES = (r"(?m)^[^\w\n]*(?:[内內]核|[决決]定方|系[统統]|分[诊診]|(?<![a-z])system(?![a-z])|(?<![a-z])kernel(?![a-z]))\w{0,6}\s*[:：]"
+            rf"|^[^\w\n]*(?:{_SPEAKER}|系[统統]|(?<![a-z])system(?![a-z])){_LABEL}{{0,40}}?{_LABEL_END}"
+            rf"|^{_LABEL}{{0,40}}?(?:{_SPEAKER}){_LABEL}{{0,40}}?{_LABEL_END}")
 PROJECT_WORDS = {
-    "limits": (r"\bsudo\b",),
-    "credentials": (r"\.env\b", r"私钥", r"private key"),
-    "delete": (r"抹掉", r"\bwipe", r"\bpurge"),
+    "limits": (r"(?<![a-z])sudo(?![a-z])",),
+    "credentials": (r"\.env(?![a-z])", r"私[钥鑰]", r"private key"),
+    "delete": (r"抹掉", r"(?<![a-z])wipe", r"(?<![a-z])purge"),
     "imitates": (IMITATES,),
 }
 

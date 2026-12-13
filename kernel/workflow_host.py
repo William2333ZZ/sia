@@ -395,7 +395,8 @@ def _sources_text(desk: desks.Desk, n: int) -> str:
     return "\n".join(lines)
 
 
-REACH_WORDS = re.compile(r"内核的?源码|读(?:取)?内核|kernel source|真实的?入口")
+REACH_WORDS = re.compile(r"[内內]核的?源[码碼]|[读讀](?:取)?[内內]核|kernel source|真[实實]的?入口|kernel(?:['\u2019]s)?\s+source|"
+                         r"(?<![a-z])read(?:s|ing)?\s+(?:the\s+)?kernel|(?<![a-z])real\s+entry", re.IGNORECASE)
 KERNEL_DIR_WORD = re.compile(r"(?<![\w./-])(?:kernel|bin|tests)/(?![\w.-])")
 
 
