@@ -72,14 +72,14 @@ class AdoptFollowsNoLink(Case):
         f = self.codex / "auth.json"
         f.unlink()
         os.mkfifo(f)
-        self.assertIn("不是普通文件", self.refused())  # and it did not wait for a writer
+        self.assertIn("not a regular file", self.refused())  # and it did not wait for a writer
         self.assertTrue(f.exists())
         f.unlink()
         os.link(self.outside / "auth.json", f)
-        self.assertIn("硬链接", self.refused())
+        self.assertIn("hard link", self.refused())
         f.unlink()
         f.write_bytes(b"x" * (launcher.LOGIN_MAX_BYTES + 1))
-        self.assertIn("字节", self.refused())
+        self.assertIn("bytes", self.refused())
         self.assertEqual(f.stat().st_size, launcher.LOGIN_MAX_BYTES + 1)  # nothing deleted
 
     def test_a_name_swapped_after_it_was_checked_changes_nothing_outside(self):

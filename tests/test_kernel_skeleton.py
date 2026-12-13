@@ -145,7 +145,7 @@ class LimitsAreRequired(KernelTestCase):
         self.home.config.write_text(json.dumps(cfg))
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("智能体适配", r.stdout)
+        self.assertIn("agent adapter", r.stdout)
 
     def test_no_config_at_all_lists_all_three_and_has_no_defaults(self):
         r = self.home.sia("run", "给 SIA 加一条命令")

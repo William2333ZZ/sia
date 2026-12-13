@@ -201,7 +201,7 @@ class Trigger(Refusals):
             r.done()
             self.clock.at += 5
         self.assertIsNotNone(gw.refused_until)
-        self.assertIn("每次调用的上限", gw.hit_text)
+        self.assertIn("the per call limit", gw.hit_text)
         self.assertNotIn("429", gw.hit_text)
 
     def test_the_gateways_own_token_cap_is_not_an_upstream_refusal(self):
