@@ -342,7 +342,7 @@ class Resume(Case):
                 self.serve(expect=3)
                 self.assertEqual(self.rounds(), [], "a Run a person stopped is not something to look at: no instance")
                 self.assertEqual(self.home.attempts()[0]["status"], "stopped")
-                self.assertIn("you stopped it", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))
+                self.assertIn("the decision-maker stopped it", keeper.check(self.kernel(), self.cfg(), act("resume", "a-0001")))
         k, cfg = self.kernel(), self.cfg()
         self.assertEqual(keeper.normalize(act("resume", 1))[0]["target"], "a-0001")
         self.assertIn("There is no Run a-0009", keeper.check(k, cfg, act("resume", "a-0009")))

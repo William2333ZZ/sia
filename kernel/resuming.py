@@ -52,7 +52,7 @@ CAUSE_PLAIN = {
     "service": "the system ended the dispatcher (service restart, shutdown)",
     "github": "GitHub cannot be reached",
 }
-PERSON_PLAIN = ("you stopped it (`sia stop`, or Ctrl-C or closing the terminal of `sia serve`). "
+PERSON_PLAIN = ("the decision-maker stopped it (`sia stop`, or Ctrl-C or closing the terminal of `sia serve`). "
                 "A person decides whether to carry on: `sia resume` or `sia abandon`")
 GUARD_PLAIN = "the guard's emergency stop (`guard stop`) ended it. A person decides whether to carry on: `sia resume` or `sia abandon`"
 # The same GitHub probe is not repeated for this long (seconds); a failed one is tried again after it.
