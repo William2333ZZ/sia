@@ -18,6 +18,15 @@ ORDER = {"number": 9, "title": "Empty list crash", "body": TEXT + "\n\n" + JSON_
 BUG = {**ORDER, "labels": [{"name": "bug"}]}
 PROJECT = {"name": "front", "repo": "someone/sia-front", "branch": "main",
            "check": ["npm", "test"], "check_text": "npm test", "empty": False}
+EMPTY_PROJECT = {**PROJECT, "empty": True}
+# #852: the lines a project's Order adds, after </order> for the builder and at @@OPTIONAL@@ for the reviewer.
+PROJECT_BUILDER = ("Check command: npm test\n"
+                   "The change must pass it. Do not weaken the scripts or settings it runs to get a pass.\n"
+                   "Do not change files under .github/; such a change is handed back.\n")
+BUILDER_EMPTY = "The repository is empty and has no commits: first build the smallest skeleton that makes the check command run.\n"
+PROJECT_REVIEWER = ("Check command: npm test\n"
+                    "A change to the scripts or settings it runs, or to .github/, is a change to the check: "
+                    "review it as one and name it in the report.\n")
 REPRO = {"check": "python3 -m unittest sia.tests.test_x", "before": "FAIL: test_x\nFAILED (errors=1)", "after": "OK"}
 
 BUILDER = f"""\
@@ -107,8 +116,10 @@ class BuilderKickoff(unittest.TestCase):
         self.assertEqual(sorted(set(c for c in p if ord(c) > 127)), ["基", "线"])  # the start commit's name
 
     def test_a_project_order_gets_the_same_kickoff(self):
-        self.assertEqual(prompt(project=PROJECT), prompt())
-        self.assertEqual(prompt(item=BUG, project=PROJECT), prompt(item=BUG))
+        """#852: the same kickoff with the project's own rules after the Order text."""
+        self.assertEqual(prompt(project=PROJECT), BUILDER.replace("@@OPTIONAL@@", "").replace(
+            "</order>\n", "</order>\n" + PROJECT_BUILDER))
+        self.assertEqual(prompt(item=BUG, project=PROJECT).replace(PROJECT_BUILDER, ""), prompt(item=BUG))
 
     def test_a_bare_request_is_the_task_in_the_same_frame(self):
         p = prompt(item=None, request="add a command that prints 7f3a")
@@ -167,12 +178,77 @@ class ReviewerKickoff(unittest.TestCase):
         self.assertNotRegex(p, r"/Users/|/home/|kernels/")
 
     def test_a_project_order_gets_the_same_kickoff(self):
-        self.assertEqual(prompt(handoff(), COPY, project=PROJECT), prompt(handoff(), COPY))
+        """#852: the same kickoff with the project's own rules before the optional lines."""
+        self.assertEqual(prompt(handoff(), COPY, project=PROJECT), REVIEWER.replace("@@OPTIONAL@@", PROJECT_REVIEWER))
 
     def test_a_bare_request(self):
         p = prompt(handoff(), COPY, item=None, request="add a command")
         want = REVIEWER.replace("@@OPTIONAL@@", "").replace("against Order #9 below", "against the task below")
         self.assertEqual(p, want.replace(TEXT, "add a command"))
+
+
+class ProjectRules(unittest.TestCase):
+    """#852: a project's Order carries the project's check command, the .github rule and the empty-repository case."""
+    START = 'the start commit is "基线"'
+    RANGE = 'Review the repo in copy/: the change from commit "基线" to HEAD, against Order #9 below.'
+    REVIEW = [handoff(), COPY]
+
+    def test_builder_in_a_repository_with_commits(self):
+        p = prompt(project=PROJECT)
+        for part in ("npm test", ".github/", self.START):
+            self.assertIn(part, p)
+        self.assertNotIn(BUILDER_EMPTY, p)
+        self.assertNotIn("no commits", p)
+        self.assertEqual(p.count(PROJECT_BUILDER), 1)
+        self.assertEqual(p.replace(PROJECT_BUILDER, ""), prompt())
+
+    def test_builder_in_an_empty_repository(self):
+        p = prompt(project=EMPTY_PROJECT)
+        for part in ("npm test", ".github/", "The repository is empty and has no commits", "there is no start commit"):
+            self.assertIn(part, p)
+        self.assertNotIn(self.START, p)
+        self.assertNotIn("基线", p)
+        self.assertIn("</order>\n" + PROJECT_BUILDER + BUILDER_EMPTY + "When the change is ready", p)
+
+    def test_reviewer(self):
+        for project in (PROJECT, EMPTY_PROJECT):
+            p = prompt(*self.REVIEW, project=project)
+            self.assertIn("npm test", p)
+            self.assertIn(".github/", p)
+        self.assertIn(self.RANGE, prompt(*self.REVIEW))
+        self.assertIn(self.RANGE, prompt(*self.REVIEW, project=PROJECT))
+        empty = prompt(*self.REVIEW, project=EMPTY_PROJECT)
+        self.assertNotIn(self.RANGE, empty)
+        self.assertIn('Review the repo in copy/: everything in the repository when copy/ holds no commit named "基线" '
+                      "(the project's repository started empty), otherwise the change from that commit to HEAD, "
+                      "against Order #9 below.", empty)
+
+    def test_the_check_command_is_the_projects_own_verbatim(self):
+        for check in ("make check", "sh -c 'a && b' @@COPY@@ @@CHECK@@"):
+            project = {**EMPTY_PROJECT, "check": ["x"], "check_text": check}
+            for p in (prompt(project=project), prompt(*self.REVIEW, project=project)):
+                self.assertIn("Check command: " + check + "\n", p)
+                self.assertNotIn("npm test", p)
+
+    def test_kernel_line_orders_and_resumed_turns_do_not_get_the_lines(self):
+        kl = {**ORDER, "labels": [{"name": "kernel-line"}]}
+        resumed = ([handoff(), COPY, FAIL], [handoff(), COPY, passed()], [call(IMPL, {})],
+                   [handoff(), COPY, passed(), call(IMPL, {"done": "done"})],
+                   [handoff(), COPY, FAIL, call(IMPL, {"give_up": "cannot"}, step="fix")])
+        for project in (PROJECT, EMPTY_PROJECT):
+            for h in resumed:
+                self.assertEqual(prompt(*h, project=project), prompt(*h))
+            for h in ([], self.REVIEW):
+                p = prompt(*h, item=kl, project=project)
+                self.assertNotIn("Check command:", p)
+                self.assertNotIn(P, p)
+                self.assertNotIn("is handed back", p)
+
+    def test_the_added_lines_are_at_most_500_characters(self):
+        for h in ([], self.REVIEW):
+            added = len(prompt(*h, project=EMPTY_PROJECT)) - len(prompt(*h)) - len("npm test")
+            self.assertGreater(added, 0)
+            self.assertLessEqual(added, 500)
 
 
 class FixedPartSize(unittest.TestCase):
