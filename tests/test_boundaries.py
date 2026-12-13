@@ -42,30 +42,42 @@ PROCESS_STARTERS = {
     "kernel/launcher.py": "starts instances in the sandbox; the fixed probes before a start",
     "kernel/sandbox_run.py": "starts the Workflow and instances with launcher's sandbox arguments, and stops them",
     "kernel/own_commands.py": "runs SIA's own commands with launcher's sandbox arguments (ADR-0015)",
-    "kernel/parallel.py": "in parallel, opens a supervisor process of the Kernel's own for each Run (ADR-0016), which starts instances through launcher",
-    "kernel/keeper.py": "opens a process of the Kernel's own for each round of the keeper (ADR-0026), which starts instances through calls.call "
+    "kernel/parallel.py": "in parallel, opens a supervisor process of the Kernel's own for each Run (ADR-0016), which starts "
+                          "instances through launcher",
+    "kernel/keeper.py": "opens a process of the Kernel's own for each round of the keeper (ADR-0026), which starts instances "
+                        "through calls.call "
                         "and launcher's sandbox; it takes no slot",
     "kernel/merge.py": "runs git merge-file only on files the Kernel wrote, in a temporary directory the Kernel made (ADR-0016)",
     "kernel/fake_agent.py": "the fake agent for tests, which itself runs in the sandbox",
-    "kernel/github_channel.py": "runs the logged-in gh of this machine outside the sandbox, only on the one repo the Kernel config names (ADR-0010)",
-    "kernel/publish.py": "runs git in the Kernel's own kernel/state/publish/repo.git, and pushes and fetches the publishing branches of the one repo in the config"
+    "kernel/github_channel.py": "runs the logged-in gh of this machine outside the sandbox, only on the one repo the Kernel config "
+                                "names (ADR-0010)",
+    "kernel/publish.py": "runs git in the Kernel's own kernel/state/publish/repo.git, and pushes and fetches the publishing "
+                         "branches of the one repo in the config"
                          " (ADR-0018); it touches no instance's directory",
-    "kernel/project_tree.py": ("runs git in the Kernel's own kernel/state/projects/<name>/mirror.git (a candidate is first copied into the Kernel's temporary directory), "
+    "kernel/project_tree.py": ("runs git in the Kernel's own kernel/state/projects/<name>/mirror.git (a candidate is first copied "
+                               "into the Kernel's temporary directory), "
                            "and fetches the target branch from and pushes the sia/<Run> branch to the registered project repo (ADR-0025)"),
-    "kernel/review_copy.py": "runs git only in a directory the Kernel just copied and no instance has touched (the baseline, the review copy), "
+    "kernel/review_copy.py": "runs git only in a directory the Kernel just copied and no instance has touched (the baseline, the "
+                             "review copy), "
                              "with no global config and hooks off",
-    "kernel/kernels.py": "runs git outside the sandbox on the Kernel repo the decision maker names (takes a Kernel version into the Kernel's storage), "
+    "kernel/kernels.py": "runs git outside the sandbox on the Kernel repo the decision maker names (takes a Kernel version into "
+                         "the Kernel's storage), "
                          "and on a Kernel switch restarts the dispatcher from the new Kernel with the same command line (ADR-0019)",
-    "kernel/sia_switch.py": "runs git and tar outside the sandbox on the repo the decision maker names, to take sia/ and the other seed files from a given commit (sia switch-sia); "
+    "kernel/sia_switch.py": "runs git and tar outside the sandbox on the repo the decision maker names, to take sia/ and the other "
+                            "seed files from a given commit (sia switch-sia); "
                             "the files taken must pass all the checks of a normal swap before they are swapped in",
     "kernel/roundtrip_check.py": "runs bin/sia of the new and the old Kernel in turn in a one-off home (fake agents, fake GitHub); "
-                                 "a sandbox cannot start inside a sandbox, so kernel_checks calls it only after a candidate Kernel is approved (ADR-0023)",
-    "kernel/kernel_checks.py": "after a candidate Kernel is approved and before it is swapped in, runs three checks on it outside the sandbox (there and back again, bin/test); "
+                                 "a sandbox cannot start inside a sandbox, so kernel_checks calls it only after a candidate Kernel "
+                                 "is approved (ADR-0023)",
+    "kernel/kernel_checks.py": "after a candidate Kernel is approved and before it is swapped in, runs three checks on it outside "
+                               "the sandbox (there and back again, bin/test); "
                                "no code of the candidate runs before the approval (ADR-0023)",
-    "kernel/kernel_box.py": "runs check commands for kernel_checks and the core review (in the outer sandbox, or outside it after the approval), "
+    "kernel/kernel_box.py": "runs check commands for kernel_checks and the core review (in the outer sandbox, or outside it after "
+                            "the approval), "
                             "and uses /bin/ps to find and end the processes those commands left (ADR-0023)",
     "kernel/claude_login.py": "when the user runs `sia claude-login`, runs claude setup-token in a pseudo terminal (#22)",
-    "kernel/service.py": "when the decision maker runs `sia service install|uninstall|status`, runs launchctl or systemctl --user outside the sandbox, "
+    "kernel/service.py": "when the decision maker runs `sia service install|uninstall|status`, runs launchctl or systemctl --user "
+                         "outside the sandbox, "
                          "touching only this home's one resident service (ADR-0031); dispatch, the keeper and Runs never call it",
     "kernel/login_check.py": "the login self-check before dispatch: one tiny Claude call with launcher's sandbox arguments, "
                              "and codex login status on SIA's own login outside the sandbox (#22)",
@@ -511,7 +523,8 @@ class KernelBoundary(unittest.TestCase):
     def test_only_listed_kernel_files_start_processes(self):
         starters = {str(p.relative_to(REPO)) for p in sources(KERNEL) if starts_processes(parse(p))}
         unlisted = sorted(starters - set(PROCESS_STARTERS))
-        self.assertEqual(unlisted, [], "\nThese Kernel files start processes but are not on the list. Code of instances and of SIA's own part "
+        self.assertEqual(unlisted, [], "\nThese Kernel files start processes but are not on the list. Code of instances and of "
+                                       "SIA's own part "
                                        "may start only through kernel/launcher.py's sandbox; if what starts here is something else, "
                                        "add the file and what it starts to PROCESS_STARTERS in this file.")
         stale = sorted(set(PROCESS_STARTERS) - starters)
@@ -523,8 +536,10 @@ class ModifiablePartBoundary(unittest.TestCase):
     def test_modifiable_code_never_imports_the_kernel_and_uses_only_the_standard_library(self):
         # The same function as the check the Kernel runs on a candidate before a swap.
         found = boundaries.modifiable_problems(REPO)
-        self.assertEqual(found, [], "\nEach line above says how to fix it: SIA's own part does not import the Kernel (it asks the Kernel through the orchestration protocol's "
-                                    "JSON), and uses only the Python standard library (it asks the decision maker before it needs a third-party package).")
+        self.assertEqual(found, [], "\nEach line above says how to fix it: SIA's own part does not import the Kernel (it asks the "
+                                    "Kernel through the orchestration protocol's "
+                                    "JSON), and uses only the Python standard library (it asks the decision maker before it needs "
+                                    "a third-party package).")
 
 
 class StandardLibraryOnly(unittest.TestCase):
