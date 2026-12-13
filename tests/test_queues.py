@@ -397,15 +397,15 @@ class Slow(Case):
         def said(what: str) -> int:
             return json.dumps(self.home.decision_log(), ensure_ascii=False).count(what)
         self.assertEqual(project_queues.look(d), (None, False))
-        self.assertEqual(said("看不了了"), 0, "断一下就好的不打扰")
+        self.assertEqual(said("queue cannot be read ("), 0, "断一下就好的不打扰")
         with mock.patch.object(project_queues, "TELL_AFTER_SECONDS", 0):
             for _ in range(3):
                 project_queues.look(desks.for_dispatch(k, "front", "someone/sia-front"))
-        self.assertEqual((said("看不了了"), len(self.home.events("github_unavailable"))), (1, 1))
-        self.assertIn("front 的队列从", self.home.sia("status").stdout)
+        self.assertEqual((said("queue cannot be read ("), len(self.home.events("github_unavailable"))), (1, 1))
+        self.assertIn("front's queue cannot be read since", self.home.sia("status").stdout)
         self.assertTrue(project_queues.look(d)[1])
-        self.assertEqual((said("又看得了"), len(self.home.events("project_queue_back"))), (1, 1))
-        self.assertNotIn("front 的队列从", self.home.sia("status").stdout)
+        self.assertEqual((said("can be read again"), len(self.home.events("project_queue_back"))), (1, 1))
+        self.assertNotIn("front's queue cannot be read since", self.home.sia("status").stdout)
 
     def test_what_was_seen_is_checked_again_before_it_is_dispatched(self):
         self.own({})

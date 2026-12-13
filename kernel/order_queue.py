@@ -13,17 +13,20 @@ from kernel.limits import ConfigError
 from kernel.records import brief
 
 
-# ====================================================================== 持续运行
+# ====================================================================== Serving
 
 
 def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
-    """下一项可做的工作：已批准、已锁定、还开着、没失败过、挡着它的都已关闭；取编号最小的。
-    taken：已经有尝试在做（或停在半路）的工作项，不再拿（并行时，ADR-0016）。
-    seated(项目名或 None)：那个 Agency 现在有没有空席位，没有的跳过（ADR-0027）；不给就不管。"""
+    """The next Order that can be done: approved, locked, still open, never failed, and every Order blocking it is
+    closed; the lowest number wins.
+    taken: Orders a Run is already doing (or that stopped halfway); not taken again (in parallel, ADR-0016).
+    seated(project name or None): whether that Agency has a free seat now; skipped if not (ADR-0027). Not given:
+    not checked."""
     k, gh, store = desk.k, desk.gh, desk.items
     items = store.load()
     issues = gh.list_issues()
-    # 已批准、但已经不开着的（做完关掉的、决定方手动关掉的）：撤下批准，排队里不再列它（#100 一批）。
+    # Approved but no longer open (closed when done, or closed by hand by the decision maker): withdraw the
+    # approval, so the queue no longer lists it (#100, one batch).
     # Only on what GitHub says about that issue itself: a listing that left it out is no evidence (ADR-0036).
     open_numbers = {i["number"] for i in issues if i["state"] == "open"}
     for n, rec in items.items():
@@ -41,13 +44,14 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
             continue
         if order_ops.FAILED_LABEL in issue["labels"]:
             continue
-        item_project = (rec["lock"] or {}).get("project")  # 只看锁定时记下的；没有这个键的当 SIA 自改
+        item_project = (rec["lock"] or {}).get("project")  # only what the lock recorded; no key: a SIA self-change
         if desks.project_problem(k, {"project": item_project}):
-            continue  # 指向没登记的项目（或 projects 写错了）：不派，`sia status` 里写明（ADR-0025）
+            continue  # an unregistered project (or projects is wrong): not dispatched, `sia status` says so (ADR-0025)
         if seated is not None and not seated(item_project):
             continue
         if not desk.is_sia and issue.get("blocked_elsewhere"):
-            _tell_once(desk, issue["number"], "它有前提在别的仓库（或看不出在哪个仓库），现在还不会跨仓库看前提")
+            _tell_once(desk, issue["number"], "it has a prerequisite in another repository (or its repository is unclear), "
+                                              "and prerequisites across repositories are not read yet")
             continue
         blockers = [gh.get_issue(b) for b in issue["blocked_by"]]
         if any(b is None or b["state"] != "closed" for b in blockers):
@@ -63,29 +67,30 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
 
 
 def _tell_once(desk: desks.Desk, n: int, why: str) -> None:
-    """项目的一张单不派，告诉决定方一次（派活进程重启会再说一次）。"""
+    """A project's Order is not dispatched: tell the decision maker once (again if the dispatcher restarts)."""
     told = desk.k.__dict__.setdefault("told_not_dispatched", set())
     if (desk.name, n) in told:
         return
     told.add((desk.name, n))
     desk.k.record.event("order_not_dispatched", None, **desk.ref(n), why=why)
-    workflow_host.decision_maker(desk.k).report(f"{desk.show(n)} 批准了但没有派：{why}。去掉那个前提就会派。")
+    workflow_host.decision_maker(desk.k).report(f"{desk.show(n)} is approved but was not dispatched: {why}. "
+                                                "Remove that prerequisite and it will be dispatched.")
 
 
 def names(places: list[tuple[str, int]]) -> str:
-    return "、".join(f"#{n}" if name == desks.SIA else f"{name}#{n}" for name, n in places)
+    return ", ".join(f"#{n}" if name == desks.SIA else f"{name}#{n}" for name, n in places)
 
 
 def settled(done: list, failed: list) -> dict:
-    """空闲、停下时记进交付记录的：SIA 的编号照旧，项目的另写一栏。"""
+    """What goes into the delivery record when idle or stopped: SIA's numbers as before, projects' in a field apart."""
     out = {"done": [n for x, n in done if x == desks.SIA], "failed": [n for x, n in failed if x == desks.SIA]}
     refs = {key: [f"{x}#{n}" for x, n in v if x != desks.SIA] for key, v in (("done", done), ("failed", failed))}
     return {**out, "refs": refs} if any(refs.values()) else out
 
 
 def source_state(k, n: int, rec: dict, filed: dict | None = None) -> tuple[str, dict | None]:
-    """提出这个工作项的那次 Run 走到哪了（#100）：none（不是 Run 提的）/ waiting（还没结束）/
-    landed（换上了，或做完了没有要换上的）/ missed（没换上：失败或放弃）。"""
+    """How far the Run that proposed this Order has got (#100): none (no Run proposed it) / waiting (not ended yet) /
+    landed (swapped in, or done with nothing to swap in) / missed (not swapped in: failed or abandoned)."""
     src = rec.get("source") or (workflow_host.filed_by(k) if filed is None else filed).get(int(n))
     if not src:
         return "none", None
@@ -108,37 +113,40 @@ def _over(gh, n: int) -> str:
     except ConfigError:
         return ""
     if issue is None:
-        return "issue 不在了，或不是信得过的账号开的"
-    return "issue 已关闭" if issue["state"] != "open" else ""
+        return "the issue is gone, or a trusted account did not open it"
+    return "the issue is closed" if issue["state"] != "open" else ""
 
 
 def source_holds(desk: desks.Desk, n: int, rec: dict, filed: dict | None = None) -> bool:
-    """来源 Run 还没结束：不派。没换上：撤下批准并注明，告诉决定方。"""
+    """The source Run has not ended: do not dispatch. It was not swapped in: withdraw the approval, note why, and tell
+    the decision maker."""
     k = desk.k
     state, a = source_state(k, n, rec, filed)
     if state == "waiting":
         return True
     if state == "missed" and _approved_after_end(k, rec, a["id"]):
-        return False  # 决定方是在那次 Run 已经没成之后批准的：明知如此，不撤
+        return False  # the decision maker approved after that Run had already missed: knowingly, so not withdrawn
     if state == "missed":
         desk.items.set_approved(n, False)
-        why = f"它依赖的那一版没有换上（提出它的第 {a['number']} 次 Run {STATUS_PLAIN_SHORT.get(a['status'], a['status'])}）"
+        why = (f"the version it depends on was not swapped in (Run {a['number']}, which proposed it, "
+               f"{STATUS_PLAIN_SHORT.get(a['status'], a['status'])})")
         k.record.event("approval_withdrawn", a["id"], **desk.ref(n), why=why)
         try:
-            desk.gh.comment(n, f"内核撤下了 {desk.show(n)} 的批准：{why}。要做的话请重新批准。")
+            desk.gh.comment(n, f"The Kernel withdrew the approval of {desk.show(n)}: {why}. "
+                               "To have it done, approve it again.")
         except ConfigError:
             pass
-        workflow_host.decision_maker(k).report(f"{desk.show(n)} 的批准已撤下：{why}。要做的话请重新批准"
-                                 f"（`sia approve {desk.show(n).lstrip('#')}`）。")
+        workflow_host.decision_maker(k).report(f"The approval of {desk.show(n)} was withdrawn: {why}. To have it done, "
+                                 f"approve it again (`sia approve {desk.show(n).lstrip('#')}`).")
         return True
     return False
 
 
-STATUS_PLAIN_SHORT = {"failed": "失败了", "abandoned": "被放弃了"}
+STATUS_PLAIN_SHORT = {"failed": "failed", "abandoned": "was abandoned"}
 
 
 def _approved_after_end(k, rec: dict, attempt_id: str) -> bool:
-    """这一项的批准（锁定）时间晚于来源 Run 的结束时间。不知道的按"没有"算（照常撤下）。"""
+    """This Order's approval (lock) came after its source Run ended. Unknown counts as "no" (withdrawn as usual)."""
     locked = (rec.get("lock") or {}).get("locked_at") or ""
     ended = ""
     f = k.kernel_dir / "records" / "events.jsonl"
@@ -155,15 +163,18 @@ def _approved_after_end(k, rec: dict, attempt_id: str) -> bool:
 
 
 def github_down(k, e: Exception) -> str:
-    """取工作项时 GitHub 重试几次都连不上：记一条事件，给决定方一句大白话。"""
+    """GitHub could not be reached while taking an Order, even after retries: record an event and tell the decision
+    maker in plain words."""
     k.record.event("github_unavailable", None, error=brief(str(e), 300))
-    return (f"SIA 停下了：取工作项时 GitHub 连不上，重试了几次都没成功（{brief(str(e), 200)}）。"
-            "正在做的都已做完或停好；网络好了再运行 `sia serve`。")
+    return (f"SIA stopped: GitHub could not be reached while taking an Order, even after several retries "
+            f"({brief(str(e), 200)}). "
+            "Everything in progress has finished or stopped cleanly. Run `sia serve` again when the network is back.")
 
 
 def settle_item(k, a: dict, text: str) -> str:
-    """工作项的尝试有了结局：成功就关掉 issue，失败就标 sia-failed、撤下批准并报告决定方。
-    停在半路的不动（续做完由 `sia resume` 再来这里）。返回要补进报告的话。"""
+    """An Order's Run has an outcome: on success close the issue; on failure label it sia-failed, withdraw the approval
+    and report to the decision maker. A Run that stopped halfway is left alone (`sia resume` comes back here when it
+    is done). Returns the words to add to the report."""
     item = desks.order_of(a)
     if not item or not (runs.is_succeeded(a) or runs.is_failed(a)):
         return ""
@@ -171,14 +182,16 @@ def settle_item(k, a: dict, text: str) -> str:
     shown = desk.show(n)
     if runs.is_succeeded(a):
         try:
-            desks.close(desk, n, f"SIA 完成了这一项（{a['id']}）：{a['reason']}", a["id"])
+            desks.close(desk, n, f"SIA finished this Order ({a['id']}): {a['reason']}", a["id"])
         except ConfigError as e:
-            # 重试过了还关不掉：撤下批准，免得下一轮又把做完的这项拿来重做；记进待补做清单，SIA 自己补关。
+            # Still cannot close it after retries: withdraw the approval, so the next round does not take the finished
+            # Order again; put it on the catch-up list, and SIA closes it later by itself.
             desk.items.set_approved(n, False)
             k.record.event("settle_failed", a["id"], **desk.ref(n), error=brief(str(e), 300))
             desks.todo_add(desk, {"op": "close", **desk.ref(n), "attempt": a["id"]}, e)
-            return f"\n{shown} 已经做完，但 GitHub 暂时没能关掉它（已撤下批准；SIA 会自己补关）：{e}"
-        return f"\n已关闭 {shown}。"
+            return (f"\n{shown} is done, but GitHub could not close it yet (approval withdrawn; "
+                    f"SIA will close it by itself): {e}")
+        return f"\nClosed {shown}."
     desk.items.set_approved(n, False)
     try:
         desk.gh.add_label(n, order_ops.FAILED_LABEL)
@@ -186,6 +199,7 @@ def settle_item(k, a: dict, text: str) -> str:
     except ConfigError as e:
         k.record.event("settle_failed", a["id"], **desk.ref(n), error=brief(str(e), 300))
         desks.todo_add(desk, {"op": "add_label", **desk.ref(n), "label": order_ops.FAILED_LABEL, "attempt": a["id"]}, e)
-        labelled = f"（GitHub 暂时没能加上 {order_ops.FAILED_LABEL} 标签，SIA 会自己补上）"
-    workflow_host.decision_maker(k).report(f"{shown} 没有做成，已撤下批准，等你决定是否重新批准。{labelled}\n\n{text}")
-    return f"\n{shown} 没有做成，已撤下批准。{labelled}"
+        labelled = f" (GitHub could not add the {order_ops.FAILED_LABEL} label yet; SIA will add it by itself)"
+    workflow_host.decision_maker(k).report(f"{shown} was not done. Its approval is withdrawn; "
+                                           f"you decide whether to approve it again.{labelled}\n\n{text}")
+    return f"\n{shown} was not done. Its approval is withdrawn.{labelled}"

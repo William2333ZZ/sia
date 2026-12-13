@@ -435,7 +435,7 @@ class GhChannelWithFakeGh(unittest.TestCase):
         calls = self.log()
         self.assertTrue(all(c["args"][-2:] == ["-R", "o/r"] for c in calls))
         cmds = [c["args"][:-2] for c in calls]
-        self.assertIn(["label", "create", "sia-spec", "--description", "SIA 用的标签（内核按需建）"], cmds)
+        self.assertIn(["label", "create", "sia-spec", "--description", "A label SIA uses (the Kernel makes it when needed)"], cmds)
         create = next(c for c in calls if c["args"][:2] == ["issue", "create"])
         self.assertEqual(create["stdin"], "正文\n第二行")  # 正文经标准输入，不进命令行
         self.assertIn("--blocked-by", create["args"])
@@ -467,7 +467,7 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.gh.create_label("project:front")
         self.assertEqual([c["args"] for c in self.log()],
                          [["label", "list", "--json", "name", "-L", "500", "-R", "o/r"],
-                          ["label", "create", "project:front", "--description", "SIA 用的标签（内核按需建）", "-R", "o/r"]])
+                          ["label", "create", "project:front", "--description", "A label SIA uses (the Kernel makes it when needed)", "-R", "o/r"]])
 
     def test_pr_operations_become_gh_commands_on_the_one_repo(self):
         self.assertEqual(self.gh.open_pr("标题", "正文", "sia/a-0001", "sia-live"), 77)
