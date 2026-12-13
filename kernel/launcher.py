@@ -183,23 +183,31 @@ NEVER_READ = ("/run", "/var/run", "/proc", "/sys", "/dev", "/etc", "/root",
 # ---------------------------------------------------------------- where the programs the Kernel runs are
 # One place finds each program the Kernel runs, every time it runs one (find), so an update by the program's own
 # installer counts from the next launch: the path the Kernel config's "tools" names ({"claude-code": "/abs/path",
-# "codex": ..., "gh": ..., "git": ...}; there and nowhere else), else the places its installer puts it
-# (supply.Program.known; gh: BASE_PATH's directories, then /usr/local/bin), else the Kernel's own PATH. A program
+# "codex": ..., "gh": ...}; there and nowhere else), else the places its installer puts it
+# (supply.Program.known; gh: BASE_PATH's directories, then /usr/local/bin), else the Kernel's own PATH. git is not
+# named in "tools": the Kernel runs git in many places, some below this module, as plain "git" from its PATH, so a
+# path in the config would not be the git that runs; find("git") reports that one (PATH only). A program
 # that is not there is "not installed (looked in ...)", never a login failure. Inside the sandbox an instance gets
 # exactly the file found: a read rule for it alone when it lies in a place the sandbox hides (program_files).
 TOOLS = ("git", "gh")  # the Kernel's own tools, besides the agent programs (supply.PROGRAMS with a command)
 _TOOL_PLAIN = {"gh": "gh (the GitHub command line)", "git": "git"}
+_FROM_PATH = ("git",)  # tools the Kernel runs from its PATH: found there, never named in "tools"
 _tools: dict[str, str] = {}
 
 
 def tool_names() -> tuple[str, ...]:
-    return (*(p.name for p in supply.PROGRAMS.values() if p.command and not p.fake), *TOOLS)
+    """What the Kernel config's "tools" may name."""
+    return (*(p.name for p in supply.PROGRAMS.values() if p.command and not p.fake),
+            *(t for t in TOOLS if t not in _FROM_PATH))
 
 
 def checked_tools(value) -> dict[str, str]:
     """The Kernel config's "tools": {name: absolute path}. Raises ConfigError when it is wrong."""
     if value is None:
         return {}
+    if isinstance(value, dict) and "git" in value:
+        raise ConfigError('SIA did not start: the Kernel config\'s tools cannot name git. The Kernel runs the git it '
+                          'finds on its PATH; put the one you want first on PATH, and take "git" out of "tools".')
     names = tool_names()
     if not isinstance(value, dict) or not all(n in names and isinstance(v, str) and v.startswith("/") and
                                               "\n" not in v and "\x00" not in v for n, v in value.items()):

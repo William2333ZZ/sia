@@ -83,6 +83,18 @@ class Finding(Case):
                 launcher.checked_tools(value)
         self.assertEqual(launcher.checked_tools(None), {})
 
+    def test_git_is_the_one_on_path_and_the_setting_cannot_name_another(self):
+        # The Kernel runs plain "git" in many places, so only PATH's git is the one that runs: find reports that one,
+        # and a "tools" entry naming another would be ignored, so it is refused.
+        with self.assertRaises(limits.ConfigError) as e:
+            launcher.checked_tools({"git": str(self.program("opt/git"))})
+        self.assertIn("cannot name git", str(e.exception))
+        self.assertNotIn("git", launcher.tool_names())
+        self.assertIsNone(launcher.find("git").path)
+        on_path = self.program("nowhere/git")
+        self.assertEqual(launcher.find("git").path, str(on_path))
+        self.assertEqual(launcher.find("git").looked, ("PATH",))
+
     def test_version_runs_it_with_a_home_of_its_own(self):
         f = self.program("nowhere/git")
         f.write_text('#!/bin/sh\necho "git version 9 $HOME"\n')
