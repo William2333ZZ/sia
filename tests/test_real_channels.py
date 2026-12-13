@@ -90,7 +90,7 @@ class DecisionMakerOnTheCommandLine(Case):
         self.assertEqual(self.sia("inbox", expect=0).strip(), "没有等你回答或批准的事。")
         out = self.sia("resume", expect=0)
         since_pause = time.monotonic() - paused_wall
-        self.assertIn(f"已关闭 #{n}", out)  # serve 开始的工作项，续做完照样收尾
+        self.assertIn(f"Closed #{n}", out)  # serve 开始的工作项，续做完照样收尾
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "succeeded")
         # 停下以后墙钟至少走了 2 秒（上面的 sleep）加几条命令；计时只多了续做那一段。
@@ -225,7 +225,7 @@ class KernelOpsRecoverWithoutRedoing(unittest.TestCase):
         desks.Items(self.k.kernel_dir).set_approved(n, True)
         a = {"id": "a-0001", "status": "succeeded", "reason": "做完了", "item": {"number": n}}
         text = order_queue.settle_item(self.k, a, "")
-        self.assertIn("没能关掉", text)
+        self.assertIn("GitHub could not close it yet", text)
         self.assertFalse(desks.Items(self.k.kernel_dir).get(n).get("approved"))
 
 
@@ -435,7 +435,7 @@ class GhChannelWithFakeGh(unittest.TestCase):
         calls = self.log()
         self.assertTrue(all(c["args"][-2:] == ["-R", "o/r"] for c in calls))
         cmds = [c["args"][:-2] for c in calls]
-        self.assertIn(["label", "create", "sia-spec", "--description", "SIA 用的标签（内核按需建）"], cmds)
+        self.assertIn(["label", "create", "sia-spec", "--description", "A label SIA uses (the Kernel makes it when needed)"], cmds)
         create = next(c for c in calls if c["args"][:2] == ["issue", "create"])
         self.assertEqual(create["stdin"], "正文\n第二行")  # 正文经标准输入，不进命令行
         self.assertIn("--blocked-by", create["args"])
@@ -467,7 +467,7 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.gh.create_label("project:front")
         self.assertEqual([c["args"] for c in self.log()],
                          [["label", "list", "--json", "name", "-L", "500", "-R", "o/r"],
-                          ["label", "create", "project:front", "--description", "SIA 用的标签（内核按需建）", "-R", "o/r"]])
+                          ["label", "create", "project:front", "--description", "A label SIA uses (the Kernel makes it when needed)", "-R", "o/r"]])
 
     def test_pr_operations_become_gh_commands_on_the_one_repo(self):
         self.assertEqual(self.gh.open_pr("标题", "正文", "sia/a-0001", "sia-live"), 77)
@@ -509,7 +509,7 @@ class GhChannelWithFakeGh(unittest.TestCase):
     def test_failures_are_plain_refusals(self):
         with self.assertRaises(limits.ConfigError) as cm:
             self.gh._run("issue", "edit", "5", "boom")
-        self.assertIn("GitHub 操作没有成功", str(cm.exception))
+        self.assertIn("GitHub operation did not succeed", str(cm.exception))
         self.assertIn("HTTP 422", str(cm.exception))
         for bad in ("", "no-slash", "a/b; rm -rf /", None):
             with self.assertRaises(limits.ConfigError):

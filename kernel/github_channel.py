@@ -1,23 +1,28 @@
-"""GitHub 通道（受保护的内核）：SIA 对 GitHub 的所有操作都收在这一处。
+"""The GitHub channel (protected Kernel): every GitHub operation SIA makes goes through here.
 
-编排方案（SIA 可改部分）和内核里为它守底线的部分（kernel/workflow_host.py）只通过这里的
-接口碰 issue、标签、PR；日后换成内核的 GitHub 窄通道（ADR-0009，任务单 #19）时，只换
-这个文件里的实现，调用方不变。
+The Workflow (SIA's own part) and the Kernel part that holds its bottom lines (kernel/workflow_host.py) touch
+issues, labels and PRs only through this interface. When it becomes the Kernel's narrow GitHub channel later
+(ADR-0009, locked Order #19), only the implementation in this file changes; callers stay the same.
 
-三种实现：
-- local：不连 GitHub 的机器用（ADR-0030）：单、PR 存在内核存储里的一个 JSON 文件，仓库是旁边的裸仓库。
-  和 fake 是同一份代码，只是没有测试用的"让下一次失败"，存储坏了会停下来说。开单用 `sia order add`；
-- fake：假的 GitHub，issue 和 PR 存在内核存储里的一个 JSON 文件（kernel/state/fake-github.json），
-  SIA 的智能体和编排方案都写不到那里。测试和"不花钱"的演练用它。
-  假 GitHub 的 git 仓库是同一目录下的 fake-github.git（裸仓库），发布分支推到那里。
-- gh：真实 GitHub（ADR-0010：第一版直接用本机已登录的 gh）。内核在沙箱外运行 gh，
-  只操作配置里写明的那一个仓库。推送分支用 git，凭据由 gh 的登录提供（内核不读凭据）。
+Three implementations:
+- local: for a machine that does not connect to GitHub (ADR-0030). Orders and PRs live in one JSON file in the
+  Kernel's storage, and the repository is a bare repository beside it. It is the same code as fake, without the
+  test-only "make the next call fail", and it stops and says so when its storage is broken. Add Orders with
+  `sia order add`;
+- fake: a fake GitHub. Issues and PRs live in one JSON file in the Kernel's storage (kernel/state/fake-github.json),
+  where SIA's agents and the Workflow cannot write. Tests and "no cost" rehearsals use it.
+  The fake GitHub's git repository is fake-github.git (a bare repository) in the same folder; publish branches
+  are pushed there.
+- gh: the real GitHub (ADR-0010: the first version uses the gh that is logged in on this machine). The Kernel runs
+  gh outside the sandbox, on the one repository the config names. Branches are pushed with git; the credentials
+  come from gh's login (the Kernel does not read credentials).
 
-PR 只由内核开、改、合、关（把每次尝试发布到 GitHub，kernel/publish.py，ADR-0018）；
-编排方案的"开 PR"请求只记下标题和说明（kernel/order_ops.py）。
+Only the Kernel opens, edits, merges and closes PRs (it publishes each Run to GitHub, kernel/publish.py,
+ADR-0018). A Workflow's "open a PR" request only records the title and description (kernel/order_ops.py).
 
-配置（内核配置 config.json）："github": {"kind": "fake"} 或 {"kind": "gh", "repo": "所有者/仓库"}。
-没写就不能跑需要 GitHub 的命令。发布的设置也写在这里（"publish"，见 kernel/publish.py）。
+Config (the Kernel config, config.json): "github": {"kind": "fake"} or {"kind": "gh", "repo": "owner/repo"}.
+Without it, commands that need GitHub cannot run. The publish settings are written here too ("publish", see
+kernel/publish.py).
 
 Who counts (ADR-0036). GitHub data enters the Kernel only through this file, and only what a trusted account wrote
 gets past it: an issue opened by anyone else is not there (get_issue is None, list_issues leaves it out), a comment
@@ -58,19 +63,20 @@ class GitHubChannel(Protocol):
                      blocked_by: tuple[int, ...] = ()) -> int: ...
 
     def get_issue(self, number: int) -> dict | None:
-        """{"number", "title", "body", "labels", "state", "blocked_by", "comments"}；没有就是 None。
-        关了的另有 "closed_at"（ISO 时间）和 "state_reason"（"completed" 做完了 / "not_planned" 不做了）；
-        GitHub 没给就是 None。
-        "author" 是开单的账号，"comment_authors" 和 "comments" 一一对应，是每条评论的账号。
+        """{"number", "title", "body", "labels", "state", "blocked_by", "comments"}; None when there is none.
+        A closed one also has "closed_at" (ISO time) and "state_reason" ("completed": done / "not_planned": not
+        going to be done); None when GitHub did not give them.
+        "author" is the account that opened it; "comment_authors" pairs with "comments", the account of each comment.
         Only what trusted accounts wrote (trusted_view): None for an issue someone else opened."""
 
     def list_issues(self, state: str = "open") -> list[dict]:
-        """state："open" 或 "all"（连关了的也要）。假 GitHub 不管 state，总是全给，调用方自己按 "state" 挑。
+        """state: "open" or "all" (closed ones too). The fake GitHub ignores state and always gives all; the
+        caller picks by "state" itself.
         Issues someone untrusted opened are left out; see get_issue. An issue whose comments could not all be read
         carries "comments_incomplete": True. A list that may be cut off is a ConfigError, never a shorter list."""
 
     def read_file(self, path: str, ref: str) -> str | None:
-        """仓库里 ref 分支上的一个文件的内容；没有这个文件是 None。"""
+        """The content of one file on branch ref of the repository; None when there is no such file."""
 
     def edit_body(self, number: int, body: str) -> None: ...
 
@@ -86,7 +92,7 @@ class GitHubChannel(Protocol):
         reads as done work."""
 
     def visibility(self) -> dict:
-        """{"private": 仓库是不是私有的, "issues": 有没有开 issue}。"""
+        """{"private": whether the repository is private, "issues": whether issues are turned on}."""
 
     def labels(self) -> list[str]:
         """The names of the labels the repo has."""
@@ -94,9 +100,9 @@ class GitHubChannel(Protocol):
     def create_label(self, label: str) -> None:
         """Make a label in the repo (`sia project onboard`; the Kernel otherwise makes the ones it uses as it uses them)."""
 
-    # ---- PR：只由内核的发布（kernel/publish.py）调用
+    # ---- PR: called only by the Kernel's publishing (kernel/publish.py)
     def git_remote(self) -> tuple[str, tuple[str, ...]]:
-        """（git 远端地址, 访问它时要加的 git -c 配置）。"""
+        """(the git remote URL, the git -c settings to add when reaching it)."""
 
     def look_remote(self) -> tuple[str, tuple[str, ...]] | None:
         """git_remote() to read from, making nothing: None while the repo has not been made yet (it is empty)."""
@@ -104,23 +110,27 @@ class GitHubChannel(Protocol):
     def open_pr(self, title: str, body: str, head: str, base: str) -> int: ...
 
     def find_pr(self, head: str) -> int | None:
-        """从分支 head 开出的 PR（开着的优先）；没有就是 None。Never one from a fork or one a trusted account did not open."""
+        """The PR opened from branch head (an open one first); None when there is none. Never one from a fork or one
+        a trusted account did not open."""
 
     def get_pr(self, number: int) -> dict | None:
-        """{"number", "title", "body", "head", "base", "state"（open / closed / merged）}. No comments: anyone can write them."""
+        """{"number", "title", "body", "head", "base", "state" (open / closed / merged)}. No comments: anyone can
+        write them."""
 
     def edit_pr(self, number: int, title: str, body: str) -> None: ...
 
     def pr_comment(self, number: int, body: str) -> None: ...
 
     def merge_pr(self, number: int, head_sha: str, subject: str, body: str) -> None:
-        """用合并提交把 PR 合进它的目标分支；PR 的分支头不是 head_sha 就不合。"""
+        """Merge the PR into its target branch with a merge commit; not merged when the PR's branch head is not
+        head_sha."""
 
     def close_pr(self, number: int, comment: str) -> None: ...
 
 
 def _serialized(method):
-    """假 GitHub 的读改写一次做完：几次尝试的总控可能同时改它（测试里）。"""
+    """The fake GitHub's read-modify-write happens in one go: the supervisors of several Runs may change it at once
+    (in tests)."""
     def wrapper(self, *args, **kwargs):
         with filelock.hold(self.store.with_suffix(".lock")):
             return method(self, *args, **kwargs)
@@ -128,7 +138,8 @@ def _serialized(method):
 
 
 def _fallible(op: str):
-    """假 GitHub 的写操作：先按测试的设定决定这次是否像网络抖动一样失败，再一次做完读改写。"""
+    """A fake GitHub write: first decide, by the test's settings, whether this call fails like a network blip, then
+    do the read-modify-write in one go."""
     def deco(method):
         locked = _serialized(method)
 
@@ -148,8 +159,9 @@ def allowlist(raw: dict) -> tuple[str, ...]:
     gh = raw.get("github") if isinstance(raw, dict) else None
     allow = gh.get("trusted_authors", []) if isinstance(gh, dict) else []
     if not isinstance(allow, list) or not all(isinstance(x, str) and LOGIN_RE.fullmatch(x) for x in allow):
-        raise ConfigError("SIA 没有开始：内核配置 github.trusted_authors 要写成 GitHub 账号名的列表，"
-                          "例如 [\"someone\"]；不写就是只信仓库的所有者（ADR-0036）。")
+        raise ConfigError("SIA did not start: github.trusted_authors in the Kernel config must be a list of GitHub "
+                          "logins, for example [\"someone\"]. Not written: only the repository's owner is trusted "
+                          "(ADR-0036).")
     return tuple(allow)
 
 
@@ -191,7 +203,7 @@ class FakeGitHub:
     def _visible(self, issue: dict | None) -> dict | None:
         return issue if issue is None or self.trusted is None else trusted_view(issue, self.trusted)
 
-    # ---- 存储
+    # ---- Storage
     def _load(self) -> dict:
         if not self.store.exists():
             return {"next": 1, "issues": {}, "prs": {}}
@@ -205,9 +217,9 @@ class FakeGitHub:
         try:
             return data["issues"][str(number)]
         except KeyError:
-            raise KeyError(f"假 GitHub 上没有 issue #{number}") from None
+            raise KeyError(f"the fake GitHub has no issue #{number}") from None
 
-    # ---- 接口
+    # ---- Interface
     @_serialized
     def create_issue(self, title, body, labels=(), blocked_by=()) -> int:
         data = self._load()
@@ -272,35 +284,38 @@ class FakeGitHub:
         self._write(data)
 
     def _maybe_fail(self, op: str) -> None:
-        """测试用：存储里 "fail": {操作: 次数} 让接下来的几次操作像网络抖动一样失败（-1 是一直失败）。"""
+        """For tests: "fail": {operation: count} in the storage makes the next few operations fail like a network
+        blip (-1: fail every time)."""
         if self.store.exists():  # a store not yet written sets nothing to fail; looking makes no folder for its lock
             self._fail_now(op)
 
     @_serialized
     def _fail_now(self, op: str) -> None:
         data = self._load()
-        key = op if data.get("fail", {}).get(op) else "*"  # "*"：所有操作（像整个断网）
+        key = op if data.get("fail", {}).get(op) else "*"  # "*": every operation (like the whole network down)
         left = data.get("fail", {}).get(key, 0)
         if not left:
             return
         if left > 0:
             data["fail"][key] = left - 1
             self._write(data)
-        raise ConfigError(f"GitHub 操作没有成功（假 GitHub，{op}）：Post \"https://api.github.com/graphql\": EOF")
+        raise ConfigError(f"GitHub operation did not succeed (fake GitHub, {op}): Post \"https://api.github.com/graphql\": EOF")
 
     def _write_fails(self, data: dict, op: str) -> None:
-        """测试用：写操作只认点名的 "fail": {操作: 次数}（不认 "*"，免得已有的断网演练连收尾也改了样）。
-        在已经拿着锁、读出 data 的写操作里调用。"""
+        """For tests: a write only heeds "fail": {operation: count} that names it (not "*", so the existing
+        network-down rehearsals do not change how finishing steps go too).
+        Called inside a write that already holds the lock and has read data."""
         left = data.get("fail", {}).get(op, 0)
         if not left:
             return
         if left > 0:
             data["fail"][op] = left - 1
             self._write(data)
-        raise ConfigError(f"GitHub 操作没有成功（假 GitHub，{op}）：Post \"https://api.github.com/graphql\": EOF")
+        raise ConfigError(f"GitHub operation did not succeed (fake GitHub, {op}): Post \"https://api.github.com/graphql\": EOF")
 
     def fail_next(self, op: str, times: int) -> None:
-        """测试用：让接下来 times 次 op 失败（-1：一直失败，0：恢复；op 写 "*" 是所有操作）。"""
+        """For tests: make the next `times` calls of op fail (-1: fail every time, 0: back to normal; op "*" is every
+        operation)."""
         with filelock.hold(self.store.with_suffix(".lock")):
             data = self._load()
             data.setdefault("fail", {})[op] = times
@@ -347,9 +362,9 @@ class FakeGitHub:
             self._say(data, issue, comment)
         self._write(data)
 
-    # ---- PR（分支在 fake-github.git 这个裸仓库里，和真 GitHub 一样由推送建立）
+    # ---- PR (branches live in the bare repository fake-github.git, made by a push as on the real GitHub)
     def git_remote(self):
-        self._maybe_fail("git_remote")  # 发布每一轮先要远端地址：在这里模拟连不上
+        self._maybe_fail("git_remote")  # every publish round asks for the remote URL first: fake a failed connection here
         return str(self._repo()), ()
 
     def look_remote(self):
@@ -368,16 +383,16 @@ class FakeGitHub:
         try:
             return data["prs"][str(number)]
         except KeyError:
-            raise KeyError(f"假 GitHub 上没有 PR #{number}") from None
+            raise KeyError(f"the fake GitHub has no PR #{number}") from None
 
     @_fallible("open_pr")
     def open_pr(self, title, body, head, base):
         data = self._load()
         for branch in (head, base):
             if not self._branch(branch):
-                raise ConfigError(f"GitHub 操作没有成功（假 GitHub，open_pr）：分支 {branch} 不存在")
-        # PR 另用一套编号（从 1001 起）：真 GitHub 上两者共用一套，但假 GitHub 上分开，
-        # 开 PR 就不会挪动测试和演练里 issue 的编号。
+                raise ConfigError(f"GitHub operation did not succeed (fake GitHub, open_pr): branch {branch} does not exist")
+        # PRs have numbers of their own (from 1001): on the real GitHub the two share one sequence, but on the fake
+        # GitHub they are apart, so opening a PR does not move the issue numbers in tests and rehearsals.
         n = data.get("next_pr", 1001)
         data["next_pr"] = n + 1
         data["prs"][str(n)] = {"number": n, "title": title, "body": body, "head": head, "base": base,
@@ -412,13 +427,15 @@ class FakeGitHub:
         data = self._load()
         pr = self._pr(data, number)
         if pr["state"] != "open":
-            raise ConfigError(f"GitHub 操作没有成功（假 GitHub，merge_pr）：PR #{number} 不是开着的")
+            raise ConfigError(f"GitHub operation did not succeed (fake GitHub, merge_pr): PR #{number} is not open")
         repo = str(self._repo())
         head, base = self._branch(pr["head"]), self._branch(pr["base"])
         if head != head_sha:
-            raise ConfigError(f"GitHub 操作没有成功（假 GitHub，merge_pr）：PR #{number} 的分支头不是 {head_sha}")
+            raise ConfigError(f"GitHub operation did not succeed (fake GitHub, merge_pr): PR #{number}'s branch head "
+                              f"is not {head_sha}")
         if subprocess.run(["git", "--git-dir", repo, "merge-base", "--is-ancestor", base, head]).returncode:
-            raise ConfigError(f"GitHub 操作没有成功（假 GitHub，merge_pr）：PR #{number} 和 {pr['base']} 合不上")
+            raise ConfigError(f"GitHub operation did not succeed (fake GitHub, merge_pr): PR #{number} does not merge "
+                              f"into {pr['base']}")
         merged = _git(Path(repo), "commit-tree", f"{head}^{{tree}}", "-p", base, "-p", head,
                       "-m", f"{subject}\n\n{body}", env=_FAKE_IDENTITY).strip()
         _git(Path(repo), "update-ref", f"refs/heads/{pr['base']}", merged, base)
@@ -440,7 +457,8 @@ class FakeGitHub:
 
 
 class LocalGitHub(FakeGitHub):
-    """本地队列：和假 GitHub 同一份存法，不演练失败；存储读不了就停下，不当成空的。
+    """The local queue: stored like the fake GitHub, with no rehearsed failures. When its storage cannot be read it
+    stops; it never takes that as empty.
     Built with no repo, so every issue shows: only `sia order add` on this machine writes it (ADR-0036)."""
     REPO = "local.git"
 
@@ -451,7 +469,8 @@ class LocalGitHub(FakeGitHub):
         except (OSError, ValueError, KeyError, TypeError):
             good = False
         if not good:
-            raise ConfigError(f"本地队列的记录 {self.store} 坏了，内核没有动它。请从备份恢复，或人工修好再运行 SIA。")
+            raise ConfigError(f"The local queue's record {self.store} is broken, and the Kernel did not touch it. "
+                              "Restore it from a backup, or fix it by hand, then run SIA again.")
         return data
 
     def _maybe_fail(self, op: str) -> None:
@@ -469,7 +488,7 @@ def _git(repo: Path, *args: str, env: dict | None = None) -> str:
     p = subprocess.run(["git", "--git-dir", str(repo), *args], capture_output=True, text=True,
                        env={**os.environ, **(env or {})})
     if p.returncode != 0:
-        raise ConfigError(f"git {args[0]} 没有成功：{p.stderr.strip()[-300:]}")
+        raise ConfigError(f"git {args[0]} did not succeed: {p.stderr.strip()[-300:]}")
     return p.stdout
 
 
@@ -498,17 +517,19 @@ def _account(found: launcher.Found) -> tuple[str, str]:
 
 
 class GhGitHub:
-    """真实 GitHub：经本机已登录的 gh 操作一个仓库。gh 失败时抛 ConfigError（大白话，带 gh 的原话）。"""
+    """The real GitHub: one repository, through the gh logged in on this machine. When gh fails it raises a
+    ConfigError (in plain words, with gh's own words)."""
 
     FIELDS = "number,title,body,labels,state,blockedBy,comments,closedAt,stateReason,author"
 
     def __init__(self, repo: str, gh: str | None = None, tell_elsewhere: bool = False,
                  allow: tuple[str, ...] = ()) -> None:
-        """tell_elsewhere：前提在别的仓库（或看不出在哪）的，另写进 blocked_elsewhere（项目自己的队列要看）。
+        """tell_elsewhere: an Order whose prerequisite is in another repository (or where is unclear) also goes in
+        blocked_elsewhere (projects' own queues read it).
         allow: logins trusted besides the repo's owner (allowlist)."""
         if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
-            raise ConfigError("内核配置里的 GitHub 仓库要写成 \"所有者/仓库\"："
-                              "\"github\": {\"kind\": \"gh\", \"repo\": \"所有者/仓库\"}。")
+            raise ConfigError("The GitHub repository in the Kernel config must be written as \"owner/repo\": "
+                              "\"github\": {\"kind\": \"gh\", \"repo\": \"owner/repo\"}.")
         self.repo, self.tell_elsewhere = repo, tell_elsewhere
         self.trusted = trusted_set(repo, allow)
         found = launcher.find("gh")
@@ -523,13 +544,13 @@ class GhGitHub:
 
     def _run(self, *args: str, stdin: str | None = None, anywhere: bool = False) -> str:
         try:
-            # 总给一个标准输入（没有内容就是空的），gh 不会停下来等终端输入。
+            # Always give a standard input (empty when there is nothing), so gh never stops to wait for the terminal.
             p = subprocess.run([self.gh, *args, *(() if anywhere else ("-R", self.repo))], input=stdin or "", capture_output=True,
                                text=True, timeout=GH_TIMEOUT_SECONDS, env=launcher.outside_env())
         except subprocess.TimeoutExpired:
-            raise ConfigError(f"GitHub 没有在 {GH_TIMEOUT_SECONDS} 秒内回应（gh {args[0]} {args[1]}）。") from None
+            raise ConfigError(f"GitHub did not answer within {GH_TIMEOUT_SECONDS} seconds (gh {args[0]} {args[1]}).") from None
         if p.returncode != 0:
-            raise ConfigError(f"GitHub 操作没有成功（gh {args[0]} {args[1]}）：{p.stderr.strip()[-300:]}")
+            raise ConfigError(f"GitHub operation did not succeed (gh {args[0]} {args[1]}): {p.stderr.strip()[-300:]}")
         return p.stdout
 
     def _issue(self, raw: dict) -> dict | None:
@@ -547,7 +568,7 @@ class GhGitHub:
         return trusted_view(issue, self.trusted)
 
     def _here(self, blocker: dict) -> bool:
-        """这个前提看得出是在本仓库（看不出来的不算）。"""
+        """This prerequisite is clearly in this repository (an unclear one does not count)."""
         name = (blocker.get("repository") or {}).get("nameWithOwner") or ""
         m = re.match(r"https://github\.com/([^/]+/[^/]+)/issues/", str(blocker.get("url") or ""))
         return (name or (m.group(1) if m else "")).lower() == self.repo.lower()
@@ -556,7 +577,7 @@ class GhGitHub:
         return [n["name"] for n in json.loads(self._run("label", "list", "--json", "name", "-L", "500"))]
 
     def create_label(self, label):
-        self._run("label", "create", label, "--description", "SIA 用的标签（内核按需建）")
+        self._run("label", "create", label, "--description", "A label SIA uses (the Kernel makes it when needed)")
 
     def _ensure_label(self, label: str) -> None:
         if label not in self.labels():
@@ -573,7 +594,7 @@ class GhGitHub:
         url = self._run(*args, stdin=body).strip().splitlines()[-1]
         m = re.search(r"/issues/(\d+)$", url)
         if not m:
-            raise ConfigError(f"GitHub 建 issue 之后没有给出编号（gh 输出：{url[-200:]}）。")
+            raise ConfigError(f"GitHub made the issue but gave no number (gh output: {url[-200:]}).")
         return int(m.group(1))
 
     def get_issue(self, number):
@@ -596,8 +617,8 @@ class GhGitHub:
             raw = json.loads(self._run("issue", "list", "--state", state, f"--author={who}", "-L", str(LIST_LIMIT),
                                        "--json", self.FIELDS))
             if len(raw) >= LIST_LIMIT:
-                raise ConfigError(f"{self.repo} 上 {who} 开的单有 {LIST_LIMIT} 张或更多，内核一次读不全："
-                                  "这一轮不按可能不全的清单办事（ADR-0036）。")
+                raise ConfigError(f"{who} has opened {LIST_LIMIT} or more Orders on {self.repo}, more than the Kernel "
+                                  "reads at once: this round does not act on a list that may be cut off (ADR-0036).")
             for r in raw:
                 if (issue := self._issue(r)) is None:
                     continue
@@ -649,7 +670,8 @@ class GhGitHub:
         return self.git_remote()
 
     def git_remote(self):
-        # 推送时 git 向 gh 要 github.com 的凭据（gh 的登录）；先用空值清掉系统里别的凭据助手。内核不读凭据。
+        # On a push, git asks gh for github.com credentials (gh's login); an empty value first clears any other
+        # credential helper on the system. The Kernel does not read credentials.
         return f"https://github.com/{self.repo}.git", (
             "-c", "credential.https://github.com.helper=",
             "-c", f"credential.https://github.com.helper=!{self.gh} auth git-credential")
@@ -659,7 +681,7 @@ class GhGitHub:
                         stdin=body).strip().splitlines()[-1]
         m = re.search(r"/pull/(\d+)$", url)
         if not m:
-            raise ConfigError(f"GitHub 开 PR 之后没有给出编号（gh 输出：{url[-200:]}）。")
+            raise ConfigError(f"GitHub opened the PR but gave no number (gh output: {url[-200:]}).")
         return int(m.group(1))
 
     def find_pr(self, head):
@@ -696,15 +718,19 @@ class GhGitHub:
         self._run("pr", "close", str(int(number)))
 
 
-# 只读操作遇到 GitHub 临时失败（例如 "Post https://api.github.com/graphql: EOF"、SSL 断开）时，
-# 隔多久重试一次（秒，间隔递增）；都失败才把错误交给调用方（任务单 #39）。
-# 写操作里，重做不会多出东西的（标签、关单）同样重试；留言重试最多多一条（宁可多一条，不漏）；
-# 新建 issue、开 PR 不重试：失败时不知道 GitHub 那边做成了没有，重做可能建出两个（ADR-0021）。
+# When a read-only operation meets a passing GitHub failure (for example "Post https://api.github.com/graphql: EOF",
+# a dropped SSL connection), retry after these many seconds (growing); only when all fail does the error go to the
+# caller (locked Order #39).
+# Writes that cannot add anything when redone (labels, closing) are retried too; a comment retry adds at most one
+# extra comment (better one too many than one missing).
+# Creating an issue or opening a PR is not retried: after a failure it is unknown whether GitHub did it, and a
+# redo could make two (ADR-0021).
 READ_RETRY_DELAYS = (1, 3, 6)
 
 
 class Retrying:
-    """给一个 GitHub 通道的只读操作和能安全重做的写操作加上重试；其余操作原样转过去。"""
+    """Adds retries to a GitHub channel's read-only operations and to the writes that are safe to redo; every other
+    operation passes through as is."""
 
     READS = ("get_issue", "list_issues", "find_pr", "get_pr", "read_file", "labels")
     WRITES = ("add_label", "remove_label", "comment")
@@ -713,7 +739,8 @@ class Retrying:
         self.inner = inner
 
     def close(self, number, comment, not_planned=False):
-        """先关单（重试；已经关上了就不再关），关上了再留言（重试）。关不上就不留言；不会因为重试多出留言。"""
+        """Close the issue first (retried; not closed again once it is closed), then leave the comment (retried). No
+        comment when it cannot be closed; retries never add an extra comment."""
         for delay in READ_RETRY_DELAYS:
             try:
                 self.inner.close(number, "", not_planned)
@@ -749,7 +776,7 @@ def _comment_after_close(gh, number: int, comment: str) -> None:
         try:
             gh.comment(number, comment)
         except ConfigError as e:
-            raise CommentLost(f"#{int(number)} 已经关上了，可是关单的留言没有留成：{e}") from e
+            raise CommentLost(f"#{int(number)} is closed, but the closing comment was not left: {e}") from e
 
 
 def from_config(raw: dict, kernel_dir: Path) -> GitHubChannel:
@@ -761,5 +788,5 @@ def from_config(raw: dict, kernel_dir: Path) -> GitHubChannel:
         return LocalGitHub(kernel_dir / "state" / "local-queue.json")
     if kind == "gh":
         return Retrying(GhGitHub(gh.get("repo"), allow=allowlist(raw)))
-    raise ConfigError("SIA 没有开始：内核配置里没有写 GitHub 通道（\"github\": {\"kind\": \"gh\", "
-                      "\"repo\": \"所有者/仓库\"}，不连 GitHub 用 {\"kind\": \"local\"}，测试用 {\"kind\": \"fake\"}）。")
+    raise ConfigError("SIA did not start: the Kernel config names no GitHub channel (\"github\": {\"kind\": \"gh\", "
+                      "\"repo\": \"owner/repo\"}; without GitHub use {\"kind\": \"local\"}; tests use {\"kind\": \"fake\"}).")

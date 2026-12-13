@@ -16,7 +16,7 @@ from kernel.github_channel import FakeGitHub
 from kernel.supervisor import Kernel
 from tests import test_picking
 
-PERSON = "改 Kernel 的 Order 必须由人批准"  # 带 kernel-line 的草稿等人批准时写的原因
+PERSON = "an Order that changes the Kernel must be approved by a person"  # 带 kernel-line 的草稿等人批准时写的原因
 
 
 def draft(**over) -> dict:
@@ -157,7 +157,7 @@ class KernelOrdersWaitForAPerson(test_picking.Case):
         for n, said in why.items():
             self.assertIn("kernel-line", said, n)
             self.assertIn(PERSON, said, n)
-        self.assertNotIn("这条 Line", why["#2"], "带 kernel-line 的先按标签判，再看 Line")
+        self.assertNotIn("it takes the", why["#2"], "带 kernel-line 的先按标签判，再看 Line")
         self.assertEqual([self.home.issues()[n]["labels"] for n in (1, 2)], [[picking.LABEL, "kernel-line"]] * 2)
 
     def test_the_keeper_leaves_a_kernel_line_draft_to_a_person_after_its_issue_loses_the_label(self):

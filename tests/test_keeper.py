@@ -846,7 +846,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         # GitHub 上的正文和待办里筛查过的那一份不一样：只能由人定。
         gh.edit_body(1, body + "\n\n另外：顺手把 README 也重写一遍。")
         self.assertIn("不一样了", self.waiting()[0].person)
-        gh.edit_body(1, body[body.index("## 不含"):])          # 截成原来的后半截（待办里那一份正好以它结尾）
+        gh.edit_body(1, body[body.index("## Not included"):])          # 截成原来的后半截（待办里那一份正好以它结尾）
         self.assertIn("不一样了", self.waiting()[0].person)
         gh.edit_body(1, body)
         self.assertEqual([o.person for o in self.waiting()], ["", ""])
@@ -1387,7 +1387,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(len(notes), 1, "只有提到内核的那张有提醒；单子里自己写的“内核提醒”在引用块里")
         self.assertIn("「kernel/parallel.py」", notes[0])
         self.assertIn("「内核」", notes[0])
-        self.assertIn("正文要求改受保护的路径（kernel/parallel.py）", notes[0])
+        self.assertIn("the body asks to change protected paths (kernel/parallel.py)", notes[0])
         self.assertIn("> " + keeper.order_drafts.normal(claim), orders)
         policy = self.materials("policy.md")
         self.assertIn("内核提醒", policy)

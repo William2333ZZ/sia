@@ -1,26 +1,34 @@
-"""把每次尝试发布到 GitHub（受保护的内核，ADR-0018；任务单 #28）。
+"""Publish every Run to GitHub (protected Kernel, ADR-0018; locked Order #28).
 
-SIA 自己的版本库是准的；GitHub 上的分支和 PR 是它的对外镜像。实例拿不到推送权，发布全由内核做：
+SIA's own version store is the truth; the branches and PRs on GitHub are its public mirror. Instances get no push
+rights, so the Kernel does all publishing:
 
-- 一次尝试过审、进入"换上前排队"时，内核把候选版本推到 `<前缀><尝试编号>` 分支，开一个 PR，
-  目标是主线分支（默认 sia-live）。PR 正文是变更说明，写明对应的 issue、动手方和把关方各是哪种程序。
-  把关方的结论、候选版本自带的检查、防砖化检查的结果作为评论贴上。
-- 换上 = 内核把这个 PR 合进主线分支（合并提交）；主线分支的树和运行版本一一对应。
-- 没换上：内核关闭 PR 并写明原因。交回动手方重做时更新同一个 PR。
-- `sia rollback`：主线分支上加一个"退回到第 N 版"的提交，并在被退回的那一版的 PR 上留评论。
+- When a Run passes review and enters "queued to swap in", the Kernel pushes the candidate to the branch
+  `<prefix><Run number>` and opens a PR against the main branch (sia-live by default). The PR body is the change
+  note, naming the issue and which program the implementer and the reviewer each are. The reviewer's verdict, the
+  candidate's own checks and the self-change check results are posted as comments.
+- Swap in = the Kernel merges this PR into the main branch (a merge commit); the main branch's trees match the
+  current versions one to one.
+- Not swapped in: the Kernel closes the PR and says why. When the work is sent back to the implementer, the same PR
+  is updated.
+- `sia rollback`: a "roll back to version N" commit on the main branch, and a comment on the PR of the version that
+  was rolled back.
 
-主线分支和 PR 分支上的每一棵树 = 内核名单上的文件（取自正在运行的内核这份代码）+ 版本的文件树
-（ADR-0014）。版本树里的内核路径一律不发布：内核路径不会被发布覆盖。内核文件和主线分支上的不一样了
-（内核升级过），先在主线分支上单独提交一次"内核文件对齐"，PR 里就只有这次尝试的改动。master
-（内核与种子的源码，由 SIA 之外维护）发布从不写，只在第一次建主线分支时拿它当起点。
+Every tree on the main branch and on PR branches = the files on the Kernel's list (taken from the running Kernel's
+code) + the version's file tree (ADR-0014). Kernel paths in a version tree are never published: publishing never
+overwrites Kernel paths. When the Kernel files differ from those on the main branch (the Kernel was upgraded), a
+separate "align Kernel files" commit goes on the main branch first, so the PR holds only this Run's changes.
+master (the source of the Kernel and the seed, kept outside SIA) is never written by publishing; it is only the
+starting point when the main branch is first made.
 
-GitHub 连不上不挡干活和换版本：要发布的事按发生的顺序排进 kernel/state/publish/outbox.json，
-那一刻的文件树先存进内核自己的 git 仓库（kernel/state/publish/repo.git，只在本机，不用联网），
-能连上时按顺序发出去；连不上就留着，之后补发（每次有新的要发布、新尝试开工、serve 定时看一眼时，
-以及 `sia publish`）。
+GitHub being unreachable does not hold up work or version swaps. What to publish is queued in order in
+kernel/state/publish/outbox.json, and the file tree of that moment is first saved in the Kernel's own git
+repository (kernel/state/publish/repo.git, on this machine only, no network). It is sent in order when GitHub can
+be reached; otherwise it stays and is sent later (whenever something new is to be published, a new Run starts,
+serve takes its timed look, and on `sia publish`).
 
-配置（内核配置的 "github" 里）："publish": {"branch": "sia-live", "prefix": "sia/"}（不写就是这两个值），
-"publish": false 是不发布。主线分支不能是 master。
+Config (in the Kernel config's "github"): "publish": {"branch": "sia-live", "prefix": "sia/"} (these two values when
+not written); "publish": false is no publishing. The main branch cannot be master.
 """
 
 from __future__ import annotations
@@ -40,12 +48,12 @@ from kernel.records import brief
 
 DEFAULT_BRANCH = "sia-live"
 DEFAULT_PREFIX = "sia/"
-RETRY_SECONDS = 300  # 发布失败（多半是连不上）之后，多久内不自动再试；`sia publish` 不受它限制
+RETRY_SECONDS = 300  # no automatic retry this long after a failed publish (mostly no connection); not for `sia publish`
 GIT_TIMEOUT_SECONDS = 120
-COMMENT_LIMIT = 60000  # GitHub 评论上限 65536 个字符，留些余量
+COMMENT_LIMIT = 60000  # GitHub's comment limit is 65536 characters; keep some margin
 
-IDENTITY = {"GIT_AUTHOR_NAME": "SIA 内核", "GIT_AUTHOR_EMAIL": "sia-kernel@localhost",
-            "GIT_COMMITTER_NAME": "SIA 内核", "GIT_COMMITTER_EMAIL": "sia-kernel@localhost"}
+IDENTITY = {"GIT_AUTHOR_NAME": "SIA Kernel", "GIT_AUTHOR_EMAIL": "sia-kernel@localhost",
+            "GIT_COMMITTER_NAME": "SIA Kernel", "GIT_COMMITTER_EMAIL": "sia-kernel@localhost"}
 
 BRANCH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
@@ -56,7 +64,8 @@ class Settings:
 
 
 def settings(raw: dict) -> Settings | None:
-    """内核配置里的发布设置；没有 GitHub 通道或写了 "publish": false 时是 None。写错了抛 ConfigError。"""
+    """The publish settings in the Kernel config; None when there is no GitHub channel or "publish": false is
+    written. A wrong setting raises ConfigError."""
     gh = raw.get("github") if isinstance(raw, dict) else None
     if not isinstance(gh, dict) or gh.get("kind") not in ("fake", "gh", "local"):
         return None
@@ -64,26 +73,29 @@ def settings(raw: dict) -> Settings | None:
     if pub is False:
         return None
     if not isinstance(pub, dict):
-        raise ConfigError("内核配置里 GitHub 的 \"publish\" 要写成 {\"branch\": \"sia-live\", \"prefix\": \"sia/\"}，"
-                          "或者 false（不发布）。")
+        raise ConfigError("The GitHub \"publish\" setting in the Kernel config must be {\"branch\": \"sia-live\", "
+                          "\"prefix\": \"sia/\"}, or false (no publishing).")
     branch, prefix = pub.get("branch", DEFAULT_BRANCH), pub.get("prefix", DEFAULT_PREFIX)
     for value in (branch, prefix):
         if not isinstance(value, str) or not BRANCH_NAME.match(value) or ".." in value:
-            raise ConfigError(f"内核配置里发布用的分支名 {value!r} 不能用：只能有字母、数字和 . _ / -。")
+            raise ConfigError(f"The publish branch name {value!r} in the Kernel config cannot be used: only letters, "
+                              "digits and . _ / - are allowed.")
     if branch in ("master", "main"):
-        raise ConfigError(f"内核配置里发布的主线分支不能是 {branch}：那是内核与种子的源码，发布只写另起的一条分支"
-                          "（例如 sia-live）。")
+        raise ConfigError(f"The publish main branch in the Kernel config cannot be {branch}: that is the source of "
+                          "the Kernel and the seed; publishing only writes a separate branch (for example sia-live).")
     if branch.startswith(prefix):
-        raise ConfigError(f"内核配置里发布的主线分支 {branch} 不能以尝试分支的前缀 {prefix} 开头。")
+        raise ConfigError(f"The publish main branch {branch} in the Kernel config cannot start with the Run branch "
+                          f"prefix {prefix}.")
     return Settings(branch, prefix)
 
 
-# ====================================================================== 记下要发布的事（不联网）
+# ====================================================================== Record what to publish (no network)
 
 
 def candidate(k, a: dict, why: str, reworked: bool = False) -> None:
-    """候选版本（versions/candidates/<尝试>/tree）要发到这次尝试的 PR：第一次进入换上前排队、
-    交回重做之后（reworked）、合到新的运行版本上之后。why 写进 PR 的评论。"""
+    """The candidate (versions/candidates/<Run>/tree) goes to this Run's PR: when it first enters the queue to swap
+    in, after it is reworked (reworked), and after it is merged onto a new current version. why goes into a PR
+    comment."""
     from kernel import version_flow
     tree = version_flow.store(k).candidates / a["id"] / "tree"
     first = not a.get("published")
@@ -97,24 +109,28 @@ def candidate(k, a: dict, why: str, reworked: bool = False) -> None:
 
 
 def note(k, a: dict, text: str) -> None:
-    """在这次尝试的 PR 上贴一条评论（把关方的结论、检查结果、交回说明）。没发布过的尝试不贴。"""
+    """Post a comment on this Run's PR (the reviewer's verdict, check results, notes on sending back). A Run that was
+    never published gets none."""
     if a.get("published"):
         _enqueue(k, a, {"op": "comment", "attempt": a["id"], "body": text[:COMMENT_LIMIT]})
 
 
 def installed(k, a: dict, number: int, send: bool = True) -> None:
-    """换上了第 number 版：把 PR 更新到这一版的文件树，再合并。拿着换版本的锁时 send=False，
-    离开锁之后再 flush，免得 GitHub 慢的时候挡住别的尝试换版本。"""
+    """Version number was swapped in: update the PR to this version's file tree, then merge it. send=False while
+    holding the version-swap lock; flush after leaving the lock, so a slow GitHub does not hold up other Runs'
+    swaps."""
     from kernel import version_flow
-    subject = f"第 {number} 版：{brief(a.get('change_note') or a['request'], 60)}"
-    body = f"SIA 内核换上第 {number} 版（第 {a['number']} 次尝试，{a['id']}）。"
-    # 开始发布之前就进了队的尝试（例如内核升级时正在检查的）没有 PR：主线分支照样跟上运行版本。
+    subject = f"Version {number}: {brief(a.get('change_note') or a['request'], 60)}"
+    body = f"The SIA Kernel swapped in version {number} (Run {a['number']}, {a['id']})."
+    # A Run queued before publishing started (for example one being checked during a Kernel upgrade) has no PR:
+    # the main branch still follows the current version.
     _enqueue(k, a, {"op": "install" if a.get("published") else "live", "attempt": a["id"], "version": number,
                     "subject": subject, "body": body}, version_flow.store(k).tree(number), send=send)
 
 
 def closed(k, a: dict, reason: str) -> None:
-    """这次尝试没换上（被拒绝、放弃、改动已经都在运行版本里了）：关闭 PR 并写明原因。"""
+    """This Run was not swapped in (refused, abandoned, or its changes are already all in the current version):
+    close the PR and say why."""
     if a.get("published") and not a.get("pr_closed"):
         a["pr_closed"] = True
         _enqueue(k, a, {"op": "close", "attempt": a["id"], "reason": reason[:COMMENT_LIMIT]})
@@ -123,13 +139,15 @@ def closed(k, a: dict, reason: str) -> None:
 def rolled_back(k, version_from: int, version_to: int) -> None:
     from kernel import version_flow
     _enqueue(k, None, {"op": "rollback", "from": version_from, "to": version_to},
-             version_flow.store(k).tree(version_to), start=version_from)  # 还没开始发布：从退回前那一版起
+             version_flow.store(k).tree(version_to), start=version_from)  # not published yet: from the version before
 
 
 def _enqueue(k, a: dict | None, op: dict, tree: Path | None = None, start: int | None = None,
              send: bool = True) -> bool:
-    """排进待发布的队伍，然后（send）试着发一次。发布出什么错都不挡这次尝试：记一条事件就算了。
-    start：还没开始发布时，主线分支从第几版起（默认当前运行版本）。"""
+    """Queue it to be published, then (send) try to send once. No publishing error holds up this Run: an event is
+    recorded and that is all.
+    start: when publishing has not started yet, the version the main branch starts from (default: the current
+    version)."""
     try:
         cfg = settings(k.config.raw())
         if cfg is None:
@@ -147,7 +165,7 @@ def _enqueue(k, a: dict | None, op: dict, tree: Path | None = None, start: int |
                 outbox.append({"op": "start", "version": current,
                                "tree": _snapshot(p.repo, st.tree(current), _version_files(st.tree(current)))})
             outbox.append(op)
-    except Exception as e:  # noqa: BLE001 — 发布是镜像，出错不能挡干活和换版本
+    except Exception as e:  # noqa: BLE001 -- publishing is a mirror; an error must not hold up work or version swaps
         k.record.event("publish_error", a["id"] if a else None, op=op.get("op"), error=brief(str(e), 300))
         return False
     if send:
@@ -155,24 +173,25 @@ def _enqueue(k, a: dict | None, op: dict, tree: Path | None = None, start: int |
     return True
 
 
-# ====================================================================== 发出去（联网）
+# ====================================================================== Send it (network)
 
 
 def flush(k, force: bool = False) -> str:
-    """按顺序把排着的发布发出去；返回大白话（发了几项、还剩几项、为什么停下）。
-    别的进程正在发就不等它；上次失败后 RETRY_SECONDS 内不自动重试（force 不受限）。"""
+    """Send the queued publishes in order; returns plain words (how many were sent, how many are left, why it
+    stopped). Does not wait when another process is sending; no automatic retry within RETRY_SECONDS of the last
+    failure (force is not bound by that)."""
     try:
         cfg = settings(k.config.raw())
     except ConfigError as e:
         return str(e)
     if cfg is None:
-        return "没有发布到 GitHub：内核配置里没有 GitHub 通道，或者写了不发布。"
+        return "Nothing was published to GitHub: the Kernel config has no GitHub channel, or says not to publish."
     p = _Paths(k)
     if not _load(p.outbox, []):
-        return _left_text(p, {})  # 没有要发的：不联网
+        return _left_text(p, {})  # nothing to send: no network
     with _try_hold(p.root / "flush.lock") as mine:
         if not mine:
-            return "另一个 SIA 进程正在发布，这次不重复发。"
+            return "Another SIA process is publishing; not sending twice."
         ledger = _load(p.ledger, {})
         if not force and time.time() < ledger.get("retry_after", 0):
             return _left_text(p, ledger)
@@ -192,26 +211,26 @@ def flush(k, force: bool = False) -> str:
                 ledger = pub.ledger
                 ledger.pop("last_error", None)
                 ledger.pop("retry_after", None)
-                _save(p.ledger, ledger)  # 先记下做成了什么（例如已经开始发布），再从队伍里拿掉
+                _save(p.ledger, ledger)  # record what was done (e.g. publishing started), then dequeue
                 with filelock.rewriting(p.outbox, lambda: _load(p.outbox, []), indent=1) as outbox:
                     if outbox and outbox[0] == op:
                         outbox.pop(0)
-        except Exception as e:  # noqa: BLE001 — 连不上、gh 出错：留着之后补发
-            ledger = pub.ledger if pub else _load(p.ledger, {})  # 做了一半的（例如已开的 PR 号）也记下
+        except Exception as e:  # noqa: BLE001 -- no connection, a gh error: keep it and send it later
+            ledger = pub.ledger if pub else _load(p.ledger, {})  # half-done work too (e.g. an opened PR number)
             ledger.update(last_error=brief(str(e), 300), retry_after=time.time() + RETRY_SECONDS)
             _save(p.ledger, ledger)
             k.record.event("publish_pending", None, error=brief(str(e), 300))
         text = _left_text(p, _load(p.ledger, {}))
-        return (f"发到 GitHub {sent} 项。" if sent else "") + text
+        return (f"Sent {sent} to GitHub. " if sent else "") + text
 
 
 def pending_text(k) -> str:
-    """给 `sia status` 的一行：还有没发出去的就说一声；都发了返回空串。"""
+    """One line for `sia status`: says so when something is not sent yet; an empty string when all is sent."""
     try:
         if settings(k.config.raw()) is None:
             return ""
     except ConfigError as e:
-        return f"没有发布到 GitHub：{e}"
+        return f"Nothing was published to GitHub: {e}"
     p = _Paths(k)
     left = len(_load(p.outbox, []))
     return _left_text(p, _load(p.ledger, {})) if left else ""
@@ -220,14 +239,16 @@ def pending_text(k) -> str:
 def _left_text(p, ledger: dict) -> str:
     left = len(_load(p.outbox, []))
     if not left:
-        return "要发布到 GitHub 的都发了。"
-    why = f"上次没发出去：{ledger['last_error']}" if ledger.get("last_error") else ""
-    return (f"还有 {left} 项没发布到 GitHub（GitHub 上的 PR 是对外镜像，不影响干活和换版本）。{why}"
-            "能连上 GitHub 时会自动补发，也可以用 `sia publish` 马上发。")
+        return "Everything to publish to GitHub has been sent."
+    why = f"The last send failed: {ledger['last_error']} " if ledger.get("last_error") else ""
+    return (f"{left} not yet published to GitHub (the PRs on GitHub are a public mirror; they do not affect work or "
+            f"version swaps). {why}They are sent by themselves when GitHub can be reached, or right away with "
+            "`sia publish`.")
 
 
 class _Publisher:
-    """一轮发布：开头取一次远端的分支情况，之后按自己推上去的记着（主线分支只有内核写）。"""
+    """One publish round: read the remote branches once at the start, then go by what it pushed itself (only the
+    Kernel writes the main branch)."""
 
     def __init__(self, k, cfg: Settings, p, ledger: dict) -> None:
         self.k, self.cfg, self.p = k, cfg, p
@@ -243,7 +264,7 @@ class _Publisher:
         return git(self.p.repo, *self.auth, *args, stdin=stdin)
 
     def _fetch(self, branch: str) -> str | None:
-        """远端分支 branch 的头（取到本地）；没有这个分支是 None。"""
+        """The head of remote branch branch (fetched here); None when there is no such branch."""
         heads = self._git("ls-remote", self.url, f"refs/heads/{branch}")
         if not heads.strip():
             return None
@@ -271,7 +292,8 @@ class _Publisher:
                               ).returncode == 0
 
     def _set_live(self, version_tree: str, message: str) -> str:
-        """主线分支上加一个提交，让它的树 = 内核文件 + version_tree；已经是这样就不加。返回分支头。"""
+        """Add a commit on the main branch so its tree = Kernel files + version_tree; none when it already is.
+        Returns the branch head."""
         tree = self._full(version_tree)
         if self.live and self._tree_of(self.live) == tree:
             return self.live
@@ -281,24 +303,25 @@ class _Publisher:
         return sha
 
     def _align_kernel(self) -> None:
-        """主线分支上的内核文件和正在运行的内核不一样（内核升级过）：单独提交一次，PR 里就只剩尝试的改动。"""
+        """The Kernel files on the main branch differ from the running Kernel (the Kernel was upgraded): commit them
+        on their own, so the PR holds only the Run's changes."""
         if not self.live:
             return
         mutable = _combine(self.p.repo, _EMPTY_TREE, self._tree_of(self.live))
-        self._set_live(mutable, "内核文件对齐到正在运行的内核\n\n内核名单上的文件来自运行 SIA 的内核这份代码"
-                                "（ADR-0014）；SIA 可改部分没有变化。")
+        self._set_live(mutable, "Align Kernel files to the running Kernel\n\nThe files on the Kernel's list come from "
+                                "the code of the Kernel that runs SIA (ADR-0014); SIA's own part did not change.")
 
-    # ---- 各种发布
+    # ---- Each kind of publish
     def do(self, op: dict) -> None:
         getattr(self, "_op_" + op["op"])(op)
 
     def _op_start(self, op: dict) -> None:
         if self.live is None:
-            master = self._fetch("master")  # 只读：拿它当主线分支的起点，发布从不写 master
+            master = self._fetch("master")  # read only: the main branch's start; never written
             self.live = master
-        self._set_live(op["tree"], f"开始发布：SIA 运行版本第 {op['version']} 版\n\n"
-                                   "这条分支是 SIA 运行版本的对外镜像：每个版本是一次合并的 PR。"
-                                   "SIA 自己的版本库是准的。")
+        self._set_live(op["tree"], f"Start publishing: SIA's current version {op['version']}\n\n"
+                                   "This branch is the public mirror of SIA's current versions: each version is one "
+                                   "merged PR. SIA's own version store is the truth.")
         self.ledger["started"] = True
         if op.get("version"):
             self.ledger.setdefault("versions", {})[str(op["version"])] = {"commit": self.live}
@@ -307,8 +330,9 @@ class _Publisher:
         return self.ledger.setdefault("prs", {}).setdefault(attempt, {})
 
     def _update_branch(self, attempt: str, version_tree: str, message: str) -> str:
-        """把尝试分支更新成 内核文件 + version_tree，并让主线分支的头是它的祖先（PR 合得上、
-        合并后的树就是这棵）。只加提交，不改写历史。返回分支头。"""
+        """Update the Run's branch to Kernel files + version_tree, and make the main branch's head its ancestor (so the
+        PR merges, and the merged tree is this one). Only adds commits, never rewrites history. Returns the branch
+        head."""
         self._align_kernel()
         branch = self.cfg.prefix + attempt
         head = self._fetch(branch)
@@ -326,7 +350,7 @@ class _Publisher:
         rec = self._pr(op["attempt"])
         branch = self.cfg.prefix + op["attempt"]
         if not rec.get("pr"):
-            found = self.gh.find_pr(branch)  # 上次开了 PR 却没来得及记下：用那一个
+            found = self.gh.find_pr(branch)  # a PR was opened last time but not recorded: use that one
             rec.update(pr=found or self.gh.open_pr(op["title"], op["body"], branch, self.cfg.branch),
                        branch=branch)
         return rec
@@ -334,14 +358,14 @@ class _Publisher:
     def _op_candidate(self, op: dict) -> None:
         self._align_kernel()
         if self.live is None:
-            raise ConfigError(f"GitHub 上还没有主线分支 {self.cfg.branch}")
+            raise ConfigError(f"GitHub has no main branch {self.cfg.branch} yet")
         rec = self._pr(op["attempt"])
         self._update_branch(op["attempt"], op["tree"], f"{op['title']}\n\n{op['why']}")
         new = not rec.get("pr")
         rec = self._open_pr(op)
         if not new:
             self.gh.edit_pr(rec["pr"], op["title"], op["body"])
-            self.gh.pr_comment(rec["pr"], f"候选版本更新了：{op['why']}")
+            self.gh.pr_comment(rec["pr"], f"The candidate was updated: {op['why']}")
 
     def _op_comment(self, op: dict) -> None:
         rec = self._pr(op["attempt"])
@@ -355,13 +379,13 @@ class _Publisher:
         pr = self.gh.get_pr(rec["pr"])
         state = pr["state"] if pr else "missing"
         if state == "open":
-            head = self._update_branch(op["attempt"], op["tree"], f"{op['subject']}\n\n换上前的最终候选版本。")
+            head = self._update_branch(op["attempt"], op["tree"], f"{op['subject']}\n\nThe final candidate before the swap.")
             self.gh.merge_pr(rec["pr"], head, op["subject"], op["body"])
             self.live = self._fetch(self.cfg.branch)
-        elif state != "merged":  # PR 被人在 GitHub 上关掉了（或删了）：主线分支照样要和运行版本一致
+        elif state != "merged":  # PR closed or deleted on GitHub: the main branch still follows the current version
             self._align_kernel()
-            self._set_live(op["tree"], f"{op['subject']}\n\n{op['body']}（PR #{rec['pr']} 在 GitHub 上已被关闭，"
-                                       "内核直接提交到主线分支。）")
+            self._set_live(op["tree"], f"{op['subject']}\n\n{op['body']} (PR #{rec['pr']} was closed on GitHub, so the "
+                                       "Kernel committed to the main branch directly.)")
         else:
             self.live = self._fetch(self.cfg.branch)
         self.ledger.setdefault("versions", {})[str(op["version"])] = {"commit": self.live, "pr": rec["pr"]}
@@ -369,7 +393,8 @@ class _Publisher:
 
     def _op_live(self, op: dict) -> None:
         self._align_kernel()
-        self._set_live(op["tree"], f"{op['subject']}\n\n{op['body']}这次尝试进队时还没有开始发布，所以没有 PR。")
+        self._set_live(op["tree"], f"{op['subject']}\n\n{op['body']} Publishing had not started when this Run was "
+                                   "queued, so it has no PR.")
         self.ledger.setdefault("versions", {})[str(op["version"])] = {"commit": self.live}
 
     def _op_close(self, op: dict) -> None:
@@ -378,67 +403,70 @@ class _Publisher:
             return
         pr = self.gh.get_pr(rec["pr"])
         if pr and pr["state"] == "open":
-            self.gh.close_pr(rec["pr"], f"没有换上，内核关闭这个 PR。原因：{op['reason']}")
+            self.gh.close_pr(rec["pr"], f"Not swapped in; the Kernel closes this PR. Reason: {op['reason']}")
         rec["closed"] = True
 
     def _op_rollback(self, op: dict) -> None:
         self._align_kernel()
-        self._set_live(op["tree"], f"退回到第 {op['to']} 版（原来运行第 {op['from']} 版）\n\n"
-                                   f"决定方用 `sia rollback {op['to']}` 退回。第 {op['from']} 版仍留在 SIA 的版本库里，"
-                                   f"需要时可以用 `sia rollback {op['from']}` 换回去。")
+        self._set_live(op["tree"], f"Roll back to version {op['to']} (version {op['from']} was running)\n\n"
+                                   f"The decision maker rolled back with `sia rollback {op['to']}`. Version {op['from']} "
+                                   f"stays in SIA's version store; `sia rollback {op['from']}` switches back to it "
+                                   "when needed.")
         versions = self.ledger.setdefault("versions", {})
         versions.setdefault(str(op["to"]), {})["rolled_back_to"] = self.live
         old = versions.get(str(op["from"]), {}).get("pr")
         if old:
-            self.gh.pr_comment(old, f"这个 PR 换上的第 {op['from']} 版已被退回：运行版本退回到第 {op['to']} 版"
-                                    f"（{self.cfg.branch} 上的提交 {self.live[:12]}）。")
+            self.gh.pr_comment(old, f"Version {op['from']}, which this PR swapped in, was rolled back: the current "
+                                    f"version is back to version {op['to']} (commit {self.live[:12]} on "
+                                    f"{self.cfg.branch}).")
 
 
-# ====================================================================== PR 的标题、正文
+# ====================================================================== PR title and body
 
 
 def _title(a: dict) -> str:
     title = a.get("pr_title") or (f"#{a['item']['number']} {a['item']['title']}" if a.get("item")
                                   else a["request"])
-    return f"第 {a['number']} 次尝试：{brief(title, 100)}"
+    return f"Run {a['number']}: {brief(title, 100)}"
 
 
 def _body(k, a: dict) -> str:
     agent = k.config.raw().get("agent") or {}
     item = a.get("item")
-    lines = [a.get("change_note") or "（没有变更说明）", "", "---", "",
-             "- 对应的 issue：" + (f"#{item['number']}" if item else f"没有（`sia run` 的一句话需求：{brief(a['request'], 200)}）"),
-             f"- 动手方：{_program(agent, 'implementer')}；把关方：{_program(agent, 'reviewer')}",
-             f"- 第 {a['number']} 次尝试（{a['id']}），基于运行版本第 {a.get('first_base', a['base_version'])} 版",
-             "- 这个 PR 由 SIA 内核发布，是 SIA 版本库的对外镜像（SIA 自己的版本库是准的）。换上新版本时内核合并它；"
-             "没换上就关闭并写明原因。"]
+    lines = [a.get("change_note") or "(no change note)", "", "---", "",
+             "- Issue: " + (f"#{item['number']}" if item else f"none (the one-line request of `sia run`: {brief(a['request'], 200)})"),
+             f"- Implementer: {_program(agent, 'implementer')}; reviewer: {_program(agent, 'reviewer')}",
+             f"- Run {a['number']} ({a['id']}), based on current version {a.get('first_base', a['base_version'])}",
+             "- The SIA Kernel published this PR as the public mirror of SIA's version store (SIA's own version store "
+             "is the truth). The Kernel merges it when the new version is swapped in, and closes it with the reason "
+             "when it is not."]
     if a.get("pr_body"):
-        lines += ["", "## 动手方写的 PR 说明", "", a["pr_body"]]
+        lines += ["", "## PR description from the implementer", "", a["pr_body"]]
     return "\n".join(lines)[:COMMENT_LIMIT]
 
 
 def _program(agent: dict, role: str) -> str:
-    """动手方 / 把关方是哪种程序：按角色单独配置的优先，其次是统一的适配。"""
+    """Which program the implementer / reviewer is: a per-role setting first, then the shared adapter."""
     own = (agent.get("roles") or {}).get(role) if isinstance(agent.get("roles"), dict) else agent.get(role)
     own = own if isinstance(own, dict) else {}
-    kind = own.get("adapter") or agent.get("adapter") or "未知"
+    kind = own.get("adapter") or agent.get("adapter") or "unknown"
     model = own.get("model") or agent.get("model")
     name = supply.program(kind).plain if kind in supply.PROGRAMS else str(kind)
-    return f"{name}（{model}）" if model else name
+    return f"{name} ({model})" if model else name
 
 
 def _review_report(a: dict) -> str:
-    """把关方最后一次用 code-review 判定通过时写的结论。"""
+    """The verdict the reviewer wrote the last time it passed the work with code-review."""
     for h in reversed(a.get("history") or []):
         r = h.get("result")
         if h.get("role") == "reviewer" and h.get("skill") == "code-review" and isinstance(r, dict) \
                 and r.get("verdict") == "pass":
             report = str(r.get("report") or "").strip()
-            return "把关方的结论：通过（code-review）" + (f"\n\n{report}" if report else "")
+            return "The reviewer's verdict: pass (code-review)" + (f"\n\n{report}" if report else "")
     return ""
 
 
-# ====================================================================== 本机的 git 仓库
+# ====================================================================== The local git repository
 
 _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -465,7 +493,7 @@ def _save(path: Path, data) -> None:
 
 @contextmanager
 def _try_hold(lock_file: Path):
-    """独占 lock_file；别人占着就不等，yield False。"""
+    """Hold lock_file alone; when someone else holds it, do not wait: yield False."""
     import fcntl
     lock_file.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_file, "a") as f:
@@ -490,9 +518,10 @@ def git(repo: Path, *args: str, stdin: str | None = None, index: Path | None = N
         p = subprocess.run(cmd, input=stdin or "", capture_output=True, text=True, env=env,
                            timeout=GIT_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        raise ConfigError(f"git {verb(args)} 在 {GIT_TIMEOUT_SECONDS} 秒内没有做完（多半是连不上 GitHub）。") from None
+        raise ConfigError(f"git {verb(args)} did not finish within {GIT_TIMEOUT_SECONDS} seconds (most likely GitHub "
+                          "cannot be reached).") from None
     if p.returncode != 0:
-        raise ConfigError(f"git {verb(args)} 没有成功：{p.stderr.strip()[-300:]}")
+        raise ConfigError(f"git {verb(args)} did not succeed: {p.stderr.strip()[-300:]}")
     return p.stdout
 
 
@@ -507,7 +536,8 @@ def init_repo(repo: Path) -> None:
 
 
 def _snapshot(repo: Path, root: Path, files: list[str]) -> str:
-    """把 root 下的 files（相对路径）存成 repo 里的一棵树，返回树的编号。只在本机，不用联网。"""
+    """Save files (relative paths) under root as one tree in repo; returns the tree id. On this machine only, no
+    network."""
     with tempfile.TemporaryDirectory() as tmp:
         index = Path(tmp) / "index"
         if files:
@@ -518,7 +548,7 @@ def _snapshot(repo: Path, root: Path, files: list[str]) -> str:
 
 
 def _combine(repo: Path, kernel_tree: str, version_tree: str) -> str:
-    """内核树里归内核的条目 + 版本树里不归内核的条目，合成一棵树。"""
+    """One tree from the Kernel tree's entries that belong to the Kernel + the version tree's entries that do not."""
     entries = []
     for tree, kernel in ((kernel_tree, True), (version_tree, False)):
         out = git(repo, "ls-tree", "-r", "-z", "--full-tree", tree)
@@ -534,12 +564,13 @@ def _combine(repo: Path, kernel_tree: str, version_tree: str) -> str:
 
 
 def _version_files(tree: Path) -> list[str]:
-    """版本（或候选版本）文件树里要发布的文件：不算 ownership.NOISE，也不算归内核的路径。"""
+    """The files of a version's (or candidate's) file tree to publish: not ownership.NOISE, not Kernel paths."""
     return [rel for rel in _walk(tree) if not ownership.is_kernel(rel)]
 
 
 def _kernel_files() -> list[str]:
-    """正在运行的内核这份代码里，内核名单上的文件。是 git 检出就按它记着的文件，免得带上本机的杂物。"""
+    """The files on the Kernel's list in the running Kernel's code. For a git checkout, the files git tracks, so no
+    local clutter comes along."""
     root = ownership.KERNEL_SOURCE
     p = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
     listed = [f for f in p.stdout.split("\0") if f] if p.returncode == 0 else list(_walk(root))

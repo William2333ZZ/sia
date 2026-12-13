@@ -241,7 +241,7 @@ class Approval(Case):
         r = self.serve()
         issues = self.home.issues()
         self.assertEqual(issues[1]["state"], "closed")  # 批准的那张被派出去做完了
-        self.assertIn("SIA 完成了这一项", issues[1]["comments"][-1])
+        self.assertIn("SIA finished this Order", issues[1]["comments"][-1])
         self.assertEqual(issues[2]["state"], "closed")  # 没批准的那张关掉，写明原因
         self.assertIn("现在不做", issues[2]["comments"][-1])
         self.assertIn("这一轮完成：#1", r.stdout)
@@ -306,7 +306,7 @@ class Approval(Case):
         # 只是提到内核：自动批准不掂量证据，留给批准的人（ADR-0034）；按结构算 Kernel 的、要放宽上限的，必须由人批准。
         self.assertIn("「kernel/limits.py」", why["#1"])
         self.assertIn("上限或权限", why["#2"])
-        self.assertIn("'kernel' 这条 Line", why["#4"])
+        self.assertIn("'kernel' Line", why["#4"])
         self.assertIn("内核按内容判定这张单涉及：内核", why["#5"])
 
 
@@ -736,8 +736,8 @@ class AfterTheRehearsal(Case):
         issues = self.home.issues()
         self.assertEqual([i["title"] for i in issues.values()], ["补一条排序的检查"])
         body = next(iter(issues.values()))["body"]
-        self.assertIn("选活 Run", body)
-        self.assertIn("来源是内核记的", body)
+        self.assertIn("picking Run", body)
+        self.assertIn("The Kernel recorded the source", body)
         self.assertIn('"source": "picking"', body, "草稿自报 requester，内核写成 picking 再判、再建单")
 
     def test_needs_kernel_goes_to_the_decision_makers_inbox_verbatim_and_never_becomes_a_work_item(self):
@@ -785,7 +785,7 @@ class AfterTheRehearsal(Case):
     def test_serves_travels_from_the_draft_to_the_first_line_of_the_item_and_the_next_rounds_records(self):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数", serves="B2.3")), decision=CLI)
         self.serve()
-        self.assertEqual(self.home.issues()[1]["body"].splitlines()[0], "服务条件：B2.3")
+        self.assertEqual(self.home.issues()[1]["body"].splitlines()[0], "Serves: B2.3")
         recent = (Path(self.home.picking_runs()[1]["workspace"]) / "review" / "planning" / "recent-runs.md").read_text()
         self.assertIn("给 hello 命令加一个 --name 参数（服务条件：B2.3）", recent)
 
