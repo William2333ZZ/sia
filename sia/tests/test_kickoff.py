@@ -346,6 +346,41 @@ class OrderText(unittest.TestCase):
         self.assertEqual(kickoff.split_order('a\n## Order 草稿原文\n{"x": 1}\n# b\nc')[0], "a\n\n# b\nc")
 
 
+class QuotedHeading(unittest.TestCase):
+    """#832 item 2: an Order text may quote the heading of the JSON copy inside a code block."""
+    COPY = '## Order 草稿原文\n\n```json\n{"title": "t"}\n```'
+    QUOTE = "```\n## Order 草稿原文\n```"
+    SHOWN = "Do it.\n\n" + QUOTE + "\n\n## Acceptance criteria\n\n- All tests pass."
+    ITEM = {"number": 9, "title": "t", "body": SHOWN + "\n\n" + COPY + "\n", "labels": []}
+
+    def test_the_quote_and_what_follows_it_stay_and_the_appended_copy_is_cut(self):
+        text, cut = kickoff.split_order(self.ITEM["body"])
+        for part in (self.QUOTE, "## Acceptance criteria", "- All tests pass."):
+            self.assertIn(part, text)
+        self.assertEqual(text, self.SHOWN)
+        self.assertEqual(cut, self.COPY)
+
+    def test_both_kickoffs_show_the_acceptance_criteria_without_the_copy(self):
+        for p in (kickoff.builder(self.ITEM), kickoff.reviewer(self.ITEM)):
+            self.assertIn("- All tests pass.", p)
+            self.assertNotIn('{"title": "t"}', p)
+
+    def test_a_quote_in_an_order_without_a_copy_is_not_a_copy(self):
+        for fence in ("```", "~~~~"):
+            for end in ("", "\n"):
+                body = "Do it.\n\n" + fence + "\n## Order 草稿原文\n" + fence + "\n\n- All tests pass." + end
+                self.assertEqual(kickoff.split_order(body), (body, ""))
+
+    def test_of_two_headings_outside_a_fence_the_copy_starts_at_the_last(self):
+        copy = "## Order 草稿原文\n```json\n{}\n```"
+        text, cut = kickoff.split_order("a\n## Order 草稿原文\nearlier\n\n" + copy + "\n")
+        self.assertEqual((text, cut), ("a\n## Order 草稿原文\nearlier", copy))
+
+    def test_an_amended_text_that_quotes_the_heading_gets_the_copy_back(self):
+        new = self.SHOWN.replace("All tests", "All the tests")
+        self.assertEqual(kickoff.with_json_copy(new, self.ITEM), new + "\n\n" + self.COPY + "\n")
+
+
 class Amend(unittest.TestCase):
     """The agent amends the text it was shown; the JSON copy it never saw goes back on, so the issue keeps it."""
     NEW = TEXT.replace("prints a line", "prints two lines")
