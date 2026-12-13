@@ -241,7 +241,7 @@ class Approval(Case):
         r = self.serve()
         issues = self.home.issues()
         self.assertEqual(issues[1]["state"], "closed")  # 批准的那张被派出去做完了
-        self.assertIn("SIA 完成了这一项", issues[1]["comments"][-1])
+        self.assertIn("SIA finished this Order", issues[1]["comments"][-1])
         self.assertEqual(issues[2]["state"], "closed")  # 没批准的那张关掉，写明原因
         self.assertIn("现在不做", issues[2]["comments"][-1])
         self.assertIn("这一轮完成：#1", r.stdout)
@@ -736,7 +736,7 @@ class AfterTheRehearsal(Case):
         issues = self.home.issues()
         self.assertEqual([i["title"] for i in issues.values()], ["补一条排序的检查"])
         body = next(iter(issues.values()))["body"]
-        self.assertIn("选活 Run", body)
+        self.assertIn("picking Run", body)
         self.assertIn("来源是内核记的", body)
         self.assertIn('"source": "picking"', body, "草稿自报 requester，内核写成 picking 再判、再建单")
 

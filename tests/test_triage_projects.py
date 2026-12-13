@@ -64,7 +64,7 @@ class On(Case):
         self.assertIn("Follow-up Orders of outside projects (front): the triage agent is in on mode; its decisions take "
                       "effect directly", status)
         self.assertIn("[triage 1] front#2 approve", status)
-        self.assertIn("[triage 1] front#2 approve", self.inbox())
+        self.assertIn("[triage 1] front#2 批准", self.inbox())
         stats = self.home.sia("triage").stdout
         self.assertIn("outside projects' (projects, now in on mode)", stats)
 
