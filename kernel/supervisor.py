@@ -584,5 +584,4 @@ class Kernel:
 
     # ------------------------------------------------------------ 进程
 
-    gateway: agents.Gateway | None = None  # 最近一次 sandbox_run.run 的模型转发（ADR-0030）；不经转发的是 None
 

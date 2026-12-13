@@ -133,3 +133,51 @@ Claude 实例的沙箱规则一字不变。
 - Codex 的调用不受美元上限约束，只受每次尝试的时长上限和单次超时约束，直到 #38 按套餐用量设上限。
 - 续 Codex 会话时，内核保留这个会话的记录文件（`sessions/` 下文件名带会话号的）和 Codex 的状态库（`state*.sqlite*`），其余照样清掉。
 - 真实验收（两种交叉搭配各做一次标准小自改题）记在 `docs/research/codex-measurements.md`。
+
+## Addendum (2026-12-13): one outcome, one call path
+
+Owner's decision: everything specific to a supplier program (Claude Code, Codex, OpenCode) sits behind one narrow
+interface, and the Kernel does not care who does the work. `kernel/supply.py` holds the table of programs; this
+addendum is the call itself.
+
+- **The adapter reads the call.** `Adapter.outcome(inst, stdout, exit_code)` returns an `agents.CallOutcome` with
+  everything the Kernel needs in its own terms: the result, cost and session as before, plus the plan reading after
+  the call (`reading`), the tokens, the model, and `stop`, what stopped a failed call that was not the work's fault.
+  Where each supplier prints these, and the words that mean "quota used up" or "login failed", stay in
+  `kernel/agents.py` and `kernel/plan_usage.py`.
+- **A stop is one of three kinds**, each carrying only what it can have: `Quota(until)` (the plan quota, or the
+  gateway's daily cap or its upstream's refusal; `until` is when to try again, if said), `Login()`, `Cap()` (the
+  gateway's cap for the call or the Run: waiting does not help). A call that went through has no stop: the outcome
+  refuses to be built with both.
+- **One call path.** `calls.call(k, a, adapter, inst, prompt, ...)` is how every caller runs an agent: it starts the
+  program in the sandbox, reads the outcome through the adapter, folds in the model gateway's count and stop, saves
+  the plan reading, and returns `(ending, outcome)`. The ending is `quota` or `login` exactly when the outcome has
+  that stop.
+- **A stop comes from the program, and only when the program ended the call.** It is read from the program's own
+  error report (`CallOutcome.error`: Claude Code's error result, a Codex or OpenCode error event) and its plan
+  reading, never from the agent's words: an answer that mentions a quota stops nothing. The gateway's stop counts
+  when it ended the call or the program failed by itself. A Kernel ending (stopped, time limit, timeout) always
+  stands and is never turned into a pause: before, a quota the program reported on its way out won over it, and a
+  Codex call with no error event was read from the agent's last message.
+- **A plan reading is bounded, not trusted.** Codex's is read from its session files under its `CODEX_HOME`, which
+  the agent in the sandbox can write. Every reset time in a reading is cut to at most `LONGEST_WAIT_SECONDS` from
+  now (seven days, the longest real plan window, and an hour) before it becomes a `Quota`'s `until` or is saved in
+  `plan.json`; one place, where the adapter's outcome takes the reading (`agents._said`, `plan_usage.bounded`). The
+  gateway's own wait was already bounded at a day (ADR-0035).
+- **Every caller goes through it**: `calls.call_agent` (the implementer and the reviewer), `calls.run_triage`, the
+  core reviewer (`kernel_flow._ask_reviewer`) and a keeper round (`keeper._round`). No caller reads a program's
+  output itself. `Adapter.parse` and `agents.call_tokens` are gone. A call the adapter refuses to start raises
+  `calls.NotStarted`; a gateway that cannot be set up raises a plain `ConfigError`. Each caller treats them as before:
+  the core reviewer counts a refused prompt as a call with no answer and lets a gateway error go up.
+- **What a stop does** is in `step`: `hold` gives the program no new work while the stop lasts (`gates.mark_exhausted`
+  until `until`, else 15 minutes; `login_check.mark_broken`; nothing for `Cap`; any other kind is refused);
+  `supplier_pause` is how a Run pauses (`Cap`: limit
+  reached; `Quota`: plan pause; `Login`: login pause). A Run's step pauses on it as before. When the core reviewer's
+  quota or login stops its call, the Run now parks the same way and no review is recorded, so the tree is not refused
+  (before, the call counted as a malformed answer and the tree was refused for good). When it stops a keeper round,
+  the round ends as `paused`: no Order is judged or handed to a person, and no round starts while the plan is used up
+  or the login is broken.
+- **The model gateway is handed in, not found.** `Adapter.relay(kernel_dir, run, config)` gives the gateway an
+  OpenCode call goes through (from the `opencode` settings in force, as before); `calls.call` passes it to
+  `sandbox_run.run` and reads its count and its stop itself. `sandbox_run` no longer looks for the gateway's boot
+  script in the command line, and the Kernel handle no longer carries the last call's gateway (`k.gateway`).

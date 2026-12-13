@@ -20,7 +20,7 @@ from __future__ import annotations
 import time
 from decimal import Decimal
 
-from kernel import (agents, calls, decision, desks, gates, launcher, limits, login_check, ops, plan_usage,
+from kernel import (agents, calls, decision, desks, gates, limits, login_check, ops, plan_usage,
                     review_copy, runs, supply, workflow_host)
 from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, brief, duration
 
@@ -169,8 +169,7 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
                           **({"tokens": result.tokens} if result.tokens else {}),
                           **({"quota": result.quota} if result.quota else {}),
                           "seconds": round(seconds, 2), "max_budget_usd": str(budget),
-                          "model": result.model or ((launcher.codex_model_for(role) if role in launcher.CODEX_MODELS else "")
-                                                    if program == "codex" else ""),
+                          "model": result.model,
                           "session": result.session_id,
                           "session_total_usd": None if result.session_total_usd is None
                           else str(result.session_total_usd),
@@ -204,31 +203,8 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
         return runs.Paused.stopped()
     if ending == "time_limit":
         return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
-    if ending == "quota" and k.gateway and k.gateway.hit in ("per_call", "per_run"):
-        # 这一次、这个 Run 的词元上限（ADR-0030）：等多久都一样，也不该连累别的 Run，所以不算套餐用完。
-        return runs.Paused.limit_reached(f"{k.gateway.hit_text}内核已停下，现场保留。要接着做，"
-                                         "先调高这个上限，再用 `sia resume`。")
-    if ending == "quota":
-        # 这一家的套餐额度用完了（#95、#38）：不算失败。停下等重置（读数里有重置时间就用它，没有就一小时后再试），
-        # 到点接着做；这期间新的工作先改用另一家。
-        # OpenCode's gateway: its own per-day cap waits for tomorrow, the upstream's quota refusal for the time it
-        # read from the refusal (#715, ADR-0035).
-        after, gw = (result.quota or {}).get("after") or {}, k.gateway
-        until = agents.tomorrow() if gw and gw.hit else \
-            (gw and gw.refused_until) or after.get("resets_at") or time.time() + plan_usage.RETRY_SECONDS
-        gates.mark_exhausted(k, program, a, result.output, until)
-        return runs.Paused.for_plan(
-            supply.program(program).family, until,
-            f"{_role(role)}用的 {supply.program(program).plain} 套餐额度用完了（它说：{brief(result.output, 120)}）。"
-            f"这不是这次工作做错了：内核停下等额度重置（约 {plan_usage.when(until).strip()}），现场和批准都保留；"
-            "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。这期间不给它派新活，另一家照常。")
-    if ending == "login":  # 登录或凭据出问题（#22）：按叫停处理，可续做，不撤批准；停下派新活
-        login_check.mark_broken(k, program, a, result.output)
-        return runs.Paused.for_login(
-            f"{_role(role)}用的 {supply.program(program).plain} 登录出了问题（它说：{brief(result.output, 160)}）。"
-            "这不是这次工作做错了：内核按叫停处理，现场保留，批准也保留。"
-            f"{login_check.what_to_do(k, program)}登录修好后，正在运行的 SIA 会自己接着做；"
-            "没有在运行的话用 `sia resume`。")
+    if ending in ("quota", "login"):
+        return supplier_pause(k, a, _role(role), program, result)
     if money_left() < 0:
         return runs.Paused.limit_reached(MONEY_REASON)
     if ending == "timeout":
@@ -237,6 +213,46 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
     if ending == "error":
         return runs.Finished.failed(f"{_role(role)}报错，这次尝试按失败收尾。它最后说：{brief(result.output)}")
     return None
+
+
+def supplier_pause(k, a: dict, who: str, program: str, result) -> runs.Paused:
+    """How a Run pauses when the program stopped the call (result.stop; the ending is quota or login), never failing
+    it. who: the caller's role, as a person reads it."""
+    if isinstance(result.stop, agents.Cap):
+        # 这一次、这个 Run 的词元上限（ADR-0030）：等多久都一样，也不该连累别的 Run，所以不算套餐用完。
+        return runs.Paused.limit_reached(f"{result.output}内核已停下，现场保留。要接着做，"
+                                         "先调高这个上限，再用 `sia resume`。")
+    until = hold(k, a, program, result)
+    if isinstance(result.stop, agents.Quota):
+        # 这一家的套餐额度用完了（#95、#38）：不算失败。停下等重置，到点接着做；这期间新的工作先改用另一家。
+        return runs.Paused.for_plan(
+            supply.program(program).family, until,
+            f"{who}用的 {supply.program(program).plain} 套餐额度用完了（它说：{brief(result.output, 120)}）。"
+            f"这不是这次工作做错了：内核停下等额度重置（约 {plan_usage.when(until).strip()}），现场和批准都保留；"
+            "正在运行的 SIA 到点会自己接着做，没有在运行的话用 `sia resume`。这期间不给它派新活，另一家照常。")
+    # 登录或凭据出问题（#22）：按叫停处理，可续做，不撤批准；停下派新活
+    return runs.Paused.for_login(
+        f"{who}用的 {supply.program(program).plain} 登录出了问题（它说：{brief(result.output, 160)}）。"
+        "这不是这次工作做错了：内核按叫停处理，现场保留，批准也保留。"
+        f"{login_check.what_to_do(k, program)}登录修好后，正在运行的 SIA 会自己接着做；"
+        "没有在运行的话用 `sia resume`。")
+
+
+def hold(k, a: dict, program: str, result) -> float | None:
+    """Give the program no new work while what stopped its call lasts. A used-up quota: until it resets (returned),
+    the time the program or the gateway gave (#38, ADR-0035), else RETRY_SECONDS from now. A broken login: until it
+    works again (login_check). A gateway cap holds nothing: it is this call's or this Run's. Any other stop is refused,
+    so a new kind cannot pass for one of these."""
+    if isinstance(result.stop, agents.Quota):
+        until = result.stop.until or time.time() + plan_usage.RETRY_SECONDS
+        gates.mark_exhausted(k, program, a, result.output, until)
+        return until
+    if isinstance(result.stop, agents.Login):
+        login_check.mark_broken(k, program, a, result.output)
+        return None
+    if isinstance(result.stop, agents.Cap):
+        return None
+    raise TypeError(f"not a stop the Kernel knows: {result.stop!r}")
 
 
 def time_reason(lim: limits.Limits) -> str:

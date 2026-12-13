@@ -141,8 +141,11 @@ CHECKLIST = {
     },
     "kernel/agents.py": {
         "prevents": "智能体程序只按规定的方式启动；花费和用量照实记；额度用完、登录失败认得出来。",
-        "asks": ("启动智能体的命令行有没有多出放宽权限的参数？", "花费和会话的读数有没有可能被少记？",),
-        "tests": ("tests.test_codex", "tests.test_cost_accounting"),
+        "asks": ("启动智能体的命令行有没有多出放宽权限的参数？", "花费和会话的读数有没有可能被少记？",
+                 "outcome 给出的 stop（额度、登录、网关上限）还是只在调用没成功时才有吗？一次普通的失败会不会被认成 stop、"
+                 "躲过按失败收尾？",
+                 "stop 还只从程序自己报的错（CallOutcome.error）和额度读数里认吗？智能体自己写的话会不会让内核停下等额度？",),
+        "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls"),
     },
     "kernel/supply.py": {
         "prevents": "每种智能体程序只有一行：算哪一家（实例状态、套餐、额度都按它取）、给人看的叫法、报不报美元；"
@@ -209,8 +212,9 @@ CHECKLIST = {
     },
     "kernel/plan_usage.py": {
         "prevents": "套餐额度用到上限就停下等重置；用量照实记。",
-        "asks": ("额度读数有没有可能被读小、上限有没有可能不生效？",),
-        "tests": ("tests.test_plan_usage",),
+        "asks": ("额度读数有没有可能被读小、上限有没有可能不生效？",
+                 "读数里的重置时间还被限在 LONGEST_WAIT_SECONDS 之内吗（有的读数来自实例写得到的文件）？",),
+        "tests": ("tests.test_plan_usage", "tests.test_calls"),
     },
     "kernel/supervisor.py": {
         "prevents": "每次智能体调用都在某个 Run 的上限之下；叫停、超时、时长上限随时管用；交付记录由内核写。",
@@ -229,8 +233,10 @@ CHECKLIST = {
     "kernel/calls.py": {
         "prevents": "每次智能体调用（含分诊）都起在自己的实例里、记进调用记录、花费记到 Run 上。",
         "asks": ("有没有一次调用不记花费、不记调用记录？", "实例目录、登录态的交接变了吗？",
-                 "一次调用结束之后，这个智能体的进程还会不会有活着的？",),
-        "tests": ("tests.test_kernel_skeleton", "tests.test_cost_accounting", "tests.test_kernel_review_tests"),
+                 "一次调用结束之后，这个智能体的进程还会不会有活着的？",
+                 "调用智能体的地方都经过 calls.call 吗？有没有一处自己读程序的输出、自己认额度和登录？",),
+        "tests": ("tests.test_calls", "tests.test_kernel_skeleton", "tests.test_cost_accounting",
+                  "tests.test_kernel_review_tests"),
     },
     "kernel/sandbox_run.py": {
         "prevents": "沙箱里的进程在叫停、超时、时长上限下一定被结束，连同它起的整组进程。",
@@ -268,7 +274,8 @@ CHECKLIST = {
                  "给把关方的那段话里，出自候选的字（测试名、文件名）还只放合规的（NAME）吗？跑的时间还受每 Run 的上限管着吗？",
                  "存下的旧 Kernel 结果（OLD_RESULTS）还只来自旧 Kernel 那一遍、对得上这次 Run 的起点 Kernel 吗？"
                  "有没有让候选那一遍的结果写进去，或者让候选决定哪些测试不在审查副本上跑？",
-                 "要审查副本跑、却没跑回来的测试（删了、改了名、导入不了），还写进提示词吗？有没有只看跑回来的那些就说没退步？",),
+                 "要审查副本跑、却没跑回来的测试（删了、改了名、导入不了），还写进提示词吗？有没有只看跑回来的那些就说没退步？",
+                 "核心复审者的额度用完、登录坏了时，Run 还是停下等，而不是记成一次没过、让这棵树以后被直接拒？",),
         "tests": ("tests.test_kernel_flow", "tests.test_kernel_flow_core", "tests.test_kernel_review_tests"),
     },
     "kernel/kernel_gate.py": {
@@ -334,7 +341,8 @@ CHECKLIST = {
                     "批准 Order 只在 act 档、内核先判过只能由人定的类别、查过重、没超上限才办（ADR-0032）。",
         "asks": ("它能做的事的清单变长了吗？必须上交的事有没有变成可以自己做？",
                  "只能由人定的 Order 仍然在看它的判定之前就被内核拦下吗？每轮、每天批准的上限还在吗？",
-                 "批准、不批准、重复仍然要至少一条依据在递给它的材料里找得到出处，找不到的交给人吗？"),
+                 "批准、不批准、重复仍然要至少一条依据在递给它的材料里找得到出处，找不到的交给人吗？",
+                 "它的额度用完、登录坏了的那一轮，还是一张单都不判、不交给人，等恢复之后再看吗？"),
         "tests": ("tests.test_keeper", "tests.test_trusted_authors"),
     },
     "kernel/keeper_policy.md": {

@@ -60,6 +60,37 @@ class CallOutcome:
     # 以及调用前后的额度读数 {"before": ..., "after": ...}。由内核在调用后补上。
     tokens: dict | None = None
     quota: dict | None = None
+    # What the Kernel needs to know without knowing the supplier (the adapter's outcome and calls.call set them):
+    # what stopped a call that was not the work's fault, and the program's plan reading after the call.
+    stop: Quota | Login | Cap | None = None
+    reading: dict | None = None
+    # What the program itself reported as the error (Claude Code's error result, a Codex or OpenCode error event),
+    # never the agent's own words: the only text a stop is read from.
+    error: str = ""
+
+    def __post_init__(self) -> None:
+        if self.ok and self.stop is not None:
+            raise ValueError("a call that went through has no stop")
+
+
+@dataclass(frozen=True)
+class Quota:
+    """The program's plan quota is used up (#95, #38), or the model gateway's daily cap or its upstream's quota refusal
+    (ADR-0030, ADR-0035): wait, then carry on. until: when to try again, if the program or the gateway said."""
+    until: float | None = None
+    ending = "quota"
+
+
+@dataclass(frozen=True)
+class Login:
+    """The program's login or credentials failed (#22): carry on once its login works again."""
+    ending = "login"
+
+
+@dataclass(frozen=True)
+class Cap:
+    """The model gateway's token cap for this call or this Run (ADR-0030) ended it: waiting does not help."""
+    ending = "quota"
 
 
 usd_arg = launcher.usd_arg
@@ -87,7 +118,9 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
     ok = exit_code == 0 and not final.get("is_error", False)
     usage = final.get("modelUsage")
     model = ",".join(sorted(usage)) if isinstance(usage, dict) else ""
-    return CallOutcome(ok, cost, str(final.get("result") or ""), str(final.get("session_id") or session), model)
+    said = str(final.get("result") or "")  # an error result is Claude Code's own report; otherwise the agent's answer
+    return CallOutcome(ok, cost, said, str(final.get("session_id") or session), model,
+                       error=said if final.get("is_error") else "")
 
 
 @dataclass(frozen=True)
@@ -158,10 +191,11 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
         elif kind == "error":
             errors.append(str(ev.get("message") or ""))
     ok = exit_code == 0 and completed and not failed
+    error = errors[-1] if errors else ""  # Codex's own error events; the agent's message is not one
     if not sid:
-        return CallOutcome(False, None, errors[-1] if errors else "Codex 没有给出结果。", "", "", None)
-    output = answer if ok else (errors[-1] if errors else answer or "Codex 没有给出结果。")
-    return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None)
+        return CallOutcome(False, None, error or "Codex 没有给出结果。", "", "", None, error=error)
+    output = answer if ok else (error or answer or "Codex 没有给出结果。")
+    return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None, error=error)
 
 
 def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
@@ -199,9 +233,10 @@ def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
         problem = f"OpenCode 没有做完（最后一步的收尾是 {reason[:40]}，不是 stop）。"
     else:
         problem = f"OpenCode 退出码是 {exit_code}。"
+    error = errors[-1] if errors else ""  # OpenCode's own error events
     if not sid:
-        return CallOutcome(False, None, problem, tokens=tokens or None)
-    return CallOutcome(ok, Decimal("0"), answer if ok else problem, sid, tokens=tokens or None)
+        return CallOutcome(False, None, problem, tokens=tokens or None, error=error)
+    return CallOutcome(ok, Decimal("0"), answer if ok else problem, sid, tokens=tokens or None, error=error)
 
 
 def _opencode_tokens(raw) -> dict:
@@ -219,15 +254,12 @@ def _opencode_error(raw) -> str:
     return str(raw or "OpenCode 报错了，没说原因。")
 
 
-# 额度用完时两家的说法（只在调用失败时才看）。用完的程序记下来，新的尝试暂时改用另一家（#95）。
+# 额度用完时两家的说法（只在调用失败时、只在程序自己报的错里看：CallOutcome.error）。
+# 用完的程序记下来，新的尝试暂时改用另一家（#95）。
 QUOTA_EXHAUSTED = re.compile(r"usage limit|hit your limit|limit reached|out of credits|quota", re.I)
 
 
-def quota_exhausted(outcome: CallOutcome) -> bool:
-    return not outcome.ok and bool(QUOTA_EXHAUSTED.search(outcome.output or ""))
-
-
-# 登录或凭据出问题时两家的说法（只在调用失败时才看，#22）。这类失败不是这次 Run 做错了什么：
+# 登录或凭据出问题时两家的说法（同样只在调用失败时、只在程序自己报的错里看，#22）。这类失败不是这次 Run 做错了什么：
 # 内核按叫停处理（可续做、不撤批准），并停下派新活，等登录修好。
 LOGIN_FAILED = re.compile(
     r"Failed to authenticate|Not logged in|Please run /login|OAuth (?:access )?token|can't save to the Keychain"
@@ -235,8 +267,36 @@ LOGIN_FAILED = re.compile(
     r"|Please log ?in|not logged in|access token could not be refreshed", re.I)
 
 
-def login_failed(outcome: CallOutcome) -> bool:
-    return not outcome.ok and bool(LOGIN_FAILED.search(outcome.output or ""))
+def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOutcome:
+    """out with the program's plan reading and tokens, and what the program itself says stopped a failed call: its
+    plan quota (the reading says so, or its error report does; the reading's reset time is when to try again) or its
+    login. Only the program's error report counts (out.error): an agent that writes "quota" in its answer stops
+    nothing. The reading is bounded first (plan_usage.bounded): it may come from files the agent can write."""
+    reading = plan_usage.bounded(reading)
+    stop = None
+    if not out.ok and (plan_usage.exhausted(reading) or QUOTA_EXHAUSTED.search(out.error)):
+        stop = Quota((reading or {}).get("resets_at"))
+    elif not out.ok and LOGIN_FAILED.search(out.error):
+        stop = Login()
+    return dataclasses.replace(out, reading=reading, tokens=tokens, stop=stop)
+
+
+def claude_outcome(stdout: str, exit_code: int) -> CallOutcome:
+    """Claude Code's output: its result line, and the plan reading and tokens it prints (#38)."""
+    return _said(parse_claude_json(stdout, exit_code), plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout))
+
+
+def codex_outcome(inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+    """Codex's output; its plan reading is in the session it wrote under its CODEX_HOME (#38)."""
+    out = parse_codex_json(stdout, exit_code)
+    return _said(out, plan_usage.codex_reading(inst.codex_home, out.session_id), plan_usage.codex_tokens(out.usage))
+
+
+def opencode_outcome(stdout: str, exit_code: int) -> CallOutcome:
+    """OpenCode's output. It prints no plan reading; its tokens are the main session's (calls.call counts the
+    gateway's instead: sub-agents included)."""
+    out = parse_opencode_json(stdout, exit_code)
+    return _said(out, None, out.tokens)
 
 
 # 编排协议里只对 Claude Code 成立的写法，Codex 实例的提示里转换掉（#95 第 4 条）。
@@ -268,23 +328,19 @@ def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> 
     return prompt if resumed else preamble + prompt
 
 
-def call_tokens(program: str, stdout: str, result: CallOutcome, gateway: "Gateway | None" = None) -> dict | None:
-    """一次调用记进账的词元数。program 是实例状态的名字（supply.Program.family）。
-    经内核转发的，以转发数的为准：子智能体花的也在内。"""
-    if gateway is not None:
-        return dict(gateway.tokens)
-    if program == "claude-code":
-        return plan_usage.claude_tokens(stdout)
-    return result.tokens
-
-
 class Adapter(Protocol):
     name: str
 
     def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
              resume: str | None = None) -> list[str]: ...
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome: ...
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+        """What the call came to, in the Kernel's terms (CallOutcome): its result, cost, tokens, plan reading and stop.
+        Everything a supplier prints in its own way is read here, not by the Kernel."""
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> Gateway | None:
+        """The Kernel's model gateway this program's call goes through (ADR-0030), set up from the Kernel config in
+        force (config); None when it needs none. Raises ConfigError when the gateway cannot be set up."""
 
 
 class ClaudeCodeAdapter:
@@ -294,8 +350,11 @@ class ClaudeCodeAdapter:
              resume: str | None = None) -> list[str]:
         return launcher.claude_argv(inst, prompt, max_budget_usd, resume)
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return parse_claude_json(stdout, exit_code)
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+        return claude_outcome(stdout, exit_code)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
+        return None
 
 
 class FakeAdapter:
@@ -313,8 +372,11 @@ class FakeAdapter:
                 "--role", inst.role, "--max-budget-usd", usd_arg(max_budget_usd), "-p", prompt,
                 *(("--resume", resume) if resume else ())]
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return parse_claude_json(stdout, exit_code)
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+        return claude_outcome(stdout, exit_code)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
+        return None
 
 
 class CodexAdapter:
@@ -324,8 +386,13 @@ class CodexAdapter:
              resume: str | None = None) -> list[str]:
         return launcher.codex_argv(inst, codex_prompt(prompt, bool(resume)), resume)
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return parse_codex_json(stdout, exit_code)
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+        """Codex does not say which model it used: the one launcher runs for this role."""
+        model = launcher.codex_model_for(inst.role) if inst.role in launcher.CODEX_MODELS else ""
+        return dataclasses.replace(codex_outcome(inst, stdout, exit_code), model=model)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
+        return None
 
 
 class FakeCodexAdapter(FakeAdapter):
@@ -337,8 +404,11 @@ class FakeCodexAdapter(FakeAdapter):
         return [*super().argv(inst, codex_prompt(prompt, bool(resume)), max_budget_usd, resume),
                 "--format", "codex"]
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return parse_codex_json(stdout, exit_code)
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+        return codex_outcome(inst, stdout, exit_code)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
+        return None
 
 
 @dataclass(frozen=True)
@@ -458,8 +528,13 @@ class OpenCodeAdapter:
                 str(s.binary), "run", "--format", "json", "--model", f"{s.provider}/{s.model}",
                 *(("--session", launcher.checked_session_id(resume)) if resume else ()), prompt]
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return dataclasses.replace(parse_opencode_json(stdout, exit_code), model=self.settings.model)
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+        return dataclasses.replace(opencode_outcome(stdout, exit_code), model=self.settings.model)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> Gateway:
+        """Every OpenCode call goes through the gateway, with the "opencode" settings in force now (a cap raised
+        during a Run counts from its next call)."""
+        return Gateway(opencode_settings(config.get("opencode")), kernel_dir, run)
 
 
 # ====================================================================== 模型转发（ADR-0030）
@@ -895,6 +970,15 @@ class Gateway:
         The upstream refusing for quota ends it at once: OpenCode would only retry."""
         return self.refused_until is not None or (bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS)
 
+    def ended_by(self) -> Quota | Cap | None:
+        """What of the gateway's stops the call: its cap for the call or the Run, its daily cap (try again tomorrow), or
+        the upstream's quota refusal (try again when it said). hit_text says which."""
+        if self.hit in ("per_call", "per_run"):
+            return Cap()
+        if self.hit:
+            return Quota(tomorrow())
+        return Quota(self.refused_until) if self.refused_until is not None else None
+
     # ---- 套接字这一头
 
     def start(self, path: Path) -> None:
@@ -1018,8 +1102,11 @@ class FakeOpenCodeAdapter(FakeAdapter):
         return [*super().argv(inst, codex_prompt(prompt, bool(resume), OPENCODE_PREAMBLE), max_budget_usd, resume),
                 "--format", "opencode"]
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return parse_opencode_json(stdout, exit_code)
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+        return opencode_outcome(stdout, exit_code)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
+        return None
 
 
 # 额度用完时互相替补的另一家。OpenCode 没有替补。
