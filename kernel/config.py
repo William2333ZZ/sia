@@ -108,7 +108,7 @@ class Config:
         launcher.use_program_env(launcher.checked_program_env(self.raw().get("program_env")))
         launcher.use_tools(launcher.checked_tools(self.raw().get("tools")))  # before unready, which asks where they are
         if launcher.SYSTEM == "linux":
-            launcher.require_bwrap()
+            launcher.require_sandbox()
             k.sandbox_read  # 写得不对在开工前就说
             other = sorted(p for p in team.programs if not supply.program(p).linux)
             if other:

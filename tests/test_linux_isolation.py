@@ -188,6 +188,26 @@ class Processes(Case):
         self.assertEqual(int(caps["CapPrm"], 16), 0)
 
 
+class Hardening(Case):
+    """ADR-0039: no user namespaces of an agent's own, and /tmp on disk in the instance's own folder."""
+
+    def test_no_user_namespace_of_its_own(self):
+        if not launcher.userns_disabled():
+            self.skipTest("bubblewrap older than 0.8 has no --disable-userns")
+        if not os.access("/usr/bin/unshare", os.X_OK):
+            self.skipTest("no /usr/bin/unshare to try with")
+        r = self.inside("import os; os.execv('/usr/bin/unshare', ['unshare', '-U', 'true'])")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("bwrap:", r.stderr)
+
+    def test_tmp_is_the_instances_own_folder(self):
+        name = f"sia-lt-{secrets.token_hex(4)}"
+        r = self.inside("import sys; open('/tmp/' + sys.argv[1], 'w').write('t')", name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.inst().tmp / name).read_text(), "t")
+        self.assertFalse(Path("/tmp", name).exists())
+
+
 class ModelGateway(Case):
     """沙箱里唯一的出口：自己沙箱里的一个端口 → 套接字 → 内核。"""
 

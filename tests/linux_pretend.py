@@ -14,8 +14,12 @@ from tests.test_kernel_skeleton import REPO
 
 FAKE_BWRAP = """#!{python} -I
 import os, sys
+if sys.argv[1:] == ["--version"]:
+    print("bubblewrap 0.9.0")
+    sys.exit(0)
 TAKES = {{"--ro-bind": 2, "--bind": 2, "--symlink": 2, "--proc": 1, "--dev": 1, "--tmpfs": 1, "--chdir": 1,
-         "--cap-drop": 1, "--unshare-all": 0, "--die-with-parent": 0, "--new-session": 0}}
+         "--cap-drop": 1, "--unshare-all": 0, "--unshare-user": 0, "--disable-userns": 0, "--die-with-parent": 0,
+         "--new-session": 0}}
 argv, where = sys.argv[1:], None
 while argv[0] != "--":
     n = TAKES[argv[0]]
@@ -24,7 +28,8 @@ while argv[0] != "--":
     if argv[0] == "--chdir":
         where = argv[1]
     del argv[:n + 1]
-os.chdir(where)
+if where:
+    os.chdir(where)
 os.execvp(argv[1], argv[1:])
 """
 

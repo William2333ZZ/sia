@@ -41,7 +41,7 @@ def check(k, login: bool = True) -> tuple[int, str]:
     programs' live login check runs last, only when every other check passed; login=False leaves it out."""
     raw = k.config.raw() if k.config.real.is_file() else None
     programs = _programs(k, raw)
-    checks = [_python(), _sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
+    checks = [_python(), *_sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
                                                         "package manager's git."),
               *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *_shell_proxy(), *programs[1:],
               _disk(k.home)]
@@ -74,11 +74,15 @@ def _python() -> Check:
     return Check(True, here)
 
 
-def _sandbox() -> Check:
+def _sandbox() -> list[Check]:
     if why := launcher.sandbox_problem():
-        return Check(False, f"sandbox: {why}", "On macOS /usr/bin/sandbox-exec ships with the system; on Linux install "
-                                                "bubblewrap (/usr/bin/bwrap) and allow user namespaces.")
-    return Check(True, "sandbox: a program runs in it")
+        return [Check(False, f"sandbox: {why}", launcher.sandbox_fix())]
+    out = [Check(True, "sandbox: a program runs in it")]
+    if launcher.SYSTEM == "linux" and not launcher.userns_disabled():
+        out.append(Check(None, "sandbox: this bubblewrap cannot stop agents from making user namespaces of their own "
+                               "(--disable-userns needs bubblewrap 0.8 or newer)",
+                         "Install bubblewrap 0.8 or newer (Debian 12 and Ubuntu 24.04 have it)."))
+    return out
 
 
 def _tool(name: str, required: bool, fix: str, found: launcher.Found | None = None) -> Check:

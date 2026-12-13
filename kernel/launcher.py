@@ -904,10 +904,38 @@ def python_roots() -> list[Path]:
     return out
 
 
-def bwrap_base(system: tuple[str, ...] = LINUX_SYSTEM, etc: tuple[str, ...] = LINUX_ETC) -> list[str]:
-    """Linux 沙箱共用的那一半：什么都不共享（含网络、进程号），只读的系统目录，空的 /tmp。"""
-    args = ["--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
-            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+# bubblewrap 0.8 added --disable-userns: nothing in the sandbox can then make a user namespace of its own, which would
+# put more of the kernel within an agent's reach. It needs --unshare-user said outright (--unshare-all only tries it).
+DISABLE_USERNS_SINCE = (0, 8)
+_bwrap_versions: dict[str, tuple[int, int] | None] = {}
+
+
+def bwrap_version() -> tuple[int, int] | None:
+    """BWRAP's version as (major, minor), from `bwrap --version`; None when it does not say. Asked once per path."""
+    if BWRAP not in _bwrap_versions:
+        try:
+            said = subprocess.run([BWRAP, "--version"], capture_output=True, text=True, timeout=10,
+                                  stdin=subprocess.DEVNULL).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None  # not installed yet: asked again next time
+        m = re.search(r"bubblewrap (\d+)\.(\d+)", said)
+        _bwrap_versions[BWRAP] = (int(m[1]), int(m[2])) if m else None
+    return _bwrap_versions[BWRAP]
+
+
+def userns_disabled() -> bool:
+    """The sandbox stops agents from making user namespaces (bubblewrap 0.8 or newer)."""
+    found = bwrap_version()
+    return bool(found) and found >= DISABLE_USERNS_SINCE
+
+
+def bwrap_base(tmp: Path, system: tuple[str, ...] = LINUX_SYSTEM, etc: tuple[str, ...] = LINUX_ETC) -> list[str]:
+    """The half every Linux sandbox shares: nothing shared with the machine (network and process ids included), no
+    user namespaces of its own where bubblewrap can stop them, read-only system folders, and the folder tmp as /tmp
+    (an instance's own, on disk: a tmpfs would let one agent fill the machine's memory)."""
+    args = ["--unshare-all", *(("--unshare-user", "--disable-userns") if userns_disabled() else ()),
+            "--die-with-parent", "--new-session", "--cap-drop", "ALL",
+            "--proc", "/proc", "--dev", "/dev", "--bind", str(tmp), "/tmp"]
     for d in system:
         if os.path.islink(d):
             args += ["--symlink", os.readlink(d), d]
@@ -930,7 +958,7 @@ def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()
     A launch's grants are macOS rules: on Linux nothing more is mounted for any program."""
     _check_layout(inst, protected, launch)
     require_bwrap()
-    args = bwrap_base()
+    args = bwrap_base(inst.tmp)
     for p in (*python_roots(), *(plugin.copy for plugin in PLUGINS.values()), *inst.read):
         args += ["--ro-bind", str(p), str(p)]
     args += ["--ro-bind", str(inst.attempt_dir), str(inst.attempt_dir),
@@ -1344,13 +1372,17 @@ def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[
 
 
 def sandbox_problem() -> str:
-    """Why instances cannot be sandboxed on this machine, for `sia doctor`: "" when a program that does nothing runs
-    in the sandbox program (sandbox-exec on macOS, bwrap with its namespaces on Linux)."""
+    """Why instances cannot be sandboxed on this machine, for `sia doctor` and, on Linux, before every Run
+    (require_sandbox): "" when a program that does nothing runs in the sandbox program (sandbox-exec on macOS; on
+    Linux bwrap, with the same namespaces and flags an instance gets)."""
+    tmp = None
     try:
         require_supported_system()
         if SYSTEM == "linux":
-            require_bwrap()
-            argv = [BWRAP, *bwrap_base(), "--", "/bin/true"]
+            if not os.access(BWRAP, os.X_OK):
+                return f"there is no sandbox program at {BWRAP} (bubblewrap)"
+            tmp = Path(tempfile.mkdtemp(prefix="sia-probe-"))
+            argv = [BWRAP, *bwrap_base(tmp), "--", "true"]  # found on the Kernel's PATH, inside the system folders
         else:
             argv = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"]
         p = subprocess.run(argv, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
@@ -1358,7 +1390,53 @@ def sandbox_problem() -> str:
         return str(e)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"the sandbox program does not run ({type(e).__name__}: {e})"
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
     return "" if p.returncode == 0 else f"the sandbox program failed: {' '.join(p.stderr.split())[-200:]}"
+
+
+# Ubuntu 24.04 lets no unprivileged program make a user namespace unless an AppArmor profile allows it; bubblewrap
+# then fails ("setting up uid map: Permission denied"). The fix allows it for /usr/bin/bwrap alone, which is narrower
+# than turning the rule off for every program (sysctl). SIA prints it and never runs it: it is a system setting.
+APPARMOR_RULE = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+APPARMOR_FIX = (
+    "Ubuntu's AppArmor rule on user namespaces stops bubblewrap here. Let /usr/bin/bwrap alone make them, once, as "
+    "an administrator (SIA does not do this for you):\n"
+    "sudo sh -c 'printf \"%s\\n\" \"abi <abi/4.0>,\" \"include <tunables/global>\" "
+    "\"profile bwrap /usr/bin/bwrap flags=(unconfined) {\" \"  userns,\" \"  include if exists <local/bwrap>\" \"}\" "
+    "> /etc/apparmor.d/bwrap && systemctl reload apparmor'")
+
+
+def sandbox_fix() -> str:
+    """How to make the sandbox program start on this machine, in plain words: for `sia doctor` and the refusal
+    before a Run."""
+    if SYSTEM != "linux":
+        return "On macOS /usr/bin/sandbox-exec ships with the system."
+    if not os.access(BWRAP, os.X_OK):
+        return "Install bubblewrap (Debian and Ubuntu: sudo apt-get install bubblewrap). SIA runs agents only inside it."
+    try:
+        restricted = Path(APPARMOR_RULE).read_text().strip() == "1"
+    except OSError:
+        restricted = False
+    if restricted:
+        return APPARMOR_FIX
+    return ("bubblewrap needs unprivileged user namespaces. Inside a container (Docker, Podman, most CI) it cannot "
+            "make them and SIA runs no agent outside it: run SIA on the machine itself or in a virtual machine. "
+            "Elsewhere, check that user namespaces are on (sysctl user.max_user_namespaces is above 0).")
+
+
+_sandbox_started: set[str] = set()
+
+
+def require_sandbox() -> None:
+    """Linux, before a Run: refuse, with the fix, when bwrap cannot start a sandbox here (not installed, or stopped by
+    the system: Ubuntu's AppArmor rule, a container). Once it has started, this process does not ask again."""
+    if BWRAP in _sandbox_started:
+        return
+    if why := sandbox_problem():
+        raise ConfigError(f"SIA did not start: agents run only in the sandbox, and {why}.\n{sandbox_fix()}")
+    _sandbox_started.add(BWRAP)
 
 
 def python_problem() -> str:
