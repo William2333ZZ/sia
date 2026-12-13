@@ -120,7 +120,7 @@ class SameNumberTwoQueues(Case):
         self.assertIn("sia-failed", self.project_gh().get_issue(1)["labels"])
         self.assertFalse(self.front_items()["1"]["approved"])
         self.assertEqual(self.home.gh.get_issue(n)["labels"], [])
-        self.assertIn("front#1 没有做成", json.dumps(self.home.decision_log(), ensure_ascii=False))
+        self.assertIn("front#1 was not done", json.dumps(self.home.decision_log(), ensure_ascii=False))
 
     def test_a_bare_number_is_always_sias(self):
         self.own({})
@@ -548,7 +548,7 @@ class TriageOnlySuggests(Case):
         self.assertEqual(self.home.attempts()[0]["status"], "waiting")
         records = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"]
         self.assertEqual([r.get("final") for r in records], [None])
-        self.assertIn("由人决定", records[0]["human_only"])
+        self.assertIn("a person always decides", records[0]["human_only"])
         self.assertFalse(self.front_items().get("2", {}).get("approved", False))
 
     def test_a_question_too(self):
