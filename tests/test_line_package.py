@@ -1,4 +1,4 @@
-"""Line 包：装上一条外来的 Line，放进每次项目 Run 的现场（ADR-0030）。"""
+"""Line packages: install a Line from outside and put it in each project Run's workspace (ADR-0030)."""
 
 import json
 import os
@@ -12,7 +12,7 @@ from tests.test_kernel_skeleton import REPO
 from tests.test_parallel import impl_writes
 from tests.test_projects import Case as ProjectCase
 
-# 认 Line 的 SIA：把真的种子编排方案包一层，带回 line；{extra} 里再加别的。
+# A SIA that knows Lines: wrap the real seed Workflow and bring line back; {extra} adds more.
 AWARE = """
 import contextlib, io, json, os, runpy, sys
 given = json.load(sys.stdin)
@@ -31,7 +31,7 @@ if line:
     step["line"] = line["name"]
     if "next" in step:
         step["next"]["station"] = {station!r}
-        step["next"]["prompt"] += " 工具：" + ",".join(sorted(os.listdir(line["dir"])))
+        step["next"]["prompt"] += " tools: " + ",".join(sorted(os.listdir(line["dir"])))
 print(json.dumps(step, ensure_ascii=False))
 """
 
@@ -58,17 +58,17 @@ class Installing(Case):
     def test_install_again_and_back(self):
         self.home.setup({}, parallel=1)
         r = self.install(self.package({"tools/a.sh": "1"}))
-        self.assertIn("Line pages 第 1 份", r.stdout, r.stderr)
-        self.assertIn("没有重装", self.install(self.package({"tools/a.sh": "1"})).stdout)
+        self.assertIn("Line pages, copy 1", r.stdout, r.stderr)
+        self.assertIn("It was not installed again", self.install(self.package({"tools/a.sh": "1"})).stdout)
         tool = self.package({"tools/a.sh": "1"}) / "line/tools/a.sh"
         os.chmod(tool, 0o755)
-        self.assertIn("第 2 份", self.install(tool.parents[2]).stdout, "能不能执行也算内容")
-        self.assertIn("第 3 份", self.install(self.package({"tools/a.sh": "2"})).stdout)
-        self.assertIn("pages：第 3 份", self.home.sia("line", "list").stdout)
-        self.assertIn("回到第 2 份", self.home.sia("line", "back", "pages").stdout)
-        self.assertIn("第 3 份", self.install(self.package({"tools/a.sh": "2"})).stdout, "退回过的再装，用原来那一份")
+        self.assertIn("copy 2", self.install(tool.parents[2]).stdout, "whether it can run counts as content too")
+        self.assertIn("copy 3", self.install(self.package({"tools/a.sh": "2"})).stdout)
+        self.assertIn("pages: copy 3", self.home.sia("line", "list").stdout)
+        self.assertIn("back to copy 2", self.home.sia("line", "back", "pages").stdout)
+        self.assertIn("copy 3", self.install(self.package({"tools/a.sh": "2"})).stdout, "a copy rolled back from and installed again keeps its number")
         for n in (2, 1):
-            self.assertIn(f"回到第 {n} 份", self.home.sia("line", "back", "pages").stdout)
+            self.assertIn(f"back to copy {n}", self.home.sia("line", "back", "pages").stdout)
         self.assertEqual(self.home.sia("line", "back", "pages").returncode, 2)
         self.assertEqual(self.home.sia("line", "back", "../pages").returncode, 2)
         files = line_packages.line_files(supervisor.Kernel(self.home.path), "pages", 2)
@@ -92,7 +92,7 @@ class Installing(Case):
     def assert_refused(self, src):
         r = self.install(src)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("没有装", r.stdout)
+        self.assertIn("Not installed", r.stdout)
         root = self.home.kernel / "lines"
         self.assertEqual([x.name for x in root.glob("*")] if root.exists() else [], [x for x in (".lock",) if root.exists()])
 
@@ -114,7 +114,7 @@ class Running(OnLinux):
     def go(self, implementer=None, code=None, line="pages", check="sh ../line/tools/check.sh"):
         self.home.setup({1: implementer or impl_writes({"app.txt": "hi\n"})}, parallel=1, code_dir=code)
         self.install(self.package({"tools/check.sh": "test -f app.txt"}))
-        self.seed({"README.md": "前台\n"})
+        self.seed({"README.md": "front end\n"})
         self.register(check=check)
         self.config(**({"line": line} if line else {}))
         self.file_for()
@@ -129,7 +129,7 @@ class Running(OnLinux):
         self.assertTrue((Path(a["workspace"]) / "line" / "definition.json").is_file())
         calls = self.home.events("call_started")
         self.assertTrue(calls and all(e["station"] == "draw" for e in calls))
-        self.assertTrue(all("definition.json,tools" in c["prompt"] for c in self.home.calls()), "实例看到的目录")
+        self.assertTrue(all("definition.json,tools" in c["prompt"] for c in self.home.calls()), "the directory the instances see")
         self.assertTrue(all(h["station"] == "draw" for h in a["history"] if "role" in h and "kernel" not in h))
         self.assertEqual(self.home.events("project_started")[0]["line"], a["line"])
 
@@ -137,13 +137,13 @@ class Running(OnLinux):
         self.go()
         (a,) = self.home.attempts()
         self.assertEqual(a["status"], "failed")
-        self.assertIn("没有带回它", a["reason"])
+        self.assertIn("did not bring it back", a["reason"])
         self.assertEqual(a["calls"], [])
 
     def test_handed_back_work_still_has_it(self):
         wrong = {**impl_writes({"other.txt": "x\n"}), "when_prompt": {"内核说明：检查没过": {"turns": [
-            {"write_files": {"app.txt": "x\n"}, "commit": "补上", "result": {"handoff": "review"}},
-            {"result": {"done": "做完了"}}]}}}
+            {"write_files": {"app.txt": "x\n"}, "commit": "add it", "result": {"handoff": "review"}},
+            {"result": {"done": "done"}}]}}}
         self.go(wrong, code=self.sia_code())
         (a,) = self.home.attempts()
         self.assertEqual((a["status"], a["merge_rounds"]), ("succeeded", 1), a["reason"])
@@ -161,14 +161,14 @@ class Running(OnLinux):
         (a,) = self.home.attempts()
         k = supervisor.Kernel(self.home.path)
         (package / "line" / "tools" / "new.sh").write_text("x")
-        self.assertIn("第 2 份", self.install(package).stdout)
+        self.assertIn("copy 2", self.install(package).stdout)
         ws = self.home.path / "again"
         ws.mkdir()
         line_packages.put_line(k, a, ws)
         self.assertEqual(sorted(x.name for x in (ws / "line" / "tools").iterdir()), ["check.sh"])
 
     def test_written_but_not_installed_is_not_dispatched(self):
-        for line, said in (("other", "还没装"), ("../x", "要写一条 Line 的名字")):
+        for line, said in (("other", "is not installed yet"), ("../x", "must be a Line's name")):
             with self.subTest(line):
                 self.setUp()
                 self.go(line=line)
@@ -191,7 +191,7 @@ class Running(OnLinux):
         self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"})}, parallel=1)
         self.install(self.package())
         self.config(line="pages")
-        self.home.file_and_approve(title="SIA 自己的一项", body="验收条件：有 sia/x.py。")
+        self.home.file_and_approve(title="an Order of SIA's own", body="Acceptance: there is sia/x.py.")
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertEqual(self.home.store().current(), 2, self.home.attempts()[0]["reason"])
@@ -231,9 +231,9 @@ class OwnLine(OnLinux):
             self.assertEqual(runs[name]["status"], "succeeded", runs[name]["reason"])
             self.assertEqual(runs[name]["line"], {"name": line, "number": 1})
         listed = self.home.sia("line", "list").stdout
-        self.assertIn("forms：第 1 份", listed)
-        self.assertIn("back", listed.split("forms：")[1])
-        self.assertIn("走 Line forms", self.home.sia("project", "list").stdout)
+        self.assertIn("forms: copy 1", listed)
+        self.assertIn("back", listed.split("forms: ")[1])
+        self.assertIn("Line forms", self.home.sia("project", "list").stdout)
 
     def test_a_line_change_leaves_a_run_under_way_on_its_line(self):
         self.two_projects()
@@ -266,14 +266,14 @@ class OwnLine(OnLinux):
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertEqual([a["project"]["name"] for a in self.home.attempts()], ["front"])
-        self.assertIn("项目 back 登记的 Line forms 还没装", self.home.sia("status").stdout)
+        self.assertIn("Project back's Line forms is not installed yet", self.home.sia("status").stdout)
 
     def test_setting_and_clearing_a_project_line(self):
         self.two_projects()
         before = self.registration("back")
         r = self.set_line("back", "nothing")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("没装", r.stdout)
+        self.assertIn("was ever installed", r.stdout)
         self.assertEqual(self.set_line("nobody", "forms").returncode, 2)
         self.assertEqual(self.registration("back"), before)
         self.assertEqual(self.set_line("back", "forms").returncode, 0)

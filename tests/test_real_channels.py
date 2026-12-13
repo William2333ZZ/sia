@@ -1,13 +1,17 @@
-"""接入真实运行所需的内核部分，只用假智能体，不花钱：
+"""The Kernel parts a real run needs, with fake agents only and no cost:
 
-- 真实决定方通道（"decision_maker": {"kind": "cli"}）：实例提问、或要决定方批准时，尝试停在"等决定方"，
-  不计时长、不花钱；决定方用 `sia inbox` 看、逐项答复；`sia resume` 后回答交回同一会话，已做过的事不重做。
-- 真实 GitHub 通道（"github": {"kind": "gh"}）：用一个假的 gh 程序检查内核怎样调用 gh；
-  另有一项设 SIA_LIVE_GITHUB=1 才运行的实测，在真实仓库里建一个测试 issue、走完各种操作后关闭。
-- 每次尝试只留一条结束记录；过程记录按尝试编号长期留存；技能副本校验失败给大白话的拒绝；
-  副本里的 .DS_Store 不算改动；`sia approve` 与正在运行的 SIA 互斥。
+- The real decision maker channel ("decision_maker": {"kind": "cli"}): when an instance asks, or wants the decision maker's
+approval, the Run stops at "waiting for the decision maker",
+  with no time and no cost counted; the decision maker reads `sia inbox` and answers each item; after `sia resume` the answer
+  goes back to the same session, and nothing done is done again.
+- The real GitHub channel ("github": {"kind": "gh"}): a fake gh program checks how the Kernel calls gh;
+  one more live test runs only with SIA_LIVE_GITHUB=1: it creates a test issue in a real repo, goes through the ops, then closes
+  it.
+- Each Run keeps one end record; step records are kept by Run number for a long time; a failed check of the skill copies gives a
+plain refusal;
+  .DS_Store in the copies is not a change; `sia approve` and a running SIA exclude each other.
 
-一条命令重跑：python3 -m unittest tests.test_real_channels -v
+Rerun with one command: python3 -m unittest tests.test_real_channels -v
 """
 
 from __future__ import annotations
@@ -58,7 +62,7 @@ class Case(unittest.TestCase):
         return json.loads(f.read_text())["items"] if f.exists() else []
 
 
-# ====================================================================== 真实决定方通道
+# ====================================================================== the real decision maker channel
 
 
 class DecisionMakerOnTheCommandLine(Case):
@@ -69,31 +73,32 @@ class DecisionMakerOnTheCommandLine(Case):
         n = self.home.file_and_approve()
         out = self.sia("serve", expect=3)
         paused_wall = time.monotonic()
-        self.assertIn("等决定方", out)
+        self.assertIn("waiting for the decision maker", out)
         self.assertIn("sia inbox", out)
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "waiting")
-        self.assertIsNone(a["supervisor_pid"])  # 等待期间没有进程在跑
+        self.assertIsNone(a["supervisor_pid"])  # no process runs while waiting
         waited_at = a["active_seconds"]
-        # 决定方看得到问题；没答之前续做被拒绝，也没有多调用智能体。
+        # The decision maker sees the question; before the answer, resuming is refused and no more agent calls are made.
         box = self.sia("inbox", expect=0)
         self.assertIn("hello 要不要支持中文输出？", box)
         self.assertIn("sia answer 1", box)
         calls_before = len(self.home.calls())
-        self.assertIn("还在等决定方回答", self.sia("resume", expect=2))
+        self.assertIn("still waits for the decision maker to answer", self.sia("resume", expect=2))
         self.assertEqual(len(self.home.calls()), calls_before)
-        self.assertIn("没有等你处理的第 9 项", self.sia("answer", "9", "随便", expect=2))
-        self.assertIn("请用 sia answer", self.sia("accept", "1", expect=2))
-        time.sleep(2)  # 等待的这段时间不算进时长
+        self.assertIn("no item 9 waits for you", self.sia("answer", "9", "随便", expect=2))
+        self.assertIn("Use sia answer", self.sia("accept", "1", expect=2))
+        time.sleep(2)  # the time spent waiting does not count toward the time limit
         reply = self.sia("answer", "1", "要，输出\"你好\"。", expect=0)
         self.assertIn("sia resume", reply)
-        self.assertEqual(self.sia("inbox", expect=0).strip(), "没有等你回答或批准的事。")
+        self.assertEqual(self.sia("inbox", expect=0).strip(), "Nothing is waiting for your answer or approval.")
         out = self.sia("resume", expect=0)
         since_pause = time.monotonic() - paused_wall
-        self.assertIn(f"已关闭 #{n}", out)  # serve 开始的工作项，续做完照样收尾
+        self.assertIn(f"Closed #{n}", out)  # an Order started by serve is closed as usual after resuming
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "succeeded")
-        # 停下以后墙钟至少走了 2 秒（上面的 sleep）加几条命令；计时只多了续做那一段。
+        # After the stop the wall clock moved at least 2 seconds (the sleep above) plus a few commands; the timer added only the
+        # resumed part.
         self.assertLess(a["active_seconds"] - waited_at, since_pause - 2)
         self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
         impl_calls = [c for c in self.home.calls() if c["role"] == "implementer"]
@@ -110,13 +115,13 @@ class DecisionMakerOnTheCommandLine(Case):
         n = self.home.file_and_approve()
         self.sia("serve", expect=3)
         items = self.inbox()
-        self.assertEqual([(i["kind"], i["what"]) for i in items], [("approval", "规格")])
+        self.assertEqual([(i["kind"], i["what"]) for i in items], [("approval", "spec")])
         self.assertIn("sia reject 1", self.sia("inbox", expect=0))
-        self.assertEqual(len(self.home.gh.list_issues()), 2)  # 工作项 + 规格
-        self.assertIn("要写上内容", self.sia("reject", "1", expect=2))
+        self.assertEqual(len(self.home.gh.list_issues()), 2)  # the Order + the spec
+        self.assertIn("both need text", self.sia("reject", "1", expect=2))
         self.sia("reject", "1", "范围太大，只做 hello。", expect=0)
         self.sia("resume", expect=0)
-        self.assertEqual(len(self.home.gh.list_issues()), 2)  # 续做没有再建一次规格
+        self.assertEqual(len(self.home.gh.list_issues()), 2)  # resuming did not create the spec again
         op = [h for h in self.home.attempts()[0]["history"] if h.get("kernel") == "submit_spec"]
         self.assertEqual(len(op), 1)
         self.assertFalse(op[0]["ok"])
@@ -144,18 +149,18 @@ class DecisionMakerOnTheCommandLine(Case):
         self.assertEqual(len(self.inbox()), 1)
         self.sia("abandon", expect=0)
         self.assertEqual(self.home.attempts()[0]["status"], "abandoned")
-        # 放弃了的尝试，它的问题不再挂在待办里，也不能再答。
-        self.assertEqual(self.sia("inbox", expect=0).strip(), "没有等你回答或批准的事。")
-        self.assertIn("没有等你处理的第 1 项", self.sia("answer", "1", "做", expect=2))
+        # An abandoned Run's question no longer hangs in the to-do list and cannot be answered.
+        self.assertEqual(self.sia("inbox", expect=0).strip(), "Nothing is waiting for your answer or approval.")
+        self.assertIn("no item 1 waits for you", self.sia("answer", "1", "做", expect=2))
 
     def test_fake_decision_maker_has_no_inbox(self):
         self.home.config(implementer=implementer_ok())
-        self.assertIn("假决定方", self.sia("inbox", expect=0))
-        self.assertIn("假决定方", self.sia("answer", "1", "x", expect=2))
+        self.assertIn("The fake decision maker", self.sia("inbox", expect=0))
+        self.assertIn("The fake decision maker", self.sia("answer", "1", "x", expect=2))
 
 
 class StubKernel:
-    """只够内核操作用的内核：GitHub 和决定方由测试给。"""
+    """A Kernel with just enough for the Kernel ops: the test gives GitHub and the decision maker."""
 
     def __init__(self, root: Path) -> None:
         self.kernel_dir = root
@@ -168,7 +173,7 @@ class StubKernel:
 
 
 class FlakyGitHub(FakeGitHub):
-    """第 fail_on 次建 issue 时出一次错（像网络断了），之后正常。"""
+    """Fails once on creating issue number fail_on (as if the network broke), then works."""
 
     def __init__(self, store: Path, fail_on: int) -> None:
         super().__init__(store)
@@ -201,7 +206,7 @@ class KernelOpsRecoverWithoutRedoing(unittest.TestCase):
         first = ops.perform(self.k, a, op)
         self.assertFalse(first["ok"])
         self.assertIn("GitHub 暂时连不上", first["output"])
-        self.assertGreater(self.k.saved, 0)  # 建好的第一张一建好就存下了
+        self.assertGreater(self.k.saved, 0)  # the first one is saved as soon as it is created
         again = ops.perform(self.k, a, op)
         self.assertTrue(again["ok"], again["output"])
         self.assertEqual(sorted(i["title"] for i in self.gh.list_issues()), ["第一张", "第二张"])
@@ -212,7 +217,7 @@ class KernelOpsRecoverWithoutRedoing(unittest.TestCase):
         a = {"id": "a-0001", "phase": "check", "check": {"history": []}}
         out = ops.perform(self.k, a, {"op": "file_issue", "title": "t", "body": "b"})
         self.assertFalse(out["ok"])
-        self.assertIn("防砖化检查期间", out["output"])
+        self.assertIn("During the self-change check", out["output"])
         self.assertEqual(self.gh.list_issues(), [])
         a["check"]["history"].append({"role": "implementer", "question": "要不要问人？", "session": ""})
         step = workflow_host.pending_resume(self.k, a)
@@ -225,11 +230,11 @@ class KernelOpsRecoverWithoutRedoing(unittest.TestCase):
         desks.Items(self.k.kernel_dir).set_approved(n, True)
         a = {"id": "a-0001", "status": "succeeded", "reason": "做完了", "item": {"number": n}}
         text = order_queue.settle_item(self.k, a, "")
-        self.assertIn("没能关掉", text)
+        self.assertIn("GitHub could not close it yet", text)
         self.assertFalse(desks.Items(self.k.kernel_dir).get(n).get("approved"))
 
 
-# ====================================================================== 记录与小修
+# ====================================================================== records and small fixes
 
 
 class RecordsAndHousekeeping(Case):
@@ -239,19 +244,21 @@ class RecordsAndHousekeeping(Case):
         self.sia("serve", expect=0)
         ended = self.home.events("attempt_ended")
         self.assertEqual([(e["attempt"], e["status"]) for e in ended], [("a-0001", "succeeded")])
-        # 干活一段、防砖化检查一段，各有一条段落记录，但只有一条结束记录。
+        # The work segment and the self-change check segment each have a segment record, but there is only one end record.
         self.assertEqual([e["phase"] for e in self.home.events("segment_ended")], ["work", "check"])
         logs = self.home.kernel / "runs" / "a-0001"
         files = sorted(p.name for p in logs.iterdir())
         calls = self.home.attempts()[0]["calls"]
         agent_logs = [f for f in files if f.endswith(("implementer.out", "reviewer.out"))]
-        self.assertEqual(len(agent_logs), len(calls))  # 每次调用一份，续接同一会话也不覆盖
-        self.assertEqual(len([f for f in files if f.endswith("-checks.out")]), 1)  # 内核跑的候选检查也留了记录
+        self.assertEqual(len(agent_logs), len(calls))  # one per call; resuming the same session does not overwrite it
+        # The candidate checks the Kernel ran left a record too.
+        self.assertEqual(len([f for f in files if f.endswith("-checks.out")]), 1)
         self.assertIn("001-orchestrator.out", files)
         self.assertIn(str(logs), self.sia("status", expect=0))
 
     def test_a_call_that_overshoots_its_budget_is_charged_in_full_and_flagged(self):
-        # 真实 Claude Code 的子智能体可以让一次调用超出 --max-budget-usd（#15 实测）；假智能体模拟这一点。
+        # A sub-agent of the real Claude Code can make one call go past --max-budget-usd (measured in #15); the fake agent
+        # copies this.
         impl = implementer_ok()
         impl["turns"][0] = {**impl["turns"][0], "cost": 6.0}
         self.home.config(implementer=impl)
@@ -261,17 +268,18 @@ class RecordsAndHousekeeping(Case):
         self.assertEqual([(e["max_budget_usd"], e["cost_usd"]) for e in over], [("5.0", "6.0")])
         a = self.home.attempts()[0]
         self.assertEqual((a["status"], a["spent_usd"]), ("limit_reached", "6.0"))
-        self.assertNotIn("$", self.sia("status", expect=0))  # 超出照实记在内部记录和事件里，报告不写美元（#38）
+        # The overrun is recorded as is in internal records and events; the report writes no dollars (#38)
+        self.assertNotIn("$", self.sia("status", expect=0))
 
     def test_approve_works_while_sia_is_running(self):
-        # SIA 运行期间也能批准（#39）：批准记录自带文件锁，不必等运行锁。
+        # Approving works while SIA runs too (#39): the approval record has its own file lock and need not wait for the run lock.
         self.home.config(implementer=implementer_ok())
         n = self.home.gh.create_issue("x", "y")
         self.home.kernel.mkdir(parents=True, exist_ok=True)
         with open(self.home.kernel / "supervisor.lock", "w") as held:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             out = self.sia("approve", str(n), expect=0)
-        self.assertIn(f"#{n} 已批准并锁定", out)
+        self.assertIn(f"#{n} approved and locked", out)
         self.assertIn("ready-for-agent", self.home.gh.get_issue(n)["labels"])
 
 
@@ -287,7 +295,7 @@ class SkillCopyCheck(unittest.TestCase):
         plugin = dataclasses.replace(held, copy=copy)
         (copy / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
         (copy / "skills" / ".DS_Store").write_bytes(b"x")
-        plugin.verify()  # 不抛异常
+        plugin.verify()  # raises nothing
         (copy / "skills" / "extra.md").write_text("x")
         with self.assertRaises(launcher.PluginCopyChanged):
             plugin.verify()
@@ -303,12 +311,12 @@ class SkillCopyCheck(unittest.TestCase):
             k = supervisor.Kernel(home)
             code, text = k.run("随便")
             self.assertEqual(code, runs.EXIT_REFUSED)
-            self.assertIn("技能副本", text)
-            self.assertIn("被改动过", text)
+            self.assertIn("skill copy", text)
+            self.assertIn("was changed", text)
             code, text = k.resume()
             self.assertEqual(code, runs.EXIT_REFUSED)
-            self.assertIn("技能副本", text)
-        self.assertFalse((home / "work").exists())  # 什么都没开始
+            self.assertIn("skill copy", text)
+        self.assertFalse((home / "work").exists())  # nothing started
 
     def test_copy_changed_mid_attempt_ends_the_call_as_an_error(self):
         class Tampered(agents.ClaudeCodeAdapter):
@@ -335,7 +343,8 @@ class InstanceUsesHomebrewTools(unittest.TestCase):
 
 
 class InstanceRunsTheKernelsPython(unittest.TestCase):
-    """实例在沙箱里敲 python3（或 python）得到的，就是内核自己的解释器，并且能正常运行。"""
+    """What an instance gets when it types python3 (or python) in the sandbox is the Kernel's own interpreter, and it runs
+    normally."""
 
     def test_python3_in_the_sandbox_is_the_kernels_interpreter(self):
         root = launcher.HOME / f".sia-pytest-{os.getpid()}"
@@ -354,7 +363,7 @@ class InstanceRunsTheKernelsPython(unittest.TestCase):
             self.assertEqual(version, sys.version.splitlines()[0])
 
 
-# ====================================================================== 真实 GitHub 通道（假 gh）
+# ====================================================================== the real GitHub channel (fake gh)
 
 
 FAKE_GH = r'''#!/usr/bin/env python3
@@ -429,15 +438,15 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.gh.edit_body(5, "新正文")
         self.gh.add_label(5, "needs-triage")
         self.gh.remove_label(5, "needs-triage")
-        self.gh.remove_label(5, "not-there")  # 没有这个标签就什么也不做
+        self.gh.remove_label(5, "not-there")  # without this label it does nothing
         self.gh.comment(5, "评论")
         self.gh.close(5, "收尾")
         calls = self.log()
         self.assertTrue(all(c["args"][-2:] == ["-R", "o/r"] for c in calls))
         cmds = [c["args"][:-2] for c in calls]
-        self.assertIn(["label", "create", "sia-spec", "--description", "SIA 用的标签（内核按需建）"], cmds)
+        self.assertIn(["label", "create", "sia-spec", "--description", "A label SIA uses (the Kernel makes it when needed)"], cmds)
         create = next(c for c in calls if c["args"][:2] == ["issue", "create"])
-        self.assertEqual(create["stdin"], "正文\n第二行")  # 正文经标准输入，不进命令行
+        self.assertEqual(create["stdin"], "正文\n第二行")  # the body goes through standard input, not the command line
         self.assertIn("--blocked-by", create["args"])
         self.assertEqual(create["args"][create["args"].index("--blocked-by") + 1], "7,8")
         edits = [c["args"][:4] for c in calls if c["args"][:2] == ["issue", "edit"]]
@@ -467,7 +476,7 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.gh.create_label("project:front")
         self.assertEqual([c["args"] for c in self.log()],
                          [["label", "list", "--json", "name", "-L", "500", "-R", "o/r"],
-                          ["label", "create", "project:front", "--description", "SIA 用的标签（内核按需建）", "-R", "o/r"]])
+                          ["label", "create", "project:front", "--description", "A label SIA uses (the Kernel makes it when needed)", "-R", "o/r"]])
 
     def test_pr_operations_become_gh_commands_on_the_one_repo(self):
         self.assertEqual(self.gh.open_pr("标题", "正文", "sia/a-0001", "sia-live"), 77)
@@ -487,8 +496,8 @@ class GhChannelWithFakeGh(unittest.TestCase):
         self.assertIn(["pr", "close", "77"], cmds)
         self.assertEqual([c["stdin"] for c in calls if c["args"][:2] in (["pr", "create"], ["pr", "edit"],
                                                                          ["pr", "comment"], ["pr", "merge"])],
-                         ["正文", "新正文", "评论", "合并说明", "原因"])  # 正文都经标准输入
-        # 推送用 git，凭据由 gh 的登录提供：配置里只有 gh 的位置，没有任何凭据。
+                         ["正文", "新正文", "评论", "合并说明", "原因"])  # every body goes through standard input
+        # Pushing uses git, and gh's login gives the credentials: the config holds only where gh is, and no credentials.
         url, auth = self.gh.git_remote()
         self.assertEqual(url, "https://github.com/o/r.git")
         self.assertEqual(auth[-1], f"credential.https://github.com.helper=!{self.gh_path} auth git-credential")
@@ -509,7 +518,7 @@ class GhChannelWithFakeGh(unittest.TestCase):
     def test_failures_are_plain_refusals(self):
         with self.assertRaises(limits.ConfigError) as cm:
             self.gh._run("issue", "edit", "5", "boom")
-        self.assertIn("GitHub 操作没有成功", str(cm.exception))
+        self.assertIn("GitHub operation did not succeed", str(cm.exception))
         self.assertIn("HTTP 422", str(cm.exception))
         for bad in ("", "no-slash", "a/b; rm -rf /", None):
             with self.assertRaises(limits.ConfigError):
@@ -538,9 +547,10 @@ class RetriedClose(unittest.TestCase):
 
 
 @unittest.skipUnless(os.environ.get("SIA_LIVE_GITHUB") == "1",
-                     "设置 SIA_LIVE_GITHUB=1 才在真实仓库里建测试 issue（测完关闭）")
+                     "set SIA_LIVE_GITHUB=1 to create a test issue in a real repo (closed after the test)")
 class GhChannelLive(unittest.TestCase):
-    """真实 GitHub：建一个标题带测试前缀的 issue，走完读、列、改正文、加减标签、评论、关闭。"""
+    """Real GitHub: create an issue whose title has a test prefix, and go through read, list, edit body, add and remove labels,
+    comment and close."""
 
     REPO = "William2333ZZ/sia"
 

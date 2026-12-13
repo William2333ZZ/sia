@@ -1,19 +1,23 @@
-"""派活闸（ADR-0021）：无人值守时只在真出问题时暂停派新活，从不打断正在做的 Run。
+"""Dispatch gates (ADR-0021): with no one watching, pause new work only on a real problem; never cut off a Run in progress.
 
-按程序（一条 Line 一家程序：Claude Code、Codex）分开，一家停了不影响另一家。两道闸：
+Kept per program (one Line, one program: Claude Code, Codex); one program paused does not touch the other. Two gates:
 
-- 连续没做成（kind "failures"）：这一家最近结束的 N 次 Run（内核配置 pause_after_failures，默认 5）
-  全都没做成（失败，含候选被拒绝）。决定方放弃的、做成但没有候选要换上的不算，也不打断计数。
+- Failed in a row (kind "failures"): the last N Runs this program ended (Kernel config pause_after_failures,
+  default 5) all failed (a refused candidate counts). Runs the decision maker abandoned, and Runs that succeeded with
+  no candidate to swap in, do not count and do not break the count.
   Nor does a Kernel Line Run whose candidate the approver or the static gate refused (#780).
-  等决定方 `sia unpause` 恢复；恢复之后从头数。
-- 套餐撞限（kind "quota"）：调用返回额度用尽 / 限速。那次 Run 按叫停处理（kernel.supervisor），
-  这一家到重置时间（不知道就十五分钟后）自动恢复，因撞限停下的 Run 由派活进程接着做。
+  The decision maker runs `sia unpause` to reopen it; the count starts over after that.
+- Plan limit hit (kind "quota"): a call reports its plan usage used up or rate limited. That Run is treated as
+  stopped (kernel.supervisor). The program reopens by itself at the reset time (fifteen minutes later if unknown),
+  and the dispatcher carries on the Runs that stopped for it.
 
-同一张单反复没做成不在这里：没做成一次内核就撤下批准、加 sia-failed，不会自动重派（order_queue.settle_item）。
-套餐读数只给人看，不参与这里的任何判断。
+One Order failing again and again is not handled here: after one failure the Kernel withdraws its approval and adds
+sia-failed, and it is not dispatched again by itself (order_queue.settle_item). Plan usage readings are only shown
+to a person; no decision here uses them.
 
-SIA 自己选活（ADR-0024）停下等人也是这里的一道闸，名字是 "picking" 而不是哪家程序：该不该停由
-kernel/picking.py 判，怎么告诉决定方、怎么恢复（`sia unpause`）和上面两道一样。它不挡任何工位。
+SIA's own picking (ADR-0024) stopping to wait for a person is a gate here too, named "picking" rather than a program.
+kernel/picking.py decides whether it stops; how the decision maker is told and how it reopens (`sia unpause`) are the
+same as for the two gates above. It holds back no slot.
 """
 
 from __future__ import annotations
@@ -32,12 +36,12 @@ PICKING = "picking"
 
 @dataclass(frozen=True)
 class Gate:
-    program: str          # 适配名（"claude-code"、"codex"，测试里是 "fake"、"fake-codex"）
+    program: str          # adapter name ("claude-code", "codex"; in tests "fake", "fake-codex")
     kind: str             # "failures" / "quota"
-    why: str              # 大白话：哪道闸、依据的数字
-    recover: str          # 大白话：怎样恢复
-    until: float | None   # 到这个时间自动恢复；None 表示等决定方
-    what: str = ""        # 暂停的是什么；空着就是"给这家程序派新活"
+    why: str              # plain words: which gate, and the numbers behind it
+    recover: str          # plain words: how it reopens
+    until: float | None   # reopens by itself at this time; None means it waits for the decision maker
+    what: str = ""        # what is paused; empty means "new work for this program"
 
 
 def _file(k):
@@ -66,13 +70,14 @@ def _update(k, key: str, change) -> None:
 
 
 def ended_before_clear(k, name: str) -> set[str]:
-    """决定方上次恢复 name 这道闸之前就结束了的 Run：恢复之后不再算数。"""
+    """Runs that ended before the decision maker last reopened gate name: they no longer count after the reopening."""
     unpaused: dict[str, int] = {}
     ended = ended_runs(k, unpaused)[0]
     if name in unpaused:
-        # 和 failure_streak 一样看记录里谁先谁后，不比时间：时间只到秒，恢复和下一次结束会落在同一秒（#779）
+        # As in failure_streak, the order in the record decides, not the time: times are to the second, and a
+        # reopening and the next end can fall in the same second (#779)
         return {e.get("attempt") for e in ended[:unpaused[name]]}
-    # 记录里没有这道闸的恢复事件（只有状态里的时间）：照旧按时间
+    # No reopening event for this gate in the record (only the time in the state): go by the time, as before
     at = _cleared(k).get(name, "")
     return {e.get("attempt") for e in ended if str(e.get("time", "")) <= at} if at else set()
 
@@ -87,7 +92,8 @@ def clear(k, programs: list[str]) -> None:
 
 
 def announce(k, closed: dict) -> tuple[list[Gate], list[str]]:
-    """和上次告诉决定方的比：（新关上的闸, 恢复了的程序）。记在状态里，派活进程重启（换内核）也不重复说。"""
+    """Compare with what the decision maker was last told: (newly closed gates, programs reopened). Kept in the
+    state, so a dispatcher restart (a Kernel switch) does not repeat it."""
     told = _load(k).get("told", {})
     new = [g for p, g in closed.items() if told.get(p) != g.kind]
     reopened = [p for p in told if p not in closed]
@@ -97,10 +103,10 @@ def announce(k, closed: dict) -> tuple[list[Gate], list[str]]:
 
 
 def ended_runs(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], set[str]]:
-    """交付记录里按先后的结束事件，和换上过版本的 Run。
+    """End events in the delivery record in order, and the Runs whose version was swapped in.
 
-    给了 unpaused 就顺手填上 {程序: 它最近一次恢复派活时，前面已经有几条结束事件}：
-    ended 里下标小于这个数的，都记在那次恢复之前。"""
+    With unpaused given, also fill in {program: how many end events came before its last reopening}: entries of
+    ended with a lower index were all recorded before that reopening."""
     ended, installed = [], set()
     f = k.kernel_dir / "records" / "events.jsonl"
     if not f.is_file():
@@ -123,7 +129,7 @@ def ended_runs(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], s
 
 
 def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, list[int]]:
-    """{程序: 连着没做成的那几次 Run 的序号}，只列最近 n 次算数的 Run 全都没做成的程序。"""
+    """{program: numbers of the Runs that failed in a row}, listing only programs whose last n counted Runs all failed."""
     attempts = k.runs.all() if attempts is None else attempts
     by_id = {a["id"]: a for a in attempts}
     unpaused: dict[str, int] = {}
@@ -132,7 +138,8 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
     for i, e in enumerate(ended):
         a = by_id.get(e.get("attempt"))
         program = ((a or {}).get("programs") or {}).get("implementer")
-        # 恢复之前还是之后，看记录里谁先谁后，不比时间：时间只到秒，恢复和下一次没做成会落在同一秒（#766）。
+        # Before or after the reopening: the order in the record decides, not the time. Times are to the second,
+        # and a reopening and the next failure can fall in the same second (#766).
         # Only the dispatch_unpaused event counts as the unpause, not gates.json's time (#775, see clear).
         if not program or i < unpaused.get(program, 0):
             continue
@@ -140,9 +147,9 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
         if status == "failed" and not e.get("refused_by"):
             runs.setdefault(program, []).append((False, a["number"]))
         elif status == "succeeded" and (a["id"] in installed or (a.get("project") or {}).get("merged")):
-            # 换上了新版本，或者外部项目的 Run 合并进了项目仓库（ADR-0025）：都算做成
+            # A new version swapped in, or an external project's Run merged into the project repository (ADR-0025): both count as success
             runs.setdefault(program, []).append((True, a["number"]))
-        # 放弃的、做成但没有候选的：不算数。
+        # Abandoned, or succeeded with no candidate: does not count.
         # Nor a failed Run whose candidate a review refused (refused_by: the Kernel Line's approver or static gate):
         # that is the review working, not the program failing (#780).
     out = {}
@@ -156,14 +163,14 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
 # ---------------------------------------------------------------- plan quota hits (state/programs.json), the check before a call
 
 def exhausted_until(k) -> dict[str, float]:
-    """套餐撞限、还没到恢复时间的程序：{适配名: 什么时候恢复}（ADR-0021 的第二道闸）。"""
+    """Programs that hit their plan limit and have not reached their reset time: {adapter name: when it reopens} (ADR-0021's second gate)."""
     now_ = time.time()
     return {name: v["until"] for name, v in _quota_marks(k).items()
             if isinstance(v, dict) and isinstance(v.get("until"), (int, float)) and v["until"] > now_}
 
 
 def paused_programs(k) -> set[str]:
-    """派活闸挡着的程序（撞限的、连续没做成的）：新 Run 不排给它们的工位。"""
+    """Programs the dispatch gates hold back (limit hit, failed in a row): new Runs are not put on their slots."""
     try:
         n = k.config.checked().pause_after_failures
     except limits.ConfigError:
@@ -199,36 +206,36 @@ def plan_gate(k, a: dict, team, role: str, cfg: limits.KernelConfig) -> tuple[ag
     name, program = adapter.name, supply.program(adapter.name).family
     until = exhausted_until(k).get(name)
     if until:
-        return agents.Unready(f"{supply.program(name).plain} 刚报过套餐额度用完（或被限速），约 "
-                              f"{plan_usage.when(until).strip()}恢复。", until=until), program
+        return agents.Unready(f"{supply.program(name).plain} just reported its plan usage used up (or rate limited). It is "
+                              f"back at about {plan_usage.when(until).strip()}.", until=until), program
     if capped := adapter.capped(k, a["id"]):
         return capped, program
     limit = k.config.live(cfg).plan_limits or plan_usage.load_limits({})
     why = plan_usage.attempt_block(a, program, limit[program]) if program in limit else ""
-    return (agents.Unready(why, fix="先调高内核配置里的 plan_limits"), program) if why else None
+    return (agents.Unready(why, fix="raise plan_limits in the Kernel config first"), program) if why else None
 
 
 # ---------------------------------------------------------------- the dispatch gates
 
 def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
-    """现在暂停派活的程序和原因。The caller passes the picking gate (kernel/picking.py's gate, or None to leave it out)."""
+    """Programs whose dispatch is paused now, and why. The caller passes the picking gate (kernel/picking.py's gate, or None to leave it out)."""
     out: dict[str, Gate] = {}
     for program, until in exhausted_until(k).items():
-        out[program] = Gate(program, "quota", f"{supply.program(program).plain} 报套餐额度用完了（或被限速）",
-                            f"约 {_when(until)} 自动恢复，因此停下的工作到时自动接着做", until)
+        out[program] = Gate(program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)",
+                            f"It reopens by itself at about {_when(until)}, and work that stopped for it carries on then", until)
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
     for program, numbers in failure_streak(k, n).items():
         out.setdefault(program, Gate(
             program, "failures",
-            f"用 {supply.program(program).plain} 的最近 {n} 次 Run（第 {'、'.join(map(str, numbers))} 次）全都没做成",
-            "看过原因后用 `sia unpause` 恢复派活", None))
+            f"the last {n} Runs with {supply.program(program).plain} (Runs {', '.join(map(str, numbers))}) all failed",
+            "Read the reasons, then run `sia unpause` to reopen dispatch", None))
     if picking_gate is not None:
         out[picking_gate.program] = picking_gate
     return out
 
 
 def blocked_slots(team, busy: set[int], capacity: int, gates: dict[str, Gate]) -> tuple[list[int], list[int]]:
-    """空着的工位里（能用的, 被闸挡住的）。"""
+    """The free slots, as (usable, held back by a gate)."""
     usable, held = [], []
     for i in range(capacity):
         if i in busy:
@@ -239,12 +246,12 @@ def blocked_slots(team, busy: set[int], capacity: int, gates: dict[str, Gate]) -
 
 
 def text(g: Gate) -> str:
-    what = g.what or f"给 {supply.program(g.program).plain} 派新活"
-    return f"SIA 暂停{what}：{g.why}。正在做的照常做完。{g.recover}。"
+    what = g.what or f"new work for {supply.program(g.program).plain}"
+    return f"SIA paused {what}: {g.why}. Work in progress finishes as usual. {g.recover}."
 
 
 def resumed_text(program: str) -> str:
-    return "SIA 恢复自己选活了。" if program == PICKING else f"{supply.program(program).plain} 恢复派活了。"
+    return "SIA picks its own work again." if program == PICKING else f"Dispatch to {supply.program(program).plain} reopened."
 
 
 def status_lines(k, cfg, picking_gate: Gate | None) -> str:
@@ -253,4 +260,4 @@ def status_lines(k, cfg, picking_gate: Gate | None) -> str:
 
 
 def _when(ts: float) -> str:
-    return plan_usage.when(ts).strip() if ts > time.time() else "现在"
+    return plan_usage.when(ts).strip() if ts > time.time() else "now"

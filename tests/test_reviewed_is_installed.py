@@ -1,7 +1,8 @@
-"""把关方看到的，就是装进去、推出去的（工作项 #598 的评审意见）。
+"""What the reviewer sees is what gets installed and pushed (the review comments on Order #598).
 
-- 装进去的那份和审查副本对不上就不收，推到项目仓库的也一样；
-- 复制实现区的途中有人改路径，复制不出区外的东西；复制不了的，这次 Run 干净地失败。
+- A copy to install that does not match the review copy is refused, and so is one pushed to a project repo;
+- someone changing paths while the work copy is copied cannot get things from outside copied; what cannot be copied fails this
+Run cleanly.
 """
 
 import os
@@ -45,19 +46,19 @@ class Reviewed(unittest.TestCase):
     def test_what_is_recorded_is_the_copy_the_reviewer_gets(self):
         real = review_copy._git
 
-        def late(cwd, *args, **kw):  # 复制完之后、记指纹之前，实现区又变了
+        def late(cwd, *args, **kw):  # after the copy and before the fingerprint is recorded, the work copy changes again
             real(cwd, *args, **kw)
             if args[0] == "commit" and args[-1] != "基线":
-                (self.ws / "impl" / "sia" / "a.py").write_text("x = 3  # 把关方没看到\n")
+                (self.ws / "impl" / "sia" / "a.py").write_text("x = 3  # the reviewer did not see this\n")
         with mock.patch.object(review_copy, "_git", late):
             data = self.reviewed()
         self.assertEqual(data["digest"], review_copy.tree_digest(self.ws / "review" / "copy"))
-        self.assertIn("没有经过审查", review_copy.done_gate(self.k, self.a))
+        self.assertIn("the change was not reviewed", review_copy.done_gate(self.k, self.a))
 
     def flow(self, between) -> list[str]:
         refused = []
         self.reviewed()
-        self.a.update(base_version=1, status="succeeded", phase="work", reason="做完了")
+        self.a.update(base_version=1, status="succeeded", phase="work", reason="done")
         real = versions.VersionStore.stage
 
         def stage(store, attempt, source):
@@ -69,7 +70,7 @@ class Reviewed(unittest.TestCase):
 
         def through(*_):
             raise Passed
-        with mock.patch.object(step, "run_segment", lambda *_: runs.Finished.succeeded("做完了")), \
+        with mock.patch.object(step, "run_segment", lambda *_: runs.Finished.succeeded("done")), \
                 mock.patch.object(landing, "close", lambda *_, **__: landing.Recorded("ok")), \
                 mock.patch.object(versions.VersionStore, "stage", stage), \
                 mock.patch.object(landing, "settle", lambda k, a, line, out: refused.append(out.why) or (1, out.why)), \
@@ -84,21 +85,22 @@ class Reviewed(unittest.TestCase):
         f = self.ws / "impl" / "sia" / "a.py"
         self.assertEqual(self.flow(lambda: None), [])
         [why] = self.flow(lambda: f.write_text("x = 9\n"))
-        self.assertIn("没有经过审查", why)
+        self.assertIn("the change was not reviewed", why)
         self.assertFalse((self.root / "kernel" / "versions" / "candidates" / "a-0001").exists())
 
     def test_making_a_file_executable_after_the_review_counts(self):
         [why] = self.flow(lambda: (self.ws / "impl" / "sia" / "a.py").chmod(0o755))
-        self.assertIn("没有经过审查", why)
+        self.assertIn("the change was not reviewed", why)
 
     def test_only_making_a_file_executable_still_needs_a_review(self):
         (self.ws / "impl" / "sia" / "a.py").write_text("x = 1\n")
         self.assertEqual(review_copy.done_gate(self.k, self.a), "")
         (self.ws / "impl" / "sia" / "a.py").chmod(0o755)
-        self.assertIn("没有交给把关方审查", review_copy.done_gate(self.k, self.a))
+        self.assertIn("it was not given to the reviewer", review_copy.done_gate(self.k, self.a))
 
     def kernel_line(self):
-        """Kernel Line 的 Run 走到冻结候选（kernel_flow._verify）：返回（冻结的候选, 被拒的原因）。"""
+        """A Kernel Line Run reaches the frozen candidate (kernel_flow._verify): return (the frozen candidate, the reason it was
+        refused)."""
         from kernel import kernel_box, kernel_flow, kernel_gate
         self.k.home = self.root
         self.a["kernel_line"] = {"base": "b"}
@@ -122,7 +124,7 @@ class Reviewed(unittest.TestCase):
         for change in (lambda: f.write_text("x = 9\n"), lambda: (f.write_text("x = 2\n"), f.chmod(0o755))):
             change()
             cand, why = self.kernel_line()
-            self.assertIn("没有经过审查", why)
+            self.assertIn("the change was not reviewed", why)
             self.assertFalse(cand.exists())
 
     def test_a_kernel_candidate_that_cannot_be_read_is_refused(self):
@@ -138,7 +140,7 @@ class Reviewed(unittest.TestCase):
         self.reviewed()
         (self.ws / "impl" / "sia" / "a.py").chmod(0)
         self.addCleanup((self.ws / "impl" / "sia" / "a.py").chmod, 0o644)
-        self.assertIn("读不了", review_copy.done_gate(self.k, self.a))
+        self.assertIn("cannot read", review_copy.done_gate(self.k, self.a))
 
     def test_a_project_tree_the_reviewer_did_not_see_is_not_pushed(self):
         a = {**self.a, "project": {"base_commit": "c"}, "reason": "", "merge_rounds": 0}
@@ -155,14 +157,14 @@ class Reviewed(unittest.TestCase):
         self.assertEqual(after([copy], "other")[0], "refused")
         self.assertEqual(after([], "other")[0], "refused")
         self.assertEqual(after([copy, {**copy, "ok": False, "data": {}}], "other")[0], "refused")
-        # 换 Kernel 之前做的审查副本没记这一项：照旧只看指纹
+        # A review copy made before a Kernel switch did not record this: only the fingerprint is checked, as before
         self.assertIsNone(after([{**copy, "data": {"digest": "d"}}], "other"))
 
 
 class Cleanly(test_stage_links.Stage):
-    """Stage 里的用例在这里也跑一遍（同一个现场）。"""
+    """The Stage cases run here too (in the same workspace)."""
 
-    @unittest.skipUnless(hasattr(os, "chflags"), "这样锁文件是 macOS 才有的")
+    @unittest.skipUnless(hasattr(os, "chflags"), "locking a file this way exists only on macOS")
     def test_a_locked_file_next_to_a_link_leaves_nothing_behind(self):
         locked = self.impl / "sia" / "locked"
         locked.write_text("x")
@@ -198,7 +200,7 @@ class Cleanly(test_stage_links.Stage):
         done = threading.Event()
         spot, link, real = (self.impl / "sia" / n for n in ("zzz", ".l", ".r"))
         real.mkdir()
-        (real / "secret").write_text("区内的")
+        (real / "secret").write_text("inside")
         os.symlink(self.root / "outside", link)
 
         def flip():
@@ -222,7 +224,7 @@ class Cleanly(test_stage_links.Stage):
             t.join()
 
     def test_an_empty_directory_is_not_installed(self):
-        # git 不记空目录，把关方看不到；装进去的也就没有它。
+        # git does not record empty directories, so the reviewer cannot see them, and what is installed does not have them either.
         (self.impl / "sia" / "empty" / "deeper").mkdir(parents=True)
         tree = self.store.stage("a-0001", self.impl)
         self.assertFalse((tree / "sia" / "empty").exists())
@@ -231,7 +233,7 @@ class Cleanly(test_stage_links.Stage):
 class RunFailsCleanly(VersionTestCase):
     def test_a_file_nobody_can_read(self):
         self.configure({**GOOD_IMPL, "run": [["/bin/sh", "-c", "echo x > sia/closed; chmod 0 sia/closed"]]})
-        r = self.home.sia("run", "加一条打招呼的命令")
+        r = self.home.sia("run", "add a greeting command")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertEqual(self.current(), 1)

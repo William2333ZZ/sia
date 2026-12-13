@@ -1,6 +1,8 @@
-"""SIA 的候选里不许有符号链接、管道之类（工作项 #598）：把关方看到的是一条链接，装进去的却会是它指向的内容。
+"""SIA's candidate must hold no symbolic links, pipes or the like (Order #598): the reviewer sees a link, but what gets
+installed would be what it points to.
 
-装进版本的树和审查副本逐项一样；有链接的，这次 Run 没做成，说明是哪几条。交审前的检查也不跟着链接走。
+The tree installed into the version matches the review copy item by item; with a link, this Run fails and says which ones. The
+checks before review do not follow links either.
 """
 
 import os
@@ -13,7 +15,7 @@ from kernel import candidate_checks, versions
 from tests.test_review_copy_ignored import _tree
 from tests.test_version_store import GOOD_IMPL, REVIEWER, VersionTestCase
 
-SECRET = "别人的内容-598"
+SECRET = "someone else's content-598"
 
 
 class Stage(unittest.TestCase):
@@ -39,9 +41,9 @@ class Stage(unittest.TestCase):
 
     def test_links_are_refused_wherever_they_point(self):
         outside = self.root / "outside"
-        for what, target in (("区外文件", outside / "secret"), ("区外目录", outside), ("悬空", "nowhere"),
-                             ("区内相对", "a.py"), ("往上出去", "../../outside/secret"), ("自己", "link"),
-                             ("系统文件", "/etc/hosts")):
+        for what, target in (("a file outside", outside / "secret"), ("a directory outside", outside), ("dangling", "nowhere"),
+                             ("relative inside", "a.py"), ("up and out", "../../outside/secret"), ("itself", "link"),
+                             ("a system file", "/etc/hosts")):
             with self.subTest(what):
                 link = self.impl / "sia" / "link"
                 os.symlink(target, link)
@@ -68,7 +70,7 @@ class Stage(unittest.TestCase):
         self.assertEqual([str(p.relative_to(tree)) for p in sorted(tree.rglob("*"))], ["sia", "sia/a.py"])
 
     def test_the_text_of_the_refusal_is_one_plain_line(self):
-        os.symlink("a.py", self.impl / "sia" / "x\n伪造的一行")
+        os.symlink("a.py", self.impl / "sia" / "x\na forged line")
         with self.assertRaises(versions.NotPlain) as e:
             self.store.stage("a-0001", self.impl)
         self.assertNotIn("\n", str(e.exception))
@@ -108,17 +110,18 @@ class Run(VersionTestCase):
         outside = self.home.path / "outside.txt"
         outside.write_text(SECRET)
         self.configure({**GOOD_IMPL, "run": [["/bin/ln", "-s", str(outside), "sia/link.txt"]]})
-        r = self.home.sia("run", "加一条打招呼的命令")
+        r = self.home.sia("run", "add a greeting command")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertIn("sia/link.txt", r.stdout)
-        self.assertIn("符号链接", r.stdout)
+        self.assertIn("symbolic links", r.stdout)
         self.assertEqual(self.current(), 1)
         self.assertIn("candidate_rejected", [e["event"] for e in self.home.events()])
         self.assertFalse((self.home.path / "kernel" / "versions" / "candidates" / "a-0001").exists())
 
     def test_the_checks_before_review_do_not_follow_links_either(self):
-        # 交审前的检查在实现区的一份副本上跑，副本是内核（不在沙箱里）拷的：跟着链接走，就把区外的文件递进了沙箱。
+        # The checks before review run on a copy of the work copy that the Kernel (outside the sandbox) made: following a link
+        # would hand files from outside into the sandbox.
         ws = self.home.path / "work" / "a-0001"
         impl = ws / "impl"
         impl.mkdir(parents=True)
@@ -129,7 +132,7 @@ class Run(VersionTestCase):
         kind, why = candidate_checks.run(None, a, impl, 60, lambda: 60.0, where="precheck")
         self.assertEqual(kind, "finished")
         self.assertIn("docs", why)
-        self.assertEqual(list(outside.iterdir()), [], "内核的只读文件不能经链接写到区外")
+        self.assertEqual(list(outside.iterdir()), [], "the Kernel's read-only files must not be written outside through a link")
         self.assertFalse((ws.parent / "a-0001-precheck" / "impl").exists())
 
 

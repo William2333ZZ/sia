@@ -184,7 +184,7 @@ class Install(Case):
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             code, said = self.service("install", Manager(print=ABSENT))
         self.assertEqual(code, 0, said)
-        self.assertIn("接手", said)
+        self.assertIn("takes over", said)
 
     def test_a_failing_manager_call_is_reported_with_the_command_to_run_by_hand(self):
         m = Manager(print=ABSENT, bootstrap=(5, "Bootstrap failed: 5: Input/output error"))
@@ -222,7 +222,7 @@ class Install(Case):
     def test_status_tells_installed_running_and_held_apart(self):
         code, said = self.service("status", Manager())
         self.assertEqual(code, 0)
-        self.assertIn("没装", said)
+        self.assertIn("not installed", said)
         self.service("install", Manager(print=ABSENT))
         self.assertIn("4242", self.service("status", Manager(print=RUNNING))[1])
         self.mark("service")

@@ -1,11 +1,12 @@
-"""#755：Kernel 的测试在实例的沙箱里跑时，三件事说在明处。
+"""#755: when the Kernel's tests run in an instance's sandbox, three things are said in the open.
 
-1. 起不了下一层沙箱：每一条失败、出错的测试都带上一句大白话（tests/nested_sandbox.py 接在 unittest 记结果的地方，
-   所以直接起沙箱的测试、经 `sia` 起的测试都算）；只在实测确认起不了时才附，过不过一个字不改（不跳过）。
-2. Kernel 存储贴的标签（.sia-kernel.json）不算没有归属的文件；别的无主文件、同名的假标签照旧报。
-3. 内核附给把关方的说明里写着：整组跑不完的测试（tests.test_picking）怎么办。
+1. A nested sandbox cannot start: every failing or erroring test carries a plain sentence (tests/nested_sandbox.py hooks where unittest records results,
+   so tests that start a sandbox directly and tests that start one through `sia` both count); it is added only when
+   measured that it cannot start, and pass or fail does not change by one character (nothing is skipped).
+2. The label the Kernel store adds (.sia-kernel.json) is not an unowned file; other unowned files and fake labels of the same name are still reported.
+3. The note the Kernel adds for the gate says what to do with a test group that cannot finish (tests.test_picking).
 
-这里不起沙箱、不起实例：探测沙箱的那个调用换成假的。
+No sandbox and no instance start here: the call that probes the sandbox is replaced with a fake.
 """
 
 import io
@@ -22,11 +23,11 @@ from tests import test_seed_project as seed
 
 
 def sample():
-    """拿来跑给一个单独的结果看的四条测试：直接起沙箱失败的样子、出错、通过、跳过。
-    写在函数里：放在模块最外层会被当成这个文件自己的测试跑。"""
+    """Four tests run for a result of their own: how starting a sandbox directly fails, an error, a pass, a skip.
+    Written inside a function: at the top of the module they would run as this file's own tests."""
     class Sample(unittest.TestCase):
         def test_fails(self):
-            self.assertEqual(71, 0)  # tests.test_kernel_flow 里直接起沙箱的那条在实例沙箱里就是这样失败的
+            self.assertEqual(71, 0)  # the one in tests.test_kernel_flow that starts a sandbox directly fails like this in an instance's sandbox
 
         def test_errors(self):
             raise ValueError("not enough values to unpack")
@@ -35,7 +36,7 @@ def sample():
             pass
 
         def test_skipped(self):
-            self.skipTest("本来就跳过")
+            self.skipTest("skipped anyway")
     return Sample
 
 
@@ -53,7 +54,7 @@ class NestedSandboxIsNamed(unittest.TestCase):
         for text in (failed, errored):
             self.assertIn(nested_sandbox.NESTED_SANDBOX_WHY, text)
             self.assertEqual(text.count(nested_sandbox.NESTED_SANDBOX_WHY), 1)
-        self.assertIn("71 != 0", failed)  # 原来的失败信息一个字不少
+        self.assertIn("71 != 0", failed)  # the original failure text, not one character missing
         self.assertIn("not enough values to unpack", errored)
         for words in ("本环境起不了下一层沙箱", "退出码 71", "不是被测的改动弄坏的", "不起沙箱的测试，失败照旧算数"):
             self.assertIn(words, nested_sandbox.NESTED_SANDBOX_WHY)
@@ -70,7 +71,7 @@ class NestedSandboxIsNamed(unittest.TestCase):
             self.assertFalse(result.wasSuccessful())
 
     def test_results_that_subclass_the_plain_one_get_it_too(self):
-        # bin/test 的 Recorder 就是 TextTestResult 的子类，它从 failures / errors 里取每条的说明
+        # bin/test's Recorder is a subclass of TextTestResult; it takes each test's text from failures / errors
         result = run_sample(starts=False, result_class=unittest.TextTestResult)
         self.assertIn(nested_sandbox.NESTED_SANDBOX_WHY, result.failures[0][1])
         self.assertIn(nested_sandbox.NESTED_SANDBOX_WHY, result.errors[0][1])
@@ -95,10 +96,10 @@ class NestedSandboxIsNamed(unittest.TestCase):
             def test_several(self):
                 for parallel in (None, 2):
                     with self.subTest(parallel=parallel):
-                        self.assertIn("这一轮完成：#1", "这一轮没做成：#1")
-                with self.subTest("出错"):
+                        self.assertIn("this round done: #1", "this round not done: #1")
+                with self.subTest("error"):
                     raise ValueError("boom")
-                with self.subTest("通过"):
+                with self.subTest("pass"):
                     pass
         for starts, noted in ((False, 1), (True, 0)):
             for result_class in (unittest.TestResult, unittest.TextTestResult):
@@ -111,7 +112,7 @@ class NestedSandboxIsNamed(unittest.TestCase):
         with mock.patch.object(nested_sandbox, "PROBED", [False]):
             nested_sandbox.note(None)
             nested_sandbox.note((None, None, None))
-            nested_sandbox.note((object, object(), None))  # 老 Python 上的异常没有 add_note
+            nested_sandbox.note((object, object(), None))  # an exception on old Python has no add_note
 
     def test_probe_runs_once_per_process_and_only_after_something_did_not_pass(self):
         calls = []
@@ -151,7 +152,7 @@ class StoreLabelHasNoOwnerToFind(unittest.TestCase):
         for meta in ({"id": "x"}, ["id", "format", "stored_at"], "id format stored_at"):
             self.write_label(meta)
             self.assertEqual(seed.unowned(self.root, [kernel_approval.KERNEL_META]), ([], [kernel_approval.KERNEL_META]))
-        self.label.write_text("不是 JSON")
+        self.label.write_text("not JSON")
         self.assertEqual(seed.unowned(self.root, [kernel_approval.KERNEL_META]), ([], [kernel_approval.KERNEL_META]))
         self.label.unlink()
         self.assertEqual(seed.unowned(self.root, [kernel_approval.KERNEL_META]), ([], [kernel_approval.KERNEL_META]))

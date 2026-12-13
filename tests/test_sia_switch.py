@@ -1,9 +1,11 @@
-"""sia switch-sia：把主目录里 SIA 可改的部分换成指定提交里的版本（任务单 #675）。
+"""sia switch-sia: replace the part of SIA that can change in the home with the version in a given commit (Order #675).
 
-源仓库是测试里新建的 git 仓库：v1 是这份代码的 sia/，v2 多一个文件，bare 没有 sia/。
-前几项在进程内跑，把“检查并换上”那一步（landing.drive）换成直接换上或直接失败的替身，
-所以不依赖沙箱、网络和登录；最后一项走真正的检查和假智能体，沙箱用不了时跳过（跳过不算通过）。
-一条命令重跑：python3 -m unittest tests.test_sia_switch -v
+The source repo is a git repo the test creates: v1 is this code's sia/, v2 has one more file, bare has no sia/.
+The first tests run in process, with the "check and swap in" step (landing.drive) replaced by a stand-in that swaps in or fails
+straight away,
+so they need no sandbox, network or login; the last one runs the real checks with fake agents, and is skipped when the sandbox
+cannot run (a skip is not a pass).
+Rerun with one command: python3 -m unittest tests.test_sia_switch -v
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ def make_repo(root: Path) -> Path:
 
 
 def installing_drive(k, a, cfg, adapter):
-    """替身：检查都算通过，直接把候选版本存成新的一版。"""
+    """Stand-in: every check passes, and the candidate is stored as a new version straight away."""
     st = version_flow.store(k)
     candidate = st.candidates / a["id"] / "tree"
     st.install(candidate, a["change_note"], "0", a["id"], a["base_version"])
@@ -54,10 +56,10 @@ def installing_drive(k, a, cfg, adapter):
 
 
 def failing_drive(k, a, cfg, adapter):
-    """替身：检查没过，什么也不换。"""
-    a.update(status="failed", phase="done", reason="防砖化检查没通过")
+    """Stand-in: the checks fail, and nothing is switched."""
+    a.update(status="failed", phase="done", reason="The self-change check failed")
     k.runs.save(a)
-    return 1, "防砖化检查没通过"
+    return 1, "The self-change check failed"
 
 
 class Case(unittest.TestCase):
@@ -120,12 +122,12 @@ class Case(unittest.TestCase):
     def test_back_without_previous_is_refused(self) -> None:
         code, text = self.run_switch("--back")
         self.assertEqual(code, 2, text)
-        self.assertIn("没有上一版", text)
+        self.assertIn("no previous version", text)
 
     def test_failed_check_leaves_the_running_version_alone(self) -> None:
         code, text = self.run_switch("v2", drive=failing_drive)
         self.assertNotEqual(code, 0)
-        self.assertIn("检查没过", text)
+        self.assertIn("the checks failed", text)
         self.assertEqual(self.current(), 1)
         self.assertEqual(self.home.events("sia_switched"), [])
 
@@ -135,19 +137,19 @@ class Case(unittest.TestCase):
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             code, text = self.run_switch("v1")
         self.assertEqual(code, 2, text)
-        self.assertIn("Run 在进行", text)
+        self.assertIn("a Run is going on now", text)
         self.assertEqual(self.current(), 2)
 
     def test_refused_when_commit_has_no_sia_dir(self) -> None:
         code, text = self.run_switch("bare")
         self.assertEqual(code, 2, text)
-        self.assertIn("没有 sia/", text)
+        self.assertIn("has no sia/ directory", text)
         self.assertEqual(len(self.home.events("sia_switch_refused")), 1)
 
     def test_real_checks_install_and_next_run_uses_it(self) -> None:
         r = self.home.sia("switch-sia", "v2", "--repo", str(self.repo))
         if "退出码 71" in r.stdout:
-            self.skipTest("这里的沙箱起不来，真实检查没有跑（不算通过）")
+            self.skipTest("the sandbox cannot start here, so the real checks did not run (not a pass)")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.current(), 2)
         self.assertEqual(self.home.sia("switch-sia", "--back").returncode, 0)

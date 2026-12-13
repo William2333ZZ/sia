@@ -1,11 +1,12 @@
-"""登录自检，以及"登录坏了就停下派新活"（受保护的内核；任务单 #22）。
+"""Login check, and "stop dispatching new work while a login is broken" (protected Kernel; locked Order #22).
 
-- 派新 Run 前先确认要用到的智能体程序都登录得上：Claude Code 在沙箱里用和实例一样的方式做一次
-  极小的调用（最便宜的模型、回答一个字）；Codex 用 `codex login status` 查 SIA 专用登录。
-  通过后 CHECK_EVERY_SECONDS 内不再查。
-- 某次调用因为登录或凭据出错（调用结果的 stop 是 agents.Login），那次 Run 按叫停收尾（可续做、不撤批准），
-  内核记下"登录坏了"，停下派新活，告诉决定方要做什么；之后每 RECHECK_SECONDS 再查一次，
-  查通了就接着派，并把因登录停下的 Run 接着做。
+- Before a new Run is dispatched, check that every agent program it needs can log in: Claude Code makes one tiny call
+  in the sandbox, logged in the same way as an instance (cheapest model, one-character answer); Codex checks SIA's
+  own login with `codex login status`. After a pass, no check for CHECK_EVERY_SECONDS.
+- When a call fails on login or credentials (the call result's stop is agents.Login), that Run ends as stopped (it can
+  resume; the approval stays). The Kernel records "login broken", stops dispatching new work and tells the decision
+  maker what to do. It then checks again every RECHECK_SECONDS; once a check passes it dispatches again and resumes
+  the Runs that stopped on login.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ def _update(k, fn) -> dict:
 
 
 def broken(k) -> dict:
-    """{程序: 说明}：记着登录坏了的程序。"""
+    """{program: note}: the programs whose login is recorded as broken."""
     return _load(k).get("broken") or {}
 
 
@@ -58,14 +59,16 @@ def mark_broken(k, program: str, a: dict, output: str) -> None:
 
 def what_to_do(k, program: str) -> str:
     if program in ("codex", "fake-codex"):
-        return ("请在终端运行一次下面这条命令重新登录 SIA 专用的 Codex：\n"
+        return ("Run this command once in a terminal to log in to SIA's own Codex again:\n"
                 f"  {agents.codex_login_command(k.login_dir('codex'))}\n")
     if program in ("opencode", "fake-opencode"):
-        return "请核对内核配置 opencode 里的网关和密钥文件（SIA 不碰密钥的内容）。\n"
+        return "Check the gateway and key file under opencode in the Kernel config (SIA never touches the key itself).\n"
     if not claude_login.has_token(k.kernel_dir):
-        return (f"请在终端运行一次 `{_sia(k)} claude-login`：用 Claude 订阅账号登录一次，"
-                "长期令牌直接存进内核，之后实例不再依赖钥匙串里会过期的登录。\n")
-    return (f"SIA 专用的 Claude 长期登录可能已失效或被撤销：请在终端重新运行一次 `{_sia(k)} claude-login`。\n")
+        return (f"Run `{_sia(k)} claude-login` once in a terminal: log in once with your Claude subscription account. "
+                "The long-lived token goes straight into the Kernel, and instances stop depending on the keychain login "
+                "that expires.\n")
+    return (f"SIA's own long-lived Claude login may have expired or been revoked: run `{_sia(k)} claude-login` once "
+            "more in a terminal.\n")
 
 
 def keychain_fix(k) -> str:
@@ -77,7 +80,7 @@ def _sia(k) -> str:
     return f"sia --home {k.home}"
 
 
-# ---------------------------------------------------------------- 自检
+# ---------------------------------------------------------------- check
 
 def check(k, program: str, root: Path | None = None) -> str:
     """One real program's live login check, as before dispatch: "" when it passes, else what is wrong. A program that
@@ -89,7 +92,7 @@ def check(k, program: str, root: Path | None = None) -> str:
 
 
 def _check_claude(k, root: Path | None = None) -> str:
-    """在沙箱里用和实例一样的登录方式做一次极小的调用。通过返回空字符串。"""
+    """One tiny call in the sandbox, logged in the same way as an instance. Returns an empty string when it passes."""
     root = root or k.home / "run" / "login-check"
     shutil.rmtree(root, ignore_errors=True)
     (root / "ws" / "impl").mkdir(parents=True)
@@ -111,7 +114,7 @@ def _check_claude(k, root: Path | None = None) -> str:
                                env=env, pass_fds=fds, cwd=str(inst.write_zone), capture_output=True, text=True,
                                timeout=CHECK_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return f"Claude Code 的登录自检 {CHECK_TIMEOUT_SECONDS} 秒没有结果（网络或代理可能不通）。"
+        return f"Claude Code's login check had no result in {CHECK_TIMEOUT_SECONDS} seconds (the network or proxy may be down)."
     finally:
         for fd in fds:
             os.close(fd)
@@ -119,22 +122,22 @@ def _check_claude(k, root: Path | None = None) -> str:
     out = agents.parse_claude_json(p.stdout, p.returncode)
     if out.ok:
         return ""
-    return f"Claude Code 登录不上（它说：{(out.output or p.stderr).strip()[:200]}）。"
+    return f"Claude Code cannot log in (it said: {(out.output or p.stderr).strip()[:200]})."
 
 
 def _check_codex(k) -> str:
     login = k.login_dir("codex")
     if not agents.codex_logged_in(login):
-        return "SIA 专用的 Codex 登录还没有做。"
+        return "SIA's own Codex login is not done yet."
     env = {"PATH": "/usr/bin:/bin", "HOME": str(login), "CODEX_HOME": str(login)}
     try:
         p = subprocess.run([str(agents.codex_binary()), "login", "status"], env=env, capture_output=True,
                            text=True, timeout=CHECK_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return f"Codex 的登录自检没有结果（{e}）。"
+        return f"Codex's login check had no result ({e})."
     if p.returncode == 0:
         return ""
-    return f"Codex 登录不上（它说：{(p.stdout + p.stderr).strip()[:200]}）。"
+    return f"Codex cannot log in (it said: {(p.stdout + p.stderr).strip()[:200]})."
 
 
 def _check(k, team) -> dict[str, str]:
@@ -142,16 +145,17 @@ def _check(k, team) -> dict[str, str]:
     for program in sorted(team.programs):
         if program in REAL:
             why = check(k, program)
-        else:  # 假程序：测试用内核配置里的 behaviors.login_check 模拟登录坏了
+        else:  # fake program: tests use behaviors.login_check in the Kernel config to fake a broken login
             adapter = team.adapters[program]
-            why = "假登录失败" if (getattr(adapter, "behaviors", {}) or {}).get("login_check") == "fail" else ""
+            why = "fake login failed" if (getattr(adapter, "behaviors", {}) or {}).get("login_check") == "fail" else ""
         if why:
             problems[program] = why
     return problems
 
 
 def gate(k, team, force: bool = False) -> tuple[bool, str, bool]:
-    """派新 Run 前问一下：能派吗？返回（能不能派，不能时的大白话，是不是刚刚从"登录坏了"恢复）。"""
+    """Ask before a new Run is dispatched: may we dispatch? Returns (may dispatch, the plain reason when not, whether
+    this just recovered from "login broken")."""
     st = _load(k)
     now = time.time()
     was_broken = bool(st.get("broken"))
@@ -179,8 +183,9 @@ def gate(k, team, force: bool = False) -> tuple[bool, str, bool]:
 
 
 def _blocked_text(k, br: dict) -> str:
-    lines = ["SIA 暂停派新的工作：智能体登录不上。正在做的照常做完；修好后自动接着派。"]
+    lines = ["SIA paused dispatching new work: an agent cannot log in. Work in progress finishes as usual; "
+             "dispatch resumes on its own once the login is fixed."]
     for program, info in sorted(br.items()):
-        lines.append(f"- {supply.program(program).plain}：{str(info.get('output', ''))[:200]}")
+        lines.append(f"- {supply.program(program).plain}: {str(info.get('output', ''))[:200]}")
         lines.append("  " + what_to_do(k, program).strip())
     return "\n".join(lines)

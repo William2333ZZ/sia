@@ -1,14 +1,15 @@
-"""仓库里每个路径归谁（受保护的内核，ADR-0014；任务单 #26）。
+"""Who owns each path in the repo (the protected Kernel, ADR-0014; locked Order #26).
 
-一个路径只有一个归属：要么是受保护的内核，要么是 SIA 可改部分。内核的路径是写在这里的一份
-固定名单，名单之外的一切都归可改部分。名单只能经内核变更申请修改。
+A path has exactly one owner: the protected Kernel or SIA's own part. The Kernel's paths are a fixed list written
+here; everything outside the list belongs to SIA's own part. The list only changes through a Kernel change request.
 
-- 版本库里的版本只存可改部分；版本文件树里的路径就是仓库里的路径。
-  所以仓库 = 内核名单里的文件（来自内核自己的这份代码）+ 运行版本的文件树，两者不重叠。
-- 内核名单里有一些文件，实例干活时要读：讲内核边界和既定方向的决策记录、它们引用的研究笔记。
-  内核在建实现区（以及防砖化检查和检查用的副本）时把它们放进去，让实例看到一份完整的项目。
-  它们仍然只有内核这一份：实例改了或删了，候选版本被拒绝；不会存进版本。
-- 内核的代码、内核自己的测试、命令行入口不放进实现区（ADR-0007：内核在工作目录之外）。
+- The version store only holds SIA's own part; the paths in a version's file tree are the paths in the repo.
+  So the repo = the files on the Kernel list (from the Kernel's own code) + the current version's file tree, with no overlap.
+- Some files on the Kernel list are for instances to read while they work: the decision records on the Kernel boundary
+and the settled direction, and the research notes they cite.
+  The Kernel puts them in when it builds a work copy (and the self-change check and the check copies), so instances see the whole project.
+  The Kernel still holds the only copy: if an instance changes or deletes them, the candidate is refused; they are never stored in a version.
+- The Kernel's code, the Kernel's own tests and the command-line entry do not go into the work copy (ADR-0007: the Kernel is outside the working folder).
 """
 
 from __future__ import annotations
@@ -19,16 +20,17 @@ import re
 import shutil
 from pathlib import Path
 
-# 内核这份代码所在的仓库根目录：内核名单里的文件以这里的为准。
+# The repo root of this Kernel code: the files on the Kernel list are taken from here.
 KERNEL_SOURCE = Path(__file__).resolve().parent.parent
 
-# 归内核的目录（这些目录下的一切）。
-# guard/：看护程序的源码（装到 Kernel 副本之外运行，ADR-0023）。.github/：GitHub 上的代码所有者与工作流。
+# Folders that belong to the Kernel (everything under them).
+# guard/: the guard's source (installed and run outside the Kernel copy, ADR-0023). .github/: code owners and workflows on GitHub.
 KERNEL_DIRS = ("kernel/", "bin/", "tests/", "guard/", ".github/")
 
-# 归内核、但实例要看得到的文件（只读：改了就拒绝替换）。
-# 这些决策记录是决定方和搭建方定下的方向与内核边界；被实例改了，内核并不会跟着变，文字就成了假话。
-# SIA 自己的决定写成新的决策记录，放在同一个 docs/adr/ 目录里，归可改部分。
+# Files that belong to the Kernel but that instances must see (read only: a change refuses the swap).
+# These decision records are the direction and Kernel boundary the decision maker and the builder settled; if an
+# instance changed them, the Kernel would not follow and the text would be false.
+# SIA's own decisions are written as new decision records in the same docs/adr/ folder, and belong to SIA's own part.
 KERNEL_VISIBLE = (
     "docs/adr/0001-standalone-system-with-heterogeneous-agents.md",
     "docs/adr/0002-first-agents-claude-code-and-dsh.md",
@@ -59,25 +61,28 @@ KERNEL_VISIBLE = (
     "docs/research/codex-measurements.md",
     "docs/research/plan-usage-measurements.md",
     "docs/research/kernel-line-design.md",
-    # 仓库首页、中文操作指南和“怎样搭自己的 Line”：讲的是 Kernel 的命令、配置和校验规则，跟着 Kernel 走。
-    "README.md", "docs/operator-guide.zh.md", "docs/build-your-own-line.md",
-    # 仓库的 git 忽略规则：实例在实现区里自己用 git 时也照它办（内核建基线和审查副本用强制添加，不受它影响）。
+    # The repo's front page, the Chinese operator guide and "how to build your own Line": they describe the Kernel's
+    # commands, config and check rules, so they go with the Kernel.
+    "README.md", "docs/linux/vm-test.sh", "docs/operator-guide.zh.md", "docs/build-your-own-line.md",
+    # The repo's git ignore rules: instances follow them when they use git in the work copy themselves (the Kernel
+    # force-adds for the baseline and review copy, so they do not affect it).
     ".gitignore",
-    # 许可证和第三方声明：整个仓库的法律文本，实例不该改。
+    # The license and third-party notices: legal text for the whole repo; instances should not change them.
     "LICENSE", "THIRD_PARTY_NOTICES.md",
 )
 
-# 决策记录的编号分两段，各管各的，不会撞车：0001–1000 归内核（名单之外的这一段编号也不许 SIA 占用），
-# SIA 自己的决策记录从 1001 起。
+# Decision record numbers come in two ranges, each with its own owner, so they never clash: 0001-1000 belong to the
+# Kernel (SIA may not take a number in this range even off the list),
+# and SIA's own decision records start at 1001.
 ADR_DIR = "docs/adr/"
 SIA_ADR_FIRST = 1001
 _ADR_NUMBER = re.compile(r"^(\d+)-")
 
-# 种子版本（第 1 版）从搭建方的仓库里取哪些路径。只在版本库为空时用一次；之后可改部分的
-# 真相是版本库。这份清单加上内核名单，覆盖仓库里所有受版本控制的文件（tests/test_seed_project 核对）。
+# Which paths the seed version (version 1) takes from the builder's repo. Used once, only when the version store is empty; after that the version store
+# is the truth for SIA's own part. This list plus the Kernel list covers every file under version control in the repo (tests/test_seed_project checks).
 SEED_PATHS = ("sia", "GLOSSARY.md", "CODING_STANDARDS.md", "docs/agents")
 
-# 不算任何人的东西：缓存、git 元数据、实例的工作笔记、假智能体的记录。
+# Nobody's things: caches, git metadata, instances' work notes, the fake agent's records.
 NOISE = ("__pycache__", "*.pyc", ".git", ".sia", "fake-calls.jsonl", ".DS_Store")
 
 
@@ -86,7 +91,7 @@ def is_noise(name: str) -> bool:
 
 
 def adr_number(rel: str) -> int | None:
-    """docs/adr/ 下一份决策记录的编号；不是决策记录返回 None。"""
+    """The number of a decision record under docs/adr/; None if it is not one."""
     rel = rel.replace("\\", "/")
     if not rel.startswith(ADR_DIR) or "/" in rel[len(ADR_DIR):]:
         return None
@@ -102,7 +107,7 @@ def is_kernel(rel: str) -> bool:
 
 
 def build_seed(dest: Path, code_dir: Path | None = None) -> None:
-    """在 dest 里拼出种子版本的文件树。code_dir：用别的目录充当 sia/（测试夹具用）。"""
+    """Build the seed version's file tree in dest. code_dir: another folder to use as sia/ (for test fixtures)."""
     ignore = shutil.ignore_patterns(*NOISE)
     for rel in SEED_PATHS:
         src = KERNEL_SOURCE / rel
@@ -120,16 +125,17 @@ def _sha(path: Path) -> str:
 
 
 def visible_of(source: Path) -> dict[str, str]:
-    """一份内核代码（source 是它的仓库根）放给实例看的只读文件：{相对路径: sha256}。
-    名单用这份内核自己的（读它的 ownership.py 不方便时用当前这份的名单）。"""
+    """The read-only files a Kernel copy (source is its repo root) shows to instances: {relative path: sha256}.
+    The list is that Kernel's own (this copy's list when reading its ownership.py is awkward)."""
     return {rel: _sha(source / rel) for rel in KERNEL_VISIBLE if (source / rel).is_file()}
 
 
 def overlay(dest: Path) -> dict[str, str]:
-    """把实例要看得到的内核文件放进 dest（一棵可改部分的文件树），让它成为完整的项目。
-    返回放进去的是哪些、什么内容（{相对路径: sha256}）：调用方记在尝试状态里（只有内核写），
-    之后判断候选碰没碰内核文件时，比的是它，而不是那时正在运行的内核——开工后换了内核（#88），
-    新旧内核之间的差异不能算到候选头上。"""
+    """Put the Kernel files instances must see into dest (a tree of SIA's own part), so it is a whole project.
+    Returns which went in with what content ({relative path: sha256}): the caller records it in the Run state (only the Kernel writes there),
+    and later, when judging whether a candidate touched Kernel files, compares against it, not against the Kernel
+    running then: after a switch since the start (#88),
+    the difference between old and new Kernels must not be blamed on the candidate."""
     placed = {}
     for rel in KERNEL_VISIBLE:
         src = KERNEL_SOURCE / rel
@@ -141,38 +147,39 @@ def overlay(dest: Path) -> dict[str, str]:
 
 
 def problems(tree: Path, baseline: dict[str, str] | None = None) -> list[str]:
-    """候选版本碰了哪些归内核的路径（大白话，一条一项）。tree 是带着内核只读文件的那棵树。
-    baseline：实现区开工时放进去的内核只读文件（overlay 的返回值）；没有记的（旧记录）按当前内核的算。"""
+    """Which Kernel paths the candidate touched (plain words, one per item). tree is the tree holding the Kernel's read-only files.
+    baseline: the Kernel's read-only files put in when the work copy started (overlay's return value); without one (old records), the current Kernel's count."""
     out = []
     if baseline is None:
         baseline = visible_of(KERNEL_SOURCE)
     for rel, sha in sorted(baseline.items()):
         got = tree / rel
         if not got.is_file():
-            out.append(f"删掉了 {rel}")
+            out.append(f"deleted {rel}")
         elif _sha(got) != sha:
-            out.append(f"改了 {rel}")
-    for rel in KERNEL_VISIBLE:  # 开工之后新内核才有的只读文件：实现区里本来没有，有了就是候选自己写的
+            out.append(f"changed {rel}")
+    for rel in KERNEL_VISIBLE:  # read-only files only a Kernel newer than the start has: the work copy had none, so one there was written by the candidate
         src, got = KERNEL_SOURCE / rel, tree / rel
         if rel not in baseline and got.is_file() and not (src.is_file() and _sha(src) == _sha(got)):
-            out.append(f"新建了 {rel}（这个文件归内核）")
+            out.append(f"created {rel} (this file belongs to the Kernel)")
     for d in KERNEL_DIRS:
         root = tree / d.rstrip("/")
         if root.exists():
-            out.append(f"新建了 {d}（这个目录归内核）")
+            out.append(f"created {d} (this folder belongs to the Kernel)")
     adr_dir = tree / ADR_DIR
     if adr_dir.is_dir():
         for p in sorted(adr_dir.iterdir()):
             rel = ADR_DIR + p.name
             n = adr_number(rel)
             if n is not None and n < SIA_ADR_FIRST and rel not in KERNEL_VISIBLE and rel not in baseline:
-                out.append(f"新建了 {rel}（编号 {n:04d} 在内核那一段；SIA 自己的决策记录从 "
-                           f"{SIA_ADR_FIRST} 起编号，例如 {ADR_DIR}{SIA_ADR_FIRST}-{p.name.split('-', 1)[-1]}）")
+                out.append(f"created {rel} (number {n:04d} is in the Kernel's range; SIA's own decision records are numbered from "
+                           f"{SIA_ADR_FIRST}, for example {ADR_DIR}{SIA_ADR_FIRST}-{p.name.split('-', 1)[-1]})")
     return out
 
 
 def strip(tree: Path, baseline: dict[str, str] | None = None) -> None:
-    """从候选版本里拿掉内核放进去的只读文件，只留可改部分（开工时放进去的，加上当前名单上的）。"""
+    """Take the read-only files the Kernel put in out of the candidate, leaving only SIA's own part (those put in at the
+    start, plus those on the current list)."""
     rels = set(KERNEL_VISIBLE) | set(baseline or {})
     for rel in rels:
         p = tree / rel

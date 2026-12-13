@@ -1,10 +1,11 @@
-"""内核配置读不进来时让人看得见，同一个原因不反复记（#802，#710 的第 2、3 件）。
+"""A Kernel config that cannot be read is made visible, and the same reason is not recorded again and again (#802, items 2 and 3 of #710).
 
-派活进程重读一份核对不过的内核配置之后：`sia status` 开头写明读不进来和原因；告警记进看护程序的 ALERT.md
-（同一条通道），并说给决定方一次；同一个原因在恢复之前只记一条 config_reload_failed、只告警一次。
+After the dispatcher rereads a Kernel config that fails the check: the head of `sia status` says it cannot be read and
+why; the alert goes into the guard's ALERT.md (the same channel) and is said to the decision maker once; until it is
+fixed, the same reason records only one config_reload_failed and alerts only once.
 
-派活进程是这里直接造的一个 Pool，一圈一圈地叫它重读；`sia status` 由另一个 Kernel 句柄来答（命令行是另一个进程）。
-不起实例、不联网、不要登录。
+The dispatcher here is a Pool built directly and told to reread round after round; `sia status` is answered by
+another Kernel handle (the command line is another process). No instance, no network, no login.
 """
 import json
 import os
@@ -14,12 +15,12 @@ from kernel import kernel_flow, kernels, parallel
 from kernel.supervisor import Kernel
 from tests.added import test_switch_before_config
 
-SAYS = "内核配置读不进来，派活停在旧配置上"
+SAYS = "The Kernel config cannot be read; dispatch stays on the old config"
 
 
 class Case(test_switch_before_config.Case):
     def break_it(self, **changed) -> str:
-        """把配置写成当前 Kernel 核对不过的样子，重读 3 圈（每圈文件都又动过一次）；返回核对时说的原因。"""
+        """Writes the config in a form the current Kernel's check fails, rereads for 3 rounds (the file changes again each round); returns the reason the check gave."""
         self.write(**changed)
         for _ in range(3):
             st = self.file.stat()
@@ -69,7 +70,7 @@ class StatusSaysSo(Case):
 class OncePerReason(Case):
     def setUp(self) -> None:
         super().setUp()
-        (self.home / "kernel" / "guard").mkdir()  # 看护程序装着：它的目录在
+        (self.home / "kernel" / "guard").mkdir()  # the guard is installed: its folder is there
 
     def count(self) -> tuple:
         return len(self.events("config_reload_failed")), len(self.alerts()), len(self.dm.said)

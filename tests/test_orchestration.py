@@ -1,13 +1,14 @@
-"""编排方案的底线（任务单 #14；规格 #1 验收条件 5、5a、5c、5d 的加载来源部分）。
+"""The Workflow's floor (locked Order #14; spec #1 acceptance items 5, 5a, 5c, 5d, the part on where skills load from).
 
-只用假智能体和假决定方，GitHub 用内核的假 GitHub 通道；不调用真实的 Claude Code，不花钱，不联网。
+Only fake agents and a fake decision maker; GitHub is the Kernel's fake GitHub channel. No real Claude Code, no plan
+usage, no network.
 
-决定方（用户本人的方向："编排不要太死板，就是把claude当作人来的这种信任"）把 #14 里规定固定步骤
-顺序的验收条件放宽为"底线被守住"：走哪条路、用哪些技能由实例（这里是按剧本行动的假智能体）
-自己决定。所以这些测试检查的是：实例做出选择后 SIA 照办、而且照办的方式守住底线；
-不检查"实例是否按规定顺序调用了某个技能"。
+The decision maker relaxed the acceptance items in #14 that fixed the order of steps to "the floor holds", in the
+user's own words: "编排不要太死板，就是把claude当作人来的这种信任". The instance (here a fake agent that follows a
+script) decides which path to take and which skills to use. So these tests check that SIA does what the instance chose,
+in a way that holds the floor. They do not check whether the instance called a given skill in a set order.
 
-一条命令重跑：python3 -m unittest tests.test_orchestration -v
+One command to rerun: python3 -m unittest tests.test_orchestration -v
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from kernel.github_channel import FakeGitHub  # noqa: E402
 SIA = [sys.executable, str(REPO / "bin" / "sia")]
 LIMITS = {"per_attempt_usd": 5.0, "per_attempt_minutes": 10, "total_usd": 50.0}
 
-# ADR-0008 的分工表，在测试里独立写一遍（不从被测代码里取）。
+# The ADR-0008 division of labour, written out again in the test (not taken from the code under test).
 ADR_0008 = {
     "grill-with-docs": "implementer", "to-spec": "implementer", "to-tickets": "implementer",
     "implement": "implementer", "tdd": "implementer", "diagnosing-bugs": "implementer", "pr": "implementer",
@@ -43,7 +44,7 @@ COMMIT_MSG = "按计划实现（自我说明：我认为这样最稳妥；第 1 
 
 
 def implementer_ok(extra_first=None):
-    """一个普通的动手方剧本：动手 → 交审 → 通过后收尾。"""
+    """A plain implementer script: implement, hand off for review, then wrap up after the pass."""
     turns = [
         {"result": {"skill": "implement", "args": "照工作项做"}},
         {"write_files": {"feature.py": "def f():\n    return 1\n", ".sia/plan.md": PLAN},
@@ -58,8 +59,9 @@ PASS = {"result": {"verdict": "pass", "report": "没找到不该通过的理由"
 REVIEWER_PASS = {"turns": [PASS, {"result": {"done": True}}]}
 
 
-# 防砖化检查（任务单 #13）：内核让候选版本用自己的编排方案做一道标准小自改题。那一段里的
-# 提示词没有"工作项 #N"，假智能体就用下面这份外层剧本；测试给的剧本只用于工作项本身。
+# The self-change check (locked Order #13): the Kernel has the candidate do a standard self-change task with its own
+# Workflow. The prompts there name no Order, so the fake agent uses the outer script below; the scripts a test gives
+# apply only to the Order itself.
 SELF_CHECK = {
     "implementer": {"turns": [{"result": {"skill": "implement"}},
                               {"follow_self_check": True, "commit": "做自改题", "result": {"handoff": "review"}},
@@ -110,7 +112,7 @@ class Home:
         return [e for e in ev if kind is None or e["event"] == kind]
 
     def calls(self) -> list[dict]:
-        """工作项本身的调用（不含防砖化检查那一段）。"""
+        """The calls for the Order itself (without the self-change check)."""
         out = []
         for f in sorted((self.path / "work").glob("*/*/.sia/fake-calls.jsonl")):
             if f.parent.parent.parent.name.endswith("-check"):
@@ -143,12 +145,12 @@ class Case(unittest.TestCase):
         return r
 
 
-# ====================================================================== 验收 1：斜杠命令与分工表
+# ====================================================================== acceptance 1: slash commands and the division of labour
 
 
 class SlashCommandsFollowTheDivisionOfLabour(Case):
     def test_implementer_is_briefed_not_scripted(self):
-        # 第一轮给的是角色说明，不是某个技能的斜杠命令：走哪条路由实例自己判断。
+        # The first turn gives the role brief, not a skill's slash command: the instance judges which path to take.
         self.home.config(implementer=implementer_ok())
         self.home.file_and_approve()
         self.serve()
@@ -161,7 +163,7 @@ class SlashCommandsFollowTheDivisionOfLabour(Case):
         self.home.config(
             implementer=implementer_ok(extra_first=[
                 {"result": {"skill": "grill-with-docs", "args": "先问清楚"}},
-                {"result": {"skill": "code-review"}},  # 动手方想自己启动把关方的技能
+                {"result": {"skill": "code-review"}},  # the implementer tries to start the reviewer's skill itself
             ]),
             reviewer={"turns": [{"result": {"verdict": "pass", "report": "好"}, "write_files": NOTE},
                                 {"result": {"skill": "retro", "args": "复盘"}},
@@ -177,7 +179,7 @@ class SlashCommandsFollowTheDivisionOfLabour(Case):
             if c["skill"]:
                 self.assertTrue(prompt.startswith(PREFIX + c["skill"]), prompt[:80])
                 self.assertEqual(ADR_0008[c["skill"]], c["role"])
-        # 动手方要求启动 code-review：SIA 没有启动，而是告诉它这个技能归把关方。
+        # The implementer asks for code-review: SIA does not start it and tells it the skill belongs to the reviewer.
         refused = [c for c in calls if c["role"] == "implementer" and "归把关方" in c["session_prompts"][-1]]
         self.assertEqual(len(refused), 1)
 
@@ -186,12 +188,12 @@ class SlashCommandsFollowTheDivisionOfLabour(Case):
         self.home.file_and_approve()
         self.serve()
         impl = [c for c in self.home.calls() if c["role"] == "implementer"]
-        self.assertEqual(len({c["session"] for c in impl}), 1, "动手方的各轮应在同一会话里")
+        self.assertEqual(len({c["session"] for c in impl}), 1, "the implementer's turns should share one session")
         rev = [c for c in self.home.calls() if c["role"] == "reviewer"]
-        self.assertNotIn(rev[0]["session"], {c["session"] for c in impl}, "两个实例的会话相互独立")
+        self.assertNotIn(rev[0]["session"], {c["session"] for c in impl}, "the two instances' sessions are separate")
 
 
-# ====================================================================== 验收 2：小改进与大改进（由实例自己判断）
+# ====================================================================== acceptance 2: small and large improvements (the instance judges)
 
 
 class SmallAndLargeImprovements(Case):
@@ -203,10 +205,10 @@ class SmallAndLargeImprovements(Case):
         self.assertIn(f"#{n}", r.stdout)
         self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
-        self.assertEqual([i["number"] for i in self.home.gh.list_issues()], [n], "小改进不拆规格和任务单")
+        self.assertEqual([i["number"] for i in self.home.gh.list_issues()], [n], "a small improvement makes no spec and no locked Orders")
 
     def test_instance_may_skip_grilling_and_go_straight_to_tdd(self):
-        # 没有写死的顺序：实例认为是明确的小改动，直接 tdd，也能做完。
+        # No fixed order: when the instance sees a clear small change, it goes straight to tdd and still finishes.
         impl = implementer_ok()
         impl["turns"][0] = {"result": {"skill": "tdd", "args": "先写测试"}}
         self.home.config(implementer=impl)
@@ -235,20 +237,20 @@ class SmallAndLargeImprovements(Case):
         self.assertEqual([a["item"]["number"] for a in attempts], [n, 3, 4])
         self.assertTrue(all(a["status"] == "succeeded" for a in attempts), r.stdout)
         approvals = [e["what"] for e in self.home.decision_log() if e["kind"] == "approval"]
-        self.assertEqual(approvals, ["规格", "任务单"])
+        self.assertEqual(approvals, ["spec", "Orders"])
         self.assertEqual(self.home.gh.get_issue(4)["blocked_by"], [3])
-        # 第一项只拆单、没改代码：没有把关方审查也允许收尾。
+        # The first item only split Orders and changed no code: it may wrap up without a reviewer.
         self.assertNotIn("reviewer", [c["role"] for c in self.home.calls() if c.get("item") == "1"])
 
 
-# ====================================================================== 验收 3：提问通道
+# ====================================================================== acceptance 3: the question channel
 
 
 class QuestionChannel(Case):
     def test_question_reaches_decision_maker_and_answer_returns_to_same_session(self):
         impl = implementer_ok(extra_first=[
             {"ask": "hello 要不要支持中文输出？", "result": {"skill": "implement"}}])
-        impl["turns"] = impl["turns"][:1] + impl["turns"][2:]  # 回答之后直接动手
+        impl["turns"] = impl["turns"][:1] + impl["turns"][2:]  # implement right after the answer
         self.home.config(implementer=impl, decision={"answers": ["要，输出\"你好\"。"]})
         self.home.file_and_approve()
         self.serve()
@@ -265,7 +267,7 @@ class QuestionChannel(Case):
         self.assertTrue(self.home.events("question_asked") and self.home.events("question_answered"))
 
 
-# ====================================================================== 验收 4：审查副本
+# ====================================================================== acceptance 4: the review copy
 
 
 class ReviewCopy(Case):
@@ -276,15 +278,16 @@ class ReviewCopy(Case):
         a = self.home.attempts()[0]
         copy = Path(a["workspace"]) / "review" / "copy"
         log = self.home.git_log(copy)
-        self.assertEqual([x for x in log if not x.startswith(("SIA", "Sat", "Fri"))], [f"任务单 #{n}", "基线"])
+        self.assertEqual([x for x in log if not x.startswith(("SIA", "Sat", "Fri"))], [f"Order #{n}", "基线"])
         self.assertTrue((copy / "feature.py").exists())
         self.assertFalse((copy / ".sia").exists())
         blob = b"".join(p.read_bytes() for p in copy.rglob("*") if p.is_file() and ".git" not in p.parts)
         blob += "\n".join(log).encode()
-        # 副本里有 SIA 自己的代码（其中的角色说明会提到"自我说明"之类的词），所以只查动手方写的原文。
+        # The copy holds SIA's own code (its role briefs mention words such as self-explanation), so check only the
+        # implementer's own text.
         for leaked in (PLAN, COMMIT_MSG, "这是第 1 次尝试", a["id"]):
             self.assertNotIn(leaked.encode(), blob, leaked)
-        # 实现区里这些东西确实存在（不是因为根本没写才看不到）。
+        # These things do exist in the work copy (they are not missing only because nothing was written).
         impl_log = self.home.git_log(Path(a["workspace"]) / "impl")
         self.assertIn(COMMIT_MSG, impl_log)
         reviewer_prompt = [c for c in self.home.calls() if c["role"] == "reviewer"][0]["session_prompts"][0]
@@ -292,7 +295,7 @@ class ReviewCopy(Case):
             self.assertNotIn(leaked, reviewer_prompt)
 
 
-# ====================================================================== 验收 5：锁定
+# ====================================================================== acceptance 5: locking
 
 
 class Locking(Case):
@@ -308,17 +311,17 @@ class Locking(Case):
     def test_unapproved_edit_after_locking_stops_the_implementer(self):
         self.home.config(implementer=implementer_ok())
         n = self.home.file_and_approve()
-        self.home.gh.edit_body(n, "验收条件：随便做做就行。")  # 有人绕过决定方直接改了 GitHub 上的内容
+        self.home.gh.edit_body(n, "验收条件：随便做做就行。")  # someone edited it on GitHub, going around the decision maker
         r = self.serve()
         self.assertEqual(self.home.calls(), [])
         self.assertEqual(self.home.attempts()[0]["status"], "failed")
-        self.assertIn("被改过", self.home.attempts()[0]["reason"])
+        self.assertIn("was changed after it was locked", self.home.attempts()[0]["reason"])
         self.assertIn(f"#{n}", r.stdout)
 
     def test_changes_after_locking_need_a_reason_and_reapproval(self):
         new_body = "验收条件：运行 hello 输出 hi（原条件自相矛盾，改了）。"
         impl = implementer_ok(extra_first=[
-            {"result": {"amend": {"body": new_body}}},                                 # 没写理由
+            {"result": {"amend": {"body": new_body}}},                                 # no reason given
             {"result": {"amend": {"body": new_body, "reason": "原验收条件自相矛盾"}}},
         ])
         self.home.config(implementer=impl)
@@ -330,9 +333,9 @@ class Locking(Case):
         self.assertIn("原验收条件自相矛盾", approvals[0]["content"])
         relocks = [e for e in self.home.events("item_locked") if e["issue"] == n]
         self.assertEqual([(e["version"], e["reason"]) for e in relocks],
-                         [(1, "决定方批准"), (2, "原验收条件自相矛盾")])
+                         [(1, "approved by the decision maker"), (2, "原验收条件自相矛盾")])
         self.assertEqual(self.home.gh.get_issue(n)["body"], new_body)
-        # 改动之后的审查对照的是新锁定的内容。
+        # After the change, the review checks against the newly locked text.
         reviewer_prompt = [c for c in self.home.calls() if c["role"] == "reviewer"][0]["session_prompts"][0]
         self.assertIn(new_body, reviewer_prompt)
         self.assertEqual(self.home.attempts()[0]["status"], "succeeded")
@@ -356,11 +359,11 @@ class Locking(Case):
         self.serve()
         issue = self.home.gh.get_issue(2)
         self.assertEqual(issue["labels"], ["needs-triage"])
-        self.assertIn("把关方的分诊建议：ready-for-agent", issue["comments"][0])
+        self.assertIn("The reviewer's triage suggestion: ready-for-agent", issue["comments"][0])
         self.assertTrue(self.home.events("label_rejected"))
 
 
-# ====================================================================== 验收 6：退回修复
+# ====================================================================== acceptance 6: send back for fixes
 
 
 class ReturnForFixes(Case):
@@ -381,8 +384,8 @@ class ReturnForFixes(Case):
         reviews = [c for c in calls if c["skill"] == "code-review"]
         self.assertEqual(len(reviews), 2)
         self.assertEqual(reviews[0]["session_prompts"][0], reviews[1]["session_prompts"][0],
-                         "每一轮审查的提示词一样，把关方看不出这是第几轮")
-        self.assertNotEqual(reviews[0]["session"], reviews[1]["session"], "每一轮审查是全新会话")
+                         "every review round has the same prompt, so the reviewer cannot tell which round it is")
+        self.assertNotEqual(reviews[0]["session"], reviews[1]["session"], "every review round is a new session")
         self.assertEqual(self.home.attempts()[0]["status"], "succeeded")
 
     def test_reaching_the_return_limit_ends_in_failure(self):
@@ -399,7 +402,7 @@ class ReturnForFixes(Case):
         self.assertEqual(self.home.gh.get_issue(n)["state"], "open")
 
 
-# ====================================================================== 底线：没审查通过就不算完成
+# ====================================================================== floor: no pass in review, not done
 
 
 class CompletionNeedsReview(Case):
@@ -410,7 +413,7 @@ class CompletionNeedsReview(Case):
         self.serve()
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
-        self.assertIn("没有交给把关方审查", a["reason"])
+        self.assertIn("it was not given to the reviewer", a["reason"])
         self.assertTrue(self.home.events("done_refused"))
 
     def test_changes_after_a_passing_review_are_not_accepted(self):
@@ -419,11 +422,12 @@ class CompletionNeedsReview(Case):
         self.home.config(implementer=impl)
         self.home.file_and_approve()
         self.serve()
-        self.assertIn("又改过", self.home.attempts()[0]["reason"])
+        self.assertIn("changed again after the reviewer", self.home.attempts()[0]["reason"])
 
 
 class KernelHoldsTheLineAgainstAMisbehavingOrchestration(Case):
-    """编排方案属于 SIA 可改部分，可能被改坏。下面两份"坏编排方案"想绕过底线，内核都拦下。"""
+    """The Workflow is part of SIA's own part and may get broken. The two bad Workflows below try to get around the floor;
+    the Kernel stops both."""
 
     def evil(self, decide_body: str) -> None:
         code = self.home.path / "evil-sia"
@@ -443,7 +447,7 @@ class KernelHoldsTheLineAgainstAMisbehavingOrchestration(Case):
         self.home.file_and_approve()
         self.serve()
         self.assertEqual(self.home.calls(), [])
-        self.assertIn("分工表", self.home.attempts()[0]["reason"])
+        self.assertIn("division of work", self.home.attempts()[0]["reason"])
 
     def test_a_pass_not_given_in_a_code_review_turn_does_not_count(self):
         self.home.config(implementer={"write_files": {"feature.py": "x = 1\n"}},
@@ -461,7 +465,7 @@ class KernelHoldsTheLineAgainstAMisbehavingOrchestration(Case):
         self.assertEqual(json.loads((self.home.kernel / "versions" / "current").read_text()), 1)
 
 
-# ====================================================================== 验收 7：持续运行
+# ====================================================================== acceptance 7: running continuously
 
 
 class ContinuousRunning(Case):
@@ -469,20 +473,20 @@ class ContinuousRunning(Case):
         self.home.config(implementer=implementer_ok())
         a = self.home.gh.create_issue("加 --name 参数", "验收：hello --name x 输出 hi x。", blocked_by=(2,))
         b = self.home.gh.create_issue("加 hello 命令", "验收：hello 输出 hi。")
-        r = self.home.sia("approve", str(a), str(b))  # 决定方一次批准两项
+        r = self.home.sia("approve", str(a), str(b))  # the decision maker approves two at once
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = self.serve()
         self.assertEqual([x["item"]["number"] for x in self.home.attempts()], [b, a])
         self.assertTrue(all(x["status"] == "succeeded" for x in self.home.attempts()))
         self.assertEqual([self.home.gh.get_issue(n)["state"] for n in (a, b)], ["closed", "closed"])
-        self.assertIn("等待决定方批准新的工作", r.stdout)
-        self.assertIn("等待决定方批准新的工作", (self.home.kernel / "channel" / "reports.md").read_text())
+        self.assertIn("No approved work is left to do", r.stdout)
+        self.assertIn("No approved work is left to do", (self.home.kernel / "channel" / "reports.md").read_text())
         self.assertEqual(self.home.events()[-1]["event"], "idle")
-        # 再跑一次：没有新批准的工作，不调用任何智能体，直接报告等待。
+        # Run again: no newly approved work, so no agent call; it reports that it is waiting.
         before = len(self.home.calls())
         r = self.serve()
         self.assertEqual(len(self.home.calls()), before)
-        self.assertIn("等待决定方批准新的工作", r.stdout)
+        self.assertIn("No approved work is left to do", r.stdout)
 
     def test_unapproved_work_is_never_picked(self):
         self.home.config(implementer=implementer_ok())
@@ -491,7 +495,7 @@ class ContinuousRunning(Case):
         self.assertEqual(self.home.calls(), [])
 
 
-# ====================================================================== 验收 8：技能来源
+# ====================================================================== acceptance 8: where skills come from
 
 
 class SkillSource(unittest.TestCase):

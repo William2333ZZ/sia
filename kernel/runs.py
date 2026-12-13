@@ -22,11 +22,13 @@ from kernel import desks, filelock
 from kernel.records import COST_BASIS
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
-# 停在半路、等决定方的状态：叫停或到上限的，等决定方选"续做"还是"放弃"；waiting 是等决定方回答
-# 问题或批准（kernel/decision.py），答完后续做。停着的时候没有进程在跑，不计时长、不花钱。
+# Stopped part-way, waiting for the decision maker: a stopped Run or one at its limit waits for "resume" or
+# "abandon"; waiting is for an answer to a question or an approval (kernel/decision.py), then it resumes. While
+# stopped, no process runs: no time is counted and nothing is spent.
 PENDING = ("stopped", "limit_reached", "waiting")
 STOPPED_REASON = "决定方叫停。所有智能体已结束，现场保留。"
-SEAT_REASON = "这次 Run 现在没有席位：内核停下等着，现场和批准都保留；有席位空出来，正在运行的 SIA 会自己接着做。"
+SEAT_REASON = ("This Run has no seat now. The Kernel stopped to wait, keeping the workspace and the approval. "
+               "When a seat frees up, the running SIA resumes it by itself.")
 
 
 @dataclass(frozen=True)
@@ -112,11 +114,11 @@ class Finished:
 
 
 class Refused(Exception):
-    """命令被拒绝；str() 是给人看的大白话说明。"""
+    """A command was refused; str() is a plain explanation for a person."""
 
 
 def ctx(a: dict) -> dict:
-    """这一段用哪份需求、历史、现场和代码：防砖化检查时是检查用的那份（kernel/version_flow.py）。"""
+    """Which request, history, workspace and code this segment uses: the check's own copy during the self-change check (kernel/version_flow.py)."""
     return a["check"] if a.get("phase") == "check" else a
 
 
@@ -188,8 +190,9 @@ def ready_to_resume(a: dict, open_items) -> bool:
 
 
 def unfinished(a: dict) -> bool:
-    """这次 Run 还没结束：除了失败、放弃、成功且换上（或没有要换上的）之外都算——包括等决定方、停在半路、
-    过了审在发布或排队换上的。一张工作项同一时刻最多一个没结束的 Run（正式运行 a-0114 的教训）。"""
+    """This Run has not ended. Everything counts except failed, abandoned, and succeeded with its version swapped in
+    (or nothing to swap in). That includes waiting for the decision maker, stopped part-way, and passed review while
+    being published or queued to swap in. One Order has at most one unended Run at a time (lesson of live a-0114)."""
     if a["status"] in ("failed", "abandoned"):
         return False
     return not (a["status"] == "succeeded" and a.get("phase", "done") == "done")
@@ -239,18 +242,18 @@ class RunStore:
         self.k.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
 
     def end_segment(self, a: dict, ending: Paused | Finished, *, more: bool = False) -> None:
-        """记下这一段的结局。每次尝试只有一条 attempt_ended：停在半路记 attempt_paused；
-        后面还有段落（more：换版本流程接着做，见 kernel/version_flow.py）记 segment_ended。"""
+        """Record how this segment ended. Each Run has one attempt_ended: a Run stopped part-way records attempt_paused;
+        one with more segments to come (more: the version flow goes on, see kernel/version_flow.py) records segment_ended."""
         from kernel import resuming
         status, reason, paused = ending.status, ending.reason, isinstance(ending, Paused)
         if paused and ending.stop_kind:
             a["stop_kind"] = ending.stop_kind
             if ending.plan_wait is not None:
                 a["plan_wait"] = dict(ending.plan_wait)
-        # 后面还有段落时，这个进程还要接着处理（换版本流程）：记着它，别的进程才认得出它还活着。
+        # With more segments to come this process goes on (the version flow): record it, so other processes see it is alive.
         owner = os.getpid() if (more and not paused) else None
         if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self.k.stopped_by_service():
-            a["stop_kind"] = "service"  # 系统结束了派活进程（服务重启、关机），不是人叫停：会自己接着做（ADR-0033）
+            a["stop_kind"] = "service"  # the system ended the dispatcher (service restart, shutdown), not a person: it resumes by itself (ADR-0033)
         elif status == "stopped" and not ending.stop_kind and resuming.person_reason(reason):
             # A person's stop is marked by kind, not only by its words, and a kind left from an earlier stop is
             # replaced: no leftover kind can make it carry on by itself (ADR-0038).
@@ -268,30 +271,31 @@ class RunStore:
         self.k.record.write_summary(self.all())
 
     def recover(self) -> None:
-        """总控进程意外退出时，它留下的"运行中"尝试按叫停处理：结束残留进程，保留现场。
+        """When a supervisor process exits by accident, its "running" Runs are treated as stopped: end the processes left, keep the workspace.
         A Run its Line says was interrupted part-way through landing is paused the Line's way (`interrupted`)."""
         for a in self.all():
             paused = self.interrupted(a)
             if paused is not None and not pid_alive(a.get("supervisor_pid")):
-                # 内核进程没了：派活进程会自己接着做（ADR-0033）
+                # The Kernel process is gone: the dispatcher resumes it by itself (ADR-0033)
                 self.end_segment(a, paused)
             elif a["status"] == "running" and not pid_alive(a.get("supervisor_pid")):
                 self.k.kill_run(a)
-                self.end_segment(a, Paused.crashed("SIA 的内核进程意外退出，内核已结束残留的智能体并按叫停处理。"))
+                self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended the agents "
+                                                   "left behind and treated it as stopped."))
 
     def pending(self, number: int | None = None, one: bool = False) -> dict:
-        """停在半路的尝试。number：指定第几次；one：不指定时只许有一次（并行时可能停着好几次）。"""
+        """The Runs stopped part-way. number: which Run; one: without a number, only one may be stopped (in parallel several can be)."""
         pending = [a for a in self.all() if a["status"] in PENDING]
         if number is not None:
             pending = [a for a in pending if a["number"] == number]
             if not pending:
-                raise Refused(f"第 {number} 次尝试没有停在半路，没有可以续做或放弃的。")
+                raise Refused(f"Run {number} is not stopped part-way. There is nothing to resume or abandon.")
         if not pending:
-            raise Refused("现在没有停在半路的尝试，没有可以续做或放弃的。")
+            raise Refused("No Run is stopped part-way now. There is nothing to resume or abandon.")
         if one and len(pending) > 1:
-            listed = "、".join(f"第 {a['number']} 次" for a in pending)
-            raise Refused(f"现在有 {len(pending)} 次尝试停在半路（{listed}）。请写明放弃哪一次，例如 "
-                          f"`sia abandon {pending[0]['number']}`。")
+            listed = ", ".join(f"Run {a['number']}" for a in pending)
+            raise Refused(f"{len(pending)} Runs are stopped part-way now ({listed}). Say which one to abandon, for example "
+                          f"`sia abandon {pending[0]['number']}`.")
         return pending[0]
 
     def create(self, request: str, item: dict | None = None) -> dict:
@@ -303,7 +307,7 @@ class RunStore:
              "reason": "", "spent_usd": "0", "cost_basis": COST_BASIS, "active_seconds": 0.0, "resumes": 0,
              "calls": [], "session_totals": {},
              "history": [], "supervisor_pid": os.getpid(), "starter_pid": os.getpid(), "agent_pgid": None, "item": item,
-             **({"item": None, "order": item} if item and "desk" in item else {}),  # 项目自己队列的单（ADR-0027）
+             **({"item": None, "order": item} if item and "desk" in item else {}),  # an Order from a project's own queue (ADR-0027)
              "workspace": str(self.k.home / "work" / attempt_id), "log_dir": str(self.k.runs_dir / attempt_id)}
         self.k.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"],
                             item=item["number"] if a["item"] else None,

@@ -23,12 +23,15 @@ from kernel import agents, launcher
 POLL_SECONDS = 0.1
 KILL_GRACE_SECONDS = 2
 PUMP_POLL_SECONDS = 0.2
-PUMP_JOIN_SECONDS = 1.5  # 进程组杀掉以后，等输出抄完最多几秒（两路合计；要远小于叫停的时限）
+# After the process group is killed, at most this many seconds to finish copying output (both streams together;
+# must be far below the stop deadline).
+PUMP_JOIN_SECONDS = 1.5
 
 
 def _pump(src, dst, quit: threading.Event) -> None:
-    """把进程的一路输出抄进记录文件，边来边写。quit 置位后不再等：有后代逃出进程组、还攥着管道时，
-    读永远到不了头，不能让抄写线程（和内核的收尾）陪它等。"""
+    """Copy one output stream of the process into the record file as it comes. Once quit is set it stops waiting: when a
+    descendant escaped the process group and still holds the pipe, the read never ends, and the copying thread (and the
+    Kernel's wrap-up) must not wait with it."""
     fd = src.fileno()
     try:
         while True:
@@ -42,7 +45,7 @@ def _pump(src, dst, quit: threading.Event) -> None:
                 return
             dst.write(chunk)
             dst.flush()
-    except (OSError, ValueError):  # 记录文件已关、或管道已关：不影响这次运行的结局
+    except (OSError, ValueError):  # the record file or the pipe is closed: no effect on how this run ends
         pass
 
 
@@ -84,7 +87,7 @@ def kill_group(pgid: int | None, sig: int) -> None:
 
 def run(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str | None,
         timeout: float, time_left, label: str = "", relay: agents.Gateway | None = None) -> tuple[str, str, int]:
-    """在沙箱里运行一个进程（_sandboxed）。With a model gateway (relay, ADR-0030) it serves the call, and a call the
+    """Run a process in the sandbox (_sandboxed). With a model gateway (relay, ADR-0030) it serves the call, and a call the
     gateway cuts (its token cap, or the upstream refusing for quota: agents.Gateway._heard) ends as quota, unless the
     Run's time ran out."""
     if relay is None:
@@ -111,11 +114,12 @@ def run(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str
 
 def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str | None,
                timeout: float, time_left, label: str) -> tuple[str, str, int]:
-    """在沙箱里运行一个进程，边等边看叫停、时长上限和超时。
-    过程记录的文件名用 label（默认是实例的角色），例如内核自己跑的检查记成 NNN-checks.out。
+    """Run a process in the sandbox, watching for a stop, the time limit and the timeout while it waits.
+    The record file is named by label (the instance's role by default); the Kernel's own checks, for example, are
+    recorded as NNN-checks.out.
 
-    返回 (结局, 标准输出, 退出码)；结局是 finished / stopped / time_limit / timeout。"""
-    log_dir = Path(a.get("log_dir") or k.runs_dir / a["id"])  # 早于过程记录的尝试没有 log_dir
+    Returns (outcome, stdout, exit code); the outcome is finished / stopped / time_limit / timeout."""
+    log_dir = Path(a.get("log_dir") or k.runs_dir / a["id"])  # Runs older than the process records have no log_dir
     log_dir.mkdir(parents=True, exist_ok=True)
     seq = len(list(log_dir.glob("*.out"))) + 1
     out_file = log_dir / f"{seq:03d}-{label or inst.role}.out"
@@ -142,9 +146,9 @@ def _watched(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin
         finally:
             for fd in fds:
                 os.close(fd)
-        # 输出经管道由内核抄进记录文件，不把记录文件本身交给沙箱里的进程：记录在内核目录里，
-        # 沙箱不许碰那里，连 fstat 都不行——node 启动时会对标准输出做 fstat，失败就直接崩
-        # （第 277 次 Run，项目检查 `npm test` 退出码 -6）。
+        # The Kernel copies output through a pipe into the record file and never hands the file itself to the sandboxed
+        # process: the record lives in the Kernel folder, which the sandbox may not touch, not even with fstat. node calls
+        # fstat on stdout at start and crashes when it fails (Run 277, project check `npm test`, exit code -6).
         quit = threading.Event()
         pumps = [threading.Thread(target=_pump, args=(src, dst, quit), daemon=True)
                  for src, dst in ((proc.stdout, out), (proc.stderr, err))]
@@ -174,18 +178,20 @@ def _watched(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin
                 _end(proc)
                 break
             time.sleep(POLL_SECONDS)
-        # 智能体自己结束了，它拉起的子进程也不许留下：不然审查之后它还能接着改实现区。
+        # The agent ended by itself; the child processes it started may not stay either, or it could keep changing
+        # the work copy after review.
         kill_group(proc.pid, signal.SIGKILL)
         k.clear(a, inst.attempt_dir)
-        # 进程组都没了，管道随即读到头；等抄完再关记录文件。两路合用一个期限：有后代另起会话
-        # 逃出进程组、还攥着管道时，不能让每次收尾都多等，更不能拖过叫停的时限。到点就关掉
-        # 内核这一头，抄写线程随即结束，逃掉的后代再写会收到 EPIPE。
+        # With the process group gone, the pipes reach their end at once; close the record file after copying ends.
+        # Both streams share one deadline: when a descendant started a new session, escaped the process group and still
+        # holds a pipe, no wrap-up may wait longer, let alone past the stop deadline. At the deadline the Kernel closes
+        # its end; the copying thread ends, and an escaped descendant that writes again gets EPIPE.
         deadline = time.monotonic() + PUMP_JOIN_SECONDS
         for t in pumps:
             t.join(max(0.0, deadline - time.monotonic()))
         quit.set()
         for t in pumps:
-            t.join()  # 置位后最多再等一个轮询间隔
+            t.join()  # once quit is set, at most one more polling interval
         for pipe in (proc.stdout, proc.stderr):
             pipe.close()
     a["agent_pgid"] = None

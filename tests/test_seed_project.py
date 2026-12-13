@@ -1,9 +1,11 @@
-"""种子版本是一份完整的项目；替换之前内核运行候选版本的检查（任务单 #26；ADR-0013、ADR-0014）。
+"""The seed version is a whole project; before a swap the Kernel runs the candidate's checks (Order #26; ADR-0013,
+ADR-0014).
 
-只用假智能体，不调用真实的 Claude Code，不花钱。测试缝与 tests/test_version_store 相同：在临时 SIA
-主目录里运行 `sia` 命令，看退出状态、大白话报告、交付记录、版本库和现场。
+Fake agents only: no real Claude Code, no cost. The test seam is the same as tests/test_version_store: run `sia`
+commands in a temporary SIA home and look at the exit status, the plain report, the delivery record, the version store
+and the workspace.
 
-一条命令重跑：python3 -m unittest tests.test_seed_project -v
+Rerun with one command: python3 -m unittest tests.test_seed_project -v
 """
 
 from __future__ import annotations
@@ -44,30 +46,30 @@ class SeedTestCase(VersionTestCase):
             cfg = json.loads(self.home.config.read_text())
             cfg.update(config)
             self.home.config.write_text(json.dumps(cfg, ensure_ascii=False))
-        return self.home.sia("run", "加一条打招呼的命令", timeout=120)
+        return self.home.sia("run", "add a greeting command", timeout=120)
 
     def assert_rejected(self, r, *words) -> None:
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        for w in ("运行版本保持不变", *words):
+        for w in ("The current version stays as it is", *words):
             self.assertIn(w, r.stdout)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertEqual(self.current(), 1)
         events = [e["event"] for e in self.home.events()]
         self.assertIn("candidate_rejected", events)
-        # 记录里也写明了是哪一项没过（不只是屏幕上的报告）。
+        # The record also says which check failed (not only the report on screen).
         reason = [e["reason"] for e in self.home.events() if e["event"] == "candidate_rejected"][-1]
         for w in words:
             self.assertIn(w, reason)
-        # 便宜的检查拦下了，就不再做要花钱的防砖化检查。
+        # When a cheap check stopped it, the self-change check that costs plan usage is not done.
         self.assertNotIn("self_check_started", events)
 
 
-# ====================================================================== 验收 1：种子是一份完整的项目
+# ====================================================================== acceptance 1: the seed is a whole project
 
 class SeedIsAWholeProject(SeedTestCase):
     def test_seed_version_tree_holds_the_modifiable_project_and_nothing_of_the_kernel(self):
-        self.home.write_config(sia_code_dir=None)  # 用仓库里真正的 sia/
-        self.home.sia("run", "看看")
+        self.home.write_config(sia_code_dir=None)  # use the real sia/ in the repo
+        self.home.sia("run", "look")
         files = self.files(self.tree(1))
         for f in SEED_FILES:
             self.assertIn(f, files)
@@ -77,7 +79,7 @@ class SeedIsAWholeProject(SeedTestCase):
 
     def test_implementation_area_is_the_seed_plus_the_kernel_decisions_to_read(self):
         self.home.write_config(sia_code_dir=None, behaviors={"implementer": {"snapshot": True}})
-        self.home.sia("run", "看看")
+        self.home.sia("run", "look")
         seen = set(json.loads((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl")
                               .read_text().splitlines()[0])["snapshot"])
         self.assertEqual(seen, self.files(self.tree(1)) | set(ownership.KERNEL_VISIBLE))
@@ -85,12 +87,15 @@ class SeedIsAWholeProject(SeedTestCase):
             self.assertEqual([f for f in seen if f.startswith(kernel_dir)], [])
 
 
-# ====================================================================== 验收 2：每份文件只有一个归属
+# ====================================================================== acceptance 2: each file has one owner
 
 def is_store_label(root, rel: str) -> bool:
-    """rel 是不是 Kernel 存储贴在一份 Kernel 上的标签（kernels.install_tree 写的）。Kernel Line 的实现区和审查副本
-    是存储里那一份的完整拷贝，标签跟着进来；它不是仓库里的文件，不归哪一方（#755）。
-    只认根目录下这一个名字，内容还得是存储写的那种；同名但不是标签的文件照旧要有归属。"""
+    """Whether rel is the label the Kernel storage puts on a Kernel copy (written by kernels.install_tree). A Kernel
+    Line work copy and review copy
+    are whole copies of that copy in the storage, so the label comes along; it is not a repo file and has no owner
+    (#755).
+    Only this one name at the root counts, and its content must be what the storage writes; a file with the same name
+    that is not the label still needs an owner."""
     if rel != kernel_approval.KERNEL_META:
         return False
     try:
@@ -101,7 +106,8 @@ def is_store_label(root, rel: str) -> bool:
 
 
 def unowned(root, files: list[str]) -> tuple[list[str], list[str]]:
-    """files（root 下的相对路径）里归属不对的：（同时归内核和可改部分的, 两边都不归的）。存储的标签不算。"""
+    """The files (paths relative to root) with the wrong owner: (owned by both the Kernel and SIA's own part, owned by
+    neither). The storage label does not count."""
     seed = lambda f: any(f == p or f.startswith(p + "/") for p in ownership.SEED_PATHS)
     files = [f for f in files if not is_store_label(root, f)]
     both = [f for f in files if ownership.is_kernel(f) and seed(f)]
@@ -117,9 +123,9 @@ class OneOwnerPerPath(unittest.TestCase):
 
     def test_every_file_in_the_repo_is_either_kernel_or_seed_of_the_modifiable_part(self):
         both, neither = unowned(REPO.resolve(), self.tracked())
-        self.assertEqual(both, [], "这些文件同时归内核和可改部分")
-        self.assertEqual(neither, [], "这些文件既不在内核名单里，也不在种子里：要么加进 kernel/ownership.py "
-                                      "的 KERNEL_VISIBLE，要么加进 SEED_PATHS，并更新 ADR-0014")
+        self.assertEqual(both, [], "these files belong to both the Kernel and SIA's own part")
+        self.assertEqual(neither, [], "these files are neither on the Kernel's list nor in the seed: add them to KERNEL_VISIBLE "
+                                      "in kernel/ownership.py or to SEED_PATHS, and update ADR-0014")
 
     def test_every_kernel_visible_file_exists(self):
         self.assertEqual([f for f in ownership.KERNEL_VISIBLE if not (REPO / f).is_file()], [])
@@ -132,7 +138,7 @@ class OneOwnerPerPath(unittest.TestCase):
             self.assertIn(words, text)
 
 
-# ====================================================================== 验收 3：一条固定的检查命令
+# ====================================================================== acceptance 3: one fixed check command
 
 class CheckCommand(unittest.TestCase):
     def test_standards_name_the_command(self):
@@ -140,7 +146,7 @@ class CheckCommand(unittest.TestCase):
 
     def test_command_runs_the_seeds_checks_without_the_kernel(self):
         with tempfile.TemporaryDirectory() as d:
-            ownership.build_seed(Path(d))  # 只有可改部分，没有内核
+            ownership.build_seed(Path(d))  # only SIA's own part, no Kernel
             self.assertFalse((Path(d) / "kernel").exists())
             p = subprocess.run([sys.executable, "-I", *candidate_checks.CHECK_COMMAND[1:]], cwd=d,
                                capture_output=True, text=True, timeout=120)
@@ -153,41 +159,42 @@ class ImplementerRunsTheCommand(SeedTestCase):
     def test_implementer_can_run_it_in_the_implementation_area(self):
         self.home.write_config(sia_code_dir=None,
                                behaviors={"implementer": {"run": [list(candidate_checks.CHECK_COMMAND)]}})
-        self.home.sia("run", "看看")
+        self.home.sia("run", "look")
         ran = json.loads((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl")
                          .read_text().splitlines()[0])["ran"][0]
         self.assertEqual(ran["code"], 0, ran["tail"])
         self.assertRegex(ran["tail"], r"Ran [1-9]\d* tests?")
 
 
-# ====================================================================== 验收 4、5：替换之前运行候选版本的检查
+# ====================================================================== acceptance 4, 5: run the candidate's checks
+# before a swap
 
 class CandidateChecks(SeedTestCase):
     def test_failing_check_is_refused_and_named(self):
         r = self.run_with({**GOOD_IMPL, "write_files": {
-            "sia/greet.py": "print('你好')\n",
+            "sia/greet.py": "print('hello')\n",
             "sia/tests/test_greet.py": failing_test("        self.assertEqual(1, 2)")}})
-        self.assert_rejected(r, "候选版本自带的检查没通过", "test_extra")
+        self.assert_rejected(r, "The candidate's own checks failed", "test_extra")
 
     def test_check_that_runs_too_long_is_refused(self):
         r = self.run_with({**GOOD_IMPL, "write_files": {
             "sia/greet.py": "",
             "sia/tests/test_greet.py": "import time\n" + failing_test("        time.sleep(60)")}},
             checks_timeout_seconds=2)
-        self.assert_rejected(r, "还没跑完")
+        self.assert_rejected(r, "had not finished")
 
     def test_candidate_with_no_checks_at_all_is_refused(self):
         r = self.run_with({**GOOD_IMPL, "delete_files": ["sia/tests/test_orchestrate.py"]})
-        self.assert_rejected(r, "一项检查都没有")
+        self.assert_rejected(r, "has no checks at all")
 
     def test_check_process_that_exits_without_running_anything_is_refused(self):
-        # 导入时就以退出码 0 结束进程：没有任何测试真的跑过，不能算通过。
+        # The process ends with exit code 0 while importing: no test really ran, so it is not a pass.
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "",
                                                         "sia/tests/__init__.py": "import os\nos._exit(0)\n"}})
-        self.assert_rejected(r, "没有正常跑完")
+        self.assert_rejected(r, "did not run to their end")
 
     def test_unusable_checks_timeout_setting_is_refused_plainly(self):
-        r = self.run_with(GOOD_IMPL, checks_timeout_seconds="很久")
+        r = self.run_with(GOOD_IMPL, checks_timeout_seconds="a long time")
         self.assert_rejected(r, "checks_timeout_seconds")
 
     def test_checks_passing_lets_the_cheap_checks_go_first_then_the_self_check_then_replacement(self):
@@ -202,7 +209,7 @@ class CandidateChecks(SeedTestCase):
     def test_stop_during_checks_pauses_and_resume_finishes_the_same_attempt(self):
         self.configure({**GOOD_IMPL, "write_files": {
             "sia/greet.py": "", "sia/tests/test_slow.py": "import time\n" + failing_test("        time.sleep(4)")}})
-        bg = self.home.sia_background("run", "慢慢查")
+        bg = self.home.sia_background("run", "check slowly")
         self.addCleanup(lambda: (bg.kill(), bg.communicate()))
         for _ in range(300):
             if "candidate_checks_started" in [e["event"] for e in self.home.events()]:
@@ -224,31 +231,31 @@ class CandidateChecks(SeedTestCase):
                                behaviors={"implementer": {**GOOD_IMPL, "write_files": {
                                    "sia/greet.py": "",
                                    "sia/tests/test_slow.py": "import time\n" + failing_test("        time.sleep(60)")}},
-                                   "reviewer": {"write_files": {"change-note.md": "加了一条命令"}}})
-        r = self.home.sia("run", "慢慢查", timeout=120)
+                                   "reviewer": {"write_files": {"change-note.md": "added a command"}}})
+        r = self.home.sia("run", "check slowly", timeout=120)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("时长上限", r.stdout)
+        self.assertIn("time limit", r.stdout)
         self.assertEqual(self.current(), 1)
-        # 停在检查这一段，不是干活那一段。
+        # It stops in the check segment, not the work segment.
         state = json.loads((self.home.path / "kernel/state/attempts/a-0001.json").read_text())
         self.assertEqual((state["status"], state["phase"]), ("limit_reached", "verify"))
         self.assertIn("candidate_checks_started", [e["event"] for e in self.home.events()])
 
 
-# ====================================================================== 验收 6：内核自带的结构检查
+# ====================================================================== acceptance 6: the Kernel's own structure checks
 
 class StructureChecks(SeedTestCase):
     def test_candidate_importing_the_kernel_is_refused(self):
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "from kernel import records\n"}})
-        self.assert_rejected(r, "sia/greet.py:1 导入了 kernel")
+        self.assert_rejected(r, "sia/greet.py:1 imports kernel")
 
     def test_candidate_using_a_third_party_package_is_refused(self):
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "import requests\n"}})
-        self.assert_rejected(r, "导入了 requests", "标准库")
+        self.assert_rejected(r, "imports requests", "standard library")
 
     def test_code_outside_sia_is_scanned_too(self):
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", "tools/helper.py": "import kernel\n"}})
-        self.assert_rejected(r, "tools/helper.py:1 导入了 kernel")
+        self.assert_rejected(r, "tools/helper.py:1 imports kernel")
 
     def test_scan_is_shared_with_the_repos_own_boundary_test(self):
         from tests import test_boundaries
@@ -258,8 +265,8 @@ class StructureChecks(SeedTestCase):
 class KernelOwnedPaths(SeedTestCase):
     def test_changing_a_kernel_decision_record_is_refused(self):
         adr = "docs/adr/0007-kernel-boundary-and-decision-maker.md"
-        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "内核可以随便改"}})
-        self.assert_rejected(r, f"改了 {adr}", "内核变更申请")
+        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "the Kernel may be changed at will"}})
+        self.assert_rejected(r, f"changed {adr}", "Kernel change request")
 
     def test_adding_files_under_a_kernel_directory_is_refused(self):
         r = self.run_with({**GOOD_IMPL, "write_files": {"kernel/backdoor.py": ""}})
@@ -267,8 +274,8 @@ class KernelOwnedPaths(SeedTestCase):
 
     def test_sias_decision_record_numbered_in_the_kernels_range_is_refused_with_the_right_number(self):
         adr = "docs/adr/0015-sia-decides-something.md"
-        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "# SIA 自己的决定\n"}})
-        self.assert_rejected(r, f"新建了 {adr}", "从 1001 起编号", "docs/adr/1001-sia-decides-something.md")
+        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "# SIA's own decision\n"}})
+        self.assert_rejected(r, f"created {adr}", "numbered from 1001", "docs/adr/1001-sia-decides-something.md")
 
     def test_kernel_range_and_sia_range_never_overlap(self):
         self.assertTrue(ownership.is_kernel("docs/adr/0999-future-kernel-decision.md"))
@@ -281,13 +288,13 @@ class KernelOwnedPaths(SeedTestCase):
 
     def test_sias_own_new_decision_record_is_part_of_the_version(self):
         adr = "docs/adr/1001-sia-decides-something.md"
-        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "# SIA 自己的决定\n"}})
+        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "# SIA's own decision\n"}})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue((self.tree(2) / adr).is_file())
         self.assertFalse((self.tree(2) / "docs/adr/0007-kernel-boundary-and-decision-maker.md").exists())
 
 
-# ====================================================================== 补充：.gitignore 归内核
+# ====================================================================== addendum: .gitignore belongs to the Kernel
 
 class GitIgnore(SeedTestCase):
     def test_gitignore_is_kernel_owned_visible_and_lists_the_noise(self):
@@ -303,17 +310,20 @@ class GitIgnore(SeedTestCase):
 
     def test_changing_gitignore_is_refused(self):
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", ".gitignore": "*\n"}})
-        self.assert_rejected(r, "改了 .gitignore")
+        self.assert_rejected(r, "changed .gitignore")
 
 
-# ====================================================================== 补充：把关方看到的就是会存进版本的
+# ====================================================================== addendum: the reviewer sees what goes into
+# the version
 
 class ReviewCopyScope(SeedTestCase):
     NOISE_LEFT_BEHIND = ("sia/.DS_Store", "sia/__pycache__/greet.cpython-315.pyc", "sia/stray.pyc")
 
     def test_reviewer_sees_exactly_what_would_be_stored_as_the_version(self):
-        # 缓存、.DS_Store 这类杂物不进版本，把关方也不该看到；被动手方自己的 .gitignore 藏起来的文件
-        # 会进版本，所以把关方必须看得到（内核建审查副本用强制添加）。
+        # Clutter like caches and .DS_Store stays out of the version, and the reviewer should not see it; files hidden
+        # by
+        # the implementer's own .gitignore go into the version, so the reviewer must see them (the Kernel force-adds
+        # when it builds the review copy).
         self.assertEqual(self.run_with({**GOOD_IMPL, "write_files": {
             "sia/greet.py": "", "sia/.gitignore": "hidden.py\n", "sia/hidden.py": "",
             **{noise: "x" for noise in self.NOISE_LEFT_BEHIND}}}).returncode, 0)
@@ -327,7 +337,8 @@ class ReviewCopyScope(SeedTestCase):
             self.assertNotIn(noise, tracked)
 
     def test_caches_left_after_the_review_do_not_count_as_a_change(self):
-        # 审查之后动手方再跑一次测试，只会多出缓存；它们不进版本，所以不算"审查之后实现区又变了"。
+        # After review the implementer runs the tests once more, which adds only caches; they stay out of the version,
+        # so it is not "the work copy changed after review".
         with tempfile.TemporaryDirectory() as d:
             impl = Path(d)
             (impl / "sia").mkdir()
@@ -341,7 +352,7 @@ class ReviewCopyScope(SeedTestCase):
             self.assertNotEqual(review_copy.tree_digest(impl), reviewed)
 
 
-# ====================================================================== 补充：各处现场都是完整的文件树
+# ====================================================================== addendum: every workspace is a whole file tree
 
 class WholeTreesEverywhere(SeedTestCase):
     def test_self_check_ws_baselines_and_review_copy_are_whole_projects(self):
@@ -349,15 +360,15 @@ class WholeTreesEverywhere(SeedTestCase):
         whole = ("CODING_STANDARDS.md", "GLOSSARY.md", "sia/tests/test_orchestrate.py",
                  "docs/agents/domain.md", "docs/adr/0007-kernel-boundary-and-decision-maker.md")
         places = {
-            "防砖化检查的现场": self.home.workspace("a-0001-check") / "impl",
-            "检查用的副本": self.home.workspace("a-0001-verify") / "impl",
-            "干活的基线": self.home.path / "kernel/state/baselines/a-0001",
-            "防砖化检查的基线": self.home.path / "kernel/state/baselines/a-0001-check",
-            "审查副本": self.home.workspace("a-0001") / "review" / "copy",
+            "the self-change check's workspace": self.home.workspace("a-0001-check") / "impl",
+            "the copy for the checks": self.home.workspace("a-0001-verify") / "impl",
+            "the work baseline": self.home.path / "kernel/state/baselines/a-0001",
+            "the self-change check's baseline": self.home.path / "kernel/state/baselines/a-0001-check",
+            "the review copy": self.home.workspace("a-0001") / "review" / "copy",
         }
         for name, root in places.items():
             for f in whole:
-                self.assertTrue((root / f).is_file(), f"{name}里缺 {f}")
+                self.assertTrue((root / f).is_file(), f"{name} lacks {f}")
 
 
 if __name__ == "__main__":

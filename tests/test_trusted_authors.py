@@ -183,7 +183,7 @@ class Flood(unittest.TestCase):
         self.assertIn(picking.COMMENTS_INCOMPLETE, owner)  # followups.md: StrangerCommentsInPicking
 
     def test_a_listing_that_may_be_cut_off_is_an_error_not_a_shorter_list(self):
-        with self.assertRaisesRegex(limits.ConfigError, "读不全"):
+        with self.assertRaisesRegex(limits.ConfigError, "more than the Kernel reads at once"):
             GhGitHub("own/r", gh=str(self.gh_path), allow=("mallory",)).list_issues()  # 1000 issues: the limit
         with mock.patch.object(github_channel, "LIST_LIMIT", 1001):
             self.assertEqual(len(GhGitHub("own/r", gh=str(self.gh_path), allow=("mallory",)).list_issues()), 1001)
@@ -208,7 +208,7 @@ class ApprovalsNeedEvidence(ParallelCase):
         real = FakeGitHub(self.home.kernel / "state" / "fake-github.json", "own/r")
 
         def down(*_):
-            raise limits.ConfigError("GitHub 没有在 60 秒内回应")
+            raise limits.ConfigError("GitHub did not answer within 60 seconds")
         for name, gh in (("cut off", SimpleNamespace(list_issues=lambda: [], get_issue=real.get_issue)),
                          ("cut off, then no answer", SimpleNamespace(list_issues=lambda: [], get_issue=down)),
                          ("listing failed", SimpleNamespace(list_issues=down, get_issue=real.get_issue))):
@@ -220,7 +220,7 @@ class ApprovalsNeedEvidence(ParallelCase):
 
         self.home.gh.close(n, "")
         self.assertEqual(self.take(real), (None, False))
-        self.assertEqual([e["why"] for e in self.home.events("approval_cleared")], ["issue 已关闭"])
+        self.assertEqual([e["why"] for e in self.home.events("approval_cleared")], ["the issue is closed"])
 
 
 class KeychainNextToAPublicRepo(ParallelCase):
@@ -233,7 +233,7 @@ class KeychainNextToAPublicRepo(ParallelCase):
         base = json.loads(f.read_text())
         cases = (  # keychain, store, github.public, refused with
             (True, {"private": True}, False, ""),
-            (True, {"private": False}, False, "SIA 的仓库是公开的"),
+            (True, {"private": False}, False, "SIA's repository is public"),
             (True, {"private": True}, True, "github.public"),
             (True, {"private": False, "fail": {"visibility": -1}}, True, "github.public"),
             (True, {"private": False, "fail": {"visibility": -1}}, False, ""),
@@ -340,7 +340,7 @@ class StrangersOnTheQueue(OrderMixin, test_picking.Case):
 
         r = self.home.sia("approve", str(stranger))
         self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn("不是信得过的账号开的", r.stdout + r.stderr)
+        self.assertIn("was not opened by a trusted account", r.stdout + r.stderr)
         self.assertEqual(approved(), [1])
 
 

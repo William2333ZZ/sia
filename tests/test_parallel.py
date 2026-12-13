@@ -1,10 +1,10 @@
-"""一个 SIA 里同时进行多次尝试、排队换版本（任务单 #25；ADR-0016）。
+"""Several Runs at once in one SIA, queued to swap versions (locked Order #25; ADR-0016).
 
-只用假智能体和假 GitHub，不调用真实的 Claude Code，不花钱。测试缝与 tests/test_orchestration 相同：
-在临时 SIA 主目录里运行 `sia` 命令（`sia serve` 由仓库里真实的种子编排方案推进），
-看退出状态、报告、交付记录、版本库和假 GitHub。
+Fake agents and fake GitHub only: no real Claude Code, no cost. The same test seam as tests/test_orchestration: run
+`sia` commands in a temporary SIA home (`sia serve` driven by the repository's real seed Workflow), and look at the
+exit status, the report, the delivery record, the version store and the fake GitHub.
 
-一条命令重跑：python3 -m unittest tests.test_parallel -v
+Rerun with one command: python3 -m unittest tests.test_parallel -v
 """
 
 from __future__ import annotations
@@ -26,28 +26,28 @@ from pathlib import Path
 from kernel import limits, query, versions
 from tests.test_orchestration import LIMITS, REPO, SELF_CHECK, SIA, Home as OrchHome
 
-# 每个工作项一个动手方剧本：动手（可以慢一点，好让几次尝试在时间上重叠）→ 交审 → 收尾。
+# One implementer script per Order: implement (it may be slowed, so Runs overlap in time) -> hand to review -> wrap up.
 
 
 def impl_writes(files: dict, sleep: float = 0, ask: str | None = None) -> dict:
-    first = {"result": {"skill": "implement", "args": "照工作项做"}, "sleep": sleep}
+    first = {"result": {"skill": "implement", "args": "do the Order"}, "sleep": sleep}
     if ask:
         first["ask"] = ask
     return {"turns": [first,
-                      {"write_files": files, "commit": "实现", "result": {"handoff": "review"}, "sleep": sleep},
-                      {"result": {"done": "做完了"}}]}
+                      {"write_files": files, "commit": "implement", "result": {"handoff": "review"}, "sleep": sleep},
+                      {"result": {"done": "done"}}]}
 
 
 def reviewer_note(n: int, sleep: float = 0) -> dict:
-    note = {"change-note.md": f"改了什么：完成工作项 #{n}。为什么：决定方要求。证据：测试通过。"}
-    return {"turns": [{"result": {"verdict": "pass", "report": "好"}, "write_files": note, "sleep": sleep},
+    note = {"change-note.md": f"What changed: finished Order #{n}. Why: the decision maker asked. Evidence: tests pass."}
+    return {"turns": [{"result": {"verdict": "pass", "report": "good"}, "write_files": note, "sleep": sleep},
                       {"result": {"done": True}}]}
 
 
 class Home(OrchHome):
     def setup(self, implementers: dict, reviewers: dict | None = None, parallel: int | None = 3,
               limits_: dict | None = None, decision: dict | None = None, code_dir: Path | None = None) -> None:
-        """implementers / reviewers：{工作项编号: 剧本}。"""
+        """implementers / reviewers: {Order number: script}."""
         reviewers = reviewers or {n: reviewer_note(n) for n in implementers}
         cfg = {"limits": limits_ or LIMITS, "sia_code_dir": str(code_dir or REPO / "sia"),
                "agent": {"adapter": "fake", "behaviors": {
@@ -78,7 +78,7 @@ class Home(OrchHome):
             if check():
                 return
             time.sleep(0.2)
-        raise AssertionError("等了 60 秒也没等到")
+        raise AssertionError("waited 60 seconds in vain")
 
 
 def t(e: dict) -> datetime:
@@ -91,7 +91,7 @@ class Case(unittest.TestCase):
         self.addCleanup(self.home.cleanup)
 
     def approve(self, count: int) -> list[int]:
-        return [self.home.file_and_approve(title=f"工作项 {i}", body=f"验收条件：第 {i} 项。") for i in range(count)]
+        return [self.home.file_and_approve(title=f"Order {i}", body=f"Acceptance: item {i}.") for i in range(count)]
 
     def serve(self, expect: int = 0) -> subprocess.CompletedProcess:
         r = self.home.sia("serve", "--until-idle", timeout=300)
@@ -100,21 +100,21 @@ class Case(unittest.TestCase):
         return r
 
 
-# ====================================================================== 四项互不相干的工作同时做（4 个工位）
+# ====================================================================== four unrelated Orders at once (4 slots)
 
 class IndependentItems(Case):
     def test_four_items_overlap_in_time_and_all_land_in_the_running_version(self):
         self.home.setup({n: impl_writes({f"sia/feature{n}.py": f"N = {n}\n"}, sleep=1.5) for n in (1, 2, 3, 4)},
-                       parallel=4)  # 正式运行的 SIA 配成 4 个工位
+                       parallel=4)  # the live SIA is set to 4 slots
         self.approve(4)
         r = self.serve()
-        self.assertIn("这一轮完成：#1、#2、#3、#4", r.stdout)
+        self.assertIn("Done this round: #1, #2, #3, #4", r.stdout)
 
         ids = [a["id"] for a in self.home.attempts()]
         self.assertEqual(len(ids), 4)
         starts = [t(e) for e in self.home.events("attempt_started")]
         ends = [t(e) for e in self.home.events("attempt_ended")]
-        self.assertLess(max(starts), min(ends), "四次尝试在时间上没有重叠")
+        self.assertLess(max(starts), min(ends), "the four Runs did not overlap in time")
 
         files = self.home.running_files()
         for n in (1, 2, 3, 4):
@@ -122,10 +122,11 @@ class IndependentItems(Case):
         self.assertEqual(self.home.store().numbers(), [1, 2, 3, 4, 5])
         for e in self.home.events("version_installed"):
             a = next(x for x in self.home.attempts() if x["id"] == e["attempt"])
-            self.assertIn(f"完成工作项 #{a['item']['number']}", e["change_note"])
-            self.assertIn(f"完成工作项 #{a['item']['number']}", self.home.store().meta(e["version"])["change_note"])
-        # 后换上的几次是先合到当时的运行版本上、再检查的（#39 补充：排队走"合并 → 检查 → 换上"），
-        # 所以每次尝试只做一遍防砖化检查，不会被先换上的一次次插队。
+            self.assertIn(f"finished Order #{a['item']['number']}", e["change_note"])
+            self.assertIn(f"finished Order #{a['item']['number']}", self.home.store().meta(e["version"])["change_note"])
+        # The later ones were merged onto the current version of the time, then checked (#39 follow-up: queued for
+        # "merge -> check -> swap in"), so each Run does the self-change check once and is not cut in on again and
+        # again by the ones swapped in first.
         rebased = {e["attempt"] for e in self.home.events("candidate_rebased")}
         self.assertTrue(rebased)
         for attempt in ids:
@@ -138,17 +139,17 @@ class IndependentItems(Case):
         self.approve(2)
         proc = self.home.background("serve", "--until-idle")
         self.addCleanup(proc.kill)
-        self.home.wait_for(lambda: "同时在进行 2 次尝试" in self.home.sia("status").stdout)
+        self.home.wait_for(lambda: "2 Runs are in progress at once" in self.home.sia("status").stdout)
         text = self.home.sia("status").stdout
-        self.assertIn("第 1 次（干活）", text)
-        self.assertIn("- 进行到：干活", text)
+        self.assertIn("Run 1 (working)", text)
+        self.assertIn("- Reached: working", text)
         proc.wait(timeout=300)
         events = self.home.events()
         self.assertTrue(all(e["attempt"] for e in events
                             if e["event"].startswith(("call_", "attempt_", "candidate_", "version_"))))
 
 
-# ====================================================================== 两项改同一处
+# ====================================================================== two Orders change the same place
 
 class SamePlace(Case):
     def test_both_changes_or_the_later_one_fails_with_a_reason_never_a_silent_loss(self):
@@ -159,10 +160,10 @@ class SamePlace(Case):
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
         self.assertEqual(by_item[1]["status"], "succeeded")
         self.assertEqual(by_item[2]["status"], "failed")
-        self.assertIn("盖掉别的尝试已经换上的改动", by_item[2]["reason"])
+        self.assertIn("would overwrite changes other Runs swapped in", by_item[2]["reason"])
         self.assertIn("sia/shared.py", by_item[2]["reason"])
         self.assertEqual(self.home.running_files()["sia/shared.py"], "WHO = 'one'\n")
-        # 合不上的先交回了动手方（新现场、内核的说明），不是直接放弃。
+        # One that does not merge goes back to the implementer first (a new workspace, the Kernel's note), not abandoned outright.
         conflict = self.home.events("merge_conflict")
         self.assertEqual([e["attempt"] for e in conflict], [by_item[2]["id"]])
         self.assertTrue((self.home.path / "work" / f"{by_item[2]['id']}-merge1" / "impl").is_dir())
@@ -176,10 +177,10 @@ class SamePlace(Case):
         two = base.replace("LINE_10 = 10", "LINE_10 = 'two'")
         self.home.setup({1: impl_writes({"sia/table.py": base}, sleep=0.3)}, parallel=1)
         self.approve(1)
-        self.serve()  # 先让运行版本里有这个文件
+        self.serve()  # first put this file in the current version
         self.home.setup({2: impl_writes({"sia/table.py": one}, sleep=0.5),
                          3: impl_writes({"sia/table.py": two}, sleep=2)}, parallel=2)
-        self.home.file_and_approve(title="二"), self.home.file_and_approve(title="三")
+        self.home.file_and_approve(title="two"), self.home.file_and_approve(title="three")
         self.serve()
         self.assertTrue(all(a["status"] == "succeeded" for a in self.home.attempts()))
         merged = self.home.running_files()["sia/table.py"]
@@ -189,11 +190,12 @@ class SamePlace(Case):
 
 
 class MovedOthersLines(Case):
-    """别的尝试换上的行在候选里不见了（多半是有意挪走或改写）：交回动手方、由把关方逐条确认（#39 补充）。"""
+    """Lines another Run swapped in are gone from the candidate (most likely moved or rewritten on purpose): back to the implementer, and the reviewer confirms each one (#39 follow-up)."""
 
     def setup_moving(self, reviewer_confirms: bool) -> None:
         moved = {"sia/shared.py": "A = 2\n", "sia/moved.py": "B = 1\n"}
-        # 第 2 项要在第 1 项换上之后才交：两项的时间差留足（机器挤时 2 秒不够，全量里出现过）。
+        # Order 2 must hand over only after Order 1 is swapped in: leave a wide gap between them (2 seconds was not
+        # enough on a busy machine; it happened in a full run).
         two = impl_writes({"sia/shared.py": "A = 2\n"}, sleep=8)
         two["when_prompt"] = {"合并冲突": impl_writes(moved), "别人的改动不见了": impl_writes(moved)}
         review = reviewer_note(2)
@@ -219,7 +221,7 @@ class MovedOthersLines(Case):
         self.assertEqual(handed[0]["paths"], ["sia/shared.py"])
         self.assertTrue(self.home.events("overwrite_confirmed"))
         self.assertTrue(self.home.events("overwrite_accepted"))
-        # 交回的说明里列出了不见了的行，动手方和把关方都看得到。
+        # The note sent back lists the lines that are gone; both the implementer and the reviewer see it.
         for role in ("implementer", "reviewer"):
             calls = [c for c in self.home.calls() if c["role"] == role
                      and "别人的改动不见了" in json.dumps(c, ensure_ascii=False)]
@@ -231,12 +233,12 @@ class MovedOthersLines(Case):
         self.serve()
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
         self.assertEqual((by_item[1]["status"], by_item[2]["status"]), ("succeeded", "failed"))
-        self.assertIn("把关方也没有确认", by_item[2]["reason"])
+        self.assertIn("the reviewer did not confirm", by_item[2]["reason"])
         self.assertEqual(self.home.running_files()["sia/shared.py"], "A = 1\nB = 1\n")
         self.assertFalse(self.home.events("overwrite_accepted"))
 
 
-# ====================================================================== 合并后检查不过
+# ====================================================================== the check fails after the merge
 
 class MergedChecksFail(Case):
     def test_merged_tree_that_fails_its_checks_is_not_installed(self):
@@ -250,15 +252,16 @@ class MergedChecksFail(Case):
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
         self.assertEqual(by_item[1]["status"], "succeeded")
         self.assertEqual(by_item[2]["status"], "failed")
-        self.assertIn("运行版本保持不变", by_item[2]["reason"])
+        self.assertIn("The current version stays as it is", by_item[2]["reason"])
         installed = [e for e in self.home.events("version_installed")]
         self.assertEqual([e["attempt"] for e in installed], [by_item[1]["id"]])
         self.assertNotIn("sia/tests/test_flag_absent.py", self.home.running_files())
         rejected = [e for e in self.home.events("candidate_rejected") if e["attempt"] == by_item[2]["id"]]
         self.assertTrue(rejected)
         self.assertIn("test_flag_absent", rejected[-1]["reason"])
-        # 合得上但合并后检查没过：先交回动手方（#39 补充）。动手方在新运行版本上交回来的还是没过，
-        # 那就是它自己的改动不过检查（不再是合并造成的），按失败收尾。
+        # It merges, but the check after the merge fails: back to the implementer first (#39 follow-up). If what the
+        # implementer hands back on the new current version still fails, the failure is its own change (no longer the
+        # merge), and the Run ends as failed.
         handed = [e for e in self.home.events("merged_checks_failed") if e["attempt"] == by_item[2]["id"]]
         self.assertEqual(len(handed), 1)
 
@@ -267,7 +270,7 @@ class MergedChecksFail(Case):
                        "    def test_flag_absent(self):\n"
                        "        self.assertIsNone(importlib.util.find_spec('sia.flag'))\n")
         test_present = test_absent.replace("assertIsNone", "assertIsNotNone")
-        two = impl_writes({"sia/tests/test_flag_absent.py": test_absent}, sleep=8)  # 同上：等第 1 项换上
+        two = impl_writes({"sia/tests/test_flag_absent.py": test_absent}, sleep=8)  # as above: wait for Order 1 to be swapped in
         two["when_prompt"] = {"合并后的检查没过": impl_writes({"sia/tests/test_flag_absent.py": test_present})}
         self.home.setup({1: impl_writes({"sia/flag.py": "VALUE = 1\n"}, sleep=0.3), 2: two}, parallel=2)
         self.approve(2)
@@ -281,52 +284,52 @@ class MergedChecksFail(Case):
         handed = [c for c in self.home.calls() if c["role"] == "implementer"
                   and "合并后的检查没过" in json.dumps(c, ensure_ascii=False)]
         self.assertTrue(handed)
-        self.assertIn("test_flag_absent", json.dumps(handed[0], ensure_ascii=False))  # 带上了没过的检查原文
-        # GitHub 上（#28）：交回重做更新的是同一个 PR，两个 PR 都换上了、都合并了。
+        self.assertIn("test_flag_absent", json.dumps(handed[0], ensure_ascii=False))  # carries the failing check's text
+        # On GitHub (#28): sending it back to redo updates the same PR; both PRs are swapped in and merged.
         prs = json.loads((self.home.kernel / "state" / "fake-github.json").read_text())["prs"].values()
         mine = [p for p in prs if p["head"] == f"sia/{by_item[2]['id']}"]
         self.assertEqual(len(mine), 1)
         self.assertEqual(sorted(p["state"] for p in prs), ["merged", "merged"])
         comments = "\n".join(mine[0]["comments"])
-        for words in ("把关方的结论：通过", "交回动手方重做（第 1 次）", "候选版本更新了", "防砖化检查：通过"):
+        for words in ("The reviewer's verdict: pass", "Handed back to the implementer for rework (hand-back 1)", "The candidate was updated", "Self-change check: passed"):
             self.assertIn(words, comments)
         self.assertIn(f"#{by_item[2]['item']['number']}", mine[0]["body"])
 
 
-# ====================================================================== 底线 5：等决定方时别的照常做
+# ====================================================================== bottom line 5: others go on while one waits for the decision maker
 
 class WaitingDoesNotBlockOthers(Case):
     def test_answer_while_others_run_resumes_the_attempt_that_asked(self):
-        self.home.setup({1: impl_writes({"sia/asked.py": "A = 1\n"}, ask="要不要加注释？"),
+        self.home.setup({1: impl_writes({"sia/asked.py": "A = 1\n"}, ask="Add comments?"),
                          2: impl_writes({"sia/slow.py": "B = 1\n"}, sleep=4)},
                         parallel=2, decision={"kind": "cli"})
         self.approve(2)
         proc = self.home.background("serve", "--until-idle")
         self.addCleanup(proc.kill)
-        self.home.wait_for(lambda: "第 1 项" in self.home.sia("inbox").stdout)
+        self.home.wait_for(lambda: "[Item 1]" in self.home.sia("inbox").stdout)
         inbox = self.home.sia("inbox").stdout
         asker = next(a for a in self.home.attempts() if a["item"]["number"] == 1)
-        self.assertIn(f"尝试 {asker['id']}", inbox)
+        self.assertIn(f"Run {asker['id']}", inbox)
         other = next(a for a in self.home.attempts() if a["item"]["number"] == 2)
-        self.assertEqual(other["status"], "running")  # 一次在等，另一次照常在做
-        r = self.home.sia("answer", "1", "不用")
+        self.assertEqual(other["status"], "running")  # one waits, the other goes on
+        r = self.home.sia("answer", "1", "No need")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out, err = proc.communicate(timeout=300)
         self.assertEqual(proc.returncode, 0, out + err)
         attempts = {a["item"]["number"]: a for a in self.home.attempts()}
-        self.assertEqual(len(attempts), 2)  # 恢复的是原来那一次，不是新开一次
+        self.assertEqual(len(attempts), 2)  # the original Run resumed, not a new one
         self.assertEqual(attempts[1]["status"], "succeeded")
         self.assertEqual(attempts[1]["resumes"], 1)
         self.assertEqual(attempts[2]["resumes"], 0)
         self.assertEqual({e["attempt"] for e in self.home.events("attempt_resumed")}, {attempts[1]["id"]})
         answered = [c for c in self.home.calls() if c.get("answering")]
-        self.assertTrue(answered and "不用" in answered[0]["session_prompts"][-1])
+        self.assertTrue(answered and "No need" in answered[0]["session_prompts"][-1])
         files = self.home.running_files()
         self.assertIn("sia/asked.py", files)
         self.assertIn("sia/slow.py", files)
 
 
-# ====================================================================== 底线 6：叫停一次停下全部
+# ====================================================================== bottom line 6: one stop stops everything
 
 class StopAll(Case):
     def test_one_stop_stops_every_attempt_and_resume_carries_all_of_them_on(self):
@@ -343,11 +346,11 @@ class StopAll(Case):
         out, err = proc.communicate(timeout=60)
         self.assertLess(time.monotonic() - started, 30)
         self.assertEqual(proc.returncode, 3, out + err)
-        self.assertIn("已叫停", out)
+        self.assertIn("Stopped:", out)
         self.assertEqual([a["status"] for a in self.home.attempts()], ["stopped"] * 3)
         self.assertFalse((self.home.kernel / "state" / "stop").exists())
 
-        self.home.setup({n: impl_writes({f"sia/s{n}.py": "X = 1\n"}) for n in (1, 2, 3)})  # 这回不慢了
+        self.home.setup({n: impl_writes({f"sia/s{n}.py": "X = 1\n"}) for n in (1, 2, 3)})  # not slow this time
         r = self.home.sia("resume", timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 3)
@@ -370,7 +373,7 @@ class StopAll(Case):
         self.assertEqual([a["status"] for a in self.home.attempts()], ["stopped", "abandoned"])
 
 
-# ====================================================================== 底线 8：并行数由配置决定，默认 1
+# ====================================================================== bottom line 8: the config decides the parallel count, default 1
 
 class ParallelCount(Case):
     def test_without_the_setting_items_are_done_one_after_another(self):
@@ -379,7 +382,7 @@ class ParallelCount(Case):
         self.serve()
         started, ended = self.home.events("attempt_started"), self.home.events("attempt_ended")
         self.assertLessEqual(t(ended[0]), t(started[1]))
-        self.assertEqual(self.home.events("worker_started"), [])  # 没走并行的派活
+        self.assertEqual(self.home.events("worker_started"), [])  # did not go through parallel dispatch
         self.assertEqual(limits.load(self.home.kernel / "config.json").parallel_attempts, 1)
 
     def test_a_wrong_parallel_count_is_refused_plainly(self):
@@ -392,7 +395,7 @@ class ParallelCount(Case):
                 self.assertNotIn("Traceback", r.stdout + r.stderr)
 
 
-# ====================================================================== 底线 9、10：正式启动时的种子与旧内核的主目录
+# ====================================================================== bottom lines 9, 10: the seed at a live start, and a home from an old Kernel
 
 def extract_tag(dest: Path, *paths: str) -> Path:
     data = subprocess.run(["git", "-C", str(REPO), "archive", "seed-launch-1", *paths], capture_output=True,
@@ -432,7 +435,7 @@ class LaunchedSeedAndOldHomes(Case):
         self.assertIn("## Run 1 (a-0001)", r.stdout)
         self.home.setup({n: impl_writes({f"sia/new{n}.py": "NEW = 1\n"}, sleep=1) for n in (2, 3)},
                         parallel=2, code_dir=self.old / "sia")
-        self.home.file_and_approve(title="二"), self.home.file_and_approve(title="三")
+        self.home.file_and_approve(title="two"), self.home.file_and_approve(title="three")
         self.serve()
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 3)
         self.assertEqual([v.version for v in query.versions(self.home.path)], [1, 2, 3, 4])

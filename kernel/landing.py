@@ -176,9 +176,10 @@ def close(k, a: dict, end: step.Ending, *, more: bool) -> Recorded:
 
 def _next_steps(status: str) -> str:
     if status == "waiting":
-        return ("接下来你可以：用 `sia inbox` 看等你回答的事，用 `sia answer`、`sia accept` 或 `sia reject` "
-                "逐项回答；都答完后用 `sia resume` 让它接着做（同一会话、同一次尝试）。也可以用 `sia abandon` 放弃。")
+        return ("Next: run `sia inbox` to see what waits for your answer, and answer each item with `sia answer`, "
+                "`sia accept` or `sia reject`. When all are answered, run `sia resume` to let it go on (same session, "
+                "same Run). Or run `sia abandon` to abandon it.")
     if status in runs.PENDING:
-        return ("接下来你可以：用 `sia resume` 接着做（仍算同一次尝试，用量合并计算；如果是上限挡住的，"
-                "要先调高上限），或用 `sia abandon` 放弃（现场保留）。")
+        return ("Next: run `sia resume` to go on (it is still the same Run, and its usage adds up; if limits stopped it, "
+                "raise the limits first), or run `sia abandon` to abandon it (the workspace is kept).")
     return ""

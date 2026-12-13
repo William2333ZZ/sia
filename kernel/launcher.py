@@ -1,17 +1,19 @@
-"""内核侧启动器：用 macOS sandbox-exec（Linux 上 bwrap）以写死的规则启动一个实例。
+"""The Kernel's launcher: starts an instance with fixed rules under macOS sandbox-exec (bwrap on Linux).
 
-本文件属于受保护的内核（ADR-0006、ADR-0007）。读写放行清单只在这里定义；SIA 可改部分和智能体实例都改不到它
-（由下面的沙箱规则落实）。智能体程序的一次启动是数据（Launch）：命令行和模型由 kernel/agents.py 的适配给出，
-它另要的放行和凭据只能从这里的 GRANTS、SECRETS 里按名字挑，规则由这里写（ADR-0017 2026-12-13 的补记）。
+This file belongs to the protected Kernel (ADR-0006, ADR-0007). The read and write allowlists are defined only here;
+neither SIA's own part nor an agent instance can change them (the sandbox rules below enforce that). One launch of an
+agent program is data (Launch): the adapter in kernel/agents.py gives its command line and model; any extra grants and
+credentials it needs it picks by name from GRANTS and SECRETS here, and this file writes the rules (ADR-0017, note of 2026-12-13).
 
-一个实例能碰到的位置：
-- 本次尝试目录（attempt_dir）：可读。其中 impl/ 是实现区，review/ 是把关区；
-  动手方只能写 impl/，把关方只能写 review/。
-- 实例状态目录（state_dir）：由内核新建，放实例的假主目录（其中 .claude 就是这个实例独立的
-  Claude 配置目录）和临时目录，可读写。新启动时整个清掉重建；恢复会话时只保留
-  这次启动说要留的会话记录（Launch.keep），其余照样清掉重建。
-- 放行清单 READ_ALLOWLIST 里的路径：只读。
-主目录、其他用户目录、外接卷、系统临时目录一律不可读；以上之外的位置一律不可写。
+What an instance can touch:
+- The Run folder (attempt_dir): readable. Its impl/ is the work copy, review/ is the reviewer's area;
+  the implementer can write only impl/, the reviewer only review/.
+- The instance state folder (state_dir): made by the Kernel; it holds the instance's fake home (whose .claude is this
+  instance's own Claude config folder) and temp folder, readable and writable. A new start wipes and rebuilds it all;
+  resuming a session keeps only the session record this launch asks to keep (Launch.keep) and rebuilds the rest.
+- The paths in the allowlist READ_ALLOWLIST: read-only.
+The home folder, other users' folders, external volumes and the system temp folders are never readable; nothing
+outside the places above is writable.
 """
 
 from __future__ import annotations
@@ -39,30 +41,34 @@ SYSTEM = sys.platform
 HOME = Path(os.path.realpath(Path.home()))
 KERNEL_CODE_DIR = Path(os.path.realpath(Path(__file__).parent))
 
-# ---------------------------------------------------------------- 启动参数（写死）
+# ---------------------------------------------------------------- launch settings (fixed)
 
 ROLES = ("implementer", "reviewer")
 
-# 编排方案（SIA 可改部分）也作为一个沙箱进程运行：它只决定"下一步让谁做什么"，
-# 能读本次尝试目录，只能写自己的状态目录，碰不到内核存储（任务单 #12）。
+# The Workflow (SIA's own part) also runs as a sandboxed process: it only decides "who does what next",
+# can read the Run folder, can write only its own state folder, and cannot reach the Kernel's storage (Order #12).
 ORCHESTRATOR = "orchestrator"
 
-# 分诊 Agent（ADR-0022）：替决定方给出决定的智能体实例。和这次 Run 的动手方、把关方不同席：独立会话，
-# 尝试目录是内核另建的一个只放材料的目录（不是实现区，也不是审查副本），只能写其中的 review/。
+# The triage agent (ADR-0022): an agent instance that decides for the decision maker. It sits apart from this Run's
+# implementer and reviewer: its own session; its Run folder is a separate folder of materials the Kernel makes (not
+# the work copy, not the review copy); it can write only its review/.
 TRIAGE = "triage"
 
-# 看护 Agent（ADR-0026）：内核定时叫起来替决定方做例行事的实例。不属于任何一次 Run：尝试目录是内核另建的、
-# 只放材料的目录（materials/ 只读），只能写其中的 review/。它只提议，动作由内核核对后执行（kernel/keeper.py）。
+# The keeper (ADR-0026): an instance the Kernel wakes on a timer to do routine work for the decision maker. It belongs to
+# no Run: its Run folder is a separate folder of materials the Kernel makes (materials/ read-only); it can write only
+# its review/. It only proposes; the Kernel checks each action and then does it (kernel/keeper.py).
 KEEPER = "keeper"
 
-# 实例只能用这些内置工具；不加载任何 MCP 服务器；只读"user"层设置（即每次新建的
-# 假主目录里的设置，内容由内核写），忽略工作目录里的 project/local 设置，
-# 所以实例在自己的区域里放设置文件改不了下次启动的参数。
-# Skill 与 Agent 供 mattpocock-skills 的工作流使用（技能本身、以及 code-review 等技能派出的
-# 子智能体）；子智能体与主实例在同一进程里，受同一个沙箱约束。
+# Instances may use only these built-in tools; no MCP server is loaded; only the "user" settings layer is read (the
+# settings in the fake home made new each time, written by the Kernel); project/local settings in the working folder
+# are ignored, so an instance cannot change the next launch's settings by putting a settings file in its own area.
+# Skill and Agent serve the mattpocock-skills workflows (the skills themselves, and the sub-agents that skills such as
+# code-review start); a sub-agent runs in the same process as the main instance, under the same sandbox.
 ALLOWED_TOOLS = "Bash Read Edit Write Glob Grep Skill Agent"
-# 看护 Agent（ADR-0026）只读材料、写一个 JSON：不给 Bash（跑不了命令，也就用不了 gh、curl）、不给子智能体和技能。
-# 这是 Claude Code 自己按工具名单拦的，不是沙箱规则：沙箱那一层（能连出去的地址、读得到的文件）和别的实例一样。
+# The keeper (ADR-0026) only reads materials and writes one JSON: no Bash (it cannot run commands, so no gh or curl),
+# no sub-agents, no skills.
+# Claude Code blocks these by its tool list, not the sandbox: the sandbox layer (reachable addresses, readable files)
+# is the same as for other instances.
 # The triage Agent and the core reviewer (which runs as TRIAGE) only read the material they are handed and write an
 # answer: no Bash, no sub-agents, no skills (a skill can grant tools), so neither can run the material's code. In the
 # live home's 81 triage calls before this, Bash only ever printed the four material files (Read does that).
@@ -72,40 +78,42 @@ TOOLS_BY_ROLE = {KEEPER: "Read Write Glob Grep", TRIAGE: "Read Write Edit Glob G
 # they sit in, cannot be written, moved or replaced (fixed_settings). No live instance ever wrote one (8,248 homes).
 SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
 
-# 实例加载的插件（用户本人要求两个实例都装 mattpocock-skills）。内核自己持有一份固定版本的副本
-# （kernel/vendor/mattpocock-skills，取自插件 1.3.2 的 .claude-plugin/、skills/ 与 MIT 许可证
-# LICENSE；node_modules 等只供插件作者开发用的文件不在内），以 --plugin-dir 按会话加载。
-# 用户升级或改动自己装的插件，不影响 SIA；副本只能经内核变更改动（实例写不了内核代码）。
-# 每次启动 Claude Code 前，内核按 PLUGINS 里登记的 sha256 校验每一份副本，有任何改动（改、增、删文件，
-# 出现符号链接）就拒绝启动。换版本时：替换副本，用 plugin_digest() 算出新值写进 PLUGINS，同步 ADR-0006。
+# The plugins instances load (the user asked for mattpocock-skills in both instances). The Kernel holds a copy of a
+# fixed version (kernel/vendor/mattpocock-skills, taken from plugin 1.3.2: .claude-plugin/, skills/ and the MIT
+# LICENSE; node_modules and other files only the plugin's authors use are left out), loaded per session with --plugin-dir.
+# The user upgrading or changing their own installed plugin does not affect SIA; only a Kernel change can change the copy.
+# Before each Claude Code start the Kernel checks every copy against the sha256 in PLUGINS and refuses to start on any
+# change (a file changed, added or removed, or a symlink). To change versions: replace the copy, put the new
+# plugin_digest() value in PLUGINS, update ADR-0006.
 
-# 副本里出现也不算改动的文件：访达打开目录时会自动生成 .DS_Store，它不是技能内容，Claude Code 也不读。
+# Files that may appear in the copy without counting as a change: Finder makes .DS_Store when it opens a folder; it is
+# not skill content and Claude Code does not read it.
 PLUGIN_COPY_IGNORED = (".DS_Store",)
 
 
 class PluginCopyChanged(ConfigError):
-    """内核持有的插件副本与登记的校验值不一致；str() 是给人看的大白话说明。"""
+    """The plugin copy the Kernel holds does not match its registered digest; str() is a plain explanation for people."""
 
 
 def plugin_digest(root: Path) -> str:
-    """插件副本的内容指纹：按相对路径排序，对每个文件的路径和内容做 sha256。
+    """The plugin copy's content fingerprint: sorted by relative path, sha256 over each file's path and content.
 
-    副本里只应有普通文件和目录；遇到符号链接（可能指向副本之外）或其他特殊文件直接报错。
-    PLUGIN_COPY_IGNORED 里的文件不计入。"""
+    The copy should hold only regular files and folders; a symlink (it may point outside the copy) or any other
+    special file raises at once. Files in PLUGIN_COPY_IGNORED do not count."""
     if root.is_symlink():
-        raise PluginCopyChanged(f"插件副本目录本身是符号链接：{root}")
+        raise PluginCopyChanged(f"The plugin copy folder itself is a symlink: {root}")
     h = hashlib.sha256()
     for p in sorted(root.rglob("*"), key=lambda q: q.relative_to(root).as_posix()):
         rel = p.relative_to(root).as_posix()
         if p.is_symlink():
-            raise PluginCopyChanged(f"插件副本里出现了符号链接：{rel}")
+            raise PluginCopyChanged(f"The plugin copy has a symlink: {rel}")
         if p.is_dir():
-            h.update(rel.encode() + b"/\0")  # 目录也计入，新增空目录同样算改动
+            h.update(rel.encode() + b"/\0")  # folders count too: a new empty folder is a change as well
             continue
         if p.name in PLUGIN_COPY_IGNORED and p.is_file():
             continue
         if not p.is_file():
-            raise PluginCopyChanged(f"插件副本里出现了非普通文件：{rel}")
+            raise PluginCopyChanged(f"The plugin copy has something that is not a regular file: {rel}")
         h.update(rel.encode() + b"\0" + hashlib.sha256(p.read_bytes()).digest())
     return h.hexdigest()
 
@@ -121,19 +129,20 @@ class KernelPlugin:
 
     def verify(self) -> None:
         """Refuse to launch, naming this copy, when it differs from its registered digest."""
-        held = f"内核持有的技能副本（{self.name} {self.version}，在 {self.copy}）"
+        held = f"the skill copy the Kernel holds ({self.name} {self.version}, at {self.copy})"
         if not (self.copy / ".claude-plugin/plugin.json").is_file():
-            raise PluginCopyChanged(f"SIA 没有启动 Claude Code：找不到{held}。")
+            raise PluginCopyChanged(f"SIA did not start Claude Code: cannot find {held}.")
         try:
             actual = plugin_digest(self.copy)
         except PluginCopyChanged as e:
-            raise PluginCopyChanged(f"SIA 没有启动 Claude Code：{held}被改动过（{e}）。") from None
+            raise PluginCopyChanged(f"SIA did not start Claude Code: {held} was changed ({e}).") from None
         if actual != self.sha256:
             raise PluginCopyChanged(
-                f"SIA 没有启动 Claude Code：{held}被改动过，和登记的不一样"
-                f"（登记 {self.sha256[:12]}…，实际 {actual[:12]}…）。"
-                f"如果是有意换技能版本，须经内核变更：替换副本并更新 kernel/launcher.py 的 PLUGINS 里 {self.name} 的 sha256；"
-                "否则请把副本恢复原样（例如用 git 检出这个目录）。")
+                f"SIA did not start Claude Code: {held} was changed and differs from the registered one"
+                f" (registered {self.sha256[:12]}..., actual {actual[:12]}...). "
+                f"If you meant to change the skill version, that takes a Kernel change: replace the copy and update the "
+                f"sha256 of {self.name} in PLUGINS in kernel/launcher.py; "
+                "otherwise restore the copy (for example, check out this folder with git).")
 
 
 # Every plugin copy the Kernel holds, keyed by name. Each one is verified before every launch, passed as a
@@ -153,31 +162,34 @@ def verify_plugin_copies() -> None:
     for plugin in PLUGINS.values():
         plugin.verify()
 
-# GitHub 命令行工具 gh 的登录配置目录（ADR-0010：第一版实例直接用本机已登录的 gh 和 git）。
-# 实例的 HOME 是假主目录，所以经环境变量 GH_CONFIG_DIR 指向真实位置，只读放行其中两个文件。
+# The login config folder of gh, the GitHub command line tool (ADR-0010: v1 instances use this machine's logged-in gh and git).
+# An instance's HOME is its fake home, so GH_CONFIG_DIR points at the real place; two of its files are allowed read-only.
 GH_CONFIG_DIR = HOME / ".config/gh"
 
-# 进程环境从零构造，不继承调用方的环境变量（调用方环境里可能有桌面应用的通信
-# 套接字和令牌等）。
-# Homebrew 排在系统目录前面：沙箱里 /usr/bin 下的 git 是经 xcrun 转发的，xcrun 写不了系统临时目录
-# 里的缓存，每次多花约 1.2 秒（实测）。
+# The process environment is built from nothing and inherits none of the caller's variables (the caller's may hold a
+# desktop app's sockets, tokens and such).
+# Homebrew comes before the system folders: in the sandbox, git under /usr/bin is forwarded through xcrun, which cannot
+# write its cache in the system temp folder and costs about 1.2 seconds a call (measured).
 BASE_PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-# 实例敲 python3 / python 得到的就是内核自己的解释器（内核跑检查也用它）：内核每次在实例的状态目录
-# 里放一个只含这两个链接的目录，排在 PATH 最前面。/usr/bin/python3 是 Xcode 的转发程序，在沙箱里
-# 直接失败；Homebrew 的 python3 能跑，但不一定和内核是同一个版本。
+# An instance typing python3 / python gets the Kernel's own interpreter (the Kernel runs its checks with it too): each
+# time, the Kernel puts a folder holding just these two links in the instance's state folder, first on PATH.
+# /usr/bin/python3 is Xcode's forwarder and fails in the sandbox; Homebrew's python3 runs but may not be the Kernel's version.
 PYTHON = sys.executable
 PYTHON_NAMES = ("python3", "python")
 
-# ---------------------------------------------------------------- Linux（ADR-0030）
+# ---------------------------------------------------------------- Linux (ADR-0030)
 
-# 沙箱程序写死这一个位置，不从配置、环境里来：找不到就不开工，没有不隔离的退路。
+# The sandbox program is fixed to this one place, never from config or the environment: without it nothing starts;
+# there is no way to run without isolation.
 BWRAP = "/usr/bin/bwrap"
 LINUX_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-# Linux 的沙箱和 macOS 相反：默认什么都看不见，只挂进下面这些（只读），加上这次的现场和实例自己的目录。
-# 不挂的就是没有：主目录、别的现场、/run、/var（docker 的套接字在那里）。
+# Linux's sandbox is the opposite of macOS's: nothing is visible by default; only these are mounted (read-only), plus
+# this Run's workspace and the instance's own folders.
+# What is not mounted is not there: the home folder, other workspaces, /run, /var (where docker's socket is).
 LINUX_SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
 LINUX_ETC = ("ssl", "ca-certificates", "passwd", "group", "alternatives", "ld.so.cache", "localtime")
-# 配置 sandbox_read 里不许写的：系统的运行时目录，和用户放登录的地方。主目录、SIA 主目录和它们的上级另外查。
+# What the sandbox_read config may not name: the system's runtime folders and where users keep logins. The home
+# folder, SIA's home and their parents are checked separately.
 NEVER_READ = ("/run", "/var/run", "/proc", "/sys", "/dev", "/etc", "/root",
               *(str(HOME / n) for n in (".ssh", ".config", ".claude", ".codex", ".gnupg", ".docker", ".aws", ".sia")))
 
@@ -319,10 +331,11 @@ def gh_path() -> str | None:
 
 
 def gitconfig() -> str:
-    """实例的 git 配置（内核每次写进假主目录）：访问 github.com 时只用 gh 的登录取凭据。
-    先用空值清掉系统配置里的 osxkeychain 助手：实测 /usr/bin/git 自带的那个助手不在钥匙串条目的
-    信任列表里，无人值守时取不到密码（fatal: failed to get: 100001）。改用 gh 后 git 与 gh 共用
-    同一份登录，不需要再放行别的位置。没有 gh 时实例里的 git 也就取不到 GitHub 凭据。"""
+    """The instance's git config (the Kernel writes it into the fake home each time): github.com credentials come only
+    from gh's login. An empty value first clears the osxkeychain helper of the system config: measured, the helper that
+    ships with /usr/bin/git is not on the keychain item's trust list, so unattended it cannot get the password (fatal:
+    failed to get: 100001). With gh, git and gh share one login and nothing else needs allowing. Without gh, git in an
+    instance gets no GitHub credentials."""
     gh = gh_path()
     return '[credential "https://github.com"]\n\thelper =\n' + (f"\thelper = !{gh} auth git-credential\n" if gh else "")
 
@@ -342,10 +355,10 @@ def version(found: Found) -> str:
         shutil.rmtree(home, ignore_errors=True)
     return (p.stdout.strip().splitlines() or [""])[0][:120]
 
-# ---------------------------------------------------------------- 放行清单
+# ---------------------------------------------------------------- allowlists
 
-# 读：被整体拒绝的根。主目录之外，还拒绝其他用户目录、外接卷和系统临时目录，
-# 因为那里也可能有用户的私人数据（例如其他会话的临时文件）。
+# Read: roots denied as a whole. Besides the home folder, other users' folders, external volumes and the system temp
+# folders are denied, since they may hold the user's private data too (for example other sessions' temp files).
 READ_DENY_ROOTS = (
     "/Users",
     "/Volumes",
@@ -358,8 +371,9 @@ READ_DENY_ROOTS = (
 OUTSIDE_HIDDEN = ("outside /Users (your home folder and /Users/Shared too), /Volumes and the temp folders"
                   if SYSTEM == "darwin" else "outside your home folder and the temp folders")
 
-# 读：在上面被拒绝的根里额外放行的路径。每一条都写明为什么必须放、有什么风险，
-# 增删必须同步更新 ADR-0006。（本次尝试目录与实例状态目录按次放行，不在此列。）
+# Read: paths allowed inside the roots denied above. Each one says why it must be allowed and what the risk is;
+# any addition or removal must update ADR-0006. (The Run folder and the instance state folder are allowed per launch,
+# not listed here.)
 READ_ALLOWLIST = (
     {
         "path": "PROGRAM_FILES",  # program_files() at each launch: one literal rule per file, none when none is hidden
@@ -372,42 +386,51 @@ READ_ALLOWLIST = (
     *({
         "path": str(plugin.copy),
         "kind": "subpath",
-        "why": f"实例都要用 {plugin.name} 插件，技能文件在内核持有的副本里；不能读就加载不了技能。",
-        "risk": "只读，只放这一个目录（内核代码的其余部分仍读不到）。内容是公开发布的插件（技能说明、"
-                "MIT 许可证），不含用户数据；实例改不了它，内核每次启动前校验它没被改动。",
+        "why": f"Every instance uses the {plugin.name} plugin, whose skill files are in the copy the Kernel holds; "
+               "without reading it no skill loads.",
+        "risk": "Read-only, this one folder (the rest of the Kernel code stays unreadable). The content is a published "
+                "plugin (skill text, MIT license), no user data; instances cannot change it, and the Kernel checks it "
+                "before every launch.",
     } for plugin in PLUGINS.values()),
     {
         "path": str(GH_CONFIG_DIR),
         "kind": "literal",
         "keychain": True,
-        "why": "gh 要能看到自己的配置目录（ADR-0010：实例直接用本机已登录的 gh）。",
-        "risk": "只放目录本身（能列出里面的文件名），不含其中其他文件的内容。",
+        "why": "gh must see its own config folder (ADR-0010: instances use this machine's logged-in gh).",
+        "risk": "Only the folder itself (its file names can be listed), not the content of its other files.",
     },
     *({
         "path": str(GH_CONFIG_DIR / name),
         "kind": "literal",
         "keychain": True,
         "why": why,
-        "risk": "只读。实测本机这个文件里没有令牌（gh 的令牌在钥匙串里，钥匙串另有放行），"
-                "但内容是用户的 GitHub 账户设置；配合钥匙串放行，实例持有用户完整的 GitHub 登录，"
-                "能操作用户账号下所有仓库，不只是 sia（ADR-0010 已接受）。",
+        "risk": "Read-only. Measured: this file holds no token on this machine (gh's token is in the keychain, "
+                "allowed separately), "
+                "but its content is the user's GitHub account settings; with the keychain allowed, the instance holds "
+                "the user's full GitHub login, "
+                "and can act on every repository of the user's account, not only sia (accepted in ADR-0010).",
     } for name, why in (
-        ("hosts.yml", "gh 从这里得知登录的是哪个 GitHub 账号，再去钥匙串取对应的令牌；读不到就报未登录。"),
-        ("config.yml", "gh 的一般设置（协议、编辑器、别名等）；读不到时 gh 报错退出。"),
+        ("hosts.yml", "gh learns from here which GitHub account is logged in, then takes its token from the keychain; "
+                      "unreadable, it reports not logged in."),
+        ("config.yml", "gh's general settings (protocol, editor, aliases and such); unreadable, gh exits with an error."),
     )),
     {
         "path": str(HOME / "Library/Keychains"),
         "kind": "subpath",
         "keychain": True,
-        "why": "Claude Code 的登录凭据存在用户的登录钥匙串里，钥匙串文件在这个目录；"
-               "不放行就无法登录认证。",
-        "risk": "实例可以用 security 命令读出 Claude Code 自己的登录凭据，以及其他"
-                "允许 security 命令免确认读取的钥匙串条目；还能列出所有条目的名称"
-                "（服务名、账户名），这属于工作目录外的私人信息。只读，不能改写。"
-                "gh（以及经 gh 取凭据的 git）的 GitHub 令牌也在钥匙串里，靠这一条才能用；"
-                "所以实例持有用户完整的 GitHub 登录（ADR-0010 已接受）。去掉这一条要同时换掉"
-                "两种登录：Claude Code 改用 CLAUDE_CODE_OAUTH_TOKEN（用户本人运行一次 claude "
-                "setup-token，#22），GitHub 改走内核窄通道（#19）。",
+        "why": "Claude Code's login credentials are in the user's login keychain, whose files are in this folder; "
+               "without it Claude Code cannot log in.",
+        "risk": "An instance can use the security command to read Claude Code's own login credentials, and other "
+                "keychain items that allow the security command to read them without asking; it can also list the "
+                "names of all items "
+                "(service and account names), which is private information outside the working folder. Read-only, "
+                "no rewriting. "
+                "The GitHub token of gh (and of git, which gets credentials through gh) is in the keychain too and "
+                "works only through this rule; "
+                "so the instance holds the user's full GitHub login (accepted in ADR-0010). Removing this rule means "
+                "replacing "
+                "both logins: Claude Code moves to CLAUDE_CODE_OAUTH_TOKEN (the user runs claude "
+                "setup-token once, #22), GitHub moves to a narrow Kernel channel (#19).",
     },
 )
 
@@ -571,8 +594,8 @@ def network_rules(program: str) -> list[str]:
     ports = (*proxy_ports(), *program_ports(program))
     return [
         "(deny network-outbound (remote unix-socket))",
-        # 唯一放行的 unix 套接字：系统域名解析服务。不放行就解析不了域名、上不了网；
-        # 它只回答域名查询，不能替调用方运行命令或读文件。
+        # The only unix socket allowed: the system name resolution service. Without it no name resolves and no network;
+        # it only answers name lookups and cannot run commands or read files for the caller.
         '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
         '(deny network-outbound (remote ip4 "localhost:*"))',
         '(deny network-outbound (remote ip6 "*:*"))',
@@ -593,8 +616,10 @@ def outside_env(env: dict | None = None) -> dict[str, str]:
         env.update(HTTPS_PROXY=_network.proxy.url, HTTP_PROXY=_network.proxy.url)
     return env
 
-# 内核配置 program_env：按智能体程序另给的代理变量（checked_program_env 核对，use_program_env 记下）。
-# 只许写代理变量，值只许指向本机的端口；写了的端口对这个程序的实例放行。实例自己改不到。
+# The Kernel config program_env: extra proxy variables per agent program (checked by checked_program_env, kept by
+# use_program_env).
+# Only proxy variables, whose values may only point at a port on this machine; the ports named are allowed for that
+# program's instances. Instances cannot change it.
 PROXY_NAMES = ("https_proxy", "http_proxy", "all_proxy", "no_proxy", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")
 _LOCAL_PROXY = re.compile(r"(?:http|socks5h?)://(?:127\.0\.0\.1|localhost):(\d{2,5})")
 _NO_PROXY = re.compile(r"[A-Za-z0-9.:,*_-]{1,200}")
@@ -602,22 +627,24 @@ _program_env: dict = {}
 
 
 def checked_program_env(value) -> dict:
-    """内核配置 program_env：{"codex": {"all_proxy": "socks5://127.0.0.1:7891", ...}}。写得不对抛 ConfigError。"""
+    """The Kernel config program_env: {"codex": {"all_proxy": "socks5://127.0.0.1:7891", ...}}. Raises ConfigError when wrong."""
     if value is None:
         return {}
-    hint = "要写成 {\"codex\": {\"https_proxy\": \"http://127.0.0.1:端口\", \"all_proxy\": \"socks5://127.0.0.1:端口\"}}"
+    hint = "must look like {\"codex\": {\"https_proxy\": \"http://127.0.0.1:PORT\", \"all_proxy\": \"socks5://127.0.0.1:PORT\"}}"
     if not isinstance(value, dict) or not all(isinstance(v, dict) for v in value.values()):
-        raise ConfigError(f"SIA 没有启动：内核配置里的 program_env {hint}。")
+        raise ConfigError(f"SIA did not start: program_env in the Kernel config {hint}.")
     for program, env in value.items():
         if program not in ("claude-code", "codex"):
-            raise ConfigError(f"SIA 没有启动：内核配置 program_env 里不认识程序 {program!r}，只认 claude-code 和 codex。")
+            raise ConfigError(f"SIA did not start: program_env in the Kernel config names an unknown program {program!r}; "
+                              "only claude-code and codex are known.")
         for name, text in env.items():
             if name not in PROXY_NAMES:
-                raise ConfigError(f"SIA 没有启动：内核配置 program_env 只许写代理变量 {list(PROXY_NAMES[:4])}（大小写都行），"
-                                  f"写的是 {name!r}。")
+                raise ConfigError(f"SIA did not start: program_env in the Kernel config may only set the proxy variables "
+                                  f"{list(PROXY_NAMES[:4])} (any case), "
+                                  f"not {name!r}.")
             pattern = _NO_PROXY if name.lower() == "no_proxy" else _LOCAL_PROXY
             if not isinstance(text, str) or not pattern.fullmatch(text):
-                raise ConfigError(f"SIA 没有启动：内核配置 program_env 里 {program} 的 {name} 写的是 {text!r}，{hint}。")
+                raise ConfigError(f"SIA did not start: program_env in the Kernel config sets {name} of {program} to {text!r}; it {hint}.")
     return {program: dict(env) for program, env in value.items()}
 
 
@@ -631,33 +658,37 @@ def program_env(program: str) -> dict:
 
 
 def program_ports(program: str) -> tuple[str, ...]:
-    """这个程序的代理变量指向的本机端口（写成 sandbox 规则里的 localhost:端口）。"""
+    """The ports on this machine this program's proxy variables point at (as localhost:PORT in the sandbox rules)."""
     found = (_LOCAL_PROXY.fullmatch(v) for k, v in _program_env.get(program, {}).items() if k.lower() != "no_proxy")
     return tuple(sorted({f"localhost:{m.group(1)}" for m in found if m}))
 
-# 系统服务（mach / XPC）：默认一律拒绝，只放行下面这些（任务单 #24）。系统服务在沙箱外运行，
-# 能替调用方读写它管的数据（通讯录、日历、照片、定位、剪贴板、偏好设置），或启动别的应用；
-# 默认允许时实例可以借道。清单是实测得出的最小集合：从全部拒绝出发，跑 Claude Code 登录与小任务、
-# gh、git（经 gh 取凭据）、python3、zsh 常用命令，哪项坏了才逐项放回对应的服务（ADR-0006，#24）。
-# 增删必须同步更新 ADR-0006 并重跑 tests/test_isolation.py。
+# System services (mach / XPC): all denied by default, only the ones below allowed (Order #24). System services run outside
+# the sandbox and can read and write the data they manage for the caller (contacts, calendars, photos, location,
+# clipboard, preferences) or start other apps; allowed by default, an instance could go through them. The list is the
+# smallest set found by measurement: from all denied, run a Claude Code login and a small task, gh, git (credentials via
+# gh), python3 and common zsh commands, and put back each service only when something broke (ADR-0006, #24).
+# Any addition or removal must update ADR-0006 and rerun tests/test_isolation.py.
 MACH_SERVICES_ALLOWLIST = (
     {
         "name": "com.apple.SecurityServer",
         "keychain": True,
-        "why": "钥匙串服务。Claude Code 从钥匙串取登录凭据，gh（以及经 gh 取凭据的 git）从钥匙串取 "
-               "GitHub 令牌；拒绝后 Claude Code 报未登录、gh 报 HTTP 401。",
-        "risk": "与钥匙串目录的读放行是同一件事（ADR-0010 已接受）：实例能读出允许免确认读取的条目、"
-                "列出条目名称，也可能经这个服务增删改条目（未实测，测试不碰真实钥匙串）。",
+        "why": "The keychain service. Claude Code takes its login credentials from the keychain, gh (and git, which "
+               "gets credentials through gh) takes its "
+               "GitHub token from it; denied, Claude Code reports not logged in and gh reports HTTP 401.",
+        "risk": "The same thing as the keychain folder read rule (accepted in ADR-0010): an instance can read items "
+                "that allow reading without asking, "
+                "list item names, and may add, change or remove items through this service (not measured; tests do "
+                "not touch the real keychain).",
     },
     {
         "name": "com.apple.trustd.agent",
-        "why": "证书校验服务。gh 用它校验 HTTPS 证书；拒绝后 gh 报 "
-               "x509: OSStatus -26276，访问不了 GitHub。",
-        "risk": "只做证书信任判断，不管用户数据。",
+        "why": "The certificate check service. gh checks HTTPS certificates with it; denied, gh reports "
+               "x509: OSStatus -26276 and cannot reach GitHub.",
+        "risk": "It only judges certificate trust; it does not handle user data.",
     },
 )
 
-# ---------------------------------------------------------------- 一次启动（Launch）
+# ---------------------------------------------------------------- one launch (Launch)
 
 # What an agent program may need beyond the base sandbox above. A program's Launch only names entries of these two
 # tables; their rules are written here, from these fields, never from the program. Adding or changing an entry is a
@@ -789,24 +820,26 @@ def ancestors(p: Path) -> list[str]:
     return out
 
 
-# ---------------------------------------------------------------- 沙箱规则
+# ---------------------------------------------------------------- sandbox rules
 
 
 @dataclass(frozen=True)
 class Instance:
     role: str
-    attempt_dir: Path  # 含 impl/ 与 review/
-    state_dir: Path    # 实例的假主目录与临时目录放在这里，内核每次新建
+    attempt_dir: Path  # holds impl/ and review/
+    state_dir: Path    # the instance's fake home and temp folder live here; the Kernel makes it new each time
     # The supplier family whose program runs here (supply.program(name).family). Only a key into the Kernel's own
     # per-program tables (program_env, plan readings): what the program needs comes in its Launch.
     program: str = "claude-code"
     login_dir: Path | None = None    # the program's own login directory, when its Launch links login files from it
-    # 读不读钥匙串（#22）。内核存着 Claude Code 的专用长期登录时为 False：钥匙串目录、钥匙串服务、
-    # gh 的登录配置一概不放行（标着 "keychain" 的放行项都去掉），实例里也就没有 GitHub 登录。
+    # Whether the keychain is read (#22). False when the Kernel stores Claude Code's own long-lived login: the keychain
+    # folder, the keychain service and gh's login config are not allowed (every rule marked "keychain" is dropped), so
+    # the instance has no GitHub login either.
     keychain: bool = True
-    # Linux：内核配置 sandbox_read 里列的只读目录（编译工具、Node）。macOS 上不看它。
+    # Linux: the read-only folders listed in the Kernel config sandbox_read (build tools, Node). Ignored on macOS.
     read: tuple[Path, ...] = ()
-    # 这次调用在 Line 的哪一站（没有站就空着）：只用来按内核配置 models.stations 挑模型。
+    # Which Station of the Line this call is at (empty without one): used only to pick the model by the Kernel config
+    # models.stations.
     station: str = ""
 
     @property
@@ -829,7 +862,7 @@ class Instance:
 
 
 def q(s: str) -> str:
-    return json.dumps(s)  # SBPL 字符串字面量与 JSON 字符串兼容（转义引号与反斜杠）
+    return json.dumps(s)  # an SBPL string literal is compatible with a JSON string (quotes and backslashes escaped)
 
 
 def claude_binary() -> Path:
@@ -838,25 +871,26 @@ def claude_binary() -> Path:
 
 def _check_layout(inst: Instance, protected: tuple[Path, ...], launch: Launch = PLAIN) -> None:
     if inst.role not in (*ROLES, ORCHESTRATOR, TRIAGE, KEEPER):
-        raise ValueError(f"未知角色：{inst.role}")
+        raise ValueError(f"Unknown role: {inst.role}")
     _checked(inst, launch)
     for p in (inst.attempt_dir, inst.state_dir):
         if not p.is_absolute() or p != Path(os.path.realpath(p)):
-            raise ValueError(f"路径必须是解析后的绝对路径：{p}")
+            raise ValueError(f"The path must be a resolved absolute path: {p}")
     login = _login(launch)
     if login:
         if inst.login_dir is None or not inst.login_dir.is_absolute() \
                 or inst.login_dir != Path(os.path.realpath(inst.login_dir)):
-            raise ValueError(f"链接登录文件的实例要有解析后的绝对路径的登录目录：{inst.login_dir}")
+            raise ValueError(f"An instance that links login files needs a login folder with a resolved absolute path: {inst.login_dir}")
     for allowed in (inst.attempt_dir, inst.state_dir, *((inst.login_dir,) if login else ())):
         for prot in (KERNEL_CODE_DIR, *protected):
             if allowed == prot or prot in allowed.parents or allowed in prot.parents:
-                raise ValueError(f"放行路径 {allowed} 与内核位置 {prot} 重叠")
+                raise ValueError(f"The allowed path {allowed} overlaps the Kernel location {prot}")
 
 
 def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> str:
-    """生成该实例的 SBPL 沙箱规则。protected：调用方声明的内核存储位置，只用于重叠检查。
-    launch：这次启动另要的（GRANTS、SECRETS 里的名字）；不是智能体程序的进程用 PLAIN。"""
+    """Build the SBPL sandbox rules for this instance. protected: the Kernel storage places the caller names, used only
+    for the overlap check. launch: what this launch also needs (names in GRANTS, SECRETS); PLAIN for a process that
+    is not an agent program."""
     _check_layout(inst, protected, launch)
     rd = []
     for entry in READ_ALLOWLIST:
@@ -864,9 +898,10 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
             continue
         paths = program_files() if entry["path"] == "PROGRAM_FILES" else [entry["path"]]
         rd += [f'({entry["kind"]} {q(path)})' for path in paths]
-    # 尝试目录、状态目录、主目录的各级上级目录只放行"元数据"（能看到它存在、能沿路径走下去），
-    # 不放行列目录和读内容。工作目录在主目录之下，不放这条就走不到工作目录。
-    # 风险：实例能确认这几个上级目录本身存在、看到它们的权限和时间，看不到里面有什么。
+    # The parents of the Run folder, the state folder and the home folder get only "metadata" (seeing they exist,
+    # walking down the path), not listing or reading. The working folder is under the home folder; without this rule
+    # it cannot be reached.
+    # Risk: the instance can confirm these parent folders exist and see their permissions and times, not what is in them.
     metadata_paths = sorted(
         set(ancestors(inst.attempt_dir) + ancestors(inst.state_dir) + ancestors(HOME)
             + (ancestors(inst.login_dir) if _login(launch) else []))
@@ -875,31 +910,32 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
     lines = [
         "(version 1)",
         "(allow default)",
-        # ---- 读
+        # ---- read
         "(deny file-read* " + " ".join(f"(subpath {q(r)})" for r in READ_DENY_ROOTS) + ")",
         "(allow file-read-metadata " + " ".join(f"(literal {q(p)})" for p in metadata_paths) + ")",
         "(allow file-read* " + " ".join(rd) + ")",
         f"(allow file-read* (subpath {q(str(inst.attempt_dir))}) (subpath {q(str(inst.state_dir))}))",
-        # ---- 写
+        # ---- write
         "(deny file-write*)",
         f"(allow file-write* (subpath {q(str(inst.write_zone))}) (subpath {q(str(inst.state_dir))}))",
         *([f"(deny file-write* {' '.join(f'(literal {q(str(p))})' for p in fixed)})"] if fixed else []),
-        # 写放行几个设备文件：命令把输出丢进 /dev/null、读写终端、经 /dev/fd 传管道都要用；
-        # 它们不是存储，写进去的东西不留存。
+        # Writing is allowed on a few device files: commands need them to drop output into /dev/null, use the terminal,
+        # and pass pipes through /dev/fd; they are not storage, and nothing written to them stays.
         '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty")'
         ' (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/fd/"))',
-        # ---- 堵住"让沙箱外的进程替自己做事"的通道
+        # ---- close the ways to make a process outside the sandbox act for it
         "(deny appleevent-send)",
         "(deny lsopen)",
-        # 系统服务默认拒绝，只放行 MACH_SERVICES_ALLOWLIST（剪贴板、通讯录、日历、照片、提醒事项、
-        # 定位、启动应用、偏好设置等服务都在拒绝之列）。
+        # System services are denied by default; only MACH_SERVICES_ALLOWLIST is allowed (clipboard, contacts, calendars,
+        # photos, reminders, location, starting apps, preferences and such services are all denied).
         "(deny mach-lookup)",
         *(f'(allow mach-lookup (global-name {q(m["name"])}))' for m in MACH_SERVICES_ALLOWLIST
           if inst.keychain or not m.get("keychain")),
-        # 信号只能发给同一个沙箱里的进程（这个实例自己和它的子孙进程，包括另开会话的）。否则一句
-        # `pkill python` 就能杀掉内核的总控（时长上限和超时随之失效）或用户的其他程序（#24 实测能）。
-        # 内核从沙箱外终止实例不受这条约束。另一个实例即使规则文本相同，也是另一个沙箱，发不过去。
-        # 放行同一沙箱的风险：实例的子孙进程之间可以互相终止，只影响这个实例自己。
+        # Signals go only to processes in the same sandbox (this instance and its descendants, new sessions included).
+        # Otherwise a `pkill python` could kill the Kernel's supervisor (with its time limits and timeouts) or the user's
+        # other programs (#24 measured that it can). The Kernel ending an instance from outside the sandbox is not bound
+        # by this. Another instance is another sandbox even with the same rule text, so signals cannot reach it.
+        # Risk of allowing the same sandbox: an instance's descendants can end each other, which affects only that instance.
         "(deny signal)",
         "(allow signal (target same-sandbox))",
         *network_rules(inst.program),
@@ -941,35 +977,39 @@ def _covers(a: Path, b: Path) -> bool:
 
 
 def checked_read(value, sia_home: Path) -> tuple[Path, ...]:
-    """内核配置 sandbox_read：Linux 的实例另外读得到的目录或文件。写得不对抛 ConfigError。"""
+    """The Kernel config sandbox_read: folders or files a Linux instance may also read. Raises ConfigError when wrong."""
     if value is None:
         return ()
     if not isinstance(value, list) or not all(isinstance(x, str) and x for x in value):
-        raise ConfigError("SIA 没有启动：内核配置里的 sandbox_read 要写成一串绝对路径，例如 [\"/opt/node\"]。")
+        raise ConfigError("SIA did not start: sandbox_read in the Kernel config must be a list of absolute paths, "
+                          "for example [\"/opt/node\"].")
     out = []
     for text in value:
         p = Path(text)
         if not p.is_absolute() or str(p) != text or os.path.realpath(p) != text or not p.exists():
-            raise ConfigError(f"SIA 没有启动：内核配置 sandbox_read 里的 {text} 要是存在的、规整的绝对路径"
-                              "（不经过符号链接，不含 ..）。")
+            raise ConfigError(f"SIA did not start: {text} in sandbox_read in the Kernel config must be an existing, "
+                              "normalized absolute path"
+                              " (no symlinks on the way, no ..).")
         home_like = any(_covers(p, Path(x)) for x in (HOME, sia_home, KERNEL_CODE_DIR))
         if home_like or _covers(sia_home, p) or any(_covers(Path(x), p) or _covers(p, Path(x)) for x in NEVER_READ):
-            raise ConfigError(f"SIA 没有启动：内核配置 sandbox_read 里不许写 {text}：它是（或者含着）主目录、"
-                              "SIA 的主目录、登录或系统运行时的位置，智能体不许读。")
+            raise ConfigError(f"SIA did not start: sandbox_read in the Kernel config may not name {text}: it is (or holds) "
+                              "a home folder, "
+                              "SIA's home, or a login or system runtime place, which agents may not read.")
         out.append(p)
     return tuple(out)
 
 
 def python_roots() -> list[Path]:
-    """内核自己的 Python 装在系统目录之外时，要挂进沙箱的目录。"""
+    """The folders to mount in the sandbox when the Kernel's own Python is installed outside the system folders."""
     out = []
     for text in (sys.prefix, sys.base_prefix):
         p = Path(os.path.realpath(text))
         if any(_covers(Path(x), p) for x in LINUX_SYSTEM) or p in out:
             continue
         if any(_covers(p, x) for x in (HOME, KERNEL_CODE_DIR)):
-            raise ConfigError(f"SIA 没有启动：它用的 Python 装在 {p}，把这里给智能体看会连主目录一起给出去。"
-                              "请用系统自带的 python3 运行 SIA。")
+            raise ConfigError(f"SIA did not start: the Python it uses is installed at {p}; showing that to agents "
+                              "would hand them the home folder too. "
+                              "Run SIA with the system python3.")
         out.append(p)
     return out
 
@@ -1043,12 +1083,14 @@ def no_core(argv: list[str]) -> list[str]:
 
 def require_bwrap() -> None:
     if not os.access(BWRAP, os.X_OK):
-        raise ConfigError(f"SIA 没有启动：找不到沙箱程序 {BWRAP}。智能体只在沙箱里运行，请先装好 bubblewrap。")
+        raise ConfigError(f"SIA did not start: cannot find the sandbox program {BWRAP}. Agents run only in the sandbox; "
+                          "install bubblewrap first.")
 
 
 def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (), cwd: Path | None = None,
                launch: Launch = PLAIN) -> list[str]:
-    """Linux：这个实例的 bwrap 命令。挂载按先后：只读的现场在前，可写的区在后，不然可写的会被盖成只读。
+    """Linux: this instance's bwrap command. Mounts go in order: the read-only workspace first, the writable areas after,
+    or the writable ones would be covered read-only.
     A launch's grants are macOS rules: on Linux nothing more is mounted for any program."""
     _check_layout(inst, protected, launch)
     require_bwrap()
@@ -1067,13 +1109,13 @@ def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()
             args += ["--ro-bind", str(f), str(f)]
     if not _covers(inst.state_dir, inst.write_zone):
         if inst.write_zone.is_symlink():
-            raise ValueError(f"写入区是一个符号链接：{inst.write_zone}")
+            raise ValueError(f"The write area is a symlink: {inst.write_zone}")
         args += ["--bind", str(inst.write_zone), str(inst.write_zone)]
     return [BWRAP, *args, "--chdir", str(cwd or inst.write_zone), "--", *no_core(argv)]
 
 
 def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
-    """Linux 的环境：没有代理（沙箱里没有网络），没有 gh 的登录。A launch with a way out (Launch.egress) gets the
+    """The Linux environment: no proxy (there is no network in the sandbox), no gh login. A launch with a way out (Launch.egress) gets the
     boot's port in its own sandbox as its proxy, and what macOS gives every instance of that program: its own temp
     folder, no self-update, no traffic it does not need (which the relay would refuse anyway)."""
     tools = [str(d) for p in inst.read for d in ((p,) if p.name == "bin" else (p / "bin",)) if d.is_dir()]
@@ -1109,18 +1151,19 @@ def build_env(inst: Instance, launch: Launch = PLAIN) -> dict[str, str]:
     return _added({
         "HOME": str(inst.home),
         "TMPDIR": str(inst.tmp) + "/",
-        # Claude Code 默认把命令输出等临时文件放在共享的 /tmp/claude-<uid>（其他会话也在用，
-        # 沙箱里不可读）；改到实例自己的临时目录。
+        # By default Claude Code puts temp files such as command output in the shared /tmp/claude-<uid> (other sessions
+        # use it too; unreadable in the sandbox); move them to the instance's own temp folder.
         "CLAUDE_CODE_TMPDIR": str(inst.tmp),
         "PATH": f"{inst.bin}:{BASE_PATH}",
         "USER": os.environ.get("USER", HOME.name),
         "LOGNAME": os.environ.get("USER", HOME.name),
         "SHELL": "/bin/zsh",
         "LANG": "en_US.UTF-8",
-        # 故意不设 CLAUDE_CONFIG_DIR：实例独立的配置目录就是假主目录里的 .claude（每个实例的
-        # HOME 不同）。实测显式设了 CLAUDE_CONFIG_DIR 后，Claude Code 改去钥匙串里找另一个名字的
-        # 登录条目，结果 loggedIn: false，无法登录（ADR-0006，任务单 #23）。
-        # gh：读真实的登录配置（只读放行），不更新检查、不弹交互提示（写不了也不该写那里）。
+        # CLAUDE_CONFIG_DIR is left unset on purpose: the instance's own config folder is the .claude in its fake home
+        # (each instance has its own HOME). Measured: with CLAUDE_CONFIG_DIR set, Claude Code looks for a login item of
+        # another name in the keychain, ends with loggedIn: false and cannot log in (ADR-0006, Order #23).
+        # gh: reads the real login config (allowed read-only), with no update checks and no prompts (it cannot and should
+        # not write there).
         **({"GH_CONFIG_DIR": str(GH_CONFIG_DIR)} if inst.keychain else {}),
         "GH_NO_UPDATE_NOTIFIER": "1",
         "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
@@ -1276,14 +1319,16 @@ def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = ()) -> None
 
 
 def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> None:
-    """新建实例的假主目录与临时目录。新启动时已有的一律清掉，保证是全新的。
+    """Make the instance's fake home and temp folder. A new start wipes whatever is there, so they are brand new.
 
-    恢复会话时 launch.keep 是那个会话的记录（适配按程序挑出来的，例如 .claude/projects/<工作目录>/<编号>.jsonl
-    及同名目录），只保留它们，其余照样清掉重建；所以实例上一轮改过的设置、记忆文件、shell 与 git 配置、
-    其他会话都带不进下一轮。然后写 launch.files，链接 launch 要的登录文件。每一处写入都经 _at、_put，
-    不跟着链接走（续会话留下的目录里可能有实例放的链接）。
+    When resuming a session, launch.keep is that session's record (picked per program by the adapter, for example
+    .claude/projects/<working folder>/<id>.jsonl and the folder of the same name); only those stay and the rest is
+    rebuilt, so settings, memory files, shell and git config and other sessions the instance changed last round never
+    reach the next. Then it writes launch.files and links the login files launch needs. Every write goes through _at,
+    _put and follows no link (a folder kept from the session may hold links the instance put there).
 
-    先检查布局再删除：state_dir 传错（例如指向主目录或内核位置）时，在删除之前就拒绝。"""
+    The layout is checked before deleting: a wrong state_dir (for example the home folder or a Kernel place) is
+    refused before anything is deleted."""
     _check_layout(inst, protected, launch)
     login = _login(launch)
     inst.state_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -1310,7 +1355,8 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
             os.close(_at(root, made))
         for name in PYTHON_NAMES:
             _put(root, f"{inst.bin.name}/{name}", link=Path(os.path.realpath(PYTHON) if SYSTEM == "linux" else PYTHON))
-        # 钥匙串的查找路径取自 HOME，所以把真实钥匙串目录接进假主目录（只读放行见清单）。
+        # The keychain search path comes from HOME, so the real keychain folder is linked into the fake home (read rule:
+        # see the allowlist).
         if inst.keychain:
             _put(root, f"{home}/Library/Keychains", link=HOME / "Library/Keychains")
         _put(root, f"{home}/.claude/settings.json", "{}\n")
@@ -1396,26 +1442,28 @@ def _read_regular(dir_fd: int, name: str) -> bytes | str | None:
     except FileNotFoundError:
         return None
     except OSError as e:
-        return None if e.errno == errno.ELOOP else f"打不开（{e.strerror}）"
+        return None if e.errno == errno.ELOOP else f"cannot be opened ({e.strerror})"
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
-            return "不是普通文件"
+            return "is not a regular file"
         if st.st_nlink != 1:
-            return "还有别的名字（硬链接）"
+            return "has another name too (a hard link)"
         chunks, size = [], 0
         while size <= LOGIN_MAX_BYTES and (chunk := os.read(fd, LOGIN_MAX_BYTES + 1 - size)):
             chunks.append(chunk)
             size += len(chunk)
-        return f"超过 {LOGIN_MAX_BYTES} 字节" if size > LOGIN_MAX_BYTES else b"".join(chunks)
+        return f"is over {LOGIN_MAX_BYTES} bytes" if size > LOGIN_MAX_BYTES else b"".join(chunks)
     finally:
         os.close(fd)
 
 
 def adopt_login(inst: Instance, launch: Launch) -> str:
-    """调用结束后：程序刷新登录时如果没有写进链接、而是换成了自己的新文件，就把它存回它的登录目录
-    （先写临时文件再改名），实例里的换回链接。存回了返回 ADOPTED；没什么要存回的（还是链接，或者没有，或者这次启动
-    不链接登录文件）返回 ""；不肯存回时返回原因：什么都不搬、实例那边什么都不删。内核只搬字节，不读里面的内容。
+    """After the call: if the program refreshed its login into a new file of its own instead of the link, save it back
+    to its login folder (write a temp file, then rename) and point the instance's name back at the link. Returns
+    ADOPTED when saved back; "" when there is nothing to save (still a link, or none, or this launch links no login file);
+    the reason when it refuses to save back, moving nothing and deleting nothing on the instance's side. The Kernel only
+    moves bytes and never reads their content.
 
     This runs outside the sandbox, on a home the instance wrote, so it follows no link anywhere: from the state
     directory's parent (the Kernel's) down to the login file's directory, each directory is opened relative to the one
@@ -1429,11 +1477,11 @@ def adopt_login(inst: Instance, launch: Launch) -> str:
         return ""
     removed = store_cleaned(inst.login_dir, login)
     if removed:
-        return f"登录目录里的 {'、'.join(removed)} 不是普通文件，删掉了这个名字；这次不存回登录"
+        return f"{', '.join(removed)} in the login folder is not a regular file; the name was deleted. The login is not saved back this time"
     try:
         home = _open_dirs(inst.state_dir.parent, (inst.home / login.at).relative_to(inst.state_dir.parent).parts)
     except OSError:
-        return f"实例的 {login.at}（或它上面的某一级）不是它自己家里的目录；这次不存回登录"
+        return f"the instance's {login.at} (or a folder above it) is not a folder in its own home; the login is not saved back this time"
     if home is None:
         return ""
     try:
@@ -1441,7 +1489,7 @@ def adopt_login(inst: Instance, launch: Launch) -> str:
         if data is None:
             return ""
         if isinstance(data, str):
-            return f"实例的 {login.at}/{login.login} {data}；这次不存回登录"
+            return f"the instance's {login.at}/{login.login} {data}; the login is not saved back this time"
         target = inst.login_dir / login.login
         tmp = target.with_name(f"{login.login}.{os.getpid()}.tmp")
         tmp.unlink(missing_ok=True)
@@ -1465,7 +1513,7 @@ def reads_keychain(kernel_dir: Path) -> bool:
 
 
 # What a person does so instances stop reading the keychain (reads_keychain), in the words the Kernel says it.
-KEYCHAIN_OFF = "给 SIA 存 Claude Code 的专用登录（#22）"
+KEYCHAIN_OFF = "store a login of SIA's own for Claude Code (#22)"
 
 
 def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[str, str], tuple[int, ...]]:
@@ -1597,12 +1645,13 @@ def python_problem() -> str:
 
 def require_supported_system() -> None:
     if SYSTEM not in ("darwin", "linux"):
-        raise ConfigError(f"SIA 还不能在这个系统上跑（{SYSTEM}）")
+        raise ConfigError(f"SIA cannot run on this system yet ({SYSTEM})")
 
 
 def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (),
                    cwd: Path | None = None, launch: Launch = PLAIN) -> list[str]:
-    """cwd：在沙箱里的当前目录，只有 Linux 用得上（macOS 上由起进程时的 cwd 定）；不写就是写入区。"""
+    """cwd: the current folder in the sandbox, used only on Linux (on macOS the cwd of the started process sets it);
+    unset, it is the write area."""
     require_supported_system()
     if SYSTEM == "linux":
         return bwrap_argv(inst, argv, protected, cwd, launch)
@@ -1611,7 +1660,8 @@ def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] 
 
 def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (),
                   cwd: Path | None = None, timeout: float = 60, launch: Launch = PLAIN) -> subprocess.CompletedProcess:
-    """在实例的沙箱和环境里运行任意命令（供篡改测试直接使用）；launch 是要照着放行的那种程序的一次启动。
+    """Run any command in the instance's sandbox and environment (used directly by the tampering tests); launch is one
+    launch of the kind of program whose grants apply.
     Its stdin, if it has one, goes to the command; a launch with a way out has its egress relay served meanwhile."""
     if not inst.home.exists():
         prepare_state(inst, protected, launch)
@@ -1623,13 +1673,14 @@ def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] =
         )
 
 
-# ---------------------------------------------------------------- 远程检查连出去的那一下（ADR-0030 第 5 节）
+# ---------------------------------------------------------------- the one call out for remote checks (ADR-0030 section 5)
 
 SSH = "/usr/bin/ssh"
 
 
 def ssh_argv(host: str, command: str) -> list[str]:
-    """host 只能是 ~/.ssh/config 里的别名（candidate_checks.remote_checks 查过）。不问口令、主机指纹必须认得、什么都不转发。"""
+    """host can only be an alias in ~/.ssh/config (candidate_checks.remote_checks checked it). No password prompt, the host
+    key must be known, nothing is forwarded."""
     options = ("BatchMode=yes", "StrictHostKeyChecking=yes", "ConnectTimeout=15", "ServerAliveInterval=15",
                "ServerAliveCountMax=4", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes",
                "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none")
@@ -1637,7 +1688,8 @@ def ssh_argv(host: str, command: str) -> list[str]:
 
 
 def start_ssh(host: str, command: str) -> subprocess.Popen:
-    """在沙箱外起 ssh：用的是用户的登录，所以只有内核自己写死的命令能到这里。环境从零写。"""
+    """Start ssh outside the sandbox: it uses the user's login, so only commands the Kernel itself fixed get here. The
+    environment is written from nothing."""
     env = {"PATH": "/usr/bin:/bin", "HOME": str(HOME), "LANG": "C.UTF-8"}
     if os.environ.get("SSH_AUTH_SOCK"):
         env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
@@ -1646,7 +1698,7 @@ def start_ssh(host: str, command: str) -> subprocess.Popen:
 
 
 def usd_arg(amount) -> str:
-    """命令行里的金额：原样写出，不四舍五入（四舍五入可能比剩余额度多一点点）。"""
+    """An amount on the command line: written as is, not rounded (rounding could come out a little above the plan usage left)."""
     return format(Decimal(str(amount)), "f")
 
 
@@ -1654,7 +1706,7 @@ SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 
 
 def checked_session_id(s: str) -> str:
-    """会话编号只接受 UUID 格式，或 OpenCode 的 ses_…（它会进命令行和文件名），否则拒绝。"""
+    """A session id must be a UUID, or OpenCode's ses_... (it goes into command lines and file names); anything else is refused."""
     if not SESSION_ID.fullmatch(s):
-        raise ValueError(f"会话编号格式不对：{s!r}")
+        raise ValueError(f"The session id has the wrong form: {s!r}")
     return s

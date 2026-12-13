@@ -28,8 +28,8 @@ LOG_TAIL_BYTES = 64_000
 
 
 def _read(path: Path) -> str:
-    """读 Kernel 自己开的文件（日志、等批准的记录）的末尾一段。日志的内容是检查命令打出来的，可能非常大。
-    实例写的文件用 read_note。"""
+    """Read the end of a file the Kernel opened itself (a log, a record waiting for approval). A log holds what a check command printed and may be very large.
+    Files an instance wrote use read_note."""
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -39,17 +39,19 @@ def _read(path: Path) -> str:
         return ""
 
 
-# ====================================================================== 批准之后、换上之前的检查（在沙箱外运行候选的代码）
+# ====================================================================== Checks after approval and before the swap
+# (the candidate's code runs outside the sandbox)
 
 AFTER_APPROVAL = ("old_tests", "new_tests", "canary", "roundtrip")
 
 
 def result_rows(root: Path, name: str) -> list[dict] | None:
-    """读检查命令写下的结果（bin/test --json）。写它的是候选的代码，所以当敌意数据读：不跟链接、只认普通文件、
-    限大小（filelock.read_note），每一项的 id 和 status 都得是不长的字符串。有一处不对就整份不认。"""
+    """Read the results a check command wrote (bin/test --json). The candidate's code writes them, so they are read as
+    hostile data: no links followed, regular files only,
+    size capped (filelock.read_note), and each item's id and status must be short strings. One thing wrong and the whole file is not taken."""
     try:
         data = json.loads(read_note(root, name))
-    except (ValueError, RecursionError, MemoryError):  # 嵌套极深、极大的内容：按“读不了”算，不让进程死在这里
+    except (ValueError, RecursionError, MemoryError):  # very deep or very large content: counts as "cannot read", so the process does not die here
         return None
     ok = isinstance(data, list) and all(
         isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("status"), str)
@@ -58,56 +60,62 @@ def result_rows(root: Path, name: str) -> list[dict] | None:
 
 
 def _broken_by_candidate(base_rows: list[dict] | None, rows: list[dict]) -> tuple[list[str], list[str]]:
-    """候选那一遍没过的项分两堆：（候选弄坏的，这个环境里旧 Kernel 也过不了的）。没有基准时全算候选的。"""
+    """Split the candidate run's failures in two: (broken by the candidate, failing on the old Kernel too in this
+    environment). With no base, all count as the candidate's."""
     old_bad = {r["id"] for r in base_rows or [] if r["status"] not in ("ok", "skip")}
     bad = sorted(r["id"] for r in rows if r["status"] not in ("ok", "skip"))
     return [i for i in bad if i not in old_bad], [i for i in bad if i in old_bad]
 
 
 def _against_baseline(base_rows: list[dict] | None, rows: list[dict]) -> str:
-    """候选那一遍和基准（旧测试跑旧 Kernel）比：跑的项要一样，跳过的项要一样。一样返回空串，否则是原因。
-    过没过不在这里看：那是 _broken_by_candidate 的事。"""
+    """Compare the candidate run with the base (old tests on the old Kernel): the same items must run and the same must
+    be skipped. Empty string if so, else the reason.
+    Pass or fail is not looked at here: that is _broken_by_candidate's job."""
     if not base_rows:
-        return "基准没跑出来（现有的检查跑旧 Kernel 没有留下结果），没法比跑了哪些、跳过了哪些"
+        return "the base did not come out (the existing checks on the old Kernel left no result), so what ran and what was skipped cannot be compared"
 
     def some(ids) -> str:
         ids = sorted(ids)
-        return "、".join(ids[:5]) + (f" 等 {len(ids)} 项" if len(ids) > 5 else "")
+        return ", ".join(ids[:5]) + (f" and more, {len(ids)} in all" if len(ids) > 5 else "")
     old, new = {r["id"] for r in base_rows}, {r["id"] for r in rows}
     old_skip = {r["id"] for r in base_rows if r["status"] == "skip"}
     new_skip = {r["id"] for r in rows if r["status"] == "skip"}
     if old - new:
-        return f"旧 Kernel 上跑的这些项，候选上没有跑：{some(old - new)}"
+        return f"these items ran on the old Kernel but not on the candidate: {some(old - new)}"
     if new - old:
-        return f"候选上多跑出了旧 Kernel 上没有的项：{some(new - old)}（现有的检查一个字没改，不该多出来）"
+        return (f"the candidate ran items the old Kernel does not have: {some(new - old)} "
+                "(the existing checks did not change one character, so there should be none)")
     if new_skip - old_skip:
-        return f"这些项在旧 Kernel 上是跑了的，在候选上被跳过了：{some(new_skip - old_skip)}"
+        return f"these items ran on the old Kernel but were skipped on the candidate: {some(new_skip - old_skip)}"
     if old_skip - new_skip:
-        return f"这些项在旧 Kernel 上是跳过的，在候选上却跑了：{some(old_skip - new_skip)}（和基准不一样，请人看）"
+        return (f"these items were skipped on the old Kernel but ran on the candidate: {some(old_skip - new_skip)} "
+                "(not the same as the base; a person should look)")
     return ""
 
 
 def _newly_skipped(base_rows: list[dict] | None, rows: list[dict]) -> list[str]:
-    """候选上被跳过、旧 Kernel 上没有跳过（或根本没有）的项。"""
+    """Items skipped on the candidate that were not skipped (or did not exist) on the old Kernel."""
     old = {r["id"] for r in base_rows or [] if r["status"] == "skip"}
     return sorted(r["id"] for r in rows if r["status"] == "skip" and r["id"] not in old)
 
 
-LATE = "late"                           # bin/test --start-within：到时候了还没轮到的项
-BOXED = ("new_tests",)                  # 在外层沙箱里跑的
-UNBOXED = ("roundtrip", "old_tests")    # 要起实例（内层沙箱），所以只能在沙箱外跑；环境是从零写的，主目录是一次性的
+LATE = "late"  # bin/test --start-within: items not yet reached when time ran out
+BOXED = ("new_tests",)  # run in the outer sandbox
+# they start instances (an inner sandbox), so they can only run outside the sandbox; the environment is written from
+# nothing and the home is used once
+UNBOXED = ("roundtrip", "old_tests")
 
 
 def checks(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, time_left) -> tuple[str, str, dict]:
-    """返回（结局, 没过的原因, {"evidence":…, "counts":…}）。结局：finished / stopped / time_limit。
+    """Returns (ending, the reason it failed, {"evidence": ..., "counts": ...}). Ending: finished / stopped / time_limit.
 
-    两个一次性目录，每次都新建、名字带随机串、绝不复用（上一次留下的进程就算还活着，也碰不到这一次的）：
-    - out：旧 Kernel、候选、去掉新测试的候选，在沙箱外跑的两项检查用；
-    - box：只有候选的一份拷贝，新加的测试在外层沙箱里用，沙箱只许写这一个目录。
-    用完不管过没过都删掉。"""
+    Two throwaway folders, new each time, named with a random string, never reused (even a process left alive from last time cannot touch this time's):
+    - out: the old Kernel, the candidate, and the candidate without its new tests, for the two checks outside the sandbox;
+    - box: only a copy of the candidate, for the new tests in the outer sandbox; the sandbox may write only this folder.
+    Both are deleted after use, pass or fail."""
     work = Path(a["workspace"]).parent
     for stale in [*work.glob(f"{a['id']}-kcheck*"), *work.glob(f"{a['id']}-kbox*")]:
-        kernel_box.remove(stale)  # 上一次没收尾留下的
+        kernel_box.remove(stale)  # left by a last time that did not finish up
     out = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kcheck-", dir=work))
     box = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kbox-", dir=work))
     try:
@@ -119,13 +127,14 @@ def checks(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, time_le
 
 
 def _left_verdict(result: tuple[str, str, dict], left_behind: list[str]) -> tuple[str, str, dict]:
-    """检查命令清理之后还有带记号的进程活着：不管别的结果怎样（过了、没过、被叫停、到了时长上限），
-    这次都按没过算，候选不换上，要重新提交。这句话放在原因的最前面。"""
+    """Processes with the mark are still alive after the check command's cleanup: whatever the other results (passed, failed, stopped, out of time),
+    this time counts as failed, the candidate is not swapped in and must be handed in again. This sentence goes first in the reason."""
     if not left_behind:
         return result
-    return "finished", ("有进程没清干净：检查命令放出来的进程，清理之后还活着（" + "、".join(left_behind)
-                        + "）。这个候选不换上，要重新提交；留下的进程请人查一下（`ps -axEww | grep SIA_KCHECK`）。"
-                        + (f"另外：{result[1]}" if result[1] else "")), {}
+    return "finished", ("Processes were not cleaned up: processes the check command started are still alive after cleanup (" + ", ".join(left_behind)
+                        + "). This candidate is not swapped in and must be handed in again; "
+                        "a person should look at the processes left (`ps -axEww | grep SIA_KCHECK`). "
+                        + (f"Also: {result[1]}" if result[1] else "")), {}
 
 
 def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, time_left, ws: Path, box: Path,
@@ -133,20 +142,20 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     import sys
     old_files, new_files = kernel_line.files(base), kernel_line.files(cand)
     added_tests = sorted(r for r in new_files if r not in old_files and r.startswith("tests/") and r.endswith(".py"))
-    # tests/added/ 里的（这次新加的，和以前经 Kernel Line 加进来、已经装着的）永远只在外层沙箱里跑：
-    # 那个目录不是包，沙箱外的那两遍（bin/test 平常的发现）不会导入它。
+    # The tests in tests/added/ (added this time, and those added through the Kernel Line before and installed) only ever run in the outer sandbox:
+    # that folder is not a package, so the two runs outside the sandbox (bin/test's normal discovery) do not import it.
     boxed_tests = sorted(r for r in new_files if r.startswith("tests/added/") and r.endswith(".py"))
     picked = kernel_line.pick_tests(base, cand)
     suite = list(st.suite_names) or [name for name, _ in picked.suite]
     for name, src in (("old", base), ("new", cand), ("mix", cand)):
         kernel_box.copy(src, ws / name)
-    for rel in boxed_tests:  # 现有的测试跑候选时，tests/added/ 里的不在场（它们只在沙箱里另跑）
+    for rel in boxed_tests:  # while the existing tests run on the candidate, tests/added/ is absent (it runs apart, in the sandbox)
         (ws / "mix" / rel).unlink()
     kernel_box.copy(cand, box / "new")
     env, env_in_box = kernel_box.check_env(ws), kernel_box.box_env(box)
     if quiet := os.environ.get(survivors.QUIET_PASSES_ENV):  # tests only; the box keeps its bare environment
         env[survivors.QUIET_PASSES_ENV] = quiet
-    # 不少现有的检查要“正在跑的 Kernel 是一个 git 仓库”（kernels._store_running）；光是一份拷贝，它们在哪一份 Kernel 上都过不了
+    # Many existing checks need "the running Kernel is a git repo" (kernels._store_running); on a bare copy they fail on any Kernel
     for name in ("old", "mix"):
         for argv in (("init", "-q", "-b", "master"), ("add", "-A"),
                      ("-c", "user.name=sia-check", "-c", "user.email=sia-check@localhost", "-c", "commit.gpgsign=false",
@@ -166,7 +175,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         kind, code, left = kernel_box.run(k, command, (box if boxed else ws) / cwd, log, float(st.checks_timeout_seconds),
                                 time_left, env_in_box if boxed else env)
         if left:
-            left_behind.append(f"{label}（{left} 个，{'在外层沙箱里' if boxed else '在沙箱外，没有任何东西关着它'}）")
+            left_behind.append(f"{label} ({left}, {'in the outer sandbox' if boxed else 'outside the sandbox, with nothing holding it'})")
             k.record.event("kernel_check_left_processes", a["id"], check=label, count=left, boxed=boxed)
         return kind, " ".join(_read(log).splitlines()[-6:]), code
 
@@ -174,25 +183,26 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         if kind in ("stopped", "time_limit"):
             return kind, "", {}
         if kind == "timeout":
-            return "finished", f"{what}跑了 {st.checks_timeout_seconds} 秒还没跑完，按没过处理", {}
+            return "finished", f"{what} ran {st.checks_timeout_seconds} seconds without finishing; counted as failed", {}
         return None
 
-    # 一、走过去再走回来：旧 Kernel、候选、再回旧 Kernel，各完整做一次 Run（假智能体、假 GitHub）。用旧 Kernel 的代码来查。
+    # 1. There and back again: the old Kernel, the candidate, then the old Kernel again, each does one full Run (fake
+    # agents, fake GitHub). Checked with the old Kernel's code.
     kind, tail, code = run("kernel-roundtrip", "old", "-m", "kernel.roundtrip_check", "--old", str(ws / "old"),
                            "--new", str(ws / "new"))
-    stop = ended(kind, "走过去再走回来")
+    stop = ended(kind, "there and back again")
     if stop:
         return stop
     if code != 0:
-        return "finished", "走过去再走回来没过：" + brief(tail, 800), {}
+        return "finished", "there and back again failed: " + brief(tail, 800), {}
 
-    # 二、现有的测试跑候选：只跑和改动相关的（kernel_line.pick_tests），必须全部通过
-    #     （并行时没过的组，bin/test 自己会单独再跑一遍）。
+    # 2. The existing tests on the candidate: only those related to the change (kernel_line.pick_tests), and all must pass
+    #    (with parallel runs, bin/test runs a failed group again on its own).
     if not (ws / "mix" / SUITE[0] / SUITE[1]).is_file():
-        return "finished", "这份 Kernel 没有 bin/test，没法做“现有的检查跑新 Kernel”", {}
+        return "finished", "this Kernel has no bin/test, so \"existing checks on the new Kernel\" cannot run", {}
     within = () if st.suite_names else ("--start-within", str(st.tests_start_within_seconds))
     kind, tail, code = run("kernel-suite", "mix", "bin/test", "--json", str(ws / "mix.json"), *within, *suite)
-    stop = ended(kind, "现有的检查跑候选")
+    stop = ended(kind, "the existing checks on the candidate")
     if stop:
         return stop
     rows = result_rows(ws, "mix.json")
@@ -200,60 +210,64 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     rows = [r for r in rows or [] if r["status"] != LATE]
     bad = sorted(r["id"] for r in rows if r["status"] not in ("ok", "skip"))
     if not rows or (code != 0 and not bad):
-        return "finished", f"现有的检查跑候选没过：检查没有正常跑完：{brief(tail, 400)}", {}
-    # 没过的、跳过的那几项，在同样的环境里拿旧 Kernel 跑一遍对照。两个用处——
-    # 一、旧 Kernel 上没跳过的，候选上也不许跳过：不比的话，让一条检查在候选上跳过就等于关掉了它。
-    # 二、这个环境里（一次性主目录、没有登录）旧 Kernel 自己也过不了的项不算候选的错（a-0353：全量里有 8 项要真实登录）。
-    #     这些项单记一条事件、写进结局里——它们在这一步等于没查，要在有登录的地方另跑（ADR-0023）。
+        return "finished", f"the existing checks on the candidate failed: the check did not finish normally: {brief(tail, 400)}", {}
+    # The failed and skipped items run on the old Kernel in the same environment, for comparison. Two uses:
+    # 1. What is not skipped on the old Kernel may not be skipped on the candidate: without comparing, skipping a check on the candidate would switch it off.
+    # 2. Items the old Kernel itself fails in this environment (throwaway home, no login) are not the candidate's
+    # fault (a-0353: 8 items in the full run need a real login).
+    #    These get an event of their own and go in the result: this step does not really check them, so they must run elsewhere with a login (ADR-0023).
     unsure, old_rows = [r for r in rows if r["status"] != "ok"], None
     if unsure:
         kind, tail, _ = run("kernel-suite-baseline", "old", "bin/test", "--json", str(ws / "old.json"),
                             *sorted({r["id"] for r in unsure}))
-        stop = ended(kind, "现有的检查跑旧 Kernel（基准）")
+        stop = ended(kind, "the existing checks on the old Kernel (the base)")
         if stop:
             return stop
         old_rows = result_rows(ws, "old.json")
     broken, here = _broken_by_candidate(old_rows, rows)
-    aside = f"（另有 {len(here)} 项在这个检查环境里旧 Kernel 也过不了，没有算）" if here else ""
+    aside = f" ({len(here)} more fail on the old Kernel too in this check environment and were not counted)" if here else ""
     if broken:
-        return "finished", ("现有的检查跑候选没过：没通过的有 " + "、".join(broken[:5])
-                            + (f" 等 {len(broken)} 项" if len(broken) > 5 else "") + aside), {}
+        return "finished", ("the existing checks on the candidate failed: these did not pass: " + ", ".join(broken[:5])
+                            + (f" and more, {len(broken)} in all" if len(broken) > 5 else "") + aside), {}
     skipped = _newly_skipped(old_rows, rows)
     if skipped:
-        return "finished", "现有的检查跑候选没过：这些项在候选上被跳过了（旧 Kernel 上没有跳过）：" + "、".join(skipped[:5]), {}
+        return "finished", ("the existing checks on the candidate failed: these were skipped on the candidate "
+                            "(not on the old Kernel): " + ", ".join(skipped[:5])), {}
     a["kernel_line"].update(not_runnable_here=here, not_reached=late)
     if late:
         k.record.event("kernel_checks_not_reached", a["id"], tests=late, ran=len(rows))
     if here:
         k.record.event("kernel_checks_not_runnable_here", a["id"], tests=here, ran=len(rows))
-    old_tests = True if not st.suite_names else f"只跑了一部分（{'、'.join(st.suite_names)}，{len(rows)} 项）"
+    old_tests = True if not st.suite_names else f"only a part ran ({', '.join(st.suite_names)}, {len(rows)} items)"
 
-    # 三、候选新加的测试：在外层沙箱里跑。这些文件没有经过形状检查，是候选里最不受约束的代码。
+    # 3. The candidate's new tests: they run in the outer sandbox. These files had no shape check; they are the least bound code in the candidate.
     added_count = 0
     if picked.boxed:
         if not os.access(kernel_box.SANDBOX_EXEC, os.X_OK):
-            return "finished", f"这台机器上没有 {kernel_box.SANDBOX_EXEC}，起不了外层沙箱；新加的检查不在沙箱外跑", {}
-        names = [name for name, _ in picked.boxed]  # bin/test --added 按路径加载时起的模块名，或再加类名
+            return "finished", (f"this machine has no {kernel_box.SANDBOX_EXEC}, so the outer sandbox cannot start; "
+                                "new checks do not run outside the sandbox"), {}
+        names = [name for name, _ in picked.boxed]  # the module names bin/test --added gives when loading by path, or those plus a class name
         kind, tail, code = run("kernel-new-tests", "new", "bin/test", "--added", "--json", str(box / "added.json"), *names,
                                boxed=True)
-        stop = ended(kind, "新加的检查")
+        stop = ended(kind, "the new checks")
         if stop:
             return stop
-        # 这份结果是盒子里的进程写的：只当数据看，名字不合规矩的一律不认。
+        # The box's processes wrote these results: read them only as data; any name that breaks the rules is not taken.
         mine = [r for r in (result_rows(box, "added.json") or [])
                 if isinstance(r["id"], str) and r["id"].startswith(tuple(m + "." for m in names))
                 and kernel_line.PLAIN_PATH.fullmatch(r["id"]) and len(r["id"]) <= 200]
         just = tuple(m + "." for m in picked.fresh)
         fresh = [r for r in mine if r["id"].startswith(just)]
-        added_count = len(fresh)  # 只数这次新加的，以前装着的也可能跑但不算
-        # 这次新加的，被跳过不算通过；以前装着的，跳过照旧
+        added_count = len(fresh)  # count only those added this time; ones installed earlier may run too but do not count
+        # Added this time: a skip is not a pass. Installed earlier: skips as before
         bad = sorted({r["id"] for r in fresh if r["status"] != "ok"} | {r["id"] for r in mine if r["status"] not in ("ok", "skip")})
         silent = [m for m in names if m in picked.fresh and not any(r["id"].startswith(m + ".") for r in mine)]
         if code != 0 or bad or silent or not mine:
-            why = ("没通过的有 " + "、".join(bad[:5])) if bad else (
-                f"一项都没跑出来（{'、'.join(silent[:5])}）" if silent or not mine else "检查命令没有正常结束")
-            return "finished", (f"候选新加的检查没过：{why}（新加的检查在外层沙箱里跑：只能写一次性目录、不能联网、"
-                                "不能起实例；需要这些的检查过不了）"), {}
+            why = ("these did not pass: " + ", ".join(bad[:5])) if bad else (
+                f"not one item came out ({', '.join(silent[:5])})" if silent or not mine else "the check command did not end normally")
+            return "finished", (f"the candidate's new checks failed: {why} (new checks run in the outer sandbox: "
+                                "they may only write a throwaway folder, have no network, "
+                                "and cannot start instances; checks that need these fail)"), {}
     k.record.event("kernel_checks_passed", a["id"], ran=len(rows), added=added_count)
     return "finished", "", {"evidence": {"old_tests": old_tests, "new_tests": True, "canary": True, "roundtrip": True},
                             "counts": {"old_tests": len(rows), "new_tests": added_count}}

@@ -1,4 +1,4 @@
-"""审查副本（候选提交）不带被 .gitignore 忽略、基线里又没有的文件（工作项 #590）。"""
+"""The review copy (the candidate commit) leaves out files that .gitignore ignores and the baseline lacks (Order #590)."""
 import os
 import shutil
 import subprocess
@@ -41,7 +41,8 @@ class IgnoredFilesStayOut(unittest.TestCase):
         return review_copy.build_review_copy(k, a)
 
     def test_sia_run_keeps_everything_versions_stage_installs(self):
-        # SIA Run 装进去的是整份实现区（NOISE 除外），审查副本必须一样全带，被忽略的新文件也要让把关方看到。
+        # A SIA Run installs the whole work copy (minus NOISE), so the review copy must take everything too, and the reviewer
+        # must see ignored new files.
         files = _files(self.build("sia"))
         self.assertIn("new.log", files)
         self.assertIn("new.py", files)
@@ -51,12 +52,13 @@ class IgnoredFilesStayOut(unittest.TestCase):
         files = _files(self.build(projects.KIND))
         self.assertIn("new.py", files)
         self.assertIn("tools/a.py", files)
-        self.assertIn("kept.log", files)  # 基线已跟踪的，被忽略了也不丢
+        self.assertIn("kept.log", files)  # tracked in the baseline, so kept even when ignored
         self.assertNotIn("new.log", files)
         self.assertFalse([f for f in files if "__pycache__" in f])
 
     def test_project_run_ignores_home_config_ignore_file(self):
-        # 实现区里的 .config/git/ignore 不能让审查副本藏起推出去的文件（和 project_tree.stage 一致）。
+        # .config/git/ignore in the work copy must not let the review copy hide files that are pushed (the same as
+        # project_tree.stage).
         def extra(impl):
             (impl / ".config" / "git").mkdir(parents=True)
             (impl / ".config" / "git" / "ignore").write_text("secret.py\n.config/\n")
@@ -67,7 +69,7 @@ class IgnoredFilesStayOut(unittest.TestCase):
 
 
 def _tree(gitdir: Path, rev: str) -> dict[bytes, bytes]:
-    """{路径: 模式 类型 对象号}。对象号相同就是内容逐字节相同。"""
+    """{path: mode type object id}. The same object id means the same bytes."""
     out = subprocess.run(["git", "--git-dir", str(gitdir), "ls-tree", "-r", "-z", rev],
                          check=True, capture_output=True).stdout
     return {path: meta for meta, path in (rec.split(b"\t", 1) for rec in out.split(b"\0") if rec)}
@@ -88,7 +90,8 @@ def _plant_payloads(impl: Path) -> None:
 
 
 class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
-    """项目 Run：把关方读的候选提交，和 project_tree.stage 推出去的树，文件名单和每个文件的字节都一样。"""
+    """A project Run: the candidate commit the reviewer reads and the tree project_tree.stage pushes have the same file list and
+    the same bytes in each file."""
 
     def check(self, mutate, base=None):
         root = Path(tempfile.mkdtemp())
@@ -101,7 +104,7 @@ class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
         for name, data in {"tools/a.py": "x = 1\n", "kept.log": "t\n", "README.md": "hi\n", "d/one.txt": "1\n",
                            **(base or {})}.items():
             _write(impl / name, data)
-        base_tree = project_tree.stage(mirror, impl)  # 先不带 .gitignore 存一遍：kept.log 是基线里已跟踪的
+        base_tree = project_tree.stage(mirror, impl)  # stored once without .gitignore first: kept.log is tracked in the baseline
         _write(impl / ".gitignore", "__pycache__/\n*.log\nbuild/\n")
         base_tree = project_tree.stage(mirror, impl, base_tree)
         k = types.SimpleNamespace(kernel_dir=root / "kernel")
@@ -136,7 +139,8 @@ class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
         self.check(_plant_payloads, {".gitattributes": _ATTRIBUTES, "old.txt": b"o\r\n"})
 
     def test_attributes_hidden_in_ignored_home_config(self):
-        def mutate(impl):  # 内核在副本里跑 git 时 HOME 就是副本，~/.config/git/attributes 落在动手方手里
+        # When the Kernel runs git in the copy, HOME is the copy, so ~/.config/git/attributes is in the implementer's hands.
+        def mutate(impl):
             _write(impl / ".gitignore", "__pycache__/\n*.log\nbuild/\n.config/\n")
             _write(impl / ".config/git/attributes", _ATTRIBUTES)
             _plant_payloads(impl)
@@ -152,7 +156,8 @@ class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
 
 
 class SiaReviewCopyShowsInstalledBytes(unittest.TestCase):
-    """SIA Run：换上的版本是实现区整份拷贝，把关方在候选提交里看到的每个文件都得是盘上那些字节。"""
+    """A SIA Run: the version swapped in is a whole copy of the work copy, so every file the reviewer sees in the candidate
+    commit must be those bytes on disk."""
 
     def test_attributes_do_not_change_stored_bytes(self):
         root = Path(tempfile.mkdtemp())

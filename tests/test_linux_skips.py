@@ -1,8 +1,9 @@
-"""现有测试里，测的就是 macOS 本身、在别的系统上不用跑的（ADR-0030）。
+"""Existing tests that test macOS itself and need not run on other systems (ADR-0030).
 
-    python3 tests/test_linux_skips.py     # 在 Linux 上跑名单之外的全部测试
+    python3 tests/test_linux_skips.py     # on Linux, run every test not on the list
 
-别的没过的不许写进名单：那是毛病，要改。名单是照着测试的代码列的，哪一条其实不该在这里，以 Linux 上跑的为准。"""
+Nothing else that fails may go on the list: that is a defect to fix. The list follows the test code; whether an
+entry really belongs here is decided by what runs on Linux."""
 
 import os
 import subprocess
@@ -12,10 +13,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-# "tests.模块"、"tests.模块:类" 或 "tests.模块:类.测试": 一句理由
+# "tests.module", "tests.module:Class" or "tests.module:Class.test": one reason
 MAC_ONLY = {
-    "tests.test_isolation": "macOS 的沙箱（sandbox-exec、launchd、钥匙串、剪贴板）隔不隔得住；Linux 的在 test_linux_isolation.py",
-    **{f"tests.{name}": "Kernel Line 换上之前的检查要 macOS 的外层沙箱（sandbox-exec），Linux 上没有就不换上" for name in (
+    "tests.test_isolation": "whether the macOS sandbox (sandbox-exec, launchd, keychain, clipboard) isolates; Linux's is in test_linux_isolation.py",
+    **{f"tests.{name}": "a Kernel Line swap-in is checked in the outer macOS sandbox (sandbox-exec); Linux has none, so nothing is swapped in" for name in (
         "test_kernel_flow:ApprovedChangeIsSwitchedIn", "test_kernel_flow:InsideTheBox",
         "test_kernel_flow:MergedButNotRecorded", "test_kernel_flow:RolledBackByTheGuard",
         "test_kernel_flow:Refused.test_a_new_check_that_fails_is_refused",
@@ -27,13 +28,13 @@ MAC_ONLY = {
         "test_kernel_flow_core:Waits", "test_kernel_scope_all:InstalledByItself",
         "test_kernel_checks_env:InTheCheckEnvironment."
         "test_what_cannot_run_there_is_set_aside_and_said_and_the_candidate_is_installed")},
-    **{f"tests.{name}": "Linux 上还不能用 Claude Code 和 Codex，更早的一关就说了" for name in (
+    **{f"tests.{name}": "Claude Code and Codex cannot be used on Linux yet, which an earlier gate already says" for name in (
         "test_codex:CodexPieces.test_real_codex_in_config_without_sia_login_is_refused_with_the_command",
         "test_real_channels:SkillCopyCheck.test_changed_copy_gives_a_plain_refusal_not_a_crash")},
     "tests.test_own_commands:KernelStaysInCharge."
     "test_a_command_that_never_reads_a_large_input_is_still_stopped_at_the_timeout":
-        "测试把三十万个字放在一个命令行参数里，Linux 不收这么长的",
-    "tests.test_parallel:LaunchedSeedAndOldHomes": "从只会 macOS 的旧 Kernel 起步",
+        "the test puts 300,000 characters in one command line argument, which Linux does not take",
+    "tests.test_parallel:LaunchedSeedAndOldHomes": "starts from an old Kernel that only knows macOS",
 }
 
 
@@ -57,7 +58,7 @@ class TheList(unittest.TestCase):
         ids = all_ids()
         for entry, why in MAC_ONLY.items():
             self.assertTrue(why.strip(), entry)
-            self.assertTrue(any(covers(entry, i) for i in ids), f"没有这条测试：{entry}")
+            self.assertTrue(any(covers(entry, i) for i in ids), f"No such test: {entry}")
 
 
 def main() -> int:

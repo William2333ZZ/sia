@@ -1,6 +1,8 @@
-"""项目自己的队列（ADR-0027 第 1c 步）：单提在项目自己的仓库，`sia approve front#3` 批准，和 SIA 的 #3 互不相干。
+"""A project's own queue (ADR-0027 step 1c): Orders are filed in the project's own repo and approved with `sia approve front#3`,
+apart from SIA's #3.
 
-只用假智能体、假 GitHub（SIA 一份，每个项目一份，各编各的号）。没写 "queue": "own" 时和以前一样。
+Fake agents and a fake GitHub only (one for SIA and one per project, each numbering its own). Without "queue": "own" it is as
+before.
 """
 
 import io
@@ -23,8 +25,8 @@ from tests.test_parallel import impl_writes, reviewer_note
 from tests.test_seats import FAKE, FRONT, Case as SeatsCase
 
 CLI = {"kind": "cli"}
-QUEUE = "queue/someone/sia-front"  # 项目自己队列的记录放在哪
-BEFORE = "ae19678"  # 上一版 Kernel（第 1c 步之前）
+QUEUE = "queue/someone/sia-front"  # where the records of the project's own queue are
+BEFORE = "ae19678"  # the previous Kernel (before step 1c)
 
 
 def writes(n: int, **more) -> dict:
@@ -33,7 +35,7 @@ def writes(n: int, **more) -> dict:
 
 class Case(SeatsCase):
     def own(self, implementers: dict, parallel: int | None = 2, start: int = 1, **more) -> None:
-        """start：项目仓库里的单从几号编起。"""
+        """start: the number the Orders in the project repo start from."""
         self.home.setup(implementers, parallel=parallel, **more)
         self.seed({"README.md": "前台\n", "app.txt": "旧的\n"})
         self.register()
@@ -66,18 +68,19 @@ class Case(SeatsCase):
         return [(desks.where(a), a["status"]) for a in self.home.attempts()]
 
     def wrong_places(self, numbers: set[int]) -> list[str]:
-        """全部交付记录和状态文件里，旧 Kernel 会当成 SIA 编号去读、却放了项目编号的地方。"""
+        """Places in all the delivery records and state files that an old Kernel would read as SIA numbers but that hold project
+        numbers."""
         found = []
 
         def look(at: str, x, key: str = "") -> None:
             if isinstance(x, dict):
                 for name, v in x.items():
-                    if name == "result":  # 实例自己写的原文，内核不照它认单
+                    if name == "result":  # the instance's own words; the Kernel does not take Orders from them
                         continue
                     bad = name in ("issue", "parent", "into") or (name == "number" and key == "item") \
                         or (name == "item" and not isinstance(v, dict)) or key == "issues"
                     if bad and isinstance(v, int) and v in numbers:
-                        found.append(f"{at}：{key}.{name} = {v}")
+                        found.append(f"{at}: {key}.{name} = {v}")
                     look(at, v, name)
             elif isinstance(x, list):
                 for v in x:
@@ -87,7 +90,7 @@ class Case(SeatsCase):
                 continue
             look(str(f.relative_to(self.home.kernel)), json.loads(f.read_text()))
         for e in self.home.events():
-            look(f"事件 {e['event']}", e)
+            look(f"event {e['event']}", e)
         return found
 
 
@@ -101,7 +104,7 @@ class SameNumberTwoQueues(Case):
         self.assertEqual(sorted(self.places()), [(("front", 1), "succeeded"), (("sia", 1), "succeeded")])
         sia, front = self.home.gh.get_issue(1), self.project_gh().get_issue(1)
         self.assertEqual((sia["state"], front["state"]), ("closed", "closed"))
-        self.assertEqual((len(sia["comments"]), len(front["comments"])), (1, 1), "各关各的，各留一次言")
+        self.assertEqual((len(sia["comments"]), len(front["comments"])), (1, 1), "each closes its own and comments once")
         self.assertIn("front#1", r.stdout)
         self.assertIn("sia/n1.py", self.files_on_main())
         a = next(a for a in self.home.attempts() if a.get("order"))
@@ -120,7 +123,7 @@ class SameNumberTwoQueues(Case):
         self.assertIn("sia-failed", self.project_gh().get_issue(1)["labels"])
         self.assertFalse(self.front_items()["1"]["approved"])
         self.assertEqual(self.home.gh.get_issue(n)["labels"], [])
-        self.assertIn("front#1 没有做成", json.dumps(self.home.decision_log(), ensure_ascii=False))
+        self.assertIn("front#1 was not done", json.dumps(self.home.decision_log(), ensure_ascii=False))
 
     def test_a_bare_number_is_always_sias(self):
         self.own({})
@@ -155,15 +158,16 @@ class SameNumberTwoQueues(Case):
         self.own({})
         self.front_item()
         out = self.home.sia("status").stdout
-        self.assertIn("front 的队列（someone/sia-front）：已批准、排着 1 项：front#1", out)
-        self.assertIn("队列里没有排着的工作项", out)
+        self.assertIn("front's queue (someone/sia-front): approved and queued, 1: front#1", out)
+        self.assertIn("No Orders are queued", out)
 
 
 class NumbersNeverLeak(Case):
-    """旧 Kernel 会当成 SIA 编号去读的地方，永远不放项目的编号。"""
+    """Places an old Kernel would read as SIA numbers never hold a project's numbers."""
 
     def test_from_approval_to_closing_with_everything_in_between(self):
-        # 前台的 77：提问、改单、提后续单并建议批准、收尾时关不上再补关。
+        # front 77: asks, amends the Order, files a follow-up and suggests approval, and is closed late when closing fails at
+        # the end.
         review = {"turns": [{"result": {"verdict": "pass", "report": "好"},
                              "write_files": {"change-note.md": "改了什么：完成工作项 #77。为什么：要。证据：过了。"}},
                             {"result": {"file_issue": {"title": "后续：改一处", "body": "验收：改好。"}}},
@@ -189,8 +193,8 @@ class NumbersNeverLeak(Case):
         self.assertEqual({i["state"] for i in self.project_gh().list_issues()}, {"closed"})
         self.assertEqual(self.wrong_places({77, 78}), [])
         self.assertEqual(self.project_gh().get_issue(78)["labels"], ["needs-triage", "ready-for-agent"],
-                         "项目自己的仓库里不用再贴 project: 标签")
-        self.assertEqual(self.home.gh.list_issues(), [], "一张都没提到 SIA 的仓库")
+                         "the project's own repo needs no project: label")
+        self.assertEqual(self.home.gh.list_issues(), [], "not one was filed in SIA's repo")
 
     def test_a_spec_and_its_tickets(self):
         spec = {"result": {"submit_spec": {"title": "规格", "body": "两件事。"}}}
@@ -222,15 +226,15 @@ class TheRepositoryMustBePrivate(Case):
         self.own({})
         n = self.project_gh().create_issue("首页", "…")
         self.change(private=False)
-        self.assertIn("公开仓库", self.home.sia("project", "queue", "front", "own").stdout)
+        self.assertIn("is a public repo", self.home.sia("project", "queue", "front", "own").stdout)
         r = self.home.sia("approve", f"front#{n}")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("公开仓库", r.stdout + r.stderr)
+        self.assertIn("is a public repository", r.stdout + r.stderr)
         self.change(private=True)
         self.project_gh().fail_next("visibility", -1)
         r = self.home.sia("approve", f"front#{n}")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("查不出", r.stdout + r.stderr)
+        self.assertIn("Cannot find out whether", r.stdout + r.stderr)
         self.assertEqual(self.front_items(), {})
 
     def test_going_public_half_way_nothing_is_written_until_it_is_private_again(self):
@@ -246,12 +250,12 @@ class TheRepositoryMustBePrivate(Case):
         self.serve(expect=3)  # the Run stops before delivering: no branch, PR or merge on a public repo
         (a,) = self.home.attempts()
         self.assertEqual(a["status"], "stopped", a["reason"])
-        self.assertIn("现在是公开仓库", a["reason"])
+        self.assertIn("is public now", a["reason"])
         after = self.project_gh().get_issue(1)
         self.assertEqual((after["state"], after["comments"], after["labels"]),
                          ("open", before["comments"], before["labels"]))
-        self.assertEqual(len(self.project_gh().list_issues()), 1, "后续单没有建")
-        self.assertEqual(self.project_gh()._load().get("prs", {}), {}, "没推分支、没开 PR")
+        self.assertEqual(len(self.project_gh().list_issues()), 1, "the follow-up was not filed")
+        self.assertEqual(self.project_gh()._load().get("prs", {}), {}, "no branch pushed, no PR opened")
         self.assertEqual([x["op"] for x in self.todo()], ["comment", "add_label"])
         self.change(private=True)
         r = self.home.sia("resume", timeout=300)
@@ -308,7 +312,7 @@ class ProjectsInTrouble(Case):
         self.assertEqual(blocked({"number": 5, "url": "https://github.com/me/front/issues/5"}), [])
         self.assertEqual(blocked({"number": 5, "repository": {"nameWithOwner": "me/Front"}}), [])
         self.assertEqual(blocked({"number": 5, "url": "https://github.com/me/sia/issues/5"}), [5])
-        self.assertEqual(blocked({"number": 5}), [5], "看不出在哪")
+        self.assertEqual(blocked({"number": 5}), [5], "cannot tell where")
 
     def test_taken_off_the_register_the_run_still_settles_its_own_item(self):
         self.own({1: writes(1, ask="用哪个颜色？")}, decision=CLI)
@@ -336,7 +340,7 @@ class ProjectsInTrouble(Case):
 
 
 class Slow(Case):
-    """项目仓库一直不回应、回应得乱七八糟：SIA 派活和心跳都不耽误。"""
+    """The project repo never answers, or answers in a mess: SIA's dispatch and heartbeat are not held up."""
 
     BOOT = ("import sys, time; sys.path.insert(0, sys.argv[1])\nfrom pathlib import Path\n"
             "from kernel import github_channel, parallel\nfrom kernel.supervisor import Kernel\n"
@@ -360,7 +364,7 @@ class Slow(Case):
 
         self.home.wait_for(lambda: self.home.kernel.joinpath("records", "events.jsonl").exists()
                            and self.home.events("login_check_passed"))
-        time.sleep(1)  # 已经在等项目仓库回话了，这时才来 SIA 的单
+        time.sleep(1)  # SIA's Orders come only once it is already waiting for the project repo to answer
         self.item("SIA 的一号"), self.item("SIA 的二号")
 
         def both_done() -> bool:
@@ -397,15 +401,15 @@ class Slow(Case):
         def said(what: str) -> int:
             return json.dumps(self.home.decision_log(), ensure_ascii=False).count(what)
         self.assertEqual(project_queues.look(d), (None, False))
-        self.assertEqual(said("看不了了"), 0, "断一下就好的不打扰")
+        self.assertEqual(said("queue cannot be read ("), 0, "断一下就好的不打扰")
         with mock.patch.object(project_queues, "TELL_AFTER_SECONDS", 0):
             for _ in range(3):
                 project_queues.look(desks.for_dispatch(k, "front", "someone/sia-front"))
-        self.assertEqual((said("看不了了"), len(self.home.events("github_unavailable"))), (1, 1))
-        self.assertIn("front 的队列从", self.home.sia("status").stdout)
+        self.assertEqual((said("queue cannot be read ("), len(self.home.events("github_unavailable"))), (1, 1))
+        self.assertIn("front's queue cannot be read since", self.home.sia("status").stdout)
         self.assertTrue(project_queues.look(d)[1])
-        self.assertEqual((said("又看得了"), len(self.home.events("project_queue_back"))), (1, 1))
-        self.assertNotIn("front 的队列从", self.home.sia("status").stdout)
+        self.assertEqual((said("can be read again"), len(self.home.events("project_queue_back"))), (1, 1))
+        self.assertNotIn("front's queue cannot be read since", self.home.sia("status").stdout)
 
     def test_what_was_seen_is_checked_again_before_it_is_dispatched(self):
         self.own({})
@@ -446,7 +450,7 @@ class Slow(Case):
 
 class MovingOver(Case):
     def edited(self, **front) -> None:
-        """绕过 `sia project queue`，直接改配置。"""
+        """Bypass `sia project queue` and change the config directly."""
         f = self.home.kernel / "config.json"
         cfg = json.loads(f.read_text())
         cfg["projects"]["front"].update(front)
@@ -458,7 +462,7 @@ class MovingOver(Case):
         old = self.file_for()
         r = self.home.sia("project", "queue", "front", "own")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn(f"已批准的 #{old}", r.stdout + r.stderr)
+        self.assertIn(f"approved #{old}", r.stdout + r.stderr)
         self.assertFalse(projects.registered(Kernel(self.home.path))["front"].own_queue)
         self.home.gh.close(old, "挪到那边")
         self.assertEqual(self.home.sia("project", "queue", "front", "own").returncode, 0)
@@ -474,8 +478,8 @@ class MovingOver(Case):
         self.serve(expect=3)
         r = self.home.sia("project", "queue", "front", "own")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("第 1 次 Run（#1）", r.stdout + r.stderr)
-        self.assertNotIn("已批准的", r.stdout + r.stderr, "同一张不说两遍")
+        self.assertIn("Run 1 (#1)", r.stdout + r.stderr)
+        self.assertNotIn("approved #", r.stdout + r.stderr, "the same Order is not said twice")
         self.home.sia("abandon", "1")
         self.home.gh.close(1, "")
         self.assertEqual(self.home.sia("project", "queue", "front", "own").returncode, 0)
@@ -500,7 +504,7 @@ class MovingOver(Case):
         self.assertEqual(self.front_items()["77"], {"approved": False, "lock": None, "source": "a-0001"})
         self.assertEqual(self.wrong_places({77}), [])
         inbox = json.loads((self.home.kernel / "channel" / "inbox.json").read_text())["items"]
-        self.assertEqual(len(inbox), 1, "批不了的不去问决定方")
+        self.assertEqual(len(inbox), 1, "what cannot be approved is not asked of the decision maker")
         ops = [e for e in self.home.events("kernel_op") if e["op"] in ("file_issue", "suggest_label")]
         self.assertEqual([(e["op"], e["ok"]) for e in ops], [("file_issue", True), ("suggest_label", False)])
 
@@ -509,7 +513,7 @@ class MovingOver(Case):
         self.own({})
         n = self.home.gh.create_issue("后续", "…", labels=("project:front",))
         k = Kernel(self.home.path)
-        with mock.patch.object(workflow_host, "decision_maker", side_effect=AssertionError("问了决定方")):
+        with mock.patch.object(workflow_host, "decision_maker", side_effect=AssertionError("asked the decision maker")):
             with self.assertRaisesRegex(workflow_host.OpError, "someone/sia-front"):
                 order_ops.op_suggest_label(k, {"id": "a-0001", "op_memo": {"done": {}}},
                                                 {"issue": n, "label": "ready-for-agent"})
@@ -521,7 +525,7 @@ class MovingOver(Case):
         self.edited(repo="someone/else")
         self.serve()
         self.assertEqual(self.home.attempts(), [])
-        self.assertIn("front#1（someone/sia-front）", self.home.sia("status").stdout)
+        self.assertIn("front#1 (someone/sia-front)", self.home.sia("status").stdout)
         self.edited(repo="Someone/SIA-front")
         self.serve()
         self.assertEqual(self.places(), [(("front", 1), "succeeded")])
@@ -548,7 +552,7 @@ class TriageOnlySuggests(Case):
         self.assertEqual(self.home.attempts()[0]["status"], "waiting")
         records = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"]
         self.assertEqual([r.get("final") for r in records], [None])
-        self.assertIn("由人决定", records[0]["human_only"])
+        self.assertIn("a person always decides", records[0]["human_only"])
         self.assertFalse(self.front_items().get("2", {}).get("approved", False))
 
     def test_a_question_too(self):
@@ -571,20 +575,21 @@ def old_kernel() -> Path | None:
 
 
 class BackToTheKernelBefore(Case):
-    """退回第 1c 步之前的 Kernel：不崩，SIA 的单一张没被动，项目的那个 Run 作废、没有合并。"""
+    """Back to the Kernel before step 1c: it does not crash, not one of SIA's Orders is touched, and the project's Run is void
+    and not merged."""
 
     def setUp(self) -> None:
         super().setUp()
         self.old = old_kernel()
         if self.old is None:
-            self.skipTest(f"这里取不到上一版 Kernel（{BEFORE}）")
+            self.skipTest(f"the previous Kernel ({BEFORE}) cannot be fetched here")
         self.addCleanup(shutil.rmtree, self.old, True)
 
     def back(self, parallel: int | None, *then: tuple) -> None:
         self.own({1: writes(1, ask="用哪个颜色？"), 2: writes(2)}, parallel=parallel, decision=CLI)
         m = self.front_item()
         self.serve(expect=3)
-        n = self.home.gh.create_issue("SIA 的一号", "验收条件：做完。")  # 和那个停着的项目 Run 同号，还没批准
+        n = self.home.gh.create_issue("SIA 的一号", "验收条件：做完。")  # the same number as the stopped project Run, not approved yet
         self.assertEqual((m, n), (1, 1))
         waiting = self.front_item("第二张")
         self.home.sia("answer", "1", "蓝色")
@@ -601,12 +606,12 @@ class BackToTheKernelBefore(Case):
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed", a["reason"])
         self.assertIn("ADR-0027 之后的 Kernel", a["reason"])
-        self.assertEqual(before, (self.home.gh.get_issue(1), self.items_of_sia()), "SIA 的 #1 没被动")
+        self.assertEqual(before, (self.home.gh.get_issue(1), self.items_of_sia()), "SIA's #1 was not touched")
         self.assertEqual(self.project_gh()._load()["prs"], {})
         self.assertNotIn("sia/n1.py", self.files_on_main())
         old("status")
         self.assertTrue(self.front_items()[str(waiting)]["approved"])
-        # 换回来：SIA 的照做，项目那两张自己重派。
+        # Switch back: SIA's Orders are done, and the project's two are dispatched again by themselves.
         self.assertEqual(self.home.sia("approve", "1").returncode, 0)
         for _ in range(4):
             self.home.sia("serve", "--until-idle", timeout=300)
@@ -651,8 +656,10 @@ class ByTheRules(unittest.TestCase):
         self.assertNotIn("issue", desks.tag(a, {"issue": 3}))
 
     def test_every_write_to_a_project_repository_goes_past_the_private_check(self):
-        """GitHubChannel 上每一个会往项目仓库写东西的操作，都在要先查私有的名单里：单上的写由 desks._PrivateOnly 查，
-        代码和 PR 的写由 project_tree._PrivateRepo 每次现查；推送拿的是 git_remote 的地址，经 project_tree.push 先查。"""
+        """Each GitHubChannel op that writes to a project repo is on the list that checks privacy first: writes on Orders are
+        checked by desks._PrivateOnly,
+        writes of code and PRs are checked fresh each time by project_tree._PrivateRepo; a push takes git_remote's address and
+        is checked first by project_tree.push."""
         here = {name for name in vars(github_channel.GitHubChannel) if not name.startswith("_")}
         reads = {"get_issue", "list_issues", "visibility", "read_file", "labels", "find_pr", "get_pr"}
         remotes = {"git_remote", "look_remote"}

@@ -1,9 +1,14 @@
-"""派活时看项目自己的队列（受保护的内核，ADR-0027）：项目仓库的任何毛病都不许拖住 SIA 派活。
+"""Reading projects' own queues while dispatching (protected Kernel, ADR-0027): no trouble in a project's repository
+may hold up SIA's dispatch.
 
-看一个项目（补做收尾、取下一张单）要连它的 GitHub，慢起来一次能卡几分钟，所以并行时每个项目另开一个线程去看，
-派活循环最多等 WAIT_SECONDS，没看完就先干别的，看完了再用。线程里只取数据，Run 都由派活循环开。
-连不上、出了别的错：只停这一个项目，隔一会儿再看；连着坏够 TELL_AFTER_SECONDS 告诉决定方一次，好了再说一次。
-现在坏没坏记在那张桌子的 down.json 里，`sia status` 照它写，派活进程重启也不重复说。
+Reading a project (catching up on finishing steps, taking the next Order) talks to its GitHub, and a slow GitHub can
+hang for minutes. So in parallel each project is read on a thread of its own. The dispatch loop waits at most
+WAIT_SECONDS, does other work if the read is not done, and uses the result when it is. The thread only fetches data;
+every Run is started by the dispatch loop.
+Cannot connect, or any other error: only this one project stops, and it is read again a little later. After
+TELL_AFTER_SECONDS of trouble in a row the decision maker is told once, and once more when it is good again.
+Whether it is down now is kept in that desk's down.json. `sia status` reads it, and a restarted dispatcher does not
+say it twice.
 """
 
 from __future__ import annotations
@@ -15,16 +20,16 @@ import time
 from kernel import desks, filelock, order_queue, workflow_host
 from kernel.records import brief
 
-WAIT_SECONDS = 2        # 派活循环为项目的队列最多等这么久
-RETRY_SECONDS = 30      # 刚坏过的，隔这么久再看
-FRESH_SECONDS = 60      # 看到的单只在这段时间里算数，过了重新看
-TELL_AFTER_SECONDS = 60  # 坏了这么久还没好才告诉决定方：GitHub 偶尔断一下很常见
+WAIT_SECONDS = 2  # the dispatch loop waits at most this long for a project's queue
+RETRY_SECONDS = 30  # read one that just failed again after this long
+FRESH_SECONDS = 60  # Orders seen count only for this long, then read again
+TELL_AFTER_SECONDS = 60  # tell the decision maker only after trouble lasts this long: GitHub often drops briefly
 
 
-# ====================================================================== 坏了没有
+# ====================================================================== Down or not
 
 def trouble(desk: desks.Desk) -> dict | None:
-    """{"since", "why", "told"}：这个项目的队列现在看不了；好着就是 None。"""
+    """{"since", "why", "told"}: this project's queue cannot be read now; None when it is fine."""
     try:
         seen = json.loads(desk.down_file.read_text())
     except (OSError, ValueError):
@@ -33,12 +38,13 @@ def trouble(desk: desks.Desk) -> dict | None:
 
 
 def trouble_text(desk: desks.Desk) -> str:
-    """`sia status` 里的一句。"""
+    """One sentence for `sia status`."""
     seen = trouble(desk)
     if seen is None:
         return ""
     at = time.strftime("%m-%d %H:%M", time.localtime(seen["since"]))
-    return f"{desk.name} 的队列从 {at} 起看不了（{desk.repo}），它的单先不派，SIA 会自己再试：{seen.get('why')}"
+    return (f"{desk.name}'s queue cannot be read since {at} ({desk.repo}). Its Orders are not dispatched for now; "
+            f"SIA will try again by itself: {seen.get('why')}")
 
 
 def _bad(desk: desks.Desk, e: Exception) -> None:
@@ -51,7 +57,8 @@ def _bad(desk: desks.Desk, e: Exception) -> None:
     if not seen.get("told") and time.time() - seen["since"] >= TELL_AFTER_SECONDS:
         seen["told"] = True
         workflow_host.decision_maker(k).report(
-            f"{desk.name} 的队列看不了了（{desk.repo}）：它的单先不派，SIA 和别的项目照常，SIA 会一直自己再试。原因：{why}")
+            f"{desk.name}'s queue cannot be read ({desk.repo}). Its Orders are not dispatched for now; "
+            f"SIA and the other projects go on, and SIA keeps trying again by itself. Reason: {why}")
     desk.down_file.parent.mkdir(parents=True, exist_ok=True)
     filelock.replace_text(desk.down_file, json.dumps(seen, ensure_ascii=False))
 
@@ -63,11 +70,13 @@ def _good(desk: desks.Desk) -> None:
     desk.down_file.unlink(missing_ok=True)
     desk.k.record.event("project_queue_back", None, project=desk.name)
     if seen.get("told"):
-        workflow_host.decision_maker(desk.k).report(f"{desk.name} 的队列又看得了（{desk.repo}），它的单接着派。")
+        workflow_host.decision_maker(desk.k).report(
+            f"{desk.name}'s queue can be read again ({desk.repo}). Its Orders are dispatched again.")
 
 
 def look(desk: desks.Desk, taken=(), want: bool = True) -> tuple[dict | None, bool]:
-    """看一个项目：补做收尾，want 时再取下一张可做的单。返回（单, 看成了没有），什么错都不往外抛。"""
+    """Read one project: catch up on finishing steps and, when want, take the next Order that can be done. Returns
+    (Order, whether the read worked). Never raises."""
     try:
         desks.catch_up(desk)
         if not want:
@@ -75,15 +84,15 @@ def look(desk: desks.Desk, taken=(), want: bool = True) -> tuple[dict | None, bo
         item = order_queue.take_next(desk, taken)
         _good(desk)
         return item, True
-    except Exception as e:  # noqa: BLE001 —— 项目那边的任何毛病都不许影响 SIA 派活
+    except Exception as e:  # noqa: BLE001 -- no trouble in a project may affect SIA's dispatch
         try:
             _bad(desk, e)
-        except Exception:  # noqa: BLE001 —— 连记都记不下（盘满）：照样不许影响
+        except Exception:  # noqa: BLE001 -- cannot even record it (disk full): still no effect
             pass
         return None, False
 
 
-# ====================================================================== 派活循环用的
+# ====================================================================== For the dispatch loop
 
 class _Look:
     def __init__(self, desk: desks.Desk, taken: set[int], want: bool) -> None:
@@ -96,35 +105,35 @@ class _Look:
 
 
 class Queues:
-    """派活进程手里的全部项目队列。"""
+    """Every project queue the dispatcher holds."""
 
     def __init__(self, k) -> None:
         self.k = k
         self.desks: dict[str, desks.Desk] = {}
         self._looking: dict[str, _Look] = {}
         self._found: dict[str, tuple[float, dict]] = {}
-        self._after: dict[str, float] = {}  # 刚坏过的：到这个时刻才再看
+        self._after: dict[str, float] = {}  # ones that just failed: read again only at this moment
 
     def refresh(self) -> None:
-        """照现在的登记来；登记没变的桌子接着用。"""
+        """Follow the current registration; reuse desks whose registration did not change."""
         here, had = desks.own_queues(self.k), self.desks
         self.desks = {d.name: had[d.name] if d.name in had and had[d.name].repo == d.repo
                       else desks.for_dispatch(self.k, d.name, d.repo) for d in here}
 
     @property
     def pending(self) -> bool:
-        """还有没看完的，或看完了派活循环还没拿的。"""
+        """Some read is not done yet, or is done and the dispatch loop has not taken it."""
         return bool(self._looking)
 
     def collect(self) -> bool:
-        """收下看完了的。返回有没有新看到的单。"""
+        """Take in the reads that are done. Returns whether a new Order was seen."""
         new = False
         for name, x in list(self._looking.items()):
             if x.thread.is_alive():
                 continue
             del self._looking[name]
             if self.desks.get(name) is not x.desk:
-                continue  # 看的这会儿登记改了：不算
+                continue  # the registration changed during the read: it does not count
             if not x.ok:
                 self._after[name] = time.monotonic() + RETRY_SECONDS
             if x.item is not None:
@@ -139,7 +148,8 @@ class Queues:
         return True
 
     def next(self, doing: list[dict], seated=None) -> dict | None:
-        """项目的下一张单，按项目名字的先后。doing：还没结束的 Run；seated(项目名)：它现在有没有空席位。"""
+        """A project's next Order, by project name order. doing: Runs not ended yet; seated(project name): whether it
+        has a free seat now."""
         mine = [d for d in self.desks.values() if seated is None or seated(d.name)]
         deadline = time.monotonic() + WAIT_SECONDS
         for x in [self._looking[d.name] for d in mine
@@ -156,7 +166,8 @@ class Queues:
         return time.monotonic() - self._found.get(desk.name, (-1e9, None))[0] < FRESH_SECONDS
 
     def _still(self, desk: desks.Desk, item: dict, doing: list[dict]) -> bool:
-        """看完到现在这一会儿里有没有变：有人在做了、批准撤了、重新锁定过、登记改到别的仓库了。"""
+        """Whether anything changed since the read: someone is doing it, the approval was withdrawn, it was locked
+        again, or the registration moved to another repository."""
         if item["number"] in desks.on(desk, doing) or item["repo"] != desk.repo:
             return False
         try:
@@ -168,7 +179,7 @@ class Queues:
         return bool(rec.get("approved")) and (lock.get("title"), lock.get("body")) == (item["title"], item["body"])
 
     def chores(self) -> None:
-        """有收尾没补成的，在后台补。"""
+        """Catch up in the background on finishing steps that did not get done."""
         for d in self.desks.values():
             if desks.todo_list(d):
                 self._start(d, set(), False)

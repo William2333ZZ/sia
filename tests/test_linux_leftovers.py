@@ -1,4 +1,4 @@
-"""Linux 上：认出实例留下的进程、没有钥匙串、半路停下能续做（ADR-0030）。"""
+"""On Linux: processes an instance left are recognized, there is no keychain, and a Run stopped halfway resumes (ADR-0030)."""
 
 import os
 import tempfile
@@ -35,9 +35,9 @@ class FakeProc(unittest.TestCase):
     def test_only_the_processes_of_this_site_are_found(self):
         self.add(11, "pid:[2]", ["/usr", self.site])
         self.add(12, "pid:[2]", [self.site / "impl"])
-        self.add(13, "pid:[3]", [self.site.with_name("a b2")])       # 别的现场，名字开头一样
-        self.add(14, "pid:[1]", [self.site])                         # 和 Kernel 同一个进程空间：不在沙箱里
-        self.add("sys", "pid:[9]", [self.site])                      # 不是进程
+        self.add(13, "pid:[3]", [self.site.with_name("a b2")])       # another workspace whose name starts the same
+        self.add(14, "pid:[1]", [self.site])                         # the same process space as the Kernel: not in a sandbox
+        self.add("sys", "pid:[9]", [self.site])                      # not a process
         self.assertEqual(sorted(survivors.find(self.site)), [11, 12])
         self.assertEqual(survivors.find(self.tmp / "work" / "other"), [])
 
@@ -52,7 +52,7 @@ class FakeProc(unittest.TestCase):
     def test_they_are_killed_and_what_stays_is_reported(self):
         self.add(31, "pid:[2]", [self.site])
         with mock.patch.object(os, "kill") as kill:
-            killed, left = survivors.clear(self.site)  # 假的 /proc 里它永远在
+            killed, left = survivors.clear(self.site)  # it is always there in the fake /proc
         self.assertEqual((killed, left), (1, 1))
         self.assertIn(mock.call(31, 9), kill.mock_calls)
 

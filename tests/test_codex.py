@@ -1,10 +1,11 @@
-"""Codex 作为第二种智能体程序（任务单 #95；ADR-0017）。
+"""Codex as a second agent program (locked Order #95; ADR-0017).
 
-只用假 Codex（kernel/fake_agent.py 加 `--format codex`，输出和 `codex exec --json` 同一个格式），不花钱：
-成功、失败、超时、续做（提问后接着同一会话）、按工位交叉搭配、一家额度用完后新尝试改用另一家，
-以及 Codex 实例的沙箱规则、启动参数、登录文件的处理。真实 Codex 的验收另记在 docs/research。
+Uses only fake Codex (kernel/fake_agent.py with `--format codex`, which prints the same format as `codex exec --json`),
+so it costs nothing: success, failure, timeout, resume (after a question, in the same session), cross pairs per slot,
+new Runs moving to the other program once one's quota is used up, and the Codex instance's sandbox rules, command line
+and login files. The acceptance check of the real Codex is recorded in docs/research.
 
-一条命令重跑：python3 -m unittest tests.test_codex -v
+Rerun with one command: python3 -m unittest tests.test_codex -v
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ class Case(unittest.TestCase):
         return [c for c in self.home.calls() if c["role"] == role]
 
 
-# ====================================================================== 交叉搭配：一家写、另一家审
+# ====================================================================== cross pairs: one program writes, the other reviews
 
 class CrossPairs(Case):
     def test_codex_writes_claude_reviews(self):
@@ -64,7 +65,8 @@ class CrossPairs(Case):
         self.assertEqual(a["programs"], CROSS[0])
         self.assertEqual({c["role"]: c["program"] for c in a["calls"]},
                          {"implementer": "fake-codex", "reviewer": "fake"})
-        # 编排协议不变：Codex 实例收到的是同一份提示，只是斜杠命令换成了"读技能说明照做"，前面加了内核说明。
+        # The orchestration protocol is unchanged: the Codex instance gets the same prompt, only the slash command
+        # becomes "read the skill's instructions and follow them", with the Kernel's note in front.
         prompts = [c["prompt"] for c in self.calls_by_role("implementer")]
         self.assertTrue(prompts[0].startswith(agents.CODEX_PREAMBLE))
         skill = next(p for p in prompts if "请使用技能 implement" in p)
@@ -73,12 +75,12 @@ class CrossPairs(Case):
         self.assertFalse(any(p.startswith("/mattpocock-skills:") for p in prompts))
         self.assertFalse(self.calls_by_role("reviewer")[0]["prompt"].startswith(agents.CODEX_PREAMBLE))
         text = self.home.sia("status").stdout
-        self.assertIn("动手方（假 Codex）", text)
-        self.assertIn("把关方（假 Claude）", text)
-        self.assertIn("用量（按套餐算，两家分开）", text)
-        self.assertIn("  - Codex：调用", text)
-        self.assertIn("缓存读入 200", text)  # Codex 的缓存读入单独记（#38）
-        # Codex 的调用不按美元计。
+        self.assertIn("implementer (fake Codex)", text)
+        self.assertIn("reviewer (fake Claude)", text)
+        self.assertIn("Usage (by plan, per program)", text)
+        self.assertIn("  - Codex: ", text)
+        self.assertIn("cache read 200", text)  # Codex's cache reads are recorded on their own (#38)
+        # Codex calls are not charged in dollars.
         self.assertTrue(all(c["cost_usd"] == "0" for c in a["calls"] if c["program"] == "fake-codex"))
 
     def test_claude_writes_codex_reviews(self):
@@ -110,7 +112,7 @@ class CrossPairs(Case):
         self.assertNotIn("按程序分开记", self.home.sia("status").stdout)
 
 
-# ====================================================================== 假 Codex：失败、超时、续做
+# ====================================================================== fake Codex: failure, timeout, resume
 
 class FakeCodexCalls(Case):
     def test_failure_is_reported_in_codex_words(self):
@@ -121,7 +123,7 @@ class FakeCodexCalls(Case):
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
         self.assertEqual(a["calls"][0]["outcome"], "error")
-        self.assertIn("假 Codex 报错了", a["reason"])
+        self.assertIn("Fake Codex failed", a["reason"])
 
     def test_timeout_is_still_the_kernels(self):
         self.home.config(implementer={"turns": [{"hang": True, "spawn_child": True}]})
@@ -142,13 +144,13 @@ class FakeCodexCalls(Case):
         asked, answered = self.calls_by_role("implementer")[:2]
         self.assertTrue(asked["asked"])
         self.assertTrue(answered["answering"])
-        self.assertEqual(answered["resumed"], asked["session"])  # 会话记录（CODEX_HOME/sessions 下）留了下来
+        self.assertEqual(answered["resumed"], asked["session"])  # the session record (under CODEX_HOME/sessions) was kept
         self.assertIn("要。", answered["session_prompts"][-1])
         self.assertFalse(answered["session_prompts"][-1].startswith(agents.CODEX_PREAMBLE))
         self.assertEqual(self.home.attempts()[0]["status"], "succeeded")
 
 
-# ====================================================================== 一家的额度用完：新尝试改用另一家
+# ====================================================================== one program's quota is used up: new Runs use the other
 
 class QuotaFallback(Case):
     def test_exhausted_program_pauses_the_attempt_and_new_attempts_use_the_other(self):
@@ -157,12 +159,12 @@ class QuotaFallback(Case):
         self.home.file_and_approve()
         r = self.serve(expect=3)
         a = self.home.attempts()[0]
-        self.assertEqual(a["status"], "stopped")  # 额度用完不算失败：停下等重置（#38）
+        self.assertEqual(a["status"], "stopped")  # a used-up quota is not a failure: stop and wait for the reset (#38)
         self.assertEqual(a["stop_kind"], "plan")
-        self.assertIn("假 Codex 套餐额度用完了", a["reason"])
-        self.assertIn("不是这次工作做错了", a["reason"])
+        self.assertIn("The plan usage of fake Codex", a["reason"])
+        self.assertIn("This work did not go wrong", a["reason"])
         self.assertTrue(self.home.events("program_exhausted"))
-        self.assertIn("套餐额度用完", r.stdout)
+        self.assertIn("is used up", r.stdout)
 
         self.home.sia("abandon")
         self.home.config(implementer=implementer_ok())
@@ -171,12 +173,12 @@ class QuotaFallback(Case):
         self.serve()
         b = self.home.attempts()[1]
         self.assertEqual(b["status"], "succeeded")
-        self.assertEqual(b["programs"], {"implementer": "fake", "reviewer": "fake"})  # 不停工，改用另一家
+        self.assertEqual(b["programs"], {"implementer": "fake", "reviewer": "fake"})  # work goes on, on the other program
         notes = self.home.events("programs_assigned")[-1]["notes"]
-        self.assertIn("它暂停派活了，这次改用 假 Claude", notes[0])
+        self.assertIn("which is paused from new work; this Run uses fake Claude instead", notes[0])
 
 
-# ====================================================================== 启动参数、读结果、登录文件
+# ====================================================================== command line, reading results, login files
 
 class CodexPieces(unittest.TestCase):
     def setUp(self) -> None:
@@ -237,10 +239,10 @@ class CodexPieces(unittest.TestCase):
         for name in ("auth.json", "auth.json.lock", "auth.lock"):
             self.assertEqual(os.readlink(home / name), str(login / name))
         self.assertEqual((home / "config.toml").read_text(), "")
-        self.assertEqual(launcher.adopt_login(self.inst, self.launch), "")  # 还是链接：没什么要存回的
+        self.assertEqual(launcher.adopt_login(self.inst, self.launch), "")  # still a link: nothing to store back
         link = home / "auth.json"
         link.unlink()
-        link.write_text("新登录")  # Codex 换成了自己的新文件
+        link.write_text("新登录")  # Codex replaced it with its own new file
         self.assertEqual(launcher.adopt_login(self.inst, launcher.Launch(("true",))), "")  # no login file
         self.assertEqual(launcher.adopt_login(self.inst, self.launch), launcher.ADOPTED)
         self.assertEqual((login / "auth.json").read_text(), "新登录")
@@ -255,7 +257,7 @@ class CodexPieces(unittest.TestCase):
         home.gh.create_issue("x", "y")
         r = home.sia("run", "做点事")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("SIA 专用的 Codex 登录还没有做", r.stdout)
+        self.assertIn("SIA's own Codex login is not stored yet", r.stdout)
         self.assertIn(f"CODEX_HOME={os.path.realpath(home.path)}/codex-login", r.stdout)
 
     def test_bad_slots_are_refused_in_plain_words(self):
@@ -263,12 +265,12 @@ class CodexPieces(unittest.TestCase):
             with self.subTest(bad=bad):
                 with self.assertRaises(Exception) as e:
                     agents.from_config({"slots": bad})
-                self.assertIn("SIA 没有启动", str(e.exception))
+                self.assertIn("SIA did not start", str(e.exception))
 
 
-# ====================================================================== 沙箱：偏好设置只开 Codex 自己的域
+# ====================================================================== sandbox: preferences open only Codex's own domain
 
-@unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "需要 macOS sandbox-exec")
+@unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "needs macOS sandbox-exec")
 class CodexSandbox(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-codex-sb-")))
@@ -287,7 +289,7 @@ class CodexSandbox(unittest.TestCase):
         self.assertNotEqual(self.run_in("/usr/bin/defaults", "read", "com.apple.dock").returncode, 0)
         self.assertNotEqual(self.run_in("/usr/bin/defaults", "write", "com.sia.probe", "x", "1").returncode, 0)
         r = subprocess.run(["/usr/bin/defaults", "read", "com.sia.probe"], capture_output=True)
-        self.assertNotEqual(r.returncode, 0)  # 沙箱外也没有被写进去
+        self.assertNotEqual(r.returncode, 0)  # nothing was written outside the sandbox either
 
     def test_only_the_login_files_are_writable_in_the_login_dir(self):
         r = self.run_in("/bin/sh", "-c", f"echo x >> {agents.codex_home(self.inst)}/auth.json.lock && echo ok")

@@ -1,4 +1,4 @@
-"""连续没做成的计数（#766）：恢复派活之前还是之后，看交付记录里谁先谁后，不比只到秒的时间。"""
+"""Counting failures in a row (#766): before or after the unpause is told by the order in the delivery record, not by times that go only to the second."""
 import json
 import tempfile
 import unittest

@@ -1,10 +1,11 @@
-"""派活进程每一轮的 kernel_flow.catch_up：等批准的候选，只在它的 Run 确实结束了的时候才撤。
+"""kernel_flow.catch_up in each round of the dispatch process: a candidate waiting for approval is withdrawn only when its Run has really ended.
 
-a-0362（2026-12-11）：候选交上去两秒后被撤、存着的那棵树被删，接着同一个 Run 因为“候选丢了”被拒。
-原因：干活那一段收尾时 Run 的状态是 succeeded、阶段是 kernel_verify（还在提交候选、开 PR），
-catch_up 只看状态，把它当成了“已经结束”。
+a-0362 (2026-12-11): two seconds after the candidate was handed in it was withdrawn and its stored tree deleted, and
+then the same Run was refused because "the candidate is gone".
+The cause: as the working part wrapped up, the Run's status was succeeded and its phase kernel_verify (still handing in the candidate and opening the PR),
+and catch_up looked only at the status, so it took the Run as "already ended".
 
-一条命令重跑：python3 -m unittest tests.test_kernel_withdraw -v
+Rerun with one command: python3 -m unittest tests.test_kernel_withdraw -v
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ class Withdraw(unittest.TestCase):
         return [p["run"] for p in kernel_approval.pending(self.d)]
 
     def test_a_run_between_finishing_its_work_and_waiting_keeps_its_candidate(self):
-        # a-0362 的那一刻：干活那一段刚收尾，worker 正在交候选、开 PR
+        # The moment of a-0362: the working part has just wrapped up, and the worker is handing in the candidate and opening the PR
         tree = self.pending(status="succeeded", phase="kernel_verify")
         kernel_flow.catch_up(self.k, self.dm)
         self.assertEqual(self.still_waiting(), ["a-0001"])
@@ -70,7 +71,7 @@ class Withdraw(unittest.TestCase):
         self.assertFalse(tree.exists())
         got = {run: kw for name, run, kw in self.events if name == "kernel_candidate_withdrawn"}
         self.assertEqual(sorted(got), ["a-0000", "a-0001", "a-0002"])
-        self.assertIn("放弃", got["a-0000"]["reason"])
+        self.assertIn("abandoned", got["a-0000"]["reason"])
         self.assertEqual(got["a-0000"]["status"], "abandoned")
         self.assertEqual(got["a-0000"]["fingerprint"], "ab" * 6)
 

@@ -1,6 +1,7 @@
-"""测试帮手：在不是 Linux 的机器上（和外层沙箱里），让 `sia` 当自己在 Linux 上跑（ADR-0030）。
+"""Test helper: on a machine that is not Linux (and in the outer sandbox), make `sia` act as if it ran on Linux (ADR-0030).
 
-假 bwrap 只认得 kernel/launcher.py 用的那些参数，遇到别的就失败，然后直接运行后面的命令：它什么都不隔离。"""
+The fake bwrap knows only the arguments kernel/launcher.py uses and fails on any other, then runs the command after
+them directly: it isolates nothing."""
 
 import os
 import sys
@@ -33,7 +34,7 @@ if where:
 os.execvp(argv[1], argv[1:])
 """
 
-# 和 bin/sia 一样，只是先把系统当成 Linux、bwrap 换成假的。
+# Like bin/sia, except that the system is first taken for Linux and bwrap is faked.
 ENTRY = """
 import sys
 from pathlib import Path
@@ -47,7 +48,7 @@ sys.exit(cli.main(sys.argv[1:]))
 
 
 def pretend_linux(case: unittest.TestCase) -> Path:
-    """这个测试里运行的 sia 都当自己在 Linux 上。返回放假东西的目录。"""
+    """Every sia run in this test acts as if on Linux. Returns the folder holding the fakes."""
     tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-linux-")))
     bwrap, entry, proc = tmp / "bwrap", tmp / "entry.py", tmp / "proc"
     bwrap.write_text(FAKE_BWRAP.format(python=os.path.realpath(sys.executable)))

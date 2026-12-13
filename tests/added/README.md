@@ -1,29 +1,33 @@
-# tests/added/：经 Kernel Line 加进来的测试
+# tests/added/: tests added through the Kernel Line
 
-SIA 的 Run 给 Kernel 加测试，只能加在这里，文件名 `test_*.py`。别处的测试（`tests/test_*.py`、`kernel/fake_agent.py`）
-是现有的测试，Run 不能改、不能删、不能在那边新建——那些要由 SIA 之外的会话做。
+A SIA Run that adds tests to the Kernel can only add them here, with file names `test_*.py`. Tests elsewhere
+(`tests/test_*.py`, `kernel/fake_agent.py`) are existing tests: a Run cannot change them, delete them or create new ones
+there. Sessions outside SIA do that.
 
-## 这里的测试怎么跑
+## How the tests here run
 
-- **永远只在外层沙箱里跑**：批准之后换上之前、以后每一个候选的检查、`bin/test --added`，都是。
-  沙箱里只能写一次性目录，读不到用户主目录和 SIA 主目录，**不能联网**，不能起智能体实例（沙箱里不能再套沙箱）。
-- 这个目录不是包（没有 `__init__.py`，也不要加）。`bin/test` 平常的跑法和 `python3 -m unittest` 发现不了这里的文件。
-- 自己跑：`python3 bin/test --added`（它会把仓库抄进一次性目录、把自己放进沙箱再跑）。
+- **They only ever run in the outer sandbox**: after approval and before the swap, in the checks of every later candidate, and with `bin/test --added`.
+  In the sandbox they can only write a throwaway folder, cannot read the user's home or the SIA home, have
+  **no network**, and cannot start agent instances (a sandbox cannot start inside a sandbox).
+- This folder is not a package (no `__init__.py`; do not add one). `bin/test`'s normal runs and `python3 -m unittest` do not find the files here.
+- To run them yourself: `python3 bin/test --added` (it copies the repo into a throwaway folder and puts itself in the sandbox before it runs).
 
-## 一个测试该长什么样
+## What a test should look like
 
-和 `tests/` 里别的测试一样写：`unittest.TestCase`、`setUp`、临时目录、`Path(__file__)` 找仓库根、
-在沙箱里起子进程跑 `bin/sia` 或 `python3 -c …` 都可以。把关只查一条：**只导入 Python 标准库、`kernel`、`guard`、`tests`**
-（不许相对导入、`import *`、第三方包、`sia`）。另外和所有文件一样：每行不能太宽、不能有看不见的字符。
+Write it like the other tests in `tests/`: `unittest.TestCase`, `setUp`, temp folders, `Path(__file__)` to find the repo root,
+and starting subprocesses in the sandbox to run `bin/sia` or `python3 -c ...` are all fine. The gate checks one
+thing only: **import only the Python standard library, `kernel`, `guard`, `tests`** (no relative imports, no
+`import *`, no third-party packages, no `sia`). And as with every file: no line too wide, no invisible characters.
 
-写的时候记住它在沙箱里：
+Remember it runs in the sandbox when you write it:
 
-- 要起实例、要联网、要读主目录的检查在这里过不了，不要写在这里；
-- 临时文件放 `tempfile` 给的目录（环境变量 `TMPDIR` 指着那个一次性目录）；
-- 环境是从零写的：没有你的 `PATH` 之外的变量、没有凭据。
-- 可以 `from tests.test_xxx import …` 借用现有测试里的帮手；借来的帮手如果要起实例，同样过不了。
+- checks that start instances, use the network or read the home folder fail here; do not write them here;
+- put temp files in the folder `tempfile` gives (the environment variable `TMPDIR` points at the throwaway folder);
+- the environment is written from nothing: no variables beyond your `PATH`, no credentials.
+- you can borrow helpers from existing tests with `from tests.test_xxx import ...`; a borrowed helper that starts instances fails here just the same.
 
-## 这次改的是核心文件
+## When this change touches core files
 
-核心文件（`kernel/kernel_line.py` 里 FROZEN 列的）现有的测试，Kernel 会原样在候选上跑一遍：旧 Kernel 上通过的，
-候选上必须也通过。所以改了行为、而现有测试钉着旧行为的改动，这条线现在做不了；新行为的测试加在这里。
+The existing tests of core files (those FROZEN lists in `kernel/kernel_line.py`) are run on the candidate by the
+Kernel as they are: what passes on the old Kernel must pass on the candidate too. So this Line cannot yet make a change
+that alters behaviour while existing tests pin the old behaviour; add the tests for the new behaviour here.
