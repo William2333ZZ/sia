@@ -828,7 +828,7 @@ fix the Kernel config or the check command. The check script must say what is mi
 something.
 
 **`sia status` says dispatch to a program is paused because it reached the daily limit, or its plan usage is used up**
-OpenCode's tokens reached `opencode.limits.per_day`. The Runs in progress stop as if stopped, and the program is paused until
+OpenCode's tokens reached `opencode.limits.per_day`. The Runs in progress stop the way `sia stop` stops them, and the program is paused until
 the next local midnight. Then the running `serve` goes on by itself. This does not count as a failed Run, and the approvals
 are kept.
 To resume sooner, raising `per_day` alone is not enough. The pause is recorded in `<home>/kernel/state/programs.json` (one
