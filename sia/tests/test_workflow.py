@@ -65,6 +65,13 @@ class Review(unittest.TestCase):
         self.assertTrue(nxt["prompt"].startswith("/mattpocock-skills:code-review"))
         self.assertIn("change-note.md", nxt["prompt"])
 
+    def test_a_refused_review_copy_goes_back_to_the_implementer_with_the_kernels_reply(self):
+        # The Kernel Line's static gate refuses a handoff it would refuse at the end (kernel/kernel_flow.py).
+        nxt = decide(call(IMPL, {"handoff": "review"}),
+                     kernel("review_copy", ok=False, output="The Kernel Line's static gate refuses this change"))["next"]
+        self.assertEqual((nxt["role"], nxt["continue"]), (IMPL, True))
+        self.assertIn("static gate refuses", nxt["prompt"])
+
     def test_reviewer_never_sees_the_implementers_words_or_the_round(self):
         secret = "我的自我说明：这样写最稳妥"
         first = decide(call(IMPL, {"handoff": "review"}, output=secret), kernel("review_copy"))

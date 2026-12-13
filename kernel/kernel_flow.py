@@ -39,6 +39,7 @@ from kernel.records import brief, duration, now
 
 KIND = "kernel"
 LABEL = "kernel-line"
+HANDOFF_REFUSED = "handoff_refused"  # in kernel_line: what the gate refused at the last handoff
 BASE_DIR = "kernel-base"  # beside impl/: the Kernel this Run started from, which no instance writes (prepare)
 DAY_SECONDS = 86400
 
@@ -102,7 +103,12 @@ def advance(k, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
     if a.get("kernel_refused"):
         return landing.Done(runs.Finished.failed(a["kernel_refused"] + "。"))
     if a.get("phase", "work") == "work":
-        ended = landing.work(k, a, cfg, team)
+        end = step.run_segment(k, a, cfg, team)
+        refused = _gate_ending(a, end)
+        if refused:
+            k.clear_stop()
+            return refused
+        ended = landing.close(k, a, end, more=end.status == "succeeded")
         if not runs.is_succeeded(a):
             return ended
         a["phase"] = "kernel_verify"
@@ -114,6 +120,17 @@ def advance(k, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
     if a["phase"] == "kernel_waiting":
         return _settle(k, a, turn)
     return landing.Stuck()
+
+
+def _gate_ending(a: dict, end) -> landing.Rejected | None:
+    """A work segment that ends failed while the static gate refuses the builder's last handoff (_refused_at_handoff)
+    ends as the gate refusing the candidate: as before the gate ran at handoff, it is no failure of the program (#780),
+    and the next picking quotes why (kernel_line.rejected)."""
+    refused = a.get("kernel_line", {}).get(HANDOFF_REFUSED)
+    if not refused or not isinstance(end, runs.Finished) or end.status != "failed" or end.refused_by:
+        return None
+    return landing.Rejected(f"{refused.rstrip('。')}。The builder ended without getting past it: {end.reason}",
+                            refused_by="gate")
 
 
 def _rejected(k, a: dict, why: str) -> str:
@@ -374,18 +391,19 @@ def _refused_at_handoff(k, a: dict) -> tuple[bool, dict, str] | None:
     """The static gate on the implementation area when the builder hands off, staged and gated as _verify freezes and
     gates the candidate (zone_copy.gate_refusals). A change it refuses goes back to the builder as the Kernel's reply,
     with no review copy, instead of losing the whole Run at the end: builders that followed the gate's rules from their
-    prompt and built their own checkers still failed it (a-0503, a-0506, a-0535). The refusal is kept as the Run's
-    kernel_line.rejected (picking quotes it) until a handoff passes. The final gate still decides. None: no refusal."""
+    prompt and built their own checkers still failed it (a-0503, a-0506, a-0535). Until a handoff passes the refusal is
+    kept as kernel_line.handoff_refused, and a Run that ends failed meanwhile is refused by the gate (_gate_ending). The
+    final gate still decides. None: no refusal."""
     line = a.setdefault("kernel_line", {})
     base = kernels.path_of(k, line.get("base"))
     if base is None:
         return None  # the Kernel this Run started from is gone: freezing the candidate rejects it
     problems = zone_copy.gate_refusals(Path(a["workspace"]) / "impl", base, lambda b, t: kernel_gate.gate(k, b, t))
     if not problems:
-        line.pop("rejected", None)
+        line.pop(HANDOFF_REFUSED, None)
         return None
     shown = "；".join(problems[:8]) + (f"；……还有 {len(problems) - 8} 条" if len(problems) > 8 else "")
-    line["rejected"] = brief(kernel_line.clean(f"Kernel Line 的静态把关没过：{shown}", False), 500)
+    line[HANDOFF_REFUSED] = brief(kernel_line.clean(f"Kernel Line 的静态把关没过：{shown}", False), 1500)
     k.record.event("kernel_gate_refused_at_handoff", a["id"], problems=len(problems))
     command = gate_command(k)
     return False, {"command": command}, (
