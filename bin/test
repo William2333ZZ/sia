@@ -79,6 +79,11 @@ WHOLE_SUITE_REFUSED = ("bin/test: the whole suite, or a name that picks more tha
                        "`bin/test <modules>` (e.g. bin/test tests.test_kernel_line), or `bin/test --added`.")
 
 
+def modules_picked(units: dict[str, list[str]], name: str) -> set[str]:
+    """The test modules whose tests the name picks (as `wanted` in main picks them)."""
+    return {unit.split(":")[0] for unit, ids in units.items() if any(t == name or t.startswith(name + ".") for t in ids)}
+
+
 def added_files() -> list[Path]:
     return sorted(p for p in ADDED.glob("test_*.py") if p.is_file() and not p.is_symlink())
 
@@ -285,8 +290,7 @@ def main() -> int:
         print(f"tests/added/ 里有 {len(added_files())} 个经 Kernel Line 加进来的测试文件，这里不跑："
               "它们只在外层沙箱里跑，用 `bin/test --added`。", flush=True)
     units = units_of(discover_added() if args.added else discover())
-    if in_agent and any(len({u.split(":")[0] for u, ids in units.items() if any(t == n or t.startswith(n + ".") for t in ids)})
-                        > 1 for n in args.names):  # a name that picks more than one module, such as `tests`
+    if in_agent and any(len(modules_picked(units, n)) > 1 for n in args.names):  # such as `tests`
         print(WHOLE_SUITE_REFUSED, file=sys.stderr)
         return 2
     partial: dict[str, list[str]] = {}  # 只挑了一组里的几条：这一组只跑这几条

@@ -41,7 +41,8 @@ for doc in list(wanted):
         if "://" not in link:
             wanted.append(os.path.normpath(os.path.join(os.path.dirname(doc), link)))
     wanted += [os.path.join(mode, rel) for rel in re.findall(r"`(playbooks/[a-z0-9-]+\.md)`", text)]
-    wanted += [os.path.join(root, "skills", name, "SKILL.md") for name in re.findall(r"\*\*(principle-[a-z0-9-]+)\*\*", text)]
+    leaves = re.findall(r"\*\*(principle-[a-z0-9-]+)\*\*", text)
+    wanted += [os.path.join(root, "skills", name, "SKILL.md") for name in leaves]
 wanted += [os.path.join(mode, "playbooks", n) for n in os.listdir(os.path.join(mode, "playbooks"))]
 wanted += [os.path.join(root, "skills", n, "SKILL.md") for n in os.listdir(os.path.join(root, "skills"))
            if n.startswith("principle-")]

@@ -307,7 +307,8 @@ def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOu
 def claude_outcome(stdout: str, exit_code: int) -> CallOutcome:
     """Claude Code's output: its result line, the plan reading and tokens it prints (#38), and how many of its tool
     calls opened the pstack copy."""
-    out = _said(parse_claude_json(stdout, exit_code), plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout))
+    out = _said(parse_claude_json(stdout, exit_code), plan_usage.claude_reading(stdout),
+                plan_usage.claude_tokens(stdout))
     return dataclasses.replace(out, pstack_reads=claude_tool_calls_under(stdout, launcher.PLUGINS["pstack"].copy))
 
 
