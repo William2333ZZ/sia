@@ -25,7 +25,7 @@ import re
 import unittest
 from pathlib import Path
 
-from kernel import boundaries
+from kernel import boundaries, supply
 from kernel.boundaries import imported, parse
 
 REPO = Path(__file__).resolve().parent.parent
@@ -401,7 +401,8 @@ LOCAL_IMPORTS = {
 
 # Supplier programs by name: Claude Code, Codex, OpenCode, however spelled. Only the modules that speak to a supplier
 # name one; the rest of the Kernel asks kernel/supply.py and does not care who does the work.
-SUPPLIER = re.compile(r"claude|codex|opencode", re.IGNORECASE)
+# The names come from the program table, so a new supplier is counted from the day it is added.
+SUPPLIER = re.compile("|".join(sorted({p.family.split("-")[0] for p in supply.PROGRAMS.values()})), re.IGNORECASE)
 SUPPLIER_MODULES = {
     "kernel/supply.py": "the agent programs and the supplier each belongs to",
     "kernel/agents.py": "the adapters: each supplier's command line and output",
