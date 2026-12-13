@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import time
@@ -68,6 +69,7 @@ NOTE_ASKS = ("needs_kernel", "needs_decision", "needs_backfill")  # notes.json k
 DONE_BY = "done_by"  # notes.json: an open item another item's Run already did (_done_by)
 DONE_BY_WHAT = "选活说已经由别的单做完、请关掉的单"  # the approval a done_by claim becomes in the decision-maker's inbox
 ASK_PLAIN = {"needs_kernel": "需要内核", "needs_decision": "需要决定方取舍", "needs_backfill": "需要回填"}
+RUN_ID = re.compile(r"a-[0-9]{1,9}")  # what a done_by may name as the Run; nothing else is taken
 MAX_CLOSES, MAX_CLOSES_PER_DAY = 2, 3  # done_by closes the Kernel makes on its own; a claim past either comes back
 DONE_BY_PLAIN = {"closed": "内核核对过，关掉了（记为不做了）", "asked": "内核没有自己关，转给决定方批准，还没有答复",
                  "person_closed": "决定方同意，内核关掉了（记为不做了）", "kept_open": "决定方没有同意关，它保持开着"}
@@ -578,12 +580,13 @@ def _read_notes(zone: Path) -> tuple[dict, str]:
         return None
 
     def claim(x) -> dict | None:
-        """One done_by: issue, by and version positive whole numbers, run a non-empty string; else None."""
-        if not isinstance(x, dict) or not text(x.get("run")) or not all(
+        """One done_by: issue, by and version positive whole numbers, run a Run's id (a-0537) and nothing else; else
+        None. No free text of the picking Run's goes on: these values end up beside what the Kernel found."""
+        if not isinstance(x, dict) or not isinstance(x.get("run"), str) or not RUN_ID.fullmatch(x["run"]) or not all(
                 isinstance(x.get(f), int) and not isinstance(x.get(f), bool) and 0 < x[f] < 10**9
                 for f in ("issue", "by", "version")):
             return None
-        return {"issue": x["issue"], "by": x["by"], "run": x["run"].strip()[:40], "version": x["version"]}
+        return {"issue": x["issue"], "by": x["by"], "run": x["run"], "version": x["version"]}
 
     kept, given = {"next_time": [], "asks": [], DONE_BY: []}, 0
     nxt = raw.get("next_time", [])
