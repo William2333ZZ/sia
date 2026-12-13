@@ -3,6 +3,9 @@
 - 修毛病的单：动手方的提示里带“先失败后通过”，交回里缺那两段输出时把关方不放行；
 - 把关方的提示里带“每条发现要有跑出来的输出”；
 - 不带这些做法的站（别的 Line、Line 包、不是修毛病的单的动手方）提示不变。
+
+#828 之后这套长说明只发给带 kernel-line 标签的单（普通单改用 sia/kickoff.py 的英文短说明，检查在 test_kickoff.py），
+所以这里的单都带 kernel-line 标签；kernel-line 自己加的那几段规矩在 test_kernel_line_test_scope.py 查。
 """
 import json
 import subprocess
@@ -15,8 +18,11 @@ from sia.tests.test_change_note import SAMPLE
 from sia.tests.test_workflow import IMPL, REV, TOP, call, kernel
 
 BODY = "sia versions 在版本清单为空时崩溃。\n验收：空清单时打印“还没有版本”。"
-BUG = {"number": 9, "title": "空清单崩溃", "body": BODY, "labels": [{"name": "bug"}]}
-PLAIN = {"number": 9, "title": "空清单崩溃", "body": BODY, "labels": [{"name": "p1"}]}
+KL = {"name": workflow.KERNEL_LINE_LABEL}
+BUG = {"number": 9, "title": "空清单崩溃", "body": BODY, "labels": [{"name": "bug"}, KL]}
+PLAIN = {"number": 9, "title": "空清单崩溃", "body": BODY, "labels": [{"name": "p1"}, KL]}
+# kernel-line 的修毛病单，第 5 步的后半句换成 kernel-line 的说法（#798）
+KL_BUGFIX_RULE = workflow.BUGFIX_IMPLEMENTER_RULE.replace(workflow.BUGFIX_STEP5_TAIL, workflow.BUGFIX_STEP5_TAIL_KERNEL_LINE)
 BEFORE = "FAIL: test_empty_list (sia.tests.test_x.Versions)\nIndexError: list index out of range\nFAILED (errors=1)"
 AFTER = "Ran 1 test in 0.001s\n\nOK"
 REPRO = {"check": "python3 -m unittest sia.tests.test_x", "before": BEFORE, "after": AFTER}
@@ -58,22 +64,22 @@ class ImplementerPrompt(unittest.TestCase):
         for part in ("先失败后通过", "因为这个毛病而失败的检查", "修之前先跑这条检查，确认它失败", "再跑同一条命令，确认通过",
                      '"repro": {"check"', '"before"', '"after"', "把关方不放行", "提交顺序把关方看不到"):
             self.assertIn(part, p)
-        self.assertIn(workflow.BUGFIX_IMPLEMENTER_RULE, p)
+        self.assertIn(KL_BUGFIX_RULE, p)
 
     def test_body_line_item_gets_it_too(self):
-        self.assertIn(workflow.BUGFIX_IMPLEMENTER_RULE,
+        self.assertIn(KL_BUGFIX_RULE,
                       decide(item={**PLAIN, "body": BODY + "\n类型：修毛病"})["next"]["prompt"])
 
     def test_rule_appears_once(self):
-        self.assertEqual(decide()["next"]["prompt"].count(workflow.BUGFIX_IMPLEMENTER_RULE), 1)
+        self.assertEqual(decide()["next"]["prompt"].count(KL_BUGFIX_RULE), 1)
 
     def test_other_items_get_exactly_the_old_prompt(self):
-        for it in (None, PLAIN):
-            p = decide(item=it)["next"]["prompt"]
-            self.assertNotIn("先失败后通过", p)
-            self.assertNotIn("repro", p)
-            self.assertNotIn(workflow.PSTACK, p)
-            self.assertTrue(p.startswith(workflow.ROLE_BRIEF[IMPL] + "\n\n要做的工作："), it)
+        p = decide(item=PLAIN)["next"]["prompt"]
+        self.assertNotIn("先失败后通过", p)
+        self.assertNotIn("repro", p)
+        self.assertNotIn(workflow.PSTACK, p)
+        self.assertTrue(p.startswith(
+            workflow.ROLE_BRIEF[IMPL] + "\n" + workflow.KERNEL_LINE_TEST_RULE[IMPL] + "\n\n要做的工作："))
 
     def test_implementer_role_text_itself_is_untouched(self):
         self.assertNotIn(workflow.PSTACK, workflow.ROLE_BRIEF[IMPL])
@@ -124,14 +130,14 @@ class ReviewerPrompt(unittest.TestCase):
              "没跑过的不报", "报之前把每条发现的命令重跑一遍", "一条都没留下是正常结果")
 
     def test_every_default_line_review_carries_the_run_output_rule(self):
-        for it in (None, PLAIN, BUG):
+        for it in (PLAIN, BUG):
             p = review_prompt(handoff(REPRO), item=it)
             for part in self.PARTS:
                 self.assertIn(part, p, (it, part))
         self.assertEqual(workflow.ROLE_BRIEF[REV].count(workflow.PROVE_RULE), 1)
 
     def test_project_run_review_carries_it(self):
-        self.assertIn(workflow.PROVE_RULE, review_prompt(handoff(), item=None, project=PROJECT))
+        self.assertIn(workflow.PROVE_RULE, review_prompt(handoff(), item=PLAIN, project=PROJECT))
 
     def test_re_review_carries_it(self):
         failed = call(REV, {"verdict": "fail", "report": "第 1 类：没做到"}, step="review")
@@ -187,7 +193,7 @@ class FollowupCarriesItsScript(unittest.TestCase):
     def _review_prompts(self):
         failed = call(REV, {"verdict": "fail", "report": "第 1 类：没做到"}, step="review")
         return {"SIA 自己的 Run": review_prompt(handoff(REPRO)),
-                "项目 Run": review_prompt(handoff(), item=None, project=PROJECT),
+                "项目 Run": review_prompt(handoff(), item=PLAIN, project=PROJECT),
                 "复审": review_prompt(handoff(REPRO), kernel("review_copy"), failed, handoff(REPRO, step="fix"))}
 
     def test_every_review_that_carries_the_prove_rule_carries_it(self):
@@ -298,7 +304,7 @@ class ReviewerDoesNotLetItThrough(unittest.TestCase):
         h = []
         first = self._entry()["next"]
         self.assertEqual(first["role"], IMPL)
-        self.assertIn(workflow.BUGFIX_IMPLEMENTER_RULE, first["prompt"])
+        self.assertIn(KL_BUGFIX_RULE, first["prompt"])
         h.append(handoff(REPRO))
         self.assertEqual(self._entry(*h)["kernel"]["op"], "review_copy")
         h.append(kernel("review_copy"))
@@ -393,11 +399,10 @@ class PastedOutputInTheChangeNote(unittest.TestCase):
         self.assertEqual(decide(*h, passed(change_note=fenced(before=BEFORE)))["next"]["step"], "work")
 
     def test_other_items_are_sent_back_exactly_as_before(self):
-        for it in (None, PLAIN):
-            nxt = after_pass(fenced(), item=it)
-            self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"), it)
-            self.assertIn(SENT_BACK + "“退回几次”要写数字\n- 变更说明里不要写花了多少钱\n请改好后", nxt["prompt"])
-            self.assertEqual(nxt, after_pass(fenced(), item=it, repro=None))
+        nxt = after_pass(fenced(), item=PLAIN)
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertIn(SENT_BACK + "“退回几次”要写数字\n- 变更说明里不要写花了多少钱\n请改好后", nxt["prompt"])
+        self.assertEqual(nxt, after_pass(fenced(), item=PLAIN, repro=None))
 
     def test_rewrite_with_the_fenced_outputs_is_accepted_and_keeps_the_verdict(self):
         h = [handoff(REPRO2), kernel("review_copy"), passed(change_note=fenced(outside="花了 $3\n"))]
@@ -645,7 +650,6 @@ OLD_FIX = ("把关方的审查没有通过，结论原文如下：\n第 2 类：
            "结论里的每一条阻断理由，要么修好；要么在这一次尝试里确实做不到，{way}。\n"
            "请修复并提交，然后再交给把关方。")
 OLD_FIX_ITEM = OLD_FIX.format(way="就用 amend 写明理由、请决定方改锁定内容，或者写 .sia/question.md 问决定方")
-OLD_FIX_NO_ITEM = OLD_FIX.format(way="就写 .sia/question.md 问决定方")
 
 
 class FixPromptMentionsRepro(unittest.TestCase):
@@ -681,10 +685,8 @@ class FixPromptMentionsRepro(unittest.TestCase):
 
     def test_other_items_get_exactly_the_old_fix_prompt(self):
         self.assertEqual(self._fix(self.FAILED, item=PLAIN), OLD_FIX_ITEM)
-        self.assertEqual(self._fix(self.FAILED, item=None), OLD_FIX_NO_ITEM)
         self.assertEqual(self._fix(self.FAILED, item=PLAIN, project=PROJECT), OLD_FIX_ITEM)
-        for p in (OLD_FIX_ITEM, OLD_FIX_NO_ITEM):
-            self.assertNotIn("repro", p)
+        self.assertNotIn("repro", OLD_FIX_ITEM)
 
     def test_through_the_real_entry(self):
         msg = {"mode": "work", "request": "", "item": BUG, "history": [handoff(REPRO), kernel("review_copy"), self.FAILED]}

@@ -25,7 +25,7 @@ import json
 import re
 from pathlib import Path
 
-from sia import change_note, definition, domain, linepackage, station, target
+from sia import change_note, definition, domain, kickoff, linepackage, station, target
 from sia import role as roledef
 
 PLUGIN = "mattpocock-skills"
@@ -266,7 +266,14 @@ def _hold_bugfix_passes(h: list[dict], item: dict | None) -> list[dict]:
         res = e.get("result") if isinstance(e.get("result"), dict) else {}
         if _conclusion(e) and res.get("verdict") == "pass":
             missing = _repro_missing(_repro(h[:i]))
-            if missing:
+            if missing and _ordinary():
+                keys = " and ".join(k for k, label in REPRO_PARTS if label in missing)
+                report = (f'Fail (reason 1): this Order is a bug fix and the handoff had no "{keys}" in "repro". '
+                          "Add a check that fails because of the bug and hand off again with "
+                          '"repro": {"check", "before", "after"}, outputs verbatim. (SIA recorded this; the reviewer '
+                          "had passed the change. Its report: " + str(res.get("report") or "(none)") + ")")
+                e = {**e, "result": {**res, "verdict": "fail", "report": report}}
+            elif missing:
                 report = ("不通过（第 1 类：没满足验收条件）：这张单是修毛病的单，动手方交回里缺" + "、".join(missing)
                           + "。请按任务说明补上：先有因为这个毛病而失败的检查，交回时在 .sia/result.json 的 repro 里带上两段输出原文。"
                           "（这一条由 SIA 记下；把关方原来判的是通过，原结论：" + str(res.get("report") or "（无）") + "）")
@@ -373,6 +380,20 @@ KERNEL_LINE_TEST_RULE = {
 
 def is_kernel_line(item: dict | None) -> bool:
     return KERNEL_LINE_LABEL in _label_names(item)
+
+
+# #828：这次编排是不是默认 Line 上的普通单（SIA 自己的和项目的；没有任务单、只有需求的也算）。是，就用 sia/kickoff.py 的
+# 英文短说明；带 kernel-line 标签的单、按 Line 包走的、别的定义，说明逐字不变。和 _TARGET 一样由 decide 一进来定下。
+_ORDINARY: contextvars.ContextVar = contextvars.ContextVar("ordinary", default=False)
+
+
+def _ordinary() -> bool:
+    return _ORDINARY.get()
+
+
+def _note_spec() -> dict:
+    """收尾材料按哪一份格式查：普通单是 kickoff.NOTE（英文四节，原来的中文节名仍认），其余取对象说明。"""
+    return kickoff.NOTE if _ordinary() else _tgt()["note"]
 
 
 def _role_brief(name: str, item: dict | None = None) -> str:
@@ -492,6 +513,8 @@ def _amend_problem(r: dict, item: dict | None) -> str:
     if not isinstance(a, dict) or not item:
         return ""
     body, old = a.get("body"), item.get("body") or ""
+    if _ordinary():
+        old = kickoff.order_text(item)  # #828：普通单给实例看的正文不带 JSON 副本，长度照它看到的那份比
     if isinstance(body, str) and body.lstrip().startswith(DIFF_NOTE_PREFIX):
         short = True
     else:
@@ -505,8 +528,10 @@ def _amend_problem(r: dict, item: dict | None) -> str:
 
 def _amend_request(r: dict, item: dict | None) -> dict | None:
     if isinstance(r.get("amend"), dict) and item and not _amend_problem(r, item):
-        return _kernel("amend", "amend", issue=item["number"], body=r["amend"].get("body"),
-                       reason=r["amend"].get("reason"))
+        body = r["amend"].get("body")
+        if _ordinary():
+            body = kickoff.with_json_copy(body, item)  # 实例没看到的 JSON 副本接回去，改单不会把它从 issue 里改掉
+        return _kernel("amend", "amend", issue=item["number"], body=body, reason=r["amend"].get("reason"))
     return None
 
 
@@ -527,6 +552,13 @@ def _prior_reports(h: list[dict]) -> list[str]:
 
 def _review_prompt(item: dict | None, work: str, h: list[dict] | None = None) -> str:
     # 第一次审查的提示词固定；复审只多附把关方自己此前的不通过结论，不带动手方的任何说明，也不提第几次。
+    if _ordinary():
+        repro = None
+        if is_bugfix(item):
+            given = _repro(h or [])
+            missing = [k for k, label in REPRO_PARTS if label in _repro_missing(given)]
+            repro = kickoff.repro_text(given, missing, _clip)
+        return kickoff.reviewer(item, work, REVIEW_COPY, _prior_reports(h or []), repro)
     criteria = (f"工作项 #{item['number']} 的锁定内容（Spec 轴对照其中的验收条件）：\n{item['body']}"
                 if item else f"需求：\n{work}")
     prior = _prior_reports(h or [])
@@ -560,7 +592,10 @@ _REQUEST_HELP = {"skill": "{{\"skill\": \"技能名\", \"args\": \"...\"}}",
                  "suggest_label": "{{\"suggest_label\": {{\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}}}"}
 
 
-def _wrapup_prompt(verdict: str, ok: bool, defn=None) -> str:
+def _wrapup_prompt(verdict: str, ok: bool, defn=None, en: str = "") -> str:
+    """en：同一个判定的英文说法；默认 Line 的各处都给，普通单（#828）的收尾用它。"""
+    if _ordinary() and en:
+        return kickoff.wrapup(en, ok)
     text = WRAPUP.format(verdict=verdict) + _tgt().get("wrapup_extra", "")  # 只有项目那份有；自定义 Line 的措辞不动
     if defn is not None and defn.wrapup and defn.wrapup.requests != definition.WRAPUP_REQUESTS:
         allowed = "、".join(_REQUEST_HELP[k] for k in defn.wrapup.requests) or "（无）"
@@ -830,7 +865,10 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
     if _LINE.get() is not None:
         return _enter_line(defn, node, item, request, h, arts, st)
     if _sia_gate(defn, node):
-        return _next(REVIEWER, "review", _review_prompt(item, _work(request, item, defn), h), False)
+        work = request if _ordinary() else _work(request, item, defn)  # 普通单的短说明里需求原样放，不套领域说明
+        return _next(REVIEWER, "review", _review_prompt(item, work, h), False)
+    if _ordinary() and node.role == IMPLEMENTER:
+        return _next(IMPLEMENTER, node.id, kickoff.builder(item, request, is_bugfix(item), _remote_check_names(item)), False)
     work = _work(request, item, defn)
     role_prompt = dict(defn.roles).get(node.role)  # 角色文件里的角色定义（definition.load 填）
     brief = node.brief
@@ -1160,9 +1198,12 @@ def _decide_target(msg: dict, defn=None) -> dict:
     except target.TargetError as e:  # 内核给的 project 不合形状：不猜，直接按失败收尾并说明
         return _done(False, f"编排输入里的 project 不合约定的形状：{e}")
     token = _TARGET.set(tgt)
+    default_line = (defn is None or defn is DEFAULT_DEFINITION) and _LINE.get() is None
+    ordinary = _ORDINARY.set(default_line and not is_kernel_line(msg.get("item")))
     try:
         return _decide(msg, defn)
     finally:
+        _ORDINARY.reset(ordinary)
         _TARGET.reset(token)
 
 
@@ -1194,6 +1235,8 @@ def _decide(msg: dict, defn=None) -> dict:
             cur = _current(defn, _walk(defn, h, item)[0])
             if cur and cur.kind == "agent" and cur.role == role:
                 step = cur.id
+        if _ordinary():
+            return _next(role, step, kickoff.kernel_reply(last.get("output", ""), last.get("data")), True)
         return _next(role, step, f"内核的答复：{last.get('output', '')}\n"
                                    f"{json.dumps(last.get('data') or {}, ensure_ascii=False)}", True)
     r = last.get("result") if isinstance(last.get("result"), dict) else {}
@@ -1258,13 +1301,15 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
         if ok and reviews and (reviews[-1].get("result") or {}).get("verdict") != "pass":
             # 最近一次审查没通过，动手方没修复、没再交审查就报 done：不能当作通过收尾。
             return _next(REVIEWER, "wrapup:fail",
-                         _wrapup_prompt("不通过（最近一次审查未通过，动手方没有修复或再交审查就收尾了）", False), True)
+                         _wrapup_prompt("不通过（最近一次审查未通过，动手方没有修复或再交审查就收尾了）", False,
+                                        en="fail (the last review failed and the builder wrapped up without fixing it)"), True)
         if ok and legacy and _walk(defn, h, item)[3]["gate_refused"]:
             # review_copy 被内核拒绝后没有再办成、没经过审查，动手方就报 done：不能当作通过，按不通过收尾
             return _done(False, f"不通过：review_copy 被内核拒绝后没有办成，也没经过审查，动手方就报了 done：{summary}")
         if legacy and any(e.get("role") == REVIEWER for e in h):
             return _next(REVIEWER, "wrapup:" + ("ok" if ok else "fail"),
-                         _wrapup_prompt("通过，动手方已收尾" if ok else "动手方放弃了", ok), True)
+                         _wrapup_prompt("通过，动手方已收尾" if ok else "动手方放弃了", ok,
+                                        en="pass, and the builder wrapped up" if ok else "the builder gave up"), True)
         if not legacy:  # 声明了收尾的 Line，动手方自己报 done 也不能跳过收尾
             gst = _walk(defn, h, item)[3]
             pending = gst["gate_failed"] or gst["gate_refused"]
@@ -1283,6 +1328,8 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
         idle += 1
     if idle >= MAX_IDLE_TURNS:
         return _finish(defn, False, f"动手方连续 {idle} 轮没有说明下一步，这一项按失败收尾。", role)
+    if _ordinary():
+        return _next(role, "work", kickoff.IDLE, True)
     return _next(role, "work", f"你这一轮没有在 .sia/result.json 里写下一步。\n{PROTOCOL}", True)
 
 
@@ -1292,7 +1339,7 @@ def _bad_note(r: dict, item: dict | None = None, before: list[dict] | None = Non
     text = r.get("change_note") or ""
     if isinstance(text, str) and is_bugfix(item):
         text = _without_pasted_repro(text, _repro(before or []))
-    return change_note.problems(text, _tgt()["note"])
+    return change_note.problems(text, _note_spec())
 
 
 INHERITED = ("verdict", "report", "followups", "followups_title")
@@ -1353,7 +1400,8 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
         if req:  # 只请求技能的审查轮不是审查结论：不算不通过，但连续请求有上限
             if _skill_streak(h, REVIEWER) > MAX_SKILL_REQUESTS:
                 return _next(REVIEWER, "wrapup:fail",
-                             _wrapup_prompt(f"不通过，把关方审查时连续请求技能超过 {MAX_SKILL_REQUESTS} 次", False), True)
+                             _wrapup_prompt(f"不通过，把关方审查时连续请求技能超过 {MAX_SKILL_REQUESTS} 次", False,
+                                            en=f"fail (the reviewer asked for a skill more than {MAX_SKILL_REQUESTS} times in a row)"), True)
             return req
     if r.get("verdict") == "pass":
         bad = _bad_note(r, item, h[:-1])
@@ -1363,9 +1411,15 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
             tries, label = _note_tries(h, item), _tgt()["note"]["label"]
             if tries > MAX_NOTE_RETRIES:
                 return _next(REVIEWER, "wrapup:fail", _wrapup_prompt(
-                    f"不通过：{label}已退回重写 {MAX_NOTE_RETRIES} 次，仍不合格", False), True)
+                    f"不通过：{label}已退回重写 {MAX_NOTE_RETRIES} 次，仍不合格", False,
+                    en=f"fail (the change note was sent back {MAX_NOTE_RETRIES} times and is still not acceptable)"), True)
             # 修毛病的单（#744、#748）：说明里有围栏在输出自带的反引号行上提前收尾时，说出原因和改法。
             short = _fence_too_short(r.get("change_note"), _repro(h[:-1])) if is_bugfix(item) else 0
+            if _ordinary():
+                hint = (f"\nThe builder's output has a line of {short} backticks, which closed your fence early; "
+                        f"open and close that fence with at least {short + 1} backticks." if short else "")
+                return _next(REVIEWER, "review",
+                             kickoff.note_rewrite(bad, tries, MAX_NOTE_RETRIES, bool(item), hint), True)
             hint = (f"\n这次交回的输出里有一行 {short} 个反引号：围栏在那一行就提前收尾了，后面的照抄行被当成{label}正文来查；"
                     f"请把围栏起止两行改成至少 {short + 1} 个反引号。" if short else "")
             return _next(REVIEWER, "review",
@@ -1379,12 +1433,15 @@ def _verdict(h: list[dict], r: dict, item: dict | None, work: str) -> dict:
                             "或把要问决定方的问题写进 .sia/question.md 后结束本轮。\n" if item else
                             "如果问题出在需求本身，把要问决定方的问题写进 .sia/question.md 后结束本轮。\n")
                          + _tgt()["note"]["template"], True)
-        return _next(IMPLEMENTER, "work", _tgt()["pass_next"], True)
+        return _next(IMPLEMENTER, "work", kickoff.PASS if _ordinary() else _tgt()["pass_next"], True)
     fails = sum(1 for e in h if _conclusion(e) and (e.get("result") or {}).get("verdict") != "pass")
     if fails > MAX_RETURNS:
         return _next(REVIEWER, "wrapup:fail",
-                     _wrapup_prompt(f"不通过，已到退回上限（{MAX_RETURNS} 次）", False), True)
+                     _wrapup_prompt(f"不通过，已到退回上限（{MAX_RETURNS} 次）", False,
+                                    en=f"fail (returned to the builder {MAX_RETURNS} times, the limit)"), True)
     report = r.get("report") or h[-1].get("output", "")
+    if _ordinary():
+        return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item)), True)
     way = ("就用 amend 写明理由、请决定方改锁定内容，或者写 .sia/question.md 问决定方" if item else
            "就写 .sia/question.md 问决定方")
     return _next(IMPLEMENTER, "fix", f"把关方的审查没有通过，结论原文如下：\n{report}\n"
