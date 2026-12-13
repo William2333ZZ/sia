@@ -2,8 +2,8 @@
 
 `run(k, a, inst, argv, ...)` starts the process through launcher's sandbox arguments, copies its output into the
 Run's process record as it comes, ends its whole process group when it is stopped, out of time or past its timeout,
-clears what the instance left behind (k.clear) and returns (ending, stdout, exit code). An OpenCode call also gets
-its model gateway here; the handle keeps it as k.gateway for the caller to read.
+clears what the instance left behind (k.clear) and returns (ending, stdout, exit code). An agent call that goes
+through the Kernel's model gateway (calls.call hands it in as relay) has it served here for the length of the call.
 """
 
 from __future__ import annotations
@@ -54,14 +54,14 @@ def kill_group(pgid: int | None, sig: int) -> None:
 
 
 def run(k, a: dict, inst: launcher.Instance, argv: list[str], stdin: str | None,
-        timeout: float, time_left, label: str = "", agent_login: bool = False) -> tuple[str, str, int]:
-    """在沙箱里运行一个进程（_sandboxed）；OpenCode 的这一次另起模型转发，词元到顶就结束它，结局记 quota。
-    A call whose upstream refuses for quota (agents.Gateway._heard) ends as quota too, unless the Run's time ran out."""
-    k.gateway = None
-    if agents.GATEWAY_BOOT not in argv:
+        timeout: float, time_left, label: str = "", agent_login: bool = False,
+        relay: agents.Gateway | None = None) -> tuple[str, str, int]:
+    """在沙箱里运行一个进程（_sandboxed）。With a model gateway (relay, ADR-0030) it serves the call, and a call the
+    gateway cuts (its token cap, or the upstream refusing for quota: agents.Gateway._heard) ends as quota, unless the
+    Run's time ran out."""
+    if relay is None:
         return _sandboxed(k, a, inst, argv, stdin, timeout, time_left, label, agent_login)
-    settings = agents.opencode_settings(k.config.raw().get("opencode"))
-    k.gateway = gw = agents.Gateway(settings, k.kernel_dir, a["id"])
+    gw = relay
     gw.start(inst.state_dir / agents.GATEWAY_SOCKET)
     gateway_ended = []
 

@@ -1,9 +1,11 @@
-"""One agent call (protected Kernel): its instance, the sandboxed run, the parsed outcome, plan usage, and what
-the call costs the Run.
+"""One agent call (protected Kernel): its instance, the sandboxed run, the outcome, plan usage, and what the call
+costs the Run.
 
-`call_agent` runs the implementer or the reviewer for one step of a Run; `run_triage` runs the triage Agent (ADR-0022)
-for a decision maker's matter and charges the Run it came from. Both take their instance from `new_instance` and
-book their cost and call record on the Run through `spend`.
+`call` is the one way the Kernel calls an agent program: it runs the program in the sandbox and reads what the call
+came to through the program's adapter (agents.CallOutcome), so nothing here depends on who did the work. Every
+caller goes through it: `call_agent` for the implementer or the reviewer in one step of a Run, `run_triage` for the
+triage Agent (ADR-0022), kernel_flow for the core reviewer, keeper for a keeper round. call_agent and run_triage take
+their instance from `new_instance` and book their cost and call record on the Run through `spend`.
 """
 
 from __future__ import annotations
@@ -89,43 +91,53 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
     started = time.monotonic()
     prompt = _for_reviewer(a, role, _with_answers(a, prompt), cfg)
     try:
-        argv = adapter.argv(inst, prompt, budget, resume["session"] if resume else None)
-    except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动：不启动，按报错收尾
-        return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
-    before = plan_usage.latest(k.kernel_dir).get(program)
-    try:
-        kind, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds, time_left,
-                                             agent_login=True)
-    except limits.ConfigError as e:  # 模型转发起不来（密钥文件、词元记录出了问题）
+        ending, result = call(k, a, adapter, inst, prompt, budget, cfg, time_left, resume["session"] if resume else None)
+    except limits.ConfigError as e:  # 例如技能副本在尝试中途被改动、模型转发起不来：不启动，按报错收尾
         return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
     if launcher.adopt_codex_login(inst):  # Codex 刷新了登录、写成了自己的新文件：存回专用登录
         k.record.event("codex_login_refreshed", a["id"], role=role)
-    result = adapter.parse(stdout, code)
-    # 套餐用量（#38）：这次的词元数、调用后的额度读数（和调用前最近的一次一起记下）。
-    if program == "codex":
-        reading = plan_usage.codex_reading(inst.codex_home, result.session_id)
-        tokens = plan_usage.codex_tokens(result.usage)
-    elif program == "opencode":
-        reading, tokens = None, agents.call_tokens(program, stdout, result, k.gateway)
-    else:
-        reading, tokens = plan_usage.claude_reading(stdout), plan_usage.claude_tokens(stdout)
-    if reading:
-        plan_usage.save(k.kernel_dir, program, reading)
-    gw = k.gateway  # its token cap or the upstream's quota refusal (#715) ended the call: say that, not the output
-    if gw and (gw.hit or gw.refused_until) and not result.ok and kind in ("finished", "quota"):
-        kind, result = "quota", dataclasses.replace(result, output=gw.hit_text)
-    result = dataclasses.replace(result, tokens=tokens, quota={
-        "before": {key: v for key, v in before.items() if key != "at"} if before else None,
-        "after": reading} if reading else None)
-    if result.ok is False and plan_usage.exhausted(reading):
-        kind = "quota"
-    if result.ok is False and agents.quota_exhausted(result):
-        kind = "quota"
-    elif result.ok is False and kind == "finished" and agents.login_failed(result):
-        kind = "login"
-    if kind == "finished":
-        kind = "ok" if result.ok else "error"
-    return kind, result, time.monotonic() - started, inst.state_dir
+    return ending, result, time.monotonic() - started, inst.state_dir
+
+
+class NotStarted(limits.ConfigError):
+    """The adapter would not start the call: adapter.argv refused it (a skill copy changed during the Run, ...)."""
+
+
+def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: str, budget: Decimal,
+         cfg: limits.KernelConfig, time_left, resume: str | None = None, label: str = "") -> tuple[str, agents.CallOutcome]:
+    """Run one agent call in the sandbox and say how it ended: (ending, outcome).
+
+    ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
+    quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
+    (outcome.stop), which is not the work's fault. A Kernel ending always stands: a stop the program reports on a
+    call the Kernel ended is dropped. The program's plan reading after the call is saved (#38), with the one before it
+    in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError when the model gateway could
+    not be set up."""
+    try:
+        argv = adapter.argv(inst, prompt, budget, resume)
+    except limits.ConfigError as e:
+        raise NotStarted(str(e)) from e
+    before = plan_usage.latest(k.kernel_dir).get(inst.program)
+    gw = adapter.relay(k.kernel_dir, a["id"], k.config.raw())
+    kind, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds, time_left, label,
+                                         agent_login=True, relay=gw)
+    out = adapter.outcome(inst, stdout, code)
+    if gw is not None:  # the call went through the Kernel's model gateway: count what it counted, sub-agents included
+        out = dataclasses.replace(out, tokens=dict(gw.tokens))
+        ended = gw.ended_by()  # its token cap or the upstream's quota refusal (#715) ended the call: say that
+        if ended and (kind == "quota" or (kind == "finished" and not out.ok)):
+            out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended)
+    if out.stop is not None and kind not in ("finished", "quota"):
+        # The Kernel ended the call (stopped, out of time, past its timeout): that is how it ended. What the program
+        # said on its way out does not turn it into a pause.
+        out = dataclasses.replace(out, stop=None)
+    if out.reading:
+        plan_usage.save(k.kernel_dir, inst.program, out.reading)
+        out = dataclasses.replace(out, quota={
+            "before": {x: v for x, v in before.items() if x != "at"} if before else None, "after": out.reading})
+    if out.stop is not None:
+        return out.stop.ending, out
+    return ("ok" if out.ok else "error") if kind == "finished" else kind, out
 
 
 def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str]:
@@ -169,18 +181,13 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
                    max_budget_usd=str(budget), prompt=brief(prompt))
     started = time.monotonic()
     try:
-        argv = adapter.argv(inst, prompt, budget, None)
+        ending, result = call(k, a, adapter, inst, prompt, budget, cfg, lambda: float("inf"))
     except limits.ConfigError as e:
         return None, policy, str(e)
-    ending, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds,
-                                           lambda: float("inf"), agent_login=True)
-    result = adapter.parse(stdout, code)
-    if ending == "finished":
-        ending = "ok" if result.ok else "error"
     cost = result.session_total_usd or Decimal("0")
     spend(a, cost, {"role": launcher.TRIAGE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                     "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                    **({"tokens": t} if (t := agents.call_tokens(program, stdout, result, k.gateway)) else {})})
+                    **({"tokens": result.tokens} if result.tokens else {})})
     k.runs.save(a)
     k.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))

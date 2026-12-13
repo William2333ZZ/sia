@@ -235,10 +235,10 @@ class OneCall(unittest.TestCase):
                   "spent_usd": "0", "calls": []}
         inst = launcher.Instance("implementer", self.d / "ws", self.d / "state", "opencode")
         self.cfg = types.SimpleNamespace(call_timeout_seconds=2400, limits=types.SimpleNamespace(per_attempt_seconds=HOUR))
-        self.clock, self.sent, self.heard = Clock(), [], []
+        self.clock, self.sent, self.heard, self.gateways = Clock(), [], [], []
         self.replies = [(429, {}, b"")]
         for patcher in (mock.patch.object(agents, "time", self.clock),
-                        mock.patch.object(agents.Gateway, "start", lambda gw, path: None),
+                        mock.patch.object(agents.Gateway, "start", lambda gw, path: self.gateways.append(gw)),
                         mock.patch.object(agents.Gateway, "upstream", self.upstream),
                         mock.patch.object(calls, "new_instance", lambda *args, **kw: inst),
                         mock.patch.object(sandbox_run, "_sandboxed", self.opencode)):
@@ -255,7 +255,7 @@ class OneCall(unittest.TestCase):
         """Like OpenCode against a refusing gateway: asks again five seconds after each answer, prints nothing,
         until the Kernel ends it. Between answers it checks what sandbox_run._sandboxed checks, in its order:
         the stop switch, the time left (with the gateway's cut), the per-call timeout."""
-        deadline = self.clock.at + timeout
+        deadline, gw = self.clock.at + timeout, self.gateways[-1]
         for _ in range(50):
             if k.stop_requested():
                 return "stopped", "", -15
@@ -263,7 +263,7 @@ class OneCall(unittest.TestCase):
                 return "time_limit", "", -15
             if self.clock.at >= deadline:
                 return "timeout", "", -9
-            r = k.gateway.handle("POST", "/responses", ASK, k.gateway.upstream)
+            r = gw.handle("POST", "/responses", ASK, gw.upstream)
             self.heard.append(b"".join(r.chunks))
             r.done()
             if r.status == 200:
