@@ -20,10 +20,12 @@ from kernel.records import now
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
 
-# ====================================================================== Line 包（ADR-0030）：装在别处写的一条 Line
+# ====================================================================== Line packages (ADR-0030): install a Line
+# written elsewhere
 #
-# 存在 <内核存储>/lines/<名字>/<编号>/ 下：line/ 是抄来的那一份，meta.json 记指纹和时间；
-# current 写着现在用第几份。内核只管抄、放进现场，包里写的上限、沙箱、检查命令一概不看。
+# Stored under <Kernel storage>/lines/<name>/<number>/: line/ is the copy taken, meta.json records the fingerprint and
+# the time; current says which copy is in use. The Kernel only copies it and puts it in the workspace. It never reads
+# the limits, sandbox or check commands written in the package.
 
 LINE_MAX_BYTES = 5 * 1024 * 1024
 
@@ -33,7 +35,7 @@ def lines(k) -> Path:
 
 
 def line_current(k, name: str) -> int | None:
-    """这条 Line 现在用第几份；没装是 None。"""
+    """Which copy of this Line is in use; None when it is not installed."""
     try:
         n = int((lines(k) / name / "current").read_text())
     except (OSError, ValueError):
@@ -46,7 +48,7 @@ def line_files(k, name: str, n: int) -> Path:
 
 
 def _digest(root: Path) -> tuple[str, int]:
-    """（指纹, 字节数）。"""
+    """(fingerprint, byte count)."""
     import hashlib
     h, size = hashlib.sha256(), 0
     for f in sorted(x for x in root.rglob("*") if x.is_file()):
@@ -61,20 +63,20 @@ def read_package(source: str, dest: Path) -> tuple[str, str]:
     config.Unchanged says, in plain words, why it can't be installed."""
     src = Path(source) / "line"
     if src.is_symlink() or not src.is_dir():
-        raise config.Unchanged(f"{source} 里没有 line/ 这个目录")
+        raise config.Unchanged(f"{source} has no line/ directory")
     try:
-        versions.copy_plain(src, dest / "line", what="Line 包")
+        versions.copy_plain(src, dest / "line", what="Line package")
     except versions.NotPlain as e:
         raise config.Unchanged(str(e)) from None
     digest, size = _digest(dest / "line")
     if size > LINE_MAX_BYTES:
-        raise config.Unchanged(f"line/ 一共 {size} 字节，最多 {LINE_MAX_BYTES}")
+        raise config.Unchanged(f"line/ has {size} bytes in all, at most {LINE_MAX_BYTES}")
     try:
         name = json.loads((dest / "line" / "definition.json").read_text(encoding="utf-8"))["name"]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         name = None
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        raise config.Unchanged("line/definition.json 里要有 name（小写字母、数字和连字符）")
+        raise config.Unchanged("line/definition.json must have a name (lowercase letters, digits and hyphens)")
     return name, digest
 
 
@@ -89,7 +91,7 @@ def line_copy(k, name: str, digest: str) -> tuple[int, bool]:
 
 
 def install_line(k, source: str) -> tuple[bool, str]:
-    """决定方的 `sia line install <目录>`。"""
+    """The decision maker's `sia line install <directory>`."""
     root = lines(k)
     root.mkdir(parents=True, exist_ok=True)
     with filelock.hold(root / ".lock"), tempfile.TemporaryDirectory(prefix=".new-", dir=root) as tmp:
@@ -98,18 +100,19 @@ def install_line(k, source: str) -> tuple[bool, str]:
         try:
             name, digest = read_package(source, new)
         except config.Unchanged as e:
-            return False, f"没有装：{e}。"
+            return False, f"Not installed: {e}."
         home = root / name
         home.mkdir(exist_ok=True)
         n, there = line_copy(k, name, digest)
         if there and n == line_current(k, name):
-            return True, f"Line {name} 现在用的第 {n} 份就是这一份，没有重装。"
+            return True, f"Line {name} already uses this one as copy {n}. It was not installed again."
         if not there:
             (new / "meta.json").write_text(json.dumps({"digest": digest, "at": now()}))
             new.rename(home / str(n))
         filelock.replace_text(home / "current", str(n))
     k.record.event("line_installed", None, line=name, number=n, digest=digest[:12])
-    return True, f"装好了：Line {name} 第 {n} 份。走这条 Line 的项目之后开工的 Run 用它（让一个项目走它：`sia project line <项目名> {name}`）。"
+    return True, (f"Installed: Line {name}, copy {n}. Runs that start later in projects on this Line use it "
+                  f"(to put a project on it: `sia project line <project> {name}`).")
 
 
 def line_numbers(home: Path) -> list[int]:
@@ -117,17 +120,17 @@ def line_numbers(home: Path) -> list[int]:
 
 
 def line_back(k, name: str) -> tuple[bool, str]:
-    """`sia line back <名字>`：回到上一份。"""
+    """`sia line back <name>`: go back to the previous copy."""
     n = line_current(k, name) if NAME_RE.fullmatch(name or "") else None
     if n is None:
-        return False, f"没有改：没装过叫 {name} 的 Line。"
+        return False, f"Nothing changed: no Line named {name} was ever installed."
     with filelock.hold(lines(k) / ".lock"):
         before = [x for x in line_numbers(lines(k) / name) if x < n]
         if not before:
-            return False, f"没有改：Line {name} 前面没有更早的一份了。"
+            return False, f"Nothing changed: Line {name} has no earlier copy."
         filelock.replace_text(lines(k) / name / "current", str(before[-1]))
     k.record.event("line_back", None, line=name, was=n, number=before[-1])
-    return True, f"Line {name} 回到第 {before[-1]} 份，之后开工的项目 Run 用它。"
+    return True, f"Line {name} is back to copy {before[-1]}. Project Runs that start later use it."
 
 
 def line_restore(k, name: str, n: int | None) -> None:
@@ -142,7 +145,8 @@ def line_restore(k, name: str, n: int | None) -> None:
 
 
 def put_line(k, a: dict, ws: Path) -> None:
-    """把这次 Run 开工时定下的那一份 Line 放进现场 ws 的 line/；不走 Line 的 Run 什么都不做。"""
+    """Put the copy of the Line fixed at this Run's start into the workspace ws's line/. A Run on no Line does
+    nothing."""
     if "line" not in a:
         return
     shutil.rmtree(ws / "line", ignore_errors=True)
@@ -150,13 +154,14 @@ def put_line(k, a: dict, ws: Path) -> None:
 
 
 def line_field(a: dict) -> dict | None:
-    """给编排方案的输入里的 line；不走 Line 的 Run 是 None。"""
+    """The line in the Workflow's input. None for a Run on no Line."""
     return {"name": a["line"]["name"], "dir": str(Path(a["workspace"]) / "line")} if "line" in a else None
 
 
 def line_not_echoed(a: dict, step) -> str:
-    """编排方案这次的输出没有带回 Line：原因；带回了、不走 Line 是空串。旧的 SIA 会不吭声地按默认 Line 做完。"""
+    """The reason when the Workflow's output did not bring the Line back. Empty when it did, or for a Run on no Line.
+    An older SIA quietly finishes on the default Line."""
     name = (a.get("line") or {}).get("name")
     if name is None or (isinstance(step, dict) and step.get("line") == name):
         return ""
-    return f"这次 Run 走 Line {name}，SIA 的这一步没有带回它：这一版 SIA 可能还不认 Line。"
+    return f"This Run is on Line {name}, but this step of SIA did not bring it back: this SIA version may not know Lines yet."

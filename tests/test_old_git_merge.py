@@ -1,4 +1,4 @@
-"""git 太旧（没有 merge-tree --merge-base）时的三方合并：和新 git 合出来的一样。"""
+"""A three-way merge when git is too old (no merge-tree --merge-base): the same result as a new git."""
 
 import tempfile
 import unittest
@@ -17,7 +17,7 @@ class OldGit(unittest.TestCase):
         project_tree.git(self.repo, "init", "-q", "--bare")
 
     def tree(self, files: dict) -> str:
-        """{路径: 内容 或 (模式, 内容)}"""
+        """{path: content or (mode, content)}"""
         index = self.repo / "idx"
         index.unlink(missing_ok=True)
         rows = ""
@@ -59,11 +59,11 @@ class OldGit(unittest.TestCase):
 
     def test_every_other_kind_of_clash_is_reported_and_something_is_kept(self):
         for name, base, ours, theirs in (
-                ("删改", {"a": "1\n", "k": "k"}, {"k": "k"}, {"a": "2\n", "k": "k"}),
-                ("改删", {"a": "1\n", "k": "k"}, {"a": "2\n", "k": "k"}, {"k": "k"}),
-                ("都新加", {"k": "k"}, {"k": "k", "a": "1\n"}, {"k": "k", "a": "2\n"}),
-                ("链接", {"a": ("120000", "x"), "k": "k"}, {"a": ("120000", "y"), "k": "k"}, {"a": ("120000", "z"), "k": "k"}),
-                ("二进制", {"a": "\0\1", "k": "k"}, {"a": "\0\2", "k": "k"}, {"a": "\0\3", "k": "k"})):
+                ("delete-change", {"a": "1\n", "k": "k"}, {"k": "k"}, {"a": "2\n", "k": "k"}),
+                ("change-delete", {"a": "1\n", "k": "k"}, {"a": "2\n", "k": "k"}, {"k": "k"}),
+                ("both added", {"k": "k"}, {"k": "k", "a": "1\n"}, {"k": "k", "a": "2\n"}),
+                ("link", {"a": ("120000", "x"), "k": "k"}, {"a": ("120000", "y"), "k": "k"}, {"a": ("120000", "z"), "k": "k"}),
+                ("binary", {"a": "\0\1", "k": "k"}, {"a": "\0\2", "k": "k"}, {"a": "\0\3", "k": "k"})):
             got, conflicts = self.merge(base, ours, theirs)
             self.assertEqual(conflicts, ["a"], name)
             self.assertIn("a", self.show(got), name)

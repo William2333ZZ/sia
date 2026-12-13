@@ -101,8 +101,8 @@ class PublishedAttempts(Case):
         self.assertTrue(pr["title"].startswith("Run 1: "))
         # The results of both checks are posted as comments.
         comments = "\n".join(pr["comments"])
-        self.assertIn("候选版本自带的检查：通过", comments)
-        self.assertIn("防砖化检查：通过", comments)
+        self.assertIn("The candidate's own checks: passed", comments)
+        self.assertIn("Self-change check: passed", comments)
         # After the merge the main branch is version 2; the PR brings in only this Run's changes.
         self.assert_live_is_version(2)
         merge = self.home.git("rev-parse", "sia-live").strip()
@@ -119,8 +119,8 @@ class PublishedAttempts(Case):
         [pr] = self.home.prs()
         self.assertEqual(pr["state"], "closed")
         self.assertIn("Not swapped in", pr["comments"][-1])
-        self.assertIn("防砖化检查没通过", pr["comments"][-1])
-        self.assertIn("运行版本保持不变，仍是第 1 版", pr["comments"][-1])
+        self.assertIn("The self-change check failed", pr["comments"][-1])
+        self.assertIn("The current version stays as it is: version 1", pr["comments"][-1])
         self.assert_live_is_version(1)
 
     def test_attempt_refused_before_the_queue_opens_no_pr(self):
@@ -129,7 +129,7 @@ class PublishedAttempts(Case):
                                github={"kind": "fake"})
         r = self.home.sia("run", "no change note")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("没有变更说明", r.stdout)
+        self.assertIn("No change note", r.stdout)
         self.assertFalse(self.home.bare.exists())
 
     def test_rollback_leaves_a_commit_and_a_note_on_the_rolled_back_pr(self):
@@ -204,7 +204,7 @@ class GitHubDown(Case):
         store.write_text(json.dumps({"next": 1, "issues": {}, "prs": {}, "fail": {"*": -1}}))
         r = self.home.sia("run", "add a greeting command")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("已换上第 2 版", r.stdout)
+        self.assertIn("Swapped in version 2", r.stdout)
         self.assertEqual(self.home.prs(), [])
         status = self.home.sia("status").stdout
         self.assertIn("not yet published to GitHub", status)
@@ -221,7 +221,7 @@ class GitHubDown(Case):
         self.assertIn("Everything to publish to GitHub has been sent", r.stdout)
         [pr] = self.home.prs()
         self.assertEqual(pr["state"], "merged")
-        self.assertIn("防砖化检查：通过", "\n".join(pr["comments"]))
+        self.assertIn("Self-change check: passed", "\n".join(pr["comments"]))
         self.assert_live_is_version(2)
         self.assertNotIn("not yet published to GitHub", self.home.sia("status").stdout)
 
@@ -346,7 +346,7 @@ class PublishLive(unittest.TestCase):
             pr = gh.get_pr(first)
             self.assertEqual((pr["state"], pr["head"], pr["base"]), ("merged", f"{prefix}a-0001", branch))
             self.assertTrue(pr["body"].startswith(NOTE.strip()))
-            self.assertIn("防砖化检查：通过", "\n".join(pr["comments"]))
+            self.assertIn("Self-change check: passed", "\n".join(pr["comments"]))
 
             home.write_config(behaviors={"implementer": BRICKED, "reviewer": REVIEWER},
                               github={"kind": "gh", "repo": self.REPO, "publish": {"branch": branch, "prefix": prefix}})
@@ -359,7 +359,7 @@ class PublishLive(unittest.TestCase):
             print(f"Run not swapped in: PR #{second}", file=sys.stderr)
             pr = gh.get_pr(second)
             self.assertEqual(pr["state"], "closed")
-            self.assertIn("防砖化检查没通过", pr["comments"][-1])
+            self.assertIn("The self-change check failed", pr["comments"][-1])
 
             from kernel import version_flow
             code, report = version_flow.rollback(kernel(), "1")

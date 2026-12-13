@@ -1,11 +1,14 @@
-"""SIA 自己的命令的入口（约定见 docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md）。
+"""The entry of SIA's own commands (the agreement is in
+docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md).
 
-用户敲 `sia <内核不认识的词> ...` 时，内核在沙箱里运行这个模块，从标准输入给一段 JSON：
-{"protocol": 1, "argv": ["<命令名>", "<参数>", ...], "data": {"versions": [...]}}。
-data 是内核经只读查询接口取的数据（字段见 ADR）；SIA 的命令只能用它，碰不到内核存储。
-写到标准输出的内容原样给用户看；退出码原样作为 `sia` 的退出码。
+When the user types `sia <a word the Kernel does not know> ...`, the Kernel runs this module in the sandbox and gives
+it JSON on standard input:
+{"protocol": 1, "argv": ["<command name>", "<argument>", ...], "data": {"versions": [...]}}.
+data is what the Kernel took through the read-only query interface (the ADR lists the fields); SIA's commands can use
+only it and cannot reach the Kernel's storage.
+What goes to standard output is shown to the user as is; the exit code is `sia`'s exit code.
 
-加一条命令：写一个函数 (args, data) -> 退出码，登记进 COMMANDS，再在 sia/tests/ 里加它的检查。
+To add a command: write a function (args, data) -> exit code, register it in COMMANDS, and add its checks in sia/tests/.
 """
 
 import json
@@ -15,14 +18,14 @@ COMMANDS = {}
 
 
 def main(message):
-    """按 argv 的第一个词找命令并运行它，返回退出码。"""
+    """Find the command by argv's first word, run it, and return the exit code."""
     argv = message.get("argv") or [""]
     name, args = argv[0], argv[1:]
     command = COMMANDS.get(name)
     if command is None:
-        have = "、".join(sorted(COMMANDS)) or "还没有"
-        print(f"没有“{name}”这个命令。\n"
-              f"SIA 自己的命令：{have}。内核自带的命令见 `sia --help`。")
+        have = ", ".join(sorted(COMMANDS)) or "none yet"
+        print(f"There is no command \"{name}\".\n"
+              f"SIA's own commands: {have}. For the Kernel's own commands see `sia --help`.")
         return 2
     return command(args, message.get("data") or {})
 

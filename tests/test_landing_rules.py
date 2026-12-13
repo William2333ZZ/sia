@@ -1,14 +1,17 @@
-"""第二批：换上那一段和派活的几条规矩（任务单 #100、#90，以及正式运行里暴露的几件事）。
+"""The second batch: rules for the swap segment and for dispatch (Orders #100, #90, and things the live runs showed).
 
-- 后续工作项要等提出它的那次 Run 换上才派；没换上就撤下批准（#100）；
-- 碰了归内核的文件：交回动手方改正，交回后仍然碰才拒绝；
-- 合并冲突的文件在运行版本里已被删掉：写明是第几版删的；
-- 决定方的答复，之后给动手方和把关方的材料里都附上；
-- 只动 docs/research 的候选不做防砖化检查（#90）；
-- 排队行不列已关闭的 issue；
-- "别人的改动不见了"单独计数、合并冲突交回时初步列出不见的行、因合并交回过的再次过审后优先换上（a-0064）。
+- A follow-up Order is dispatched only after the Run that filed it is swapped in; if that one is not swapped in, the
+approval is withdrawn (#100);
+- a candidate that touched Kernel files is handed back to the implementer to fix, and refused only if it still touches
+them after the hand-back;
+- a conflicting file already deleted in the current version: say which version deleted it;
+- the decision maker's answers go with every later material for the implementer and the reviewer;
+- a candidate that changes only docs/research skips the self-change check (#90);
+- the queue line does not list closed issues;
+- "someone else's change is gone" has its own count, a merge conflict hand-back lists the gone lines early, and one
+handed back for a merge is swapped in first after it passes review again (a-0064).
 
-只用假智能体、假 GitHub。一条命令重跑：python3 -m unittest tests.test_landing_rules -v
+Fake agents and a fake GitHub only. Rerun with one command: python3 -m unittest tests.test_landing_rules -v
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_note
 
 def reviewer_files_issue(n: int, title: str) -> dict:
     note = reviewer_note(n)
-    note["turns"] = [note["turns"][0], {"result": {"file_issue": {"title": title, "body": "后续要做的事。"}}},
+    note["turns"] = [note["turns"][0], {"result": {"file_issue": {"title": title, "body": "Work to do later."}}},
                      {"result": {"done": True}}]
     return note
 
@@ -41,18 +44,19 @@ class Case(ParallelCase):
             if cond():
                 return
             time.sleep(0.2)
-        self.fail(f"等不到：{what}")
+        self.fail(f"Never came: {what}")
 
 
-# ====================================================================== #100 后续工作项等来源 Run 换上
+# ====================================================================== #100 a follow-up waits for its source Run to
+# be swapped in
 
 class FollowUpsWaitForTheirSource(Case):
     def test_follow_up_is_held_until_its_source_lands_then_dispatched(self):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=3), 2: impl_writes({"sia/two.py": "Y = 1\n"})},
-                        reviewers={1: reviewer_files_issue(1, "后续"), 2: reviewer_note(2)}, parallel=2)
+                        reviewers={1: reviewer_files_issue(1, "follow-up"), 2: reviewer_note(2)}, parallel=2)
         self.approve(1)
         p = self.home.background("serve", "--until-idle")
-        self.wait(lambda: any(i["number"] == 2 for i in self.home.gh.list_issues()), "第 1 次 Run 提出后续项")
+        self.wait(lambda: any(i["number"] == 2 for i in self.home.gh.list_issues()), "Run 1 files a follow-up")
         self.home.sia("approve", "2")
         a1 = self.home.attempts()[0]
         if a1["status"] == "running" or a1.get("phase") != "done":
@@ -69,15 +73,15 @@ class FollowUpsWaitForTheirSource(Case):
 
     def test_follow_up_of_a_source_that_did_not_land_loses_its_approval(self):
         failing = impl_writes({"sia/one.py": "X = 1\n"}, sleep=2)
-        failing["turns"][-1] = {"result": {"give_up": "做不了"}}
-        review = reviewer_files_issue(1, "后续")
-        review["turns"][0] = {"result": {"verdict": "fail", "report": "不行"}}
+        failing["turns"][-1] = {"result": {"give_up": "cannot do it"}}
+        review = reviewer_files_issue(1, "follow-up")
+        review["turns"][0] = {"result": {"verdict": "fail", "report": "no good"}}
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=2), 2: impl_writes({"sia/two.py": "Y = 1\n"})},
                         reviewers={1: review, 2: reviewer_note(2)}, parallel=2)
         self.approve(1)
         k = self.kernel()
-        # 直接模拟：第 1 次 Run 提出了 #2、决定方批准了，然后第 1 次 Run 失败了。
-        self.home.gh.create_issue("后续", "后续要做的事。")
+        # Pretend directly: Run 1 filed #2, the decision maker approved it, then Run 1 failed.
+        self.home.gh.create_issue("follow-up", "Work to do later.")
         from kernel import desks
         self.home.sia("approve", "2")
         desks.Items(k.kernel_dir).set_source(2, "a-0001")
@@ -93,13 +97,14 @@ class FollowUpsWaitForTheirSource(Case):
 
 
 class FollowUpsApprovedByAccept(Case):
-    """正式运行里的两次（a-0094、a-0095）：后续项经把关方的分诊建议、决定方 accept 批准，
-    以及旧内核提的后续没有记来源——都要等来源 Run 换上。"""
+    """The two in the live runs (a-0094, a-0095): a follow-up approved through the reviewer's triage suggestion and
+    the decision maker's accept,
+    and a follow-up an old Kernel filed without recording its source: both wait for the source Run to be swapped in."""
 
     def test_follow_up_approved_through_the_triage_suggestion_waits_too(self):
-        review = reviewer_files_issue(1, "后续")
+        review = reviewer_files_issue(1, "follow-up")
         review["turns"].insert(2, {"result": {"suggest_label": {"issue": 2, "label": "ready-for-agent",
-                                                                 "note": "可以做"}}})
+                                                                 "note": "fine to do"}}})
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}), 2: impl_writes({"sia/two.py": "Y = 1\n"})},
                         reviewers={1: review, 2: reviewer_note(2)}, parallel=2)
         self.approve(1)
@@ -118,16 +123,17 @@ class FollowUpsApprovedByAccept(Case):
         self.approve(1)
         k = self.kernel()
         cfg, _ = k.config.startable(k)
-        a = landing.start(k, "提后续的那次", cfg)
-        n = self.home.gh.create_issue("后续", "后续要做的事。")
-        k.record.event("kernel_op", a["id"], op="file_issue", ok=True, data={"issue": n}, output="")  # 旧内核也记这一条
+        a = landing.start(k, "the one that files a follow-up", cfg)
+        n = self.home.gh.create_issue("follow-up", "Work to do later.")
+        # An old Kernel records this too.
+        k.record.event("kernel_op", a["id"], op="file_issue", ok=True, data={"issue": n}, output="")
         self.home.sia("approve", str(n))
         rec = desks.Items(k.kernel_dir).get(n)
         self.assertNotIn("source", rec)
         self.assertEqual(order_queue.source_state(k, n, rec)[0], "waiting")
         self.assertIn(f"#{n} (waits for Run {a['number']})", self.home.sia("status").stdout)
-        # 那次 Run 失败之后决定方才批准的：明知如此，不撤批准。
-        k.runs.end_segment(a, runs.Finished.failed("测试"))
+        # Approved by the decision maker after that Run failed: done knowingly, so the approval is not withdrawn.
+        k.runs.end_segment(a, runs.Finished.failed("test"))
         time.sleep(1.1)
         self.home.sia("approve", str(n))
         rec = desks.Items(k.kernel_dir).get(n)
@@ -135,16 +141,16 @@ class FollowUpsApprovedByAccept(Case):
         self.assertTrue(desks.Items(k.kernel_dir).get(n)["approved"])
 
 
-# ====================================================================== 碰了归内核的文件：先交回
+# ====================================================================== touching Kernel files: hand back first
 
 class KernelFilesAreHandedBack(Case):
     def test_touching_a_kernel_file_is_handed_back_and_fixed(self):
-        wrong = impl_writes({"docs/adr/0099-my-decision.md": "# 我的决定\n", "sia/x.py": "X = 1\n"})
+        wrong = impl_writes({"docs/adr/0099-my-decision.md": "# My decision\n", "sia/x.py": "X = 1\n"})
         wrong["when_prompt"] = {"碰了归内核的文件": {"turns": [
             {"delete_files": ["docs/adr/0099-my-decision.md"],
-             "write_files": {"docs/adr/1001-my-decision.md": "# 我的决定\n"}, "commit": "改编号",
+             "write_files": {"docs/adr/1001-my-decision.md": "# My decision\n"}, "commit": "renumber",
              "result": {"handoff": "review"}},
-            {"result": {"done": "做完了"}}]}}
+            {"result": {"done": "done"}}]}}
         self.home.setup({1: wrong}, parallel=2)
         self.approve(1)
         self.serve()
@@ -156,47 +162,47 @@ class KernelFilesAreHandedBack(Case):
         self.assertFalse((tree / "docs/adr/0099-my-decision.md").exists())
 
     def test_still_touching_after_the_hand_back_is_rejected(self):
-        wrong = impl_writes({"docs/adr/0099-my-decision.md": "# 我的决定\n"})
+        wrong = impl_writes({"docs/adr/0099-my-decision.md": "# My decision\n"})
         self.home.setup({1: wrong}, parallel=2)
         self.approve(1)
         self.serve()
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
-        self.assertIn("已经交回动手方改过一次，仍然碰了", a["reason"])
+        self.assertIn("handed back to the implementer once already, and it still touched them", a["reason"])
 
 
-# ====================================================================== 决定方的答复两方都看到
+# ====================================================================== both sides see the decision maker's answers
 
 class AnswersReachBothSides(Case):
     def test_reviewer_sees_the_answer_given_to_the_implementer(self):
-        self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"}, ask="X 要不要等于 1？")}, parallel=2,
-                        decision={"kind": "fake", "answers": ["要，X 必须等于 1。"]})
+        self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"}, ask="Should X equal 1?")}, parallel=2,
+                        decision={"kind": "fake", "answers": ["Yes, X must equal 1."]})
         self.approve(1)
         self.serve()
         reviewer = [c for c in self.home.calls() if c["role"] == "reviewer"]
         self.assertTrue(reviewer)
         self.assertIn("决定方在这次 Run 里的答复", reviewer[0]["prompt"])
-        self.assertIn("要，X 必须等于 1。", reviewer[0]["prompt"])
-        self.assertEqual(self.home.attempts()[0]["answers"][0]["answer"], "要，X 必须等于 1。")
+        self.assertIn("Yes, X must equal 1.", reviewer[0]["prompt"])
+        self.assertEqual(self.home.attempts()[0]["answers"][0]["answer"], "Yes, X must equal 1.")
 
 
-# ====================================================================== #90 只动研究记录不做防砖化检查
+# ====================================================================== #90 only research notes: no self-change check
 
 class ResearchOnlySkipsTheSelfCheck(Case):
     def test_research_only_candidate_lands_without_the_self_check(self):
-        self.home.setup({1: impl_writes({"docs/research/topic.md": "# 研究\n"})}, parallel=2)
+        self.home.setup({1: impl_writes({"docs/research/topic.md": "# Research\n"})}, parallel=2)
         self.approve(1)
         self.serve()
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "succeeded", a["reason"])
-        self.assertIn("没有做防砖化检查", a["reason"])
+        self.assertIn("there was no self-change check", a["reason"])
         self.assertFalse(self.home.events("self_check_started"))
         self.assertTrue(self.home.events("self_check_skipped"))
         from kernel import query
         self.assertFalse(query.versions(self.home.path)[-1].self_check)
 
     def test_one_more_code_file_brings_the_self_check_back(self):
-        self.home.setup({1: impl_writes({"docs/research/topic.md": "# 研究\n", "sia/x.py": "X = 1\n"})}, parallel=2)
+        self.home.setup({1: impl_writes({"docs/research/topic.md": "# Research\n", "sia/x.py": "X = 1\n"})}, parallel=2)
         self.approve(1)
         self.serve()
         self.assertTrue(self.home.events("self_check_started"))
@@ -204,14 +210,14 @@ class ResearchOnlySkipsTheSelfCheck(Case):
         self.assertTrue(query.versions(self.home.path)[-1].self_check)
 
 
-# ====================================================================== 排队行不列已关闭的 issue
+# ====================================================================== the queue line does not list closed issues
 
 class ClosedIssuesLeaveTheQueue(Case):
     def test_closed_approved_issue_is_dropped_from_the_queue(self):
         self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"})}, parallel=2)
         n = self.approve(1)[0]
-        extra = self.home.file_and_approve(title="被手动关掉的")
-        self.home.gh.close(extra, "决定方手动关掉")
+        extra = self.home.file_and_approve(title="closed by hand")
+        self.home.gh.close(extra, "the decision maker closed it by hand")
         self.assertIn(f"#{extra}", self.home.sia("status").stdout)
         self.serve()
         status = self.home.sia("status").stdout
@@ -220,10 +226,12 @@ class ClosedIssuesLeaveTheQueue(Case):
         self.assertEqual([a["item"]["number"] for a in self.home.attempts()], [n])
 
 
-# ====================================================================== 换上那一段的规矩（直接对版本库做）
+# ====================================================================== rules of the swap segment (straight on the
+# version store)
 
 class LandingRules(Case):
-    """在一个真实的主目录里准备好版本库和一次停在换上那一段的尝试，直接调用换上那一段的代码。"""
+    """Set up a version store and a Run stopped at the swap segment in a real home, and call the swap segment's code
+    directly."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -233,8 +241,8 @@ class LandingRules(Case):
         self.st = versions.VersionStore(self.k.kernel_dir)
 
     def version(self, files: dict, delete: tuple[str, ...] = ()) -> int:
-        """在当前运行版本上改几个文件，存成新的一版。"""
-        tmp = self.home.path / "tmp-tree" / "tree"  # install 会删掉它的上一级目录
+        """Change a few files on the current version and store it as a new version."""
+        tmp = self.home.path / "tmp-tree" / "tree"  # install deletes its parent directory
         shutil.rmtree(tmp.parent, ignore_errors=True)
         tmp.parent.mkdir()
         self.st.fresh_copy(tmp, self.st.current())
@@ -243,10 +251,10 @@ class LandingRules(Case):
             (tmp / rel).write_text(text)
         for rel in delete:
             (tmp / rel).unlink()
-        return self.st.install(tmp, "测试", "0", "t", self.st.current())
+        return self.st.install(tmp, "test", "0", "t", self.st.current())
 
     def attempt_with_candidate(self, files: dict, delete: tuple[str, ...] = ()) -> dict:
-        a = landing.start(self.k, "测试", self.cfg)
+        a = landing.start(self.k, "test", self.cfg)
         impl = Path(a["workspace"]) / "impl"
         for rel, text in files.items():
             (impl / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -256,7 +264,7 @@ class LandingRules(Case):
         cand = self.st.stage(a["id"], impl)
         from kernel import ownership
         ownership.strip(cand)
-        a.update(status="succeeded", phase="verify", change_note="测试", work_calls=0)
+        a.update(status="succeeded", phase="verify", change_note="test", work_calls=0)
         self.k.runs.save(a)
         return a
 
@@ -280,14 +288,14 @@ class LandingRules(Case):
     def test_conflict_hand_back_also_lists_lines_of_others_that_look_lost(self):
         self.seed()
         base = self.version({"sia/a.py": "A = 1\n", "sia/b.py": "B = 1\n"})
-        a = self.attempt_with_candidate({"sia/a.py": "A = 2\n"}, delete=("sia/b.py",))  # 删掉了 b.py
+        a = self.attempt_with_candidate({"sia/a.py": "A = 2\n"}, delete=("sia/b.py",))  # deleted b.py
         a["base_version"] = base
-        self.version({"sia/a.py": "A = 3\n", "sia/b.py": "B = 1\nOTHER = 5\n"})  # 别人往 b.py 加了一行
+        self.version({"sia/a.py": "A = 3\n", "sia/b.py": "B = 1\nOTHER = 5\n"})  # someone else added a line to b.py
         version_flow._catch_up(self.k, a)
         self.assertIn("合并冲突", a["merge_note"])
         self.assertIn("初步核对", a["merge_note"])
-        self.assertIn("A = 3", a["merge_note"])  # 合不上的文件里别人的那一行
-        self.assertIn("sia/b.py", a["overwrite_pending"])  # 别人改过、你删掉的文件
+        self.assertIn("A = 3", a["merge_note"])  # someone else's line in a file that does not merge
+        self.assertIn("sia/b.py", a["overwrite_pending"])  # a file someone else changed and you deleted
 
     def test_overwrite_is_handed_back_even_after_merge_hand_backs_ran_out(self):
         self.seed()
@@ -296,7 +304,7 @@ class LandingRules(Case):
         a.update(base_version=base, merge_rounds=landing.MAX_HAND_BACKS, first_base=base)
         cand = self.st.candidates / a["id"] / "tree"
         out = version_flow._overwrite_found(self.k, a, self.st, cand, base, {"sia/b.py": ["B = 1"]})
-        self.assertIsNone(out)  # 交回了，不是拒绝
+        self.assertIsNone(out)  # handed back, not refused
         self.assertEqual((a["overwrite_rounds"], a["merge_rounds"]), (1, landing.MAX_HAND_BACKS))
         self.assertEqual(a["phase"], "work")
         a2 = self.attempt_with_candidate({"sia/b.py": "B = 2\n"})
@@ -314,8 +322,8 @@ class LandingRules(Case):
                                          {"attempt": "a-0102", "pid": os.getpid()}]))
         self.addCleanup(line_file.unlink, missing_ok=True)
         self.k.worker = True
-        self.k.stop_switch.write_text("all")  # 不真的等：排进去就停
-        a = landing.start(self.k, "测试", self.cfg)
+        self.k.stop_switch.write_text("all")  # do not really wait: stop once it is queued
+        a = landing.start(self.k, "test", self.cfg)
         a["landing_priority"] = True
         with version_flow._landing_turn(self.k, a) as turn:
             self.assertFalse(turn)
@@ -327,7 +335,8 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# ====================================================================== 上限和续做：SIA 常驻运行时（正式运行 a-0080 的教训）
+# ====================================================================== limits and resume while SIA runs as a service
+# (lesson of live run a-0080)
 
 class LimitsWhileServing(Case):
     def set_limits(self, **values) -> None:
@@ -356,40 +365,42 @@ class LimitsWhileServing(Case):
         self.assertEqual(self.home.attempts()[0]["status"], "limit_reached")
         self.set_limits(per_attempt_usd=10)
         p = self.resident()
-        time.sleep(1)  # 让常驻的 SIA 先拿到运行锁
+        time.sleep(1)  # let the resident SIA take the run lock first
         r = self.home.sia("resume", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("handed to it to resume", r.stdout)
         self.wait(lambda: self.home.attempts()[0]["status"] == "succeeded"
-                  and self.home.attempts()[0].get("phase") == "done", "续做完成")
+                  and self.home.attempts()[0].get("phase") == "done", "resume finished")
         self.stop_resident(p)
         self.assertTrue(self.home.events("resume_requested"))
         self.assertEqual(self.home.attempts()[0]["resumes"], 1)
 
 
-# ====================================================================== 交审前的检查（a-0092 / #210 的内核变更申请）
+# ====================================================================== checks before review (a-0092 / #210's Kernel
+# change request)
 
 class ChecksBeforeReview(Case):
-    """编排方案用 {"op": "run_checks"} 让内核在沙箱里对实现区跑仓库自带的检查，拿到通过与否和截断的输出。"""
+    """The Workflow uses {"op": "run_checks"} to have the Kernel run the repo's own checks on the work copy in the
+    sandbox, and gets pass or fail and the cut output."""
 
     def test_run_checks_reports_pass_and_fail_and_leaves_the_work_area_alone(self):
         from kernel import ops, review_copy
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
         k = self.kernel()
         cfg, _ = k.config.startable(k)
-        a = landing.start(k, "试跑检查", cfg)
+        a = landing.start(k, "try the checks", cfg)
         impl = Path(a["workspace"]) / "impl"
         entry = ops.perform(k, a, {"op": "run_checks", "step": "precheck"})
         self.assertTrue(entry["ok"], entry)
         self.assertTrue(entry["data"]["passed"], entry)
         self.assertIn("Ran ", entry["data"]["output"])
         (impl / "sia" / "test_broken.py").write_text(
-            "import unittest\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.fail('坏了')\n")
+            "import unittest\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.fail('broken')\n")
         entry = ops.perform(k, a, {"op": "run_checks"})
         self.assertTrue(entry["ok"])
         self.assertFalse(entry["data"]["passed"])
-        self.assertIn("没通过", entry["data"]["summary"])
+        self.assertIn("failed", entry["data"]["summary"])
         self.assertLessEqual(len(entry["data"]["output"]), review_copy.PRECHECK_OUTPUT_CHARS)
-        # 实现区没被动过，副本也收拾掉了。
+        # The work copy was not touched, and the copy was cleaned up.
         self.assertTrue((impl / "sia" / "test_broken.py").exists())
         self.assertFalse((Path(a["workspace"]).parent / f"{a['id']}-precheck").exists())

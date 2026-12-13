@@ -1,15 +1,18 @@
-"""内核的只读查询接口（受保护的内核，规格 #1"内核的只读查询接口"；任务单 #13）。
+"""The Kernel's read-only query interface (protected Kernel, spec #1 "the Kernel's read-only query interface"; Order
+#13).
 
-SIA 可改部分（包括 SIA 以后自己写的命令）不能直接打开内核存储，只能经这里取数据。
-- 返回的字段由内核固定：版本号、换上时间、变更说明摘要、花费、是否为当前运行版本。
-  以后要加字段，走内核变更申请。
-- 只返回数据：不返回任何文件位置；结果是不可改的对象（元组 + 冻结的数据类），
-  改它也碰不到版本库。
-- 没有任何写操作；读的时候也不新建任何文件。
-- 考题库、判分细节（包括防砖化检查的题目）、上限配置、放行清单都不在查询范围内。
+SIA's own part (including commands SIA writes later) cannot open the Kernel's storage itself; it gets data only here.
+- The Kernel fixes the fields returned: version number, swap time, change note summary, usage, whether it is the
+current version.
+  Adding a field later goes through a Kernel change request.
+- It returns only data: no file locations. The results are objects that cannot change (tuples and frozen data classes),
+  so changing them cannot reach the version store.
+- There is no write at all; reading creates no file either.
+- The test tasks, scoring details (including the self-change check's task), limits config and allow lists are outside
+the query.
 
-SIA 的代码在沙箱里运行，碰不到内核的 Python 对象：SIA 自己的命令运行时，内核把这里的结果
-写成 JSON 放进它的标准输入（kernel/own_commands.py，ADR-0015）。
+SIA's code runs in the sandbox and cannot reach the Kernel's Python objects: when SIA's own command runs, the Kernel
+writes these results as JSON to its standard input (kernel/own_commands.py, ADR-0015).
 """
 
 from __future__ import annotations
@@ -24,12 +27,12 @@ from kernel.records import ROLE_PLAIN as _ROLE, STATUS_PLAIN as _STATUS, brief a
 
 @_dataclass(frozen=True)
 class VersionInfo:
-    version: int        # 版本号
-    installed_at: str   # 换上时间（ISO 8601，带时区）
-    summary: str        # 变更说明摘要（第一行有内容的话，最多 80 字）
-    cost_usd: str       # 这一版花了多少美元（含防砖化检查），十进制字符串
-    current: bool       # 是否为当前运行版本
-    self_check: bool = True  # 换上前做没做防砖化检查（只动研究记录的版本不做，#90）
+    version: int        # version number
+    installed_at: str   # swap time (ISO 8601, with time zone)
+    summary: str        # change note summary (its first line with content, at most 80 characters)
+    cost_usd: str       # dollars this version cost (with the self-change check), as a decimal string
+    current: bool       # whether it is the current version
+    self_check: bool = True  # whether the self-change check ran before the swap (not for a version that changes only research notes, #90)
 
 
 def _summary(note: str) -> str:
@@ -41,7 +44,7 @@ def _summary(note: str) -> str:
 
 
 def versions(home) -> tuple[VersionInfo, ...]:
-    """按版本号从小到大，列出 SIA 的所有版本。home 是 SIA 主目录。"""
+    """List all of SIA's versions by version number, smallest first. home is the SIA home."""
     store = _versions.VersionStore(_Path(home) / "kernel")
     current = store.current()
     out = []
@@ -53,79 +56,80 @@ def versions(home) -> tuple[VersionInfo, ...]:
 
 
 
-# ====================================================================== 进度（给 sia board，ADR-0015 补充）
-# 字段由内核固定；要加字段走内核变更申请。只读：读的时候不新建任何文件。
+# ====================================================================== progress (for sia board, ADR-0015 addendum)
+# The Kernel fixes the fields; adding one goes through a Kernel change request. Read only: reading creates no file.
 
 
 @_dataclass(frozen=True)
 class RunInfo:
-    number: int            # 第几次尝试（Run）
-    id: str                # 尝试编号，例如 a-0012
-    item: int | None       # 做的是哪个工作项（issue 编号）；不是工作项的为 None
-    title: str             # 要做的改进（一句话）
+    number: int            # the Run's number
+    id: str                # the Run's id, for example a-0012
+    item: int | None       # the Order it works on (issue number); None when it is not an Order
+    title: str             # the improvement to make (one sentence)
     status: str            # running / stopped / limit_reached / waiting / succeeded / failed / abandoned
-    status_plain: str      # 状态的大白话
-    station: str           # 走到哪一站：干活 / 检查候选版本 / 防砖化检查 / 排队等换版本 / 收尾
-    role: str              # 正在调用的是哪一方（动手方 / 把关方）；没在调用为空串
-    slot: int | None       # 占着第几个工位（从 0 起）
-    programs: tuple        # ((角色, 程序), ...)，例如 (("implementer", "claude-code"), ("reviewer", "claude-code"))
-    started_at: str        # 开工时间（ISO 8601）；旧记录不知道的为空串
-    ended_at: str          # 结束时间；还没结束的为空串
-    ref: str = ""          # 做的是项目自己队列的单时，例如 "console#3"（这时 item 为 None）；否则空串
+    status_plain: str      # the status in plain words
+    station: str           # the station it has reached: work / candidate checks / self-change check / queued for the swap / wrap-up
+    role: str              # which side is being called (implementer / reviewer); an empty string when none is
+    slot: int | None       # the slot it holds (from 0)
+    programs: tuple        # ((role, program), ...), for example (("implementer", "claude-code"), ("reviewer", "claude-code"))
+    started_at: str        # start time (ISO 8601); an empty string when an old record does not know
+    ended_at: str          # end time; an empty string when it has not ended
+    ref: str = ""          # for an Order in a project's own queue, for example "console#3" (item is then None); otherwise empty
 
 
 @_dataclass(frozen=True)
 class QuestionInfo:
-    number: int     # 决定方待办的编号（`sia answer <编号>` 用它）
-    run: str        # 哪次尝试问的
-    kind: str       # question（回答）或 approval（批准）
-    text: str       # 问题或要批准的事（最多 300 字）
+    number: int     # the decision maker's inbox item number (`sia answer <number>` uses it)
+    run: str        # the Run that asked
+    kind: str       # question (answer it) or approval (approve it)
+    text: str       # the question or what to approve (at most 300 characters)
     asked_at: str
 
 
 @_dataclass(frozen=True)
 class SlotInfo:
-    slot: int          # 第几个工位（从 0 起）
-    implementer: str   # 动手方用哪个程序
-    reviewer: str      # 把关方用哪个程序
-    run: int | None    # 正在做的是第几次尝试；空着为 None
+    slot: int          # the slot number (from 0)
+    implementer: str   # the implementer's program
+    reviewer: str      # the reviewer's program
+    run: int | None    # the number of the Run it works on; None when free
 
 
 @_dataclass(frozen=True)
 class LineInfo:
-    name: str          # 现在只有一条默认 Line（"default"）；以后有多条时各占一项
-    capacity: int      # 同时最多做几次（parallel_attempts）
-    busy: int          # 正在做的有几次
+    name: str          # only one default Line ("default") now; each gets an entry when there are more
+    capacity: int      # at most this many Runs at once (parallel_attempts)
+    busy: int          # how many are going on
     slots: tuple       # (SlotInfo, ...)
 
 
 @_dataclass(frozen=True)
 class WindowInfo:
-    name: str             # five_hour / seven_day 等
-    used_percent: float   # 用了百分之几（整个账号；过了重置时间的按 0 算）
-    resets_at: int | None  # 什么时候重置（Unix 秒）
+    name: str             # five_hour / seven_day and so on
+    used_percent: float   # percent used (the whole account; 0 after the reset time)
+    resets_at: int | None  # when it resets (Unix seconds)
 
 
 @_dataclass(frozen=True)
 class QuotaInfo:
     program: str        # claude-code / codex
-    windows: tuple      # (WindowInfo, ...)；还没读到过为空
-    read_at: int | None  # 这份读数是什么时候的（Unix 秒）
-    calls: int          # SIA 一共调用了这一家几次
-    seconds: float      # 实际运行了多少秒
-    tokens: tuple       # ((类别, 词元数), ...)：input / cache_read / cache_write / output / reasoning
+    windows: tuple      # (WindowInfo, ...); empty before the first reading
+    read_at: int | None  # when this reading was taken (Unix seconds)
+    calls: int          # how many times SIA called this program in all
+    seconds: float      # how many seconds it really ran
+    tokens: tuple       # ((kind, token count), ...): input / cache_read / cache_write / output / reasoning
 
 
 @_dataclass(frozen=True)
 class Progress:
-    runs: tuple        # (RunInfo, ...)，按编号从小到大
-    questions: tuple   # (QuestionInfo, ...)：等决定方回答或批准的
+    runs: tuple        # (RunInfo, ...), by number, smallest first
+    questions: tuple   # (QuestionInfo, ...): what waits for the decision maker's answer or approval
     lines: tuple       # (LineInfo, ...)
-    quota: tuple       # (QuotaInfo, ...)：两家分开
+    quota: tuple       # (QuotaInfo, ...): one per program
 
 
 def progress(home) -> Progress:
-    """SIA 现在做到哪了：每次 Run 走到哪一站、开工和结束时间、等决定方的事、Line 的容量和占用、两家套餐用量。"""
+    """How far SIA is now: the station each Run has reached, its start and end time, what waits for the decision
+    maker, the Line's capacity and use, and both programs' plan usage."""
     import json as _json
 
     kernel_dir = _Path(home) / "kernel"
@@ -177,10 +181,10 @@ def progress(home) -> Progress:
     raw = raw if isinstance(raw, dict) else {}
     try:
         open_items = _decision.from_config(raw, kernel_dir).open_items()
-    except Exception:  # 没配决定方通道：没有待办
+    except Exception:  # no decision maker channel configured: no inbox items
         open_items = []
     questions = tuple(QuestionInfo(int(i["number"]), str(i.get("attempt", "")), str(i.get("kind", "")),
-                                   _brief(str(i.get("question") or f"{i.get('what', '')}：{i.get('content', '')}"), 300),
+                                   _brief(str(i.get("question") or f"{i.get('what', '')}: {i.get('content', '')}"), 300),
                                    str(i.get("asked_at", "")))
                       for i in open_items)
 

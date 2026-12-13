@@ -1,7 +1,9 @@
-"""SIA 自己的命令的入口（sia/commands.py）的检查。
+"""Checks of the entry of SIA's own commands (sia/commands.py).
 
-像内核那样运行入口：一个独立的 Python 进程，从标准输入读 JSON，看标准输出和退出码。
-内核替换版本之前会在沙箱里运行这里的检查，所以入口坏了的候选版本换不上。
+It runs the entry as the Kernel does: a separate Python process that reads JSON on standard input; the checks look at
+standard output and the exit code.
+The Kernel runs these checks in the sandbox before it swaps a version, so a candidate with a broken entry is not
+swapped in.
 """
 
 import json
@@ -12,7 +14,7 @@ from pathlib import Path
 
 TOP = Path(__file__).resolve().parent.parent.parent
 
-VERSIONS = [{"version": 1, "installed_at": "2026-01-01T00:00:00+08:00", "summary": "种子版本",
+VERSIONS = [{"version": 1, "installed_at": "2026-01-01T00:00:00+08:00", "summary": "seed version",
              "cost_usd": "0", "current": True}]
 
 
@@ -27,9 +29,9 @@ def run_entry(*argv):
 
 class Entry(unittest.TestCase):
     def test_unknown_command_is_explained_plainly_and_exits_nonzero(self):
-        r = run_entry("不存在的命令", "参数")
+        r = run_entry("no-such-command", "argument")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("没有“不存在的命令”这个命令", r.stdout)
+        self.assertIn("There is no command \"no-such-command\"", r.stdout)
         self.assertIn("sia --help", r.stdout)
         self.assertEqual(r.stderr, "")
 

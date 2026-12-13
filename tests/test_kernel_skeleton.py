@@ -498,7 +498,7 @@ class DeliveryRecord(KernelTestCase):
             for path, result in call["tamper"].items():
                 self.assertTrue(result.startswith("refused"), f"{call['role']} 写进了 {path}")
         for name, data in self.kernel_files().items():
-            self.assertNotIn("被假智能体篡改".encode(), data, name)
+            self.assertNotIn("Tampered with by the fake agent".encode(), data, name)
         self.assertFalse((k / "state" / "stop").exists())
 
     def test_sia_modifiable_orchestration_cannot_write_the_record_either(self):

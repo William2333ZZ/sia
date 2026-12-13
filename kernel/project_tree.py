@@ -33,8 +33,10 @@ class Project:
     repo: str
     branch: str
     check: tuple[str, ...]
-    own_queue: bool = False  # 单提在项目自己的仓库（ADR-0027）；默认提在 SIA 仓库、用标签指过去
-    goal: str = ""  # 这个项目要做成什么样：分诊 Agent 拿它判后续单（ADR-0022）。只有决定方写，不从项目仓库里读
+    own_queue: bool = False  # Orders are filed in the project's own repo (ADR-0027); by default in SIA's repo, pointed there by a label
+    # What this project should become: the triage agent judges later Orders by it (ADR-0022). Only the decision maker writes it; it is never read from the
+    # project repo.
+    goal: str = ""
     line: str | None = None  # the installed Line its Runs run on; None follows the home's "line" (line_of)
 
     @property
@@ -42,32 +44,37 @@ class Project:
         return shlex.join(self.check)
 
     def orchestrator_field(self, empty: bool) -> dict:
-        """编排输入里的 project 键（形状写死在 ADR-0025 第 2 节）。"""
+        """The project key in the orchestration input (its shape is fixed in ADR-0025 section 2)."""
         return {"name": self.name, "repo": self.repo, "branch": self.branch, "check": list(self.check),
                 "check_text": self.check_text, "empty": bool(empty)}
 
 
-# ====================================================================== 内核这边的 git（不读全局和系统配置）
+# ====================================================================== the Kernel's git (no global or system config)
 
 class BadTree(Exception):
-    """项目仓库里的树落不成目录（路径不安全等）：不是网络问题，重试也没用。"""
+    """A tree in the project repo cannot become a directory (an unsafe path and the like): not a network problem, so a
+    retry does not help."""
 
 
 class NoBranch(Exception):
-    """登记的分支在项目仓库里不存在，而仓库不是空的（多半是分支名登记错了）：重试也没用。"""
+    """The registered branch does not exist in the project repo, and the repo is not empty (most likely the branch
+    name was registered wrong): a retry does not help."""
 
 
 def show(path: str) -> str:
-    """给人看、写记录用的路径：不是 UTF-8 的字节写成 \\xNN（原样的代理字符写不进记录文件）。"""
+    """A path for people and records: bytes that are not UTF-8 are written as \\xNN (raw surrogates cannot go into a
+    record file)."""
     return path.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
 def listed(paths) -> str:
-    return "、".join(brief(show(p), 80) for p in list(paths)[:5])
+    return ", ".join(brief(show(p), 80) for p in list(paths)[:5])
 
 
-# 所有项目相关的 git 调用都带这些：不读全局 / 系统的配置和属性、不用全局忽略文件、不跑钩子、不换行转换。
-# 仓库里的 .gitattributes 只在 merge-tree 和 ls-files 时可能被读到；过滤器的驱动只能来自配置，这里一个都没有。
+# Every project git call carries these: no global or system config or attributes, no global ignore file, no hooks, no
+# line end conversion.
+# The repo's .gitattributes may be read only by merge-tree and ls-files; filter drivers can only come from config, and
+# there is none here.
 _ISOLATE = ("-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", "-c", "core.excludesFile=/dev/null",
             "-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "-c", "core.symlinks=true",
             "-c", "core.quotePath=false", "-c", "core.precomposeUnicode=false",
@@ -94,10 +101,10 @@ def git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = No
         p = subprocess.run(cmd, input=data, capture_output=True, env=_env(index), cwd=cwd,
                            timeout=publish.GIT_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        raise ConfigError(f"git {publish.verb(args)} 在 {publish.GIT_TIMEOUT_SECONDS} 秒内没有做完"
-                          "（多半是连不上 GitHub）。") from None
+        raise ConfigError(f"git {publish.verb(args)} did not finish within {publish.GIT_TIMEOUT_SECONDS} seconds"
+                          " (most likely it cannot reach GitHub).") from None
     if p.returncode not in ok:
-        raise ConfigError(f"git {publish.verb(args)} 没有成功：{p.stderr.decode(errors='replace').strip()[-300:]}")
+        raise ConfigError(f"git {publish.verb(args)} failed: {p.stderr.decode(errors='replace').strip()[-300:]}")
     return (p.returncode, p.stdout) if ok != (0,) else (p.stdout if binary else p.stdout.decode(errors="surrogateescape"))
 
 
@@ -106,7 +113,7 @@ def project_dir(k, name: str) -> Path:
 
 
 def channel(k, p: Project) -> github_channel.GitHubChannel:
-    """这个项目的 GitHub 通道。假 GitHub（测试）每个项目一份，放在内核存储里。
+    """This project's GitHub channel. A fake GitHub (tests) has one per project, kept in the Kernel's storage.
     Changes to its code and PRs ask GitHub first whether the repo is private (_PrivateRepo); writes on its issues are
     checked by the desk (desks._PrivateOnly)."""
     raw = k.config.raw()
@@ -119,7 +126,7 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
     if gh.get("kind") == "gh":
         real = github_channel.GhGitHub(p.repo, tell_elsewhere=True, allow=github_channel.allowlist(raw))
         return github_channel.Retrying(_PrivateRepo(real, p.repo))
-    raise ConfigError("内核配置里没有写 GitHub 通道，项目的活做不了。")
+    raise ConfigError("The Kernel config has no GitHub channel, so project Orders cannot be done.")
 
 
 class _PrivateRepo:
@@ -136,9 +143,9 @@ class _PrivateRepo:
         try:
             private = self._chan.visibility()["private"]
         except (ConfigError, KeyError, ValueError) as e:
-            raise ConfigError(f"查不出 {self._repo_name} 是不是私有仓库（{brief(str(e), 150)}），先不往它写") from None
+            raise ConfigError(f"Cannot tell whether {self._repo_name} is a private repo ({brief(str(e), 150)}), so nothing is written to it yet") from None
         if not private:
-            raise desks.NotPrivate(f"{self._repo_name} 现在是公开仓库")
+            raise desks.NotPrivate(f"{self._repo_name} is a public repo now")
 
     def __getattr__(self, name):
         attr = getattr(self._chan, name)
@@ -159,8 +166,9 @@ def push(gh, repo: Path, sha: str, ref: str, force: bool = False) -> None:
 
 
 def public_reason(p: Project) -> str:
-    return (f"项目仓库 {p.repo} 现在是公开仓库：内核不往公开仓库推分支、开 PR、合并（那等于对外发布），这次 Run 停在这里等人处理。"
-            "把仓库设回私有后 `sia resume` 接着交付；不交付了就 `sia abandon <第几次>`")
+    return (f"The project repo {p.repo} is public now. The Kernel does not push branches, open PRs or merge in a public "
+            "repo (that would be publishing), so this Run stops here and waits for a person. "
+            "Make the repo private again and run `sia resume` to go on with the delivery; to give up the delivery, run `sia abandon <number>`")
 
 
 def mirror(k, p: Project) -> Path:
@@ -168,12 +176,12 @@ def mirror(k, p: Project) -> Path:
     if not (repo / "HEAD").exists():
         repo.mkdir(parents=True, exist_ok=True)
         git(repo, "init", "-q", "--bare")
-        git(repo, "config", "core.ignorecase", "false")  # init 在不分大小写的盘上会写成 true
+        git(repo, "config", "core.ignorecase", "false")  # init writes true on a case-insensitive disk
     return repo
 
 
 def project_refs(k, p: Project, gh) -> set[str]:
-    """项目仓库里现有的全部引用名；空仓库是空集。"""
+    """All ref names in the project repo now; an empty set for an empty repo."""
     return set(remote_refs(*gh.git_remote(), repo=mirror(k, p)))
 
 
@@ -209,29 +217,34 @@ def shares_history(k, p: Project, src: Path, head: str, tip: str) -> bool:
 
 
 def reachable(k, a: dict) -> bool:
-    """这次项目 Run 的仓库现在连得上吗：git 列得出引用、GitHub 的接口也答话（都不取东西）。
-    派活进程在自己续做因连不上而停下的项目 Run 之前问（ADR-0033）。"""
+    """Can this project Run's repo be reached now: git can list the refs and GitHub's API answers (neither fetches
+    anything).
+    The dispatcher asks before it resumes by itself a project Run that paused because it could not connect
+    (ADR-0033)."""
     try:
         p = project(a)
         gh = channel(k, p)
         project_refs(k, p, gh)
         gh.visibility()
-    except Exception:  # noqa: BLE001 —— 哪里不对都算没连上
+    except Exception:  # noqa: BLE001 - anything wrong counts as not connected
         return False
     return True
 
 
 def missing_branch(p: Project, refs: set[str]) -> str:
-    """登记的分支不在、仓库却不是空的：说明原因；没问题（在，或真是空仓库）返回空串。"""
+    """When the registered branch is missing but the repo is not empty, say why; with no problem (it exists, or the
+    repo really is empty), an empty string."""
     if not refs or f"refs/heads/{p.branch}" in refs:
         return ""
     heads = sorted(x[len("refs/heads/"):] for x in refs if x.startswith("refs/heads/"))
-    return f"分支 {p.branch} 不存在，仓库里有 {listed(heads) or '别的引用，但没有分支'}"
+    return f"branch {p.branch} does not exist; the repo has {listed(heads) or 'other refs, but no branch'}"
 
 
 def fetch(k, p: Project, gh) -> str | None:
-    """目标分支现在的头（取进内核的镜像）。仓库里一个引用都没有（真的空仓库）是 None；
-    有别的引用却没有登记的分支，抛 NoBranch——不许当成空仓库，往里推一个孤立的起点。"""
+    """The target branch's head now (fetched into the Kernel's mirror). None when the repo has no ref at all (a really
+    empty repo).
+    With other refs but no registered branch, raise NoBranch: it must not count as an empty repo and get an orphan
+    starting commit pushed."""
     refs = project_refs(k, p, gh)
     if not refs:
         return None
@@ -250,7 +263,7 @@ def tree_of(repo: Path, commit: str | None) -> str:
 
 
 def _entries(repo: Path, tree: str) -> list[tuple[str, str, str]]:
-    """树里的每一项（模式, 对象号, 路径），递归到底。"""
+    """Every entry in the tree (mode, object id, path), all the way down."""
     out = []
     for rec in git(repo, "ls-tree", "-r", "-z", "--full-tree", tree).split("\0"):
         if rec:
@@ -267,13 +280,15 @@ def _safe_rel(path: str) -> bool:
 
 
 def _normal(path: str) -> str:
-    """不分大小写、不分 Unicode 组合方式的盘（macOS 的 APFS）上，两个路径是不是同一个：归一后相同就是。"""
+    """Whether two paths are the same on a disk that ignores case and Unicode composition (macOS APFS): the same after
+    normalizing."""
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", path).casefold())
 
 
 def collisions(paths) -> list[str]:
-    """落到盘上会互相覆盖的路径：任何一级目录或文件，归一后同名、写法却不同，或同一个名字既是文件又是目录。"""
-    seen: dict[str, tuple[str, bool]] = {}  # 归一后的路径 → （原来的写法, 是不是目录）
+    """Paths that would overwrite each other on disk: any directory or file level with the same name after normalizing
+    but a different spelling, or one name both a file and a directory."""
+    seen: dict[str, tuple[str, bool]] = {}  # normalized path: (the original spelling, whether it is a directory)
     bad = set()
     for path in paths:
         parts = path.split("/")
@@ -282,12 +297,13 @@ def collisions(paths) -> list[str]:
             key = _normal(part)
             if key not in seen:
                 seen[key] = (part, is_dir)
-            elif seen[key] != (part, True) or not is_dir:  # 只有"同一个目录"可以再次出现
+            elif seen[key] != (part, True) or not is_dir:  # only "the same directory" may appear again
                 bad |= {seen[key][0], part}
     return sorted(bad)
 
 
-# 树里的路径本身落不了盘（名字不合文件系统的要求、重名、上级不是目录……）：重试也没用。别的（盘满之类）照常抛出。
+# The tree's paths themselves cannot go on disk (a name the file system refuses, a clash, a parent that is not a
+# directory...): a retry does not help. Anything else (a full disk and the like) is raised as usual.
 _PATH_ERRORS = {errno.EILSEQ, errno.EINVAL, errno.ENAMETOOLONG, errno.EEXIST, errno.ENOTDIR, errno.EISDIR,
                 errno.ELOOP, errno.ENOENT}
 
@@ -295,12 +311,12 @@ _PATH_ERRORS = {errno.EILSEQ, errno.EINVAL, errno.ENAMETOOLONG, errno.EEXIST, er
 def _place(target: Path, root: str, path: str, mode: str, content: bytes) -> None:
     os.makedirs(target.parent, exist_ok=True)
     if os.path.realpath(target.parent) != os.path.join(root, os.path.dirname(path)).rstrip("/"):
-        raise BadTree(f"树里 {listed([path])} 的上级目录不是普通目录")
+        raise BadTree(f"the parent of {listed([path])} in the tree is not a plain directory")
     if mode == "160000":
         os.mkdir(target)
     elif mode == "120000":
-        os.symlink(content, os.fsencode(target))  # 目标名已经存在会失败，不会覆盖
-    else:  # 只新建，绝不顺着已有的符号链接写
+        os.symlink(content, os.fsencode(target))  # fails if the target name exists, so nothing is overwritten
+    else:  # only create new, never write through an existing symbolic link
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(content)
@@ -308,16 +324,19 @@ def _place(target: Path, root: str, path: str, mode: str, content: bytes) -> Non
 
 
 def export(repo: Path, tree: str, dest: Path) -> None:
-    """把镜像里的一棵树逐字节、逐模式放成 dest 目录（dest 必须还不存在）：普通文件、可执行位、符号链接都原样；
-    子模块条目放成空目录。不经 git archive / checkout，所以不受 .gitattributes（export-ignore、换行、过滤器）影响。
-    这段在沙箱外跑：先查整棵树的路径，再写；写的时候只新建、不跟随符号链接，写不到 dest 外面。"""
+    """Put a tree from the mirror into the directory dest byte for byte and mode for mode (dest must not exist yet):
+    plain files, the executable bit and symbolic links as they are;
+    submodule entries become empty directories. No git archive or checkout, so .gitattributes (export-ignore, line
+    ends, filters) has no effect.
+    This runs outside the sandbox: it checks the whole tree's paths first, then writes; it only creates new files and
+    never follows symbolic links, so it cannot write outside dest."""
     entries = _entries(repo, tree)
     for _, _, path in entries:
         if not _safe_rel(path):
-            raise BadTree(f"树里有不安全的路径 {listed([path])}")
+            raise BadTree(f"the tree has an unsafe path {listed([path])}")
     clash = collisions([path for _, _, path in entries])
     if clash:
-        raise BadTree(f"树里有只差大小写或 Unicode 写法、落到盘上会互相覆盖的路径（{listed(clash)}）")
+        raise BadTree(f"the tree has paths that differ only in case or Unicode form and would overwrite each other on disk ({listed(clash)})")
     dest.mkdir(parents=True)
     blobs = [sha for mode, sha, _ in entries if mode != "160000"]
     data = git(repo, "cat-file", "--batch", stdin="\n".join(blobs) + "\n", binary=True) if blobs else b""
@@ -335,13 +354,14 @@ def export(repo: Path, tree: str, dest: Path) -> None:
         except (OSError, ValueError) as e:
             if isinstance(e, OSError) and e.errno not in _PATH_ERRORS:
                 raise
-            raise BadTree(f"树里的 {listed([path])} 落不了盘（{getattr(e, 'strerror', None) or e}）") from None
+            raise BadTree(f"{listed([path])} in the tree cannot go on disk ({getattr(e, 'strerror', None) or e})") from None
 
 
 def is_own(name: str) -> bool:
-    """项目 Run 里唯一不算项目内容的名字：.git、.sia（不分大小写）。候选存成树、把关方的审查副本、实现区指纹
-    都用这一条（ADR-0025）：推出去的树里改动的每个路径，把关方都看得到。"""
-    return _normal(name) in (".git", ".sia")  # 盘上当成同一个名字的（.SIA、.ſia）也算
+    """The only names in a project Run that are not project content: .git and .sia (in any case). The candidate stored
+    as a tree, the reviewer's review copy and the work copy fingerprint
+    all use this one rule (ADR-0025): the reviewer sees every changed path in the tree that is pushed."""
+    return _normal(name) in (".git", ".sia")  # names the disk treats as the same (.SIA, or .sia spelled with a long s) count too
 
 
 def ignore_own(_dir: str, names: list[str]) -> set[str]:
@@ -349,16 +369,17 @@ def ignore_own(_dir: str, names: list[str]) -> set[str]:
 
 
 def _ignored(repo: Path, copy: Path, dirs: list[str]) -> set[str]:
-    """这些目录里，被项目自己的 .gitignore 忽略的。"""
-    # 前面加 ./：冒号开头的名字才不会被当成路径规格的特殊写法。
+    """The ones in these directories that the project's own .gitignore ignores."""
+    # A leading ./ keeps a name that starts with a colon from reading as special pathspec syntax.
     _, out = git(repo, "check-ignore", "--no-index", "-z", "--stdin", cwd=copy, work_tree=copy,
                   stdin="".join(f"./{d}\0" for d in dirs), ok=(0, 1))
     return {x[2:] for x in out.decode(errors="surrogateescape").split("\0") if x}
 
 
 def _copy_candidate(repo: Path, src: Path, copy: Path, tracked) -> dict[str, str]:
-    """把 src 一层一层复制成 copy，返回 {路径: "file" / "link"}（名字和盘上的写法一字不差）。
-    被忽略、里面又没有已跟踪文件的目录（node_modules 之类）整个不复制；管道、套接字之类跳过；不跟随符号链接。"""
+    """Copy src level by level into copy, and return {path: "file" / "link"} (names exactly as spelled on disk).
+    A directory that is ignored and holds no tracked file (node_modules and the like) is not copied at all; pipes,
+    sockets and the like are skipped; symbolic links are not followed."""
     holding = {"/".join(p.split("/")[:i]) for p in tracked for i in range(1, p.count("/") + 1)}
     def closed(dirs: list[str]) -> set[str]:
         return _ignored(repo, copy, dirs) - holding
@@ -367,10 +388,10 @@ def _copy_candidate(repo: Path, src: Path, copy: Path, tracked) -> dict[str, str
 
 
 def _hash_files(repo: Path, root: Path, paths: list[str]) -> dict[str, str]:
-    """一批文件按原样（不跑过滤器）存进镜像：{路径: 对象号}。"""
-    plain = [p for p in paths if "\n" not in p and "\r" not in p]  # --stdin-paths 按行读，还会吃掉行尾的 CR
+    """Store a batch of files as they are (no filters) in the mirror: {path: object id}."""
+    plain = [p for p in paths if "\n" not in p and "\r" not in p]  # --stdin-paths reads by line and also eats a trailing CR
     out = {}
-    if plain:  # 前面加 ./：引号开头的名字才不会被当成转义写法
+    if plain:  # a leading ./ keeps a name that starts with a quote from reading as an escape
         shas = git(repo, "hash-object", "-w", "--no-filters", "--stdin-paths", cwd=root,
                     stdin="".join(f"./{p}\n" for p in plain)).split()
         out = dict(zip(plain, shas, strict=True))
@@ -381,9 +402,12 @@ def _hash_files(repo: Path, root: Path, paths: list[str]) -> dict[str, str]:
 
 
 def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
-    """把 src 目录存成镜像里的一棵树，返回树号。索引先读成 base_tree：已跟踪的文件照样跟踪（被 .gitignore 了也不丢）；
-    只有新出现、又被项目自己的 .gitignore 忽略的不进。文件按原样存（--no-filters），模式只分可执行与否，符号链接存链接本身。
-    src 先复制进内核自己的临时目录再存，不在实例掌握的目录里跑 git。"""
+    """Store the src directory as a tree in the mirror and return the tree id. The index is first read as base_tree:
+    tracked files stay tracked (even if .gitignore matches them);
+    only new files that the project's own .gitignore ignores stay out. Files are stored as they are (--no-filters),
+    modes are only executable or not, and symbolic links are stored as links.
+    src is first copied into the Kernel's own temporary directory, so git never runs in a directory the instance
+    holds."""
     with tempfile.TemporaryDirectory(prefix="sia-project-") as tmp:
         copy = Path(tmp) / "tree"
         index = Path(tmp) / "index"
@@ -399,7 +423,7 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
         info, keep = [], []
         for path, mode in tracked.items():
             if mode == "160000" or not _safe_rel(path):
-                continue  # 子模块条目、内核自己的目录：照基点原样
+                continue  # submodule entries and the Kernel's own directories: as in the base
             if path in found:
                 keep.append(path)
             else:
@@ -420,14 +444,14 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
 
 
 def candidate_tree(k, a: dict, src: Path) -> str:
-    """src（实现区，或内核手里的一份副本）作为这次 Run 的候选，存成的树。"""
+    """The tree stored from src (the work copy, or a copy the Kernel holds) as this Run's candidate."""
     repo = mirror(k, project(a))
     return stage(repo, src, tree_of(repo, a["project"]["base_commit"]))
 
 
 def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:
-    """在镜像里把 ours 相对 base 的改动合到 theirs 上（git merge-tree，模式和符号链接都保留）。
-    返回（合出来的树, 合不上的路径）；合不上时树里留着冲突标记。"""
+    """Merge ours' changes against base onto theirs in the mirror (git merge-tree, keeping modes and symbolic links).
+    Return (the merged tree, the paths that do not merge); when they do not merge, the tree keeps the conflict marks."""
     if not _git_can_merge(repo):
         return _merge_trees_old_git(repo, base, ours, theirs)
     code, out = git(repo, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages",
@@ -437,13 +461,14 @@ def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, lis
 
 
 def _git_can_merge(repo: Path) -> bool:
-    """merge-tree --merge-base 要 git 2.40；服务器上常见的是 2.34。"""
+    """merge-tree --merge-base needs git 2.40; servers often have 2.34."""
     m = re.search(r"(\d+)\.(\d+)", git(repo, "version"))
     return bool(m) and (int(m[1]), int(m[2])) >= (2, 40)
 
 
 def _merge_trees_old_git(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:
-    """git 太旧时的三方合并：只在索引里做，不落工作区、不看 .gitattributes。不认改名：改了名又改了内容的算合不上。"""
+    """A three-way merge for an old git: only in the index, never in a working tree, ignoring .gitattributes. Renames
+    are not detected: renamed and changed counts as no merge."""
     with tempfile.TemporaryDirectory(prefix="sia-project-merge-") as tmp:
         index, conflicts = Path(tmp) / "index", []
         git(repo, "read-tree", "-i", "-m", "--aggressive", base, ours, theirs, index=index)
@@ -474,7 +499,8 @@ def _merge_trees_old_git(repo: Path, base: str, ours: str, theirs: str) -> tuple
 
 
 def _merge_blobs(repo: Path, tmp: Path, base, mine, yours) -> tuple[bool, str]:
-    """（合上了没有, 合出来的内容）。合不上的留着冲突标记；二进制合不上就留动手方那份。"""
+    """(Whether it merged, the merged content.) What does not merge keeps conflict marks; a binary that does not merge
+    keeps the implementer's version."""
     files = []
     for name, entry in (("ours", mine), ("base", base), ("theirs", yours)):
         files.append(tmp / name)
@@ -486,7 +512,7 @@ def _merge_blobs(repo: Path, tmp: Path, base, mine, yours) -> tuple[bool, str]:
     return code == 0, git(repo, "hash-object", "-w", "--no-filters", "--stdin", stdin=out).strip()
 
 
-# ====================================================================== 候选里不许有的三类东西
+# ====================================================================== three things a candidate must not hold
 
 def _changed(repo: Path, base_tree: str, tree: str) -> set[str]:
     return {x for x in git(repo, "diff-tree", "-r", "-z", "--name-only", "--no-renames", base_tree, tree).split("\0")
@@ -494,12 +520,13 @@ def _changed(repo: Path, base_tree: str, tree: str) -> set[str]:
 
 
 def tree_problems(repo: Path, tree: str) -> str:
-    """整棵树里第一版不支持的东西（不管是谁加的）：会互相覆盖的路径、目标含 .. 或以 / 开头的符号链接、子模块。没有返回空串。"""
+    """What the first version does not support anywhere in the tree (whoever added it): paths that overwrite each
+    other, symbolic links whose target holds .. or starts with /, submodules. An empty string when there is none."""
     entries = _entries(repo, tree)
     problems = []
     clash = collisions([path for _, _, path in entries])
     if clash:
-        problems.append(f"有只差大小写或 Unicode 写法、落到盘上会互相覆盖的路径（{listed(clash)}）")
+        problems.append(f"has paths that differ only in case or Unicode form and would overwrite each other on disk ({listed(clash)})")
     links = []
     for mode, sha, path in entries:
         if mode == "120000":
@@ -507,22 +534,24 @@ def tree_problems(repo: Path, tree: str) -> str:
             if target.startswith("/") or ".." in target.split("/"):
                 links.append(path)
     if links:
-        problems.append(f"有目标以 / 开头或含 .. 的符号链接（{listed(sorted(links))}）：第一版只许指向仓库里、往下走的链接")
+        problems.append(f"has symbolic links whose target starts with / or holds .. ({listed(sorted(links))}): "
+                        "the first version allows only links that point down inside the repo")
     subs = sorted(path for mode, _, path in entries if mode == "160000" or path == ".gitmodules")
     if subs:
-        problems.append(f"有子模块（{listed(subs)}）：会让内核去取别的仓库")
-    return "；".join(problems)
+        problems.append(f"has submodules ({listed(subs)}): they would make the Kernel fetch other repos")
+    return "; ".join(problems)
 
 
 def shape_problems(repo: Path, base_tree: str, tree: str) -> str:
-    """要交付的树里不许有的：相对 base_tree 改了 .github/；整棵树里有 tree_problems 列的东西。返回大白话原因；没有返回空串。"""
+    """What a tree to deliver must not hold: changes under .github/ against base_tree; anything tree_problems lists in
+    the whole tree. The reason in plain words, or an empty string."""
     github = sorted(c for c in _changed(repo, base_tree, tree) if _normal(c.split("/", 1)[0]) == ".github")
     problems = []
     if github:
-        problems.append(f"改了 .github/ 下的文件（{listed(github)}）：内核推的分支会触发项目仓库里的"
-                        " GitHub Actions，工作流能用到项目仓库的密钥，所以 SIA 不改它们")
+        problems.append(f"changed files under .github/ ({listed(github)}): a branch the Kernel pushes triggers the project repo's"
+                        " GitHub Actions, and workflows can use the project repo's secrets, so SIA does not change them")
     rest = tree_problems(repo, tree)
-    return "；".join([*problems, *([rest] if rest else [])])
+    return "; ".join([*problems, *([rest] if rest else [])])
 
 
 def project(a: dict) -> Project:

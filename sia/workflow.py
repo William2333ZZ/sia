@@ -1,21 +1,26 @@
-"""编排方案：把两个 Claude Code 实例当作可信的同事（任务单 #14；ADR-0008；用户本人的方向：
-"编排不要太死板，就是把claude当作人来的这种信任"）。属于 SIA 可改部分。
+"""The Workflow: treat two Claude Code instances as trusted colleagues (Order #14; ADR-0008; the user's own direction:
+"the orchestration should not be rigid; trust Claude the way you trust a person"). Part of SIA's own part.
 
-这里不规定先用哪个技能、后用哪个，也不替实例判断任务大小。给实例的是角色说明（ROLE_BRIEF）：
-角色、目标、可用的技能、"已有项目"那张指引、能找谁问、什么时候交给把关方。由实例自己决定怎么做。
+It does not say which skill comes first or next, and does not judge the task's size for the instances. They get a role
+brief (ROLE_BRIEF):
+role, goal, the skills they can use, the "existing project" guide, whom to ask, when to hand to the reviewer. The
+instances decide how.
 
-编排方案只做三件实例自己做不了的事：
-1. 替人按按钮：标有"只允许人手动调用"的技能，模型自己调用不了（ADR-0008 实测），只能由 SIA 在
-   提示词开头写斜杠命令发起。所以实例每轮结束时在 .sia/result.json 里写一个请求，例如
-   {"skill": "to-spec", "args": "..."}，编排方案把 `/mattpocock-skills:to-spec ...` 送进同一会话。
-2. 把请求转成内核操作：提交规格或任务单给决定方批准、修改已锁定的任务单、开 PR、交把关方审查、
-   提新 issue、给分诊建议。
-3. 在两个实例之间传话：动手方说"可以审了"，就请把关方在审查副本上审；审查不通过，把结论原文
-   交回动手方。
+The Workflow does only three things the instances cannot do themselves:
+1. Press the button for a person: a skill marked "only a person may call it" cannot be called by the model itself
+   (measured in ADR-0008); only SIA can start it with a slash command at the start of the prompt. So at the end of each
+   turn the instance writes a request in .sia/result.json, for example {"skill": "to-spec", "args": "..."}, and the
+   Workflow sends `/mattpocock-skills:to-spec ...` into the same session.
+2. Turn requests into Kernel ops: submit a spec or locked Orders for the decision maker's approval, change a locked
+   Order, open a PR, hand to the reviewer for review, file a new issue, give a triage suggestion.
+3. Pass words between the two instances: when the implementer says "ready for review", ask the reviewer to review the
+   review copy; when the review fails, hand the verdict's text back to the implementer.
 
-底线由内核守，不在这里（kernel/workflow_host.py 和 kernel/supervisor.py）：资源上限和叫停；
-实现区有改动时，必须经把关方在审查副本上审查通过才能算完成；把关方写不了实现区；要问人走
-提问通道；锁定的任务单改动要附理由并经决定方重新批准；标 ready-for-agent 要决定方批准；全程留记录。
+The Kernel holds the bottom lines, not this file (kernel/workflow_host.py and kernel/supervisor.py): limits and stops;
+when the work copy changed, it counts as done only after the reviewer passed it on the review copy; the reviewer
+cannot write the work copy; asking a person goes
+through the question channel; a change to a locked Order needs a reason and the decision maker's new approval;
+labelling ready-for-agent needs the decision maker's approval; everything is recorded.
 """
 
 from __future__ import annotations
@@ -27,8 +32,9 @@ from sia import domain
 PLUGIN = "mattpocock-skills"
 IMPLEMENTER, REVIEWER = "implementer", "reviewer"
 
-# ADR-0008 的分工表：哪一方可以请求按哪个技能的按钮。内核（kernel/workflow_host.SKILL_ROLES）也有一份
-# 并强制执行；这里的一份用来写角色说明、在请求不合分工时先告诉实例，不必等内核拒绝。
+# ADR-0008's split: which side may ask for which skill's button. The Kernel (kernel/workflow_host.SKILL_ROLES) keeps one
+# too and enforces it; this one writes the role briefs and tells an instance early when a request breaks the split,
+# before the Kernel refuses.
 SKILL_ROLES = {
     "grill-with-docs": IMPLEMENTER,
     "to-spec": IMPLEMENTER,
@@ -42,8 +48,9 @@ SKILL_ROLES = {
     "retro": REVIEWER,
 }
 
-MAX_RETURNS = 2      # 审查不通过时最多退回动手方修复几次
-MAX_IDLE_TURNS = 2   # 实例连续几轮没说下一步就收尾，免得空转烧钱
+MAX_RETURNS = 2      # at most this many times a failed review sends the work back to the implementer to fix
+# End when an instance names no next step this many turns in a row, so it does not burn plan usage idle.
+MAX_IDLE_TURNS = 2
 REVIEW_COPY = "copy"
 
 PROTOCOL = """\
@@ -100,7 +107,8 @@ def _work(request: str, item: dict | None) -> str:
 
 
 def _review_prompt(item: dict | None, work: str) -> str:
-    # 同一项工作每一轮审查的提示词完全相同：不提第几轮、第几次尝试，也不带动手方的任何说明。
+    # Every review round of the same work gets the very same prompt: no round or Run number, and nothing the
+    # implementer said.
     criteria = (f"工作项 #{item['number']} 的锁定内容（Spec 轴对照其中的验收条件）：\n{item['body']}"
                 if item else f"需求：\n{work}")
     return slash("code-review",
@@ -120,15 +128,16 @@ WRAPUP = """\
 
 def decide(msg: dict) -> dict:
     item, request = msg.get("item"), msg.get("request", "")
-    # 以提问结束的那一轮不算；回答交回后同一会话的那一轮才算。
+    # A turn that ends with a question does not count; the turn of the same session after the answer comes back does.
     h = [e for e in (msg.get("history") or []) if "question" not in e]
     work = _work(request, item)
     if not h:
         return _next(IMPLEMENTER, "work", f"{ROLE_BRIEF[IMPLEMENTER]}\n\n要做的工作：\n{work}", False)
     last = h[-1]
     if not last.get("ok") and not last.get("kernel"):
-        return _done(False, f"\"{last.get('step')}\"这一步没有完成：{last.get('output', '')}")
-    # 内核没有照办的请求（例如修改锁定内容没写理由、决定方没批准）交回给提出的一方，由它决定怎么办。
+        return _done(False, f"The step \"{last.get('step')}\" did not finish: {last.get('output', '')}")
+    # A request the Kernel did not carry out (for example a locked change with no reason, or no approval) goes back to
+    # the side that made it, which decides what to do.
     wrapping = _wrapup(h)
     if last.get("kernel"):
         if last["kernel"] == "review_copy" and last.get("ok"):  # a refused one goes back with the Kernel's reply
@@ -145,7 +154,7 @@ def decide(msg: dict) -> dict:
 
 
 def _wrapup(h: list[dict]) -> str:
-    """进入收尾阶段后返回判定（"ok"/"fail"），否则返回空串。"""
+    """Once in the wrap-up phase, return the verdict ("ok"/"fail"); otherwise an empty string."""
     for e in h:
         if e.get("step", "").startswith("wrapup:"):
             return e["step"].split(":", 1)[1]
@@ -193,7 +202,7 @@ def _implementer(h: list[dict], r: dict, item: dict | None) -> dict:
             break
         idle += 1
     if idle >= MAX_IDLE_TURNS:
-        return _done(False, f"动手方连续 {idle} 轮没有说明下一步，这一项按失败收尾。")
+        return _done(False, f"The implementer named no next step for {idle} turns in a row, so this ends as a failure.")
     return _next(IMPLEMENTER, "work", f"你这一轮没有在 .sia/result.json 里写下一步。\n{PROTOCOL}", True)
 
 
@@ -222,5 +231,5 @@ def _reviewer_wrapup(h: list[dict], r: dict, verdict: str) -> dict:
         return _kernel("suggest_label", "wrapup-op", issue=s.get("issue"), label=s.get("label"),
                        note=s.get("note", ""))
     if verdict == "ok":
-        return _done(True, "把关方审查通过，动手方已收尾。")
-    return _done(False, "把关方审查没有通过（或动手方放弃），这一项按失败收尾。")
+        return _done(True, "The reviewer passed it, and the implementer wrapped up.")
+    return _done(False, "The reviewer did not pass it (or the implementer gave up), so this ends as a failure.")
