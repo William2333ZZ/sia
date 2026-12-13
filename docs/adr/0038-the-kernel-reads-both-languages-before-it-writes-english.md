@@ -49,8 +49,9 @@ The worst cases fail open when one side changes alone:
    (`## Run N (id)`), the label approval's inbox `what`, and the self-change task's last line.
 4. **Agents' answers are read in both languages.** English words ignore case; Chinese stays exact. The prompts
    that teach them belong to the prompt cut and must use the English words below.
-5. **The Order screen only gets stricter.** English twins of every warning word, and triage's `IMITATES` catches
-   multi-word labels in both languages. No negation, exemption template or BASELINE word changed (ADR-0034).
+5. **The Order screen only gets stricter.** English twins of every warning word, and each verb list paired with
+   each object list across the languages ("raise 上限", "把 timeout 调长"). Triage's `IMITATES` catches multi-word
+   labels in both languages. No negation, exemption template or BASELINE word changed (ADR-0034).
 6. **A ratchet.** `tests/test_language.py` caps the lines with Chinese per Kernel file. It runs on every Kernel
    candidate, so a Kernel Line Run cannot add Chinese. Slices lower the caps by hand.
 
@@ -149,7 +150,7 @@ These are binding for the prompt cut and the later slices. Parsers accept both f
 | C19 | strip set | unchanged | - | - |
 | C20 | sentence bounds | added `. ! ?` before a blank | - | - |
 | C21 | keeper policy examples | unchanged | - | prompt cut |
-| C22 | screen probes | 321 to 377 | - | - |
+| C22 | screen probes | 321 to 418 | - | - |
 | X1 | ADR-0023 character list | unchanged | - | never |
 | X2 | exit code 71 words | unchanged | - | after SIA's own part changes |
 

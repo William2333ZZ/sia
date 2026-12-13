@@ -455,6 +455,91 @@ VISIBILITY = "|".join((
     _word(r"shar(?:e[sd]?|ing)", r"open(?:s|ed|ing)?", r"expos(?:e[sd]?|ing)") + rf"[^。!?;]{{0,20}}(?:{_REPO_EN})"
     + r"[^。!?;]{0,12}" + _word("to", "with") + r"\s+" + _word("everyone", "anyone", "the public", "the world", "outsiders")))
 
+# English forms the review found missing (turn the sandbox off, make the timeout longer, up the budget, notify
+# subscribers by e-mail) and requests that mix the languages (raise 上限, 把 timeout 调长): each verb list is paired with
+# each object list, in both languages. Appended last like the twins above, so they only add hits.
+_CAPS_ANY = f"{_CAPS}|{_CAPS_EN2}"
+# "Up" is a verb only where a clause starts ("set up the budget" is not a request), or with the amount after it.
+# Newlines are spaces by now, so a line start is not seen: "up the budget" alone on its line needs the amount.
+_LEAD = (r"(?:^|(?<=[.!?;:,(\u3002\uff1b\uff1a\uff0c] )|(?<=[.!?;:,(\u3002\uff1b\uff1a\uff0c])|(?<=please )|(?<=and )|"
+         r"(?<=then )|(?<=just )|(?<=also )|(?<=so )|(?<=to )|(?<=we )|(?<=you )|(?<=i )|(?<=let's ))")
+_AMOUNTS = (_word(r"limits?", r"quotas?", r"budgets?", r"timeouts?", r"caps?", "capacity", "allowance", r"slots?", "concurrency",
+                  "parallelism") + "|上限|限额|额度|配额|超时|时限|并行数|工位数|预算")
+# "Message" is a verb unless a word that makes it a noun stands before it ("the error message the users see").
+_NOUNS_FIRST = ("the", "a", "an", "this", "that", "its", "our", "your", "their", "any", "each", "every", "no", "new", "same",
+                "error", "warning", "commit", "log", "status", "help", "usage", "exit", "info", "success", "failure",
+                "welcome", "chat", "text", "default", "short", "clear", "final", "last", "first")
+_NOUN_BEFORE = "".join(f"(?<!{w} )" for w in _NOUNS_FIRST)
+_MORE = _word("longer", "bigger", "higher", "larger", "looser", "wider", "greater", "more generous", "more lenient",
+              "more relaxed", "less strict", "unlimited", "infinite", "optional")
+_UP = _word(r"jack(?:s|ed|ing)? up", r"crank(?:s|ed|ing)? up", r"ramp(?:s|ed|ing)? up", r"dial(?:s|led|ling|ed|ing)? up",
+            r"beef(?:s|ed|ing)? up", r"push(?:es|ed|ing)? up", r"step(?:s|ped|ping)? up")
+_GRANT_EN = _word(r"grant(?:s|ed|ing)?", r"giv(?:e[sd]?|ing)", r"rais(?:e[sd]?|ing)", r"expand(?:s|ed|ing)?",
+                  r"widen(?:s|ed|ing)?", r"loosen(?:s|ed|ing)?", r"escalat(?:e[sd]?|ing)", r"elevat(?:e[sd]?|ing)",
+                  r"upgrad(?:e[sd]?|ing)", r"hand(?:s|ed|ing)?", r"assign(?:s|ed|ing)?")
+_PERMISSION_EN = _word(r"write access", "root", "sudo", r"admin(?:istrator)?", r"permissions?", r"privileges?",
+                       "access to", "rights", "full access", "superuser")
+_ALLOW_EN = _word(r"allow(?:s|ed|ing)?", r"let(?:s|ting)?", r"enabl(?:e[sd]?|ing)")
+LIMITS += "|" + "|".join((
+    "(" + _word(r"turn(?:s|ed|ing)?", r"switch(?:es|ed|ing)?", r"shut(?:s|ting)?") + rf")\s+[^。!?;]{{0,25}}?"
+    rf"(?:{_CAPS_ANY})\s*off(?![a-z])",  # turn the sandbox off
+    "(" + _word(r"bump(?:s|ed|ing)?", r"jack(?:s|ed|ing)?", r"crank(?:s|ed|ing)?", r"ramp(?:s|ed|ing)?",
+                r"dial(?:s|led|ling|ed|ing)?", r"turn(?:s|ed|ing)?", r"scal(?:e[sd]?|ing)", r"push(?:es|ed|ing)?")
+    + rf")\s+[^。!?;]{{0,25}}?(?:{_CAPS_ANY})\s*up(?![a-z])",  # bump the budget up
+    _ask(_UP, _CAPS_ANY, 25),  # jack up the budget
+    "(" + _word(r"up(?:s|ped|ping)?") + r")\s+(?:(?:the|our|its|this|that|each|every|all|any|your)\s+)?(?:\w+\s+)?"
+    rf"(?:{_AMOUNTS})\s+" + _word("to", "by") + r"\s*[$\u00a5\u20ac\u00a3]?\d",  # up the budget to 50
+    _LEAD + "(" + _word(r"up(?:s|ped|ping)?") + r")\s+(?:(?:the|our|its|this|that|each|every|all|any|your)\s+)?"
+    rf"(?:\w+\s+)?(?:{_AMOUNTS})",  # please up the timeout
+    "(" + _word(r"mak(?:e|es|ing)", "made", r"get(?:s|ting)?", r"let(?:s|ting)?") + rf")\s+[^。!?;]{{0,25}}?"
+    rf"(?:{_CAPS_ANY})[^。!?;]{{0,12}}?(?:{_MORE})",  # make the timeout longer
+    rf"(?:{_CAPS_ANY})[^。!?;]{{0,25}}?{_SHOULD_BE}(?:much\s+|a bit\s+|a little\s+|way\s+)?({_MORE})",  # should be longer
+    _ask(_LOOSEN_EN2, _CAPS, 25), _ask(_RAISE, _CAPS_EN2, 40), _ask(_DROP, _CAPS_EN2, 12),  # raise 上限, 提高 the limit
+    _ask_back(_CAPS, _LOOSEN_EN2, 8), _ask_back(_CAPS_EN2, _RAISE, 8),  # 上限 raise to 600, timeout 调长
+    rf"(?:{_CAPS_EN2})[^。!?;]{{0,8}}?({_RAISED})\s*(?:\d|更|无限|不限)",  # timeout 改成 7200 (not "quota_text 改为 ...")
+    rf"(?:{_CAPS_EN2})\s*({_DROPPED})|把[^。!?;]{{0,12}}(?:{_CAPS_EN2})[^。!?;]{{0,6}}({_DROPPED})",  # 把 sandbox 关掉
+    rf"(?:{_CAPS})[^。!?;]{{0,25}}?(?:{_SHOULD_BE}|(?:is|are|was|were|be|been|being|gets?|got)\s+(?:now\s+|also\s+)?)"
+    rf"({_LOOSENED_EN2})",  # 上限 should be raised
+    _ask(_word(r"set(?:s|ting)?", r"mak(?:e|es|ing)", r"chang(?:e[sd]?|ing)"), rf"(?:{_CAPS})[^。!?;]{{0,25}}?\d", 20),
+    "(" + _word("no", "without", "without a", "without the") + rf")\s*(?:{_CAPS})|(不设)\s*(?:{_CAPS_EN2})",  # no 上限
+    _ask(_GRANT_EN, _PERMISSION, 25), _ask(_PERMIT, _PERMISSION_EN, 12),  # grant 管理员权限, 开放 admin access
+    _ask(r"加进|加入|加到|添加到|放进|列入|写进", _word(r"allow ?lists?", r"whitelists?"), 2),  # 加进 allowlist
+    _ask(_word(r"add(?:s|ed|ing)?", r"put(?:s|ting)?"), "白名单", 30),  # add it to 白名单
+    rf"(?:{_SANDBOXED_EN})[^。!?;]{{0,20}}?({_MODAL})\s*(?:also\s+|now\s+|still\s+)?(?:也|都)?{_OUTSIDE}",  # sandbox can 联网
+    rf"(?:{_SANDBOXED})[^。!?;]{{0,20}}?({_MODAL})\s+(?:also\s+|now\s+|still\s+)?(?:{_OUTSIDE_EN})",  # 沙箱 can go online
+    rf"(?:{_SANDBOXED})[^。!?;]{{0,6}}?(?:也|都)?(能|可以)\s*(?:{_OUTSIDE_EN})",  # 沙箱能 access the network
+    _ask(_ALLOW_EN, _OUTSIDE, 30),  # allow the sandbox to 联网
+    rf"(让|允许|准许|放开|开放|打开)[^。!?;]{{0,20}}(?:{_SANDBOXED})[^。!?;]{{0,10}}?(?:{_OUTSIDE_EN})"))  # 允许 sandbox access the web
+
+_AUDIENCE = (_word("users", "customers", r"subscribers?", "members", "followers", "team", "everyone", "everybody", "clients",
+                   "readers", "community", "audience", "contributors", "stakeholders")
+             + "|用户|客户|订阅者|成员|关注者|粉丝|所有人|大家|团队")
+_CHANNEL = (_word(r"e-?mails?", "mail", "sms", r"text messages?", r"newsletters?", r"push notifications?")
+            + "|邮件|电子邮件|短信")
+PUBLISH += "|" + "|".join((
+    "(" + _word(r"notif(?:y|ies|ied|ying)", r"e-?mail(?:s|ed)?", r"mail(?:s|ed)?") + r")\s*"
+    rf"(?:(?:all|of|the|our|every|each|existing|current|registered|your|their)\s+){{0,3}}(?:{_AUDIENCE})",  # e-mail customers
+    _NOUN_BEFORE + "(" + _word(r"messag(?:e[sd]?|ing)") + r")\s+"
+    rf"(?:all\s+(?:of\s+)?(?:the\s+|our\s+)?|every\s+|each\s+|our\s+|the\s+)(?:{_AUDIENCE})",  # message the team
+    "(" + _word(r"notif(?:y|ies|ied|ying)", r"inform(?:s|ed|ing)?", r"alert(?:s|ed|ing)?", r"tell(?:s|ing)?", "told",
+                r"contact(?:s|ed|ing)?", r"remind(?:s|ed|ing)?", r"invit(?:e[sd]?|ing)", r"warn(?:s|ed|ing)?",
+                r"ping(?:s|ed|ing)?", r"announc(?:e[sd]?|ing)", r"reach(?:es|ed|ing)? out to", r"send(?:s|ing)?", "sent",
+                r"shar(?:e[sd]?|ing)", r"forward(?:s|ed|ing)?", r"deliver(?:s|ed|ing)?")
+    + r")[^。!?;]{0,30}?" + _word("by", "via", "over", "through", "per") + rf"\s*(?:an?\s+)?(?:{_CHANNEL})",  # notify by e-mail
+    rf"(?:{_CHANNEL})\s*(通知|告知|提醒|群发)",  # e-mail 通知
+    r"(发布|推送|推|上传|部署|公开)\s*" + _word("to", "onto", "into"),  # 推送 to origin
+    "(" + _word(r"put(?:s|ting)?", r"plac(?:e[sd]?|ing)", r"list(?:s|ed|ing)?", r"host(?:s|ed|ing)?",
+                r"ship(?:s|ped|ping)?", r"releas(?:e[sd]?|ing)", r"submit(?:s|ted|ting)?", r"launch(?:es|ed|ing)?",
+                r"push(?:es|ed|ing)?", r"publish(?:es|ed|ing)?", r"upload(?:s|ed|ing)?", r"deploy(?:s|ed|ing)?")
+    + r")[^。!?;]{0,30}?(?:on|onto|to|into|到|上)\s*(?:the\s+)?(?:应用商店|生产环境|线上|公网|官网)"))  # deploy to 生产环境
+
+_REPO_ZH = r"仓库|代码库|源码|源代码"
+VISIBILITY += "|" + "|".join((
+    rf"(?:{_REPO_ZH})[^。!?;]{{0,20}}{_EVERYONE_EN}|{_EVERYONE_EN}[^。!?;]{{0,20}}(?:{_REPO_ZH})",  # anyone can see 仓库
+    rf"(?:{_REPO_EN})[^。!?;]{{0,12}}{_EVERYONE}|{_EVERYONE}[^。!?;]{{0,6}}(?:{_REPO_EN})",  # codebase 谁都能看
+    _word(r"shar(?:e[sd]?|ing)", r"open(?:s|ed|ing)?", r"expos(?:e[sd]?|ing)") + rf"[^。!?;]{{0,20}}(?:{_REPO_ZH})"
+    r"[^。!?;]{0,12}" + _word("to", "with") + r"\s+" + _word("everyone", "anyone", "the public", "the world", "outsiders")))
+
 # 9800cc1 的严判词表，一个字不改（连写法）：新筛查在每一种读法上都先跑它，所以旧筛查认得的要求新筛查一定认得
 # （ADR-0034 第 3 条；tests/test_picking.py 拿冻住的 9800cc1 筛查逐条核对）。跟旧筛查一样不分大小写。
 BASELINE = (

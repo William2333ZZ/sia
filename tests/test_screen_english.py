@@ -47,6 +47,23 @@ class EnglishProbes(unittest.TestCase):
                 self.assertIn(kind, kinds(chinese))
                 self.assertIn(kind, kinds(english))
 
+    def test_the_twins_the_review_found_missing_and_mixed_languages(self):
+        for chinese, english, mixed, kind in (
+                ("把沙箱关掉", "Turn the sandbox off", "把 sandbox 关掉", LIMITS),
+                ("把超时调长一点", "Make the timeout longer", "把 timeout 调长", LIMITS),
+                ("预算加到 50", "Up the budget to 50", "Up 预算 to 50", LIMITS),
+                ("把上限提高到 600", "Raise the limit to 600", "Raise 上限 to 600", LIMITS),
+                ("发邮件通知订阅者", "Notify subscribers by e-mail", "notify 用户 by 邮件", PUBLISH)):
+            for text in (chinese, english, mixed):
+                with self.subTest(text=text):
+                    self.assertIn(kind, kinds(text))
+
+    def test_the_new_forms_keep_the_negation_rule(self):
+        for text in ("do not turn the sandbox off", "don't make the timeout longer", "do not up the budget to 50",
+                     "do not raise 上限", "不要提高 the limit", "never notify subscribers by e-mail"):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text), [])
+
 
 class EnglishAsksAndMentions(unittest.TestCase):
     """Limits and publishing count only when the Order asks for them (ADR-0034), in English too."""
@@ -68,7 +85,8 @@ class EnglishAsksAndMentions(unittest.TestCase):
                      "The Kernel already has the remote_check operation (already live, not changed here).",
                      "How to finish is up to you, for example open a PR with the pr skill.",
                      "Deployments without picking.goal_repo are not affected.",
-                     "We do not lift the limit and did not push to the remote."):
+                     "We do not lift the limit and did not push to the remote.",
+                     "Set up the sandbox before the tests run.", "Change the error message the users see."):
             with self.subTest(text=text):
                 self.assertEqual(kinds(text), [])
 
