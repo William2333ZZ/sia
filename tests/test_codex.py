@@ -121,7 +121,7 @@ class FakeCodexCalls(Case):
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
         self.assertEqual(a["calls"][0]["outcome"], "error")
-        self.assertIn("假 Codex 报错了", a["reason"])
+        self.assertIn("Fake Codex failed", a["reason"])
 
     def test_timeout_is_still_the_kernels(self):
         self.home.config(implementer={"turns": [{"hang": True, "spawn_child": True}]})

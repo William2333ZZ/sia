@@ -50,7 +50,7 @@ class ApprovalNotes(Case):
         inbox = json.loads((self.home.kernel / "channel" / "inbox.json").read_text())["items"]
         self.home.sia("accept", str(next(i["number"] for i in inbox if i["status"] == "open")))
         self.serve()
-        self.assertEqual(self.items()["2"]["lock"]["body"], "后续要做的事。")
+        self.assertEqual(self.items()["2"]["lock"]["body"], "Work to do later.")
 
     def test_the_triage_agents_narrowing_also_becomes_part_of_the_item(self):
         self.run_follow_up("on", answers(decision="批准（只做第 1 条）", reason="第 2 条是更严谨"))
@@ -104,7 +104,7 @@ class AmendInTheSameRun(OrchCase):
         a = self.run_amend(impl)
         self.assertTrue(self.home.events("item_locked"))
         self.assertEqual(a["status"], "failed")
-        self.assertIn("任务单改过并重新锁定之后，把关方没有按新锁定的正文用 code-review 重新审查", a["reason"])
+        self.assertIn("After the locked Order was changed and locked again, the reviewer did not review the new locked text with code-review", a["reason"])
 
 
 # ====================================================================== #379: a body that needs the Kernel's help: tell the decision maker

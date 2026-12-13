@@ -276,7 +276,7 @@ class ReviewCopy(Case):
         a = self.home.attempts()[0]
         copy = Path(a["workspace"]) / "review" / "copy"
         log = self.home.git_log(copy)
-        self.assertEqual([x for x in log if not x.startswith(("SIA", "Sat", "Fri"))], [f"任务单 #{n}", "基线"])
+        self.assertEqual([x for x in log if not x.startswith(("SIA", "Sat", "Fri"))], [f"Order #{n}", "基线"])
         self.assertTrue((copy / "feature.py").exists())
         self.assertFalse((copy / ".sia").exists())
         blob = b"".join(p.read_bytes() for p in copy.rglob("*") if p.is_file() and ".git" not in p.parts)
@@ -410,7 +410,7 @@ class CompletionNeedsReview(Case):
         self.serve()
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
-        self.assertIn("没有交给把关方审查", a["reason"])
+        self.assertIn("it was not given to the reviewer", a["reason"])
         self.assertTrue(self.home.events("done_refused"))
 
     def test_changes_after_a_passing_review_are_not_accepted(self):
@@ -419,7 +419,7 @@ class CompletionNeedsReview(Case):
         self.home.config(implementer=impl)
         self.home.file_and_approve()
         self.serve()
-        self.assertIn("又改过", self.home.attempts()[0]["reason"])
+        self.assertIn("changed again after the reviewer", self.home.attempts()[0]["reason"])
 
 
 class KernelHoldsTheLineAgainstAMisbehavingOrchestration(Case):

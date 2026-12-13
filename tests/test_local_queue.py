@@ -39,7 +39,7 @@ class Local(Case):
         self.configure({1: impl_writes({"app.txt": "home page\n"})})
         r = self.home.sia("project", "add", "front", "local/front", "--check", CHECK)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        repo = Path(self.home.sia("project", "list").stdout.strip().rsplit("仓库在本机 ", 1)[1])
+        repo = Path(self.home.sia("project", "list").stdout.strip().rsplit("the repo is on this machine at ", 1)[1])
         work = self.home.path / "w"
         git(self.home.path, "init", "-q", str(work))
         (work / "README.md").write_text("front\n")
