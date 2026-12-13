@@ -305,7 +305,7 @@ def attempt_block(a: dict, program: str, limit: PlanLimit) -> str:
 
 def when(ts: float | None) -> str:
     if not ts:
-        return "the reset"
+        return "the reset time"
     return datetime.fromtimestamp(ts).astimezone().strftime("%m-%d %H:%M ")
 
 
@@ -314,7 +314,7 @@ def window_text(reading: dict | None) -> str:
     if not windows:
         return "no readings yet"
     return ", ".join(f"{WINDOW_PLAIN.get(n, n)} {w['used_percent']:.0f}% used"
-                     + (f" (resets {when(w['resets_at']).strip()})" if w.get("resets_at") else "")
+                     + (f" (resets at {when(w['resets_at']).strip()})" if w.get("resets_at") else "")
                      for n, w in sorted(windows.items()))
 
 

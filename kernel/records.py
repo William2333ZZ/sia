@@ -154,7 +154,7 @@ def _quota_span(a: dict, program: str) -> str:
         b = (first.get("windows") or {}).get(name)
         start = f"{b['used_percent']:.0f}% -> " if b else ""
         parts.append(f"{plan_usage.WINDOW_PLAIN.get(name, name)} {start}{w['used_percent']:.0f}%"
-                     + (f" (resets {plan_usage.when(w['resets_at']).strip()})" if w.get("resets_at") else ""))
+                     + (f" (resets at {plan_usage.when(w['resets_at']).strip()})" if w.get("resets_at") else ""))
     rise = plan_usage.attempt_rise(a, program)
     return "plan usage (whole account) " + ", ".join(parts) + (f"; this Run raised it about {rise:.0f} percentage points" if rise else "")
 
