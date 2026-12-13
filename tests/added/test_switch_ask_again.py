@@ -1,10 +1,12 @@
-"""问新 Kernel 读不读得通配置的那一下没问出结果（超时、起不了进程、被信号结束），不记成“读不通”（#800）。
+"""When asking the new Kernel whether it can read the config gets no result (timeout, cannot start a process, ended by a
+signal), it is not noted as "cannot read" (#800).
 
-下一圈再问，问成了就换上；连着几次都问不出结果，才让旧代码照旧自己读，之后隔一阵再问一次。
-只有新 Kernel 的进程明确以非零退出，才记成读不通、同一份配置不再问。
+The next round asks again and swaps in once it gets an answer; only after several asks in a row get no result does the
+old code read it itself as before, and it asks again after a while.
+Only when the new Kernel's process clearly exits non-zero is it noted as cannot read, and the same config is not asked about again.
 
-沿用 test_switch_before_config 的场景：新 Kernel 是这份代码的一份拷贝，多认一个角色 scout。
-不起实例、不联网、不要登录；问不出结果是把 subprocess.run 换掉造出来的。
+The same scene as test_switch_before_config: the new Kernel is a copy of this code that knows one more role, scout.
+No instance, no network, no login; getting no result is made by replacing subprocess.run.
 """
 import subprocess
 import unittest
@@ -15,7 +17,7 @@ from tests.added.test_switch_before_config import NEW, Case, Switched
 
 
 class Hiccups:
-    """parallel 里的 subprocess.run：前几次按给定的样子失败，之后照常跑。"""
+    """subprocess.run in parallel: the first few times it fails in the given way, then it runs as usual."""
 
     def __init__(self, *failures) -> None:
         self.failures = list(failures)
@@ -50,11 +52,11 @@ class AskAgain(Case):
     def one_hiccup_then_switched(self, failure) -> None:
         self.new_only()
         run = self.hiccup(failure)
-        self.assertTrue(self.pool.switch_kernel())  # 没问出结果：这一圈不换，也不拿旧代码去读
+        self.assertTrue(self.pool.switch_kernel())  # no result: no switch this round, and the old code does not read it
         self.assertEqual(self.events("config_reload_failed"), [])
         self.assertEqual(self.events("kernel_switch_waiting"), [])
         self.assertEqual(self.dm.said, [])
-        with self.assertRaises(Switched) as caught:  # 第 2 圈再问，问成了就换上
+        with self.assertRaises(Switched) as caught:  # round 2 asks again, and swaps in once it gets an answer
             self.pool.switch_kernel()
         self.assertEqual(caught.exception.args, (NEW, "rolling"))
         self.assertEqual(run.calls, 2)
@@ -74,19 +76,19 @@ class AskAgain(Case):
         self.new_only()
         tries = parallel.NEW_KERNEL_TRIES
         run = self.hiccup(*[TIMED_OUT] * (tries + 1))
-        self.rounds(tries - 1)  # 头几次：不换，也不拿旧代码去读
+        self.rounds(tries - 1)  # the first few times: no switch, and the old code does not read it
         self.assertEqual(self.events("config_reload_failed"), [])
-        self.rounds(4)  # 还是问不出：旧代码照旧自己读（读不通，说一次），这一阵里不再问
+        self.rounds(4)  # still no result: the old code reads it itself as before (cannot read it, says so once), and does not ask again for a while
         self.assertEqual(run.calls, tries)
         self.assertEqual(len(self.events("config_reload_failed")), 1)
         self.assertEqual(len(self.events("kernel_switch_waiting")), 1)
         self.assertEqual(len(self.events("kernel_switch_unsure")), 1)
         kernels.reexec.assert_not_called()
         mock.patch.object(parallel, "NEW_KERNEL_AGAIN", 0).start()
-        self.pool.unsure = (*self.pool.unsure[:3], 0.0)  # 过了一阵
-        self.rounds(1)  # 再问一次，还是超时
+        self.pool.unsure = (*self.pool.unsure[:3], 0.0)  # a while has passed
+        self.rounds(1)  # asks once more, times out again
         self.assertEqual(run.calls, tries + 1)
-        with self.assertRaises(Switched):  # 再下一次问成了：不用人动配置文件就换上
+        with self.assertRaises(Switched):  # the next ask gets an answer: swapped in with no one touching the config file
             self.pool.switch_kernel()
         self.assertEqual(len(self.events("config_reload_failed")), 1)
 
@@ -108,7 +110,7 @@ class AskAgain(Case):
         run = self.hiccup(*[NO_PROCESS] * tries)
         self.rounds(tries + 2)
         self.assertEqual(run.calls, tries)
-        self.write(models={"scout": "model-longer"})  # 配置又动了：马上重问
+        self.write(models={"scout": "model-longer"})  # the config changed again: ask again at once
         with self.assertRaises(Switched):
             self.pool.switch_kernel()
         self.assertEqual(run.calls, tries + 1)
