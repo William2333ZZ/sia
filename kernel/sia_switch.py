@@ -1,9 +1,10 @@
-"""把运行中的主目录里“SIA 可改的那部分”换成指定提交里的版本（任务单 #675）。
+"""Replace "the part SIA can change" in the running home with the version in a given commit (Order #675).
 
-`sia switch-sia <提交或标签>`：从给定提交取出种子范围内的文件（名单同 ownership.SEED_PATHS，
-和第一次存种子时是同一份），当作候选版本，走和普通换版一样的检查（结构检查、候选自带检查、防砖化检查），
-通过才存成新的一版并换上；没过不换。有 Run 在进行（或停在半路）时拒绝。
-`sia switch-sia --back`：回到换之前的那一版（只改 current，版本都不删）。
+`sia switch-sia <commit or tag>`: take the files in the seed's scope from the given commit (the list is
+ownership.SEED_PATHS, the same one used when the seed was first stored) as a candidate, and run the same checks as a
+normal swap (structure checks, the candidate's own checks, the self-change check). Only a pass stores it as a new
+version and swaps it in; a fail swaps nothing. It refuses while a Run is going on (or paused halfway).
+`sia switch-sia --back`: go back to the version before the switch (only current changes; no version is deleted).
 """
 
 from __future__ import annotations
@@ -17,13 +18,13 @@ from pathlib import Path
 from kernel import filelock, kernels, landing, ownership, publish, runs, version_flow, workflow_host
 from kernel.records import COST_BASIS, now
 
-REFUSED = "没有换 SIA："
+REFUSED = "SIA was not switched: "
 
 
 def _git(repo: Path, *args: str) -> str:
     r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
     if r.returncode != 0:
-        raise runs.Refused(f"{REFUSED}读不到仓库里的 {args[-1]}：{(r.stderr or r.stdout).strip()[:200]}")
+        raise runs.Refused(f"{REFUSED}cannot read {args[-1]} in the repo: {(r.stderr or r.stdout).strip()[:200]}")
     return r.stdout.strip()
 
 
@@ -32,22 +33,22 @@ def _state_file(k) -> Path:
 
 
 def _fetch(repo: Path, ref: str, dest: Path) -> str:
-    """从 repo 的提交 ref 取出种子范围内的文件放进 dest；返回提交号。"""
+    """Take the files in the seed's scope from repo's commit ref into dest. Return the commit id."""
     sha = _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
     top = set(_git(repo, "ls-tree", "--name-only", sha).split("\n"))
     if "sia" not in top or _git(repo, "cat-file", "-t", f"{sha}:sia") != "tree":
-        raise runs.Refused(f"{REFUSED}提交 {sha[:8]} 里没有 sia/ 目录，没有可换的 SIA。")
-    # SIA 可改的那部分 = 提交里不归内核管的全部文件。只取 SEED_PATHS 不够：SIA 换过版之后自己又添了文件
-    # （docs/goal.md 等），它自带的检查要读它们。
+        raise runs.Refused(f"{REFUSED}commit {sha[:8]} has no sia/ directory, so there is no SIA to switch to.")
+    # The part SIA can change = every file in the commit the Kernel does not own. SEED_PATHS alone is not enough: after
+    # a swap SIA added files itself (docs/goal.md and others), and its own checks read them.
     listed = _git(repo, "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", sha).split("\n")
     paths = [rel for rel in listed if rel and not ownership.is_kernel(rel)
              and not any(ownership.is_noise(part) for part in rel.split("/"))]
     archive = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", sha, "--", *paths], capture_output=True)
     if archive.returncode != 0:
-        raise runs.Refused(f"{REFUSED}取不出 {ref}：{archive.stderr.decode(errors='replace')[:200]}")
+        raise runs.Refused(f"{REFUSED}cannot take out {ref}: {archive.stderr.decode(errors='replace')[:200]}")
     done = subprocess.run(["tar", "-x", "-C", str(dest)], input=archive.stdout, capture_output=True)
     if done.returncode != 0:
-        raise runs.Refused(f"{REFUSED}解不开 {ref}：{done.stderr.decode(errors='replace')[:200]}")
+        raise runs.Refused(f"{REFUSED}cannot unpack {ref}: {done.stderr.decode(errors='replace')[:200]}")
     return sha
 
 
@@ -59,18 +60,19 @@ def _repo_of(k, repo: str | None) -> Path:
         return Path(remembered)
     root = kernels.git_root(kernels.RUNNING_ROOT)
     if root is None:
-        raise runs.Refused(f"{REFUSED}不知道从哪个仓库取：请加 --repo <仓库的路径>。")
+        raise runs.Refused(f"{REFUSED}it does not know which repo to take it from. Add --repo <path of the repo>.")
     return root
 
 
 def _guard(k) -> tuple:
-    """拿锁、确认没有 Run 在进行或停在半路。返回（配置, 适配器）。"""
+    """Take the lock and make sure no Run is going on or paused halfway. Return (config, adapter)."""
     cfg, adapter = k.config.startable(k)
-    k.lock(f"{REFUSED}现在有 Run 在进行（或派活进程在运行）。请等它结束，或先用 `sia stop` 叫停。")
+    k.lock(f"{REFUSED}a Run is going on now (or the dispatcher is running). Wait for it to end, or stop it first with `sia stop`.")
     k.runs.recover()
     paused = [a for a in k.runs.all() if runs.is_pending(a)]
     if paused:
-        raise runs.Refused(f"{REFUSED}第 {paused[0]['number']} 次尝试停在半路。请先用 `sia resume` 续做完，或用 `sia abandon` 放弃。")
+        raise runs.Refused(f"{REFUSED}Run {paused[0]['number']} is paused halfway. Finish it first with `sia resume`, "
+                           "or abandon it with `sia abandon`.")
     return cfg, adapter
 
 
@@ -80,7 +82,8 @@ def command(k, ref: str | None, back: bool = False, repo: str | None = None) -> 
         if back:
             return _back(k)
         if not ref:
-            raise runs.Refused(f"{REFUSED}要写明换成哪个提交或标签，例如 `sia switch-sia v2`；回上一版用 --back。")
+            raise runs.Refused(f"{REFUSED}name the commit or tag to switch to, for example `sia switch-sia v2`. "
+                               "To go back one version, use --back.")
         return _forward(k, cfg, adapter, ref, _repo_of(k, repo))
     except runs.Refused as e:
         k.record.event("sia_switch_refused", None, ref=ref, back=back, reason=str(e))
@@ -95,12 +98,13 @@ def _back(k) -> tuple[int, str]:
         previous = None
     current = st.current()
     if previous not in st.numbers() or previous == current:
-        raise runs.Refused(f"{REFUSED}没有上一版可以回去。")
+        raise runs.Refused(f"{REFUSED}there is no previous version to go back to.")
     st.set_current(previous)
     filelock.replace_text(_state_file(k), json.dumps({"previous": None}))
     k.record.event("sia_switched", None, by="decision_maker", back=True, version=previous, previous=current)
     publish.rolled_back(k, current, previous)
-    return runs.EXIT_OK, f"已回到第 {previous} 版（原来运行的是第 {current} 版）。下一次 Run 从第 {previous} 版开始。"
+    return runs.EXIT_OK, (f"Back on version {previous} (version {current} was running). "
+                          f"The next Run starts from version {previous}.")
 
 
 def _forward(k, cfg, adapter, ref: str, repo: Path) -> tuple[int, str]:
@@ -121,9 +125,9 @@ def _forward(k, cfg, adapter, ref: str, repo: Path) -> tuple[int, str]:
         raise
     if st.same_as(tree, base):
         shutil.rmtree(tree.parent, ignore_errors=True)
-        return runs.EXIT_OK, f"运行的第 {base} 版和 {ref}（{sha[:8]}）里的内容一样，没有要换的。"
-    request = f"换 SIA：{ref}（{sha[:8]}）"
-    note = f"换 SIA：取自 {ref}（提交 {sha[:8]}）；由决定方用 sia switch-sia 换上。"
+        return runs.EXIT_OK, f"The running version {base} has the same content as {ref} ({sha[:8]}). There is nothing to switch."
+    request = f"Switch SIA: {ref} ({sha[:8]})"
+    note = f"Switch SIA: taken from {ref} (commit {sha[:8]}); swapped in by the decision maker with sia switch-sia."
     a = {
         "id": attempt_id, "number": number, "request": request, "status": "running", "reason": "",
         "spent_usd": "0", "cost_basis": COST_BASIS, "active_seconds": 0.0, "resumes": 0, "calls": [],
@@ -139,12 +143,12 @@ def _forward(k, cfg, adapter, ref: str, repo: Path) -> tuple[int, str]:
     code, text = landing.drive(k, a, cfg, adapter)
     now_version = st.current()
     if now_version == base or not runs.is_succeeded(a):
-        return code, f"{REFUSED}检查没过，运行版本不变（仍是第 {base} 版）。\n{text}"
+        return code, f"{REFUSED}the checks failed, so the current version stays (still version {base}).\n{text}"
     filelock.replace_text(_state_file(k), json.dumps({"previous": base}))
     k.record.event(
         "sia_switched", attempt_id, by="decision_maker", ref=ref, commit=sha, version=now_version,
         previous=base, at=now(),
     )
-    done = f"已换 SIA：第 {base} 版换成第 {now_version} 版（取自 {ref}，提交 {sha[:8]}）。\n"
-    return code, done + "下一次 Run 用新版。要回到上一版：`sia switch-sia --back`。"
+    done = f"SIA switched: version {base} was replaced by version {now_version} (from {ref}, commit {sha[:8]}).\n"
+    return code, done + "The next Run uses the new version. To go back one version: `sia switch-sia --back`."
 
