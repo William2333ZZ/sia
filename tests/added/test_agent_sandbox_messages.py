@@ -4,7 +4,7 @@
    so tests that start a sandbox directly and tests that start one through `sia` both count); it is added only when
    measured that it cannot start, and pass or fail does not change by one character (nothing is skipped).
 2. The label the Kernel store adds (.sia-kernel.json) is not an unowned file; other unowned files and fake labels of the same name are still reported.
-3. The note the Kernel adds for the gate says what to do with a test group that cannot finish (tests.test_picking).
+3. The note the Kernel adds for the reviewer says what to do with a test group that cannot finish (tests.test_picking).
 
 No sandbox and no instance start here: the call that probes the sandbox is replaced with a fake.
 """
@@ -171,16 +171,18 @@ class ReviewerIsToldWhatToDoWithTestsThatCannotFinish(unittest.TestCase):
             return kernel_flow._review_tests(k, a, Path("copy"), lambda: 0.0)
 
     def test_rule_names_the_module_and_each_step(self):
-        for words in ("tests.test_picking", "不整组跑", "只跑和这次改动有关的那几条", "“没跑什么”", "命令原文",
-                      "不判不通过", "明说没核实", "没过就不换上"):
+        for words in ("tests.test_picking", "tests/added/", "that one test by id", "Do not rerun the lists above",
+                      "swaps in nothing that fails", "is no reason to fail", "stop it", "in the change note",
+                      "what you did not run, with the command and the reason", "do not call it checked"):
             self.assertIn(words, kernel_flow.CANNOT_FINISH)
 
     def test_rule_follows_the_results_the_kernel_ran(self):
-        self.assertEqual(self.note(return_value="跑过的结果"), "跑过的结果\n" + kernel_flow.CANNOT_FINISH)
+        self.assertEqual(self.note(return_value="the results"), "the results\n" + kernel_flow.CANNOT_FINISH)
 
     def test_rule_follows_the_note_that_nothing_was_run(self):
         note = self.note(side_effect=MemoryError())
-        self.assertIn("这次内核没有先替你跑", note)
+        self.assertIn("it did not run the existing tests related to this change first: running them failed (MemoryError)",
+                      note)
         self.assertTrue(note.endswith(kernel_flow.CANNOT_FINISH), note)
 
     def test_no_note_stays_no_note(self):
