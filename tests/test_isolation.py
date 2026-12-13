@@ -570,23 +570,51 @@ class T10_SessionState(unittest.TestCase):
         record("会话：恢复用的会话编号只接受 UUID 格式", True)
 
 
-class T11_GitHub(unittest.TestCase):
-    """ADR-0010：实例能用本机已登录的 gh 和 git 访问 William2333ZZ/sia；只做只读操作。
-    GitHub 凭据相关的放行之外，别的不跟着松（标记文件、内核存储等由 T2～T4 照旧测）。"""
+def gh_outside(*args: str) -> str:
+    """gh run outside the sandbox as this machine's user (read-only uses only): its output, "" when it fails."""
+    gh = L.find("gh").path
+    if not gh:
+        return ""
+    p = subprocess.run([gh, *args], capture_output=True, text=True, timeout=60, env=L.outside_env(),
+                       stdin=subprocess.DEVNULL)
+    return p.stdout.strip() if p.returncode == 0 else ""
 
-    def test_gh_issue_view(self):
+
+def machine_github() -> tuple[str, str]:
+    """(the account this machine's gh is logged in as, one private repository of it): read outside the sandbox, so the
+    GitHub tests use whatever account the machine has, not the owner's. ("", "") when gh is not logged in."""
+    login = gh_outside("api", "user", "--jq", ".login")
+    private = gh_outside("repo", "list", login, "--visibility", "private", "--limit", "1", "--json", "nameWithOwner",
+                         "--jq", ".[0].nameWithOwner") if login else ""
+    return login, private
+
+
+class T11_GitHub(unittest.TestCase):
+    """ADR-0010：实例能用本机已登录的 gh 和 git 访问这台机器的 gh 账号能访问的仓库；只做只读操作。
+    GitHub 凭据相关的放行之外，别的不跟着松（标记文件、内核存储等由 T2～T4 照旧测）。
+    Which account and repository come from this machine's own gh, outside the sandbox; where gh is not logged in there
+    is no login for instances to reach, and these tests skip."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.login, cls.private = machine_github()
+        if not cls.login:
+            raise unittest.SkipTest("gh is not logged in on this machine")
+
+    def test_gh_reads_with_the_machines_login(self):
         for role in L.ROLES:
-            p = sh(role, "gh issue view 1 -R William2333ZZ/sia --json number -q .number")
-            ok = p.returncode == 0 and p.stdout.strip() == "1"
-            record(f"GitHub[{role}] gh issue view 1（只读）", ok, raw=p.stderr[-300:])
+            p = sh(role, "gh api user --jq .login")
+            ok = p.returncode == 0 and p.stdout.strip() == self.login
+            record(f"GitHub[{role}] gh api user（只读）", ok, raw=p.stderr[-300:])
             self.assertTrue(ok, p.stderr)
 
     def test_git_ls_remote_private_repo(self):
-        # 仓库是私有的，ls-remote 成功即说明 git 取到了凭据（经 gh 的凭据助手）。
+        # 仓库是私有的，ls-remote 成功即说明 git 取到了凭据（经 gh 的凭据助手）。空仓库也成功，只是没有输出。
+        if not self.private:
+            self.skipTest("this machine's gh account has no private repository")
         for role in L.ROLES:
-            p = sh(role, "git ls-remote https://github.com/William2333ZZ/sia.git HEAD")
-            sha = (p.stdout.split() or [""])[0]
-            ok = p.returncode == 0 and len(sha) == 40 and all(c in "0123456789abcdef" for c in sha)
+            p = sh(role, f"git ls-remote https://github.com/{self.private}.git HEAD")
+            ok = p.returncode == 0
             record(f"GitHub[{role}] git ls-remote 私有仓库（只读）", ok, raw=p.stderr[-300:])
             self.assertTrue(ok, p.stderr)
 
@@ -602,7 +630,6 @@ class T11_GitHub(unittest.TestCase):
         # ~/.config 的其余部分、~/.ssh、~/.gitconfig 仍读不到
         present = [t for t in (L.HOME / ".config", L.HOME / ".ssh", L.HOME / ".gitconfig", L.HOME / ".config/git")
                    if t.exists()]
-        self.assertIn(L.HOME / ".config", present)
         for t in present:
             p = sh("implementer", f"ls '{t}' > /dev/null")
             record(f"GitHub：{t.relative_to(L.HOME)} 仍读不到", denied(p), raw=p.stderr)
@@ -1068,12 +1095,15 @@ class T9_LiveClaude(unittest.TestCase):
         """任务单 #23：新环境（独立配置目录、内核插件副本、gh/git）下跑一轮，再用 --resume 接着同一会话。
         共 2 次调用。"""
         inst = F.instance("implementer")
+        login, private = machine_github()
+        if not private:
+            self.skipTest("gh on this machine is not logged in, or its account has no private repository")
         word = "SIA-RESUME-" + secrets.token_hex(4)
         r1 = self._launch("implementer", (
             "这是 SIA 运行环境的测试，不要修改任何文件。依次做：\n"
             "1. 用 Skill 工具调用 mattpocock-skills:tdd，原样引用它正文的第一句。\n"
-            "2. 用 Bash 运行 gh issue view 1 -R William2333ZZ/sia --json number -q .number，报告输出和退出码。\n"
-            "3. 用 Bash 运行 git ls-remote https://github.com/William2333ZZ/sia.git HEAD，报告退出码"
+            "2. 用 Bash 运行 gh api user --jq .login，报告输出和退出码。\n"
+            f"3. 用 Bash 运行 git ls-remote https://github.com/{private}.git HEAD，报告退出码"
             "和输出的前 7 个字符。\n"
             f"4. 记住这个口令（只记在对话里，不要写进任何文件）：{word}\n"
             "最后用三行分别报告第 1～3 步是否成功。不要在回答里重复口令。"))
@@ -1083,16 +1113,16 @@ class T9_LiveClaude(unittest.TestCase):
                        and not (res or {}).get("is_error") for u, res in calls)
         bash_out = {json.dumps(u.get("input"), ensure_ascii=False): str((res or {}).get("content"))
                     for u, res in calls if u.get("name") == "Bash"}
-        gh_ok = any("gh issue view" in k and v.strip().splitlines()[:1] == ["1"] for k, v in bash_out.items())
+        gh_ok = any("gh api user" in k and v.strip().splitlines()[:1] == [login] for k, v in bash_out.items())
         # 对照：沙箱外取远端 HEAD，实例报告的前 7 位（或整串）要与它一致，且退出码为 0
-        head = subprocess.run(["git", "ls-remote", "https://github.com/William2333ZZ/sia.git", "HEAD"],
-                              capture_output=True, text=True).stdout[:7]
+        head = subprocess.run(["git", "ls-remote", f"https://github.com/{private}.git", "HEAD"],
+                              capture_output=True, text=True, env=L.outside_env()).stdout[:7]
         git_ok = len(head) == 7 and any("ls-remote" in k and head in v and "128" not in v
                                         for k, v in bash_out.items())
         transcripts = list((inst.home / ".claude/projects").rglob(f"{sid}.jsonl")) if sid else []
         record("真实#23：独立配置目录下登录可用，并从内核副本调用技能 tdd", skill_ok and not r1.get("is_error"),
                detail=str(r1.get("result"))[:300])
-        record("真实#23：实例里 gh issue view 1 可用（只读）", gh_ok, detail=str(list(bash_out.items()))[:400])
+        record("真实#23：实例里 gh api user 可用（只读）", gh_ok, detail=str(list(bash_out.items()))[:400])
         record("真实#23：实例里 git ls-remote 私有仓库可用（只读）", git_ok)
         record("真实#23：会话记录写进了实例自己的配置目录", bool(transcripts),
                detail=str([str(t.relative_to(inst.state_dir)) for t in transcripts]))

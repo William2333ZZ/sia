@@ -38,7 +38,7 @@ import argparse
 import os
 
 from kernel import claude_login, desks, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
-from kernel import runs, service, sia_switch
+from kernel import doctor, runs, service, sia_switch
 from kernel.supervisor import Kernel
 
 
@@ -84,6 +84,8 @@ def main(argv: list[str]) -> int:
     if held:
         print(held, flush=True)
         return 0
+    if argv[:1] == ["init"]:  # a new home: no --home yet, and no Kernel in force to hand over to
+        return doctor.init(argv[1:])
     kernels.hand_over(argv)  # 入口不是当前内核时，整条命令交给当前内核执行（不返回）
     if any(_cut_in_half(arg) for arg in argv):
         print(HALF_CHARACTER, flush=True)
@@ -93,6 +95,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--home", default=os.environ.get("SIA_HOME"), required="SIA_HOME" not in os.environ,
                    help="SIA 主目录（内核配置、交付记录和工作区都在这里）")
     sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="make a new home: sia init <home> --usd N --minutes N [--proxy URL] (sia init --help)")
+    sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing")
     sub.add_parser("run", help="开始一次尝试").add_argument("request", help="一句话的改进需求")
     for name in ("stop", "status", "publish"):
         sub.add_parser(name)
@@ -180,7 +184,9 @@ def main(argv: list[str]) -> int:
     kernels.ARGV[:] = argv  # 换内核时派活进程用同一条命令行从新内核重新启动（#88）
     kernel = Kernel(args.home)
     kernel.config.read_machine()  # the Kernel's own gh and git: found and sent out as the config says
-    if args.cmd == "run":
+    if args.cmd in ("init", "doctor"):
+        code, report = doctor.check(kernel) if args.cmd == "doctor" else (2, doctor.INIT_FORM)
+    elif args.cmd == "run":
         code, report = kernel.run(args.request)
     elif args.cmd == "serve":
         code, report = kernel.serve(until_idle=args.until_idle)

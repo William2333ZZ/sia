@@ -172,6 +172,15 @@ CHECKLIST = {
                  "这个文件还是不导入 Kernel 的任何模块、不写文件、不起进程吗？"),
         "tests": ("tests.test_core_review", "tests.test_plan_usage", "tests.test_codex", "tests.test_gates"),
     },
+    "kernel/doctor.py": {
+        "prevents": "`sia init` and `sia doctor` create nothing on GitHub and change no login; init writes one file, "
+                    "a Kernel config with caps the person chose, only in a home that has no Kernel; doctor only reads.",
+        "asks": ("Does doctor now write, delete or start anything beyond the login check (login_check.check, in a "
+                 "throwaway folder), gh's account name (github_channel.gh_account) and launcher's probes?",
+                 "Does init still refuse a home that has a Kernel, and write no limit the person did not give?",
+                 "Can anything doctor prints hold a token or a password (a proxy URL is checked before it is shown)?",),
+        "tests": ("tests.test_doctor", "tests.test_oldest_python"),
+    },
     "kernel/own_commands.py": {
         "prevents": "SIA 自己写的命令只在沙箱里运行，只拿得到只读的查询数据。",
         "asks": ("这些命令仍然在沙箱里跑吗？递给它们的数据有没有多出内核存储里的位置或可写的东西？",),

@@ -416,8 +416,8 @@ class TrustedBase(unittest.TestCase):
         base = reachable(self.ROOTS, self.REPO) | set(self.DYNAMIC)
         kernel = {f.relative_to(self.REPO).as_posix() for f in self.REPO.glob("kernel/*.py")}
         outside = sorted(kernel - base)
-        want = ["kernel/fake_agent.py", "kernel/own_commands.py", "kernel/query.py", "kernel/service.py",
-                "kernel/sia_switch.py"]
+        want = ["kernel/doctor.py", "kernel/fake_agent.py", "kernel/own_commands.py", "kernel/query.py",
+                "kernel/service.py", "kernel/sia_switch.py"]
         self.assertEqual(outside, want)
         ordinary = sorted(f for f in kernel if RULES.kind_of(f) == "core")
         self.assertEqual(ordinary, ["kernel/own_commands.py"])

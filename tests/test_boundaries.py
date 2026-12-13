@@ -273,7 +273,8 @@ LAYERS = {
     "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ()),
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor",)),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor")),
+    "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
     "__main__": (6, ("cli",)),  # not in the table: python3 -m kernel
     "roundtrip_check": (6, ()),  # not in the table: a program of its own (python3 -m kernel.roundtrip_check)
 }
