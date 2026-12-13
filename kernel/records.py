@@ -46,8 +46,8 @@ def phase_plain(a: dict) -> str:
 def sentence_around(text: str, start: int, end: int, limit: int = 160) -> str:
     """text 里 [start, end) 那段所在的句子（按 。！？；; 和换行切），太长就截在命中处附近。"""
     import re as _re
-    left = max((m.end() for m in _re.finditer(r"[。！？；;\n]", text[:start])), default=0)
-    m = _re.search(r"[。！？；;\n]", text[end:])
+    left = max((m.end() for m in _re.finditer(r"[。\uff01\uff1f；;\n]|[.!?](?=\s)", text[:start])), default=0)
+    m = _re.search(r"[。\uff01\uff1f；;\n]|[.!?](?=\s)", text[end:])
     right = end + m.start() + 1 if m else len(text)
     s = text[left:right].strip()
     if len(s) > limit:
