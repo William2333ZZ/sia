@@ -112,8 +112,8 @@
   ["a-0002", "published", {"op": "install"}]
  ],
  "items": {
-  "1": {"approved": false, "lock": {"version": 1, "title": "第 1 项", "body": "验收条件：第 1 项。", "history": [{"version": 1, "reason": "决定方批准"}], "project": null}},
-  "2": {"approved": false, "lock": {"version": 1, "title": "第 2 项", "body": "验收条件：第 2 项。", "history": [{"version": 1, "reason": "决定方批准"}], "project": null}}
+  "1": {"approved": false, "lock": {"version": 1, "title": "item 1", "body": "Acceptance: item 1.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}},
+  "2": {"approved": false, "lock": {"version": 1, "title": "item 2", "body": "Acceptance: item 2.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}}
  },
  "runs": [
   {"id": "a-0001", "status": "succeeded", "phase": "done", "programs": {"implementer": "fake", "reviewer": "fake"}, "resumes": 1, "item": 1, "slot": 1},

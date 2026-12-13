@@ -82,12 +82,12 @@ class DecisionMakerOnTheCommandLine(Case):
         calls_before = len(self.home.calls())
         self.assertIn("还在等决定方回答", self.sia("resume", expect=2))
         self.assertEqual(len(self.home.calls()), calls_before)
-        self.assertIn("没有等你处理的第 9 项", self.sia("answer", "9", "随便", expect=2))
-        self.assertIn("请用 sia answer", self.sia("accept", "1", expect=2))
+        self.assertIn("no item 9 waits for you", self.sia("answer", "9", "随便", expect=2))
+        self.assertIn("Use sia answer", self.sia("accept", "1", expect=2))
         time.sleep(2)  # 等待的这段时间不算进时长
         reply = self.sia("answer", "1", "要，输出\"你好\"。", expect=0)
         self.assertIn("sia resume", reply)
-        self.assertEqual(self.sia("inbox", expect=0).strip(), "没有等你回答或批准的事。")
+        self.assertEqual(self.sia("inbox", expect=0).strip(), "Nothing is waiting for your answer or approval.")
         out = self.sia("resume", expect=0)
         since_pause = time.monotonic() - paused_wall
         self.assertIn(f"Closed #{n}", out)  # serve 开始的工作项，续做完照样收尾
@@ -110,10 +110,10 @@ class DecisionMakerOnTheCommandLine(Case):
         n = self.home.file_and_approve()
         self.sia("serve", expect=3)
         items = self.inbox()
-        self.assertEqual([(i["kind"], i["what"]) for i in items], [("approval", "规格")])
+        self.assertEqual([(i["kind"], i["what"]) for i in items], [("approval", "spec")])
         self.assertIn("sia reject 1", self.sia("inbox", expect=0))
         self.assertEqual(len(self.home.gh.list_issues()), 2)  # 工作项 + 规格
-        self.assertIn("要写上内容", self.sia("reject", "1", expect=2))
+        self.assertIn("both need text", self.sia("reject", "1", expect=2))
         self.sia("reject", "1", "范围太大，只做 hello。", expect=0)
         self.sia("resume", expect=0)
         self.assertEqual(len(self.home.gh.list_issues()), 2)  # 续做没有再建一次规格
@@ -145,13 +145,13 @@ class DecisionMakerOnTheCommandLine(Case):
         self.sia("abandon", expect=0)
         self.assertEqual(self.home.attempts()[0]["status"], "abandoned")
         # 放弃了的尝试，它的问题不再挂在待办里，也不能再答。
-        self.assertEqual(self.sia("inbox", expect=0).strip(), "没有等你回答或批准的事。")
-        self.assertIn("没有等你处理的第 1 项", self.sia("answer", "1", "做", expect=2))
+        self.assertEqual(self.sia("inbox", expect=0).strip(), "Nothing is waiting for your answer or approval.")
+        self.assertIn("no item 1 waits for you", self.sia("answer", "1", "做", expect=2))
 
     def test_fake_decision_maker_has_no_inbox(self):
         self.home.config(implementer=implementer_ok())
-        self.assertIn("假决定方", self.sia("inbox", expect=0))
-        self.assertIn("假决定方", self.sia("answer", "1", "x", expect=2))
+        self.assertIn("The fake decision maker", self.sia("inbox", expect=0))
+        self.assertIn("The fake decision maker", self.sia("answer", "1", "x", expect=2))
 
 
 class StubKernel:
@@ -271,7 +271,7 @@ class RecordsAndHousekeeping(Case):
         with open(self.home.kernel / "supervisor.lock", "w") as held:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             out = self.sia("approve", str(n), expect=0)
-        self.assertIn(f"#{n} 已批准并锁定", out)
+        self.assertIn(f"#{n} approved and locked", out)
         self.assertIn("ready-for-agent", self.home.gh.get_issue(n)["labels"])
 
 

@@ -340,7 +340,7 @@ class StrangersOnTheQueue(OrderMixin, test_picking.Case):
 
         r = self.home.sia("approve", str(stranger))
         self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn("不是信得过的账号开的", r.stdout + r.stderr)
+        self.assertIn("was not opened by a trusted account", r.stdout + r.stderr)
         self.assertEqual(approved(), [1])
 
 

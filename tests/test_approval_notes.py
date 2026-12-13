@@ -1,9 +1,9 @@
-"""决定方批准后续单时写的说明，要成为这张单锁定内容的一部分（正式运行 #357、#358、#363 的教训）。
+"""The note the decision maker writes when approving a follow-up becomes part of the Order's locked text (the lesson of live #357, #358, #363).
 
-动手方和把关方只看锁定的正文，读不到工作项上的评论；所以批准时的说明（收窄范围、补充事实）
-由内核原样写进正文末尾一节"决定方批准时的说明"，再锁定。说明为空就不加。
+The implementer and the reviewer read only the locked body, never the comments on the Order; so the note given with an approval (narrowing
+the scope, adding facts) is written as it is by the Kernel into a last section of the body, "the note from the approval", and then locked. An empty note adds nothing.
 
-只用假智能体、假 GitHub。一条命令重跑：python3 -m unittest tests.test_approval_notes -v
+Fake agents and fake GitHub only. Rerun with one command: python3 -m unittest tests.test_approval_notes -v
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ class ApprovalNotes(Case):
         self.home.sia("serve", "--until-idle", timeout=300)
 
     def prompts_for(self, n: int, role: str) -> str:
-        """做 #n 的那次 Run 里，这个角色收到的全部提示词（过程记录里的原文）。"""
+        """Every prompt this role got in the Run working on #n (as written in the process record)."""
         a = next(x for x in self.home.attempts() if (x.get("item") or {}).get("number") == n)
         texts = [e.get("prompt", "") for e in self.home.events("call_started")
                  if e["attempt"] == a["id"] and e["role"] == role]
@@ -41,7 +41,7 @@ class ApprovalNotes(Case):
         self.serve()
         lock = self.items()["2"]["lock"]
         self.assertIn(f"{SECTION}\n\n只做第 1 条；内核的键是路径", lock["body"])
-        self.assertEqual(self.home.gh.get_issue(2)["body"], lock["body"])  # GitHub 上的正文和锁定的一致，开得了工
+        self.assertEqual(self.home.gh.get_issue(2)["body"], lock["body"])  # the body on GitHub matches the locked one, so work can start
         self.assertIn("只做第 1 条；内核的键是路径", self.prompts_for(2, "implementer"))
         self.assertIn("只做第 1 条；内核的键是路径", self.prompts_for(2, "reviewer"))
 
@@ -62,7 +62,7 @@ class ApprovalNotes(Case):
         self.assertIn("批准（只做第 1 条）", self.prompts_for(2, "implementer"))
 
 
-# ====================================================================== 同一个 Run 里：改单（amend）
+# ====================================================================== in the same Run: changing the Order (amend)
 
 from tests.test_orchestration import PASS, Case as OrchCase, implementer_ok  # noqa: E402
 
@@ -74,8 +74,8 @@ AMEND = {"result": {"amend": {"body": NEW_BODY, "reason": "原条件两种键都
 
 
 class AmendInTheSameRun(OrchCase):
-    """kernel 的 amend 操作谁提都一样（正式运行 a-0157 是把关方提的）；这里用动手方提，
-    因为测试用的编排方案（sia/，归正式运行的 SIA）只转动手方的 amend。"""
+    """The Kernel's amend op is the same whoever asks (live a-0157 was the reviewer); here the implementer asks,
+    because the workflow used in tests (sia/, which belongs to the live SIA) passes on only the implementer's amend."""
 
     def run_amend(self, implementer: dict) -> dict:
         self.home.config(implementer=implementer, decision={"approvals": [{"approve": True, "note": SAID}]})
@@ -91,14 +91,14 @@ class AmendInTheSameRun(OrchCase):
         reply = [e for e in self.home.events("kernel_op") if e["op"] == "amend"][0]
         self.assertEqual(reply["data"]["note"], SAID)
         mine = "\n".join(p for c in self.home.calls() if c["role"] == "implementer" for p in c["session_prompts"])
-        self.assertIn(SAID, mine)  # 提申请的实例收到了决定方的原话
+        self.assertIn(SAID, mine)  # the instance that asked got the decision maker's words
         self.assertIn("用 code-review 重新审查审查副本并给出判定", mine)
         theirs = "\n".join(p for c in self.home.calls() if c["role"] == "reviewer" for p in c["session_prompts"])
-        self.assertIn(SAID, theirs)  # 把关方照新锁定的正文（含说明）审
+        self.assertIn(SAID, theirs)  # the reviewer reviews against the newly locked body (with the note)
         self.assertEqual(a["status"], "succeeded", a.get("reason"))
 
     def test_after_an_amend_the_earlier_verdict_does_not_count(self):
-        # 把关方判通过之后才改单（重新锁定），没有按新正文重审就收尾：内核不认这次完成。
+        # The Order is changed (locked again) after the reviewer passed it, and the Run ends without a new review: the Kernel does not accept it as finished.
         impl = implementer_ok()
         impl["turns"].insert(2, AMEND)
         a = self.run_amend(impl)
@@ -107,7 +107,7 @@ class AmendInTheSameRun(OrchCase):
         self.assertIn("任务单改过并重新锁定之后，把关方没有按新锁定的正文用 code-review 重新审查", a["reason"])
 
 
-# ====================================================================== #379：正文要求内核配合的，提醒决定方
+# ====================================================================== #379: a body that needs the Kernel's help: tell the decision maker
 
 class KernelReachIsFlagged(OrchCase):
     def test_a_follow_up_asking_for_kernel_paths_or_kernel_source_is_flagged_not_changed(self):
@@ -118,13 +118,13 @@ class KernelReachIsFlagged(OrchCase):
         self.home.file_and_approve()
         self.home.sia("serve")
         issue = self.home.gh.get_issue(2)
-        self.assertEqual(issue["body"], body)  # 只提醒，不改单
-        self.assertTrue(any("内核提醒：the body asks to change protected paths (kernel/supervisor.py)" in c for c in issue["comments"]))
+        self.assertEqual(issue["body"], body)  # only a note; the Order is not changed
+        self.assertTrue(any("Kernel note: the body asks to change protected paths (kernel/supervisor.py)" in c for c in issue["comments"]))
         reports = (self.home.kernel / "channel" / "reports.md").read_text()
-        self.assertIn("#2 (Kernel note on 提出后续单)", reports)
+        self.assertIn("#2 (Kernel note on filing a follow-up Order)", reports)
         self.assertIn("读内核", reports)
         flagged = self.home.events("kernel_reach_flagged")
-        self.assertEqual([(e["issue"], e["when"]) for e in flagged], [(2, "提出后续单")])
+        self.assertEqual([(e["issue"], e["when"]) for e in flagged], [(2, "filing a follow-up Order")])
 
     def test_an_ordinary_follow_up_is_not_flagged(self):
         reviewer = {"turns": [PASS, {"result": {"file_issue": {"title": "后续", "body": "验收：sia/one.py 输出更清楚。"}}},

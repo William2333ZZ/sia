@@ -1,21 +1,26 @@
-"""与决定方之间的通道（受保护的内核，规格 #1"内核包括……与决定方之间的通道"）。
+"""The channel to the decision maker (protected Kernel; spec #1: "the Kernel includes ... the channel to the decision
+maker").
 
-内核经这里把实例的问题转给决定方、请决定方批准规格与任务单、向决定方报告。决定方的
-输入只从 SIA 写不到的位置进入（内核存储或内核配置）。
+Through here the Kernel passes an instance's questions to the decision maker, asks the decision maker to approve specs
+and locked Orders, and reports to the decision maker. The decision maker's input enters only through places SIA cannot
+write (Kernel storage or the Kernel config).
 
-两种实现，在内核配置里选：
-- {"kind": "cli"}：真实决定方，经命令行。要问或要批准时，内核把事项用大白话记进
-  待办（kernel/channel/inbox.json），抛出 Waiting；总控把这次尝试停在"等决定方"，进程退出，
-  不计时长、不花钱。决定方用 `sia inbox` 看待办，用 `sia answer`、`sia accept`、`sia reject` 逐项
-  答复，再用 `sia resume` 让尝试接着做：内核在同一处重新问，这次拿到答复，回答交回同一会话。
-- {"kind": "fake", ...}：假决定方，按内核配置里写好的剧本立即回答和批准，不需要人；测试与演练用。
+Two kinds, chosen in the Kernel config:
+- {"kind": "cli"}: a real decision maker, on the command line. To ask or to get an approval, the Kernel writes the
+  matter in plain words as an inbox item (kernel/channel/inbox.json) and raises Waiting. The supervisor holds the Run at
+  "waiting for the decision maker" and exits: no time and no money spent. The decision maker reads the inbox with
+  `sia inbox`, answers each item with `sia answer`, `sia accept` or `sia reject`, then lets the Run go on with
+  `sia resume`: the Kernel asks again at the same place, gets the answer this time, and hands it back to the same session.
+- {"kind": "fake", ...}: a fake decision maker. It answers and approves at once from a script in the Kernel config,
+  with no person; for tests and drills.
     "decision_maker": {"kind": "fake",
-                       "answers": ["第 1 个问题的回答", ...],   # 用完后用 default_answer
+                       "answers": ["answer to question 1", ...],   # then default_answer
                        "default_answer": "...",
-                       "approvals": [true, false, {"approve": false, "note": "..."}, ...]}  # 用完后都批准
+                       "approvals": [true, false, {"approve": false, "note": "..."}, ...]}  # then approve all
 
-每次问和批准都带一个 key（由调用方按尝试和步骤给出，续做时不变），同一个 key 只记一项待办。
-所有往来都写进 kernel/channel/decision-log.jsonl（内核存储），报告追加到 kernel/channel/reports.md。
+Every question and approval carries a key (given by the caller per Run and step, the same on resume); one key makes one
+inbox item. Every exchange goes into kernel/channel/decision-log.jsonl (Kernel storage); reports go into
+kernel/channel/reports.md.
 """
 
 from __future__ import annotations
@@ -29,12 +34,12 @@ from kernel import filelock
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
-DEFAULT_ANSWER = "按你的判断，选最简单、最容易退回的做法。"
+DEFAULT_ANSWER = "按你的判断，选最简单、最容易退回的做法。"  # handed to the agent as the answer: left to the prompt cut
 REPLY_KINDS = {"answer": "question", "accept": "approval", "reject": "approval"}
 
 
 class Waiting(Exception):
-    """要等决定方答复；str() 是给人看的大白话说明。"""
+    """Waiting for the decision maker's answer; str() is the plain-words note for people."""
 
 
 class _Channel:
@@ -85,23 +90,23 @@ class FakeDecisionMaker(_Channel):
         return ok, note
 
     def decided_by(self, key: str) -> str | None:
-        return None  # 假决定方按剧本答，不留痕
+        return None  # the fake decision maker answers from its script and leaves no trace
 
     def open_items(self, attempt: str | None = None) -> list[dict]:
         return []
 
     def withdraw(self, attempt: str) -> None:
-        pass  # 假决定方当场作答，没有待办可撤
+        pass  # the fake decision maker answers on the spot: no inbox item to withdraw
 
     def inbox_text(self) -> str:
-        return "现在用的是假决定方（内核配置 \"decision_maker\": {\"kind\": \"fake\"}），它当场作答，没有待办。"
+        return "The fake decision maker is in use (Kernel config \"decision_maker\": {\"kind\": \"fake\"}). It answers on the spot: there are no inbox items."
 
     def reply(self, number: int, kind: str, text: str) -> str:
-        raise ConfigError("现在用的是假决定方，它当场作答，没有可以回答的待办。")
+        raise ConfigError("The fake decision maker is in use. It answers on the spot: there is no inbox item to answer.")
 
 
 class CommandLineDecisionMaker(_Channel):
-    """真实决定方：待办存在 kernel/channel/inbox.json（只有内核写），决定方经 `sia` 命令答复。"""
+    """The real decision maker: inbox items live in kernel/channel/inbox.json (only the Kernel writes it); the decision maker answers with `sia` commands."""
 
     def __init__(self, kernel_dir: Path) -> None:
         super().__init__(kernel_dir)
@@ -116,8 +121,8 @@ class CommandLineDecisionMaker(_Channel):
         filelock.replace_text(self.file, json.dumps(data, ensure_ascii=False, indent=1))
 
     def _settled(self, key: str, kind: str, fields: dict) -> dict | None:
-        """key 对应的待办已经答复就返回它；还没有就记一项（已有就不重复记），然后抛 Waiting。"""
-        with filelock.hold(self.lock_file):  # 几次尝试同时提问、决定方同时答复
+        """The inbox item for key, if it is answered. If not: record one (not again if it exists), then raise Waiting."""
+        with filelock.hold(self.lock_file):  # several Runs ask at once while the decision maker answers
             return self._settled_locked(key, kind, fields)
 
     def _settled_locked(self, key: str, kind: str, fields: dict) -> dict | None:
@@ -132,8 +137,8 @@ class CommandLineDecisionMaker(_Channel):
             data["items"].append(item)
             self._write(data)
             self._log(kind=f"{kind}_waiting", number=item["number"], **fields)
-        verb = "回答" if kind == "question" else "批准"
-        raise Waiting(f"SIA 在等决定方{verb}第 {item['number']} 项：{brief(_headline(item), 120)}")
+        verb = "an answer" if kind == "question" else "an approval"
+        raise Waiting(f"SIA is waiting for {verb} from the decision maker on item {item['number']}: {brief(_headline(item), 120)}")
 
     def ask(self, question: str, context: str, key: str, **_) -> str:
         item = self._settled(key, "question", {"question": question, "context": context,
@@ -146,7 +151,7 @@ class CommandLineDecisionMaker(_Channel):
         return bool(item["approved"]), item.get("note", "")
 
     def decided_by(self, key: str) -> str | None:
-        """这件事是决定方在待办里答的："human"；还没答：None。"""
+        """This matter was answered by the decision maker in the inbox: "human"; not answered yet: None."""
         item = next((i for i in self._load()["items"] if i["key"] == key), None)
         return "human" if item and item["status"] == "answered" else None
 
@@ -155,7 +160,7 @@ class CommandLineDecisionMaker(_Channel):
                 if i["status"] == "open" and (attempt is None or i.get("attempt") == attempt)]
 
     def withdraw(self, attempt: str) -> None:
-        """尝试被放弃：它还没答复的待办撤下，不再显示、也不能再答。"""
+        """The Run was abandoned: its unanswered inbox items are withdrawn. They are no longer shown and can no longer be answered."""
         with filelock.hold(self.lock_file):
             self._withdraw(attempt)
 
@@ -172,25 +177,25 @@ class CommandLineDecisionMaker(_Channel):
     def inbox_text(self) -> str:
         items = self.open_items()
         if not items:
-            return "没有等你回答或批准的事。"
-        lines = [f"有 {len(items)} 项等你处理：", ""]
+            return "Nothing is waiting for your answer or approval."
+        lines = [f"{len(items)} items wait for you:", ""]
         for i in items:
             if i["kind"] == "question":
-                lines += [f"【第 {i['number']} 项】问题（{i.get('context', '')}；尝试 {i.get('attempt')}）",
-                          i["question"], f"回答：sia answer {i['number']} \"你的回答\"", ""]
+                lines += [f"[Item {i['number']}] Question ({i.get('context', '')}; Run {i.get('attempt')})",
+                          i["question"], f"Answer: sia answer {i['number']} \"your answer\"", ""]
             else:
-                lines += [f"【第 {i['number']} 项】请批准：{i['what']}（尝试 {i.get('attempt')}）",
+                lines += [f"[Item {i['number']}] Please approve: {i['what']} (Run {i.get('attempt')})",
                           i["content"],
-                          f"批准：sia accept {i['number']} [\"说明\"]；不批准：sia reject {i['number']} \"原因\"", ""]
+                          f"Approve: sia accept {i['number']} [\"note\"]; reject: sia reject {i['number']} \"reason\"", ""]
         return "\n".join(lines).rstrip()
 
     def reply(self, number: int, kind: str, text: str) -> str:
-        """决定方的答复。kind：answer（回答问题）、accept / reject（批准 / 不批准）。"""
+        """The decision maker's reply. kind: answer (answer a question), accept / reject (approve / do not approve)."""
         if kind not in REPLY_KINDS:
-            raise ConfigError(f"不认识的答复：{kind!r}")
+            raise ConfigError(f"Unknown reply: {kind!r}")
         text = (text or "").strip()
         if kind in ("answer", "reject") and not text:
-            raise ConfigError("没有记下：回答和不批准都要写上内容（不批准时写原因，SIA 会照着改）。")
+            raise ConfigError("Not recorded: an answer and a rejection both need text (for a rejection, the reason; SIA follows it).")
         with filelock.hold(self.lock_file):
             return self._reply(number, kind, text)
 
@@ -198,11 +203,11 @@ class CommandLineDecisionMaker(_Channel):
         data = self._load()
         item = next((i for i in data["items"] if i["number"] == number), None)
         if item is None or item["status"] != "open":
-            raise ConfigError(f"没有记下：没有等你处理的第 {number} 项（`sia inbox` 查看待办）。")
+            raise ConfigError(f"Not recorded: no item {number} waits for you (see the inbox with `sia inbox`).")
         if item["kind"] != REPLY_KINDS[kind]:
-            right = "sia answer" if item["kind"] == "question" else "sia accept 或 sia reject"
-            raise ConfigError(f"没有记下：第 {number} 项是{'问题' if item['kind'] == 'question' else '批准请求'}，"
-                              f"请用 {right}。")
+            right = "sia answer" if item["kind"] == "question" else "sia accept or sia reject"
+            raise ConfigError(f"Not recorded: item {number} is {'a question' if item['kind'] == 'question' else 'an approval request'}. "
+                              f"Use {right}.")
         item.update(status="answered", answered_at=now())
         if kind == "answer":
             item["answer"] = text
@@ -211,12 +216,12 @@ class CommandLineDecisionMaker(_Channel):
         self._write(data)
         self._log(kind=f"{item['kind']}_answered", number=number, reply=kind, text=text)
         if kind == "answer":
-            return f"第 {number} 项已回答。"
-        return f"第 {number} 项已{'批准' if kind == 'accept' else '不批准'}。"
+            return f"Item {number} answered."
+        return f"Item {number} {'approved' if kind == 'accept' else 'not approved'}."
 
 
 def _headline(item: dict) -> str:
-    return item.get("question") or f"{item.get('what')}：{item.get('content', '')}"
+    return item.get("question") or f"{item.get('what')}: {item.get('content', '')}"
 
 
 DecisionMaker = FakeDecisionMaker | CommandLineDecisionMaker
@@ -228,12 +233,14 @@ def from_config(raw: dict, kernel_dir: Path) -> DecisionMaker:
     if kind == "cli":
         from kernel import triage
         if any(m not in triage.MODES for m in triage.modes(spec).values()):
-            raise ConfigError(f"内核配置 decision_maker.triage 写的是 {spec.get('triage')!r}。"
-                              "按两类事各写一档：{\"labels\": 档, \"questions\": 档}（labels 是批不批后续单，questions 是 "
-                              "Run 中途提问；外部项目的后续单另写 \"projects\": 档，不写就是 off）；档只能是 \"off\"（不用分诊 Agent）、\"shadow\"（只给建议，由你拍板）或 "
-                              "\"on\"（它的决定直接生效，上交类除外）。")
+            raise ConfigError(f"The Kernel config's decision_maker.triage is {spec.get('triage')!r}. "
+                              "Write one tier for each of two kinds: {\"labels\": tier, \"questions\": tier} "
+                              "(labels: approve follow-up Orders or not; questions: questions in the middle of a Run; "
+                              "follow-up Orders of outside projects get their own \"projects\": tier, off when not written). "
+                              "A tier is \"off\" (no triage agent), \"shadow\" (it only advises; you decide) or "
+                              "\"on\" (its decision takes effect, except escalations).")
         return CommandLineDecisionMaker(kernel_dir)
     if kind == "fake":
         return FakeDecisionMaker(spec, kernel_dir)
-    raise ConfigError("内核配置里没有可用的决定方通道：请写 \"decision_maker\": {\"kind\": \"cli\"}"
-                      "（真实决定方，经 `sia inbox` 等命令答复），测试时可用 {\"kind\": \"fake\", ...}。")
+    raise ConfigError("The Kernel config has no usable channel to the decision maker. Write \"decision_maker\": {\"kind\": \"cli\"}"
+                      " (a real decision maker, who answers with `sia inbox` and other commands); in tests use {\"kind\": \"fake\", ...}.")

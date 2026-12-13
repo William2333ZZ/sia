@@ -31,7 +31,7 @@ class ApproveWhileServing(Case):
         n = self.home.gh.create_issue("工作项 2", "验收条件：第 2 项。")
         r = self.home.sia("approve", str(n))
         self.assertEqual(r.returncode, 0, plain(r))
-        self.assertIn(f"#{n} 已批准并锁定", r.stdout)
+        self.assertIn(f"#{n} approved and locked", r.stdout)
         out, err = proc.communicate(timeout=300)
         self.assertEqual(proc.returncode, 0, out + err)
         self.assertNotIn("Traceback", out + err)
@@ -199,7 +199,7 @@ class GitHubBlips(Case):
                 self.approve(1)
                 self.home.gh.fail_next("list_issues", -1)
                 r = self.serve(expect=3)
-                self.assertIn("GitHub 连不上，重试了几次都没成功", r.stdout)
+                self.assertIn("GitHub could not be reached while taking an Order, even after several retries", r.stdout)
                 self.assertTrue(self.home.events("github_unavailable"))
                 self.assertFalse(self.home.attempts())
 

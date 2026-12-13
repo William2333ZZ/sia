@@ -52,7 +52,7 @@ class On(Case):
         self.assertEqual(self.home.gh.list_issues(), [], "not one reached SIA's repository")
         self.assertFalse((self.home.kernel / "state" / "items.json").exists())
         comments = "\n".join(self.project_gh().get_issue(2)["comments"])
-        self.assertIn("Triage agent's decision (for the decision maker) on \"把 #2 标成 ready-for-agent\": 批准", comments)
+        self.assertIn("Triage agent's decision (for the decision maker) on \"label #2 ready-for-agent\": 批准", comments)
         self.assertIn("Rules: 规则 A", comments)
         [rec] = self.records()
         self.assertEqual((rec["issue"], rec["ref"], rec["project"], rec["repo"]),
@@ -117,7 +117,7 @@ class On(Case):
         self.triage(ON, answers())
         self.front_item()
         self.serve(expect=3)
-        self.assertIn("不是这次 Run 提的", self.records()[0]["human_only"])
+        self.assertIn("was not filed by this Run", self.records()[0]["human_only"])
 
     def test_a_question_still_goes_to_a_person(self):
         self.own({1: writes(1, ask="Which color?")})
@@ -214,7 +214,7 @@ class EditedWhileTriageRuns(TriageCase):
         self.assertNotIn("ready-for-agent", self.home.gh.get_issue(2)["labels"])
         [e] = [e for e in self.home.events() if e["event"] == "order_changed_after_screening"]
         self.assertEqual(e["issue"], 2)
-        self.assertIn("在分诊 Agent 看过之后被改过", self.inbox())
+        self.assertIn("changed after the triage agent read it", self.inbox())
         # Approved by a person who saw the current copy: locked as usual.
         self.assertEqual(self.home.sia("accept", str(self.open_number()), "fine").returncode, 0)
         self.home.sia("serve", "--until-idle", timeout=300)
