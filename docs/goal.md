@@ -96,7 +96,7 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 
 ### 4. SIA 的 Agent 用 pstack 的技能
 
-- 已有：默认 Line 的动手方、把关方两站用上了 pstack 的做法——修毛病的单“先失败后通过”（`sia/workflow.py` 的 `BUGFIX_IMPLEMENTER_RULE`）、审查时每条发现要有跑出来的输出（`PROVE_RULE`）；测试 `sia/tests/test_pstack_default_line.py`；决定记在 `docs/adr/1005-pstack-in-default-line.md`。
+- 已有：默认 Line 的动手方、把关方两站用上了 pstack 的做法——修毛病的单“先失败后通过”（`sia/kickoff.py` 的 `BUILDER_REPRO`）、审查时每条发现要有跑出来的输出（`REVIEWER_HEAD`）；测试 `sia/tests/test_kickoff.py`、`sia/tests/test_pstack_default_line.py`；决定记在 `docs/adr/1005-pstack-in-default-line.md`。
 - 没有：别的 Line、Line 包、Station 库没有带这些做法（ADR-1005 写明只动默认 Line 的两站；同一份测试钉着 `sia/definitions/`、`sia/stations/` 下的文件不提 pstack）。
 - 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：每个 Claude Code 实例都加载 pstack 0.15.51——Kernel 自己留一份只读的，启动时核对版本和校验和，从 seed-launch-45 起在用（B7.2）。
 - 没有（同上）：Codex 和 OpenCode 的实例不加载 pstack。
