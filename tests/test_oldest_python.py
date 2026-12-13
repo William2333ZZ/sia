@@ -8,16 +8,20 @@ from __future__ import annotations
 
 import ast
 import io
+import errno
 import json
 import os
+import resource
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tokenize
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 from kernel import agents, launcher
 
@@ -115,6 +119,58 @@ class StateRemoval(unittest.TestCase):
         launcher.prepare_state(self.inst)
         self.assertFalse((self.inst.home / "d").exists())
         self.assertEqual((self.outside / "dir" / "keep.txt").read_text(), "KEEP")
+
+    def test_a_wide_tree_takes_linear_time(self):
+        # Each directory is listed once: 8000 empty directories in one took 27 s when every step listed the parent
+        # again, and take about 1 s now.
+        launcher.prepare_state(self.inst)
+        for i in range(8000):
+            (self.inst.home / f"d{i}").mkdir()
+        started = time.monotonic()
+        launcher.prepare_state(self.inst)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertFalse((self.inst.home / "d0").exists())
+
+    def test_a_deep_tree_needs_two_descriptors_whatever_its_depth(self):
+        launcher.prepare_state(self.inst)
+        fd = os.open(self.inst.home, os.O_RDONLY | os.O_DIRECTORY)
+        for _ in range(300):
+            os.mkdir("d", dir_fd=fd)
+            nxt = os.open("d", os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        os.close(fd)
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        # what this process has open, plus a few: a walk holding one descriptor per level runs out at 300 levels
+        resource.setrlimit(resource.RLIMIT_NOFILE, (max(int(n) for n in os.listdir("/dev/fd")) + 16, hard))
+        try:
+            launcher.prepare_state(self.inst)
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        self.assertFalse((self.inst.home / "d").exists())
+
+    def test_a_tree_moved_away_while_it_is_removed_stops_the_removal(self):
+        # The walk climbs back through ".." only to the directory it came down from: if the tree was moved
+        # meanwhile, it stops, and what is around the tree's new place is not touched.
+        work = self.tmp / "work"
+        (work / "t" / "a" / "b").mkdir(parents=True)
+        (work / "t" / "a" / "b" / "f").write_text("x")
+        real = launcher._files_removed
+
+        def moving(fd):
+            if os.listdir(fd) == ["f"]:  # inside t/a/b: move t/a into outside/
+                os.rename(work / "t" / "a", self.outside / "a")
+            return real(fd)
+        fd = os.open(work, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with mock.patch.object(launcher, "_files_removed", moving), self.assertRaises(OSError) as e:
+                launcher._remove_tree(fd, "t")
+        finally:
+            os.close(fd)
+        self.assertEqual(e.exception.errno, errno.ESTALE)
+        self.assertEqual((self.outside / "dir" / "keep.txt").read_text(), "KEEP")
+        self.assertEqual((self.outside / "file.txt").read_text(), "KEEP")
+        self.assertTrue((work / "t").is_dir())
 
 
 class ResetTimes(unittest.TestCase):

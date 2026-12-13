@@ -1030,28 +1030,57 @@ _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 def _remove_tree(dir_fd: int, name: str) -> None:
     """Remove the directory dir_fd/name and everything under it, following no link: each directory is opened from its
-    parent's descriptor with O_NOFOLLOW and a link is removed as itself. What shutil.rmtree(name, dir_fd=...) does
-    from Python 3.11, here for 3.10 too, and without recursion, so a deep tree an instance made cannot exhaust the
-    stack. A name that is a link or not a directory raises OSError and nothing is removed, as rmtree does."""
-    stack = [(dir_fd, name, os.open(name, _DIRECTORY, dir_fd=dir_fd))]
+    parent's descriptor with O_NOFOLLOW, and a link is removed as itself. What shutil.rmtree(name, dir_fd=...) does from
+    Python 3.11, here for 3.10 too. A name that is a link or not a directory raises OSError and nothing is removed, as
+    rmtree does.
+
+    Each directory is listed once (linear in the tree), and at most two descriptors are open whatever the depth: the
+    walk holds only the directory it is in, and climbs back through ".." only after checking that it is the directory
+    it came down from (device and inode); if the tree was moved meanwhile it stops with OSError. No recursion, so a
+    deep tree an instance made exhausts neither the stack nor the descriptors."""
+    fd = os.open(name, _DIRECTORY, dir_fd=dir_fd)
     try:
+        # one frame per level from the top: its name in its parent, its identity, its subdirectories still to remove
+        stack = [(name, _identity(fd), _files_removed(fd))]
         while stack:
-            parent, here, fd = stack[-1]
-            with os.scandir(fd) as entries:
-                listed = [(e.name, e.is_dir(follow_symlinks=False)) for e in entries]
-            for entry, is_dir in listed:
-                if not is_dir:
-                    os.unlink(entry, dir_fd=fd)
-            sub = next((entry for entry, is_dir in listed if is_dir), None)
-            if sub is not None:
-                stack.append((fd, sub, os.open(sub, _DIRECTORY, dir_fd=fd)))
+            here, _, pending = stack[-1]
+            if pending:
+                sub = pending.pop()
+                child = os.open(sub, _DIRECTORY, dir_fd=fd)
+                os.close(fd)
+                fd = child
+                stack.append((sub, _identity(fd), _files_removed(fd)))
                 continue
             stack.pop()
+            if not stack:
+                os.close(fd)
+                fd = -1
+                os.rmdir(here, dir_fd=dir_fd)
+                break
+            parent = os.open("..", _DIRECTORY, dir_fd=fd)
             os.close(fd)
-            os.rmdir(here, dir_fd=parent)
+            fd = parent
+            if _identity(fd) != stack[-1][1]:
+                raise OSError(errno.ESTALE, "the tree being removed was moved; stopped")
+            os.rmdir(here, dir_fd=fd)
     finally:
-        for _, _, fd in stack:
+        if fd >= 0:
             os.close(fd)
+
+
+def _identity(fd: int) -> tuple[int, int]:
+    st = os.fstat(fd)
+    return st.st_dev, st.st_ino
+
+
+def _files_removed(fd: int) -> list[str]:
+    """Unlink every entry of the directory fd that is not a directory (a link included); return the directories."""
+    with os.scandir(fd) as entries:
+        listed = [(e.name, e.is_dir(follow_symlinks=False)) for e in entries]
+    for entry, is_dir in listed:
+        if not is_dir:
+            os.unlink(entry, dir_fd=fd)
+    return [entry for entry, is_dir in listed if is_dir]
 
 
 def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = ()) -> None:
