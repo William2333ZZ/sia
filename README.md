@@ -76,7 +76,7 @@ sia init "$SIA_HOME" --usd 5 --minutes 60          # add --proxy http://HOST:POR
 sia doctor
 ```
 
-It checks, without changing anything: the Python version and where it is installed, the sandbox, `git`, `gh` and its login, the home and its Kernel config, the proxy if one is set, each agent program (installed, and logged in through one tiny call in the sandbox), and free disk space. Each failed check prints its fix, and the command exits 1 while anything required is missing.
+It checks, without changing anything: the Python version and where it is installed, the sandbox, `git`, `gh` and its login, the home and its Kernel config, the proxy if one is set, each agent program (installed, in a form the sandbox can run), free disk space, and last, once all of that passes, each agent program's login, through one tiny call in the sandbox that uses a little of your plan (`sia doctor --no-login-check` leaves it out). Each failed check prints its fix, and the command exits 1 while anything required is missing. If your shell sets proxy variables that the config does not use, it says so.
 
 The config `sia init` writes, and what to change in it:
 
@@ -198,7 +198,7 @@ Every command is `python3 bin/sia --home <home> <command>`, or `sia <command>` w
 | `kernel-pending`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Review Kernel changes |
 | `keeper report`, `triage` | What the opt-in keeper and triage agents did |
 | `claude-login` | Store a dedicated Claude Code login in the Kernel |
-| `init <home>`, `doctor` | Make a new home with a minimal config; check this machine and the home |
+| `init <home>`, `doctor [--no-login-check]` | Make a new home with a minimal config; check this machine and the home |
 | `publish` | Send pending GitHub writes now |
 
 Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.

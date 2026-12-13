@@ -2,9 +2,10 @@
 
 Neither creates anything on GitHub or changes any login. `sia init` writes one file, a minimal Kernel config in a home
 that has none. `sia doctor` only reads: every check gives a plain result and, when it fails, the fix. It exits 1 when
-something required is missing. Two checks start programs, each through the module that owns it: the agent
-programs' live login check (login_check.check: one tiny call in the sandbox, as before every dispatch), and gh's
-account (github_channel.gh_account: the account's name only, never a token).
+something required is missing. Two checks start programs, each through the module that owns it: gh's account
+(github_channel.gh_account: the account's name only, never a token), and, last and only once every other check of
+the home passed, the agent programs' live login check (login_check.check: one tiny call in the sandbox, as before
+every dispatch, which uses a little of the plan; `sia doctor --no-login-check` leaves it out).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/t
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
 ENTRY = launcher.KERNEL_CODE_DIR.parent / "bin" / "sia"
 INIT_FORM = "Write it as: sia init <home> --usd N --minutes N [--proxy http://HOST:PORT], the home first."
+SHELL_PROXY = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")
 
 
 @dataclass(frozen=True)
@@ -34,13 +36,22 @@ class Check:
     fix: str = ""
 
 
-def check(k) -> tuple[int, str]:
-    """`sia doctor`: this machine, then the home k. Exit 0 when nothing required is missing, else 1."""
+def check(k, login: bool = True) -> tuple[int, str]:
+    """`sia doctor`: this machine, then the home k. Exit 0 when nothing required is missing, else 1. The agent
+    programs' live login check runs last, only when every other check passed; login=False leaves it out."""
     raw = k.config.raw() if k.config.real.is_file() else None
     programs = _programs(k, raw)
     checks = [_python(), _sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
                                                         "package manager's git."),
-              *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *programs[1:], _disk(k.home)]
+              *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *_shell_proxy(), *programs[1:],
+              _disk(k.home)]
+    if raw is not None and programs[1:]:
+        if not login:
+            checks.append(Check(None, "the agent programs' login was not checked (--no-login-check)"))
+        elif any(c.ok is False for c in checks):
+            checks.append(Check(None, "the agent programs' login is checked once the checks above pass"))
+        else:
+            checks += _logins(k, raw)
     lines = [f"sia doctor: this machine, and the SIA home {k.home}", ""]
     for c in checks:
         lines.append(f"  {'ok  ' if c.ok else 'FAIL' if c.ok is False else 'note'}  {c.says}")
@@ -153,22 +164,32 @@ def _forwards_here(p: launcher.Proxy) -> Check:
     return Check(True, f"the proxy {p.url} does not forward to this machine")
 
 
-def _programs(k, raw: dict | None) -> list[Check]:
-    """Each real agent program the home's config uses (the one `sia init` writes without a config): installed, and,
-    with a config, logged in (login_check.check). The first entry says whether all of them are installed."""
+def _real_programs(k, raw: dict | None) -> list[str]:
+    """The real agent programs the home's config uses (the one `sia init` writes, without a config)."""
     try:
         programs = sorted(agents.from_config(k.config.checked().agent).programs) if raw is not None else [supply.FIRST]
     except limits.ConfigError:
-        programs = []  # the config check above says why
-    out, missing = [], 0
-    for name in (p for p in programs if not supply.program(p).fake):
+        programs = []  # the config check says why
+    return [p for p in programs if not supply.program(p).fake]
+
+
+def _programs(k, raw: dict | None) -> list[Check]:
+    """Each real agent program the home's config uses: installed, in a form the sandbox runs. The first entry says
+    whether all of them are."""
+    out = []
+    for name in _real_programs(k, raw):
         installed = _tool(name, True, agents.install_fix(name))
         if installed.ok and (unready := agents.not_installed(name)):  # found, but not in a form the sandbox runs
             installed = Check(False, unready.why, unready.fix)
         out.append(installed)
-        missing += not installed.ok
-        if not installed.ok or raw is None:
-            continue
+    return [Check(all(c.ok for c in out), ""), *out]
+
+
+def _logins(k, raw: dict) -> list[Check]:
+    """Each real agent program logged in: the live check before every dispatch (login_check.check), in a throwaway
+    folder."""
+    out = []
+    for name in _real_programs(k, raw):
         root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
         try:
             why = login_check.check(k, name, root / "check")
@@ -177,7 +198,24 @@ def _programs(k, raw: dict | None) -> list[Check]:
         plain = supply.program(name).plain
         out.append(Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip()) if why
                    else Check(True, f"{plain} is logged in and answers in the sandbox"))
-    return [Check(not missing, ""), *out]
+    return out
+
+
+def _shell_proxy() -> list[Check]:
+    """A note when the shell names a proxy the Kernel config does not: SIA uses only the config's."""
+    net = launcher.network()
+    names = shell_proxy_names()
+    if not net.said or net.proxy or not names:
+        return []
+    return [Check(None, f"your shell sets {', '.join(names)}, which SIA does not use: the Kernel config says this "
+                        "machine connects directly",
+                  'If it needs a proxy, set "network" in the Kernel config to {"proxy": "http://HOST:PORT"}. Only '
+                  "an HTTP proxy works; a SOCKS-only proxy is not supported.")]
+
+
+def shell_proxy_names() -> list[str]:
+    """The proxy variables this shell sets (names only: a value can hold a password)."""
+    return [n for n in SHELL_PROXY if os.environ.get(n)]
 
 
 def _disk(home: Path) -> Check:
@@ -207,8 +245,8 @@ def init(argv: list[str]) -> int:
     p.add_argument("--usd", required=True, type=_positive, help="each Run's spend cap in dollars at public prices, "
                                                                  "such as 5 (a backstop: plans count usage instead)")
     p.add_argument("--minutes", required=True, type=_positive, help="each Run's time cap in minutes, such as 60")
-    p.add_argument("--proxy", help="http://HOST:PORT when this machine reaches the internet through an HTTP proxy; "
-                                   "leave it out to connect directly")
+    p.add_argument("--proxy", help="http://HOST:PORT when this machine reaches the internet through an HTTP proxy "
+                                   "(a SOCKS-only proxy is not supported); leave it out to connect directly")
     args = p.parse_args(argv)
     home = Path(os.path.realpath(os.path.expanduser(args.home)))
     kernel_dir = home / "kernel"
@@ -232,13 +270,14 @@ def init(argv: list[str]) -> int:
     file.write_text(json.dumps(raw, indent=2) + "\n")
     config.check(file)  # what serve reads: a mistake here is a bug in this command
     sia = f"python3 {ENTRY} --home {home}"
-    shell = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    shell = shell_proxy_names()
     lines = [f"Made the SIA home {home}. Its Kernel config, {file}, has one seat with {first.plain} as implementer "
              f"and reviewer, the local queue, Runs capped at ${args.usd} and {args.minutes} minutes, and "
              + (f"the proxy {args.proxy}." if args.proxy else "a direct connection to the internet.")]
     if shell and not args.proxy:
-        lines.append('Your shell sets HTTPS_PROXY. If agents must use that proxy, set "network" in the config to '
-                     '{"proxy": "http://HOST:PORT"}.')
+        lines.append(f"Your shell sets {', '.join(shell)}, which SIA does not use: this config connects directly. If "
+                     'this machine needs a proxy, set "network" in the config to {"proxy": "http://HOST:PORT"}. Only '
+                     "an HTTP proxy works; a SOCKS-only proxy is not supported.")
     lines += ["", "Check this machine and the home:", f"  {sia} doctor", "", "Then:"]
     steps = ([f"{sia} {first.login}    (you run it once: a login of SIA's own)"] if first.login else []) + [
         f'{sia} project onboard <owner>/<repo> --check "<test command>" --dry-run',

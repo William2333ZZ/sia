@@ -96,7 +96,8 @@ def main(argv: list[str]) -> int:
                    help="SIA 主目录（内核配置、交付记录和工作区都在这里）")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="make a new home: sia init <home> --usd N --minutes N [--proxy URL] (sia init --help)")
-    sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing")
+    sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(
+        "--no-login-check", action="store_true", help="leave out the agent programs' live login check (a tiny call)")
     sub.add_parser("run", help="开始一次尝试").add_argument("request", help="一句话的改进需求")
     for name in ("stop", "status", "publish"):
         sub.add_parser(name)
@@ -187,7 +188,7 @@ def main(argv: list[str]) -> int:
     kernel = Kernel(args.home)
     kernel.config.read_machine()  # the Kernel's own gh and git: found and sent out as the config says
     if args.cmd in ("init", "doctor"):
-        code, report = doctor.check(kernel) if args.cmd == "doctor" else (2, doctor.INIT_FORM)
+        code, report = doctor.check(kernel, not args.no_login_check) if args.cmd == "doctor" else (2, doctor.INIT_FORM)
     elif args.cmd == "run":
         code, report = kernel.run(args.request)
     elif args.cmd == "serve":

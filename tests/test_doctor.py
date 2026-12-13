@@ -204,6 +204,48 @@ class Doctor(Case):
                 self.assertIn(line.format(proxy.url), out)
                 self.assertEqual(forward, "fix: Make the proxy refuse loopback and private destinations" in out)
 
+    def test_the_login_check_runs_last_and_only_when_everything_else_passed(self):
+        asked = []
+
+        def login(k, program, root=None):
+            asked.append(program)
+            return ""
+        self.make()
+        raw = self.raw()
+        del raw["network"]
+        (self.home / "kernel" / "config.json").write_text(json.dumps(raw))
+        with mock.patch.object(launcher, "find", lambda name: launcher.Found(name, name, "/usr/bin/true", ())), \
+                mock.patch("kernel.login_check.check", login):
+            code, out = self.doctor()  # the config lacks the network line: no call
+            self.assertEqual((code, asked), (1, []))
+            self.assertIn("note  the agent programs' login is checked once the checks above pass", out)
+            self.rewrite(network={"proxy": None})
+            code, out = self.doctor()
+            self.assertEqual((code, asked), (0, ["claude-code"]), out)
+            self.assertLess(out.index("is complete"), out.index("Claude Code is logged in and answers"))
+            self.assertLess(out.index("GB free"), out.index("Claude Code is logged in and answers"))
+            found = launcher.Found("gh", "gh", "/usr/bin/true", ())
+            with mock.patch.object(github_channel, "gh_account", lambda: (found, "someone", "")):
+                code, out, _ = self.sia("--home", str(self.home), "doctor", "--no-login-check")
+            self.assertEqual((code, asked), (0, ["claude-code"]), out)
+            self.assertIn("note  the agent programs' login was not checked (--no-login-check)", out)
+
+    def test_proxy_variables_the_shell_sets_are_named_and_not_used(self):
+        env = {k: v for k, v in os.environ.items() if k not in doctor.SHELL_PROXY}
+        env.update(ALL_PROXY="socks5://someone:hunter2@127.0.0.1:7891", https_proxy="http://127.0.0.1:7890")
+        with mock.patch.dict(os.environ, env, clear=True):
+            code, out, _ = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")
+            self.assertEqual(code, 0)
+            self.assertIn("Your shell sets ALL_PROXY, https_proxy, which SIA does not use: this config connects "
+                          "directly.", out)
+            self.assertIn("a SOCKS-only proxy is not supported", out)
+            self.rewrite(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]})
+            code, out = self.doctor()
+        self.assertEqual(code, 0, out)
+        self.assertIn("note  your shell sets ALL_PROXY, https_proxy, which SIA does not use", out)
+        self.assertIn("a SOCKS-only proxy is not supported", out)
+        self.assertNotIn("hunter2", out)
+
     def test_a_python_the_sandbox_cannot_read_fails_with_the_fix(self):
         self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]})
         with mock.patch.object(launcher, "python_problem", lambda: "it is installed in /Users/x/.pyenv"):
