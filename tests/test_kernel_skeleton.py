@@ -24,6 +24,8 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 
+from kernel import kernels
+
 REPO = Path(__file__).resolve().parent.parent
 SIA = [sys.executable, str(REPO / "bin" / "sia")]
 
@@ -472,7 +474,7 @@ class DeliveryRecord(KernelTestCase):
         for text in ("会失败的一条", "会超支的一条", "会成功的一条", "failed", "abandoned", "done",
                      "## Run 1 (a-0001)", "## Run 2 (a-0002)", "## Run 3 (a-0003)", "implementer", "reviewer"):
             self.assertIn(text, summary)
-        self.assertEqual(self.home.sia("status").stdout.strip(), summary.strip())
+        self.assertEqual(self.home.sia("status").stdout.strip(), summary.strip() + "\n\n" + kernels.about())
 
     def test_refused_start_is_recorded_too(self):
         self.home.write_config({"per_attempt_usd": 1})

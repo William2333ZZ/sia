@@ -98,6 +98,8 @@ def main(argv: list[str]) -> int:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--home", default=os.environ.get("SIA_HOME"), required="SIA_HOME" not in os.environ,
                    help="SIA home (the Kernel config, delivery record and workspaces live here)")
+    p.add_argument("--version", action="version", version=kernels.about(),
+                   help="the release of the Kernel this home runs, and where its code is")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="make a new home: sia init <home> --usd N --minutes N [--proxy URL] (sia init --help)")
     sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(

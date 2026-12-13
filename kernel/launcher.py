@@ -627,7 +627,7 @@ _program_env: dict = {}
 
 
 def checked_program_env(value) -> dict:
-    """The Kernel config program_env: {"codex": {"all_proxy": "socks5://127.0.0.1:7891", ...}}. Raises ConfigError when wrong."""
+    """The Kernel config program_env: {"codex": {"all_proxy": "socks5://127.0.0.1:PORT", ...}}. Raises ConfigError when wrong."""
     if value is None:
         return {}
     hint = "must look like {\"codex\": {\"https_proxy\": \"http://127.0.0.1:PORT\", \"all_proxy\": \"socks5://127.0.0.1:PORT\"}}"

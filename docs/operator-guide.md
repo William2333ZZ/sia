@@ -101,11 +101,26 @@ there as a pull request into a `sia-live` branch.
 
 | To change | Run | Note |
 |---|---|---|
-| The Kernel | `sia switch-kernel <tag or commit> --repo <checkout>` | Running Runs finish on the old Kernel. `--back` returns |
+| The Kernel | `sia switch-kernel <tag or commit> --repo <checkout>` | Refused if it would not start with your config. Running Runs finish on the old Kernel. `--back` returns |
 | SIA's own part | `sia switch-sia <commit> --repo <checkout>` | Refused while a Run is open; stop or finish it first |
 | A Line package | `sia line install <dir>` | New Runs use it; `sia line back <name>` returns |
 
 Switch the Kernel first, then add config keys only the new Kernel knows. Before switching back, remove them.
+
+## Releases
+
+A release is a tag `v<version>` on `master`. `VERSION` in `kernel/kernels.py`, the newest heading of
+[CHANGELOG.md](../CHANGELOG.md) and the README's clone tag name the same number; `tests.test_release` checks it.
+To cut one:
+
+1. Bump the three, with a CHANGELOG entry of a few lines.
+2. Run `python3 tests/clean_home.py`. It follows the README in a throwaway home and fails at the first step that
+   does not work as written.
+3. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
+
+Not set up, and each needs the maintainer's own account or decision: a package on PyPI (an account and a
+`pyproject.toml`), GitHub Releases pages, CI that runs the clean-home check on macOS and Linux runners, and a
+real Linux run.
 
 ## Linux
 

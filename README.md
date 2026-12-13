@@ -34,7 +34,7 @@ You need:
 - Claude Code, logged in. Runs use your Claude plan.
 
 ```bash
-git clone --branch sia-live https://github.com/William2333ZZ/sia.git
+git clone --branch v0.1.0 https://github.com/William2333ZZ/sia.git
 cd sia
 export SIA_HOME="$HOME/sia-home"
 alias sia="python3 $PWD/bin/sia"
@@ -43,8 +43,8 @@ sia doctor
 sia claude-login
 ```
 
-- The `sia-live` branch holds the Kernel and the current version of SIA's own part. `master` holds the Kernel
-  and the first version, the seed.
+- `v0.1.0` is the newest release; [CHANGELOG.md](CHANGELOG.md) lists them. The clone is the Kernel your home
+  starts on, and SIA's own part starts from its first version, the seed.
 - `sia init` writes `$SIA_HOME/kernel/config.json` and nothing else: one seat, Claude Code as implementer and
   reviewer, the local queue, pull requests left for you to merge, and the caps for each Run. `--minutes` caps a Run's time. `--usd` is a backstop
   spend cap at public prices; your plan's usage is what you actually spend. Add `--proxy http://HOST:PORT` if
@@ -67,6 +67,7 @@ sia order add --project my-app --title "Add a --version flag" --body-file order.
 sia approve 1
 sia serve --until-idle
 sia status
+git -C ~/code/my-app pull "$SIA_HOME/kernel/state/projects/my-app/local.git" main
 ```
 
 - `--dry-run` prints each step and how to undo it; the second command does it. The Kernel keeps the project in
@@ -74,8 +75,8 @@ sia status
 - The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. The merge
   happens only when it exits 0.
 - `order.md` is the Order's text. Say what to change, where, and what counts as done. Agents see only this text.
-- When the Run ends, `sia status` says what happened. Bring the result into your folder with
-  `git pull "$SIA_HOME/kernel/state/projects/my-app/local.git" main`.
+- When the Run ends, `sia status` says what happened. The last command brings the result into your folder;
+  until then SIA leaves your folder alone.
 - To deliver to a GitHub repository instead, switch to the GitHub queue (see the
   [operator guide](docs/operator-guide.md#orders-on-github)) and onboard `<owner>/<repo>`. It must be private.
 
@@ -95,6 +96,21 @@ sia status
 - `sia stop` stops every Run and keeps its workspace. `sia rollback <version>` returns SIA's own part to an
   older version.
 
+## Upgrade
+
+Each release is a tag, `v<version>`. Read its entry in [CHANGELOG.md](CHANGELOG.md), then, in the clone:
+
+```bash
+git fetch --tags
+sia switch-kernel <tag> --repo .
+sia --version
+```
+
+- `switch-kernel` copies the release into the home and checks that it starts with your config; if it would not,
+  nothing changes. Runs in progress finish on the Kernel they started on.
+- `sia switch-kernel --back` returns to the Kernel before.
+- Leave the clone at its tag. It is the Kernel your home started on and the way back.
+
 ## Linux (experimental)
 
 Agents run under bubblewrap with no network; the Kernel relays model requests, and OpenCode's model key stays
@@ -107,7 +123,8 @@ outside the sandbox. OpenCode runs there today. Claude Code runs only with
 
 | To | Read |
 |---|---|
-| Run SIA day to day: commands, config, GitHub, updates | [docs/operator-guide.md](docs/operator-guide.md) |
+| Run SIA day to day: commands, config, GitHub, releases | [docs/operator-guide.md](docs/operator-guide.md) |
+| See what each release changed | [CHANGELOG.md](CHANGELOG.md) |
 | Give a project its own Line | [docs/build-your-own-line.md](docs/build-your-own-line.md) |
 | Know what the sandbox does and does not stop | [SECURITY.md](SECURITY.md) |
 | See the decisions the Kernel holds | [docs/adr/README.md](docs/adr/README.md) |

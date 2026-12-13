@@ -20,7 +20,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import agents, config, github_channel, kernel_gate, launcher, limits, login_check, supply
+from kernel import agents, config, github_channel, kernel_gate, kernels, launcher, limits, login_check, supply
 
 MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
@@ -52,7 +52,7 @@ def check(k, login: bool = True) -> tuple[int, str]:
             checks.append(Check(None, "the agent programs' login is checked once the checks above pass"))
         else:
             checks += _logins(k, raw)
-    lines = [f"sia doctor: this machine, and the SIA home {k.home}", ""]
+    lines = [f"sia doctor: this machine, and the SIA home {k.home}", f"  {kernels.about()}", ""]
     for c in checks:
         lines.append(f"  {'ok  ' if c.ok else 'FAIL' if c.ok is False else 'note'}  {c.says}")
         if c.fix and not c.ok:

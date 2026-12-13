@@ -29,6 +29,9 @@ from kernel import filelock, runs
 
 # State file format version. No change needed when only adding fields an old Kernel ignores; add one when an old Kernel can no longer read what is written.
 STATE_FORMAT = 1
+# The release this Kernel is. CHANGELOG.md's newest heading and the README's install tag say the same
+# (tests.test_release).
+VERSION = "0.1.0"
 RUNNING_ROOT = Path(os.path.realpath(Path(__file__).parent.parent))  # which tree this process's code comes from
 FORMAT_RE = re.compile(r"^STATE_FORMAT = (\d+)$", re.M)
 # When the dispatcher moves to a new Kernel it restarts itself with its original command line (kernel/cli.py records it at start).
@@ -75,6 +78,11 @@ def running_id(k) -> str | None:
 
 def current(k) -> str | None:
     return state(k).get("current")
+
+
+def about() -> str:
+    """Which release this process runs, and from where: `sia --version`, `sia doctor` and `sia status` say it."""
+    return f"SIA {VERSION} (Kernel code at {RUNNING_ROOT})"
 
 
 def code_root(k, a: dict) -> Path:
@@ -417,7 +425,8 @@ def hand_over(argv: list[str]) -> None:
     pre.add_argument("--home", default=os.environ.get("SIA_HOME"))
     pre.add_argument("cmd", nargs="?")
     known, _ = pre.parse_known_args(argv)
-    if not known.home or known.cmd in (None, "switch-kernel", "-h", "--help"):
+    if not known.home or known.cmd in ("switch-kernel", "-h", "--help") or (
+            known.cmd is None and "--version" not in argv):
         return
     home = Path(known.home)
     kdir = home / "kernel"
