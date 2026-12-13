@@ -790,7 +790,7 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
     st = _load(k)
     attempts = facts["attempts"]
     by_number = {a["number"]: a for a in attempts}
-    installed = {e.get("attempt"): e.get("version") for e in _events(k, ("version_installed",))}
+    installed = installed_versions(k)
     (dest / "policy.md").write_text(POLICY_FILE.read_text(encoding="utf-8"))
 
     # 现在的状况：`sia status` 的开头，加最近十来次 Run（全部历史太长，也用不上）。里面有实例和工作项写的字：整份当引用。
@@ -1116,24 +1116,16 @@ def check(k, cfg, p: dict) -> str:
     if action == "close_issue":
         attempts = k.runs.all()
         by_id = {a["id"]: a for a in attempts}
-        installed = {e.get("attempt") for e in _events(k, ("version_installed",))}
+        installed = installed_versions(k)
         if not p["evidence"]:
             return "没有给依据（要写上哪几次 Run 做完了它）"
-        try:  # 只在工作项的清单里找：PR 和工作项共用一套编号，PR 不在清单里
-            issue = next((i for i in desks.sia(k).gh.list_issues() if i["number"] == target), None)
-        except ConfigError as e:
-            return f"GitHub 暂时连不上，核对不了 #{target}（{brief(str(e), 100)}）"
-        if issue is None:
-            return f"开着的工作项里没有 #{target}（它不存在、已经关了，或者是个 PR）"
-        problem = _issue_problem(issue, desks.sia(k).items.get(target), attempts,
-                                 set(_load(k).get("closed") or []))
+        problem = open_item_problem(k, target, attempts)
         if problem:
             return problem
         for run in p["evidence"]:
-            if run not in by_id:
-                return f"依据里的 {run} 不是内核记录里的 Run"
-            if not runs.is_succeeded(by_id[run]) or run not in installed:
-                return f"依据里的 {run} 没有换上新版本"
+            problem = installed_run_problem(run, by_id, installed)
+            if problem:
+                return problem
             if not run_did(by_id[run], target):
                 return (f"依据里的 {run} 和 #{target} 对不上：它做的不是这一张"
                         "（重复的单、别的 Run 顺带做完的单，都由人来关）")
@@ -1144,6 +1136,33 @@ def check(k, cfg, p: dict) -> str:
             return (f"内核的记录里，#{target} 在做完时已经关掉过；它现在开着是后来有人重新打开的："
                     "有人不同意，由人决定")
         return ""
+    return ""
+
+
+def installed_versions(k) -> dict[str, int]:
+    """{Run: the version it switched in}, from the Kernel's own records."""
+    return {e.get("attempt"): e.get("version") for e in _events(k, ("version_installed",))}
+
+
+def open_item_problem(k, target: int, attempts: list[dict]) -> str:
+    """Why the Kernel may not close the open item #target on anyone's word: the half of the close_issue check that
+    does not weigh the evidence. A picking Run's done_by goes through it too (kernel/picking.py). "" when none."""
+    try:  # 只在工作项的清单里找：PR 和工作项共用一套编号，PR 不在清单里
+        issue = next((i for i in desks.sia(k).gh.list_issues() if i["number"] == target), None)
+    except ConfigError as e:
+        return f"GitHub 暂时连不上，核对不了 #{target}（{brief(str(e), 100)}）"
+    if issue is None:
+        return f"开着的工作项里没有 #{target}（它不存在、已经关了，或者是个 PR）"
+    return _issue_problem(issue, desks.sia(k).items.get(target), attempts, set(_load(k).get("closed") or []))
+
+
+def installed_run_problem(run, by_id: dict, installed: dict) -> str:
+    """Why `run` is no evidence of finished work: not a Run in the Kernel's records, or it did not succeed and switch
+    in a version. "" when it is."""
+    if run not in by_id:
+        return f"依据里的 {run} 不是内核记录里的 Run"
+    if not runs.is_succeeded(by_id[run]) or run not in installed:
+        return f"依据里的 {run} 没有换上新版本"
     return ""
 
 

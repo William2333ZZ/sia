@@ -13,6 +13,8 @@
 - 选活来的草稿只能是 status: draft；来源是内核记的（这次选活 Run），不看草稿自己怎么报。
 - 草稿之外它还能留几类话（notes.json）："下一次再提"的，内核下一轮原样递回去；"需要内核""需要决定方取舍"
   "需要回填"的，内核原样转进决定方的待办，不建成工作项。
+- 它还能说"#N 已经由 #M 做完"（done_by）：内核用自己的记录核对过（看护关单的同一道核对，kernel/keeper.py）才关 #N，
+  每轮最多 MAX_CLOSES 张；核对不过的转给决定方。内核从不只凭它的话关单。
 - 选活 Run 不等人：交回草稿和 notes 就收尾、让出工位。等批准的草稿、等回答的问题挂在决定方的待办里，
   答复由派活进程接（catch_up），下一轮递给选活 Run。
 - 选活提出、还没结束的工作项到了上限（max_open_items）就先不选，数量降下来自己恢复。
@@ -59,7 +61,11 @@ REQUEST = "选活：对照目标，提出下一批工作项草稿"
 LABEL = "sia-picked"
 ORDERS_DIR, PLANNING_DIR = "orders", "planning"
 NOTES_FILE = "notes.json"   # 草稿之外的几类话，格式见 _read_notes
-ASK_PLAIN = {"needs_kernel": "需要内核", "needs_decision": "需要决定方取舍", "needs_backfill": "需要回填"}
+NOTE_ASKS = ("needs_kernel", "needs_decision", "needs_backfill")  # notes.json kinds forwarded to the decision-maker
+DONE_BY = "done_by"  # notes.json: an open item another item's Run already did; the Kernel checks, then closes it
+ASK_PLAIN = {"needs_kernel": "需要内核", "needs_decision": "需要决定方取舍", "needs_backfill": "需要回填",
+             DONE_BY: "说已经做完、请关单（内核核对没过）"}
+MAX_CLOSES = 2  # done_by claims the Kernel closes in one round; one past that comes back the next round
 APPROVAL_WHAT = "选活提出的工作项"
 MAX_NOTES, NOTE_CHARS = 5, 2000
 DECISION_SAYS = "选活 Run 说需要你取舍："  # 一件 needs_decision 原样转给决定方时打头的话
@@ -453,6 +459,11 @@ def _prompt(s: Settings) -> str:
             "\"needs_backfill\": [\"需要回填的条件编号\"]}。"
             "next_time 下一轮内核原样递回来；后三类内核原样转给决定方，不建成工作项——要改内核、要内核给新能力的事"
             f"写进 needs_kernel，不要写成草稿。每类最多 {MAX_NOTES} 条。\n"
+            "- 一张开着的单已经由别的单的 Run 做完了，不要写成 needs_kernel，在 notes.json 里写 "
+            "\"done_by\": [{\"issue\": 开着的单号, \"by\": 做完它的那张单的单号, \"run\": \"那次 Run 的编号，如 a-0100\", "
+            "\"version\": 那次 Run 换上的版本号}]。内核用自己的记录核对：by 那张单已经作为做完的单关掉，run 做的就是它、"
+            "做成了并换上了这个版本；issue 开着，没有批准，没有 Run 在做，也不是改 Kernel 或外部项目的单。"
+            f"核对过的内核自己关掉（每轮最多 {MAX_CLOSES} 张），核对不过的转给决定方。\n"
             "- 交出之后这次 Run 就结束，不等决定方；决定方的答复下一轮在 carry-over.md 里。\n"
             "- 你交出之后，内核会自己再判一遍，不合格的丢弃；批不批准由决定方（或内核配置）定，你不用、也不能自己批准。\n"
             "- 没有值得做的事就一张也不写，并在 .sia/result.json 里写 {\"note\": \"为什么不提\"}。空着是正常结果。\n"
@@ -483,11 +494,12 @@ def next_step(k, a: dict) -> tuple[dict | None, str]:
 # ====================================================================== 内核收草稿
 
 def _read_notes(zone: Path) -> tuple[dict, str]:
-    """读出选活实例留的话（它区域里的 notes.json）。返回（{"next_time": [...], "asks": [...]}, 问题）。
+    """读出选活实例留的话（它区域里的 notes.json）。返回（{"next_time": [...], "asks": [...], "done_by": [...]}, 问题）。
     notes.json：{"next_time": ["…"], "needs_kernel": [{"what", "why"}],
-                 "needs_decision": [{"question", "options": ["…", "…"]}], "needs_backfill": ["条件编号"]}。
+                 "needs_decision": [{"question", "options": ["…", "…"]}], "needs_backfill": ["条件编号"],
+                 "done_by": [{"issue": N, "by": M, "run": "a-0537", "version": V}]}。
     和读草稿一样防调包；写得不对的条目不收，并说明。"""
-    empty = {"next_time": [], "asks": []}
+    empty = {"next_time": [], "asks": [], DONE_BY: []}
     flags = os.O_RDONLY | os.O_NOFOLLOW
     try:
         zfd = os.open(zone, flags | os.O_DIRECTORY)
@@ -529,16 +541,31 @@ def _read_notes(zone: Path) -> tuple[dict, str]:
             return {"kind": kind, "id": cut(x), "text": f"选活 Run 说这个条件需要回填：{cut(x)}"}
         return None
 
-    kept, given = {"next_time": [], "asks": []}, 0
+    def claim(x) -> dict | None:
+        """One done_by: issue, by and version positive whole numbers, run a non-empty string; else None."""
+        if not isinstance(x, dict) or not text(x.get("run")) or not all(
+                isinstance(x.get(f), int) and not isinstance(x.get(f), bool) and 0 < x[f] < 10**9
+                for f in ("issue", "by", "version")):
+            return None
+        return {"issue": x["issue"], "by": x["by"], "run": x["run"].strip()[:40], "version": x["version"]}
+
+    kept, given = {"next_time": [], "asks": [], DONE_BY: []}, 0
     nxt = raw.get("next_time", [])
     given += len(nxt) if isinstance(nxt, list) else 1
     kept["next_time"] = [cut(x) for x in nxt if text(x)][:MAX_NOTES] if isinstance(nxt, list) else []
-    for kind in ASK_PLAIN:
+    for kind in NOTE_ASKS:
         items = raw.get(kind, [])
         given += len(items) if isinstance(items, list) else 1
         good = [a for a in (ask(kind, x) for x in (items if isinstance(items, list) else [])) if a]
         kept["asks"] += good[:MAX_NOTES]
-    lost = given - len(kept["next_time"]) - len(kept["asks"])
+    done = raw.get(DONE_BY, [])
+    given += len(done) if isinstance(done, list) else 1
+    claims: dict[int, dict] = {}
+    for c in map(claim, done if isinstance(done, list) else []):
+        if c:
+            claims.setdefault(c["issue"], c)  # one claim per issue: the first one written
+    kept[DONE_BY] = list(claims.values())[:MAX_NOTES]
+    lost = given - len(kept["next_time"]) - len(kept["asks"]) - len(kept[DONE_BY])
     return kept, (f"{NOTES_FILE} 里有 {lost} 条内核没有收（写法不对，或超过每类 {MAX_NOTES} 条）" if lost else "")
 
 
@@ -624,8 +651,8 @@ def _op_intake(k, a: dict, op: dict):
 
     # 草稿之外的话。要决定方定的几类原样转进待办：不建工作项，也不让这次 Run 停下等回答。
     notes, p["notes_problem"] = once("notes", lambda: _read_notes(Path(a["workspace"]) / "review"))
-    p["next_time"] = notes["next_time"]
-    p["asks"] = [dict(n) for n in notes["asks"]]
+    p["next_time"] = list(notes["next_time"])  # a copy: _close_done adds to it, and notes is the step's memo
+    p["asks"] = [dict(n) for n in notes["asks"]] + _close_done(k, a, desk, notes.get(DONE_BY, []), once)
     asked = {(n["kind"], n["id"]): n for x in _rounds(k.runs.all()) if x["id"] != a["id"]
              for n in (x.get("picking") or {}).get("asks") or [] if not n.get("repeat")}
     for i, n in enumerate(p["asks"]):
@@ -737,6 +764,80 @@ def _op_intake(k, a: dict, op: dict):
         results[i].update(outcome="approved" if ok else "rejected", reason=note)
     p["qualified"] = sum(1 for r in results if r.get("issue"))
     return _settle(k, a, ok=True)
+
+
+def _close_done(k, a: dict, desk, claims: list[dict], once) -> list[dict]:
+    """The round's done_by claims, "#issue is done by #by (Run run, version version)". The Kernel closes #issue
+    itself when its own records bear a claim out, at most MAX_CLOSES a round; a claim past that comes back next
+    round. A claim on an item an earlier round closed is let go. Every other claim goes to the decision-maker as
+    an ask, the way a needs_kernel did before. Returns those asks."""
+    p, asks = a["picking"], []
+    p["closed"] = []
+    before = {n for x in _rounds(k.runs.all()) if x["id"] != a["id"]
+              for n in (x.get("picking") or {}).get("closed") or []}
+    for i, c in enumerate(claims):
+        said = f"#{c['issue']} 已经由 #{c['by']} 做完（{c['run']}，第 {c['version']} 版）"
+        if c["issue"] in before:
+            continue
+        if len(p["closed"]) >= MAX_CLOSES:
+            p["next_time"].append(f"{said}：这一轮内核照选活的话关单到了上限（每轮 {MAX_CLOSES} 张），没有核对，下一轮再提")
+            continue
+        why = once(f"done-check:{i}", lambda: _done_problem(k, desk, c))
+        why = why or once(f"close:{i}", lambda: _close(desk, a, c))
+        if why:
+            asks.append({"kind": DONE_BY, "id": said,
+                         "text": f"选活 Run 说 {said}，请关掉 #{c['issue']}。\n内核没有关：{why}"})
+            continue
+        once(f"close-event:{i}", lambda: k.record.event("picking_closed", a["id"], **c))
+        p["closed"].append(c["issue"])
+    return asks
+
+
+def _close(desk, a: dict, c: dict) -> str:
+    """Close #issue with a comment naming #by and its Run; why it could not, or ""."""
+    try:
+        desk.gh.close(c["issue"], _done_comment(a, c))
+    except ConfigError as e:
+        return f"GitHub 暂时没能关掉它（{brief(str(e), 150)}）"
+    return ""
+
+
+def _done_problem(k, desk, c: dict) -> str:
+    """Why the Kernel will not close #issue on the claim that #by's Run did it; "" when its own records bear the
+    claim out. The open-item half and the Run half are the keeper's close_issue check (kernel/keeper.py)."""
+    from kernel import keeper  # keeper imports this module
+    attempts = k.runs.all()
+    problem = keeper.open_item_problem(k, c["issue"], attempts)
+    if problem:
+        return problem
+    if any(r.get("issue") == c["issue"] and r.get("outcome") == "waiting"
+           for x in _rounds(attempts) for r in _results(x)):
+        return f"#{c['issue']} 是选活提出的单，还在等决定方批准"
+    by_id = {x["id"]: x for x in attempts}
+    installed = keeper.installed_versions(k)
+    problem = keeper.installed_run_problem(c["run"], by_id, installed)
+    if problem:
+        return problem
+    run = by_id[c["run"]]
+    if installed[c["run"]] != c["version"]:
+        return f"{c['run']} 换上的是第 {installed[c['run']]} 版，不是第 {c['version']} 版"
+    if run.get("project") or desks.where(run) != (desks.SIA, c["by"]):
+        return f"{c['run']} 做的不是 SIA 的 #{c['by']}"
+    try:
+        done = desk.gh.get_issue(c["by"]) or {}
+    except ConfigError as e:
+        return f"GitHub 暂时连不上，核对不了 #{c['by']}（{brief(str(e), 100)}）"
+    if done.get("state") != "closed" or done.get("state_reason") != "completed":
+        return f"#{c['by']} 还没有作为做完的单关掉"
+    return ""
+
+
+def _done_comment(a: dict, c: dict) -> str:
+    return (f"内核关掉了这张单：选活（第 {a['number']} 次 Run，{a['id']}）说它已经由 #{c['by']} 做完。\n"
+            f"内核核对过的只有这些：#{c['by']} 已经作为做完的单关掉，做它的 {c['run']} 做成了、换上了第 {c['version']} 版；"
+            "这张单开着，没有批准，没有 Run 在做，也不是改 Kernel 或外部项目的单。"
+            "这张单要的是不是都由那次 Run 做到了，内核没有核对。\n"
+            "不同意的话重开这张单就行：重开过的单内核不会再关。")
 
 
 def _file_item(gh, order: dict, title: str, body: str) -> int:
@@ -881,6 +982,8 @@ def _summary(a: dict) -> str:
         new = sum(1 for n in p["asks"] if not n.get("repeat"))
         extra.append(f"提了 {len(p['asks'])} 件要决定方定的事（"
                      + (f"{new} 件已原样转给决定方，`sia inbox` 查看" if new else "都是之前提过的，没有重复转") + "）")
+    if p.get("closed"):
+        extra.append("照它说的关掉了 " + "、".join(f"#{n}" for n in p["closed"]) + "（内核核对过：已经由别的单的 Run 做完）")
     if p.get("notes_problem"):
         extra.append(p["notes_problem"])
     if p.get("waiting_on"):
