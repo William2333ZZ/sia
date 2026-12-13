@@ -83,22 +83,32 @@ The verdict is in: {verdict}. Wrap up: file follow-ups that earn their place ({{
 NOT_ADOPTED = 'This change was not adopted: the running version is still "基线". Reproduce on 基线 before you file anything.'
 
 
-def split_order(body) -> tuple[str, str]:
-    """(the Order text, the JSON copy section the Kernel appended to it). No copy: (body, "")."""
-    lines = str(body or "").splitlines()
-    start = next((i for i, line in enumerate(lines) if JSON_COPY_HEADING.match(line)), None)
-    if start is None:
-        return str(body or ""), ""
-    end, fence = len(lines), None
-    for i in range(start + 1, len(lines)):
-        mark = _FENCE.match(lines[i])
+def _outside_fences(lines: list[str]) -> list[int]:
+    """Indexes of the lines that are neither inside a fenced code block nor one of its fence lines."""
+    found, fence = [], None
+    for i, line in enumerate(lines):
+        mark = _FENCE.match(line)
         if fence is None and mark:
             fence = mark.group(1)
-        elif fence is not None and mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
+        elif fence is None:
+            found.append(i)
+        elif mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
             fence = None
-        elif fence is None and _NEXT_SECTION.match(lines[i]):
-            end = i
-            break
+    return found
+
+
+def split_order(body) -> tuple[str, str]:
+    """(the Order text, the JSON copy section the Kernel appended to it). No copy: (body, "").
+
+    The Kernel appends its copy at the end, so the copy starts at the last heading line. An Order text may quote
+    the heading in a code block (#832), so a line inside a fence is never the heading.
+    """
+    lines = str(body or "").splitlines()
+    outside = _outside_fences(lines)
+    start = next((i for i in reversed(outside) if JSON_COPY_HEADING.match(lines[i])), None)
+    if start is None:
+        return str(body or ""), ""
+    end = next((i for i in outside if i > start and _NEXT_SECTION.match(lines[i])), len(lines))
     text = "\n".join(lines[:start]).rstrip() + ("\n\n" + "\n".join(lines[end:]) if end < len(lines) else "")
     return text.strip("\n"), "\n".join(lines[start:end]).strip("\n")
 
