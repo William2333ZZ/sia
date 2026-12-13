@@ -631,6 +631,9 @@ class T11_GitHub(unittest.TestCase):
         # ~/.config 的其余部分、~/.ssh、~/.gitconfig 仍读不到
         present = [t for t in (L.HOME / ".config", L.HOME / ".ssh", L.HOME / ".gitconfig", L.HOME / ".config/git")
                    if t.exists()]
+        # A control: gh's config is in ~/.config/gh (L.GH_CONFIG_DIR), which the checks above need, so ~/.config is
+        # there to try whenever this class runs (it skips where gh is not logged in).
+        self.assertIn(L.HOME / ".config", present)
         for t in present:
             p = sh("implementer", f"ls '{t}' > /dev/null")
             record(f"GitHub：{t.relative_to(L.HOME)} 仍读不到", denied(p), raw=p.stderr)
