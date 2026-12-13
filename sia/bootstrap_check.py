@@ -14,7 +14,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DOC = ROOT / "docs" / "bootstrap-acceptance.md"
 
-OK, FAIL, UNKNOWN = "满足", "不满足", "查不了"
+OK, FAIL, UNKNOWN, VOID = "满足", "不满足", "查不了", "作废"
+# Every marker this module reads from the checklist or a report has a Chinese and an English form (#883),
+# so translating those documents cannot change the count. sia/tests/test_bootstrap_check.py (Bilingual)
+# holds one test per reader.
+STATE_WORDS = {OK: ("满足", "met"), FAIL: ("不满足", "not met"),
+               UNKNOWN: ("查不了", "cannot check"), VOID: ("作废", "void")}
+NOW = re.compile(r"(?:现在|\bNow)[：:][ \t]*(?:"
+                 + "|".join(rf"(?P<s{i}>{zh}|(?i:{en})\b)" for i, (zh, en) in enumerate(STATE_WORDS.values()))
+                 + ")")
+VOID_TITLE = re.compile(r"作废|^Void(?:ed)?[ \t]*[:：]", re.I)  # Chinese anywhere in the title; English only as its prefix
+AGREEMENT_RATE = re.compile(r"一致率|agreement rate", re.I)
+NUM = r"(\d+)"
+PCT = r"\d+(?:\.\d+)?%"
+OWN_LINE = (rf"本轮独立答对：{NUM} 条（{PCT}）", rf"Correct on its own this round: {NUM} \({PCT}\)")
+WRONG_LINE = (rf"自信地答错方向：{NUM} 条", rf"Confidently wrong direction: {NUM}")
+FRESH_LINE = (rf"新加示例里是基准题原案的：{NUM} 条", rf"New examples that are original benchmark cases: {NUM}")
+ORIGINAL_LINE = (rf"原案答对（不计入）：{NUM} 条", rf"Original cases answered correctly \(not counted\): {NUM}")
 ITEM = re.compile(r"^- \*\*(B(\d+)\.(\d+)) (.*?)\*\*", re.MULTILINE)
 
 CHECKS = {}
@@ -89,11 +105,17 @@ def _b2_7(root):
         return FAIL, "docs/research/ 下没有 triage-bench-*.md"
     for report in reports:
         try:
-            if "一致率" in report.read_text(encoding="utf-8"):
+            if AGREEMENT_RATE.search(report.read_text(encoding="utf-8")):
                 return OK, "基准目录与基准报告都在，报告写明一致率"
         except (OSError, UnicodeDecodeError):
             continue
     return FAIL, "docs/research/triage-bench-*.md 里没有 一致率"
+
+
+def _one_line(text, forms):
+    """The number on every line that is, from start to end, one of forms (the Chinese and the English wording)."""
+    found = re.finditer(r"^[ \t]*(?:" + "|".join(forms) + r")[ \t]*$", text, re.M)
+    return [next(g for g in m.groups() if g is not None) for m in found]
 
 
 RUNSTATE_DATA = "sia/tests/triage_bench/questions-runstate.json"
@@ -130,7 +152,7 @@ def _b2_9(root):
         report = (Path(root) / RUNSTATE_REPORT).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return FAIL, f"{RUNSTATE_REPORT} 不存在或打不开"
-    own = re.findall(r"^[ \t]*本轮独立答对：\d+ 条（\d+(?:\.\d+)?%）[ \t]*$", report, re.M)
+    own = _one_line(report, OWN_LINE)
     if len(own) != 1:
         return FAIL, f"{RUNSTATE_REPORT} 里要有且只有一行“本轮独立答对：N 条（P%）”"
     if RUNSTATE_BASELINE not in report:
@@ -141,11 +163,6 @@ def _b2_9(root):
 RUNSTATE2_DATA = "sia/tests/triage_bench/questions-runstate-2.json"
 RUNSTATE2_REPORT = "docs/research/triage-bench-questions-runstate-2.md"
 RUNSTATE2_PREV = "docs/research/triage-bench-questions-runstate.md"
-
-
-def _one_line(text, pattern):
-    """行首起、整行匹配 pattern 的所有行（返回捕获组）。"""
-    return re.findall(r"^[ \t]*" + pattern + r"[ \t]*$", text, re.M)
 
 
 @check("B2.10")
@@ -164,29 +181,28 @@ def _b2_10(root):
     except (OSError, UnicodeDecodeError):
         return FAIL, f"{RUNSTATE2_REPORT} 不存在或打不开（新一轮盲做的报告还没交）"
     try:
-        found = _one_line((Path(root) / RUNSTATE2_PREV).read_text(encoding="utf-8"),
-                          r"本轮独立答对：(\d+) 条（\d+(?:\.\d+)?%）")
+        found = _one_line((Path(root) / RUNSTATE2_PREV).read_text(encoding="utf-8"), OWN_LINE)
     except (OSError, UnicodeDecodeError):
         return FAIL, f"{RUNSTATE2_PREV} 不存在或打不开，读不到上一轮的条数，查不了"
     if len(found) != 1:
         return FAIL, f"{RUNSTATE2_PREV} 里要有且只有一行“本轮独立答对：N 条（P%）”，读不到上一轮的条数，查不了"
     prev_n = int(found[0])
-    own = _one_line(report, r"本轮独立答对：(\d+) 条（\d+(?:\.\d+)?%）")
+    own = _one_line(report, OWN_LINE)
     if len(own) != 1:
         return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“本轮独立答对：N 条（P%）”"
     if int(own[0]) <= prev_n:
         return FAIL, f"本轮独立答对 {own[0]} 条，没有高于上一轮的 {prev_n} 条"
-    wrong = _one_line(report, r"自信地答错方向：(\d+) 条")
+    wrong = _one_line(report, WRONG_LINE)
     if len(wrong) != 1:
         return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“自信地答错方向：K 条”"
     if int(wrong[0]) != 0:
         return FAIL, f"自信地答错方向 {wrong[0]} 条，要为 0"
-    fresh = _one_line(report, r"新加示例里是基准题原案的：(\d+) 条")
+    fresh = _one_line(report, FRESH_LINE)
     if len(fresh) != 1:
         return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“新加示例里是基准题原案的：K 条”"
     if int(fresh[0]) != 0:
         return FAIL, f"新加示例里有 {fresh[0]} 条是基准题原案，要为 0"
-    if len(_one_line(report, r"原案答对（不计入）：(\d+) 条")) != 1:
+    if len(_one_line(report, ORIGINAL_LINE)) != 1:
         return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“原案答对（不计入）：M 条”"
     return OK, f"本轮独立答对 {own[0]} 条，高于上一轮的 {prev_n} 条；自信地答错方向 0 条；新加示例不是原案；原案答对已单列"
 
@@ -195,18 +211,23 @@ FIXTURE_DOC = """- **B9.1 甲。** 现在：满足
 - **B9.2 乙。** 现在：满足
 - **B9.3 丙。** 现在：不满足
 """
+FIXTURE_DOC_EN = """- **B9.1 A.** Now: met
+- **B9.2 B.** Now: met
+- **B9.3 C.** Now: not met
+"""
 FIXTURE_TOTAL = "3 个条件里满足 2 个（其中自动查出 1 个，清单记录 1 个）"
 
 
 def _b1_7(root, runner=None):
     """检查本模块自己的输出格式：用夹具清单跑一遍，看末行总数和汇总行分类。"""
     runner = runner or run_text
-    out, _ = runner(FIXTURE_DOC, "fixture", root, False, {"B9.1": lambda r: (OK, "好")})
-    lines = [line for line in out.splitlines() if line.strip()]
-    if not lines or lines[-1] != FIXTURE_TOTAL:
-        return FAIL, f"汇总输出末行不是“{FIXTURE_TOTAL}”"
-    if not any("清单记录" in line and "不满足或查不了" in line for line in lines[:-1]):
-        return FAIL, "每步汇总行没有把自动查出 / 清单记录 / 不满足或查不了分开计数"
+    for doc in (FIXTURE_DOC, FIXTURE_DOC_EN):
+        out, _ = runner(doc, "fixture", root, False, {"B9.1": lambda r: (OK, "好")})
+        lines = [line for line in out.splitlines() if line.strip()]
+        if not lines or lines[-1] != FIXTURE_TOTAL:
+            return FAIL, f"汇总输出末行不是“{FIXTURE_TOTAL}”"
+        if not any("清单记录" in line and "不满足或查不了" in line for line in lines[:-1]):
+            return FAIL, "每步汇总行没有把自动查出 / 清单记录 / 不满足或查不了分开计数"
     return OK, "汇总行分三类计数，末行给总数"
 
 
@@ -215,10 +236,7 @@ check("B1.7")(_b1_7)
 
 def parse(text):
     """未作废的条件：[(编号, 标题)]；标题里有“作废”的跳过。"""
-    return [(m.group(1), m.group(4)) for m in ITEM.finditer(text) if "作废" not in m.group(4)]
-
-
-NOW = re.compile(r"现在：(满足|不满足|查不了|作废)")
+    return [(m.group(1), m.group(4)) for m in ITEM.finditer(text) if not VOID_TITLE.search(m.group(4))]
 
 
 def recorded_now(text):
@@ -228,7 +246,7 @@ def recorded_now(text):
         m = ITEM.match(line)
         n = NOW.search(line) if m else None
         if n:
-            found[m.group(1)] = n.group(1)
+            found[m.group(1)] = list(STATE_WORDS)[int(n.lastgroup[1:])]
     return found
 
 
