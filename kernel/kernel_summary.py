@@ -15,6 +15,7 @@ from kernel import core_review, kernel_approval, kernel_line
 
 LABELS = {
     "gate": "static gate",
+    "tests_kept": "every existing test kept (none gone, newly skipped, emptied or weakened)",
     "old_tests": "existing checks on the new Kernel",
     "new_tests": "new checks",
     "canary": "a full rehearsal by the new Kernel",
@@ -49,6 +50,8 @@ def _check_line(name: str, value, counts: dict, later: tuple = (), partial: tupl
         return f"- {LABELS[name]}: {LATER}"
     if name == "guard":
         return f"- {LABELS[name]}: {'in place' if value is True else 'not in place'}"
+    if name == "tests_kept":
+        return f"- {LABELS[name]}: {'passed' if value is True else 'failed, or could not be determined: see the top'}"
     label = LABELS[name]
     n = counts.get(name)
     if isinstance(n, int) and not isinstance(n, bool):
@@ -64,7 +67,8 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
           later: tuple = (), partial: tuple = (), core: dict | None = None, scope_all: bool = False) -> str:
     """base: the file tree of the running Kernel; candidate: the candidate's file tree. The lists are read from base, never from the candidate.
 
-    evidence: each check's result (kernel_approval.REQUIRED_EVIDENCE); only True counts. The "gate" item ignores what the caller gives and is worked out again.
+    evidence: each check's result (kernel_approval.REQUIRED_EVIDENCE); only True counts. The "gate" and "tests_kept"
+    items ignore what the caller gives and are worked out again; the tests the candidate loses are named first of all.
     counts: optional counts (old_tests, new_tests). claim: the instance's own note, quoted as it is, not checked.
     core: for a core-tier candidate, its core review record (written by kernel_approval.note_core_review). Given, the gate runs as core tier,
     and the summary says "core tier" first and lists the touched core files with what each guards, the existing
@@ -75,6 +79,8 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     # scope_all: the Kernel config's kernel_line.scope is all (kernel_flow passes it in): gate as scope all, and mark at the top which kinds were touched.
     problems = kernel_line.gate(base, candidate, rules, core=core is not None and not scope_all, scope_all=scope_all)
     evidence["gate"] = not problems
+    kept = kernel_line.compare_tests(base, candidate)
+    evidence["tests_kept"] = kept.kept
     try:
         rules = rules or kernel_line.load_rules(base)
     except kernel_line.RulesError:
@@ -131,6 +137,8 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     elif not touched_frozen:
         out.append("- Not touched: any file on the core list (the sandbox, limits, the emergency stop, version swap and rollback, "
                    "credentials and the approval gate are all on it)")
+    # First of all, above the scope and core headers: what stops checking is never left for the diff to show.
+    out[2:2] = kernel_line.tests_text(kept)
 
     if in_core and core is not None:
         out += ["", "**Core review** (called by the Kernel; the reviewing side sees nothing the implementer or reviewer wrote)",

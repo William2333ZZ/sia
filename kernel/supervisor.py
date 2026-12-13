@@ -40,8 +40,8 @@ from pathlib import Path
 
 from kernel import (agents, config, dispatch, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
-from kernel import (candidate_checks, keeper, line_packages, onboard, picking, projects, resuming, runs, sandbox_run,
-                    survivors, triage)
+from kernel import (candidate_checks, keeper, kernel_gate, line_packages, onboard, picking, projects, resuming, runs,
+                    sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
@@ -480,7 +480,7 @@ class Kernel:
         attempts = self.runs.all()
         queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
                                       triage.status_line(self), resuming.status_line(self),
-                                      keeper.status_line(self)) if x)
+                                      keeper.status_line(self), kernel_gate.status_line(self)) if x)
         if not attempts:
             return runs.EXIT_OK, "\n\n".join(x for x in (
                 "No Runs yet.", queue, self._gates_text(), candidate_checks.remote_status(self)) if x).strip()

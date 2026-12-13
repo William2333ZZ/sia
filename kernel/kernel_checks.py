@@ -67,32 +67,6 @@ def _broken_by_candidate(base_rows: list[dict] | None, rows: list[dict]) -> tupl
     return [i for i in bad if i not in old_bad], [i for i in bad if i in old_bad]
 
 
-def _against_baseline(base_rows: list[dict] | None, rows: list[dict]) -> str:
-    """Compare the candidate run with the base (old tests on the old Kernel): the same items must run and the same must
-    be skipped. Empty string if so, else the reason.
-    Pass or fail is not looked at here: that is _broken_by_candidate's job."""
-    if not base_rows:
-        return "the base did not come out (the existing checks on the old Kernel left no result), so what ran and what was skipped cannot be compared"
-
-    def some(ids) -> str:
-        ids = sorted(ids)
-        return ", ".join(ids[:5]) + (f" and more, {len(ids)} in all" if len(ids) > 5 else "")
-    old, new = {r["id"] for r in base_rows}, {r["id"] for r in rows}
-    old_skip = {r["id"] for r in base_rows if r["status"] == "skip"}
-    new_skip = {r["id"] for r in rows if r["status"] == "skip"}
-    if old - new:
-        return f"these items ran on the old Kernel but not on the candidate: {some(old - new)}"
-    if new - old:
-        return (f"the candidate ran items the old Kernel does not have: {some(new - old)} "
-                "(the existing checks did not change one character, so there should be none)")
-    if new_skip - old_skip:
-        return f"these items ran on the old Kernel but were skipped on the candidate: {some(new_skip - old_skip)}"
-    if old_skip - new_skip:
-        return (f"these items were skipped on the old Kernel but ran on the candidate: {some(old_skip - new_skip)} "
-                "(not the same as the base; a person should look)")
-    return ""
-
-
 def _newly_skipped(base_rows: list[dict] | None, rows: list[dict]) -> list[str]:
     """Items skipped on the candidate that were not skipped (or did not exist) on the old Kernel."""
     old = {r["id"] for r in base_rows or [] if r["status"] == "skip"}
