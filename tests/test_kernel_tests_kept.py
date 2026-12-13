@@ -127,7 +127,7 @@ class EachWayATestStopsChecking(Real):
         line = e.text.split("\n")[e.cls.lineno - 1]
         not_a_case = e.splice(e.cls.lineno, e.cls.lineno, [line.replace("(unittest.TestCase)", "(object)", 1)])
         self.assertNotEqual(not_a_case, e.text)
-        self.assertEqual({how for _, how in self.lost({OLD_TEST: not_a_case})}, {GONE})
+        self.assertEqual(self.lost({OLD_TEST: not_a_case}), sorted((e.id(fn), GONE) for fn in e.tests))
 
     def test_an_added_skip_is_named(self):
         e = self.e

@@ -27,6 +27,7 @@ gate judges one tree and another is swapped in.
 from __future__ import annotations
 
 import ast
+import copy
 import unicodedata
 import tokenize
 import io
@@ -551,7 +552,7 @@ SKIP_NAMES = frozenset({"skip", "skipIf", "skipUnless", "skipTest", "SkipTest", 
                         "__unittest_skip__", "__unittest_skip_why__", "__unittest_expecting_failure__"})
 _UNITTEST_CALLS = ("setUpModule", "load_tests")  # module-level definitions unittest itself calls
 GONE, SKIPPED, EMPTIED = "no longer collected", "now skipped", "body emptied"
-_ROOT = "unittest"
+_ROOT = object()  # what _Tests.at returns for one of CASE_ROOTS
 
 
 @dataclass(frozen=True)
@@ -563,10 +564,8 @@ class FoundTest:
 
 
 def _named(node: ast.AST, words: dict) -> set[str]:
-    """The skip words node names: as a name, an attribute or a string."""
-    found = (n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute)
-             else n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None for n in ast.walk(node))
-    return {w for w in found if w in words}
+    """The skip words node names, as a name or an attribute."""
+    return {w for n in ast.walk(node) if (w := n.id if isinstance(n, ast.Name) else getattr(n, "attr", None)) in words}
 
 
 def _text(value) -> str:
@@ -576,6 +575,20 @@ def _text(value) -> str:
         return ast.unparse(value) if isinstance(value, ast.AST) else repr(value)
     except (ValueError, TypeError, AttributeError, RecursionError):
         return ast.dump(value)
+
+
+_REASON_AT = {"skip": 0, "skipTest": 0, "SkipTest": 0, "skipIf": 1, "skipUnless": 1}  # where a skip call takes its reason
+
+
+def _skip_text(value) -> str:
+    """Source text for a skip mark, each skip call's reason left out: rewording why a test is skipped is no new skip."""
+    value = copy.deepcopy(value)
+    for n in ast.walk(ast.Module(body=value if isinstance(value, list) else [value], type_ignores=[])):
+        at = _REASON_AT.get(getattr(n.func, "id", getattr(n.func, "attr", None))) if isinstance(n, ast.Call) else None
+        if at is not None:
+            n.args = [ast.Constant("") if i == at else x for i, x in enumerate(n.args)]
+            n.keywords = [k for k in n.keywords if k.arg not in ("reason", "msg")]
+    return _text(value)
 
 
 def _mark(path: tuple, text: str, named: set[str], words: dict) -> str:
@@ -596,11 +609,10 @@ def _skip_lines(nodes, words: dict, path: tuple = ()) -> set[str]:
                 blocks.append(value)
             elif value is not None:
                 head.append(value)
-        here = type(node).__name__ + "(" + ", ".join(map(_text, head)) + ")"
         if not blocks:
-            if named := _named(node, words):
-                out.add(_mark(path, _text(node), named, words))
+            out.add(_mark(path, _skip_text(node), _named(node, words), words))
             continue
+        here = type(node).__name__ + "(" + ", ".join(map(_skip_text, head)) + ")"
         if named := set().union(*(_named(x, words) for v in head for x in (v if isinstance(v, list) else [v])
                                   if isinstance(x, ast.AST))):
             out.add(_mark(path, here, named, words))
@@ -609,7 +621,7 @@ def _skip_lines(nodes, words: dict, path: tuple = ()) -> set[str]:
     return out
 
 
-def _bound(stmt: ast.stmt) -> list[str]:
+def _binds(stmt: ast.stmt) -> list[str]:
     """The names a statement binds or deletes where it stands."""
     if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return [stmt.name]
@@ -696,7 +708,7 @@ class _Tests:
                 if isinstance(s, ast.ClassDef):
                     defined[s.name] = bound[s.name] = s
                     continue
-                for n in _bound(s):
+                for n in _binds(s):
                     bound.pop(n, None)
                 for t in getattr(s, "targets", [getattr(s, "target", None)]):
                     if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.attr.startswith("test"):
@@ -718,9 +730,9 @@ class _Tests:
             while grew and tree is not None:
                 grew = False
                 for s in tree.body:
-                    new = set(_bound(s)) - set(words)
+                    new = set(_binds(s)) - set(words)
                     if new and not isinstance(s, (ast.Import, ast.ImportFrom, ast.ClassDef)) and _named(s, words):
-                        words.update(dict.fromkeys(new, f"{name}: {_text(s)}"))
+                        words.update(dict.fromkeys(new, f"{name}: {_skip_text(s)}"))
                         grew = True
             return words
         return self._once(("words", name), make, dict.fromkeys(SKIP_NAMES, ""))
@@ -733,7 +745,7 @@ class _Tests:
             for here in (".".join(parts[:i]) for i in range(1, len(parts) + 1)):
                 tree, words = self.module(here), {**self.words(here), "setattr": "", "delattr": ""}
                 for s in tree.body if tree else ():
-                    bound = _bound(s)
+                    bound = _binds(s)
                     out |= {f"{here}: binds load_tests" for n in bound if n == "load_tests"}
                     if isinstance(s, (ast.Import, ast.ImportFrom, ast.ClassDef)) or bound and not set(bound) & set(_UNITTEST_CALLS):
                         continue
@@ -777,14 +789,14 @@ class _Tests:
                     is_case, marks = is_case or c, marks | k
                     methods.update(m)
             here, words = f"{name}.{node.name}", self.words(name)
-            marks |= {_mark((here,), f"@{_text(d)}", w, words) for d in node.decorator_list if (w := _named(d, words))}
+            marks |= {_mark((here,), f"@{_skip_text(d)}", w, words) for d in node.decorator_list if (w := _named(d, words))}
             rest = []
             for s in node.body:
                 if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) and s.name.startswith("test"):
                     methods[s.name] = (name, node.name, s)
                     continue
                 rest.append(s)
-                methods.update({n: (name, node.name, None) for n in _bound(s) if n.startswith("test")})
+                methods.update({n: (name, node.name, None) for n in _binds(s) if n.startswith("test")})
             marks |= _skip_lines(rest, words, (here,))
             return is_case, methods, frozenset(marks)
         return self._once(("case", name, node.name, node.lineno), make, (False, {}, frozenset()))
@@ -798,7 +810,7 @@ class _Tests:
             for test, (where, cls, fn) in methods.items() if is_case else ():
                 if fn is not None and (node.name, test) not in dropped:
                     words, at = self.words(where), (f"{where}.{cls}.{test}",)
-                    own = {_mark(at, f"@{_text(d)}", w, words) for d in fn.decorator_list if (w := _named(d, words))}
+                    own = {_mark(at, f"@{_skip_text(d)}", w, words) for d in fn.decorator_list if (w := _named(d, words))}
                     own |= _skip_lines(fn.body, words, at)
                     out[f"{name}.{node.name}.{test}"] = FoundTest(_empty(fn, words), marks | own)
         for name in sorted(self.found):
