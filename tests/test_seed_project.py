@@ -259,7 +259,7 @@ class KernelOwnedPaths(SeedTestCase):
     def test_changing_a_kernel_decision_record_is_refused(self):
         adr = "docs/adr/0007-kernel-boundary-and-decision-maker.md"
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "内核可以随便改"}})
-        self.assert_rejected(r, f"改了 {adr}", "内核变更申请")
+        self.assert_rejected(r, f"changed {adr}", "内核变更申请")
 
     def test_adding_files_under_a_kernel_directory_is_refused(self):
         r = self.run_with({**GOOD_IMPL, "write_files": {"kernel/backdoor.py": ""}})
@@ -268,7 +268,7 @@ class KernelOwnedPaths(SeedTestCase):
     def test_sias_decision_record_numbered_in_the_kernels_range_is_refused_with_the_right_number(self):
         adr = "docs/adr/0015-sia-decides-something.md"
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "# SIA 自己的决定\n"}})
-        self.assert_rejected(r, f"新建了 {adr}", "从 1001 起编号", "docs/adr/1001-sia-decides-something.md")
+        self.assert_rejected(r, f"created {adr}", "numbered from 1001", "docs/adr/1001-sia-decides-something.md")
 
     def test_kernel_range_and_sia_range_never_overlap(self):
         self.assertTrue(ownership.is_kernel("docs/adr/0999-future-kernel-decision.md"))
@@ -303,7 +303,7 @@ class GitIgnore(SeedTestCase):
 
     def test_changing_gitignore_is_refused(self):
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", ".gitignore": "*\n"}})
-        self.assert_rejected(r, "改了 .gitignore")
+        self.assert_rejected(r, "changed .gitignore")
 
 
 # ====================================================================== 补充：把关方看到的就是会存进版本的
