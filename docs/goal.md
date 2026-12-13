@@ -83,7 +83,9 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 已有：`docs/agents/decision-policy.md` 已成文（规则 A 到 M，其中规则 L 是必须上交给人的类别），案例数据在 `sia/tests/decision_cases.json`，由 `sia/tests/test_decision_policy.py` 核对；分诊角色说明在 `docs/agents/triage-role.md`。
 - 已有：真实分诊基准 `sia/tests/triage_bench/` 与 `docs/research/triage-bench-summary.md`。
 - 已有（内核，2026-12-10 回填）：分诊 Agent 已换上，labels 和 questions 两类都开在只给建议档（记录两边的决定和是否一致，命令 `sia triage` 可看一致率）；每个决定作为工作项评论留下。
+- 已有（内核，2026-12-13 决定方回填）：批准 Order 的 Agent 开在自己动手档，每轮最多 2 张、每天最多 10 张；已自己批准 2 张 Order（#783、#788），两张都做成并换上；这一档下它判过 9 张，其中 7 张交给人；选活草稿的自动批准（`picking.auto_approve`）关着。这是 Kernel 一侧的事实，仓库里证实不了。
 - 没有：分诊还没有开到放手档，真实运行里分诊 Agent 还没有上交过一件。
+- 没有（内核，2026-12-13 决定方回填）：还不是只有例外才问主人，多数 Order 仍交给人。
 
 ### 3. Kernel 重做
 
@@ -97,7 +99,7 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 已有：默认 Line 的动手方、把关方两站用上了 pstack 的做法——修毛病的单“先失败后通过”（`sia/workflow.py` 的 `BUGFIX_IMPLEMENTER_RULE`）、审查时每条发现要有跑出来的输出（`PROVE_RULE`）；测试 `sia/tests/test_pstack_default_line.py`；决定记在 `docs/adr/1005-pstack-in-default-line.md`。
 - 没有：别的 Line、Line 包、Station 库没有带这些做法（ADR-1005 写明只动默认 Line 的两站；同一份测试钉着 `sia/definitions/`、`sia/stations/` 下的文件不提 pstack）。
 - 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：每个 Claude Code 实例都加载 pstack 0.15.51——Kernel 自己留一份只读的，启动时核对版本和校验和，从 seed-launch-45 起在用（B7.2）。
-- 没有（同上）：Codex 和 OpenCode 的实例不加载 pstack。批准 Order 的 Agent 和选活 Run 都加载了 pstack；选活 Run 的规矩已写进 pstack 的一条做法（`docs/agents/picking-work.md` 第 13 条：草稿里每条关于仓库现状的说法都带跑出来的命令和输出，#754），批准 Order 的 Agent 的提示还没有用 pstack 的技能或做法，所以 B7.3 仍是不满足（B7.3）；批准 Order 的 Agent 现在只记录结论，还没有自己决定过一件。
+- 没有（同上）：Codex 和 OpenCode 的实例不加载 pstack。批准 Order 的 Agent 和选活 Run 都加载了 pstack；选活 Run 的规矩已写进 pstack 的一条做法（`docs/agents/picking-work.md` 第 13 条：草稿里每条关于仓库现状的说法都带跑出来的命令和输出，#754），批准 Order 的 Agent 的提示有没有照 pstack 的做法办，决定方没有核对，所以 B7.3 仍是不满足（B7.3）；批准 Order 的 Agent 已经自己批准过 2 张 Order，两张都做成并换上，多数 Order 仍交给人（2026-12-13 决定方回填）。
 
 ### 5. 每个项目自己的 Line，一条命令接入
 
