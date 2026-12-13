@@ -64,6 +64,9 @@ class CallOutcome:
     # what stopped a call that was not the work's fault, and the program's plan reading after the call.
     stop: Quota | Login | Cap | None = None
     reading: dict | None = None
+    # What the program itself reported as the error (Claude Code's error result, a Codex or OpenCode error event),
+    # never the agent's own words: the only text a stop is read from.
+    error: str = ""
 
     def __post_init__(self) -> None:
         if self.ok and self.stop is not None:
@@ -115,7 +118,9 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
     ok = exit_code == 0 and not final.get("is_error", False)
     usage = final.get("modelUsage")
     model = ",".join(sorted(usage)) if isinstance(usage, dict) else ""
-    return CallOutcome(ok, cost, str(final.get("result") or ""), str(final.get("session_id") or session), model)
+    said = str(final.get("result") or "")  # an error result is Claude Code's own report; otherwise the agent's answer
+    return CallOutcome(ok, cost, said, str(final.get("session_id") or session), model,
+                       error=said if final.get("is_error") else "")
 
 
 @dataclass(frozen=True)
@@ -186,10 +191,11 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
         elif kind == "error":
             errors.append(str(ev.get("message") or ""))
     ok = exit_code == 0 and completed and not failed
+    error = errors[-1] if errors else ""  # Codex's own error events; the agent's message is not one
     if not sid:
-        return CallOutcome(False, None, errors[-1] if errors else "Codex 没有给出结果。", "", "", None)
-    output = answer if ok else (errors[-1] if errors else answer or "Codex 没有给出结果。")
-    return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None)
+        return CallOutcome(False, None, error or "Codex 没有给出结果。", "", "", None, error=error)
+    output = answer if ok else (error or answer or "Codex 没有给出结果。")
+    return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None, error=error)
 
 
 def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
@@ -227,9 +233,10 @@ def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
         problem = f"OpenCode 没有做完（最后一步的收尾是 {reason[:40]}，不是 stop）。"
     else:
         problem = f"OpenCode 退出码是 {exit_code}。"
+    error = errors[-1] if errors else ""  # OpenCode's own error events
     if not sid:
-        return CallOutcome(False, None, problem, tokens=tokens or None)
-    return CallOutcome(ok, Decimal("0"), answer if ok else problem, sid, tokens=tokens or None)
+        return CallOutcome(False, None, problem, tokens=tokens or None, error=error)
+    return CallOutcome(ok, Decimal("0"), answer if ok else problem, sid, tokens=tokens or None, error=error)
 
 
 def _opencode_tokens(raw) -> dict:
@@ -247,11 +254,12 @@ def _opencode_error(raw) -> str:
     return str(raw or "OpenCode 报错了，没说原因。")
 
 
-# 额度用完时两家的说法（只在调用失败时才看）。用完的程序记下来，新的尝试暂时改用另一家（#95）。
+# 额度用完时两家的说法（只在调用失败时、只在程序自己报的错里看：CallOutcome.error）。
+# 用完的程序记下来，新的尝试暂时改用另一家（#95）。
 QUOTA_EXHAUSTED = re.compile(r"usage limit|hit your limit|limit reached|out of credits|quota", re.I)
 
 
-# 登录或凭据出问题时两家的说法（只在调用失败时才看，#22）。这类失败不是这次 Run 做错了什么：
+# 登录或凭据出问题时两家的说法（同样只在调用失败时、只在程序自己报的错里看，#22）。这类失败不是这次 Run 做错了什么：
 # 内核按叫停处理（可续做、不撤批准），并停下派新活，等登录修好。
 LOGIN_FAILED = re.compile(
     r"Failed to authenticate|Not logged in|Please run /login|OAuth (?:access )?token|can't save to the Keychain"
@@ -260,12 +268,15 @@ LOGIN_FAILED = re.compile(
 
 
 def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOutcome:
-    """out with the program's plan reading and tokens, and what its own output says stopped a failed call: its plan
-    quota (the reading says so, or its words do; the reading's reset time is when to try again) or its login."""
+    """out with the program's plan reading and tokens, and what the program itself says stopped a failed call: its
+    plan quota (the reading says so, or its error report does; the reading's reset time is when to try again) or its
+    login. Only the program's error report counts (out.error): an agent that writes "quota" in its answer stops
+    nothing. The reading is bounded first (plan_usage.bounded): it may come from files the agent can write."""
+    reading = plan_usage.bounded(reading)
     stop = None
-    if not out.ok and (plan_usage.exhausted(reading) or QUOTA_EXHAUSTED.search(out.output or "")):
+    if not out.ok and (plan_usage.exhausted(reading) or QUOTA_EXHAUSTED.search(out.error)):
         stop = Quota((reading or {}).get("resets_at"))
-    elif not out.ok and LOGIN_FAILED.search(out.output or ""):
+    elif not out.ok and LOGIN_FAILED.search(out.error):
         stop = Login()
     return dataclasses.replace(out, reading=reading, tokens=tokens, stop=stop)
 

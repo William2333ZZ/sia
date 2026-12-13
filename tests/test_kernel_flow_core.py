@@ -11,9 +11,15 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
+import types
 import unittest
+from decimal import Decimal
+from pathlib import Path
+from unittest import mock
 
-from kernel import core_review, gates, kernel_approval
+from kernel import agents, calls, core_review, gates, kernel_approval, kernel_flow, sandbox_run
+from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
 from tests.test_core_review import good_answer
 from tests.test_kernel_flow import Case as FlowCase
@@ -208,6 +214,39 @@ class NotPassed(Case):
         a = self.rejected()
         self.assertIn("同一家程序的席位重做", a["reason"])
         self.assertEqual(self.reviews(), [])
+
+
+class ReviewerCallNotStarted(unittest.TestCase):
+    """The core reviewer's call does not start (kernel_flow._ask_reviewer; no flow, no process)."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name).resolve()
+        (d / "home" / "kernel").mkdir(parents=True)
+        (d / "home" / "kernel" / "config.json").write_text("{}")
+        self.k, self.ws = Kernel(d / "home"), d / "ws"
+        self.ws.mkdir()
+        self.a = {"id": "a-0001", "spent_usd": "0", "calls": []}
+        self.cfg = types.SimpleNamespace(call_timeout_seconds=60, limits=types.SimpleNamespace(per_attempt_usd=Decimal(1)))
+
+    def ask(self, refuse: str):
+        adapter = agents.FakeCodexAdapter({})
+        if refuse == "argv":
+            adapter.argv = mock.Mock(side_effect=ConfigError("技能副本在这次 Run 中途被改动了"))
+        else:
+            adapter.relay = mock.Mock(side_effect=ConfigError("模型转发起不来：密钥文件读不了"))
+        with mock.patch.object(sandbox_run, "run", side_effect=AssertionError("nothing may start")):
+            return kernel_flow._ask_reviewer(self.k, self.a, self.cfg, adapter, self.ws, lambda: 60.0)
+
+    def test_a_refused_prompt_is_a_call_with_no_answer(self):
+        self.assertEqual(self.ask("argv"), ("error", None, None))
+
+    def test_a_model_gateway_that_cannot_be_set_up_goes_up_and_is_never_scored_as_an_answer(self):
+        with self.assertRaises(ConfigError) as caught:
+            self.ask("relay")
+        self.assertNotIsInstance(caught.exception, calls.NotStarted)
+        self.assertEqual(self.a["calls"], [])
 
 
 class ReviewerStopped(Case):

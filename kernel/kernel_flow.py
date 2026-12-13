@@ -550,7 +550,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, a
     try:
         ending, result = calls.call(k, a, adapter, inst, core_review.PROMPT, budget, cfg, time_left,
                                     label=core_review.ROLE)
-    except ConfigError:
+    except calls.NotStarted:  # no answer; a model gateway that cannot be set up is the Kernel's problem and goes up
         return "error", None, None
     cost = result.session_total_usd or Decimal("0")
     calls.spend(a, cost, {"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),

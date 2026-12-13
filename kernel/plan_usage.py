@@ -41,6 +41,11 @@ CODEX_WINDOW = {300: "five_hour", 10080: "seven_day"}
 DEFAULT_PER_ATTEMPT_CALLS = 80
 # 额度用完、又不知道什么时候重置时，多久以后再试一次（试的时候还是用完的，会再停下等）。
 RETRY_SECONDS = 15 * 60
+# The latest reset a reading may name: the longest real plan window is seven days (Claude Code's seven_day windows,
+# Codex's 10080-minute one), so a real reset is at most that far ahead; the hour on top allows for clocks that
+# disagree. A reading is not trusted past it: Codex's comes from files under its CODEX_HOME, which the agent in the
+# sandbox can write, so without this bound an agent could pause Codex for good (ADR-0017, 2026-12-13 addendum).
+LONGEST_WAIT_SECONDS = 7 * 24 * 3600 + 3600
 
 
 def _family(call: dict) -> str:
@@ -158,6 +163,20 @@ def codex_tokens(usage: dict | None) -> dict | None:
             "cache_write": int(usage.get("cache_write_input_tokens") or 0),
             "output": int(usage.get("output_tokens") or 0),
             "reasoning": int(usage.get("reasoning_output_tokens") or 0)}
+
+
+def bounded(reading: dict | None, now: float | None = None) -> dict | None:
+    """reading with every reset time it names at most LONGEST_WAIT_SECONDS from now (now: the time, else the clock)."""
+    if not reading:
+        return reading
+    latest_reset = int((time.time() if now is None else now) + LONGEST_WAIT_SECONDS)
+
+    def cut(w: dict) -> dict:
+        t = w.get("resets_at")
+        return {**w, "resets_at": latest_reset} if isinstance(t, (int, float)) and t > latest_reset else w
+    windows = reading.get("windows")
+    return {**cut(reading), **({"windows": {name: cut(w) if isinstance(w, dict) else w for name, w in windows.items()}}
+                               if isinstance(windows, dict) else {})}
 
 
 def exhausted(reading: dict | None) -> bool:

@@ -696,7 +696,12 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
         return "stopped", "被叫停了", extra
     if ending in ("quota", "login"):  # its plan or its login, not the round: nothing is judged, a later round looks
         until = step.hold(k, a, name, result)
-        what = f"套餐额度用完了，约 {plan_usage.when(until).strip()}恢复" if until else "登录出了问题，修好之后再看"
+        if isinstance(result.stop, agents.Quota):
+            what = f"套餐额度用完了，约 {plan_usage.when(until).strip()}恢复"
+        elif isinstance(result.stop, agents.Login):
+            what = "登录出了问题，修好之后再看"
+        else:  # agents.Cap (step.hold refuses any other kind)
+            what = "到了模型转发的词元上限，调高这个上限之后再看"
         return "paused", f"{supply.program(name).plain} {what}（它说：{brief(result.output, 120)}）；这一轮一件都没有判", extra
     if ending not in ("ok", "error"):
         return failed(f"实例没有按时做完（{ending}），内核已结束它")

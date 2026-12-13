@@ -99,15 +99,24 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
     return ending, result, time.monotonic() - started, inst.state_dir
 
 
+class NotStarted(limits.ConfigError):
+    """The adapter would not start the call: adapter.argv refused it (a skill copy changed during the Run, ...)."""
+
+
 def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: str, budget: Decimal,
          cfg: limits.KernelConfig, time_left, resume: str | None = None, label: str = "") -> tuple[str, agents.CallOutcome]:
     """Run one agent call in the sandbox and say how it ended: (ending, outcome).
 
     ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
-    quota or login when the program stopped it for its plan quota or its login (outcome.stop), which is not the
-    work's fault. The program's plan reading after the call is saved (#38), with the one before it in outcome.quota.
-    Raises ConfigError when the call does not start: the adapter refused the prompt, or the model gateway could not."""
-    argv = adapter.argv(inst, prompt, budget, resume)
+    quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
+    (outcome.stop), which is not the work's fault. A Kernel ending always stands: a stop the program reports on a
+    call the Kernel ended is dropped. The program's plan reading after the call is saved (#38), with the one before it
+    in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError when the model gateway could
+    not be set up."""
+    try:
+        argv = adapter.argv(inst, prompt, budget, resume)
+    except limits.ConfigError as e:
+        raise NotStarted(str(e)) from e
     before = plan_usage.latest(k.kernel_dir).get(inst.program)
     gw = adapter.relay(k.kernel_dir, a["id"], k.config.raw())
     kind, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds, time_left, label,
@@ -116,10 +125,12 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     if gw is not None:  # the call went through the Kernel's model gateway: count what it counted, sub-agents included
         out = dataclasses.replace(out, tokens=dict(gw.tokens))
         ended = gw.ended_by()  # its token cap or the upstream's quota refusal (#715) ended the call: say that
-        if ended and (kind == "quota" or (kind == "finished" and not out.ok) or isinstance(out.stop, agents.Quota)):
+        if ended and (kind == "quota" or (kind == "finished" and not out.ok)):
             out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended)
-    if isinstance(out.stop, agents.Login) and kind != "finished":
-        out = dataclasses.replace(out, stop=None)  # the Kernel ended the call first
+    if out.stop is not None and kind not in ("finished", "quota"):
+        # The Kernel ended the call (stopped, out of time, past its timeout): that is how it ended. What the program
+        # said on its way out does not turn it into a pause.
+        out = dataclasses.replace(out, stop=None)
     if out.reading:
         plan_usage.save(k.kernel_dir, inst.program, out.reading)
         out = dataclasses.replace(out, quota={

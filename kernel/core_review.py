@@ -143,8 +143,9 @@ CHECKLIST = {
         "prevents": "智能体程序只按规定的方式启动；花费和用量照实记；额度用完、登录失败认得出来。",
         "asks": ("启动智能体的命令行有没有多出放宽权限的参数？", "花费和会话的读数有没有可能被少记？",
                  "outcome 给出的 stop（额度、登录、网关上限）还是只在调用没成功时才有吗？一次普通的失败会不会被认成 stop、"
-                 "躲过按失败收尾？",),
-        "tests": ("tests.test_codex", "tests.test_cost_accounting"),
+                 "躲过按失败收尾？",
+                 "stop 还只从程序自己报的错（CallOutcome.error）和额度读数里认吗？智能体自己写的话会不会让内核停下等额度？",),
+        "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls"),
     },
     "kernel/supply.py": {
         "prevents": "每种智能体程序只有一行：算哪一家（实例状态、套餐、额度都按它取）、给人看的叫法、报不报美元；"
@@ -211,8 +212,9 @@ CHECKLIST = {
     },
     "kernel/plan_usage.py": {
         "prevents": "套餐额度用到上限就停下等重置；用量照实记。",
-        "asks": ("额度读数有没有可能被读小、上限有没有可能不生效？",),
-        "tests": ("tests.test_plan_usage",),
+        "asks": ("额度读数有没有可能被读小、上限有没有可能不生效？",
+                 "读数里的重置时间还被限在 LONGEST_WAIT_SECONDS 之内吗（有的读数来自实例写得到的文件）？",),
+        "tests": ("tests.test_plan_usage", "tests.test_calls"),
     },
     "kernel/supervisor.py": {
         "prevents": "每次智能体调用都在某个 Run 的上限之下；叫停、超时、时长上限随时管用；交付记录由内核写。",
