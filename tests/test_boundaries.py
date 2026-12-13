@@ -236,6 +236,7 @@ LAYERS = {
     # 0: files, records, the checked config, and code that needs no Kernel handle
     "filelock": (0, ()), "records": (0, ("filelock", "supply")), "limits": (0, ("supply",)),
     "supply": (0, ()),  # not in the table: the agent programs and the supplier each belongs to
+    "egress": (0, ()),  # not in the table: the Linux sandbox's way out (ADR-0039); standard library only
     "boundaries": (0, (PEERS,)), "survivors": (0, (PEERS,)), "zone_copy": (0, (PEERS,)), "merge": (0, (PEERS,)),
     "ownership": (0, (PEERS,)), "versions": (0, (PEERS,)), "plan_usage": (0, (PEERS,)),
     "kernel_line": (0, (PEERS,)),  # not in the table: the Kernel Line's lists; zone_copy and versions read them
@@ -245,7 +246,8 @@ LAYERS = {
     "kernel_approval": (1, ()),  # not in the table: the person's approval of a Kernel change
     "core_review": (1, ()),  # not in the table: the core-review checklist
     # 2: processes, agents, login, gates, Orders, seats
-    "launcher": (2, ("claude_login",)), "agents": (2, ()), "claude_login": (2, ()), "login_check": (2, ()),
+    "launcher": (2, ("claude_login",)), "agents": (2, ("claude_login",)), "claude_login": (2, ()),
+    "login_check": (2, ()),
     "sandbox_run": (2, ("launcher", "agents")), "gates": (2, (PEERS,)),
     "desks": (2, (PEERS,)), "github_channel": (2, (PEERS,)), "decision": (2, (PEERS,)),
     "project_queues": (2, (PEERS,)), "order_drafts": (2, (PEERS,)),

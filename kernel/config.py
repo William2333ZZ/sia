@@ -108,12 +108,10 @@ class Config:
         launcher.use_program_env(launcher.checked_program_env(self.raw().get("program_env")))
         launcher.use_tools(launcher.checked_tools(self.raw().get("tools")))  # before unready, which asks where they are
         if launcher.SYSTEM == "linux":
-            launcher.require_bwrap()
+            launcher.require_sandbox()
             k.sandbox_read  # 写得不对在开工前就说
-            other = sorted(p for p in team.programs if not supply.program(p).linux)
-            if other:
-                raise limits.ConfigError("SIA 没有启动：在 Linux 上还不能用 "
-                                         + "、".join(supply.program(p).plain for p in other) + " 这样的程序。")
+            if why := launcher.linux_problem(team.programs, self.raw().get("linux")):  # an opt-in for experimental
+                raise limits.ConfigError(why)
         if any(not supply.program(p).fake for p in team.programs):
             launcher.verify_plugin_copies()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
         for p in sorted(team.programs):  # each program's own set-up and stored login, as its adapter reads them

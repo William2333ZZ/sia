@@ -18,7 +18,9 @@ class Program:
     plain: str         # the program, as a person reads it
     family_plain: str  # the supplier's plan, as a person reads it
     dollars: bool      # its calls report dollars; the others report only time and tokens
-    linux: bool        # it runs on Linux today (the real Claude Code and Codex are not set up there)
+    # Whether it runs on Linux: YES; EXPERIMENTAL, only where the Kernel config opts in ("linux": {"experimental":
+    # [name]}): built for Linux but not yet proven on a real Linux machine (ADR-0039); NO (Codex is not set up there).
+    linux: str
     # Its command line limits an instance to a list of tools (launcher.TOOLS_BY_ROLE): the keeper, which may only read
     # and write its own review, runs on no other program.
     limits_tools: bool
@@ -30,20 +32,25 @@ class Program:
     known: tuple[str, ...] = ()
     login: str = ""  # the `sia` command that stores SIA's own login for it, if there is one
     install: str = ""  # how a person installs it where `known` looks first
+    # Linux: the hosts its instances may reach through the Kernel's egress relay (kernel/egress.py, ADR-0039), by name,
+    # over TLS on port 443 only. The one list of them: nothing else opens a way out of the Linux sandbox. Empty: none.
+    egress: tuple[str, ...] = ()
 
 
-_CLAUDE = Program("claude-code", "claude-code", "Claude Code", "Claude", True, linux=False, limits_tools=True,
+YES, EXPERIMENTAL, NO = "yes", "experimental", "no"  # Program.linux
+_CLAUDE = Program("claude-code", "claude-code", "Claude Code", "Claude", True, linux=EXPERIMENTAL, limits_tools=True,
                   command="claude", known=("~/.local/bin/claude",), login="claude-login",  # the native installer's
-                  install="curl -fsSL https://claude.ai/install.sh | bash")
-_CODEX = Program("codex", "codex", "Codex", "Codex", False, linux=False, limits_tools=False, command="codex",
+                  install="curl -fsSL https://claude.ai/install.sh | bash",
+                  egress=("api.anthropic.com",))  # the Claude API; its sign-in hosts are used outside the sandbox
+_CODEX = Program("codex", "codex", "Codex", "Codex", False, linux=NO, limits_tools=False, command="codex",
                  known=("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",))
-_OPENCODE = Program("opencode", "opencode", "OpenCode", "OpenCode", False, linux=True, limits_tools=False,
+_OPENCODE = Program("opencode", "opencode", "OpenCode", "OpenCode", False, linux=YES, limits_tools=False,
                     settings="opencode")
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
     _CLAUDE, _CODEX, _OPENCODE,
-    replace(_CLAUDE, name="fake", plain="假 Claude", linux=True, fake=True),
-    replace(_CODEX, name="fake-codex", plain="假 Codex", linux=True, fake=True),
+    replace(_CLAUDE, name="fake", plain="假 Claude", linux=YES, fake=True, egress=()),
+    replace(_CODEX, name="fake-codex", plain="假 Codex", linux=YES, fake=True),
     replace(_OPENCODE, name="fake-opencode", plain="假 OpenCode", settings="", fake=True),
 )}
 SETTINGS = tuple(sorted({p.settings for p in PROGRAMS.values() if p.settings}))

@@ -831,6 +831,56 @@ class Shell(unittest.TestCase):
         for needle in ("<plist", "StartInterval", "<integer>60</integer>", "tick", str(self.home.path)):
             self.assertIn(needle, r.stdout)
 
+    def test_systemd_units_run_the_same_tick_every_minute_with_the_same_environment_as_launchd(self):
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HTTPS_PROXY": "http://127.0.0.1:7890",
+               "ALL_PROXY": "socks5://user:hunter2@proxy.example:1080", "ANTHROPIC_API_KEY": "sk-secret"}
+        r = subprocess.run([sys.executable, str(GUARD), "systemd", "--home", str(self.home.path)], capture_output=True,
+                           text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        files = {}
+        for line in r.stdout.splitlines():
+            if line.startswith("# Save as "):
+                name = line.rsplit("/", 1)[1]
+                files[name] = []
+            elif not line.startswith("# "):
+                files[name].append(line)
+        service = "\n".join(next(v for k, v in files.items() if k.endswith(".service")))
+        timer = "\n".join(next(v for k, v in files.items() if k.endswith(".timer")))
+        self.assertEqual(len(files), 2)
+        self.assertIn("Type=oneshot", service)
+        self.assertIn(f'"tick" "--home" "{self.home.path}"', service)
+        self.assertIn('Environment="PATH=/usr/local/bin:/usr/bin:/bin" "HTTPS_PROXY=http://127.0.0.1:7890"', service)
+        self.assertIn("KillMode=process", service)              # a dispatcher the guard restarts outlives the tick
+        for needle in ("OnActiveSec=0", "OnUnitActiveSec=60s", "WantedBy=timers.target"):
+            self.assertIn(needle, timer)
+        for secret in ("hunter2", "sk-secret"):
+            self.assertNotIn(secret, r.stdout + r.stderr)
+        self.assertIn("ALL_PROXY", r.stderr)
+        self.assertIn("enable --now", r.stdout)
+        self.assertIn("loginctl enable-linger", r.stdout)
+
+    def test_systemd_units_escape_what_systemd_would_expand(self):
+        import importlib
+        main = importlib.import_module("guard.__main__")
+        home = Path('/srv/50% "odd" $HOME\\x')
+        name, service, timer = main.systemd_units(main.Paths(home), {"NO_PROXY": "a%b"})
+        self.assertTrue(name.startswith("sia-guard-srv-50"))
+        self.assertTrue(all(c.isascii() and (c.isalnum() or c == "-") for c in name))
+        self.assertIn('"--home" "/srv/50%% \\"odd\\" $$HOME\\\\x"', service)
+        self.assertIn('Environment="NO_PROXY=a%%b"', service)
+        self.assertIn("50%% ", timer)
+
+    def test_systemd_refuses_a_home_with_a_control_character_and_launchd_is_unchanged(self):
+        home = Path(tempfile.mkdtemp(prefix="sia-guard-nl-")) / "a\nb"
+        self.addCleanup(shutil.rmtree, home.parent, ignore_errors=True)
+        r = subprocess.run([sys.executable, str(GUARD), "systemd", "--home", str(home)], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("control character", r.stderr)
+        self.assertIn("a\\nb'", r.stderr)                           # the path, written so the newline shows
+        r = subprocess.run([sys.executable, str(GUARD), "launchd", "--home", str(home)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)                 # launchd's renderer is left as it was
+        self.assertIn("<plist", r.stdout)
+
     def test_a_broken_current_file_is_reported_not_crashed_on(self):
         (self.home.kernel / "kernels" / "current.json").write_text("{坏的")
         r = self.home.guard("tick")

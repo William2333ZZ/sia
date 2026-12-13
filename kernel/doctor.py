@@ -41,7 +41,7 @@ def check(k, login: bool = True) -> tuple[int, str]:
     programs' live login check runs last, only when every other check passed; login=False leaves it out."""
     raw = k.config.raw() if k.config.real.is_file() else None
     programs = _programs(k, raw)
-    checks = [_python(), _sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
+    checks = [_python(), *_sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
                                                         "package manager's git."),
               *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *_shell_proxy(), *programs[1:],
               _disk(k.home)]
@@ -74,11 +74,15 @@ def _python() -> Check:
     return Check(True, here)
 
 
-def _sandbox() -> Check:
+def _sandbox() -> list[Check]:
     if why := launcher.sandbox_problem():
-        return Check(False, f"sandbox: {why}", "On macOS /usr/bin/sandbox-exec ships with the system; on Linux install "
-                                                "bubblewrap (/usr/bin/bwrap) and allow user namespaces.")
-    return Check(True, "sandbox: a program runs in it")
+        return [Check(False, f"sandbox: {why}", launcher.sandbox_fix())]
+    out = [Check(True, "sandbox: a program runs in it")]
+    if launcher.SYSTEM == "linux" and not launcher.userns_disabled():
+        out.append(Check(None, "sandbox: this bubblewrap cannot stop agents from making user namespaces of their own "
+                               "(--disable-userns needs bubblewrap 0.8 or newer)",
+                         "Install bubblewrap 0.8 or newer (Debian 12 and Ubuntu 24.04 have it)."))
+    return out
 
 
 def _tool(name: str, required: bool, fix: str, found: launcher.Found | None = None) -> Check:
@@ -182,7 +186,23 @@ def _programs(k, raw: dict | None) -> list[Check]:
         if installed.ok and (unready := agents.not_installed(name)):  # found, but not in a form the sandbox runs
             installed = Check(False, unready.why, unready.fix)
         out.append(installed)
-    return [Check(all(c.ok for c in out), ""), *out]
+    if launcher.SYSTEM == "linux":
+        out += _on_linux(_real_programs(k, raw), (raw or {}).get("linux"))
+    return [Check(all(c.ok is not False for c in out), ""), *out]
+
+
+def _on_linux(names: list[str], opted) -> list[Check]:
+    """Linux: a program that does not run there, or is experimental without the opt-in, fails (launcher.linux_problem);
+    one experimental there and opted in is a note that it is unproven (ADR-0039)."""
+    try:
+        why = launcher.linux_problem(names, opted)
+    except limits.ConfigError as e:
+        why = str(e)
+    if why:
+        return [Check(False, why.removeprefix("SIA did not start: "))]
+    trying = [supply.program(p).plain for p in names if supply.program(p).linux == supply.EXPERIMENTAL]
+    return [Check(None, f"{', '.join(trying)} on Linux is experimental: built for it but not yet proven on a real "
+                        "Linux machine (ADR-0039); a failure there is worth reporting")] if trying else []
 
 
 def _logins(k, raw: dict) -> list[Check]:

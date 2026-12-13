@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -31,7 +32,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import claude_login, supply
+from kernel import claude_login, egress, supply
 from kernel.limits import ConfigError
 
 SYSTEM = sys.platform
@@ -268,7 +269,10 @@ def program_file(name: str) -> Path:
 
 
 def hidden(path: str) -> bool:
-    """In a place the sandbox denies reading (READ_DENY_ROOTS)."""
+    """In a place the sandbox denies reading: under READ_DENY_ROOTS on macOS; on Linux anywhere outside the system
+    folders (LINUX_SYSTEM), as the sandbox there shows nothing else of the machine (bwrap_argv)."""
+    if SYSTEM == "linux":
+        return not any(_covers(Path(d), Path(os.path.realpath(path))) for d in LINUX_SYSTEM)
     return any(_covers(Path(root), Path(path)) for root in READ_DENY_ROOTS)
 
 
@@ -488,6 +492,63 @@ def checked_network(value=UNSAID, required: bool = True) -> Network:
     return Network(said=True, proxy=Proxy(f"http://{host}:{port}", host, port))
 
 
+# ---------------------------------------------------------------- which agent programs start on Linux (ADR-0039)
+# A program experimental on Linux (supply.EXPERIMENTAL) is built for it but not proven on a real Linux machine: it
+# starts only where the Kernel config opts in by name. Its token rests in its instance's memory, so a command it runs
+# must not be able to read that memory: kernel.yama.ptrace_scope 1 or more (Ubuntu's default; Debian's is 0).
+PTRACE_RULE = "/proc/sys/kernel/yama/ptrace_scope"
+PTRACE_FIX = ("Let no program read the memory of the program that started it, once, as an administrator: "
+              "echo 'kernel.yama.ptrace_scope = 1' | sudo tee /etc/sysctl.d/10-ptrace.conf && sudo sysctl --system")
+
+
+def _opt_in(names) -> str:
+    return '"linux": {"experimental": [' + ", ".join(json.dumps(n) for n in names) + "]}"
+
+
+def checked_linux(value) -> frozenset[str]:
+    """The Kernel config's "linux": {"experimental": [name, ...]}, the programs experimental on Linux that a person
+    opted in to; none without it. Raises ConfigError when it is wrong."""
+    if value is None:
+        return frozenset()
+    experimental = sorted(n for n, p in supply.PROGRAMS.items() if p.linux == supply.EXPERIMENTAL)
+    names = value.get("experimental") if isinstance(value, dict) and set(value) == {"experimental"} else None
+    if not isinstance(names, list) or not all(isinstance(n, str) and n in experimental for n in names):
+        raise ConfigError("SIA did not start: the Kernel config's linux must be exactly "
+                          f"{_opt_in(experimental)}, naming only programs that are experimental on Linux.")
+    return frozenset(names)
+
+
+def ptrace_problem() -> str:
+    """Linux: why a command an instance runs could read its program's memory here (kernel.yama.ptrace_scope missing
+    or 0), or "" when it cannot."""
+    try:
+        scope = int(Path(PTRACE_RULE).read_text().strip())
+    except (OSError, ValueError):
+        return "this Linux does not say that a program cannot read the memory of the program that started it " \
+               f"({PTRACE_RULE} is missing)"
+    return "" if scope >= 1 else f"on this Linux a program can read the memory of the program that started it " \
+                                  f"({PTRACE_RULE} is {scope}), and with it the login the Kernel handed over"
+
+
+def linux_problem(programs, value) -> str:
+    """Linux: why these agent programs cannot start here, in plain words, or "" when they can. value is the Kernel
+    config's "linux" (checked_linux). A program that does not run on Linux is refused; one experimental there only
+    with the opt-in and kernel.yama.ptrace_scope 1 or more."""
+    opted = checked_linux(value)
+    never = sorted(supply.program(p).plain for p in programs if supply.program(p).linux == supply.NO)
+    if never:
+        return f"SIA did not start: {', '.join(never)} does not run on Linux yet."
+    trying = sorted(p for p in programs if supply.program(p).linux == supply.EXPERIMENTAL)
+    off = [p for p in trying if p not in opted]
+    if off:
+        return (f"SIA did not start: {', '.join(supply.program(p).plain for p in off)} on Linux is experimental: "
+                "built for it but not yet proven on a real Linux machine (ADR-0039). To try it anyway, add "
+                f"{_opt_in(sorted({*opted, *off}))} to the Kernel config.")
+    if trying and (why := ptrace_problem()):
+        return f"SIA did not start: {why}. {PTRACE_FIX}"
+    return ""
+
+
 def use_network(checked: Network) -> None:
     global _network
     _network = checked
@@ -678,6 +739,10 @@ class Launch:
     files: tuple[tuple[str, str], ...] = ()  # written into the fresh home: (path under the home, text)
     keep: tuple[str, ...] = ()               # a resumed session's files under the home, kept when it is cleared
     agent: bool = False                      # an agent call (calls.call sets it): its environment carries AGENT_MARK
+    # Linux: the program reaches the hosts of its supply.Program.egress through the Kernel's egress relay (ADR-0039):
+    # its argv starts with the boot that joins EGRESS_PORT in the sandbox to EGRESS_SOCKET (agents.EGRESS_BOOT)
+    egress: bool = False
+    stdin: str | None = None                 # written to the program's standard input (a prompt too long for argv)
 
     def __post_init__(self) -> None:
         unknown = [g for g in self.grants if g not in GRANTS] + [s for s in (self.secret,) if s and s not in SECRETS]
@@ -706,12 +771,15 @@ AGENT_MARK = "SIA_AGENT"
 
 def _checked(inst: Instance, launch: Launch) -> None:
     """A launch against the program family it starts (Instance.program): the variables it adds are in LAUNCH_ENV for
-    that family, compared exactly; its secret belongs to that family (Secret.family)."""
+    that family, compared exactly; its secret belongs to that family (Secret.family); a way out only on Linux, for a
+    family with hosts to reach (supply.Program.egress)."""
     extra = [name for name, _ in launch.env if name not in LAUNCH_ENV.get(inst.program, ())]
     if extra:
         raise ValueError(f"a launch of {inst.program} may not add {extra} to the environment (launcher.LAUNCH_ENV)")
     if launch.secret and SECRETS[launch.secret].family != inst.program:
         raise ValueError(f"{launch.secret} is {SECRETS[launch.secret].family}'s secret, not {inst.program}'s")
+    if launch.egress and (SYSTEM != "linux" or not supply.program(inst.program).egress):
+        raise ValueError(f"a launch of {inst.program} has no way out of the sandbox here (supply.Program.egress, Linux)")
 
 
 def ancestors(p: Path) -> list[str]:
@@ -843,7 +911,9 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
 def fixed_settings(inst: Instance) -> list[Path]:
     """What an instance of a role with a shorter tool list (TOOLS_BY_ROLE) may not write: its home, the home's .claude
     folder and the settings files (SETTINGS_FILES). The home and the folder only as themselves (not moved away), not
-    what is in them: Claude Code writes its session there. macOS only for now: on Linux the files stay writable."""
+    what is in them: Claude Code writes its session there. macOS writes it as rules (build_profile); Linux as mounts
+    (bwrap_argv): the home and the folder are mount points, which cannot be renamed or removed, and each file is
+    mounted read-only over itself (ADR-0039)."""
     if inst.role not in TOOLS_BY_ROLE:
         return []
     return [inst.home, inst.home / ".claude", *(inst.home / rel for rel in SETTINGS_FILES)]
@@ -904,10 +974,38 @@ def python_roots() -> list[Path]:
     return out
 
 
-def bwrap_base(system: tuple[str, ...] = LINUX_SYSTEM, etc: tuple[str, ...] = LINUX_ETC) -> list[str]:
-    """Linux 沙箱共用的那一半：什么都不共享（含网络、进程号），只读的系统目录，空的 /tmp。"""
-    args = ["--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
-            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+# bubblewrap 0.8 added --disable-userns: nothing in the sandbox can then make a user namespace of its own, which would
+# put more of the kernel within an agent's reach. It needs --unshare-user said outright (--unshare-all only tries it).
+DISABLE_USERNS_SINCE = (0, 8)
+_bwrap_versions: dict[str, tuple[int, int] | None] = {}
+
+
+def bwrap_version() -> tuple[int, int] | None:
+    """BWRAP's version as (major, minor), from `bwrap --version`; None when it does not say. Asked once per path."""
+    if BWRAP not in _bwrap_versions:
+        try:
+            said = subprocess.run([BWRAP, "--version"], capture_output=True, text=True, timeout=10,
+                                  stdin=subprocess.DEVNULL).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None  # not installed yet: asked again next time
+        m = re.search(r"bubblewrap (\d+)\.(\d+)", said)
+        _bwrap_versions[BWRAP] = (int(m[1]), int(m[2])) if m else None
+    return _bwrap_versions[BWRAP]
+
+
+def userns_disabled() -> bool:
+    """The sandbox stops agents from making user namespaces (bubblewrap 0.8 or newer)."""
+    found = bwrap_version()
+    return bool(found) and found >= DISABLE_USERNS_SINCE
+
+
+def bwrap_base(tmp: Path, system: tuple[str, ...] = LINUX_SYSTEM, etc: tuple[str, ...] = LINUX_ETC) -> list[str]:
+    """The half every Linux sandbox shares: nothing shared with the machine (network and process ids included), no
+    user namespaces of its own where bubblewrap can stop them, read-only system folders, and the folder tmp as /tmp
+    (an instance's own, on disk: a tmpfs would let one agent fill the machine's memory)."""
+    args = ["--unshare-all", *(("--unshare-user", "--disable-userns") if userns_disabled() else ()),
+            "--die-with-parent", "--new-session", "--cap-drop", "ALL",
+            "--proc", "/proc", "--dev", "/dev", "--bind", str(tmp), "/tmp"]
     for d in system:
         if os.path.islink(d):
             args += ["--symlink", os.readlink(d), d]
@@ -917,6 +1015,30 @@ def bwrap_base(system: tuple[str, ...] = LINUX_SYSTEM, etc: tuple[str, ...] = LI
         if os.path.exists(f"/etc/{name}"):
             args += ["--ro-bind", f"/etc/{name}", f"/etc/{name}"]
     return args
+
+
+# Every command in a Linux sandbox starts behind this boot: no core dump, ever (ADR-0039). A program's memory holds
+# the login the Kernel handed it, and a command it runs is the same user: it could raise the soft core limit, signal
+# the program, and find the core file in the folders it may read. The hard limit 0 can only be raised again with a
+# privilege the sandbox drops. The program itself cannot be made non-dumpable from outside: prctl(PR_SET_DUMPABLE)
+# is reset when a program starts, so the hard core limit and Yama's ptrace rule (ptrace_problem) are the defence.
+# Python ignores SIGPIPE and SIGXFSZ; the command gets them back at their defaults, as bwrap would give them.
+NO_CORE_BOOT = (
+    "import os, resource, signal, sys\n"
+    "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n"
+    "for s in (signal.SIGPIPE, signal.SIGXFSZ):\n"
+    "    signal.signal(s, signal.SIG_DFL)\n"
+    "try:\n"
+    "    os.execvp(sys.argv[1], sys.argv[1:])\n"
+    "except OSError as e:\n"
+    "    sys.stderr.write(f'execvp {sys.argv[1]}: {e.strerror}\\n')\n"
+    "    sys.exit(1)\n"
+)
+
+
+def no_core(argv: list[str]) -> list[str]:
+    """argv behind NO_CORE_BOOT, run by the Kernel's own Python (visible in every sandbox: python_roots)."""
+    return [sys.executable, "-I", "-S", "-c", NO_CORE_BOOT, *argv]
 
 
 def require_bwrap() -> None:
@@ -930,21 +1052,32 @@ def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()
     A launch's grants are macOS rules: on Linux nothing more is mounted for any program."""
     _check_layout(inst, protected, launch)
     require_bwrap()
-    args = bwrap_base()
-    for p in (*python_roots(), *(plugin.copy for plugin in PLUGINS.values()), *inst.read):
+    args = bwrap_base(inst.tmp)
+    # An agent program installed outside the system folders (program_files: Claude Code's native build in the home
+    # folder), that one file read-only, as macOS's PROGRAM_FILES rule reads it; only for a command that runs it
+    started = [p for p in program_files() if p in argv]
+    for p in (*python_roots(), *(plugin.copy for plugin in PLUGINS.values()), *inst.read, *started):
         args += ["--ro-bind", str(p), str(p)]
     args += ["--ro-bind", str(inst.attempt_dir), str(inst.attempt_dir),
              "--bind", str(inst.state_dir), str(inst.state_dir)]
+    if fixed := fixed_settings(inst):
+        home, folder, *files = fixed
+        args += ["--bind", str(home), str(home), "--bind", str(folder), str(folder)]
+        for f in files:
+            args += ["--ro-bind", str(f), str(f)]
     if not _covers(inst.state_dir, inst.write_zone):
         if inst.write_zone.is_symlink():
             raise ValueError(f"写入区是一个符号链接：{inst.write_zone}")
         args += ["--bind", str(inst.write_zone), str(inst.write_zone)]
-    return [BWRAP, *args, "--chdir", str(cwd or inst.write_zone), "--", *argv]
+    return [BWRAP, *args, "--chdir", str(cwd or inst.write_zone), "--", *no_core(argv)]
 
 
 def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
-    """Linux 的环境：没有代理（沙箱里没有网络），没有 gh 的登录。"""
+    """Linux 的环境：没有代理（沙箱里没有网络），没有 gh 的登录。A launch with a way out (Launch.egress) gets the
+    boot's port in its own sandbox as its proxy, and what macOS gives every instance of that program: its own temp
+    folder, no self-update, no traffic it does not need (which the relay would refuse anyway)."""
     tools = [str(d) for p in inst.read for d in ((p,) if p.name == "bin" else (p / "bin",)) if d.is_dir()]
+    way_out = f"http://127.0.0.1:{EGRESS_PORT}"
     return _added({
         "HOME": str(inst.home),
         "TMPDIR": str(inst.tmp) + "/",
@@ -954,14 +1087,19 @@ def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
         "SHELL": "/bin/bash",
         "LANG": "C.UTF-8",
         "GIT_TERMINAL_PROMPT": "0",
+        **({"HTTPS_PROXY": way_out, "HTTP_PROXY": way_out, "NO_PROXY": "localhost,127.0.0.1,::1",
+            "CLAUDE_CODE_TMPDIR": str(inst.tmp), "DISABLE_AUTOUPDATER": "1",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"} if launch.egress else {}),
     }, inst, launch)
 
 
 def _added(base: dict[str, str], inst: Instance, launch: Launch) -> dict[str, str]:
     """The base environment, then what the launch adds (only the names LAUNCH_ENV allows its program, none of which
-    is a base variable), then the Kernel config's program_env for this program; AGENT_MARK for an agent call."""
+    is a base variable), then the Kernel config's program_env for this program (macOS only: it names proxy ports the
+    macOS sandbox opens, and the Linux sandbox's one way out is the egress relay); AGENT_MARK for an agent call."""
     _checked(inst, launch)
-    return {**base, **dict(launch.env), **program_env(inst.program), **({AGENT_MARK: "1"} if launch.agent else {})}
+    own = program_env(inst.program) if SYSTEM != "linux" else {}
+    return {**base, **dict(launch.env), **own, **({AGENT_MARK: "1"} if launch.agent else {})}
 
 
 def build_env(inst: Instance, launch: Launch = PLAIN) -> dict[str, str]:
@@ -1176,6 +1314,8 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         if inst.keychain:
             _put(root, f"{home}/Library/Keychains", link=HOME / "Library/Keychains")
         _put(root, f"{home}/.claude/settings.json", "{}\n")
+        if SYSTEM == "linux" and inst.role in TOOLS_BY_ROLE:  # bwrap_argv mounts both read-only: each must be there
+            _put(root, f"{home}/.claude/settings.local.json", "{}\n")
         _put(root, f"{home}/.gitconfig", "" if SYSTEM == "linux" else gitconfig())
         gh = gh_path() if SYSTEM != "linux" else None
         if gh and os.path.dirname(gh) not in BASE_PATH.split(":"):  # gh off the instance's PATH: just that one file
@@ -1343,14 +1483,48 @@ def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[
     return {secret.pipe: str(r)}, (r,)
 
 
+# ---------------------------------------------------------------- the way out of the Linux sandbox (ADR-0039)
+# Inside the sandbox a launch with a way out (Launch.egress) runs behind agents.EGRESS_BOOT, which listens on
+# EGRESS_PORT there and joins each connection to EGRESS_SOCKET in the instance's state folder. serving_egress serves
+# that socket from outside for the length of the start (kernel/egress.py): CONNECT to the program's hosts on 443 only.
+EGRESS_SOCKET = "egress.sock"
+EGRESS_PORT = 8766
+
+
+@contextlib.contextmanager
+def serving_egress(inst: Instance, launch: Launch):
+    """The egress relay of one start, for a launch with a way out (and nothing for any other): the hosts of the
+    instance's program family alone (supply.Program.egress), through the proxy the Kernel config names (or directly
+    without one). Yields the relay (None without one); it is stopped, and its socket removed, when the start ends."""
+    if not launch.egress:
+        yield None
+        return
+    _checked(inst, launch)
+    proxy = _network.proxy
+    relay = egress.Relay(supply.program(inst.program).egress, (proxy.host, proxy.port) if proxy else None)
+    try:
+        relay.start(str(inst.state_dir / EGRESS_SOCKET))
+    except OSError as e:
+        raise ConfigError(f"SIA did not start the call: its way out of the sandbox did not open ({e}). Put the SIA "
+                          "home in a shorter path if it says the path is too long.") from None
+    try:
+        yield relay
+    finally:
+        relay.stop()
+
+
 def sandbox_problem() -> str:
-    """Why instances cannot be sandboxed on this machine, for `sia doctor`: "" when a program that does nothing runs
-    in the sandbox program (sandbox-exec on macOS, bwrap with its namespaces on Linux)."""
+    """Why instances cannot be sandboxed on this machine, for `sia doctor` and, on Linux, before every Run
+    (require_sandbox): "" when a program that does nothing runs in the sandbox program (sandbox-exec on macOS; on
+    Linux bwrap, with the same namespaces and flags an instance gets)."""
+    tmp = None
     try:
         require_supported_system()
         if SYSTEM == "linux":
-            require_bwrap()
-            argv = [BWRAP, *bwrap_base(), "--", "/bin/true"]
+            if not os.access(BWRAP, os.X_OK):
+                return f"there is no sandbox program at {BWRAP} (bubblewrap)"
+            tmp = Path(tempfile.mkdtemp(prefix="sia-probe-"))
+            argv = [BWRAP, *bwrap_base(tmp), "--", "true"]  # found on the Kernel's PATH, inside the system folders
         else:
             argv = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"]
         p = subprocess.run(argv, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
@@ -1358,7 +1532,53 @@ def sandbox_problem() -> str:
         return str(e)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"the sandbox program does not run ({type(e).__name__}: {e})"
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
     return "" if p.returncode == 0 else f"the sandbox program failed: {' '.join(p.stderr.split())[-200:]}"
+
+
+# Ubuntu 24.04 lets no unprivileged program make a user namespace unless an AppArmor profile allows it; bubblewrap
+# then fails ("setting up uid map: Permission denied"). The fix allows it for /usr/bin/bwrap alone, which is narrower
+# than turning the rule off for every program (sysctl). SIA prints it and never runs it: it is a system setting.
+APPARMOR_RULE = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+APPARMOR_FIX = (
+    "Ubuntu's AppArmor rule on user namespaces stops bubblewrap here. Let /usr/bin/bwrap alone make them, once, as "
+    "an administrator (SIA does not do this for you):\n"
+    "sudo sh -c 'printf \"%s\\n\" \"abi <abi/4.0>,\" \"include <tunables/global>\" "
+    "\"profile bwrap /usr/bin/bwrap flags=(unconfined) {\" \"  userns,\" \"  include if exists <local/bwrap>\" \"}\" "
+    "> /etc/apparmor.d/bwrap && systemctl reload apparmor'")
+
+
+def sandbox_fix() -> str:
+    """How to make the sandbox program start on this machine, in plain words: for `sia doctor` and the refusal
+    before a Run."""
+    if SYSTEM != "linux":
+        return "On macOS /usr/bin/sandbox-exec ships with the system."
+    if not os.access(BWRAP, os.X_OK):
+        return "Install bubblewrap (Debian and Ubuntu: sudo apt-get install bubblewrap). SIA runs agents only inside it."
+    try:
+        restricted = Path(APPARMOR_RULE).read_text().strip() == "1"
+    except OSError:
+        restricted = False
+    if restricted:
+        return APPARMOR_FIX
+    return ("bubblewrap needs unprivileged user namespaces. Inside a container (Docker, Podman, most CI) it cannot "
+            "make them and SIA runs no agent outside it: run SIA on the machine itself or in a virtual machine. "
+            "Elsewhere, check that user namespaces are on (sysctl user.max_user_namespaces is above 0).")
+
+
+_sandbox_started: set[str] = set()
+
+
+def require_sandbox() -> None:
+    """Linux, before a Run: refuse, with the fix, when bwrap cannot start a sandbox here (not installed, or stopped by
+    the system: Ubuntu's AppArmor rule, a container). Once it has started, this process does not ask again."""
+    if BWRAP in _sandbox_started:
+        return
+    if why := sandbox_problem():
+        raise ConfigError(f"SIA did not start: agents run only in the sandbox, and {why}.\n{sandbox_fix()}")
+    _sandbox_started.add(BWRAP)
 
 
 def python_problem() -> str:
@@ -1391,14 +1611,16 @@ def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] 
 
 def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (),
                   cwd: Path | None = None, timeout: float = 60, launch: Launch = PLAIN) -> subprocess.CompletedProcess:
-    """在实例的沙箱和环境里运行任意命令（供篡改测试直接使用）；launch 是要照着放行的那种程序的一次启动。"""
+    """在实例的沙箱和环境里运行任意命令（供篡改测试直接使用）；launch 是要照着放行的那种程序的一次启动。
+    Its stdin, if it has one, goes to the command; a launch with a way out has its egress relay served meanwhile."""
     if not inst.home.exists():
         prepare_state(inst, protected, launch)
-    return subprocess.run(
-        sandboxed_argv(inst, argv, protected, cwd, launch), env=build_env(inst, launch),
-        cwd=str(cwd or inst.write_zone), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-        timeout=timeout,
-    )
+    given = {"stdin": subprocess.DEVNULL} if launch.stdin is None else {"input": launch.stdin}
+    with serving_egress(inst, launch):
+        return subprocess.run(
+            sandboxed_argv(inst, argv, protected, cwd, launch), env=build_env(inst, launch),
+            cwd=str(cwd or inst.write_zone), capture_output=True, text=True, timeout=timeout, **given,
+        )
 
 
 # ---------------------------------------------------------------- 远程检查连出去的那一下（ADR-0030 第 5 节）

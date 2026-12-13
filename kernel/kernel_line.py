@@ -84,6 +84,7 @@ FROZEN = (
     "kernel/zone_copy.py",  # 把实现区复制到内核手里
     "kernel/agents.py",
     "kernel/supply.py",  # the agent programs and the supplier each belongs to
+    "kernel/egress.py",  # the Linux sandbox's way out: a program's own hosts on 443, nothing else (ADR-0039)
     "kernel/own_commands.py",
     "kernel/workflow_host.py",
     "kernel/review_copy.py",  # the workspace baseline and the review copy: what the reviewer reads is what is stored
@@ -173,6 +174,7 @@ CORE_GATE = (
     "kernel/survivors.py", "kernel/zone_copy.py",  # 2026-12-10 随 #602 进来：kernel_flow / workflow_host 导入它们
     "kernel/workflow_host.py",
     "kernel/supply.py",  # the agent programs: agents, records and plan_usage import it
+    "kernel/egress.py",  # the Linux sandbox's way out: launcher imports it
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
     "kernel/dispatch.py",  # the serial serve loop and the decisions both serve loops share
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
