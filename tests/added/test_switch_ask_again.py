@@ -16,12 +16,28 @@ from kernel import kernels, parallel
 from tests.added.test_switch_before_config import NEW, Case, Switched
 
 
+class Ended:
+    """A check process that ended with the given exit code. None: it does not end by itself (#878)."""
+
+    def __init__(self, code) -> None:
+        self.returncode = code
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def kill(self) -> None:
+        self.returncode = -9
+
+
 class Hiccups:
-    """subprocess.run in parallel: the first few times it fails in the given way, then it runs as usual."""
+    """subprocess.Popen in parallel: the first few times it fails in the given way, then it runs as usual."""
 
     def __init__(self, *failures) -> None:
         self.failures = list(failures)
-        self.real = subprocess.run
+        self.real = subprocess.Popen
         self.calls = 0
 
     def __call__(self, argv, **kw):
@@ -29,9 +45,11 @@ class Hiccups:
         if not self.failures:
             return self.real(argv, **kw)
         failure = self.failures.pop(0)
+        if isinstance(failure, subprocess.TimeoutExpired):
+            return Ended(None)
         if isinstance(failure, BaseException):
             raise failure
-        return subprocess.CompletedProcess(argv, failure)
+        return Ended(failure)
 
 
 TIMED_OUT = subprocess.TimeoutExpired("python3", 60)
@@ -42,7 +60,8 @@ KILLED = -9
 class AskAgain(Case):
     def hiccup(self, *failures) -> Hiccups:
         run = Hiccups(*failures)
-        mock.patch.object(parallel.subprocess, "run", run).start()
+        mock.patch.object(parallel.subprocess, "Popen", run).start()
+        mock.patch.object(kernels, "WOULD_START_SECONDS", 0).start()  # one that does not end is out of time at once
         return run
 
     def new_only(self) -> None:
