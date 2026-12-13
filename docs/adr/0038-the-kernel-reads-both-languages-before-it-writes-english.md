@@ -124,7 +124,7 @@ These are binding for the prompt cut and the later slices. Parsers accept both f
 | B4 | `Guarded:` | both | agents | prompt cut |
 | B5 | `Checked:` | both | agents | prompt cut |
 | B6 | item count per file | unchanged | - | prompt cut keeps the asks |
-| B7 | answer length cap | 30,000 characters (was 12,000) | - | PR summary cap stays 60,000: GitHub's |
+| B7 | answer length cap | 12,000 characters, unchanged | - | the prompt cut that asks for English answers revisits it |
 | B8 | triage answer | both | agents | SIA's own part teaches English |
 | B9 | policy rule heading | already both | - | - |
 | B10 | keeper evidence length | 6 characters as before; without Chinese also 4 words | - | - |

@@ -22,7 +22,7 @@ from kernel import kernel_line
 
 MARK = "【核心复审】"          # 提示词的开头；假智能体按它认出这是复审
 ROLE = "core-review"          # 记在调用记录里的角色名
-MAX_ANSWER_CHARS = 30_000     # 答复原样放进给批准人的摘要：超了算格式不对。English runs 2-3 times the characters
+MAX_ANSWER_CHARS = 12_000     # 答复原样放进给批准人的摘要：超了算格式不对
 PASS, FAIL = "通过", "不通过"
 HOLDS, BROKEN, UNSURE = "防得住", "防不住", "说不准"
 # The answer's words in English (ADR-0038), read as the Chinese ones above; English ignores case.
