@@ -181,7 +181,7 @@ class AnswersReachBothSides(Case):
         self.serve()
         reviewer = [c for c in self.home.calls() if c["role"] == "reviewer"]
         self.assertTrue(reviewer)
-        self.assertIn("决定方在这次 Run 里的答复", reviewer[0]["prompt"])
+        self.assertIn("[Kernel: the decision-maker's answers in this Run", reviewer[0]["prompt"])
         self.assertIn("Yes, X must equal 1.", reviewer[0]["prompt"])
         self.assertEqual(self.home.attempts()[0]["answers"][0]["answer"], "Yes, X must equal 1.")
 

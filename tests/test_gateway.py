@@ -176,7 +176,7 @@ class TheKey(Case):
         self.assertEqual(config["provider"]["gw"]["options"], {"baseURL": "http://127.0.0.1:8765", "apiKey": "not-a-key"})
         rest = argv[at + 1 + len(env):]
         self.assertEqual(rest[:-1], ["/opt/oc/opencode", "run", "--format", "json", "--model", "gw/m"])
-        self.assertIn("请使用技能 tdd", rest[-1])
+        self.assertIn("Use skill tdd", rest[-1])
         sid = "ses_abcdefgh12345678"
         self.assertEqual(list(agents.OpenCodeAdapter(s).launch(inst, "好", 1, sid).argv[-3:]), ["--session", sid, "好"])
         everything = " ".join(argv) + json.dumps(launcher.build_env(inst))
