@@ -1,11 +1,10 @@
-"""Test fixture: stands in for sia/order.py in the running version (the real one is written by SIA itself and is not in the
-Kernel repo).
+"""Test fixture: stands in for sia/order.py in the running version (the real one is written by SIA itself and is
+not in the Kernel repo).
 
-It follows only its command line contract: `python3 -m sia.order draft.json` exits 0 when it can be dispatched, 3 when it cannot
-(listing each reason),
-and 2 when it cannot be read. When the draft's own words hold CRASH it pretends "the command did not start" (exit 1). It takes
-only a small part of the real criteria,
-enough for the Kernel's tests to tell four cases apart: "good / not good / cannot be read / did not start".
+It follows only its command line contract: `python3 -m sia.order draft.json` exits 0 when it can be dispatched, 3 when
+it cannot (listing each reason), and 2 when it cannot be read. When the draft's own words hold CRASH it pretends "the
+command did not start" (exit 1). It takes only a small part of the real criteria, enough for the Kernel's tests to
+tell four cases apart: "good / not good / cannot be read / did not start".
 """
 
 import json
@@ -36,7 +35,7 @@ def main(argv):
     if not reasons:
         print("Can be dispatched.")
         return 0
-        print("Cannot be dispatched yet:")
+    print("Cannot be dispatched yet:")
     for code, text in reasons:
         print(f"- [{code}] {text}")
     return 3
