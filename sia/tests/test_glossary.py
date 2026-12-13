@@ -38,7 +38,7 @@ class ProductVocabulary(unittest.TestCase):
         seat = parse_definitions(section)["席位（seat）"]
         for needle in ("slots", "其余 7 个归 SIA", "Codex"):
             self.assertIn(needle, seat)
-        self.assertIn("0027-agencies-and-seats.md", text)
+        self.assertIn("ADR-0027", text)
 
     def test_capacity_means_plan_quota_not_run_limit(self):
         root = Path(__file__).resolve().parents[2]

@@ -118,7 +118,7 @@ class OwnerGoal(unittest.TestCase):
         self.assertTrue(heads[6].startswith("### SIA 自己选下一件事"))
         self.assertTrue(heads[7].startswith("### SIA 自己改内核"))
         kernel = appendix.split(heads[7], 1)[1]
-        for k in ("docs/adr/0004", "0006", "0007", "0019", "内核代码不在这份仓库里", "更严的检查", "自动退回"):
+        for k in ("0004", "0006", "0007", "0019", "内核代码不在这份仓库里", "更严的检查", "自动退回"):
             self.assertIn(k, kernel)
 
     def test_docs_no_longer_say_four_items(self):

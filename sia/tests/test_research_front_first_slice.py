@@ -21,7 +21,7 @@ class FrontFirstSliceResearch(unittest.TestCase):
 
     def test_cited_files_and_lines_exist(self):
         refs = REF.findall(self.text)
-        self.assertGreaterEqual(len(refs), 5)
+        self.assertGreaterEqual(len(refs), 4)
         for path, start, end in refs:
             target = ROOT / path
             self.assertTrue(target.is_file(), f"{path} 不存在")

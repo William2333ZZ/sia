@@ -1,4 +1,4 @@
-"""SIA 自己的命令的入口（约定见 docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md）。
+"""SIA 自己的命令的入口（约定见 ADR-0015）。
 
 用户敲 `sia <内核不认识的词> ...` 时，内核在沙箱里运行这个模块，从标准输入给一段 JSON：
 {"protocol": 1, "argv": ["<命令名>", "<参数>", ...], "data": {"versions": [...]}}。

@@ -11,7 +11,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
-In this repo, `docs/adr/0001`–`0015` (and `docs/research/lauren-tan-engineering-philosophy.md`) belong to the protected kernel: read them, but don't edit them; a candidate version that changes them is rejected (ADR-0014). Numbering: ADRs 0001–1000 are reserved for the kernel. **Number your own ADRs from 1001 upwards** (the first is `docs/adr/1001-<slug>.md`, then 1002, ...); a candidate version that adds a new ADR numbered 1000 or below is rejected. To change one of those decisions, write a new ADR (numbered from 1001) explaining why; anything that needs a kernel change goes through a kernel change request.
+In this repo, the Kernel's decision records under `docs/adr/` (ADR-0001 to ADR-1000, and `docs/research/lauren-tan-engineering-philosophy.md`) belong to the protected kernel: read them, but don't edit them; a candidate version that changes them is rejected (ADR-0014). Numbering: ADRs 0001–1000 are reserved for the kernel. **Number your own ADRs from 1001 upwards** (the first is `docs/adr/1001-<slug>.md`, then 1002, ...); a candidate version that adds a new ADR numbered 1000 or below is rejected. To change one of those decisions, write a new ADR (numbered from 1001) explaining why; anything that needs a kernel change goes through a kernel change request.
 
 ## File structure
 
@@ -21,8 +21,8 @@ Single-context repo (most repos):
 /
 ├── GLOSSARY.md
 ├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
+│   ├── 1001-event-sourced-orders.md
+│   └── 1002-postgres-for-write-model.md
 └── src/
 ```
 

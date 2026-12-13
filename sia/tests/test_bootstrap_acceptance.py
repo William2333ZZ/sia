@@ -432,7 +432,7 @@ class BootstrapAcceptance(unittest.TestCase):
         goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
         sec = goal.split("\n### SIA 自己改内核", 1)[1].split("\n### ", 1)[0]
         for part in ("已有（内核，2026-12-13，第 529 次 Run 的记录）", "#792", "由 Run 实现", "批准后换上", "kl-a-0529-65b52c69",
-                     "仓库里证实不了", "docs/adr/0004", "0006", "0007", "0019", "内核代码不在这份仓库里", "更严的检查", "自动退回"):
+                     "仓库里证实不了", "0004", "0006", "0007", "0019", "内核代码不在这份仓库里", "更严的检查", "自动退回"):
             self.assertIn(part, sec)
         self.assertNotIn("都查不到", sec)
         missing = next(ln for ln in sec.splitlines() if ln.startswith("- 没有"))
