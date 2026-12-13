@@ -471,8 +471,8 @@ def _dropped_text(n: int) -> str:
 
 
 def _kernel_rejection(x: dict) -> str:
-    """Why this Run's Kernel candidate was refused, from its own record (kernel/kernel_flow.py records it on refusal, already cleaned and capped);
-    没被拒、早于这一项的 Run 返回空串。"""
+    """Why this Run's Kernel candidate was refused, from its own record (kernel/kernel_flow.py records it on refusal,
+    already cleaned and capped); "" for a Run not refused, or older than this item."""
     line = x.get("kernel_line")
     why = line.get("rejected") if isinstance(line, dict) else None
     return why if isinstance(why, str) and why.strip() else ""

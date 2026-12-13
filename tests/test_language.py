@@ -124,7 +124,7 @@ CHINESE_LINES = {
     "kernel/own_commands.py": 51,
     "kernel/ownership.py": 41,
     "kernel/parallel.py": 136,
-    "kernel/picking.py": 134,
+    "kernel/picking.py": 133,
     "kernel/plan_usage.py": 62,
     "kernel/project_flow.py": 110,
     "kernel/project_tree.py": 73,

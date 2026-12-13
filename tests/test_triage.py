@@ -99,7 +99,7 @@ class Shadow(Case):
         self.assertTrue(self.items()["2"]["approved"] or self.home.gh.get_issue(2)["state"] == "closed")
         # What the decision maker answered in the inbox is also written as a comment by the Kernel.
         comments = "\n".join(self.home.gh.get_issue(2)["comments"])
-        self.assertIn("The decision maker's decision on \"把 #2 标成 ready-for-agent\": approved", comments)
+        self.assertIn("The decision maker's decision on \"label #2 ready-for-agent\": approved", comments)
         self.assertIn("Note: agreed, small and clear", comments)
         stats = self.home.sia("triage").stdout
         self.assertIn("1 agree with you (agreement 100%), 0 do not", stats)
@@ -135,7 +135,7 @@ class On(Case):
         started = next(i for i, e in enumerate(ev) if e["event"] == "attempt_started" and e.get("item") == 2)
         self.assertLess(installed, started)
         comments = "\n".join(self.home.gh.get_issue(2)["comments"])
-        self.assertIn("Triage agent's decision (for the decision maker) on \"把 #2 标成 ready-for-agent\": 批准", comments)
+        self.assertIn("Triage agent's decision (for the decision maker) on \"label #2 ready-for-agent\": 批准", comments)
         self.assertIn("Rules: 规则 A", comments)
         self.assertIn("[triage 1] 批准", self.inbox())
 
@@ -212,7 +212,7 @@ class MergeAndMissing(Case):
         self.approve(1)
         target = self.home.gh.create_issue("the target Order", "the original body")  # #2; the reviewer's follow-up is #3
         self.serve()
-        self.assertIn("并入 #3", self.home.gh.get_issue(target)["body"])
+        self.assertIn("Merged from #3", self.home.gh.get_issue(target)["body"])
         self.assertIn("the original body", self.home.gh.get_issue(target)["body"])
         self.assertEqual(self.home.gh.get_issue(3)["state"], "closed")
 
