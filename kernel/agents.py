@@ -917,7 +917,7 @@ class OpenCodeAdapter:
         cap, why = token_gate(self.settings, k.kernel_dir, run)
         if cap == "per_day":
             return Unready(why, until=tomorrow())
-        return Unready(why, fix="Raise this limit in the Kernel config first") if cap else None
+        return Unready(why, fix="raise this limit in the Kernel config first") if cap else None
 
 
 
@@ -1356,7 +1356,7 @@ class Gateway:
                     and now - self.streak_at >= REFUSAL_SPAN_SECONDS:
                 self.refused_until = refusal_until(headers, body, time.time())
                 if not self.hit:  # the gateway's own token cap came first: it stays the reason
-                    self.hit_text = f"The model gateway answered HTTP 429 {self.streak} times in a row: the quota is used up"
+                    self.hit_text = f"The model gateway answered HTTP 429 {self.streak} times in a row: the plan usage is used up"
 
     def _over(self) -> bool:
         with self._lock:
