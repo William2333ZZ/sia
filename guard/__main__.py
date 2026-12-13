@@ -11,6 +11,8 @@
                                                      PATH 和代理变量：launchd 起的进程环境是空的，看护退回后重启的
                                                      派活进程继承这一份（找不到 git、gh、连不上 GitHub 就是缺它）。
                                                      所以要在平时启动 `sia serve` 的那个终端里运行它
+    python3 <this folder> systemd --home <SIA home>   Linux: print the same job as a systemd user service and timer
+                                                     (prints only, installs nothing; run it where you start `sia serve`)
 
 装了看护程序之后，紧急停止只有 `stop` 这一种办法。试用期里自己动手 `kill -9` 派活进程，看护会当成新 Kernel
 崩了：退回、并重新启动派活。（`sia stop` 也会留下同一个“已停”标记。）
@@ -115,13 +117,17 @@ def _lock_held(path: Path) -> bool:
     return False
 
 
+# Every process: BSD ps on macOS; procps on Linux, which says it in System V form (ADR-0039, unverified there).
+PS_ALL = ("/bin/ps", "-eo") if sys.platform == "linux" else ("/bin/ps", "-axo")
+
+
 def _ps() -> list[tuple[int, str]]:
-    r = subprocess.run(["/bin/ps", "-axo", "pid=,command="], capture_output=True, text=True)
+    r = subprocess.run([*PS_ALL, "pid=,command="], capture_output=True, text=True)
     return logic.parse_ps(r.stdout.splitlines())
 
 
 def _pgids() -> dict[int, int]:
-    r = subprocess.run(["/bin/ps", "-axo", "pid=,pgid="], capture_output=True, text=True)
+    r = subprocess.run([*PS_ALL, "pid=,pgid="], capture_output=True, text=True)
     return logic.parse_pgids(r.stdout.splitlines())
 
 
@@ -465,18 +471,22 @@ def cmd_install(p: Paths) -> int:
     p.dir.mkdir(parents=True, exist_ok=True)
     for name in PROGRAM_FILES:
         shutil.copy2(HERE / name, p.dir / name)
+    if sys.platform == "linux":
+        print(f"The guard is copied to {p.dir}.\n"
+              f"One more step changes a system setting, so a person or an outside session does it: save what "
+              f"`{sys.executable} {p.dir} systemd --home {p.home}` prints as the two files it names, and enable the "
+              "timer as it says, so the guard runs every minute. Its emergency stop finds the dispatcher with lsof: "
+              "install it if it is missing (Debian and Ubuntu: sudo apt-get install lsof).")
+        return 0
     print(f"看护程序已复制到 {p.dir}。\n"
           f"还要做一步（这一步改系统设置，由人或外部会话做）：把 `{sys.executable} {p.dir} launchd --home {p.home}` "
           "打印的内容存成 ~/Library/LaunchAgents/ 下的 .plist 并加载，让它每分钟运行一次。")
     return 0
 
 
-def cmd_launchd(p: Paths) -> int:
-    label = "sia.guard." + "".join(c if c.isalnum() else "-" for c in str(p.home)).strip("-")
-    args = [sys.executable, str(p.dir), "tick", "--home", str(p.home)]
-    def xml(text: str) -> str:
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    items = "\n".join(f"    <string>{xml(a)}</string>" for a in args)
+def _job_env() -> dict[str, str]:
+    """The variables of JOB_ENV this terminal has, for the scheduled job: none whose value carries a user name or a
+    password (said on stderr), none with a control character."""
     env = {}
     for name in JOB_ENV:
         value = os.environ.get(name, "")
@@ -486,6 +496,20 @@ def cmd_launchd(p: Paths) -> int:
             print(f"注意：{name} 的值里带着用户名或密码，没有写进定时任务；需要的话请人自己加。", file=sys.stderr)
             continue
         env[name] = value
+    return env
+
+
+def _tick_argv(p: Paths) -> list[str]:
+    return [sys.executable, str(p.dir), "tick", "--home", str(p.home)]
+
+
+def cmd_launchd(p: Paths) -> int:
+    label = "sia.guard." + "".join(c if c.isalnum() else "-" for c in str(p.home)).strip("-")
+    args = _tick_argv(p)
+    def xml(text: str) -> str:
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    items = "\n".join(f"    <string>{xml(a)}</string>" for a in args)
+    env = _job_env()
     env_items = "\n".join(f"    <key>{xml(k)}</key>\n    <string>{xml(v)}</string>" for k, v in env.items())
     print(f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -507,6 +531,54 @@ def cmd_launchd(p: Paths) -> int:
   <true/>
 </dict>
 </plist>""")
+    return 0
+
+
+def systemd_units(p: Paths, env: dict[str, str]) -> tuple[str, str, str]:
+    """Linux: the guard's job as a systemd user service and timer, the same job launchd runs (cmd_launchd): one tick
+    at once and then every 60 seconds, with env. (the unit name, the service file's text, the timer file's text)."""
+    name = "sia-guard-" + "".join(c if c.isascii() and c.isalnum() else "-" for c in str(p.home)).strip("-")
+
+    def spec(text: str) -> str:  # systemd expands % specifiers in every setting, and $VARS in ExecStart
+        return text.replace("%", "%%")
+
+    def quoted(text: str) -> str:
+        return '"' + spec(text.replace("\\", "\\\\").replace('"', '\\"')) + '"'
+    service = "\n".join((
+        "[Unit]",
+        f"Description=SIA guard for {spec(str(p.home))}",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "ExecStart=" + " ".join(quoted(a).replace("$", "$$") for a in _tick_argv(p)),
+        *(["Environment=" + " ".join(quoted(f"{k}={v}") for k, v in env.items())] if env else []),
+        # A dispatcher the guard restarts (apply_restart, its own session) outlives the tick, as under launchd.
+        "KillMode=process",
+        "",
+    ))
+    timer = "\n".join((
+        "[Unit]",
+        f"Description=Run the SIA guard every minute for {spec(str(p.home))}",
+        "",
+        "[Timer]",
+        "OnActiveSec=0",
+        "OnUnitActiveSec=60s",
+        "AccuracySec=1s",
+        "",
+        "[Install]",
+        "WantedBy=timers.target",
+        "",
+    ))
+    return name, service, timer
+
+
+def cmd_systemd(p: Paths) -> int:
+    name, service, timer = systemd_units(p, _job_env())
+    where = "~/.config/systemd/user"
+    print(f"# Save as {where}/{name}.service\n{service}"
+          f"# Save as {where}/{name}.timer\n{timer}"
+          f"# Then run once: systemctl --user daemon-reload && systemctl --user enable --now {name}.timer\n"
+          f"# So it also runs while nobody is logged in: loginctl enable-linger {os.environ.get('USER', '<user>')}")
     return 0
 
 
@@ -533,7 +605,7 @@ def main(argv: list[str]) -> int:
 
 
 COMMANDS = {"tick": cmd_tick, "stop": cmd_stop, "resume": cmd_resume, "status": cmd_status,
-            "install": cmd_install, "launchd": cmd_launchd}
+            "install": cmd_install, "launchd": cmd_launchd, "systemd": cmd_systemd}
 
 
 if __name__ == "__main__":

@@ -202,7 +202,7 @@ def _of_home(command: str, home: str) -> bool:
     return re.search(re.escape(home) + r"(?![\w.-])", command) is not None
 
 
-GUARD_COMMANDS = ("tick", "stop", "resume", "status", "install", "launchd")
+GUARD_COMMANDS = ("tick", "stop", "resume", "status", "install", "launchd", "systemd")
 
 
 def _is_guard(command: str) -> bool:

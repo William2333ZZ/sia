@@ -51,6 +51,10 @@ class Manager:
 ABSENT = (113, 'Bad request.\nCould not find service "sia.serve.x" in domain for user gui: 501\n')
 LOADED = (0, "gui/501/sia.serve.x = {\n\tactive count = 0\n\tstate = not running\n\n\tlast exit code = 0\n}\n")
 RUNNING = (0, "gui/501/sia.serve.x = {\n\tactive count = 1\n\tstate = running\n\n\tpid = 4242\n}\n")
+# `systemctl --user show` answers 0 with LoadState=not-found for a unit it does not know.
+UNIT_ABSENT = (0, "LoadState=not-found\nActiveState=inactive\nMainPID=0\nExecMainStatus=0\n")
+UNIT_LOADED = (0, "LoadState=loaded\nActiveState=failed\nMainPID=0\nExecMainStatus=1\n")
+UNIT_RUNNING = (0, "LoadState=loaded\nActiveState=active\nMainPID=4242\nExecMainStatus=0\n")
 
 
 class Case(unittest.TestCase):
@@ -153,11 +157,12 @@ class Install(Case):
         self.assertIn("4242", said)
 
     def test_install_on_linux_enables_and_starts_the_user_unit(self):
-        m = Manager(is_active=(3, "inactive"))
+        m = Manager(show=UNIT_ABSENT)
         code, said = self.service("install", m, system="linux")
         self.assertEqual(code, 0, said)
         u = self.job("linux")
-        self.assertEqual(m.calls, [["systemctl", "--user", "is-active", f"{u.name}.service"],
+        self.assertEqual(m.calls, [["systemctl", "--user", "show", "--property=LoadState,ActiveState,MainPID,"
+                                    "ExecMainStatus", f"{u.name}.service"],
                                    ["systemctl", "--user", "daemon-reload"],
                                    ["systemctl", "--user", "enable", "--now", f"{u.name}.service"]])
         self.assertEqual(u.file.read_text(), service.render(u))
@@ -189,7 +194,7 @@ class Install(Case):
         self.assertIn(f"launchctl bootstrap gui/{os.getuid()} {self.job().file}", said)
 
     def test_uninstall_unloads_and_removes_the_job(self):
-        for system, verbs in (("darwin", ["print", "bootout"]), ("linux", ["is-active", "disable"])):
+        for system, verbs in (("darwin", ["print", "bootout"]), ("linux", ["show", "disable"])):
             with self.subTest(system):
                 self.service("install", Manager(print=ABSENT), system=system)
                 m = Manager()
@@ -225,7 +230,31 @@ class Install(Case):
         self.assertIn("sia stop", said)
         self.assertIn("sia service install", said)
         self.service("install", Manager(), system="linux")
-        self.assertIn("在运行", self.service("status", Manager(is_active=(0, "active\n")), system="linux")[1])
+        self.assertIn("4242", self.service("status", Manager(show=UNIT_RUNNING), system="linux")[1])
+
+    def test_systemd_tells_absent_loaded_and_running_apart_as_launchd_does(self):
+        u = self.job("linux")
+        self.assertEqual(service.state_of(u, *UNIT_ABSENT), ("absent", ""))
+        self.assertEqual(service.state_of(u, 1, "Failed to connect to bus"), ("absent", ""))
+        self.assertEqual(service.state_of(u, *UNIT_LOADED)[0], "loaded")
+        self.assertIn("1", service.state_of(u, *UNIT_LOADED)[1])          # its last exit, as launchd's
+        self.assertEqual(service.state_of(u, *UNIT_RUNNING)[0], "running")
+        self.assertIn("4242", service.state_of(u, *UNIT_RUNNING)[1])
+        d = self.job("darwin")                                            # launchd's reading is unchanged
+        self.assertEqual(service.state_of(d, *ABSENT), ("absent", ""))
+        self.assertEqual(service.state_of(d, *LOADED)[0], "loaded")
+        self.assertTrue(service.state_of(d, *LOADED)[1].endswith("0"))
+        self.assertEqual(service.state_of(d, *RUNNING)[0], "running")
+        self.assertTrue(service.state_of(d, *RUNNING)[1].endswith(" 4242"))
+
+    def test_uninstall_on_linux_stops_the_runs_first_as_on_macos(self):
+        self.service("install", Manager(show=UNIT_ABSENT), system="linux")
+        order, m = [], Manager(show=UNIT_RUNNING)
+        stop = lambda: (order.append("stop"), (0, ""))[1]  # noqa: E731
+        with mock.patch.object(self.kernel, "stop", stop):
+            code, said = self.service("uninstall", lambda argv: (order.append(argv[2]), m(argv))[1], system="linux")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(order, ["show", "stop", "disable"])
 
     def test_only_macos_and_linux_are_supported(self):
         m = Manager()
