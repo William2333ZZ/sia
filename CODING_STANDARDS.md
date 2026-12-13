@@ -1,73 +1,108 @@
-# 工程规范
+# Coding standards
 
-在这个仓库里写代码、审代码的智能体和人，都按这份规范做。
+Agents and people who write or review code in this repository follow these standards.
 
-它故意很短。能用程序把守的规矩不写在这里，写在检查里；这里只留需要判断的。
-为什么这样定，见 [ADR-0013](docs/adr/0013-rules-sink-into-structure-and-checks-prose-last.md)；
-出处见 [docs/research/lauren-tan-engineering-philosophy.md](docs/research/lauren-tan-engineering-philosophy.md)。
+They are short on purpose. Rules a program can guard are not written here; they are written as checks. Only what needs
+judgment stays here.
+For why, see [ADR-0013](docs/adr/0013-rules-sink-into-structure-and-checks-prose-last.md);
+for the source, see [docs/research/lauren-tan-engineering-philosophy.md](docs/research/lauren-tan-engineering-philosophy.md).
 
-## 规矩往下沉
+## Push rules down
 
-遇到一类错误（审查没通过、被**决定方**纠正、自己返工），按下面的顺序，在排得最前、又做得到的那一层解决它：
+When you meet a kind of mistake (a review did not pass, the **decision maker** corrected you, you had to redo work), solve it
+at the first layer in this order that can do it:
 
-1. **改结构**，让这类错误写不出来：一件事只留一种做法，一个状态只有一处能改，旧路径删掉。
-2. **加检查**，让它通不过：测试，或像 `tests/test_boundaries.py` 那样扫描源码的检查。检查失败时的提示要写明该怎么改。
-3. **靠验证抓住它**：真的运行，看真实结果。
-4. 前三层都做不到、确实需要判断，才**写成文字**，加进下面的表。
+1. **Change the structure**, so the mistake cannot be written: keep one way to do one thing, one place that can change a
+   state, and delete the old paths.
+2. **Add a check**, so it cannot pass: a test, or a check that scans the source like `tests/test_boundaries.py`. When the
+   check fails, its message says how to fix it.
+3. **Catch it by verification**: really run it and look at the real result.
+4. Only when none of the first three can do it, and judgment is truly needed, **write it as text**, in the list below.
 
-同一条提醒要写第二遍，说明它该落到前三层了：在同一次改动里落下去，并把那条文字删掉。
-程序能拦住的错误，不要用"给角色说明或本文件加一句话"来纠正。
+Having to write the same reminder a second time means it belongs in the first three layers: move it there in the same
+change, and delete the text.
+Do not correct a mistake a program can stop by "adding a sentence to a role's text or to this file".
 
-## 需要判断的规矩
+## Rules that need judgment
 
-每条规矩都写明现在由什么把守。把守方式只有"审查"的，都是落到检查里的候选。
+Each rule says what guards it now. A rule guarded only by "review" is a candidate to become a check.
 
-| 规矩 | 现在由什么把守 |
-|---|---|
-| **做完的标准是在真实产物上验证过。** 运行它，读实际输出。"能导入""测试是我自己写的""应该可以"都不算。交付时写明运行了什么、看到了什么；检查没过时，先怀疑自己的观察方法，再怀疑系统。 | **把关方**重新运行、核对证据；内核的**防砖化检查** |
-| **一次改动只做一件事。** 不相干的改动分开做。多步的工作拆成小步，每一步都停在可以检查的状态，检查通过再做下一步。 | 审查 |
-| **修在第一处出错的地方。** 先复现，再追问"为什么"，直到找到代码里那个错误的决定。如果那个状态本来就不该出现，在下游加判断只是把它盖住。同样的毛病别处也有，就一起修。 | 审查 |
-| **先删后加。** 动手加东西之前，先删掉死代码、没人用的接口和过时的说明。换一种做法时，在同一次改动里迁完所有调用方并删掉旧做法。仓库里现有的写法会被照着模仿，所以不留坏榜样。 | 审查 |
-| **改变状态的操作要能安全地重跑。** 下一步由当前状态推出，不靠"上次打算做什么"。写文件先写临时文件再改名。遗留的锁和临时文件要能认出是过期的。问自己：这一步跑两遍会怎样？上一次在每一处中断了会怎样？ | 中断与续做的测试 |
-| **校验放在数据从外面进来的地方**（命令行、配置、智能体的输出、外部服务的返回），内部不重复校验。 | 审查 |
-| **测试只断言外面看得见的行为。** 行为坏了还能通过的测试、只改内部实现就会失败的测试，改掉或删掉。 | 审查 |
-| **注释只写持久的"为什么"**：约束、原因、出处。不写改动经过，不写给捷径找的理由；绕过去的地方要挂上任务单编号。计划、笔记和自我说明不进仓库。 | 审查 |
-| **同样的机械操作做到第二遍，就写成能重跑的脚本放进仓库。** 先手做一个，再做成工具，并在那一个上重跑来证明工具是对的。工具要小。 | 审查 |
-| **可逆的事自己决定、继续做、把结果摆出来；不可逆的事才停下来问决定方**（删数据、对外发消息、改动**受保护的内核**）。问"要什么"和"怎么取舍"，技术事实自己查。 | 内核：提问通道、资源上限、沙箱 |
+- **Done means verified on the real artifact.** Run it and read the actual output. "It imports", "I wrote the tests
+  myself", "it should work" do not count. When you hand it over, say what you ran and what you saw. When a check fails,
+  first suspect your own way of observing, then the system. Guarded by: the **reviewer** runs it again and checks the
+  evidence; the Kernel's **self-change check**.
+- **One change does one thing.** Unrelated changes are made apart. Multi-step work is cut into small steps, each of which
+  stops in a state that can be checked; do the next step only once the check passes. Guarded by: review.
+- **Fix it where it first went wrong.** Reproduce first, then keep asking "why" until you find the wrong decision in the
+  code. If that state should never happen, a check downstream only covers it up. If the same flaw is elsewhere too, fix it
+  too. Guarded by: review.
+- **Delete before you add.** Before you add something, delete dead code, unused interfaces and stale notes. When you
+  change how something is done, move all callers and delete the old way in the same change. The existing patterns in the
+  repository get copied, so leave no bad examples. Guarded by: review.
+- **Operations that change state must be safe to run again.** The next step is derived from the current state, not from
+  "what the last run meant to do". Write files to a temporary file first, then rename. Leftover locks and temporary files
+  must be recognisable as stale. Ask yourself: what if this step runs twice? What if the last run stopped at any point?
+  Guarded by: tests of stopping and resuming.
+- **Validate where data comes in from outside** (command line, config, agents' output, replies from outside services), and
+  do not validate again inside. Guarded by: review.
+- **Tests assert only behaviour visible from outside.** A test that still passes when the behaviour is broken, or fails
+  when only the internals change, is changed or deleted. Guarded by: review.
+- **Comments say only the lasting "why"**: constraints, reasons, sources. No history of changes, no justification for
+  shortcuts; a workaround carries its Order number. Plans, notes and self-explanations do not go into the repository.
+  Guarded by: review.
+- **The second time you do the same mechanical operation, write it as a script that can be run again and put it in the
+  repository.** Do one by hand first, then make the tool, and prove it right by running it again on that one. Keep tools
+  small. Guarded by: review.
+- **Decide reversible things yourself, go on, and show the result; stop to ask the decision maker only about irreversible
+  things** (deleting data, sending messages to the outside, changing the **protected Kernel**). Ask "what do you want" and
+  "which trade-off"; look up technical facts yourself. Guarded by: the Kernel: the question channel, resource limits, the
+  sandbox.
 
-用词以 [GLOSSARY.md](GLOSSARY.md) 为准。
+The terms follow [GLOSSARY.md](GLOSSARY.md).
 
-## 运行全部检查
+## Run all the checks
 
-在仓库根目录运行：
+In the repository root, run:
 
 ```
 python3 -m unittest discover -s sia -t .
 ```
 
-它跑 `sia/` 下所有 `test_*.py`，只用标准库、不联网、不花钱。新加的检查放进 `sia/` 下的 `test_*.py`，就会被它跑到。
-**受保护的内核**替换之前在沙箱里对**候选版本**运行同一条命令：有一项没过、超时、或者一项检查都没有，都不换上。
+It runs every `test_*.py` under `sia/`, using only the standard library, with no network and no spending. A new check put in
+a `test_*.py` under `sia/` is run by it.
+Before the **protected Kernel** swaps in a **candidate**, it runs the same command on it in the sandbox. If one check fails,
+it times out, or there are no checks at all, the candidate is not swapped in.
 
-## SIA 自己的命令
+## SIA's own commands
 
-用户敲 `sia <词> ...`，`<词>` 不是内核自带的命令时，内核在沙箱里运行**运行版本**的 `sia/commands.py`
-（约定见 [ADR-0015](docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md)）：
+When the user types `sia <word> ...` and `<word>` is not a command of the Kernel, the Kernel runs `sia/commands.py` of the
+**current version** in the sandbox
+(the convention is in [ADR-0015](docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md)):
 
-- **命令写在哪**：在 `sia/commands.py` 的 `COMMANDS` 里登记一个函数 `(args, data) -> 退出码`，
-  它往标准输出写的就是用户看到的。内核自带的命令（`sia --help` 里那些）优先，同名的登记了也不会被运行。
-- **数据从哪来**：只从参数 `data`。它是内核经只读查询接口取的数据，例如 `data["versions"]`
-  （每项有 `version`、`installed_at`、`summary`、`cost_usd`、`current`）。命令读不到内核存储，
-  也写不了版本库；需要别的数据，提内核变更申请。
-- 每条命令在 `sia/tests/` 里有检查；`sia/tests/test_commands.py` 会把每条登记的命令按内核的方式跑一遍。
-  命令默认 30 秒内要做完，输出不超过 1 MB。
+- **Where commands are written**: register a function `(args, data) -> exit code` in `COMMANDS` in `sia/commands.py`.
+  What it writes to standard output is what the user sees. The Kernel's own commands (those in `sia --help`) come first; one
+  registered under the same name is never run.
+- **Where the data comes from**: only from the argument `data`. It is the data the Kernel takes through the read-only query
+  interface, for example `data["versions"]`
+  (each entry has `version`, `installed_at`, `summary`, `cost_usd`, `current`). A command cannot read the Kernel store,
+  and cannot write the version store; for other data, file a Kernel change request.
+- Each command has a check in `sia/tests/`; `sia/tests/test_commands.py` runs every registered command the way the Kernel
+  does. A command must finish within 30 seconds by default, with at most 1 MB of output.
 
-## 已经由程序把守的
+## Already guarded by programs
 
-这些不用记，违反了会被拦下。列在这里只是让你知道环境里有什么。
+You need not remember these; breaking them is stopped. They are listed only so you know what is in the environment.
 
-- `tests/test_boundaries.py`：内核不导入、不在自己的进程里执行 **SIA 可改部分**的代码；内核里能启动进程的文件是一份固定名单；可改部分不导入内核；两边只用 Python 标准库。
-- 沙箱：**把关方**写不了实现区；谁也写不了内核和内核存储；主目录里放行清单之外的内容读不到。
-- 内核：资源上限和叫停；没有变更说明的**候选版本**不替换；**防砖化检查**不通过不替换；全程留记录。
-- 内核在替换之前对**候选版本**做的检查（[ADR-0014](docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md)）：
-  没碰归内核的文件（`kernel/`、`bin/`、`tests/` 和 `docs/adr/0001`–`0015` 等，名单在内核里）；
-  `sia/` 不导入内核、只用标准库（与 `tests/test_boundaries.py` 同一份扫描）；上面那条命令通过。
+- `tests/test_boundaries.py`: the Kernel does not import, or run in its own process, any code of **SIA's own part**; the
+  Kernel files that can start processes are a fixed list; SIA's own part does not import the Kernel; both sides use only
+  the Python standard library.
+- Sandbox: the **reviewer** cannot write the work copy; nobody can write the Kernel or the Kernel store; nothing in the home
+  folder outside the allow list can be read.
+- Kernel: resource limits and stopping; a **candidate** without a change note is not swapped in; one that fails the
+  **self-change check** is not swapped in; everything is recorded.
+- The checks the Kernel runs on a **candidate** before the swap
+  ([ADR-0014](docs/adr/0014-each-path-has-one-owner-version-store-is-the-truth.md)):
+  it touched no file that belongs to the Kernel (`kernel/`, `bin/`, `tests/`, `docs/adr/0001`-`0015` and so on; the list is
+  in the Kernel);
+  `sia/` does not import the Kernel and uses only the standard library (the same scan as `tests/test_boundaries.py`); the
+  command above passes.
