@@ -100,23 +100,35 @@ class Desk:
         from kernel import projects
         return projects.label_of(labels) if self.is_sia else self.name
 
-    # ---- 项目仓库必须是私有的
+    # ---- 项目仓库必须是私有的；SIA 的仓库公开要内核配置里写明（ADR-0036）
 
     def why_not_writable(self) -> str:
-        """现在不能往这个仓库的单上写东西的原因；能写是空串。"""
-        if self.is_sia:
-            return ""
-        key = (str(self.k.kernel_dir), self.repo)
+        """现在不能往这个仓库的单上写东西的原因；能写是空串。
+        SIA's own repo may be public, but only when the Kernel config says so (github.public: true): what the Kernel
+        writes there is then published, and only trusted accounts' issues and comments count (github_channel)."""
+        key = (str(self.k.kernel_dir), self.name, self.repo)
         at, why = _private.get(key, (0.0, ""))
         if at and time.monotonic() - at < PRIVATE_FOR_SECONDS:
             return why
+        where = "SIA 的仓库" if self.is_sia else self.repo
         try:
             private = self.gh.visibility()["private"]
-            why = "" if private else f"{self.repo} 是公开仓库：内核写的理由、答复等于对外发布，所以不往它的单上写"
         except (ConfigError, KeyError, ValueError) as e:
-            return f"查不出 {self.repo} 是不是私有仓库（{str(e)[:150]}），先不往它的单上写"  # 不记下：下次再查
+            return f"查不出 {where} 是不是私有仓库（{str(e)[:150]}），先不往它的单上写"  # 不记下：下次再查
+        if private or (self.is_sia and _declared_public(self.k)):
+            why = ""
+        elif self.is_sia:
+            why = ("SIA 的仓库现在是公开的，内核配置里却没有写 github.public: true：内核写的理由、答复等于对外发布，"
+                   "所以先不批准新的单。确实要公开，就在内核配置的 github 里加 \"public\": true（ADR-0036）")
+        else:
+            why = f"{self.repo} 是公开仓库：内核写的理由、答复等于对外发布，所以不往它的单上写"
         _private[key] = (time.monotonic(), why)
         return why
+
+
+def _declared_public(k) -> bool:
+    gh = k.config.raw().get("github")
+    return isinstance(gh, dict) and gh.get("public") is True
 
 
 class _PrivateOnly:

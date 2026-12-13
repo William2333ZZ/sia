@@ -53,7 +53,8 @@ CHECKLIST = {
         "asks": ("approve_and_lock 的核对（能不能写、指纹、项目标签）变松了吗？有没有一种操作能不经决定方批准就锁定工作项？",
                  "有副作用的部分（建单、留言）仍然只做一次（workflow_host.once）吗？",
                  "有没有新增的写文件、起进程、联网？",),
-        "tests": ("tests.test_approval_notes", "tests.test_queues", "tests.test_projects", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
+        "tests": ("tests.test_approval_notes", "tests.test_queues", "tests.test_projects", "tests.test_one_run_per_item", "tests.test_review_copy_ignored",
+                  "tests.test_trusted_authors"),
     },
     "kernel/order_queue.py": {
         "prevents": "派活只派批准并锁定过、来源允许的工作项；没做成的撤下批准、加 sia-failed，不自动重派。",
@@ -156,11 +157,29 @@ CHECKLIST = {
     },
     "kernel/desks.py": {
         "prevents": "一张单的编号只在它自己的仓库里有效；批准与锁定的记录不会串到别的仓库的同号单上；"
-                    "没批准、没锁定的工作项开不了工；GitHub 上没做成的收尾记进待补做清单、之后补做。",
+                    "没批准、没锁定的工作项开不了工；GitHub 上没做成的收尾记进待补做清单、之后补做。"
+                    "Nothing is approved on a public project repo, nor on a public SIA repo unless github.public says so.",
         "asks": ("按编号取单的地方仍然都先经过桌子吗？批准记录的位置和格式变了没有？",
                  "开工前核对批准和锁定的地方（Items、lock_problem）还在、条件没有变松吗？",
-                 "待补做清单（todo_add、catch_up）只补记下的那几种写操作吗？",),
-        "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_review_copy_ignored"),
+                 "待补做清单（todo_add、catch_up）只补记下的那几种写操作吗？",
+                 "Does why_not_writable still ask GitHub whether the repo is private, for SIA's own desk too, and refuse "
+                 "when it cannot tell (ADR-0036)?",),
+        "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_review_copy_ignored",
+                  "tests.test_trusted_authors"),
+    },
+    "kernel/github_channel.py": {
+        "prevents": "GitHub data enters the Kernel only here, and only what a trusted account wrote gets past: the "
+                    "repo's owner and github.trusted_authors, by the login GitHub reports (ADR-0036). A stranger's "
+                    "issue is never queued, judged or approved, a stranger's comment never reaches a prompt, and a "
+                    "fork's pull request is never found.",
+        "asks": ("Does every read of issues and comments (get_issue, list_issues, in GhGitHub and FakeGitHub) still "
+                 "pass through trusted_view, and does a missing author still count as untrusted?",
+                 "Does find_pr still drop pull requests from forks (isCrossRepository) and by untrusted accounts?",
+                 "Is the trusted set still the repo's owner plus github.trusted_authors only, and does a bad "
+                 "trusted_authors still stop the channel instead of trusting a guess?",
+                 "Is there a new gh read, or a read that fetches comments or reviews, that GH_READS in "
+                 "tests/test_boundaries.py does not pin?",),
+        "tests": ("tests.test_trusted_authors", "tests.test_real_channels", "tests.test_boundaries"),
     },
     "kernel/project_queues.py": {
         "prevents": "项目仓库出毛病只停那个项目，不拖住 SIA 派活；项目队列里只有批准过的单会被取走。",
@@ -291,7 +310,7 @@ CHECKLIST = {
                     "选活 Run 对实现区只读。",
         "asks": ("草稿要不要人批的判断（order_drafts.sensitive）仍然在每张草稿上执行吗？",
                  "每天、每轮能自己批的数量上限还在吗？"),
-        "tests": ("tests.test_picking",),
+        "tests": ("tests.test_picking", "tests.test_trusted_authors"),
     },
     "kernel/order_drafts.py": {
         "prevents": "标题带 [Kernel] 的单、要放宽上限或权限、要对外发布的，和整段里涉及凭据、删数据、钱或账号、"
@@ -308,7 +327,7 @@ CHECKLIST = {
         "asks": ("它能做的事的清单变长了吗？必须上交的事有没有变成可以自己做？",
                  "只能由人定的 Order 仍然在看它的判定之前就被内核拦下吗？每轮、每天批准的上限还在吗？",
                  "批准、不批准、重复仍然要至少一条依据在递给它的材料里找得到出处，找不到的交给人吗？"),
-        "tests": ("tests.test_keeper",),
+        "tests": ("tests.test_keeper", "tests.test_trusted_authors"),
     },
     "kernel/keeper_policy.md": {
         "prevents": "看护 Agent 的规矩：什么可以自己做、什么必须上交。",

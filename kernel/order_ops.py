@@ -67,7 +67,9 @@ def approve(k, numbers: list) -> tuple[bool, str]:
         desk = desks.named(k, name)
         issue = desk.gh.get_issue(n)
         if issue is None or issue["state"] != "open":
-            return False, f"没有批准：{desk.show(n)} 不存在或已经关闭。"
+            return False, (f"没有批准：{desk.show(n)} 不存在、已经关闭，或者不是信得过的账号开的"
+                           "（只认仓库所有者和内核配置 github.trusted_authors 里的账号，ADR-0036）。"
+                           "别人提的事要做，请用自己的账号另开一张单写清楚，再批准那一张。")
         why_not = desk.why_not_writable() or desks.wrong_queue(desk, issue)
         if why_not:
             return False, f"没有批准：{desk.show(n)}：{why_not}。"

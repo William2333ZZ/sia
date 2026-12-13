@@ -18,6 +18,13 @@ PR 只由内核开、改、合、关（把每次尝试发布到 GitHub，kernel/
 
 配置（内核配置 config.json）："github": {"kind": "fake"} 或 {"kind": "gh", "repo": "所有者/仓库"}。
 没写就不能跑需要 GitHub 的命令。发布的设置也写在这里（"publish"，见 kernel/publish.py）。
+
+Who counts (ADR-0036). GitHub data enters the Kernel only through this file, and only what a trusted account wrote
+gets past it: an issue opened by anyone else is not there (get_issue is None, list_issues leaves it out), a comment
+by anyone else is dropped, and find_pr never names a pull request from a fork or by anyone else. Trusted on a repo
+is the account that owns it plus github.trusted_authors in the Kernel config, by the login GitHub reports, never by
+text. No login (a deleted account, a field gh left out) is not trusted. The local queue has no other writer and
+no filter.
 """
 
 from __future__ import annotations
@@ -46,10 +53,12 @@ class GitHubChannel(Protocol):
         """{"number", "title", "body", "labels", "state", "blocked_by", "comments"}；没有就是 None。
         关了的另有 "closed_at"（ISO 时间）和 "state_reason"（"completed" 做完了 / "not_planned" 不做了）；
         GitHub 没给就是 None。
-        "author" 是开单的账号，"comment_authors" 和 "comments" 一一对应，是每条评论的账号；查不到的是 None。"""
+        "author" 是开单的账号，"comment_authors" 和 "comments" 一一对应，是每条评论的账号。
+        Only what trusted accounts wrote (trusted_view): None for an issue someone else opened."""
 
     def list_issues(self, state: str = "open") -> list[dict]:
-        """state："open" 或 "all"（连关了的也要）。假 GitHub 不管 state，总是全给，调用方自己按 "state" 挑。"""
+        """state："open" 或 "all"（连关了的也要）。假 GitHub 不管 state，总是全给，调用方自己按 "state" 挑。
+        Issues someone untrusted opened are left out; see get_issue."""
 
     def read_file(self, path: str, ref: str) -> str | None:
         """仓库里 ref 分支上的一个文件的内容；没有这个文件是 None。"""
@@ -83,10 +92,10 @@ class GitHubChannel(Protocol):
     def open_pr(self, title: str, body: str, head: str, base: str) -> int: ...
 
     def find_pr(self, head: str) -> int | None:
-        """从分支 head 开出的 PR（开着的优先）；没有就是 None。"""
+        """从分支 head 开出的 PR（开着的优先）；没有就是 None。Never one from a fork or one a trusted account did not open."""
 
     def get_pr(self, number: int) -> dict | None:
-        """{"number", "title", "body", "head", "base", "state"（open / closed / merged）, "comments"}。"""
+        """{"number", "title", "body", "head", "base", "state"（open / closed / merged）}. No comments: anyone can write them."""
 
     def edit_pr(self, number: int, title: str, body: str) -> None: ...
 
@@ -118,11 +127,57 @@ def _fallible(op: str):
     return deco
 
 
+LOGIN_RE = re.compile(r"[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}")
+
+
+def allowlist(raw: dict) -> tuple[str, ...]:
+    """github.trusted_authors in the Kernel config: the logins trusted on every repo besides its owner (none when not
+    written). Anything but a list of GitHub logins is a ConfigError: the channel does not start on a guess."""
+    gh = raw.get("github") if isinstance(raw, dict) else None
+    allow = gh.get("trusted_authors", []) if isinstance(gh, dict) else []
+    if not isinstance(allow, list) or not all(isinstance(x, str) and LOGIN_RE.fullmatch(x) for x in allow):
+        raise ConfigError("SIA 没有开始：内核配置 github.trusted_authors 要写成 GitHub 账号名的列表，"
+                          "例如 [\"someone\"]；不写就是只信仓库的所有者（ADR-0036）。")
+    return tuple(allow)
+
+
+def trusted_set(repo: str, allow: tuple[str, ...] = ()) -> frozenset[str]:
+    """The logins whose issues, comments and pull requests count on repo: its owner and allow. Lower case."""
+    return frozenset(x.lower() for x in (repo.split("/")[0], *allow) if x)
+
+
+def trusts(trusted: frozenset[str], who) -> bool:
+    return isinstance(who, str) and who.lower() in trusted
+
+
+def trusted_view(issue: dict, trusted: frozenset[str]) -> dict | None:
+    """The issue as the Kernel may use it: None unless a trusted account opened it, and then only the comments
+    trusted accounts wrote, still paired with comment_authors."""
+    if not trusts(trusted, issue.get("author")):
+        return None
+    comments = issue.get("comments") or []
+    authors = [*(issue.get("comment_authors") or []), *[None] * len(comments)]
+    kept = [(c, who) for c, who in zip(comments, authors) if trusts(trusted, who)]
+    return {**issue, "comments": [c for c, _ in kept], "comment_authors": [who for _, who in kept]}
+
+
 class FakeGitHub:
     REPO = "fake-github.git"
+    # Who writes when a test has not said (act_as): the Kernel's own login, trusted on every fake repo like the
+    # live Kernel's gh login is on the owner's repos.
+    LOGIN = "fake-owner"
 
-    def __init__(self, store: Path) -> None:
+    def __init__(self, store: Path, repo: str | None = None, allow: tuple[str, ...] = ()) -> None:
+        """repo: the Kernel's channel to that repo, which shows only what trusted accounts wrote (trusted_view).
+        None: the store as it is, for a test looking at the whole fake GitHub and for the local queue."""
         self.store = store
+        self.trusted = None if repo is None else trusted_set(repo, allow) | {self.LOGIN}
+
+    def _writer(self, data: dict) -> str | None:
+        return data["login"] if "login" in data else self.LOGIN
+
+    def _visible(self, issue: dict | None) -> dict | None:
+        return issue if issue is None or self.trusted is None else trusted_view(issue, self.trusted)
 
     # ---- 存储
     def _load(self) -> dict:
@@ -149,13 +204,13 @@ class FakeGitHub:
         data["issues"][str(n)] = {"number": n, "title": title, "body": body, "labels": list(labels),
                                   "state": "open", "blocked_by": [int(b) for b in blocked_by],
                                   "comments": [], "closed_at": None, "state_reason": None,
-                                  "author": data.get("login"), "comment_authors": []}
+                                  "author": self._writer(data), "comment_authors": []}
         self._write(data)
         return n
 
     def get_issue(self, number):
         self._maybe_fail("get_issue")
-        return self._load()["issues"].get(str(number))
+        return self._visible(self._load()["issues"].get(str(number)))
 
     def visibility(self):
         self._maybe_fail("visibility")
@@ -164,7 +219,8 @@ class FakeGitHub:
 
     def list_issues(self, state="open"):
         self._maybe_fail("list_issues")
-        return sorted(self._load()["issues"].values(), key=lambda i: i["number"])
+        seen = map(self._visible, sorted(self._load()["issues"].values(), key=lambda i: i["number"]))
+        return [i for i in seen if i]
 
     def read_file(self, path, ref):
         self._maybe_fail("read_file")
@@ -178,19 +234,18 @@ class FakeGitHub:
             self._write(data)
 
     def act_as(self, login: str | None) -> None:
-        """Test helper: the account later issues and comments are written by (None: unknown)."""
+        """Test helper: the account later issues and comments are written by (None: unknown; LOGIN: the Kernel's)."""
         with filelock.hold(self.store.with_suffix(".lock")):
             data = self._load()
             data["login"] = login
             self._write(data)
 
-    @staticmethod
-    def _say(data: dict, issue: dict, body: str) -> None:
+    def _say(self, data: dict, issue: dict, body: str) -> None:
         issue["comments"].append(body)
         # Stores written before authors were kept have no list: pad it so it stays aligned with comments.
         authors = issue.setdefault("comment_authors", [])
         authors += [None] * (len(issue["comments"]) - 1 - len(authors))
-        authors.append(data.get("login"))
+        authors.append(self._writer(data))
 
     def labels(self):
         self._maybe_fail("labels")
@@ -373,7 +428,8 @@ class FakeGitHub:
 
 
 class LocalGitHub(FakeGitHub):
-    """本地队列：和假 GitHub 同一份存法，不演练失败；存储读不了就停下，不当成空的。"""
+    """本地队列：和假 GitHub 同一份存法，不演练失败；存储读不了就停下，不当成空的。
+    Built with no repo, so every issue shows: only `sia order add` on this machine writes it (ADR-0036)."""
     REPO = "local.git"
 
     def _load(self) -> dict:
@@ -415,12 +471,15 @@ class GhGitHub:
 
     FIELDS = "number,title,body,labels,state,blockedBy,comments,closedAt,stateReason,author"
 
-    def __init__(self, repo: str, gh: str | None = None, tell_elsewhere: bool = False) -> None:
-        """tell_elsewhere：前提在别的仓库（或看不出在哪）的，另写进 blocked_elsewhere（项目自己的队列要看）。"""
+    def __init__(self, repo: str, gh: str | None = None, tell_elsewhere: bool = False,
+                 allow: tuple[str, ...] = ()) -> None:
+        """tell_elsewhere：前提在别的仓库（或看不出在哪）的，另写进 blocked_elsewhere（项目自己的队列要看）。
+        allow: logins trusted besides the repo's owner (allowlist)."""
         if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
             raise ConfigError("内核配置里的 GitHub 仓库要写成 \"所有者/仓库\"："
                               "\"github\": {\"kind\": \"gh\", \"repo\": \"所有者/仓库\"}。")
         self.repo, self.tell_elsewhere = repo, tell_elsewhere
+        self.trusted = trusted_set(repo, allow)
         self.gh = gh or GH_BIN
         if not self.gh:
             raise ConfigError("SIA 没有开始：本机找不到 gh（GitHub 命令行工具），真实 GitHub 通道用不了。")
@@ -440,17 +499,19 @@ class GhGitHub:
             raise ConfigError(f"GitHub 操作没有成功（gh {args[0]} {args[1]}）：{p.stderr.strip()[-300:]}")
         return p.stdout
 
-    def _issue(self, raw: dict) -> dict:
+    def _issue(self, raw: dict) -> dict | None:
+        """What gh read, as the Kernel may use it (trusted_view): None for an issue someone untrusted opened."""
         nodes = (raw.get("blockedBy") or {}).get("nodes") or []
         elsewhere = [b["number"] for b in nodes if self.tell_elsewhere and not self._here(b)]
-        return {**({"blocked_elsewhere": elsewhere} if elsewhere else {}), "number": raw["number"], "title": raw["title"], "body": raw["body"],
-                "labels": [lab["name"] for lab in raw.get("labels") or []],
-                "state": str(raw["state"]).lower(),
-                "blocked_by": [b["number"] for b in nodes],
-                "comments": [c["body"] for c in raw.get("comments") or []],
-                "closed_at": raw.get("closedAt") or None,
-                "state_reason": str(raw.get("stateReason") or "").lower() or None,
-                "author": _login(raw), "comment_authors": [_login(c) for c in raw.get("comments") or []]}
+        issue = {**({"blocked_elsewhere": elsewhere} if elsewhere else {}), "number": raw["number"], "title": raw["title"], "body": raw["body"],
+                 "labels": [lab["name"] for lab in raw.get("labels") or []],
+                 "state": str(raw["state"]).lower(),
+                 "blocked_by": [b["number"] for b in nodes],
+                 "comments": [c["body"] for c in raw.get("comments") or []],
+                 "closed_at": raw.get("closedAt") or None,
+                 "state_reason": str(raw.get("stateReason") or "").lower() or None,
+                 "author": _login(raw), "comment_authors": [_login(c) for c in raw.get("comments") or []]}
+        return trusted_view(issue, self.trusted)
 
     def _here(self, blocker: dict) -> bool:
         """这个前提看得出是在本仓库（看不出来的不算）。"""
@@ -495,7 +556,8 @@ class GhGitHub:
         if state not in ("open", "all"):
             raise ValueError(state)
         out = self._run("issue", "list", "--state", state, "-L", "1000", "--json", self.FIELDS)
-        return sorted((self._issue(i) for i in json.loads(out)), key=lambda i: i["number"])
+        seen = (self._issue(i) for i in json.loads(out))
+        return sorted((i for i in seen if i), key=lambda i: i["number"])
 
     def read_file(self, path, ref):
         where = f"repos/{self.repo}/contents/{quote(path)}?ref={quote(ref, safe='')}"
@@ -546,21 +608,23 @@ class GhGitHub:
         return int(m.group(1))
 
     def find_pr(self, head):
-        prs = json.loads(self._run("pr", "list", "--head", head, "--state", "all", "--json", "number,state"))
+        # --head matches a fork's branch of the same name too: only this repo's own branch, opened by a trusted account.
+        prs = json.loads(self._run("pr", "list", "--head", head, "--state", "all", "--json",
+                                   "number,state,isCrossRepository,author"))
+        prs = [p for p in prs if p.get("isCrossRepository") is False and trusts(self.trusted, _login(p))]
         prs.sort(key=lambda p: (str(p["state"]).lower() != "open", -p["number"]))
         return prs[0]["number"] if prs else None
 
     def get_pr(self, number):
         try:
             raw = json.loads(self._run("pr", "view", str(int(number)), "--json",
-                                       "number,title,body,headRefName,baseRefName,state,comments"))
+                                       "number,title,body,headRefName,baseRefName,state"))
         except ConfigError as e:
             if "Could not resolve to a PullRequest" in str(e) or "no pull requests found" in str(e).lower():
                 return None
             raise
         return {"number": raw["number"], "title": raw["title"], "body": raw["body"],
-                "head": raw["headRefName"], "base": raw["baseRefName"], "state": str(raw["state"]).lower(),
-                "comments": [c["body"] for c in raw.get("comments") or []]}
+                "head": raw["headRefName"], "base": raw["baseRefName"], "state": str(raw["state"]).lower()}
 
     def edit_pr(self, number, title, body):
         self._run("pr", "edit", str(int(number)), "--title", title, "--body-file", "-", stdin=body)
@@ -628,10 +692,10 @@ def from_config(raw: dict, kernel_dir: Path) -> GitHubChannel:
     gh = raw.get("github") if isinstance(raw, dict) else None
     kind = gh.get("kind") if isinstance(gh, dict) else None
     if kind == "fake":
-        return Retrying(FakeGitHub(kernel_dir / "state" / "fake-github.json"))
+        return Retrying(FakeGitHub(kernel_dir / "state" / "fake-github.json", str(gh.get("repo") or ""), allowlist(raw)))
     if kind == "local":
         return LocalGitHub(kernel_dir / "state" / "local-queue.json")
     if kind == "gh":
-        return Retrying(GhGitHub(gh.get("repo")))
+        return Retrying(GhGitHub(gh.get("repo"), allow=allowlist(raw)))
     raise ConfigError("SIA 没有开始：内核配置里没有写 GitHub 通道（\"github\": {\"kind\": \"gh\", "
                       "\"repo\": \"所有者/仓库\"}，不连 GitHub 用 {\"kind\": \"local\"}，测试用 {\"kind\": \"fake\"}）。")

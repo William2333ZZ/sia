@@ -4,6 +4,7 @@ Status: proposed (2026-12-11; rule 11 added 2026-12-12). Default off. Code: `ker
 `kernel/order_drafts.py` (`screen`), `kernel/keeper_policy.md` (section "order"). Supersedes the
 `approve_order` action of ADR-0026. Rule 6's content screen is amended by ADR-0034: Kernel is decided by
 structure and Kernel words become evidence; limits and publishing are flagged only when asked for.
+Rule 3's open issues are only those a trusted account opened (ADR-0036): the Kernel never sees the others.
 
 ## Context
 
