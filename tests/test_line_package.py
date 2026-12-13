@@ -111,11 +111,13 @@ class OnLinux(Case):
 
 
 class Running(OnLinux):
-    def go(self, implementer=None, code=None, line="pages", check="sh ../line/tools/check.sh"):
+    def go(self, implementer=None, code=None, line="pages", check="sh ../line/tools/check.sh", goal=None):
         self.home.setup({1: implementer or impl_writes({"app.txt": "hi\n"})}, parallel=1, code_dir=code)
         self.install(self.package({"tools/check.sh": "test -f app.txt"}))
         self.seed({"README.md": "front end\n"})
         self.register(check=check)
+        if goal:
+            self.assertEqual(self.home.sia("project", "goal", "front", goal).returncode, 0)
         self.config(**({"line": line} if line else {}))
         self.file_for()
         r = self.home.sia("serve", "--until-idle", timeout=300)
@@ -132,6 +134,16 @@ class Running(OnLinux):
         self.assertTrue(all("definition.json,tools" in c["prompt"] for c in self.home.calls()), "the directory the instances see")
         self.assertTrue(all(h["station"] == "draw" for h in a["history"] if "role" in h and "kernel" not in h))
         self.assertEqual(self.home.events("project_started")[0]["line"], a["line"])
+        self.assertFalse((Path(a["workspace"]) / "goal.md").exists(), "a project with no goal gets none")
+
+    def test_the_project_goal_is_beside_the_line(self):
+        reads = impl_writes({"app.txt": "hi\n"})
+        reads["turns"][1]["run"] = [["cat", "../goal.md"]]
+        self.go(reads, code=self.sia_code(), goal="Pages that never lie.")
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        ran = [(r["code"], r["tail"]) for c in self.home.calls() for r in c.get("ran", [])]
+        self.assertEqual(ran, [(0, "Pages that never lie.\n")], "the implementer reads it as ../goal.md")
 
     def test_a_sia_that_does_not_know_lines_fails_the_run(self):
         self.go()
@@ -144,10 +156,11 @@ class Running(OnLinux):
         wrong = {**impl_writes({"other.txt": "x\n"}), "when_prompt": {"内核说明：检查没过": {"turns": [
             {"write_files": {"app.txt": "x\n"}, "commit": "add it", "result": {"handoff": "review"}},
             {"result": {"done": "done"}}]}}}
-        self.go(wrong, code=self.sia_code())
+        self.go(wrong, code=self.sia_code(), goal="Pages that never lie.")
         (a,) = self.home.attempts()
         self.assertEqual((a["status"], a["merge_rounds"]), ("succeeded", 1), a["reason"])
         self.assertTrue((Path(a["workspace"]) / "line" / "tools" / "check.sh").is_file())
+        self.assertEqual((Path(a["workspace"]) / "goal.md").read_text(), "Pages that never lie.\n")
 
     def test_an_odd_station_is_dropped(self):
         self.go(code=self.sia_code(station="../X"))
