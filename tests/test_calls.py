@@ -57,7 +57,7 @@ class Endings(unittest.TestCase):
         family = "codex" if adapter.name == "codex" else "claude-code"
         inst = launcher.Instance("implementer", self.d / "ws", self.d / "state", family)
 
-        def run(k, a, inst_, argv, stdin, timeout, time_left, label="", agent_login=False):
+        def run(k, a, inst_, argv, stdin, timeout, time_left, label="", agent_login=False, relay=None):
             return sandbox, printed, code
         with mock.patch.object(sandbox_run, "run", run):
             return calls.call(self.k, self.a, adapter, inst, "做点事", Decimal("1"), self.cfg, lambda: 60.0)

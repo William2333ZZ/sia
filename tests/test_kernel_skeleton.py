@@ -257,26 +257,27 @@ class ClaudeCodeAdapter(unittest.TestCase):
         self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "0.123456")
 
     def test_reads_cost_from_json_output(self):
-        from kernel import agents
+        from kernel import agents, launcher
         stdout = "\n".join([
             json.dumps({"type": "system", "subtype": "init"}),
             json.dumps({"type": "assistant", "message": {"content": []}}),
             json.dumps({"type": "result", "subtype": "success", "is_error": False,
                         "result": "改好了", "total_cost_usd": 0.0421337}),
         ])
-        out = agents.ClaudeCodeAdapter().parse(stdout, 0)
+        out = agents.ClaudeCodeAdapter().outcome(launcher.Instance("implementer", Path("w"), Path("s")), stdout, 0)
         self.assertEqual(out.session_total_usd, Decimal("0.0421337"))
         self.assertTrue(out.ok)
         self.assertEqual(out.output, "改好了")
 
     def test_error_or_missing_result_counts_as_failure(self):
-        from kernel import agents
+        from kernel import agents, launcher
         bad = json.dumps({"type": "result", "is_error": True, "result": "预算用完",
                           "total_cost_usd": 0.5})
-        out = agents.ClaudeCodeAdapter().parse(bad, 1)
+        inst = launcher.Instance("implementer", Path("w"), Path("s"))
+        out = agents.ClaudeCodeAdapter().outcome(inst, bad, 1)
         self.assertFalse(out.ok)
         self.assertEqual(out.session_total_usd, Decimal("0.5"))
-        out = agents.ClaudeCodeAdapter().parse("not json", 1)
+        out = agents.ClaudeCodeAdapter().outcome(inst, "not json", 1)
         self.assertFalse(out.ok)
         self.assertIsNone(out.session_total_usd)  # 没有结果行：花费不知道
 

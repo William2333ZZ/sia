@@ -64,8 +64,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from kernel import (agents, desks, filelock, gates, kernel_flow, kernels, launcher, order_drafts, order_ops, picking,
-                    plan_usage, projects, resuming, runs, sandbox_run, supply, workflow_host)
+from kernel import (agents, calls, desks, filelock, gates, kernel_flow, kernels, launcher, login_check, order_drafts,
+                    order_ops, picking, plan_usage, projects, resuming, runs, step, supply, workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
 
@@ -531,8 +531,8 @@ class Watch:
         if k.stop_requested() or kernels_draining(k):
             return ""
         name = _adapter_name(cfg)
-        if name is None or name in gates.exhausted_until(k):
-            return ""  # 没有 Claude 这一家，或它正撞着套餐上限：先不看
+        if name is None or name in gates.exhausted_until(k) or name in login_check.broken(k):
+            return ""  # 没有 Claude 这一家，或它正撞着套餐上限、登录坏着：先不看
         seen = look(k, cfg, busy, orders=self._orders(s))
         if not set(seen.things) - set(st.get("seen") or []):
             return ""  # 没有事可看，或者每一件上一轮都看过了
@@ -612,7 +612,7 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
     from kernel.supervisor import Kernel
 
     class RoundRuns(runs.RunStore):
-        """这一轮借用 sandbox_run.run（沙箱、叫停、超时都是同一套）。它不是尝试：状态记在看护自己的状态里。"""
+        """这一轮借用 calls.call（沙箱、叫停、超时都是同一套）。它不是尝试：状态记在看护自己的状态里。"""
 
         def save(self, a: dict) -> None:
             if a.get("kind") != KIND:
@@ -689,18 +689,16 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     a = {"id": round_id, "kind": KIND, "agent_pgid": None, "log_dir": str(k.runs_dir / KIND / round_id)}
     started = time.monotonic()
     limit = float(cfg.limits.per_attempt_seconds)  # 每个 Run 的时长、花费上限、单次超时，看护的一轮同样受着
-    argv = adapter.argv(inst, prompt(s, bool(orders)), cfg.limits.per_attempt_usd, None)
-    ending, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds,
-                                           lambda: limit - (time.monotonic() - started), agent_login=True)
-    result = adapter.parse(stdout, code)
-    reading = plan_usage.claude_reading(stdout)
-    if reading:
-        plan_usage.save(k.kernel_dir, supply.program(name).family, reading)
-    extra.update(seconds=round(time.monotonic() - started, 2), tokens=plan_usage.claude_tokens(stdout),
-                 session=result.session_id)
+    ending, result = calls.call(k, a, adapter, inst, prompt(s, bool(orders)), cfg.limits.per_attempt_usd, cfg,
+                                lambda: limit - (time.monotonic() - started))
+    extra.update(seconds=round(time.monotonic() - started, 2), tokens=result.tokens, session=result.session_id)
     if ending == "stopped":
         return "stopped", "被叫停了", extra
-    if ending != "finished":
+    if ending in ("quota", "login"):  # its plan or its login, not the round: nothing is judged, a later round looks
+        until = step.hold(k, a, name, result)
+        what = f"套餐额度用完了，约 {plan_usage.when(until).strip()}恢复" if until else "登录出了问题，修好之后再看"
+        return "paused", f"{supply.program(name).plain} {what}（它说：{brief(result.output, 120)}）；这一轮一件都没有判", extra
+    if ending not in ("ok", "error"):
         return failed(f"实例没有按时做完（{ending}），内核已结束它")
     if not result.ok:
         return failed(f"实例报错了（它最后说：{brief(result.output, 200)}）")
@@ -1725,7 +1723,8 @@ def status_line(k) -> str:
             c = last.get("counts") or {}
             what = (f"提了 {c.get('proposed', 0)} 条（执行 {c.get('executed', 0)}、拒绝 {c.get('refused', 0)}、"
                     f"只记不做 {c.get('shadow', 0)}）" if last.get("outcome") == "ok" else
-                    f"{'被叫停' if last.get('outcome') == 'stopped' else '没跑成'}：{brief(last.get('why', ''), 120)}")
+                    f"{({'stopped': '被叫停', 'paused': '暂停了'}).get(last.get('outcome'), '没跑成')}："
+                    f"{brief(last.get('why', ''), 120)}")
             head += f"；上一轮（{last.get('round')}，{last.get('at')}）{what}"
         else:
             head += "；还没有跑过"
@@ -1881,13 +1880,14 @@ def report_text(k) -> str:
         + (f"\n{order_line}" if order_line else "")
     if not rounds and not actions:
         return head + "\n还没有跑过一轮。"
-    by = {o: sum(1 for r in rounds if r.get("outcome") == o) for o in ("ok", "failed", "stopped")}
+    by = {o: sum(1 for r in rounds if r.get("outcome") == o) for o in ("ok", "failed", "stopped", "paused")}
     tokens: dict = {}
     for r in rounds:
         plan_usage.add_tokens(tokens, r.get("tokens"))
     seconds = sum(float(r.get("seconds") or 0) for r in rounds)
     lines = [head, "",
-             f"一共起了 {len(rounds)} 轮：跑成 {by['ok']} 轮、没跑成 {by['failed']} 轮、被叫停 {by['stopped']} 轮。",
+             f"一共起了 {len(rounds)} 轮：跑成 {by['ok']} 轮、没跑成 {by['failed']} 轮、被叫停 {by['stopped']} 轮"
+             + (f"、额度或登录停下 {by['paused']} 轮" if by["paused"] else "") + "。",
              f"用量（按套餐算，不折美元）：{len(rounds)} 轮共用时 {duration(seconds)}"
              + (f"、词元 {plan_usage.tokens_text(tokens)}" if tokens else "")
              + (f"；平均每轮用时 {duration(seconds / len(rounds))}"

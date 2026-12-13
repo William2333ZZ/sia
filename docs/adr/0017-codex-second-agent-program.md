@@ -155,5 +155,17 @@ addendum is the call itself.
   that stop. Precedence is unchanged: a quota the program reports wins over the Kernel's own endings; a login failure
   counts only when the program ended by itself; the gateway's stop counts when it ended the call, when the program
   failed by itself, or when the program also reported a quota (ADR-0035: the time limit otherwise wins).
-- `calls.call_agent` (the implementer and the reviewer) and `calls.run_triage` go through it; `step` pauses on
-  `outcome.stop` (`Cap`: limit reached; `Quota`: plan pause until `until`, else 15 minutes; `Login`: login pause).
+- **Every caller goes through it**: `calls.call_agent` (the implementer and the reviewer), `calls.run_triage`, the
+  core reviewer (`kernel_flow._ask_reviewer`) and a keeper round (`keeper._round`). No caller reads a program's
+  output itself. `Adapter.parse` and `agents.call_tokens` are gone.
+- **What a stop does** is in `step`: `hold` gives the program no new work while the stop lasts (`gates.mark_exhausted`
+  until `until`, else 15 minutes; `login_check.mark_broken`); `supplier_pause` is how a Run pauses (`Cap`: limit
+  reached; `Quota`: plan pause; `Login`: login pause). A Run's step pauses on it as before. When the core reviewer's
+  quota or login stops its call, the Run now parks the same way and no review is recorded, so the tree is not refused
+  (before, the call counted as a malformed answer and the tree was refused for good). When it stops a keeper round,
+  the round ends as `paused`: no Order is judged or handed to a person, and no round starts while the plan is used up
+  or the login is broken.
+- **The model gateway is handed in, not found.** `Adapter.relay(kernel_dir, run, config)` gives the gateway an
+  OpenCode call goes through (from the `opencode` settings in force, as before); `calls.call` passes it to
+  `sandbox_run.run` and reads its count and its stop itself. `sandbox_run` no longer looks for the gateway's boot
+  script in the command line, and the Kernel handle no longer carries the last call's gateway (`k.gateway`).

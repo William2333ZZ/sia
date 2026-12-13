@@ -2,10 +2,10 @@
 costs the Run.
 
 `call` is the one way the Kernel calls an agent program: it runs the program in the sandbox and reads what the call
-came to through the program's adapter (agents.CallOutcome), so nothing here depends on who did the work.
-`call_agent` makes the call for the implementer or the reviewer in one step of a Run; `run_triage` for the triage
-Agent (ADR-0022), charged to the Run it came from. Both take their instance from `new_instance` and book their cost
-and call record on the Run through `spend`.
+came to through the program's adapter (agents.CallOutcome), so nothing here depends on who did the work. Every
+caller goes through it: `call_agent` for the implementer or the reviewer in one step of a Run, `run_triage` for the
+triage Agent (ADR-0022), kernel_flow for the core reviewer, keeper for a keeper round. call_agent and run_triage take
+their instance from `new_instance` and book their cost and call record on the Run through `spend`.
 """
 
 from __future__ import annotations
@@ -109,10 +109,10 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     Raises ConfigError when the call does not start: the adapter refused the prompt, or the model gateway could not."""
     argv = adapter.argv(inst, prompt, budget, resume)
     before = plan_usage.latest(k.kernel_dir).get(inst.program)
+    gw = adapter.relay(k.kernel_dir, a["id"], k.config.raw())
     kind, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds, time_left, label,
-                                         agent_login=True)
+                                         agent_login=True, relay=gw)
     out = adapter.outcome(inst, stdout, code)
-    gw = k.gateway
     if gw is not None:  # the call went through the Kernel's model gateway: count what it counted, sub-agents included
         out = dataclasses.replace(out, tokens=dict(gw.tokens))
         ended = gw.ended_by()  # its token cap or the upstream's quota refusal (#715) ended the call: say that

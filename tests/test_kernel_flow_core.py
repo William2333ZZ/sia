@@ -13,7 +13,8 @@ import subprocess
 import sys
 import unittest
 
-from kernel import core_review, kernel_approval
+from kernel import core_review, gates, kernel_approval
+from kernel.supervisor import Kernel
 from tests.test_core_review import good_answer
 from tests.test_kernel_flow import Case as FlowCase
 from tests.test_kernel_switch import GIT
@@ -207,6 +208,27 @@ class NotPassed(Case):
         a = self.rejected()
         self.assertIn("同一家程序的席位重做", a["reason"])
         self.assertEqual(self.reviews(), [])
+
+
+class ReviewerStopped(Case):
+    def test_a_reviewer_out_of_quota_parks_the_run_and_the_same_tree_is_reviewed_once_it_is_back(self):
+        self.begin({"quota": True})
+        self.serve()
+        a = self.run_()
+        self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "plan"), a["reason"])
+        self.assertIn("核心复审者用的 假 Codex 套餐额度用完了", a["reason"])
+        self.assertEqual([c["outcome"] for c in self.reviews()], ["quota"])
+        self.assertEqual((self.records(), self.waiting()), ([], []), "no review is recorded: the tree is not refused")
+        self.assertEqual(list(gates.exhausted_until(Kernel(self.home.path))), ["fake-codex"])
+        # The quota is back: resumed, the same tree is reviewed, and passes.
+        (self.home.kernel / "state" / "programs.json").unlink()
+        cfg = json.loads((self.home.kernel / "config.json").read_text())
+        cfg["agent"]["behaviors"]["triage"] = {"when_prompt": {core_review.MARK: writes(GOOD)}}
+        (self.home.kernel / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
+        self.home.sia("resume", "1", timeout=600)
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), a["reason"])
+        self.assertEqual([r["outcome"] for r in self.records()], ["pass"])
 
 
 class Waits(Case):

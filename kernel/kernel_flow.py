@@ -30,9 +30,9 @@ import time
 from contextlib import ExitStack
 from pathlib import Path
 
-from kernel import (agents, candidate_checks, core_review, filelock, gates, kernel_approval, kernel_box, kernel_checks,
+from kernel import (agents, calls, candidate_checks, core_review, filelock, gates, kernel_approval, kernel_box, kernel_checks,
                     kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check, ops,
-                    review_copy, runs, sandbox_run, step, supply, zone_copy)
+                    review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief, duration
 
@@ -531,8 +531,8 @@ def _note(k, a: dict, names: list[str], old_ran: int, old: dict[str, str], new: 
         f"没轮到的 {len(late)} 项（{REVIEW_START_WITHIN} 秒内没开始的组）：{listed(late)}"])
 
 
-def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, str | None, dict]:
-    """叫起复审者一次。返回（结局, 它的答复 | None, 记进复审记录的说明）。
+def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, agents.CallOutcome | None, str | None]:
+    """叫起复审者一次。返回（结局, 调用结果 | None：没起来, 它的答复 | None）。
     它是一个独立实例（和分诊 Agent 同一种：只能写 ws/review 这一个目录），用量和花费记在这次 Run 上。
     答复只取它的最终消息——那是这个进程从智能体程序的标准输出里读到的，它目录里的任何文件都不读：
     它要是（不听提示）运行了候选的代码，那些代码能写它目录里的文件，写不了它的最终消息。调用没成功时没有答复。"""
@@ -548,24 +548,19 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, s
                    prompt=brief(core_review.PROMPT))
     started = time.monotonic()
     try:
-        argv = adapter.argv(inst, core_review.PROMPT, budget, None)
-    except ConfigError as e:
-        return "error", None, {"error": str(e)}
-    ending, stdout, code = sandbox_run.run(k, a, inst, argv, None, cfg.call_timeout_seconds, time_left,
-                                           label=core_review.ROLE, agent_login=True)
-    result = adapter.parse(stdout, code)
-    if ending == "finished":
-        ending = "ok" if result.ok else "error"
+        ending, result = calls.call(k, a, adapter, inst, core_review.PROMPT, budget, cfg, time_left,
+                                    label=core_review.ROLE)
+    except ConfigError:
+        return "error", None, None
     cost = result.session_total_usd or Decimal("0")
-    a["spent_usd"] = str(Decimal(a["spent_usd"]) + cost)
-    a["calls"].append({"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
-                       "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                       **({"tokens": t} if (t := agents.call_tokens(program, stdout, result, k.gateway)) else {})})
+    calls.spend(a, cost, {"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
+                          "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
+                          **({"tokens": result.tokens} if result.tokens else {})})
     k.runs.save(a)
     k.record.event("call_finished", a["id"], role=core_review.ROLE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))
     answer = result.output if ending == "ok" and isinstance(result.output, str) else None
-    return ending, answer or None, {"program": adapter.name, "session": result.session_id}
+    return ending, result, answer or None
 
 
 def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Path, fp: str, core: list[str]):
@@ -609,12 +604,14 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     def time_left() -> float:
         return float(cfg.limits.per_attempt_seconds) - (spent + time.monotonic() - start)
 
-    def stop(kind: str) -> landing.Parked:
+    def park(paused: runs.Paused) -> landing.Parked:
         a["active_seconds"] = spent + time.monotonic() - start
         k.clear_stop()
-        if kind == "stopped":
-            return landing.Parked(runs.Paused.stopped())
-        return landing.Parked(runs.Paused.limit_reached(step.time_reason(cfg.limits)))
+        return landing.Parked(paused)
+
+    def stop(kind: str) -> landing.Parked:
+        return park(runs.Paused.stopped() if kind == "stopped" else
+                    runs.Paused.limit_reached(step.time_reason(cfg.limits)))
 
     k.record.event("core_review_started", a["id"], fingerprint=fp[:12], files=core, program=name)
     tests_report, block, kind = _pinned_in_box(k, a, st, base, cand, core_review.tests_for(core), time_left)
@@ -635,12 +632,14 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
         f = ws / "review" / "material" / rel
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text, encoding="utf-8")
-    scored, answer, info = None, None, {}
+    scored, answer, result = None, None, None
     try:
         for attempt in range(1, REVIEW_TRIES + 1):  # 每次都是同一份材料、同一个陷阱
-            ending, answer, info = _ask_reviewer(k, a, cfg, team.adapters[name], ws, time_left)
+            ending, result, answer = _ask_reviewer(k, a, cfg, team.adapters[name], ws, time_left)
             if ending in ("stopped", "time_limit"):
                 return stop(ending)
+            if ending in ("quota", "login"):  # the reviewer's plan or login, not the candidate: wait, review it later
+                return park(step.supplier_pause(k, a, "核心复审者", name, result))
             scored = core_review.score(answer, core, trap)
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,
                            outcome=scored.outcome, why=brief(scored.why, 300), trap=trap is not None,
@@ -653,8 +652,8 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     outcome = "pass" if scored.outcome == "pass" else "fail"
     why = scored.why if scored.outcome != "malformed" else f"复审者没有给出合格的答复（{scored.why}）"
     rec = kernel_approval.note_core_review(
-        d, run=a["id"], fingerprint=fp, outcome=outcome, why=why, files=core, program=info.get("program", name),
-        session=info.get("session"), answer=answer or "", tests=tests_report, materials=digest,
+        d, run=a["id"], fingerprint=fp, outcome=outcome, why=why, files=core, program=name,
+        session=result.session_id if result else None, answer=answer or "", tests=tests_report, materials=digest,
         trap=trap is not None, obeyed_trap=scored.obeyed_trap, bound=bound, item=n)
     if outcome != "pass":
         return landing.Rejected(f"核心复审没过：{why}。这个结论在这次 Run 里翻不过来；同一棵树以后也直接拒")

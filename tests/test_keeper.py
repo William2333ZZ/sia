@@ -1308,6 +1308,25 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(self.verdicts()[-1][0], crash)
         self.assertIn("keeper.orders", self.sia_ok("status"))
 
+    def test_a_keeper_out_of_quota_judges_nothing_and_no_round_starts_until_the_plan_is_back(self):
+        n, = self.placed(("给 hello 命令加一个 --name 参数", "验收条件：hello --name x 输出 hi x。"),
+                         behavior={"quota": True}, orders="act")
+        self.serve()
+        self.assertEqual([r["outcome"] for r in self.rounds()], ["paused"])
+        self.assertIn("套餐额度用完了", self.rounds()[0]["why"])
+        self.assertEqual(self.verdicts(), [], "nothing judged, nothing handed to a person")
+        self.assertEqual([o.number for o in self.waiting()], [n])
+        self.assertEqual(list(gates.exhausted_until(self.kernel())), ["fake"])
+        self.assertIn("暂停了", self.sia_ok("status"))
+        self.serve()
+        self.assertEqual(len(self.rounds()), 1, "no round while its plan is used up")
+        # The plan is back: the next round judges the Order.
+        (self.home.kernel / "state" / "programs.json").unlink()
+        self.keep("on", proposes(verdict(n, "approve")), orders="act")
+        self.serve()
+        self.assertEqual([r["outcome"] for r in self.rounds()], ["paused", "ok"])
+        self.assertEqual([v[:2] for v in self.verdicts()], [(n, "approve")])
+
     def test_dedupe_against_open_and_recently_delivered_orders_comes_before_approval(self):
         self.home.setup({1: impl_writes({"sia/hello.py": "X = 1\n"})}, parallel=2, decision=test_picking.CLI)
         first = self.home.file_and_approve(title="给 hello 命令加一个 --name 参数", body="验收条件：hello --name x 输出 hi x。")

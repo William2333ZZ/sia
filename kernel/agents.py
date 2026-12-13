@@ -283,7 +283,7 @@ def codex_outcome(inst: launcher.Instance, stdout: str, exit_code: int) -> CallO
 
 def opencode_outcome(stdout: str, exit_code: int) -> CallOutcome:
     """OpenCode's output. It prints no plan reading; its tokens are the main session's (calls.call counts the
-    gateway's instead when the call went through it)."""
+    gateway's instead: sub-agents included)."""
     out = parse_opencode_json(stdout, exit_code)
     return _said(out, None, out.tokens)
 
@@ -317,27 +317,19 @@ def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> 
     return prompt if resumed else preamble + prompt
 
 
-def call_tokens(program: str, stdout: str, result: CallOutcome, gateway: "Gateway | None" = None) -> dict | None:
-    """一次调用记进账的词元数。program 是实例状态的名字（supply.Program.family）。
-    经内核转发的，以转发数的为准：子智能体花的也在内。"""
-    if gateway is not None:
-        return dict(gateway.tokens)
-    if program == "claude-code":
-        return plan_usage.claude_tokens(stdout)
-    return result.tokens
-
-
 class Adapter(Protocol):
     name: str
 
     def argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
              resume: str | None = None) -> list[str]: ...
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome: ...
-
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         """What the call came to, in the Kernel's terms (CallOutcome): its result, cost, tokens, plan reading and stop.
         Everything a supplier prints in its own way is read here, not by the Kernel."""
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> Gateway | None:
+        """The Kernel's model gateway this program's call goes through (ADR-0030), set up from the Kernel config in
+        force (config); None when it needs none. Raises ConfigError when the gateway cannot be set up."""
 
 
 class ClaudeCodeAdapter:
@@ -347,11 +339,11 @@ class ClaudeCodeAdapter:
              resume: str | None = None) -> list[str]:
         return launcher.claude_argv(inst, prompt, max_budget_usd, resume)
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return parse_claude_json(stdout, exit_code)
-
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return claude_outcome(stdout, exit_code)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
+        return None
 
 
 class FakeAdapter:
@@ -369,11 +361,11 @@ class FakeAdapter:
                 "--role", inst.role, "--max-budget-usd", usd_arg(max_budget_usd), "-p", prompt,
                 *(("--resume", resume) if resume else ())]
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return parse_claude_json(stdout, exit_code)
-
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return claude_outcome(stdout, exit_code)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
+        return None
 
 
 class CodexAdapter:
@@ -383,13 +375,13 @@ class CodexAdapter:
              resume: str | None = None) -> list[str]:
         return launcher.codex_argv(inst, codex_prompt(prompt, bool(resume)), resume)
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return parse_codex_json(stdout, exit_code)
-
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         """Codex does not say which model it used: the one launcher runs for this role."""
         model = launcher.codex_model_for(inst.role) if inst.role in launcher.CODEX_MODELS else ""
         return dataclasses.replace(codex_outcome(inst, stdout, exit_code), model=model)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
+        return None
 
 
 class FakeCodexAdapter(FakeAdapter):
@@ -401,11 +393,11 @@ class FakeCodexAdapter(FakeAdapter):
         return [*super().argv(inst, codex_prompt(prompt, bool(resume)), max_budget_usd, resume),
                 "--format", "codex"]
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return parse_codex_json(stdout, exit_code)
-
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return codex_outcome(inst, stdout, exit_code)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
+        return None
 
 
 @dataclass(frozen=True)
@@ -525,11 +517,13 @@ class OpenCodeAdapter:
                 str(s.binary), "run", "--format", "json", "--model", f"{s.provider}/{s.model}",
                 *(("--session", launcher.checked_session_id(resume)) if resume else ()), prompt]
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return dataclasses.replace(parse_opencode_json(stdout, exit_code), model=self.settings.model)
-
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return dataclasses.replace(opencode_outcome(stdout, exit_code), model=self.settings.model)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> Gateway:
+        """Every OpenCode call goes through the gateway, with the "opencode" settings in force now (a cap raised
+        during a Run counts from its next call)."""
+        return Gateway(opencode_settings(config.get("opencode")), kernel_dir, run)
 
 
 # ====================================================================== 模型转发（ADR-0030）
@@ -1097,11 +1091,11 @@ class FakeOpenCodeAdapter(FakeAdapter):
         return [*super().argv(inst, codex_prompt(prompt, bool(resume), OPENCODE_PREAMBLE), max_budget_usd, resume),
                 "--format", "opencode"]
 
-    def parse(self, stdout: str, exit_code: int) -> CallOutcome:
-        return parse_opencode_json(stdout, exit_code)
-
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return opencode_outcome(stdout, exit_code)
+
+    def relay(self, kernel_dir: Path, run: str, config: dict) -> None:
+        return None
 
 
 # 额度用完时互相替补的另一家。OpenCode 没有替补。
