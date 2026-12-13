@@ -69,7 +69,7 @@ the modules it names.
 | `parallel_attempts` | 1 | How many Runs at once |
 | `network` | required | `{"proxy": "http://HOST:PORT"}`, or `{"proxy": null}` for a direct connection |
 | `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}`; see below |
-| `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops. A local project's result lands in the Kernel's copy, never in your folder |
+| `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops, and the project's next Order starts without it. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, never in your folder |
 | `decision_maker` | required | `{"kind": "cli"}`: questions go to `sia inbox` |
 | `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `gh` |
 | `call_timeout_seconds` | 1800 | One agent call |
@@ -106,6 +106,7 @@ there as a pull request into a `sia-live` branch.
 | A Line package | `sia line install <dir>` | New Runs use it; `sia line back <name>` returns |
 
 Switch the Kernel first, then add config keys only the new Kernel knows. Before switching back, remove them.
+A Kernel older than 0.1.0 ignores `merge_projects`, so switching back to one merges project pull requests again.
 
 ## Releases
 

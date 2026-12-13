@@ -90,8 +90,11 @@ git -C ~/code/my-app pull "$SIA_HOME/kernel/state/projects/my-app/local.git" mai
 - Only you can loosen a limit: by editing `$SIA_HOME/kernel/config.json` yourself, or by approving a change to
   the Kernel. Agents cannot reach that file, nothing in an Order, a Line package or SIA's own code can change
   it, and SIA changing its own Kernel is off by default.
-- On GitHub, SIA pushes a branch, opens the pull request and stops; you merge it. `"merge_projects": true` in
-  the config has the Kernel merge once the checks pass.
+- For a project on GitHub, SIA pushes a branch, opens the pull request and stops; you merge it.
+  `"merge_projects": true` in the config has the Kernel merge once the checks pass. Until you merge, the next
+  Order for that project starts from its branch without the open pull request, so two Orders that change the
+  same file conflict. The key covers projects only: SIA's own part, when it publishes to GitHub, still merges
+  each new version into its own branch.
 - Picking its own work, the keeper agent, the triage agent and changes to the Kernel itself are off until you
   turn them on in the config.
 - `sia stop` stops every Run and keeps its workspace. `sia rollback <version>` returns SIA's own part to an
@@ -117,6 +120,8 @@ To go back to the Kernel before:
 sia switch-kernel --back
 sia --version
 ```
+
+A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again.
 
 ## Linux (experimental)
 

@@ -73,7 +73,7 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
         (re.compile(r"<tag>"), lambda run: f"{run.replace('<tag>', f'v{new}')}\nWANT={new}", f"<tag> is v{new}"),
         (re.compile(r"^sia switch-kernel --back$"), lambda run: f"{run}\nWANT={old}", f"then SIA {old} is expected"),
         (re.compile(r"^sia --version$"),
-         lambda run: f"{run}\nsia --version | grep \"^SIA $WANT (Kernel code at \" >/dev/null",
+         lambda run: f"{run}\nsia --version | grep \"^SIA $WANT (Kernel \" >/dev/null",
          "then it must name the release switched to"),
     ]
 
@@ -181,12 +181,12 @@ def main() -> int:
     t = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-clean-home-")))
     home = prepare(t, a.ref, old)
     rules = deviations(t, old, new)
-    readme = git("-C", str(REPO), "show", f"{a.ref}:README.md")
+    readme = (REPO / "README.md").read_text()  # as it is now, so an uncommitted break fails too
     script, used = bash_script(readme_lines(readme), rules)
     (t / "readme.sh").write_text(script)
     env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "en_US.UTF-8",
            **{k: os.environ[k] for k in ("TMPDIR", "USER", "LOGNAME") if k in os.environ}}
-    head = [f"clean_home: README.md of {git('-C', str(REPO), 'rev-parse', '--short', a.ref)} on "
+    head = [f"clean_home: README.md as in {REPO}, code of {git('-C', str(REPO), 'rev-parse', '--short', a.ref)}, on "
             f"{sys.platform}, Python {sys.version.split()[0]}, {git('--version')}",
             f"throwaway folder {t}; HOME={home}", "", "What differs from the README, and why:",
             *(f"  - {x}" for x in used), ""]
