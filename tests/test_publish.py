@@ -1,17 +1,19 @@
-"""把每次尝试发布到 GitHub（任务单 #28，ADR-0018）。
+"""Publish every Run to GitHub (locked Order #28, ADR-0018).
 
-用假 GitHub（kernel/state/fake-github.json 记 PR，同目录的 fake-github.git 裸仓库收推送）和假智能体，
-不花钱、不联网。真实 GitHub 上的实测在 tests/test_real_channels.py（要设环境变量才跑）。
+With the fake GitHub (kernel/state/fake-github.json records PRs; the bare repository fake-github.git in the same
+folder takes the pushes) and fake agents: no cost, no network. The real-GitHub test is in
+tests/test_real_channels.py (it runs only when an environment variable is set).
 
-验收条件对应：
-- 成功的尝试在 GitHub 上留下一个 PR，改动与换上的版本一致，正文是变更说明，换上时内核合并它：PublishedAttempts
-- 验证失败的尝试，PR 被关闭并写明原因：PublishedAttempts
-- 内核路径上的文件不会被发布覆盖：KernelPathsStayTheKernels
-- `sia rollback` 之后 GitHub 上有记录：PublishedAttempts
-- GitHub 连不上不挡干活和换版本，连上后补发：GitHubDown
-- 交回动手方重做时更新同一个 PR：tests/test_parallel.py 的交回测试
+Acceptance items:
+- A successful Run leaves one PR on GitHub whose changes match the swapped-in version, whose body is the change
+  note, and which the Kernel merges at the swap: PublishedAttempts
+- A Run that fails its checks has its PR closed with the reason: PublishedAttempts
+- Files on Kernel paths are never overwritten by publishing: KernelPathsStayTheKernels
+- `sia rollback` leaves a record on GitHub: PublishedAttempts
+- GitHub being unreachable does not hold up work or version swaps; it is sent once connected: GitHubDown
+- Sending work back to the implementer updates the same PR: the send-back test in tests/test_parallel.py
 
-一条命令重跑：python3 -m unittest tests.test_publish -v
+Rerun with one command: python3 -m unittest tests.test_publish -v
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from kernel.supervisor import Kernel
 from tests.test_kernel_skeleton import REPO, Home
 from tests.test_version_store import BRICKED_ORCHESTRATE, GOOD_IMPL, NOTE, REVIEWER
 
-# 自带检查照样通过，防砖化检查才拦得住（tests/test_version_store）。
+# The candidate's own checks still pass; only the self-change check catches it (tests/test_version_store).
 BRICKED = {"write_files": {"sia/orchestrate.py": BRICKED_ORCHESTRATE}, "follow_self_check": True}
 
 
@@ -76,7 +78,7 @@ class Case(unittest.TestCase):
         self.addCleanup(self.home.cleanup)
 
     def assert_live_is_version(self, n: int, ref: str = "sia-live") -> None:
-        """分支上的树 = 内核文件（来自这份内核代码）+ 第 n 版的文件树，一一对应。"""
+        """The tree on the branch = the Kernel files (from this Kernel's code) + version n's file tree, one to one."""
         files = self.home.files(ref)
         mutable = {p: b for p, b in files.items() if not ownership.is_kernel(p)}
         self.assertEqual(mutable, self.home.version_files(n))
@@ -87,89 +89,91 @@ class Case(unittest.TestCase):
 class PublishedAttempts(Case):
     def test_installed_attempt_has_one_merged_pr_matching_the_new_version(self):
         self.home.configure(GOOD_IMPL)
-        r = self.home.sia("run", "加一条打招呼的命令")
+        r = self.home.sia("run", "add a greeting command")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         [pr] = self.home.prs()
         self.assertEqual((pr["head"], pr["base"], pr["state"]), ("sia/a-0001", "sia-live", "merged"))
-        # 正文是变更说明，写明对应的 issue、动手方和把关方是哪种程序。
+        # The body is the change note, naming the issue and which program the implementer and the reviewer are.
         self.assertTrue(pr["body"].startswith(NOTE.strip()))
-        for words in ("对应的 issue：没有", "加一条打招呼的命令", "动手方：假 Claude", "把关方：假 Claude",
-                      "第 1 次尝试（a-0001）", "SIA 自己的版本库是准的"):
+        for words in ("Issue: none", "add a greeting command", "Implementer: 假 Claude", "reviewer: 假 Claude",
+                      "Run 1 (a-0001)", "SIA's own version store is the truth"):
             self.assertIn(words, pr["body"])
-        self.assertTrue(pr["title"].startswith("第 1 次尝试："))
-        # 两道检查的结果作为评论贴上。
+        self.assertTrue(pr["title"].startswith("Run 1: "))
+        # The results of both checks are posted as comments.
         comments = "\n".join(pr["comments"])
         self.assertIn("候选版本自带的检查：通过", comments)
         self.assertIn("防砖化检查：通过", comments)
-        # 合并之后主线分支就是第 2 版；PR 带进来的只有这次尝试的改动。
+        # After the merge the main branch is version 2; the PR brings in only this Run's changes.
         self.assert_live_is_version(2)
         merge = self.home.git("rev-parse", "sia-live").strip()
         self.assertEqual(self.home.git("diff", "--name-only", f"{merge}^1", merge).split(), ["sia/greet.py"])
-        self.assertIn("第 2 版", self.home.git("log", "-1", "--format=%s", "sia-live"))
+        self.assertIn("Version 2", self.home.git("log", "-1", "--format=%s", "sia-live"))
         ledger = json.loads((self.home.path / "kernel/state/publish/ledger.json").read_text())
         self.assertEqual(ledger["versions"]["2"], {"commit": merge, "pr": pr["number"]})
         self.assertEqual(json.loads((self.home.path / "kernel/state/publish/outbox.json").read_text()), [])
 
     def test_rejected_attempt_closes_its_pr_with_the_reason(self):
         self.home.configure(BRICKED)
-        r = self.home.sia("run", "精简一下代码")
+        r = self.home.sia("run", "trim the code")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         [pr] = self.home.prs()
         self.assertEqual(pr["state"], "closed")
-        self.assertIn("没有换上", pr["comments"][-1])
+        self.assertIn("Not swapped in", pr["comments"][-1])
         self.assertIn("防砖化检查没通过", pr["comments"][-1])
         self.assertIn("运行版本保持不变，仍是第 1 版", pr["comments"][-1])
         self.assert_live_is_version(1)
 
     def test_attempt_refused_before_the_queue_opens_no_pr(self):
-        # 没有变更说明：进入换上前排队之前就被拒绝，不开 PR，也不动 GitHub。
+        # No change note: refused before entering the queue to swap in; no PR opened, GitHub not touched.
         self.home.write_config(behaviors={"implementer": {"write_files": {"sia/greet.py": "x\n"}}},
                                github={"kind": "fake"})
-        r = self.home.sia("run", "没有变更说明")
+        r = self.home.sia("run", "no change note")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("没有变更说明", r.stdout)
         self.assertFalse(self.home.bare.exists())
 
     def test_rollback_leaves_a_commit_and_a_note_on_the_rolled_back_pr(self):
         self.home.configure(GOOD_IMPL)
-        self.assertEqual(self.home.sia("run", "加一条打招呼的命令").returncode, 0)
+        self.assertEqual(self.home.sia("run", "add a greeting command").returncode, 0)
         r = self.home.sia("rollback", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue(self.home.git("log", "-1", "--format=%s", "sia-live").startswith("退回到第 1 版（原来运行第 2 版）"))
+        self.assertTrue(self.home.git("log", "-1", "--format=%s", "sia-live").startswith(
+            "Roll back to version 1 (version 2 was running)"))
         self.assert_live_is_version(1)
         [pr] = self.home.prs()
-        self.assertIn("第 2 版已被退回", pr["comments"][-1])
-        # 退回之后再换上新版本，主线分支照样跟着运行版本走。
-        self.assertEqual(self.home.sia("run", "再加一次").returncode, 0)
+        self.assertIn("Version 2, which this PR swapped in, was rolled back", pr["comments"][-1])
+        # After the rollback a new version is swapped in, and the main branch still follows the current version.
+        self.assertEqual(self.home.sia("run", "add it once more").returncode, 0)
         self.assert_live_is_version(3)
         self.assertEqual([p["state"] for p in self.home.prs()], ["merged", "merged"])
 
     def test_branch_names_come_from_the_config(self):
         self.home.configure(GOOD_IMPL, publish={"branch": "sia-live-test", "prefix": "sia-test/"})
-        self.assertEqual(self.home.sia("run", "加一条打招呼的命令").returncode, 0)
+        self.assertEqual(self.home.sia("run", "add a greeting command").returncode, 0)
         [pr] = self.home.prs()
         self.assertEqual((pr["head"], pr["base"]), ("sia-test/a-0001", "sia-live-test"))
         self.assert_live_is_version(2, "sia-live-test")
 
     def test_publishing_can_be_turned_off(self):
         self.home.configure(GOOD_IMPL, publish=False)
-        self.assertEqual(self.home.sia("run", "加一条打招呼的命令").returncode, 0)
+        self.assertEqual(self.home.sia("run", "add a greeting command").returncode, 0)
         self.assertFalse(self.home.bare.exists())
         self.assertFalse((self.home.path / "kernel/state/publish").exists())
 
     def test_versions_installed_before_publishing_started_still_reach_the_live_branch(self):
-        # 正式主目录换上这版内核时已经有好几版了，也可能有一次尝试正在检查（进队时还没开始发布，没有 PR）。
+        # When the real home switches to this Kernel it already has several versions, and a Run may be in its checks
+        # (queued before publishing started, so it has no PR).
         self.home.configure(GOOD_IMPL, publish=False)
-        self.assertEqual(self.home.sia("run", "加一条打招呼的命令").returncode, 0)
+        self.assertEqual(self.home.sia("run", "add a greeting command").returncode, 0)
         self.home.configure(GOOD_IMPL)
         k = Kernel(str(self.home.path))
         publish.installed(k, k.runs.get("a-0001"), 2)
         self.assertEqual(self.home.prs(), [])
         self.assert_live_is_version(2)
-        self.assertIn("开始发布：SIA 运行版本第 2 版", self.home.git("log", "--format=%s", "sia-live"))
-        # 之后的尝试照常一个 PR，PR 里只有它自己的改动。
-        self.home.configure({"write_files": {"sia/bye.py": "print('再见')\n"}, "follow_self_check": True})
-        self.assertEqual(self.home.sia("run", "加一条道别的命令").returncode, 0)
+        self.assertIn("Start publishing: SIA's current version 2", self.home.git("log", "--format=%s", "sia-live"))
+        # Later Runs get one PR each as usual, holding only their own changes.
+        self.home.configure({"write_files": {"sia/bye.py": "print('bye')\n"}, "follow_self_check": True})
+        self.assertEqual(self.home.sia("run", "add a goodbye command").returncode, 0)
         [pr] = self.home.prs()
         self.assertEqual(pr["state"], "merged")
         merge = self.home.git("rev-parse", "sia-live").strip()
@@ -178,17 +182,17 @@ class PublishedAttempts(Case):
 
     def test_rollback_before_publishing_started_still_leaves_a_record(self):
         self.home.configure(GOOD_IMPL, publish=False)
-        self.assertEqual(self.home.sia("run", "加一条打招呼的命令").returncode, 0)
+        self.assertEqual(self.home.sia("run", "add a greeting command").returncode, 0)
         self.home.configure(GOOD_IMPL)
         self.assertEqual(self.home.sia("rollback", "1").returncode, 0)
         log = self.home.git("log", "--format=%s", "sia-live").splitlines()
-        self.assertTrue(log[0].startswith("退回到第 1 版（原来运行第 2 版）"), log)
-        self.assertTrue(log[1].startswith("开始发布：SIA 运行版本第 2 版"), log)
+        self.assertTrue(log[0].startswith("Roll back to version 1 (version 2 was running)"), log)
+        self.assertTrue(log[1].startswith("Start publishing: SIA's current version 2"), log)
         self.assert_live_is_version(1)
 
     def test_master_is_never_written(self):
         self.home.configure(GOOD_IMPL)
-        self.assertEqual(self.home.sia("run", "加一条打招呼的命令").returncode, 0)
+        self.assertEqual(self.home.sia("run", "add a greeting command").returncode, 0)
         self.assertEqual(self.home.git("branch", "--format=%(refname:short)").split(), ["sia-live", "sia/a-0001"])
 
 
@@ -198,34 +202,35 @@ class GitHubDown(Case):
         store = self.home.path / "kernel" / "state" / "fake-github.json"
         store.parent.mkdir(parents=True)
         store.write_text(json.dumps({"next": 1, "issues": {}, "prs": {}, "fail": {"*": -1}}))
-        r = self.home.sia("run", "加一条打招呼的命令")
+        r = self.home.sia("run", "add a greeting command")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("已换上第 2 版", r.stdout)
         self.assertEqual(self.home.prs(), [])
         status = self.home.sia("status").stdout
-        self.assertIn("项没发布到 GitHub", status)
+        self.assertIn("not yet published to GitHub", status)
         self.assertIn("sia publish", status)
-        # 还连不上时 `sia publish` 照实说，退出状态 3。
+        # While GitHub is still down, `sia publish` says so, exit status 3.
         self.assertEqual(self.home.sia("publish").returncode, 3)
-        # 连上之后补发：PR 开了、贴了检查结果、合并了，主线分支就是第 2 版。
+        # Once connected it is sent: the PR is opened, the check results posted, and it is merged; the main branch is
+        # version 2.
         data = self.home.github()
         data["fail"] = {}
         store.write_text(json.dumps(data))
         r = self.home.sia("publish")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("要发布到 GitHub 的都发了", r.stdout)
+        self.assertIn("Everything to publish to GitHub has been sent", r.stdout)
         [pr] = self.home.prs()
         self.assertEqual(pr["state"], "merged")
         self.assertIn("防砖化检查：通过", "\n".join(pr["comments"]))
         self.assert_live_is_version(2)
-        self.assertNotIn("没发布到 GitHub", self.home.sia("status").stdout)
+        self.assertNotIn("not yet published to GitHub", self.home.sia("status").stdout)
 
     def test_a_failure_halfway_resumes_without_opening_a_second_pr(self):
         self.home.configure(GOOD_IMPL)
         store = self.home.path / "kernel" / "state" / "fake-github.json"
         store.parent.mkdir(parents=True)
         store.write_text(json.dumps({"next": 1, "issues": {}, "prs": {}, "fail": {"merge_pr": -1}}))
-        self.assertEqual(self.home.sia("run", "加一条打招呼的命令").returncode, 0)
+        self.assertEqual(self.home.sia("run", "add a greeting command").returncode, 0)
         [pr] = self.home.prs()
         self.assertEqual(pr["state"], "open")
         data = self.home.github()
@@ -242,12 +247,12 @@ class KernelPathsStayTheKernels(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, tree = Path(tmp) / "repo.git", Path(tmp) / "tree"
             publish.init_repo(repo)
-            evil = {"kernel/supervisor.py": "坏了", "docs/adr/0001-standalone-system-with-heterogeneous-agents.md": "改了",
-                    "tests/test_version_store.py": "删光", ".gitignore": "*", "sia/new.py": "VALUE = 1\n"}
+            evil = {"kernel/supervisor.py": "broken", "docs/adr/0001-standalone-system-with-heterogeneous-agents.md": "changed",
+                    "tests/test_version_store.py": "all gone", ".gitignore": "*", "sia/new.py": "VALUE = 1\n"}
             for rel, text in evil.items():
                 (tree / rel).parent.mkdir(parents=True, exist_ok=True)
                 (tree / rel).write_text(text)
-            version = publish._snapshot(repo, tree, sorted(evil))  # 故意绕过筛选，看合成时也挡得住
+            version = publish._snapshot(repo, tree, sorted(evil))  # skips the filter on purpose: combining must still stop it
             kernel = publish._snapshot(repo, ownership.KERNEL_SOURCE, publish._kernel_files())
             full = publish._combine(repo, kernel, version)
 
@@ -274,35 +279,36 @@ class Settings(unittest.TestCase):
 
     def test_the_instances_open_pr_request_only_supplies_title_and_description(self):
         from kernel import order_ops
-        a = {"id": "a-0003", "number": 3, "request": "需求", "item": {"number": 12, "title": "工作项"},
-             "base_version": 4, "change_note": "变更说明"}
-        ok, data, output = order_ops.op_open_pr(None, a, {"title": "加上道别命令", "body": "动手方的说明"})
+        a = {"id": "a-0003", "number": 3, "request": "the request", "item": {"number": 12, "title": "an Order"},
+             "base_version": 4, "change_note": "the change note"}
+        ok, data, output = order_ops.op_open_pr(None, a, {"title": "Add a goodbye command", "body": "the implementer's note"})
         self.assertTrue(ok)
         self.assertIn("PR 由内核开", output)
-        self.assertEqual(publish._title(a), "第 3 次尝试：加上道别命令")
+        self.assertEqual(publish._title(a), "Run 3: Add a goodbye command")
 
         class K:
             config = Config(Path("/nonexistent"))
         body = publish._body(K, a)
-        self.assertTrue(body.startswith("变更说明"))
-        self.assertIn("对应的 issue：#12", body)
-        self.assertTrue(body.endswith("## 动手方写的 PR 说明\n\n动手方的说明"))
+        self.assertTrue(body.startswith("the change note"))
+        self.assertIn("Issue: #12", body)
+        self.assertTrue(body.endswith("## PR description from the implementer\n\nthe implementer's note"))
 
     def test_programs_are_named_per_role(self):
         self.assertEqual(publish._program({"adapter": "claude-code"}, "implementer"), "Claude Code")
         agent = {"adapter": "claude-code", "roles": {"implementer": {"adapter": "codex", "model": "gpt-5"}}}
-        self.assertEqual(publish._program(agent, "implementer"), "Codex（gpt-5）")
+        self.assertEqual(publish._program(agent, "implementer"), "Codex (gpt-5)")
         self.assertEqual(publish._program(agent, "reviewer"), "Claude Code")
 
 
 @unittest.skipUnless(os.environ.get("SIA_LIVE_GITHUB") == "1",
-                     "设置 SIA_LIVE_GITHUB=1 才在真实仓库里开测试用的分支和 PR（假智能体，不花钱）")
+                     "set SIA_LIVE_GITHUB=1 to open test branches and PRs in a real repository (fake agents, no cost)")
 class PublishLive(unittest.TestCase):
-    """真实 GitHub：一次换上（PR 合并）、一次没换上（PR 关闭）、一次退回，都发到测试用的分支上。
-
-    主线分支和尝试分支都带时间戳前缀（sia-test28-…），不碰 master，也不碰正式的 sia-live。
-    内核文件取自 GitHub 上 master 的那一份（而不是这份工作树），所以推上去的只有 master 已有的内核代码，
-    加上假智能体的改动。测完分支和 PR 留着，供人在 GitHub 上查看。"""
+    """The real GitHub: one swap in (PR merged), one not swapped in (PR closed) and one rollback, all published to test
+    branches.
+    The main branch and the Run branches carry a timestamp prefix (sia-test28-...); neither master nor the real
+    sia-live is touched. The Kernel files are master's copy on GitHub (not this working tree), so what is pushed is
+    only Kernel code master already has, plus the fake agents' changes. The branches and PRs stay after the test,
+    for a person to look at on GitHub."""
 
     REPO = "William2333ZZ/sia"
 
@@ -323,20 +329,20 @@ class PublishLive(unittest.TestCase):
                           github={"kind": "gh", "repo": self.REPO, "publish": {"branch": branch, "prefix": prefix}})
         gh = GhGitHub(self.REPO)
 
-        def kernel() -> Kernel:  # 每条命令一个 Kernel，像命令行那样用完就放开运行锁
+        def kernel() -> Kernel:  # one Kernel per command, released after use like the command line, so the run lock is free
             k = Kernel(str(home.path))
             self.addCleanup(lambda: getattr(k, "lock_file", None) and k.lock_file.close())
             return k
 
         with unittest.mock.patch.object(ownership, "KERNEL_SOURCE", master):
             k = kernel()
-            code, report = k.run("加一条打招呼的命令")
+            code, report = k.run("add a greeting command")
             k.lock_file.close()
             self.assertEqual(code, 0, report)
             self.assertEqual(json.loads((home.path / "kernel/state/publish/outbox.json").read_text()), [], report)
             ledger = json.loads((home.path / "kernel/state/publish/ledger.json").read_text())
             first = ledger["prs"]["a-0001"]["pr"]
-            print(f"\n换上的尝试：PR #{first}（{prefix}a-0001 → {branch}）", file=sys.stderr)
+            print(f"\nRun swapped in: PR #{first} ({prefix}a-0001 -> {branch})", file=sys.stderr)
             pr = gh.get_pr(first)
             self.assertEqual((pr["state"], pr["head"], pr["base"]), ("merged", f"{prefix}a-0001", branch))
             self.assertTrue(pr["body"].startswith(NOTE.strip()))
@@ -345,12 +351,12 @@ class PublishLive(unittest.TestCase):
             home.write_config(behaviors={"implementer": BRICKED, "reviewer": REVIEWER},
                               github={"kind": "gh", "repo": self.REPO, "publish": {"branch": branch, "prefix": prefix}})
             k = kernel()
-            code, report = k.run("精简一下代码")
+            code, report = k.run("trim the code")
             k.lock_file.close()
             self.assertEqual(code, 1, report)
             ledger = json.loads((home.path / "kernel/state/publish/ledger.json").read_text())
             second = ledger["prs"]["a-0002"]["pr"]
-            print(f"没换上的尝试：PR #{second}", file=sys.stderr)
+            print(f"Run not swapped in: PR #{second}", file=sys.stderr)
             pr = gh.get_pr(second)
             self.assertEqual(pr["state"], "closed")
             self.assertIn("防砖化检查没通过", pr["comments"][-1])
@@ -359,12 +365,12 @@ class PublishLive(unittest.TestCase):
             code, report = version_flow.rollback(kernel(), "1")
             self.assertEqual(code, 0, report)
             self.assertEqual(json.loads((home.path / "kernel/state/publish/outbox.json").read_text()), [])
-            self.assertIn("第 2 版已被退回", gh.get_pr(first)["comments"][-1])
+            self.assertIn("Version 2, which this PR swapped in, was rolled back", gh.get_pr(first)["comments"][-1])
         log = subprocess.run(["git", "--git-dir", str(home.path / "kernel/state/publish/repo.git"), "log",
                               "--format=%s", "-3", f"refs/remotes/origin/{branch}"],
                              capture_output=True, text=True, check=True).stdout
-        print(f"{branch} 最近的提交：\n{log}", file=sys.stderr)
-        self.assertTrue(log.startswith("退回到第 1 版（原来运行第 2 版）"))
+        print(f"Latest commits on {branch}:\n{log}", file=sys.stderr)
+        self.assertTrue(log.startswith("Roll back to version 1 (version 2 was running)"))
 
 
 if __name__ == "__main__":
