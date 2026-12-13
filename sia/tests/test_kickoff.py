@@ -312,8 +312,10 @@ class ResumedTurns(unittest.TestCase):
         self.assertEqual(nxt["prompt"], 'Kernel reply: not sent\n{"why": "no reason given"}')
 
     WRAPUP = ('The verdict is in: {verdict}. Wrap up: file follow-ups that earn their place '
-              '({{"file_issue": {{"title","body"}}}}), suggest labels ({{"suggest_label": {{"issue","label","note"}}}}; '
-              'ready-for-agent needs approval), or {{"skill": "retro"|"triage"}}. Nothing left: {{"done": true}}.')
+              '({{"file_issue": {{"title","body"}}}}), suggest labels ({{"suggest_label": {{"issue","label","note"}}}}), '
+              'or {{"skill": "retro"|"triage"}}. Nothing left: {{"done": true}}. '
+              'You may suggest ready-for-agent for a follow-up you file; '
+              'triage decides, and escalates to a person only for the fixed categories.')
     NOT_ADOPTED = '\nThis change was not adopted: the running version is still "基线". Reproduce on 基线 before you file anything.'
 
     def test_wrapup_after_a_pass(self):
@@ -338,6 +340,20 @@ class ResumedTurns(unittest.TestCase):
             nxt = decide(*h)["next"]
             self.assertEqual((nxt["role"], nxt["step"]), (REV, "wrapup:fail"), verdict)
             self.assertEqual(nxt["prompt"], self.WRAPUP.format(verdict=verdict) + self.NOT_ADOPTED)
+
+    def test_the_long_wrapup_ends_with_the_same_sentence_and_no_approval(self):
+        sentence = self.WRAPUP[self.WRAPUP.index("You may suggest"):]
+        self.assertTrue(workflow.WRAPUP.endswith('{{"done": true}}。' + sentence))
+        for text in (workflow.WRAPUP, kickoff.WRAPUP):
+            for old in ("决定方", "分诊只给建议", "approval", "decision-maker"):
+                self.assertNotIn(old, text)
+
+    def test_a_suggested_ready_for_agent_label_is_passed_on_unchanged(self):
+        ask = {"issue": 912, "label": "ready-for-agent", "note": "small, and its criteria are written"}
+        wrapup = [handoff(), COPY, passed(), call(IMPL, {"done": "done"})]
+        for extra in ({}, {"project": PROJECT}, {"item": {**ORDER, "labels": ["kernel-line"]}}):
+            out = decide(*wrapup, call(REV, {"suggest_label": ask}, step="wrapup:ok"), **extra)
+            self.assertEqual(out["kernel"], {"op": "suggest_label", "step": "wrapup-op", **ask})
 
     def test_no_resumed_turn_repeats_the_long_protocol(self):
         turns = [prompt(handoff(), COPY, FAIL), prompt(handoff(), COPY, passed()), prompt(call(IMPL, {})),
