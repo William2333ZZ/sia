@@ -80,7 +80,7 @@ Claude 实例的沙箱规则一字不变。
 - 实例 `CODEX_HOME` 里的 `auth.json`、`auth.json.lock`、`auth.lock` 是指向那里的链接。
 - 沙箱只放行这三个文件可读写，`codex-login/` 下的其他文件写不了。
 - 几个工位共用一份登录，Codex 刷新登录时靠它自己的锁文件互相让开。
-- Codex 如果把刷新后的登录写成了自己的新文件（而不是写进链接），内核在调用结束后把它存回 `codex-login/`（事件 `codex_login_refreshed`）。内核只搬文件，不读内容。
+- Codex 如果把刷新后的登录写成了自己的新文件（而不是写进链接），内核在调用结束后把它存回 `codex-login/`（事件 `codex_login_refreshed`）。内核只搬文件，不读内容。这一步在沙箱外做，所以不跟着任何链接走，见文末 2026-12-13 补记。
 - 内核配置里用到 Codex、专用登录还没做时，内核用大白话拒绝开始，并给出登录命令：
   ```
   CODEX_HOME=<SIA 主目录>/codex-login /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex login
@@ -181,3 +181,29 @@ addendum is the call itself.
   OpenCode call goes through (from the `opencode` settings in force, as before); `calls.call` passes it to
   `sandbox_run.run` and reads its count and its stop itself. `sandbox_run` no longer looks for the gateway's boot
   script in the command line, and the Kernel handle no longer carries the last call's gateway (`k.gateway`).
+
+## Addendum (2026-12-13): saving a refreshed login back follows no link
+
+Saving a refreshed login back runs in the Kernel, outside the sandbox, on a home the instance has written. Before this
+addendum it resolved names as it went, so an instance that arranged its home suitably could make the Kernel copy a file
+from outside its home into `codex-login/` and delete the original. Now (`launcher.adopt_codex_login`):
+
+- From the state directory's parent (the Kernel's own) down to `.codex`, each directory is opened relative to the one
+  before and refused if it is a link (`O_NOFOLLOW`). `auth.json` must be a regular file with no other name (no hard
+  link), at most `LOGIN_MAX_BYTES`, and is opened without following a link or waiting on a pipe.
+- Reading it, deleting it and putting the link back go through the descriptor of that directory, so a name swapped after
+  the check still only touches the instance's own directory.
+- On anything else nothing is saved and nothing is deleted; the call records `codex_login_refused` with the reason. A
+  `.codex/auth.json` that is still a link (the normal case) is left alone, wherever it points.
+
+What an instance can and cannot do to the stored login (`codex-login/`):
+
+- It can read `auth.json`, `auth.json.lock` and `auth.lock`, rewrite them with any bytes, delete them, or put a link,
+  a pipe or an empty directory in their place: the sandbox rule is on those three names, and Codex must be able to
+  write a refresh back. So it can log SIA's Codex out, or leave a login of its choosing for the next Codex call. The
+  Kernel never interprets the content; it only moves bytes.
+- It cannot write any other name in `codex-login/`, reach the person's own `~/.codex`, or make the Kernel copy, read
+  or delete anything outside its own home. Whatever it leaves in place of a regular file under those three names is
+  removed (the name only, nothing it points to) after every Codex call that saves back, and whenever the Kernel checks
+  whether the login is there (`launcher.codex_logged_in`, before the login check runs `codex login status` outside the
+  sandbox or the person is asked to log in again); such a login never counts as present.

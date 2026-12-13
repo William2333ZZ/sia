@@ -15,11 +15,13 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -760,26 +762,128 @@ def _prepare_codex_home(inst: Instance) -> None:
         link.symlink_to(inst.login_dir / name)
 
 
-def adopt_codex_login(inst: Instance) -> bool:
+ADOPTED = "adopted"
+# A Codex login is a few KB; anything bigger is not one and is not moved.
+LOGIN_MAX_BYTES = 1 << 20
+
+
+def codex_store_cleaned(login_dir: Path) -> list[str]:
+    """In SIA's Codex login directory, remove each of the names an instance may write (CODEX_LOGIN_FILES) that is not a
+    regular file: a link, a pipe, an empty directory. Only the name goes; nothing it points to is touched. Returns the
+    names removed. Left in place, a link there would be followed outside the sandbox (`codex login status` in the login
+    check, or `codex login` when the person logs in again)."""
+    removed = []
+    for name in CODEX_LOGIN_FILES:
+        p = login_dir / name
+        try:
+            mode = p.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(mode):
+            continue
+        try:
+            os.rmdir(p) if stat.S_ISDIR(mode) else os.unlink(p)
+        except OSError:
+            pass
+        removed.append(name)
+    return removed
+
+
+def _open_dirs(anchor: Path, parts: tuple[str, ...]) -> int | None:
+    """Open anchor/parts[0]/... one directory at a time, each relative to the one before, following no link
+    (O_NOFOLLOW): the descriptor of the last one, None when one of them is not there. Raises OSError when one is a
+    link or not a directory."""
+    fd = os.open(anchor, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts:
+            try:
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                return None
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_regular(dir_fd: int, name: str) -> bytes | str | None:
+    """The bytes of dir_fd/name when it is a regular file with no other name and at most LOGIN_MAX_BYTES; None when it
+    is not there or is a link; else why not (a str). Opened without following a link or waiting on a pipe."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return None if e.errno == errno.ELOOP else f"打不开（{e.strerror}）"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return "不是普通文件"
+        if st.st_nlink != 1:
+            return "还有别的名字（硬链接）"
+        chunks, size = [], 0
+        while size <= LOGIN_MAX_BYTES and (chunk := os.read(fd, LOGIN_MAX_BYTES + 1 - size)):
+            chunks.append(chunk)
+            size += len(chunk)
+        return f"超过 {LOGIN_MAX_BYTES} 字节" if size > LOGIN_MAX_BYTES else b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def adopt_codex_login(inst: Instance) -> str:
     """调用结束后：Codex 刷新登录时如果没有写进链接、而是换成了自己的新文件，就把它存回 SIA 专用登录目录
-    （先写临时文件再改名）。返回是否存回了。内核只搬文件，不读里面的内容。"""
+    （先写临时文件再改名），实例里的换回链接。存回了返回 ADOPTED；没什么要存回的（还是链接，或者没有）返回 ""；
+    不肯存回时返回原因：什么都不搬、实例那边什么都不删。内核只搬字节，不读里面的内容。
+
+    This runs outside the sandbox, on a home the instance wrote, so it follows no link anywhere: from the state
+    directory's parent (the Kernel's) down to .codex, each directory is opened relative to the one before and refused
+    if it is a link; the file must be a regular file with no other name and at most LOGIN_MAX_BYTES. Reading, deleting
+    and linking go through the descriptors of that directory: if a name is swapped afterwards, what is touched is still
+    the instance's own directory. A login directory holding anything but regular files under the names the instance
+    may write is cleaned first (codex_store_cleaned) and nothing is adopted."""
     if inst.program != "codex":
-        return False
-    fresh = inst.codex_home / "auth.json"
-    if fresh.is_symlink() or not fresh.is_file():
-        return False
-    target = inst.login_dir / "auth.json"
-    tmp = target.with_name(f"auth.json.{os.getpid()}.tmp")
-    shutil.copyfile(fresh, tmp)
-    os.chmod(tmp, 0o600)
-    tmp.replace(target)
-    fresh.unlink()
-    fresh.symlink_to(target)
-    return True
+        return ""
+    removed = codex_store_cleaned(inst.login_dir)
+    if removed:
+        return f"SIA 专用 Codex 登录目录里的 {'、'.join(removed)} 不是普通文件，删掉了这个名字；这次不存回登录"
+    try:
+        home = _open_dirs(inst.state_dir.parent, inst.codex_home.relative_to(inst.state_dir.parent).parts)
+    except OSError:
+        return "实例的 .codex（或它上面的某一级）不是它自己家里的目录；这次不存回登录"
+    if home is None:
+        return ""
+    try:
+        data = _read_regular(home, "auth.json")
+        if data is None:
+            return ""
+        if isinstance(data, str):
+            return f"实例的 .codex/auth.json {data}；这次不存回登录"
+        target = inst.login_dir / "auth.json"
+        tmp = target.with_name(f"auth.json.{os.getpid()}.tmp")
+        tmp.unlink(missing_ok=True)
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as out:
+            out.write(data)
+        tmp.replace(target)
+        try:
+            os.unlink("auth.json", dir_fd=home)
+            os.symlink(target, "auth.json", dir_fd=home)
+        except OSError:
+            pass  # the name changed under us; the home is rebuilt before the next start anyway
+        return ADOPTED
+    finally:
+        os.close(home)
 
 
 def codex_logged_in(login_dir: Path) -> bool:
-    return (login_dir / "auth.json").is_file()
+    """SIA's own Codex login is there: auth.json is a regular file, after removing whatever an instance left in place
+    of one (codex_store_cleaned)."""
+    codex_store_cleaned(login_dir)
+    try:
+        return stat.S_ISREG((login_dir / "auth.json").lstat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def codex_login_command(login_dir: Path) -> str:

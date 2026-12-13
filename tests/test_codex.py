@@ -233,13 +233,14 @@ class CodexPieces(unittest.TestCase):
         for name in launcher.CODEX_LOGIN_FILES:
             self.assertEqual(os.readlink(self.inst.codex_home / name), str(login / name))
         self.assertEqual((self.inst.codex_home / "config.toml").read_text(), "")
-        self.assertFalse(launcher.adopt_codex_login(self.inst))  # 还是链接：没什么要存回的
+        self.assertEqual(launcher.adopt_codex_login(self.inst), "")  # 还是链接：没什么要存回的
         link = self.inst.codex_home / "auth.json"
         link.unlink()
         link.write_text("新登录")  # Codex 换成了自己的新文件
-        self.assertTrue(launcher.adopt_codex_login(self.inst))
+        self.assertEqual(launcher.adopt_codex_login(self.inst), launcher.ADOPTED)
         self.assertEqual((login / "auth.json").read_text(), "新登录")
-        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), str(login / "auth.json"))
+        self.assertTrue(launcher.codex_logged_in(login))
 
     def test_real_codex_in_config_without_sia_login_is_refused_with_the_command(self):
         home = Home()
