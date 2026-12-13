@@ -1,16 +1,17 @@
-"""内核按版本存放，换内核不停工（受保护的内核；任务单 #88；ADR-0019）。
+"""The Kernel is stored by version, and switching it does not stop work (the protected Kernel; locked Order #88; ADR-0019).
 
-- 内核副本放在内核存储里：<主目录>/kernel/kernels/<编号>/，是一整份仓库文件树（内核代码、bin/sia、
-  内核持有的文档和技能副本）。SIA 的实例读不到、改不了（内核存储在沙箱外）。
-- 每次 Run 开工时记下它用哪一份内核（尝试状态的 kernel）。它的总控进程从开工到结束、包括续做，
-  都从那一份启动：编排协议、沙箱与启动参数、记账方式、换版本那一段的合并与检查，全跟着 Run 走。
-- `sia switch-kernel <版本>`（决定方在终端运行）：
-  - 状态格式相同：滚动切换。新开工的 Run 用新内核，正在做的照旧做完；派活进程在下一轮自己换到
-    新内核（重新启动成新内核的派活进程，接管还在跑的工位），不停工。
-  - 状态格式不同：排空。不再派新的 Run，等正在跑的都结束或停在半路，换上，再接着派。
-  - `sia switch-kernel --back`：回到上一份。
-- 状态格式（STATE_FORMAT）是内核存储里状态文件的格式版本。新内核改了旧内核读不懂的格式时，必须把它加一，
-  这样切换会自动走排空，而不是让新旧两份内核同时读写同一份状态。
+- Kernel copies live in the Kernel store: <home>/kernel/kernels/<id>/, each a whole repo file tree (Kernel code, bin/sia,
+  the copies of the docs and skills the Kernel holds). SIA's instances can neither read nor change them (the Kernel store is outside the sandbox).
+- Each Run records which Kernel copy it uses when it starts (the Run state's kernel). Its supervisor starts from that copy, from start to end, resumes included:
+  the orchestration protocol, sandbox and launch arguments, accounting, and the merge and checks of the version swap all go with the Run.
+- `sia switch-kernel <version>` (the decision maker runs it in a terminal):
+  - Same state format: a rolling switch. New Runs use the new Kernel, Runs in progress finish as before; the dispatcher moves to the
+    new Kernel by itself next round (it restarts as the new Kernel's dispatcher and takes over the slots still running), with no stop in work.
+  - Different state format: drain. No new Runs are dispatched; once the running ones have all ended or stopped halfway, swap in, then dispatch again.
+  - `sia switch-kernel --back`: back to the previous copy.
+- The state format (STATE_FORMAT) is the version of the format of the state files in the Kernel store. A new Kernel
+that changes the format in a way an old one cannot read must add one,
+  so the switch drains by itself, instead of letting two Kernels read and write the same state at once.
 """
 
 from __future__ import annotations
@@ -26,11 +27,11 @@ from pathlib import Path
 
 from kernel import filelock, runs
 
-# 状态文件格式版本。只增加旧内核会忽略的字段时不用改；改了旧内核读不懂的写法就加一。
+# State file format version. No change needed when only adding fields an old Kernel ignores; add one when an old Kernel can no longer read what is written.
 STATE_FORMAT = 1
-RUNNING_ROOT = Path(os.path.realpath(Path(__file__).parent.parent))  # 这个进程的代码来自哪份树
+RUNNING_ROOT = Path(os.path.realpath(Path(__file__).parent.parent))  # which tree this process's code comes from
 FORMAT_RE = re.compile(r"^STATE_FORMAT = (\d+)$", re.M)
-# 派活进程换成新内核时用原来的命令行重新启动自己（kernel/cli.py 启动时记下）。
+# When the dispatcher moves to a new Kernel it restarts itself with its original command line (kernel/cli.py records it at start).
 ARGV: list[str] = []
 
 
@@ -65,7 +66,7 @@ def path_of(k, kernel_id: str | None) -> Path | None:
 
 
 def running_id(k) -> str | None:
-    """这个进程跑的是内核存储里的哪一份（不是从存储里启动的就是 None）。"""
+    """Which copy in the Kernel store this process runs (None if it did not start from the store)."""
     root = store(k)
     if RUNNING_ROOT.parent == Path(os.path.realpath(root)):
         return RUNNING_ROOT.name
@@ -77,12 +78,12 @@ def current(k) -> str | None:
 
 
 def code_root(k, a: dict) -> Path:
-    """这次 Run 的总控进程从哪份代码启动：开工时记下的那份；没有记的（早于 #88 的）用这个进程自己的。"""
+    """Which code this Run's supervisor starts from: the copy recorded at start; without one (before #88), this process's own."""
     return path_of(k, a.get("kernel")) or RUNNING_ROOT
 
 
 def stamp(k, a: dict) -> None:
-    """新开工的 Run 记下它用哪份内核：派活进程按当前那份派（滚动切换时可能比派活进程自己的新）。"""
+    """A new Run records which Kernel it uses: the dispatcher dispatches by the current copy (in a rolling switch it may be newer than the dispatcher's own)."""
     kid = current(k) if path_of(k, current(k)) else running_id(k)
     if kid:
         a["kernel"] = kid
@@ -90,7 +91,7 @@ def stamp(k, a: dict) -> None:
 
 
 def format_of(tree: Path) -> int:
-    """一份内核的状态格式：读它源码里的 STATE_FORMAT（不运行它）。早于 #88 的内核没有这个文件，算 1。"""
+    """A Kernel copy's state format: read STATE_FORMAT in its source (without running it). Kernels before #88 lack the file and count as 1."""
     try:
         m = FORMAT_RE.search((tree / "kernel" / "kernels.py").read_text())
     except OSError:
@@ -98,12 +99,12 @@ def format_of(tree: Path) -> int:
     return int(m.group(1)) if m else 1
 
 
-# ---------------------------------------------------------------- 存一份内核
+# ---------------------------------------------------------------- Storing a Kernel copy
 
 def _git(repo: Path, *args: str) -> str:
     r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
     if r.returncode != 0:
-        raise SwitchRefused(f"读不到内核仓库里的 {args[-1]}：{(r.stderr or r.stdout).strip()[:200]}")
+        raise SwitchRefused(f"cannot read {args[-1]} in the Kernel repo: {(r.stderr or r.stdout).strip()[:200]}")
     return r.stdout.strip()
 
 
@@ -112,10 +113,12 @@ def _safe(name: str) -> str:
 
 
 def install_tree(k, kid: str, fill, meta: dict, verify=None) -> str:
-    """把一份内核放进存储：先放在临时目录里，检查完整后一次改名（中途崩溃只留下临时目录，下次清掉）。
+    """Put a Kernel copy into the store: first in a temp folder, checked whole, then renamed in one step (a crash halfway
+    only leaves the temp folder, cleaned next time).
 
-    verify（可选）：给一个目录，返回空串或一句问题。给了的话，已经存着的同名那份要过它才认（否则拒绝，不覆盖）；
-    新放进来的那份在改名之前也要过它。Kernel Line 用它核对批准的指纹。"""
+    verify (optional): given a folder, returns an empty string or one problem. If given, a copy of the same name
+    already stored must pass it to count (else refused, not overwritten);
+    the new copy must pass it too before the rename. The Kernel Line uses it to check the approved fingerprint."""
     root = store(k)
     root.mkdir(parents=True, exist_ok=True)
     for stale in root.glob(".tmp-*"):
@@ -123,7 +126,7 @@ def install_tree(k, kid: str, fill, meta: dict, verify=None) -> str:
     if path_of(k, kid):
         problem = verify(path_of(k, kid)) if verify else ""
         if problem:
-            raise SwitchRefused(f"Kernel 存储里已经有一份叫 {kid} 的，但{problem}")
+            raise SwitchRefused(f"the Kernel store already has a copy called {kid}, but {problem}")
         return kid
     tmp = root / f".tmp-{os.getpid()}-{kid}"
     shutil.rmtree(tmp, ignore_errors=True)
@@ -135,7 +138,7 @@ def install_tree(k, kid: str, fill, meta: dict, verify=None) -> str:
         raise SwitchRefused(problem)
     if not (tmp / "kernel" / "supervisor.py").is_file() or not (tmp / "bin" / "sia").is_file():
         shutil.rmtree(tmp, ignore_errors=True)
-        raise SwitchRefused(f"{meta.get('ref', kid)} 不像一份 SIA 内核（没有 kernel/supervisor.py 或 bin/sia）。")
+        raise SwitchRefused(f"{meta.get('ref', kid)} does not look like a SIA Kernel (no kernel/supervisor.py or bin/sia).")
     meta = {**meta, "id": kid, "format": format_of(tmp), "stored_at": time.time()}
     (tmp / ".sia-kernel.json").write_text(json.dumps(meta, ensure_ascii=False))
     os.replace(tmp, root / kid)
@@ -149,10 +152,10 @@ def git_root(path: Path) -> Path | None:
 
 
 def _store_running(k) -> str:
-    """第一次切换时，先把正在跑的这份存进来（它就是"上一份"，早于 #88 开工的 Run 也算它的）。"""
+    """On the first switch, store the running copy first (it is "the previous one"; Runs started before #88 count as its)."""
     repo = git_root(RUNNING_ROOT)
     if repo is None:
-        raise SwitchRefused("正在跑的内核不是从 git 仓库启动的，也不在内核存储里，内核认不出它是哪一份。")
+        raise SwitchRefused("the running Kernel did not start from a git repo and is not in the Kernel store, so the Kernel cannot tell which copy it is.")
     sha = _git(repo, "rev-parse", "HEAD")
     dirty = bool(_git(repo, "status", "--porcelain", "--untracked-files=no"))
     name = _git(repo, "describe", "--tags", "--always", "HEAD")
@@ -176,19 +179,19 @@ def _store_ref(k, repo: Path, ref: str) -> str:
         archive = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", sha],
                                  capture_output=True)
         if archive.returncode != 0:
-            raise SwitchRefused(f"取不出 {ref}：{archive.stderr.decode(errors='replace')[:200]}")
+            raise SwitchRefused(f"cannot get {ref}: {archive.stderr.decode(errors='replace')[:200]}")
         subprocess.run(["tar", "-x", "-C", str(tmp)], input=archive.stdout, check=True)
     return install_tree(k, kid, fill, {"ref": ref, "commit": sha, "repo": str(repo)})
 
 
-# ---------------------------------------------------------------- 切换
+# ---------------------------------------------------------------- Switching
 
 def _running_runs(k) -> list[dict]:
     return [a for a in k.runs.all() if runs.is_running(a) and runs.pid_alive(a.get("supervisor_pid"))]
 
 
 def _dispatcher_alive(k) -> bool:
-    """有没有派活进程拿着运行锁。"""
+    """Whether a dispatcher holds the run lock."""
     import fcntl
     f = k.kernel_dir / "supervisor.lock"
     if not f.exists():
@@ -203,11 +206,11 @@ def _dispatcher_alive(k) -> bool:
 
 
 def _runs_text(runs: list[dict]) -> str:
-    return "、".join(f"第 {a['number']} 次（{a['request'][:30]}）" for a in runs)
+    return ", ".join(f"Run {a['number']} ({a['request'][:30]})" for a in runs)
 
 
 def guard_state(k) -> dict | None:
-    """看护程序（guard/，ADR-0023）最近在不在：在就返回它记下的状态，不在返回 None。只读它的状态文件。"""
+    """Whether the guard (guard/, ADR-0023) is there lately: its recorded state if so, None if not. Only its state file is read."""
     f = k.kernel_dir / "guard" / "state.json"
     try:
         if time.time() - f.stat().st_mtime > 300:
@@ -222,12 +225,15 @@ GUARD_LOCK_WAIT_SECONDS = 10
 
 
 def guard_mark_stopped(k) -> tuple[bool, str]:
-    """`sia stop` 动手之前调用：看护程序装着的话，留下它认的“已停”标记（和 `guard stop` 留的是同一个）。
-    不然试用期里看护会把“人叫停了”当成“新 Kernel 崩了”，退回并把派活重新启动。没装看护什么也不做。
-    返回（标记留下了没有，要告诉人的一句话）；没装是（False, 空串）。标记只有人运行 `guard resume` 才撤。
+    """Called before `sia stop` acts: if the guard is installed, leave the "stopped" mark it knows (the same one `guard stop` leaves).
+    Otherwise, in a trial period, the guard would take "a person stopped it" for "the new Kernel crashed", roll back
+    and restart dispatch. Without a guard, does nothing.
+    Returns (whether the mark was left, one sentence to tell the person); (False, empty string) when not installed.
+    Only a person running `guard resume` removes the mark.
 
-    和 `guard stop` 一样：先写标记，再等看护自己的锁最多约 10 秒（让正在进行的那一次检查做完），等不到就明说。
-    看护的检查在退回、重启之前会再看一次标记，所以等不到锁也不会被它重启。"""
+    As with `guard stop`: write the mark first, then wait for the guard's own lock for up to about 10 seconds (so a
+    check in progress can finish); if it does not come, say so.
+    The guard checks the mark again before a rollback or restart, so even without the lock it does not restart anything."""
     import fcntl
     d = k.kernel_dir / "guard"
     if not d.is_dir():
@@ -235,8 +241,8 @@ def guard_mark_stopped(k) -> tuple[bool, str]:
     try:
         filelock.replace_text(d / "stopped", json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
     except OSError as e:
-        return False, (f"注意：看护程序装着，但“已停”标记没写成（{e.__class__.__name__}），"
-                       "它可能把这次叫停当成崩溃去退回、重启。")
+        return False, (f"Note: the guard is installed, but the \"stopped\" mark was not written ({e.__class__.__name__}); "
+                       "it may take this stop for a crash and roll back or restart.")
     waited = True
     try:
         with open(d / "guard.lock", "a") as own:
@@ -252,9 +258,9 @@ def guard_mark_stopped(k) -> tuple[bool, str]:
                     time.sleep(0.2)
     except OSError:
         waited = False
-    return True, (f"看护程序装着：已经留下“已停”标记，它不会把这次叫停当成崩溃去退回或重启。"
-                  f"停过之后看护不再自动回退：要恢复看护，由人运行 `python3 {d} resume --home {k.home}`。"
-                  + ("" if waited else "（没等到看护自己的锁，没有等正在进行的那一次检查做完就往下停了。）"))
+    return True, (f"The guard is installed: the \"stopped\" mark is left, so it will not take this stop for a crash and roll back or restart. "
+                  f"After a stop the guard no longer rolls back by itself: to bring it back, a person runs `python3 {d} resume --home {k.home}`. "
+                  + ("" if waited else "(The guard's own lock did not come, so this stopped without waiting for a check in progress to finish.)"))
 
 
 WOULD_START = (
@@ -281,14 +287,14 @@ def would_start(k, target: Path) -> tuple[bool | None, str]:
 
 def switch(k, ref: str | None, back: bool = False, repo: str | None = None, good: bool = False,
            anyway: bool = False) -> tuple[int, str]:
-    """`sia switch-kernel`。返回（退出状态，大白话）。anyway: switch even when the target says it would not start
+    """`sia switch-kernel`. Returns (exit status, plain words). anyway: switch even when the target says it would not start
     on the Kernel config as it is now (--even-if-it-cannot-start)."""
     with filelock.hold(store(k).parent / "kernels.lock"):
         try:
             return _switch(k, ref, back, repo, good, anyway)
         except SwitchRefused as e:
             k.record.event("kernel_switch_refused", None, ref=ref, reason=str(e))
-            return 2, f"没有换内核：{e}"
+            return 2, f"The Kernel was not switched: {e}"
 
 
 def _switch(k, ref, back, repo, good=False, anyway=False) -> tuple[int, str]:
@@ -305,22 +311,23 @@ def _switch(k, ref, back, repo, good=False, anyway=False) -> tuple[int, str]:
         except (OSError, ValueError, AttributeError):
             target = None
         if not target or not path_of(k, target):
-            raise SwitchRefused("看护程序还没有记下“最近一份好的”内核（它没装、没跑过，或者那一份已经不在内核存储里）。"
-                                "回上一份用 `sia switch-kernel --back`。")
+            raise SwitchRefused("the guard has not recorded a \"last good\" Kernel (it is not installed, has never run, "
+                                "or that copy is no longer in the Kernel store). "
+                                "To go back to the previous one, use `sia switch-kernel --back`.")
     elif back:
         target = st.get("previous")
         if not target or not path_of(k, target):
-            raise SwitchRefused("没有上一份内核可以回去。")
+            raise SwitchRefused("there is no previous Kernel to go back to.")
     else:
         if not ref:
-            raise SwitchRefused("要写明换成哪个版本，例如 `sia switch-kernel seed-launch-7`。")
+            raise SwitchRefused("say which version to switch to, for example `sia switch-kernel seed-launch-7`.")
         source = Path(os.path.realpath(repo or st.get("repo") or ""))
         if not repo and not st.get("repo"):
-            raise SwitchRefused("不知道从哪个仓库取内核：请加 --repo <内核仓库的路径>。")
+            raise SwitchRefused("no repo to take the Kernel from: add --repo <path of the Kernel repo>.")
         target = _store_ref(k, source, ref)
         st["repo"] = str(source)
     if target == old and not st.get("pending"):
-        return 0, f"运行的已经是这一份内核（{old}），没有要换的。"
+        return 0, f"The running Kernel is already this copy ({old}); nothing to switch."
     # Going back (--back, --good) is never held up: that Kernel ran here before, an older one cannot answer the
     # question at all, and a way back that can be refused is no way back.
     if not (anyway or back or good):
@@ -336,25 +343,29 @@ def _switch(k, ref, back, repo, good=False, anyway=False) -> tuple[int, str]:
         st.update(previous=old, current=target, pending=None, switched_at=time.time())
         save_state(k, st)
         k.record.event("kernel_switched", None, kernel=target, previous=old, mode="rolling" if runs else "idle")
-        lines = [f"已换内核：{old} → {target}。新开工的 Run 用新内核。"]
+        lines = [f"Switched the Kernel: {old} -> {target}. New Runs use the new Kernel."]
         if runs:
-            lines.append(f"正在做的 {len(runs)} 个照旧用各自开工时的内核做完：{_runs_text(runs)}。")
+            lines.append(f"The {len(runs)} Runs in progress finish on the Kernel each started with: {_runs_text(runs)}.")
         if _dispatcher_alive(k):
-            lines.append("派活进程会在下一轮自己换成新内核（接管正在跑的工位），不用停工。")
+            lines.append("The dispatcher moves to the new Kernel by itself next round (it takes over the running slots); no stop in work.")
         if old_format != new_format:
-            lines.append(f"（两份内核的状态格式不同：{old_format} → {new_format}；现在没有在跑的 Run，所以直接换了。）")
-        lines.append("要回到上一份：`sia switch-kernel --back`。")
-        lines.append("看护程序在位：新内核进入试用期，起不来或心跳停了会被自动换回最近一份好的；头几次 Run 全失败只告警，不换回。"
+            lines.append(f"(The two Kernels' state formats differ: {old_format} -> {new_format}; no Run is running now, so it switched straight away.)")
+        lines.append("To go back to the previous one: `sia switch-kernel --back`.")
+        lines.append("The guard is in place: the new Kernel is on trial; if it does not start or its heartbeat stops, "
+                     "it is rolled back to the last good copy. If the first few Runs all fail, it only alerts and does not roll back."
                      if guard_state(k) is not None else
-                     "看护程序不在位：新内核出问题不会自动换回，要你自己看着（装法见 ADR-0023）。")
+                     "The guard is not in place: if the new Kernel goes wrong it is not rolled back by itself; "
+                     "you must watch it yourself (how to install: ADR-0023).")
         return 0, "\n".join(lines)
     st.update(pending={"target": target, "from": old, "since": time.time()})
     save_state(k, st)
     k.record.event("kernel_drain_started", None, kernel=target, previous=old, waiting=[a["id"] for a in runs])
-    return 3, (f"两份内核的状态格式不同（{old} 是 {old_format}，{target} 是 {new_format}），不能边跑边换，改走排空："
-               f"不再派新的 Run，等正在做的 {len(runs)} 个做完或停在半路：{_runs_text(runs)}。"
-               "等它们都停下，派活进程自己换上新内核再接着派。不想等可以用 `sia stop` 让它们停在半路"
-               "（换上后用 `sia resume` 接着做，仍用它们开工时的内核）。")
+    return 3, (f"The two Kernels' state formats differ ({old} is {old_format}, {target} is {new_format}), "
+               "so it cannot switch while running; it drains instead: "
+               f"no new Runs are dispatched until the {len(runs)} in progress finish or stop halfway: {_runs_text(runs)}. "
+               "Once they have all stopped, the dispatcher swaps in the new Kernel by itself and dispatches again. "
+               "If you do not want to wait, `sia stop` stops them halfway "
+               "(after the swap, `sia resume` carries them on, still on the Kernel each started with).")
 
 
 def state_repo(k, repo: str | None, base: str) -> str | None:
@@ -367,7 +378,7 @@ def state_repo(k, repo: str | None, base: str) -> str | None:
 
 
 def apply_pending(k) -> str | None:
-    """排空到底了（没有在跑的 Run）：换上等着的那一份。返回换上的编号。"""
+    """Drained to the end (no Run running): swap in the copy that waits. Returns the id swapped in."""
     with filelock.hold(store(k).parent / "kernels.lock"):
         st = state(k)
         pending = st.get("pending")
@@ -384,7 +395,7 @@ def draining(k) -> bool:
 
 
 def should_reexec(k) -> Path | None:
-    """派活进程该不该换成当前那份内核：当前那份在存储里、和自己跑的不是同一份时，返回它的位置。"""
+    """Whether the dispatcher should move to the current Kernel copy: if the current one is in the store and not the one it runs, returns its location."""
     cur = current(k)
     target = path_of(k, cur)
     if target is None or draining(k):
@@ -395,10 +406,11 @@ def should_reexec(k) -> Path | None:
 
 
 def hand_over(argv: list[str]) -> None:
-    """一次性的命令（status、inbox、accept ……）也用当前那份内核的代码执行：从入口 bin/sia 进来、
-    而入口不是当前内核时，换成当前内核的 bin/sia 重新执行同一条命令。以前只有 serve 会换（正式运行里
-    sia-run 停在 seed-launch-7，换到 seed-launch-10 之后 `sia status` 仍是旧代码，见不到新内核的提示）。
-    switch-kernel 不换：新内核坏了也要能从入口换回去。排空中（pending）不换，和派活进程一致。"""
+    """One-off commands (status, inbox, accept ...) also run on the current Kernel copy's code: when they come in through the entry bin/sia
+    and the entry is not the current Kernel, run the same command again with the current Kernel's bin/sia. Before, only serve switched (in the live run
+    sia-run stayed on seed-launch-7; after switching to seed-launch-10, `sia status` was still the old code and did not show the new Kernel's notes).
+    switch-kernel does not switch: if the new Kernel is broken, the entry must still be able to switch back. While
+    draining (pending) it does not switch, like the dispatcher."""
     import argparse
     import sys
     pre = argparse.ArgumentParser(add_help=False)
@@ -426,7 +438,7 @@ def hand_over(argv: list[str]) -> None:
 
 
 def reexec(k, target: Path, why: str) -> None:
-    """用原来的命令行、从新内核重新启动这个派活进程（进程号不变，正在跑的工位由新进程接管）。"""
+    """Restart this dispatcher from the new Kernel with its original command line (same pid; the new process takes over the running slots)."""
     import sys
     k.record.event("dispatcher_reexec", None, kernel=target.name, why=why)
     sys.stdout.flush()

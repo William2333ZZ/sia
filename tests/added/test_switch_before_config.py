@@ -1,11 +1,12 @@
-"""派活进程先换 Kernel 再读配置（#792，#710 的第 1 件）。
+"""The dispatch process switches the Kernel first, then reads the config (#792, item 1 of #710).
 
-运行的 Kernel 换过之后，内核配置里又写进一项只有新 Kernel 认识的配置：派活进程下一圈让新 Kernel 的代码
-（在它自己的进程里）核对这份配置，读得通就先换过去，不拿旧代码去读。Kernel 没换过、或者新 Kernel 也读不通时，
-和以前一样。
+After the running Kernel was switched, the Kernel config gets an item only the new Kernel knows: the next round, the dispatch process has the new Kernel's code
+(in its own process) check this config; if it reads, it switches over first and does not read it with the old code.
+When the Kernel was not switched, or the new Kernel cannot read it either,
+it is as before.
 
-这里的“新 Kernel”是这份代码的一份拷贝，多认一个角色 scout（旧代码不认）；换上去那一下（os.execv）换成记一笔。
-不起实例、不联网、不要登录。
+The "new Kernel" here is a copy of this code that knows one more role, scout (the old code does not); the switch itself (os.execv) is replaced by a note.
+No instance, no network, no login.
 """
 import json
 import os
@@ -22,14 +23,14 @@ from kernel.supervisor import Kernel
 
 REPO = Path(__file__).resolve().parents[2]
 NEW = "new-1"
-# 换过去之后的那个进程读配置：用新 Kernel 的代码，读真的那一份
+# The process after the switch reads the config: with the new Kernel's code, reading the real one
 READ = ("import sys; sys.path.insert(0, sys.argv[1]); from kernel import agents; "
         "from kernel.supervisor import Kernel; k = Kernel(sys.argv[2]); k.config.startable(k); "
         "print(agents.model_for('scout'))")
 
 
 class Switched(Exception):
-    """kernels.reexec 被叫到了：真的那个从这里起就是新 Kernel 的进程，不再回来。"""
+    """kernels.reexec was called: from here on the real one is the new Kernel's process and does not come back."""
 
 
 class Dm:
@@ -55,7 +56,7 @@ class Case(unittest.TestCase):
             "decision_maker": {"kind": "fake"},
         }
         self.file.write_text(json.dumps(self.good))
-        # 主目录放在哪里不归这个测试管（survivors.blind 看的是它）
+        # Where the home is kept is not this test's business (survivors.blind looks at it)
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(survivors, "blind", return_value="").start()
         self.addCleanup(agents.use_models, {})
@@ -78,7 +79,7 @@ class Case(unittest.TestCase):
         return new
 
     def switch(self) -> Path:
-        """换上一个新 Kernel：存储里多一份，current 指着它（switch-kernel 做的就是这两件）。"""
+        """Swap in a new Kernel: one more copy in the store, and current points at it (what switch-kernel does is these two things)."""
         target = kernels.store(self.k) / NEW
         skip = shutil.ignore_patterns("__pycache__", "*.pyc")
         shutil.copytree(REPO / "kernel", target / "kernel", ignore=skip)
@@ -105,7 +106,7 @@ class Case(unittest.TestCase):
 class SwitchThenRead(Case):
     def new_only(self) -> dict:
         new = self.write(models={"scout": "model-s"})
-        with self.assertRaises(limits.ConfigError):  # 正在跑的（旧）代码不认这一项
+        with self.assertRaises(limits.ConfigError):  # the running (old) code does not know this item
             agents.checked_models(new["models"])
         return new
 
@@ -121,7 +122,7 @@ class SwitchThenRead(Case):
         with self.assertRaises(Switched) as caught:
             self.pool.switch_kernel()
         self.assertEqual(caught.exception.args, (NEW, "rolling"))
-        # 旧代码没有去读它读不懂的配置：没有 config_reload_failed，也没有“换 Kernel 在等配置改好”
+        # The old code did not read the config it cannot read: no config_reload_failed, and no "the Kernel switch waits for the config to be fixed"
         self.assertEqual(self.events("config_reload_failed"), [])
         self.assertEqual(self.events("kernel_switch_waiting"), [])
         self.assertEqual(self.dm.said, [])
@@ -129,7 +130,7 @@ class SwitchThenRead(Case):
 
     def test_written_before_the_switch_it_still_gets_there(self):
         self.new_only()
-        self.rounds()  # Kernel 还没换：旧代码读不通，照旧说一次
+        self.rounds()  # the Kernel is not switched yet: the old code cannot read it, and says so once as before
         self.assertEqual(len(self.events("config_reload_failed")), 1)
         self.asked.assert_not_called()
         target = self.switch()
@@ -200,7 +201,7 @@ class NothingElseChanges(Case):
         self.assertEqual(len(self.events("kernel_switch_waiting")), 1)
         self.assertEqual(self.asked.call_count, 1)
         kernels.reexec.assert_not_called()
-        self.file.write_text(json.dumps(self.good))  # 改好：照旧自动换上
+        self.file.write_text(json.dumps(self.good))  # fixed: swapped in by itself as before
         with self.assertRaises(Switched):
             self.pool.switch_kernel()
 

@@ -1,4 +1,4 @@
-"""换上前只跑和改动相关的测试（kernel_line.pick_tests、bin/test --start-within）。"""
+"""Before the swap, run only the tests related to the change (kernel_line.pick_tests, bin/test --start-within)."""
 
 import json
 import os
@@ -74,7 +74,7 @@ class Pick(unittest.TestCase):
         self.assertIn("tests.test_help", self.pick(**{"tests/helper.py": "z = 1\n"})[0])
 
     def test_new_and_changed_tests_run_whole_and_first(self):
-        suite, boxed, p = self.pick(**{"tests/test_plain.py": "# 改了\n", "tests/added/test_mine.py": "", "kernel/alpha.py": "x = 3\n"})
+        suite, boxed, p = self.pick(**{"tests/test_plain.py": "# changed\n", "tests/added/test_mine.py": "", "kernel/alpha.py": "x = 3\n"})
         self.assertEqual(suite[0], "tests.test_plain")
         self.assertEqual((boxed, p.fresh), (["sia_added_test_mine"], ("sia_added_test_mine",)))
 

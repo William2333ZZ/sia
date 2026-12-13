@@ -1,6 +1,6 @@
-"""Kernel Line 的批准：落在哪、谁能批、三档批准人（ADR-0023 第 5 条；kernel/kernel_approval.py）。
+"""Kernel Line approval: where it is recorded, who may approve, the three approver tiers (ADR-0023 point 5; kernel/kernel_approval.py).
 
-一条命令重跑：python3 -m unittest tests.test_kernel_approval -v
+Rerun with one command: python3 -m unittest tests.test_kernel_approval -v
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ class Case(unittest.TestCase):
         self.fp = ka.fingerprint(self.tree)
 
     def submit(self, run="a-0007", evidence=None, fp=None) -> None:
-        ka.submit(self.dir, run=run, fingerprint=fp or self.fp, summary="改了 kernel/query.py，现有检查一项没少。",
+        ka.submit(self.dir, run=run, fingerprint=fp or self.fp, summary="Changed kernel/query.py; no existing check is missing.",
                   evidence=ALL_PASSED if evidence is None else evidence)
 
     def approvals(self) -> list[dict]:
@@ -52,18 +52,18 @@ class Fingerprint(Case):
         linked = ka.fingerprint(self.tree)
         self.assertNotEqual(linked, self.fp)
         os.unlink(self.tree / "kernel" / "alias.py")
-        os.symlink("/etc/hosts", self.tree / "kernel" / "alias.py")       # 同一个名字，换了指向
+        os.symlink("/etc/hosts", self.tree / "kernel" / "alias.py")  # the same name, a new target
         self.assertNotEqual(ka.fingerprint(self.tree), linked)
         os.unlink(self.tree / "kernel" / "alias.py")
         self.assertEqual(ka.fingerprint(self.tree), self.fp)
-        (self.tree / "kernel" / "plugins").mkdir()                         # 空目录：一个文件都没多，树却不一样了
+        (self.tree / "kernel" / "plugins").mkdir()  # an empty directory: not one file more, yet the tree is different
         self.assertNotEqual(ka.fingerprint(self.tree), self.fp)
 
     def test_noise_does_not(self):
         (self.tree / "kernel" / "__pycache__").mkdir()
         (self.tree / "kernel" / "__pycache__" / "q.pyc").write_bytes(b"\x00")
         self.assertEqual(ka.fingerprint(self.tree), self.fp)
-        (self.tree / ka.KERNEL_META).write_text("{}")   # Kernel 存储贴的标签：存进去之后还能用同一个指纹核对
+        (self.tree / ka.KERNEL_META).write_text("{}")  # the label the Kernel store adds: after storing, the same fingerprint still checks out
         self.assertEqual(ka.fingerprint(self.tree), self.fp)
 
 
@@ -72,15 +72,15 @@ class CoordinatorApproves(Case):
         self.submit()
         d = ka.decide(self.dir, "a-0007", self.fp, "coordinator")
         self.assertEqual((d.approved, d.waiting), (False, True))
-        self.assertEqual(self.approvals(), [])  # 问多少遍都不会自己长出批准
+        self.assertEqual(self.approvals(), [])  # however often it asks, no approval grows by itself
         ka.decide(self.dir, "a-0007", self.fp, "coordinator")
         self.assertEqual(self.approvals(), [])
 
     def test_explicit_approval_of_the_exact_fingerprint(self):
         self.submit()
-        rec = ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp[:12], verdict="approve", note="看过了")
-        self.assertEqual((rec["by"], rec["fingerprint"], rec["note"]), ("coordinator", self.fp, "看过了"))
-        self.assertIn("kernel/query.py", rec["summary"])  # 留痕：看了什么摘要
+        rec = ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp[:12], verdict="approve", note="read it")
+        self.assertEqual((rec["by"], rec["fingerprint"], rec["note"]), ("coordinator", self.fp, "read it"))
+        self.assertIn("kernel/query.py", rec["summary"])  # on record: which summary was read
         self.assertTrue(rec["time"] and rec["os_user"])
         d = ka.decide(self.dir, "a-0007", self.fp, "coordinator")
         self.assertEqual((d.approved, d.by, d.waiting), (True, "coordinator", False))
@@ -91,7 +91,7 @@ class CoordinatorApproves(Case):
             with self.subTest(bad=bad), self.assertRaises(ka.Refused):
                 ka.give_verdict(self.dir, run="a-0007", fingerprint=bad, verdict="approve")
         with self.assertRaises(ka.Refused):
-            ka.give_verdict(self.dir, run="a-0099", fingerprint=self.fp, verdict="approve")  # 没有这个等批准的
+            ka.give_verdict(self.dir, run="a-0099", fingerprint=self.fp, verdict="approve")  # no such Run waiting for approval
         self.assertEqual(self.approvals(), [])
 
     def test_approval_is_void_once_the_tree_changes(self):
@@ -101,8 +101,8 @@ class CoordinatorApproves(Case):
         changed = ka.fingerprint(self.tree)
         d = ka.decide(self.dir, "a-0007", changed, "coordinator")
         self.assertEqual((d.approved, d.waiting), (False, True))
-        self.assertIn("作废", d.note)
-        self.submit(fp=changed)  # 重新交上来的是新的树：旧批准不带过来
+        self.assertIn("void", d.note)
+        self.submit(fp=changed)  # handed in again it is a new tree: the old approval does not carry over
         self.assertFalse(ka.decide(self.dir, "a-0007", changed, "coordinator").approved)
 
     def test_the_same_run_handing_in_the_same_tree_again_is_one_submission(self):
@@ -125,20 +125,20 @@ class CoordinatorApproves(Case):
 
     def test_rejection_is_final_for_that_tree(self):
         self.submit()
-        ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="reject", note="不需要")
+        ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="reject", note="not needed")
         d = ka.decide(self.dir, "a-0007", self.fp, "checks", ALL_PASSED)
         self.assertEqual((d.approved, d.waiting), (False, False))
-        self.assertIn("不需要", d.note)
+        self.assertIn("not needed", d.note)
 
     def test_an_approval_after_a_rejection_does_not_count(self):
-        # 先到的否决说了算：同一棵树要再批，得是一棵新的树（新指纹）。
+        # The first rejection decides: to approve again it must be a new tree (a new fingerprint).
         self.submit()
-        ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="reject", note="不需要")
+        ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="reject", note="not needed")
         with self.assertRaises(ka.Refused) as c:
             ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="approve")
-        self.assertIn("否决", str(c.exception))
+        self.assertIn("rejected", str(c.exception))
         self.assertEqual(self.approvals(), [])
-        # 就算记录里真被人塞进一条批准（绕过了命令），也不生效
+        # Even an approval someone really slipped into the record (going around the command) does not take effect
         ka._append(self.dir, {"kind": "verdict", "run": "a-0007", "fingerprint": self.fp, "verdict": "approve",
                               "by": "coordinator", "note": ""})
         d = ka.decide(self.dir, "a-0007", self.fp, "coordinator")
@@ -154,7 +154,7 @@ class CoordinatorApproves(Case):
         self.assertIn(self.fp[:12], r.stdout)
         r = run("approve", "a-0007", "0" * 12)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        r = run("approve", "a-0007", self.fp[:12], "--note", "可以")
+        r = run("approve", "a-0007", self.fp[:12], "--note", "fine")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(ka.decide(self.dir, "a-0007", self.fp, "coordinator").approved)
 
@@ -167,7 +167,7 @@ class ChecksTier(Case):
         rec = self.approvals()[0]
         self.assertEqual((rec["by"], rec["fingerprint"], rec["evidence"]), ("checks", self.fp, ALL_PASSED))
         ka.decide(self.dir, "a-0007", self.fp, "checks", ALL_PASSED)
-        self.assertEqual(len(self.approvals()), 1)  # 再问不重复记
+        self.assertEqual(len(self.approvals()), 1)  # asking again records nothing twice
 
     def test_any_missing_or_failed_check_falls_back_to_the_coordinator(self):
         for name in ka.REQUIRED_EVIDENCE:
@@ -181,7 +181,7 @@ class ChecksTier(Case):
         self.assertEqual(self.approvals(), [])
 
     def test_the_gate_is_one_of_the_required_checks(self):
-        # 白名单之外、FROZEN 里的改动过不了静态把关，所以永远不会被自动批准。
+        # Changes outside the allowlist, in FROZEN, fail the static gate, so they are never approved automatically.
         for name in ("gate", "old_tests", "new_tests", "canary", "roundtrip", "guard"):
             self.assertIn(name, ka.REQUIRED_EVIDENCE)
 
@@ -205,14 +205,14 @@ class ShadowTier(Case):
 
     def test_agreement_is_counted_against_the_coordinators_verdicts(self):
         cases = [("a-0001", ALL_PASSED, "approve"), ("a-0002", {**ALL_PASSED, "canary": False}, "reject"),
-                 ("a-0003", ALL_PASSED, "reject"),   # 检查说行，人说不行
+                 ("a-0003", ALL_PASSED, "reject"),  # the checks say yes, the person says no
                  ("a-0004", ALL_PASSED, "approve"), ("a-0005", ALL_PASSED, "approve")]
         for run, evidence, verdict in cases:
             self.submit(run, evidence)
             ka.decide(self.dir, run, self.fp, "shadow", evidence)
             ka.give_verdict(self.dir, run=run, fingerprint=self.fp, verdict=verdict, note="x")
         self.submit("a-0006")
-        ka.decide(self.dir, "a-0006", self.fp, "shadow", ALL_PASSED)  # 还没有人的结论：不算
+        ka.decide(self.dir, "a-0006", self.fp, "shadow", ALL_PASSED)  # no verdict from a person yet: does not count
         self.assertEqual(ka.agreement(self.dir), {"compared": 5, "agreed": 4, "streak": 2, "agreed_rejections": 1})
 
 
@@ -222,28 +222,28 @@ class BrokenRecords(Case):
             f.write(line + "\n")
 
     def test_a_line_that_cannot_be_read_approves_nothing_and_crashes_nothing(self):
-        # 第八轮审查：approvals.jsonl 里坏了一行，原来每个读它的地方都抛 JSONDecodeError。
+        # Review round eight: with one bad line in approvals.jsonl, every place that read it used to raise JSONDecodeError.
         self.submit()
         ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="approve")
         self.assertTrue(ka.decide(self.dir, "a-0007", self.fp, "coordinator").approved)
-        for bad in ("{坏的", "[1, 2]", "\"一句话\"", '{"kind": "verdict", "run": "a-0007"'):
+        for bad in ("{broken", "[1, 2]", "\"a sentence\"", '{"kind": "verdict", "run": "a-0007"'):
             with self.subTest(bad):
                 self.spoil(bad)
                 d = ka.decide(self.dir, "a-0007", self.fp, "coordinator")
                 self.assertEqual((d.approved, d.waiting), (False, True))
-                self.assertIn("读不懂", d.note)
-                d = ka.decide(self.dir, "a-0007", self.fp, "checks", ALL_PASSED)   # checks 档也不许借机自己批
+                self.assertIn("cannot be read", d.note)
+                d = ka.decide(self.dir, "a-0007", self.fp, "checks", ALL_PASSED)  # nor may the checks tier use the chance to approve by itself
                 self.assertEqual((d.approved, d.waiting), (False, True))
                 self.assertEqual(len(self.approvals()), 1)
-                ka.pending(self.dir), ka.agreement(self.dir), ka.verdict_for(self.dir, "a-0007", self.fp)  # 都不抛
-                with self.assertRaises(ka.Refused):   # 坏着的时候不收新的批准：先让人看这份记录
+                ka.pending(self.dir), ka.agreement(self.dir), ka.verdict_for(self.dir, "a-0007", self.fp)  # none raises
+                with self.assertRaises(ka.Refused):  # while it is broken no new approval is taken: a person looks at the record first
                     ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="approve")
         self.assertEqual(ka.corrupt(self.dir), 4)
 
     def test_a_rejection_still_counts_when_another_line_is_broken(self):
         self.submit()
-        ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="reject", note="不行")
-        self.spoil("{坏的")
+        ka.give_verdict(self.dir, run="a-0007", fingerprint=self.fp, verdict="reject", note="no")
+        self.spoil("{broken")
         d = ka.decide(self.dir, "a-0007", self.fp, "coordinator")
         self.assertEqual((d.approved, d.waiting), (False, False))
 
@@ -274,12 +274,12 @@ class GuardInPlace(Case):
         self.assertFalse(ka.guard_in_place(kernel_dir, now=1001.0 + ka.GUARD_MAX_SILENCE_SECONDS))
 
     def test_the_guard_must_vouch_for_the_kernel_that_is_running(self):
-        # 状态文件新不新不够：看护记下的“最近一份好的”得就是现在运行的这一份，出事才有地方可回。
+        # A fresh state file is not enough: the "last good copy" the guard noted must be the one running now, or there is nothing to roll back to.
         kernel_dir = self.home / "kernel"
         f = kernel_dir / "guard" / "state.json"
         f.parent.mkdir(parents=True, exist_ok=True)
         for text, ok in (('{"good": "k1"}', True), ('{"good": "k0"}', False), ('{"good": null}', False),
-                         ("{}", False), ("{坏的", False), ('["k1"]', False)):
+                         ("{}", False), ("{broken", False), ('["k1"]', False)):
             with self.subTest(text=text):
                 f.write_text(text)
                 os.utime(f, (1000.0, 1000.0))
@@ -287,9 +287,9 @@ class GuardInPlace(Case):
                 self.assertEqual(ka.guard_problem(kernel_dir, "k1", now=1001.0) == "", ok)
         f.write_text('{"good": "k1"}')
         os.utime(f, (1000.0, 1000.0))
-        self.assertIn("没在跑", ka.guard_problem(kernel_dir, "k1", now=99999.0))
-        (kernel_dir / "guard" / "stopped").write_text("{}")          # 紧急停止之后：看护什么都不做，不算在位
-        self.assertIn("已停", ka.guard_problem(kernel_dir, "k1", now=1001.0))
+        self.assertIn("not running", ka.guard_problem(kernel_dir, "k1", now=99999.0))
+        (kernel_dir / "guard" / "stopped").write_text("{}")  # after an emergency stop the guard does nothing: not in place
+        self.assertIn("stopped", ka.guard_problem(kernel_dir, "k1", now=1001.0))
         self.assertFalse(ka.guard_in_place(kernel_dir, now=1001.0))
         (kernel_dir / "guard" / "stopped").unlink()
         self.assertIn("k0", ka.guard_problem(kernel_dir, "k0", now=1001.0) or "k0")
@@ -297,7 +297,7 @@ class GuardInPlace(Case):
 
 class OnlyTheCommandWritesCoordinatorApprovals(unittest.TestCase):
     def test_no_other_kernel_code_calls_give_verdict(self):
-        # 派活进程不会自己产生批准：除了这个模块自己的命令行入口，Kernel 里没有任何地方调用 give_verdict。
+        # The dispatch process makes no approval by itself: apart from this module's own command line entry, nothing in the Kernel calls give_verdict.
         callers = []
         for f in sorted((REPO / "kernel").glob("*.py")):
             for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):

@@ -1,9 +1,9 @@
-"""不停工换内核（任务单 #88；ADR-0019）。
+"""Switching the Kernel without stopping work (locked Order #88; ADR-0019).
 
-用假智能体、假 GitHub。内核仓库是测试里新建的 git 仓库（从这份代码复制），打三个标签：
-v1、v2（和 v1 状态格式相同）、v3（状态格式加一）。
+A fake agent and a fake GitHub. The Kernel repo is a git repo made in the test (copied from this code), with three tags:
+v1, v2 (the same state format as v1) and v3 (state format plus one).
 
-一条命令重跑：python3 -m unittest tests.test_kernel_switch -v
+Rerun with one command: python3 -m unittest tests.test_kernel_switch -v
 """
 
 from __future__ import annotations
@@ -31,17 +31,17 @@ def make_kernel_repo(root: Path) -> Path:
         subprocess.run([*GIT, "-C", str(repo), "add", "-A"], check=True)
         subprocess.run([*GIT, "-C", str(repo), "commit", "-q", "-m", tag], check=True)
         subprocess.run([*GIT, "-C", str(repo), "tag", tag], check=True)
-    # 两份内核放给实例看的只读文件也不一样（正式运行里 seed-launch-6 → 7 就是这样）：
-    # 第一份没有 ADR-0019，第二份加了它、还改了 ADR-0006。
+    # The read-only files the two Kernels show instances differ too (as with seed-launch-6 -> 7 in real runs):
+    # the first has no ADR-0019; the second adds it and also changes ADR-0006.
     adr19 = repo / "docs" / "adr" / "0019-kernel-copies-travel-with-each-run.md"
     kept19 = adr19.read_text()
     adr19.unlink()
     commit("v1")
     with open(repo / "kernel" / "records.py", "a") as f:
-        f.write("\n# 第二份内核（测试）\n")
+        f.write("\n# the second Kernel (test)\n")
     adr19.write_text(kept19)
     with open(repo / "docs" / "adr" / "0006-kernel-isolation-by-os-sandbox.md", "a") as f:
-        f.write("\n第二份内核补的一段（测试）。\n")
+        f.write("\nA paragraph the second Kernel adds (test).\n")
     commit("v2")
     f = repo / "kernel" / "kernels.py"
     f.write_text(f.read_text().replace("\nSTATE_FORMAT = 1\n", "\nSTATE_FORMAT = 2\n"))
@@ -92,7 +92,7 @@ class Case(unittest.TestCase):
             if cond():
                 return
             time.sleep(0.2)
-        self.fail(f"等不到：{what}")
+        self.fail(f"never came: {what}")
 
     def attempt(self, n: int) -> dict:
         a = [x for x in self.home.attempts() if x["number"] == n]
@@ -113,20 +113,20 @@ class RollingSwitch(Case):
         self.configure(sleep=4)
         r = self.switch("v1", "--repo", str(self.repo))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("已换内核", r.stdout)
+        self.assertIn("Switched the Kernel", r.stdout)
         v1 = self.kernel_id("v1")
-        self.home.file_and_approve(title="一")
+        self.home.file_and_approve(title="one")
         p = self.serve_in_background()
-        self.wait_for(lambda: self.home.events("worker_code"), "第一次 Run 的总控进程开始")
-        r = self.switch("v2")  # 第二次起记住了仓库
+        self.wait_for(lambda: self.home.events("worker_code"), "the first Run's control process starts")
+        r = self.switch("v2")  # from the second time on the repo is remembered
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("正在做的 1 个照旧用各自开工时的内核做完", r.stdout)
-        self.assertIn("不用停工", r.stdout)
+        self.assertIn("The 1 Runs in progress finish on the Kernel each started with", r.stdout)
+        self.assertIn("no stop in work", r.stdout)
         v2 = self.kernel_id("v2")
-        self.home.file_and_approve(title="二")
-        # 做完审查时状态已经是 succeeded、还要排队换上（phase 不是 done），这时叫停会停在换上前面。
+        self.home.file_and_approve(title="two")
+        # When the review is done the status is already succeeded but the swap still waits in line (phase is not done); a stop now would stop before the swap.
         self.wait_for(lambda: all(self.attempt(n).get("status") == "succeeded" and self.attempt(n).get("phase") == "done"
-                                  for n in (1, 2)), "两次 Run 都完成")
+                                  for n in (1, 2)), "both Runs finish")
         out = self.finish(p)
         a1, a2 = self.attempt(1), self.attempt(2)
         self.assertEqual((a1["kernel"], a2["kernel"]), (v1, v2))
@@ -134,21 +134,22 @@ class RollingSwitch(Case):
         self.assertTrue(code["a-0001"].endswith(f"/kernels/{v1}"))
         self.assertTrue(code["a-0002"].endswith(f"/kernels/{v2}"))
         reexec = [e["why"] for e in self.home.events("dispatcher_reexec")]
-        # 没停工：同一个 serve 换了内核。开头那次由入口直接交给当前内核（kernels.hand_over，不记事件），
-        # 所以只剩中途换的那次。
+        # No stop in work: the same serve switched Kernels. The first switch is handed straight to the current Kernel
+        # by the entry (kernels.hand_over, no event),
+        # so only the one in the middle is left.
         self.assertEqual(reexec, ["rolling"])
         self.assertTrue(self.home.events("workers_adopted"))
-        self.assertTrue(self.home.events("version_installed"))  # 两次做的是同一处改动：后完成的那次没有新东西要换上
+        self.assertTrue(self.home.events("version_installed"))  # both Runs made the same change: the one that finished later had nothing new to swap in
         self.assertIn("已叫停", out)
 
     def stopped_on_v1_then_resumed_on_v2(self, keep_record: bool) -> dict:
-        """在第一份内核下开工、停在半路；换成第二份内核后续做，而且续做走的是第二份内核的代码
-        （去掉开工时记的内核，模拟早于 #88 开工的 Run——正式运行里 a-0073 就是这样）。"""
+        """Start on the first Kernel and stop halfway; switch to the second Kernel and carry on, and the carrying on runs the second Kernel's code
+        (drop the Kernel noted at start, to stand in for a Run started before #88; a-0073 in real runs was like this)."""
         self.configure(sleep=3)
         self.assertEqual(self.switch("v1", "--repo", str(self.repo)).returncode, 0)
-        self.home.file_and_approve(title="一")
+        self.home.file_and_approve(title="one")
         p = self.serve_in_background()
-        self.wait_for(lambda: self.home.events("call_started"), "动手方开工")
+        self.wait_for(lambda: self.home.events("call_started"), "the implementer starts")
         self.finish(p)
         a = self.attempt(1)
         self.assertEqual(a["status"], "stopped")
@@ -158,7 +159,8 @@ class RollingSwitch(Case):
         (self.home.kernel / "state" / "attempts" / f"{a['id']}.json").write_text(json.dumps(a, ensure_ascii=False))
         self.assertEqual(self.switch("v2").returncode, 0)
         v2 = self.home.kernel / "kernels" / self.kernel_id("v2")
-        r = subprocess.run([str(v2 / "bin" / "sia"), "--home", str(self.home.path), "resume"],  # 正式运行就是这样：sia-run 换成新代码后续做
+        # as in real runs: sia-run switches to the new code and carries on
+        r = subprocess.run([str(v2 / "bin" / "sia"), "--home", str(self.home.path), "resume"],
                            capture_output=True, text=True, timeout=300)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         code = [e["code"] for e in self.home.events("worker_code") if e["attempt"] == a["id"]]
@@ -184,13 +186,13 @@ class RollingSwitch(Case):
         st = json.loads((self.home.kernel / "kernels" / "current.json").read_text())
         self.assertEqual(st["current"], self.kernel_id("v1"))
         r = self.switch("v1")
-        self.assertIn("已经是这一份", r.stdout)
+        self.assertIn("already this copy", r.stdout)
 
     def test_unknown_version_is_refused_in_plain_words(self):
         self.configure()
         r = self.switch("no-such-tag", "--repo", str(self.repo))
         self.assertEqual(r.returncode, 2)
-        self.assertIn("没有换内核", r.stdout)
+        self.assertIn("The Kernel was not switched", r.stdout)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
 
 
@@ -198,22 +200,22 @@ class DrainWhenFormatsDiffer(Case):
     def test_incompatible_format_drains_then_switches_and_keeps_dispatching(self):
         self.configure(sleep=4)
         self.switch("v1", "--repo", str(self.repo))
-        self.home.file_and_approve(title="一")
+        self.home.file_and_approve(title="one")
         p = self.serve_in_background()
-        self.wait_for(lambda: self.home.events("worker_code"), "第一次 Run 开始")
+        self.wait_for(lambda: self.home.events("worker_code"), "the first Run starts")
         r = self.switch("v3")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("改走排空", r.stdout)
-        self.assertIn("第 1 次", r.stdout)
-        self.home.file_and_approve(title="二")
-        self.wait_for(lambda: self.attempt(2).get("status") == "succeeded" and self.attempt(2).get("phase") == "done", "第二次 Run 完成", timeout=180)
+        self.assertIn("it drains instead", r.stdout)
+        self.assertIn("Run 1 (", r.stdout)
+        self.home.file_and_approve(title="two")
+        self.wait_for(lambda: self.attempt(2).get("status") == "succeeded" and self.attempt(2).get("phase") == "done", "the second Run finishes", timeout=180)
         self.finish(p)
         a1, a2 = self.attempt(1), self.attempt(2)
         self.assertEqual((a1["kernel"], a2["kernel"]), (self.kernel_id("v1"), self.kernel_id("v3")))
         ev = self.home.events()
         ended = next(i for i, e in enumerate(ev) if e["event"] == "attempt_ended" and e["attempt"] == "a-0001")
         started = next(i for i, e in enumerate(ev) if e["event"] == "attempt_started" and e["attempt"] == "a-0002")
-        self.assertLess(ended, started)  # 排空期间没有派新的
+        self.assertLess(ended, started)  # nothing new dispatched while draining
         self.assertEqual([e["mode"] for e in self.home.events("kernel_switched")][-1], "drained")
 
 
@@ -222,15 +224,16 @@ class CrashDuringSwitch(Case):
         self.configure()
         self.switch("v1", "--repo", str(self.repo))
         store = self.home.kernel / "kernels"
-        (store / ".tmp-99999-v2-deadbeef").mkdir()  # 上一次存到一半时崩溃留下的
+        (store / ".tmp-99999-v2-deadbeef").mkdir()  # left by a crash halfway through storing last time
         st = json.loads((store / "current.json").read_text())
-        self.switch("v3")  # 没有在跑的 Run：直接换上
+        self.switch("v3")  # no Run running: swap in straight away
         self.assertFalse(any(p.name.startswith(".tmp-") for p in store.iterdir()))
-        # 模拟"排空中崩溃"：记着要换回 v1，派活进程没了。重新 serve 时没有在跑的，先换上再派。
+        # Stand in for "a crash while draining": it notes it should switch back to v1, and the dispatch process is
+        # gone. Serving again with nothing running swaps in first, then dispatches.
         st = json.loads((store / "current.json").read_text())
         st["pending"] = {"target": self.kernel_id("v1"), "from": st["current"], "since": 0}
         (store / "current.json").write_text(json.dumps(st))
-        self.home.file_and_approve(title="一")
+        self.home.file_and_approve(title="one")
         r = self.home.sia("serve", "--until-idle", timeout=180)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.attempt(1)["kernel"], self.kernel_id("v1"))
@@ -240,19 +243,19 @@ class CrashDuringSwitch(Case):
 class ConfigReloadWithoutRestart(Case):
     def test_new_runs_use_the_changed_config_running_ones_keep_theirs(self):
         self.configure(sleep=3, parallel=2)
-        self.home.file_and_approve(title="一")
+        self.home.file_and_approve(title="one")
         p = self.serve_in_background()
-        self.wait_for(lambda: self.attempt(1).get("programs"), "第一次 Run 定下程序")
+        self.wait_for(lambda: self.attempt(1).get("programs"), "the first Run settles its programs")
         cfg = json.loads((self.home.kernel / "config.json").read_text())
         cfg["agent"] = {"slots": [{"implementer": "fake-codex", "reviewer": "fake-codex"}],
                         "behaviors": cfg["agent"]["behaviors"]}
         cfg["parallel_attempts"] = 3
         (self.home.kernel / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
-        self.wait_for(lambda: self.home.events("config_reloaded"), "派活进程重读配置")
-        self.home.file_and_approve(title="二")
-        # 做完审查时状态已经是 succeeded、还要排队换上（phase 不是 done），这时叫停会停在换上前面。
+        self.wait_for(lambda: self.home.events("config_reloaded"), "the dispatch process reads the config again")
+        self.home.file_and_approve(title="two")
+        # When the review is done the status is already succeeded but the swap still waits in line (phase is not done); a stop now would stop before the swap.
         self.wait_for(lambda: all(self.attempt(n).get("status") == "succeeded" and self.attempt(n).get("phase") == "done"
-                                  for n in (1, 2)), "两次 Run 都完成")
+                                  for n in (1, 2)), "both Runs finish")
         self.finish(p)
         self.assertEqual(self.attempt(1)["programs"], {"implementer": "fake", "reviewer": "fake"})
         self.assertEqual(self.attempt(2)["programs"], {"implementer": "fake-codex", "reviewer": "fake-codex"})
@@ -303,9 +306,9 @@ class AskTheTargetFirst(Case):
 
 
 class CommandsRunOnTheCurrentKernel(Case):
-    """换内核之后，从入口 bin/sia 敲的一次性命令（status 等）也走当前内核的代码，不只 serve。
-    正式运行里入口 sia-run 停在 seed-launch-7，换到 seed-launch-10 后 `sia status` 仍是旧代码，
-    见不到"total_usd 已经去掉"的提示。"""
+    """After a Kernel switch, one-off commands typed through the entry bin/sia (status and the like) also run the current Kernel's code, not only serve.
+    In real runs the entry sia-run stayed at seed-launch-7; after switching to seed-launch-10, `sia status` was still the old code
+    and did not show the "total_usd has been removed" hint."""
 
     def test_status_from_the_entry_uses_the_current_kernel(self):
         limits = self.repo / "kernel" / "limits.py"
@@ -317,14 +320,14 @@ class CommandsRunOnTheCurrentKernel(Case):
         cfg = json.loads((self.home.kernel / "config.json").read_text())
         cfg["limits"]["total_usd"] = 1000000
         (self.home.kernel / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
-        self.home.file_and_approve(title="一")
+        self.home.file_and_approve(title="one")
         self.home.sia("serve", "--until-idle", timeout=300)
         r = self.switch("v4", "--repo", str(self.repo))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        r = self.home.sia("status")  # 入口是这份代码（REPO/bin/sia），不是第四份内核
+        r = self.home.sia("status")  # the entry is this code (REPO/bin/sia), not the fourth Kernel
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("（第四份内核）累计花费上限 total_usd 已经去掉", r.stdout)
-        # 换内核本身仍由入口执行：新内核坏了也能换回去。
+        # The switch itself still runs through the entry: if the new Kernel is broken, you can still switch back.
         r = self.switch("--back")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("第四份内核", self.home.sia("status").stdout)
