@@ -229,14 +229,15 @@ class BootstrapAcceptance(unittest.TestCase):
             self.assertIn("尚未", self.now(cid), cid)
         self.assertIn("seed-launch-10", self.now("B1.3"))
         self.assertIn("sia unpause", self.now("B1.4"))
-        for cid in ("B1.6", "B2.8", "B4.1", "B4.2", "B4.3", "B4.6", "B4.7"):
+        # #803：B4.1、B4.2、B4.3、B4.6 照第 529 次 Run 的记录改写了，挪到 test_backfill_run_529_*；B4.7 留着
+        for cid in ("B1.6", "B2.8", "B4.7"):
             self.assertTrue(self.now(cid).startswith("不满足"), cid)
         for cid in ("B2.3", "B2.6", "B3.3", "B3.6"):
             self.assertTrue(self.now(cid).startswith("满足"), cid)
         self.assertTrue(self.now("B2.4").startswith("查不了"))
         # 每条回填过的条件都带日期
         for cid in ("B1.6", "B2.3", "B2.4", "B2.6", "B2.8", "B3.3", "B3.4", "B3.6", "B3.7",
-                    "B4.1", "B4.2", "B4.3", "B4.6", "B4.7"):
+                    "B4.7"):
             self.assertIn("2026-12-10", self.now(cid), cid)
         self.assertIn("第 164 次 Run", self.now("B3.3"))
         self.assertIn("sia triage", self.now("B2.6"))
@@ -354,6 +355,90 @@ class BootstrapAcceptance(unittest.TestCase):
             self.assertNotIn(stale, sec)
         for part in ("SIA 自己的 Line", "项目 Line", "Kernel Line", "（B6.3）", "（B6.4）", "内核代码不在这份仓库里"):
             self.assertIn(part, sec)
+
+    # #803：内核递给选活的第 529 次 Run 的记录，和决定方对 B4.1、B4.2、B4.3、B4.6 回填的答复，都逐字
+    RUN_529_RECORD = (
+        "第 529 次 Run「#792 [Kernel] 派活进程先换 Kernel 再读配置（#710 拆小重提的第 1 件，只做这一件）。"
+        "要达到的行为：派活进程发现运行的 Kernel 已经换了（…」：已完成——Kernel 改动已经批准并换上"
+        "（coordinator 于 2026-12-13T09:44:42+08:00 批准）：seed-launch-62-a1a4b56f → kl-a-0529-65b52c69。"
+        "换上之前的现有检查里有 2 项在检查环境里旧 Kernel 也过不了（要真实登录等），没有算，要在有登录的地方另跑"
+        "（事件 kernel_checks_not_runnable_here 里有名单）。新开工的 Run 用新 Kernel，派活进程下一轮自己换过去；"
+        "之后是试用期，出问题由看护程序换回上一份好的。手动回去：`sia switch-kernel --back`。")
+    RUN_529_ANSWER = (
+        "Decision-maker: facts for this condition as of 2026-12-13. Run 499 installed a Kernel change built by a Run "
+        "and approved by fingerprint. Since then Kernel Run 523 (#755) passed review on its third round but hit the "
+        "60-minute Run limit before closing; its change was carried in by hand (PR 791), so it does not count as a "
+        "Run-landed Kernel change. The Kernel now runs far fewer tests before review (PR 795, live as seed-launch-61), "
+        "so #792 is the next real attempt. Mark the condition from the record of #792's Run, not from this answer.")
+
+    def test_backfill_run_529_now(self):
+        """#803 新测试一：B4.1 写满足并附这次 Run 的证据；B4.2、B4.3、B4.6 写查不了并写明缺什么；B4.7 不动。"""
+        b41 = self.now("B4.1")
+        self.assertTrue(b41.startswith("满足（"), b41)
+        for part in ("第 529 次 Run", "#792", "seed-launch-62-a1a4b56f → kl-a-0529-65b52c69", "2026-12-13", "仓库里证实不了"):
+            self.assertIn(part, b41)
+        want = {
+            "B4.2": ("检查清单", "超集", "2 项", "kernel_checks_not_runnable_here"),
+            "B4.3": ("故意出问题", "自动退回", "试用期", "看护程序换回上一份好的"),
+            "B4.6": ("哪一档", "逐条核对", "实例和候选内核无法自己产生批准", "永不可自改清单里的文件不会被自动批准",
+                     "coordinator 于 2026-12-13T09:44:42+08:00 批准", "kl-a-0529-65b52c69"),
+        }
+        for cid, parts in want.items():
+            now = self.now(cid)
+            self.assertRegex(now, r"^查不了：缺", cid)
+            self.assertIn("2026-12-13", now, cid)
+            self.assertIn("第 529 次 Run", now, cid)
+            for part in parts:
+                self.assertIn(part, now, cid)
+        for cid in ("B4.1", "B4.2", "B4.3", "B4.6"):
+            self.assertNotIn("在做，未换上", self.now(cid), cid)
+            self.assertNotIn("2026-12-10", self.now(cid), cid)
+        self.assertEqual(self.now("B4.7"), "不满足（2026-12-10：在做，未换上）。")
+        # bootstrap-check 跟着清单走：B4.1 记为满足，总数 24 → 25
+        from sia import bootstrap_check as bc
+        text, _ = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT)
+        self.assertEqual(text.splitlines()[-1], "47 个条件里满足 25 个（其中自动查出 9 个，清单记录 16 个）")
+        b41_line = next(ln for ln in text.splitlines() if ln.startswith("B4.1："))
+        self.assertIn("清单记录的“现在”是：满足", b41_line)
+
+    def test_backfill_run_529_paragraph(self):
+        """#803 新测试二：新回填段的位置、两段原文逐字、要点；前两段回填原样留着。"""
+        lines = TEXT.splitlines()
+        para = next(ln for ln in lines if ln.startswith("**回填（2026-12-13，第 529 次 Run 的记录）**"))
+        k46 = next(ln for ln in lines if ln.startswith("**回填（2026-12-12，内核 seed-launch-46）**"))
+        k57 = next(ln for ln in lines if ln.startswith("**回填（2026-12-12，内核 seed-launch-57）**"))
+        self.assertLess(TEXT.index(k46), TEXT.index(k57))
+        self.assertLess(TEXT.index(k57), TEXT.index(para))
+        self.assertLess(TEXT.index(para), TEXT.index("**bootstrap-check 的口径**"))
+        for part in (self.RUN_529_RECORD, self.RUN_529_ANSWER, "Mark the condition from the record of",
+                     "kernel_checks_not_runnable_here", "B4.1、B4.2、B4.3、B4.6 四条的“现在”", "“怎么查”和编号不动",
+                     "B4.7 不动", "内核递给选活的材料", "Kernel 一侧的事实，仓库里证实不了", "开头那个词的取法",
+                     "所以写“满足”", "仍写“查不了”", "不猜"):
+            self.assertIn(part, para)
+        # 前两段没有被改写：各自的开头和结尾都在，也没有混进这次的内容
+        self.assertTrue(k46.endswith("B5.5、B6.4、B7.4、B8.4、B9.4 五条端到端条件这次没有回填。"))
+        self.assertIn("B5.1 到 B5.4、B6.1 到 B6.3、B7.2、B7.3、B8.1 到 B8.3、B9.1 到 B9.3 共 15 条", k46)
+        self.assertTrue(k57.endswith("B6.4 这次没有回填。"))
+        self.assertIn("这次改的是 B6.1、B6.2、B6.3 三条的“现在”", k57)
+        for old in (k46, k57):
+            self.assertNotIn("529", old)
+            self.assertNotIn("2026-12-13", old)
+        # “把握”一段的括号里写明 B4.1 的依据
+        grasp = TEXT.split("现在能证实“满足”的只有", 1)[1].split("）", 1)[0]
+        self.assertRegex(grasp, r"B4\.1 的依据是[^；）]*第 529 次 Run 的记录[^；）]*仓库里证实不了")
+
+    def test_backfill_run_529_goal_appendix(self):
+        """#803 新测试三：goal.md 附录“SIA 自己改内核”一节记上这次 Run，“没有”那条只说还缺什么。"""
+        goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
+        sec = goal.split("\n### SIA 自己改内核", 1)[1].split("\n### ", 1)[0]
+        for part in ("已有（内核，2026-12-13，第 529 次 Run 的记录）", "#792", "由 Run 实现", "批准后换上", "kl-a-0529-65b52c69",
+                     "仓库里证实不了", "docs/adr/0004", "0006", "0007", "0019", "内核代码不在这份仓库里", "更严的检查", "自动退回"):
+            self.assertIn(part, sec)
+        self.assertNotIn("都查不到", sec)
+        missing = next(ln for ln in sec.splitlines() if ln.startswith("- 没有"))
+        self.assertNotIn("由 Run 实现", missing)  # 不与新加的那条矛盾
+        for part in ("更严的检查的清单与对照", "自动退回的真实记录"):
+            self.assertIn(part, missing)
 
     def test_real_run_only_section_at_top(self):
         head, _, _ = TEXT.partition("## B1 ")
