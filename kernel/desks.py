@@ -21,7 +21,7 @@ import time
 from functools import cached_property
 from pathlib import Path
 
-from kernel import filelock
+from kernel import filelock, login_check
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -129,6 +129,41 @@ class Desk:
 def _declared_public(k) -> bool:
     gh = k.config.raw().get("github")
     return isinstance(gh, dict) and gh.get("public") is True
+
+
+_visible: dict[tuple[str, str], tuple[float, bool]] = {}
+
+
+def keychain_exposed(k) -> str:
+    """Why no Run may start now (config.startable): its agents would read the keychain, and so hold the owner's whole
+    GitHub login (ADR-0010), while SIA's own repo is public or declared public (github.public), where anyone can put
+    text in front of SIA (ADR-0036). "" when that is not so. While GitHub does not answer only the declaration
+    counts, so an outage does not stop work (ADR-0021); github.public is part of making the repo public."""
+    if not k.keychain:
+        return ""
+    gh = k.config.raw().get("github")
+    if not isinstance(gh, dict) or gh.get("kind") == "local":
+        return ""  # no GitHub at all, or the local queue: nothing is public
+    if _declared_public(k):
+        where = "内核配置写了 github.public: true"
+    else:
+        key = (str(k.kernel_dir), str(gh.get("repo") or ""))
+        at, private = _visible.get(key, (0.0, False))
+        if not at or time.monotonic() - at >= PRIVATE_FOR_SECONDS:
+            try:
+                private = sia(k).gh.visibility()["private"] is True
+            except (ConfigError, KeyError, ValueError):
+                return ""  # not declared public (above), and GitHub does not say: work goes on, as in any outage
+            _visible[key] = (time.monotonic(), private)
+        if private:
+            return ""
+        where = "SIA 的仓库是公开的"
+    return _exposed(k, where)
+
+
+def _exposed(k, where: str) -> str:
+    return (f"SIA 没有开始：{where}，而实例现在读得到钥匙串，也就持有你整个 GitHub 登录（ADR-0010）。"
+            "仓库公开时谁都能往 SIA 眼前放文字，这样太危险（ADR-0036）。" + login_check.keychain_fix(k))
 
 
 class _PrivateOnly:

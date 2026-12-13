@@ -2,7 +2,11 @@
 
 Trusted on a repo is its owner plus github.trusted_authors, by the login GitHub reports. kernel/github_channel.py is
 the one place GitHub data comes in; tests/test_boundaries.py (GitHubThroughTheChannel, run on every Kernel candidate)
-fails when a new read of GitHub goes around it, and RealChannel here sweeps every read it pins.
+fails when a new read of GitHub goes around it, and RealChannel here sweeps every read it pins. Those scans catch
+honest mistakes, not code written to slip past them.
+Also here: strangers' volume hides nothing (Flood), an approval goes only on evidence about its own issue
+(ApprovalsNeedEvidence), and no Run starts with the keychain's GitHub login next to a public repo
+(KeychainNextToAPublicRepo).
 
 One command: python3 -m unittest tests.test_trusted_authors -v
 """
@@ -18,12 +22,15 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from kernel import desks, github_channel, limits
+from unittest import mock
+
+from kernel import desks, github_channel, limits, order_queue, picking
 from kernel.github_channel import FakeGitHub, GhGitHub
+from kernel.supervisor import Kernel
 from tests import test_picking
 from tests.test_boundaries import GH_READS
 from tests.test_keeper import OrderMixin, proposes, verdict
-from tests.test_parallel import impl_writes
+from tests.test_parallel import Case as ParallelCase, impl_writes
 
 MARKS = ("MARK-STRANGER", "MARK-NOBODY")  # text only an untrusted account (or no account) wrote
 
@@ -35,6 +42,7 @@ def nothing_untrusted(test: unittest.TestCase, text: str, where: str) -> None:
 
 # ====================================================================== the real channel, with a fake gh
 
+# Answers every listing with every issue, whatever --author asked for: the channel checks authors itself.
 FAKE_GH = r'''#!/usr/bin/env python3
 import json, sys
 args = sys.argv[1:]
@@ -113,6 +121,136 @@ class RealChannel(unittest.TestCase):
                 github_channel.allowlist({"github": {"kind": "gh", "trusted_authors": bad}})
             with self.subTest(bad=bad), self.assertRaises(limits.ConfigError):
                 github_channel.from_config({"github": {"kind": "gh", "repo": "o/r", "trusted_authors": bad}}, Path("/x"))
+
+
+# Like gh: a listing is newest first, cut at -L, and carries an issue's first 100 comments; `issue view` carries all.
+# --author is honoured. Mallory opened #2-#1001 and wrote 100 comments on the owner's #1 before the owner's answer.
+FLOOD_GH = r'''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+mode = open(sys.argv[0] + ".mode").read() if os.path.exists(sys.argv[0] + ".mode") else ""
+with open(sys.argv[0] + ".log", "a") as f:
+    f.write(json.dumps(args) + "\n")
+def issue(n, who, comments=()):
+    return {"number": n, "title": f"t{n}", "body": "b", "state": "OPEN", "labels": [], "blockedBy": {"nodes": []},
+            "author": {"login": who}, "comments": [{"body": b, "author": {"login": a}} for a, b in comments]}
+noise = [("mallory", f"MARK-STRANGER-{c}") for c in range(100)]
+ISSUES = [issue(1, "own", noise + [("own", "OWNER-ANSWER")])] + [issue(n, "mallory") for n in range(2, 1002)]
+if args[:2] == ["issue", "list"]:
+    if mode == "list-down":
+        sys.exit("HTTP 502")
+    who = next((a.split("=", 1)[1] for a in args if a.startswith("--author=")), None)
+    mine = sorted((i for i in ISSUES if who is None or i["author"]["login"].lower() == who.lower()),
+                  key=lambda i: -i["number"])
+    print(json.dumps([{**i, "comments": i["comments"][:100]} for i in mine[:int(args[args.index("-L") + 1])]]))
+elif args[:2] == ["issue", "view"]:
+    if mode == "view-down":
+        sys.exit("timed out")
+    print(json.dumps(next(i for i in ISSUES if i["number"] == int(args[2]))))
+'''
+
+
+def gh_script(test: unittest.TestCase, text: str) -> Path:
+    tmp = Path(tempfile.mkdtemp(prefix="sia-trust-gh-"))
+    test.addCleanup(shutil.rmtree, tmp, True)
+    path = tmp / "gh"
+    path.write_text(text.replace("/usr/bin/env python3", sys.executable))
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+class Flood(unittest.TestCase):
+    """However many issues and comments strangers write, they push nothing a trusted account wrote out of a read."""
+
+    def setUp(self) -> None:
+        self.gh_path = gh_script(self, FLOOD_GH)
+
+    def test_a_thousand_strangers_issues_and_a_hundred_comments_hide_nothing_of_the_owners(self):
+        listed = GhGitHub("own/r", gh=str(self.gh_path)).list_issues()
+        self.assertEqual([(i["number"], i["comments"]) for i in listed], [(1, ["OWNER-ANSWER"])])
+        self.assertNotIn("comments_incomplete", listed[0])
+        log = [json.loads(x) for x in Path(str(self.gh_path) + ".log").read_text().splitlines()]
+        self.assertEqual([a[:2] + [x for x in a if x.startswith("--author")] for a in log],
+                         [["issue", "list", "--author=own"], ["issue", "view"]], "one listing per trusted login")
+
+    def test_comments_that_cannot_all_be_read_are_marked_and_said(self):
+        Path(str(self.gh_path) + ".mode").write_text("view-down")
+        one, = GhGitHub("own/r", gh=str(self.gh_path)).list_issues()
+        self.assertEqual((one["comments"], one.get("comments_incomplete")), ([], True))
+        one = {**one, "comments": ["OLDER-OWNER-WORD"], "comment_authors": ["own"]}
+        owner = picking._owner_text("own/goal", [one], "")
+        self.assertIn("OLDER-OWNER-WORD", owner)
+        self.assertIn(picking.COMMENTS_INCOMPLETE, owner)  # followups.md: StrangerCommentsInPicking
+
+    def test_a_listing_that_may_be_cut_off_is_an_error_not_a_shorter_list(self):
+        with self.assertRaisesRegex(limits.ConfigError, "读不全"):
+            GhGitHub("own/r", gh=str(self.gh_path), allow=("mallory",)).list_issues()  # 1000 issues: the limit
+        with mock.patch.object(github_channel, "LIST_LIMIT", 1001):
+            self.assertEqual(len(GhGitHub("own/r", gh=str(self.gh_path), allow=("mallory",)).list_issues()), 1001)
+
+
+class ApprovalsNeedEvidence(ParallelCase):
+    """An approval is withdrawn only on what GitHub says about that issue itself: never because a listing left it out,
+    failed, or a stranger's flood crowded it out (ADR-0036)."""
+
+    def take(self, gh) -> tuple[dict | None, bool]:
+        desk = desks.sia(Kernel(self.home.path))
+        desk.__dict__["gh"] = gh
+        try:
+            got = order_queue.take_next(desk)
+        except limits.ConfigError:
+            got = None
+        return got, bool(desk.items.load()["1"]["approved"])
+
+    def test_an_order_left_out_of_a_listing_keeps_its_approval_until_its_issue_says_it_is_closed(self):
+        self.home.setup({}, parallel=2)
+        n = self.home.file_and_approve()
+        real = FakeGitHub(self.home.kernel / "state" / "fake-github.json", "own/r")
+
+        def down(*_):
+            raise limits.ConfigError("GitHub 没有在 60 秒内回应")
+        for name, gh in (("cut off", SimpleNamespace(list_issues=lambda: [], get_issue=real.get_issue)),
+                         ("cut off, then no answer", SimpleNamespace(list_issues=lambda: [], get_issue=down)),
+                         ("listing failed", SimpleNamespace(list_issues=down, get_issue=real.get_issue))):
+            with self.subTest(name):
+                self.assertEqual(self.take(gh), (None, True))
+        flood = GhGitHub("own/r", gh=str(gh_script(self, FLOOD_GH)))
+        self.assertEqual((self.take(flood)[0] or {}).get("number"), n, "the owner's #1 under a thousand strangers'")
+        self.assertEqual(self.home.events("approval_cleared"), [])
+
+        self.home.gh.close(n, "")
+        self.assertEqual(self.take(real), (None, False))
+        self.assertEqual([e["why"] for e in self.home.events("approval_cleared")], ["issue 已关闭"])
+
+
+class KeychainNextToAPublicRepo(ParallelCase):
+    """With no dedicated Claude login an agent reads the keychain, and holds the owner's whole GitHub login: then no
+    Run starts while SIA's repo is public or declared public. While GitHub does not answer the declaration decides."""
+
+    def test_no_run_starts_with_the_keychain_login_next_to_a_public_repo(self):
+        self.home.setup({}, parallel=2)
+        k, f = Kernel(self.home.path), self.home.kernel / "config.json"
+        base = json.loads(f.read_text())
+        cases = (  # keychain, store, github.public, refused with
+            (True, {"private": True}, False, ""),
+            (True, {"private": False}, False, "SIA 的仓库是公开的"),
+            (True, {"private": True}, True, "github.public"),
+            (True, {"private": False, "fail": {"visibility": -1}}, True, "github.public"),
+            (True, {"private": False, "fail": {"visibility": -1}}, False, ""),
+            (False, {"private": False}, True, ""))
+        with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock) as keychain:
+            for kc, store, public, refused in cases:
+                with self.subTest(keychain=kc, store=store, public=public):
+                    keychain.return_value = kc
+                    desks._visible.clear()
+                    self.home.gh._write({**self.home.gh._load(), "fail": {}, **store})
+                    f.write_text(json.dumps({**base, "github": {**base["github"], "public": public}}))
+                    if refused:
+                        with self.assertRaisesRegex(limits.ConfigError, refused):
+                            k.config.startable(k)
+                    else:
+                        k.config.startable(k)
+        self.home.gh._write({**self.home.gh._load(), "fail": {}, "private": True})
 
 
 class MissingAuthor(unittest.TestCase):
@@ -216,12 +354,16 @@ class StrangerCommentsInPicking(test_picking.Case):
         gh.act_as(None)
         gh.comment(held, "MARK-NOBODY-COMMENT")
         gh.act_as(FakeGitHub.LOGIN)
+        data = gh._load()
+        data["issues"][str(held)]["comments_incomplete"] = True  # as the real channel marks one it could not read whole
+        gh._write(data)
         self.home.setup_picking(test_picking.picker(result={"note": "现在没有值得做的事"}), decision=test_picking.CLI)
         self.serve()
 
         a = self.home.picking_runs()[0]
         followups = (test_picking.planning(a) / "followups.md").read_text()
         self.assertIn("决定方答复：选做法一", followups)
+        self.assertIn(picking.COMMENTS_INCOMPLETE, followups)
         for f in test_picking.planning(a).iterdir():
             nothing_untrusted(self, f.read_text(), f"picking material {f.name}")
         for c in self.home.calls():

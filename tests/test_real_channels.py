@@ -452,8 +452,8 @@ class GhChannelWithFakeGh(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gh.list_issues(state="closed; rm -rf /")
         calls = self.log()
-        self.assertIn(["issue", "list", "--state", "all", "-L", "1000", "--json", GhGitHub.FIELDS, "-R", "o/r"],
-                      [c["args"] for c in calls])
+        self.assertIn(["issue", "list", "--state", "all", "--author=o", "-L", "1000", "--json", GhGitHub.FIELDS,
+                       "-R", "o/r"], [c["args"] for c in calls])  # only the owner's issues are asked for (ADR-0036)
         self.assertIn(["api", "repos/o/r/contents/GOAL.md?ref=main", "-H", "Accept: application/vnd.github.raw"],
                       [c["args"] for c in calls])  # gh api takes the repository in the path, not -R
 

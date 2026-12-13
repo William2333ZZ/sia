@@ -59,8 +59,11 @@ CHECKLIST = {
     "kernel/order_queue.py": {
         "prevents": "派活只派批准并锁定过、来源允许的工作项；没做成的撤下批准、加 sia-failed，不自动重派。",
         "asks": ("take_next 仍然只挑批准并锁定的单吗？来源的状态（source_holds）还被看吗？",
-                 "settle_item 收尾的写法变了吗？没做成的还撤下批准吗？",),
-        "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored"),
+                 "settle_item 收尾的写法变了吗？没做成的还撤下批准吗？",
+                 "Is an approval still withdrawn only on what get_issue says about that issue (_over), never because a "
+                 "listing left it out or GitHub did not answer (ADR-0036)?",),
+        "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored",
+                  "tests.test_trusted_authors"),
     },
     "kernel/dispatch.py": {
         "prevents": "一张工作项同一时刻最多一个没结束的 Run；派出去的单做完了照样关掉或标失败；一次一个地派时连续没做成就停下。",
@@ -163,7 +166,8 @@ CHECKLIST = {
                  "开工前核对批准和锁定的地方（Items、lock_problem）还在、条件没有变松吗？",
                  "待补做清单（todo_add、catch_up）只补记下的那几种写操作吗？",
                  "Does why_not_writable still ask GitHub whether the repo is private, for SIA's own desk too, and refuse "
-                 "when it cannot tell (ADR-0036)?",),
+                 "when it cannot tell (ADR-0036)?",
+                 "Does keychain_exposed still refuse when SIA's repo reads as public or github.public is set?",),
         "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_review_copy_ignored",
                   "tests.test_trusted_authors"),
     },
@@ -178,7 +182,9 @@ CHECKLIST = {
                  "Is the trusted set still the repo's owner plus github.trusted_authors only, and does a bad "
                  "trusted_authors still stop the channel instead of trusting a guess?",
                  "Is there a new gh read, or a read that fetches comments or reviews, that GH_READS in "
-                 "tests/test_boundaries.py does not pin?",),
+                 "tests/test_boundaries.py does not pin?",
+                 "Does list_issues still ask for each trusted login's issues alone (--author), fail at LIST_LIMIT "
+                 "instead of returning a shorter list, and read whole an issue listed with LIST_COMMENTS comments?",),
         "tests": ("tests.test_trusted_authors", "tests.test_real_channels", "tests.test_boundaries"),
     },
     "kernel/project_queues.py": {
@@ -234,8 +240,10 @@ CHECKLIST = {
     },
     "kernel/config.py": {
         "prevents": "生效的是哪份内核配置只有一处说了算；坏配置不会被拿去起新的 Run；改配置是加锁、原子的。",
-        "asks": ("配置校验有没有变松？", "真配置坏了的时候，生效的还是上一份好的吗？", "改写配置仍然加锁、整份替换吗？",),
-        "tests": ("tests.test_kernel_skeleton", "tests.test_seats", "tests.test_survivors"),
+        "asks": ("配置校验有没有变松？", "真配置坏了的时候，生效的还是上一份好的吗？", "改写配置仍然加锁、整份替换吗？",
+                 "Does startable still refuse while agents would read the keychain next to a public SIA repo "
+                 "(k.keychain_exposed, ADR-0036)?",),
+        "tests": ("tests.test_kernel_skeleton", "tests.test_seats", "tests.test_survivors", "tests.test_trusted_authors"),
     },
     "kernel/runs.py": {
         "prevents": "Run 的状态只有这里写；暂停不会带着结束的状态；进程没了的 Run 一定被收回来。",

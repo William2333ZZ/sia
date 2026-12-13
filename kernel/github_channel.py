@@ -24,7 +24,7 @@ gets past it: an issue opened by anyone else is not there (get_issue is None, li
 by anyone else is dropped, and find_pr never names a pull request from a fork or by anyone else. Trusted on a repo
 is the account that owns it plus github.trusted_authors in the Kernel config, by the login GitHub reports, never by
 text. No login (a deleted account, a field gh left out) is not trusted. The local queue has no other writer and
-no filter.
+no filter. Listings ask GitHub for each trusted login's issues alone, so strangers' issues cannot crowd them out.
 """
 
 from __future__ import annotations
@@ -43,6 +43,10 @@ from kernel.launcher import GH_BIN
 from kernel.limits import ConfigError
 
 GH_TIMEOUT_SECONDS = 60
+# The most issues one trusted login's listing reads (gh issue list -L). Reaching it is an error, never a shorter list.
+LIST_LIMIT = 1000
+# gh issue list reads only the first 100 comments of each issue, the oldest; gh issue view reads them all.
+LIST_COMMENTS = 100
 
 
 class GitHubChannel(Protocol):
@@ -58,7 +62,8 @@ class GitHubChannel(Protocol):
 
     def list_issues(self, state: str = "open") -> list[dict]:
         """state："open" 或 "all"（连关了的也要）。假 GitHub 不管 state，总是全给，调用方自己按 "state" 挑。
-        Issues someone untrusted opened are left out; see get_issue."""
+        Issues someone untrusted opened are left out; see get_issue. An issue whose comments could not all be read
+        carries "comments_incomplete": True. A list that may be cut off is a ConfigError, never a shorter list."""
 
     def read_file(self, path: str, ref: str) -> str | None:
         """仓库里 ref 分支上的一个文件的内容；没有这个文件是 None。"""
@@ -553,11 +558,34 @@ class GhGitHub:
         return self._issue(json.loads(out))
 
     def list_issues(self, state="open"):
+        """One listing per trusted login (--author), so no number of issues anyone else opens can push a trusted
+        account's issues out of the list; what comes back is still checked by its author (_issue). A listing that
+        reaches LIST_LIMIT may be cut off: that is an error, never a shorter list (ADR-0036)."""
         if state not in ("open", "all"):
             raise ValueError(state)
-        out = self._run("issue", "list", "--state", state, "-L", "1000", "--json", self.FIELDS)
-        seen = (self._issue(i) for i in json.loads(out))
-        return sorted((i for i in seen if i), key=lambda i: i["number"])
+        found: dict[int, dict] = {}
+        for who in sorted(self.trusted):
+            raw = json.loads(self._run("issue", "list", "--state", state, f"--author={who}", "-L", str(LIST_LIMIT),
+                                       "--json", self.FIELDS))
+            if len(raw) >= LIST_LIMIT:
+                raise ConfigError(f"{self.repo} 上 {who} 开的单有 {LIST_LIMIT} 张或更多，内核一次读不全："
+                                  "这一轮不按可能不全的清单办事（ADR-0036）。")
+            for r in raw:
+                if (issue := self._issue(r)) is None:
+                    continue
+                found[issue["number"]] = self._all_comments(issue) if len(r.get("comments") or []) >= LIST_COMMENTS \
+                    else issue
+        return sorted(found.values(), key=lambda i: i["number"])
+
+    def _all_comments(self, issue: dict) -> dict:
+        """The listing gave only an issue's first LIST_COMMENTS comments, the oldest, so anyone could push a trusted
+        account's newer ones out: read the issue again (gh issue view pages through every comment). When that read
+        fails (GH_TIMEOUT_SECONDS is the cap) the trusted comments already read stay, marked comments_incomplete."""
+        try:
+            whole = self.get_issue(issue["number"])
+        except ConfigError:
+            whole = None
+        return whole if whole is not None else {**issue, "comments_incomplete": True}
 
     def read_file(self, path, ref):
         where = f"repos/{self.repo}/contents/{quote(path)}?ref={quote(ref, safe='')}"

@@ -96,6 +96,8 @@ class Config:
         cfg, team = check(self.file)
         if why := survivors.blind(k.home):
             raise limits.ConfigError(why)
+        if why := k.keychain_exposed:  # the owner's whole GitHub login in reach of a public repo (ADR-0036)
+            raise limits.ConfigError(why)
         launcher.use_models(launcher.checked_models(self.raw().get("models")))
         launcher.use_program_env(launcher.checked_program_env(self.raw().get("program_env")))
         if launcher.SYSTEM == "linux":

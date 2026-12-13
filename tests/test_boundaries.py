@@ -632,11 +632,16 @@ GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("iss
 
 class GitHubThroughTheChannel(unittest.TestCase):
     """GitHub data enters the Kernel only through kernel/github_channel.py, which drops what untrusted accounts wrote
-    (ADR-0036)."""
+    (ADR-0036).
+
+    These scans catch honest mistakes: a new `gh` call or GitHub API URL written in the plain way, outside the channel.
+    They are not proof against code written to slip past them (a name built from pieces, a call through a variable);
+    the core review of every Kernel change is what stands in the way of that."""
 
     def test_no_kernel_file_but_the_channel_runs_gh_or_calls_githubs_api(self):
         found = []
-        for p in boundaries.sources(KERNEL, skip=(VENDOR,)):
+        scripts = sorted(p for p in (REPO / "bin").iterdir() if p.is_file())  # Python scripts without the .py
+        for p in [*boundaries.sources(KERNEL, skip=(VENDOR,)), *boundaries.sources(REPO / "guard"), *scripts]:
             rel = p.relative_to(REPO).as_posix()
             if rel == "kernel/github_channel.py":
                 continue

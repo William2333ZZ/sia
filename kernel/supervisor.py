@@ -91,6 +91,11 @@ class Kernel:
         return not claude_login.has_token(self.kernel_dir)
 
     @property
+    def keychain_exposed(self) -> str:
+        """Why no Run may start: the keychain's GitHub login next to a public SIA repo (desks.keychain_exposed)."""
+        return desks.keychain_exposed(self)
+
+    @property
     def sandbox_read(self) -> tuple[Path, ...]:
         """内核配置 sandbox_read：Linux 的实例另外读得到的目录（launcher.checked_read）。macOS 上不用。"""
         if launcher.SYSTEM != "linux":
