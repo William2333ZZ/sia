@@ -115,15 +115,52 @@ OUTSIDE = ("import os\nimport unittest\n\n\nclass Outside(unittest.TestCase):\n"
 FIXED = ADDED + "\n# fixed after the review\n"
 
 
-class OldKernelOncePerRun(Review):
-    """The old Kernel here has a test that fails only in the outer box, as those needing a nested sandbox do."""
+class OldKernelHas(Review):
+    """The old Kernel here also has these test files."""
+    OLD: dict = {}
 
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
-        (cls.repo / "tests" / "test_outside.py").write_text(OUTSIDE)
+        for rel, text in cls.OLD.items():
+            (cls.repo / rel).write_text(text)
         for argv in (("add", "-A"), ("commit", "-q", "-m", "k1"), ("tag", "-f", "k1")):
             subprocess.run([*GIT, "-C", str(cls.repo), *argv], check=True, capture_output=True)
+
+
+MINE = ("import unittest\n\n\nclass Mine(unittest.TestCase):\n"
+        "    def test_kept(self):\n        pass\n\n"
+        "    def test_deleted(self):\n        pass\n\n"
+        "    def test_skipped(self):\n        pass\n")
+MINE_NOW = ("import unittest\n\n\nclass Mine(unittest.TestCase):\n"
+            "    def test_kept(self):\n        pass\n\n"
+            "    @unittest.skip('now')\n    def test_skipped(self):\n        pass\n\n"
+            "    def test_new(self):\n        self.fail('new')\n")
+THEIRS = "import unittest\n\n\nclass Theirs(unittest.TestCase):\n    def test_a(self):\n        pass\n"
+
+
+class WhatTheCopyDidNotRun(OldKernelHas):
+    """bin/test leaves out a name it cannot find: a test gone from the candidate must still reach the note."""
+    OLD = {"tests/test_mine.py": MINE, "tests/test_theirs.py": THEIRS}
+
+    def test_deleted_unimportable_skipped_and_new_tests_are_each_named(self):
+        self.begin({"tests/test_mine.py": MINE_NOW, "tests/test_theirs.py": "import no_such_module\n" + THEIRS},
+                   suite_names=["tests.test_mine", "tests.test_theirs"])
+        ran, = self.home.events("kernel_review_tests")
+        self.assertEqual(ran["gone"], ["tests.test_mine.Mine.test_deleted", "tests.test_theirs.Theirs.test_a"])
+        self.assertEqual(ran["skipped"], ["tests.test_mine.Mine.test_skipped"])
+        self.assertEqual((ran["added"], ran["fresh"]), (["tests.test_mine.Mine.test_new"], 1))
+        prompt = self.reviewer_prompt()
+        self.assertIn("候选上没跑到的（删了、改了名、或者候选上导入不了，和没通过一样要看）："
+                      "tests.test_mine.Mine.test_deleted、tests.test_theirs.Theirs.test_a", prompt)
+        self.assertIn("基线上通过、候选上跳过的：tests.test_mine.Mine.test_skipped", prompt)
+        self.assertIn("没通过或没跑到的：tests.test_mine.Mine.test_new", prompt)
+        self.assertIn("改了的测试文件里新写的测试", prompt)
+
+
+class OldKernelOncePerRun(OldKernelHas):
+    """The old Kernel here has a test that fails only in the outer box, as those needing a nested sandbox do."""
+    OLD = {"tests/test_outside.py": OUTSIDE}
 
     def test_a_second_round_reuses_the_old_kernels_results_and_the_copy_skips_what_fails_there(self):
         impl = impl_writes({"tests/added/test_added.py": ADDED})
@@ -163,6 +200,15 @@ class Plan(unittest.TestCase):
         repo = Path(__file__).resolve().parents[1]
         self.assertTrue(kernel_flow._in(repo, "tests.test_kernel_flow.PureParts"))
         self.assertFalse(kernel_flow._in(repo, "tests.test_not_written_yet"))
+
+    def test_a_changed_test_files_new_classes_and_methods_run_on_the_copy(self):
+        repo, mod = Path(__file__).resolve().parents[1], "tests.test_kernel_review_tests"
+        had = f"{mod}.Plan.test_a_name_whose_file_the_old_kernel_lacks_is_not_run_there"
+        fresh = kernel_flow._fresh(repo, [mod], {had: "ok"})
+        self.assertIn(f"{mod}.LineOps", fresh)              # nothing of it on the old Kernel: whole
+        self.assertIn(f"{mod}.Plan.test_a_changed_test_files_new_classes_and_methods_run_on_the_copy", fresh)
+        self.assertNotIn(had, fresh)
+        self.assertNotIn(f"{mod}.Review", fresh)            # no test method of its own
 
 
 class LineOps(unittest.TestCase):

@@ -1063,8 +1063,8 @@ Kernel Line 有十次 Run 是把关方一次调用超过 30 分钟、整个 Run 
 改成：Kernel Line 的 Run 做审查副本那一步（`review_copy`），Kernel 在外层沙箱里把**批准之后要跑的那些现有检查**
 （`kernel_checks` 的同一份名单）在旧 Kernel 和审查副本上各跑一遍，比出“基线上通过、候选上没通过的”“两边都没过的”
 “没轮到的”，连同这次调用的时长上限、“结束这一轮前先停掉后台命令”，附在给把关方的提示词后面（`kernel/calls.py`）。
-这一步在把关方的调用之外，不占它的 30 分钟；它占这次 Run 的时长。每一边最多跑 `tests_start_within_seconds` + 360 秒（默认 10 分钟），到了这次 Run 的时长上限也停；这次 Run 剩下的时间不够两边各跑满（默认 20 分钟），这一步就不跑，提示词里写明没跑。单次调用的上限一分没动。（Superseded the same day: only the related tests, 120
-seconds a side; see the next section.）
+这一步在把关方的调用之外，不占它的 30 分钟；它占这次 Run 的时长。每一边最多跑 `tests_start_within_seconds` + 360 秒（默认 10 分钟），到了这次 Run 的时长上限也停；这次 Run 剩下的时间不够两边各跑满（默认 20 分钟），这一步就不跑，提示词里写明没跑。单次调用的上限一分没动。
+（Superseded the same day: only the related tests, 120 seconds a side; see the next section.）
 
 几处防着候选的地方：测试名出自候选自己的代码跑出来的结果，只有长得像测试名的（`NAME`）才放进提示词，别的只计数；挑测试时（`kernel_line.pick_tests`）不顺着链接读文件，太大的文件不读；候选的测试留下清理不掉的进程，这次 Run 按失败收尾，原因和核心档那一处一样；跑到一半被叫停或到了时长上限，提示词里不留这一段；这一步出了任何错，Run 照常往下走，提示词里写明没跑。
 
@@ -1089,7 +1089,10 @@ Now (`kernel_flow._tests_for_reviewer`):
 - **The old Kernel is the judge of what can run in the box.** It runs first. The review copy then runs only the tests
   that passed or were skipped on it, plus names it has no test for (new test files). A test the old Kernel fails in the
   box tells nothing about the candidate. This needs no list of tests that need a sandbox, so none can go stale, and it
-  covers every reason a test cannot run there, not only the nested sandbox.
+  covers every reason a test cannot run there, not only the nested sandbox. A changed test file's new classes and
+  methods, read from the file without running it, run on the copy too. bin/test leaves out a name it cannot find, so
+  the note names every test that passed on the old Kernel and did not come back from the copy (deleted, renamed, or
+  its module no longer imports) next to the regressions, and every test that went from passing to skipped.
 - **Caps**: `--start-within 45`, `--timeout 45` per group, 120 seconds per side, down from 600. bin/test starts the
   biggest groups first, and in the box those are mostly the ones that cannot run there; with a 30-second start window
   the fast groups were never reached. `bin/test --unfinished` lists the tests of a group stopped at its timeout, so
@@ -1099,10 +1102,12 @@ Now (`kernel_flow._tests_for_reviewer`):
 - **The note says what ran and what did not, and why**, and every note (the "not run" ones too) ends with
   `CANNOT_FINISH`, the one rule for what the reviewer runs itself (Order 755's rule, widened here): if the instructions
   name must-run groups, the reviewer need not run them. The checks after approval, outside the box where everything can
-  run, are the gate. The reviewer runs the tests the change adds, and one test only to check one finding. A module that
-  cannot finish in its sandbox (tests.test_picking) it never runs whole: only the related methods, and what it could
-  not run goes in its note with the command and the reason. Those instructions (`KERNEL_LINE_MUST_RUN_RULE`) live in SIA's running version, not here. The Kernel's
-  note overrides them for the reviewer. The implementer still gets them until a SIA Run drops them.
+  run, are the gate. The reviewer runs the tests the change adds (in tests/added/ and new ones in changed test files),
+  and one test only to check one finding. Tests listed as not reached, not finished or failing on the old Kernel too are
+  for its information: it does not rerun them. A module that cannot finish in its sandbox (tests.test_picking) it never
+  runs whole: only the related methods, and what it could not run goes in its note with the command and the reason.
+  Those instructions (`KERNEL_LINE_MUST_RUN_RULE`) live in SIA's running version, not here. The Kernel's note overrides
+  them for the reviewer. The implementer still gets them until a SIA Run drops them.
 
 Unchanged: the checks after approval (`kernel_checks`, same pick with the rule groups, outside the box), the core
 review's pinned tests, the static gate, the guard.

@@ -340,7 +340,9 @@ CANNOT_FINISH = (
     "内核附上的规矩，以这段为准：说明里如果要你必跑某几组测试（例如 tests.test_boundaries、tests.test_seed_project、"
     "tests.test_kernel_line），这次不用跑。批准之后、换上之前，内核在沙箱外（那里起得了沙箱、有 git 仓库）跑规矩测试、"
     "和改动相关的全部现有测试、新加的测试，没过就不换上：那才是把关的一道，你不用替它补跑。"
-    "你自己只跑两样：这次改动新加的测试；要核实一条发现时和它有关的那一条（上面写明没跑的也一样，只要在你的沙箱里跑得了）。"
+    "你自己只跑两样：这次改动新加的测试（tests/added/ 里的，和改了的测试文件里新写的测试）；要核实一条发现时和它有关的那一条。"
+    "上面列出的没轮到的、没跑完的、旧 Kernel 上也没通过的，只是让你知道：不用重跑，批准之后内核在沙箱外跑它们；"
+    "要核实一条发现时，也只单跑其中在你的沙箱里跑得了的那一条。"
     "有的测试整组在你的沙箱里跑不完（例如 tests.test_picking）：对它们不整组跑，也不等它跑完；"
     "只跑和这次改动有关的那几条（python3 -m unittest tests.test_picking.类名.方法名），起了的整组命令先停掉。"
     "没跑成的写进 change-note.md 的“没跑什么”，写明命令原文和原因。只因为它整组跑不完，不判不通过；"
@@ -373,9 +375,10 @@ def _review_tests(k, a: dict, copy: Path, time_left) -> str:
 
 def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
     """The tests directly related to the change (kernel_line.pick_tests without the rule groups), run in the outer box
-    outside the reviewer's call: first on the old Kernel, then on the review copy only what passed or was skipped there
-    and the names the old Kernel has no test for (_new_side). A test the old Kernel fails in the box (most need a
-    nested sandbox or a git repository) tells nothing about the candidate, so the copy does not run it.
+    outside the reviewer's call: first on the old Kernel, then on the review copy only what passed or was skipped there,
+    the names the old Kernel has no test for (_new_side) and the new tests in changed test files (_fresh). A test the
+    old Kernel fails in the box (most need a nested sandbox or a git repository) tells nothing about the candidate, so
+    the copy does not run it.
     The old Kernel's results stay in the Run's log folder: a later round runs on it only what no round did (_old_side).
     Each side stops at REVIEW_SIDE_SECONDS or at the Run's time limit; with less time left than two sides, it does not
     start. A process left alive after the sweep fails the Run (survivors_left), with the core tier's reason."""
@@ -387,8 +390,9 @@ def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
     if time_left() < 2 * REVIEW_SIDE_SECONDS:
         k.record.event("kernel_review_tests", a["id"], broken=None, why="time")
         return NOT_RUN.format(why=f"这次 Run 剩下的时间不到 {duration(2 * REVIEW_SIDE_SECONDS)}，先跑它们就没有时间审了")
-    picked = list(st.suite_names) or [name for name, _ in kernel_line.pick_tests(base, copy, rules=()).suite]
-    names = [n for n in picked if NAME.fullmatch(n)]
+    picked = kernel_line.pick_tests(base, copy, rules=()).suite
+    names = [n for n in (list(st.suite_names) or [name for name, _ in picked]) if NAME.fullmatch(n)]
+    changed = [n for n, w in picked if w == kernel_line.WHY_CHANGED and n in names]  # the test files the change edits
     if not names:
         k.record.event("kernel_review_tests", a["id"], names=[], broken=None, why="none")
         return NOT_RUN.format(why="没有和它直接相关的：没改现有的测试文件，也没有测试直接导入改了的模块")
@@ -399,13 +403,14 @@ def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
                "--start-within", str(REVIEW_START_WITHIN))
     box = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kbox-", dir=Path(a["workspace"]).parent))
     try:
-        rows, new, why, kind = [], [], "", "finished"
+        rows, new, why, kind, again = [], [], "", "finished", []
         if todo:
             rows, why, kind = _side(k, a, box, "old", base, todo, "review-tests", REVIEW_SIDE_SECONDS, time_left, options)
         if todo and rows is not None:
             old.update({r["id"]: r["status"] for r in rows})
             filelock.replace_text(saved, json.dumps({"base": base_id, "ran": sorted({*ran, *todo}), "rows": old}))
-        again = _new_side(names, old) if rows is not None else []
+        if rows is not None:
+            again = _new_side(names, old) + _fresh(copy, changed, old)
         if again:
             new, why, kind = _side(k, a, box, "new", copy, again, "review-tests", REVIEW_SIDE_SECONDS, time_left, options)
     finally:
@@ -417,7 +422,7 @@ def _tests_for_reviewer(k, a: dict, copy: Path, time_left) -> str:
         # stopped or out of time: nothing from a run cut short reaches the reviewer after a resume
         return NOT_RUN.format(why=why) if kind == "finished" and why != LEFT_BEHIND else ""
     return _note(k, a, names, len(todo), {i: s for i, s in old.items() if any(_under(i, n) for n in names)},
-                 {r["id"]: r["status"] for r in new})
+                 {r["id"]: r["status"] for r in new}, again, changed)
 
 
 def _under(test: str, name: str) -> bool:
@@ -457,18 +462,42 @@ def _new_side(names: list[str], rows: dict[str, str]) -> list[str]:
             + [n for n in names if not any(_under(i, n) for i in rows)])
 
 
-def _note(k, a: dict, names: list[str], old_ran: int, old: dict[str, str], new: dict[str, str]) -> str:
-    """The reviewer's note from the old Kernel's results (old) and the review copy's (new)."""
+def _fresh(copy: Path, changed: list[str], rows: dict[str, str]) -> list[str]:
+    """The tests a changed test file has on the review copy and the old Kernel does not: a new class whole, a new method
+    by itself. Read from the file, not run; a test a class only inherits is left to the checks after approval."""
+    out = []
+    for name in changed:
+        if not any(_under(i, name) for i in rows):
+            continue  # nothing of it on the old Kernel: the copy runs it whole (_new_side)
+        for cls, methods in kernel_line.test_methods(copy, name).items():
+            if not any(_under(i, f"{name}.{cls}") for i in rows):
+                out += [f"{name}.{cls}"] if methods else []
+            else:
+                out += [f"{name}.{cls}.{m}" for m in methods if f"{name}.{cls}.{m}" not in rows]
+    return [x for x in out if NAME.fullmatch(x)]
+
+
+def _note(k, a: dict, names: list[str], old_ran: int, old: dict[str, str], new: dict[str, str], asked: list[str],
+          changed: list[str]) -> str:
+    """The reviewer's note from the old Kernel's results (old) and the review copy's (new). asked: what the copy was
+    told to run; bin/test leaves out a name it cannot find, so what did not come back is reported, never dropped."""
     late_ = kernel_checks.LATE
     late = sorted({*(i for i, s in new.items() if s == late_), *(i for i, s in old.items() if s == late_)})
     bad = [i for i, s in new.items() if s not in (*GOOD, late_)]
     broken = sorted(i for i in bad if old.get(i) in GOOD)
-    added = sorted(i for i in bad if i not in old)
+    gone = sorted(i for i in asked if old.get(i) in GOOD and i not in new)  # deleted, renamed, or does not import
+    skipped = sorted(i for i, s in new.items() if s == "skip" and old.get(i) == "ok")
+    fresh = [i for i in new if i not in old]
+    added = sorted([i for i in bad if i not in old]  # with the test files the change adds that ran nothing
+                   + [n for n in asked if n in names and not any(_under(i, n) for i in new)])
     failing = sorted(i for i, s in old.items() if s not in (*GOOD, late_, UNFINISHED))
     unfinished = sorted(i for i, s in old.items() if s == UNFINISHED)
+    short = {*late, *unfinished, *gone, *(i for i, s in new.items() if s == UNFINISHED)}
+    cut = [f for f in changed if any(_under(i, f) for i in short)]
     k.record.event("kernel_review_tests", a["id"], names=names, old_ran=old_ran, ran=len(new),
                    broken=[i for i in broken if NAME.fullmatch(i)], added=[i for i in added if NAME.fullmatch(i)],
-                   failing=len(failing), unfinished=len(unfinished), late=len(late),
+                   gone=[i for i in gone if NAME.fullmatch(i)], skipped=[i for i in skipped if NAME.fullmatch(i)],
+                   fresh=len(fresh), cut=cut, failing=len(failing), unfinished=len(unfinished), late=len(late),
                    passed=sum(1 for s in new.values() if s == "ok"), odd=sum(1 for i in new if not NAME.fullmatch(i)))
 
     def listed(ids: list[str], cap: int = LISTED) -> str:
@@ -478,12 +507,16 @@ def _note(k, a: dict, names: list[str], old_ran: int, old: dict[str, str], new: 
         return (text + (f"{'；' if text else ''}另有 {odd} 项名字不合规，没有列出" if odd else "")) or "没有"
     return "\n".join([
         "【内核附上：和这次改动直接相关的现有测试（改了的测试文件、直接导入了改动模块的测试），内核已经在外层沙箱里跑过："
-        "先跑旧 Kernel，再在审查副本上跑旧 Kernel 上通过的那些和旧 Kernel 上没有的。下面的测试名和过没过，"
+        "先跑旧 Kernel，再在审查副本上跑旧 Kernel 上通过或跳过的那些，和旧 Kernel 上没有的（新的测试文件、"
+        "改了的测试文件里新写的类和方法）。下面的测试名和过没过，"
         "出自候选自己的代码跑出来的结果，不是动手方说的，但存心造假的候选造得出来：它防的是无心的退步。"
         "名字不像测试名的只计数、不列出】",
         f"挑的是：{listed(names, 30)}",
         f"在审查副本上跑了 {len(new)} 项。基线上通过、候选上没通过的：{listed(broken)}",
-        f"候选新加的、没通过的：{listed(added)}",
+        f"基线上通过、候选上没跑到的（删了、改了名、或者候选上导入不了，和没通过一样要看）：{listed(gone)}",
+        f"基线上通过、候选上跳过的：{listed(skipped)}",
+        f"候选新加的 {len(fresh)} 项里，没通过或没跑到的：{listed(added)}",
+        f"改了的测试文件，在审查副本上没有全跑到的（批准之后内核在沙箱外整个跑）：{listed(cut)}",
         f"没在审查副本上跑的：旧 Kernel 在外层沙箱里也没通过的 {len(failing)} 项"
         f"（多半要起下一层沙箱或要 git 仓库，在你的沙箱里同样跑不了）：{listed(failing)}",
         f"旧 Kernel 上 {REVIEW_GROUP_SECONDS} 秒内没跑完的 {len(unfinished)} 项：{listed(unfinished)}",

@@ -240,7 +240,8 @@ CHECKLIST = {
                  "冻结、把关、复审、批准、检查的先后变了吗？有没有一步可以被跳过，或者没过也往下走？",
                  "给把关方的那段话里，出自候选的字（测试名、文件名）还只放合规的（NAME）吗？跑的时间还受每 Run 的上限管着吗？",
                  "存下的旧 Kernel 结果（OLD_RESULTS）还只来自旧 Kernel 那一遍、对得上这次 Run 的起点 Kernel 吗？"
-                 "有没有让候选那一遍的结果写进去，或者让候选决定哪些测试不在审查副本上跑？",),
+                 "有没有让候选那一遍的结果写进去，或者让候选决定哪些测试不在审查副本上跑？",
+                 "要审查副本跑、却没跑回来的测试（删了、改了名、导入不了），还写进提示词吗？有没有只看跑回来的那些就说没退步？",),
         "tests": ("tests.test_kernel_flow", "tests.test_kernel_flow_core", "tests.test_kernel_review_tests"),
     },
     "kernel/kernel_gate.py": {

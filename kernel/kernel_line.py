@@ -434,6 +434,17 @@ def _only_on(text: str) -> str:
     return ""
 
 
+def test_methods(root: Path, name: str) -> dict[str, list[str]]:
+    """The test methods a test file (tests.test_x) defines in its own top-level classes, read as pick_tests reads it
+    (no code run, no link followed): {class: [method, ...]}. Empty when it does not read."""
+    try:
+        tree = ast.parse(_test_text(root, name.replace(".", "/") + ".py"))
+    except (SyntaxError, ValueError, RecursionError):
+        return {}
+    return {n.name: [f.name for f in n.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and f.name.startswith("test")] for n in tree.body if isinstance(n, ast.ClassDef)}
+
+
 def pick_tests(base: Path, candidate: Path, rules: tuple = ALWAYS_TESTS) -> Picked:
     """这个候选换上前要跑哪些测试：规矩测试、这次新加或改了的、直接用到了改动的模块的。只读文件，不运行任何代码。
     rules: the rule groups put first. The tests run for the reviewer pass () (kernel_flow): only the related ones."""
