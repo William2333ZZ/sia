@@ -118,7 +118,7 @@ class Endings(Case):
         self.assertEqual(out.quota["before"], {"status": "allowed", "windows": {}})
         self.assertEqual(plan_usage.latest(self.k.kernel_dir)["claude-code"]["status"], "allowed_warning")
         _, out = self.call(agents.CodexAdapter(), codex(USAGE_LIMIT))
-        self.assertEqual(out.model, launcher.CODEX_MODELS["implementer"])
+        self.assertEqual(out.model, agents.CODEX_MODELS["implementer"])
 
     def test_a_reading_the_agent_could_write_cannot_pause_a_program_for_longer_than_a_plan_window(self):
         sessions = self.inst["codex"].codex_home / "sessions" / "2026"

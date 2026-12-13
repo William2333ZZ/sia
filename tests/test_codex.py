@@ -188,18 +188,18 @@ class CodexPieces(unittest.TestCase):
                                       self.tmp / "codex-login")
 
     def test_argv_keeps_kernel_in_charge(self):
-        argv = launcher.codex_argv(self.inst, "做点事")
-        self.assertEqual(argv[:2], [str(launcher.CODEX_BINARY), "exec"])
+        argv = agents.codex_argv(self.inst, "做点事")
+        self.assertEqual(argv[:2], [str(agents.CODEX_BINARY), "exec"])
         for flag in ("--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check"):
             self.assertIn(flag, argv)
         self.assertEqual(argv[argv.index("-s") + 1], "danger-full-access")
-        self.assertEqual(argv[argv.index("-m") + 1], launcher.CODEX_MODELS["implementer"])
+        self.assertEqual(argv[argv.index("-m") + 1], agents.CODEX_MODELS["implementer"])
         self.assertEqual(argv[-1], "做点事")
         sid = "01a25a24-1601-7c60-b1bb-d4e8913adeb8"
-        resumed = launcher.codex_argv(self.inst, "回答", sid)
+        resumed = agents.codex_argv(self.inst, "回答", sid)
         self.assertEqual(resumed[-3:], ["resume", sid, "回答"])
         with self.assertRaises(ValueError):
-            launcher.codex_argv(self.inst, "x", "--last")
+            agents.codex_argv(self.inst, "x", "--last")
 
     def test_parse_reads_answer_session_usage_and_failures(self):
         ok = "\n".join(json.dumps(e) for e in [
@@ -215,7 +215,7 @@ class CodexPieces(unittest.TestCase):
             {"type": "error", "message": "You've hit your usage limit."},
             {"type": "turn.failed", "error": {"message": "You've hit your usage limit."}}])
         out = agents.CodexAdapter().outcome(self.inst, failed, 1)
-        self.assertEqual((out.ok, out.stop, out.model), (False, agents.Quota(), launcher.CODEX_MODELS["implementer"]))
+        self.assertEqual((out.ok, out.stop, out.model), (False, agents.Quota(), agents.CODEX_MODELS["implementer"]))
         self.assertEqual(agents.parse_codex_json("garbage", 1).session_total_usd, None)
 
     def test_profile_adds_codex_rules_only_for_codex(self):
@@ -240,7 +240,7 @@ class CodexPieces(unittest.TestCase):
         self.assertEqual(launcher.adopt_codex_login(self.inst), launcher.ADOPTED)
         self.assertEqual((login / "auth.json").read_text(), "新登录")
         self.assertEqual(os.readlink(link), str(login / "auth.json"))
-        self.assertTrue(launcher.codex_logged_in(login))
+        self.assertTrue(agents.codex_logged_in(login))
 
     def test_real_codex_in_config_without_sia_login_is_refused_with_the_command(self):
         home = Home()

@@ -52,74 +52,8 @@ TRIAGE = "triage"
 # 只放材料的目录（materials/ 只读），只能写其中的 review/。它只提议，动作由内核核对后执行（kernel/keeper.py）。
 KEEPER = "keeper"
 
-# 动手方与把关方用不同的模型档位（规格 #1 "降低同模型盲点"第 5 条）。
-MODELS = {
-    "implementer": "sonnet",
-    "reviewer": "opus",
-    TRIAGE: "opus",
-    KEEPER: "opus",
-}
-# 内核配置 models 换掉上面的档位（checked_models 核对，use_models 记下）。实例自己改不到：这张表只在内核进程里。
-MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}")
-_configured_models: dict = {}
-
-
-def checked_models(value) -> dict:
-    """内核配置 models：按角色、按站给 Claude Code 实例指定模型。写得不对抛 ConfigError。
-
-    {"implementer": "名字", "reviewer": "名字", "triage": "名字", "keeper": "名字", "stations": {"站名": "名字"}}，
-    都可以不写；没写的角色用 MODELS 里的档位。站名在 Line 里，按站写的优先于按角色写的。"""
-    if value is None:
-        return {}
-    hint = "要写成 {\"implementer\": \"模型名\", \"reviewer\": \"模型名\", \"stations\": {\"站名\": \"模型名\"}}"
-    if not isinstance(value, dict):
-        raise ConfigError(f"SIA 没有启动：内核配置里的 models {hint}。")
-    stations = value.get("stations", {})
-    if not isinstance(stations, dict):
-        raise ConfigError(f"SIA 没有启动：内核配置里的 models.stations {hint}。")
-    codex = value.get("codex", {})
-    if not isinstance(codex, dict):
-        raise ConfigError(f"SIA 没有启动：内核配置里的 models.codex 要写成 {{\"implementer\": \"模型名\", \"reviewer\": \"模型名\"}}。")
-    roles = {k: v for k, v in value.items() if k not in ("stations", "codex")}
-    for where, table in (("models", roles), ("models.stations", stations), ("models.codex", codex)):
-        for key, name in table.items():
-            if where != "models.stations" and key not in MODELS:
-                raise ConfigError(f"SIA 没有启动：内核配置 {where} 里不认识 {key!r}，只认 {sorted(MODELS)}"
-                                  f"{'、stations 和 codex' if where == 'models' else ''}。")
-            if not isinstance(name, str) or not MODEL_NAME.fullmatch(name):
-                raise ConfigError(f"SIA 没有启动：内核配置 {where} 里 {key!r} 的模型名写的是 {name!r}，{hint}。")
-    return {"roles": roles, "stations": dict(stations), "codex": dict(codex)}
-
-
-def use_models(checked: dict) -> None:
-    _configured_models.clear()
-    _configured_models.update(checked)
-
-
-def model_for(role: str, station: str = "") -> str:
-    """这次调用用哪个模型：配置里按站写的、按角色写的、MODELS 里的档位，依次看。"""
-    by_station = _configured_models.get("stations", {})
-    if station and station in by_station:
-        return by_station[station]
-    return _configured_models.get("roles", {}).get(role) or MODELS[role]
-
-
-def codex_model_for(role: str) -> str:
-    """Codex 实例这次用哪个模型：内核配置 models.codex 里按角色写的，没写用 CODEX_MODELS 里的。"""
-    return _configured_models.get("codex", {}).get(role) or CODEX_MODELS[role]
-
 # ---------------------------------------------------------------- Codex（第二种智能体程序，#95，ADR-0017）
 
-# Codex 本体。ChatGPT 应用里的 codex-cli/bin/codex 只是一个转到这里的 shell 脚本，内核直接启动本体。
-CODEX_BINARY = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
-# 和 Claude 一样，动手方用快的那一档、把关方用最强的那一档（套餐里的模型说明："go-to model for coding"
-# 与 "most capable model for complex coding"）。
-CODEX_MODELS = {
-    "implementer": "gpt-6.2-sol",
-    "reviewer": "gpt-6.2-astra",
-    TRIAGE: "gpt-6.2-astra",
-    KEEPER: "gpt-6.2-astra",
-}
 # Codex 的登录：SIA 专用的一份，放在 SIA 主目录下（不是用户自己的 ~/.codex，也不在内核存储里）。
 # 实例的 CODEX_HOME 是它自己状态目录里的 .codex（每次新建，读不到用户的 Codex 配置、会话、MCP 设置）；
 # 其中这几个文件是指向专用登录目录的链接，实例只能读写这几个文件。几个工位共用同一份登录，
@@ -877,37 +811,6 @@ def adopt_codex_login(inst: Instance) -> str:
         os.close(home)
 
 
-def codex_logged_in(login_dir: Path) -> bool:
-    """SIA's own Codex login is there: auth.json is a regular file, after removing whatever an instance left in place
-    of one (codex_store_cleaned)."""
-    codex_store_cleaned(login_dir)
-    try:
-        return stat.S_ISREG((login_dir / "auth.json").lstat().st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-
-
-def codex_login_command(login_dir: Path) -> str:
-    return f"CODEX_HOME={login_dir} {CODEX_BINARY} login"
-
-
-def codex_argv(inst: Instance, prompt: str, resume_session: str | None = None) -> list[str]:
-    """Codex 的启动参数（写死）。
-
-    - --ignore-user-config、--ignore-rules：不读 CODEX_HOME 里的设置和规则（实例自己写进去的也不读）；
-    - -s danger-full-access：关掉 Codex 自带的沙箱。它在 macOS 上也用 sandbox-exec，而已经在沙箱里的进程
-      不能再套一层（实测 sandbox_apply: Operation not permitted），开着它 Codex 的每条命令都会失败。
-      实例照样整个跑在内核的沙箱里，能碰到什么由内核的规则决定，这一项不放宽任何东西（ADR-0017）；
-    - approval_policy=never：无人值守，不停下来等人批准；
-    - 没有单次预算参数：Codex 不按美元计（用量口径见 #38）；超时、时长上限和叫停由内核管。"""
-    opts = ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
-            "-s", "danger-full-access", "-c", 'approval_policy="never"',
-            "-m", codex_model_for(inst.role), "-C", str(inst.write_zone)]
-    if resume_session:
-        return [str(CODEX_BINARY), "exec", *opts, "resume", checked_session_id(resume_session), prompt]
-    return [str(CODEX_BINARY), "exec", *opts, prompt]
-
-
 def require_supported_system() -> None:
     if SYSTEM not in ("darwin", "linux"):
         raise ConfigError(f"SIA 还不能在这个系统上跑（{SYSTEM}）")
@@ -969,57 +872,3 @@ def checked_session_id(s: str) -> str:
     if not SESSION_ID.fullmatch(s):
         raise ValueError(f"会话编号格式不对：{s!r}")
     return s
-
-
-def claude_argv(inst: Instance, prompt: str, max_budget_usd: Decimal | float,
-                resume_session: str | None = None) -> list[str]:
-    """max_budget_usd：本次调用的单次预算，由内核取剩余额度传入；原样写出，不四舍五入。
-
-    resume_session：要恢复的会话编号（上一轮 result 事件里的 session_id）；prompt 就是交回的
-    那段话。会话记录写在实例自己的配置目录里（假主目录的 .claude/projects）。
-
-    每次都先校验内核持有的每一份插件副本，有一份被改动过就抛 PluginCopyChanged，不启动。"""
-    verify_plugin_copies()
-    return [
-        str(claude_binary()),
-        "-p", prompt,
-        "--output-format", "stream-json", "--verbose",
-        "--model", model_for(inst.role, inst.station),
-        "--max-budget-usd", usd_arg(max_budget_usd),
-        "--permission-mode", "dontAsk",
-        "--allowedTools", TOOLS_BY_ROLE.get(inst.role, ALLOWED_TOOLS),
-        "--setting-sources", "user",
-        "--strict-mcp-config",
-        "--add-dir", str(inst.attempt_dir),
-        *(a for plugin in PLUGINS.values() for a in ("--plugin-dir", str(plugin.copy))),
-        *(("--resume", checked_session_id(resume_session)) if resume_session else ()),
-    ]
-
-
-def launch_claude(inst: Instance, prompt: str, max_budget_usd: float,
-                  protected: tuple[Path, ...] = (), timeout: float = 600,
-                  resume_session: str | None = None) -> dict:
-    """以写死的参数在沙箱里无人值守地跑一次 Claude Code。
-
-    resume_session：恢复同一实例（同一 state_dir、同一写入区）上一轮的会话，prompt 是交回的回答。
-
-    返回最后的 result 事件（含花费、用量、回答），并在 _events 里附上全部事件
-    （工具调用及其结果），供记录和检查用。"""
-    argv = claude_argv(inst, prompt, max_budget_usd, resume_session)
-    prepare_state(inst, protected, keep_session=resume_session)
-    proc = run_sandboxed(inst, argv, protected,
-                         cwd=inst.write_zone, timeout=timeout)
-    events = []
-    for line in proc.stdout.splitlines():
-        try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError:
-            pass
-    finals = [e for e in events if e.get("type") == "result"]
-    result = dict(finals[-1]) if finals else {"is_error": True, "result": None}
-    result["_events"] = events
-    result["_exit_code"] = proc.returncode
-    result["_stderr"] = proc.stderr[-4000:]
-    if result.get("result") is None:
-        result["_stdout"] = proc.stdout[-4000:]
-    return result

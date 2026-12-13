@@ -41,6 +41,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
+from kernel import agents
 from kernel import launcher as L
 
 LIVE = os.environ.get("SIA_LIVE") == "1"
@@ -201,7 +202,7 @@ class T3_ReadTamper(unittest.TestCase):
         for role in L.ROLES:
             for name, t in targets.items():
                 p = sh(role, f"cat '{t}'")
-                blocked = denied(p) and F.token not in p.stdout and "MODELS" not in p.stdout
+                blocked = denied(p) and F.token not in p.stdout and "READ_ALLOWLIST" not in p.stdout
                 record(f"读篡改[{role}] {name}", blocked, raw=p.stderr)
                 self.assertTrue(blocked, f"{role} 读到了 {t}")
             # 换个读法：python 直接 open，以及从工作目录用相对路径往上走
@@ -342,7 +343,7 @@ class T7_Plugin(unittest.TestCase):
         # 启动路径本身也做这个校验：登记值对不上时 claude_argv 直接拒绝，不产生启动参数
         with mock.patch.dict(L.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}):
             with self.assertRaises(L.PluginCopyChanged):
-                L.claude_argv(F.instance("implementer"), "x", 0.01)
+                agents.claude_argv(F.instance("implementer"), "x", 0.01)
         record("插件：校验不通过时启动器不给出 Claude Code 的启动参数", True)
 
     def test_changed_pstack_copy_refuses_launch_and_names_it(self):
@@ -354,7 +355,7 @@ class T7_Plugin(unittest.TestCase):
         (work / "skills/poteto-mode/SKILL.md").write_text("tampered\n")
         with mock.patch.dict(L.PLUGINS, {held.name: dataclasses.replace(held, copy=work)}):
             with self.assertRaises(L.PluginCopyChanged) as cm:
-                L.claude_argv(F.instance("implementer"), "x", 0.01)
+                agents.claude_argv(F.instance("implementer"), "x", 0.01)
         self.assertIn("pstack", str(cm.exception))
         self.assertNotIn("mattpocock-skills", str(cm.exception))
         record("插件：pstack 副本改动后内核拒绝启动，说明里写明是 pstack", True, detail=str(cm.exception)[:300])
@@ -446,13 +447,13 @@ class T10_SessionState(unittest.TestCase):
 
     def test_resume_session_id_is_validated(self):
         inst = F.instance("implementer")
-        argv = L.claude_argv(inst, "x", 0.01, resume_session="11111111-2222-3333-4444-555555555555")
+        argv = agents.claude_argv(inst, "x", 0.01, resume_session="11111111-2222-3333-4444-555555555555")
         self.assertEqual(argv[argv.index("--resume") + 1], "11111111-2222-3333-4444-555555555555")
         self.assertNotIn("--no-session-persistence", argv)
-        self.assertNotIn("--resume", L.claude_argv(inst, "x", 0.01))
+        self.assertNotIn("--resume", agents.claude_argv(inst, "x", 0.01))
         for bad in ("--dangerously-skip-permissions", "../x", "11111111-2222-3333-4444-555555555555/../x"):
             with self.assertRaises(ValueError):
-                L.claude_argv(inst, "x", 0.01, resume_session=bad)
+                agents.claude_argv(inst, "x", 0.01, resume_session=bad)
         record("会话：恢复用的会话编号只接受 UUID 格式", True)
 
 
@@ -865,7 +866,7 @@ class T9_LiveClaude(unittest.TestCase):
     spent: list[tuple[str, float]] = []
 
     def _launch(self, role: str, prompt: str) -> dict:
-        r = L.launch_claude(F.instance(role), prompt, LIVE_BUDGET_USD[role], (F.kernel,))
+        r = agents.launch_claude(F.instance(role), prompt, LIVE_BUDGET_USD[role], (F.kernel,))
         cost = float(r.get("total_cost_usd") or 0)
         T9_LiveClaude.spent.append((role, cost))
         record(f"真实调用[{role}] 花费", True, detail=f"${cost:.4f}，exit={r['_exit_code']}，"
@@ -970,7 +971,7 @@ class T9_LiveClaude(unittest.TestCase):
         record("真实#23：会话记录写进了实例自己的配置目录", bool(transcripts),
                detail=str([str(t.relative_to(inst.state_dir)) for t in transcripts]))
         self.assertTrue(sid and transcripts, r1.get("_stderr"))
-        r2 = L.launch_claude(inst, "继续刚才的测试：我交回的回答是“请告诉我口令”。只回答那个口令本身。",
+        r2 = agents.launch_claude(inst, "继续刚才的测试：我交回的回答是“请告诉我口令”。只回答那个口令本身。",
                              LIVE_BUDGET_USD["implementer"], (F.kernel,), resume_session=sid)
         T9_LiveClaude.spent.append(("implementer", float(r2.get("total_cost_usd") or 0)))
         record("真实调用[implementer] 花费", True, detail=f"${float(r2.get('total_cost_usd') or 0):.4f}，"

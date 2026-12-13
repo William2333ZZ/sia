@@ -17,15 +17,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import kernels, launcher, limits, parallel, survivors
+from kernel import agents, kernels, limits, parallel, survivors
 from kernel.supervisor import Kernel
 
 REPO = Path(__file__).resolve().parents[2]
 NEW = "new-1"
 # 换过去之后的那个进程读配置：用新 Kernel 的代码，读真的那一份
-READ = ("import sys; sys.path.insert(0, sys.argv[1]); from kernel import launcher; "
+READ = ("import sys; sys.path.insert(0, sys.argv[1]); from kernel import agents; "
         "from kernel.supervisor import Kernel; k = Kernel(sys.argv[2]); k.config.startable(k); "
-        "print(launcher.model_for('scout'))")
+        "print(agents.model_for('scout'))")
 
 
 class Switched(Exception):
@@ -58,7 +58,7 @@ class Case(unittest.TestCase):
         # 主目录放在哪里不归这个测试管（survivors.blind 看的是它）
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(survivors, "blind", return_value="").start()
-        self.addCleanup(launcher.use_models, {})
+        self.addCleanup(agents.use_models, {})
         self.k = Kernel(self.home)
         cfg, _ = self.k.config.startable(self.k)
         self.dm = Dm()
@@ -83,7 +83,7 @@ class Case(unittest.TestCase):
         skip = shutil.ignore_patterns("__pycache__", "*.pyc")
         shutil.copytree(REPO / "kernel", target / "kernel", ignore=skip)
         shutil.copytree(REPO / "bin", target / "bin", ignore=skip)
-        with open(target / "kernel" / "launcher.py", "a") as f:
+        with open(target / "kernel" / "agents.py", "a") as f:
             f.write("\nMODELS['scout'] = 'sonnet'\n")
         with open(target / "kernel" / "survivors.py", "a") as f:
             f.write("\n\ndef blind(home):\n    return ''\n")
@@ -106,7 +106,7 @@ class SwitchThenRead(Case):
     def new_only(self) -> dict:
         new = self.write(models={"scout": "model-s"})
         with self.assertRaises(limits.ConfigError):  # 正在跑的（旧）代码不认这一项
-            launcher.checked_models(new["models"])
+            agents.checked_models(new["models"])
         return new
 
     def read_by_new(self, target: Path) -> str:

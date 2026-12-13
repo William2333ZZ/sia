@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import launcher
+from kernel import agents, launcher
 
 
 class Case(unittest.TestCase):
@@ -109,7 +109,7 @@ class AdoptFollowsNoLink(Case):
                 self.assertIn(name, self.refused())
                 self.assertFalse((self.login / name).is_symlink())
         (self.login / "auth.json").symlink_to(self.outside / "auth.json")
-        self.assertFalse(launcher.codex_logged_in(self.login))  # never counts as logged in, and the link is gone
+        self.assertFalse(agents.codex_logged_in(self.login))  # never counts as logged in, and the link is gone
         self.untouched()
 
 
@@ -127,7 +127,7 @@ class LeftByARealInstance(Case):
     def test_a_link_in_the_login_directory_is_removed_not_followed(self):
         r = self.sh(f"ln -sf {self.outside}/auth.json {self.login}/auth.json && echo planted")
         self.assertEqual(r.stdout.strip(), "planted", r.stderr)  # the rule lets it write that name, a link included
-        self.assertFalse(launcher.codex_logged_in(self.login))
+        self.assertFalse(agents.codex_logged_in(self.login))
         self.assertFalse((self.login / "auth.json").is_symlink())
         self.untouched()
 

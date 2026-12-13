@@ -28,9 +28,9 @@
   - 开头的斜杠命令 `/mattpocock-skills:<技能>`，换成"先完整读一遍这个技能的 SKILL.md，照它做"。技能文件用内核持有的同一份副本，只读。
   - 新会话开头加一段内核说明：提到 Agent 工具、子智能体时，Codex 没有这个工具，自己依次做完。
   - `sia/workflow.py` 归 SIA，不改它。
-- 模型写死在 `kernel/launcher.py`：动手方 `gpt-6.2-sol`（套餐说明里的 "go-to model for coding"），把关方 `gpt-6.2-astra`（"most capable model for complex coding"）。和 Claude 一侧的 sonnet / opus 对应。
+- 模型写死在 `kernel/agents.py`：动手方 `gpt-6.2-sol`（套餐说明里的 "go-to model for coding"），把关方 `gpt-6.2-astra`（"most capable model for complex coding"）。和 Claude 一侧的 sonnet / opus 对应。
 
-### 启动参数（写死在 `launcher.codex_argv`）
+### 启动参数（写死在 `agents.codex_argv`）
 
 ```
 codex exec --json --skip-git-repo-check --ignore-user-config --ignore-rules
@@ -205,5 +205,5 @@ What an instance can and cannot do to the stored login (`codex-login/`):
 - It cannot write any other name in `codex-login/`, reach the person's own `~/.codex`, or make the Kernel copy, read
   or delete anything outside its own home. Whatever it leaves in place of a regular file under those three names is
   removed (the name only, nothing it points to) after every Codex call that saves back, and whenever the Kernel checks
-  whether the login is there (`launcher.codex_logged_in`, before the login check runs `codex login status` outside the
+  whether the login is there (`agents.codex_logged_in`, before the login check runs `codex login status` outside the
   sandbox or the person is asked to log in again); such a login never counts as present.

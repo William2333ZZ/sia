@@ -190,7 +190,7 @@
 |---|---|
 | 名字、给人看的叫法、用哪份套餐额度、报不报美元 | `agents` `records` `plan_usage` `publish` 各一份 |
 | 怎么启动、怎么读结果、提示要怎么改写 | `agents` 的适配类 + `launcher` 的 argv |
-| 各角色默认用什么模型 | `launcher.MODELS` / `CODEX_MODELS` |
+| 各角色默认用什么模型 | `agents.MODELS` / `CODEX_MODELS` |
 | 沙箱里另外要放行什么（文件、系统服务、端口） | `launcher.READ_ALLOWLIST`、`_codex_rules` |
 | 假主目录怎么准备、续会话留哪些文件、调用后要收回什么 | `launcher.prepare_state`、`adopt_codex_login` |
 | 怎么算登录好了、怎么自检、坏了让人做什么、登录怎么交给实例 | `login_check`、`supervisor` |

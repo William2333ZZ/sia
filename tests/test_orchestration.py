@@ -24,7 +24,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from kernel import launcher  # noqa: E402
+from kernel import agents, launcher  # noqa: E402
 from kernel.github_channel import FakeGitHub  # noqa: E402
 
 SIA = [sys.executable, str(REPO / "bin" / "sia")]
@@ -497,7 +497,7 @@ class ContinuousRunning(Case):
 class SkillSource(unittest.TestCase):
     def test_plugin_dir_in_launch_args_is_the_kernel_copy(self):
         inst = launcher.Instance("implementer", Path("/private/var/sia-x/attempt"), Path("/private/var/sia-x/state"))
-        argv = launcher.claude_argv(inst, "/mattpocock-skills:implement x", 1)
+        argv = agents.claude_argv(inst, "/mattpocock-skills:implement x", 1)
         dirs = [Path(argv[i + 1]) for i, a in enumerate(argv) if a == "--plugin-dir"]
         vendor = launcher.KERNEL_CODE_DIR / "vendor"
         self.assertCountEqual(dirs, [vendor / "mattpocock-skills", vendor / "pstack"])
