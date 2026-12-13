@@ -25,7 +25,7 @@ class Open(Case):
         super().setUp()
         for root in (self.base, self.cand):
             write(root, {"kernel/plain.py": "def f(x):\n    return x\n",
-                         "docs/research/kernel-line-design.md": "# Notes\n"})
+                         "docs/build-your-own-line.md": "# Notes\n"})
 
     def gate(self) -> list[str]:
         return kernel_line.gate(self.base, self.cand, RULES)
@@ -34,7 +34,7 @@ class Open(Case):
 class Roots(Open):
     def test_an_existing_file_under_a_root_that_is_not_frozen_may_be_edited(self):
         (self.cand / "kernel/plain.py").write_text("def f(x):\n    return [x]\n")
-        (self.cand / "docs/research/kernel-line-design.md").write_text("# Notes\n\nOne more line.\n")
+        (self.cand / "docs/build-your-own-line.md").write_text("# Notes\n\nOne more line.\n")
         self.assertEqual(self.gate(), [])
 
     def test_frozen_and_pinned_still_win_inside_a_root(self):

@@ -52,13 +52,8 @@ STAYS_CHINESE = {
 # cannot see the table's history, so the review of every change to this table is what holds the rule.
 CHINESE_LINES = {
     "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md": 1,
-    "docs/build-your-own-line.md": 423,
     "docs/operator-guide.zh.md": 107,
-    "docs/research/claude-code-measurements.md": 32,
-    "docs/research/codex-measurements.md": 25,
-    "docs/research/kernel-line-design.md": 250,
     "docs/research/lauren-tan-engineering-philosophy.md": 102,
-    "docs/research/plan-usage-measurements.md": 24,
     "kernel/agents.py": 11,
     "kernel/calls.py": 9,
     "kernel/candidate_checks.py": 1,

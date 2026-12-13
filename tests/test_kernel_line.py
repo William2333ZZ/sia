@@ -820,9 +820,7 @@ class TheRealLists(unittest.TestCase):
     # must either put it in FROZEN or write it here: this test forces a decision, so nothing opens quietly.
     OPEN = (
         "docs/build-your-own-line.md", "docs/linux/vm-test.sh", "docs/operator-guide.zh.md",
-        "docs/research/claude-code-measurements.md", "docs/research/codex-measurements.md",
-        "docs/research/kernel-line-design.md", "docs/research/lauren-tan-engineering-philosophy.md",
-        "docs/research/plan-usage-measurements.md",
+        "docs/research/lauren-tan-engineering-philosophy.md",
         "kernel/query.py", "kernel/sia_switch.py",
     )
 
