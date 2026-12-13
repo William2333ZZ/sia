@@ -558,7 +558,7 @@ def _review_prompt(item: dict | None, work: str, h: list[dict] | None = None) ->
             given = _repro(h or [])
             missing = [k for k, label in REPRO_PARTS if label in _repro_missing(given)]
             repro = kickoff.repro_text(given, missing, _clip)
-        return kickoff.reviewer(item, work, REVIEW_COPY, _prior_reports(h or []), repro)
+        return kickoff.reviewer(item, work, REVIEW_COPY, _prior_reports(h or []), repro, _tgt().get("project"))
     criteria = (f"工作项 #{item['number']} 的锁定内容（Spec 轴对照其中的验收条件）：\n{item['body']}"
                 if item else f"需求：\n{work}")
     prior = _prior_reports(h or [])
@@ -868,7 +868,8 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
         work = request if _ordinary() else _work(request, item, defn)  # 普通单的短说明里需求原样放，不套领域说明
         return _next(REVIEWER, "review", _review_prompt(item, work, h), False)
     if _ordinary() and node.role == IMPLEMENTER:
-        return _next(IMPLEMENTER, node.id, kickoff.builder(item, request, is_bugfix(item), _remote_check_names(item)), False)
+        prompt = kickoff.builder(item, request, is_bugfix(item), _remote_check_names(item), _tgt().get("project"))
+        return _next(IMPLEMENTER, node.id, prompt, False)
     work = _work(request, item, defn)
     role_prompt = dict(defn.roles).get(node.role)  # 角色文件里的角色定义（definition.load 填）
     brief = node.brief
