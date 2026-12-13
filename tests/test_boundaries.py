@@ -236,6 +236,7 @@ LAYERS = {
     # 0: files, records, the checked config, and code that needs no Kernel handle
     "filelock": (0, ()), "records": (0, ("filelock", "supply")), "limits": (0, ("supply",)),
     "supply": (0, ()),  # not in the table: the agent programs and the supplier each belongs to
+    "egress": (0, ()),  # not in the table: the Linux sandbox's way out (ADR-0039); standard library only
     "boundaries": (0, (PEERS,)), "survivors": (0, (PEERS,)), "zone_copy": (0, (PEERS,)), "merge": (0, (PEERS,)),
     "ownership": (0, (PEERS,)), "versions": (0, (PEERS,)), "plan_usage": (0, (PEERS,)),
     "kernel_line": (0, (PEERS,)),  # not in the table: the Kernel Line's lists; zone_copy and versions read them

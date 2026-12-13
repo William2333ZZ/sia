@@ -916,6 +916,24 @@ code = subprocess.Popen(command, stdin=subprocess.DEVNULL).wait()
 sys.stdout.flush()
 os._exit(code if code >= 0 else 128 - code)
 """
+# The same boot in front of a program with a way out of the Linux sandbox (launcher.Launch.egress, ADR-0039): the port
+# is its proxy and the socket the Kernel's egress relay (kernel/egress.py), not the model gateway. Its program keeps
+# its standard input (the prompt) and the descriptors the Kernel handed over (a login token's pipe), which the boot
+# above gives OpenCode none of; the boot's own sockets are never inherited (Python makes them non-inheritable).
+EGRESS_BOOT = GATEWAY_BOOT.replace("subprocess.Popen(command, stdin=subprocess.DEVNULL)",
+                                   "subprocess.Popen(command, close_fds=False)")
+if EGRESS_BOOT == GATEWAY_BOOT:
+    raise ImportError("agents.EGRESS_BOOT: the line it changes in GATEWAY_BOOT is gone")
+
+
+def through_egress(inst: launcher.Instance, launch: launcher.Launch) -> launcher.Launch:
+    """On Linux, launch behind EGRESS_BOOT with its way out (launcher.serving_egress opens the program's hosts alone);
+    elsewhere launch as it is (on macOS the sandbox's own network rules apply)."""
+    if launcher.SYSTEM != "linux":
+        return launch
+    boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / launcher.EGRESS_SOCKET),
+            str(launcher.EGRESS_PORT))
+    return dataclasses.replace(launch, argv=(*boot, *launch.argv), egress=True)
 PATHS = ("/responses", "/chat/completions")
 CAPS = {"per_call": "每次调用", "per_run": "每次 Run", "per_day": "每天"}
 MAX_HEADERS = 32 * 1024

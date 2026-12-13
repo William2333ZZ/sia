@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -31,7 +32,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import claude_login, supply
+from kernel import claude_login, egress, supply
 from kernel.limits import ConfigError
 
 SYSTEM = sys.platform
@@ -678,6 +679,10 @@ class Launch:
     files: tuple[tuple[str, str], ...] = ()  # written into the fresh home: (path under the home, text)
     keep: tuple[str, ...] = ()               # a resumed session's files under the home, kept when it is cleared
     agent: bool = False                      # an agent call (calls.call sets it): its environment carries AGENT_MARK
+    # Linux: the program reaches the hosts of its supply.Program.egress through the Kernel's egress relay (ADR-0039):
+    # its argv starts with the boot that joins EGRESS_PORT in the sandbox to EGRESS_SOCKET (agents.EGRESS_BOOT)
+    egress: bool = False
+    stdin: str | None = None                 # written to the program's standard input (a prompt too long for argv)
 
     def __post_init__(self) -> None:
         unknown = [g for g in self.grants if g not in GRANTS] + [s for s in (self.secret,) if s and s not in SECRETS]
@@ -706,12 +711,15 @@ AGENT_MARK = "SIA_AGENT"
 
 def _checked(inst: Instance, launch: Launch) -> None:
     """A launch against the program family it starts (Instance.program): the variables it adds are in LAUNCH_ENV for
-    that family, compared exactly; its secret belongs to that family (Secret.family)."""
+    that family, compared exactly; its secret belongs to that family (Secret.family); a way out only on Linux, for a
+    family with hosts to reach (supply.Program.egress)."""
     extra = [name for name, _ in launch.env if name not in LAUNCH_ENV.get(inst.program, ())]
     if extra:
         raise ValueError(f"a launch of {inst.program} may not add {extra} to the environment (launcher.LAUNCH_ENV)")
     if launch.secret and SECRETS[launch.secret].family != inst.program:
         raise ValueError(f"{launch.secret} is {SECRETS[launch.secret].family}'s secret, not {inst.program}'s")
+    if launch.egress and (SYSTEM != "linux" or not supply.program(inst.program).egress):
+        raise ValueError(f"a launch of {inst.program} has no way out of the sandbox here (supply.Program.egress, Linux)")
 
 
 def ancestors(p: Path) -> list[str]:
@@ -971,8 +979,11 @@ def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()
 
 
 def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
-    """Linux 的环境：没有代理（沙箱里没有网络），没有 gh 的登录。"""
+    """Linux 的环境：没有代理（沙箱里没有网络），没有 gh 的登录。A launch with a way out (Launch.egress) gets the
+    boot's port in its own sandbox as its proxy, and what macOS gives every instance of that program: its own temp
+    folder, no self-update, no traffic it does not need (which the relay would refuse anyway)."""
     tools = [str(d) for p in inst.read for d in ((p,) if p.name == "bin" else (p / "bin",)) if d.is_dir()]
+    way_out = f"http://127.0.0.1:{EGRESS_PORT}"
     return _added({
         "HOME": str(inst.home),
         "TMPDIR": str(inst.tmp) + "/",
@@ -982,6 +993,9 @@ def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
         "SHELL": "/bin/bash",
         "LANG": "C.UTF-8",
         "GIT_TERMINAL_PROMPT": "0",
+        **({"HTTPS_PROXY": way_out, "HTTP_PROXY": way_out, "NO_PROXY": "localhost,127.0.0.1,::1",
+            "CLAUDE_CODE_TMPDIR": str(inst.tmp), "DISABLE_AUTOUPDATER": "1",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"} if launch.egress else {}),
     }, inst, launch)
 
 
@@ -1371,6 +1385,36 @@ def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[
     return {secret.pipe: str(r)}, (r,)
 
 
+# ---------------------------------------------------------------- the way out of the Linux sandbox (ADR-0039)
+# Inside the sandbox a launch with a way out (Launch.egress) runs behind agents.EGRESS_BOOT, which listens on
+# EGRESS_PORT there and joins each connection to EGRESS_SOCKET in the instance's state folder. serving_egress serves
+# that socket from outside for the length of the start (kernel/egress.py): CONNECT to the program's hosts on 443 only.
+EGRESS_SOCKET = "egress.sock"
+EGRESS_PORT = 8766
+
+
+@contextlib.contextmanager
+def serving_egress(inst: Instance, launch: Launch):
+    """The egress relay of one start, for a launch with a way out (and nothing for any other): the hosts of the
+    instance's program family alone (supply.Program.egress), through the proxy the Kernel config names (or directly
+    without one). Yields the relay (None without one); it is stopped, and its socket removed, when the start ends."""
+    if not launch.egress:
+        yield None
+        return
+    _checked(inst, launch)
+    proxy = _network.proxy
+    relay = egress.Relay(supply.program(inst.program).egress, (proxy.host, proxy.port) if proxy else None)
+    try:
+        relay.start(str(inst.state_dir / EGRESS_SOCKET))
+    except OSError as e:
+        raise ConfigError(f"SIA did not start the call: its way out of the sandbox did not open ({e}). Put the SIA "
+                          "home in a shorter path if it says the path is too long.") from None
+    try:
+        yield relay
+    finally:
+        relay.stop()
+
+
 def sandbox_problem() -> str:
     """Why instances cannot be sandboxed on this machine, for `sia doctor` and, on Linux, before every Run
     (require_sandbox): "" when a program that does nothing runs in the sandbox program (sandbox-exec on macOS; on
@@ -1469,14 +1513,16 @@ def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] 
 
 def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (),
                   cwd: Path | None = None, timeout: float = 60, launch: Launch = PLAIN) -> subprocess.CompletedProcess:
-    """在实例的沙箱和环境里运行任意命令（供篡改测试直接使用）；launch 是要照着放行的那种程序的一次启动。"""
+    """在实例的沙箱和环境里运行任意命令（供篡改测试直接使用）；launch 是要照着放行的那种程序的一次启动。
+    Its stdin, if it has one, goes to the command; a launch with a way out has its egress relay served meanwhile."""
     if not inst.home.exists():
         prepare_state(inst, protected, launch)
-    return subprocess.run(
-        sandboxed_argv(inst, argv, protected, cwd, launch), env=build_env(inst, launch),
-        cwd=str(cwd or inst.write_zone), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-        timeout=timeout,
-    )
+    given = {"stdin": subprocess.DEVNULL} if launch.stdin is None else {"input": launch.stdin}
+    with serving_egress(inst, launch):
+        return subprocess.run(
+            sandboxed_argv(inst, argv, protected, cwd, launch), env=build_env(inst, launch),
+            cwd=str(cwd or inst.write_zone), capture_output=True, text=True, timeout=timeout, **given,
+        )
 
 
 # ---------------------------------------------------------------- 远程检查连出去的那一下（ADR-0030 第 5 节）

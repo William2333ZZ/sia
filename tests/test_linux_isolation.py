@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from kernel import agents, launcher, survivors
 
@@ -206,6 +207,39 @@ class Hardening(Case):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.inst().tmp / name).read_text(), "t")
         self.assertFalse(Path("/tmp", name).exists())
+
+
+class Egress(Case):
+    """ADR-0039: a launch with a way out reaches the Kernel's relay through its own port, and through it only the
+    program's hosts; the network stays closed otherwise. DNS and the proxy are faked: nothing leaves the machine."""
+
+    CHILD = ("import socket, sys\n"
+             "def ask(host):\n"
+             "    s = socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=10)\n"
+             "    s.sendall(f'CONNECT {host}:443 HTTP/1.1\\r\\n\\r\\n'.encode())\n"
+             "    return s.recv(100).decode().splitlines()[0]\n"
+             "print(ask('api.anthropic.com'))\n"
+             "print(ask('example.com'))\n"
+             "try:\n"
+             "    socket.create_connection(('1.1.1.1', 443), timeout=3); print('direct: open')\n"
+             "except OSError: print('direct: closed')\n")
+
+    def test_the_way_out_reaches_the_programs_hosts_and_nothing_else(self):
+        from tests.test_egress import PUBLIC4, FakeProxy, infos
+        proxy = FakeProxy()
+        self.addCleanup(proxy.close)
+        port = proxy.address[1]
+        net = launcher.Network(said=True, proxy=launcher.Proxy(f"http://127.0.0.1:{port}", "127.0.0.1", port))
+        real = launcher.egress.Relay
+        inst = self.inst()
+        launch = agents.through_egress(inst, launcher.Launch((sys.executable, "-I", "-c", self.CHILD,
+                                                              str(launcher.EGRESS_PORT))))
+        with mock.patch.object(launcher, "_network", net), \
+                mock.patch.object(launcher.egress, "Relay", lambda h, p: real(h, p, resolve=lambda *a, **k: infos(PUBLIC4))):
+            r = launcher.run_sandboxed(inst, list(launch.argv), launch=launch)
+        self.assertEqual(r.stdout.splitlines(), ["HTTP/1.1 200 Connection established", "HTTP/1.1 403 Forbidden",
+                                                 "direct: closed"], r.stderr)
+        self.assertEqual(proxy.asked, [f"CONNECT {PUBLIC4}:443 HTTP/1.1"])
 
 
 class ModelGateway(Case):

@@ -30,11 +30,15 @@ class Program:
     known: tuple[str, ...] = ()
     login: str = ""  # the `sia` command that stores SIA's own login for it, if there is one
     install: str = ""  # how a person installs it where `known` looks first
+    # Linux: the hosts its instances may reach through the Kernel's egress relay (kernel/egress.py, ADR-0039), by name,
+    # over TLS on port 443 only. The one list of them: nothing else opens a way out of the Linux sandbox. Empty: none.
+    egress: tuple[str, ...] = ()
 
 
 _CLAUDE = Program("claude-code", "claude-code", "Claude Code", "Claude", True, linux=False, limits_tools=True,
                   command="claude", known=("~/.local/bin/claude",), login="claude-login",  # the native installer's
-                  install="curl -fsSL https://claude.ai/install.sh | bash")
+                  install="curl -fsSL https://claude.ai/install.sh | bash",
+                  egress=("api.anthropic.com",))  # the Claude API; its sign-in hosts are used outside the sandbox
 _CODEX = Program("codex", "codex", "Codex", "Codex", False, linux=False, limits_tools=False, command="codex",
                  known=("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",))
 _OPENCODE = Program("opencode", "opencode", "OpenCode", "OpenCode", False, linux=True, limits_tools=False,
@@ -42,7 +46,7 @@ _OPENCODE = Program("opencode", "opencode", "OpenCode", "OpenCode", False, linux
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
     _CLAUDE, _CODEX, _OPENCODE,
-    replace(_CLAUDE, name="fake", plain="假 Claude", linux=True, fake=True),
+    replace(_CLAUDE, name="fake", plain="假 Claude", linux=True, fake=True, egress=()),
     replace(_CODEX, name="fake-codex", plain="假 Codex", linux=True, fake=True),
     replace(_OPENCODE, name="fake-opencode", plain="假 OpenCode", settings="", fake=True),
 )}

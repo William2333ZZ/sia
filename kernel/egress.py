@@ -1,0 +1,282 @@
+"""The way out of the Linux sandbox for a program that needs the internet (protected Kernel; ADR-0039).
+
+The Linux sandbox has no network (launcher.bwrap_base: --unshare-all). A launch that has a way out (launcher.Launch.egress)
+runs inside its sandbox behind a small boot (agents.EGRESS_BOOT) that listens on 127.0.0.1:<port> there and joins each
+connection to a unix socket in the instance's state directory; the program gets HTTPS_PROXY=http://127.0.0.1:<port>.
+A Relay serves that socket from outside the sandbox for the length of one start, and does one thing:
+
+    CONNECT <host>:443    for a host in the program's list (supply.Program.egress), compared by name
+
+It resolves the name itself and refuses it when any address it resolves to is not on the public internet (loopback,
+private, link-local, shared, reserved, multicast, and the same inside IPv4-mapped, 6to4 and NAT64 forms). Then it opens
+TCP to one of those addresses on port 443: directly, or through the HTTP proxy the Kernel config names, which it asks
+for that address (CONNECT <address>:443), never for a name. Then it copies bytes both ways and reads none of them: the
+program's TLS runs end to end, so the relay never sees a token or a reply, and never follows a redirect (a redirect to
+another host is another CONNECT, refused unless that host is listed too).
+
+Everything else is refused with an HTTP error and the connection closed: another method, an address or another name,
+another port, a request head over MAX_HEAD bytes or slower than HEAD_SECONDS, more than MAX_TUNNELS at once.
+
+Only the standard library; it imports nothing from the Kernel. The decisions (target, public) are pure functions.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+import selectors
+import socket
+import socketserver
+import threading
+from typing import Callable
+
+PORT = 443
+MAX_HEAD = 8192
+HEAD_SECONDS = 10
+CONNECT_SECONDS = 15
+IDLE_SECONDS = 600  # a tunnel that carries no byte either way for this long is closed
+MAX_TUNNELS = 64
+LONGEST_PATH = 100  # bytes: a unix socket's path must fit in sockaddr_un on both systems
+# A host name as DNS writes it, in lower case: dotted labels of letters, digits and hyphens, no trailing dot. An IP
+# address never matches (its last label is digits), so a program cannot name an address.
+_NAME = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_REQUEST = re.compile(rb"CONNECT ([!-~]{1,300}) HTTP/1\.[01]")
+_PROXY_ANSWER = re.compile(rb"HTTP/1\.[01] 200(?: [ -~]*)?")
+# IPv6 forms that carry an IPv4 address the network may still deliver to: NAT64 (RFC 6052 and RFC 8215).
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+_REASONS = {400: "Bad Request", 403: "Forbidden", 405: "Method Not Allowed", 431: "Request Header Fields Too Large",
+            502: "Bad Gateway", 503: "Service Unavailable"}
+
+
+class Refused(Exception):
+    """What the relay answers instead of a tunnel: an HTTP status and why, in plain words."""
+
+    def __init__(self, status: int, why: str) -> None:
+        super().__init__(why)
+        self.status, self.why = status, why
+
+
+def target(head: bytes, hosts: tuple[str, ...]) -> str:
+    """The host a request head asks for, when its first line is CONNECT <host>:443 for a host in hosts (by name, in
+    lower case). Raises Refused otherwise."""
+    m = _REQUEST.fullmatch(head.split(b"\r\n", 1)[0])
+    if not m:
+        raise Refused(405, "the relay only opens CONNECT <host>:443")
+    host, sep, port = m[1].decode("ascii").lower().rpartition(":")
+    if not sep or port != str(PORT):
+        raise Refused(403, f"the relay only opens port {PORT}")
+    if not _NAME.fullmatch(host) or host not in hosts:
+        raise Refused(403, f"{host[:100]} is not a host this program may reach")
+    return host
+
+
+def _global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if ip.version == 6:
+        embedded = ip.ipv4_mapped or ip.sixtofour
+        if embedded is None and any(ip in net for net in _NAT64):
+            embedded = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if embedded is not None and not _global(embedded):
+            return False
+    return ip.is_global and not ip.is_multicast
+
+
+def public(host: str, infos: list) -> list[str]:
+    """The addresses getaddrinfo gave for host, when every one of them is on the public internet. Raises Refused when
+    one is not (a name that resolves to this machine or a local network is never opened), or when there are none."""
+    out = []
+    for info in infos:
+        text = str(info[4][0]).split("%", 1)[0]
+        try:
+            ip = ipaddress.ip_address(text)
+        except ValueError:
+            raise Refused(502, f"{host} resolves to something that is no address") from None
+        if not _global(ip):
+            raise Refused(403, f"{host} resolves to {ip}, which is not on the public internet")
+        if str(ip) not in out:
+            out.append(str(ip))
+    if not out:
+        raise Refused(502, f"{host} resolves to no address")
+    return out
+
+
+def _head(sock: socket.socket) -> tuple[bytes, bytes]:
+    """Read up to the end of an HTTP head: (the head, what came after it). Raises Refused when it is too long or the
+    connection ends first."""
+    data = b""
+    while b"\r\n\r\n" not in data:
+        if len(data) > MAX_HEAD:
+            raise Refused(431, "the request head is too long")
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise Refused(400, "the connection ended before the request head did")
+        data += chunk
+    head, _, rest = data.partition(b"\r\n\r\n")
+    if len(head) > MAX_HEAD:
+        raise Refused(431, "the request head is too long")
+    return head, rest
+
+
+def _authority(address: str) -> str:
+    return f"[{address}]:{PORT}" if ":" in address else f"{address}:{PORT}"
+
+
+def _reply(sock: socket.socket, status: int, why: str) -> None:
+    body = (why + "\n").encode()
+    try:
+        sock.sendall(f"HTTP/1.1 {status} {_REASONS.get(status, 'Refused')}\r\nContent-Type: text/plain\r\n"
+                     f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+    except OSError:
+        pass
+
+
+def _splice(a: socket.socket, b: socket.socket) -> None:
+    """Copy bytes both ways until both sides have ended, or nothing has moved either way for IDLE_SECONDS."""
+    peer = {a: b, b: a}
+    reading = {a, b}
+    with selectors.DefaultSelector() as sel:
+        for s in reading:
+            s.settimeout(IDLE_SECONDS)  # a peer that stops reading cannot hold a send forever
+            sel.register(s, selectors.EVENT_READ)
+        while reading:
+            ready = sel.select(IDLE_SECONDS)
+            if not ready:
+                return
+            for key, _ in ready:
+                s = key.fileobj
+                data = s.recv(65536)
+                if data:
+                    peer[s].sendall(data)
+                    continue
+                reading.discard(s)
+                sel.unregister(s)
+                try:
+                    peer[s].shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+
+
+class Relay:
+    """The egress relay of one start: the hosts its program may reach, and the HTTP proxy this machine goes out
+    through ((host, port), or None to connect directly). resolve is socket.getaddrinfo; tests give their own."""
+
+    def __init__(self, hosts: tuple[str, ...], proxy: tuple[str, int] | None,
+                 resolve: Callable[..., list] = socket.getaddrinfo) -> None:
+        self.hosts, self.proxy, self.resolve = tuple(h.lower() for h in hosts), proxy, resolve
+        self.server: _Server | None = None
+        self._lock = threading.Lock()
+        self._open: set[socket.socket] = set()
+        self.tunnels = 0
+        self.refused = 0  # connections refused during this start: a count, for the record of the call
+
+    def serve(self, client: socket.socket) -> None:
+        """Answer one connection from inside the sandbox: a tunnel to an allowed host, or a refusal."""
+        with self._lock:
+            full = self.tunnels >= MAX_TUNNELS
+            if full:
+                self.refused += 1
+            else:
+                self.tunnels += 1
+                self._open.add(client)
+        if full:
+            _reply(client, 503, "too many connections at once")
+            return
+        up = None
+        try:
+            client.settimeout(HEAD_SECONDS)
+            head, early = _head(client)
+            host = target(head, self.hosts)
+            up, extra = self._open_to(host, public(host, self.resolve(host, PORT, type=socket.SOCK_STREAM)))
+            with self._lock:
+                self._open.add(up)
+            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n" + extra)
+            if early:
+                up.sendall(early)
+            _splice(client, up)
+        except Refused as e:
+            with self._lock:
+                self.refused += 1
+            _reply(client, e.status, e.why)
+        except OSError:
+            pass
+        finally:
+            with self._lock:
+                self.tunnels -= 1
+                self._open.discard(client)
+                self._open.discard(up)
+            if up is not None:
+                up.close()
+
+    def _open_to(self, host: str, addresses: list[str]) -> tuple[socket.socket, bytes]:
+        """A connection to one of addresses on port 443, and any bytes the proxy sent past its answer."""
+        if self.proxy is None:
+            for address in addresses:
+                try:
+                    return socket.create_connection((address, PORT), timeout=CONNECT_SECONDS), b""
+                except OSError:
+                    continue
+            raise Refused(502, f"could not connect to {host}")
+        try:
+            up = socket.create_connection(self.proxy, timeout=CONNECT_SECONDS)
+        except OSError:
+            raise Refused(502, "could not connect to this machine's proxy") from None
+        try:
+            authority = _authority(addresses[0])
+            up.sendall(f"CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n".encode())
+            answer, extra = _head(up)
+            if not _PROXY_ANSWER.fullmatch(answer.split(b"\r\n", 1)[0]):
+                raise Refused(502, f"this machine's proxy would not connect to {host}")
+        except Refused:
+            up.close()
+            raise
+        except OSError:
+            up.close()
+            raise Refused(502, "this machine's proxy closed the connection") from None
+        return up, extra
+
+    def start(self, path: str) -> None:
+        """Serve the unix socket at path, readable and writable by this user only. Whatever an earlier start left at
+        path (a socket, or a link an instance put there) is removed first; a directory there makes the start fail."""
+        if len(os.fsencode(path)) > LONGEST_PATH:
+            raise OSError(f"{path} is too long for a socket ({LONGEST_PATH} bytes at most)")
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        self.server = _Server(path, _Request)
+        os.chmod(path, 0o600)
+        self.server.relay = self
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+
+    def stop(self) -> None:
+        """Stop serving and end every tunnel still open."""
+        if self.server is None:
+            return
+        self.server.shutdown()
+        self.server.server_close()
+        with self._lock:
+            still = list(self._open)
+        for s in still:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        try:
+            os.unlink(self.server.server_address)
+        except OSError:
+            pass
+
+
+class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+    block_on_close = False
+    request_queue_size = 64
+    relay: Relay
+
+    def handle_error(self, request, client_address) -> None:  # nothing of a connection goes to the Kernel's output
+        pass
+
+
+class _Request(socketserver.BaseRequestHandler):
+    def handle(self) -> None:
+        self.server.relay.serve(self.request)

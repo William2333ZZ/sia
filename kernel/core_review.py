@@ -147,6 +147,19 @@ CHECKLIST = {
                   "tests.test_prompt_prereqs", "tests.test_oldest_python", "tests.test_network_setting",
                   "tests.test_finding_programs"),
     },
+    "kernel/egress.py": {
+        "prevents": "A program with a way out of the Linux sandbox reaches only its own hosts (supply.Program.egress), "
+                    "by name, over TLS on port 443, and nothing on this machine or a local network (ADR-0039).",
+        "asks": ("Does the relay still answer only CONNECT <host>:443 for a listed name, compared exactly, with no "
+                 "address, other port, other method or trailing dot let through?",
+                 "Does it still resolve the name itself and refuse it when any address is not public (loopback, "
+                 "private, link-local, shared, reserved, multicast, and inside IPv4-mapped, 6to4 and NAT64 forms)?",
+                 "Does it still connect to a vetted address (through the proxy: CONNECT <address>:443), never to a "
+                 "name or address the program sent, and copy bytes without reading them (no redirect followed)?",
+                 "Are the head size, head time, connect time, idle time and tunnel count still bounded, and is its "
+                 "socket still made readable and writable by this user only?",),
+        "tests": ("tests.test_egress",),
+    },
     "kernel/survivors.py": {
         "prevents": "一次调用结束后，这个实例的进程一个不剩（另起会话的也算）；别的实例、用户的程序一个不误杀。",
         "asks": ("找进程仍然是先问“不许读上一层”、再问“许读现场”吗（反过来会误杀别的程序）？",
