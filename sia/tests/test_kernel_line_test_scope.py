@@ -1,4 +1,4 @@
-"""#610：kernel-line 的单，动手方和把关方的说明里写明只跑相关测试；其他单不出现。"""
+"""#610：kernel-line 的单，动手方和把关方的说明里写明不跑全量测试；其他单不出现。#796：只跑新增的测试，没有必跑的固定组。"""
 import importlib.util
 import pathlib
 import unittest
@@ -139,10 +139,9 @@ class KernelLineShapeRule(unittest.TestCase):
         self.assertIn("git diff", implementer_prompt(item(["kernel-line"])))
         self.assertIn("逐条查", reviewer_prompt(item(["kernel-line"])))
 
-    def test_both_roles_get_must_run_env_and_forbidden_rules(self):
-        words = ("python3 -m unittest tests.test_boundaries tests.test_seed_project tests.test_kernel_line",
-                 "必须再跑", "结果写进说明",
-                 "外层沙箱", "只能写一次性目录", "不能联网", "不能起实例", "不能按进程组杀进程", "不是 root",
+    def test_both_roles_get_env_and_forbidden_rules(self):
+        # #796：原来这里还认必跑三组的命令、“必须再跑”、“结果写进说明”，那条规矩已去掉
+        words = ("外层沙箱", "只能写一次性目录", "不能联网", "不能起实例", "不能按进程组杀进程", "不是 root",
                  "被跳过的新测试不算通过", "不许依赖 root、真实登录、网络、固定的系统目录归属",
                  "替换掉读它的那个调用",
                  "exec(", "eval(", "compile(", "importlib", "__import__", "不在自己的进程里加载或执行代码")
@@ -151,13 +150,14 @@ class KernelLineShapeRule(unittest.TestCase):
                 self.assertIn(w, p)
 
     def test_deleting_any_extra_rule_is_caught(self):
-        for part in (workflow.KERNEL_LINE_MUST_RUN_RULE, workflow.KERNEL_LINE_ENV_RULE,
+        for part in (workflow.KERNEL_LINE_OWN_TESTS_RULE, workflow.KERNEL_LINE_ENV_RULE,
                      workflow.KERNEL_LINE_FORBIDDEN_RULE):
             for role in (workflow.IMPLEMENTER, workflow.REVIEWER):
                 self.assertIn(part, workflow.KERNEL_LINE_TEST_RULE[role])
         for it in (None, item([]), item(["bug"])):
             for p in (implementer_prompt(it), reviewer_prompt(it)):
                 self.assertNotIn("必跑的三组测试", p)
+                self.assertNotIn("没有必跑的固定测试组", p)
                 self.assertNotIn("__import__", p)
 
     def test_deleting_statement_rule_is_caught(self):
@@ -181,22 +181,18 @@ class KernelLineShapeRule(unittest.TestCase):
             self.assertNotIn(c, text)
 
 
-class KernelLineMustRunEnvFailures(unittest.TestCase):
-    """#760：必跑三组的说明写明哪些失败是实例环境造成的、该怎么办；兜底的检查不变。"""
+class KernelLineEnvFailures(unittest.TestCase):
+    """#760：说明写明哪类失败是实例环境造成的、该怎么办。#796 去掉必跑三组后，只留和三组无关的那一类。"""
 
     def prompts(self):
         it = item(["kernel-line"])
         return implementer_prompt(it), reviewer_prompt(it)
 
     def test_env_failures_are_named_and_no_false_claim_about_speed(self):
+        # #796：原来还认 .sia-kernel.json（tests.test_seed_project 专有的那一类），随三组一起去掉
         for p in self.prompts():
             self.assertNotIn("都很快", p)
-            for w in ("退出码 71", ".sia-kernel.json", "本环境跑不了", "基线上重跑"):
-                self.assertIn(w, p)
-
-    def test_checks_are_not_loosened(self):
-        for p in self.prompts():
-            for w in ("必须再跑", "结果写进说明", "换上前的全量检查会跑它们", "不属于这两类的失败照旧算数"):
+            for w in ("退出码 71", "本环境跑不了", "基线上重跑", "别的失败照旧算数"):
                 self.assertIn(w, p)
 
     def test_other_items_do_not_get_env_failure_text(self):
@@ -204,6 +200,53 @@ class KernelLineMustRunEnvFailures(unittest.TestCase):
             for p in (implementer_prompt(it), reviewer_prompt(it)):
                 self.assertNotIn("退出码 71", p)
                 self.assertNotIn("本环境跑不了", p)
+
+
+class KernelLineNoFixedGroups(unittest.TestCase):
+    """#796：交给 Kernel 改动的动手方和把关方的文字里，没有哪一句要求再跑固定的三组测试；改说只跑新增的测试。"""
+
+    GROUPS = ("tests.test_boundaries", "tests.test_seed_project", "tests.test_kernel_line")
+    OLD_WORDS = ("必跑的三组", "必须再跑", "这三组", "改了哪个模块跑哪个模块的测试")
+
+    def texts(self):
+        it = item(["kernel-line"])
+        hand, rc = call(IMPL, {"handoff": "review"}), kernel("review_copy")
+        review = decide(hand, rc, item=it)["next"]["prompt"]
+        return {
+            "动手方第一轮": implementer_prompt(it),
+            "把关方（_review_prompt）": reviewer_prompt(it),
+            "把关方（decide）": review,
+            "动手方角色说明": workflow._role_brief(workflow.IMPLEMENTER, it),
+            "把关方角色说明": workflow._role_brief(workflow.REVIEWER, it),
+        }
+
+    def test_review_prompt_from_decide_is_the_kernel_line_one(self):
+        self.assertIn(MARK, self.texts()["把关方（decide）"])
+
+    def test_no_text_asks_for_the_three_groups(self):
+        for name, p in self.texts().items():
+            for w in self.GROUPS + self.OLD_WORDS:
+                self.assertNotIn(w, p, f"{name} 里还有 {w}")
+
+    def test_no_constant_names_the_three_groups(self):
+        for name in dir(workflow):
+            value = getattr(workflow, name)
+            if name.startswith("KERNEL_LINE_") and isinstance(value, str):
+                for g in self.GROUPS:
+                    self.assertNotIn(g, value, f"workflow.{name} 里还有 {g}")
+        self.assertFalse(hasattr(workflow, "KERNEL_LINE_MUST_RUN"))
+        self.assertFalse(hasattr(workflow, "KERNEL_LINE_MUST_RUN_RULE"))
+
+    def test_both_roles_are_told_what_to_run_instead(self):
+        for name, p in self.texts().items():
+            for w in ("只跑这次改动新增的测试", "tests/added/ 下的文件", "改动过的测试文件里新加的测试",
+                      "单跑一个测试", "没有必跑的固定测试组", "审查通过之后的检查", "才是关口"):
+                self.assertIn(w, p, f"{name} 里没有 {w}")
+
+    def test_reviewer_is_pointed_at_the_kernels_note(self):
+        p = reviewer_prompt(item(["kernel-line"]))
+        self.assertIn("内核在审查前已经跑过", p)
+        self.assertIn("写在它给你的说明里", p)
 
 
 if __name__ == "__main__":

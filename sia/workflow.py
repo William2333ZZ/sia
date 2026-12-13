@@ -333,24 +333,21 @@ KERNEL_LINE_SHAPE_RULE = f"""\
 6. 给批准人读的差异总共最多 {KERNEL_LINE_MAX_DIFF_LINES} 行：改动要小。
 7. tests/added/ 下的新测试只能导入标准库、kernel、guard、tests，不用相对导入和 import *。"""
 # 任务单 #677：KERNEL_LINE_* 常量是 Kernel 这条线的说明，test_target 放行它们；别处仍不许写死测试框架名
-KERNEL_LINE_MUST_RUN = "python3 -m unittest tests.test_boundaries tests.test_seed_project tests.test_kernel_line"
-KERNEL_LINE_MUST_RUN_RULE = f"""\
-必跑的三组测试：动手方交之前、把关方审查时，除了相关测试，必须再跑 {KERNEL_LINE_MUST_RUN}，把结果写进说明。
-这三组不在“只跑相关测试”的范围里省掉：换上前的全量检查会跑它们，没过整个候选被拒。
-有两类失败是实例环境造成的，和被审查的改动无关：
-1. 实例自己已经在沙箱里，起不了下一层沙箱；这三组里要起沙箱的测试（主要在 tests.test_seed_project）会失败，认法是失败信息里带“退出码 71”。
-2. tests.test_seed_project 的 OneOwnerPerPath 在审查副本里报多出来的只有 .sia-kernel.json 时，同样是环境原因。
-怎么办：这两类失败在说明里单列为“本环境跑不了”并写条数，不用为了分辨去基线上重跑，把关方不因它们判不通过。
-不属于这两类的失败照旧算数，要查清。"""
+# 工作项 #796：没有必跑的固定测试组；内核在审查前自己跑相关测试并写明跑了什么（ADR-0023 的 CANNOT_FINISH），这里和它说的一致
+KERNEL_LINE_ADDED_TESTS = "这次改动新增的测试（tests/added/ 下的文件，和改动过的测试文件里新加的测试）"
+KERNEL_LINE_OWN_TESTS_RULE = """\
+没有必跑的固定测试组：除了上面说的新增测试和为核对某一条发现单跑的一个测试，不用再跑别的；审查通过之后的检查在沙箱外跑，那里才是关口。
+跑的时候有一类失败是实例环境造成的，和改动无关：实例自己已经在沙箱里，起不了下一层沙箱，认法是失败信息里带“退出码 71”。
+这类失败在说明里单列为“本环境跑不了”并写条数，不用为了分辨去基线上重跑，把关方不因它们判不通过。别的失败照旧算数，要查清。"""
 KERNEL_LINE_ENV_RULE = """\
 新加的测试会在换上前的检查环境里被再跑一遍：外层沙箱，只能写一次性目录、不能联网、不能起实例、不能按进程组杀进程、不是 root。
 被跳过的新测试不算通过。所以新加的测试不许依赖 root、真实登录、网络、固定的系统目录归属；要测这类条件，就替换掉读它的那个调用。"""
 KERNEL_LINE_FORBIDDEN_RULE = """\
 内核不在自己的进程里加载或执行代码，所以 kernel/ 里不许出现这些写法：exec(、eval(、compile(、importlib、__import__。"""
-KERNEL_LINE_EXTRA_RULE = "\n".join([KERNEL_LINE_MUST_RUN_RULE, KERNEL_LINE_ENV_RULE, KERNEL_LINE_FORBIDDEN_RULE])
+KERNEL_LINE_EXTRA_RULE = "\n".join([KERNEL_LINE_OWN_TESTS_RULE, KERNEL_LINE_ENV_RULE, KERNEL_LINE_FORBIDDEN_RULE])
 KERNEL_LINE_TEST_RULE = {
     IMPLEMENTER: """\
-这张单带 kernel-line 标签：交给把关方之前，只跑和你改动有关的测试文件（改了哪个模块跑哪个模块的测试，加上这次新增的测试），不跑全量测试（bin/test）。
+这张单带 kernel-line 标签：交给把关方之前，只跑""" + KERNEL_LINE_ADDED_TESTS + """，或者为核对某一处单跑一个测试；不跑全量测试（bin/test）。
 原因：单次调用有 30 分钟上限，Kernel 的全量测试要 40 分钟上下，跑不完，超时整次 Run 作废。全量测试在审查通过之后由内核的候选检查统一跑。
 """ + KERNEL_LINE_CHAR_RULE + """
 新写或改动的每一行都算（代码、注释、字符串、测试都一样）；
@@ -359,7 +356,8 @@ KERNEL_LINE_TEST_RULE = {
 自查办法：用一小段 Python 读 git diff 里以 + 开头的行，逐条按上面的字符和格式规矩查一遍再交；有一条不过就改掉。
 """ + KERNEL_LINE_EXTRA_RULE,
     REVIEWER: """\
-这张单带 kernel-line 标签：审查时只跑和改动有关的测试文件（改了哪个模块跑哪个模块的测试，加上这次新增的测试），并在报告里写明跑了哪些、没跑哪些。
+这张单带 kernel-line 标签：审查时只跑""" + KERNEL_LINE_ADDED_TESTS + """，或者为核对某一条发现单跑一个测试，并在报告里写明跑了哪些、没跑哪些。
+相关的测试内核在审查前已经跑过，跑了什么、没跑什么写在它给你的说明里。
 不跑全量测试（bin/test），也不在基线上跑全量做对比；全量测试在审查通过之后由内核的候选检查统一跑。
 原因：单次调用有 30 分钟上限，Kernel 的全量测试要 40 分钟上下，跑不完，超时整次 Run 作废。
 """ + KERNEL_LINE_CHAR_RULE + """
