@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from kernel import candidate_checks, ownership, project_tree, projects, runs, workflow_host, zone_copy
+from kernel import candidate_checks, filelock, ownership, project_tree, projects, runs, workflow_host, zone_copy
 
 
 REVIEW_COPY_DIR = "copy"
@@ -83,8 +83,34 @@ def _git(cwd: Path, *args: str, input_: bytes | None = None) -> None:
 def op_review_copy(k, a, op):
     seen = _seen(k, a, build_review_copy(k, a, in_place=False))
     _place_review_copy(k, a)
-    return True, {"dir": REVIEW_COPY_DIR, **seen}, \
+    lessons = {"lessons": REVIEW_LESSONS} if _place_lessons(k, a) else {}
+    return True, {"dir": REVIEW_COPY_DIR, **seen, **lessons}, \
         f"审查副本已准备好：把关区里的 {REVIEW_COPY_DIR}/。"
+
+
+LESSONS = "docs/agents/lessons.md"  # the lessons doc of SIA's tree (sia/targets/sia.json lessons_doc)
+REVIEW_LESSONS = "lessons.md"       # in review/, beside copy/
+
+
+def _place_lessons(k, a: dict) -> bool:
+    """The running version's lessons, from the Run's baseline, as review/lessons.md: the reviewer judges by these. The
+    copy's own lessons are part of the change under review, and a builder could plant instructions there. Written
+    beside the Kernel's own temporary files and renamed in, so nothing the reviewer left at that name is written
+    through; removed when the baseline has none (a project's tree, or one that is not a regular file). Returns whether
+    it is there."""
+    dest = Path(runs.ctx(a)["workspace"]) / "review" / REVIEW_LESSONS
+    if dest.is_dir() and not dest.is_symlink():
+        shutil.rmtree(dest)
+    elif dest.is_symlink() or dest.exists():
+        dest.unlink()
+    text = filelock.read_note(baseline_dir(k, a), LESSONS)
+    if not text:
+        return False
+    tmp = _review_tmp(k, a).with_name(f"lessons-{a['id']}.md")
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(text + "\n", encoding="utf-8")
+    os.replace(tmp, dest)
+    return True
 
 
 def _seen(k, a: dict, copy: Path) -> dict:

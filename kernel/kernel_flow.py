@@ -39,7 +39,7 @@ from kernel.records import brief, duration, now
 
 KIND = "kernel"
 LABEL = "kernel-line"
-STAGE_DROP = ("tests/results/",)  # 跑检查时留下的耗时记录：不是改动，冻结候选时不带（基线里有的照旧保留）
+BASE_DIR = "kernel-base"  # beside impl/: the Kernel this Run started from, which no instance writes (prepare)
 DAY_SECONDS = 86400
 
 
@@ -78,9 +78,10 @@ def prepare(k, a: dict, cfg) -> None:
         a["kernel_refused"] = (f"最近 24 小时已经交了 {len(recent)} 个 Kernel 改动去等批准、另有 {len(failed)} 次核心复审没过"
                                f"（合起来上限 {st.per_day} 个），明天再做这一项")
         return
-    impl = Path(a["workspace"]) / "impl"
-    shutil.rmtree(impl, ignore_errors=True)
-    shutil.copytree(root, impl, symlinks=True, ignore=shutil.ignore_patterns(*kernel_line.ownership.NOISE))
+    for name in ("impl", BASE_DIR):  # BASE_DIR: the old Kernel's own gate for the builder to run (gate_command)
+        shutil.rmtree(Path(a["workspace"]) / name, ignore_errors=True)
+        shutil.copytree(root, Path(a["workspace"]) / name, symlinks=True,
+                        ignore=shutil.ignore_patterns(*kernel_line.ownership.NOISE))
     a.pop("kernel_visible", None)
     a["kernel_line"]["base"] = base
     k.record.event("kernel_line_started", a["id"], kernel=base)
@@ -145,21 +146,18 @@ def _stage(k, a: dict, base: Path, unseen=lambda tree: "") -> Path:
     impl, dest = Path(a["workspace"]) / "impl", kernel_gate.candidate(k, a)
     kernel_box.remove(dest.parent)
     try:
-        found = zone_copy.copy_tree(impl, dest, skip=kernel_line.ownership.is_noise)
+        special = zone_copy.odd_entries(zone_copy.copy_tree(impl, dest, skip=kernel_line.ownership.is_noise))
     except zone_copy.CopyFailed as e:
         kernel_box.remove(dest.parent)
         raise Unstageable(str(e)) from None
-    special = sorted(rel for rel, what in found.items() if what == "odd")
     if special:
         kernel_box.remove(dest.parent)
-        raise Unstageable("、".join(kernel_line.show(rel) for rel in special[:5]))
+        raise Unstageable(special)
     why = unseen(dest)
     if why:
         kernel_box.remove(dest.parent)
         raise Unreviewed(why.rstrip("。"))
-    for rel in kernel_line.files(dest):
-        if rel.startswith(STAGE_DROP) and not rel.endswith("/") and not (base / rel).exists():
-            (dest / rel).unlink()
+    zone_copy.drop_check_leftovers(dest, base)
     kernel_box.read_only(dest)
     return dest
 
@@ -176,7 +174,7 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
     try:
         cand = _stage(k, a, base, unseen=lambda tree: review_copy.done_gate(k, a, tree))
     except Unstageable as e:
-        return landing.Rejected(f"Kernel Line 的静态把关没过：实现区里有不是普通文件的东西（管道、套接字之类）或读不了的，不收：{e}")
+        return landing.Rejected("Kernel Line 的静态把关没过：" + zone_copy.UNSTAGEABLE.format(e))
     except Unreviewed as e:
         return landing.Rejected(str(e))
     if kernel_approval.fingerprint(cand) == kernel_approval.fingerprint(base):
@@ -350,9 +348,12 @@ CANNOT_FINISH = (
 
 
 def _op_review_copy(k, a: dict, op: dict, time_left):
-    """The Kernel Line's review copy: made and placed as for any Run, then _review_tests runs on it. Reviewers used to
-    run whole test modules in their own sandbox, then again on the baseline, and that took nearly all of their one
-    call's 30 minutes (a-0509 and nine Runs before it)."""
+    """The Kernel Line's review copy: the static gate first (_refused_at_handoff), then made and placed as for any Run,
+    then _review_tests runs on it. Reviewers used to run whole test modules in their own sandbox, then again on the
+    baseline, and that took nearly all of their one call's 30 minutes (a-0509 and nine Runs before it)."""
+    refused = _refused_at_handoff(k, a) if a.get("phase", "work") == "work" else None
+    if refused:
+        return refused
     result = review_copy.op_review_copy(k, a, op)
     a.pop("review_note", None)  # a note is only ever about this copy
     if a.get("phase", "work") == "work":
@@ -360,6 +361,36 @@ def _op_review_copy(k, a: dict, op: dict, time_left):
         if note:
             a["review_note"] = note
     return result
+
+
+def gate_command(k) -> str:
+    """bin/kernel-gate of the old Kernel as the builder runs it in impl/, with the gate's settings in force now."""
+    st = kernel_gate.settings_in_force(k)
+    flags = " --scope-all" if st.scope == "all" else " --core" if st.core_tier == "on" else ""
+    return f"python3 ../{BASE_DIR}/bin/kernel-gate{flags}"
+
+
+def _refused_at_handoff(k, a: dict) -> tuple[bool, dict, str] | None:
+    """The static gate on the implementation area when the builder hands off, staged and gated as _verify freezes and
+    gates the candidate (zone_copy.gate_refusals). A change it refuses goes back to the builder as the Kernel's reply,
+    with no review copy, instead of losing the whole Run at the end: builders that followed the gate's rules from their
+    prompt and built their own checkers still failed it (a-0503, a-0506, a-0535). The refusal is kept as the Run's
+    kernel_line.rejected (picking quotes it) until a handoff passes. The final gate still decides. None: no refusal."""
+    line = a.setdefault("kernel_line", {})
+    base = kernels.path_of(k, line.get("base"))
+    if base is None:
+        return None  # the Kernel this Run started from is gone: freezing the candidate rejects it
+    problems = zone_copy.gate_refusals(Path(a["workspace"]) / "impl", base, lambda b, t: kernel_gate.gate(k, b, t))
+    if not problems:
+        line.pop("rejected", None)
+        return None
+    shown = "；".join(problems[:8]) + (f"；……还有 {len(problems) - 8} 条" if len(problems) > 8 else "")
+    line["rejected"] = brief(kernel_line.clean(f"Kernel Line 的静态把关没过：{shown}", False), 500)
+    k.record.event("kernel_gate_refused_at_handoff", a["id"], problems=len(problems))
+    command = gate_command(k)
+    return False, {"command": command}, (
+        f"The Kernel Line's static gate refuses this change, as the final gate would, so there is no review copy yet: "
+        f"{shown}. Fix each one, then hand off again. To run the same gate yourself first: `{command}` in impl/.")
 
 
 def _review_tests(k, a: dict, copy: Path, time_left) -> str:
@@ -551,7 +582,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, a
     cost = result.session_total_usd or Decimal("0")
     calls.spend(a, cost, {"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                           "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                          **({"tokens": result.tokens} if result.tokens else {})})
+                          **({"tokens": result.tokens} if result.tokens else {}), **result.reads()})
     k.runs.save(a)
     k.record.event("call_finished", a["id"], role=core_review.ROLE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))

@@ -63,7 +63,10 @@ KEEPER = "keeper"
 ALLOWED_TOOLS = "Bash Read Edit Write Glob Grep Skill Agent"
 # 看护 Agent（ADR-0026）只读材料、写一个 JSON：不给 Bash（跑不了命令，也就用不了 gh、curl）、不给子智能体和技能。
 # 这是 Claude Code 自己按工具名单拦的，不是沙箱规则：沙箱那一层（能连出去的地址、读得到的文件）和别的实例一样。
-TOOLS_BY_ROLE = {KEEPER: "Read Write Glob Grep"}
+# The triage Agent and the core reviewer (which runs as TRIAGE) only read the material they are handed and write an
+# answer: no Bash, no sub-agents, no skills (a skill can grant tools), so neither can run the material's code. In the
+# live home's 81 triage calls before this, Bash only ever printed the four material files (Read does that).
+TOOLS_BY_ROLE = {KEEPER: "Read Write Glob Grep", TRIAGE: "Read Write Edit Glob Grep"}
 
 # 实例加载的插件（用户本人要求两个实例都装 mattpocock-skills）。内核自己持有一份固定版本的副本
 # （kernel/vendor/mattpocock-skills，取自插件 1.3.2 的 .claude-plugin/、skills/ 与 MIT 许可证
@@ -406,6 +409,7 @@ class Launch:
     relay: bool = False                      # the program reaches its model through the Kernel's gateway (ADR-0030)
     files: tuple[tuple[str, str], ...] = ()  # written into the fresh home: (path under the home, text)
     keep: tuple[str, ...] = ()               # a resumed session's files under the home, kept when it is cleared
+    agent: bool = False                      # an agent call (calls.call sets it): its environment carries AGENT_MARK
 
     def __post_init__(self) -> None:
         unknown = [g for g in self.grants if g not in GRANTS] + [s for s in (self.secret,) if s and s not in SECRETS]
@@ -427,6 +431,9 @@ def _login(launch: Launch) -> Secret | None:
 
 # The variables a launch may add to the base environment, by program family: exactly these names, nothing else.
 LAUNCH_ENV = {"codex": ("CODEX_HOME",)}  # Codex's home is the .codex of its fake home
+# In the environment of every agent call (Launch.agent), never of a check the Kernel runs itself: bin/test reads it to
+# refuse a whole-suite run, which outlasts one call. It saves a call's time; it is no safety limit.
+AGENT_MARK = "SIA_AGENT"
 
 
 def _checked(inst: Instance, launch: Launch) -> None:
@@ -679,9 +686,9 @@ def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
 
 def _added(base: dict[str, str], inst: Instance, launch: Launch) -> dict[str, str]:
     """The base environment, then what the launch adds (only the names LAUNCH_ENV allows its program, none of which
-    is a base variable), then the Kernel config's program_env for this program."""
+    is a base variable), then the Kernel config's program_env for this program; AGENT_MARK for an agent call."""
     _checked(inst, launch)
-    return {**base, **dict(launch.env), **program_env(inst.program)}
+    return {**base, **dict(launch.env), **program_env(inst.program), **({AGENT_MARK: "1"} if launch.agent else {})}
 
 
 def build_env(inst: Instance, launch: Launch = PLAIN) -> dict[str, str]:
