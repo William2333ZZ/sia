@@ -866,7 +866,7 @@ class GoalRepo(Case):
         for not_said in ("auto_approve", "批准一切", "照做"):
             self.assertNotIn(not_said, owner)
         # The channel drops them before picking sees them (ADR-0036): nothing to count, not even that they were there.
-        self.assertNotIn("not the owner's", owner)
+        self.assertNotIn("not written by the owner's account", owner)
 
     def test_a_needs_decision_becomes_one_question_the_owner_answers_with_a_comment(self):
         g = self.goal()

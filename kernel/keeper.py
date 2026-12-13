@@ -713,7 +713,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     _prune(state.parent.parent)
     shutil.rmtree(ws, ignore_errors=True)
     (ws / "review").mkdir(parents=True)
-    write_materials(k, cfg, s, facts, seen, ws / "materials", orders, known)
+    write_materials(k, cfg, facts, seen, ws / "materials", orders, known)
     inst = launcher.Instance(launcher.KEEPER, Path(os.path.realpath(ws)), Path(os.path.realpath(state)),
                              supply.program(adapter.name).family, None, k.keychain, k.sandbox_read)
     a = {"id": round_id, "kind": KIND, "agent_pgid": None, "log_dir": str(k.runs_dir / KIND / round_id)}
@@ -827,7 +827,7 @@ def status_view(status: str, attempts: list[dict], hidden: dict[int, str]) -> st
     return "\n\n".join([head.rstrip(), *sections])
 
 
-def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, orders=(), known=None) -> None:
+def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), known=None) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     st = _load(k)
     attempts = facts["attempts"]

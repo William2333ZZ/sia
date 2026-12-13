@@ -422,7 +422,7 @@ class KernelLine(Resume):
         self.assertIn("approve-kernel", k.status()[1], "the `sia status` people read still has the approval command")
         facts = keeper._facts(k)
         dest = self.home.path / "materials-under-test"
-        keeper.write_materials(k, cfg, keeper.Settings(), facts, keeper.look(k, cfg, facts=facts), dest)
+        keeper.write_materials(k, cfg, facts, keeper.look(k, cfg, facts=facts), dest)
         for f in sorted(dest.glob("*.md")):
             text = f.read_text()
             for needle in ("approve-kernel", "reject-kernel", "0123456789ab"):
