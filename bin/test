@@ -1,33 +1,35 @@
 #!/usr/bin/env python3
-"""全量检查的并行入口：和 `python3 -m unittest` 查的是同一批测试，只是分到多个进程里同时跑。
+"""The parallel entry for the full check: the same tests as `python3 -m unittest`, spread over several processes.
 
-用法（在仓库根目录）：
-    bin/test                      跑全部（默认并行数见 DEFAULT_JOBS）
-    bin/test -j 4                 指定同时跑几个进程
-    bin/test tests.test_parallel  只跑名字以这些前缀开头的测试（模块、类、单条都行）
-    bin/test --list               只列出会怎么分组，不跑
-    bin/test --durations 30       结束时列出最慢的 30 条
-    bin/test --added              只跑 tests/added/ 里的（经 Kernel Line 加进来的测试）：永远在外层沙箱里跑
+Usage (from the repository root):
+    bin/test  run everything (default parallel count: DEFAULT_JOBS)
+    bin/test -j 4  how many processes run at once
+    bin/test tests.test_parallel  run only tests whose names start with these prefixes (a module, class or single test)
+    bin/test --list  only list how the tests are grouped; run nothing
+    bin/test --durations 30  list the 30 slowest tests at the end
+    bin/test --added  run only the tests in tests/added/ (added through the Kernel Line): always in the outer sandbox
 
 Inside an agent's sandbox (SIA_AGENT is set) the whole suite is refused, and so is a name that picks more than one
 module (`tests`): name the modules the change touches, or use --added. The Kernel's own checks and a person's shell do
 not set SIA_AGENT, so nothing changes for them.
 
-tests/added/ 不是包（没有 __init__.py），上面这些平常的跑法、`python3 -m unittest` 都发现不了它、不会导入它：
-那里的文件是 SIA 的 Run 写的，只许在沙箱里运行（ADR-0023）。`--added` 不在沙箱里时，会把仓库抄进一个一次性目录、
-在外层沙箱里重新运行自己（kernel/kernel_box.py 的那一套规则：只能写那个目录、读不到用户主目录、不能联网）。
+tests/added/ is not a package (it has no __init__.py), so none of the usual runs above, nor `python3 -m unittest`,
+finds or imports it: SIA's Runs wrote those files, and they may run only in the sandbox (ADR-0023). Outside the sandbox,
+`--added` copies the repository into a throwaway directory and runs itself again in the outer sandbox (the rules of
+kernel/kernel_box.py: it may write only that directory, cannot read the user's home folder, and has no network).
 
-怎么保证没少跑：
-- 用 unittest 自己的发现逻辑（和 `python3 -m unittest` 无参数时一样）列出全部测试；
-- 按"测试类"分组，每组一个独立的 python 进程；定义了 setUpModule / tearDownModule 的模块
-  整个模块算一组（模块级的现场和结果文件只建一次、写一次）；
-- 跑完把每条测试的结果收回来，和发现时的清单逐条对账：少一条、多一条都算失败。
+How it makes sure no test is skipped:
+- list every test with unittest's own discovery (the same as `python3 -m unittest` with no arguments);
+- group by test class, one python process per group; a module that defines setUpModule / tearDownModule is
+  one group (its module-level fixtures and result files are built and written once);
+- collect each test's result after the run and match it, test by test, against the discovered list: one missing or
+  one extra counts as a failure.
 
-并行时没过的组会在最后单独再跑一遍（和串行同样的条件），以那一遍为准，两遍的情况都会报出来；
-加 --no-retry 则不重跑。
+A group that fails in parallel runs once more on its own at the end (the same conditions as a serial run). That run
+decides, and both are reported. --no-retry skips the rerun.
 
-退出状态：全部通过为 0；有失败、出错、对不上账、进程超时或崩掉为 1。
-只用标准库。
+Exit status: 0 when everything passes; 1 on a failure, an error, a mismatch, a process timeout or a crash.
+Standard library only.
 """
 
 from __future__ import annotations
@@ -47,14 +49,15 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-# 测试大多在等子进程和计时，不怎么吃处理器，所以并行数可以接近核数；
-# 但不少测试靠"这边睡几秒、那边趁机做事"来排先后，机器太挤会让这些先后不稳，所以留一点余量。
+# Most tests wait on child processes and timers and use little CPU, so the parallel count can be close to the cores.
+# But many tests order their steps by "sleep a few seconds here, act there meanwhile", and a crowded machine makes
+# that order unsteady, so keep some headroom.
 DEFAULT_JOBS = max(2, min(8, (os.cpu_count() or 4) - 2))
-UNIT_TIMEOUT = 1800  # 单组最长秒数；超过就整组杀掉算出错
-TIMINGS = REPO / "tests" / "results" / "timings-latest.json"  # 上次各组耗时，用来先跑慢的
+UNIT_TIMEOUT = 1800  # the longest a group may run, in seconds; past that the whole group is killed and counts as an error
+TIMINGS = REPO / "tests" / "results" / "timings-latest.json"  # how long each group took last time, so the slow ones start first
 
 
-# ---------------------------------------------------------------- 发现与分组
+# ---------------------------------------------------------------- discovery and grouping
 
 def flatten(suite):
     for item in suite:
@@ -65,12 +68,12 @@ def flatten(suite):
 
 
 def discover() -> list[unittest.TestCase]:
-    """和 `python3 -m unittest`（无参数）完全一样的发现：从当前目录找 test*.py。"""
+    """Discovery exactly as `python3 -m unittest` (no arguments) does it: test*.py from the current directory."""
     return list(flatten(unittest.TestLoader().discover(".")))
 
 
 ADDED = REPO / "tests" / "added"
-BOX_MARK = "SIA_KBOX"  # 外层沙箱里的进程环境里有它（kernel_box 写的）。只防手滑，不是安全边界：安全靠沙箱本身。
+BOX_MARK = "SIA_KBOX"  # in the environment of processes in the outer sandbox (kernel_box sets it). Guards against slips only; the sandbox is the security.
 # kernel/launcher.py AGENT_MARK: the Kernel puts it in every agent call's environment, never in its own checks'. There
 # the whole suite is refused: it outlasts one call (the call is killed at its time limit and the Run lost, a-0509).
 AGENT_MARK = "SIA_AGENT"
@@ -88,11 +91,11 @@ def added_files() -> list[Path]:
     return sorted(p for p in ADDED.glob("test_*.py") if p.is_file() and not p.is_symlink())
 
 
-ADDED_PREFIX = "sia_added_"  # 按路径加载时给模块起的名字：不是 tests.added.xxx，免得有人以为它可以被 import
+ADDED_PREFIX = "sia_added_"  # the module name when loaded by path: not tests.added.xxx, so nobody thinks it can be imported
 
 
 def load_added(stem: str):
-    """按路径加载 tests/added/<stem>.py（不经 import 机制找它），登记成 sia_added_<stem>。"""
+    """Load tests/added/<stem>.py by path (not found through import) and register it as sia_added_<stem>."""
     import importlib.util
     name = ADDED_PREFIX + stem
     if name not in sys.modules:
@@ -104,17 +107,18 @@ def load_added(stem: str):
 
 
 def discover_added() -> list[unittest.TestCase]:
-    """tests/added/ 里的测试：按路径一个个加载（那个目录不是包，discover 不进去）。只在外层沙箱里调用。"""
+    """The tests in tests/added/, loaded one by one by path (the directory is not a package; discover skips it). Call only in the outer sandbox."""
     loader = unittest.TestLoader()
     return list(flatten(unittest.TestSuite(loader.loadTestsFromModule(load_added(p.stem)) for p in added_files())))
 
 
 def rerun_added_in_a_box(argv: list[str]) -> int:
-    """不在外层沙箱里：把仓库抄进一次性目录，在沙箱里重新运行 bin/test --added。"""
+    """Outside the outer sandbox: copy the repository into a throwaway directory and run bin/test --added again in the sandbox."""
     import shutil
     from kernel import kernel_box
     if not os.access(kernel_box.SANDBOX_EXEC, os.X_OK):
-        print(f"这台机器上没有 {kernel_box.SANDBOX_EXEC}，起不了外层沙箱；tests/added/ 里的测试不在沙箱外跑。", file=sys.stderr)
+        print(f"This machine has no {kernel_box.SANDBOX_EXEC}, so the outer sandbox cannot start; the tests in tests/added/ "
+              "do not run outside it.", file=sys.stderr)
         return 1
     with tempfile.TemporaryDirectory(prefix="sia-added-box-") as tmp:
         box = Path(os.path.realpath(tmp))
@@ -125,13 +129,13 @@ def rerun_added_in_a_box(argv: list[str]) -> int:
 
 
 def units_of(tests: list[unittest.TestCase]) -> dict[str, list[str]]:
-    """把测试分组。返回 {组名: [测试 id, ...]}。
+    """Group the tests. Returns {group name: [test id, ...]}.
 
-    组名是 "模块" 或 "模块:类"。同一个类被两个模块各发现一次（一个模块 import 了另一个模块的
-    测试类）时，两边各算各的，和串行跑的条数一致。"""
+    A group name is "module" or "module:class". When two modules each discover the same class (one module imports
+    another module's test class), each counts its own, so the count matches a serial run."""
     units: dict[str, list[str]] = {}
     for t in tests:
-        if type(t).__module__ == "unittest.loader":  # 模块 import 失败时 unittest 放的占位测试
+        if type(t).__module__ == "unittest.loader":  # the placeholder test unittest adds when a module fails to import
             units.setdefault("!" + t.id(), []).append(t.id())
             continue
         mod = sys.modules[type(t).__module__]
@@ -141,10 +145,10 @@ def units_of(tests: list[unittest.TestCase]) -> dict[str, list[str]]:
     return units
 
 
-# ---------------------------------------------------------------- 子进程里：跑一组
+# ---------------------------------------------------------------- in the child process: run one group
 
 class Recorder(unittest.TextTestResult):
-    """照常打印，同时把每条测试的结果和耗时记下来。"""
+    """Print as usual, and record each test's result and time."""
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
@@ -185,18 +189,18 @@ class Recorder(unittest.TextTestResult):
 
     def addSubTest(self, test, subtest, err):
         super().addSubTest(test, subtest, err)
-        if err is not None:  # 子测试失败：记在所属的那条测试名下，后面的 addSuccess 不会再来
+        if err is not None:  # a subtest failed: record it under its test; no addSuccess comes after
             kind = "FAIL" if issubclass(err[0], test.failureException) else "ERROR"
             self._row(test, kind, (self.failures if kind == "FAIL" else self.errors)[-1][1])
 
 
 def worker(unit: str, report: Path, ids: list[str]) -> int:
     """ids: the picked tests when only some of the unit's were asked for; empty runs the whole unit."""
-    sys.path.insert(0, os.getcwd())  # 和 `python3 -m unittest` 一样，从仓库根目录 import
+    sys.path.insert(0, os.getcwd())  # import from the repository root, as `python3 -m unittest` does
     loader = unittest.TestLoader()
     if unit.startswith(ADDED_PREFIX):
         if not os.environ.get(BOX_MARK):
-            print("tests/added/ 里的测试只在外层沙箱里跑。", file=sys.stderr)
+            print("The tests in tests/added/ run only in the outer sandbox.", file=sys.stderr)
             return 1
         load_added(unit.split(":")[0][len(ADDED_PREFIX):])
     if unit.startswith("!"):
@@ -215,7 +219,7 @@ def worker(unit: str, report: Path, ids: list[str]) -> int:
     result = unittest.TextTestRunner(verbosity=2, resultclass=Recorder).run(suite)
     seen = Counter(r["id"] for r in result.rows)
     rows = list(result.rows)
-    # setUpClass / setUpModule 出错时，unittest 记的不是某条测试，而是一条"类/模块出错"。
+    # When setUpClass / setUpModule fails, unittest records no single test but one "class/module error".
     for test, text in result.errors:
         if test.id() not in seen:
             rows.append({"id": test.id(), "status": "ERROR", "detail": text, "seconds": 0, "fixture": True})
@@ -223,7 +227,7 @@ def worker(unit: str, report: Path, ids: list[str]) -> int:
     return 0 if result.wasSuccessful() else 1
 
 
-# ---------------------------------------------------------------- 主进程：分发、收集、对账
+# ---------------------------------------------------------------- main process: hand out, collect, match
 
 BAD = ("FAIL", "ERROR", "unexpected-success")
 
@@ -248,7 +252,7 @@ def run_unit(unit: str, tmp: Path, timeout: float, tag: str = "", ids: list[str]
                 os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            except PermissionError:  # 外层沙箱里不许按组杀：退一步只杀这一个，别让整轮崩掉
+            except PermissionError:  # the outer sandbox forbids killing the group: kill just this one so the whole round does not crash
                 p.kill()
             code = p.wait()
     rows = json.loads(report.read_text()) if report.exists() else None
@@ -257,18 +261,18 @@ def run_unit(unit: str, tmp: Path, timeout: float, tag: str = "", ids: list[str]
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="并行跑全量检查（和 python3 -m unittest 同一批测试）")
-    ap.add_argument("names", nargs="*", help="只跑 id 以这些前缀开头的测试，如 tests.test_parallel")
+    ap = argparse.ArgumentParser(description="run the full check in parallel (the same tests as python3 -m unittest)")
+    ap.add_argument("names", nargs="*", help="run only tests whose ids start with these prefixes, such as tests.test_parallel")
     ap.add_argument("-j", "--jobs", type=int, default=int(os.environ.get("SIA_TEST_JOBS", DEFAULT_JOBS)),
-                    help=f"同时跑几个进程（默认 {DEFAULT_JOBS}，也可用环境变量 SIA_TEST_JOBS）")
-    ap.add_argument("--durations", type=int, default=10, metavar="N", help="结束时列出最慢的 N 条（默认 10）")
-    ap.add_argument("--timeout", type=float, default=UNIT_TIMEOUT, help="单组最长秒数")
-    ap.add_argument("--no-retry", action="store_true", help="并行时没过的组不再单独重跑，直接算失败")
-    ap.add_argument("--list", action="store_true", help="只列出分组，不跑")
-    ap.add_argument("--json", metavar="FILE", help="把每条测试的结果另存一份到这个文件")
-    ap.add_argument("--added", action="store_true", help="只跑 tests/added/ 里的测试（在外层沙箱里）")
+                    help=f"how many processes run at once (default {DEFAULT_JOBS}; the environment variable SIA_TEST_JOBS works too)")
+    ap.add_argument("--durations", type=int, default=10, metavar="N", help="list the N slowest tests at the end (default 10)")
+    ap.add_argument("--timeout", type=float, default=UNIT_TIMEOUT, help="the longest a group may run, in seconds")
+    ap.add_argument("--no-retry", action="store_true", help="do not rerun a group that failed in parallel on its own; count it as failed")
+    ap.add_argument("--list", action="store_true", help="only list the groups; run nothing")
+    ap.add_argument("--json", metavar="FILE", help="also save each test's result to this file")
+    ap.add_argument("--added", action="store_true", help="run only the tests in tests/added/ (in the outer sandbox)")
     ap.add_argument("--start-within", type=float, metavar="SECONDS",
-                    help="过了这么久就不再开新的一组（按写的名字的先后跑）；没轮到的在 --json 里记成 late，不算没过")
+                    help="start no new group after this long (groups run in the order of the names given); those not reached are late in --json, not failed")
     ap.add_argument("--unfinished", action="store_true",
                     help="tests of a group that timed out or crashed go in --json too, as unfinished (it still fails)")
     args = ap.parse_args()
@@ -280,20 +284,20 @@ def main() -> int:
     os.chdir(REPO)
     sys.path.insert(0, str(REPO))
     if args.added and not added_files():
-        print("tests/added/ 里没有测试。")
+        print("There are no tests in tests/added/.")
         if args.json:
             Path(args.json).write_text("[]")
         return 0
     if args.added and not os.environ.get(BOX_MARK):
         return rerun_added_in_a_box(sys.argv[1:])
     if not args.added and added_files():
-        print(f"tests/added/ 里有 {len(added_files())} 个经 Kernel Line 加进来的测试文件，这里不跑："
-              "它们只在外层沙箱里跑，用 `bin/test --added`。", flush=True)
+        print(f"tests/added/ holds {len(added_files())} test files added through the Kernel Line; they are not run here: "
+              "they run only in the outer sandbox, with `bin/test --added`.", flush=True)
     units = units_of(discover_added() if args.added else discover())
     if in_agent and any(len(modules_picked(units, n)) > 1 for n in args.names):  # such as `tests`
         print(WHOLE_SUITE_REFUSED, file=sys.stderr)
         return 2
-    partial: dict[str, list[str]] = {}  # 只挑了一组里的几条：这一组只跑这几条
+    partial: dict[str, list[str]] = {}  # only some tests of a group were picked: run just those
     if args.names:
         def wanted(tid: str) -> bool:
             return any(tid == n or tid.startswith(n + ".") for n in args.names)
@@ -301,7 +305,7 @@ def main() -> int:
         partial = {u: ids for u, ids in picked.items() if ids and len(ids) < len(units[u]) and not u.startswith("!")}
         units = {u: ids for u, ids in picked.items() if ids}
         if not units:
-            print(f"没有匹配的测试：{' '.join(args.names)}", file=sys.stderr)
+            print(f"No tests match: {' '.join(args.names)}", file=sys.stderr)
             return 1
     expected = Counter(t for ids in units.values() for t in ids)
 
@@ -309,24 +313,24 @@ def main() -> int:
         last = json.loads(TIMINGS.read_text())
     except (OSError, ValueError):
         last = {}
-    order = sorted(units, key=lambda u: -last.get(u, 5.0 * len(units[u])))  # 慢的先跑，尾巴才短
+    order = sorted(units, key=lambda u: -last.get(u, 5.0 * len(units[u])))  # slow ones first, so the tail is short
 
-    if args.start_within is not None:  # 先写的先跑
+    if args.start_within is not None:  # the names given first run first
         first = {u: min((i for i, n in enumerate(args.names) for t in ids if t == n or t.startswith(n + ".")), default=0)
                  for u, ids in units.items()}
         order.sort(key=first.get)
     if args.list:
         for u in order:
-            print(f"{len(units[u]):4d} 条  {u}")
-        print(f"共 {sum(expected.values())} 条，分 {len(units)} 组")
+            print(f"{len(units[u]):4d} tests  {u}")
+        print(f"{sum(expected.values())} tests in {len(units)} groups")
         return 0
 
-    # 先把字节码编好：不然多个进程同时写 __pycache__，正好撞上别的测试在整棵拷贝仓库时会出错。
+    # Compile the bytecode first: otherwise several processes write __pycache__ at once, and a test copying the whole repository then fails.
     compileall.compile_dir(str(REPO / "kernel"), quiet=2, workers=1)
     compileall.compile_dir(str(REPO / "sia"), quiet=2, workers=1)
     compileall.compile_dir(str(REPO / "tests"), quiet=2, workers=1)
 
-    print(f"共 {sum(expected.values())} 条测试，分 {len(units)} 组，同时跑 {args.jobs} 组", flush=True)
+    print(f"{sum(expected.values())} tests in {len(units)} groups, {args.jobs} groups at a time", flush=True)
     t0 = time.monotonic()
     done: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="sia-testrun-") as tmp, ThreadPoolExecutor(args.jobs) as pool:
@@ -340,60 +344,62 @@ def main() -> int:
             r = f.result()
             done.append(r)
             rows = r["rows"] or []
-            mark = "超时" if r["timed_out"] else "崩了" if r["rows"] is None else "失败" if unit_bad(r) else "ok"
+            mark = "timeout" if r["timed_out"] else "crashed" if r["rows"] is None else "failed" if unit_bad(r) else "ok"
             print(f"[{len(done):3d}/{len(order)}] {mark:4s} {r['seconds']:6.1f}s  {r['unit']}"
-                  f"（{len(rows)} 条）", flush=True)
-        # 并行时没过的组，等别的都跑完后一组一组单独重跑一遍：不少测试靠"这边睡几秒、那边趁机做事"
-        # 排先后，机器挤的时候先后会乱。单独重跑才是和串行一样的条件，以它为准；两次的情况都报出来。
+                  f" ({len(rows)} tests)", flush=True)
+        # A group that failed in parallel runs again on its own, one group at a time, after all the rest: many tests order
+        # their steps by "sleep a few seconds here, act there meanwhile", and a crowded machine upsets that order. Only a
+        # run on its own has the conditions of a serial run, so it decides; both runs are reported.
         flaky: list[tuple[str, list[dict]]] = []
         if not args.no_retry:
             for i, r in enumerate(done):
                 if not unit_bad(r):
                     continue
                 again = run_unit(r["unit"], Path(tmp), args.timeout, tag="retry", ids=partial.get(r["unit"], ()))
-                print(f"[单独重跑] {'仍失败' if unit_bad(again) else 'ok':4s} {again['seconds']:6.1f}s  {r['unit']}",
+                print(f"[rerun alone] {'still failed' if unit_bad(again) else 'ok':4s} {again['seconds']:6.1f}s  {r['unit']}",
                       flush=True)
                 first_bad = [x for x in (r["rows"] or []) if x["status"] in BAD] or \
-                            [{"id": r["unit"], "status": "超时" if r["timed_out"] else "崩了", "detail": r["log"][-1500:]}]
+                            [{"id": r["unit"], "status": "timeout" if r["timed_out"] else "crashed", "detail": r["log"][-1500:]}]
                 flaky.append((r["unit"], first_bad))
                 done[i] = again
     wall = time.monotonic() - t0
 
-    # ---- 汇总
+    # ---- summary
     rows = [dict(x, unit=r["unit"]) for r in done for x in (r["rows"] or [])]
     wanted_names = bool(args.names)
     ran = Counter(x["id"] for x in rows if not x.get("fixture"))
-    if wanted_names:  # 只挑了一部分时，对账只看挑中的
+    if wanted_names:  # when only some were picked, match only those
         ran = Counter({k: v for k, v in ran.items() if k in expected})
         rows = [x for x in rows if x.get("fixture") or x["id"] in expected]
     problems = []
     for r in done:
         if r["timed_out"]:
-            problems.append(f"{r['unit']}：超过 {args.timeout:.0f} 秒，整组被杀掉\n{r['log'][-3000:]}")
+            problems.append(f"{r['unit']}: ran past {args.timeout:.0f} seconds; the whole group was killed\n{r['log'][-3000:]}")
         elif r["rows"] is None:
-            problems.append(f"{r['unit']}：进程没交回结果（退出状态 {r['code']}）\n{r['log'][-3000:]}")
+            problems.append(f"{r['unit']}: the process returned no results (exit status {r['code']})\n{r['log'][-3000:]}")
     missing = expected - ran
     extra = ran - expected
     if missing:
-        problems.append("发现了但没跑的测试：\n  " + "\n  ".join(sorted(missing.elements())))
+        problems.append("Tests discovered but not run:\n  " + "\n  ".join(sorted(missing.elements())))
     if extra:
-        problems.append("跑了但发现清单里没有的测试：\n  " + "\n  ".join(sorted(extra.elements())))
+        problems.append("Tests run but not in the discovered list:\n  " + "\n  ".join(sorted(extra.elements())))
 
     status = Counter(x["status"] for x in rows if not x.get("fixture"))
     failed = [x for x in rows if x["status"] in BAD]
     for x in failed:
         print("\n" + "=" * 70 + f"\n{x['status']}: {x['id']}\n" + "-" * 70 + f"\n{x['detail']}")
     for p in problems:
-        print("\n" + "=" * 70 + "\n对账/进程问题: " + p)
+        print("\n" + "=" * 70 + "\nMatch or process problem: " + p)
 
     if flaky:
-        print("\n" + "=" * 70 + "\n并行时没过、单独重跑的组（以单独重跑为准；常见原因是机器挤的时候先后顺序乱了）：")
+        print("\n" + "=" * 70 + "\nGroups that failed in parallel and ran again alone (the run alone decides; the usual cause is a crowded "
+              "machine upsetting the order):")
         for unit, first_bad in flaky:
             for x in first_bad:
                 last = (x.get("detail") or "").strip().splitlines()[-1:] or [""]
-                print(f"  {x['status']}: {x['id']}\n      并行那次：{last[0][:200]}")
+                print(f"  {x['status']}: {x['id']}\n      in parallel: {last[0][:200]}")
     if args.durations:
-        print(f"\n最慢的 {args.durations} 条：")
+        print(f"\nThe {args.durations} slowest:")
         for x in sorted(rows, key=lambda x: -x["seconds"])[:args.durations]:
             print(f"  {x['seconds']:7.2f}s  {x['id']}")
     if args.json:
@@ -409,15 +415,15 @@ def main() -> int:
 
     total_cpu = sum(r["seconds"] for r in done)
     print("\n" + "-" * 70)
-    print(f"Ran {sum(ran.values())} tests in {wall:.1f}s（各组相加 {total_cpu:.0f}s，同时跑 {args.jobs} 组）")
+    print(f"Ran {sum(ran.values())} tests in {wall:.1f}s ({total_cpu:.0f}s summed over groups, {args.jobs} groups at a time)")
     ok = not failed and not problems
     parts = [f"{k}={status[k]}" for k in ("FAIL", "ERROR", "skip", "late", "expected-failure", "unexpected-success")
              if status[k]]
     fixture_errors = sum(1 for x in rows if x.get("fixture"))
     if flaky:
-        parts.append(f"并行时没过后单独重跑={len(flaky)} 组")
+        parts.append(f"rerun alone after failing in parallel={len(flaky)} groups")
     if fixture_errors:
-        parts.append(f"类/模块现场出错={fixture_errors}")
+        parts.append(f"class/module fixture errors={fixture_errors}")
     print(("OK" if ok else "FAILED") + (f" ({', '.join(parts)})" if parts else ""))
     return 0 if ok else 1
 

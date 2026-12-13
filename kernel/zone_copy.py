@@ -1,8 +1,11 @@
-"""把实例掌握的目录复制成内核自己手里的一份（受保护的内核，工作项 #598）。
+"""Copy a folder the instance controls into a copy the Kernel holds itself (protected Kernel, Order #598).
 
-内核不在沙箱里，跟着一条链接走，就是替实例去读区外的文件。"先看是目录、再按路径进去"也不行：看完到进去之间，
-目录可以被换成链接。所以每一段路都从已经打开的目录往下开（dir_fd + O_NOFOLLOW），打开的是什么就复制什么。
-只带内容和可执行位；锁定标志、扩展属性、时间都不带，复制出来的这份内核一定删得掉。
+The Kernel is not in the sandbox: following a link means reading files outside the area for the instance. "First check
+it is a folder, then enter by path" fails too: between the check and the entry, the folder can be swapped for a link.
+So every step of the path is opened down from an already open folder (dir_fd + O_NOFOLLOW), and what is opened is
+what is copied.
+Only content and the executable bit come along; no lock flags, extended attributes or times, so the Kernel can always
+delete the copy.
 """
 
 from __future__ import annotations
@@ -15,20 +18,21 @@ from pathlib import Path
 
 from kernel import kernel_line
 
-MAX_DEPTH = 100  # 目录套多少层；再深，路径长得内核自己也打不开了
+MAX_DEPTH = 100  # how many folder levels; deeper, the path gets too long for the Kernel itself to open
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 
 class CopyFailed(Exception):
-    """有东西复制不了（读不了、套得太深、复制途中被换掉了）。信息是一句大白话。"""
+    """Something cannot be copied (unreadable, nested too deep, swapped during the copy). The message is one plain sentence."""
 
 
 def copy_tree(source: Path, dest: Path, skip=lambda name: False, closed=lambda dirs: set()) -> dict[str, str]:
-    """source 复制成 dest（没有就建）。链接原样复制成链接，管道之类不读、跳过。
-    返回 {相对路径: "file" / "link" / "odd"}（odd 是跳过的那些）。复制不了就抛 CopyFailed，dest 留着半份，由调用方删。
+    """Copy source into dest (made if missing). A link is copied as a link; pipes and such are skipped unread.
+    Returns {relative path: "file" / "link" / "odd"} (odd are the skipped ones). Raises CopyFailed when something
+    cannot be copied; dest is left half done for the caller to delete.
 
-    skip(名字)：不复制的名字。closed(一层的目录)：其中只建目录、不进去的。"""
+    skip(name): names not to copy. closed(a level's folder): folders made there but not entered."""
     found: dict[str, str] = {}
     dest.mkdir(parents=True, exist_ok=True)
     root = _opened(source, os.path.basename(source))
@@ -42,7 +46,7 @@ def copy_tree(source: Path, dest: Path, skip=lambda name: False, closed=lambda d
             level = [d for d in below if d not in shut]
             if not level:
                 return found
-        raise CopyFailed(f"目录套了 {MAX_DEPTH} 层还不止，复制不了")
+        raise CopyFailed(f"The folders are nested more than {MAX_DEPTH} levels deep and cannot be copied")
     finally:
         os.close(root)
 
@@ -55,11 +59,11 @@ def _opened(path, shown: str, parent: int | None = None, flags: int = _DIR) -> i
 
 
 def _failed(rel: str, e: OSError) -> CopyFailed:
-    return CopyFailed(f"{kernel_line.show(rel)} 复制不了（{e.strerror or e}）")
+    return CopyFailed(f"{kernel_line.show(rel)} cannot be copied ({e.strerror or e})")
 
 
 def _copy_dir(root: int, rel: str, dest: Path, skip, found: dict[str, str]) -> list[str]:
-    """复制 rel 这一层，返回它下面的目录。"""
+    """Copy the level rel and return the folders under it."""
     fd = os.dup(root)
     try:
         for part in rel.split("/") if rel else ():
@@ -105,14 +109,15 @@ def _copy_file(parent: int, name: str, rel: str, dest: Path) -> bool:
 # serve the gate at handoff (kernel_flow's review copy op) and bin/kernel-gate, the old Kernel's gate as a command in
 # the builder's sandbox, so all three refuse a tree alike. The final gate still decides.
 
-STAGE_DROP = ("tests/results/",)  # 跑检查时留下的耗时记录：不是改动，冻结候选时不带（基线里有的照旧保留）
-UNSTAGEABLE = "实现区里有不是普通文件的东西（管道、套接字之类）或读不了的，不收：{}"
+# Timing records the checks leave: not a change; left out when the candidate is frozen (kept where the baseline has them).
+STAGE_DROP = ("tests/results/",)
+UNSTAGEABLE = "The work copy has something that is not a regular file (a pipe, a socket and such) or cannot be read; not taken: {}"
 
 
 def odd_entries(found: dict[str, str]) -> str:
     """copy_tree's skipped entries (pipes, sockets, ...), as the refusal names them; "" when there are none."""
     odd = sorted(rel for rel, what in found.items() if what == "odd")
-    return "、".join(kernel_line.show(rel) for rel in odd[:5])
+    return ", ".join(kernel_line.show(rel) for rel in odd[:5])
 
 
 def drop_check_leftovers(tree: Path, base: Path) -> None:

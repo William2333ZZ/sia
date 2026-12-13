@@ -1,5 +1,5 @@
-"""Linux 的沙箱参数，和"系统当成 Linux、bwrap 换成假的"走完的一次 Run（ADR-0030）。
-隔不隔得住由 test_linux_isolation.py 用真的 bwrap 查。"""
+"""Linux sandbox arguments, and one Run done "with the system taken for Linux and bwrap faked" (ADR-0030).
+Whether it isolates is checked with the real bwrap by test_linux_isolation.py."""
 
 import os
 import shutil
@@ -35,11 +35,11 @@ class Linux(unittest.TestCase):
         return launcher.Instance(role, self.tmp / "a", self.tmp / "s", keychain=False, **kw)
 
     def binds(self, argv):
-        """[(只读还是可写, 外面的路径)]，按先后。/tmp is the one bind whose path differs inside: see tmp_bind()."""
+        """[(read-only or writable, the outside path)], in order. /tmp is the one bind whose path differs inside: see tmp_bind()."""
         out, i = [], 1
         while argv[i] != "--":
             if argv[i] in ("--ro-bind", "--bind") and argv[i + 2] != "/tmp":
-                self.assertEqual(argv[i + 1], argv[i + 2], "路径里外一样")
+                self.assertEqual(argv[i + 1], argv[i + 2], "the path is the same inside and out")
                 out.append((argv[i], argv[i + 1]))
             if argv[i] in ("--ro-bind", "--bind"):
                 i += 2

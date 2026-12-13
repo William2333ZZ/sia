@@ -1,4 +1,5 @@
-"""模型转发（ADR-0030）：密钥不进沙箱，词元到顶就停。这里不碰套接字；真的套接字、HTTPS 在 Linux 上查。"""
+"""The model gateway (ADR-0030): the key never enters the sandbox, and it stops at the token caps. No sockets here;
+the real socket and HTTPS are checked on Linux."""
 
 import json
 import re
@@ -237,7 +238,7 @@ class Counting(Case):
         def cut(*_):
             raise TimeoutError
         self.ask(gw, cut)
-        self.assertEqual(self.total(gw), 9, "发出去了才断的，按请求的大小算")
+        self.assertEqual(self.total(gw), 9, "cut after it was sent: counted by the request's size")
 
     def test_odd_usage_does_not_break_it(self):
         for odd in ({"input_tokens": -5}, {"input_tokens": "9"}, [], "x", {"input_tokens": True}, None):
@@ -248,7 +249,7 @@ class Counting(Case):
 
 class Caps(Case):
     def test_each_cap_stops_it(self):
-        for cap, text in (("per_call", "每次调用"), ("per_run", "每次 Run"), ("per_day", "每天")):
+        for cap, text in (("per_call", "per call"), ("per_run", "per Run"), ("per_day", "per day")):
             with self.subTest(cap):
                 self.setUp()
                 gw = self.gateway(**{cap: 200})
@@ -264,7 +265,7 @@ class Caps(Case):
 
     def test_run_and_day_outlive_the_call_and_the_process(self):
         self.ask(self.gateway(), self.json_usage())
-        self.assertEqual(self.ask(self.gateway(per_call=100), self.json_usage())[0].status, 200, "每次调用从头数")
+        self.assertEqual(self.ask(self.gateway(per_call=100), self.json_usage())[0].status, 200, "each call counts from zero")
         self.assertEqual(agents.TokenLedger(self.d / "kernel").used("a-1"), (240, 240))
         self.assertEqual(self.ask(self.gateway(per_run=200), self.json_usage())[0].status, 429)
         self.assertEqual(self.ask(self.gateway("a-2", per_run=200), self.json_usage())[0].status, 200)
@@ -297,9 +298,9 @@ class Caps(Case):
         self.ask(self.gateway(), self.json_usage())
         raw = {"opencode": {"binary": "/b", "provider": "gw", "model": "m", "base_url": "https://g.invalid",
                             "key_file": str(self.key), "limits": {"per_call": 1, "per_run": 1, "per_day": 500}}}
-        self.assertIn("今天用了 120 词元（每天的上限 500）", agents.token_status(self.d / "kernel", raw))
+        self.assertIn("used 120 tokens today (daily limit 500)", agents.token_status(self.d / "kernel", raw))
         raw["opencode"]["limits"]["per_day"] = 100
-        self.assertIn("到顶了", agents.token_status(self.d / "kernel", raw))
+        self.assertIn("limit reached", agents.token_status(self.d / "kernel", raw))
         self.assertEqual(agents.token_status(self.d / "kernel", {}), "")
 
     def test_the_caps_and_an_https_gateway_must_be_written(self):

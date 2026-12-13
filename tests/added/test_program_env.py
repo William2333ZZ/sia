@@ -1,4 +1,4 @@
-"""内核配置 program_env：按智能体程序另给的代理变量。"""
+"""The Kernel config's program_env: extra proxy variables given to one agent program."""
 import unittest
 from pathlib import Path
 

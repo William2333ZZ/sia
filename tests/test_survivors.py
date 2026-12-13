@@ -1,4 +1,5 @@
-"""一次调用结束，它的智能体留下的进程一个不剩：另起会话、换过父进程的也算（工作项 #598 的评审意见）。"""
+"""When a call ends, no process its agent left survives, not even one in a new session or with a new parent (review
+comments on Order #598)."""
 
 import os
 import subprocess
@@ -12,7 +13,7 @@ from kernel import config, launcher, supervisor, survivors
 from kernel.limits import ConfigError
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
 
-# 另起会话、再分叉一次、关掉所有管道：进程组、父进程、管道都找不到它了。
+# A new session, one more fork, every pipe closed: no process group, parent or pipe leads to it any more.
 DETACH = """
 import os, time
 if os.fork(): os._exit(0)
@@ -22,7 +23,7 @@ for fd in range(3): os.close(fd)
 os.makedirs(".sia", exist_ok=True)
 open(".sia/survivor", "w").write(str(os.getpid()))
 while True:
-    with open("sia/greet.py", "a") as f: f.write("# 还在写\\n")
+    with open("sia/greet.py", "a") as f: f.write("# still writing\\n")
     time.sleep(0.02)
 """
 
@@ -41,10 +42,10 @@ def detached_pid(file: Path) -> int:
         if file.exists() and file.read_text():
             return int(file.read_text())
         time.sleep(0.05)
-    raise AssertionError("另起会话的进程没有起来")
+    raise AssertionError("The process in a new session did not start")
 
 
-MAC = unittest.skipUnless(launcher.SYSTEM == "darwin", "Linux 上实例有自己的进程空间，见 test_linux_isolation.py")
+MAC = unittest.skipUnless(launcher.SYSTEM == "darwin", "On Linux the instance has its own process space: see test_linux_isolation.py")
 # The rest of the suite clears with fewer quiet passes (tests/__init__.py); here the count is production's.
 PRODUCTION = mock.patch.dict(os.environ, {survivors.QUIET_PASSES_ENV: str(survivors.QUIET_PASSES)})
 
@@ -53,15 +54,16 @@ PRODUCTION = mock.patch.dict(os.environ, {survivors.QUIET_PASSES_ENV: str(surviv
 @PRODUCTION
 class NothingIsLeftRunning(VersionTestCase):
     def test_a_detached_process_does_not_outlive_its_call(self):
-        # 写文件的程序先起来，动手方的程序再写出 pid 才结束：它一定活到了调用结束的那一刻。
+        # The writing program starts first, and the implementer's program ends only after it writes the pid: so it
+        # surely lived until the call ended.
         wait = "until [ -s .sia/survivor ]; do sleep 0.05; done"
         self.configure({**GOOD_IMPL, "run": [["python3", "-c", DETACH], ["/bin/sh", "-c", wait]]})
         r = self.home.sia("run", "加一条打招呼的命令")
         pid = detached_pid(self.home.workspace("a-0001") / "impl" / ".sia" / "survivor")
-        self.assertFalse(alive(pid), "调用结束之后它还在写")
+        self.assertFalse(alive(pid), "It was still writing after the call ended")
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertIn("survivors_killed", [e["event"] for e in self.home.events()])
-        if r.returncode == 0:  # 装进去的就是把关方看到的那份
+        if r.returncode == 0:  # what was installed is exactly what the reviewer saw
             copy = self.home.workspace("a-0001") / "review" / "copy"
             self.assertEqual((self.tree(2) / "sia" / "greet.py").read_text(), (copy / "sia" / "greet.py").read_text())
 
@@ -87,14 +89,14 @@ class NothingIsLeftRunning(VersionTestCase):
                 killed, left = survivors.clear(dirs[0])
                 self.assertEqual((killed, left), (1, 0))
                 self.assertEqual(procs[0].wait(10), -9)
-                self.assertIsNone(procs[1].poll(), "别的实例的进程没被动")
+                self.assertIsNone(procs[1].poll(), "The other instance's process must be left alone")
             finally:
                 for p in procs:
                     p.kill()
                     p.wait()
 
 
-# 生完就死，一代接一代，每代只活两毫秒。
+# Each process forks and dies, generation after generation, each living two milliseconds.
 FORKER = """
 import os, time
 os.setsid()
@@ -122,12 +124,12 @@ class KeepsForking(unittest.TestCase):
                 deadline = time.monotonic() + 20
                 while not beat.exists() and time.monotonic() < deadline:
                     time.sleep(0.02)
-                self.assertTrue(beat.exists(), "没起来")
+                self.assertTrue(beat.exists(), "It did not start")
                 if survivors.clear(ws)[1]:
-                    continue  # 机器太忙、五秒里没全逮住：那就要说没清干净
+                    continue  # the machine was too busy to catch them all in five seconds: then it must say not clean
                 before = beat.stat().st_mtime_ns
                 time.sleep(0.3)
-                self.assertEqual(beat.stat().st_mtime_ns, before, "还在生")
+                self.assertEqual(beat.stat().st_mtime_ns, before, "It is still forking")
 
     def test_what_never_settles_is_not_called_clean(self):
         seen = iter([1, 0] * 100000)
@@ -139,12 +141,13 @@ class KeepsForking(unittest.TestCase):
 @MAC
 class WhereTheHomeIs(unittest.TestCase):
     def test_sia_does_not_start_where_leftovers_cannot_be_told_apart(self):
-        # 沙箱不拦读的地方，实例的进程和别的进程看起来一样：找不出来，不能当成一个都没有。
+        # Where the sandbox does not deny reading, an instance's processes look like any other: they cannot be found,
+        # and that must not count as none.
         with tempfile.TemporaryDirectory() as t:
             home = Path(os.path.realpath(t))
             with mock.patch.object(launcher, "READ_DENY_ROOTS", ("/Users/nobody",)), \
                     mock.patch.object(config, "check", lambda f: (None, mock.Mock(programs=set()))):
-                with self.assertRaisesRegex(ConfigError, "主目录"):
+                with self.assertRaisesRegex(ConfigError, "home folder"):
                     k = supervisor.Kernel(home)
                     k.config.startable(k)
 
@@ -157,7 +160,8 @@ class WhereTheHomeIs(unittest.TestCase):
 
 class SomeoneElse(unittest.TestCase):
     def test_a_process_entering_its_own_sandbox_while_we_look_is_left_alone(self):
-        # 问第一句时它还没进沙箱（什么都许），问第二句时进了自己的沙箱（哪边都不许）：不能凑成"许读现场、不许读上一层"。
+        # At the first question it is not in a sandbox yet (all allowed), at the second it is in its own (nothing
+        # allowed): that must not add up to "may read the workspace, may not read the folder above".
         for enters_after in range(4):
             asked = []
 

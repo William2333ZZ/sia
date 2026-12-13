@@ -1,4 +1,5 @@
-"""OpenCode 作为一种智能体程序（ADR-0030）：读结果、启动参数、续会话、用假的走完一次 Run。"""
+"""OpenCode as an agent program (ADR-0030): reading results, the command line, resuming a session, one whole Run with
+the fake."""
 
 import json
 import tempfile
@@ -50,9 +51,9 @@ class Reading(unittest.TestCase):
                 ((*done, error), 0, "网关说不行"), ((error,), 1, "网关说不行"),
                 ((ev("step_start"), ev("text", text="好"), finish("length")), 0, "length"),
                 ((ev("step_start"), finish("tool-calls")), 0, "tool-calls"),
-                ((*done, ev("step_start"), ev("text", text="半截")), 0, "没有收尾"),
-                ((ev("step_start"), ev("text", text="半截")), 0, "没有收尾"),
-                (done, 3, "退出码是 3")):
+                ((*done, ev("step_start"), ev("text", text="半截")), 0, "last step did not finish"),
+                ((ev("step_start"), ev("text", text="半截")), 0, "last step did not finish"),
+                (done, 3, "exited with code 3")):
             r = parse(*lines, code=code)
             self.assertFalse(r.ok, lines)
             self.assertIn(said, r.output)
@@ -108,7 +109,7 @@ class Config(unittest.TestCase):
             with mock.patch.object(launcher, "SYSTEM", "linux"):
                 self.assertEqual(agents.opencode_problem(s, read, home), "")
                 self.assertIn("sandbox_read", agents.opencode_problem(s, (), home))
-                self.assertIn("找不到", agents.opencode_problem(settings(d / "no"), read, home))
+                self.assertIn("Cannot find", agents.opencode_problem(settings(d / "no"), read, home))
 
 
 class Starting(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""内核配置 models：按角色、按站给 Claude Code 实例指定模型。"""
+"""The Kernel config's models: the model each Claude Code instance runs, by role and by Station."""
 import unittest
 from pathlib import Path
 

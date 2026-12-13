@@ -1,7 +1,8 @@
-"""Claude Code 的专用长期登录、登录出错时按叫停处理、派活前的登录自检（任务单 #22）。
+"""Claude Code's own long-lived login, a login error handled as a stop, and the login check before dispatch (locked
+Order #22).
 
-只用假的：一个假的 `claude setup-token`（输出模仿真的那几行），假智能体，假 GitHub。
-一条命令重跑：python3 -m unittest tests.test_claude_login -v
+Fakes only: a fake `claude setup-token` (its output mimics the real lines), a fake agent, fake GitHub.
+Rerun with one command: python3 -m unittest tests.test_claude_login -v
 """
 
 from __future__ import annotations
@@ -44,12 +45,12 @@ class SetupTokenIsCapturedNotShown(unittest.TestCase):
     def test_token_goes_to_kernel_storage_only(self):
         out = io.BytesIO()
         r, w = os.pipe()
-        os.close(w)  # 没有键盘输入
+        os.close(w)  # no keyboard input
         code, text = claude_login.run(self.tmp / "kernel", str(self.fake), dict(os.environ), out, r)
         os.close(r)
         shown = out.getvalue().decode()
         self.assertEqual(code, 0, text)
-        self.assertIn("https://claude.ai/oauth", shown)  # 登录网址照常显示
+        self.assertIn("https://claude.ai/oauth", shown)  # the login address shows as usual
         self.assertNotIn("sk-ant", shown + text)
         self.assertNotIn("Your OAuth token", shown)
         f = claude_login.token_file(self.tmp / "kernel")
@@ -84,7 +85,7 @@ class SetupTokenIsCapturedNotShown(unittest.TestCase):
         code, text = claude_login.run(self.tmp / "kernel", str(self.fake), dict(os.environ), io.BytesIO(), r)
         os.close(r)
         self.assertEqual(code, 3)
-        self.assertIn("没有拿到令牌", text)
+        self.assertIn("No token received", text)
         self.assertFalse(claude_login.has_token(self.tmp / "kernel"))
 
 
@@ -109,9 +110,10 @@ class InstancesUseTheTokenNotTheKeychain(unittest.TestCase):
         self.assertNotIn("GH_CONFIG_DIR", launcher.build_env(inst))
 
 
-@unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "需要 macOS sandbox-exec")
+@unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "needs macOS sandbox-exec")
 class KeychainUnreachableWithoutTheAllowance(unittest.TestCase):
-    """存着专用登录时，沙箱里找不到钥匙串条目、列不出条目名称、读不到钥匙串目录。只看退出码和计数，不输出内容。"""
+    """With SIA's own login stored, the sandbox cannot find keychain entries, list entry names or read the keychain
+    folder. Checks only exit codes and counts, and prints no content."""
 
     def setUp(self) -> None:
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-clogin-kc-")))
@@ -178,15 +180,16 @@ class LoginErrorIsAStopNotAFailure(Case):
         self.assertIn("kept the workspace and the approval", a["reason"])
         self.assertIn("claude-login", a["reason"])
         from kernel.desks import Items
-        self.assertTrue(Items(self.home.kernel).get(n).get("approved"))  # 批准保留
-        self.assertNotIn("sia-failed", self.home.gh.get_issue(n).get("labels", []))  # 没有标失败
+        self.assertTrue(Items(self.home.kernel).get(n).get("approved"))  # the approval stays
+        self.assertNotIn("sia-failed", self.home.gh.get_issue(n).get("labels", []))  # not labelled as failed
         self.assertTrue(self.home.events("login_broken"))
-        # 登录坏着：不派新的。
-        self.home.file_and_approve(title="另一项")
+        # login broken: nothing new is dispatched.
+        self.home.file_and_approve(title="another Order")
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual(len(self.home.attempts()), 1, r.stdout)
-        self.assertIn("登录不上", r.stdout)
-        # 修好登录（这里：假智能体不再报登录错；跳过"5 分钟后再查"的等待）：自检通过，停下的那次自动接着做。
+        self.assertIn("cannot log in", r.stdout)
+        # Fix the login (here: the fake agent stops reporting a login error; skip the "check again in 5 minutes" wait):
+        # the check passes and the stopped Run resumes on its own.
         self.configure(implementer_ok())
         f = self.home.kernel / "state" / "login.json"
         st = json.loads(f.read_text())
@@ -205,7 +208,7 @@ class LoginCheckBeforeDispatch(Case):
         self.home.file_and_approve()
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("暂停派新的工作：智能体登录不上", r.stdout)
+        self.assertIn("paused dispatching new work: an agent cannot log in", r.stdout)
         self.assertIn("claude-login", r.stdout)
         self.assertEqual(self.home.attempts(), [])
 

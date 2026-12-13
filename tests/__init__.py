@@ -5,5 +5,6 @@ import os
 # in tests/test_survivors.py pin the production count.
 os.environ.setdefault("SIA_TEST_QUIET_PASSES", "2")
 
-# 起不了下一层沙箱时，每一条没过的测试都带上一句说明（#755）；导入时接上，过不过不改。
+# When the next sandbox layer cannot start, every failed test carries one line of explanation (#755). It hooks in
+# on import and changes no result.
 from tests import nested_sandbox  # noqa: E402,F401

@@ -115,7 +115,7 @@ class AdoptFollowsNoLink(Case):
         self.untouched()
 
 
-@unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "需要 macOS sandbox-exec")
+@unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "needs macOS sandbox-exec")
 class LeftByARealInstance(Case):
     def sh(self, script: str) -> subprocess.CompletedProcess:
         return launcher.run_sandboxed(self.inst, ["/bin/sh", "-c", script], timeout=30, launch=self.launch)

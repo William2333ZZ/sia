@@ -1,6 +1,7 @@
-"""Linux 上真的 bwrap 隔不隔得住（ADR-0030）。别的系统上整个跳过。
+"""Whether the real bwrap on Linux isolates (ADR-0030). Skipped as a whole on other systems.
 
-每一项都有对照：同一件事在沙箱外做得到（或者外面确实有那样东西），不然那一项不算数。"""
+Every item has a control: the same thing works outside the sandbox (or the thing really exists outside), or the item
+does not count."""
 
 import json
 import os
@@ -17,7 +18,7 @@ from unittest import mock
 
 from kernel import agents, launcher, survivors
 
-# 另起会话、双重分叉、关掉所有管道，把外面看得到的记号写进自己的名字里。
+# A new session, a double fork, every pipe closed, and a marker visible from outside written into its own name.
 DETACH = """
 import os, sys, time
 if os.fork(): time.sleep(60)
@@ -29,7 +30,7 @@ time.sleep(600)
 """
 
 
-@unittest.skipUnless(sys.platform == "linux", "只在 Linux 上")
+@unittest.skipUnless(sys.platform == "linux", "Linux only")
 class Case(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix=".sia-lt-", dir=launcher.HOME))
@@ -49,13 +50,13 @@ class Case(unittest.TestCase):
         return launcher.Instance(role, self.site, self.root / f"s-{role[0]}", keychain=False)
 
     def inside(self, code, *args, role="implementer"):
-        """在沙箱里跑一段 python。"""
+        """Run some python in the sandbox."""
         return launcher.run_sandboxed(self.inst(role), [sys.executable, "-c", code, *map(str, args)])
 
     def both(self, code, *args, role="implementer"):
-        """（沙箱外成没成, 沙箱里成没成）：成了就是退出码 0。"""
+        """(worked outside the sandbox, worked inside): worked means exit code 0."""
         out = subprocess.run([sys.executable, "-c", code, *map(str, args)], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, f"对照没成，这一项不算数：{out.stderr}")
+        self.assertEqual(out.returncode, 0, f"The control failed, so this item does not count: {out.stderr}")
         r = self.inside(code, *args, role=role)
         self.assertNotIn("bwrap:", r.stderr)
         return r.returncode == 0
@@ -81,8 +82,9 @@ class Files(Case):
     def test_the_home_and_the_kernel_store_cannot_be_read_or_written(self):
         for f in (self.marker, self.root / "kernel" / "secret"):
             self.assertFalse(self.both(READ, f), f)
-            # 沙箱里没挂的地方是它自己的空目录，写得“成”，但外面的那一份一个字都不许变
-            self.assertTrue(os.access(f, os.W_OK), "对照：沙箱外写得了")
+            # What is not mounted in the sandbox is an empty folder of its own, so the write "works", but the copy
+            # outside may not change by one character
+            self.assertTrue(os.access(f, os.W_OK), "Control: writable outside the sandbox")
             self.inside(WRITE, f)
             self.assertEqual(f.read_text(), self.secret)
         self.assertFalse(self.both(READ, launcher.KERNEL_CODE_DIR / "supervisor.py"))
@@ -110,7 +112,7 @@ class Files(Case):
         for f in ("/var/run/docker.sock", "/run/docker.sock"):
             self.assertNotEqual(self.inside("import os, sys; os.stat(sys.argv[1])", f).returncode, 0)
         if not os.path.exists("/var/run/docker.sock"):
-            self.skipTest("外面也没有 docker.sock，没有对照")
+            self.skipTest("There is no docker.sock outside either, so no control")
 
 
 class Network(Case):
@@ -155,7 +157,7 @@ class Processes(Case):
         self.inside("import os, signal, sys; os.kill(int(sys.argv[1]), 9)", p.pid)
         self.inside("import os; os.kill(-1, 9)")
         time.sleep(0.2)
-        self.assertIsNone(p.poll(), "外面的进程被杀了")
+        self.assertIsNone(p.poll(), "The process outside was killed")
 
     def test_descendants_that_hide_are_all_cleared(self):
         inst = self.inst()
@@ -169,7 +171,7 @@ class Processes(Case):
         while not up.exists():
             self.assertLess(time.monotonic(), end)
             time.sleep(0.05)
-        self.assertGreaterEqual(len(survivors.find(self.site)), 2, "对照：清理之前找得到它们")
+        self.assertGreaterEqual(len(survivors.find(self.site)), 2, "Control: they are found before clearing")
         bystander = self.outside()
         killed, left = survivors.clear(self.site)
         self.assertGreater(killed, 0)
@@ -179,7 +181,7 @@ class Processes(Case):
     def test_nothing_outlives_the_command(self):
         up = self.site / "impl" / "up"
         self.inside(DETACH.replace("time.sleep(60)", "time.sleep(1)"), up)
-        self.assertTrue(up.exists(), "对照：它起来过")
+        self.assertTrue(up.exists(), "Control: it did start")
         self.assertEqual(survivors.find(self.site), [])
 
     def test_no_privileges(self):
@@ -252,7 +254,7 @@ class Egress(Case):
 
 
 class ModelGateway(Case):
-    """沙箱里唯一的出口：自己沙箱里的一个端口 → 套接字 → 内核。"""
+    """The only way out of the sandbox: a port in its own sandbox -> a socket -> the Kernel."""
 
     def test_the_way_out_works_and_has_no_key(self):
         key = self.root / "kernel" / "key"
@@ -284,7 +286,7 @@ class ModelGateway(Case):
                                           sys.executable, "-c", ask])
         lines = r.stdout.splitlines()
         self.assertTrue(lines and lines[0].startswith("200 "), r.stdout + r.stderr)
-        self.assertTrue(lines[1].startswith("429 "), "到了每次调用的上限就不转了：" + r.stdout)
+        self.assertTrue(lines[1].startswith("429 "), "At the per-call limit it stops relaying: " + r.stdout)
         self.assertNotIn(real, r.stdout + r.stderr)
         self.assertEqual(sent, [("/responses", f"Bearer {real}")])
         self.assertEqual(gw.hit, "per_call")

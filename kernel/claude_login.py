@@ -1,14 +1,17 @@
-"""Claude Code 的专用长期登录（受保护的内核；任务单 #22；ADR-0006 的延伸）。
+"""Claude Code's own long-lived login (protected Kernel; locked Order #22; extends ADR-0006).
 
-`sia claude-login` 由用户本人在终端运行一次：
-- 内核在一个伪终端里替用户运行 `claude setup-token`。登录网址、提示、粘贴码这些照常显示给用户；
-- 一出现"令牌已生成"那一段，内核就不再往屏幕上转发，令牌从那段输出里取出，直接存进内核存储
-  （<主目录>/kernel/credentials/claude-oauth-token，目录和文件都只有本人可读）；
-- 令牌全程不显示、不进命令行参数、不进命令历史、不经剪贴板和任何聊天窗口。
+The user runs `sia claude-login` once in a terminal:
+- The Kernel runs `claude setup-token` for the user in a pseudo-terminal. The login address, prompts and paste code
+  show to the user as usual.
+- As soon as the "token created" part appears, the Kernel stops forwarding to the screen. It takes the token from
+  that output and stores it straight in the Kernel store (<home>/kernel/credentials/claude-oauth-token; only the
+  owner can read the folder and the file).
+- The token is never shown, and never goes into command arguments, shell history, the clipboard or any chat window.
 
-之后每个 Claude Code 实例都用这个令牌登录：内核开一个管道把令牌写进去，只把管道的读端交给实例
-（CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR）。令牌不在实例的环境变量里，实例运行的命令也拿不到这个管道
-（Claude Code 起的子进程只继承标准输入输出）。实例不再需要读钥匙串（launcher.Instance.keychain）。
+From then on every Claude Code instance logs in with this token: the Kernel opens a pipe, writes the token into it and
+hands the instance only the read end (CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR). The token is not in the instance's
+environment, and the commands the instance runs cannot reach the pipe (child processes of Claude Code inherit only
+standard input and output). Instances no longer need to read the keychain (launcher.Instance.keychain).
 """
 
 from __future__ import annotations
@@ -22,9 +25,9 @@ from kernel import supply
 
 TOKEN_RE = re.compile(rb"sk-ant-oat[0-9A-Za-z_\-]{20,}")
 ANSI_RE = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][A-Za-z0-9]")
-# 出现其中任一句，就不再往屏幕上转发（令牌紧跟在后面）。
+# Once any of these appears, stop forwarding to the screen (the token follows right after).
 STOP_AT = (b"Long-lived authentication token created", b"Your OAuth token", b"sk-ant-")
-SAVED_NOTE = "（令牌没有显示：内核已把它直接存进内核存储，只有你本人可读。）"
+SAVED_NOTE = "(The token was not shown: the Kernel stored it straight in the Kernel store, where only you can read it.)"
 # Linux is often a machine without a screen (a server, reached over SSH): the sign-in then happens on another device.
 HEADLESS_HINT = (b"No browser here? Open the address below on any device, sign in there, and paste the code it shows "
                  b"back into this terminal.\r\n")
@@ -40,7 +43,7 @@ def has_token(kernel_dir) -> bool:
 
 
 def read_token(kernel_dir) -> bytes:
-    """内核把令牌交给实例时用（读出来直接写进管道，不打印、不记录）。"""
+    """For the Kernel handing the token to an instance (read and written straight into the pipe; never printed or logged)."""
     return token_file(kernel_dir).read_bytes().strip()
 
 
@@ -58,7 +61,8 @@ def save_token(kernel_dir, token: bytes) -> None:
 
 
 def _held_suffix(buf: bytes) -> int:
-    """buf 末尾有多少字节可能是 STOP_AT 里某一句的开头（先扣住不转发，等下一段来了再判断）。"""
+    """How many bytes at the end of buf may start one of the STOP_AT phrases (hold them back unforwarded and decide
+    when the next chunk comes)."""
     best = 0
     for phrase in STOP_AT:
         for n in range(min(len(phrase) - 1, len(buf)), 0, -1):
@@ -69,7 +73,7 @@ def _held_suffix(buf: bytes) -> int:
 
 
 class Filter:
-    """把 setup-token 的输出转发给用户，直到"令牌已生成"那一段；之后的只收下，不转发。"""
+    """Forward setup-token's output to the user up to the "token created" part; keep what follows without forwarding it."""
 
     def __init__(self, out) -> None:
         self.out, self.pending, self.captured, self.stopped = out, b"", b"", False
@@ -96,14 +100,14 @@ class Filter:
             self.out.flush()
 
     def token(self) -> bytes | None:
-        plain = ANSI_RE.sub(b"", self.captured + self.pending)  # 终端开得够宽，令牌不会折行：换行就是它的边界
+        plain = ANSI_RE.sub(b"", self.captured + self.pending)  # the terminal is wide enough that the token never wraps: a newline is its end
         m = TOKEN_RE.search(plain)
         return m.group(0) if m else None
 
 
 def run(kernel_dir, binary, env: dict | None = None, out=None, stdin_fd: int | None = None,
         system: str = sys.platform) -> tuple[int, str]:
-    """在伪终端里运行 `<binary> setup-token`，取出令牌存进内核存储。返回（退出状态，大白话）。
+    """Run `<binary> setup-token` in a pseudo-terminal and store the token in the Kernel store. Returns (exit status, plain text).
     binary: the file, or what launcher.find found (a missing program is "not installed", and nothing runs).
     On Linux it first says how to sign in from another device (HEADLESS_HINT)."""
     if not isinstance(binary, str):
@@ -123,12 +127,12 @@ def run(kernel_dir, binary, env: dict | None = None, out=None, stdin_fd: int | N
         out.write(HEADLESS_HINT)
         out.flush()
     pid, master = pty.fork()
-    if pid == 0:  # 子进程：在伪终端里运行 setup-token
+    if pid == 0:  # child process: run setup-token in the pseudo-terminal
         try:
             os.execve(binary, [binary, "setup-token"], env if env is not None else dict(os.environ))
         finally:
             os._exit(127)
-    # 宽一点的终端：令牌不会被折行。
+    # a wider terminal: the token does not wrap.
     fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 400, 0, 0))
     raw = os.isatty(stdin_fd)
     saved = termios.tcgetattr(stdin_fd) if raw else None
@@ -163,8 +167,8 @@ def run(kernel_dir, binary, env: dict | None = None, out=None, stdin_fd: int | N
     _, status = os.waitpid(pid, 0)
     token = filt.token()
     if not token:
-        return 3, ("\n没有拿到令牌：claude setup-token 没有完成（或它的输出格式变了），内核存储里什么都没写。"
-                   "可以再运行一次 `sia claude-login`。")
+        return 3, ("\nNo token received: claude setup-token did not finish (or its output format changed). Nothing was "
+                   "written to the Kernel store. You can run `sia claude-login` again.")
     save_token(kernel_dir, token)
-    return 0, (f"\n{SAVED_NOTE}\nClaude Code 的专用长期登录已存好。之后 SIA 的 Claude 实例都用它登录，"
-               "不再读钥匙串；你自己在终端里用的 Claude Code 登录不受影响。")
+    return 0, (f"\n{SAVED_NOTE}\nClaude Code's own long-lived login is saved. SIA's Claude instances log in with it from "
+               "now on and no longer read the keychain. Your own Claude Code login in your terminal is not affected.")
