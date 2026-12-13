@@ -252,7 +252,10 @@ class Doctor(Case):
             code, out = self.doctor()
         self.assertEqual(code, 1)
         self.assertIn("/Users/x/.pyenv", out)
-        self.assertIn("outside your home folder", out)
+        self.assertIn(launcher.OUTSIDE_HIDDEN, out)
+        if launcher.SYSTEM == "darwin":  # every root the sandbox hides is named, not only the home folder
+            for root in ("/Users", "/Volumes", "temp folders"):
+                self.assertIn(root, launcher.OUTSIDE_HIDDEN)
 
     def test_doctor_and_the_entry_agree_on_the_oldest_python(self):
         from tests.test_oldest_python import entry_minimum

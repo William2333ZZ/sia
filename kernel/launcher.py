@@ -349,6 +349,10 @@ READ_DENY_ROOTS = (
     "/private/var/folders",
     str(HOME),
 )
+# Where READ_DENY_ROOTS leaves a program, in words, for the fixes that say where to install one instead. On Linux the
+# sandbox reads only what python_roots and the program rules name, so the words there are the home and temp folders.
+OUTSIDE_HIDDEN = ("outside /Users (your home folder and /Users/Shared too), /Volumes and the temp folders"
+                  if SYSTEM == "darwin" else "outside your home folder and the temp folders")
 
 # 读：在上面被拒绝的根里额外放行的路径。每一条都写明为什么必须放、有什么风险，
 # 增删必须同步更新 ADR-0006。（本次尝试目录与实例状态目录按次放行，不在此列。）

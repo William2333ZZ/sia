@@ -65,8 +65,8 @@ def check(k, login: bool = True) -> tuple[int, str]:
 
 def _python() -> Check:
     here = f"Python {'.'.join(map(str, sys.version_info[:3]))} at {sys.executable}"
-    fix = ("Run SIA with Python {}.{} or newer installed outside your home folder and the temp folders, such as "
-           "Homebrew's (`brew install python`): python3 {} ...".format(*MINIMUM_PYTHON, ENTRY))
+    fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's (`brew install python`): "
+           "python3 {} ...".format(*MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, ENTRY))
     if sys.version_info < MINIMUM_PYTHON:
         return Check(False, f"{here}: SIA needs Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer", fix)
     if why := launcher.python_problem():
