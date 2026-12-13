@@ -52,6 +52,9 @@ def section(heading):
     return TEXT.split("## " + heading, 1)[1].split("\n## ", 1)[0]
 
 
+TOTAL_LINE = "47 个条件里满足 26 个（其中自动查出 9 个，清单记录 17 个）"  # #883: 25 -> 26 (B7.3)
+
+
 def conditions():
     """[(编号, 条号, 序号, 该条件所在行)]"""
     out = []
@@ -125,9 +128,10 @@ class BootstrapAcceptance(unittest.TestCase):
     def test_new_groups_claim_satisfied_only_with_repo_evidence(self):
         """新大组里写“满足”的条件：B7.1“怎么查”点名的仓库文件都在；内核一侧的只有带“决定方回填”标记才许写满足（#747）。"""
         satisfied = [c for c in conditions() if c[1] in NEW_GROUPS and self.now(c[0]).startswith("满足")]
-        self.assertEqual([c[0] for c in satisfied], ["B5.2", "B6.1", "B6.2", "B7.1", "B7.2", "B8.1"])
+        self.assertEqual([c[0] for c in satisfied], ["B5.2", "B6.1", "B6.2", "B7.1", "B7.2", "B7.3", "B8.1"])
         for cid in ("B5.2", "B6.1", "B6.2", "B7.2", "B8.1"):
             self.assertIn("决定方回填", self.now(cid), cid)
+        self.assertIn("read from the Kernel records by the decision-maker", self.now("B7.3"))
         line = next(c[3] for c in satisfied if c[0] == "B7.1")
         for rel in ("sia/workflow.py", "sia/tests/test_pstack_default_line.py", "docs/adr/1005-pstack-in-default-line.md"):
             self.assertIn(f"`{rel}`", line)
@@ -175,13 +179,13 @@ class BootstrapAcceptance(unittest.TestCase):
             self.assertNotIn(cid, bc.CHECKS)
             self.assertEqual(got[cid]["status"], bc.UNKNOWN, cid)
             self.assertIn("还没有自动检查", got[cid]["note"], cid)
-            self.assertEqual(got[cid]["recorded_ok"], cid in ("B5.2", "B6.1", "B6.2", "B7.1", "B7.2", "B8.1"), cid)
+            self.assertEqual(got[cid]["recorded_ok"], cid in ("B5.2", "B6.1", "B6.2", "B7.1", "B7.2", "B7.3", "B8.1"), cid)
         self.assertIn("清单记录的“现在”是：满足（清单记录，非自动检查）", got["B7.1"]["note"])
         for g in NEW_GROUPS:
             step = data["steps"][f"B{g}"]
             self.assertEqual(step["共"], len([c for c in conditions() if c[1] == g]))
             self.assertEqual(step["自动查出满足"], 0)
-            self.assertEqual(step["清单记录满足"], {5: 1, 6: 2, 7: 2, 8: 1, 9: 0}[g])
+            self.assertEqual(step["清单记录满足"], {5: 1, 6: 2, 7: 3, 8: 1, 9: 0}[g])
         text, code = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT)
         self.assertEqual(code, 1)
         for cid, g, _, _ in conditions():
@@ -252,8 +256,8 @@ class BootstrapAcceptance(unittest.TestCase):
     # #747：决定方 2026-12-12 的 15 条回填答复。{编号: (状态词, 英文原文——去掉开头的编号，其余逐字)}
     # 其中 B6.1、B6.2、B6.3 三条后来被 seed-launch-57 的答复盖掉（#783），挪到下面的 BACKFILL_K57，这里剩 12 条。
     # B7.3 后来被决定方 2026-12-13 的答复盖掉（#814），挪到下面的 test_backfill_keeper_*，这里剩 11 条。
+    # #883: B5.1 now leads with the 2026-12-14 record excerpts and moved to test_order_883_b51; 10 remain here.
     BACKFILL_1212 = {
-        "B5.1": ("查不了", "partly. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. Since seed-launch-46 a Run stopped by a crash of its owner process, by the service manager stopping the dispatcher (SIGTERM), or by a failed GitHub or network step carries on by itself once the cause is gone, at most 3 times per Run (Kernel ADR-0033, Kernel tests). A stop by a person does NOT count and waits for a person: sia stop, Ctrl-C, a closed terminal, sia service uninstall, a guard stop or rollback. Not yet seen in a real run, so write: built and tested, no real occurrence recorded yet."),
         "B5.2": ("满足", "satisfied for the dispatcher, with one real occurrence. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The dispatcher runs under the operating system's service manager (launchd, installed 2026-12-11). At 00:27:34 on 2026-12-12 the decision-maker killed the dispatcher process (kill -9, pid 8470) while it was idle; the service manager started a new one (pid 10375) within the same second, no person involved. Not yet shown: a kill while a Run is in progress followed by that Run carrying on by itself (covered by Kernel tests only)."),
         "B5.3": ("不满足", "not satisfied, not tested. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The service is a per-user launch agent: it starts at the owner's login, not at boot before login. No reboot has been exercised. Record as: starts by itself after reboot plus login (by design, unverified); starting with nobody logged in is not built."),
         "B5.4": ("查不了", "built and tested, no real rollback in this period. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. The guard put seed-launch-45 and seed-launch-46 on probation and passed both; its record shows no trip. Automatic rollback is covered by Kernel tests (guard), but no real bad install has happened since the guard was installed, so there is no real occurrence to cite."),
@@ -266,6 +270,8 @@ class BootstrapAcceptance(unittest.TestCase):
         "B9.3": ("查不了", "delivered, not yet exercised by a person. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. Same panel: Stop, and Resume or Abandon per Run, through the sia command line. Tested with a fake sia only."),
     }
 
+    B51_ANSWER_1212 = "partly. Checked by the decision-maker outside the repository on 2026-12-12. Kernel in use: seed-launch-46. Since seed-launch-46 a Run stopped by a crash of its owner process, by the service manager stopping the dispatcher (SIGTERM), or by a failed GitHub or network step carries on by itself once the cause is gone, at most 3 times per Run (Kernel ADR-0033, Kernel tests). A stop by a person does NOT count and waits for a person: sia stop, Ctrl-C, a closed terminal, sia service uninstall, a guard stop or rollback. Not yet seen in a real run, so write: built and tested, no real occurrence recorded yet."
+
     def test_backfill_2026_12_12(self):
         """#747：决定方 2026-12-12 回填的 15 条，逐条落到“现在”一栏：状态词、日期、内核版本、英文原文。"""
         para = next(ln for ln in TEXT.splitlines() if ln.startswith("**回填（2026-12-12，内核 seed-launch-46）**"))
@@ -275,7 +281,7 @@ class BootstrapAcceptance(unittest.TestCase):
                      "只改各条件的“现在”", "“怎么查”和编号不动", "明说 satisfied 的写“满足”", "明说 not satisfied 的写“不满足”",
                      "仍写“查不了”", "缺的是真实发生的记录"):
             self.assertIn(part, para)
-        self.assertEqual(len(self.BACKFILL_1212), 11)
+        self.assertEqual(len(self.BACKFILL_1212), 10)
         for cid, (word, original) in self.BACKFILL_1212.items():
             now = self.now(cid)
             self.assertRegex(now, rf"^{word}(?!了)[（：]", cid)
@@ -397,7 +403,7 @@ class BootstrapAcceptance(unittest.TestCase):
         # bootstrap-check 跟着清单走：B4.1 记为满足，总数 24 → 25
         from sia import bootstrap_check as bc
         text, _ = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT)
-        self.assertEqual(text.splitlines()[-1], "47 个条件里满足 25 个（其中自动查出 9 个，清单记录 16 个）")
+        self.assertEqual(text.splitlines()[-1], TOTAL_LINE)
         b41_line = next(ln for ln in text.splitlines() if ln.startswith("B4.1："))
         self.assertIn("清单记录的“现在”是：满足", b41_line)
 
@@ -484,50 +490,86 @@ class BootstrapAcceptance(unittest.TestCase):
     }
     KEEPER_HEAD = "**回填（2026-12-13，决定方核对批准 Order 的 Agent）**"
 
-    @classmethod
-    def b73_problems(cls, now):
-        """B7.3 的“现在”哪里不对；都对就返回空列表。"""
-        out = []
-        if not now.startswith("不满足（"):
-            out.append("不以“不满足（”开头")
-        out += [f"读不到：{p}" for p in cls.B73_PARTS if p not in now]
-        if not now.endswith("决定方答复原文：" + cls.KEEPER_ANSWER_1):
-            out.append("不以“决定方答复原文：”加决定方答复一的原文结尾")
-        if now.count("决定方答复原文：") != 1:
-            out.append("“决定方答复原文：”不是恰好一处")
-        out += [f"还留着：{p}" for p in ("还没有自己决定过一件", "has decided nothing by itself") if p in now]
-        return out
+    # #883: the record excerpts the decision-maker gave on 2026-12-14, word for word (line breaks as spaces)
+    RECORDS_SOURCE = (
+        "they are from the Kernel records (kernel/records/events.jsonl and "
+        "kernel/runs/keeper/k-0033/001-keeper.out), read by the decision-maker on 2026-12-14.")
+    B73_RECORD = (
+        'B7.3 (keeper, round k-0033, Kernel seed-launch-75-0f342572, 2026-12-14T01:36 +08:00). The keeper first '
+        'tool call in 001-keeper.out is: {"type":"tool_use","name":"Read","input":{"file_path":'
+        '"/Users/hhdz/SIA/sia-home/kernel/kernels/seed-launch-75-0f342572/kernel/vendor/pstack/skills/poteto-mode/'
+        'worker.md"}}. The round then recorded: 2026-12-14T01:36:20+08:00 keeper_action round k-0033 index 0 mode '
+        'on outcome executed action escalate. The keeper kickoff in that Kernel (kernel/keeper.py, merged in PR '
+        '877) starts with the line "Read /Users/hhdz/SIA/sia-home/kernel/kernels/seed-launch-76-9d3cf9c4/kernel/'
+        'vendor/pstack/skills/poteto-mode/worker.md before anything else." The picking half was recorded in #754.')
+    B51_RECORD = (
+        "B5.1, two Runs, both resumed by the Kernel with no person action between the pause and the resume: "
+        "Run a-0481 (#709), Kernel seed-launch-47-6e75b916: 2026-12-12T01:28:52+08:00 kernel_pr_failed; "
+        "2026-12-12T01:28:52+08:00 attempt_paused status stopped phase kernel_waiting; 2026-12-12T01:28:57+08:00 "
+        "self_resumed cause github count 1; 2026-12-12T01:28:57+08:00 worker_started action resume; "
+        "2026-12-12T01:28:57+08:00 attempt_resumed; 2026-12-12T01:28:57+08:00 attempt_paused status waiting (the "
+        "candidate frozen, waiting for approval, which is where it should be). "
+        "Run a-0497 (#715), Kernel seed-launch-51-4a0f220f: 2026-12-12T12:31:23+08:00 kernel_pr_failed; "
+        "2026-12-12T12:31:23+08:00 attempt_paused status stopped phase kernel_waiting; 2026-12-12T12:31:28+08:00 "
+        "self_resumed cause github count 1.")
+    ORDER_883_HEAD = "**回填（2026-12-14，Order #883）**"
 
-    def test_backfill_keeper_b73_now(self):
-        """#814 新测试一：B7.3 的“现在”照决定方 2026-12-13 的答复改写，仍是不满足；改回旧文字查得出。"""
+    def test_order_883_b73_met_with_the_record(self):
+        """#883: B7.3 is met; its "now" ends with the record excerpt word for word and says what it does not show."""
         now = self.now("B7.3")
-        self.assertEqual(self.b73_problems(now), [])
-        self.assertTrue(self.KEEPER_ANSWER_1.startswith("Facts checked by the decision-maker"))
-        self.assertTrue(self.KEEPER_ANSWER_1.endswith("is welcome."))
-        before = now.split("决定方答复原文：", 1)[0]
-        for part in ("（act）", "2 张", "9 张", "7 张", "没有人的批准或改写", "只有例外才问主人", "多数仍交给人",
-                     "内容筛查", "改 Kernel 的单按规矩只能由人批", "决定方没有核对", "两半都做成才算满足",
-                     "有没有做成没有核对"):
+        self.assertTrue(now.startswith("满足（2026-12-14, Order #883"))
+        self.assertTrue(now.endswith("Kernel record excerpt: " + self.B73_RECORD))
+        before = now.split("Kernel record excerpt: ", 1)[0]
+        for part in ("read from the Kernel records by the decision-maker", "could not read the records itself",
+                     "Both halves", "k-0033", "seed-launch-75-0f342572", "first tool call", "#754", "rule 13",
+                     "What this shows", "What it does not show", "B7.4", "seed-launch-76-9d3cf9c4"):
             self.assertIn(part, before, part)
-        self.assertNotIn("seed-launch-46", now)
-        # 旧文字过不了这条检查
-        old = self.b73_problems(self.B73_OLD_NOW)
-        for want in ("读不到：2026-12-13 决定方回填", "读不到：#783", "读不到：没有核对",
-                     "不以“决定方答复原文：”加决定方答复一的原文结尾",
-                     "还留着：还没有自己决定过一件", "还留着：has decided nothing by itself"):
-            self.assertIn(want, old)
-        # bootstrap-check：总数不变，B7.3 仍报清单记录的“现在”是不满足
+        for stale in ("没有核对", "不满足", "do not call any pstack skill"):
+            self.assertNotIn(stale, now, stale)
         from sia import bootstrap_check as bc
         text, _ = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT)
-        self.assertEqual(text.splitlines()[-1], "47 个条件里满足 25 个（其中自动查出 9 个，清单记录 16 个）")
+        self.assertEqual(text.splitlines()[-1], TOTAL_LINE)
         b73_line = next(ln for ln in text.splitlines() if ln.startswith("B7.3："))
-        self.assertIn("清单记录的“现在”是：不满足", b73_line)
+        self.assertIn("清单记录的“现在”是：满足", b73_line)
+
+    def test_order_883_b51_half_shown_stays_unmet(self):
+        """#883: B5.1 records the two real resumes word for word, says which half is missing, and is not met."""
+        now = self.now("B5.1")
+        self.assertTrue(now.startswith("查不了：only half of it has a real record (2026-12-14, Order #883)"))
+        self.assertIn("Kernel record excerpt: " + self.B51_RECORD, now)
+        self.assertTrue(now.endswith("决定方答复原文：" + self.B51_ANSWER_1212))
+        before = now.split("Kernel record excerpt: ", 1)[0]
+        for part in ("a-0481", "a-0497", "failed GitHub step", "five seconds later without a person",
+                     "Not shown: a restart of the whole factory", "the dispatcher never stopped", "stays unmet",
+                     "What is missing", "could not read the records itself"):
+            self.assertIn(part, before, part)
+        self.assertNotIn("真实运行里还没发生过", now.split("决定方答复原文：", 1)[0])
+        from sia import bootstrap_check as bc
+        text, _ = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT)
+        self.assertIn("B5.1：查不了——还没有自动检查\n", text)
+
+    def test_order_883_paragraph(self):
+        """#883: a sixth backfill paragraph: the count before and after, the source, and the open question."""
+        paras = [ln for ln in TEXT.splitlines() if ln.startswith("**回填（")]
+        para = paras[5]
+        self.assertTrue(para.startswith(self.ORDER_883_HEAD))
+        self.assertLess(TEXT.index(paras[4]), TEXT.index(para))
+        self.assertLess(TEXT.index(para), TEXT.index("**bootstrap-check 的口径**"))
+        for part in ("25 of 47", "26 of 47", "B7.3", "B5.1", self.RECORDS_SOURCE, "could not read",
+                     "B4.2, B4.6 and B6.3 stay unmet", "Open question to the decision-maker",
+                     "B1.3, B1.4, B1.5, B2.3, B2.6 and B5.2", "fingerprint", "superset",
+                     "`sia status`", "B2.6", "Chinese and the English"):
+            self.assertIn(part, para, part)
+        for cid in ("B4.2", "B4.3", "B4.6", "B6.3"):
+            self.assertTrue(self.now(cid).startswith("查不了"), cid)
+        self.assertTrue(self.now("B4.7").startswith("不满足"))
+        self.assertTrue(self.now("B5.4").startswith("查不了"))
 
     def test_backfill_keeper_paragraph(self):
         """#814 新测试二：回填段由 4 段变 5 段；新段的位置、三段原文逐字、要点；前四段逐字没动。"""
         import hashlib
         paras = [ln for ln in TEXT.splitlines() if ln.startswith("**回填（")]
-        self.assertEqual(len(paras), 5)
+        self.assertEqual(len(paras), 6)
         self.assertEqual([p.split("**", 2)[1] for p in paras[:4]], [h.strip("*") for h in self.OLD_BACKFILL_SHA256])
         for para, (head, digest) in zip(paras, self.OLD_BACKFILL_SHA256.items()):
             self.assertTrue(para.startswith(head), head)
@@ -558,8 +600,10 @@ class BootstrapAcceptance(unittest.TestCase):
         lines = [ln for ln in goal.splitlines() if "（B7.3）" in ln]
         self.assertEqual(len(lines), 1)
         self.assertIn(lines[0], four)
-        for part in ("仍是不满足", "没有核对", "2026-12-13", "2 张", "多数 Order 仍交给人"):
+        for part in ("B7.3 is met", "2026-12-14", "Order #883", "k-0033", "#754", "2026-12-13", "2 Orders",
+                     "most Orders are still handed to a person"):
             self.assertIn(part, lines[0], part)
+        self.assertNotIn("仍是不满足", lines[0])
         two = goal.split("\n### 2. ", 1)[1].split("\n### ", 1)[0].splitlines()
         have = [ln for ln in two if ln.startswith("- 已有（内核，2026-12-13 决定方回填）")]
         self.assertEqual(len(have), 1)
@@ -568,6 +612,24 @@ class BootstrapAcceptance(unittest.TestCase):
         old = "- 没有：分诊还没有开到放手档，真实运行里分诊 Agent 还没有上交过一件。"
         self.assertIn(old, two)  # 这一行原样留着
         self.assertIn("还不是只有例外才问主人，多数 Order 仍交给人。", two[two.index(old) + 1])
+
+    def test_commands_line_matches_what_exists(self):
+        """#883: the line no longer says `sia status` is missing, and it names exactly the registered commands."""
+        from sia import commands
+        line = next(ln for ln in TEXT.splitlines() if ln.startswith("**命令**"))
+        self.assertNotIn("`sia status` 目前不存在", TEXT)
+        self.assertIn("`sia status` exists", line)
+        named = re.findall(r"`([a-z-]+)`", line.split("`sia/commands.py` registers", 1)[1])
+        self.assertEqual(sorted(named), sorted(commands.COMMANDS))
+        guide = (ROOT / "docs" / "operator-guide.md").read_text(encoding="utf-8")
+        self.assertIn("| `status` | Runs, the queue, paused programs, projects and plan usage, in plain words |", guide)
+
+    def test_b2_6_no_longer_says_advise_mode_is_current(self):
+        """#883: the mode is the Order's sentence, word for word, marked as not checked by the builder."""
+        now = self.now("B2.6")
+        self.assertNotIn("两类都开在只给建议档", now)
+        self.assertIn('"triage is on for labels, questions and projects since 2026-12-13"', now)
+        self.assertIn("did not check it", now)
 
     def test_real_run_only_section_at_top(self):
         head, _, _ = TEXT.partition("## B1 ")

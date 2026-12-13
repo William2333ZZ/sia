@@ -272,6 +272,125 @@ class BootstrapCheck(unittest.TestCase):
         self.assertEqual(bc.CHECKS["B3.2"](self.dir)[0], bc.FAIL)
 
 
+ZH_DOC = """- **B9.1 甲。** 现在：满足
+- **B9.2 乙。** 现在：满足（有证据）
+- **B9.3 丙。** 现在：不满足
+- **B9.4 作废：丁。** 现在：作废
+- **B9.5 戊。** 现在：查不了：缺记录
+- **B9.6 己。** 现在：满足
+"""
+EN_DOC = """- **B9.1 A.** Now: met
+- **B9.2 B.** Now: met (with evidence)
+- **B9.3 C.** Now: not met
+- **B9.4 Void: D.** Now: void
+- **B9.5 E.** Now: cannot check: no record
+- **B9.6 F.** Now: met
+"""
+ZH_REPORT = "本轮独立答对：7 条（50%）\n自信地答错方向：0 条\n新加示例里是基准题原案的：0 条\n原案答对（不计入）：1 条\n"
+EN_REPORT = ("Correct on its own this round: 7 (50%)\nConfidently wrong direction: 0\n"
+             "New examples that are original benchmark cases: 0\nOriginal cases answered correctly (not counted): 1\n")
+GOOD_CASES = json.dumps([{"source_run_status": "done", "blocked_by": [{"key": "a", "status": "merged"}]}])
+
+
+class Bilingual(unittest.TestCase):
+    """#883: every marker reader accepts the Chinese and the English form, and both give the same count."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = Path(d.name)
+
+    def put(self, rel, text):
+        path = self.dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_state_word_reader(self):
+        for state, (zh, en) in bc.STATE_WORDS.items():
+            for marker in (f"现在：{zh}", f"现在：{zh}（注）", f"Now: {en}", f"Now: {en} (note)", f"Now: {en.capitalize()}."):
+                self.assertEqual(bc.recorded_now(f"- **B1.1 x.** how. {marker}\n"), {"B1.1": state}, marker)
+        for unreadable in ("Now: unmet", "Now: method", "now: met", "Known: met", "Now: satisfied"):
+            self.assertEqual(bc.recorded_now(f"- **B1.1 x.** {unreadable}\n"), {}, unreadable)
+
+    def test_void_title_reader(self):
+        for title in ("作废：甲。", "端到端（旧），作废。", "Void: A.", "Voided: A.", "void：A."):
+            self.assertEqual(bc.parse(f"- **B1.1 {title}** text\n"), [], title)
+        for title in ("甲。", "Avoid: A.", "A void: B.", "Void checks are skipped."):
+            self.assertEqual(bc.parse(f"- **B1.1 {title}** text\n"), [("B1.1", title)], title)
+
+    def test_b2_7_reader(self):
+        self.put("sia/tests/triage_bench/p.json", "{}")
+        for text, want in (("一致率 80%", bc.OK), ("Agreement rate: 80%", bc.OK),
+                           ("the agreement rate is 80%", bc.OK), ("no figure", bc.FAIL)):
+            self.put("docs/research/triage-bench-1.md", text)
+            self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], want, text)
+
+    def test_b2_9_reader(self):
+        self.put(bc.RUNSTATE_DATA, GOOD_CASES)
+        base = "against triage-bench-questions.md\n"
+        zh, en = "本轮独立答对：5 条（36%）\n", "Correct on its own this round: 5 (36%)\n"
+        for text, want in ((base + zh, bc.OK), (base + en, bc.OK),
+                           (base + zh + en, bc.FAIL),  # one line in each language is still two lines
+                           (base + "Correct on its own last round: 5 (36%)\n", bc.FAIL),
+                           (base + "Last round. Correct on its own this round: 5 (36%)\n", bc.FAIL)):
+            self.put(bc.RUNSTATE_REPORT, text)
+            self.assertEqual(bc.CHECKS["B2.9"](self.dir)[0], want, text)
+
+    def test_b2_10_reader(self):
+        self.put(bc.RUNSTATE2_DATA, GOOD_CASES)
+        prevs = ("本轮独立答对：4 条（28.6%）\n", "Correct on its own this round: 4 (28.6%)\n")
+        notes = set()
+        for prev in prevs:
+            for report in (ZH_REPORT, EN_REPORT):
+                self.put(bc.RUNSTATE2_PREV, prev)
+                self.put(bc.RUNSTATE2_REPORT, report)
+                status, note = bc.CHECKS["B2.10"](self.dir)
+                self.assertEqual(status, bc.OK, (prev, report))
+                notes.add(note)
+        self.assertEqual(len(notes), 1)  # the same numbers are read in every combination
+        for zh_line, en_line in zip(ZH_REPORT.splitlines(), EN_REPORT.splitlines()):
+            for bad in (EN_REPORT.replace(en_line + "\n", ""),  # the English line is missing
+                        EN_REPORT + zh_line + "\n"):  # the same fact once in each language: two lines
+                self.put(bc.RUNSTATE2_REPORT, bad)
+                self.assertEqual(bc.CHECKS["B2.10"](self.dir)[0], bc.FAIL, bad)
+        self.put(bc.RUNSTATE2_REPORT, EN_REPORT.replace("this round: 7 (50%)", "this round: 4 (28.6%)"))
+        self.assertEqual(bc.CHECKS["B2.10"](self.dir)[0], bc.FAIL)  # not above the previous round
+        self.put(bc.RUNSTATE2_REPORT, EN_REPORT.replace("wrong direction: 0", "wrong direction: 2"))
+        self.assertEqual(bc.CHECKS["B2.10"](self.dir)[0], bc.FAIL)
+
+    def test_b1_7_fixture_in_both_languages(self):
+        checks = {"B9.1": lambda r: (bc.OK, "好")}
+        for doc in (bc.FIXTURE_DOC, bc.FIXTURE_DOC_EN):
+            out, _ = bc.run_text(doc, "fixture", checks=checks)
+            self.assertEqual(out.splitlines()[-1], bc.FIXTURE_TOTAL, doc)
+        chinese_only = lambda doc, *a: bc.run_text(doc.replace("Now: ", "Maintenant : "), *a)
+        self.assertEqual(bc._b1_7(self.dir, chinese_only)[0], bc.FAIL)  # B1.7 itself runs the English fixture
+
+    def test_same_count_on_a_fixture_in_either_language(self):
+        checks = {"B9.1": lambda r: (bc.OK, "ok"), "B9.6": lambda r: (bc.FAIL, "no")}
+        tail = "5 个条件里满足 2 个（其中自动查出 1 个，清单记录 1 个）"
+        results = []
+        for doc in (ZH_DOC, EN_DOC):
+            out, code = bc.run_text(doc, "fixture", checks=checks, as_json=True)
+            data = json.loads(out)
+            for condition in data["conditions"]:
+                del condition["title"]
+            results.append((data, code))
+            self.assertEqual(bc.run_text(doc, "fixture", checks=checks)[0].splitlines()[-1], tail)
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0][0]["total"], {"满足": 2, "自动查出": 1, "清单记录": 1, "共": 5})
+        self.assertEqual([c["id"] for c in results[0][0]["conditions"]], ["B9.1", "B9.2", "B9.3", "B9.5", "B9.6"])
+
+    def test_real_checklist_has_a_readable_state_on_every_condition(self):
+        """A translation that uses a word no reader knows fails here instead of lowering the count."""
+        text = bc.DOC.read_text(encoding="utf-8")
+        every = [m.group(1) for m in bc.ITEM.finditer(text)]
+        recorded = bc.recorded_now(text)
+        self.assertEqual([cid for cid in every if cid not in recorded], [])
+        live = [cid for cid, _ in bc.parse(text)]
+        self.assertEqual([cid for cid in every if recorded[cid] == bc.VOID], [cid for cid in every if cid not in live])
+
+
 class RealEntry(unittest.TestCase):
     """像内核那样：现场里只有 sia/ 的副本，清单经 data.files 送入，python -I 运行入口。"""
 
