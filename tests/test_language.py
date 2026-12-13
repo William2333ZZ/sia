@@ -48,6 +48,8 @@ STAYS_CHINESE = {
 }
 
 # Lines with Chinese in them, per file: seeded from the tree ADR-0038 landed on.
+# THE RULE: a cap only goes down. Lower it when a slice translates a file; never raise it to let a line in. A test
+# cannot see the table's history, so the review of every change to this table is what holds the rule.
 CHINESE_LINES = {
     "bin/sia": 1,
     "bin/test": 84,
@@ -284,7 +286,7 @@ class NoNewChinese(unittest.TestCase):
                 over += [f"  {rel}:{n}: {line.strip()[:100]}" for n, line in found]
         self.assertEqual(over, [], f"\nWrite these in English, with the terms in {GLOSSARY} (Glossary). A count "
                                    "above its cap means a line was added; only text named in STAYS_CHINESE keeps "
-                                   "Chinese, and a slice that translates lowers the cap.")
+                                   "Chinese. Lower the cap, never raise it.")
 
     def test_allowances_name_real_files(self):
         real = set(scanned())
