@@ -119,12 +119,12 @@ class KernelReachIsFlagged(OrchCase):
         self.home.sia("serve")
         issue = self.home.gh.get_issue(2)
         self.assertEqual(issue["body"], body)  # 只提醒，不改单
-        self.assertTrue(any("内核提醒：the body asks to change protected paths (kernel/supervisor.py)" in c for c in issue["comments"]))
+        self.assertTrue(any("Kernel note: the body asks to change protected paths (kernel/supervisor.py)" in c for c in issue["comments"]))
         reports = (self.home.kernel / "channel" / "reports.md").read_text()
-        self.assertIn("#2 (Kernel note on 提出后续单)", reports)
+        self.assertIn("#2 (Kernel note on filing a follow-up Order)", reports)
         self.assertIn("读内核", reports)
         flagged = self.home.events("kernel_reach_flagged")
-        self.assertEqual([(e["issue"], e["when"]) for e in flagged], [(2, "提出后续单")])
+        self.assertEqual([(e["issue"], e["when"]) for e in flagged], [(2, "filing a follow-up Order")])
 
     def test_an_ordinary_follow_up_is_not_flagged(self):
         reviewer = {"turns": [PASS, {"result": {"file_issue": {"title": "后续", "body": "验收：sia/one.py 输出更清楚。"}}},

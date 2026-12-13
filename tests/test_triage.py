@@ -251,7 +251,7 @@ class OnStillGoesToAPerson(Case):
         self.approve(1)
         self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual(self.home.attempts()[0]["status"], "waiting")
-        self.assertIn("会动内核的文件（kernel/workflow_host.py）", self.inbox())
+        self.assertIn("changes Kernel files (kernel/workflow_host.py)", self.inbox())
 
     def test_a_missing_reason(self):
         self.assertIn("not in the fixed three-line form", self.held(answers(reason="")))
@@ -260,7 +260,7 @@ class OnStillGoesToAPerson(Case):
         self.assertIn("rules that are not in the decision rules: Z", self.held(answers(rules="规则 Z")))
 
     def test_without_a_policy(self):
-        self.assertIn("没有分诊 Agent 的角色说明或决定规则", self.held(answers(), policy=None))
+        self.assertIn("no role doc or decision rules for the triage agent", self.held(answers(), policy=None))
 
     def test_the_per_run_cap(self):
         self.assertIn("the cap", self.held(answers(), max_per_run=0))

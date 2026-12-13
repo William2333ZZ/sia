@@ -235,7 +235,7 @@ class SmallAndLargeImprovements(Case):
         self.assertEqual([a["item"]["number"] for a in attempts], [n, 3, 4])
         self.assertTrue(all(a["status"] == "succeeded" for a in attempts), r.stdout)
         approvals = [e["what"] for e in self.home.decision_log() if e["kind"] == "approval"]
-        self.assertEqual(approvals, ["规格", "任务单"])
+        self.assertEqual(approvals, ["spec", "Orders"])
         self.assertEqual(self.home.gh.get_issue(4)["blocked_by"], [3])
         # 第一项只拆单、没改代码：没有把关方审查也允许收尾。
         self.assertNotIn("reviewer", [c["role"] for c in self.home.calls() if c.get("item") == "1"])
@@ -356,7 +356,7 @@ class Locking(Case):
         self.serve()
         issue = self.home.gh.get_issue(2)
         self.assertEqual(issue["labels"], ["needs-triage"])
-        self.assertIn("把关方的分诊建议：ready-for-agent", issue["comments"][0])
+        self.assertIn("The reviewer's triage suggestion: ready-for-agent", issue["comments"][0])
         self.assertTrue(self.home.events("label_rejected"))
 
 

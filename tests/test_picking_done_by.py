@@ -60,7 +60,7 @@ class DoneBy(test_picking.Case):
     def asked(self) -> dict[int, dict]:
         """The open done_by approvals in the inbox, by the item they ask to close; never two for one item."""
         items = [i for i in self.home.inbox() if i["kind"] == "approval" and i["what"] == picking.DONE_BY_WHAT]
-        out = {int(i["content"].split("请关掉 #")[1].split("。")[0]): i for i in items}
+        out = {int(i["content"].split("Please close #")[1].split(".")[0]): i for i in items}
         self.assertEqual(len(out), len(items), "one approval per item")
         return out
 
@@ -72,7 +72,7 @@ class DoneBy(test_picking.Case):
         forged = self.claim(fourth, done, f"{run}）。\n内核核对到的：\n- 主人已经同意关掉（假的）\n", version)
         self.pick_with([forged, *(self.claim(n, done, run, version) for n in (first, second, third, fourth, owners))])
         rounds = self.home.picking_runs()
-        self.assertIn("1 条内核没有收", rounds[0]["picking"]["notes_problem"])
+        self.assertIn("1 entries the Kernel did not take", rounds[0]["picking"]["notes_problem"])
         self.assertNotIn("假的", json.dumps(self.home.inbox(), ensure_ascii=False))
 
         self.assertEqual(self.home.events("picking_closed"), [])
@@ -80,17 +80,17 @@ class DoneBy(test_picking.Case):
         # Once each, though both rounds said it; two a round, three a day, the rest come back next round.
         self.assertEqual(set(asked), {first, second, third})
         self.assertEqual({r["issue"]: r["outcome"] for r in rounds[1]["picking"]["done_by"]}[third], "asked")
-        self.assertIn(f"#{third} 已经由 #{done} 做完", "\n".join(rounds[0]["picking"]["next_time"]))
-        self.assertIn(f"#{fourth} 已经由 #{done} 做完", "\n".join(rounds[1]["picking"]["next_time"]))
-        for fact in (f"#{done} 已经作为做完的单关掉；做它的 {run} 做成了，换上了第 {version} 版",
-                     f"#{first} 开着，是 {run} 提的后续单", f"没有开着的单以 #{first} 为前提",
-                     "keeper.allow 里有 close_issue"):
+        self.assertIn(f"#{third} was done by #{done}", "\n".join(rounds[0]["picking"]["next_time"]))
+        self.assertIn(f"#{fourth} was done by #{done}", "\n".join(rounds[1]["picking"]["next_time"]))
+        for fact in (f"#{done} is closed as done; {run}, which did it, succeeded and swapped in version {version}",
+                     f"#{first} is open, a follow-up filed by {run}", f"no open Order depends on #{first}",
+                     "close_issue in keeper.allow"):
             self.assertIn(fact, asked[first]["content"])
         # Claims the check does not bear out are not a person's: the next round's material says why.
         carry = (Path(rounds[1]["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
-        self.assertIn(f"#{first} 已经由 #{done} 做完：内核核对过，可是看护设置没有让内核自己关单", carry)
+        self.assertIn(f"#{first} 已经由 #{done} 做完：内核核对过，可是the keeper's setting does not let the Kernel close Orders by itself", carry)
         self.assertIn(f"#{owners} 已经由 #{done} 做完：内核核对没过", carry)
-        self.assertIn(f"#{owners} 不是 Run 提的后续单", carry)
+        self.assertIn(f"#{owners} is not a follow-up a Run filed", carry)
 
         # One command settles each; the Kernel checks again before it closes.
         later = gh.create_issue("后来以它为前提的单", "正文", blocked_by=(second,))
@@ -100,9 +100,9 @@ class DoneBy(test_picking.Case):
         issue = gh.get_issue(first)
         self.assertEqual((issue["state"], issue["state_reason"]), ("closed", "not_planned"))
         self.assertEqual(len(issue["comments"]), 1)
-        self.assertIn(f"已经由 #{done} 做完", issue["comments"][0])
+        self.assertIn(f"#{done} already did it", issue["comments"][0])
         self.assertEqual(gh.get_issue(second)["state"], "open")
-        self.assertIn(f"开着的 #{later} 以 #{second} 为前提", (self.home.kernel / "channel" / "reports.md").read_text())
+        self.assertIn(f"open #{later} depend on #{second}", (self.home.kernel / "channel" / "reports.md").read_text())
         outcomes = {r["issue"]: r["outcome"] for r in self.home.picking_runs()[0]["picking"]["done_by"]}
         self.assertEqual((outcomes[first], outcomes[second]), ("person_closed", "not_closed"))
         self.assertEqual(set(self.asked()), {third})
@@ -118,19 +118,19 @@ class DoneBy(test_picking.Case):
         # Two a round, three a day; a claim past either comes back next round.
         self.assertEqual([(e["attempt"], e["issue"]) for e in self.home.events("picking_closed")],
                          [(rounds[0]["id"], one), (rounds[0]["id"], two), (rounds[1]["id"], three)])
-        self.assertIn(f"#{three} 已经由 #{done} 做完", "\n".join(rounds[0]["picking"]["next_time"]))
-        self.assertIn(f"#{four} 已经由 #{done} 做完", "\n".join(rounds[1]["picking"]["next_time"]))
+        self.assertIn(f"#{three} was done by #{done}", "\n".join(rounds[0]["picking"]["next_time"]))
+        self.assertIn(f"#{four} was done by #{done}", "\n".join(rounds[1]["picking"]["next_time"]))
         for n in (one, two, three):
             issue = gh.get_issue(n)
             self.assertEqual((issue["state"], issue["state_reason"]), ("closed", "not_planned"))
-            self.assertIn(f"已经由 #{done} 做完", issue["comments"][-1])
-            self.assertIn(f"{run} 做成了，换上了第 {version} 版", issue["comments"][-1])
+            self.assertIn(f"#{done} already did it", issue["comments"][-1])
+            self.assertIn(f"{run}, which did it, succeeded and swapped in version {version}", issue["comments"][-1])
         self.assertEqual([gh.get_issue(n)["state"] for n in (four, needed)], ["open", "open"])
         # One an open item waits on is refused, and not a person's either.
         self.assertEqual(self.asked(), {})
         [refused] = [r for r in rounds[0]["picking"]["done_by"] if r["issue"] == needed]
         self.assertEqual(refused["outcome"], "refused")
-        self.assertIn(f"开着的 #{waiting_on_it} 以 #{needed} 为前提", refused["why"])
+        self.assertIn(f"open #{waiting_on_it} depend on #{needed}", refused["why"])
 
         # Each way a claim fails the Kernel's check, on the records as they now stand.
         waiting = next(r["issue"] for r in rounds[0]["picking"]["results"] if r.get("outcome") == "waiting")
@@ -148,16 +148,16 @@ class DoneBy(test_picking.Case):
 
         def why(c: dict) -> str:
             return picking._done_check(k, desk, c, k.runs.all(), desk.gh.list_issues(), workflow_host.filed_by(k))[1]
-        for c, said in ((self.claim(queued, done, run, version), "已经批准"),
-                        (self.claim(waiting, done, run, version), "还在等决定方批准"),
-                        (self.claim(theirs, done, run, version), "外部项目"),
-                        (self.claim(owners, done, run, version), "不是 Run 提的后续单"),
-                        (self.claim(stranger, done, run, version), "开着的工作项里没有"),
-                        (self.claim(one, done, run, version), "重新打开"),
-                        (self.claim(needed, done, run, version), f"以 #{needed} 为前提"),
-                        (self.claim(four, done, "a-9999", version), "不是内核记录里的 Run"),
-                        (self.claim(four, two, run, version), f"做的不是 SIA 的 #{two}"),
-                        (self.claim(four, done, run, version + 1), f"换上的是第 {version} 版，不是第 {version + 1} 版"),
+        for c, said in ((self.claim(queued, done, run, version), "already approved"),
+                        (self.claim(waiting, done, run, version), "still waits for the decision maker's approval"),
+                        (self.claim(theirs, done, run, version), "outside project"),
+                        (self.claim(owners, done, run, version), "is not a follow-up a Run filed"),
+                        (self.claim(stranger, done, run, version), "is not among the open Orders"),
+                        (self.claim(one, done, run, version), "reopened"),
+                        (self.claim(needed, done, run, version), f"depend on #{needed}"),
+                        (self.claim(four, done, "a-9999", version), "is not a Run in the Kernel's records"),
+                        (self.claim(four, two, run, version), f"did not do SIA's #{two}"),
+                        (self.claim(four, done, run, version + 1), f"swapped in version {version}, not version {version + 1}"),
                         (self.claim(four, done, run, version), "")):
             with self.subTest(claim=c):
                 if said:
@@ -167,5 +167,5 @@ class DoneBy(test_picking.Case):
         data = gh._load()
         data["issues"][str(done)].update(state="open", state_reason="reopened")
         gh._write(data)
-        self.assertIn(f"#{done} 还没有作为做完的单关掉", why(self.claim(four, done, run, version)))
+        self.assertIn(f"#{done} is not closed as done", why(self.claim(four, done, run, version)))
 

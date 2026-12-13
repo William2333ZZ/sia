@@ -194,7 +194,7 @@ class KernelChecksEveryDraft(Case):
         self.assertEqual(set(dropped), {"2.json", "3.json", "4.json"})
         self.assertIn("no_acceptance", dropped["2.json"])
         self.assertIn("读不了", dropped["3.json"])
-        self.assertIn("最多", dropped["4.json"])
+        self.assertIn("over the cap", dropped["4.json"])
         self.assertIn("2.json", self.status())  # 丢了哪张、为什么，`sia status` 里看得到
 
     def test_when_the_check_command_cannot_run_nothing_is_filed_and_the_run_says_so(self):
@@ -205,7 +205,7 @@ class KernelChecksEveryDraft(Case):
         self.assertEqual(self.home.issues(), {})
         a = self.home.picking_runs()[0]
         self.assertEqual(a["status"], "failed")
-        self.assertIn("没跑起来", a["reason"])
+        self.assertIn("did not run", a["reason"])
 
     def test_a_draft_repeating_an_open_item_or_an_earlier_pick_is_dropped(self):
         self.home.gh.create_issue("给 hello 命令加一个 --name 参数", "已经有人提过。")
@@ -234,7 +234,7 @@ class Approval(Case):
         self.assertIn("#1 给 hello 命令加一个 --name 参数", inbox[0]["content"])
         # 选活 Run 不等人：交完就收尾、让出工位；等批准的草稿挂在决定方的待办里。
         self.assertEqual(self.home.picking_runs()[0]["status"], "succeeded")
-        self.assertIn("等决定方批准", self.status())
+        self.assertIn("waiting for the decision maker's approval", self.status())
 
         self.assertEqual(self.home.sia("accept", str(inbox[0]["number"])).returncode, 0)
         self.assertEqual(self.home.sia("reject", str(inbox[1]["number"]), "现在不做").returncode, 0)
@@ -253,8 +253,8 @@ class Approval(Case):
         time.sleep(1.1)
         self.serve()
         carry = (Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
-        self.assertIn("「给 hello 命令加一个 --name 参数」：建成 #1，决定方已批准", carry)
-        self.assertIn("「补一条排序的检查」：建成 #2，决定方没批准（现在不做）", carry)
+        self.assertIn("「给 hello 命令加一个 --name 参数」：made #1, approved by the decision maker", carry)
+        self.assertIn("「补一条排序的检查」：made #2, not approved by the decision maker (现在不做)", carry)
 
     def test_auto_approval_stops_at_the_per_round_cap(self):
         self.home.setup_picking(
@@ -270,7 +270,7 @@ class Approval(Case):
         inbox = self.home.inbox()
         self.assertEqual(len(inbox), 1)
         self.assertIn("#3 整理命令的帮助文字", inbox[0]["content"])
-        self.assertIn("每轮最多自动批准 2 张", inbox[0]["content"])
+        self.assertIn("were auto-approved this round already (at most 2 a round)", inbox[0]["content"])
 
     def test_a_draft_that_deletes_the_repository_is_not_auto_approved(self):
         # 审查实测（ADR-0034）：旧筛查拦得住、第一版新筛查放过了，自动批准打开时被批了。
@@ -304,10 +304,10 @@ class Approval(Case):
         why = {i["content"].split()[0]: i["content"].split("\n")[1] for i in self.home.inbox()}
         self.assertEqual(set(why), {"#1", "#2", "#4", "#5"})
         # 只是提到内核：自动批准不掂量证据，留给批准的人（ADR-0034）；按结构算 Kernel 的、要放宽上限的，必须由人批准。
-        self.assertIn("「kernel/limits.py」", why["#1"])
+        self.assertIn("`kernel/limits.py`", why["#1"])
         self.assertIn("上限或权限", why["#2"])
         self.assertIn("'kernel' Line", why["#4"])
-        self.assertIn("内核按内容判定这张单涉及：内核", why["#5"])
+        self.assertIn("the Kernel judged by content that this Order involves: 内核", why["#5"])
 
 
 class SensitiveByContent(unittest.TestCase):
@@ -653,22 +653,22 @@ class StopsAndWaitsForAPerson(Case):
         self.serve()
         self.assertEqual(len(self.home.picking_runs()), 2)
         status = self.status()
-        self.assertIn("SIA 暂停自己选活", status)
-        self.assertIn("连续 2 轮", status)
+        self.assertIn("SIA 暂停picking its own work", status)
+        self.assertIn("2 picking rounds in a row", status)
         self.assertIn("sia unpause", status)
         paused = [e for e in self.home.events("dispatch_paused") if e["program"] == "picking"]
         self.assertEqual([e["gate"] for e in paused], ["picking-empty"])
         reports = (self.home.kernel / "channel" / "reports.md").read_text()
-        self.assertEqual(reports.count("SIA 暂停自己选活"), 1, "告诉决定方一次")
+        self.assertEqual(reports.count("SIA 暂停picking its own work"), 1, "the decision maker is told once")
 
         self.serve()  # 停着：再运行也不起选活 Run，也不重复说
         self.assertEqual(len(self.home.picking_runs()), 2)
-        self.assertEqual((self.home.kernel / "channel" / "reports.md").read_text().count("SIA 暂停自己选活"), 1)
+        self.assertEqual((self.home.kernel / "channel" / "reports.md").read_text().count("SIA 暂停picking its own work"), 1)
 
         r = self.home.sia("unpause")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("恢复自己选活", r.stdout)
-        self.assertNotIn("SIA 暂停自己选活", self.status())
+        self.assertNotIn("SIA 暂停picking its own work", self.status())
         time.sleep(1.1)  # 恢复的时间记到秒：之后结束的 Run 才重新算
         self.serve()
         self.assertEqual(len(self.home.picking_runs()), 4)
@@ -682,8 +682,8 @@ class StopsAndWaitsForAPerson(Case):
         self.assertLessEqual(len(self.home.picking_runs()), 2)
         self.assertEqual([a["status"] for a in self.home.attempts() if a.get("item")], ["failed", "failed"])
         status = self.status()
-        self.assertIn("SIA 暂停自己选活", status)
-        self.assertIn("连续 2 张没做成", status)
+        self.assertIn("SIA 暂停picking its own work", status)
+        self.assertIn("2 Orders proposed by picking failed in a row", status)
 
     def test_unpause_says_so_when_nothing_is_paused(self):
         self.home.setup_picking(picker())
@@ -694,7 +694,7 @@ class StopsAndWaitsForAPerson(Case):
     def test_a_badly_written_picking_setting_shows_up_as_a_gate_in_status(self):
         self.home.setup_picking(picker(), {"max_drafts": 0})
         status = self.status()
-        self.assertIn("SIA 暂停自己选活", status)
+        self.assertIn("SIA 暂停picking its own work", status)
         self.assertIn("picking.max_drafts", status)
         self.serve()
         self.assertEqual(self.home.picking_runs(), [])
@@ -800,11 +800,11 @@ class AfterTheRehearsal(Case):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"), order("补一条排序的检查")),
                                 {"max_open_items": 2}, decision=CLI)
         self.serve()
-        self.assertEqual(len(self.home.picking_runs()), 1, "两张等批准的已到上限：不起新一轮")
+        self.assertEqual(len(self.home.picking_runs()), 1, "two waiting for approval reach the cap: no new round")
         status = self.status()
-        self.assertIn("选活已提 2 张未结束", status)
-        self.assertIn("先不选", status)
-        self.assertNotIn("SIA 暂停自己选活", status, "这不是闸，不用 unpause")
+        self.assertIn("Picking has 2 Orders not finished", status)
+        self.assertIn("It waits, and goes on by itself once the number drops", status)
+        self.assertNotIn("SIA 暂停picking its own work", status, "this is not a gate: no unpause needed")
         inbox = self.home.inbox()
         self.assertEqual(self.home.sia("reject", str(inbox[0]["number"]), "不做").returncode, 0)
         self.serve()  # 关掉一张，数量降下来：自己接着选
@@ -815,7 +815,7 @@ class AfterTheRehearsal(Case):
                                                                          "next_time": "不是列表"})}), decision=CLI)
         self.serve()
         self.assertEqual(self.home.inbox(), [])
-        self.assertIn("内核没有收", picking._summary(self.home.picking_runs()[0]))
+        self.assertIn("the Kernel did not take", picking._summary(self.home.picking_runs()[0]))
 
 
 # ====================================================================== 目标仓库（picking.goal_repo）
@@ -882,11 +882,11 @@ class GoalRepo(Case):
         issues = g.list_issues()
         [q] = [i for i in issues if "question" in i["labels"]]  # asked again in the second round: still one
         self.assertEqual(q["title"], "先做 board 还是先做分诊？")
-        for must in ("先 board：主人先看得到进度", "先分诊：少来问主人", f"第 {runs[0]['number']} 次 Run", runs[0]["id"]):
+        for must in ("先 board：主人先看得到进度", "先分诊：少来问主人", f"Run {runs[0]['number']} (picking", runs[0]["id"]):
             self.assertIn(must, q["body"])
         self.assertEqual(len(self.home.inbox()), 1, "the decision-maker's inbox still gets it, once")
         [plan] = [i for i in issues if "plan" in i["labels"]]
-        self.assertIn(f"第 {runs[1]['number']} 次 Run", plan["body"])
+        self.assertIn(f"Run {runs[1]['number']} (picking", plan["body"])
         self.assertIn("等主人定先做哪个", plan["body"])
 
         # The owner answers and closes the question in one go, and comments on the plan; someone else chimes in.
@@ -912,7 +912,7 @@ class GoalRepo(Case):
         issues = g.list_issues()
         self.assertEqual(sum("question" in i["labels"] for i in issues), 1)
         [plan] = [i for i in issues if "plan" in i["labels"]]  # edited in place, never a second one
-        self.assertIn(f"第 {self.home.picking_runs()[-1]['number']} 次 Run", plan["body"])
+        self.assertIn(f"Run {self.home.picking_runs()[-1]['number']} (picking", plan["body"])
         # The Kernel never comments there: its account is the owner's, so a comment from it would pass as the owner's.
         self.assertEqual(sorted(c for i in issues for c in i["comments"]), sorted(["先分诊。", "board 等下个月。", "先 board！"]))
 
@@ -935,7 +935,7 @@ class GoalRepo(Case):
         self.assertEqual(g.list_issues(), [], "a public repository gets neither the question nor the plan")
         self.assertEqual(len(self.home.inbox()), 1, "the question still reaches the decision-maker")
         status = self.status()
-        self.assertIn("目标仓库", status)
+        self.assertIn("goal repository", status)
         self.assertIn("公开", status)
 
     def test_a_round_that_cannot_read_the_goal_repo_gets_what_was_last_read_there_marked_as_such(self):
@@ -1163,11 +1163,11 @@ class WaitingOnRunsInProgress(Case):
         self.setup_busy(["a-0001"])
         self.serve(expect=3)  # 第 1 次 Run 停下等决定方；起一轮选活，它说在等 a-0001
         runs = self.home.picking_runs()
-        self.assertEqual(len(runs), 1, "等的 Run 还没结束：不再起新一轮")
+        self.assertEqual(len(runs), 1, "the Run it waits on has not ended: no new round")
         self.assertEqual(runs[0]["picking"]["waiting_on"], ["a-0001"])
         status = self.status()
-        self.assertNotIn("SIA 暂停自己选活", status)
-        self.assertIn("它在等进行中的 Run（a-0001）：这一轮不算空轮", status)
+        self.assertNotIn("SIA 暂停picking its own work", status)
+        self.assertIn("it waits on Runs in progress (a-0001): not an empty round", status)
         self.assertIn("（a-0001）", (Path(runs[0]["workspace"]) / "review" / "planning" / "in-progress.md").read_text())
         self.serve(expect=3)  # 再运行也一样：还在等
         self.assertEqual(len(self.home.picking_runs()), 1)
@@ -1184,7 +1184,7 @@ class WaitingOnRunsInProgress(Case):
         self.home.setup_picking(picker(result={"note": "等别人", "waiting_on": ["a-0099"]}))
         self.serve()
         self.assertEqual(len(self.home.picking_runs()), 2)
-        self.assertIn("SIA 暂停自己选活", self.status())
+        self.assertIn("SIA 暂停picking its own work", self.status())
         self.assertEqual(self.home.picking_runs()[0]["picking"]["waiting_ignored"], ["a-0099"])
 
 
@@ -1286,7 +1286,7 @@ class LiteralHitsAreKept(Case):
         self.assertEqual(r["outcome"], "waiting")
         self.assertIn(("删数据", "删"), [(h["category"], h["word"]) for h in r["screen_hits"]])
         self.assertIn("完整仓库里删掉整个 docs/research/ 时应报不满足", "".join(h["sentence"] for h in r["screen_hits"]))
-        self.assertIn("字面命中：「删」在", self.status())
+        self.assertIn("literal hits: '删' in", self.status())
         self.assertTrue(self.home.events("screen_hit"))
 
 
@@ -1301,7 +1301,7 @@ class ProgramErrorsAreNotEmptyRounds(Case):
         self.assertTrue(all(a["status"] == "failed" for a in runs))
         gates = [e["gate"] for e in self.home.events("dispatch_paused") if e["program"] == "picking"]
         self.assertNotIn("picking-empty", gates)
-        self.assertNotIn("SIA 暂停自己选活", self.status())
+        self.assertNotIn("SIA 暂停picking its own work", self.status())
 
 
 class SameLimitsAsAnyRun(Case):

@@ -1,9 +1,12 @@
-"""没有新配置就和以前一样（ADR-0027 第 1 步）：同一段剧本，派活次序、交付记录、批准记录和改之前录下的一字不差。
+"""With no new config, nothing changes (ADR-0027 step 1): the same script gives the same dispatch order, delivery
+records and approval records as recorded before the change, word for word.
 
-三段剧本。第一段：两张同时做（一张做成、一张没做成）→ 一张到了上限、续做 → 一张中途提问、答完接着做 →
-两张有先后的 → 自己选活、批准、做完。第二段：一次只做一张，被挡住的程序换成另一家。
-第三段：常驻着，中途 `sia resume`、改配置、有一家程序被挡住。
-对照 tests/fixtures/replay_*.json，都是在 master b3aa653（1b 动手之前）上录的；只有要改默认行为的内核变更才许重录：
+Three scripts. One: two Orders at once (one succeeds, one fails), then one hits its limit and resumes, then one asks a
+question mid-way and goes on after the answer, then two in order, then picking, approval, done. Two: one Order at a
+time, a blocked program swapped for another. Three: serving all along, with `sia resume`, a config change and one
+program blocked mid-way.
+Compared with tests/fixtures/replay_*.json, all recorded on master b3aa653 (before 1b). Only a Kernel change meant to
+change default behavior may re-record them (the English slices of ADR-0038 changed only the recorded lock reasons):
 
     SIA_RECORD_REPLAY=1 python3 -m unittest tests.test_replay
 """
@@ -20,14 +23,14 @@ from tests.test_parallel import impl_writes, reviewer_note
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
-# 逐条对照的字段。别的（时间、花费、说明文字、代码目录）每次都不一样，或不是这里要守的。
+# The fields compared one by one. The rest (times, costs, wording, code folders) differ every time, or are not what this guards.
 FIELDS = ("issue", "item", "slot", "programs", "action", "status", "phase", "op", "ok", "program", "gate", "label",
           "parallel", "done", "failed", "version", "by", "open_items")
-TOGETHER = (1, 2)  # 这两次 Run 同时做：谁先占到哪个工位说不准，只比两个工位合起来
+TOGETHER = (1, 2)  # these two Runs work at once: which takes which slot is not fixed, so only both slots together are compared
 
 
 def one_per_line(seen: dict) -> str:
-    """录的时候一条一行，改动看得清。"""
+    """One entry per line when recorded, so changes are easy to see."""
     def entry(v) -> str:
         return json.dumps(v, ensure_ascii=False)
 
@@ -57,10 +60,10 @@ class Replay(test_picking.Case):
         costly = impl_writes({"sia/three.py": "X = 3\n"})
         costly["turns"][0]["cost"] = 0.6
         self.home.setup_picking(
-            test_picking.picker(test_picking.order("给 hello 命令加一个 --name 参数")),
+            test_picking.picker(test_picking.order("Add a --name option to the hello command")),
             {"enabled": False, "max_open_items": 1, "max_empty_rounds": 1},
             implementers={1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=1), 2: FAILS, 3: costly,
-                          4: impl_writes({"sia/four.py": "X = 4\n"}, ask="用哪个名字？"),
+                          4: impl_writes({"sia/four.py": "X = 4\n"}, ask="Which name?"),
                           5: impl_writes({"sia/five.py": "X = 5\n"}), 6: impl_writes({"sia/six.py": "X = 6\n"}),
                           7: impl_writes({"sia/seven.py": "X = 7\n"})},
             decision=test_picking.CLI)
@@ -70,22 +73,22 @@ class Replay(test_picking.Case):
         f.write_text(json.dumps(cfg, ensure_ascii=False))
 
         for i in (1, 2):
-            self.home.file_and_approve(title=f"第 {i} 项", body=f"验收条件：第 {i} 项。")
+            self.home.file_and_approve(title=f"item {i}", body=f"Acceptance: item {i}.")
         self.one_round(0)
 
         self.change("limits", per_attempt_usd=0.5)
-        self.home.file_and_approve(title="第 3 项", body="验收条件：第 3 项。")
+        self.home.file_and_approve(title="item 3", body="Acceptance: item 3.")
         self.one_round(3)
         self.change("limits", per_attempt_usd=5.0)
         self.do("resume", "3")
 
-        self.home.file_and_approve(title="第 4 项", body="验收条件：第 4 项。")
+        self.home.file_and_approve(title="item 4", body="Acceptance: item 4.")
         self.one_round(3)
-        self.do("answer", str(self.home.inbox()[0]["number"]), "随你")
+        self.do("answer", str(self.home.inbox()[0]["number"]), "Your call")
         self.one_round(0)
 
-        later = self.home.gh.create_issue("第 5 项", "验收条件：第 5 项。", blocked_by=(6,))
-        first = self.home.gh.create_issue("第 6 项", "验收条件：第 6 项。")
+        later = self.home.gh.create_issue("item 5", "Acceptance: item 5.", blocked_by=(6,))
+        first = self.home.gh.create_issue("item 6", "Acceptance: item 6.")
         self.do("approve", str(later), str(first))
         self.one_round(0)
 
@@ -98,14 +101,14 @@ class Replay(test_picking.Case):
 
     def test_one_at_a_time_with_a_program_held_back_is_as_before(self):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}), 2: FAILS,
-                         3: impl_writes({"sia/three.py": "X = 3\n"}, ask="用哪个名字？")},
+                         3: impl_writes({"sia/three.py": "X = 3\n"}, ask="Which name?")},
                         parallel=None, decision=test_picking.CLI)
         self.change("agent", slots=[{"implementer": "fake", "reviewer": "fake-codex"}])
         self.hold_back("fake")
         for i in (1, 2, 3):
-            self.home.file_and_approve(title=f"第 {i} 项", body=f"验收条件：第 {i} 项。")
+            self.home.file_and_approve(title=f"item {i}", body=f"Acceptance: item {i}.")
         self.one_round(3)
-        self.do("answer", "1", "随你")
+        self.do("answer", "1", "Your call")
         self.do("resume")
         self.compare("replay_one_at_a_time.json")
 
@@ -117,7 +120,7 @@ class Replay(test_picking.Case):
         self.change("agent", slots=[{"implementer": "fake-codex", "reviewer": "fake-codex"},
                                     {"implementer": "fake", "reviewer": "fake"}])
         self.hold_back("fake-codex")
-        self.home.file_and_approve(title="第 1 项", body="验收条件：第 1 项。")
+        self.home.file_and_approve(title="item 1", body="Acceptance: item 1.")
         p = self.home.background("serve")
         self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
 
@@ -131,7 +134,7 @@ class Replay(test_picking.Case):
         f = self.home.kernel / "config.json"
         f.write_text(json.dumps({**json.loads(f.read_text()), "parallel_attempts": 3}, ensure_ascii=False))
         until("config_reloaded", 2)
-        self.home.file_and_approve(title="第 2 项", body="验收条件：第 2 项。")
+        self.home.file_and_approve(title="item 2", body="Acceptance: item 2.")
         until("idle_waiting", 3)
         self.do("stop")
         out, err = p.communicate(timeout=60)
@@ -139,7 +142,7 @@ class Replay(test_picking.Case):
         self.compare("replay_while_serving.json")
 
     def hold_back(self, program: str) -> None:
-        """这一家刚报过额度用完。"""
+        """This program has just reported its plan usage used up."""
         f = self.home.kernel / "state" / "programs.json"
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({program: {"until": time.time() + 3600, "attempt": "a-0000"}}))
@@ -152,7 +155,7 @@ class Replay(test_picking.Case):
         self.assertEqual(seen, json.loads(golden.read_text()))
 
     def seen(self, together: tuple) -> dict:
-        """要对照的东西。同时做的 Run 之间谁的记录先写说不准，所以派活的记录和每次 Run 的记录分开列。"""
+        """What is compared. Which of two Runs working at once writes its records first is not fixed, so dispatch records and each Run's records are listed apart."""
         by_run: dict[str, list] = {}
         dispatch = []
         for e in self.home.events():
