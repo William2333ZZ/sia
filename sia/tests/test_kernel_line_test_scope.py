@@ -249,5 +249,63 @@ class KernelLineNoFixedGroups(unittest.TestCase):
         self.assertIn("写在它给你的说明里", p)
 
 
+class KernelLineBugfixStep5(unittest.TestCase):
+    """#798：kernel-line 的修毛病单，第 5 步不再叫动手方另跑相关测试；别的单逐字不变。"""
+
+    OLD_STEP5 = "5. 再跑同一条命令，确认通过，把输出原样留下；然后跑相关测试。"
+    NEW_STEP5 = "5. 再跑同一条命令，确认通过，把输出原样留下；别的测试照上面 kernel-line 的规矩跑，不另跑相关测试。"
+    BUGFIX_HEAD = "这张单是修毛病的单"
+
+    def test_kernel_line_bugfix_item_gets_one_story_about_tests(self):
+        for labels in (["kernel-line", "bug"], [{"name": "bug"}, {"name": "kernel-line"}]):
+            p = implementer_prompt(item(labels))
+            self.assertNotIn("然后跑相关测试", p)
+            self.assertIn("不另跑相关测试", p)
+            self.assertIn("不用再跑别的", p)
+            self.assertIn("再跑同一条命令，确认通过，把输出原样留下", p)
+            self.assertEqual(p.count("\n5. 再跑同一条命令"), 1)
+            self.assertIn("\n" + self.NEW_STEP5 + "\n", p)
+
+    def test_kernel_line_bugfix_marked_in_body_gets_the_same(self):
+        it = {"number": 798, "title": "t", "body": "b\n类型：修毛病\n", "labels": ["kernel-line"]}
+        p = implementer_prompt(it)
+        self.assertNotIn("然后跑相关测试", p)
+        self.assertIn("\n" + self.NEW_STEP5 + "\n", p)
+
+    def test_kernel_line_bugfix_only_step5_differs(self):
+        brief = workflow._role_brief(workflow.IMPLEMENTER, item(["kernel-line", "bug"]))
+        self.assertEqual(brief, workflow.ROLE_BRIEF[workflow.IMPLEMENTER]
+                         + "\n" + workflow.KERNEL_LINE_TEST_RULE[workflow.IMPLEMENTER]
+                         + "\n" + workflow.BUGFIX_IMPLEMENTER_RULE.replace(self.OLD_STEP5, self.NEW_STEP5))
+
+    def test_plain_bugfix_item_is_unchanged(self):
+        self.assertEqual(workflow.BUGFIX_IMPLEMENTER_RULE.count("\n" + self.OLD_STEP5 + "\n"), 1)
+        for labels in (["bug"], [{"name": "bug"}]):
+            p = implementer_prompt(item(labels))
+            self.assertIn("\n" + self.OLD_STEP5 + "\n", p)
+            self.assertIn(workflow.BUGFIX_IMPLEMENTER_RULE, p)
+            self.assertNotIn("不另跑相关测试", p)
+            self.assertEqual(workflow._role_brief(workflow.IMPLEMENTER, item(labels)),
+                             workflow.ROLE_BRIEF[workflow.IMPLEMENTER] + "\n" + workflow.BUGFIX_IMPLEMENTER_RULE)
+
+    def test_kernel_line_item_that_is_not_a_bugfix_is_unchanged(self):
+        it = item(["kernel-line"])
+        p = implementer_prompt(it)
+        self.assertNotIn(self.BUGFIX_HEAD, p)
+        self.assertNotIn("跑相关测试", p)
+        self.assertEqual(workflow._role_brief(workflow.IMPLEMENTER, it),
+                         workflow.ROLE_BRIEF[workflow.IMPLEMENTER]
+                         + "\n" + workflow.KERNEL_LINE_TEST_RULE[workflow.IMPLEMENTER])
+
+    def test_project_run_keeps_the_old_step5(self):
+        # 同时标了外部项目和 kernel-line 的单不附 kernel-line 的测试规矩，第 5 步也不变
+        it = item(["kernel-line", "project:x", "bug"])
+        msg = {"mode": "work", "request": "做一个登录页", "item": it, "project": PROJECT, "history": []}
+        p = workflow.decide(msg)["next"]["prompt"]
+        self.assertNotIn(MARK, p)
+        self.assertIn(workflow.BUGFIX_IMPLEMENTER_RULE, p)
+        self.assertNotIn("不另跑相关测试", p)
+
+
 if __name__ == "__main__":
     unittest.main()
