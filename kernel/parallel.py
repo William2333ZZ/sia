@@ -172,6 +172,7 @@ class Pool:
     login_told: bool = False
     told_waiting: str = ""  # 换 Kernel 在等配置改好：说过是哪一份了
     asked_new: tuple = ()  # switch_first: (the Kernel asked, the config's stamp then, whether it reads that config)
+    unsure: tuple = ()  # switch_first: (the Kernel, the stamp, asks in a row that gave no answer, not asked before)
     held: int = 0  # 按席位派时：上一圈有几次 Run 占着席位
 
     @classmethod
@@ -289,15 +290,29 @@ class Pool:
         """The Kernel was switched and the config is one this code has not read, or could not read: the new Kernel's
         code checks it. When it reads there, switch before rereading, so a key only the new Kernel knows does not
         leave the dispatcher on the old Kernel and the old config (#792). True: switching, do not reread with this code.
-        Asked once for each Kernel and each change of the config. A config the new Kernel cannot read either: False,
-        and everything goes on as before."""
+        Answered once for each Kernel and each change of the config. A config the new Kernel cannot read either:
+        False, and everything goes on as before. An ask that gave no answer (timed out, no process) is not kept as
+        "cannot read" (#800): the next rounds ask again without rereading here, and after NEW_KERNEL_TRIES in a row
+        this code rereads as before while the ask is repeated every NEW_KERNEL_AGAIN seconds."""
         k, conf = self.k, self.conf
         target = kernels.should_reexec(k)
         stamp = _stamp(k.config.real)
         if target is None or (stamp == conf.stamp and not conf.bad):
             return False
-        if self.asked_new[:2] != (target.name, stamp):
-            self.asked_new = (target.name, stamp, _new_kernel_reads(k, target))
+        key = (target.name, stamp)
+        if self.asked_new[:2] != key:
+            tries, again = self.unsure[2:] if self.unsure[:2] == key else (0, 0.0)
+            if time.monotonic() < again:
+                return False
+            reads = _new_kernel_reads(k, target)
+            if reads is None:
+                tries += 1
+                wait = 0 if tries < NEW_KERNEL_TRIES else NEW_KERNEL_AGAIN
+                self.unsure = (*key, tries, time.monotonic() + wait)
+                if tries == 1:
+                    k.record.event("kernel_switch_unsure", None, kernel=target.name)
+                return tries < NEW_KERNEL_TRIES
+            self.asked_new = (*key, reads)
         if not self.asked_new[2]:
             return False
         if all(_taken_over(k, i, p) for i, p in self.workers.items()):
@@ -686,17 +701,22 @@ NEW_KERNEL_READS = (
     "import sys; sys.path.insert(0, sys.argv[1]); from kernel.supervisor import Kernel; "
     "k = Kernel(sys.argv[2]); k.config.startable(k)")
 NEW_KERNEL_SECONDS = 60
+NEW_KERNEL_TRIES = 3  # asks in a row without an answer before this code rereads the config itself
+NEW_KERNEL_AGAIN = 300  # seconds between asks after that
 
 
-def _new_kernel_reads(k, target) -> bool:
+def _new_kernel_reads(k, target) -> bool | None:
     """Whether the Kernel stored at `target` would start on the Kernel config as it is now. Its own code checks it,
-    in a process of its own (as a worker starts from its Kernel's code). This process loads none of it."""
+    in a process of its own (as a worker starts from its Kernel's code). This process loads none of it.
+    None: no answer (timed out, the process did not start, or a signal ended it). False only when it exited non-zero."""
     try:
         argv = [sys.executable, "-I", "-c", NEW_KERNEL_READS, str(target), str(k.home)]
         quiet = subprocess.DEVNULL
         done = subprocess.run(argv, stdin=quiet, stdout=quiet, stderr=quiet, timeout=NEW_KERNEL_SECONDS)
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None
+    if done.returncode < 0:
+        return None
     return done.returncode == 0
 
 
