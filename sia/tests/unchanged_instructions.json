@@ -90,7 +90,7 @@
  "default/project/kernel-line-bug/wrapup-gave-up": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：动手方放弃了。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。\n注意：这一项没有交付。审查副本里的 HEAD 是没被采用的候选，不是项目现状。\n提新 issue 之前，先在起点提交上复现现象；不要以审查副本的 HEAD 为准。",
+   "prompt": "判定已经做出：动手方放弃了。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。\n注意：这一项没有交付。审查副本里的 HEAD 是没被采用的候选，不是项目现状。\n提新 issue 之前，先在起点提交上复现现象；不要以审查副本的 HEAD 为准。",
    "role": "reviewer",
    "step": "wrapup:fail"
   }
@@ -98,7 +98,7 @@
  "default/project/kernel-line-bug/wrapup-limit": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：不通过，已到退回上限（2 次）。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。\n注意：这一项没有交付。审查副本里的 HEAD 是没被采用的候选，不是项目现状。\n提新 issue 之前，先在起点提交上复现现象；不要以审查副本的 HEAD 为准。",
+   "prompt": "判定已经做出：不通过，已到退回上限（2 次）。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。\n注意：这一项没有交付。审查副本里的 HEAD 是没被采用的候选，不是项目现状。\n提新 issue 之前，先在起点提交上复现现象；不要以审查副本的 HEAD 为准。",
    "role": "reviewer",
    "step": "wrapup:fail"
   }
@@ -106,7 +106,7 @@
  "default/project/kernel-line-bug/wrapup-ok": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：通过，动手方已收尾。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。",
+   "prompt": "判定已经做出：通过，动手方已收尾。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。",
    "role": "reviewer",
    "step": "wrapup:ok"
   }
@@ -202,7 +202,7 @@
  "default/project/kernel-line/wrapup-gave-up": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：动手方放弃了。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。\n注意：这一项没有交付。审查副本里的 HEAD 是没被采用的候选，不是项目现状。\n提新 issue 之前，先在起点提交上复现现象；不要以审查副本的 HEAD 为准。",
+   "prompt": "判定已经做出：动手方放弃了。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。\n注意：这一项没有交付。审查副本里的 HEAD 是没被采用的候选，不是项目现状。\n提新 issue 之前，先在起点提交上复现现象；不要以审查副本的 HEAD 为准。",
    "role": "reviewer",
    "step": "wrapup:fail"
   }
@@ -210,7 +210,7 @@
  "default/project/kernel-line/wrapup-limit": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：不通过，已到退回上限（2 次）。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。\n注意：这一项没有交付。审查副本里的 HEAD 是没被采用的候选，不是项目现状。\n提新 issue 之前，先在起点提交上复现现象；不要以审查副本的 HEAD 为准。",
+   "prompt": "判定已经做出：不通过，已到退回上限（2 次）。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。\n注意：这一项没有交付。审查副本里的 HEAD 是没被采用的候选，不是项目现状。\n提新 issue 之前，先在起点提交上复现现象；不要以审查副本的 HEAD 为准。",
    "role": "reviewer",
    "step": "wrapup:fail"
   }
@@ -218,7 +218,7 @@
  "default/project/kernel-line/wrapup-ok": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：通过，动手方已收尾。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。",
+   "prompt": "判定已经做出：通过，动手方已收尾。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。",
    "role": "reviewer",
    "step": "wrapup:ok"
   }
@@ -314,7 +314,7 @@
  "default/sia/kernel-line-bug/wrapup-gave-up": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：动手方放弃了。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n注意：这一项没有换上。运行版本仍是“基线”提交；审查副本里的 HEAD 是没被采用的候选，不是现状。\n提新 issue 之前，先用基线复现现象：用 git log --oneline 找到说明为\"基线\"的提交号，\n再用 git show <提交号>:路径 看基线里的文件；不要以审查副本的 HEAD 为准。",
+   "prompt": "判定已经做出：动手方放弃了。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n注意：这一项没有换上。运行版本仍是“基线”提交；审查副本里的 HEAD 是没被采用的候选，不是现状。\n提新 issue 之前，先用基线复现现象：用 git log --oneline 找到说明为\"基线\"的提交号，\n再用 git show <提交号>:路径 看基线里的文件；不要以审查副本的 HEAD 为准。",
    "role": "reviewer",
    "step": "wrapup:fail"
   }
@@ -322,7 +322,7 @@
  "default/sia/kernel-line-bug/wrapup-limit": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：不通过，已到退回上限（2 次）。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n注意：这一项没有换上。运行版本仍是“基线”提交；审查副本里的 HEAD 是没被采用的候选，不是现状。\n提新 issue 之前，先用基线复现现象：用 git log --oneline 找到说明为\"基线\"的提交号，\n再用 git show <提交号>:路径 看基线里的文件；不要以审查副本的 HEAD 为准。",
+   "prompt": "判定已经做出：不通过，已到退回上限（2 次）。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n注意：这一项没有换上。运行版本仍是“基线”提交；审查副本里的 HEAD 是没被采用的候选，不是现状。\n提新 issue 之前，先用基线复现现象：用 git log --oneline 找到说明为\"基线\"的提交号，\n再用 git show <提交号>:路径 看基线里的文件；不要以审查副本的 HEAD 为准。",
    "role": "reviewer",
    "step": "wrapup:fail"
   }
@@ -330,7 +330,7 @@
  "default/sia/kernel-line-bug/wrapup-ok": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：通过，动手方已收尾。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。",
+   "prompt": "判定已经做出：通过，动手方已收尾。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.",
    "role": "reviewer",
    "step": "wrapup:ok"
   }
@@ -426,7 +426,7 @@
  "default/sia/kernel-line/wrapup-gave-up": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：动手方放弃了。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n注意：这一项没有换上。运行版本仍是“基线”提交；审查副本里的 HEAD 是没被采用的候选，不是现状。\n提新 issue 之前，先用基线复现现象：用 git log --oneline 找到说明为\"基线\"的提交号，\n再用 git show <提交号>:路径 看基线里的文件；不要以审查副本的 HEAD 为准。",
+   "prompt": "判定已经做出：动手方放弃了。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n注意：这一项没有换上。运行版本仍是“基线”提交；审查副本里的 HEAD 是没被采用的候选，不是现状。\n提新 issue 之前，先用基线复现现象：用 git log --oneline 找到说明为\"基线\"的提交号，\n再用 git show <提交号>:路径 看基线里的文件；不要以审查副本的 HEAD 为准。",
    "role": "reviewer",
    "step": "wrapup:fail"
   }
@@ -434,7 +434,7 @@
  "default/sia/kernel-line/wrapup-limit": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：不通过，已到退回上限（2 次）。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n注意：这一项没有换上。运行版本仍是“基线”提交；审查副本里的 HEAD 是没被采用的候选，不是现状。\n提新 issue 之前，先用基线复现现象：用 git log --oneline 找到说明为\"基线\"的提交号，\n再用 git show <提交号>:路径 看基线里的文件；不要以审查副本的 HEAD 为准。",
+   "prompt": "判定已经做出：不通过，已到退回上限（2 次）。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n注意：这一项没有换上。运行版本仍是“基线”提交；审查副本里的 HEAD 是没被采用的候选，不是现状。\n提新 issue 之前，先用基线复现现象：用 git log --oneline 找到说明为\"基线\"的提交号，\n再用 git show <提交号>:路径 看基线里的文件；不要以审查副本的 HEAD 为准。",
    "role": "reviewer",
    "step": "wrapup:fail"
   }
@@ -442,7 +442,7 @@
  "default/sia/kernel-line/wrapup-ok": {
   "next": {
    "continue": true,
-   "prompt": "判定已经做出：通过，动手方已收尾。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。",
+   "prompt": "判定已经做出：通过，动手方已收尾。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.",
    "role": "reviewer",
    "step": "wrapup:ok"
   }
@@ -577,7 +577,7 @@
   "line": "demo-line",
   "next": {
    "continue": false,
-   "prompt": "判定已经做出：编排方案“demo-line”的节点都已做完。。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。分诊只给建议；标成 ready-for-agent 要决定方批准。\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。",
+   "prompt": "判定已经做出：编排方案“demo-line”的节点都已做完。。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。\n每轮在 .sia/result.json 写一个请求：{\"skill\": \"retro\" 或 \"triage\", \"args\": \"...\"}、\n{\"file_issue\": {\"title\": \"...\", \"body\": \"...\"}}、{\"suggest_label\": {\"issue\": 编号, \"label\": \"...\", \"note\": \"...\"}}；\n没有要做的了就写 {\"done\": true}。You may suggest ready-for-agent for a follow-up you file; triage decides, and escalates to a person only for the fixed categories.\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。",
    "role": "reviewer",
    "station": "wrapup-ok",
    "step": "wrapup-ok"

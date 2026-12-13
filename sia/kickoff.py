@@ -97,8 +97,11 @@ PASS = 'The reviewer passed the change. Write {"done": "<one paragraph>"}.'
 IDLE = "You wrote no next step in .sia/result.json. Write one: handoff, done, give_up, amend, or a question."
 # #730: a builder that fixed a bug-fix Order handed off again without the repro, and SIA holds a pass that has none.
 FIX_REPRO = 'This is a bug fix: put "repro" (check, before, after) in the handoff again.'
+# #884: triage decides on labels; the same sentence closes the long form (workflow.WRAPUP).
+READY_FOR_AGENT = ("You may suggest ready-for-agent for a follow-up you file; "
+                   "triage decides, and escalates to a person only for the fixed categories.")
 WRAPUP = """\
-The verdict is in: {verdict}. Wrap up: file follow-ups that earn their place ({{"file_issue": {{"title","body"}}}}), suggest labels ({{"suggest_label": {{"issue","label","note"}}}}; ready-for-agent needs approval), or {{"skill": "retro"|"triage"}}. Nothing left: {{"done": true}}."""
+The verdict is in: {verdict}. Wrap up: file follow-ups that earn their place ({{"file_issue": {{"title","body"}}}}), suggest labels ({{"suggest_label": {{"issue","label","note"}}}}), or {{"skill": "retro"|"triage"}}. Nothing left: {{"done": true}}. """ + READY_FOR_AGENT
 # Lessons 2 (#44, #46): after a fail the review copy holds a candidate nobody adopted, and reviewers took it for the present state.
 NOT_ADOPTED = 'This change was not adopted: the running version is still "基线". Reproduce on 基线 before you file anything.'
 

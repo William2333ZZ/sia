@@ -581,7 +581,7 @@ WRAPUP = """\
 判定已经做出：{verdict}。这一项到此收尾。是否复盘、要不要把改进提成新 issue、怎么分诊，由你判断。
 每轮在 .sia/result.json 写一个请求：{{"skill": "retro" 或 "triage", "args": "..."}}、
 {{"file_issue": {{"title": "...", "body": "..."}}}}、{{"suggest_label": {{"issue": 编号, "label": "...", "note": "..."}}}}；
-没有要做的了就写 {{"done": true}}。分诊只给建议；标成 ready-for-agent 要决定方批准。"""
+没有要做的了就写 {{"done": true}}。""" + kickoff.READY_FOR_AGENT
 
 # 只在不通过收尾时追加：审查副本里只有没被采用的候选，把关方容易把它当成现状。说法取自对象说明。
 NOT_ADOPTED = target.SIA["not_adopted"]
