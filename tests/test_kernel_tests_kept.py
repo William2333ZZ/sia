@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,7 @@ from tests.test_parallel import REPO
 
 OLD_TEST = "tests/test_review_copy_ignored.py"
 MODULE = "tests.test_review_copy_ignored"
-GONE, SKIPPED, EMPTIED = kernel_line.GONE, kernel_line.SKIPPED, kernel_line.EMPTIED
+GONE, SKIPPED, EMPTIED = "no longer collected", "now skipped", "body emptied"
 
 
 def collected(root: Path, *names: str) -> list[str]:
@@ -99,13 +100,16 @@ class EachWayATestStopsChecking(Real):
         cls.e = Edits()
 
     def lost(self, files: dict) -> list[tuple[str, str]]:
+        """The tests the approver's summary names as removed, read from its first line after the title."""
         cand = self.candidate()
         for rel, text in files.items():
             if text is None:
                 (cand / rel).unlink()
             else:
                 (cand / rel).write_text(text, encoding="utf-8")
-        return kernel_line.lost_tests(self.base, cand)
+        summary = kernel_summary.write(self.base, cand, run="a-0001", evidence={"gate": True, "guard": True}, scope_all=True)
+        first = summary.split("\n")[2]
+        return re.findall(r"`([^`]+)` \(([^)]+)\)", first) if re.match(r"\*\*\d+ tests? removed:\*\* ", first) else []
 
     def test_a_deleted_test_is_named(self):
         self.assertEqual(self.lost({OLD_TEST: self.e.dropped(self.e.a)}), [(self.e.id(self.e.a), GONE)])
