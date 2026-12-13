@@ -171,7 +171,7 @@ def settle_item(k, a: dict, text: str) -> str:
     shown = desk.show(n)
     if runs.is_succeeded(a):
         try:
-            desk.gh.close(n, f"SIA 完成了这一项（{a['id']}）：{a['reason']}")
+            desks.close(desk, n, f"SIA 完成了这一项（{a['id']}）：{a['reason']}", a["id"])
         except ConfigError as e:
             # 重试过了还关不掉：撤下批准，免得下一轮又把做完的这项拿来重做；记进待补做清单，SIA 自己补关。
             desk.items.set_approved(n, False)

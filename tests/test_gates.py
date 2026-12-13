@@ -261,6 +261,46 @@ class GitHubWritesCatchUp(Case):
         self.assertTrue(self.home.events("github_todo_done"))
         self.assertNotIn("收尾没补成", self.home.sia("status").stdout)
 
+    def test_a_closing_comment_that_fails_after_the_close_is_left_later_and_the_issue_is_not_closed_again(self):
+        """The Kernel closes first and comments after (a failed close must leave no "closed" comment); so a close can
+        go through while its comment does not. That comment is kept and left later, once."""
+        from kernel import desks, github_channel
+        from kernel.supervisor import Kernel
+        self.home.setup({})
+        gh = self.home.gh
+        first, second = gh.create_issue("一", "x"), gh.create_issue("二", "x")
+        desk = desks.sia(Kernel(self.home.path))
+        with mock.patch.object(github_channel, "READ_RETRY_DELAYS", (0,)):
+            gh.fail_next("comment", -1)
+            desks.close(desk, first, "SIA 完成了这一项", "a-0001")              # settling a Run
+            desks.todo_add(desk, {"op": "close", "issue": second, "attempt": "a-0002"}, RuntimeError("x"))
+            self.assertEqual(desks.catch_up(desk), 2)                          # catching up a close from before
+            self.assertEqual([gh.get_issue(n)["state"] for n in (first, second)], ["closed", "closed"])
+            self.assertEqual([t["op"] for t in desks.todo_list(desk)], ["comment", "comment"])
+            gh.fail_next("comment", 0)
+            self.assertEqual(desks.catch_up(desk), 0)
+            self.assertEqual(desks.catch_up(desk), 0)
+        self.assertEqual(gh.get_issue(first)["comments"], ["SIA 完成了这一项"])
+        self.assertEqual(gh.get_issue(second)["comments"], ["SIA 完成了这一项（a-0002），补关。"])
+
+
+    def test_a_closing_comment_is_dropped_when_the_issue_was_reopened_meanwhile(self):
+        from kernel import desks, github_channel
+        from kernel.supervisor import Kernel
+        self.home.setup({})
+        gh = self.home.gh
+        n = gh.create_issue("一", "x")
+        desk = desks.sia(Kernel(self.home.path))
+        with mock.patch.object(github_channel, "READ_RETRY_DELAYS", (0,)):
+            gh.fail_next("comment", -1)
+            desks.close(desk, n, "SIA 完成了这一项", "a-0001")
+            gh.fail_next("comment", 0)
+            data = gh._load()                                                  # a person opens it again
+            data["issues"][str(n)].update(state="open", state_reason="reopened")
+            gh._write(data)
+            self.assertEqual(desks.catch_up(desk), 0)
+        self.assertEqual((gh.get_issue(n)["state"], gh.get_issue(n)["comments"]), ("open", []))
+
 
 if __name__ == "__main__":
     unittest.main()

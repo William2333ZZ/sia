@@ -121,6 +121,11 @@ class Settings:
     orders_per_round: int = 2
     orders_per_day: int = 10
 
+    def acts_on(self, action: str) -> bool:
+        """Whether this setting lets action (one of ALLOWABLE) happen with no person: the keeper is on and action is
+        in keeper.allow. The one switch for it: a picking Run's done_by closes through it too (kernel/picking.py)."""
+        return self.mode == "on" and action in self.allow
+
     @property
     def order_tier(self) -> str:
         """批准 Order 实际在哪一档：看护没开就是 off；shadow 档什么都不做，写了 act 也只记下判定。"""
@@ -375,12 +380,13 @@ def _is_order(item: dict) -> bool:
 
 
 def _adapter_name(cfg) -> str | None:
-    """看护 Agent 用哪个程序：内核配置的智能体里属于 Claude 那一家的第一个（测试里是假 Claude）。"""
+    """The program the keeper runs on: the first in the Kernel config whose command line limits an instance to a list of
+    tools (supply.Program.limits_tools); in tests, the fake Claude."""
     try:
         team = agents.from_config(cfg.agent)
     except ConfigError:
         return None
-    return next((n for n in team.adapters if supply.program(n).family == "claude-code"), None)
+    return next((n for n in team.adapters if supply.program(n).limits_tools), None)
 
 
 # ====================================================================== 派活循环里的那一头
@@ -654,7 +660,8 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     team = agents.from_config(cfg.agent)
     name = _adapter_name(cfg)
     if name is None:
-        return "failed", "内核配置的智能体里没有 Claude 这一家，看护 Agent 起不来", {}
+        families = "、".join(sorted({p.family_plain for p in supply.PROGRAMS.values() if p.limits_tools}))
+        return "failed", f"内核配置的智能体里没有 {families} 这一家，看护 Agent 起不来", {}
     adapter = team.adapters[name]
     busy = [x for x in given.get("busy") or [] if isinstance(x, str)]
     facts = _facts(k, busy)
@@ -788,7 +795,7 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
     st = _load(k)
     attempts = facts["attempts"]
     by_number = {a["number"]: a for a in attempts}
-    installed = {e.get("attempt"): e.get("version") for e in _events(k, ("version_installed",))}
+    installed = installed_versions(k)
     (dest / "policy.md").write_text(POLICY_FILE.read_text(encoding="utf-8"))
 
     # 现在的状况：`sia status` 的开头，加最近十来次 Run（全部历史太长，也用不上）。里面有实例和工作项写的字：整份当引用。
@@ -1114,24 +1121,16 @@ def check(k, cfg, p: dict) -> str:
     if action == "close_issue":
         attempts = k.runs.all()
         by_id = {a["id"]: a for a in attempts}
-        installed = {e.get("attempt") for e in _events(k, ("version_installed",))}
+        installed = installed_versions(k)
         if not p["evidence"]:
             return "没有给依据（要写上哪几次 Run 做完了它）"
-        try:  # 只在工作项的清单里找：PR 和工作项共用一套编号，PR 不在清单里
-            issue = next((i for i in desks.sia(k).gh.list_issues() if i["number"] == target), None)
-        except ConfigError as e:
-            return f"GitHub 暂时连不上，核对不了 #{target}（{brief(str(e), 100)}）"
-        if issue is None:
-            return f"开着的工作项里没有 #{target}（它不存在、已经关了，或者是个 PR）"
-        problem = _issue_problem(issue, desks.sia(k).items.get(target), attempts,
-                                 set(_load(k).get("closed") or []))
+        problem = open_item_problem(k, target, attempts)
         if problem:
             return problem
         for run in p["evidence"]:
-            if run not in by_id:
-                return f"依据里的 {run} 不是内核记录里的 Run"
-            if not runs.is_succeeded(by_id[run]) or run not in installed:
-                return f"依据里的 {run} 没有换上新版本"
+            problem = installed_run_problem(run, by_id, installed)
+            if problem:
+                return problem
             if not run_did(by_id[run], target):
                 return (f"依据里的 {run} 和 #{target} 对不上：它做的不是这一张"
                         "（重复的单、别的 Run 顺带做完的单，都由人来关）")
@@ -1142,6 +1141,35 @@ def check(k, cfg, p: dict) -> str:
             return (f"内核的记录里，#{target} 在做完时已经关掉过；它现在开着是后来有人重新打开的："
                     "有人不同意，由人决定")
         return ""
+    return ""
+
+
+def installed_versions(k) -> dict[str, int]:
+    """{Run: the version it switched in}, from the Kernel's own records."""
+    return {e.get("attempt"): e.get("version") for e in _events(k, ("version_installed",))}
+
+
+def open_item_problem(k, target: int, attempts: list[dict], issues: list[dict] | None = None) -> str:
+    """Why the Kernel may not close the open item #target on anyone's word: the half of the close_issue check that
+    does not weigh the evidence. A picking Run's done_by goes through it too (kernel/picking.py), with the open
+    items it already read. "" when none."""
+    try:  # 只在工作项的清单里找：PR 和工作项共用一套编号，PR 不在清单里
+        listed = desks.sia(k).gh.list_issues() if issues is None else issues
+    except ConfigError as e:
+        return f"GitHub 暂时连不上，核对不了 #{target}（{brief(str(e), 100)}）"
+    issue = next((i for i in listed if i["number"] == target), None)
+    if issue is None:
+        return f"开着的工作项里没有 #{target}（它不存在、已经关了，或者是个 PR）"
+    return _issue_problem(issue, desks.sia(k).items.get(target), attempts, set(_load(k).get("closed") or []))
+
+
+def installed_run_problem(run, by_id: dict, installed: dict) -> str:
+    """Why `run` is no evidence of finished work: not a Run in the Kernel's records, or it did not succeed and switch
+    in a version. "" when it is."""
+    if run not in by_id:
+        return f"依据里的 {run} 不是内核记录里的 Run"
+    if not runs.is_succeeded(by_id[run]) or run not in installed:
+        return f"依据里的 {run} 没有换上新版本"
     return ""
 
 
@@ -1462,7 +1490,7 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
             _update(k, lambda st: (st.get("screened") or {}).pop(key, None))
             raise
     if verdict in ("decline", "duplicate"):
-        desk.gh.close(n, text)
+        desks.close(desk, n, text, None)
         if item is not None:
             dm.reply(o.item, "reject", f"看护 Agent 判定{VERDICT_PLAIN[verdict]}（第 {round_id} 轮），见 #{n} 上的评论")
         if verdict == "duplicate":
@@ -1609,12 +1637,12 @@ def perform(k, p: dict, round_id: str) -> str:
     elif action == "close_issue":
         runs = "、".join(p["evidence"])
         try:
-            desks.sia(k).gh.close(
-                target, f"看护 Agent（替决定方做例行事，第 {round_id} 轮）关掉了这张单。\n"
+            desks.close(
+                desks.sia(k), target, f"看护 Agent（替决定方做例行事，第 {round_id} 轮）关掉了这张单。\n"
                         f"内核核对过的只有这些：{postable(runs)} 做的就是这张单，而且已经换上新版本。"
                         "单上的验收条件是不是都满足了，内核没有核对。\n"
                         f"它的理由（{WRITTEN_BY_AGENT}）：{postable(reason)}\n"
-                        "不同意的话重开这张单就行：重开之后看护 Agent 不会再关它。")
+                        "不同意的话重开这张单就行：重开之后看护 Agent 不会再关它。", None)
         except ConfigError as e:
             return f"GitHub 暂时没能关掉它（{brief(str(e), 150)}）"
         _update(k, lambda st: st.setdefault("closed", []).append(target))
@@ -1665,7 +1693,7 @@ def apply(k, cfg, s: Settings, round_id: str, proposals: list, orders=(), known:
     for index, raw, p, why in read:
         if why:
             outcome = "refused"
-        elif s.mode != "on" or (p["action"] != "escalate" and p["action"] not in s.allow):
+        elif s.mode != "on" or (p["action"] != "escalate" and not s.acts_on(p["action"])):
             outcome = "shadow"
             why = ("shadow 档：只记不做" if s.mode != "on" else
                    f"内核配置的 keeper.allow 里没有 {p['action']}：只记不做")

@@ -22,6 +22,7 @@ from functools import cached_property
 from pathlib import Path
 
 from kernel import filelock, login_check
+from kernel.github_channel import CommentLost
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
@@ -436,6 +437,15 @@ def put(desk: Desk, attempt: str | None, op: str, n: int, **what) -> None:
         todo_add(desk, {"op": op, **desk.ref(n), **what, "attempt": attempt}, e)
 
 
+def close(desk: Desk, n: int, comment: str, attempt: str | None, not_planned: bool = False) -> None:
+    """Close issue n with comment. A close that fails raises ConfigError. One that goes through while the comment
+    after it does not is done: the comment goes on the to-do list, and catch_up leaves it later."""
+    try:
+        desk.gh.close(n, comment, not_planned)
+    except CommentLost as e:
+        todo_add(desk, {"op": "comment", **desk.ref(n), "attempt": attempt, "body": comment, "after_close": True}, e)
+
+
 def todo_add(desk: Desk, entry: dict, error: Exception) -> None:
     with filelock.rewriting(desk.todo_file, lambda: todo_list(desk)) as todo:
         todo.append({**entry, "error": brief(str(error), 300)})
@@ -454,11 +464,19 @@ def catch_up(desk: Desk) -> int:
                 gh = desk.gh
                 issue = gh.get_issue(n)
                 if t["op"] == "close" and issue and issue["state"] != "closed":
-                    gh.close(n, f"SIA 完成了这一项（{t.get('attempt')}），补关。")
+                    body = f"SIA 完成了这一项（{t.get('attempt')}），补关。"
+                    try:
+                        gh.close(n, body)
+                    except CommentLost as e:  # closed now: only the comment is left to leave
+                        left.append({**t, "op": "comment", "body": body, "after_close": True,
+                                     "error": brief(str(e), 300)})
+                        continue
                 elif t["op"] == "add_label" and issue and t["label"] not in issue["labels"]:
                     gh.add_label(n, t["label"])
                 elif t["op"] == "comment" and issue:
-                    gh.comment(n, t["body"])
+                    # a closing comment says "closed": someone has reopened the issue since, so it is no longer true
+                    if not (t.get("after_close") and issue["state"] != "closed"):
+                        gh.comment(n, t["body"])
             except ConfigError as e:
                 left.append({**t, "error": brief(str(e), 300)})
                 continue

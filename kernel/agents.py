@@ -15,6 +15,11 @@
 每个适配的 launch() 把一次启动写成数据（launcher.Launch）：命令行，加上它在基本沙箱之外要的东西，只按名字从
 launcher 的 GRANTS、SECRETS 里挑，规则本身由 launcher 写。内核照着它放进同一个沙箱里运行（kernel/sandbox_run.py），
 凭据始终由内核保管。一次尝试的动手方和把关方可以来自不同的程序：内核配置里按工位写每个角色用哪个程序（Team）。
+
+Whether a program can start now each adapter answers the same way (Unready: why not, what a person does, until when):
+unready() for its set-up and stored login on this machine (config.startable, the core review), capped() for what a Run
+may still use of it (gates.plan_gate). The Kernel's own holds (a used-up quota, a failure streak, a broken login) stay
+in kernel/gates.py and kernel/login_check.py.
 """
 
 from __future__ import annotations
@@ -92,6 +97,16 @@ class Login:
 class Cap:
     """The model gateway's token cap for this call or this Run (ADR-0030) ended it: waiting does not help."""
     ending = "quota"
+
+
+@dataclass(frozen=True)
+class Unready:
+    """Why a program cannot start now, the same for every supplier (Adapter.unready, Adapter.capped): what stops it, in
+    plain words; what a person does about it ("" when only waiting helps); until when it lasts, when it ends by itself
+    then."""
+    why: str
+    fix: str = ""
+    until: float | None = None
 
 
 usd_arg = launcher.usd_arg
@@ -565,6 +580,15 @@ class Adapter(Protocol):
         """What the call came to, in the Kernel's terms (CallOutcome): its result, cost, tokens, plan reading and stop.
         Everything a supplier prints in its own way is read here, not by the Kernel."""
 
+    def unready(self, k) -> Unready | None:
+        """Can this program start on this machine now? None when it can. Read without starting it: its own set-up and
+        its stored login. Whether that login still works is login_check's live check; the Kernel's own holds (quota,
+        failures, a broken login) are kernel/gates.py's and login_check's."""
+
+    def capped(self, k, run: str) -> Unready | None:
+        """May this Run start one more call of it? None when it may; else the cap it reached (the model gateway's
+        token caps, ADR-0030), with until when the cap resets by itself."""
+
 
 class ClaudeCodeAdapter:
     name = "claude-code"
@@ -575,6 +599,12 @@ class ClaudeCodeAdapter:
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return claude_outcome(stdout, exit_code)
+
+    def unready(self, k) -> Unready | None:
+        return None
+
+    def capped(self, k, run: str) -> Unready | None:
+        return None
 
 
 class FakeAdapter:
@@ -599,6 +629,12 @@ class FakeAdapter:
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return claude_outcome(stdout, exit_code)
 
+    def unready(self, k) -> Unready | None:
+        return None
+
+    def capped(self, k, run: str) -> Unready | None:
+        return None
+
 
 class CodexAdapter:
     name = "codex"
@@ -611,6 +647,17 @@ class CodexAdapter:
         """Codex does not say which model it used: the one its launch runs for this role."""
         model = codex_model_for(inst.role) if inst.role in CODEX_MODELS else ""
         return dataclasses.replace(codex_outcome(inst, stdout, exit_code), model=model)
+
+    def unready(self, k) -> Unready | None:
+        """SIA's own Codex login is stored (ADR-0017)."""
+        login = k.login_dir("codex")
+        if codex_logged_in(login):
+            return None
+        return Unready("SIA 专用的 Codex 登录还没有做",
+                       f"请在终端运行一次：\n  {codex_login_command(login)}\n它会打开浏览器，用 ChatGPT 账号登录；登录完再运行 SIA。")
+
+    def capped(self, k, run: str) -> Unready | None:
+        return None
 
 
 class FakeCodexAdapter(FakeAdapter):
@@ -746,6 +793,18 @@ class OpenCodeAdapter:
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return dataclasses.replace(opencode_outcome(stdout, exit_code), model=self.settings.model)
+
+    def unready(self, k) -> Unready | None:
+        """Its program is there and the sandbox sees it; its model key is not where the sandbox reads (ADR-0030)."""
+        why = opencode_problem(self.settings, k.sandbox_read, k.home)
+        return Unready(why) if why else None
+
+    def capped(self, k, run: str) -> Unready | None:
+        """The gateway's tokens for today (until the next midnight) or for this Run (until a person raises the cap)."""
+        cap, why = token_gate(self.settings, k.kernel_dir, run)
+        if cap == "per_day":
+            return Unready(why, until=tomorrow())
+        return Unready(why, fix="先调高内核配置里的这个上限") if cap else None
 
 
 

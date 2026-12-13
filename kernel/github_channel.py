@@ -49,6 +49,11 @@ LIST_LIMIT = 1000
 LIST_COMMENTS = 100
 
 
+class CommentLost(ConfigError):
+    """close() closed the issue, then could not leave the comment after it. The issue is closed: the caller keeps the
+    comment to leave later (desks.close does), it does not close again."""
+
+
 class GitHubChannel(Protocol):
     def create_issue(self, title: str, body: str, labels: tuple[str, ...] = (),
                      blocked_by: tuple[int, ...] = ()) -> int: ...
@@ -76,7 +81,10 @@ class GitHubChannel(Protocol):
 
     def comment(self, number: int, body: str) -> None: ...
 
-    def close(self, number: int, comment: str) -> None: ...
+    def close(self, number: int, comment: str, not_planned: bool = False) -> None:
+        """Close the issue, then leave the comment: a close that fails leaves no comment, and a comment that fails
+        after the close is a CommentLost. not_planned closes it as not planned instead of completed, so it never
+        reads as done work."""
 
     def visibility(self) -> dict:
         """{"private": 仓库是不是私有的, "issues": 有没有开 issue}。"""
@@ -330,14 +338,14 @@ class FakeGitHub:
         self._write(data)
 
     @_serialized
-    def close(self, number, comment):
+    def close(self, number, comment, not_planned=False):
         data = self._load()
         self._write_fails(data, "close")
         issue = self._issue(data, number)
+        issue.update(state="closed", closed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                     state_reason="not_planned" if not_planned else "completed")
         if comment:
             self._say(data, issue, comment)
-        issue.update(state="closed", closed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                     state_reason="completed")
         self._write(data)
 
     # ---- PR（分支在 fake-github.git 这个裸仓库里，和真 GitHub 一样由推送建立）
@@ -612,10 +620,9 @@ class GhGitHub:
     def comment(self, number, body):
         self._run("issue", "comment", str(int(number)), "--body-file", "-", stdin=body)
 
-    def close(self, number, comment):
-        if comment:
-            self.comment(number, comment)
-        self._run("issue", "close", str(int(number)))
+    def close(self, number, comment, not_planned=False):
+        self._run("issue", "close", str(int(number)), *(("--reason", "not planned") if not_planned else ()))
+        _comment_after_close(self, number, comment)
 
     # ---- PR
     def look_remote(self):
@@ -685,21 +692,22 @@ class Retrying:
     def __init__(self, inner) -> None:
         self.inner = inner
 
-    def close(self, number, comment):
-        """先留言（重试），再关单（重试；已经关上了就不再关）。不会因为重试多出留言。"""
-        if comment:
-            self.comment(number, comment)
+    def close(self, number, comment, not_planned=False):
+        """先关单（重试；已经关上了就不再关），关上了再留言（重试）。关不上就不留言；不会因为重试多出留言。"""
         for delay in READ_RETRY_DELAYS:
             try:
-                return self.inner.close(number, "")
+                self.inner.close(number, "", not_planned)
+                break
             except ConfigError:
                 time.sleep(delay)
                 try:
                     if (self.inner.get_issue(number) or {}).get("state") == "closed":
-                        return None
+                        break
                 except ConfigError:
                     pass
-        return self.inner.close(number, "")
+        else:
+            self.inner.close(number, "", not_planned)
+        _comment_after_close(self, number, comment)
 
     def __getattr__(self, name):
         attr = getattr(self.inner, name)
@@ -714,6 +722,14 @@ class Retrying:
                     time.sleep(delay)
             return attr(*args, **kwargs)
         return call
+
+
+def _comment_after_close(gh, number: int, comment: str) -> None:
+    if comment:
+        try:
+            gh.comment(number, comment)
+        except ConfigError as e:
+            raise CommentLost(f"#{int(number)} 已经关上了，可是关单的留言没有留成：{e}") from e
 
 
 def from_config(raw: dict, kernel_dir: Path) -> GitHubChannel:

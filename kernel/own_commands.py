@@ -25,7 +25,7 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import claude_login, launcher, limits, ownership, query, versions
+from kernel import launcher, limits, ownership, query, versions
 from kernel.records import Record
 from kernel.runs import EXIT_FAILED
 
@@ -92,7 +92,7 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
         shutil.copytree(store.tree(number) / "sia", code_root / "sia",
                         ignore=shutil.ignore_patterns(*ownership.NOISE))
         inst = launcher.Instance(launcher.ORCHESTRATOR, code_root, site / "state",
-                                 keychain=launcher.SYSTEM != "linux" and not claude_login.has_token(home / "kernel"))
+                                 keychain=launcher.reads_keychain(home / "kernel"))
         launcher.prepare_state(inst, (home / "kernel",))
         out_dir = inst.state_dir / "out"
         out_dir.mkdir()

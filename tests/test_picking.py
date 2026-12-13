@@ -59,8 +59,8 @@ def picker(*orders, files: dict | None = None, **behavior) -> dict:
 class Home(ParallelHome):
     def setup_picking(self, pick: dict, picking_cfg: dict | None = None, implementers: dict | None = None,
                       decision: dict | None = None, limits_: dict | None = None, code_dir: Path | None = None,
-                      parallel: int = 2) -> None:
-        self.setup(implementers or {}, parallel=parallel, decision=decision, limits_=limits_,
+                      parallel: int = 2, reviewers: dict | None = None) -> None:
+        self.setup(implementers or {}, reviewers, parallel=parallel, decision=decision, limits_=limits_,
                    code_dir=code_dir or CODE)
         f = self.kernel / "config.json"
         cfg = json.loads(f.read_text())

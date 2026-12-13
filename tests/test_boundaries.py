@@ -25,7 +25,7 @@ import re
 import unittest
 from pathlib import Path
 
-from kernel import boundaries
+from kernel import boundaries, supply
 from kernel.boundaries import imported, parse
 
 REPO = Path(__file__).resolve().parent.parent
@@ -234,7 +234,7 @@ def names_attempts_directory(path: Path) -> list[int]:
 PEERS = "peers"
 LAYERS = {
     # 0: files, records, the checked config, and code that needs no Kernel handle
-    "filelock": (0, ()), "records": (0, ("filelock", "supply")), "limits": (0, ()),
+    "filelock": (0, ()), "records": (0, ("filelock", "supply")), "limits": (0, ("supply",)),
     "supply": (0, ()),  # not in the table: the agent programs and the supplier each belongs to
     "boundaries": (0, (PEERS,)), "survivors": (0, (PEERS,)), "zone_copy": (0, (PEERS,)), "merge": (0, (PEERS,)),
     "ownership": (0, (PEERS,)), "versions": (0, (PEERS,)), "plan_usage": (0, (PEERS,)),
@@ -319,7 +319,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/parallel.py", "publish"): "L5 -> L5, same layer: Pool.look_around",
     ("kernel/parallel.py", "resuming"): "L5 -> L5, same layer: Pool, Pool.open, Pool.launch",
     ("kernel/parallel.py", "supervisor"): "L5 -> L6, local import (cycle): worker_main, Pool.stop",
-    ("kernel/picking.py", "keeper"): "L5 -> L5, local import (cycle): _apply_verdict",
+    ("kernel/picking.py", "keeper"): "L5 -> L5, local import (cycle): _apply_verdict, _done_by, _done_check",
     ("kernel/project_flow.py", "kernel_flow"): "L4 -> L4, same layer: prepare",
     ("kernel/project_flow.py", "publish"): "L4 -> L5, upward: _body",
     ("kernel/project_queues.py", "order_queue"): "L2 -> L5, upward: look",
@@ -327,7 +327,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/project_tree.py", "publish"): "L4 -> L5, upward: _env, git",
     ("kernel/projects.py", "line_packages"): "L4 -> L4, same layer: registry, line_problem, lines_text and 1 more",
     ("kernel/projects.py", "project_tree"): "L4 -> L4, same layer: registry, registered, add and 4 more",
-    ("kernel/records.py", "plan_usage"): "L0 -> L0, same layer: _tokens, program_usage, _quota_span and 3 more",
+    ("kernel/records.py", "plan_usage"): "L0 -> L0, same layer: program_usage, _quota_span, usage_lines and 2 more",
     ("kernel/records.py", "runs"): "L0 -> L1, local import (cycle): summary_text, attempt_text",
     ("kernel/review_copy.py", "project_flow"): "L3 -> L4, local import (cycle): op_run_checks",
     ("kernel/review_copy.py", "project_tree"): "L3 -> L4, upward: _seen, op_remote_check, build_review_copy and 1 more",
@@ -381,6 +381,8 @@ LOCAL_IMPORTS = {
     ("kernel/parallel.py", "Pool.stop", "supervisor"): "supervisor -> parallel",
     ("kernel/parallel.py", "worker_main", "supervisor"): "supervisor -> parallel",
     ("kernel/picking.py", "_apply_verdict", "keeper"): "keeper -> picking",
+    ("kernel/picking.py", "_done_by", "keeper"): "keeper -> picking",
+    ("kernel/picking.py", "_done_check", "keeper"): "keeper -> picking",
     ("kernel/publish.py", "_enqueue", "version_flow"): "version_flow -> publish",
     ("kernel/publish.py", "candidate", "version_flow"): "version_flow -> publish",
     ("kernel/publish.py", "installed", "version_flow"): "version_flow -> publish",
@@ -401,7 +403,8 @@ LOCAL_IMPORTS = {
 
 # Supplier programs by name: Claude Code, Codex, OpenCode, however spelled. Only the modules that speak to a supplier
 # name one; the rest of the Kernel asks kernel/supply.py and does not care who does the work.
-SUPPLIER = re.compile(r"claude|codex|opencode", re.IGNORECASE)
+# The names come from the program table, so a new supplier is counted from the day it is added.
+SUPPLIER = re.compile("|".join(sorted({p.family.split("-")[0] for p in supply.PROGRAMS.values()})), re.IGNORECASE)
 SUPPLIER_MODULES = {
     "kernel/supply.py": "the agent programs and the supplier each belongs to",
     "kernel/agents.py": "the adapters: each supplier's command line and output",
@@ -412,12 +415,14 @@ SUPPLIER_MODULES = {
     "kernel/plan_usage.py": "each supplier's quota and token readings",
 }
 # Lines that still name a supplier outside SUPPLIER_MODULES, by file. Move each behind kernel/supply.py or into a
-# supplier module, then lower the count; it only shrinks.
+# supplier module, then lower the count; it only shrinks. What is left names a file, a command or an example, not a
+# decision about who works:
 SUPPLIER_LEAKS = {
-    "kernel/cli.py": 4, "kernel/config.py": 6, "kernel/core_review.py": 3, "kernel/gates.py": 1,
-    "kernel/keeper.py": 2, "kernel/kernel_flow.py": 2, "kernel/kernel_line.py": 3, "kernel/limits.py": 1,
-    "kernel/own_commands.py": 2, "kernel/ownership.py": 4, "kernel/project_flow.py": 2, "kernel/query.py": 2,
-    "kernel/records.py": 3, "kernel/step.py": 1, "kernel/supervisor.py": 4,
+    "kernel/cli.py": 4,          # the `sia claude-login` command a person types, handed to kernel/claude_login.py
+    "kernel/core_review.py": 3,  # the test modules each core area's review runs (tests.test_claude_login, test_codex)
+    "kernel/kernel_flow.py": 1,  # "例如 Codex": an example of another family, in the words a person reads
+    "kernel/kernel_line.py": 3,  # the path kernel/claude_login.py in the protected lists
+    "kernel/ownership.py": 4,    # the paths of the ADRs and measurements written about each supplier
 }
 
 

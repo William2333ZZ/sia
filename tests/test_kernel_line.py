@@ -49,6 +49,16 @@ NEW_TEST = ("import unittest\n\nfrom kernel import query\n\n\nclass T(unittest.T
             "    def test_b(self):\n        self.assertTrue(callable(query.versions))\n")
 
 
+def least_cpu(fn, times: int = 5) -> float:
+    """The least CPU time this process spent on one call of fn, over a few: other processes' load does not count."""
+    spent = []
+    for _ in range(times):
+        began = time.process_time()
+        fn()
+        spent.append(time.process_time() - began)
+    return min(spent)
+
+
 def write(root: Path, files: dict) -> None:
     for rel, text in files.items():
         p = root / rel
@@ -578,14 +588,20 @@ class KernelNotesFitTheLine(Case):
         self.assertEqual(self.scope_all(), [])  # 310 characters: under MAX_NAME, so shown folded
 
     def test_a_very_long_joined_name_is_decided_at_once(self):
-        # Folding is linear: a 24,000-character name used to take hours to fold three times over.
+        # Folding is linear: a 24,000-character name used to take hours to fold three times over (3,000 took 53 s).
+        # Both checks count this process's CPU time, so a busy machine does not fail them (a 1 s wall-clock limit
+        # once took 1.9 s under parallel load). Most of the gate's time here is Python's own parser, which is
+        # quadratic in a chain this long, so the bound on the gate is loose and the fold's own growth is checked
+        # on its own: a name eight times longer folds in about eight times the time, where quadratic would be 64.
         self.edit_query("\nimport a." + "\\\n".join(["a." * 70] * 172) + "a\n")
-        began = time.monotonic()
+        began = time.process_time()
         problems = self.scope_all()
         rows = self.rows("kernel/query.py")
-        self.assertLess(time.monotonic() - began, 1.0)
+        self.assertLess(time.process_time() - began, 10.0)
         self.assertIn("kernel/query.py:10", problems[0])
         self.assertEveryRowFits(rows)
+        short, long = (least_cpu(lambda: kernel_line._fit("新增了导入 a." + "a." * n)) for n in (1_500, 12_000))
+        self.assertLess(long / short, 24, f"folding 8x the name took {long / short:.1f}x the time")
 
     def test_a_path_too_long_for_its_header_row_is_refused_by_name(self):
         rel = "tests/added/test_" + "q" * 200 + ".py"

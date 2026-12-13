@@ -1,7 +1,9 @@
 """The agent programs the Kernel can run, and the supplier each one belongs to (protected Kernel).
 
-The one table of them: which supplier a program counts as, what a person calls it, whether its calls report dollars.
-Everything else asks `program(name)`. Imports nothing from the Kernel: it is the lowest layer.
+The one table of them: which supplier a program counts as, what a person calls it, whether its calls report dollars,
+and the facts about it the Kernel decides with. Everything else asks `program(name)`. What only a program's adapter can
+read (its set-up, its stored login, its caps) the adapter answers, the same way for every supplier
+(kernel/agents.py: `Adapter.unready`, `Adapter.capped`). Imports nothing from the Kernel: it is the lowest layer.
 """
 
 from __future__ import annotations
@@ -16,18 +18,26 @@ class Program:
     plain: str         # the program, as a person reads it
     family_plain: str  # the supplier's plan, as a person reads it
     dollars: bool      # its calls report dollars; the others report only time and tokens
+    linux: bool        # it runs on Linux today (the real Claude Code and Codex are not set up there)
+    # Its command line limits an instance to a list of tools (launcher.TOOLS_BY_ROLE): the keeper, which may only read
+    # and write its own review, runs on no other program.
+    limits_tools: bool
+    settings: str = ""  # the top-level section of the Kernel config its adapter reads, if any
+    fake: bool = False  # a test program (kernel/fake_agent.py): it holds no login and loads no plugin copy
 
 
-_CLAUDE = Program("claude-code", "claude-code", "Claude Code", "Claude", True)
-_CODEX = Program("codex", "codex", "Codex", "Codex", False)
-_OPENCODE = Program("opencode", "opencode", "OpenCode", "OpenCode", False)
-# The test programs (kernel/fake_agent.py) count as the supplier they imitate.
+_CLAUDE = Program("claude-code", "claude-code", "Claude Code", "Claude", True, linux=False, limits_tools=True)
+_CODEX = Program("codex", "codex", "Codex", "Codex", False, linux=False, limits_tools=False)
+_OPENCODE = Program("opencode", "opencode", "OpenCode", "OpenCode", False, linux=True, limits_tools=False,
+                    settings="opencode")
+# The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
     _CLAUDE, _CODEX, _OPENCODE,
-    replace(_CLAUDE, name="fake", plain="假 Claude"),
-    replace(_CODEX, name="fake-codex", plain="假 Codex"),
-    replace(_OPENCODE, name="fake-opencode", plain="假 OpenCode"),
+    replace(_CLAUDE, name="fake", plain="假 Claude", linux=True, fake=True),
+    replace(_CODEX, name="fake-codex", plain="假 Codex", linux=True, fake=True),
+    replace(_OPENCODE, name="fake-opencode", plain="假 OpenCode", settings="", fake=True),
 )}
+SETTINGS = tuple(sorted({p.settings for p in PROGRAMS.values() if p.settings}))
 
 
 def program(name: str) -> Program:

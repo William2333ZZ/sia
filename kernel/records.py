@@ -130,29 +130,19 @@ COST_BASIS = "per_call"
 OLD_COST_NOTE = "（旧算法记的：续会话的调用把整个会话之前的花费又记了一遍，偏多）"
 
 
-def _tokens(c: dict) -> dict | None:
-    """一次调用的词元数（#38 起内核按"输入 / 缓存读入 / 缓存写入 / 输出"记在 tokens；更早的 Codex 调用只有 usage）。"""
-    if c.get("tokens"):
-        return c["tokens"]
-    u = c.get("usage")
-    if u:
-        return plan_usage.codex_tokens(u)
-    return None
-
-
 def program_usage(a: dict) -> dict[str, tuple[int, float, dict]]:
     """{程序: (调用次数, 用时秒数, 词元数)}；早于 #95 的调用没有记程序，按 Claude Code 算。"""
     out: dict[str, tuple[int, float, dict]] = {}
     for c in a["calls"]:
-        p = c.get("program") or "claude-code"
+        p = plan_usage.call_program(c)
         n, secs, tokens = out.get(p, (0, 0.0, {}))
-        out[p] = (n + 1, secs + float(c.get("seconds") or 0), plan_usage.add_tokens(tokens, _tokens(c)))
+        out[p] = (n + 1, secs + float(c.get("seconds") or 0), plan_usage.add_tokens(tokens, plan_usage.call_tokens(c)))
     return out
 
 
 def _quota_span(a: dict, program: str) -> str:
     """这次尝试里这一家的套餐额度从多少到多少（第一次调用前 → 最后一次调用后，各窗口）。"""
-    calls = [c for c in a["calls"] if supply.program(c.get("program") or "claude-code").family == program
+    calls = [c for c in a["calls"] if supply.program(plan_usage.call_program(c)).family == program
              and (c.get("quota") or {}).get("after")]
     if not calls:
         return ""
@@ -213,7 +203,7 @@ def attempt_text(a: dict) -> str:
             named = program and (len(by_program) > 1 or not supply.program(program).dollars)  # 只用一家 Claude 时照旧不写
             who = ROLE_PLAIN.get(c["role"], c["role"]) + (f"（{supply.program(program).plain}）" if named else "")
             spent = f"用时 {duration(c['seconds'])}"
-            tokens = _tokens(c)
+            tokens = plan_usage.call_tokens(c)
             if tokens:
                 spent += f"，词元 {plan_usage.tokens_text(tokens)}"
             lines.append(f"  {i}. {who}：{OUTCOME_PLAIN[c['outcome']]}，{spent}"

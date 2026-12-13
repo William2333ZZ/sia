@@ -37,7 +37,7 @@ import signal
 import time
 from pathlib import Path
 
-from kernel import (agents, claude_login, config, dispatch, login_check, desks, gates, landing, launcher, limits,
+from kernel import (agents, config, dispatch, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (candidate_checks, keeper, line_packages, onboard, picking, projects, resuming, runs, sandbox_run,
                     survivors, triage)
@@ -86,9 +86,7 @@ class Kernel:
     @property
     def keychain(self) -> bool:
         """实例要不要读钥匙串：内核存着 Claude Code 的专用长期登录时不要（#22）。Linux 上没有钥匙串。"""
-        if launcher.SYSTEM == "linux":
-            return False
-        return not claude_login.has_token(self.kernel_dir)
+        return launcher.reads_keychain(self.kernel_dir)
 
     @property
     def keychain_exposed(self) -> str:
@@ -106,11 +104,6 @@ class Kernel:
         """A program's own login in the SIA home, outside the Kernel store: when its launch links login files
         (launcher.SECRETS), they come from here and only they are readable and writable (ADR-0017)."""
         return Path(os.path.realpath(self.home / f"{program}-login"))
-
-    @property
-    def codex_login_dir(self) -> Path:
-        """SIA 专用的 Codex 登录（ADR-0017）：在主目录下、内核存储之外，Codex 实例能读写其中的登录文件。"""
-        return self.login_dir("codex")
 
     # ---------------------------------------------------------------- 两种智能体程序（#95）
 

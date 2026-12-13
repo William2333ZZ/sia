@@ -193,7 +193,8 @@
 | 各角色默认用什么模型 | `agents.MODELS` / `CODEX_MODELS` |
 | 沙箱里另外要放行什么（文件、系统服务、端口） | `launcher.READ_ALLOWLIST`；另要的按名字取自 `launcher.GRANTS` |
 | 假主目录怎么准备、续会话留哪些文件、调用后要收回什么 | `launcher.prepare_state`、`adopt_login`（按 `Launch` 和 `launcher.SECRETS`） |
-| 怎么算登录好了、怎么自检、坏了让人做什么、登录怎么交给实例 | `login_check`、`supervisor` |
+| 现在能不能起来：装好了没有、存了登录没有、用到了哪道上限（同一个答复 `agents.Unready`） | 适配类的 `unready`、`capped` |
+| 怎么算登录好了、怎么自检、坏了让人做什么、登录怎么交给实例 | `login_check`；令牌交给实例和钥匙串规则在 `launcher`（`handed_over`、`reads_keychain`） |
 | 怎么认出额度用完、登录失败；怎么读额度和词元 | `agents` 的两个正则、`plan_usage` |
 | 沙箱里有没有 Agent 工具、技能怎么用 | `agents.CODEX_PREAMBLE` |
 
