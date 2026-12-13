@@ -97,7 +97,7 @@ class BeforeEachCall(Case):
         p = self.pause("opencode", used=2500)
         self.assertEqual(p.status, "limit_reached")
         self.assertIn("opencode.limits.per_run", p.reason)
-        self.assertTrue(p.reason.endswith("To carry on, 先调高内核配置里的这个上限, then run `sia resume`."), p.reason)
+        self.assertTrue(p.reason.endswith("To carry on, Raise this limit in the Kernel config first, then run `sia resume`."), p.reason)
 
     def test_a_daily_cap_waits_until_midnight(self):
         p = self.pause("opencode", used=3500)

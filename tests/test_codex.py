@@ -75,8 +75,8 @@ class CrossPairs(Case):
         self.assertFalse(any(p.startswith("/mattpocock-skills:") for p in prompts))
         self.assertFalse(self.calls_by_role("reviewer")[0]["prompt"].startswith(agents.CODEX_PREAMBLE))
         text = self.home.sia("status").stdout
-        self.assertIn("implementer (假 Codex)", text)
-        self.assertIn("reviewer (假 Claude)", text)
+        self.assertIn("implementer (fake Codex)", text)
+        self.assertIn("reviewer (fake Claude)", text)
         self.assertIn("Usage (by plan, per program)", text)
         self.assertIn("  - Codex: ", text)
         self.assertIn("cache read 200", text)  # Codex's cache reads are recorded on their own (#38)
@@ -161,7 +161,7 @@ class QuotaFallback(Case):
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "stopped")  # a used-up quota is not a failure: stop and wait for the reset (#38)
         self.assertEqual(a["stop_kind"], "plan")
-        self.assertIn("The plan usage of 假 Codex", a["reason"])
+        self.assertIn("The plan usage of fake Codex", a["reason"])
         self.assertIn("This work did not go wrong", a["reason"])
         self.assertTrue(self.home.events("program_exhausted"))
         self.assertIn("is used up", r.stdout)
