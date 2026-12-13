@@ -2,11 +2,13 @@
 (kernel_line.compare_tests).
 
 Lost means: the test is gone from what bin/test collects (deleted, its file or package deleted, renamed or moved out of
-discovery, its class no longer a test case), a skip the running Kernel does not have now reaches it, or its body became
-pass, return or a skip (or returns before it calls anything). Weakened means its decorators, its classes' bases, the
-assertion helpers or run machinery on the way, or the module's patches of unittest changed, or it asserts less. The
-summary names them at the top, a whole file or package in one entry, and the checks tier does not approve by itself; a
-person still may. A test renamed with the same body is said to be renamed, not lost. Reading that fails says so instead.
+discovery, its class no longer a test case or now defined under an if / try / with), a skip the running Kernel does not
+have now reaches it, or its body became pass, return or a skip (or returns before it calls anything). Weakened means its
+decorators, its classes' bases, the assertion helpers or run machinery on the way, or the module's patches of unittest
+changed, or it asserts less. The summary names them at the top, a whole file or package in one entry, and the checks
+tier does not approve by itself; a person still may. A test renamed with the same body, the same discovery and the same
+class around it is said to be renamed, not lost; with anything around it changed it is weakened, "moved to" its new id.
+Reading that fails says so instead. One Run compares the same two trees once.
 
 The first half starts no instance; the last tests are full Runs on a throwaway home. Rerun with one command:
 python3 -m unittest tests.test_kernel_tests_kept -v
@@ -105,6 +107,12 @@ class Edits:
         """lines at the top of the module, just before the first class."""
         return self.splice(self.cls.lineno, self.cls.lineno - 1, [*lines, "", ""], text)
 
+    def under(self, *header: str) -> str:
+        """The test case class, as it is, defined inside a block whose first lines are header."""
+        start = min([self.cls.lineno] + [d.lineno for d in self.cls.decorator_list])
+        lines = self.text.split("\n")[start - 1:self.cls.end_lineno]
+        return self.splice(start, self.cls.end_lineno, [*header, *("    " + x if x else x for x in lines)])
+
     def in_class(self, *lines: str) -> str:
         return self.splice(self.cls.lineno + 1, self.cls.lineno, ["    " + line for line in lines])
 
@@ -147,7 +155,7 @@ class Seen:
 def write(root: Path, files: dict) -> Path:
     for rel, text in files.items():
         if text is None:
-            (root / rel).unlink()
+            (root / rel).unlink(missing_ok=True)  # a file only the changed running Kernel has (seen, base=)
         else:
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(text, encoding="utf-8")
@@ -197,6 +205,18 @@ class EachWayATestStopsChecking(Shown):
         not_a_case = e.splice(e.cls.lineno, e.cls.lineno, [line.replace("(unittest.TestCase)", "(object)", 1)])
         self.assertNotEqual(not_a_case, e.text)
         self.assertEqual(self.lost({OLD_TEST: not_a_case}), sorted((t, GONE) for t in e.ids()))
+
+    def test_a_class_put_under_a_condition_is_named(self):
+        e = self.e
+        for header in (["if False:"], ["from typing import TYPE_CHECKING", "", "", "if TYPE_CHECKING:"]):
+            with self.subTest(header[-1]):
+                text = e.under(*header)
+                ran = collected(write(self.candidate(), {OLD_TEST: text}), MODULE)
+                self.assertEqual(set(ran) & set(e.ids()), set())  # unittest itself finds none of them
+                self.assertEqual(self.lost({OLD_TEST: text}), sorted((t, GONE) for t in e.ids()))
+                self.assertEqual(self.lost({OLD_TEST: text, "tests/test_zz_new.py": e.text.replace(e.cls.name, "Another")}),
+                                 sorted((t, GONE) for t in e.ids()))  # not a rename into a class unittest does not find
+                self.assertEqual(self.seen({OLD_TEST: text}, base={OLD_TEST: text}).top, [])  # it was so already
 
     def test_unittest_rebound_after_its_import_loses_every_test_of_the_file(self):
         seen = self.seen({OLD_TEST: self.e.top_level("unittest = types.SimpleNamespace(TestCase=object)")})
@@ -307,6 +327,26 @@ class RenamedOrTheSame(Shown):
         seen = self.seen({OLD_TEST: e.splice(e.a.lineno, e.a.lineno - 1, ["    @unittest.skip('later')"], text)})
         self.assertEqual((seen.removed, seen.renamed), ([(e.id(e.a), GONE)], []))
 
+    def test_a_rename_into_another_discovery_or_with_other_fixtures_is_a_weakening(self):
+        def module(setup: str = "self.v = 1", check: str = "self.assertEqual(self.v, 1)", test: str = "test_x") -> str:
+            return ("import unittest\n\n\nclass Kept(unittest.TestCase):\n"
+                    f"    def setUp(self):\n        {setup}\n\n    def check(self):\n        {check}\n\n"
+                    f"    def {test}(self):\n        self.check()\n        self.assertTrue(self.v)\n")
+        was, old = {"tests/test_zz_kept.py": module()}, "tests.test_zz_kept.Kept.test_x"
+        for why, files, new in (
+                ("another discovery, tests/added/ runs only with bin/test --added",
+                 {"tests/test_zz_kept.py": None, "tests/added/test_zz_kept.py": module()}, "sia_added_test_zz_kept.Kept.test_x"),
+                ("the fixtures or methods it calls on self differ",
+                 {"tests/test_zz_kept.py": module(setup="self.v = 2", test="test_y")}, "tests.test_zz_kept.Kept.test_y"),
+                ("the fixtures or methods it calls on self differ",
+                 {"tests/test_zz_kept.py": module(check="pass", test="test_y")}, "tests.test_zz_kept.Kept.test_y")):
+            with self.subTest(why, new=new):
+                seen = self.seen(files, base=was)
+                self.assertEqual((seen.removed, seen.renamed, seen.kept), ([], [], False))
+                self.assertEqual(seen.weakened, [(old, f"moved to {new}: {why}")])
+        same = self.seen({"tests/test_zz_kept.py": None, "tests/test_zz_kept_here.py": module(test="test_y")}, base=was)
+        self.assertEqual((same.renamed, same.kept), ([(old, "tests.test_zz_kept_here.Kept.test_y")], True))
+
     def test_an_alias_of_the_test_case_class_loses_nothing(self):
         e = self.e
         line = e.text.split("\n")[e.cls.lineno - 1]
@@ -348,7 +388,6 @@ class WhatTheApproverIsShown(Real):
         self.assertEqual(len(re.findall(ENTRY, line)), kernel_line.SHOWN)
         self.assertTrue(line.endswith(f", ... and {57 - kernel_line.SHOWN} more"), line)
 
-
     def test_the_checks_tier_waits_for_a_person_who_may_still_approve(self):
         home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kept-")))
         self.addCleanup(shutil.rmtree, home, ignore_errors=True)
@@ -360,6 +399,22 @@ class WhatTheApproverIsShown(Real):
         ka.submit(d, run="a-0001", fingerprint=fp, summary="**1 test removed:** ...", evidence=evidence)
         ka.give_verdict(d, run="a-0001", fingerprint=fp[:12], verdict="approve", note="dropping it on purpose")
         self.assertTrue(ka.decide(d, "a-0001", fp, "checks", evidence).approved)
+
+
+class ComparedOncePerRun(Shown):
+    def test_the_same_two_trees_are_read_once_and_a_changed_candidate_again(self):
+        from unittest import mock
+        kernel_line._COMPARED.clear()
+        cand = self.candidate()
+        with mock.patch.object(kernel_line._Tests, "inventory", autospec=True,
+                               side_effect=kernel_line._Tests.inventory) as read:
+            first = kernel_line.compare_tests(self.base, cand)  # _verify, then the summary: the same pair
+            self.assertIs(kernel_line.compare_tests(self.base, cand), first)
+            self.assertEqual((read.call_count, first.kept), (2, True))
+            write(cand, {OLD_TEST: self.e.dropped(self.e.a)})
+            again = kernel_line.compare_tests(self.base, cand)
+            self.assertEqual((read.call_count, again.lost), (4, ((self.e.id(self.e.a), GONE),)))
+
 
 DEEP = "self.skipTest(" + "-" * 400 + "1)"  # nested deeper than Python's own recursion limit lets a copy of it be made
 
@@ -380,6 +435,7 @@ class FailsClosed(Shown):
 
     def test_anything_at_all_that_goes_wrong_is_caught(self):
         from unittest import mock
+        kernel_line._COMPARED.clear()  # a comparison made earlier would be given back without reading
         with mock.patch.object(kernel_line._Tests, "inventory", side_effect=MemoryError):
             c = kernel_line.compare_tests(self.base, self.candidate())
         self.assertEqual((c.kept, c.error), (False, "the tests of the running Kernel could not be listed: MemoryError"))

@@ -147,8 +147,6 @@ class NothingBeyondTheOpenTierInstallsWithoutAPerson(Real):
                 reached.add((scope, what))
                 d, fp, run = ka.state_dir(k.kernel_dir), ka.fingerprint(cand), f"a-{n:04d}"
                 core = bool(kernel_gate.core_files(k, self.base, cand))  # as kernel_flow._settle works it out
-                if what == "the Kernel Line's own checks":  # even with scope all, the core review reads these first
-                    self.assertTrue(core)
                 self.assertFalse(ka.decide(d, run, fp, st.approver, all_passed, core=core, bound="b").approved)
                 ka.note_core_review(d, fingerprint=fp, outcome="pass", bound="b")
                 self.assertFalse(ka.decide(d, run, fp, st.approver, all_passed, core=core, bound="b").approved)
@@ -157,16 +155,6 @@ class NothingBeyondTheOpenTierInstallsWithoutAPerson(Real):
                 self.assertTrue(ka.decide(d, run, fp, st.approver, all_passed, core=core, bound="b").approved)
         # the rule was put to the test where the gate lets such changes through, not only where it refuses them
         self.assertEqual(reached, {("open", "a core file"), *(("all", what) for what in changes)})
-
-    def test_the_kernel_lines_own_checks_always_need_the_core_review(self):
-        self.assertEqual(kernel_line.RULES.always_core, kernel_line.ALWAYS_CORE)
-        self.assertTrue(all(kernel_line.RULES.kind_of(rel) == "gate" for rel in kernel_line.ALWAYS_CORE))
-        for rel in ("kernel/kernel_line.py", "kernel/kernel_gate.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py",
-                    "kernel/kernel_flow.py", "kernel/kernel_checks.py", "kernel/core_review.py"):
-            self.assertIn(rel, kernel_line.ALWAYS_CORE)
-        with self.assertRaises(kernel_line.RulesError):  # each must be on the core list
-            kernel_line.make_rules((), (), ("kernel/x.py",), (), always_core=("kernel/y.py",))
-        self.assertEqual(kernel_line.load_rules(self.base).always_core, kernel_line.ALWAYS_CORE)
 
 
 # ====================================================================== the full rehearsal
@@ -218,6 +206,23 @@ class InstalledByItself(Case):
         a = self.approve_and_finish()
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(self.home.events("kernel_all_scope_installed")[0]["classes"], ["tests"])
+
+
+class OneProgramHome(Case):
+    def test_a_change_to_the_kernel_lines_own_flow_waits_for_a_person_who_can_approve_it(self):
+        # A home with one program (as the live one) has nobody for a core review. Under scope all a person reads every
+        # change, the Kernel Line's own files too, so such a change reaches the approver and is not stopped.
+        self.begin(appended("kernel/kernel_flow.py"))
+        self.serve()
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), a["reason"])
+        self.assertEqual([c["role"] for c in a["calls"] if c["role"] == "core-review"], [])
+        self.assertIn("kernel/kernel_flow.py", self.home.sia("kernel-pending").stdout)
+        fp = a["kernel_line"]["fingerprint"]
+        r = self.home.sia("approve-kernel", a["id"], fp[:12], "read it all")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = self.home.kernel / "state" / "kernel_line"
+        self.assertTrue(ka.decide(d, a["id"], fp, "coordinator", {}, core=False).approved)
 
 
 class StillSafe(Case):

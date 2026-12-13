@@ -40,8 +40,7 @@ class Settings:
     core_tier: str = "off"
     # Scope all (ADR-0023, the user's choice): open (default) takes only the open tier; all lets the Kernel Line
     # change almost any Kernel file (existing tests too),
-    # on the same path as the open tier: reviewer, freeze, the approver's approval, the self-change check and existing checks, swap in; no extra review,
-    # except for the Kernel Line's own checks (kernel_line.ALWAYS_CORE), which still take the core review.
+    # on the same path as the open tier: reviewer, freeze, the approver's approval, the self-change check and existing checks, swap in; no extra review.
     # Only what kernel_line.WAY_BACK lists (guard, rollback, limits, login, entry points) is still refused. Turning it
     # on widens permissions, and a person changes the config. The approver "checks" cannot go with it (SCOPE_ALL_CHECKS).
     scope: str = "open"
@@ -55,12 +54,11 @@ class Settings:
             raise ValueError(SCOPE_ALL_CHECKS)
 
 
-# Under scope all only the Kernel Line's own checks count as core (core_files), so the checks alone would install any
-# other change outside the way back with nobody reading it.
-SCOPE_ALL_CHECKS = ('kernel_line.approver "checks" cannot go with kernel_line.scope "all": with scope all every Kernel file '
-                    "outside the way back may change and only the Kernel Line's own checks get the core review, so the "
-                    "checks alone would install a change that neither a person nor the core review read. Use approver "
-                    '"coordinator" or "shadow" with scope all')
+# Under scope all no Kernel file counts as core (core_files is empty) and no core review runs, so the checks alone
+# would install any change outside the way back with nobody reading it: a person approves there.
+SCOPE_ALL_CHECKS = ('kernel_line.approver "checks" cannot go with kernel_line.scope "all": with scope all there is no core '
+                    "review and every Kernel file outside the way back may change, so the checks alone would install a "
+                    'change that neither a person nor the core review read. Use approver "coordinator" or "shadow" with scope all')
 
 
 _MINIMUM = {"max_waiting": 1, "per_day": 1, "checks_timeout_seconds": 10, "tests_start_within_seconds": 10}
@@ -142,13 +140,14 @@ def gate(k, base: Path, cand: Path) -> list[str]:
 def core_files(k, base: Path, cand: Path) -> list[str]:
     """Which core files the candidate touched (with the core tier off, gate has refused these already). Lists that cannot
     be read count as "none": then gate fails too.
-    With scope all on, only the Kernel Line's own checks it touched (kernel_line.ALWAYS_CORE): the rest takes the open
-    tier's path, and a person approves it, since Settings refuses the approver "checks" with scope all."""
+    With scope all on, always "none": there is no core review then, and it takes the open tier's path; a person approves
+    it, since Settings refuses the approver "checks" with scope all."""
+    if _scope_all(k):
+        return []
     try:
-        rules = kernel_line.load_rules(base)
+        return kernel_line.touched_core(base, cand, kernel_line.load_rules(base))
     except kernel_line.RulesError:
         return []
-    return kernel_line.touched_always_core(base, cand, rules) if _scope_all(k) else kernel_line.touched_core(base, cand, rules)
 
 
 def candidate(k, a: dict) -> Path:

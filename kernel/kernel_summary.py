@@ -102,10 +102,8 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
         plain = {**kernel_line.KIND_PLAIN, "tests": "existing tests", "other": "other Kernel files"}
         if beyond:
             out[2:2] = [f"# Scope all: {', '.join(sorted({plain[kind] for _, kind in beyond}))}", "",
-                        "This candidate touches Kernel files beyond the open tier (the Kernel config's kernel_line.scope is all). "
-                        + ("It touches the Kernel Line's own checks too, so it passed the core review (below); "
-                           if core is not None else "There is no extra review: ")
-                        + "**approve it and it will be swapped in**. The gate is only a rough screen; read the diff below as arbitrary code.", ""]
+                        "This candidate touches Kernel files beyond the open tier (the Kernel config's kernel_line.scope is all). There is no extra review: "
+                        "**approve it and it will be swapped in**. The gate is only a rough screen; read the diff below as arbitrary code.", ""]
             out.append(f"- **{len(beyond)} files beyond the open tier**: " + ", ".join(f"`{kernel_line.show(r)}` ({plain[kind]})" for r, kind in beyond))
         tests = [(w, r) for w, rels in (("changed", edited), ("added", added), ("deleted", deleted)) for r in rels
                  if r.startswith("tests/") and not r.startswith("tests/added/") or r == "kernel/fake_agent.py"]

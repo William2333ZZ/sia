@@ -227,15 +227,6 @@ WAY_BACK = (
     "guard/", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
     "kernel/claude_login.py", "kernel/login_check.py", "kernel/service.py", "bin/", ".github/",
 )
-# The Kernel Line's own checks: even with scope all on, a change to one of these takes the core tier, so the core
-# review by another program family reads it before a person is asked (kernel_gate.core_files). They are the gate and
-# its lists, the comparison of the test sets, what the approver is shown and what counts as evidence, the core review,
-# the checks after approval, and the flow that wires them. With scope open they are refused outright (the gate kind).
-# Each must be in FROZEN.
-ALWAYS_CORE = (
-    "kernel/kernel_line.py", "kernel/kernel_gate.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py",
-    "kernel/kernel_flow.py", "kernel/kernel_checks.py", "kernel/core_review.py",
-)
 WAY_BACK_WHY = ("this is left for the decision maker to change: it is the way back when something goes wrong (guard, "
                 "rollback, the roundtrip check before a swap, limits, login, entry points). SIA may change and swap in "
                 "every other Kernel file by itself. If one of these breaks there is no way back, so not through the Kernel Line")
@@ -312,7 +303,6 @@ class Rules:
     allow_roots: tuple[str, ...] = ()
     kinds: tuple[tuple[str, tuple[str, ...]], ...] = ()  # (("gate", (paths...)), ("credentials", ...), ("guard", ...))
     way_back: tuple[str, ...] = ()  # never changed through the Kernel Line, even with scope all on (WAY_BACK)
-    always_core: tuple[str, ...] = ()  # the core tier even with scope all on (ALWAYS_CORE)
 
     def kind_of(self, rel: str) -> str:
         """Which kind rel is in the core list: gate / credentials / guard / core (other core). Empty if not in it."""
@@ -348,7 +338,7 @@ def matches_any(patterns: tuple[str, ...], rel: str) -> bool:
     return any(_match(p, rel) for p in patterns)
 
 
-def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), kinds=None, way_back=None, always_core=()) -> Rules:
+def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), kinds=None, way_back=None) -> Rules:
     """Check the lists: the allowlists and the core list must not overlap (an overlap is a mistake; no guessing which wins)."""
     for name, value in (("ALLOW_EDIT", allow_edit), ("ALLOW_NEW", allow_new), ("FROZEN", frozen), ("PINNED", pinned),
                         ("ALLOW_ROOTS", allow_roots)):
@@ -373,12 +363,10 @@ def make_rules(allow_edit, allow_new, frozen, pinned, allow_roots=(), kinds=None
                 or not all(isinstance(x, str) and x and matches_any(frozen, x) for x in paths):
             raise RulesError(f"the Kernel Line lists are wrong: the {kind} kind split out of the core list must be a group of string literals, "
                              "and each entry must be in the core list")
-    if not isinstance(always_core, tuple) or not all(isinstance(x, str) and x and matches_any(frozen, x) for x in always_core):
-        raise RulesError("the Kernel Line lists are wrong: ALWAYS_CORE must be a group of string literals, each in the core list")
     return Rules(tuple(allow_edit), tuple(allow_new), tuple(frozen), tuple(pinned), tuple(allow_roots),
                  tuple((kind, tuple(kinds[kind])) for kind in ("gate", "credentials", "guard") if kind in kinds),
                  # lists without WAY_BACK (older Kernels): the whole core list counts, so scope all does nothing there
-                 tuple(frozen if way_back is None else way_back), always_core)
+                 tuple(frozen if way_back is None else way_back))
 
 
 def load_rules(kernel_root: Path) -> Rules:
@@ -392,8 +380,7 @@ def load_rules(kernel_root: Path) -> Rules:
     for node in tree.body:
         if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
                 and node.targets[0].id in ("ALLOW_EDIT", "ALLOW_NEW", "FROZEN", "PINNED", "ALLOW_ROOTS", "MIXED",
-                                           "CORE_GATE", "CORE_CREDENTIALS", "CORE_GUARD", "WAY_BACK",
-                                           "ALWAYS_CORE")):
+                                           "CORE_GATE", "CORE_CREDENTIALS", "CORE_GUARD", "WAY_BACK")):
             try:
                 found[node.targets[0].id] = ast.literal_eval(node.value)
             except ValueError:
@@ -411,12 +398,11 @@ def load_rules(kernel_root: Path) -> Rules:
     kinds = {kind: found[name] for kind, name in (("gate", "CORE_GATE"), ("credentials", "CORE_CREDENTIALS"),
                                                   ("guard", "CORE_GUARD")) if name in found}
     return make_rules(found["ALLOW_EDIT"], found["ALLOW_NEW"], found["FROZEN"], found["PINNED"],
-                      found.get("ALLOW_ROOTS", ()), kinds, found.get("WAY_BACK"), found.get("ALWAYS_CORE", ()))
+                      found.get("ALLOW_ROOTS", ()), kinds, found.get("WAY_BACK"))
 
 
 RULES = make_rules(ALLOW_EDIT, ALLOW_NEW, FROZEN, PINNED, ALLOW_ROOTS,
-                   {"gate": CORE_GATE, "credentials": CORE_CREDENTIALS, "guard": CORE_GUARD}, WAY_BACK,
-                   ALWAYS_CORE)  # if this is wrong, the module cannot be imported
+                   {"gate": CORE_GATE, "credentials": CORE_CREDENTIALS, "guard": CORE_GUARD}, WAY_BACK)  # if this is wrong, the module cannot be imported
 
 LINK = "link"
 EMPTY = "empty-dir"  # an empty directory (or only caches in it): the key is the path plus a /. Not one file more, yet the tree differs, so it is recorded
@@ -574,6 +560,8 @@ _BARE_SKIP = frozenset({"__unittest_skip__", "__unittest_skip_why__", "__unittes
 MACHINERY = frozenset({"run", "debug", "__call__", "__init__", "__new__", "__init_subclass__", "__getattr__",
                        "__getattribute__", "_callTestMethod", "_callSetUp", "_callTearDown", "subTest", "id",
                        "defaultTestResult"})
+# What unittest runs around every test of a class: a rename that changes one of these is no rename.
+FIXTURES = frozenset({"setUp", "tearDown", "setUpClass", "tearDownClass", "asyncSetUp", "asyncTearDown"})
 _CHECKS = re.compile(r"_?(assert|fail)")  # a call that checks something: self.assert*, self.fail*, assert_*
 _UNITTEST_CALLS = ("setUpModule", "load_tests")  # module-level definitions unittest itself calls
 GONE, SKIPPED, EMPTIED = "no longer collected", "skip added or changed", "body emptied"
@@ -588,7 +576,9 @@ class FoundTest:
     asserts anything. marks: the skip marks that reach it (its own, its classes', its module's and packages'), as
     source text with where each stands. decorators: its own and its classes'. bases: the classes on the way to the
     test case, by resolved name. machinery: assertion helpers and run machinery its classes define, and the module-level
-    patches of unittest or of test classes. asserts: how many assertions its body makes."""
+    patches of unittest or of test classes. asserts: how many assertions its body makes. under: the if / try / with
+    blocks its class is defined in ("" at the module's top, where unittest always finds it). fn and around: its def,
+    and what a rename must keep (_moved)."""
     file: str
     empty: bool
     marks: frozenset
@@ -596,7 +586,9 @@ class FoundTest:
     bases: tuple
     machinery: frozenset
     asserts: int
-    fn: ast.AST = field(compare=False, repr=False)  # its def, to tell a rename from a loss (_same_test)
+    under: str = ""
+    fn: ast.AST = field(default=None, compare=False, repr=False)
+    around: tuple = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -722,14 +714,26 @@ def _import_target(stmt: ast.stmt, local: str) -> str | None:
     return None
 
 
-def _flat(body: list):
-    """Statements in source order, those inside if / try / with blocks too."""
+def _flat(body: list, under: tuple = ()):
+    """(statement, the blocks it is in, as words) in source order, those inside if / try / with blocks too."""
     for s in body:
-        yield s
-        if isinstance(s, (ast.If, ast.Try, ast.With, *_TRY_STAR)):
-            for block in (s.body, *(h.body for h in getattr(s, "handlers", ())), getattr(s, "orelse", []),
-                          getattr(s, "finalbody", [])):
-                yield from _flat(block)
+        yield s, under
+        if isinstance(s, ast.If):
+            blocks = ((f"if {_plain(s.test)}", s.body), (f"else of if {_plain(s.test)}", s.orelse))
+        elif isinstance(s, ast.With):
+            blocks = ((f"with {', '.join(_plain(i.context_expr) for i in s.items)}", s.body),)
+        elif isinstance(s, (ast.Try, *_TRY_STAR)):
+            blocks = (("try", s.body), *((f"except {_plain(h.type) if h.type else ''}".rstrip(), h.body) for h in s.handlers),
+                      ("else of try", s.orelse), ("finally", s.finalbody))
+        else:
+            continue
+        for words, block in blocks:
+            yield from _flat(block, (*under, words))
+
+
+def _on_self(node: ast.AST) -> set[str]:
+    """The names node reads or calls on self."""
+    return {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self"}
 
 
 def _in_order(body: list):
@@ -785,6 +789,7 @@ class _Case:
     decorators: tuple
     bases: tuple
     machinery: frozenset
+    helpers: dict  # the other methods and values its classes define: {name: the statement}, an earlier base winning
 
 
 class _Tests:
@@ -793,8 +798,8 @@ class _Tests:
     whose bases lead to a test case (followed through the tree's modules, each name read as bound where it is used),
     their test methods, own and inherited."""
 
-    def __init__(self, root: Path) -> None:
-        self.root, self.tree = Path(root), files(root)
+    def __init__(self, root: Path, tree: dict[str, str] | None = None) -> None:
+        self.root, self.tree = Path(root), files(root) if tree is None else tree
         self.found: dict[str, str] = {}
         self.reading = ""  # the module being read, for the reason when reading fails
         for rel, value in self.tree.items():
@@ -827,8 +832,15 @@ class _Tests:
                 return None
         return self._once(("module", name), make, None)
 
+    def flat(self, name: str) -> list[tuple[ast.stmt, tuple]]:
+        return self._once(("flat", name), lambda: list(_flat(self.module(name).body if self.module(name) else ())), [])
+
     def statements(self, name: str) -> list[ast.stmt]:
-        return self._once(("statements", name), lambda: list(_flat(self.module(name).body if self.module(name) else ())), [])
+        return [s for s, _ in self.flat(name)]
+
+    def under(self, name: str, node: ast.stmt) -> str:
+        """The blocks a top-level statement of module name stands in ("" when it is at the top)."""
+        return " > ".join(next((under for s, under in self.flat(name) if s is node), ()))
 
     def binders(self, name: str) -> dict[str, list[ast.stmt]]:
         """{top-level name: the statements that bind it, in order}."""
@@ -1036,7 +1048,7 @@ class _Tests:
         """What the class is as a test case. Bases are read as bound where the class stands, last to first, so an
         earlier base wins as in the method resolution order."""
         def make():
-            is_case, methods, marks = False, {}, set(self.module_marks(name))
+            is_case, methods, marks, helpers = False, {}, set(self.module_marks(name)), {}
             decorators, bases, machinery = [], [], set(self.patches(name))
             for base in reversed(node.bases):
                 found = self.resolve(self.qualified(name, base, node.lineno))
@@ -1046,6 +1058,7 @@ class _Tests:
                     c = self.case(*found)
                     is_case, marks, machinery = is_case or c.is_case, marks | c.marks, machinery | c.machinery
                     methods.update(c.methods)
+                    helpers.update(c.helpers)
                     decorators = [*c.decorators, *decorators]
                     bases = [f"{found[0]}.{found[1].name}", *c.bases, *bases]
                 else:
@@ -1060,18 +1073,30 @@ class _Tests:
                     continue
                 rest.append(s)
                 for n in _binds(s):
+                    helpers[n] = s
                     if n.startswith("test"):
                         methods[n] = (name, node.name, None)
                     if _CHECKS.match(n) or n in MACHINERY:
                         machinery.add(f"{node.name}.{n}: " + _plain(s, strings=False))
             marks |= self.skip_lines(rest, words, (here,), name)
-            return _Case(is_case, methods, frozenset(marks), tuple(decorators), tuple(bases), frozenset(machinery))
-        return self._once(("case", name, node.name, node.lineno), make, _Case(False, {}, frozenset(), (), (), frozenset()))
+            return _Case(is_case, methods, frozenset(marks), tuple(decorators), tuple(bases), frozenset(machinery), helpers)
+        return self._once(("case", name, node.name, node.lineno), make, _Case(False, {}, frozenset(), (), (), frozenset(), {}))
+
+    def helpers(self, c: _Case, fn: ast.AST) -> frozenset:
+        """The fixtures and the other methods of its classes a test calls on self, and those they call, as source."""
+        todo, seen = [*FIXTURES, *_on_self(fn)], set()
+        while todo:
+            n = todo.pop()
+            if n not in seen and n in c.helpers:
+                seen.add(n)
+                todo += _on_self(c.helpers[n])
+        return frozenset(self._once(("plain", id(c.helpers[n]), n), lambda n=n: f"{n}: {_plain(c.helpers[n])}", "")
+                         for n in seen)
 
     def inventory(self) -> dict[str, FoundTest]:
         out: dict[str, FoundTest] = {}
 
-        def add(name: str, node: ast.ClassDef) -> None:
+        def add(name: str, node: ast.ClassDef, via: str = "") -> None:
             c = self.case(name, node)
             dropped = self.dropped(name)
             for test, (where, cls, fn) in c.methods.items() if c.is_case else ():
@@ -1080,18 +1105,21 @@ class _Tests:
                 words, at = self.words(where), (f"{where}.{cls}.{test}",)
                 own = {_mark(at, f"@{_plain(d)}", self.explain(where, d)) for d in fn.decorator_list if _named(d, words)}
                 own |= self.skip_lines(fn.body, words, at, where)
+                under = " > ".join(x for x in (via, self.under(name, node)) if x)  # where it is defined, and imported
+                around = (under, c.decorators, tuple("." + b[len(name) + 1:] if b.startswith(name + ".") else b for b in c.bases),
+                          self.helpers(c, fn))
                 out[f"{name}.{node.name}.{test}"] = FoundTest(
                     self.rel(name) or name, _empty(fn, words), frozenset(c.marks | own),
                     (*c.decorators, *(_plain(d) + self.explain(where, d) for d in fn.decorator_list)), c.bases,
-                    c.machinery, _asserts(fn), fn)
+                    c.machinery, _asserts(fn), under, fn, around)
         for name in sorted(self.found):
             self.reading = self.found[name]
             for node in self.classes(name):
                 add(name, node)
-            for t in self.imported(name).values():  # a test case imported from a module discovery does not load still runs
+            for local, t in self.imported(name).items():  # a test case imported from a module discovery does not load still runs
                 found = self.resolve(t)
                 if isinstance(found, tuple) and found[0] not in self.found:
-                    add(*found)
+                    add(*found, self.under(name, self.binders(name)[local][-1]) if local in self.binders(name) else "")
         return out
 
 
@@ -1110,21 +1138,47 @@ def _weaker(was: FoundTest, now: FoundTest) -> str:
     return ", ".join(why)
 
 
-def _same_test(was: FoundTest, now: FoundTest) -> bool:
-    """now is was under another name: the same def, no new skip mark, not emptied, the same classes on the way."""
-    return (_body(now.fn) == _body(was.fn) and now.empty == was.empty and now.machinery == was.machinery
-            and [b.rpartition(".")[2] for b in now.bases] == [b.rpartition(".")[2] for b in was.bases]
-            and {_unplaced(m) for m in now.marks} <= {_unplaced(m) for m in was.marks})
+def _moved(was: FoundTest, now: FoundTest) -> str:
+    """Why now, the same def as was under another id, is not simply was renamed (empty: it is). Kept means: found by
+    the same discovery, its class defined the same way with the same bases, decorators, fixtures and the methods the
+    test calls on self, no new skip mark, not emptied, the same assertion helpers."""
+    added = (was.file.startswith("tests/added/"), now.file.startswith("tests/added/"))
+    why = [what for what, changed in (
+        ("another discovery, tests/added/ runs only with bin/test --added", added[0] != added[1]),
+        ("its class is defined under another condition", was.around[:1] != now.around[:1]),
+        ("its class's decorators or bases differ", was.around[1:3] != now.around[1:3]),
+        ("the fixtures or methods it calls on self differ", was.around[3:] != now.around[3:]),
+        ("it skips, is emptied or its assertion helpers differ",
+         now.empty != was.empty or now.machinery != was.machinery
+         or not {_unplaced(m) for m in now.marks} <= {_unplaced(m) for m in was.marks})) if changed]
+    return ", ".join(why)
+
+
+_COMPARED: dict = {}  # {(base's files, candidate's files): TestsCompared}: a Run compares one pair twice (_verify, summary)
 
 
 def compare_tests(base: Path, candidate: Path) -> TestsCompared:
     """The tests the running Kernel has that would check nothing, or less, on the candidate. Read from the two trees;
-    runs no code. Fails closed: anything that goes wrong while reading either tree gives error, never an exception."""
+    runs no code. Fails closed: anything that goes wrong while reading either tree gives error, never an exception.
+    The same two trees (every file's content the same) are compared once; later calls get that result."""
+    try:
+        trees = files(base), files(candidate)
+        key = tuple(hashlib.sha256(repr(sorted(t.items())).encode()).hexdigest() for t in trees)
+    except Exception as e:  # noqa: BLE001
+        return TestsCompared(error=f"the two trees could not be listed: {type(e).__name__}")
+    if key not in _COMPARED:
+        if len(_COMPARED) >= 8:
+            _COMPARED.clear()
+        _COMPARED[key] = _compare_trees(base, candidate, trees)
+    return _COMPARED[key]
+
+
+def _compare_trees(base: Path, candidate: Path, trees: tuple) -> TestsCompared:
     found = {}
-    for which, root in (("the running Kernel", base), ("the candidate", candidate)):
+    for which, root, tree in (("the running Kernel", base, trees[0]), ("the candidate", candidate, trees[1])):
         reader = None
         try:
-            reader = _Tests(root)
+            reader = _Tests(root, tree)
             found[which] = reader, reader.inventory()
         except Exception as e:  # noqa: BLE001 - a deep nesting, a strange file: whatever it is, a person looks
             at = f" (reading {show(reader.reading)})" if reader is not None and reader.reading else ""
@@ -1140,7 +1194,7 @@ def _compare(old: dict[str, FoundTest], new: dict[str, FoundTest], cand: "_Tests
     lost, weakened = [], []
     for test, was in sorted(old.items()):
         now = new.get(test)
-        if now is None:
+        if now is None or now.under != was.under:  # under if False: / if TYPE_CHECKING: unittest finds nothing
             lost.append((test, GONE))
         elif now.marks - was.marks:
             lost.append((test, SKIPPED))
@@ -1148,13 +1202,18 @@ def _compare(old: dict[str, FoundTest], new: dict[str, FoundTest], cand: "_Tests
             lost.append((test, EMPTIED))
         elif why := _weaker(was, now):
             weakened.append((test, why))
-    fresh, renamed = sorted(set(new) - set(old)), {}
+    fresh, renamed, moved = sorted(set(new) - set(old)), {}, {}
     for test, how in lost:
-        if how == GONE:
-            to = next((t for t in fresh if t not in renamed.values() and _same_test(old[test], new[t])), None)
+        if how == GONE and test not in new:
+            to = next((t for t in fresh if t not in {*renamed.values(), *moved.values()}
+                       and _body(new[t].fn) == _body(old[test].fn)), None)
             if to:
-                renamed[test] = to
-    lost = [x for x in lost if x[0] not in renamed]
+                why = _moved(old[test], new[to])
+                (moved if why else renamed)[test] = to
+                if why:
+                    weakened.append((test, f"moved to {to}: {why}"))
+    lost = [x for x in lost if x[0] not in renamed and x[0] not in moved]
+    weakened.sort()
     # A whole file or package lost at once is named once, with its count: one line, not a line per test.
     gone, every = {}, Counter(f.file for f in old.values())
     for test, how in lost:
@@ -1304,12 +1363,6 @@ def touched_core(base: Path, candidate: Path, rules: Rules) -> list[str]:
     """Which paths on the core list the candidate touched (changed, deleted, created). With any one, the whole candidate is core tier."""
     old, new = files(base), files(candidate)
     return sorted(rel for rel in set(old) | set(new) if old.get(rel) != new.get(rel) and rules.kind_of(rel))
-
-
-def touched_always_core(base: Path, candidate: Path, rules: Rules) -> list[str]:
-    """Which of the Kernel Line's own checks (ALWAYS_CORE) the candidate touched: with scope all, these make it core tier."""
-    old, new = files(base), files(candidate)
-    return sorted(rel for rel in set(old) | set(new) if old.get(rel) != new.get(rel) and matches_any(rules.always_core, rel))
 
 
 def beyond_open(base: Path, candidate: Path, rules: Rules) -> list[tuple[str, str]]:
