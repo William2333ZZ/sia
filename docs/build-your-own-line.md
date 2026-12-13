@@ -1,254 +1,315 @@
-# 搭一条自己的 Line
+# Build your own Line
 
-写给要在 SIA 上给自己的项目搭 Line（产线）的 Agent。读完照做，应该能走到“Order 经过我的 Line、通过检查、合并进项目”。
+This is for an agent that is building a Line for its own project on SIA. Read it and follow it. You should get as far as
+"an Order goes through my Line, passes the check, and is merged into the project".
 
-这份说明里的每条命令、配置项、校验规则都对过代码。少数没法对的地方标了“未核对”。
-例子里尖括号是占位符：`<repo>` 是 SIA 代码目录，`<home>` 是 SIA 主目录，`<pkg>` 是放 Line 包的目录。
-命令统一写成 `sia …`，实际是 `python3 <repo>/bin/sia --home <home> …`。
+Every command, config entry and validation rule here was checked against the code. The few places that could not be checked
+are marked "not checked".
+In the examples, angle brackets are placeholders: `<repo>` is the SIA code folder, `<home>` is the SIA home, `<pkg>` is the
+folder that holds the Line package.
+Commands are written as `sia ...`. In practice that is `python3 <repo>/bin/sia --home <home> ...`.
 
-词汇：Agency、Line、Station、Workflow、Agent、Kernel、Order、Deliverable、Run、Capacity，含义见 [operator-guide.zh.md](operator-guide.zh.md)。
-Kernel 只认两个沙箱身份：动手方 `implementer`（能写实现区）和把关方 `reviewer`（只能写把关区）。
+Vocabulary: Agency, Line, Station, Workflow, Agent, Kernel, Order, Deliverable, Run, Capacity. For their meaning, see
+[operator-guide.zh.md](operator-guide.zh.md).
+The Kernel knows only two sandbox roles: the implementer `implementer` (can write the work copy) and the reviewer `reviewer`
+(can write only the reviewer's folder).
 
-## 目录
+## Contents
 
-1. 要不要自己的 Line
-2. Line 包的样子
+1. Do you need your own Line
+2. What a Line package looks like
 3. `definition.json`
 4. `definition.roles.json`
 5. `stations/*.json`
-6. `tools/` 和 `console.json`
-7. 什么样的包会被拒
-8. 怎样写好一站的提示词
-9. 检查命令：真正的质量闸
-10. 登记项目和检查命令
-11. 装包和更新包
-12. 写 Order
-13. 运行和观察
-14. 配置参考
-15. 更新一个在跑的部署
-16. 出了问题怎么查
-17. 清单
+6. `tools/` and `console.json`
+7. Which packages are refused
+8. How to write a good prompt for a Station
+9. The check command: the real quality gate
+10. Register the project and the check command
+11. Install and update the package
+12. Write Orders
+13. Run and watch
+14. Config reference
+15. Update a running deployment
+16. Troubleshooting
+17. Checklist
 
-## 1. 要不要自己的 Line
+## 1. Do you need your own Line
 
-不装 Line 包时，项目的 Run 走默认 Line：动手方实现 → 把关方审查 → Kernel 跑项目登记的检查命令 → 合并。
-普通的“改代码、跑测试”项目用默认 Line 就够，只要登记项目和检查命令（第 10 节），不用写包。
+Without a Line package, a project's Runs use the default Line: the implementer implements -> the reviewer reviews -> the
+Kernel runs the project's registered check command -> merge.
+For an ordinary "change code, run tests" project the default Line is enough. Just register the project and its check
+command (section 10). You do not need a package.
 
-下面的情况才写自己的 Line 包：
+Write your own Line package only in these cases:
 
-- 要在实现之前加站（先分析、先写对照表、先定方案），并让后面的站拿到它的产物；
-- 每一站要有专门的提示词和合格标准，而不是通用的“实现”“审查”；
-- 审查要对照一份 Line 自己规定的材料（对照表、清单）；
-- 要带自己的脚本给 Agent 和检查命令共用。
+- You need Stations before implementation (analyse first, write a mapping table first, settle a plan first), and the later
+  Stations must get their output;
+- Each Station needs its own prompt and pass criteria, not the generic "implement" and "review";
+- The review must compare against material the Line itself defines (a mapping table, a checklist);
+- You want your own scripts, shared by the agents and the check command.
 
-Line 包能定的：站、顺序、退回哪一站、退几次、提示词、合格标准、脚本、控制台上站的名字和颜色。
-Line 包不能定的：时长和词元上限、沙箱里看得到什么、给不给网、哪条命令当检查命令、哪个项目用哪条 Line。这些在内核配置里，包里写了 Kernel 也不看。
+What a Line package can set: the Stations, their order, which Station work is sent back to and how many times, prompts,
+pass criteria, scripts, and the Station names and colours on the console.
+What a Line package cannot set: time and token limits, what the sandbox can see, whether there is network, which command is
+the check command, which project uses which Line. These are in the Kernel config. If a package writes them, the Kernel
+ignores them.
 
-一个主目录里可以装好几条 Line，每个项目在自己的登记里写走哪一条（`sia project line <项目名> <Line>`，或接项目时 `--line`，第 10 节）。配置里的 `"line": "<名字>"` 是默认：没写自己 Line 的项目的 Run 走它；两样都没写就走默认 Line。SIA 改自己的 Run 不受影响。
+One home can have several Lines installed. Each project says in its own registration which Line it uses
+(`sia project line <project name> <Line>`, or `--line` when you onboard the project, section 10). `"line": "<name>"` in the
+config is the default: Runs of projects that name no Line of their own use it. If neither is written, they use the default
+Line. Runs where SIA changes itself are not affected.
 
-## 2. Line 包的样子
+## 2. What a Line package looks like
 
 ```text
 <pkg>/
   line/
-    definition.json         必需。站、顺序、退回
-    definition.roles.json   角色的提示词（文件名固定：定义文件名去掉 .json 加 .roles.json）
-    stations/*.json         这条 Line 自己的 Station
-    tools/*                 脚本。Agent 和检查命令都能读，不能改
-    console.json            控制台上站的名字和颜色（只有控制台读它）
+    definition.json         Required. Stations, order, send-back
+    definition.roles.json   Role prompts (fixed file name: the definition's file name without .json, plus .roles.json)
+    stations/*.json         This Line's own Stations
+    tools/*                 Scripts. Agents and the check command can read them but not change them
+    console.json            Station names and colours on the console (only the console reads it)
 ```
 
-`sia line install <pkg>` 只抄 `<pkg>/line/` 这一个目录。`line/` 以外放什么都行（测试、部署脚本、说明），Kernel 不看。
+`sia line install <pkg>` copies only the one folder `<pkg>/line/`. You can put anything outside `line/` (tests, deploy
+scripts, notes). The Kernel does not look at it.
 
-每次 Run 开工时，Kernel 把当时装着的那一份放进现场的 `line/`。Agent 的工作目录是现场下面的 `impl/`（动手方）或 `review/`（把关方），
-所以在 Agent 和检查命令眼里，包里的脚本都在 `../line/tools/` 下。
+When each Run starts, the Kernel puts the copy installed at that moment into the workspace's `line/`. An agent's working
+folder is the workspace's `impl/` (implementer) or `review/` (reviewer),
+so for agents and the check command, the package's scripts are all under `../line/tools/`.
 
-下面用一个最小的例子贯穿全文（“一次做一个页面”），它能通过加载。真实的例子是安卓转鸿蒙那条 Line：
-分析（写对照表）→ 转译（写代码并自己跑检查）→ 审查副本闸门 → 审查（拿对照表逐条对源码）。
+One small example runs through this whole guide ("one page at a time"). It loads. The real example is the Android to
+HarmonyOS Line:
+analyse (write a mapping table) -> port (write code and run the check itself) -> review copy gate -> review (compare the
+source with the mapping table line by line).
 
 ## 3. `definition.json`
 
 ```json
 {
   "name": "page-port",
-  "purpose": "一次做一个页面：先写清单，再照清单实现，最后对照清单审查。",
+  "purpose": "One page at a time: write a checklist first, implement from it, then review against it.",
   "nodes": [
-    {"id": "plan", "kind": "agent", "station": "page-plan", "role": "计划", "seat": "implementer",
+    {"id": "plan", "kind": "agent", "station": "page-plan", "role": "Plan", "seat": "implementer",
      "produces": ["analysis"]},
-    {"id": "build", "kind": "agent", "station": "page-build", "role": "实现", "seat": "implementer",
+    {"id": "build", "kind": "agent", "station": "page-build", "role": "Build", "seat": "implementer",
      "needs": ["plan"], "produces": ["work_product"],
-     "criteria": ["清单里标了“做”的每一条都有代码"]},
+     "criteria": ["Every item marked \"do\" in the checklist has code"]},
     {"id": "review-copy", "kind": "gate", "op": "review_copy", "role": "implementer", "needs": ["build"]},
-    {"id": "review", "kind": "agent", "station": "page-review", "role": "审查", "seat": "reviewer",
+    {"id": "review", "kind": "agent", "station": "page-review", "role": "Review", "seat": "reviewer",
      "needs": ["review-copy"], "reject_to": "build", "max_reworks": 2}
   ]
 }
 ```
 
-### 顶层的键
+### Top-level keys
 
-只认这几个，多一个就拒绝（写错成 `afterr` 之类也拒绝）：
+Only these keys are accepted. One extra key is refused (a typo such as `afterr` is refused too):
 
-| 键 | 类型 | 意思 |
-|---|---|---|
-| `name` | 字符串 | Line 的名字。必须是小写字母、数字、连字符，字母或数字开头，最长 40；`sia line install` 和配置里的 `"line"` 都按它认 |
-| `purpose` | 字符串，可省 | 一句话说这条 Line 干什么 |
-| `nodes` | 非空列表 | 每一站一个节点，见下 |
-| `after` | 字符串列表，可省 | 节点做完后由 Kernel 做的 Station 名（`runner` 必须是 `kernel`）。项目的 Run 里，检查和合并本来就由 Kernel 按项目登记的命令做，真实的包没写它；写了对项目 Run 有什么影响未核对，建议不写 |
-| `wrapup` | 对象，可省 | 收尾：`{"node": 节点id, "role": 角色, "requests": [...], "skills": [...]}`。`requests` 只能取 `skill`、`file_issue`、`suggest_label` |
-| `deliverable` | 字符串，可省 | 指名一个声明了 `produces` 的尾节点，它的产物全文会附在结束摘要后面。只适合“Deliverable 是一份文档”的 Line |
-| `说明` | 任意，可省 | 给人看的备注 |
+- `name` (string): the Line's name. Lowercase letters, digits and hyphens only, starting with a letter or digit, at most
+  40 characters. `sia line install` and `"line"` in the config both go by it.
+- `purpose` (string, optional): one sentence on what this Line does.
+- `nodes` (non-empty list): one node per Station, see below.
+- `after` (list of strings, optional): names of Stations the Kernel runs after the nodes are done (their `runner` must be
+  `kernel`). In a project Run, the Kernel already runs the check and the merge with the project's registered command, so
+  the real package does not use it. What it does in a project Run is not checked. Better leave it out.
+- `wrapup` (object, optional): the wrap-up: `{"node": node id, "role": role, "requests": [...], "skills": [...]}`.
+  `requests` can only be `skill`, `file_issue`, `suggest_label`.
+- `deliverable` (string, optional): names a last node that declares `produces`. The full text of its output is attached
+  after the closing summary. Only for Lines whose Deliverable is a document.
+- `说明` (any, optional): a note for people. The key is the Chinese word for "note"; the loader accepts only this spelling.
 
-### 节点的字段
+### Node fields
 
-`kind` 是 `agent`（Agent 做的一站）或 `gate`（闸门，让 Kernel 做一个操作）。
+`kind` is `agent` (a Station an agent works) or `gate` (a gate that has the Kernel do one operation).
 
-`agent` 节点只认这些字段：
+An `agent` node accepts only these fields:
 
-| 字段 | 意思和规则 |
-|---|---|
-| `id` | 必需，不重复。小写字母或数字开头，可含连字符，最长 40。不能是 `work`、`fix`、`amend`、`submit-spec`、`submit-tickets`、`open-pr`、`wrapup-followup`、`wrapup-op`，也不能以 `wrapup-`、`skill-` 开头。Kernel 的记录和控制台里，这一站就叫这个 `id` |
-| `station` | 引用哪个 Station。先找包里的 `stations/`，再找 SIA 自带的；同名用包里的。引用不存在的、或 `runner` 是 `kernel` 的，拒绝 |
-| `role` | 角色名，用来从 `definition.roles.json` 取提示词。不写就取 Station 里 Agent 的角色。没写 `station` 也没写 `role` 的拒绝 |
-| `seat` | 沙箱身份，只能是 `implementer` 或 `reviewer`。不写时这样推：`role` 本身就是这两个之一就用它；否则引用审查类 Station 的是 `reviewer`，其余是 `implementer`。建议都写明 |
-| `needs` | 排在谁后面：节点 `id` 的列表。不写就是第一站。必须存在，不能成环 |
-| `produces` | 这一站交出的产物名列表（自己起名，不能重复）。Agent 做完时要在 `.sia/result.json` 写 `{"artifacts": {"名字": "内容"}}`，给全才算做完；内容会原样写进下游站的提示词。所以让 Agent 只交文件路径，不交全文。没写 `produces` 的站，Agent 写 `{"done": "一句话"}` 表示做完 |
-| `criteria` | 这条 Line 在这一站上加的合格标准（非空字符串列表）。只能写在引用了 `station` 的节点上。提示词里先列 Station 自己的，再列这里的 |
-| `brief` | 另加的一段说明（字符串）。写了会接在角色提示词后面。包里有角色文件时，没写 `brief` 的节点必须能在里面找到它的角色 |
-| `reject_to` | 审不过退回哪一站：必须是它的严格上游（沿 `needs` 往前能走到），不能是自己 |
-| `max_reworks` | 最多退几次，整数，至少 1。超过就按不通过收尾 |
+- `id`: required, unique. Starts with a lowercase letter or digit, may contain hyphens, at most 40 characters. It cannot be
+  `work`, `fix`, `amend`, `submit-spec`, `submit-tickets`, `open-pr`, `wrapup-followup`, `wrapup-op`, and cannot start with
+  `wrapup-` or `skill-`. In the Kernel's records and on the console, the Station is called by this `id`.
+- `station`: which Station it uses. The package's `stations/` is searched first, then SIA's own Stations; on a name clash
+  the package's wins. A Station that does not exist, or whose `runner` is `kernel`, is refused.
+- `role`: the role name, used to take the prompt from `definition.roles.json`. If missing, the role of the agent in the
+  Station is used. A node with neither `station` nor `role` is refused.
+- `seat`: the sandbox role, only `implementer` or `reviewer`. If missing it is inferred: if `role` is itself one of the two,
+  that one; otherwise a node that uses a review Station is `reviewer` and the rest are `implementer`. Better write it
+  always.
+- `needs`: which nodes it comes after: a list of node `id`s. If missing, it is the first Station. They must exist and must
+  not form a cycle.
+- `produces`: the names of the outputs this Station hands over (you choose the names, no duplicates). When the agent is
+  done it must write `{"artifacts": {"name": "content"}}` to `.sia/result.json`, all of them, or it is not done. The content
+  goes as is into the prompts of the Stations downstream. So have the agent hand over file paths only, never whole texts.
+  For a Station without `produces`, the agent writes `{"done": "one sentence"}` to say it is done.
+- `criteria`: pass criteria this Line adds at this Station (a non-empty list of strings). Only on a node that uses a
+  `station`. The prompt lists the Station's own criteria first, then these.
+- `brief`: an extra piece of text (a string). If written, it follows the role prompt. When the package has a roles file, a
+  node without `brief` must find its role in it.
+- `reject_to`: which Station a failed review sends work back to. It must be a strict upstream node (reachable backwards
+  along `needs`), and not the node itself.
+- `max_reworks`: at most how many times work is sent back, an integer of at least 1. Beyond that, the Run ends as failed.
 
-`gate` 节点只认 `id`、`kind`、`role`、`needs`、`op`、`params`。`op` 只有两种：
+A `gate` node accepts only `id`, `kind`, `role`, `needs`, `op`, `params`. There are only two `op`s:
 
-- `review_copy`：没有参数。让 Kernel 把实现区此刻的内容做成审查副本交给把关方。**审查站前面必须有它。**
-  加载时不查这一条，但合并前 Kernel 会核对“要合并的这一份是不是把关方最后拿到的审查副本”，对不上就拒绝交付。
-- `open_pr`：参数正好是 `title` 和 `body`，各写成 `"节点id.产物名"`（或它们的列表），来源必须是闸门上游节点声明过的产物。
+- `review_copy`: no parameters. The Kernel makes the work copy's current content into a review copy and gives it to the
+  reviewer. **A review Station must have it before it.**
+  Loading does not check this. But before the merge, the Kernel checks that the copy to be merged is the last review copy
+  the reviewer got. If not, it refuses to deliver.
+- `open_pr`: the parameters are exactly `title` and `body`, each written as `"node id.output name"` (or a list of these).
+  The source must be an output declared by a node upstream of the gate.
 
-### 关于审查站
+### About review Stations
 
-审查站指引用了审查类 Station（Station 里 `"reviews": true`）的 `agent` 节点。认的是 Station 的 `reviews`，不看节点叫什么名字。
+A review Station is an `agent` node that uses a review Station (`"reviews": true` in the Station). What counts is the
+Station's `reviews`, not the node's name.
 
-- 包里的每个审查站都**必须**写 `reject_to` 和 `max_reworks`，缺了整个包在入口被拒。
-- 只有审查站能写这两样；写在别的节点上也拒绝。
-- 审的和做的不能是同一个 Station（它的上一站、它的 `reject_to` 目标都不能和它引用同一个 Station）。
-- 审查站的 Agent 在 `.sia/result.json` 写 `{"verdict": "pass" 或 "fail", "report": "结论全文"}`。`fail` 时 `report` 原文交回 `reject_to` 那一站，那一站和它的下游重做。
-- 审查站的提示词由 SIA 加上 `/mattpocock-skills:code-review` 开头；Kernel 只承认这样的审查轮里写的判定。这是自动的，不用你管，但不要在提示词里教把关方用别的方式交结论。
+- Every review Station in the package **must** have `reject_to` and `max_reworks`. If one is missing, the whole package is
+  refused at the entry.
+- Only review Stations can have these two. On any other node they are refused.
+- The Station that reviews and the Station that does the work cannot be the same Station (neither its upstream Station nor
+  its `reject_to` target can use the same Station as it does).
+- The review Station's agent writes `{"verdict": "pass" or "fail", "report": "the full verdict"}` to `.sia/result.json`.
+  On `fail`, `report` goes back word for word to the `reject_to` Station, and that Station and those downstream of it work
+  again.
+- SIA starts the review Station's prompt with `/mattpocock-skills:code-review`. The Kernel accepts only a verdict written in
+  such a review round. This is automatic and needs nothing from you, but do not teach the reviewer in the prompt to hand in
+  the verdict any other way.
 
-### 进出要对得上
+### Inputs and outputs must match
 
-每个 Station 声明 `inputs` 和 `outputs`（产物的“种类”名）。加载时检查：一站的每个 `input` 必须出现在它上游相邻那些站的 `outputs` 里；
-闸门直接穿过；第一站只能要 `request`。例子里：`page-plan` 要 `request` 交 `analysis`，`page-build` 要 `analysis` 交 `work_product`，`page-review` 要 `work_product`。
+Each Station declares `inputs` and `outputs` (output "kinds"). Loading checks that every `input` of a Station appears in the
+`outputs` of the Stations right upstream of it.
+Gates pass straight through. The first Station can only take `request`. In the example: `page-plan` takes `request` and
+hands out `analysis`, `page-build` takes `analysis` and hands out `work_product`, `page-review` takes `work_product`.
 
 ## 4. `definition.roles.json`
 
 ```json
 {
   "roles": [
-    {"name": "计划", "prompt": "你为任务单指定的这一页写清单 docs/plan/<页>.md：每个功能一行，写明出处和落在哪个文件。拿不准的单列，不要猜。产物只交文件路径。"},
-    {"name": "实现", "prompt": "照清单实现。写完自己运行 bash ../line/tools/check.sh，直到通过；不许为了通过去改检查脚本。正文末尾若有以【内核说明 开头的一段，先解决它。"},
-    {"name": "审查", "prompt": "拿清单逐条对代码。漏功能、空实现、写死的假数据都不通过。没有跑过的检查如实写“没有验证”。"}
+    {"name": "Plan", "prompt": "For the page the locked Order names, write the checklist docs/plan/<page>.md: one line per feature, with where it comes from and which file it lands in. List what you are unsure of separately; do not guess. Hand over the file path only."},
+    {"name": "Build", "prompt": "Implement from the checklist. When done, run bash ../line/tools/check.sh yourself until it passes; never change the check script to pass. If the body ends with a paragraph that starts with the Kernel note mark (内核说明), resolve it first."},
+    {"name": "Review", "prompt": "Compare the code with the checklist item by item. Missing features, empty implementations and hard-coded fake data all fail. Write a check you did not run as \"not verified\"."}
   ]
 }
 ```
 
-| 字段 | 规则 |
+| Field | Rule |
 |---|---|
-| `roles` | 非空列表 |
-| `name` | 必需，不重复。节点的 `role` 按它取 |
-| `prompt` | 必需，非空。这个角色的整段说明 |
-| `description` | 可省，字符串，给人看 |
-| `skills` | 可省，字符串列表。同一个技能不能出现在两个角色里。注意：按 Line 包走时，提示词里列的“可请求的技能”取自 SIA 自带的两个身份的名单，Kernel 也只按那张固定的分工表放行，这里写了不会多出技能 |
-| `artifacts` | 可省，字符串列表，没有代码读它 |
+| `roles` | Non-empty list |
+| `name` | Required, unique. A node's `role` is looked up by it |
+| `prompt` | Required, non-empty. The whole text for this role |
+| `description` | Optional string, for people |
+| `skills` | Optional list of strings. One skill cannot be in two roles. See the note below |
+| `artifacts` | Optional list of strings. No code reads it |
 
-多一个字段就拒绝。角色文件在而某个没写 `brief` 的节点找不到角色，包在入口被拒；没有角色文件时不报错，但 Agent 只拿到一个角色名，所以一定要带这个文件。
+On `skills`: when a Run goes by a Line package, the "skills you can request" listed in the prompt come from the lists of
+SIA's own two roles, and the Kernel allows only what its fixed table of who does what allows. Writing skills here adds
+none.
+
+One extra field is refused. If the roles file exists and a node without `brief` finds no role in it, the package is refused
+at the entry. Without a roles file there is no error, but the agent gets only a role name. So always ship this file.
+
+The Kernel note mark in the Build prompt starts the note the Kernel writes when it sends work back (section 8). It is the
+bracketed Chinese word `内核说明` ("Kernel note") until the prompts move to English, so the prompt names it as written.
 
 ## 5. `stations/*.json`
 
-一个文件一个 Station：
+One file per Station:
 
 ```json
 {
   "name": "page-review",
-  "purpose": "拿清单逐条审查实现。",
-  "criteria": ["清单里每一条都核对过", "不通过时写明哪一行、为什么"],
+  "purpose": "Review the implementation against the checklist item by item.",
+  "criteria": ["Every item in the checklist was checked", "A fail says which line and why"],
   "runner": "agent",
   "reviews": true,
-  "agents": [{"role": "审查", "skills": []}],
+  "agents": [{"role": "Review", "skills": []}],
   "inputs": ["work_product"],
   "outputs": ["work_product", "verdict"]
 }
 ```
 
-| 字段 | 规则 |
-|---|---|
-| `name` | 必需，库里唯一。和 SIA 自带的站同名时用包里的 |
-| `purpose` | 必需，非空 |
-| `criteria` | 必需，非空字符串列表。这一站的通用合格标准，会写进提示词 |
-| `runner` | `agent` 或 `kernel`。包里自己的站一般都是 `agent` |
-| `reviews` | 布尔，可省，默认 `false`。写 `true` 就是审查类的站：节点必须带 `reject_to` / `max_reworks`，身份默认是 `reviewer` |
-| `agents` | `runner` 是 `agent` 时恰好一个 `{"role": "角色名", "skills": [...]}`；`kernel` 时必须为空。`skills` 的作用同上一节的说明 |
-| `inputs` / `outputs` | 必需，非空字符串列表。要原样往后传的东西，在 `outputs` 里再写一遍（审查站把 `work_product` 也写进 `outputs`） |
-| `environment` | 可省，`{"reads": [...], "writes": [...], "tools": [...]}`。只是声明，没有东西按它执行 |
+- `name`: required, unique in the library. On a name clash with one of SIA's own Stations, the package's is used.
+- `purpose`: required, non-empty.
+- `criteria`: required, a non-empty list of strings. This Station's general pass criteria; they go into the prompt.
+- `runner`: `agent` or `kernel`. A package's own Stations are almost always `agent`.
+- `reviews`: boolean, optional, default `false`. `true` makes it a review Station: the node must have `reject_to` /
+  `max_reworks`, and its role defaults to `reviewer`.
+- `agents`: with `runner` `agent`, exactly one `{"role": "role name", "skills": [...]}`; with `kernel`, it must be empty.
+  `skills` works as described in the previous section.
+- `inputs` / `outputs`: required, non-empty lists of strings. Anything to pass on as is must be written again in `outputs`
+  (a review Station also lists `work_product` in `outputs`).
+- `environment`: optional, `{"reads": [...], "writes": [...], "tools": [...]}`. It only declares; nothing enforces it.
 
-SIA 自带、可以直接引用的站：`implement`（要 `request`，交 `work_product`）、`review`（审查类；要 `work_product`）、
-`requirement-clarify`、`solution-design`、`delivery-summary`、`intake`，以及由 Kernel 做的 `check`、`install`。
+SIA's own Stations that you can use directly: `implement` (takes `request`, hands out `work_product`), `review` (a review
+Station; takes `work_product`),
+`requirement-clarify`, `solution-design`, `delivery-summary`, `intake`, and `check` and `install`, which the Kernel does.
 
-`stations/` 下所有 `*.json` 都会被读，任何一个读不了，整个包不能用（见第 16 节的 `._*` 文件）。
+Every `*.json` under `stations/` is read. If any one cannot be read, the whole package cannot be used (see the `._*` files
+in section 16).
 
-## 6. `tools/` 和 `console.json`
+## 6. `tools/` and `console.json`
 
-**`tools/`**：放脚本。目录下所有文件的相对路径会列进每一站的提示词（“`../line/tools/<文件>`”），Agent 可以运行它们，但改不了。
-检查命令也从这里调脚本，这样“Agent 自己跑的检查”和“Kernel 最后跑的检查”是同一份。脚本只在沙箱里跑：Linux 上没有网络，`/tmp` 是空的。
+**`tools/`**: put scripts here. The relative path of every file in it is listed in every Station's prompt
+("`../line/tools/<file>`"). Agents can run them but cannot change them.
+The check command also calls scripts from here, so "the check the agent runs itself" and "the check the Kernel runs at the
+end" are the same one. The scripts run only in the sandbox: on Linux there is no network, and `/tmp` is empty.
 
-**`console.json`**：只给只读控制台用，Kernel 不读。
+**`console.json`**: only for the read-only console. The Kernel does not read it.
 
 ```json
 {
   "line": "page-port",
   "stations": [
-    {"id": "plan", "label": "计划", "color": "#4fc3f7"},
-    {"id": "build", "label": "实现", "color": "#ffb74d"},
-    {"id": "review", "label": "审查", "color": "#ba68c8"},
-    {"id": "device", "label": "真机", "color": "#e57373", "state": "blocked", "why": "没有设备"}
+    {"id": "plan", "label": "Plan", "color": "#4fc3f7"},
+    {"id": "build", "label": "Build", "color": "#ffb74d"},
+    {"id": "review", "label": "Review", "color": "#ba68c8"},
+    {"id": "device", "label": "Device", "color": "#e57373", "state": "blocked", "why": "no device"}
   ]
 }
 ```
 
-| 字段 | 意思 |
+| Field | Meaning |
 |---|---|
-| `line` | Line 的名字 |
-| `stations` | 对象列表。不是列表的话，控制台忽略整个文件并在警告里写明 |
-| `id` | 必需，和 `definition.json` 里节点的 `id` 对上，时间线上那一段才有名字和颜色。闸门不用列 |
-| `label` | 显示的名字；不写用 `id` |
-| `color` | `#rgb` 或 `#rrggbb`；别的写法当没写，画成灰色 |
-| `state` / `why` | `state` 写 `blocked` 的站画成发灰的虚线框，并显示 `why`。用来标“这一站还没有”（例如等设备） |
+| `line` | The Line's name |
+| `stations` | A list of objects. If it is not a list, the console ignores the whole file and says so in a warning |
+| `id` | Required. It must match a node `id` in `definition.json`; only then does that part of the timeline get a name and colour. Gates need no entry |
+| `label` | The name shown; without it, the `id` |
+| `color` | `#rgb` or `#rrggbb`; anything else counts as missing and is drawn grey |
+| `state` / `why` | With `state` `blocked` the Station is a greyed dashed box showing `why`: it does not exist yet (say, it waits for a device) |
 
-## 7. 什么样的包会被拒
+## 7. Which packages are refused
 
-两个时点，查的东西不一样。
+There are two points in time, and they check different things.
 
-**`sia line install` 时**（只查这些，定义写得对不对不查）：
+**At `sia line install`** (only these; it does not check whether the definition is right):
 
-- `<pkg>` 里没有 `line/` 目录，或它是符号链接；
-- `line/` 里有符号链接或别的非普通文件；
-- `line/` 总大小超过 5 MB；
-- `line/definition.json` 读不出 `name`，或 `name` 不是小写字母、数字、连字符。
+- `<pkg>` has no `line/` folder, or it is a symbolic link;
+- `line/` contains a symbolic link or another file that is not a regular file;
+- `line/` is larger than 5 MB in all;
+- `line/definition.json` has no readable `name`, or `name` is not lowercase letters, digits and hyphens.
 
-**每次 Run 开工、SIA 读包时**（有一条不过，这次 Run 就失败，不会改走默认 Line）：
+**At the start of every Run, when SIA reads the package** (if one of these fails, that Run fails; it does not fall back to
+the default Line):
 
-- `definition.json` 读不了、不是合法 JSON；`name` 和配置里的 Line 名对不上；
-- 顶层有不认识的键；`nodes` 为空；节点有不认识的字段；`kind`、`op` 不认识；
-- 节点 `id` 重复、不合写法、撞了保留名；
-- `needs` 指向不存在的节点、成环；
-- 引用的 Station 不存在、或是 Kernel 做的站；进出对不上；
-- `stations/` 里有读不了或不合格的文件（缺字段、多字段、类型不对、重名）；
-- 审查站没写 `reject_to` / `max_reworks`；非审查站写了；`reject_to` 不在上游；审的和做的是同一个 Station；
-- `seat` 不是两个身份之一；
-- 没写 `brief` 的节点在角色文件里找不到角色，或角色文件本身不合格；
-- `wrapup` 的 `role` 既不是沙箱身份也不是任何节点的角色。
+- `definition.json` cannot be read or is not valid JSON; `name` does not match the Line name in the config;
+- an unknown top-level key; `nodes` is empty; a node has an unknown field; an unknown `kind` or `op`;
+- a node `id` is repeated, badly formed, or a reserved name;
+- `needs` points to a node that does not exist, or forms a cycle;
+- a Station it uses does not exist, or is a Station the Kernel does; inputs and outputs do not match;
+- `stations/` has a file that cannot be read or is not valid (missing fields, extra fields, wrong types, duplicate names);
+- a review Station has no `reject_to` / `max_reworks`; a non-review Station has them; `reject_to` is not upstream; the
+  Station that reviews is the Station that does the work;
+- `seat` is not one of the two roles;
+- a node without `brief` finds no role in the roles file, or the roles file itself is not valid;
+- the `role` of `wrapup` is neither a sandbox role nor the role of any node.
 
-所以**装之前自己先读一遍包**。`sia lines check` 用的是 SIA 自带的站库，不认包里的 `stations/`，也查不出“审查站没写 `reject_to`”，不要靠它。
-可靠的办法是直接调加载代码（和运行时是同一段）。取出要用的那一版 SIA 的 `sia/` 目录，在它的上一级运行：
+So **read the package yourself before you install it**. `sia lines check` uses SIA's own Station library. It does not know
+the package's `stations/`, and it cannot find "a review Station without `reject_to`". Do not rely on it.
+The reliable way is to call the loading code directly (the same code as at run time). Take the `sia/` folder of the SIA
+version you will use, and run this in the folder above it:
 
 ```bash
 python3 -B -c '
@@ -257,243 +318,333 @@ from sia import linepackage
 d = sys.argv[1]
 name = json.load(open(d + "/definition.json", encoding="utf-8"))["name"]
 p = linepackage.load({"project": {}, "line": {"name": name, "dir": d}})
-print("能用：", [(n.id, n.seat or "gate") for n in p.defn.nodes], p.tools)
-' <pkg 的绝对路径>/line
+print("usable:", [(n.id, n.seat or "gate") for n in p.defn.nodes], p.tools)
+' <absolute path of pkg>/line
 ```
 
-通过就打印每一站和它的身份；不通过抛 `DefinitionError`，最后一行写着哪一站、什么问题。把这条放进包自己的测试里。
+If it passes, it prints every Station and its role. If not, it raises `DefinitionError`, and the last line says which
+Station and what the problem is. Put this in the package's own tests.
 
-## 8. 怎样写好一站的提示词
+## 8. How to write a good prompt for a Station
 
-一站的 Agent 实际拿到的提示词，按顺序是：项目说明和通用规矩（SIA 加的）→ `../line/tools/` 下的脚本清单 → `你的角色：<role>` 加角色文件里的 `prompt` →
-节点的 `brief` → 合格标准（Station 的 `criteria` 加节点的 `criteria`）→ Order 的正文 → 上游站的产物 → 被退回时的审查结论原文 → 怎样交结果。
+The prompt a Station's agent really gets is, in order: the project description and general rules (added by SIA) -> the list
+of scripts under `../line/tools/` -> `Your role: <role>` plus the role's `prompt` from the roles file ->
+the node's `brief` -> the pass criteria (the Station's `criteria` plus the node's `criteria`) -> the Order's body -> the
+outputs of the upstream Stations -> the review verdict, word for word, when work was sent back -> how to hand in the result.
 
-写的时候：
+When you write it:
 
-- **一站只做一件事，写明交什么文件、放在哪。** 例子里计划站只写 `docs/plan/<页>.md`。下游站按固定路径去读，不靠上游“说了什么”。
-- **产物只交路径。** `artifacts` 的内容会整段进下游的提示词；单条提示词超过 120000 字节就启动不了。
-- **规定一个机器能查的格式。** 鸿蒙那条 Line 把对照表的表头写死成四列，“这次”一列只能写 做 / 不做，“落在”一列写 `相对路径#符号`。这样检查脚本才查得了。
-- **把“不许”写具体。** “不许留 TODO”“不许写空的点击处理”“不许用写死的假数据顶替”比“保证质量”有用，而且前两条脚本能查。
-- **让动手方自己先跑检查命令**，写明命令原文（`bash ../line/tools/check.sh`），并写明不许为了通过去改检查用到的东西。
-- **告诉它怎么读 Kernel 的话。** 检查没过或合并冲突时，Kernel 把原因写在交回的说明里，以“【内核说明”开头。角色提示词里写一句“正文末尾若有以【内核说明 开头的一段，先解决它”。
-- **审查站写“找不该通过的理由”**，并逐条列出什么算不通过；让它如实写“没有验证”，不许把没跑的检查写成通过。
-- **不要在提示词里写路径以外的环境细节、密钥、地址。** 需要的路径由 Order 正文给，或由检查命令的环境变量给。
-- 提示词管不住的事不要只靠提示词：能写成检查的写成检查（下一节）。
+- **One Station does one thing. Say which file it hands over and where it goes.** In the example the plan Station writes
+  only `docs/plan/<page>.md`. The Stations downstream read that fixed path. They do not rely on what the upstream Station
+  "said".
+- **Outputs are paths only.** The content of `artifacts` goes whole into the downstream prompts. A single prompt over 120000
+  bytes cannot start.
+- **Set a format a machine can check.** The HarmonyOS Line fixes the mapping table's header to four columns. The "this time"
+  column can only say do / don't, and the "lands in" column says `relative/path#symbol`. Only then can the check script
+  check it.
+- **Make the "don'ts" concrete.** "No TODO left", "no empty click handler", "no hard-coded fake data in its place" are more
+  useful than "ensure quality", and a script can check the first two.
+- **Have the implementer run the check command itself first.** Write the command as it is
+  (`bash ../line/tools/check.sh`), and say it must never change what the check uses in order to pass.
+- **Tell it how to read the Kernel's words.** When the check fails or a merge conflicts, the Kernel writes the reason in the
+  note it hands back. The note starts with the Kernel note mark, the bracketed word `内核说明`. Put a sentence in the role
+  prompt: "If the body ends with a paragraph that starts with the Kernel note mark (内核说明), resolve it first".
+- **Tell the review Station to "look for reasons it should not pass"**, and list item by item what counts as a fail. Have it
+  write "not verified" honestly; it must never write a check it did not run as passed.
+- **Do not put environment details other than paths, keys or addresses in the prompt.** The paths it needs come from the
+  Order's body, or from the check command's environment variables.
+- Do not rely on the prompt alone for what a prompt cannot hold: what can be written as a check, write as a check (next
+  section).
 
-## 9. 检查命令：真正的质量闸
+## 9. The check command: the real quality gate
 
-审查只是一道筛子：同一个模型审自己，会在同样的地方看走眼。**能不能合并，由 Kernel 在沙箱里跑的那一条检查命令说了算，只看退出码。**
+Review is only a sieve: the same model reviewing itself misses the same things. **Whether a change can be merged is decided
+by the one check command the Kernel runs in the sandbox, and only by its exit code.**
 
-- 时点：把关方通过之后、合并之前。查的是真要合并的那棵树（目标分支动过的话，是合并之后的树）。
-- 在哪跑：一份专用副本里，身份是动手方，工作目录是项目根；包在 `../line/` 下。Linux 上没有网络。
-- 时限：默认 600 秒，内核配置 `checks_timeout_seconds` 可改。超时按不通过，而且不交回动手方，直接失败。
-- 没过：Kernel 把原因和输出的末尾交回动手方改，改完重新审查、重新检查；最多交回 2 次，再不过这次 Run 失败。
-- 命令登记在内核配置里，只有决定方能改；Agent 改不了“跑哪条命令”。但命令调用的脚本如果在项目仓库里，Agent 改得了，所以**把检查脚本放在 Line 包的 `tools/` 里**（现场里只读）。
+- When: after the reviewer passes the change, before the merge. It checks the tree that will really be merged (if the
+  target branch moved, the tree after the merge).
+- Where it runs: in a copy of its own, as the implementer, with the project root as the working folder; the package is
+  under `../line/`. On Linux there is no network.
+- Time limit: 600 seconds by default; `checks_timeout_seconds` in the Kernel config changes it. A timeout counts as a fail,
+  and the work is not sent back to the implementer: the Run fails directly.
+- On a fail: the Kernel hands the reason and the end of the output back to the implementer to fix. After the fix it is
+  reviewed and checked again. Work is sent back at most 2 times; if it still fails, the Run fails.
+- The command is registered in the Kernel config, and only the decision maker can change it. Agents cannot change "which
+  command runs". But if the scripts the command calls are in the project repository, agents can change them. So **put the
+  check scripts in the Line package's `tools/`** (read-only in the workspace).
 
-### 检查要查什么
+### What the check must check
 
-只跑编译或测试不够：空的实现也编得过。检查必须让“什么都没做”和“做了一半”过不去。
+Running only the build or the tests is not enough: an empty implementation builds too. The check must keep both "did
+nothing" and "did half" from passing.
 
-鸿蒙那条 Line 的 `tools/check.sh` 分两步：先跑 `tools/check_table.py` 查对照表，再把工程拷到临时目录里真的编译，找到编出来的包才算过。
-`check_table.py` 值得照抄思路，它这样保证空活过不去：
+The HarmonyOS Line's `tools/check.sh` has two steps. First it runs `tools/check_table.py` on the mapping table. Then it
+copies the project to a temporary folder and really builds it; it passes only if the built package is found.
+The idea of `check_table.py` is worth copying. This is how it keeps empty work from passing:
 
-- `docs/port/` 下一份对照表都没有 → 不过；表里一行都没有 → 不过；
-- 表头不是规定的四列、分隔行不对、某行不是四列、“出处”或“怎么做”为空 → 不过；
-- “这次”不是 做 / 不做 → 不过；
-- 每条“做”的行，“落在”必须是 `相对路径#符号`：路径必须在工程内、文件真的存在、文件里真的出现这个符号（按完整的标识符匹配）→ 否则不过；
-- 被“落在”指到的文件里含 `TODO`、`FIXME`，或有空的点击处理 → 不过。
+- no mapping table at all under `docs/port/` -> fail; a table with no rows -> fail;
+- the header is not the four required columns, the separator row is wrong, a row is not four columns, "where from" or "how"
+  is empty -> fail;
+- "this time" is not do / don't -> fail;
+- for every "do" row, "lands in" must be `relative/path#symbol`: the path must be inside the project, the file must really
+  exist, and the symbol must really appear in the file (matched as a whole identifier) -> otherwise fail;
+- a file that "lands in" points to contains `TODO` or `FIXME`, or has an empty click handler -> fail.
 
-也就是：Agent 在表里承诺的每一条，机器都去代码里找到了对应的东西。写了承诺没写代码、写了代码但是空壳，都过不去。
-它查不了的（行为和原来不一样、整条功能没列进表）留给审查站，提示词里要点名。
+That is: for every item the agent promised in the table, the machine found the matching thing in the code. A promise
+without code, or code that is an empty shell, cannot pass.
+What it cannot check (behaviour that differs from the original, a whole feature left out of the table) is left to the review
+Station. Name these in its prompt.
 
-写自己的检查时：
+When you write your own check:
 
-- 退出码 0 才算过；失败原因打到标准错误，最后几行要让人和 Agent 都看得懂（Kernel 把输出的末尾交回动手方）。
-- 不写文件到项目目录里；要编译就拷到临时目录。
-- 不联网。依赖要预先放在一个只读目录里，用内核配置 `sandbox_read` 让沙箱看得到，再用环境变量把路径传给脚本。
-- 缺环境（环境变量没给、工具不全）要明确失败并说缺什么，不要当成通过。
-- 只用机器上肯定有的东西（`bash`、`python3` 标准库）。
+- Only exit code 0 is a pass. Print the reason for a fail to standard error. The last lines must make sense to both people
+  and agents (the Kernel hands the end of the output back to the implementer).
+- Do not write files into the project folder. To build, copy to a temporary folder.
+- No network. Put dependencies in a read-only folder beforehand, let the sandbox see it with `sandbox_read` in the Kernel
+  config, and pass the path to the script with an environment variable.
+- If the environment is missing something (an environment variable not given, tools not all there), fail clearly and say
+  what is missing. Never treat it as a pass.
+- Use only what is surely on the machine (`bash`, the `python3` standard library).
 
-## 10. 登记项目和检查命令
+## 10. Register the project and the check command
 
-### 一条命令接上（推荐）
+### Connect with one command (recommended)
 
 ```bash
-sia project onboard <所有者>/<仓库> --check "<检查命令>" [--line <pkg 或 Line 名>] [--queue own] [--seats <N>] --dry-run
+sia project onboard <owner>/<repo> --check "<check command>" [--line <pkg or Line name>] [--queue own] [--seats <N>] --dry-run
 ```
 
-先带 `--dry-run` 看它会做什么、每一步怎么撤销，再去掉 `--dry-run` 运行。它依次：
+First run it with `--dry-run` to see what it would do and how to undo each step. Then run it without `--dry-run`. In order,
+it:
 
-1. 查项目的仓库连得上、是私有的、目标分支在（或仓库是空的）。哪一样不对就拒绝，什么都不改（退出码 2）；
-2. 本地队列时可以写一个本机的 git 目录代替 `<所有者>/<仓库>`：登记成 `local/<目录名>`，Kernel 的本机仓库里还没有目标分支时，把这个目录的 HEAD 推进去；
-3. `--line` 写目录就装上这个包（同 `sia line install`），写名字就用装好的那条；都写进这个项目自己的登记；
-4. 登记（同下面的 `sia project add`）、`--queue own` 时单提在项目自己的仓库（同 `sia project queue`）、`--seats N` 时从公用池最后几个席位里分 N 个只给它用（至少给 SIA 留一个；`--seats 0` 还回去）。这些一次写进内核配置，写之前整份重新查一遍；
-5. 单提在 SIA 的 GitHub 队列时，在 SIA 的仓库建标签 `project:<项目名>`，好在网页上开单时选它；
-6. 说第一张单怎么开、正文写什么（第 12 节）。
+1. checks that the project's repository can be reached, is private, and has the target branch (or is empty). If anything is
+   wrong it refuses and changes nothing (exit code 2);
+2. with the local queue, accepts a local git folder in place of `<owner>/<repo>`: it registers it as `local/<folder name>`,
+   and if the Kernel's local repository has no target branch yet, pushes the folder's HEAD into it;
+3. with `--line` given a folder, installs that package (as `sia line install` does); given a name, uses the installed Line of
+   that name. Either way it is written into this project's own registration;
+4. registers the project (as `sia project add` below does); with `--queue own`, files its Orders in the project's own
+   repository (as `sia project queue` does); with `--seats N`, takes N seats from the end of the shared pool for this project
+   only (at least one stays for SIA; `--seats 0` gives them back). All of this is written into the Kernel config at once,
+   and the whole config is checked again before it is written;
+5. when Orders are filed in SIA's GitHub queue, makes the label `project:<project name>` in SIA's repository, so you can pick
+   it when you file an Order on the web page;
+6. says how to file the first Order and what to write in its body (section 12).
 
-- 再运行一次同一条命令什么都不改，会说“什么都没改”。中途失败（退出码 1）时做成了的留着，再运行一次接着做。
-- 项目名默认从仓库名来（小写，别的字符换成连字符），要别的名字用 `--name`。已经登记过的按仓库找回来；没写的选项保持原样，所以 `--check` 只在第一次必填。
-- SIA 撤不了的会先写明：SIA 仓库里的标签、推进本机仓库的起点。登记本身也还没有删除的命令（没有 `sia project offboard`），要人手从配置的 `projects` 里删。
-- 它不查 Line 包写得对不对（Run 开工时才查），用第 7 节的办法先查。
+- Running the same command again changes nothing, and it says nothing was changed. If it fails partway (exit code 1), what
+  was done stays; run it again to continue.
+- The project name comes from the repository name by default (lowercase, other characters become hyphens). For another name
+  use `--name`. A project already registered is found by its repository. Options you leave out keep their value, so
+  `--check` is required only the first time.
+- What SIA cannot undo is written out first: the label in SIA's repository, and the starting point pushed into the local
+  repository. There is also no command to remove a registration yet (no `sia project offboard`); a person has to delete it
+  from `projects` in the config by hand.
+- It does not check whether the Line package is right (that happens when a Run starts). Check it first the way section 7
+  says.
 
-### 手动登记
+### Register by hand
 
 ```bash
-sia project add <项目名> <所有者>/<仓库> --branch main --check "<检查命令>"
+sia project add <project name> <owner>/<repo> --branch main --check "<check command>"
 ```
 
-- `<项目名>`：小写字母、数字、连字符，最长 40；不能叫 `sia`。
-- `<所有者>/<仓库>`：GitHub 上的仓库。本地队列时也要写成这个形状（例如 `local/my-app`），它只是个名字。
-- `--branch`：交付的目标分支，默认 `main`。不能以 `sia/` 开头。
-- `--check`：必填。按 shell 的规则拆成参数列表存进配置，但**运行时不经过 shell**：不能用 `&&`、管道、重定向、`$变量`。要给环境变量就用 `env`：
+- `<project name>`: lowercase letters, digits, hyphens, at most 40 characters; it cannot be `sia`.
+- `<owner>/<repo>`: the repository on GitHub. With the local queue it must still have this shape (for example
+  `local/my-app`); it is only a name.
+- `--branch`: the target branch for delivery, `main` by default. It cannot start with `sia/`.
+- `--check`: required. It is split into a list of arguments by shell rules and stored in the config, but **at run time it
+  does not go through a shell**: no `&&`, pipes, redirects or `$variables`. To pass environment variables, use `env`:
 
 ```bash
 sia project add my-app local/my-app --branch main \
-  --check "env MY_TOOLS=<工具目录的绝对路径> bash ../line/tools/check.sh"
+  --check "env MY_TOOLS=<absolute path of the tools folder> bash ../line/tools/check.sh"
 ```
 
-最多 20 个参数，每个最长 500 字符。同一个仓库的同一个分支只能登记一个名字。再运行一次 `project add` 就是改登记。
+At most 20 arguments, each at most 500 characters. One branch of one repository can be registered under one name only.
+Running `project add` again changes the registration.
 
-登记写进内核配置的 `projects`：
+The registration is written into `projects` in the Kernel config:
 
 ```json
 {"projects": {"my-app": {"repo": "local/my-app", "branch": "main",
-  "check": ["env", "MY_TOOLS=<工具目录的绝对路径>", "bash", "../line/tools/check.sh"]}}}
+  "check": ["env", "MY_TOOLS=<absolute path of the tools folder>", "bash", "../line/tools/check.sh"]}}}
 ```
 
-**本地队列时项目的仓库在哪**：Kernel 在自己的存储里给每个项目建一个裸仓库。`sia project list` 会印出“仓库在本机 <路径>”。
-把项目的初始内容推进去（`git push <那个路径> HEAD:refs/heads/main`），做完的成果也从那里取（`git fetch <那个路径> main`）。
-仓库是空的也可以：第一单做完时 Kernel 会建出目标分支。
+**Where the project's repository is with the local queue**: the Kernel makes a bare repository for each project in its own
+store. `sia project list` prints the local path of that repository.
+Push the project's starting content into it (`git push <that path> HEAD:refs/heads/main`), and fetch the finished work from
+there too (`git fetch <that path> main`).
+An empty repository works too: when the first Order is done, the Kernel creates the target branch.
 
-Kernel 不接受的改动（碰到就交回或拒绝）：改了 `.github/`、目标含 `..` 或以 `/` 开头的符号链接、子模块。
+Changes the Kernel does not accept (it sends them back or refuses them): changes to `.github/`, symbolic links whose target
+contains `..` or starts with `/`, submodules.
 
-## 11. 装包和更新包
+## 11. Install and update the package
 
 ```bash
-sia line install <pkg>      # <pkg> 里面要有 line/
-sia line list               # 装了哪些、现在用第几份、指纹
-sia line back <名字>        # 回到上一份
+sia line install <pkg>      # <pkg> must contain line/
+sia line list               # what is installed, which copy is in use, fingerprints
+sia line back <name>        # go back to the previous copy
 ```
 
-然后说哪些项目走它：`sia project line <项目名> <definition.json 里的 name>` 写进这个项目的登记，只有它走；或在内核配置里写 `"line": "<name>"`，作为没写自己 Line 的项目的默认。`sia project line <项目名>`（不写 Line）回到默认。
-写了名字但没装：写在项目登记里的，只有这个项目的 Order 不派；写成默认的，没写自己 Line 的项目的 Order 都不派。`sia status` 会说。`sia project line` 不接受没装的名字。
+Then say which projects use it. `sia project line <project name> <name in definition.json>` writes it into that project's
+registration, and only that project uses it. Or write `"line": "<name>"` in the Kernel config as the default for projects
+that name no Line of their own. `sia project line <project name>` (with no Line) goes back to the default.
+If a name is written but not installed: in a project's registration, only that project's Orders are not dispatched; as the
+default, the Orders of every project that names no Line of its own are not dispatched. `sia status` says so.
+`sia project line` does not accept a name that is not installed.
 
-- Kernel 把 `line/` 抄一份进自己的存储，编号、记指纹。之后改 `<pkg>` 里的文件**不生效**，要再 `sia line install` 一次。
-- 内容没变再装，Kernel 会说“就是这一份，没有重装”。
-- 正在做的 Run 用它开工时那一份；新装的只影响之后开工的 Run。改项目走哪条 Line 也一样，正在做的不换。
-- 几个项目走同一条 Line 时，新装的一份对它们都生效：`sia line list` 写着哪些项目的活用它。
-- 把包从一台机器传到另一台时，注意第 16 节的 `._*` 文件。
+- The Kernel copies `line/` into its own store, numbers it, and records its fingerprint. Changing files in `<pkg>` after
+  that **has no effect**. Run `sia line install` again.
+- If you install the same content again, the Kernel says it is the same copy and did not reinstall it.
+- A Run in progress uses the copy it started with. A new install affects only Runs that start afterwards. Changing which Line
+  a project uses works the same way: Runs in progress do not change.
+- When several projects use the same Line, a new install applies to all of them: `sia line list` says which projects' work
+  uses it.
+- When you move a package from one machine to another, mind the `._*` files in section 16.
 
-更新的顺序：改包 → 用第 7 节的办法本地读一遍 → 传过去 → `sia line install` → `sia line list` 核对指纹 → 开一张小 Order 试。
+The order of an update: change the package -> read it locally the way section 7 says -> copy it over -> `sia line install`
+-> check the fingerprint with `sia line list` -> try a small Order.
 
-## 12. 写 Order
+## 12. Write Orders
 
-Order 就是一张单：标题加正文。动手方和把关方**只看得到批准时锁定的正文**，看不到评论，也看不到你和别人说过的话。
+An Order is a title and a body. The implementer and the reviewer **see only the body locked at approval**. They do not see
+comments, or anything you said to anyone else.
 
-- GitHub 队列：在仓库里开 issue，加标签 `project:<项目名>`，然后 `sia approve <编号>`。
-- 本地队列：
+- GitHub queue: open an issue in the repository, add the label `project:<project name>`, then `sia approve <number>`.
+- Local queue:
 
 ```bash
-sia order add --project <项目名> --title "<标题>" --body-file <正文.md>
+sia order add --project <project name> --title "<title>" --body-file <body.md>
 sia order list
-sia approve <编号>
+sia approve <number>
 ```
 
-`order add` 开出来的单没有批准；批准时锁定标题和正文，之后改正文不影响已锁定的内容。
+An Order filed with `order add` is not approved. Approval locks the title and the body. Changing the body after that does
+not affect what was locked.
 
-### 正文写什么
+### What to write in the body
 
-SIA 自己的 Order 草稿有固定格式（`sia-live` 分支的 `docs/order-format.md`）。给项目的 Line 下单时正文是自由的 Markdown，但要写全这几样：
+SIA's own Order drafts have a fixed format (`docs/order-format.md` on the `sia-live` branch). An Order for a project's Line
+has a body in free Markdown, but write all of these:
 
-- **做哪一件**：哪一页、哪一个功能。说到“这一页”就写出它在源码里的位置。
-- **材料在哪**：只读参考材料的绝对路径（这个路径要在 `sandbox_read` 里，否则沙箱里看不到），以及固定的版本（提交号）。
-- **验收条件**：能观察到的结果，一条一条写。把关方拿它对照。
-- **不做什么**。
-- 引用别的单时把内容抄进来，不要只写编号：Agent 读不到那张单。
+- **Which one to do**: which page, which feature. When you say "this page", give its place in the source.
+- **Where the material is**: the absolute path of read-only reference material (the path must be in `sandbox_read`, or the
+  sandbox cannot see it), and the fixed version (the commit).
+- **Acceptance conditions**: results you can observe, one by one. The reviewer checks against them.
+- **What not to do**.
+- When you refer to another Order, copy its content in; do not write only its number. Agents cannot read that Order.
 
-### 多大算合适
+### What size is right
 
-**一张 Order 做一个页面或一个功能。**
+**One Order does one page or one feature.**
 
-- 太大的 Order 会在第一站就超时：单次 Agent 调用有超时（`call_timeout_seconds`，默认 1800 秒），超了这次 Run 直接失败，不是暂停。把它拆小，不要先去调大超时。
-- **会改到同一批文件的 Order 一张一张放。** 并行的 Run 各自从开工时的分支头出发；后合并的那个碰到冲突，会被交回动手方解决、重新审查、重新检查，
-  每多一轮都要花时间和词元，最多交回 2 次，再合不上就失败。做法：这类 Order 批准一张，等它合并了再批准下一张。
-- 互不相干的 Order（不同页面、不同目录）可以同时批准，让它们并行。
-- 公共的东西（路由表、公共组件、入口文件）最容易撞：先用一张 Order 单独把它做好，再放依赖它的那些。
+- An Order that is too big times out at the first Station. A single agent call has a timeout (`call_timeout_seconds`, 1800
+  seconds by default). Past it, the Run fails outright; it is not paused. Split the Order. Do not raise the timeout first.
+- **Put Orders that change the same files through one at a time.** Parallel Runs each start from the branch head at the
+  time they start. The one merged later hits a conflict, is sent back to the implementer to resolve, reviewed again and
+  checked again.
+  Each extra round costs time and tokens. Work is sent back at most 2 times; if it still does not merge, the Run fails. So:
+  approve one such Order, wait until it is merged, then approve the next.
+- Orders that have nothing to do with each other (different pages, different folders) can be approved together and run in
+  parallel.
+- Shared things (the route table, shared components, entry files) collide most. Do them alone in one Order first, then put
+  through the Orders that depend on them.
 
-## 13. 运行和观察
+## 13. Run and watch
 
 ```bash
-sia serve                 # 常驻：有批准的 Order 就派，做完等下一张（parallel_attempts 要大于 1）
-sia serve --until-idle    # 做完手头的就停下报告
-sia status                # 每个 Run 到哪了、排队、暂停的闸、今天的词元
-sia inbox                 # 等你回答或批准的事
-sia stop                  # 叫停全部 Run，现场保留
-sia resume                # 续做停在半路的
+sia serve                 # stays up: dispatches approved Orders and waits for the next (parallel_attempts must be over 1)
+sia serve --until-idle    # stops and reports when the work at hand is done
+sia status                # where each Run is, the queue, paused gates, today's tokens
+sia inbox                 # what waits for your answer or approval
+sia stop                  # stop all Runs; workspaces are kept
+sia resume                # resume the Runs stopped partway
 ```
 
-要让 `serve` 在退出终端后继续跑，用系统自己的办法放到后台（例如 `setsid nohup … &`），日志重定向到文件。停它用 `sia stop`，不要直接杀进程。
+To keep `serve` running after you leave the terminal, put it in the background the system's own way (for example
+`setsid nohup ... &`), and redirect its log to a file. Stop it with `sia stop`. Do not kill the process directly.
 
-**事件**：`<home>/kernel/records/events.jsonl`，一行一条 JSON，只追加。常看的：
+**Events**: `<home>/kernel/records/events.jsonl`, one JSON object per line, append only. The ones you will read most:
 
-| 事件 | 意思 |
+| Event | Meaning |
 |---|---|
-| `order_opened`、`item_approved` | 开单、批准 |
-| `attempt_started`、`attempt_paused`、`attempt_ended` | Run 开工、停在半路、结束（看 `status` 和 `reason`） |
-| `call_started`、`call_finished` | 一次 Agent 调用（带角色和站） |
-| `candidate_checks_started`、`candidate_checks_passed` | Kernel 开始跑检查命令、通过 |
-| `project_check_handed_back` | 检查没过，交回动手方 |
-| `project_merge_conflict` | 合并冲突，交回动手方 |
-| `program_exhausted` | 某家程序额度或词元到顶 |
-| `line_installed`、`line_back` | 装了 Line 包、回到上一份 |
-| `config_reloaded`、`config_reload_failed` | 派活进程重读配置成功、失败 |
+| `order_opened`, `item_approved` | Order filed, approved |
+| `attempt_started`, `attempt_paused`, `attempt_ended` | Run started, stopped partway, ended (see `status` and `reason`) |
+| `call_started`, `call_finished` | One agent call (with role and Station) |
+| `candidate_checks_started`, `candidate_checks_passed` | The Kernel starts the check command, and it passed |
+| `project_check_handed_back` | The check failed; work goes back to the implementer |
+| `project_merge_conflict` | Merge conflict; work goes back to the implementer |
+| `program_exhausted` | A program reached its plan usage or token limit |
+| `line_installed`, `line_back` | A Line package was installed, or went back to the previous copy |
+| `config_reloaded`, `config_reload_failed` | The dispatcher read the config again, and it worked or failed |
 
-同目录的 `summary.md` 是大白话摘要。每个 Run 的现场在 `<home>/work/<Run 编号>/`，日志在 `<home>/kernel/runs/<Run 编号>/`。
+`summary.md` in the same folder is a plain-language summary. Each Run's workspace is in `<home>/work/<Run id>/`, and its logs
+are in `<home>/kernel/runs/<Run id>/`.
 
-**只读控制台**：在控制台仓库里（不在 Kernel 里），一条命令开一个带口令的网页：
+**Read-only console**: in the console repository (not in the Kernel), one command starts a web page with a passcode:
 
 ```bash
-python3 <控制台仓库>/tools/serve.py <home> --port <port> --passcode-file <口令文件> --line <pkg>/line/console.json
+python3 <console repo>/tools/serve.py <home> --port <port> --passcode-file <passcode file> --line <pkg>/line/console.json
 ```
 
-- 默认只绑 `127.0.0.1`（`--bind` 可改）。从别的机器看，用 SSH 隧道把这个端口转到本机。没有 HTTPS，绑到外网地址时口令在路上是明文。
-- 口令文件：权限必须是 600，口令至少 12 个字符，否则不启动。口令由用户本人放，不要和别处共用，不要写进任何文档。
-- 没有任何写的接口。同一地址连错 5 次要等 60 秒。
-- 每 5 秒重读一次主目录，时间线上每一段按 `console.json` 的名字和颜色画。
+- By default it binds only `127.0.0.1` (`--bind` changes it). To watch from another machine, forward the port to your
+  machine with an SSH tunnel. There is no HTTPS: bound to an outside address, the passcode travels in clear text.
+- Passcode file: its mode must be 600 and the passcode at least 12 characters, or it does not start. The user puts the
+  passcode there in person. Do not share it with anything else, and do not write it into any document.
+- There is no write interface at all. After 5 wrong tries from one address, it waits 60 seconds.
+- It reads the home again every 5 seconds, and draws each part of the timeline with the names and colours in
+  `console.json`.
 
-## 14. 配置参考
+## 14. Config reference
 
-内核配置是 `<home>/kernel/config.json`，一个 JSON 对象，只有决定方写。`serve` 运行期间改了它，派活进程会自己重读；
-改坏了就继续用改之前的那份，并记一条 `config_reload_failed`。
+The Kernel config is `<home>/kernel/config.json`, one JSON object. Only the decision maker writes it. If you change it while
+`serve` runs, the dispatcher reads it again by itself.
+If the change breaks it, the dispatcher keeps using the config from before and records `config_reload_failed`.
 
-### 必填
+### Required
 
-| 键 | 类型 | 意思 | 例子 |
-|---|---|---|---|
-| `limits` | 对象 | `per_attempt_usd`、`per_attempt_minutes` 两项必填，都是大于 0 的数。没有默认值。时长只算真正在跑的时间 | `{"per_attempt_usd": 5, "per_attempt_minutes": 120}` |
-| `agent` | 对象 | 用哪些程序，见 `agent.slots` | 见下 |
-| `github` | 对象 | Order 队列在哪：`{"kind": "gh", "repo": "所有者/仓库"}` 或 `{"kind": "local"}` | `{"kind": "local"}` |
-| `decision_maker` | 对象 | 决定方通道。真人用 `{"kind": "cli"}`（经 `sia inbox` 等命令答复） | `{"kind": "cli"}` |
+- `limits` (object): `per_attempt_usd` and `per_attempt_minutes` are both required, both numbers over 0. No defaults. Time
+  counts only while the Run is really running. Example: `{"per_attempt_usd": 5, "per_attempt_minutes": 120}`.
+- `agent` (object): which programs to use; see `agent.slots`. Example: see below.
+- `github` (object): where the Order queue is: `{"kind": "gh", "repo": "owner/repo"}` or `{"kind": "local"}`. Example:
+  `{"kind": "local"}`.
+- `decision_maker` (object): the decision maker's channel. A real person uses `{"kind": "cli"}` (replies through
+  `sia inbox` and the commands around it). Example: `{"kind": "cli"}`.
 
-### 席位和程序
+### Seats and programs
 
-| 键 | 类型 | 意思 | 例子 |
-|---|---|---|---|
-| `agent.slots` | 非空列表 | 每项写明两个身份各用哪个程序：`claude-code`、`codex`、`opencode`。可选 `agency`（项目名或 `sia`）把这个席位只留给某个项目。不认别的字段 | `[{"implementer": "opencode", "reviewer": "opencode"}]` |
-| `parallel_attempts` | 整数，至少 1，默认 1 | 同时最多几个 Run。写 1 时 `serve` 做完就退出，不常驻。席位按顺序循环使用：`slots` 只写一项、这里写 4，就是 4 个 Run 都用那一项的程序。有席位写了 `agency` 时，`slots` 的项数必须正好等于它，且它要大于 1，并至少留一个不写 `agency` 的给 SIA | `2` |
-| `models` | 对象 | 给 **Claude Code** 实例指定模型：可写 `implementer`、`reviewer`、`triage`、`keeper`；`stations` 是 `{站的节点 id: 模型名}`，按站写的优先于按身份写的；`codex` 是同样四个身份的 `{"implementer": …, "reviewer": …}`，给 Codex 实例。OpenCode 的模型在 `opencode.model` | `{"reviewer": "<model>", "stations": {"plan": "<model>"}, "codex": {"implementer": "<model>"}}` |
-| `program_env` | 对象 | 按程序另给代理变量。程序只认 `claude-code`、`codex`；变量只许是 `https_proxy`、`http_proxy`、`all_proxy`、`no_proxy`（大小写都行）；值只许指向本机端口 | `{"codex": {"https_proxy": "http://127.0.0.1:7890", "all_proxy": "socks5://127.0.0.1:7891"}}` |
-| `plan_limits` | 对象 | 每个 Run 里每家程序最多调用几次，默认 80 | `{"opencode": {"per_attempt_calls": 120}}` |
-| `pause_after_failures` | 整数，至少 1，默认 5 | 一家程序连着几个 Run 没做成就暂停给它派新活，等 `sia unpause` | `5` |
-| `self_resume` | 对象，默认开着 | 停下的 Run 在原因过去之后自己接着做（内核进程意外退出、被系统结束、GitHub 连不上；ADR-0033）。`enabled` 默认 true；`max_per_run` 每个 Run 最多自己续几次，默认 3；`backoff_seconds` 第二次起要隔多久，默认 60，之后每次乘 4。人叫停的、到上限的从不自己续。写错按关着处理 | `{"enabled": false}` |
+- `agent.slots` (non-empty list): each entry says which program each of the two roles uses: `claude-code`, `codex`,
+  `opencode`. The optional `agency` (a project name or `sia`) keeps that seat for one project only. No other field is
+  accepted. Example: `[{"implementer": "opencode", "reviewer": "opencode"}]`.
+- `parallel_attempts` (integer, at least 1, default 1): at most how many Runs at once. With 1, `serve` exits when its work is
+  done and does not stay up. Seats are used in turn: with one entry in `slots` and 4 here, all 4 Runs use that entry's
+  programs. When a seat has `agency`, the number of entries in `slots` must equal this number exactly, this number must be
+  over 1, and at least one seat without `agency` must stay for SIA. Example: `2`.
+- `models` (object): sets the model for **Claude Code** agents. You can write `implementer`, `reviewer`, `triage`,
+  `keeper`. `stations` is `{a Station's node id: model name}`, and a per-Station model wins over a per-role one. `codex` is
+  `{"implementer": ..., "reviewer": ...}` for the same four roles, for Codex agents. OpenCode's model is in
+  `opencode.model`. Example: `{"reviewer": "<model>", "stations": {"plan": "<model>"}, "codex": {"implementer": "<model>"}}`.
+- `program_env` (object): extra proxy variables per program. Programs: only `claude-code`, `codex`. Variables: only
+  `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy` (either case). Values may only point at a local port. Example:
+  `{"codex": {"https_proxy": "http://127.0.0.1:7890", "all_proxy": "socks5://127.0.0.1:7891"}}`.
+- `plan_limits` (object): at most how many calls each program makes in each Run, 80 by default. Example:
+  `{"opencode": {"per_attempt_calls": 120}}`.
+- `pause_after_failures` (integer, at least 1, default 5): after this many Runs in a row fail for one program, dispatch of new
+  work to it pauses until `sia unpause`. Example: `5`.
+- `self_resume` (object, on by default): a stopped Run resumes by itself once the cause has passed (the Kernel process exited
+  unexpectedly, the system ended it, GitHub could not be reached; ADR-0033). `enabled` is true by default; `max_per_run` is
+  at most how many times a Run resumes by itself, 3 by default; `backoff_seconds` is the wait from the second time on, 60 by
+  default, then times 4 each time. Runs a person stopped, and Runs at a limit, never resume by themselves. A wrong value
+  counts as off. Example: `{"enabled": false}`.
 
-### OpenCode（Linux）
+### OpenCode (Linux)
 
-席位里用到 `opencode` 时必须有这一节：
+When a seat uses `opencode`, this section is required:
 
 ```json
 {"opencode": {
-  "binary": "<opencode 程序的绝对路径>",
+  "binary": "<absolute path of the opencode program>",
   "provider": "gateway",
   "model": "<model>",
   "base_url": "https://<gateway-url>",
@@ -503,191 +654,274 @@ python3 <控制台仓库>/tools/serve.py <home> --port <port> --passcode-file <�
 }}
 ```
 
-| 键 | 规则 |
-|---|---|
-| `binary` | 绝对路径，文件要存在；它所在的目录要在系统目录里或写进 `sandbox_read`，否则沙箱里看不见，拒绝启动 |
-| `provider` | 自己起的名字：小写字母、数字、连字符 |
-| `model` | 网关上的模型名 |
-| `base_url` | 必须 `https://` 开头，不带用户名、查询串 |
-| `api` | `responses`（默认）或 `chat`：网关提供哪种接口 |
-| `key_file` | 绝对路径。文件必须是你自己的普通文件、权限 600、一行、没有空格；不能经过符号链接；不能在 Agent 读得到的目录里（SIA 主目录里只能放在 `kernel/` 下） |
-| `limits` | `per_call`、`per_run`、`per_day` 三项必填，大于 0 的整数，单位是词元。由 Kernel 在转发处数，按本机日期每天归零 |
+- `binary`: an absolute path, and the file must exist. Its folder must be a system folder or be in `sandbox_read`, or the
+  sandbox cannot see it and SIA refuses to start.
+- `provider`: a name you choose: lowercase letters, digits, hyphens.
+- `model`: the model's name on the gateway.
+- `base_url`: must start with `https://`, with no user name and no query string.
+- `api`: `responses` (default) or `chat`: which interface the gateway offers.
+- `key_file`: an absolute path. The file must be your own regular file, mode 600, one line, no spaces. It cannot go through
+  a symbolic link, and cannot be in a folder agents can read (inside the SIA home it can only be under `kernel/`).
+- `limits`: `per_call`, `per_run` and `per_day` are all required, integers over 0, in tokens. The Kernel counts them where it
+  forwards, and resets them every day by the local date.
 
-沙箱里的 OpenCode 没有网络，也拿不到密钥：它连沙箱里的一个本地端口，Kernel 在沙箱外换上真密钥转给网关。
+OpenCode in the sandbox has no network and never gets the key. It connects to a local port in the sandbox, and the Kernel,
+outside the sandbox, puts in the real key and forwards to the gateway.
 
-### 沙箱、超时
+### Sandbox and timeouts
 
-| 键 | 类型 | 意思 | 例子 |
-|---|---|---|---|
-| `sandbox_read` | 绝对路径列表 | 只在 Linux 用：沙箱里另外只读看得到的目录或文件（程序本体、构建工具、依赖缓存、只读的参考源码）。每项必须存在、规整、不经过符号链接；不能是或包含用户主目录、SIA 主目录、Kernel 代码目录，也不能在 SIA 主目录里面；不能在 `/etc`、`/run`、`/proc`、`/sys`、`/dev`、`/root` 和主目录下的 `.ssh`、`.config`、`.claude`、`.codex`、`.gnupg`、`.docker`、`.aws` 这些位置 | `["<工具目录>", "<参考源码目录>"]` |
-| `call_timeout_seconds` | 大于 0 的数，默认 1800 | 单次 Agent 调用的超时。超了这次 Run 失败 | `2400` |
-| `checks_timeout_seconds` | 大于 0 的数，默认 600 | 检查命令的超时 | `900` |
+- `sandbox_read` (list of absolute paths): Linux only. Extra folders or files the sandbox can see read-only (the program
+  itself, build tools, dependency caches, read-only reference source). Each must exist, be normalized, and not go through a
+  symbolic link. It cannot be or contain the user's home folder, the SIA home or the Kernel code folder, and cannot be inside
+  the SIA home. It cannot be in `/etc`, `/run`, `/proc`, `/sys`, `/dev`, `/root`, or in `.ssh`, `.config`, `.claude`,
+  `.codex`, `.gnupg`, `.docker`, `.aws` under the home folder. Example: `["<tools folder>", "<reference source folder>"]`.
+- `call_timeout_seconds` (number over 0, default 1800): the timeout of one agent call. Past it, the Run fails. Example:
+  `2400`.
+- `checks_timeout_seconds` (number over 0, default 600): the timeout of the check command. Example: `900`.
 
-### 项目和 Line
+### Projects and Lines
 
-| 键 | 类型 | 意思 | 例子 |
-|---|---|---|---|
-| `projects` | 对象 | `{项目名: {"repo", "branch", "check", "queue", "goal", "line"}}`。用 `sia project onboard` 或 `sia project add` 写。`check` 是参数列表；`queue` 是 `sia`（默认，单提在 SIA 的队列里、用标签指过去）或 `own`；`goal` 是一段文字；`line` 是这个项目走的那条装好的 Line（`sia project line`），不写就跟下面的 `line`。写错一处，所有项目的 Order 都不派 | 见第 10 节 |
-| `line` | 字符串 | 没写自己 Line 的项目的 Run 走哪条装好的 Line。不写就走默认 Line | `"page-port"` |
-| `remote_checks` | 对象 | 合并前把要合并的那棵树经 `ssh` 送到另一台机器的 `bwrap` 里再验一次。见下 | 见下 |
+- `projects` (object): `{project name: {"repo", "branch", "check", "queue", "goal", "line"}}`. Write it with
+  `sia project onboard` or `sia project add`. `check` is a list of arguments. `queue` is `sia` (the default: Orders are filed
+  in SIA's queue and point at the project by label) or `own`. `goal` is a piece of text. `line` is the installed Line this
+  project uses (`sia project line`); without it, the project follows `line` below. One mistake anywhere, and no project's
+  Orders are dispatched. Example: see section 10.
+- `line` (string): which installed Line the Runs of projects that name no Line of their own use. Without it they use the
+  default Line. Example: `"page-port"`.
+- `remote_checks` (object): before the merge, sends the tree to be merged over `ssh` to another machine and checks it again in
+  `bwrap` there. See below.
 
-`remote_checks` 的一条：
+One entry of `remote_checks`:
 
 ```json
 {"remote_checks": {"build-linux": {
-  "host": "<ssh 配置里的别名>",
-  "root": "<那台机器上的绝对路径，至少两级>",
+  "host": "<alias in the ssh config>",
+  "root": "<absolute path on that machine, at least two levels>",
   "command": ["bash", "tests/remote-check.sh"],
-  "read": ["<那台机器上要只读看到的目录>"],
+  "read": ["<folder that machine should see read-only>"],
   "minutes": 15, "tree_mb": 50, "disk_mb": 2000,
   "required_for": ["my-app"],
   "unreachable": "block"
 }}}
 ```
 
-名字和 `host` 都是小写字母开头的小写字母、数字、连字符。`host` 只能写 `ssh` 配置里的别名。`minutes` 不超过 600，`tree_mb` 不超过 1024。
-`required_for` 里写项目名（或 `kernel-line`）：这些对象合并前必跑。`unreachable` 是 `block`（默认；连不上就停在半路，好了 `sia resume`）或 `allow`（放行，交付说明里写“没验证”）。
-结果三种：过、没过（交回动手方）、没验证（连不上、那头环境不行）。不认别的字段；写错只关掉这一条，但必跑的那条写错按“没验证”处理。
-另外，默认 Line 里，Order 正文单独一行写 `远程检查：<名字>`，动手方就会被告知可以在 Run 里主动要求跑它（在 `.sia/result.json` 写 `{"remote_check": "<名字>"}`），一个 Run 最多 3 次。按 Line 包走时提示词里不带这段说明，这个请求能不能用未核对。
+The name and `host` are lowercase letters, digits and hyphens, starting with a lowercase letter. `host` can only be an alias
+in the `ssh` config. `minutes` is at most 600, `tree_mb` at most 1024.
+`required_for` lists project names (or `kernel-line`): these must run it before they merge. `unreachable` is `block` (the
+default: if it cannot connect, the Run stops partway; when it is fixed, `sia resume`) or `allow` (let it through, and the
+delivery note says "not verified").
+There are three results: passed, failed (work goes back to the implementer), and not verified (cannot connect, or the
+environment on the other end is wrong). No other field is accepted. A mistake turns off only this entry, but a required
+entry with a mistake counts as "not verified".
+Also, in the default Line, if the Order body has a line of its own `远程检查：<name>` ("remote check: <name>"), the
+implementer is told it can ask for this check during the Run (by writing `{"remote_check": "<name>"}` in
+`.sia/result.json`), at most 3 times per Run. SIA's own part looks for that Chinese line as it is written. When the Run goes
+by a Line package, the prompt does not carry this note. Whether the request works then is not checked.
 
-### SIA 自己用的（搭项目 Line 时一般不开）
+### What SIA uses for itself (usually off when you build a project Line)
 
-| 键 | 意思 | 最小例子 |
-|---|---|---|
-| `kernel_line` | 让 SIA 改自己的 Kernel。默认关。字段：`enabled`、`approver`（`coordinator` / `shadow` / `checks`）、`publish`、`base_branch`、`branch_prefix`、`max_waiting`、`per_day`、`require_guard`、`checks_timeout_seconds`、`tests_start_within_seconds`、`core_tier`、`scope`、`core_trap`、`suite_names`。写错就当没开。Linux 上不能用 | `{"enabled": true}` |
-| `keeper` | 看护 Agent（ADR-0026）：定时起一个实例办例行事，内核核对后才办。默认关。字段：`mode`（`off` / `shadow` / `on`）、`interval_minutes`、`allow`、`max_actions_per_round`；批准 Order（ADR-0032）：`orders`（`off` / `advise` / `act`，advise 只记下判定、由人决定，act 照判定办，还要 `mode` 是 `on`）、`orders_per_round`、`orders_per_day`。写错整个当没开。`allow` 里不再写 `approve_order`。要 `parallel_attempts` 大于 1 | `{"mode": "on", "orders": "advise"}` |
-| `picking` | 队列空时 SIA 自己选活。默认关。字段：`enabled`、`auto_approve`、`auto_approve_per_round`、`max_drafts`、`max_open_items`、`max_empty_rounds`、`max_failed_items`、`goal_repo`（可不写：`"所有者/仓库"`，主人定目标、回答选活提问的私有仓库，见 ADR-0024 附）。只跑一条项目 Line 的部署不要开 | `{"enabled": true}` |
+- `kernel_line`: lets SIA change its own Kernel. Off by default. Fields: `enabled`, `approver` (`coordinator` / `shadow` /
+  `checks`), `publish`, `base_branch`, `branch_prefix`, `max_waiting`, `per_day`, `require_guard`, `checks_timeout_seconds`,
+  `tests_start_within_seconds`, `core_tier`, `scope`, `core_trap`, `suite_names`. A mistake counts as off. Not available on
+  Linux. Smallest example: `{"enabled": true}`.
+- `keeper`: the keeper (ADR-0026). It starts an agent on a timer to do routine work, which is done only after the Kernel
+  checks it. Off by default. Fields: `mode` (`off` / `shadow` / `on`), `interval_minutes`, `allow`,
+  `max_actions_per_round`. Approving Orders (ADR-0032): `orders` (`off` / `advise` / `act`; advise only records the verdict
+  and a person decides; act does what the verdict says, and also needs `mode` `on`), `orders_per_round`, `orders_per_day`.
+  A mistake turns the whole thing off. `allow` no longer lists `approve_order`. It needs `parallel_attempts` over 1.
+  Smallest example: `{"mode": "on", "orders": "advise"}`.
+- `picking`: SIA picks its own work when the queue is empty. Off by default. Fields: `enabled`, `auto_approve`,
+  `auto_approve_per_round`, `max_drafts`, `max_open_items`, `max_empty_rounds`, `max_failed_items`, `goal_repo` (optional:
+  `"owner/repo"`, the private repository where the owner sets the goal and answers picking's questions; see the appendix of
+  ADR-0024). Do not turn it on in a deployment that runs only a project Line. Smallest example: `{"enabled": true}`.
 
-一份只跑项目 Line 的 Linux 配置，就是 [operator-guide.zh.md](operator-guide.zh.md)“快速开始二”那一份加上 `projects` 和 `line`。
+A Linux config that runs only a project Line is the one in "Quick start 2" of [operator-guide.zh.md](operator-guide.zh.md),
+plus `projects` and `line`.
 
-## 15. 更新一个在跑的部署
+## 15. Update a running deployment
 
-三样东西各有各的命令，互不替代：
+Three things each have their own command. None replaces another:
 
-| 换什么 | 命令 | 要点 |
-|---|---|---|
-| Line 包 | `sia line install <pkg>` | 之后开工的 Run 用新的；`sia line back <名字>` 回去 |
-| Kernel | `sia switch-kernel <标签或提交> --repo <内核仓库>` | 第一次要给 `--repo`，之后记住。正在做的 Run 照旧用开工时的 Kernel 做完；在跑的派活进程下一轮自己换成新的，不用停工。两份 Kernel 的状态格式不同时改走排空（退出状态 3）：不派新活，等在跑的停下再换。`--back` 回上一份 |
-| SIA 可改部分 | `sia switch-sia <提交或标签> --repo <仓库>` | 有 Run 在进行、停在半路，或 `serve` 在跑时拒绝：先 `sia stop`，把半路的 `resume` 完或 `abandon`。换之前走完整检查，其中一步要真的调一次模型，所以网关和密钥要先通。没过不换。`--back` 回上一版 |
+- **Line package**: `sia line install <pkg>`. Runs that start afterwards use the new one; `sia line back <name>` goes back.
+- **Kernel**: `sia switch-kernel <tag or commit> --repo <Kernel repo>`. Give `--repo` the first time; it is remembered after
+  that. Runs in progress finish on the Kernel they started with. The running dispatcher switches to the new one by itself at
+  its next round, so work does not stop. When the two Kernels' state formats differ, it drains instead (exit status 3): no
+  new work is dispatched, and it switches once the running Runs have stopped. `--back` goes back to the previous one.
+- **SIA's own part**: `sia switch-sia <commit or tag> --repo <repo>`. Refused while a Run is in progress or stopped partway,
+  or while `serve` runs: first `sia stop`, and `resume` to the end or `abandon` the Runs stopped partway. Before the switch it
+  runs the full check, and one step really calls a model, so the gateway and the key must work first. If the check fails,
+  nothing is switched. `--back` goes back to the previous version.
 
-**顺序规矩：先换 Kernel，等派活进程换过去，再写只有新 Kernel 才认识的配置项。**
-派活进程读配置时用的是它当时那份 Kernel 的规则。先写了新键，旧 Kernel 不认，就记 `config_reload_failed`，继续按改之前的配置跑，新键等于没写；
-如果这时派活进程重启，还可能直接起不来。所以：
+**The rule of order: switch the Kernel first, wait until the dispatcher has moved over, then write config entries only the
+new Kernel knows.**
+The dispatcher reads the config with the rules of the Kernel it runs at that time. If you write a new key first, the old
+Kernel does not know it: it records `config_reload_failed` and keeps running on the config from before, as if the new key
+were not there.
+If the dispatcher restarts at that moment, it may not start at all. So:
 
-1. `sia switch-kernel <新版本>`；
-2. 用 `sia status` 或事件里的 `kernel_switched` 确认换了，等派活进程进入下一轮；
-3. 再改 `config.json`，看到 `config_reloaded` 才算生效。
+1. `sia switch-kernel <new version>`;
+2. confirm the switch with `sia status` or `kernel_switched` in the events, and wait until the dispatcher starts its next
+   round;
+3. only then change `config.json`. It takes effect when you see `config_reloaded`.
 
-反过来，回退 Kernel 之前，先把只有新 Kernel 认识的配置项去掉。项目登记里的 `line` 就是一个：不认识它的旧 Kernel 不报错，而是让这个项目走配置里默认的 `line`；在旧 Kernel 上对这个项目运行 `sia project add`，还会把它的 `line` 从登记里删掉。回到新 Kernel 后用 `sia project line` 再写上。
+The other way round: before you roll the Kernel back, first remove the config entries only the new Kernel knows. `line` in a
+project's registration is one of them. An old Kernel that does not know it reports no error, but has the project use the
+default `line` in the config. If you run `sia project add` for that project on the old Kernel, it also deletes the `line`
+from the registration. After you are back on the new Kernel, write it again with `sia project line`.
 
-换上认识项目自己 Line 的 Kernel 后，配置里写了默认 `line` 的主目录有两处说法变了，行为不变：`sia project list` 在跟默认走的项目后面写“走 Line X（主目录默认的）”；`sia line install` 装好后的提示改成让一个项目走它用 `sia project line <项目名> <名字>`，不再说在配置里写 `"line"`。
+After you swap in a Kernel that knows a project's own Line, two messages change in a home whose config has a default `line`,
+and nothing else changes: `sia project list` says, after a project that follows the default, that it uses Line X as the
+home's default; and after `sia line install`, the hint says to set a project to use it with
+`sia project line <project name> <name>`, and no longer says to write `"line"` in the config.
 
-没有看护程序的机器上（Linux 目前就是），新 Kernel 出问题不会自动换回，换完要自己盯一会儿。
-不要直接在正在运行的那份代码目录里切提交：有 Run 在跑时，进程会读到换了一半的代码。用 `switch-kernel`，它会另存一份。
+On a machine without a guard (Linux, for now), a broken new Kernel is not switched back by itself. Watch it for a while after
+the switch.
+Do not switch commits directly in the code folder that is running: with a Run going, the processes read half-switched code.
+Use `switch-kernel`. It stores a separate copy.
 
-## 16. 出了问题怎么查
+## 16. Troubleshooting
 
-先看 `sia status`，再看 `events.jsonl` 里那个 Run 的最后几条。下面是真实遇到过的。
+First look at `sia status`, then at the last few events of that Run in `events.jsonl`. The cases below really happened.
 
-**装包后 Run 一开工就失败，报“Line 包里的站不合格：'utf-8' codec can't decode byte …”**
-在 macOS 上用 `tar` 打包时，系统给每个文件加了一个 `._<文件名>` 的伴生文件。`stations/._page-plan.json` 也以 `.json` 结尾，被当成 Station 读，内容是二进制，整个包就不能用。
-`tools/` 下的 `._*` 文件不会让包失败，但会被当成脚本列进提示词。打包时关掉它，再重装：
+**Right after the package is installed, every Run fails as it starts, with a reason saying the stations in the Line package
+are not valid: `'utf-8' codec can't decode byte ...`**
+When you pack with `tar` on macOS, the system adds a companion file `._<file name>` for every file.
+`stations/._page-plan.json` also ends in `.json`, so it is read as a Station. Its content is binary, and the whole package
+cannot be used.
+`._*` files under `tools/` do not make the package fail, but they are listed in the prompt as scripts. Turn this off when you
+pack, then install again:
 
 ```bash
 COPYFILE_DISABLE=1 tar -czf line.tgz -C <pkg> line
 ```
 
-传过去之后先 `find <pkg>/line -name '._*'` 看一眼，应该什么都没有。
+After copying it over, first look with `find <pkg>/line -name '._*'`. It should find nothing.
 
-**Run 失败，原因是“一次调用超过了单次超时”**
-Order 太大，Agent 在一站里一次做不完。常见于第一站（分析整个应用）。这是失败不是暂停：Kernel 会撤下批准并给单加 `sia-failed`。
-把 Order 拆成一页或一个功能一张，重新批准（`sia approve` 会去掉 `sia-failed`）。调大 `call_timeout_seconds` 只在确认 Order 已经够小时才用。
-另一种样子相同的情况：网关地址或密钥不对时，OpenCode 不马上报错而是一直重试到超时，这段时间词元一直是 0。开工几分钟词元还是 0，就 `sia stop` 去查地址和密钥。
+**A Run fails because one call took longer than the timeout for a single call**
+The Order is too big: the agent cannot finish it in one go at one Station. This happens most at the first Station
+(analysing the whole app). It is a failure, not a pause: the Kernel takes back the approval and adds `sia-failed` to the
+Order.
+Split the Order into one per page or one per feature, and approve again (`sia approve` removes `sia-failed`). Raise
+`call_timeout_seconds` only once you are sure the Order is small enough.
+Another case looks the same: when the gateway address or the key is wrong, OpenCode does not report an error at once. It
+retries until the timeout, and the token count stays at 0 all that time. If tokens are still 0 a few minutes after the start,
+`sia stop` and check the address and the key.
 
-**Run 超时失败，而那一站的输出文件是空的**
-模型那一端的用量额度用完了（网关回 429，写着几点重置）。OpenCode 不报错，一直重试到单次超时，样子和“Order 太大”一样。
-分辨办法：看 `<home>/kernel/runs/<Run 编号>/` 下那一站的 `.out` 文件，大小是 0 就不是 Order 的问题。等额度重置后重新批准那张单。
-Kernel 目前认不出这种情况（不会自己暂停、到点续做），要人看；把相关的 Order 一张一张放也能把用量摊开。
+**A Run fails on a timeout, and that Station's output file is empty**
+The plan usage on the model's side is used up (the gateway answers 429 and says when it resets). OpenCode reports no error and
+retries until the call's timeout, so it looks just like "the Order is too big".
+How to tell: look at that Station's `.out` file under `<home>/kernel/runs/<Run id>/`. If its size is 0, the Order is not the
+problem. Wait for the plan usage to reset, then approve that Order again.
+For now the Kernel cannot recognise this case (it does not pause by itself and resume when the time comes); a person has to
+watch. Putting the Orders in question through one at a time also spreads the usage out.
 
-**Run 被反复交回，事件里是 `project_merge_conflict`**
-两个并行的 Run 改了同一批文件。后合并的被交回解决冲突、重新审查、重新检查；交回 2 次还合不上就失败。
-已经在跑的让它跑完；之后这类 Order 一张一张批准（第 12 节）。
+**A Run is sent back again and again, and the events say `project_merge_conflict`**
+Two parallel Runs changed the same files. The one merged later is sent back to resolve the conflict, reviewed again and
+checked again. If it still does not merge after being sent back 2 times, it fails.
+Let the ones already running finish. After that, approve such Orders one at a time (section 12).
 
-**检查没过被交回，事件里是 `project_check_handed_back`**
-看交回原因里检查输出的末尾。如果是环境问题（工具目录没进 `sandbox_read`、环境变量没在检查命令里给、依赖要联网），Agent 改不好，交回两次后失败：
-去修内核配置或检查命令。检查脚本要在缺环境时明确说缺什么。
+**A failed check is sent back, and the events say `project_check_handed_back`**
+Read the end of the check output in the reason it was sent back. If it is an environment problem (the tools folder is not in
+`sandbox_read`, an environment variable is not given in the check command, a dependency needs the network), agents cannot fix
+it, and it fails after being sent back twice:
+fix the Kernel config or the check command. The check script must say what is missing when the environment is missing
+something.
 
-**`sia status` 说某家程序暂停派活，“到了每天的上限”或“额度用完”**
-OpenCode 的词元到了 `opencode.limits.per_day`：正在做的 Run 按叫停停下，这家程序暂停到本机下一个零点，到点由在跑的 `serve` 自己接着做。这不算 Run 失败，批准也保留。
-想早点恢复：只调高 `per_day` 不够。暂停的时间记在 `<home>/kernel/state/programs.json`（每家程序一条，带 `until`），Kernel 没有清它的命令。
-从代码看，决定方 `sia stop` 之后调高 `per_day`、删掉这个文件里那家程序的一条，再 `sia serve`，就会恢复；这一步是手改 Kernel 的存储，**未核对**（没有实际跑过），改之前先备份。
-今天已用的词元记在 `<home>/kernel/state/tokens.json`，不要为了绕过上限去改它。
-如果到的是 `per_call` 或 `per_run`，那个 Run 停成“到了资源上限”：调高对应的上限，再 `sia resume`。经常撞 `per_run`，多半是 Order 太大。
+**`sia status` says dispatch to a program is paused because it reached the daily limit, or its plan usage is used up**
+OpenCode's tokens reached `opencode.limits.per_day`. The Runs in progress stop as if stopped, and the program is paused until
+the next local midnight. Then the running `serve` goes on by itself. This does not count as a failed Run, and the approvals
+are kept.
+To resume sooner, raising `per_day` alone is not enough. The pause is recorded in `<home>/kernel/state/programs.json` (one
+entry per program, with `until`), and the Kernel has no command to clear it.
+From the code: if the decision maker runs `sia stop`, raises `per_day`, deletes that program's entry from this file, and then
+runs `sia serve`, work resumes. This step edits the Kernel's store by hand and is **not checked** (it was never really run).
+Back it up before you change it.
+Today's tokens used are recorded in `<home>/kernel/state/tokens.json`. Do not edit it to get around the limit.
+If the limit reached is `per_call` or `per_run`, that Run stops at its resource limit: raise that limit, then `sia resume`.
+If Runs hit `per_run` often, the Order is most likely too big.
 
-**`sia status` 说“连续 N 次没做成，暂停派活”**
-一家程序最近 `pause_after_failures` 个 Run 全失败。先看失败原因（多半是同一个：包坏了、检查环境不对、网关不通），修好后 `sia unpause`。
+**`sia status` says dispatch is paused after N Runs in a row did not succeed**
+The last `pause_after_failures` Runs of one program all failed. First read the reasons (most often the same one: a broken
+package, a wrong check environment, an unreachable gateway). After you fix it, `sia unpause`.
 
-**控制台上的席位比 `parallel_attempts` 少**
-控制台按 `agent.slots` 的项数画席位。`slots` 只写了一项而 `parallel_attempts` 是 4 时，Kernel 确实同时跑 4 个 Run（席位循环使用），但控制台只画 1 行。
-把 `slots` 写满（重复同一项写 4 次）就一致了。
+**The console shows fewer seats than `parallel_attempts`**
+The console draws one seat per entry in `agent.slots`. With one entry in `slots` and `parallel_attempts` at 4, the Kernel
+really runs 4 Runs at once (the seats are used in turn), but the console draws only 1 row.
+Write `slots` out in full (the same entry 4 times) and they agree.
 
-**事件里出现 `config_reload_failed`**
-`serve` 运行期间配置被改成了 Kernel 不接受的样子。派活进程继续按改之前的配置跑，所以看起来“改了没反应”。事件的 `reason` 写着哪里不对。
-常见原因：JSON 写坏；写了当前 Kernel 还不认识的键（先 `switch-kernel`，见第 15 节）；`sandbox_read` 里的路径不存在；`slots` 里多了不认识的字段。
-改好保存，看到 `config_reloaded` 就恢复了。
+**`config_reload_failed` appears in the events**
+While `serve` was running, the config was changed into something the Kernel does not accept. The dispatcher keeps running on
+the config from before, so it looks as if the change did nothing. The event's `reason` says what is wrong.
+Common causes: broken JSON; a key the current Kernel does not know yet (`switch-kernel` first, see section 15); a path in
+`sandbox_read` that does not exist; an unknown field in `slots`.
+Fix and save it. When you see `config_reloaded`, it is back to normal.
 
-**项目的 Order 批准了却不派**
-`sia status` 会说原因：`projects` 写错了；单指向的项目没登记；项目登记的 Line 没装（“项目 X 登记的 Line Y 还没装”，只有它的单不派）；配置里写了默认的 `"line"` 但没装（没写自己 Line 的项目的单都不派）。`parallel_attempts` 是 1 且 `serve` 已经退出时也不会派，重新 `sia serve`。
+**A project's Order is approved but not dispatched**
+`sia status` says why: `projects` has a mistake; the project the Order points to is not registered; the Line in the project's
+registration is not installed (it says project X's Line Y is not installed yet, and only that project's Orders are held); a
+default `"line"` is written in the config but not installed (the Orders of every project that names no Line of its own are
+held). With `parallel_attempts` at 1 and `serve` already exited, nothing is dispatched either: `sia serve` again.
 
-**Run 失败，原因里有“这一版 SIA 可能还不认 Line”**
-主目录里的 SIA 运行版本太旧，不懂 Line 包。用 `sia switch-sia` 换成认 Line 的版本。新建主目录时，第一次 Run 之前就要确认代码目录里的 `sia/` 是对的那一版。
+**A Run fails, and the reason says this version of SIA may not know Lines yet**
+SIA's current version in the home is too old to understand Line packages. Use `sia switch-sia` to switch to a version that
+knows Lines. When you make a new home, make sure before the first Run that `sia/` in the code folder is the right version.
 
-**Run 失败，原因是“要推出去的这一份和把关方审查过的对不上”**
-定义里审查站前面没有 `review_copy` 闸门，或动手方在审查之后又改了实现区。补上闸门（第 3 节）。
+**A Run fails because the copy to be pushed does not match the one the reviewer reviewed**
+The definition has no `review_copy` gate before the review Station, or the implementer changed the work copy again after the
+review. Add the gate (section 3).
 
-**审查明明写了通过，Run 还是按不通过收尾**
-Kernel 只认审查轮（提示词以 code-review 开头的那一轮）里写进 `.sia/result.json` 的判定。模型第一轮没写、后来才补的，可能不被承认。
-换模型后最容易在这里白跑：先拿一张很小的 Order 验证审查站能一次交出 `verdict`。
+**The review clearly said pass, but the Run still ends as failed**
+The Kernel accepts only the verdict written into `.sia/result.json` in the review round (the round whose prompt starts with
+code-review). If the model did not write it in the first round and added it later, it may not be accepted.
+This is where a model change most often wastes a Run: first use a very small Order to confirm that the review Station hands in
+`verdict` in one go.
 
-**`sia switch-sia` 被拒，或停在自检上**
-有 Run 在进行或停在半路时它拒绝。自检要真的调一次模型：网关不通时会卡在那一步直到超时。
+**`sia switch-sia` is refused, or stops at its self-check**
+It refuses while a Run is in progress or stopped partway. The self-check really calls a model once: if the gateway cannot be
+reached, it hangs at that step until the timeout.
 
-## 17. 清单
+## 17. Checklist
 
-写包：
+Writing the package:
 
-- [ ] `definition.json` 的 `name` 是小写字母、数字、连字符，和项目登记里的 `line`（或配置里默认的 `"line"`）一致
-- [ ] 每个节点的 `id` 合写法、不撞保留名；`seat` 都写明了
-- [ ] 审查站引用的 Station 有 `"reviews": true`；审查站写了 `reject_to` 和 `max_reworks`
-- [ ] 审查站前面有 `review_copy` 闸门
-- [ ] 相邻站的 `inputs` / `outputs` 对得上；第一站只要 `request`
-- [ ] 每个节点的角色在 `definition.roles.json` 里有提示词
-- [ ] 提示词里：交什么文件、放哪、格式；产物只交路径；先解决“【内核说明”；动手方自己跑检查命令
-- [ ] `console.json` 的 `id` 和节点 `id` 一致
-- [ ] 用第 7 节的命令读了一遍包，打印“能用”
+- [ ] `name` in `definition.json` is lowercase letters, digits and hyphens, and matches `line` in the project's registration
+  (or the default `"line"` in the config)
+- [ ] every node `id` is well formed and not a reserved name; every `seat` is written
+- [ ] the Station a review Station uses has `"reviews": true`; the review Station has `reject_to` and `max_reworks`
+- [ ] there is a `review_copy` gate before the review Station
+- [ ] `inputs` / `outputs` of neighbouring Stations match; the first Station takes only `request`
+- [ ] every node's role has a prompt in `definition.roles.json`
+- [ ] in the prompts: which file to hand over, where, in what format; outputs are paths only; resolve the Kernel note mark
+  (`内核说明`) first; the implementer runs the check command itself
+- [ ] the `id`s in `console.json` match the node `id`s
+- [ ] the package was read with the command in section 7, and it printed "usable"
 
-写检查：
+Writing the check:
 
-- [ ] 检查脚本在 `line/tools/` 里，不在项目仓库里
-- [ ] 空的工程、空的实现、只写了承诺没写代码，检查都过不去（各试一次）
-- [ ] 不联网、不往项目目录写东西、缺环境时明确失败
-- [ ] 在目标机器的沙箱条件下真的跑通过一次
+- [ ] the check script is in `line/tools/`, not in the project repository
+- [ ] an empty project, an empty implementation, and a promise with no code all fail the check (try each once)
+- [ ] no network, nothing written into the project folder, a clear failure when the environment is missing something
+- [ ] it really passed once under the target machine's sandbox conditions
 
-部署：
+Deployment:
 
-- [ ] 内核配置：`limits`、`agent.slots`、`parallel_attempts`（常驻要大于 1）、`github`、`decision_maker`
-- [ ] 用 OpenCode：`opencode` 一节写全，密钥文件权限 600、放在 `<home>/kernel/` 下，由用户本人放
-- [ ] `sandbox_read` 包含：程序本体、构建工具、依赖缓存、Order 里要读的参考材料
-- [ ] `sia project onboard … --dry-run` 看过要做什么，再运行一次真的做；再运行一次说“什么都没改”
-- [ ] 登记了项目和检查命令；项目内容已经推进仓库
-- [ ] 打包时用了 `COPYFILE_DISABLE=1`，目标机器上没有 `._*` 文件
-- [ ] `sia line install`（或 onboard 的 `--line`），`sia line list` 看到它、写着这个项目的活用它
-- [ ] `sia status` 没有报配置、项目、Line 的问题
+- [ ] Kernel config: `limits`, `agent.slots`, `parallel_attempts` (over 1 to stay up), `github`, `decision_maker`
+- [ ] with OpenCode: the `opencode` section is complete; the key file is mode 600, under `<home>/kernel/`, put there by the
+  user in person
+- [ ] `sandbox_read` includes: the program itself, build tools, dependency caches, the reference material the Orders read
+- [ ] `sia project onboard ... --dry-run` was read for what it would do, then run once for real; run again, it says nothing
+  was changed
+- [ ] the project and the check command are registered; the project's content is pushed into the repository
+- [ ] `COPYFILE_DISABLE=1` was used when packing; there are no `._*` files on the target machine
+- [ ] `sia line install` (or `--line` in onboard); `sia line list` shows it and says this project's work uses it
+- [ ] `sia status` reports no problem with the config, the projects or the Line
 
-第一张 Order：
+The first Order:
 
-- [ ] 只做一个页面或一个功能；正文写了材料的绝对路径、验收条件、不做什么
-- [ ] 先 `sia serve --until-idle` 跑这一张，看它走完每一站、检查通过、合并
-- [ ] 故意做坏一处（例如留一个 TODO），确认检查会退回
-- [ ] `sia status` 里的词元数和网关那边对得上
-- [ ] 之后再常驻；会改同一批文件的 Order 一张一张批准
+- [ ] it does one page or one feature only; the body gives the absolute path of the material, the acceptance conditions,
+  and what not to do
+- [ ] first run only this one with `sia serve --until-idle`, and watch it go through every Station, pass the check, and
+  merge
+- [ ] break one thing on purpose (for example, leave a TODO) and confirm the check sends it back
+- [ ] the token count in `sia status` matches the gateway's
+- [ ] only then keep it running; approve Orders that change the same files one at a time
