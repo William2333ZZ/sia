@@ -71,6 +71,7 @@ DONE_BY_WHAT = "选活说已经由别的单做完、请关掉的单"  # the appr
 ASK_PLAIN = {"needs_kernel": "需要内核", "needs_decision": "需要决定方取舍", "needs_backfill": "需要回填"}
 RUN_ID = re.compile(r"a-[0-9]{1,9}")  # what a done_by may name as the Run; nothing else is taken
 MAX_CLOSES, MAX_CLOSES_PER_DAY = 2, 3  # done_by closes the Kernel makes on its own; a claim past either comes back
+MAX_ASKS, MAX_ASKS_PER_DAY = 2, 3      # done_by claims put to a person; a claim past either comes back
 NOT_LET = ("看护设置没有让内核自己关单（要 keeper.mode 是 on、keeper.allow 里有 close_issue；"
            "这是只有主人能放开的限制）")
 # What became of a done_by claim (_done_by), as carry-over.md tells the picking Run. All but "refused" (and "put_off",
@@ -821,8 +822,8 @@ def _done_by(k, a: dict, desk, dm, claims: list[dict], once) -> None:
     no person is asked. One it bears out the Kernel closes itself where the keeper's setting lets it close issues (the
     one switch, keeper.Settings.acts_on) and the caps leave room: as not planned, naming #by, never as done work.
     Where the setting does not let it, the claim goes to the decision-maker once, as an approval carrying what the
-    Kernel found; accepting it closes #issue the same way if the check still holds then (_answered). A claim the caps
-    hold back, or GitHub did not answer for, comes back next round; a claim on an item an earlier round settled is
+    Kernel found; accepting it closes #issue the same way if the check still holds then (_answered). Closes and asks
+    each have a cap a round and a day: a claim they hold back, or GitHub did not answer for, comes back next round; a claim on an item an earlier round settled is
     let go. What became of each claim is in a["picking"]["done_by"]."""
     from kernel import keeper  # keeper imports this module
     p = a["picking"]
@@ -834,6 +835,7 @@ def _done_by(k, a: dict, desk, dm, claims: list[dict], once) -> None:
     settled = {r["issue"] for r in earlier if r.get("outcome") in SETTLED}
     today = time.strftime("%Y-%m-%d")
     closed_today = sum(1 for r in earlier if r.get("outcome") == "closed" and r.get("day") == today)
+    asked_today = sum(1 for r in earlier if r.get("key") and r.get("day") == today)
     let = keeper.settings(k.config.raw())[0].acts_on("close_issue")
     issues = filed = None
     for i, c in enumerate(claims):
@@ -871,6 +873,12 @@ def _done_by(k, a: dict, desk, dm, claims: list[dict], once) -> None:
                 continue
             rec.update(outcome="closed", day=today)
             once(f"close-event:{i}", lambda: k.record.event("picking_closed", a["id"], **c))
+            continue
+        asked = sum(1 for r in p[DONE_BY] if r.get("key"))
+        if asked >= MAX_ASKS or asked_today + asked >= MAX_ASKS_PER_DAY:
+            rec["outcome"] = "put_off"
+            p["next_time"].append(f"{said}：内核核对过，可是转给决定方的这类单到了上限（每轮 {MAX_ASKS} 件、"
+                                  f"每天 {MAX_ASKS_PER_DAY} 件），这一轮没有转，下一轮再提")
             continue
         rec.update(outcome="asked", day=today, key=workflow_host.key(a, f"done-by:{c['issue']}"),
                    text=_done_ask(said, c, rec["found"]))

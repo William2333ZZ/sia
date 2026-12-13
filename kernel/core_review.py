@@ -336,7 +336,8 @@ CHECKLIST = {
                  "it close issues (Settings.acts_on(\"close_issue\")), only a follow-up it recorded a Run filing with "
                  "no open item waiting on it, after the keeper's close_issue check (keeper.open_item_problem, "
                  "installed_run_problem), as not planned, within MAX_CLOSES a round and MAX_CLOSES_PER_DAY a day? "
-                 "Does only a claim that passes every check but that switch reach a person, once, and does accepting "
+                 "Does only a claim that passes every check but that switch reach a person, once, within MAX_ASKS a "
+                 "round and MAX_ASKS_PER_DAY a day, and does accepting "
                  "it close nothing unless _done_check still passes then?"),
         "tests": ("tests.test_picking", "tests.test_trusted_authors", "tests.test_picking_bodies",
                   "tests.test_picking_done_by"),
