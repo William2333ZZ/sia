@@ -33,13 +33,13 @@
 - **没接进度数据。** `sia board` 命令（`sia/commands.py:222-231`）用 `board.sample_board()` 的示例数据（`board.py:228-268`，每条都标了“示例”），
   只把**真实版本**并进“做完的”：`_newest_first(data["versions"])` 的每一版变成“第 N 版 + 一句话”（`commands.py:228-229`）。
   “等你决定”“正在做”“额度”全是示例。`docs/product.md:121` 同样写着“页面有了，但只显示示例数据”。
-- **进度数据已经可以读，但没人读。** ADR-0015 的补充（“进度数据”一节，`docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md:57-75`）
+- **进度数据已经可以读，但没人读。** ADR-0015 的补充（“进度数据”一节）
   说 `data` 里已经有 `progress` 这个键；而 `sia/` 里没有任何代码读它（运行：`grep -rn "progress" sia --include=*.py` 在 `commands.py`、`ui/` 里没有命中；
   `_read_data` 只整理 `versions`，其余键原样保留，`commands.py:71-94`）。
 - **怎么打开：没有“打开”命令。** `sia board` 只把 HTML 写到标准输出（`commands.py:230`）。
   运行：把一份带 1 个版本和空 `progress` 的消息喂给 `sia.commands` 的 `board`，退出码 0，输出 11237 个字符的完整页面，页面里有“第 1 版”，另有 11 处“示例”字样。
   所以现在要看页面得自己重定向成文件再用浏览器开，没有一条命令能直接打开。
-  内核提供了把文件写回用户当前目录的通道（ADR-0015 “和用户的文件打交道”一节，`:77-`：`output_dir`，命令退出码 0 后由内核搬到用户当前目录，不覆盖同名文件），
+  内核提供了把文件写回用户当前目录的通道（ADR-0015 “和用户的文件打交道”一节：`output_dir`，命令退出码 0 后由内核搬到用户当前目录，不覆盖同名文件），
   但 `sia/` 里还没有命令用它（运行：`grep -rn output_dir sia` 无命中）。
 - 检查：`sia/tests/test_ui_board.py`、`test_ui_words.py` 守着渲染器和文案；全部检查运行 `python3 -m unittest discover -s sia -t .`：712 项通过（本记录写之前的基线）。
 
@@ -50,15 +50,15 @@ SIA 自己的命令只能用内核经只读接口给的 `data`（`CODING_STANDAR
 
 | 数据 | 来源 | 字段 | 出处 |
 |---|---|---|---|
-| 版本列表 | `data["versions"]`（`sia versions` 在用） | `version`、`installed_at`、`summary`、`cost_usd`、`current` | ADR-0015 `:13-31`；`commands.py:194-219` |
-| 每次 Run 的进度 | `data["progress"]["runs"]` | `number`、`id`、`item`（工作项号）、`title`、`status`、`status_plain`、`station`（干活 / 检查候选版本 / 防砖化检查 / 排队等换版本 / 收尾）、`role`、`slot`、`programs`、`started_at`、`ended_at`（没结束是空串） | ADR-0015 `:57-74`（“ADR 说”） |
+| 版本列表 | `data["versions"]`（`sia versions` 在用） | `version`、`installed_at`、`summary`、`cost_usd`、`current` | ADR-0015；`commands.py:194-219` |
+| 每次 Run 的进度 | `data["progress"]["runs"]` | `number`、`id`、`item`（工作项号）、`title`、`status`、`status_plain`、`station`（干活 / 检查候选版本 / 防砖化检查 / 排队等换版本 / 收尾）、`role`、`slot`、`programs`、`started_at`、`ended_at`（没结束是空串） | ADR-0015（“ADR 说”） |
 | 等决定方的事 | `data["progress"]["questions"]` | `number`、`run`、`kind`、`text`、`asked_at` | 同上 |
 | 席位 | `data["progress"]["lines"]` | `name`、`capacity`（并行数）、`busy`、`slots`（每个工位用的程序和正在做的 Run） | 同上 |
-| 套餐用量 | `data["progress"]["quota"]` | `windows`（各窗口用了百分之几、什么时候重置，整个账号的）、`read_at`、`calls`、`seconds`、`tokens`；不带美元 | 同上；ADR-0020 `docs/adr/0020-plan-usage-not-dollars.md:12-13` |
-| 用户敲命令的目录和点名的文件 | `data["cwd"]`、`data["files"]`、`output_dir` | — | ADR-0015 `:77-` |
+| 套餐用量 | `data["progress"]["quota"]` | `windows`（各窗口用了百分之几、什么时候重置，整个账号的）、`read_at`、`calls`、`seconds`、`tokens`；不带美元 | 同上；ADR-0020 |
+| 用户敲命令的目录和点名的文件 | `data["cwd"]`、`data["files"]`、`output_dir` | — | ADR-0015 |
 
-内核自带命令里有这些数据的描述，但 `data` 里**没有**：`sia status`（各次调用的角色、模型、花费，过程记录位置：ADR-0012 `:66`；
-几个工位在忙、排队情况：ADR-0016 `:40`、`:62`；套餐用量一行：ADR-0020 `:13`）；`sia triage`（分诊 Agent 的累计一致率和分歧清单：ADR-0022 `:16`）。
+内核自带命令里有这些数据的描述，但 `data` 里**没有**：`sia status`（各次调用的角色、模型、花费，过程记录位置：ADR-0012；
+几个工位在忙、排队情况：ADR-0016；套餐用量一行：ADR-0020）；`sia triage`（分诊 Agent 的累计一致率和分歧清单：ADR-0022）。
 后两者在 `data` 的已记录键里找不到对应字段，这里写“查不到”。
 
 ### 1.4 看板字段：现在就能填 / 要内核再给
@@ -69,7 +69,7 @@ SIA 自己的命令只能用内核经只读接口给的 `data`（`CODING_STANDAR
 | `version_warning` | **现在就能填，已经在填** | `commands.py:227` |
 | `working[].name/status` | 按 ADR 说能填 | `runs[]` 里 `status=进行中` 的 `title`、`status`；不确定处：`status` 的取值集合 ADR 没列，要先看真实数据再映射到 `words.STATUS` |
 | `working[].stage`（走到哪一步） | **只能粗略填** | 看板四步是 写/审/换上前检查/换上；`station` 是 干活/检查候选版本/防砖化检查/排队等换版本/收尾，`role` 是正在调用哪一方。两套词对不齐（“审”靠 `role` 推，“换上前检查”对 检查候选版本/防砖化检查），映射要在真实数据上试；对不上的显示“走到哪一步：暂时读不到” |
-| `working[].timeline`（写/审各一段，含起点和分钟数） | **要内核** | `runs[]` 只有整次 Run 的 `started_at`/`ended_at` 和“此刻是哪个 role”，没有每一段写/审的起止；ADR 只说“开工和结束时间取自交付记录的事件”（`:74`） |
+| `working[].timeline`（写/审各一段，含起点和分钟数） | **要内核** | `runs[]` 只有整次 Run 的 `started_at`/`ended_at` 和“此刻是哪个 role”，没有每一段写/审的起止；ADR 只说“开工和结束时间取自交付记录的事件” |
 | `waiting[].title/body/waited` | 按 ADR 说能填 | `questions[]` 的 `kind`/`text`、`asked_at`（等了多久 = 现在 − `asked_at`） |
 | `waiting[].options`（选项） | **要内核** | `questions[]` 没有选项字段，只有 `text` |
 | `quota.used_percent/reset_at` | 按 ADR 说能填 | `quota.windows`（只含整个账号的窗口；看板现在是单个“本周”，要定怎么显示两家、几个窗口） |
