@@ -221,7 +221,7 @@ class KernelOpsRecoverWithoutRedoing(unittest.TestCase):
         self.assertEqual(self.gh.list_issues(), [])
         a["check"]["history"].append({"role": "implementer", "question": "要不要问人？", "session": ""})
         step = workflow_host.pending_resume(self.k, a)
-        self.assertIn("防砖化检查", step["prompt"])
+        self.assertIn("SIA's own self-change check", step["prompt"])
         self.assertFalse((self.k.kernel_dir / "channel" / "decision-log.jsonl").exists())
 
     def test_a_github_failure_while_settling_is_reported_plainly(self):

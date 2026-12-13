@@ -182,10 +182,10 @@ class Materials(Case):
         self.serve_until_idle()
         rec = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]
         m = rec["matter"]
-        for part in ("问题类别：批不批", "#3 的正文原文", "把关方建议原文：\nthe source is swapped in; it can be done",
-                     "来源 Run 的状态：第 1 次 Run（a-0001），进行中（还没换上）",
-                     "当前未关闭的工作项（编号、标题、状态）：", f"#{other} another queued Order（",
-                     "同一来源 Run 此前提过的后续单：", "把关方建议里对来源状态等事实的自述不作数"):
+        for part in ("Kind of matter: approve or not", "Body of #3", "The reviewer's suggestion as written:\nthe source "
+                     "is swapped in; it can be done", "Source Run: Run 1 (a-0001), in progress (not landed yet)",
+                     "Open Orders (number, title, state):", f"#{other} another queued Order (",
+                     "Follow-ups the same source Run filed before:", "what the suggestion says about its source"):
             self.assertIn(part, m)
 
     def test_the_runs_in_progress_and_their_items_are_handed_in(self):
@@ -197,8 +197,8 @@ class Materials(Case):
         self.approve(1)
         self.serve_until_idle()
         m = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]["matter"]
-        self.assertIn("进行中的 Run（还没结束的，内核记录）：", m)
-        self.assertIn("- 第 1 次 Run（a-0001）：做工作项 #1", m)
+        self.assertIn("Runs in progress (not ended, from the Kernel's records):", m)
+        self.assertIn("- Run 1 (a-0001): on Order #1", m)
 
     def serve_until_idle(self):
         self.home.sia("serve", "--until-idle", timeout=300)
@@ -296,8 +296,8 @@ class PerCategory(Case):
         self.approve(1)
         self.home.sia("serve", "--until-idle", timeout=300)
         rec = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]
-        self.assertIn("来源 Run 的状态：#1 不是哪次 Run 提的后续单", rec["matter"])
-        self.assertIn("前提（blocked_by）：没有。", rec["matter"])
+        self.assertIn("Source Run: #1 is no Run's follow-up", rec["matter"])
+        self.assertIn("Prerequisites (blocked_by): none.", rec["matter"])
         stats = self.home.sia("triage").stdout
         self.assertIn("approving follow-up Orders (labels) is in off mode; questions in the middle of a Run (questions) "
                       "are in shadow mode", stats)
@@ -318,8 +318,8 @@ class TonightsObservations(Case):
         self.approve(1)
         self.home.sia("serve", "--until-idle", timeout=300)
         rec = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]
-        self.assertIn("内核提醒：the body asks to change protected paths (kernel/supervisor.py)", rec["matter"])
-        self.assertIn("SIA 的实例改不了", rec["matter"])
+        self.assertIn("Kernel note: the body asks to change protected paths (kernel/supervisor.py)", rec["matter"])
+        self.assertIn("SIA's instances can neither change nor read these", rec["matter"])
 
     def test_each_literal_hit_keeps_the_word_and_its_sentence(self):
         self.follow_up("on", answers(), "后续：放宽内核的时长上限。别的不动")
