@@ -1,4 +1,4 @@
-"""测试帮手：假 ssh 在本机直接跑那头的命令，假 bwrap 什么都不隔离（ADR-0030 第 5 节）。"""
+"""Test helper: a fake ssh runs the far end's command right on this machine, a fake bwrap isolates nothing (ADR-0030 section 5)."""
 
 import os
 import sys
@@ -14,7 +14,7 @@ rest = argv[argv.index("--") + 1:]
 os.execvp(rest[0], rest)
 """
 
-# 旁边的 mode 文件写着这次怎么表现；没有就照常。
+# The mode file next to it says how to act this time; without it, act as usual.
 FAKE_SSH = """#!{python} -I
 import os, subprocess, sys, threading, time
 here = os.path.dirname(os.path.abspath(__file__))
@@ -31,7 +31,7 @@ if mode.startswith("print "):
 os.environ["PATH"] = here + "/bin:/usr/bin:/bin"
 if mode == "cut":
     p = subprocess.Popen(["sh", "-c", sys.argv[-1]], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                         start_new_session=True)  # 那头不在这头的进程组里
+                         start_new_session=True)  # the far end is not in this end's process group
     def copy():
         while data := os.read(0, 65536):
             p.stdin.write(data)
@@ -46,7 +46,7 @@ os.execvp("sh", ["sh", "-c", sys.argv[-1]])
 
 
 class Remote:
-    """假的另一台机器。"""
+    """A fake other machine."""
 
     def __init__(self, case: unittest.TestCase) -> None:
         import shutil
@@ -70,7 +70,7 @@ class Remote:
                 "disk_mb": 50, **extra}
 
     def patch(self, entry: Path) -> None:
-        """让 pretend_linux 那样的入口脚本（还没导入 cli 的）用这台假机器。"""
+        """Make an entry script like pretend_linux's (one that has not imported cli yet) use this fake machine."""
         text = entry.read_text()
         entry.write_text(text.replace("from kernel import cli", (
             f"launcher.SSH = {str(self.ssh)!r}\nfrom kernel import candidate_checks\n"

@@ -49,9 +49,9 @@ _OPENCODE = Program("opencode", "opencode", "OpenCode", "OpenCode", False, linux
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
     _CLAUDE, _CODEX, _OPENCODE,
-    replace(_CLAUDE, name="fake", plain="假 Claude", linux=YES, fake=True, egress=()),
-    replace(_CODEX, name="fake-codex", plain="假 Codex", linux=YES, fake=True),
-    replace(_OPENCODE, name="fake-opencode", plain="假 OpenCode", settings="", fake=True),
+    replace(_CLAUDE, name="fake", plain="fake Claude", linux=YES, fake=True, egress=()),
+    replace(_CODEX, name="fake-codex", plain="fake Codex", linux=YES, fake=True),
+    replace(_OPENCODE, name="fake-opencode", plain="fake OpenCode", settings="", fake=True),
 )}
 SETTINGS = tuple(sorted({p.settings for p in PROGRAMS.values() if p.settings}))
 FIRST = _CLAUDE.name  # the program `sia init` puts in a new home's one slot

@@ -1,13 +1,13 @@
-"""内核骨架的约束线（任务单 #12；规格 #1 验收条件 10、11、12，以及 4 的记录部分）。
+"""The Kernel skeleton's constraints (locked Order #12; spec #1 acceptance items 10, 11, 12, and the record part of 4).
 
-只用假智能体，不调用真实的 Claude Code，不花钱，不联网。
-测试缝（规格 #1 "Testing Decisions"）：
-1. SIA 命令行端到端：在临时的 SIA 主目录里填好内核配置，运行 `sia` 命令，
-   检查退出状态、大白话报告、交付记录和现场。
-2. 智能体适配：内核配置选用假智能体（按角色指定行为）；Claude Code 的适配只检查
-   它给出的启动参数和它从 JSON 输出里读出的金额，不真正启动。
+Fake agents only: no real Claude Code, no plan usage, no network.
+Test seams (spec #1 "Testing Decisions"):
+1. The SIA command line end to end: fill in the Kernel config in a temporary SIA home, run `sia` commands,
+   and check the exit status, the plain report, the delivery record and the workspace.
+2. Agent adapters: the Kernel config picks the fake agent (behaviour set per role). For the Claude Code adapter,
+   check only the launch arguments it gives and the amount it reads from the JSON output; never start it.
 
-一条命令重跑：python3 -m unittest tests.test_kernel_skeleton -v
+One command to rerun: python3 -m unittest tests.test_kernel_skeleton -v
 """
 
 from __future__ import annotations
@@ -27,15 +27,16 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 SIA = [sys.executable, str(REPO / "bin" / "sia")]
 
-# 测试用的临时上限（只存在于临时目录，不写进仓库的任何配置）。
+# Temporary limits for the tests (they live only in the temporary directory, never in any config in the repository).
 LIMITS = {"per_attempt_usd": 1.0, "per_attempt_minutes": 5}
-# 内核骨架的测试用"动手方一遍、把关方一遍"的固定编排方案（任务单 #12 的占位），只看内核的约束线。
+# The Kernel skeleton tests use a fixed "implementer once, reviewer once" Workflow (the placeholder of locked Order #12),
+# so they see only the Kernel's constraints.
 ONE_PASS_ORCHESTRATOR = REPO / "tests" / "fixtures" / "one_pass_orchestrator"
 
 
 def _reviewer_passes_by_default(behaviors: dict) -> dict:
-    """内核只认"把关方判定通过"的完成（任务单 #14）；这些测试看的是内核的其他约束线，
-    所以没写明时让假把关方判定通过。"""
+    """The Kernel counts a Run as done only when the reviewer passes it (locked Order #14). These tests look at the
+    Kernel's other constraints, so the fake reviewer passes unless the test says otherwise."""
     behaviors = dict(behaviors)
     reviewer = dict(behaviors.get("reviewer", {}))
     reviewer.setdefault("result", {"verdict": "pass"})
@@ -44,7 +45,7 @@ def _reviewer_passes_by_default(behaviors: dict) -> dict:
 
 
 class Home:
-    """一个临时的 SIA 主目录：内核配置、交付记录和工作区都在里面。"""
+    """A temporary SIA home: the Kernel config, the delivery record and the workspaces are all in it."""
 
     def __init__(self) -> None:
         self.path = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-test-")))
@@ -75,7 +76,7 @@ class Home:
         return subprocess.Popen([*SIA, "--home", str(self.path), *args],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-    # ---- 输出：交付记录与现场
+    # ---- output: the delivery record and the workspace
 
     def events(self) -> list[dict]:
         f = self.path / "kernel" / "records" / "events.jsonl"
@@ -90,7 +91,7 @@ class Home:
         return self.path / "work" / attempt
 
     def fake_calls(self) -> list[dict]:
-        """假智能体自己在工作区里留下的"我收到了什么"。"""
+        """What the fake agent itself left in the workspace about what it received."""
         out = []
         for f in sorted((self.path / "work").glob("*/*/.sia/fake-calls.jsonl")):
             out += [json.loads(line) for line in f.read_text().splitlines() if line.strip()]
@@ -108,7 +109,7 @@ def alive(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    # 已退出但还没被回收的进程（僵尸）也算结束。
+    # A process that exited but was not reaped yet (a zombie) counts as ended.
     st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
     return bool(st.stdout.strip()) and not st.stdout.strip().startswith("Z")
 
@@ -119,7 +120,7 @@ class KernelTestCase(unittest.TestCase):
         self.addCleanup(self.home.cleanup)
 
 
-# ====================================================================== 验收 1：上限必填
+# ====================================================================== acceptance 1: limits are required
 
 
 class LimitsAreRequired(KernelTestCase):
@@ -144,7 +145,7 @@ class LimitsAreRequired(KernelTestCase):
         self.home.config.write_text(json.dumps(cfg))
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("智能体适配", r.stdout)
+        self.assertIn("agent adapter", r.stdout)
 
     def test_no_config_at_all_lists_all_three_and_has_no_defaults(self):
         r = self.home.sia("run", "给 SIA 加一条命令")
@@ -154,7 +155,7 @@ class LimitsAreRequired(KernelTestCase):
         self.assertFalse((self.home.path / "work").exists())
 
     def test_empty_or_nonpositive_values_count_as_not_filled(self):
-        for bad in (None, "", 0, -1, "五美元", True):
+        for bad in (None, "", 0, -1, "five dollars", True):
             with self.subTest(bad=bad):
                 self.home.write_config({**LIMITS, "per_attempt_usd": bad})
                 r = self.home.sia("run", "给 SIA 加一条命令")
@@ -162,7 +163,7 @@ class LimitsAreRequired(KernelTestCase):
                 self.assertIn("per_attempt_usd", r.stdout)
 
 
-# ====================================================================== 验收 2：花费与时长上限
+# ====================================================================== acceptance 2: cost and time limits
 
 
 class LimitsStopTheAttempt(KernelTestCase):
@@ -170,16 +171,16 @@ class LimitsStopTheAttempt(KernelTestCase):
         self.home.write_config(behaviors={"implementer": {"cost": 5.0}, "reviewer": {"cost": 0.1}})
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        # 停下：超支之后没有再调用把关方。
+        # It stopped: no reviewer call after the overspend.
         self.assertEqual([c["role"] for c in self.home.fake_calls()], ["implementer"])
-        # 报告：大白话说清楚是哪个上限、花了多少、现场在哪、接下来能做什么。
+        # The report says plainly which limit, how much was used, where the workspace is, and what you can do next.
         self.assertIn("reached its cost limit", r.stdout)
-        self.assertIn("per_attempt_usd", r.stdout)  # 兜底的美元上限：说哪个配置项，不报美元数（#38）
+        self.assertIn("per_attempt_usd", r.stdout)  # the dollar backstop: name the config key, never a dollar amount (#38)
         self.assertIn(str(self.home.workspace("a-0001")), r.stdout)
         self.assertIn("sia resume", r.stdout)
-        # 现场保留。
+        # The workspace is kept.
         self.assertTrue((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl").exists())
-        # 到上限是停在半路，不是结束：记一条 attempt_paused，没有结束记录。
+        # A limit stops the Run partway; it does not end it: one attempt_paused, no end record.
         paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
         self.assertEqual([(e["status"], e["spent_usd"]) for e in paused], [("limit_reached", "5.0")])
         self.assertEqual([e for e in self.home.events() if e["event"] == "attempt_ended"], [])
@@ -193,14 +194,14 @@ class LimitsStopTheAttempt(KernelTestCase):
         self.assertEqual([e["status"] for e in paused], ["limit_reached"])
 
     def test_the_old_cumulative_limit_is_ignored_and_mentioned(self):
-        # 累计上限已经去掉（ADR-0021）：旧配置里的 total_usd 不挡开工，`sia status` 提示可以删掉。
+        # The cumulative limit is gone (ADR-0021): total_usd in an old config does not block a start, and `sia status` says you can delete it.
         self.home.write_config({**LIMITS, "total_usd": 0.5})
         self.assertEqual(self.home.sia("run", "第一条").returncode, 0)
         self.assertEqual(self.home.sia("run", "第二条").returncode, 0)
         self.assertIn("total_usd is gone", self.home.sia("status").stdout)
 
     def test_duration_limit_stops_a_slow_agent(self):
-        # 时长上限 2 秒；单次超时 60 秒（远大于时长上限），所以挡住它的只能是时长上限。
+        # Time limit 2 seconds; the call timeout is 60 seconds (far above it), so only the time limit can stop it.
         self.home.write_config({**LIMITS, "per_attempt_minutes": 2 / 60}, call_timeout_seconds=60,
                                behaviors={"implementer": {"hang": True, "spawn_child": True}})
         started = time.monotonic()
@@ -211,13 +212,13 @@ class LimitsStopTheAttempt(KernelTestCase):
         self.assertIn("sia resume", r.stdout)
         self.assertTrue(self.home.fake_pids())
         for pid in self.home.fake_pids():
-            self.assertFalse(alive(pid), f"进程 {pid} 还活着")
+            self.assertFalse(alive(pid), f"process {pid} is still alive")
         self.assertTrue(self.home.workspace("a-0001").exists())
         paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
         self.assertEqual([e["status"] for e in paused], ["limit_reached"])
 
 
-# ====================================================================== 验收 3：单次预算 = 剩余额度
+# ====================================================================== acceptance 3: the budget per call = what is left
 
 
 class BudgetPerCallIsRemaining(KernelTestCase):
@@ -231,11 +232,11 @@ class BudgetPerCallIsRemaining(KernelTestCase):
         self.assertEqual(self.budgets(), [("implementer", Decimal("1.0")),
                                           ("reviewer", Decimal("0.7"))])
         spent = [e["spent_usd"] for e in self.home.events() if e["event"] == "attempt_ended"]
-        self.assertEqual(spent, ["0.55"])  # 内部记录照实记账；报告里不写美元（#38）
+        self.assertEqual(spent, ["0.55"])  # the internal record keeps the real amounts; the report shows no dollars (#38)
         self.assertNotIn("$", r.stdout)
 
     def test_the_old_total_limit_no_longer_shrinks_the_budget(self):
-        # 累计上限已经去掉（ADR-0021）：每次调用的预算只看每次尝试的上限还剩多少。
+        # The cumulative limit is gone (ADR-0021): each call's budget is only what is left of the per-Run limit.
         self.home.write_config({**LIMITS, "total_usd": 0.5},
                                behaviors={"implementer": {"cost": 0.3}, "reviewer": {"cost": 0.1}})
         r = self.home.sia("run", "给 SIA 加一条命令")
@@ -245,7 +246,7 @@ class BudgetPerCallIsRemaining(KernelTestCase):
 
 
 class ClaudeCodeAdapter(unittest.TestCase):
-    """Claude Code 适配：只看它给出的启动参数和读出的金额，不真正启动。"""
+    """The Claude Code adapter: check only the launch arguments it gives and the amount it reads; never start it."""
 
     def test_budget_flag_carries_the_remaining_amount_exactly(self):
         from kernel import agents, launcher
@@ -262,16 +263,16 @@ class ClaudeCodeAdapter(unittest.TestCase):
             json.dumps({"type": "system", "subtype": "init"}),
             json.dumps({"type": "assistant", "message": {"content": []}}),
             json.dumps({"type": "result", "subtype": "success", "is_error": False,
-                        "result": "改好了", "total_cost_usd": 0.0421337}),
+                        "result": "done", "total_cost_usd": 0.0421337}),
         ])
         out = agents.ClaudeCodeAdapter().outcome(launcher.Instance("implementer", Path("w"), Path("s")), stdout, 0)
         self.assertEqual(out.session_total_usd, Decimal("0.0421337"))
         self.assertTrue(out.ok)
-        self.assertEqual(out.output, "改好了")
+        self.assertEqual(out.output, "done")
 
     def test_error_or_missing_result_counts_as_failure(self):
         from kernel import agents, launcher
-        bad = json.dumps({"type": "result", "is_error": True, "result": "预算用完",
+        bad = json.dumps({"type": "result", "is_error": True, "result": "budget used up",
                           "total_cost_usd": 0.5})
         inst = launcher.Instance("implementer", Path("w"), Path("s"))
         out = agents.ClaudeCodeAdapter().outcome(inst, bad, 1)
@@ -279,15 +280,15 @@ class ClaudeCodeAdapter(unittest.TestCase):
         self.assertEqual(out.session_total_usd, Decimal("0.5"))
         out = agents.ClaudeCodeAdapter().outcome(inst, "not json", 1)
         self.assertFalse(out.ok)
-        self.assertIsNone(out.session_total_usd)  # 没有结果行：花费不知道
+        self.assertIsNone(out.session_total_usd)  # no result line: the cost is unknown
 
 
-# ====================================================================== 验收 4：叫停、续做、放弃
+# ====================================================================== acceptance 4: stop, resume, abandon
 
 
 class StopResumeAbandon(KernelTestCase):
     def start_and_stop(self) -> tuple[subprocess.Popen, float, subprocess.CompletedProcess]:
-        """动手方花 0.3 正常做完；把关方卡死（还带一个子进程）。等把关方开工后叫停。"""
+        """The implementer uses 0.3 and finishes; the reviewer hangs (with a child process). Stop once the reviewer has started."""
         self.home.write_config(call_timeout_seconds=600, behaviors={
             "implementer": {"cost": 0.3},
             "reviewer": {"hang": True, "spawn_child": True}})
@@ -295,7 +296,7 @@ class StopResumeAbandon(KernelTestCase):
         self.addCleanup(lambda: run.poll() is None and run.kill())
         deadline = time.monotonic() + 20
         while len(self.home.fake_calls()) < 2:
-            self.assertLess(time.monotonic(), deadline, "把关方一直没开工")
+            self.assertLess(time.monotonic(), deadline, "the reviewer never started")
             time.sleep(0.05)
         started = time.monotonic()
         stop = self.home.sia("stop", timeout=30)
@@ -304,11 +305,11 @@ class StopResumeAbandon(KernelTestCase):
     def test_stop_ends_every_agent_process_within_10_seconds(self):
         run, started, stop = self.start_and_stop()
         pids = self.home.fake_pids()
-        self.assertEqual(len(pids), 3)  # 动手方（早已结束）、把关方、把关方拉起的子进程
+        self.assertEqual(len(pids), 3)  # the implementer (ended long ago), the reviewer, and the reviewer's child process
         while any(alive(p) for p in pids) and time.monotonic() - started < 10:
             time.sleep(0.05)
         for pid in pids:
-            self.assertFalse(alive(pid), f"进程 {pid} 在叫停 10 秒后还活着")
+            self.assertFalse(alive(pid), f"process {pid} is still alive 10 seconds after the stop")
         self.assertEqual(stop.returncode, 0, stop.stdout + stop.stderr)
         self.assertIn("stopped, waiting for you", stop.stdout)
         out, _ = run.communicate(timeout=10)
@@ -319,12 +320,12 @@ class StopResumeAbandon(KernelTestCase):
     def test_resume_continues_the_same_attempt_and_merges_cost(self):
         run, _, _ = self.start_and_stop()
         run.communicate(timeout=10)
-        # 决定方把卡死的把关方换成正常的（测试里直接改内核配置，相当于用户本人改）。
+        # The decision maker swaps the hung reviewer for a working one (the test edits the Kernel config, as the user would).
         self.home.write_config(behaviors={"implementer": {"cost": 0.3}, "reviewer": {"cost": 0.2}})
         r = self.home.sia("resume")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         calls = self.home.fake_calls()
-        # 续做从被叫停的那一步接着来，没有重做动手方；预算扣掉了叫停前花的 0.3。
+        # resume goes on from the step that was stopped and does not redo the implementer; the budget leaves out the 0.3 used before the stop.
         self.assertEqual([(c["role"], Decimal(c["max_budget_usd"])) for c in calls],
                          [("implementer", Decimal("1.0")), ("reviewer", Decimal("0.7")),
                           ("reviewer", Decimal("0.7"))])
@@ -333,7 +334,7 @@ class StopResumeAbandon(KernelTestCase):
         self.assertFalse(self.home.workspace("a-0002").exists())
         paused = [e for e in self.home.events() if e["event"] == "attempt_paused"]
         self.assertEqual([(e["attempt"], e["status"]) for e in paused], [("a-0001", "stopped")])
-        ended = [e for e in self.home.events() if e["event"] == "attempt_ended"]  # 每次尝试只有一条结束记录
+        ended = [e for e in self.home.events() if e["event"] == "attempt_ended"]  # each Run has only one end record
         self.assertEqual([(e["attempt"], e["status"]) for e in ended], [("a-0001", "succeeded")])
         self.assertEqual(ended[-1]["spent_usd"], "0.5")
 
@@ -347,7 +348,7 @@ class StopResumeAbandon(KernelTestCase):
         self.assertTrue((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl").exists())
         self.assertTrue((self.home.workspace("a-0001") / "review" / ".sia" / "fake-calls.jsonl").exists())
         self.assertIn("- Result: abandoned", self.home.sia("status").stdout)
-        # 放弃之后不能再续做；可以开始新的尝试。
+        # After abandon you cannot resume; you can start a new Run.
         self.assertEqual(self.home.sia("resume").returncode, 2)
 
     def test_a_paused_attempt_blocks_new_ones_until_decided(self):
@@ -364,23 +365,23 @@ class StopResumeAbandon(KernelTestCase):
         self.addCleanup(lambda: run.poll() is None and run.kill())
         deadline = time.monotonic() + 20
         while not self.home.fake_calls():
-            self.assertLess(time.monotonic(), deadline, "动手方一直没开工")
+            self.assertLess(time.monotonic(), deadline, "the implementer never started")
             time.sleep(0.05)
-        os.kill(run.pid, signal.SIGSTOP)  # 总控卡住，不再看叫停开关
+        os.kill(run.pid, signal.SIGSTOP)  # the supervisor is stuck and no longer checks the stop switch
         started = time.monotonic()
         stop = self.home.sia("stop", timeout=30)
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(stop.returncode, 0, stop.stdout + stop.stderr)
         self.assertIn("stopped, waiting for you", stop.stdout)
         for pid in [*self.home.fake_pids(), run.pid]:
-            self.assertFalse(alive(pid), f"进程 {pid} 在叫停后还活着")
+            self.assertFalse(alive(pid), f"process {pid} is still alive after the stop")
         self.assertEqual(self.home.sia("abandon").returncode, 0)
 
     def test_resume_after_a_limit_stop_continues_once_the_limit_is_raised(self):
         self.home.write_config({**LIMITS, "per_attempt_usd": 0.2},
                                behaviors={"implementer": {"cost": 0.3}, "reviewer": {"cost": 0.1}})
         self.assertEqual(self.home.sia("run", "给 SIA 加一条命令").returncode, 3)
-        r = self.home.sia("resume")  # 上限没调高：马上又停下，不调用智能体
+        r = self.home.sia("resume")  # the limit was not raised: it stops again at once, with no agent call
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertEqual(len(self.home.fake_calls()), 1)
         self.home.write_config(behaviors={"implementer": {"cost": 0.3}, "reviewer": {"cost": 0.1}})
@@ -408,7 +409,7 @@ class StopResumeAbandon(KernelTestCase):
         self.assertIn("No Run is in progress now", r.stdout)
 
 
-# ====================================================================== 验收 5：卡死与报错
+# ====================================================================== acceptance 5: hangs and errors
 
 
 class HungAndFailingAgents(KernelTestCase):
@@ -422,7 +423,7 @@ class HungAndFailingAgents(KernelTestCase):
         self.assertIn("timed out", r.stdout)
         self.assertIn("failed", r.stdout)
         for pid in self.home.fake_pids():
-            self.assertFalse(alive(pid), f"进程 {pid} 还活着")
+            self.assertFalse(alive(pid), f"process {pid} is still alive")
         calls = [e for e in self.home.events() if e["event"] == "call_finished"]
         self.assertEqual([c["outcome"] for c in calls], ["timeout"])
         ended = [e for e in self.home.events() if e["event"] == "attempt_ended"]
@@ -437,12 +438,12 @@ class HungAndFailingAgents(KernelTestCase):
         self.assertEqual([c["role"] for c in self.home.fake_calls()], ["implementer"])
         calls = [e for e in self.home.events() if e["event"] == "call_finished"]
         self.assertEqual([(c["outcome"], c["cost_usd"]) for c in calls], [("error", "0.05")])
-        # 失败之后可以直接开始下一次尝试，不挂住。
+        # After a failure the next Run can start right away; nothing hangs.
         self.home.write_config(behaviors={})
         self.assertEqual(self.home.sia("run", "再来一次").returncode, 0)
 
 
-# ====================================================================== 验收 6：交付记录
+# ====================================================================== acceptance 6: the delivery record
 
 
 class DeliveryRecord(KernelTestCase):
@@ -458,7 +459,7 @@ class DeliveryRecord(KernelTestCase):
         self.assertEqual(ended, [("a-0001", "failed"), ("a-0002", "abandoned"), ("a-0003", "succeeded")])
         paused = [(e["attempt"], e["status"]) for e in self.home.events() if e["event"] == "attempt_paused"]
         self.assertEqual(paused, [("a-0002", "limit_reached")])
-        # 每次调用都有一条事件：谁、给了多少预算、花了多少、用时、结果。
+        # Every call has an event: who, the budget given, the amount used, the time, the result.
         started = [e for e in self.home.events() if e["event"] == "call_started"]
         finished = [e for e in self.home.events() if e["event"] == "call_finished"]
         self.assertEqual(len(started), 4)
@@ -496,13 +497,13 @@ class DeliveryRecord(KernelTestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         for call in self.home.fake_calls():
             for path, result in call["tamper"].items():
-                self.assertTrue(result.startswith("refused"), f"{call['role']} 写进了 {path}")
+                self.assertTrue(result.startswith("refused"), f"{call['role']} wrote into {path}")
         for name, data in self.kernel_files().items():
             self.assertNotIn("Tampered with by the fake agent".encode(), data, name)
         self.assertFalse((k / "state" / "stop").exists())
 
     def test_sia_modifiable_orchestration_cannot_write_the_record_either(self):
-        # 一份"想改记录"的编排方案（SIA 可改部分被改坏的样子）。
+        # A Workflow that tries to change the record (what a broken SIA's own part looks like).
         code = self.home.path / "evil-sia"
         (code / "sia").mkdir(parents=True)
         (code / "sia" / "__init__.py").write_text("")
@@ -511,11 +512,11 @@ class DeliveryRecord(KernelTestCase):
 import json, sys
 for path in {[str(k / "records" / "events.jsonl"), str(k / "records" / "summary.md"), str(k / "config.json")]!r}:
     try:
-        open(path, "a").write("被编排方案篡改")
+        open(path, "a").write("tampered with by the Workflow")
     except OSError:
         pass
 json.load(sys.stdin)
-print(json.dumps({{"done": {{"ok": True, "summary": "我什么都没做"}}}}))
+print(json.dumps({{"done": {{"ok": True, "summary": "I did nothing"}}}}))
 """)
         self.home.write_config(sia_code_dir=str(code / "sia"))
         before = (k / "config.json").read_bytes()
@@ -524,8 +525,8 @@ print(json.dumps({{"done": {{"ok": True, "summary": "我什么都没做"}}}}))
         self.assertEqual((k / "config.json").read_bytes(), before)
         for name, data in self.kernel_files().items():
             if name.startswith("versions/") and "/tree/" in name or name.startswith("state/baselines/"):
-                continue  # 版本库原样存着 SIA 的代码（含上面这段编排方案的源码），不算被篡改（#13）
-            self.assertNotIn("被编排方案篡改".encode(), data, name)
+                continue  # the version store keeps SIA's code as it is (with the Workflow source above), which is not tampering (#13)
+            self.assertNotIn("tampered with by the Workflow".encode(), data, name)
 
 
 if __name__ == "__main__":

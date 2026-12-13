@@ -1,20 +1,21 @@
-"""智能体适配（测试缝）：内核怎么启动一个智能体、怎么从它的输出里读出结果和花费。
+"""Agent adapters (the test seam): how the Kernel starts an agent, and how it reads the result and cost from its output.
 
-本文件属于内核：单次预算由内核算好后传进来，适配只负责把它放进启动参数；读花费的
-方法也在这里，SIA 改不了，所以 SIA 没法少报花费。规格 #1 把"怎么给任务、怎么读结果"
-划给 SIA 可改部分，这里暂时只有"读结果和花费"这一条，等编排方案（任务单 #14）真正
-需要读更多东西时再把那部分移出去。
+This file belongs to the Kernel: the Kernel works out the per-call budget and passes it in; the adapter only puts it on
+the command line. How cost is read lives here too, and SIA cannot change it, so SIA cannot under-report its cost.
+Spec #1 gives "how to hand out work, how to read results" to SIA's own part. For now only "read results and cost" is
+here; that part moves out when the Workflow (locked Order #14) really needs to read more.
 
-适配：
-- claude-code：真实的 Claude Code，参数和模型写死在这里（claude_argv），每次都带 --max-budget-usd；
-- codex：真实的 Codex（#95，ADR-0017），参数和模型同样写死在这里（codex_argv）；
-- opencode：OpenCode（ADR-0030），用哪个程序、哪个模型写在内核配置的 "opencode" 里，现在只在 Linux 上能用；
-- fake / fake-codex / fake-opencode：不花钱的假智能体（kernel/fake_agent.py），按内核配置里给每个角色写的行为运行，
-  输出格式分别与 Claude Code、Codex、OpenCode 相同，所以读结果走的是同一段代码。
+Adapters:
+- claude-code: the real Claude Code; its arguments and model are fixed here (claude_argv), always with --max-budget-usd;
+- codex: the real Codex (#95, ADR-0017); its arguments and model are fixed here too (codex_argv);
+- opencode: OpenCode (ADR-0030); which program and model it uses are in the Kernel config's "opencode"; Linux only for now;
+- fake / fake-codex / fake-opencode: free fake agents (kernel/fake_agent.py). They run the behavior the Kernel config
+  writes for each role, and print the same format as Claude Code, Codex and OpenCode, so the same code reads them.
 
-每个适配的 launch() 把一次启动写成数据（launcher.Launch）：命令行，加上它在基本沙箱之外要的东西，只按名字从
-launcher 的 GRANTS、SECRETS 里挑，规则本身由 launcher 写。内核照着它放进同一个沙箱里运行（kernel/sandbox_run.py），
-凭据始终由内核保管。一次尝试的动手方和把关方可以来自不同的程序：内核配置里按工位写每个角色用哪个程序（Team）。
+Each adapter's launch() writes one start as data (launcher.Launch): the command line, plus what it needs beyond the base
+sandbox, picked by name only from launcher's GRANTS and SECRETS; launcher writes the rules themselves. The Kernel runs it
+in the same sandbox (kernel/sandbox_run.py) and always keeps the credentials. A Run's implementer and reviewer may come
+from different programs: the Kernel config says, per slot, which program each role uses (Team).
 
 Whether a program can start now each adapter answers the same way (Unready: why not, what a person does, until when):
 unready() for its set-up and stored login on this machine (config.startable, the core review), capped() for what a Run
@@ -54,16 +55,16 @@ FAKE_AGENT_SOURCE = Path(__file__).with_name("fake_agent.py")
 @dataclass(frozen=True)
 class CallOutcome:
     ok: bool
-    # 结果行里的 total_cost_usd：整个会话到这次为止的累计花费（含子智能体），不是这一次的。
-    # 续会话时 Claude Code 报的是累计数（tests/test_live_claude.py 第 4 项实测钉住）；这一次花了多少
-    # 由 SessionLedger 算。None 表示没有结果行（例如被叫停、超时），花费不知道。
+    # total_cost_usd in the result line: the whole session's cost so far (sub-agents included), not this call's.
+    # On a resumed session Claude Code reports the running total (measured and pinned by tests/test_live_claude.py
+    # item 4); SessionLedger works out what this call cost. None: no result line (stopped, timed out), cost unknown.
     session_total_usd: Decimal | None
     output: str
-    session_id: str = ""  # 会话号，提问通道用它把回答交回同一会话（任务单 #14）
-    model: str = ""       # 这次调用实际用到的模型（Claude Code 报告的 modelUsage，含子智能体的）
-    usage: dict | None = None  # Codex 报的用量（输入、缓存、输出的词元数）；Claude Code 的不在这里
-    # 套餐用量（#38，kernel/plan_usage.py）：这次调用的词元数（输入 / 缓存读入 / 缓存写入 / 输出 / 推理），
-    # 以及调用前后的额度读数 {"before": ..., "after": ...}。由内核在调用后补上。
+    session_id: str = ""  # the session id; the question channel hands the answer back to that session (locked Order #14)
+    model: str = ""       # the model this call really used (the modelUsage Claude Code reports, sub-agents included)
+    usage: dict | None = None  # the usage Codex reports (input, cached and output tokens); Claude Code's is not here
+    # Plan usage (#38, kernel/plan_usage.py): this call's tokens (input / cache read / cache write / output / reasoning),
+    # and the quota readings before and after the call {"before": ..., "after": ...}. The Kernel adds them after the call.
     tokens: dict | None = None
     quota: dict | None = None
     # What the Kernel needs to know without knowing the supplier (the adapter's outcome and calls.call set them):
@@ -120,8 +121,9 @@ usd_arg = launcher.usd_arg
 
 
 def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
-    """读 Claude Code `--output-format stream-json`（或 json）输出里最后一个 result 事件。
-    没有 result 事件时，会话号取自开头的 init 事件（之后续这个会话时还能补记它的花费）。"""
+    """Read the last result event in Claude Code's `--output-format stream-json` (or json) output.
+    With no result event, the session id comes from the init event at the start (a later resume of that session can
+    still make up its cost)."""
     final, session = None, ""
     for line in stdout.splitlines():
         try:
@@ -135,7 +137,7 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
         elif ev.get("type") == "system" and ev.get("subtype") == "init" and not session:
             session = str(ev.get("session_id") or "")
     if final is None:
-        return CallOutcome(False, None, "智能体没有给出结果。", session)
+        return CallOutcome(False, None, "The agent gave no result.", session)
     cost = final.get("total_cost_usd", 0)
     cost = cost if isinstance(cost, Decimal) else Decimal(str(cost or 0))
     ok = exit_code == 0 and not final.get("is_error", False)
@@ -148,16 +150,19 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
 
 @dataclass(frozen=True)
 class Charge:
-    cost_usd: Decimal  # 这一次调用记多少
-    note: str = ""     # 拿不准时的大白话说明（按不会少记的方向处理了）；空串表示照算无疑
+    cost_usd: Decimal  # what this call is charged
+    note: str = ""     # a plain note when unsure (handled so nothing is under-counted); "" when the count is certain
 
 
 class SessionLedger:
-    """一次尝试里每个会话最近一次报告的累计花费 {会话号: 美元字符串}（存在尝试状态里，只有内核写）。
+    """The running total each session of a Run last reported {session id: dollar string} (kept in the Run state;
+    only the Kernel writes it).
 
-    这一次调用的花费 = 这次结果行的累计数 − 同一会话上一次结果行的累计数；新会话就是结果行的数。
-    拿不准时宁可多记：不知道这个会话之前记到多少、累计数反而变小，都按结果行的数整笔计入。
-    没有结果行时花费不知道，只能先记 0；会话号知道的话，之后续这个会话时差额里会把它补上。"""
+    This call's cost = this result line's total - the same session's previous result line's total; for a new session,
+    the result line's number. When unsure, count more: if the session's earlier total is unknown, or the total went
+    down, the result line's whole number counts.
+    With no result line the cost is unknown and counts as 0 for now; if the session id is known, a later resume of that
+    session makes it up in the difference."""
 
     def __init__(self, totals: dict[str, str]) -> None:
         self.totals = totals
@@ -165,19 +170,23 @@ class SessionLedger:
     def charge(self, outcome: CallOutcome, resumed: str | None) -> Charge:
         total, sid = outcome.session_total_usd, outcome.session_id
         if total is None:
-            return Charge(Decimal("0"), "这次调用没有给出结果行，花费不知道，暂记 0"
-                          + ("；之后接着这个会话做时会在差额里补上。" if sid else "，可能少记。"))
+            return Charge(Decimal("0"), "This call gave no result line, so its cost is unknown and counts as 0 for now"
+                          + ("; a later resume of this session makes it up in the difference." if sid
+                             else ". It may be under-counted."))
         prev = self.totals.get(sid) if sid else None
         note = ""
         if resumed and sid != resumed:
-            note = f"续接会话 {resumed[:8]} 时 Claude Code 开了新会话 {sid[:8] or '（无编号）'}，按新会话整笔计入。"
+            note = f"Resuming session {resumed[:8]}, Claude Code opened a new session {sid[:8] or '(no id)'}; " \
+                   "counted in full as a new session."
         elif resumed and prev is None:
-            note = "不知道这个会话之前记到多少（旧记录，或上次没有结果行），按结果行的累计数整笔计入，可能多记。"
+            note = ("This session's earlier total is unknown (an old record, or no result line last time); the result line's "
+                    "total counts in full and may be over-counted.")
         if prev is None:
             cost = total
         elif total < Decimal(prev):
             cost = total
-            note = f"会话累计数（{total}）比上一次（{prev}）还小，按这次报的数整笔计入，可能多记。"
+            note = f"The session's total ({total}) is smaller than last time ({prev}); this report counts in full and " \
+                   "may be over-counted."
         else:
             cost = total - Decimal(prev)
         if sid:
@@ -186,9 +195,9 @@ class SessionLedger:
 
 
 def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
-    """读 `codex exec --json` 的事件流：thread.started 给会话号，最后一条 agent_message 是回答，
-    turn.completed 带用量，turn.failed / error 表示失败。Codex 不按美元计，会话累计花费记 0
-    （没开成会话的记"不知道"）。"""
+    """Read the event stream of `codex exec --json`: thread.started gives the session id, the last agent_message is
+    the answer, turn.completed carries usage, turn.failed / error mean failure. Codex does not charge in dollars: the
+    session's running cost counts as 0 ("unknown" when no session opened)."""
     sid, answer, errors, usage, completed, failed = "", "", [], {}, False, False
     for line in stdout.splitlines():
         try:
@@ -216,16 +225,17 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
     ok = exit_code == 0 and completed and not failed
     error = errors[-1] if errors else ""  # Codex's own error events; the agent's message is not one
     if not sid:
-        return CallOutcome(False, None, error or "Codex 没有给出结果。", "", "", None, error=error)
-    output = answer if ok else (error or answer or "Codex 没有给出结果。")
+        return CallOutcome(False, None, error or "Codex gave no result.", "", "", None, error=error)
+    output = answer if ok else (error or answer or "Codex gave no result.")
     return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None, error=error)
 
 
 def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
-    """读 `opencode run --format json` 的输出：每行一条 {"type", "sessionID", "part"}。
+    """Read the output of `opencode run --format json`: one {"type", "sessionID", "part"} per line.
 
-    做成了要三样齐：退出码 0、没有 error、最后一个 step_finish 的 reason 是 stop。回答是那一步里的文字。
-    词元是各步相加（只含主会话）。OpenCode 不按美元计，花费记 0。"""
+    Success needs all three: exit code 0, no error, and reason stop on the last step_finish. The answer is that step's
+    text. Tokens are summed over the steps (the main session only). OpenCode does not charge in dollars: cost counts
+    as 0."""
     sid, texts, answer, reason, errors, tokens = "", [], "", "", [], {}
     for line in stdout.splitlines():
         try:
@@ -251,11 +261,12 @@ def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
     if errors:
         problem = errors[-1]
     elif reason in ("", "unfinished"):
-        problem = "OpenCode 没有做完就停了（" + ("没有给出任何一步的结果" if not reason else "最后一步没有收尾") + "）。"
+        problem = "OpenCode stopped before it finished (" + (
+            "it gave no step's result" if not reason else "its last step did not finish") + ")."
     elif reason != "stop":
-        problem = f"OpenCode 没有做完（最后一步的收尾是 {reason[:40]}，不是 stop）。"
+        problem = f"OpenCode did not finish (its last step ended with {reason[:40]}, not stop)."
     else:
-        problem = f"OpenCode 退出码是 {exit_code}。"
+        problem = f"OpenCode exited with code {exit_code}."
     error = errors[-1] if errors else ""  # OpenCode's own error events
     if not sid:
         return CallOutcome(False, None, problem, tokens=tokens or None, error=error)
@@ -274,16 +285,17 @@ def _opencode_error(raw) -> str:
     if isinstance(raw, dict):
         data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
         raw = data.get("message") or raw.get("message") or raw.get("name") or json.dumps(raw, ensure_ascii=False)
-    return str(raw or "OpenCode 报错了，没说原因。")
+    return str(raw or "OpenCode reported an error and gave no reason.")
 
 
-# 额度用完时两家的说法（只在调用失败时、只在程序自己报的错里看：CallOutcome.error）。
-# 用完的程序记下来，新的尝试暂时改用另一家（#95）。
+# How each program says its quota is used up (read only when a call failed, and only in the program's own error
+# report: CallOutcome.error). The program that ran out is noted, and new Runs use the other one for now (#95).
 QUOTA_EXHAUSTED = re.compile(r"usage limit|hit your limit|limit reached|out of credits|quota", re.I)
 
 
-# 登录或凭据出问题时两家的说法（同样只在调用失败时、只在程序自己报的错里看，#22）。这类失败不是这次 Run 做错了什么：
-# 内核按叫停处理（可续做、不撤批准），并停下派新活，等登录修好。
+# How each program says its login or credentials failed (likewise only when a call failed, and only in the program's
+# own error report, #22). Such a failure is not this Run's fault: the Kernel treats it as a stop (it can be resumed, the
+# approval stays) and stops dispatching new work until the login is fixed.
 LOGIN_FAILED = re.compile(
     r"Failed to authenticate|Not logged in|Please run /login|OAuth (?:access )?token|can't save to the Keychain"
     r"|setup-token|refresh token|token_revoked|authentication_error|invalid_grant|401 Unauthorized"
@@ -345,7 +357,8 @@ def opencode_outcome(stdout: str, exit_code: int) -> CallOutcome:
     return _said(out, None, out.tokens)
 
 
-# 编排协议里只对 Claude Code 成立的写法，Codex 实例的提示里转换掉（#95 第 4 条）。
+# Wording in the orchestration protocol that holds only for Claude Code; a Codex instance's prompt converts it (#95
+# item 4).
 SKILL_PREFIX = "/mattpocock-skills:"
 MATTPOCOCK_SKILLS = launcher.PLUGINS["mattpocock-skills"].copy / "skills"
 CODEX_PREAMBLE = (
@@ -363,7 +376,8 @@ OPENCODE_PREAMBLE = (
 
 
 def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> str:
-    """把 `/mattpocock-skills:<技能> 参数` 换成"读这个技能的说明文件照做"；新会话前面加上内核说明。"""
+    """Turn `/mattpocock-skills:<skill> args` into "read this skill's instruction file and follow it"; a new session gets
+    the Kernel's note in front."""
     if prompt.startswith(SKILL_PREFIX):
         rest = prompt[len(SKILL_PREFIX):].split(None, 1)
         skill, args = (rest[0], rest[1] if len(rest) > 1 else "") if rest else ("", "")
@@ -374,7 +388,7 @@ def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> 
     return prompt if resumed else preamble + prompt
 
 
-# ====================================================================== 启动参数和模型（写死在这里）
+# ====================================================================== command lines and models (fixed here)
 
 
 
@@ -384,50 +398,55 @@ def codex_binary() -> Path:
     return launcher.program_file("codex")
 
 
-# 动手方与把关方用不同的模型档位（规格 #1 "降低同模型盲点"第 5 条）。
+# The implementer and the reviewer use different model tiers (spec #1 "reduce same-model blind spots", item 5).
 MODELS = {
     "implementer": "sonnet",
     "reviewer": "opus",
     launcher.TRIAGE: "opus",
     launcher.KEEPER: "opus",
 }
-# 和 Claude 一样，动手方用快的那一档、把关方用最强的那一档（套餐里的模型说明："go-to model for coding"
-# 与 "most capable model for complex coding"）。
+# As with Claude, the implementer uses the fast tier and the reviewer the strongest (the plan's model notes:
+# "go-to model for coding" and "most capable model for complex coding").
 CODEX_MODELS = {
     "implementer": "gpt-6.2-sol",
     "reviewer": "gpt-6.2-astra",
     launcher.TRIAGE: "gpt-6.2-astra",
     launcher.KEEPER: "gpt-6.2-astra",
 }
-# 内核配置 models 换掉上面的档位（checked_models 核对，use_models 记下）。实例自己改不到：这张表只在内核进程里。
+# The Kernel config's models replaces the tiers above (checked_models checks it, use_models records it). An instance
+# cannot change it: this table lives only in the Kernel process.
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}")
 _configured_models: dict = {}
 
 
 def checked_models(value) -> dict:
-    """内核配置 models：按角色、按站给 Claude Code 实例指定模型。写得不对抛 ConfigError。
+    """The Kernel config's models: the model each Claude Code instance runs, by role and by Station. Raises
+    ConfigError when it is written wrong.
 
-    {"implementer": "名字", "reviewer": "名字", "triage": "名字", "keeper": "名字", "stations": {"站名": "名字"}}，
-    都可以不写；没写的角色用 MODELS 里的档位。站名在 Line 里，按站写的优先于按角色写的。"""
+    {"implementer": "name", "reviewer": "name", "triage": "name", "keeper": "name", "stations": {"station": "name"}},
+    all optional; a role not written uses its tier in MODELS. Station names are in the Line; an entry for a Station
+    wins over one for a role."""
     if value is None:
         return {}
-    hint = "要写成 {\"implementer\": \"模型名\", \"reviewer\": \"模型名\", \"stations\": {\"站名\": \"模型名\"}}"
+    hint = "must look like {\"implementer\": \"model\", \"reviewer\": \"model\", \"stations\": {\"station\": \"model\"}}"
     if not isinstance(value, dict):
-        raise ConfigError(f"SIA 没有启动：内核配置里的 models {hint}。")
+        raise ConfigError(f"SIA did not start: the Kernel config's models {hint}.")
     stations = value.get("stations", {})
     if not isinstance(stations, dict):
-        raise ConfigError(f"SIA 没有启动：内核配置里的 models.stations {hint}。")
+        raise ConfigError(f"SIA did not start: the Kernel config's models.stations {hint}.")
     codex = value.get("codex", {})
     if not isinstance(codex, dict):
-        raise ConfigError(f"SIA 没有启动：内核配置里的 models.codex 要写成 {{\"implementer\": \"模型名\", \"reviewer\": \"模型名\"}}。")
+        raise ConfigError(f"SIA did not start: the Kernel config's models.codex must look like "
+                          f"{{\"implementer\": \"model\", \"reviewer\": \"model\"}}.")
     roles = {k: v for k, v in value.items() if k not in ("stations", "codex")}
     for where, table in (("models", roles), ("models.stations", stations), ("models.codex", codex)):
         for key, name in table.items():
             if where != "models.stations" and key not in MODELS:
-                raise ConfigError(f"SIA 没有启动：内核配置 {where} 里不认识 {key!r}，只认 {sorted(MODELS)}"
-                                  f"{'、stations 和 codex' if where == 'models' else ''}。")
+                raise ConfigError(f"SIA did not start: the Kernel config's {where} has {key!r}, which it does not know; it knows "
+                                  f"only {sorted(MODELS)}{', stations and codex' if where == 'models' else ''}.")
             if not isinstance(name, str) or not MODEL_NAME.fullmatch(name):
-                raise ConfigError(f"SIA 没有启动：内核配置 {where} 里 {key!r} 的模型名写的是 {name!r}，{hint}。")
+                raise ConfigError(f"SIA did not start: in the Kernel config's {where}, the model name of {key!r} is {name!r}; it "
+                                  f"{hint}.")
     return {"roles": roles, "stations": dict(stations), "codex": dict(codex)}
 
 
@@ -437,7 +456,8 @@ def use_models(checked: dict) -> None:
 
 
 def model_for(role: str, station: str = "") -> str:
-    """这次调用用哪个模型：配置里按站写的、按角色写的、MODELS 里的档位，依次看。"""
+    """Which model this call uses: the config's entry for the Station, then its entry for the role, then the tier in
+    MODELS."""
     by_station = _configured_models.get("stations", {})
     if station and station in by_station:
         return by_station[station]
@@ -445,19 +465,21 @@ def model_for(role: str, station: str = "") -> str:
 
 
 def codex_model_for(role: str) -> str:
-    """Codex 实例这次用哪个模型：内核配置 models.codex 里按角色写的，没写用 CODEX_MODELS 里的。"""
+    """Which model a Codex instance uses this call: the role's entry in the Kernel config's models.codex, else the one
+    in CODEX_MODELS."""
     return _configured_models.get("codex", {}).get(role) or CODEX_MODELS[role]
 
 
 def claude_argv(inst: launcher.Instance, prompt: str | None, max_budget_usd: Decimal | float,
                 resume_session: str | None = None) -> list[str]:
-    """max_budget_usd：本次调用的单次预算，由内核取剩余额度传入；原样写出，不四舍五入。
+    """max_budget_usd: this call's budget, which the Kernel passes in from what is left; written as is, not rounded.
 
-    resume_session：要恢复的会话编号（上一轮 result 事件里的 session_id）；prompt 就是交回的
-    那段话。会话记录写在实例自己的配置目录里（假主目录的 .claude/projects）。
+    resume_session: the session id to resume (session_id in the last round's result event); prompt is the text handed
+    back. The session record is in the instance's own config folder (.claude/projects in the fake home folder).
 
-    工具名单按角色取 launcher.TOOLS_BY_ROLE（看护 Agent 只读材料、写一个 JSON）。每次都先校验内核持有的
-    每一份插件副本，有一份被改动过就抛 PluginCopyChanged，不启动。
+    The tool list comes from launcher.TOOLS_BY_ROLE by role (the keeper only reads material and writes one JSON). Each
+    time it first checks every plugin copy the Kernel holds; if one was changed it raises PluginCopyChanged and does
+    not start.
 
     prompt None: the program reads it from its standard input (Linux, ClaudeCodeAdapter.launch)."""
     launcher.verify_plugin_copies()
@@ -478,14 +500,16 @@ def claude_argv(inst: launcher.Instance, prompt: str | None, max_budget_usd: Dec
 
 
 def codex_argv(inst: launcher.Instance, prompt: str, resume_session: str | None = None) -> list[str]:
-    """Codex 的启动参数（写死）。
+    """Codex's command line (fixed).
 
-    - --ignore-user-config、--ignore-rules：不读 CODEX_HOME 里的设置和规则（实例自己写进去的也不读）；
-    - -s danger-full-access：关掉 Codex 自带的沙箱。它在 macOS 上也用 sandbox-exec，而已经在沙箱里的进程
-      不能再套一层（实测 sandbox_apply: Operation not permitted），开着它 Codex 的每条命令都会失败。
-      实例照样整个跑在内核的沙箱里，能碰到什么由内核的规则决定，这一项不放宽任何东西（ADR-0017）；
-    - approval_policy=never：无人值守，不停下来等人批准；
-    - 没有单次预算参数：Codex 不按美元计（用量口径见 #38）；超时、时长上限和叫停由内核管。"""
+    - --ignore-user-config, --ignore-rules: read no settings or rules in CODEX_HOME (not even ones the instance wrote);
+    - -s danger-full-access: turns off Codex's own sandbox. On macOS it also uses sandbox-exec, and a process already in
+      a sandbox cannot nest another (measured: sandbox_apply: Operation not permitted), so with it on every Codex
+      command fails. The instance still runs wholly in the Kernel's sandbox, whose rules decide what it can reach; this
+      widens nothing (ADR-0017);
+    - approval_policy=never: unattended, it never stops to wait for a person's approval;
+    - no per-call budget argument: Codex does not charge in dollars (how usage is counted: #38); the Kernel handles
+      timeouts, the time limit and stops."""
     opts = ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
             "-s", "danger-full-access", "-c", 'approval_policy="never"',
             "-m", codex_model_for(inst.role), "-C", str(inst.write_zone)]
@@ -503,7 +527,7 @@ def codex_login_command(login_dir: Path) -> str:
     return f"CODEX_HOME={login_dir} {codex_binary()} login"
 
 
-# ====================================================================== 每家程序的一次启动（launcher.Launch）
+# ====================================================================== one start of each program (launcher.Launch)
 
 CLAUDE_TOKEN = "claude-token"  # launcher.SECRETS
 CODEX_LOGIN = "codex-login"    # launcher.SECRETS: SIA's own Codex login, linked into CODEX_HOME
@@ -516,8 +540,9 @@ def codex_home(inst: launcher.Instance) -> Path:
 
 
 def _claude_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
-    """续 Claude Code 会话时保留的东西：这个会话的记录（.claude/projects/<工作目录>/<编号>.jsonl 及同名目录）。
-    其余（实例改过的设置、记忆文件，包括 projects 下的自动记忆 memory/）照样清掉。"""
+    """What resuming a Claude Code session keeps: that session's record (.claude/projects/<work folder>/<id>.jsonl and
+    the folder of the same name). Everything else (settings and memory files the instance changed, the auto memory
+    memory/ under projects included) is cleared as usual."""
     sid = launcher.checked_session_id(resume)
     projects = inst.home / ".claude/projects"
     if not projects.is_dir() or any(p.is_symlink() for p in (inst.home, projects.parent, projects)):
@@ -527,8 +552,9 @@ def _claude_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
 
 
 def _codex_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
-    """续 Codex 会话时保留的东西：这个会话的记录文件（sessions/ 下文件名带会话号的），以及 Codex 用来
-    按会话号找记录的状态库（state*.sqlite*）。其余（实例写过的设置、记忆、技能）照样清掉。"""
+    """What resuming a Codex session keeps: the session's record files (under sessions/, with the session id in the
+    file name), and the state database Codex uses to find records by session id (state*.sqlite*). Everything else
+    (settings, memories, skills the instance wrote) is cleared as usual."""
     sid = launcher.checked_session_id(resume)
     home = codex_home(inst)
     if not home.is_dir() or any(p.is_symlink() for p in (inst.home, home)):
@@ -541,7 +567,8 @@ def _codex_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
 
 
 def _opencode_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
-    """续 OpenCode 会话时只保留它放会话的那个目录；设置、插件、缓存在别处，照样清掉。"""
+    """Resuming an OpenCode session keeps only the folder where it stores sessions; settings, plugins and caches are
+    elsewhere and are cleared as usual."""
     launcher.checked_session_id(resume)
     chain = [inst.home]
     for name in (".local", "share", "opencode"):
@@ -563,12 +590,14 @@ def claude_launch(inst: launcher.Instance, argv: list[str], resume: str | None) 
 def launch_claude(inst: launcher.Instance, prompt: str, max_budget_usd: Decimal | float,
                   protected: tuple[Path, ...] = (), timeout: float = 600,
                   resume_session: str | None = None) -> dict:
-    """以写死的参数在沙箱里无人值守地跑一次 Claude Code（供真实调用的测试直接使用，不经过 calls）。
+    """Run Claude Code once, unattended, in the sandbox with the fixed arguments (for tests of real calls to use
+    directly, not through calls).
 
-    resume_session：恢复同一实例（同一 state_dir、同一写入区）上一轮的会话，prompt 是交回的回答。
+    resume_session: resume the last round's session of the same instance (same state_dir, same write zone); prompt is
+    the answer handed back.
 
-    返回最后的 result 事件（含花费、用量、回答），并在 _events 里附上全部事件
-    （工具调用及其结果），供记录和检查用。"""
+    Returns the last result event (cost, usage, answer), with every event (tool calls and their results) in _events,
+    for records and checks."""
     launch = ClaudeCodeAdapter().launch(inst, prompt, Decimal(str(max_budget_usd)), resume_session)
     launcher.prepare_state(inst, protected, launch)
     proc = launcher.run_sandboxed(inst, list(launch.argv), protected, cwd=inst.write_zone, timeout=timeout,
@@ -680,7 +709,7 @@ class ClaudeCodeAdapter:
 
 
 class FakeAdapter:
-    """输出格式与 Claude Code 相同，所以读结果用同一个 parse_claude_json。"""
+    """Prints the same format as Claude Code, so the same parse_claude_json reads its results."""
     name = "fake"
 
     def __init__(self, behaviors: dict) -> None:
@@ -688,7 +717,7 @@ class FakeAdapter:
 
     def fake_argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
                   resume: str | None = None) -> list[str]:
-        # 沙箱里读不到仓库目录，所以把假智能体的源码直接作为 -c 参数交给 Python。
+        # The sandbox cannot read the repository folder, so the fake agent's source goes to Python as the -c argument.
         return [sys.executable, "-I", "-c", FAKE_AGENT_SOURCE.read_text(),
                 json.dumps(self.behaviors.get(inst.role, {})),
                 "--role", inst.role, "--max-budget-usd", usd_arg(max_budget_usd), "-p", prompt,
@@ -727,15 +756,17 @@ class CodexAdapter:
         login = k.login_dir("codex")
         if codex_logged_in(login):
             return None
-        return Unready("SIA 专用的 Codex 登录还没有做",
-                       f"请在终端运行一次：\n  {codex_login_command(login)}\n它会打开浏览器，用 ChatGPT 账号登录；登录完再运行 SIA。")
+        return Unready("SIA's own Codex login is not stored yet",
+                       f"Run this once in a terminal:\n  {codex_login_command(login)}\nIt opens a browser to log in with "
+                       "your ChatGPT account; run SIA again after you log in.")
 
     def capped(self, k, run: str) -> Unready | None:
         return None
 
 
 class FakeCodexAdapter(FakeAdapter):
-    """假 Codex：同一个假智能体，按 Codex 的格式输出；提示照样经过 Codex 的转换，沙箱和 Codex 的一样。"""
+    """Fake Codex: the same fake agent, printing Codex's format; the prompt still goes through Codex's conversion, and
+    the sandbox is the same as Codex's."""
     name = "fake-codex"
 
     def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
@@ -749,92 +780,99 @@ class FakeCodexAdapter(FakeAdapter):
 
 @dataclass(frozen=True)
 class OpenCode:
-    """内核配置的 "opencode"。"""
+    """The Kernel config's "opencode"."""
     binary: Path
     provider: str
     model: str
     base_url: str
     key_file: Path
-    limits: dict            # {"per_call", "per_run", "per_day"}：词元
-    api: str = "responses"  # 网关的哪种接口：responses 或 chat
+    limits: dict            # {"per_call", "per_run", "per_day"}: tokens
+    api: str = "responses"  # which interface of the gateway: responses or chat
 
 
-# 沙箱里 OpenCode 连的地址：它自己那个沙箱里的端口，外面够不着。密钥是假的，真的不进沙箱。
+# The address OpenCode connects to in the sandbox: a port inside its own sandbox, out of reach from outside. The key
+# is fake; the real one never enters the sandbox.
 OPENCODE_PORT = 8765
 OPENCODE_URL = f"http://127.0.0.1:{OPENCODE_PORT}"
 OPENCODE_KEY = "not-a-key"
 OPENCODE_NPM = {"responses": "@ai-sdk/openai", "chat": "@ai-sdk/openai-compatible"}
-# 最后两个：现场里的 opencode.json、.opencode/ 一律不读。把关方的审查副本是动手方写的，
-# 里面放一个插件，就等于让动手方的代码跑进把关方的程序。
+# The last two: never read opencode.json or .opencode/ in the workspace. The implementer writes the reviewer's review
+# copy; a plugin put there would run the implementer's code inside the reviewer's program.
 OPENCODE_OFF = ("AUTOUPDATE", "MODELS_FETCH", "LSP_DOWNLOAD", "DEFAULT_PLUGINS", "CLAUDE_CODE", "PROJECT_CONFIG")
-# Linux 上一个启动参数最多 128 KB（内核写死的），提示是一个参数。
+# On Linux one argument holds at most 128 KB (fixed in the Linux kernel), and the prompt is one argument.
 LONGEST_PROMPT = 120_000
 
 
 def opencode_settings(raw) -> OpenCode:
-    """读内核配置的 "opencode"；写得不对抛 ConfigError。文件在不在、读不读得到由开工前的 opencode_problem 看。"""
+    """Read the Kernel config's "opencode"; raise ConfigError when it is written wrong. Whether its files exist and can
+    be read is for opencode_problem to check before work starts."""
     if not isinstance(raw, dict):
-        raise ConfigError("SIA 没有启动：席位里用到了 OpenCode，但内核配置里没有 \"opencode\" 这一节。要写："
-                          "{\"binary\": \"/绝对路径\", \"provider\": \"名字\", \"model\": \"模型名\"}。")
+        raise ConfigError("SIA did not start: a seat uses OpenCode, but the Kernel config has no \"opencode\" section. "
+                          "Write: {\"binary\": \"/absolute/path\", \"provider\": \"name\", \"model\": \"model\"}.")
     binary, provider, model, api = (raw.get("binary"), raw.get("provider"), raw.get("model"), raw.get("api", "responses"))
     if not isinstance(binary, str) or not Path(binary).is_absolute():
-        raise ConfigError("SIA 没有启动：内核配置 opencode.binary 要写 OpenCode 程序的绝对路径。")
+        raise ConfigError("SIA did not start: the Kernel config's opencode.binary must be the OpenCode program's absolute path.")
     if not isinstance(provider, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", provider):
-        raise ConfigError("SIA 没有启动：内核配置 opencode.provider 要写一个名字（小写字母、数字和连字符）。")
+        raise ConfigError("SIA did not start: the Kernel config's opencode.provider must be a name (lowercase letters, digits "
+                          "and hyphens).")
     if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][\w.:/@+-]{0,199}", model):
-        raise ConfigError("SIA 没有启动：内核配置 opencode.model 要写模型名。")
+        raise ConfigError("SIA did not start: the Kernel config's opencode.model must be a model name.")
     _base_url(raw.get("base_url"))
     if not isinstance(raw.get("key_file"), str) or not Path(raw["key_file"]).is_absolute():
-        raise ConfigError("SIA 没有启动：内核配置 opencode.key_file 要写放模型密钥的文件的绝对路径。")
+        raise ConfigError("SIA did not start: the Kernel config's opencode.key_file must be the absolute path of the file "
+                          "that holds the model key.")
     caps = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
     for key in CAPS:
         n = caps.get(key)
         if isinstance(n, bool) or not isinstance(n, int) or n < 1:
-            raise ConfigError(f"SIA 没有启动：内核配置 opencode.limits 要写明{'、'.join(CAPS.values())}的词元上限"
-                              f"（{'、'.join(CAPS)}，都是大于 0 的整数）。")
+            raise ConfigError(f"SIA did not start: the Kernel config's opencode.limits must give the token limits "
+                              f"{', '.join(CAPS.values())} ({', '.join(CAPS)}; each a whole number above 0).")
     if api not in OPENCODE_NPM:
-        raise ConfigError("SIA 没有启动：内核配置 opencode.api 只能是 \"responses\" 或 \"chat\"。")
+        raise ConfigError("SIA did not start: the Kernel config's opencode.api can only be \"responses\" or \"chat\".")
     return OpenCode(Path(binary), provider, model, raw["base_url"], Path(raw["key_file"]),
                     {key: caps[key] for key in CAPS}, api)
 
 
 def _base_url(value):
-    """网关地址拆开；不是规整的 https 地址就抛 ConfigError。"""
+    """The gateway address, split; raises ConfigError when it is not a clean https address."""
     try:
         u = urlsplit(value) if isinstance(value, str) else None
         good = u and u.scheme == "https" and u.hostname and (u.port or 1) and not (u.username or u.password or u.query or u.fragment)
     except ValueError:
         good = False
     if not good:
-        raise ConfigError("SIA 没有启动：内核配置 opencode.base_url 要写网关的地址，https:// 开头。")
+        raise ConfigError("SIA did not start: the Kernel config's opencode.base_url must be the gateway's address, starting "
+                          "with https://.")
     return u
 
 
 def opencode_problem(settings: OpenCode, read: tuple[Path, ...], sia_home: Path) -> str:
-    """开工前看：程序在不在、沙箱里看不看得见；密钥文件反过来，必须看不见。"""
+    """Checked before work starts: the program is there and the sandbox can see it; the key file the other way round:
+    the sandbox must not see it."""
     if launcher.SYSTEM != "linux":
-        return "OpenCode 现在只能在 Linux 上用"
+        return "OpenCode runs only on Linux for now"
     if not settings.binary.is_file():
-        return f"找不到 OpenCode 程序 {settings.binary}"
+        return f"Cannot find the OpenCode program {settings.binary}"
     real = Path(os.path.realpath(settings.binary))
     seen = [*(Path(x) for x in launcher.LINUX_SYSTEM), *read]
     if not all(any(x == p or x in p.parents for x in seen) for p in (settings.binary, real)):
-        return f"OpenCode 程序 {settings.binary} 在沙箱里看不见：请把它所在的目录写进内核配置的 sandbox_read"
+        return f"The sandbox cannot see the OpenCode program {settings.binary}: add its folder to the Kernel config's sandbox_read"
     key = settings.key_file
     visible = [*seen, *launcher.python_roots(), *(plugin.copy for plugin in launcher.PLUGINS.values())]
     in_home = sia_home in key.parents and sia_home / "kernel" not in key.parents
     if os.path.realpath(key) != str(key) or in_home or any(x == key or x in key.parents for x in visible):
-        return (f"模型密钥文件 {key} 放的地方不对：不能经过符号链接，也不能在智能体读得到的目录里"
-                "（SIA 主目录里只能放在 kernel/ 下面）")
+        return (f"The model key file {key} is in the wrong place: it must not go through a symbolic link or be in a folder "
+                "the agents can read (in the SIA home folder only under kernel/)")
     try:
         read_key(key)
     except ConfigError as e:
-        return str(e).rstrip("。")
+        return str(e).rstrip("。.")
     return ""
 
 
 def opencode_config(settings: OpenCode) -> str:
-    """交给 OpenCode 的配置（环境变量 OPENCODE_CONFIG_CONTENT）。权限全许：边界是沙箱，不是它自己的询问。"""
+    """The config handed to OpenCode (the environment variable OPENCODE_CONFIG_CONTENT). It allows every permission: the
+    boundary is the sandbox, not its own questions."""
     name = f"{settings.provider}/{settings.model}"
     return json.dumps({
         "model": name, "small_model": name, "share": "disabled", "autoupdate": False,
@@ -856,7 +894,8 @@ class OpenCodeAdapter:
                resume: str | None = None) -> launcher.Launch:
         prompt = codex_prompt(prompt, bool(resume), OPENCODE_PREAMBLE)
         if len(prompt.encode()) > LONGEST_PROMPT:
-            raise ConfigError(f"给 OpenCode 的提示太长了（{len(prompt.encode())} 字节，最多 {LONGEST_PROMPT}），没有启动。")
+            raise ConfigError(f"The prompt for OpenCode is too long ({len(prompt.encode())} bytes, at most {LONGEST_PROMPT}); "
+                              "it did not start.")
         s = self.settings
         argv = [sys.executable, "-I", "-c", GATEWAY_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT),
                 "/usr/bin/env", f"OPENCODE_CONFIG_CONTENT={opencode_config(s)}",
@@ -878,7 +917,7 @@ class OpenCodeAdapter:
         cap, why = token_gate(self.settings, k.kernel_dir, run)
         if cap == "per_day":
             return Unready(why, until=tomorrow())
-        return Unready(why, fix="先调高内核配置里的这个上限") if cap else None
+        return Unready(why, fix="raise this limit in the Kernel config first") if cap else None
 
 
 
@@ -888,13 +927,16 @@ def gateway(kernel_dir: Path, run: str, config: dict) -> Gateway:
     return Gateway(opencode_settings(config.get("opencode")), kernel_dir, run)
 
 
-# ====================================================================== 模型转发（ADR-0030）
+# ====================================================================== the model gateway (ADR-0030)
 #
-# 沙箱里没有网络，也没有模型密钥。每次调用前内核在这个实例的状态目录里放一个本地套接字；沙箱里的 OpenCode
-# 连自己沙箱里的一个端口，GATEWAY_BOOT 把它接到套接字上；内核换上真密钥、转给网关，顺手数词元，到顶就不转了。
+# The sandbox has no network and no model key. Before each call the Kernel puts a local socket in this instance's state
+# folder; OpenCode in the sandbox connects to a port in its own sandbox, and GATEWAY_BOOT joins that port to the
+# socket. The Kernel puts in the real key, passes the request to the gateway, counts tokens on the way, and stops
+# passing requests once a cap is reached.
 
 GATEWAY_SOCKET = "model.sock"
-# 在沙箱里跑：监听端口、接到套接字，再起后面的命令；命令退出就退出，退出码原样带出。
+# Runs in the sandbox: listens on the port, joins it to the socket, then starts the command after it; it exits when the
+# command exits, with the same exit code.
 GATEWAY_BOOT = """
 import os, socket, subprocess, sys, threading
 path, port, command = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
@@ -950,12 +992,12 @@ def through_egress(inst: launcher.Instance, launch: launcher.Launch) -> launcher
             str(launcher.EGRESS_PORT))
     return dataclasses.replace(launch, argv=(*boot, *launch.argv), egress=True)
 PATHS = ("/responses", "/chat/completions")
-CAPS = {"per_call": "每次调用", "per_run": "每次 Run", "per_day": "每天"}
+CAPS = {"per_call": "per call", "per_run": "per Run", "per_day": "per day"}
 MAX_HEADERS = 32 * 1024
 MAX_BODY = 64 * 1024 * 1024
 UPSTREAM_TIMEOUT_SECONDS = 600
 STOP_WAIT_SECONDS = 5
-AFTER_CAP_SECONDS = 5  # 到顶以后留给程序自己收尾的时间；OpenCode 遇到 429 会一直重试，不能等它
+AFTER_CAP_SECONDS = 5  # time left for the program to wrap up after a cap; OpenCode retries a 429 forever: no waiting
 KEEP_RUNS = 300
 # The upstream's own quota refusal (#715, ADR-0035): this many 429s with no success between, the first and the last
 # at least REFUSAL_SPAN_SECONDS apart (a short burst is rate limiting that OpenCode rides out by itself).
@@ -1060,25 +1102,26 @@ def _field_time(named: re.Match, value, now: float) -> float | None:
 
 
 def read_key(path: Path) -> str:
-    """读模型密钥。任何报错都不带内容。"""
+    """Read the model key. No error ever carries its content."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as e:
-        raise ConfigError(f"模型密钥文件 {path} 打不开（{e.strerror}）。") from None
+        raise ConfigError(f"The model key file {path} cannot be opened ({e.strerror}).") from None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600:
-            raise ConfigError(f"模型密钥文件 {path} 要是你自己的普通文件，权限是 600。")
+            raise ConfigError(f"The model key file {path} must be a regular file you own, with mode 600.")
         raw = os.read(fd, 8192).strip()
     finally:
         os.close(fd)
     if not re.fullmatch(rb"[!-~]{8,4096}", raw):
-        raise ConfigError(f"模型密钥文件 {path} 里的东西不像一个密钥（要一行、没有空格）。")
+        raise ConfigError(f"The model key file {path} does not hold what looks like a key (one line, no spaces).")
     return raw.decode("ascii")
 
 
 class TokenLedger:
-    """OpenCode 花的词元：今天一共、每次 Run 各多少。记在内核存储里，Kernel 重启不归零，换一天（本机日期）今天的归零。"""
+    """The tokens OpenCode spent: today in all, and per Run. Kept in the Kernel's storage, so a Kernel restart does not
+    reset them; today's count starts from zero on a new day (this machine's date)."""
 
     def __init__(self, kernel_dir: Path) -> None:
         self.file = Path(kernel_dir) / "state" / "tokens.json"
@@ -1091,12 +1134,12 @@ class TokenLedger:
         except FileNotFoundError:
             kept = {"day": today, "used": 0, "runs": {}}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            raise ConfigError(f"词元的记录 {self.file} 坏了：不知道今天用了多少，OpenCode 先不跑。"
-                              "请把它修好，或删掉重新数。") from None
+            raise ConfigError(f"The token record {self.file} is broken: today's usage is unknown, so OpenCode does not run for now. "
+                              "Fix it, or delete it to count from zero.") from None
         return kept if kept["day"] == today else {**kept, "day": today, "used": 0}
 
     def used(self, run: str) -> tuple[int, int]:
-        """（这次 Run 用了多少, 今天用了多少）。"""
+        """(tokens this Run used, tokens used today)."""
         data = self._load()
         return data["runs"].get(run, 0), data["used"]
 
@@ -1108,7 +1151,7 @@ class TokenLedger:
 
 
 def token_gate(settings: OpenCode, kernel_dir: Path, run: str) -> tuple[str, str]:
-    """到了每次 Run、每天的词元上限没有：返回（是哪个, 大白话），没到是空的。"""
+    """Whether the per-Run or the daily token limit is reached: (which one, in plain words), both empty when not."""
     of_run, today = TokenLedger(kernel_dir).used(run)
     if today >= settings.limits["per_day"]:
         return "per_day", _cap_text(settings, "per_day", today)
@@ -1118,12 +1161,12 @@ def token_gate(settings: OpenCode, kernel_dir: Path, run: str) -> tuple[str, str
 
 
 def _cap_text(settings: OpenCode, cap: str, used: int) -> str:
-    return (f"OpenCode 用了 {used} 词元，到了{CAPS[cap]}的上限（内核配置 opencode.limits.{cap}，"
-            f"现在是 {settings.limits[cap]}）。")
+    return (f"OpenCode used {used} tokens and reached the {CAPS[cap]} limit (the Kernel config's opencode.limits.{cap}, "
+            f"now {settings.limits[cap]}).")
 
 
 def token_status(kernel_dir: Path, raw: dict) -> str:
-    """`sia status` 里的一行。内核配置里没有 opencode 就是空串。"""
+    """One line of `sia status`. An empty string when the Kernel config has no opencode."""
     if not isinstance(raw, dict) or not isinstance(raw.get("opencode"), dict):
         return ""
     try:
@@ -1131,17 +1174,19 @@ def token_status(kernel_dir: Path, raw: dict) -> str:
     except ConfigError as e:
         return str(e)
     cap = settings.limits["per_day"]
-    return f"OpenCode 今天用了 {today} 词元（每天的上限 {cap}）" + ("，到顶了，明天接着。" if today >= cap else "。")
+    return f"OpenCode used {today} tokens today (daily limit {cap})" + (
+        "; limit reached, it carries on tomorrow." if today >= cap else ".")
 
 
 def tomorrow() -> float:
-    """本机的下一个零点。"""
+    """The next midnight on this machine."""
     day = datetime.now().astimezone().date() + timedelta(days=1)
     return datetime(day.year, day.month, day.day).timestamp()
 
 
 def usage_of(data) -> dict | None:
-    """网关一条响应（或流里的一条）报的用量，换成内核的记法；没有就是 None。"""
+    """The usage one gateway response (or one item of a stream) reports, in the Kernel's terms; None when there is
+    none."""
     if not isinstance(data, dict):
         return None
     inner = data.get("response") if isinstance(data.get("response"), dict) else {}
@@ -1162,12 +1207,13 @@ def usage_of(data) -> dict | None:
 
 
 def spent(t: dict) -> int:
-    """一份用量一共多少词元（推理的已经在输出里）。"""
+    """How many tokens one usage holds in all (reasoning is already in the output)."""
     return t["input"] + t["cache_read"] + t["cache_write"] + t["output"]
 
 
 class _UsageReader:
-    """边过边找响应里的用量；流式的按行找，别的收齐了再看。找到几份取最大的。"""
+    """Finds the usage in a response as it passes: a stream line by line, anything else once it is all in. Of several,
+    it takes the largest."""
 
     def __init__(self, stream: bool) -> None:
         self.stream, self.rest, self.best, self.size = stream, b"", None, 0
@@ -1182,7 +1228,7 @@ class _UsageReader:
             for line in lines:
                 self._line(line)
         if len(self.rest) > MAX_BODY:
-            self.rest = None  # 太大了，不再看，按大小估
+            self.rest = None  # too big: stop looking, estimate by size
 
     def end(self) -> dict | None:
         if self.rest:
@@ -1203,7 +1249,7 @@ class _UsageReader:
 
 
 class _Scrub:
-    """把流过的字节里的密钥换掉；密钥被切在两块中间也认得出。"""
+    """Replaces the key in the bytes passing through; it finds the key even when it is split between two chunks."""
 
     def __init__(self, key: str) -> None:
         self.key, self.rest = key.encode(), b""
@@ -1220,7 +1266,7 @@ class Reply:
     status: int
     kind: str                  # Content-Type
     chunks: Iterator[bytes]
-    done: Callable[[], None]   # 不管有没有发完，最后都要叫一次：词元在这里记账
+    done: Callable[[], None]   # call it once at the end, whether or not all was sent: the tokens are booked here
 
 
 def _refusal(status: int, text: str) -> Reply:
@@ -1228,18 +1274,19 @@ def _refusal(status: int, text: str) -> Reply:
     return Reply(status, "application/json", iter([body]), lambda: None)
 
 
-# 往上游发：（路径, 请求头, 请求体）→（状态, 响应头, 一块块的响应体）
+# Sends upstream: (path, headers, body) -> (status, response headers, the response body in chunks)
 Send = Callable[[str, dict, bytes], "tuple[int, dict, Iterator[bytes]]"]
 
 
 class Gateway:
-    """一次调用的模型转发。handle 不碰套接字：给一条请求和一个往上游发的函数，返回响应。"""
+    """The model gateway of one call. handle touches no socket: given a request and a function that sends upstream, it
+    returns the response."""
 
     def __init__(self, settings: OpenCode, kernel_dir: Path, run: str) -> None:
         self.settings, self.kernel_dir, self.run = settings, kernel_dir, run
         self.key = read_key(settings.key_file)
         self.ledger = TokenLedger(kernel_dir)
-        self.ledger.used(run)  # 记录坏了在起程序之前就说
+        self.ledger.used(run)  # a broken record is reported before the program starts
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "reasoning": 0}
         self.hit, self.hit_text, self.hit_at = "", "", 0.0
         # Upstream 429s in this call; the streak since the last success and when it began; once they read as the
@@ -1249,25 +1296,25 @@ class Gateway:
         self._lock, self._idle = threading.Lock(), threading.Condition()
         self._busy, self._conns = 0, set()
 
-    # ---- 一条请求
+    # ---- one request
 
     def handle(self, method: str, target: str, body: bytes, send: Send) -> Reply:
-        """实例发来的请求头一个也不往上带（包括 Authorization）。"""
+        """No header the instance sent goes upstream (Authorization included)."""
         if method != "POST" or target not in PATHS:
-            return _refusal(403, "SIA 只转发 POST /responses 和 POST /chat/completions")
+            return _refusal(403, "SIA only passes on POST /responses and POST /chat/completions")
         if self._over():
             return _refusal(429, self.hit_text)
         headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "*/*",
                    "Accept-Encoding": "identity", "User-Agent": "sia"}
         try:
             status, got, chunks = send(target, headers, body)
-        except Exception as e:  # noqa: BLE001 —— 只说是哪一种，不带原话
+        except Exception as e:  # noqa: BLE001 - say only which kind, never its words
             if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError)):
-                self._charge(_estimate(len(body), 0))  # 已经发出去了，可能算了钱：宁可多算
-            return _refusal(502, f"连不上模型网关（{type(e).__name__}）")
+                self._charge(_estimate(len(body), 0))  # already sent, so it may be billed: count more, not less
+            return _refusal(502, f"Cannot reach the model gateway ({type(e).__name__})")
         got = {k.lower(): v for k, v in got.items()}
         if 300 <= status < 400 or got.get("content-encoding", "identity").lower() != "identity":
-            return _refusal(502, "模型网关的答复 SIA 不转（转去了别处，或者压缩过）")
+            return _refusal(502, "SIA does not pass on the model gateway's answer (it points elsewhere, or is compressed)")
         kind = got.get("content-type", "application/json").replace(self.key, "[key]")
         reader, scrub = _UsageReader("event-stream" in kind), _Scrub(self.key)
         head = bytearray()  # the start of a 429's body, read for its reset time only: never kept or written
@@ -1287,7 +1334,7 @@ class Gateway:
                 return
             charged.append(1)
             self._heard(status, got, bytes(head))
-            if status < 300:  # 网关没答应的不算
+            if status < 300:  # what the gateway turned down does not count
                 self._charge(reader.end() or _estimate(len(body), reader.size))
         return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
 
@@ -1309,7 +1356,7 @@ class Gateway:
                     and now - self.streak_at >= REFUSAL_SPAN_SECONDS:
                 self.refused_until = refusal_until(headers, body, time.time())
                 if not self.hit:  # the gateway's own token cap came first: it stays the reason
-                    self.hit_text = f"模型网关连着 {self.streak} 次回 HTTP 429，额度用完了"
+                    self.hit_text = f"The model gateway answered HTTP 429 {self.streak} times in a row: the plan usage is used up"
 
     def _over(self) -> bool:
         with self._lock:
@@ -1337,10 +1384,10 @@ class Gateway:
             try:
                 self.ledger.add(self.run, spent(t))
             except (ConfigError, OSError) as e:
-                self._mark("per_day", f"记不下用了多少词元（{e}）")
+                self._mark("per_day", f"Cannot record the tokens used ({e})")
 
     def cut(self) -> bool:
-        """到顶有一会儿了，该结束这次调用了。
+        """A cap was reached a while ago: time to end this call.
         The upstream refusing for quota ends it at once: OpenCode would only retry."""
         return self.refused_until is not None or (bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS)
 
@@ -1353,18 +1400,19 @@ class Gateway:
             return Quota(tomorrow())
         return Quota(self.refused_until) if self.refused_until is not None else None
 
-    # ---- 套接字这一头
+    # ---- the socket side
 
     def start(self, path: Path) -> None:
         if len(str(path).encode()) > 100:
-            raise ConfigError(f"模型转发起不来：{path} 这个路径太长（最多 100 字节），请把 SIA 主目录放浅一点。")
+            raise ConfigError(f"The model gateway cannot start: the path {path} is too long (at most 100 bytes). "
+                              "Move the SIA home folder higher up.")
         self.server = _GatewayServer(str(path), _GatewayRequest)
         os.chmod(path, 0o600)
         self.server.gateway = self
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     def stop(self) -> None:
-        """停止转发，等正在转的记完账。"""
+        """Stop passing requests on, and wait until the ones in flight are booked."""
         self.closed = True
         if self.server is None:
             return
@@ -1379,7 +1427,7 @@ class Gateway:
             self._idle.wait_for(lambda: self._busy == 0, STOP_WAIT_SECONDS)
 
     def upstream(self, path: str, headers: dict, body: bytes) -> tuple[int, dict, Iterator[bytes]]:
-        """连真网关：HTTPS，校验证书，不跟重定向，不看代理设置。"""
+        """Connect to the real gateway: HTTPS, certificate checked, no redirect followed, no proxy setting read."""
         u = _base_url(self.settings.base_url)
         conn = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=UPSTREAM_TIMEOUT_SECONDS,
                                            context=ssl.create_default_context())
@@ -1410,7 +1458,7 @@ class Gateway:
 
 
 def _estimate(asked: int, answered: int) -> dict:
-    """没报用量的：按字节数除以 3 估，宁可多算。"""
+    """With no usage reported: estimate it as the bytes divided by 3, counting more rather than less."""
     return {"input": -(-asked // 3), "cache_read": 0, "cache_write": 0, "output": -(-answered // 3), "reasoning": 0}
 
 
@@ -1420,7 +1468,7 @@ class _GatewayServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
     request_queue_size = 64
     gateway: Gateway
 
-    def handle_error(self, request, client_address) -> None:  # 不往内核的输出里写调用栈
+    def handle_error(self, request, client_address) -> None:  # write no stack trace to the Kernel's output
         pass
 
 
@@ -1453,12 +1501,12 @@ class _GatewayRequest(BaseHTTPRequestHandler):
 
     def _answer(self, gw: Gateway) -> Reply:
         if sum(len(k) + len(v) for k, v in self.headers.items()) > MAX_HEADERS:
-            return _refusal(431, "请求头太大")
+            return _refusal(431, "Request headers too large")
         length = self.headers.get("Content-Length", "0" if self.command != "POST" else "")
         if "Transfer-Encoding" in self.headers or not re.fullmatch(r"[0-9]{1,9}", length):
-            return _refusal(411, "请求要写明 Content-Length")
+            return _refusal(411, "The request must give Content-Length")
         if int(length) > MAX_BODY:
-            return _refusal(413, "请求太大")
+            return _refusal(413, "Request too large")
         body = self.rfile.read(int(length))
         if len(body) != int(length):
             raise OSError("short")
@@ -1468,7 +1516,7 @@ class _GatewayRequest(BaseHTTPRequestHandler):
 
 
 class FakeOpenCodeAdapter(FakeAdapter):
-    """假 OpenCode：同一个假智能体，按 OpenCode 的格式输出。"""
+    """Fake OpenCode: the same fake agent, printing OpenCode's format."""
     name = "fake-opencode"
 
     def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
@@ -1481,26 +1529,29 @@ class FakeOpenCodeAdapter(FakeAdapter):
         return opencode_outcome(stdout, exit_code)
 
 
-# 额度用完时互相替补的另一家。OpenCode 没有替补。
+# The other program that stands in when one's quota is used up. OpenCode has no stand-in.
 OTHER = {"claude-code": "codex", "codex": "claude-code", "fake": "fake-codex", "fake-codex": "fake"}
 ROLES = ("implementer", "reviewer")
 
 
 class Team:
-    """按工位给每个角色配智能体程序（#95）。
+    """Gives each role an agent program, per slot (#95).
 
-    内核配置 agent 的写法：
-    - 旧写法 {"adapter": "claude-code"}（或 "codex"、测试用的 "fake"）：所有工位、所有角色都用这一个；
-    - {"slots": [{"implementer": "claude-code", "reviewer": "codex"}, ...]}：第几个工位用哪一对，
-      工位比并行数少时循环使用；某个工位再写 "agency": "<项目名>" 就只给那个项目用（kernel/seats.py，ADR-0027）；测试用的假程序在这里写 "fake" / "fake-codex"，行为写在 "behaviors"。
-    一次尝试开始时定下它的工位和这一对程序（记在尝试状态的 slot、programs 里），续做时照旧。"""
+    How the Kernel config's agent is written:
+    - the old form {"adapter": "claude-code"} (or "codex", or "fake" for tests): every slot and every role uses it;
+    - {"slots": [{"implementer": "claude-code", "reviewer": "codex"}, ...]}: the pair each slot uses, taken in turn
+      when there are fewer slots than parallel Runs; a slot that also says "agency": "<project name>" serves only
+      that project (kernel/seats.py, ADR-0027). Tests write the fake programs "fake" / "fake-codex" here, with their
+      behaviors in "behaviors".
+    A Run fixes its slot and pair of programs when it starts (the Run state's slot and programs) and keeps them when
+    resumed."""
 
     def __init__(self, slots: list[dict], adapters: dict[str, Adapter]) -> None:
         self.slots, self.adapters = slots, adapters
 
     @classmethod
     def single(cls, adapter: Adapter) -> "Team":
-        """所有角色都用这一个适配（直接拿适配调用内核的地方，例如测试）。"""
+        """Every role uses this one adapter (where code calls the Kernel with an adapter directly, such as tests)."""
         return cls([{r: adapter.name for r in ROLES}], {adapter.name: adapter})
 
     @property
@@ -1511,7 +1562,7 @@ class Team:
     def programs(self) -> set[str]:
         return set(self.adapters)
 
-    # ---- 席位分给谁（kernel/seats.py）：一个工位都没写 agency 时用不到
+    # ---- who gets the seats (kernel/seats.py): unused when no slot names an agency
 
     @property
     def assigned(self) -> bool:
@@ -1519,12 +1570,12 @@ class Team:
 
     @property
     def agencies(self) -> list[str]:
-        """分到了席位的 Agency，SIA 在前。"""
+        """The Agencies that got seats, SIA first."""
         from kernel import seats
         return sorted({s.get("agency", seats.SIA) for s in self.slots}, key=lambda x: (x != seats.SIA, x))
 
     def slots_of(self, agency: str) -> list[int]:
-        """这个 Agency 用哪几个工位；一个都没分到就用公用池。"""
+        """The slots this Agency uses; the shared pool when it got none."""
         from kernel import seats
         mine = [i for i, s in enumerate(self.slots) if s.get("agency", seats.SIA) == agency]
         return mine or [i for i, s in enumerate(self.slots) if s.get("agency", seats.SIA) == seats.SIA]
@@ -1533,11 +1584,12 @@ class Team:
         return {r: self.slots[i % len(self.slots)][r] for r in ROLES}
 
     def assign(self, a: dict, busy: set[int], exhausted: set[str]) -> list[str]:
-        """给新尝试定工位和程序：取第一个没被正在进行的尝试占着、程序也没被派活闸挡着（exhausted，ADR-0021）的工位。
-        空工位全被挡着（只有一个工位、或派活进程之外开工的）：取第一个空工位，被挡的那一家换成另一家
-        （另一家也被挡就照旧，调用时会停下）。返回替换说明（大白话），没有替换是空表。"""
+        """Fix a new Run's slot and programs: the first slot that no running Run holds and whose programs the dispatch
+        gate does not block (exhausted, ADR-0021). When every free slot is blocked (there is one slot, or the Run started
+        outside the dispatcher): the first free slot, with the blocked program swapped for the other one (unchanged when
+        that one is blocked too; the call will stop). Returns the swap notes in plain words; an empty list for none."""
         free = [i for i in range(len(busy) + len(self.slots) + 1) if i not in busy]
-        if self.assigned:  # 派活进程没替它定席位的（例如 `sia run`）：也只坐自己 Agency 的；都有人就照旧
+        if self.assigned:  # no seat from the dispatcher (`sia run`): only its Agency's too; all taken: as before
             from kernel import seats
             free = [i for i in self.slots_of(seats.agency_of(a)) if i not in busy] or free
         open_ = [i for i in free if not any(self.slots[i % len(self.slots)][r] in exhausted for r in ROLES)]
@@ -1549,21 +1601,21 @@ class Team:
             other = OTHER.get(program)
             if program in exhausted and other in self.adapters and other not in exhausted:
                 pair[role] = other
-                notes.append(f"{_plain_role(role)}本来用 {supply.program(program).plain}，它暂停派活了，"
-                             f"这次改用 {supply.program(other).plain}")
+                notes.append(f"The {_plain_role(role)} was set to use {supply.program(program).plain}, which is paused from new "
+                             f"work; this Run uses {supply.program(other).plain} instead")
         a.update(slot=index, programs=pair)
         return notes
 
     def adapter_for(self, a: dict, role: str) -> Adapter:
-        program = (a.get("programs") or {}).get(role) or self.slots[0][role]  # 旧尝试没有 programs
+        program = (a.get("programs") or {}).get(role) or self.slots[0][role]  # an old Run has no programs
         if program not in self.adapters:
-            raise ConfigError(f"这次尝试的{_plain_role(role)}用的是 {supply.program(program).plain}，但内核配置里已经没有它了。"
-                              "请把它加回 agent 配置，或放弃这次尝试。")
+            raise ConfigError(f"This Run's {_plain_role(role)} uses {supply.program(program).plain}, but the Kernel config no "
+                              "longer has it. Add it back to the agent config, or abandon this Run.")
         return self.adapters[program]
 
 
 def _plain_role(role: str) -> str:
-    return "动手方" if role == "implementer" else "把关方"
+    return "implementer" if role == "implementer" else "reviewer"
 
 
 def _adapter(kind, behaviors: dict, opencode=None) -> Adapter:
@@ -1579,8 +1631,9 @@ def _adapter(kind, behaviors: dict, opencode=None) -> Adapter:
         return OpenCodeAdapter(opencode_settings(opencode))
     if kind == "fake-opencode":
         return FakeOpenCodeAdapter(behaviors)
-    raise ConfigError(f"SIA 没有启动：内核配置里的智能体适配（程序）{kind!r} 不认识"
-                      "（只能是 \"claude-code\"、\"codex\"、\"opencode\"，测试用 \"fake\"、\"fake-codex\"、\"fake-opencode\"）。")
+    raise ConfigError(f"SIA did not start: the Kernel config names an agent adapter (program) {kind!r} that it does not know"
+                      " (only \"claude-code\", \"codex\", \"opencode\", or for tests \"fake\", \"fake-codex\", "
+                      "\"fake-opencode\").")
 
 
 def from_config(agent) -> Team:
@@ -1592,8 +1645,8 @@ def from_config(agent) -> Team:
         if not isinstance(slots, list) or not slots or not all(
                 isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES)
                 and ("agency" not in x or (isinstance(x["agency"], str) and x["agency"])) for x in slots):
-            raise ConfigError("SIA 没有启动：内核配置 agent.slots 要写成一串工位，每个工位写明两个角色各用哪个程序，"
-                              "例如 [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}]。")
+            raise ConfigError("SIA did not start: the Kernel config's agent.slots must be a list of slots, each naming the program "
+                              "for both roles, for example [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}].")
     else:
         kind = agent.get("adapter")
         slots = [{r: kind for r in ROLES}]

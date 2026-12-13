@@ -114,31 +114,31 @@ class LedgerWhenUnsure(unittest.TestCase):
         # A Run written by an old Kernel has no ledger: resuming its session, the earlier total is unknown.
         c = agents.SessionLedger({}).charge(self.outcome("0.40"), "s1")
         self.assertEqual(c.cost_usd, Decimal("0.40"))
-        self.assertIn("可能多记", c.note)
+        self.assertIn("may be over-counted", c.note)
 
     def test_total_going_down_charges_the_whole_total(self):
         c = agents.SessionLedger({"s1": "0.50"}).charge(self.outcome("0.20"), "s1")
         self.assertEqual(c.cost_usd, Decimal("0.20"))
-        self.assertIn("还小", c.note)
+        self.assertIn("smaller", c.note)
 
     def test_resume_that_opens_a_new_session(self):
         led = agents.SessionLedger({"s1": "0.50"})
         c = led.charge(self.outcome("0.07", sid="s2"), "s1")
         self.assertEqual(c.cost_usd, Decimal("0.07"))
-        self.assertIn("新会话", c.note)
+        self.assertIn("new session", c.note)
         self.assertEqual(led.totals, {"s1": "0.50", "s2": "0.07"})
 
     def test_missing_result_line_is_made_up_on_the_next_resume(self):
         led = agents.SessionLedger({"s1": "0.10"})
         c = led.charge(self.outcome(None), "s1")  # stopped: no result line
         self.assertEqual(c.cost_usd, Decimal("0"))
-        self.assertIn("补上", c.note)
+        self.assertIn("makes it up", c.note)
         self.assertEqual(led.charge(self.outcome("0.45"), "s1").cost_usd, Decimal("0.35"))
 
     def test_missing_result_line_without_a_session(self):
         c = agents.SessionLedger({}).charge(self.outcome(None, sid=""), None)
         self.assertEqual(c.cost_usd, Decimal("0"))
-        self.assertIn("可能少记", c.note)
+        self.assertIn("under-counted", c.note)
 
     def test_init_event_gives_the_session_when_there_is_no_result(self):
         out = agents.parse_claude_json(json.dumps({"type": "system", "subtype": "init", "session_id": "abc"}), 1)

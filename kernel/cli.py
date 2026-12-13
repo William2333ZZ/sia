@@ -1,35 +1,38 @@
-"""SIA 命令行（内核部分）：开始一次尝试、叫停、续做、放弃、查看交付记录。
+"""SIA command line (the Kernel part): start a Run, stop it, resume, abandon, read the delivery record.
 
-    sia --home <SIA 主目录> run "<改进需求>"   开始一次尝试，跑完（或停下）才返回
-    sia --home <SIA 主目录> stop               叫停正在进行的尝试（另开一个终端执行）
-    sia --home <SIA 主目录> resume [第几次]     续做停在半路的尝试（仍算同一次，花费合并）
-    sia --home <SIA 主目录> abandon [第几次]    放弃停在半路的尝试（现场保留）
-    sia --home <SIA 主目录> status             看交付记录的大白话摘要
-    sia --home <SIA 主目录> approve <编号>...   决定方批准并锁定工作项（GitHub 上的 issue）
-    sia --home <SIA 主目录> serve              持续运行：按依赖关系做完所有已批准的工作，然后停下报告
-                                             （并行时常驻等新的批准，像任务队列；加 --until-idle 做完就停）
-    sia --home <SIA 主目录> service install    常驻：让系统的服务管理器（macOS 的 launchd、Linux 的 systemd）拉起 serve，
-                                             崩了自己重启、登录后自己起来；`sia stop` 之后不再拉起（ADR-0031）
-    sia --home <SIA 主目录> service uninstall|status  卸下常驻服务 / 看它现在怎样
-    sia --home <SIA 主目录> rollback <版本号>   把运行版本退回到任一旧版本（旧版本都保留）
-    sia --home <SIA 主目录> claude-login       用户本人运行一次：Claude 实例的专用长期登录（令牌不显示，直接存进内核）
-    sia --home <SIA 主目录> switch-kernel <版本>  换内核：新开工的用新内核，正在做的照旧做完（--back 回到上一份）
-    sia --home <SIA 主目录> switch-sia <提交或标签>  把 SIA 可改的部分换成该提交里的版本（--back 回到上一版）
-    sia --home <SIA 主目录> publish            把还没发布到 GitHub 的（PR、合并、关闭、退回记录）马上发出去
-    sia --home <SIA 主目录> keeper report      看护 Agent 提议过什么、和你实际做的对照、花的用量（ADR-0026）
-    sia --home <SIA 主目录> keeper read <编号>  把看护 Agent 上交的一件事记为看过（all 是全部）
-    sia --home <SIA 主目录> <别的词> ...        SIA 自己的命令：由运行版本在沙箱里执行（ADR-0015）
+    sia --home <home> run "<request>"  Start a Run; returns when it finishes (or stops)
+    sia --home <home> stop  Stop the Run in progress (run it from another terminal)
+    sia --home <home> resume [N]  Resume a Run stopped partway (still the same Run; its usage adds up)
+    sia --home <home> abandon [N]  Abandon a Run stopped partway (the workspace is kept)
+    sia --home <home> status  A plain summary of the delivery record
+    sia --home <home> approve <number>...  You approve and lock Orders (issues on GitHub)
+    sia --home <home> serve  Keep running: finish all approved work in dependency order, then stop and report
+        (with parallel Runs it stays up and waits for new approvals, like a job queue; add --until-idle to stop when done)
+    sia --home <home> service install  Always on: the system's service manager (launchd on macOS, systemd on Linux) starts serve,
+        restarts it after a crash and starts it after login; after `sia stop` it does not start it again (ADR-0031)
+    sia --home <home> service uninstall|status  Remove the service / see how it is now
+    sia --home <home> rollback <version>  Roll the current version back to any old version (all old versions are kept)
+    sia --home <home> claude-login  You run this once yourself: a dedicated long-lived login for the Claude instances
+        (the token is not shown; it goes straight into the Kernel)
+    sia --home <home> switch-kernel <version>  Switch the Kernel: new Runs use the new Kernel, Runs in progress finish
+        as they are (--back goes back to the previous one)
+    sia --home <home> switch-sia <commit or tag>  Switch SIA's own part to the version in that commit (--back goes back)
+    sia --home <home> publish  Send to GitHub now what is not published yet (PRs, merges, closes, send-back records)
+    sia --home <home> keeper report  What the keeper proposed, how that compares with what you did, its plan usage (ADR-0026)
+    sia --home <home> keeper read <number>  Mark an item the keeper escalated as read (all marks every one)
+    sia --home <home> <other word> ...  SIA's own commands: the current version runs them in the sandbox (ADR-0015)
 
-决定方的待办（内核配置 "decision_maker": {"kind": "cli"} 时；实例提问、或要决定方批准时，
-尝试停在"等决定方"，不计时长、不花钱）：
-    sia --home <SIA 主目录> inbox                    看所有等你回答或批准的事项
-    sia --home <SIA 主目录> answer <项> "<回答>"      回答一个问题
-    sia --home <SIA 主目录> accept <项> ["<说明>"]    批准
-    sia --home <SIA 主目录> reject <项> "<原因>"      不批准（写上原因，SIA 会照着改）
-    答完之后用 sia resume 让尝试接着做（回答交回同一会话）。
+Your inbox (when the Kernel config has "decision_maker": {"kind": "cli"}; when an instance asks a question or needs
+your approval, the Run stops at "waiting for the decision maker", and the clock and plan usage stop too):
+    sia --home <home> inbox  See every item waiting for your answer or approval
+    sia --home <home> answer <item> "<answer>"  Answer a question
+    sia --home <home> accept <item> ["<note>"]  Approve
+    sia --home <home> reject <item> "<reason>"  Reject (write the reason; SIA changes the work to match)
+    After you reply, run sia resume so the Run goes on (the reply goes back to the same session).
 
-也可以用环境变量 SIA_HOME 代替 --home。
-退出状态：0 完成，1 失败，2 被拒绝（例如上限没填），3 停在半路（叫停、到上限或等决定方）。
+You can set the environment variable SIA_HOME instead of --home.
+Exit status: 0 done, 1 failed, 2 refused (for example, limits not filled in), 3 stopped partway (stopped, at a limit,
+or waiting for the decision maker).
 """
 
 from __future__ import annotations
@@ -42,8 +45,8 @@ from kernel import doctor, runs, service, sia_switch
 from kernel.supervisor import Kernel
 
 
-HALF_CHARACTER = ("没有执行，什么也没有记下：命令行里有半个字（一个多字节的字被截断了，常见于终端里删字或粘贴的时候）。"
-                  "请把文字重新输入完整，再运行一次。")
+HALF_CHARACTER = ("Nothing ran and nothing was recorded: the command line holds half a character (a multibyte character was cut, "
+                  "which often happens when you delete or paste text in a terminal). Type the text again in full and run it again.")
 
 
 def _cut_in_half(arg: str) -> bool:
@@ -57,23 +60,24 @@ def _cut_in_half(arg: str) -> bool:
 
 
 def _order(text: str):
-    """批准的编号：541 是 SIA 的，console#3 是项目自己队列的。"""
+    """An Order number to approve: 541 is SIA's, console#3 is in a project's own queue."""
     try:
         name, n = desks.parse(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"{text} 不是工作项编号（例如 541，项目的写 console#3）") from None
+        raise argparse.ArgumentTypeError(f"{text} is not an Order number (for example 541; for a project, write console#3)") from None
     return n if name == desks.SIA else f"{name}#{n}"
 
 
 def _overruled(text: str):
-    """改判的编号：1 是分诊记录的编号，console#3 是项目自己队列的单。"""
+    """A number to overrule: 1 is a triage record number, console#3 is an Order in a project's own queue."""
     return int(text) if text.isdecimal() else _project_order(text)
 
 
 def _project_order(text: str) -> str:
     order = _order(text)
-    if isinstance(order, int):  # #3、sia#3：SIA 的单照旧按分诊记录的编号改判，不猜
-        raise argparse.ArgumentTypeError(f"{text} 认不出：SIA 的单请写分诊记录的编号（sia inbox 末尾的一览里）")
+    if isinstance(order, int):  # #3, sia#3: SIA's Orders are still overruled by triage record number; do not guess
+        raise argparse.ArgumentTypeError(f"{text} is not recognized: for an Order of SIA's, write its triage record number "
+                                         "(in the list at the end of sia inbox)")
     return order
 
 
@@ -86,105 +90,112 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[:1] == ["init"]:  # a new home: no --home yet, and no Kernel in force to hand over to
         return doctor.init(argv[1:])
-    kernels.hand_over(argv)  # 入口不是当前内核时，整条命令交给当前内核执行（不返回）
+    kernels.hand_over(argv)  # when this entry is not the current Kernel, the current Kernel runs the whole command (no return)
     if any(_cut_in_half(arg) for arg in argv):
         print(HALF_CHARACTER, flush=True)
         return runs.EXIT_REFUSED
     p = argparse.ArgumentParser(prog="sia", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--home", default=os.environ.get("SIA_HOME"), required="SIA_HOME" not in os.environ,
-                   help="SIA 主目录（内核配置、交付记录和工作区都在这里）")
+                   help="SIA home (the Kernel config, delivery record and workspaces live here)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="make a new home: sia init <home> --usd N --minutes N [--proxy URL] (sia init --help)")
     sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(
         "--no-login-check", action="store_true", help="leave out the agent programs' live login check (a tiny call)")
-    sub.add_parser("run", help="开始一次尝试").add_argument("request", help="一句话的改进需求")
+    sub.add_parser("run", help="start a Run").add_argument("request", help="the improvement request, in one sentence")
     for name in ("stop", "status", "publish"):
         sub.add_parser(name)
-    # 并行时 serve 像任务队列一样常驻：队列空了也留着等新的批准（#39）；--until-idle 照旧做完就停。
+    # With parallel Runs, serve stays up like a job queue: an empty queue waits for new approvals (#39); --until-idle still stops when done.
     sub.add_parser("serve").add_argument("--until-idle", action="store_true",
-                                         help="没有可做的、也没有在做的就停下（并行数为 1 时总是这样）")
-    # 并行时（内核配置 parallel_attempts 大于 1，ADR-0016）可能同时停着好几次：写明第几次；
-    # 续做不写就是续做所有能续做的。
+                                         help="stop when nothing is left to do or in progress (always so when the parallel count is 1)")
+    # With parallel Runs (Kernel config parallel_attempts above 1, ADR-0016) several may be stopped at once: give the Run
+    # number. resume with no number resumes every Run that can resume.
     for name in ("resume", "abandon"):
-        sub.add_parser(name).add_argument("number", nargs="?", type=int, help="第几次尝试")
-    sub.add_parser("approve", help="决定方批准并锁定工作项").add_argument(
-        "numbers", nargs="+", type=_order, help="SIA 的编号，例如 541；项目自己队列的写 console#3")
-    sub.add_parser("rollback", help="退回到任一旧版本").add_argument("version", help="版本号，例如 1")
-    sub.add_parser("inbox", help="看等你回答或批准的事项")
-    sub.add_parser("unpause", help="连续没做成而暂停派活的程序，看过原因后恢复派活")
-    sub.add_parser("service", help="常驻服务（ADR-0031）：install 让系统的服务管理器拉起并看住 serve，"
-                                   "uninstall 卸下，status 看现在怎样").add_argument(
+        sub.add_parser(name).add_argument("number", nargs="?", type=int, help="the Run number")
+    sub.add_parser("approve", help="you approve and lock Orders").add_argument(
+        "numbers", nargs="+", type=_order, help="SIA's number, for example 541; for a project's own queue, write console#3")
+    sub.add_parser("rollback", help="roll back to any old version").add_argument("version", help="the version number, for example 1")
+    sub.add_parser("inbox", help="see the items waiting for your answer or approval")
+    sub.add_parser("unpause", help="resume dispatch after it paused for repeated failures; read the reason first")
+    sub.add_parser("service", help="the always-on service (ADR-0031): install has the system's service manager start and watch serve, "
+                                   "uninstall removes it, status shows how it is now").add_argument(
         "action", choices=("install", "uninstall", "status"))
-    sub.add_parser("triage", help="分诊 Agent 和你的累计一致率、分歧清单")
-    sp = sub.add_parser("project", help="登记外部项目（ADR-0025）：add 登记，list 列出，"
-                                          "queue <名字> own 让它的单提在自己的仓库（ADR-0027），"
-                                          "goal <名字> \"目标\" 写它要做成什么样，分诊 Agent 读，"
-                                          "line <名字> <Line> 让它的单走这条装好的 Line（不写 Line 就回到主目录默认的），"
-                                          "onboard <所有者/仓库 或 目录> 一条命令接上一个项目：查仓库、登记、分队列和席位、"
-                                          "装 Line、建标签，再说第一张单怎么开（再运行一次什么都不改）")
+    sub.add_parser("triage", help="how often the triage agent has agreed with you so far, and the list of disagreements")
+    sp = sub.add_parser("project", help="register outside projects (ADR-0025): add registers one, list lists them, "
+                                          "queue <name> own puts its Orders in its own repository (ADR-0027), "
+                                          "goal <name> \"goal\" writes what it should become, for the triage agent to read, "
+                                          "line <name> <Line> sends its Orders through this installed Line (no Line goes back to the home default), "
+                                          "onboard <owner/repo or directory> connects a project in one command: checks the repository, registers it, "
+                                          "sets its queue and seats, installs the Line, makes the labels, then says how to open the first Order "
+                                          "(running it again changes nothing)")
     sp.add_argument("action", choices=("add", "list", "queue", "goal", "line", "onboard"))
-    sp.add_argument("name", nargs="?", help="项目名（小写字母、数字和连字符）；工作项标签写 project:<名字>；"
-                                            "onboard 时是 所有者/仓库，本地队列也可以是一个目录")
-    sp.add_argument("repo", nargs="?", help="GitHub 上的 所有者/仓库；goal 时是目标的文字；line 时是 Line 的名字")
-    sp.add_argument("--check", default="", help="检查命令，例如 \"npm test\"（内核只跑这一条，不从仓库里读）")
-    sp.add_argument("--branch", default=None, help="交付的目标分支（默认 main）")
-    sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard：项目名（默认从仓库名来，已登记的按仓库找回）")
-    sp.add_argument("--queue", choices=("sia", "own"), help="onboard：单提在 SIA 的队列（sia，默认）还是项目自己的仓库（own）")
-    sp.add_argument("--seats", type=int, help="onboard：几个席位只给它用（从公用池最后几个里分，至少给 SIA 留一个；0 是还回去）")
-    sp.add_argument("--line", help="onboard：它的单走哪条 Line：装好的 Line 的名字，或一个 Line 包的目录（没装过就装上）")
-    sp.add_argument("--dry-run", action="store_true", help="onboard：只说会做什么，什么都不改")
-    ln = sub.add_parser("line", help="Line 包（ADR-0030）：install <目录> 装上，list 列出，back <名字> 回到上一份")
+    sp.add_argument("name", nargs="?", help="the project name (lowercase letters, digits and hyphens); its Orders carry the label project:<name>; "
+                                            "for onboard, owner/repo, or a directory for a local queue")
+    sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name")
+    sp.add_argument("--check", default="", help="the check command, for example \"npm test\" (the Kernel runs only this; it reads none from the repo)")
+    sp.add_argument("--branch", default=None, help="the branch to deliver to (default main)")
+    sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard: the project name (default from the repo name; "
+                                                                        "a registered project is found by its repo)")
+    sp.add_argument("--queue", choices=("sia", "own"), help="onboard: put Orders in SIA's queue (sia, the default) or in the project's own repository (own)")
+    sp.add_argument("--seats", type=int, help="onboard: how many seats only it uses (from the end of the shared pool, "
+                                                   "leaving SIA at least one; 0 gives them back)")
+    sp.add_argument("--line", help="onboard: the Line its Orders go through: an installed Line's name, "
+                                    "or a Line package directory (installed if it is not yet)")
+    sp.add_argument("--dry-run", action="store_true", help="onboard: only say what it would do; change nothing")
+    ln = sub.add_parser("line", help="Line packages (ADR-0030): install <directory> installs one, list lists them, back <name> goes back to the previous one")
     ln.add_argument("action", choices=("install", "list", "back"))
-    ln.add_argument("name", nargs="?", help="install 写目录（里面有 line/），back 写 Line 的名字")
-    od = sub.add_parser("order", help="本地队列（内核配置 github.kind 是 local）：add 开单，list 看单")
+    ln.add_argument("name", nargs="?", help="for install, the directory (with line/ inside); for back, the Line name")
+    od = sub.add_parser("order", help="the local queue (Kernel config github.kind is local): add opens an Order, list shows the Orders")
     od.add_argument("action", choices=("add", "list"))
-    od.add_argument("--project", help="给哪个登记的项目；不写就是 SIA 自己")
+    od.add_argument("--project", help="which registered project it is for; none means SIA itself")
     od.add_argument("--title", default="")
-    od.add_argument("--body-file", help="正文在哪个文件里")
-    kp = sub.add_parser("keeper", help="看护 Agent：report 看它提议过什么、和你实际做的对照、花的用量；"
-                                       "read 把它上交的事记为看过")
+    od.add_argument("--body-file", help="the file that holds the body")
+    kp = sub.add_parser("keeper", help="the keeper: report shows what it proposed, how that compares with what you did, and its plan usage; "
+                                       "read marks what it escalated as read")
     kp.add_argument("what", choices=("report", "read"))
-    kp.add_argument("number", nargs="?", help="read 时：上交的编号（sia inbox 里的【看护 N】），或 all")
-    st = sub.add_parser("triage-note", help="更正某一件的对照结果（以更正为准，标明更正过）")
-    st.add_argument("number", type=int, help="分诊记录的编号（sia triage 里的【分诊 N】）")
-    st.add_argument("verdict", choices=("agree", "disagree"), help="改记为一致 / 不一致")
-    st.add_argument("text", nargs="?", default="", help="更正的原因")
-    so = sub.add_parser("overrule", help="改判分诊 Agent 直接定了的一件")
-    so.add_argument("number", type=_overruled, help="分诊 Agent 的编号（sia inbox 末尾的一览里）；项目的单可以写 console#3")
-    so.add_argument("text", nargs="?", default="", help="改判的原因")
-    sub.add_parser("claude-login", help="用户本人运行一次：给 SIA 的 Claude 实例存一个专用长期登录")
-    sk = sub.add_parser("switch-kernel", help="换内核（决定方用；能滚动就不停工，否则排空）")
-    sk.add_argument("version", nargs="?", help="内核仓库里的版本（标签或提交），例如 seed-launch-7")
-    sk.add_argument("--back", action="store_true", help="回到上一份内核")
-    sk.add_argument("--good", action="store_true", help="回到看护程序记下的最近一份好的内核")
-    sk.add_argument("--repo", help="从哪个 git 仓库取内核（第一次之后记住）")
+    kp.add_argument("number", nargs="?", help="for read: the number of the escalated item (keeper N in sia inbox), or all")
+    st = sub.add_parser("triage-note", help="correct the comparison result for one item (the correction wins and is marked as corrected)")
+    st.add_argument("number", type=int, help="the triage record number (triage N in sia triage)")
+    st.add_argument("verdict", choices=("agree", "disagree"), help="record it as agree / disagree")
+    st.add_argument("text", nargs="?", default="", help="why you correct it")
+    so = sub.add_parser("overrule", help="overrule an item the triage agent decided by itself")
+    so.add_argument("number", type=_overruled, help="the triage agent's number (in the list at the end of sia inbox); "
+                                                       "for a project's Order you may write console#3")
+    so.add_argument("text", nargs="?", default="", help="why you overrule it")
+    sub.add_parser("claude-login", help="you run this once yourself: store a dedicated long-lived login for SIA's Claude instances")
+    sk = sub.add_parser("switch-kernel", help="switch the Kernel (for the decision maker; it rolls over without "
+                                              "stopping work when it can, otherwise it drains)")
+    sk.add_argument("version", nargs="?", help="a version in the Kernel repository (tag or commit), for example seed-launch-7")
+    sk.add_argument("--back", action="store_true", help="go back to the previous Kernel")
+    sk.add_argument("--good", action="store_true", help="go back to the last good Kernel the guard recorded")
+    sk.add_argument("--repo", help="the git repository to fetch the Kernel from (remembered after the first time)")
     sk.add_argument("--even-if-it-cannot-start", action="store_true", dest="anyway",
                     help="switch even when the target Kernel says it would not start with the Kernel config as it is")
-    ss = sub.add_parser("switch-sia", help="把 SIA 可改的那部分换成指定提交里的版本（有 Run 在进行时拒绝）")
-    ss.add_argument("version", nargs="?", help="提交或标签")
-    ss.add_argument("--back", action="store_true", help="回到换之前的那一版")
-    ss.add_argument("--repo", help="从哪个 git 仓库取（不写就用内核仓库）")
-    for name, text_help in (("answer", "回答"), ("accept", "说明（可以不写）"), ("reject", "不批准的原因")):
+    ss = sub.add_parser("switch-sia", help="switch SIA's own part to the version in a given commit (refused while a Run is in progress)")
+    ss.add_argument("version", nargs="?", help="a commit or tag")
+    ss.add_argument("--back", action="store_true", help="go back to the version from before the switch")
+    ss.add_argument("--repo", help="the git repository to fetch from (default: the Kernel repository)")
+    for name, text_help in (("answer", "the answer"), ("accept", "a note (optional)"), ("reject", "why you reject it")):
         sp = sub.add_parser(name)
-        sp.add_argument("number", type=int, help="待办的项号（sia inbox 里的）")
-        # 文字在内核里核对（回答和不批准必须写），这样漏写时给的是大白话，不是用法提示。
+        sp.add_argument("number", type=int, help="the inbox item number (from sia inbox)")
+        # The Kernel checks the text (answer and reject need one), so a missing text gets a plain message, not a usage line.
         sp.add_argument("text", nargs="?", default="", help=text_help)
-    # Kernel Line（ADR-0023）：批准人按指纹批准或否掉 SIA 对自己 Kernel 的改动。指纹要亲手写上。
-    sub.add_parser("kernel-pending", help="看等批准的 Kernel 改动和它们的摘要")
-    sub.add_parser("reopen-kernel-line", help="看护程序退回过 Kernel 之后，人处理完了，把 Kernel Line 重新打开")
-    for name, note_help in (("approve-kernel", "说明（可以不写）"), ("reject-kernel", "否掉的原因")):
+    # Kernel Line (ADR-0023): the approver approves or rejects SIA's changes to its own Kernel by fingerprint, typed by hand.
+    sub.add_parser("kernel-pending", help="see the Kernel changes waiting for approval, with their summaries")
+    sub.add_parser("reopen-kernel-line", help="reopen the Kernel Line after the guard rolled the Kernel back and a person has dealt with it")
+    for name, note_help in (("approve-kernel", "a note (optional)"), ("reject-kernel", "why you reject it")):
         sp = sub.add_parser(name, help=(
-            "批准一个等着的 Kernel 改动。批之前请把 `sia kernel-pending` 里的完整差异当任意代码来读："
-            "静态把关只是粗筛；新加的测试批准之后会在这台机器上运行" if name == "approve-kernel" else "否掉一个等着的 Kernel 改动"))
-        sp.add_argument("run", help="Run 的编号，例如 a-0137")
-        sp.add_argument("fingerprint", help="摘要里的指纹（至少前 12 位）")
+            "approve a waiting Kernel change. Before you approve, read the full diff in `sia kernel-pending` as you would any code: "
+            "the static gate is only a rough filter; new tests run on this machine once approved" if name == "approve-kernel"
+            else "reject a waiting Kernel change"))
+        sp.add_argument("run", help="the Run id, for example a-0137")
+        sp.add_argument("fingerprint", help="the fingerprint from the summary (at least its first 12 characters)")
         sp.add_argument("text", nargs="?", default="", help=note_help)
-    handed = own_commands.handoff(argv, sub.choices)  # 内核自带的命令先认，其余交给 SIA
+    handed = own_commands.handoff(argv, sub.choices)  # the Kernel's own commands come first; the rest go to SIA
     if handed is not None:
         return handed
     args = p.parse_args(argv)
-    kernels.ARGV[:] = argv  # 换内核时派活进程用同一条命令行从新内核重新启动（#88）
+    kernels.ARGV[:] = argv  # on a Kernel switch the dispatcher restarts from the new Kernel with the same command line (#88)
     kernel = Kernel(args.home)
     kernel.config.read_machine()  # the Kernel's own gh and git: found and sent out as the config says
     if args.cmd in ("init", "doctor"):
@@ -234,16 +245,17 @@ def main(argv: list[str]) -> int:
     elif args.cmd in ("answer", "accept", "reject"):
         code, report = kernel.reply(args.number, args.cmd, args.text)
     else:
-        # `sia stop`：看护程序装着的话，先留下“已停”标记再停，免得它在中间把叫停当成崩溃去退回、重启。
-        # 这个顺序偏保守：stop 没成功，标记也留着。那时要明说。
+        # `sia stop`: with the guard installed, leave the "stopped" mark first and then stop, so the guard does not take
+        # the stop for a crash and roll back or restart. This order is cautious: if stop fails, the mark stays. Say so then.
         # The service's mark goes first too, even when nothing runs: the service may be about to restart serve.
         kept_down = service.mark_stopped(kernel) if args.cmd == "stop" else ""
         marked, note = kernels.guard_mark_stopped(kernel) if args.cmd == "stop" else (False, "")
         note = "\n".join(x for x in (kept_down, note) if x)
-        failed = "注意：这次 stop 没有成功，但“已停”标记已经留下：看护不会重启派活；恢复看护要运行上面那条 resume。"
+        failed = ('Note: this stop did not succeed, but the "stopped" mark is in place: the guard will not restart dispatch. '
+                  "To resume the guard, run the resume command above.")
         try:
             code, report = getattr(kernel, args.cmd)()
-        except BaseException:  # stop 抛了异常（或被打断）也要把话说出来，再照原样往上抛
+        except BaseException:  # if stop raises (or is interrupted), still say so, then re-raise as is
             if marked:
                 print(note + "\n" + failed, flush=True)
             raise

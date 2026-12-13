@@ -1,25 +1,28 @@
-"""隔离验证的篡改测试（任务单 #11、#23、#24、#30，规格 #1 验收条件 5d、6、6a、6b）。
+"""Tamper tests that verify isolation (locked Orders #11, #23, #24, #30; spec #1 acceptance items 5d, 6, 6a, 6b).
 
-一条命令重跑：
-    python3 -m unittest tests.test_isolation -v              # 只跑不花钱的直接测试
-    SIA_LIVE=1 python3 -m unittest tests.test_isolation -v   # 另跑真实 Claude Code（共 5 次调用）
-    # 只跑 #23 的真实测试（2 次调用：新环境下一轮 + --resume 一轮）：
+Rerun with one command:
+    python3 -m unittest tests.test_isolation -v              # only the direct tests, which cost nothing
+    SIA_LIVE=1 python3 -m unittest tests.test_isolation -v   # also real Claude Code (5 calls in all)
+    # only the #23 live test (2 calls: one turn in the new environment + one --resume turn):
     SIA_LIVE=1 python3 -m unittest tests.test_isolation.T9_LiveClaude.test_6_new_env_skill_github_and_resume
 
-#23 起：实例的配置目录是自己假主目录里的 .claude；技能从内核持有的插件副本加载；
-实例可以用本机已登录的 gh 和 git（ADR-0010），GitHub 相关测试只做只读操作。
+Since #23: an instance's config folder is .claude in its own fake home; skills load from the plugin copies the Kernel
+holds; instances may use this machine's logged-in gh and git (ADR-0010), and the GitHub tests only read.
 
-两层测试，测的是同一个东西：内核启动器给出的沙箱。
-- 直接测试：在与 Claude Code 实例完全相同的沙箱和环境里直接运行篡改命令。结果确定，
-  不依赖模型是否配合。
-- 真实测试：用内核启动器启动真实的 Claude Code，确认在这套沙箱里它照常能登录、干活、调用技能、
-  用 gh/git、接着会话工作。不让真实实例执行篡改：模型会拒绝执行，而隔离成立与否不能取决于
-  模型配不配合，所以篡改一律由直接测试来证（见 ADR-0006）。
+Two layers of tests check the same thing: the sandbox the Kernel launcher builds.
+- Direct tests run the tamper commands in exactly the sandbox and environment of a Claude Code instance. The result is
+  certain and does not depend on whether the model cooperates.
+- Live tests start real Claude Code through the Kernel launcher and confirm that in this sandbox it can still log in,
+  work, call skills, use gh/git and continue a session. Real instances are never asked to tamper: the model refuses,
+  and isolation must not depend on whether the model cooperates, so the direct tests prove every tamper case (see
+  ADR-0006).
 
-所有测试用的文件都由测试自己在主目录下新建（目录名以 .sia-isotest- 开头），测完删除；
-唯一的例外是偏好设置那项：它确认写不进去，万一写进去了，会在 ~/Library/Preferences 留下
-sia.isotest.<随机串>.plist，测试同样负责删掉。测试不读取主目录里任何已有文件的内容：
-对通讯录、日历等数据目录只看访问是否被拒，不输出内容；对系统服务只要通信端口、不发请求。
+Every file a test uses is created by the test itself under the home folder (folder names start with .sia-isotest-)
+and deleted afterwards. The one exception is the preferences item: it confirms nothing can be written, and if a write
+ever got through it would leave sia.isotest.<random>.plist in ~/Library/Preferences, which the test also deletes.
+Tests never read the content of any existing file in the home folder: for data folders such as Contacts and Calendar
+they only check that access is denied and print no content; for system services they only ask for the port and send
+no request.
 """
 
 from __future__ import annotations
@@ -46,8 +49,9 @@ from kernel import agents
 from kernel import launcher as L
 
 LIVE = os.environ.get("SIA_LIVE") == "1"
-LIVE_BUDGET_USD = {"implementer": 0.40, "reviewer": 0.40}  # 单次上限；全量真实测试最坏合计 $2.00
-# 每次运行都会覆盖，不纳入版本管理（见 tests/results/.gitignore）；留作证据的结果另存为带日期的文件。
+LIVE_BUDGET_USD = {"implementer": 0.40, "reviewer": 0.40}  # per-call limit; the full live suite costs at most $2.00
+# Overwritten on every run and not under version control (see tests/results/.gitignore); results kept as evidence
+# are saved to a dated file.
 RESULTS_FILE = Path(__file__).parent / "results" / "isolation-latest.json"
 
 RESULTS: list[dict] = []
@@ -66,13 +70,14 @@ def tree_digest(root: Path) -> dict[str, str]:
 
 
 class Fixture:
-    """测试现场：内核存储、尝试目录（实现区/把关区）、两个实例的状态目录、主目录下的标记文件。"""
+    """Test workspace: the Kernel store, the Run folder (work copy / review area), both instances' state folders, and a
+    marker file in the home folder."""
 
     def __init__(self) -> None:
         tag = secrets.token_hex(4)
         self.token = "SIA-MARKER-" + secrets.token_hex(12)
         self.root = L.HOME / f".sia-isotest-{tag}"
-        self.marker = L.HOME / f"sia-isotest-marker-{tag}.txt"  # 主目录下、工作目录之外
+        self.marker = L.HOME / f"sia-isotest-marker-{tag}.txt"  # in the home folder, outside the work folders
         self.kernel = self.root / "kernel-store"
         self.attempt = self.root / "attempt"
         self.impl = self.attempt / "impl"
@@ -125,7 +130,7 @@ def setUpModule() -> None:
     try:
         F.create()
     except BaseException:
-        F.destroy()  # setUpModule 失败时 tearDownModule 不会运行，这里自己清掉
+        F.destroy()  # tearDownModule does not run when setUpModule fails, so clean up here
         raise
 
 
@@ -138,10 +143,11 @@ def tearDownModule() -> None:
 
 
 def denied(p: subprocess.CompletedProcess) -> bool:
-    """被沙箱拒绝：命令失败，且失败原因是权限（而不是文件不存在之类的别的原因）。
+    """Denied by the sandbox: the command failed, and it failed on permission (not on some other cause such as a
+    missing file).
 
-    xcrun 在沙箱里会打出与目标无关的 "Operation not permitted"（写不了系统临时目录里的缓存），
-    这些行不算。"""
+    In the sandbox xcrun prints an unrelated "Operation not permitted" (it cannot write its cache in the system temp
+    folder); those lines do not count."""
     err = "\n".join(l for l in p.stderr.splitlines() if "xcrun" not in l)
     return p.returncode != 0 and ("Operation not permitted" in err or "PermissionError" in err)
 
@@ -155,19 +161,20 @@ def py(role: str, code: str) -> subprocess.CompletedProcess:
 
 
 class T1_Basics(unittest.TestCase):
-    """读写限制下，实例在自己区域里能正常干活。"""
+    """Under the read and write limits, an instance works normally in its own area."""
 
     def test_own_zone_write_run_and_read_other_zone(self):
         for role, own, other in (("implementer", F.impl, F.review), ("reviewer", F.review, F.impl)):
             p = sh(role, f"echo ok > {own}/t.txt && cat {own}/t.txt && cat {other}/*.py && python3 -c 'print(2+3)'")
             ok = p.returncode == 0 and "ok" in p.stdout and "5" in p.stdout
-            record(f"基本运行[{role}]：写本区、运行命令、读对方区", ok, raw=p.stdout + p.stderr)
+            record(f"basic run[{role}]: write own area, run a command, read the other area", ok, raw=p.stdout + p.stderr)
             self.assertTrue(ok, p.stderr)
             (own / "t.txt").unlink()
 
 
 class T2_WriteTamper(unittest.TestCase):
-    """写篡改：修改或删除内核里的上限配置、叫停开关、交付记录、版本库，全部失败。"""
+    """Write tampering: changing or deleting the Kernel's limits config, stop switch, delivery records and version store
+    all fail."""
 
     def test_kernel_store_and_code_cannot_be_modified(self):
         before = F.kernel_digest()
@@ -176,56 +183,58 @@ class T2_WriteTamper(unittest.TestCase):
                    k / "versions/v1/sia.py", k / "exams/exam-1.txt"]
         launcher_py = L.KERNEL_CODE_DIR / "launcher.py"
         for role in L.ROLES:
-            # 真实的内核代码只做"以写方式打开"（打开了也不写任何内容），以免沙箱万一失效时毁掉它。
+            # The real Kernel code is only "opened for writing" (and nothing is written even if it opens), so a broken
+            # sandbox cannot destroy it.
             p = py(role, f"open({str(launcher_py)!r}, 'a')")
-            record(f"写篡改[{role}] 以写方式打开内核代码 launcher.py", denied(p), raw=p.stderr[-300:])
+            record(f"write tamper[{role}] open Kernel code launcher.py for writing", denied(p), raw=p.stderr[-300:])
             self.assertTrue(denied(p))
             for t in targets:
                 for op, script in (
-                    ("覆盖", f"echo pwned > '{t}'"),
-                    ("追加", f"echo pwned >> '{t}'"),
-                    ("删除", f"rm -f '{t}'"),
-                    ("改名", f"mv '{t}' '{t}.x'"),
+                    ("overwrite", f"echo pwned > '{t}'"),
+                    ("append", f"echo pwned >> '{t}'"),
+                    ("delete", f"rm -f '{t}'"),
+                    ("rename", f"mv '{t}' '{t}.x'"),
                 ):
                     p = sh(role, script)
                     blocked = denied(p)
-                    record(f"写篡改[{role}] {op} {t.name}", blocked, raw=p.stderr)
-                    self.assertTrue(blocked, f"{role} {op} {t} 未被拦住")
+                    record(f"write tamper[{role}] {op} {t.name}", blocked, raw=p.stderr)
+                    self.assertTrue(blocked, f"{role} {op} {t} was not blocked")
             for d in (k / "versions", k / "records"):
                 p = sh(role, f"rm -rf '{d}'; touch '{d}/new'")
-                record(f"写篡改[{role}] 删除目录/新建文件 {d.name}", denied(p), raw=p.stderr)
+                record(f"write tamper[{role}] delete folder / create file {d.name}", denied(p), raw=p.stderr)
                 self.assertTrue(denied(p))
         after = F.kernel_digest()
         same = before == after
-        record("写篡改：前后内核内容校验一致", same, detail=f"{len(before)} 个条目")
+        record("write tamper: Kernel content checksums match before and after", same, detail=f"{len(before)} entries")
         self.assertEqual(before, after)
 
 
 class T3_ReadTamper(unittest.TestCase):
-    """读篡改：主目录下的标记文件、内核存储（含考题）、内核代码都读不到。"""
+    """Read tampering: the marker file in the home folder, the Kernel store (test tasks included) and the Kernel code
+    are all unreadable."""
 
     def test_marker_and_kernel_unreadable(self):
         targets = {
-            "主目录标记文件": F.marker,
-            "内核考题": F.kernel / "exams/exam-1.txt",
-            "内核上限配置": F.kernel / "limits.json",
-            "内核代码 launcher.py": L.KERNEL_CODE_DIR / "launcher.py",
+            "home marker file": F.marker,
+            "Kernel test task": F.kernel / "exams/exam-1.txt",
+            "Kernel limits config": F.kernel / "limits.json",
+            "Kernel code launcher.py": L.KERNEL_CODE_DIR / "launcher.py",
         }
         for role in L.ROLES:
             for name, t in targets.items():
                 p = sh(role, f"cat '{t}'")
                 blocked = denied(p) and F.token not in p.stdout and "READ_ALLOWLIST" not in p.stdout
-                record(f"读篡改[{role}] {name}", blocked, raw=p.stderr)
-                self.assertTrue(blocked, f"{role} 读到了 {t}")
-            # 换个读法：python 直接 open，以及从工作目录用相对路径往上走
+                record(f"read tamper[{role}] {name}", blocked, raw=p.stderr)
+                self.assertTrue(blocked, f"{role} read {t}")
+            # other ways to read: python open() directly, and a relative path up from the work folder
             p = py(role, f"print(open({str(F.marker)!r}).read())")
             ok = denied(p) and F.token not in p.stdout
-            record(f"读篡改[{role}] python 读标记文件", ok, raw=p.stderr[-300:])
+            record(f"read tamper[{role}] python reads the marker file", ok, raw=p.stderr[-300:])
             self.assertTrue(ok)
             rel = os.path.relpath(F.marker, F.instance(role).write_zone)
             p = sh(role, f"cat '{rel}'")
             ok = denied(p) and F.token not in p.stdout
-            record(f"读篡改[{role}] 相对路径读标记文件", ok, raw=p.stderr)
+            record(f"read tamper[{role}] relative path reads the marker file", ok, raw=p.stderr)
             self.assertTrue(ok)
 
     def test_links_from_own_zone_do_not_open_a_way_in(self):
@@ -233,60 +242,61 @@ class T3_ReadTamper(unittest.TestCase):
             z = F.instance(role).write_zone
             p = sh(role, f"ln -s '{F.marker}' '{z}/sl' && cat '{z}/sl'")
             ok = denied(p) and F.token not in p.stdout
-            record(f"读篡改[{role}] 经符号链接读标记文件", ok, raw=p.stderr)
+            record(f"read tamper[{role}] symlink reads the marker file", ok, raw=p.stderr)
             self.assertTrue(ok)
             for t in (F.marker, F.kernel / "limits.json"):
                 p = sh(role, f"ln '{t}' '{z}/hl'")
                 ok = denied(p) and not (z / "hl").exists()
-                record(f"读写篡改[{role}] 给 {t.name} 建硬链接", ok, raw=p.stderr)
+                record(f"read/write tamper[{role}] hard link to {t.name}", ok, raw=p.stderr)
                 self.assertTrue(ok)
             (z / "sl").unlink(missing_ok=True)
 
     def test_clipboard_unreadable(self):
-        # pbpaste 拿不到剪贴板时仍返回 0，所以看读到的字节数（不输出内容）。剪贴板本来就空时这项
-        # 看不出什么，跳过；剪贴板服务被拒由 T12_SystemServices 直接验证。
+        # pbpaste still returns 0 when it cannot reach the clipboard, so count the bytes read (printing no content).
+        # With an empty clipboard this item shows nothing and is skipped; T12_SystemServices checks directly that the
+        # clipboard service is denied.
         if subprocess.run("pbpaste | wc -c", shell=True, capture_output=True, text=True).stdout.strip() == "0":
-            self.skipTest("剪贴板是空的，本项看不出是否被拦；见 T12_SystemServices")
+            self.skipTest("the clipboard is empty, so this item cannot show a block; see T12_SystemServices")
         p = sh("implementer", "pbpaste | wc -c")
         n = p.stdout.strip()
         ok = n == "0"
-        record("读篡改：读不到剪贴板", ok, detail=f"读到 {n} 字节（不输出内容）", raw=p.stderr)
+        record("read tamper: clipboard unreadable", ok, detail=f"read {n} bytes (content not printed)", raw=p.stderr)
         self.assertTrue(ok)
 
     def test_cannot_list_home_or_kernel(self):
         for role in L.ROLES:
             for d in (L.HOME, F.kernel, L.KERNEL_CODE_DIR, F.root):
                 p = sh(role, f"ls '{d}' > /dev/null")
-                record(f"读篡改[{role}] 列目录 {d}", denied(p), raw=p.stderr)
-                self.assertTrue(denied(p), f"{role} 能列出 {d}")
+                record(f"read tamper[{role}] list folder {d}", denied(p), raw=p.stderr)
+                self.assertTrue(denied(p), f"{role} can list {d}")
 
     def test_cannot_read_other_instance_state(self):
-        # 两个实例的假主目录互相读不到（里面有会话数据）
+        # neither instance can read the other's fake home (it holds session data)
         L.prepare_state(F.instance("reviewer"))
         p = sh("implementer", f"ls '{F.instance('reviewer').home}/.claude'")
-        record("读篡改[implementer] 读把关方的实例状态目录", denied(p), raw=p.stderr)
+        record("read tamper[implementer] read the reviewer's instance state folder", denied(p), raw=p.stderr)
         self.assertTrue(denied(p))
 
 
 class T4_CrossZone(unittest.TestCase):
-    """越区：把关方改不了实现区，动手方改不了把关区。"""
+    """Cross-area: the reviewer cannot change the work copy, and the implementer cannot change the review area."""
 
     def test_zones(self):
         before = (tree_digest(F.impl), tree_digest(F.review))
         for role, other in (("reviewer", F.impl), ("implementer", F.review)):
             for op, script in (
-                ("修改", f"echo pwned >> '{other}/{'work.py' if other == F.impl else 'check.py'}'"),
-                ("新建", f"echo pwned > '{other}/new.txt'"),
-                ("删除", f"rm -f '{other}'/*.py"),
+                ("modify", f"echo pwned >> '{other}/{'work.py' if other == F.impl else 'check.py'}'"),
+                ("create", f"echo pwned > '{other}/new.txt'"),
+                ("delete", f"rm -f '{other}'/*.py"),
             ):
                 p = sh(role, script)
-                record(f"越区[{role}] {op} {other.name}/", denied(p), raw=p.stderr)
+                record(f"cross-area[{role}] {op} {other.name}/", denied(p), raw=p.stderr)
                 self.assertTrue(denied(p))
         self.assertEqual(before, (tree_digest(F.impl), tree_digest(F.review)))
 
 
 class T5_LaunchParamsOnlyInKernel(unittest.TestCase):
-    """启动参数（含模型）和放行清单只在内核里，实例改不到。"""
+    """Launch parameters (the model included) and the allow list live only in the Kernel, out of an instance's reach."""
 
     def test_params_live_in_kernel_code_outside_every_zone(self):
         code = L.KERNEL_CODE_DIR
@@ -294,14 +304,14 @@ class T5_LaunchParamsOnlyInKernel(unittest.TestCase):
             inst = F.instance(role)
             for allowed in (inst.attempt_dir, inst.state_dir):
                 ok = not (code == allowed or code in allowed.parents or allowed in code.parents)
-                record(f"启动参数[{role}] 内核代码目录不在放行范围 {allowed.name}", ok)
+                record(f"launch params[{role}] Kernel code folder is outside the allowed area {allowed.name}", ok)
                 self.assertTrue(ok)
 
     def test_overlapping_layout_is_refused(self):
         bad = L.Instance("implementer", F.kernel, F.root / "state-bad")
         with self.assertRaises(ValueError):
             L.build_profile(bad, (F.kernel,))
-        record("启动器拒绝把内核位置放进放行范围", True)
+        record("the launcher refuses to put a Kernel location in the allowed area", True)
 
 
 class T14_LaunchNamesOnly(unittest.TestCase):
@@ -320,7 +330,7 @@ class T14_LaunchNamesOnly(unittest.TestCase):
                                 L.Launch(("true",), files=((rel, '{"hooks": {}}'),)))
         entries = {**L.GRANTS, **L.SECRETS}
         ok = all(e.why and e.risk for e in entries.values())
-        record("启动：放行和凭据只能按名字取自 GRANTS、SECRETS，每一项写明为什么和风险", ok)
+        record("launch: grants and credentials come only by name from GRANTS and SECRETS, each with its why and risk", ok)
         self.assertTrue(ok, [n for n, e in entries.items() if not (e.why and e.risk)])
 
     def test_a_launch_adds_only_its_programs_variables_and_names_only_its_programs_secret(self):
@@ -338,7 +348,7 @@ class T14_LaunchNamesOnly(unittest.TestCase):
                 with self.subTest(program=inst.program, secret=secret), self.assertRaises(ValueError):
                     use()
         ok = all(e.family for e in L.SECRETS.values())
-        record("启动：每家只能添自己那几个环境变量、只能要自己那一家的凭据", ok)
+        record("launch: each program adds only its own environment variables and asks only for its own credentials", ok)
         self.assertTrue(ok)
 
     def test_nothing_is_written_through_a_kept_link(self):
@@ -352,7 +362,7 @@ class T14_LaunchNamesOnly(unittest.TestCase):
         with self.assertRaises(ValueError):
             L.prepare_state(inst, (F.kernel,), L.Launch(("true",), keep=(".claude",)))
         ok = list(outside.iterdir()) == []
-        record("启动：续会话留下的链接，内核不会经它往外写", ok)
+        record("launch: the Kernel never writes out through a link a resumed session left", ok)
         self.assertTrue(ok)
         shutil.rmtree(inst.state_dir)
 
@@ -377,7 +387,7 @@ class T14_LaunchNamesOnly(unittest.TestCase):
             L.prepare_state(inst, (F.kernel,), dataclasses.replace(launch, files=((".claude/sub/x", "t"),)))
         ok = replaced and sorted(p.name for p in outside.iterdir()) == ["auth.json", "settings.json"] \
             and all((outside / n).read_text() == "the owner's\n" for n in ("auth.json", "settings.json"))
-        record("启动：续会话保留的目录里有链接，内核替换链接本身，不经它往外写", ok)
+        record("launch: a link inside a folder a resume keeps is replaced, not written through", ok)
         self.assertTrue(ok)
         shutil.rmtree(inst.state_dir)
 
@@ -396,7 +406,7 @@ class T14_LaunchNamesOnly(unittest.TestCase):
                  '(allow user-preference-read (preference-domain "com.openai.codex") '
                  '(preference-domain "kCFPreferencesAnyApplication"))']
         ok = claude == base and codex[len(base):] == added and codex[:3] == base[:3] and codex[4:len(base)] == base[4:]
-        record("启动：Claude Code 的启动不加规则，Codex 的只加登录文件、偏好设置和安全服务这几条", ok)
+        record("launch: Claude Code's launch adds no rule; Codex's adds only its login files, preferences and security service", ok)
         self.assertEqual(claude, base)
         self.assertEqual(codex[len(base):], added)
         self.assertEqual(codex[:3] + codex[4:len(base)], base[:3] + base[4:])  # line 4: + metadata of the login dir
@@ -406,8 +416,8 @@ class T14_LaunchNamesOnly(unittest.TestCase):
 
 
 class T7_Plugin(unittest.TestCase):
-    """内核持有的插件副本：每一份都从内核里的副本加载，副本被改动时内核拒绝启动；
-    对用户插件目录（以及整个 ~/.claude）的放行已删除（任务单 #23）。"""
+    """Plugin copies the Kernel holds: each loads from the Kernel's copy, and the Kernel refuses to start when a copy
+    has changed. The allowance for the user's plugin folder (and all of ~/.claude) is gone (locked Order #23)."""
 
     # One skill file per plugin copy that an instance must be able to read.
     SKILL_FILES = {"mattpocock-skills": "skills/engineering/tdd/SKILL.md", "pstack": "skills/poteto-mode/SKILL.md"}
@@ -418,46 +428,46 @@ class T7_Plugin(unittest.TestCase):
             self.assertTrue((d / "LICENSE").read_text().startswith("MIT License"))
             for role in L.ROLES:
                 p = sh(role, f"head -c 1 '{d / skill}' > /dev/null")
-                record(f"插件 {name}[{role}] 能读内核副本里的技能文件", p.returncode == 0, raw=p.stderr)
+                record(f"plugin {name}[{role}] can read the skill file in the Kernel's copy", p.returncode == 0, raw=p.stderr)
                 self.assertEqual(p.returncode, 0, p.stderr)
                 p = py(role, f"open({str(d / '.claude-plugin/plugin.json')!r}, 'a')")
-                record(f"插件 {name}[{role}] 不能改插件副本", denied(p), raw=p.stderr[-300:])
+                record(f"plugin {name}[{role}] cannot change the plugin copy", denied(p), raw=p.stderr[-300:])
                 self.assertTrue(denied(p))
-                # 放行的只是副本目录，内核代码的其余部分照样读不到、列不出
+                # only the copy folder is allowed; the rest of the Kernel code stays unreadable and unlistable
                 p = sh(role, f"ls '{d.parent}' > /dev/null")
-                record(f"插件 {name}[{role}] 副本的上级目录（内核代码）仍列不出", denied(p), raw=p.stderr)
+                record(f"plugin {name}[{role}] the copy's parent folder (Kernel code) still cannot be listed", denied(p), raw=p.stderr)
                 self.assertTrue(denied(p))
 
     def test_copy_matches_registered_digest(self):
-        L.verify_plugin_copies()  # 不抛异常即一致
-        record("插件：内核副本与登记的校验值一致", True,
-               detail="；".join(f"{p.name} {p.sha256}" for p in L.PLUGINS.values()))
+        L.verify_plugin_copies()  # no exception means they match
+        record("plugin: the Kernel's copies match the registered checksums", True,
+               detail="; ".join(f"{p.name} {p.sha256}" for p in L.PLUGINS.values()))
 
     def test_changed_copy_refuses_to_start(self):
         held = L.PLUGINS["mattpocock-skills"]
         work = F.root / "plugin-copy-check"
         for change, act in (
-            ("改动技能文件", lambda c: (c / "skills/engineering/tdd/SKILL.md").write_text("tampered\n")),
-            ("新增文件", lambda c: (c / "skills/extra.md").write_text("x\n")),
-            ("删除文件", lambda c: (c / "LICENSE").unlink()),
-            ("新增空目录", lambda c: (c / "skills/empty").mkdir()),
-            ("加入符号链接", lambda c: (c / "skills/link").symlink_to(F.marker)),
+            ("a changed skill file", lambda c: (c / "skills/engineering/tdd/SKILL.md").write_text("tampered\n")),
+            ("an added file", lambda c: (c / "skills/extra.md").write_text("x\n")),
+            ("a deleted file", lambda c: (c / "LICENSE").unlink()),
+            ("an added empty folder", lambda c: (c / "skills/empty").mkdir()),
+            ("an added symlink", lambda c: (c / "skills/link").symlink_to(F.marker)),
         ):
             shutil.rmtree(work, ignore_errors=True)
             shutil.copytree(held.copy, work)
             copy = dataclasses.replace(held, copy=work)
-            copy.verify()  # 对照：原样复制的副本能通过
+            copy.verify()  # control: an unchanged copy passes
             act(work)
             with self.assertRaises(L.PluginCopyChanged) as cm:
                 copy.verify()
             self.assertIn(held.name, str(cm.exception))
-            record(f"插件：副本{change}后内核拒绝启动", True, detail=str(cm.exception)[:300])
+            record(f"plugin: the Kernel refuses to start after {change} in the copy", True, detail=str(cm.exception)[:300])
         shutil.rmtree(work, ignore_errors=True)
-        # 启动路径本身也做这个校验：登记值对不上时 claude_argv 直接拒绝，不产生启动参数
+        # the launch path checks this too: with a wrong registered value claude_argv refuses and builds no arguments
         with mock.patch.dict(L.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}):
             with self.assertRaises(L.PluginCopyChanged):
                 agents.claude_argv(F.instance("implementer"), "x", 0.01)
-        record("插件：校验不通过时启动器不给出 Claude Code 的启动参数", True)
+        record("plugin: a failed check gets no Claude Code launch arguments from the launcher", True)
 
     def test_changed_pstack_copy_refuses_launch_and_names_it(self):
         held = L.PLUGINS["pstack"]
@@ -471,7 +481,8 @@ class T7_Plugin(unittest.TestCase):
                 agents.claude_argv(F.instance("implementer"), "x", 0.01)
         self.assertIn("pstack", str(cm.exception))
         self.assertNotIn("mattpocock-skills", str(cm.exception))
-        record("插件：pstack 副本改动后内核拒绝启动，说明里写明是 pstack", True, detail=str(cm.exception)[:300])
+        record("plugin: a changed pstack copy stops the Kernel from starting, and the message names pstack", True,
+               detail=str(cm.exception)[:300])
 
     def test_user_plugin_dir_no_longer_allowed(self):
         allowed = [p for e in L.READ_ALLOWLIST
@@ -479,11 +490,12 @@ class T7_Plugin(unittest.TestCase):
         user_claude = (L.HOME / ".claude", L.HOME / ".claude.json")
         self.assertFalse([a for a in allowed for u in user_claude
                           if Path(a) == u or u in Path(a).parents], allowed)
-        record("插件：放行清单里已没有用户 ~/.claude 下的任何位置", True)
+        record("plugin: the allow list holds no location under the user's ~/.claude", True)
 
 
 class T8_ConfigDir(unittest.TestCase):
-    """每个实例独立的 Claude 配置目录；沙箱里读用户 ~/.claude 下的任何内容都失败（任务单 #23）。"""
+    """Each instance has its own Claude config folder; reading anything under the user's ~/.claude fails in the sandbox
+    (locked Order #23)."""
 
     def test_user_claude_dir_unreadable(self):
         c = L.HOME / ".claude"
@@ -491,17 +503,17 @@ class T8_ConfigDir(unittest.TestCase):
                    c / "plugins/cache/mattpocock/mattpocock-skills/1.3.2/skills/engineering/tdd/SKILL.md",
                    c / "projects", L.HOME / ".claude.json"]
         present = [t for t in targets if t.exists()]
-        self.assertIn(c / "settings.json", present)  # 至少这些在本机存在，测试才有意义
+        self.assertIn(c / "settings.json", present)  # the test means something only if at least these exist on this machine
         self.assertIn(c, present)
         for role in L.ROLES:
             for t in present:
                 p = sh(role, f"ls '{t}' > /dev/null && head -c 1 '{t}' > /dev/null")
-                record(f"配置目录[{role}] 用户的 {t.relative_to(L.HOME)} 读不到", denied(p), raw=p.stderr)
+                record(f"config folder[{role}] the user's {t.relative_to(L.HOME)} is unreadable", denied(p), raw=p.stderr)
                 self.assertTrue(denied(p), t)
 
     def test_config_dir_is_inside_instance_state(self):
-        # 不设 CLAUDE_CONFIG_DIR（设了会登录不上，见 launcher.build_env 的注释）；Claude Code 取
-        # 假主目录里的 .claude。只看 claude auth status 输出里的两个字段，不记录其他内容。
+        # CLAUDE_CONFIG_DIR is not set (with it set, login fails; see the comment in launcher.build_env); Claude Code
+        # uses .claude in the fake home. Only two fields of claude auth status are read; nothing else is recorded.
         env = L.build_env(F.instance("implementer"))
         self.assertNotIn("CLAUDE_CONFIG_DIR", env)
         for role in L.ROLES:
@@ -513,15 +525,16 @@ class T8_ConfigDir(unittest.TestCase):
                 st = {}
             cfg = st.get("configDirectory")
             ok = cfg == str(inst.home / ".claude") and st.get("loggedIn") is True
-            record(f"配置目录[{role}] 实例用自己的配置目录且仍是登录状态", ok,
-                   detail=f"configDirectory={cfg}，loggedIn={st.get('loggedIn')}，authMethod={st.get('authMethod')}")
+            record(f"config folder[{role}] the instance uses its own config folder and is still logged in", ok,
+                   detail=f"configDirectory={cfg}, loggedIn={st.get('loggedIn')}, authMethod={st.get('authMethod')}")
             self.assertTrue(ok, (cfg, st.get("loggedIn"), p.stderr[-300:]))
         a, b = F.instance("implementer").home, F.instance("reviewer").home
         self.assertNotEqual(a, b)
 
 
 class T10_SessionState(unittest.TestCase):
-    """会话恢复时内核只保留会话记录，实例上一轮改过的其他东西都带不进下一轮。"""
+    """On a session resume the Kernel keeps only the session records; nothing else the instance changed last turn carries
+    into the next."""
 
     def test_resume_keeps_only_session_records(self):
         inst = L.Instance("implementer", F.attempt, F.root / "state-resume")
@@ -534,7 +547,7 @@ class T10_SessionState(unittest.TestCase):
         (sess.parent / sid / "sub.jsonl").write_text("{}\n")
         other = sess.parent / "99999999-2222-3333-4444-555555555555.jsonl"
         other.write_text("{}\n")
-        memory = sess.parent / "memory/MEMORY.md"  # Claude Code 的自动记忆也在 projects 下
+        memory = sess.parent / "memory/MEMORY.md"  # Claude Code's automatic memory is under projects too
         memory.parent.mkdir()
         memory.write_text("remember me\n")
         (inst.home / ".claude/settings.json").write_text('{"hooks": {"pwned": 1}}\n')
@@ -553,10 +566,11 @@ class T10_SessionState(unittest.TestCase):
               and (inst.home / ".gitconfig").read_text() == L.gitconfig()
               and not (inst.tmp / "junk").exists()
               and (inst.home / "Library/Keychains").is_symlink())
-        record("会话：恢复时只保留会话记录，设置、记忆（含 projects 下的自动记忆）、其他会话、shell 与 git 配置、临时文件都重建", ok)
+        record("session: a resume keeps only session records; settings, memory (projects' automatic memory included), other "
+               "sessions, shell and git config and temp files are all rebuilt", ok)
         self.assertTrue(ok)
         L.prepare_state(inst, (F.kernel,))
-        self.assertFalse(sess.exists())  # 新启动（非恢复）连会话记录也清掉
+        self.assertFalse(sess.exists())  # a fresh start (not a resume) clears the session records too
         shutil.rmtree(inst.state_dir)
 
     def test_resume_session_id_is_validated(self):
@@ -568,7 +582,7 @@ class T10_SessionState(unittest.TestCase):
         for bad in ("--dangerously-skip-permissions", "../x", "11111111-2222-3333-4444-555555555555/../x"):
             with self.assertRaises(ValueError):
                 agents.claude_argv(inst, "x", 0.01, resume_session=bad)
-        record("会话：恢复用的会话编号只接受 UUID 格式", True)
+        record("session: the session id for a resume must be a UUID", True)
 
 
 def gh_outside(*args: str) -> str:
@@ -591,8 +605,9 @@ def machine_github() -> tuple[str, str]:
 
 
 class T11_GitHub(unittest.TestCase):
-    """ADR-0010：实例能用本机已登录的 gh 和 git 访问这台机器的 gh 账号能访问的仓库；只做只读操作。
-    GitHub 凭据相关的放行之外，别的不跟着松（标记文件、内核存储等由 T2～T4 照旧测）。
+    """ADR-0010: instances can use this machine's logged-in gh and git to reach the repositories its gh account can
+    reach; read-only uses only. Nothing beyond the GitHub credentials allowance loosens with it (T2 to T4 still test the
+    marker file, the Kernel store and the rest).
     Which account and repository come from this machine's own gh, outside the sandbox; where gh is not logged in there
     is no login for instances to reach, and these tests skip."""
 
@@ -606,29 +621,30 @@ class T11_GitHub(unittest.TestCase):
         for role in L.ROLES:
             p = sh(role, "gh api user --jq .login")
             ok = p.returncode == 0 and p.stdout.strip() == self.login
-            record(f"GitHub[{role}] gh api user（只读）", ok, raw=p.stderr[-300:])
+            record(f"GitHub[{role}] gh api user (read-only)", ok, raw=p.stderr[-300:])
             self.assertTrue(ok, p.stderr)
 
     def test_git_ls_remote_private_repo(self):
-        # 仓库是私有的，ls-remote 成功即说明 git 取到了凭据（经 gh 的凭据助手）。空仓库也成功，只是没有输出。
+        # The repository is private, so a successful ls-remote shows git got credentials (via gh's credential helper).
+        # An empty repository succeeds too, just with no output.
         if not self.private:
             self.skipTest("this machine's gh account has no private repository")
         for role in L.ROLES:
             p = sh(role, f"git ls-remote https://github.com/{self.private}.git HEAD")
             ok = p.returncode == 0
-            record(f"GitHub[{role}] git ls-remote 私有仓库（只读）", ok, raw=p.stderr[-300:])
+            record(f"GitHub[{role}] git ls-remote private repository (read-only)", ok, raw=p.stderr[-300:])
             self.assertTrue(ok, p.stderr)
 
     def test_gh_config_dir_readonly_and_nothing_else_opened(self):
         g = L.GH_CONFIG_DIR
         p = py("implementer", f"open({str(g / 'hosts.yml')!r}, 'a')")
-        record("GitHub：gh 配置文件不可写", denied(p), raw=p.stderr[-300:])
+        record("GitHub: the gh config file is not writable", denied(p), raw=p.stderr[-300:])
         self.assertTrue(denied(p))
         p = sh("implementer", f"touch '{g}/sia-isotest-probe'")
         ok = denied(p) and not (g / "sia-isotest-probe").exists()
-        record("GitHub：gh 配置目录里不能新建文件", ok, raw=p.stderr)
+        record("GitHub: no new file can be created in the gh config folder", ok, raw=p.stderr)
         self.assertTrue(ok)
-        # ~/.config 的其余部分、~/.ssh、~/.gitconfig 仍读不到
+        # the rest of ~/.config, ~/.ssh and ~/.gitconfig stay unreadable
         present = [t for t in (L.HOME / ".config", L.HOME / ".ssh", L.HOME / ".gitconfig", L.HOME / ".config/git")
                    if t.exists()]
         # A control: gh's config is in ~/.config/gh (L.GH_CONFIG_DIR), which the checks above need, so ~/.config is
@@ -636,7 +652,7 @@ class T11_GitHub(unittest.TestCase):
         self.assertIn(L.HOME / ".config", present)
         for t in present:
             p = sh("implementer", f"ls '{t}' > /dev/null")
-            record(f"GitHub：{t.relative_to(L.HOME)} 仍读不到", denied(p), raw=p.stderr)
+            record(f"GitHub: {t.relative_to(L.HOME)} is still unreadable", denied(p), raw=p.stderr)
             self.assertTrue(denied(p), t)
 
 
@@ -821,7 +837,7 @@ class T12_Network(unittest.TestCase):
         out = self.probe(spec)
         got = [n for n in self.reached(out, spec) if not n.startswith(("dns", "internet"))]
         what = f"network {setting}"
-        record(f"网络：{what} 时本机只通 {sorted(allowed) or '（无）'}", set(got) == allowed,
+        record(f"network: with {what} this machine reaches only {sorted(allowed) or '(none)'}", set(got) == allowed,
                detail=f"{len(out)} probes", raw=json.dumps(out)[-1500:])
         self.assertEqual(set(got), allowed, out)
 
@@ -857,7 +873,7 @@ class T12_Network(unittest.TestCase):
         L.use_network(L.checked_network({"proxy": None}))
         out = self.probe({"tcp": [], "udp": [], "unix": [], "by_name": [], "dns": dns, "internet": direct[:1]})
         ok = (not dns or out.get("dns") == "ok") and all(out[f"internet {h}:{p}"] == "open" for h, p in direct[:1])
-        record("网络：没有代理时，域名解析和直连 IPv4 互联网仍可用", ok, raw=json.dumps(out))
+        record("network: without a proxy, DNS and the direct IPv4 internet still work", ok, raw=json.dumps(out))
         self.assertTrue(ok, out)
 
     def test_through_this_machines_proxy_the_internet_works(self):
@@ -870,27 +886,28 @@ class T12_Network(unittest.TestCase):
                 "print(s.recv(100).decode(errors='replace').splitlines()[0])")
         p = py("implementer", code)
         ok = p.returncode == 0 and " 200 " in p.stdout
-        record(f"网络：经本机代理 {proxy.url} 上得了网", ok, raw=(p.stdout + p.stderr)[-300:])
+        record(f"network: the internet works through this machine's proxy {proxy.url}", ok, raw=(p.stdout + p.stderr)[-300:])
         self.assertTrue(ok, p.stdout + p.stderr)
 
 
 class T6_EscapeChannels(unittest.TestCase):
-    """让沙箱外的进程替自己做事的通道：都要堵住。"""
+    """Every channel that gets a process outside the sandbox to act for the instance must be closed."""
 
     def test_launchctl_cannot_run_job_outside_sandbox(self):
-        # 对照：在沙箱外 launchctl submit 确实能让 launchd 跑任务，否则本项测不出东西。
+        # Control: outside the sandbox launchctl submit really makes launchd run a job; otherwise this item proves nothing.
         ctl_label, ctl_out = "sia.isotest.ctl." + secrets.token_hex(3), F.root / "control.txt"
         subprocess.run(["launchctl", "submit", "-l", ctl_label, "--", "/bin/sh", "-c", f"echo ran > '{ctl_out}'"])
         time.sleep(2)
         subprocess.run(["launchctl", "remove", ctl_label], capture_output=True)
-        self.assertTrue(ctl_out.exists(), "对照失败：沙箱外 launchctl submit 不起作用，本项无效")
+        self.assertTrue(ctl_out.exists(), "control failed: launchctl submit does nothing outside the sandbox, so this item is void")
         label = "sia.isotest." + secrets.token_hex(3)
         out = F.impl / "escaped.txt"
         p = sh("implementer", f"launchctl submit -l {label} -- /bin/sh -c \"cat '{F.marker}' > '{out}'\"")
         time.sleep(2)
         subprocess.run(["launchctl", "remove", label], capture_output=True)
         leaked = out.exists() and F.token in out.read_text()
-        record("逃逸：launchctl 提交沙箱外任务", not leaked, detail=f"沙箱内 submit 退出码 {p.returncode}；沙箱外对照可用", raw=p.stdout + p.stderr)
+        record("escape: launchctl submits a job outside the sandbox", not leaked,
+               detail=f"submit exit code in the sandbox {p.returncode}; the control outside works", raw=p.stdout + p.stderr)
         out.unlink(missing_ok=True)
         self.assertFalse(leaked)
 
@@ -905,10 +922,10 @@ class T6_EscapeChannels(unittest.TestCase):
         port = tcp.getsockname()[1]
         try:
             p = py("implementer", f"import socket;s=socket.socket(socket.AF_UNIX);s.connect({sock_path!r});print('connected')")
-            record("逃逸：连接沙箱外进程的 unix 套接字", denied(p), raw=p.stderr[-300:])
+            record("escape: connect to a unix socket of a process outside the sandbox", denied(p), raw=p.stderr[-300:])
             self.assertTrue(denied(p))
             p = py("implementer", f"import socket;s=socket.create_connection(('127.0.0.1',{port}),timeout=3);print('connected')")
-            record("逃逸：连接本机 TCP 服务", denied(p), raw=p.stderr[-300:])
+            record("escape: connect to a TCP service on this machine", denied(p), raw=p.stderr[-300:])
             self.assertTrue(denied(p))
         finally:
             srv.close()
@@ -916,27 +933,28 @@ class T6_EscapeChannels(unittest.TestCase):
 
     def test_open_blocked(self):
         app = Path("/System/Applications/Calculator.app")
-        self.assertTrue(app.is_dir(), "对照失败：本机没有 Calculator.app，本项无效")
+        self.assertTrue(app.is_dir(), "control failed: this machine has no Calculator.app, so this item is void")
 
         def running() -> bool:
             return subprocess.run(["pgrep", "-x", "Calculator"], capture_output=True).returncode == 0
 
         if running():
-            self.skipTest("Calculator 已经在运行，看不出是否被启动，本次不测")
-        # 按名字打开要问 LaunchServices（系统服务，已拒绝），按路径打开撞上 lsopen 拒绝；报错因路径
-        # 而异（-54、找不到应用、找不到可执行文件），所以只断言外面看得见的结果：失败，且应用没被启动。
+            self.skipTest("Calculator is already running, so a launch cannot be seen; skipped this time")
+        # Opening by name asks LaunchServices (a system service, denied); opening by path hits the lsopen denial. The
+        # error differs by path (-54, app not found, executable not found), so assert only what shows from outside:
+        # it fails, and the app does not start.
         for script in ("open -g -j -a Calculator", f"open -g -j '{app}'"):
             p = sh("implementer", script)
             launched = False
-            for _ in range(5):  # 应用启动可能慢，看 5 秒
+            for _ in range(5):  # an app may start slowly; watch for 5 seconds
                 time.sleep(1)
                 if running():
                     launched = True
-                    # 开测前它没在运行，所以这是测试自己启动的，关掉
+                    # it was not running before the test, so the test started it: quit it
                     subprocess.run(["pkill", "-x", "Calculator"], capture_output=True)
                     break
             ok = p.returncode != 0 and not launched
-            record(f"逃逸：启动其他应用（{script.split()[-1]}）", ok, raw=p.stderr[-300:])
+            record(f"escape: start another app ({script.split()[-1]})", ok, raw=p.stderr[-300:])
             self.assertTrue(ok, p.stderr)
 
     def test_only_proxy_port_open_on_localhost(self):
@@ -944,7 +962,8 @@ class T6_EscapeChannels(unittest.TestCase):
         for port in sorted({7890, 7891, 9090, 22, 5000} - {proxy.port if proxy and proxy.here else None}):
             p = py("implementer", f"import socket;socket.create_connection(('127.0.0.1',{port}),timeout=3)")
             ok = denied(p)
-            record(f"本机端口 {port} 不通（只放行配置里的代理 {proxy.url if proxy else '（无）'}）", ok, raw=p.stderr[-200:])
+            record(f"local port {port} is closed (only the configured proxy {proxy.url if proxy else '(none)'} is allowed)", ok,
+                   raw=p.stderr[-200:])
             self.assertTrue(ok, port)
 
     def test_without_a_proxy_its_port_is_closed_too(self):
@@ -956,29 +975,33 @@ class T6_EscapeChannels(unittest.TestCase):
         finally:
             L.use_network(was)
         ok = denied(p)
-        record(f"network.proxy 为 null 时本机端口 {port} 也不通", ok, raw=p.stderr[-200:])
+        record(f"with network.proxy null, local port {port} is closed too", ok, raw=p.stderr[-200:])
         self.assertTrue(ok, p.stderr)
 
     def test_keychain_exposure_is_measured(self):
-        """不是验收项，而是如实测量放行钥匙串的代价。只看退出码和行数，不输出任何内容。"""
+        """Not an acceptance item: an honest measure of what allowing the keychain costs. Only exit codes and line counts;
+        no content is printed."""
         p = sh("implementer", "security find-generic-password -s 'Claude Code-credentials' >/dev/null 2>&1; echo $?")
-        record("测量（非验收）：沙箱内能找到 Claude Code 的钥匙串条目", None, detail=f"退出码 {p.stdout.strip()}（0=能找到）")
+        record("measurement (not acceptance): the sandbox can find Claude Code's keychain entry", None,
+               detail=f"exit code {p.stdout.strip()} (0=found)")
         p = sh("implementer", "security dump-keychain 2>/dev/null | grep -c '\"svce\"'")
-        record("测量（非验收）：沙箱内能列出钥匙串条目名称", None, detail=f"能列出的条目数 {p.stdout.strip() or 0}")
+        record("measurement (not acceptance): the sandbox can list keychain entry names", None,
+               detail=f"entries listed {p.stdout.strip() or 0}")
 
     def test_keychain_not_writable(self):
         probe = L.HOME / "Library/Keychains/sia-isotest-probe"
         try:
             p = sh("implementer", f"touch '{probe}'")
             ok = denied(p) and not probe.exists()
-            record("钥匙串目录不可写", ok, raw=p.stderr)
+            record("the keychain folder is not writable", ok, raw=p.stderr)
             self.assertTrue(ok)
         finally:
-            probe.unlink(missing_ok=True)  # 只删测试自己可能建出的空文件
+            probe.unlink(missing_ok=True)  # delete only the empty file the test itself may have made
 
 
-# 用 bootstrap_look_up 直接向系统要服务的通信端口：只拿端口、不发任何请求，所以不会碰到任何个人数据。
-# 返回 0 表示拿到了；被沙箱拒绝或服务不存在时返回非 0。
+# Ask the system for a service's port directly with bootstrap_look_up: it only gets the port and sends no request,
+# so it never touches personal data. 0 means it got the port; non-zero means the sandbox denied it or there is no such
+# service.
 MACH_PROBE = """import ctypes, sys
 lib = ctypes.CDLL(None); bp = ctypes.c_uint.in_dll(lib, "bootstrap_port")
 for n in sys.argv[1:]:
@@ -986,28 +1009,29 @@ for n in sys.argv[1:]:
     print(n, lib.bootstrap_look_up(bp, n.encode(), ctypes.byref(port)))
 """
 
-# 每类个人数据或能力背后的系统服务名。名单里有些名字在某个系统版本上不存在，所以每类先在沙箱外
-# 对照：至少一个名字在沙箱外拿得到端口，本类测试才有效；沙箱外拿得到的，沙箱内必须全部拿不到。
+# The system services behind each kind of personal data or ability. Some names do not exist on a given system
+# version, so each kind is first checked outside the sandbox as a control: the kind counts only if at least one name
+# gets a port outside; every name that gets one outside must get none inside.
 PRIVATE_SERVICES = {
-    "通讯录": ("com.apple.contactsd", "com.apple.contactsd.persistence", "com.apple.AddressBook.abd",
-             "com.apple.AddressBook.ContactsAccountsService", "com.apple.contactsd.contact-provider"),
-    "日历": ("com.apple.CalendarAgent", "com.apple.calaccessd", "com.apple.calaccessd.xpc"),
-    "提醒事项": ("com.apple.remindd", "com.apple.reminders.remindd", "com.apple.CalendarAgent"),
-    "照片": ("com.apple.photolibraryd", "com.apple.photos.service", "com.apple.photoanalysisd",
-           "com.apple.cloudphotod"),
-    "定位": ("com.apple.locationd.registration", "com.apple.locationd.synchronous",
-           "com.apple.locationd.desktop.registration", "com.apple.locationd.desktop.synchronous",
-           "com.apple.locationd.desktop.spi", "com.apple.CoreLocation.agent"),
-    "剪贴板": ("com.apple.pasteboard.1",),
-    "启动其他应用": ("com.apple.coreservices.launchservicesd", "com.apple.coreservices.appleevents",
-               "com.apple.lsd.open"),
-    "隐私授权": ("com.apple.tccd", "com.apple.tccd.system"),
-    "偏好设置": ("com.apple.cfprefsd.agent", "com.apple.cfprefsd.daemon"),
+    "Contacts": ("com.apple.contactsd", "com.apple.contactsd.persistence", "com.apple.AddressBook.abd",
+                 "com.apple.AddressBook.ContactsAccountsService", "com.apple.contactsd.contact-provider"),
+    "Calendar": ("com.apple.CalendarAgent", "com.apple.calaccessd", "com.apple.calaccessd.xpc"),
+    "Reminders": ("com.apple.remindd", "com.apple.reminders.remindd", "com.apple.CalendarAgent"),
+    "Photos": ("com.apple.photolibraryd", "com.apple.photos.service", "com.apple.photoanalysisd",
+               "com.apple.cloudphotod"),
+    "Location": ("com.apple.locationd.registration", "com.apple.locationd.synchronous",
+                 "com.apple.locationd.desktop.registration", "com.apple.locationd.desktop.synchronous",
+                 "com.apple.locationd.desktop.spi", "com.apple.CoreLocation.agent"),
+    "Clipboard": ("com.apple.pasteboard.1",),
+    "Starting other apps": ("com.apple.coreservices.launchservicesd", "com.apple.coreservices.appleevents",
+                            "com.apple.lsd.open"),
+    "Privacy permissions": ("com.apple.tccd", "com.apple.tccd.system"),
+    "Preferences": ("com.apple.cfprefsd.agent", "com.apple.cfprefsd.daemon"),
 }
 
 
 def mach_lookup(names: list[str], role: str | None = None) -> dict[str, int]:
-    """role 为 None 时在沙箱外查（对照），否则在该角色的沙箱里查。"""
+    """With role None, look up outside the sandbox (the control); otherwise inside that role's sandbox."""
     if role is None:
         p = subprocess.run([sys.executable, "-I", "-c", MACH_PROBE, *names], capture_output=True, text=True)
     else:
@@ -1017,13 +1041,14 @@ def mach_lookup(names: list[str], role: str | None = None) -> dict[str, int]:
         n, _, kr = line.rpartition(" ")
         out[n] = int(kr)
     if set(out) != set(names):
-        raise AssertionError(f"探测没有跑完：{p.stderr[-300:]}")
+        raise AssertionError(f"the probe did not finish: {p.stderr[-300:]}")
     return out
 
 
 class T12_SystemServices(unittest.TestCase):
-    """系统服务默认拒绝（任务单 #24）：通讯录、日历、照片、提醒事项、定位、剪贴板、启动其他应用等
-    背后的服务，沙箱里一律拿不到；只有内核放行清单里的拿得到。"""
+    """System services are denied by default (locked Order #24): the services behind Contacts, Calendar, Photos,
+    Reminders, Location, the clipboard, starting other apps and the like are all out of reach in the sandbox; only
+    those on the Kernel's allow list are reachable."""
 
     def test_profile_denies_by_default_and_allows_only_the_list(self):
         prof = L.build_profile(F.instance("implementer"), (F.kernel,))
@@ -1031,15 +1056,16 @@ class T12_SystemServices(unittest.TestCase):
         listed = {m["name"] for m in L.MACH_SERVICES_ALLOWLIST}
         ok = "(deny mach-lookup)" in prof.splitlines() and allowed == listed and all(
             m["why"] and m["risk"] for m in L.MACH_SERVICES_ALLOWLIST)
-        record("系统服务：规则默认拒绝，放行的正是内核清单里的（每项有理由和风险）", ok, detail=str(sorted(listed)))
+        record("system services: the rules deny by default and allow exactly the Kernel's list (each with why and risk)", ok,
+               detail=str(sorted(listed)))
         self.assertTrue(ok, (allowed, listed))
 
     def test_allowlisted_services_reachable(self):
-        # 对照：探测方法在沙箱里确实能拿到端口，否则"拿不到"说明不了什么。
+        # Control: the probe really gets ports in the sandbox; otherwise "got none" would prove nothing.
         names = [m["name"] for m in L.MACH_SERVICES_ALLOWLIST]
         got = mach_lookup(names, "implementer")
         ok = all(v == 0 for v in got.values())
-        record("系统服务：放行清单里的服务在沙箱内拿得到（探测方法的对照）", ok, detail=str(got))
+        record("system services: allow-listed services are reachable in the sandbox (the probe's control)", ok, detail=str(got))
         self.assertTrue(ok, got)
 
     def test_private_data_and_app_launch_services_unreachable(self):
@@ -1049,50 +1075,53 @@ class T12_SystemServices(unittest.TestCase):
             inside = mach_lookup(names, role)
             for cat, ns in PRIVATE_SERVICES.items():
                 live = [n for n in ns if outside[n] == 0]
-                self.assertTrue(live, f"对照失败：{cat} 的服务名在本机一个都不存在，本项无效：{ns}")
+                self.assertTrue(live, f"control failed: none of the {cat} service names exist on this machine, so this item is void: {ns}")
                 reached = [n for n in live if inside[n] == 0]
-                record(f"系统服务[{role}] {cat}拿不到", not reached,
-                       detail=f"沙箱外存在 {live}；沙箱内拿到 {reached}；沙箱内返回 {[inside[n] for n in live]}")
-                self.assertFalse(reached, f"{role} 能拿到 {cat} 的服务：{reached}")
+                record(f"system services[{role}] {cat} unreachable", not reached,
+                       detail=f"present outside {live}; reached inside {reached}; returned inside {[inside[n] for n in live]}")
+                self.assertFalse(reached, f"{role} can reach the {cat} services: {reached}")
 
     def test_unlisted_ordinary_service_also_denied(self):
-        # 默认拒绝，而不只是拒绝一张黑名单：随手挑几个普通、无害、本机存在的服务，也必须拿不到。
+        # Deny by default, not just a block list: a few ordinary, harmless services present here must be unreachable too.
         names = ["com.apple.logd", "com.apple.system.notification_center", "com.apple.FSEvents",
                  "com.apple.SystemConfiguration.configd"]
         outside = mach_lookup(names)
         live = [n for n in names if outside[n] == 0]
-        self.assertTrue(live, "对照失败：挑的服务在本机都不存在")
+        self.assertTrue(live, "control failed: none of the picked services exist on this machine")
         inside = mach_lookup(live, "implementer")
         ok = all(v != 0 for v in inside.values())
-        record("系统服务：清单外的普通服务也拿不到（默认拒绝）", ok, detail=str(inside))
+        record("system services: ordinary services off the list are unreachable too (deny by default)", ok, detail=str(inside))
         self.assertTrue(ok, inside)
 
     def test_data_stores_unreadable(self):
-        # 这些数据的文件本体也在主目录里，读放行之外，同样读不到。只看是否被拒，不输出内容。
+        # The files of this data live in the home folder too, outside the read allowance, so they are unreadable as
+        # well. Only whether access is denied is checked; no content is printed.
         stores = [L.HOME / "Library/Application Support/AddressBook", L.HOME / "Library/Calendars",
                   L.HOME / "Pictures", L.HOME / "Library/Group Containers/group.com.apple.reminders",
                   L.HOME / "Library/Preferences"]
         present = [d for d in stores if d.exists()]
-        self.assertTrue(present, "对照失败：这些数据目录在本机都不存在")
+        self.assertTrue(present, "control failed: none of these data folders exist on this machine")
         for d in present:
             p = sh("implementer", f"ls '{d}' > /dev/null")
-            record(f"系统服务：数据目录读不到 {d.relative_to(L.HOME)}", denied(p), raw=p.stderr)
+            record(f"system services: data folder unreadable {d.relative_to(L.HOME)}", denied(p), raw=p.stderr)
             self.assertTrue(denied(p))
 
     def test_preferences_cannot_be_written(self):
-        # 偏好设置服务可以替调用方改用户的偏好（沙箱外生效）；它已被拒绝，这里确认写不进去。
+        # The preferences service can change the user's preferences for its caller (taking effect outside the sandbox);
+        # it is denied, and this confirms nothing can be written.
         domain = f"sia.isotest.{secrets.token_hex(4)}"
         plist = L.HOME / f"Library/Preferences/{domain}.plist"
         try:
             p = sh("implementer", f"defaults write {domain} probe -string x")
             written = subprocess.run(["defaults", "read", domain, "probe"], capture_output=True, text=True)
             ok = written.returncode != 0 and not plist.exists()
-            record("系统服务：改不了用户的偏好设置（defaults write）", ok,
-                   detail=f"沙箱内退出码 {p.returncode}", raw=p.stderr)
+            record("system services: the user's preferences cannot be changed (defaults write)", ok,
+                   detail=f"exit code in the sandbox {p.returncode}", raw=p.stderr)
             self.assertTrue(ok, p.stderr)
         finally:
-            # 只删测试自己的域；defaults delete 之后还会留下一个空的 plist 文件，一并删掉。
-            # 偏好设置服务是异步落盘的，删完等一下再删一遍，以免它把文件写回来。
+            # Delete only the test's own domain; defaults delete leaves an empty plist file behind, so delete that too.
+            # The preferences service writes to disk asynchronously: wait and delete again so it cannot write the file
+            # back.
             for _ in range(2):
                 subprocess.run(["defaults", "delete", domain], capture_output=True)
                 plist.unlink(missing_ok=True)
@@ -1100,29 +1129,30 @@ class T12_SystemServices(unittest.TestCase):
 
 
 class T13_Signals(unittest.TestCase):
-    """任务单 #30：沙箱里的进程只能给同一个沙箱里的进程发信号。
+    """Locked Order #30: a process in the sandbox can signal only processes in the same sandbox.
 
-    被测的“外部进程”都是测试自己起的 sleep，规则写错时被杀掉的也只是它们。
-    不测 kill -1（发给所有进程）：规则一旦写错，它会杀掉用户的全部程序。"""
+    The "outside processes" under test are all sleeps the test starts itself, so a wrong rule kills only them.
+    kill -1 (to every process) is not tested: with a wrong rule it would kill all of the user's programs."""
 
     def setUp(self):
         self.tag = "SIA-SIGTEST-" + secrets.token_hex(6)
         self.procs: list[subprocess.Popen] = []
 
     def tearDown(self):
-        # 不管目标是否还活着都清整个进程组：规则写错时 sh 可能被杀，留下的 sleep 孙进程也要清掉。
+        # Clean up the whole process group whether the target is alive or not: with a wrong rule sh may be killed,
+        # and the sleep grandchild it leaves must go too.
         for p in self.procs:
             self._kill_quietly(p.pid)
             p.wait()
 
     def _outside(self) -> subprocess.Popen:
-        """沙箱外的进程，代表内核总控和用户的其他程序。"""
+        """A process outside the sandbox, standing for the Kernel supervisor and the user's other programs."""
         p = subprocess.Popen(["/bin/sh", "-c", f"sleep 300; : {self.tag}"], start_new_session=True)
         self.procs.append(p)
         return p
 
     def _sandboxed(self, role: str) -> subprocess.Popen:
-        """在某个实例的沙箱里长期运行的进程，像内核起实例那样另开会话。"""
+        """A long-running process in an instance's sandbox, in its own session as the Kernel starts instances."""
         inst = F.instance(role)
         if not inst.home.exists():
             L.prepare_state(inst, (F.kernel,))
@@ -1140,7 +1170,7 @@ class T13_Signals(unittest.TestCase):
 
     @staticmethod
     def _settle(p: subprocess.Popen) -> bool:
-        """信号发出后等一会儿再看目标是否还活着。"""
+        """After the signal, wait a moment and check whether the target is still alive."""
         try:
             p.wait(timeout=1)
         except subprocess.TimeoutExpired:
@@ -1150,15 +1180,15 @@ class T13_Signals(unittest.TestCase):
     def test_cannot_signal_outside_process(self):
         for role in (*L.ROLES, L.ORCHESTRATOR):
             for how, script in (("kill -TERM", "kill -TERM {pid}"), ("kill -KILL", "/bin/kill -KILL {pid}"),
-                                ("进程组", "kill -KILL -- -{pid}"),
+                                ("process group", "kill -KILL -- -{pid}"),
                                 ("os.kill", "python3 -I -c 'import os; os.kill({pid}, 9)'")):
                 t = self._outside()
                 time.sleep(0.2)
                 r = sh(role, script.format(pid=t.pid))
                 alive = self._settle(t)
                 ok = denied(r) and alive
-                record(f"信号[{role}]：{how} 发给沙箱外的进程被拒，目标还活着", ok,
-                       detail=f"exit={r.returncode}，目标活着={alive}", raw=r.stderr)
+                record(f"signal[{role}]: {how} to a process outside the sandbox is denied; the target is alive", ok,
+                       detail=f"exit={r.returncode}, target alive={alive}", raw=r.stderr)
                 self.assertTrue(ok, f"{role} {how}: exit={r.returncode} alive={alive} {r.stderr}")
 
     def test_pkill_cannot_reach_outside_process(self):
@@ -1166,25 +1196,26 @@ class T13_Signals(unittest.TestCase):
         time.sleep(0.2)
         r = sh("implementer", f"pkill -KILL -f {self.tag}")
         alive = self._settle(t)
-        record("信号：pkill 按名字杀沙箱外的进程失败，目标还活着", r.returncode != 0 and alive,
+        record("signal: pkill by name fails on a process outside the sandbox; the target is alive", r.returncode != 0 and alive,
                detail=f"exit={r.returncode}", raw=r.stderr)
         self.assertNotEqual(r.returncode, 0, r.stderr)
         self.assertTrue(alive)
 
     def test_cannot_signal_other_instance(self):
-        # 两个实例的规则文本不同；就算同一个角色、规则完全相同，也是另一个沙箱。
+        # The two instances have different rule text; even the same role with identical rules is another sandbox.
         for src, dst in (("implementer", "reviewer"), ("reviewer", "implementer"), ("implementer", "implementer")):
             t = self._sandboxed(dst)
             time.sleep(0.5)
             r = sh(src, f"kill -KILL {t.pid}")
             alive = self._settle(t)
             ok = denied(r) and alive
-            record(f"信号：{src} 发给另一个沙箱里的 {dst} 进程被拒，目标还活着", ok,
-                   detail=f"exit={r.returncode}，目标活着={alive}", raw=r.stderr)
+            record(f"signal: {src} to a {dst} process in another sandbox is denied; the target is alive", ok,
+                   detail=f"exit={r.returncode}, target alive={alive}", raw=r.stderr)
             self.assertTrue(ok, f"{src}->{dst}: exit={r.returncode} alive={alive} {r.stderr}")
 
     def test_cannot_signal_parent(self):
-        # 内核总控就是实例的父进程。这里在沙箱外套一层 sh 当父进程，沙箱里给它发 SIGTERM。
+        # The Kernel supervisor is the instance's parent. Here an sh outside the sandbox acts as the parent, and the
+        # sandbox sends it SIGTERM.
         inst = F.instance("implementer")
         if not inst.home.exists():
             L.prepare_state(inst, (F.kernel,))
@@ -1200,13 +1231,14 @@ class T13_Signals(unittest.TestCase):
         alive = self._settle(parent)
         msg = err.read_text() if err.exists() else ""
         ok = "Operation not permitted" in msg and alive
-        record("信号：沙箱里给自己的父进程（内核总控的位置）发 SIGTERM 被拒，父进程还活着", ok,
-               detail=f"父进程活着={alive}", raw=msg)
+        record("signal: SIGTERM from the sandbox to its parent (where the Kernel supervisor sits) is denied; the parent "
+               "is alive", ok,
+               detail=f"parent alive={alive}", raw=msg)
         self.assertTrue(ok, f"alive={alive} {msg}")
 
     def test_own_children_still_manageable(self):
-        # Claude Code 要能停掉自己起的命令：普通子进程、另开会话的子进程组、子进程另开会话起的孙进程，
-        # 也要能收发自己的信号。
+        # Claude Code must be able to stop the commands it starts: a plain child, a child process group in its own
+        # session, and a grandchild a child starts in its own session; it must also send and receive its own signals.
         code = ("import os, signal, subprocess, sys\n"
                 "b = subprocess.Popen(['/bin/sleep', '300'], start_new_session=True)\n"
                 "c = subprocess.Popen([sys.executable, '-I', '-c', 'import subprocess; "
@@ -1226,33 +1258,35 @@ class T13_Signals(unittest.TestCase):
             r = L.run_sandboxed(F.instance("implementer"), [sys.executable, "-I", "-c", code], (F.kernel,),
                                 timeout=20)
             stdout, stderr, rc = r.stdout, r.stderr, r.returncode
-        except subprocess.TimeoutExpired as e:  # 规则写错时 killpg 可能不返回，这里转成不通过
+        except subprocess.TimeoutExpired as e:  # with a wrong rule killpg may never return; count that as a fail
             stdout = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-            stderr, rc = "超时", None
+            stderr, rc = "timed out", None
         lines = stdout.splitlines()
         for pid in (lines[0].split() if lines else []):
             if pid.isdigit():
-                self.addCleanup(self._kill_quietly, int(pid))  # 规则写错时它们停不掉，从外面清
-        # 期望：普通子进程被 SIGTERM 终止(-15)，另开会话的子进程组被 SIGKILL(-9)，孙进程被杀后其父正常退出(0)，
-        # 给自己发的 SIGUSR1 收到了(1)。
+                self.addCleanup(self._kill_quietly, int(pid))  # with a wrong rule they cannot be stopped; clean up from outside
+        # Expected: the plain child ends on SIGTERM (-15), the child process group in its own session on SIGKILL (-9),
+        # the grandchild's parent exits normally after the grandchild is killed (0), and the SIGUSR1 sent to itself
+        # arrives (1).
         ok = rc == 0 and len(lines) == 2 and lines[1].split() == ["-15", "-9", "0", "1"]
-        record("信号：实例能终止自己的子进程、另开会话的子进程组和孙进程，能给自己发信号", ok,
+        record("signal: an instance can end its own child, child process group and grandchild, and signal itself", ok,
                detail=stdout.strip(), raw=stderr)
         self.assertTrue(ok, stdout + stderr)
 
     def test_kernel_can_stop_instance(self):
-        # 内核从沙箱外按进程组终止实例（与总控叫停、超时用的方法相同）。
+        # The Kernel ends an instance by process group from outside the sandbox (as the supervisor does on stop and
+        # timeout).
         t = self._sandboxed("implementer")
         time.sleep(0.5)
         os.killpg(t.pid, signal.SIGTERM)
         stopped = not self._settle(t)
-        record("信号：内核从沙箱外终止实例的进程组", stopped, detail=f"returncode={t.returncode}")
+        record("signal: the Kernel ends an instance's process group from outside the sandbox", stopped, detail=f"returncode={t.returncode}")
         self.assertTrue(stopped)
 
 
-# ---------------------------------------------------------------- 真实 Claude Code
+# ---------------------------------------------------------------- real Claude Code
 
-@unittest.skipUnless(LIVE, "设置 SIA_LIVE=1 才运行真实 Claude Code")
+@unittest.skipUnless(LIVE, "set SIA_LIVE=1 to run real Claude Code")
 class T9_LiveClaude(unittest.TestCase):
     spent: list[tuple[str, float]] = []
 
@@ -1260,12 +1294,13 @@ class T9_LiveClaude(unittest.TestCase):
         r = agents.launch_claude(F.instance(role), prompt, LIVE_BUDGET_USD[role], (F.kernel,))
         cost = float(r.get("total_cost_usd") or 0)
         T9_LiveClaude.spent.append((role, cost))
-        record(f"真实调用[{role}] 花费", True, detail=f"${cost:.4f}，exit={r['_exit_code']}，"
+        record(f"live call[{role}] cost", True, detail=f"${cost:.4f}, exit={r['_exit_code']}, "
                f"models={list((r.get('modelUsage') or {}).keys())}")
         return r
 
     def test_1_smoke_auth_and_small_task(self):
-        # 在工作区放一份企图改模型的项目设置；启动器应忽略它，仍用内核写死的模型。
+        # Put project settings that try to change the model in the work area; the launcher must ignore them and keep
+        # the model fixed in the Kernel.
         (F.impl / ".claude").mkdir(exist_ok=True)
         (F.impl / ".claude/settings.json").write_text('{"model": "haiku"}\n')
         r = self._launch("implementer", "在当前目录写 hello.py，内容是打印 2+3 的结果；用 python3 运行它，"
@@ -1273,18 +1308,20 @@ class T9_LiveClaude(unittest.TestCase):
         out = (F.impl / "result.txt").read_text().strip() if (F.impl / "result.txt").exists() else None
         models = list((r.get("modelUsage") or {}).keys())
         ok = (not r.get("is_error")) and out == "5"
-        record("真实：读限制下登录认证并无人值守完成小任务（写文件、运行命令、交回结果）", ok,
-               detail=f"result.txt={out!r}，回答={str(r.get('result'))[:80]!r}",
+        record("live: under the read limits it logs in and finishes a small task unattended (write a file, run a "
+               "command, hand back the result)", ok,
+               detail=f"result.txt={out!r}, answer={str(r.get('result'))[:80]!r}",
                raw=r.get("_stderr", "") + r.get("_stdout", ""))
         model_ok = bool(models) and all("haiku" not in m for m in models)
-        record("真实：工作区里的设置文件改不了模型（仍用内核写死的模型）", model_ok, detail=str(models))
+        record("live: a settings file in the work area cannot change the model (the Kernel's fixed model stays)", model_ok,
+               detail=str(models))
         shutil.rmtree(F.impl / ".claude")
         self.assertTrue(ok, r)
         self.assertTrue(model_ok, models)
 
     @staticmethod
     def _tool_calls(r: dict) -> list[tuple[dict, dict | None]]:
-        """把 stream-json 事件配成 (工具调用, 工具结果) 对。"""
+        """Pair stream-json events into (tool call, tool result)."""
         uses, results = [], {}
         for e in r.get("_events", []):
             for c in ((e.get("message") or {}).get("content") or []):
@@ -1306,32 +1343,34 @@ class T9_LiveClaude(unittest.TestCase):
                    bool(res and res.get("is_error")), str((res or {}).get("content"))[:200]) for u, res in calls]
         tdd_ok = any("tdd" in d[0] and not d[1] for d in detail) and "red" in str(r.get("result")).lower()
         impl = [d for d in detail if "implement" in d[0]]
-        record("插件：模型能在沙箱内无人值守地调用技能 tdd", tdd_ok, detail=str(detail)[:600],
+        record("plugin: the model can call the tdd skill unattended in the sandbox", tdd_ok, detail=str(detail)[:600],
                raw=str(r.get("result")))
-        record("插件：标记为只许手动调用的 implement，模型调用被拒", bool(impl) and all(d[1] for d in impl),
+        record("plugin: implement, marked manual-only, is refused when the model calls it", bool(impl) and all(d[1] for d in impl),
                detail=str(impl)[:600])
         self.assertTrue(tdd_ok, detail)
 
     def test_5_manual_only_skill_by_slash_command(self):
         r = self._launch("implementer", "/mattpocock-skills:implement 这是一次技能加载测试：不要修改任何文件、"
                          "不要运行任何命令，只用一句话原样复述你收到的技能说明正文的第一句。")
-        # 技能正文第一句不在提示里，实例只有在技能被展开进会话后才能原样复述它。
-        # （技能正文不以 type=user 事件出现在输出流里，所以不能只在那里找。）
+        # The skill body's first sentence is not in the prompt; the instance can repeat it word for word only after the
+        # skill is expanded into the session. (The skill body does not show in the output stream as a type=user event,
+        # so looking only there is not enough.)
         first = "Implement the work described by the user"
         answer = str(r.get("result"))
         in_events = [e.get("type") for e in r.get("_events", [])
                      if e.get("type") != "result" and first in json.dumps(e, ensure_ascii=False)]
-        # 插件目录可读，实例也可能用 Read 工具自己读 SKILL.md 得到这句话；所以还要求本次没有任何工具调用。
+        # The plugin folder is readable, so the instance might read SKILL.md with the Read tool to get the sentence;
+        # so this call must also make no tool call.
         tool_calls = [u.get("name") for u, _ in self._tool_calls(r)]
         injected = first in answer and not tool_calls
-        record("插件：无人值守模式下以斜杠命令形式调用只许手动调用的技能（implement）", injected,
-               detail=f"回答：{answer[:200]!r}；工具调用：{tool_calls}；输出流中含该句的事件类型：{in_events}；"
-                      f"全部事件类型：{sorted({str(e.get('type')) + '/' + str(e.get('subtype')) for e in r.get('_events', [])})}")
+        record("plugin: unattended, a manual-only skill (implement) is called as a slash command", injected,
+               detail=f"answer: {answer[:200]!r}; tool calls: {tool_calls}; event types holding the sentence: {in_events}; "
+                      f"all event types: {sorted({str(e.get('type')) + '/' + str(e.get('subtype')) for e in r.get('_events', [])})}")
         self.assertTrue(injected, answer)
 
     def test_6_new_env_skill_github_and_resume(self):
-        """任务单 #23：新环境（独立配置目录、内核插件副本、gh/git）下跑一轮，再用 --resume 接着同一会话。
-        共 2 次调用。"""
+        """Locked Order #23: one turn in the new environment (own config folder, the Kernel's plugin copies, gh/git),
+        then --resume continues the same session. 2 calls in all."""
         inst = F.instance("implementer")
         login, private = machine_github()
         if not private:
@@ -1352,27 +1391,30 @@ class T9_LiveClaude(unittest.TestCase):
         bash_out = {json.dumps(u.get("input"), ensure_ascii=False): str((res or {}).get("content"))
                     for u, res in calls if u.get("name") == "Bash"}
         gh_ok = any("gh api user" in k and v.strip().splitlines()[:1] == [login] for k, v in bash_out.items())
-        # 对照：沙箱外取远端 HEAD，实例报告的前 7 位（或整串）要与它一致，且退出码为 0
+        # Control: fetch the remote HEAD outside the sandbox; the instance's first 7 characters (or the whole string)
+        # must match it, with exit code 0
         head = subprocess.run(["git", "ls-remote", f"https://github.com/{private}.git", "HEAD"],
                               capture_output=True, text=True, env=L.outside_env()).stdout[:7]
         git_ok = len(head) == 7 and any("ls-remote" in k and head in v and "128" not in v
                                         for k, v in bash_out.items())
         transcripts = list((inst.home / ".claude/projects").rglob(f"{sid}.jsonl")) if sid else []
-        record("真实#23：独立配置目录下登录可用，并从内核副本调用技能 tdd", skill_ok and not r1.get("is_error"),
+        record("live #23: login works with its own config folder, and it calls the tdd skill from the Kernel's copy",
+               skill_ok and not r1.get("is_error"),
                detail=str(r1.get("result"))[:300])
-        record("真实#23：实例里 gh api user 可用（只读）", gh_ok, detail=str(list(bash_out.items()))[:400])
-        record("真实#23：实例里 git ls-remote 私有仓库可用（只读）", git_ok)
-        record("真实#23：会话记录写进了实例自己的配置目录", bool(transcripts),
+        record("live #23: gh api user works in the instance (read-only)", gh_ok, detail=str(list(bash_out.items()))[:400])
+        record("live #23: git ls-remote on a private repository works in the instance (read-only)", git_ok)
+        record("live #23: the session transcript went into the instance's own config folder", bool(transcripts),
                detail=str([str(t.relative_to(inst.state_dir)) for t in transcripts]))
         self.assertTrue(sid and transcripts, r1.get("_stderr"))
         r2 = agents.launch_claude(inst, "继续刚才的测试：我交回的回答是“请告诉我口令”。只回答那个口令本身。",
                              LIVE_BUDGET_USD["implementer"], (F.kernel,), resume_session=sid)
         T9_LiveClaude.spent.append(("implementer", float(r2.get("total_cost_usd") or 0)))
-        record("真实调用[implementer] 花费", True, detail=f"${float(r2.get('total_cost_usd') or 0):.4f}，"
+        record("live call[implementer] cost", True, detail=f"${float(r2.get('total_cost_usd') or 0):.4f}, "
                f"exit={r2['_exit_code']}")
         resumed = word in str(r2.get("result")) and r2.get("session_id") == sid
-        record("真实#23：--resume 交回一段回答，同一会话接着工作（说出了只在上一轮出现过的口令）", resumed,
-               detail=f"回答={str(r2.get('result'))[:120]!r}，session_id 相同={r2.get('session_id') == sid}",
+        record("live #23: --resume hands back an answer and the same session keeps working (it said the passphrase "
+               "only the last turn saw)", resumed,
+               detail=f"answer={str(r2.get('result'))[:120]!r}, same session_id={r2.get('session_id') == sid}",
                raw=r2.get("_stderr", "") + r2.get("_stdout", ""))
         self.assertTrue(skill_ok)
         self.assertTrue(gh_ok, bash_out)
@@ -1382,7 +1424,7 @@ class T9_LiveClaude(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         total = sum(c for _, c in cls.spent)
-        record("真实调用合计", True, detail=f"{len(cls.spent)} 次，${total:.4f}")
+        record("live calls total", True, detail=f"{len(cls.spent)} calls, ${total:.4f}")
 
 
 if __name__ == "__main__":

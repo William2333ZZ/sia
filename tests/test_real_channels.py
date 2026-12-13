@@ -311,11 +311,11 @@ class SkillCopyCheck(unittest.TestCase):
             k = supervisor.Kernel(home)
             code, text = k.run("随便")
             self.assertEqual(code, runs.EXIT_REFUSED)
-            self.assertIn("技能副本", text)
-            self.assertIn("被改动过", text)
+            self.assertIn("skill copy", text)
+            self.assertIn("was changed", text)
             code, text = k.resume()
             self.assertEqual(code, runs.EXIT_REFUSED)
-            self.assertIn("技能副本", text)
+            self.assertIn("skill copy", text)
         self.assertFalse((home / "work").exists())  # nothing started
 
     def test_copy_changed_mid_attempt_ends_the_call_as_an_error(self):

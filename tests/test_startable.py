@@ -59,7 +59,7 @@ class EverySupplierAnswersTheSameQuestion(Case):
     def test_codex_without_its_own_login_says_how_to_log_in_and_sia_does_not_start(self):
         k = self.kernel("fake", "codex")
         unready = agents.CodexAdapter().unready(k)
-        self.assertEqual((unready.why, unready.until), ("SIA 专用的 Codex 登录还没有做", None))
+        self.assertEqual((unready.why, unready.until), ("SIA's own Codex login is not stored yet", None))
         self.assertIn(f"CODEX_HOME={k.login_dir('codex')}", unready.fix)
         with mock.patch.object(launcher, "verify_plugin_copies", lambda: None), \
                 self.assertRaises(limits.ConfigError) as refused:
@@ -73,7 +73,7 @@ class EverySupplierAnswersTheSameQuestion(Case):
             self.assertIn("Linux", adapter.unready(k).why)
         with mock.patch.object(launcher, "SYSTEM", "linux"):
             (self.d / "tools" / "bin" / "opencode").unlink()
-            self.assertIn("找不到 OpenCode 程序", adapter.unready(k).why)
+            self.assertIn("Cannot find the OpenCode program", adapter.unready(k).why)
 
 
 class BeforeEachCall(Case):
@@ -97,7 +97,7 @@ class BeforeEachCall(Case):
         p = self.pause("opencode", used=2500)
         self.assertEqual(p.status, "limit_reached")
         self.assertIn("opencode.limits.per_run", p.reason)
-        self.assertTrue(p.reason.endswith("To carry on, 先调高内核配置里的这个上限, then run `sia resume`."), p.reason)
+        self.assertTrue(p.reason.endswith("To carry on, raise this limit in the Kernel config first, then run `sia resume`."), p.reason)
 
     def test_a_daily_cap_waits_until_midnight(self):
         p = self.pause("opencode", used=3500)

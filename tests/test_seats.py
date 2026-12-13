@@ -197,7 +197,7 @@ class BadConfig(Case):
         self.home.setup({}, parallel=2)
         for slots, parallel, said in (([FAKE, FRONT], 3, "must match exactly"), ([FRONT], 1, "must match exactly"),
                                       ([FRONT, FRONT], 2, "Leave at least one for SIA"),
-                                      ([FAKE, {**FAKE, "agency": 3}], 2, "一串工位")):
+                                      ([FAKE, {**FAKE, "agency": 3}], 2, "a list of slots")):
             self.seats(*slots, parallel_attempts=parallel)
             r = self.home.sia("serve", "--until-idle")
             self.assertNotEqual(r.returncode, 0, slots)

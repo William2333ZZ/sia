@@ -118,8 +118,8 @@ class FailureStreak(Case):
         self.serve()
         self.assertEqual(len(self.home.attempts()), 2)
         status = self.home.sia("status").stdout
-        self.assertIn("SIA paused new work for 假 Claude", status)
-        self.assertIn(f"the last 1 Runs with 假 Claude (Runs {by_item[one]['number']}) all failed", status)
+        self.assertIn("SIA paused new work for fake Claude", status)
+        self.assertIn(f"the last 1 Runs with fake Claude (Runs {by_item[one]['number']}) all failed", status)
         self.assertIn("sia unpause", status)
         # The decision maker reopens: counting starts over now, and dispatch goes on.
         r = self.home.sia("unpause")
