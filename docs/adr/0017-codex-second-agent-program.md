@@ -228,8 +228,14 @@ and the Kernel only runs it.
   an instance: a name not in the tables, or a file or kept session file that is not a plain path under the home, is
   refused when the Launch is built; a variable not in `launcher.LAUNCH_ENV` for the program's family (compared exactly;
   today only Codex's `CODEX_HOME`), a secret of another family (`Secret.family`: `claude-token` is Claude Code's,
-  `codex-login` is Codex's), a file over one the Kernel wrote, or a kept session file that is a link on the way to one
-  the Kernel writes is refused when the instance is prepared or run.
+  `codex-login` is Codex's), or a file over one already there is refused when the instance is prepared or run. `.` and
+  an empty path name the whole home and are refused in both.
+- **Every write into an instance's state follows no link.** A resumed session keeps files an instance wrote, so
+  `prepare_state` clears and writes the state directory through one pair of helpers (`launcher._at`, `launcher._put`):
+  directories are opened one at a time from the run's directory without following a link, and a link where a
+  directory is expected is refused; each file or link the Kernel writes there (`settings.json`, `.gitconfig`, the
+  keychain link, a launch's files, the login links, the Python links) is made under a temporary name in its
+  already-open directory and renamed over its name, so a link left at that name is replaced, never written through.
 - **The Kernel keeps custody and the rest.** The base sandbox, the grant and secret tables and profile building, the
   token pipe (`launcher.handed_over`), the login directory (`Kernel.login_dir(program)`, `codex-login/` as before),
   saving back a refreshed login (`launcher.adopt_login`), the model gateway and its caps, stop, time limit, timeout and

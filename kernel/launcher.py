@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -413,8 +414,8 @@ class Launch:
         unknown = [g for g in self.grants if g not in GRANTS] + [s for s in (self.secret,) if s and s not in SECRETS]
         if unknown:
             raise ValueError(f"not in launcher.GRANTS or launcher.SECRETS: {unknown}")
-        for rel in (*(rel for rel, _ in self.files), *self.keep):
-            if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+        for rel in (*(rel for rel, _ in self.files), *self.keep):  # "" and "." have no parts: the whole home
+            if not Path(rel).parts or Path(rel).is_absolute() or ".." in Path(rel).parts:
                 raise ValueError(f"files and kept files are paths under the instance's home: {rel!r}")
 
 
@@ -718,17 +719,88 @@ def build_env(inst: Instance, launch: Launch = PLAIN) -> dict[str, str]:
     }, inst, launch)
 
 
-def _remove_all_but(root: Path, keep: list[Path]) -> None:
-    """删掉 root 下除 keep 里各项（及通往它们的各级目录）以外的一切。符号链接只删链接本身。"""
-    for child in list(root.iterdir()):
-        if child in keep:
-            continue
-        if any(child in k.parents for k in keep) and child.is_dir() and not child.is_symlink():
-            _remove_all_but(child, keep)
-        elif child.is_dir() and not child.is_symlink():
-            shutil.rmtree(child)
+# ---------------------------------------------------------------- writing into an instance's state, following no link
+# The Kernel prepares an instance's state outside the sandbox, in a directory an earlier round of the instance may have
+# written (a resumed session keeps some of it). So every write there goes through _at and _put: directories are opened
+# one at a time relative to the one before and never through a link, and a file or link is made under a temporary name
+# in its already-open directory and renamed over its name, so whatever an instance left there is replaced, never
+# written through.
+
+
+def _at(dir_fd: int, parts: tuple[str, ...], make: bool = True) -> int:
+    """The directory dir_fd/parts..., opened one part at a time without following a link, made when missing (make):
+    its descriptor. Raises ValueError when a part is a link or not a directory."""
+    fd = os.dup(dir_fd)
+    try:
+        for part in parts:
+            try:
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                if not make:
+                    raise
+                os.mkdir(part, dir_fd=fd)
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError as e:
+                raise ValueError(f"{'/'.join(parts)}: {part} is a link or not a directory; the Kernel does not write "
+                                 "through it") from e
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _put(root: int, rel: str, text: str | None = None, link: Path | None = None, new: bool = False) -> None:
+    """Make rel (under the directory root) a file holding text, or a link to `link`, through _at: written under a
+    temporary name in its directory and renamed over rel, so a link already at rel is replaced, not followed.
+    new: refuse when something is already at rel."""
+    *dirs, name = Path(rel).parts
+    d = _at(root, tuple(dirs))
+    tmp = f".sia-{os.getpid()}-{secrets.token_hex(4)}.tmp"
+    try:
+        if new:
+            try:
+                os.stat(name, dir_fd=d, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise ValueError(f"a launch only adds files to the fresh home; {rel} is already there")
+        if link is not None:
+            os.symlink(link, tmp, dir_fd=d)
         else:
-            child.unlink()
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=d), "w",
+                      encoding="utf-8") as f:
+                f.write(text)
+        os.rename(tmp, name, src_dir_fd=d, dst_dir_fd=d)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=d)
+        except OSError:
+            pass
+        raise
+    finally:
+        os.close(d)
+
+
+def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = ()) -> None:
+    """Remove everything in the directory d except the kept paths (parts under the state directory) and the
+    directories on the way to them. A link is removed itself; a directory is entered only through _at."""
+    for name in os.listdir(d):
+        here = (*at, name)
+        if here in keep:
+            continue
+        is_dir = stat.S_ISDIR(os.stat(name, dir_fd=d, follow_symlinks=False).st_mode)
+        if is_dir and any(k[:len(here)] == here for k in keep):
+            sub = _at(d, (name,), make=False)
+            try:
+                _clear(sub, keep, here)
+            finally:
+                os.close(sub)
+        elif is_dir:
+            shutil.rmtree(name, dir_fd=d)
+        else:
+            os.unlink(name, dir_fd=d)
 
 
 def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> None:
@@ -736,47 +808,49 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
 
     恢复会话时 launch.keep 是那个会话的记录（适配按程序挑出来的，例如 .claude/projects/<工作目录>/<编号>.jsonl
     及同名目录），只保留它们，其余照样清掉重建；所以实例上一轮改过的设置、记忆文件、shell 与 git 配置、
-    其他会话都带不进下一轮。然后写 launch.files，链接 launch 要的登录文件。
+    其他会话都带不进下一轮。然后写 launch.files，链接 launch 要的登录文件。每一处写入都经 _at、_put，
+    不跟着链接走（续会话留下的目录里可能有实例放的链接）。
 
     先检查布局再删除：state_dir 传错（例如指向主目录或内核位置）时，在删除之前就拒绝。"""
     _check_layout(inst, protected, launch)
-    keep = [inst.home / rel for rel in launch.keep]
-    if keep:
-        _remove_all_but(inst.state_dir, keep)
-    elif inst.state_dir.exists():
-        shutil.rmtree(inst.state_dir)
     login = _login(launch)
-    writes = [inst.home / rel for rel in (".claude/settings.json", ".gitconfig", "Library/Keychains",
-                                          *(rel for rel, _ in launch.files),
-                                          *((f"{login.at}/{n}" for n in (login.login, *login.locks)) if login else ()))]
-    through = [p for p in keep if p.is_symlink() and any(p == w or p in w.parents for w in writes)]
-    if through:  # a kept link the Kernel would write through, outside the sandbox
-        raise ValueError(f"a kept session file is a link on the way to a file the Kernel writes: {through}")
-    inst.tmp.mkdir(parents=True, exist_ok=True)
-    inst.bin.mkdir(exist_ok=True)
-    for name in PYTHON_NAMES:
-        (inst.bin / name).symlink_to(os.path.realpath(PYTHON) if SYSTEM == "linux" else PYTHON)
-    (inst.home / "Library").mkdir(parents=True)
-    # 钥匙串的查找路径取自 HOME，所以把真实钥匙串目录接进假主目录（只读放行见清单）。
-    if inst.keychain:
-        (inst.home / "Library/Keychains").symlink_to(HOME / "Library/Keychains")
-    (inst.home / ".claude").mkdir(exist_ok=True)
-    (inst.home / ".claude/settings.json").write_text("{}\n")
-    (inst.home / ".gitconfig").write_text("" if SYSTEM == "linux" else GITCONFIG)
-    for rel, text in launch.files:  # beside the Kernel's own files and a kept session's, never over them
-        f = inst.home / rel
-        if f.exists() or f.is_symlink():
-            raise ValueError(f"a launch only adds files to the fresh home; {rel} is already there")
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(text)
-    if login:  # links to the program's own login: the instance reaches only these files of its login directory
-        (inst.home / login.at).mkdir(parents=True, exist_ok=True)
-        inst.login_dir.mkdir(parents=True, exist_ok=True)
-        for name in (login.login, *login.locks):
-            link = inst.home / login.at / name
-            if link.exists() or link.is_symlink():
-                link.unlink()
-            link.symlink_to(inst.login_dir / name)
+    inst.state_dir.parent.mkdir(parents=True, exist_ok=True)
+    parent = os.open(inst.state_dir.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        keep = {(inst.home.name, *Path(rel).parts) for rel in launch.keep}
+        if keep:
+            state = _at(parent, (inst.state_dir.name,))
+            try:
+                _clear(state, keep)
+            finally:
+                os.close(state)
+        else:
+            try:
+                shutil.rmtree(inst.state_dir.name, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+        root = _at(parent, (inst.state_dir.name,))
+    finally:
+        os.close(parent)
+    home = inst.home.name
+    try:
+        for made in ((inst.tmp.name,), (inst.bin.name,), (home, "Library"), (home, ".claude")):
+            os.close(_at(root, made))
+        for name in PYTHON_NAMES:
+            _put(root, f"{inst.bin.name}/{name}", link=Path(os.path.realpath(PYTHON) if SYSTEM == "linux" else PYTHON))
+        # 钥匙串的查找路径取自 HOME，所以把真实钥匙串目录接进假主目录（只读放行见清单）。
+        if inst.keychain:
+            _put(root, f"{home}/Library/Keychains", link=HOME / "Library/Keychains")
+        _put(root, f"{home}/.claude/settings.json", "{}\n")
+        _put(root, f"{home}/.gitconfig", "" if SYSTEM == "linux" else GITCONFIG)
+        for rel, text in launch.files:  # beside the Kernel's own files and a kept session's, never over them
+            _put(root, f"{home}/{rel}", text, new=True)
+        if login:  # links to the program's own login: the instance reaches only these files of its login directory
+            inst.login_dir.mkdir(parents=True, exist_ok=True)
+            for name in (login.login, *login.locks):
+                _put(root, f"{home}/{login.at}/{name}", link=inst.login_dir / name)
+    finally:
+        os.close(root)
 
 
 ADOPTED = "adopted"

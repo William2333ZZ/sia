@@ -299,7 +299,7 @@ class T14_LaunchNamesOnly(unittest.TestCase):
     def test_names_outside_the_tables_and_files_outside_the_home_are_refused(self):
         for bad in ({"grants": ("anything",)}, {"secret": "the-owners-ssh-key"}, {"files": (("../../x", ""),)},
                     {"files": (("/etc/x", ""),)}, {"keep": ("/etc/hosts",)}, {"keep": (".claude/../../../x",)},
-                    {"keep": ("",)}):
+                    {"keep": ("",)}, {"keep": (".",)}, {"keep": ("./",)}, {"files": ((".", ""),)}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 L.Launch(("true",), **bad)
         for rel in (".gitconfig", ".claude/settings.json"):  # nor the files the Kernel writes into the home
@@ -341,6 +341,31 @@ class T14_LaunchNamesOnly(unittest.TestCase):
             L.prepare_state(inst, (F.kernel,), L.Launch(("true",), keep=(".claude",)))
         ok = list(outside.iterdir()) == []
         record("启动：续会话留下的链接，内核不会经它往外写", ok)
+        self.assertTrue(ok)
+        shutil.rmtree(inst.state_dir)
+
+    def test_a_link_inside_a_kept_directory_is_replaced_not_written_through(self):
+        outside = F.root / "kept-inner-outside"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, True)
+        for name in ("settings.json", "auth.json"):
+            (outside / name).write_text("the owner's\n")
+        inst = L.Instance("implementer", F.attempt, F.root / "state-kept-inner", "codex", F.root / "codex-login")
+        launch = dataclasses.replace(agents.CodexAdapter().launch(inst, "x", 1), keep=(".claude", ".codex/auth.json"))
+        L.prepare_state(inst, (F.kernel,), launch)
+        for rel, name in ((".claude/settings.json", "settings.json"), (".codex/auth.json", "auth.json")):
+            (inst.home / rel).unlink()
+            (inst.home / rel).symlink_to(outside / name)  # left by the instance inside a directory a resume keeps
+        (inst.home / ".claude/sub").symlink_to(outside, target_is_directory=True)
+        L.prepare_state(inst, (F.kernel,), launch)
+        settings = inst.home / ".claude/settings.json"
+        replaced = not settings.is_symlink() and settings.read_text() == "{}\n" \
+            and os.readlink(inst.home / ".codex/auth.json") == str(F.root / "codex-login/auth.json")
+        with self.assertRaises(ValueError):  # a launch's own file on the way through a kept link
+            L.prepare_state(inst, (F.kernel,), dataclasses.replace(launch, files=((".claude/sub/x", "t"),)))
+        ok = replaced and sorted(p.name for p in outside.iterdir()) == ["auth.json", "settings.json"] \
+            and all((outside / n).read_text() == "the owner's\n" for n in ("auth.json", "settings.json"))
+        record("启动：续会话保留的目录里有链接，内核替换链接本身，不经它往外写", ok)
         self.assertTrue(ok)
         shutil.rmtree(inst.state_dir)
 
