@@ -81,7 +81,7 @@ class GateWithScopeAll(Real):
         (cand / HOST).write_text(EDITED, encoding="utf-8")
         (cand / OLD_TEST).unlink()
         text = kernel_summary.write(self.base, cand, run="a-0001", evidence={"gate": True, "guard": True}, scope_all=True)
-        self.assertIn("# Scope all: gate, existing tests", text)
+        self.assertIn("# Scope all: existing tests, gate", text)
         self.assertIn(f"`{HOST}` (gate)", text)
         self.assertIn("**Existing tests changed**", text)
         self.assertIn(f"deleted `{OLD_TEST}`", text)
