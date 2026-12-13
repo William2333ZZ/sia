@@ -27,7 +27,9 @@ def spend(a: dict, cost: Decimal, call: dict) -> None:
     a["calls"].append(call)
 
 
-ANSWER_PREFIX = "决定方的回答："  # how the prompt that hands an answer back starts (kernel/workflow_host.py)
+ANSWER_PREFIX = "Decision-maker's answer: "  # how the prompt that hands an answer back starts (kernel/workflow_host.py)
+# Both forms are read: a Run in flight across a Kernel switch may hold a step written with the Chinese one (ADR-0038).
+ANSWER_PREFIXES = (ANSWER_PREFIX, "决定方的回答：")
 
 
 def _with_answers(a: dict, prompt: str) -> str:
@@ -35,13 +37,14 @@ def _with_answers(a: dict, prompt: str) -> str:
     the reviewer; both see the same copy. Not appended while the self-change check works its task (another task).
     The call that hands an answer back to the side that asked is itself the answer: not appended again."""
     answers = a.get("answers") or []
-    if not answers or a.get("phase", "work") != "work" or prompt.startswith(ANSWER_PREFIX):
+    if not answers or a.get("phase", "work") != "work" or prompt.startswith(ANSWER_PREFIXES):
         return prompt
-    lines = ["", "", "【内核附上：决定方在这次 Run 里的答复（原文，动手方和把关方看到的是同一份；以此为准）】"]
+    lines = ["", "", "[Kernel: the decision-maker's answers in this Run, as written; the builder and the reviewer see the "
+             "same copy, and they stand]"]
     for i, x in enumerate(answers, 1):
-        who = "动手方" if x.get("role") == "implementer" else "把关方"
-        lines.append(f"{i}. {who}问：{x['question']}")
-        lines.append(f"   决定方答：{x['answer']}")
+        who = "The builder" if x.get("role") == "implementer" else "The reviewer"
+        lines.append(f"{i}. {who} asked: {x['question']}")
+        lines.append(f"   The decision-maker answered: {x['answer']}")
     return prompt + "\n".join(lines)
 
 
@@ -112,6 +115,7 @@ class NotStarted(limits.ConfigError):
 # sandbox reads. Agents never worked the path out for themselves (no pstack file read in a-0500..a-0551), so the
 # Kernel states it: a prompt says "Read {pstack}/skills/poteto-mode/worker.md" and the agent gets a path it can open.
 PSTACK = "{pstack}"
+WORKER = f"Read {PSTACK}/skills/poteto-mode/worker.md before anything else."  # the first line of every kickoff (worker.md)
 
 
 def with_paths(prompt: str) -> str:
@@ -182,8 +186,8 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     if role is None or policy is None:
         return None, "", "The current version has no role doc or decision rules for the triage agent. The Kernel did not call it"
     project = (a.get("order") or {}).get("desk", "")
-    goal = (projects.goal_of(k, project) or f"（项目 {project} 还没有写目标）") if project else \
-        doc("goal", triage.GOAL_DOC) or "（没有目标文档）"
+    goal = (projects.goal_of(k, project) or f"(The project {project} has no goal written yet.)") if project else \
+        doc("goal", triage.GOAL_DOC) or "(There is no goal document.)"
     ws = Path(a["workspace"]).parent / f"{a['id']}-triage"
     shutil.rmtree(ws, ignore_errors=True)
     (ws / "review").mkdir(parents=True)

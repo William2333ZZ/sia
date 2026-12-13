@@ -34,7 +34,7 @@ from kernel import filelock
 from kernel.limits import ConfigError
 from kernel.records import brief, now
 
-DEFAULT_ANSWER = "按你的判断，选最简单、最容易退回的做法。"  # handed to the agent as the answer: left to the prompt cut
+DEFAULT_ANSWER = "Use your judgement: take the simplest option, the easiest to undo."  # handed to the agent as the answer
 REPLY_KINDS = {"answer": "question", "accept": "approval", "reject": "approval"}
 
 
