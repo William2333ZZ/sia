@@ -53,6 +53,12 @@ def _family(call: dict) -> str:
     return supply.program(call["program"]).family if call.get("program") else ""
 
 
+def call_program(call: dict) -> str:
+    """The program a recorded call ran, as the reports count it: calls recorded before #95 name none and were Claude
+    Code's. (The per-attempt cap counts only calls that name their program: _family.)"""
+    return call.get("program") or "claude-code"
+
+
 # ====================================================================== 读数
 
 
@@ -163,6 +169,14 @@ def codex_tokens(usage: dict | None) -> dict | None:
             "cache_write": int(usage.get("cache_write_input_tokens") or 0),
             "output": int(usage.get("output_tokens") or 0),
             "reasoning": int(usage.get("reasoning_output_tokens") or 0)}
+
+
+def call_tokens(call: dict) -> dict | None:
+    """A recorded call's tokens (#38: input / cache read / cache write / output, and reasoning); an older Codex call
+    recorded only its own usage."""
+    if call.get("tokens"):
+        return call["tokens"]
+    return codex_tokens(call.get("usage")) if call.get("usage") else None
 
 
 def bounded(reading: dict | None, now: float | None = None) -> dict | None:

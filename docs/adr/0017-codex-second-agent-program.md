@@ -258,3 +258,50 @@ and the Kernel only runs it.
 - **Still in the base for every instance** (moving them would change what non-Claude instances see): read access to
   the Claude Code binary, `CLAUDE_CODE_TMPDIR` and two other Claude Code variables in the macOS environment, and an
   empty `.claude/settings.json` in every fake home.
+
+## Addendum (2026-12-13): one answer to whether a program can start
+
+The last part of the owner's decision above: where the Kernel named a supplier to decide whether work can start, or
+what a seat needs, it now asks the supply interface.
+
+- **Facts on the Program entry** (`kernel/supply.py`): `linux`, it runs on Linux today (`launcher.LINUX_PROGRAMS` is
+  gone); `fake`, a test program that holds no login and loads no plugin copy (`project_flow.FAKE_PROGRAMS` is gone);
+  `limits_tools`, its command line limits an instance to a list of tools, which the keeper needs (was "the Claude
+  family"); `settings`, the top-level section of the Kernel config its adapter reads (OpenCode's `opencode`, which
+  `limits.agent_of` bundles into the agent settings through `supply.SETTINGS`).
+- **One answer from every adapter.** `agents.Unready(why, fix, until)`: what stops the program, what a person does
+  about it, and until when it lasts when it ends by itself. `Adapter.unready(k)`: can it start on this machine now,
+  read without starting it (Codex: SIA's own login is stored, else the command to log in; OpenCode: its program is
+  there and the sandbox sees it, its key is where the sandbox does not read; Claude Code and the fakes: nothing to
+  read). `Adapter.capped(k, run)`: may this Run start one more call of it (OpenCode: the gateway's daily cap, until the
+  next midnight, or the Run's, until a person raises it; the others: none).
+- **The Kernel asks and words what it does from the answer.** `config.startable` verifies the plugin copies when any
+  program is not a fake, then asks each program in name order and refuses with "SIA 没有启动：why。fix". The core review
+  asks the other family the same question before it starts (was: Codex's stored login only). `gates.plan_gate` returns
+  the answer with the program's family; `step` waits for `until`, or pauses at a limit with `fix` naming the cap to
+  raise (it no longer looks for "opencode.limits" in the text). The Kernel's own holds (a used-up quota, a failure
+  streak, a broken login) stay in `gates` and `login_check`.
+- **What stays in `login_check`** (a supplier module, in WAY_BACK and the credentials class, so a Run cannot change
+  it): the live check of each program's login (a small Claude Code call in the sandbox, `codex login status` outside
+  it, the fakes' simulated failure) and the remedy for each family. Its Claude Code call now takes Claude Code's launch
+  (`agents.claude_launch`) and gets the stored token from `launcher.handed_over`, like every other start; its own copy
+  of the token pipe is gone. Whether instances read the keychain is one rule, `launcher.reads_keychain(kernel_dir)`,
+  for the Kernel handle and own commands alike, with what a person does about it next to it (`launcher.KEYCHAIN_OFF`,
+  which a project's work quotes when it refuses to run on the keychain).
+- **Old call records** (`records`, `query`): a call recorded without its program counts as Claude Code's, and an older
+  Codex call carries only its usage; both are read through `plan_usage.call_program` and `plan_usage.call_tokens`.
+- **What still names a supplier outside the supplier modules** is listed in `tests/test_boundaries.py`
+  (`SUPPLIER_LEAKS`, 40 lines before this addendum, 15 after), each file with why it stays: the `sia claude-login`
+  command, file and test names, and one example in a sentence a person reads.
+- **Checked with a dump** of every answer, before and after (3263 combinations: `config.startable` over platform,
+  team, Codex login, plugin copies, OpenCode set-up and GitHub; the login check with the sandbox profile, environment
+  and handed-over token it starts with; the gate before each call through `step`; the core review's check; the keeper;
+  the keychain rule; old call records; `agent_of`). Everything is byte-equal except:
+  - the Codex refusal reads "SIA 没有启动：SIA 专用的 Codex 登录还没有做。…" (was "SIA 没有开始：内核配置里用到了 Codex，
+    但 …"), and the core review says "但它现在起不来：SIA 专用的 Codex 登录还没有做" (was "但它没有登录");
+  - when two start checks fail at once, the plugin copies are reported before a program's own set-up, and Codex before
+    OpenCode (was: OpenCode, plugin copies, Codex);
+  - the core review also parks on an OpenCode whose set-up is wrong (in the dump only on macOS, a team
+    `config.startable` refuses first);
+  - the login check of Claude Code on Linux without a stored login no longer raises for want of the token (Claude Code
+    on Linux is refused by `config.startable` before any login check).

@@ -200,10 +200,9 @@ def progress(home) -> Progress:
     totals: dict = {}
     for a in attempts:
         for c in a.get("calls", []):
-            fam = _supply.program(c.get("program") or "claude-code").family
+            fam = _supply.program(_plan.call_program(c)).family
             n, secs, tok = totals.get(fam, (0, 0.0, {}))
-            t = c.get("tokens") or (_plan.codex_tokens(c.get("usage")) if c.get("usage") else None)
-            totals[fam] = (n + 1, secs + float(c.get("seconds") or 0), _plan.add_tokens(tok, t))
+            totals[fam] = (n + 1, secs + float(c.get("seconds") or 0), _plan.add_tokens(tok, _plan.call_tokens(c)))
     quota = []
     for fam in sorted(set(readings) | set(totals)):
         r = readings.get(fam)

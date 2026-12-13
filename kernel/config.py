@@ -107,20 +107,15 @@ class Config:
         if launcher.SYSTEM == "linux":
             launcher.require_bwrap()
             k.sandbox_read  # 写得不对在开工前就说
-            other = sorted(p for p in team.programs if p not in launcher.LINUX_PROGRAMS)
+            other = sorted(p for p in team.programs if not supply.program(p).linux)
             if other:
                 raise limits.ConfigError("SIA 没有启动：在 Linux 上还不能用 "
                                          + "、".join(supply.program(p).plain for p in other) + " 这样的程序。")
-        if "opencode" in team.programs:
-            if why := agents.opencode_problem(team.adapters["opencode"].settings, k.sandbox_read, k.home):
-                raise limits.ConfigError(f"SIA 没有启动：{why}。")
-        if team.programs & {"claude-code", "codex", "opencode"}:
+        if any(not supply.program(p).fake for p in team.programs):
             launcher.verify_plugin_copies()  # 技能副本被改过就在开始前用大白话拒绝（PluginCopyChanged 是 ConfigError）
-        if "codex" in team.programs and not agents.codex_logged_in(k.codex_login_dir):
-            raise limits.ConfigError(
-                "SIA 没有开始：内核配置里用到了 Codex，但 SIA 专用的 Codex 登录还没有做。请在终端运行一次：\n"
-                f"  {agents.codex_login_command(k.codex_login_dir)}\n"
-                "它会打开浏览器，用 ChatGPT 账号登录；登录完再运行 SIA。")
+        for p in sorted(team.programs):  # each program's own set-up and stored login, as its adapter reads them
+            if unready := team.adapters[p].unready(k):
+                raise limits.ConfigError(f"SIA 没有启动：{unready.why}。{unready.fix}")
         return cfg, team
 
     def keep_last_good(self, text: str) -> None:

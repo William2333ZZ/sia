@@ -55,9 +55,6 @@ TRIAGE = "triage"
 # 只放材料的目录（materials/ 只读），只能写其中的 review/。它只提议，动作由内核核对后执行（kernel/keeper.py）。
 KEEPER = "keeper"
 
-# Linux 上现在能跑的程序（agents 的名字）：真的 Claude Code、Codex 在 Linux 上还没接。
-LINUX_PROGRAMS = ("fake", "fake-codex", "fake-opencode", "opencode")
-
 # 实例只能用这些内置工具；不加载任何 MCP 服务器；只读"user"层设置（即每次新建的
 # 假主目录里的设置，内容由内核写），忽略工作目录里的 project/local 设置，
 # 所以实例在自己的区域里放设置文件改不了下次启动的参数。
@@ -979,6 +976,16 @@ def adopt_login(inst: Instance, launch: Launch) -> str:
         return ADOPTED
     finally:
         os.close(home)
+
+
+def reads_keychain(kernel_dir: Path) -> bool:
+    """Whether instances read the keychain (#22): on macOS, unless the Kernel holds Claude Code's own long-lived login
+    (kernel/claude_login.py), which a launch naming the claude-token secret gets in a pipe instead. Linux has none."""
+    return SYSTEM != "linux" and not claude_login.has_token(kernel_dir)
+
+
+# What a person does so instances stop reading the keychain (reads_keychain), in the words the Kernel says it.
+KEYCHAIN_OFF = "给 SIA 存 Claude Code 的专用登录（#22）"
 
 
 def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[str, str], tuple[int, ...]]:

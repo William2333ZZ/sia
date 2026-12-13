@@ -59,7 +59,7 @@ def mark_broken(k, program: str, a: dict, output: str) -> None:
 def what_to_do(k, program: str) -> str:
     if program in ("codex", "fake-codex"):
         return ("请在终端运行一次下面这条命令重新登录 SIA 专用的 Codex：\n"
-                f"  {agents.codex_login_command(k.codex_login_dir)}\n")
+                f"  {agents.codex_login_command(k.login_dir('codex'))}\n")
     if program in ("opencode", "fake-opencode"):
         return "请核对内核配置 opencode 里的网关和密钥文件（SIA 不碰密钥的内容）。\n"
     if not claude_login.has_token(k.kernel_dir):
@@ -87,19 +87,15 @@ def _check_claude(k) -> str:
     (root / "ws" / "review").mkdir()
     inst = launcher.Instance("implementer", Path(os.path.realpath(root / "ws")),
                              Path(os.path.realpath(root / "state")), keychain=k.keychain)
-    launcher.prepare_state(inst, (k.kernel_dir,))
     argv = [str(launcher.claude_binary()), "-p", "只回答一个字：好", "--output-format", "json",
             "--model", "haiku", "--max-budget-usd", "0.05", "--tools", ""]
-    env, fds = launcher.build_env(inst), ()
-    if not inst.keychain:
-        r, w = os.pipe()
-        try:
-            os.write(w, claude_login.read_token(k.kernel_dir))
-        finally:
-            os.close(w)
-        env["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"], fds = str(r), (r,)
+    launch = agents.claude_launch(inst, argv, None)  # its stored login handed over as for every Claude Code start
+    launcher.prepare_state(inst, (k.kernel_dir,), launch)
+    env = launcher.build_env(inst, launch)
+    handed, fds = launcher.handed_over(inst, launch, k.kernel_dir)
+    env.update(handed)
     try:
-        p = subprocess.run(launcher.sandboxed_argv(inst, argv, (k.kernel_dir,)), env=env, pass_fds=fds,
+        p = subprocess.run(launcher.sandboxed_argv(inst, argv, (k.kernel_dir,), launch=launch), env=env, pass_fds=fds,
                            cwd=str(inst.write_zone), capture_output=True, text=True,
                            timeout=CHECK_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
@@ -115,7 +111,7 @@ def _check_claude(k) -> str:
 
 
 def _check_codex(k) -> str:
-    login = k.codex_login_dir
+    login = k.login_dir("codex")
     if not agents.codex_logged_in(login):
         return "SIA 专用的 Codex 登录还没有做。"
     env = {"PATH": "/usr/bin:/bin", "HOME": str(login), "CODEX_HOME": str(login)}
