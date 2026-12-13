@@ -98,15 +98,18 @@ def _check_claude(k, root: Path | None = None) -> str:
                              Path(os.path.realpath(root / "state")), keychain=k.keychain)
     argv = [str(launcher.claude_binary()), "-p", "只回答一个字：好", "--output-format", "json",
             "--model", "haiku", "--max-budget-usd", "0.05", "--tools", ""]
-    launch = agents.claude_launch(inst, argv, None)  # its stored login handed over as for every Claude Code start
+    # its stored login handed over as for every Claude Code start; on Linux its way out of the sandbox too (ADR-0039)
+    launch = agents.through_egress(inst, agents.claude_launch(inst, argv, None))
     launcher.prepare_state(inst, (k.kernel_dir,), launch)
     env = launcher.build_env(inst, launch)
-    handed, fds = launcher.handed_over(inst, launch, k.kernel_dir)
-    env.update(handed)
+    fds = ()
     try:
-        p = subprocess.run(launcher.sandboxed_argv(inst, argv, (k.kernel_dir,), launch=launch), env=env, pass_fds=fds,
-                           cwd=str(inst.write_zone), capture_output=True, text=True,
-                           timeout=CHECK_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
+        with launcher.serving_egress(inst, launch):
+            handed, fds = launcher.handed_over(inst, launch, k.kernel_dir)
+            env.update(handed)
+            p = subprocess.run(launcher.sandboxed_argv(inst, list(launch.argv), (k.kernel_dir,), launch=launch),
+                               env=env, pass_fds=fds, cwd=str(inst.write_zone), capture_output=True, text=True,
+                               timeout=CHECK_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return f"Claude Code 的登录自检 {CHECK_TIMEOUT_SECONDS} 秒没有结果（网络或代理可能不通）。"
     finally:

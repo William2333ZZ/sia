@@ -4,7 +4,8 @@
 process) through launcher's sandbox arguments, with the secret it names handed over, copies its output into the
 Run's process record as it comes, ends its whole process group when it is stopped, out of time or past its timeout,
 clears what the instance left behind (k.clear) and returns (ending, stdout, exit code). An agent call that goes
-through the Kernel's model gateway (calls.call hands it in as relay) has it served here for the length of the call.
+through the Kernel's model gateway (calls.call hands it in as relay) has it served here for the length of the call,
+and so has a launch with a way out of the Linux sandbox its egress relay (launcher.serving_egress, ADR-0039).
 """
 
 from __future__ import annotations
@@ -43,6 +44,33 @@ def _pump(src, dst, quit: threading.Event) -> None:
             dst.flush()
     except (OSError, ValueError):  # 记录文件已关、或管道已关：不影响这次运行的结局
         pass
+
+
+def _feed(dst, data: bytes, quit: threading.Event) -> None:
+    """Write data to the program's standard input as it reads, then close it. Linux puts a prompt there (ADR-0039),
+    which can be larger than a pipe holds: a program that never reads must not hold the Kernel past the stop switch
+    or the timeout, so the writes never block, and once quit is set nothing more is waited for."""
+    fd = dst.fileno()
+    view = memoryview(data)
+    try:
+        os.set_blocking(fd, False)
+        while view:
+            _, ready, _ = select.select([], [fd], [], PUMP_POLL_SECONDS)
+            if not ready:
+                if quit.is_set():
+                    return
+                continue
+            try:
+                view = view[os.write(fd, view[:65536]):]
+            except BlockingIOError:
+                continue
+    except OSError:  # it ended, or closed its input, before reading all of it
+        pass
+    finally:
+        try:
+            dst.close()
+        except OSError:
+            pass
 
 
 def kill_group(pgid: int | None, sig: int) -> None:
@@ -92,8 +120,19 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, std
     seq = len(list(log_dir.glob("*.out"))) + 1
     out_file = log_dir / f"{seq:03d}-{label or inst.role}.out"
     env = launcher.build_env(inst, launch)
-    handed, fds = launcher.handed_over(inst, launch, k.kernel_dir)  # a token goes in a pipe, never in the environment
-    env.update(handed)
+    with launcher.serving_egress(inst, launch) as relay:  # before the token's pipe: a relay that fails leaves none open
+        handed, fds = launcher.handed_over(inst, launch, k.kernel_dir)  # a token goes in a pipe, never in the env
+        env.update(handed)
+        kind, code = _watched(k, a, inst, launch, stdin, timeout, time_left, env, fds, out_file)
+    if relay is not None and relay.refused:  # how many connections it refused; nothing they asked for or said
+        k.record.event("egress_refused", a["id"], count=relay.refused)
+    return kind, out_file.read_text(), code
+
+
+def _watched(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str | None, timeout: float,
+             time_left, env: dict, fds: tuple[int, ...], out_file: Path) -> tuple[str, int]:
+    """Start the process, copy its output into the record as it comes, and end it at the stop switch, the time limit
+    or the timeout: (its ending, its exit code)."""
     with open(out_file, "wb") as out, open(out_file.with_suffix(".err"), "wb") as err:
         try:
             proc = subprocess.Popen(
@@ -113,7 +152,10 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, std
             t.start()
         a["agent_pgid"] = proc.pid
         k.runs.save(a)
-        if stdin is not None:
+        if stdin is not None and launcher.SYSTEM == "linux":
+            pumps.append(threading.Thread(target=_feed, args=(proc.stdin, stdin.encode(), quit), daemon=True))
+            pumps[-1].start()
+        elif stdin is not None:
             try:
                 proc.stdin.write(stdin.encode())
                 proc.stdin.close()
@@ -148,7 +190,7 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, std
             pipe.close()
     a["agent_pgid"] = None
     k.runs.save(a)
-    return kind, out_file.read_text(), proc.returncode
+    return kind, proc.returncode
 
 
 def _end(proc: subprocess.Popen) -> None:

@@ -14,8 +14,12 @@ from tests.test_kernel_skeleton import REPO
 
 FAKE_BWRAP = """#!{python} -I
 import os, sys
+if sys.argv[1:] == ["--version"]:
+    print("bubblewrap 0.9.0")
+    sys.exit(0)
 TAKES = {{"--ro-bind": 2, "--bind": 2, "--symlink": 2, "--proc": 1, "--dev": 1, "--tmpfs": 1, "--chdir": 1,
-         "--cap-drop": 1, "--unshare-all": 0, "--die-with-parent": 0, "--new-session": 0}}
+         "--cap-drop": 1, "--unshare-all": 0, "--unshare-user": 0, "--disable-userns": 0, "--die-with-parent": 0,
+         "--new-session": 0}}
 argv, where = sys.argv[1:], None
 while argv[0] != "--":
     n = TAKES[argv[0]]
@@ -24,7 +28,8 @@ while argv[0] != "--":
     if argv[0] == "--chdir":
         where = argv[1]
     del argv[:n + 1]
-os.chdir(where)
+if where:
+    os.chdir(where)
 os.execvp(argv[1], argv[1:])
 """
 
@@ -35,6 +40,7 @@ from pathlib import Path
 sys.path.insert(0, {repo!r})
 from kernel import launcher, survivors
 launcher.SYSTEM, launcher.BWRAP, survivors.PROC = "linux", {bwrap!r}, Path({proc!r})
+launcher.PTRACE_RULE = {ptrace!r}  # a file saying 1, as on Ubuntu: commands cannot read their parent's memory
 from kernel import cli
 sys.exit(cli.main(sys.argv[1:]))
 """
@@ -48,7 +54,8 @@ def pretend_linux(case: unittest.TestCase) -> Path:
     bwrap.chmod(0o755)
     (proc / "self" / "ns").mkdir(parents=True)
     (proc / "self" / "ns" / "pid").symlink_to("pid:[1]")
-    entry.write_text(ENTRY.format(repo=str(REPO), bwrap=str(bwrap), proc=str(proc)))
+    (tmp / "ptrace_scope").write_text("1\n")
+    entry.write_text(ENTRY.format(repo=str(REPO), bwrap=str(bwrap), proc=str(proc), ptrace=str(tmp / "ptrace_scope")))
     for module in (test_kernel_skeleton, test_orchestration, test_parallel):
         patch = mock.patch.object(module, "SIA", [sys.executable, str(entry)])
         patch.start()

@@ -181,22 +181,30 @@ def query(u: Unit) -> list[str]:
     """The one command that asks the manager about the job."""
     if u.system == "darwin":
         return [LAUNCHCTL, "print", f"{_domain()}/{u.name}"]
-    return [SYSTEMCTL, "--user", "is-active", f"{u.name}.service"]
+    return [SYSTEMCTL, "--user", "show", "--property=LoadState,ActiveState,MainPID,ExecMainStatus", f"{u.name}.service"]
 
 
 def state_of(u: Unit, code: int, out: str) -> tuple[str, str]:
-    """Read query()'s answer: ("absent" | "loaded" | "running", a detail for people)."""
+    """Read query()'s answer: ("absent" | "loaded" | "running", a detail for people). systemd says it as
+    `systemctl show` properties: a unit it cannot find is absent, an active one runs as its MainPID."""
     if u.system == "darwin":
         if code != 0:
             return "absent", ""
         state = re.search(r"^\s*state = (.+)$", out, re.M)
-        pid = re.search(r"^\s*pid = (\d+)$", out, re.M)
-        if state and state.group(1).strip() == "running":
-            return "running", f"进程 {pid.group(1)}" if pid else ""
+        found = re.search(r"^\s*pid = (\d+)$", out, re.M)
+        running, pid = bool(state and state.group(1).strip() == "running"), found and found.group(1)
         last = re.search(r"^\s*last exit code = (.+)$", out, re.M)
-        return "loaded", f"上次退出：{last.group(1).strip()}" if last else ""
-    word = out.strip().splitlines()[0] if out.strip() else ""
-    return ("running" if word in ("active", "reloading") else "loaded"), word
+        last = last and last.group(1).strip()
+    else:
+        said = dict(line.strip().partition("=")[::2] for line in out.splitlines() if "=" in line)
+        if code != 0 or said.get("LoadState", "not-found") == "not-found":
+            return "absent", ""
+        running = said.get("ActiveState") in ("active", "reloading")
+        pid = said.get("MainPID") if said.get("MainPID", "0") != "0" else None
+        last = said.get("ExecMainStatus") if not running else None
+    if running:
+        return "running", f"进程 {pid}" if pid else ""
+    return "loaded", f"上次退出：{last}" if last else ""
 
 
 def install_steps(u: Unit, state: str) -> list[list[str]]:

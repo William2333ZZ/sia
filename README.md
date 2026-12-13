@@ -50,7 +50,7 @@ The full glossary is [GLOSSARY.md](GLOSSARY.md) (Chinese).
 
 ### Prerequisites
 
-- macOS. Agents run under `/usr/bin/sandbox-exec`. A Linux setup with `bwrap` and OpenCode exists; see [docs/operator-guide.zh.md](docs/operator-guide.zh.md).
+- macOS. Agents run under `/usr/bin/sandbox-exec`. For Linux, see [Linux (experimental)](#linux-experimental).
 - Python 3.10 or newer, installed outside `/Users` and `/Volumes` (Homebrew works). The sandbox cannot read `/Users` (your home folder and `/Users/Shared` too), `/Volumes` (other disks), or the temp folders, so a Python from pyenv, uv, or conda under `~` fails inside it. The `/usr/bin/python3` that ships with macOS is 3.9 and fails at import.
 - `git`, and `gh` logged in if your Orders or projects are on GitHub. The Kernel uses your `gh` login to read issues, push branches, and open and merge pull requests.
 - Claude Code, logged in. Its native installer (`curl -fsSL https://claude.ai/install.sh | bash`) puts it at `~/.local/bin/claude`, where the Kernel looks first; otherwise it looks on `PATH`, or you name the file in the Kernel config (`"tools": {"claude-code": "/path/to/claude"}`, and the same for `codex` and `gh`; git is always the one on the Kernel's `PATH`). Runs use your Claude plan's usage.
@@ -223,10 +223,20 @@ Branches: `master` is the Kernel and the seed, written only from outside SIA. `s
 ## Status and limitations
 
 - This is one person's working system, built for the owner's own Mac and projects. Agents wrote most of it. Of the 283 non-merge commits on `master` up to `5891a44`, 277 carry a `Co-Authored-By: Claude` line. Up to `6d20d27`, `sia-live` holds 225 commits that each record a new version of SIA's own part. Its [merged pull requests into `sia-live`](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live) show real Orders and their results.
-- It assumes macOS: `sandbox-exec` and launchd for the guard. On Linux, only OpenCode works, Orders use the local queue, and the guard has no installer.
+- It assumes macOS: `sandbox-exec` and launchd. Linux support for Claude Code is experimental and unverified; see [Linux (experimental)](#linux-experimental).
 - The language is mostly Chinese. Every command prints Chinese, and 29 of the 33 decision records in `docs/adr/` are in Chinese. Recent code comments and a few decision records are in English.
 - Picking, the keeper, the triage agent, and the Kernel Line are off until you turn them on in the config.
 - Codex needs its own dedicated login, which the Kernel checks before it starts a Run.
+
+## Linux (experimental)
+
+Linux support for Claude Code is **experimental and unverified**. It was built and unit-tested on macOS with Linux mocked, and it has not run on a real Linux machine. It stays behind an opt-in until the test matrix in [docs/linux/vm-test.sh](docs/linux/vm-test.sh) passes ([ADR-0039](docs/adr/0039-claude-code-on-linux-behind-an-opt-in.md)). OpenCode on Linux works without the opt-in. Codex does not run on Linux.
+
+- **Sandbox.** Agents run under bubblewrap (`sudo apt-get install bubblewrap`; 0.8 or newer also blocks user namespaces inside). Before a Run, the Kernel starts it once and refuses with the fix when it fails. On Ubuntu 24.04 the fix is an AppArmor profile for `/usr/bin/bwrap`, which `sia doctor` prints and you install yourself. Containers are not supported.
+- **Network.** The sandbox has no network. Claude Code reaches only `api.anthropic.com`, on port 443, through a relay the Kernel runs. The relay resolves the name itself and refuses local and private addresses. WebFetch, package installs and git over the network do not work from inside a Run.
+- **Login.** There is no keychain. Run `sia claude-login` once; on a server it shows an address to open on any device. The token is stored with mode 0600 and handed to each instance through a pipe. The Kernel also needs `kernel.yama.ptrace_scope` 1 or more; Debian's default is 0, and `sia doctor` gives the fix.
+- **Opt in.** Add `"linux": {"experimental": ["claude-code"]}` to the Kernel config. `sia doctor` says what is still missing.
+- **Always on.** `sia service install` writes a systemd user service. `python3 <home>/kernel/guard systemd --home <home>` prints the guard's service and timer. Run `loginctl enable-linger $USER` so both keep running after you log out.
 
 ## Credits
 
