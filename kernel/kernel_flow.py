@@ -937,7 +937,7 @@ def _installed(k, a: dict) -> landing.Done:
 # ====================================================================== 派活循环每轮看一眼
 
 def catch_up(k, dm) -> None:
-    """撤掉没人等的候选（它的 Run 被放弃了）；把看护程序新写的告警转给决定方。出错不挡派活。
+    """撤掉没人等的候选（它的 Run 被放弃了）；把 ALERT.md 里新记的告警转给决定方。出错不挡派活。
     只在 Run 确实结束了的时候撤：失败、放弃、成功并且阶段是 done。找不到这个 Run 不算结束（可能只是这一眼没读到）；
     状态是 succeeded 但阶段还没到 done 也不算——那是干活那一段刚收尾，worker 正在交候选、开 PR（a-0362 就撤在这一刻）。"""
     try:
@@ -966,11 +966,12 @@ def catch_up(k, dm) -> None:
         k.record.event("kernel_line_catch_up_failed", None, error=brief(str(e), 300))
 
 
-GUARD_SAYS = "看护程序的告警（Kernel 试用期）：\n\n"
+# 抬头不把来源说死：ALERT.md 里看护程序和派活进程都写（alert()），转的这一段可能是哪一方的，也可能两方都有（#808）。
+ALERT_SAYS = "告警（看护程序或派活进程记在 ALERT.md 里的）：\n\n"
 
 
 def _guard_alerts(k, dm) -> int:
-    """把看护程序的 ALERT.md 里还没转过的那一段转给决定方；返回转到了哪里（全文长度）。没有这个文件是 0。"""
+    """把 ALERT.md（在看护程序的目录里）还没转过的那一段转给决定方；返回转到了哪里（全文长度）。没有这个文件是 0。"""
     try:
         text = (k.kernel_dir / "guard" / "ALERT.md").read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
@@ -980,7 +981,7 @@ def _guard_alerts(k, dm) -> int:
     except (OSError, ValueError):
         seen = 0
     if len(text) > seen:
-        dm.report(GUARD_SAYS + text[seen:].strip())
+        dm.report(ALERT_SAYS + text[seen:].strip())
         _alerts_seen(k, len(text))
         k.record.event("guard_alert_reported", None)
     return len(text)
@@ -1008,7 +1009,7 @@ def alert(k, dm, text: str) -> None:
             rest = (d / "ALERT.md").read_text(encoding="utf-8", errors="replace")[told:]
             at = rest.find(entry)
             if rest[:max(at, 0)].strip():
-                dm.report(GUARD_SAYS + rest[:at].strip())
+                dm.report(ALERT_SAYS + rest[:at].strip())
                 k.record.event("guard_alert_reported", None)
             if at >= 0:
                 _alerts_seen(k, told + at + len(entry))

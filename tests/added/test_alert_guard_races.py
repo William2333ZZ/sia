@@ -50,7 +50,7 @@ class GuardWritesBetweenReadAndAppend(Case):
             why = self.break_it(parallel_attempts=0)
         self.settle()
         self.assertEqual(len(self.told_of_guard()), 1, self.dm.said)
-        self.assertTrue(self.told_of_guard()[0].startswith(kernel_flow.GUARD_SAYS))
+        self.assertTrue(self.told_of_guard()[0].startswith(kernel_flow.ALERT_SAYS))
         self.assertNotIn(why, self.told_of_guard()[0])
         self.assertEqual(len([s for s in self.dm.said if why in s]), 1, self.dm.said)
         self.assertEqual(len(self.dm.said), 2)
