@@ -78,7 +78,6 @@ CHINESE_LINES = {
     "docs/adr/0024-sia-picks-its-own-work-when-idle.md": 86,
     "docs/adr/0026-keeper-agent.md": 107,
     "docs/build-your-own-line.md": 423,
-    "docs/operator-guide.zh.md": 107,
     "docs/research/claude-code-measurements.md": 32,
     "docs/research/codex-measurements.md": 25,
     "docs/research/kernel-line-design.md": 250,
