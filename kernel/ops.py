@@ -24,22 +24,22 @@ def perform(k, a: dict, op: dict, time_left=lambda: float("inf")) -> dict:
     handler = spec.handler if spec else None
     c = runs.ctx(a)
     sig = json.dumps(op, sort_keys=True, ensure_ascii=False, default=str)
-    if c.get("op_memo", {}).get("op") != sig:  # 换了一步操作，之前那步做过什么就不相干了
+    if c.get("op_memo", {}).get("op") != sig:  # a different op: what the earlier one did no longer matters
         c["op_memo"] = {"op": sig, "done": {}}
     try:
         if handler is None:
-            raise workflow_host.OpError(f"内核没有 {name!r} 这种操作")
+            raise workflow_host.OpError(f"The Kernel has no op named {name!r}")
         if a.get("phase") == "check" and not spec.in_check:
-            raise workflow_host.OpError("防砖化检查期间只能准备审查副本，不碰 GitHub、不找决定方")
+            raise workflow_host.OpError("During the self-change check you may only prepare the review copy: no GitHub, no decision maker")
         ok, data, output = handler(k, a, op, time_left) if spec.timed else handler(k, a, op)
     except decision.Waiting:
-        # 要等决定方：记下这一步，续做时原样重做；已经做过的部分在 op_memo 里，不会重复做。
-        # 没做成的同一步再来一次也一样（op_memo 只在做成时清掉）。
+        # Waits for the decision maker: record this step and redo it as is on resume. The parts already done are in
+        # op_memo and are not done twice. A step that failed is redone the same way (op_memo is cleared only on success).
         c["pending_op"] = desks.tag(a, op)
         k.record.event("kernel_op_waiting", a["id"], op=name)
         raise
     except (workflow_host.OpError, KeyError, ConfigError) as e:
-        ok, data, output = False, {}, f"内核没有执行这一步：{e}"
+        ok, data, output = False, {}, f"The Kernel did not run this step: {e}"
     c.pop("pending_op", None)
     if ok:
         c.pop("op_memo", None)
@@ -75,5 +75,5 @@ OF_LINE: dict[tuple[str, str], Op] = {}
 def for_line(kind: str, name: str, op: Op) -> None:
     """Put a Line's own op in OF_LINE. One per (kind, name): a second would silently replace the first."""
     if (kind, name) in OF_LINE:
-        raise ValueError(f"{kind} 的 {name} 已经登记过")
+        raise ValueError(f"{kind} {name} is already registered")
     OF_LINE[(kind, name)] = op
