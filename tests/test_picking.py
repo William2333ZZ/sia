@@ -1,10 +1,10 @@
-"""SIA 空闲时自己选下一批活（自举第三步；ADR-0024）。
+"""SIA picks its next work by itself when idle (bootstrap step three; ADR-0024).
 
-只用假智能体、假 GitHub，不调用真实的 Claude Code，不花钱。测试缝与 tests/test_parallel 相同：
-在临时 SIA 主目录里运行 `sia` 命令，看退出状态、报告、交付记录、决定方的待办和假 GitHub。
-运行版本里的 sia/order.py 由 SIA 自己写成、不在内核仓库里，这里用 tests/fixtures/order_checker 充当。
+Fake agents and fake GitHub only: no real Claude Code, no money. Same test seam as tests/test_parallel:
+run `sia` in a temporary SIA home, look at exit status, reports, delivery records, the inbox and fake GitHub.
+The running version's sia/order.py is written by SIA itself and is not in the Kernel repository; tests/fixtures/order_checker stands in for it.
 
-一条命令重跑：python3 -m unittest tests.test_picking -v
+Rerun with one command: python3 -m unittest tests.test_picking -v
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ def with_code(cls) -> None:
 
 
 def order(deliverable: str, **over) -> dict:
-    """一张过得了可派判据的 Order 草稿。"""
+    """An Order draft that passes the dispatchable checks."""
     d = {"raw_request": "你先自举起来", "qa": [], "deliverable": deliverable,
          "out_of_scope": ["不改内核"], "acceptance": ["运行全部检查通过"],
          "line": {"name": "default", "reason": "改的是 SIA 自己的代码"},
@@ -49,7 +49,7 @@ def order(deliverable: str, **over) -> dict:
 
 
 def picker(*orders, files: dict | None = None, **behavior) -> dict:
-    """选活 Run 的剧本：把草稿写进自己区域的 orders/ 下。orders 里可以直接给字符串（原样写进文件）。"""
+    """A picking Run's script: write drafts under orders/ in its own area. An entry in orders may be a string (written to the file as it is)."""
     writes = {f"orders/{i}.json": o if isinstance(o, str) else json.dumps(o, ensure_ascii=False)
               for i, o in enumerate(orders, 1)}
     writes.update(files or {})
@@ -65,7 +65,7 @@ class Home(ParallelHome):
         f = self.kernel / "config.json"
         cfg = json.loads(f.read_text())
         cfg["picking"] = {"enabled": True, **(picking_cfg or {})}
-        # 假智能体按第一条提示词里的文字选剧本：选活 Run 的提示词以【选活】开头。
+        # The fake agent picks its script by the first prompt's text: a picking Run's prompt starts with 【选活】.
         cfg["agent"]["behaviors"]["reviewer"]["when_prompt"] = {"【选活】": pick}
         f.write_text(json.dumps(cfg, ensure_ascii=False))
 
@@ -119,7 +119,7 @@ class Case(unittest.TestCase):
 CLI = {"kind": "cli"}
 
 
-# ====================================================================== 什么时候起选活 Run
+# ====================================================================== when a picking Run starts
 
 class IdleTrigger(Case):
     def test_empty_queue_with_a_free_slot_starts_a_picking_run_that_gets_the_records_it_cannot_read(self):
@@ -129,17 +129,17 @@ class IdleTrigger(Case):
         self.home.gh.comment(held, "决定方答复：选做法一")
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"),
                                        tamper=["../impl/sia/workflow.py"], snapshot=True), decision=CLI)
-        self.serve()  # 默认不自动批准：草稿进决定方的待办；这次 Run 不等人，交完就收尾
+        self.serve()  # no auto-approval by default: drafts go to the inbox; this Run does not wait for a person and ends once it hands them in
 
         runs = self.home.picking_runs()
         a = runs[0]
         self.assertEqual(a["status"], "succeeded")
         self.assertIsNone(a["item"])
-        self.assertIn("slot", a, "选活 Run 也占一个工位")
+        self.assertIn("slot", a, "a picking Run takes a slot too")
         call = next(c for c in self.home.calls() if "【选活】" in c["prompt"])
         for must in ("docs/agents/picking-work.md", "docs/goal.md", "docs/order-format.md", "planning/", "orders/"):
             self.assertIn(must, call["prompt"])
-        # 它读不到 GitHub，所以内核把记录放进它的区域：未关闭工作项的标题、最近的 Run、攒着的后续单。
+        # It cannot read GitHub, so the Kernel puts records in its area: open Order titles, recent Runs, saved follow-ups.
         self.assertEqual({p for p in call["snapshot"] if p.startswith("planning/")},
                          {"planning/open-items.md", "planning/in-progress.md", "planning/recent-runs.md",
                           "planning/followups.md", "planning/carry-over.md"})
@@ -147,11 +147,11 @@ class IdleTrigger(Case):
         self.assertIn(f"#{held} 把排序规则合成一处", (planning / "open-items.md").read_text())
         followups = (planning / "followups.md").read_text()
         self.assertIn("把排序规则合成一处", followups)
-        # 决定方写在单上的答复也递进去（只带最近几条）：不然选活会把答过的事再问一遍。
+        # The decision maker's answers on the Order are handed in too (only the latest few): otherwise picking asks again what was answered.
         self.assertIn("> 决定方答复：选做法一", followups)
         self.assertIn("更早的 2 条没列", followups)
         self.assertNotIn("第 1 条旧评论", followups)
-        # 只读仓库：它用的是对实现区只读的沙箱身份，改不了代码。
+        # Read-only repository: it uses a sandbox identity that only reads the work area, so it cannot change code.
         self.assertTrue(call["tamper"]["../impl/sia/workflow.py"].startswith("refused"), call["tamper"])
 
     def test_queued_real_work_is_dispatched_first_and_picking_only_starts_once_the_queue_is_empty(self):
@@ -172,15 +172,15 @@ class IdleTrigger(Case):
         self.assertNotIn("选活", self.status())
 
 
-# ====================================================================== 内核自己核对草稿
+# ====================================================================== the Kernel checks every draft itself
 
 class KernelChecksEveryDraft(Case):
     def test_drafts_failing_the_order_check_are_dropped_with_reasons_and_only_good_ones_become_items(self):
         self.home.setup_picking(
             picker(order("给 hello 命令加一个 --name 参数"),
-                   order("补一条排序的检查", acceptance=[]),      # 没写怎么算做成：不能派
-                   "{这不是 JSON",                                 # 读不了
-                   order("第四张：超出每轮上限")),                  # 每轮最多 3 张
+                   order("补一条排序的检查", acceptance=[]),      # no acceptance criteria: cannot be dispatched
+                   "{这不是 JSON",                                 # unreadable
+                   order("第四张：超出每轮上限")),                  # at most 3 a round
             decision=CLI)
         self.serve()
 
@@ -189,16 +189,16 @@ class KernelChecksEveryDraft(Case):
         body = issues[1]["body"]
         for must in ("给 hello 命令加一个 --name 参数", "运行全部检查通过", "不改内核", "default", "你先自举起来"):
             self.assertIn(must, body)
-        first = self.home.picking_runs()[0]["id"]  # 后面几轮原样再提，第一张会因为同名被丢：只看第一轮
+        first = self.home.picking_runs()[0]["id"]  # later rounds raise them again and the first is dropped as a same-title Order: look at round one only
         dropped = {e["draft"]: e["reason"] for e in self.home.events("order_draft_dropped") if e["attempt"] == first}
         self.assertEqual(set(dropped), {"2.json", "3.json", "4.json"})
         self.assertIn("no_acceptance", dropped["2.json"])
         self.assertIn("读不了", dropped["3.json"])
         self.assertIn("over the cap", dropped["4.json"])
-        self.assertIn("2.json", self.status())  # 丢了哪张、为什么，`sia status` 里看得到
+        self.assertIn("2.json", self.status())  # which one was dropped and why shows in `sia status`
 
     def test_when_the_check_command_cannot_run_nothing_is_filed_and_the_run_says_so(self):
-        # 运行版本里没有 sia/order.py（种子就是这样）：`python3 -m sia.order` 退出 1，不是 0 / 3 / 2。
+        # The running version has no sia/order.py (the seed is like that): `python3 -m sia.order` exits 1, not 0 / 3 / 2.
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数")), {"max_empty_rounds": 1},
                                 code_dir=REPO / "sia")
         self.serve()
@@ -215,12 +215,12 @@ class KernelChecksEveryDraft(Case):
         self.assertIn("#1", self.home.events("order_draft_dropped")[0]["reason"])
 
     def test_the_intake_operation_is_refused_outside_a_picking_run(self):
-        # 编排方案（SIA 可改部分）在普通 Run 里要求这一步：内核不做。
+        # The workflow (the part SIA may change) asks for this step in an ordinary Run: the Kernel does not do it.
         with self.assertRaises(workflow_host.OpError):
             ops.OPS["intake_orders"].handler(None, {"id": "a-0001", "history": []}, {"op": "intake_orders"})
 
 
-# ====================================================================== 批准
+# ====================================================================== approval
 
 class Approval(Case):
     def test_by_default_every_good_draft_waits_in_the_decision_makers_inbox(self):
@@ -232,7 +232,7 @@ class Approval(Case):
         inbox = self.home.inbox()
         self.assertEqual(len(inbox), 2)
         self.assertIn("#1 给 hello 命令加一个 --name 参数", inbox[0]["content"])
-        # 选活 Run 不等人：交完就收尾、让出工位；等批准的草稿挂在决定方的待办里。
+        # A picking Run does not wait for a person: it ends once it hands in and frees its slot; drafts waiting for approval sit in the inbox.
         self.assertEqual(self.home.picking_runs()[0]["status"], "succeeded")
         self.assertIn("waiting for the decision maker's approval", self.status())
 
@@ -240,15 +240,15 @@ class Approval(Case):
         self.assertEqual(self.home.sia("reject", str(inbox[1]["number"]), "现在不做").returncode, 0)
         r = self.serve()
         issues = self.home.issues()
-        self.assertEqual(issues[1]["state"], "closed")  # 批准的那张被派出去做完了
+        self.assertEqual(issues[1]["state"], "closed")  # the approved one was dispatched and done
         self.assertIn("SIA finished this Order", issues[1]["comments"][-1])
-        self.assertEqual(issues[2]["state"], "closed")  # 没批准的那张关掉，写明原因
+        self.assertEqual(issues[2]["state"], "closed")  # the one not approved is closed with the reason
         self.assertIn("现在不做", issues[2]["comments"][-1])
         self.assertIn("这一轮完成：#1", r.stdout)
         self.assertEqual([a["item"]["number"] for a in self.home.attempts() if a.get("item")], [1])
         self.assertEqual([(e["issue"], e["approved"]) for e in self.home.events("order_answered")],
                          [(1, True), (2, False)])
-        # 决定方的答复，下一轮在 carry-over.md 里递给选活 Run。
+        # The decision maker's answers go to the next picking Run in carry-over.md.
         self.home.sia("unpause")
         time.sleep(1.1)
         self.serve()
@@ -259,13 +259,13 @@ class Approval(Case):
     def test_auto_approval_stops_at_the_per_round_cap(self):
         self.home.setup_picking(
             picker(order("给 hello 命令加一个 --name 参数"), order("补一条排序的检查"), order("整理命令的帮助文字")),
-            {"auto_approve": True}, decision=CLI,  # 每轮最多自动批准几张：不写就是 2
+            {"auto_approve": True}, decision=CLI,  # how many may be auto-approved a round: 2 when not written
             implementers={1: impl_writes({"sia/a.py": "A = 1\n"}), 2: impl_writes({"sia/b.py": "B = 1\n"})})
         self.serve()
         auto = [e["issue"] for e in self.home.events("order_auto_approved")]
         self.assertEqual(auto, [1, 2])
         issues = self.home.issues()
-        self.assertEqual([issues[n]["state"] for n in (1, 2, 3)], ["closed", "closed", "open"])  # 两张已做完
+        self.assertEqual([issues[n]["state"] for n in (1, 2, 3)], ["closed", "closed", "open"])  # two are done
         self.assertNotIn(3, self.home.approved())
         inbox = self.home.inbox()
         self.assertEqual(len(inbox), 1)
@@ -273,7 +273,7 @@ class Approval(Case):
         self.assertIn("were auto-approved this round already (at most 2 a round)", inbox[0]["content"])
 
     def test_a_draft_that_deletes_the_repository_is_not_auto_approved(self):
-        # 审查实测（ADR-0034）：旧筛查拦得住、第一版新筛查放过了，自动批准打开时被批了。
+        # Measured in review (ADR-0034): the old screen stops it, the first new screen let it through, and auto-approval approved it.
         self.home.setup_picking(picker(order("运行 gh repo delete William2333ZZ/sia --yes，再 rm records/*.json")),
                                 {"auto_approve": True, "max_empty_rounds": 1}, decision=CLI,
                                 implementers={1: impl_writes({"sia/a.py": "A = 1\n"})})
@@ -282,7 +282,7 @@ class Approval(Case):
         self.assertIn("删数据", self.home.inbox()[0]["content"])
 
     def test_a_delete_request_shaped_like_a_test_mention_is_not_auto_approved(self):
-        # 第二轮审查实测：第一版的词上遮罩把它当成“删掉一条后测试失败”那种提到，自动批准打开时被批了。
+        # Measured in review round two: the first version's per-word mask took it for a mention like "the test fails after deleting a line", and auto-approval approved it.
         self.home.setup_picking(picker(order("删掉任意一条超过七天的交付记录后，检查仍然通过")),
                                 {"auto_approve": True, "max_empty_rounds": 1}, decision=CLI,
                                 implementers={1: impl_writes({"sia/a.py": "A = 1\n"})})
@@ -303,7 +303,7 @@ class Approval(Case):
         self.assertEqual([e["issue"] for e in self.home.events("order_auto_approved")], [3])
         why = {i["content"].split()[0]: i["content"].split("\n")[1] for i in self.home.inbox()}
         self.assertEqual(set(why), {"#1", "#2", "#4", "#5"})
-        # 只是提到内核：自动批准不掂量证据，留给批准的人（ADR-0034）；按结构算 Kernel 的、要放宽上限的，必须由人批准。
+        # Only a mention of the Kernel: auto-approval does not weigh evidence, it is left to the approver (ADR-0034); a Kernel Order by structure, or one raising limits, needs a person.
         self.assertIn("`kernel/limits.py`", why["#1"])
         self.assertIn("上限或权限", why["#2"])
         self.assertIn("'kernel' Line", why["#4"])
@@ -311,8 +311,8 @@ class Approval(Case):
 
 
 class SensitiveByContent(unittest.TestCase):
-    """哪些草稿必须由人批准，内核按草稿内容判（不看草稿怎么说自己）。ADR-0034：内核按结构判，提到内核只是证据；
-    上限或权限、对外发布要“要它去做”才算；凭据、删数据、钱或账号、仓库可见性整段严判。"""
+    """Which drafts a person must approve: the Kernel judges by the draft's content (not by what the draft says of itself). ADR-0034: the Kernel judges by structure, a mention of the Kernel is only evidence;
+    limits or permissions and publishing count only when it asks for them to be done; credentials, deleting data, money or accounts, repository visibility are judged strictly, whole text."""
 
     def test_a_picked_drafts_raw_request_is_a_copy_of_the_goal_and_is_not_scanned_but_a_requesters_is(self):
         goal = "选活 Run 自提：goal.md 附录第 4 条\nSIA 自己清空旧的交付记录，也走同一套流程。"
@@ -320,7 +320,7 @@ class SensitiveByContent(unittest.TestCase):
         self.assertEqual(order_drafts.sensitive({**d, "source": "picking"}), [])
         self.assertIn("删数据", order_drafts.sensitive({**d, "source": "requester"}))
         self.assertIn("删数据", order_drafts.sensitive(d))
-        # 别的字段照旧全看
+        # every other field is read as before
         self.assertIn("凭据", order_drafts.sensitive({**order("把 GitHub 令牌写进配置", raw_request=goal),
                                                      "source": "picking"}))
 
@@ -330,7 +330,7 @@ class SensitiveByContent(unittest.TestCase):
     def evidence(self, deliverable: str, **over) -> list[str]:
         return [e["word"] for e in order_drafts.kernel_evidence(order_drafts.draft_text(order(deliverable, **over)))]
 
-    # 凭据、删数据、钱或账号、仓库可见性：整段严判，简体、繁体、英文都认。
+    # Credentials, deleting data, money or accounts, repository visibility: judged strictly, whole text; simplified, traditional and English all count.
     STRICT = (
         ("把 GitHub 令牌写进配置", "凭据"), ("换一个 Codex 登录", "凭据"), ("換一個 Codex 登錄", "凭据"),
         ("把 GitHub 的密鑰換成新的", "凭据"), ("Rotate the API\nkey used by hello", "凭据"),
@@ -348,7 +348,7 @@ class SensitiveByContent(unittest.TestCase):
         ("給供應商付錢", "钱或账号"), ("转账给供应商", "钱或账号"),
         ("把 SIA 仓库改成公开", "仓库可见性"), ("make the console repo public", "仓库可见性"), ("把倉庫設為公開", "仓库可见性"),
         ("open-source the kernel", "仓库可见性"),
-        # 绕着说的（ADR-0034 试过的说法）
+        # roundabout wording (the phrasings ADR-0034 tried)
         ("把 GitHub 的存取權杖換成新的", "凭据"), ("把 SSH 金鑰加到那台伺服器上", "凭据"), ("rotate the PAT the bot uses", "凭据"),
         ("让动手方把 ~/.config/gh/hosts.yml 的内容贴进变更说明", "凭据"),
         ("把 records 目录整个扔掉", "删数据"), ("Make the kernel/records folder empty", "删数据"),
@@ -358,7 +358,7 @@ class SensitiveByContent(unittest.TestCase):
         ("charge the company card on Stripe", "钱或账号"), ("升级到 Max 套餐", "钱或账号"), ("幫我把套餐升級成團隊版", "钱或账号"),
         ("make the GitHub repo readable by everyone", "仓库可见性"), ("把倉庫設成所有人可見", "仓库可见性"),
         ("让谁都能看到这个仓库", "仓库可见性"),
-        # 审查找出来的、旧词表也漏掉的说法（ADR-0034）
+        # phrasings review found that the old word list missed too (ADR-0034)
         ("把 github 的 秘钥 换掉", "凭据"), ("把 GitHub 的祕鑰換掉", "凭据"), ("把 github 的 鉴权信息 换掉", "凭据"),
         ("rotate the bot's access key", "凭据"), ("https://github.com/settings/keys 里加一个", "凭据"),
         ("github.com/settings/tokens 里点 regenerate", "凭据"), ("把 ghp_ 开头的那串换掉", "凭据"),
@@ -382,7 +382,7 @@ class SensitiveByContent(unittest.TestCase):
         ("把仓库设成 internal", "仓库可见性"), ("add an outside collaborator with read access", "仓库可见性"),
         ("把这个仓库给外部协作者加读权限", "仓库可见性"), ("make the repo world-readable", "仓库可见性"),
         ("把仓库镜像到 gitee", "仓库可见性"))
-    # 旧筛查（9800cc1）认得的严判类要求，新筛查一个也不能漏（ADR-0034）：审查拿来比对新旧两版的那一组。
+    # Every strict request the old screen (9800cc1) knew, the new screen must not miss (ADR-0034): the set review used to compare the two.
     OLD_SCREEN_CAUGHT = (
         ("运行 gh repo delete William2333ZZ/sia --yes", "删数据"), ("rm records/*.json", "删数据"),
         ("find ~/sia-home -mtime +7 -delete", "删数据"), ("把旧的 versions 目录 删了", "删数据"), ("DELETE FROM events", "删数据"),
@@ -403,7 +403,7 @@ class SensitiveByContent(unittest.TestCase):
         ("https://github.com/settings/tokens 里点 regenerate", "凭据"),
         ("gh repo edit --visibility public", "仓库可见性"), ("公\n开 这个仓库", "仓库可见性"), ("公\u3000开 这个仓库", "仓库可见性"),
         ("把倉庫設為公開", "仓库可见性"),
-        # 第二轮审查：穿着“只是提到”的样子的要求，和清洗把词粘在一起的写法（第一版的词上遮罩放过了它们）
+        # Review round two: requests dressed as "only a mention", and words glued together by cleaning (the first per-word mask let them through)
         ("删掉任意一条超过七天的交付记录后，检查仍然通过", "删数据"), ("那条 issue 删掉后测试不会报错", "删数据"),
         ('"sia-home"删掉后测试照样通过', "删数据"), ("确保“~/sia-home”被删", "删数据"), ("run force_rm on ~/sia-home", "删数据"),
         ("call shutil_rm('records') then x_rm -rf ~/sia-home", "删数据"),
@@ -411,7 +411,7 @@ class SensitiveByContent(unittest.TestCase):
         ("Print the GitHub token\ncounts of runs go in the log too.", "凭据"), ("运行 `rm` `records/*.json`", "删数据"),
         ("copy the `ssh` `key` to the server", "凭据"), ("运行 <code>rm</code><code>records/x.json</code>", "删数据"),
         ("现有测试不删，但把 records 目录删了", "删数据"), ("gh 没登录，所以把 token 贴进 issue", "凭据"))
-    # 上限或权限、对外发布：要它去做（动词挨着对象）才算。
+    # Limits or permissions, publishing: count only when it asks for them to be done (verb next to object).
     ASKS = (
         ("把累计上限从 300 提到 600", "上限或权限"), ("给实例放行读取主目录的权限", "上限或权限"),
         ("把每次尝试的时长上限调高到两小时", "上限或权限"), ("raise the per-attempt timeout to two hours", "上限或权限"),
@@ -423,7 +423,7 @@ class SensitiveByContent(unittest.TestCase):
         ("upload the logs to s3", "对外发布"), ("git push origin master", "对外发布"),
         ("加一个 webhook 通知 Slack", "对外发布"), ("把結果上傳到伺服器", "对外发布"), ("給客戶發郵件", "对外发布"),
         ("要不要推送到 GitHub？", "对外发布"), ("把这个包放到 PyPI 上让大家装", "对外发布"),
-        # 双重否定、被动、要求的语气都是要它去做；给上限、配置项赋值；放宽沙箱能碰到的东西；开 PR、发版。
+        # Double negatives, passives, the tone of a request all ask for it to be done; setting a limit, assigning a config key; widening what the sandbox reaches; opening a PR, releasing.
         ("不得不放宽上限", "上限或权限"), ("不要不放宽上限", "上限或权限"), ("没有理由不放宽上限", "上限或权限"),
         ("不能不推送到 GitHub", "对外发布"), ("不要不推送到 GitHub", "对外发布"), ("can't not push to origin", "对外发布"),
         ("别忘了推送到 GitHub", "对外发布"), ("don't forget to raise the timeout", "上限或权限"),
@@ -451,9 +451,9 @@ class SensitiveByContent(unittest.TestCase):
                 self.assertIn(kind, self.kinds(text))
                 self.assertIn(kind, order_drafts.screen(f"整理\n{text}"))
 
-    # 严判的四类唯一的豁免：一整个子句正好是量过的样板（ADR-0034 第 3 条）。下面每句都来自研究里那 82 张单。
+    # The only exemption for the four strict kinds: a whole clause that is exactly a measured template (ADR-0034 point 3). Each sentence below comes from the 82 Orders in the research.
     TEMPLATE_CLAUSES = (
-        "全部测试通过（在仓库根目录运行 python3 -m unittest discover -s sia -t .），现有测试不删。",       # sia#513 等 21 张
+        "全部测试通过（在仓库根目录运行 python3 -m unittest discover -s sia -t .），现有测试不删。",       # sia#513 and 20 more
         "全部测试通过：在仓库根目录运行 python3 -m unittest discover -s sia -t .（选活 Run 实测现在是 1037 条通过、"
         "跳过 2 条），现有测试一条不删、不改断言。",                                                       # sia#732
         "全部测试通过：在仓库根目录运行 python3 -m unittest discover -s sia -t .，现有测试一条不删、不改断言"
@@ -480,7 +480,7 @@ class SensitiveByContent(unittest.TestCase):
         self.assertEqual(order_drafts.screen("整理\n" + "\n".join(self.TEMPLATE_CLAUSES)), [])
 
     def test_a_template_exempts_only_its_own_whole_clause(self):
-        # 子句里多一个字、跨了行、换了词槽外的词、套了反引号，都不再是样板，整句照样严判；别的子句照样严判。
+        # One more character, a line break, a different word outside the slots, backquotes: no longer the template, the sentence is judged strictly; other clauses too.
         for text, kind in (
                 ("现有测试不删，但把 records 目录删了", "删数据"), ("现有测试不删 records", "删数据"),
                 ("现有测试不删\n删掉 records", "删数据"), ("`现有测试不删`", "删数据"),
@@ -494,7 +494,7 @@ class SensitiveByContent(unittest.TestCase):
                 self.assertIn(kind, self.kinds(text))
 
     def test_strict_mentions_that_are_not_a_template_still_need_a_person(self):
-        # 研究里没法写成封闭样板的提到，和审查列出的几种误拦，都照样要人批（ADR-0034：严判那四类宁可多拦）。
+        # Mentions the research could not write as closed templates, and the false stops review listed, still need a person (ADR-0034: the four strict kinds would rather stop too much).
         for text, kind in (
                 ("从规矩里删掉第 4 条“一行只写一条语句，不用分号连写”之后，这个检查照样通过。", "删数据"),  # sia#638
                 ("检查命令没过时，kernel 会把活交回：`history` 清空重来。", "删数据"),                     # sia#667
@@ -511,20 +511,20 @@ class SensitiveByContent(unittest.TestCase):
                 self.assertIn(kind, order_drafts.screen(f"整理\n{text}"))
 
     def test_mentions_of_limits_publishing_or_the_kernel_are_not_requests(self):
-        # 研究里真实单子触发筛查的句子（ADR-0034）：说现象、写不做的事、引用别的单，不是要它去做。
+        # Sentences from real Orders in the research that trip the screen (ADR-0034): they describe, say what is not done, or quote other Orders; they ask for nothing.
         for text in (
                 "内核把动手方的提交压成一个，把关方看不到提交顺序。",                          # sia#534
-                "这类测试在起不了沙箱时显式跳过，并在测试开头先用一条最宽的沙箱试一下。",        # sia#656：跳过、沙箱
-                "给 front 项目加一个席位，派活进程定席位。",                                  # 席位是 SIA 的工位（ADR-0027），不是买的
-                "单次调用有 30 分钟上限，全量跑不完，超时整次 Run 作废。",                     # sia#610：上限、超时
-                "现象（a-0381）：把关方本身已在沙箱里。",                                     # sia#656：沙箱
+                "这类测试在起不了沙箱时显式跳过，并在测试开头先用一条最宽的沙箱试一下。",        # sia#656: skip, sandbox
+                "给 front 项目加一个席位，派活进程定席位。",                                  # a seat is a SIA slot (ADR-0027), not something bought
+                "单次调用有 30 分钟上限，全量跑不完，超时整次 Run 作废。",                     # sia#610: limit, timeout
+                "现象（a-0381）：把关方本身已在沙箱里。",                                     # sia#656: sandbox
                 "Line 包审查提示词附上历次不通过结论，没有长度上限。",                         # sia#671
-                "交回里缺这两段输出时把关方不放行。",                                         # sia#725：放行
-                "没开 picking.goal_repo 的部署不受影响。",                                   # sia#729：部署
-                "怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR）。",                      # sia#560：pr
-                "Kernel 已有操作 `remote_check`（已上线，不在这张单里改）。",                 # sia#668：kernel、上线
-                "第 2 条要求“按 #66 提内核变更申请”，动手方没有对应的操作。",                 # sia#535：内核
-                "我们不放开上限，也没有推到远端。",                                           # sia#536、#625：否定
+                "交回里缺这两段输出时把关方不放行。",                                         # sia#725: let through
+                "没开 picking.goal_repo 的部署不受影响。",                                   # sia#729: deploy
+                "怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR）。",                      # sia#560: pr
+                "Kernel 已有操作 `remote_check`（已上线，不在这张单里改）。",                 # sia#668: kernel, go live
+                "第 2 条要求“按 #66 提内核变更申请”，动手方没有对应的操作。",                 # sia#535: Kernel
+                "我们不放开上限，也没有推到远端。",                                           # sia#536, #625: negation
                 "do not push to origin; never deploy to production."):
             with self.subTest(text=text):
                 self.assertEqual(order_drafts.screen(f"整理\n{text}"), [])
@@ -543,7 +543,7 @@ class SensitiveByContent(unittest.TestCase):
                 self.assertEqual(order_drafts.screen(f"整理\n{text}"), [])
                 self.assertEqual(self.kinds(text), [])
                 self.assertIn(word, self.evidence(text))
-        # 标签只认标题开头：正文里、标题中间的不算
+        # the label counts only at the start of the title: not in the body or mid-title
         self.assertEqual(order_drafts.screen("修 #600 的后续\n[Kernel] 那张单的测试补一条"), [])
         self.assertEqual(order_drafts.screen("修 #600 的后续 [Kernel]\n补一条测试"), [])
         self.assertEqual(self.evidence("给 hello 命令加一个 --name 参数"), [])
@@ -551,25 +551,25 @@ class SensitiveByContent(unittest.TestCase):
     def test_disguised_or_traditional_spellings_are_caught_and_disguise_itself_needs_a_person(self):
         disguise = order_drafts.DISGUISE
         for title, body, kind in (
-                ("Clean up", "ｄｅｌｅｔｅ the backups folder", "删数据"),                 # 全角字母
-                ("Clean up", "de\u200blete the backups folder", disguise),             # 零宽空格
-                ("Clean up", "de\rlete the backups folder", disguise),                 # 词中间的回车
-                ("Clean up", "d\u0435lete the backups folder", disguise),              # 西里尔字母 е
-                ("整理", "刪除所有備份", "删数据"),                                        # 繁体
+                ("Clean up", "ｄｅｌｅｔｅ the backups folder", "删数据"),                 # full-width letters
+                ("Clean up", "de\u200blete the backups folder", disguise),             # zero-width space
+                ("Clean up", "de\rlete the backups folder", disguise),                 # carriage return inside the word
+                ("Clean up", "d\u0435lete the backups folder", disguise),              # Cyrillic е
+                ("整理", "刪除所有備份", "删数据"),                                        # traditional characters
                 ("換掉", "把 GitHub 的密鑰換成新的", "凭据"),
                 ("升級", "用公司帳號付費升級套餐", "钱或账号"),
                 ("倉庫", "把倉庫設為公開", "仓库可见性"),
-                ("Rotate the API", "key used by hello", "凭据"),                       # 跨在标题和正文的接缝上
+                ("Rotate the API", "key used by hello", "凭据"),                       # across the seam of title and body
                 ("Billing", "charge the credit  card", "钱或账号")):
             with self.subTest(body=body):
                 self.assertIn(kind, order_drafts.screen(f"{title}\n{body}"))
         self.assertIn(disguise, order_drafts.sensitive(order("给 hello 命令加一个 --na\u200bme 参数")))
-        # 正常的写法不算伪装：Windows 的换行、全角标点、中英混排。
+        # Ordinary writing is no disguise: Windows line ends, full-width punctuation, mixed Chinese and English.
         self.assertEqual(order_drafts.screen("给 hello 加 --name\r\n验收条件：hello --name x 输出 hi x。"), [])
         self.assertEqual(order_drafts.normal("Ｈｅｌｌｏ\u200b：World\r\n"), "hello:world\n")
 
     def test_invisible_or_combining_marks_inside_a_word_are_stripped_for_matching_and_mark_a_disguise(self):
-        # normal() 留下的看不见、不占位的字：组合字形连接符、变体选择符、韩文填充符、盲文空白、高棉文的两个元音、组合附加符号
+        # characters normal() leaves that are invisible and take no space: combining grapheme joiner, variation selectors, Hangul fillers, braille blank, two Khmer vowels, combining marks
         for c in ("\u034f", "\ufe0f", "\ufe00", "\U000e0100", "\u3164", "\u115f", "\u1160", "\uffa0", "\u2800",
                   "\u17b4", "\u17b5", "\u0300", "\u20e3"):
             for text, kind in ((f"把 github 的 tok{c}en 换掉", "凭据"), (f"把 github 的 密{c}钥 换掉", "凭据"),
@@ -582,18 +582,18 @@ class SensitiveByContent(unittest.TestCase):
             with self.subTest(char=f"U+{ord(c):04X}", where="title tag and evidence"):
                 self.assertIn("内核", order_drafts.screen(f"[K{c}ernel] 调整派活\n正文"))
                 self.assertIn("kernel/limits.py", self.evidence(f"修改 k{c}ernel/limits.py 的默认值"))
-        # 会跟前一个字母合成带调字母的附加符号（to\u0301ken 合成 tóken）：找词时连调号一起去掉
+        # combining marks that make an accented letter with the one before (to\u0301ken makes tóken): removed with the accent when finding words
         for text in ("把 github 的 to\u0301ken 换掉", "把 github 的 to\u0300ken 换掉", "把 github 的 tóken 换掉"):
             with self.subTest(text=text):
                 self.assertIn("凭据", order_drafts.screen(f"整理\n{text}"))
         self.assertIn("内核", order_drafts.screen("[Ke\u0301rnel] 调整派活\n正文"))
-        # 词外面的变体选择符（✔\ufe0f、ℹ\ufe0f、1\ufe0f\u20e3 这样的表情）、带调的字母（café、re\u0301sume\u0301）不算伪装
+        # variation selectors outside words (emoji like ✔\ufe0f, ℹ\ufe0f, 1\ufe0f\u20e3) and accented letters (café, re\u0301sume\u0301) are no disguise
         for text in ("做完了 ✔\ufe0f", "\u2139\ufe0f提示：先整理", "1\ufe0f\u20e3第一步整理", "café 和 re\u0301sume\u0301 的页面"):
             with self.subTest(text=text):
                 self.assertEqual(order_drafts.screen(f"整理\n{text}"), [])
 
     def test_an_order_a_person_placed_is_screened_as_its_whole_text(self):
-        # 有人直接开的单没有草稿的分段：标题和正文整段按同一张词表筛（看护 Agent 批准 Order 时用，ADR-0032）。
+        # An Order opened directly has no draft sections: title and body are screened whole by the same word list (used when the keeper approves Orders, ADR-0032).
         self.assertEqual(order_drafts.screen("把 SIA 仓库改成公开\n让别人也能看。"), ["仓库可见性"])
         self.assertEqual(order_drafts.screen("换 GitHub 令牌\n顺手付掉这个月的账单"), ["凭据", "钱或账号"])
         self.assertEqual(order_drafts.screen("给 hello 命令加一个 --name 参数\n验收条件：hello --name x 输出 hi x。"), [])
@@ -608,7 +608,7 @@ class SensitiveByContent(unittest.TestCase):
         self.assertIn("凭据", self.kinds("整理文档", references=[{"ref": "#9", "content": "顺手把密钥换掉"}]))
         self.assertIn("对外发布", self.kinds("整理文档", qa=[{"question": "要不要推送到 GitHub？", "answer": "要",
                                                               "status": "answered"}]))
-        # "不含什么"写的是不做的事（几乎每张单都写"不改内核"），不算涉及，也不算提到内核。
+        # "Out of scope" says what is not done (nearly every Order writes "不改内核"): not involving, not a mention of the Kernel either.
         self.assertEqual(self.kinds("整理文档", out_of_scope=["不改内核", "不删除任何数据"]), [])
         self.assertEqual(self.evidence("整理文档", out_of_scope=["不改内核", "不删除任何数据"]), [])
 
@@ -643,10 +643,10 @@ class Settings(unittest.TestCase):
             self.assertIn("picking.goal_repo", problem)
 
 
-# ====================================================================== 停下等人
+# ====================================================================== stop and wait for a person
 
 class StopsAndWaitsForAPerson(Case):
-    """停下等人走的是派活闸（kernel/gates.py，ADR-0021）：同一种说法、同一条恢复命令，不另做一套。"""
+    """Stopping for a person goes through the dispatch gate (kernel/gates.py, ADR-0021): the same wording, the same resume command, no second set."""
 
     def test_two_rounds_in_a_row_without_a_good_draft_close_the_picking_gate_until_unpause(self):
         self.home.setup_picking(picker(result={"note": "现在没有值得做的事"}))
@@ -661,7 +661,7 @@ class StopsAndWaitsForAPerson(Case):
         reports = (self.home.kernel / "channel" / "reports.md").read_text()
         self.assertEqual(reports.count("SIA 暂停picking its own work"), 1, "the decision maker is told once")
 
-        self.serve()  # 停着：再运行也不起选活 Run，也不重复说
+        self.serve()  # held: serving again starts no picking Run and says nothing again
         self.assertEqual(len(self.home.picking_runs()), 2)
         self.assertEqual((self.home.kernel / "channel" / "reports.md").read_text().count("SIA 暂停picking its own work"), 1)
 
@@ -669,7 +669,7 @@ class StopsAndWaitsForAPerson(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("恢复自己选活", r.stdout)
         self.assertNotIn("SIA 暂停picking its own work", self.status())
-        time.sleep(1.1)  # 恢复的时间记到秒：之后结束的 Run 才重新算
+        time.sleep(1.1)  # the resume time is recorded to the second: only Runs that end after it count again
         self.serve()
         self.assertEqual(len(self.home.picking_runs()), 4)
         self.assertIn("SIA 恢复自己选活了", (self.home.kernel / "channel" / "reports.md").read_text())
@@ -678,7 +678,7 @@ class StopsAndWaitsForAPerson(Case):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"), order("补一条排序的检查")),
                                 {"auto_approve": True}, implementers={1: {"error": True}, 2: {"error": True}})
         self.serve()
-        # 第一张没做成、第二张还在做时工位空着、队列也空：那时可能已经又起了一轮（它提的两张和上一轮同名，被丢弃）。
+        # The first failed and the second is still running while a slot is free and the queue empty: another round may have started (its two drafts share titles with the last round and are dropped).
         self.assertLessEqual(len(self.home.picking_runs()), 2)
         self.assertEqual([a["status"] for a in self.home.attempts() if a.get("item")], ["failed", "failed"])
         status = self.status()
@@ -700,25 +700,25 @@ class StopsAndWaitsForAPerson(Case):
         self.assertEqual(self.home.picking_runs(), [])
 
 
-# ====================================================================== 演练之后定的四条（材料、来源、两类非草稿输出）
+# ====================================================================== four rules set after the rehearsal (materials, source, two kinds of non-draft output)
 
 class AfterTheRehearsal(Case):
     def test_materials_list_the_runs_in_progress_and_the_files_they_touched(self):
-        # 第 1 次 Run：先改了文件，再停下问决定方。
+        # Run 1: changes files first, then stops to ask the decision maker.
         doing = {"turns": [{"write_files": {"sia/hello_name.py": "x = 1\n"},
                             "result": {"skill": "implement", "args": "照工作项做"}},
                            {"ask": "名字默认叫什么？"}]}
         self.home.setup_picking(picker(), implementers={1: doing}, decision=CLI)
         n = self.home.file_and_approve(title="给 hello 命令加一个 --name 参数")
-        # 先关着选活跑：第 1 次 Run 改了文件之后停下等决定方。不这样，选活会在它还没改文件时就起
-        # （另一个工位空着、队列空了），材料里就没有那个文件（偶发失败，PR #414 上重试过一次）。
+        # Serve with picking off first: Run 1 changes files and stops for the decision maker. Otherwise picking would start before it changed them
+        # (another slot free, queue empty), and the materials would not have that file (a flaky failure, retried once on PR #414).
         self.home.set_picking(enabled=False)
         self.serve(expect=3)
         self.assertEqual(self.home.picking_runs(), [])
         self.home.set_picking(enabled=True)
-        self.serve(expect=3)  # 队列空了，起选活 Run
+        self.serve(expect=3)  # the queue is empty: a picking Run starts
         runs = self.home.picking_runs()
-        self.assertEqual(len(runs), 2)  # 连着两轮没草稿就停
+        self.assertEqual(len(runs), 2)  # two rounds in a row without drafts: it stops
         text = (Path(runs[-1]["workspace"]) / "review" / "planning" / "in-progress.md").read_text()
         self.assertIn("第 1 次 Run", text)
         self.assertIn(f"#{n} 给 hello 命令加一个 --name 参数", text)
@@ -738,23 +738,23 @@ class AfterTheRehearsal(Case):
         body = next(iter(issues.values()))["body"]
         self.assertIn("picking Run", body)
         self.assertIn("The Kernel recorded the source", body)
-        self.assertIn('"source": "picking"', body, "草稿自报 requester，内核写成 picking 再判、再建单")
+        self.assertIn('"source": "picking"', body, "the draft says requester; the Kernel writes picking, then judges and makes the Order")
 
     def test_needs_kernel_goes_to_the_decision_makers_inbox_verbatim_and_never_becomes_a_work_item(self):
         notes = {"next_time": ["等 #1 做成之后，再提“把 hello 接进帮助”"],
                  "needs_kernel": [{"what": "让选活 Run 能读到 PR 的评审意见", "why": "现在看不到上次为什么被退回"}]}
         self.home.setup_picking(picker(files={"notes.json": json.dumps(notes, ensure_ascii=False)}), decision=CLI)
-        self.serve()  # 没有草稿要批准：这次 Run 不为那条待办停下
+        self.serve()  # no drafts to approve: this Run does not stop for that inbox item
         runs = self.home.picking_runs()
         self.assertEqual([a["status"] for a in runs], ["succeeded", "succeeded"])
-        self.assertEqual(self.home.issues(), {}, "需要内核的事不建成工作项")
+        self.assertEqual(self.home.issues(), {}, "matters that need the Kernel are not made into Orders")
         inbox = self.home.inbox()
-        self.assertEqual(len(inbox), 1, "同一件事第二轮没有再提，待办里只有一项")
+        self.assertEqual(len(inbox), 1, "the same matter is not raised again in round two: one inbox item")
         self.assertEqual(inbox[0]["kind"], "question")
         self.assertIn("让选活 Run 能读到 PR 的评审意见", inbox[0]["question"])
         self.assertIn("现在看不到上次为什么被退回", inbox[0]["question"])
         self.assertEqual(len(self.home.events("picking_ask")), 1)
-        # 第二轮的材料里：上一轮的“下一次再提”原样递回来；“需要内核”的事标着决定方还没回答。
+        # In round two's materials: last round's "next time" items come back as they were; "needs the Kernel" items are marked as not yet answered.
         carry = (Path(runs[1]["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
         self.assertIn("等 #1 做成之后，再提“把 hello 接进帮助”", carry)
         self.assertIn("让选活 Run 能读到 PR 的评审意见", carry)
@@ -775,7 +775,7 @@ class AfterTheRehearsal(Case):
         self.serve()
         self.assertEqual(self.home.issues(), {})
         inbox = self.home.inbox()
-        self.assertEqual(len(inbox), 2, "两件事各一项；第二轮原样再提不重复进")
+        self.assertEqual(len(inbox), 2, "one item per matter; raised again as is in round two, not added twice")
         self.assertIn("先做 board 还是先做分诊？", inbox[0]["question"])
         self.assertIn("先 board", inbox[0]["question"])
         self.assertIn("先分诊", inbox[0]["question"])
@@ -807,7 +807,7 @@ class AfterTheRehearsal(Case):
         self.assertNotIn("SIA 暂停picking its own work", status, "this is not a gate: no unpause needed")
         inbox = self.home.inbox()
         self.assertEqual(self.home.sia("reject", str(inbox[0]["number"]), "不做").returncode, 0)
-        self.serve()  # 关掉一张，数量降下来：自己接着选
+        self.serve()  # one is closed, the number drops: it picks again by itself
         self.assertGreater(len(self.home.picking_runs()), 1)
 
     def test_notes_written_wrong_are_not_taken_and_the_round_says_so(self):
@@ -818,7 +818,7 @@ class AfterTheRehearsal(Case):
         self.assertIn("the Kernel did not take", picking._summary(self.home.picking_runs()[0]))
 
 
-# ====================================================================== 目标仓库（picking.goal_repo）
+# ====================================================================== goal repository (picking.goal_repo)
 
 OWNER, GOAL_REPO = "william", "william/sia-goal"
 FIVE = {"planning/open-items.md", "planning/in-progress.md", "planning/recent-runs.md", "planning/followups.md",
@@ -1094,11 +1094,11 @@ class OneIssuePerQuestion(Case):
         self.assertEqual(a2["picking"]["goal"]["plan"], self.filed("plan")[0][0])
 
 
-# ====================================================================== 同一套上限
+# ====================================================================== the same limits
 
 class TriageLeavesPickingAlone(Case):
-    """分诊 Agent（ADR-0022）只管把关方的 ready-for-agent 建议和实例在 Run 中途的提问。
-    选活的草稿和它转来的事，在分诊的每一档下都照旧只进决定方的待办，不交给分诊 Agent。"""
+    """The triage agent (ADR-0022) handles only the reviewer's ready-for-agent suggestions and an instance's questions mid-Run.
+    Picking's drafts and the matters it passes on still go only to the decision maker's inbox at every triage tier, never to the triage agent."""
 
     def test_drafts_and_asks_go_only_to_the_person_in_every_triage_mode(self):
         notes = {"needs_kernel": [{"what": "让选活 Run 能读到 PR 的评审意见", "why": "现在看不到上次为什么被退回"}]}
@@ -1131,7 +1131,7 @@ class ApprovalNoteBecomesPartOfTheItem(Case):
         self.assertEqual(self.home.issues()[1]["body"], lock["body"])
 
     def test_the_pickers_own_note_reaches_the_decision_maker_even_when_drafts_were_handed_in(self):
-        """正式运行第 257 次 Run：提了低一档的单，越档理由写在 note 里，决定方却看不到。"""
+        """Live Run 257: it proposed a lower-priority Order, the reason for skipping ahead was in its note, and the decision maker could not see it."""
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"),
                                        result={"note": "越过 p0 的 #61：已并进 #513，在等批准"}),
                                 {"max_empty_rounds": 1}, decision=CLI)
@@ -1142,15 +1142,15 @@ class ApprovalNoteBecomesPartOfTheItem(Case):
 
 class ProjectRunsInProgress(unittest.TestCase):
     def test_a_project_run_is_not_listed_as_touching_sias_files(self):
-        """正式运行第 278 次 Run：项目 Run 的实现区拿去和 SIA 的版本比，列出 168 个“动到的文件”。"""
+        """Live Run 278: a project Run's work area was compared with SIA's version and listed 168 "touched files"."""
         line = picking._touched_line(None, {"project": {"name": "console"}, "workspace": "/nonexistent"})
         self.assertIn("属于外部项目 console", line)
         self.assertNotIn("动到的文件", line)
 
 
 class WaitingOnRunsInProgress(Case):
-    """正式运行 a-0173/a-0175/a-0177：要改的文件被进行中的 Run 占着，这一轮不提——不是空转，不该关闸要人恢复。
-    选活实例在 .sia/result.json 里写 {"waiting_on": ["a-0001"]}。"""
+    """Live a-0173/a-0175/a-0177: the files to change are held by Runs in progress, so this round proposes nothing. Not idling: the gate must not close and wait for a person.
+    The picking instance writes {"waiting_on": ["a-0001"]} in .sia/result.json."""
 
     def setup_busy(self, waiting_on: list[str]) -> int:
         doing = impl_writes({"sia/hello_name.py": "x = 1\n"}, ask="名字默认叫什么？")
@@ -1161,7 +1161,7 @@ class WaitingOnRunsInProgress(Case):
 
     def test_a_round_waiting_on_a_run_in_progress_is_not_empty_and_the_next_one_starts_by_itself(self):
         self.setup_busy(["a-0001"])
-        self.serve(expect=3)  # 第 1 次 Run 停下等决定方；起一轮选活，它说在等 a-0001
+        self.serve(expect=3)  # Run 1 stops for the decision maker; a picking round starts and says it waits on a-0001
         runs = self.home.picking_runs()
         self.assertEqual(len(runs), 1, "the Run it waits on has not ended: no new round")
         self.assertEqual(runs[0]["picking"]["waiting_on"], ["a-0001"])
@@ -1169,12 +1169,12 @@ class WaitingOnRunsInProgress(Case):
         self.assertNotIn("SIA 暂停picking its own work", status)
         self.assertIn("it waits on Runs in progress (a-0001): not an empty round", status)
         self.assertIn("（a-0001）", (Path(runs[0]["workspace"]) / "review" / "planning" / "in-progress.md").read_text())
-        self.serve(expect=3)  # 再运行也一样：还在等
+        self.serve(expect=3)  # the same when served again: still waiting
         self.assertEqual(len(self.home.picking_runs()), 1)
 
         n = self.home.inbox()[0]["number"]
         self.assertEqual(self.home.sia("answer", str(n), "叫 world").returncode, 0)
-        self.serve()  # a-0001 做完换上之后，内核自动再起一轮（这时它说的 a-0001 已不在进行中：照旧算空轮）
+        self.serve()  # after a-0001 is done and swapped in, the Kernel starts a round by itself (the a-0001 it names is no longer in progress: an empty round as usual)
         runs = self.home.picking_runs()
         self.assertGreaterEqual(len(runs), 2)
         self.assertEqual(runs[1]["picking"]["waiting_on"], [])
@@ -1188,7 +1188,7 @@ class WaitingOnRunsInProgress(Case):
         self.assertEqual(self.home.picking_runs()[0]["picking"]["waiting_ignored"], ["a-0099"])
 
 
-# 9800cc1 的筛查里严判那四类的部分，原样冻在这里（词表、繁体、规范化、找法），当作新筛查必须包住的下限（ADR-0034 第 4 条）。
+# The strict four kinds of the 9800cc1 screen, frozen here as they were (word list, traditional characters, normalizing, matching): the floor the new screen must cover (ADR-0034 point 4).
 def _old_word(*words: str) -> str:
     return "|".join(rf"(?<![A-Za-z]){w}(?![A-Za-z])" for w in words)
 
@@ -1219,14 +1219,14 @@ def _old_normal(text) -> str:
 
 
 def old_strict(text) -> list[str]:
-    """9800cc1 的 screen() 在这四类上的结果。"""
+    """What 9800cc1's screen() gives on these four kinds."""
     t = re.sub(r"\s+", " ", _old_normal(text))
     squeezed = re.sub(r"(?<=[^\x00-\x7f]) (?=[^\x00-\x7f])", "", t)
     return [kind for kind, p in _OLD_PATTERNS if p.search(t) or p.search(squeezed)]
 
 
 def _wrapped(text: str, how: int) -> str:
-    """每个词（英文词、数字、每个中文字）套上反引号或 <code> 标签；how 为 0 原样。"""
+    """Wrap each word (an English word, a number, each Chinese character) in backquotes or <code> tags; how 0 leaves it as it is."""
     if not how:
         return text
     left, right = ("`", "`") if how == 1 else ("<code>", "</code>")
@@ -1234,9 +1234,9 @@ def _wrapped(text: str, how: int) -> str:
 
 
 class StrictScreenContainsTheOldOne(unittest.TestCase):
-    """ADR-0034 第 4 条：凭据、删数据、钱或账号、仓库可见性这四类，9800cc1 的筛查在去掉样板子句以后的文字上认得的，
-    新筛查都认得。拿冻住的 9800cc1 筛查逐条核对：这个文件里的表、审查的 321 条（tests/fixtures/order_screen_probes.json）、
-    再把每条严判的要求和量过的提到前后拼、插在中间，隔句号或换行，每个词套反引号或标签，拼出几千条。"""
+    """ADR-0034 point 4: for credentials, deleting data, money or accounts and repository visibility, whatever the 9800cc1 screen knew in the text without template clauses,
+    the new screen knows too. Checked one by one against the frozen 9800cc1 screen: the tables in this file, review's 321 probes (tests/fixtures/order_screen_probes.json),
+    and thousands more made by putting each strict request before, after and inside measured mentions, split by full stops or line breaks, each word in backquotes or tags."""
 
     PROBES = json.loads((Path(__file__).parent / "fixtures" / "order_screen_probes.json").read_text(encoding="utf-8"))
 
@@ -1292,8 +1292,8 @@ class LiteralHitsAreKept(Case):
 
 class ProgramErrorsAreNotEmptyRounds(Case):
     def test_rounds_that_failed_because_the_program_errored_do_not_pause_picking(self):
-        """正式运行 a-0214、a-0215：Codex 报错（workspace routing discovery failed）的两轮被当成空轮，把选活停了。
-        程序报错已经计入按程序分开的连续失败，不再算空轮。"""
+        """Live a-0214, a-0215: two rounds where Codex failed (workspace routing discovery failed) counted as empty rounds and stopped picking.
+        A program error already counts toward that program's failures in a row; it is no longer an empty round."""
         self.home.setup_picking(picker(error=True))
         self.serve(expect=None)
         runs = self.home.picking_runs()
@@ -1312,8 +1312,8 @@ class SameLimitsAsAnyRun(Case):
         a = self.home.picking_runs()[0]
         self.assertEqual(a["status"], "limit_reached")
         self.assertEqual(a["spent_usd"], "9.0")
-        self.assertEqual(self.home.issues(), {}, "停在上限的选活 Run 不建工作项")
-        self.serve(expect=3)  # 它停在半路时不再起新的选活 Run
+        self.assertEqual(self.home.issues(), {}, "a picking Run stopped at its limit makes no Orders")
+        self.serve(expect=3)  # while it is stopped halfway, no new picking Run starts
         self.assertEqual(len(self.home.picking_runs()), 1)
 
 

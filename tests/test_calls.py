@@ -23,7 +23,7 @@ from kernel import agents, calls, gates, launcher, login_check, plan_usage, sand
 RESETS = int(time.time()) + 3600
 
 
-def claude(said: str | None, reading: str | None = None, answer: str = "做完了") -> str:
+def claude(said: str | None, reading: str | None = None, answer: str = "done") -> str:
     """Claude Code's stream: an optional rate-limit reading, then a result line (an error when it said something)."""
     lines = [json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": reading, "resetsAt": RESETS}})] \
         if reading else []
@@ -71,7 +71,7 @@ class Case(unittest.TestCase):
             during()  # what the program does in its (already prepared) home while it runs
             return sandbox, printed, code
         with mock.patch.object(sandbox_run, "run", run):
-            return calls.call(self.k, self.a, adapter, self.inst[adapter.name], "做点事", Decimal("1"), self.cfg,
+            return calls.call(self.k, self.a, adapter, self.inst[adapter.name], "do something", Decimal("1"), self.cfg,
                               lambda: 60.0)
 
 
@@ -80,13 +80,13 @@ class Endings(Case):
         claude_code, codex_ = agents.ClaudeCodeAdapter(), agents.CodexAdapter()
         for name, adapter, printed, sandbox, want in (
                 ("done", claude_code, claude(None), "finished", ("ok", None)),
-                ("plain error", claude_code, claude("出错了"), "finished", ("error", None)),
+                ("plain error", claude_code, claude("something went wrong"), "finished", ("error", None)),
                 ("used up", claude_code, claude(USAGE_LIMIT), "finished", ("quota", agents.Quota())),
-                ("reading says used up", claude_code, claude("出错了", "rejected"), "finished",
+                ("reading says used up", claude_code, claude("something went wrong", "rejected"), "finished",
                  ("quota", agents.Quota(RESETS))),
                 ("login", claude_code, claude(LOGIN), "finished", ("login", agents.Login())),
                 ("codex used up", codex_, codex(USAGE_LIMIT), "finished", ("quota", agents.Quota())),
-                ("codex plain error", codex_, codex("出错了"), "timeout", ("timeout", None))):
+                ("codex plain error", codex_, codex("something went wrong"), "timeout", ("timeout", None))):
             with self.subTest(name):
                 ending, out = self.call(adapter, printed, sandbox, 0 if name == "done" else 1)
                 self.assertEqual((ending, out.stop), want)
@@ -128,7 +128,7 @@ class Endings(Case):
             sessions.mkdir(parents=True)
             (sessions / "rollout-t-1.jsonl").write_text(json.dumps({"payload": {"type": "token_count", "rate_limits": {
                 "primary": {"used_percent": 100, "window_minutes": 300, "resets_at": 99_999_999_999}}}}) + "\n")
-        ending, out = self.call(agents.CodexAdapter(), codex("出错了"), during=reading)
+        ending, out = self.call(agents.CodexAdapter(), codex("something went wrong"), during=reading)
         latest = time.time() + plan_usage.LONGEST_WAIT_SECONDS
         self.assertEqual(ending, "quota")
         self.assertLessEqual(out.stop.until, latest)
@@ -139,12 +139,12 @@ class Endings(Case):
 
     def test_a_call_that_went_through_has_no_stop(self):
         with self.assertRaises(ValueError):
-            agents.CallOutcome(True, Decimal("0"), "做完了", stop=agents.Login())
+            agents.CallOutcome(True, Decimal("0"), "done", stop=agents.Login())
 
 
 class WhatAStopHolds(Case):
     def test_a_cap_holds_nothing_and_an_unknown_stop_is_refused(self):
-        cap = agents.CallOutcome(False, Decimal("0"), "到了这次调用的词元上限。", stop=agents.Cap())
+        cap = agents.CallOutcome(False, Decimal("0"), "hit this call's token cap.", stop=agents.Cap())
         self.assertIsNone(step.hold(self.k, self.a, "opencode", cap))
         self.assertEqual((gates.exhausted_until(self.k), login_check.broken(self.k)), ({}, {}))
         with self.assertRaises(TypeError):

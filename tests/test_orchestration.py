@@ -330,7 +330,7 @@ class Locking(Case):
         self.assertIn("原验收条件自相矛盾", approvals[0]["content"])
         relocks = [e for e in self.home.events("item_locked") if e["issue"] == n]
         self.assertEqual([(e["version"], e["reason"]) for e in relocks],
-                         [(1, "决定方批准"), (2, "原验收条件自相矛盾")])
+                         [(1, "approved by the decision maker"), (2, "原验收条件自相矛盾")])
         self.assertEqual(self.home.gh.get_issue(n)["body"], new_body)
         # 改动之后的审查对照的是新锁定的内容。
         reviewer_prompt = [c for c in self.home.calls() if c["role"] == "reviewer"][0]["session_prompts"][0]
