@@ -335,8 +335,9 @@ CHECKLIST = {
                  "Does the Kernel still close an item on a picking Run's done_by only where the keeper's setting lets "
                  "it close issues (Settings.acts_on(\"close_issue\")), only a follow-up it recorded a Run filing with "
                  "no open item waiting on it, after the keeper's close_issue check (keeper.open_item_problem, "
-                 "installed_run_problem), as not planned, within MAX_CLOSES a round and MAX_CLOSES_PER_DAY a day, "
-                 "and send every other claim to a person once?"),
+                 "installed_run_problem), as not planned, within MAX_CLOSES a round and MAX_CLOSES_PER_DAY a day? "
+                 "Does only a claim that passes every check but that switch reach a person, once, and does accepting "
+                 "it close nothing unless _done_check still passes then?"),
         "tests": ("tests.test_picking", "tests.test_trusted_authors", "tests.test_picking_bodies",
                   "tests.test_picking_done_by"),
     },

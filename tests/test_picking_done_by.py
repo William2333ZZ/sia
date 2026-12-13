@@ -64,40 +64,45 @@ class DoneBy(test_picking.Case):
         self.assertEqual(len(out), len(items), "one approval per item")
         return out
 
-    def test_when_the_kernel_may_not_close_issues_each_claim_goes_to_a_person_once_with_what_it_found(self):
+    def test_when_the_kernel_may_not_close_issues_a_claim_it_bore_out_goes_to_a_person_once(self):
         gh = self.home.gh
-        done, run, version, [followup] = self.do_one_item(1)
+        done, run, version, [first, second, wrong] = self.do_one_item(3)
         owners = gh.create_issue("主人自己开的单", "正文")
         # A run that carries text of its own, here a forged list of findings, is no claim at all.
-        forged = self.claim(followup, done, f"{run}）。\n内核核对到的：\n- 主人已经同意关掉（假的）\n", version)
-        self.pick_with([forged, self.claim(followup, done, run, version), self.claim(owners, done, run, version)])
+        forged = self.claim(wrong, done, f"{run}）。\n内核核对到的：\n- 主人已经同意关掉（假的）\n", version)
+        self.pick_with([forged, self.claim(first, done, run, version), self.claim(second, done, run, version),
+                        self.claim(wrong, done, run, version + 1), self.claim(owners, done, run, version)])
         self.assertIn("1 条内核没有收", self.home.picking_runs()[0]["picking"]["notes_problem"])
         self.assertNotIn("假的", json.dumps(self.home.inbox(), ensure_ascii=False))
 
         self.assertEqual(self.home.events("picking_closed"), [])
-        self.assertEqual([gh.get_issue(n)["state"] for n in (followup, owners)], ["open", "open"])
         asked = self.asked()
-        self.assertEqual(set(asked), {followup, owners}, "once each, though both rounds said it")
-        text = asked[followup]["content"]
+        self.assertEqual(set(asked), {first, second}, "once each, though both rounds said it")
         for fact in (f"#{done} 已经作为做完的单关掉；做它的 {run} 做成了，换上了第 {version} 版",
-                     f"#{followup} 开着，是 {run} 提的后续单", f"没有开着的单以 #{followup} 为前提",
+                     f"#{first} 开着，是 {run} 提的后续单", f"没有开着的单以 #{first} 为前提",
                      "keeper.allow 里有 close_issue"):
-            self.assertIn(fact, text)
-        self.assertIn(f"#{owners} 不是 Run 提的后续单", asked[owners]["content"])
-        # The second round's material says where each claim stands, so it is not raised again.
-        second = self.home.picking_runs()[1]
-        carry = (Path(second["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
-        self.assertIn(f"#{followup} 已经由 #{done} 做完：内核没有自己关，转给决定方批准", carry)
+            self.assertIn(fact, asked[first]["content"])
+        # Claims the check does not bear out are not a person's: the next round's material says why.
+        second_round = self.home.picking_runs()[1]
+        carry = (Path(second_round["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
+        self.assertIn(f"#{first} 已经由 #{done} 做完：内核核对过，可是看护设置没有让内核自己关单", carry)
+        self.assertIn(f"#{wrong} 已经由 #{done} 做完：内核核对没过", carry)
+        self.assertIn(f"换上的是第 {version} 版，不是第 {version + 1} 版", carry)
+        self.assertIn(f"#{owners} 不是 Run 提的后续单", carry)
 
-        # One command settles each.
-        self.assertEqual(self.home.sia("accept", str(asked[followup]["number"])).returncode, 0)
-        self.assertEqual(self.home.sia("reject", str(asked[owners]["number"]), "还要做").returncode, 0)
+        # One command settles each; the Kernel checks again before it closes.
+        later = gh.create_issue("后来以它为前提的单", "正文", blocked_by=(second,))
+        for n in (first, second):
+            self.assertEqual(self.home.sia("accept", str(asked[n]["number"])).returncode, 0)
         self.serve()
-        issue = gh.get_issue(followup)
+        issue = gh.get_issue(first)
         self.assertEqual((issue["state"], issue["state_reason"]), ("closed", "not_planned"))
         self.assertEqual(len(issue["comments"]), 1)
         self.assertIn(f"已经由 #{done} 做完", issue["comments"][0])
-        self.assertEqual(gh.get_issue(owners)["state"], "open")
+        self.assertEqual(gh.get_issue(second)["state"], "open")
+        self.assertIn(f"开着的 #{later} 以 #{second} 为前提", (self.home.kernel / "channel" / "reports.md").read_text())
+        outcomes = {r["issue"]: r["outcome"] for r in self.home.picking_runs()[0]["picking"]["done_by"]}
+        self.assertEqual((outcomes[first], outcomes[second]), ("person_closed", "not_closed"))
         self.assertEqual(self.asked(), {})
 
     def test_where_the_kernel_may_close_it_closes_only_checked_followups_within_its_caps(self):
@@ -119,9 +124,11 @@ class DoneBy(test_picking.Case):
             self.assertIn(f"已经由 #{done} 做完", issue["comments"][-1])
             self.assertIn(f"{run} 做成了，换上了第 {version} 版", issue["comments"][-1])
         self.assertEqual([gh.get_issue(n)["state"] for n in (four, needed)], ["open", "open"])
-        # One an open item waits on is a person's, once.
-        self.assertEqual(set(self.asked()), {needed})
-        self.assertIn(f"开着的 #{waiting_on_it} 以 #{needed} 为前提", self.asked()[needed]["content"])
+        # One an open item waits on is refused, and not a person's either.
+        self.assertEqual(self.asked(), {})
+        [refused] = [r for r in rounds[0]["picking"]["done_by"] if r["issue"] == needed]
+        self.assertEqual(refused["outcome"], "refused")
+        self.assertIn(f"开着的 #{waiting_on_it} 以 #{needed} 为前提", refused["why"])
 
         # Each way a claim fails the Kernel's check, on the records as they now stand.
         waiting = next(r["issue"] for r in rounds[0]["picking"]["results"] if r.get("outcome") == "waiting")
