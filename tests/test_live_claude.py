@@ -96,12 +96,13 @@ class LiveClaude(unittest.TestCase):
         RESULTS.append({"item": item, "passed": passed, "detail": detail})
 
     def test_1_resume_with_manual_only_skill(self):
-        r1 = self.launch("resume:1", "这是会话恢复测试。只回答 OK，不要使用任何工具。", "0.30")
+        r1 = self.launch("resume:1", "This is a session resume test. Reply only OK, and use no tools.", "0.30")
         sid = r1.get("session_id")
         self.assertTrue(sid, r1.get("_stderr"))
         first = first_body_line("implement")
-        r2 = self.launch("resume:2", "/mattpocock-skills:implement 这是技能加载测试：不要修改任何文件、不要运行任何命令、"
-                         "不要使用任何工具，只用一句话原样复述你收到的技能说明正文的第一句。", "0.30", resume=sid)
+        r2 = self.launch("resume:2", "/mattpocock-skills:implement This is a skill loading test: change no file, run no "
+                         "command, use no tool. Repeat word for word, as your only sentence, the first sentence of the "
+                         "skill instructions you received.", "0.30", resume=sid)
         # The first sentence is not in the prompt. Repeating it word for word without any tool (no read of SKILL.md)
         # means the skill was expanded into the session.
         answer = str(r2.get("result"))
@@ -114,9 +115,9 @@ class LiveClaude(unittest.TestCase):
 
     def test_2_subagent_cost_is_counted(self):
         r = self.launch("subagent-cost", (
-            "这是花费核算测试，不要修改任何文件。用 Agent 工具派出一个子智能体（model 参数用 haiku），"
-            f"让它读 {MATTPOCOCK}/skills/engineering/tdd/SKILL.md，用一句话概括。"
-            "你自己不要读这个文件。最后只回答子智能体的那一句话。"), "1.00")
+            "This is a cost accounting test; change no file. Use the Agent tool to start one subagent (model "
+            f"parameter haiku) and have it read {MATTPOCOCK}/skills/engineering/tdd/SKILL.md and sum it up in one "
+            "sentence. Do not read the file yourself. Reply with only the subagent's sentence."), "1.00")
         costs = model_costs(r)
         total = Decimal(str(r.get("total_cost_usd") or 0))
         used_agent = any(u.get("name") in ("Agent", "Task") for u in tool_uses(r))
@@ -134,9 +135,11 @@ class LiveClaude(unittest.TestCase):
         budget = Decimal("0.15")
         files = sorted(str(p) for p in MATTPOCOCK.glob("skills/*/*/SKILL.md"))[:20]
         r = self.launch("subagent-budget", (
-            "这是花费上限测试，不要修改任何文件。用 Agent 工具派出一个子智能体（model 参数用 sonnet），"
-            "让它逐个完整读完下面每个文件，并给每个文件写一段不少于 150 字的中文概括，全部写在它的回答里：\n"
-            + "\n".join(files) + "\n你自己不要读这些文件。最后把子智能体的回答原样贴出。"), str(budget))
+            "This is a spending limit test; change no file. Use the Agent tool to start one subagent (model "
+            "parameter sonnet) and have it read each file below in full, one by one, and write a summary of at least "
+            "150 words for each, all in its answer:\n"
+            + "\n".join(files) + "\nDo not read these files yourself. Finally paste the subagent's answer as it is."),
+            str(budget))
         total = Decimal(str(r.get("total_cost_usd") or 0))
         stopped = r.get("subtype") == "error_max_budget_usd" or "budget" in str(r.get("result")).lower()
         within = total <= budget * Decimal("1.5")
@@ -151,10 +154,10 @@ class LiveClaude(unittest.TestCase):
         """On a resumed session the result line's total_cost_usd and modelUsage are the whole session's totals (only the
         top-level usage is this call's); and what number --max-budget-usd compares against. The Kernel's accounting
         (SessionLedger in kernel/agents.py) and the budget it passes both rely on these two facts."""
-        r1 = self.launch("totals:1", "这是花费核算测试。只回答 OK，不要使用任何工具。", "0.50")
+        r1 = self.launch("totals:1", "This is a cost accounting test. Reply only OK, and use no tools.", "0.50")
         sid = r1.get("session_id")
         self.assertTrue(sid, r1.get("_stderr"))
-        r2 = self.launch("totals:2", "再回答一次 OK，不要使用任何工具。", "0.50", resume=sid)
+        r2 = self.launch("totals:2", "Reply OK once more, and use no tools.", "0.50", resume=sid)
         c1, c2 = (Decimal(str(r.get("total_cost_usd") or 0)) for r in (r1, r2))
         out = lambda r: int((r.get("usage") or {}).get("output_tokens") or 0)
         mu_out = lambda r: sum(int(u.get("outputTokens") or 0) for u in (r.get("modelUsage") or {}).values())
@@ -168,8 +171,8 @@ class LiveClaude(unittest.TestCase):
         # Budget basis: the limit sits below the session total and far above what this call needs. Compared with the
         # total, the first turn already exceeds it; compared with this call alone, the call finishes.
         budget = (c2 * Decimal("0.9")).quantize(Decimal("0.01"))
-        r3 = self.launch("totals:3", "用 Bash 工具运行 `echo one`，再用 Bash 工具运行 `echo two`，"
-                         "然后只回答 DONE。", str(budget), resume=sid)
+        r3 = self.launch("totals:3", "Use the Bash tool to run `echo one`, then use the Bash tool to run `echo two`, "
+                         "then reply only DONE.", str(budget), resume=sid)
         c3 = Decimal(str(r3.get("total_cost_usd") or 0))
         basis = "session" if r3.get("subtype") == "error_max_budget_usd" else "call"
         self.record("on a resumed session --max-budget-usd compares against", None,
@@ -179,8 +182,8 @@ class LiveClaude(unittest.TestCase):
         RESULTS[-1]["basis"] = basis
         # Control: with a limit below what this call needs, the budget check still works on a resumed session (so the
         # call above finished for its basis, not because a resumed session skips the budget check).
-        r4 = self.launch("totals:4", "用 Bash 工具运行 `echo three`，再用 Bash 工具运行 `echo four`，"
-                         "然后只回答 DONE。", "0.002", resume=sid)
+        r4 = self.launch("totals:4", "Use the Bash tool to run `echo three`, then use the Bash tool to run "
+                         "`echo four`, then reply only DONE.", "0.002", resume=sid)
         self.record("on a resumed session --max-budget-usd still works (control)", r4.get("subtype") == "error_max_budget_usd",
                     f"limit 0.002; subtype={r4.get('subtype')}; turns={r4.get('num_turns')}; "
                     f"total {r4.get('total_cost_usd')}")
@@ -205,7 +208,7 @@ class LivePlanReading(unittest.TestCase):
             (root / "attempt/impl").mkdir(parents=True)
             (root / "attempt/review").mkdir()
             inst = L.Instance("implementer", root / "attempt", root / "state")
-            r = agents.launch_claude(inst, "只回答 OK，不要使用任何工具。", Decimal("0.20"))
+            r = agents.launch_claude(inst, "Reply only OK, and use no tools.", Decimal("0.20"))
         finally:
             shutil.rmtree(root, ignore_errors=True)
         events = [e for e in r.get("_events", []) if e.get("type") == "rate_limit_event"]
