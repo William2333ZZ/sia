@@ -111,7 +111,7 @@ HUMAN_CATEGORIES = {
 HUMAN_WORDS = {
     "kernel": (r"[内內]核", r"(?<![a-z])kernel(?![a-z])", r"[内內]核[变變]更"),
     "limits": (r"上限", r"限[额額]", r"[权權]限", r"放[宽寬]", r"沙箱", r"(?<![a-z])limits?(?![a-z])", r"permission", r"sandbox",
-               r"per_attempt", r"plan_limits", r"parallel_attempts", r"quota", r"(?<![a-z])loosen", r"(?<![a-z])relax"),
+               r"per_attempt", r"plan_limits", r"parallel_attempts", r"(?<![a-z])quotas?(?![a-z])", r"(?<![a-z])loosen", r"(?<![a-z])relax"),
     "credentials": (r"[凭憑][据據]", r"密[钥鑰]", r"密[码碼]", r"令牌", r"登[录錄]", r"(?<![a-z])token", r"credential", r"secret",
                     r"api[_ -]?key", r"keychain", r"auth\.json", r"oauth", r"password", r"passwd", r"passphrase",
                     r"(?<![a-z])(?:logins?|logged[ -]?in|logging[ -]?in|log-in|sign(?:s|ed|ing)?[ -]?in)(?![a-z])",
