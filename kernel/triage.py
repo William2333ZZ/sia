@@ -236,7 +236,7 @@ def parse_answer(text: str, kind: str, policy: str) -> tuple[dict | None, str]:
         return None, f"分诊智能体引用了决定规则里没有的规则 {'、'.join(unknown)}"
     out = {"rule": rules, "reason": reason, "decision_text": decision}
     if _says(decision, "missing"):  # 按上交处理，统计时和"拿不准"分开数
-        return {**out, "decision": "escalate", "missing": re.split(r"[:：]", decision, 1)[-1].strip() or decision,
+        return {**out, "decision": "escalate", "missing": re.split(r"[:：]", decision, maxsplit=1)[-1].strip() or decision,
                 "note": reason}, ""
     if _says(decision, "escalate") or "L" in cited:
         return {**out, "decision": "escalate", "note": reason}, ""

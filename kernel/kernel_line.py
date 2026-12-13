@@ -375,7 +375,7 @@ SPECIAL = "special"  # 管道、套接字、设备：不读（读管道会一直
 
 # 每个候选换上前都跑的几组规矩测试（都很快）
 ALWAYS_TESTS = ("tests.test_boundaries", "tests.test_seed_project", "tests.test_kernel_line", "tests.test_kernel_line_open",
-                "tests.test_core_review")
+                "tests.test_core_review", "tests.test_language")
 WHY_RULES, WHY_CHANGED, WHY_USES = "每次都跑的规矩", "这次新加或改了的测试", "直接用到了改动的模块"
 
 

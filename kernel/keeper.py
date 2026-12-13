@@ -791,6 +791,18 @@ def prompt(s: Settings, orders: bool = False) -> str:
 
 # ====================================================================== 材料
 
+def status_view(status: str, attempts: list[dict], hidden: dict[int, str]) -> str:
+    """`sia status` as the keeper gets it: its head, then the last twelve Runs, each written from its record, with
+    `hidden[number]` in place of a hidden Run's details. Nothing is cut out of the status text but the head, before
+    the first Run's heading, so no wording of a heading and no heading a Run's own words imitate lets a hidden
+    section through; when that heading is not there, the head is left out (ADR-0038)."""
+    cut = status.find("\n" + run_heading(attempts[0]) + "\n") if attempts else len(status)
+    head = status[:cut] if cut >= 0 else "(The head of `sia status` could not be told apart from the Runs: left out.)"
+    sections = [attempt_text(a) if a["number"] not in hidden else f"{run_heading(a)}\n{hidden[a['number']]}"
+                for a in attempts[-12:]]
+    return "\n\n".join([head.rstrip(), *sections])
+
+
 def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, orders=(), known=None) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     st = _load(k)
@@ -802,20 +814,12 @@ def write_materials(k, cfg, s: Settings, facts: dict, seen: Look, dest: Path, or
     # 现在的状况：`sia status` 的开头，加最近十来次 Run（全部历史太长，也用不上）。里面有实例和工作项写的字：整份当引用。
     # Kernel Line 的 Run 整段不递：等批准的那一段里有指纹和批准的命令，那是给批准人看的。
     # 选活 Run 的细节也不递：里面摘着它提的草稿的原话，只能由人定的单的正文不进看护的任何材料（ADR-0032）。
-    # Each Run's section is written from its record, not cut out of the status text: no wording of a heading, and no
-    # heading a Run's own words imitate, can let a hidden section through (ADR-0038). Only the head is cut, before
-    # the first Run's heading; when that heading is not there, the head is left out.
     hidden = {a["number"]: f"- 改 Kernel 的 Run：{KERNEL_LINE_ONLY_PEOPLE}，细节不递给你。" for a in attempts
               if on_kernel_line(a)}
     hidden.update({a["number"]: "- 选活 Run：它提的 Order 要你判的在 orders.md 里，细节不在这里重复。" for a in attempts
                    if a.get("kind") == picking.KIND and a["number"] not in hidden})
-    status = k.status()[1]
-    cut = status.find("\n" + run_heading(attempts[0]) + "\n") if attempts else len(status)
-    head = status[:cut] if cut >= 0 else "(The head of `sia status` could not be told apart from the Runs: left out.)"
-    sections = [attempt_text(a) if a["number"] not in hidden else f"{run_heading(a)}\n{hidden[a['number']]}"
-                for a in attempts[-12:]]
     (dest / "status.md").write_text("\n".join(["# SIA 现在的状况（`sia status` 的原文）", "", UNTRUSTED, "",
-                                               *quoted("\n\n".join([head.rstrip(), *sections]), 20000)]) + "\n")
+                                               *quoted(status_view(k.status()[1], attempts, hidden), 20000)]) + "\n")
 
     lines = ["# 因为连续没做成被暂停派活的程序", "", UNTRUSTED, ""]
     for program, numbers in sorted(seen.paused.items()):

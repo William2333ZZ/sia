@@ -223,7 +223,7 @@ class Stops(Case):
                     self.assertEqual(self.run_()["status"], "succeeded")
                     self.assertEqual(self.causes(), [("service", 1)])
                 else:
-                    self.assertNotIn("stop_kind", a)
+                    self.assertEqual(a.get("stop_kind"), "person")  # marked by kind since ADR-0038
                     self.serve(expect=3)
                     self.assertEqual(self.run_()["status"], "stopped")
                     self.assertEqual(self.causes(), [])
