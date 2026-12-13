@@ -98,6 +98,7 @@ class TriageWords(unittest.TestCase):
 
     def test_a_log_kept_in_a_place_is_not_a_login(self):
         self.assertEqual(triage.screen_hits("write the log in the change note"), [])
+        self.assertEqual(triage.screen_hits("use quotation marks"), [])
 
 
 class LinesThatImitateTheKernel(unittest.TestCase):
