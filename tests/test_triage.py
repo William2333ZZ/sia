@@ -355,5 +355,52 @@ class Config(unittest.TestCase):
         decision.from_config({"decision_maker": {"kind": "cli", "triage": {"labels": "shadow"}}}, Path("/tmp"))
 
 
+class AnswerFailsSafe(unittest.TestCase):
+    """The kickoff invites English answers, so the reading only ever moves toward a person: decision lines that
+    differ, or rule L anywhere in the rules however the letters are listed, go to a person; nothing refused before
+    is read now."""
+
+    policy = "### A. one\n### C. two\n### H. ask\n### L. people\n"
+
+    def parse(self, text: str, kind: str = "approval") -> tuple[dict | None, str]:
+        from kernel import triage
+        return triage.parse_answer(text, kind, self.policy)
+
+    def chinese(self, decision: str, rules: str) -> str:
+        """The answer in the Chinese form triage-role.md teaches, built from the parser's own words."""
+        from kernel import triage
+        word, rule, reason = triage.FIELDS
+        return f"{word}\uff1a{decision}\n{rule}\uff1a{rules}\n{reason}\uff1ar"
+
+    def test_rule_l_listed_without_the_rule_word_escalates(self):
+        from kernel import triage
+        rule = list(triage.FIELDS)[1]
+        approve = triage.DECISIONS["approve"][0]
+        for text in ("Decision: approve\nRules: rule A, L\nReason: r", "Decision: approve\nRules: rule A and L\nReason: r",
+                     "Decision: approve\nRules: rule A\nRules: rule L\nReason: r",
+                     self.chinese(approve, f"{rule} A\u3001L"), self.chinese(approve, f"{rule}A\u548cL")):
+            with self.subTest(text):
+                self.assertEqual(self.parse(text)[0]["decision"], "escalate")
+
+    def test_decision_lines_that_differ_go_to_a_person(self):
+        from kernel import triage
+        approve = triage.DECISIONS["approve"][0]
+        for text, kind in (("Decision: approve\nRules: rule A\nReason: r\nDecision: escalate", "approval"),
+                           (self.chinese(approve, "rule A") + "\nDecision: reject and close", "approval"),
+                           ("Decision: use B\nDecision: use A\nRules: rule H\nReason: r", "question")):
+            with self.subTest(text):
+                d, problem = self.parse(text, kind)
+                self.assertEqual((d["decision"], problem), ("escalate", ""))
+                self.assertIn("different decision lines", d["note"])
+        d, _ = self.parse("Decision: approve\nDecision:  approve\nRules: rule A\nReason: r")
+        self.assertEqual(d["decision"], "approve", "the same decision written twice is one decision")
+
+    def test_what_was_refused_before_is_still_refused(self):
+        for text in ("Decision: approve\nRules: A, C\nReason: r", "Decision: approve\nRules: rule A, Q\nReason: r",
+                     "Decision: approve\nRules: none\nReason: r"):
+            with self.subTest(text):
+                self.assertIsNone(self.parse(text)[0])
+
+
 if __name__ == "__main__":
     unittest.main()

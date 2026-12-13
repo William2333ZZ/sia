@@ -27,8 +27,9 @@ In on mode the Kernel fixes these, and they always go to a person (the rules doc
   could be dodged by putting what matters in the body; a line that looks like the Kernel or the decision maker
   speaking is escalated too.
   Before screening, invisible characters are removed, and full-width and look-alike letters become plain ones;
-- what the triage agent escalates (the decision says "escalate" or cites rule L); an answer not in the fixed form,
-  missing any of decision / rules / reason, or citing a letter that is not in the rules;
+- what the triage agent escalates (the decision says "escalate" or cites rule L, however the letters are listed);
+  an answer with decision lines that differ; an answer not in the fixed form, missing any of decision / rules /
+  reason, or citing a letter that is not in the rules;
 - an Order to approve that this Run did not file (an Order made out of nowhere cannot be approved);
 - a Run that has already had the triage agent answer up to the cap (decision_maker.max_per_run, 10 by default);
 - no decision rules or role description.
@@ -266,9 +267,27 @@ def policy_rules(policy: str) -> set[str]:
     return set(re.findall(r"^#{2,4}\s*([A-Z])[.．、]", policy, re.MULTILINE))
 
 
-def _field(text: str, name: str) -> str | None:
-    m = re.search(rf"^\s*{FIELDS[name]}\s*[:：]\s*(.+?)\s*$", text, re.MULTILINE)
-    return m.group(1) if m else None
+def _fields(text: str, name: str) -> list[str]:
+    """Every line of the answer that gives this field, in either language, in order."""
+    return [m.group(1) for m in re.finditer(rf"^\s*{FIELDS[name]}\s*[:：]\s*(.+?)\s*$", text, re.MULTILINE)]
+
+
+ESCALATE_RULES = {"L"}  # a rule that always sends the matter to a person (decision-policy.md, rule L)
+_RULE_WORD = r"(?:\u89c4\u5219|(?i:rules?))"  # the field's word in Chinese, or rule / rules
+_LIST_SEPARATORS = r"[,\uff0c\u3001;\uff1b]|\s+(?:and|or)\s+|\u548c|\u53ca"  # commas, semicolons, "and", in both
+
+
+def _cited(rules: list[str]) -> tuple[set[str], set[str]]:
+    """(the letters cited as "rule X", every letter cited however listed). The second reads "rule A, L", and the
+    same list in Chinese, as A and L: a list item after a separator counts without the rule word."""
+    named = {x for line in rules for x in re.findall(rf"{_RULE_WORD}\s*([A-Z])", line)}
+    listed = set()
+    for line in rules:
+        for item in re.split(_LIST_SEPARATORS, line):
+            m = re.match(rf"\s*(?:{_RULE_WORD}\s*)?([A-Z])(?![A-Za-z])", item)
+            if m:
+                listed.add(m.group(1))
+    return named, named | listed
 
 
 # The answer's words in Chinese and in English (ADR-0038). English ignores case; Chinese stays exact.
@@ -294,20 +313,26 @@ def parse_answer(text: str, kind: str, policy: str) -> tuple[dict | None, str]:
 
     Readable: returns (content, ""). Unreadable, citing a letter that is not in the rules, or missing a line:
     returns (None, the reason in plain words), and it always goes to a person."""
-    decision, rules, reason = _field(text, "决定"), _field(text, "规则"), _field(text, "理由")
-    if not decision or not rules or not reason:
+    decisions, rules_lines, reasons = _fields(text, "决定"), _fields(text, "规则"), _fields(text, "理由")
+    if not decisions or not rules_lines or not reasons:
         return None, "the triage agent's answer is not in the fixed three-line form (decision / rules / reason)"
-    cited = re.findall(r"(?:规则|(?i:rule))\s*([A-Z])", rules)
-    if not cited:
+    decision, rules, reason = decisions[0], rules_lines[0], reasons[0]
+    named, cited = _cited(rules_lines)
+    if not named:
         return None, "the triage agent's answer cites no rule letter"
-    unknown = sorted(set(cited) - policy_rules(policy))
+    unknown = sorted(cited - policy_rules(policy))
     if unknown:
         return None, f"the triage agent cites rules that are not in the decision rules: {', '.join(unknown)}"
     out = {"rule": rules, "reason": reason, "decision_text": decision}
+    differ = list(dict.fromkeys(" ".join(d.split()) for d in decisions))
+    if len({d.casefold() for d in differ}) > 1:  # which one it meant is not the Kernel's guess: a person decides
+        return {**out, "decision": "escalate", "decision_text": " | ".join(differ),
+                "note": f"the triage agent wrote {len(differ)} different decision lines ({' | '.join(differ)}); "
+                        "the Kernel passes it to a person"}, ""
     if _says(decision, "missing"):  # handled as escalate; counted apart from "unsure"
         return {**out, "decision": "escalate", "missing": re.split(r"[:：]", decision, maxsplit=1)[-1].strip() or decision,
                 "note": reason}, ""
-    if _says(decision, "escalate") or "L" in cited:
+    if _says(decision, "escalate") or cited & ESCALATE_RULES:
         return {**out, "decision": "escalate", "note": reason}, ""
     if kind == "question":  # a question: the decision line is the answer to the instance (triage-role.md version 90)
         return {**out, "decision": "answer", "note": decision}, ""
