@@ -1,4 +1,4 @@
-"""What the Kernel hands every agent before prompts lose words to structure (docs/adr/0037-prose-to-structure.md).
+"""What the Kernel hands every agent before prompts lose words to structure (ADR-0037).
 
 Real sandboxed calls of the fake agent through calls.call, one per agent role: the prompt's {pstack} arrives as the
 Kernel's own pstack copy, which that role's sandbox reads, poteto-mode's links included, and the call's environment

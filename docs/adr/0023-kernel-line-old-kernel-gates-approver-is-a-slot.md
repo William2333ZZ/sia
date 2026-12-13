@@ -49,6 +49,16 @@ file, so the record keeps its own file. The other decisions in force are in [REA
 
 No scope reaches `CODING_STANDARDS.md`, `GLOSSARY.md` or `docs/agents/`: they are SIA's own part.
 
+## Where core code imports opened code
+
+When an opened file changes, the core code that imports it changes with it. The gate cannot stop that; only the
+approver reading the diff can. There are two such places, and `tests/test_kernel_line_open.py` fails on a third:
+
+- `kernel/own_commands.py` imports `kernel.query`: SIA's own commands read data through it. `query.py` stays open
+  because it is small and read-only, and the shape check refuses imports it did not have.
+- `kernel/cli.py` imports `kernel.sia_switch` for `sia switch-sia`, which a person runs. The switch passes the same
+  checks as a normal swap before anything is swapped in.
+
 ## What each core file prevents
 
 The core review asks each core file's purpose from `core_review.CHECKLIST`. A core file without an entry there
