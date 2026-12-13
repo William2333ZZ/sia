@@ -123,7 +123,7 @@ class NothingBeyondTheOpenTierInstallsWithoutAPerson(Real):
         tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kmatrix-")))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         changes = {"a core file": appended("kernel/own_commands.py"), "an existing test": {OLD_TEST: None},
-                   "a gate file": appended(HOST)}
+                   "a gate file": appended(HOST), "the Kernel Line's own checks": appended("kernel/kernel_line.py")}
         trees = {}
         for what, files in changes.items():
             trees[what] = cand = tmp / what.replace(" ", "-")
@@ -147,6 +147,8 @@ class NothingBeyondTheOpenTierInstallsWithoutAPerson(Real):
                 reached.add((scope, what))
                 d, fp, run = ka.state_dir(k.kernel_dir), ka.fingerprint(cand), f"a-{n:04d}"
                 core = bool(kernel_gate.core_files(k, self.base, cand))  # as kernel_flow._settle works it out
+                if what == "the Kernel Line's own checks":  # even with scope all, the core review reads these first
+                    self.assertTrue(core)
                 self.assertFalse(ka.decide(d, run, fp, st.approver, all_passed, core=core, bound="b").approved)
                 ka.note_core_review(d, fingerprint=fp, outcome="pass", bound="b")
                 self.assertFalse(ka.decide(d, run, fp, st.approver, all_passed, core=core, bound="b").approved)
@@ -155,6 +157,16 @@ class NothingBeyondTheOpenTierInstallsWithoutAPerson(Real):
                 self.assertTrue(ka.decide(d, run, fp, st.approver, all_passed, core=core, bound="b").approved)
         # the rule was put to the test where the gate lets such changes through, not only where it refuses them
         self.assertEqual(reached, {("open", "a core file"), *(("all", what) for what in changes)})
+
+    def test_the_kernel_lines_own_checks_always_need_the_core_review(self):
+        self.assertEqual(kernel_line.RULES.always_core, kernel_line.ALWAYS_CORE)
+        self.assertTrue(all(kernel_line.RULES.kind_of(rel) == "gate" for rel in kernel_line.ALWAYS_CORE))
+        for rel in ("kernel/kernel_line.py", "kernel/kernel_gate.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py",
+                    "kernel/kernel_flow.py", "kernel/kernel_checks.py", "kernel/core_review.py"):
+            self.assertIn(rel, kernel_line.ALWAYS_CORE)
+        with self.assertRaises(kernel_line.RulesError):  # each must be on the core list
+            kernel_line.make_rules((), (), ("kernel/x.py",), (), always_core=("kernel/y.py",))
+        self.assertEqual(kernel_line.load_rules(self.base).always_core, kernel_line.ALWAYS_CORE)
 
 
 # ====================================================================== the full rehearsal

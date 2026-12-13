@@ -17,7 +17,8 @@ instances' reach; moving up a tier widens permissions):
 failed drops back to the coordinator tier and waits for a person.
   The static gate (kernel_line.gate) is one of them: a change outside the allowlist or in FROZEN is never approved by itself.
   So is "tests kept": a candidate that loses a test of the running Kernel waits for a person.
-  It is refused with kernel_line.scope "all" (kernel_gate.Settings): there every Kernel file may change and no core review runs.
+  It is refused with kernel_line.scope "all" (kernel_gate.Settings): there every Kernel file may change and only the
+  Kernel Line's own checks get a core review.
 
 The dispatcher never makes a coordinator approval itself: only this file's command line calls give_verdict (tests/test_kernel_approval.py guards it).
 """
@@ -42,7 +43,7 @@ DEFAULT_MODE = "coordinator"
 # Under the checks tier all must be True to count as approval. One missing drops back to the coordinator tier.
 REQUIRED_EVIDENCE = (
     "gate",  # the static gate passed (kernel_line.gate: the path rules of the scope in force, size and visibility limits)
-    "tests_kept",  # every test the running Kernel has is still collected on the candidate, not newly skipped, not emptied (kernel_line.lost_tests)
+    "tests_kept",  # every test the running Kernel has is still collected on the candidate, not newly skipped, emptied or weakened (kernel_line.compare_tests)
     "old_tests",  # the related existing tests (kernel_line.pick_tests) on the candidate: all pass, none skipped that the old Kernel runs
     "new_tests",  # the candidate's new tests: all pass
     "canary",  # the candidate Kernel finishes one fake Run in full

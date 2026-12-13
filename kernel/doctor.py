@@ -20,7 +20,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import agents, config, github_channel, launcher, limits, login_check, supply
+from kernel import agents, config, github_channel, kernel_gate, launcher, limits, login_check, supply
 
 MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
@@ -129,6 +129,9 @@ def _home(k, raw: dict | None, installed: bool) -> list[Check]:
                             f"Edit {k.config.real} as it says.")]
     out.append(Check(True, f"the Kernel config at {k.config.real} is complete" if installed else
                      f"the Kernel config at {k.config.real} reads; the rest of its checks wait for the programs below"))
+    line_off = kernel_gate.settings(raw)[1]  # a kernel_line setting that turns the Kernel Line off: SIA runs without it
+    if line_off:
+        out.append(Check(None, line_off, f"Edit kernel_line in {k.config.real} as it says."))
     p = launcher.network().proxy
     if p:
         out.append(_reachable(p))

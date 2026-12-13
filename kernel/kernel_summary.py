@@ -15,7 +15,7 @@ from kernel import core_review, kernel_approval, kernel_line
 
 LABELS = {
     "gate": "static gate",
-    "tests_kept": "every existing test kept (none gone, newly skipped or emptied)",
+    "tests_kept": "every existing test kept (none gone, newly skipped, emptied or weakened)",
     "old_tests": "existing checks on the new Kernel",
     "new_tests": "new checks",
     "canary": "a full rehearsal by the new Kernel",
@@ -51,7 +51,7 @@ def _check_line(name: str, value, counts: dict, later: tuple = (), partial: tupl
     if name == "guard":
         return f"- {LABELS[name]}: {'in place' if value is True else 'not in place'}"
     if name == "tests_kept":
-        return f"- {LABELS[name]}: {'passed' if value is True else 'failed: the tests removed are named at the top'}"
+        return f"- {LABELS[name]}: {'passed' if value is True else 'failed, or could not be determined: see the top'}"
     label = LABELS[name]
     n = counts.get(name)
     if isinstance(n, int) and not isinstance(n, bool):
@@ -79,8 +79,8 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     # scope_all: the Kernel config's kernel_line.scope is all (kernel_flow passes it in): gate as scope all, and mark at the top which kinds were touched.
     problems = kernel_line.gate(base, candidate, rules, core=core is not None and not scope_all, scope_all=scope_all)
     evidence["gate"] = not problems
-    lost = kernel_line.lost_tests(base, candidate)
-    evidence["tests_kept"] = not lost
+    kept = kernel_line.compare_tests(base, candidate)
+    evidence["tests_kept"] = kept.kept
     try:
         rules = rules or kernel_line.load_rules(base)
     except kernel_line.RulesError:
@@ -102,8 +102,10 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
         plain = {**kernel_line.KIND_PLAIN, "tests": "existing tests", "other": "other Kernel files"}
         if beyond:
             out[2:2] = [f"# Scope all: {', '.join(sorted({plain[kind] for _, kind in beyond}))}", "",
-                        "This candidate touches Kernel files beyond the open tier (the Kernel config's kernel_line.scope is all). There is no extra review: "
-                        "**approve it and it will be swapped in**. The gate is only a rough screen; read the diff below as arbitrary code.", ""]
+                        "This candidate touches Kernel files beyond the open tier (the Kernel config's kernel_line.scope is all). "
+                        + ("It touches the Kernel Line's own checks too, so it passed the core review (below); "
+                           if core is not None else "There is no extra review: ")
+                        + "**approve it and it will be swapped in**. The gate is only a rough screen; read the diff below as arbitrary code.", ""]
             out.append(f"- **{len(beyond)} files beyond the open tier**: " + ", ".join(f"`{kernel_line.show(r)}` ({plain[kind]})" for r, kind in beyond))
         tests = [(w, r) for w, rels in (("changed", edited), ("added", added), ("deleted", deleted)) for r in rels
                  if r.startswith("tests/") and not r.startswith("tests/added/") or r == "kernel/fake_agent.py"]
@@ -137,11 +139,8 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     elif not touched_frozen:
         out.append("- Not touched: any file on the core list (the sandbox, limits, the emergency stop, version swap and rollback, "
                    "credentials and the approval gate are all on it)")
-    if lost:  # first of all, above the scope and core headers: what stops checking is never left for the diff to show
-        out[2:2] = [f"**{len(lost)} test{'' if len(lost) == 1 else 's'} removed:** "
-                    + ", ".join(f"`{kernel_line.show(test)}` ({how})" for test, how in lost), "",
-                    "The running Kernel has these tests; on the candidate they would check nothing (the Kernel read both trees, "
-                    "no code ran). **The automatic approval does not let this through**: approve only if you mean to drop them.", ""]
+    # First of all, above the scope and core headers: what stops checking is never left for the diff to show.
+    out[2:2] = kernel_line.tests_text(kept)
 
     if in_core and core is not None:
         out += ["", "**Core review** (called by the Kernel; the reviewing side sees nothing the implementer or reviewer wrote)",

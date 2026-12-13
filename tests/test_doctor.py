@@ -166,6 +166,18 @@ class Doctor(Case):
                      "is complete", "GB free", "Nothing required is missing."):
             self.assertIn(line, out)
 
+    def test_a_kernel_line_setting_that_turns_the_line_off_is_said_by_doctor_and_status(self):
+        self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]},
+                  kernel_line={"enabled": True, "scope": "all", "approver": "checks"})
+        why = 'kernel_line.approver "checks" cannot go with kernel_line.scope "all"'
+        code, out = self.doctor()
+        self.assertEqual(code, 0, out)  # SIA runs without the Kernel Line: a note, not a failure
+        self.assertEqual(out.count(why), 1, out)
+        self.assertIn(f"note  {why}", out)
+        self.assertIn("the Kernel Line is off for now", out)
+        code, out, _ = self.sia("--home", str(self.home), "status")
+        self.assertEqual(out.count(why), 1, out)
+
     def test_no_config_is_named_with_the_command_that_makes_one(self):
         code, out = self.doctor()
         self.assertEqual(code, 1)
