@@ -101,6 +101,7 @@ class OffAndIdle(Case):
                 self.assertFalse((self.home.kernel / "state" / "keeper.json").exists())
                 shown = self.sia_ok("status") + self.sia_ok("inbox")
                 self.assertNotIn("keeper", shown.lower())
+                self.assertNotIn("\u770b\u62a4", shown)  # the keeper's old Chinese name
         self.assertIn("The keeper is off", self.sia_ok("keeper", "report"))
 
     def test_with_nothing_to_look_at_no_instance_is_launched(self):
@@ -431,6 +432,8 @@ class KernelLine(Resume):
             self.assertIn("Kernel Line", (dest / name).read_text(), name)
         self.assertIn("a-0001", (dest / "stopped.md").read_text())
         self.assertNotIn("You may propose resuming it", (dest / "stopped.md").read_text())
+        # The policy no longer says it (the prompt cut keeps only judgement there): the Kernel's check refuses it.
+        self.assertIn("Kernel Line", keeper.check(k, cfg, act("resume", "a-0001")))
 
 
 # ====================================================================== on: closing Orders, and every kind of refusal
