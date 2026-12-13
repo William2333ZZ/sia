@@ -158,6 +158,8 @@ def main(argv: list[str]) -> int:
     sk.add_argument("--back", action="store_true", help="回到上一份内核")
     sk.add_argument("--good", action="store_true", help="回到看护程序记下的最近一份好的内核")
     sk.add_argument("--repo", help="从哪个 git 仓库取内核（第一次之后记住）")
+    sk.add_argument("--even-if-it-cannot-start", action="store_true", dest="anyway",
+                    help="switch even when the target Kernel says it would not start with the Kernel config as it is")
     ss = sub.add_parser("switch-sia", help="把 SIA 可改的那部分换成指定提交里的版本（有 Run 在进行时拒绝）")
     ss.add_argument("version", nargs="?", help="提交或标签")
     ss.add_argument("--back", action="store_true", help="回到换之前的那一版")
@@ -197,7 +199,7 @@ def main(argv: list[str]) -> int:
         code, report = (2, unread) if unread else claude_login.run(kernel.kernel_dir, launcher.find("claude-code"),
                                                                    launcher.outside_env())
     elif args.cmd == "switch-kernel":
-        code, report = kernels.switch(kernel, args.version, args.back, args.repo, good=args.good)
+        code, report = kernels.switch(kernel, args.version, args.back, args.repo, good=args.good, anyway=args.anyway)
     elif args.cmd == "switch-sia":
         code, report = sia_switch.command(kernel, args.version, args.back, args.repo)
     elif args.cmd in ("kernel-pending", "reopen-kernel-line"):

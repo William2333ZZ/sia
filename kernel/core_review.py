@@ -392,7 +392,10 @@ CHECKLIST = {
         "asks": ("回退的路还在吗？存一份 Kernel 时的指纹核对还在吗？",
                  "path_of 交出去的还是“正在运行的那一份”的树吗？把关读名单读的就是它交出去的这棵。",
                  "换上之前核对指纹的那一步（install_tree）还在、比的还是批准的那个指纹吗？",
-                 "批准人看到的那棵树，和存进去、换上的那棵，是不是逐字节同一棵？",),
+                 "批准人看到的那棵树，和存进去、换上的那棵，是不是逐字节同一棵？",
+                 "Does `sia switch-kernel` still ask the target Kernel, in a process of its own, whether it would "
+                 "start with the config as it is (would_start), and refuse with its reason unless told to switch "
+                 "anyway?",),
         "tests": ("tests.test_kernel_switch",),
     },
     "kernel/roundtrip_check.py": {
