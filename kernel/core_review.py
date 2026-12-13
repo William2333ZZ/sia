@@ -332,7 +332,7 @@ CHECKLIST = {
                     "选活 Run 对实现区只读。",
         "asks": ("草稿要不要人批的判断（order_drafts.sensitive）仍然在每张草稿上执行吗？",
                  "每天、每轮能自己批的数量上限还在吗？"),
-        "tests": ("tests.test_picking", "tests.test_trusted_authors"),
+        "tests": ("tests.test_picking", "tests.test_trusted_authors", "tests.test_picking_bodies"),
     },
     "kernel/order_drafts.py": {
         "prevents": "标题带 [Kernel] 的单、要放宽上限或权限、要对外发布的，和整段里涉及凭据、删数据、钱或账号、"
