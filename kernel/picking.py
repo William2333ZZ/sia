@@ -249,7 +249,8 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     attempts = k.runs.all()
     if any(runs.is_running(a) or runs.is_pending(a) for a in _rounds(attempts)):
         return None  # the last picking has no outcome yet (running, waiting for approval, stopped halfway)
-    if gate(k, attempts) is not None:
+    held = gate(k, attempts)
+    if held is not None and held.kind != "picking-empty":
         return None  # stopped, waiting for a person: the dispatch gate tells the decision maker and writes `sia status` (kernel/gates.py)
     if waiting_on_runs(attempts):
         return None  # the last round said it waits on these Runs in progress: no new round until they all end; then one starts by itself
@@ -258,6 +259,13 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     except ConfigError:
         return None  # GitHub cannot be reached: no picking this round; the dispatcher asks again next round
     approvals = desk.items.load()
+    inputs = _inputs(k, issues, approvals)
+    if held is not None:
+        changed = _changed(k, s, _rounds(attempts)[-1], inputs)
+        if not changed or halt_reason(k, Settings(**{**vars(s), "max_empty_rounds": len(attempts) + 1}), attempts)[0]:
+            return None  # picking would see what its last round saw, or picked Orders failing hold it too: it waits for a person
+        k.record.event("dispatch_unpaused", None, program=KIND, by="picking-inputs", changed=changed)  # before gates.clear: see there
+        gates.clear(k, [KIND])
     queued = [approvals[str(i["number"])] for i in issues if i["state"] == "open" and i["number"] not in taken
               and approvals.get(str(i["number"]), {}).get("approved")]
     if any(not elsewhere((rec.get("lock") or {}).get("project")) for rec in queued):
@@ -269,13 +277,56 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
         return None  # so many picked Orders are unfinished (waiting for approval, queued, in work): wait; it resumes when the number drops; not a gate
     a = landing.start(k, REQUEST, cfg)
     a["kind"] = KIND
-    a["picking"] = {}
+    a["picking"] = {"inputs": inputs}
     _write_materials(k, a, issues, attempts, approvals, dm, s.goal_repo)
     if s.goal_repo:
         _write_goal(k, a, s.goal_repo)
     k.runs.save(a)
     k.record.event("picking_started", a["id"], open_items=sum(1 for i in issues if i["state"] == "open"))
     return a
+
+
+# What lifts an empty-round pause by itself (#895): (what changed, the input that shows it, 1: more there than the last
+# round saw when its materials were written / -1: fewer). An input not read in full on either side lifts nothing.
+LIFTS = (("an Order approved", "approved", 1), ("an Order closed", "open", -1),
+         ("a version or Kernel change installed", "installed", 1), ("a decision-maker answer recorded", "answers", 1),
+         ("a new comment on the goal", "goal", 1), ("a new trusted issue", "open", 1))
+
+
+def _inputs(k, issues: list[dict], approvals: dict) -> dict:
+    """Picking's inputs as read now, by the names in LIFTS. The goal repository's is read apart (_goal_said)."""
+    def count(f: Path, *marks: str) -> int:
+        try:
+            return sum(any(m in line for m in marks) for line in f.read_text(errors="replace").splitlines())
+        except OSError:
+            return 0
+    open_ = [i["number"] for i in issues if i["state"] == "open"]
+    return {"open": open_, "approved": [n for n in open_ if approvals.get(str(n), {}).get("approved")],
+            "installed": count(k.kernel_dir / "records" / "events.jsonl",
+                               '"event": "version_installed"', '"event": "kernel_switched"'),
+            "answers": count(k.kernel_dir / "channel" / "decision-log.jsonl", '_answered"')}
+
+
+def _goal_said(repo: str, issues: list[dict] | None) -> list[str] | None:
+    """The owner's comments in the goal repository, as "#issue/place"; None when they were not all read."""
+    if issues is None or any(i.get("comments_incomplete") for i in issues):
+        return None
+    return [f"#{i['number']}/{n}" for i in issues for n, who in enumerate(i.get("comment_authors") or [])
+            if _by_owner(repo, who)]
+
+
+def _changed(k, s: Settings, last: dict, inputs: dict) -> dict:
+    """{what changed (LIFTS): the new Orders or comments, or how many more} since round `last` wrote its materials."""
+    then = (last.get("picking") or {}).get("inputs") or {}
+    if s.goal_repo and then.get("goal") is not None:
+        read = _goal_call(lambda: desks.goal(k, s.goal_repo, retry=False).gh.list_issues(state="all"))[0]
+        inputs = {**inputs, "goal": _goal_said(s.goal_repo, read)}
+    out = {}
+    for what, key, more in LIFTS:
+        old, new = (then.get(key), inputs.get(key))[::more]
+        if old is not None and new is not None:
+            out[what] = sorted(set(new) - set(old)) if isinstance(new, list) else max(0, new - old)
+    return {what: added for what, added in out.items() if added}
 
 
 def _open_file(k) -> Path:
@@ -890,6 +941,8 @@ def _done_by(k, a: dict, desk, dm, claims: list[dict], once) -> None:
                 p["next_time"].append(f"{said}: the Kernel checked it, but {problem}; raise it next round")
                 continue
             rec.update(outcome="closed", day=today)
+            if c["issue"] in p.get("inputs", {}).get("open", []):
+                p["inputs"]["open"].remove(c["issue"])  # its own close is not news to the next look
             once(f"close-event:{i}", lambda: k.record.event("picking_closed", a["id"], **c))
             continue
         asked = sum(1 for r in p[DONE_BY] if r.get("key"))
@@ -1267,6 +1320,7 @@ def _write_goal(k, a: dict, repo: str) -> None:
         (out / name).write_text(_as_last_read(repo, why, last[name]) if why and name in last else body)
     problem = "; ".join(f"{what}: {why}" for what, why in ((f"reading {GOAL_FILE}", goal_problem), ("reading issues", list_problem)) if why)
     a["picking"]["goal"] = {"repo": repo, "problem": problem}
+    a["picking"]["inputs"]["goal"] = _goal_said(repo, issues)
     if problem:
         k.record.event("goal_repo_unreadable", a["id"], repo=repo, problem=problem)
 

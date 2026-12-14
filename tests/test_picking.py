@@ -162,7 +162,7 @@ class IdleTrigger(Case):
             self.home.file_and_approve(title=f"工作项 {i}", body=f"验收条件：第 {i} 项。")
         self.serve()
         attempts = self.home.attempts()
-        self.assertEqual([a.get("kind") for a in attempts], [None, None, None, "picking"])
+        self.assertEqual([a.get("kind") for a in attempts[:4]], [None, None, None, "picking"])
         self.assertEqual([a["item"]["number"] for a in attempts[:3]], [1, 2, 3])
 
     def test_nothing_is_picked_unless_the_kernel_config_turns_picking_on(self):
