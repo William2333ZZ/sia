@@ -106,8 +106,9 @@ class Kernel:
 
     def login_dir(self, program: str) -> Path:
         """A program's own login in the SIA home, outside the Kernel store: when its launch links login files
-        (launcher.SECRETS), they come from here and only they are readable and writable (ADR-0017)."""
-        return Path(os.path.realpath(self.home / f"{program}-login"))
+        (launcher.SECRETS), they come from here and only they are readable and writable (ADR-0017). A program whose
+        Kernel config section names its own directory (agents.login_dir) uses that one."""
+        return agents.login_dir(self, program)
 
     # ---------------------------------------------------------------- two agent programs (#95)
 

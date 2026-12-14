@@ -14,6 +14,8 @@
     sia --home <home> rollback <version>  Roll the current version back to any old version (all old versions are kept)
     sia --home <home> claude-login  You run this once yourself: a dedicated long-lived login for the Claude instances
         (the token is not shown; it goes straight into the Kernel)
+    sia --home <home> mcode-login  You run this once yourself: a dedicated login for the MiniMax Code instances
+        (a browser; it is kept in the data directory the Kernel config's mcode section names)
     sia --home <home> switch-kernel <version>  Switch the Kernel: new Runs use the new Kernel, Runs in progress finish
         as they are (--back goes back to the previous one)
     sia --home <home> switch-sia <commit or tag>  Switch SIA's own part to the version in that commit (--back goes back)
@@ -41,7 +43,7 @@ import argparse
 import os
 
 from kernel import claude_login, desks, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
-from kernel import doctor, runs, service, sia_switch
+from kernel import doctor, login_check, runs, service, sia_switch
 from kernel.supervisor import Kernel
 
 
@@ -173,6 +175,7 @@ def main(argv: list[str]) -> int:
                                                        "for a project's Order you may write my-app#3")
     so.add_argument("text", nargs="?", default="", help="why you overrule it")
     sub.add_parser("claude-login", help="you run this once yourself: store a dedicated long-lived login for SIA's Claude instances")
+    sub.add_parser("mcode-login", help="you run this once yourself: sign in to SIA's own MiniMax Code data directory")
     sk = sub.add_parser("switch-kernel", help="switch the Kernel (for the decision maker; it rolls over without "
                                               "stopping work when it can, otherwise it drains)")
     sk.add_argument("version", nargs="?", help="a version in the Kernel repository (tag or commit), for example seed-launch-7")
@@ -220,6 +223,9 @@ def main(argv: list[str]) -> int:
         unread = kernel.config.read_machine(required=True)
         code, report = (2, unread) if unread else claude_login.run(kernel.kernel_dir, launcher.find("claude-code"),
                                                                    launcher.outside_env())
+    elif args.cmd == "mcode-login":
+        unread = kernel.config.read_machine(required=True)
+        code, report = (2, unread) if unread else login_check.sign_in(kernel)
     elif args.cmd == "switch-kernel":
         code, report = kernels.switch(kernel, args.version, args.back, args.repo, good=args.good, anyway=args.anyway)
     elif args.cmd == "switch-sia":

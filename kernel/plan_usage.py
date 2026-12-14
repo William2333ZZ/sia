@@ -256,7 +256,7 @@ def load_limits(raw: dict) -> dict[str, PlanLimit]:
         raise ConfigError("SIA did not start: plan_limits in the Kernel config must be written as "
                           "{\"claude-code\": {\"per_attempt_calls\": 60}, \"codex\": {...}}.")
     out = {}
-    for program in ("claude-code", "codex", "opencode"):
+    for program in ("claude-code", "codex", "opencode", "mcode"):
         one = spec.get(program, {})
         if not isinstance(one, dict):
             raise ConfigError(f"SIA did not start: plan_limits.{program} in the Kernel config must be a set of settings.")

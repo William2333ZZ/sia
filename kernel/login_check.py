@@ -7,6 +7,7 @@
   resume; the approval stays). The Kernel records "login broken", stops dispatching new work and tells the decision
   maker what to do. It then checks again every RECHECK_SECONDS; once a check passes it dispatches again and resumes
   the Runs that stopped on login.
+- `sia mcode-login`, which the user runs once in a terminal: it runs the CLI's own login on SIA's data directory.
 """
 
 from __future__ import annotations
@@ -20,11 +21,13 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, claude_login, filelock, launcher, supply
+from kernel.limits import ConfigError
 
 CHECK_EVERY_SECONDS = 3600
 RECHECK_SECONDS = 300
 CHECK_TIMEOUT_SECONDS = 120
-REAL = ("claude-code", "codex")
+LIVE = ("claude-code", "codex")  # the check makes a call or asks the program itself
+REAL = (*LIVE, "mcode")          # ... and the programs whose stored login is checked without one
 
 
 def _file(k) -> Path:
@@ -63,6 +66,9 @@ def what_to_do(k, program: str) -> str:
                 f"  {agents.codex_login_command(k.login_dir('codex'))}\n")
     if program in ("opencode", "fake-opencode"):
         return "Check the gateway and key file under opencode in the Kernel config (SIA never touches the key itself).\n"
+    if program in ("mcode", "fake-mcode"):
+        return (f"Run `{_sia(k)} mcode-login` once in a terminal: it opens a browser to sign in to SIA's "
+                "own MiniMax Code data directory.\n")
     if not claude_login.has_token(k.kernel_dir):
         return (f"Run `{_sia(k)} claude-login` once in a terminal: log in once with your Claude subscription account. "
                 "The long-lived token goes straight into the Kernel, and instances stop depending on the keychain login "
@@ -86,6 +92,8 @@ def check(k, program: str, root: Path | None = None) -> str:
     """One real program's live login check, as before dispatch: "" when it passes, else what is wrong. A program that
     is not installed says so, not that its login failed. root: where the Claude Code check makes its instance (another
     one than a serving Kernel's, for `sia doctor`)."""
+    if program == "mcode":  # its programs and data directory are named in the Kernel config, not found on the PATH
+        return _check_mcode(k)
     if missing := agents.not_installed(program):
         return f"{missing.why}. {missing.fix}"
     return _check_claude(k, root) if program == "claude-code" else _check_codex(k)
@@ -138,6 +146,41 @@ def _check_codex(k) -> str:
     if p.returncode == 0:
         return ""
     return f"Codex cannot log in (it said: {(p.stdout + p.stderr).strip()[:200]})."
+
+
+def _check_mcode(k) -> str:
+    """SIA's own MiniMax Code login is in the data directory the Kernel config names, and the programs are there. No
+    call: the first real call tells whether the login still works (its exit code 3 is read as a broken login)."""
+    try:
+        settings = agents.mcode_settings(k.config.raw().get("mcode"))
+    except ConfigError as e:
+        return str(e)
+    return agents.mcode_problem(settings, k.home)
+
+
+def sign_in(k) -> tuple[int, str]:
+    """`sia mcode-login`: the user runs it once in a terminal. It makes SIA's own MiniMax Code data directory
+    (the one the Kernel config's mcode section names) and runs the CLI's own login there, in the user's terminal: the
+    address and the code it prints are shown as usual and the browser does the rest. It reads and writes nothing else."""
+    try:
+        settings = agents.mcode_settings(k.config.raw().get("mcode"))
+    except ConfigError as e:
+        return 2, str(e)
+    if not settings.node.is_file() or not settings.cli.is_file():
+        return 2, f"Cannot find the MiniMax Code programs ({settings.node}, {settings.cli}); fix mcode in the Kernel config."
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(settings.data_dir, 0o700)
+    config = settings.data_dir / "config.yaml"  # native deletes: see agents.mcode_native_delete
+    if not config.exists():
+        config.write_text("permission:\n  nativeDelete: true\n")
+    try:
+        code = subprocess.call([str(settings.node), str(settings.cli), "login"],
+                               env={**launcher.outside_env(), "MINIMAX_DATA_DIR": str(settings.data_dir)})
+    except OSError as e:
+        return 2, f"Could not start MiniMax Code's login ({e})."
+    if code != 0:
+        return code, "MiniMax Code's login did not finish; nothing was changed. You can run it again."
+    return 0, f"Signed in. SIA's MiniMax Code instances use {settings.data_dir}."
 
 
 def _check(k, team) -> dict[str, str]:
