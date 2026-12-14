@@ -284,3 +284,20 @@ It has never run on a real Linux machine; `docs/linux/vm-test.sh` is the test th
 The opt-in stays until that test passes on each target.
 Enforced by `launcher.linux_problem`, `kernel/egress.py`, `tests/test_egress.py` and
 `tests/test_linux_launcher.py`.
+
+## ADR-0040. An agent judges the Order screen's word hits
+
+`keeper.screen` is `words` (the default; `sia init` writes none) or `agent`. With `agent`, a word hit no longer sends
+an Order to a person by itself. The keeper answers each hit `mention` or `request`, quoting its sentence, and lists
+in `owner_only` any owner-only request the words missed. The owner decided this on 2026-12-14, after every hit
+since 2026-12-12 turned out to be a mention.
+Deleting data, money or accounts, credentials, loosening a limit, publishing and repository visibility stay a
+person's call. What changed is who reads the Order.
+Still in code: the `[Kernel]` tag, the `kernel-line` label and the Line, project and failed-before Orders, empty or
+too-long text, disguise, inferred answers, a secret written out, more than `MAX_HITS` hits, the caps and the checks
+on the verdict. A request, a non-empty `owner_only`, or an answer that is missing, unreadable, doubled, for an id
+not handed in (ids are made fresh each round, never two alike), or quoting the wrong sentence sends the Order to a
+person; a key written twice in one object makes the keeper's whole file unread. `sia inbox` lists the Orders it
+approved past hits, with each sentence it called a mention. Picking's auto-approval still goes by the words.
+Enforced by `kernel/keeper.py` (`person_only`, `screen_problem`), `kernel/order_drafts.py` (`every_hit`, `SECRET`)
+and `tests/test_screen_agent.py`.

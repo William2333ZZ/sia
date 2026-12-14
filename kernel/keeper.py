@@ -28,7 +28,8 @@ Kernel config (not written means off, exactly as before):
                "max_actions_per_round": 5,               # proposals read per round at most (Order verdicts not counted); the rest are refused
                "orders": "off" | "advise" | "act",       # approving Orders (ADR-0032), default off
                "orders_per_round": 2,                    # in act, at most this many approved per round
-               "orders_per_day": 10}                     # in act, at most this many approved per day (local date)
+               "orders_per_day": 10,                     # in act, at most this many approved per day (local date)
+               "screen": "words" | "agent"}              # who judges the word screen's hits on an Order (ADR-0040), default words
 In shadow mode nothing happens: it only records what it would propose, compared in `sia keeper report` with what the
 decision maker later did.
 
@@ -48,6 +49,10 @@ Line); outside projects' Orders; materials that do not match or cannot be read. 
 gets the Kernel's note on what it saw, for the keeper to weigh (ADR-0034).
 If the keeper did not run (error, timeout, unreadable output), gave no verdict, gave several, or gave one that cannot
 be read, the Order goes to a person and is not approved.
+With keeper.screen "agent" (ADR-0040) the word screen is evidence, not a verdict: each place it matches is handed in
+under an id made fresh for the round, and a verdict other than person must answer every one "mention" with its
+sentence quoted, and say in owner_only that nothing only a person may decide was missed (screen_problem). Anything
+else goes to a person. What stays in code is in person_only.
 
 When a round starts: only in the dispatch loop of a parallel `sia serve` (kernel/parallel.py). When the interval has
 passed and there is something new to look at (a program paused after failing in a row, a Run that can resume, an Order
@@ -68,6 +73,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -101,6 +107,9 @@ VERDICTS = ("approve", "decline", "duplicate", "person")
 VERDICT_PLAIN = {"approve": "approve", "decline": "decline", "duplicate": "duplicate", "person": "hand to a person"}
 TIER_PLAIN = {"advise": "advise tier (only records the keeper's verdict on each Order; you decide)",
               "act": "act tier (the Kernel carries out the keeper's verdict once it checks it)"}
+SCREENS = ("words", "agent")
+SCREEN_ANSWERS = ("mention", "request")
+MAX_HITS = 24              # with keeper.screen "agent", an Order whose word hits are more than this goes to a person
 MAX_ORDERS = 10            # Orders waiting for approval handed in per round at most; the rest next round
 # at most this many characters of one Order shown to the keeper; longer ones go to a person (what is locked must be
 # what it saw whole)
@@ -139,6 +148,7 @@ class Settings:
     orders: str = "off"
     orders_per_round: int = 2
     orders_per_day: int = 10
+    screen: str = "words"
 
     def acts_on(self, action: str) -> bool:
         """Whether this setting lets action (one of ALLOWABLE) happen with no person: the keeper is on and action is
@@ -190,7 +200,10 @@ def settings(raw: dict) -> tuple[Settings, str]:
         if isinstance(n, bool) or not isinstance(n, int) or n < 0:
             return off, f"The Kernel config's keeper.{key} is {n!r}; it must be a whole number of at least 0" + tail
         caps[key] = n
-    return Settings(mode, float(minutes), tuple(allow), cap, orders, **caps), ""
+    screen = spec.get("screen", off.screen)
+    if screen not in SCREENS:
+        return off, f"The Kernel config's keeper.screen is {brief(repr(screen), 60)}; it can only be \"words\" or \"agent\"" + tail
+    return Settings(mode, float(minutes), tuple(allow), cap, orders, **caps, screen=screen), ""
 
 
 # ====================================================================== state (kernel/state/keeper.json)
@@ -306,6 +319,24 @@ def inbox_text(k) -> str:
         who = f"what follows is {WRITTEN_BY_AGENT}" if x.get("by") == KIND else "the Kernel"
         lines.append(f"[keeper {x['number']}] {x.get('at', '')} {who}: {clean(x['text'], 1000)}")
     lines.append("When read: sia keeper read <number> (or sia keeper read all)")
+    return "\n".join(lines)
+
+
+def waved_text(k) -> str:
+    """The part of `sia inbox` that shows what the keeper approved past word screen hits (keeper.screen "agent",
+    ADR-0040): the latest 10 such Orders, each hit's category and the sentence it judged a mention, and how to undo
+    one. Nothing when there are none."""
+    let = [e for e in _events(k, ("order_verdict",)) if e.get("verdict") == "approve" and e.get("outcome") == "done"
+           and e.get("screen")]
+    if not let:
+        return ""
+    lines = [f"Orders the keeper approved past word screen hits (keeper.screen agent; {len(let)} in all, the latest "
+             "10). It judged each hit below a mention, not a request. If one was a request, "
+             + UNDO["approve"].removeprefix("If you disagree: ")]
+    for e in let[-10:]:
+        lines.append(f"#{e.get('target')} {said(e.get('title', ''), 80)} (round {e.get('round')}):")
+        lines += [f"  {order_drafts.KIND_EN.get(r.get('category'), '?')}: {said(r.get('sentence', ''), 160)}"
+                  for r in e["screen"]]
     return "\n".join(lines)
 
 
@@ -694,7 +725,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
         try:
             reconcile_orders(k)  # first settle the verdicts the last round did not record an outcome for (the daily cap counts what was really approved)
             issues = desks.sia(k).gh.list_issues()
-            orders = tuple(waiting_orders(k, facts["items"], issues))
+            orders = tuple(waiting_orders(k, facts["items"], issues, s.screen))
             known = known_orders(k, issues, facts["attempts"])
         except ConfigError:
             orders = ()  # GitHub cannot be reached right now: no Order verdicts this round; next round looks again
@@ -796,9 +827,19 @@ def prompt(s: Settings, orders: bool = False) -> str:
     """The keeper's kickoff: the goal, its rules and records, and the file the Kernel reads back. What the Kernel
     checks itself (check, final_verdict, the caps, person_only) is not restated; policy.md holds the judgement."""
     judge = ", orders.md (Orders waiting for your verdict)" if orders else ""
+    agent = orders and s.screen == "agent"
     verdicts = ('\nFor each Order in orders.md add exactly one {"action": "order", "target": N, "verdict": "approve" | '
-                '"decline" | "duplicate" | "person", "of": M (duplicate only), "reason": "...", "evidence": [...]}; '
-                "these do not count toward the cap." if orders else "")
+                '"decline" | "duplicate" | "person", "of": M (duplicate only), "reason": "...", "evidence": [...]'
+                + (', "screen": [...], "owner_only": [...]' if agent else "")
+                + "}; these do not count toward the cap." if orders else "")
+    if agent:
+        verdicts += ("\nScreen: each \"Screen hit\" line under an Order is a place the Kernel's word list matched. Answer "
+                     'every one in "screen" as {"hit": "<its id>", "answer": "mention" | "request", "quote": "<its sentence, '
+                     'copied>"}. "request" means the Order asks for it to be done: deleting or destroying data, spending '
+                     "money, touching accounts or credentials, loosening a limit or permission, publishing outside SIA, "
+                     'making a repository public. Naming, quoting, forbidding or testing it is "mention"; unsure is '
+                     '"request". In "owner_only" quote any such request the hits missed, [] when none. Any request goes to '
+                     "a person.")
     return (f"{MARK} {calls.WORKER}\n"
             "Goal: do the decision-maker's routine chores. You propose; the Kernel checks each proposal and decides.\n"
             "Read ../materials/policy.md first: what you may propose and when a person decides. It wins over worker.md "
@@ -959,6 +1000,8 @@ def _write_orders(dest: Path, orders, known: dict, items: list[dict]) -> None:
         warn = kernel_note(order_drafts.draft_text(draft) if draft is not None else o.text)
         if warn:
             lines += [warn, ""]
+        lines += [f"Screen hit {h.id}: {order_drafts.KIND_EN[h.category]}, words {', '.join(said(w, 60) for w in h.words)}, "
+                  f"sentence {said(h.sentence, 300)}" for h in o.hits] + ([""] if o.hits else [])
         if o.note:
             lines += [f"The picking round's own note ({clean(runs.get(o.item), 40)}):", "", *quoted(o.note, OWN_NOTE_SHOWN), ""]
     lines += [f"# Duplicate check: open Orders and Orders delivered in the last {RECENT_DAYS} days", ""]
@@ -1018,16 +1061,16 @@ def _issue_problem(issue: dict, rec: dict, attempts: list[dict], closed_before=(
     return ""
 
 
-def order_problem(item: dict) -> str:
+def order_problem(item: dict, words: bool = True) -> str:
     """Why this Order in the inbox may only be approved by a person; "" when the Kernel sees no reason. Judged by the
     screen as it is now: the "why you are asked to approve" written when the inbox item was made came from the screen
-    then and does not count (ADR-0034). The keeper may only approve Orders on the default Line."""
+    then and does not count (ADR-0034). The keeper may only approve Orders on the default Line. words: as person_only."""
     order = draft_in(item.get("content", ""))
     if order is None:
         return "The Kernel cannot read this Order's draft"
     if order_drafts.kernel_order(order):  # the draft itself carries kernel-line: the same even if the GitHub issue lost its label
         return order_drafts.kernel_order(order)
-    kinds = order_drafts.sensitive(order)
+    kinds = order_drafts.sensitive(order, words)
     return f"The Kernel judged by content that it involves: {', '.join(kinds)}" if kinds else order_drafts.off_line(order)
 
 
@@ -1061,12 +1104,28 @@ def kernel_note(text: str) -> str:
 
 # ====================================================================== read proposals, check, carry out
 
+class _KeyTwice(ValueError):
+    """A JSON object names the same key twice."""
+
+
+def _once(pairs: list) -> dict:
+    """A JSON object whose keys all differ. With a key written twice, which copy counts is up to the reader (Python's
+    json keeps the last), so a verdict or an answer could say one thing and be read as another: such a file is not read."""
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) < len(keys):
+        raise _KeyTwice(next(key for key in keys if keys.count(key) > 1))
+    return dict(pairs)
+
+
 def read_proposals(zone: Path) -> tuple[list | None, str]:
     text = filelock.read_note(zone, OUTPUT)
     if not text:
         return None, f"The instance did not write {OUTPUT} (or wrote something that is not a regular file)"
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_once)
+    except _KeyTwice as e:
+        return None, (f"The {OUTPUT} the instance wrote names the key {brief(repr(str(e)), 40)} twice in one object, so "
+                      "which value counts is unclear; it is not read")
     except (ValueError, RecursionError):
         return None, f"The {OUTPUT} the instance wrote is not JSON and cannot be read"
     if not isinstance(data, list):
@@ -1124,7 +1183,26 @@ def normalize(x) -> tuple[dict | None, str]:
     of = _number(x.get("of")) if v == "duplicate" else None
     if v == "duplicate" and of is None:
         return None, "The verdict is duplicate but does not say of which Order (of)"
-    return {"action": action, "target": target, "verdict": v, "of": of, "reason": reason, "evidence": evidence}, ""
+    screen = {key: read(x[key]) for key, read in (("screen", _answers), ("owner_only", _missed)) if key in x}
+    return {"action": action, "target": target, "verdict": v, "of": of, "reason": reason, "evidence": evidence, **screen}, ""
+
+
+def _answers(v) -> list[dict] | None:
+    """The keeper's answers on an Order's screen hits (keeper.screen "agent") in a fixed shape; None when it is not a
+    list of {"hit", "answer", "quote"} with an answer from SCREEN_ANSWERS. Judged against the hits in screen_problem."""
+    if not isinstance(v, list) or len(v) > 2 * MAX_HITS:
+        return None
+    if not all(isinstance(a, dict) and isinstance(a.get("hit"), str) and a.get("answer") in SCREEN_ANSWERS
+               and isinstance(a.get("quote"), str) for a in v):
+        return None
+    return [{"hit": clean(a["hit"], 40), "answer": a["answer"], "quote": clean(a["quote"], 400)} for a in v]
+
+
+def _missed(v) -> list[str] | None:
+    """owner_only: what only a person may decide that the hits missed, as the keeper quotes it; None when it is not a list of text."""
+    if not isinstance(v, list) or len(v) > 20 or not all(isinstance(x, str) for x in v):
+        return None
+    return [clean(x, 300) for x in v]
 
 
 def check(k, cfg, p: dict) -> str:
@@ -1227,7 +1305,7 @@ def screened_body(content: str, n: int, title: str) -> str | None:
     return "\n".join(lines[at + 1:])
 
 
-def _draft_problem(item: dict, issue: dict, rec: dict) -> str:
+def _draft_problem(item: dict, issue: dict, rec: dict, words: bool = True) -> str:
     """Why the keeper may not judge this Order picking proposed, as it is on GitHub now (issue); "" if it may.
     The copy screened in the inbox is the copy judged and locked: title and whole body compared word for word."""
     n = issue["number"]
@@ -1242,7 +1320,7 @@ def _draft_problem(item: dict, issue: dict, rec: dict) -> str:
                 " (approval locks the copy on GitHub)")
     if order_drafts.disguise(issue["title"]):
         return f"#{n} title {order_drafts.disguise(issue['title'])}"
-    return order_problem({"content": issue["body"]})  # the copy on GitHub goes through the screen too
+    return order_problem({"content": issue["body"]}, words)  # the copy on GitHub goes through the screen too
 
 
 def screened(k, key) -> str | None:
@@ -1255,6 +1333,15 @@ def screened(k, key) -> str | None:
 # ====================================================================== approving Orders (ADR-0032)
 
 @dataclass(frozen=True)
+class Hit:
+    """A place the Kernel's word screen matched in an Order (keeper.screen "agent"): evidence the keeper answers, not a verdict."""
+    id: str                 # made fresh each round, so no answer written inside the Order can name it
+    category: str           # an order_drafts kind
+    words: tuple[str, ...]  # what matched
+    sentence: str           # the sentence around it, as the screen read it
+
+
+@dataclass(frozen=True)
 class Order:
     """An Order waiting for approval, as the Kernel saw it at the start of this round. Verdicts match by number; carrying them out matches by digest."""
     number: int        # its Order number in SIA's queue
@@ -1265,18 +1352,26 @@ class Order:
     person: str        # why the Kernel judged by content that only a person may decide; "" means the keeper judges it
     text: str          # the text the keeper judges: the inbox item for picking's, title and body for one opened directly; "" when only a person may decide
     note: str          # picking's own note for that round, handed in with the text (cut at OWN_NOTE_SHOWN); "" for an Order opened directly
+    screen: str = "words"     # keeper.screen when it was handed in: with "agent" the verdict must answer the hits (screen_problem)
+    hits: tuple[Hit, ...] = ()  # the word screen's hits the keeper answers; always empty with "words"
 
 
-def waiting_orders(k, items: list[dict], issues: list[dict]) -> list[Order]:
+TOO_MANY_HITS = (f"The Kernel's word screen matched it in more than {MAX_HITS} places: more than the keeper is asked to "
+                 "answer one by one")
+
+
+def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "words") -> list[Order]:
     """Orders waiting for approval and not judged yet, lowest number first, at most MAX_ORDERS. Two kinds: proposed by
     picking and waiting in the decision maker's inbox; opened directly in SIA's queue by someone and never approved.
     Other Orders Runs filed (RUN_MADE, or with a source the Kernel recorded) have their own approval paths; approving an
-    Order that was approved or locked before is a person's call. Outside projects' own queues are not looked at (ADR-0027)."""
+    Order that was approved or locked before is a person's call. Outside projects' own queues are not looked at (ADR-0027).
+    screen: keeper.screen; with "agent", an Order the keeper may judge carries the word screen's hits (screen_hits)."""
     decided = _load(k).get("orders") or {}
     drafts = {n: i for i in items if _is_order(i) and (n := order_issue(i)) is not None}
     desk = desks.sia(k)
     approvals, filed = desk.items.load(), workflow_host.filed_by(k)
     out: list[Order] = []
+    taken: set[str] = set()  # hit ids given this round: no two hits share one
     for issue in sorted(issues, key=lambda i: i["number"]):
         n = issue["number"]
         rec = approvals.get(str(n))
@@ -1285,11 +1380,14 @@ def waiting_orders(k, items: list[dict], issues: list[dict]) -> list[Order]:
         item = drafts.get(n)
         if item is None and (set(issue.get("labels") or ()) & set(RUN_MADE) or n in filed or rec is not None):
             continue
-        person = person_only(issue, item, rec)
+        person = person_only(issue, item, rec, screen == "words")
+        hits = screen_hits(issue, item is not None, taken) if screen == "agent" and not person else ()
+        if len(hits) > MAX_HITS:
+            person, hits = TOO_MANY_HITS, ()
         text = "" if person else str(item.get("content", "")) if item else order_text(issue["title"], issue["body"])
         note = _picking_note(k, item) if item and not person else ""
         out.append(Order(n, issue["title"], issue["body"], item_digest(issue), item["number"] if item else None,
-                         person, text, note))
+                         person, text, note, screen, hits))
         if len(out) == MAX_ORDERS:
             break
     return out
@@ -1314,15 +1412,34 @@ def order_text(title, body) -> str:
     return f"{title}\n\n{body}"
 
 
-def person_only(issue: dict, item: dict | None, rec: dict | None) -> str:
+def person_only(issue: dict, item: dict | None, rec: dict | None, words: bool = True) -> str:
     """Why only a person may decide this Order now ("" means the keeper may judge it). Judged before handing in, and again
-    on the copy fetched before carrying out a verdict: labels or body changed in between are caught too (ADR-0032). item: picking's draft in the inbox."""
+    on the copy fetched before carrying out a verdict: labels or body changed in between are caught too (ADR-0032). item: picking's draft in the inbox.
+    words: keeper.screen is "words"; without it the word hits are the keeper's to answer (screen_hits), and only what
+    order_drafts keeps in code decides here: the [Kernel] tag, disguise, inferred answers, a secret written out."""
     if item is not None:
-        return order_problem(item) or _draft_problem(item, issue, rec or {})
-    return _placed_problem(issue)
+        return order_problem(item, words) or _draft_problem(item, issue, rec or {}, words)
+    return _placed_problem(issue, words)
 
 
-def _placed_problem(issue: dict) -> str:
+def screen_hits(issue: dict, picked: bool, taken: set[str] | None = None) -> tuple[Hit, ...]:
+    """The word screen's hits on an Order the keeper may judge (keeper.screen "agent"), each with an id made fresh for
+    this round and not in taken (the ids already given this round, to which it adds its own). At most MAX_HITS + 1:
+    more go to a person anyway. The text screened is the one person_only screens: a picked Order's draft, or title and
+    body."""
+    draft = draft_in(issue["body"]) if picked else None
+    text = order_drafts.draft_text(draft) if draft is not None else order_text(issue["title"], issue["body"])
+    taken = set() if taken is None else taken
+    hits = []
+    for h in order_drafts.every_hit(text, MAX_HITS):
+        while (hit_id := f"h{secrets.token_hex(4)}") in taken:
+            pass
+        taken.add(hit_id)
+        hits.append(Hit(hit_id, h["category"], tuple(h["words"]), h["sentence"]))
+    return tuple(hits)
+
+
+def _placed_problem(issue: dict, words: bool = True) -> str:
     """Why only a person may decide this Order someone opened directly; "" if the keeper may judge it. Not a draft and
     not in sections: title and body screened whole."""
     labels = issue.get("labels") or ()
@@ -1338,7 +1455,7 @@ def _placed_problem(issue: dict) -> str:
     if len(order_drafts.normal(order_text(title, body))) > ORDER_SHOWN \
             or len((title + body).encode()) > order_drafts.MAX_DRAFT_BYTES:
         return TOO_LONG
-    kinds = order_drafts.screen(order_text(title, body))  # title and body screened together; disguised text is caught here too
+    kinds = order_drafts.screen(order_text(title, body), words)  # title and body screened together; disguised text is caught here too
     return f"The Kernel judged by content that it involves: {', '.join(kinds)}" if kinds else ""
 
 
@@ -1443,6 +1560,9 @@ def final_verdict(o: Order, given: list[tuple[dict | None, str]], known: dict, r
         return "person", None, f"The keeper wrote {len(given)} verdicts on this Order; an Order may have only one", None
     if p is None:
         return "person", None, f"The Kernel cannot read the keeper's verdict: {given[0][1]}", None
+    screened = screen_problem(o, p) if o.screen == "agent" and p["verdict"] != "person" else ""
+    if screened:
+        return "person", None, screened, p
     if p["verdict"] != "person" and not p["evidence"]:
         return "person", None, "No evidence given: approve, decline and duplicate all need what was seen in the materials", p
     if p["verdict"] != "person" and not grounded(o, p["evidence"], known):
@@ -1461,6 +1581,62 @@ def final_verdict(o: Order, given: list[tuple[dict | None, str]], known: dict, r
         if full:
             return "person", None, full, p
     return p["verdict"], None, "", p
+
+
+def screen_record(o: Order, p: dict | None) -> list[dict]:
+    """Each hit handed in with the keeper's answer, for the records and for a person to audit (ADR-0040): the
+    category, the words, the sentence, the answer ("" when none) and the quote. Only the first answer to a hit is shown."""
+    given = {}
+    for a in ((p or {}).get("screen") or ()):
+        given.setdefault(a["hit"], a)
+    return [{"hit": h.id, "category": h.category, "words": list(h.words), "sentence": h.sentence,
+             "answer": given.get(h.id, {}).get("answer", ""), "quote": given.get(h.id, {}).get("quote", "")} for h in o.hits]
+
+
+def _key(text) -> str:
+    """Text compared by its letters and digits only: blanks, marks and cut marks do not count."""
+    return re.sub(r"[\W_]+", "", order_drafts.normal(text))
+
+
+def _quotes(quote: str, h: Hit) -> bool:
+    """The quote is the hit's sentence, or a part of it long enough to point at it (long_enough), holding a word that matched."""
+    q, s = _key(quote), _key(h.sentence)
+    return bool(q) and q in s and (q == s or long_enough(quote)) and any(_key(w) in q for w in h.words)
+
+
+def screen_problem(o: Order, p: dict) -> str:
+    """Why the keeper's screen answers do not let its verdict stand (keeper.screen "agent", ADR-0040); "" when every
+    hit handed in is answered once, "mention", quoting its own sentence, and owner_only is []. Fail safe: a request,
+    something owner-only named, an answer missing, unreadable, given twice or for a hit not handed in, or a quote that
+    is not the hit's sentence all go to a person."""
+    answers, missed = p.get("screen"), p.get("owner_only")
+    by = {h.id: h for h in o.hits}
+    asked = [by[a["hit"]] for a in answers or () if a["answer"] == "request" and a["hit"] in by]
+    if asked:
+        h = asked[0]
+        return (f"The keeper judged a word screen hit a request ({order_drafts.KIND_EN[h.category]}): "
+                f"{said(h.sentence, 160)}")
+    if missed:
+        return f"The keeper named something only a person may decide that the word screen missed: {said(missed[0], 160)}"
+    if missed is None:
+        return "The keeper did not say in owner_only, in a form the Kernel can read, whether the word screen missed anything"
+    if answers is None and (o.hits or "screen" in p):
+        return f"The keeper did not answer the {len(o.hits)} word screen hits in a form the Kernel can read"
+    ids = [a["hit"] for a in answers or ()]
+    stray = next((x for x in ids if x not in by), None)
+    if stray is not None:
+        return f"The keeper answered a screen hit the Kernel did not hand in ({said(stray, 40)})"
+    twice = next((x for x in ids if ids.count(x) > 1), None)
+    if twice is not None:
+        return f"The keeper answered screen hit {twice} more than once"
+    left = [h for h in o.hits if h.id not in ids]
+    if left:
+        return (f"The keeper left {len(left)} word screen hits unanswered, the first {order_drafts.KIND_EN[left[0].category]}: "
+                f"{said(left[0].sentence, 160)}")
+    wrong = next((a["hit"] for a in answers or () if not _quotes(a["quote"], by[a["hit"]])), None)
+    if wrong is not None:
+        return f"The keeper's quote for screen hit {wrong} is not that hit's sentence with its words"
+    return ""
 
 
 UNDO = {"approve": "If you disagree: close this Order before work starts; once started, stop it with `sia stop` or abandon it with `sia abandon`.",
@@ -1484,6 +1660,11 @@ def verdict_comment(o: Order, verdict: str, of, why: str, p: dict | None, round_
         lines += [f"Reason ({WRITTEN_BY_AGENT}): {postable(p['reason'])}"] + [f"- Evidence: {postable(e, 200)}" for e in shown]
         if len(p["evidence"]) > len(shown):
             lines.append(f"({len(p['evidence']) - len(shown)} more items of evidence not posted; see `sia keeper report`)")
+    if o.hits:
+        lines.append(f"Word screen hits and the keeper's answers ({WRITTEN_BY_AGENT} beyond each being answered and quoted):")
+        lines += [f"- {order_drafts.KIND_EN[r['category']]} ({postable(', '.join(r['words']), 80)}): "
+                  f"{r['answer'] or 'no answer'}, {postable(r['quote'] or r['sentence'], 200)}"
+                  for r in screen_record(o, p)[:POSTED_EVIDENCE]]
     lines.append(f"Please approve or reject it in `sia inbox` (inbox item {o.item})." if verdict == "person" and o.item is not None
                  else UNDO[verdict].format(n=o.number))
     return "\n".join(lines)
@@ -1516,7 +1697,7 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
         item = next((i for i in (dm.open_items() if dm is not None else []) if i["number"] == o.item), None)
         if item is None:
             return verdict, why or f"Someone already answered inbox item {o.item}; the Kernel did not touch it", "skipped"
-    person = person_only(issue, item, rec) if verdict != "person" else ""
+    person = person_only(issue, item, rec, o.screen == "words") if verdict != "person" else ""
     if person:
         verdict, of, why = "person", None, f"Only a person may decide (looked at again before acting): {person}"
     elif verdict != "person" and item_digest(issue) != o.digest:
@@ -1591,7 +1772,8 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
                        source="picking" if o.item is not None else "placed", item=o.item, tier=tier,
                        verdict=verdict, of=of, by="kernel" if why else KIND, proposed=(p or {}).get("verdict", ""),
                        reason=(p or {}).get("reason", ""), evidence=(p or {}).get("evidence", []),
-                       found=len(grounded(o, p["evidence"], known)) if p else 0, why=clean(why, 500), outcome=outcome)
+                       found=len(grounded(o, p["evidence"], known)) if p else 0, why=clean(why, 500), outcome=outcome,
+                       **({"screen": screen_record(o, p), "owner_only": (p or {}).get("owner_only")} if o.screen == "agent" else {}))
         _remember(k, o.number, round_id, tier, verdict, outcome)
         tally[verdict] = tally.get(verdict, 0) + 1
     return tally
@@ -1762,6 +1944,8 @@ def _action_event(k, s: Settings, round_id: str, index: int, raw, p: dict | None
     shown = p or {"action": brief(repr(raw.get("action") if isinstance(raw, dict) else None), 40),
                   "target": brief(repr(raw.get("target") if isinstance(raw, dict) else raw), 200),
                   "reason": "", "evidence": []}
+    if s.screen == "words":  # the answers on screen hits are recorded only when the Kernel asks for them (ADR-0040)
+        shown = {key: v for key, v in shown.items() if key not in ("screen", "owner_only")}
     k.record.event("keeper_action", None, round=round_id, index=index, mode=s.mode, outcome=outcome, why=why,
                    **shown)
     return shown
@@ -1833,7 +2017,20 @@ def order_status(k, s: Settings) -> str:
              if n else "; none judged today")
     if s.order_tier == "act" and today.get("approved", 0) >= s.orders_per_day:
         line += " (today's approvals reached the cap; any more go to a person)"
+    if s.screen == "agent":
+        day = time.strftime("%Y-%m-%d")
+        n = len([r for r in waved(k) if str(r["time"])[:10] == day])
+        line += (f"; the keeper judges the word screen's hits (keeper.screen agent), {n} judged mentions today on Orders not "
+                 "handed to a person (`sia keeper report` lists them)")
     return line + "."
+
+
+def waved(k) -> list[dict]:
+    """Word screen hits the keeper judged mentions on Orders whose final verdict was not person (keeper.screen agent):
+    what it let through, oldest first, each with its round, Order, final verdict and time."""
+    return [{**r, "round": e.get("round"), "target": e.get("target"), "verdict": e.get("verdict"), "time": e.get("time", "")}
+            for e in _events(k, ("order_verdict",)) if e.get("verdict") != "person"
+            for r in e.get("screen") or () if r.get("answer") == "mention"]
 
 
 AGREE_PLAIN = {"same": "you later did the same", "different": "you later did the opposite", "open": "you have not decided",
@@ -1943,6 +2140,13 @@ def _order_report(k, later: dict) -> list[str]:
               + (f" -- Kernel: {brief(e.get('why', ''), 120)}" if e.get("why") else
                  f"; its reason: {brief(e.get('reason', ''), 120)}") + _evidence_count(e) + f" ({e.get('outcome')})"
               for e in verdicts[-10:]]
+    let = waved(k)
+    if let:
+        lines += ["", f"Word screen hits the keeper judged mentions (keeper.screen agent, ADR-0040; {len(let)} in all, the latest 10). "
+                      "If one was a request, undo the Order as its comment says:"]
+        lines += [f"  [{r['round']}] #{r['target']} {VERDICT_PLAIN.get(r['verdict'], '?')}: "
+                  f"{order_drafts.KIND_EN.get(r.get('category'), '?')} {said(', '.join(r.get('words') or ()), 60)}, "
+                  f"quoted {said(r.get('quote', ''), 160)}" for r in let[-10:]]
     return lines
 
 

@@ -35,6 +35,9 @@ their traditional forms. Text that looks disguised needs a person right away: in
 characters, characters that take no space inside a word, escapes nested many times, or one word that mixes Latin
 letters with Cyrillic or Greek ones. The word lists are only the last fallback. Another wording ("swap the string
 this machine uses to reach GitHub") slips past them. The real guarantee is structural (ADR-0032, ADR-0034).
+
+With keeper.screen "agent" (ADR-0040) the keeper's agent judges each word hit (every_hit) as a mention or a request,
+and only the [Kernel] tag, disguise, inferred answers and a secret written out (SECRET) still decide in code.
 """
 
 from __future__ import annotations
@@ -684,6 +687,15 @@ _KERNEL_WORD = re.compile(KERNEL_WORDS)
 DISGUISE = "看起来在伪装的文字"
 _MIXED = {"CYRILLIC", "GREEK"}
 INFERRED = "有推断出来、还没人确认的回答"
+# A secret written out in full: a known token or key prefix with its random tail, never a bare prefix or a name ("ghp_",
+# "the API key"). No Order needs one whatever it asks, so it still counts when an agent judges the words.
+SECRET = "a secret written out (a token or key)"
+_SECRET = re.compile(r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}|sk-[A-Za-z0-9_-]{30,}|"
+                     r"AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35})|"
+                     r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+# The kinds in English, for agents and people who read the hits (ADR-0038).
+KIND_EN = dict(zip((kind for kind, _ in _SENSITIVE), ("limits or permissions", "credentials", "publishing outside SIA",
+                                                       "deleting data", "money or accounts", "repository visibility")))
 
 
 def _texts(v) -> list[str]:
@@ -726,27 +738,72 @@ def sensitive_hits(order: dict) -> list[dict]:
                   for kind, start, end, t in _hits(draft_text(order))]
 
 
-def sensitive(order: dict) -> list[str]:
+def sensitive(order: dict, words: bool = True) -> list[str]:
     """Why a person must approve this draft: the kinds it touches, in plain words. An empty list means the Kernel
     saw no reason for a person. Reads the draft_text text; a [Kernel] tag at the start of the title (the first
-    line of the deliverable) counts as Kernel."""
-    kinds = _kinds(title(order), draft_text(order))
+    line of the deliverable) counts as Kernel. words: as _kinds."""
+    kinds = _kinds(title(order), draft_text(order), words)
     if any(q.get("status") == "inferred" for q in _dicts(order.get("qa"))):
         kinds.append(INFERRED)
     return kinds
 
 
-def screen(text: str) -> list[str]:
+def screen(text: str, words: bool = True) -> list[str]:
     """The kinds a text touches that a person must approve, in plain words. An Order a person opened directly (not
-    a draft) is judged on its title and body as one text; the first line is the title."""
-    return _kinds(str(text).partition("\n")[0], text)
+    a draft) is judged on its title and body as one text; the first line is the title. words: as _kinds."""
+    return _kinds(str(text).partition("\n")[0], text, words)
 
 
-def _kinds(title_: str, text: str) -> list[str]:
+def _kinds(title_: str, text: str, words: bool = True) -> list[str]:
     """A [Kernel] tag at the start of the title counts as Kernel; each kind in the body goes through _hits; text
-    that looks disguised adds the DISGUISE kind."""
+    that looks disguised adds the DISGUISE kind. Without words, an agent judges the word hits (every_hit,
+    keeper.screen "agent"), and in their place only a secret written out counts."""
     kinds = [KERNEL] if KERNEL_TAG.match(_visible(normal(title_))) else []
-    return kinds + [kind for kind, *_ in _hits(text)] + ([DISGUISE] if disguise(text) else [])
+    kinds += [kind for kind, *_ in _hits(text)] if words else [SECRET] if secret(text) else []
+    return kinds + ([DISGUISE] if disguise(text) else [])
+
+
+def secret(text) -> bool:
+    """Whether the text holds a secret written out (SECRET), as written or with its escapes decoded."""
+    return any(_SECRET.search(t) for t in (str(text), _decoded(text)[0]))
+
+
+class _Enough(Exception):
+    """every_hit has found more hits than its caller looks at."""
+
+
+def every_hit(text, most: int | None = None) -> list[dict]:
+    """Every place the word screen matches, for an agent to judge (keeper.screen "agent"): {"category", "words",
+    "sentence"}, one per kind and sentence (blanks and marks aside). The readings and rules of _hits, so it finds
+    exactly the kinds _hits finds; _hits stops at the first place of each kind.
+    most: stop once more than this many are found. The caller sends such an Order to a person whatever the rest say,
+    so a long Order made of hits costs no more than one with most + 1."""
+    found: dict[tuple[str, str], dict] = {}
+
+    def add(kind: str, t: str, m: re.Match) -> None:
+        sentence = sentence_around(t, m.start(), m.end())
+        hit = found.setdefault((kind, re.sub(r"[\W_]+", "", sentence)), {"category": kind, "words": [], "sentence": sentence})
+        if m.group(0) not in hit["words"]:
+            hit["words"].append(m.group(0))
+        if most is not None and len(found) > most:
+            raise _Enough
+    asked = _matchable(text)
+    views = _views(without_exempt_clauses(text))
+    try:
+        for kind, baseline, pattern in _SCREENS:
+            if kind in _ASKS:
+                m = _asked(pattern, asked)
+                while m:
+                    add(kind, asked, m)
+                    m = _asked(pattern, asked, m.start() + 1)
+                continue
+            for v in views:
+                for p in (baseline, pattern):
+                    for m in p.finditer(v):
+                        add(kind, v, m)
+    except _Enough:
+        pass
+    return list(found.values())
 
 
 def _hits(text) -> list[tuple[str, int, int, str]]:
@@ -769,10 +826,10 @@ def _hits(text) -> list[tuple[str, int, int, str]]:
     return out
 
 
-def _asked(pattern: re.Pattern, t: str) -> re.Match | None:
-    """The first request that is not negated. After a negated one, search again from the next character
+def _asked(pattern: re.Pattern, t: str, pos: int = 0) -> re.Match | None:
+    """The first request from pos on that is not negated. After a negated one, search again from the next character
     ("不放宽上限是不行的，所以请放宽")."""
-    m = pattern.search(t)
+    m = pattern.search(t, pos)
     while m and _negated(t, _verb_at(m)):
         m = pattern.search(t, m.start() + 1)
     return m
