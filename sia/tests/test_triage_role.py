@@ -198,7 +198,7 @@ class AnswerFormat(unittest.TestCase):
         self.assertTrue(any("示例 13" in h for h in heads), "带范围限定的示例 13 没被解析")
 
     def test_protected_only_follows_rule_i_not_rule_l(self):
-        self.assertIn("规则 I 先于规则 L", ROLE)
+        self.assertIn("决定行写“上交给人”，规则行写“规则 L”，理由行以“类别：受保护路径”开头", ROLE)
         self.assertIn("I 与 L 的先后", POLICY)
 
     def test_rule_p_example_not_copied_from_431(self):
@@ -349,9 +349,9 @@ class SelfHostingThreeGaps(unittest.TestCase):
     """#435：不派转决定方、衡量手段可信度优先、范围限定。"""
 
     def test_handoff_kind_in_policy_and_template(self):
-        self.assertIn("不派，转决定方", policy_kinds())
+        self.assertIn("上交给人", policy_kinds())
         m = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE)
-        self.assertIn("不派，转决定方", m.group(1))
+        self.assertIn("上交给人", m.group(1))
 
     def test_template_has_scope_limit_line(self):
         tpl = section_of(ROLE, "## 答复的固定格式", "\n## ")
@@ -368,7 +368,7 @@ class SelfHostingThreeGaps(unittest.TestCase):
     def test_examples_with_scope_limit_exist_and_are_not_the_cases(self):
         examples = section_of(ROLE, "\n## 示例")
         self.assertGreaterEqual(len(re.findall(r"(?m)^范围限定：", examples)), 2)
-        self.assertIn("决定：不派，转决定方", examples)
+        self.assertIn("决定：上交给人", examples)
         for banned in ("#424", "#431", "#403", "#421", "#415", "0024"):
             self.assertNotIn(banned, examples)
 
@@ -382,12 +382,12 @@ class SelfHostingThreeGaps(unittest.TestCase):
 
     def test_policy_handoff_rule_text(self):
         i = section_of(POLICY, "### I. ", "###")
-        self.assertIn("不派，转决定方", i)
+        self.assertIn("决定写“上交给人”，规则行写规则 L，理由行以“类别：受保护路径”开头", i)
         self.assertIn("受保护的那几处不做，转决定方", i)
 
     def test_new_cases_present(self):
         self.assertTrue({31, 32, 33} <= set(CASES))
-        self.assertIn("不派，转决定方", CASES[31]["decision"])
+        self.assertIn("上交给人", CASES[31]["decision"])
         self.assertEqual(set(CASES[32]["rules"]), {"P", "G"})
         self.assertIn("范围限定", CASES[33]["decision"])
 
@@ -419,6 +419,55 @@ class PriorityLine(unittest.TestCase):
         self.assertIn("## 优先级标签", t)
         for s in ("`p0`", "`p1`", "`p2`", "没标的按 `p2` 算", "一张单只带一个", "优先级由决定方定"):
             self.assertIn(s, t)
+
+
+class ProtectedOnlyEscalates(unittest.TestCase):
+    """#903：全部要改的都是受保护路径时，决定写内核认的“上交给人”。"""
+
+    REFUSED = "不派，转决定方"
+    KINDS = ["批准", "不批准并关掉", "不批准并攒着", "先观察", "并入 #N",
+             "缺材料：<第一样>；<第二样>…", "上交给人"]
+    EXAMPLE_13 = """### 示例 13（虚构：部分受保护）
+
+问：#520 的后续单——两处要改：`sia/report.py` 的一行措辞，以及内核一侧受保护的 ADR-0098（在 `docs/adr/` 下）。批不批？
+
+```
+决定：批准（只做 sia/report.py 那一处）
+规则：规则 I、规则 A
+理由：第一处 SIA 的实例能改；第二处是受保护路径，实例改不了，转决定方。
+范围限定：ADR-0098 不做，转决定方
+```
+"""
+
+    def test_refused_decision_word_is_gone(self):
+        for rel in ("docs/agents/triage-role.md", "docs/agents/decision-policy.md",
+                    "sia/tests/decision_cases.json"):
+            lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+            held = [i for i, line in enumerate(lines, 1) if self.REFUSED in line]
+            self.assertEqual(held, [], f"{rel} 第 {held} 行还写着内核不认的“{self.REFUSED}”，改成“上交给人”")
+
+    def test_protected_only_example_escalates_with_category(self):
+        blocks = [b for b in answer_blocks() if "全部是受保护路径" in b[0]]
+        self.assertEqual(len(blocks), 1, "应当恰有一个“全部是受保护路径”的示例")
+        _, decision, rules, reason = blocks[0]
+        self.assertEqual(decision, "上交给人")
+        self.assertEqual(rules, "规则 L")
+        self.assertTrue(reason.startswith("类别：受保护路径"), reason)
+        self.assertIn("docs/adr/", reason)
+
+    def test_kinds_are_todays_list_without_the_refused_word(self):
+        m = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE)
+        template = [k.strip().split("（")[0] for k in m.group(1).split(" | ")]
+        self.assertEqual(policy_kinds(), self.KINDS)
+        self.assertEqual(template, self.KINDS)
+
+    def test_partly_protected_still_approves_with_scope_line(self):
+        bullet = [l for l in ROLE.splitlines() if l.startswith("- 全部要改的都是受保护路径")]
+        self.assertEqual(len(bullet), 1)
+        self.assertIn("只有一部分受保护：批准，范围限定写“受保护的那几处不做，转决定方”。", bullet[0])
+        rule_i = section_of(POLICY, "### I. ", "###")
+        self.assertIn("只有一部分受保护的：批准，并在范围限定里写明“受保护的那几处不做，转决定方”。", rule_i)
+        self.assertIn(self.EXAMPLE_13, ROLE)
 
 
 class MainBlockLast(unittest.TestCase):
