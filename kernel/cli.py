@@ -41,7 +41,7 @@ import argparse
 import os
 
 from kernel import claude_login, desks, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
-from kernel import doctor, runs, service, sia_switch
+from kernel import doctor, paper_cli, runs, service, sia_switch
 from kernel.supervisor import Kernel
 
 
@@ -102,6 +102,13 @@ def main(argv: list[str]) -> int:
     if any(_cut_in_half(arg) for arg in argv):
         print(HALF_CHARACTER, flush=True)
         return runs.EXIT_REFUSED
+    rest = list(argv)
+    if "--home" in rest:
+        i = rest.index("--home")
+        del rest[i:i + 2]
+    rest = [arg for arg in rest if not arg.startswith("--home=")]
+    if rest[:1] == ["paper"]:
+        return paper_cli.main(argv)
     p = argparse.ArgumentParser(prog="sia", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--home", default=os.environ.get("SIA_HOME"), required="SIA_HOME" not in os.environ,
@@ -109,6 +116,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--version", action=_Version, nargs=0,
                    help="the release of the Kernel this home runs, and which Kernel it is")
     sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("paper", help="collect, read and review papers into a Markdown vault (paper --help)")
     sub.add_parser("init", help="make a new home: sia init <home> --usd N --minutes N [--proxy URL] (sia init --help)")
     sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(
         "--no-login-check", action="store_true", help="leave out the agent programs' live login check (a tiny call)")

@@ -141,6 +141,15 @@ def sanitize_next(a: dict, nxt: dict) -> dict:
 def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
     """The orchestrator's next step for this Run, run in the sandbox from the code it is on: (step, "") or
     (None, why not): "stopped", "time_limit", or what went wrong."""
+    if a.get("kind") == "paper":
+        from kernel import paper_workflow
+        answer = paper_workflow.next_step(k, a)
+        if "next" in answer:
+            trusted = answer["next"].get("_resume")
+            answer["next"] = sanitize_next(a, answer["next"])
+            if trusted:
+                answer["next"]["_resume"] = trusted
+        return answer, ""
     from kernel import picking
     if a.get("kind") == picking.KIND:  # the Kernel decides a picking Run's next step, without the Workflow (ADR-0024)
         return picking.next_step(k, a)

@@ -180,7 +180,7 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
                           **({"quota": result.quota} if result.quota else {}), **result.reads(),
                           "seconds": round(seconds, 2), "max_budget_usd": str(budget),
                           "model": result.model,
-                          "session": result.session_id,
+                          "session": result.session_id, "state_dir": str(inst_dir), "step": nxt.get("step", ""),
                           "session_total_usd": None if result.session_total_usd is None
                           else str(result.session_total_usd),
                           **({"cost_note": charge.note} if charge.note else {})})

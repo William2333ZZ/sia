@@ -245,6 +245,10 @@ def names_attempts_directory(path: Path) -> list[int]:
 # ("peers": every module of its own layer).
 PEERS = "peers"
 LAYERS = {
+    "paper_sources": (0, ()), "paper_store": (0, ("paper_sources",)),
+    "paper_workflow": (3, ("review_copy", "workflow_host")),
+    "paper_line": (4, ("landing",)),
+    "papers": (6, ("supervisor",)), "paper_cli": (6, ("papers",)),
     # 0: files, records, the checked config, and code that needs no Kernel handle
     "filelock": (0, ()), "records": (0, ("filelock", "supply")), "limits": (0, ("supply",)),
     "supply": (0, ()),  # not in the table: the agent programs and the supplier each belongs to
@@ -266,12 +270,12 @@ LAYERS = {
     "seats": (2, ("agents", "desks", "gates")),
     "kernel_summary": (2, ()),  # not in the table: the plain-language summary of a Kernel change
     # 3: one agent call, the orchestrator protocol and its ops, one segment's step loop
-    "calls": (3, ()), "workflow_host": (3, ("calls",)), "ops": (3, (PEERS,)),
-    "review_copy": (3, ("candidate_checks",)), "order_ops": (3, ("desks", "decision")),
+    "calls": (3, ()), "workflow_host": (3, ("calls", "paper_workflow")), "ops": (3, (PEERS,)),
+    "review_copy": (3, ("candidate_checks", "paper_workflow")), "order_ops": (3, ("desks", "decision")),
     "step": (3, ("workflow_host", "ops", "calls", "gates", "seats", "runs")),
     "candidate_checks": (3, ()),  # not in the table: checks of a candidate tree; review_copy's row names it
     # 4: the Lines
-    "landing": (4, ("step", "runs")),
+    "landing": (4, ("step", "runs", "paper_line")),
     "version_flow": (4, ("landing", "publish", "versions", "candidate_checks", "self_check")),
     "kernel_flow": (4, ("landing", "kernel_gate", "kernel_box", "kernel_checks", "kernel_pr", "kernel_line", "kernels",
                         "kernel_approval", "core_review")),
@@ -287,7 +291,7 @@ LAYERS = {
     "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ()),
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "paper_cli")),
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
     "__main__": (6, ("cli",)),  # not in the table: python3 -m kernel
     "roundtrip_check": (6, ()),  # not in the table: a program of its own (python3 -m kernel.roundtrip_check)
@@ -371,6 +375,9 @@ LAYER_EXCEPTIONS = {
 # cycle: the value is the module-level path that leads back. Once that path is gone, move the import to the top of
 # the file and drop the entry. Any other kernel import goes at the top of the file.
 LOCAL_IMPORTS = {
+    ("kernel/landing.py", "lines", "paper_line"): "paper_line -> landing",
+    ("kernel/workflow_host.py", "ask_orchestrator", "paper_workflow"): "paper_workflow -> review_copy -> workflow_host",
+    ("kernel/review_copy.py", "done_gate", "paper_workflow"): "paper_workflow -> review_copy",
     ("kernel/agents.py", "Team.agencies", "seats"): "seats -> agents",
     ("kernel/agents.py", "Team.assign", "seats"): "seats -> agents",
     ("kernel/agents.py", "Team.slots_of", "seats"): "seats -> agents",

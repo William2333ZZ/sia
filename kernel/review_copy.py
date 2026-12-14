@@ -327,6 +327,9 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
     review copy, the reviewer's verdict after it must be a pass, and the work copy must not have changed since.
     Otherwise return the reason (in plain words); if all hold, an empty string.
     root: the copy to check (the candidate the Kernel holds and will install); without it, the work copy."""
+    if a.get("kind") == "paper":
+        from kernel import paper_workflow
+        return paper_workflow.done_gate(k, a, root)
     c = runs.ctx(a)
     root = root or Path(c["workspace"]) / "impl"
     try:
