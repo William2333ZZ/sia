@@ -187,9 +187,6 @@ def _stage(k, a: dict, base: Path, unseen=lambda tree: "") -> Path:
     return dest
 
 
-MAX_SUMMARY_CHARS = 60_000  # GitHub caps a PR body at 65536 characters; this leaves some room
-
-
 def _verify(k, a: dict, cfg) -> landing.Outcome | None:
     """Freeze, gate, and hand to "waiting for approval". Runs none of the candidate's code. None means it is now in kernel_waiting and goes on."""
     line, st = a["kernel_line"], kernel_gate.settings_in_force(k)
@@ -230,13 +227,11 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
         evidence["core_review"] = True
         line["tier"] = "core"
     claim = kernel_checks.read_note(Path(a["workspace"]), "review/change-note.md")
-    summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
-                                   later=kernel_checks.AFTER_APPROVAL, partial=st.suite_names, core=review, scope_all=st.scope == "all")
-    if len(summary) > MAX_SUMMARY_CHARS:
-        # The summary goes into the PR body as it is, and GitHub caps it at 65536 characters. If it does not fit,
-        # refuse the whole thing: no cutting, and no failing later when the PR opens.
-        return landing.Rejected(f"the summary for the approver has {len(summary)} characters, too many for a PR body (limit {MAX_SUMMARY_CHARS}): "
-                                "split the change into several")
+    try:
+        summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
+                                       later=kernel_checks.AFTER_APPROVAL, partial=st.suite_names, core=review, scope_all=st.scope == "all")
+    except kernel_summary.TooLong as e:
+        return landing.Rejected(str(e))
     kernel_approval.submit(kernel_gate.state_dir(k), run=a["id"], fingerprint=fp, summary=summary, evidence=evidence,
                            tier="core" if core else "open", bound=_bound(a) if core else None)
     line.update(fingerprint=fp, evidence=evidence)

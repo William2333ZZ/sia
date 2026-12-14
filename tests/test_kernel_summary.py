@@ -8,9 +8,11 @@ Rerun with one command:
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from kernel import kernel_approval, kernel_line, kernel_summary
 from tests.test_kernel_line import BASE, NEW_TEST, QUERY, write
@@ -229,6 +231,70 @@ class FitsTheApprovalRecord(Case):
                           "kernel/launcher.py": "X = 1\n"})
         self.assertIn("kernel/launcher.py", self.text().split("Touched files on the core list (not yet changeable through the Kernel Line)")[1])
         self.assertTrue(kernel_line.gate(self.base, self.cand))
+
+
+def one_long_function(rows: int, changed: int | None = None) -> str:
+    """A large file that is one long function: a change to one line shows the whole function before and after."""
+    return "def table():\n    return [\n" + "".join(
+        f'        "{i:04d} {"b" if i == changed else "a"}{"a" * 120}",\n' for i in range(rows)) + "    ]\n"
+
+
+class TooLongForAPullRequest(Case):
+    """GitHub caps a PR body; the approver reads the whole summary in `sia kernel-pending`, bounded by the line caps."""
+
+    def big_change(self, rows: int) -> str:
+        write(self.base, {"kernel/big.py": one_long_function(rows)})
+        write(self.cand, {"kernel/big.py": one_long_function(rows, changed=7)})
+        return self.text(scope_all=True, home="/h")
+
+    def test_a_small_change_to_a_large_file_passes_the_gate_and_its_pr_body_says_it_is_not_the_summary(self):
+        s = self.big_change(400)
+        self.assertEqual(kernel_line.gate(self.base, self.cand, scope_all=True), [])
+        self.assertGreater(len(s), kernel_summary.MAX_PR_BODY_CHARS)
+        self.assertIn(f'"0399 {"a" * 121}",', s.split("big.py: before")[1].split("big.py: after")[0])  # the whole function, both sides
+        body = kernel_summary.pr_body(s, self.base, self.cand, run="a-0137", home="/h")
+        self.assertLessEqual(len(body), kernel_summary.MAX_PR_BODY_CHARS)
+        self.assertIn("**This is not the summary for the approver.**", body)
+        self.assertIn(f"{len(s):,} characters", body)
+        self.assertIn(hashlib.sha256(s.encode()).hexdigest(), body)
+        self.assertIn("sia --home /h kernel-pending", body)
+        self.assertIn(kernel_approval.fingerprint(self.cand)[:12], body)
+        self.assertIn("changed 1 files: `kernel/big.py`", body)
+        self.assertNotIn("a" * 120, body)  # not one line of the diff: no part stands in for the whole
+
+    def test_a_summary_that_fits_is_the_pr_body_as_it_is(self):
+        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
+        s = self.text()
+        self.assertEqual(kernel_summary.pr_body(s, self.base, self.cand, run="a-0137"), s)
+
+    def test_a_change_over_the_line_cap_is_still_refused_and_not_listed(self):
+        s = self.big_change(460)
+        self.assertIn("too big for a person to read", " ".join(kernel_line.gate(self.base, self.cand, scope_all=True)))
+        self.assertIn("- Not listed:", s)
+        self.assertNotIn("a" * 120, s)
+
+    def assertNotReadable(self, s: str) -> None:
+        self.assertIn("too big for a person to read", " ".join(kernel_line.gate(self.base, self.cand, scope_all=True)))
+        self.assertIn("- Not listed:", s)
+        self.assertLess(len(s), kernel_summary.MAX_PR_BODY_CHARS)
+
+    def test_an_existing_wide_prose_line_beside_a_one_line_edit_counts_once_per_row_width(self):
+        # The column cap does not cover an existing prose line; it still counts against the line cap by its width.
+        wide = "# notes\n" + "word " * 30_000 + "\n"
+        write(self.base, {"kernel/notes.md": wide + "short line\n"})
+        write(self.cand, {"kernel/notes.md": wide + "short line, edited\n"})
+        self.assertNotReadable(self.text(scope_all=True))
+
+    def test_a_deleted_large_file_counts_every_row_it_shows(self):
+        write(self.base, {"kernel/notes.md": ("word " * 20_000 + "\n") * 6})
+        self.assertNotReadable(self.text(scope_all=True))
+
+    def test_a_summary_over_the_total_cap_is_refused_whole_with_each_files_size_largest_first(self):
+        with mock.patch.object(kernel_summary, "MAX_SUMMARY_CHARS", 50_000):
+            with self.assertRaises(kernel_summary.TooLong) as caught:
+                self.big_change(400)
+        why = str(caught.exception)
+        self.assertRegex(why, r"^the summary for the approver has [\d,]+ characters, more than a person can be asked to read \(limit 50,000\): kernel/big.py [\d,]+, the rest")
 
 
 if __name__ == "__main__":
