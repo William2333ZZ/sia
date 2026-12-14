@@ -39,7 +39,8 @@ OLD_TITLES = {
     "B3.7": "端到端：无人干预下，SIA 自己选出一件事，决定方批准后做成并换上，且该单写明它让某个 B 编号条件由不满足变为满足。",
     "B4.1": "内核变更由 SIA 的 Run 实现。",
     "B4.2": "内核变更换上前经过比普通变更更严的检查，检查有记录。",
-    "B4.3": "换上后出问题会自动退回。",
+    "B4.3": "换上的版本起不来或不再应答时会自动退回（goes back by itself when the switched-on version does not start or "
+            "stops answering）。",  # #908: narrowed from 换上后出问题会自动退回。
     "B4.4": "作废：内核变更的批准仍由人给。",
     "B4.5": "作废：端到端（旧）。",
     "B4.6": "内核变更按当前档位批准，批准有记录。",
@@ -447,7 +448,7 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertNotIn("都查不到", sec)
         missing = next(ln for ln in sec.splitlines() if ln.startswith("- 没有"))
         self.assertNotIn("由 Run 实现", missing)  # 不与新加的那条矛盾
-        for part in ("更严的检查的清单与对照", "自动退回的真实记录"):
+        for part in ("更严的检查的清单与对照", "B4.7 要的那一套记录"):  # #908: was 自动退回的真实记录
             self.assertIn(part, missing)
 
     # #814：决定方 2026-12-13 核对批准 Order 的 Agent 的两段答复（出自 planning/carry-over.md），逐字
@@ -691,6 +692,75 @@ class BootstrapAcceptance(unittest.TestCase):
                 self.assertIn(part, now, (cid, part))
             line = next(ln for ln in text.splitlines() if ln.startswith(cid + "："))
             self.assertNotIn("清单记录的“现在”是：满足", line, cid)
+
+    # #908: the decision-maker's decision of 2026-12-14 on when the guard goes back (planning/carry-over.md), word for word
+    GUARD_DECISION = (
+        "The guard goes back by itself only when the new version does not start or stops answering; when its work "
+        "fails, an alert is right, because work can fail for reasons that are not the version's fault and an instance "
+        "must not be able to throw out a Kernel by failing on purpose (this is the guard's stated design)")
+
+    def test_order_908_guard_goes_back_wording(self):
+        """#908: B5.4 and B4.3 say when the guard goes back by itself, and carry the decision word for word."""
+        lines = {c[0]: c[3] for c in conditions()}
+        for cid in ("B4.3", "B5.4"):
+            self.assertIn("does not start or stops answering", lines[cid], cid)
+            self.assertIn(self.GUARD_DECISION, self.now(cid), cid)
+            self.assertIn("decision of 2026-12-14, word for word: " + self.GUARD_DECISION, self.now(cid), cid)
+            self.assertIn("lert only is the intended behaviour", self.now(cid), cid)
+            self.assertTrue(self.now(cid).startswith("满足"), cid)
+        self.assertNotIn("So read the title as", lines["B4.3"])
+        self.assertNotIn("recorded here as not rolled back", lines["B5.4"])
+        head = "- **B5.4 看护程序自己退回（the guard rolls back by itself）。** "
+        self.assertTrue(lines["B5.4"].startswith(head))
+        after = lines["B5.4"][len(head):].split("怎么查：", 1)[0]
+        self.assertNotIn("跑不下去", after)
+        for part in ("does not start or stops answering", "with no person", "the guard alerts and a person decides"):
+            self.assertIn(part, after, part)
+        title = lines["B4.3"].split("**")[1]
+        self.assertNotEqual(title, "B4.3 换上后出问题会自动退回。")
+        self.assertNotIn("出问题会自动退回", title)
+        self.assertIn("does not start or stops answering", title)
+        b47 = self.now("B4.7")
+        self.assertTrue(b47.startswith("不满足"))
+        self.assertIn("Its second half needs a Kernel that SIA installed itself being rolled back by the guard on this "
+                      "home; the 2026-12-14 drill was in an isolated home with hand-made Kernels, so it does not show "
+                      "that.", b47)
+
+    def test_order_908_goal_appendix(self):
+        """#908: the appendix of docs/goal.md agrees with the checklist on B5.4, B8.2, B4.3, B4.2 and B4.7."""
+        goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
+        appendix = goal.split("\n## 附录：离闭环还差什么", 1)[1]
+        for old in ("自动退回有 Kernel 测试，还没有真实退回过（B5.4）", "还没有一个真实的 Run 走过项目自己写明的非默认 Line",
+                    "自动退回的真实记录（B4.3）"):
+            self.assertNotIn(old, appendix, old)
+        one = appendix.split("\n### 1. ", 1)[1].split("\n### ", 1)[0]
+        b54 = next(ln for ln in one.splitlines() if "（B5.4）" in ln)
+        clause = b54.rsplit("（B5.4）", 1)[0].rsplit("试用期；", 1)[1]
+        for part in ("2026-12-14", "隔离环境", "演练", "派活进程没有起来", "看护程序自己退回", "正式的 home 上还没有需要退回过",
+                     "Run 失败时它只告警", "设计如此"):
+            self.assertIn(part, clause, part)
+        five = appendix.split("\n### 5. ", 1)[1].split("\n### ", 1)[0]
+        b82 = next(ln for ln in five.splitlines() if ln.endswith("harmony 还用默认 Line。"))
+        self.assertTrue(b82.startswith("- 已有"))
+        for part in ("a-0602", "Line `web`", "`sia project line console web`", "（B8.2）"):
+            self.assertIn(part, b82, part)
+        self.assertIn("`sia project onboard` 还没有在真实的新项目上用过", five)
+        core = appendix.split("\n### SIA 自己改内核", 1)[1].split("\n### ", 1)[0]
+        missing = [ln for ln in core.splitlines() if ln.startswith("- 没有")]
+        self.assertEqual(len(missing), 1)
+        for part in ("B4.2", "B4.7", "更严的检查", "SIA 自己换上的 Kernel 在这个 home 上被看护程序退回"):
+            self.assertIn(part, missing[0], part)
+        self.assertNotIn("B4.3", missing[0])
+        have = [ln for ln in core.splitlines() if ln.startswith("- 已有") and "（B4.3）" in ln]
+        self.assertEqual(len(have), 1)
+        for part in ("2026-12-14", "隔离环境", "自动退回", "bad-dispatcher-bcbf0a78", "master-9d3cf9c4"):
+            self.assertIn(part, have[0], part)
+
+    def test_order_908_count_unchanged(self):
+        """#908: wording only; the last line of the sia bootstrap-check report is the same as before."""
+        from sia import bootstrap_check as bc
+        text, _ = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT)
+        self.assertEqual(text.splitlines()[-1], "47 个条件里满足 29 个（其中自动查出 9 个，清单记录 20 个）")
 
     def test_backfill_keeper_paragraph(self):
         """#814 新测试二：回填段由 4 段变 5 段；新段的位置、三段原文逐字、要点；前四段逐字没动。"""
