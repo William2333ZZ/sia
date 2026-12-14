@@ -306,11 +306,25 @@ class Bilingual(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
 
     def test_state_word_reader(self):
-        for state, (zh, en) in bc.STATE_WORDS.items():
+        for state, (zh, en) in {"满足": ("满足", "met"), "不满足": ("不满足", "not met"),
+                                "查不了": ("查不了", "cannot check"), "作废": ("作废", "void")}.items():
             for marker in (f"现在：{zh}", f"现在：{zh}（注）", f"Now: {en}", f"Now: {en} (note)", f"Now: {en.capitalize()}."):
                 self.assertEqual(bc.recorded_now(f"- **B1.1 x.** how. {marker}\n"), {"B1.1": state}, marker)
         for unreadable in ("Now: unmet", "Now: method", "now: met", "Known: met", "Now: satisfied"):
             self.assertEqual(bc.recorded_now(f"- **B1.1 x.** {unreadable}\n"), {}, unreadable)
+
+    def test_last_marker_in_the_line_is_the_recorded_state(self):
+        for line, want in (("- **B1.1 x.** how: Now: met is wanted. 现在：不满足\n", {"B1.1": "不满足"}),
+                           ("- **B1.2 x.** The record said 'Now: met' on 2026-12-13. Now: not met\n", {"B1.2": "不满足"}),
+                           ("- **B1.3 x.** 旧记录写着“现在：满足”。现在：查不了\n", {"B1.3": "查不了"})):
+            self.assertEqual(bc.recorded_now(line), want, line)
+
+    def test_one_marker_reads_as_itself_and_no_marker_gives_no_entry(self):
+        self.assertEqual(bc.recorded_now("- **B1.1 甲。** 怎么查。现在：不满足\n"
+                                         "- **B1.2 B.** How to check. Now: not met\n"
+                                         "- **B1.3 C.** How to check; nothing recorded.\n"
+                                         "- **B1.4 D.** Now: met\n"),
+                         {"B1.1": "不满足", "B1.2": "不满足", "B1.4": "满足"})
 
     def test_void_title_reader(self):
         for title in ("作废：甲。", "端到端（旧），作废。", "Void: A.", "Voided: A.", "void：A."):
