@@ -244,6 +244,10 @@ EXECUTABLE = "+x"  # follows the hash of a file in files() that has the executab
 MAX_CORE_REVIEW_LINES = 900  # at most this many lines
 MAX_REVIEW_LINES = 600  # the diff for the approver (line diff of changed files + full text of new files) has at most this many lines; more is refused, not cut
 MAX_REVIEW_LINE_CHARS = 160  # each of its lines has at most this many columns (as shown to a person); more is refused
+# A row as a person reads it: the column cap plus the widest prefix (a diff sign, or a line number "123456| "). A row
+# wider than this (an existing line of prose, which the column cap does not cover) counts once per SHOWN_ROW columns
+# against the line caps (read_rows), so the line cap times SHOWN_ROW bounds every character of the diff.
+SHOWN_ROW = MAX_REVIEW_LINE_CHARS + 8
 MAX_LEADING_SPACES = 40  # a newly written line (continuation lines too) starts with at most this many spaces
 MAX_INNER_SPACES = 4  # in a newly written line, at most this many spaces in a row outside the indent (more push the rest out of sight)
 # A dotted name may be written across lines (`import a.\`), each of them within the line cap, and the Kernel writes it
@@ -1427,8 +1431,9 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = F
         in_core = (tuple(r for r in changed if r in old and r in new) if scope_all
                    else tuple(touched_core(base, candidate, rules)) if core else ())
         rows, cap = review_rows(base, candidate, in_core), MAX_CORE_REVIEW_LINES if in_core else MAX_REVIEW_LINES
-        if len(rows) > cap:
-            problems.append(f"the change is too big for a person to read: {len(rows)} lines for the approver, limit {cap}. Split it into several")
+        if read_rows(rows) > cap:
+            problems.append(f"the change is too big for a person to read: {read_rows(rows)} lines for the approver (a line wider than "
+                            f"{SHOWN_ROW} columns counts once per {SHOWN_ROW}), limit {cap}. Split it into several")
         # Length is counted as shown to a person (< and & expand, invisible characters show as \\x..). What cannot show
         # in full is not offered for approval, and not cut.
         long = wide_lines(rows)
@@ -1553,6 +1558,11 @@ def review_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> 
     the full diff, the full text of each changed definition before and after, and the Kernel's own list of "which
     definitions changed, which top-level statements and imports were added" (_core_rows)."""
     return [line for _, line, _ in review_rows(base, candidate, in_core)]
+
+
+def read_rows(rows: list[tuple[int, str, str]]) -> int:
+    """How many lines of review_rows a person reads: a row counts once per SHOWN_ROW columns as shown, at least once."""
+    return sum(-(-max(1, width(clean(line))) // SHOWN_ROW) for _, line, _ in rows)
 
 
 def wide_lines(rows: list[tuple[int, str, str]]) -> list[tuple[str, str]]:

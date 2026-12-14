@@ -227,8 +227,11 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
         evidence["core_review"] = True
         line["tier"] = "core"
     claim = kernel_checks.read_note(Path(a["workspace"]), "review/change-note.md")
-    summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
-                                   later=kernel_checks.AFTER_APPROVAL, partial=st.suite_names, core=review, scope_all=st.scope == "all")
+    try:
+        summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
+                                       later=kernel_checks.AFTER_APPROVAL, partial=st.suite_names, core=review, scope_all=st.scope == "all")
+    except kernel_summary.TooLong as e:
+        return landing.Rejected(str(e))
     kernel_approval.submit(kernel_gate.state_dir(k), run=a["id"], fingerprint=fp, summary=summary, evidence=evidence,
                            tier="core" if core else "open", bound=_bound(a) if core else None)
     line.update(fingerprint=fp, evidence=evidence)

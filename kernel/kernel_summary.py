@@ -30,6 +30,14 @@ MAX_CLAIM_CHARS = 2000
 MAX_LISTED = 20
 SHORT = 12  # how many characters of the fingerprint to write: the least kernel_approval asks for at approval
 MAX_PR_BODY_CHARS = 60_000  # GitHub caps a PR body at 65536 characters; this leaves some room
+# The whole summary. The diff part is at most MAX_CORE_REVIEW_LINES rows of SHOWN_ROW columns, each shown with four
+# spaces in front and a newline (kernel_line.read_rows); the rest (headers, checks, the tests that run, the change note
+# of at most MAX_CLAIM_CHARS, a core review's answer of at most core_review.MAX_ANSWER_CHARS) gets 40,000.
+MAX_SUMMARY_CHARS = kernel_line.MAX_CORE_REVIEW_LINES * (kernel_line.SHOWN_ROW + 5) + 40_000
+
+
+class TooLong(Exception):
+    """The summary is over MAX_SUMMARY_CHARS. It is refused whole, never cut. The message is one plain sentence."""
 
 
 def _names(rels: list[str]) -> str:
@@ -162,7 +170,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     diff = kernel_line.review_rows(base, candidate, in_core)
     if diff:
         shown = [kernel_line.clean(line) for _, line, _ in diff]
-        too_many = len(diff) > (kernel_line.MAX_CORE_REVIEW_LINES if in_core else kernel_line.MAX_REVIEW_LINES)
+        too_many = kernel_line.read_rows(diff) > (kernel_line.MAX_CORE_REVIEW_LINES if in_core else kernel_line.MAX_REVIEW_LINES)
         too_long = len(kernel_line.wide_lines(diff))
         out += ["", "**The whole diff** (the Kernel worked it out from the two trees itself; a changed file gets its line diff "
                     "and then its full text after the change (with line numbers), a new file its full text; "
@@ -173,7 +181,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
                     "Either all of it is here or not one line: never only a part)"]
         if too_many or too_long:
             # What the approver sees may only be refused whole, never shortened in any way: if it cannot show in full, not one line is listed.
-            out += [f"- Not listed: {len(diff)} lines in all" + (f", {too_long} of them too long to show in full" if too_long else "")
+            out += [f"- Not listed: {kernel_line.read_rows(diff)} lines in all" + (f", {too_long} of them too long to show in full" if too_long else "")
                     + ". More than a person can read, so the gate refused it, and this candidate will not be swapped in."]
         else:
             out += ["**Approver: read the lines below as arbitrary code.** The gate is only a rough screen and cannot stop "
@@ -212,7 +220,25 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
         lines = claim[:MAX_CLAIM_CHARS].splitlines() + (["(there is more; cut here)"] if cut else [])
         # A code block inside the quote (indented four spaces): @mentions, links, images and headings in it are only text.
         out += ["", "---", UNVERIFIED, ">"] + [f">     {line}" for line in lines]
-    return "\n".join(out) + "\n"
+    text = "\n".join(out) + "\n"
+    if len(text) > MAX_SUMMARY_CHARS:
+        sizes = _file_sizes(diff) if diff and not (too_many or too_long) else {}
+        rest = len(text) - sum(sizes.values())
+        parts = sorted([*sizes.items(), ("the rest (headers, checks, tests, the change note)", rest)], key=lambda x: -x[1])
+        raise TooLong(f"the summary for the approver has {len(text):,} characters, more than a person can be asked to read "
+                      f"(limit {MAX_SUMMARY_CHARS:,}): " + ", ".join(f"{name} {n:,}" for name, n in parts) + ". Split the change into several")
+    return text
+
+
+def _file_sizes(rows: list[tuple[int, str, str]]) -> dict[str, int]:
+    """Characters each file takes in the diff part of the summary, from its header row of review_rows on."""
+    sizes: dict[str, int] = {}
+    name = ""
+    for _, line, where in rows:
+        if where and any(line == f"=== {word} {where} ===" for word in ("changed", "added (full text)", "deleted")):
+            name = where
+        sizes[name] = sizes.get(name, 0) + len("    " + kernel_line.clean(line) + "\n")
+    return sizes
 
 
 def pr_body(summary: str, base: Path, candidate: Path, *, run: str, home: str = "<home>") -> str:

@@ -12,6 +12,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from kernel import kernel_approval, kernel_line, kernel_summary
 from tests.test_kernel_line import BASE, NEW_TEST, QUERY, write
@@ -271,6 +272,29 @@ class TooLongForAPullRequest(Case):
         self.assertIn("too big for a person to read", " ".join(kernel_line.gate(self.base, self.cand, scope_all=True)))
         self.assertIn("- Not listed:", s)
         self.assertNotIn("a" * 120, s)
+
+    def assertNotReadable(self, s: str) -> None:
+        self.assertIn("too big for a person to read", " ".join(kernel_line.gate(self.base, self.cand, scope_all=True)))
+        self.assertIn("- Not listed:", s)
+        self.assertLess(len(s), kernel_summary.MAX_PR_BODY_CHARS)
+
+    def test_an_existing_wide_prose_line_beside_a_one_line_edit_counts_once_per_row_width(self):
+        # The column cap does not cover an existing prose line; it still counts against the line cap by its width.
+        wide = "# notes\n" + "word " * 30_000 + "\n"
+        write(self.base, {"kernel/notes.md": wide + "short line\n"})
+        write(self.cand, {"kernel/notes.md": wide + "short line, edited\n"})
+        self.assertNotReadable(self.text(scope_all=True))
+
+    def test_a_deleted_large_file_counts_every_row_it_shows(self):
+        write(self.base, {"kernel/notes.md": ("word " * 20_000 + "\n") * 6})
+        self.assertNotReadable(self.text(scope_all=True))
+
+    def test_a_summary_over_the_total_cap_is_refused_whole_with_each_files_size_largest_first(self):
+        with mock.patch.object(kernel_summary, "MAX_SUMMARY_CHARS", 50_000):
+            with self.assertRaises(kernel_summary.TooLong) as caught:
+                self.big_change(400)
+        why = str(caught.exception)
+        self.assertRegex(why, r"^the summary for the approver has [\d,]+ characters, more than a person can be asked to read \(limit 50,000\): kernel/big.py [\d,]+, the rest")
 
 
 if __name__ == "__main__":
