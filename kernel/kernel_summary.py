@@ -9,6 +9,7 @@ Pure functions: they only read files, run none of the candidate's code, and writ
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from kernel import core_review, kernel_approval, kernel_line
@@ -28,6 +29,7 @@ UNVERIFIED = "*Below is SIA's own note. The Kernel has not checked it:*"
 MAX_CLAIM_CHARS = 2000
 MAX_LISTED = 20
 SHORT = 12  # how many characters of the fingerprint to write: the least kernel_approval asks for at approval
+MAX_PR_BODY_CHARS = 60_000  # GitHub caps a PR body at 65536 characters; this leaves some room
 
 
 def _names(rels: list[str]) -> str:
@@ -62,6 +64,18 @@ def _check_line(name: str, value, counts: dict, later: tuple = (), partial: tupl
     return f"- {label}: {'passed' if value is True else 'not run' if value is None else 'failed'}"
 
 
+def _changes(base: Path, candidate: Path) -> tuple[list[str], list[str], list[str]]:
+    """(edited, added, deleted), each sorted."""
+    old, new = kernel_line.files(base), kernel_line.files(candidate)
+    return (sorted(r for r in old if r in new and old[r] != new[r]), sorted(r for r in new if r not in old),
+            sorted(r for r in old if r not in new))
+
+
+def _file_lines(edited: list[str], added: list[str], deleted: list[str]) -> list[str]:
+    return [f"- {word} {len(rels)} files: {_names(rels)}" for word, rels in (("changed", edited), ("added", added), ("deleted", deleted))
+            if rels]
+
+
 def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None, counts: dict | None = None,
           claim: str = "", home: str = "<home>", rules: kernel_line.Rules | None = None,
           later: tuple = (), partial: tuple = (), core: dict | None = None, scope_all: bool = False) -> str:
@@ -86,10 +100,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     except kernel_line.RulesError:
         rules = kernel_line.RULES
     frozen = rules.frozen
-    old, new = kernel_line.files(base), kernel_line.files(candidate)
-    edited = sorted(r for r in old if r in new and old[r] != new[r])
-    added = sorted(r for r in new if r not in old)
-    deleted = sorted(r for r in old if r not in new)
+    edited, added, deleted = _changes(base, candidate)
     touched_frozen = [r for r in sorted(set(edited + added + deleted)) if kernel_line.matches_any(frozen, r)]
     fp = kernel_approval.fingerprint(candidate)[:SHORT]
 
@@ -129,9 +140,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
                    "(changeable through the Kernel Line only since the 2026-12-10 widening; "
                    "their code runs in the Kernel process, not in the sandbox):")
         out += [f"  - `{kernel_line.show(rel)}`" for rel in widened]
-    for word, rels in (("changed", edited), ("added", added), ("deleted", deleted)):
-        if rels:
-            out.append(f"- {word} {len(rels)} files: {_names(rels)}")
+    out += _file_lines(edited, added, deleted)
     if not (edited or added or deleted):
         out.append("- Nothing changed: the candidate is the same as the copy running now")
     elif not touched_frozen:
@@ -204,3 +213,21 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
         # A code block inside the quote (indented four spaces): @mentions, links, images and headings in it are only text.
         out += ["", "---", UNVERIFIED, ">"] + [f">     {line}" for line in lines]
     return "\n".join(out) + "\n"
+
+
+def pr_body(summary: str, base: Path, candidate: Path, *, run: str, home: str = "<home>") -> str:
+    """The body of the candidate's pull request: the whole summary when GitHub can hold it. When it cannot, a short
+    body that says so and holds none of the diff: what the approver sees may only be refused whole, never shortened,
+    so a part of it never stands in for the whole. The approver reads the whole summary in `sia kernel-pending`;
+    the approval binds the fingerprint and records that whole summary, never this body."""
+    if len(summary) <= MAX_PR_BODY_CHARS:
+        return summary
+    fp = kernel_approval.fingerprint(candidate)[:SHORT]
+    digest = hashlib.sha256(summary.encode("utf-8")).hexdigest()
+    return "\n".join([
+        f"**SIA wants to change its own Kernel and waits for approval** - Run {run} - fingerprint `{fp}`", "",
+        f"**This is not the summary for the approver.** The summary has {len(summary):,} characters, more than a "
+        f"pull request body holds (limit {MAX_PR_BODY_CHARS:,}), so not one line of it is here. "
+        f"Read all of it before you approve: `sia --home {home} kernel-pending` (sha256 of the summary: `{digest}`).", "",
+        *kernel_line.tests_text(kernel_line.compare_tests(base, candidate)),
+        "**What changed** (the Kernel checked it itself)", *_file_lines(*_changes(base, candidate))]) + "\n"

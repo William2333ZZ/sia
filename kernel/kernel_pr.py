@@ -12,7 +12,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from kernel import desks, kernel_approval, kernel_gate, kernel_line, publish
+from kernel import desks, kernel_approval, kernel_gate, kernel_line, kernel_summary, publish
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -100,10 +100,11 @@ def open_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, summar
     branch = f"{st.branch_prefix}{a['id']}"
     number = gh.find_pr(branch)
     title = f"Kernel Line: {_title(a)} ({a['id']})"
+    body = kernel_summary.pr_body(summary, base, cand, run=a["id"], home=str(k.home))
     if number is None or (gh.get_pr(number) or {}).get("state") != "open":
-        number = gh.open_pr(title, summary, branch, st.base_branch)
+        number = gh.open_pr(title, body, branch, st.base_branch)
     else:
-        gh.edit_pr(number, title, summary)
+        gh.edit_pr(number, title, body)
     line["pr"] = number
     k.runs.save(a)
     k.record.event("kernel_pr_opened", a["id"], pr=number, branch=branch)
