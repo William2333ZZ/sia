@@ -141,6 +141,7 @@ clean home, has passed on macOS only. Codex does not run on Linux. Setup is in t
 | Give a project its own Line | [docs/build-your-own-line.md](docs/build-your-own-line.md) |
 | Know what the sandbox does and does not stop | [SECURITY.md](SECURITY.md) |
 | See the decisions the Kernel holds | [docs/adr/README.md](docs/adr/README.md) |
+| Change SIA's code, as a person or an agent | [docs/developer-guide.md](docs/developer-guide.md) |
 | Read the coding rules agents follow in this repository | [CODING_STANDARDS.md](CODING_STANDARDS.md) |
 
 ## Credits and license

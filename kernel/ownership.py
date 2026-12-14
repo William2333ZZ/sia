@@ -37,10 +37,10 @@ KERNEL_VISIBLE = (
     "docs/adr/0015-own-commands-run-in-the-sandbox-with-query-data.md",
     "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md",
     "docs/research/lauren-tan-engineering-philosophy.md",
-    # The README, the changelog, the security model, the operator guide, the Line guide and the Linux VM test
+    # The README, the changelog, the security model, the operator, Line and developer guides and the Linux VM test
     # describe or check the Kernel's releases, commands, config and sandbox, so they go with the Kernel.
     "README.md", "CHANGELOG.md", "SECURITY.md", "docs/linux/vm-test.sh", "docs/operator-guide.md",
-    "docs/build-your-own-line.md",
+    "docs/build-your-own-line.md", "docs/developer-guide.md",
     # The repo's git ignore rules: instances follow them when they use git in the work copy themselves (the Kernel
     # force-adds for the baseline and review copy, so they do not affect it).
     ".gitignore",
