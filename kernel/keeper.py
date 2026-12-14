@@ -1901,6 +1901,8 @@ def _action_event(k, s: Settings, round_id: str, index: int, raw, p: dict | None
     shown = p or {"action": brief(repr(raw.get("action") if isinstance(raw, dict) else None), 40),
                   "target": brief(repr(raw.get("target") if isinstance(raw, dict) else raw), 200),
                   "reason": "", "evidence": []}
+    if s.screen == "words":  # the answers on screen hits are recorded only when the Kernel asks for them (ADR-0040)
+        shown = {key: v for key, v in shown.items() if key not in ("screen", "owner_only")}
     k.record.event("keeper_action", None, round=round_id, index=index, mode=s.mode, outcome=outcome, why=why,
                    **shown)
     return shown

@@ -110,6 +110,16 @@ class Hits(unittest.TestCase):
 class Verdicts(unittest.TestCase):
     """final_verdict with keeper.screen "agent", on scripted answers."""
 
+    def test_words_mode_records_no_screen_answers_on_refused_entries(self):
+        raw = {"action": "order", "target": 7, "verdict": "approve", "reason": "r", "evidence": [], "owner_only": [],
+               "screen": [{"hit": "h00000000", "answer": "mention", "quote": "q"}]}
+        p, _ = keeper.normalize(raw)
+        for screen, kept in (("words", False), ("agent", True)):
+            seen: list[dict] = []
+            k = type("K", (), {"record": type("R", (), {"event": lambda self, *a, **kw: seen.append(kw)})()})()
+            keeper._action_event(k, keeper.Settings(screen=screen), "r1", 0, raw, p, "refused", "twice")
+            self.assertEqual(("screen" in seen[0], "owner_only" in seen[0]), (kept, kept), screen)
+
     def test_every_hit_a_mention_lets_the_verdict_stand(self):
         for title, body in MENTIONS:
             with self.subTest(title=title):
