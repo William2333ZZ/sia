@@ -244,9 +244,9 @@ def recorded_now(text):
     found = {}
     for line in text.splitlines():
         m = ITEM.match(line)
-        n = NOW.search(line) if m else None
-        if n:
-            found[m.group(1)] = list(STATE_WORDS)[int(n.lastgroup[1:])]
+        markers = list(NOW.finditer(line)) if m else []
+        if markers:  # the last marker is the recorded state; text before it may quote an older one
+            found[m.group(1)] = list(STATE_WORDS)[int(markers[-1].lastgroup[1:])]
     return found
 
 
