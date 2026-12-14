@@ -143,6 +143,10 @@ clean home, has passed on macOS only. Codex does not run on Linux. Setup is in t
 | See the decisions the Kernel holds | [docs/adr/README.md](docs/adr/README.md) |
 | Read the coding rules agents follow in this repository | [CODING_STANDARDS.md](CODING_STANDARDS.md) |
 
+## Paper reading pipeline
+
+Collect papers from arXiv or Zotero, read full PDFs with the configured agents, independently review evidence, and publish Markdown notes and cross-paper answers to an Obsidian vault. See [setup and CLI usage](docs/paper-pipeline.md).
+
 ## Credits and license
 
 SIA follows ideas from Lauren Tan (poteto), above all her pstack skills: rules go into structure and checks

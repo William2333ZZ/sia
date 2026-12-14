@@ -818,9 +818,11 @@ def opencode_settings(raw) -> OpenCode:
     caps = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
     for key in CAPS:
         n = caps.get(key)
+        if key in caps and n is None and key in ("per_run", "per_day"):
+            continue
         if isinstance(n, bool) or not isinstance(n, int) or n < 1:
             raise ConfigError(f"SIA did not start: the Kernel config's opencode.limits must give the token limits "
-                              f"{', '.join(CAPS.values())} ({', '.join(CAPS)}; each a whole number above 0).")
+                              f"{', '.join(CAPS.values())} ({', '.join(CAPS)}; per_call a whole number above 0; per_run and per_day also allow null).")
     if api not in OPENCODE_NPM:
         raise ConfigError("SIA did not start: the Kernel config's opencode.api can only be \"responses\" or \"chat\".")
     return OpenCode(Path(binary), provider, model, raw["base_url"], Path(raw["key_file"]),
@@ -1147,9 +1149,9 @@ class TokenLedger:
 def token_gate(settings: OpenCode, kernel_dir: Path, run: str) -> tuple[str, str]:
     """Whether the per-Run or the daily token limit is reached: (which one, in plain words), both empty when not."""
     of_run, today = TokenLedger(kernel_dir).used(run)
-    if today >= settings.limits["per_day"]:
+    if settings.limits["per_day"] is not None and today >= settings.limits["per_day"]:
         return "per_day", _cap_text(settings, "per_day", today)
-    if of_run >= settings.limits["per_run"]:
+    if settings.limits["per_run"] is not None and of_run >= settings.limits["per_run"]:
         return "per_run", _cap_text(settings, "per_run", of_run)
     return "", ""
 
@@ -1168,6 +1170,8 @@ def token_status(kernel_dir: Path, raw: dict) -> str:
     except ConfigError as e:
         return str(e)
     cap = settings.limits["per_day"]
+    if cap is None:
+        return f"OpenCode used {today} tokens today (no daily token limit)."
     return f"OpenCode used {today} tokens today (daily limit {cap})" + (
         "; limit reached, it carries on tomorrow." if today >= cap else ".")
 
@@ -1363,7 +1367,7 @@ class Gateway:
                 self._mark("per_day", str(e))
                 return True
             for cap, used in (("per_day", today), ("per_run", of_run), ("per_call", spent(self.tokens))):
-                if used >= limits[cap]:
+                if limits[cap] is not None and used >= limits[cap]:
                     self._mark(cap, _cap_text(self.settings, cap, used))
                     return True
         return False
