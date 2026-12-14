@@ -69,3 +69,10 @@ def program(name: str) -> Program:
         raise LookupError(f"{name!r} is no agent program the Kernel knows (kernel/supply.py PROGRAMS: "
                           f"{', '.join(PROGRAMS)})")
     return PROGRAMS[name]
+
+
+def needs_keychain(programs) -> bool:
+    """Whether instances of these programs may read the macOS keychain: only a Claude Code instance has anything to
+    read there (its own login, until the Kernel holds one of its own, #22), and the keychain also holds the owner's
+    GitHub login (ADR-0010). A home whose seats are other programs gives its instances none of it."""
+    return any(program(p).family == "claude-code" for p in programs if p in PROGRAMS)

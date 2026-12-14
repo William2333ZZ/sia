@@ -8,8 +8,9 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, launcher, limits, plan_usage
+from kernel import agents, launcher, limits, plan_usage, project_flow
 from kernel.limits import ConfigError
+from kernel.supervisor import Kernel
 
 SID = "mvs_52bd5620521c4432a1d164a6010a3e77"
 
@@ -117,6 +118,45 @@ class Start(unittest.TestCase):
                     lambda: launcher.build_env(other, launch), lambda: launcher.adopt_login(other, launch)):
             with self.assertRaises(ValueError):
                 use()
+
+
+class Keychain(unittest.TestCase):
+    """A home whose seats do not include Claude Code gives its instances no keychain (the owner's decision of
+    2026-12-15): project Runs there need no Claude login."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve() / "home"
+        (self.home / "kernel").mkdir(parents=True)
+        self.mcode = {"node": "/opt/node/bin/node", "cli": "/opt/mcode/cli.js", "data_dir": "/opt/sia/mcode-data",
+                      "model": "minimax/MiniMax-M4"}
+
+    def kernel(self, agent: dict) -> Kernel:
+        raw = {"limits": {"per_attempt_usd": 1, "per_attempt_minutes": 1}, "agent": agent, "mcode": self.mcode,
+               "network": {"proxy": None}, "github": {"kind": "local"}}
+        (self.home / "kernel" / "config.json").write_text(json.dumps(raw))
+        return Kernel(self.home)
+
+    def test_a_minimax_home_runs_projects_without_a_claude_login(self):
+        k = self.kernel({"slots": [{"implementer": "mcode", "reviewer": "mcode"}]})
+        self.assertFalse(k.keychain)
+        self.assertEqual(project_flow.keychain_problem(k, {"programs": {"implementer": "mcode", "reviewer": "mcode"}}), "")
+        inst = launcher.Instance("implementer", self.home / "attempt", self.home / "state", program="mcode",
+                                 login_dir=Path("/opt/sia/mcode-data"), keychain=k.keychain)
+        profile = launcher.build_profile(inst, (self.home / "kernel",),
+                                         launcher.Launch(("/bin/true",), secret="mcode-data"))
+        self.assertNotIn("Keychains", profile)
+
+    def test_a_claude_seat_still_needs_its_login(self):
+        k = self.kernel({"slots": [{"implementer": "claude-code", "reviewer": "mcode"}]})
+        self.assertTrue(k.keychain)
+        self.assertIn("needs only the Kernel to be able to push", project_flow.keychain_problem(k, {}))
+        self.assertFalse(self.kernel({"slots": [{"implementer": "codex", "reviewer": "mcode"}]}).keychain)
+
+    def test_a_config_that_does_not_read_keeps_the_careful_answer(self):
+        (self.home / "kernel" / "config.json").write_text(json.dumps({"agent": {"adapter": "mcode"}}))
+        self.assertTrue(Kernel(self.home).keychain)
 
 
 class DataDirectory(unittest.TestCase):

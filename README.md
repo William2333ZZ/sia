@@ -52,7 +52,7 @@ sia doctor
 - `sia claude-login` gives agents a Claude login of their own, kept in the Kernel store; run it yourself, once.
   Do not let them use your personal login: without this one they read your login keychain, which also holds your
   GitHub login, so a misled agent could push or merge anywhere you can. SIA refuses Runs for projects until it
-  is stored.
+  is stored. A home whose seats do not include Claude Code reads no keychain at all and needs no such login.
 - `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, Claude Code and disk space, then
   makes one tiny call to check the agents' login. Each failure prints its fix. `--no-login-check` skips the call.
 

@@ -56,11 +56,14 @@ On macOS, unless `sia claude-login` stored a token of SIA's own, agents read the
 the `gh` login, so they can do anything the owner's GitHub account can. With the token stored, the keychain
 files and the `gh` settings become unreadable. The GitHub broker that ADR-0009 planned was not built.
 The first version traded this exposure for a simpler Kernel.
+The owner decided on 2026-12-15 that a home whose seats do not include Claude Code reads no keychain at all: its
+instances get neither the keychain nor the `gh` login, and its project Runs need no Claude login.
 While agents can read the keychain, no project Run starts, and no Run starts while GitHub reports SIA's queue
 repository public or `github.public` is set. When GitHub does not answer and nothing declares it public, Runs
 go ahead.
-Enforced by `launcher.reads_keychain`, `desks.keychain_exposed`, `project_flow.keychain_problem`,
-`tests/test_claude_login.py`, `tests/test_trusted_authors.py` and `tests/test_projects.py`.
+Enforced by `launcher.reads_keychain`, `config.reads_keychain`, `supply.needs_keychain`, `desks.keychain_exposed`,
+`project_flow.keychain_problem`, `tests/test_claude_login.py`, `tests/test_trusted_authors.py`,
+`tests/test_projects.py` and `tests/test_mcode.py`.
 
 ## ADR-0012. The orchestration is trusted; the Kernel holds the floor
 

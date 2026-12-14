@@ -89,8 +89,9 @@ class Kernel:
 
     @property
     def keychain(self) -> bool:
-        """Whether instances read the keychain: not when the Kernel keeps Claude Code's own long-lived login (#22). Linux has no keychain."""
-        return launcher.reads_keychain(self.kernel_dir)
+        """Whether instances read the keychain: not when the Kernel keeps Claude Code's own long-lived login (#22), and
+        not in a home whose seats do not include Claude Code (config.reads_keychain). Linux has no keychain."""
+        return config.reads_keychain(self.kernel_dir)
 
     @property
     def keychain_exposed(self) -> str:
