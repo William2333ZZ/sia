@@ -28,6 +28,12 @@ file, so the record keeps its own file. The other decisions in force are in [REA
   `kernel_line.approver` in the Kernel config says which: `coordinator` (default), `shadow` or `checks`. A
   person approves with `sia approve-kernel <Run> <fingerprint>`, at least 12 characters of it, or refuses with
   `sia reject-kernel`.
+- The approver reads the whole summary in `sia kernel-pending`, and the approval records that summary. Every
+  row of the diff counts against the line cap, once per 168 columns, deleted files included. A wider row is an
+  existing prose line, which the column cap does not cover. So the diff holds at most 900 x 168 columns, and the
+  whole summary is capped at 195,700 characters. Over a cap, the candidate is refused whole. The pull request's body
+  is the whole summary when GitHub can hold it (60,000 characters). When it cannot, the body says so and gives the
+  summary's length and sha256, the files and any lost tests, but not one line of the diff.
 - After approval the Kernel checks the candidate: the old Kernel, the new one and the old one again must read
   each other's state, no related existing test may newly fail or be newly skipped, and `tests/added/` runs in
   an outer sandbox. Then it stores the tree under its fingerprint, merges the pull request and switches the

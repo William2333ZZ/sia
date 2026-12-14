@@ -27,7 +27,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernel import kernel_approval as ka, kernel_flow, kernel_line, kernel_summary
+from kernel import kernel_approval as ka, kernel_line, kernel_summary
 from tests.test_kernel_line_open import Real
 from tests.test_kernel_scope_all import Case as ScopeAllCase
 from tests.test_parallel import REPO
@@ -379,7 +379,7 @@ class WhatTheApproverIsShown(Real):
         seen = Seen(summary)
         self.assertEqual(seen.files, [("tests/__init__.py", "removed", len(every))])
         self.assertRegex(seen.top[0], rf"^\*\*[\d,]+ tests removed:\*\* `tests/__init__.py` removed: {len(every):,} tests no longer collected")
-        self.assertLess(len(summary), kernel_flow.MAX_SUMMARY_CHARS)
+        self.assertLess(len(summary), kernel_summary.MAX_PR_BODY_CHARS)
 
     def test_a_long_list_names_the_first_entries_and_how_many_more(self):
         many = kernel_line.TestsCompared(lost=tuple((f"tests.test_x.T.test_{i:03d}", GONE) for i in range(57)))

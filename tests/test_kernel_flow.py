@@ -8,6 +8,7 @@ or this test would run itself again. Rerun with one command:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -17,7 +18,7 @@ import types
 import unittest
 from pathlib import Path
 
-from kernel import gates, kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, picking
+from kernel import gates, kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, kernel_summary, picking
 from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO, SIA, Home, impl_writes
 
@@ -261,16 +262,25 @@ class Refused(Case):
         self.assertNotIn("rejected", a["kernel_line"])
         self.assertEqual(len([c for c in self.home.calls() if c["role"] == "reviewer"]), 2)  # review, then wrap-up
 
-    def test_a_summary_too_long_for_a_pr_is_refused_outright(self):
-        # Each line and the line count are within the gate's caps, but all together are over GitHub's PR body cap:
-        # refused outright with the reason, not the "PR failed to open, pause, try again" loop.
+    def test_a_summary_too_long_for_a_pr_body_waits_whole_and_the_pr_says_it_is_not_the_summary(self):
+        # Each line and the line count are within the gate's caps (what a person must read), but all together the
+        # summary is over GitHub's PR body cap. It waits for approval whole; the PR body holds none of it and says so.
         big = ADDED + "".join(f"# {i:04d} " + "x" * 140 + "\n" for i in range(500))
         self.start({"tests/added/test_added.py": big})
         self.serve()
         a = self.run_()
-        self.assertEqual(a["status"], "failed", a["reason"])
-        self.assertIn("too many for a PR body", a["reason"])
-        self.assertEqual(self.waiting(), [])
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), a["reason"])
+        [p] = self.waiting()
+        self.assertGreater(len(p["summary"]), kernel_summary.MAX_PR_BODY_CHARS)
+        self.assertIn(p["summary"].rstrip(), self.home.sia("kernel-pending").stdout)
+        self.assertIn(f"# 0499 {'x' * 140}", p["summary"])
+        body = self.home.gh.get_pr(a["kernel_line"]["pr"])["body"]
+        self.assertLessEqual(len(body), kernel_summary.MAX_PR_BODY_CHARS)
+        self.assertIn("**This is not the summary for the approver.**", body)
+        self.assertIn(f"{len(p['summary']):,} characters", body)
+        self.assertIn(hashlib.sha256(p["summary"].encode()).hexdigest(), body)
+        self.assertIn("added 1 files: `tests/added/test_added.py`", body)
+        self.assertNotIn("x" * 140, body)
         self.assertEqual(self.home.events("kernel_pr_failed"), [])
 
     def test_mixing_sia_files_into_a_kernel_change_is_refused(self):
