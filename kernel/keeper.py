@@ -322,6 +322,24 @@ def inbox_text(k) -> str:
     return "\n".join(lines)
 
 
+def waved_text(k) -> str:
+    """The part of `sia inbox` that shows what the keeper approved past word screen hits (keeper.screen "agent",
+    ADR-0040): the latest 10 such Orders, each hit's category and the sentence it judged a mention, and how to undo
+    one. Nothing when there are none."""
+    let = [e for e in _events(k, ("order_verdict",)) if e.get("verdict") == "approve" and e.get("outcome") == "done"
+           and e.get("screen")]
+    if not let:
+        return ""
+    lines = [f"Orders the keeper approved past word screen hits (keeper.screen agent; {len(let)} in all, the latest "
+             "10). It judged each hit below a mention, not a request. If one was a request, "
+             + UNDO["approve"].removeprefix("If you disagree: ")]
+    for e in let[-10:]:
+        lines.append(f"#{e.get('target')} {said(e.get('title', ''), 80)} (round {e.get('round')}):")
+        lines += [f"  {order_drafts.KIND_EN.get(r.get('category'), '?')}: {said(r.get('sentence', ''), 160)}"
+                  for r in e["screen"]]
+    return "\n".join(lines)
+
+
 def mark_read(k, which: str) -> tuple[int, str]:
     done: list[int] = []
 
@@ -1086,12 +1104,28 @@ def kernel_note(text: str) -> str:
 
 # ====================================================================== read proposals, check, carry out
 
+class _KeyTwice(ValueError):
+    """A JSON object names the same key twice."""
+
+
+def _once(pairs: list) -> dict:
+    """A JSON object whose keys all differ. With a key written twice, which copy counts is up to the reader (Python's
+    json keeps the last), so a verdict or an answer could say one thing and be read as another: such a file is not read."""
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) < len(keys):
+        raise _KeyTwice(next(key for key in keys if keys.count(key) > 1))
+    return dict(pairs)
+
+
 def read_proposals(zone: Path) -> tuple[list | None, str]:
     text = filelock.read_note(zone, OUTPUT)
     if not text:
         return None, f"The instance did not write {OUTPUT} (or wrote something that is not a regular file)"
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_once)
+    except _KeyTwice as e:
+        return None, (f"The {OUTPUT} the instance wrote names the key {brief(repr(str(e)), 40)} twice in one object, so "
+                      "which value counts is unclear; it is not read")
     except (ValueError, RecursionError):
         return None, f"The {OUTPUT} the instance wrote is not JSON and cannot be read"
     if not isinstance(data, list):
@@ -1337,6 +1371,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
     desk = desks.sia(k)
     approvals, filed = desk.items.load(), workflow_host.filed_by(k)
     out: list[Order] = []
+    taken: set[str] = set()  # hit ids given this round: no two hits share one
     for issue in sorted(issues, key=lambda i: i["number"]):
         n = issue["number"]
         rec = approvals.get(str(n))
@@ -1346,7 +1381,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
         if item is None and (set(issue.get("labels") or ()) & set(RUN_MADE) or n in filed or rec is not None):
             continue
         person = person_only(issue, item, rec, screen == "words")
-        hits = screen_hits(issue, item is not None) if screen == "agent" and not person else ()
+        hits = screen_hits(issue, item is not None, taken) if screen == "agent" and not person else ()
         if len(hits) > MAX_HITS:
             person, hits = TOO_MANY_HITS, ()
         text = "" if person else str(item.get("content", "")) if item else order_text(issue["title"], issue["body"])
@@ -1387,13 +1422,21 @@ def person_only(issue: dict, item: dict | None, rec: dict | None, words: bool = 
     return _placed_problem(issue, words)
 
 
-def screen_hits(issue: dict, picked: bool) -> tuple[Hit, ...]:
+def screen_hits(issue: dict, picked: bool, taken: set[str] | None = None) -> tuple[Hit, ...]:
     """The word screen's hits on an Order the keeper may judge (keeper.screen "agent"), each with an id made fresh for
-    this round. The text screened is the one person_only screens: a picked Order's draft, or title and body."""
+    this round and not in taken (the ids already given this round, to which it adds its own). At most MAX_HITS + 1:
+    more go to a person anyway. The text screened is the one person_only screens: a picked Order's draft, or title and
+    body."""
     draft = draft_in(issue["body"]) if picked else None
     text = order_drafts.draft_text(draft) if draft is not None else order_text(issue["title"], issue["body"])
-    return tuple(Hit(f"h{secrets.token_hex(4)}", h["category"], tuple(h["words"]), h["sentence"])
-                 for h in order_drafts.every_hit(text))
+    taken = set() if taken is None else taken
+    hits = []
+    for h in order_drafts.every_hit(text, MAX_HITS):
+        while (hit_id := f"h{secrets.token_hex(4)}") in taken:
+            pass
+        taken.add(hit_id)
+        hits.append(Hit(hit_id, h["category"], tuple(h["words"]), h["sentence"]))
+    return tuple(hits)
 
 
 def _placed_problem(issue: dict, words: bool = True) -> str:
@@ -1577,7 +1620,7 @@ def screen_problem(o: Order, p: dict) -> str:
         return f"The keeper named something only a person may decide that the word screen missed: {said(missed[0], 160)}"
     if missed is None:
         return "The keeper did not say in owner_only, in a form the Kernel can read, whether the word screen missed anything"
-    if answers is None and o.hits:
+    if answers is None and (o.hits or "screen" in p):
         return f"The keeper did not answer the {len(o.hits)} word screen hits in a form the Kernel can read"
     ids = [a["hit"] for a in answers or ()]
     stray = next((x for x in ids if x not in by), None)

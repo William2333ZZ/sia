@@ -296,7 +296,8 @@ person's call. What changed is who reads the Order.
 Still in code: the `[Kernel]` tag, the `kernel-line` label and the Line, project and failed-before Orders, empty or
 too-long text, disguise, inferred answers, a secret written out, more than `MAX_HITS` hits, the caps and the checks
 on the verdict. A request, a non-empty `owner_only`, or an answer that is missing, unreadable, doubled, for an id
-not handed in (ids are made fresh each round), or quoting the wrong sentence sends the Order to a person. Picking's
-auto-approval still goes by the words.
+not handed in (ids are made fresh each round, never two alike), or quoting the wrong sentence sends the Order to a
+person; a key written twice in one object makes the keeper's whole file unread. `sia inbox` lists the Orders it
+approved past hits, with each sentence it called a mention. Picking's auto-approval still goes by the words.
 Enforced by `kernel/keeper.py` (`person_only`, `screen_problem`), `kernel/order_drafts.py` (`every_hit`, `SECRET`)
 and `tests/test_screen_agent.py`.

@@ -170,7 +170,8 @@ class Kernel:
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
         held = keeper.inbox_text(self)  # what the keeper handed up and no one has looked at yet (ADR-0026)
-        return runs.EXIT_OK, text + ("\n\n" + held if held else "")
+        waved = keeper.waved_text(self)  # what it approved past word screen hits (ADR-0040)
+        return runs.EXIT_OK, "\n\n".join(x for x in (text, held, waved) if x)
 
     def triage(self) -> tuple[int, str]:
         """The decision maker's `sia triage`: the triage agent's running agreement rate with you, and the list of differences (ADR-0022)."""

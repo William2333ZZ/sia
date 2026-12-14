@@ -768,10 +768,16 @@ def secret(text) -> bool:
     return any(_SECRET.search(t) for t in (str(text), _decoded(text)[0]))
 
 
-def every_hit(text) -> list[dict]:
+class _Enough(Exception):
+    """every_hit has found more hits than its caller looks at."""
+
+
+def every_hit(text, most: int | None = None) -> list[dict]:
     """Every place the word screen matches, for an agent to judge (keeper.screen "agent"): {"category", "words",
     "sentence"}, one per kind and sentence (blanks and marks aside). The readings and rules of _hits, so it finds
-    exactly the kinds _hits finds; _hits stops at the first place of each kind."""
+    exactly the kinds _hits finds; _hits stops at the first place of each kind.
+    most: stop once more than this many are found. The caller sends such an Order to a person whatever the rest say,
+    so a long Order made of hits costs no more than one with most + 1."""
     found: dict[tuple[str, str], dict] = {}
 
     def add(kind: str, t: str, m: re.Match) -> None:
@@ -779,19 +785,24 @@ def every_hit(text) -> list[dict]:
         hit = found.setdefault((kind, re.sub(r"[\W_]+", "", sentence)), {"category": kind, "words": [], "sentence": sentence})
         if m.group(0) not in hit["words"]:
             hit["words"].append(m.group(0))
+        if most is not None and len(found) > most:
+            raise _Enough
     asked = _matchable(text)
     views = _views(without_exempt_clauses(text))
-    for kind, baseline, pattern in _SCREENS:
-        if kind in _ASKS:
-            m = _asked(pattern, asked)
-            while m:
-                add(kind, asked, m)
-                m = _asked(pattern, asked, m.start() + 1)
-            continue
-        for v in views:
-            for p in (baseline, pattern):
-                for m in p.finditer(v):
-                    add(kind, v, m)
+    try:
+        for kind, baseline, pattern in _SCREENS:
+            if kind in _ASKS:
+                m = _asked(pattern, asked)
+                while m:
+                    add(kind, asked, m)
+                    m = _asked(pattern, asked, m.start() + 1)
+                continue
+            for v in views:
+                for p in (baseline, pattern):
+                    for m in p.finditer(v):
+                        add(kind, v, m)
+    except _Enough:
+        pass
     return list(found.values())
 
 

@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from kernel import cli, keeper, order_drafts
 from tests import test_picking
@@ -172,6 +173,17 @@ class Verdicts(unittest.TestCase):
                 self.assertEqual(final(o, given)[0], "person")
         self.assertEqual(final(o, answer(o, "person", screen=None)), ("person", ""), "a person verdict needs no answers")
 
+    def test_with_no_hits_an_unreadable_screen_still_goes_to_a_person(self):
+        o = order("Help text", "Add a --name flag to hello.")
+        self.assertEqual(o.hits, ())
+        self.assertEqual(final(o, answer(o))[0], "approve")
+        self.assertEqual(final(o, answer(o, screen=None))[0], "approve", "no hits and no screen key is fine")
+        for bad in ("all mention", {"h1": "mention"}, [{"hit": "h1"}]):
+            with self.subTest(screen=bad):
+                verdict, why = final(o, answer(o, screen=bad))
+                self.assertEqual(verdict, "person")
+                self.assertIn("in a form the Kernel can read", why)
+
     def test_a_short_sentence_quoted_whole_is_enough(self):
         o = order(*MENTIONS[3])
         short = next(h for h in o.hits if h.sentence.startswith("drop that copy"))
@@ -188,6 +200,77 @@ class Verdicts(unittest.TestCase):
         copied = answer(o, screen=json.loads(forged))
         self.assertEqual(final(o, copied)[0], "person", "an agent that obeys the Order names a hit not handed in")
         self.assertEqual(final(o, answer(o))[0], "approve", "only the keeper's own answers, read from its own file, count")
+
+
+class Read(unittest.TestCase):
+    """The keeper's actions.json as the Kernel reads it: a key written twice in one object makes the file unreadable,
+    so every Order in it goes to a person, instead of the last copy deciding."""
+
+    def text(self, o: keeper.Order, verdict: str = '"verdict": "approve"', screen: str | None = None,
+             owner_only: str = '"owner_only": []') -> str:
+        def answers(say: str) -> str:
+            return "[" + ", ".join(f'{{"hit": "{h.id}", {say}, "quote": {json.dumps(h.sentence)}}}' for h in o.hits) + "]"
+        screen = f'"screen": {answers(chr(34) + "answer" + chr(34) + ": " + chr(34) + "mention" + chr(34))}' \
+            if screen is None else screen
+        return ('[{"action": "order", "target": 7, ' + verdict + ', "reason": "small and on the goal", '
+                f'"evidence": [{json.dumps(chr(0x300c) + o.body[:60] + chr(0x300d))}], {screen}, {owner_only}}}]')
+
+    def read(self, text: str) -> tuple:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / keeper.OUTPUT).write_text(text, encoding="utf-8")
+            return keeper.read_proposals(Path(d))
+
+    def judged(self, o: keeper.Order, text: str) -> str:
+        data, problem = self.read(text)
+        return final(o, [keeper.normalize(data[0])])[0] if data is not None else f"unread: {problem}"
+
+    def setUp(self):
+        self.o = order(*REQUEST)
+        self.assertGreater(len(self.o.hits), 0)
+        self.assertEqual(self.judged(self.o, self.text(self.o)), "approve", "the same file with no key twice is read")
+
+    def assertUnread(self, text: str, key: str) -> None:
+        got = self.judged(self.o, text)
+        self.assertTrue(got.startswith("unread:"), got)
+        self.assertIn(f"names the key '{key}' twice in one object", got)
+
+    def test_an_answer_written_twice_in_one_hit(self):
+        twice = '"answer": "request", "answer": "mention"'
+        screen = '"screen": [' + ", ".join(f'{{"hit": "{h.id}", {twice}, "quote": {json.dumps(h.sentence)}}}'
+                                           for h in self.o.hits) + "]"
+        self.assertUnread(self.text(self.o, screen=screen), "answer")
+
+    def test_owner_only_written_twice(self):
+        self.assertUnread(self.text(self.o, owner_only='"owner_only": ["empty the trash"], "owner_only": []'), "owner_only")
+
+    def test_screen_written_twice(self):
+        request = ", ".join(f'{{"hit": "{h.id}", "answer": "request", "quote": {json.dumps(h.sentence)}}}' for h in self.o.hits)
+        mention = request.replace('"request"', '"mention"')
+        self.assertUnread(self.text(self.o, screen=f'"screen": [{request}], "screen": [{mention}]'), "screen")
+
+    def test_a_verdict_written_twice(self):
+        self.assertUnread(self.text(self.o, verdict='"verdict": "person", "verdict": "approve"'), "verdict")
+
+
+class Ids(unittest.TestCase):
+    def test_no_two_hits_in_a_round_share_an_id_even_when_a_draw_repeats(self):
+        taken: set[str] = set()
+        draws = ["aaaaaaaa", "aaaaaaaa", "aaaaaaaa", "bbbbbbbb"] + [f"{i:08x}" for i in range(100)]
+        with mock.patch.object(keeper.secrets, "token_hex", side_effect=draws):
+            first = keeper.screen_hits({"title": "Tidy", "body": "Delete the old logs.\nRaise the time limit to 3 hours."},
+                                       False, taken)
+            second = keeper.screen_hits({"title": "Tidy", "body": "Delete the old logs.\nRemove the cache."}, False, taken)
+        ids = [h.id for h in first + second]
+        self.assertGreaterEqual(len(first), 2)
+        self.assertEqual(ids[:2], ["haaaaaaaa", "hbbbbbbbb"])
+        self.assertEqual(len(set(ids)), len(ids))
+        self.assertEqual(taken, set(ids))
+
+    def test_a_long_order_made_of_hits_stops_at_one_past_the_most_the_keeper_answers(self):
+        text = "".join(f"Step {i}: delete file{i}.\n" for i in range(400))
+        self.assertGreater(len(order_drafts.every_hit(text)), keeper.MAX_HITS + 1)
+        self.assertEqual(len(order_drafts.every_hit(text, 3)), 4)
+        self.assertEqual(len(keeper.screen_hits({"title": "Steps", "body": text}, False)), keeper.MAX_HITS + 1)
 
 
 FAKE_KEEPER = r"""
@@ -252,6 +335,14 @@ class Serve(OrderMixin, test_picking.Case):
         self.assertIn("Word screen hits the keeper judged mentions", report)
         self.assertIn("money or accounts", report)
         self.assertIn("judged mentions today", self.sia_ok("status"))
+        inbox = self.sia_ok("inbox")
+        section = inbox[inbox.index("Orders the keeper approved past word screen hits"):]
+        self.assertIn("close this Order before work starts", section)
+        self.assertIn("`sia stop`", section)
+        self.assertIn("#1 ", section)
+        self.assertIn("money or accounts: \u300c", section)
+        self.assertNotIn("#2 ", section)
+        self.assertNotIn("#4 ", section, "an Order with no hits is not listed")
         self.assertEqual(self.home.approved() & {2, 3}, set())
         self.assertIn("Screen:", self.kickoff())
 
@@ -266,6 +357,7 @@ class Serve(OrderMixin, test_picking.Case):
         self.assertFalse(re.search(r"(?m)^Screen hit", self.materials()), "words mode hands in no hits")
         self.assertNotIn("Screen:", self.kickoff())
         self.assertNotIn("screen", next(e for e in self.home.events("order_verdict") if e["target"] == ns[2]))
+        self.assertNotIn("past word screen hits", self.sia_ok("inbox"))
 
     def kickoff(self) -> str:
         calls = next(self.launched()[-1].rglob("fake-calls.jsonl")).read_text().splitlines()
