@@ -1,0 +1,2082 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SIA 产线</title>
+<style>
+:root {
+  --ground: #f7f3ec;
+  --panel: #fffdf9;
+  --edge: #e7dfd2;
+  --ink: #2b2926;
+  --soft: #7d776c;
+  --dock-h: 52px;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden;
+  background: var(--ground); color: var(--ink);
+  font: 13px/1.55 "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+#scene { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#scene.dragging { cursor: grabbing; }
+#labels { position: fixed; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; z-index: 1; }
+.plate, .sign, .tag, .task, .task-line { position: absolute; left: 0; top: 0; white-space: nowrap; }
+.plate {
+  transform: translate(-50%, -100%);
+  padding: 3px 11px 3px 9px; border-radius: 999px;
+  background: rgba(255, 253, 249, .95); border: 1px solid var(--edge);
+  box-shadow: 0 6px 14px rgba(60, 48, 30, .10);
+  font-size: 12px; font-weight: 600;
+}
+.plate i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.plate .state { font-weight: 500; color: var(--soft); }
+.task {
+  display: flex; align-items: center; gap: 6px;
+  transform-origin: 50% 100%;
+  padding: 3px 11px 3px 9px; border-radius: 999px;
+  background: rgba(255, 253, 249, .96); border: 1px solid var(--edge);
+  box-shadow: 0 6px 14px rgba(60, 48, 30, .10);
+  font-size: 12px; font-weight: 600;
+}
+.task[hidden], .task-line[hidden] { display: none; }
+.task i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.task .no { color: var(--soft); font-variant-numeric: tabular-nums; }
+.task-line { width: 1px; background: #44403c; transform-origin: 0 0; }
+.sign {
+  transform: translate(-50%, -50%);
+  padding: 0 4px; border-radius: 4px;
+  background: rgba(255, 253, 249, .92); border: 1px solid #d9cdb8;
+  font-size: 11px; font-weight: 600; letter-spacing: .02em;
+}
+.tag {
+  transform: translate(-50%, -100%);
+  padding: 1px 7px; border-radius: 6px;
+  background: rgba(247, 243, 236, .88); border: 1px solid var(--edge);
+  font-size: 11px; color: #5f594f;
+}
+.tag.count { font-weight: 600; color: var(--ink); background: rgba(255, 253, 249, .94); }
+.panel { position: fixed; z-index: 2; background: var(--panel); overflow: auto; padding: 14px 14px 22px; }
+#runs { left: 0; top: 0; bottom: var(--dock-h); width: 272px; border-right: 1px solid var(--edge); }
+#side { right: 0; top: 0; bottom: var(--dock-h); width: 312px; border-left: 1px solid var(--edge); }
+#dock {
+  position: fixed; z-index: 2; left: 0; right: 0; bottom: 0; min-height: var(--dock-h);
+  border-top: 1px solid var(--edge); background: var(--panel);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 18px; padding: 8px 12px;
+}
+#dock .set { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
+#dock button {
+  font: inherit; font-size: 12px; color: var(--ink); cursor: pointer;
+  border: 1px solid #dcd2c0; background: #fffaf1; border-radius: 999px; padding: 5px 13px;
+}
+#dock button:hover { background: #f3ecdf; }
+#dock button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fffdf9; }
+h1 { font-size: 15px; margin: 0 0 4px; }
+h2 { font-size: 12px; margin: 18px 0 6px; color: var(--soft); font-weight: 600; letter-spacing: .04em; }
+h2:first-child { margin-top: 0; }
+p { margin: 0 0 8px; }
+.muted { color: var(--soft); }
+.run {
+  display: block; width: 100%; text-align: left; border: 1px solid transparent; border-radius: 10px;
+  background: none; padding: 8px 10px; margin: 0 0 4px; font: inherit; color: inherit; cursor: pointer;
+}
+.run:hover { background: #f6f1e7; }
+.run.on { background: #f1ebdd; border-color: #e2d8c6; }
+.run .top { display: flex; gap: 8px; align-items: baseline; }
+.run .no { color: var(--soft); font-variant-numeric: tabular-nums; }
+.run .title { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run .meta { color: var(--soft); font-size: 12px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.chip i { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+.q { border: 1px solid #f0d9a8; background: #fff8ea; border-radius: 10px; padding: 10px; margin: 0 0 8px; }
+.q .cmd {
+  display: block; margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: #fff;
+  border: 1px solid var(--edge); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all;
+}
+dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; }
+dt { color: var(--soft); }
+dd { margin: 0; word-break: break-word; }
+ul.plain { list-style: none; margin: 0; padding: 0; }
+ul.plain li { padding: 6px 0; border-bottom: 1px solid #f0e9dc; }
+ul.plain li:last-child { border-bottom: 0; }
+#nogl {
+  position: fixed; z-index: 3; left: 50%; top: 42%; transform: translate(-50%, -50%);
+  width: min(520px, 86vw); max-height: 62vh; overflow: auto;
+  background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; padding: 18px 20px;
+  box-shadow: 0 20px 50px rgba(60, 48, 30, .16);
+}
+#nogl[hidden] { display: none; }
+/* A narrow screen: the two panels become short strips. The Runs panel takes at most 18% of the height and
+   the side panel at most 26%; when that would leave the scene under 300px, the two give way in the same
+   proportion, so the scene is never shorter than 300px. */
+@media (max-width: 860px) {
+  .panel { padding: 10px 12px 14px; }
+  #runs {
+    left: 0; right: 0; width: auto; top: 0; bottom: auto;
+    height: 18vh; max-height: min(18vh, calc((100vh - var(--dock-h) - 300px) * 0.41));
+    border-right: 0; border-bottom: 1px solid var(--edge);
+  }
+  #side {
+    left: 0; right: 0; width: auto; top: auto; bottom: var(--dock-h);
+    height: 26vh; max-height: min(26vh, calc((100vh - var(--dock-h) - 300px) * 0.59));
+    border-left: 0; border-top: 1px solid var(--edge);
+  }
+  #dock { gap: 6px 10px; padding: 8px 8px; }
+  #dock button { padding: 5px 10px; }
+}
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="SIA 的三维厂房"></canvas>
+<div id="labels">
+  <div class="task-line" id="task-line" hidden></div>
+  <div class="task" id="task" hidden><i id="task-dot"></i><span class="no" id="task-no"></span><span id="task-title"></span></div>
+</div>
+<aside class="panel" id="runs"></aside>
+<aside class="panel" id="side"></aside>
+<footer id="dock">
+  <div class="set" id="views" role="group" aria-label="视角">
+    <button type="button" data-view="facade">外立面</button>
+    <button type="button" data-view="hall">车间</button>
+    <button type="button" data-view="line">产线</button>
+    <button type="button" data-view="station">工位</button>
+  </div>
+  <div class="set" id="parts" role="group" aria-label="构件">
+    <button type="button" data-part="tower">服务塔</button>
+    <button type="button" data-part="stair">楼梯</button>
+    <button type="button" data-part="elevator">电梯</button>
+    <button type="button" data-part="pipe">管道</button>
+    <button type="button" data-part="line">产线</button>
+    <button type="button" data-part="worker">数字员工</button>
+    <button type="button" data-part="piece">工件</button>
+    <button type="button" data-part="all">整座厂房</button>
+  </div>
+</footer>
+<div id="nogl" hidden></div>
+<script id="sia-data" type="application/json">/*SIA_DATA*/null/*SIA_DATA*/</script>
+<script id="sia-labels">
+// The words that float over the floor: which of them are drawn, and where.
+// Labels are drawn in a fixed order. One that is drawn first stays where it belongs; a later one that would
+// touch it is left out, never moved. It runs against any DOM that answers createElement, getElementById,
+// offsetWidth, offsetHeight, hidden and style, so a check can run it with a made-up DOM.
+function siaLabels(world) {
+  "use strict";
+
+  var doc = world.doc, labelsEl = world.labelsEl, floor = world.floor;
+  var SIGNS = [], TAGS = [];
+  // The one task label, and the one line that ties it to its box. They are never duplicated: at any moment the
+  // page shows this label or none.
+  var TASK = {
+    node: doc.getElementById("task"), line: doc.getElementById("task-line"),
+    dot: doc.getElementById("task-dot"), no: doc.getElementById("task-no"),
+    title: doc.getElementById("task-title"), run: null
+  };
+  var TASK_LIFT = 0.6;      // the foot of the label stands this far above the top of the box
+  var TASK_TITLE = 14;      // a longer title is cut
+
+  function makeLabel(cls, text) {
+    var node = doc.createElement("div");
+    node.className = cls;
+    node.textContent = text;
+    labelsEl.appendChild(node);
+    return node;
+  }
+
+  function build() {
+    world.lines.forEach(function (line, index) {
+      var z0 = floor.lineZ(index);
+      world.stations.forEach(function (name, k) {
+        SIGNS.push({ kind: "sign", text: name, node: makeLabel("sign", name), mode: "centre", group: "line",
+                     line: index, station: k, pos: [floor.stationX(k), floor.SIGN_Y + 0.3, z0 + floor.SIGN_Z] });
+      });
+      TAGS.push({ kind: "rework", text: "退回返工", node: makeLabel("tag", "退回返工"), mode: "above",
+                  group: "line", line: index,
+                  pos: [(floor.stationX(1) + floor.stationX(2)) / 2, floor.PAD_TOP + 0.9, z0 + floor.PAD_Z] });
+      // One count plate over the top edge of the shelf, and one over the top edge of the bin; a rack that holds
+      // nothing carries no plate. The words come from the command, which counted the pieces.
+      if (line.shelf_count > 0) {
+        var shelfWords = line.shelf_plate;
+        TAGS.push({ kind: "count", text: shelfWords, node: makeLabel("tag count", shelfWords),
+                    mode: "above", group: "line", line: index,
+                    pos: [floor.SHELF_X0 + floor.shelfLen(index) / 2, floor.SHELF_TOP + 0.9,
+                          z0 + floor.SHELF_Z - 0.72] });
+      }
+      if (line.bin_count > 0) {
+        var binWords = line.bin_plate;
+        TAGS.push({ kind: "count", text: binWords, node: makeLabel("tag count", binWords),
+                    mode: "above", group: "line", line: index,
+                    pos: [floor.binX(index), floor.BIN_H, z0 + floor.BIN_Z] });
+      }
+    });
+  }
+
+  function inside(box, free) {
+    return box.x0 >= free.x0 && box.x1 <= free.x1 && box.y0 >= free.y0 && box.y1 <= free.y1;
+  }
+  // Two labels overlap as soon as their rectangles on the screen have any part in common.
+  function touching(a, b) {
+    return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1;
+  }
+  function hide(node) { node.style.display = "none"; }
+  function busy(item) {
+    return world.runs.some(function (run) {
+      return run.place === "station" && run.line === item.line && run.station_index === item.station;
+    });
+  }
+
+  // What the view shows of a label. The facade view keeps three kinds of thing only: the task label, the plates
+  // of the workers at work, and the boards of the stations that are running.
+  function wanted(item, v) {
+    var mine = item.line === v.line;
+    if (item.kind === "count") { return v.view !== "facade"; }
+    if (item.kind === "worker") {
+      return item.worker.state !== "idle" && (v.view !== "facade" || item.worker.state === "working");
+    }
+    if (item.kind === "sign" && busy(item)) { return true; }
+    if (v.view === "facade") { return false; }
+    if (v.only === "line") { return !v.narrow || mine; }      // a line looked at on its own shows every board
+    return mine;
+  }
+  // The order the labels are drawn in. What is drawn first stays; a later label that would touch it is left out.
+  // The order names the plate of a worker at work. Two kinds of label are not named by it and come after every
+  // label it does name, so that neither can push one of those out: the plate of a worker waiting for an answer,
+  // and a board of another line, which only a line looked at on its own shows.
+  function rank(item, v) {
+    if (item.kind === "worker") { return item.worker.state === "working" ? 2 : 7; }
+    if (item.kind === "sign" && busy(item)) { return 3; }
+    if (item.kind === "count") { return item.line === v.line ? 5 : 6; }
+    return item.line === v.line ? 4 : 7;
+  }
+
+  function draw(item, free, v, placed, shown) {
+    if (!wanted(item, v)) { hide(item.node); return; }
+    var p = world.project(item.pos);
+    if (p[2] <= 0 || world.hidden(item.group)) { hide(item.node); return; }
+    item.node.style.display = "";
+    var width = item.node.offsetWidth, height = item.node.offsetHeight;
+    var top = item.mode === "centre" ? p[1] - height / 2 : p[1] - height;
+    var box = { x0: p[0] - width / 2, x1: p[0] + width / 2, y0: top, y1: top + height };
+    if (!inside(box, free) || placed.some(function (other) { return touching(box, other); })) {
+      hide(item.node);
+      return;
+    }
+    placed.push(box);
+    shown.push({ kind: item.kind, line: item.line, text: item.text, rect: box });
+    item.node.style.transform = item.kind === "worker"
+      ? "translate(-50%,-100%) translate(" + p[0].toFixed(1) + "px," + p[1].toFixed(1) + "px)"
+      : "translate(" + (p[0] - width / 2).toFixed(1) + "px," + top.toFixed(1) + "px)";
+  }
+
+  function hideTask() { TASK.node.hidden = true; TASK.line.hidden = true; }
+  // The one task label. It hangs over the workpiece of the Run under the hand, or of the Run that is selected.
+  function placeTask(free, v, shown) {
+    var run = world.runs[v.hover >= 0 ? v.hover : v.focus];
+    run = run && run.shown ? run : null;
+    var p = run && !world.hidden("piece") ? world.boxPos(run) : null;
+    if (!p) { hideTask(); return null; }
+    var top = world.project([p[0], p[1] + floor.BOX * 0.43, p[2]]);
+    var foot = world.project([p[0], p[1] + floor.BOX * 0.43 + TASK_LIFT, p[2]]);
+    if (top[2] <= 0 || foot[2] <= 0) { hideTask(); return null; }
+    if (TASK.run !== run) {
+      TASK.run = run;
+      TASK.dot.style.background = (world.kinds[world.wordIn(world.kinds, run.kind)] || { color: "#9ca3af" }).color;
+      TASK.no.textContent = "#" + world.numberOf(run);
+      var title = run.title || "（没有标题）";
+      TASK.title.textContent = title.length > TASK_TITLE ? title.slice(0, TASK_TITLE) + "…" : title;
+    }
+    TASK.node.hidden = false;
+    var k = world.taskScale(p), width = TASK.node.offsetWidth * k, height = TASK.node.offsetHeight * k;
+    var box = { x0: foot[0] - width / 2, x1: foot[0] + width / 2, y0: foot[1] - height, y1: foot[1] };
+    if (!inside(box, free)) { hideTask(); return null; }
+    TASK.node.style.transform = "translate(" + foot[0].toFixed(1) + "px," + foot[1].toFixed(1) + "px) translate(-50%,-100%) scale(" + k.toFixed(3) + ")";
+    // one pixel of dark grey, from the top of the box to the foot of the label
+    var dx = foot[0] - top[0], dy = foot[1] - top[1];
+    TASK.line.hidden = false;
+    TASK.line.style.height = Math.sqrt(dx * dx + dy * dy).toFixed(1) + "px";
+    TASK.line.style.transform = "translate(" + top[0].toFixed(1) + "px," + top[1].toFixed(1) + "px) rotate(" +
+      (Math.atan2(dy, dx) - Math.PI / 2).toFixed(4) + "rad)";
+    shown.push({ kind: "task", line: run.line, text: TASK.title.textContent, rect: box });
+    return box;
+  }
+
+  // Draws the labels the view wants, and answers with what it drew: the kind, the line, the words and the
+  // rectangle on the screen of each.
+  function place(free) {
+    var v = world.view(), placed = [], shown = [];
+    var taskBox = placeTask(free, v, shown);       // the task label goes first: nothing is ever drawn over it
+    if (taskBox) { placed.push(taskBox); }
+    var items = world.workers.map(function (worker) {
+      return { kind: "worker", text: worker.name, worker: worker, node: worker.plate, group: "worker",
+               mode: "above", line: worker.line,
+               pos: [worker.x, worker.y + floor.ROBOT * 2.62 + 0.25, worker.z] };
+    }).concat(SIGNS, TAGS);
+    items.forEach(function (item, index) { item.order = index; });
+    items.sort(function (a, b) {
+      return rank(a, v) - rank(b, v) || (a.line === v.line ? 0 : 1) - (b.line === v.line ? 0 : 1) || a.order - b.order;
+    });
+    items.forEach(function (item) { draw(item, free, v, placed, shown); });
+    return shown;
+  }
+
+  return { build: build, place: place };
+}
+</script>
+<script>
+(function () {
+  "use strict";
+
+  var canvas = document.getElementById("scene");
+  var labelsEl = document.getElementById("labels");
+  var runsEl = document.getElementById("runs");
+  var sideEl = document.getElementById("side");
+  var dockEl = document.getElementById("dock");
+  var noglEl = document.getElementById("nogl");
+
+  // ---------- the data the page draws ----------
+
+  var DATA = null;
+  try {
+    DATA = JSON.parse(document.getElementById("sia-data").textContent);
+  } catch (error) {
+    DATA = null;
+  }
+  var runs = DATA && Array.isArray(DATA.runs) ? DATA.runs.slice() : [];
+  var questions = DATA && Array.isArray(DATA.questions) ? DATA.questions : [];
+  var STATIONS = DATA && Array.isArray(DATA.stations) ? DATA.stations : [];
+  var KINDS = DATA && DATA.kinds ? DATA.kinds : {};
+  var SIDES = DATA && DATA.sides ? DATA.sides : {};
+  var LINES = DATA && Array.isArray(DATA.lines) ? DATA.lines : [];
+
+  // The page draws what the command decided and decides nothing itself: which line a Run is on, which station it
+  // sits at, whether it is on a shelf or in a bin, and where each line's worker stands.
+  function firstMs(run) { return typeof run.start_ms === "number" ? run.start_ms : null; }
+  function wordIn(map, value) { return map[value] ? value : "stopped"; }
+  function sideOf(key) { return SIDES[key] || SIDES.kernel || { name: key, color: "#52525b" }; }
+  function numberOf(run) { return run.number === null || run.number === undefined ? "?" : run.number; }
+
+  // ---------- what the page says ----------
+
+  var STATE_WORD = { working: "干活中", waiting: "等答复", idle: "待命" };
+  // A pose is where the arms, the body and the head go; the eyes carry the colour.
+  var POSES = {
+    working: { armL: 0.95, armR: 0.95, swing: 1, raiseL: -0.06, raiseR: -0.06, lean: 0.16, pitch: 0.04, wave: 0, eye: "#22ff88" },
+    waiting: { armL: 0, armR: 0, swing: 0, raiseL: 2.55, raiseR: 0.02, lean: 0, pitch: -0.06, wave: 1, eye: "#f59e0b" },
+    running: { armL: 0.55, armR: 0.55, swing: 1.5, raiseL: 0, raiseR: 0, lean: 0.24, pitch: 0.06, wave: 0, eye: "#38bdf8" },
+    idle: { armL: 0, armR: 0, swing: 0, raiseL: 0.05, raiseR: 0.05, lean: 0, pitch: 0, wave: 0, eye: "#94a3b8" }
+  };
+  // Every word the panel shows is Chinese: the raw words the Kernel writes are looked up here, and a raw word
+  // with no Chinese word is never printed.
+  var STATUS_WORDS = {
+    running: "进行中", stopped: "已停止", "limit reached": "额度用尽", waiting: "等待答复",
+    succeeded: "成功", failed: "失败", abandoned: "已放弃"
+  };
+  var STATION_WORDS = {
+    work: "干活", "candidate checks": "候选检查", "candidate check": "候选检查",
+    "self change check": "自我改动检查", "queued for the swap": "排队等替换",
+    "wrap up": "收尾", wrapup: "收尾"
+  };
+  var ROLE_WORDS = { implementer: "实现方", reviewer: "把关方" };
+  var FIELD_WORDS = {
+    program: "程序", name: "名称", id: "编号", calls: "调用", limit: "上限", used: "已用",
+    percent: "百分比", window: "窗口", "resets at": "重置时间", tokens: "令牌", minutes: "分钟",
+    line: "产线", stations: "工序", seats: "座位", note: "备注", model: "模型", plan: "方案",
+    cost: "花费", "cost usd": "花费（美元）"
+  };
+
+  function normWord(value) {
+    return String(value === null || value === undefined ? "" : value).toLowerCase()
+      .replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function wordOf(map, value) { return map[normWord(value)] || ""; }
+  function grouped(value) {
+    return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  function duration(seconds) {
+    var s = Math.max(0, Math.round(seconds));
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), rest = s % 60;
+    return (h ? h + " 小时 " : "") + m + " 分 " + rest + " 秒";
+  }
+  // Which line of 「令牌」 a raw field belongs to, or "" when it is not a token count.
+  function tokenWord(key) {
+    var k = normWord(key);
+    if (/reason/.test(k)) { return "推理"; }
+    if (/cache/.test(k) && /(writ|creat)/.test(k)) { return "缓存写入"; }
+    if (/cache/.test(k)) { return "缓存读取"; }
+    if (/(output|completion)/.test(k)) { return "输出"; }
+    if (/(input|prompt)/.test(k)) { return "输入"; }
+    return "";
+  }
+  function secondsWord(key) {
+    var k = normWord(key);
+    if (/(second|duration|elapsed)/.test(k) && !/(reset|remain|left|until|limit|max|window|per)/.test(k)) {
+      return "用时";
+    }
+    return "";
+  }
+
+  // ---------- small maths ----------
+
+  function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+  function easeOut(k) { var u = 1 - k; return 1 - u * u * u; }
+  function easeInOut(k) { return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; }
+  function rgb(hex) {
+    return [parseInt(hex.slice(1, 3), 16) / 255, parseInt(hex.slice(3, 5), 16) / 255, parseInt(hex.slice(5, 7), 16) / 255];
+  }
+  function mixWhite(c, k) { return [c[0] + (1 - c[0]) * k, c[1] + (1 - c[1]) * k, c[2] + (1 - c[2]) * k]; }
+  function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function norm(v) { var l = Math.sqrt(dot(v, v)) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
+
+  function mul(a, b) {
+    var out = new Array(16);
+    for (var c = 0; c < 4; c++) {
+      for (var r = 0; r < 4; r++) {
+        out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      }
+    }
+    return out;
+  }
+  function trans(x, y, z) { return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]; }
+  function scale(x, y, z) { return [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1]; }
+  function rotX(a) { var c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]; }
+  function rotY(a) { var c = Math.cos(a), s = Math.sin(a); return [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]; }
+  function rotZ(a) { var c = Math.cos(a), s = Math.sin(a); return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; }
+  function apply(m, p) {
+    return [
+      m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+      m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+      m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14],
+      m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]
+    ];
+  }
+  function turn(m, v) {
+    return [m[0] * v[0] + m[4] * v[1] + m[8] * v[2], m[1] * v[0] + m[5] * v[1] + m[9] * v[2], m[2] * v[0] + m[6] * v[1] + m[10] * v[2]];
+  }
+  function perspective(fovy, aspect, near, far) {
+    var f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+    return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0];
+  }
+  function lookAt(eye, at, up) {
+    var z = norm(sub(eye, at)), x = norm(cross(up, z)), y = cross(z, x);
+    return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1];
+  }
+
+  // ---------- the words on the page ----------
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) { node.className = cls; }
+    if (text !== undefined && text !== null) { node.textContent = text; }
+    return node;
+  }
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  function stamp(ms) {
+    var d = new Date(ms);
+    return two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  function clock(ms) {
+    var d = new Date(ms);
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日 " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  function spanOf(run) {
+    var start = firstMs(run);
+    if (start === null) { return "没有时间"; }
+    var end = typeof run.end_ms === "number" ? stamp(run.end_ms) : "还没结束";
+    return stamp(start) + " → " + end;
+  }
+  function chip(kind) {
+    var k = KINDS[kind] || { name: kind, color: "#9ca3af" };
+    var node = el("span", "chip");
+    var dot = el("i");
+    dot.style.background = k.color;
+    node.appendChild(dot);
+    node.appendChild(document.createTextNode(k.name));
+    return node;
+  }
+  function row(dl, name, value) {
+    dl.appendChild(el("dt", null, name));
+    dl.appendChild(el("dd", null, value));
+  }
+  function timeText(value) {
+    var ms = typeof value === "number" ? value : Date.parse(String(value || ""));
+    return isFinite(ms) ? clock(ms) : String(value || "");
+  }
+  function runLabel(value, depth) {
+    depth = depth || 0;
+    if (value === null || value === undefined || depth > 3) { return "?"; }
+    if (typeof value === "number") { return "#" + value; }
+    if (typeof value === "string") { return value ? (value.charAt(0) === "#" ? value : "#" + value) : "?"; }
+    if (typeof value === "object") {
+      var keys = Object.keys(value);
+      for (var i = 0; i < keys.length; i++) {
+        var k = normWord(keys[i]);
+        if (k === "number" || k === "id" || k === "run") { return runLabel(value[keys[i]], depth + 1); }
+      }
+    }
+    return "?";
+  }
+
+  // What one quota item says, in Chinese rows: seconds as 「44 分 8 秒」, the tokens on lines of their own.
+  function quotaParts(item) {
+    var plain = [], tokens = [], other = [];
+    function walk(key, node, depth) {
+      if (node === null || node === undefined || node === "" || depth > 4) { return; }
+      if (typeof node === "number") {
+        if (!isFinite(node)) { return; }
+        var token = tokenWord(key), label = wordOf(FIELD_WORDS, key);
+        if (token) { tokens.push([token, grouped(node)]); }
+        else if (secondsWord(key)) { plain.push(["用时", duration(node)]); }
+        else if (label) { plain.push([label, grouped(node)]); }
+        else { other.push(grouped(node)); }
+        return;
+      }
+      if (typeof node === "boolean") {
+        var word = node ? "是" : "否", boolLabel = wordOf(FIELD_WORDS, key);
+        if (boolLabel) { plain.push([boolLabel, word]); } else { other.push(word); }
+        return;
+      }
+      if (typeof node === "string") {
+        var text = node.trim();
+        if (!text) { return; }
+        var textLabel = wordOf(FIELD_WORDS, key);
+        if (textLabel) { plain.push([textLabel, text]); } else { other.push(text); }
+        return;
+      }
+      if (Array.isArray(node)) { node.forEach(function (child) { walk(key, child, depth + 1); }); return; }
+      if (typeof node === "object") {
+        Object.keys(node).forEach(function (childKey) { walk(childKey, node[childKey], depth + 1); });
+      }
+    }
+    walk("", item, 0);
+    return { plain: plain, tokens: tokens, other: other };
+  }
+
+  // 「正在跑：#7 在「某个工位」。」 from the Runs that are still on a belt.
+  function workingSentences() {
+    var parts = [];
+    runs.forEach(function (run) {
+      if (run.place !== "station") { return; }
+      var who = run.number === null || run.number === undefined ? "一个 Run" : "#" + run.number;
+      parts.push(who + " 在「" + STATIONS[run.station_index] + "」");
+    });
+    return parts.length ? "正在跑：" + parts.join("，") + "。" : "现在没有工位在跑。";
+  }
+
+  function renderRuns() {
+    runsEl.textContent = "";
+    runsEl.appendChild(el("h1", null, "Runs"));
+    if (!runs.length) { runsEl.appendChild(el("p", "muted", "没有 Run。")); return; }
+    if (DATA && DATA.dropped_runs) {
+      runsEl.appendChild(el("p", "muted", "这里只画了最近的 " + runs.length + " 个 Run，更早的 " + DATA.dropped_runs + " 个没有画。"));
+    }
+    runs.forEach(function (run, index) {
+      var button = el("button", "run" + (index === focus ? " on" : ""));
+      button.type = "button";
+      var top = el("div", "top");
+      top.appendChild(el("span", "no", "#" + numberOf(run)));
+      top.appendChild(el("span", "title", run.title || "（没有标题）"));
+      button.appendChild(top);
+      var meta = el("div", "meta");
+      meta.appendChild(chip(wordIn(KINDS, run.kind)));
+      meta.appendChild(document.createTextNode(" " + spanOf(run)));
+      button.appendChild(meta);
+      button.addEventListener("click", function () { setFocus(index); });
+      runsEl.appendChild(button);
+    });
+  }
+
+  function renderSide() {
+    sideEl.textContent = "";
+    sideEl.appendChild(el("h2", null, "需要你"));
+    if (!questions.length) { sideEl.appendChild(el("p", "muted", "现在没有需要你答复的问题。")); }
+    questions.forEach(function (q) {
+      var box = el("div", "q");
+      box.appendChild(el("div", null, q.text || "（没有内容）"));
+      var meta = "Run " + runLabel(q.run);
+      if (q.asked_at) { meta += " · " + timeText(q.asked_at); }
+      box.appendChild(el("div", "muted", meta));
+      box.appendChild(el("code", "cmd", "sia answer " + (q.number === null || q.number === undefined ? "?" : q.number) + " \"答复\""));
+      sideEl.appendChild(box);
+    });
+
+    sideEl.appendChild(el("h2", null, "当前 Run"));
+    var run = runs[focus];
+    if (!run) {
+      sideEl.appendChild(el("p", "muted", "没有 Run。"));
+    } else {
+      var dl = el("dl");
+      row(dl, "标题", run.title || "（没有标题）");
+      row(dl, "编号", run.number === null || run.number === undefined ? "—" : "#" + run.number);
+      if (run.item) { row(dl, "工作项", run.item); }
+      row(dl, "状态", wordOf(STATUS_WORDS, run.status) || KINDS[wordIn(KINDS, run.kind)].name);
+      row(dl, "工序", wordOf(STATION_WORDS, run.station) || "—");
+      var role = wordOf(ROLE_WORDS, run.role);
+      if (role) { row(dl, "谁在干", role); }
+      row(dl, "开始", firstMs(run) === null ? (run.started_at || "—") : clock(firstMs(run)));
+      row(dl, "结束", typeof run.end_ms === "number" ? clock(run.end_ms)
+        : (firstMs(run) === null ? "—" : "还没结束"));
+      row(dl, "用的程序", run.programs_text || "—");
+      if (run.ref) { row(dl, "参考", run.ref); }
+      sideEl.appendChild(dl);
+    }
+
+    var quota = DATA && Array.isArray(DATA.quota) ? DATA.quota : [];
+    sideEl.appendChild(el("h2", null, "额度用量"));
+    if (!quota.length) { sideEl.appendChild(el("p", "muted", "没有额度数据。")); }
+    quota.forEach(function (item) {
+      var parts = quotaParts(item);
+      if (parts.plain.length) {
+        var dl = el("dl");
+        parts.plain.forEach(function (pair) { row(dl, pair[0], pair[1]); });
+        sideEl.appendChild(dl);
+      }
+      if (parts.tokens.length) {
+        sideEl.appendChild(el("div", "muted", "令牌"));
+        var tokenDl = el("dl");
+        parts.tokens.forEach(function (pair) { row(tokenDl, pair[0], pair[1]); });
+        sideEl.appendChild(tokenDl);
+      }
+      if (parts.other.length) { sideEl.appendChild(el("p", "muted", "其他：" + parts.other.join("、"))); }
+    });
+
+    var versions = DATA && Array.isArray(DATA.versions) ? DATA.versions : [];
+    sideEl.appendChild(el("h2", null, "版本"));
+    if (!versions.length) { sideEl.appendChild(el("p", "muted", "没有版本数据。")); }
+    var list = el("ul", "plain");
+    versions.forEach(function (v) {
+      if (!v || typeof v !== "object") { return; }
+      var li = el("li");
+      li.appendChild(el("b", null, "v" + (v.version === undefined || v.version === null ? "?" : v.version) + (v.current ? " · 当前" : "")));
+      if (v.installed_at) { li.appendChild(el("div", "muted", timeText(v.installed_at))); }
+      if (v.summary) { li.appendChild(el("div", null, v.summary)); }
+      list.appendChild(li);
+    });
+    if (list.childNodes.length) { sideEl.appendChild(list); }
+
+    if (LINES.length) {
+      sideEl.appendChild(el("h2", null, "产线"));
+      sideEl.appendChild(el("p", null, "共 " + LINES.length + " 条产线，每条 " + STATIONS.length + " 个工位。"));
+      sideEl.appendChild(el("p", null, workingSentences()));
+      LINES.forEach(function (line, index) {     // what the count plates over the racks leave out
+        var left = [];
+        if (line.shelf_left_out) { left.push("成品架还有 " + line.shelf_left_out + " 个没画"); }
+        if (line.bin_left_out) { left.push("废品箱还有 " + line.bin_left_out + " 个没画"); }
+        if (left.length) { sideEl.appendChild(el("p", "muted", "第 " + (index + 1) + " 条产线：" + left.join("，") + "。")); }
+      });
+    }
+
+    sideEl.appendChild(el("h2", null, "图例"));
+    var legend = el("p", "chips");
+    ["running", "succeeded", "failed", "stopped"].forEach(function (kind) { legend.appendChild(chip(kind)); });
+    sideEl.appendChild(legend);
+    sideEl.appendChild(el("p", "muted", "工件 = 一次 Run"));
+    sideEl.appendChild(el("p", "muted", "拖动旋转 · 滚轮缩放 · 双击回到当前视角 · 点工件看细节"));
+  }
+
+  function buildFallback(why) {
+    labelsEl.style.display = "none";
+    noglEl.hidden = false;
+    noglEl.textContent = "";
+    noglEl.appendChild(el("h1", null, "这里没有画出三维厂房"));
+    noglEl.appendChild(el("p", "muted", why + "下面用列表显示 Runs。"));
+    var list = el("ul", "plain");
+    if (!runs.length) { list.appendChild(el("li", "muted", "没有 Run。")); }
+    runs.forEach(function (run) {
+      var li = el("li");
+      li.appendChild(el("b", null, "#" + numberOf(run) + " " + (run.title || "（没有标题）")));
+      li.appendChild(el("div", "muted", KINDS[wordIn(KINDS, run.kind)].name + " · " + spanOf(run)));
+      list.appendChild(li);
+    });
+    noglEl.appendChild(list);
+  }
+
+  // ---------- the factory floor, in world units ----------
+
+  var STATION_DX = 3.4;                 // the distance between two stations
+  var BELT_X0 = -1.6, BELT_X1 = (STATIONS.length - 1) * STATION_DX + 1.6;
+  var BELT_Z = -1.05, BELT_W = 1.1, BELT_TOP = 0.5;
+  var PAD_W = 2.3, PAD_D = 2.1, PAD_TOP = 0.62, PAD_Z = 0.95;   // a station platform, a little higher than the belt
+  var SIGN_Z = -1.95, SIGN_Y = 2.9;     // the board of a station stands behind the belt
+  var GANTRY_Z = -0.2, GANTRY_TOP = 2.87, GANTRY_HALF = 1.25;   // the frame over a station, with its window
+  var LINE_DZ = 6.0;                    // the distance between two lines, one behind the other
+  var BOX = 0.78;                       // a workpiece
+  var ROBOT = 1.0;
+  var ELEV_X = BELT_X1 + 0.95, ELEV_W = 1.3, ELEV_TOP = 4.4;   // the freight lift between the end of the belt and the shelf
+  var SHELF_X0 = ELEV_X + ELEV_W / 2 + 0.3;
+  var SHELF_BASE = 0.5, SHELF_TOP = 1.5;      // a cabinet below, and above it the deck the finished work sits on
+  var SHELF_SLOT = 0.66, SHELF_MIN = 3.0, SHELF_Z = 0.3;
+  var BIN_W = 1.9, BIN_H = 1.5, BIN_Z = 0.3;      // deep enough for the two layers of four the bin holds
+  var CHEVRON_GAP = 1.15;
+  var FOV = 0.56;
+  // What a face is made of; the shader draws each of them its own way.
+  var M_PAINT = 0, M_STEEL = 1, M_CONCRETE = 2, M_RUBBER = 3, M_GLASS = 4;
+  var M_FRAME = M_STEEL;      // station platforms, belt guard rails and roof beams are one material: stainless
+  var GROUND = rgb("#f7f3ec");
+  var WHITE = rgb("#ffffff"), DARK = rgb("#3f3f46"), DARKER = rgb("#27272a"), VISOR = rgb("#1f2937");
+  var RUBBER = rgb("#3b3b40"), METAL = rgb("#d6d3cd"), BOARD = rgb("#fffdf9");
+  var CHUTE = rgb("#c9bda6"), FOOT = rgb("#b3a892"), CHEVRON = rgb("#d4d4d8"), RULER = rgb("#b9ae9b");
+  var STEEL_C = rgb("#b4bec7"), CONCRETE_C = rgb("#cdc4b6"), FLOOR_C = rgb("#d9d1c4"), YARD_C = rgb("#e4ddd1");
+  var GLASS_C = rgb("#a6d2ea"), PALLET_C = rgb("#c8b698");
+
+  function lineZ(index) { return index * LINE_DZ; }
+  function stationX(index) { return index * STATION_DX; }
+  function standX(index) { return stationX(index) - 0.55; }           // the worker, beside its workpiece
+  function standZ(index) { return lineZ(index) + PAD_Z + 0.05; }
+  function runZ(index) { return lineZ(index) + PAD_Z + PAD_D / 2 + 0.55; }   // the way along the line, in front of it
+  function shelfCount(index) {
+    var count = 0;
+    runs.forEach(function (run) {
+      if (run.line === index && run.place === "shelf" && run.shown) { count = Math.max(count, run.order + 1); }
+    });
+    return count;
+  }
+  function shelfLen(index) { return Math.max(SHELF_MIN, shelfCount(index) * SHELF_SLOT + 0.7); }
+  function binX(index) { return SHELF_X0 + shelfLen(index) + 1.0 + BIN_W / 2; }
+
+  // Where a workpiece sits: on the platform of its station, on the shelf, or in the bin.
+  function boxPos(run) {
+    var z0 = lineZ(run.line);
+    if (run.place === "station") {
+      return [stationX(run.station_index) + 0.5, PAD_TOP + BOX * 0.43, z0 + PAD_Z + 0.25];
+    }
+    if (run.place === "shelf") {
+      return [SHELF_X0 + 0.5 + run.order * SHELF_SLOT, SHELF_TOP + BOX * 0.43, z0 + SHELF_Z];
+    }
+    var column = run.order % 2, depth = Math.floor(run.order / 2) % 2, layer = Math.floor(run.order / 4);
+    return [binX(run.line) - 0.4 + column * 0.8, 0.1 + BOX * 0.43 + layer * 0.56, z0 + BIN_Z - 0.4 + depth * 0.8];
+  }
+
+  var BOUNDS = { x0: BELT_X0 - 1.0, x1: 0, y0: 0, y1: 4.6, z0: -3.0, z1: (LINES.length - 1) * LINE_DZ + 3.8 };
+  LINES.forEach(function (line, index) { BOUNDS.x1 = Math.max(BOUNDS.x1, binX(index) + BIN_W / 2 + 0.9); });
+  if (!LINES.length) { BOUNDS.x1 = BELT_X1 + 1; }
+
+  // ---------- the building around the lines ----------
+
+  var WALL_H = 9.0, WALL_T = 0.4;
+  var HALL = { x0: BOUNDS.x0 - 2.0, x1: BOUNDS.x1 + 6.0, z0: BOUNDS.z0 - 2.4, z1: BOUNDS.z1 + 2.4 };
+  var DOOR = { z: (HALL.z0 + HALL.z1) / 2, half: 3.0, top: 5.6 };      // the one gate, in the gable at the far end of the belts
+  var YARD = { x0: HALL.x0 - WALL_T - 3.2, x1: HALL.x1 + WALL_T + 3.2, z0: HALL.z0 - WALL_T - 3.2, z1: HALL.z1 + WALL_T + 3.2 };
+  var DECK = { x0: HALL.x1 - 13.2, x1: HALL.x1 - 1.2, z0: HALL.z1 - 6.4, z1: HALL.z1 - 2.2, y0: WALL_H + 0.56, y1: WALL_H + 0.74 };
+  var TOWERS = [-11.0, -7.5, -4.0].map(function (dx) { return [HALL.x1 + dx, HALL.z1 - 4.3]; });
+  var TOWER_TOP = DECK.y1 + 5.2;
+  var PIPE_Y = 6.0, PIPE_T = 0.11, HEADER_X = BELT_X0 - 1.0, ROOF_PIPE_Z = HALL.z1 - 6.0;
+  var STAIR = { x0: HALL.x1 - 10.6, x1: HALL.x1 - 1.6, z0: HALL.z1 + WALL_T + 0.25, z1: HALL.z1 + WALL_T + 1.45, top: WALL_H + 0.56 };
+  var MODEL_BOX = { x0: YARD.x0, x1: YARD.x1, y0: -0.3, y1: TOWER_TOP, z0: YARD.z0, z1: YARD.z1 };
+  var LINES_BOX = { x0: BOUNDS.x0, x1: BOUNDS.x1, y0: 0, y1: BOUNDS.y1, z0: BOUNDS.z0, z1: BOUNDS.z1 };
+
+  function lineBox(index) {
+    var z0 = lineZ(index);
+    return { x0: BELT_X0 - 0.8, x1: binX(index) + BIN_W / 2 + 0.6, y0: 0, y1: 3.7,
+             z0: z0 + SIGN_Z - 0.5, z1: z0 + PAD_Z + PAD_D / 2 + 1.15 };
+  }
+  function stationBox(index, station) {
+    var z0 = lineZ(index), x0 = stationX(station);
+    return { x0: x0 - 1.9, x1: x0 + 1.9, y0: 0, y1: 3.6, z0: z0 + SIGN_Z - 0.4, z1: z0 + PAD_Z + PAD_D / 2 + 1.1 };
+  }
+
+  // ---------- the digital workers ----------
+
+  var WORKERS = LINES.map(function (line, index) {
+    var info = line.worker || {};
+    var station = typeof info.station === "number" ? info.station : 0;
+    var side = sideOf(info.side);
+    var worker = {
+      line: index,
+      station: station,
+      side: info.side || "kernel",
+      name: info.name || side.name,
+      state: info.state || "idle",
+      color: rgb(side.color),
+      colorHex: side.color,
+      facing: Math.PI / 2 - 0.62,
+      startX: standX(0), targetX: standX(station),
+      x: standX(0), y: 0, z: runZ(index),
+      runMs: 0, runT0: 0,
+      cur: null, target: null, plate: null
+    };
+    worker.runMs = Math.min(700 + 260 * station, 2400);
+    worker.plate = buildWorkerPlate(worker);
+    return worker;
+  });
+
+  function buildWorkerPlate(worker) {
+    var node = el("div", "plate");
+    var dot = el("i");
+    dot.style.background = worker.colorHex;
+    node.appendChild(dot);
+    node.appendChild(el("b", null, worker.name));
+    node.appendChild(el("span", "dot", " · "));
+    node.appendChild(el("span", "at", STATIONS[worker.station] || ""));
+    node.appendChild(el("span", "dot", " · "));
+    node.appendChild(el("span", "state", STATE_WORD[worker.state] || ""));
+    labelsEl.appendChild(node);
+    return node;
+  }
+
+  // A worker with no Run of its own turns its head to the nearest line that has work on it: straight across
+  // the belts, whichever station that line's work has reached.
+  function idleYaw(worker) {
+    var busy = null, nearest = Infinity;
+    WORKERS.forEach(function (other) {
+      var away = Math.abs(other.z - worker.z);
+      if (other.state !== "idle" && other !== worker && away < nearest) { nearest = away; busy = other; }
+    });
+    if (!busy) { return 0; }
+    var dz = busy.z - worker.z;
+    var c = Math.cos(worker.facing), s = Math.sin(worker.facing);
+    return clamp(Math.atan2(-dz * s, dz * c), -0.85, 0.85);
+  }
+
+  function poseOf(pose, yaw) {
+    return {
+      armL: pose.armL, armR: pose.armR, swing: pose.swing, raiseL: pose.raiseL, raiseR: pose.raiseR,
+      lean: pose.lean, pitch: pose.pitch, wave: pose.wave, yaw: yaw, eye: rgb(pose.eye)
+    };
+  }
+
+  function aim() {
+    WORKERS.forEach(function (worker) {
+      worker.rest = poseOf(POSES[worker.state] || POSES.idle, worker.state === "idle" ? idleYaw(worker) : 0);
+      worker.run = poseOf(POSES.running, 0);
+      worker.target = worker.rest;
+      worker.cur = JSON.parse(JSON.stringify(worker.rest));
+    });
+  }
+
+  function easeWorkers(dt) {
+    var k = 1 - Math.exp(-dt * 9), moving = false;
+    WORKERS.forEach(function (worker) {
+      var cur = worker.cur, target = worker.target;
+      for (var key in target) {
+        if (key === "eye") {
+          for (var i = 0; i < 3; i++) { cur.eye[i] += (target.eye[i] - cur.eye[i]) * k; }
+        } else {
+          cur[key] += (target[key] - cur[key]) * k;
+          if (Math.abs(target[key] - cur[key]) > 0.004) { moving = true; }
+        }
+      }
+      if (worker.state === "working" || worker.state === "waiting") { moving = true; }
+    });
+    return moving;
+  }
+
+  // The walk in: from the start of the line to the station the worker works at, along the front of the line,
+  // then up onto the platform. It leaves a trail of footprints behind.
+  function walkWorkers(now) {
+    var moving = false;
+    WORKERS.forEach(function (worker) {
+      var k = worker.runMs ? clamp((now - worker.runT0) / worker.runMs, 0, 1) : 1;
+      if (k < 1) { moving = true; }
+      var along = easeInOut(k);
+      var hop = easeOut(clamp((k - 0.72) / 0.28, 0, 1));
+      worker.x = worker.startX + (worker.targetX - worker.startX) * along;
+      worker.y = PAD_TOP * hop;
+      worker.z = runZ(worker.line) + (standZ(worker.line) - runZ(worker.line)) * hop;
+      worker.walking = k < 1;
+    });
+    return moving;
+  }
+
+  // ---------- geometry in batches ----------
+
+  var FACES = [
+    { n: [1, 0, 0], v: [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]] },
+    { n: [-1, 0, 0], v: [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]] },
+    { n: [0, 1, 0], v: [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]] },
+    { n: [0, -1, 0], v: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]] },
+    { n: [0, 0, 1], v: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
+    { n: [0, 0, -1], v: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] }
+  ];
+  var TRIANGLES = [0, 1, 2, 0, 2, 3];
+  var STRIDE = 17;      // a vertex: place, normal, colour, place in its own box, half size, glow, material
+
+  function BoxBatch() { this.f = []; this.lo = null; this.hi = null; }
+  BoxBatch.prototype.vert = function (w, n, color, local, half, glow, mat) {
+    this.f.push(w[0], w[1], w[2], n[0], n[1], n[2], color[0], color[1], color[2],
+                local[0], local[1], local[2], half[0], half[1], half[2], glow, mat);
+    if (!this.lo) { this.lo = [w[0], w[1], w[2]]; this.hi = [w[0], w[1], w[2]]; }
+    for (var i = 0; i < 3; i++) {
+      if (w[i] < this.lo[i]) { this.lo[i] = w[i]; }
+      if (w[i] > this.hi[i]) { this.hi[i] = w[i]; }
+    }
+  };
+  BoxBatch.prototype.quad = function (m, world, local, n, color, glow, mat, half) {
+    for (var t = 0; t < 6; t++) {
+      var k = TRIANGLES[t];
+      this.vert(apply(m, world[k]), n, color, local[k], half, glow, mat);
+    }
+  };
+  BoxBatch.prototype.tri = function (m, world, local, n, color, mat, half) {
+    for (var k = 0; k < 3; k++) { this.vert(apply(m, world[k]), n, color, local[k], half, 0, mat); }
+  };
+  BoxBatch.prototype.box = function (m, sx, sy, sz, color, glow, mat) {
+    var half = [sx / 2, sy / 2, sz / 2];
+    for (var i = 0; i < 6; i++) {
+      var face = FACES[i], n = turn(m, face.n), world = [], local = [];
+      for (var k = 0; k < 4; k++) {
+        var v = face.v[k], q = [v[0] * half[0], v[1] * half[1], v[2] * half[2]];
+        world.push(q); local.push(q);
+      }
+      this.quad(m, world, local, n, color, glow || 0, mat || 0, half);
+    }
+  };
+  // An upright box given by its corners: the way the building is put together.
+  BoxBatch.prototype.slab = function (x0, x1, y0, y1, z0, z1, color, mat) {
+    this.box(trans((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), x1 - x0, y1 - y0, z1 - z0, color, 0, mat);
+  };
+  // A tank: a prism of `sides` faces standing on its end. Its side is brushed round its girth, its rim catches the light.
+  BoxBatch.prototype.prism = function (m, radius, height, sides, color, mat) {
+    var half = height / 2, arc = Math.PI * radius, up = turn(m, [0, 1, 0]), down = turn(m, [0, -1, 0]);
+    var capHalf = [radius, half, radius];
+    for (var i = 0; i < sides; i++) {
+      var a0 = i / sides * 2 * Math.PI, a1 = (i + 1) / sides * 2 * Math.PI, am = (a0 + a1) / 2;
+      var n = turn(m, [Math.cos(am), 0, Math.sin(am)]);
+      var s0 = (i / sides * 2 - 1) * arc, s1 = ((i + 1) / sides * 2 - 1) * arc;
+      var world = [[Math.cos(a0) * radius, -half, Math.sin(a0) * radius], [Math.cos(a1) * radius, -half, Math.sin(a1) * radius],
+                   [Math.cos(a1) * radius, half, Math.sin(a1) * radius], [Math.cos(a0) * radius, half, Math.sin(a0) * radius]];
+      var local = [[s0, -half, radius], [s1, -half, radius], [s1, half, radius], [s0, half, radius]];
+      this.quad(m, world, local, n, color, 0, mat, [arc, half, radius]);
+      this.tri(m, [[0, half, 0], world[3], world[2]], [[0, half, 0], world[3], world[2]], up, color, mat, capHalf);
+      this.tri(m, [[0, -half, 0], world[1], world[0]], [[0, -half, 0], world[1], world[0]], down, color, mat, capHalf);
+    }
+  };
+
+  function ShadowBatch() { this.f = []; }
+  ShadowBatch.prototype.quad = function (cx, y, cz, hx, hz, strength) {
+    var corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    for (var t = 0; t < 6; t++) {
+      var c = corners[TRIANGLES[t]];
+      this.f.push(cx + c[0] * hx, y, cz + c[1] * hz, c[0], c[1], strength);
+    }
+  };
+
+  function LineBatch() { this.f = []; }
+  LineBatch.prototype.seg = function (a, b, color) {
+    this.f.push(a[0], a[1], a[2], color[0], color[1], color[2], b[0], b[1], b[2], color[0], color[1], color[2]);
+  };
+  LineBatch.prototype.frame = function (lo, hi, color) {
+    var x = [lo[0], hi[0]], y = [lo[1], hi[1]], z = [lo[2], hi[2]];
+    for (var i = 0; i < 2; i++) {
+      for (var j = 0; j < 2; j++) {
+        this.seg([x[0], y[i], z[j]], [x[1], y[i], z[j]], color);
+        this.seg([x[i], y[0], z[j]], [x[i], y[1], z[j]], color);
+        this.seg([x[i], y[j], z[0]], [x[i], y[j], z[1]], color);
+      }
+    }
+  };
+
+  // ---------- the building ----------
+
+  // Every pane of glass on the page; they are drawn last, the far ones first.
+  var PANES = [];
+  function pane(group, x0, x1, y0, y1, z0, z1) {
+    var batch = new BoxBatch();
+    batch.slab(x0, x1, y0, y1, z0, z1, GLASS_C, M_GLASS);
+    PANES.push({ group: group, f: batch.f, c: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2] });
+  }
+
+  // A wall along one axis, with holes cut out of it: the pieces tile the wall, so no two of them overlap.
+  function wall(batch, alongX, u0, u1, v0, v1, w0, w1, holes, color) {
+    var cuts = [v0, v1];
+    holes.forEach(function (hole) { cuts.push(hole.v0, hole.v1); });
+    cuts.sort(function (a, b) { return a - b; });
+    for (var i = 0; i + 1 < cuts.length; i++) {
+      var va = cuts[i], vb = cuts[i + 1], mid = (va + vb) / 2;
+      if (vb - va < 1e-6) { continue; }
+      var spans = [[u0, u1]];
+      holes.forEach(function (hole) {
+        if (!(hole.v0 < mid && mid < hole.v1)) { return; }
+        var next = [];
+        spans.forEach(function (span) {
+          if (hole.u1 <= span[0] || hole.u0 >= span[1]) { next.push(span); return; }
+          if (hole.u0 > span[0]) { next.push([span[0], hole.u0]); }
+          if (hole.u1 < span[1]) { next.push([hole.u1, span[1]]); }
+        });
+        spans = next;
+      });
+      spans.forEach(function (span) {
+        if (alongX) { batch.slab(span[0], span[1], va, vb, w0, w1, color, M_CONCRETE); }
+        else { batch.slab(w0, w1, va, vb, span[0], span[1], color, M_CONCRETE); }
+      });
+    }
+  }
+  // A row of windows along a wall, none where `taken` says the wall is.
+  function windowRow(u0, u1, taken) {
+    var holes = [], count = Math.max(1, Math.floor((u1 - u0 - 0.8) / 5.2)), pier = 0.9;
+    var width = (u1 - u0 - pier * (count + 1)) / count;
+    for (var i = 0; i < count; i++) {
+      var a = u0 + pier + i * (width + pier), b = a + width;
+      if (taken && a < taken[1] + 0.6 && b > taken[0] - 0.6) { continue; }
+      holes.push({ u0: a, u1: b, v0: 2.6, v1: 5.2 });
+    }
+    return holes;
+  }
+  function glaze(group, alongX, holes, w0, w1) {
+    var mid = (w0 + w1) / 2;
+    holes.forEach(function (hole) {
+      if (alongX) { pane(group, hole.u0 - 0.05, hole.u1 + 0.05, hole.v0 - 0.05, hole.v1 + 0.05, mid - 0.03, mid + 0.03); }
+      else { pane(group, mid - 0.03, mid + 0.03, hole.v0 - 0.05, hole.v1 + 0.05, hole.u0 - 0.05, hole.u1 + 0.05); }
+    });
+  }
+
+  function buildGround(batch) {
+    batch.slab(YARD.x0, YARD.x1, -0.34, -0.02, YARD.z0, YARD.z1, YARD_C, M_CONCRETE);
+    batch.slab(HALL.x0 - WALL_T - 0.08, HALL.x1 + WALL_T + 0.08, -0.30, 0,
+               HALL.z0 - WALL_T - 0.08, HALL.z1 + WALL_T + 0.08, FLOOR_C, M_CONCRETE);
+  }
+
+  function buildWalls(walls) {
+    var x0 = HALL.x0 - WALL_T, x1 = HALL.x1 + WALL_T, z0 = HALL.z0 - WALL_T, z1 = HALL.z1 + WALL_T;
+    var v0 = -0.05, v1 = WALL_H, door = { u0: DOOR.z - DOOR.half, u1: DOOR.z + DOOR.half, v0: v0, v1: DOOR.top };
+    var back = windowRow(x0, x1, null), front = windowRow(x0, x1, null);
+    var left = windowRow(HALL.z0, HALL.z1, null), right = windowRow(HALL.z0, HALL.z1, [door.u0, door.u1]);
+    wall(walls.back, true, x0, x1, v0, v1, z0, HALL.z0, back, CONCRETE_C);
+    wall(walls.front, true, x0, x1, v0, v1, HALL.z1, z1, front, CONCRETE_C);
+    wall(walls.left, false, HALL.z0, HALL.z1, v0, v1, x0, HALL.x0, left, CONCRETE_C);
+    wall(walls.right, false, HALL.z0, HALL.z1, v0, v1, HALL.x1, x1, right.concat([door]), CONCRETE_C);
+    glaze("wallBack", true, back, z0, HALL.z0);
+    glaze("wallFront", true, front, HALL.z1, z1);
+    glaze("wallLeft", false, left, x0, HALL.x0);
+    glaze("wallRight", false, right, HALL.x1, x1);
+    // the frame of the gate, a little proud of the wall on both sides
+    [-1, 1].forEach(function (side) {
+      var a = DOOR.z + side * (DOOR.half + 0.03), b = DOOR.z + side * (DOOR.half - 0.3);
+      walls.right.slab(HALL.x1 - 0.06, x1 + 0.06, -0.04, DOOR.top + 0.28, Math.min(a, b), Math.max(a, b), STEEL_C, M_STEEL);
+    });
+    walls.right.slab(HALL.x1 - 0.06, x1 + 0.06, DOOR.top, DOOR.top + 0.28, DOOR.z - DOOR.half + 0.3, DOOR.z + DOOR.half - 0.3, STEEL_C, M_STEEL);
+  }
+
+  function buildRoof(batch) {
+    var y0 = WALL_H, y1 = WALL_H + 0.6, x0 = HALL.x0 - WALL_T, x1 = HALL.x1 + WALL_T, z0 = HALL.z0 - WALL_T, z1 = HALL.z1 + WALL_T;
+    batch.slab(x0, x1, y0, y1, z0, HALL.z0, CONCRETE_C, M_CONCRETE);
+    batch.slab(x0, x1, y0, y1, HALL.z1, z1, CONCRETE_C, M_CONCRETE);
+    batch.slab(x0, HALL.x0, y0, y1, HALL.z0, HALL.z1, CONCRETE_C, M_CONCRETE);
+    batch.slab(HALL.x1, x1, y0, y1, HALL.z0, HALL.z1, CONCRETE_C, M_CONCRETE);
+    var count = Math.max(2, Math.round((HALL.x1 - HALL.x0) / 6)), step = (HALL.x1 - HALL.x0) / count;
+    var edges = [HALL.x0];
+    for (var i = 1; i < count; i++) {
+      var x = HALL.x0 + i * step;
+      batch.slab(x - 0.35, x + 0.35, y0 + 0.02, y1 - 0.04, HALL.z0 - 0.1, HALL.z1 + 0.1, STEEL_C, M_FRAME);
+      edges.push(x);
+    }
+    edges.push(HALL.x1);
+    for (i = 0; i + 1 < edges.length; i++) {       // the skylights between the beams
+      pane("roof", edges[i], edges[i + 1], y1 - 0.16, y1 - 0.08, HALL.z0, HALL.z1);
+    }
+  }
+
+  // A handrail along a straight run: posts every couple of units and a rail on top of them.
+  function rail(batch, x0, x1, z0, z1, y) {
+    var alongX = (x1 - x0) > (z1 - z0), len = alongX ? x1 - x0 : z1 - z0;
+    var count = Math.max(1, Math.round(len / 2));
+    for (var i = 0; i <= count; i++) {
+      var k = i / count;
+      var px = alongX ? x0 + k * len : (x0 + x1) / 2, pz = alongX ? (z0 + z1) / 2 : z0 + k * len;
+      batch.slab(px - 0.04, px + 0.04, y - 0.04, y + 0.95, pz - 0.04, pz + 0.04, STEEL_C, M_STEEL);
+    }
+    batch.slab(x0 - 0.07, x1 + 0.07, y + 0.91, y + 0.99, z0 - 0.07, z1 + 0.07, STEEL_C, M_STEEL);
+  }
+
+  function buildTowers(batch) {
+    batch.slab(DECK.x0, DECK.x1, DECK.y0, DECK.y1, DECK.z0, DECK.z1, CONCRETE_C, M_CONCRETE);
+    TOWERS.forEach(function (tower) {
+      var x = tower[0], z = tower[1], base = DECK.y1;
+      [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]].forEach(function (leg) {
+        batch.slab(x + leg[0] - 0.08, x + leg[0] + 0.08, base - 0.04, base + 1.2, z + leg[1] - 0.08, z + leg[1] + 0.08, STEEL_C, M_STEEL);
+      });
+      [-1, 1].forEach(function (side) {     // the braces between the legs
+        batch.slab(x - 0.8, x + 0.8, base + 0.5, base + 0.6, z + side * 0.8 - 0.05, z + side * 0.8 + 0.05, STEEL_C, M_STEEL);
+        batch.slab(x + side * 0.8 - 0.05, x + side * 0.8 + 0.05, base + 0.5, base + 0.6, z - 0.8, z + 0.8, STEEL_C, M_STEEL);
+      });
+      batch.slab(x - 1.0, x + 1.0, base + 1.16, base + 1.26, z - 1.0, z + 1.0, STEEL_C, M_STEEL);
+      batch.prism(trans(x, base + 1.26 + 1.8, z), 1.05, 3.6, 14, STEEL_C, M_STEEL);
+      batch.prism(trans(x, base + 1.26 + 3.6 + 0.16, z), 0.55, 0.32, 10, STEEL_C, M_STEEL);
+    });
+  }
+
+  // The pipes: from the towers along the roof, down into the hall, along each line and down to every station.
+  // Each run touches the next without overlapping it, so no two faces of two pipes lie in one plane.
+  function buildPipes(roof, hall) {
+    var t = PIPE_T, y = PIPE_Y, z = ROOF_PIPE_Z, high = DECK.y1 + 2.0, low = DECK.y1 + 0.24;
+    TOWERS.forEach(function (tower) {
+      var x = tower[0];
+      roof.slab(x - t, x + t, high - t, high + t, z + t, tower[1] - 0.9, STEEL_C, M_STEEL);      // out of the tank
+      roof.slab(x - t, x + t, low + t, high + t, z - t, z + t, STEEL_C, M_STEEL);                 // down to the manifold
+    });
+    roof.slab(HEADER_X - t, TOWERS[2][0] + t, low - t, low + t, z - t, z + t, STEEL_C, M_STEEL);   // the manifold on the roof
+    roof.slab(HEADER_X - t, HEADER_X + t, y + t, low - t, z - t, z + t, STEEL_C, M_STEEL);        // through the roof
+    var first = lineZ(0) + GANTRY_Z - t, last = Math.max(z + t, lineZ(LINES.length - 1) + GANTRY_Z + t);
+    hall.slab(HEADER_X - t, HEADER_X + t, y - t, y + t, first, last, STEEL_C, M_STEEL);            // across the lines
+    LINES.forEach(function (line, index) {
+      var z0 = lineZ(index) + GANTRY_Z, k;
+      hall.slab(HEADER_X + t, stationX(STATIONS.length - 1) + 0.5, y - t, y + t, z0 - t, z0 + t, STEEL_C, M_STEEL);
+      for (k = 0; k < STATIONS.length; k++) {
+        hall.slab(stationX(k) - t, stationX(k) + t, GANTRY_TOP - 0.05, y - t, z0 - t, z0 + t, STEEL_C, M_STEEL);
+      }
+    });
+  }
+
+  function buildStairs(batch) {
+    var steps = 32, rise = STAIR.top / steps, run = (STAIR.x1 - STAIR.x0) / steps, k;
+    for (k = 0; k < steps; k++) {
+      batch.slab(STAIR.x0 + k * run, STAIR.x0 + (k + 1) * run + 0.02, (k + 1) * rise - 0.06, (k + 1) * rise, STAIR.z0, STAIR.z1, STEEL_C, M_STEEL);
+    }
+    var length = Math.sqrt(Math.pow(STAIR.x1 - STAIR.x0, 2) + Math.pow(STAIR.top, 2));
+    var slope = Math.atan2(STAIR.top, STAIR.x1 - STAIR.x0);
+    [STAIR.z0 - 0.07, STAIR.z1 + 0.07].forEach(function (z) {
+      batch.box(mul(trans((STAIR.x0 + STAIR.x1) / 2, STAIR.top / 2, z), rotZ(slope)), length, 0.26, 0.12, STEEL_C, 0, M_STEEL);
+    });
+    for (k = 0; k < steps; k += 4) {
+      var px = STAIR.x0 + (k + 0.5) * run, py = (k + 1) * rise;
+      batch.slab(px - 0.04, px + 0.04, py - 0.05, py + 0.95, STAIR.z1 + 0.02, STAIR.z1 + 0.1, STEEL_C, M_STEEL);
+    }
+    batch.box(mul(trans((STAIR.x0 + STAIR.x1) / 2, STAIR.top / 2 + 0.95, STAIR.z1 + 0.06), rotZ(slope)), length, 0.08, 0.08, STEEL_C, 0, M_STEEL);
+    // the landing at the top, and the deck on the roof it leads to
+    batch.slab(STAIR.x1, HALL.x1 - 0.3, STAIR.top - 0.1, STAIR.top, HALL.z1 - 0.5, STAIR.z1 + 0.14, STEEL_C, M_STEEL);
+    var deckZ0 = HALL.z1 - 2.0, deckZ1 = HALL.z1 - 0.4, deckX0 = HALL.x1 - 13.2, deckX1 = HALL.x1 - 0.3;
+    batch.slab(deckX0, deckX1, STAIR.top - 0.08, STAIR.top, deckZ0, deckZ1, STEEL_C, M_STEEL);
+    rail(batch, deckX0, STAIR.x1 - 0.2, deckZ1 - 0.08, deckZ1, STAIR.top);
+    rail(batch, deckX0, deckX0 + 0.08, deckZ0, deckZ1, STAIR.top);
+    rail(batch, deckX1 - 0.08, deckX1, deckZ0, deckZ1, STAIR.top);
+  }
+
+  // The guide rails and the machine of each lift; the car itself moves, so it is built every frame.
+  function buildLifts(batch) {
+    LINES.forEach(function (line, index) {
+      var z0 = lineZ(index) + SHELF_Z;
+      [-0.5, 0.5].forEach(function (dx) {
+        batch.slab(ELEV_X + dx - 0.06, ELEV_X + dx + 0.06, -0.04, ELEV_TOP - 0.08, z0 - 0.62, z0 - 0.5, STEEL_C, M_STEEL);
+      });
+      batch.slab(ELEV_X - 0.62, ELEV_X + 0.62, ELEV_TOP - 0.16, ELEV_TOP, z0 - 0.66, z0 - 0.46, STEEL_C, M_STEEL);
+      batch.slab(ELEV_X - 0.42, ELEV_X + 0.42, ELEV_TOP, ELEV_TOP + 0.5, z0 - 0.86, z0 - 0.26, DARK, M_PAINT);
+    });
+  }
+  function buildCars(batch, time) {
+    LINES.forEach(function (line, index) {
+      var z0 = lineZ(index) + SHELF_Z;
+      var y = 0.15 + (SHELF_TOP - 0.08 - 0.15) * (0.5 - 0.5 * Math.cos(time * 0.9 + index * 1.3));
+      batch.slab(ELEV_X - 0.52, ELEV_X + 0.52, y, y + 0.08, z0 - 0.5, z0 + 0.5, STEEL_C, M_STEEL);
+      batch.slab(ELEV_X - 0.52, ELEV_X + 0.52, y + 0.08, y + 0.95, z0 - 0.5, z0 - 0.44, STEEL_C, M_STEEL);
+      batch.slab(ELEV_X - 0.4, ELEV_X + 0.4, y + 0.08, y + 0.18, z0 - 0.3, z0 + 0.4, PALLET_C, M_PAINT);
+    });
+  }
+
+  // Everything that stays where it is on a line: belts, stations, boards, the return chute, shelves and bins.
+  function buildLines(boxes, shadows) {
+    var beltLen = BELT_X1 - BELT_X0, beltX = (BELT_X0 + BELT_X1) / 2;
+    LINES.forEach(function (line, index) {
+      var z0 = lineZ(index), k;
+      boxes.slab(BELT_X0, BELT_X1, BELT_TOP - 0.18, BELT_TOP, z0 + BELT_Z - BELT_W / 2, z0 + BELT_Z + BELT_W / 2, RUBBER, M_RUBBER);
+      shadows.quad(beltX, 0.004, z0 + BELT_Z, beltLen / 2 + 0.45, BELT_W / 2 + 0.45, 0.26);
+      [-1, 1].forEach(function (side) {     // the guard rails along both edges of the belt
+        var z = z0 + BELT_Z + side * (BELT_W / 2 + 0.04);
+        boxes.slab(BELT_X0, BELT_X1, BELT_TOP - 0.02, BELT_TOP + 0.12, z - 0.035, z + 0.035, STEEL_C, M_FRAME);
+      });
+      for (var x = BELT_X0 + 0.7; x < BELT_X1; x += STATION_DX) {     // the legs under the belt
+        [-1, 1].forEach(function (side) {
+          var z = z0 + BELT_Z + side * (BELT_W / 2 - 0.12);
+          boxes.slab(x - 0.045, x + 0.045, -0.04, BELT_TOP - 0.18, z - 0.045, z + 0.045, DARK, M_PAINT);
+        });
+      }
+      for (k = 0; k < STATIONS.length; k++) {
+        var x0 = stationX(k);
+        boxes.slab(x0 - PAD_W / 2, x0 + PAD_W / 2, -0.04, PAD_TOP, z0 + PAD_Z - PAD_D / 2, z0 + PAD_Z + PAD_D / 2, STEEL_C, M_FRAME);
+        shadows.quad(x0, 0.004, z0 + PAD_Z, PAD_W / 2 + 0.4, PAD_D / 2 + 0.4, 0.2);
+        boxes.slab(x0 - 0.045, x0 + 0.045, -0.04, SIGN_Y, z0 + SIGN_Z - 0.045, z0 + SIGN_Z + 0.045, DARK, M_PAINT);
+        boxes.slab(x0 - 0.85, x0 + 0.85, SIGN_Y, SIGN_Y + 0.6, z0 + SIGN_Z - 0.045, z0 + SIGN_Z + 0.045, BOARD, M_PAINT);
+        // the gantry over the station, and the window a person looks through
+        [-1, 1].forEach(function (side) {
+          var gx = x0 + side * GANTRY_HALF;
+          boxes.slab(gx - 0.07, gx + 0.07, -0.04, GANTRY_TOP - 0.07, z0 + GANTRY_Z - 0.07, z0 + GANTRY_Z + 0.07, STEEL_C, M_STEEL);
+        });
+        boxes.slab(x0 - GANTRY_HALF - 0.1, x0 + GANTRY_HALF + 0.1, GANTRY_TOP - 0.14, GANTRY_TOP, z0 + GANTRY_Z - 0.09, z0 + GANTRY_Z + 0.09, STEEL_C, M_STEEL);
+        pane("line", x0 - GANTRY_HALF + 0.05, x0 + GANTRY_HALF - 0.05, 1.5, GANTRY_TOP - 0.1, z0 + GANTRY_Z - 0.03, z0 + GANTRY_Z + 0.03);
+      }
+      // The way back from the review station to the work station: a narrow chute between the two platforms.
+      // It carries nothing.
+      var from = stationX(2) - PAD_W / 2, to = stationX(1) + PAD_W / 2;
+      var chuteLen = Math.sqrt(Math.pow(from - to, 2) + Math.pow(PAD_TOP - 0.22, 2));
+      boxes.box(mul(trans((from + to) / 2, (PAD_TOP + 0.22) / 2, z0 + PAD_Z),
+                     rotZ(Math.atan2(PAD_TOP - 0.22, from - to))), chuteLen, 0.07, 0.62, CHUTE, 0, M_PAINT);
+      // The rack of finished work: a cabinet, and on posts above it the deck the work sits on.
+      var len = shelfLen(index), sx = SHELF_X0, sz = z0 + SHELF_Z;
+      boxes.slab(sx, sx + len, -0.04, SHELF_BASE, sz - 0.75, sz + 0.75, METAL, M_PAINT);
+      [sx + 0.06, sx + len - 0.06].forEach(function (px) {
+        [-0.68, 0.68].forEach(function (dz) {
+          boxes.slab(px - 0.05, px + 0.05, SHELF_BASE - 0.02, SHELF_TOP - 0.05, sz + dz - 0.05, sz + dz + 0.05, STEEL_C, M_STEEL);
+        });
+      });
+      boxes.slab(sx, sx + len, SHELF_TOP - 0.1, SHELF_TOP, sz - 0.75, sz + 0.75, STEEL_C, M_STEEL);
+      boxes.slab(sx + 0.02, sx + len - 0.02, SHELF_BASE, SHELF_TOP + 0.9, sz - 0.755, sz - 0.685, STEEL_C, M_STEEL);
+      boxes.slab(sx + 0.03, sx + len - 0.03, SHELF_TOP - 0.003, SHELF_TOP + 0.027, sz + 0.73, sz + 0.83, RULER, M_PAINT);
+      shadows.quad(sx + len / 2, 0.004, sz, len / 2 + 0.4, 0.75 + 0.4, 0.2);
+      for (var slot = 0; slot < shelfCount(index); slot++) {
+        boxes.slab(sx + 0.5 + slot * SHELF_SLOT - 0.025, sx + 0.5 + slot * SHELF_SLOT + 0.025, SHELF_TOP - 0.005, SHELF_TOP + 0.045, sz + 0.68, sz + 0.88, RULER, M_PAINT);
+      }
+      // The bin of failed work: an open box.
+      var bx = binX(index);
+      boxes.slab(bx - BIN_W / 2, bx + BIN_W / 2, -0.04, 0.1, z0 + BIN_Z - BIN_W / 2, z0 + BIN_Z + BIN_W / 2, DARK, M_PAINT);
+      [-1, 1].forEach(function (side) {
+        boxes.slab(bx + side * (BIN_W / 2 - 0.04) - 0.04, bx + side * (BIN_W / 2 - 0.04) + 0.04, 0.1, BIN_H, z0 + BIN_Z - BIN_W / 2, z0 + BIN_Z + BIN_W / 2, DARK, M_PAINT);
+        boxes.slab(bx - BIN_W / 2, bx + BIN_W / 2, 0.1, BIN_H, z0 + BIN_Z + side * (BIN_W / 2 - 0.04) - 0.04, z0 + BIN_Z + side * (BIN_W / 2 - 0.04) + 0.04, DARK, M_PAINT);
+      });
+      shadows.quad(bx, 0.004, z0 + BIN_Z, BIN_W / 2 + 0.4, BIN_W / 2 + 0.4, 0.22);
+    });
+  }
+
+  // The chevrons on the belts: they flow along the direction of travel while a Run is at work on that line.
+  function buildChevrons(time) {
+    var boxes = new BoxBatch();
+    LINES.forEach(function (line, index) {
+      var z = lineZ(index) + BELT_Z, y = BELT_TOP + 0.012;
+      var flow = line.worker && line.worker.state !== "idle" ? (time * 0.55) % CHEVRON_GAP : 0;
+      for (var x = BELT_X0 + 0.5 + flow; x < BELT_X1 - 0.3; x += CHEVRON_GAP) {
+        [1, -1].forEach(function (side) {
+          var dx = -0.3, dz = side * 0.28, arm = Math.sqrt(dx * dx + dz * dz);
+          boxes.box(mul(trans(x + dx / 2, y, z + dz / 2), rotY(Math.atan2(dx, dz))), 0.085, 0.02, arm, CHEVRON, 0, M_PAINT);
+        });
+      }
+    });
+    return boxes;
+  }
+
+  function buildWorkpieces() {
+    var boxes = new BoxBatch(), shadows = new ShadowBatch();
+    runs.forEach(function (run) {
+      if (!run.shown) { return; }
+      var p = boxPos(run);
+      var color = rgb(KINDS[wordIn(KINDS, run.tone)].color);
+      if (run === runs[focus]) { color = mixWhite(color, 0.12); }
+      boxes.box(trans(p[0], p[1], p[2]), BOX, BOX * 0.86, BOX, color, 0, M_PAINT);
+      shadows.quad(p[0], p[1] - BOX * 0.43 + 0.005, p[2], BOX / 2 + 0.22, BOX / 2 + 0.22, 0.2);
+    });
+    return { boxes: boxes, shadows: shadows };
+  }
+
+  function buildFrame() {
+    var lines = new LineBatch(), run = runs[focus];
+    if (!run || !run.shown) { return lines; }
+    var p = boxPos(run);
+    lines.frame([p[0] - BOX / 2 - 0.06, p[1] - BOX * 0.43 - 0.03, p[2] - BOX / 2 - 0.06],
+                [p[0] + BOX / 2 + 0.06, p[1] + BOX * 0.43 + 0.03, p[2] + BOX / 2 + 0.06], rgb("#3b3731"));
+    return lines;
+  }
+
+  function buildFootprints() {
+    var boxes = new BoxBatch();
+    WORKERS.forEach(function (worker) {
+      var z = runZ(worker.line);
+      for (var x = worker.startX + 0.1, step = 0; x < worker.x - 0.1; x += 0.46, step++) {
+        boxes.box(trans(x, 0.008, z + (step % 2 ? 0.14 : -0.14)), 0.26, 0.014, 0.1, FOOT, 0, M_PAINT);
+      }
+    });
+    return boxes;
+  }
+
+  function buildWorkers(boxes, shadows, time) {
+    WORKERS.forEach(function (worker) {
+      var p = worker.cur;
+      var bob = worker.walking ? Math.abs(Math.sin(time * 9)) * 0.07 : 0;
+      var base = mul(trans(worker.x, worker.y + bob, worker.z), mul(rotY(worker.facing), scale(ROBOT, ROBOT, ROBOT)));
+      var hip = mul(base, mul(trans(0, 0.46, 0), mul(rotX(p.lean), trans(0, -0.46, 0))));
+      [1, -1].forEach(function (side) {
+        boxes.box(mul(base, trans(side * 0.2, 0.05, 0.05)), 0.26, 0.1, 0.36, DARK, 0, M_PAINT);
+        boxes.box(mul(base, trans(side * 0.2, 0.28, 0)), 0.22, 0.36, 0.22, DARK, 0, M_PAINT);
+      });
+      boxes.box(mul(hip, trans(0, 0.89, 0)), 0.92, 0.86, 0.56, worker.color, 0, M_PAINT);
+      var swing = p.swing * 0.42 * Math.sin(time * 6.2);
+      var wave = p.wave * 0.2 * Math.sin(time * 5.5);
+      [[1, p.armL + swing, p.raiseL + wave], [-1, p.armR - swing, p.raiseR]].forEach(function (arm) {
+        var shoulder = mul(hip, mul(trans(arm[0] * 0.56, 1.2, 0), mul(rotZ(arm[0] * arm[2]), rotX(-arm[1]))));
+        boxes.box(mul(shoulder, trans(0, -0.36, 0)), 0.2, 0.72, 0.2, WHITE, 0, M_PAINT);
+        boxes.box(mul(shoulder, trans(0, -0.82, 0)), 0.26, 0.22, 0.26, worker.color, 0, M_PAINT);
+      });
+      var neck = mul(hip, mul(trans(0, 1.35, 0), mul(rotY(p.yaw), rotX(p.pitch))));
+      boxes.box(mul(neck, trans(0, 0.37, 0)), 1.0, 0.74, 0.72, WHITE, 0, M_PAINT);
+      boxes.box(mul(neck, trans(0, 0.42, 0.37)), 0.86, 0.3, 0.08, VISOR, 0, M_PAINT);
+      boxes.box(mul(neck, trans(0.2, 0.42, 0.42)), 0.16, 0.16, 0.06, p.eye, 1, M_PAINT);
+      boxes.box(mul(neck, trans(-0.2, 0.42, 0.42)), 0.16, 0.16, 0.06, p.eye, 1, M_PAINT);
+      boxes.box(mul(neck, trans(0, 0.9, 0)), 0.06, 0.3, 0.06, DARKER, 0, M_PAINT);
+      boxes.box(mul(neck, trans(0, 1.1, 0)), 0.14, 0.14, 0.14, worker.color, 1, M_PAINT);
+      shadows.quad(worker.x, worker.y + 0.006, worker.z, 0.5, 0.5, 0.3);
+    });
+  }
+  // ---------- WebGL ----------
+
+  var gl = null;
+  try {
+    gl = canvas.getContext("webgl", { antialias: true, alpha: false }) || canvas.getContext("experimental-webgl");
+  } catch (error) {
+    gl = null;
+  }
+
+  var BOX_VS = [
+    "attribute vec3 aPos; attribute vec3 aNormal; attribute vec3 aColor; attribute vec3 aLocal; attribute vec3 aHalf;",
+    "attribute float aGlow; attribute float aMat; uniform mat4 uMVP;",
+    "varying vec3 vNormal; varying vec3 vColor; varying vec3 vLocal; varying vec3 vHalf; varying vec3 vWorld; varying vec4 vMisc;",
+    "void main() {",
+    "  vNormal = aNormal; vColor = aColor; vLocal = aLocal; vHalf = aHalf; vWorld = aPos;",
+    "  gl_Position = uMVP * vec4(aPos, 1.0);",
+    "  vMisc = vec4(aGlow, aMat, 0.010 + 0.0011 * gl_Position.w, gl_Position.w);",
+    "}"
+  ].join("\n");
+  // One shader draws every material: the number in vMisc.y says which. Glass is the only one that is not opaque.
+  var BOX_FS = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "uniform vec3 uLight;",
+    "varying vec3 vNormal; varying vec3 vColor; varying vec3 vLocal; varying vec3 vHalf; varying vec3 vWorld; varying vec4 vMisc;",
+    "void main() {",
+    "  vec3 n = normalize(vNormal);",
+    "  float sun = max(dot(n, uLight), 0.0);",
+    "  float lit = 0.58 + 0.34 * sun + 0.10 * (0.5 + 0.5 * n.y);",
+    "  vec3 d = vHalf - abs(vLocal);",
+    "  float lo = min(d.x, min(d.y, d.z));",
+    "  float hi = max(d.x, max(d.y, d.z));",
+    "  float edge = 1.0 - smoothstep(0.0, vMisc.z, d.x + d.y + d.z - lo - hi);",
+    "  vec3 c = vColor * lit + edge * 0.16 * (1.0 - vMisc.x);",
+    "  float alpha = 1.0;",
+    "  if (vMisc.y > 3.5) {",                     // glass: cool, thin, and you see through it
+    "    c = vColor * (0.78 + 0.34 * sun) + edge * 0.12;",
+    "    alpha = 0.26 + edge * 0.24;",
+    "  } else if (vMisc.y > 2.5) {",              // rubber: dark and matt
+    "    c = vColor * (0.50 + 0.22 * sun) + edge * 0.05;",
+    "  } else if (vMisc.y > 1.5) {",              // concrete: blocks, a dark joint, a ring of dirt, dirt at the foot
+    "    float up = step(0.5, abs(n.y));",
+    "    float sx = step(0.5, abs(n.x));",
+    "    vec2 uv = mix(mix(vWorld.xy, vWorld.zy, sx), vWorld.xz, up);",
+    "    vec2 g = abs(fract(uv / 4.0 + 0.5) - 0.5) * 4.0;",
+    "    float jd = min(g.x, g.y);",
+    "    float joint = 1.0 - smoothstep(0.0, 0.045, jd);",
+    "    float grime = 1.0 - smoothstep(0.0, 0.36, jd);",
+    "    float foot = (1.0 - smoothstep(0.0, 0.6, vWorld.y)) * (1.0 - up);",
+    "    c = vColor * lit * (1.0 - 0.38 * joint - 0.20 * grime - 0.24 * foot) + edge * 0.05;",
+    "  } else if (vMisc.y > 0.5) {",              // stainless: a bright band along its length, and brushed lines
+    "    float len = max(vHalf.x, max(vHalf.y, vHalf.z));",
+    "    vec3 q = abs(vLocal) / max(vHalf, vec3(0.0001));",
+    "    vec3 along = step(vec3(len * 0.999), vHalf);",
+    "    vec3 face = step(vec3(0.999), q);",
+    "    vec3 w = (1.0 - along) * (1.0 - face);",
+    "    float s = dot(vLocal, w);",
+    "    float across = max(dot(vHalf, w), 0.0001);",
+    "    float band = 1.0 - smoothstep(0.0, 0.36 * across, abs(s - 0.28 * across));",
+    "    float brush = 0.5 + 0.5 * sin(s * 52.0);",
+    "    float close = clamp(1.0 - vMisc.w * 0.014, 0.0, 1.0);",
+    "    c = vColor * (0.56 + 0.26 * sun) + vec3(0.86, 0.91, 0.95) * (0.10 + 0.52 * band)",
+    "        + (brush - 0.5) * 0.14 * close + edge * 0.10;",
+    "  }",
+    "  c = mix(c, vColor * 1.12 + 0.06, vMisc.x);",
+    "  gl_FragColor = vec4(clamp(c, 0.0, 1.0), alpha);",
+    "}"
+  ].join("\n");
+  var LINE_VS = "attribute vec3 aPos; attribute vec3 aColor; uniform mat4 uMVP; varying vec3 vColor; void main() { vColor = aColor; gl_Position = uMVP * vec4(aPos, 1.0); }";
+  var LINE_FS = "precision mediump float; varying vec3 vColor; void main() { gl_FragColor = vec4(vColor, 1.0); }";
+  var SHADOW_VS = "attribute vec3 aPos; attribute vec2 aUV; attribute float aStrength; uniform mat4 uMVP; varying vec2 vUV; varying float vStrength; void main() { vUV = aUV; vStrength = aStrength; gl_Position = uMVP * vec4(aPos, 1.0); }";
+  var SHADOW_FS = "precision mediump float; varying vec2 vUV; varying float vStrength; void main() { float r = max(abs(vUV.x), abs(vUV.y)); float a = (1.0 - smoothstep(0.45, 1.0, r)) * vStrength; gl_FragColor = vec4(0.32, 0.25, 0.18, a); }";
+
+  function program(vs, fs, names) {
+    function shader(type, text) {
+      var s = gl.createShader(type);
+      gl.shaderSource(s, text);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { throw new Error(gl.getShaderInfoLog(s)); }
+      return s;
+    }
+    var p = gl.createProgram();
+    gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs));
+    for (var i = 0; i < names.length; i++) { gl.bindAttribLocation(p, i, names[i]); }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { throw new Error(gl.getProgramInfoLog(p)); }
+    return { p: p, uMVP: gl.getUniformLocation(p, "uMVP"), uLight: gl.getUniformLocation(p, "uLight") };
+  }
+
+  var scene = null;
+
+  function start() {
+    var boxProg = program(BOX_VS, BOX_FS, ["aPos", "aNormal", "aColor", "aLocal", "aHalf", "aGlow", "aMat"]);
+    var lineProg = program(LINE_VS, LINE_FS, ["aPos", "aColor"]);
+    var shadowProg = program(SHADOW_VS, SHADOW_FS, ["aPos", "aUV", "aStrength"]);
+    var walls = { back: new BoxBatch(), front: new BoxBatch(), left: new BoxBatch(), right: new BoxBatch() };
+    var ground = new BoxBatch(), roof = new BoxBatch(), tower = new BoxBatch(), stair = new BoxBatch();
+    var roofPipe = new BoxBatch(), pipe = new BoxBatch(), lift = new BoxBatch();
+    var lineBoxes = new BoxBatch(), lineShadows = new ShadowBatch();
+    buildGround(ground);
+    buildWalls(walls);
+    buildRoof(roof);
+    buildTowers(tower);
+    buildStairs(stair);
+    buildPipes(roofPipe, pipe);
+    buildLifts(lift);
+    buildLines(lineBoxes, lineShadows);
+    scene = {
+      boxProg: boxProg, lineProg: lineProg, shadowProg: shadowProg,
+      light: norm([0.42, 0.86, 0.36]),
+      fixed: [
+        { name: "ground", group: "floor", batch: ground },
+        { name: "wallBack", group: "wallBack", batch: walls.back },
+        { name: "wallFront", group: "wallFront", batch: walls.front },
+        { name: "wallLeft", group: "wallLeft", batch: walls.left },
+        { name: "wallRight", group: "wallRight", batch: walls.right },
+        { name: "roof", group: "roof", batch: roof },
+        { name: "tower", group: "tower", batch: tower },
+        { name: "stair", group: "stair", batch: stair },
+        { name: "roofPipe", group: "roofPipe", batch: roofPipe },
+        { name: "pipe", group: "pipe", batch: pipe },
+        { name: "lift", group: "lift", batch: lift },
+        { name: "line", group: "line", batch: lineBoxes }
+      ],
+      lineShadows: lineShadows,
+      chevrons: new BoxBatch(), pieces: buildWorkpieces(), frame: buildFrame(),
+      footprints: new BoxBatch(), workers: new BoxBatch(), workerShadows: new ShadowBatch(),
+      cars: new BoxBatch(), glass: new BoxBatch(), glassKey: "",
+      buffers: {}, counts: {}
+    };
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+  }
+
+  // A batch that never changes is uploaded once; one that moves is uploaded every time it is drawn.
+  function upload(name, floats, once) {
+    var buffer = scene.buffers[name];
+    if (buffer && once && scene.counts[name] === floats.length) { return buffer; }
+    if (!buffer) { buffer = scene.buffers[name] = gl.createBuffer(); }
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(floats), once ? gl.STATIC_DRAW : gl.DYNAMIC_DRAW);
+    scene.counts[name] = floats.length;
+    return buffer;
+  }
+  function attributes(sizes) {
+    var stride = 0, i;
+    for (i = 0; i < sizes.length; i++) { stride += sizes[i]; }
+    var offset = 0;
+    for (i = 0; i < sizes.length; i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, sizes[i], gl.FLOAT, false, stride * 4, offset * 4);
+      offset += sizes[i];
+    }
+    for (i = sizes.length; i < 7; i++) { gl.disableVertexAttribArray(i); }
+  }
+  function drawBoxes(name, floats, matrix, once) {
+    if (!floats.length) { return; }
+    gl.useProgram(scene.boxProg.p);
+    gl.uniformMatrix4fv(scene.boxProg.uMVP, false, new Float32Array(matrix));
+    gl.uniform3fv(scene.boxProg.uLight, scene.light);
+    gl.bindBuffer(gl.ARRAY_BUFFER, upload(name, floats, once));
+    attributes([3, 3, 3, 3, 3, 1, 1]);
+    gl.drawArrays(gl.TRIANGLES, 0, floats.length / STRIDE);
+  }
+  function drawLines(name, floats, matrix) {
+    if (!floats.length) { return; }
+    gl.useProgram(scene.lineProg.p);
+    gl.uniformMatrix4fv(scene.lineProg.uMVP, false, new Float32Array(matrix));
+    gl.bindBuffer(gl.ARRAY_BUFFER, upload(name, floats, false));
+    attributes([3, 3]);
+    gl.drawArrays(gl.LINES, 0, floats.length / 6);
+  }
+  function drawShadows(name, floats, matrix, once) {
+    if (!floats.length) { return; }
+    gl.useProgram(scene.shadowProg.p);
+    gl.uniformMatrix4fv(scene.shadowProg.uMVP, false, new Float32Array(matrix));
+    gl.bindBuffer(gl.ARRAY_BUFFER, upload(name, floats, once));
+    attributes([3, 2, 1]);
+    gl.drawArrays(gl.TRIANGLES, 0, floats.length / 6);
+  }
+
+  // ---------- what is shown: the whole factory, or one kind of part alone ----------
+
+  var GROUP_PART = {
+    floor: "shell", wallBack: "shell", wallFront: "shell", wallLeft: "shell", wallRight: "shell", roof: "shell",
+    tower: "tower", stair: "stair", roofPipe: "pipe", pipe: "pipe", lift: "elevator",
+    line: "line", worker: "worker", piece: "piece"
+  };
+  var ONLY = null;       // the kind of part shown alone, or null for the whole factory
+  var cutaway = false;   // true while the eye stands outside and looks into the hall: what is in the way is hidden
+  var cutEye = [0, 0, 0];  // the eye that decides what is in the way: where the camera is, or where it lands
+  var CUT = {
+    wallBack: function (e) { return e[2] < HALL.z0; },
+    wallFront: function (e) { return e[2] > HALL.z1; },
+    wallLeft: function (e) { return e[0] < HALL.x0; },
+    wallRight: function (e) { return e[0] > HALL.x1; },
+    roof: function (e) { return e[1] > WALL_H; },
+    tower: function (e) { return e[1] > WALL_H; },
+    roofPipe: function (e) { return e[1] > WALL_H; },
+    stair: function (e) { return e[2] > HALL.z1; }
+  };
+  function hidden(group) {
+    if (ONLY && GROUP_PART[group] !== ONLY) { return true; }
+    return !!(cutaway && CUT[group] && CUT[group](cutEye));
+  }
+  function insideHall(p) {
+    return p[0] > HALL.x0 && p[0] < HALL.x1 && p[2] > HALL.z0 && p[2] < HALL.z1 && p[1] < WALL_H;
+  }
+  function boxInsideHall(b) {
+    return b.x0 >= HALL.x0 - 0.5 && b.x1 <= HALL.x1 + 0.5 && b.z0 >= HALL.z0 - 0.5 && b.z1 <= HALL.z1 + 0.5 &&
+           b.y1 <= WALL_H + 0.5;
+  }
+
+  // ---------- the camera ----------
+
+  var ZOOM_MIN = 0.35, ZOOM_MAX = 8;
+  var cam = { eye: [0, 40, 40], target: [0, 0, 0], zoom: 1, panX: 0, panY: 0 };
+  var frame = { x0: -1, x1: 1, y0: 0, y1: 1, z0: -1, z1: 1 };    // the box the picture keeps inside the free area
+  var flight = null;
+  var viewMatrix = null, mvp = null, fitInfo = { s: 1, tx: 0, ty: 0, c: [0, 0] };
+  var lastFit = null;    // what the last frame fitted, so a zoom can be tried before it is drawn
+
+  function freeRect() {
+    var width = canvas.clientWidth, height = canvas.clientHeight;
+    var a = runsEl.getBoundingClientRect(), b = sideEl.getBoundingClientRect(), c = dockEl.getBoundingClientRect();
+    if (a.right <= b.left + 1) { return { x0: a.right, x1: b.left, y0: 0, y1: c.top }; }
+    return { x0: 0, x1: width, y0: a.bottom, y1: Math.min(b.top, c.top) };
+  }
+
+  function frameCorners() {
+    var out = [];
+    [frame.x0, frame.x1].forEach(function (x) {
+      [frame.y0, frame.y1].forEach(function (y) {
+        [frame.z0, frame.z1].forEach(function (z) { out.push([x, y, z]); });
+      });
+    });
+    return out;
+  }
+  // Where the box the camera looks at falls in the picture, for a lens of scale s and shift t.
+  function pictureBox(plain, s, tx, ty) {
+    var box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+    frameCorners().forEach(function (corner) {
+      var p = apply(plain, corner);
+      if (p[3] <= 0) { return; }
+      var nx = s * (p[0] / p[3]) + tx, ny = s * (p[1] / p[3]) + ty;
+      box.minX = Math.min(box.minX, nx); box.maxX = Math.max(box.maxX, nx);
+      box.minY = Math.min(box.minY, ny); box.maxY = Math.max(box.maxY, ny);
+    });
+    return box;
+  }
+
+  function updateCamera() {
+    var width = canvas.clientWidth || 1, height = canvas.clientHeight || 1;
+    var dest = flight ? flight.keys[flight.keys.length - 1].frame : frame;
+    // While the camera flies, what is cut away is decided by where it lands, so nothing pops in or out on the way.
+    cutEye = flight ? flight.keys[flight.keys.length - 1].eye : cam.eye;
+    cutaway = !insideHall(cutEye) && boxInsideHall(dest);
+    viewMatrix = lookAt(cam.eye, cam.target, [0, 1, 0]);
+    var plain = mul(perspective(FOV, width / height, 0.5, 600), viewMatrix);
+    var box = pictureBox(plain, 1, 0, 0);
+    var free = freeRect();
+    var fx0 = free.x0 / width * 2 - 1, fx1 = free.x1 / width * 2 - 1;
+    var fy0 = 1 - free.y1 / height * 2, fy1 = 1 - free.y0 / height * 2;
+    var halfW = Math.max((fx1 - fx0) / 2, 0.05), halfH = Math.max((fy1 - fy0) / 2, 0.05);
+    var spanX = Math.max((box.maxX - box.minX) / 2, 0.001), spanY = Math.max((box.maxY - box.minY) / 2, 0.001);
+    if (!isFinite(spanX) || !isFinite(spanY)) { spanX = 1; spanY = 1; }
+    var base = Math.min(halfW / spanX, halfH / spanY) * 0.92;
+    var s = base * cam.zoom;
+    var cx = (box.minX + box.maxX) / 2, cy = (box.minY + box.maxY) / 2;
+    if (!isFinite(cx)) { cx = 0; cy = 0; }
+    var centre = [(fx0 + fx1) / 2, (fy0 + fy1) / 2];
+    var fit = { fx0: fx0, fx1: fx1, fy0: fy0, fy1: fy1, height: height };
+    var tx = centre[0] - s * cx + cam.panX, ty = centre[1] - s * cy + cam.panY;
+    var keep = moveFor(pictureBox(plain, s, tx, ty), fit);
+    cam.panX += keep[0]; cam.panY += keep[1];
+    tx += keep[0]; ty += keep[1];
+    fitInfo = { s: s, tx: tx, ty: ty, c: centre };
+    lastFit = { plain: plain, base: base, cx: cx, cy: cy, fit: fit };
+    mvp = mul([s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1], plain);
+  }
+
+  // The picture moves back by the least distance that brings the box inside the free area again.
+  function moveFor(box, fit) {
+    if (box.minX === Infinity) { return [0, 0]; }
+    var air = 0.03, dx = 0, dy = 0;
+    if (box.minX < fit.fx0 + air) { dx = fit.fx0 + air - box.minX; }
+    else if (box.maxX > fit.fx1 - air) { dx = fit.fx1 - air - box.maxX; }
+    if (box.minY < fit.fy0 + air) { dy = fit.fy0 + air - box.minY; }
+    else if (box.maxY > fit.fy1 - air) { dy = fit.fy1 - air - box.maxY; }
+    return [dx, dy];
+  }
+  // A zoom holds when the box stays in the picture with a move of no more than a quarter of the free area:
+  // the hand stays the centre of the zoom, and the picture is only nudged to keep the box in.
+  function zoomHolds(f, p, c) {
+    var s = lastFit.base * cam.zoom * f;
+    var tx = c[0] - s * lastFit.cx + f * cam.panX + (1 - f) * (p[0] - c[0]);
+    var ty = c[1] - s * lastFit.cy + f * cam.panY + (1 - f) * (p[1] - c[1]);
+    var box = pictureBox(lastFit.plain, s, tx, ty), fit = lastFit.fit;
+    if (!fitsInside(box, fit)) { return false; }
+    var move = moveFor(box, fit);
+    return Math.abs(move[0]) <= (fit.fx1 - fit.fx0) / 4 && Math.abs(move[1]) <= (fit.fy1 - fit.fy0) / 4;
+  }
+  function fitsInside(box, fit) {
+    if (box.minX === Infinity) { return true; }
+    var air = 0.03;
+    return box.maxX - box.minX <= fit.fx1 - fit.fx0 - 2 * air && box.maxY - box.minY <= fit.fy1 - fit.fy0 - 2 * air;
+  }
+
+  // Zoom about the point under the hand: that point of the scene stays where it is on the screen.
+  function zoomAt(factor, clientX, clientY) {
+    var box = canvas.getBoundingClientRect();
+    var width = box.width || 1, height = box.height || 1;
+    var p = [(clientX - box.left) / width * 2 - 1, 1 - (clientY - box.top) / height * 2];
+    var next = clamp(cam.zoom * factor, ZOOM_MIN, ZOOM_MAX);
+    var f = next / cam.zoom;
+    if (!isFinite(f) || f === 1) { return; }
+    var c = fitInfo.c || [0, 0];
+    if (f > 1 && lastFit) {
+      var lo = 1, hi = f;
+      for (var i = 0; i < 12; i++) {
+        var mid = (lo + hi) / 2;
+        if (zoomHolds(mid, p, c)) { lo = mid; } else { hi = mid; }
+      }
+      f = lo;
+      if (f <= 1.0001) { return; }
+    }
+    cam.panX = f * cam.panX + (1 - f) * (p[0] - c[0]);
+    cam.panY = f * cam.panY + (1 - f) * (p[1] - c[1]);
+    cam.zoom = cam.zoom * f;
+    flight = null;
+    requestFrame();
+  }
+
+  function project(p) {
+    var q = apply(mvp, p);
+    return [(q[0] / q[3] * 0.5 + 0.5) * canvas.clientWidth, (0.5 - q[1] / q[3] * 0.5) * canvas.clientHeight, q[3]];
+  }
+
+  // ---------- the views and the parts ----------
+
+  function centreOf(b) { return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2]; }
+  function sizeOf(b) { return Math.sqrt(Math.pow(b.x1 - b.x0, 2) + Math.pow(b.y1 - b.y0, 2) + Math.pow(b.z1 - b.z0, 2)); }
+  function orbitEye(b, yaw, pitch, times) {
+    var c = centreOf(b), d = times * sizeOf(b);
+    return [c[0] + d * Math.cos(pitch) * Math.cos(yaw), c[1] + d * Math.sin(pitch), c[2] + d * Math.cos(pitch) * Math.sin(yaw)];
+  }
+  function lerp(a, b, k) { return a + (b - a) * k; }
+  function lerp3(a, b, k) { return [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)]; }
+  function lerpBox(a, b, k) {
+    return { x0: lerp(a.x0, b.x0, k), x1: lerp(a.x1, b.x1, k), y0: lerp(a.y0, b.y0, k), y1: lerp(a.y1, b.y1, k),
+             z0: lerp(a.z0, b.z0, k), z1: lerp(a.z1, b.z1, k) };
+  }
+
+  // Which line the line and station views look at: the first with a Run on its belt, unless a hand picked another.
+  var pickedLine = -1;
+  function viewLine() {
+    if (pickedLine >= 0 && pickedLine < LINES.length) { return pickedLine; }
+    for (var i = 0; i < LINES.length; i++) {
+      var busy = runs.some(function (run) { return run.line === i && run.place === "station"; });
+      if (busy) { return i; }
+    }
+    return 0;
+  }
+  function viewStation(line) {
+    var worker = LINES[line] && LINES[line].worker;
+    return worker && typeof worker.station === "number" ? worker.station : 0;
+  }
+
+  var VIEWS = {
+    facade: function () {
+      return { frame: MODEL_BOX, target: centreOf(MODEL_BOX), eye: orbitEye(MODEL_BOX, 0.72, 0.40, 1.9) };
+    },
+    hall: function () {      // above one corner of the hall, 40 degrees down: the near line first, the far line last,
+      return { frame: LINES_BOX, target: centreOf(LINES_BOX), eye: orbitEye(LINES_BOX, Math.PI + 0.85, 0.70, 1.6) };
+    },
+    line: function () {
+      var b = lineBox(viewLine());
+      return { frame: b, target: centreOf(b), eye: orbitEye(b, 0.40, 0.50, 1.9) };
+    },
+    station: function () {
+      var b = stationBox(viewLine(), viewStation(viewLine()));
+      return { frame: b, target: centreOf(b), eye: orbitEye(b, 0.62, 0.44, 1.15) };
+    }
+  };
+  var PART_LOOK = {
+    tower: [0.70, 0.32], stair: [1.05, 0.24], elevator: [0.55, 0.30], pipe: [0.62, 0.42],
+    line: [0.48, 0.52], worker: [0.60, 0.30], piece: [0.60, 0.40]
+  };
+  var PART_BOX = {};
+  function partBox(part) {
+    if (PART_BOX[part]) { return PART_BOX[part]; }
+    var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    function grow(a, b) {
+      for (var i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], a[i]); hi[i] = Math.max(hi[i], b[i]); }
+    }
+    scene.fixed.forEach(function (item) {
+      if (GROUP_PART[item.group] === part && item.batch.lo) { grow(item.batch.lo, item.batch.hi); }
+    });
+    if (part === "worker") {
+      WORKERS.forEach(function (worker) {
+        grow([standX(worker.station) - 0.8, 0, standZ(worker.line) - 0.8], [standX(worker.station) + 0.8, 3.4, standZ(worker.line) + 0.8]);
+      });
+    }
+    if (part === "piece") {
+      runs.forEach(function (run) {
+        if (!run.shown) { return; }
+        var p = boxPos(run);
+        grow([p[0] - BOX, p[1] - BOX * 0.5, p[2] - BOX], [p[0] + BOX, p[1] + BOX * 0.5, p[2] + BOX]);
+      });
+    }
+    if (lo[0] === Infinity) { lo = [-1, 0, -1]; hi = [1, 2, 1]; }
+    return (PART_BOX[part] = { x0: lo[0], x1: hi[0], y0: lo[1], y1: hi[1], z0: lo[2], z1: hi[2] });
+  }
+  function partView(part) {
+    var b = partBox(part), look = PART_LOOK[part] || [0.62, 0.42];
+    return { frame: b, target: centreOf(b), eye: orbitEye(b, look[0], look[1], 1.9) };
+  }
+  function doorKey() {      // the camera stands in the gate on its way in or out
+    return { eye: [HALL.x1 + WALL_T + 2.4, 3.0, DOOR.z], target: centreOf(LINES_BOX), frame: LINES_BOX };
+  }
+
+  function flyTo(dest, via) {
+    var keys = [{ eye: cam.eye.slice(), target: cam.target.slice(), frame: lerpBox(frame, frame, 0),
+                  zoom: cam.zoom, panX: cam.panX, panY: cam.panY }];
+    (via || []).forEach(function (key) {
+      keys.push({ eye: key.eye, target: key.target, frame: key.frame, zoom: 1, panX: 0, panY: 0 });
+    });
+    keys.push({ eye: dest.eye, target: dest.target, frame: dest.frame, zoom: 1, panX: 0, panY: 0 });
+    flight = { keys: keys, t0: performance.now(), ms: 1000 * (keys.length - 1) };
+    requestFrame();
+  }
+  function flyStep(now) {
+    if (!flight) { return false; }
+    var n = flight.keys.length - 1, u = clamp((now - flight.t0) / flight.ms, 0, 1) * n;
+    var i = Math.min(Math.floor(u), n - 1), e = easeInOut(u - i), a = flight.keys[i], b = flight.keys[i + 1];
+    cam.eye = lerp3(a.eye, b.eye, e);
+    cam.target = lerp3(a.target, b.target, e);
+    frame = lerpBox(a.frame, b.frame, e);
+    cam.zoom = lerp(a.zoom, b.zoom, e); cam.panX = lerp(a.panX, b.panX, e); cam.panY = lerp(a.panY, b.panY, e);
+    if (u >= n) { flight = null; }
+    return true;
+  }
+
+  var currentView = "hall";
+  function goToView(name, via) {
+    currentView = name;
+    markDock();
+    var dest = VIEWS[name]();
+    var outside = !insideHall(cam.eye), goingIn = insideHall(dest.eye);
+    flyTo(dest, via || (!ONLY && outside !== goingIn ? [doorKey()] : null));
+  }
+  function setOnly(part) {
+    ONLY = (part === "all" || ONLY === part) ? null : part;
+    markDock();
+    flyTo(ONLY ? partView(ONLY) : VIEWS[currentView]());
+  }
+  function markDock() {
+    Array.prototype.forEach.call(dockEl.querySelectorAll("button[data-view]"), function (button) {
+      button.setAttribute("aria-pressed", button.getAttribute("data-view") === currentView ? "true" : "false");
+    });
+    Array.prototype.forEach.call(dockEl.querySelectorAll("button[data-part]"), function (button) {
+      var part = button.getAttribute("data-part");
+      button.setAttribute("aria-pressed", (ONLY ? ONLY === part : part === "all") ? "true" : "false");
+    });
+  }
+  function measureDock() {
+    var h = dockEl.getBoundingClientRect().height;
+    if (h > 0) { document.documentElement.style.setProperty("--dock-h", Math.round(h) + "px"); }
+  }
+
+  // ---------- the words that float over the floor ----------
+
+  var hoverIndex = -1;                  // the workpiece under the hand, or -1
+  var TASK_NEAR = 1.2, TASK_FAR = 0.8;  // the task label is this much bigger near the eye, and this much smaller far away
+  var NARROW_W = 860;                   // the width from which the page lays itself out for a narrow screen
+  // Which labels are drawn, and where, is decided by the module in the script above: the page feeds it the floor
+  // and the view, and it draws what it decides.
+  var LABELS = siaLabels({
+    doc: document, labelsEl: labelsEl,
+    stations: STATIONS, lines: LINES, runs: runs, workers: WORKERS,
+    floor: { lineZ: lineZ, stationX: stationX, shelfLen: shelfLen, binX: binX,
+             SIGN_Y: SIGN_Y, SIGN_Z: SIGN_Z, PAD_TOP: PAD_TOP, PAD_Z: PAD_Z,
+             SHELF_X0: SHELF_X0, SHELF_TOP: SHELF_TOP, SHELF_Z: SHELF_Z, BIN_H: BIN_H, BIN_Z: BIN_Z,
+             ROBOT: ROBOT, BOX: BOX },
+    project: project, hidden: hidden, boxPos: boxPos, taskScale: taskScale,
+    view: function () {
+      return { view: currentView, only: ONLY, line: viewLine(), narrow: window.innerWidth <= NARROW_W,
+               hover: hoverIndex, focus: focus };
+    },
+    kinds: KINDS, wordIn: wordIn, numberOf: numberOf
+  });
+
+  // The label grows as the eye comes near: 1.2 times when its box is close, 0.8 times when it is far away.
+  function taskScale(p) {
+    var d = sub(cam.eye, p), away = Math.sqrt(dot(d, d)) / (sizeOf(frame) || 1);
+    return clamp(TASK_NEAR - (TASK_NEAR - TASK_FAR) * (away - 0.8) / 1.2, TASK_FAR, TASK_NEAR);
+  }
+
+
+  function hitBox(origin, dir, lo, hi) {
+    var near = -Infinity, far = Infinity;
+    for (var i = 0; i < 3; i++) {
+      if (Math.abs(dir[i]) < 1e-9) {
+        if (origin[i] < lo[i] || origin[i] > hi[i]) { return null; }
+        continue;
+      }
+      var a = (lo[i] - origin[i]) / dir[i], b = (hi[i] - origin[i]) / dir[i];
+      if (a > b) { var swap = a; a = b; b = swap; }
+      if (a > near) { near = a; }
+      if (b < far) { far = b; }
+      if (near > far) { return null; }
+    }
+    return far < 0 ? null : Math.max(near, 0);
+  }
+
+  function pick(px, py) {
+    if (!viewMatrix) { return -1; }
+    var width = canvas.clientWidth, height = canvas.clientHeight;
+    var nx = (px / width * 2 - 1 - fitInfo.tx) / fitInfo.s;
+    var ny = (1 - py / height * 2 - fitInfo.ty) / fitInfo.s;
+    var th = Math.tan(FOV / 2), dir = [nx * th * width / height, ny * th, -1];
+    var v = viewMatrix;
+    var world = [
+      v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2],
+      v[4] * dir[0] + v[5] * dir[1] + v[6] * dir[2],
+      v[8] * dir[0] + v[9] * dir[1] + v[10] * dir[2]
+    ];
+    var origin = [
+      -(v[0] * v[12] + v[1] * v[13] + v[2] * v[14]),
+      -(v[4] * v[12] + v[5] * v[13] + v[6] * v[14]),
+      -(v[8] * v[12] + v[9] * v[13] + v[10] * v[14])
+    ];
+    var best = -1, bestT = Infinity;
+    runs.forEach(function (run) {
+      if (!run.shown) { return; }
+      var p = boxPos(run);
+      var t = hitBox(origin, world, [p[0] - BOX / 2, p[1] - BOX * 0.43, p[2] - BOX / 2],
+                                  [p[0] + BOX / 2, p[1] + BOX * 0.43, p[2] + BOX / 2]);
+      if (t !== null && t < bestT) { bestT = t; best = runs.indexOf(run); }
+    });
+    return best;
+  }
+
+  // ---------- drawing and the loop ----------
+
+  var lastFrame = 0, pending = 0;
+
+  function resize() {
+    var ratio = Math.min(window.devicePixelRatio || 1, 2);
+    var w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  }
+
+  // The panes of glass, the far ones first, for the place the eye is at now.
+  function buildGlass() {
+    var key = cam.eye[0].toFixed(2) + "," + cam.eye[1].toFixed(2) + "," + cam.eye[2].toFixed(2) + "," +
+      cutEye[0].toFixed(2) + "," + cutEye[1].toFixed(2) + "," + cutEye[2].toFixed(2) + "," + ONLY + "," + cutaway;
+    if (key === scene.glassKey) { return; }
+    scene.glassKey = key;
+    var list = [];
+    PANES.forEach(function (p) {
+      if (hidden(p.group)) { return; }
+      var dx = p.c[0] - cam.eye[0], dy = p.c[1] - cam.eye[1], dz = p.c[2] - cam.eye[2];
+      list.push({ f: p.f, d: dx * dx + dy * dy + dz * dz });
+    });
+    list.sort(function (a, b) { return b.d - a.d; });
+    var out = scene.glass.f;
+    out.length = 0;
+    list.forEach(function (item) { for (var i = 0; i < item.f.length; i++) { out.push(item.f[i]); } });
+  }
+
+  function draw() {
+    resize();
+    var free = freeRect();
+    var kx = canvas.width / (canvas.clientWidth || 1), ky = canvas.height / (canvas.clientHeight || 1);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(GROUND[0], GROUND[1], GROUND[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    // Nothing is drawn outside the free area, so the bottom bar never covers any of the factory.
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(Math.round(free.x0 * kx), Math.round((canvas.clientHeight - free.y1) * ky),
+               Math.round((free.x1 - free.x0) * kx), Math.round((free.y1 - free.y0) * ky));
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    scene.fixed.forEach(function (item) {
+      if (!hidden(item.group)) { drawBoxes(item.name, item.batch.f, mvp, true); }
+    });
+    if (!hidden("line")) { drawBoxes("chevrons", scene.chevrons.f, mvp, false); }
+    if (!hidden("worker")) { drawBoxes("footprints", scene.footprints.f, mvp, false); }
+    if (!hidden("piece")) {
+      drawBoxes("pieces", scene.pieces.boxes.f, mvp, false);
+      drawLines("frame", scene.frame.f, mvp);
+    }
+    if (!hidden("worker")) { drawBoxes("workers", scene.workers.f, mvp, false); }
+    if (!hidden("lift")) { drawBoxes("cars", scene.cars.f, mvp, false); }
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    if (!hidden("line")) { drawShadows("lineShadows", scene.lineShadows.f, mvp, true); }
+    if (!hidden("piece")) { drawShadows("pieceShadows", scene.pieces.shadows.f, mvp, false); }
+    if (!hidden("worker")) { drawShadows("workerShadows", scene.workerShadows.f, mvp, false); }
+    buildGlass();
+    drawBoxes("glass", scene.glass.f, mvp, false);       // the glass goes last, and in order of distance
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    LABELS.place(free);
+  }
+
+  function step(now, dt) {
+    var busy = flyStep(now);
+    if (walkWorkers(now)) { busy = true; }
+    WORKERS.forEach(function (worker) { worker.target = worker.walking ? worker.run : worker.rest; });
+    if (easeWorkers(dt)) { busy = true; }
+    LINES.forEach(function (line) {     // a belt that carries work keeps its chevrons moving
+      if (line.worker && line.worker.state !== "idle") { busy = true; }
+    });
+    if (!hidden("lift")) { busy = true; }     // the cars of the lifts keep going up and down
+    scene.chevrons = buildChevrons(now / 1000);
+    scene.footprints = buildFootprints();
+    scene.workers.f.length = 0;
+    scene.workerShadows.f.length = 0;
+    buildWorkers(scene.workers, scene.workerShadows, now / 1000);
+    scene.cars.f.length = 0;
+    buildCars(scene.cars, now / 1000);
+    return busy;
+  }
+
+  function frameLoop(now) {
+    pending = 0;
+    var dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.1) : 0.016;
+    lastFrame = now;
+    var busy = step(now, dt);
+    updateCamera();
+    draw();
+    if (busy) { requestFrame(); } else { lastFrame = 0; }
+  }
+  function requestFrame() {
+    if (!pending) { pending = requestAnimationFrame(frameLoop); }
+  }
+
+  // The Run the page starts on is decided by the command: the one at work, else the latest one.
+  var focus = DATA && typeof DATA.focus === "number" && DATA.focus >= 0 && DATA.focus < runs.length ? DATA.focus : -1;
+
+  function setFocus(index) {
+    if (index === focus) { return; }
+    focus = index;
+    renderRuns();
+    renderSide();
+    if (scene) { scene.pieces = buildWorkpieces(); scene.frame = buildFrame(); }
+    requestFrame();
+  }
+
+  function resetCamera() {      // a double click goes back to the view the bottom bar names
+    flyTo(VIEWS[currentView]());
+  }
+
+  // ---------- what the hand does ----------
+
+  var pointers = {}, pinch = 0, pressX = 0, pressY = 0, moved = false;
+
+  function orbit(dx, dy) {
+    var d = sub(cam.eye, cam.target), len = Math.sqrt(dot(d, d)) || 1;
+    var yaw = Math.atan2(d[2], d[0]) - dx * 0.006;
+    var pitch = clamp(Math.asin(clamp(d[1] / len, -1, 1)) + dy * 0.005, 0.1, 1.42);
+    cam.eye = [cam.target[0] + len * Math.cos(pitch) * Math.cos(yaw),
+               cam.target[1] + len * Math.sin(pitch),
+               cam.target[2] + len * Math.cos(pitch) * Math.sin(yaw)];
+  }
+  function onDown(event) {
+    canvas.setPointerCapture(event.pointerId);
+    pointers[event.pointerId] = { x: event.clientX, y: event.clientY };
+    pressX = event.clientX; pressY = event.clientY; moved = false; flight = null;
+    canvas.classList.add("dragging");
+  }
+  function onMove(event) {
+    var p = pointers[event.pointerId];
+    if (!p) { return; }
+    var dx = event.clientX - p.x, dy = event.clientY - p.y;
+    p.x = event.clientX; p.y = event.clientY;
+    var ids = Object.keys(pointers);
+    if (ids.length > 1) {
+      var a = pointers[ids[0]], b = pointers[ids[1]];
+      var distance = Math.sqrt(Math.pow(a.x - b.x, 2) + Math.pow(a.y - b.y, 2));
+      if (pinch > 0 && distance > 0) { zoomAt(distance / pinch, (a.x + b.x) / 2, (a.y + b.y) / 2); }
+      pinch = distance;
+      moved = true;
+    } else {
+      if (Math.abs(event.clientX - pressX) + Math.abs(event.clientY - pressY) > 4) { moved = true; }
+      orbit(dx, dy);
+    }
+    requestFrame();
+  }
+  function onUp(event) {
+    if (!pointers[event.pointerId]) { return; }
+    delete pointers[event.pointerId];
+    pinch = 0;
+    if (!Object.keys(pointers).length) { canvas.classList.remove("dragging"); }
+    if (event.pointerType !== "mouse") { hoverIndex = -1; }      // a finger leaves nothing under it
+    if (!moved && event.type === "pointerup") {
+      var box = canvas.getBoundingClientRect();
+      var hit = pick(event.clientX - box.left, event.clientY - box.top);
+      if (hit >= 0) {
+        pickedLine = runs[hit].line;      // the line and station views look at the line of the workpiece picked
+        setFocus(hit);
+      }
+    }
+  }
+  // The hand over a workpiece brings the task label to it for as long as it stays there.
+  function onHover(event) {
+    if (Object.keys(pointers).length) { return; }      // the hand is turning the picture, not pointing at it
+    var box = canvas.getBoundingClientRect();
+    var hit = pick(event.clientX - box.left, event.clientY - box.top);
+    if (hit !== hoverIndex) { hoverIndex = hit; requestFrame(); }
+  }
+  function onLeave() {
+    if (hoverIndex !== -1) { hoverIndex = -1; requestFrame(); }
+  }
+  function onWheel(event) {
+    event.preventDefault();
+    zoomAt(Math.exp(-event.deltaY * 0.0015), event.clientX, event.clientY);
+  }
+
+  // ---------- start ----------
+
+  aim();
+  LABELS.build();
+  renderRuns();
+  renderSide();
+  measureDock();
+
+  if (!DATA) {
+    buildFallback("这一页的数据读不出来。");
+  } else if (!gl) {
+    buildFallback("这个浏览器没有开启 WebGL。");
+  } else {
+    try {
+      start();
+      markDock();
+      canvas.addEventListener("pointerdown", onDown);
+      canvas.addEventListener("pointermove", onMove);
+      canvas.addEventListener("pointermove", onHover);
+      canvas.addEventListener("pointerleave", onLeave);
+      canvas.addEventListener("pointerup", onUp);
+      canvas.addEventListener("pointercancel", onUp);
+      canvas.addEventListener("wheel", onWheel, { passive: false });
+      canvas.addEventListener("dblclick", resetCamera);
+      Array.prototype.forEach.call(dockEl.querySelectorAll("button[data-view]"), function (button) {
+        button.addEventListener("click", function () { goToView(button.getAttribute("data-view")); });
+      });
+      Array.prototype.forEach.call(dockEl.querySelectorAll("button[data-part]"), function (button) {
+        button.addEventListener("click", function () { setOnly(button.getAttribute("data-part")); });
+      });
+      window.addEventListener("resize", function () { measureDock(); requestFrame(); });
+      var t0 = performance.now();
+      WORKERS.forEach(function (worker) { worker.runT0 = t0; });
+      // The page opens outside, then flies in through the gate and up to the corner over the hall.
+      var outside = VIEWS.facade();
+      cam.eye = outside.eye.slice(); cam.target = outside.target.slice(); frame = outside.frame;
+      goToView("hall", [doorKey()]);
+      requestFrame();
+    } catch (error) {
+      scene = null;
+      buildFallback("这个浏览器没有画出三维厂房（" + (error && error.message ? error.message : "WebGL 出错") + "）。");
+    }
+  }
+})();
+</script>
+</body>
+</html>
