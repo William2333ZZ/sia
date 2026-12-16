@@ -143,7 +143,7 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
         raise NotStarted(str(e)) from e
     launcher.prepare_state(inst, (k.kernel_dir,), launch)
     before = plan_usage.latest(k.kernel_dir).get(inst.program)
-    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw()) if launch.relay else None
+    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), adapter.name) if launch.relay else None
     kind, stdout, code = sandbox_run.run(k, a, inst, launch, launch.stdin, cfg.call_timeout_seconds, time_left, label,
                                          relay=gw)
     if adopted := launcher.adopt_login(inst, launch):  # it refreshed its login into a file of its own: saved back

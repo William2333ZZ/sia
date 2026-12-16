@@ -967,13 +967,20 @@ def fixed_settings(inst: Instance) -> list[Path]:
     return [inst.home, inst.home / ".claude", *(inst.home / rel for rel in SETTINGS_FILES)]
 
 
+# The model gateway of a launch that relays (Launch.relay, ADR-0030): the port its boot listens on inside the sandbox and the socket in the
+# instance's state folder that the Kernel serves for the length of the call. Each is defined here alone: the rules below and the boot use them.
+GATEWAY_PORT = 8765
+GATEWAY_SOCKET = "model.sock"
+
+
 def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
     """The rules of what this launch names: its login files (readable and writable: a refreshed login must be written
-    back, or the server revokes it, #95), then its grants in GRANTS order."""
+    back, or the server revokes it, #95), then its grants in GRANTS order, and the model gateway when it relays."""
     login = _login(launch)
     files = (login.login, *login.locks) if login and not login.tree else ()
     grants = [g for name, g in GRANTS.items() if name in launch.grants]
     domains = [d for g in grants for d in g.preferences]
+    port, socket = f"localhost:{GATEWAY_PORT}", q(str(inst.state_dir / GATEWAY_SOCKET))
     return [
         *([f"(allow file-read* file-write* (subpath {q(str(inst.login_dir))}))"] if login and login.tree else []),
         *([f"(allow file-read* file-write* {' '.join(f'(literal {q(str(inst.login_dir / n))})' for n in files)})"]
@@ -982,6 +989,13 @@ def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
         *(["(deny user-preference-write)", "(deny user-preference-read)",
            "(allow user-preference-read " + " ".join(f"(preference-domain {q(d)})" for d in domains) + ")"]
           if domains else []),
+        # The model gateway (Launch.relay; ADR-0030, ADR-0042). Why: on macOS the sandbox closes every port of this machine and every unix
+        # socket but the name resolver's, so a relaying program cannot reach the gateway's port or this call's socket without these two rules
+        # (measured 2026-12-16: the profile of a relay launch held the four deny lines and neither allow).
+        # Risk: for the length of the call the instance can reach whatever listens on port 8765 of this machine, and this one socket, which is
+        # the Kernel's gateway for this call: it puts in the model key itself and never hands it over. Every other port and socket stay closed.
+        *([f"(allow network-outbound (remote ip4 {q(port)}))",
+           f"(allow network-outbound (remote unix-socket (path-literal {socket})))"] if launch.relay else []),
     ]
 
 
