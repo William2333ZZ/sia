@@ -23,7 +23,8 @@ machine and accounts, and what does not. Read it before you give SIA a repositor
 - Writing anywhere but its own folder of the Run's workspace and its own state folder. The implementer cannot
   write the reviewer's folder, and no agent can write the Kernel store.
 - Pushing or merging, once `sia claude-login` is stored. Runs have no push step; the Kernel pushes and merges
-  after its own checks. Until that login is stored, agents hold your GitHub login (see below).
+  after its own checks. Until that login is stored, agents hold your GitHub login (see below). In a home whose
+  seats do not include Claude Code they never hold it: instances there read no keychain.
 - Driving other programs: Apple events, opening apps, most system services and signals to processes outside
   the agent's own sandbox are denied on macOS.
 - Reaching this machine's own services. On macOS every local address is closed except the proxy's port and any
@@ -43,11 +44,13 @@ These are classes of risk that remain. Each is a known trade, not an oversight.
 - **A proxy that reaches back in.** The sandbox closes this machine's own addresses, but if your proxy forwards to
   them, agents reach local services through it. `sia doctor` reports it. The fix is on the proxy: make it refuse
   loopback and private destinations.
-- **Logins in reach.** Without `sia claude-login`, agents on macOS read your login keychain, which also holds
-  the `gh` token, so they can push, merge and do anything else your GitHub account can. SIA then refuses Runs
-  for projects, and for its own queue when GitHub reports it public or `github.public` is set. If GitHub does not
-  answer and `github.public` is unset, Runs go ahead. With a stored login, agents still hold that Claude token,
-  because they need it to work, and on Linux it is handed into the sandbox.
+- **Logins in reach.** Without `sia claude-login`, agents on macOS read your login keychain when a seat uses
+  Claude Code, which also holds the `gh` token, so they can push, merge and do anything else your GitHub account
+  can. SIA then refuses Runs for projects, and for its own queue when GitHub reports it public or `github.public`
+  is set. If GitHub does not answer and `github.public` is unset, Runs go ahead. With a stored login, agents still
+  hold that Claude token, because they need it to work, and on Linux it is handed into the sandbox. A home whose
+  seats do not include Claude Code reads no keychain at all: nothing of yours is in reach there, and nothing is
+  refused for it.
 - **A sandbox that allows by default.** The macOS profile starts from "allow" and denies listed categories.
   Categories it does not list, such as hardware devices and shared memory, stay open. A bug in the operating
   system's sandbox is out of scope.

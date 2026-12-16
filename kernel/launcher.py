@@ -734,6 +734,8 @@ class Secret:
     login: str = ""              # the program's login file in its own login directory (Instance.login_dir) ...
     locks: tuple[str, ...] = ()  # ... and its lock files there: linked into `at` under the home, readable and writable
     at: str = ""
+    tree: bool = False         # the whole login directory is the program's own state: readable and writable as a folder,
+                               # nothing linked into the home (a program that keeps its login, sessions and caches together)
 
 
 SECRETS = {
@@ -752,6 +754,14 @@ SECRETS = {
              "files of the login directory stay unwritable. A refresh Codex writes as a file of its own is saved back "
              "after the call (adopt_login).",
         login="auth.json", locks=("auth.json.lock", "auth.lock"), at=".codex"),
+    "mcode-data": Secret(
+        family="mcode",
+        why="SIA's own MiniMax Code data directory (the Kernel config's mcode.data_dir): its login, which it refreshes "
+            "there, and the sessions, caches and logs it keeps beside it. The directory cannot be split.",
+        risk="The instance can read, rewrite or break SIA's MiniMax Code login, never the person's own ~/.minimax. What "
+             "it writes stays in that one folder; a login it broke is found before the next Run (agents.mcode_problem) "
+             "and a person runs `sia mcode-login` again.",
+        tree=True),
 }
 
 
@@ -788,13 +798,15 @@ PLAIN = Launch(())
 
 
 def _login(launch: Launch) -> Secret | None:
-    """The secret of this launch when it links login files from the instance's login directory."""
+    """The secret of this launch when it hands over a login directory: the files it links from the instance's
+    login directory, or the whole directory."""
     secret = SECRETS.get(launch.secret)
-    return secret if secret and secret.login else None
+    return secret if secret and (secret.login or secret.tree) else None
 
 
 # The variables a launch may add to the base environment, by program family: exactly these names, nothing else.
-LAUNCH_ENV = {"codex": ("CODEX_HOME",)}  # Codex's home is the .codex of its fake home
+LAUNCH_ENV = {"codex": ("CODEX_HOME",),  # Codex's home is the .codex of its fake home
+              "mcode": ("MINIMAX_DATA_DIR",)}  # MiniMax Code's own data directory (mcode.data_dir in the Kernel config)
 # In the environment of every agent call (Launch.agent), never of a check the Kernel runs itself: bin/test reads it to
 # refuse a whole-suite run, which outlasts one call. It saves a call's time; it is no safety limit.
 AGENT_MARK = "SIA_AGENT"
@@ -831,7 +843,7 @@ class Instance:
     # The supplier family whose program runs here (supply.program(name).family). Only a key into the Kernel's own
     # per-program tables (program_env, plan readings): what the program needs comes in its Launch.
     program: str = "claude-code"
-    login_dir: Path | None = None    # the program's own login directory, when its Launch links login files from it
+    login_dir: Path | None = None    # the program's own login directory, when its Launch hands one over
     # Whether the keychain is read (#22). False when the Kernel stores Claude Code's own long-lived login: the keychain
     # folder, the keychain service and gh's login config are not allowed (every rule marked "keychain" is dropped), so
     # the instance has no GitHub login either.
@@ -959,10 +971,11 @@ def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
     """The rules of what this launch names: its login files (readable and writable: a refreshed login must be written
     back, or the server revokes it, #95), then its grants in GRANTS order."""
     login = _login(launch)
-    files = (login.login, *login.locks) if login else ()
+    files = (login.login, *login.locks) if login and not login.tree else ()
     grants = [g for name, g in GRANTS.items() if name in launch.grants]
     domains = [d for g in grants for d in g.preferences]
     return [
+        *([f"(allow file-read* file-write* (subpath {q(str(inst.login_dir))}))"] if login and login.tree else []),
         *([f"(allow file-read* file-write* {' '.join(f'(literal {q(str(inst.login_dir / n))})' for n in files)})"]
           if files else []),
         *(f"(allow mach-lookup {' '.join(f'(global-name {q(m)})' for m in g.services)})" for g in grants if g.services),
@@ -1368,7 +1381,7 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
             _put(root, f"{inst.bin.name}/gh", link=Path(gh))
         for rel, text in launch.files:  # beside the Kernel's own files and a kept session's, never over them
             _put(root, f"{home}/{rel}", text, new=True)
-        if login:  # links to the program's own login: the instance reaches only these files of its login directory
+        if login and login.login:  # links to the program's own login: the instance reaches only these files of its login directory
             inst.login_dir.mkdir(parents=True, exist_ok=True)
             for name in (login.login, *login.locks):
                 _put(root, f"{home}/{login.at}/{name}", link=inst.login_dir / name)
@@ -1386,6 +1399,8 @@ def store_cleaned(login_dir: Path, secret: Secret) -> list[str]:
     its locks) that is not a regular file: a link, a pipe, an empty directory. Only the name goes; nothing it points to
     is touched. Returns the names removed. Left in place, a link there would be followed outside the sandbox (a login
     check, or the person logging in again)."""
+    if not secret.login:  # the whole directory is the program's own: nothing is linked, nothing is cleaned
+        return []
     removed = []
     for name in (secret.login, *secret.locks):
         p = login_dir / name
@@ -1473,7 +1488,7 @@ def adopt_login(inst: Instance, launch: Launch) -> str:
     the instance may write is cleaned first (store_cleaned) and nothing is adopted."""
     _checked(inst, launch)
     login = _login(launch)
-    if not login:
+    if not login or not login.login:
         return ""
     removed = store_cleaned(inst.login_dir, login)
     if removed:
@@ -1702,11 +1717,13 @@ def usd_arg(amount) -> str:
     return format(Decimal(str(amount)), "f")
 
 
-SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|ses_[0-9A-Za-z]{8,64}")
+SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|ses_[0-9A-Za-z]{8,64}"
+                         r"|mvs_[0-9a-f]{32}")
 
 
 def checked_session_id(s: str) -> str:
-    """A session id must be a UUID, or OpenCode's ses_... (it goes into command lines and file names); anything else is refused."""
+    """A session id must be a UUID, OpenCode's ses_... or MiniMax Code's mvs_... (it goes into command lines and file
+    names); anything else is refused."""
     if not SESSION_ID.fullmatch(s):
         raise ValueError(f"The session id has the wrong form: {s!r}")
     return s

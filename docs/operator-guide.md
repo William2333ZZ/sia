@@ -23,7 +23,7 @@ Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
 | `kernel-pending`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA |
 | `keeper report`, `triage` | What the keeper and triage agents did |
 | `service install`, `uninstall`, `status` | Keep `serve` running under launchd or systemd |
-| `doctor`, `claude-login`, `init`, `publish` | Check the machine, store SIA's Claude login, make a home, send pending GitHub writes |
+| `doctor`, `claude-login`, `mcode-login`, `init`, `publish` | Check the machine, store SIA's Claude login or sign in to SIA's MiniMax Code data directory, make a home, send pending GitHub writes |
 
 Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.
 
@@ -65,7 +65,7 @@ the modules it names.
 | Key | Default | What it sets |
 |---|---|---|
 | `limits` | required | `per_attempt_minutes` and `per_attempt_usd` for each Run |
-| `agent.slots` | required | Per seat, the `implementer` and `reviewer` program: `claude-code`, `codex` or `opencode` |
+| `agent.slots` | required | Per seat, the `implementer` and `reviewer` program: `claude-code`, `codex`, `opencode` or `mcode` |
 | `parallel_attempts` | 1 | How many Runs at once |
 | `network` | required | `{"proxy": "http://HOST:PORT"}`, or `{"proxy": null}` for a direct connection |
 | `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}`; see below |
@@ -75,12 +75,39 @@ the modules it names.
 | `call_timeout_seconds` | 1800 | One agent call |
 | `checks_timeout_seconds` | 600 | The check command |
 | `plan_limits` | 80 calls | `{"<program>": {"per_attempt_calls": N}}` |
+| `mcode` | none | Required when a seat uses `mcode`: `node`, `cli`, `data_dir`, `model`, and `max_steps` (60); see below |
+
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses |
 | `self_resume` | on | `{"enabled": false}` turns off resuming by itself |
 | `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | SIA picking its own work, the keeper agent, SIA changing its own Kernel |
 | `decision_maker.triage` | off | The triage agent |
+
+## MiniMax Code as the worker
+
+A seat may use `mcode`, MiniMax Code's CLI, as its `implementer` or `reviewer` (macOS only). It runs headless
+(`mcode exec`), and the Kernel gives it what it gives the other programs: the sandbox, the prompt, the session to
+resume, and the Kernel's own copies of the skills (the prompts say where the files are; the skills are not
+installed as a plugin).
+
+- **Install it where the sandbox can read it**: outside `/Users`, `/Volumes` and the temp folders. The npm layout
+  (`npm install -g @minimax-ai/code`, run with a Node.js 24 or newer) works as it is; the official installer writes
+  a marker into its own folder at every start, which the read-only sandbox refuses.
+- **`mcode` in the Kernel config** names the two programs and the data directory: `{"node":
+  "/opt/homebrew/opt/node@24/bin/node", "cli": "/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js",
+  "data_dir": "<SIA home>/mcode-data", "model": "minimax/MiniMax-M4", "max_steps": 60}`.
+- **The data directory is SIA's own MiniMax Code login** (`sia mcode-login`, once, in a terminal). It has to stay at
+  one path: a login does not work when its directory is copied elsewhere. An instance reads and writes that one
+  folder (it refreshes its login there, and its sessions, caches and logs live beside it); it never sees your own
+  `~/.minimax`. Its `config.yaml` must set `permission: {nativeDelete: true}` (`sia mcode-login` writes it when it
+  makes the directory): otherwise MiniMax Code moves every delete of an agent into a `.Trash` in the instance's home,
+  which macOS makes undeletable and the Kernel then cannot wipe.
+- **It reports no dollars and no plan usage**: the Run's dollar cap does not bind it; the time cap, the call
+  timeout and `plan_limits` do. Every call starts with about 15,000 to 20,000 input tokens of system prompt and
+  tool definitions.
+- **Why a call failed is on its standard error**, which the Kernel does not read: the record says the status and the
+  exit code. Exit code 3 (no login, a wrong model name) stops the Run as a login problem.
 
 ## Orders on GitHub
 

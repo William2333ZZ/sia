@@ -38,6 +38,20 @@ def check(f: Path) -> tuple[limits.KernelConfig, agents.Adapter]:
     return cfg, team
 
 
+def reads_keychain(kernel_dir: Path) -> bool:
+    """Whether the instances of this home read the macOS keychain: while a Claude Code program is among its seats and
+    the Kernel holds no login of its own for it (launcher.reads_keychain, #22). A home whose seats are other programs
+    gives its instances none of it (the owner's decision of 2026-12-15): nothing there reads the keychain, and it
+    holds the owner's GitHub login (ADR-0010). A config that does not read keeps the careful answer."""
+    if not launcher.reads_keychain(kernel_dir):
+        return False
+    try:
+        team = agents.from_config(limits.agent_of(Config(kernel_dir).raw()))
+    except limits.ConfigError:
+        return True
+    return supply.needs_keychain(team.programs)
+
+
 class Config:
     UNREAD = "The Kernel config cannot be read; dispatch stays on the old config"  # the alert and the head of `sia status` say the same
 

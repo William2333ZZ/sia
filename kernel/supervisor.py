@@ -89,8 +89,9 @@ class Kernel:
 
     @property
     def keychain(self) -> bool:
-        """Whether instances read the keychain: not when the Kernel keeps Claude Code's own long-lived login (#22). Linux has no keychain."""
-        return launcher.reads_keychain(self.kernel_dir)
+        """Whether instances read the keychain: not when the Kernel keeps Claude Code's own long-lived login (#22), and
+        not in a home whose seats do not include Claude Code (config.reads_keychain). Linux has no keychain."""
+        return config.reads_keychain(self.kernel_dir)
 
     @property
     def keychain_exposed(self) -> str:
@@ -106,8 +107,9 @@ class Kernel:
 
     def login_dir(self, program: str) -> Path:
         """A program's own login in the SIA home, outside the Kernel store: when its launch links login files
-        (launcher.SECRETS), they come from here and only they are readable and writable (ADR-0017)."""
-        return Path(os.path.realpath(self.home / f"{program}-login"))
+        (launcher.SECRETS), they come from here and only they are readable and writable (ADR-0017). A program whose
+        Kernel config section names its own directory (agents.login_dir) uses that one."""
+        return agents.login_dir(self, program)
 
     # ---------------------------------------------------------------- two agent programs (#95)
 

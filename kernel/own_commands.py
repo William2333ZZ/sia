@@ -101,7 +101,7 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
                         ignore=shutil.ignore_patterns(*ownership.NOISE))
         config.Config(home / "kernel").read_machine()  # the sandbox's way out, as for every instance
         inst = launcher.Instance(launcher.ORCHESTRATOR, code_root, site / "state",
-                                 keychain=launcher.reads_keychain(home / "kernel"))
+                                 keychain=config.reads_keychain(home / "kernel"))
         launcher.prepare_state(inst, (home / "kernel",))
         out_dir = inst.state_dir / "out"
         out_dir.mkdir()

@@ -80,7 +80,8 @@ PROCESS_STARTERS = {
                          "outside the sandbox, "
                          "touching only this home's one resident service (ADR-0031); dispatch, the keeper and Runs never call it",
     "kernel/login_check.py": "the login self-check before dispatch: one tiny Claude call with launcher's sandbox arguments, "
-                             "and codex login status on SIA's own login outside the sandbox (#22)",
+                             "and codex login status on SIA's own login outside the sandbox (#22); when the user runs "
+                             "`sia mcode-login`, the CLI's own login on SIA's data directory",
 }
 PROCESS_MODULES = {"subprocess", "multiprocessing", "pty"}
 PROCESS_OS_CALLS = ("system", "popen", "fork", "exec", "spawn", "posix_spawn")
@@ -433,7 +434,7 @@ SUPPLIER_MODULES = {
 # supplier module, then lower the count; it only shrinks. What is left names a file, a command or an example, not a
 # decision about who works:
 SUPPLIER_LEAKS = {
-    "kernel/cli.py": 4,          # the `sia claude-login` command a person types, handed to kernel/claude_login.py
+    "kernel/cli.py": 6,          # the `sia claude-login` and `sia mcode-login` commands a person types
     "kernel/core_review.py": 3,  # the test modules each core area's review runs (tests.test_claude_login, test_codex)
     "kernel/kernel_flow.py": 1,  # "for example Codex": an example of another family, in the words a person reads
     "kernel/kernel_line.py": 3,  # the path kernel/claude_login.py in the protected lists

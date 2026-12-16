@@ -9,6 +9,8 @@ Adapters:
 - claude-code: the real Claude Code; its arguments and model are fixed here (claude_argv), always with --max-budget-usd;
 - codex: the real Codex (#95, ADR-0017); its arguments and model are fixed here too (codex_argv);
 - opencode: OpenCode (ADR-0030); which program and model it uses are in the Kernel config's "opencode"; Linux only for now;
+- mcode: MiniMax Code's CLI, headless; which Node.js, program file, data directory and model it uses are in the Kernel
+  config's "mcode"; macOS only for now;
 - fake / fake-codex / fake-opencode: free fake agents (kernel/fake_agent.py). They run the behavior the Kernel config
   writes for each role, and print the same format as Claude Code, Codex and OpenCode, so the same code reads them.
 
@@ -357,6 +359,51 @@ def opencode_outcome(stdout: str, exit_code: int) -> CallOutcome:
     return _said(out, None, out.tokens)
 
 
+def parse_mcode_json(stdout: str, exit_code: int) -> CallOutcome:
+    """Read the one ExecResult that mcode exec --output-format json prints: a call went through only with exit code 0
+    and status succeeded; its output is the answer, its sessionId the session, its usage this call's tokens
+    (totalTokens counts the cache reads again, so it is not used). MiniMax Code does not charge in dollars: the cost
+    counts as 0 ("unknown" when no session opened). It writes why a call failed on standard error, which the Kernel
+    does not read: a failure says the status and the exit code."""
+    result = None
+    for line in stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(ev, dict) and ev.get("type") == "exec.result":
+            result = ev
+    if result is None:
+        return CallOutcome(False, None, f"MiniMax Code gave no result (it exited with code {exit_code}).")
+    status = str(result.get("status") or "")
+    ok = exit_code == 0 and status == "succeeded"
+    sid = str(result.get("sessionId") or "")
+    model = result.get("model") if isinstance(result.get("model"), dict) else {}
+    usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+    tokens = {key: int(n) for key, n in (("input", usage.get("inputTokens")), ("cache_read", usage.get("cacheReadTokens")),
+                                         ("output", usage.get("outputTokens")))
+              if isinstance(n, (int, float)) and not isinstance(n, bool)}
+    said = str(result.get("output") or "")
+    if not ok:
+        said = (f"MiniMax Code did not finish (status {status or 'unknown'}, exit code {exit_code})."
+                + (f" Its last words: {said}" if said else ""))
+    return CallOutcome(ok, Decimal("0") if sid else None, said, sid, str(model.get("modelId") or ""),
+                       tokens=tokens or None)
+
+
+def mcode_outcome(stdout: str, exit_code: int) -> CallOutcome:
+    """MiniMax Code's output. It prints no plan reading. Exit code 3 is its own "configuration error" (no login, a
+    login it cannot use, a wrong model name): a person must put it right before any Run can go on, so it is read as a
+    login stop."""
+    out = parse_mcode_json(stdout, exit_code)
+    out = _said(out, None, out.tokens)
+    if not out.ok and exit_code == 3 and out.stop is None:
+        out = dataclasses.replace(out, stop=Login())
+    return out
+
+
 # Wording in the orchestration protocol that holds only for Claude Code; a Codex instance's prompt converts it (#95
 # item 4).
 SKILL_PREFIX = "/mattpocock-skills:"
@@ -367,6 +414,11 @@ CODEX_PREAMBLE = ("(Kernel note: you are Codex; the instructions below were writ
                   "the Agent tool or subagents, you have none: do those steps yourself, one after another. " + _SKILLS_NOTE)
 OPENCODE_PREAMBLE = ("(Kernel note: you are OpenCode; the instructions below were written for Claude Code too. Where they "
                      "mention the Agent tool or subagents, use your own task tool. " + _SKILLS_NOTE)
+MCODE_PREAMBLE = ("(Kernel note: you are MiniMax Code; the instructions below were written for Claude Code too. Where they "
+                  "mention the Agent tool or subagents, use your own task tool, in the foreground: this headless run ends "
+                  "when your turn ends and nothing notifies you afterwards, so never end a turn while a subagent or a "
+                  "command you started is still running in the background. Wait for it in this turn, then write what the "
+                  "instructions ask you to write. " + _SKILLS_NOTE)
 
 
 def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> str:
@@ -913,6 +965,161 @@ class OpenCodeAdapter:
             return Unready(why, until=tomorrow())
         return Unready(why, fix="raise this limit in the Kernel config first") if cap else None
 
+
+
+# ====================================================================== MiniMax Code (mcode)
+
+MCODE_DATA = "mcode-data"  # launcher.SECRETS: SIA's own MiniMax Code data directory, readable and writable as a folder
+
+
+@dataclass(frozen=True)
+class Mcode:
+    """The Kernel config's "mcode"."""
+    node: Path       # the Node.js the CLI runs on (the sandbox reads it where it is)
+    cli: Path        # the CLI's entry file (cli.js of @minimax-ai/code)
+    data_dir: Path   # SIA's own MiniMax Code data directory: its login, sessions, caches and logs
+    model: str       # "provider/model" every call runs
+    max_steps: int   # the most assistant steps one call may take
+
+
+def mcode_settings(raw) -> Mcode:
+    """Read the Kernel config's "mcode"; raise ConfigError when it is written wrong. Whether its files exist and hold a
+    login is for mcode_problem to check before work starts."""
+    if not isinstance(raw, dict):
+        raise ConfigError("SIA did not start: a seat uses MiniMax Code, but the Kernel config has no \"mcode\" section. "
+                          "Write: {\"node\": \"/absolute/path/node\", \"cli\": \"/absolute/path/cli.js\", "
+                          "\"data_dir\": \"/absolute/path\", \"model\": \"provider/model\"}.")
+
+    def path_of(key: str, what: str) -> Path:
+        value = raw.get(key)
+        if not isinstance(value, str) or not Path(value).is_absolute():
+            raise ConfigError(f"SIA did not start: the Kernel config's mcode.{key} must be the absolute path of {what}.")
+        return Path(value)
+
+    node = path_of("node", "the Node.js program MiniMax Code runs on")
+    cli = path_of("cli", "the MiniMax Code CLI's cli.js")
+    data_dir = path_of("data_dir", "MiniMax Code's own data directory")
+    model = raw.get("model")
+    if not isinstance(model, str) or not MODEL_NAME.fullmatch(model):
+        raise ConfigError("SIA did not start: the Kernel config's mcode.model must be a model name, such as "
+                          "\"minimax/MiniMax-M4\".")
+    steps = raw.get("max_steps", 60)
+    if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
+        raise ConfigError("SIA did not start: the Kernel config's mcode.max_steps must be a whole number of 1 or more "
+                          "(the most steps one call may take).")
+    return Mcode(node, cli, data_dir, model, steps)
+
+
+def mcode_logged_in(data_dir: Path) -> bool:
+    """SIA's own MiniMax Code login is in its data directory: the state file the CLI writes when it signs in."""
+    try:
+        return any(p.is_file() for p in (data_dir / "auth" / "prod").glob("*/mcode-public/auth-state.json"))
+    except OSError:
+        return False
+
+
+_NATIVE_DELETE = re.compile(r"^\s*nativeDelete:\s*true\s*(?:#.*)?$", re.M)
+
+
+def mcode_native_delete(data_dir: Path) -> bool:
+    """The data directory's config.yaml asks for native deletes (permission.nativeDelete). Without it MiniMax Code
+    hands every agent an rm that moves files into $HOME/.Trash, and macOS gives that folder an ACL that denies
+    deleting it: the Kernel could not wipe the instance's home before its next call (measured 2026-12-14)."""
+    try:
+        return bool(_NATIVE_DELETE.search((data_dir / "config.yaml").read_text(errors="replace")))
+    except OSError:
+        return False
+
+
+def login_dir(k, program: str) -> Path:
+    """The directory a program's own login is kept in (the Kernel handle asks here, supervisor.login_dir): SIA's home
+    <program>-login, or for MiniMax Code the data directory its Kernel config section names. That directory has to stay
+    at one path: a MiniMax Code login does not work when its directory is copied elsewhere."""
+    if program == "mcode":
+        section = k.config.raw().get("mcode")
+        named = section.get("data_dir") if isinstance(section, dict) else None
+        if isinstance(named, str) and named:
+            return Path(os.path.realpath(named))
+    return Path(os.path.realpath(k.home / f"{program}-login"))
+
+
+def mcode_problem(settings: Mcode, sia_home: Path) -> str:
+    """Checked before work starts: the two programs are there and the sandbox reads them where they are; the data
+    directory is a folder of its own, outside the Kernel store, and holds a login."""
+    for path, what in ((settings.node, "the Node.js program"), (settings.cli, "the MiniMax Code CLI")):
+        if not path.is_file():
+            return f"Cannot find {what} at {path}"
+        if launcher.hidden(str(path)) or launcher.hidden(os.path.realpath(path)):
+            return f"{what} at {path} is installed where the sandbox cannot read it; install it {launcher.OUTSIDE_HIDDEN}"
+    data = settings.data_dir
+    if not data.exists():
+        return f"MiniMax Code's data directory {data} does not exist yet"
+    if not data.is_dir() or os.path.realpath(data) != str(data):
+        return f"MiniMax Code's data directory {data} is not a folder at its own path (no symbolic link on the way)"
+    kernel = sia_home / "kernel"
+    if data in (sia_home, kernel) or kernel in data.parents or data in kernel.parents:
+        return f"MiniMax Code's data directory {data} may not be SIA's home or inside its Kernel store"
+    if not mcode_logged_in(data):
+        return f"SIA's own MiniMax Code login is not in {data} yet"
+    if not mcode_native_delete(data):
+        return (f"{data}/config.yaml does not set permission.nativeDelete: true; without it MiniMax Code sends every "
+                "delete of an agent to a .Trash in the instance's home that the Kernel cannot remove")
+    return ""
+
+
+def mcode_argv(settings: Mcode, inst: launcher.Instance, resume_session: str | None = None) -> list[str]:
+    """MiniMax Code's command line (fixed).
+
+    - the prompt goes on standard input (--input -), never in an argument: a long prompt does not fit one;
+    - --permission full: the boundary is the Kernel's sandbox, not its own questions (headless it has no one to ask);
+    - --prompt-mode coding on every call, a resumed session included (a session keeps the mode it started with);
+    - no budget or timeout argument: MiniMax Code does not charge in dollars; the Kernel handles timeouts, the time
+      limit and stops, as it does for Codex.
+
+    Each time it first checks every plugin copy the Kernel holds, as a Claude Code start does: the instance reads the
+    skills from those copies (the prompt says where), and a changed copy must stop the call.
+    """
+    launcher.verify_plugin_copies()
+    return [
+        str(settings.node), str(settings.cli), "exec",
+        "--cwd", str(inst.write_zone),
+        "--input", "-",
+        "--output-format", "json",
+        "--permission", "full",
+        "--prompt-mode", "coding",
+        "--model", settings.model,
+        "--max-steps", str(settings.max_steps),
+        *(("--session", launcher.checked_session_id(resume_session)) if resume_session else ()),
+    ]
+
+
+def mcode_launch(inst: launcher.Instance, settings: Mcode, argv: list[str], prompt: str) -> launcher.Launch:
+    """MiniMax Code: SIA's own data directory (its login, which it refreshes there), the prompt on standard input."""
+    return launcher.Launch(tuple(argv), env=(("MINIMAX_DATA_DIR", str(settings.data_dir)),), secret=MCODE_DATA,
+                           stdin=prompt)
+
+
+class McodeAdapter:
+    name = "mcode"
+
+    def __init__(self, settings: Mcode) -> None:
+        self.settings = settings
+
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
+        return mcode_launch(inst, self.settings, mcode_argv(self.settings, inst, resume),
+                            codex_prompt(prompt, bool(resume), MCODE_PREAMBLE))
+
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+        return mcode_outcome(stdout, exit_code)
+
+    def unready(self, k) -> Unready | None:
+        why = mcode_problem(self.settings, k.home)
+        return Unready(why, f"Fix the Kernel config's mcode section, or run once in a terminal: "
+                            f"sia --home {k.home} {supply.program(self.name).login}") if why else None
+
+    def capped(self, k, run: str) -> Unready | None:
+        return None
 
 
 def gateway(kernel_dir: Path, run: str, config: dict) -> Gateway:
@@ -1612,7 +1819,7 @@ def _plain_role(role: str) -> str:
     return "implementer" if role == "implementer" else "reviewer"
 
 
-def _adapter(kind, behaviors: dict, opencode=None) -> Adapter:
+def _adapter(kind, behaviors: dict, opencode=None, mcode=None) -> Adapter:
     if kind == "claude-code":
         return ClaudeCodeAdapter()
     if kind == "codex":
@@ -1625,8 +1832,10 @@ def _adapter(kind, behaviors: dict, opencode=None) -> Adapter:
         return OpenCodeAdapter(opencode_settings(opencode))
     if kind == "fake-opencode":
         return FakeOpenCodeAdapter(behaviors)
+    if kind == "mcode":
+        return McodeAdapter(mcode_settings(mcode))
     raise ConfigError(f"SIA did not start: the Kernel config names an agent adapter (program) {kind!r} that it does not know"
-                      " (only \"claude-code\", \"codex\", \"opencode\", or for tests \"fake\", \"fake-codex\", "
+                      " (only \"claude-code\", \"codex\", \"opencode\", \"mcode\", or for tests \"fake\", \"fake-codex\", "
                       "\"fake-opencode\").")
 
 
@@ -1648,5 +1857,5 @@ def from_config(agent) -> Team:
     for slot in slots:
         for role in ROLES:
             if slot[role] not in adapters:
-                adapters[slot[role]] = _adapter(slot[role], behaviors, agent.get("opencode"))
+                adapters[slot[role]] = _adapter(slot[role], behaviors, agent.get("opencode"), agent.get("mcode"))
     return Team(slots, adapters)
