@@ -1154,14 +1154,16 @@ class Cursor:
 
 def cursor_settings(raw) -> Cursor:
     """Read the Kernel config's "cursor"; raise ConfigError when it is written wrong. Where the key file is and whether it
-    can be read, and whether the endpoint is a clean https address, is for cursor_problem to check before work starts."""
+    can be read is for cursor_problem to check before work starts."""
     if not isinstance(raw, dict):
         raise ConfigError("SIA did not start: a seat uses Cursor, but the Kernel config has no \"cursor\" section. Write: "
                           "{\"base_url\": \"https://...\", \"key_file\": \"/absolute/path\", "
                           "\"limits\": {\"per_call\": 1, \"per_run\": 1, \"per_day\": 1}}.")
-    if not isinstance(raw.get("base_url"), str):
+    try:
+        _base_url(raw.get("base_url"))
+    except ConfigError:
         raise ConfigError("SIA did not start: the Kernel config's cursor.base_url must be the model endpoint's address, "
-                          "starting with https://.")
+                          "starting with https://.") from None
     if not isinstance(raw.get("key_file"), str) or not Path(raw["key_file"]).is_absolute():
         raise ConfigError("SIA did not start: the Kernel config's cursor.key_file must be the absolute path of the file that "
                           "holds the model key.")
