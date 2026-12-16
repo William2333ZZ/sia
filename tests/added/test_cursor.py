@@ -8,6 +8,7 @@ fake one in a temp folder, and the model endpoint is a fake upstream. Its stream
 import dataclasses
 import json
 import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -244,6 +245,26 @@ enabled = ["pstack"]
                          sorted(held))
         self.assertEqual((staged / "skills" / "poteto-mode" / "SKILL.md").read_text(),
                          (plugin.copy / "skills" / "poteto-mode" / "SKILL.md").read_text())
+
+    def test_staged_helper_scripts_stay_executable_and_the_rest_does_not(self):
+        scripts = ("skills/show-me-your-work/scripts/log.sh", "skills/poteto-mode/scripts/watch-pr/watch-pr",
+                   "skills/poteto-mode/scripts/worktree-audit.sh", "skills/statechart/scripts/statechart")
+        copy = launcher.PLUGINS["pstack"].copy
+        before = {rel: (copy / rel).stat().st_mode for rel in scripts}
+        self.assertTrue(all(mode & 0o111 for mode in before.values()))
+        launch = self.adapter.launch(self.inst, "do it", Decimal("1"))
+        launcher.prepare_state(self.inst, launch=launch)
+        folder = self.inst.home / ".grok" / "installed-plugins" / agents.CURSOR_PLUGIN_DIR
+        for rel in scripts:
+            staged = folder / rel
+            self.assertTrue(staged.is_file(), rel)
+            self.assertTrue(stat.S_IMODE(staged.stat().st_mode) & 0o111, rel)
+            self.assertTrue(os.access(staged, os.X_OK), rel)
+        self.assertEqual(stat.S_IMODE((folder / "skills/poteto-mode/SKILL.md").stat().st_mode) & 0o777, 0o644)
+        for name, path in (("registry.json", self.inst.home / ".grok" / "installed-plugins" / "registry.json"),
+                           ("config.toml", self.inst.home / ".grok" / "config.toml")):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode) & 0o777, 0o644, name)
+        self.assertEqual({rel: (copy / rel).stat().st_mode for rel in scripts}, before)
 
     def test_a_resumed_session_keeps_only_its_sessions(self):
         launcher.prepare_state(self.inst)
