@@ -827,6 +827,7 @@ class FakeCodexAdapter(FakeAdapter):
 @dataclass(frozen=True)
 class OpenCode:
     """The Kernel config's "opencode"."""
+    section = "opencode"  # the Kernel config's section these settings are read from (the name the gateway's table keys it by)
     binary: Path
     provider: str
     model: str
@@ -836,9 +837,9 @@ class OpenCode:
     api: str = "responses"  # which interface of the gateway: responses or chat
 
 
-# The address OpenCode connects to in the sandbox: a port inside its own sandbox, out of reach from outside. The key
-# is fake; the real one never enters the sandbox.
-OPENCODE_PORT = 8765
+# The address OpenCode connects to in the sandbox: the gateway's port, which on Linux lies in the sandbox's own network
+# and on macOS the sandbox opens for a relay launch alone (ADR-0042). The key is fake; the real one never enters it.
+OPENCODE_PORT = launcher.GATEWAY_PORT
 OPENCODE_URL = f"http://127.0.0.1:{OPENCODE_PORT}"
 OPENCODE_KEY = "not-a-key"
 OPENCODE_NPM = {"responses": "@ai-sdk/openai", "chat": "@ai-sdk/openai-compatible"}
@@ -1122,10 +1123,16 @@ class McodeAdapter:
         return None
 
 
-def gateway(kernel_dir: Path, run: str, config: dict) -> Gateway:
-    """The model gateway of one call whose launch relays (OpenCode), with the "opencode" settings in force now (config):
+# The settings each program that may relay reads from the Kernel config: by program name, the section is its own. A new one is added here.
+GATEWAY_SETTINGS = {"opencode": opencode_settings}
+
+
+def gateway(kernel_dir: Path, run: str, config: dict, program: str) -> Gateway:
+    """The model gateway of one call whose launch relays, with the settings of the relaying program in force now (config):
     a cap raised during a Run counts from its next call. Raises ConfigError when it cannot be set up."""
-    return Gateway(opencode_settings(config.get("opencode")), kernel_dir, run)
+    if program not in GATEWAY_SETTINGS:
+        raise ConfigError(f"SIA did not start the call: {program} relays to the model gateway, which has no settings for it.")
+    return Gateway(GATEWAY_SETTINGS[program](config.get(program)), kernel_dir, run)
 
 
 # ====================================================================== the model gateway (ADR-0030)
@@ -1135,7 +1142,7 @@ def gateway(kernel_dir: Path, run: str, config: dict) -> Gateway:
 # socket. The Kernel puts in the real key, passes the request to the gateway, counts tokens on the way, and stops
 # passing requests once a cap is reached.
 
-GATEWAY_SOCKET = "model.sock"
+GATEWAY_SOCKET = launcher.GATEWAY_SOCKET
 # Runs in the sandbox: listens on the port, joins it to the socket, then starts the command after it; it exits when the
 # command exits, with the same exit code.
 GATEWAY_BOOT = """
@@ -1362,8 +1369,8 @@ def token_gate(settings: OpenCode, kernel_dir: Path, run: str) -> tuple[str, str
 
 
 def _cap_text(settings: OpenCode, cap: str, used: int) -> str:
-    return (f"OpenCode used {used} tokens and reached the {CAPS[cap]} limit (the Kernel config's opencode.limits.{cap}, "
-            f"now {settings.limits[cap]}).")
+    return (f"{type(settings).__name__} used {used} tokens and reached the {CAPS[cap]} limit "
+            f"(the Kernel config's {settings.section}.limits.{cap}, now {settings.limits[cap]}).")
 
 
 def token_status(kernel_dir: Path, raw: dict) -> str:
@@ -1546,6 +1553,8 @@ class Gateway:
         with self._lock:
             if status < 300:
                 self.streak = 0
+            if status == 401 and not self.hit:  # the key was refused: a login problem, nothing more goes upstream (ADR-0042)
+                self._mark("login", "The model gateway answered HTTP 401: the model key was refused")
             if status != 429:
                 return
             now = time.monotonic()
@@ -1592,11 +1601,13 @@ class Gateway:
         The upstream refusing for quota ends it at once: OpenCode would only retry."""
         return self.refused_until is not None or (bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS)
 
-    def ended_by(self) -> Quota | Cap | None:
-        """What of the gateway's stops the call: its cap for the call or the Run, its daily cap (try again tomorrow), or
-        the upstream's quota refusal (try again when it said). hit_text says which."""
+    def ended_by(self) -> Quota | Cap | Login | None:
+        """What of the gateway's stops the call: its cap for the call or the Run, its daily cap (try again tomorrow), the
+        upstream's quota refusal (try again when it said), or a refused model key (a login problem). hit_text says which."""
         if self.hit in ("per_call", "per_run"):
             return Cap()
+        if self.hit == "login":
+            return Login()
         if self.hit:
             return Quota(tomorrow())
         return Quota(self.refused_until) if self.refused_until is not None else None
