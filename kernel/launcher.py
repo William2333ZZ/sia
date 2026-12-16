@@ -806,7 +806,8 @@ def _login(launch: Launch) -> Secret | None:
 
 # The variables a launch may add to the base environment, by program family: exactly these names, nothing else.
 LAUNCH_ENV = {"codex": ("CODEX_HOME",),  # Codex's home is the .codex of its fake home
-              "mcode": ("MINIMAX_DATA_DIR",)}  # MiniMax Code's own data directory (mcode.data_dir in the Kernel config)
+              "mcode": ("MINIMAX_DATA_DIR",),  # MiniMax Code's own data directory (mcode.data_dir in the Kernel config)
+              "cursor": ("GROK_HOME",)}  # Cursor's own home is the .grok of its fake home
 # In the environment of every agent call (Launch.agent), never of a check the Kernel runs itself: bin/test reads it to
 # refuse a whole-suite run, which outlasts one call. It saves a call's time; it is no safety limit.
 AGENT_MARK = "SIA_AGENT"

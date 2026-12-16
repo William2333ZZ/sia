@@ -52,9 +52,14 @@ _MCODE = Program("mcode", "mcode", "MiniMax Code", "MiniMax", False, linux=NO, l
                  settings="mcode", login="mcode-login",
                  install="see https://agent.minimax.cn/docs/cli/quick-start, and install it outside /Users, /Volumes "
                          "and the temp folders, where the sandbox can read it")
+# Cursor's headless agent (cursor-agent), run through the Kernel's model gateway: the model key stays with the Kernel,
+# the instance reaches MiniMax-M4 only through the gateway. macOS only for now.
+_CURSOR = Program("cursor", "cursor", "Cursor", "MiniMax", False, linux=NO, limits_tools=False,
+                  settings="cursor", command="cursor-agent", known=("~/.local/bin/cursor-agent",),
+                  install="curl https://cursor.com/install -fsS | bash")
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
-    _CLAUDE, _CODEX, _OPENCODE, _MCODE,
+    _CLAUDE, _CODEX, _OPENCODE, _MCODE, _CURSOR,
     replace(_CLAUDE, name="fake", plain="fake Claude", linux=YES, fake=True, egress=()),
     replace(_CODEX, name="fake-codex", plain="fake Codex", linux=YES, fake=True),
     replace(_OPENCODE, name="fake-opencode", plain="fake OpenCode", settings="", fake=True),

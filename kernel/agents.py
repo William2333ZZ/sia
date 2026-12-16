@@ -1123,8 +1123,148 @@ class McodeAdapter:
         return None
 
 
+# ====================================================================== Cursor (cursor-agent)
+
+CURSOR_ID = "minimax-m4"  # the model table in the instance's config.toml that -m selects
+CURSOR_MODEL = "MiniMax-M4"  # the model the gateway asks the endpoint for
+# The config.toml of the instance's own GROK_HOME: the model table -m selects, pointing at the Kernel's gateway in the
+# sandbox with a key that is not one (the gateway puts in the real key, outside).
+CURSOR_CONFIG = (f"[model.{CURSOR_ID}]\nmodel = \"{CURSOR_MODEL}\"\nbase_url = \"{OPENCODE_URL}\"\n"
+                 f"api_key = \"{OPENCODE_KEY}\"\napi_backend = \"chat_completions\"\ncontext_window = 1000000\n")
+CURSOR_PREAMBLE = ("(Kernel note: you are Cursor's headless agent; the instructions below were written for Claude Code too. "
+                   + _SKILLS_NOTE)
+
+
+@dataclass(frozen=True)
+class Cursor:
+    """The Kernel config's "cursor"."""
+    section = "cursor"  # the Kernel config's section these settings are read from (the name the gateway's table keys it by)
+    base_url: str  # the model endpoint the gateway sends to; in the sandbox the instance sees the gateway's address
+    key_file: Path  # the file that holds the real model key; it never enters an instance
+    limits: dict  # {"per_call", "per_run", "per_day"}: tokens
+    max_turns: int = 60  # the most turns one call may take
+
+
+def cursor_settings(raw) -> Cursor:
+    """Read the Kernel config's "cursor"; raise ConfigError when it is written wrong. Whether the program is installed, the
+    key file is in a place of its own and the endpoint is a clean https address is for cursor_problem to check."""
+    if not isinstance(raw, dict):
+        raise ConfigError("SIA did not start: a seat uses Cursor, but the Kernel config has no \"cursor\" section. "
+                          "Write: {\"base_url\": \"https://host/v1\", \"key_file\": \"/absolute/path\", \"limits\": {...}}.")
+    if not isinstance(raw.get("key_file"), str) or not Path(raw["key_file"]).is_absolute():
+        raise ConfigError("SIA did not start: the Kernel config's cursor.key_file must be the absolute path of the file that holds the model key.")
+    caps = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
+    for key in CAPS:
+        n = caps.get(key)
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise ConfigError(f"SIA did not start: the Kernel config's cursor.limits must give the token limits "
+                              f"{', '.join(CAPS.values())} ({', '.join(CAPS)}; each a whole number above 0).")
+    turns = raw.get("max_turns", 60)
+    if isinstance(turns, bool) or not isinstance(turns, int) or turns < 1:
+        raise ConfigError("SIA did not start: the Kernel config's cursor.max_turns must be a whole number of 1 or more (the most turns one call may take).")
+    return Cursor(raw.get("base_url"), Path(raw["key_file"]), {key: caps[key] for key in CAPS}, turns)
+
+
+def cursor_problem(settings: Cursor, sia_home: Path) -> str:
+    """Checked before work starts: the model key file is where no instance reads it and the Kernel can, and the endpoint
+    is a clean https address."""
+    key = settings.key_file
+    in_home = sia_home in key.parents and sia_home / "kernel" not in key.parents
+    if os.path.realpath(key) != str(key) or in_home or not launcher.hidden(str(key)):
+        return (f"The model key file {key} is in the wrong place: it must be a path of its own (no symbolic link), not in "
+                "SIA's home folder (there only under kernel/), and in a folder the sandbox hides from instances")
+    try:
+        read_key(key)
+    except ConfigError as e:
+        return str(e).rstrip(".")
+    try:
+        _base_url(settings.base_url)
+    except ConfigError:
+        return "The Kernel config's cursor.base_url must be the model endpoint's address, starting with https://"
+    return ""
+
+
+def _cursor_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
+    """Resuming a Cursor session keeps only the folder where it stores sessions (GROK_HOME/sessions); the rest of its
+    home is cleared as usual."""
+    launcher.checked_session_id(resume)
+    chain = [inst.home]
+    for name in (".grok", "sessions"):
+        chain.append(chain[-1] / name)
+    return [chain[-1]] if all(p.is_dir() and not p.is_symlink() for p in chain) else []
+
+
+def _last_result(stdout: str) -> dict:
+    """The last result event of a stream-json output, {} when there is none."""
+    final = {}
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(ev, dict) and ev.get("type") == "result":
+            final = ev
+    return final
+
+
+def cursor_outcome(stdout: str, exit_code: int) -> CallOutcome:
+    """cursor-agent's output: the result line, read as Claude Code's. It prints no total_cost_usd (the cost is unknown:
+    None), no modelUsage (the model stays empty) and its usage in camelCase, which becomes the Kernel's token names. It
+    prints no plan reading. With no result line the call failed; what stopped it (a refused key: the gateway's 401) is
+    read from the gateway, not here."""
+    out, final = parse_claude_json(stdout, exit_code), _last_result(stdout)
+    usage = final.get("usage") if isinstance(final.get("usage"), dict) else {}
+    named = (("input", "inputTokens"), ("cache_read", "cacheReadTokens"), ("cache_write", "cacheWriteTokens"),
+             ("output", "outputTokens"))
+    tokens = {key: int(n) for key, name in named
+              if isinstance(n := usage.get(name), (int, float)) and not isinstance(n, bool)}
+    return _said(dataclasses.replace(out, session_total_usd=None), None, tokens or None)
+
+
+class CursorAdapter:
+    name = "cursor"
+
+    def __init__(self, settings: Cursor) -> None:
+        self.settings = settings
+
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
+        """One Cursor start. The fixed command line (the prompt on standard input with -p and no value, stream-json, the
+        model table -m names, a turn limit, nothing that asks a person or reaches the internet, --sandbox disabled: the
+        boundary is the Kernel's sandbox) runs behind EGRESS_BOOT, the boot that keeps the program's standard input and
+        joins the gateway's port to this call's socket. The instance gets its own GROK_HOME with the Kernel's
+        config.toml, the prompt with the Kernel's note in front of a new session's, and on a resume only its sessions."""
+        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT))
+        argv = [str(launcher.program_file("cursor")), "-p", "--output-format", "stream-json", "-m", CURSOR_ID,
+                "--max-turns", str(self.settings.max_turns), "--permission-mode", "bypassPermissions", "--sandbox",
+                "disabled", "--no-memory", "--no-auto-update", "--disable-web-search",
+                *(("-r", launcher.checked_session_id(resume)) if resume else ())]
+        return launcher.Launch((*boot, *argv), env=(("GROK_HOME", str(inst.home / ".grok")),), relay=True,
+                               files=((".grok/config.toml", CURSOR_CONFIG),),
+                               keep=_kept(inst, _cursor_sessions(inst, resume)) if resume else (),
+                               stdin=codex_prompt(prompt, bool(resume), CURSOR_PREAMBLE))
+
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+        return cursor_outcome(stdout, exit_code)
+
+    def unready(self, k) -> Unready | None:
+        """Its program is installed where an instance can run it; its model key is not where instances read, and the
+        Kernel can read it (ADR-0030)."""
+        if missing := not_installed(self.name):
+            return missing
+        why = cursor_problem(self.settings, k.home)
+        return Unready(why, "Fix the model key file or the Kernel config's cursor section") if why else None
+
+    def capped(self, k, run: str) -> Unready | None:
+        """The gateway's tokens for today (until the next midnight) or for this Run (until a person raises the cap)."""
+        cap, why = token_gate(self.settings, k.kernel_dir, run)
+        if cap == "per_day":
+            return Unready(why, until=tomorrow())
+        return Unready(why, fix="raise this limit in the Kernel config first") if cap else None
+
+
 # The settings each program that may relay reads from the Kernel config: by program name, the section is its own. A new one is added here.
-GATEWAY_SETTINGS = {"opencode": opencode_settings}
+GATEWAY_SETTINGS = {"opencode": opencode_settings, "cursor": cursor_settings}
 
 
 def gateway(kernel_dir: Path, run: str, config: dict, program: str) -> Gateway:
@@ -1830,7 +1970,7 @@ def _plain_role(role: str) -> str:
     return "implementer" if role == "implementer" else "reviewer"
 
 
-def _adapter(kind, behaviors: dict, opencode=None, mcode=None) -> Adapter:
+def _adapter(kind, behaviors: dict, opencode=None, mcode=None, cursor=None) -> Adapter:
     if kind == "claude-code":
         return ClaudeCodeAdapter()
     if kind == "codex":
@@ -1845,8 +1985,10 @@ def _adapter(kind, behaviors: dict, opencode=None, mcode=None) -> Adapter:
         return FakeOpenCodeAdapter(behaviors)
     if kind == "mcode":
         return McodeAdapter(mcode_settings(mcode))
+    if kind == "cursor":
+        return CursorAdapter(cursor_settings(cursor))
     raise ConfigError(f"SIA did not start: the Kernel config names an agent adapter (program) {kind!r} that it does not know"
-                      " (only \"claude-code\", \"codex\", \"opencode\", \"mcode\", or for tests \"fake\", \"fake-codex\", "
+                      " (only \"claude-code\", \"codex\", \"opencode\", \"mcode\", \"cursor\", or for tests \"fake\", \"fake-codex\", "
                       "\"fake-opencode\").")
 
 
@@ -1868,5 +2010,5 @@ def from_config(agent) -> Team:
     for slot in slots:
         for role in ROLES:
             if slot[role] not in adapters:
-                adapters[slot[role]] = _adapter(slot[role], behaviors, agent.get("opencode"), agent.get("mcode"))
+                adapters[slot[role]] = _adapter(slot[role], behaviors, agent.get("opencode"), agent.get("mcode"), agent.get("cursor"))
     return Team(slots, adapters)

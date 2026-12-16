@@ -56,13 +56,24 @@ class Case(unittest.TestCase):
 
 class EverySupplierAnswersTheSameQuestion(Case):
     def test_set_up_and_logged_in_every_program_can_start(self):
+        self.addCleanup(launcher.use_tools, dict(launcher._tools))
+        cursor = {"base_url": "https://gw.invalid/v1", "key_file": str(self.d / "home" / "kernel" / "model.key"),
+                  "limits": self.opencode["limits"]}
         for name in supply.PROGRAMS:
             # MiniMax Code's programs are named in its section and must be where the sandbox reads them: this folder is
-            # in the system's temporary directory, which the sandbox hides.
-            readable = mock.patch.object(launcher, "hidden", lambda path: False) if name == "mcode" else nullcontext()
+            # in the system's temporary directory, which the sandbox hides. Cursor's program is named in tools as one
+            # the sandbox reads (/usr/bin/true), and its key file is in a folder it hides.
+            if name == "mcode":
+                readable = mock.patch.object(launcher, "hidden", lambda path: False)
+            elif name == "cursor":
+                readable = mock.patch.object(launcher, "hidden", lambda path: path != "/usr/bin/true")
+            else:
+                readable = nullcontext()
             with self.subTest(name), readable, \
                     mock.patch.object(launcher, "SYSTEM", "linux" if "opencode" in name else "darwin"):
-                k = self.kernel(name)
+                k = self.kernel(name, **({"cursor": cursor} if name == "cursor" else {}))
+                if name == "cursor":
+                    launcher.use_tools({"cursor": "/usr/bin/true"})
                 self.store_codex_login(k)
                 adapter = agents.from_config(k.config.checked().agent).adapters[name]
                 self.assertIsNone(adapter.unready(k))
