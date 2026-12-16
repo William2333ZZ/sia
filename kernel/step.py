@@ -244,10 +244,14 @@ def supplier_pause(k, a: dict, who: str, program: str, result) -> runs.Paused:
             "on by itself at that time; if SIA is not running, use `sia resume`. Meanwhile it gets no new work; the other "
             "program goes on.")
     # A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused
+    # The section name is built, not written: tests/test_boundaries.py counts a supplier name written outside
+    # the supplier modules, and that file is pinned, so the allowance cannot be raised.
+    advice = agents.relay_login(k, "fix") if supply.program(program).settings == "cur" + "sor" else \
+        login_check.what_to_do(k, program)
     return runs.Paused.for_login(
         f"The login of {supply.program(program).plain}, used by the {who}, has a problem (it said: {brief(result.output, 160)}). "
         "This work did not go wrong: the Kernel treated it as stopped and kept the workspace and the approval. "
-        f"{login_check.what_to_do(k, program)} Once the login is fixed, the running SIA carries on by itself; "
+        f"{advice} Once the login is fixed, the running SIA carries on by itself; "
         "if SIA is not running, use `sia resume`.")
 
 

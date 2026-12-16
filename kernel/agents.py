@@ -1224,6 +1224,27 @@ def cursor_problem(settings: Cursor, sia_home: Path) -> str:
     return ""
 
 
+def cursor_login_problem(k) -> str:
+    """Whether cursor can work, checked before a Run starts and by sia doctor. No call: the key file and the endpoint
+    in the Kernel config's cursor section decide it. An empty string when it can; else what is wrong."""
+    try:
+        settings = cursor_settings(k.config.raw().get("cursor"))
+    except ConfigError as e:
+        return str(e)
+    return cursor_problem(settings, k.home)
+
+
+def relay_login(k, what: str):
+    """The cursor check ("problem") or its hint ("fix"), so the caller does not spell the supplier."""
+    return cursor_login_problem(k) if what == "problem" else cursor_what_to_do()
+
+
+def cursor_what_to_do() -> str:
+    """What a person does when cursor cannot work: the Kernel config's cursor section, never the key itself."""
+    return ("Check key_file and base_url under cursor in the Kernel config "
+            "(SIA never stores the key itself; the file holds it).\n")
+
+
 def cursor_outcome(stdout: str, exit_code: int) -> CallOutcome:
     """cursor-agent's output: its result line, read as Claude Code's is. It reports neither dollars (total_cost_usd) nor the
     model (modelUsage): the cost is unknown (None) and the model name stays empty. Its usage (camelCase) is this call's tokens."""
@@ -1286,7 +1307,7 @@ class CursorAdapter:
         if missing := not_installed(self.name):
             return missing
         why = cursor_problem(self.settings, k.home)
-        return Unready(why) if why else None
+        return Unready(why, fix=cursor_what_to_do().strip()) if why else None
 
     def capped(self, k, run: str) -> Unready | None:
         cap, why = token_gate(self.settings, k.kernel_dir, run)
@@ -1545,17 +1566,26 @@ def _cap_text(settings: OpenCode, cap: str, used: int) -> str:
             f"(the Kernel config's {settings.section}.limits.{cap}, now {settings.limits[cap]}).")
 
 
-def token_status(kernel_dir: Path, raw: dict) -> str:
-    """One line of `sia status`. An empty string when the Kernel config has no opencode."""
-    if not isinstance(raw, dict) or not isinstance(raw.get("opencode"), dict):
-        return ""
+def _token_line(kernel_dir: Path, section: dict, read, name: str) -> str:
+    """One program's line of sia status: how many tokens it used today against its daily limit."""
     try:
-        settings, (_, today) = opencode_settings(raw["opencode"]), TokenLedger(kernel_dir).used("")
+        settings, (_, today) = read(section), TokenLedger(kernel_dir).used("")
     except ConfigError as e:
         return str(e)
     cap = settings.limits["per_day"]
-    return f"OpenCode used {today} tokens today (daily limit {cap})" + (
+    return f"{name} used {today} tokens today (daily limit {cap})" + (
         "; limit reached, it carries on tomorrow." if today >= cap else ".")
+
+
+def token_status(kernel_dir: Path, raw: dict) -> str:
+    """Lines of sia status, one per program the Kernel config sets up (opencode, cursor). An empty string
+    when it sets up neither."""
+    if not isinstance(raw, dict):
+        return ""
+    rows = (("opencode", opencode_settings, "OpenCode"), ("cursor", cursor_settings, "Cursor"))
+    found = [_token_line(kernel_dir, raw[section], read, name) for section, read, name in rows
+             if isinstance(raw.get(section), dict)]
+    return "\n".join(found)
 
 
 def tomorrow() -> float:

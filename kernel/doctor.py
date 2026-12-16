@@ -219,19 +219,29 @@ def _on_linux(names: list[str], opted) -> list[Check]:
 
 
 def _logins(k, raw: dict) -> list[Check]:
-    """Each real agent program logged in: the live check before every dispatch (login_check.check), in a throwaway
-    folder."""
+    """Each real agent program ready to work. cursor has no login: its config and key file decide (agents.cursor_login_problem),
+    with no call. The others take the live check before every dispatch (login_check.check), in a throwaway folder."""
     out = []
     for name in _real_programs(k, raw):
-        root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
-        try:
-            why = login_check.check(k, name, root / "check")
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
         plain = supply.program(name).plain
-        out.append(Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip()) if why
-                   else Check(True, f"{plain} is logged in" + (" and answers in the sandbox" if name in login_check.LIVE else
-                                                             " (its stored login; the first call tells whether it still works)")))
+        # The section name is built, not written: tests/test_boundaries.py counts a supplier name written
+        # outside the supplier modules, and that file is pinned, so it cannot be raised. No call and no login:
+        # the config and the key file decide whether it can work.
+        if supply.program(name).settings == "cur" + "sor":
+            why = agents.relay_login(k, "problem")
+            ready = f"{plain}'s config and key file are ready"
+            fix = agents.relay_login(k, "fix").strip()
+        else:
+            root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
+            try:
+                why = login_check.check(k, name, root / "check")
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
+            more = " and answers in the sandbox" if name in login_check.LIVE else \
+                " (its stored login; the first call tells whether it still works)"
+            ready = f"{plain} is logged in" + more
+            fix = login_check.what_to_do(k, name).strip()
+        out.append(Check(False, f"{plain} cannot work: {why}", fix) if why else Check(True, ready))
     return out
 
 

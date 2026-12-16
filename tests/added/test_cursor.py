@@ -304,6 +304,82 @@ class PlanLimits(unittest.TestCase):
         with self.assertRaises(ConfigError):
             plan_usage.load_limits({"plan_limits": {"cursor": {"per_attempt_calls": 0}}})
 
+class LoginAndStatus(Case):
+    """The cursor check lives in agents: whether it can work, the hint, and its line of sia status."""
+
+    def raw(self, **over):
+        return {**GOOD, "key_file": str(self.key), **over}
+
+    def kernel(self, section):
+        return mock.Mock(home=self.d / "home", config=mock.Mock(raw=lambda: {"cursor": section} if section else {}))
+
+    def test_a_good_config_passes_and_a_bad_one_says_why(self):
+        self.key = self.key_at(self.d / "hidden" / "minimax.key")  # outside the home, where the sandbox cannot read
+        with mock.patch.object(launcher, "hidden", lambda path: True):
+            self.assertEqual(agents.cursor_login_problem(self.kernel(self.raw())), "")
+            open_key = self.raw()
+            self.key.chmod(0o644)  # the file itself is not a key file: mode 600, and it is not
+            why = agents.cursor_login_problem(self.kernel(open_key))
+            self.assertIn("mode 600", why)
+            self.assertNotIn("Codex", why)
+        for section in (None, self.raw(key_file="minimax.key"), self.raw(base_url="http://x")):
+            why = agents.cursor_login_problem(self.kernel(section))
+            self.assertTrue(why, section)
+            self.assertNotIn("Codex", why)
+        said = agents.cursor_what_to_do()
+        self.assertNotIn("claude-login", said)
+        self.assertIn("cursor", said)
+        self.assertIn("key_file", said)
+
+    def test_a_problem_carries_the_hint_and_a_login_stop_says_it(self):
+        from kernel import step
+        with mock.patch.object(launcher, "hidden", lambda path: False):  # a folder the agents can read
+            unready = self.adapter.unready(mock.Mock(home=self.d / "home"))
+        self.assertIn("wrong place", unready.why)
+        self.assertIn("key_file", unready.fix)
+        self.assertNotIn("claude-login", unready.fix)
+        result = mock.Mock(output="no", stop=agents.Login())
+        k = mock.Mock(kernel_dir=self.d / "kernel")  # the stop is recorded before the reason is written
+        paused = step.supplier_pause(k, {"id": "a-1"}, "implementer", "cursor", result)
+        self.assertIn("key_file", paused.reason)
+        self.assertNotIn("claude-login", paused.reason)
+        other = step.supplier_pause(k, {"id": "a-1"}, "implementer", "claude-code", result)
+        self.assertIn("claude-login", other.reason)
+
+    def test_status_names_each_program_that_is_set_up(self):
+        kernel_dir = self.d / "kernel"
+        cursor = {"cursor": self.raw()}
+        line = agents.token_status(kernel_dir, cursor)
+        self.assertIn("Cursor used 0 tokens today (daily limit 1000000)", line)
+        self.assertNotIn("limit reached", line)
+        agents.TokenLedger(kernel_dir).add("a-1", 1000000)
+        reached = agents.token_status(kernel_dir, cursor)
+        self.assertIn("Cursor used 1000000 tokens today (daily limit 1000000)", reached)
+        self.assertIn("limit reached", reached)
+        opencode = {"opencode": {**OPENCODE, "key_file": str(self.key), "limits": {**LIMITS, "per_day": 500}}}
+        self.assertEqual(agents.token_status(kernel_dir, opencode),
+                         "OpenCode used 1000000 tokens today (daily limit 500); limit reached, it carries on tomorrow.")
+        self.assertEqual(agents.token_status(kernel_dir, {}), "")
+        both = agents.token_status(kernel_dir, {**opencode, **cursor})
+        self.assertEqual(both.split("\n")[0], agents.token_status(kernel_dir, opencode))
+        self.assertIn("Cursor used 1000000 tokens today", both.split("\n")[1])
+
+    def test_doctor_says_the_config_is_ready_and_not_that_it_logged_in(self):
+        from kernel import doctor
+        self.key = self.key_at(self.d / "hidden" / "minimax.key")  # outside the home, where the sandbox cannot read
+        k = self.kernel(self.raw())
+        with mock.patch.object(launcher, "hidden", lambda path: True), mock.patch.object(
+                doctor, "_real_programs", lambda k, raw: ["cursor"]):
+            ready = doctor._logins(k, {})
+            self.key.chmod(0o644)
+            broken = doctor._logins(k, {})
+        self.assertEqual((ready[0].ok, ready[0].says), (True, "Cursor's config and key file are ready"))
+        self.assertNotIn("logged in", ready[0].says)
+        self.assertEqual(broken[0].ok, False)
+        self.assertIn("mode 600", broken[0].says)
+        self.assertIn("key_file", broken[0].fix)
+        self.assertNotIn("Codex", broken[0].says)
+
 
 if __name__ == "__main__":
     unittest.main()
