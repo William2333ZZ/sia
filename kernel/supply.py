@@ -46,9 +46,15 @@ _CODEX = Program("codex", "codex", "Codex", "Codex", False, linux=NO, limits_too
                  known=("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",))
 _OPENCODE = Program("opencode", "opencode", "OpenCode", "OpenCode", False, linux=YES, limits_tools=False,
                     settings="opencode")
+# MiniMax Code's CLI, run headless. Which Node.js, program file, data directory and model it uses are in the Kernel
+# config's "mcode": no place is known here, and the program needs a Node.js the sandbox can read. macOS only for now.
+_MCODE = Program("mcode", "mcode", "MiniMax Code", "MiniMax", False, linux=NO, limits_tools=False,
+                 settings="mcode", login="mcode-login",
+                 install="see https://agent.minimax.cn/docs/cli/quick-start, and install it outside /Users, /Volumes "
+                         "and the temp folders, where the sandbox can read it")
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
-    _CLAUDE, _CODEX, _OPENCODE,
+    _CLAUDE, _CODEX, _OPENCODE, _MCODE,
     replace(_CLAUDE, name="fake", plain="fake Claude", linux=YES, fake=True, egress=()),
     replace(_CODEX, name="fake-codex", plain="fake Codex", linux=YES, fake=True),
     replace(_OPENCODE, name="fake-opencode", plain="fake OpenCode", settings="", fake=True),
@@ -63,3 +69,10 @@ def program(name: str) -> Program:
         raise LookupError(f"{name!r} is no agent program the Kernel knows (kernel/supply.py PROGRAMS: "
                           f"{', '.join(PROGRAMS)})")
     return PROGRAMS[name]
+
+
+def needs_keychain(programs) -> bool:
+    """Whether instances of these programs may read the macOS keychain: only a Claude Code instance has anything to
+    read there (its own login, until the Kernel holds one of its own, #22), and the keychain also holds the owner's
+    GitHub login (ADR-0010). A home whose seats are other programs gives its instances none of it."""
+    return any(program(p).family == "claude-code" for p in programs if p in PROGRAMS)

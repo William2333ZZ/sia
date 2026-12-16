@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from contextlib import nullcontext
 import time
 import unittest
 from decimal import Decimal
@@ -33,10 +34,17 @@ class Case(unittest.TestCase):
         self.opencode = {"binary": str(self.d / "tools" / "bin" / "opencode"), "provider": "gw", "model": "m",
                          "base_url": "https://gw.invalid/v1", "key_file": str(key),
                          "limits": {"per_call": 1000, "per_run": 2000, "per_day": 3000}}
+        node, cli, data = self.d / "tools" / "bin" / "node", self.d / "tools" / "bin" / "mcode-cli.js", self.d / "mcode-data"
+        node.write_text("")
+        cli.write_text("")
+        (data / "auth" / "prod" / "cn" / "mcode-public").mkdir(parents=True)
+        (data / "auth" / "prod" / "cn" / "mcode-public" / "auth-state.json").write_text("{}")
+        (data / "config.yaml").write_text("permission:\n  nativeDelete: true\n")
+        self.mcode = {"node": str(node), "cli": str(cli), "data_dir": str(data), "model": "minimax/MiniMax-M4"}
 
     def kernel(self, *programs: str, **extra) -> Kernel:
         raw = {"limits": {"per_attempt_usd": 5, "per_attempt_minutes": 60}, "opencode": self.opencode,
-               "sandbox_read": [str(self.d / "tools")],
+               "mcode": self.mcode, "sandbox_read": [str(self.d / "tools")],
                "agent": {"slots": [{"implementer": p, "reviewer": p} for p in programs]}, **extra}
         (self.d / "home" / "kernel" / "config.json").write_text(json.dumps(raw))
         return Kernel(self.d / "home")
@@ -49,7 +57,11 @@ class Case(unittest.TestCase):
 class EverySupplierAnswersTheSameQuestion(Case):
     def test_set_up_and_logged_in_every_program_can_start(self):
         for name in supply.PROGRAMS:
-            with self.subTest(name), mock.patch.object(launcher, "SYSTEM", "linux" if "opencode" in name else "darwin"):
+            # MiniMax Code's programs are named in its section and must be where the sandbox reads them: this folder is
+            # in the system's temporary directory, which the sandbox hides.
+            readable = mock.patch.object(launcher, "hidden", lambda path: False) if name == "mcode" else nullcontext()
+            with self.subTest(name), readable, \
+                    mock.patch.object(launcher, "SYSTEM", "linux" if "opencode" in name else "darwin"):
                 k = self.kernel(name)
                 self.store_codex_login(k)
                 adapter = agents.from_config(k.config.checked().agent).adapters[name]

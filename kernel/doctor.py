@@ -184,7 +184,17 @@ def _programs(k, raw: dict | None) -> list[Check]:
     """Each real agent program the home's config uses: installed, in a form the sandbox runs. The first entry says
     whether all of them are."""
     out = []
+    try:
+        team = agents.from_config(k.config.checked().agent) if raw is not None else None
+    except limits.ConfigError:
+        team = None  # the config check says why
     for name in _real_programs(k, raw):
+        if team is not None and supply.program(name).settings:
+            # the Kernel config names its programs: the adapter says whether it can start, as startable does before a Run
+            unready = team.adapters[name].unready(k)
+            out.append(Check(False, unready.why, unready.fix) if unready
+                       else Check(True, f"{supply.program(name).plain} is installed and can start"))
+            continue
         installed = _tool(name, True, agents.install_fix(name))
         if installed.ok and (unready := agents.not_installed(name)):  # found, but not in a form the sandbox runs
             installed = Check(False, unready.why, unready.fix)
@@ -220,7 +230,8 @@ def _logins(k, raw: dict) -> list[Check]:
             shutil.rmtree(root, ignore_errors=True)
         plain = supply.program(name).plain
         out.append(Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip()) if why
-                   else Check(True, f"{plain} is logged in and answers in the sandbox"))
+                   else Check(True, f"{plain} is logged in" + (" and answers in the sandbox" if name in login_check.LIVE else
+                                                             " (its stored login; the first call tells whether it still works)")))
     return out
 
 

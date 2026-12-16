@@ -56,11 +56,14 @@ On macOS, unless `sia claude-login` stored a token of SIA's own, agents read the
 the `gh` login, so they can do anything the owner's GitHub account can. With the token stored, the keychain
 files and the `gh` settings become unreadable. The GitHub broker that ADR-0009 planned was not built.
 The first version traded this exposure for a simpler Kernel.
+The owner decided on 2026-12-15 that a home whose seats do not include Claude Code reads no keychain at all: its
+instances get neither the keychain nor the `gh` login, and its project Runs need no Claude login.
 While agents can read the keychain, no project Run starts, and no Run starts while GitHub reports SIA's queue
 repository public or `github.public` is set. When GitHub does not answer and nothing declares it public, Runs
 go ahead.
-Enforced by `launcher.reads_keychain`, `desks.keychain_exposed`, `project_flow.keychain_problem`,
-`tests/test_claude_login.py`, `tests/test_trusted_authors.py` and `tests/test_projects.py`.
+Enforced by `launcher.reads_keychain`, `config.reads_keychain`, `supply.needs_keychain`, `desks.keychain_exposed`,
+`project_flow.keychain_problem`, `tests/test_claude_login.py`, `tests/test_trusted_authors.py`,
+`tests/test_projects.py` and `tests/test_mcode.py`.
 
 ## ADR-0012. The orchestration is trusted; the Kernel holds the floor
 
@@ -284,6 +287,27 @@ It has never run on a real Linux machine; `docs/linux/vm-test.sh` is the test th
 The opt-in stays until that test passes on each target.
 Enforced by `launcher.linux_problem`, `kernel/egress.py`, `tests/test_egress.py` and
 `tests/test_linux_launcher.py`.
+
+## ADR-0041. MiniMax Code is an agent program like the others
+
+A seat may name `mcode`, MiniMax Code's CLI run headless, as its implementer or reviewer (macOS only). It is a
+supplier of its own in `kernel/supply.py`: its command line and result are read in `kernel/agents.py`, its sandbox
+rules in `kernel/launcher.py`, and the rest of the Kernel asks `supply.program(name)` as it does for the others.
+Two things differ from Claude Code and Codex, both measured on 2026-12-14:
+
+- its login lives in a data directory that has to stay at one path (a copy of the directory is not a login), and an
+  instance writes there (refreshed login, sessions, caches, logs), so the Kernel hands over that one folder, readable
+  and writable, and nothing else of the person's own `~/.minimax`;
+- it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and the reasons it writes on
+  standard error are not read: a failure is recorded by status and exit code;
+- its agents' `rm` moves files into `$HOME/.Trash` unless the data directory's config sets `permission.nativeDelete`.
+  macOS gives that folder an ACL that denies deleting it, and the Kernel could not wipe the instance's home before
+  its next call, so the adapter does not start without the setting.
+
+It reads the Kernel's skill copies from their paths, as Codex and OpenCode do; it cannot load them as a plugin.
+Enforced by `kernel/supply.py`, `kernel/agents.py` (`mcode_settings`, `mcode_problem`, `mcode_argv`,
+`parse_mcode_json`, `login_dir`, `mcode_native_delete`), `kernel/launcher.py` (`SECRETS`, `LAUNCH_ENV`, `_launch_rules`),
+`kernel/login_check.py` (`sign_in`) and `tests/test_mcode.py`.
 
 ## ADR-0040. An agent judges the Order screen's word hits
 
