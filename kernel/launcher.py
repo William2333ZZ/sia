@@ -806,7 +806,8 @@ def _login(launch: Launch) -> Secret | None:
 
 # The variables a launch may add to the base environment, by program family: exactly these names, nothing else.
 LAUNCH_ENV = {"codex": ("CODEX_HOME",),  # Codex's home is the .codex of its fake home
-              "mcode": ("MINIMAX_DATA_DIR",)}  # MiniMax Code's own data directory (mcode.data_dir in the Kernel config)
+              "mcode": ("MINIMAX_DATA_DIR",),  # MiniMax Code's own data directory (mcode.data_dir in the Kernel config)
+              "cursor": ("GROK_HOME",)}  # the instance's own .grok: its config, sessions and background service
 # In the environment of every agent call (Launch.agent), never of a check the Kernel runs itself: bin/test reads it to
 # refuse a whole-suite run, which outlasts one call. It saves a call's time; it is no safety limit.
 AGENT_MARK = "SIA_AGENT"
@@ -996,6 +997,12 @@ def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
         # the Kernel's gateway for this call: it puts in the model key itself and never hands it over. Every other port and socket stay closed.
         *([f"(allow network-outbound (remote ip4 {q(port)}))",
            f"(allow network-outbound (remote unix-socket (path-literal {socket})))"] if launch.relay else []),
+        # Cursor's background service (measured 2026-12-16; a relay launch of cursor alone). Why: -p starts a service in the
+        # instance's own GROK_HOME that listens on a unix socket there (agent-host/daemon-<pid>.sock), and the pager process
+        # connects to it; closed, the call fails after 60 seconds with no result line. Risk: for the length of the call the
+        # instance can connect to unix sockets inside this one folder of its own state directory, which it can write already.
+        *([f"(allow network-outbound (remote unix-socket (subpath {q(str(inst.home / '.grok' / 'agent-host'))})))"]
+          if launch.relay and inst.program == "cursor" else []),
     ]
 
 
