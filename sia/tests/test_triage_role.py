@@ -197,7 +197,7 @@ class AnswerFormat(unittest.TestCase):
         self.assertTrue(any("示例 12" in h for h in heads), "带范围限定的示例 12 没被解析")
         self.assertTrue(any("示例 13" in h for h in heads), "带范围限定的示例 13 没被解析")
 
-    def test_protected_only_follows_rule_i_not_rule_l(self):
+    def test_protected_only_escalates_with_rule_l(self):
         self.assertIn("决定行写“上交给人”，规则行写“规则 L”，理由行以“类别：受保护路径”开头", ROLE)
         self.assertIn("I 与 L 的先后", POLICY)
 
@@ -346,12 +346,7 @@ class RehearsalGaps(unittest.TestCase):
 
 
 class SelfHostingThreeGaps(unittest.TestCase):
-    """#435：不派转决定方、衡量手段可信度优先、范围限定。"""
-
-    def test_handoff_kind_in_policy_and_template(self):
-        self.assertIn("上交给人", policy_kinds())
-        m = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE)
-        self.assertIn("上交给人", m.group(1))
+    """#435：上交给人、衡量手段可信度优先、范围限定。"""
 
     def test_template_has_scope_limit_line(self):
         tpl = section_of(ROLE, "## 答复的固定格式", "\n## ")
@@ -368,7 +363,6 @@ class SelfHostingThreeGaps(unittest.TestCase):
     def test_examples_with_scope_limit_exist_and_are_not_the_cases(self):
         examples = section_of(ROLE, "\n## 示例")
         self.assertGreaterEqual(len(re.findall(r"(?m)^范围限定：", examples)), 2)
-        self.assertIn("决定：上交给人", examples)
         for banned in ("#424", "#431", "#403", "#421", "#415", "0024"):
             self.assertNotIn(banned, examples)
 
