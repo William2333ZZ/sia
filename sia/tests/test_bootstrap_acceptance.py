@@ -674,10 +674,9 @@ class BootstrapAcceptance(unittest.TestCase):
             self.assertIn("清单记录的“现在”是：满足", line, cid)
 
     def test_order_901_part_shown_stays_unmet(self):
-        """#901: B4.7, B6.4 and B2.8 have new evidence, name the part that is missing, and are not met."""
+        """#901: B6.4 and B2.8 have new evidence, name the part that is missing, and are not met.
+        B4.7 was reworded by #923 to agree with the decision-maker's words (test_order_923_b47_first_half)."""
         want = {
-            "B4.7": ("不满足：only its second half has a record", "Not shown: the first half", "B4.6",
-                     "equals the Kernel after that first switch", "bad-dispatcher-bcbf0a78", "2026-12-10"),
             "B6.4": ("查不了：one Line of the three has a record", "a-0602",
                      "SIA's own Line and one on the Kernel Line", "the one owner", "the same place", "repair"),
             "B2.8": ("不满足：only part of it has a record", "a-0600", "decision 84", "a-0603", "#887", "version 262",
@@ -761,6 +760,32 @@ class BootstrapAcceptance(unittest.TestCase):
         from sia import bootstrap_check as bc
         text, _ = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT)
         self.assertEqual(text.splitlines()[-1], "47 个条件里满足 29 个（其中自动查出 9 个，清单记录 20 个）")
+
+    # #923: B4.7 says one thing about its first half, the decision-maker's words of 2026-12-14 (Order #908): it is
+    # shown many times. The #901 text said it was not shown; those words stay in the line only as the text it replaces.
+    B47_FIRST_HALF = "Its first half is shown many times (for example Run a-0597 installed kl-a-0597-3212a3bc)"
+    B47_901_WORDS = ("only its second half has a record",
+                     "Not shown: the first half, one real Kernel change going the whole way as one record")
+
+    def test_order_923_b47_first_half(self):
+        """#923: B4.7 says one thing about its first half, the decision-maker's; the #901 words stay as the replaced text."""
+        now = self.now("B4.7")
+        self.assertTrue(now.startswith("不满足：its first half is shown many times"), now[:60])
+        self.assertIn("reworded by Order #923 to agree with the decision-maker's words of 2026-12-14, Order #908", now)
+        self.assertIn("word for word: B4.7 stays unmet. " + self.B47_FIRST_HALF + ".", now)
+        for part in ("bad-dispatcher-bcbf0a78", "B4.6", "Not shown", "What is missing", self.ORDER_901_POINTER,
+                     "could not read", "2026-12-10"):
+            self.assertIn(part, now, part)
+        live, _, replaced = now.partition("The #901 text this replaces said")
+        self.assertTrue(replaced, "the replaced #901 words are kept")
+        for words in self.B47_901_WORDS:
+            self.assertNotIn(words, live, words)
+            self.assertIn(words, replaced, words)
+        from sia import bootstrap_check as bc
+        text, _ = bc.run(ROOT / "docs" / "bootstrap-acceptance.md", ROOT)
+        self.assertEqual(text.splitlines()[-1], TOTAL_LINE)
+        line = next(ln for ln in text.splitlines() if ln.startswith("B4.7："))
+        self.assertNotIn("清单记录的“现在”是：满足", line)
 
     def test_backfill_keeper_paragraph(self):
         """#814 新测试二：回填段由 4 段变 5 段；新段的位置、三段原文逐字、要点；前四段逐字没动。"""
