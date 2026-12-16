@@ -6,9 +6,11 @@ output, and the page file itself.
 The page draws what the command decided, and decides nothing itself, so reading the page's data is reading what a
 person sees drawn: which line a Run is on, which station its workpiece sits at, whether it is on a shelf or in a
 bin, and where each line's digital worker stands. The labels the page floats over the floor are placed by the
-page's own script, which the checks here run with a made-up DOM (see LabelsOnTheFloor). What else the page does
-in a browser (the camera, the walk in, the zoom) no check here runs; the page is rendered and looked at outside
-the sandbox.
+page's own script, which the checks here run with a made-up DOM (see LabelsOnTheFloor), and the picture they are
+placed in is framed by another script of the page, which the checks run with a made-up camera (see Framing).
+The whole page is driven as well, against a made-up DOM and a made-up WebGL (see Picture): the walk in, the zoom
+and the drag are run there and what a person would see is read back. The page is still rendered and looked at
+outside the sandbox.
 """
 
 import json
@@ -37,14 +39,14 @@ def run(number, status, station="", role="", slot="", started="2026-12-15T10:00:
             "started_at": started, "ended_at": ended, "ref": ""}
 
 
-def state(runs, capacity=2, questions=()):
+def state(runs, capacity=2, questions=(), seats=None):
     return {
         "versions": [{"version": 1, "installed_at": "2026-12-09T14:04:07+08:00", "summary": "seed version",
                       "cost_usd": "0", "current": True}],
         "progress": {
             "runs": list(runs),
             "questions": list(questions),
-            "lines": [{"name": "default", "capacity": capacity, "slots": SEATS[:capacity]}],
+            "lines": [{"name": "default", "capacity": capacity, "slots": (seats or SEATS)[:capacity]}],
             "quota": [{"program": "mcode", "seconds": 2648,
                        "tokens": {"input": 1234, "cache_read": 56789, "cache_write": 12, "output": 3456,
                                   "reasoning": 78}}],
@@ -425,6 +427,7 @@ class Labels(PageCase):
 
 NODE = shutil.which("node")
 HARNESS = Path(__file__).with_name("labels_harness.js")
+PAGE_HARNESS = Path(__file__).with_name("page_harness.js")
 
 # A floor measured in screen pixels: the stations 90 apart, the shelf and the bin well to the right, one line 400
 # below the other. Nothing touches anything here unless a check puts it there. The words on the labels are made
@@ -444,28 +447,38 @@ FLOOR_WORKERS = [{"line": 0, "state": "working", "x": 400, "y": 0, "z": 0, "name
                  {"line": 1, "state": "idle", "x": 400, "y": 0, "z": 400, "name": "worker two"}]
 
 
-def view(name="hall", only=None, narrow=False):
-    return {"view": name, "only": only, "narrow": narrow, "hover": -1, "focus": 0}
+def view(name="hall", only=None, narrow=False, hover=-1, focus=0):
+    return {"view": name, "only": only, "narrow": narrow, "hover": hover, "focus": focus}
 
 
-def run_labels(page, scenario):
-    """Run the labels of a page against a made-up DOM and floor, and say what they created and drew."""
+def run_harness(harness, page, scenario):
+    """Run one of the harnesses of this folder against a page, and answer what it said."""
     if not NODE:
-        # These are the only checks that run the page's own script, so they fail rather than pass unchecked:
-        # a machine without node has not checked the labels of the page at all.
-        raise AssertionError("these checks run the page's labels with node, and this machine has no node, so the "
-                             "labels of the page are not checked here")
+        # These are the only checks that run the page's own scripts, so they fail rather than pass unchecked:
+        # a machine without node has not checked the page at all.
+        raise AssertionError("these checks run the page's own scripts with node, and this machine has no node, so "
+                             "the page is not checked here")
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "page.html"
         path.write_text(page, encoding="utf-8")
-        r = subprocess.run([NODE, str(HARNESS), str(path)], input=json.dumps(scenario, ensure_ascii=False),
+        r = subprocess.run([NODE, str(harness), str(path)], input=json.dumps(scenario, ensure_ascii=False),
                            capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
-        raise AssertionError(f"the labels could not be run: {r.stderr}")
+        raise AssertionError(f"the page's scripts could not be run: {r.stderr}")
     answer = json.loads(r.stdout)
     if "error" in answer:
         raise AssertionError(answer["error"])
     return answer
+
+
+def run_labels(page, scenario):
+    """Run the labels of a page against a made-up DOM and floor, and say what they created and drew."""
+    return run_harness(HARNESS, page, scenario)
+
+
+def drive_page(page, width, height, steps):
+    """Drive the whole page against a made-up DOM and a made-up WebGL, and answer what it reported."""
+    return run_harness(PAGE_HARNESS, page, {"width": width, "height": height, "steps": steps})["reports"]
 
 
 def touching(a, b):
@@ -521,14 +534,16 @@ class LabelsOnTheFloor(PageCase):
         self.assertEqual(self.words(placement, "worker"), ["worker one"],
                          "the facade view draws a worker that is idle")
 
-    def test_the_rework_board_is_drawn_as_a_station_board(self):
+    def test_the_rework_board_is_drawn_in_the_hall_and_line_views_and_not_over_the_station(self):
         answer = self.place([view("hall"), view("line"), view("station"), view("facade"),
                              view("hall", only="line"), view("hall", only="line", narrow=True)])
         hall, line, station, facade, alone, alone_narrow = answer["placements"]
-        for placement in (hall, line, station):
+        for placement in (hall, line):
             self.assertEqual(self.lines(placement, "rework"), [0],
                              f"the {placement['view']['view']} view does not draw the board of the line it looks at")
-        self.assertEqual(self.lines(facade, "rework"), [], "the facade view draws a rework board")
+        for placement in (station, facade):
+            self.assertEqual(self.lines(placement, "rework"), [],
+                             f"the {placement['view']['view']} view draws a rework board")
         self.assertEqual(sorted(self.lines(alone, "rework")), [0, 1],
                          "a line looked at on its own on a wide screen does not draw every rework board")
         self.assertEqual(self.lines(alone_narrow, "rework"), [0],
@@ -631,6 +646,431 @@ class BrokenState(unittest.TestCase):
         r = run_entry("console", data=["not", "an", "object"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue("no output_dir" in r.stdout, r.stdout)
+
+
+# ---------- the picture the page frames for itself ----------
+
+# A camera that looks straight down the z axis from a distance, on a canvas of 400 by 800. A narrow screen leaves
+# the scene 300px tall, and a narrow one that is also tight leaves it 200 wide.
+CAMERA = {"eye": [0, 0, 900], "width": 400, "height": 800}
+SCENE = {"x0": 0, "x1": 400, "y0": 500, "y1": 800}
+TIGHT_SCENE = {"x0": 0, "x1": 200, "y0": 500, "y1": 800}
+WHOLE_CANVAS = {"x0": 0, "x1": 400, "y0": 0, "y1": 800}
+
+
+def corners(x0, x1, y0, y1, z0=-1, z1=1):
+    """The corners of the box the camera looks at."""
+    return [[x, y, z] for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+
+
+class Framing(PageCase):
+    """The picture the page frames for itself. The labels that must be shown fall whole inside the scene area,
+    and a picture that needs no room is left as it was."""
+
+    def framed(self, scene, box, view, runs=None, workers=None):
+        """Frame the box in the scene area twice, once as if no label had to be shown and once leaving room for
+        the labels that must be shown, and answer what was drawn each time."""
+        _, page = self.page(STATE)
+        scenario = {"stations": STATION_NAMES, "lines": FLOOR_LINES, "runs": runs or FLOOR_RUNS,
+                    "workers": workers or FLOOR_WORKERS, "line": 0, "floor": FLOOR,
+                    "framing": dict(CAMERA, free=scene, corners=box, view=view)}
+        return run_labels(page, scenario)["framing"]
+
+    def kinds(self, answer):
+        return [item["kind"] for item in answer["drawn"]]
+
+    def rect_of(self, answer, kind):
+        found = [item["rect"] for item in answer["drawn"] if item["kind"] == kind]
+        self.assertEqual(len(found), 1, f"the {kind} label is not drawn once after framing: {answer['drawn']}")
+        return found[0]
+
+    def assert_inside(self, rect, scene, what):
+        self.assertTrue(rect["x0"] >= scene["x0"] and rect["x1"] <= scene["x1"] and
+                        rect["y0"] >= scene["y0"] and rect["y1"] <= scene["y1"],
+                        f"{what} sticks out of the scene area: {rect} against {scene}")
+
+    def test_the_task_label_falls_whole_inside_the_scene_area(self):
+        # One workpiece shown alone: its label hangs over the top of the box, above the scene area.
+        answer = self.framed(SCENE, corners(299, 301, 299.5, 300.5), view("hall", only="piece", narrow=True))
+        self.assertNotIn("task", self.kinds(answer["plain"]),
+                         "the label fits without room, so this check would pass whatever the page does")
+        self.assert_inside(self.rect_of(answer["framed"], "task"), SCENE, "the task label")
+        self.assert_inside(answer["framed"]["frame"], SCENE, "the model")
+
+    def test_the_plate_of_a_worker_at_work_or_waiting_falls_whole_inside_the_scene_area(self):
+        # A worker at the edge of the picture: its plate is wider than the worker and hangs over the edge.
+        for state in ("working", "waiting"):
+            with self.subTest(state=state):
+                workers = [{"line": 0, "state": state, "x": -3, "y": 0, "z": 0, "name": "worker one"},
+                           {"line": 1, "state": "idle", "x": 3, "y": 0, "z": 0, "name": "worker two"}]
+                answer = self.framed(TIGHT_SCENE, corners(-3.8, 3.8, 0, 3.4, -0.8, 0.8),
+                                     view("hall", only="worker", narrow=True), workers=workers)
+                self.assertNotIn("worker", self.kinds(answer["plain"]),
+                                 "the plate fits without room, so this check would pass whatever the page does")
+                self.assert_inside(self.rect_of(answer["framed"], "worker"), TIGHT_SCENE, "the plate of the worker")
+                self.assert_inside(answer["framed"]["frame"], TIGHT_SCENE, "the model")
+
+    def test_a_picture_that_needs_no_room_is_left_as_it_was(self):
+        answer = self.framed(WHOLE_CANVAS, corners(299, 301, 299.5, 300.5), view("hall", only="piece"))
+        self.assertEqual(answer["framed"]["fit"], answer["plain"]["fit"],
+                         "the page moved the picture although every label already fits")
+        self.assertIn("task", self.kinds(answer["framed"]), "the task label is not drawn")
+
+    def test_a_label_wider_than_the_scene_area_leaves_the_picture_as_it_was(self):
+        # A plate that is wider than the scene area can never fall inside it: the model stays where the page put
+        # it, and the plate is not drawn.
+        workers = [{"line": 0, "state": "working", "x": -3, "y": 0, "z": 0, "name": "a name far too long to fit"},
+                   {"line": 1, "state": "idle", "x": 3, "y": 0, "z": 0, "name": "worker two"}]
+        answer = self.framed(TIGHT_SCENE, corners(-3.8, 3.8, 0, 3.4, -0.8, 0.8),
+                             view("hall", only="worker", narrow=True), workers=workers)
+        self.assertEqual(answer["framed"]["fit"], answer["plain"]["fit"],
+                         "the page pulled the picture back for a label that cannot fit")
+        self.assertNotIn("worker", self.kinds(answer["framed"]), "a plate wider than the scene area is drawn")
+
+    def test_hovering_a_workpiece_at_the_edge_neither_moves_the_picture_nor_draws_its_label(self):
+        # The selected workpiece sits in the middle of the picture, the one under the hand at its edge.
+        runs = [dict(FLOOR_RUNS[0], box=[350, 300, 0]),
+                dict(FLOOR_RUNS[0], number=2, title="task two", box=[299, 300, 0])]
+        box = corners(299, 401, 299.5, 300.5)
+        selected = self.framed(SCENE, box, view("hall", only="piece", narrow=True), runs=runs)
+        hovered = self.framed(SCENE, box, view("hall", only="piece", narrow=True, hover=1), runs=runs)
+        self.assertIn("task", self.kinds(selected["framed"]), "the label of the selected workpiece is not drawn")
+        self.assertEqual(hovered["framed"]["fit"], selected["framed"]["fit"],
+                         "the hand over a workpiece moved the picture")
+        self.assertNotIn("task", self.kinds(hovered["framed"]),
+                         "the label of the workpiece under the hand is drawn although it sticks out")
+
+
+# ---------- the whole page, driven ----------
+
+WIDE = (1440, 900)
+NARROW = (390, 844)
+TABLET = (768, 1024)
+# One Run at work on a line of its own: the worker of that line is at work, and its plate has to be shown.
+ONE_AT_WORK = state([run(1, "running", station="work", role="implementer", slot="seat-1")], capacity=1)
+# Two lines at work, and workers whose plates are nearly as wide as a narrow screen.
+LONG_NAMES = state(
+    [run(1, "running", station="work", role="implementer", slot="seat-1"),
+     run(2, "running", station="work", role="implementer", slot="seat-2")],
+    capacity=2,
+    seats=[{"name": "seat-1", "implementer": "program-name-medium", "reviewer": "codex"},
+           {"name": "seat-2", "implementer": "program-name-medium", "reviewer": "codex"}],
+)
+# One line at work, with two finished pieces on its shelf and a failed one in its bin, every one of them with a
+# title long enough to make its task label wide.
+WIDE_LABELS = state(
+    [dict(run(1, "running", station="work", role="implementer", slot="seat-1"),
+          title="a title long enough to make the label wide"),
+     dict(run(2, "succeeded", slot="seat-1", started="2026-12-14T10:00:00+08:00", ended="2026-12-14T11:00:00+08:00"),
+          title="a title long enough to make the label wide"),
+     dict(run(3, "succeeded", slot="seat-1", started="2026-12-14T12:00:00+08:00", ended="2026-12-14T13:00:00+08:00"),
+          title="a title long enough to make the label wide"),
+     dict(run(4, "failed", slot="seat-2", started="2026-12-14T18:00:00+08:00", ended="2026-12-14T20:00:00+08:00"),
+          title="a title long enough to make the label wide")],
+    capacity=1,
+)
+
+
+class Picture(PageCase):
+    """The whole page, driven against a made-up DOM and a made-up WebGL: what a person sees when the page opens,
+    when a kind of part is shown alone, and when the hand takes the picture."""
+
+    def drive(self, data, size, steps):
+        _, page = self.page(data)
+        return drive_page(page, size[0], size[1], steps)
+
+    def drawn(self, report, cls):
+        return [item for item in report["drawn"] if item["cls"] == cls]
+
+    def span(self, report):
+        """How far apart the page puts two points of the world that are one unit apart: how big the picture is."""
+        a, b = report["picture"]["origin"], report["picture"]["unit"]
+        return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+
+    def inside(self, rect, scene):
+        """Whether a rectangle of the screen is inside the scene area."""
+        return rect["x0"] >= scene["x0"] and rect["x1"] <= scene["x1"] and \
+               rect["y0"] >= scene["y0"] and rect["y1"] <= scene["y1"]
+
+    def assert_inside(self, rect, scene, what):
+        self.assertTrue(self.inside(rect, scene),
+                        f"{what} sticks out of the scene area: {rect} against {scene}")
+
+    def in_scene(self, point, scene):
+        """Whether a point of the screen is inside the scene area."""
+        return scene["x0"] <= point[0] <= scene["x1"] and scene["y0"] <= point[1] <= scene["y1"]
+
+    def index_of(self, data, **where):
+        """Where a Run stands in the left column: the first one the page draws with the fields given."""
+        for index, item in enumerate(self.payload(data)["runs"]):
+            if all(item[key] == value for key, value in where.items()):
+                return index
+        self.fail(f"the page draws no Run with {where}")
+
+    def test_two_lines_with_long_names_leave_room_for_every_label_that_must_be_shown(self):
+        # Two lines at work, and workers whose plates are nearly as wide as a narrow screen. However the page
+        # frames a picture by itself, a label that must be shown and hangs inside the scene area falls whole
+        # inside it, whether the page draws it or leaves it out because another label is already there.
+        steps = [{"ms": 5000}, {"report": "open"}]
+        for name in ("view:facade", "view:hall", "view:line", "view:station", "part:line", "part:worker",
+                     "part:piece"):
+            steps += [{"press": name}, {"ms": 5000}, {"report": name}]
+        for size in (NARROW, WIDE):
+            reports = self.drive(LONG_NAMES, size, steps)
+            for name, report in reports.items():
+                with self.subTest(size=size, step=name):
+                    if name == "open":
+                        self.assertEqual(len(self.drawn(report, "task")), 1,
+                                         "the task label is not drawn when the page opens")
+                        self.assertTrue(self.drawn(report, "plate"),
+                                        "no plate of a worker at work is drawn when the page opens")
+                    shown = self.drawn(report, "task") + self.drawn(report, "plate")
+                    left = [item for item in report["left"] if item["cls"] in ("task", "plate")]
+                    for item in shown + left:
+                        if "hang" in item and not self.in_scene(item["hang"], report["scene"]):
+                            continue      # a label that hangs outside the picture is asked for nothing
+                        self.assert_inside(item["rect"], report["scene"], f"the {item['cls']} label")
+
+    def test_the_picture_a_view_lands_on_does_not_depend_on_where_the_camera_came_from(self):
+        # The page frames a picture for where the camera lands, and measures the task label for that lens: the
+        # same view reached from three different places gives the same picture and the same label.
+        data = state([dict(run(1, "running", station="work", role="implementer", slot="seat-1"),
+                           title="a title long enough to make the label wide")], capacity=1)
+        reports = self.drive(data, TABLET, [
+            {"ms": 5000}, {"press": "part:piece"}, {"ms": 3000}, {"report": "from_hall"},
+            {"press": "part:all"}, {"ms": 3000}, {"press": "view:station"}, {"ms": 3000},
+            {"press": "part:piece"}, {"ms": 3000}, {"report": "from_station"},
+            {"press": "part:all"}, {"ms": 3000}, {"press": "view:facade"}, {"ms": 3000},
+            {"press": "part:piece"}, {"ms": 3000}, {"report": "from_facade"}])
+        first = reports["from_hall"]
+        self.assertEqual(len(self.drawn(first, "task")), 1, "the task label is not drawn when the piece is shown alone")
+        for name in ("from_station", "from_facade"):
+            with self.subTest(step=name):
+                self.assertEqual(reports[name]["picture"], first["picture"],
+                                 f"the same view gives another picture when it is reached {name}")
+                self.assertEqual(self.drawn(reports[name], "task"), self.drawn(first, "task"),
+                                 f"the task label is not drawn where it was when the view is reached {name}")
+
+    def test_the_page_opens_on_a_picture_that_shows_the_task_label(self):
+        report = self.drive(STATE, WIDE, [{"ms": 3000}, {"report": "open"}])["open"]
+        self.assertIsNotNone(report["picture"], "the page did not draw the factory")
+        task = self.drawn(report, "task")
+        self.assertEqual(len(task), 1, "the task label is not drawn when the page opens")
+        self.assert_inside(task[0]["rect"], report["scene"], "the task label")
+
+    def test_showing_a_part_alone_leaves_room_for_the_labels(self):
+        for size in (WIDE, NARROW):
+            for part, cls in (("piece", "task"), ("worker", "plate")):
+                with self.subTest(size=size, part=part):
+                    report = self.drive(STATE, size, [{"ms": 3000}, {"press": "part:" + part}, {"ms": 1500},
+                                                      {"report": "alone"}])["alone"]
+                    found = self.drawn(report, cls)
+                    self.assertTrue(found, f"no {cls} label is drawn when the {part} is shown alone")
+                    for item in found:
+                        self.assert_inside(item["rect"], report["scene"], f"the {cls} label")
+
+    def test_a_window_that_becomes_narrow_leaves_room_for_the_labels(self):
+        # Two lines at work, and workers whose plates are nearly as wide as a narrow screen. However the page
+        # frames the picture again for the new size, a label that must be shown and hangs inside the scene area
+        # falls whole inside it, whether the page draws it or leaves it out because another label is there.
+        for alone in (True, False):
+            with self.subTest(alone=alone):
+                steps = [{"ms": 5000}] + ([{"press": "part:worker"}, {"ms": 2000}] if alone else [])
+                steps += [{"report": "wide"}, {"resize": list(NARROW)}, {"ms": 500}, {"report": "narrow"}]
+                reports = self.drive(LONG_NAMES, WIDE, steps)
+                for name, report in reports.items():
+                    shown = self.drawn(report, "task") + self.drawn(report, "plate")
+                    left = [item for item in report["left"] if item["cls"] in ("task", "plate")]
+                    self.assertTrue(shown, f"no label that must be shown is drawn in {name}")
+                    for item in shown + left:
+                        if "hang" in item and not self.in_scene(item["hang"], report["scene"]):
+                            continue      # a label that hangs outside the picture is asked for nothing
+                        self.assert_inside(item["rect"], report["scene"], f"the {item['cls']} label in {name}")
+
+    def test_a_hand_on_the_picture_keeps_it_when_the_window_changes(self):
+        # The same workers, after a hand has turned or zoomed the picture: the window changes, and the room for
+        # the labels is not worked out again, so a plate that hangs inside the scene area sticks out of it.
+        for hand in ({"wheel": -1}, {"drag": [8, 0]}):
+            with self.subTest(hand=hand):
+                reports = self.drive(LONG_NAMES, WIDE, [{"ms": 5000}, {"press": "part:worker"}, {"ms": 2000}, hand,
+                                                  {"ms": 300}, {"report": "moved"},
+                                                  {"resize": list(NARROW)}, {"ms": 500}, {"report": "narrow"}])
+                self.assertEqual(len(self.drawn(reports["moved"], "plate")), 2,
+                                 "the plates were not drawn before the window changed, so this check would pass "
+                                 "whatever the page does")
+                narrow = reports["narrow"]
+                sticking = [item for item in narrow["left"] if item["cls"] == "plate" and
+                            self.in_scene(item["hang"], narrow["scene"]) and
+                            not self.inside(item["rect"], narrow["scene"])]
+                self.assertTrue(sticking, "the page worked out the room for the labels again after the hand")
+
+    def test_a_view_button_after_a_part_alone_shows_the_whole_factory(self):
+        # The button of a part shows that part alone; the button of a view shows the whole factory from that
+        # view, whatever was shown before it.
+        for view in ("facade", "hall", "line", "station"):
+            with self.subTest(view=view):
+                reports = self.drive(STATE, WIDE, [
+                    {"ms": 5000}, {"press": "view:" + view}, {"ms": 3000}, {"report": "plain"},
+                    {"press": "part:tower"}, {"ms": 3000}, {"report": "alone"},
+                    {"press": "view:" + view}, {"ms": 3000}, {"report": "after"}])
+                self.assertEqual(reports["alone"]["drawn"], [],
+                                 "the tower shown alone still draws the labels of the factory, so this check "
+                                 "would pass whatever the page does")
+                self.assertEqual(reports["after"]["picture"], reports["plain"]["picture"],
+                                 "the view button did not fly to the view it names")
+                self.assertEqual(reports["after"]["drawn"], reports["plain"]["drawn"],
+                                 "the view button did not bring the whole factory back")
+
+    def test_choosing_another_run_moves_the_picture_once_when_its_label_does_not_fit(self):
+        # The hall of a line at work, with finished work on the shelf and in the bin, on a narrow screen: the
+        # label of the workpiece in the bin sticks out of the scene area, the label of a workpiece on the shelf
+        # fits. The page starts on the Run at work.
+        steps = [{"ms": 5000}, {"press": "view:hall"}, {"ms": 2000}, {"report": "open"},
+                 {"run": self.index_of(WIDE_LABELS, place="bin")}, {"ms": 300}, {"report": "bin"},
+                 {"ms": 1500}, {"report": "later"},
+                 {"run": self.index_of(WIDE_LABELS, place="shelf")}, {"ms": 300}, {"report": "shelf"}]
+        reports = self.drive(WIDE_LABELS, NARROW, steps)
+        opened, in_bin, later, on_shelf = reports["open"], reports["bin"], reports["later"], reports["shelf"]
+        in_bin_label, on_shelf_label = self.drawn(in_bin, "task"), self.drawn(on_shelf, "task")
+        self.assertEqual(len(in_bin_label), 1, "the label of the workpiece in the bin is not drawn")
+        self.assertEqual(len(on_shelf_label), 1, "the label of the workpiece on the shelf is not drawn")
+        self.assertNotEqual(in_bin_label[0]["text"], self.drawn(opened, "task")[0]["text"],
+                            "the page did not start on another Run, so this check would pass whatever it does")
+        self.assert_inside(in_bin_label[0]["rect"], in_bin["scene"], "the task label of the bin")
+        self.assertNotEqual(in_bin["picture"], opened["picture"],
+                            "the label of the workpiece in the bin sticks out, and the picture did not move")
+        self.assertEqual(later["picture"], in_bin["picture"], "the picture moved again after the one adjustment")
+        self.assert_inside(on_shelf_label[0]["rect"], on_shelf["scene"], "the task label of the shelf")
+        self.assertEqual(on_shelf["picture"], later["picture"],
+                         "choosing a Run whose label fits moved the picture")
+
+    def test_clicking_a_workpiece_brings_its_label_whole_into_the_scene_area(self):
+        # The same hall: a workpiece on the shelf is pressed in the picture, whose label fits, and the picture
+        # stays where it is; then the workpiece in the bin is pressed, the hand not moving at all or moving by
+        # a tremor, and the page settles the picture for its label as it does for a Run chosen in the left
+        # column.
+        for wobble in (None, [1, 0]):
+            with self.subTest(wobble=wobble):
+                step = {"click": self.index_of(WIDE_LABELS, place="bin")}
+                if wobble:
+                    step["wobble"] = wobble
+                reports = self.drive(WIDE_LABELS, NARROW, [
+                    {"ms": 5000}, {"press": "view:hall"}, {"ms": 2000}, {"report": "open"},
+                    {"click": self.index_of(WIDE_LABELS, place="shelf")}, {"ms": 300}, {"report": "shelf"},
+                    step, {"ms": 300}, {"report": "bin"}])
+                opened, on_shelf, in_bin = reports["open"], reports["shelf"], reports["bin"]
+                self.assertEqual(on_shelf["picture"], opened["picture"],
+                                 "pressing a workpiece whose label fits moved the picture")
+                label = self.drawn(in_bin, "task")
+                self.assertEqual(len(label), 1, "the label of the workpiece in the bin is not drawn")
+                self.assertNotEqual(label[0]["text"], self.drawn(opened, "task")[0]["text"],
+                                    "the click did not choose another Run, so this check would pass whatever "
+                                    "the page does")
+                self.assert_inside(label[0]["rect"], in_bin["scene"], "the task label of the bin")
+
+    def test_a_click_in_the_picture_does_not_switch_the_correction_off(self):
+        # The same hall: a workpiece on the shelf is pressed in the picture, the hand moving by a tremor as a
+        # real one does; then the workpiece in the bin is chosen in the left column. The click is not a hand
+        # that moved the picture, so the label of the bin is brought into the scene area all the same.
+        reports = self.drive(WIDE_LABELS, NARROW, [
+            {"ms": 5000}, {"press": "view:hall"}, {"ms": 2000}, {"report": "open"},
+            {"click": self.index_of(WIDE_LABELS, place="shelf"), "wobble": [1, 0]}, {"ms": 300},
+            {"report": "clicked"},
+            {"run": self.index_of(WIDE_LABELS, place="bin")}, {"ms": 300}, {"report": "chosen"}])
+        label = self.drawn(reports["chosen"], "task")
+        self.assertEqual(len(label), 1, "the label of the workpiece in the bin is not drawn after the click")
+        self.assert_inside(label[0]["rect"], reports["chosen"]["scene"], "the task label of the bin")
+
+    def test_choosing_a_run_whose_label_fits_leaves_the_picture_where_it_is(self):
+        # The label of the Run chosen in the left column fits, so the picture does not move by a pixel: in the
+        # station view, where the picture is close and a label reaches the edge of the scene area, on a wide, a
+        # tablet and a narrow screen, and in the hall and the line view of a narrow screen.
+        cases = [(SEVEN, WIDE, "view:station", 4), (SEVEN, TABLET, "view:station", 2),
+                 (SEVEN, NARROW, "view:station", 5), (WIDE_LABELS, NARROW, "view:hall", 3),
+                 (WIDE_LABELS, NARROW, "view:line", 3)]
+        for data, size, view, number in cases:
+            with self.subTest(size=size, view=view, run=number):
+                reports = self.drive(data, size, [
+                    {"ms": 5000}, {"press": view}, {"ms": 2500}, {"report": "open"},
+                    {"run": self.index_of(data, number=number)}, {"ms": 300}, {"report": "chosen"}])
+                opened, chosen = reports["open"], reports["chosen"]
+                label = self.drawn(chosen, "task")
+                self.assertEqual(len(label), 1, "the label of the Run chosen is not drawn")
+                self.assertNotEqual(label[0]["text"], self.drawn(opened, "task")[0]["text"],
+                                    "the page did not start on another Run, so this check would pass whatever "
+                                    "it does")
+                self.assert_inside(label[0]["rect"], chosen["scene"], "the task label")
+                self.assertEqual(chosen["picture"], opened["picture"],
+                                 "choosing a Run whose label fits moved the picture")
+
+    def test_a_view_button_frames_the_picture_again_after_a_hand_moved_it(self):
+        # The same hall: the wheel turns, then the button of the view is pressed, which frames the picture
+        # again; the workpiece in the bin is chosen in the left column, and its label is brought into the scene
+        # area as it is when no hand has moved the picture.
+        reports = self.drive(WIDE_LABELS, NARROW, [
+            {"ms": 5000}, {"press": "view:hall"}, {"ms": 2000}, {"report": "open"},
+            {"wheel": -1}, {"ms": 300}, {"report": "wheeled"},
+            {"press": "view:hall"}, {"ms": 2500}, {"report": "framed"},
+            {"run": self.index_of(WIDE_LABELS, place="bin")}, {"ms": 300}, {"report": "chosen"}])
+        opened, wheeled, framed, chosen = reports["open"], reports["wheeled"], reports["framed"], reports["chosen"]
+        self.assertNotEqual(wheeled["picture"], opened["picture"],
+                            "the wheel did not move the picture, so this check would pass whatever the page does")
+        self.assertEqual(framed["picture"], opened["picture"],
+                         "the button of the view did not frame the picture again")
+        label = self.drawn(chosen, "task")
+        self.assertEqual(len(label), 1, "the label of the workpiece in the bin is not drawn")
+        self.assert_inside(label[0]["rect"], chosen["scene"], "the task label of the bin")
+
+    def test_a_hand_on_the_picture_keeps_it_when_another_run_is_chosen(self):
+        # The same hall, after one turn of the wheel or one drag: the label of the workpiece in the bin sticks
+        # out of the scene area, and the picture is left where the hand put it.
+        for hand in ({"wheel": -1}, {"drag": [8, 0]}):
+            with self.subTest(hand=hand):
+                reports = self.drive(WIDE_LABELS, NARROW, [
+                    {"ms": 5000}, {"press": "view:hall"}, {"ms": 2000}, hand, {"ms": 300}, {"report": "moved"},
+                    {"run": self.index_of(WIDE_LABELS, place="bin")}, {"ms": 300}, {"report": "chosen"}])
+                moved, chosen = reports["moved"], reports["chosen"]
+                self.assertEqual(self.drawn(chosen, "task"), [], "the label that sticks out is drawn")
+                self.assertEqual(chosen["picture"], moved["picture"],
+                                 "choosing another Run moved the picture by hand")
+
+    def test_the_first_turn_of_the_wheel_does_not_jump_the_picture(self):
+        # The worker at work shown alone on a narrow screen: its plate needs room that the page has to leave.
+        reports = self.drive(ONE_AT_WORK, NARROW, [{"ms": 3000}, {"press": "part:worker"}, {"ms": 1500},
+                                                   {"report": "before"}, {"wheel": -1}, {"ms": 300},
+                                                   {"report": "after"}])
+        before, after = reports["before"], reports["after"]
+        self.assertEqual(len(self.drawn(before, "plate")), 1, "the plate of the worker at work is not drawn")
+        self.assertEqual(len(self.drawn(after, "plate")), 1, "the first turn of the wheel took the plate away")
+        self.assertLess(abs(self.span(after) - self.span(before)) / self.span(before), 0.01,
+                        "the first turn of the wheel jumped the picture")
+
+    def test_a_hand_on_the_picture_does_not_take_the_room_for_the_labels_away(self):
+        # The worker at work shown alone on a narrow screen: its plate needs room that the page has to leave.
+        reports = self.drive(ONE_AT_WORK, NARROW, [{"ms": 3000}, {"press": "part:worker"}, {"ms": 1500},
+                                                   {"report": "framed"}, {"drag": [8, 0]}, {"ms": 300},
+                                                   {"report": "dragged"}, {"wheel": -1}, {"ms": 300},
+                                                   {"report": "wheeled"}])
+        for name in ("framed", "dragged", "wheeled"):
+            with self.subTest(step=name):
+                plates = self.drawn(reports[name], "plate")
+                self.assertEqual(len(plates), 1, "the plate of the worker at work is not drawn")
+                self.assert_inside(plates[0]["rect"], reports[name]["scene"], "the plate of the worker at work")
+
+    def test_the_picture_does_not_move_while_the_workers_walk_in(self):
+        # The worker of this state walks in for longer than the camera takes to land. Shown alone on a narrow
+        # screen, its plate needs room: at the first report the worker is still on its way, at the second it
+        # stands at its station.
+        reports = self.drive(SEVEN, NARROW, [{"ms": 100}, {"press": "part:worker"}, {"ms": 1100},
+                                             {"report": "walking"}, {"ms": 1200}, {"report": "standing"}])
+        walking, standing = reports["walking"], reports["standing"]
+        self.assertEqual(self.drawn(walking, "plate"), [],
+                         "the worker is already standing at the first report, so this check would pass whatever "
+                         "the page does")
+        plates = self.drawn(standing, "plate")
+        self.assertEqual(len(plates), 1, "the plate of the worker at work is not drawn once it stands at its station")
+        self.assert_inside(plates[0]["rect"], standing["scene"], "the plate of the worker at work")
+        self.assertEqual(standing["picture"], walking["picture"], "the picture moved while the worker walked in")
 
 
 if __name__ == "__main__":

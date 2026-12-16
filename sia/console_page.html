@@ -231,6 +231,7 @@ function siaLabels(world) {
   // of the workers at work, and the boards of the stations that are running.
   function wanted(item, v) {
     var mine = item.line === v.line;
+    if (item.kind === "rework" && v.view === "station") { return false; }   // it would sit on the worker's head
     if (item.kind === "count") { return v.view !== "facade"; }
     if (item.kind === "worker") {
       return item.worker.state !== "idle" && (v.view !== "facade" || item.worker.state === "working");
@@ -251,7 +252,7 @@ function siaLabels(world) {
     return item.line === v.line ? 4 : 7;
   }
 
-  function draw(item, free, v, placed, shown) {
+  function draw(item, free, v, placed, drawn, held) {
     if (!wanted(item, v)) { hide(item.node); return; }
     var p = world.project(item.pos);
     if (p[2] <= 0 || world.hidden(item.group)) { hide(item.node); return; }
@@ -261,36 +262,57 @@ function siaLabels(world) {
     var box = { x0: p[0] - width / 2, x1: p[0] + width / 2, y0: top, y1: top + height };
     if (!inside(box, free) || placed.some(function (other) { return touching(box, other); })) {
       hide(item.node);
+      held.push({ kind: item.kind, line: item.line, text: item.text, rect: box, hang: [p[0], p[1]] });
       return;
     }
     placed.push(box);
-    shown.push({ kind: item.kind, line: item.line, text: item.text, rect: box });
+    drawn.push({ kind: item.kind, line: item.line, text: item.text, rect: box });
     item.node.style.transform = item.kind === "worker"
       ? "translate(-50%,-100%) translate(" + p[0].toFixed(1) + "px," + p[1].toFixed(1) + "px)"
       : "translate(" + (p[0] - width / 2).toFixed(1) + "px," + top.toFixed(1) + "px)";
   }
 
   function hideTask() { TASK.node.hidden = true; TASK.line.hidden = true; }
+  // The words of the task label follow the Run it hangs over.
+  function fillTask(run) {
+    if (TASK.run === run) { return; }
+    TASK.run = run;
+    TASK.dot.style.background = (world.kinds[world.wordIn(world.kinds, run.kind)] || { color: "#9ca3af" }).color;
+    TASK.no.textContent = "#" + world.numberOf(run);
+    var title = run.title || "（没有标题）";
+    TASK.title.textContent = title.length > TASK_TITLE ? title.slice(0, TASK_TITLE) + "…" : title;
+  }
+  // The task label hangs from the top of the box of its workpiece, on a short line.
+  function boxTop(p) { return [p[0], p[1] + floor.BOX * 0.43, p[2]]; }
+  function taskFoot(p) { return [p[0], p[1] + floor.BOX * 0.43 + TASK_LIFT, p[2]]; }
+  // The plate of a worker hangs from the top of its head. A worker that is still walking is asked where it
+  // will stand, so that the picture is framed for the place its plate ends up.
+  function headOf(worker, at) {
+    var p = at || worker;
+    return [p.x, p.y + floor.ROBOT * 2.62 + 0.25, p.z];
+  }
+  function workerItem(worker) {
+    return { kind: "worker", text: worker.name, worker: worker, node: worker.plate, group: "worker",
+             mode: "above", line: worker.line, pos: headOf(worker) };
+  }
   // The one task label. It hangs over the workpiece of the Run under the hand, or of the Run that is selected.
-  function placeTask(free, v, shown) {
+  function placeTask(free, v, drawn, held) {
     var run = world.runs[v.hover >= 0 ? v.hover : v.focus];
     run = run && run.shown ? run : null;
     var p = run && !world.hidden("piece") ? world.boxPos(run) : null;
     if (!p) { hideTask(); return null; }
-    var top = world.project([p[0], p[1] + floor.BOX * 0.43, p[2]]);
-    var foot = world.project([p[0], p[1] + floor.BOX * 0.43 + TASK_LIFT, p[2]]);
+    var top = world.project(boxTop(p));
+    var foot = world.project(taskFoot(p));
     if (top[2] <= 0 || foot[2] <= 0) { hideTask(); return null; }
-    if (TASK.run !== run) {
-      TASK.run = run;
-      TASK.dot.style.background = (world.kinds[world.wordIn(world.kinds, run.kind)] || { color: "#9ca3af" }).color;
-      TASK.no.textContent = "#" + world.numberOf(run);
-      var title = run.title || "（没有标题）";
-      TASK.title.textContent = title.length > TASK_TITLE ? title.slice(0, TASK_TITLE) + "…" : title;
-    }
+    fillTask(run);
     TASK.node.hidden = false;
     var k = world.taskScale(p), width = TASK.node.offsetWidth * k, height = TASK.node.offsetHeight * k;
     var box = { x0: foot[0] - width / 2, x1: foot[0] + width / 2, y0: foot[1] - height, y1: foot[1] };
-    if (!inside(box, free)) { hideTask(); return null; }
+    if (!inside(box, free)) {
+      hideTask();
+      held.push({ kind: "task", line: run.line, text: TASK.title.textContent, rect: box, hang: [top[0], top[1]] });
+      return null;
+    }
     TASK.node.style.transform = "translate(" + foot[0].toFixed(1) + "px," + foot[1].toFixed(1) + "px) translate(-50%,-100%) scale(" + k.toFixed(3) + ")";
     // one pixel of dark grey, from the top of the box to the foot of the label
     var dx = foot[0] - top[0], dy = foot[1] - top[1];
@@ -298,30 +320,228 @@ function siaLabels(world) {
     TASK.line.style.height = Math.sqrt(dx * dx + dy * dy).toFixed(1) + "px";
     TASK.line.style.transform = "translate(" + top[0].toFixed(1) + "px," + top[1].toFixed(1) + "px) rotate(" +
       (Math.atan2(dy, dx) - Math.PI / 2).toFixed(4) + "rad)";
-    shown.push({ kind: "task", line: run.line, text: TASK.title.textContent, rect: box });
+    drawn.push({ kind: "task", line: run.line, text: TASK.title.textContent, rect: box });
     return box;
   }
 
-  // Draws the labels the view wants, and answers with what it drew: the kind, the line, the words and the
-  // rectangle on the screen of each.
+  // Draws the labels the view wants, and answers with what it drew and what it left out: the kind, the line,
+  // the words and the rectangle on the screen of each, and for a label left out the point it hangs from.
   function place(free) {
-    var v = world.view(), placed = [], shown = [];
-    var taskBox = placeTask(free, v, shown);       // the task label goes first: nothing is ever drawn over it
+    var v = world.view(), placed = [], drawn = [], held = [];
+    var taskBox = placeTask(free, v, drawn, held);       // the task label goes first: nothing is ever drawn over it
     if (taskBox) { placed.push(taskBox); }
-    var items = world.workers.map(function (worker) {
-      return { kind: "worker", text: worker.name, worker: worker, node: worker.plate, group: "worker",
-               mode: "above", line: worker.line,
-               pos: [worker.x, worker.y + floor.ROBOT * 2.62 + 0.25, worker.z] };
-    }).concat(SIGNS, TAGS);
+    var items = world.workers.map(workerItem).concat(SIGNS, TAGS);
     items.forEach(function (item, index) { item.order = index; });
     items.sort(function (a, b) {
       return rank(a, v) - rank(b, v) || (a.line === v.line ? 0 : 1) - (b.line === v.line ? 0 : 1) || a.order - b.order;
     });
-    items.forEach(function (item) { draw(item, free, v, placed, shown); });
-    return shown;
+    items.forEach(function (item) { draw(item, free, v, placed, drawn, held); });
+    return { drawn: drawn, held: held };
   }
 
-  return { build: build, place: place };
+  // The labels that must be shown whole whenever the point they hang from is inside the scene area: the task
+  // label of the Run that is selected, and the plate of every worker at work or waiting for an answer. The label
+  // the hand brings by hovering is not one of them, and neither is a label of a part that is not shown. Each is
+  // answered with the point it hangs from, the point its words stand on, and the room it takes on the screen of
+  // the lens it is measured for.
+  function required(v, lens) {
+    var out = [];
+    var run = world.runs[v.focus];
+    run = run && run.shown ? run : null;
+    if (run && !world.hidden("piece")) {
+      fillTask(run);
+      var was = TASK.node.hidden;
+      TASK.node.hidden = false;      // a hidden label has no size to measure
+      var p = world.boxPos(run), k = world.taskScale(p, lens);
+      out.push({ hang: boxTop(p), foot: taskFoot(p), width: TASK.node.offsetWidth * k, height: TASK.node.offsetHeight * k });
+      TASK.node.hidden = was;
+    }
+    if (!world.hidden("worker")) {
+      world.workers.forEach(function (worker) {
+        if (!wanted(workerItem(worker), v)) { return; }
+        var node = worker.plate, shown = node.style.display;
+        node.style.display = "";
+        var head = headOf(worker, worker.home);
+        out.push({ hang: head, foot: head, width: node.offsetWidth, height: node.offsetHeight });
+        node.style.display = shown;
+      });
+    }
+    return out;
+  }
+
+  return { build: build, place: place, required: required };
+}
+</script>
+<script id="sia-framing">
+// Where the picture lands on the screen. The box the camera looks at is kept inside the free area, and so is
+// every label that must be shown whole: when one of them would stick out, the whole picture is pulled back and
+// moved until it fits. It works in the units the picture is drawn in, where the canvas runs from -1 to 1 both
+// ways, and is handed a function that says where a point of the world falls, so a check can run it with a
+// made-up camera.
+function siaFraming() {
+  "use strict";
+
+  var AIR = 0.03;       // the picture keeps this far from the edge of the free area
+  var FILL = 0.92;      // the box the camera looks at fills this much of the free area
+  var STEPS = 60;       // how many times the lens scale is halved in search of the one that just fits
+
+  // Where the points fall in the picture, for a lens of scale s and shift t. A point behind the eye is left out.
+  function box(points, screen, s, tx, ty) {
+    var out = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+    points.forEach(function (point) {
+      var p = screen(point);
+      if (!p) { return; }
+      var nx = s * p[0] + tx, ny = s * p[1] + ty;
+      out.minX = Math.min(out.minX, nx); out.maxX = Math.max(out.maxX, nx);
+      out.minY = Math.min(out.minY, ny); out.maxY = Math.max(out.maxY, ny);
+    });
+    return out;
+  }
+  function join(a, b) {
+    a.minX = Math.min(a.minX, b.minX); a.maxX = Math.max(a.maxX, b.maxX);
+    a.minY = Math.min(a.minY, b.minY); a.maxY = Math.max(a.maxY, b.maxY);
+    return a;
+  }
+  // How the picture must move to bring the shape inside the free area again, and whether it can be brought in.
+  function nudge(shape, free) {
+    var out = { fits: true, dx: 0, dy: 0 };
+    if (shape.minX === Infinity) { return out; }
+    out.fits = shape.maxX - shape.minX <= free.x1 - free.x0 - 2 * AIR &&
+               shape.maxY - shape.minY <= free.y1 - free.y0 - 2 * AIR;
+    if (shape.minX < free.x0 + AIR) { out.dx = free.x0 + AIR - shape.minX; }
+    else if (shape.maxX > free.x1 - AIR) { out.dx = free.x1 - AIR - shape.maxX; }
+    if (shape.minY < free.y0 + AIR) { out.dy = free.y0 + AIR - shape.minY; }
+    else if (shape.maxY > free.y1 - AIR) { out.dy = free.y1 - AIR - shape.maxY; }
+    return out;
+  }
+  // Where a point of the picture falls on the canvas, in pixels.
+  function pixels(nx, ny, width, height) {
+    return [(nx * 0.5 + 0.5) * width, (0.5 - ny * 0.5) * height];
+  }
+  // The room a label takes in the picture: it stands on its foot, half its width to either side.
+  function rectOf(label, screen, s, tx, ty, width, height) {
+    var foot = screen(label.foot);
+    if (!foot) { return null; }
+    var nx = s * foot[0] + tx, ny = s * foot[1] + ty;
+    return { minX: nx - label.width / width, maxX: nx + label.width / width,
+             minY: ny, maxY: ny + label.height * 2 / height };
+  }
+  function freeOf(state) {
+    return { x0: state.free.x0 / state.width * 2 - 1, x1: state.free.x1 / state.width * 2 - 1,
+             y0: 1 - state.free.y1 / state.height * 2, y1: 1 - state.free.y0 / state.height * 2 };
+  }
+
+  // The picture as the box the camera looks at fills the free area. It answers with the scale of the lens, the
+  // point of the box that sits at the middle of the free area, that middle, and the free area in the units of
+  // the picture.
+  function fit(state) {
+    var screen = state.screen, free = freeOf(state);
+    var plain = box(state.corners, screen, 1, 0, 0);
+    var halfW = Math.max((free.x1 - free.x0) / 2, 0.05), halfH = Math.max((free.y1 - free.y0) / 2, 0.05);
+    var spanX = Math.max((plain.maxX - plain.minX) / 2, 0.001), spanY = Math.max((plain.maxY - plain.minY) / 2, 0.001);
+    var s = Math.min(halfW / spanX, halfH / spanY) * FILL;
+    var cx = (plain.minX + plain.maxX) / 2, cy = (plain.minY + plain.maxY) / 2;
+    if (!isFinite(cx)) { cx = 0; cy = 0; }
+    var middle = [(free.x0 + free.x1) / 2, (free.y0 + free.y1) / 2];
+    var tx = middle[0] - s * cx, ty = middle[1] - s * cy;
+    var move = nudge(box(state.corners, screen, s, tx, ty), free);
+    tx += move.dx; ty += move.dy;
+    return { s: s, cx: (middle[0] - tx) / s, cy: (middle[1] - ty) / s, middle: middle, free: free };
+  }
+
+  // How much farther back, and where, the picture must sit so that the labels that must be shown fall whole
+  // inside the scene area: scale scales the lens, shiftX and shiftY move the point of the box that sits at the
+  // middle of the free area. A label whose hang point is not inside the scene area is not drawn and asks for
+  // nothing; one that is wider or taller than the scene area can never fall inside it, however far back the
+  // picture goes, and asks for nothing either. Every other label is held, however far back the picture has to
+  // go for it. The page works this out when it frames the picture and keeps it until it frames again.
+  // A state that carries the picture the page already draws in its from answers for that picture instead of
+  // the one the box alone gives: it is pulled back about the point of it that sits at the middle of the free
+  // area and moved as little as it takes, never pushed in, and the answer is null when the picture as it
+  // stands already holds every label that must be shown.
+  function room(state) {
+    var plain = fit(state), screen = state.screen, free = plain.free;
+    var width = state.width, height = state.height;
+    var limitW = free.x1 - free.x0 - 2 * AIR, limitH = free.y1 - free.y0 - 2 * AIR;
+    var labels = (state.labels || []).filter(function (label) {
+      return 2 * label.width / width <= limitW && 2 * label.height / height <= limitH;
+    });
+    // A scene area too small to hold even a point of the picture has no scale to pull back to: the picture is
+    // then left where the box alone puts it.
+    var anyRoom = limitW >= 0 && limitH >= 0;
+    var kept = [];
+    // The picture the answer starts from, and the point of it that sits at the middle of the free area, which
+    // is where it is pulled back about: the middle of the picture the page draws, or of the one the box alone
+    // gives when the page draws none.
+    var start = state.from || { s: plain.s, tx: plain.middle[0] - plain.s * plain.cx, ty: plain.middle[1] - plain.s * plain.cy };
+    var anchor = [(plain.middle[0] - start.tx) / start.s, (plain.middle[1] - start.ty) / start.s];
+    // Where the box and the labels kept so far fall for a lens of scale s and no shift. Only their size matters
+    // here, because a shift moves all of them alike.
+    function spread(s) {
+      var out = box(state.corners, screen, s, 0, 0);
+      kept.forEach(function (label) {
+        var rect = rectOf(label, screen, s, 0, 0, width, height);
+        if (rect) { join(out, rect); }
+      });
+      return out;
+    }
+    // What they take grows with the lens and never shrinks, so the scale that just fits is found by halving.
+    function fits(s) {
+      var all = spread(s);
+      return all.minX === Infinity || (all.maxX - all.minX <= limitW && all.maxY - all.minY <= limitH);
+    }
+    // Whether a picture holds every label kept so far: a label that must be shown asks for no more than to
+    // fall inside the scene area, which is what the page draws it by.
+    function holds(picture) {
+      return kept.every(function (label) {
+        var rect = rectOf(label, screen, picture.s, picture.tx, picture.ty, width, height);
+        return !rect || (rect.minX >= free.x0 && rect.maxX <= free.x1 && rect.minY >= free.y0 && rect.maxY <= free.y1);
+      });
+    }
+    // The picture as far back as the labels kept so far need it, and moved as little as it takes.
+    function settle() {
+      var s = start.s;
+      if (anyRoom && !fits(s)) {
+        var lo = 0, hi = s;
+        for (var step = 0; step < STEPS; step++) {
+          var mid = (lo + hi) / 2;
+          if (fits(mid)) { lo = mid; } else { hi = mid; }
+        }
+        s = lo;
+      }
+      var tx = plain.middle[0] - s * anchor[0], ty = plain.middle[1] - s * anchor[1];
+      var all = box(state.corners, screen, s, tx, ty);
+      kept.forEach(function (label) {
+        var rect = rectOf(label, screen, s, tx, ty, width, height);
+        if (rect) { join(all, rect); }
+      });
+      var move = nudge(all, free);
+      return { s: s, tx: tx + move.dx, ty: ty + move.dy, moved: s !== start.s || move.dx !== 0 || move.dy !== 0 };
+    }
+    // Which labels must be shown depends on where their hang points fall, and where those fall depends on the
+    // picture, so the two are worked out one after the other until no label is added any more.
+    var picture = null;
+    for (;;) {
+      var look = picture || start;
+      var before = kept.length;
+      labels.forEach(function (label) {
+        if (kept.indexOf(label) >= 0) { return; }
+        var hang = screen(label.hang);
+        if (!hang) { return; }
+        var hx = look.s * hang[0] + look.tx, hy = look.s * hang[1] + look.ty;
+        if (hx >= free.x0 && hx <= free.x1 && hy >= free.y0 && hy <= free.y1) { kept.push(label); }
+      });
+      if (picture && kept.length === before) { break; }
+      if (!picture && state.from && holds(start)) { return null; }
+      picture = settle();
+    }
+    if (!state.from && !picture.moved) { return { scale: 1, shiftX: 0, shiftY: 0 }; }
+    return { scale: picture.s / plain.s,
+             shiftX: (plain.middle[0] - picture.tx) / picture.s - plain.cx,
+             shiftY: (plain.middle[1] - picture.ty) / picture.s - plain.cy };
+  }
+
+  return { box: box, nudge: nudge, pixels: pixels, fit: fit, room: room };
 }
 </script>
 <script>
@@ -794,6 +1014,7 @@ function siaLabels(world) {
       colorHex: side.color,
       facing: Math.PI / 2 - 0.62,
       startX: standX(0), targetX: standX(station),
+      home: { x: standX(station), y: PAD_TOP, z: standZ(index) },      // where it stands once it has walked in
       x: standX(0), y: 0, z: runZ(index),
       runMs: 0, runT0: 0,
       cur: null, target: null, plate: null
@@ -1528,6 +1749,10 @@ function siaLabels(world) {
   var cam = { eye: [0, 40, 40], target: [0, 0, 0], zoom: 1, panX: 0, panY: 0 };
   var frame = { x0: -1, x1: 1, y0: 0, y1: 1, z0: -1, z1: 1 };    // the box the picture keeps inside the free area
   var flight = null;
+  var FRAMING = siaFraming();
+  var room = { scale: 1, shiftX: 0, shiftY: 0 };    // the room the labels need: worked out when the page frames the picture, kept until it does again
+  var touched = false;    // true once a hand has dragged or zoomed the picture since the page last framed it: a press
+                           // that ends as a click is not one of them
   var viewMatrix = null, mvp = null, fitInfo = { s: 1, tx: 0, ty: 0, c: [0, 0] };
   var lastFit = null;    // what the last frame fitted, so a zoom can be tried before it is drawn
 
@@ -1538,26 +1763,21 @@ function siaLabels(world) {
     return { x0: 0, x1: width, y0: a.bottom, y1: Math.min(b.top, c.top) };
   }
 
-  function frameCorners() {
+  function cornersOf(b) {
     var out = [];
-    [frame.x0, frame.x1].forEach(function (x) {
-      [frame.y0, frame.y1].forEach(function (y) {
-        [frame.z0, frame.z1].forEach(function (z) { out.push([x, y, z]); });
+    [b.x0, b.x1].forEach(function (x) {
+      [b.y0, b.y1].forEach(function (y) {
+        [b.z0, b.z1].forEach(function (z) { out.push([x, y, z]); });
       });
     });
     return out;
   }
-  // Where the box the camera looks at falls in the picture, for a lens of scale s and shift t.
-  function pictureBox(plain, s, tx, ty) {
-    var box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
-    frameCorners().forEach(function (corner) {
-      var p = apply(plain, corner);
-      if (p[3] <= 0) { return; }
-      var nx = s * (p[0] / p[3]) + tx, ny = s * (p[1] / p[3]) + ty;
-      box.minX = Math.min(box.minX, nx); box.maxX = Math.max(box.maxX, nx);
-      box.minY = Math.min(box.minY, ny); box.maxY = Math.max(box.maxY, ny);
-    });
-    return box;
+  // Where a point of the world falls in the picture, before the lens scales it; null behind the eye.
+  function screenOf(plain) {
+    return function (point) {
+      var q = apply(plain, point);
+      return q[3] > 0 ? [q[0] / q[3], q[1] / q[3]] : null;
+    };
   }
 
   function updateCamera() {
@@ -1568,53 +1788,30 @@ function siaLabels(world) {
     cutaway = !insideHall(cutEye) && boxInsideHall(dest);
     viewMatrix = lookAt(cam.eye, cam.target, [0, 1, 0]);
     var plain = mul(perspective(FOV, width / height, 0.5, 600), viewMatrix);
-    var box = pictureBox(plain, 1, 0, 0);
-    var free = freeRect();
-    var fx0 = free.x0 / width * 2 - 1, fx1 = free.x1 / width * 2 - 1;
-    var fy0 = 1 - free.y1 / height * 2, fy1 = 1 - free.y0 / height * 2;
-    var halfW = Math.max((fx1 - fx0) / 2, 0.05), halfH = Math.max((fy1 - fy0) / 2, 0.05);
-    var spanX = Math.max((box.maxX - box.minX) / 2, 0.001), spanY = Math.max((box.maxY - box.minY) / 2, 0.001);
-    if (!isFinite(spanX) || !isFinite(spanY)) { spanX = 1; spanY = 1; }
-    var base = Math.min(halfW / spanX, halfH / spanY) * 0.92;
-    var s = base * cam.zoom;
-    var cx = (box.minX + box.maxX) / 2, cy = (box.minY + box.maxY) / 2;
-    if (!isFinite(cx)) { cx = 0; cy = 0; }
-    var centre = [(fx0 + fx1) / 2, (fy0 + fy1) / 2];
-    var fit = { fx0: fx0, fx1: fx1, fy0: fy0, fy1: fy1, height: height };
-    var tx = centre[0] - s * cx + cam.panX, ty = centre[1] - s * cy + cam.panY;
-    var keep = moveFor(pictureBox(plain, s, tx, ty), fit);
-    cam.panX += keep[0]; cam.panY += keep[1];
-    tx += keep[0]; ty += keep[1];
-    fitInfo = { s: s, tx: tx, ty: ty, c: centre };
-    lastFit = { plain: plain, base: base, cx: cx, cy: cy, fit: fit };
+    var screen = screenOf(plain);
+    // The room for the labels was worked out when the page framed the picture and is kept until it frames it
+    // again: a hand that turns or zooms the picture only adds to it, and a label that then sticks out is simply
+    // not drawn.
+    var fit = FRAMING.fit({ corners: cornersOf(frame), screen: screen, free: freeRect(), width: width, height: height });
+    var s = fit.s * room.scale * cam.zoom, cx = fit.cx + room.shiftX, cy = fit.cy + room.shiftY;
+    var tx = fit.middle[0] - s * cx + cam.panX, ty = fit.middle[1] - s * cy + cam.panY;
+    var move = FRAMING.nudge(FRAMING.box(cornersOf(frame), screen, s, tx, ty), fit.free);
+    cam.panX += move.dx; cam.panY += move.dy;
+    tx += move.dx; ty += move.dy;
+    fitInfo = { s: s, tx: tx, ty: ty, c: fit.middle };
+    lastFit = { screen: screen, s: fit.s * room.scale, cx: cx, cy: cy, free: fit.free };
     mvp = mul([s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1], plain);
   }
 
-  // The picture moves back by the least distance that brings the box inside the free area again.
-  function moveFor(box, fit) {
-    if (box.minX === Infinity) { return [0, 0]; }
-    var air = 0.03, dx = 0, dy = 0;
-    if (box.minX < fit.fx0 + air) { dx = fit.fx0 + air - box.minX; }
-    else if (box.maxX > fit.fx1 - air) { dx = fit.fx1 - air - box.maxX; }
-    if (box.minY < fit.fy0 + air) { dy = fit.fy0 + air - box.minY; }
-    else if (box.maxY > fit.fy1 - air) { dy = fit.fy1 - air - box.maxY; }
-    return [dx, dy];
-  }
   // A zoom holds when the box stays in the picture with a move of no more than a quarter of the free area:
   // the hand stays the centre of the zoom, and the picture is only nudged to keep the box in.
   function zoomHolds(f, p, c) {
-    var s = lastFit.base * cam.zoom * f;
+    var s = lastFit.s * cam.zoom * f;
     var tx = c[0] - s * lastFit.cx + f * cam.panX + (1 - f) * (p[0] - c[0]);
     var ty = c[1] - s * lastFit.cy + f * cam.panY + (1 - f) * (p[1] - c[1]);
-    var box = pictureBox(lastFit.plain, s, tx, ty), fit = lastFit.fit;
-    if (!fitsInside(box, fit)) { return false; }
-    var move = moveFor(box, fit);
-    return Math.abs(move[0]) <= (fit.fx1 - fit.fx0) / 4 && Math.abs(move[1]) <= (fit.fy1 - fit.fy0) / 4;
-  }
-  function fitsInside(box, fit) {
-    if (box.minX === Infinity) { return true; }
-    var air = 0.03;
-    return box.maxX - box.minX <= fit.fx1 - fit.fx0 - 2 * air && box.maxY - box.minY <= fit.fy1 - fit.fy0 - 2 * air;
+    var move = FRAMING.nudge(FRAMING.box(cornersOf(frame), lastFit.screen, s, tx, ty), lastFit.free);
+    return move.fits && Math.abs(move.dx) <= (lastFit.free.x1 - lastFit.free.x0) / 4 &&
+           Math.abs(move.dy) <= (lastFit.free.y1 - lastFit.free.y0) / 4;
   }
 
   // Zoom about the point under the hand: that point of the scene stays where it is on the screen.
@@ -1638,13 +1835,15 @@ function siaLabels(world) {
     cam.panX = f * cam.panX + (1 - f) * (p[0] - c[0]);
     cam.panY = f * cam.panY + (1 - f) * (p[1] - c[1]);
     cam.zoom = cam.zoom * f;
+    touched = true;
     flight = null;
     requestFrame();
   }
 
   function project(p) {
     var q = apply(mvp, p);
-    return [(q[0] / q[3] * 0.5 + 0.5) * canvas.clientWidth, (0.5 - q[1] / q[3] * 0.5) * canvas.clientHeight, q[3]];
+    var at = FRAMING.pixels(q[0] / q[3], q[1] / q[3], canvas.clientWidth, canvas.clientHeight);
+    return [at[0], at[1], q[3]];
   }
 
   // ---------- the views and the parts ----------
@@ -1730,14 +1929,52 @@ function siaLabels(world) {
     return { eye: [HALL.x1 + WALL_T + 2.4, 3.0, DOOR.z], target: centreOf(LINES_BOX), frame: LINES_BOX };
   }
 
+  // The room the labels need where the camera lands. The page frames the picture here, and keeps this room
+  // until it frames the picture again: a worker walking or a hand on the picture does not move it. Handed the
+  // room the page draws with now, it answers for the picture that room gives instead of the one the box alone
+  // gives, and null when that picture already holds every label.
+  function roomFor(dest, held) {
+    var width = canvas.clientWidth || 1, height = canvas.clientHeight || 1;
+    var plain = mul(perspective(FOV, width / height, 0.5, 600), lookAt(dest.eye, dest.target, [0, 1, 0]));
+    var state = { corners: cornersOf(dest.frame), screen: screenOf(plain), free: freeRect(),
+                  width: width, height: height, labels: LABELS.required(viewState(), dest) };
+    if (held) {
+      var fit = FRAMING.fit(state), s = fit.s * held.scale;
+      state.from = { s: s, tx: fit.middle[0] - s * (fit.cx + held.shiftX), ty: fit.middle[1] - s * (fit.cy + held.shiftY) };
+    }
+    return FRAMING.room(state);
+  }
+  // The picture is framed again where the camera stands, or where it lands while it flies. Handed the room the
+  // page draws with now, the answer starts from the picture that room gives and is null when it already holds
+  // every label; otherwise it starts from the picture the box alone gives. A hand that has dragged or zoomed
+  // the picture keeps it as it is.
+  function frameAgain(fromNow) {
+    if (touched) { return; }
+    if (flight) {
+      var last = flight.keys[flight.keys.length - 1];
+      var landed = roomFor(last, fromNow ? last.room : null);
+      if (landed) { last.room = landed; }
+      return;
+    }
+    var pulled = roomFor({ eye: cam.eye, target: cam.target, frame: frame }, fromNow ? room : null);
+    if (pulled) { room = pulled; }
+  }
+  // The window changed: the picture is framed again for its new size, and the room the labels need is worked
+  // out again as it is where the camera lands.
+  function reframe() { frameAgain(false); }
+  // Choosing another Run: the picture stays where it is while the label of its workpiece fits, and is pulled
+  // back and moved once, as little as it takes, when it does not. The label the hand brings by hovering asks
+  // for nothing.
+  function settleSelection() { frameAgain(true); }
   function flyTo(dest, via) {
     var keys = [{ eye: cam.eye.slice(), target: cam.target.slice(), frame: lerpBox(frame, frame, 0),
-                  zoom: cam.zoom, panX: cam.panX, panY: cam.panY }];
+                  zoom: cam.zoom, panX: cam.panX, panY: cam.panY, room: room }];
     (via || []).forEach(function (key) {
-      keys.push({ eye: key.eye, target: key.target, frame: key.frame, zoom: 1, panX: 0, panY: 0 });
+      keys.push({ eye: key.eye, target: key.target, frame: key.frame, zoom: 1, panX: 0, panY: 0, room: room });
     });
-    keys.push({ eye: dest.eye, target: dest.target, frame: dest.frame, zoom: 1, panX: 0, panY: 0 });
+    keys.push({ eye: dest.eye, target: dest.target, frame: dest.frame, zoom: 1, panX: 0, panY: 0, room: roomFor(dest) });
     flight = { keys: keys, t0: performance.now(), ms: 1000 * (keys.length - 1) };
+    touched = false;      // the page frames the picture again
     requestFrame();
   }
   function flyStep(now) {
@@ -1748,6 +1985,8 @@ function siaLabels(world) {
     cam.target = lerp3(a.target, b.target, e);
     frame = lerpBox(a.frame, b.frame, e);
     cam.zoom = lerp(a.zoom, b.zoom, e); cam.panX = lerp(a.panX, b.panX, e); cam.panY = lerp(a.panY, b.panY, e);
+    room = { scale: lerp(a.room.scale, b.room.scale, e), shiftX: lerp(a.room.shiftX, b.room.shiftX, e),
+             shiftY: lerp(a.room.shiftY, b.room.shiftY, e) };
     if (u >= n) { flight = null; }
     return true;
   }
@@ -1755,10 +1994,11 @@ function siaLabels(world) {
   var currentView = "hall";
   function goToView(name, via) {
     currentView = name;
+    ONLY = null;      // a view always shows the whole factory: only the buttons of the parts show one alone
     markDock();
     var dest = VIEWS[name]();
     var outside = !insideHall(cam.eye), goingIn = insideHall(dest.eye);
-    flyTo(dest, via || (!ONLY && outside !== goingIn ? [doorKey()] : null));
+    flyTo(dest, via || (outside !== goingIn ? [doorKey()] : null));
   }
   function setOnly(part) {
     ONLY = (part === "all" || ONLY === part) ? null : part;
@@ -1782,6 +2022,10 @@ function siaLabels(world) {
   // ---------- the words that float over the floor ----------
 
   var hoverIndex = -1;                  // the workpiece under the hand, or -1
+  function viewState() {
+    return { view: currentView, only: ONLY, line: viewLine(), narrow: window.innerWidth <= NARROW_W,
+             hover: hoverIndex, focus: focus };
+  }
   var TASK_NEAR = 1.2, TASK_FAR = 0.8;  // the task label is this much bigger near the eye, and this much smaller far away
   var NARROW_W = 860;                   // the width from which the page lays itself out for a narrow screen
   // Which labels are drawn, and where, is decided by the module in the script above: the page feeds it the floor
@@ -1794,16 +2038,15 @@ function siaLabels(world) {
              SHELF_X0: SHELF_X0, SHELF_TOP: SHELF_TOP, SHELF_Z: SHELF_Z, BIN_H: BIN_H, BIN_Z: BIN_Z,
              ROBOT: ROBOT, BOX: BOX },
     project: project, hidden: hidden, boxPos: boxPos, taskScale: taskScale,
-    view: function () {
-      return { view: currentView, only: ONLY, line: viewLine(), narrow: window.innerWidth <= NARROW_W,
-               hover: hoverIndex, focus: focus };
-    },
+    view: viewState,
     kinds: KINDS, wordIn: wordIn, numberOf: numberOf
   });
 
   // The label grows as the eye comes near: 1.2 times when its box is close, 0.8 times when it is far away.
-  function taskScale(p) {
-    var d = sub(cam.eye, p), away = Math.sqrt(dot(d, d)) / (sizeOf(frame) || 1);
+  // It is measured for the lens it is asked about, which is the one the camera stands at unless another is named.
+  function taskScale(p, lens) {
+    var eye = lens ? lens.eye : cam.eye, box = lens ? lens.frame : frame;
+    var d = sub(eye, p), away = Math.sqrt(dot(d, d)) / (sizeOf(box) || 1);
     return clamp(TASK_NEAR - (TASK_NEAR - TASK_FAR) * (away - 0.8) / 1.2, TASK_FAR, TASK_NEAR);
   }
 
@@ -1959,7 +2202,7 @@ function siaLabels(world) {
     focus = index;
     renderRuns();
     renderSide();
-    if (scene) { scene.pieces = buildWorkpieces(); scene.frame = buildFrame(); }
+    if (scene) { scene.pieces = buildWorkpieces(); scene.frame = buildFrame(); settleSelection(); }
     requestFrame();
   }
 
@@ -1996,9 +2239,11 @@ function siaLabels(world) {
       var distance = Math.sqrt(Math.pow(a.x - b.x, 2) + Math.pow(a.y - b.y, 2));
       if (pinch > 0 && distance > 0) { zoomAt(distance / pinch, (a.x + b.x) / 2, (a.y + b.y) / 2); }
       pinch = distance;
-      moved = true;
+      moved = true; touched = true;
     } else {
-      if (Math.abs(event.clientX - pressX) + Math.abs(event.clientY - pressY) > 4) { moved = true; }
+      // A press that turns the picture by more than a hand's tremor is a drag, and one that does not is a click:
+      // the same word decides both, so a click never counts as a hand that moved the picture.
+      if (Math.abs(event.clientX - pressX) + Math.abs(event.clientY - pressY) > 4) { moved = true; touched = true; }
       orbit(dx, dy);
     }
     requestFrame();
@@ -2063,7 +2308,7 @@ function siaLabels(world) {
       Array.prototype.forEach.call(dockEl.querySelectorAll("button[data-part]"), function (button) {
         button.addEventListener("click", function () { setOnly(button.getAttribute("data-part")); });
       });
-      window.addEventListener("resize", function () { measureDock(); requestFrame(); });
+      window.addEventListener("resize", function () { measureDock(); reframe(); requestFrame(); });
       var t0 = performance.now();
       WORKERS.forEach(function (worker) { worker.runT0 = t0; });
       // The page opens outside, then flies in through the gate and up to the corner over the hall.
