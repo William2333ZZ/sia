@@ -1186,23 +1186,28 @@ def cursor_config(settings: Cursor) -> str:
             f"[plugins]\nenabled = [\"{CURSOR_PLUGIN}\"]\n")
 
 
-def cursor_plugin_files(inst: launcher.Instance) -> tuple[tuple[str, str], ...]:
-    """The pstack copy the Kernel holds, staged where cursor-agent finds plugins by itself: every file of the copy under
-    .grok/installed-plugins/<folder>, and the registry.json that names that folder a local plugin. The home is wiped
-    before each call, so each launch stages it again; nothing is downloaded and the copy is not changed. Measured
-    2026-12-16 (grok 2.0.21): a staged copy is found, trusted and enabled without `cursor-agent plugin install`, and a
-    plugin the config does not enable is put on the disabled list. Claude Code gets the same copy as --plugin-dir;
-    cursor-agent has no such flag. A .DS_Store Finder made in the copy is left out: it is not skill content and not text."""
+def cursor_plugin_files(inst: launcher.Instance) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """The pstack copy the Kernel holds, staged where cursor-agent finds plugins by itself, and which staged files stay
+    executable. The files are every file of the copy under .grok/installed-plugins/<folder>, then the registry.json that
+    names that folder a local plugin. The home is wiped before each call, so each launch stages it again; nothing is
+    downloaded and the copy is not changed. A file the copy ships executable (any of the three execute bits) is in the
+    second tuple, under the same staged path: a skill runs such a helper by its path. registry.json is written here and
+    has no such bit. Measured 2026-12-16 (grok 2.0.21): a staged copy is found, trusted and enabled without `cursor-agent
+    plugin install`, and a plugin the config does not enable is put on the disabled list. Claude Code gets the same
+    copy as --plugin-dir; cursor-agent has no such flag. A .DS_Store Finder made in the copy is left out: it is not
+    skill content and not text."""
     plugin = launcher.PLUGINS[CURSOR_PLUGIN]
     folder = f".grok/installed-plugins/{CURSOR_PLUGIN_DIR}"
+    held = tuple(p for p in sorted(plugin.copy.rglob("*"))
+                 if p.is_file() and p.name not in launcher.PLUGIN_COPY_IGNORED)
+    files = tuple((f"{folder}/{p.relative_to(plugin.copy).as_posix()}", p.read_text(encoding="utf-8")) for p in held)
+    executable = tuple(rel for (rel, _), p in zip(files, held) if p.stat().st_mode & 0o111)
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     registry = {"version": 1, "repos": {CURSOR_PLUGIN_DIR: {
         "kind": {"type": "Local", "source_path": str(plugin.copy)}, "installed_at": now, "updated_at": now,
         "path": str(inst.home / folder), "plugins": {plugin.name: {"version": plugin.version}}}}}
-    return (*((f"{folder}/{p.relative_to(plugin.copy).as_posix()}", p.read_text(encoding="utf-8"))
-              for p in sorted(plugin.copy.rglob("*"))
-              if p.is_file() and p.name not in launcher.PLUGIN_COPY_IGNORED),
-            (".grok/installed-plugins/registry.json", json.dumps(registry, indent=2) + "\n"))
+    files = (*files, (".grok/installed-plugins/registry.json", json.dumps(registry, indent=2) + "\n"))
+    return files, executable
 
 
 def cursor_problem(settings: Cursor, sia_home: Path) -> str:
@@ -1273,8 +1278,10 @@ class CursorAdapter:
         pstack copy as a plugin; the model through the gateway."""
         boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT))
         argv = (*boot, *cursor_argv(resume))  # first: it checks the plugin copies before cursor_plugin_files reads one
+        plugin_files, executable = cursor_plugin_files(inst)
         return launcher.Launch(argv, env=(("GROK_HOME", str(inst.home / ".grok")),), relay=True,
-                               files=((".grok/config.toml", cursor_config(self.settings)), *cursor_plugin_files(inst)),
+                               files=((".grok/config.toml", cursor_config(self.settings)), *plugin_files),
+                               executable=executable,
                                keep=_kept(inst, _cursor_sessions(inst, resume)) if resume else (),
                                stdin=codex_prompt(prompt, bool(resume), CURSOR_PREAMBLE))
 

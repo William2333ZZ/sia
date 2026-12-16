@@ -778,6 +778,7 @@ class Launch:
     secret: str = ""                         # a name in SECRETS
     relay: bool = False                      # the program reaches its model through the Kernel's gateway (ADR-0030)
     files: tuple[tuple[str, str], ...] = ()  # written into the fresh home: (path under the home, text)
+    executable: tuple[str, ...] = ()  # paths from files, made executable (0755) after writing
     keep: tuple[str, ...] = ()               # a resumed session's files under the home, kept when it is cleared
     agent: bool = False                      # an agent call (calls.call sets it): its environment carries AGENT_MARK
     # Linux: the program reaches the hosts of its supply.Program.egress through the Kernel's egress relay (ADR-0039):
@@ -789,9 +790,12 @@ class Launch:
         unknown = [g for g in self.grants if g not in GRANTS] + [s for s in (self.secret,) if s and s not in SECRETS]
         if unknown:
             raise ValueError(f"not in launcher.GRANTS or launcher.SECRETS: {unknown}")
-        for rel in (*(rel for rel, _ in self.files), *self.keep):  # "" and "." have no parts: the whole home
+        for rel in (*(rel for rel, _ in self.files), *self.keep, *self.executable):  # "" and "." have no parts: the whole home
             if not Path(rel).parts or Path(rel).is_absolute() or ".." in Path(rel).parts:
                 raise ValueError(f"files and kept files are paths under the instance's home: {rel!r}")
+        unmarked = [rel for rel in self.executable if rel not in {path for path, _ in self.files}]
+        if unmarked:
+            raise ValueError(f"only a file the launch writes can be executable: {unmarked}")
 
 
 PLAIN = Launch(())
@@ -1274,6 +1278,22 @@ def _put(root: int, rel: str, text: str | None = None, link: Path | None = None,
         os.close(d)
 
 
+def _executable(root: int, rel: str) -> None:
+    """Make the regular file rel (under root) executable (0755). Opened through _at, so a link at rel is refused."""
+    *dirs, name = Path(rel).parts
+    d = _at(root, tuple(dirs))
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=d)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError(f"{rel} is not a regular file; the Kernel does not change its mode")
+            os.fchmod(fd, 0o755)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(d)
+
+
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -1402,6 +1422,8 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
             _put(root, f"{inst.bin.name}/gh", link=Path(gh))
         for rel, text in launch.files:  # beside the Kernel's own files and a kept session's, never over them
             _put(root, f"{home}/{rel}", text, new=True)
+        for rel in launch.executable:
+            _executable(root, f"{home}/{rel}")
         if login and login.login:  # links to the program's own login: the instance reaches only these files of its login directory
             inst.login_dir.mkdir(parents=True, exist_ok=True)
             for name in (login.login, *login.locks):
