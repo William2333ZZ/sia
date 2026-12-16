@@ -342,3 +342,31 @@ This completes ADR-0030 for macOS, where no program relays today. A change may n
 socket for it.
 Enforced by `kernel/launcher.py` (`GATEWAY_PORT`, `GATEWAY_SOCKET`, `_launch_rules`), `kernel/agents.py` (`GATEWAY_SETTINGS`, `gateway`, `Gateway._heard`,
 `Gateway.ended_by`, `_cap_text`), `kernel/calls.py` (`call`) and `tests/added/test_gateway_mac.py`.
+
+## ADR-0043. Cursor is an agent program with no login of its own
+
+A seat may name `cursor`, Cursor's own agent (`cursor-agent`) run headless, as its implementer or reviewer (macOS only).
+It is a supplier of its own in `kernel/supply.py`: its command line and result are read in `kernel/agents.py`, its
+sandbox rules in `kernel/launcher.py`, and the rest of the Kernel asks `supply.program(name)` as it does for the others.
+Four things differ from `mcode` and `opencode`, all measured on 2026-12-16 (cursor-agent's grok 2.0.21):
+
+- it holds no login. The model is MiniMax-M4 through the Kernel's gateway (ADR-0030, ADR-0042), which reads the key
+  from the file `cursor.key_file` names and puts it into the request itself. MiniMax Code brings a login of its own in
+  a data directory the instance reads and writes; OpenCode has a key file outside the sandbox as Cursor does, but runs
+  on Linux alone, where the gateway's port lies in the sandbox's own network;
+- its state is the instance's own `GROK_HOME`, and the `config.toml` in it is written by the Kernel before each call,
+  with the gateway's address inside the sandbox and a key that is none. OpenCode's settings go in as an environment
+  variable instead. After one call `GROK_HOME` held about 14 MB, 13 MB of it `bundled`. The next call unpacks it again,
+  because the Kernel wipes the home first;
+- it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and `plan_limits.cursor` and the
+  token limits in `cursor.limits` (per call, per Run, per day) do. The reasons it writes on standard error are not read:
+  a failure is recorded by status and exit code. An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
+  person fixes by repairing the key file or the endpoint;
+- its `-p` starts a background service in its own `GROK_HOME` that listens on a unix socket there, so a relay launch of
+  cursor alone gets one more sandbox rule, for that folder. Neither of the others needs one.
+
+An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
+instance, nor give the cursor rules to a launch that does not relay.
+Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,
+`cursor_outcome`, `cursor_argv`, `CursorAdapter`, `GATEWAY_SETTINGS`), `kernel/launcher.py` (`LAUNCH_ENV`,
+`_launch_rules`), `kernel/plan_usage.py` (`load_limits`), `tests/added/test_cursor.py` and `tests/test_startable.py`.
