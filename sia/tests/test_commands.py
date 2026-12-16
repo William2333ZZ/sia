@@ -18,8 +18,9 @@ VERSIONS = [{"version": 1, "installed_at": "2026-01-01T00:00:00+08:00", "summary
              "cost_usd": "0", "current": True}]
 
 
-def run_entry(*argv):
-    message = {"protocol": 1, "argv": list(argv), "data": {"versions": VERSIONS}}
+def run_entry(*argv, data=None):
+    """Run the entry the way the Kernel does. data defaults to what the Kernel gives a command that needs none."""
+    message = {"protocol": 1, "argv": list(argv), "data": {"versions": VERSIONS} if data is None else data}
     return subprocess.run([sys.executable, "-I", "-c",
                            "import runpy, sys; sys.path.insert(0, sys.argv[1]); "
                            "runpy.run_module('sia.commands', run_name='__main__')", str(TOP)],
@@ -33,6 +34,12 @@ class Entry(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("There is no command \"no-such-command\"", r.stdout)
         self.assertIn("sia --help", r.stdout)
+        self.assertEqual(r.stderr, "")
+
+    def test_ping_prints_pong_and_exits_zero(self):
+        r = run_entry("ping")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout, "pong\n")
         self.assertEqual(r.stderr, "")
 
     def test_every_registered_command_runs_and_exits_cleanly(self):

@@ -14,7 +14,15 @@ To add a command: write a function (args, data) -> exit code, register it in COM
 import json
 import sys
 
-COMMANDS = {}
+from sia import console
+
+
+def ping(args, data):
+    print("pong")
+    return 0
+
+
+COMMANDS = {"ping": ping, "console": console.console}
 
 
 def main(message):
