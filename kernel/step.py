@@ -243,12 +243,14 @@ def supplier_pause(k, a: dict, who: str, program: str, result) -> runs.Paused:
             f"(at about {plan_usage.when(until).strip()}), keeping the workspace and the approval. The running SIA carries "
             "on by itself at that time; if SIA is not running, use `sia resume`. Meanwhile it gets no new work; the other "
             "program goes on.")
-    # A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused
+    # A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused.
+    # A program whose login is its gateway settings says how to fix that; the others say how to log in again.
+    fix = agents.relay_login(k, program, "fix")
     return runs.Paused.for_login(
         f"The login of {supply.program(program).plain}, used by the {who}, has a problem (it said: {brief(result.output, 160)}). "
         "This work did not go wrong: the Kernel treated it as stopped and kept the workspace and the approval. "
-        f"{login_check.what_to_do(k, program)} Once the login is fixed, the running SIA carries on by itself; "
-        "if SIA is not running, use `sia resume`.")
+        f"{fix if fix is not None else login_check.what_to_do(k, program)} Once the login is fixed, the running SIA "
+        "carries on by itself; if SIA is not running, use `sia resume`.")
 
 
 def hold(k, a: dict, program: str, result) -> float | None:

@@ -295,6 +295,91 @@ class TheSandboxRules(Case):
         self.assertEqual([x for x in other if x not in plain], [port, sock])
 
 
+class LoginAndStatus(Case):
+    """The login check and the status line for a program whose model key is a file. No call is made."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.home = self.d / "home"
+        (self.home / "kernel").mkdir(parents=True)
+        self.k = mock.Mock(home=self.home, kernel_dir=self.home / "kernel")
+        self.k.config.raw.return_value = {}
+
+    def ready(self, raw=None):
+        """A home whose cursor section points at a key file the sandbox cannot read."""
+        self.k.config.raw.return_value = {"cursor": {**GOOD, "key_file": str(self.key), **(raw or {})}}
+        return mock.patch.object(launcher, "hidden", lambda path: True)
+
+    def test_a_ready_key_file_is_no_problem_and_a_bad_one_says_so(self):
+        with self.ready():
+            self.assertEqual(agents.cursor_login_problem(self.k), "")
+        self.key.chmod(0o644)
+        with self.ready():
+            self.assertIn("mode 600", agents.cursor_login_problem(self.k))
+        self.k.config.raw.return_value = {}
+        text = agents.cursor_login_problem(self.k)
+        self.assertIn("cursor", text)
+        self.assertNotIn("Codex", text)
+
+    def test_the_fix_names_the_key_file_and_the_config(self):
+        text = agents.cursor_what_to_do()
+        self.assertIn("key_file", text)
+        self.assertIn("cursor", text)
+        self.assertNotIn("claude-login", text)
+
+    def test_unready_carries_the_fix(self):
+        self.key.chmod(0o644)
+        with self.ready():
+            unready = agents.CursorAdapter(self.settings).unready(self.k)
+        self.assertIn("key_file", unready.fix)
+        self.assertNotIn("claude-login", unready.fix)
+
+    def test_a_login_stop_says_how_to_fix_this_program(self):
+        from kernel import step
+        result = agents.CallOutcome(False, Decimal("0"), "the key was refused", stop=agents.Login())
+        paused = step.supplier_pause(self.k, {"id": "a-1"}, "implementer", "cursor", result)
+        self.assertIn("key_file", paused.reason)
+        self.assertNotIn("claude-login", paused.reason)
+        paused = step.supplier_pause(self.k, {"id": "a-1"}, "implementer", "claude-code", result)
+        self.assertIn("claude-login", paused.reason)
+
+    def test_status_names_each_gateway_program_the_config_has(self):
+        agents.TokenLedger(self.home / "kernel").add("a-1", 120)
+        cursor = {**GOOD, "key_file": str(self.key), "limits": {**LIMITS, "per_day": 500}}
+        opencode = {**OPENCODE, "key_file": str(self.key), "limits": {**LIMITS, "per_day": 500}}
+        self.assertEqual(agents.token_status(self.home / "kernel", {"cursor": cursor}),
+                         "Cursor used 120 tokens today (daily limit 500).")
+        cursor["limits"] = {**LIMITS, "per_day": 100}
+        self.assertIn("limit reached, it carries on tomorrow.",
+                      agents.token_status(self.home / "kernel", {"cursor": cursor}))
+        self.assertEqual(agents.token_status(self.home / "kernel", {"opencode": opencode}),
+                         "OpenCode used 120 tokens today (daily limit 500).")
+        self.assertEqual(agents.token_status(self.home / "kernel", {}), "")
+        both = agents.token_status(self.home / "kernel", {"opencode": opencode, "cursor": cursor})
+        self.assertEqual(both.splitlines(), [
+            "OpenCode used 120 tokens today (daily limit 500).",
+            "Cursor used 120 tokens today (daily limit 100); limit reached, it carries on tomorrow."])
+
+    def test_a_broken_section_is_the_line(self):
+        text = agents.token_status(self.home / "kernel", {"cursor": {}})
+        self.assertIn("cursor", text)
+        self.assertNotIn("\n", text)
+
+    def test_doctor_says_the_config_is_ready_or_what_is_wrong(self):
+        from kernel import doctor
+        raw = {"cursor": {**GOOD, "key_file": str(self.key)}}
+        with self.ready(raw), mock.patch("kernel.doctor._real_programs", lambda k, raw: ["cursor"]):
+            found = doctor._logins(self.k, raw)
+        self.assertEqual((found[0].ok, found[0].says), (True, "Cursor: its Kernel config and key file are ready"))
+        self.key.chmod(0o644)
+        with self.ready(raw), mock.patch("kernel.doctor._real_programs", lambda k, raw: ["cursor"]):
+            found = doctor._logins(self.k, raw)
+        self.assertFalse(found[0].ok)
+        self.assertIn("key_file", found[0].fix)
+        self.assertNotIn("Codex", found[0].says)
+        self.assertNotIn("Codex", found[0].fix)
+
+
 class PlanLimits(unittest.TestCase):
     def test_every_supplier_in_the_program_table_has_a_limit(self):
         found = plan_usage.load_limits({})
