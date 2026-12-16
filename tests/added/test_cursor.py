@@ -325,6 +325,8 @@ class LoginAndStatus(Case):
         (self.home / "kernel").mkdir(parents=True)
         self.k = mock.Mock(home=self.home, kernel_dir=self.home / "kernel")
         self.k.config.raw.return_value = {}
+        self.k.record.seen = []
+        self.k.record.event.side_effect = lambda kind, *a, **kw: self.k.record.seen.append(kind)
 
     def ready(self, raw=None):
         """A home whose cursor section points at a key file the sandbox cannot read."""
@@ -356,13 +358,39 @@ class LoginAndStatus(Case):
         self.assertNotIn("claude-login", unready.fix)
 
     def test_a_login_stop_says_how_to_fix_this_program(self):
-        from kernel import step
+        from kernel import login_check, step
         result = agents.CallOutcome(False, Decimal("0"), "the key was refused", stop=agents.Login())
         paused = step.supplier_pause(self.k, {"id": "a-1"}, "implementer", "cursor", result)
         self.assertIn("key_file", paused.reason)
         self.assertNotIn("claude-login", paused.reason)
+        # Cursor's login is its gateway settings: the stop is not recorded where the login check looks, so the check
+        # has nothing of it to clear or to report as recovered.
+        self.assertEqual(login_check.broken(self.k), {})
         paused = step.supplier_pause(self.k, {"id": "a-1"}, "implementer", "claude-code", result)
         self.assertIn("claude-login", paused.reason)
+        self.assertEqual(sorted(login_check.broken(self.k)), ["claude-code"])
+
+    def test_a_login_stop_is_not_reported_recovered_after_the_recheck(self):
+        from kernel import login_check, step
+        result = agents.CallOutcome(False, Decimal("0"), "401 from the gateway", stop=agents.Login())
+        step.supplier_pause(self.k, {"id": "a-1"}, "implementer", "cursor", result)
+        team = agents.from_config({"adapter": "cursor", "cursor": {**GOOD, "key_file": str(self.key)}})
+        with self.ready():
+            ok, why, restored = login_check.gate(self.k, team, force=True)
+        self.assertEqual((ok, why, restored), (True, "", False))
+        self.assertEqual(login_check.broken(self.k), {})
+        self.assertNotIn("login_restored", self.k.record.seen)
+
+    def test_another_programs_login_stop_is_recorded_and_recovered_as_before(self):
+        from kernel import login_check, step
+        result = agents.CallOutcome(False, Decimal("0"), "not logged in", stop=agents.Login())
+        for program in ("claude-code", "codex", "opencode", "mcode"):
+            with self.subTest(program=program):
+                paused = step.supplier_pause(self.k, {"id": "a-1"}, "implementer", program, result)
+                self.assertNotIn("key_file", paused.reason)
+                self.assertIn(program, login_check.broken(self.k))
+                self.assertIn("login_broken", self.k.record.seen)
+                self.k.record.seen.clear()
 
     def test_status_names_each_gateway_program_the_config_has(self):
         agents.TokenLedger(self.home / "kernel").add("a-1", 120)
@@ -385,6 +413,17 @@ class LoginAndStatus(Case):
         text = agents.token_status(self.home / "kernel", {"cursor": {}})
         self.assertIn("cursor", text)
         self.assertNotIn("\n", text)
+
+    def test_a_base_url_that_is_not_https_is_a_config_error_and_the_status_line(self):
+        for bad in ("http://api.example.invalid/v1", "https://user:secret@api.example.invalid/v1",
+                    "https://api.example.invalid/v1?x=1", "https://api.example.invalid/v1#f", "api.example.invalid/v1",
+                    "https://", ""):
+            with self.subTest(base_url=bad), self.assertRaises(ConfigError) as e:
+                agents.cursor_settings({**GOOD, "base_url": bad})
+            self.assertIn("cursor.base_url", str(e.exception))
+            text = agents.token_status(self.home / "kernel", {"cursor": {**GOOD, "base_url": bad}})
+            self.assertEqual(text, str(e.exception))  # the error text, not a usage line
+            self.assertNotIn("tokens today", text)
 
     def test_doctor_says_the_config_is_ready_or_what_is_wrong(self):
         from kernel import doctor
