@@ -1286,7 +1286,7 @@ class CursorAdapter:
         if missing := not_installed(self.name):
             return missing
         why = cursor_problem(self.settings, k.home)
-        return Unready(why) if why else None
+        return Unready(why, fix=cursor_what_to_do().strip()) if why else None
 
     def capped(self, k, run: str) -> Unready | None:
         cap, why = token_gate(self.settings, k.kernel_dir, run)
@@ -1545,17 +1545,54 @@ def _cap_text(settings: OpenCode, cap: str, used: int) -> str:
             f"(the Kernel config's {settings.section}.limits.{cap}, now {settings.limits[cap]}).")
 
 
-def token_status(kernel_dir: Path, raw: dict) -> str:
-    """One line of `sia status`. An empty string when the Kernel config has no opencode."""
-    if not isinstance(raw, dict) or not isinstance(raw.get("opencode"), dict):
-        return ""
+def cursor_login_problem(k) -> str:
+    """What stops cursor before a Run: its Kernel config section and its key file. No call is made."""
     try:
-        settings, (_, today) = opencode_settings(raw["opencode"]), TokenLedger(kernel_dir).used("")
+        settings = cursor_settings(k.config.raw().get("cursor"))
     except ConfigError as e:
         return str(e)
-    cap = settings.limits["per_day"]
-    return f"OpenCode used {today} tokens today (daily limit {cap})" + (
-        "; limit reached, it carries on tomorrow." if today >= cap else ".")
+    return cursor_problem(settings, k.home)
+
+
+def cursor_what_to_do() -> str:
+    """What a person does when cursor cannot start: its key lives in a file, and SIA never keeps the key."""
+    return ("Check the Kernel config's cursor section: cursor.key_file must be the absolute path of the file that "
+            "holds the model key, and cursor.base_url the endpoint's address. SIA does not keep the key.\n")
+
+
+RELAY_LOGIN = {Cursor.section: (cursor_login_problem, cursor_what_to_do)}
+
+
+def relay_login(k, program: str, what: str) -> str | None:
+    """The login problem or the fix for a program in RELAY_LOGIN, None for any other program. what is "problem" or
+    "fix"."""
+    pair = RELAY_LOGIN.get(supply.program(program).settings)
+    if pair is None:
+        return None
+    return pair[0](k) if what == "problem" else pair[1]()
+
+
+def token_status(kernel_dir: Path, raw: dict) -> str:
+    """The token lines of `sia status`: one per gateway program the Kernel config names, joined by a newline.
+    An empty string when it names neither."""
+    lines = []
+    if isinstance(raw, dict) and isinstance(raw.get("opencode"), dict):
+        try:
+            settings, (_, today) = opencode_settings(raw["opencode"]), TokenLedger(kernel_dir).used("")
+            cap = settings.limits["per_day"]
+            lines.append(f"OpenCode used {today} tokens today (daily limit {cap})" + (
+                "; limit reached, it carries on tomorrow." if today >= cap else "."))
+        except ConfigError as e:
+            lines.append(str(e))
+    if isinstance(raw, dict) and isinstance(raw.get("cursor"), dict):
+        try:
+            settings, (_, today) = cursor_settings(raw["cursor"]), TokenLedger(kernel_dir).used("")
+            cap = settings.limits["per_day"]
+            lines.append(f"Cursor used {today} tokens today (daily limit {cap})" + (
+                "; limit reached, it carries on tomorrow." if today >= cap else "."))
+        except ConfigError as e:
+            lines.append(str(e))
+    return "\n".join(lines)
 
 
 def tomorrow() -> float:

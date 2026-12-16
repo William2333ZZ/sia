@@ -219,16 +219,22 @@ def _on_linux(names: list[str], opted) -> list[Check]:
 
 
 def _logins(k, raw: dict) -> list[Check]:
-    """Each real agent program logged in: the live check before every dispatch (login_check.check), in a throwaway
-    folder."""
+    """Each real agent program ready to work: the live check before every dispatch (login_check.check), in a
+    throwaway folder. A program whose login is its gateway settings is checked by its adapter instead."""
     out = []
     for name in _real_programs(k, raw):
+        plain = supply.program(name).plain
+        problem = agents.relay_login(k, name, "problem")
+        if problem is not None:
+            fix = agents.relay_login(k, name, "fix").strip()
+            out.append(Check(False, f"{plain} cannot work: {problem}", fix) if problem
+                       else Check(True, f"{plain}: its Kernel config and key file are ready"))
+            continue
         root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
         try:
             why = login_check.check(k, name, root / "check")
         finally:
             shutil.rmtree(root, ignore_errors=True)
-        plain = supply.program(name).plain
         out.append(Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip()) if why
                    else Check(True, f"{plain} is logged in" + (" and answers in the sandbox" if name in login_check.LIVE else
                                                              " (its stored login; the first call tells whether it still works)")))
