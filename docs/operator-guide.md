@@ -71,13 +71,12 @@ the modules it names.
 | `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}`; see below |
 | `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops, and the project's next Order starts without it. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, never in your folder |
 | `decision_maker` | required | `{"kind": "cli"}`: questions go to `sia inbox` |
-| `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `gh` |
+| `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `cursor`, `gh` |
 | `call_timeout_seconds` | 1800 | One agent call |
 | `checks_timeout_seconds` | 600 | The check command |
 | `plan_limits` | 80 calls | `{"<program>": {"per_attempt_calls": N}}` |
 | `mcode` | none | Required when a seat uses `mcode`: `node`, `cli`, `data_dir`, `model`, and `max_steps` (60); see below |
-| `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, and `limits` (`per_call`, `per_run`, `per_day`); see below |
-
+| `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses |
 | `self_resume` | on | `{"enabled": false}` turns off resuming by itself |
 | `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
@@ -114,21 +113,29 @@ installed as a plugin).
 
 A seat may use `cursor`, Cursor's own agent (`cursor-agent`), as its `implementer` or `reviewer` (macOS only). It runs
 headless (`cursor-agent -p`), and the Kernel gives it what it gives the other programs: the sandbox, the prompt, the
-session to resume, and the Kernel's own copies of the skills (the prompts say where the files are).
+session to resume, and the Kernel's own copies of the skills (the prompts say where the files are, and pstack is loaded
+as a plugin it finds by itself).
 
 - **Install it**: `curl https://cursor.com/install -fsS | bash`. The Kernel looks for `cursor-agent` in `~/.local/bin`
   and then on its `PATH`; to use another file, name it in the Kernel config as `"tools": {"cursor":
   "/absolute/path"}`. The installer's own place works even though the sandbox hides your home folder, because a native
   program gets a read rule for that one file.
-- **`cursor` in the Kernel config** names the model endpoint, the key file and three token limits: `{"base_url":
-  "https://HOST/v1", "key_file": "/absolute/path/model.key", "limits": {"per_call": N, "per_run": N,
-  "per_day": N}}`. Each limit is a whole number of tokens above 0.
-- **The key does not go into the instance**: Cursor has no login of its own. Its model is MiniMax-M4 through the
-  Kernel's gateway, which reads `key_file` outside the sandbox and puts the real key into the request itself. What the
-  instance gets is its own `GROK_HOME` with a `config.toml` the Kernel writes before each call: the gateway's address
-  inside the sandbox and a key that is none. So `key_file` has to be where no instance can read it: a regular file you
-  own with mode 600, no symbolic link, in a folder the sandbox hides (in the SIA home only under `kernel/`). No `sia`
-  command stores this key: you write the file yourself.
+- **`cursor` in the Kernel config** names the model endpoint, the key file and three token limits, and may name the
+  model: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key", "model": "MiniMax-M4",
+  "limits": {"per_call": N, "per_run": N, "per_day": N}}`. Each limit is a whole number of tokens above 0.
+  `model` is optional and is `MiniMax-M4` when it is left out; write the name of another model the endpoint serves to
+  have that one asked for instead (1 to 128 characters, no spaces, quotes or backslashes). The name is written into the
+  instance's `config.toml` as it is, so an endpoint that does not serve it refuses the call.
+- **The key does not go into the instance**: Cursor has no login of its own. Its model is the one `cursor.model` names,
+  through the Kernel's gateway, which reads `key_file` outside the sandbox and puts the real key into the request
+  itself. What the instance gets is its own `GROK_HOME` with a `config.toml` the Kernel writes before each call: the
+  gateway's address inside the sandbox and a key that is none. So `key_file` has to be where no instance can read it: a
+  regular file you own with mode 600, no symbolic link, in a folder the sandbox hides (in the SIA home only under
+  `kernel/`). No `sia` command stores this key: you write the file yourself.
+- **The pstack skills load as a plugin**: `cursor-agent` has no `--plugin-dir` like Claude Code, so before each call the
+  Kernel copies its own pstack copy into the instance's `GROK_HOME` (`.grok/installed-plugins/`), registers it there
+  and enables it in `config.toml`. The instance then finds those skills by itself. Nothing is downloaded, and the copy
+  the Kernel holds is checked before every call.
 - **It reports no dollars and no plan usage**: the Run's dollar cap does not bind it; the time cap, the call timeout,
   `plan_limits.cursor` and the token limits in `cursor.limits` do. Why a call failed is on its standard error, which
   the Kernel does not read: the record says the status and the exit code. An HTTP 401 from the endpoint is read by the

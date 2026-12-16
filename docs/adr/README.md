@@ -348,16 +348,28 @@ Enforced by `kernel/launcher.py` (`GATEWAY_PORT`, `GATEWAY_SOCKET`, `_launch_rul
 A seat may name `cursor`, Cursor's own agent (`cursor-agent`) run headless, as its implementer or reviewer (macOS only).
 It is a supplier of its own in `kernel/supply.py`: its command line and result are read in `kernel/agents.py`, its
 sandbox rules in `kernel/launcher.py`, and the rest of the Kernel asks `supply.program(name)` as it does for the others.
-Four things differ from `mcode` and `opencode`, all measured on 2026-12-16 (cursor-agent's grok 2.0.21):
+Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (cursor-agent's grok 2.0.21):
 
-- it holds no login. The model is MiniMax-M4 through the Kernel's gateway (ADR-0030, ADR-0042), which reads the key
-  from the file `cursor.key_file` names and puts it into the request itself. MiniMax Code brings a login of its own in
-  a data directory the instance reads and writes; OpenCode has a key file outside the sandbox as Cursor does, but runs
-  on Linux alone, where the gateway's port lies in the sandbox's own network;
+- it holds no login. Its model is MiniMax-M4, or the one `cursor.model` names in the Kernel config, through the Kernel's
+  gateway (ADR-0030, ADR-0042), which reads the key from the file `cursor.key_file` names and puts it into the request
+  itself. The name goes into the instance's `config.toml` as it is and is what the endpoint is asked for; `-m` still
+  names the Kernel's own table `minimax-m4`. Measured on 2026-12-16 against a talkweb OpenAI-compatible endpoint:
+  `MiniMax-M4` was not found there (HTTP 404, `model_not_found`), and a cursor call and then a resumed session succeeded
+  with other models of that endpoint once the name in the `config.toml` was changed. MiniMax Code brings a login of its
+  own in a data directory the instance reads and writes; OpenCode has a key file outside the sandbox as Cursor does, but
+  runs on Linux alone, where the gateway's port lies in the sandbox's own network;
 - its state is the instance's own `GROK_HOME`, and the `config.toml` in it is written by the Kernel before each call,
   with the gateway's address inside the sandbox and a key that is none. OpenCode's settings go in as an environment
   variable instead. After one call `GROK_HOME` held about 14 MB, 13 MB of it `bundled`. The next call unpacks it again,
   because the Kernel wipes the home first;
+- the Kernel's pstack copy reaches it as a plugin of its own, not as a flag: cursor-agent has no `--plugin-dir`, so before
+  each call the Kernel stages that copy under `GROK_HOME/.grok/installed-plugins/<folder>/`, writes the `registry.json`
+  that names the folder a local plugin, and enables it in the `config.toml` (`[plugins] enabled = ["pstack"]`). Claude
+  Code gets the same copy with `--plugin-dir` on its command line. It is the copy `launcher.verify_plugin_copies()`
+  checks before every launch, nothing is downloaded, and no sandbox rule is added: the staged files are in the
+  instance's own home. Measured on 2026-12-16: a staged copy was found, trusted and enabled with 60 skills (among them
+  `poteto-mode`, `architect` and `unslop`) without `cursor-agent plugin install`, while a plugin the config does not
+  enable is put on the disabled list and its skills do not load;
 - it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and `plan_limits.cursor` and the
   token limits in `cursor.limits` (per call, per Run, per day) do. The reasons it writes on standard error are not read:
   a failure is recorded by status and exit code. An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
@@ -368,5 +380,6 @@ Four things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
 Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,
-`cursor_outcome`, `cursor_argv`, `CursorAdapter`, `GATEWAY_SETTINGS`), `kernel/launcher.py` (`LAUNCH_ENV`,
-`_launch_rules`), `kernel/plan_usage.py` (`load_limits`), `tests/added/test_cursor.py` and `tests/test_startable.py`.
+`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `CursorAdapter`, `GATEWAY_SETTINGS`),
+`kernel/launcher.py` (`LAUNCH_ENV`, `_launch_rules`, `PLUGINS`, `verify_plugin_copies`), `kernel/plan_usage.py`
+(`load_limits`), `tests/added/test_cursor.py` and `tests/test_startable.py`.
