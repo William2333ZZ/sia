@@ -1124,26 +1124,32 @@ class McodeAdapter:
 
 
 # ====================================================================== Cursor (cursor-agent), headless on macOS
-# It holds no login: its model requests go through the Kernel's gateway to MiniMax's OpenAI-compatible endpoint, which the
-# Kernel reaches with the real key. The instance's config.toml names the gateway's address inside the sandbox and a key
-# that is none. The prompt goes on standard input behind EGRESS_BOOT, the boot that keeps it (OpenCode's gives none).
+# It holds no login: its model requests go through the Kernel's gateway to the OpenAI-compatible endpoint cursor.base_url
+# names, which the Kernel reaches with the real key. The instance's config.toml names the gateway's address inside the
+# sandbox, a key that is none and the model cursor.model sets (MiniMax-M4 unless the Kernel config names another model of
+# that endpoint). The prompt goes on standard input behind EGRESS_BOOT, the boot that keeps it (OpenCode's gives none).
 # -m selects the model table the Kernel writes in the instance's own GROK_HOME (its .grok); --max-turns caps the turns of
 # one call; --sandbox disabled and --permission-mode bypassPermissions leave the boundary to the Kernel's sandbox;
 # --no-memory, --no-auto-update and --disable-web-search keep it from reading memory, updating itself and searching the web.
-CURSOR_MODEL, CURSOR_MODEL_NAME, CURSOR_MAX_TURNS = "minimax-m4", "MiniMax-M4", 200  # the most turns one call may take
-CURSOR_CONFIG = (f"[model.{CURSOR_MODEL}]\nmodel = \"{CURSOR_MODEL_NAME}\"\nbase_url = \"{OPENCODE_URL}\"\n"
-                 f"api_key = \"{OPENCODE_KEY}\"\napi_backend = \"chat_completions\"\ncontext_window = 1000000\n")
+# The table -m names, the model cursor.model defaults to, and the most turns one call may take.
+CURSOR_MODEL, CURSOR_MODEL_NAME, CURSOR_MAX_TURNS = "minimax-m4", "MiniMax-M4", 200
+CURSOR_MODEL_MAX = 128  # the longest cursor.model may be
+# The plugin cursor loads from its own GROK_HOME (cursor_plugin_files): launcher.PLUGINS[CURSOR_PLUGIN], staged under
+# the folder CURSOR_PLUGIN_DIR, which the registry and the config both name.
+CURSOR_PLUGIN, CURSOR_PLUGIN_DIR = "pstack", "pstack-0f15c51a"
 CURSOR_PREAMBLE = ("(Kernel note: you are Cursor; the instructions below were written for Claude Code too. Where they mention "
                    "the Agent tool or subagents, do those steps yourself, one after another. " + _SKILLS_NOTE)
 
 
 @dataclass(frozen=True)
 class Cursor:
-    """The Kernel config's "cursor": the endpoint and the key file only the Kernel's gateway uses, and its token limits."""
+    """The Kernel config's "cursor": the endpoint and the key file only the Kernel's gateway uses, its token limits, and
+    the model that endpoint is asked for."""
     section = "cursor"  # the section these settings are read from (the name the gateway's table keys it by)
     base_url: str
     key_file: Path
     limits: dict
+    model: str
 
 
 def cursor_settings(raw) -> Cursor:
@@ -1163,7 +1169,40 @@ def cursor_settings(raw) -> Cursor:
     if any(isinstance(caps.get(key), bool) or not isinstance(caps.get(key), int) or caps[key] < 1 for key in CAPS):
         raise ConfigError(f"SIA did not start: the Kernel config's cursor.limits must give the token limits "
                           f"{', '.join(CAPS.values())} ({', '.join(CAPS)}; each a whole number above 0).")
-    return Cursor(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS})
+    model = raw.get("model", CURSOR_MODEL_NAME)  # it goes into a TOML string as it is: one line of printable text
+    if (not isinstance(model, str) or not 1 <= len(model) <= CURSOR_MODEL_MAX
+            or any(c.isspace() or c in "\"\\'" or not c.isprintable() for c in model)):
+        raise ConfigError("SIA did not start: the Kernel config's cursor.model must be the name of a model the endpoint "
+                          f"serves: 1 to {CURSOR_MODEL_MAX} characters, with no spaces, quotes, backslashes or control "
+                          "characters.")
+    return Cursor(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model)
+
+
+def cursor_config(settings: Cursor) -> str:
+    """The config.toml of the instance's own GROK_HOME: the model table -m names, whose model is the one cursor.model sets
+    (the name the gateway passes on to the endpoint), and the plugin cursor loads (cursor_plugin_files)."""
+    return (f"[model.{CURSOR_MODEL}]\nmodel = \"{settings.model}\"\nbase_url = \"{OPENCODE_URL}\"\n"
+            f"api_key = \"{OPENCODE_KEY}\"\napi_backend = \"chat_completions\"\ncontext_window = 1000000\n"
+            f"[plugins]\nenabled = [\"{CURSOR_PLUGIN}\"]\n")
+
+
+def cursor_plugin_files(inst: launcher.Instance) -> tuple[tuple[str, str], ...]:
+    """The pstack copy the Kernel holds, staged where cursor-agent finds plugins by itself: every file of the copy under
+    .grok/installed-plugins/<folder>, and the registry.json that names that folder a local plugin. The home is wiped
+    before each call, so each launch stages it again; nothing is downloaded and the copy is not changed. Measured
+    2026-12-16 (grok 2.0.21): a staged copy is found, trusted and enabled without `cursor-agent plugin install`, and a
+    plugin the config does not enable is put on the disabled list. Claude Code gets the same copy as --plugin-dir;
+    cursor-agent has no such flag. A .DS_Store Finder made in the copy is left out: it is not skill content and not text."""
+    plugin = launcher.PLUGINS[CURSOR_PLUGIN]
+    folder = f".grok/installed-plugins/{CURSOR_PLUGIN_DIR}"
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    registry = {"version": 1, "repos": {CURSOR_PLUGIN_DIR: {
+        "kind": {"type": "Local", "source_path": str(plugin.copy)}, "installed_at": now, "updated_at": now,
+        "path": str(inst.home / folder), "plugins": {plugin.name: {"version": plugin.version}}}}}
+    return (*((f"{folder}/{p.relative_to(plugin.copy).as_posix()}", p.read_text(encoding="utf-8"))
+              for p in sorted(plugin.copy.rglob("*"))
+              if p.is_file() and p.name not in launcher.PLUGIN_COPY_IGNORED),
+            (".grok/installed-plugins/registry.json", json.dumps(registry, indent=2) + "\n"))
 
 
 def cursor_problem(settings: Cursor, sia_home: Path) -> str:
@@ -1230,10 +1269,12 @@ class CursorAdapter:
 
     def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
                resume: str | None = None) -> launcher.Launch:
-        """The prompt on standard input behind the boot; the instance's own GROK_HOME with the Kernel's config; the model through the gateway."""
+        """The prompt on standard input behind the boot; the instance's own GROK_HOME with the Kernel's config and the
+        pstack copy as a plugin; the model through the gateway."""
         boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT))
-        return launcher.Launch((*boot, *cursor_argv(resume)), env=(("GROK_HOME", str(inst.home / ".grok")),), relay=True,
-                               files=((".grok/config.toml", CURSOR_CONFIG),),
+        argv = (*boot, *cursor_argv(resume))  # first: it checks the plugin copies before cursor_plugin_files reads one
+        return launcher.Launch(argv, env=(("GROK_HOME", str(inst.home / ".grok")),), relay=True,
+                               files=((".grok/config.toml", cursor_config(self.settings)), *cursor_plugin_files(inst)),
                                keep=_kept(inst, _cursor_sessions(inst, resume)) if resume else (),
                                stdin=codex_prompt(prompt, bool(resume), CURSOR_PREAMBLE))
 

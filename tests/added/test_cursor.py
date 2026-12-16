@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from unittest import mock
@@ -55,7 +56,7 @@ class Case(unittest.TestCase):
         self.addCleanup(launcher.use_tools, {})
         self.key = self.key_at(self.d / "minimax.key")
         self.inst = launcher.Instance("implementer", self.d / "ws", self.d / "state", "cursor", keychain=False)
-        self.settings = agents.Cursor(GOOD["base_url"], self.key, LIMITS)
+        self.settings = agents.Cursor(GOOD["base_url"], self.key, LIMITS, "MiniMax-M4")
         self.adapter = agents.CursorAdapter(self.settings)
 
     def key_at(self, path: Path) -> Path:
@@ -94,6 +95,17 @@ class Config(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ConfigError) as e:
                 agents.from_config({"adapter": "cursor", "cursor": raw})
             self.assertIn("cursor", str(e.exception))
+
+    def test_the_model_is_MiniMax_M4_unless_the_section_names_another(self):
+        longest = "x" * agents.CURSOR_MODEL_MAX
+        self.assertEqual(agents.cursor_settings(GOOD).model, "MiniMax-M4")  # the default is what it always was
+        self.assertEqual(agents.cursor_settings({**GOOD, "model": "other-model-1"}).model, "other-model-1")
+        self.assertEqual(agents.cursor_settings({**GOOD, "model": longest}).model, longest)
+        for bad in (None, 7, "", " ", "two words", "tab\there", "new\nline", 'quo"te', "apo'strophe", "back\\slash",
+                    "esc\x1bape", longest + "x"):
+            with self.subTest(model=bad), self.assertRaises(ConfigError) as e:
+                agents.from_config({"adapter": "cursor", "cursor": {**GOOD, "model": bad}})
+            self.assertIn("cursor.model", str(e.exception))
 
     def test_the_section_at_the_top_of_the_config_reaches_the_team(self):
         with tempfile.TemporaryDirectory() as d:
@@ -186,19 +198,52 @@ class Starting(Case):
         self.assertEqual(launch.stdin, agents.CURSOR_PREAMBLE + "do it")
         self.assertEqual(launch.env, (("GROK_HOME", str(self.inst.home / ".grok")),))
         self.assertEqual((launch.relay, launch.secret, launch.keep), (True, "", ()))
-        self.assertEqual(launch.files, ((".grok/config.toml", agents.CURSOR_CONFIG),))
-        self.assertEqual(agents.CURSOR_CONFIG, """[model.minimax-m4]
+        self.assertEqual(launch.files[0], (".grok/config.toml", agents.cursor_config(self.settings)))
+        self.assertEqual(agents.cursor_config(self.settings), """[model.minimax-m4]
 model = "MiniMax-M4"
 base_url = "http://127.0.0.1:8765"
 api_key = "not-a-key"
 api_backend = "chat_completions"
 context_window = 1000000
+[plugins]
+enabled = ["pstack"]
 """)
         launcher.prepare_state(self.inst, launch=launch)
-        self.assertEqual((self.inst.home / ".grok" / "config.toml").read_text(), agents.CURSOR_CONFIG)
+        self.assertEqual((self.inst.home / ".grok" / "config.toml").read_text(), agents.cursor_config(self.settings))
         self.assertEqual(launcher.build_env(self.inst, launch)["GROK_HOME"], str(self.inst.home / ".grok"))
         skill = self.adapter.launch(self.inst, "/mattpocock-skills:tdd do it", Decimal("1")).stdin
         self.assertIn("/engineering/tdd/SKILL.md", skill[len(agents.CURSOR_PREAMBLE):])
+
+    def test_the_model_in_the_config_is_the_one_the_settings_name(self):
+        launch = agents.CursorAdapter(dataclasses.replace(self.settings, model="other-model-1")).launch(
+            self.inst, "do it", Decimal("1"))
+        config = dict(launch.files)[".grok/config.toml"]
+        self.assertIn('model = "other-model-1"\n', config)
+        self.assertNotIn("MiniMax-M4", config)
+        self.assertEqual(launch.argv[launch.argv.index("-m") + 1], "minimax-m4")  # the table that -m names never changes
+
+    def test_the_pstack_copy_is_staged_as_a_plugin_cursor_loads_by_itself(self):
+        launch = self.adapter.launch(self.inst, "do it", Decimal("1"))
+        files = dict(launch.files)
+        plugin = launcher.PLUGINS["pstack"]
+        folder = f".grok/installed-plugins/{agents.CURSOR_PLUGIN_DIR}"
+        held = {p.relative_to(plugin.copy).as_posix(): p.read_text(encoding="utf-8")
+                for p in plugin.copy.rglob("*") if p.is_file() and p.name not in launcher.PLUGIN_COPY_IGNORED}
+        self.assertEqual({rel: text for rel, text in files.items() if rel.startswith(folder + "/")},
+                         {f"{folder}/{rel}": text for rel, text in held.items()})  # the whole copy, file for file
+        registry = json.loads(files[".grok/installed-plugins/registry.json"])
+        repo = registry["repos"][agents.CURSOR_PLUGIN_DIR]
+        self.assertEqual((registry["version"], repo["kind"], repo["path"], repo["plugins"]),
+                         (1, {"type": "Local", "source_path": str(plugin.copy)}, str(self.inst.home / folder),
+                          {"pstack": {"version": plugin.version}}))
+        self.assertEqual(repo["installed_at"], repo["updated_at"])
+        datetime.fromisoformat(repo["installed_at"])
+        launcher.prepare_state(self.inst, launch=launch)
+        staged = self.inst.home / folder
+        self.assertEqual(sorted(p.relative_to(staged).as_posix() for p in staged.rglob("*") if p.is_file()),
+                         sorted(held))
+        self.assertEqual((staged / "skills" / "poteto-mode" / "SKILL.md").read_text(),
+                         (plugin.copy / "skills" / "poteto-mode" / "SKILL.md").read_text())
 
     def test_a_resumed_session_keeps_only_its_sessions(self):
         launcher.prepare_state(self.inst)
@@ -213,8 +258,8 @@ context_window = 1000000
         self.assertEqual(launch.keep, (".grok/agent-host/sessions",))
         launcher.prepare_state(self.inst, launch=launch)
         left = sorted(p.relative_to(self.inst.home).as_posix() for p in self.inst.home.rglob("*") if p.is_file())
-        self.assertEqual(left, [".claude/settings.json", ".gitconfig", f".grok/agent-host/sessions/{SID}/session.sqlite",
-                                ".grok/config.toml"])
+        self.assertEqual(left, sorted([".claude/settings.json", ".gitconfig",
+                                       f".grok/agent-host/sessions/{SID}/session.sqlite", *(rel for rel, _ in launch.files)]))
         with self.assertRaises(ValueError):
             self.adapter.launch(self.inst, "x", Decimal("1"), "ses_short")
 
