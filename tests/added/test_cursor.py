@@ -1,0 +1,264 @@
+"""Cursor's own agent (cursor-agent) as an agent program: reading its result, its command line and launch, its set-up.
+
+No sandbox and no network here: the profile is only read, the program is a file with a Mach-O head, the model key is a
+fake one in a temp folder, and the model endpoint is a fake upstream. Its stream-json lines are the ones measured on
+2026-12-16 (grok 2.0.21).
+"""
+
+import dataclasses
+import json
+import os
+import sys
+import tempfile
+import unittest
+from decimal import Decimal
+from pathlib import Path
+from unittest import mock
+
+from kernel import agents, launcher, limits, plan_usage, supply
+from kernel.limits import ConfigError
+
+SID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"  # its session ids are UUIDs (measured)
+KEY = "zz-test-key-0123456789abcdef"
+LIMITS = {"per_call": 10 ** 6, "per_run": 10 ** 6, "per_day": 10 ** 6}
+GOOD = {"base_url": "https://api.example.invalid/v1", "key_file": "/opt/sia/minimax.key", "limits": LIMITS}
+OPENCODE = {**GOOD, "binary": "/b", "provider": "gw", "model": "m", "base_url": "https://gateway.invalid/v1"}
+USAGE = b'{"usage":{"prompt_tokens":100,"completion_tokens":20}}'
+
+
+def init(**fields):
+    return json.dumps({"type": "system", "subtype": "init", "apiKeySource": "env", "cwd": "/w", "session_id": SID,
+                       "model": "minimax-m4", "permissionMode": "bypassPermissions", **fields})
+
+
+def result(**fields):
+    return json.dumps({"type": "result", "subtype": "success", "duration_ms": 5000, "duration_api_ms": 4000,
+                       "is_error": False, "result": "ready", "session_id": SID, "request_id": "req_1",
+                       "usage": {"inputTokens": 100, "outputTokens": 10, "cacheReadTokens": 30, "cacheWriteTokens": 4},
+                       **fields})
+
+
+def outcome(*lines, code=0):
+    return agents.cursor_outcome("\n".join(lines), code)
+
+
+class Case(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(os.path.realpath(tmp.name))
+        (self.d / "ws" / "impl").mkdir(parents=True)
+        self.program = self.d / "cursor-agent"
+        self.program.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 60)  # a native program, which the sandbox may read anywhere
+        self.program.chmod(0o755)
+        launcher.use_tools({"cursor": str(self.program)})
+        self.addCleanup(launcher.use_tools, {})
+        self.key = self.key_at(self.d / "minimax.key")
+        self.inst = launcher.Instance("implementer", self.d / "ws", self.d / "state", "cursor", keychain=False)
+        self.settings = agents.Cursor(GOOD["base_url"], self.key, LIMITS)
+        self.adapter = agents.CursorAdapter(self.settings)
+
+    def key_at(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(KEY + "\n")
+        path.chmod(0o600)
+        return path
+
+
+class Reading(unittest.TestCase):
+    def test_the_result_line(self):
+        r = outcome(init(), '{"type":"assistant","message":{"content":[]}}', result())
+        self.assertEqual((r.ok, r.output, r.session_id, r.model, r.session_total_usd, r.stop),
+                         (True, "ready", SID, "", None, None))  # it reports no modelUsage and no total_cost_usd
+        self.assertEqual(r.tokens, {"input": 100, "cache_read": 30, "cache_write": 4, "output": 10})
+        r = outcome(init(), result(is_error=True, result="its own report"))
+        self.assertEqual((r.ok, r.output, r.error), (False, "its own report", "its own report"))
+        self.assertFalse(outcome(init(), result(), code=1).ok)
+
+    def test_no_result_line_and_what_it_does_not_report(self):
+        for lines in ((), (init(),), (init(), "Error: Internal error: {}", "Hooks loaded with 1 error.")):
+            r = outcome(*lines, code=1)  # why it failed is on standard error, which the Kernel does not read
+            self.assertEqual((r.ok, r.output, r.session_id, r.tokens, r.session_total_usd, r.stop),
+                             (False, "The agent gave no result.", SID if lines else "", None, None, None))
+        for fields in ({"usage": {}}, {"usage": {"inputTokens": "many"}}, {"usage": None}):
+            self.assertEqual(outcome(init(), result(**fields)).tokens, None, fields)
+        r = outcome(init(), result(result="first"), "not JSON", "[1]", result(result="last"))
+        self.assertEqual((r.ok, r.output, r.tokens["input"]), (True, "last", 100))  # the last result line counts
+
+
+class Config(unittest.TestCase):
+    def test_what_is_missing_is_said(self):
+        for raw in (None, {}, {**GOOD, "base_url": 7}, {**GOOD, "key_file": "minimax.key"}, {**GOOD, "limits": {}},
+                    {**GOOD, "limits": "none"}, {**GOOD, "limits": {"per_call": 0, "per_run": 1, "per_day": 1}},
+                    {**GOOD, "limits": {"per_call": True, "per_run": 1, "per_day": 1}}):
+            with self.subTest(raw=raw), self.assertRaises(ConfigError) as e:
+                agents.from_config({"adapter": "cursor", "cursor": raw})
+            self.assertIn("cursor", str(e.exception))
+
+    def test_the_section_at_the_top_of_the_config_reaches_the_team(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "config.json"
+            f.write_text(json.dumps({"limits": {"per_attempt_usd": 1, "per_attempt_minutes": 1}, "cursor": GOOD,
+                                     "agent": {"slots": [{"implementer": "cursor", "reviewer": "claude-code"}]}}))
+            team = agents.from_config(limits.load(f).agent)
+        self.assertEqual(sorted(team.programs), ["claude-code", "cursor"])
+        self.assertEqual(team.adapters["cursor"].settings.key_file, Path(GOOD["key_file"]))
+        cursor = supply.program("cursor")
+        self.assertEqual((cursor.family, cursor.plain, cursor.family_plain, cursor.dollars, cursor.login),
+                         ("cursor", "Cursor", "MiniMax", False, ""))
+
+
+class Unready(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        self.k = mock.Mock(home=self.d / "home")
+
+    def why(self, **fields):
+        """Why the adapter says it cannot start with these settings; the temp folder counts as hidden from the sandbox."""
+        with mock.patch.object(launcher, "hidden", lambda path: True):
+            return agents.CursorAdapter(dataclasses.replace(self.settings, **fields)).unready(self.k)
+
+    def test_not_installed_or_installed_where_the_sandbox_cannot_read_it(self):
+        self.program.unlink()
+        self.assertIn("Cursor is not installed", self.why().why)
+        self.program.write_text("#!/bin/sh\n")
+        self.program.chmod(0o755)
+        self.assertIn("sandbox cannot read it", self.why().why)
+
+    def test_the_key_file(self):
+        with mock.patch.object(launcher, "hidden", lambda path: False):  # a folder the agents can read
+            self.assertIn("wrong place", self.adapter.unready(self.k).why)
+        link = self.d / "link.key"
+        link.symlink_to(self.key)
+        self.assertIn("wrong place", self.why(key_file=link).why)
+        inside = self.key_at(self.d / "home" / "run" / "a-1" / "minimax.key")  # where an instance's own state is
+        self.assertIn("wrong place", self.why(key_file=inside).why)
+        self.key.chmod(0o644)
+        self.assertIn("mode 600", self.why().why)
+        self.key.write_text("")
+        self.key.chmod(0o600)
+        self.assertIn("does not hold what looks like a key", self.why().why)
+        self.key.unlink()
+        self.assertIn("cannot be opened", self.why().why)
+
+    def test_the_endpoint_is_a_clean_https_address(self):
+        for bad in ("http://api.example.invalid/v1", "https://user:secret@api.example.invalid/v1",
+                    "https://api.example.invalid/v1?x=1", "https://api.example.invalid/v1#f", "api.example.invalid/v1",
+                    "https://", ""):
+            self.assertIn("cursor.base_url", self.why(base_url=bad).why, bad)
+        self.assertIsNone(self.why())
+        self.assertIsNone(self.why(key_file=self.key_at(self.d / "home" / "kernel" / "minimax.key")))
+
+
+class TheGateway(Case):
+    def test_it_reads_the_cursor_section_and_its_limits_hold_a_run(self):
+        gw = agents.gateway(self.d / "kernel", "a-1", {"cursor": {**GOOD, "key_file": str(self.key)}}, "cursor")
+        sent = []
+
+        def send(path, headers, body):
+            sent.append((path, headers.get("Authorization")))
+            return 200, {"Content-Type": "application/json"}, iter([USAGE])
+
+        reply = gw.handle("POST", "/chat/completions", b'{"model":"MiniMax-M4","messages":[]}', send)
+        self.assertEqual((reply.status, b"".join(reply.chunks), gw.settings.section), (200, USAGE, "cursor"))
+        reply.done()
+        self.assertEqual((sent, gw.tokens["input"], gw.tokens["output"]), ([("/chat/completions", f"Bearer {KEY}")], 100, 20))
+        k = mock.Mock(kernel_dir=self.d / "kernel")
+        adapter = agents.CursorAdapter(dataclasses.replace(self.settings, limits={**LIMITS, "per_run": 100}))
+        self.assertIsNone(adapter.capped(k, "a-2"))
+        agents.TokenLedger(k.kernel_dir).add("a-2", 100)
+        unready = adapter.capped(k, "a-2")
+        self.assertIn("cursor.limits.per_run", unready.why)
+        self.assertIn("raise this limit", unready.fix)
+
+
+class Starting(Case):
+    def test_the_command_line_and_what_the_launch_hands_over(self):
+        launch = self.adapter.launch(self.inst, "do it", Decimal("1"))
+        self.assertEqual(list(launch.argv[:6]), [
+            sys.executable, "-I", "-c", agents.EGRESS_BOOT, str(self.inst.state_dir / launcher.GATEWAY_SOCKET),
+            str(launcher.GATEWAY_PORT)])
+        self.assertEqual(list(launch.argv[6:]), [
+            str(self.program), "-p", "--output-format", "stream-json", "-m", "minimax-m4",
+            "--max-turns", str(agents.CURSOR_MAX_TURNS), "--permission-mode", "bypassPermissions", "--sandbox", "disabled",
+            "--no-memory", "--no-auto-update", "--disable-web-search"])
+        self.assertNotIn("do it", launch.argv)  # the prompt goes on standard input, which the boot in front keeps
+        self.assertEqual(launch.stdin, agents.CURSOR_PREAMBLE + "do it")
+        self.assertEqual(launch.env, (("GROK_HOME", str(self.inst.home / ".grok")),))
+        self.assertEqual((launch.relay, launch.secret, launch.keep), (True, "", ()))
+        self.assertEqual(launch.files, ((".grok/config.toml", agents.CURSOR_CONFIG),))
+        self.assertEqual(agents.CURSOR_CONFIG, """[model.minimax-m4]
+model = "MiniMax-M4"
+base_url = "http://127.0.0.1:8765"
+api_key = "not-a-key"
+api_backend = "chat_completions"
+context_window = 1000000
+""")
+        launcher.prepare_state(self.inst, launch=launch)
+        self.assertEqual((self.inst.home / ".grok" / "config.toml").read_text(), agents.CURSOR_CONFIG)
+        self.assertEqual(launcher.build_env(self.inst, launch)["GROK_HOME"], str(self.inst.home / ".grok"))
+        skill = self.adapter.launch(self.inst, "/mattpocock-skills:tdd do it", Decimal("1")).stdin
+        self.assertIn("/engineering/tdd/SKILL.md", skill[len(agents.CURSOR_PREAMBLE):])
+
+    def test_a_resumed_session_keeps_only_its_sessions(self):
+        launcher.prepare_state(self.inst)
+        kept = self.inst.home / ".grok" / "agent-host" / "sessions" / SID / "session.sqlite"
+        for f in (kept, self.inst.home / ".grok" / "sessions" / "prompt_history.jsonl", self.inst.home / ".grok" / "config.toml",
+                  self.inst.home / ".grok" / "agent-host" / "daemon-1.sock", self.inst.home / ".cache" / "z"):
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("x")
+        launch = self.adapter.launch(self.inst, "and now this", Decimal("1"), SID)
+        self.assertEqual(list(launch.argv)[-2:], ["-r", SID])
+        self.assertEqual(launch.stdin, "and now this")  # a resumed session gets no note in front
+        self.assertEqual(launch.keep, (".grok/agent-host/sessions",))
+        launcher.prepare_state(self.inst, launch=launch)
+        left = sorted(p.relative_to(self.inst.home).as_posix() for p in self.inst.home.rglob("*") if p.is_file())
+        self.assertEqual(left, [".claude/settings.json", ".gitconfig", f".grok/agent-host/sessions/{SID}/session.sqlite",
+                                ".grok/config.toml"])
+        with self.assertRaises(ValueError):
+            self.adapter.launch(self.inst, "x", Decimal("1"), "ses_short")
+
+    def test_a_link_in_the_way_keeps_nothing(self):
+        launcher.prepare_state(self.inst)
+        outside = self.d / "outside" / "sessions"
+        outside.mkdir(parents=True)
+        (self.inst.home / ".grok" / "agent-host").mkdir(parents=True)
+        (self.inst.home / ".grok" / "agent-host" / "sessions").symlink_to(outside)
+        launch = self.adapter.launch(self.inst, "and now this", Decimal("1"), SID)
+        self.assertEqual(launch.keep, ())
+        launcher.prepare_state(self.inst, launch=launch)
+        self.assertFalse((self.inst.home / ".grok" / "agent-host").exists())
+        self.assertTrue(outside.is_dir())
+
+
+class TheSandboxRules(Case):
+    def test_only_a_cursor_relay_launch_opens_the_services_own_folder(self):
+        port = f'(allow network-outbound (remote ip4 "localhost:{launcher.GATEWAY_PORT}"))'
+        sock = f"(allow network-outbound (remote unix-socket (path-literal {json.dumps(str(self.inst.state_dir / launcher.GATEWAY_SOCKET))})))"
+        rule = f"(allow network-outbound (remote unix-socket (subpath {json.dumps(str(self.inst.home / '.grok' / 'agent-host'))})))"
+        opencode = agents.OpenCodeAdapter(agents.opencode_settings(OPENCODE)).launch(self.inst, "hi", Decimal("1"))
+        codex = agents.CodexAdapter().launch(self.inst, "hi", Decimal("1"))
+        lines = launcher.build_profile(self.inst, launch=self.adapter.launch(self.inst, "hi", Decimal("1"))).splitlines()
+        plain = launcher.build_profile(self.inst, launch=launcher.PLAIN).splitlines()
+        self.assertEqual([x for x in lines if x not in plain], [port, sock, rule])
+        # A profile takes the last rule that matches: the allow has to come after the deny it lifts.
+        self.assertGreater(lines.index(rule), lines.index("(deny network-outbound (remote unix-socket))"))
+        for inst, launch in ((self.inst, launcher.PLAIN), (dataclasses.replace(self.inst, program="opencode"), opencode),
+                             (dataclasses.replace(self.inst, program="codex", login_dir=self.d / "login"), codex)):
+            self.assertNotIn("agent-host", "\n".join(launcher.build_profile(inst, launch=launch).splitlines()), launch)
+        other = launcher.build_profile(dataclasses.replace(self.inst, program="opencode"), launch=opencode).splitlines()
+        self.assertEqual([x for x in other if x not in plain], [port, sock])
+
+
+class PlanLimits(unittest.TestCase):
+    def test_every_supplier_in_the_program_table_has_a_limit(self):
+        found = plan_usage.load_limits({})
+        self.assertEqual(sorted(found), sorted({p.family for p in supply.PROGRAMS.values()}))
+        self.assertEqual(found["cursor"].per_attempt_calls, plan_usage.DEFAULT_PER_ATTEMPT_CALLS)
+        self.assertEqual(plan_usage.load_limits({"plan_limits": {"cursor": {"per_attempt_calls": 3}}})["cursor"].per_attempt_calls, 3)
+        with self.assertRaises(ConfigError):
+            plan_usage.load_limits({"plan_limits": {"cursor": {"per_attempt_calls": 0}}})
+
+
+if __name__ == "__main__":
+    unittest.main()
