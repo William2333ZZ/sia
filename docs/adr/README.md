@@ -325,3 +325,20 @@ person; a key written twice in one object makes the keeper's whole file unread. 
 approved past hits, with each sentence it called a mention. Picking's auto-approval still goes by the words.
 Enforced by `kernel/keeper.py` (`person_only`, `screen_problem`), `kernel/order_drafts.py` (`every_hit`, `SECRET`)
 and `tests/test_screen_agent.py`.
+
+## ADR-0042. The model gateway on macOS; a refused key is a login stop
+
+On macOS a launch that relays (`Launch.relay`) gets two more rules in its sandbox profile, and no other launch gets either: the gateway's port in the sandbox
+(`localhost:8765`) and this call's gateway socket in the instance's state folder (`model.sock`). The macOS sandbox shares this machine's network and closes
+every port on it and every unix socket but the name resolver's. Measured on 2026-12-16: a relay launch's profile held the four deny lines and neither allow,
+and in the real sandbox (`tests/test_isolation.py`) an instance reaches neither a unix socket in its own state folder nor a TCP port on 127.0.0.1. Linux is
+unchanged (bwrap's sandbox has its own network namespace); the two names are constants of `kernel/launcher.py`, which `kernel/agents.py` refers to.
+Only the profile is checked here; a relay launch reaching the gateway and nothing else in the real sandbox has still to be shown on a machine.
+The risk: for the length of such a call the instance can reach whatever listens on port 8765 of this machine, and that one socket, which is the Kernel's
+gateway for this call: it puts in the model key itself and never hands it over. Every other port and socket stay closed.
+An upstream HTTP 401 means the model key was refused: the gateway passes that answer on, sends nothing more of the call upstream, ends it and reports a login
+stop (`agents.Login`), not a failed call. The key is the Kernel's own credential, so the work did not go wrong and a person fixes the gateway or the key file.
+This completes ADR-0030 for macOS, where no program relays today. A change may not give these rules to a launch that does not relay, nor open another port or
+socket for it.
+Enforced by `kernel/launcher.py` (`GATEWAY_PORT`, `GATEWAY_SOCKET`, `_launch_rules`), `kernel/agents.py` (`GATEWAY_SETTINGS`, `gateway`, `Gateway._heard`,
+`Gateway.ended_by`, `_cap_text`), `kernel/calls.py` (`call`) and `tests/added/test_gateway_mac.py`.
