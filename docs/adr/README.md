@@ -358,8 +358,11 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
 
 - it holds no login. Its model is MiniMax-M4, or the one `cursor.model` names in the Kernel config, through the Kernel's
   gateway (ADR-0030, ADR-0042), which reads the key from the file `cursor.key_file` names and puts it into the request
-  itself. The name goes into the instance's `config.toml` as it is and is what the endpoint is asked for; `-m` still
-  names the Kernel's own table `minimax-m4`. Measured on 2026-12-16 against a talkweb OpenAI-compatible endpoint:
+  itself. `cursor.models` may name a model of its own for each role the Kernel knows (`implementer`, `reviewer`,
+  `triage`, `keeper`). A call in a role named there asks for that model, and a role left out falls back to
+  `cursor.model` (MiniMax-M4 when that is left out too). The name goes into the instance's `config.toml` as it is and
+  is what the endpoint is asked for; the table it is written under is still `[model.minimax-m4]`, and `-m` still names
+  `minimax-m4`. Measured on 2026-12-16 against a talkweb OpenAI-compatible endpoint:
   `MiniMax-M4` was not found there (HTTP 404, `model_not_found`), and a cursor call and then a resumed session succeeded
   with other models of that endpoint once the name in the `config.toml` was changed. MiniMax Code brings a login of its
   own in a data directory the instance reads and writes; OpenCode has a key file outside the sandbox as Cursor does, but

@@ -121,17 +121,23 @@ as a plugin it finds by itself).
   "/absolute/path"}`. The installer's own place works even though the sandbox hides your home folder, because a native
   program gets a read rule for that one file.
 - **`cursor` in the Kernel config** names the model endpoint, the key file and three token limits, and may name the
-  model: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key", "model": "MiniMax-M4",
+  model and a model per role: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key",
+  "model": "MiniMax-M4", "models": {"implementer": "model-a", "reviewer": "model-b"},
   "limits": {"per_call": N, "per_run": N, "per_day": N}}`. Each limit is a whole number of tokens above 0.
   `model` is optional and is `MiniMax-M4` when it is left out; write the name of another model the endpoint serves to
-  have that one asked for instead (1 to 128 characters, no spaces, quotes or backslashes). The name is written into the
-  instance's `config.toml` as it is, so an endpoint that does not serve it refuses the call.
-- **The key does not go into the instance**: Cursor has no login of its own. Its model is the one `cursor.model` names,
-  through the Kernel's gateway, which reads `key_file` outside the sandbox and puts the real key into the request
-  itself. What the instance gets is its own `GROK_HOME` with a `config.toml` the Kernel writes before each call: the
-  gateway's address inside the sandbox and a key that is none. So `key_file` has to be where no instance can read it: a
-  regular file you own with mode 600, no symbolic link, in a folder the sandbox hides (in the SIA home only under
-  `kernel/`). No `sia` command stores this key: you write the file yourself.
+  have that one asked for instead. `models` is optional too. It is an object whose keys are role names and whose values
+  are model names, and the Kernel knows the roles `implementer`, `reviewer`, `triage` and `keeper`. A call in a role
+  named there asks for that model, and a role left out uses `model`. A model name, for `model` and for each value in
+  `models`, is 1 to 128 characters with no spaces, quotes, backslashes or control characters. The name is written into
+  the instance's `config.toml` as it is, under the table `[model.minimax-m4]`, so an endpoint that does not serve it
+  refuses the call. `-m` still names `minimax-m4`.
+- **The key does not go into the instance**: Cursor has no login of its own. Its model is the one `cursor.models` names
+  for the role, or `cursor.model` for a role left out, through the Kernel's gateway, which reads `key_file` outside the
+  sandbox and puts the real key into the request itself. What the instance gets is its own `GROK_HOME` with a
+  `config.toml` the Kernel writes before each call: the gateway's address inside the sandbox and a key that is none.
+  So `key_file` has to be where no instance can read it: a regular file you own with mode 600, no symbolic link,
+  in a folder the sandbox hides (in the SIA home only under `kernel/`). No `sia` command stores this key: you
+  write the file yourself.
 - **The pstack skills load as a plugin**: `cursor-agent` has no `--plugin-dir` like Claude Code, so before each call the
   Kernel copies its own pstack copy into the instance's `GROK_HOME` (`.grok/installed-plugins/`), registers it there
   and enables it in `config.toml`. The instance then finds those skills by itself. Nothing is downloaded, and the copy
