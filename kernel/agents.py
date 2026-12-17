@@ -1139,7 +1139,28 @@ CURSOR_MODEL_MAX = 128  # the longest cursor.model may be
 # the folder CURSOR_PLUGIN_DIR, which the registry and the config both name.
 CURSOR_PLUGIN, CURSOR_PLUGIN_DIR = "pstack", "pstack-0f15c51a"
 CURSOR_PREAMBLE = ("(Kernel note: you are Cursor; the instructions below were written for Claude Code too. Where they mention "
-                   "the Agent tool or subagents, do those steps yourself, one after another. " + _SKILLS_NOTE)
+                   "the Agent tool or subagents, do those steps yourself, one after another. The pstack plugin is installed; "
+                   "work by its poteto-mode guide, the way the prompt names it.)\n\n")
+
+
+def cursor_prompt(prompt: str, resumed: bool) -> str:
+    """Cursor's version of a kickoff: it uses pstack and never the mattpocock-skills plugin.
+
+    A leading /mattpocock-skills:<skill> button is dropped and its text kept; lines naming mattpocock-skills or listing
+    its skills are removed, as is the Claude Code adapter path (Cursor reads the pstack skills natively). A new session
+    also gets the Cursor kernel note in front; a resumed one gets none."""
+    prompt = re.sub(r"^/mattpocock-skills:\S*[ \t]*", "", prompt, count=1)
+    kept, drop_next = [], False
+    for line in prompt.splitlines(keepends=True):
+        continuation = drop_next and line.lstrip().startswith("to-")
+        drop_next = "mattpocock" in line.lower()
+        if drop_next or continuation or "\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd" in line:
+            continue
+        kept.append(line)
+    prompt = "".join(kept)
+    prompt = re.sub(r"\s+and\s+\S*claude-code\.md\b", "", prompt)
+    prompt = re.sub(r"\S*claude-code\.md\b", "", prompt)
+    return prompt if resumed else CURSOR_PREAMBLE + prompt
 
 
 @dataclass(frozen=True)
@@ -1308,7 +1329,7 @@ class CursorAdapter:
                                files=((".grok/config.toml", cursor_config(self.settings, port, inst.role)), *plugin_files),
                                executable=executable,
                                keep=_kept(inst, _cursor_sessions(inst, resume)) if resume else (),
-                               stdin=codex_prompt(prompt, bool(resume), CURSOR_PREAMBLE))
+                               stdin=cursor_prompt(prompt, bool(resume)))
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return cursor_outcome(stdout, exit_code)

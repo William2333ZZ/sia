@@ -265,7 +265,9 @@ enabled = ["pstack"]
         self.assertEqual((self.inst.home / ".grok" / "config.toml").read_text(), config)
         self.assertEqual(launcher.build_env(self.inst, launch)["GROK_HOME"], str(self.inst.home / ".grok"))
         skill = self.adapter.launch(self.inst, "/mattpocock-skills:tdd do it", Decimal("1")).stdin
-        self.assertIn("/engineering/tdd/SKILL.md", skill[len(agents.CURSOR_PREAMBLE):])
+        self.assertEqual(skill, agents.CURSOR_PREAMBLE + "do it")
+        self.assertNotIn("mattpocock", skill.lower())
+        self.assertNotIn("SKILL.md", skill)
 
     def test_two_instances_get_two_ports_and_one_instance_keeps_its_own(self):
         """The port is worked out from the state folder: two calls of one Run differ, one call repeated does not, and the
@@ -519,6 +521,78 @@ class PlanLimits(unittest.TestCase):
         self.assertEqual(plan_usage.load_limits({"plan_limits": {"cursor": {"per_attempt_calls": 3}}})["cursor"].per_attempt_calls, 3)
         with self.assertRaises(ConfigError):
             plan_usage.load_limits({"plan_limits": {"cursor": {"per_attempt_calls": 0}}})
+
+
+class CursorPrompt(Case):
+    """Cursor reads pstack and never mattpocock-skills; the Claude Code adapter table is dropped."""
+
+    def test_a_new_session_starts_with_the_cursor_note_and_keeps_the_body(self):
+        prompt = "Read /x before anything else.\nordinary body"
+        stdin = self.adapter.launch(self.inst, prompt, Decimal("1")).stdin
+        self.assertTrue(stdin.startswith(agents.CURSOR_PREAMBLE))
+        self.assertEqual(stdin[len(agents.CURSOR_PREAMBLE):], prompt)
+        self.assertIn("pstack", agents.CURSOR_PREAMBLE)
+        self.assertIn("poteto-mode", agents.CURSOR_PREAMBLE)
+        self.assertNotIn("mattpocock", stdin.lower())
+        self.assertNotIn("claude-code.md", stdin)
+
+    def test_a_leading_mattpocock_slash_command_keeps_only_its_body(self):
+        stdin = self.adapter.launch(self.inst, "/mattpocock-skills:code-review Read X and check Y",
+                                     Decimal("1")).stdin
+        self.assertEqual(stdin, agents.CURSOR_PREAMBLE + "Read X and check Y")
+        self.assertNotIn("mattpocock", stdin.lower())
+        self.assertNotIn("Use skill", stdin)
+        self.assertNotIn("/engineering/", stdin)
+
+    def test_the_claude_code_adapter_line_is_removed_and_pstack_guides_stay(self):
+        roots = (str(launcher.PLUGINS["pstack"].copy),
+                  "/Users/hhdz/sia/sia-home/kernel/kernels/kl-a-0673-5456daf0/kernel/vendor/pstack")
+        for root in roots:
+            with self.subTest(root=root):
+                line = (f"Read {root}/skills/poteto-mode/worker.md before anything else.\n"
+                        f"Then read {root}/skills/poteto-mode/SKILL.md and "
+                        f"{root}/docs/harness/claude-code.md, and work that way.\n"
+                        f"Then review the way {root}/skills/interrogate/SKILL.md says, and write the result.")
+                got = agents.cursor_prompt(line, True)
+                self.assertEqual(got, (
+                    f"Read {root}/skills/poteto-mode/worker.md before anything else.\n"
+                    f"Then read {root}/skills/poteto-mode/SKILL.md, and work that way.\n"
+                    f"Then review the way {root}/skills/interrogate/SKILL.md says, and write the result."))
+                self.assertNotIn("claude-code.md", got)
+
+    def test_mattpocock_lines_and_skill_lists_are_removed_on_new_and_resumed_sessions(self):
+        prompt = ("line one\n"
+                  "mattpocock-skills guide line\n"
+                  "\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd\uff1atdd, implement\n"
+                  "/mattpocock-skills:tdd residue\n"
+                  "line two")
+        self.assertEqual(agents.cursor_prompt(prompt, True), "line one\nline two")
+        fresh = self.adapter.launch(self.inst, prompt, Decimal("1")).stdin
+        self.assertEqual(fresh, agents.CURSOR_PREAMBLE + "line one\nline two")
+        resumed = self.adapter.launch(self.inst, prompt, Decimal("1"), SID).stdin
+        self.assertEqual(resumed, "line one\nline two")
+        self.assertNotIn("mattpocock", fresh.lower())
+        self.assertNotIn("\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd", fresh)
+
+    def test_other_programs_keep_the_mattpocock_skill_rewrite(self):
+        got = agents.codex_prompt("/mattpocock-skills:tdd do it", False)
+        self.assertTrue(got.startswith(agents.CODEX_PREAMBLE))
+        self.assertIn("Use skill tdd: read", got)
+        self.assertIn("/engineering/tdd/SKILL.md", got)
+        self.assertIn("/mattpocock-skills:<skill>", got)
+
+
+    def test_the_role_briefs_keep_no_mattpocock_skills_for_cursor(self):
+        from sia import workflow
+        reviewer = agents.cursor_prompt(workflow.ROLE_BRIEF[workflow.REVIEWER], True)
+        self.assertNotIn("\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd", reviewer)
+        self.assertNotIn("code-review", reviewer)
+        implementer = agents.cursor_prompt(workflow.ROLE_BRIEF[workflow.IMPLEMENTER], True)
+        self.assertNotIn("mattpocock", implementer.lower())
+        self.assertNotIn("\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd", implementer)
+        self.assertNotIn("to-tickets", implementer)
+        self.assertNotIn("diagnosing-bugs", implementer)
+        self.assertIn("Agent", implementer)
 
 
 if __name__ == "__main__":
