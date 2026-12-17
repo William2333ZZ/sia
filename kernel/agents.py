@@ -1285,9 +1285,13 @@ def cursor_argv(resume_session: str | None = None) -> list[str]:
 _CURSOR_SKILL_COMMAND = re.compile(r"^" + re.escape(SKILL_PREFIX) + r"\S+[ \t]*")
 _CURSOR_SKILLS_CONTINUATION = re.compile(
     r"^\s*to-tickets\s*" "\u2192" r".*(?:implement|tdd|diagnosing-bugs|grill-with-docs|to-spec|\bpr\b)")
-_CURSOR_CLAUDE_CODE_PATH = re.compile(
-    r"(?:[ \t]*,)?[ \t]+and[ \t]+(?:[^\s,;:()\[\]{}<>]*/)?docs/harness/claude-code\.md"
-    r"|(?:[^\s,;:()\[\]{}<>]*/)?docs/harness/claude-code\.md")
+_CURSOR_SKILLS_GUIDE_PREFIX = SKILL_PREFIX.lstrip("/").rstrip(":") + " \u7684"
+_CURSOR_ASK_SKILLS_PREFIXES = ("\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd\uff1a",
+                               "\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd:")
+_CURSOR_CLAUDE_CODE_KICKOFF = re.compile(
+    r"(?P<skills>(?:[^\s,;:()\[\]{}<>]*/)?skills/poteto-mode/SKILL\.md)"
+    r"[ \t]+and[ \t]+(?:[^\s,;:()\[\]{}<>]*/)?docs/harness/claude-code\.md"
+    r"(?=,[ \t]+and[ \t]+work[ \t]+that[ \t]+way\.)")
 
 
 def _cursor_split_ending(line: str) -> tuple[str, str]:
@@ -1296,43 +1300,63 @@ def _cursor_split_ending(line: str) -> tuple[str, str]:
 
 
 def _cursor_cleanup_lines(prompt: str) -> str:
-    # Drop the mattpocock skill lines and the continuation that belongs to them; a line that only names
-    # mattpocock (for example a previous review report) stays.
+    # Drop only the known kickoff boilerplate: the ask-skills line, the mattpocock guidance line and the one
+    # continuation that follows it. Everything else, including the order body, stays verbatim.
     kept: list[str] = []
     drop_continuation = False
+    inside_order = False
     for line in prompt.splitlines(keepends=True):
         body, _ = _cursor_split_ending(line)
+        if inside_order:
+            kept.append(line)
+            if "</order>" in body:
+                inside_order = False
+            continue
+        if "<order>" in body:
+            kept.append(line)
+            drop_continuation = False
+            inside_order = "</order>" not in body
+            continue
         if drop_continuation:
             drop_continuation = False
             if _CURSOR_SKILLS_CONTINUATION.match(body):
                 continue
-        has_plugin = "mattpocock-skills" in body.lower()
-        if has_plugin or "\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd" in body:
-            drop_continuation = has_plugin
+        if body.startswith(_CURSOR_ASK_SKILLS_PREFIXES):
+            continue
+        if body.startswith(_CURSOR_SKILLS_GUIDE_PREFIX):
+            drop_continuation = True
             continue
         kept.append(line)
     return "".join(kept)
 
 
 def _cursor_drop_claude_code_paths(prompt: str) -> str:
-    # Drop the Claude Code adapter path from prose, with the and/spacing around it; other files named
-    # docs/claude-code.md are not the adapter and stay.
+    # Drop only the Claude Code adapter from the opening kickoff sentence, keeping the rest of the sentence and
+    # leaving every other mention, including the order body, untouched.
     out: list[str] = []
+    inside_order = False
+    replaced = False
     for line in prompt.splitlines(keepends=True):
         body, ending = _cursor_split_ending(line)
-        if "docs/harness/claude-code.md" not in body:
+        if inside_order:
             out.append(line)
+            if "</order>" in body:
+                inside_order = False
             continue
-        cleaned = _CURSOR_CLAUDE_CODE_PATH.sub("", body)
-        cleaned = re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", cleaned)
-        cleaned = re.sub(r"[ \t]+([,.;:])", r"\1", cleaned)
-        out.append(cleaned + ending)
+        if "<order>" in body:
+            out.append(line)
+            inside_order = "</order>" not in body
+            continue
+        if not replaced and _CURSOR_CLAUDE_CODE_KICKOFF.search(body):
+            body = _CURSOR_CLAUDE_CODE_KICKOFF.sub(r"\g<skills>", body, count=1)
+            replaced = True
+        out.append(body + ending)
     return "".join(out)
 
 
 def cursor_prompt(prompt: str, resumed: bool = False) -> str:
-    # Convert a prompt for Cursor: remove the mattpocock slash command prefix and its skill lines, drop the
-    # Claude Code adapter, and put the pstack note in front of a new session (not a resumed one).
+    # Convert a prompt for Cursor: remove a leading mattpocock slash command, drop the kickoff boilerplate
+    # lines and Claude Code adapter path, and put the pstack note in front of a new session (not a resumed one).
     prompt = _CURSOR_SKILL_COMMAND.sub("", prompt, count=1)
     prompt = _cursor_cleanup_lines(prompt)
     prompt = _cursor_drop_claude_code_paths(prompt)
