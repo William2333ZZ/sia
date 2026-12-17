@@ -366,8 +366,9 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   each call the Kernel stages that copy under `GROK_HOME/.grok/installed-plugins/<folder>/`, writes the `registry.json`
   that names the folder a local plugin, and enables it in the `config.toml` (`[plugins] enabled = ["pstack"]`). Claude
   Code gets the same copy with `--plugin-dir` on its command line. It is the copy `launcher.verify_plugin_copies()`
-  checks before every launch, nothing is downloaded, and no sandbox rule is added: the staged files are in the
-  instance's own home. Measured on 2026-12-16: a staged copy was found, trusted and enabled with 60 skills (among them
+  checks before every launch, nothing is downloaded, and no sandbox rule is added because the staged files are
+  in the instance's own home. The vendor copy itself stays readable through the existing READ_ALLOWLIST (ADR-0006).
+  Measured on 2026-12-16: a staged copy was found, trusted and enabled with 60 skills (among them
   `poteto-mode`, `architect` and `unslop`) without `cursor-agent plugin install`, while a plugin the config does not
   enable is put on the disabled list and its skills do not load;
 - it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and `plan_limits.cursor` and the
