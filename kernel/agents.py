@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import dataclasses
 import email.utils
+import hashlib
 import http.client
 import json
 import os
@@ -880,7 +881,7 @@ def opencode_settings(raw) -> OpenCode:
                     {key: caps[key] for key in CAPS}, api)
 
 
-def _base_url(value, node="opencode.base_url"):
+def _base_url(value, node):
     """The gateway address, split; raises ConfigError when it is not a clean https address."""
     try:
         u = urlsplit(value) if isinstance(value, str) else None
@@ -1134,6 +1135,15 @@ class McodeAdapter:
 # The table -m names, the model cursor.model defaults to, and the most turns one call may take.
 CURSOR_MODEL, CURSOR_MODEL_NAME, CURSOR_MAX_TURNS = "minimax-m4", "MiniMax-M4", 200
 CURSOR_MODEL_MAX = 128  # the longest cursor.model may be
+# Each cursor call binds its own port on 127.0.0.1: the macOS sandbox shares this machine's network, so two calls on
+# GATEWAY_PORT clash (a-0662, #982). Linux gives each sandbox its own network, so OpenCode stays on GATEWAY_PORT.
+# The first try is hashed from the instance's state folder, so two calls of different instances start apart. The port
+# is bound here and the socket handed to the boot, so a port taken stays taken until the call ends (#982).
+CURSOR_PORT_BASE, CURSOR_PORT_SPAN = 20000, 20000
+CURSOR_PORT_FD = "SIA_CURSOR_PORT_FD"  # the boot reads the listening socket from this and removes it before the program starts
+# The listening sockets of cursor launches not yet handed to their process. A launch only stores the fd number, so the
+# socket object has to live somewhere or it is closed and the port freed before the boot takes it (a-0662, #982).
+_HELD: dict[int, socket.socket] = {}
 # The plugin cursor loads from its own GROK_HOME (cursor_plugin_files): launcher.PLUGINS[CURSOR_PLUGIN], staged under
 # the folder CURSOR_PLUGIN_DIR, which the registry and the config both name.
 CURSOR_PLUGIN, CURSOR_PLUGIN_DIR = "pstack", "pstack-0f15c51a"
@@ -1151,6 +1161,32 @@ class Cursor:
     limits: dict
     model: str
 
+
+def _port_start(inst: launcher.Instance) -> int:
+    """The first port tried for this instance: hashed from its state folder, inside the cursor span."""
+    digest = hashlib.sha256(str(inst.state_dir).encode()).digest()
+    return CURSOR_PORT_BASE + int.from_bytes(digest[:4], "big") % CURSOR_PORT_SPAN
+
+
+def cursor_port(inst: launcher.Instance) -> socket.socket:
+    """A listening socket on 127.0.0.1 for this cursor call's relay, kept open.
+
+    The boot takes the socket over (CURSOR_PORT_FD) and listens on it, so the port stays taken from here until the call
+    ends. Closing it here would free the port before the boot binds, and a second call starting in between would take
+    the same one (a-0662, #982). The first try comes from the instance's state folder; a port in use moves on.
+    """
+    start = _port_start(inst)
+    for n in range(CURSOR_PORT_SPAN):
+        port = CURSOR_PORT_BASE + (start - CURSOR_PORT_BASE + n) % CURSOR_PORT_SPAN
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", port))
+            s.listen(128)
+        except OSError:
+            s.close()
+            continue
+        return s
+    raise ConfigError("SIA did not start the call: no free port for Cursor's model gateway.")
 
 def cursor_settings(raw) -> Cursor:
     """Read the Kernel config's "cursor"; raise ConfigError when it is written wrong. Where the key file is and whether it
@@ -1176,10 +1212,10 @@ def cursor_settings(raw) -> Cursor:
     return Cursor(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model)
 
 
-def cursor_config(settings: Cursor) -> str:
+def cursor_config(settings: Cursor, port: int = launcher.GATEWAY_PORT) -> str:
     """The config.toml of the instance's own GROK_HOME: the model table -m names, whose model is the one cursor.model sets
     (the name the gateway passes on to the endpoint), and the plugin cursor loads (cursor_plugin_files)."""
-    return (f"[model.{CURSOR_MODEL}]\nmodel = \"{settings.model}\"\nbase_url = \"{OPENCODE_URL}\"\n"
+    return (f"[model.{CURSOR_MODEL}]\nmodel = \"{settings.model}\"\nbase_url = \"http://127.0.0.1:{port}\"\n"
             f"api_key = \"{OPENCODE_KEY}\"\napi_backend = \"chat_completions\"\ncontext_window = 1000000\n"
             f"[plugins]\nenabled = [\"{CURSOR_PLUGIN}\"]\n")
 
@@ -1274,11 +1310,15 @@ class CursorAdapter:
                resume: str | None = None) -> launcher.Launch:
         """The prompt on standard input behind the boot; the instance's own GROK_HOME with the Kernel's config and the
         pstack copy as a plugin; the model through the gateway."""
-        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT))
+        held = cursor_port(inst)
+        _HELD[held.fileno()] = held  # kept until the process has it (sandbox_run closes the fd, release_port drops it)
+        port = held.getsockname()[1]
+        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
         argv = (*boot, *cursor_argv(resume))  # first: it checks the plugin copies before cursor_plugin_files reads one
         plugin_files, executable = cursor_plugin_files(inst)
-        return launcher.Launch(argv, env=(("GROK_HOME", str(inst.home / ".grok")),), relay=True,
-                               files=((".grok/config.toml", cursor_config(self.settings)), *plugin_files),
+        return launcher.Launch(argv, env=(("GROK_HOME", str(inst.home / ".grok")), (CURSOR_PORT_FD, str(held.fileno()))),
+                               relay=True, port=port, fds=(held.fileno(),),
+                               files=((".grok/config.toml", cursor_config(self.settings, port)), *plugin_files),
                                executable=executable,
                                keep=_kept(inst, _cursor_sessions(inst, resume)) if resume else (),
                                stdin=codex_prompt(prompt, bool(resume), CURSOR_PREAMBLE))
@@ -1366,6 +1406,18 @@ EGRESS_BOOT = GATEWAY_BOOT.replace("subprocess.Popen(command, stdin=subprocess.D
                                    "subprocess.Popen(command, close_fds=False)")
 if EGRESS_BOOT == GATEWAY_BOOT:
     raise ImportError("agents.EGRESS_BOOT: the line it changes in GATEWAY_BOOT is gone")
+
+# A cursor call hands its boot a listening socket (CURSOR_PORT_FD) instead of a port to bind. The variable is removed
+# before the program starts, so the program never sees it. OpenCode sets none and binds the port, as before.
+_TAKE = "fd = os.environ.pop(\"SIA_CURSOR_PORT_FD\", \"\")\n" \
+        "server = socket.socket(fileno=int(fd)) if fd else socket.create_server((\"127.0.0.1\", port))"
+GATEWAY_BOOT = GATEWAY_BOOT.replace("server = socket.create_server((\"127.0.0.1\", port))", _TAKE, 1)
+EGRESS_BOOT = EGRESS_BOOT.replace("server = socket.create_server((\"127.0.0.1\", port))", _TAKE, 1)
+
+
+def release_port(fd: int) -> None:
+    """Drop the listening socket of a cursor launch once its process holds it (or the launch was never started)."""
+    _HELD.pop(fd, None)
 
 
 def through_egress(inst: launcher.Instance, launch: launcher.Launch) -> launcher.Launch:
@@ -1505,8 +1557,8 @@ def read_key(path: Path) -> str:
 
 
 class TokenLedger:
-    """The tokens OpenCode spent: today in all, and per Run. Kept in the Kernel's storage, so a Kernel restart does not
-    reset them; today's count starts from zero on a new day (this machine's date)."""
+    """The tokens the gateway programs spent: today in all, and per Run. Kept in the Kernel's storage, so a Kernel
+    restart does not reset them; today's count starts from zero on a new day (this machine's date)."""
 
     def __init__(self, kernel_dir: Path) -> None:
         self.file = Path(kernel_dir) / "state" / "tokens.json"

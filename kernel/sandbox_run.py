@@ -127,7 +127,7 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, std
     with launcher.serving_egress(inst, launch) as relay:  # before the token's pipe: a relay that fails leaves none open
         handed, fds = launcher.handed_over(inst, launch, k.kernel_dir)  # a token goes in a pipe, never in the env
         env.update(handed)
-        kind, code = _watched(k, a, inst, launch, stdin, timeout, time_left, env, fds, out_file)
+        kind, code = _watched(k, a, inst, launch, stdin, timeout, time_left, env, (*fds, *launch.fds), out_file)
     if relay is not None and relay.refused:  # how many connections it refused; nothing they asked for or said
         k.record.event("egress_refused", a["id"], count=relay.refused)
     return kind, out_file.read_text(), code
@@ -146,6 +146,7 @@ def _watched(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin
         finally:
             for fd in fds:
                 os.close(fd)
+                agents.release_port(fd)
         # The Kernel copies output through a pipe into the record file and never hands the file itself to the sandboxed
         # process: the record lives in the Kernel folder, which the sandbox may not touch, not even with fstat. node calls
         # fstat on stdout at start and crashes when it fails (Run 277, project check `npm test`, exit code -6).

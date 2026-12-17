@@ -765,6 +765,13 @@ SECRETS = {
 }
 
 
+
+# The model gateway of a launch that relays (Launch.relay, ADR-0030): the port its boot listens on inside the sandbox and the socket in the
+# instance's state folder that the Kernel serves for the length of the call. Each is defined here alone: the rules below and the boot use them.
+GATEWAY_PORT = 8765
+GATEWAY_SOCKET = "model.sock"
+
+
 @dataclass(frozen=True)
 class Launch:
     """One start of a program in the sandbox, as data. An agent program's adapter builds it (kernel/agents.py,
@@ -785,6 +792,9 @@ class Launch:
     # its argv starts with the boot that joins EGRESS_PORT in the sandbox to EGRESS_SOCKET (agents.EGRESS_BOOT)
     egress: bool = False
     stdin: str | None = None                 # written to the program's standard input (a prompt too long for argv)
+    # The port the relay boot binds on 127.0.0.1 (ADR-0042). OpenCode keeps GATEWAY_PORT; a cursor launch sets its own.
+    port: int = GATEWAY_PORT
+    fds: tuple[int, ...] = ()  # sockets the Kernel holds for this launch, passed to its process
 
     def __post_init__(self) -> None:
         unknown = [g for g in self.grants if g not in GRANTS] + [s for s in (self.secret,) if s and s not in SECRETS]
@@ -811,7 +821,7 @@ def _login(launch: Launch) -> Secret | None:
 # The variables a launch may add to the base environment, by program family: exactly these names, nothing else.
 LAUNCH_ENV = {"codex": ("CODEX_HOME",),  # Codex's home is the .codex of its fake home
               "mcode": ("MINIMAX_DATA_DIR",),  # MiniMax Code's own data directory (mcode.data_dir in the Kernel config)
-              "cursor": ("GROK_HOME",)}  # the instance's own .grok: its config, sessions and background service
+              "cursor": ("GROK_HOME", "SIA_CURSOR_PORT_FD")}  # the instance's own .grok: its config, sessions and background service
 # In the environment of every agent call (Launch.agent), never of a check the Kernel runs itself: bin/test reads it to
 # refuse a whole-suite run, which outlasts one call. It saves a call's time; it is no safety limit.
 AGENT_MARK = "SIA_AGENT"
@@ -972,12 +982,6 @@ def fixed_settings(inst: Instance) -> list[Path]:
     return [inst.home, inst.home / ".claude", *(inst.home / rel for rel in SETTINGS_FILES)]
 
 
-# The model gateway of a launch that relays (Launch.relay, ADR-0030): the port its boot listens on inside the sandbox and the socket in the
-# instance's state folder that the Kernel serves for the length of the call. Each is defined here alone: the rules below and the boot use them.
-GATEWAY_PORT = 8765
-GATEWAY_SOCKET = "model.sock"
-
-
 def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
     """The rules of what this launch names: its login files (readable and writable: a refreshed login must be written
     back, or the server revokes it, #95), then its grants in GRANTS order, and the model gateway when it relays."""
@@ -985,7 +989,7 @@ def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
     files = (login.login, *login.locks) if login and not login.tree else ()
     grants = [g for name, g in GRANTS.items() if name in launch.grants]
     domains = [d for g in grants for d in g.preferences]
-    port, socket = f"localhost:{GATEWAY_PORT}", q(str(inst.state_dir / GATEWAY_SOCKET))
+    port, socket = f"localhost:{launch.port}", q(str(inst.state_dir / GATEWAY_SOCKET))
     return [
         *([f"(allow file-read* file-write* (subpath {q(str(inst.login_dir))}))"] if login and login.tree else []),
         *([f"(allow file-read* file-write* {' '.join(f'(literal {q(str(inst.login_dir / n))})' for n in files)})"]
@@ -997,7 +1001,7 @@ def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
         # The model gateway (Launch.relay; ADR-0030, ADR-0042). Why: on macOS the sandbox closes every port of this machine and every unix
         # socket but the name resolver's, so a relaying program cannot reach the gateway's port or this call's socket without these two rules
         # (measured 2026-12-16: the profile of a relay launch held the four deny lines and neither allow).
-        # Risk: for the length of the call the instance can reach whatever listens on port 8765 of this machine, and this one socket, which is
+        # Risk: for the length of the call the instance can reach whatever listens on this launch's port of this machine, and this one socket, which is
         # the Kernel's gateway for this call: it puts in the model key itself and never hands it over. Every other port and socket stay closed.
         *([f"(allow network-outbound (remote ip4 {q(port)}))",
            f"(allow network-outbound (remote unix-socket (path-literal {socket})))"] if launch.relay else []),
