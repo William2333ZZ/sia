@@ -390,6 +390,7 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
 Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,
-`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `CursorAdapter`, `GATEWAY_SETTINGS`),
+`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `CursorAdapter`, `GATEWAY_SETTINGS`,
+`cursor_prompt`, `CURSOR_PREAMBLE`),
 `kernel/launcher.py` (`LAUNCH_ENV`, `_launch_rules`, `PLUGINS`, `verify_plugin_copies`), `kernel/plan_usage.py`
 (`load_limits`), `tests/added/test_cursor.py` and `tests/test_startable.py`.

@@ -114,7 +114,9 @@ installed as a plugin).
 A seat may use `cursor`, Cursor's own agent (`cursor-agent`), as its `implementer` or `reviewer` (macOS only). It runs
 headless (`cursor-agent -p`), and the Kernel gives it what it gives the other programs: the sandbox, the prompt, the
 session to resume, and the Kernel's own copies of the skills (the prompts say where the files are, and pstack is loaded
-as a plugin it finds by itself).
+as a plugin it finds by itself). The Kernel also rewrites each prompt for Cursor: it drops the mattpocock skill lines
+and their continuation, removes the Claude Code adapter path, and on a new session (not a resumed one) puts a short
+note in front that tells Cursor to do the steps itself and to read the pstack poteto-mode guide.
 
 - **Install it**: `curl https://cursor.com/install -fsS | bash`. The Kernel looks for `cursor-agent` in `~/.local/bin`
   and then on its `PATH`; to use another file, name it in the Kernel config as `"tools": {"cursor":
