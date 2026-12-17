@@ -402,29 +402,36 @@ class Prompt(Case):
         roots = ("/x/vendor/pstack", str(launcher.PLUGINS["pstack"].copy))
         for root in roots:
             with self.subTest(root=root):
-                prompt = (f"Then read {root}/skills/poteto-mode/SKILL.md and "
-                          f"{root}/docs/harness/claude-code.md, and work that way.")
+                kickoff = (f"Then read {root}/skills/poteto-mode/SKILL.md and "
+                           f"{root}/docs/harness/claude-code.md, and work that way.")
                 want = f"Then read {root}/skills/poteto-mode/SKILL.md, and work that way."
-                out = agents.cursor_prompt(prompt, True)
-                self.assertEqual(out, want)
-                self.assertNotIn("claude-code.md", out)
-                self.assertNotIn("  ", out)
-        self.assertEqual(agents.cursor_prompt("read X and docs/harness/claude-code.md, and go", True),
-                         "read X, and go")
-        for line in ("Edit docs/claude-code.md and fix the heading", "docs/claude-code.md"):
+                self.assertEqual(agents.cursor_prompt(kickoff, True), want)
+                self.assertNotIn("claude-code.md", want)
+                self.assertNotIn("  ", want)
+                order_line = kickoff
+                prompt = f"{kickoff}\n<order>\n{order_line}\n</order>"
+                self.assertEqual(agents.cursor_prompt(prompt, True),
+                                 f"{want}\n<order>\n{order_line}\n</order>")
+                self.assertEqual(agents.cursor_prompt(prompt, False), agents.CURSOR_PREAMBLE +
+                                 f"{want}\n<order>\n{order_line}\n</order>")
+        for line in ("read X and docs/harness/claude-code.md, and go",
+                     "Edit docs/claude-code.md and fix the heading",
+                     "docs/claude-code.md", "docs/harness/claude-code.md"):
             self.assertEqual(agents.cursor_prompt(line, True), line)
 
-    def test_mattpocock_lines_and_their_continuation_go_but_lookalike_lines_stay(self):
+    def test_kickoff_boilerplate_lines_go_but_other_mentions_stay(self):
         prompt = "\n".join([
             "keep this first line",
             "\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd\uff1agrill-with-docs, to-spec, tdd\u3002",
-            "mattpocock-skills \u7684\"\u5df2\u6709\u9879\u76ee\"\u6307\u5f15"
-            "\u4f9b\u53c2\u8003\uff1a\u5c0f\u7684\u76f4\u63a5 implement\uff0c"
+            "mattpocock-skills \u7684\"\u5df2\u6709\u9879\u76ee\"\u6307\u5f15\u4f9b\u53c2\u8003\uff1a"
+            "\u65b0\u529f\u80fd\u5148 grill-with-docs\uff0c\u5c0f\u7684\u76f4\u63a5 implement\uff0c"
             "\u5927\u7684 to-spec \u2192",
             "to-tickets \u2192 implement\uff1b\u660e\u786e\u7684\u5c0f\u6539\u52a8 tdd\uff1b"
             "\u7591\u96be\u6545\u969c diagnosing-bugs\uff1bPR \u63cf\u8ff0\u7528 pr\u3002",
+            "to-tickets \u2192 implement; tdd; diagnosing-bugs; pr",
             "to-do something ordinary",
             "MATTPOCOCK-SKILLS appears in upper case",
+            "/mattpocock-skills:tdd mentioned mid-prompt",
             "Your earlier fail reports:",
             "mattpocock",
             "fail: mattpocock",
@@ -432,7 +439,10 @@ class Prompt(Case):
         ])
         want = "\n".join([
             "keep this first line",
+            "to-tickets \u2192 implement; tdd; diagnosing-bugs; pr",
             "to-do something ordinary",
+            "MATTPOCOCK-SKILLS appears in upper case",
+            "/mattpocock-skills:tdd mentioned mid-prompt",
             "Your earlier fail reports:",
             "mattpocock",
             "fail: mattpocock",
@@ -440,9 +450,58 @@ class Prompt(Case):
         ])
         self.assertEqual(agents.cursor_prompt(prompt, True), want)
 
+    def test_an_order_body_is_kept_verbatim_for_new_and_resumed_sessions(self):
+        prompt = "\n".join([
+            "<order>",
+            "keep lowercase mattpocock-skills inside the order",
+            "MATTPOCOCK-SKILLS stays in upper case",
+            "/mattpocock-skills:tdd stays mid-order",
+            "\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd\uff1agrill-with-docs, to-spec, tdd\u3002",
+            "mattpocock-skills \u7684\"\u5df2\u6709\u9879\u76ee\"\u6307\u5f15\u4f9b\u53c2\u8003\uff1a"
+            "\u65b0\u529f\u80fd\u5148 grill-with-docs\uff0c\u5c0f\u7684\u76f4\u63a5 implement\uff0c"
+            "\u5927\u7684 to-spec \u2192",
+            "to-tickets \u2192 implement; tdd; diagnosing-bugs; pr",
+            "keep /x/vendor/pstack/docs/harness/claude-code.md and docs/harness/claude-code.md",
+            "Edit docs/claude-code.md and fix the heading",
+            "Then read /x/vendor/pstack/skills/poteto-mode/SKILL.md and "
+            "/x/vendor/pstack/docs/harness/claude-code.md, and work that way.",
+            "to-do something",
+            "</order>",
+        ])
+        self.assertEqual(agents.cursor_prompt(prompt, False), agents.CURSOR_PREAMBLE + prompt)
+        self.assertEqual(agents.cursor_prompt(prompt, True), prompt)
+        launch = self.adapter.launch(self.inst, prompt, Decimal("1"))
+        self.assertEqual(launch.stdin, agents.CURSOR_PREAMBLE + prompt)
+        resumed = self.adapter.launch(self.inst, prompt, Decimal("1"), SID)
+        self.assertEqual(resumed.stdin, prompt)
+
+    def test_a_reviewer_kickoff_drops_the_command_and_keeps_the_body(self):
+        root = str(launcher.PLUGINS["pstack"].copy)
+        order = "\n".join([
+            "<order>",
+            "keep mattpocock-skills and /mattpocock-skills:tdd",
+            "\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd\uff1ato-spec, pr\u3002",
+            "to-tickets \u2192 implement; tdd; diagnosing-bugs; pr",
+            f"keep {root}/docs/harness/claude-code.md",
+            "</order>",
+        ])
+        prompt = (f"/mattpocock-skills:code-review Read {root}/skills/poteto-mode/worker.md "
+                  f"before anything else. Then review the way {root}/skills/interrogate/SKILL.md says, "
+                  f"and write the report.\n{order}")
+        out = agents.cursor_prompt(prompt, False)
+        self.assertTrue(out.startswith(agents.CURSOR_PREAMBLE))
+        body = out[len(agents.CURSOR_PREAMBLE):]
+        self.assertEqual(body, prompt[len("/mattpocock-skills:code-review "):])
+        self.assertNotIn("/mattpocock-skills:code-review", out)
+        self.assertTrue(body.startswith("Read "))
+
     def test_a_resumed_prompt_is_cleaned_without_the_prefix(self):
-        prompt = ("mattpocock-skills line\n"
-                  "to-tickets \u2192 implement; tdd; diagnosing-bugs; pr\nkeep me\n"
+        prompt = ("\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd\uff1atdd\u3002\n"
+                  "mattpocock-skills \u7684\"\u5df2\u6709\u9879\u76ee\"\u6307\u5f15\u4f9b\u53c2\u8003\uff1a"
+                  "\u65b0\u529f\u80fd\u5148 grill-with-docs\uff0c\u5c0f\u7684\u76f4\u63a5 implement\uff0c"
+                  "\u5927\u7684 to-spec \u2192\n"
+                  "to-tickets \u2192 implement; tdd; diagnosing-bugs; pr\n"
+                  "keep me\n"
                   "Then read /x/skills/poteto-mode/SKILL.md and /x/docs/harness/claude-code.md, and work that way.")
         stdin = self.adapter.launch(self.inst, prompt, Decimal("1"), SID).stdin
         self.assertEqual(stdin, "keep me\nThen read /x/skills/poteto-mode/SKILL.md, and work that way.")
@@ -459,6 +518,9 @@ class Prompt(Case):
         self.assertIn("mattpocock-skills", agents.CODEX_PREAMBLE)
         self.assertIn("mattpocock-skills", agents.OPENCODE_PREAMBLE)
         self.assertIn("mattpocock-skills", agents.MCODE_PREAMBLE)
+        body = "mattpocock-skills \u7684 line\nKeep /mattpocock-skills:tdd in the body\n"
+        self.assertEqual(agents.codex_prompt(body, True), body)
+        self.assertEqual(agents.codex_prompt(body, False), agents.CODEX_PREAMBLE + body)
 
 
 class TheSandboxRules(Case):
