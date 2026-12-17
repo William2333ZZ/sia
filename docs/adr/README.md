@@ -377,6 +377,10 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   Code gets the same copy with `--plugin-dir` on its command line. It is the copy `launcher.verify_plugin_copies()`
   checks before every launch, nothing is downloaded, and no sandbox rule is added because the staged files are
   in the instance's own home. The vendor copy itself stays readable through the existing READ_ALLOWLIST (ADR-0006).
+
+  skills (a line that only mentions `mattpocock` in an earlier review report stays), drops the reference to
+  ``, and puts `CURSOR_PREAMBLE` in front of a new session naming only the pstack
+  `poteto-mode` guide (no `_SKILLS_NOTE`); a resumed session gets no prefix again but is still cleaned. Other programs
   Measured on 2026-12-16: a staged copy was found, trusted and enabled with 60 skills (among them
   `poteto-mode`, `architect` and `unslop`) without `cursor-agent plugin install`, while a plugin the config does not
   enable is put on the disabled list and its skills do not load;
@@ -390,6 +394,7 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
 Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,
-`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `CursorAdapter`, `GATEWAY_SETTINGS`),
+`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `CursorAdapter`, `cursor_prompt`,
+`CURSOR_PREAMBLE`, `GATEWAY_SETTINGS`),
 `kernel/launcher.py` (`LAUNCH_ENV`, `_launch_rules`, `PLUGINS`, `verify_plugin_copies`), `kernel/plan_usage.py`
 (`load_limits`), `tests/added/test_cursor.py` and `tests/test_startable.py`.
