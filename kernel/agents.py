@@ -864,7 +864,7 @@ def opencode_settings(raw) -> OpenCode:
                           "and hyphens).")
     if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][\w.:/@+-]{0,199}", model):
         raise ConfigError("SIA did not start: the Kernel config's opencode.model must be a model name.")
-    _base_url(raw.get("base_url"))
+    _base_url(raw.get("base_url"), "opencode.base_url")
     if not isinstance(raw.get("key_file"), str) or not Path(raw["key_file"]).is_absolute():
         raise ConfigError("SIA did not start: the Kernel config's opencode.key_file must be the absolute path of the file "
                           "that holds the model key.")
@@ -880,7 +880,7 @@ def opencode_settings(raw) -> OpenCode:
                     {key: caps[key] for key in CAPS}, api)
 
 
-def _base_url(value):
+def _base_url(value, node="opencode.base_url"):
     """The gateway address, split; raises ConfigError when it is not a clean https address."""
     try:
         u = urlsplit(value) if isinstance(value, str) else None
@@ -888,7 +888,7 @@ def _base_url(value):
     except ValueError:
         good = False
     if not good:
-        raise ConfigError("SIA did not start: the Kernel config's opencode.base_url must be the gateway's address, starting "
+        raise ConfigError(f"SIA did not start: the Kernel config's {node} must be the gateway's address, starting "
                           "with https://.")
     return u
 
@@ -1159,11 +1159,7 @@ def cursor_settings(raw) -> Cursor:
         raise ConfigError("SIA did not start: a seat uses Cursor, but the Kernel config has no \"cursor\" section. Write: "
                           "{\"base_url\": \"https://...\", \"key_file\": \"/absolute/path\", "
                           "\"limits\": {\"per_call\": 1, \"per_run\": 1, \"per_day\": 1}}.")
-    try:
-        _base_url(raw.get("base_url"))
-    except ConfigError:
-        raise ConfigError("SIA did not start: the Kernel config's cursor.base_url must be the model endpoint's address, "
-                          "starting with https://.") from None
+    _base_url(raw.get("base_url"), "cursor.base_url")
     if not isinstance(raw.get("key_file"), str) or not Path(raw["key_file"]).is_absolute():
         raise ConfigError("SIA did not start: the Kernel config's cursor.key_file must be the absolute path of the file that "
                           "holds the model key.")
@@ -1225,9 +1221,9 @@ def cursor_problem(settings: Cursor, sia_home: Path) -> str:
     except ConfigError as e:
         return str(e).rstrip(".")
     try:
-        _base_url(settings.base_url)
-    except ConfigError:
-        return "The Kernel config's cursor.base_url must be the model endpoint's address, starting with https://."
+        _base_url(settings.base_url, "cursor.base_url")
+    except ConfigError as e:
+        return str(e)
     return ""
 
 
@@ -1523,8 +1519,8 @@ class TokenLedger:
         except FileNotFoundError:
             kept = {"day": today, "used": 0, "runs": {}}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            raise ConfigError(f"The token record {self.file} is broken: today's usage is unknown, so OpenCode does not run for now. "
-                              "Fix it, or delete it to count from zero.") from None
+            raise ConfigError(f"The token record {self.file} is broken: today's usage is unknown, so a program that "
+                              "counts by it does not run for now. Fix it, or delete it to count from zero.") from None
         return kept if kept["day"] == today else {**kept, "day": today, "used": 0}
 
     def used(self, run: str) -> tuple[int, int]:
@@ -1581,26 +1577,24 @@ def relay_login(k, program: str, what: str) -> str | None:
     return pair[0](k) if what == "problem" else pair[1]()
 
 
+def _usage_line(read, name: str, kernel_dir: Path, raw) -> str:
+    try:
+        settings, (_, today) = read(raw), TokenLedger(kernel_dir).used("")
+        cap = settings.limits["per_day"]
+        return f"{name} used {today} tokens today (daily limit {cap})" + (
+            "; limit reached, it carries on tomorrow." if today >= cap else ".")
+    except ConfigError as e:
+        return str(e)
+
+
 def token_status(kernel_dir: Path, raw: dict) -> str:
     """The token lines of `sia status`: one per gateway program the Kernel config names, joined by a newline.
     An empty string when it names neither."""
-    lines = []
-    if isinstance(raw, dict) and isinstance(raw.get("opencode"), dict):
-        try:
-            settings, (_, today) = opencode_settings(raw["opencode"]), TokenLedger(kernel_dir).used("")
-            cap = settings.limits["per_day"]
-            lines.append(f"OpenCode used {today} tokens today (daily limit {cap})" + (
-                "; limit reached, it carries on tomorrow." if today >= cap else "."))
-        except ConfigError as e:
-            lines.append(str(e))
-    if isinstance(raw, dict) and isinstance(raw.get("cursor"), dict):
-        try:
-            settings, (_, today) = cursor_settings(raw["cursor"]), TokenLedger(kernel_dir).used("")
-            cap = settings.limits["per_day"]
-            lines.append(f"Cursor used {today} tokens today (daily limit {cap})" + (
-                "; limit reached, it carries on tomorrow." if today >= cap else "."))
-        except ConfigError as e:
-            lines.append(str(e))
+    if not isinstance(raw, dict):
+        return ""
+    lines = [_usage_line(read, name, kernel_dir, raw[section])
+             for section, read, name in (("opencode", opencode_settings, "OpenCode"), ("cursor", cursor_settings, "Cursor"))
+             if isinstance(raw.get(section), dict)]
     return "\n".join(lines)
 
 
@@ -1858,7 +1852,7 @@ class Gateway:
 
     def upstream(self, path: str, headers: dict, body: bytes) -> tuple[int, dict, Iterator[bytes]]:
         """Connect to the real gateway: HTTPS, certificate checked, no redirect followed, no proxy setting read."""
-        u = _base_url(self.settings.base_url)
+        u = _base_url(self.settings.base_url, f"{self.settings.section}.base_url")
         conn = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=UPSTREAM_TIMEOUT_SECONDS,
                                            context=ssl.create_default_context())
         self._conns.add(conn)
