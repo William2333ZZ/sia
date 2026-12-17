@@ -248,6 +248,9 @@ class Starting(Case):
             "--no-memory", "--no-auto-update", "--disable-web-search"])
         self.assertNotIn("do it", launch.argv)  # the prompt goes on standard input, which the boot in front keeps
         self.assertEqual(launch.stdin, agents.CURSOR_PREAMBLE + "do it")
+        self.assertTrue(launch.stdin.startswith(agents.CURSOR_PREAMBLE))
+        self.assertNotIn("mattpocock", launch.stdin.lower())
+        self.assertNotIn("claude-code.md", launch.stdin)
         self.assertEqual(launch.env, (("GROK_HOME", str(self.inst.home / ".grok")),))
         self.assertEqual((launch.relay, launch.secret, launch.keep), (True, "", ()))
         config = agents.cursor_config(self.settings, port)
@@ -265,7 +268,9 @@ enabled = ["pstack"]
         self.assertEqual((self.inst.home / ".grok" / "config.toml").read_text(), config)
         self.assertEqual(launcher.build_env(self.inst, launch)["GROK_HOME"], str(self.inst.home / ".grok"))
         skill = self.adapter.launch(self.inst, "/mattpocock-skills:tdd do it", Decimal("1")).stdin
-        self.assertIn("/engineering/tdd/SKILL.md", skill[len(agents.CURSOR_PREAMBLE):])
+        self.assertEqual(skill, agents.CURSOR_PREAMBLE + "do it")
+        self.assertNotIn("mattpocock", skill.lower())
+        self.assertNotIn("Use skill", skill)
 
     def test_two_instances_get_two_ports_and_one_instance_keeps_its_own(self):
         """The port is worked out from the state folder: two calls of one Run differ, one call repeated does not, and the
@@ -365,6 +370,95 @@ enabled = ["pstack"]
         launcher.prepare_state(self.inst, launch=launch)
         self.assertFalse((self.inst.home / ".grok" / "agent-host").exists())
         self.assertTrue(outside.is_dir())
+
+
+class Prompt(Case):
+    # How cursor_prompt rewrites a prompt: no mattpocock skill, no Claude Code adapter, pstack note on a new
+    # session only. No call is made.
+
+    def test_a_new_session_launch_has_the_pstack_prefix_and_keeps_the_body(self):
+        prompt = "plain body: keep   spaces and to-do items.\n"
+        launch = self.adapter.launch(self.inst, prompt, Decimal("1"))
+        self.assertEqual(launch.stdin, agents.CURSOR_PREAMBLE + prompt)
+        self.assertTrue(launch.stdin.startswith(agents.CURSOR_PREAMBLE))
+        self.assertNotIn("mattpocock", agents.CURSOR_PREAMBLE.lower())
+        self.assertNotIn("claude-code.md", agents.CURSOR_PREAMBLE)
+        self.assertIn("Cursor", agents.CURSOR_PREAMBLE)
+        self.assertIn("Agent tool", agents.CURSOR_PREAMBLE)
+        self.assertIn("subagents", agents.CURSOR_PREAMBLE)
+        self.assertIn("pstack", agents.CURSOR_PREAMBLE)
+        self.assertIn("poteto-mode", agents.CURSOR_PREAMBLE)
+
+    def test_a_leading_mattpocock_command_is_only_dropped(self):
+        body = "Read X and check the change, then write the result."
+        out = agents.cursor_prompt("/mattpocock-skills:code-review " + body, False)
+        self.assertTrue(out.startswith(agents.CURSOR_PREAMBLE))
+        self.assertEqual(out[len(agents.CURSOR_PREAMBLE):], body)
+        self.assertNotIn("mattpocock", out.lower())
+        self.assertNotIn("Use skill", out)
+        self.assertNotIn("/skills/", out[len(agents.CURSOR_PREAMBLE):])
+
+    def test_the_claude_code_adapter_path_is_dropped_and_lookalikes_stay(self):
+        roots = ("/x/vendor/pstack", str(launcher.PLUGINS["pstack"].copy))
+        for root in roots:
+            with self.subTest(root=root):
+                prompt = (f"Then read {root}/skills/poteto-mode/SKILL.md and "
+                          f"{root}/docs/harness/claude-code.md, and work that way.")
+                want = f"Then read {root}/skills/poteto-mode/SKILL.md, and work that way."
+                out = agents.cursor_prompt(prompt, True)
+                self.assertEqual(out, want)
+                self.assertNotIn("claude-code.md", out)
+                self.assertNotIn("  ", out)
+        self.assertEqual(agents.cursor_prompt("read X and docs/harness/claude-code.md, and go", True),
+                         "read X, and go")
+        for line in ("Edit docs/claude-code.md and fix the heading", "docs/claude-code.md"):
+            self.assertEqual(agents.cursor_prompt(line, True), line)
+
+    def test_mattpocock_lines_and_their_continuation_go_but_lookalike_lines_stay(self):
+        prompt = "\n".join([
+            "keep this first line",
+            "\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd\uff1agrill-with-docs, to-spec, tdd\u3002",
+            "mattpocock-skills \u7684\"\u5df2\u6709\u9879\u76ee\"\u6307\u5f15"
+            "\u4f9b\u53c2\u8003\uff1a\u5c0f\u7684\u76f4\u63a5 implement\uff0c"
+            "\u5927\u7684 to-spec \u2192",
+            "to-tickets \u2192 implement\uff1b\u660e\u786e\u7684\u5c0f\u6539\u52a8 tdd\uff1b"
+            "\u7591\u96be\u6545\u969c diagnosing-bugs\uff1bPR \u63cf\u8ff0\u7528 pr\u3002",
+            "to-do something ordinary",
+            "MATTPOCOCK-SKILLS appears in upper case",
+            "Your earlier fail reports:",
+            "mattpocock",
+            "fail: mattpocock",
+            "keep this last line",
+        ])
+        want = "\n".join([
+            "keep this first line",
+            "to-do something ordinary",
+            "Your earlier fail reports:",
+            "mattpocock",
+            "fail: mattpocock",
+            "keep this last line",
+        ])
+        self.assertEqual(agents.cursor_prompt(prompt, True), want)
+
+    def test_a_resumed_prompt_is_cleaned_without_the_prefix(self):
+        prompt = ("mattpocock-skills line\n"
+                  "to-tickets \u2192 implement; tdd; diagnosing-bugs; pr\nkeep me\n"
+                  "Then read /x/skills/poteto-mode/SKILL.md and /x/docs/harness/claude-code.md, and work that way.")
+        stdin = self.adapter.launch(self.inst, prompt, Decimal("1"), SID).stdin
+        self.assertEqual(stdin, "keep me\nThen read /x/skills/poteto-mode/SKILL.md, and work that way.")
+        self.assertFalse(stdin.startswith(agents.CURSOR_PREAMBLE))
+        self.assertNotIn("mattpocock", stdin.lower())
+
+    def test_other_programs_keep_the_mattpocock_skill_conversion(self):
+        out = agents.codex_prompt("/mattpocock-skills:tdd do it", True)
+        self.assertTrue(out.startswith("Use skill tdd: read "))
+        self.assertIn(str(launcher.PLUGINS["mattpocock-skills"].copy / "skills"), out)
+        self.assertIn("do it", out)
+        new = agents.codex_prompt("/mattpocock-skills:tdd do it", False)
+        self.assertTrue(new.startswith(agents.CODEX_PREAMBLE))
+        self.assertIn("mattpocock-skills", agents.CODEX_PREAMBLE)
+        self.assertIn("mattpocock-skills", agents.OPENCODE_PREAMBLE)
+        self.assertIn("mattpocock-skills", agents.MCODE_PREAMBLE)
 
 
 class TheSandboxRules(Case):
