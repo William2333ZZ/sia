@@ -71,17 +71,20 @@ class TriageRole(unittest.TestCase):
         self.assertIn("### N. 先观察", POLICY)
         rule_g = section_of(POLICY, "### G. ", "###")
         self.assertIn("docs/goal.md", rule_g)
-        self.assertIn("docs/goal.md", line)
+        wait = [l for l in ROLE.splitlines() if l.startswith("- “攒着”必须写明")]
+        self.assertEqual(len(wait), 1)
+        self.assertIn("docs/goal.md", wait[0])
         self.assertIn("规则 N", ROLE)
         self.assertIn("规则 O", ROLE)
 
     def test_rule_l_quoted_verbatim(self):
         self.assertIn(rule_l_conclusion(), ROLE)
 
-    def test_template_rule_line_allows_none_for_missing_material(self):
+    def test_template_rule_line_cites_a_letter(self):
         m = re.search(r"^规则：<(.*)>$", ROLE, flags=re.MULTILINE)
         self.assertIsNotNone(m, "找不到三行格式模板里的“规则：<…>”行")
-        self.assertIn("无（仅缺材料）", m.group(1), "模板规则行没写缺材料时可以写“无”")
+        self.assertNotIn("无", m.group(1), "模板规则行不得提供“无”")
+        self.assertIn("规则", m.group(1))
 
 
 def section_of(text, title, end="\n## "):
@@ -220,13 +223,14 @@ class AnswerFormat(unittest.TestCase):
                 self.assertEqual(rules, "规则 L", f"{head}：上交给人时规则行必须是规则 L")
         self.assertGreaterEqual(seen, 2, "上交示例应至少两个（拿不准类和重排类）")
 
-    def test_missing_material_cites_no_rule(self):
+    def test_missing_material_cites_the_rule_that_needs_it(self):
         found = False
         for head, decision, rules, _ in answer_blocks():
             if decision.startswith("缺材料："):
                 found = True
-                self.assertEqual(
-                    cited_ids(rules), set(), f"{head}：缺材料不是拿不准，规则行不得引用规则"
+                self.assertTrue(
+                    cited_ids(rules) and "L" not in cited_ids(rules),
+                    f"{head}：缺材料要引用让材料成为必要的那条规则，不写规则 L",
                 )
         self.assertTrue(found, "没有缺材料示例")
 
@@ -419,7 +423,7 @@ class ProtectedOnlyEscalates(unittest.TestCase):
     """#903：全部要改的都是受保护路径时，决定写内核认的“上交给人”。"""
 
     REFUSED = "不派，转决定方"
-    KINDS = ["批准", "不批准并关掉", "不批准并攒着", "先观察", "并入 #N",
+    KINDS = ["批准", "不批准并关掉", "不批准并攒着", "并入 #N",
              "缺材料：<第一样>；<第二样>…", "上交给人"]
     EXAMPLE_13 = """### 示例 13（虚构：部分受保护）
 
@@ -462,6 +466,56 @@ class ProtectedOnlyEscalates(unittest.TestCase):
         rule_i = section_of(POLICY, "### I. ", "###")
         self.assertIn("只有一部分受保护的：批准，并在范围限定里写明“受保护的那几处不做，转决定方”。", rule_i)
         self.assertIn(self.EXAMPLE_13, ROLE)
+
+
+# The six decision kinds SIA's core accepts on a follow-up, in order.
+# "不批准并攒着" names a #number; a watch or a wait with no item number is
+# written "上交给人" instead, and the Rules line always cites a rule letter.
+ACCEPTED_KINDS = [
+    "批准", "不批准并关掉", "不批准并攒着", "并入 #N",
+    "缺材料：<第一样>；<第二样>…", "上交给人",
+]
+DOCS = {
+    "docs/agents/triage-role.md": ROLE,
+    "docs/agents/decision-policy.md": POLICY,
+}
+
+
+class AcceptedAnswerForms(unittest.TestCase):
+    """#911: the two documents triage reads teach only answer forms the core accepts."""
+
+    def test_kinds_list_is_the_six_accepted(self):
+        # The template offers only a wait for #编号 after 不批准并攒着, so the
+        # text before the first （ is the kind itself.
+        m = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE)
+        self.assertIsNotNone(m, "找不到三行格式模板里的“决定：<…>”行")
+        template = [k.strip().split("（")[0] for k in m.group(1).split(" | ")]
+        self.assertEqual(policy_kinds(), ACCEPTED_KINDS)
+        self.assertEqual(template, ACCEPTED_KINDS)
+        self.assertIn("不批准并攒着（等 #编号）", m.group(1))
+
+    def test_every_rules_line_cites_an_existing_letter(self):
+        for name, text in DOCS.items():
+            held = [i for i, line in enumerate(text.splitlines(), 1) if "规则：无" in line]
+            self.assertEqual(held, [], f"{name} 第 {held} 行含“规则：无”，规则行必须引用一条规则")
+        m = re.search(r"^规则：<(.*)>$", ROLE, flags=re.MULTILINE)
+        self.assertIsNotNone(m, "找不到三行格式模板里的“规则：<…>”行")
+        self.assertNotIn("无", m.group(1), "模板的规则行不得提供“无”")
+        seen = 0
+        for head, _, rules, _ in answer_blocks():
+            seen += 1
+            letters = cited_ids(rules)
+            self.assertTrue(letters, f"{head}：规则行“{rules}”没有引用任何规则字母")
+            self.assertLessEqual(letters, policy_ids(), f"{head}：{letters - policy_ids()}")
+        self.assertGreaterEqual(seen, 6, "示例三行答复少于 6 个，解析失败？")
+
+    def test_no_numberless_wait_forms_and_rule_n_writes_both(self):
+        for banned in ("等 <哪个功能下次被改>", "等 <阶段名> 结束"):
+            for name, text in DOCS.items():
+                self.assertNotIn(banned, text, f"{name} 还在教不带编号的等待“{banned}”")
+        rule_n = section_of(POLICY, "### N. ", "###")
+        self.assertIn("不批准并攒着", rule_n)
+        self.assertIn("上交给人", rule_n)
 
 
 class MainBlockLast(unittest.TestCase):
