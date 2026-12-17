@@ -121,6 +121,55 @@ class Config(unittest.TestCase):
                          ("cursor", "Cursor", "MiniMax", False, ""))
 
 
+class ModelsByRole(Case):
+    """cursor.models names the model of a role. A role it leaves out uses cursor.model. The table -m names stays minimax-m4."""
+
+    def read(self, raw):
+        return agents.cursor_settings({**GOOD, "key_file": str(self.key), **raw})
+
+    def model_of(self, launch):
+        config = dict(launch.files)[".grok/config.toml"]
+        line = next(x for x in config.splitlines() if x.startswith("model = "))
+        self.assertEqual(launch.argv[launch.argv.index("-m") + 1], "minimax-m4")
+        self.assertIn("[model.minimax-m4]", config)
+        return line
+
+    def test_without_models_every_role_uses_cursor_model(self):
+        for raw in ({}, {"model": "other-model-1"}):
+            settings = self.read(raw)
+            want = "model = \"%s\"" % settings.model
+            self.assertEqual(settings.models, {})
+            for role in ("implementer", "reviewer", "triage", "keeper"):
+                inst = dataclasses.replace(self.inst, role=role)
+                line = self.model_of(agents.CursorAdapter(settings).launch(inst, "do it", Decimal("1")))
+                self.assertEqual(line, want, role)
+
+    def test_a_named_role_uses_its_model_and_the_rest_fall_back(self):
+        settings = self.read({"model": "fallback-model", "models": {
+            "implementer": "grok-4.7", "reviewer": "GLM-5.4-ultra"}})
+        want = {"implementer": "grok-4.7", "reviewer": "GLM-5.4-ultra",
+                "triage": "fallback-model", "keeper": "fallback-model"}
+        seen = {}
+        for role, name in want.items():
+            inst = dataclasses.replace(self.inst, role=role)
+            line = self.model_of(agents.CursorAdapter(settings).launch(inst, "do it", Decimal("1")))
+            seen[role] = line
+            self.assertEqual(line, "model = \"%s\"" % name)
+        self.assertNotEqual(seen["implementer"], seen["reviewer"])
+
+    def test_a_bad_models_object_names_cursor_models(self):
+        longest = "x" * agents.CURSOR_MODEL_MAX
+        bad = (None, 7, "", ["implementer"], {"scout": "grok-4.7"},
+               {"implementer": None}, {"implementer": 7}, {"implementer": ""},
+               {"implementer": " "}, {"implementer": "two words"},
+               {"implementer": "quo\"te"}, {"reviewer": "apo'strophe"},
+               {"keeper": "back\\slash"}, {"triage": longest + "x"})
+        for models in bad:
+            with self.subTest(models=models), self.assertRaises(ConfigError) as caught:
+                self.read({"models": models})
+            self.assertIn("cursor.models", str(caught.exception))
+
+
 class Unready(Case):
     def setUp(self) -> None:
         super().setUp()

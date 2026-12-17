@@ -1126,8 +1126,9 @@ class McodeAdapter:
 # ====================================================================== Cursor (cursor-agent), headless on macOS
 # It holds no login: its model requests go through the Kernel's gateway to the OpenAI-compatible endpoint cursor.base_url
 # names, which the Kernel reaches with the real key. The instance's config.toml names the gateway's address inside the
-# sandbox, a key that is none and the model cursor.model sets (MiniMax-M4 unless the Kernel config names another model of
-# that endpoint). The prompt goes on standard input behind EGRESS_BOOT, the boot that keeps it (OpenCode's gives none).
+# sandbox, a key that is none and the model this role asks for (cursor.models for the role, else cursor.model, which is
+# MiniMax-M4 unless the Kernel config names another model of that endpoint). The prompt goes on standard input behind
+# EGRESS_BOOT, the boot that keeps it (OpenCode's gives none).
 # -m selects the model table the Kernel writes in the instance's own GROK_HOME (its .grok); --max-turns caps the turns of
 # one call; --sandbox disabled and --permission-mode bypassPermissions leave the boundary to the Kernel's sandbox;
 # --no-memory, --no-auto-update and --disable-web-search keep it from reading memory, updating itself and searching the web.
@@ -1143,18 +1144,31 @@ CURSOR_PREAMBLE = ("(Kernel note: you are Cursor; the instructions below were wr
 
 @dataclass(frozen=True)
 class Cursor:
-    """The Kernel config's "cursor": the endpoint and the key file only the Kernel's gateway uses, its token limits, and
-    the model that endpoint is asked for."""
+    """The Kernel config's "cursor": the endpoint and the key file only the Kernel's gateway uses, its token limits, the
+    model that endpoint is asked for, and the model each role asks for when cursor.models names one."""
     section = "cursor"  # the section these settings are read from (the name the gateway's table keys it by)
     base_url: str
     key_file: Path
     limits: dict
     model: str
+    models: dict = dataclasses.field(default_factory=dict)  # role -> model; a role not written uses model
+
+
+def _cursor_model_name(name, where: str) -> str:
+    """A model name that goes into a TOML string as it is: one line of printable text. where names the config field."""
+    bad = (not isinstance(name, str) or not 1 <= len(name) <= CURSOR_MODEL_MAX
+           or any(c.isspace() or c in "\"\\'" or not c.isprintable() for c in name))
+    if bad:
+        raise ConfigError(f"SIA did not start: the Kernel config's {where} must be the name of a model the endpoint "
+                          f"serves: 1 to {CURSOR_MODEL_MAX} characters, with no spaces, quotes, backslashes or control "
+                          "characters.")
+    return name
 
 
 def cursor_settings(raw) -> Cursor:
     """Read the Kernel config's "cursor"; raise ConfigError when it is written wrong. Where the key file is and whether it
-    can be read is for cursor_problem to check before work starts."""
+    can be read is for cursor_problem to check before work starts. cursor.models, when written, names the model of a role
+    (the roles MODELS knows); a role it leaves out uses cursor.model."""
     if not isinstance(raw, dict):
         raise ConfigError("SIA did not start: a seat uses Cursor, but the Kernel config has no \"cursor\" section. Write: "
                           "{\"base_url\": \"https://...\", \"key_file\": \"/absolute/path\", "
@@ -1167,19 +1181,31 @@ def cursor_settings(raw) -> Cursor:
     if any(isinstance(caps.get(key), bool) or not isinstance(caps.get(key), int) or caps[key] < 1 for key in CAPS):
         raise ConfigError(f"SIA did not start: the Kernel config's cursor.limits must give the token limits "
                           f"{', '.join(CAPS.values())} ({', '.join(CAPS)}; each a whole number above 0).")
-    model = raw.get("model", CURSOR_MODEL_NAME)  # it goes into a TOML string as it is: one line of printable text
-    if (not isinstance(model, str) or not 1 <= len(model) <= CURSOR_MODEL_MAX
-            or any(c.isspace() or c in "\"\\'" or not c.isprintable() for c in model)):
-        raise ConfigError("SIA did not start: the Kernel config's cursor.model must be the name of a model the endpoint "
-                          f"serves: 1 to {CURSOR_MODEL_MAX} characters, with no spaces, quotes, backslashes or control "
-                          "characters.")
-    return Cursor(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model)
+    model = _cursor_model_name(raw.get("model", CURSOR_MODEL_NAME), "cursor.model")
+    written = raw.get("models", {})  # omitted: every role uses cursor.model
+    if not isinstance(written, dict):
+        raise ConfigError("SIA did not start: the Kernel config's cursor.models must be an object of role to model name, "
+                          "for example {\"implementer\": \"model\", \"reviewer\": \"model\"}.")
+    models = {}
+    for role, name in written.items():
+        if role not in MODELS:
+            raise ConfigError(f"SIA did not start: the Kernel config's cursor.models has {role!r}, which it does not know; "
+                              f"it knows only {sorted(MODELS)}.")
+        models[role] = _cursor_model_name(name, f"cursor.models.{role}")
+    return Cursor(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model, models)
 
 
-def cursor_config(settings: Cursor, port: int) -> str:
-    """The config.toml of the instance's own GROK_HOME: the model table -m names, whose model is the one cursor.model sets
-    (the name the gateway passes on to the endpoint), and the plugin cursor loads (cursor_plugin_files)."""
-    return (f"[model.{CURSOR_MODEL}]\nmodel = \"{settings.model}\"\nbase_url = \"http://127.0.0.1:{port}\"\n"
+def cursor_model_for(settings: Cursor, role: str) -> str:
+    """The model this call asks the endpoint for: the role's entry in cursor.models, else cursor.model."""
+    return settings.models.get(role, settings.model)
+
+
+def cursor_config(settings: Cursor, port: int, role: str = "") -> str:
+    """The config.toml of the instance's own GROK_HOME: the model table -m names, whose model is the one this role asks
+    for (cursor_model_for; the name the gateway passes on to the endpoint), and the plugin cursor loads
+    (cursor_plugin_files)."""
+    model = cursor_model_for(settings, role)
+    return (f"[model.{CURSOR_MODEL}]\nmodel = \"{model}\"\nbase_url = \"http://127.0.0.1:{port}\"\n"
             f"api_key = \"{OPENCODE_KEY}\"\napi_backend = \"chat_completions\"\ncontext_window = 1000000\n"
             f"[plugins]\nenabled = [\"{CURSOR_PLUGIN}\"]\n")
 
@@ -1279,7 +1305,7 @@ class CursorAdapter:
         argv = (*boot, *cursor_argv(resume))  # first: it checks the plugin copies before cursor_plugin_files reads one
         plugin_files, executable = cursor_plugin_files(inst)
         return launcher.Launch(argv, env=(("GROK_HOME", str(inst.home / ".grok")),), relay=True, port=port,
-                               files=((".grok/config.toml", cursor_config(self.settings, port)), *plugin_files),
+                               files=((".grok/config.toml", cursor_config(self.settings, port, inst.role)), *plugin_files),
                                executable=executable,
                                keep=_kept(inst, _cursor_sessions(inst, resume)) if resume else (),
                                stdin=codex_prompt(prompt, bool(resume), CURSOR_PREAMBLE))
