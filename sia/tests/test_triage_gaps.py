@@ -31,7 +31,7 @@ class RuleAvsG(unittest.TestCase):
     def test_a_has_reachability_and_priority(self):
         a = first_bullet("A")
         for w in ("实际流程里到得了", "规则 G 不适用", "两种读法",
-                  "攒着，等 <哪个功能下次被改>", "实际流程里到不了", "更严谨", "先观察"):
+                  "等下次动到那个功能时一并改", "实际流程里到不了", "更严谨", "上交给人"):
             self.assertIn(w, a)
 
     def test_g_has_four_kinds_of_waiting(self):
@@ -39,17 +39,19 @@ class RuleAvsG(unittest.TestCase):
         self.assertIn("只认四种", g)
         self.assertNotIn("只认两种", g)
         for w in ("一张已存在的工作项", "三、当前阶段的唯一优先",
-                  "攒着，等 <哪个功能下次被改>", "攒着，等 <阶段名> 结束",
+                  "上交给人", "规则 L",
                   "docs/goal.md", "不影响正在做的事"):
             self.assertIn(w, g)
 
     def test_role_names_four_kinds(self):
         line = [l for l in ROLE.splitlines() if l.startswith("- “攒着”必须写明")]
         self.assertEqual(len(line), 1)
-        for w in ("四种", "某个功能下次被改", "阶段名", "一张工作项"):
+        for w in ("四种", "某个功能下次被改", "阶段结束", "一张工作项", "上交给人"):
             self.assertIn(w, line[0])
         fmt = ROLE.split("## 答复的固定格式", 1)[1].split("```", 2)[1]
-        self.assertIn("等 <哪个功能下次被改>", fmt)
+        self.assertNotIn("等 <哪个功能下次被改>", fmt)
+        self.assertNotIn("等 <阶段名> 结束", fmt)
+        self.assertIn("不批准并攒着（等 #编号）", fmt)
 
 
 class MergeLimits(unittest.TestCase):
