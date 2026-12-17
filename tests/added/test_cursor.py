@@ -188,9 +188,11 @@ class TheGateway(Case):
 class Starting(Case):
     def test_the_command_line_and_what_the_launch_hands_over(self):
         launch = self.adapter.launch(self.inst, "do it", Decimal("1"))
+        port = launch.port
+        self.assertEqual(port, launcher.cursor_port(self.inst.state_dir))
         self.assertEqual(list(launch.argv[:6]), [
             sys.executable, "-I", "-c", agents.EGRESS_BOOT, str(self.inst.state_dir / launcher.GATEWAY_SOCKET),
-            str(launcher.GATEWAY_PORT)])
+            str(port)])
         self.assertEqual(list(launch.argv[6:]), [
             str(self.program), "-p", "--output-format", "stream-json", "-m", "minimax-m4",
             "--max-turns", str(agents.CURSOR_MAX_TURNS), "--permission-mode", "bypassPermissions", "--sandbox", "disabled",
@@ -199,10 +201,11 @@ class Starting(Case):
         self.assertEqual(launch.stdin, agents.CURSOR_PREAMBLE + "do it")
         self.assertEqual(launch.env, (("GROK_HOME", str(self.inst.home / ".grok")),))
         self.assertEqual((launch.relay, launch.secret, launch.keep), (True, "", ()))
-        self.assertEqual(launch.files[0], (".grok/config.toml", agents.cursor_config(self.settings)))
-        self.assertEqual(agents.cursor_config(self.settings), """[model.minimax-m4]
+        config = agents.cursor_config(self.settings, port)
+        self.assertEqual(launch.files[0], (".grok/config.toml", config))
+        self.assertEqual(config, f"""[model.minimax-m4]
 model = "MiniMax-M4"
-base_url = "http://127.0.0.1:8765"
+base_url = "http://127.0.0.1:{port}"
 api_key = "not-a-key"
 api_backend = "chat_completions"
 context_window = 1000000
@@ -210,10 +213,28 @@ context_window = 1000000
 enabled = ["pstack"]
 """)
         launcher.prepare_state(self.inst, launch=launch)
-        self.assertEqual((self.inst.home / ".grok" / "config.toml").read_text(), agents.cursor_config(self.settings))
+        self.assertEqual((self.inst.home / ".grok" / "config.toml").read_text(), config)
         self.assertEqual(launcher.build_env(self.inst, launch)["GROK_HOME"], str(self.inst.home / ".grok"))
         skill = self.adapter.launch(self.inst, "/mattpocock-skills:tdd do it", Decimal("1")).stdin
         self.assertIn("/engineering/tdd/SKILL.md", skill[len(agents.CURSOR_PREAMBLE):])
+
+    def test_two_instances_get_two_ports_and_one_instance_keeps_its_own(self):
+        """The port is worked out from the state folder: two calls of one Run differ, one call repeated does not, and the
+        profile, the config and the boot all name that one port. Nothing is bound."""
+        other = launcher.Instance("implementer", self.d / "ws", self.d / "state-2", "cursor", keychain=False)
+        a = self.adapter.launch(self.inst, "do it", Decimal("1"))
+        b = self.adapter.launch(other, "do it", Decimal("1"))
+        again = self.adapter.launch(self.inst, "do it", Decimal("1"))
+        self.assertNotEqual(a.port, b.port)
+        self.assertEqual(a.port, again.port)
+        for inst, launch in ((self.inst, a), (other, b)):
+            port = str(launch.port)
+            self.assertIn(launch.port, launcher.CURSOR_PORTS)
+            self.assertEqual(launch.argv[5], port)
+            self.assertIn(f"base_url = \"http://127.0.0.1:{port}\"", dict(launch.files)[".grok/config.toml"])
+            rule = f'(allow network-outbound (remote ip4 "localhost:{port}"))'
+            self.assertIn(rule, launcher.build_profile(inst, launch=launch).splitlines())
+            self.assertNotIn("localhost:8765", launcher.build_profile(inst, launch=launch))
 
     def test_the_model_in_the_config_is_the_one_the_settings_name(self):
         launch = agents.CursorAdapter(dataclasses.replace(self.settings, model="other-model-1")).launch(
@@ -299,7 +320,7 @@ enabled = ["pstack"]
 
 class TheSandboxRules(Case):
     def test_only_a_cursor_relay_launch_opens_the_services_own_folder(self):
-        port = f'(allow network-outbound (remote ip4 "localhost:{launcher.GATEWAY_PORT}"))'
+        port = f'(allow network-outbound (remote ip4 "localhost:{launcher.cursor_port(self.inst.state_dir)}"))'
         sock = f"(allow network-outbound (remote unix-socket (path-literal {json.dumps(str(self.inst.state_dir / launcher.GATEWAY_SOCKET))})))"
         rule = f"(allow network-outbound (remote unix-socket (subpath {json.dumps(str(self.inst.home / '.grok' / 'agent-host'))})))"
         opencode = agents.OpenCodeAdapter(agents.opencode_settings(OPENCODE)).launch(self.inst, "hi", Decimal("1"))
@@ -313,7 +334,8 @@ class TheSandboxRules(Case):
                              (dataclasses.replace(self.inst, program="codex", login_dir=self.d / "login"), codex)):
             self.assertNotIn("agent-host", "\n".join(launcher.build_profile(inst, launch=launch).splitlines()), launch)
         other = launcher.build_profile(dataclasses.replace(self.inst, program="opencode"), launch=opencode).splitlines()
-        self.assertEqual([x for x in other if x not in plain], [port, sock])
+        opencode_port = f'(allow network-outbound (remote ip4 "localhost:{launcher.GATEWAY_PORT}"))'
+        self.assertEqual([x for x in other if x not in plain], [opencode_port, sock])
 
 
 class LoginAndStatus(Case):
