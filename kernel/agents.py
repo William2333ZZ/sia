@@ -1139,7 +1139,9 @@ CURSOR_MODEL_MAX = 128  # the longest cursor.model may be
 # the folder CURSOR_PLUGIN_DIR, which the registry and the config both name.
 CURSOR_PLUGIN, CURSOR_PLUGIN_DIR = "pstack", "pstack-0f15c51a"
 CURSOR_PREAMBLE = ("(Kernel note: you are Cursor; the instructions below were written for Claude Code too. Where they mention "
-                   "the Agent tool or subagents, do those steps yourself, one after another. " + _SKILLS_NOTE)
+                   "the Agent tool or subagents, do those steps yourself, one after another. The pstack plugin is "
+                   "installed; read its poteto-mode guide at "
+                   f"{launcher.PLUGINS[CURSOR_PLUGIN].copy}/skills/poteto-mode/SKILL.md and work that way.)\n\n")
 
 
 @dataclass(frozen=True)
@@ -1280,6 +1282,63 @@ def cursor_argv(resume_session: str | None = None) -> list[str]:
             *(("-r", launcher.checked_session_id(resume_session)) if resume_session else ())]
 
 
+_CURSOR_SKILL_COMMAND = re.compile(r"^" + re.escape(SKILL_PREFIX) + r"\S+[ \t]*")
+_CURSOR_SKILLS_CONTINUATION = re.compile(
+    r"^\s*to-tickets\s*" "\u2192" r".*(?:implement|tdd|diagnosing-bugs|grill-with-docs|to-spec|\bpr\b)")
+_CURSOR_CLAUDE_CODE_PATH = re.compile(
+    r"(?:[ \t]*,)?[ \t]+and[ \t]+(?:[^\s,;:()\[\]{}<>]*/)?docs/harness/claude-code\.md"
+    r"|(?:[^\s,;:()\[\]{}<>]*/)?docs/harness/claude-code\.md")
+
+
+def _cursor_split_ending(line: str) -> tuple[str, str]:
+    body = line.rstrip("\r\n")
+    return body, line[len(body):]
+
+
+def _cursor_cleanup_lines(prompt: str) -> str:
+    # Drop the mattpocock skill lines and the continuation that belongs to them; a line that only names
+    # mattpocock (for example a previous review report) stays.
+    kept: list[str] = []
+    drop_continuation = False
+    for line in prompt.splitlines(keepends=True):
+        body, _ = _cursor_split_ending(line)
+        if drop_continuation:
+            drop_continuation = False
+            if _CURSOR_SKILLS_CONTINUATION.match(body):
+                continue
+        has_plugin = "mattpocock-skills" in body.lower()
+        if has_plugin or "\u4f60\u53ef\u4ee5\u8bf7\u6c42\u7684\u6280\u80fd" in body:
+            drop_continuation = has_plugin
+            continue
+        kept.append(line)
+    return "".join(kept)
+
+
+def _cursor_drop_claude_code_paths(prompt: str) -> str:
+    # Drop the Claude Code adapter path from prose, with the and/spacing around it; other files named
+    # docs/claude-code.md are not the adapter and stay.
+    out: list[str] = []
+    for line in prompt.splitlines(keepends=True):
+        body, ending = _cursor_split_ending(line)
+        if "docs/harness/claude-code.md" not in body:
+            out.append(line)
+            continue
+        cleaned = _CURSOR_CLAUDE_CODE_PATH.sub("", body)
+        cleaned = re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", cleaned)
+        cleaned = re.sub(r"[ \t]+([,.;:])", r"\1", cleaned)
+        out.append(cleaned + ending)
+    return "".join(out)
+
+
+def cursor_prompt(prompt: str, resumed: bool = False) -> str:
+    # Convert a prompt for Cursor: remove the mattpocock slash command prefix and its skill lines, drop the
+    # Claude Code adapter, and put the pstack note in front of a new session (not a resumed one).
+    prompt = _CURSOR_SKILL_COMMAND.sub("", prompt, count=1)
+    prompt = _cursor_cleanup_lines(prompt)
+    prompt = _cursor_drop_claude_code_paths(prompt)
+    return prompt if resumed else CURSOR_PREAMBLE + prompt
+
+
 def _cursor_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     """What resuming keeps: the folder its sessions are stored in (GROK_HOME/agent-host/sessions; GROK_HOME/sessions holds
     the prompt history alone, and without the folder -r finds no session; measured 2026-12-16). The rest is cleared."""
@@ -1308,7 +1367,7 @@ class CursorAdapter:
                                files=((".grok/config.toml", cursor_config(self.settings, port, inst.role)), *plugin_files),
                                executable=executable,
                                keep=_kept(inst, _cursor_sessions(inst, resume)) if resume else (),
-                               stdin=codex_prompt(prompt, bool(resume), CURSOR_PREAMBLE))
+                               stdin=cursor_prompt(prompt, bool(resume)))
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
         return cursor_outcome(stdout, exit_code)
