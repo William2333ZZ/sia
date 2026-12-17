@@ -785,6 +785,9 @@ class Launch:
     # its argv starts with the boot that joins EGRESS_PORT in the sandbox to EGRESS_SOCKET (agents.EGRESS_BOOT)
     egress: bool = False
     stdin: str | None = None                 # written to the program's standard input (a prompt too long for argv)
+    # The port the model gateway boot listens on inside the sandbox (ADR-0030, ADR-0042). OpenCode keeps GATEWAY_PORT.
+    # A cursor launch names the port cursor_port picks for this instance, so two calls of one Run listen apart.
+    port: int = 8765  # GATEWAY_PORT: OpenCode, and every launch that does not name its own
 
     def __post_init__(self) -> None:
         unknown = [g for g in self.grants if g not in GRANTS] + [s for s in (self.secret,) if s and s not in SECRETS]
@@ -974,8 +977,22 @@ def fixed_settings(inst: Instance) -> list[Path]:
 
 # The model gateway of a launch that relays (Launch.relay, ADR-0030): the port its boot listens on inside the sandbox and the socket in the
 # instance's state folder that the Kernel serves for the length of the call. Each is defined here alone: the rules below and the boot use them.
+# OpenCode always listens on GATEWAY_PORT. A cursor launch listens on the port cursor_port picks from the instance's state folder, which is
+# different for every call of one Run, so two cursor calls on macOS no longer share one port of this machine (ADR-0042).
 GATEWAY_PORT = 8765
 GATEWAY_SOCKET = "model.sock"
+# The high ports a cursor call may listen on. The port is only calculated: nothing here binds a socket or holds a descriptor.
+CURSOR_PORTS = range(20000, 50000)
+
+
+def cursor_port(state_dir: Path) -> int:
+    """The port this cursor instance's gateway boot listens on, worked out from its state folder and nothing else.
+
+    One Run gives every call its own state folder, so two cursor calls of one Run get two ports and never meet on
+    macOS, where the sandbox shares the machine's ports (ADR-0042). The same folder always gives the same port, so a
+    call relaunched from its own state keeps the port its config and its rules already name. Nothing is bound."""
+    n = int.from_bytes(hashlib.sha256(os.fsencode(state_dir)).digest()[:8], "big")
+    return CURSOR_PORTS[n % len(CURSOR_PORTS)]
 
 
 def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
@@ -985,7 +1002,7 @@ def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
     files = (login.login, *login.locks) if login and not login.tree else ()
     grants = [g for name, g in GRANTS.items() if name in launch.grants]
     domains = [d for g in grants for d in g.preferences]
-    port, socket = f"localhost:{GATEWAY_PORT}", q(str(inst.state_dir / GATEWAY_SOCKET))
+    port, socket = f"localhost:{launch.port}", q(str(inst.state_dir / GATEWAY_SOCKET))
     return [
         *([f"(allow file-read* file-write* (subpath {q(str(inst.login_dir))}))"] if login and login.tree else []),
         *([f"(allow file-read* file-write* {' '.join(f'(literal {q(str(inst.login_dir / n))})' for n in files)})"]
@@ -997,8 +1014,9 @@ def _launch_rules(inst: Instance, launch: Launch) -> list[str]:
         # The model gateway (Launch.relay; ADR-0030, ADR-0042). Why: on macOS the sandbox closes every port of this machine and every unix
         # socket but the name resolver's, so a relaying program cannot reach the gateway's port or this call's socket without these two rules
         # (measured 2026-12-16: the profile of a relay launch held the four deny lines and neither allow).
-        # Risk: for the length of the call the instance can reach whatever listens on port 8765 of this machine, and this one socket, which is
-        # the Kernel's gateway for this call: it puts in the model key itself and never hands it over. Every other port and socket stay closed.
+        # Risk: for the length of the call the instance can reach whatever listens on this launch's one port of the machine (Launch.port), and
+        # this one socket, which is the Kernel's gateway for this call: it puts in the model key itself and never hands it over. Every other
+        # port and socket stay closed.
         *([f"(allow network-outbound (remote ip4 {q(port)}))",
            f"(allow network-outbound (remote unix-socket (path-literal {socket})))"] if launch.relay else []),
         # Cursor's background service (measured 2026-12-16; a relay launch of cursor alone). Why: -p starts a service in the

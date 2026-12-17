@@ -880,7 +880,7 @@ def opencode_settings(raw) -> OpenCode:
                     {key: caps[key] for key in CAPS}, api)
 
 
-def _base_url(value, node="opencode.base_url"):
+def _base_url(value, node):
     """The gateway address, split; raises ConfigError when it is not a clean https address."""
     try:
         u = urlsplit(value) if isinstance(value, str) else None
@@ -1176,10 +1176,10 @@ def cursor_settings(raw) -> Cursor:
     return Cursor(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model)
 
 
-def cursor_config(settings: Cursor) -> str:
+def cursor_config(settings: Cursor, port: int) -> str:
     """The config.toml of the instance's own GROK_HOME: the model table -m names, whose model is the one cursor.model sets
     (the name the gateway passes on to the endpoint), and the plugin cursor loads (cursor_plugin_files)."""
-    return (f"[model.{CURSOR_MODEL}]\nmodel = \"{settings.model}\"\nbase_url = \"{OPENCODE_URL}\"\n"
+    return (f"[model.{CURSOR_MODEL}]\nmodel = \"{settings.model}\"\nbase_url = \"http://127.0.0.1:{port}\"\n"
             f"api_key = \"{OPENCODE_KEY}\"\napi_backend = \"chat_completions\"\ncontext_window = 1000000\n"
             f"[plugins]\nenabled = [\"{CURSOR_PLUGIN}\"]\n")
 
@@ -1274,11 +1274,12 @@ class CursorAdapter:
                resume: str | None = None) -> launcher.Launch:
         """The prompt on standard input behind the boot; the instance's own GROK_HOME with the Kernel's config and the
         pstack copy as a plugin; the model through the gateway."""
-        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT))
+        port = launcher.cursor_port(inst.state_dir)
+        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
         argv = (*boot, *cursor_argv(resume))  # first: it checks the plugin copies before cursor_plugin_files reads one
         plugin_files, executable = cursor_plugin_files(inst)
-        return launcher.Launch(argv, env=(("GROK_HOME", str(inst.home / ".grok")),), relay=True,
-                               files=((".grok/config.toml", cursor_config(self.settings)), *plugin_files),
+        return launcher.Launch(argv, env=(("GROK_HOME", str(inst.home / ".grok")),), relay=True, port=port,
+                               files=((".grok/config.toml", cursor_config(self.settings, port)), *plugin_files),
                                executable=executable,
                                keep=_kept(inst, _cursor_sessions(inst, resume)) if resume else (),
                                stdin=codex_prompt(prompt, bool(resume), CURSOR_PREAMBLE))
@@ -1505,7 +1506,7 @@ def read_key(path: Path) -> str:
 
 
 class TokenLedger:
-    """The tokens OpenCode spent: today in all, and per Run. Kept in the Kernel's storage, so a Kernel restart does not
+    """The tokens the gateway programs spent: today in all, and per Run. Kept in the Kernel's storage, so a Kernel restart does not
     reset them; today's count starts from zero on a new day (this machine's date)."""
 
     def __init__(self, kernel_dir: Path) -> None:
