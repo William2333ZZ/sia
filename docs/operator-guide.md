@@ -141,7 +141,11 @@ as a plugin it finds by itself).
 - **The pstack skills load as a plugin**: `cursor-agent` has no `--plugin-dir` like Claude Code, so before each call the
   Kernel copies its own pstack copy into the instance's `GROK_HOME` (`.grok/installed-plugins/`), registers it there
   and enables it in `config.toml`. The instance then finds those skills by itself. Nothing is downloaded, and the copy
-  the Kernel holds is checked before every call.
+  the Kernel holds is checked before every call. The prompt uses only the `poteto-mode` guide in that pstack plugin
+  installed under `GROK_HOME`: `cursor_prompt` removes the reference to the Claude Code adapter table at
+  `docs/harness/claude-code.md` without touching ordinary files of the same name, and `CURSOR_PREAMBLE` for a new
+  session says only that the pstack plugin is installed and to work by the `poteto-mode` guide, with none of the
+  mattpocock skill paths from `_SKILLS_NOTE`; a resumed session adds no prefix again but still cleans the prompt.
 - **It reports no dollars and no plan usage**: the Run's dollar cap does not bind it; the time cap, the call timeout,
   `plan_limits.cursor` and the token limits in `cursor.limits` do. Why a call failed is on its standard error, which
   the Kernel does not read: the record says the status and the exit code. An HTTP 401 from the endpoint is read by the

@@ -379,7 +379,12 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   in the instance's own home. The vendor copy itself stays readable through the existing READ_ALLOWLIST (ADR-0006).
   Measured on 2026-12-16: a staged copy was found, trusted and enabled with 60 skills (among them
   `poteto-mode`, `architect` and `unslop`) without `cursor-agent plugin install`, while a plugin the config does not
-  enable is put on the disabled list and its skills do not load;
+  enable is put on the disabled list and its skills do not load.
+  The prompt uses only the `poteto-mode` guide in that pstack plugin installed under `GROK_HOME`: `cursor_prompt`
+  removes the reference to the Claude Code adapter table at `docs/harness/claude-code.md` without touching ordinary
+  files of the same name, and `CURSOR_PREAMBLE` for a new session says only that the pstack plugin is installed and to
+  work by the `poteto-mode` guide, with none of the mattpocock skill paths from `_SKILLS_NOTE`; a resumed session adds
+  no prefix again but still cleans the prompt;
 - it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and `plan_limits.cursor` and the
   token limits in `cursor.limits` (per call, per Run, per day) do. The reasons it writes on standard error are not read:
   a failure is recorded by status and exit code. An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
@@ -390,6 +395,7 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
 Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,
-`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `CursorAdapter`, `GATEWAY_SETTINGS`),
+`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `CursorAdapter`, `GATEWAY_SETTINGS`,
+`cursor_prompt`, `CURSOR_PREAMBLE`),
 `kernel/launcher.py` (`LAUNCH_ENV`, `_launch_rules`, `PLUGINS`, `verify_plugin_copies`), `kernel/plan_usage.py`
 (`load_limits`), `tests/added/test_cursor.py` and `tests/test_startable.py`.
