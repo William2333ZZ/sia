@@ -15,7 +15,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from kernel import core_review, desks, keeper, limits, merge, order_drafts, picking, resuming, runs, triage
+from kernel import (core_review, desks, keeper, limits, merge, order_drafts, picking, resuming, runs,
+                    self_check, triage)
 from kernel.records import attempt_text, run_heading
 from kernel.version_flow import _not_confirmed
 
@@ -248,6 +249,11 @@ class FakeAgentReadsBoth(unittest.TestCase):
         for line in ("【标准小自改】文件=sia/x.py 输出=TOKEN-1", "[self-change task] file=sia/x.py output=TOKEN-1"):
             tmp, _ = self.run_fake({"follow_self_check": True}, "task\n" + line)
             self.assertEqual((tmp / "sia/x.py").read_text(), "print('TOKEN-1')\n", line)
+
+    def test_the_task_the_kernel_writes_is_one_the_fake_agent_follows(self):
+        text, expect = self_check.new_task()
+        tmp, _ = self.run_fake({"follow_self_check": True}, text)
+        self.assertEqual((tmp / expect["file"]).read_text(), f"print({expect['output']!r})\n")
 
     def test_the_skill_hint_and_the_order_number_in_either_language(self):
         behavior = {"skills": {"mattpocock-skills:code-review": [{"say": "reviewed"}]}, "items": {"7": {"say": "seven"}}}
