@@ -134,3 +134,20 @@ class KernelReachIsFlagged(OrchCase):
         self.home.sia("serve")
         self.assertEqual(self.home.events("kernel_reach_flagged"), [])
         self.assertEqual(self.home.gh.get_issue(2)["comments"], [])
+
+    def test_a_project_order_naming_tests_paths_is_not_flagged_on_approve(self):
+        # #930: local-queue / SIA-desk Orders with project:<name> are not SIA's Kernel; tests/ there is the project's.
+        self.home.config(implementer=implementer_ok())
+        n = self.home.gh.create_issue("fix calc", "Acceptance: change tests/test_calc.py.",
+                                      labels=("project:demo-calc",))
+        r = self.home.sia("approve", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.home.events("kernel_reach_flagged"), [])
+
+    def test_a_sia_order_naming_kernel_paths_is_flagged_on_approve(self):
+        self.home.config(implementer=implementer_ok())
+        n = self.home.gh.create_issue("touch kernel", "Acceptance: change kernel/supervisor.py.")
+        r = self.home.sia("approve", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        flagged = self.home.events("kernel_reach_flagged")
+        self.assertEqual([(e["issue"], e["when"]) for e in flagged], [(n, "locking")])

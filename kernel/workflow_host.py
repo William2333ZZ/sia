@@ -441,8 +441,9 @@ def kernel_reach(text: str) -> str:
     return "; ".join(parts)
 
 
-def warn_kernel_reach(desk: desks.Desk, attempt: str | None, n: int, body: str, when: str) -> None:
-    k, warn = desk.k, kernel_reach(body) if desk.is_sia else ""  # a same-named folder in a project is not SIA's Kernel
+def warn_kernel_reach(desk: desks.Desk, attempt: str | None, n: int, body: str, when: str, labels=()) -> None:
+    # #930: project:<name> on SIA's desk is not SIA's Kernel; a same-named folder there is the project's.
+    k, warn = desk.k, kernel_reach(body) if desk.is_sia and desk.project_of(labels) is None else ""
     if not warn:
         return
     k.record.event("kernel_reach_flagged", attempt, issue=n, when=when, warning=warn)

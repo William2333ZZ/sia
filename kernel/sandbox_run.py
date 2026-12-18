@@ -3,7 +3,8 @@
 `run(k, a, inst, launch, ...)` starts one launch (launcher.Launch: an agent program's, or PLAIN for any other
 process) through launcher's sandbox arguments, with the secret it names handed over, copies its output into the
 Run's process record as it comes, ends its whole process group when it is stopped, out of time or past its timeout,
-clears what the instance left behind (k.clear) and returns (ending, stdout, exit code). An agent call that goes
+clears what the instance left behind (k.clear) and returns (ending, stdout, exit code), with the tail of its standard
+error in keep["stderr"] when the caller passes keep. An agent call that goes
 through the Kernel's model gateway (calls.call hands it in as relay) has it served here for the length of the call,
 and so has a launch with a way out of the Linux sandbox its egress relay (launcher.serving_egress, ADR-0039).
 """
@@ -26,6 +27,7 @@ PUMP_POLL_SECONDS = 0.2
 # After the process group is killed, at most this many seconds to finish copying output (both streams together;
 # must be far below the stop deadline).
 PUMP_JOIN_SECONDS = 1.5
+STDERR_TAIL = 8192  # bytes of a process's standard error handed back in keep["stderr"]; the record keeps all of it
 
 
 def _pump(src, dst, quit: threading.Event) -> None:
@@ -86,12 +88,13 @@ def kill_group(pgid: int | None, sig: int) -> None:
 
 
 def run(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str | None,
-        timeout: float, time_left, label: str = "", relay: agents.Gateway | None = None) -> tuple[str, str, int]:
+        timeout: float, time_left, label: str = "", relay: agents.Gateway | None = None,
+        keep: dict | None = None) -> tuple[str, str, int]:
     """Run a process in the sandbox (_sandboxed). With a model gateway (relay, ADR-0030) it serves the call, and a call the
     gateway cuts (its token cap, or the upstream refusing for quota: agents.Gateway._heard) ends as quota, unless the
-    Run's time ran out."""
+    Run's time ran out. keep: when given, keep["stderr"] gets the last STDERR_TAIL bytes of its standard error."""
     if relay is None:
-        return _sandboxed(k, a, inst, launch, stdin, timeout, time_left, label)
+        return _sandboxed(k, a, inst, launch, stdin, timeout, time_left, label, keep=keep)
     gw = relay
     gw.start(inst.state_dir / agents.GATEWAY_SOCKET)
     gateway_ended = []
@@ -104,7 +107,7 @@ def run(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str
             return 0.0
         return real
     try:
-        kind, stdout, code = _sandboxed(k, a, inst, launch, stdin, timeout, left, label)
+        kind, stdout, code = _sandboxed(k, a, inst, launch, stdin, timeout, left, label, keep=keep)
     finally:
         gw.stop()
     if gw.refused:  # the upstream's 429s (#715): their status, how many, and when to try again; nothing they said
@@ -113,7 +116,7 @@ def run(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str
 
 
 def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str | None,
-               timeout: float, time_left, label: str) -> tuple[str, str, int]:
+               timeout: float, time_left, label: str, keep: dict | None = None) -> tuple[str, str, int]:
     """Run a process in the sandbox, watching for a stop, the time limit and the timeout while it waits.
     The record file is named by label (the instance's role by default); the Kernel's own checks, for example, are
     recorded as NNN-checks.out.
@@ -130,6 +133,10 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, std
         kind, code = _watched(k, a, inst, launch, stdin, timeout, time_left, env, fds, out_file)
     if relay is not None and relay.refused:  # how many connections it refused; nothing they asked for or said
         k.record.event("egress_refused", a["id"], count=relay.refused)
+    if keep is not None:
+        with open(out_file.with_suffix(".err"), "rb") as err:
+            err.seek(max(0, err.seek(0, os.SEEK_END) - STDERR_TAIL))
+            keep["stderr"] = err.read().decode("utf-8", "replace")
     return kind, out_file.read_text(), code
 
 

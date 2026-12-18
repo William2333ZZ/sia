@@ -129,7 +129,8 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
 
     The adapter describes the start (adapter.launch) of the prompt with {pstack} filled in (with_paths); the Kernel
     marks it an agent call, prepares the instance for it, hands over the secret it names, serves the model gateway when
-    it relays, runs it, and saves back a login the program refreshed into a file of its own (launcher.adopt_login).
+    it relays, runs it, saves back a login the program refreshed into a file of its own (launcher.adopt_login), and
+    has the adapter read what it printed: its standard output and the tail of its standard error (adapter.outcome).
 
     ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
     quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
@@ -144,13 +145,14 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     launcher.prepare_state(inst, (k.kernel_dir,), launch)
     before = plan_usage.latest(k.kernel_dir).get(inst.program)
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), adapter.name) if launch.relay else None
+    kept: dict = {}
     kind, stdout, code = sandbox_run.run(k, a, inst, launch, launch.stdin, cfg.call_timeout_seconds, time_left, label,
-                                         relay=gw)
+                                         relay=gw, keep=kept)
     if adopted := launcher.adopt_login(inst, launch):  # it refreshed its login into a file of its own: saved back
         refused = {} if adopted == launcher.ADOPTED else {"why": adopted}  # or why nothing was moved (ADR-0017)
         k.record.event("login_" + ("refused" if refused else "refreshed"), a["id"], role=inst.role,
                        program=inst.program, **refused)
-    out = adapter.outcome(inst, stdout, code)
+    out = adapter.outcome(inst, stdout, code, kept.get("stderr", ""))
     if gw is not None:  # the call went through the Kernel's model gateway: count what it counted, sub-agents included
         out = dataclasses.replace(out, tokens=dict(gw.tokens))
         ended = gw.ended_by()  # its token cap or the upstream's quota refusal (#715) ended the call: say that

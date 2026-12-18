@@ -17,7 +17,7 @@ from pathlib import Path
 
 from kernel import calls, launcher, sandbox_run
 
-MARKER = "[self-change task]"  # the task's last line; kernel/fake_agent.py reads it and the Chinese one before it
+MARKER = "[self-change task]"
 RUN_TIMEOUT_SECONDS = 30
 
 
@@ -26,9 +26,9 @@ def new_task() -> tuple[str, dict]:
     code = secrets.token_hex(4)
     file, token = f"sia/selfcheck_{code}.py", f"SIA-SELFCHECK-{code}"
     module = file[:-3].replace("/", ".")
-    text = (f"这是内核的标准小自改题，用来确认这个版本的 SIA 还能改自己：给 SIA 加一条无害的命令。"
-            f"在实现区新建 Python 模块 {file}，运行 `python3 -m {module}` 时只输出一行 {token}。"
-            f"不要改动其他文件。\n{MARKER} file={file} output={token}")
+    text = (f"Show this version of SIA can still change itself by adding one harmless command. "
+            f"Create {file} in the work copy so `python3 -m {module}` prints only {token}. Change no other file.\n"
+            f"{MARKER} file={file} output={token}")
     return text, {"file": file, "module": module, "output": token}
 
 
