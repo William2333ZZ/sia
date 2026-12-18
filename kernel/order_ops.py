@@ -46,7 +46,7 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
     version = desk.items.lock(n, issue["title"], body, why, desk.project_of(issue.get("labels")))
     desk.items.set_approved(n, True)
     k.record.event("item_locked", attempt, **desk.ref(n), version=version, reason=why)
-    workflow_host.warn_kernel_reach(desk, attempt, n, body, "locking")
+    workflow_host.warn_kernel_reach(desk, attempt, n, body, "locking", issue.get("labels"))
     desks.put(desk, attempt, "add_label", n, label=READY)
     k.record.event("item_approved", attempt, **desk.ref(n))
 
@@ -189,9 +189,10 @@ def op_amend(k, a, op):
     body = desks.with_note(body, note)  # the decision maker's note on approving the change becomes part of the locked Order too (live a-0157 / #363)
     gh.edit_body(n, body)
     desks.put(desk, a["id"], "comment", n, body=f"Changed after locking. Reason: {reason} (approved again by the decision maker)")
-    version = desk.items.lock(n, gh.get_issue(n)["title"], body, reason)
+    issue = gh.get_issue(n)
+    version = desk.items.lock(n, issue["title"], body, reason)
     k.record.event("item_locked", a["id"], **desk.ref(n), version=version, reason=reason)
-    workflow_host.warn_kernel_reach(desk, a["id"], n, body, "relocking")
+    workflow_host.warn_kernel_reach(desk, a["id"], n, body, "relocking", issue.get("labels"))
     desks.order_of(c)["body"] = body
     return True, {"issue": n, "approved": True, "version": version, "note": note, "rereview": True}, (
         f"#{n} 的修改经决定方重新批准，已重新锁定（第 {version} 版）。"
@@ -207,15 +208,16 @@ def op_file_issue(k, a, op):
         moved.items.set_source(n, a["id"])
         return True, moved.ref(n), f"已提交到 {moved.repo}（{moved.show(n)}），由决定方在那边批。不用再建议标签。"
     desk = desks.of_run(k, a)
-    n = desk.gh.create_issue(workflow_host.text(op, "title", 300), workflow_host.text(op, "body"), labels=("needs-triage", *_own_project(a)[1]))
+    labels = ("needs-triage", *_own_project(a)[1])
+    n = desk.gh.create_issue(workflow_host.text(op, "title", 300), workflow_host.text(op, "body"), labels=labels)
     if a.get("phase", "work") == "work":  # Orders filed while the self-change check works its task do not count
         desk.items.set_source(n, a["id"])  # not dispatched until this Run ends (is swapped in) (#100)
-        warn = workflow_host.kernel_reach(workflow_host.text(op, "body")) if desk.is_sia else ""
+        warn = workflow_host.kernel_reach(workflow_host.text(op, "body")) if desk.is_sia and desk.project_of(labels) is None else ""
         if warn:
             workflow_host.once(k, a, "reach", lambda: desks.put(desk, a["id"], "comment", n, body=f"Kernel note: {warn}. SIA's instances cannot change "
                                                           "or read these. Decision maker, please look before you approve "
                                                           "(only a note: the Kernel does not change this Order)."))
-            workflow_host.warn_kernel_reach(desk, a["id"], n, workflow_host.text(op, "body"), "filing a follow-up Order")
+            workflow_host.warn_kernel_reach(desk, a["id"], n, workflow_host.text(op, "body"), "filing a follow-up Order", labels)
     return True, {"issue": n}, f"已提交 #{n}，等待分诊。"
 
 
@@ -245,7 +247,7 @@ def op_suggest_label(k, a, op):
         touched = workflow_host.kernel_paths(note)
 
         def ask(issue: dict, key: str, changed: str = "") -> tuple[bool, str]:
-            reach = workflow_host.kernel_reach(issue.get("body", "")) if desk.is_sia else ""  # #379: asks for protected paths or the Kernel source: warn
+            reach = workflow_host.kernel_reach(issue.get("body", "")) if desk.is_sia and desk.project_of(issue.get("labels")) is None else ""  # #379 / #930
             matter = "\n\n".join([
                 "Kind of matter: approve or not (the reviewer suggests labelling this follow-up ready-for-agent; the "
                 "Kernel says so).",
