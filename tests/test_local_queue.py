@@ -1,6 +1,8 @@
 """The local queue: open, approve, dispatch and merge Orders without GitHub (ADR-0030)."""
 
 import json
+import os
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -21,6 +23,14 @@ class Local(Case):
         gh.write_text(f"#!/bin/sh\ntouch {self.gh_ran}\nexit 1\n")
         gh.chmod(0o755)
         self.gh = gh  # the Kernel config names it (tools.gh): the gh the Kernel would run, which must never run
+        # SIA's own checks run its page with node (sia/tests/test_console.py), and a Linux sandbox's PATH holds only
+        # the system folders and the bin folders listed in sandbox_read: where a Linux machine with node in /opt/node
+        # puts it. This machine's node may be anywhere (Homebrew, nvm), so a folder of the fakes links to it.
+        self.node = None
+        if found := shutil.which("node"):
+            self.node = fakes / "node"
+            (self.node / "bin").mkdir(parents=True)
+            (self.node / "bin" / "node").symlink_to(os.path.realpath(found))
 
     def configure(self, implementers):
         self.home.setup(implementers, parallel=1)
@@ -28,6 +38,8 @@ class Local(Case):
         raw = json.loads(f.read_text())
         raw["github"] = {"kind": "local"}
         raw["tools"] = {"gh": str(self.gh)}
+        if self.node:
+            raw["sandbox_read"] = [str(self.node)]
         f.write_text(json.dumps(raw, ensure_ascii=False))
 
     def order(self, *args) -> subprocess.CompletedProcess:
