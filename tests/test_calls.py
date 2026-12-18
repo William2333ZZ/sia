@@ -9,7 +9,9 @@ One command to rerun: python3 -m unittest tests.test_calls -v
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sys
 import tempfile
 import time
 import types
@@ -66,9 +68,12 @@ class Case(unittest.TestCase):
                                              self.k.login_dir(supply.program(name).family))
                      for name in ("claude-code", "codex", "fake-opencode")}
 
-    def call(self, adapter, printed: str, sandbox: str = "finished", code: int = 1, during=lambda: None):
-        def run(k, a, inst_, launch, stdin, timeout, time_left, label="", relay=None):
+    def call(self, adapter, printed: str, sandbox: str = "finished", code: int = 1, during=lambda: None,
+             stderr: str = ""):
+        def run(k, a, inst_, launch, stdin, timeout, time_left, label="", relay=None, keep=None):
             during()  # what the program does in its (already prepared) home while it runs
+            if keep is not None:
+                keep["stderr"] = stderr
             return sandbox, printed, code
         with mock.patch.object(sandbox_run, "run", run):
             return calls.call(self.k, self.a, adapter, self.inst[adapter.name], "do something", Decimal("1"), self.cfg,
@@ -140,6 +145,39 @@ class Endings(Case):
     def test_a_call_that_went_through_has_no_stop(self):
         with self.assertRaises(ValueError):
             agents.CallOutcome(True, Decimal("0"), "done", stop=agents.Login())
+
+
+class StandardError(Case):
+    """#929: a program that says why it failed only on standard error gets those words to its adapter."""
+
+    def test_the_adapter_reads_what_the_program_wrote_on_standard_error(self):
+        heard = []
+
+        class Listening(agents.ClaudeCodeAdapter):
+            def outcome(self, inst, stdout, exit_code, stderr=""):
+                heard.append(stderr)
+                return super().outcome(inst, stdout, exit_code, stderr)
+        self.call(Listening(), claude("something went wrong"), stderr="why it failed\n")
+        self.assertEqual(heard, ["why it failed\n"])
+
+    def test_the_sandbox_hands_back_the_tail_and_the_record_keeps_all_of_it(self):
+        k = types.SimpleNamespace(kernel_dir=self.d, stop_requested=lambda: False, clear=lambda a, where: None,
+                                  runs=types.SimpleNamespace(save=lambda a: None))
+        inst = types.SimpleNamespace(write_zone=self.d, attempt_dir=self.d, role="implementer")
+        said = "x" * (3 * sandbox_run.STDERR_TAIL) + "\nmcode exec failed: no.\n"
+        code = f"import sys; sys.stderr.write({said!r}); print('out'); sys.exit(4)"
+        kept = {}
+        with mock.patch.object(launcher, "build_env", lambda inst, launch: {"PATH": "/usr/bin:/bin"}), \
+                mock.patch.object(launcher, "serving_egress", lambda inst, launch: contextlib.nullcontext()), \
+                mock.patch.object(launcher, "handed_over", lambda inst, launch, where: ({}, ())), \
+                mock.patch.object(launcher, "sandboxed_argv", lambda inst, argv, *rest, **named: list(argv)):
+            ended = sandbox_run.run(k, {"id": "a-0001", "log_dir": str(self.d)}, inst,
+                                    launcher.Launch((sys.executable, "-c", code)), None, 60, lambda: 3600.0,
+                                    label="call", keep=kept)
+        self.assertEqual(ended, ("finished", "out\n", 4))
+        self.assertEqual(len(kept["stderr"]), sandbox_run.STDERR_TAIL)
+        self.assertTrue(kept["stderr"].endswith("\nmcode exec failed: no.\n"))
+        self.assertEqual((self.d / "001-call.err").read_text(), said)
 
 
 class WhatAStopHolds(Case):

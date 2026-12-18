@@ -54,6 +54,36 @@ class Reading(unittest.TestCase):
         self.assertEqual((out.ok, type(out.stop).__name__), (False, "Login"))
         self.assertIsNone(agents.mcode_outcome(result(status="limit_exceeded"), 7).stop)
 
+    def test_its_own_reason_on_standard_error_goes_into_the_record(self):
+        """#929, seen 2026-12-14: no ExecResult, exit code 4, the reason one line on standard error."""
+        why = "The run failed: EPERM: operation not permitted, stat '/x/sia-data/config.yaml'."
+        out = agents.mcode_outcome("", 4, f"starting\nmcode exec failed: {why}\n")
+        self.assertEqual((out.ok, out.error, out.stop), (False, why, None))
+        self.assertIn("exited with code 4", out.output)
+        self.assertIn(why, out.output)
+        out = agents.mcode_outcome(result(status="failed"), 4, f"mcode exec failed: {why}")
+        self.assertEqual(out.error, why)
+        self.assertIn("status failed", out.output)
+        self.assertIn(why, out.output)
+        self.assertEqual(len(agents.mcode_outcome("", 4, "mcode exec failed: " + "x" * 2000).error),
+                         agents.MCODE_FAILURE_MAX)
+
+    def test_its_reason_is_what_a_stop_is_read_from(self):
+        for said, stop in (("usage limit reached", agents.Quota), ("401 Unauthorized", agents.Login)):
+            self.assertIsInstance(agents.mcode_outcome("", 4, f"mcode exec failed: {said}\n").stop, stop)
+        out = agents.mcode_outcome("", 3, "mcode exec failed: unknown model minimax/nope\n")
+        self.assertEqual((out.error, type(out.stop).__name__), ("unknown model minimax/nope", "Login"))
+
+    def test_only_its_own_last_line_on_a_failed_call_counts(self):
+        for stderr in ("mcode exec failed: You've hit your usage limit.\nsomething a command printed\n",
+                       "a command printed: mcode exec failed: usage limit\n", "usage limit\n", ""):
+            with self.subTest(stderr=stderr):
+                out = agents.mcode_outcome("", 4, stderr)
+                self.assertEqual((out.error, out.stop), ("", None))
+                self.assertNotIn("It said", out.output)
+        out = agents.mcode_outcome(result(), 0, "mcode exec failed: usage limit\n")
+        self.assertEqual((out.ok, out.output, out.error, out.stop), (True, "done", "", None))
+
 
 class Config(unittest.TestCase):
     GOOD = {"node": "/opt/node/bin/node", "cli": "/opt/mcode/cli.js", "data_dir": "/opt/sia/mcode-data",

@@ -298,15 +298,17 @@ Two things differ from Claude Code and Codex, both measured on 2026-12-14:
 - its login lives in a data directory that has to stay at one path (a copy of the directory is not a login), and an
   instance writes there (refreshed login, sessions, caches, logs), so the Kernel hands over that one folder, readable
   and writable, and nothing else of the person's own `~/.minimax`;
-- it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and the reasons it writes on
-  standard error are not read: a failure is recorded by status and exit code;
+- it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and it says why a call failed
+  only on standard error: the Kernel hands the tail of standard error to the adapter, which records the last line
+  when it is MiniMax Code's own `mcode exec failed:` report and reads a quota or login stop from it (#929);
 - its agents' `rm` moves files into `$HOME/.Trash` unless the data directory's config sets `permission.nativeDelete`.
   macOS gives that folder an ACL that denies deleting it, and the Kernel could not wipe the instance's home before
   its next call, so the adapter does not start without the setting.
 
 It reads the Kernel's skill copies from their paths, as Codex and OpenCode do; it cannot load them as a plugin.
 Enforced by `kernel/supply.py`, `kernel/agents.py` (`mcode_settings`, `mcode_problem`, `mcode_argv`,
-`parse_mcode_json`, `login_dir`, `mcode_native_delete`), `kernel/launcher.py` (`SECRETS`, `LAUNCH_ENV`, `_launch_rules`),
+`parse_mcode_json`, `mcode_failure`, `login_dir`, `mcode_native_delete`), `kernel/sandbox_run.py` (`STDERR_TAIL`),
+`kernel/launcher.py` (`SECRETS`, `LAUNCH_ENV`, `_launch_rules`),
 `kernel/login_check.py` (`sign_in`) and `tests/test_mcode.py`.
 
 ## ADR-0040. An agent judges the Order screen's word hits
