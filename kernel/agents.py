@@ -363,8 +363,8 @@ def parse_mcode_json(stdout: str, exit_code: int) -> CallOutcome:
     """Read the one ExecResult that mcode exec --output-format json prints: a call went through only with exit code 0
     and status succeeded; its output is the answer, its sessionId the session, its usage this call's tokens
     (totalTokens counts the cache reads again, so it is not used). MiniMax Code does not charge in dollars: the cost
-    counts as 0 ("unknown" when no session opened). It writes why a call failed on standard error, which the Kernel
-    does not read: a failure says the status and the exit code."""
+    counts as 0 ("unknown" when no session opened). A failure says the status and the exit code; why it failed is on
+    standard error (mcode_outcome)."""
     result = None
     for line in stdout.splitlines():
         if not line.startswith("{"):
@@ -393,11 +393,27 @@ def parse_mcode_json(stdout: str, exit_code: int) -> CallOutcome:
                        tokens=tokens or None)
 
 
-def mcode_outcome(stdout: str, exit_code: int) -> CallOutcome:
-    """MiniMax Code's output. It prints no plan reading. Exit code 3 is its own "configuration error" (no login, a
-    login it cannot use, a wrong model name): a person must put it right before any Run can go on, so it is read as a
-    login stop."""
+MCODE_FAILED = "mcode exec failed:"
+MCODE_FAILURE_MAX = 500  # characters of its reason kept in the record
+
+
+def mcode_failure(stderr: str) -> str:
+    """Why MiniMax Code says a call failed: the last line of its standard error when that line is its own report,
+    `mcode exec failed: <why>` (#929); else "". Only the last line counts: it is the program's last word as it exits,
+    after anything a command it ran may have printed."""
+    lines = stderr.strip().splitlines()
+    last = lines[-1].strip() if lines else ""
+    return last[len(MCODE_FAILED):].strip()[:MCODE_FAILURE_MAX] if last.startswith(MCODE_FAILED) else ""
+
+
+def mcode_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
+    """MiniMax Code's output. It prints no plan reading. A failed call's reason is its own report on standard error
+    (mcode_failure): the record says it, and it is the error a quota or login stop is read from. Exit code 3 is its own
+    "configuration error" (no login, a login it cannot use, a wrong model name): a person must put it right before any
+    Run can go on, so it is read as a login stop whatever the reason says."""
     out = parse_mcode_json(stdout, exit_code)
+    if not out.ok and (why := mcode_failure(stderr)):
+        out = dataclasses.replace(out, output=f"{out.output} It said: {why}", error=why)
     out = _said(out, None, out.tokens)
     if not out.ok and exit_code == 3 and out.stop is None:
         out = dataclasses.replace(out, stop=Login())
@@ -688,9 +704,11 @@ class Adapter(Protocol):
         sandbox, by name only (launcher.GRANTS, launcher.SECRETS). Raises ConfigError when it will not start this call
         (a skill copy changed, a prompt too long)."""
 
-    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
         """What the call came to, in the Kernel's terms (CallOutcome): its result, cost, tokens, plan reading and stop.
-        Everything a supplier prints in its own way is read here, not by the Kernel."""
+        Everything a supplier prints in its own way is read here, not by the Kernel. stderr: the tail of what the
+        program wrote on standard error (sandbox_run.STDERR_TAIL; the whole of it is kept beside the record as
+        <seq>-<role>.err), for a program that reports why it failed only there."""
 
     def unready(self, k) -> Unready | None:
         """Can this program start on this machine now? None when it can. Read without starting it: its own set-up and
@@ -736,7 +754,7 @@ class ClaudeCodeAdapter:
         launch = through_egress(inst, claude_launch(inst, claude_argv(inst, None, max_budget_usd, resume), resume))
         return dataclasses.replace(launch, stdin=prompt)
 
-    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
         return claude_outcome(stdout, exit_code)
 
     def unready(self, k) -> Unready | None:
@@ -773,7 +791,7 @@ class FakeAdapter:
                resume: str | None = None) -> launcher.Launch:
         return claude_launch(inst, self.fake_argv(inst, prompt, max_budget_usd, resume), resume)
 
-    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
         return claude_outcome(stdout, exit_code)
 
     def unready(self, k) -> Unready | None:
@@ -790,7 +808,7 @@ class CodexAdapter:
                resume: str | None = None) -> launcher.Launch:
         return codex_launch(inst, codex_argv(inst, codex_prompt(prompt, bool(resume)), resume), resume)
 
-    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
         """Codex does not say which model it used: the one its launch runs for this role."""
         model = codex_model_for(inst.role) if inst.role in CODEX_MODELS else ""
         return dataclasses.replace(codex_outcome(inst, stdout, exit_code), model=model)
@@ -820,7 +838,7 @@ class FakeCodexAdapter(FakeAdapter):
         argv = [*self.fake_argv(inst, codex_prompt(prompt, bool(resume)), max_budget_usd, resume), "--format", "codex"]
         return codex_launch(inst, argv, resume)
 
-    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
         return codex_outcome(inst, stdout, exit_code)
 
 
@@ -951,7 +969,7 @@ class OpenCodeAdapter:
                 *(("--session", launcher.checked_session_id(resume)) if resume else ()), prompt]
         return opencode_launch(inst, argv, resume, relay=True)
 
-    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
         return dataclasses.replace(opencode_outcome(stdout, exit_code), model=self.settings.model)
 
     def unready(self, k) -> Unready | None:
@@ -1111,8 +1129,8 @@ class McodeAdapter:
         return mcode_launch(inst, self.settings, mcode_argv(self.settings, inst, resume),
                             codex_prompt(prompt, bool(resume), MCODE_PREAMBLE))
 
-    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
-        return mcode_outcome(stdout, exit_code)
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
+        return mcode_outcome(stdout, exit_code, stderr)
 
     def unready(self, k) -> Unready | None:
         why = mcode_problem(self.settings, k.home)
@@ -1393,7 +1411,7 @@ class CursorAdapter:
                                keep=_kept(inst, _cursor_sessions(inst, resume)) if resume else (),
                                stdin=cursor_prompt(prompt, bool(resume)))
 
-    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
         return cursor_outcome(stdout, exit_code)
 
     def unready(self, k) -> Unready | None:
@@ -2059,7 +2077,7 @@ class FakeOpenCodeAdapter(FakeAdapter):
                 "--format", "opencode"]
         return opencode_launch(inst, argv, resume, relay=False)
 
-    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
         return opencode_outcome(stdout, exit_code)
 
 
