@@ -1315,6 +1315,50 @@ def _executable(root: int, rel: str) -> None:
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
+def _clear_acl(dir_fd: int, name: str, flags: int) -> None:
+    """macOS: remove the access control list of dir_fd/name, so the caller can try to remove it once more. macOS gives
+    a .Trash folder the ACL "group:everyone deny delete", which makes rmdir fail however empty the folder is; an
+    instance whose `rm` moves files there leaves one in its state (#928). Other systems have no such ACL.
+
+    Through a descriptor opened from the directory the walk holds (flags: O_NOFOLLOW, so a link an instance left is
+    never opened; O_NONBLOCK, so a pipe does not block): /bin/chmod on a path would follow such a link. A file with
+    another name (a hard link) is left alone: the ACL belongs to a file that may have a name outside the state.
+    Best effort: what cannot be opened or changed is left as it is, and the caller's own error stands."""
+    if SYSTEM != "darwin":
+        return
+    try:
+        fd = os.open(name, flags, dir_fd=dir_fd)
+    except OSError:
+        return
+    try:
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode) or st.st_nlink == 1:
+            subprocess.run(["/bin/chmod", "-N", f"/dev/fd/{fd}"], pass_fds=(fd,), capture_output=True, timeout=10,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        os.close(fd)
+
+
+def _rmdir(dir_fd: int, name: str) -> None:
+    """rmdir dir_fd/name; when an ACL on the folder is what the system refuses for, remove the ACL and try once more."""
+    try:
+        os.rmdir(name, dir_fd=dir_fd)
+    except PermissionError:
+        _clear_acl(dir_fd, name, _DIRECTORY)
+        os.rmdir(name, dir_fd=dir_fd)
+
+
+def _unlink(dir_fd: int, name: str) -> None:
+    """unlink dir_fd/name; when an ACL on the file is what the system refuses for, remove the ACL and try once more."""
+    try:
+        os.unlink(name, dir_fd=dir_fd)
+    except PermissionError:
+        _clear_acl(dir_fd, name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        os.unlink(name, dir_fd=dir_fd)
+
+
 def _remove_tree(dir_fd: int, name: str) -> None:
     """Remove the directory dir_fd/name and everything under it, following no link: each directory is opened from its
     parent's descriptor with O_NOFOLLOW, and a link is removed as itself. What shutil.rmtree(name, dir_fd=...) does from
@@ -1342,14 +1386,14 @@ def _remove_tree(dir_fd: int, name: str) -> None:
             if not stack:
                 os.close(fd)
                 fd = -1
-                os.rmdir(here, dir_fd=dir_fd)
+                _rmdir(dir_fd, here)
                 break
             parent = os.open("..", _DIRECTORY, dir_fd=fd)
             os.close(fd)
             fd = parent
             if _identity(fd) != stack[-1][1]:
                 raise OSError(errno.ESTALE, "the tree being removed was moved; stopped")
-            os.rmdir(here, dir_fd=fd)
+            _rmdir(fd, here)
     finally:
         if fd >= 0:
             os.close(fd)
@@ -1366,7 +1410,7 @@ def _files_removed(fd: int) -> list[str]:
         listed = [(e.name, e.is_dir(follow_symlinks=False)) for e in entries]
     for entry, is_dir in listed:
         if not is_dir:
-            os.unlink(entry, dir_fd=fd)
+            _unlink(fd, entry)
     return [entry for entry, is_dir in listed if is_dir]
 
 
@@ -1387,7 +1431,7 @@ def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = ()) -> None
         elif is_dir:
             _remove_tree(d, name)
         else:
-            os.unlink(name, dir_fd=d)
+            _unlink(d, name)
 
 
 def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> None:
@@ -1400,24 +1444,30 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
     _put and follows no link (a folder kept from the session may hold links the instance put there).
 
     The layout is checked before deleting: a wrong state_dir (for example the home folder or a Kernel place) is
-    refused before anything is deleted."""
+    refused before anything is deleted. A leftover the system will not remove even after its ACL is cleared (a locked
+    file, a folder whose mode forbids it) raises ConfigError: nothing starts on a state folder that was not wiped."""
     _check_layout(inst, protected, launch)
     login = _login(launch)
     inst.state_dir.parent.mkdir(parents=True, exist_ok=True)
     parent = os.open(inst.state_dir.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         keep = {(inst.home.name, *Path(rel).parts) for rel in launch.keep}
-        if keep:
-            state = _at(parent, (inst.state_dir.name,))
-            try:
-                _clear(state, keep)
-            finally:
-                os.close(state)
-        else:
-            try:
-                _remove_tree(parent, inst.state_dir.name)
-            except FileNotFoundError:
-                pass
+        try:
+            if keep:
+                state = _at(parent, (inst.state_dir.name,))
+                try:
+                    _clear(state, keep)
+                finally:
+                    os.close(state)
+            else:
+                try:
+                    _remove_tree(parent, inst.state_dir.name)
+                except FileNotFoundError:
+                    pass
+        except OSError as e:
+            raise ConfigError(f"SIA did not start: it cannot wipe the instance state folder {inst.state_dir} ({e}). "
+                              "Nothing starts on a state folder that was not wiped; remove what is left in that folder "
+                              "by hand, then start again.") from e
         root = _at(parent, (inst.state_dir.name,))
     finally:
         os.close(parent)
