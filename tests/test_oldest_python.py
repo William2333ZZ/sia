@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, launcher
+from kernel import agents, launcher, limits
 
 REPO = Path(__file__).resolve().parent.parent
 ENTRY = REPO / "bin" / "sia"
@@ -148,6 +148,60 @@ class StateRemoval(unittest.TestCase):
         finally:
             resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
         self.assertFalse((self.inst.home / "d").exists())
+
+    @unittest.skipUnless(launcher.SYSTEM == "darwin", "macOS is where a .Trash folder gets its deny-delete ACL")
+    def test_what_the_system_refuses_to_delete_is_removed(self):
+        # An instance whose `rm` moves files into $HOME/.Trash leaves a folder macOS gives the ACL
+        # "group:everyone deny delete" in its fake home: rmdir cannot remove it, however empty it is. The same ACL on
+        # a file it left stops unlink.
+        launcher.prepare_state(self.inst)
+        trash = self.inst.home / ".Trash"
+        trash.mkdir()
+        (trash / "moved.txt").write_text("the last round's")
+        locked = self.inst.home / "locked.txt"
+        locked.write_text("the last round's")
+        for left in (trash, locked):
+            self.addCleanup(subprocess.run, ["/bin/chmod", "-N", str(left)], capture_output=True)
+            subprocess.run(["/bin/chmod", "+a", "group:everyone deny delete", str(left)], check=True)
+        launcher.prepare_state(self.inst)
+        self.assertFalse(trash.exists())
+        self.assertFalse(locked.exists())
+        self.assertTrue((self.inst.home / ".claude" / "settings.json").is_file())
+        self.assertEqual((self.outside / "dir" / "keep.txt").read_text(), "KEEP")
+
+    @unittest.skipUnless(launcher.SYSTEM == "darwin", "macOS is where a .Trash folder gets its deny-delete ACL")
+    def test_a_resumed_session_keeps_its_record_and_still_removes_that_folder(self):
+        # The start that ended the Kernel in #928: a resumed session, which keeps its session record and clears the
+        # rest of the home.
+        launcher.prepare_state(self.inst)
+        record = self.inst.home / ".claude" / "projects" / "ws" / "s-1.jsonl"
+        record.parent.mkdir(parents=True)
+        record.write_text("the session")
+        trash = self.inst.home / ".Trash"
+        trash.mkdir()
+        (trash / "moved.txt").write_text("the last round's")
+        self.addCleanup(subprocess.run, ["/bin/chmod", "-N", str(trash)], capture_output=True)
+        subprocess.run(["/bin/chmod", "+a", "group:everyone deny delete", str(trash)], check=True)
+        launcher.prepare_state(self.inst, launch=launcher.Launch((), keep=(".claude/projects/ws/s-1.jsonl",)))
+        self.assertFalse(trash.exists())
+        self.assertEqual(record.read_text(), "the session")
+        self.assertTrue((self.inst.home / ".claude" / "settings.json").is_file())
+
+    def test_a_folder_that_stays_undeletable_refuses_the_start(self):
+        # What the Kernel's callers handle: the start is refused in plain words, never with the PermissionError that
+        # ends the Kernel process, and nothing starts on a state folder that was not wiped.
+        launcher.prepare_state(self.inst)
+        (self.inst.home / ".Trash").mkdir()
+        real = os.rmdir
+
+        def refusing(name, dir_fd=None):
+            if name == ".Trash":
+                raise PermissionError(errno.EACCES, "Permission denied", name)
+            return real(name, dir_fd=dir_fd)
+
+        with mock.patch.object(launcher.os, "rmdir", refusing), self.assertRaises(limits.ConfigError):
+            launcher.prepare_state(self.inst)
+        self.assertTrue((self.inst.home / ".Trash").is_dir())
 
     def test_a_tree_moved_away_while_it_is_removed_stops_the_removal(self):
         # The walk climbs back through ".." only to the directory it came down from: if the tree was moved
