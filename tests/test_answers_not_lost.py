@@ -10,11 +10,12 @@ A fake GitHub, no agent call. Rerun: bin/test tests.test_answers_not_lost
 from __future__ import annotations
 
 import json
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import decision, desks, github_channel, landing, ops, order_ops, order_queue, picking, runs, workflow_host
+from kernel import decision, desks, github_channel, keeper, landing, ops, order_ops, order_queue, picking, runs, workflow_host
 from kernel.github_channel import FakeGitHub
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
@@ -86,6 +87,42 @@ class Case(test_picking.Case):
         self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
         return r.stdout
 
+    def decide(self, cmd: str, number: int, text: str = "yes") -> str:
+        """An answer recorded with nothing checked: by the keeper, or by a Kernel from before the checks."""
+        return workflow_host.decision_maker(self.k).reply(number, cmd, text)
+
+    def on_github(self, n: int, **fields) -> None:
+        """Someone changes an Order on GitHub; `gone`: it is not there any more."""
+        data = self.home.gh._load()
+        if fields.pop("gone", False):
+            data["issues"].pop(str(n))
+        else:
+            data["issues"][str(n)].update(fields)
+        self.home.gh._write(data)
+
+    def order_failed(self, n: int) -> None:
+        """What a failed Run leaves on its Order: the approval taken back, and the label."""
+        desk = desks.sia(self.k)
+        desk.items.set_approved(n, False)
+        desk.gh.remove_label(n, order_ops.READY)
+        desk.gh.add_label(n, order_ops.FAILED_LABEL)
+
+    def keeper_judges(self) -> list:
+        """The Orders the keeper would take up now."""
+        dm = workflow_host.decision_maker(self.k)
+        return [o for o in keeper.waiting_orders(self.k, dm.open_items(), self.home.gh.list_issues()) if o.item is not None]
+
+    def keeper_approves(self, o) -> str:
+        return keeper.settle_order(self.k, o, "approve", None, "", {"verdict": "approve", "reason": "fine", "evidence": ["x"]}, "r1")[2]
+
+    def report(self) -> str:
+        f = self.home.kernel / "channel" / "reports.md"
+        return f.read_text() if f.exists() else ""
+
+    def item(self, number: int) -> dict:
+        items = json.loads((self.home.kernel / "channel" / "inbox.json").read_text())["items"]
+        return next(i for i in items if i["number"] == number)
+
     def look(self) -> None:
         """What the dispatcher does with the inbox every round."""
         picking.catch_up(self.k, desks.sia(self.k), workflow_host.decision_maker(self.k))
@@ -123,6 +160,57 @@ class RoundThatEndedEarly(Case):
         self.assertEqual(self.home.sia("abandon").returncode, 0)
         self.answers_count()
 
+    def test_abandoning_a_round_says_its_orders_can_still_be_answered(self):
+        self.assertFalse(self.intake(down=("third",)))
+        self.k.runs.end_segment(self.a, runs.Paused.stopped())
+        self.assertIn("2 Orders it proposed still wait for an answer. They stay open and can be answered as before", self.home.sia("abandon").stdout)
+
+    def test_after_a_person_abandoned_it_only_a_persons_answer_counts(self):
+        self.assertFalse(self.intake(down=("third",)))
+        self.k.runs.end_segment(self.a, runs.Paused.stopped())
+        [first, second] = self.keeper_judges()
+        self.assertEqual(self.keeper_approves(first), "done")  # just before the person abandons it
+        self.assertEqual(self.home.sia("abandon").returncode, 0)
+        self.assertEqual((self.keeper_judges(), self.keeper_approves(second)), ([], "skipped"))
+        self.look()
+        self.assertEqual(self.states(), {FIRST: "open", SECOND: "open"})
+        [asked_again] = self.open(FIRST)
+        self.reply("accept", asked_again)
+        self.look()
+        self.assertEqual(self.states(), {FIRST: "approved", SECOND: "open"})
+
+    def test_an_approval_is_carried_out_once_when_the_round_is_killed_and_abandoned(self):
+        self.assertFalse(self.intake(down=("third",)))
+        self.reply("accept", self.open(FIRST)[0])
+        create = FakeGitHub.create_issue
+
+        def killed(gh, title, *args, **kw):
+            if title == THIRD:
+                raise KeyboardInterrupt
+            return create(gh, title, *args, **kw)
+        with mock.patch.object(FakeGitHub, "create_issue", killed):
+            self.assertRaises(KeyboardInterrupt, self.intake)
+        self.k.runs.end_segment(self.k.runs.get(self.a["id"]), runs.Finished.abandoned("the process was killed"))
+        self.look()
+        self.look()
+        self.assertEqual([e["issue"] for e in self.home.events("item_approved")], [1])
+
+    def test_an_answered_question_reaches_the_next_round_when_the_second_try_is_killed(self):
+        self.assertFalse(self.intake(down=("third",)))
+        self.reply("answer", self.open(QUESTION)[0], "widen it")
+        checked = picking._done_by
+
+        def saves(k, a, *args):  # as it does for each claim it checks
+            checked(k, a, *args)
+            k.runs.save(a)
+        with mock.patch.object(picking, "_done_by", saves), \
+                mock.patch.object(decision.CommandLineDecisionMaker, "ask", side_effect=KeyboardInterrupt):
+            self.assertRaises(KeyboardInterrupt, self.intake)
+        self.k.runs.end_segment(self.k.runs.get(self.a["id"]), runs.Finished.abandoned("the process was killed"))
+        for n in self.home.issues():
+            self.home.gh.close(n, "")
+        self.assertIn("The decision-maker's answer: widen it", self.next_round_reads())
+
     def test_an_answer_given_between_the_tries_loses_no_other_request(self):
         self.assertFalse(self.intake(down=("third",)))
         self.reply("accept", self.open(FIRST)[0])
@@ -139,7 +227,8 @@ class RoundThatEndedEarly(Case):
         self.assertIn("Run 1, which asked, is stopped part-way", said)
         self.assertIn("sia resume 1", said)
         self.a = self.k.runs.get(self.a["id"])
-        self.assertTrue(self.intake())
+        self.succeed()
+        self.look()
         self.assertEqual(self.states(), {FIRST: "approved", SECOND: "open", THIRD: "open"})
 
 
@@ -212,7 +301,8 @@ class CannotTakeEffect(Case):
         self.look()
         self.assertEqual(self.states()[FIRST], "approved")
 
-    def test_a_request_nothing_reads_any_more_is_not_recorded_and_leaves_the_inbox(self):
+    def test_a_request_the_record_does_not_name_is_refused_and_stays_in_the_inbox(self):
+        """The record may only be behind, so the item is not closed on its word."""
         self.ask_twice()
         f = self.home.kernel / "channel" / "inbox.json"
         data = json.loads(f.read_text())
@@ -222,9 +312,18 @@ class CannotTakeEffect(Case):
         said = self.reply("accept", early["number"], expect=2)
         self.assertIn("Not recorded", said)
         self.assertIn("sia approve 1", said)
-        self.assertEqual(self.open(FIRST), [late["number"]])
+        self.assertEqual(self.open(FIRST), [early["number"], late["number"]])
         self.assertEqual(self.home.sia("approve", "1").returncode, 0)
         self.assertEqual(self.states()[FIRST], "approved")
+
+    def test_an_item_whose_run_has_no_record_can_still_be_answered(self):
+        self.succeed()
+        f = self.home.kernel / "channel" / "inbox.json"
+        data = json.loads(f.read_text())
+        [first] = [i for i in data["items"] if FIRST in i.get("content", "")]
+        first["attempt"] = "a-9999"
+        f.write_text(json.dumps(data, ensure_ascii=False))
+        self.reply("accept", first["number"])
 
     def test_a_question_of_an_abandoned_ordinary_run_leaves_the_inbox(self):
         """The Run was cut off after it asked and before it was recorded as waiting."""
@@ -235,6 +334,203 @@ class CannotTakeEffect(Case):
         self.assertEqual(self.home.sia("abandon", str(a["number"])).returncode, 0)
         self.assertEqual(self.open("it was wrong"), [])
         self.assertIn(f"no item {asked} waits for you", self.reply("accept", asked, expect=2))
+
+
+class OrderMovedOn(Case):
+    """The Order is no longer what the person was asked about, before or after the answer."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.succeed()
+        [self.first], [self.second] = self.open(FIRST), self.open(SECOND)
+        self.body = self.home.issues()[1]["body"]
+
+    def own_queue(self) -> None:
+        """The project my-app gets its own queue."""
+        p = mock.patch.object(desks, "own_queues", lambda k: [desks.Desk(k, name="my-app", repo="x/my-app")])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_accepting_an_order_that_is_not_on_github_is_refused(self):
+        self.on_github(1, gone=True)
+        said = self.reply("accept", self.first, expect=2)
+        self.assertIn("Not recorded: #1 does not exist", said)
+        self.assertIn(f"sia reject {self.first}", said)
+        self.reply("reject", self.first, "it is gone")
+        self.look()
+        self.assertEqual(self.k.runs.get("a-0001")["picking"]["results"][0]["outcome"], "rejected")
+        with self.assertRaisesRegex(ConfigError, "#1 not approved: it does not exist"):
+            order_ops.approve_and_lock(desks.sia(self.k), 1, "approved", None)
+
+    def test_accepting_an_order_of_another_queue_is_refused_as_sia_approve_does(self):
+        self.own_queue()
+        self.on_github(1, labels=["sia-picked", "project:my-app"])
+        code, said = self.k.reply(self.first, "accept", "yes")
+        self.assertEqual(code, runs.EXIT_REFUSED)
+        self.assertIn("Not recorded: #1: It belongs to project my-app", said)
+
+    def test_accepting_a_text_that_changed_since_it_was_asked_about_is_refused(self):
+        self.on_github(1, body=self.body + "\nAnd delete everything.")
+        said = self.reply("accept", self.first, expect=2)
+        self.assertIn(f"Not recorded: the title or body of #1 is not what item {self.first} shows", said)
+        self.assertIn("sia approve 1", said)
+
+    def test_an_order_edited_after_the_yes_is_asked_about_again(self):
+        self.reply("accept", self.first)
+        self.on_github(1, body=self.body + "\nAnd delete everything.")
+        self.look()
+        self.assertEqual(self.states()[FIRST], "open")
+        [again] = self.open(FIRST)
+        self.assertIn("And delete everything.", self.item(again)["content"])
+        self.reply("accept", again)
+        self.look()
+        self.assertEqual(self.states()[FIRST], "approved")
+
+    def test_a_note_half_written_into_the_order_is_no_change_of_its_text(self):
+        self.reply("accept", self.first, "only the short option")
+        edit = FakeGitHub.edit_body
+
+        def lost(gh, *args):  # GitHub does it, and the reply never comes back
+            edit(gh, *args)
+            raise ConfigError("EOF")
+        with mock.patch.object(FakeGitHub, "edit_body", lost):
+            self.look()
+        self.look()
+        self.assertEqual((self.states()[FIRST], self.open(FIRST)), ("approved", []))
+
+    def test_an_answer_the_order_has_moved_past_is_left_and_reported(self):
+        def approved_and_failed():
+            self.assertEqual(self.home.sia("approve", "1").returncode, 0)
+            self.order_failed(1)
+        changes = {
+            ("accept", "approved after that"): approved_and_failed,
+            ("accept", "closed"): lambda: self.home.gh.close(1, ""),
+            ("accept", "does not exist"): lambda: self.on_github(1, gone=True),
+            ("accept", "belongs to project my-app"): lambda: (self.own_queue(), self.on_github(1, labels=["sia-picked", "project:my-app"])),
+            ("accept", "labels changed"): lambda: self.on_github(1, labels=["sia-picked", "on-hold"]),
+            ("reject", "approved after that"): lambda: self.home.sia("approve", "1"),
+            ("reject", "labels changed"): lambda: self.on_github(1, labels=["sia-picked", "kernel-line"])}
+        for (cmd, why), change in changes.items():
+            for how in (self.reply, self.decide):  # with the checks at the answer, and as recorded before they existed
+                if (how, why) == (self.decide, "labels changed") and cmd == "reject":
+                    continue  # picking files kernel-line itself, so without a record of the labels this is no change
+                with self.subTest(cmd=cmd, why=why, how=how.__name__):
+                    self.doCleanups()
+                    self.setUp()
+                    how(cmd, self.first, "yes")
+                    change()
+                    before = (self.home.issues().get(1), 1 in self.home.approved())
+                    self.look()
+                    self.look()
+                    self.assertEqual((self.home.issues().get(1), 1 in self.home.approved()), before)
+                    self.assertEqual(self.report().count("The answer on #1"), 1, self.report())
+                    self.assertIn(why, self.report())
+
+    def test_a_yes_waits_while_github_cannot_say_whether_the_repository_is_private(self):
+        self.reply("accept", self.first)
+        with mock.patch.object(desks.Desk, "why_not_writable", return_value="Cannot find out whether SIA's repository is private"):
+            self.look()
+        self.assertEqual((self.states()[FIRST], self.report().count("#1")), ("open", 0))
+        self.look()
+        self.assertEqual(self.states()[FIRST], "approved")
+
+    def test_accepting_an_order_that_failed_before_lets_it_run_again(self):
+        self.home.sia("approve", "1")
+        self.order_failed(1)
+        time.sleep(1)  # the records keep whole seconds
+        self.reply("accept", self.first)
+        with mock.patch.object(FakeGitHub, "edit_body", side_effect=ConfigError("EOF")):  # GitHub drops out after the label
+            self.look()
+        self.look()
+        self.assertEqual(order_queue.take_next(desks.sia(self.k))["number"], 1)
+
+
+class DispatcherCarriesOn(Case):
+    """One answer that goes wrong stops neither `sia serve` nor the other answers, and a kill loses none."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.succeed()
+        [self.first], [self.second] = self.open(FIRST), self.open(SECOND)
+
+    def test_an_order_that_vanished_after_the_yes_does_not_stop_serve(self):
+        self.reply("accept", self.first)
+        self.reply("accept", self.second)
+        self.on_github(1, gone=True)
+        r = self.home.sia("serve", "--until-idle")
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual({e["issue"] for e in self.home.events("item_approved")} & {1, 2}, {2})
+
+    def test_an_answer_the_kernel_fails_on_holds_up_no_other_and_is_reported_once(self):
+        self.reply("accept", self.first)
+        self.reply("accept", self.second)
+        approve = order_ops.approve_and_lock
+
+        def broken(desk, n, *args, **kw):
+            if n == 1:
+                raise TypeError("a bug")
+            approve(desk, n, *args, **kw)
+        with mock.patch.object(order_ops, "approve_and_lock", broken):
+            self.look()
+            self.look()
+        self.assertEqual(self.home.approved(), {2})
+        self.assertEqual(self.report().count("TypeError: a bug"), 1)
+        self.look()
+        self.assertEqual(self.home.approved(), {1, 2})
+
+    def test_an_approval_carried_out_just_before_a_kill_is_not_carried_out_again(self):
+        self.reply("accept", self.first)
+        with mock.patch.object(type(self.k.runs), "save", side_effect=KeyboardInterrupt):
+            self.assertRaises(KeyboardInterrupt, self.look)
+        self.assertEqual(self.home.approved(), {1})
+        self.order_failed(1)
+        self.look()
+        self.assertEqual(self.home.approved(), set())
+
+    def edited_after_the_keepers_yes(self) -> None:
+        o = next(o for o in self.keeper_judges() if o.number == 1)
+        self.assertEqual(self.keeper_approves(o), "done")
+        self.on_github(1, body=o.body + "\nmore")
+
+    def test_a_kill_while_asking_again_leaves_an_item_that_can_be_answered(self):
+        ask = decision.CommandLineDecisionMaker.approve
+
+        def killed_after(dm, *args, **kw):
+            try:
+                ask(dm, *args, **kw)
+            finally:
+                raise KeyboardInterrupt
+        for where, how in ((type(self.k.runs), {"save": mock.Mock(side_effect=KeyboardInterrupt)}),
+                           (decision.CommandLineDecisionMaker, {"approve": mock.Mock(side_effect=KeyboardInterrupt)}),
+                           (decision.CommandLineDecisionMaker, {"approve": killed_after})):
+            with self.subTest(killed=how):
+                self.doCleanups()
+                self.setUp()
+                self.edited_after_the_keepers_yes()
+                with mock.patch.multiple(where, **how):
+                    self.assertRaises(KeyboardInterrupt, self.look)
+                if not self.open(FIRST):
+                    self.look()
+                [again] = self.open(FIRST)
+                self.assertIn("\nmore", self.item(again)["content"])
+                self.reply("accept", again)
+                self.look()
+                self.assertEqual(self.states()[FIRST], "approved")
+
+    def test_an_answer_given_while_the_dispatcher_is_still_busy_with_the_round_counts(self):
+        self.edited_after_the_keepers_yes()
+        self.reply("accept", self.second)
+        get, said = FakeGitHub.get_issue, []
+
+        def answered_meanwhile(gh, n):
+            if n == 2 and not said:  # it is at the next draft now
+                said.append("")
+                said[0] = self.reply("accept", self.open(FIRST)[0])
+            return get(gh, n)
+        with mock.patch.object(FakeGitHub, "get_issue", answered_meanwhile):
+            self.look()
+        self.look()
+        self.assertEqual(self.home.approved(), {1, 2})
 
 
 if __name__ == "__main__":
