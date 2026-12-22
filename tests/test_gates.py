@@ -239,6 +239,17 @@ class ModelServiceDown(Case):
         self.ends(runs.Finished.abandoned("dropped"), five)
         self.assertEqual(self.streak(2), {}, "an abandoned Run does not count")
 
+    def test_the_gate_says_whether_only_an_outage_closed_it(self):
+        def outage(n: int) -> bool:
+            return gates.paused(self.k, types.SimpleNamespace(pause_after_failures=n), None)["fake"].outage
+        self.ends(runs.Finished.failed("error"))
+        self.assertFalse(outage(1))
+        self.ends(runs.Paused.for_model("the service was not there"))
+        self.assertFalse(outage(1), "closed before the outage: a person opens it")
+        self.assertTrue(outage(2))
+        gates.mark_exhausted(self.k, "fake", {"id": "a-0001"}, "used up", time.time() + 60)
+        self.assertFalse(outage(2), "a plan limit is no outage")
+
     def test_unpause_starts_the_count_over(self):
         self.config(pause_after_failures=1)
         self.ends(runs.Paused.for_model("the service was not there"))

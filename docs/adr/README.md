@@ -251,7 +251,8 @@ reconnect, unless that reason is an HTTP 4xx. A cause the program states itself 
 comes first: the gateway cannot tell a request the agent made itself from the program's. The call's recorded outcome
 stays `error`, because a Kernel this one is rolled back to knows no new word there.
 Such a Run goes on while the failure-streak gate (ADR-0021) holds its program, as a Run waiting for its plan does:
-otherwise each would wait for the other. A serial `sia serve` stops at any of these pauses, and the reason says to run
+otherwise each would wait for the other. The core review (ADR-0023) likewise asks its program when only such pauses
+closed that gate. A serial `sia serve` stops at any of these pauses, and the reason says to run
 `sia resume`.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
 cap the Kernel tells a person once, and picking no longer waits on that Run. Picking does not wait either on a stopped

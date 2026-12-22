@@ -45,6 +45,7 @@ class Gate:
     recover: str          # plain words: how it reopens
     until: float | None   # reopens by itself at this time; None means it waits for the decision maker
     what: str = ""        # what is paused; empty means "new work for this program"
+    outage: bool = False  # "failures" only: open but for the Runs whose model service was not there
 
 
 def _file(k):
@@ -133,13 +134,14 @@ def ended_runs(k, unpaused: dict[str, int] | None = None, unserved: bool = False
     return ended, installed
 
 
-def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, list[int]]:
+def failure_streak(k, n: int, attempts: list[dict] | None = None, unserved: bool = True) -> dict[str, list[int]]:
     """{program: numbers of the Runs that failed in a row}, listing only programs whose last n counted Runs all failed
-    or are paused because their model service was not there. A Run counts by the last of these it recorded."""
+    or, with unserved, are paused because their model service was not there. A Run counts by the last of these it
+    recorded."""
     attempts = k.runs.all() if attempts is None else attempts
     by_id = {a["id"]: a for a in attempts}
     unpaused: dict[str, int] = {}
-    ended, installed = ended_runs(k, unpaused, unserved=True)
+    ended, installed = ended_runs(k, unpaused, unserved)
     runs: dict[str, dict[str, tuple[bool, int]]] = {}
     for i, e in enumerate(ended):
         a = by_id.get(e.get("attempt"))
@@ -232,12 +234,14 @@ def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
         out[program] = Gate(program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)",
                             f"It reopens by itself at about {_when(until)}, and work that stopped for it carries on then", until)
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
-    for program, numbers in failure_streak(k, n).items():
+    failing = failure_streak(k, n)
+    without_outages = failure_streak(k, n, unserved=False) if failing else {}
+    for program, numbers in failing.items():
         out.setdefault(program, Gate(
             program, "failures",
             f"the last {n} Runs with {supply.program(program).plain} (Runs {', '.join(map(str, numbers))}) all failed "
             "or stopped without their model service",
-            "Read the reasons, then run `sia unpause` to reopen dispatch", None))
+            "Read the reasons, then run `sia unpause` to reopen dispatch", None, outage=program not in without_outages))
     if picking_gate is not None:
         out[picking_gate.program] = picking_gate
     return out
