@@ -427,6 +427,12 @@ def look(k, cfg, busy=(), facts: dict | None = None, orders=()) -> Look:
     return Look(paused, resumable, tuple(orders))
 
 
+def _judgeable(k, items: list[dict]) -> list[dict]:
+    """The inbox items the keeper may answer: not those of a round a person abandoned, which only a person answers."""
+    abandoned = {a["id"] for a in k.runs.all() if runs.is_abandoned(a)}
+    return [i for i in items if i.get("attempt") not in abandoned]
+
+
 def _is_order(item: dict) -> bool:
     return item.get("kind") == "approval" and item.get("what") in (picking.APPROVAL_WHAT, picking.APPROVAL_WHAT_EN)
 
@@ -1380,7 +1386,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
     Order that was approved or locked before is a person's call. Outside projects' own queues are not looked at (ADR-0027).
     screen: keeper.screen; with "agent", an Order the keeper may judge carries the word screen's hits (screen_hits)."""
     decided = _load(k).get("orders") or {}
-    drafts = {n: i for i in items if _is_order(i) and (n := order_issue(i)) is not None}
+    drafts = {n: i for i in _judgeable(k, items) if _is_order(i) and (n := order_issue(i)) is not None}
     desk = desks.sia(k)
     approvals, filed = desk.items.load(), workflow_host.filed_by(k)
     out: list[Order] = []
@@ -1430,6 +1436,8 @@ def person_only(issue: dict, item: dict | None, rec: dict | None, words: bool = 
     on the copy fetched before carrying out a verdict: labels or body changed in between are caught too (ADR-0032). item: picking's draft in the inbox.
     words: keeper.screen is "words"; without it the word hits are the keeper's to answer (screen_hits), and only what
     order_drafts keeps in code decides here: the [Kernel] tag, disguise, inferred answers, a secret written out."""
+    if order_ops.FAILED_LABEL in (issue.get("labels") or ()):
+        return "It failed before: whether to do it again is a person's call"
     if item is not None:
         return order_problem(item, words) or _draft_problem(item, issue, rec or {}, words)
     return _placed_problem(issue, words)
@@ -1460,8 +1468,6 @@ def _placed_problem(issue: dict, words: bool = True) -> str:
         return "It is an outside project's Order (ADR-0025); project matters are all left to people"
     if kernel_flow.LABEL in labels:
         return f"It is an Order that changes the Kernel. {KERNEL_LINE_ONLY_PEOPLE} (it has its own approval process)"
-    if order_ops.FAILED_LABEL in labels:
-        return "It failed before: whether to do it again is a person's call"
     title, body = str(issue.get("title") or ""), str(issue.get("body") or "")
     if not title.strip() or not body.strip():
         return "The title or body is empty: the Kernel cannot read what it asks for"
@@ -1707,9 +1713,9 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
         return verdict, why or "Someone approved it while it was judged; the Kernel did not touch it", "skipped"
     item = None
     if o.item is not None:
-        item = next((i for i in (dm.open_items() if dm is not None else []) if i["number"] == o.item), None)
+        item = next((i for i in _judgeable(k, dm.open_items() if dm is not None else []) if i["number"] == o.item), None)
         if item is None:
-            return verdict, why or f"Someone already answered inbox item {o.item}; the Kernel did not touch it", "skipped"
+            return verdict, why or f"Someone already answered inbox item {o.item}, or abandoned the round that asked; the Kernel did not touch it", "skipped"
     person = person_only(issue, item, rec, o.screen == "words") if verdict != "person" else ""
     if person:
         verdict, of, why = "person", None, f"Only a person may decide (looked at again before acting): {person}"

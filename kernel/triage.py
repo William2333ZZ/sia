@@ -544,8 +544,8 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         item = self._settled(key, "approval", fields)
         return bool(item["approved"]), item.get("note", "")
 
-    def reply(self, number: int, kind: str, text: str) -> str:
-        out = super().reply(number, kind, text)
+    def reply(self, number: int, kind: str, text: str, labels: list[str] | None = None) -> str:
+        out = super().reply(number, kind, text, labels)
         item = next((i for i in self._load()["items"] if i["number"] == number), None)
         rec = self.record_for(item["key"]) if item else None
         if rec and not rec.get("final"):
