@@ -441,6 +441,20 @@ def _adapter_name(cfg) -> str | None:
     return next((n for n in team.adapters if supply.program(n).limits_tools), None)
 
 
+def cannot_run(k) -> str:
+    """Why no round can run on the programs in the Kernel config; "" when one can, or the config has an error (said elsewhere)."""
+    try:
+        cfg = k.config.checked()
+        names = agents.from_config(cfg.agent).programs
+    except ConfigError:
+        return ""
+    if _adapter_name(cfg) is not None:
+        return ""
+    can = ", ".join(sorted({p.family_plain for p in supply.PROGRAMS.values() if p.limits_tools}))
+    return (f"the keeper cannot run: it needs a program that can be limited to a list of tools ({can}), and the Kernel "
+            f"config has only {', '.join(sorted(supply.program(n).plain for n in names))}")
+
+
 # ====================================================================== the end in the dispatch loop
 
 def _alive(pid) -> bool:
@@ -715,8 +729,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     team = agents.from_config(cfg.agent)
     name = _adapter_name(cfg)
     if name is None:
-        families = ", ".join(sorted({p.family_plain for p in supply.PROGRAMS.values() if p.limits_tools}))
-        return "failed", f"The agents in the Kernel config include no {families}, so the keeper cannot start", {}
+        return "failed", cannot_run(k), {}
     adapter = team.adapters[name]
     busy = [x for x in given.get("busy") or [] if isinstance(x, str)]
     facts = _facts(k, busy)
@@ -1973,11 +1986,13 @@ def status_line(k) -> str:
     """The keeper's line in `sia status` (none when off), and the unread escalations."""
     raw = k.config.raw()
     s, problem = settings(raw)
+    held = cannot_run(k) if s.mode != "off" else ""
     lines = []
     if problem:
         lines.append(problem)
     elif s.mode != "off":
-        head = f"Keeper: {MODE_PLAIN[s.mode]}; a round at least every {s.interval_minutes:g} minutes, only when there is something new"
+        head = f"Keeper: {MODE_PLAIN[s.mode]}" + (f", but {held}" if held else
+                                                  f"; a round at least every {s.interval_minutes:g} minutes, only when there is something new")
         if raw.get("parallel_attempts", 1) == 1:
             head += "; but it works only in a parallel `sia serve` (Kernel config parallel_attempts above 1)"
         st = _load(k)
@@ -1994,7 +2009,7 @@ def status_line(k) -> str:
         else:
             head += "; no round yet"
         lines.append(head + ".")
-    if not problem and s.order_tier != "off":
+    if not problem and s.order_tier != "off" and not held:
         lines.append(order_status(k, s))
     items = open_escalations(k)
     if items:
@@ -2163,10 +2178,11 @@ def report_text(k) -> str:
     raw = k.config.raw()
     s, problem = settings(raw)
     rounds, actions = _events(k, ("keeper_round",)), _events(k, ("keeper_action",))
-    order_line = order_status(k, s) if not problem and s.order_tier != "off" else ""
+    held = cannot_run(k) if s.mode != "off" else ""
+    order_line = order_status(k, s) if not problem and s.order_tier != "off" and not held else ""
     head = problem or ("The keeper is off (Kernel config keeper.mode is \"off\" or not written). "
                        "Write \"shadow\" to have it record what it would propose, \"on\" to have proposals carried out after the Kernel checks them."
-                       if s.mode == "off" else f"Keeper: now in {MODE_PLAIN[s.mode]}.") \
+                       if s.mode == "off" else f"Keeper: now in {MODE_PLAIN[s.mode]}{f', but {held}' if held else ''}.") \
         + (f"\n{order_line}" if order_line else "")
     if not rounds and not actions:
         return head + "\nNo round has run yet."

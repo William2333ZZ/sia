@@ -115,6 +115,25 @@ class OffAndIdle(Case):
         status = self.sia_ok("status")
         self.assertIn("Keeper: on mode", status)
         self.assertIn("no round yet", status)
+        self.assertNotIn("cannot run", status + self.sia_ok("keeper", "report"))
+
+    def test_with_no_program_that_can_be_limited_to_a_list_of_tools_it_runs_no_round_and_says_so(self):
+        """Live: every slot moved to such programs. The keeper stood still, and `sia status` said it was on."""
+        self.home.setup({1: FAILS}, parallel=2)
+        self.keep("on", proposes(act("unpause", "fake-codex")), orders="act")
+        f = self.home.kernel / "config.json"
+        cfg = json.loads(f.read_text())
+        cfg["agent"]["adapter"] = "fake-codex"
+        cfg["pause_after_failures"] = 1
+        f.write_text(json.dumps(cfg, ensure_ascii=False))
+        self.approve(1)
+        self.serve()
+        self.assertEqual(list(gates.failure_streak(self.kernel(), 1)), ["fake-codex"], "there is something to look at")
+        self.assertEqual((self.rounds(), self.launched()), ([], []))
+        for shown in (self.sia_ok("status"), self.sia_ok("keeper", "report")):
+            self.assertIn("the keeper cannot run: it needs a program that can be limited to a list of tools (Claude), and "
+                          "the Kernel config has only fake Codex", shown)
+            self.assertNotIn("Approving Orders:", shown)
 
     def test_a_wrong_config_is_off_and_says_how_to_fix_it(self):
         for spec, word in (({"mode": "yes"}, "keeper.mode"), ({"mode": "on", "speed": 1}, "unknown keys"),

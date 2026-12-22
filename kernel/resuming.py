@@ -163,7 +163,7 @@ def decide(a: dict, now: Now) -> Verdict:
     held = sorted(p for p in (a.get("programs") or {}).values() if p in now.closed)
     if held:
         return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
-    done = [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
+    done = counted(a)
     if len(done) >= s.max_per_run:
         return Verdict("person", kind, f"{plain}; the Kernel has resumed it {len(done)} times by itself. Stopped again, it goes to a person: "
                                        "`sia resume` or `sia abandon`", used_up=True)
@@ -179,6 +179,11 @@ def decide(a: dict, now: Now) -> Verdict:
     if not now.can_start:
         return Verdict("later", kind, f"{plain}; it carries on once the dispatcher has checked it can start a new supervisor (login, config)")
     return Verdict("now", kind, plain)
+
+
+def counted(a: dict) -> list[dict]:
+    """The Run's automatic resumes that count toward its cap."""
+    return [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
 
 
 def probe_key(a: dict) -> str:
@@ -231,8 +236,7 @@ def ended_by_guard(k, a: dict) -> bool:
 class History:
     """What the event log says about stops: read whole the first time, then only what was appended."""
 
-    MARKS = (b'"attempt_started"', b'"attempt_resumed"', b'"stop_requested"', b'"guard_rolled_back"',
-             b'"self_resume_gave_up"')
+    MARKS = (b'"attempt_started"', b'"attempt_resumed"', b'"stop_requested"', b'"guard_rolled_back"')
 
     def __init__(self, k) -> None:
         self.file = k.record.events_file
@@ -243,7 +247,6 @@ class History:
         self.started: set[str] = set()           # Runs that have started at least once
         self.person: set[str] = set()            # a person stopped it (`sia stop`) after it last started
         self.rolled: set[str] = set()            # the guard rolled the Kernel back after it last started
-        self.told: set[tuple[str, int]] = set()  # (Run, resumes) already handed to a person
 
     def read(self) -> History:
         try:
@@ -278,8 +281,6 @@ class History:
             self.person.add(rid)
         elif kind == "guard_rolled_back":
             self.rolled |= self.started
-        elif kind == "self_resume_gave_up" and rid:
-            self.told.add((rid, e.get("resumes")))
 
     def stopped_by(self, runs) -> tuple[set[str], set[str]]:
         """(named by a `sia stop` after they last started, started before the last rollback) among these Runs.
@@ -371,22 +372,22 @@ class Resumer:
             return  # a person ended it a moment ago; its worker will see that and leave
         a.setdefault("self_resumed", []).append({"at": round(time.time(), 3), "cause": v.cause})
         k.runs.save(a)
-        count = sum(1 for x in a["self_resumed"] if x.get("cause") in COUNTED)
+        count = len(counted(a))
         k.record.event("self_resumed", attempt_id, cause=v.cause, count=count if v.cause in COUNTED else None,
                        why=v.why)
 
     def hand_over(self, a: dict, v: Verdict, dm) -> None:
-        """The Run stopped again with its automatic resumes used up: tell the person once."""
-        key = (a["id"], a.get("resumes", 0))
-        if key in self.history.told:
+        """The Run stopped again with its automatic resumes used up: write that on it and tell the person, once."""
+        if runs.given_up(a) or not runs.is_stopped(a := self.k.runs.get(a["id"])):
             return
-        self.history.told.add(key)
-        done = sum(1 for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED)
-        self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=key[1], count=done)
+        a["given_up"] = a.get("resumes", 0)
+        self.k.runs.save(a)
+        done = len(counted(a))
+        self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=a["given_up"], count=done)
         try:
             dm.report(f"Run {a['number']} stopped again ({CAUSE_PLAIN[v.cause]}). The Kernel has resumed it {done} times by itself, "
                       f"so it does not resume it this time. Read the reason, then run `sia resume {a['number']}` to carry on, "
-                      f"or `sia abandon {a['number']}` to abandon it.")
+                      f"or `sia abandon {a['number']}` to abandon it. Reason: {a.get('reason', '')}")
         except (ConfigError, OSError):
             pass  # the event above is the record; a broken channel must not stop the dispatcher
 

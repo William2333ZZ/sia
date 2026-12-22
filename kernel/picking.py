@@ -62,9 +62,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import (calls, decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
-                    projects, runs, sandbox_run, version_flow, workflow_host)
-from kernel.limits import ConfigError
+from kernel import (agents, calls, decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
+                    projects, runs, sandbox_run, supply, version_flow, workflow_host)
+from kernel.limits import ConfigError, agent_of
 from kernel.records import STATUS_PLAIN, brief, now
 
 KIND = gates.PICKING
@@ -247,13 +247,11 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     if not s.enabled:
         return None
     attempts = k.runs.all()
-    if any(runs.is_running(a) or runs.is_pending(a) for a in _rounds(attempts)):
-        return None  # the last picking has no outcome yet (running, waiting for approval, stopped halfway)
+    if waits_on(k, attempts):
+        return None  # no new round until they all end; then one starts by itself
     held = gate(k, attempts)
     if held is not None and held.kind != "picking-empty":
         return None  # stopped, waiting for a person: the dispatch gate tells the decision maker and writes `sia status` (kernel/gates.py)
-    if waiting_on_runs(attempts):
-        return None  # the last round said it waits on these Runs in progress: no new round until they all end; then one starts by itself
     try:
         issues = desk.gh.list_issues()
     except ConfigError:
@@ -423,8 +421,10 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
              "and not swapped in yet)", ""]
     busy = [x for x in attempts if x["id"] != a["id"] and x.get("kind") != KIND and runs.unfinished(x)]
     for x in busy[:MAX_LISTED]:
+        stuck = _stuck(k, x)
         lines.append(f"- Run {x['number']} ({x['id']}) \"{brief(x['request'], 120)}\": "
-                     f"{STATUS_PLAIN.get(x['status'], x['status'])}")
+                     f"{STATUS_PLAIN.get(x['status'], x['status'])}"
+                     + (f". {stuck}, so do not wait on it" if stuck else ""))
         lines.append(_touched_line(k, x))
     if not busy:
         lines.append(NONE)
@@ -1140,18 +1140,40 @@ def _waiting_on(k, a: dict) -> tuple[list[str], list[str]]:
     for x in said[:20]:
         x = str(x).strip()
         o = by_id.get(x)
-        (live if o is not None and o.get("kind") != KIND and runs.unfinished(o) else not_live).append(x)
+        (live if o is not None and o.get("kind") != KIND and _in_progress(k, o) else not_live).append(x)
     return list(dict.fromkeys(live)), list(dict.fromkeys(not_live))
 
 
-def waiting_on_runs(attempts: list[dict]) -> list[str]:
-    """The Runs the latest picking round waits on that have not ended; an empty list means no wait."""
-    rounds = [a for a in _rounds(attempts) if runs.is_succeeded(a) or runs.is_failed(a)]
-    if not rounds:
-        return []
-    waiting = (rounds[-1].get("picking") or {}).get("waiting_on") or []
-    by_id = {o["id"]: o for o in attempts}
-    return [x for x in waiting if x in by_id and runs.unfinished(by_id[x])]
+def _stuck(k, a: dict) -> str:
+    """Why this Run gets no further until a person acts; "" when it can. Picking never waits on a stuck Run."""
+    if runs.given_up(a):
+        return "The Kernel gave up carrying it on"
+    try:
+        used = agents.from_config(agent_of(k.config.raw())).programs
+    except ConfigError:
+        return ""
+    gone = sorted(set((a.get("programs") or {}).values()) - used) if runs.is_stopped(a) else []
+    if not gone:
+        return ""
+    names = ", ".join(supply.PROGRAMS[p].plain if p in supply.PROGRAMS else p for p in gone)
+    return f"It needs {names}, which no slot in the Kernel config uses now"
+
+
+def _in_progress(k, a: dict) -> bool:
+    return runs.unfinished(a) and not _stuck(k, a)
+
+
+def waits_on(k, attempts: list[dict]) -> list[dict]:
+    """The Runs picking waits on before it starts a round: a round with no outcome yet, else the Runs the latest round
+    said it waits on that are still in progress. One stuck round is replaced by a new one. With two, the rounds
+    themselves keep failing, so picking waits for a person."""
+    rounds = _rounds(attempts)
+    open_ = [a for a in rounds if runs.is_running(a) or runs.is_pending(a)]
+    if len(open_) > 1 or any(_in_progress(k, a) for a in open_):
+        return open_
+    ended = [a for a in rounds if runs.is_succeeded(a) or runs.is_failed(a)]
+    named = (ended[-1].get("picking") or {}).get("waiting_on") or [] if ended else []
+    return [a for a in attempts if a["id"] in named and _in_progress(k, a)]
 
 
 def _settle(k, a: dict, ok: bool, summary: str = ""):
@@ -1499,6 +1521,22 @@ def _show_plan(k, a: dict) -> None:
 
 
 # ====================================================================== `sia status`
+
+def why_idle(k, attempts: list[dict]) -> str:
+    """Why picking starts no round while every slot is free, by the records alone (GitHub is not asked); "" when
+    nothing in them holds it back."""
+    s, problem = settings(k.config.raw())
+    if not s.enabled and not problem:
+        return "picking is off, so only an Order you approve starts work"
+    if (held := gate(k, attempts)) is not None:
+        return f"picking is paused: {brief(held.why, 200)}"
+    if waits := waits_on(k, attempts):
+        return "picking waits on " + ", ".join(
+            f"Run {a['number']} ({a['status'].replace('_', ' ')}: {brief(a.get('reason') or 'no reason recorded', 200)})" for a in waits)
+    if len(_noted_open(k)) >= s.max_open_items:
+        return f"picking waits until fewer than {s.max_open_items} of the Orders it proposed are open"
+    return ""
+
 
 def status_line(k) -> str:
     """The picking part of `sia status`. Nothing when picking is off."""

@@ -72,6 +72,15 @@ class ResidentQueue(Case):
         self.assertEqual(len(self.home.events("idle_waiting")), 1)  # idle is reported once, not again and again
         status = self.home.sia("status").stdout
         self.assertIn("Slots: 0 busy of 2. No Orders are queued.", status)
+        self.assertIn("Nothing is running: picking is off, so only an Order you approve starts work.", status)
+
+        file = self.home.kernel / "config.json"  # something agents need is gone: the dispatcher now starts nothing
+        good = file.read_text()
+        file.write_text(json.dumps({**json.loads(good), "tools": {"git": "/no/such/git"}}))
+        why = [x for x in self.home.sia("status").stdout.splitlines() if x.startswith("Nothing is running")]
+        self.assertEqual(len(why), 1)
+        self.assertIn("tools cannot name git", why[0])
+        file.write_text(good)
 
         self.approve(1)  # approved while idle: taken at once
         self.home.wait_for(lambda: len(self.home.events("idle_waiting")) == 2)
@@ -94,6 +103,7 @@ class ResidentQueue(Case):
         self.home.wait_for(lambda: len([a for a in self.home.attempts() if a["status"] == "running"]) == 2)
         status = self.home.sia("status").stdout
         self.assertIn(f"Slots: 2 busy of 2. Approved Orders waiting for a slot: 1 (#{numbers[2]}).", status)
+        self.assertNotIn("Nothing is running", status)
         self.assertEqual(self.home.sia("stop").returncode, 0)
         proc.communicate(timeout=60)
 

@@ -175,6 +175,12 @@ def is_abandoned(a: dict) -> bool:
     return a.get("status") == "abandoned"
 
 
+def given_up(a: dict) -> bool:
+    """Stopped, and the Kernel does not carry it on any more: its automatic resumes are used up, and a person was told
+    (resuming.Resumer.hand_over). Once a person resumes it and it runs again, this no longer holds."""
+    return is_stopped(a) and a.get("given_up") == a.get("resumes", 0)
+
+
 def is_finished(a: dict) -> bool:
     """Succeeded, failed or abandoned: a Finished ending was recorded. Not the opposite of `unfinished`, which also
     counts a succeeded Run that has not landed yet."""
@@ -248,6 +254,7 @@ class RunStore:
         status, reason, paused = ending.status, ending.reason, isinstance(ending, Paused)
         if paused and ending.stop_kind:
             a["stop_kind"] = ending.stop_kind
+            a.pop("plan_wait", None)  # one left when a Run paused for its plan could not start again
             if ending.plan_wait is not None:
                 a["plan_wait"] = dict(ending.plan_wait)
         # With more segments to come this process goes on (the version flow): record it, so other processes see it is alive.

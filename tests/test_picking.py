@@ -18,7 +18,7 @@ import unicodedata
 import unittest
 from pathlib import Path
 
-from kernel import desks, ops, order_drafts, picking, workflow_host
+from kernel import desks, ops, order_drafts, picking, supervisor, workflow_host
 from kernel.github_channel import FakeGitHub
 from kernel.limits import ConfigError
 from tests.test_orchestration import LIMITS, REPO
@@ -1015,7 +1015,6 @@ class OneIssuePerQuestion(Case):
         return [(i["number"], i["title"]) for i in self.g.list_issues() if label in i["labels"]]
 
     def kernel(self):
-        from kernel import supervisor
         self.home.setup_picking(picker(), {"goal_repo": GOAL_REPO}, decision=CLI)
         return supervisor.Kernel(self.home.path)
 
@@ -1186,6 +1185,103 @@ class WaitingOnRunsInProgress(Case):
         self.assertEqual(len(self.home.picking_runs()), 2)
         self.assertIn("SIA paused picking its own work", self.status())
         self.assertEqual(self.home.picking_runs()[0]["picking"]["waiting_ignored"], ["a-0099"])
+
+    def stop(self, run: str, resumed: int = 0, **changes) -> None:
+        """This Run stopped; by default it crashed again after so many automatic resumes, the last one just now."""
+        f = self.home.kernel / "state" / "attempts" / f"{run}.json"
+        a = json.loads(f.read_text())
+        a.update({"status": "stopped", "stop_kind": "crash", "reason": "its supervisor could not start", "supervisor_pid": None,
+                  "self_resumed": [{"at": time.time(), "cause": "crash"}] * resumed, **changes})
+        f.write_text(json.dumps(a, ensure_ascii=False))
+
+    def test_a_run_the_kernel_gave_up_on_does_not_hold_picking_back(self):
+        """Live a-0632: the last round waited on it, and it could never start again. Six free slots stood empty for days."""
+        self.setup_busy(["a-0001"])
+        self.serve(expect=3)
+        self.stop("a-0001", resumed=2)
+        self.serve(expect=3)
+        self.assertEqual(len(self.home.picking_runs()), 1, "it still carries on by itself: picking waits")
+        self.stop("a-0001", resumed=3)
+        self.serve(expect=3)
+        # Each new round still names it, as the picker here always does. That wait is refused, so the rounds count as
+        # empty and end at the usual two: no endless rounds.
+        rounds = [a["picking"] for a in self.home.picking_runs()]
+        self.assertEqual([r["waiting_on"] for r in rounds], [["a-0001"], [], []])
+        self.assertEqual([r.get("waiting_ignored") for r in rounds], [[], ["a-0001"], ["a-0001"]])
+        planning = Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning"
+        self.assertIn("do not wait on it", (planning / "in-progress.md").read_text())
+
+    def test_a_plan_wait_holds_picking_back_only_while_the_config_has_the_programs_of_the_run(self):
+        """Live a-0632 again: it waited five days for a program that no slot used any more. At the reset it could not start."""
+        self.setup_busy(["a-0001"])
+        self.serve(expect=3)
+        reset = time.time() + 5 * 86400
+        self.stop("a-0001", stop_kind="plan", plan_wait={"program": "fake", "until": reset})
+        self.serve(expect=3)
+        self.assertEqual(len(self.home.picking_runs()), 1, "its program comes back: picking waits")
+        self.stop("a-0001", stop_kind="plan", plan_wait={"program": "fake-codex", "until": reset},
+                  programs={"implementer": "fake-codex", "reviewer": "fake-codex"})
+        self.serve(expect=3)
+        self.assertEqual([a["picking"]["waiting_on"] for a in self.home.picking_runs()], [["a-0001"], [], []])
+        planning = Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning"
+        self.assertIn("It needs fake Codex, which no slot in the Kernel config uses now, so do not wait on it", (planning / "in-progress.md").read_text())
+
+    def test_a_config_whose_program_has_a_section_of_its_own_is_read_whole(self):
+        """The live config: its slots use Cursor, whose settings are at the top of the file."""
+        self.setup_busy(["a-0001"])
+        self.serve(expect=3)
+        self.stop("a-0001", stop_kind="plan", plan_wait={"program": "fake", "until": time.time() + 86400})
+        k = supervisor.Kernel(self.home.path)
+        self.assertEqual([a["id"] for a in picking.waits_on(k, k.runs.all())], ["a-0001"])
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "agent": {"slots": [{"implementer": "cursor", "reviewer": "cursor"}]},
+                                 "cursor": {"base_url": "https://api.example.invalid/v1", "key_file": "/opt/sia/model.key",
+                                            "limits": {"per_call": 1, "per_run": 1, "per_day": 1}}}))
+        self.assertEqual(picking.waits_on(k, k.runs.all()), [])
+
+    def test_one_picking_round_given_up_is_replaced_and_a_second_waits_for_a_person(self):
+        self.home.setup_picking(picker(), {"max_empty_rounds": 1})
+        self.serve()
+        self.stop("a-0001", resumed=3)
+        self.serve(expect=3)
+        self.assertEqual([a["status"] for a in self.home.picking_runs()], ["stopped", "succeeded"])
+        self.stop("a-0002", resumed=3)
+        self.serve(expect=3)
+        self.assertEqual(len(self.home.picking_runs()), 2)
+
+
+class WhyNothingRuns(Case):
+    """`sia status` says in one line why the free slots stand empty while nothing is queued."""
+
+    def why(self) -> str:
+        lines = [x for x in self.status().splitlines() if x.startswith("Nothing is running")]
+        self.assertLessEqual(len(lines), 1)
+        return lines[0] if lines else ""
+
+    def test_it_names_the_first_thing_that_holds_new_work_back(self):
+        self.home.setup_picking(picker(result={"note": "", "waiting_on": ["a-0001"]}), decision=CLI,
+                                implementers={1: impl_writes({"sia/one.py": "X = 1\n"}, ask="Which name?")})
+        self.assertIn("SIA is not running", self.why())
+        self.home.file_and_approve(title="One")
+        self.assertEqual(self.why(), "", "an Order is queued: the slots line says so")
+        proc = self.home.background("serve")
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.home.wait_for(lambda: self.home.events("picking_waiting") and self.home.events("idle_waiting"))
+        self.assertIn("picking waits on Run 1 (waiting: SIA is waiting for an answer", self.why())
+
+        self.home.set_picking(enabled=False)
+        self.assertIn("picking is off", self.why())
+        self.home.set_picking(enabled=True, max_drafts=-1)
+        self.assertIn("picking is paused: ", self.why())
+        self.home.set_picking(max_drafts=1)
+
+        state = self.home.kernel / "state"
+        (state / "programs.json").write_text(json.dumps({"fake": {"until": time.time() + 600, "attempt": "a-0001"}}))
+        self.assertIn("no seat can take new work: fake Claude reported its plan usage used up", self.why())
+        (state / "login.json").write_text(json.dumps({"broken": {"fake": {"output": "no login"}}, "tried_at": time.time()}))
+        self.assertIn("the login of fake Claude does not work", self.why())
+        self.home.sia("stop")
+        proc.communicate(timeout=60)
 
 
 # The strict four kinds of the 9800cc1 screen, frozen here as they were (word list, traditional characters, normalizing, matching): the floor the new screen must cover (ADR-0034 point 4).
