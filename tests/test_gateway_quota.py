@@ -322,6 +322,15 @@ class OneCall(unittest.TestCase):
                 self.assertIsInstance(end, runs.Paused, end)
                 self.assertEqual(end.stop_kind, "model")
 
+    def test_a_model_the_endpoint_does_not_have_ends_the_call_after_one_repeat(self):
+        self.a["number"] = 1
+        self.replies = [(503, {}, {"error": {"code": "model_not_found", "message": "No available channel"}})]
+        _, _, end = self.call()
+        self.assertEqual((len(self.sent), end.status, end.stop_kind), (2, "stopped", "model_gone"))
+        for words in ("The model m of OpenCode", "HTTP 503", "opencode.model", "opencode.base_url"):
+            self.assertIn(words, end.reason)
+        self.assertEqual(gates.exhausted_until(self.k), {})
+
     def test_without_a_reset_time_it_waits_ten_minutes(self):
         self.replies = [(429, {}, {"error": {"message": "quota used up"}})]
         kind, _, end = self.call()
