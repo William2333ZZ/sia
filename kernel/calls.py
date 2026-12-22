@@ -112,15 +112,24 @@ class NotStarted(limits.ConfigError):
     """The adapter would not start the call: adapter.launch refused it (a skill copy changed during the Run, ...)."""
 
 
-# In any prompt, this word stands for the folder of the pstack copy the Kernel holds (launcher.PLUGINS), which every
-# sandbox reads. Agents never worked the path out for themselves (no pstack file read in a-0500..a-0551), so the
-# Kernel states it: a prompt says "Read {pstack}/skills/poteto-mode/worker.md" and the agent gets a path it can open.
+# In any prompt, this word stands for the pstack folder the agent's program can read (agents.pstack_dir). Agents never
+# worked the path out for themselves (no pstack file read in a-0500..a-0551), so the Kernel states it: a prompt says
+# "Read {pstack}/skills/poteto-mode/worker.md" and the agent gets a path it can open.
 PSTACK = "{pstack}"
 WORKER = f"Read {PSTACK}/skills/poteto-mode/worker.md before anything else."  # the first line of every kickoff (worker.md)
 
 
-def with_paths(prompt: str) -> str:
-    return prompt.replace(PSTACK, str(launcher.PLUGINS["pstack"].copy))
+def with_paths(prompt: str, inst: launcher.Instance) -> str:
+    return prompt.replace(PSTACK, str(agents.pstack_dir(inst)))
+
+
+def closed_guide(k, inst: launcher.Instance, launch: launcher.Launch) -> str:
+    """Why the pstack guide this agent is told to read could not be read in its sandbox, or "" when it was, or it is
+    told none. Checked before every call: agents carried on without the guide and only their own words said so."""
+    guides = agents.pstack_dir(inst) / "skills/poteto-mode"
+    if not any(str(guides) in text for text in (*launch.argv, launch.stdin or "")):
+        return ""
+    return launcher.unreadable(inst, launch, guides / "worker.md", (k.kernel_dir,))
 
 
 def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: str, budget: Decimal,
@@ -128,9 +137,11 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     """Run one agent call in the sandbox and say how it ended: (ending, outcome).
 
     The adapter describes the start (adapter.launch) of the prompt with {pstack} filled in (with_paths); the Kernel
-    marks it an agent call, prepares the instance for it, hands over the secret it names, serves the model gateway when
-    it relays, runs it, saves back a login the program refreshed into a file of its own (launcher.adopt_login), and
-    has the adapter read what it printed: its standard output and the tail of its standard error (adapter.outcome).
+    fills it in the note the adapter put before the prompt too, marks it an agent call, prepares the instance for it,
+    hands over the secret it names, serves the model gateway when it relays, runs it, saves back a login the program
+    refreshed into a file of its own (launcher.adopt_login), and has the adapter read what it printed: its standard
+    output and the tail of its standard error (adapter.outcome). A guide the prompt names and the sandbox closes is
+    recorded (closed_guide); the call goes on.
 
     ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
     quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
@@ -139,10 +150,13 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError when the model gateway could
     not be set up."""
     try:
-        launch = dataclasses.replace(adapter.launch(inst, with_paths(prompt), budget, resume), agent=True)
+        launch = adapter.launch(inst, with_paths(prompt, inst), budget, resume)
     except limits.ConfigError as e:
         raise NotStarted(str(e)) from e
+    launch = dataclasses.replace(launch, agent=True, stdin=launch.stdin and with_paths(launch.stdin, inst))
     launcher.prepare_state(inst, (k.kernel_dir,), launch)
+    if closed := closed_guide(k, inst, launch):  # said, not stopped: the agent still has its Order
+        k.record.event("pstack_unreadable", a["id"], role=inst.role, program=inst.program, why=closed)
     before = plan_usage.latest(k.kernel_dir).get(inst.program)
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), adapter.name) if launch.relay else None
     kept: dict = {}
@@ -152,7 +166,7 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
         refused = {} if adopted == launcher.ADOPTED else {"why": adopted}  # or why nothing was moved (ADR-0017)
         k.record.event("login_" + ("refused" if refused else "refreshed"), a["id"], role=inst.role,
                        program=inst.program, **refused)
-    out = adapter.outcome(inst, stdout, code, kept.get("stderr", ""))
+    out = dataclasses.replace(adapter.outcome(inst, stdout, code, kept.get("stderr", "")), pstack_unreadable=closed)
     if gw is not None:  # the call went through the Kernel's model gateway: count what it counted, sub-agents included
         out = dataclasses.replace(out, tokens=dict(gw.tokens))
         ended = gw.ended_by()  # its token cap or the upstream's quota refusal (#715) ended the call: say that

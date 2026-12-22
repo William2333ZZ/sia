@@ -81,7 +81,7 @@ must find its role here. Without this file an agent gets only the role's name.
 
 SIA puts its own text before the role's prompt: the project, its check command, the `.github/` rule, the tools,
 the data rule and the result format. So a prompt says only what its Station adds. `{pstack}` in a prompt becomes
-the path of the Kernel's pstack copy, so `Read {pstack}/skills/poteto-mode/worker.md` opens.
+the path of a pstack copy the agent can read, so `Read {pstack}/skills/poteto-mode/worker.md` opens.
 
 ## 5. stations/*.json
 
