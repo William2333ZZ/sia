@@ -383,7 +383,7 @@ class AnExistingHome(Case):
                 heads = self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD")
                 self.assertRegex(out, "(?s)SIA's copy.* {}.*{}".format(*(x[:12] for x in heads)))
                 self.assertEqual("commit first" in out, not connected)
-                both = re.search(r"bring the two together:\n((?:    git .+\n)+)", out).group(1)
+                both = re.search(r"bring the two together:\n((?:      git .+\n)+)", out).group(1)
                 subprocess.run(["sh", "-ec", both], env=self.env, check=True, capture_output=True)
                 self.assertEqual(self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD"))
                 self.assertTrue((self.app / "of-sia.txt").is_file())

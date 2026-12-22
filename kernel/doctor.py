@@ -340,11 +340,11 @@ def try_tests(k, p) -> Check:
 def no_new_home(home: Path) -> str:
     """Why no new home can be made at that folder; "" when it can."""
     kernel_dir = home / "kernel"
+    if (kernel_dir / "config.json").exists():
+        return f"{home} already has a Kernel ({kernel_dir}); nothing was written."
     if top := next((p for p in (home, *home.parents) if (p / ".git").exists()), None):
         return (f"{home} is inside the git repository {top}. SIA keeps a login in its home, and git could pick it up "
                 "there. Name a folder outside it.")
-    if (kernel_dir / "config.json").exists():
-        return f"{home} already has a Kernel ({kernel_dir}); nothing was written."
     if kernel_dir.exists():
         return (f"{home} has a kernel folder without its kernel/config.json. If it was a home, put that file back; if you "
                 "do not need it, delete the folder. Or name another one.")

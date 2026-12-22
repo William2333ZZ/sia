@@ -212,7 +212,7 @@ class Guide:
         except onboard.Refused as e:
             raise Stopped(runs.EXIT_REFUSED, f"Not connected: {e}.") from None
         self.project = plan.p
-        notes = [onboard.told(s, True) for s in plan.steps if s.note]
+        notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note]
         if not plan.changes:
             return say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes)
         say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:",

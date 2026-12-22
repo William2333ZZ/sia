@@ -38,36 +38,37 @@ Your project must be a git repository. In the same clone, name its folder:
 bin/sia start ~/code/my-app
 ```
 
-`sia start` says what each step changes and asks before it:
+`sia start` says what each step does, and asks before it changes anything:
 
 1. It checks this machine: Python, the sandbox, `git` and Claude Code.
-2. It makes a home for SIA, `~/sia-home` unless you name another folder. You set the two caps of a Run: minutes, and
-   dollars at public prices. The dollars are a backstop; what you spend is your plan's usage.
+2. It makes a home for SIA, `~/sia-home` unless you name another folder outside your git repositories. You set the two
+   caps of a Run: minutes, and dollars at public prices. The dollars are a backstop; what you spend is your plan's usage.
 3. Claude Code signs you in, in your browser, and makes a token for SIA's agents. SIA never sees your password, and
    your own Claude Code login stays as it is.
-4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix.
-5. It asks for the command that tests your project, shows what it will do, and connects the project. SIA works on its
-   own copy and never writes in your folder.
+4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix. One check asks an agent for one word,
+   which uses a little of your plan.
+5. It asks for the command that tests your project, shows what it will do, connects the project, and tries the command
+   once in the sandbox. SIA works on its own copy and never writes in your folder.
 6. It prints the commands for your first Order. It runs none of them.
 
-Answer `n` to stop. Run the command again to go on: it skips what is done. To do the steps one by one, see
-[Set up by hand](docs/operator-guide.md#set-up-by-hand).
+Answer `n` to stop. It then prints the command that goes on from there and skips what is done. To do the steps one by
+one, see [Set up by hand](docs/operator-guide.md#set-up-by-hand).
 
 This page describes the code on `master`. The newest release is `v0.1.0`, which has neither `sia demo` nor
 `sia start`; [CHANGELOG.md](CHANGELOG.md) lists the releases.
 
 ## Your first Order
 
-Write what you want in a file, `order.md`: what to change, where, and what counts as done. The agents see only this
-text. Then, still in the clone:
+Write what you want in a file, `order.md`, in the clone: what to change, where, and what counts as done. The agents see
+only this text. Then, still in the clone:
 
 ```bash
 export SIA_HOME="$HOME/sia-home"
-alias sia="python3 $PWD/bin/sia"
+alias sia="python3 '$PWD/bin/sia'"
 sia order add --project my-app --title "Add a --version flag" --body-file order.md
 sia approve 1
 sia serve --until-idle
-git -C ~/code/my-app pull "$SIA_HOME/kernel/state/projects/my-app/local.git" main
+git -C ~/code/my-app pull --no-rebase --no-edit "$SIA_HOME/kernel/state/projects/my-app/local.git" main
 ```
 
 - The first two lines make `sia` a command in this terminal.
