@@ -11,7 +11,6 @@ and so has a launch with a way out of the Linux sandbox its egress relay (launch
 
 from __future__ import annotations
 
-import codecs
 import os
 import select
 import shutil
@@ -141,7 +140,7 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, std
         with open(out_file.with_suffix(".err"), "rb") as err:
             err.seek(max(0, err.seek(0, os.SEEK_END) - STDERR_TAIL))
             keep["stderr"] = err.read().decode("utf-8", "replace")
-    return kind, out_file.read_text(), code
+    return kind, out_file.read_text("utf-8", "replace"), code
 
 
 def _watched(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str | None, timeout: float,
@@ -220,17 +219,13 @@ def _end(proc: subprocess.Popen) -> None:
 
 
 class _Tail:
-    """What is left of an output nobody keeps: its last STDERR_TAIL bytes, however much came, and whether all was UTF-8."""
+    """What is left of an output nobody keeps: its last STDERR_TAIL bytes, however much came."""
 
     def __init__(self) -> None:
-        self.kept, self.utf8, self._read = b"", True, codecs.getincrementaldecoder("utf-8")()
+        self.kept = b""
 
     def write(self, chunk: bytes) -> None:
         self.kept = (self.kept + chunk)[-STDERR_TAIL:]
-        try:
-            self._read.decode(chunk)
-        except UnicodeDecodeError:
-            self.utf8 = False
 
     def flush(self) -> None:
         pass
@@ -239,8 +234,7 @@ class _Tail:
 def try_once(k, command: tuple[str, ...], put, timeout: float) -> tuple[int | None, str]:
     """A project's check command, run as a Run's checks run it (candidate_checks.run) and ended by the same code, but for
     no Run: no record, no stop switch, and nothing left behind. put(folder) lays the files out there. Return (exit code,
-    the end of what it printed); no code when it was not done in timeout seconds. ValueError for output that is not
-    UTF-8: a Run stops when it reads that (_sandboxed)."""
+    the end of what it printed); no code when it was not done in timeout seconds."""
     site = k.home / "run" / "try-once"
     shutil.rmtree(site, ignore_errors=True)
     inst = launcher.Instance("implementer", site / "ws", site / "state", keychain=k.keychain, read=k.sandbox_read)
@@ -254,8 +248,6 @@ def try_once(k, command: tuple[str, ...], put, timeout: float) -> tuple[int | No
         launcher.prepare_state(inst)
         kind, code = _watched(no_run, a, inst, launch, None, timeout, lambda: timeout, launcher.build_env(inst, launch),
                               (), out, _Tail())
-        if kind == "finished" and not out.utf8:
-            raise ValueError("it printed something that is not UTF-8, and a Run stops on that")
         return code if kind == "finished" else None, out.kept.decode("utf-8", "replace")
     finally:
         kill_group(a.get("agent_pgid"), signal.SIGKILL)  # Ctrl-C came while it ran
