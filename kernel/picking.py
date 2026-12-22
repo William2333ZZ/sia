@@ -1507,6 +1507,22 @@ def _show_plan(k, a: dict) -> None:
 
 # ====================================================================== `sia status`
 
+def why_idle(k, attempts: list[dict]) -> str:
+    """Why picking starts no round while every slot is free, by the records alone (GitHub is not asked); "" when
+    nothing in them holds it back."""
+    s, problem = settings(k.config.raw())
+    if not s.enabled and not problem:
+        return "picking is off, so only an Order you approve starts work"
+    if (held := gate(k, attempts)) is not None:
+        return f"picking is paused: {brief(held.why, 200)}"
+    if waits := waits_on(attempts):
+        return "picking waits on " + ", ".join(
+            f"Run {a['number']} ({a['status'].replace('_', ' ')}: {brief(a.get('reason') or 'no reason recorded', 200)})" for a in waits)
+    if len(_noted_open(k)) >= s.max_open_items:
+        return f"picking waits until fewer than {s.max_open_items} of the Orders it proposed are open"
+    return ""
+
+
 def status_line(k) -> str:
     """The picking part of `sia status`. Nothing when picking is off."""
     raw = k.config.raw()

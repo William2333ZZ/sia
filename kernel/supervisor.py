@@ -562,8 +562,10 @@ class Kernel:
             state, src = order_queue.source_state(self, int(n), item, filed)
             (held if state == "waiting" else queued).append((int(n), src))
         line = f"Slots: {busy} busy of {parallel}."
+        team = None
         try:
-            line += seats.status_line(agents.from_config(cfg.agent), projects.registry(self.config.raw())[0])
+            team = agents.from_config(cfg.agent)
+            line += seats.status_line(team, projects.registry(self.config.raw())[0])
         except limits.ConfigError:
             pass
         if queued:
@@ -572,13 +574,30 @@ class Kernel:
             line += " No Orders are queued."
         if held:  # follow-up Orders: dispatched after the Run that proposed them is swapped in (#100)
             line += " Waiting for their source Run to be swapped in: " + ", ".join(f"#{n} (waits for Run {src['number']})" for n, src in held) + "."
+        waiting = bool(queued or held)
         for desk in desks.own_queues(self):  # projects' own queues (ADR-0027)
             doing = desks.on(desk, [a for a in attempts if runs.unfinished(a)])
             mine = [desk.show(n) for n, rec in sorted((int(x), r) for x, r in desk.items.load().items())
                     if rec.get("approved") and n not in doing]
             line += f"\n{desk.name}'s queue ({desk.repo}): " + (f"approved and queued, {len(mine)}: " + ", ".join(mine) if mine
                                                              else "nothing queued") + "."
+            waiting = waiting or bool(mine)
+        if team is not None and not busy and not waiting:
+            line += f"\nNothing is running: {self._why_idle(cfg, team, attempts)}."
         return line
+
+    def _why_idle(self, cfg, team, attempts: list[dict]) -> str:
+        """Why every slot is free while nothing is queued: what the dispatcher would stop at first."""
+        if not self.run_lock_held():
+            return "SIA is not running (`sia serve` starts it)"
+        names = ", ".join(supply.program(p).plain for p in sorted(login_check.broken(self)))
+        if names:
+            return f"the login of {names} does not work"
+        closed = {p: g for p, g in gates.paused(self, cfg, None).items() if p in team.programs}
+        room = seats.room(self, cfg, team, (), ())
+        if closed and (not room.can_start(closed) or room.new_seat(seats.SIA, closed) is None):
+            return "no seat can take new work: " + "; ".join(g.why for g in closed.values())
+        return picking.why_idle(self, attempts) or "picking starts a round when SIA next looks for work"
 
     # ------------------------------------------------------------ running a Run
 
