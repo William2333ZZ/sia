@@ -262,9 +262,12 @@ Enforced by `tests/test_trusted_authors.py` and `tests/test_boundaries.py`.
 
 ## ADR-0037. Structure before shorter prompts
 
-The Kernel hands every agent the path of its pstack copy, gives each role a fixed tool list
-(`launcher.TOOLS_BY_ROLE`), runs the Kernel Line gate when an implementer hands work back, and `bin/test` refuses
-the whole suite inside an agent's sandbox (`SIA_AGENT`).
+The Kernel hands every agent the path of a pstack copy its program can read (`agents.pstack_dir`), gives each role a
+fixed tool list (`launcher.TOOLS_BY_ROLE`), runs the Kernel Line gate when an implementer hands work back, and
+`bin/test` refuses the whole suite inside an agent's sandbox (`SIA_AGENT`).
+Before each call that names the pstack guide, one command in that call's sandbox reads it (`calls.closed_guide`, about
+30 ms). When the sandbox closes it, the call goes on, and the Kernel records `pstack_unreadable` with the reason in
+`events.jsonl` and a WARNING in the Run's delivery record. The check cannot see a limit the program sets on itself.
 Prompts can only shrink once what they enforced is enforced elsewhere.
 A rule moves out of a prompt only after a check holds it.
 Enforced by `tests/test_prompt_prereqs.py`.
@@ -378,7 +381,13 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   that names the folder a local plugin, and enables it in the `config.toml` (`[plugins] enabled = ["pstack"]`). Claude
   Code gets the same copy with `--plugin-dir` on its command line. It is the copy `launcher.verify_plugin_copies()`
   checks before every launch, nothing is downloaded, and no sandbox rule is added because the staged files are
-  in the instance's own home. The vendor copy itself stays readable through the existing READ_ALLOWLIST (ADR-0006).
+  in the instance's own home. The vendor copy itself stays readable through the existing READ_ALLOWLIST (ADR-0006),
+  but Cursor's file reader cannot open it: the reader first looks up every folder above a file, and the sandbox closes
+  the folders above that copy. In the live records of 16 to 22 December it refused all 225 such reads ("Permission
+  denied"), while shell commands in the same calls read the file. So `{pstack}` in a Cursor prompt, `CURSOR_PREAMBLE`
+  included, names the staged copy (`agents.OWN_PSTACK`), and no sandbox rule changes. MiniMax Code gets a copy in its
+  home in the same way; its reader has not been measured. Claude Code and Codex read the vendor copy.
+  `tests/test_live_cursor.py` runs the installed cursor-agent's own reader against this, without a model.
   Measured on 2026-12-16: a staged copy was found, trusted and enabled with 60 skills (among them
   `poteto-mode`, `architect` and `unslop`) without `cursor-agent plugin install`, while a plugin the config does not
   enable is put on the disabled list and its skills do not load;
@@ -399,7 +408,7 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
 Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,
-`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `CursorAdapter`, `GATEWAY_SETTINGS`,
+`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `OWN_PSTACK`, `CursorAdapter`, `GATEWAY_SETTINGS`,
 `cursor_prompt`, `CURSOR_PREAMBLE`),
 `kernel/launcher.py` (`LAUNCH_ENV`, `_launch_rules`, `PLUGINS`, `verify_plugin_copies`), `kernel/plan_usage.py`
-(`load_limits`), `tests/added/test_cursor.py` and `tests/test_startable.py`.
+(`load_limits`), `tests/added/test_cursor.py`, `tests/test_prompt_prereqs.py` and `tests/test_startable.py`.
