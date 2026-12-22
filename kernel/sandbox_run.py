@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import os
 import select
+import shutil
 import signal
 import subprocess
 import threading
 import time
 from pathlib import Path
 
-from kernel import agents, launcher
+from kernel import agents, launcher, survivors
 
 POLL_SECONDS = 0.1
 KILL_GRACE_SECONDS = 2
@@ -214,3 +215,24 @@ def _end(proc: subprocess.Popen) -> None:
         pass
     kill_group(proc.pid, signal.SIGKILL)
     proc.wait()
+
+
+def try_once(k, command: tuple[str, ...], put, timeout: float) -> tuple[int | None, str]:
+    """A project's check command, run as a Run's checks run it (candidate_checks.run) but for no Run: no record, and
+    nothing left behind. put(folder) lays the files out there. Return (exit code, what it printed); no code when it was
+    not done in timeout seconds."""
+    site = k.home / "run" / "try-once"
+    shutil.rmtree(site, ignore_errors=True)
+    inst = launcher.Instance("implementer", site / "ws", site / "state", keychain=k.keychain, read=k.sandbox_read)
+    try:
+        put(inst.write_zone)
+        (inst.attempt_dir / "review").mkdir()
+        launcher.prepare_state(inst, (k.kernel_dir,))
+        p = launcher.run_sandboxed(inst, ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *command], (k.kernel_dir,),
+                                   timeout=timeout)
+        return p.returncode, p.stdout
+    except subprocess.TimeoutExpired:
+        return None, ""
+    finally:
+        survivors.clear(inst.attempt_dir)
+        shutil.rmtree(site, ignore_errors=True)

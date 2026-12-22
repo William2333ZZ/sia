@@ -21,7 +21,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import agents, config, github_channel, kernel_gate, kernels, launcher, limits, login_check, supply
+from kernel import agents, candidate_checks, config, github_channel, kernel_gate, kernels, launcher, limits, login_check
+from kernel import project_tree, sandbox_run, supply
 
 MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
@@ -41,7 +42,7 @@ def sia(home: Path | None = None, *words: str) -> str:
     """The command line that runs this SIA (on that home, with those words), quoted to paste into a shell. It says
     `python3` when that is the Python running now, else that Python's own path."""
     same = os.path.realpath(shutil.which("python3") or "") == os.path.realpath(sys.executable)
-    return shlex.join(["python3" if same else sys.executable, str(ENTRY), *(["--home", str(home)] if home else []),
+    return shlex.join(["python3" if same else sys.executable, str(kernels.entry()), *(["--home", str(home)] if home else []),
                        *words])
 
 
@@ -78,11 +79,12 @@ def machine() -> list[Check]:
                                                        "package manager's git.")]
 
 
-def installed(name: str) -> Check:
-    """The agent program is on this machine, in a form the sandbox runs."""
-    there = _tool(name, True, agents.install_fix(name))
+def installed(name: str, fix: str = "") -> Check:
+    """The agent program is on this machine, in a form the sandbox runs. fix: what to say in place of the usual one, which
+    speaks of the Kernel config."""
+    there = _tool(name, True, fix or agents.install_fix(name))
     if there.ok and (unready := agents.not_installed(name)):  # found, but not in a form the sandbox runs
-        return Check(False, unready.why, unready.fix)
+        return Check(False, unready.why, fix or unready.fix)
     return there
 
 
@@ -99,7 +101,7 @@ def shown(checks: list[Check]) -> list[str]:
 def _python() -> Check:
     here = f"Python {'.'.join(map(str, sys.version_info[:3]))} at {sys.executable}"
     fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's (`brew install python`): "
-           "python3 {} ...".format(*MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, shlex.quote(str(ENTRY))))
+           "python3 {} ...".format(*MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, shlex.quote(str(kernels.entry()))))
     if sys.version_info < MINIMUM_PYTHON:
         return Check(False, f"{here}: SIA needs Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer", fix)
     if why := launcher.python_problem():
@@ -303,14 +305,58 @@ def _existing(path: Path) -> Path:
     return path
 
 
+# ---------------------------------------------------------------- a project's test command
+
+def sandbox_has(k, program: str, folder: Path) -> bool:
+    """Whether a check command's first word names a program where the sandbox looks for it: on an instance's PATH, or, with
+    a slash in it, in the project's folder."""
+    inst = launcher.Instance("implementer", k.home / "run", k.home / "run", read=k.sandbox_read)
+    return program in launcher.PYTHON_NAMES or shutil.which(
+        str(folder / program) if "/" in program else program, path=launcher.build_env(inst)["PATH"]) is not None
+
+
+def try_tests(k, p) -> Check:
+    """The project's test command, tried once on what SIA's copy holds (sandbox_run.try_once): it uses no plan. A
+    note, never a failure: only the person knows whether it should pass now."""
+    seconds, problem = candidate_checks.timeout_from(k.config.raw())
+    repo = project_tree.local_copy(k, p.name)
+    try:
+        if problem:
+            raise limits.ConfigError(problem)
+        tree = project_tree.tree_of(repo, f"refs/heads/{p.branch}")
+        code, out = sandbox_run.try_once(k, p.check, lambda folder: project_tree.export(repo, tree, folder), seconds)
+    except (project_tree.BadTree, limits.ConfigError, OSError, ValueError) as e:
+        return Check(None, f"it could not be tried: {e}")
+    if code == 0:
+        return Check(True, "it passed")
+    if code is None:
+        return Check(None, f"it did not pass: it was not done after {seconds:g} seconds, and a Run gives it no more")
+    last = out.strip().splitlines()[-5:] or ["(it printed nothing)"]
+    return Check(None, "\n    ".join([f"it did not pass: exit code {code}. Its last lines:", *(x[:300] for x in last)]))
+
+
 # ---------------------------------------------------------------- sia init
+
+def no_new_home(home: Path) -> str:
+    """Why no new home can be made at that folder; "" when it can."""
+    kernel_dir = home / "kernel"
+    if top := next((p for p in (home, *home.parents) if (p / ".git").exists()), None):
+        return (f"{home} is inside the git repository {top}. SIA keeps a login in its home, and git could pick it up "
+                "there. Name a folder outside it.")
+    if (kernel_dir / "config.json").exists():
+        return f"{home} already has a Kernel ({kernel_dir}); nothing was written."
+    if kernel_dir.exists():
+        return (f"{home} has a kernel folder without its kernel/config.json. If it was a home, put that file back; if you "
+                "do not need it, delete the folder. Or name another one.")
+    return ""
+
 
 def make_home(home: Path, usd: int | float, minutes: int | float, proxy: str | None) -> Path:
     """Write the one file of a new home, its minimal valid Kernel config, and return it. ConfigError, and nothing is
-    written, when the home has a Kernel already or the proxy is wrong."""
+    written, when no home can be made there (no_new_home) or the proxy is wrong."""
     kernel_dir = home / "kernel"
-    if kernel_dir.exists():
-        raise limits.ConfigError(f"{home} already has a Kernel ({kernel_dir}); nothing was written.")
+    if why := no_new_home(home):
+        raise limits.ConfigError(why)
     try:
         launcher.checked_network({"proxy": proxy})
     except limits.ConfigError as e:

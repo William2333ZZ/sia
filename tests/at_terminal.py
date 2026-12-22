@@ -21,6 +21,7 @@ def run(argv, answers, env=None, cwd=None, seconds: float = 120, show=lambda tex
     pid, terminal = pty.fork()
     if pid == 0:
         try:
+            signal.signal(signal.SIGINT, signal.SIG_DFL)  # Ctrl-C works in a terminal, whatever started this
             os.chdir(cwd or ".")
             os.execvpe(argv[0], argv, dict(os.environ if env is None else env))
         finally:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -21,7 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import cli, config, doctor, github_channel, launcher
+from kernel import cli, config, doctor, github_channel, kernels, launcher
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -134,6 +135,20 @@ class Init(Case):
         self.assertIn("nothing was written", err)
         self.assertEqual((self.home / "kernel" / "config.json").read_text(), "{}")
 
+    def test_no_home_is_made_inside_a_git_repository(self):
+        subprocess.run(["git", "init", "-q", str(self.d / "app")], check=True)
+        for home in (self.d / "app", self.d / "app" / ".sia" / "home"):
+            code, _, err = self.sia("init", str(home), "--usd", "5", "--minutes", "60")
+            self.assertEqual(code, 2)
+            self.assertIn(f"inside the git repository {self.d / 'app'}", err)
+        self.assertEqual([x.name for x in (self.d / "app").iterdir()], [".git"])
+
+    def test_a_kernel_folder_without_a_config_is_said_to_need_one(self):
+        (self.home / "kernel" / "records").mkdir(parents=True)
+        code, _, err = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")
+        self.assertEqual(code, 2)
+        self.assertIn("If it was a home, put that file back", err)
+
     def test_the_caps_are_the_persons_own(self):
         for argv in (["--usd", "5"], ["--minutes", "60"], ["--usd", "0", "--minutes", "60"],
                      ["--usd", "nan", "--minutes", "60"]):
@@ -146,6 +161,18 @@ class Init(Case):
         self.assertEqual(code, 2)
         self.assertIn("sia init <home>", out)
         self.assertFalse(self.home.exists())
+
+
+class PrintedCommands(Case):
+    def test_they_run_the_clone_and_not_the_homes_stored_kernel_which_may_be_the_broken_one(self):
+        clone, store = self.d / "a clone", self.home / "kernel" / "kernels"
+        (clone / "bin").mkdir(parents=True)
+        (clone / "bin" / "sia").write_text("")
+        (store / "v2").mkdir(parents=True)
+        (store / "current.json").write_text(json.dumps({"current": "v2", "repo": str(clone)}))
+        with mock.patch.object(kernels, "RUNNING_ROOT", store / "v2"):
+            self.assertEqual(shlex.split(doctor.sia(self.home, "start"))[1:],
+                             [str(clone / "bin" / "sia"), "--home", str(self.home), "start"])
 
 
 class Doctor(Case):

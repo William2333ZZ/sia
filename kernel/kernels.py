@@ -98,6 +98,18 @@ def about() -> str:
     return f"SIA {number} ({where})"
 
 
+def entry() -> Path:
+    """The bin/sia to name in a command a person will type: this code's own, or, for a copy in a home's Kernel store, the
+    one of the checkout that home takes its Kernels from. A stored copy can be the broken Kernel they have to leave."""
+    own = RUNNING_ROOT / "bin" / "sia"
+    try:
+        repo = json.loads((RUNNING_ROOT.parent / "current.json").read_text())["repo"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return own
+    theirs = Path(repo or RUNNING_ROOT) / "bin" / "sia"
+    return theirs if theirs.is_file() else own
+
+
 def _checkout() -> tuple[bool, str | None]:
     """Code outside the store: whether it is a clean checkout of the release's tag, and its commit (None without git)."""
     if not (RUNNING_ROOT / ".git").exists():

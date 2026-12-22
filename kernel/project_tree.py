@@ -112,6 +112,11 @@ def project_dir(k, name: str) -> Path:
     return k.kernel_dir / "state" / "projects" / name
 
 
+def local_copy(k, name: str) -> Path:
+    """The Kernel's own repository of a project on the local queue: Orders start from it and merged results land in it."""
+    return project_dir(k, name) / github_channel.LocalGitHub.REPO
+
+
 def channel(k, p: Project) -> github_channel.GitHubChannel:
     """This project's GitHub channel. A fake GitHub (tests) has one per project, kept in the Kernel's storage.
     Changes to its code and PRs ask GitHub first whether the repo is private (_PrivateRepo); writes on its issues are
@@ -208,12 +213,20 @@ def seed_branch(k, p: Project, src: Path, commit: str) -> None:
 
 def shares_history(k, p: Project, src: Path, head: str, tip: str) -> bool:
     """Is the directory src (HEAD at head) the same project as p's branch in the Kernel's local repo (at tip)?
-    Yes when one of the two commits is an ancestor of the other, as far as either repository knows it."""
+    Yes when the two commits have a common ancestor, as far as the two repositories know it."""
     remote = channel(k, p).look_remote()
     own = src / ".git" if (src / ".git").exists() else src
     asks = [(own, tip, head)] + ([(Path(remote[0]), head, tip)] if remote else [])  # (repository, older, newer)
-    return any(git(repo, "merge-base", "--is-ancestor", older, newer, ok=(0, 1, 128))[0] == 0
-               for repo, older, newer in asks)
+    if any(git(repo, "merge-base", "--is-ancestor", older, newer, ok=(0, 1, 128))[0] == 0
+           for repo, older, newer in asks):
+        return True
+    # Both went on since: neither repository has the other's commit, so an empty one that reads the objects of both says.
+    with tempfile.TemporaryDirectory(prefix="sia-both-") as tmp:
+        both = Path(tmp)
+        git(both, "init", "-q", "--bare")
+        objects = {git(repo, "rev-parse", "--git-path", "objects") for repo, _, _ in asks}
+        (both / "objects" / "info" / "alternates").write_text("".join(objects))
+        return git(both, "merge-base", head, tip, ok=(0, 1, 128))[0] == 0
 
 
 def reachable(k, a: dict) -> bool:

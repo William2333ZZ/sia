@@ -161,11 +161,9 @@ def _check_mcode(k) -> str:
 
 def before_sign_in(k) -> str:
     """What a person should know before `sia claude-login`, when this home's agents need that login and none is stored:
-    why, what happens on this machine and what it costs. "" when there is nothing to do."""
-    try:
-        team = agents.from_config(k.config.checked().agent)
-    except ConfigError:
-        return ""  # `sia doctor` says what is wrong with the config
+    why, what happens on this machine and what it costs. "" when there is nothing to do. ConfigError when the home's
+    config is wrong, so nobody can tell."""
+    team = agents.from_config(k.config.checked().agent)
     if claude_login.has_token(k.kernel_dir) or not supply.needs_keychain(team.programs):
         return ""
     return f"""\

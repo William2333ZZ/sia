@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -86,6 +87,11 @@ class Case(unittest.TestCase):
                                "commit.gpgsign=false", "-c", "maintenance.auto=false", *args], check=True,
                               capture_output=True, text=True).stdout.strip()
 
+    def commit(self, folder: Path, name: str) -> None:
+        (folder / name).write_text(name)
+        self.git(folder, "add", "-A")
+        self.git(folder, "commit", "-q", "-m", name)
+
     def start(self, *argv: str, answers=(), **env: str) -> tuple[int, str]:
         code, out = at_terminal.run([*SIA, *(argv or ("start",))], list(answers), {**self.env, **env}, self.person)
         self.assertNotIn("Traceback", out)
@@ -99,11 +105,14 @@ class Case(unittest.TestCase):
     def asked(self, out: str) -> list[str]:
         return [q for q in QUESTIONS if q in out]
 
-    def to_go_on(self, out: str) -> list[str]:
-        """The words after `bin/sia` in the command it prints for carrying on."""
-        python, entry, *words = shlex.split(re.search(r"To go on:\n  (.+)", out).group(1))
+    def printed(self, out: str, after: str) -> list[str]:
+        """The words after `bin/sia` in the command it prints under that line."""
+        python, entry, *words = shlex.split(re.search(f"{after}:\n  (.+)", out).group(1))
         self.assertEqual((entry, os.path.basename(python)[:6]), (str(REPO / "bin" / "sia"), "python"))
         return words
+
+    def to_go_on(self, out: str) -> list[str]:
+        return self.printed(out, "To go on")
 
     def raw(self, home: Path | None = None) -> dict:
         return json.loads(((home or self.home) / "kernel" / "config.json").read_text())
@@ -129,6 +138,10 @@ class FromNothing(Case):
         self.assertEqual((tree(self.app), self.claude.read_bytes()), (theirs, claude))
         self.assertEqual(self.events(), ["project_onboarded"], "no Order was filed, approved or run")
 
+        self.assertIn("ok    it passed", out)
+        self.assertEqual(sorted(x.name for x in (self.home / "run").iterdir()), [], "the try left something behind")
+
+        self.commit(self.app, "theirs.txt")  # while SIA works, they go on too
         commands = [x[4:] for x in out.split("6. Your first Order")[1].splitlines() if x.startswith("    ")]
         raw = self.raw()
         (self.home / "kernel/config.json").write_text(json.dumps({**raw, "agent": {**demo.AGENT, "adapter": "fake"}}))
@@ -138,25 +151,57 @@ class FromNothing(Case):
         self.assertEqual(ran.returncode, 0, "\n".join(commands) + ran.stdout + ran.stderr)
         said = subprocess.run([sys.executable, "app.py", "--version"], cwd=self.app, capture_output=True, text=True)
         self.assertEqual(said.stdout, "1.0\n", ran.stdout)
+        self.assertTrue((self.app / "theirs.txt").is_file())
 
     def test_an_answer_that_cannot_work_is_asked_again_with_the_reason(self):
         (self.person / "notes").mkdir()
         (self.person / "notes" / "a.txt").write_text("theirs")
-        clone = self.person / "sia"  # a clone of SIA has a kernel folder too: no login may land in it
-        (clone / "kernel").mkdir(parents=True)
-        (clone / "kernel" / "cli.py").write_text("")
+        half = self.person / "half"
+        (half / "kernel" / "records").mkdir(parents=True)
         before = tree(self.person)
         code, out = self.start(answers=[
-            (WHERE, str(self.person / "notes")), ("holds something else", str(clone)), ("holds something else", ""),
-            (MINUTES, "0"), ("must be more than 0", "60"), (DOLLARS, "lots"), ("'lots' is not a number", "5"),
+            (WHERE, str(self.person / "notes")), ("holds something else", str(half)),
+            ("kernel/config.json. If it was a home, put that file back", "y"), ("Write a folder, or press Enter", ""),
+            (MINUTES, ""), ("is not a number", "0"), ("must be more than 0", "60"),
+            (DOLLARS, ""), ("is not a number", "lots"), ("'lots' is not a number", "5"),
             *self.answered(SIGN_IN, CODE),
             (FOLDER, "nowhere"), ("There is no folder", str(self.person / "notes")),
             ("git init", ""), ("Write the folder's path", str(self.app)),
-            (TEST, "npm test && npm run lint"), ("&& would not work", "python3 -m 'unittest"),
-            ("No closing quotation", "python3 -m unittest"), (CONNECT, "maybe"), ("Answer y or n.", "y")])
+            (TEST, "python3 -m unittest && make lint"), ("so && would not work", "python3 -m unittest; echo ok"),
+            ("so ; would not work", "make test 2>&1"), ("so > would not work", "python3 -m unittest $ARGS"),
+            ("so $ would not work", "ls *.py"), ("so * would not work", "FOO=1 python3 -m unittest"),
+            ("write it as: env FOO=1 python3 -m unittest", "nosuchprogram --x"), ("finds no program nosuchprogram", "y"),
+            ("finds no program y", "./gone.sh"), ("finds no program ./gone.sh", "python3 -m 'unittest"),
+            ("No closing quotation", "sh -c 'python3 -m unittest; exit 0'"), (CONNECT, "maybe"), ("Answer y or n.", "y")])
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertEqual(self.raw()["limits"], {"per_attempt_usd": 5, "per_attempt_minutes": 60})
+        self.assertEqual(self.raw()["projects"]["my-app"]["check"], ["sh", "-c", "python3 -m unittest; exit 0"])
         self.assertEqual({k: v for k, v in tree(self.person).items() if not k.startswith("sia-home")}, before)
+
+    def test_no_home_is_made_where_git_would_pick_up_its_login(self):
+        clone = self.project("sia")
+        inside = self.app / ".sia"
+        code, out = self.start("--home", str(inside), "start", str(self.app), answers=[
+            (f"is inside the git repository {self.app}", str(clone / "sia-home")),
+            (f"is inside the git repository {clone}", str(self.home)), *self.answered(MINUTES, DOLLARS, SIGN_IN, CODE),
+            (TEST, "n")])
+        self.assertEqual(code, runs.EXIT_PAUSED, out)
+        self.assertTrue((self.home / "kernel/credentials/claude-oauth-token").is_file())
+        self.assertEqual([self.git(x, "status", "--short", "--ignored") for x in (self.app, clone)], ["", ""])
+
+    def test_a_test_command_that_fails_in_the_sandbox_is_told_and_does_not_stop_it(self):
+        (self.app / "run.sh").write_text("#!/bin/sh\necho 'no node_modules here' >&2\nexit 3\n")
+        (self.app / "run.sh").chmod(0o755)
+        self.git(self.app, "add", "-A")
+        self.git(self.app, "commit", "-q", "-m", "a test command")
+        code, out = self.start("start", str(self.app), answers=[
+            *self.answered(WHERE, MINUTES, DOLLARS, SIGN_IN, CODE), (TEST, "./run.sh"), (CONNECT, "y")])
+        self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app"]), out)
+        self.assertRegex(out, r"note  it did not pass: exit code 3\. Its last lines:\n    no node_modules here\n")
+        change = self.printed(out, "another command")
+        subprocess.run([*SIA, *(w.replace("<test command>", "python3 -m unittest") for w in change)], env=self.env,
+                       check=True, capture_output=True)
+        self.assertEqual(self.raw()["projects"]["my-app"]["check"], ["python3", "-m", "unittest"])
 
     def test_it_asks_for_a_proxy_only_when_the_shell_sets_one_and_never_shows_that_one(self):
         code, out = self.start(answers=[*self.answered(WHERE, MINUTES, DOLLARS), ("HTTP proxy", "socks5://x:1"),
@@ -208,7 +253,7 @@ class CarryingOn(Case):
                 self.assertIn("here is no terminal to ask in", p.stdout)
                 self.assertEqual((tree(self.home), self.home.exists()), (before, bool(before)))
                 self.assertEqual(self.to_go_on(p.stdout)[-2:], ["start", str(self.app)])
-                alone = shlex.split(re.search(r"by itself:\n  (.+)", p.stdout).group(1))[2:]
+                alone = self.printed(p.stdout, "by itself")
             if step == "a home":
                 self.assertEqual(alone, ["init", str(self.home), "--usd", "N", "--minutes", "N"])
                 subprocess.run([*SIA, *(w.replace("N", "7") for w in alone)], env=self.env, check=True, capture_output=True)
@@ -220,6 +265,7 @@ class CarryingOn(Case):
                                          "<test command>"])
 
     def test_ctrl_c_stops_it_and_it_goes_on_later(self):
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.SIG_IGN))  # as under nohup
         code, out = self.start(answers=[*self.answered(WHERE, MINUTES, DOLLARS), (SIGN_IN, "\x03")])
         self.assertEqual(code, runs.EXIT_PAUSED, out)
         code, out = self.start(*self.to_go_on(out), answers=[(SIGN_IN, "y"), (CODE, "\x03")])
@@ -241,7 +287,7 @@ class WhatIsMissing(Case):
         code, out = self.start(PATH=":".join(d for d in self.env["PATH"].split(":") if not (Path(d) / "claude").exists()))
         self.assertEqual((code, self.asked(out)), (runs.EXIT_REFUSED, []), out)
         self.assertIn("FAIL  Claude Code is not installed", out)
-        self.assertIn("fix: Install it (curl", out)
+        self.assertRegex(out, r"fix: Install it: curl \S+ \S+ \| bash\n")  # there is no Kernel config yet to name it in
         self.assertFalse(self.home.exists())
 
     def test_a_folder_it_cannot_start_from_is_said_first(self):
@@ -289,6 +335,68 @@ class AnExistingHome(Case):
         now = self.raw(old)
         self.assertEqual((code, list(now.pop("projects")), now), (runs.EXIT_OK, ["my-app"], was), out)
         self.assertFalse(self.home.exists())
+
+    def test_a_folder_named_for_the_home_that_is_none_leads_to_the_question_not_into_it(self):
+        full = self.person / "notes"
+        full.mkdir()
+        (full / "a.txt").write_text("theirs")
+        for argv, env in (((), {"SIA_HOME": str(full)}), (("--home", str(full)), {})):
+            with self.subTest(argv=argv):
+                code, out = self.start(*argv, "start", str(self.app), answers=[(WHERE, "n")], **env)
+                self.assertEqual(code, runs.EXIT_PAUSED, out)
+                self.assertIn(f"{full} holds something else already", out)
+                p = subprocess.run([*SIA, *argv, "start"], env={**self.env, **env}, stdin=subprocess.DEVNULL,
+                                   capture_output=True, text=True)
+                self.assertEqual(p.returncode, runs.EXIT_PAUSED, p.stdout)
+                for text in (out, p.stdout):
+                    self.assertNotIn(str(full), " ".join([*self.to_go_on(text), *self.printed(text, "by itself")]))
+        self.assertEqual(list(tree(full)), ["a.txt"])
+
+    def test_the_command_for_one_step_names_the_home_they_chose(self):
+        code, out = self.start(answers=[(WHERE, str(self.person / "else")), (MINUTES, "n")])
+        self.assertEqual(self.printed(out, "by itself")[:2], ["init", str(self.person / "else")], out)
+
+    def test_a_broken_config_is_not_a_home_that_needs_no_login(self):
+        (self.home / "kernel").mkdir(parents=True)
+        (self.home / "kernel/config.json").write_text('{"limits": {"per')
+        code, out = self.start()
+        self.assertEqual((code, self.asked(out)), (runs.EXIT_FAILED, []), out)
+        self.assertNotIn("Nothing to do", out)
+        self.assertIn("FAIL  the Kernel config", out)
+
+    def test_a_copy_that_is_behind_their_folder_is_said_with_the_commands_that_bring_both_together(self):
+        self.start("start", str(self.app), answers=self.answered(WHERE, MINUTES, DOLLARS, SIGN_IN, CODE, TEST, CONNECT))
+        copy = self.home / "kernel/state/projects/my-app/local.git"
+        other = self.person / "other"
+        self.git(self.person, "clone", "-q", "-b", "main", str(copy), str(other))
+        self.commit(other, "of-sia.txt")
+        self.git(other, "push", "-q", "origin", "HEAD:main")
+        self.commit(self.app, "theirs.txt")
+        config = self.home / "kernel/config.json"
+        for connected in (True, False):
+            with self.subTest(connected=connected):
+                if not connected:  # as the undo of connecting says
+                    config.write_text(json.dumps({x: y for x, y in self.raw().items() if x != "projects"}))
+                    self.commit(self.app, "more.txt")
+                code, out = self.start("start", str(self.app), answers=[] if connected else self.answered(TEST, CONNECT))
+                self.assertEqual(code, runs.EXIT_OK, out)
+                heads = self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD")
+                self.assertRegex(out, "(?s)SIA's copy.* {}.*{}".format(*(x[:12] for x in heads)))
+                self.assertEqual("commit first" in out, not connected)
+                both = re.search(r"bring the two together:\n((?:    git .+\n)+)", out).group(1)
+                subprocess.run(["sh", "-ec", both], env=self.env, check=True, capture_output=True)
+                self.assertEqual(self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD"))
+                self.assertTrue((self.app / "of-sia.txt").is_file())
+        code, out = self.start("start", str(self.app))
+        self.assertNotIn("bring the two together", out)
+
+    def test_a_name_that_a_github_project_has_is_asked_about_until_one_is_free(self):
+        self.start("start", str(self.app), answers=self.answered(WHERE, MINUTES, DOLLARS, SIGN_IN, CODE, TEST, CONNECT))
+        theirs = {x: {"repo": f"someone/{x}", "branch": "main", "check": ["true"]} for x in ("my-app", "app")}
+        (self.home / "kernel/config.json").write_text(json.dumps({**self.raw(), "projects": theirs}))
+        code, out = self.start("start", str(self.app), answers=[
+            (NAME, "app"), ("already registered for someone/app", "mine"), *self.answered(TEST, CONNECT)])
+        self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app", "app", "mine"]), out)
 
     def test_another_project_and_one_whose_name_is_taken(self):
         self.assertEqual(self.start("start", str(self.app), answers=self.answered(

@@ -50,6 +50,7 @@ class Step:
     text: str
     change: bool = False  # this run makes it so (a dry run: would)
     undo: str = ""        # how to take the change back
+    note: bool = False    # no change, but the person has to know
 
 
 @dataclass
@@ -121,7 +122,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     if not name:
         raise NeedsName(f"No project name can be made from {brief(target, 80)} (a to z, digits and hyphens): give one with --name")
     if before is None and name in reg:
-        raise Refused(f"The project name {name} is already registered for {reg[name].repo}: give another one with --name")
+        raise NeedsName(f"The project name {name} is already registered for {reg[name].repo}: give another one with --name")
     # Only what this run says is written: keys it doesn't name stay as they are, so a rerun rewrites nothing.
     old = dict(raw["projects"][name]) if before else None
     entry = dict(old) if old else {"repo": repo, "branch": "main"}
@@ -165,7 +166,7 @@ def _registered(reg: dict, repo: str, name: str | None, branch: str | None):
     if name:
         p = reg.get(name)
         if p and p.repo.lower() != repo.lower():
-            raise Refused(f"The project name {name} is already registered for {p.repo}: pick another --name")
+            raise NeedsName(f"The project name {name} is already registered for {p.repo}: pick another --name")
         return p
     same = [p for p in reg.values() if p.repo.lower() == repo.lower() and branch in (None, p.branch)]
     if len(same) > 1:
@@ -212,21 +213,25 @@ def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
     if plan.seed is None:
         return []
     p, src = plan.p, plan.seed
-    mine = head_of(src)
+    mine, copy = head_of(src), project_tree.local_copy(k, p.name)
+    at_head = f"SIA has its own copy of the project: branch {p.branch}, at the last commit of {src} ({mine[:12]})"
     there = refs.get(f"refs/heads/{p.branch}")
     if there is None:
         if problem := project_tree.missing_branch(p, set(refs)):
             raise Refused(f"{p.repo}: {problem}. If the branch name is wrong, run it again with --branch")
         plan.seed_commit = mine
-        return [Step(f"The project's local repo has the {p.branch} branch, at {src}'s HEAD ({mine[:12]})", True,
-                     f"SIA cannot undo it. To undo it, delete the {p.branch} branch in the local repo by hand (`sia project list` says where the repo is)")]
+        return [Step(at_head, True, f"Undo: by hand, delete that copy, {copy}")]
     if there != mine and not project_tree.shares_history(k, p, src, mine, there):
         raise NeedsName(f"{p.repo} is registered as project {p.name} already, but {src} shares no history with its repo and looks like another project: "
                         "give it another name with --name")
     plan.seed = None
     if there == mine:
-        return [Step(f"The project's local repo has the {p.branch} branch, at {src}'s HEAD ({mine[:12]})")]
-    return [Step(f"The {p.branch} branch of the project's local repo has commits already ({there[:12]}), not {src}'s HEAD; it was not overwritten")]
+        return [Step(at_head)]
+    git = f"git -C {shlex.quote(str(src))}"
+    return [Step(f"SIA's copy of the project is at commit {there[:12]}, and {src} is at {mine[:12]}. Orders start from "
+                 "SIA's copy, and it was left as it is. To bring the two together:\n"
+                 f"    {git} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}\n"
+                 f"    {git} push {shlex.quote(str(copy))} HEAD:{p.branch}", note=True)]
 
 
 def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
@@ -265,7 +270,7 @@ def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
 def _register(plan: Plan, before) -> Step:
     p = plan.p
     changed = before is None or (before.branch, before.check) != (p.branch, p.check)
-    undo = (f"Undo: SIA has no command yet to delete a registration; remove {p.name} from projects in the Kernel config by hand" if before is None else
+    undo = (f"Undo: by hand, remove {p.name} from projects in the Kernel config" if before is None else
             f"Undo: register it again as before with `sia project add {p.name} {before.repo} --branch {before.branch} "
             f"--check {shlex.quote(before.check_text)}`")
     return Step(f"Registered: branch {p.branch} of {p.repo}, check command `{p.check_text}`", changed, undo)
@@ -334,7 +339,7 @@ def _label(k, plan: Plan) -> Step:
         raise Refused(f"Cannot see which labels SIA's repo has ({brief(str(e), 200)})") from None
     plan.label = "" if have else label
     return Step(f"SIA's repo has the label {label} (add it when you file an Order, and the Order belongs to {plan.p.name})", not have,
-                "SIA cannot undo it. To delete it, delete it by hand on the repo's labels page")
+                "Undo: by hand, delete it on the repo's labels page")
 
 
 def _first_order(raw: dict, p: project_tree.Project, local: bool, line: str | None, new_package: bool) -> list[str]:
@@ -399,7 +404,7 @@ def _apply(k, plan: Plan) -> None:
 
 def told(s: Step, dry_run: bool) -> str:
     """One step of the plan as a person reads it."""
-    mark = ("Will do: " if dry_run else "Done: ") if s.change else "Already: "
+    mark = ("Will do: " if dry_run else "Done: ") if s.change else "Note: " if s.note else "Already: "
     return f"- {mark}{s.text}" + (f". {s.undo}" if s.change and s.undo else "")
 
 
