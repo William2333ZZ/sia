@@ -14,13 +14,14 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, calls, core_review, gates, kernel_approval, kernel_flow, launcher, sandbox_run
+from kernel import agents, calls, core_review, gates, kernel_approval, kernel_flow, launcher, runs, sandbox_run
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
 from tests.test_core_review import good_answer
@@ -279,6 +280,48 @@ class ReviewerStopped(Case):
         self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "model"), a["reason"])
         self.assertIn("The model service of fake Codex, used by the core reviewer", a["reason"])
         self.assertEqual((self.records(), self.waiting()), ([], []), "no review is recorded: the tree is not refused")
+
+    def change(self, reviewer: dict, **config) -> None:
+        f = self.home.kernel / "config.json"
+        cfg = {**json.loads(f.read_text()), **config}
+        cfg["agent"]["behaviors"]["triage"] = {"when_prompt": {core_review.MARK: reviewer}}
+        f.write_text(json.dumps(cfg, ensure_ascii=False))
+
+    def another_run(self, end) -> None:
+        """A Run implemented by fake Codex ends this way. It has used up its own tries: the dispatcher leaves it alone."""
+        k = Kernel(self.home.path)
+        a = k.runs.create("another Order")
+        a.update(programs={"implementer": "fake-codex", "reviewer": "fake-codex"}, self_resumed=[{"cause": "model", "at": 0}] * 3)
+        k.runs.end_segment(a, end)
+
+    def test_an_outage_in_another_run_does_not_leave_the_review_waiting_for_a_person(self):
+        self.begin({"unserved": True})
+        self.change({"unserved": True}, self_resume={"enabled": False})
+        self.serve()
+        self.assertEqual(self.run_()["stop_kind"], "model", self.run_()["reason"])
+        self.another_run(runs.Paused.for_model("the service was not there"))
+        # The service is back, and the pause after a failure still holds fake Codex: the Run goes on by itself.
+        self.change(writes(GOOD), self_resume={"backoff_seconds": 0}, pause_after_failures=1)
+        self.serve()
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), a["reason"])
+        self.assertEqual([r["outcome"] for r in self.records()], ["pass"], "reviewed, not skipped")
+
+    def test_a_program_that_failed_or_is_out_of_quota_still_does_no_review(self):
+        self.begin(writes(GOOD))
+        self.change(writes(GOOD), pause_after_failures=1)
+        self.another_run(runs.Finished.failed("error"))
+        self.serve()
+        k = Kernel(self.home.path)
+        k.unpause()
+        self.another_run(runs.Paused.for_model("the service was not there"))
+        gates.mark_exhausted(k, "fake-codex", {"id": "a-0001"}, "used up", time.time() + 3600)
+        first = self.home.attempts()[1]
+        self.home.sia("resume", "2", timeout=600)
+        for a in (first, self.home.attempts()[1]):
+            self.assertEqual(a["status"], "stopped", a["reason"])
+            self.assertIn("its dispatch is paused", a["reason"])
+            self.assertNotIn(core_review.ROLE, [c["role"] for c in a["calls"]])
 
 
 class Waits(Case):
