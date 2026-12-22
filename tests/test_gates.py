@@ -203,6 +203,50 @@ class RefusedCandidates(unittest.TestCase):
         self.assertEqual(self.streak(2), {"fake": [real, again]})
 
 
+class ModelServiceDown(Case):
+    """A Run paused because its model service was not there counts toward the pause like a failed one (ADR-0021)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.home.setup({}, parallel=2)
+        self.k = self.kernel()
+
+    def ends(self, end, a: dict | None = None) -> dict:
+        a = a or self.k.runs.create("an Order")
+        a["programs"] = {"implementer": "fake", "reviewer": "fake"}
+        self.k.runs.end_segment(a, end)
+        return a
+
+    def streak(self, n: int) -> dict:
+        return gates.failure_streak(self.k, n)
+
+    def test_each_run_counts_once_by_its_last_ending(self):
+        down, broke = runs.Paused.for_model("the service was not there"), runs.Finished.failed("error")
+        one = self.ends(down)
+        for _ in range(3):
+            self.ends(down, one)
+        self.assertEqual(self.streak(2), {}, "one Run, however often it tried")
+        self.ends(broke)
+        self.assertEqual(self.streak(2), {"fake": [1, 2]})
+        self.ends(runs.Paused.for_github("GitHub did not answer"))
+        self.assertEqual(self.streak(2), {"fake": [1, 2]}, "no other pause counts or breaks the count")
+        self.k.record.event("version_installed", one["id"])
+        self.ends(runs.Finished.succeeded("done"), one)
+        self.ends(down)
+        self.assertEqual(self.streak(2), {}, "a success in between resets it")
+        five = self.ends(down)
+        self.assertEqual(self.streak(2), {"fake": [4, 5]})
+        self.ends(runs.Finished.abandoned("dropped"), five)
+        self.assertEqual(self.streak(2), {}, "an abandoned Run does not count")
+
+    def test_unpause_starts_the_count_over(self):
+        self.config(pause_after_failures=1)
+        self.ends(runs.Paused.for_model("the service was not there"))
+        self.assertEqual(self.streak(1), {"fake": [1]})
+        self.k.unpause()
+        self.assertEqual(self.streak(1), {})
+
+
 class OneAtATime(Case):
     def test_serial_serve_stops_after_the_streak_too(self):
         self.home.setup({1: FAILS, 2: FAILS, 3: impl_writes({"sia/z.py": "Z = 1\n"})}, parallel=None)

@@ -22,9 +22,11 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, calls, launcher, resuming, runs, sandbox_run, step, supervisor
+from kernel import agents, calls, launcher, records, resuming, runs, sandbox_run, step, supervisor
 from tests.test_codex import CROSS, Case as CodexCase
+from tests.test_gates import Case as GatesCase
 from tests.test_orchestration import implementer_ok
+from tests.test_parallel import impl_writes
 
 SID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 KEY = "zz-test-key-0123456789abcdef"
@@ -60,7 +62,7 @@ class CursorCall(unittest.TestCase):
         key.chmod(0o600)
         cursor = {"base_url": "https://models.invalid/v1", "key_file": str(key),
                   "limits": {"per_call": 10**6, "per_run": 10**6, "per_day": 10**6}}
-        (d / "home" / "kernel" / "config.json").write_text(json.dumps({"cursor": cursor}))
+        (d / "home" / "kernel" / "config.json").write_text(json.dumps({"cursor": cursor, "parallel_attempts": 2}))
         self.k = supervisor.Kernel(d / "home")
         self.adapter = agents.CursorAdapter(agents.cursor_settings(cursor))
         self.a = {"id": "a-0001", "number": 1, "programs": {"implementer": "cursor", "reviewer": "cursor"},
@@ -143,6 +145,30 @@ class CursorCall(unittest.TestCase):
         self.upstream = [503]
         self.assertEqual(self.end().stop_kind, "plan")
 
+    def test_a_cause_the_program_states_itself_wins_over_what_the_service_last_answered(self):
+        """The agent can ask the gateway itself (a curl for a model that is not there): a 503 to that is no outage."""
+        port = "OSError: [Errno 48] Address already in use (while attempting to bind on address ('127.0.0.1', 23456))\n"
+        for stderr, printed, said in (("Error: max turns reached\n", [INIT], "turns"), (port, [], "port 23456"),
+                                      (api_error("API error (status 404 Not Found): model_not_found", 404), [INIT], "404")):
+            with self.subTest(said):
+                self.upstream, self.stderr, self.printed = [200, 503], stderr, printed
+                self.failed(said)
+
+    def test_a_pause_names_who_carries_the_run_on(self):
+        """A parallel `sia serve` does it by itself. A serial one has stopped by then: a person does, whatever the cause."""
+        config = self.k.kernel_dir / "config.json"
+        raw = json.loads(config.read_text())
+        limit = {"type": "result", "is_error": True, "result": "You've hit your usage limit.", "session_id": SID}
+        for kind, printed, answers in (("model", [INIT], [503]), ("login", [INIT], [401]), ("plan", [INIT, limit], [200])):
+            for parallel in (2, 1):
+                with self.subTest(kind=kind, parallel=parallel):
+                    config.write_text(json.dumps({**raw, "parallel_attempts": parallel}))
+                    self.printed, self.upstream = printed, list(answers)
+                    end = self.end()
+                    self.assertEqual(end.stop_kind, kind)
+                    self.assertIn("`sia resume`", end.reason)
+                    self.assertEqual("The running SIA carries on by itself" in end.reason, parallel > 1, end.reason)
+
     def test_a_call_cut_off_at_its_turn_cap_says_so_and_its_handoff_is_not_taken(self):
         result = Path(self.a["workspace"]) / "impl" / ".sia" / "result.json"
         result.write_text('{"handoff": "review"}\n')  # a-0657 wrote it two tool calls before the cap
@@ -173,11 +199,37 @@ class CursorCall(unittest.TestCase):
         self.upstream, self.stderr = [400], api_error(f"API error (status 400 Bad Request): wrong key {secret}", 400)
         self.assertNotIn(secret, self.failed("status 400 Bad Request"))
         self.assertNotIn(secret, self.k.record.events_file.read_text() + json.dumps(self.a))
+        for room in range(4, 24, 4):  # a key that the cut to length would leave half of
+            self.upstream, self.stderr = [400], "Error: " + "x" * (agents.CURSOR_REPORT_MAX - room) + f" {secret}\n"
+            self.end()
+            self.assertNotIn("sk-", self.k.record.events_file.read_text() + json.dumps(self.a), room)
+
+    def test_mcodes_reason_is_wiped_before_it_is_cut(self):
+        why = "x" * (agents.MCODE_FAILURE_MAX - 9) + " sk-abcdefghijklmnop1234"
+        self.assertNotIn("sk-", agents.mcode_outcome("", 4, f"mcode exec failed: {why}\n").output)
 
 
-def tries(first: int, last: int) -> list[dict]:
-    return [{"type": "error", "message": f"Reconnecting... {n}/5 (workspace routing discovery failed)"}
-            for n in range(first, last + 1)]
+class Wiped(unittest.TestCase):
+    """What a program printed, on its way into a record."""
+
+    def test_logins_and_the_home_folder_are_taken_out(self):
+        home = str(Path.home())
+        for text, want in (
+                ("fetch https://bob:hunter2pass@proxy.example/v1 failed", "fetch https://[looks like a key, wiped]@proxy.example/v1 failed"),
+                ("Authorization: Basic dXNlcjpwYXNzd29yZA== refused", "[looks like a key, wiped] refused"),
+                (f"cannot open {home}/SIA/run/a-1/x", "cannot open ~/SIA/run/a-1/x"), (f"in '{home}'.", "in '~'.")):
+            with self.subTest(text):
+                self.assertEqual(records.wiped(text), want)
+
+    def test_ordinary_text_is_left_alone(self):
+        for text in ("connect to http://127.0.0.1:7890/x?mail=a@b.example failed", "see https://github.com/@octocat at 10:30",
+                     "basic authentication is off", "Authorization: Basic authentication is not supported", f"{Path.home()}-old/x"):
+            with self.subTest(text):
+                self.assertEqual(records.wiped(text), text)
+
+
+def tries(first: int, last: int, why: str = "workspace routing discovery failed") -> list[dict]:
+    return [{"type": "error", "message": f"Reconnecting... {n}/5 ({why})"} for n in range(first, last + 1)]
 
 
 class CodexWords(unittest.TestCase):
@@ -198,6 +250,14 @@ class CodexWords(unittest.TestCase):
         self.assertIsNone(self.stop(*tries(2, 5), self.WORKED, self.FAILED))
         used_up = {"type": "turn.failed", "error": {"message": "You've hit your usage limit."}}
         self.assertEqual(self.stop(*tries(1, 5), used_up), agents.Quota())
+
+    def test_a_refusal_or_another_failure_after_the_last_try_is_not_an_outage(self):
+        for why in ("unexpected status 404 Not Found: model gpt-nope does not exist", "unexpected status 403 Forbidden: policy"):
+            self.assertIsNone(self.stop(*tries(1, 5, why), {"type": "turn.failed", "error": {"message": why}}), why)
+        for why in ("The requested content was refused: invalid_prompt", "Codex ran out of room in the model's context window"):
+            self.assertIsNone(self.stop(*tries(1, 5), {"type": "turn.failed", "error": {"message": why}}), why)
+        why = "unexpected status 503 Service Unavailable"
+        self.assertEqual(self.stop(*tries(1, 5, why), {"type": "turn.failed", "error": {"message": why}}), agents.Unavailable())
 
 
 class CarriesOn(CodexCase):
@@ -226,6 +286,53 @@ class CarriesOn(CodexCase):
         self.assertIn("The model service of fake Codex", a["reason"])
         self.assertEqual(len(self.home.events("self_resume_gave_up")), 1)
         self.assertIn("the Kernel has resumed it 3 times by itself", self.home.sia("status").stdout)
+
+
+DOWN = {"unserved": True}
+
+
+class Outage(GatesCase):
+    """The service is down with a queue of approved Orders: dispatch pauses after `pause_after_failures` Runs."""
+
+    def begin(self, implementers: dict, after: int) -> None:
+        self.home.setup(implementers, parallel=2)
+        self.config(pause_after_failures=after, self_resume={"backoff_seconds": 0})
+        self.codex()
+        self.approve(len(implementers))
+
+    def codex(self) -> None:
+        f = self.home.kernel / "config.json"
+        cfg = json.loads(f.read_text())
+        cfg["agent"]["slots"] = [CROSS[0]]
+        f.write_text(json.dumps(cfg, ensure_ascii=False))
+
+    def test_it_does_not_run_through_the_queue_and_one_resume_by_a_person_opens_dispatch_again(self):
+        orders = range(1, 5)
+        self.begin({n: {"turns": [DOWN]} for n in orders}, after=2)
+        self.serve(expect=3)
+        self.assertEqual([(a["stop_kind"], len(a["calls"])) for a in self.home.attempts()], [("model", 4)] * 2)
+        self.assertEqual([e["gate"] for e in self.home.events("dispatch_paused")], ["failures"])
+        self.assertIn("SIA paused new work for fake Codex", self.home.sia("status").stdout)
+        # The service is back. The two Runs used up their own tries, so a person resumes them; nobody types `sia unpause`.
+        self.home.setup({n: impl_writes({f"sia/f{n}.py": f"N = {n}\n"}) for n in orders}, parallel=2)
+        self.config(pause_after_failures=2)
+        self.codex()
+        r = self.home.sia("resume", timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 4)
+        self.assertEqual(self.home.events("dispatch_unpaused"), [])
+
+    def test_a_short_one_ends_without_a_person(self):
+        def back(n: int) -> dict:
+            works = impl_writes({f"sia/f{n}.py": f"N = {n}\n"})
+            return {**works, "turns": [DOWN, *works["turns"]]}
+        self.begin({n: back(n) for n in (1, 2, 3)}, after=1)
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 3)
+        ev = [e["event"] for e in self.home.events() if e["event"] in ("dispatch_paused", "dispatch_resumed", "dispatch_unpaused")]
+        self.assertEqual(ev[:2], ["dispatch_paused", "dispatch_resumed"], "closed by the outage, opened by the first success")
+        self.assertNotIn("dispatch_unpaused", ev)
 
 
 if __name__ == "__main__":

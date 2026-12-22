@@ -506,6 +506,9 @@ class Decide(unittest.TestCase):
             (run(stop_kind="github", project={"name": "front"}), {"github": {"project:front": True}}, ("now", "github")),
             (run(stop_kind="crash", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})},
              ("later", "crash")),  # a dispatch gate holds its program (ADR-0021)
+            (run(stop_kind="model", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})}, ("later", "model")),
+            (run(stop_kind="model", programs={"implementer": "codex"}),
+             {"closed": frozenset({"codex"}), "failing": frozenset({"codex"})}, ("now", "model")),  # its success opens that gate
             (run(stop_kind="crash"), {"halted": True}, ("later", "crash")),  # nothing while the guard's mark is there
         ]
         for a, now, want in rows:
