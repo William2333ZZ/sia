@@ -495,6 +495,7 @@ class Decide(unittest.TestCase):
             (run(stop_kind="plan", plan_wait={"until": 0}), {"person": frozenset({"a-0001"})}, ("later", "plan")),
             (run(stop_kind="crash"), {}, ("now", "crash")),
             (run(stop_kind="service", reason=STOPPED_REASON), {}, ("now", "service")),
+            (run(stop_kind="model"), {}, ("now", "model")),
             (run(stop_kind="github"), {}, ("check", "github")),
             (run(stop_kind="github"), {"github": {"sia": False}}, ("later", "github")),
             (run(stop_kind="github"), {"github": {"sia": True}}, ("now", "github")),
