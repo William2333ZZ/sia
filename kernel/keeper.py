@@ -427,6 +427,12 @@ def look(k, cfg, busy=(), facts: dict | None = None, orders=()) -> Look:
     return Look(paused, resumable, tuple(orders))
 
 
+def _judgeable(k, items: list[dict]) -> list[dict]:
+    """The inbox items the keeper may answer: not those of a round a person abandoned, which only a person answers."""
+    abandoned = {a["id"] for a in k.runs.all() if runs.is_abandoned(a)}
+    return [i for i in items if i.get("attempt") not in abandoned]
+
+
 def _is_order(item: dict) -> bool:
     return item.get("kind") == "approval" and item.get("what") in (picking.APPROVAL_WHAT, picking.APPROVAL_WHAT_EN)
 
@@ -1380,7 +1386,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
     Order that was approved or locked before is a person's call. Outside projects' own queues are not looked at (ADR-0027).
     screen: keeper.screen; with "agent", an Order the keeper may judge carries the word screen's hits (screen_hits)."""
     decided = _load(k).get("orders") or {}
-    drafts = {n: i for i in items if _is_order(i) and (n := order_issue(i)) is not None}
+    drafts = {n: i for i in _judgeable(k, items) if _is_order(i) and (n := order_issue(i)) is not None}
     desk = desks.sia(k)
     approvals, filed = desk.items.load(), workflow_host.filed_by(k)
     out: list[Order] = []
@@ -1707,9 +1713,9 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
         return verdict, why or "Someone approved it while it was judged; the Kernel did not touch it", "skipped"
     item = None
     if o.item is not None:
-        item = next((i for i in (dm.open_items() if dm is not None else []) if i["number"] == o.item), None)
+        item = next((i for i in _judgeable(k, dm.open_items() if dm is not None else []) if i["number"] == o.item), None)
         if item is None:
-            return verdict, why or f"Someone already answered inbox item {o.item}; the Kernel did not touch it", "skipped"
+            return verdict, why or f"Someone already answered inbox item {o.item}, or abandoned the round that asked; the Kernel did not touch it", "skipped"
     person = person_only(issue, item, rec, o.screen == "words") if verdict != "person" else ""
     if person:
         verdict, of, why = "person", None, f"Only a person may decide (looked at again before acting): {person}"

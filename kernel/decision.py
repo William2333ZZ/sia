@@ -101,7 +101,10 @@ class FakeDecisionMaker(_Channel):
     def inbox_text(self) -> str:
         return "The fake decision maker is in use (Kernel config \"decision_maker\": {\"kind\": \"fake\"}). It answers on the spot: there are no inbox items."
 
-    def reply(self, number: int, kind: str, text: str) -> str:
+    def item(self, key: str) -> dict | None:
+        return None  # it has no inbox
+
+    def reply(self, number: int, kind: str, text: str, labels: list[str] | None = None) -> str:
         raise ConfigError("The fake decision maker is in use. It answers on the spot: there is no inbox item to answer.")
 
 
@@ -152,8 +155,12 @@ class CommandLineDecisionMaker(_Channel):
 
     def decided_by(self, key: str) -> str | None:
         """This matter was answered by the decision maker in the inbox: "human"; not answered yet: None."""
-        item = next((i for i in self._load()["items"] if i["key"] == key), None)
+        item = self.item(key)
         return "human" if item and item["status"] == "answered" else None
+
+    def item(self, key: str) -> dict | None:
+        """The inbox item with this id; None when there is none."""
+        return next((i for i in self._load()["items"] if i["key"] == key), None)
 
     def open_items(self, attempt: str | None = None) -> list[dict]:
         return [i for i in self._load()["items"]
@@ -195,17 +202,18 @@ class CommandLineDecisionMaker(_Channel):
                           f"Approve: sia accept {i['number']} [\"note\"]; reject: sia reject {i['number']} \"reason\"", ""]
         return "\n".join(lines).rstrip()
 
-    def reply(self, number: int, kind: str, text: str) -> str:
-        """The decision maker's reply. kind: answer (answer a question), accept / reject (approve / do not approve)."""
+    def reply(self, number: int, kind: str, text: str, labels: list[str] | None = None) -> str:
+        """The decision maker's reply. kind: answer (answer a question), accept / reject (approve / do not approve).
+        labels: those on the Order asked about at the time of the answer, when that was looked up."""
         if kind not in REPLY_KINDS:
             raise ConfigError(f"Unknown reply: {kind!r}")
         text = (text or "").strip()
         if kind in ("answer", "reject") and not text:
             raise ConfigError("Not recorded: an answer and a rejection both need text (for a rejection, the reason; SIA follows it).")
         with filelock.hold(self.lock_file):
-            return self._reply(number, kind, text)
+            return self._reply(number, kind, text, labels)
 
-    def _reply(self, number: int, kind: str, text: str) -> str:
+    def _reply(self, number: int, kind: str, text: str, labels: list[str] | None) -> str:
         data = self._load()
         item = next((i for i in data["items"] if i["number"] == number), None)
         if item is None or item["status"] != "open":
@@ -218,7 +226,8 @@ class CommandLineDecisionMaker(_Channel):
         same = _copies(data, item)
         for i in same:
             i.update(status="answered", answered_at=now(),
-                     **({"answer": text} if kind == "answer" else {"approved": kind == "accept", "note": text}))
+                     **({"answer": text} if kind == "answer" else {"approved": kind == "accept", "note": text}),
+                     **({} if labels is None else {"labels": labels}))
         self._write(data)
         others = [i["number"] for i in same if i is not item]
         self._log(kind=f"{item['kind']}_answered", number=number, reply=kind, text=text,

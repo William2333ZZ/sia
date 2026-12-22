@@ -331,10 +331,9 @@ class Kernel:
                 self.lock(busy="Not recorded: SIA is running. Wait for it to stop, then answer.")
             dm = workflow_host.decision_maker(self)
             item = next((i for i in dm.open_items() if i["number"] == number), None)
-            asker = self.runs.get(item["attempt"]) if item else None
-            if item:
-                self._refuse_if_lost(dm, item, asker, kind)
-            reply = dm.reply(number, kind, text)
+            asker = next((a for a in self.runs.all() if item and a["id"] == item.get("attempt")), None)
+            labels = self._refuse_if_lost(dm, item, asker, kind) if asker else None
+            reply = dm.reply(number, kind, text, labels)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
         if asker and runs.is_pending(asker) and not runs.is_waiting(asker):
@@ -354,24 +353,34 @@ class Kernel:
             reply += f"\nRun {waiting[0]['number']} still waits for {len(left)} items (see `sia inbox`)."
         return runs.EXIT_OK, reply
 
-    def _refuse_if_lost(self, dm, item: dict, asker: dict, kind: str) -> None:
-        """An answer that would change nothing is refused before it is recorded, saying what to do instead."""
+    def _refuse_if_lost(self, dm, item: dict, asker: dict, kind: str) -> list[str] | None:
+        """An answer that would change nothing is refused before it is recorded, saying what to do instead. Returns the
+        labels now on the Order asked about; None when there is none, or GitHub does not answer."""
+        number = item["number"]
         order = keeper.order_issue(item) if item.get("what") == picking.APPROVAL_WHAT else None
         if not runs.unfinished(asker) and not any(picking.reads_answer(asker, i["key"]) for i in dm.copies(item)):
-            dm.withdraw(asker["id"], item["number"])
+            closed = asker.get("kind") != picking.KIND  # a round is asked about after its end too, so its record may only be behind
+            if closed:
+                dm.withdraw(asker["id"], number)
             raise runs.Refused(
-                f"Not recorded: Run {asker['number']}, which asked, is over and nothing reads the answer to item {item['number']} "
-                "any more, so the item is closed. "
+                f"Not recorded: Run {asker['number']}, which asked, is over and nothing reads the answer to item {number}"
+                + (" any more, so the item is closed. " if closed else ". ")
                 + (f"Decide on Order #{order} itself: `sia approve {order}` has it done; closing it on GitHub turns it down."
                    if order else "If it still matters, say it in a new Order."))
-        if order and kind == "accept":
-            try:
-                issue = desks.Desk(self, retry=False).gh.get_issue(order) or {}
-            except limits.ConfigError:
-                return  # GitHub does not answer now: the approval is recorded, and carried out once it does
-            if issue.get("state") == "closed":
-                raise runs.Refused(f"Not recorded: Order #{order} is closed, so approving it would start nothing. Reopen it on GitHub, "
-                                   f"then accept again; or clear the item with `sia reject {item['number']} \"reason\"`.")
+        if order is None:
+            return None
+        desk = desks.Desk(self, retry=False)
+        try:
+            issue = desk.gh.get_issue(order)
+        except limits.ConfigError:
+            return None  # GitHub does not answer now: the answer is recorded, and the dispatcher checks when it carries it out
+        if kind == "accept":
+            if why := order_ops.why_not_approvable(desk, order, issue):
+                raise runs.Refused(f"Not recorded: {why} `sia reject {number} \"reason\"` clears the item.")
+            if picking.edited(item, issue):
+                raise runs.Refused(f"Not recorded: the title or body of #{order} is not what item {number} shows. Read it on GitHub: "
+                                   f"`sia approve {order}` approves it as it is now; `sia reject {number} \"reason\"` turns it down.")
+        return sorted(issue["labels"]) if issue else None
 
     def preflight(self, cfg: limits.KernelConfig) -> None:
         self.runs.recover()
@@ -427,11 +436,12 @@ class Kernel:
         # seeing "all inbox items answered" (ADR-0016).
         publish.closed(self, a, "The decision maker abandoned this Run (`sia abandon`).")
         self.runs.end_segment(a, runs.Finished.abandoned("The decision maker chose to abandon this Run. The workspace is kept as it is, nothing deleted."))
-        if a.get("kind") != picking.KIND:  # what a picking round asked still counts (picking.catch_up)
-            try:
-                workflow_host.decision_maker(self).withdraw(a["id"])
-            except limits.ConfigError:
-                pass  # abandon even with a broken decision-maker channel; no channel means no inbox items
+        if a.get("kind") == picking.KIND:  # what a picking round asked still counts (picking.catch_up)
+            return runs.EXIT_OK, attempt_text(a) + picking.still_asked(a)
+        try:
+            workflow_host.decision_maker(self).withdraw(a["id"])
+        except limits.ConfigError:
+            pass  # abandon even with a broken decision-maker channel; no channel means no inbox items
         return runs.EXIT_OK, attempt_text(a)
 
     def stop(self) -> tuple[int, str]:

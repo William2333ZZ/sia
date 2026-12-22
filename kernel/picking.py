@@ -60,6 +60,7 @@ import shutil
 import stat
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from kernel import (agents, calls, decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
@@ -198,6 +199,12 @@ def reads_answer(a: dict, key: str) -> bool:
     """This round's records name the inbox item, so its answer is carried out (catch_up) or handed to the next round."""
     p = a.get("picking") or {}
     return any(x.get("key") == key for x in [*_results(a), *(p.get("asks") or []), *(p.get(DONE_BY) or [])])
+
+
+def still_asked(a: dict) -> str:
+    """For `sia abandon`: a line on the Orders of this round that wait for an answer; "" when none does."""
+    n = sum(1 for r in _results(a) if r.get("outcome") == "waiting")
+    return f"\n{n} Orders it proposed still wait for an answer. They stay open and can be answered as before (`sia inbox`)." if n else ""
 
 
 def _picked(attempts: list[dict]) -> dict[int, dict]:
@@ -455,7 +462,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     lines = ["# The last picking round's next_time notes", ""]
     lines += [f"- {n}" for n in (last["picking"].get("next_time") or [] if last else [])] or [NONE]
     lines += ["", "# The decision-maker's answers to drafts picking proposed (newest first)", ""]
-    verdicts = [(x, r) for x in reversed(rounds) for r in _results(x) if r.get("outcome") in ("approved", "rejected", "waiting")]
+    verdicts = [(x, r) for x in reversed(rounds) for r in _results(x) if r.get("outcome") in ("approved", "rejected", "waiting", "left")]
     for x, r in verdicts[:MAX_LISTED]:
         lines.append(f"- Run {x['number']} proposed \"{brief(r.get('title', ''), 120)}\": {_outcome_text(r)}")
     if not verdicts:
@@ -788,7 +795,7 @@ def _op_intake(k, a: dict, op: dict):
     # Words besides drafts. The kinds the decision maker must decide go to the inbox as they are: no Order made, and this Run does not stop for the answer.
     notes, p["notes_problem"] = once("notes", lambda: _read_notes(Path(a["workspace"]) / "review"))
     p["next_time"] = list(notes["next_time"])  # a copy: _done_by adds to it, and notes is the step's memo
-    p["asks"] = [dict(n) for n in notes["asks"]]
+    p["asks"] = p.get("asks") or [dict(n) for n in notes["asks"]]
     _done_by(k, a, desk, dm, notes.get(DONE_BY, []), once)
     asked = {(n["kind"], n["id"]): n for x in _rounds(k.runs.all()) if x["id"] != a["id"]
              for n in _questions(x)}
@@ -799,6 +806,7 @@ def _op_intake(k, a: dict, op: dict):
             continue
         once(f"ask-event:{i}", lambda: k.record.event("picking_ask", a["id"], ask=n["kind"], text=n["text"]))
         n["key"] = workflow_host.key(a, f"ask:{i}")
+        k.runs.save(a)  # before the inbox has it, here and below: an item the record does not name could not be answered
         try:
             n["answer"] = dm.ask(n["text"], _ask_context(a), n["key"])
         except decision.Waiting:
@@ -889,14 +897,16 @@ def _op_intake(k, a: dict, op: dict):
             once(f"approved:{i}", lambda: _approve(k, desk, a, n, "picking auto-approval (Kernel config picking.auto_approve)", True))
             results[i].update(outcome="auto_approved", reason="")
             continue
-        # Into the decision maker's inbox; this Run does not wait: the dispatcher picks up the answer (catch_up). A
-        # fake decision maker answers on the spot, so it is done at once.
+        # Into the decision maker's inbox; this Run does not wait: the dispatcher carries out the answer once the round
+        # is over (catch_up), also one given between two tries. A fake decision maker answers on the spot, so it is done
+        # at once.
         results[i].update(outcome="waiting", reason=why, key=workflow_host.key(a, f"order:{i}"))
+        k.runs.save(a)
         try:
-            ok, note = dm.approve(APPROVAL_WHAT, f"#{n} {title}\n{WHY_ASKED}{why}。\n"
-                                  + (f"{OWN_NOTE}{brief(own_note(a), NOTE_SHOWN)}\n" if own_note(a) else "")
-                                  + f"\n{body}", results[i]["key"])
+            ok, note = dm.approve(APPROVAL_WHAT, _order_ask(n, title, why, body, own_note(a)), results[i]["key"])
         except decision.Waiting:
+            continue
+        if dm.item(results[i]["key"]):  # it has an inbox, so the answer came between two tries
             continue
         once(f"verdict:{i}", lambda: _apply_verdict(k, desk, a, results[i], ok, note))
         results[i].update(outcome="approved" if ok else "rejected", reason=note)
@@ -1073,7 +1083,21 @@ def _file_item(gh, order: dict, title: str, body: str) -> int:
     return gh.create_issue(title, body, labels=(LABEL, *order_drafts.labels(order)))
 
 
-def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str) -> None:
+def _order_ask(n: int, title: str, why: str, body: str, own: str = "") -> str:
+    """The inbox item that asks to approve Order #n. keeper.screened_body reads the title and body back out of it."""
+    return f"#{n} {title}\n{WHY_ASKED}{why}。\n" + (f"{OWN_NOTE}{brief(own, NOTE_SHOWN)}\n" if own else "") + f"\n{body}"
+
+
+def edited(item: dict, issue: dict, note: str = "") -> bool:
+    """The Order's title or body is no longer what this inbox item showed. The approval's own note, written into the
+    body by a try that was cut off, is no change."""
+    from kernel import keeper
+    seen = keeper.screened_body(item.get("content", ""), issue["number"], issue["title"])
+    return seen is None or issue["body"] not in (seen, desks.with_note(seen, note))
+
+
+def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str, read: str | None = None) -> None:
+    """read: the fingerprint of the Order as the caller compared it with what the person was shown."""
     if ok:
         from kernel import keeper
         # Approved by the keeper (ADR-0026): locking checks it is still the copy the keeper screened, else ItemChanged.
@@ -1082,57 +1106,118 @@ def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str) -> None:
         by_keeper = keeper.screened(k, r.get("key"))
         _approve(k, desk, a, r["issue"], "the keeper approved the Order proposed by picking" if by_keeper
                  else "the decision maker approved the Order proposed by picking",
-                 False, "" if by_keeper else note, expect=by_keeper)
-    elif (desk.gh.get_issue(r["issue"]) or {}).get("state") != "closed":  # the keeper closed it itself when it declined
+                 False, "" if by_keeper else note, expect=by_keeper, screened=read)
+    elif (desk.gh.get_issue(r["issue"]) or {"state": "closed"})["state"] != "closed":  # the keeper closed it itself when it declined
         desks.close(desk, r["issue"], f"The decision maker did not approve this Order proposed by picking: {note}", a["id"])
 
 
 def catch_up(k, desk, dm) -> int:
     """The dispatcher asks every round: drafts an earlier picking left in the decision maker's inbox, if answered, are
     carried out (approved ones locked and dispatched; rejected ones closed). The picking Run is over, however it ended
-    (_asked); this only changes that draft's outcome in its record. Returns how many were done."""
+    (_asked); this only changes that draft's outcome in its record, saved draft by draft. An answer that fails is
+    reported once and tried again, and holds up neither the others nor the dispatcher. Returns how many records changed."""
     done = 0
     for a in _rounds(k.runs.all()):
         if not _asked(a):
             continue
-        p, changed = a["picking"], False
-        for r in _results(a):
-            if r.get("outcome") != "waiting" or not r.get("key"):
-                continue
+        waiting = [(_draft_answered, r) for r in _results(a) if r.get("outcome") == "waiting" and r.get("key")]
+        # Orders picking said were done and passed to the decision maker
+        waiting += [(_answered, r) for r in a["picking"].get(DONE_BY) or [] if r.get("outcome") == "asked"]
+        for carry_out, r in waiting:
             try:
-                ok, note = dm.approve(APPROVAL_WHAT, f"#{r['issue']} {r.get('title', '')}", r["key"])
-                _apply_verdict(k, desk, a, r, ok, note)
-            except desks.ItemChanged as e:
-                # The Order changed after the keeper approved it: not locked or dispatched; a new inbox item asks the
-                # decision maker again (with the current text).
-                r["key"] = f"{r['key']}:changed"
-                r["reason"] = str(e)
-                k.record.event("order_changed_after_screening", a["id"], issue=r["issue"])
-                changed = True
-                try:
-                    now_ = desk.gh.get_issue(r["issue"]) or {}
-                    dm.approve(APPROVAL_WHAT, f"#{r['issue']} {now_.get('title', '')}\n{WHY_ASKED}{e}。\n"
-                                              f"\n{now_.get('body', '')}", r["key"])
-                except (decision.Waiting, ConfigError):
-                    pass
-                continue
+                changed = carry_out(k, desk, a, r, dm)
             except (decision.Waiting, ConfigError):
                 continue  # not answered yet, or GitHub cannot be reached right now: next round
-            r.update(outcome="approved" if ok else "rejected", reason=note)
-            k.record.event("order_answered", a["id"], issue=r["issue"], approved=ok)
-            changed = True
-            done += 1
-        for rec in p.get(DONE_BY) or []:  # Orders picking said were done and passed to the decision maker: carry out the answered ones
-            if rec.get("outcome") == "asked" and _answered(k, desk, a, rec, dm):
-                changed = True
+            except Exception as e:
+                why = f"{type(e).__name__}: {brief(str(e), 200)}"
+                if changed := r.get("problem") != why:
+                    r["problem"] = why
+                    k.record.event("order_answer_failed", a["id"], issue=r.get("issue"), why=why)
+                    dm.report(f"The Kernel could not carry out the answer on #{r.get('issue')} ({why}). It keeps trying. "
+                              f"To have the Order done now, use `sia approve {r.get('issue')}`.")
+            if changed:
+                k.runs.save(a)
                 done += 1
-        if changed:
-            k.runs.save(a)
     return done
 
 
-def _approve(k, desk, a: dict, n: int, why: str, auto: bool, note: str = "", expect: str | None = None) -> None:
-    order_ops.approve_and_lock(desk, n, why, a["id"], note=note, expect=expect)
+def _draft_answered(k, desk, a: dict, r: dict, dm) -> bool:
+    """A draft waiting for the decision maker: carry out the answer, if there is one, on the Order as it is now. True
+    when the draft's record changed."""
+    from kernel import keeper
+    n, item = r["issue"], dm.item(r["key"])
+    if item and item["status"] != "answered":
+        return False
+    issue = desk.gh.get_issue(n)
+    if item is None:  # cut off after the record named the item and before the inbox had it
+        if why := order_ops.order_problem(desk, n, issue):
+            r.update(outcome="left", reason=why)
+        else:
+            _ask(k, a, r, issue, dm)
+        return True
+    ok, note, by_keeper = bool(item["approved"]), item.get("note", ""), keeper.screened(k, r["key"])
+    rec = desk.items.get(n)
+    locked_at = (rec.get("lock") or {}).get("locked_at")
+    since = bool(locked_at) and datetime.fromisoformat(locked_at) >= datetime.fromisoformat(item["answered_at"])
+    if ok and since and rec.get("approved"):
+        pass  # in force already: an approval cut off before it reached this record, or `sia approve`
+    elif why := _moved_on(desk, n, issue, item, since, bool(by_keeper)):
+        r.update(outcome="left", reason=why)
+        k.record.event("order_answer_left", a["id"], issue=n, approved=ok, why=why)
+        dm.report(f"The answer on #{n} (item {item['number']}: {'approved' if ok else 'not approved'}) was not carried out: {why} "
+                  "The Kernel left the Order as it is.")
+        return True
+    else:
+        try:
+            if ok and by_keeper and runs.is_abandoned(a):
+                raise desks.ItemChanged(f"A person abandoned the round that proposed #{n}, so the keeper's approval does not count")
+            if ok and not by_keeper and edited(item, issue, note):
+                raise desks.ItemChanged
+            if ok and order_ops.FAILED_LABEL in issue["labels"]:
+                desk.gh.remove_label(n, order_ops.FAILED_LABEL)  # as `sia approve` does: with it the Order is never dispatched
+            _apply_verdict(k, desk, a, r, ok, note, keeper.item_digest(issue) if ok and not by_keeper else None)
+        except desks.ItemChanged as e:  # not locked or dispatched: the decision maker is asked again, with the current text
+            k.record.event("order_changed_after_screening", a["id"], issue=n)
+            r.update(key=f"{r['key']}:changed", reason=str(e) if by_keeper else
+                     f"The title or body of #{n} changed after you were asked. The Kernel did not lock it")
+            _ask(k, a, r, desk.gh.get_issue(n) or issue, dm)
+            return True
+    r.update(outcome="approved" if ok else "rejected", reason=note)
+    k.record.event("order_answered", a["id"], issue=n, approved=ok)
+    return True
+
+
+def _moved_on(desk, n: int, issue: dict | None, item: dict, approved_since: bool, by_keeper: bool) -> str:
+    """What happened to Order #n after this answer that carrying the answer out would override; "" when nothing did."""
+    otherwise = f"`sia approve {n}` has it done; closing it on GitHub turns it down."
+    if approved_since:
+        return f"#{n} was approved after that. {otherwise}"
+    problem = order_ops.order_problem(desk, n, issue)
+    if problem and item["approved"]:
+        return problem
+    if issue is None or issue["state"] != "open" or by_keeper:  # the keeper's fingerprint covers the labels that matter to it
+        return ""
+    then, labels = item.get("labels"), set(issue["labels"])
+    if then is None:  # not looked up at the answer: those picking itself files are no change
+        same = labels <= {LABEL, *order_drafts.ALLOWED_LABELS}
+    else:  # the Kernel takes the failed label off itself, on a try that was then cut off
+        same = labels in (set(then), set(then) - {order_ops.FAILED_LABEL})
+    return "" if same else f"its labels changed (now {', '.join(sorted(labels)) or 'none'}). {otherwise}"
+
+
+def _ask(k, a: dict, r: dict, issue: dict, dm) -> None:
+    """Ask the decision maker about this draft's Order as it is now, for the reason in its record. The record is saved
+    first: from the moment the inbox has the item, an answer to it counts."""
+    k.runs.save(a)
+    try:
+        dm.approve(APPROVAL_WHAT, _order_ask(r["issue"], issue["title"], r["reason"], issue["body"]), r["key"])
+    except decision.Waiting:
+        pass
+
+
+def _approve(k, desk, a: dict, n: int, why: str, auto: bool, note: str = "", expect: str | None = None,
+             screened: str | None = None) -> None:
+    order_ops.approve_and_lock(desk, n, why, a["id"], note=note, expect=expect, screened=screened)
     if auto:
         k.record.event("order_auto_approved", a["id"], issue=n)
         desk.gh.comment(n, "The Kernel auto-approved this Order proposed by picking, as configured (it involves none of: " + MUST_BE_A_PERSON + ").")
@@ -1267,7 +1352,7 @@ def _summary(a: dict) -> str:
     return text.rstrip() + (" Also: " + "; ".join(extra) + "." if extra else "")
 
 
-OUTCOME_PLAIN = {"dropped": "dropped", "auto_approved": "auto-approved", "approved": "approved by the decision maker",
+OUTCOME_PLAIN = {"dropped": "dropped", "left": "answered, but left as it was", "auto_approved": "auto-approved", "approved": "approved by the decision maker",
                  "rejected": "not approved by the decision maker", "waiting": "waiting for the decision maker's approval"}
 
 

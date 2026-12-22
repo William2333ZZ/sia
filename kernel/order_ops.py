@@ -40,6 +40,8 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
         from kernel import keeper
         if issue is None or keeper.item_digest(issue) != screened:
             raise desks.ItemChanged(f"The title, body or project label of {desk.show(n)} changed after the triage agent read it. The Kernel did not lock it")
+    if issue is None:
+        raise ConfigError(f"{desk.show(n)} not approved: it does not exist, or was not opened by a trusted account.")
     body = desks.with_note(issue["body"], note, by)
     if body != issue["body"]:
         gh.edit_body(n, body)
@@ -62,6 +64,25 @@ def _approve_and_lock(k, gh, n: int, *args, **kw) -> None:
     approve_and_lock(desks.sia(k), n, *args, **kw)
 
 
+def order_problem(desk: desks.Desk, n: int, issue: dict | None) -> str:
+    """What about Order n itself, as fetched now, keeps it from being approved; "" when nothing does."""
+    if issue is None:
+        return (f"{desk.show(n)} does not exist, or was not opened by a trusted account"
+                " (only the repository owner and the accounts in the Kernel config's github.trusted_authors count, ADR-0036).")
+    if issue["state"] != "open":
+        return f"{desk.show(n)} is closed. Reopen it on GitHub first."
+    why = desks.wrong_queue(desk, issue)
+    return f"{desk.show(n)}: {why}." if why else ""
+
+
+def why_not_approvable(desk: desks.Desk, n: int, issue: dict | None) -> str:
+    """Why `sia approve n` would be refused now; "" when it would not."""
+    if problem := order_problem(desk, n, issue):
+        return problem
+    why = desk.why_not_writable()
+    return f"{desk.show(n)}: {why}." if why else ""
+
+
 def approve(k, numbers: list) -> tuple[bool, str]:
     """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like my-app#3."""
     chosen = []
@@ -69,13 +90,9 @@ def approve(k, numbers: list) -> tuple[bool, str]:
         name, n = desks.parse(text)
         desk = desks.named(k, name)
         issue = desk.gh.get_issue(n)
-        if issue is None or issue["state"] != "open":
-            return False, (f"Not approved: {desk.show(n)} does not exist, is closed, or was not opened by a trusted account"
-                           " (only the repository owner and the accounts in the Kernel config's github.trusted_authors count, ADR-0036)."
-                           " To do what someone else asked, open an Order of your own that says it clearly, and approve that one.")
-        why_not = desk.why_not_writable() or desks.wrong_queue(desk, issue)
-        if why_not:
-            return False, f"Not approved: {desk.show(n)}: {why_not}."
+        if why_not := why_not_approvable(desk, n, issue):
+            return False, f"Not approved: {why_not}" + (
+                "" if issue else " To do what someone else asked, open an Order of your own that says it clearly, and approve that one.")
         chosen.append((desk, n, issue))
     lines = []
     for desk, n, issue in chosen:
