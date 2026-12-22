@@ -105,8 +105,9 @@ def approve(k, numbers: list) -> tuple[bool, str]:
 
 
 def _as_shown(desk: desks.Desk, n: int, issue: dict) -> str:
-    """Order n's title and whole text, for the inbox item that approves it: only the Order's own lines start with "│ "."""
-    return f"{desk.show(n)} {triage.said(issue.get('title', ''))}\n{triage.quoted(issue.get('body') or '')}"
+    """Order n's title and whole text, for the inbox item that approves it: only the Order's own lines start with "│ ",
+    and its title is one line, so that no Order can write a line of the item."""
+    return f"{desk.show(n)} {triage.said(' '.join((issue.get('title') or '').split()))}\n{triage.quoted(issue.get('body') or '')}"
 
 
 def _approve_as_shown(k, a: dict, desk: desks.Desk, orders: dict[str, int], ask, lock) -> tuple[bool, str, list[int]]:
@@ -116,10 +117,10 @@ def _approve_as_shown(k, a: dict, desk: desks.Desk, orders: dict[str, int], ask,
     `again` added to the item's key and `changed`, why they are asked about again: (approved, note). lock(n, note, again,
     the fingerprint of what was asked about) locks one. Returns (all approved, the last note, those turned down)."""
     from kernel import keeper
-    again = changed = ""
+    again = changed = nth = ""  # nth goes before the name of an Order, which an agent chose: no two memos are called the same
     while True:
         issues = {n: desk.gh.get_issue(n) or {} for n in orders.values()}
-        seen = {of: workflow_host.once(k, a, f"screened{of}{again}", lambda: keeper.item_digest(issues[n])) for of, n in orders.items()}
+        seen = {of: workflow_host.once(k, a, f"screened{nth}{of}", lambda: keeper.item_digest(issues[n])) for of, n in orders.items()}
         ok, note = ask(issues, again, changed)
         if not ok:
             return False, note, list(orders.values())
@@ -131,11 +132,11 @@ def _approve_as_shown(k, a: dict, desk: desks.Desk, orders: dict[str, int], ask,
                 k.record.event("order_changed_after_screening", a["id"], **desk.ref(n))
                 return str(e)
             return ""
-        why = {of: workflow_host.once(k, a, f"changed{of}{again}", lambda: why_changed(of, n)) for of, n in orders.items()}
+        why = {of: workflow_host.once(k, a, f"changed{nth}{of}", lambda: why_changed(of, n)) for of, n in orders.items()}
         orders = {of: n for of, n in orders.items() if why[of]}
         if not orders:
             return True, note, []
-        again, changed = again + ":changed", ". ".join(filter(None, why.values()))
+        again, nth, changed = again + ":changed", str(int(nth or 1) + 1), ". ".join(filter(None, why.values()))
 
 
 def _own_project(a: dict) -> tuple[str | None, tuple[str, ...]]:
@@ -323,7 +324,7 @@ def op_suggest_label(k, a, op):
             escalate = changed or ("The Order to approve was not filed by this Run: a person decides" if not mine else
                         f"The reviewer's suggestion says it changes Kernel files ({', '.join(touched[:5])}): a person decides" if touched else "")
             ok, dm_note = dm.approve(
-                decision.LABEL_APPROVAL, f"{desk.show(n)}: {note}" + (f"\nKernel note: {reach}" if reach else "")
+                decision.LABEL_APPROVAL, f"{desk.show(n)}, as the reviewer suggests it:\n{triage.quoted(note)}" + (f"\nKernel note: {reach}" if reach else "")
                 + (f"\nAsked again: {changed}." if changed else "") + f"\n\nThe Order, with its whole text:\n\n{_as_shown(desk, n, issue)}",
                 key, shows_orders=True, attempt=a, issue=desk.issue(n), escalate=escalate,
                 screen=f"{issue.get('title', '')}\n{note}" + ("" if desk.is_sia else f"\n{issue.get('body') or ''}"),

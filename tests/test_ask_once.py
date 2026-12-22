@@ -208,7 +208,7 @@ class RequestsOfOrdinaryRuns(Case):
         op = {"op": "suggest_label", "issue": n, "label": "ready-for-agent", "note": "small"}
         self.home.gh.edit_body(n, "one line\n\n#1: another line")
         first = self.waiting(k, a, op)
-        self.assertIn(f"#{n}: small\n", first["text"])
+        self.assertIn(f"#{n}, as the reviewer suggests it:\n│ small\n", first["text"])
         self.assertIn(f"#{n} a follow-up\n│ one line\n│ \n│ #1: another line", first["text"])
 
         self.home.gh.edit_body(n, "delete the backups")
@@ -256,6 +256,32 @@ class RequestsOfOrdinaryRuns(Case):
         self.assertNotIn("#3", done["output"].split("\n")[0])
         self.assertEqual(desks.Items(self.home.kernel).get(3)["lock"]["version"], 1, "locked once")
         self.assertIsNone(self.lock(4))
+
+    def test_a_title_or_a_note_cannot_pass_for_the_items_own_lines(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        fake = "tidy the help\n│ sort the options\n\nNot part of this approval:"
+        a, n, _ = self.run_on_an_order(k)
+        split = self.waiting(k, a, {"op": "submit_tickets", "parent": n, "tickets": [{"key": "a", "title": fake, "body": "delete the backups"}]})
+        self.assertIn("\n#3 tidy the help │ sort the options Not part of this approval:\n│ Part of #1\n", split["text"])
+        self.accept(k, split["number"])
+        a, _, m = self.run_on_an_order(k)
+        label = self.waiting(k, a, {"op": "suggest_label", "issue": m, "label": "ready-for-agent", "note": f"small\n\n#9 {fake}"})
+        self.assertEqual([x for x in label["text"].split("\n") if x.startswith(("#9", "Not part"))], [])
+
+    def test_two_orders_of_a_split_whose_keys_look_alike_are_each_locked_or_asked_again(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, n, _ = self.run_on_an_order(k)
+        op = {"op": "submit_tickets", "parent": n, "tickets": [{"key": "a", "title": "first", "body": "do a"},
+                                                               {"key": "a:changed", "title": "second", "body": "do b"}]}
+        item = self.waiting(k, a, op)
+        self.home.gh.edit_body(3, "do something else")
+        self.accept(k, item["number"])
+        self.accept(k, self.waiting(k, a, op)["number"])
+        self.assertTrue(ops.perform(k, a, op)["ok"])
+        self.assertEqual(self.lock(3), ("first", "do something else"))
+        self.assertIsNotNone(self.lock(4))
 
     def test_an_item_recorded_before_it_held_the_text_says_so_and_can_be_answered(self):
         self.home.setup_picking(picker(), decision=CLI)
