@@ -106,7 +106,7 @@ class Onboarding(Case):
         from kernel import config, line_packages, onboard, supervisor
         pkg = self.shared_line()
         k = supervisor.Kernel(self.home.path)
-        plan = onboard._plan(k, "someone/sia-front", "front", None, None, None, None, str(pkg))
+        plan = onboard.look(k, "someone/sia-front", "front", line=str(pkg))
         with k.config.rewrite() as raw:  # someone else changes front's registration between the look and the change
             raw["projects"]["front"]["goal"] = "changed"
         with self.assertRaises(config.Unchanged):
@@ -119,7 +119,7 @@ class Onboarding(Case):
         from kernel import filelock, line_packages, onboard, supervisor
         pkg = self.shared_line()
         k = supervisor.Kernel(self.home.path)
-        plan = onboard._plan(k, "someone/sia-front", "front", None, None, None, None, str(pkg))
+        plan = onboard.look(k, "someone/sia-front", "front", line=str(pkg))
         real = filelock.replace_text
 
         def disk_full(path, text):

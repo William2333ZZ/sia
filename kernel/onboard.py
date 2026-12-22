@@ -36,6 +36,10 @@ class Refused(Exception):
     """Onboarding can't go on; the message says why in plain words."""
 
 
+class NeedsCheck(Refused):
+    """The project is not registered yet, and no check command was given for it."""
+
+
 @dataclass(frozen=True)
 class Step:
     """One line of the report: something that holds once onboarding is done."""
@@ -46,7 +50,7 @@ class Step:
 
 @dataclass
 class Plan:
-    """What onboarding found and what it will change. Built by looking only; _apply does the changes."""
+    """What onboarding found and what it will change. Built by looking only (look); connect does the changes."""
     p: project_tree.Project            # the registration as it will be
     old_entry: dict | None         # the project's config entry as it was (None: not registered yet)
     entry: dict                    # ... and as it will be written
@@ -69,22 +73,30 @@ def command(k, target: str | None, name: str | None = None, check: str | None = 
             dry_run: bool = False) -> tuple[int, str]:
     """`sia project onboard <owner/repo or directory> [--name] [--check] [--branch] [--queue] [--seats] [--line] [--dry-run]`."""
     try:
-        plan = _plan(k, target or "", name, check, branch, queue, seats, line)
+        plan = look(k, target or "", name, check, branch, queue, seats, line)
     except Refused as e:
         return EXIT_REFUSED, f"Not connected: {e}. Nothing was changed."
-    if dry_run or not plan.changes:
-        return EXIT_OK, _report(plan, dry_run)
+    return (EXIT_OK, _report(plan, dry_run)) if dry_run else connect(k, plan)
+
+
+def connect(k, plan: Plan) -> tuple[int, str]:
+    """Make the changes of a plan look() gave, if it has any, and report them."""
+    if not plan.changes:
+        return EXIT_OK, _report(plan, False)
     try:
         _apply(k, plan)
     except (Refused, config.Unchanged, ConfigError, OSError) as e:
         return EXIT_FAILED, (f"Not fully connected: {brief(str(e), 400).rstrip('。.')}. What was done stays. Run the same command "
                              "again to go on; what was done is not done twice.")
-    return EXIT_OK, _report(plan, dry_run)
+    return EXIT_OK, _report(plan, False)
 
 
 # ====================================================================== look
 
-def _plan(k, target: str, name, check, branch, queue, seats, line) -> Plan:
+def look(k, target: str, name: str | None = None, check: str | None = None, branch: str | None = None,
+         queue: str | None = None, seats: int | None = None, line: str | None = None) -> Plan:
+    """What connecting target would change, changing nothing. Refused when it cannot be done (NeedsCheck: only the
+    check command is missing)."""
     raw = k.config.raw()
     reg, problem = projects.registry(raw)
     if problem:
@@ -115,8 +127,8 @@ def _plan(k, target: str, name, check, branch, queue, seats, line) -> Plan:
         except ValueError as e:
             raise Refused(f"The check command is written wrong ({e})") from None
     if not entry.get("check"):
-        raise Refused("The first time this project is connected it needs a check command: --check \"<command>\" "
-                      "(the Kernel runs only this one, and merges only when it passes)")
+        raise NeedsCheck("The first time this project is connected it needs a check command: --check \"<command>\" "
+                         "(the Kernel runs only this one, and merges only when it passes)")
     if queue and (queue == "own" or "queue" in entry):
         entry["queue"] = queue
     install, entry_line = _line(k, name, line)
@@ -178,17 +190,23 @@ def _reach(k, plan: Plan) -> tuple[Step, dict]:
                 + ("" if refs or plan.seed else f"; it is empty now, and the Kernel creates the {p.branch} branch when the first Order is done")), refs
 
 
+def head_of(folder: Path) -> str:
+    """The commit a project folder is at, which its Orders start from; Refused when there is none to read."""
+    try:
+        head = project_tree.remote_refs(str(folder)).get("HEAD")
+    except ConfigError as e:
+        raise Refused(f"Cannot read commits from {folder} ({brief(str(e), 200)})") from None
+    if head is None:
+        raise Refused(f"{folder} has no commit yet, so there is nothing to push into the project's repo")
+    return head
+
+
 def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
     """A local queue's project given as a directory: its HEAD becomes the target branch, while that branch is not there."""
     if plan.seed is None:
         return []
     p, src = plan.p, plan.seed
-    try:
-        mine = project_tree.remote_refs(str(src)).get("HEAD")
-    except ConfigError as e:
-        raise Refused(f"Cannot read commits from {src} ({brief(str(e), 200)})") from None
-    if mine is None:
-        raise Refused(f"{src} has no commit yet, so there is nothing to push into the project's repo")
+    mine = head_of(src)
     there = refs.get(f"refs/heads/{p.branch}")
     if there is None:
         if problem := project_tree.missing_branch(p, set(refs)):
@@ -373,12 +391,16 @@ def _apply(k, plan: Plan) -> None:
                        steps=[s.text for s in plan.steps if s.change])
 
 
+def told(s: Step, dry_run: bool) -> str:
+    """One step of the plan as a person reads it."""
+    mark = ("Will do: " if dry_run else "Done: ") if s.change else "Already: "
+    return f"- {mark}{s.text}" + (f". {s.undo}" if s.change and s.undo else "")
+
+
 def _report(plan: Plan, dry_run: bool) -> str:
     p = plan.p
     out = [f"Project {p.name} (branch {p.branch} of {p.repo})" + (", a look only, no change (--dry-run):" if dry_run else ":")]
-    for s in plan.steps:
-        mark = ("Will do: " if dry_run else "Done: ") if s.change else "Already: "
-        out.append(f"- {mark}{s.text}" + (f". {s.undo}" if s.change and s.undo else ""))
+    out += [told(s, dry_run) for s in plan.steps]
     if not plan.changes:
         out.append(f"Nothing changed: {p.name} is connected already.")
     elif dry_run:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import time
@@ -83,7 +84,7 @@ def keychain_fix(k) -> str:
 
 
 def _sia(k) -> str:
-    return f"sia --home {k.home}"
+    return f"sia --home {shlex.quote(str(k.home))}"
 
 
 # ---------------------------------------------------------------- check
@@ -156,6 +157,14 @@ def _check_mcode(k) -> str:
     except ConfigError as e:
         return str(e)
     return agents.mcode_problem(settings, k.home)
+
+
+def claude_sign_in(k) -> tuple[int, str]:
+    """`sia claude-login`: the user runs it once in a terminal (kernel/claude_login.py), on the network the Kernel
+    config names. A config that names none is refused before anything runs."""
+    if unread := k.config.read_machine(required=True):
+        return 2, unread
+    return claude_login.run(k.kernel_dir, launcher.find("claude-code"), launcher.outside_env())
 
 
 def sign_in(k) -> tuple[int, str]:

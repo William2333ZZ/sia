@@ -43,7 +43,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from kernel import claude_login, desks, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
+from kernel import desks, keeper, kernel_flow, kernels, own_commands, publish, version_flow
 from kernel import demo, doctor, login_check, runs, service, sia_switch
 from kernel.supervisor import Kernel
 
@@ -228,9 +228,7 @@ def main(argv: list[str]) -> int:
     elif args.cmd == "approve":
         code, report = kernel.approve(args.numbers)
     elif args.cmd == "claude-login":
-        unread = kernel.config.read_machine(required=True)
-        code, report = (2, unread) if unread else claude_login.run(kernel.kernel_dir, launcher.find("claude-code"),
-                                                                   launcher.outside_env())
+        code, report = login_check.claude_sign_in(kernel)
     elif args.cmd == "mcode-login":
         unread = kernel.config.read_machine(required=True)
         code, report = (2, unread) if unread else login_check.sign_in(kernel)

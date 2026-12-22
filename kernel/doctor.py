@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
 import socket
 import sys
@@ -36,31 +37,52 @@ class Check:
     fix: str = ""
 
 
+def sia(home: Path | None = None) -> str:
+    """The command that runs this SIA (on that home), to paste into a shell. It says `python3` when that is the
+    Python running now, else that Python's own path."""
+    same = os.path.realpath(shutil.which("python3") or "") == os.path.realpath(sys.executable)
+    return shlex.join(["python3" if same else sys.executable, str(ENTRY), *(["--home", str(home)] if home else [])])
+
+
 def check(k, login: bool = True) -> tuple[int, str]:
-    """`sia doctor`: this machine, then the home k. Exit 0 when nothing required is missing, else 1. The agent
-    programs' live login check runs last, only when every other check passed; login=False leaves it out."""
-    raw = k.config.raw() if k.config.real.is_file() else None
-    programs = _programs(k, raw)
-    checks = [*machine(), *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *_shell_proxy(), *programs[1:],
-              _disk(k.home)]
-    if raw is not None and programs[1:]:
-        if not login:
-            checks.append(Check(None, "the agent programs' login was not checked (--no-login-check)"))
-        elif any(c.ok is False for c in checks):
-            checks.append(Check(None, "the agent programs' login is checked once the checks above pass"))
-        else:
-            checks += _logins(k, raw)
-    failed = sum(c.ok is False for c in checks)
+    """`sia doctor`: exit 0 when nothing required is missing, else 1, and the checks as a person reads them."""
+    found = checks(k, login)
+    failed = sum(c.ok is False for c in found)
     return (1 if failed else 0), "\n".join([
-        f"sia doctor: this machine, and the SIA home {k.home}", f"  {kernels.about()}", "", *shown(checks), "",
+        f"sia doctor: this machine, and the SIA home {k.home}", f"  {kernels.about()}", "", *shown(found), "",
         f"{failed} required check(s) failed: fix them and run `sia doctor` again." if failed
         else "Nothing required is missing."])
+
+
+def checks(k, login: bool = True) -> list[Check]:
+    """This machine, then the home k. The agent programs' live login check runs last, only when every other check
+    passed; login=False leaves it out."""
+    raw = k.config.raw() if k.config.real.is_file() else None
+    programs = _programs(k, raw)
+    found = [*machine(), *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *_shell_proxy(), *programs[1:],
+             _disk(k.home)]
+    if raw is not None and programs[1:]:
+        if not login:
+            found.append(Check(None, "the agent programs' login was not checked (--no-login-check)"))
+        elif any(c.ok is False for c in found):
+            found.append(Check(None, "the agent programs' login is checked once the checks above pass"))
+        else:
+            found += _logins(k, raw)
+    return found
 
 
 def machine() -> list[Check]:
     """What any Run needs of this machine, whatever the home: Python, the sandbox, git. `sia demo` asks the same."""
     return [_python(), *_sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
                                                        "package manager's git.")]
+
+
+def installed(name: str) -> Check:
+    """The agent program is on this machine, in a form the sandbox runs."""
+    there = _tool(name, True, agents.install_fix(name))
+    if there.ok and (unready := agents.not_installed(name)):  # found, but not in a form the sandbox runs
+        return Check(False, unready.why, unready.fix)
+    return there
 
 
 def shown(checks: list[Check]) -> list[str]:
@@ -76,7 +98,7 @@ def shown(checks: list[Check]) -> list[str]:
 def _python() -> Check:
     here = f"Python {'.'.join(map(str, sys.version_info[:3]))} at {sys.executable}"
     fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's (`brew install python`): "
-           "python3 {} ...".format(*MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, ENTRY))
+           "python3 {} ...".format(*MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, shlex.quote(str(ENTRY))))
     if sys.version_info < MINIMUM_PYTHON:
         return Check(False, f"{here}: SIA needs Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer", fix)
     if why := launcher.python_problem():
@@ -126,7 +148,7 @@ def _home(k, raw: dict | None, installed: bool) -> list[Check]:
                  f"Choose a home you can write, or fix the permissions of {place}.")]
     if raw is None:
         out.append(Check(False, f"no Kernel config at {k.config.real}",
-                         f"Make one: python3 {ENTRY} init {k.home} --usd 5 --minutes 60"))
+                         f"Make one: {sia()} init {shlex.quote(str(k.home))} --usd 5 --minutes 60"))
         return out
     try:
         if installed:
@@ -205,10 +227,7 @@ def _programs(k, raw: dict | None) -> list[Check]:
             out.append(Check(False, unready.why, unready.fix) if unready
                        else Check(True, f"{supply.program(name).plain} is installed and can start"))
             continue
-        installed = _tool(name, True, agents.install_fix(name))
-        if installed.ok and (unready := agents.not_installed(name)):  # found, but not in a form the sandbox runs
-            installed = Check(False, unready.why, unready.fix)
-        out.append(installed)
+        out.append(installed(name))
     if launcher.SYSTEM == "linux":
         out += _on_linux(_real_programs(k, raw), (raw or {}).get("linux"))
     return [Check(all(c.ok is not False for c in out), ""), *out]
@@ -284,43 +303,57 @@ def _existing(path: Path) -> Path:
 
 # ---------------------------------------------------------------- sia init
 
-def init(argv: list[str]) -> int:
-    """`sia init <home> --usd N --minutes N [--proxy URL]`: a new home with a minimal valid Kernel config, then the
-    next commands. Writes nothing when the home already has a Kernel."""
-    p = argparse.ArgumentParser(prog="sia init", description=(
-        "Make a new SIA home with a minimal Kernel config: one seat, the first agent program as implementer and "
-        "reviewer, the local queue (nothing on GitHub), project pull requests left for you to merge, your caps for "
-        "each Run. It creates nothing on GitHub and changes no login."))
-    p.add_argument("home", help="the folder to make, such as ~/sia-home")
-    p.add_argument("--usd", required=True, type=_positive, help="each Run's spend cap in dollars at public prices, "
-                                                                 "such as 5 (a backstop: plans count usage instead)")
-    p.add_argument("--minutes", required=True, type=_positive, help="each Run's time cap in minutes, such as 60")
-    p.add_argument("--proxy", help="http://HOST:PORT when this machine reaches the internet through an HTTP proxy "
-                                   "(a SOCKS-only proxy is not supported); leave it out to connect directly")
-    args = p.parse_args(argv)
-    home = Path(os.path.realpath(os.path.expanduser(args.home)))
+def make_home(home: Path, usd: int | float, minutes: int | float, proxy: str | None) -> Path:
+    """Write the one file of a new home, its minimal valid Kernel config, and return it. ConfigError, and nothing is
+    written, when the home has a Kernel already or the proxy is wrong."""
     kernel_dir = home / "kernel"
     if kernel_dir.exists():
-        print(f"sia init: {home} already has a Kernel ({kernel_dir}); nothing was written.", file=sys.stderr)
-        return 2
-    try:
-        launcher.checked_network({"proxy": args.proxy})
-    except limits.ConfigError as e:
-        print(f"sia init: --proxy: {str(e).split(': ', 1)[-1]}", file=sys.stderr)
-        return 2
+        raise limits.ConfigError(f"{home} already has a Kernel ({kernel_dir}); nothing was written.")
+    checked_proxy(proxy)
     first = supply.program(supply.FIRST)
-    raw = {"limits": {"per_attempt_usd": args.usd, "per_attempt_minutes": args.minutes},
+    raw = {"limits": {"per_attempt_usd": usd, "per_attempt_minutes": minutes},
            "agent": {"slots": [{"implementer": first.name, "reviewer": first.name}]},
            "parallel_attempts": 1,
-           "network": {"proxy": args.proxy},
+           "network": {"proxy": proxy},
            "github": {"kind": "local"},
            "merge_projects": False,
            "decision_maker": {"kind": "cli"}}
     kernel_dir.mkdir(parents=True)
     file = kernel_dir / "config.json"
     file.write_text(json.dumps(raw, indent=2) + "\n")
-    config.check(file)  # what serve reads: a mistake here is a bug in this command
-    sia = f"python3 {ENTRY} --home {home}"
+    config.check(file)  # what serve reads: a mistake here is a bug in this function
+    return file
+
+
+def checked_proxy(url: str | None) -> str | None:
+    """The proxy a new home may name: http://HOST:PORT, or None to connect directly. ConfigError for anything else."""
+    try:
+        launcher.checked_network({"proxy": url})
+    except limits.ConfigError as e:
+        raise limits.ConfigError(f"--proxy: {limits.refusal_reason(e)}") from None
+    return url
+
+
+def init(argv: list[str]) -> int:
+    """`sia init <home> --usd N --minutes N [--proxy URL]`: make_home, then the next commands."""
+    p = argparse.ArgumentParser(prog="sia init", description=(
+        "Make a new SIA home with a minimal Kernel config: one seat, the first agent program as implementer and "
+        "reviewer, the local queue (nothing on GitHub), project pull requests left for you to merge, your caps for "
+        "each Run. It creates nothing on GitHub and changes no login."))
+    p.add_argument("home", help="the folder to make, such as ~/sia-home")
+    p.add_argument("--usd", required=True, type=positive, help="each Run's spend cap in dollars at public prices, "
+                                                                 "such as 5 (a backstop: plans count usage instead)")
+    p.add_argument("--minutes", required=True, type=positive, help="each Run's time cap in minutes, such as 60")
+    p.add_argument("--proxy", help="http://HOST:PORT when this machine reaches the internet through an HTTP proxy "
+                                   "(a SOCKS-only proxy is not supported); leave it out to connect directly")
+    args = p.parse_args(argv)
+    home = Path(os.path.realpath(os.path.expanduser(args.home)))
+    try:
+        file = make_home(home, args.usd, args.minutes, args.proxy)
+    except limits.ConfigError as e:
+        print(f"sia init: {e}", file=sys.stderr)
+        return 2
+    first, me = supply.program(supply.FIRST), sia(home)
     shell = shell_proxy_names()
     lines = [f"Made the SIA home {home}. Its Kernel config, {file}, has one seat with {first.plain} as implementer "
              f"and reviewer, the local queue, Runs capped at ${args.usd} and {args.minutes} minutes, and "
@@ -331,16 +364,16 @@ def init(argv: list[str]) -> int:
         lines.append(f"Your shell sets {', '.join(shell)}, which SIA does not use: this config connects directly. If "
                      'this machine needs a proxy, set "network" in the config to {"proxy": "http://HOST:PORT"}. Only '
                      "an HTTP proxy works; a SOCKS-only proxy is not supported.")
-    lines += ["", "Check this machine and the home:", f"  {sia} doctor", "", "Then:"]
-    steps = ([f"{sia} {first.login}    (you run it once: a login of SIA's own)"] if first.login else []) + [
-        f'{sia} project onboard <your project folder> --check "<test command>" --dry-run',
-        f"{sia} serve"]
+    lines += ["", "Check this machine and the home:", f"  {me} doctor", "", "Then:"]
+    steps = ([f"{me} {first.login}    (you run it once: a login of SIA's own)"] if first.login else []) + [
+        f'{me} project onboard <your project folder> --check "<test command>" --dry-run',
+        f"{me} serve"]
     lines += [f"  {n}. {step}" for n, step in enumerate(steps, 1)]
     print("\n".join(lines))
     return 0
 
 
-def _positive(text: str) -> int | float:
+def positive(text: str) -> int | float:
     try:
         value = float(text)
     except ValueError:
