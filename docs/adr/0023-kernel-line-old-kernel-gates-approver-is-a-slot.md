@@ -35,9 +35,19 @@ file, so the record keeps its own file. The other decisions in force are in [REA
   is the whole summary when GitHub can hold it (60,000 characters). When it cannot, the body says so and gives the
   summary's length and sha256, the files and any lost tests, but not one line of the diff.
 - After approval the Kernel checks the candidate: the old Kernel, the new one and the old one again must read
-  each other's state, no related existing test may newly fail or be newly skipped, and `tests/added/` runs in
-  an outer sandbox. Then it stores the tree under its fingerprint, merges the pull request and switches the
-  Kernel.
+  each other's state, no related existing test may newly fail, be newly skipped or give no result where the old
+  Kernel gives one, and `tests/added/` runs in an outer sandbox. A bad exit code that no failed test explains is
+  refused, whatever the old Kernel does. Then it stores the tree under its fingerprint, merges the pull request and
+  switches the Kernel.
+- Each check has one name: `candidate_checks.ORDINARY` lists what an ordinary change is checked for, and
+  `kernel_checks.KERNEL` what a Kernel change is, every ordinary one included. The Run keeps how each ended for its
+  candidate, saved as each starts and ends, and `sia kernel-pending` shows it, before approval and, given the Run,
+  after the Run has ended. A check ends as passed, failed, incomplete (every test that ran passed, some did not run),
+  not runnable here or not run; only the first is a pass, and the others say why. A check that is only a part of a
+  larger one is recorded as that, and the list says where the candidate's own copy is the judge.
+- One gap is known. A test made while its module loads is in no list read from the files. When its class breaks before
+  it runs, nothing says that it is missing if other tests of its module give results and a test that cannot run here
+  explains the bad exit code. No test here is made that way.
 - With `kernel_line.require_guard` (default true) nothing is switched in unless the guard is ticking. In the
   trial period the guard rolls back to the last good Kernel if the dispatcher is not up 180 seconds after the
   switch, or its heartbeat is 600 seconds old on two ticks. A rollback closes the Line and bans the fingerprint

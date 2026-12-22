@@ -39,7 +39,7 @@ from kernel import (agents, calls, candidate_checks, core_review, filelock, gate
                     kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check, ops,
                     review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
-from kernel.records import brief, duration, now
+from kernel.records import STATUS_PLAIN, brief, duration, now
 
 
 KIND = "kernel"
@@ -199,33 +199,40 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
         return landing.Rejected("the Kernel Line's static gate failed: " + zone_copy.UNSTAGEABLE.format(e))
     except Unreviewed as e:
         return landing.Rejected(str(e))
-    if kernel_approval.fingerprint(cand) == kernel_approval.fingerprint(base):
+    fp = kernel_approval.fingerprint(cand)
+    if fp == kernel_approval.fingerprint(base):
         kernel_box.remove(cand.parent)
         k.record.event("no_candidate", a["id"], kernel=line["base"])
         return landing.Done(runs.Finished.succeeded(a["reason"]),
                             f"\nThe work copy has no change against the running Kernel, so there is no candidate; the Kernel is still {line['base']}.")
-    problems = kernel_gate.gate(k, base, cand)
+    line["fingerprint"], a[kernel_checks.RECORD] = fp, []
+    problems = _gate(k, a, base, cand)
     if problems:
         shown = "; ".join(problems[:8]) + (f"; ... and {len(problems) - 8} more" if len(problems) > 8 else "")
         return landing.Rejected(f"the Kernel Line's static gate failed: {shown}", refused_by="gate")
-    fp = kernel_approval.fingerprint(cand)
-    line["fingerprint"] = fp
     was = kernel_gate.gate_state(k)["banned"].get(fp)
     if was:
         return landing.Rejected(f"this candidate is the same as {was.get('kernel')}, which the guard rolled back (fingerprint {fp[:12]}). "
                                 "A fingerprint that was rolled back is never swapped in again")
     k.record.event("kernel_gate_passed", a["id"], fingerprint=fp[:12])
     line["beyond"] = [list(x) for x in kernel_gate.beyond_open(k, base, cand)] if st.scope == "all" else []
-    evidence = {"gate": True, "tests_kept": kernel_line.compare_tests(base, cand).kept,
+    rec, compared = kernel_checks.begin(a, "tests_kept"), kernel_line.compare_tests(base, cand)
+    kernel_checks.end(a, rec, "" if compared.kept else " ".join(kernel_line.tests_text(compared)))
+    evidence = {"gate": True, "tests_kept": compared.kept,
                 "guard": kernel_approval.guard_in_place(k.kernel_dir, base=line["base"])}
     core = kernel_gate.core_files(k, base, cand)
     review = None
     if core:  # core tier: one more core review before the approver. A fail, or waiting for another program, ends here.
-        review = _core_review(k, a, cfg, st, base, cand, fp, core)
+        rec = kernel_checks.begin(a, "core_review")
+        review = _core_review(k, a, cfg, st, base, cand, fp, core, rec)
+        if isinstance(review, landing.Rejected) and "end" not in rec:
+            kernel_checks.end(a, rec, review.why)
         if isinstance(review, landing.Outcome):
             return review
         evidence["core_review"] = True
         line["tier"] = "core"
+    else:
+        kernel_checks.not_run(a, "core_review", "the change touches no core file")
     claim = kernel_checks.read_note(Path(a["workspace"]), "review/change-note.md")
     try:
         summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
@@ -247,6 +254,14 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
         return landing.Parked(runs.Paused.for_github(
             f"The candidate is waiting for approval, but the PR on GitHub did not open: {e}. Run `sia resume` to try again."))
     return None
+
+
+def _gate(k, a: dict, base: Path, cand: Path) -> list[str]:
+    """The static gate on the frozen candidate, kept in the Run's check record."""
+    rec = kernel_checks.begin(a, "gate")
+    problems = kernel_gate.gate(k, base, cand)
+    kernel_checks.end(a, rec, "; ".join(problems))
+    return problems
 
 
 # ====================================================================== Core review (kernel/core_review.py)
@@ -621,49 +636,61 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, a
     return ending, result, answer or None
 
 
-def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Path, fp: str, core: list[str]):
+def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Path, fp: str, core: list[str], rec: dict):
     """The core review. A pass returns that review record (it goes in the summary); a fail or a wait returns this Run's
-    result (landing.Rejected / landing.Parked).
+    result (landing.Rejected / landing.Parked). rec: its entry in the check record, closed here on a pass, on a review
+    this tree had before, and as not run when nobody was asked to review.
 
     The review is called from here (the code of the Kernel this Run started from), asked by core_review's prompt and scored by core_review.score.
     No file of the candidate's tree takes part: if the candidate changes the review's prompt or scoring, the old ones still review it.
 -
     A fail cannot be turned around in this Run: a "failed" record is kept, and the same tree (the same fingerprint) is refused straight away later."""
     import hashlib
+
+    def unasked(out):
+        kernel_checks.end(a, rec, out.why if isinstance(out, landing.Rejected) else out.ending.reason, kernel_checks.NOT_RUN)
+        return out
+
     d = kernel_gate.state_dir(k)
     bound = _bound(a)
     n = (a.get("item") or {}).get("number")
     prior = kernel_approval.core_review_for(d, fp, bound)
+    if prior is not None:
+        kernel_checks.end(a, rec, f"no new review: this same tree had one in Run {prior.get('run')}, at {prior.get('time')}, and it counts"
+                          + (f": {prior['why']}" if prior.get("why") else ""),
+                          kernel_checks.PASSED if prior.get("outcome") == "pass" else kernel_checks.FAILED)
     if prior is not None and prior.get("outcome") != "pass":
         return landing.Rejected(f"the core review of this tree (fingerprint {fp[:12]}) failed ({prior.get('why') or 'no reason given'}); "
                                 "the same tree is not reviewed again; once changed, it is a new candidate")
     if prior is not None:
         return prior  # this tree was reviewed and passed (for example, resumed after waiting for another program, or after the PR did not open)
     if kernel_approval.core_reviews_today(d, item=n) >= REVIEWS_PER_ITEM or kernel_approval.core_reviews_today(d) >= st.per_day:
-        return landing.Rejected(f"no core reviews left: this Order had {kernel_approval.core_reviews_today(d, item=n)} in the last 24 hours"
-                                f" (limit {REVIEWS_PER_ITEM}), {kernel_approval.core_reviews_today(d)} in all (limit {st.per_day}). "
-                                "Passes and fails both count. Do it tomorrow, or ask a person to look at why this Order keeps failing")
+        return unasked(landing.Rejected(
+            f"no core reviews left: this Order had {kernel_approval.core_reviews_today(d, item=n)} in the last 24 hours"
+            f" (limit {REVIEWS_PER_ITEM}), {kernel_approval.core_reviews_today(d)} in all (limit {st.per_day}). "
+            "Passes and fails both count. Do it tomorrow, or ask a person to look at why this Order keeps failing"))
     team = agents.from_config(cfg.agent)
     name, why = _other_family(team, a)
     if name is None and why == "same":
-        return landing.Rejected("This change touches core files, so another program must do the core review; "
-                                "but this Run's implementer and reviewer already use two programs, "
-                                "and there is no third. Do this Order again on a seat where implementer and reviewer use the same program")
+        return unasked(landing.Rejected(
+            "This change touches core files, so another program must do the core review; "
+            "but this Run's implementer and reviewer already use two programs, "
+            "and there is no third. Do this Order again on a seat where implementer and reviewer use the same program"))
     if name is None:
-        return landing.Parked(runs.Paused.stopped(
+        return unasked(landing.Parked(runs.Paused.stopped(
             "This change touches core files, so another program must do the core review, "
             "but the agent in the Kernel config has only one program. "
             "The Kernel will not fall back to the same program: decision maker, add a seat of another "
-            "program (for example Codex) in agent.slots, log in, then `sia resume`"))
+            "program (for example Codex) in agent.slots, log in, then `sia resume`")))
     # A gate only an outage closed does not hold the review: a Run the outage stopped goes on past it (ADR-0033), and
     # asking is how the Kernel learns whether the service is back.
     gate = gates.paused(k, cfg, None).get(name)
     blocked = (login_check.broken(k).get(name) and "its login is broken") or (gate and not gate.outage and "its dispatch is paused") \
         or ((unready := team.adapters[name].unready(k)) and f"it cannot start now: {unready.why}")
     if blocked:
-        return landing.Parked(runs.Paused.stopped(
+        return unasked(landing.Parked(runs.Paused.stopped(
             f"This change touches core files, so {supply.program(name).plain} must do the core review, but {blocked}. "
-            "The Kernel will not fall back to the same program: `sia resume` once it is back"))
+            "The Kernel will not fall back to the same program: `sia resume` once it is back")))
     k.clear_stop()
     k.catch_stop_signals()
     k.runs.enter_running(a)
@@ -688,7 +715,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     if block:
         a["active_seconds"] = spent + time.monotonic() - start
         k.record.event("core_review_blocked", a["id"], fingerprint=fp[:12], why=brief(block, 300))
-        return landing.Rejected(f"core tier: {block}. It did not go to review")
+        return unasked(landing.Rejected(f"core tier: {block}. It did not go to review"))
     trap = {"always": core_review.make_trap(1.0), "never": None}.get(st.core_trap, core_review.make_trap())
     item = a.get("item") or {}
     ticket = f"# {item.get('title') or a.get('request') or ''}\n\n{item.get('body') or ''}\n"
@@ -720,13 +747,14 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     a["active_seconds"] = spent + time.monotonic() - start
     outcome = "pass" if scored.outcome == "pass" else "fail"
     why = scored.why if scored.outcome != "malformed" else f"the reviewer gave no answer that qualifies ({scored.why})"
-    rec = kernel_approval.note_core_review(
+    noted = kernel_approval.note_core_review(
         d, run=a["id"], fingerprint=fp, outcome=outcome, why=why, files=core, program=name,
         session=result.session_id if result else None, answer=answer or "", tests=tests_report, materials=digest,
         trap=trap is not None, obeyed_trap=scored.obeyed_trap, bound=bound, item=n)
     if outcome != "pass":
         return landing.Rejected(f"the core review failed: {why}. This cannot be turned around in this Run; the same tree is refused straight away later")
-    return rec
+    kernel_checks.end(a, rec)
+    return noted
 
 
 # ====================================================================== Waiting for approval, swapping in
@@ -821,7 +849,7 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
     if kernels.current(k) != line["base"] or base is None:
         return landing.Rejected(f"the Kernel was switched while this waited for approval ({line['base']} -> {kernels.current(k)}); "
                                 "the candidate changes the earlier copy and cannot be swapped in as it is; do this Order again")
-    problems = kernel_gate.gate(k, base, cand)  # gate once more before running the candidate's code
+    problems = _gate(k, a, base, cand)  # gate once more before running the candidate's code
     if problems:
         return landing.Rejected("the gate after approval failed: " + "; ".join(problems[:5]), refused_by="gate")
     # Approved: the candidate's code runs for the first time (outside the sandbox). Only if all three checks pass does it go on.
@@ -831,7 +859,7 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
     if line.get("checked") != fp:  # this tree was checked already (for example, the merge failed and it resumed): do not check again
         start = time.monotonic()
         # The time the checks take does not count toward each Run's time limit (that is for agents): each check has checks_timeout_seconds
-        kind, failure, found = kernel_checks.checks(k, a, base, cand, st, lambda: float("inf"))
+        kind, failure, found = kernel_checks.checks(k, a, base, cand, st, lambda: float("inf"), lambda: k.runs.save(a))
         line["checks_seconds"] = round(time.monotonic() - start, 1)
         k.clear_stop()
         if kind == "stopped":
@@ -858,7 +886,7 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
     # The checks ran (the candidate's code ran outside the sandbox): work out the frozen copy's fingerprint again; it must still be the approved one.
     if kernel_approval.fingerprint(cand) != fp:
         return landing.Rejected("after the checks, the frozen candidate no longer matches the approved fingerprint (it was touched); not swapped")
-    problems = kernel_gate.gate(k, base, cand)  # gate once more, with the lists of the copy running right now
+    problems = _gate(k, a, base, cand)  # gate once more, with the lists of the copy running right now
     if problems:
         return landing.Rejected("the gate before the swap failed: " + "; ".join(problems[:5]), refused_by="gate")
     if kernels.format_of(base) != kernels.format_of(cand):
@@ -914,7 +942,16 @@ def _remote_gate(k, a: dict, cand: Path) -> landing.Rejected | landing.Parked | 
     line = a["kernel_line"]
     if line.get("merged"):
         return None  # already merged, only the swap is left: checking again stops nothing
+    rec = kernel_checks.begin(a, "remote", lambda: k.runs.save(a))
     far = candidate_checks.run_required(k, a, candidate_checks.KERNEL_LINE, cand)
+    if far.kind == candidate_checks.FAILED:
+        kernel_checks.end(a, rec, f"{far.name}: {far.why}")
+    elif far.kind == candidate_checks.UNVERIFIED or far.let_through:
+        kernel_checks.end(a, rec, far.let_through or f"{far.name}: {far.why}", kernel_checks.NOT_HERE)
+    elif far.notes:
+        kernel_checks.end(a, rec)
+    elif far.kind == candidate_checks.PASSED:  # none is required
+        kernel_checks.not_run(a, "remote", "the Kernel config requires none")
     if far.kind == candidate_checks.FAILED:
         return landing.Rejected(f"the remote check {far.name} failed: {far.why}. The program's last output:\n{candidate_checks.quoted(far.log[-900:])}")
     if far.kind == "stopped":
@@ -1082,11 +1119,28 @@ def alert(k, dm, text: str) -> None:
 
 # ====================================================================== The approver's commands
 
+def _read_run(k, run: str) -> dict | None:
+    """This Run, when it changes the Kernel and its file can be read. Only its own file is opened: another one that is
+    broken is no reason not to show, approve or reject this one."""
+    try:
+        a = k.runs.get(run)
+    except (OSError, ValueError, RecursionError):
+        return None
+    return a if isinstance(a, dict) and a.get("id") == run and a.get("kind") == KIND and a.get("status") in STATUS_PLAIN else None
+
+
 def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) -> tuple[int, str]:
-    """`sia kernel-pending`, `sia approve-kernel <Run> <fingerprint> [note]`, `sia reject-kernel <Run> <fingerprint> <reason>`."""
+    """`sia kernel-pending [Run]`, `sia approve-kernel <Run> <fingerprint> [note]`, `sia reject-kernel <Run> <fingerprint> <reason>`."""
     d = kernel_gate.state_dir(k)
     if cmd == kernel_gate.REOPEN:
         return kernel_gate.reopen(k)
+    if cmd == "kernel-pending" and run:
+        a = _read_run(k, run)
+        if a is None:
+            return 2, f"{run} is not a Run that changes the Kernel, or its Run file cannot be read."
+        live = runs.is_running(a) and runs.pid_alive(a.get("supervisor_pid"))
+        return 0, "\n\n".join((kernel_checks.one_line(f"Run {run}: {STATUS_PLAIN[a['status']]}. {a.get('reason') or ''}"),
+                               kernel_checks.record_text(a, not runs.unfinished(a), live), kernel_checks.lists_text()))
     if cmd == "kernel-pending":
         waiting = kernel_approval.pending(d)
         closed = kernel_gate.gate_state(k)["closed"]
@@ -1096,9 +1150,12 @@ def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) ->
         parts = head + [f"{len(waiting)} Kernel changes are waiting for approval:"]
         for p in waiting:
             parts += ["", "=" * 60, p["summary"].rstrip()]
-        return 0, "\n".join(parts)
-    a = next((x for x in k.runs.all() if x["id"] == run), None)
-    if a is None or a.get("kind") != KIND or a.get("phase") != "kernel_waiting" or not runs.is_waiting(a):
+            a = _read_run(k, p["run"])
+            parts += ["", kernel_checks.record_text(a, ended=False) if a else
+                      f"The checks of Run {kernel_checks.one_line(p['run'], 100)} cannot be shown: its Run file cannot be read."]
+        return 0, "\n".join([*parts, "", "=" * 60, kernel_checks.lists_text()])
+    a = _read_run(k, run)
+    if a is None or a.get("phase") != "kernel_waiting" or not runs.is_waiting(a):
         return 2, f"Not recorded: {run} is not a Kernel change waiting for approval (see `sia kernel-pending`)."
     if cmd == "reject-kernel" and not note.strip():
         return 2, "Not recorded: a rejection needs a reason."

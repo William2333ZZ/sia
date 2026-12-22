@@ -59,7 +59,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `project onboard`, `add`, `list`, `queue`, `goal`, `line` | Register and configure projects |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back` |
-| `kernel-pending`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA |
+| `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
 | `keeper report`, `triage` | What the keeper and triage agents did |
 | `service install`, `uninstall`, `status` | Keep `serve` running under launchd or systemd |
 | `doctor`, `claude-login`, `mcode-login`, `init`, `publish` | Check the machine, store SIA's Claude login or sign in to SIA's MiniMax Code data directory, make a home, send pending GitHub writes |

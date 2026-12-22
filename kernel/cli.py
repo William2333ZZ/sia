@@ -206,7 +206,8 @@ def main(argv: list[str]) -> int:
         # The Kernel checks the text (answer and reject need one), so a missing text gets a plain message, not a usage line.
         sp.add_argument("text", nargs="?", default="", help=text_help)
     # Kernel Line (ADR-0023): the approver approves or rejects SIA's changes to its own Kernel by fingerprint, typed by hand.
-    sub.add_parser("kernel-pending", help="see the Kernel changes waiting for approval, with their summaries")
+    sub.add_parser("kernel-pending", help="see the Kernel changes waiting for approval, with their summaries and checks"
+                   ).add_argument("run", nargs="?", help="only the checks of this Run's Kernel change, also after it has ended")
     sub.add_parser("reopen-kernel-line", help="reopen the Kernel Line after the guard rolled the Kernel back and a person has dealt with it")
     for name, note_help in (("approve-kernel", "a note (optional)"), ("reject-kernel", "why you reject it")):
         sp = sub.add_parser(name, help=(
@@ -243,7 +244,7 @@ def main(argv: list[str]) -> int:
     elif args.cmd == "switch-sia":
         code, report = sia_switch.command(kernel, args.version, args.back, args.repo)
     elif args.cmd in ("kernel-pending", "reopen-kernel-line"):
-        code, report = kernel_flow.command(kernel, args.cmd, None, None, "")
+        code, report = kernel_flow.command(kernel, args.cmd, getattr(args, "run", None), None, "")
     elif args.cmd in ("approve-kernel", "reject-kernel"):
         code, report = kernel_flow.command(kernel, args.cmd, args.run, args.fingerprint, args.text)
     elif args.cmd == "rollback":
