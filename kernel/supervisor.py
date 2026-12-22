@@ -42,7 +42,7 @@ from pathlib import Path
 from kernel import (agents, config, dispatch, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, picking, projects, resuming,
-                    runs, sandbox_run, survivors, triage)
+                    kernel_line, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
@@ -52,6 +52,16 @@ STOP_ACK_SECONDS = 8  # how long the stop command waits for the supervisor to co
 # What the dispatcher writes into the stop switch on SIGTERM (other stops write Run ids or "all"): a Run stopped this
 # way is recorded with stop_kind "service" (ADR-0033).
 SERVICE_STOP = "SIGTERM"
+
+
+def _visible(shown):
+    """What the inbox shows, printed or for a program, with the characters nobody can see written out: a person approves
+    what they read. The records keep every text as it was asked. GitHub's own editor ends lines with \\r\\n: a line end."""
+    if isinstance(shown, dict):
+        return {k: _visible(v) for k, v in shown.items()}
+    if isinstance(shown, list):
+        return [_visible(v) for v in shown]
+    return kernel_line.visible(shown.replace("\r\n", "\n")) if isinstance(shown, str) else shown
 
 
 class Kernel:
@@ -180,13 +190,13 @@ class Kernel:
         try:
             dm = workflow_host.decision_maker(self)
             if as_json:
-                return runs.EXIT_OK, json.dumps({**dm.inbox_records(self._order_asked_about), **keeper.inbox_records(self)})
+                return runs.EXIT_OK, json.dumps(_visible({**dm.inbox_records(self._order_asked_about), **keeper.inbox_records(self)}))
             text = dm.inbox_text()
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
         held = keeper.inbox_text(self)  # what the keeper handed up and no one has looked at yet (ADR-0026)
         waved = keeper.waved_text(self)  # what it approved past word screen hits (ADR-0040)
-        return runs.EXIT_OK, "\n\n".join(x for x in (text, held, waved) if x)
+        return runs.EXIT_OK, _visible("\n\n".join(x for x in (text, held, waved) if x))
 
     def _order_asked_about(self, item: dict) -> str | None:
         """The Order an inbox item is about, as a person writes it (#5, my-app#3): the one it asks to approve, or for a

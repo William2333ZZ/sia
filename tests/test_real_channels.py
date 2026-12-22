@@ -121,6 +121,17 @@ class DecisionMakerOnTheCommandLine(Case):
         self.assertEqual(item, {"number": 1, "kind": "question", "run": "a-0001", "order": f"#{n}", "about": f"Order #{n}",
                                 "text": posing, "triage": ""})
 
+    def test_the_inbox_shows_characters_a_person_cannot_see(self):
+        asked = "Keep \u202eatad eht eteled\u202c?\r\nzero\u200bwidth \U000e0064\U000e0065 \x1b[2K & <b>\n\ttab\rback"
+        shown = "Keep \\u202eatad eht eteled\\u202c?\nzero\\u200bwidth \\U000e0064\\U000e0065 \\x1b[2K & <b>\n\ttab\\rback"
+        self.config(implementer_ok(extra_first=[{"ask": asked, "result": {"skill": "implement"}}]))
+        self.home.file_and_approve()
+        self.sia("serve", expect=3)
+        self.assertIn(shown, self.sia("inbox", expect=0))
+        [item] = json.loads(self.sia("inbox", "--json", expect=0))["items"]
+        self.assertEqual(item["text"], shown)
+        self.assertEqual(self.inbox()[0]["question"], asked, "the record keeps the words as asked")
+
     def test_approval_waits_and_a_rejection_goes_back_without_redoing_the_issue(self):
         impl = implementer_ok(extra_first=[{"result": {"submit_spec": SPEC}}])
         self.config(impl)
