@@ -54,8 +54,8 @@ bin/sia start ~/code/my-app
 Answer `n` to stop. It then prints the command that goes on from there and skips what is done. To do the steps one by
 one, see [Set up by hand](docs/operator-guide.md#set-up-by-hand).
 
-This page describes the code on `master`. The newest release is `v0.1.0`, which has neither `sia demo` nor
-`sia start`; [CHANGELOG.md](CHANGELOG.md) lists the releases.
+This page describes the code on `master`. The newest release is `v0.2.0`; [CHANGELOG.md](CHANGELOG.md)
+lists the releases.
 
 ## Your first Order
 
@@ -135,7 +135,7 @@ sia --version
 
 - `switch-kernel` copies the release into the home and checks that it starts with your config; if it would not,
   nothing changes. Runs in progress finish on the Kernel they started on.
-- Switch only to a release newer than your clone. `v0.1.0` is older than this page.
+- Switch only to a release newer than your clone.
 - Do not `git pull` in the clone instead. Until the first switch your home runs the clone's own code, so a pull would
   change the Kernel without that check.
 

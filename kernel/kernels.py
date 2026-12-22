@@ -31,7 +31,7 @@ from kernel import filelock, runs
 STATE_FORMAT = 1
 # The release this Kernel is. CHANGELOG.md's newest heading and the README's newest release say the same
 # (tests.test_release).
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 RUNNING_ROOT = Path(os.path.realpath(Path(__file__).parent.parent))  # which tree this process's code comes from
 FORMAT_RE = re.compile(r"^STATE_FORMAT = (\d+)$", re.M)
 # When the dispatcher moves to a new Kernel it restarts itself with its original command line (kernel/cli.py records it at start).

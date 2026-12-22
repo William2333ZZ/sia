@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.2.0 (2026-12-22)
+
+See SIA work before you set anything up, then put it on your own project with one command.
+
+New:
+
+- `sia demo` takes a sample Order to a merged change in about 10 seconds, with no account and no model.
+- `sia start <project folder>` is the guided setup: it checks the machine, makes a home, signs in, connects the project
+  and tries its tests. It asks before it changes anything.
+- [SIA console](https://github.com/William2333ZZ/sia-console), a separate page on your own computer, opens on any home.
+  It reads `sia inbox --json`, also new.
+- MiniMax Code and Cursor can fill a seat (macOS only). The keeper can ask a model at your endpoint instead of running
+  Claude Code; it stays off until you name that model.
+
+Fixed:
+
+- An approval covers only the text the inbox showed. An Order that changed since is asked about again, and characters
+  that nobody can see are written out.
+- An answer in the inbox takes effect or is refused at once. Only a person can let a failed Order run again.
+- **Security:** on macOS, a sandbox rule whose own path had a letter outside ASCII, such as é or a Chinese character, did not hold.
+- A failed agent call says its real reason. SIA waits when the model service is down, and names a model that is gone.
+- A Run that dies each time it starts is given up. `sia status` says why SIA is idle.
+- Agents can read the pstack guide that they are told to follow.
+
+To upgrade from 0.1.0: `git fetch --tags`, then `sia switch-kernel v0.2.0 --repo .` in your clone. The config and the
+records keep their format. Linux is still experimental and has not run on a real Linux machine.
+
 ## 0.1.0 (2026-12-14)
 
 The first numbered release: what someone new needs to install SIA, check it and upgrade it.
