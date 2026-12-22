@@ -83,6 +83,19 @@ def duration(seconds: float) -> str:
     return f"{s // 60} min {s % 60} s" if s >= 60 else f"{s} s"
 
 
+class KeyTwice(ValueError):
+    """A JSON object names the same key twice."""
+
+
+def once(pairs: list) -> dict:
+    """A JSON object whose keys all differ (json's object_pairs_hook). With a key written twice, which copy counts is up
+    to the reader (Python's json keeps the last), so an answer could say one thing and be read as another."""
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) < len(keys):
+        raise KeyTwice(next(key for key in keys if keys.count(key) > 1))
+    return dict(pairs)
+
+
 # What looks like a key or a login in words a program printed. Wiped before those words reach a record or an agent.
 _SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"

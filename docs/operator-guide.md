@@ -161,15 +161,24 @@ keeper's. You choose that model. Until `cursor.models.keeper` names one, `sia st
 1. Try the model on eight test Orders. This makes one real call, judges no real Order and changes nothing in the home.
    Run it in the Kernel's repository:
    `SIA_LIVE=1 SIA_JUDGE=<model> SIA_HOME=<home> python3 -m unittest tests.test_live_screen -v`
-2. In the Kernel config set `"keeper": {"mode": "on", "orders": "advise"}`, keeping the other `keeper` keys. **Do this
-   before step 3**: with `"orders": "act"` the model approves Orders from its first round.
+2. In the Kernel config set `"keeper": {"mode": "on", "allow": [], "orders": "advise"}`, keeping the other `keeper`
+   keys. **Do this before step 3**: with `"orders": "act"` the model approves Orders from its first round. `advise`
+   covers Orders only. What `allow` lists (`unpause`, `resume`, `close_issue`: all three when it is left out) is done as
+   soon as the model proposes it and the Kernel's check passes, so leave it empty while you try.
 3. Name the model: `"models": {"keeper": "<model>"}` in the `cursor` section, beside the roles already there.
    `sia serve` picks it up without a restart.
 4. Decide the Orders yourself as before, and compare: `sia keeper report` counts the verdicts of each model and how
    often you decided the same.
-5. When you trust it, set `"orders": "act"`. An Order it judged in advise is not judged again; you decide that one.
+5. When you trust it, set `"orders": "act"`, and list in `allow` what else it may do. An Order it judged in advise is not
+   judged again; you decide that one.
 
-To stop it, remove `keeper` from `cursor.models`. If the model wraps its answer in a code fence or prints its thinking,
+**To stop it**, remove `keeper` from `cursor.models`, or set `keeper.mode` to `"off"`. Do not empty the name: `""` is a
+config error, so a running `sia serve` keeps the config it last read and **the model goes on judging**. `sia status` then
+says the config is wrong, and SIA does not start with it.
+
+If the endpoint turns the request down (a mistyped model name, an unpaid account), no Order is judged and `sia status`
+says why. The keeper tries three times, waiting longer each time, then tells you in `sia inbox` and stops until there is
+something new, for example another Order. If the model wraps its answer in a code fence or prints its thinking,
 the answer is not plain JSON and every Order goes to you: choose another model.
 
 ## Orders on GitHub

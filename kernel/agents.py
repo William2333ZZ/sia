@@ -50,7 +50,7 @@ from urllib.parse import urlsplit
 
 from kernel import claude_login, filelock, launcher, plan_usage, supply
 from kernel.limits import ConfigError
-from kernel.records import wiped
+from kernel.records import once, wiped
 
 FAKE_AGENT_SOURCE = Path(__file__).with_name("fake_agent.py")
 
@@ -1861,28 +1861,33 @@ def usage_of(data) -> dict | None:
 
 
 def chat_answer(status: int, body: bytes) -> CallOutcome:
-    """What a Chat Completions reply says to a question asked with no tools (calls.ask). ok only for one text the model
-    finished by itself; else output says why not."""
+    """What a Chat Completions reply says to a question asked with no tools (calls.ask). ok only for one text the
+    assistant finished by itself, in a reply that says nothing against it; else output is the Kernel's words for what was
+    wrong, and error the endpoint's own: those can name an account, an address or a path, so they stay in local records."""
     try:
-        data = json.loads(body)
+        data = json.loads(body, object_pairs_hook=once)
     except (ValueError, RecursionError):
         data = None
     data = data if isinstance(data, dict) else {}
     error, choices = data.get("error"), data.get("choices")
     choice = choices[0] if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict) else {}
-    message, end = choice.get("message"), choice.get("finish_reason")
-    if status >= 300 or not isinstance(message, dict):
-        said = error.get("message") if isinstance(error, dict) else error
-        why = f"HTTP {status}: {wiped(str(said or 'not a reply the Kernel can read'), CURSOR_REPORT_MAX)}"
+    message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+    end, said = choice.get("finish_reason"), error.get("message") if isinstance(error, dict) else error
+    if status != 200 or error:
+        why = f"HTTP {status}" + (" and an error" if status == 200 else "")
+    elif message.get("role") != "assistant":
+        why = "HTTP 200 and a reply that is not one whole answer"
+    elif message.get("refusal"):
+        why, said = "the model refused to answer", message["refusal"]
     elif message.get("tool_calls") or message.get("function_call"):
         why = "the model asked for a tool, and it was offered none"
     elif end != "stop":
-        why = f"the model's answer was cut off (finish_reason {end!r:.40})"
+        why, said = "the model's answer was cut off", f"finish_reason {end}"
     elif not isinstance(message.get("content"), str) or not message["content"].strip():
         why = "the model's answer is empty"
     else:
         return CallOutcome(True, None, message["content"])
-    return CallOutcome(False, None, why)
+    return CallOutcome(False, None, why, error=wiped(str(said or ""), CURSOR_REPORT_MAX))
 
 
 def spent(t: dict) -> int:
@@ -1938,6 +1943,13 @@ class _Scrub:
         n = next((n for n in range(min(len(data), len(self.key) - 1), 0, -1) if self.key.startswith(data[-n:])), 0)
         self.rest = data[len(data) - n:]
         return data[:len(data) - n]
+
+
+def keyless(key: str, body: bytes) -> bytes:
+    """body, a whole reply in JSON, without the key however JSON spells it, also in JSON inside one of its strings: as it
+    is, with escaped slashes, or in \\u escapes. _Scrub finds only the first."""
+    spelled = "".join(rf"(?:\\*{re.escape(c)}|\\+u(?i:{ord(c):04x}))" for c in key)
+    return re.sub(rf"(?<!\\){spelled}".encode(), b"[key]", body)
 
 
 @dataclass

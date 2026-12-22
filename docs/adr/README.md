@@ -201,8 +201,13 @@ Amended 2026-12-22: the keeper runs as an agent only on a program that can be li
 itself, in one request through the gateway it has for Cursor, with no tools and no process: the most that model can
 do is answer. The answer goes through the same checks, caps and records. This happens only when
 `cursor.models.keeper` names the model. `cursor.model` is never used for it, because a person chooses who judges in
-their place. An answer that is not whole plain JSON sends every Order to a person. No answer at all (a refused key,
-HTTP 429 or 500 and above, no connection, the call timeout, a token cap) judges nothing, and a later round asks again.
+their place. An answer that is not whole plain JSON, in a reply that says nothing against it, sends every Order to a person. No
+answer at all (a refused key, HTTP 429 or 500 and above, no connection, the call timeout, a token cap) judges nothing,
+and a later round asks again. A request the endpoint turns down as it is set up (any other status of 300 and above but
+413, for example an unknown model) judges nothing either, and counts as a failed round: the wait doubles, and after
+three in a row (`MAX_FAILED_ROUNDS`) the keeper stops until there is something new and tells a person.
+What an endpoint or an instance says of a failure stays in this machine's records. The Orders on GitHub get the
+Kernel's own words and the status.
 Enforced by `kernel/keeper.py` (`person_only`, `grounded`, `_judge`), `kernel/calls.py` (`ask`), `kernel/agents.py`
 (`asked_model`, `chat_answer`), `tests/test_keeper.py` and `tests/test_keeper_asks.py`.
 

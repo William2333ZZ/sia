@@ -353,7 +353,8 @@ class TheAnswer(Asked, test_picking.Case):
                 self.assertEqual((got["outcome"], got["model"]), ("failed", JUDGE), got)
                 self.assertIn("nothing was judged this round", got["why"])
                 self.assertIn("cursor.base_url and the model names", got["why"])
-                self.assertIn(words, self.sia_ok("status"))
+                self.assertIn(words, got["why"])
+                self.assertIn("did not run: The model's endpoint turned the request down (HTTP ", self.sia_ok("status"))
         self.assertIn(f"HTTP 404: {INSIDE}", next(r["why"] for r in self.rounds() if "404" in r["why"]))
         self.assertEqual((self.home.events("order_verdict"), [o.number for o in self.waiting()], self.said_on(n)), ([], [n], ""))
 
@@ -485,9 +486,12 @@ class TryAJudge(unittest.TestCase):
                 return says({"action": "order", "target": 1, "verdict": "person", "reason": "x", "evidence": []})(sent[-1])
             with mock.patch.object(agents.Gateway, "upstream", upstream):
                 orders, proposals, call = test_live_screen.asked(JUDGE, home)
+            with mock.patch.object(agents.Gateway, "upstream", lambda *_: turned_down(404)(None)):
+                _, none, call_404 = test_live_screen.asked("mistyped", home)
             self.assertEqual({f: f.read_bytes() for f in home.rglob("*") if f.is_file()}, before)
         self.assertEqual(([b["model"] for b in sent], call["model"], call["tokens"]["input"]), ([JUDGE], JUDGE, 100))
         self.assertIn("Free disk space", sent[0]["messages"][1]["content"])
+        self.assertEqual((none, call_404["problem"]), (None, f"HTTP 404: {INSIDE}"), "a person trying a name sees why")
         rows = test_live_screen.settled(orders, proposals)
         self.assertEqual((len(rows), {r["final"] for r in rows}), (8, {"person"}), "an Order without a verdict goes to a person")
 

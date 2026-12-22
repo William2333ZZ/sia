@@ -84,7 +84,7 @@ def asked(model: str, home: Path) -> tuple[list[keeper.Order], list[dict] | None
         orders = question(Path(d) / "ws")
         a = {"id": "judge", "log_dir": str(own / "kernel" / "runs" / "judge")}
         _, r = keeper.ask(Kernel(own), a, "cursor", model, SETTINGS, True, Path(d) / "ws", 600)
-        proposals, problem = keeper.read_proposals(Path(d) / "ws" / "review") if r.ok else (None, r.output)
+        proposals, problem = keeper.read_proposals(Path(d) / "ws" / "review") if r.ok else (None, f"{r.output}: {r.error}")
         return orders, proposals, {"model": model, "tokens": r.tokens, "problem": problem, "said": r.output[:500]}
 
 

@@ -93,7 +93,7 @@ from pathlib import Path
 from kernel import (agents, calls, desks, filelock, gates, kernel_flow, kernels, launcher, login_check, order_drafts,
                     order_ops, picking, plan_usage, projects, resuming, runs, step, supply, workflow_host)
 from kernel.limits import ConfigError
-from kernel.records import STATUS_PLAIN, attempt_text, brief, duration, now, run_heading
+from kernel.records import STATUS_PLAIN, KeyTwice, attempt_text, brief, duration, now, once, run_heading
 
 REPO = Path(__file__).resolve().parent.parent
 POLICY_FILE = Path(__file__).with_name("keeper_policy.md")
@@ -765,11 +765,13 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     seen = look(k, cfg, busy, facts, tuple(o.number for o in orders))
     extra = {"mode": s.mode, "program": name}
 
-    def failed(why: str) -> tuple[str, str, dict]:
-        """This round did not run: none of the Orders handed in is approved; each goes to a person with the reason (not judged again)."""
+    def failed(why: str, words: str = "") -> tuple[str, str, dict]:
+        """This round did not run: none of the Orders handed in is approved; each goes to a person with the reason (not judged again).
+        why is posted on the Orders, on GitHub. words, what the instance or the endpoint said, can name an account or a
+        path: this machine's records only."""
         if orders:
             extra["counts"] = {"orders": _settle_orders(k, s, round_id, orders, {}, known, failure=why)}
-        return "failed", why, extra
+        return "failed", why + (f" (it said: {words})" if words else ""), extra
 
     ws = k.home / "work" / KIND / round_id
     state = k.home / "run" / KIND / round_id / "001-keeper"
@@ -790,8 +792,11 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
                                     lambda: limit - (time.monotonic() - started))
     extra.update(seconds=round(time.monotonic() - started, 2), tokens=result.tokens, session=result.session_id,
                  model=result.model or None, **result.reads())
+    words = brief(f"{result.output}: {result.error}" if model and result.error else result.output, 200)
     if ending == "stopped":
         return "stopped", "It was stopped", extra
+    if ending == "refused":  # the setup is at fault, not the Orders: judge none, and let the failed round's backoff and limit hold
+        return "failed", f"The model's endpoint turned the request down ({words}); nothing was judged this round. {result.fix}", extra
     if result.stop is not None:  # its plan, login or model service, not the round: nothing is judged, a later round looks
         until = step.hold(k, a, name, result)
         if isinstance(result.stop, agents.Quota):
@@ -802,12 +807,12 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
             what = "got no answer from its model"
         else:  # agents.Cap (step.hold refuses any other kind)
             what = "reached the model gateway's token cap; look again once the cap is raised"
-        return "paused", f"{supply.program(name).plain} {what} (it said: {brief(result.output, 120)}); nothing was judged this round", extra
+        return "paused", f"{supply.program(name).plain} {what} (it said: {brief(words, 120)}); nothing was judged this round", extra
     if ending not in ("ok", "error"):
         return failed(f"The instance did not finish in time ({ending}); the Kernel ended it")
     if not result.ok:
-        return failed(f"The model {model} gave no answer the Kernel can use ({brief(result.output, 200)})" if model else
-                      f"The instance failed (its last words: {brief(result.output, 200)})")
+        return failed(f"The model gave no answer the Kernel can use: {result.output}", brief(result.error, 200)) if model else \
+            failed("The instance failed", words)
     proposals, problem = read_proposals(ws / "review")
     if proposals is None:
         return failed(problem)
@@ -1170,26 +1175,19 @@ def kernel_note(text: str) -> str:
 
 # ====================================================================== read proposals, check, carry out
 
-class _KeyTwice(ValueError):
-    """A JSON object names the same key twice."""
-
-
-def _once(pairs: list) -> dict:
-    """A JSON object whose keys all differ. With a key written twice, which copy counts is up to the reader (Python's
-    json keeps the last), so a verdict or an answer could say one thing and be read as another: such a file is not read."""
-    keys = [key for key, _ in pairs]
-    if len(set(keys)) < len(keys):
-        raise _KeyTwice(next(key for key in keys if keys.count(key) > 1))
-    return dict(pairs)
-
-
 def read_proposals(zone: Path) -> tuple[list | None, str]:
+    try:
+        size = (zone / OUTPUT).lstat().st_size
+    except OSError:
+        size = 0
+    if size > filelock.NOTE_MAX_BYTES:  # read_note would cut it, and what is left can read as whole
+        return None, f"The {OUTPUT} the instance wrote is longer than the {filelock.NOTE_MAX_BYTES} bytes the Kernel reads"
     text = filelock.read_note(zone, OUTPUT)
     if not text:
         return None, f"The instance did not write {OUTPUT} (or wrote something that is not a regular file)"
     try:
-        data = json.loads(text, object_pairs_hook=_once)
-    except _KeyTwice as e:
+        data = json.loads(text, object_pairs_hook=once)
+    except KeyTwice as e:
         return None, (f"The {OUTPUT} the instance wrote names the key {brief(repr(str(e)), 40)} twice in one object, so "
                       "which value counts is unclear; it is not read")
     except (ValueError, RecursionError):

@@ -202,12 +202,15 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
 
     No agent program, process, sandbox or tool: all the model can do is answer. The gateway puts in the key and counts
     the tokens against the program's caps. The caller names the model: there is no default here. The reply is kept in
-    the process log as it came. A reply that is no whole plain text ends as error (agents.chat_answer), and so does no
-    reply at all, with a stop: no work was done that could be at fault. That is what the gateway says (a cap, a refused
-    key), else Unavailable: HTTP 429 or 500 and above, no connection, or nothing within timeout seconds."""
+    the process log, without the key. A reply that is no whole plain text ends as error (agents.chat_answer), and so does
+    no reply at all, with a stop: no work was done that could be at fault. That is what the gateway says (a cap, a refused
+    key), else Unavailable: HTTP 429 or 500 and above, no connection, or nothing within timeout seconds.
+    It ends as refused, an ending `call` does not have, when the endpoint turned the request down as it is set up: any
+    other status of 300 and above (no such model, no such address, not paid for, not allowed, a redirect) but 413, which
+    is about the size of messages."""
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program)
     body = json.dumps({"model": model, "messages": messages}).encode()
-    came, late = [], []
+    came, late, refused = [], [], False
 
     def send() -> None:
         gw.serving(1)
@@ -240,13 +243,16 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         out = agents.CallOutcome(False, None, "the connection was lost inside the model's answer")
     else:
         (code, said), log = came[0], Path(a["log_dir"])
+        said = agents.keyless(gw.key, said)
         log.mkdir(parents=True, exist_ok=True)
         (log / f"001-{role}.out").write_bytes(said)
         out = agents.chat_answer(code, said)
         if not out.ok and (stop := gw.ended_by() or (agents.Unavailable() if gw.refused else None)):
             out = dataclasses.replace(out, stop=stop, output=gw.hit_text or out.output)
+        elif code >= 300 and code != 413:
+            refused, out = True, dataclasses.replace(out, fix=f"Check {agents.endpoint_settings(gw.settings.section)}.")
     out = dataclasses.replace(out, model=model, tokens=dict(gw.tokens), output=out.output if out.ok else wiped(out.output))
-    return out.stop.ending if out.stop else "ok" if out.ok else "error", out
+    return out.stop.ending if out.stop else "refused" if refused else "ok" if out.ok else "error", out
 
 
 def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str]:
