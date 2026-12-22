@@ -233,6 +233,12 @@ class Wiped(unittest.TestCase):
         for before in ("", "t=", "'", "session-", "a-b-"):
             with self.subTest(before):
                 self.assertNotIn("eyJ", records.wiped(f"said {before}{jwt} then stopped"))
+        key = "ghp_" + "a1" * 10
+        for joined in (f"{key}-{jwt}", f"x-{key}-{jwt}", f"{jwt} {key}"):
+            with self.subTest(joined):
+                left = records.wiped(joined)
+                self.assertNotIn(key, left)
+                self.assertNotIn("eyJ", left)
 
     def test_ordinary_text_is_left_alone(self):
         for text in ("connect to http://127.0.0.1:7890/x?mail=a@b.example failed", "see https://github.com/@octocat at 10:30",

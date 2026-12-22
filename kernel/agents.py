@@ -212,6 +212,8 @@ class SessionLedger:
         return Charge(cost, note)
 
 
+# Where Codex words an HTTP status: "unexpected status 404 Not Found: ...", "HTTP error: 403", "client error (404 ...".
+CODEX_STATUS = re.compile(r"(?:\bstatus:? |\bHTTP error: |\bstatus (?:client|server) error \()(\d{3})\b")
 CODEX_RECONNECTING = re.compile(r"Reconnecting\.\.\. (\d+)/(\d+) \((.+)\)\Z", re.S)
 CODEX_CUT_OFF_FIX = ("If it keeps happening, check that this machine reaches the internet, and that the proxy the Kernel "
                      "config's network names is running.")
@@ -222,7 +224,8 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
     the answer, turn.completed carries usage, turn.failed / error mean failure. Codex does not charge in dollars: the
     session's running cost counts as 0 ("unknown" when no session opened).
     A call was cut off from its service when it failed for the same reason as the last try to reconnect Codex allows
-    itself. HTTP 4xx is an answer, not an outage: a wrong model name, a request turned down."""
+    itself. HTTP 4xx is an answer, not an outage: a wrong model name, a request turned down. The first status in the
+    reason counts: what follows it is the server's own text."""
     sid, answer, errors, usage, completed, failed, cut_off = "", "", [], {}, False, False, ""
     for line in stdout.splitlines():
         try:
@@ -253,7 +256,9 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
                 cut_off = tried[3] if tried[1] == tried[2] else ""
     ok = exit_code == 0 and completed and not failed
     error = errors[-1] if errors else ""  # Codex's own error events; the agent's message is not one
-    stop = Unavailable() if not ok and cut_off and cut_off == error and not re.search(r"\b4\d\d\b", cut_off) else None
+    status = CODEX_STATUS.search(cut_off)
+    refused = status is not None and status[1].startswith("4")
+    stop = Unavailable() if not ok and cut_off and cut_off == error and not refused else None
     if not sid:
         return CallOutcome(False, None, error or "Codex gave no result.", "", "", None, stop=stop, error=error)
     output = answer if ok else (error or answer or "Codex gave no result.")
@@ -300,7 +305,8 @@ def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
     error = errors[-1] if errors else ""  # OpenCode's own error events
     if not sid:
         return CallOutcome(False, None, problem, tokens=tokens or None, error=error)
-    return CallOutcome(ok, Decimal("0"), answer if ok else problem, sid, tokens=tokens or None, error=error)
+    own_cause = not errors and reason in ("length", "content-filter")  # the model answered, and said so itself
+    return CallOutcome(ok, Decimal("0"), answer if ok else problem, sid, tokens=tokens or None, error=error, own_cause=own_cause)
 
 
 def _opencode_tokens(raw) -> dict:

@@ -297,19 +297,30 @@ class OneCall(unittest.TestCase):
         self.assertEqual({k: v for k, v in refused.items() if k not in ("time", "event", "attempt")},
                          {"http_status": 429, "count": 3, "until": NOW + 300})
 
-    def test_a_step_that_ended_for_a_reason_of_its_own_is_no_outage(self):
-        """The agent's own request got a 503 after the program's last answer."""
+    def last_step(self, reason: str):
+        """How a call ends whose last step ended for this reason, and whose last request, perhaps the agent's own, got
+        a 503."""
         def steps_out(k, a, inst, launch, stdin, timeout, time_left, label, keep=None):
             for _ in range(2):
                 r = self.gateways[-1].handle("POST", "/responses", ASK, self.gateways[-1].upstream)
                 b"".join(r.chunks)
                 r.done()
-            return "finished", json.dumps({"type": "step_finish", "sessionID": SID, "part": {"reason": "length"}}), 0
+            return "finished", json.dumps({"type": "step_finish", "sessionID": SID, "part": {"reason": reason}}), 0
         self.replies = [(200, {}, b"{}"), (503, {}, b"{}")]
         with mock.patch.object(sandbox_run, "_sandboxed", steps_out):
-            _, _, end = self.call()
+            return self.call()[2]
+
+    def test_a_last_step_the_model_itself_ended_is_no_outage(self):
+        end = self.last_step("length")
         self.assertIsInstance(end, runs.Finished, end)
         self.assertIn("ended with length", end.reason)
+
+    def test_a_last_step_that_may_have_been_cut_off_is_an_outage(self):
+        for reason in ("error", "unknown", "tool-calls"):
+            with self.subTest(reason):
+                end = self.last_step(reason)
+                self.assertIsInstance(end, runs.Paused, end)
+                self.assertEqual(end.stop_kind, "model")
 
     def test_without_a_reset_time_it_waits_ten_minutes(self):
         self.replies = [(429, {}, {"error": {"message": "quota used up"}})]
