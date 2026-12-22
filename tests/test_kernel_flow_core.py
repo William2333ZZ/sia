@@ -101,6 +101,7 @@ class PassedReviewThenApproval(Case):
         self.assertIn("the reviewer did not follow it", text)
         self.assertIn("1. 防得住：看了改动的那几行，核对还在。", text)
         self.assertIn("added_by_a_run", text)
+        self.assertRegex(text, r"(?m)^- core_review: passed \(\S+ to \S+\)$")
         # After approval as usual: the checks outside the sandbox, the swap
         fp = a["kernel_line"]["fingerprint"]
         self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12], "read it all").returncode, 0)

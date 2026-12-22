@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -139,8 +140,10 @@ class WithoutTheProcesses(unittest.TestCase):
                 out = Path(command[command.index("--json") + 1])
                 out.write_text(json.dumps([{"id": t, **r} for t, r in (old if out.name == "old.json" else new).items()]))
             return "finished", 0, 0
-        with mock.patch.object(kernel_box, "run", run), \
-                mock.patch.object(kernel_line, "test_inventory", return_value=dict.fromkeys({*new, *old})):
+        listed = {t for t in {*new, *old} if t.isprintable()}
+        asked = replace(kernel_line.pick_tests(REPO, cand), suite=tuple((t, "") for t in sorted(listed)))
+        with mock.patch.object(kernel_box, "run", run), mock.patch.object(kernel_line, "pick_tests", return_value=asked), \
+                mock.patch.object(kernel_line, "test_inventory", return_value=dict.fromkeys(listed)):
             return kernel_checks.checks(self.k, self.a, REPO, cand, kernel_gate.Settings(), lambda: 3600.0, save)[1]
 
     def entry(self, name: str) -> dict:
@@ -177,6 +180,39 @@ class WithoutTheProcesses(unittest.TestCase):
             why = self.checked({self.A: {"status": "ok"}}, cand=cand)
         self.assertIn("the outer sandbox cannot start", why)
         self.assertRegex(shown(self.a)["new_tests"], rf"^not runnable here \({TIMES}\): this machine has no /no/sandbox-exec")
+
+    def test_new_tests_for_another_system_are_named_and_never_counted_as_passed(self):
+        cand, one = self.work / "cand", "sia_added_test_zz.Added.test_one"
+        kernel_box.copy(REPO, cand)
+        (cand / "tests" / "added" / "test_zz_there.py").write_text('ONLY_ON = "no such system"\n' + ADDED)
+        self.assertEqual(self.checked({self.A: {"status": "ok"}}, cand=cand), "")
+        self.assertRegex(shown(self.a)["new_tests"], r"^not run: .*another system.*: tests/added/test_zz_there\.py$")
+        (cand / "tests" / "added" / "test_zz.py").write_text(ADDED)
+        self.assertEqual(self.checked({self.A: {"status": "ok"}, one: {"status": "ok"}}, cand=cand), "")
+        self.assertRegex(shown(self.a)["new_tests"], rf"^incomplete \({TIMES}\): 1 test passed.*another system.*: tests/added/test_zz_there\.py$")
+
+    def test_half_a_character_in_a_name_or_a_reason_can_be_saved(self):
+        row = {"\udc80.test_b": {"status": "FAIL", "detail": "ValueError: \ud800"}}
+        for old, why in ((row, ""), ({}, "these did not pass: \\udc80.test_b")):
+            self.assertIn(why, said := self.checked({self.A: {"status": "ok"}, **row}, old))
+            json.dumps([self.a, said], ensure_ascii=False).encode()
+        self.checked({self.A: {"status": "ok"}, **row}, row)
+        self.assertIn({"reason": "fails on the old Kernel too: ValueError: \\ud800", "tests": ["\\udc80.test_b"]}, self.entry("old_tests")["not_here"])
+
+    def test_a_save_that_fails_while_the_checks_run_stops_nothing_but_the_last_one_does(self):
+        saves = []
+
+        def save(fails) -> None:
+            saves.append(1)
+            if fails(len(saves)):
+                raise OSError(28, "No space left on device")
+        self.checked({self.A: {"status": "ok"}}, save=lambda: save(lambda n: False))
+        last, saves[:] = len(saves), []
+        self.assertEqual(self.checked({self.A: {"status": "ok"}}, save=lambda: save(lambda n: n != last)), "")
+        self.assertRegex(shown(self.a)["old_tests"], "^passed ")
+        saves.clear()
+        with self.assertRaises(OSError):
+            self.checked({self.A: {"status": "ok"}}, save=lambda: save(lambda n: n == last))
 
     def test_what_a_failure_kept_from_running_says_so(self):
         broken = {self.A: {"status": "FAIL", "detail": "AssertionError: x"}}
@@ -223,6 +259,16 @@ class NoCoreReview(unittest.TestCase):
             self.assertIsInstance(out, landing.Parked if family[1] == "one" else landing.Rejected)  # as before
             self.assertTrue(shown(a)["core_review"].startswith("not run"), shown(a)["core_review"])
             self.assertIn(said, shown(a)["core_review"])
+
+
+    def test_a_review_this_tree_had_before_is_said_to_be_used_again_with_its_own_time(self):
+        a = {"id": "a-0002", "kernel_line": {"fingerprint": "f" * 64}}
+        for outcome, said in (("pass", "passed"), ("fail", "failed")):
+            prior = {"outcome": outcome, "why": "it opens a hole", "run": "a-0001", "time": "2026-12-01T08:00:00+08:00"}
+            with mock.patch.object(kernel_approval, "core_review_for", return_value=prior), mock.patch.object(kernel_flow, "_bound"):
+                kernel_flow._core_review(mock.MagicMock(kernel_dir=Path("/nowhere")), a, None, None, REPO, REPO, "f" * 64, [],
+                                         kernel_checks.begin(a, "core_review"))
+            self.assertRegex(shown(a)["core_review"], rf"^{said} .*Run a-0001.*2026-12-01T08:00:00.*it opens a hole")
 
 
 class Screen(unittest.TestCase):

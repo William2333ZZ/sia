@@ -101,8 +101,16 @@ def _keep(a: dict, name: str, save=_unsaved, **fields) -> dict:
         raise ValueError(f"{name!r} is not in the list of a Kernel change's checks (kernel_checks.KERNEL): add it there")
     rec = {"name": name, "fingerprint": a["kernel_line"].get("fingerprint", ""), **fields}
     a[RECORD] = [r for r in _entries(a) if _name(r) != name] + [rec]
-    save()
+    _live(save)
     return rec
+
+
+def _live(save) -> None:
+    """Save the Run's file while a check runs, for whoever looks now. A save that fails ends no check: the one checks does last counts."""
+    try:
+        save()
+    except (OSError, ValueError):
+        pass
 
 
 def begin(a: dict, name: str, save=_unsaved) -> dict:
@@ -113,11 +121,11 @@ def begin(a: dict, name: str, save=_unsaved) -> dict:
 
 def end(a: dict, rec: dict, why: str = "", outcome: str = "", save=_unsaved) -> None:
     """Close it. why: the reason it failed, or with an outcome given, what to say about that outcome."""
-    rec.update(end=now(), outcome=outcome or (FAILED if why else PASSED), reason=brief(why, 1000))
+    rec.update(end=now(), outcome=outcome or (FAILED if why else PASSED), reason=_storable(brief(why, 1000)))
     for c in KERNEL:
         if c.inside == rec["name"] and not c.test:
             _keep(a, c.name, inside=c.inside)
-    save()
+    _live(save)
 
 
 def not_run(a: dict, name: str, why: str) -> None:
@@ -263,6 +271,11 @@ def lists_text() -> str:
 AFTER_APPROVAL = ("old_tests", "new_tests", "canary", "roundtrip")
 
 
+def _storable(text: str) -> str:
+    """Half a character (a lone surrogate) written out, as no file can hold one."""
+    return text.encode("utf-8", "backslashreplace").decode()
+
+
 def result_rows(root: Path, name: str) -> list[dict] | None:
     """Read the results a check command wrote (bin/test --json). The candidate's code writes them, so they are read as
     hostile data: no links followed, regular files only,
@@ -274,7 +287,8 @@ def result_rows(root: Path, name: str) -> list[dict] | None:
     ok = isinstance(data, list) and all(
         isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("status"), str)
         and 0 < len(r["id"]) <= 300 and len(r["status"]) <= 40 for r in data)
-    return [r for r in data if not r.get("fixture")] if ok else None
+    return [{**r, "id": _storable(r["id"]), "detail": _storable(str(r.get("detail") or ""))}
+            for r in data if not r.get("fixture")] if ok else None
 
 
 def _broken_by_candidate(base_rows: list[dict] | None, rows: list[dict]) -> tuple[list[str], list[str]]:
@@ -304,16 +318,38 @@ def _tests_of(root: Path) -> set[str] | None:
         return None
 
 
-def _no_result_there_either(base: Path, gave: list[dict] | None, silent: list[str]) -> list[str]:
-    """Of the tests that gave no result on the candidate, those the old Kernel has and, asked for them (gave), gives none
-    for: they cannot run in this environment. The others are the candidate's fault."""
-    if gave is None:
-        return []
-    return sorted(((_tests_of(base) or set()) & set(silent)) - {r["id"] for r in gave})
+def _file_of(name: str) -> str:
+    """The test file of a name bin/test takes: a module's, a class's or a test's."""
+    return "/".join(name.split(".")[:2]) + ".py"
+
+
+def _missed(base: Path, silent: list[str], blank: list[str], gave: list[dict] | None) -> tuple[list[str], list[str]]:
+    """(what gives no result here on either Kernel, what the candidate is to blame for). silent: tests the candidate's
+    files show; blank: names asked for whose module gave nothing at all and shows no test. Its tests are made while it
+    loads, so only the old Kernel's results (gave) can name them."""
+    listed, gives = _tests_of(base) or set(), {r["id"] for r in gave or []}
+    mute = [t for t in silent if gave is not None and t in listed and t not in gives]
+    lost, old_files = set(silent) - set(mute), kernel_line.files(base)
+    for name in blank:
+        there = {t for t in gives if t == name or t.startswith(name + ".")}
+        if gave is None or _file_of(name) not in old_files:
+            lost.add(name)
+        elif there:
+            lost |= there - listed  # a listed one the candidate no longer has: tests_kept tells the approver
+        elif name.count(".") == 1:  # else a class that is no test
+            mute.append(name)
+    return sorted(mute), sorted(lost)
+
+
+WRITE_INSTEAD = ('. In a new test: one for another system goes in its own file in tests/added/ with ONLY_ON = "linux" (its '
+                 "sys.platform), as an `if` around it or a skip is refused; a base class that is no test of its own goes "
+                 "inside another class, or `del` it after its last use")
 
 
 def _first(tests: list[str]) -> str:
     return ", ".join(tests[:5]) + (f" and more, {len(tests)} in all" if len(tests) > 5 else "")
+
+
 # One path per line: the candidate's files the copy the existing checks run in holds back (tests/added/*.py, which run
 # only in the outer sandbox). A check about which files exist reads it, so it means the same there as in the repository.
 HELD_BACK_ENV = "SIA_KCHECK_HELD_BACK"
@@ -451,7 +487,8 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     rows = [r for r in rows or [] if r["status"] != LATE]
     bad = sorted(r["id"] for r in rows if r["status"] not in ("ok", "skip"))
     asked = {t for t in held for name in suite if t == name or t.startswith(name + ".")}
-    silent = sorted(asked - {r["id"] for r in rows} - set(late))  # asked for, and no result
+    seen = {r["id"] for r in rows} | set(late)
+    silent = sorted(asked - seen)  # asked for, and no result
     if not rows or (code != 0 and not bad):  # refused whatever the old Kernel does: no failed test explains the exit code
         return "finished", ("the existing checks on the candidate failed: the check did not finish normally: "
                             + (f"these gave no result: {_first(silent)}; its last lines: " if silent else "") + brief(tail, 400)), {}
@@ -470,15 +507,15 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         old_rows = result_rows(ws, "old.json")
     # The items that gave no result are asked of the old Kernel after that and apart: run beside a failed item, they
     # could make it fail there too and so excuse it.
-    mute: list[str] = []
-    if silent:
-        kind, tail, _ = run("kernel-suite-no-result", "old", "bin/test", "--json", str(ws / "silent.json"), *silent)
+    mute, lost, known = [], [], {_file_of(t) for t in seen | asked}
+    blank = sorted(n for n in set(suite) if _file_of(n) in new_files and _file_of(n) not in known)
+    if silent or blank:
+        kind, tail, _ = run("kernel-suite-no-result", "old", "bin/test", "--json", str(ws / "silent.json"), *silent, *blank)
         stop = ended(kind, "the existing checks on the old Kernel (the base)")
         if stop:
             return stop
         gave = result_rows(ws, "silent.json") if (ws / "silent.json").exists() or NONE_FOUND not in tail else []
-        mute = _no_result_there_either(base, gave, silent)
-    lost = sorted(set(silent) - set(mute))
+        mute, lost = _missed(base, silent, blank, gave)
     set_aside = _set_aside(rows, old_rows, mute)
     _tests_inside(a, rows, lost, late, set_aside, st.suite_names)
     broken, here = _broken_by_candidate(old_rows, rows)
@@ -488,7 +525,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         return "finished", f"the existing checks on the candidate failed: these did not pass: {_first(broken)}{aside}", {}
     if lost:
         return "finished", ("the existing checks on the candidate failed: these gave no result, and do on the old Kernel or "
-                            f"are not in it: {_first(lost)}{aside}"), {}
+                            f"are not in it: {_first(lost)}{aside}{WRITE_INSTEAD}"), {}
     skipped = _newly_skipped(old_rows, rows)
     if skipped:
         return "finished", ("the existing checks on the candidate failed: these were skipped on the candidate "
@@ -503,8 +540,9 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
 
     # 3. The candidate's new tests: they run in the outer sandbox. These files had no shape check; they are the least bound code in the candidate.
     added_count = 0
+    there = f"for another system (ONLY_ON), so not run here: {_first(list(picked.elsewhere))}" if picked.elsewhere else ""
     if not picked.boxed:
-        not_run(a, "new_tests", "no test in tests/added/ is related to this change")
+        not_run(a, "new_tests", there or "no test in tests/added/ is related to this change")
     else:
         rec = begin(a, "new_tests", save)
         if not os.access(kernel_box.SANDBOX_EXEC, os.X_OK):
@@ -536,8 +574,8 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
                                 "and cannot start instances; checks that need these fail)"), {}
         good = sum(r["status"] == "ok" for r in mine)
         skipped = len(mine) - good
-        end(a, rec, f"{_count(good, 'test')} passed" + (f", {skipped} did not run: installed earlier, and skipped here" if skipped else ""),
-            NOT_HERE if not good else PART if skipped else PASSED, save)
+        end(a, rec, f"{_count(good, 'test')} passed" + (f", {skipped} did not run: installed earlier, and skipped here" if skipped else "")
+            + (f"; {there}" if there else ""), NOT_HERE if not good else PART if skipped or there else PASSED, save)
     k.record.event("kernel_checks_passed", a["id"], ran=len(rows), added=added_count)
     return "finished", "", {"evidence": {"old_tests": old_tests, "new_tests": True, "canary": True, "roundtrip": True},
                             "counts": {"old_tests": len(rows), "new_tests": added_count}}

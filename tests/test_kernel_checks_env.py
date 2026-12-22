@@ -91,6 +91,11 @@ def case(name: str, up: str = "", body: str = "pass") -> str:
     return f"class {name}(unittest.TestCase):\n{fixture}    def test_one(self):\n        {body}\n"
 
 
+def made(name: str, up: str = "pass") -> str:
+    """The same with a test that is made while the module loads: no reading of the file shows it."""
+    return case(name, up).replace("    def test_one(self):\n        pass\n", f"\nsetattr({name}, 'test_made', lambda self: None)\n")
+
+
 class EveryTestAskedForGivesAResult(unittest.TestCase):
     """bin/test writes no result for a test whose class, module or process broke, and does not name a module that does
     not import. Such a test counts as not passed, unless the old Kernel gives no result for it here either. Before,
@@ -157,6 +162,33 @@ class EveryTestAskedForGivesAResult(unittest.TestCase):
             why, line = self.checked({**self.GOOD, **these}, {}, ("tests.test_zz_b", *(f"tests.{Path(r).stem}" for r in these)))
             self.assertEqual(why, "")
             self.assertEqual(line["not_runnable_here"], sorted(f"tests.{Path(r).stem}.Zz.test_one" for r in these))
+
+    def test_tests_no_reading_of_the_files_shows_are_missed_too(self):
+        loaded = HEAD + ("class Made(unittest.TestCase):\n    def runTest(self):\n        pass\n\n\n"
+                         "def load_tests(loader, tests, pattern):\n    return unittest.TestSuite([Made()])\n")
+        old = {"tests/test_zz_made.py": HEAD + made("Zz"), "tests/test_zz_load.py": loaded, "tests/test_zz_up.py": HEAD + made("Zz")}
+        new = {**{rel: "import no_such_module\n" + old[rel] for rel in ("tests/test_zz_made.py", "tests/test_zz_load.py")},
+               "tests/test_zz_up.py": HEAD + made("Zz", up="raise ValueError('x')"),
+               "tests/test_zz_new.py": "import no_such_module\n" + HEAD + made("Zz")}
+        why, _ = self.checked({**self.BLOCKED, **old}, new, ("tests.test_zz_blocked", *(f"tests.{Path(r).stem}" for r in new)))
+        for test in ("tests.test_zz_made.Zz.test_made", "tests.test_zz_load.Made.runTest", "tests.test_zz_up.Zz.test_made", "tests.test_zz_new"):
+            self.assertIn(test, why)
+
+    def test_a_name_nothing_comes_of_stops_nothing_when_no_test_was_missed(self):
+        """A module that does not import on either Kernel, a class that is no test, and a module whose tests the
+        candidate took out, which tests_kept tells the approver."""
+        old = {"tests/test_zz_made.py": "import no_such_module\n" + HEAD + made("Zz"),
+               "tests/test_zz_help.py": HEAD + "class Helper:\n    pass\n\n\n" + case("Other"), "tests/test_zz_out.py": HEAD + case("Zz")}
+        why, line = self.checked({**self.GOOD, **old}, {"tests/test_zz_out.py": HEAD},
+                                 ("tests.test_zz_b", "tests.test_zz_made", "tests.test_zz_help.Helper", "tests.test_zz_out"))
+        self.assertEqual((why, line["not_runnable_here"]), ("", ["tests.test_zz_made"]))
+
+    def test_a_new_test_refused_for_giving_no_result_says_what_to_write_instead(self):
+        new = HEAD + "import sys\n\nif sys.platform == 'no such system':\n    class There(unittest.TestCase):\n        def test_one(self):\n            pass\n"
+        why, _ = self.checked(self.GOOD, {"tests/test_zz_new.py": new}, ("tests.test_zz_b", "tests.test_zz_new"))
+        self.assertIn("tests.test_zz_new.There.test_one", why)
+        for told in ("in tests/added/", "ONLY_ON", "inside another class"):
+            self.assertIn(told, why)
 
     def test_a_bad_exit_code_no_failed_test_explains_is_refused_whatever_the_old_kernel_does(self):
         for rel in ("tests/test_zz_class.py", "tests/test_zz_skip.py"):

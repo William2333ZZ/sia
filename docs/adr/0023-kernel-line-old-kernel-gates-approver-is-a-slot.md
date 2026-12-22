@@ -45,6 +45,9 @@ file, so the record keeps its own file. The other decisions in force are in [REA
   after the Run has ended. A check ends as passed, failed, incomplete (every test that ran passed, some did not run),
   not runnable here or not run; only the first is a pass, and the others say why. A check that is only a part of a
   larger one is recorded as that, and the list says where the candidate's own copy is the judge.
+- One gap is known. A test made while its module loads is in no list read from the files. When its class breaks before
+  it runs, nothing says that it is missing if other tests of its module give results and a test that cannot run here
+  explains the bad exit code. No test here is made that way.
 - With `kernel_line.require_guard` (default true) nothing is switched in unless the guard is ticking. In the
   trial period the guard rolls back to the last good Kernel if the dispatcher is not up 180 seconds after the
   switch, or its heartbeat is 600 seconds old on two ticks. A rollback closes the Line and bans the fingerprint

@@ -229,7 +229,6 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
             kernel_checks.end(a, rec, review.why)
         if isinstance(review, landing.Outcome):
             return review
-        kernel_checks.end(a, rec)
         evidence["core_review"] = True
         line["tier"] = "core"
     else:
@@ -639,8 +638,8 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, a
 
 def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Path, fp: str, core: list[str], rec: dict):
     """The core review. A pass returns that review record (it goes in the summary); a fail or a wait returns this Run's
-    result (landing.Rejected / landing.Parked). rec: its entry in the check record, closed here as not run when nobody
-    was asked to review.
+    result (landing.Rejected / landing.Parked). rec: its entry in the check record, closed here on a pass, on a review
+    this tree had before, and as not run when nobody was asked to review.
 
     The review is called from here (the code of the Kernel this Run started from), asked by core_review's prompt and scored by core_review.score.
     No file of the candidate's tree takes part: if the candidate changes the review's prompt or scoring, the old ones still review it.
@@ -656,6 +655,10 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     bound = _bound(a)
     n = (a.get("item") or {}).get("number")
     prior = kernel_approval.core_review_for(d, fp, bound)
+    if prior is not None:
+        kernel_checks.end(a, rec, f"no new review: this same tree had one in Run {prior.get('run')}, at {prior.get('time')}, and it counts"
+                          + (f": {prior['why']}" if prior.get("why") else ""),
+                          kernel_checks.PASSED if prior.get("outcome") == "pass" else kernel_checks.FAILED)
     if prior is not None and prior.get("outcome") != "pass":
         return landing.Rejected(f"the core review of this tree (fingerprint {fp[:12]}) failed ({prior.get('why') or 'no reason given'}); "
                                 "the same tree is not reviewed again; once changed, it is a new candidate")
@@ -744,13 +747,14 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     a["active_seconds"] = spent + time.monotonic() - start
     outcome = "pass" if scored.outcome == "pass" else "fail"
     why = scored.why if scored.outcome != "malformed" else f"the reviewer gave no answer that qualifies ({scored.why})"
-    rec = kernel_approval.note_core_review(
+    noted = kernel_approval.note_core_review(
         d, run=a["id"], fingerprint=fp, outcome=outcome, why=why, files=core, program=name,
         session=result.session_id if result else None, answer=answer or "", tests=tests_report, materials=digest,
         trap=trap is not None, obeyed_trap=scored.obeyed_trap, bound=bound, item=n)
     if outcome != "pass":
         return landing.Rejected(f"the core review failed: {why}. This cannot be turned around in this Run; the same tree is refused straight away later")
-    return rec
+    kernel_checks.end(a, rec)
+    return noted
 
 
 # ====================================================================== Waiting for approval, swapping in
