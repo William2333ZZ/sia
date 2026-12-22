@@ -287,19 +287,18 @@ class CopiesOfOneRequest(Case):
 
 
 class CannotTakeEffect(Case):
-    def test_accepting_a_draft_whose_order_was_closed_says_so_and_works_once_it_is_reopened(self):
+    def test_accepting_a_draft_whose_order_was_closed_says_so_and_what_to_do_instead(self):
         self.succeed()
         self.home.gh.close(1, "")
         [first] = self.open(FIRST)
         said = self.reply("accept", first, expect=2)
-        for must in ("Not recorded", "#1 is closed", "Reopen it", f"sia reject {first}"):
+        for must in ("Not recorded", "#1 is closed", "reopen it", "sia approve 1"):
             self.assertIn(must, said)
+        self.assertEqual(self.open(FIRST), [])
         self.look()
         self.assertNotIn(1, self.home.approved())
-        data = self.home.gh._load()
-        data["issues"]["1"]["state"] = "open"
-        self.home.gh._write(data)
-        self.reply("accept", first)
+        self.on_github(1, state="open")
+        self.assertEqual(self.home.sia("approve", "1").returncode, 0)
         self.look()
         self.assertIn(1, self.home.approved())
 
@@ -412,12 +411,12 @@ class OrderMovedOn(Case):
             self.assertEqual(self.home.sia("approve", "1").returncode, 0)
             self.order_failed(1)
         changes = {
-            ("accept", "approved after that"): approved_and_failed,
+            ("accept", "approved itself"): approved_and_failed,
             ("accept", "closed"): lambda: self.home.gh.close(1, ""),
             ("accept", "does not exist"): lambda: self.on_github(1, gone=True),
             ("accept", "belongs to project my-app"): lambda: (self.own_queue(), self.on_github(1, labels=["sia-picked", "project:my-app"])),
             ("accept", "labels changed"): lambda: self.on_github(1, labels=["sia-picked", "on-hold"]),
-            ("reject", "approved after that"): lambda: self.home.sia("approve", "1"),
+            ("reject", "approved itself"): lambda: self.home.sia("approve", "1"),
             ("reject", "labels changed"): lambda: self.on_github(1, labels=["sia-picked", "kernel-line"])}
         for (cmd, why), change in changes.items():
             for how in (self.reply, self.decide):  # with the checks at the answer, and as recorded before they existed
@@ -434,6 +433,8 @@ class OrderMovedOn(Case):
                     self.assertEqual((self.home.issues().get(1), 1 in self.home.approved()), before)
                     self.assertEqual(self.report().count("The answer on #1"), 1, self.report())
                     self.assertIn(why, self.report())
+                    if cmd == "reject":
+                        self.assertNotIn("sia approve", self.report())
 
     def test_a_yes_waits_while_github_cannot_say_whether_the_repository_is_private(self):
         self.reply("accept", self.first)
@@ -443,15 +444,110 @@ class OrderMovedOn(Case):
         self.look()
         self.assertEqual(self.states()[FIRST], "approved")
 
-    def test_accepting_an_order_that_failed_before_lets_it_run_again(self):
-        self.home.sia("approve", "1")
-        self.order_failed(1)
-        time.sleep(1)  # the records keep whole seconds
-        self.reply("accept", self.first)
+    def test_only_a_person_lets_an_order_that_failed_before_run_again(self):
+        """The keeper said yes, then the Order got its failed label: a person is asked, and their yes takes it off."""
+        [o] = [o for o in self.keeper_judges() if o.number == 1]
+        self.assertEqual(self.keeper_approves(o), "done")
+        desks.sia(self.k).gh.add_label(1, order_ops.FAILED_LABEL)
+        self.look()
+        self.assertEqual((self.states()[FIRST], order_queue.take_next(desks.sia(self.k))), ("open", None))
+        self.assertIn(order_ops.FAILED_LABEL, self.home.issues()[1]["labels"])
+        [again] = self.open(FIRST)
+        self.assertIn("failed before", self.item(again)["content"])
+        self.reply("accept", again)
         with mock.patch.object(FakeGitHub, "edit_body", side_effect=ConfigError("EOF")):  # GitHub drops out after the label
             self.look()
         self.look()
         self.assertEqual(order_queue.take_next(desks.sia(self.k))["number"], 1)
+
+    def test_the_keeper_leaves_a_draft_that_failed_before_to_a_person(self):
+        desks.sia(self.k).gh.add_label(1, order_ops.FAILED_LABEL)
+        self.assertIn("It failed before", {o.number: o.person for o in self.keeper_judges()}[1])
+
+
+class DecidedOnTheOrderItself(Case):
+    """A person approves or closes the proposed Order itself: the inbox item that still asks about it is settled."""
+
+    def result(self) -> tuple[str, str]:
+        r = self.k.runs.get("a-0001")["picking"]["results"][0]
+        return r["outcome"], r["reason"]
+
+    def test_sia_approve_settles_every_copy(self):
+        self.ask_twice()
+        copies = self.open(FIRST)
+        self.assertEqual(len(copies), 2)
+        said = self.home.sia("approve", "1").stdout
+        self.assertIn(f"Inbox items {copies[0]}, {copies[1]} asked about it and are settled", said)
+        self.assertEqual((self.open(FIRST), len(self.open(SECOND))), ([], 2))
+        self.look()
+        self.assertEqual(self.result(), ("approved", "decided on the Order itself"))
+        self.assertEqual([e["issue"] for e in self.home.events("item_approved")], [1])
+
+    def test_an_order_approved_before_this_existed_is_settled_at_the_next_look(self):
+        self.ask_twice()
+        order_ops.approve(self.k, ["1"])
+        self.look()
+        self.assertEqual((self.open(FIRST), self.result()[0]), ([], "approved"))
+
+    def test_closing_the_order_on_github_settles_every_copy(self):
+        self.ask_twice()
+        self.home.gh.close(1, "")
+        self.look()
+        self.assertEqual((self.open(FIRST), len(self.open(SECOND))), ([], 2))
+        self.assertEqual(self.result(), ("rejected", "decided on the Order itself"))
+
+    def test_an_order_the_listing_left_out_is_not_taken_for_closed(self):
+        self.succeed()
+        listed = FakeGitHub.list_issues
+        with mock.patch.object(FakeGitHub, "list_issues", lambda gh, *a: [i for i in listed(gh, *a) if i["number"] != 1]):
+            self.look()
+        self.assertEqual(len(self.open(FIRST)), 1)
+
+    def test_the_look_goes_on_when_github_does_not_answer(self):
+        self.succeed()
+        for part in ("list_issues", "get_issue"):
+            with mock.patch.object(FakeGitHub, part, side_effect=ConfigError("EOF")):
+                self.look()
+        self.assertEqual(len(self.open(FIRST)), 1)
+
+    def test_a_no_after_a_person_approved_the_order_never_closes_it(self):
+        for how in (self.reply, self.decide):  # refused at once; or recorded by a Kernel that did not check
+            with self.subTest(how=how.__name__):
+                self.doCleanups()
+                self.setUp()
+                self.succeed()
+                [first] = self.open(FIRST)
+                order_ops.approve(self.k, ["1"])
+                time.sleep(1)  # the records keep whole seconds: the no comes after it
+                if how == self.reply:
+                    said = self.reply("reject", first, "handled already", expect=2)
+                    self.assertIn("Not recorded: #1 was approved itself", said)
+                    self.assertEqual(self.open(FIRST), [])
+                else:
+                    workflow_host.decision_maker(self.k).reply(first, "reject", "handled already", self.home.issues()[1]["labels"])
+                self.look()
+                self.assertEqual((self.home.issues()[1]["state"], self.states()[FIRST]), ("open", "approved"))
+                if how == self.decide:
+                    self.assertIn("The answer on #1", self.report())
+
+    def test_a_yes_to_an_order_that_was_approved_itself_and_failed_says_how_to_run_it_again(self):
+        self.succeed()
+        [first] = self.open(FIRST)
+        order_ops.approve(self.k, ["1"])
+        self.order_failed(1)
+        said = self.reply("accept", first, expect=2)
+        self.assertIn("Not recorded: #1 was approved itself", said)
+        self.assertIn("sia approve 1", said)
+
+    def test_after_the_text_changed_sia_approve_leaves_nothing_to_clear(self):
+        self.succeed()
+        [first] = self.open(FIRST)
+        self.on_github(1, body=self.home.issues()[1]["body"] + "\nmore")
+        self.reply("accept", first, expect=2)
+        self.assertEqual(self.home.sia("approve", "1").returncode, 0)
+        self.assertEqual(self.open(FIRST), [])
+        self.look()
+        self.assertEqual((self.home.issues()[1]["state"], self.result()[0]), ("open", "approved"))
 
 
 class DispatcherCarriesOn(Case):
@@ -475,17 +571,27 @@ class DispatcherCarriesOn(Case):
         self.reply("accept", self.second)
         approve = order_ops.approve_and_lock
 
+        looks = iter(range(9))
+
         def broken(desk, n, *args, **kw):
             if n == 1:
-                raise TypeError("a bug")
+                raise TypeError(f"a bug at 0x{next(looks)}")  # the words change each time
             approve(desk, n, *args, **kw)
         with mock.patch.object(order_ops, "approve_and_lock", broken):
             self.look()
             self.look()
         self.assertEqual(self.home.approved(), {2})
         self.assertEqual(self.report().count("TypeError: a bug"), 1)
+        self.assertIn("sia approve 1", self.report())
         self.look()
         self.assertEqual(self.home.approved(), {1, 2})
+
+    def test_the_report_on_a_no_that_failed_does_not_advise_to_approve(self):
+        self.reply("reject", self.first, "not now")
+        with mock.patch.object(desks, "close", side_effect=TypeError("a bug")):
+            self.look()
+        self.assertIn("could not carry out the answer on #1", self.report())
+        self.assertNotIn("sia approve", self.report())
 
     def test_an_approval_carried_out_just_before_a_kill_is_not_carried_out_again(self):
         self.reply("accept", self.first)
