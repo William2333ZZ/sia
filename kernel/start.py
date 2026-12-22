@@ -156,7 +156,7 @@ class Guide:
             return say("  Nothing to do: it is stored already, or this home's agents need none.")
         self.alone = doctor.sia(self.home, first.login)
         say(*(f"  {line}" for line in about.splitlines()))
-        agree("  Sign in now? [y/n] ", "Not signed in. Nothing was changed.")
+        agree("  Sign in now? [y/n] ", "Not signed in.")
         code, text = login_check.sign_in(k, first.login)
         if code != runs.EXIT_OK:
             raise Stopped(code, text.strip())
@@ -200,13 +200,13 @@ class Guide:
         try:
             plan = self.look(k)
         except onboard.Refused as e:
-            raise Stopped(runs.EXIT_REFUSED, f"Not connected: {e}. Nothing was changed.") from None
+            raise Stopped(runs.EXIT_REFUSED, f"Not connected: {e}.") from None
         self.project = plan.p
         if not plan.changes:
             return say(f"  Already on SIA, as {plan.p.name}: {self.folder}")
         say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:",
             *(f"  {onboard.told(s, True)}" for s in plan.steps if s.change))
-        agree("  Connect it? [y/n] ", "Not connected. Nothing was changed.")
+        agree("  Connect it? [y/n] ", "Not connected.")
         code, text = onboard.connect(k, plan)
         if code != runs.EXIT_OK:
             raise Stopped(code, text)
