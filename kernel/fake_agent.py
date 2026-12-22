@@ -16,6 +16,7 @@ it got on purpose ("over usage");
 - error: end with an error;
 - quota: end with a "plan usage used up" error (in each program's own words);
 - login_error: end with a "login failed" error (in Claude Code's words, #22);
+- unserved: with `--format codex`, end as Codex does when it cannot reach its service: its last try to reconnect fails;
 - plan: a plan usage reading (#38), {"windows": {"seven_day": percent, "five_hour": percent}, "resets_at": seconds,
 "status": "allowed"};
   reported in each program's own way: for Claude a rate_limit_event in the output, for Codex the session record under
@@ -312,6 +313,13 @@ def main(argv):
             "reason": "stop", "tokens": {"input": 700, "output": 40, "reasoning": 5, "cache": {"read": 60, "write": 7}}}}))
         return 0
     if CODEX:
+        if behavior.get("unserved"):
+            why = "workspace routing discovery failed"
+            for n in range(2, 6):
+                print(json.dumps({"type": "error", "message": f"Reconnecting... {n}/5 ({why})"}))
+            print(json.dumps({"type": "error", "message": why}))
+            print(json.dumps({"type": "turn.failed", "error": {"message": why}}))
+            return 1
         if error:
             message = ("You've hit your usage limit. Upgrade to Pro or try again later." if behavior.get("quota")
                        else "Fake Codex failed")

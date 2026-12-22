@@ -703,7 +703,8 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
             ending, result, answer = _ask_reviewer(k, a, cfg, team.adapters[name], ws, time_left)
             if ending in ("stopped", "time_limit"):
                 return stop(ending)
-            if ending in ("quota", "login"):  # the reviewer's plan or login, not the candidate: wait, review it later
+            if result is not None and result.stop is not None:
+                # the reviewer's plan, login or model service, not the candidate: wait, review it later
                 return park(step.supplier_pause(k, a, "core reviewer", name, result))
             scored = core_review.score(answer, core, trap)
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,

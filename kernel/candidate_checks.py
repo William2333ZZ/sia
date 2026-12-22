@@ -35,7 +35,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from kernel import boundaries, filelock, launcher, line_packages, ownership, projects, sandbox_run, versions, zone_copy
-from kernel.records import now
+from kernel.records import now, wiped
 
 # The command SIA's own part runs all its checks with (run at the version's file tree root; CODING_STANDARDS.md names
 # the same one).
@@ -723,13 +723,6 @@ def _ssh_problem(err: str, code: int) -> str:
     return f"the connection broke and gave no result (ssh exit code {code})"
 
 
-_SECRET = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
-    r"|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_\w{16,}|\bAKIA[0-9A-Z]{12,}"
-    r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}|(?i:\bbearer\s+)[A-Za-z0-9._~+/-]{12,}"
-    r"|(?i:(?:api[_-]?key|secret|token|passw(?:or)?d)[\"']?\s*[:=]\s*[\"']?)[^\s\"']{6,}", re.S)
-
-
 def scrubber(check: RemoteCheck, names: list[str]):
     """Wipe the alias, user name, home directory, root and key-like strings from the log, and drop control
     characters."""
@@ -739,7 +732,7 @@ def scrubber(check: RemoteCheck, names: list[str]):
 
     def clean(text: str) -> str:
         text = "".join(c for c in re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text) if c in "\n\t" or c.isprintable())
-        return hidden.sub("[…]", _SECRET.sub("[looks like a key, wiped]", text))
+        return hidden.sub("[…]", wiped(text))
     return clean
 
 

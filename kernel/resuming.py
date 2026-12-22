@@ -40,9 +40,9 @@ def person_reason(reason) -> bool:
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
 #   they wait for a condition, not a fix, and nothing here changes when or how.
-# crash / service / github: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
+# crash / service / github / model: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
 WAITS = ("plan", "seat", "login")
-COUNTED = ("crash", "service", "github")
+COUNTED = ("crash", "service", "github", "model")
 CAUSE_PLAIN = {
     "answered": "everything it waited for is answered",
     "plan": "waiting for the plan usage to reset",
@@ -51,6 +51,7 @@ CAUSE_PLAIN = {
     "crash": "SIA's Kernel process exited by accident",
     "service": "the system ended the dispatcher (service restart, shutdown)",
     "github": "GitHub cannot be reached",
+    "model": "its model service was not available",
 }
 PERSON_PLAIN = ("the decision-maker stopped it (`sia stop`, or Ctrl-C or closing the terminal of `sia serve`). "
                 "A person decides whether to carry on: `sia resume` or `sia abandon`")
@@ -107,6 +108,7 @@ class Now:
     settings: Settings = Settings()
     can_start: bool = False                  # the dispatcher checked this round that a new worker would come up
     closed: frozenset = frozenset()          # programs a dispatch gate holds (ADR-0021)
+    failing: frozenset = frozenset()         # those of closed held for failing in a row
     asked: frozenset = frozenset()           # Runs with open decision-maker items
     holding: frozenset = frozenset()         # Kernel Line Runs held for an approval or the guard (ADR-0023)
     person: frozenset = frozenset()          # Runs a person stopped with `sia stop` after they last started
@@ -160,7 +162,9 @@ def decide(a: dict, now: Now) -> Verdict:
     if now.halted:
         return Verdict("later", kind, f"{plain}; the guard is in its \"stopped\" state (someone used the emergency stop). "
                                       "It does not carry on by itself until that is lifted")
-    held = sorted(p for p in (a.get("programs") or {}).values() if p in now.closed)
+    # A Run its model service stopped goes on past the failure gate: such stops close it, and only a success opens it.
+    closed = now.closed - now.failing if kind == "model" else now.closed
+    held = sorted(p for p in (a.get("programs") or {}).values() if p in closed)
     if held:
         return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
     done = counted(a)
@@ -296,7 +300,8 @@ def _now(k, history: History, paused: list[dict], asked, can_start: bool, closed
     s, _ = settings(k.config.raw())
     person, rolled = history.read().stopped_by([a["id"] for a in paused])
     holding = {a["id"] for a in paused if runs.is_waiting(a) and kernel_flow.holding(k, a)}
-    return Now(time.time(), s, can_start, frozenset(closed), frozenset(asked), frozenset(holding),
+    failing = frozenset(p for p in closed if closed[p].kind == "failures")
+    return Now(time.time(), s, can_start, frozenset(closed), failing, frozenset(asked), frozenset(holding),
                frozenset(person), frozenset(rolled), guard_halted(k), dict(github))
 
 
@@ -322,7 +327,7 @@ class Resumer:
 
     def verdicts(self, attempts: list[dict], busy, can_start: bool, closed) -> list[tuple[dict, Verdict]]:
         """This round's verdict, in Run order, for every Run nobody is working on that stopped for a cause this ADR
-        added (crash, service, github). Answered questions and plan, seat and login waits are not here: the
+        added (COUNTED). Answered questions and plan, seat and login waits are not here: the
         dispatcher's own loops carry those on, as before."""
         paused = [a for a in attempts if runs.is_stopped(a) and a.get("stop_kind") in COUNTED
                   and a["id"] not in busy]
@@ -402,7 +407,7 @@ def status_line(k) -> str:
         return problem
     if not s.enabled:
         return ("Self-resume is off (self_resume.enabled is false in the Kernel config): Runs stopped because the Kernel process "
-                "exited by accident, the system ended it, or GitHub could not be reached all wait for your `sia resume`.")
+                "exited by accident, the system ended it, or GitHub or a model service could not be reached all wait for your `sia resume`.")
     attempts = k.runs.all()
     mine = [a for a in attempts if runs.is_stopped(a) and a.get("stop_kind") in (*COUNTED, "guard")]
     if not mine:
