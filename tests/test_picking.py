@@ -18,7 +18,7 @@ import unicodedata
 import unittest
 from pathlib import Path
 
-from kernel import desks, ops, order_drafts, picking, workflow_host
+from kernel import desks, ops, order_drafts, picking, supervisor, workflow_host
 from kernel.github_channel import FakeGitHub
 from kernel.limits import ConfigError
 from tests.test_orchestration import LIMITS, REPO
@@ -1015,7 +1015,6 @@ class OneIssuePerQuestion(Case):
         return [(i["number"], i["title"]) for i in self.g.list_issues() if label in i["labels"]]
 
     def kernel(self):
-        from kernel import supervisor
         self.home.setup_picking(picker(), {"goal_repo": GOAL_REPO}, decision=CLI)
         return supervisor.Kernel(self.home.path)
 
@@ -1226,6 +1225,19 @@ class WaitingOnRunsInProgress(Case):
         self.assertEqual([a["picking"]["waiting_on"] for a in self.home.picking_runs()], [["a-0001"], [], []])
         planning = Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning"
         self.assertIn("It needs fake Codex, which no slot in the Kernel config uses now, so do not wait on it", (planning / "in-progress.md").read_text())
+
+    def test_a_config_whose_program_has_a_section_of_its_own_is_read_whole(self):
+        """The live config: its slots use Cursor, whose settings are at the top of the file."""
+        self.setup_busy(["a-0001"])
+        self.serve(expect=3)
+        self.stop("a-0001", stop_kind="plan", plan_wait={"program": "fake", "until": time.time() + 86400})
+        k = supervisor.Kernel(self.home.path)
+        self.assertEqual([a["id"] for a in picking.waits_on(k, k.runs.all())], ["a-0001"])
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "agent": {"slots": [{"implementer": "cursor", "reviewer": "cursor"}]},
+                                 "cursor": {"base_url": "https://api.example.invalid/v1", "key_file": "/opt/sia/model.key",
+                                            "limits": {"per_call": 1, "per_run": 1, "per_day": 1}}}))
+        self.assertEqual(picking.waits_on(k, k.runs.all()), [])
 
     def test_one_picking_round_given_up_is_replaced_and_a_second_waits_for_a_person(self):
         self.home.setup_picking(picker(), {"max_empty_rounds": 1})
