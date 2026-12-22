@@ -326,7 +326,7 @@ def try_tests(k, p) -> Check:
         tree = project_tree.tree_of(repo, f"refs/heads/{p.branch}")
         code, out = sandbox_run.try_once(k, p.check, lambda folder: project_tree.export(repo, tree, folder), seconds)
     except (project_tree.BadTree, limits.ConfigError, OSError, ValueError) as e:
-        return Check(None, f"it could not be tried: {e}")
+        return Check(None, f"nobody knows yet whether it passes: {e}")
     if code == 0:
         return Check(True, "it passed")
     if code is None:

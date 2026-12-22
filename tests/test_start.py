@@ -214,6 +214,9 @@ class FromNothing(Case):
         # A child that outlives the command and keeps its output open: only the command's own end counts.
         self.assertEqual(tried("sh", "-c", "sleep 77 & echo done; exit 0", seconds=8), (0, "done\n"))
         self.assertEqual(tried("sh", "-c", "echo out; echo err >&2; exit 3", seconds=8), (3, "out\nerr\n"))
+        self.assertEqual(tried("sh", "-c", "yes é家 | head -20000", seconds=8)[0], 0)
+        with self.assertRaisesRegex(ValueError, "not UTF-8"):  # a Run stops on it (sandbox_run._sandboxed reads it so)
+            tried("printf", "\\377", seconds=8)
         tracemalloc.start()
         self.addCleanup(tracemalloc.stop)
         code, out = tried("yes", "no end", seconds=0.3)
