@@ -35,9 +35,9 @@ file, so the record keeps its own file. The other decisions in force are in [REA
   is the whole summary when GitHub can hold it (60,000 characters). When it cannot, the body says so and gives the
   summary's length and sha256, the files and any lost tests, but not one line of the diff.
 - After approval the Kernel checks the candidate: the old Kernel, the new one and the old one again must read
-  each other's state, no related existing test may newly fail or be newly skipped, and `tests/added/` runs in
-  an outer sandbox. Then it stores the tree under its fingerprint, merges the pull request and switches the
-  Kernel.
+  each other's state, no related existing test may newly fail, be newly skipped or give no result where the old
+  Kernel gives one, and `tests/added/` runs in an outer sandbox. Then it stores the tree under its fingerprint,
+  merges the pull request and switches the Kernel.
 - Each check has one name: `candidate_checks.ORDINARY` lists what an ordinary change is checked for, and
   `kernel_checks.KERNEL` what a Kernel change is, every ordinary one included. The Run keeps how each ended for its
   candidate, and `sia kernel-pending` shows it, before approval and, given the Run, after the Run has ended. What

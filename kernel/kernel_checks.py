@@ -115,11 +115,15 @@ def _set_aside(row: dict, was: dict | None) -> str:
     return f"{'skipped' if was['status'] == 'skip' else 'fails'} on the old Kernel too: {_reason(was)}"
 
 
-def _end_old_tests(a: dict, rec: dict, rows: list[dict], late: list[str], old_rows: list[dict] | None, part: tuple) -> None:
+NO_RESULT = "gives no result on the old Kernel either: its class, module or process ends before the test does"
+
+
+def _end_old_tests(a: dict, rec: dict, rows: list[dict], late: list[str], old_rows: list[dict] | None, part: tuple,
+                   silent: list[str]) -> None:
     """The existing tests ran and nothing stops the candidate: close their record. What could not run here is named with
     its reason, and only an ok counts as passed."""
     was = {r["id"]: r for r in old_rows or []}
-    aside = sorted((why, r["id"]) for r in rows if (why := _set_aside(r, was.get(r["id"]))))
+    aside = sorted([(why, r["id"]) for r in rows if (why := _set_aside(r, was.get(r["id"])))] + [(NO_RESULT, i) for i in silent])
     good = sum(r["status"] == "ok" for r in rows)
     said = [f"{good} tests passed"]
     if aside:
@@ -132,14 +136,19 @@ def _end_old_tests(a: dict, rec: dict, rows: list[dict], late: list[str], old_ro
     rec["not_here"] = [{"reason": why, "tests": [i for w, i in aside if w == why]} for why in dict(aside)]
 
 
-def _tests_inside(a: dict, rows: list[dict], late: list[str], old_rows: list[dict] | None, part: tuple) -> None:
+def _tests_inside(a: dict, rows: list[dict], late: list[str], old_rows: list[dict] | None, part: tuple,
+                  lost: list[str], silent: list[str]) -> None:
     """The record of each check that one of the existing tests does, from that test's own result."""
     new, was = {r["id"]: r for r in rows}, {r["id"]: r for r in old_rows or []}
     for c in KERNEL:
         if not c.test:
             continue
         row, outcome, why = new.get(c.test), NOT_HERE, ""
-        if row is None:
+        if c.test in lost:
+            outcome, why = FAILED, "the test that does it gave no result"
+        elif c.test in silent:
+            why = NO_RESULT
+        elif row is None:
             why = "the test that does it " + (
                 "was not reached in time" if c.test in late else
                 f"is not among the part that ran (kernel_line.suite_names: {', '.join(part)})" if part else "did not run")
@@ -224,6 +233,24 @@ def _newly_skipped(base_rows: list[dict] | None, rows: list[dict]) -> list[str]:
 
 
 LATE = "late"  # bin/test --start-within: items not yet reached when time ran out
+NONE_FOUND = "No tests match:"  # bin/test says so and writes no results when not one of the names given is a test it can load
+
+
+def _tests_of(root: Path) -> set[str] | None:
+    """The tests the tree holds, read from its files: what its own bin/test reports back leaves out a module that does
+    not import. None when they cannot be listed."""
+    try:
+        return set(kernel_line.test_inventory(root))
+    except Exception:  # noqa: BLE001 - as in kernel_line.compare_tests: a strange file must not end the Run's process
+        return None
+
+
+def _no_result_there_either(base: Path, old_rows: list[dict] | None, silent: list[str]) -> list[str]:
+    """Of the tests that gave no result on the candidate, those the old Kernel has and, asked the same way, gives none
+    for: they cannot run in this environment. The others are the candidate's fault."""
+    if not silent or old_rows is None:
+        return []
+    return sorted(((_tests_of(base) or set()) & set(silent)) - {r["id"] for r in old_rows})
 # One path per line: the candidate's files the copy the existing checks run in holds back (tests/added/*.py, which run
 # only in the outer sandbox). A check about which files exist reads it, so it means the same there as in the repository.
 HELD_BACK_ENV = "SIA_KCHECK_HELD_BACK"
@@ -339,6 +366,9 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     rec = begin(a, "old_tests")
     if not (ws / "mix" / SUITE[0] / SUITE[1]).is_file():
         return "finished", "this Kernel has no bin/test, so \"existing checks on the new Kernel\" cannot run", {}
+    held = _tests_of(cand)
+    if held is None:
+        return "finished", "the candidate's tests could not be listed, so whether each gives a result cannot be told", {}
     within = () if st.suite_names else ("--start-within", str(st.tests_start_within_seconds))
     kind, tail, code = run("kernel-suite", "mix", "bin/test", "--json", str(ws / "mix.json"), *within, *suite)
     stop = ended(kind, "the existing checks on the candidate")
@@ -348,33 +378,43 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     late = sorted(r["id"] for r in rows or [] if r["status"] == LATE)
     rows = [r for r in rows or [] if r["status"] != LATE]
     bad = sorted(r["id"] for r in rows if r["status"] not in ("ok", "skip"))
-    if not rows or (code != 0 and not bad):
+    asked = {t for t in held for name in suite if t == name or t.startswith(name + ".")}
+    silent = sorted(asked - {r["id"] for r in rows} - set(late))  # asked for, and no result
+    if not rows or (code != 0 and not bad and not silent):
         return "finished", f"the existing checks on the candidate failed: the check did not finish normally: {brief(tail, 400)}", {}
-    # The failed and skipped items run on the old Kernel in the same environment, for comparison. Two uses:
+    # The items that failed, were skipped or gave no result run on the old Kernel in the same environment, for comparison. Three uses:
     # 1. What is not skipped on the old Kernel may not be skipped on the candidate: without comparing, skipping a check on the candidate would switch it off.
     # 2. Items the old Kernel itself fails in this environment (throwaway home, no login) are not the candidate's
     # fault (a-0353: 8 items in the full run need a real login).
     #    These get an event of their own and go in the result: this step does not really check them, so they must run elsewhere with a login (ADR-0023).
-    unsure, old_rows = [r for r in rows if r["status"] != "ok"], None
+    # 3. An item that gave no result on the candidate gives none there either, or the candidate broke it.
+    unsure, old_rows = {r["id"] for r in rows if r["status"] != "ok"} | set(silent), None
     if unsure:
         kind, tail, _ = run("kernel-suite-baseline", "old", "bin/test", "--json", str(ws / "old.json"),
-                            *sorted({r["id"] for r in unsure}))
+                            *sorted(unsure))
         stop = ended(kind, "the existing checks on the old Kernel (the base)")
         if stop:
             return stop
-        old_rows = result_rows(ws, "old.json")
-    _tests_inside(a, rows, late, old_rows, st.suite_names)
+        old_rows = result_rows(ws, "old.json") if (ws / "old.json").exists() or NONE_FOUND not in tail else []
+    mute = _no_result_there_either(base, old_rows, silent)
+    lost = sorted(set(silent) - set(mute))
+    _tests_inside(a, rows, late, old_rows, st.suite_names, lost, mute)
     broken, here = _broken_by_candidate(old_rows, rows)
+    here = sorted(here + mute)
     aside = f" ({len(here)} more fail on the old Kernel too in this check environment and were not counted)" if here else ""
     if broken:
         return "finished", ("the existing checks on the candidate failed: these did not pass: " + ", ".join(broken[:5])
                             + (f" and more, {len(broken)} in all" if len(broken) > 5 else "") + aside), {}
+    if lost:
+        return "finished", ("the existing checks on the candidate failed: these gave no result, and do on the old Kernel or "
+                            "are not in it: " + ", ".join(lost[:5])
+                            + (f" and more, {len(lost)} in all" if len(lost) > 5 else "") + aside), {}
     skipped = _newly_skipped(old_rows, rows)
     if skipped:
         return "finished", ("the existing checks on the candidate failed: these were skipped on the candidate "
                             "(not on the old Kernel): " + ", ".join(skipped[:5])), {}
     a["kernel_line"].update(not_runnable_here=here, not_reached=late)
-    _end_old_tests(a, rec, rows, late, old_rows, st.suite_names)
+    _end_old_tests(a, rec, rows, late, old_rows, st.suite_names, mute)
     if late:
         k.record.event("kernel_checks_not_reached", a["id"], tests=late, ran=len(rows))
     if here:
