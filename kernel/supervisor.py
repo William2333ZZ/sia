@@ -163,6 +163,15 @@ class Kernel:
             ok, text = order_ops.approve(self, numbers)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
+        if ok:
+            try:
+                dm = workflow_host.decision_maker(self)
+                gone = [i for name, n in map(desks.parse, numbers) if name == desks.SIA for i in picking.settle_items(dm, n)]
+            except limits.ConfigError:
+                gone = []  # approved even with a broken decision-maker channel; no channel means no inbox items
+            if gone:
+                text += (f"\nInbox item{'s' if len(gone) > 1 else ''} {', '.join(map(str, gone))} asked about it and "
+                         f"{'are' if len(gone) > 1 else 'is'} settled.")
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def inbox(self) -> tuple[int, str]:
@@ -356,8 +365,12 @@ class Kernel:
     def _refuse_if_lost(self, dm, item: dict, asker: dict, kind: str) -> list[str] | None:
         """An answer that would change nothing is refused before it is recorded, saying what to do instead. Returns the
         labels now on the Order asked about; None when there is none, or GitHub does not answer."""
-        number = item["number"]
-        order = keeper.order_issue(item) if item.get("what") == picking.APPROVAL_WHAT else None
+        number, order, desk = item["number"], picking.order_asked(item), desks.Desk(self, retry=False)
+        if order and picking.approved_since(desk, order, item["asked_at"]):
+            picking.settle_items(dm, order)
+            raise runs.Refused(f"Not recorded: #{order} was approved itself after item {number} asked, so the item needs no answer and has "
+                               "left the inbox." + (f" If it failed since, `sia approve {order}` has it done again." if kind == "accept" else " To stop the Order, close it on GitHub before work starts; "
+                                                    "once started, use `sia stop` or `sia abandon`."))
         if not runs.unfinished(asker) and not any(picking.reads_answer(asker, i["key"]) for i in dm.copies(item)):
             closed = asker.get("kind") != picking.KIND  # a round is asked about after its end too, so its record may only be behind
             if closed:
@@ -369,12 +382,15 @@ class Kernel:
                    if order else "If it still matters, say it in a new Order."))
         if order is None:
             return None
-        desk = desks.Desk(self, retry=False)
         try:
             issue = desk.gh.get_issue(order)
         except limits.ConfigError:
             return None  # GitHub does not answer now: the answer is recorded, and the dispatcher checks when it carries it out
         if kind == "accept":
+            if issue and issue["state"] != "open":
+                picking.settle_items(dm, order)
+                raise runs.Refused(f"Not recorded: #{order} is closed, so item {number} needs no answer and has left the inbox. To have the "
+                                   f"Order done, reopen it on GitHub, then `sia approve {order}`.")
             if why := order_ops.why_not_approvable(desk, order, issue):
                 raise runs.Refused(f"Not recorded: {why} `sia reject {number} \"reason\"` clears the item.")
             if picking.edited(item, issue):

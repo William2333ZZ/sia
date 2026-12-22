@@ -1436,6 +1436,8 @@ def person_only(issue: dict, item: dict | None, rec: dict | None, words: bool = 
     on the copy fetched before carrying out a verdict: labels or body changed in between are caught too (ADR-0032). item: picking's draft in the inbox.
     words: keeper.screen is "words"; without it the word hits are the keeper's to answer (screen_hits), and only what
     order_drafts keeps in code decides here: the [Kernel] tag, disguise, inferred answers, a secret written out."""
+    if order_ops.FAILED_LABEL in (issue.get("labels") or ()):
+        return "It failed before: whether to do it again is a person's call"
     if item is not None:
         return order_problem(item, words) or _draft_problem(item, issue, rec or {}, words)
     return _placed_problem(issue, words)
@@ -1466,8 +1468,6 @@ def _placed_problem(issue: dict, words: bool = True) -> str:
         return "It is an outside project's Order (ADR-0025); project matters are all left to people"
     if kernel_flow.LABEL in labels:
         return f"It is an Order that changes the Kernel. {KERNEL_LINE_ONLY_PEOPLE} (it has its own approval process)"
-    if order_ops.FAILED_LABEL in labels:
-        return "It failed before: whether to do it again is a person's call"
     title, body = str(issue.get("title") or ""), str(issue.get("body") or "")
     if not title.strip() or not body.strip():
         return "The title or body is empty: the Kernel cannot read what it asks for"
