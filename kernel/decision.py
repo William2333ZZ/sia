@@ -35,6 +35,11 @@ from kernel.limits import ConfigError
 from kernel.records import brief, now
 
 DEFAULT_ANSWER = "Use your judgement: take the simplest option, the easiest to undo."  # handed to the agent as the answer
+# What an inbox item asks to approve when a yes locks whole Orders. The item holds their text ("shows_orders"); one
+# recorded before it did says that it does not.
+ORDERS, LABEL_APPROVAL = "Orders", "label the Order ready-for-agent"
+TEXT_NOT_SHOWN = ("(The text of the Orders is not shown here: this was asked before the inbox held it. Read each Order where it "
+                  "is kept before you approve: a yes locks it with the text it has then.)")
 REPLY_KINDS = {"answer": "question", "accept": "approval", "reject": "approval"}
 
 
@@ -151,9 +156,12 @@ class CommandLineDecisionMaker(_Channel):
                                                 "attempt": key.split(":")[0]})
         return item["answer"]
 
-    def approve(self, what: str, content: str, key: str, issue: int | None = None, ref: str = "", **_) -> tuple[bool, str]:
+    def approve(self, what: str, content: str, key: str, issue: int | None = None, ref: str = "",
+                shows_orders: bool = False, **_) -> tuple[bool, str]:
+        """shows_orders: the content holds the title and text of every Order a yes locks."""
         item = self._settled(key, "approval", {"what": what, "content": content, "attempt": key.split(":")[0],
-                                               "issue": issue, **({"ref": ref} if ref else {})})
+                                               "issue": issue, **({"ref": ref} if ref else {}),
+                                               **({"shows_orders": True} if shows_orders else {})})
         return bool(item["approved"]), item.get("note", "")
 
     def decided_by(self, key: str) -> str | None:
@@ -201,7 +209,7 @@ class CommandLineDecisionMaker(_Channel):
                           i["question"], f"Answer: sia answer {i['number']} \"your answer\"", ""]
             else:
                 lines += [f"[Item {i['number']}] Please approve: {i['what']} (Run {i.get('attempt')})",
-                          i["content"],
+                          content_shown(i),
                           f"Approve: sia accept {i['number']} [\"note\"]; reject: sia reject {i['number']} \"reason\"", ""]
         return "\n".join(lines).rstrip()
 
@@ -209,7 +217,7 @@ class CommandLineDecisionMaker(_Channel):
         """What inbox_text prints, for a program: each part of an item on its own, so that nothing an agent wrote in one
         can pass for another item. order_of(item) names the Order it is about, or None."""
         return {"items": [{"number": i["number"], "kind": i["kind"], "run": i.get("attempt"), "order": order_of(i),
-                           "about": i.get("what") or i.get("context", ""), "text": i.get("question") or i.get("content", ""),
+                           "about": i.get("what") or i.get("context", ""), "text": i.get("question") or content_shown(i),
                            "triage": i.get("triage_note", "")} for i in self.open_items()],
                 "decided": []}
 
@@ -252,6 +260,12 @@ def _copies(data: dict, item: dict) -> list[dict]:
     Run may ask the same again after a no, and that is a new request."""
     same = ("attempt", "kind", "what", "content", "question")
     return [i for i in data["items"] if i["status"] == "open" and all(i.get(f) == item.get(f) for f in same)]
+
+
+def content_shown(item: dict) -> str:
+    """What an approval's item shows."""
+    old = item.get("what") in (ORDERS, LABEL_APPROVAL) and not item.get("shows_orders")
+    return item.get("content", "") + (f"\n\n{TEXT_NOT_SHOWN}" if old else "")
 
 
 def _headline(item: dict) -> str:

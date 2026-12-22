@@ -94,6 +94,8 @@ class Shadow(Case):
         [item] = json.loads(self.home.sia("inbox", "--json").stdout)["items"]
         self.assertEqual(item["order"], "#2")
         self.assertIn(f"-> {item['triage']}\n", self.inbox())
+        self.assertIn("The Order, with its whole text:\n\n#2 ", item["text"])
+        self.assertIn(item["text"], self.inbox())
         self.assertEqual(len(self.triage_calls()), 1)  # usage counted on this Run
         self.assertFalse((Path(a["workspace"]) / "impl" / "answer.md").exists())  # cannot write the work copy
         r = self.home.sia("accept", str(self.open_number()), "agreed, small and clear")

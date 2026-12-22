@@ -7,7 +7,7 @@ the keeper and picking.
 
 from __future__ import annotations
 
-from kernel import desks, runs, triage, workflow_host
+from kernel import decision, desks, runs, triage, workflow_host
 from kernel.limits import ConfigError
 
 
@@ -25,8 +25,8 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
     expect: the fingerprint of this Order when the approving side screened it (keeper.item_digest, ADR-0026). When
     given it is checked: if what is fetched now is not that copy, raise ItemChanged and lock nothing. What is locked
     is always the copy that was screened.
-    screened: the same kind of fingerprint, for the copy the triage agent read; also allowed on an Order with a
-    project label (a changed label locks nothing either)."""
+    screened: the same kind of fingerprint, for the copy the inbox item showed or the triage agent read; also allowed
+    on an Order with a project label (a changed label locks nothing either)."""
     k, gh = desk.k, desk.gh
     issue = gh.get_issue(n)
     why_not = desk.why_not_writable() or desks.wrong_queue(desk, issue)
@@ -36,10 +36,12 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
         from kernel import keeper
         if issue is None or keeper.item_digest(issue) != expect or keeper.project_labels(issue):
             raise desks.ItemChanged(f"The title, body or project label of #{n} changed after the keeper approved it. The Kernel did not lock it")
-    if screened is not None:
+    if screened is not None and issue is not None:
         from kernel import keeper
-        if issue is None or keeper.item_digest(issue) != screened:
-            raise desks.ItemChanged(f"The title, body or project label of {desk.show(n)} changed after the triage agent read it. The Kernel did not lock it")
+        # A try that was cut off may have written the approval's own note into the body already: that is no change.
+        without_note = {**issue, "body": issue["body"].removesuffix(desks.with_note("", note, by))}
+        if screened not in (keeper.item_digest(issue), keeper.item_digest(without_note)):
+            raise desks.ItemChanged(f"The title, body or project label of {desk.show(n)} changed after its approval was asked for. The Kernel did not lock it")
     if issue is None:
         raise ConfigError(f"{desk.show(n)} not approved: it does not exist, or was not opened by a trusted account.")
     body = desks.with_note(issue["body"], note, by)
@@ -100,6 +102,40 @@ def approve(k, numbers: list) -> tuple[bool, str]:
         approve_and_lock(desk, n, "approved by the decision maker", None)
         lines.append(f"{desk.show(n)} approved and locked" + ("." if desk.is_sia else f": \"{issue['title']}\" in {desk.repo}."))
     return True, "\n".join(lines)
+
+
+def _as_shown(desk: desks.Desk, n: int, issue: dict) -> str:
+    """Order n's title and whole text, for the inbox item that approves it: only the Order's own lines start with "│ "."""
+    return f"{desk.show(n)} {triage.said(issue.get('title', ''))}\n{triage.quoted(issue.get('body') or '')}"
+
+
+def _approve_as_shown(k, a: dict, desk: desks.Desk, orders: dict[str, int], ask, lock) -> tuple[bool, str, list[int]]:
+    """Ask for the approval of these Orders, and lock each only while it is still what was asked about. One whose title,
+    body or project label changed since is asked about again, as it is then, as often as it takes; the others stay approved.
+    orders: {what its memos are called: its number}. ask(issues, again, changed) puts them to the decision maker, with
+    `again` added to the item's key and `changed`, why they are asked about again: (approved, note). lock(n, note, again,
+    the fingerprint of what was asked about) locks one. Returns (all approved, the last note, those turned down)."""
+    from kernel import keeper
+    again = changed = ""
+    while True:
+        issues = {n: desk.gh.get_issue(n) or {} for n in orders.values()}
+        seen = {of: workflow_host.once(k, a, f"screened{of}{again}", lambda: keeper.item_digest(issues[n])) for of, n in orders.items()}
+        ok, note = ask(issues, again, changed)
+        if not ok:
+            return False, note, list(orders.values())
+
+        def why_changed(of: str, n: int) -> str:
+            try:
+                lock(n, note, again, seen[of])
+            except desks.ItemChanged as e:
+                k.record.event("order_changed_after_screening", a["id"], **desk.ref(n))
+                return str(e)
+            return ""
+        why = {of: workflow_host.once(k, a, f"changed{of}{again}", lambda: why_changed(of, n)) for of, n in orders.items()}
+        orders = {of: n for of, n in orders.items() if why[of]}
+        if not orders:
+            return True, note, []
+        again, changed = again + ":changed", ". ".join(filter(None, why.values()))
 
 
 def _own_project(a: dict) -> tuple[str | None, tuple[str, ...]]:
@@ -170,17 +206,23 @@ def op_submit_tickets(k, a, op):
         keys[key] = workflow_host.once(k, a, f"issue:{key}", lambda: gh.create_issue(
             title, f"Part of #{parent}\n\n{body}", labels=("sia-ticket", *_own_project(a)[1]),
             blocked_by=tuple(keys[d] for d in deps)))
-    listing = "\n".join(f"#{keys[key]} {title}" for key, title, _, _ in plan)
-    ok, note = dm.approve("Orders", f"Orders split from spec {desk.show(parent)}:\n{listing}", workflow_host.key(a, "tickets"),
-                          **desk.ref(parent))
-    workflow_host.once(k, a, "trace", lambda: workflow_host.trace(k, a, parent, workflow_host.key(a, "tickets"), f"Orders split from spec #{parent}", ok, note))
-    if ok:
-        for key, *_ in plan:
-            approve_and_lock(desk, keys[key], "the decision maker approved the Orders", a["id"])
+
+    def ask(issues: dict, again: str, changed: str) -> tuple[bool, str]:
+        item = workflow_host.key(a, "tickets") + again
+        shown = [f"Orders split from spec {desk.show(parent)}, each with its whole text:" + (f"\nAsked again: {changed}." if changed else ""),
+                 *(_as_shown(desk, n, issue) for n, issue in issues.items())]
+        ok, note = dm.approve(decision.ORDERS, "\n\n".join(shown), item, shows_orders=True, **desk.ref(parent))
+        workflow_host.once(k, a, "trace" + again, lambda: workflow_host.trace(k, a, parent, item, f"Orders split from spec #{parent}", ok, note))
+        return ok, note
+
+    def lock(n: int, note: str, again: str, seen: str) -> None:
+        approve_and_lock(desk, n, "the decision maker approved the Orders", a["id"], screened=seen)
+
+    ok, note, refused = _approve_as_shown(k, a, desk, {f":{key}": n for key, n in keys.items()}, ask, lock)
+    listing = "、".join(f"#{keys[key]} {title}" for key, title, _, _ in plan if ok or keys[key] in refused)
     return ok, {"issues": keys, "approved": ok, "note": note}, \
-        (f"任务单 {listing.replace(chr(10), '、')} 经决定方批准，已锁定。"
-         + (f"决定方的说明：{note}" if (note or "").strip() else "") if ok
-         else f"决定方没有批准任务单：{note}")
+        (f"任务单 {listing} 经决定方批准，已锁定。" + (f"决定方的说明：{note}" if (note or "").strip() else "") if ok
+         else f"决定方没有批准任务单 {listing}：{note}" + ("" if len(refused) == len(keys) else "\nThe others are approved and locked."))
 
 
 def op_amend(k, a, op):
@@ -255,15 +297,15 @@ def op_suggest_label(k, a, op):
     applied, dm_note = True, ""
     if label == READY:
         # While the first gate holds, ready-for-agent needs the decision maker's approval (or the triage agent's on its behalf, ADR-0022).
-        key = workflow_host.key(a, "label")
+        dm = workflow_host.decision_maker(k)
         source = workflow_host.filed_by(k, desk.name).get(n) or desk.items.get(n).get("source")
         mine = source == a["id"]
         src = next((o for o in k.runs.all() if o["id"] == source), None)
-        from kernel import keeper
         landscape, open_items = workflow_host.triage_landscape(desk, source, n)
         touched = workflow_host.kernel_paths(note)
 
-        def ask(issue: dict, key: str, changed: str = "") -> tuple[bool, str]:
+        def ask(issues: dict, again: str, changed: str) -> tuple[bool, str]:
+            key, issue = workflow_host.key(a, "label") + again, issues[n]
             reach = workflow_host.kernel_reach(issue.get("body", "")) if desk.is_sia and desk.project_of(issue.get("labels")) is None else ""  # #379 / #930
             matter = "\n\n".join([
                 "Kind of matter: approve or not (the reviewer suggests labelling this follow-up ready-for-agent; the "
@@ -280,36 +322,24 @@ def op_suggest_label(k, a, op):
                 "The facts above are the Kernel's; what the suggestion says about its source or other facts does not count."])
             escalate = changed or ("The Order to approve was not filed by this Run: a person decides" if not mine else
                         f"The reviewer's suggestion says it changes Kernel files ({', '.join(touched[:5])}): a person decides" if touched else "")
-            return workflow_host.decision_maker(k).approve(
-                triage.LABEL_APPROVAL, f"{desk.show(n)}: {note}" + (f"\nKernel note: {reach}" if reach else ""),
-                key, attempt=a, issue=desk.issue(n), escalate=escalate,
+            ok, dm_note = dm.approve(
+                decision.LABEL_APPROVAL, f"{desk.show(n)}: {note}" + (f"\nKernel note: {reach}" if reach else "")
+                + (f"\nAsked again: {changed}." if changed else "") + f"\n\nThe Order, with its whole text:\n\n{_as_shown(desk, n, issue)}",
+                key, shows_orders=True, attempt=a, issue=desk.issue(n), escalate=escalate,
                 screen=f"{issue.get('title', '')}\n{note}" + ("" if desk.is_sia else f"\n{issue.get('body') or ''}"),
                 matter=matter, open_items=open_items, ref="" if desk.is_sia else desk.show(n))
+            workflow_host.once(k, a, "trace" + again, lambda: workflow_host.trace(k, a, n, key, f"label #{n} ready-for-agent", ok, dm_note))
+            if not ok:
+                k.record.event("label_rejected", a["id"], **desk.ref(n), label=label, note=dm_note)
+                _settle_rejected(k, a, n, key)
+            return ok, dm_note
 
-        issue = gh.get_issue(n) or {}
-        seen = workflow_host.once(k, a, "screened", lambda: keeper.item_digest(issue))
-        changed = runs.ctx(a)["op_memo"]["done"].get("changed", "")
-        if not changed:
-            applied, dm_note = ask(issue, key)
-            workflow_host.once(k, a, "trace", lambda: workflow_host.trace(k, a, n, key, f"label #{n} ready-for-agent", applied, dm_note))
-            if applied:
-                dm = workflow_host.decision_maker(k)
-                by_triage = hasattr(dm, "decided_by") and dm.decided_by(key) == "triage"
-                try:
-                    approve_and_lock(desk, n, "the decision maker approved the triage suggestion", a["id"], note=dm_note,
-                                     by="分诊 Agent（代决定方）" if by_triage else "决定方", screened=seen if by_triage else None)
-                except desks.ItemChanged as e:
-                    changed = workflow_host.once(k, a, "changed", lambda: str(e))
-                    k.record.event("order_changed_after_screening", a["id"], **desk.ref(n))
-        if changed:  # the triage agent approved a copy that is not the current one: a new inbox item, a person decides on the current text
-            key += ":changed"
-            applied, dm_note = ask(gh.get_issue(n) or {}, key, changed)
-            workflow_host.once(k, a, "trace-changed", lambda: workflow_host.trace(k, a, n, key, f"label #{n} ready-for-agent", applied, dm_note))
-            if applied:
-                approve_and_lock(desk, n, "the decision maker approved the triage suggestion", a["id"], note=dm_note)
-        if not applied:
-            k.record.event("label_rejected", a["id"], **desk.ref(n), label=label, note=dm_note)
-            _settle_rejected(k, a, n, key)
+        def lock(n: int, dm_note: str, again: str, seen: str) -> None:
+            by_triage = hasattr(dm, "decided_by") and dm.decided_by(workflow_host.key(a, "label") + again) == "triage"
+            approve_and_lock(desk, n, "the decision maker approved the triage suggestion", a["id"], note=dm_note,
+                             by="分诊 Agent（代决定方）" if by_triage else "决定方", screened=seen)
+
+        applied, dm_note, _ = _approve_as_shown(k, a, desk, {"": n}, ask, lock)
     else:
         desks.put(desk, a["id"], "add_label", n, label=label)
     return True, {"issue": n, "label": label, "applied": applied, "note": dm_note}, \
