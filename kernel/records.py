@@ -96,6 +96,8 @@ _SECRET = re.compile(
 def wiped(text: str, limit: int | None = None) -> str:
     """text with every string that looks like a key or a login taken out, and this machine's home folder, which names
     its owner, written ~. Then cut to limit characters: in that order, so no half of a key is left at the cut."""
+    if limit is not None:  # the patterns are slow on a very long word; a key cut here ends far past the limit
+        text = text[:limit + 16_000]
     text = _SECRET.sub("[looks like a key, wiped]", text)
     if len(home := os.path.expanduser("~")) > 1:
         text = re.sub(re.escape(home) + r"(?![\w-]|\.\w)", "~", text)
