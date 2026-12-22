@@ -81,8 +81,10 @@ class Case(unittest.TestCase):
         return app
 
     def git(self, folder: Path, *args: str) -> str:
+        # maintenance.auto: a commit starts it in the background, and it would still write in .git after tree() looked.
         return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", "-c",
-                               "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
+                               "commit.gpgsign=false", "-c", "maintenance.auto=false", *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
 
     def start(self, *argv: str, answers=(), **env: str) -> tuple[int, str]:
         code, out = at_terminal.run([*SIA, *(argv or ("start",))], list(answers), {**self.env, **env}, self.person)
