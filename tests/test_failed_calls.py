@@ -225,7 +225,7 @@ class Wiped(unittest.TestCase):
         for unit in ("eyJ-", "eyJ_a-", "eyJaaaaaaaa.", "eyJaaaaaaaa-eyJ-", "://a:b", "token ", "bearer ", "sk-", "-----BEGIN A"):
             with self.subTest(unit):
                 began = time.monotonic()
-                records.wiped(unit * (64 * 1024 // len(unit)))
+                records.wiped(unit * (1024 * 1024 // len(unit)), 8_000)
                 self.assertLess(time.monotonic() - began, 0.5)
 
     def test_a_web_token_is_taken_out_wherever_it_starts(self):
