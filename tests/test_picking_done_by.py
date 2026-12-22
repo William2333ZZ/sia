@@ -13,10 +13,13 @@ Fake agents and a fake GitHub, as in tests/test_picking. Rerun: bin/test tests.t
 """
 import json
 from pathlib import Path
+from unittest import mock
 
-from kernel import desks, picking, workflow_host
+from kernel import desks, ops, picking, workflow_host
+from kernel.github_channel import FakeGitHub
+from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
-from tests import test_picking
+from tests import test_ask_once, test_picking
 from tests.test_parallel import impl_writes, reviewer_note
 from tests.test_picking import CLI, order, picker
 
@@ -107,6 +110,20 @@ class DoneBy(test_picking.Case):
         outcomes = {r["issue"]: r["outcome"] for r in self.home.picking_runs()[0]["picking"]["done_by"]}
         self.assertEqual((outcomes[first], outcomes[second]), ("person_closed", "not_closed"))
         self.assertEqual(set(self.asked()), {third})
+
+    def test_a_claim_is_asked_once_when_github_drops_out_later_in_the_round(self):
+        done, run, version, [followup] = self.do_one_item(1)
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a = test_ask_once.start_round(self.home, k, [order("Tidy the help text")],
+                                      {"done_by": [self.claim(followup, done, run, version)]})
+        op = picking.next_step(k, a)[0]["kernel"]
+        with mock.patch.object(FakeGitHub, "create_issue", side_effect=ConfigError("EOF")):
+            a["history"].append(ops.perform(k, a, op))
+        self.assertEqual(set(self.asked()), {followup})
+        a["history"].append(ops.perform(k, a, op))
+        self.assertEqual([h["ok"] for h in a["history"][-2:]], [False, True])
+        self.assertEqual(set(self.asked()), {followup})
 
     def test_where_the_kernel_may_close_it_closes_only_checked_followups_within_its_caps(self):
         gh = self.home.gh

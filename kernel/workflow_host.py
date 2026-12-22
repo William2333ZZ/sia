@@ -253,9 +253,10 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
 
 def key(a: dict, what: str, at: int | None = None) -> str:
     """The id of one question or approval request: on resume the same place gets the same id, so the decision
-    maker's answer matches it. at is the entry's place in the history; by default the next step (a Kernel
-    operation not yet merged into the history)."""
-    at = len(runs.ctx(a)["history"]) if at is None else at
+    maker's answer matches it. at is the entry's place in the history; by default the place where the Kernel
+    operation under way was first tried (ops.perform). A failed try is in the history too, so counting the entries at
+    the retry would give a new id, and the decision maker would be asked again (live a-0694)."""
+    at = runs.ctx(a)["op_memo"]["at"] if at is None else at
     # After a merge onto a new current version the history starts over (kernel/version_flow.py); the id carries the
     # round, so it does not match the previous round's answer.
     again = a.get("merge_rounds", 0) + a.get("overwrite_rounds", 0) + a.get("rebases", 0)
