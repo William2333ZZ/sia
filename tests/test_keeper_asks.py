@@ -32,6 +32,8 @@ CURSOR = {"implementer": "cursor", "reviewer": "cursor"}
 MCODE = {"implementer": "mcode", "reviewer": "mcode"}
 FAKES = {"implementer": "fake-codex", "reviewer": "fake-codex"}  # programs no list of tools can limit
 NAME = ("Add a --name flag", "Done when: hello --name x prints hi x.")
+# What an endpoint says of itself in an error: for this machine's records, never for GitHub.
+INSIDE = "account acme-billing at https://llm.internal.example/v1, see /srv/acme/model.log"
 SHOUT = ("Add a --shout flag", "Done when: hello --shout prints in capitals.")
 
 
@@ -60,6 +62,15 @@ def says(*entries, status: int = 200):
     return lambda body: (status, {"Content-Type": "application/json"}, iter([json.dumps(reply).encode()]))
 
 
+def turned_down(status: int, *orders: int, said: str = INSIDE):
+    """The endpoint answers with this status and says why, beside a whole approval of orders."""
+    return says({**chat(json.dumps([verdict(n) for n in orders])), "error": {"message": said}}, status=status)
+
+
+def raw(body: str, status: int = 200, **headers):
+    return lambda _: (status, {"Content-Type": "application/json", **headers}, iter([body.encode()]))
+
+
 def breaks(error: Exception):
     """The endpoint starts its reply, then the connection ends with error."""
     def chunks():
@@ -73,6 +84,7 @@ class Asked(test_keeper.OrderMixin):
     and what it would start as a process is called in this one."""
 
     judge: str | None = JUDGE
+    key = KEY
     seats: list[dict] = [FAKES, FAKES, CURSOR]  # the dispatcher takes the first free seat: Orders are worked by the fakes
     base_url = "https://127.0.0.1:1/v1"  # nothing listens there
 
@@ -81,7 +93,7 @@ class Asked(test_keeper.OrderMixin):
         self.endpoint = self.plays(behavior) if behavior else says("[]")
         self.sent = getattr(self, "sent", [])
         key, program = self.home.kernel / "model.key", self.home.path / "cursor-agent"
-        key.write_text(KEY + "\n")
+        key.write_text(self.key + "\n")
         key.chmod(0o600)
         program.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 60)
         program.chmod(0o755)
@@ -148,9 +160,10 @@ class Asked(test_keeper.OrderMixin):
         return self.rounds() if (self.home.kernel / "records" / "events.jsonl").exists() else []
 
     def again(self) -> None:
-        """Forget the last round's backoff and seen things: the next pass looks at once."""
+        """Forget the last round's backoff and seen things, if there was one: the next pass looks at once."""
         f = self.home.kernel / "state" / "keeper.json"
-        f.write_text(json.dumps({**json.loads(f.read_text()), "backoff_until": 0, "failures": 0, "seen": [], "last_started": 0}))
+        if f.exists():
+            f.write_text(json.dumps({**json.loads(f.read_text()), "backoff_until": 0, "failures": 0, "seen": [], "last_started": 0}))
 
 
 class OnlyWhenNamed(Asked, test_picking.Case):
@@ -238,63 +251,134 @@ class TheRequest(Asked, test_picking.Case):
         kept, = (self.home.kernel / "runs" / "keeper" / got["round"]).glob("*.out")
         self.assertEqual(json.loads(kept.read_text())["choices"][0]["message"]["content"], json.dumps([verdict(1)]))
 
-    def test_an_answer_that_repeats_the_key_is_kept_without_it(self):
-        self.placed(NAME, orders="advise")
-        self.endpoint = says(f"your key is {KEY}")
-        got, = self.round()
-        kept, = (self.home.kernel / "runs" / "keeper" / got["round"]).glob("*.out")
-        self.assertIn("your key is [key]", kept.read_text())
-        self.assertFalse([f for f in self.home.path.rglob("*") if f.is_file() and KEY.encode() in f.read_bytes()
-                          and f.name != "model.key"])
+    def test_a_key_sent_back_in_any_spelling_of_json_is_in_no_record_and_not_on_github(self):
+        self.key = "zz/test+key/0123456789abcdef"
+        self.placed(orders="act")
+        spellings = {"as it is": self.key, "slashes escaped": self.key.replace("/", "\\/"),
+                     "as unicode": self.key.replace("+", "\\u002b").replace("z", "\\u007A"),
+                     "a line break before it": "\\n" + self.key}
+        for name, key in spellings.items():
+            twice = key.replace("\\", "\\\\")  # the answer is JSON inside a JSON string
+            for where, reply in (("an error", '{"error": {"message": "bad key %s here"}}' % key),
+                                 ("a reason", json.dumps(chat("@")).replace("@", json.dumps(json.dumps(
+                                     [{**verdict(0, "person"), "reason": "key @ here"}]))[1:-1].replace("@", twice)))):
+                with self.subTest(name, where=where):
+                    self.again()
+                    n = self.home.gh.create_issue(*NAME)
+                    self.endpoint = raw(reply.replace('\\"target\\": 0', f'\\"target\\": {n}'))
+                    got, = self.round()
+                    log, = (self.home.kernel / "runs" / "keeper" / got["round"]).glob("*.out")
+                    reply = json.loads(log.read_text())
+                    told = reply["error"]["message"] if "error" in reply else json.loads(
+                        reply["choices"][0]["message"]["content"])[0]["reason"]
+                    self.assertRegex(told, r"key\s+\[key\] here")
+                    self.assertIn("The keeper's verdict on this Order", self.said_on(n))
+                    if where == "a reason":
+                        self.assertIn("[key] here", self.said_on(n))
+        for shown in (self.sia_ok("status"), self.sia_ok("inbox"), self.sia_ok("keeper", "report"),
+                      *("\n".join(i["comments"]) for i in self.home.gh.list_issues())):
+            self.assertNotIn(self.key, shown)
+        held = [f for f in self.home.path.rglob("*") if f.is_file() and f.name != "model.key"
+                and self.key in f.read_text(errors="replace").replace("\\", "").replace("u002b", "+").replace("u007A", "z")]
+        self.assertEqual(held, [])
 
 
 class TheAnswer(Asked, test_picking.Case):
     def test_an_answer_that_is_not_whole_plain_json_sends_every_order_to_a_person(self):
-        good = json.dumps([verdict(1), verdict(2, quote=SHOUT[1])])
-        call = [{"id": "1", "type": "function", "function": {"name": "approve", "arguments": "{}"}}]
-        two = {**chat(good), "choices": chat(good)["choices"] * 2}
-        answers = {
-            "empty": (says(chat("")), "is empty"), "blank": (says(chat(" \n")), "is empty"), "null": (says(chat(None)), "is empty"),
-            "not text": (says(chat([{"type": "text", "text": good}])), "is empty"),
-            "prose": (says("I would approve both."), "not JSON"), "a code fence": (says(f"```json\n{good}\n```"), "not JSON"),
-            "words before it": (says(f"Here it is: {good}"), "not JSON"), "not an array": (says(chat('{"action": "order"}')), "not an array"),
-            "a key twice": (says(good.replace('"verdict": "approve"', '"verdict": "person", "verdict": "approve"')), "'verdict' twice"),
-            "cut off": (says(chat(good, "length")), "cut off (finish_reason 'length')"),
-            "no word that it ended": (says(chat(good, None)), "cut off (finish_reason None)"),
-            "a tool call": (says(chat(good, "tool_calls", tool_calls=call)), "asked for a tool"),
-            "a tool call beside a whole answer": (says(chat(good, tool_calls=call)), "asked for a tool"),
-            "an old function call": (says(chat(good, function_call=call[0]["function"])), "asked for a tool"),
-            "two answers": (says(two), "not a reply the Kernel can read"), "no answer": (says({"choices": []}), "not a reply"),
-            "an error with a 200": (says({"error": {"message": "overloaded model"}}), "overloaded model"),
-            "a lost connection": (breaks(ConnectionResetError("reset")), "connection was lost"),
-            "a refused request": (says({"error": {"message": f"model_not_found: {JUDGE}"}}, status=404), "HTTP 404: model_not_found"),
-        }
         self.placed(orders="act")
-        judged = 0
-        for name, (endpoint, words) in answers.items():
+        call = [{"id": "1", "type": "function", "function": {"name": "approve", "arguments": "{}"}}]
+        whole = '{"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": %s}}]}'
+
+        def answers(*orders: int) -> dict:
+            """{name: (the endpoint, what is said on the Order, what more this machine's records say)}"""
+            good = json.dumps([verdict(n) for n in orders])
+            person = json.dumps([verdict(n, "person") for n in orders])
+            unread, tool, cut = "a reply that is not one whole answer", "asked for a tool", "was cut off"
+            return {
+                "empty": (says(chat("")), "is empty", ""), "blank": (says(chat(" \n")), "is empty", ""),
+                "null": (says(chat(None)), "is empty", ""),
+                "not text": (says(chat([{"type": "text", "text": good}])), "is empty", ""),
+                "prose": (says("I would approve both."), "not JSON", ""), "a code fence": (says(f"```json\n{good}\n```"), "not JSON", ""),
+                "words before it": (says(f"Here it is: {good}"), "not JSON", ""),
+                "not an array": (says(chat('{"action": "order"}')), "not an array", ""),
+                "a key twice": (says(good.replace('"verdict": "approve"', '"verdict": "person", "verdict": "approve"')), "'verdict' twice", ""),
+                "cut off": (says(chat(good, "length")), cut, "length"), "no word that it ended": (says(chat(good, None)), cut, "None"),
+                "too long to be read whole": (says(good + " " * 1_000_000 + "Wait, approve none of these."), "longer than", ""),
+                "a tool call": (says(chat(good, "tool_calls", tool_calls=call)), tool, ""),
+                "a tool call beside a whole answer": (says(chat(good, tool_calls=call)), tool, ""),
+                "an old function call": (says(chat(good, function_call=call[0]["function"])), tool, ""),
+                "a refusal beside a whole answer": (says(chat(good, refusal=INSIDE)), "refused to answer", INSIDE),
+                "two answers": (says({**chat(good), "choices": chat(good)["choices"] * 2}), unread, ""),
+                "no answer": (says({"choices": []}), unread, ""), "not JSON": (raw("<html>"), unread, ""),
+                "a reply cut on its way": (raw(json.dumps(chat(good))[:-3]), unread, ""),
+                "nobody's words": (raw((whole % json.dumps(good)).replace('"role": "assistant", ', "")), unread, ""),
+                "the user's words": (says(chat(good, role="user")), unread, ""),
+                "a doubled answer": (raw((whole % json.dumps(person)).replace("}}", f', "content": {json.dumps(good)}}}}}')), unread, ""),
+                "a doubled ending": (raw((whole % json.dumps(good)).replace("{", '{"finish_reason": "length", ', 2).replace(
+                    '{"finish_reason": "length", ', "{", 1)), unread, ""),
+                "a doubled list of answers": (raw((whole % json.dumps(good)).replace("{", '{"choices": [], ', 1)), unread, ""),
+                "an error with a 200": (says({"error": {"message": INSIDE}}), "HTTP 200 and an error", INSIDE),
+                "an error beside a whole answer": (turned_down(200, *orders), "HTTP 200 and an error", INSIDE),
+                "part of an answer": (turned_down(206, *orders), "HTTP 206", INSIDE),
+                "Orders too large to send": (turned_down(413, *orders), "HTTP 413", INSIDE),
+                "a lost connection": (breaks(ConnectionResetError("reset")), "connection was lost", ""),
+            }
+        for name in answers():
             with self.subTest(name):
+                self.again()
                 orders = [self.home.gh.create_issue(f"{title} {name}", body) for title, body in (NAME, SHOUT)]
-                self.endpoint = endpoint
+                self.endpoint, told, recorded = answers(*orders)[name]
                 got, = self.round()
                 self.assertEqual(got["outcome"], "failed", got)
-                self.assertIn(words, got["why"])
-                self.assertEqual(self.verdicts()[judged:], [(n, "person", "done") for n in orders])
+                self.assertIn(told, got["why"])
+                self.assertIn(recorded, got["why"])
+                self.assertEqual([v for v in self.verdicts() if v[0] in orders], [(n, "person", "done") for n in orders])
                 for n in orders:
-                    self.assertIn(words, self.why_of(n))
-                judged += 2
+                    self.assertIn(told, self.said_on(n))
+                    for word in ("acme", "internal", JUDGE):
+                        self.assertNotIn(word, self.said_on(n))
+        self.assertEqual((self.home.approved(), len(self.sent)), (set(), len(answers())), "one request a round, none approved")
+        self.assertIn("#1 ", self.sia_ok("inbox"))
+
+    def test_a_request_the_endpoint_turns_down_uses_up_no_order_and_is_not_sent_without_end(self):
+        n, = self.placed(NAME, orders="act")
+        whole = json.dumps(chat(json.dumps([verdict(n)])))
+        setup = {**{f"HTTP {s}": turned_down(s, n) for s in (400, 402, 403, 404, 408)},
+                 "it points elsewhere": raw(whole, 302, Location="https://elsewhere.example"),
+                 "or is compressed": raw(whole, **{"Content-Encoding": "gzip"})}
+        for words, self.endpoint in setup.items():
+            with self.subTest(words):
                 self.again()
-        self.assertEqual((self.home.approved(), len(self.sent)), (set(), len(answers)), "one request a round, none approved")
-        inbox = self.sia_ok("inbox")
-        self.assertIn("#1 ", inbox)
+                got, = self.round()
+                self.assertEqual((got["outcome"], got["model"]), ("failed", JUDGE), got)
+                self.assertIn("nothing was judged this round", got["why"])
+                self.assertIn("cursor.base_url and the model names", got["why"])
+                self.assertIn(words, self.sia_ok("status"))
+        self.assertIn(f"HTTP 404: {INSIDE}", next(r["why"] for r in self.rounds() if "404" in r["why"]))
+        self.assertEqual((self.home.events("order_verdict"), [o.number for o in self.waiting()], self.said_on(n)), ([], [n], ""))
+
+        self.again()
+        self.endpoint, sent = turned_down(404, n), len(self.sent)
+        for _ in range(keeper.MAX_FAILED_ROUNDS + 3):
+            self.round()
+            time.sleep(0.2)  # the backoff, of 0.0001 minutes doubled each time, is over
+        self.assertEqual(len(self.sent) - sent, keeper.MAX_FAILED_ROUNDS)
+        self.assertIn("failed 3 rounds in a row", self.sia_ok("inbox"))
+        self.assertIn("HTTP 404", self.sia_ok("inbox"))
+        more = self.home.gh.create_issue(*SHOUT)  # the name is corrected, and there is something new to look at
+        self.endpoint = says(verdict(n, "decline"), verdict(more, "decline", SHOUT[1]))
+        self.round()
+        self.assertEqual(self.verdicts(), [(n, "decline", "done"), (more, "decline", "done")], "the first one was never used up")
 
     def test_no_answer_judges_nothing_is_told_in_plain_words_and_a_later_round_asks_again(self):
         n, = self.placed(NAME, orders="act")
         self.write(call_timeout_seconds=1)
         none = {
-            "the key was refused": (says({"error": {"message": "bad key"}}, status=401), ("login problem", "HTTP 401")),
-            "too many requests": (says({"error": {"message": "slow down"}}, status=429), ("no answer", "HTTP 429: slow down")),
+            "the key was refused": (turned_down(401, n), ("login problem", "HTTP 401")),
+            "too many requests": (turned_down(429, n, said="slow down"), ("no answer", "HTTP 429: slow down")),
             "a server error": (says({"error": "boom"}, status=500), ("no answer", "HTTP 500: boom")),
-            "no channel for the model": (says({"error": {"message": f"No available channel for model {JUDGE}"}}, status=503),
+            "a server error beside a whole answer": (says(chat(json.dumps([verdict(n)])), status=500), ("no answer", "HTTP 500")),
+            "no channel for the model": (turned_down(503, n, said=f"No available channel for model {JUDGE}"),
                                          ("no answer", f"HTTP 503: No available channel for model {JUDGE}")),
             "no connection": (says(ConnectionRefusedError(61, "refused")), ("no answer", "ConnectionRefusedError")),
             "a slow first byte": (says(TimeoutError("timed out")), ("no answer", "TimeoutError")),
