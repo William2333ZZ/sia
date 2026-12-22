@@ -65,8 +65,10 @@ sys.exit(1 if missing else 0)
 
 
 class Case(unittest.TestCase):
+    TEMP = None  # where the throwaway home is made; None: the system's temp folder
+
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(dir=self.TEMP)
         self.addCleanup(tmp.cleanup)
         d = Path(os.path.realpath(tmp.name))
         (d / "home" / "kernel").mkdir(parents=True)
@@ -104,6 +106,55 @@ class EveryRoleGetsAReadablePstackPath(Case):
                 self.assertGreater(seen["read"], 40)  # worker.md, SKILL.md, its link, playbooks, principle leaves
                 self.assertEqual(seen["agent"], "1")  # an agent call: bin/test refuses the whole suite there
                 self.assertTrue(seen["walled"])  # it ran in the sandbox
+
+
+# Stands in for the program of a seat that is not Claude Code: takes the worker.md path out of the prompt on its standard
+# input, then reads it with two plain commands. realpath looks up every folder above the file, as Cursor's file reader does
+# before it opens one (measured on the live records and on cursor-agent 2.0.21, 2026-12-22); cat opens the path as it is.
+READER = """#!/bin/sh
+told=$(/usr/bin/sed -n 's/.*Read \\([^ ]*worker[.]md\\) before.*/\\1/p')
+/bin/realpath "$told" > resolved.txt 2>&1
+/bin/cat "$told" > opened.txt 2>&1
+"""
+
+
+@unittest.skipUnless(launcher.SYSTEM == "darwin", "Cursor and MiniMax Code run on macOS only")
+class TheProgramReadsTheGuideItIsTold(Case):
+    """Through calls.call, in each role's real sandbox, with a stand-in for the program: no model, no login."""
+    TEMP = "/private/tmp"  # short enough for the model gateway's socket, and closed to the sandbox like a real home
+
+    def setUp(self) -> None:
+        super().setUp()
+        top = self.k.home.parent
+        reader, key, data = top / "reader", top / "model.key", top / "mcode-data"
+        for path, text, mode in ((reader, READER, 0o755), (key, "zz-test-key-0123456789abcdef\n", 0o600)):
+            path.write_text(text)
+            path.chmod(mode)
+        data.mkdir()
+        cap = {"per_call": 10 ** 6, "per_run": 10 ** 6, "per_day": 10 ** 6}
+        self.raw = {"cursor": {"base_url": "https://api.example.invalid/v1", "key_file": str(key), "limits": cap},
+                    "mcode": {"node": "/bin/sh", "cli": str(reader), "data_dir": str(data), "model": "m/x"}}
+        (self.k.home / "kernel" / "config.json").write_text(json.dumps(self.raw))
+        launcher.use_tools({"cursor": str(reader)})
+        self.addCleanup(launcher.use_tools, {})
+        self.adapters = {"cursor": agents.CursorAdapter(agents.cursor_settings(self.raw["cursor"])),
+                         "mcode": agents.McodeAdapter(agents.mcode_settings(self.raw["mcode"]))}
+
+    def told(self, program: str, role: str) -> tuple[str, str]:
+        """One sandboxed call: what realpath and cat said about the path the prompt named."""
+        self.inst = calls.new_instance(self.k, self.a, role, program)
+        calls.call(self.k, self.a, self.adapters[program], self.inst, calls.WORKER, Decimal("1"),
+                   types.SimpleNamespace(call_timeout_seconds=60), lambda: 60.0)
+        return tuple((self.inst.write_zone / f"{name}.txt").read_text() for name in ("resolved", "opened"))
+
+    def test_in_every_role_the_path_resolves_and_opens(self):
+        guide = (PSTACK / "skills/poteto-mode/worker.md").read_text()
+        for program in self.adapters:
+            for role in ("implementer", "reviewer", launcher.TRIAGE):
+                with self.subTest(program=program, role=role):
+                    resolved, opened = self.told(program, role)
+                    self.assertNotIn("not permitted", resolved)
+                    self.assertEqual(opened, guide)
 
 
 # Run inside the sandbox: try to change the user settings Claude Code reads in the instance's home, every way there is,
