@@ -72,6 +72,7 @@ class ResidentQueue(Case):
         self.assertEqual(len(self.home.events("idle_waiting")), 1)  # idle is reported once, not again and again
         status = self.home.sia("status").stdout
         self.assertIn("Slots: 0 busy of 2. No Orders are queued.", status)
+        self.assertIn("Nothing is running: picking is off, so only an Order you approve starts work.", status)
 
         self.approve(1)  # approved while idle: taken at once
         self.home.wait_for(lambda: len(self.home.events("idle_waiting")) == 2)
@@ -94,6 +95,7 @@ class ResidentQueue(Case):
         self.home.wait_for(lambda: len([a for a in self.home.attempts() if a["status"] == "running"]) == 2)
         status = self.home.sia("status").stdout
         self.assertIn(f"Slots: 2 busy of 2. Approved Orders waiting for a slot: 1 (#{numbers[2]}).", status)
+        self.assertNotIn("Nothing is running", status)
         self.assertEqual(self.home.sia("stop").returncode, 0)
         proc.communicate(timeout=60)
 

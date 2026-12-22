@@ -1223,6 +1223,40 @@ class WaitingOnRunsInProgress(Case):
         self.assertEqual(len(self.home.picking_runs()), 2)
 
 
+class WhyNothingRuns(Case):
+    """`sia status` says in one line why the free slots stand empty while nothing is queued."""
+
+    def why(self) -> str:
+        lines = [x for x in self.status().splitlines() if x.startswith("Nothing is running")]
+        self.assertLessEqual(len(lines), 1)
+        return lines[0] if lines else ""
+
+    def test_it_names_the_first_thing_that_holds_new_work_back(self):
+        self.home.setup_picking(picker(result={"note": "", "waiting_on": ["a-0001"]}), decision=CLI,
+                                implementers={1: impl_writes({"sia/one.py": "X = 1\n"}, ask="Which name?")})
+        self.assertIn("SIA is not running", self.why())
+        self.home.file_and_approve(title="One")
+        self.assertEqual(self.why(), "", "an Order is queued: the slots line says so")
+        proc = self.home.background("serve")
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.home.wait_for(lambda: self.home.events("picking_waiting") and self.home.events("idle_waiting"))
+        self.assertIn("picking waits on Run 1 (waiting: SIA is waiting for an answer", self.why())
+
+        self.home.set_picking(enabled=False)
+        self.assertIn("picking is off", self.why())
+        self.home.set_picking(enabled=True, max_drafts=-1)
+        self.assertIn("picking is paused: ", self.why())
+        self.home.set_picking(max_drafts=1)
+
+        state = self.home.kernel / "state"
+        (state / "programs.json").write_text(json.dumps({"fake": {"until": time.time() + 600, "attempt": "a-0001"}}))
+        self.assertIn("no seat can take new work: fake Claude reported its plan usage used up", self.why())
+        (state / "login.json").write_text(json.dumps({"broken": {"fake": {"output": "no login"}}, "tried_at": time.time()}))
+        self.assertIn("the login of fake Claude does not work", self.why())
+        self.home.sia("stop")
+        proc.communicate(timeout=60)
+
+
 # The strict four kinds of the 9800cc1 screen, frozen here as they were (word list, traditional characters, normalizing, matching): the floor the new screen must cover (ADR-0034 point 4).
 def _old_word(*words: str) -> str:
     return "|".join(rf"(?<![A-Za-z]){w}(?![A-Za-z])" for w in words)
