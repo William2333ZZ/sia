@@ -1873,7 +1873,7 @@ def chat_answer(status: int, body: bytes) -> CallOutcome:
     message, end = choice.get("message"), choice.get("finish_reason")
     if status >= 300 or not isinstance(message, dict):
         said = error.get("message") if isinstance(error, dict) else error
-        why = f"HTTP {status}: {str(said or 'not a reply the Kernel can read')[:CURSOR_REPORT_MAX]}"
+        why = f"HTTP {status}: {wiped(str(said or 'not a reply the Kernel can read'), CURSOR_REPORT_MAX)}"
     elif message.get("tool_calls") or message.get("function_call"):
         why = "the model asked for a tool, and it was offered none"
     elif end != "stop":

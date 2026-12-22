@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, gates, keeper, launcher, sandbox_run
+from kernel import agents, gates, keeper, launcher, runs, sandbox_run
 from tests import test_keeper, test_live_screen, test_picking, test_screen_agent
 
 JUDGE, DEFAULT = "judge-model-1", "worker-model-9"
@@ -213,6 +213,20 @@ class TheRequest(Asked, test_picking.Case):
         held = [f for f in self.home.path.rglob("*") if f.is_file() and KEY.encode() in f.read_bytes()]
         self.assertEqual(held, [self.home.kernel / "model.key"], "no record holds the key")
         self.assertFalse((self.home.path / "run" / "keeper").exists(), "no instance was made")
+
+    def test_runs_an_outage_stopped_are_not_told_as_failed(self):
+        self.placed()
+        self.write(pause_after_failures=2)
+        k = self.kernel()
+        for end in (runs.Finished.failed("the check failed"), runs.Paused.for_model("its service answered HTTP 503")):
+            a = k.runs.create("an Order")
+            a["programs"] = {"implementer": "fake-codex", "reviewer": "fake-codex"}
+            k.runs.end_segment(a, end)
+        self.round()
+        told = self.sent[0][2]["messages"][1]["content"]
+        self.assertIn("The last 2 Runs that count all failed, or stopped because their model service was not there, so", told)
+        self.assertRegex(told, r"Why it failed: .the check failed")
+        self.assertRegex(told, r"Why it stopped: .its service answered HTTP 503")
 
     def test_its_tokens_model_and_reply_are_recorded_as_a_calls_are(self):
         self.placed(NAME, orders="advise")

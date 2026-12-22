@@ -5,7 +5,8 @@ Not to be confused with the guard (guard/, ADR-0023): that is a small program ou
 broken Kernel and calls no agent. The keeper here is a Claude Code instance doing the routine chores the decision
 maker would otherwise do by hand:
 
-- unpause: a program was paused from new work after failing in a row; if the reason was a passing problem, resume it;
+- unpause: a program was paused from new work after its Runs failed, or its model service was not there, several times in
+  a row; if the reason was a passing problem, resume it;
 - resume: a Run the Kernel stopped halfway, with no question waiting, goes on;
 - close_issue: an Order that is already done gets closed;
 - order: one verdict on an Order waiting for approval: approve, decline, duplicate of another, or hand to a person
@@ -955,7 +956,8 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
     lines = ["# Programs paused from new work after failing in a row", "", UNTRUSTED, ""]
     for program, numbers in sorted(seen.paused.items()):
         lines += [f"## {program} ({supply.program(program).plain})", "",
-                  f"The last {len(numbers)} Runs that count all failed, so the Kernel gives it no new work. To resume: "
+                  f"The last {len(numbers)} Runs that count all failed, or stopped because their model service was not "
+                  "there, so the Kernel gives it no new work. To resume: "
                   f"{{\"action\": \"unpause\", \"target\": \"{program}\"}}."]
         at = (st.get("unpaused") or {}).get(program)
         if at and not _succeeded_since(k, program, at):
@@ -966,7 +968,7 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
             if a:
                 calls = ", ".join(f"{c['role']} {c['outcome']}" for c in a.get("calls", [])[-6:]) or "no calls"
                 lines += [f"- Run {n} ({a['id']}): {said(a.get('request', ''), 120)}",
-                          f"  Why it failed: {said(a.get('reason', ''), 800)}",
+                          f"  Why it {'failed' if runs.is_failed(a) else 'stopped'}: {said(a.get('reason', ''), 800)}",
                           f"  Last calls: {calls}"]
         lines.append("")
     if not seen.paused:
