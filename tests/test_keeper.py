@@ -1140,6 +1140,12 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertIn("advise tier 1 (approve 1)", report)
         self.assertIn("Of the recorded-only verdicts: you later did the same 1 times", report)
 
+    def test_what_a_failed_instance_said_stays_in_this_machines_records(self):
+        n, = self.placed(("Add a --name flag", "Done when: hello --name x prints hi x."), behavior={"error": True}, orders="act")
+        self.serve()
+        self.assertRegex(self.rounds()[0]["why"], r"^The instance failed \(it said: .+\)$")
+        self.assertIn("Kernel: The keeper did not run this round: The instance failed.", self.said_on(n))
+
     def test_in_act_each_order_gets_exactly_one_verdict_carried_out_and_written_on_its_issue(self):
         ns = self.placed(("给 hello 命令加一个 --name 参数", "验收条件：hello --name x 输出 hi x。"),
                          ("给 hello 命令加彩色输出", "想要彩色。"),

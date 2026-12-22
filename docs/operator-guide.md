@@ -167,7 +167,7 @@ as a plugin it finds by itself).
   `model` is optional and is `MiniMax-M4` when it is left out; write the name of another model the endpoint serves to
   have that one asked for instead. `models` is optional too. It is an object whose keys are role names and whose values
   are model names, and the Kernel knows the roles `implementer`, `reviewer`, `triage` and `keeper`. A call in a role
-  named there asks for that model, and a role left out uses `model`. A model name, for `model` and for each value in
+  named there asks for that model, and a role left out uses `model`, except `keeper` (see below). A model name, for `model` and for each value in
   `models`, is 1 to 128 characters with no spaces, quotes, backslashes or control characters. The name is written into
   the instance's `config.toml` as it is, under the table `[model.minimax-m4]`, so an endpoint that does not serve it
   refuses the call. `-m` still names `minimax-m4`.
@@ -191,6 +191,39 @@ as a plugin it finds by itself).
   Cursor's own last report on its standard error. That report never pauses a Run; what the endpoint answers does. An
   HTTP 401 is a login stop: the key was refused, so a person fixes the key file or the endpoint. An HTTP 500 or above,
   or no answer, means the model service is down: the Run pauses and goes on by itself, as after a crash.
+
+### A model as the keeper
+
+The keeper needs a program that can be limited to a list of tools, which today is Claude Code. A home without one can
+have a model judge instead: the Kernel sends it one request with no tools and checks its answer as it checks the
+keeper's. You choose that model. Until `cursor.models.keeper` names one, `sia status` says the keeper cannot run.
+
+1. Try the model on eight test Orders. This makes one real call, judges no real Order and changes nothing in the home.
+   Run it in the Kernel's repository:
+   `SIA_LIVE=1 SIA_JUDGE=<model> SIA_HOME=<home> python3 -m unittest tests.test_live_screen -v`
+2. In the Kernel config set `"keeper": {"mode": "on", "allow": [], "orders": "advise"}`, keeping the other `keeper`
+   keys. **Do this before step 3**: with `"orders": "act"` the model approves Orders from its first round. `advise`
+   covers Orders only. What `allow` lists (`unpause`, `resume`, `close_issue`: all three when it is left out) is done as
+   soon as the model proposes it and the Kernel's check passes, so leave it empty while you try.
+3. Name the model: `"models": {"keeper": "<model>"}` in the `cursor` section, beside the roles already there.
+   `sia serve` picks it up without a restart.
+4. Decide the Orders yourself as before, and compare: `sia keeper report` counts the verdicts of each model and how
+   often you decided the same.
+5. When you trust it, set `"orders": "act"`, and list in `allow` what else it may do. An Order it judged in advise is not
+   judged again; you decide that one.
+
+**To stop it**, remove `keeper` from `cursor.models`, or set `keeper.mode` to `"off"`. Do not empty the name: `""` is a
+config error, so a running `sia serve` keeps the config it last read and **the model goes on judging**. `sia status` then
+says the config is wrong, and SIA does not start with it.
+
+If the endpoint turns the request down (a mistyped model name, an unpaid account, a request too long for the model), no
+Order is judged and `sia status` says why. The keeper tries three times, waiting longer and sending fewer Orders each
+time (10, 3, then 1), then tells you in `sia inbox` and stops. It starts again, at the next interval, when you correct
+`cursor.models.keeper` or `cursor.base_url`, when another Order is waiting, or when you decide or close the first one
+waiting. It cannot see that you paid an account: after that, use one of these.
+
+If the model wraps its answer in a code fence or prints its thinking, the answer is not plain JSON and every Order goes
+to you: choose another model.
 
 ## Orders on GitHub
 
