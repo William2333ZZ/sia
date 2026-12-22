@@ -120,9 +120,10 @@ FINISHED = ("succeeded", "failed", "abandoned")
 RUN_FIELDS = {
     "status": "k.runs.enter_running(a) starts a segment, k.runs.end_segment(a, runs.Paused.… or runs.Finished.…) "
               "ends one",
-    "stop_kind": "k.runs.end_segment(a, runs.Paused.for_plan/for_login/for_seat/for_github/for_model/crashed(…)) sets it, "
-                 "k.runs.resumed(a) clears it",
+    "stop_kind": "k.runs.end_segment(a, runs.Paused.for_plan/for_login/for_seat/for_github/for_model/for_gone_model/"
+                 "crashed(…)) sets it, k.runs.resumed(a) clears it",
     "plan_wait": "k.runs.end_segment(a, runs.Paused.for_plan(…)) sets it, k.runs.resumed(a) clears it",
+    "gone_model": "k.runs.end_segment(a, runs.Paused.for_gone_model(…)) sets it, any other ending clears it",
     "supervisor_pid": "k.runs.enter_running(a) sets it, k.runs.end_segment(a, …) clears it",
 }
 

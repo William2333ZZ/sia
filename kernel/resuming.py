@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Mapping
 
-from kernel import desks, kernel_flow, plan_usage, project_tree, runs, supply, workflow_host
+from kernel import agents, desks, kernel_flow, plan_usage, project_tree, runs, supply, workflow_host
 from kernel.limits import ConfigError
 
 # Every reason the Kernel writes for a person's stop starts with this (runs.STOPPED_REASON and the stop that
@@ -40,9 +40,9 @@ def person_reason(reason) -> bool:
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
 #   they wait for a condition, not a fix, and nothing here changes when or how.
-# crash / service / github / model: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
+# crash / service / github / model / model_gone: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
 WAITS = ("plan", "seat", "login")
-COUNTED = ("crash", "service", "github", "model")
+COUNTED = ("crash", "service", "github", "model", "model_gone")
 CAUSE_PLAIN = {
     "answered": "everything it waited for is answered",
     "plan": "waiting for the plan usage to reset",
@@ -52,6 +52,7 @@ CAUSE_PLAIN = {
     "service": "the system ended the dispatcher (service restart, shutdown)",
     "github": "GitHub cannot be reached",
     "model": "its model service was not available",
+    "model_gone": "its model is not there, as the model's endpoint itself answered",
 }
 PERSON_PLAIN = ("the decision-maker stopped it (`sia stop`, or Ctrl-C or closing the terminal of `sia serve`). "
                 "A person decides whether to carry on: `sia resume` or `sia abandon`")
@@ -114,6 +115,7 @@ class Now:
     person: frozenset = frozenset()          # Runs a person stopped with `sia stop` after they last started
     rolled_back: frozenset = frozenset()     # Runs that had started when the guard last rolled the Kernel back
     halted: bool = False                     # the guard's "stopped" mark is there (`guard stop`, ADR-0023)
+    gone: frozenset = frozenset()            # Runs whose missing model the Kernel config still asks for
     github: Mapping[str, bool] = field(default_factory=dict)  # probe_key -> did GitHub answer a probe just now
 
 
@@ -163,7 +165,7 @@ def decide(a: dict, now: Now) -> Verdict:
         return Verdict("later", kind, f"{plain}; the guard is in its \"stopped\" state (someone used the emergency stop). "
                                       "It does not carry on by itself until that is lifted")
     # A Run its model service stopped goes on past the failure gate: such stops close it, and only a success opens it.
-    closed = now.closed - now.failing if kind == "model" else now.closed
+    closed = now.closed - now.failing if kind in ("model", "model_gone") else now.closed
     held = sorted(p for p in (a.get("programs") or {}).values() if p in closed)
     if held:
         return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
@@ -171,6 +173,9 @@ def decide(a: dict, now: Now) -> Verdict:
     if len(done) >= s.max_per_run:
         return Verdict("person", kind, f"{plain}; the Kernel has resumed it {len(done)} times by itself. Stopped again, it goes to a person: "
                                        "`sia resume` or `sia abandon`", used_up=True)
+    if rid in now.gone:
+        return Verdict("person", kind, f"{plain}. {a['gone_model']['fix']}, and it carries on by itself. If the endpoint "
+                                       f"offers {a['gone_model']['model']} again, run `sia resume {a['number']}`")
     due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done else 0.0
     if due > now.time:
         return Verdict("later", kind, f"{plain}; at about {plan_usage.when(due).strip()} it carries on by itself (resume {len(done) + 1})")
@@ -297,12 +302,14 @@ def _paused(attempts) -> list[dict]:
 
 
 def _now(k, history: History, paused: list[dict], asked, can_start: bool, closed, github) -> Now:
-    s, _ = settings(k.config.raw())
+    raw = k.config.raw()
+    s, _ = settings(raw)
+    gone = frozenset(a["id"] for a in paused if a.get("gone_model") and agents.still_gone(raw, a["gone_model"]))
     person, rolled = history.read().stopped_by([a["id"] for a in paused])
     holding = {a["id"] for a in paused if runs.is_waiting(a) and kernel_flow.holding(k, a)}
     failing = frozenset(p for p in closed if closed[p].kind == "failures")
     return Now(time.time(), s, can_start, frozenset(closed), failing, frozenset(asked), frozenset(holding),
-               frozenset(person), frozenset(rolled), guard_halted(k), dict(github))
+               frozenset(person), frozenset(rolled), guard_halted(k), gone, dict(github))
 
 
 def verdicts(k, attempts: list[dict], asked) -> dict[str, Verdict]:

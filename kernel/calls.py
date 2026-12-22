@@ -150,8 +150,9 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
 
     ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
     quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
-    (outcome.stop), which is not the work's fault. A model service that was not there is such a stop too, and ends as
-    error (agents.Unavailable): ask outcome.stop, not the ending, whether to pause. A Kernel ending always stands: a
+    (outcome.stop), which is not the work's fault. A model service that was not there is such a stop too, and so is one
+    that does not have the model; both end as error (agents.Unavailable, agents.Gone): ask outcome.stop, not the ending,
+    whether to pause. A Kernel ending always stands: a
     stop the program reports on a call the Kernel ended is dropped. The program's plan reading after the call is saved
     (#38), with the one before it in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError
     when the model gateway could not be set up."""
@@ -164,7 +165,8 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     if closed := closed_guide(k, inst, launch):  # said, not stopped: the agent still has its Order
         k.record.event("pstack_unreadable", a["id"], role=inst.role, program=inst.program, why=closed)
     before = plan_usage.latest(k.kernel_dir).get(inst.program)
-    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), adapter.name) if launch.relay else None
+    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), adapter.name, inst.role,
+                        agents.asked_for(adapter.settings, inst.role)[0]) if launch.relay else None
     kept: dict = {}
     kind, stdout, code = sandbox_run.run(k, a, inst, launch, launch.stdin, cfg.call_timeout_seconds, time_left, label,
                                          relay=gw, keep=kept)
@@ -206,8 +208,9 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
     no reply at all, with a stop: no work was done that could be at fault. That is what the gateway says (a cap, a refused
     key), else Unavailable: HTTP 429 or 500 and above, no connection, or nothing within timeout seconds.
     It ends as refused, an ending `call` does not have, when the endpoint turned the request down as it is set up: any
-    other status of 300 and above (no such model, no such address, not paid for, not allowed, a redirect, too long)."""
-    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program)
+    other status of 300 and above (no such address, not paid for, not allowed, a redirect, too long), or no such model
+    by any status (agents.Gone)."""
+    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program, role, model)
     body = json.dumps({"model": model, "messages": messages}).encode()
     came, late, refused = [], [], False
 
@@ -246,9 +249,11 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         log.mkdir(parents=True, exist_ok=True)
         (log / f"001-{role}.out").write_bytes(said)
         out = agents.chat_answer(code, said)
-        if not out.ok and (stop := gw.ended_by() or (agents.Unavailable() if gw.refused else None)):
+        stop = gw.ended_by() or (agents.Unavailable() if gw.refused else None)
+        gone = isinstance(stop, agents.Gone)
+        if not out.ok and stop and not gone:
             out = dataclasses.replace(out, stop=stop, output=gw.hit_text or out.output)
-        elif code >= 300:
+        elif code >= 300 or gone:
             refused, out = True, dataclasses.replace(out, fix=f"Check {agents.endpoint_settings(gw.settings.section)}.")
     out = dataclasses.replace(out, model=model, tokens=dict(gw.tokens), output=out.output if out.ok else wiped(out.output))
     return out.stop.ending if out.stop else "refused" if refused else "ok" if out.ok else "error", out

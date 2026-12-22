@@ -17,6 +17,7 @@ which writes the segment's ending (kernel/landing.py).
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from decimal import Decimal
 
@@ -259,6 +260,14 @@ def supplier_pause(k, a: dict, who: str, program: str, result) -> runs.Paused:
             f"The model service of {supply.program(program).plain}, used by the {who}, was not available. "
             f"{brief(result.output, SAID_MAX)} This work did not go wrong: the Kernel stopped and kept the workspace and "
             f"the approval. {goes_on(k, 'once the service is back', 'a limited number of times')} {result.fix}")
+    if isinstance(result.stop, agents.Gone):
+        gone = result.stop
+        return runs.Paused.for_gone_model(
+            f"The model {gone.model} of {supply.program(program).plain}, used by the {who}, is not there. {result.output}. "
+            "The service itself answered, so this is no outage and waiting does not help. This work did not go wrong: the "
+            f"Kernel stopped and kept the workspace and the approval. {gone.fix}. "
+            f"{goes_on(k, 'once that is changed')} If the endpoint offers this model again, run `sia resume {a['number']}`.",
+            dataclasses.asdict(gone))
     # A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused.
     # A program whose login is its gateway settings says how to fix that; the others say how to log in again.
     fix = agents.relay_login(k, program, "fix")
@@ -276,7 +285,8 @@ def hold(k, a: dict, program: str, result) -> float | None:
     login the check can pass or fail, so recording it broken would let the next check report the login recovered; new
     work stops at its own adapter instead (config.startable, Adapter.unready). A gateway cap holds nothing: it is this
     call's or this Run's. Nor does a model service that was not there: nothing says when it is back, and each Run tries
-    again a limited number of times (ADR-0033). Any other stop is refused, so a new kind cannot pass for one of these."""
+    again a limited number of times (ADR-0033). Nor a model that is gone: the paused Run itself holds the program
+    (gates.failure_streak). Any other stop is refused, so a new kind cannot pass for one of these."""
     if isinstance(result.stop, agents.Quota):
         until = result.stop.until or time.time() + plan_usage.RETRY_SECONDS
         gates.mark_exhausted(k, program, a, result.output, until)
@@ -285,7 +295,7 @@ def hold(k, a: dict, program: str, result) -> float | None:
         if agents.relay_login(k, program, "fix") is None:
             login_check.mark_broken(k, program, a, result.output)
         return None
-    if isinstance(result.stop, (agents.Cap, agents.Unavailable)):
+    if isinstance(result.stop, (agents.Cap, agents.Unavailable, agents.Gone)):
         return None
     raise TypeError(f"not a stop the Kernel knows: {result.stop!r}")
 

@@ -43,10 +43,12 @@ class Paused:
     reason: str
     stop_kind: str = ""  # "": nothing named the cause; a person decides
     plan_wait: dict | None = None  # {"program", "until"}: only with stop_kind "plan"
+    gone_model: dict | None = None  # agents.Gone as a dict: only with stop_kind "model_gone"
 
     def __post_init__(self) -> None:
         if self.status not in PENDING or (self.stop_kind and self.status != "stopped") \
-                or (self.plan_wait is None) == (self.stop_kind == "plan"):
+                or (self.plan_wait is None) == (self.stop_kind == "plan") \
+                or (self.gone_model is None) == (self.stop_kind == "model_gone"):
             raise ValueError(f"not a pause: {self!r}")
 
     @classmethod
@@ -87,6 +89,12 @@ class Paused:
     def for_model(cls, reason: str) -> Paused:
         """An agent program's model service was not there: carried on by itself, a limited number of times (ADR-0033)."""
         return cls("stopped", reason, "model")
+
+    @classmethod
+    def for_gone_model(cls, reason: str, gone: dict) -> Paused:
+        """An agent program's model endpoint does not have the model: carried on by itself once the Kernel config asks
+        for another or at another address (ADR-0033)."""
+        return cls("stopped", reason, "model_gone", gone_model=gone)
 
     @classmethod
     def crashed(cls, reason: str) -> Paused:
@@ -257,11 +265,14 @@ class RunStore:
         one with more segments to come (more: the version flow goes on, see kernel/version_flow.py) records segment_ended."""
         from kernel import resuming
         status, reason, paused = ending.status, ending.reason, isinstance(ending, Paused)
+        a.pop("gone_model", None)  # kept while the Run tries again: only another ending says it is over (gates.failure_streak)
         if paused and ending.stop_kind:
             a["stop_kind"] = ending.stop_kind
             a.pop("plan_wait", None)  # one left when a Run paused for its plan could not start again
             if ending.plan_wait is not None:
                 a["plan_wait"] = dict(ending.plan_wait)
+            if ending.gone_model is not None:
+                a["gone_model"] = dict(ending.gone_model)
         # With more segments to come this process goes on (the version flow): record it, so other processes see it is alive.
         owner = os.getpid() if (more and not paused) else None
         if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self.k.stopped_by_service():

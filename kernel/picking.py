@@ -1303,6 +1303,8 @@ def _stuck(k, a: dict) -> str:
     """Why this Run gets no further until a person acts; "" when it can. Picking never waits on a stuck Run."""
     if runs.given_up(a):
         return "The Kernel gave up carrying it on"
+    if runs.is_stopped(a) and a.get("stop_kind") == "model_gone":
+        return "Its model is not there"
     try:
         used = agents.from_config(agent_of(k.config.raw())).programs
     except ConfigError:

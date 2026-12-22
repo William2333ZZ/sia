@@ -8,6 +8,8 @@ Kept per program (one Line, one program: Claude Code, Codex); one program paused
   A Run paused because its model service was not there counts too, once however often it tries again, until it ends:
   an outage must not run through the whole queue. This gate does not hold such Runs back (kernel/resuming.py): each
   tries again a few times by itself, and the first that succeeds breaks the count, which reopens dispatch.
+  A Run paused because its model is gone closes the gate alone: the next one would end the same. It holds the program
+  whose model it is, until a Run succeeds or the Kernel config asks for another model or at another address.
   Nor does a Kernel Line Run whose candidate the approver or the static gate refused (#780).
   The decision maker runs `sia unpause` to reopen it; the count starts over after that.
 - Plan limit hit (kind "quota"): a call reports its plan usage used up or rate limited. That Run is treated as
@@ -45,7 +47,7 @@ class Gate:
     recover: str          # plain words: how it reopens
     until: float | None   # reopens by itself at this time; None means it waits for the decision maker
     what: str = ""        # what is paused; empty means "new work for this program"
-    outage: bool = False  # "failures" only: open but for the Runs whose model service was not there
+    outage: bool = False  # "failures" only: open but for the Runs whose model service, or model, was not there
 
 
 def _file(k):
@@ -125,7 +127,7 @@ def ended_runs(k, unpaused: dict[str, int] | None = None, unserved: bool = False
         except ValueError:
             continue
         if e.get("event") == "attempt_ended" or (
-                unserved and e.get("event") == "attempt_paused" and e.get("stop_kind") == "model"):
+                unserved and e.get("event") == "attempt_paused" and e.get("stop_kind") in ("model", "model_gone")):
             ended.append(e)
         elif e.get("event") == "version_installed":
             installed.add(e.get("attempt"))
@@ -134,18 +136,25 @@ def ended_runs(k, unpaused: dict[str, int] | None = None, unserved: bool = False
     return ended, installed
 
 
+def _gone(k, a: dict) -> dict | None:
+    """The model that is not there which this Run stopped for last, while the Kernel config still asks for it."""
+    gone = a.get("gone_model")
+    return gone if gone and agents.still_gone(k.config.raw(), gone) else None
+
+
 def failure_streak(k, n: int, attempts: list[dict] | None = None, unserved: bool = True) -> dict[str, list[int]]:
     """{program: numbers of the Runs that failed in a row}, listing only programs whose last n counted Runs all failed
-    or, with unserved, are paused because their model service was not there. A Run counts by the last of these it
-    recorded."""
+    or, with unserved, are paused because their model service was not there; or one of those since the last success
+    because its model is gone. A Run counts by the last of these it recorded."""
     attempts = k.runs.all() if attempts is None else attempts
     by_id = {a["id"]: a for a in attempts}
     unpaused: dict[str, int] = {}
     ended, installed = ended_runs(k, unpaused, unserved)
     runs: dict[str, dict[str, tuple[bool, int]]] = {}
     for i, e in enumerate(ended):
-        a = by_id.get(e.get("attempt"))
-        program = ((a or {}).get("programs") or {}).get("implementer")
+        a = by_id.get(e.get("attempt")) or {}
+        # The reviewer's model may be the one that is gone: that program is held, not the implementer's.
+        program = (a.get("gone_model") or {}).get("program") or (a.get("programs") or {}).get("implementer")
         # Before or after the reopening: the order in the record decides, not the time. Times are to the second,
         # and a reopening and the next failure can fall in the same second (#766).
         # Only the dispatch_unpaused event counts as the unpause, not gates.json's time (#775, see clear).
@@ -164,9 +173,13 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None, unserved: bool
         # that is the review working, not the program failing (#780).
     out = {}
     for program, seq in runs.items():
-        last = list(seq.values())[-n:]
-        if len(last) >= n and not any(ok for ok, _ in last):
-            out[program] = [num for _, num in last]
+        last = []  # since the last success
+        for rid, (ok, num) in seq.items():
+            last = [] if ok else [*last, (rid, num)]
+        if gone := [num for rid, num in last if _gone(k, by_id[rid])]:
+            out[program] = gone
+        elif len(last) >= n:
+            out[program] = [num for _, num in last[-n:]]
     return out
 
 
@@ -234,14 +247,18 @@ def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
         out[program] = Gate(program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)",
                             f"It reopens by itself at about {_when(until)}, and work that stopped for it carries on then", until)
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
-    failing = failure_streak(k, n)
-    without_outages = failure_streak(k, n, unserved=False) if failing else {}
+    attempts = k.runs.all()
+    failing = failure_streak(k, n, attempts)
+    without_outages = failure_streak(k, n, attempts, unserved=False) if failing else {}
     for program, numbers in failing.items():
-        out.setdefault(program, Gate(
-            program, "failures",
-            f"the last {n} Runs with {supply.program(program).plain} (Runs {', '.join(map(str, numbers))}) all failed "
-            "or stopped without their model service",
-            "Read the reasons, then run `sia unpause` to reopen dispatch", None, outage=program not in without_outages))
+        why = (f"the last {n} Runs with {supply.program(program).plain} (Runs {', '.join(map(str, numbers))}) all failed "
+               "or stopped without their model service")
+        recover = "Read the reasons, then run `sia unpause` to reopen dispatch"
+        if gone := next((_gone(k, a) for a in attempts if a["number"] == numbers[-1]), None):
+            why = f"the model {gone['model']} is not there, as its endpoint itself answered (Run {numbers[-1]})"
+            recover = (f"{gone['fix']}, and it reopens by itself. If the endpoint offers this model again, run `sia resume "
+                       f"{numbers[-1]}`, and `sia unpause` to reopen it before that Run is done")
+        out.setdefault(program, Gate(program, "failures", why, recover, None, outage=program not in without_outages))
     if picking_gate is not None:
         out[picking_gate.program] = picking_gate
     return out
