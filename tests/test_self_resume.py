@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import tempfile
 import time
@@ -22,6 +23,7 @@ from kernel import resuming
 from kernel.resuming import Now, Settings, decide
 from kernel.runs import STOPPED_REASON
 from tests.test_gates import FAILS, Case as GatesCase
+from tests.test_orchestration import REPO
 from tests.test_parallel import impl_writes
 
 
@@ -134,6 +136,91 @@ class Crash(Case):
         self.serve()
         self.assertEqual(self.run_()["status"], "succeeded")
         self.assertEqual(self.causes(), [("crash", 1)])
+
+
+class DeadStart(Case):
+    """Live a-0632: its plan wait was over, but the config had moved to programs its own older Kernel does not know.
+    Each worker died at startup without touching the Run, and the dispatcher started another, over 30,000 times."""
+
+    UNKNOWN = "names an agent adapter (program) 'fake-codex' that it does not know"
+
+    def pin_to_an_old_kernel(self) -> None:
+        """Run 1 stopped part-way on a Kernel that does not know fake-codex, and a slot now uses it."""
+        self.interrupted("crash")
+        self.two_programs()
+        self.status()  # records the stop
+        old = self.home.kernel / "kernels" / "old-1"
+        shutil.copytree(REPO / "kernel", old / "kernel", ignore=shutil.ignore_patterns("vendor", "__pycache__"))
+        with open(old / "kernel" / "agents.py", "a") as f:
+            f.write(f"""
+
+_known = _adapter
+
+
+def _adapter(kind, *args, **kwargs):
+    if kind == "fake-codex":
+        raise ConfigError(f"SIA did not start: the Kernel config {self.UNKNOWN}")
+    return _known(kind, *args, **kwargs)
+""")
+
+    def stopped(self, **changes) -> None:
+        """Run 1 as it was before its worker first died: paused an hour ago, before the guard last stopped SIA."""
+        a = {"status": "stopped", "kernel": "old-1", "stop_kind": "plan", "self_resumed": [],
+             "plan_wait": {"program": "fake", "until": time.time() - 1}, "reason": "Plan usage used up", **changes}
+        self.record(**a)
+        f = self.home.kernel / "state" / "attempts" / "a-0001.json"
+        os.utime(f, (time.time() - 3600,) * 2)
+        guard = self.home.kernel / "guard"
+        guard.mkdir(exist_ok=True)
+        resumed = datetime.fromtimestamp(time.time() - 1800).astimezone().isoformat(timespec="seconds")
+        (guard / "last-stop.json").write_text(json.dumps({"at": resumed, "resumed_at": resumed}))
+
+    def starts(self) -> int:
+        return sum(e["action"] == "resume" for e in self.home.events("worker_started"))
+
+    def serve_starts(self) -> int:
+        """How many workers one `sia serve --until-idle` starts for Run 1 before it comes to rest."""
+        before = self.starts()
+        proc = self.home.background("serve", "--until-idle")
+        try:
+            self.home.wait_for(lambda: proc.poll() is not None or self.starts() - before > 8)
+        finally:
+            still_going = proc.poll() is None
+            proc.kill()
+            out, err = proc.communicate()
+        self.assertFalse(still_going, f"started {self.starts() - before} workers and was still going")
+        self.assertNotIn("Traceback", out + err)
+        return self.starts() - before
+
+    def test_a_run_whose_worker_dies_at_startup_is_given_up_after_the_cap_and_a_person_is_told_once(self):
+        self.pin_to_an_old_kernel()
+        self.stopped()
+        # The start its plan wait was due, then the first automatic resume. The next one is a minute away.
+        self.assertEqual(self.serve_starts(), 2)
+        a = self.run_()
+        self.assertEqual((a["status"], a["stop_kind"], a["resumes"]), ("stopped", "crash", 0))
+        self.assertIn(self.UNKNOWN, a["reason"])
+        self.assertIn("it carries on by itself (resume 2)", self.status())
+        # The count is on the Run: a new dispatcher goes on from it.
+        self.config(self_resume={"backoff_seconds": 0})
+        self.assertEqual(self.serve_starts(), 2)
+        self.assertEqual(self.serve_starts(), 0, "given up")
+        a = self.run_()
+        self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "crash"))
+        self.assertIn(self.UNKNOWN, a["reason"])
+        self.assertTrue(Path(a["workspace"]).is_dir())
+        self.assertEqual(self.causes(), [("crash", 1), ("crash", 2), ("crash", 3)])
+        told = [r for r in (self.home.kernel / "channel" / "reports.md").read_text().split("\n## ") if "Run 1 stopped again" in r]
+        self.assertEqual(len(told), 1)
+        self.assertIn(self.UNKNOWN, told[0])
+
+    def test_every_stop_the_dispatcher_carries_on_is_counted_when_its_worker_dies(self):
+        self.pin_to_an_old_kernel()
+        for stop in ({"stop_kind": "seat"}, {"stop_kind": "login"}, {"status": "waiting", "stop_kind": None}):
+            with self.subTest(stop=stop):
+                self.stopped(**stop)
+                self.assertEqual(self.serve_starts(), 2)
+                self.assertEqual((self.run_()["status"], self.run_()["stop_kind"]), ("stopped", "crash"))
 
 
 class GuardStop(Case):
