@@ -3,10 +3,10 @@
 
     python3 tests/clean_home.py [--ref HEAD] [--transcript FILE] [--keep]
 
-In a throwaway folder with an empty HOME, it runs the shell blocks of the README's Install, Your first Run and
-Upgrade sections, line by line in one bash, from a release tag of this repository: install, `sia init`, doctor, onboard
-a scratch git repository as ~/code/my-app, add an Order, approve it, serve it to a finished Run, pull the result, then
-upgrade to a second release and go back. It changes only what deviations() lists, and says so in the
+In a throwaway folder with an empty HOME, it runs the shell blocks of the README's Try it, Install, Your first Run and
+Upgrade sections, line by line in one bash: clone this repository, `sia demo`, then from a release tag `sia init`,
+doctor, onboard a scratch git repository as ~/code/my-app, add an Order, approve it, serve it to a finished Run, pull
+the result, then upgrade to a second release and go back. It changes only what deviations() lists, and says so in the
 transcript. Needs Python 3.10+, git and bash; no network, no agent login, no plan usage. Not part of the unit tests:
 run it by hand before a release (docs/operator-guide.md, Releases).
 """
@@ -25,28 +25,12 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SECTIONS = ("Install", "Your first Run", "Upgrade")
+sys.path.insert(0, str(REPO))
+from kernel import demo  # noqa: E402 - its sample project, Order and scripted work are this check's too
+
+SECTIONS = ("Try it", "Install", "Your first Run", "Upgrade")
 URL = "https://github.com/William2333ZZ/sia.git"
-APP = {"app.py": 'import sys\n\n\ndef add(a, b):\n    return a + b\n\n\nif __name__ == "__main__":\n'
-                 "    print(add(*map(int, sys.argv[1:3])))\n",
-       "test_app.py": "import unittest\n\nfrom app import add\n\n\nclass Add(unittest.TestCase):\n"
-                      "    def test_add(self):\n        self.assertEqual(add(1, 2), 3)\n"}
-ORDER = ("Add a --version flag to app.py that prints 1.0. Done when `python3 app.py --version` prints 1.0 and a test "
-         "says so.\n")
-CHANGED = {"app.py": 'import sys\n\n\ndef add(a, b):\n    return a + b\n\n\nif __name__ == "__main__":\n'
-                     '    print("1.0" if sys.argv[1:] == ["--version"] else add(*map(int, sys.argv[1:3])))\n',
-           "test_version.py": "import subprocess\nimport sys\nimport unittest\n\n\nclass Version(unittest.TestCase):\n"
-                              "    def test_version(self):\n        out = subprocess.run([sys.executable, 'app.py', "
-                              "'--version'], capture_output=True, text=True).stdout\n"
-                              "        self.assertEqual(out.strip(), '1.0')\n"}
-NOTE = "What changed: app.py takes --version. Why: the Order asked. Evidence: test_version.py passes.\n"
-FAKE_AGENT = {"adapter": "fake", "behaviors": {
-    "implementer": {"turns": [{"result": {"skill": "implement", "args": "do the Order"}},
-                              {"write_files": CHANGED, "commit": "Add a --version flag",
-                               "result": {"handoff": "review"}},
-                              {"result": {"done": "done"}}]},
-    "reviewer": {"turns": [{"result": {"verdict": "pass", "report": "good"}, "write_files": {"change-note.md": NOTE}},
-                           {"result": {"done": True}}]}}}
+FAKE_AGENT = {**demo.AGENT, "adapter": "fake"}  # it stands in for Claude Code, which `sia init` writes
 
 
 def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, str]]:
@@ -56,6 +40,7 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
     return [
         (re.compile(re.escape(URL)), lambda run: run.replace(URL, (t / "sia.git").as_uri()),
          f"the clone comes from a copy of this repository with v{old} tagged, not from GitHub"),
+        (re.compile(r"^bin/sia demo$"), lambda run: f"{run} --yes", "nobody is here to approve the demo's Order"),
         (re.compile(r"^sia init "), lambda run: f"{run}\n{me('--fake-agent')} \"$SIA_HOME/kernel/config.json\"",
          "then the agent program becomes the test suite's fake one (kernel/fake_agent.py): no login, no plan usage"),
         (re.compile(r"^sia doctor$"), lambda run: "sia doctor --no-login-check",
@@ -134,7 +119,7 @@ def prepare(t: Path, ref: str, old: str) -> Path:
     home = t / "home"
     app = home / "code" / "my-app"
     app.mkdir(parents=True)
-    for name, text in APP.items():
+    for name, text in demo.PROJECT.items():
         (app / name).write_text(text)
     git("init", "-q", "-b", "main", cwd=app)
     git("add", "-A", cwd=app)
@@ -142,6 +127,7 @@ def prepare(t: Path, ref: str, old: str) -> Path:
     git("clone", "-q", "--bare", "--no-tags", str(REPO), str(t / "sia.git"))
     git("-C", str(t / "sia.git"), "fetch", "-q", str(REPO), ref)
     git("-C", str(t / "sia.git"), "tag", "-f", f"v{old}", "FETCH_HEAD")
+    git("-C", str(t / "sia.git"), "update-ref", "--no-deref", "HEAD", "FETCH_HEAD")  # what a plain clone checks out
     return home
 
 
@@ -170,7 +156,7 @@ def main() -> int:
         Path(a.fake_agent).write_text(json.dumps({**cfg, "agent": FAKE_AGENT}, indent=2) + "\n")
         return 0
     if a.write:
-        Path(a.write).write_text(ORDER)
+        Path(a.write).write_text(demo.ORDER)
         return 0
     if a.cut:
         cut(Path(a.cut[0]), a.cut[1], a.cut[2])
@@ -184,8 +170,9 @@ def main() -> int:
     readme = (REPO / "README.md").read_text()  # as it is now, so an uncommitted break fails too
     script, used = bash_script(readme_lines(readme), rules)
     (t / "readme.sh").write_text(script)
+    (t / "tmp").mkdir()  # the demo's folder goes in it, and away with the rest
     env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "en_US.UTF-8",
-           **{k: os.environ[k] for k in ("TMPDIR", "USER", "LOGNAME") if k in os.environ}}
+           "TMPDIR": str(t / "tmp"), **{k: os.environ[k] for k in ("USER", "LOGNAME") if k in os.environ}}
     head = [f"clean_home: README.md as in {REPO}, code of {git('-C', str(REPO), 'rev-parse', '--short', a.ref)}, on "
             f"{sys.platform}, Python {sys.version.split()[0]}, {git('--version')}",
             f"throwaway folder {t}; HOME={home}", "", "What differs from the README, and why:",
