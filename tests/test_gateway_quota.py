@@ -297,6 +297,20 @@ class OneCall(unittest.TestCase):
         self.assertEqual({k: v for k, v in refused.items() if k not in ("time", "event", "attempt")},
                          {"http_status": 429, "count": 3, "until": NOW + 300})
 
+    def test_a_step_that_ended_for_a_reason_of_its_own_is_no_outage(self):
+        """The agent's own request got a 503 after the program's last answer."""
+        def steps_out(k, a, inst, launch, stdin, timeout, time_left, label, keep=None):
+            for _ in range(2):
+                r = self.gateways[-1].handle("POST", "/responses", ASK, self.gateways[-1].upstream)
+                b"".join(r.chunks)
+                r.done()
+            return "finished", json.dumps({"type": "step_finish", "sessionID": SID, "part": {"reason": "length"}}), 0
+        self.replies = [(200, {}, b"{}"), (503, {}, b"{}")]
+        with mock.patch.object(sandbox_run, "_sandboxed", steps_out):
+            _, _, end = self.call()
+        self.assertIsInstance(end, runs.Finished, end)
+        self.assertIn("ended with length", end.reason)
+
     def test_without_a_reset_time_it_waits_ten_minutes(self):
         self.replies = [(429, {}, {"error": {"message": "quota used up"}})]
         kind, _, end = self.call()
