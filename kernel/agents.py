@@ -1219,7 +1219,8 @@ CURSOR_PREAMBLE = ("(Kernel note: you are Cursor; the instructions below were wr
 @dataclass(frozen=True)
 class Cursor:
     """The Kernel config's "cursor": the endpoint and the key file only the Kernel's gateway uses, its token limits, the
-    model that endpoint is asked for, and the model each role asks for when cursor.models names one."""
+    model that endpoint is asked for, and the model each role asks for when cursor.models names one (the keeper's:
+    asked_model)."""
     section = "cursor"  # the section these settings are read from (the name the gateway's table keys it by)
     base_url: str
     key_file: Path
@@ -1242,7 +1243,7 @@ def _cursor_model_name(name, where: str) -> str:
 def cursor_settings(raw) -> Cursor:
     """Read the Kernel config's "cursor"; raise ConfigError when it is written wrong. Where the key file is and whether it
     can be read is for cursor_problem to check before work starts. cursor.models, when written, names the model of a role
-    (the roles MODELS knows); a role it leaves out uses cursor.model."""
+    (the roles MODELS knows); a role it leaves out uses cursor.model, except the keeper (asked_model)."""
     if not isinstance(raw, dict):
         raise ConfigError("SIA did not start: a seat uses Cursor, but the Kernel config has no \"cursor\" section. Write: "
                           "{\"base_url\": \"https://...\", \"key_file\": \"/absolute/path\", "
@@ -1272,6 +1273,12 @@ def cursor_settings(raw) -> Cursor:
 def cursor_model_for(settings: Cursor, role: str) -> str:
     """The model this call asks the endpoint for: the role's entry in cursor.models, else cursor.model."""
     return settings.models.get(role, settings.model)
+
+
+def asked_model(adapter: Adapter, role: str) -> str | None:
+    """The model the Kernel may ask itself for this role (calls.ask): the one cursor.models names, "" when it names none.
+    Never cursor.model: whoever judges for a person is named by one. None: this program's model cannot be asked so."""
+    return adapter.settings.models.get(role, "") if isinstance(adapter, CursorAdapter) else None
 
 
 def cursor_config(settings: Cursor, port: int, role: str = "") -> str:
@@ -1844,6 +1851,31 @@ def usage_of(data) -> dict | None:
     return {"input": total_in - cached, "cache_read": cached, "cache_write": 0, "output": out, "reasoning": reasoning}
 
 
+def chat_answer(status: int, body: bytes) -> CallOutcome:
+    """What a Chat Completions reply says to a question asked with no tools (calls.ask). ok only for one text the model
+    finished by itself; else output says why not."""
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        data = None
+    data = data if isinstance(data, dict) else {}
+    error, choices = data.get("error"), data.get("choices")
+    choice = choices[0] if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict) else {}
+    message, end = choice.get("message"), choice.get("finish_reason")
+    if status >= 300 or not isinstance(message, dict):
+        said = error.get("message") if isinstance(error, dict) else error
+        why = f"HTTP {status}: {str(said or 'not a reply the Kernel can read')[:CURSOR_REPORT_MAX]}"
+    elif message.get("tool_calls") or message.get("function_call"):
+        why = "the model asked for a tool, and it was offered none"
+    elif end != "stop":
+        why = f"the model's answer was cut off (finish_reason {end!r:.40})"
+    elif not isinstance(message.get("content"), str) or not message["content"].strip():
+        why = "the model's answer is empty"
+    else:
+        return CallOutcome(True, None, message["content"])
+    return CallOutcome(False, None, why)
+
+
 def spent(t: dict) -> int:
     """How many tokens one usage holds in all (reasoning is already in the output)."""
     return t["input"] + t["cache_read"] + t["cache_write"] + t["output"]
@@ -2072,10 +2104,9 @@ class Gateway:
     def stop(self) -> None:
         """Stop passing requests on, and wait until the ones in flight are booked."""
         self.closed = True
-        if self.server is None:
-            return
-        self.server.shutdown()
-        self.server.server_close()
+        if self.server is not None:  # none when the Kernel itself asks (calls.ask)
+            self.server.shutdown()
+            self.server.server_close()
         for conn in list(self._conns):
             try:
                 conn.sock.shutdown(socket.SHUT_RDWR)
