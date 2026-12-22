@@ -1226,6 +1226,14 @@ class WaitingOnRunsInProgress(Case):
         planning = Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning"
         self.assertIn("It needs fake Codex, which no slot in the Kernel config uses now, so do not wait on it", (planning / "in-progress.md").read_text())
 
+    def test_a_run_whose_model_is_gone_does_not_hold_picking_back(self):
+        self.setup_busy(["a-0001"])
+        self.serve(expect=3)
+        k = supervisor.Kernel(self.home.path)
+        for kind, waits in (("model", ["a-0001"]), ("model_gone", [])):
+            self.stop("a-0001", stop_kind=kind)
+            self.assertEqual([a["id"] for a in picking.waits_on(k, k.runs.all())], waits, kind)
+
     def test_a_config_whose_program_has_a_section_of_its_own_is_read_whole(self):
         """The live config: its slots use Cursor, whose settings are at the top of the file."""
         self.setup_busy(["a-0001"])

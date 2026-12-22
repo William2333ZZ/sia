@@ -239,6 +239,7 @@ class ReviewerCallNotStarted(unittest.TestCase):
         if refuse == "argv":
             adapter.launch = mock.Mock(side_effect=ConfigError("the skill copy was changed in the middle of this Run"))
         else:  # it relays, and the config in force has no "opencode" section: the gateway cannot be set up
+            adapter.settings = types.SimpleNamespace(section="opencode", model="m")
             adapter.launch = mock.Mock(return_value=launcher.Launch(("true",), relay=True))
         with mock.patch.object(sandbox_run, "run", side_effect=AssertionError("nothing may start")):
             return kernel_flow._ask_reviewer(self.k, self.a, self.cfg, adapter, self.ws, lambda: 60.0)

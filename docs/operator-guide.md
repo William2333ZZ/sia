@@ -190,7 +190,10 @@ as a plugin it finds by itself).
   `plan_limits.cursor` and the token limits in `cursor.limits` do. When a call fails, the record gives the reason in
   Cursor's own last report on its standard error. That report never pauses a Run; what the endpoint answers does. An
   HTTP 401 is a login stop: the key was refused, so a person fixes the key file or the endpoint. An HTTP 500 or above,
-  or no answer, means the model service is down: the Run pauses and goes on by itself, as after a crash.
+  or no answer, means the model service is down: the Run pauses and goes on by itself, as after a crash. An answer with
+  the error code `model_not_found` means the endpoint does not have the model, whatever the status: the Run pauses at
+  once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on by
+  themselves. If the endpoint offers the model again, run `sia resume <number>`.
 
 ### A model as the keeper
 

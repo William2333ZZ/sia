@@ -222,12 +222,21 @@ class CursorCall(unittest.TestCase):
         self.k.unpause()
         self.assertEqual((self.verdict().when, self.held()), ("person", {}), "a person opens dispatch; the Run stays")
 
-    def test_a_program_whose_model_is_gone_gets_work_again_once_a_run_succeeds(self):
+    def test_a_setup_changed_while_the_call_was_running_carries_the_run_on_at_once(self):
         self.a = {**self.k.runs.create("an Order"), "workspace": self.a["workspace"], "programs": self.a["programs"]}
+        self.config(models={"implementer": "another"})  # the call asks for the model it was started with
         self.k.runs.end_segment(self.a, self.gone([(503, GONE)] * 5))
+        self.assertEqual((self.verdict().when, self.held()), ("now", {}))
+
+    def test_a_program_whose_model_is_gone_gets_work_again_once_a_run_succeeds(self):
+        """Another program implements here: the one whose model is gone is held, and only that one."""
+        self.a = {**self.k.runs.create("an Order"), "workspace": self.a["workspace"], "programs": self.a["programs"]}
+        end = self.gone([(503, GONE)] * 5)
+        self.a["programs"] = {"implementer": "codex", "reviewer": "cursor"}
+        self.k.runs.end_segment(self.a, end)
         other = {**self.k.runs.create("another"), "programs": {"implementer": "cursor", "reviewer": "cursor"}}
         self.k.runs.end_segment(other, runs.Finished.failed("its tests fail"))
-        self.assertIn("cursor", self.held(), "a failure does not say the model is back")
+        self.assertEqual(list(self.held()), ["cursor"], "a failure does not say the model is back")
         self.k.runs.resumed(self.a)
         self.assertIn("cursor", self.held(), "nor does another try, until it has worked")
         self.k.record.event("version_installed", self.a["id"])

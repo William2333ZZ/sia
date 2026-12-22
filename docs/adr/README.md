@@ -144,7 +144,9 @@ People see calls, time, tokens and plan windows, never dollars. Each Run is capp
 up, until the reset.
 The owner pays for a plan, not by the token, and normal work should never meet a gate.
 A Run paused because its model service was not there (ADR-0033) counts like a failed one, once however often it tries,
-so an outage does not run through the queue.
+so an outage does not run through the queue. One paused because its model is gone (ADR-0033) closes the gate alone, for
+the program whose model it is: the next Run would end the same. The gate opens when a Run succeeds, on `sia unpause`, or
+when the Kernel config asks for another model or at another address.
 The failure-streak gate pauses new dispatch only. A Run that succeeds breaks the streak and reopens it too. A
 used-up quota also pauses a running Run before its next call to that program, until the reset. `total_usd` and
 `stop_at_percent` are ignored.
@@ -256,6 +258,11 @@ Such a Run goes on while the failure-streak gate (ADR-0021) holds its program, a
 otherwise each would wait for the other. The core review (ADR-0023) likewise asks its program when only such pauses
 closed that gate. A serial `sia serve` stops at any of these pauses, and the reason says to run
 `sia resume`.
+A model that is gone (`agents.Gone`) is no outage: the endpoint answered, with the error code `model_not_found` and any
+HTTP status, for the model the call asks for. Only that code is read, never the words. The gateway ends the call at the
+second such answer in a row, or the program does at the first. No timer carries such a Run on, because waiting changes
+nothing: it goes on by itself once the Kernel config asks for another model or at another address, and otherwise on
+`sia resume <number>`. Picking does not wait on it.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
 cap the Kernel tells a person once, and picking no longer waits on that Run. Picking does not wait either on a stopped
 Run that needs a program no slot in the config uses.

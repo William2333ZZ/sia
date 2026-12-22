@@ -509,6 +509,8 @@ class Decide(unittest.TestCase):
             (run(stop_kind="model", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})}, ("later", "model")),
             (run(stop_kind="model", programs={"implementer": "codex"}),
              {"closed": frozenset({"codex"}), "failing": frozenset({"codex"})}, ("now", "model")),  # its success opens that gate
+            (run(stop_kind="model_gone", programs={"implementer": "codex"}),
+             {"closed": frozenset({"codex"}), "failing": frozenset({"codex"})}, ("now", "model_gone")),  # the setup changed
             (run(stop_kind="crash"), {"halted": True}, ("later", "crash")),  # nothing while the guard's mark is there
         ]
         for a, now, want in rows:
@@ -529,6 +531,8 @@ class Decide(unittest.TestCase):
             (run(reason="SIA 的内核进程意外退出"), {}, ("person", "other")),  # stopped before stops were marked
             (run(reason="这次改动碰了核心文件，要由另一家程序来做核心复审"), {}, ("person", "other")),
             (run(stop_kind="crash"), {"settings": Settings(enabled=False)}, ("person", "crash")),
+            (run(stop_kind="model_gone", gone_model={"model": "m", "fix": "Name another"}), {"gone": frozenset({"a-0001"})},
+             ("person", "model_gone")),  # the config still asks for that model: no timer brings it back
             (run(status="running"), {}, ("person", "other")),
         ]
         for a, now, want in rows:

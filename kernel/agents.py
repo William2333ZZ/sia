@@ -72,7 +72,7 @@ class CallOutcome:
     quota: dict | None = None
     # What the Kernel needs to know without knowing the supplier (the adapter's outcome and calls.call set them):
     # what stopped a call that was not the work's fault, and the program's plan reading after the call.
-    stop: Quota | Login | Cap | Unavailable | None = None
+    stop: Quota | Login | Cap | Unavailable | Gone | None = None
     # What a person can do about a failed call, in plain words, when its cause is known; "" when it is not.
     fix: str = ""
     # The program itself said what ended the call, and it was not its model service: the gateway's count of answers
@@ -122,6 +122,19 @@ class Cap:
 class Unavailable:
     """The program's model service did not serve it until the program gave up: carry on by itself, a limited number of
     times (ADR-0033). It ends as "error", a word every Kernel this one may be rolled back to can read in a record."""
+    ending = "error"
+
+
+@dataclass(frozen=True)
+class Gone:
+    """The program's model endpoint answered that it does not have the model this call asks for (says_gone): the service
+    is up, and only another model or address helps, or the endpoint offering it again. As a dict it is the Run's record
+    of it (runs.Paused.for_gone_model), which still_gone reads."""
+    program: str   # the gateway program, whose section of the Kernel config names the model and the address
+    role: str
+    model: str
+    base_url: str
+    fix: str       # what a person changes, in plain words
     ending = "error"
 
 
@@ -1283,9 +1296,17 @@ def cursor_settings(raw) -> Cursor:
     return Cursor(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model, models)
 
 
+def asked_for(settings: OpenCode | Cursor, role: str) -> tuple[str, str]:
+    """The model this role's calls ask the endpoint for, and the Kernel config's setting that names it."""
+    models = getattr(settings, "models", {})
+    if role in models:
+        return models[role], f"{settings.section}.models.{role}"
+    return settings.model, f"{settings.section}.model"
+
+
 def cursor_model_for(settings: Cursor, role: str) -> str:
     """The model this call asks the endpoint for: the role's entry in cursor.models, else cursor.model."""
-    return settings.models.get(role, settings.model)
+    return asked_for(settings, role)[0]
 
 
 def asked_model(adapter: Adapter, role: str) -> str | None:
@@ -1544,12 +1565,23 @@ class CursorAdapter:
 GATEWAY_SETTINGS = {"opencode": opencode_settings, "cursor": cursor_settings}
 
 
-def gateway(kernel_dir: Path, run: str, config: dict, program: str) -> Gateway:
+def gateway(kernel_dir: Path, run: str, config: dict, program: str, role: str = "", model: str = "") -> Gateway:
     """The model gateway of one call whose launch relays, with the settings of the relaying program in force now (config):
-    a cap raised during a Run counts from its next call. Raises ConfigError when it cannot be set up."""
+    a cap raised during a Run counts from its next call. role and model: whose call it is and the model it asks for.
+    Raises ConfigError when it cannot be set up."""
     if program not in GATEWAY_SETTINGS:
         raise ConfigError(f"SIA did not start the call: {program} relays to the model gateway, which has no settings for it.")
-    return Gateway(GATEWAY_SETTINGS[program](config.get(program)), kernel_dir, run)
+    return Gateway(GATEWAY_SETTINGS[program](config.get(program)), kernel_dir, run, role, model)
+
+
+def still_gone(config: dict, gone: dict) -> bool:
+    """Whether the Kernel config still asks the same address for the model a Run found gone (Gone, as a dict): asking
+    again would end the same. A section that cannot be read has not been put right."""
+    try:
+        settings = GATEWAY_SETTINGS[gone["program"]](config.get(gone["program"]))
+    except ConfigError:
+        return True
+    return (asked_for(settings, gone["role"])[0], settings.base_url) == (gone["model"], gone["base_url"])
 
 
 # ====================================================================== the model gateway (ADR-0030)
@@ -1635,7 +1667,9 @@ REFUSAL_WAIT = (60, 86400)
 # and a per-minute rate limit can outlast ten seconds: an hour would idle all OpenCode work for a passing limit.
 # A quota that is really used up pauses again after ten minutes, at the cost of three requests.
 REFUSAL_FALLBACK_SECONDS = 600
-REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body read for its reset time, in memory only
+REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body read for its reset time or its code, in memory only
+MODEL_GONE = "model_not_found"  # the code of an endpoint's error when it does not have the model asked for
+GONE_IN_A_ROW = 2  # such answers that end the call: the first, and one repeat in case it was a slip
 # Body fields read for the reset time: the key without case, "_" and "-" is one of these, optionally ending in
 # s / sec / seconds, or ms / millis / milliseconds (the number is then milliseconds). retry_after, retry_in,
 # resets_in, reset_after are a time from now; resets_at, reset_at, reset_time are a point in time.
@@ -1901,6 +1935,20 @@ def spent(t: dict) -> int:
     return t["input"] + t["cache_read"] + t["cache_write"] + t["output"]
 
 
+def _json_object(body: bytes) -> dict:
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def says_gone(body: bytes) -> bool:
+    """Whether an endpoint's answer says it does not have the model: by its error's code, never by its words."""
+    error = _json_object(body).get("error")
+    return isinstance(error, dict) and error.get("code") == MODEL_GONE
+
+
 class _UsageReader:
     """Finds the usage in a response as it passes: a stream line by line, anything else once it is all in. Of several,
     it takes the largest."""
@@ -1979,8 +2027,8 @@ class Gateway:
     """The model gateway of one call. handle touches no socket: given a request and a function that sends upstream, it
     returns the response."""
 
-    def __init__(self, settings: OpenCode, kernel_dir: Path, run: str) -> None:
-        self.settings, self.kernel_dir, self.run = settings, kernel_dir, run
+    def __init__(self, settings: OpenCode, kernel_dir: Path, run: str, role: str = "", model: str = "") -> None:
+        self.settings, self.kernel_dir, self.run, self.role, self.model = settings, kernel_dir, run, role, model
         self.key = read_key(settings.key_file)
         self.ledger = TokenLedger(kernel_dir)
         self.ledger.used(run)  # a broken record is reported before the program starts
@@ -1991,6 +2039,7 @@ class Gateway:
         self.refused, self.streak, self.streak_at, self.refused_until = 0, 0, 0.0, None
         # Answers of 500 and up, or no connection at all, since the service last answered anything else; and the last one.
         self.unserved, self.unserved_last = 0, ""
+        self.gone = 0  # answers in a row that the endpoint does not have this call's model
         self.closed, self.server = False, None
         self._lock, self._idle = threading.Lock(), threading.Condition()
         self._busy, self._conns = 0, set()
@@ -2019,13 +2068,12 @@ class Gateway:
             return _refusal(502, "SIA does not pass on the model gateway's answer (it points elsewhere, or is compressed)")
         kind = got.get("content-type", "application/json").replace(self.key, "[key]")
         reader, scrub = _UsageReader("event-stream" in kind), _Scrub(self.key)
-        head = bytearray()  # the start of a 429's body, read for its reset time only: never kept or written
+        head = bytearray()  # the start of the answer, read for a 429's reset time and an error's code only: never kept or written
 
         def relay() -> Iterator[bytes]:
             for chunk in chunks:
                 reader.feed(chunk)
-                if status == 429:
-                    head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
+                head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
                 yield scrub.feed(chunk)
             yield scrub.rest
 
@@ -2035,17 +2083,27 @@ class Gateway:
             if charged:
                 return
             charged.append(1)
-            self._heard(status, got, bytes(head))
+            self._heard(status, got, bytes(head), body)
             if status < 300:  # what the gateway turned down does not count
                 self._charge(reader.end() or _estimate(len(body), reader.size))
         return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
 
-    def _heard(self, status: int, headers: dict, body: bytes) -> None:
-        """One answer from upstream. A success ends a streak of 429s; other failures neither count nor end it.
-        REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up: the call ends (cut) and the Run
-        waits until refused_until. Only the status, the count and that time are kept."""
+    def _heard(self, status: int, headers: dict, body: bytes, asked: bytes) -> None:
+        """One answer from upstream to the request asked. A success ends a streak of 429s; other failures neither count
+        nor end it. REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up: the call ends (cut) and
+        the Run waits until refused_until. Only the status, the count and that time are kept.
+        An answer that the model is not there comes from a service that is, whatever its status. It counts only of the
+        model this call asks for: the agent can ask for any other itself."""
         with self._lock:
-            self.unserved, self.unserved_last = (self.unserved + 1, f"answered HTTP {status}") if status >= 500 else (0, "")
+            absent = says_gone(body)
+            self.unserved, self.unserved_last = (self.unserved + 1, f"answered HTTP {status}") \
+                if status >= 500 and not absent else (0, "")
+            if not absent:
+                self.gone = 0
+            elif _json_object(asked).get("model") == self.model:
+                self.gone += 1
+                if not self.hit:
+                    self.hit_text = f"The endpoint answered HTTP {status} with the error code {MODEL_GONE} for the model {self.model}"
             if status < 300:
                 self.streak = 0
             if status == 401 and not self.hit:  # the key was refused: a login problem, nothing more goes upstream (ADR-0042)
@@ -2093,12 +2151,13 @@ class Gateway:
 
     def cut(self) -> bool:
         """A cap was reached a while ago: time to end this call.
-        The upstream refusing for quota ends it at once: OpenCode would only retry."""
-        return self.refused_until is not None or (bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS)
+        The upstream refusing for quota, or not having the model, ends it at once: the program would only retry."""
+        return self.refused_until is not None or self.gone >= GONE_IN_A_ROW or (bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS)
 
-    def ended_by(self) -> Quota | Cap | Login | Unavailable | None:
+    def ended_by(self) -> Quota | Cap | Login | Gone | Unavailable | None:
         """What of the gateway's stops the call: its cap for the call or the Run, its daily cap (try again tomorrow), the
-        upstream's quota refusal (try again when it said), or a refused model key (a login problem): hit_text says which.
+        upstream's quota refusal (try again when it said), a refused model key (a login problem), or an endpoint that does
+        not have the model: hit_text says which.
         Else a service that was not there for the program's last request: not_served says so. That one cuts nothing: the
         program retries for as long as it does, and it counts only when the call then failed and the program named no
         cause of its own. A request the agent makes itself (curl to this port) cannot be told from the program's: both
@@ -2111,6 +2170,11 @@ class Gateway:
             return Quota(tomorrow())
         if self.refused_until is not None:
             return Quota(self.refused_until)
+        if self.gone:
+            section = self.settings.section
+            return Gone(section, self.role, self.model, self.settings.base_url,
+                        f"In the Kernel config, name a model the endpoint offers in {asked_for(self.settings, self.role)[1]}, "
+                        f"or change {section}.base_url")
         return Unavailable() if self.unserved else None
 
     def not_served(self, out: CallOutcome) -> CallOutcome:
