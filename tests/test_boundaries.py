@@ -290,9 +290,10 @@ LAYERS = {
     "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ()),
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start")),
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
     "demo": (6, ("doctor",)),  # not in the table: `sia demo`
+    "start": (6, ("doctor", "supervisor")),  # not in the table: `sia start`
     "__main__": (6, ("cli",)),  # not in the table: python3 -m kernel
     "roundtrip_check": (6, ()),  # not in the table: a program of its own (python3 -m kernel.roundtrip_check)
 }
@@ -437,7 +438,7 @@ SUPPLIER_MODULES = {
 # supplier module, then lower the count; it only shrinks. What is left names a file, a command or an example, not a
 # decision about who works:
 SUPPLIER_LEAKS = {
-    "kernel/cli.py": 6,          # the `sia claude-login` and `sia mcode-login` commands a person types
+    "kernel/cli.py": 5,          # the `sia claude-login` and `sia mcode-login` commands a person types
     "kernel/demo.py": 1,         # the scripted agent the demo runs, by its name in the Kernel config
     "kernel/core_review.py": 3,  # the test modules each core area's review runs (tests.test_claude_login, test_codex)
     "kernel/kernel_flow.py": 1,  # "for example Codex": an example of another family, in the words a person reads

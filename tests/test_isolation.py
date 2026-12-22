@@ -278,6 +278,19 @@ class T3_ReadTamper(unittest.TestCase):
         self.assertTrue(denied(p))
 
 
+class T3_ReadTamperByName(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "macOS sandbox rules")
+    def test_a_deny_rule_holds_for_a_path_with_letters_outside_ascii(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(os.path.realpath(d)) / "\u00e9 \u5bb6"
+            folder.mkdir()
+            (folder / "f").write_text("private")
+            rule = f"(version 1)(allow default)(deny file-read* (subpath {L.q(str(folder))}))"
+            p = subprocess.run(["/usr/bin/sandbox-exec", "-p", rule, "/bin/cat", str(folder / "f")], capture_output=True, text=True)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertEqual(p.stdout, "")
+
+
 class T4_CrossZone(unittest.TestCase):
     """Cross-area: the reviewer cannot change the work copy, and the implementer cannot change the review area."""
 

@@ -154,6 +154,7 @@ FROZEN = (
     "kernel/cli.py",
     "kernel/doctor.py",  # sia init and sia doctor: the first config of a home, and the checks of a machine
     "kernel/demo.py",  # sia demo: a throwaway home with the scripted agent
+    "kernel/start.py",  # sia start: setting up a person's own project, with the commands above
     "kernel/__main__.py",
     "kernel/__init__.py",
     "kernel/records.py",
@@ -178,13 +179,13 @@ FROZEN = (
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
-# doctor.py and demo.py (only kernel/cli.py imports them; listed with the gate, as the entry is).
+# doctor.py, demo.py and start.py (only kernel/cli.py reaches them; listed with the gate, as the entry is).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
     "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",
     "kernel/__init__.py", "bin/", ".github/",
     "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
-    "kernel/demo.py",  # sia demo: the same
+    "kernel/demo.py", "kernel/start.py",  # sia demo and sia start: the same
     # Reached through imports:
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
     "kernel/gates.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",

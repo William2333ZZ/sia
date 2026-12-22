@@ -36,17 +36,34 @@ class Refused(Exception):
     """Onboarding can't go on; the message says why in plain words."""
 
 
+class NeedsName(Refused):
+    """The folder's own name does not do for the project: nothing in it can be used, or another project has it."""
+
+
+class NeedsSame(Refused):
+    """The folder and SIA's copy of a project of that name parted: only the person knows whether they are one project."""
+
+    def __init__(self, parted: str, by_hand: str) -> None:
+        super().__init__(f"{parted}. {by_hand}")
+        self.parted = parted
+
+
+class NeedsCheck(Refused):
+    """The project is not registered yet, and no check command was given for it."""
+
+
 @dataclass(frozen=True)
 class Step:
     """One line of the report: something that holds once onboarding is done."""
     text: str
     change: bool = False  # this run makes it so (a dry run: would)
     undo: str = ""        # how to take the change back
+    note: bool = False    # no change, but the person has to know
 
 
 @dataclass
 class Plan:
-    """What onboarding found and what it will change. Built by looking only; _apply does the changes."""
+    """What onboarding found and what it will change. Built by looking only (look); connect does the changes."""
     p: project_tree.Project            # the registration as it will be
     old_entry: dict | None         # the project's config entry as it was (None: not registered yet)
     entry: dict                    # ... and as it will be written
@@ -69,22 +86,30 @@ def command(k, target: str | None, name: str | None = None, check: str | None = 
             dry_run: bool = False) -> tuple[int, str]:
     """`sia project onboard <owner/repo or directory> [--name] [--check] [--branch] [--queue] [--seats] [--line] [--dry-run]`."""
     try:
-        plan = _plan(k, target or "", name, check, branch, queue, seats, line)
+        plan = look(k, target or "", name, check, branch, queue, seats, line)
     except Refused as e:
         return EXIT_REFUSED, f"Not connected: {e}. Nothing was changed."
-    if dry_run or not plan.changes:
-        return EXIT_OK, _report(plan, dry_run)
+    return (EXIT_OK, _report(plan, dry_run)) if dry_run else connect(k, plan)
+
+
+def connect(k, plan: Plan) -> tuple[int, str]:
+    """Make the changes of a plan look() gave, if it has any, and report them."""
+    if not plan.changes:
+        return EXIT_OK, _report(plan, False)
     try:
         _apply(k, plan)
     except (Refused, config.Unchanged, ConfigError, OSError) as e:
         return EXIT_FAILED, (f"Not fully connected: {brief(str(e), 400).rstrip('。.')}. What was done stays. Run the same command "
                              "again to go on; what was done is not done twice.")
-    return EXIT_OK, _report(plan, dry_run)
+    return EXIT_OK, _report(plan, False)
 
 
 # ====================================================================== look
 
-def _plan(k, target: str, name, check, branch, queue, seats, line) -> Plan:
+def look(k, target: str, name: str | None = None, check: str | None = None, branch: str | None = None,
+         queue: str | None = None, seats: int | None = None, line: str | None = None, same: bool = False) -> Plan:
+    """What connecting target would change, changing nothing. Refused when it cannot be done (NeedsName and
+    NeedsCheck: until a name or the check command is given; NeedsSame: until the person said it is the same project)."""
     raw = k.config.raw()
     reg, problem = projects.registry(raw)
     if problem:
@@ -97,13 +122,16 @@ def _plan(k, target: str, name, check, branch, queue, seats, line) -> Plan:
         if not local:
             raise Refused("This SIA's Orders are on GitHub: write the project's owner/repo on GitHub, not a local directory")
         seed = Path(target).resolve()
-        repo = f"local/{name or _slug(seed.name)}"  # a local repo's name is only a label: it follows the project
+        name = name or _name_of(k, reg, seed)
+        repo = f"local/{name or slug(seed.name)}"  # a local repo's name is only a label: it follows the project
     else:
         raise Refused(f"{brief(target, 80) or '(not written)'} is neither owner/repo nor a directory")
     before = _registered(reg, repo, name, branch)
-    name = name or (before.name if before else _slug(repo.split("/", 1)[1]))
+    name = name or (before.name if before else slug(repo.split("/", 1)[1]))
+    if not name:
+        raise NeedsName(f"No project name can be made from {brief(target, 80)} (a to z, digits and hyphens): give one with --name")
     if before is None and name in reg:
-        raise Refused(f"The project name {name} is already registered for {reg[name].repo}: give another one with --name")
+        raise NeedsName(f"The project name {name} is already registered for {reg[name].repo}: give another one with --name")
     # Only what this run says is written: keys it doesn't name stay as they are, so a rerun rewrites nothing.
     old = dict(raw["projects"][name]) if before else None
     entry = dict(old) if old else {"repo": repo, "branch": "main"}
@@ -115,8 +143,8 @@ def _plan(k, target: str, name, check, branch, queue, seats, line) -> Plan:
         except ValueError as e:
             raise Refused(f"The check command is written wrong ({e})") from None
     if not entry.get("check"):
-        raise Refused("The first time this project is connected it needs a check command: --check \"<command>\" "
-                      "(the Kernel runs only this one, and merges only when it passes)")
+        raise NeedsCheck("The first time this project is connected it needs a check command: --check \"<command>\" "
+                         "(the Kernel runs only this one, and merges only when it passes)")
     if queue and (queue == "own" or "queue" in entry):
         entry["queue"] = queue
     install, entry_line = _line(k, name, line)
@@ -130,16 +158,22 @@ def _plan(k, target: str, name, check, branch, queue, seats, line) -> Plan:
     reach, refs = _reach(k, plan)
     seats_step = _seats(k, raw, candidate, plan, seats)
     label = [] if local or plan.p.own_queue else [_label(k, plan)]
-    plan.steps = [reach, *_seed_step(k, plan, refs), *install[1:], _register(plan, before),
+    plan.steps = [reach, *_seed_step(k, plan, refs, same), *install[1:], _register(plan, before),
                   _queue(plan, before), _line_step(k, plan), seats_step, *label]
     plan.first_order = _first_order(raw, plan.p, local, plan.p.line or projects.line_of(k, None),
                                     plan.package is not None)
     return plan
 
 
-def _slug(text: str) -> str:
+def slug(text: str) -> str:
     """A project name made from a repo or directory name: lower case, letters, digits and hyphens, at most 40."""
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].rstrip("-")
+
+
+def _name_of(k, reg: dict, src: Path) -> str | None:
+    """The project whose copy started from the directory src, when that says it: its name can be another than src's."""
+    there = [x for x, p in reg.items() if p.repo == f"local/{x}" and project_tree.started_from(k, p, src)]
+    return there[0] if len(there) == 1 else None
 
 
 def _registered(reg: dict, repo: str, name: str | None, branch: str | None):
@@ -147,7 +181,7 @@ def _registered(reg: dict, repo: str, name: str | None, branch: str | None):
     if name:
         p = reg.get(name)
         if p and p.repo.lower() != repo.lower():
-            raise Refused(f"The project name {name} is already registered for {p.repo}: pick another --name")
+            raise NeedsName(f"The project name {name} is already registered for {p.repo}: pick another --name")
         return p
     same = [p for p in reg.values() if p.repo.lower() == repo.lower() and branch in (None, p.branch)]
     if len(same) > 1:
@@ -178,31 +212,47 @@ def _reach(k, plan: Plan) -> tuple[Step, dict]:
                 + ("" if refs or plan.seed else f"; it is empty now, and the Kernel creates the {p.branch} branch when the first Order is done")), refs
 
 
-def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
+def head_of(folder: Path) -> str:
+    """The commit a project folder is at, which its Orders start from; Refused when there is none to read."""
+    try:
+        head = project_tree.remote_refs(str(folder)).get("HEAD")
+    except ConfigError as e:
+        raise Refused(f"Cannot read commits from {folder} ({brief(str(e), 200)})") from None
+    if head is None:
+        raise Refused(f"{folder} has no commit yet, so there is nothing to push into the project's repo")
+    return head
+
+
+def _seed_step(k, plan: Plan, refs: dict, same: bool) -> list[Step]:
     """A local queue's project given as a directory: its HEAD becomes the target branch, while that branch is not there."""
     if plan.seed is None:
         return []
     p, src = plan.p, plan.seed
-    try:
-        mine = project_tree.remote_refs(str(src)).get("HEAD")
-    except ConfigError as e:
-        raise Refused(f"Cannot read commits from {src} ({brief(str(e), 200)})") from None
-    if mine is None:
-        raise Refused(f"{src} has no commit yet, so there is nothing to push into the project's repo")
+    mine, copy = head_of(src), project_tree.local_copy(k, p.name)
+    at_head = f"SIA has its own copy of the project: branch {p.branch}, at the last commit of {src} ({mine[:12]})"
     there = refs.get(f"refs/heads/{p.branch}")
     if there is None:
         if problem := project_tree.missing_branch(p, set(refs)):
             raise Refused(f"{p.repo}: {problem}. If the branch name is wrong, run it again with --branch")
         plan.seed_commit = mine
-        return [Step(f"The project's local repo has the {p.branch} branch, at {src}'s HEAD ({mine[:12]})", True,
-                     f"SIA cannot undo it. To undo it, delete the {p.branch} branch in the local repo by hand (`sia project list` says where the repo is)")]
-    if there != mine and not project_tree.shares_history(k, p, src, mine, there):
-        raise Refused(f"{p.repo} is registered as project {p.name} already, but {src} shares no history with its repo and looks like another project: "
-                      "give it another name with --name")
+        return [Step(at_head, True, f"Undo: by hand, delete that copy, {copy}")]
+    related = "one" if there == mine else project_tree.history(k, p, src, mine, there)
+    if not related:
+        raise NeedsName(f"{p.repo} is registered as project {p.name} already, but {src} shares no history with its repo and looks like another project: "
+                        "give it another name with --name")
+    pull = f"git -C {shlex.quote(str(src))} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}"
+    if related == "parted" and not same and not project_tree.started_from(k, p, src):
+        raise NeedsSame(f"SIA already has a project named {p.name}, whose history parted from this folder's: both start from "
+                        "the same commits, and each has some that the other lacks",
+                        f"If it is the same project, bring SIA's copy in first with `{pull}`, then run this again. If it "
+                        "is another project, give it another name with --name")
     plan.seed = None
     if there == mine:
-        return [Step(f"The project's local repo has the {p.branch} branch, at {src}'s HEAD ({mine[:12]})")]
-    return [Step(f"The {p.branch} branch of the project's local repo has commits already ({there[:12]}), not {src}'s HEAD; it was not overwritten")]
+        return [Step(at_head)]
+    return [Step(f"SIA's copy of the project is at commit {there[:12]}, and {src} is at {mine[:12]}. Orders start from "
+                 "SIA's copy, and it was left as it is. To bring the two together:\n"
+                 f"    {pull}\n"
+                 f"    git -C {shlex.quote(str(src))} push {shlex.quote(str(copy))} HEAD:{p.branch}", note=True)]
 
 
 def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
@@ -241,7 +291,7 @@ def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
 def _register(plan: Plan, before) -> Step:
     p = plan.p
     changed = before is None or (before.branch, before.check) != (p.branch, p.check)
-    undo = (f"Undo: SIA has no command yet to delete a registration; remove {p.name} from projects in the Kernel config by hand" if before is None else
+    undo = (f"Undo: by hand, remove {p.name} from projects in the Kernel config" if before is None else
             f"Undo: register it again as before with `sia project add {p.name} {before.repo} --branch {before.branch} "
             f"--check {shlex.quote(before.check_text)}`")
     return Step(f"Registered: branch {p.branch} of {p.repo}, check command `{p.check_text}`", changed, undo)
@@ -310,7 +360,7 @@ def _label(k, plan: Plan) -> Step:
         raise Refused(f"Cannot see which labels SIA's repo has ({brief(str(e), 200)})") from None
     plan.label = "" if have else label
     return Step(f"SIA's repo has the label {label} (add it when you file an Order, and the Order belongs to {plan.p.name})", not have,
-                "SIA cannot undo it. To delete it, delete it by hand on the repo's labels page")
+                "Undo: by hand, delete it on the repo's labels page")
 
 
 def _first_order(raw: dict, p: project_tree.Project, local: bool, line: str | None, new_package: bool) -> list[str]:
@@ -373,12 +423,16 @@ def _apply(k, plan: Plan) -> None:
                        steps=[s.text for s in plan.steps if s.change])
 
 
+def told(s: Step, dry_run: bool) -> str:
+    """One step of the plan as a person reads it."""
+    mark = ("Will do: " if dry_run else "Done: ") if s.change else "Note: " if s.note else "Already: "
+    return f"- {mark}{s.text}" + (f". {s.undo}" if s.change and s.undo else "")
+
+
 def _report(plan: Plan, dry_run: bool) -> str:
     p = plan.p
     out = [f"Project {p.name} (branch {p.branch} of {p.repo})" + (", a look only, no change (--dry-run):" if dry_run else ":")]
-    for s in plan.steps:
-        mark = ("Will do: " if dry_run else "Done: ") if s.change else "Already: "
-        out.append(f"- {mark}{s.text}" + (f". {s.undo}" if s.change and s.undo else ""))
+    out += [told(s, dry_run) for s in plan.steps]
     if not plan.changes:
         out.append(f"Nothing changed: {p.name} is connected already.")
     elif dry_run:

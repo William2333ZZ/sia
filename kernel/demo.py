@@ -183,8 +183,9 @@ def _play(root: Path, yes: bool) -> bool:
         f"The project:  {app}",
         f"SIA's record: {home / 'kernel' / 'records' / 'summary.md'} (its token counts are made up, like the agents)",
         f"Remove it:    {_removal(root)}", "",
-        f"For real work you need {supply.program(supply.FIRST).plain}. Make a home; it prints the next steps:",
-        f"  python3 {shlex.quote(str(doctor.ENTRY))} init ~/sia-home --usd 5 --minutes 60")
+        f"For work on your own project you need {supply.program(supply.FIRST).plain}. This sets it up, one question at "
+        "a time:",
+        f"  {doctor.sia(None, 'start')}")
     return True
 
 

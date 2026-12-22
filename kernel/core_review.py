@@ -259,6 +259,17 @@ CHECKLIST = {
                  "Does Ctrl-C still stop the Kernel first and then remove the folder?"),
         "tests": ("tests.test_demo",),
     },
+    "kernel/start.py": {
+        "prevents": "`sia start` changes nothing without an answer typed at a terminal: it picks no cap, overwrites no "
+                    "home, handles no password, approves and runs no Order, and turns nothing on.",
+        "asks": ("Does each step still use the code of its own command (doctor.make_home, login_check.sign_in, "
+                 "onboard.look and connect), with no config written or login stored here?",
+                 "Does it still ask for both caps with no default, and connect only the plan the person saw and agreed to?",
+                 "With no terminal, or on n, can anything still be left half done?",
+                 "Is a folder still taken for a home only when it holds a Kernel config, so that no login lands in a "
+                 "clone of SIA?"),
+        "tests": ("tests.test_start", "tests.test_onboard", "tests.test_doctor"),
+    },
     "kernel/own_commands.py": {
         "prevents": "Commands SIA writes itself run only in the sandbox and get only read-only query data.",
         "asks": ("Do these commands still run in the sandbox? Does the data handed to them now include places in "

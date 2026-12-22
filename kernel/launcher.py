@@ -882,7 +882,9 @@ class Instance:
 
 
 def q(s: str) -> str:
-    return json.dumps(s)  # an SBPL string literal is compatible with a JSON string (quotes and backslashes escaped)
+    # An SBPL string literal is compatible with a JSON string (quotes and backslashes escaped), but not with JSON's \u
+    # escapes: a rule naming a path with a letter outside ASCII then matches nothing, so such letters go in as they are.
+    return json.dumps(s, ensure_ascii=False)
 
 
 def claude_binary() -> Path:

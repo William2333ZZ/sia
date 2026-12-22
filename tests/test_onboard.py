@@ -8,6 +8,8 @@ One command reruns it: python3 -m unittest tests.test_onboard -v
 from __future__ import annotations
 
 import json
+import re
+import shlex
 from pathlib import Path
 
 from tests.linux_pretend import pretend_linux
@@ -106,7 +108,7 @@ class Onboarding(Case):
         from kernel import config, line_packages, onboard, supervisor
         pkg = self.shared_line()
         k = supervisor.Kernel(self.home.path)
-        plan = onboard._plan(k, "someone/sia-front", "front", None, None, None, None, str(pkg))
+        plan = onboard.look(k, "someone/sia-front", "front", line=str(pkg))
         with k.config.rewrite() as raw:  # someone else changes front's registration between the look and the change
             raw["projects"]["front"]["goal"] = "changed"
         with self.assertRaises(config.Unchanged):
@@ -119,7 +121,7 @@ class Onboarding(Case):
         from kernel import filelock, line_packages, onboard, supervisor
         pkg = self.shared_line()
         k = supervisor.Kernel(self.home.path)
-        plan = onboard._plan(k, "someone/sia-front", "front", None, None, None, None, str(pkg))
+        plan = onboard.look(k, "someone/sia-front", "front", line=str(pkg))
         real = filelock.replace_text
 
         def disk_full(path, text):
@@ -276,6 +278,26 @@ class LocalQueue(Case):
         git(work, "add", "-A")
         git(work, "commit", "-q", "-m", "one more commit")
         self.assertIn("Nothing changed", self.onboard(str(work), "--check", CHECK))
+
+    def test_a_directory_that_parted_from_the_copy_is_refused_with_how_to_go_on_either_way(self):
+        work = self.local_home()
+        other = self.home.path / "elsewhere" / "front"
+        git(self.home.path, "clone", "-q", str(work), str(other))
+        for folder in (work, other):
+            (folder / f"{folder.parent.name}.md").write_text("each goes its own way\n")
+            git(folder, "add", "-A")
+            git(folder, "commit", "-q", "-m", folder.parent.name)
+        self.onboard(str(work), "--check", CHECK)
+        before = tree(self.home.kernel)
+        for args in ((str(other),), (str(other), "--name", "front")):
+            out = self.onboard(*args, "--check", CHECK, expect=2)
+            self.assertIn("another project", out)
+            self.assertIn("--name", out)
+        self.assertEqual(tree(self.home.kernel), before)
+        self.onboard(str(other), "--name", "other-front", "--check", CHECK)  # another project
+        pull = re.search(r"`(git -C .+ pull .+)`", out).group(1)             # the same one
+        git(self.home.path, *shlex.split(pull)[1:])
+        self.assertIn("Nothing changed", self.onboard(str(other), "--check", CHECK))
 
     def test_a_directory_seeds_the_local_repo_and_the_first_order_lands(self):
         work = self.local_home({1: impl_writes({"app.txt": "home page\n"})})

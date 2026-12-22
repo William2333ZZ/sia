@@ -4,10 +4,48 @@ How to run SIA day to day once [the README](../README.md) got you to a first Run
 `python3 bin/sia --home <home> <command>`, or `sia <command>` with `SIA_HOME` set and the alias from the README.
 Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
 
+## Set up by hand
+
+`sia start` takes these steps for you, one question at a time. To script them, or to choose more, run them in a clone
+of SIA:
+
+```bash
+export SIA_HOME="$HOME/sia-home"
+alias sia="python3 '$PWD/bin/sia'"
+sia init "$SIA_HOME" --usd 5 --minutes 60
+sia claude-login
+sia doctor
+sia project onboard ~/code/my-app --check "python3 -m unittest"
+```
+
+- `sia init` refuses a home inside a git repository: the login token is kept in the home, and git could pick it up
+  there. It writes `$SIA_HOME/kernel/config.json` and nothing else: one seat, Claude Code as implementer and
+  reviewer, the local queue, pull requests left for you to merge, and the caps for each Run. `--minutes` caps a
+  Run's time. `--usd` is a backstop spend cap at public prices; your plan's usage is what you actually spend.
+  Add `--proxy http://HOST:PORT` if this machine reaches the internet only through an HTTP proxy.
+- `sia claude-login` gives agents a Claude login of their own, kept in the Kernel store; run it yourself, once.
+  Do not let them use your personal login: without this one they read your login keychain, which also holds your
+  GitHub login, so a misled agent could push or merge anywhere you can. SIA refuses Runs for projects until it
+  is stored. A home whose seats do not include Claude Code reads no keychain at all and needs no such login.
+- `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, Claude Code and disk space, then
+  makes one tiny call to check the agents' login. Each failure prints its fix. `--no-login-check` skips the call.
+- Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
+  `/usr/bin/python3` that ships with macOS is too old.
+- `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
+  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD. That
+  copy does not follow your folder. When the two differ, `sia start <your folder>` and `sia project onboard` say so and
+  print the two `git` commands that bring them together. A second folder with the same name whose history parted from
+  the copy can be the same project or another one: `sia start` asks, and `sia project onboard` refuses and says how to
+  go on in both cases.
+- The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. It sees only the
+  files that git holds: no `node_modules`, no virtual environment, no program from your home folder. The merge
+  happens only when it exits 0.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `start [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
 | `demo [--yes]` | One Order from request to merged result, with scripted agents, in a new temporary folder; takes no `--home` |
 | `status` | Runs, the queue, paused programs, projects and plan usage, in plain words |
 | `inbox` | Everything waiting for you |
@@ -32,8 +70,9 @@ Any other word, such as `sia lines`, is a command of SIA's own part, run in the 
 
 - `sia service install` has launchd (macOS) or systemd (Linux) start `sia serve` and restart it after a crash or
   a reboot. Set `parallel_attempts` to 2 or more first: with 1, `serve` exits when the queue is empty.
-- With `parallel_attempts` 2 or more, a Run stopped by a crash, the service manager, or GitHub not answering
-  resumes by itself, up to 3 times. A Run you stopped waits for you.
+- With `parallel_attempts` 2 or more, a Run stopped by a crash, the service manager, GitHub not answering, or its
+  model service being down resumes by itself, up to 3 times. With 1, `serve` stops there; run `sia resume`. A Run you
+  stopped waits for you.
 - The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start
   `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
 
@@ -78,8 +117,8 @@ the modules it names.
 | `plan_limits` | 80 calls | `{"<program>": {"per_attempt_calls": N}}` |
 | `mcode` | none | Required when a seat uses `mcode`: `node`, `cli`, `data_dir`, `model`, and `max_steps` (60); see below |
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
-| `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses |
-| `self_resume` | on | `{"enabled": false}` turns off resuming by itself |
+| `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
+| `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
 | `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | SIA picking its own work, the keeper agent, SIA changing its own Kernel |
@@ -148,9 +187,10 @@ as a plugin it finds by itself).
   `mattpocock-skills` lines and the `docs/harness/claude-code.md` reference, and `CURSOR_PREAMBLE` starts a new session
   with the pstack `poteto-mode` guide. Other programs keep their skill copies as before.
 - **It reports no dollars and no plan usage**: the Run's dollar cap does not bind it; the time cap, the call timeout,
-  `plan_limits.cursor` and the token limits in `cursor.limits` do. Why a call failed is on its standard error, which
-  the Kernel does not read: the record says the status and the exit code. An HTTP 401 from the endpoint is read by the
-  gateway as a login stop. The key was refused, so a person fixes the key file or the endpoint.
+  `plan_limits.cursor` and the token limits in `cursor.limits` do. When a call fails, the record gives the reason in
+  Cursor's own last report on its standard error. That report never pauses a Run; what the endpoint answers does. An
+  HTTP 401 is a login stop: the key was refused, so a person fixes the key file or the endpoint. An HTTP 500 or above,
+  or no answer, means the model service is down: the Run pauses and goes on by itself, as after a crash.
 
 ## Orders on GitHub
 
@@ -181,12 +221,13 @@ A Kernel older than 0.1.0 ignores `merge_projects`, so switching back to one mer
 ## Releases
 
 A release is a tag `v<version>` on `master`. `VERSION` in `kernel/kernels.py`, the newest heading of
-[CHANGELOG.md](../CHANGELOG.md) and the tag the README checks out name the same number; `tests.test_release` checks it.
+[CHANGELOG.md](../CHANGELOG.md) and the newest release the README names are the same number; `tests.test_release`
+checks it.
 To cut one:
 
 1. Bump the three, with a CHANGELOG entry of a few lines.
-2. Run `python3 tests/clean_home.py`. It follows the README in a throwaway home and fails at the first step that
-   does not work as written.
+2. Run `python3 tests/clean_home.py`. It follows the README and [Set up by hand](#set-up-by-hand) in a throwaway home
+   and fails at the first step that does not work as written. It needs a C compiler (`cc`).
 3. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
 
 Not set up, and each needs the maintainer's own account or decision: a package on PyPI (an account and a

@@ -103,7 +103,7 @@ class Completes(Case):
         self.assertIn("no model runs", out)
         self.assertEqual(sorted(STAGES, key=out.index), list(STAGES))
         self.assertIn('+VERSION = "1.0"', out)
-        self.assertIn("init ~/sia-home", out)
+        self.assertRegex(out, r"\n  \S*python\S* .*bin/sia'? start\n")
         self.nothing_of_theirs_was_touched()
 
         (root,) = self.temp.iterdir()

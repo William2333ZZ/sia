@@ -52,8 +52,8 @@ Checks that will stop you, so you do not have to remember them:
   is gone, newly skipped, emptied or weakened stops the change.
 - **Small changes.** A Kernel Line change is refused above its line caps, and the person approving it reads every
   line.
-- **Releases.** `VERSION` in `kernel/kernels.py`, the newest heading of `CHANGELOG.md` and the tag the README checks out
-  agree (`tests/test_release.py`).
+- **Releases.** `VERSION` in `kernel/kernels.py`, the newest heading of `CHANGELOG.md` and the newest release the README
+  names agree (`tests/test_release.py`).
 
 ## Before you open a pull request
 
