@@ -291,6 +291,16 @@ class Screen(unittest.TestCase):
                         self.assertEqual(kernel_flow.command(self.k, verb, "a-0001", self.FP[:12], "why")[0], 0)
                 self.assertEqual(given.call_count, 2)
 
+    def test_only_the_runs_own_name_finds_it(self):
+        """The disk may ignore case, and a path may lead to the same file: the approval would be kept under a name nobody reads."""
+        with mock.patch.object(kernel_approval, "main", return_value=0) as given:
+            for run in ("A-0001", "../attempts/a-0001"):
+                for verb in ("approve-kernel", "reject-kernel"):
+                    code, said = kernel_flow.command(self.k, verb, run, self.FP[:12], "why")
+                    self.assertEqual((code, said.split(":")[0]), (2, "Not recorded"))
+                self.assertEqual(kernel_flow.command(self.k, "kernel-pending", run, None, "")[0], 2)
+        given.assert_not_called()
+
     def test_an_entry_of_another_candidate_is_not_shown_as_this_ones(self):
         self.save(kernel_line={"fingerprint": "b" * 64})
         self.assertIn("- gate: its entry is about another candidate (ffffffffffff)", self.screen("a-0001"))

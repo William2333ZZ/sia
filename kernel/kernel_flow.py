@@ -1122,7 +1122,7 @@ def _read_run(k, run: str) -> dict | None:
         a = k.runs.get(run)
     except (OSError, ValueError, RecursionError):
         return None
-    return a if isinstance(a, dict) and a.get("kind") == KIND and a.get("status") in STATUS_PLAIN else None
+    return a if isinstance(a, dict) and a.get("id") == run and a.get("kind") == KIND and a.get("status") in STATUS_PLAIN else None
 
 
 def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) -> tuple[int, str]:
