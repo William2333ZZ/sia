@@ -203,6 +203,15 @@ class FromNothing(Case):
                        check=True, capture_output=True)
         self.assertEqual(self.raw()["projects"]["my-app"]["check"], ["python3", "-m", "unittest"])
 
+    def test_ctrl_c_ends_only_the_try_of_a_test_command_that_does_not_end(self):
+        code, out = self.start("start", str(self.app), answers=[
+            *self.answered(WHERE, MINUTES, DOLLARS, SIGN_IN, CODE), (TEST, "sleep 77"), (CONNECT, "y"),
+            ("Ctrl-C ends only this try", "\x03")])
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertIn("note  you stopped it", out)
+        self.assertIn("another command", out)
+        self.assertEqual(list((self.home / "run").glob("*")), [])
+
     def test_it_asks_for_a_proxy_only_when_the_shell_sets_one_and_never_shows_that_one(self):
         code, out = self.start(answers=[*self.answered(WHERE, MINUTES, DOLLARS), ("HTTP proxy", "socks5://x:1"),
                                         ("A SOCKS proxy does not work", "http://127.0.0.1:1"), (SIGN_IN, "n")],
