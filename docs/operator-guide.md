@@ -4,10 +4,43 @@ How to run SIA day to day once [the README](../README.md) got you to a first Run
 `python3 bin/sia --home <home> <command>`, or `sia <command>` with `SIA_HOME` set and the alias from the README.
 Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
 
+## Set up by hand
+
+`sia start` takes these steps for you, one question at a time. To script them, or to choose more, run them in a clone
+of SIA:
+
+```bash
+export SIA_HOME="$HOME/sia-home"
+alias sia="python3 $PWD/bin/sia"
+sia init "$SIA_HOME" --usd 5 --minutes 60
+sia claude-login
+sia doctor
+sia project onboard ~/code/my-app --check "python3 -m unittest"
+```
+
+- `sia init` writes `$SIA_HOME/kernel/config.json` and nothing else: one seat, Claude Code as implementer and
+  reviewer, the local queue, pull requests left for you to merge, and the caps for each Run. `--minutes` caps a
+  Run's time. `--usd` is a backstop spend cap at public prices; your plan's usage is what you actually spend.
+  Add `--proxy http://HOST:PORT` if this machine reaches the internet only through an HTTP proxy.
+- `sia claude-login` gives agents a Claude login of their own, kept in the Kernel store; run it yourself, once.
+  Do not let them use your personal login: without this one they read your login keychain, which also holds your
+  GitHub login, so a misled agent could push or merge anywhere you can. SIA refuses Runs for projects until it
+  is stored. A home whose seats do not include Claude Code reads no keychain at all and needs no such login.
+- `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, Claude Code and disk space, then
+  makes one tiny call to check the agents' login. Each failure prints its fix. `--no-login-check` skips the call.
+- Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
+  `/usr/bin/python3` that ships with macOS is too old.
+- `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
+  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD.
+- The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. It sees only the
+  files that git holds: no `node_modules`, no virtual environment, no program from your home folder. The merge
+  happens only when it exits 0.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `start [<project folder>]` | Set SIA up for your own project, one question at a time; run it again to carry on. It needs a terminal while there is something to ask |
 | `demo [--yes]` | One Order from request to merged result, with scripted agents, in a new temporary folder; takes no `--home` |
 | `status` | Runs, the queue, paused programs, projects and plan usage, in plain words |
 | `inbox` | Everything waiting for you |
@@ -181,12 +214,13 @@ A Kernel older than 0.1.0 ignores `merge_projects`, so switching back to one mer
 ## Releases
 
 A release is a tag `v<version>` on `master`. `VERSION` in `kernel/kernels.py`, the newest heading of
-[CHANGELOG.md](../CHANGELOG.md) and the tag the README checks out name the same number; `tests.test_release` checks it.
+[CHANGELOG.md](../CHANGELOG.md) and the newest release the README names are the same number; `tests.test_release`
+checks it.
 To cut one:
 
 1. Bump the three, with a CHANGELOG entry of a few lines.
-2. Run `python3 tests/clean_home.py`. It follows the README in a throwaway home and fails at the first step that
-   does not work as written.
+2. Run `python3 tests/clean_home.py`. It follows the README and [Set up by hand](#set-up-by-hand) in a throwaway home
+   and fails at the first step that does not work as written. It needs a C compiler (`cc`).
 3. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
 
 Not set up, and each needs the maintainer's own account or decision: a package on PyPI (an account and a

@@ -183,7 +183,8 @@ def _play(root: Path, yes: bool) -> bool:
         f"The project:  {app}",
         f"SIA's record: {home / 'kernel' / 'records' / 'summary.md'} (its token counts are made up, like the agents)",
         f"Remove it:    {_removal(root)}", "",
-        f"For work on your own project you need {supply.program(supply.FIRST).plain}. This sets it up, one question at a time:",
+        f"For work on your own project you need {supply.program(supply.FIRST).plain}. This sets it up, one question at "
+        "a time:",
         f"  {doctor.sia(None, 'start')}")
     return True
 

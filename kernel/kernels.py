@@ -29,7 +29,7 @@ from kernel import filelock, runs
 
 # State file format version. No change needed when only adding fields an old Kernel ignores; add one when an old Kernel can no longer read what is written.
 STATE_FORMAT = 1
-# The release this Kernel is. CHANGELOG.md's newest heading and the README's install tag say the same
+# The release this Kernel is. CHANGELOG.md's newest heading and the README's newest release say the same
 # (tests.test_release).
 VERSION = "0.1.0"
 RUNNING_ROOT = Path(os.path.realpath(Path(__file__).parent.parent))  # which tree this process's code comes from

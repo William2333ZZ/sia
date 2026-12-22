@@ -3,11 +3,11 @@
 
     python3 tests/clean_home.py [--ref HEAD] [--transcript FILE] [--keep]
 
-In a throwaway folder with an empty HOME, it runs the shell blocks of the README's Try it, Install, Your first Run and
-Upgrade sections, line by line in one bash: clone this repository, `sia demo`, then from a release tag `sia init`,
-doctor, onboard a scratch git repository as ~/code/my-app, add an Order, approve it, serve it to a finished Run, pull
-the result, then upgrade to a second release and go back. It changes only what deviations() lists, and says so in the
-transcript. Needs Python 3.10+, git and bash; no network, no agent login, no plan usage. Not part of the unit tests:
+In a throwaway folder with an empty HOME, it runs the shell blocks of FOLLOWED, line by line in one bash: clone this
+repository, `sia demo`, `sia start` on a scratch git repository in ~/code/my-app, with a person's answers typed in a
+terminal, add an Order, approve it, serve it to a finished Run, pull the result, upgrade to a second release and go back,
+then set up the home again by hand. It changes only what deviations() lists, and says so in the transcript. Needs
+Python 3.10+, git, bash and a C compiler (cc); no network, no agent login, no plan usage. Not part of the unit tests:
 run it by hand before a release (docs/operator-guide.md, Releases).
 """
 
@@ -28,26 +28,58 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 from kernel import demo  # noqa: E402 - its sample project, Order and scripted work are this check's too
 
-SECTIONS = ("Try it", "Install", "Your first Run", "Upgrade")
+FOLLOWED = (("README.md", ("Try it", "Use it on your project", "Your first Order", "Upgrade")),
+            ("docs/operator-guide.md", ("Set up by hand",)))
 URL = "https://github.com/William2333ZZ/sia.git"
-FAKE_AGENT = {**demo.AGENT, "adapter": "fake"}  # it stands in for Claude Code, which `sia init` writes
+FAKE_AGENT = {**demo.AGENT, "adapter": "fake"}  # it stands in for Claude Code, which a new home names
+# Claude Code while SIA is set up: a sign-in that gives a made-up token, and an answer to doctor's login check that is
+# good only when that token reached it. In C, because the sandbox opens an installed program only when it is native.
+CLAUDE = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#define TOKEN "sk-ant-oat01-made-up-by-clean-home-and-good-for-nothing"
+int main(int n, char **a) {
+    char line[256] = "";
+    const char *fd = getenv("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR");
+    if (n > 1 && !strcmp(a[1], "--version")) return puts("0.0.0 (a stand-in for Claude Code)") < 0;
+    if (n > 1 && !strcmp(a[1], "setup-token")) {
+        printf("Sign in at https://claude.example.invalid/ and paste the code here: ");
+        fflush(stdout);
+        if (!fgets(line, sizeof line, stdin)) return 1;
+        return puts("Long-lived authentication token created\nYour OAuth token:\n" TOKEN) < 0;
+    }
+    int ok = fd && read(atoi(fd), line, sizeof line - 1) > 0 && !strncmp(line, TOKEN, strlen(TOKEN));
+    printf("{\"type\":\"result\",\"is_error\":%s,\"result\":\"%s\"}\n", ok ? "false" : "true", ok ? "ok" : "no login");
+    return !ok;
+}
+'''
+SIGN_IN = [("Sign in now?", "y"), ("paste the code", "made-up")]
+ANSWERS = [("Where?", ""), ("Minutes", "60"), ("Dollars", "5"), *SIGN_IN,
+           ("Which command", "python3 -m unittest"), ("Connect it?", "y")]
 
 
 def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, str]]:
-    """(README line, how the line is changed or what is added around it, why). The only changes to the README."""
+    """(a line, how it is changed or what is added around it, why). The only changes to what the documents say."""
     def me(*argv) -> str:
         return " ".join(shlex.quote(str(x)) for x in (sys.executable, __file__, *argv))
+
+    def typed(answers, command: str) -> str:
+        return f"{shlex.join([sys.executable, str(REPO / 'tests/at_terminal.py'), json.dumps(answers)])} {command}"
     return [
         (re.compile(re.escape(URL)), lambda run: run.replace(URL, (t / "sia.git").as_uri()),
          f"the clone comes from a copy of this repository with v{old} tagged, not from GitHub"),
         (re.compile(r"^bin/sia demo$"), lambda run: f"{run} --yes", "nobody is here to approve the demo's Order"),
-        (re.compile(r"^sia init "), lambda run: f"{run}\n{me('--fake-agent')} \"$SIA_HOME/kernel/config.json\"",
-         "then the agent program becomes the test suite's fake one (kernel/fake_agent.py): no login, no plan usage"),
-        (re.compile(r"^sia doctor$"), lambda run: "sia doctor --no-login-check",
-         "the fake agent has no login to check"),
-        (re.compile(r"^sia claude-login$"), lambda run: ": skipped", "the fake agent needs no Claude login"),
-        (re.compile(r"--body-file order\.md"), lambda run: f"{me('--write', 'order.md')}\n{run}",
-         "order.md is written first, with the Order's text"),
+        (re.compile(r"^bin/sia start "), lambda run: typed(ANSWERS, run),
+         "the answers are typed in a terminal, and Claude Code is a stand-in: no login, no plan usage"),
+        (re.compile(r"^sia claude-login$"), lambda run: typed(SIGN_IN[1:], run.replace("sia", "bin/sia", 1)),
+         "the sign-in is typed in a terminal, to the same stand-in"),
+        (re.compile(r"^sia init "), lambda run: f'rm -rf "$SIA_HOME"\n{run}',
+         "the home that `sia start` made is deleted first, to set up again by hand"),
+        (re.compile(r"--body-file order\.md"),
+         lambda run: f"{me('--fake-agent')} \"$SIA_HOME/kernel/config.json\"\n{me('--write', 'order.md')}\n{run}",
+         "first the agents become the test suite's fake one (kernel/fake_agent.py), and order.md is written"),
         (re.compile(r"^sia serve --until-idle$"), lambda run: f"{run}\nsia status | grep '^- Result: done$' >/dev/null",
          "then the Run must be done"),
         (re.compile(r"^git -C ~/code/my-app pull "),
@@ -63,29 +95,29 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
     ]
 
 
-def readme_lines(readme: str) -> list[str]:
-    """The command lines of the bash blocks in SECTIONS, in order; a line ending in a backslash joins the next."""
+def command_lines(text: str, sections) -> list[str]:
+    """The command lines of the bash blocks in sections, in order; a line ending in a backslash joins the next."""
     out, section, block = [], "", False
-    for line in readme.splitlines():
+    for line in text.splitlines():
         if line.startswith("## "):
             section = line[3:].strip()
         elif line.strip().startswith("```"):
-            block = not block and line.strip() == "```bash" and section in SECTIONS
+            block = not block and line.strip() == "```bash" and section in sections
         elif block and line.strip() and not line.strip().startswith("#"):
             if out and out[-1].endswith("\\"):
                 out[-1] = out[-1][:-1] + line.strip()
             else:
                 out.append(line.strip())
-    missing = [s for s in SECTIONS if f"## {s}\n" not in readme + "\n"]
+    missing = [s for s in sections if f"\n## {s}\n" not in text]
     if missing or not out:
-        sys.exit(f"clean_home: the README has no {', '.join(missing) or 'bash blocks'} section(s) to follow")
+        sys.exit(f"clean_home: no {', '.join(missing) or 'bash blocks'} section(s) to follow")
     return out
 
 
 def bash_script(lines: list[str], rules) -> tuple[str, list[str]]:
-    """One bash script: each README line announced, then run; the first failure names its step and stops."""
+    """One bash script: each line announced, then run; the first failure names its step and stops."""
     body = ["set -eo pipefail", "shopt -s expand_aliases",
-            "trap 'code=$?; printf \"\\nFAILED at README step %s (exit %s): %s\\n\" \"$N\" \"$code\" \"$STEP\"; "
+            "trap 'code=$?; printf \"\\nFAILED at step %s (exit %s): %s\\n\" \"$N\" \"$code\" \"$STEP\"; "
             "exit $code' ERR"]
     used = []
     for n, line in enumerate(lines, 1):
@@ -96,7 +128,7 @@ def bash_script(lines: list[str], rules) -> tuple[str, list[str]]:
                 run = change(run)
         body += [f"N={n}; STEP={shlex.quote(line)}", f"printf '\\n[%s] $ %s\\n' {n} {shlex.quote(line)}",
                  *(f"printf '    (script) $ %s\\n' {shlex.quote(x)}" for x in run.splitlines() if x != line), run]
-    return "\n".join(body + ["printf '\\nEvery README step worked as written.\\n'"]) + "\n", used
+    return "\n".join(body + ["printf '\\nEvery step worked as written.\\n'"]) + "\n", used
 
 
 def git(*args, cwd: Path | None = None) -> str:
@@ -115,8 +147,12 @@ def bumped(version: str) -> str:
 
 
 def prepare(t: Path, ref: str, old: str) -> Path:
-    """An empty HOME with a scratch project in ~/code/my-app, and a copy of this repository with v<old> at ref."""
+    """A HOME with Claude Code's stand-in and a scratch project in ~/code/my-app, and a copy of this repository with
+    v<old> at ref."""
     home = t / "home"
+    claude = home / ".local" / "bin" / "claude"
+    claude.parent.mkdir(parents=True)
+    subprocess.run(["cc", "-x", "c", "-", "-o", str(claude)], input=CLAUDE, text=True, check=True)
     app = home / "code" / "my-app"
     app.mkdir(parents=True)
     for name, text in demo.PROJECT.items():
@@ -167,15 +203,17 @@ def main() -> int:
     t = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-clean-home-")))
     home = prepare(t, a.ref, old)
     rules = deviations(t, old, new)
-    readme = (REPO / "README.md").read_text()  # as it is now, so an uncommitted break fails too
-    script, used = bash_script(readme_lines(readme), rules)
+    lines = [x for file, sections in FOLLOWED  # each as it is now, so an uncommitted break fails too
+             for x in command_lines((REPO / file).read_text(), sections)]
+    script, used = bash_script(lines, rules)
     (t / "readme.sh").write_text(script)
     (t / "tmp").mkdir()  # the demo's folder goes in it, and away with the rest
     env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "en_US.UTF-8",
            "TMPDIR": str(t / "tmp"), **{k: os.environ[k] for k in ("USER", "LOGNAME") if k in os.environ}}
-    head = [f"clean_home: README.md as in {REPO}, code of {git('-C', str(REPO), 'rev-parse', '--short', a.ref)}, on "
+    head = [f"clean_home: {' and '.join(f for f, _ in FOLLOWED)} as in {REPO}, code of "
+            f"{git('-C', str(REPO), 'rev-parse', '--short', a.ref)}, on "
             f"{sys.platform}, Python {sys.version.split()[0]}, {git('--version')}",
-            f"throwaway folder {t}; HOME={home}", "", "What differs from the README, and why:",
+            f"throwaway folder {t}; HOME={home}", "", "What differs from what they say, and why:",
             *(f"  - {x}" for x in used), ""]
     out = open(a.transcript, "w") if a.transcript else None
     show = (lambda text: (sys.stdout.write(text), out and out.write(text), sys.stdout.flush()))
