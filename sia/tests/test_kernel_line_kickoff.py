@@ -59,24 +59,14 @@ class Builder(unittest.TestCase):
 
 class Reviewer(unittest.TestCase):
     def test_the_kickoff_gets_nothing_extra(self):
-        self.assertEqual(prompt(*REVIEW),
-                         base.REVIEWER.replace(base.REVIEWER_LESSONS, "").replace("@@OPTIONAL@@", ""))
-        self.assertNotIn("Check command:", prompt(*REVIEW))
-
-    def test_the_kickoff_omits_sia_lessons_references(self):
-        p = prompt(*REVIEW)
-        for ref in ("../impl/docs/agents/lessons.md", "copy/AGENTS.md", "./lessons.md",
-                    "copy/docs/agents/lessons.md", "supplies the lessons to apply"):
-            self.assertNotIn(ref, p)
-        self.assertEqual(p, base.prompt(*REVIEW).replace(base.REVIEWER_LESSONS, ""))
+        self.assertEqual(prompt(*REVIEW), base.prompt(*REVIEW))
+        self.assertEqual(prompt(*REVIEW), base.REVIEWER.replace("@@OPTIONAL@@", ""))
 
     def test_a_re_review_and_a_bug_fix_review_get_nothing_extra_either(self):
         again = [*REVIEW, base.FAIL, base.handoff(step="fix"), base.COPY]
-        self.assertEqual(prompt(*again),
-                         base.prompt(*again, item=base.ORDER).replace(base.REVIEWER_LESSONS, ""))
+        self.assertEqual(prompt(*again), base.prompt(*again))
         bug = [base.handoff(base.REPRO), base.COPY]
-        self.assertEqual(prompt(*bug, item=KL_BUG),
-                         base.prompt(*bug, item=base.BUG).replace(base.REVIEWER_LESSONS, ""))
+        self.assertEqual(prompt(*bug, item=KL_BUG), base.prompt(*bug, item=base.BUG))
 
 
 class NothingOfTheLongInstructions(unittest.TestCase):

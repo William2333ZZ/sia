@@ -419,9 +419,7 @@ def _review_prompt(item: dict | None, request: str, h: list[dict] | None = None)
         given = _repro(h or [])
         missing = [k for k, label in REPRO_PARTS if label in _repro_missing(given)]
         repro = kickoff.repro_text(given, missing, _clip)
-    kernel_line = _tgt() is target.SIA and is_kernel_line(item)
-    return kickoff.reviewer(item, request, REVIEW_COPY, _prior_reports(h or []), repro, _tgt().get("project"),
-                            kernel_line)
+    return kickoff.reviewer(item, request, REVIEW_COPY, _prior_reports(h or []), repro, _tgt().get("project"))
 
 
 WRAPUP = """\

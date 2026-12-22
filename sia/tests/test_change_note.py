@@ -95,5 +95,25 @@ class ChangeNoteFormat(unittest.TestCase):
 
 
 
+
+class EnglishNoteOnDefaultSpec(unittest.TestCase):
+    """#1062: the default reader accepts the English section names the default-Line flow uses."""
+
+    def setUp(self):
+        from sia.tests.test_kickoff import NOTE
+        self.note = NOTE
+
+    def test_default_spec_accepts_english_sections(self):
+        self.assertEqual(change_note.problems(self.note), [])
+
+    def test_default_spec_reports_missing_section_by_canonical_name(self):
+        bad = self.note.replace("## What did not run", "## Something else")
+        self.assertEqual(change_note.problems(bad), ["缺少“没跑什么”一节"])
+
+    def test_default_spec_still_requires_numeric_returns(self):
+        bad = self.note.replace("## Returns\n0", "## Returns\nnone")
+        self.assertEqual(change_note.problems(bad), ["“退回几次”要写数字"])
+
+
 if __name__ == "__main__":
     unittest.main()

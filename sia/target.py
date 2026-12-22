@@ -19,6 +19,7 @@ REQUEST = "@@REQUEST@@"  # work_brief 里需求文字的位置
 
 _PROJECT_KEYS = {"name": str, "repo": str, "branch": str, "check": list, "check_text": str, "empty": bool}
 _NOTE_KEYS = {"label", "sections", "template", "prompt", "number_section", "skipped_section", "forbid_cost"}
+_NOTE_OPTIONAL_KEYS = {"aliases"}  # #1062：别的标题写法 -> 小节名；可以没有，有就必须是字符串到字符串的对象
 _STR_KEYS = ("name", "pass_rule", "regress_rule", "work_brief", "review_range", "followup_prefix", "not_adopted",
              "after_land", "pass_next")
 _OPTIONAL_STR_KEYS = ("wrapup_extra", "source_close")  # 可以没有；有就必须是字符串
@@ -36,7 +37,11 @@ def _validate(t: dict, where: str) -> dict:
         if not (isinstance(g, dict) and all(isinstance(g.get(r), str) for r in ("implementer", "reviewer"))):
             bad.append(grp)
     n = t.get("note")
-    if not (isinstance(n, dict) and set(n) == _NOTE_KEYS and isinstance(n["sections"], list) and n["sections"]
+    aliases = n.get("aliases", {}) if isinstance(n, dict) else None
+    if not (isinstance(n, dict) and _NOTE_KEYS <= set(n) <= _NOTE_KEYS | _NOTE_OPTIONAL_KEYS
+            and isinstance(aliases, dict)
+            and all(isinstance(k, str) and isinstance(v, str) for k, v in aliases.items())
+            and isinstance(n["sections"], list) and n["sections"]
             and isinstance(n["template"], str) and isinstance(n["prompt"], str) and isinstance(n["label"], str)
             and isinstance(n["forbid_cost"], bool) and n["skipped_section"] in n["sections"] and (n["number_section"] in n["sections"] or n["number_section"] is None)):
         bad.append("note")
