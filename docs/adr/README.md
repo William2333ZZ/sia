@@ -228,7 +228,8 @@ Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 In a parallel `sia serve`, a Run stopped by a crash, by the service manager, or by GitHub not answering resumes
 by itself, at most `self_resume.max_per_run` (3) times, with growing waits.
-A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for.
+A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
+cap the Kernel tells a person once, and picking no longer waits on that Run.
 Unattended work should survive a restart.
 A stop by a person or by the guard, a limit, or a pending approval always waits for a person.
 Enforced by `kernel/resuming.py` and `tests/test_self_resume.py`.

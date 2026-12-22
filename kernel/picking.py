@@ -247,13 +247,11 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     if not s.enabled:
         return None
     attempts = k.runs.all()
-    if any(runs.is_running(a) or runs.is_pending(a) for a in _rounds(attempts)):
-        return None  # the last picking has no outcome yet (running, waiting for approval, stopped halfway)
+    if waits_on(attempts):
+        return None  # no new round until they all end; then one starts by itself
     held = gate(k, attempts)
     if held is not None and held.kind != "picking-empty":
         return None  # stopped, waiting for a person: the dispatch gate tells the decision maker and writes `sia status` (kernel/gates.py)
-    if waiting_on_runs(attempts):
-        return None  # the last round said it waits on these Runs in progress: no new round until they all end; then one starts by itself
     try:
         issues = desk.gh.list_issues()
     except ConfigError:
@@ -424,7 +422,8 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     busy = [x for x in attempts if x["id"] != a["id"] and x.get("kind") != KIND and runs.unfinished(x)]
     for x in busy[:MAX_LISTED]:
         lines.append(f"- Run {x['number']} ({x['id']}) \"{brief(x['request'], 120)}\": "
-                     f"{STATUS_PLAIN.get(x['status'], x['status'])}")
+                     f"{STATUS_PLAIN.get(x['status'], x['status'])}"
+                     + ("" if _in_progress(x) else ". The Kernel gave up carrying it on, so do not wait on it"))
         lines.append(_touched_line(k, x))
     if not busy:
         lines.append(NONE)
@@ -1140,18 +1139,26 @@ def _waiting_on(k, a: dict) -> tuple[list[str], list[str]]:
     for x in said[:20]:
         x = str(x).strip()
         o = by_id.get(x)
-        (live if o is not None and o.get("kind") != KIND and runs.unfinished(o) else not_live).append(x)
+        (live if o is not None and o.get("kind") != KIND and _in_progress(o) else not_live).append(x)
     return list(dict.fromkeys(live)), list(dict.fromkeys(not_live))
 
 
-def waiting_on_runs(attempts: list[dict]) -> list[str]:
-    """The Runs the latest picking round waits on that have not ended; an empty list means no wait."""
-    rounds = [a for a in _rounds(attempts) if runs.is_succeeded(a) or runs.is_failed(a)]
-    if not rounds:
-        return []
-    waiting = (rounds[-1].get("picking") or {}).get("waiting_on") or []
-    by_id = {o["id"]: o for o in attempts}
-    return [x for x in waiting if x in by_id and runs.unfinished(by_id[x])]
+def _in_progress(a: dict) -> bool:
+    """Picking may wait on this Run: it has not ended, and it does not need a person because the Kernel gave up on it."""
+    return runs.unfinished(a) and not runs.given_up(a)
+
+
+def waits_on(attempts: list[dict]) -> list[dict]:
+    """The Runs picking waits on before it starts a round: a round with no outcome yet, else the Runs the latest round
+    said it waits on that are still in progress. One round the Kernel gave up on is replaced by a new one. With two,
+    the rounds themselves keep failing, so picking waits for a person."""
+    rounds = _rounds(attempts)
+    open_ = [a for a in rounds if runs.is_running(a) or runs.is_pending(a)]
+    if len(open_) > 1 or any(_in_progress(a) for a in open_):
+        return open_
+    ended = [a for a in rounds if runs.is_succeeded(a) or runs.is_failed(a)]
+    named = (ended[-1].get("picking") or {}).get("waiting_on") or [] if ended else []
+    return [a for a in attempts if a["id"] in named and _in_progress(a)]
 
 
 def _settle(k, a: dict, ok: bool, summary: str = ""):
