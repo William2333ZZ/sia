@@ -141,7 +141,8 @@ as a plugin it finds by itself).
   write the file yourself.
 - **The pstack skills load as a plugin**: `cursor-agent` has no `--plugin-dir` like Claude Code, so before each call the
   Kernel copies its own pstack copy into the instance's `GROK_HOME` (`.grok/installed-plugins/`), registers it there
-  and enables it in `config.toml`. The instance then finds those skills by itself. Nothing is downloaded, and the copy
+  and enables it in `config.toml`. The instance then finds those skills by itself, and its prompt names this copy: the
+  sandbox keeps Cursor's file reader from opening the Kernel's. Nothing is downloaded, and the copy
   the Kernel holds is checked before every call. Cursor uses only the `poteto-mode` guide from that plugin and never
   `mattpocock-skills`: `cursor_prompt` drops a leading `/mattpocock-skills:<skill>` command (keeping its text), removes
   `mattpocock-skills` lines and the `docs/harness/claude-code.md` reference, and `CURSOR_PREAMBLE` starts a new session

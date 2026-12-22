@@ -79,14 +79,17 @@ class CallOutcome:
     # How many of the agent's tool calls named a file of the pstack copy (claude_tool_calls_under); None when the
     # program's output does not show its tool calls.
     pstack_reads: int | None = None
+    # Why the pstack guide the prompt names could not be read in the call's sandbox (calls.closed_guide); "" when it was.
+    pstack_unreadable: str = ""
 
     def __post_init__(self) -> None:
         if self.ok and self.stop is not None:
             raise ValueError("a call that went through has no stop")
 
     def reads(self) -> dict:
-        """pstack_reads for the call's record; nothing when it was not counted."""
-        return {} if self.pstack_reads is None else {"pstack_reads": self.pstack_reads}
+        """What the call's record says of pstack: pstack_reads when they were counted, pstack_unreadable when it was."""
+        return {**({} if self.pstack_reads is None else {"pstack_reads": self.pstack_reads}),
+                **({"pstack_unreadable": self.pstack_unreadable} if self.pstack_unreadable else {})}
 
 
 @dataclass(frozen=True)
@@ -435,6 +438,32 @@ MCODE_PREAMBLE = ("(Kernel note: you are MiniMax Code; the instructions below we
                   "when your turn ends and nothing notifies you afterwards, so never end a turn while a subagent or a "
                   "command you started is still running in the background. Wait for it in this turn, then write what the "
                   "instructions ask you to write. " + _SKILLS_NOTE)
+
+
+# A program whose instances get a pstack copy of their own, and the folder under the instance's home it is written to.
+# The Kernel's copy opens in every sandbox, but the macOS sandbox does not let an instance look up the folders above it,
+# so a file reader that resolves a path before it opens it is refused there: Cursor's is (measured 2026-12-22 on
+# cursor-agent 2.0.21), MiniMax Code's has not been measured. Every folder above an instance's home can be looked up.
+# Claude Code and Codex open the path as it is and read the Kernel's copy, which no instance can change.
+CURSOR_PLUGIN_DIR = "pstack-0f15c51a"  # where cursor-agent finds the copy as a plugin too (cursor_plugin_files)
+OWN_PSTACK = {"cursor": f".grok/installed-plugins/{CURSOR_PLUGIN_DIR}", "mcode": "pstack"}
+
+
+def pstack_dir(inst: launcher.Instance) -> Path:
+    """The pstack folder this instance is told to read: what {pstack} in its prompt stands for (calls.with_paths)."""
+    own = OWN_PSTACK.get(inst.program)
+    return inst.home / own if own else launcher.PLUGINS["pstack"].copy
+
+
+def own_pstack_files(inst: launcher.Instance) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """Launch.files and Launch.executable that write the instance's own pstack copy (OWN_PSTACK): every file of the
+    Kernel's copy, and those it ships executable, which a skill runs by path. The home is wiped before each call, so each
+    launch writes them again. A .DS_Store Finder made in the copy is left out: it is not skill content and not text."""
+    copy, folder = launcher.PLUGINS["pstack"].copy, OWN_PSTACK[inst.program]
+    held = [(f"{folder}/{p.relative_to(copy).as_posix()}", p) for p in sorted(copy.rglob("*"))
+            if p.is_file() and p.name not in launcher.PLUGIN_COPY_IGNORED]
+    return (tuple((rel, p.read_text(encoding="utf-8")) for rel, p in held),
+            tuple(rel for rel, p in held if p.stat().st_mode & 0o111))
 
 
 def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> str:
@@ -1113,9 +1142,11 @@ def mcode_argv(settings: Mcode, inst: launcher.Instance, resume_session: str | N
 
 
 def mcode_launch(inst: launcher.Instance, settings: Mcode, argv: list[str], prompt: str) -> launcher.Launch:
-    """MiniMax Code: SIA's own data directory (its login, which it refreshes there), the prompt on standard input."""
+    """MiniMax Code: SIA's own data directory (its login, which it refreshes there), its own pstack copy, the prompt on
+    standard input."""
+    files, executable = own_pstack_files(inst)
     return launcher.Launch(tuple(argv), env=(("MINIMAX_DATA_DIR", str(settings.data_dir)),), secret=MCODE_DATA,
-                           stdin=prompt)
+                           files=files, executable=executable, stdin=prompt)
 
 
 class McodeAdapter:
@@ -1153,13 +1184,13 @@ class McodeAdapter:
 # The table -m names, the model cursor.model defaults to, and the most turns one call may take.
 CURSOR_MODEL, CURSOR_MODEL_NAME, CURSOR_MAX_TURNS = "minimax-m4", "MiniMax-M4", 200
 CURSOR_MODEL_MAX = 128  # the longest cursor.model may be
-# The plugin cursor loads from its own GROK_HOME (cursor_plugin_files): launcher.PLUGINS[CURSOR_PLUGIN], staged under
-# the folder CURSOR_PLUGIN_DIR, which the registry and the config both name.
-CURSOR_PLUGIN, CURSOR_PLUGIN_DIR = "pstack", "pstack-0f15c51a"
+# The plugin cursor loads from its own GROK_HOME (cursor_plugin_files): launcher.PLUGINS[CURSOR_PLUGIN], in the folder
+# CURSOR_PLUGIN_DIR, which the registry names.
+CURSOR_PLUGIN = "pstack"
 CURSOR_PREAMBLE = ("(Kernel note: you are Cursor; the instructions below were written for Claude Code too. Where they mention "
                    "the Agent tool or subagents, do those steps yourself, one after another. The pstack plugin is "
                    "installed; read its poteto-mode guide at "
-                   f"{launcher.PLUGINS[CURSOR_PLUGIN].copy}/skills/poteto-mode/SKILL.md and work that way.)\n\n")
+                   "{pstack}/skills/poteto-mode/SKILL.md and work that way.)\n\n")  # calls.call fills in {pstack}
 
 
 @dataclass(frozen=True)
@@ -1231,25 +1262,16 @@ def cursor_config(settings: Cursor, port: int, role: str = "") -> str:
 
 
 def cursor_plugin_files(inst: launcher.Instance) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
-    """The pstack copy the Kernel holds, staged where cursor-agent finds plugins by itself, and which staged files stay
-    executable. The files are every file of the copy under .grok/installed-plugins/<folder>, then the registry.json that
-    names that folder a local plugin. The home is wiped before each call, so each launch stages it again; nothing is
-    downloaded and the copy is not changed. A file the copy ships executable (any of the three execute bits) is in the
-    second tuple, under the same staged path: a skill runs such a helper by its path. registry.json is written here and
-    has no such bit. Measured 2026-12-16 (grok 2.0.21): a staged copy is found, trusted and enabled without `cursor-agent
-    plugin install`, and a plugin the config does not enable is put on the disabled list. Claude Code gets the same
-    copy as --plugin-dir; cursor-agent has no such flag. A .DS_Store Finder made in the copy is left out: it is not
-    skill content and not text."""
+    """The instance's own pstack copy (own_pstack_files), written where cursor-agent finds plugins by itself, then the
+    registry.json that names its folder a local plugin. Nothing is downloaded. Measured 2026-12-16 (grok 2.0.21): the
+    copy is found, trusted and enabled without `cursor-agent plugin install`, and a plugin the config does not enable is
+    put on the disabled list. Claude Code gets the Kernel's copy as --plugin-dir; cursor-agent has no such flag."""
     plugin = launcher.PLUGINS[CURSOR_PLUGIN]
-    folder = f".grok/installed-plugins/{CURSOR_PLUGIN_DIR}"
-    held = tuple(p for p in sorted(plugin.copy.rglob("*"))
-                 if p.is_file() and p.name not in launcher.PLUGIN_COPY_IGNORED)
-    files = tuple((f"{folder}/{p.relative_to(plugin.copy).as_posix()}", p.read_text(encoding="utf-8")) for p in held)
-    executable = tuple(rel for (rel, _), p in zip(files, held) if p.stat().st_mode & 0o111)
+    files, executable = own_pstack_files(inst)
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     registry = {"version": 1, "repos": {CURSOR_PLUGIN_DIR: {
         "kind": {"type": "Local", "source_path": str(plugin.copy)}, "installed_at": now, "updated_at": now,
-        "path": str(inst.home / folder), "plugins": {plugin.name: {"version": plugin.version}}}}}
+        "path": str(pstack_dir(inst)), "plugins": {plugin.name: {"version": plugin.version}}}}}
     files = (*files, (".grok/installed-plugins/registry.json", json.dumps(registry, indent=2) + "\n"))
     return files, executable
 

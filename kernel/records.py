@@ -205,6 +205,10 @@ def attempt_text(a: dict) -> str:
         counted = [c["pstack_reads"] for c in a["calls"] if isinstance(c.get("pstack_reads"), int)]
         if counted:  # calls of programs whose tool calls the Kernel reads (agents.claude_tool_calls_under)
             lines.append(f"- agent tool calls that named a pstack file: {sum(counted)}")
+        closed = [c["pstack_unreadable"] for c in a["calls"] if c.get("pstack_unreadable")]
+        if closed:
+            lines.append(f"- WARNING: agent calls that could not be shown to read the pstack guide they were told to: "
+                         f"{len(closed)} ({closed[-1]})")
         lines.append(f"- Agents were called {len(a['calls'])} times:")
         by_program = program_usage(a)
         for i, c in enumerate(a["calls"], 1):
