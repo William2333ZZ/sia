@@ -1187,6 +1187,41 @@ class WaitingOnRunsInProgress(Case):
         self.assertIn("SIA paused picking its own work", self.status())
         self.assertEqual(self.home.picking_runs()[0]["picking"]["waiting_ignored"], ["a-0099"])
 
+    def stop(self, run: str, resumed: int) -> None:
+        """This Run crashed again after so many automatic resumes, the last one just now."""
+        f = self.home.kernel / "state" / "attempts" / f"{run}.json"
+        a = json.loads(f.read_text())
+        a.update(status="stopped", stop_kind="crash", reason="its supervisor could not start", supervisor_pid=None,
+                 self_resumed=[{"at": time.time(), "cause": "crash"}] * resumed)
+        f.write_text(json.dumps(a, ensure_ascii=False))
+
+    def test_a_run_the_kernel_gave_up_on_does_not_hold_picking_back(self):
+        """Live a-0632: the last round waited on it, and it could never start again. Six free slots stood empty for days."""
+        self.setup_busy(["a-0001"])
+        self.serve(expect=3)
+        self.stop("a-0001", resumed=2)
+        self.serve(expect=3)
+        self.assertEqual(len(self.home.picking_runs()), 1, "it still carries on by itself: picking waits")
+        self.stop("a-0001", resumed=3)
+        self.serve(expect=3)
+        # Each new round still names it, as the picker here always does. That wait is refused, so the rounds count as
+        # empty and end at the usual two: no endless rounds.
+        rounds = [a["picking"] for a in self.home.picking_runs()]
+        self.assertEqual([r["waiting_on"] for r in rounds], [["a-0001"], [], []])
+        self.assertEqual([r.get("waiting_ignored") for r in rounds], [[], ["a-0001"], ["a-0001"]])
+        planning = Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning"
+        self.assertIn("do not wait on it", (planning / "in-progress.md").read_text())
+
+    def test_one_picking_round_given_up_is_replaced_and_a_second_waits_for_a_person(self):
+        self.home.setup_picking(picker(), {"max_empty_rounds": 1})
+        self.serve()
+        self.stop("a-0001", resumed=3)
+        self.serve(expect=3)
+        self.assertEqual([a["status"] for a in self.home.picking_runs()], ["stopped", "succeeded"])
+        self.stop("a-0002", resumed=3)
+        self.serve(expect=3)
+        self.assertEqual(len(self.home.picking_runs()), 2)
+
 
 # The strict four kinds of the 9800cc1 screen, frozen here as they were (word list, traditional characters, normalizing, matching): the floor the new screen must cover (ADR-0034 point 4).
 def _old_word(*words: str) -> str:
