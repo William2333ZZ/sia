@@ -36,6 +36,10 @@ class Refused(Exception):
     """Onboarding can't go on; the message says why in plain words."""
 
 
+class NeedsName(Refused):
+    """The folder's own name does not do for the project: nothing in it can be used, or another project has it."""
+
+
 class NeedsCheck(Refused):
     """The project is not registered yet, and no check command was given for it."""
 
@@ -95,8 +99,8 @@ def connect(k, plan: Plan) -> tuple[int, str]:
 
 def look(k, target: str, name: str | None = None, check: str | None = None, branch: str | None = None,
          queue: str | None = None, seats: int | None = None, line: str | None = None) -> Plan:
-    """What connecting target would change, changing nothing. Refused when it cannot be done (NeedsCheck: only the
-    check command is missing)."""
+    """What connecting target would change, changing nothing. Refused when it cannot be done (NeedsName and
+    NeedsCheck: until a name or the check command is given)."""
     raw = k.config.raw()
     reg, problem = projects.registry(raw)
     if problem:
@@ -109,11 +113,13 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
         if not local:
             raise Refused("This SIA's Orders are on GitHub: write the project's owner/repo on GitHub, not a local directory")
         seed = Path(target).resolve()
-        repo = f"local/{name or _slug(seed.name)}"  # a local repo's name is only a label: it follows the project
+        repo = f"local/{name or slug(seed.name)}"  # a local repo's name is only a label: it follows the project
     else:
         raise Refused(f"{brief(target, 80) or '(not written)'} is neither owner/repo nor a directory")
     before = _registered(reg, repo, name, branch)
-    name = name or (before.name if before else _slug(repo.split("/", 1)[1]))
+    name = name or (before.name if before else slug(repo.split("/", 1)[1]))
+    if not name:
+        raise NeedsName(f"No project name can be made from {brief(target, 80)} (a to z, digits and hyphens): give one with --name")
     if before is None and name in reg:
         raise Refused(f"The project name {name} is already registered for {reg[name].repo}: give another one with --name")
     # Only what this run says is written: keys it doesn't name stay as they are, so a rerun rewrites nothing.
@@ -149,7 +155,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     return plan
 
 
-def _slug(text: str) -> str:
+def slug(text: str) -> str:
     """A project name made from a repo or directory name: lower case, letters, digits and hyphens, at most 40."""
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].rstrip("-")
 
@@ -215,8 +221,8 @@ def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
         return [Step(f"The project's local repo has the {p.branch} branch, at {src}'s HEAD ({mine[:12]})", True,
                      f"SIA cannot undo it. To undo it, delete the {p.branch} branch in the local repo by hand (`sia project list` says where the repo is)")]
     if there != mine and not project_tree.shares_history(k, p, src, mine, there):
-        raise Refused(f"{p.repo} is registered as project {p.name} already, but {src} shares no history with its repo and looks like another project: "
-                      "give it another name with --name")
+        raise NeedsName(f"{p.repo} is registered as project {p.name} already, but {src} shares no history with its repo and looks like another project: "
+                        "give it another name with --name")
     plan.seed = None
     if there == mine:
         return [Step(f"The project's local repo has the {p.branch} branch, at {src}'s HEAD ({mine[:12]})")]

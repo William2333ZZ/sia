@@ -1,5 +1,5 @@
-"""`sia start [project folder]` (protected Kernel): from a fresh clone to a person's own project on SIA, one question at a
-time.
+"""`sia start [project folder]` (protected Kernel): from a fresh clone to a person's own project on SIA, one question
+at a time.
 
 Each step is the code of the command that does it alone, with its questions asked: doctor's checks, `sia init`, `sia
 claude-login`, `sia project onboard`. Whether a step is done is read from the home each time and never noted down, so
@@ -19,7 +19,8 @@ import shlex
 import sys
 from pathlib import Path
 
-from kernel import desks, doctor, kernels, launcher, limits, login_check, onboard, project_tree, projects, runs, supply
+from kernel import desks, doctor, kernels, launcher, limits, login_check, onboard, project_tree, projects, runs
+from kernel import supply
 from kernel.supervisor import Kernel
 
 SUGGESTED = "~/sia-home"
@@ -35,14 +36,14 @@ class Stopped(Exception):
 
 
 def options(p: argparse.ArgumentParser) -> None:
-    p.add_argument("project", nargs="?", help="your project's folder, a git repository (it asks when you leave this out)")
+    p.add_argument("project", nargs="?", help="your project's folder, a git repository; left out, it asks")
 
 
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="sia start", description=(
-        "Set SIA up for your own project. It checks this machine, makes a home for SIA, stores a login for the agents and "
-        "connects your project, and asks before each step. What is done already it skips, so run it again to carry on. "
-        "It ends with the commands for your first Order; it runs none of them."))
+        "Set SIA up for your own project. It checks this machine, makes a home for SIA, stores a login for the agents "
+        "and connects your project, and asks before each step. It skips what is done already, so run it again to carry "
+        "on. It ends with the commands for your first Order and runs none of them."))
     options(p)
     return run(os.environ.get("SIA_HOME"), p.parse_args(argv).project)
 
@@ -109,7 +110,7 @@ class Guide:
             try:
                 startable(self.folder)
             except ValueError as e:
-                self.folder = None
+                self.folder = self.folder if self.folder.is_dir() else None
                 raise Stopped(runs.EXIT_REFUSED, f"{e}", "Nothing was changed.") from None
 
     def make_home(self) -> None:
@@ -125,7 +126,7 @@ class Guide:
             except ValueError as e:
                 raise Stopped(runs.EXIT_REFUSED, f"{e}") from None
         else:
-            self.home = ask(f"  Where? (Enter for {SUGGESTED}) ", lambda text: new_or_home(_full(typed(text))), SUGGESTED)
+            self.home = ask(f"  Where? (Enter for {SUGGESTED}) ", lambda x: new_or_home(_full(typed(x))), SUGGESTED)
             if is_home(self.home):
                 say(f"  That is a SIA home already. It is left as it is: {self.home}")
                 return self.hand_over()
@@ -169,8 +170,9 @@ class Guide:
         found = doctor.checks(Kernel(self.home))
         failed, notes = ([c for c in found if c.ok is ok] for ok in (False, None))
         if failed:
-            more = f"  {len(failed) - 1} more failed. This lists them all: {doctor.sia(self.home, 'doctor')}"
-            raise Stopped(runs.EXIT_FAILED, "This has to be fixed first:", *doctor.shown(failed[:1]), *([more] if failed[1:] else []))
+            more = [f"  {len(failed) - 1} more failed. This lists them all: {doctor.sia(self.home, 'doctor')}"]
+            raise Stopped(runs.EXIT_FAILED, "This has to be fixed first:", *doctor.shown(failed[:1]),
+                          *(more if failed[1:] else []))
         say(f"  ok    all {len(found) - len(notes)} checks passed")
         if notes:
             say("  Worth knowing, but not needed to go on:", *doctor.shown(notes))
@@ -180,17 +182,20 @@ class Guide:
         k = Kernel(self.home)
         k.config.read_machine()
         if (k.config.raw().get("github") or {}).get("kind") != "local":
-            raise Stopped(runs.EXIT_REFUSED, "This home takes its Orders from GitHub, and this command connects only a folder on this machine.",
-                          "Connect a GitHub repository with:",
+            raise Stopped(runs.EXIT_REFUSED, "This home takes its Orders from GitHub, and this command connects only a "
+                                             "folder on this machine.", "Connect a GitHub repository with:",
                           f'  {doctor.sia(self.home, "project", "onboard")} <owner>/<repo> --check "<test command>"')
         there = projects.registered(k)
         if self.folder is None and there:
             self.project = list(there.values())[-1]
-            return say(f"  Already on SIA: {', '.join(there)}. To connect another: {doctor.sia(self.home, 'start')} <its folder>")
-        say("  SIA works on its own copy of the project, inside the home. It never writes in your folder: you bring finished",
-            "  work in yourself, with one git command. The copy starts from the last commit, so commit what it should have.")
+            return say(f"  Already on SIA: {', '.join(there)}",
+                       f"  To connect another: {doctor.sia(self.home, 'start')} <its folder>")
+        say("  SIA works on its own copy of the project, inside the home. It never writes in your folder: you bring",
+            "  finished work in yourself, with one git command. The copy starts from the last commit, so commit first",
+            "  what it should have. The agents read all of the copy and can reach the internet. What they cannot do is in",
+            f"  {doctor.ENTRY.parent.parent / 'SECURITY.md'}.")
         if self.folder is None:
-            self.folder = ask("  Which folder? ", lambda text: startable(Path(os.path.abspath(typed(text)))))
+            self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(typed(x)))))
         self.alone = f'{doctor.sia(self.home, "project", "onboard", str(self.folder))} --check "<test command>"'
         try:
             plan = self.look(k)
@@ -208,32 +213,41 @@ class Guide:
         say(f"  Connected as {plan.p.name}.")
 
     def look(self, k) -> onboard.Plan:
-        try:
-            return onboard.look(k, str(self.folder))
-        except onboard.NeedsCheck:
-            say("", "  After each change SIA runs one command of yours in a sandbox. It merges the change only when the command",
-                "  exits with 0. The command runs without a shell: for more than one step, write a script and name it here.")
-            return onboard.look(k, str(self.folder), check=ask(
-                "  Which command tests the project, such as python3 -m unittest or npm test? ", _command))
+        """The plan for the folder, with the name and the test command asked for only when they are missing."""
+        name = check = None
+        while True:
+            try:
+                return onboard.look(k, str(self.folder), name, check)
+            except onboard.NeedsName as e:
+                say("", f"  {e}.")
+                name = ask("  A short name for this project: ", _name)
+            except onboard.NeedsCheck:
+                say("", "  SIA tests each change with one command of yours, in a sandbox. It merges the change only when the",
+                    "  command exits with 0. The command sees the files that git holds. It does not see node_modules, a",
+                    "  virtual environment or programs in your home folder. No shell runs it: for more than one step,",
+                    "  such as installing packages first, name a script in the project.")
+                check = ask("  Which command tests the project, such as python3 -m unittest? ", _command)
 
     def first_order(self) -> None:
         k, p = Kernel(self.home), self.project
         desk = desks.named(k, p.name) if p.own_queue else desks.sia(k)
         number = "<the number it gave>" if desk.gh.list_issues() else desk.show(1).lstrip("#")
-        copy, caps = project_tree.channel(k, p).look_remote()[0], k.config.raw()["limits"]
+        copy, caps = project_tree.project_dir(k, p.name) / "local.git", k.config.raw()["limits"]
         into = shlex.quote(str(self.folder)) if self.folder else "<your project folder>"
         say("", "6. Your first Order", f"  SIA is ready for {p.name}. The rest is yours, and nothing has run yet.", "",
-            "  These two lines make `sia` a command in this terminal. To keep it, add them to your shell's start-up file:",
+            "  These two lines make `sia` a command in this terminal. To keep it, add them to your shell's start-up",
+            "  file:",
             f"    export SIA_HOME={shlex.quote(str(self.home))}",
             f"    alias sia={shlex.quote(doctor.sia())}", "",
-            "  Write the Order in a file, order.md: one thing to change, where it is, and what counts as done. The agents",
-            "  see only this text. Then file it, approve it and run it:",
+            "  Write the Order in a file, order.md: one thing to change, where it is, and what counts as done. The",
+            "  agents see only this text. Then file it, approve it and run it:",
             f'    sia order add --project {p.name} --title "<the change in one line>" --body-file order.md',
             f"    sia approve {number}",
             "    sia serve --until-idle", "",
-            "  Nothing runs before you approve, and approval locks the text. The Run uses your plan and stops at your caps,",
-            f"  {caps['per_attempt_minutes']} minutes or ${caps['per_attempt_usd']}. `sia status` says how it went. Then bring the result into your folder:",
-            f"    git -C {into} pull {shlex.quote(copy)} {p.branch}")
+            "  Nothing runs before you approve, and approval locks the text. The Run uses your plan and stops at your",
+            f"  caps, {caps['per_attempt_minutes']} minutes or ${caps['per_attempt_usd']}. `sia status` says how it went. "
+            "Then bring the result into your folder:",
+            f"    git -C {into} pull {shlex.quote(str(copy))} {p.branch}")
 
 
 # ---------------------------------------------------------------- questions
@@ -297,9 +311,12 @@ def startable(folder: Path) -> Path:
     try:
         onboard.head_of(folder)
     except onboard.Refused as e:
-        if top := next((p for p in folder.parents if (p / ".git").exists() and not (folder / ".git").exists()), None):
-            raise ValueError(f"{folder} is inside the git repository {top}. SIA takes the whole repository: name that folder.") from None
-        why = f"{e}." if (folder / ".git").exists() else f"{folder} is not a git repository."
+        why = f"{e}."
+        if not (folder / ".git").exists():
+            why = f"{folder} is not a git repository."
+            if top := next((p for p in folder.parents if (p / ".git").exists()), None):
+                raise ValueError(f"{folder} is inside the git repository {top}. SIA takes a whole repository: name that "
+                                 "folder.") from None
         raise ValueError(f"{why} SIA starts from a git commit. To make the first one in this folder:\n"
                          f"  cd {shlex.quote(str(folder))} && git init && git add -A && git commit -m 'First commit'") from None
     return folder
@@ -309,8 +326,15 @@ def _proxy(answer: str) -> str | None:
     try:
         launcher.checked_network({"proxy": answer or None})
     except limits.ConfigError:
-        raise ValueError("Write it as http://HOST:PORT, without a user name or password. A SOCKS proxy does not work.") from None
+        raise ValueError("Write it as http://HOST:PORT, without a user name or password. A SOCKS proxy does not "
+                         "work.") from None
     return answer or None
+
+
+def _name(answer: str) -> str:
+    if not (name := onboard.slug(answer)):
+        raise ValueError("Use a to z, digits and hyphens.")
+    return name
 
 
 def _command(answer: str) -> str:
@@ -318,7 +342,8 @@ def _command(answer: str) -> str:
     if not words:
         raise ValueError("SIA needs a command that says whether a change is good.")
     if found := SHELL_WORDS & set(words):
-        raise ValueError(f"No shell runs it, so {found.pop()} would not work. Put the steps in a script and name the script.")
+        raise ValueError(f"No shell runs it, so {found.pop()} would not work. Put the steps in a script and name the "
+                         "script.")
     return answer
 
 

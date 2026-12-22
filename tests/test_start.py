@@ -46,7 +46,7 @@ else:
     print("0.0.0 (stand-in)")
 """
 WHERE, MINUTES, DOLLARS, SIGN_IN, CODE = "Where?", "Minutes", "Dollars", "Sign in now?", "paste the code"
-FOLDER, TEST, CONNECT = "Which folder?", "Which command", "Connect it?"
+FOLDER, NAME, TEST, CONNECT = "Which folder?", "A short name", "Which command", "Connect it?"
 QUESTIONS = (WHERE, MINUTES, DOLLARS, SIGN_IN, CODE, FOLDER, TEST, CONNECT)
 
 
@@ -288,7 +288,7 @@ class AnExistingHome(Case):
         self.assertEqual((code, list(now.pop("projects")), now), (runs.EXIT_OK, ["my-app"], was), out)
         self.assertFalse(self.home.exists())
 
-    def test_another_project_and_a_folder_name_that_is_taken(self):
+    def test_another_project_and_one_whose_name_is_taken(self):
         self.assertEqual(self.start("start", str(self.app), answers=self.answered(
             WHERE, MINUTES, DOLLARS, SIGN_IN, CODE, TEST, CONNECT))[0], runs.EXIT_OK)
         subprocess.run([*SIA, "--home", str(self.home), "order", "add", "--project", "my-app", "--title", "x", "--body-file",
@@ -301,10 +301,19 @@ class AnExistingHome(Case):
         (self.project("third/site") / "b.txt").write_text("b")
         self.git(self.person / "third/site", "add", "-A")
         self.git(self.person / "third/site", "commit", "-q", "--amend", "-m", "another project")
-        code, out = self.start("start", "third/site")
-        self.assertEqual((code, self.raw()), (runs.EXIT_REFUSED, before), out)
-        self.assertIn("give it another name with --name", out)
-        self.assertIn("project onboard", out.split("by itself:")[1])
+        code, out = self.start("start", "third/site", answers=[(NAME, "n")])
+        self.assertEqual((code, self.raw()), (runs.EXIT_PAUSED, before), out)
+        self.assertIn("looks like another project", out)
+        code, out = self.start("start", "third/site", answers=[(NAME, "Third Site"), *self.answered(TEST, CONNECT)])
+        self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app", "site", "third-site"]), out)
+        self.assertIn("sia order add --project third-site", out)
+
+    def test_a_folder_name_no_project_can_have_is_asked_about(self):
+        folder = self.project("\u00e9\u00e8")
+        code, out = self.start("start", str(folder), answers=[
+            *self.answered(WHERE, MINUTES, DOLLARS, SIGN_IN, CODE), (NAME, "\u00e9"), ("Use a to z", "accents"),
+            *self.answered(TEST, CONNECT)])
+        self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["accents"]), out)
 
     def test_a_home_whose_orders_are_on_github_is_told_the_command_for_a_repository(self):
         self.start(answers=[*self.answered(WHERE, MINUTES, DOLLARS, SIGN_IN, CODE), (FOLDER, "n")])
