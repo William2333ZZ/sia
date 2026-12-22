@@ -883,7 +883,7 @@ class Instance:
 
 def q(s: str) -> str:
     # An SBPL string literal is compatible with a JSON string (quotes and backslashes escaped), but not with JSON's \u
-    # escapes: a rule naming a path with é or 家 in them matches nothing, so those letters go in as they are.
+    # escapes: a rule naming a path with a letter outside ASCII then matches nothing, so such letters go in as they are.
     return json.dumps(s, ensure_ascii=False)
 
 
