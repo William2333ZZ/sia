@@ -12,6 +12,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -320,7 +321,6 @@ class TheAnswer(Asked, test_picking.Case):
                 "an error with a 200": (says({"error": {"message": INSIDE}}), "HTTP 200 and an error", INSIDE),
                 "an error beside a whole answer": (turned_down(200, *orders), "HTTP 200 and an error", INSIDE),
                 "part of an answer": (turned_down(206, *orders), "HTTP 206", INSIDE),
-                "Orders too large to send": (turned_down(413, *orders), "HTTP 413", INSIDE),
                 "a lost connection": (breaks(ConnectionResetError("reset")), "connection was lost", ""),
             }
         for name in answers():
@@ -343,7 +343,7 @@ class TheAnswer(Asked, test_picking.Case):
     def test_a_request_the_endpoint_turns_down_uses_up_no_order_and_is_not_sent_without_end(self):
         n, = self.placed(NAME, orders="act")
         whole = json.dumps(chat(json.dumps([verdict(n)])))
-        setup = {**{f"HTTP {s}": turned_down(s, n) for s in (400, 402, 403, 404, 408)},
+        setup = {**{f"HTTP {s}": turned_down(s, n) for s in (400, 402, 403, 404, 408, 413)},
                  "it points elsewhere": raw(whole, 302, Location="https://elsewhere.example"),
                  "or is compressed": raw(whole, **{"Content-Encoding": "gzip"})}
         for words, self.endpoint in setup.items():
@@ -444,6 +444,96 @@ class TheAnswer(Asked, test_picking.Case):
         got, = self.round()
         self.assertLess(time.monotonic() - started, 20)
         self.assertEqual((got["outcome"], self.home.events("order_verdict"), self.home.approved()), ("stopped", [], set()))
+
+
+class ComingBack(Asked, test_picking.Case):
+    """After three refused requests in a row the keeper waits, and what starts it again. Every pass here is a new
+    dispatcher, so what it knows is what a restarted one reads from the disk."""
+
+    def waits(self, size: int, **keep) -> list[int]:
+        return self.placed(*[(f"Add flag number {i}", NAME[1]) for i in range(size)],
+                           **{"orders": "act", "orders_per_round": 99, "orders_per_day": 999, **keep})
+
+    def handed(self) -> list[list[int]]:
+        """The Orders in each request, in order."""
+        return [[int(n) for n in re.findall(r"^## #(\d+) ", body["messages"][1]["content"], re.M)] for _, _, body in self.sent]
+
+    def passes(self, n: int = 6) -> list[list[int]]:
+        """n passes of the dispatcher, each after the backoff is over: the Orders in each request they sent."""
+        before = len(self.sent)
+        for _ in range(n):
+            self.round()
+            time.sleep(0.06)
+        return self.handed()[before:]
+
+    def judges(self, body):
+        return says(*[verdict(n, "decline") for n in self.handed()[-1]])(body)
+
+    def set_up(self, **cursor) -> None:
+        now = json.loads((self.home.kernel / "config.json").read_text())["cursor"]
+        self.write(cursor={**now, **cursor})
+
+    def test_a_corrected_setup_starts_it_again_with_any_number_waiting(self):
+        for size in (1, 9, 10, 12):
+            with self.subTest(size):
+                self.setUp()
+                self.sent = []
+                ns = self.waits(size)
+                self.endpoint = turned_down(404)
+                self.assertEqual(self.passes(), [ns[:10], ns[:3], ns[:1]], "fewer each time, and no fourth")
+                self.assertEqual((self.verdicts(), len(self.waiting())), ([], min(size, 10)))
+                self.set_up(models={"keeper": "judge-model-2"})
+                self.assertEqual(self.passes(), [ns[:10], ns[:3], ns[:1]], "another wrong name has its own three")
+                self.set_up(base_url="https://127.0.0.1:2/v1")
+                self.endpoint = self.judges
+                self.assertEqual(self.passes(), [ns[:10]] + ([ns[10:]] if ns[10:] else []), "no new Order was needed")
+                self.assertEqual(self.verdicts(), [(n, "decline", "done") for n in ns])
+
+    def test_a_new_order_starts_it_again_with_any_number_waiting(self):
+        for size in (1, 9, 10, 12):
+            with self.subTest(size):
+                self.setUp()
+                self.sent = []
+                ns = self.waits(size)
+                self.endpoint = turned_down(404)
+                self.assertEqual(len(self.passes()), 3)
+                ns.append(self.home.gh.create_issue("One more flag", NAME[1]))
+                self.assertEqual(len(self.passes()), 3, "looked again, and a setup still wrong ends after three")
+                ns.append(self.home.gh.create_issue("One more flag", NAME[1]))
+                self.endpoint = self.judges
+                self.passes()
+                self.assertEqual(self.verdicts(), [(n, "decline", "done") for n in ns])
+
+    def test_a_corrected_setup_does_not_wait_for_the_backoff_of_the_wrong_one(self):
+        n, = self.waits(1, interval_minutes=30)
+        self.endpoint = turned_down(404)
+        self.round()
+        f = self.home.kernel / "state" / "keeper.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "last_started": time.time() - 31 * 60}))  # one interval is over
+        self.endpoint = self.judges
+        self.assertEqual(self.round(), [], "the wrong setup waits twice as long")
+        self.set_up(models={"keeper": "judge-model-2"})
+        self.round()
+        self.assertEqual(self.verdicts(), [(n, "decline", "done")])
+
+    def test_a_request_too_long_shrinks_until_it_fits_and_the_one_order_that_never_fits_is_named(self):
+        ns = self.waits(12)
+        self.home.gh.edit_body(5, "Done when: it is done. " + "long words " * 1500)
+
+        def only_so_much(body):
+            orders = body["messages"][1]["content"].split("===== orders.md =====")[1].split("\n===== ")[0]
+            if len(self.handed()[-1]) > 3 or len(orders) > 15_000:
+                return says({"error": {"message": "too many tokens", "code": "context_length_exceeded"}}, status=400)(body)
+            return self.judges(body)
+        self.endpoint = only_so_much
+        self.assertEqual(self.passes(12), [ns[:10], [1, 2, 3], ns[3:], [4, 5, 6], [4], ns[4:], [5, 6, 7], [5]])
+        self.assertEqual(self.verdicts(), [(n, "decline", "done") for n in (1, 2, 3, 4)], "none is used up")
+        inbox = self.sia_ok("inbox")
+        for words in ("HTTP 400: too many tokens", "cursor.base_url and the model names", "#5, the only Order in the request, is too long"):
+            self.assertIn(words, inbox)
+        self.home.gh.close(5, "done by hand", not_planned=True)
+        self.passes(12)
+        self.assertEqual([n for n, _, _ in self.verdicts()], [n for n in ns if n != 5], "the rest is judged with nothing new filed")
 
 
 class WhoJudged(Asked, test_picking.Case):
