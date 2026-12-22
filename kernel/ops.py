@@ -26,12 +26,14 @@ def perform(k, a: dict, op: dict, time_left=lambda: float("inf")) -> dict:
     sig = json.dumps(op, sort_keys=True, ensure_ascii=False, default=str)
     if c.get("op_memo", {}).get("op") != sig:  # a different op: what the earlier one did no longer matters
         c["op_memo"] = {"op": sig, "done": {}}
+    c["op_memo"].setdefault("at", len(c["history"]))  # where it was first tried; a retry keeps it (workflow_host.key)
     try:
         if handler is None:
             raise workflow_host.OpError(f"The Kernel has no op named {name!r}")
         if a.get("phase") == "check" and not spec.in_check:
             raise workflow_host.OpError("During the self-change check you may only prepare the review copy: no GitHub, no decision maker")
         ok, data, output = handler(k, a, op, time_left) if spec.timed else handler(k, a, op)
+        c["op_memo"].pop("at")  # carried out, if only to a "no": the same op sent again is a new request
     except decision.Waiting:
         # Waits for the decision maker: record this step and redo it as is on resume. The parts already done are in
         # op_memo and are not done twice. A step that failed is redone the same way (op_memo is cleared only on
