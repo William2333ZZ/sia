@@ -74,6 +74,14 @@ class ResidentQueue(Case):
         self.assertIn("Slots: 0 busy of 2. No Orders are queued.", status)
         self.assertIn("Nothing is running: picking is off, so only an Order you approve starts work.", status)
 
+        file = self.home.kernel / "config.json"  # something agents need is gone: the dispatcher now starts nothing
+        good = file.read_text()
+        file.write_text(json.dumps({**json.loads(good), "tools": {"git": "/no/such/git"}}))
+        why = [x for x in self.home.sia("status").stdout.splitlines() if x.startswith("Nothing is running")]
+        self.assertEqual(len(why), 1)
+        self.assertIn("tools cannot name git", why[0])
+        file.write_text(good)
+
         self.approve(1)  # approved while idle: taken at once
         self.home.wait_for(lambda: len(self.home.events("idle_waiting")) == 2)
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 2)

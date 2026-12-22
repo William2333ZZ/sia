@@ -590,6 +590,10 @@ class Kernel:
         """Why every slot is free while nothing is queued: what the dispatcher would stop at first."""
         if not self.run_lock_held():
             return "SIA is not running (`sia serve` starts it)"
+        try:
+            self.config.startable(self)
+        except limits.ConfigError as e:
+            return str(e).rstrip(".")
         names = ", ".join(supply.program(p).plain for p in sorted(login_check.broken(self)))
         if names:
             return f"the login of {names} does not work"
