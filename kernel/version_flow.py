@@ -56,6 +56,11 @@ def hand_backs(a: dict) -> int:
     by it."""
     return a.get("merge_rounds", 0) + a.get("overwrite_rounds", 0)
 
+# The code of each check in candidate_checks.ORDINARY. This file makes them only through here, so the list is what runs.
+CHECKS = {"ownership": candidate_checks.ownership_problems, "structure": candidate_checks.structure_problems,
+          "own_tests": candidate_checks.run, "self_change": self_check.verify}
+assert tuple(CHECKS) == tuple(c.name for c in candidate_checks.ORDINARY)  # one missing or extra and this module cannot be imported
+
 CHANGE_NOTE = "change-note.md"  # the change note the reviewer writes at the review area's root (spec #1: the reviewer writes it)
 
 
@@ -115,7 +120,7 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
             shutil.rmtree(candidate.parent, ignore_errors=True)
             return landing.Rejected(unseen.rstrip("。."))
         baseline = _kernel_visible(kernel, a)
-        owned = candidate_checks.ownership_problems(candidate, baseline)
+        owned = CHECKS["ownership"](candidate, baseline)
         if owned:
             # It touched a Kernel file: hand it back to the implementer first (the shared hand-back cap); refuse only
             # if it still does after one hand-back.
@@ -198,7 +203,7 @@ def _land(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
     if not runs.is_succeeded(a):
         failure = f"It did not finish: {a['reason']}"
     else:
-        failure = self_check.verify(kernel, a)
+        failure = CHECKS["self_change"](kernel, a)
     if failure:
         why = f"The self-change check failed. The new version did the Kernel's standard self-change task. {failure.rstrip('。.')}" + _check_calls(a)
         if _hand_back_after_merge(kernel, a, why):
@@ -496,7 +501,7 @@ def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
     back to the implementer if it was merged. Stopped or at the time limit: stay in this segment (resume reruns it)."""
     candidate = store(kernel).candidates / a["id"] / "tree"
     timeout, failure = candidate_checks.timeout_from(kernel.config.raw())
-    failure = failure or candidate_checks.structure_problems(candidate)
+    failure = failure or CHECKS["structure"](candidate)
     if not failure:
         kernel.clear_stop()  # an earlier stop that nobody took does not apply to this one
         kernel.catch_stop_signals()
@@ -509,7 +514,7 @@ def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
             return float(lim.per_attempt_seconds) - (base + time.monotonic() - start)
 
         kind, failure = ("time_limit", "") if time_left() <= 0 else \
-            candidate_checks.run(kernel, a, candidate, timeout, time_left)
+            CHECKS["own_tests"](kernel, a, candidate, timeout, time_left)
         a["active_seconds"] = base + time.monotonic() - start
         kernel.clear_stop()
         if kind == "stopped":

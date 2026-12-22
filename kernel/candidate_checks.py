@@ -44,6 +44,25 @@ DEFAULT_TIMEOUT_SECONDS = 10 * 60
 NO_TESTS_EXIT = 5  # unittest: it found no test at all
 
 
+@dataclass(frozen=True)
+class Check:
+    """One check a change gets before it is installed. Records and people refer to it by its name, so a name stays."""
+    name: str
+    what: str
+    inside: str = ""  # not a step of its own: this larger check does it
+    test: str = ""  # with inside: the one test that does it, so it has a result of its own, but no times
+
+
+# What an ordinary change (to SIA's own part) is checked for. version_flow.CHECKS holds the code of each; what does
+# each on a Kernel change is in kernel_checks.KERNEL.
+ORDINARY = (
+    Check("ownership", "it touches only files its own side owns"),
+    Check("structure", "SIA's own part imports no Kernel module and uses only the standard library"),
+    Check("own_tests", f"`{' '.join(CHECK_COMMAND)}` passes"),
+    Check("self_change", "SIA can still change itself: the standard self-change task comes out right"),
+)
+
+
 def bwrap_args(bwrap, rc, reads, command):
     """Pure: build the bwrap command line. Nothing is touched. Must stay self-contained and ASCII only."""
     args = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
@@ -581,6 +600,7 @@ class Required:
     why: str = ""
     log: str = ""
     notes: tuple[str, ...] = ()  # one sentence each, written into the PR description
+    let_through: str = ""  # with PASSED: why one of them gave no result, though the config lets that through
 
 
 KERNEL_LINE = "kernel-line"
@@ -592,13 +612,14 @@ def run_required(k, a: dict, who: str, tree: Path) -> Required:
     A required one written wrong counts as unverified: one wrong character must not turn the check off."""
     raw = k.config.raw()
     good, bad = remote_checks(raw)
-    notes = []
+    notes, let_through = [], ""
     for name, why in sorted(bad.items()):
         one = (raw.get("remote_checks") or {}).get(name) if isinstance(raw.get("remote_checks"), dict) else None
         if isinstance(one, dict) and one.get("required_for") and _names(one["required_for"], who):
             if one.get("unreachable") != "allow":
                 return Required(UNVERIFIED, name, f"Kernel config remote_checks.{name} is written wrong: {why}")
             notes.append(f"Remote check {name}: unverified (the config is written wrong)")
+            let_through = f"{name}: the config is written wrong"
     for name in sorted(good):
         check = good[name]
         if who not in check.required_for:
@@ -606,8 +627,10 @@ def run_required(k, a: dict, who: str, tree: Path) -> Required:
         r = remote_run(k, a, check, tree, reuse=True)
         if r.kind in ("stopped", FAILED) or (r.kind == UNVERIFIED and check.block):
             return Required(r.kind, name, r.why, r.log)
+        if r.kind == UNVERIFIED:
+            let_through = f"{name}: {r.why}"
         notes.append(f"Remote check {name}: {r.kind}" + (f" ({r.why})" if r.why else "") + f", tree {r.tree[:12]}")
-    return Required(PASSED, notes=tuple(notes))
+    return Required(PASSED, notes=tuple(notes), let_through=let_through)
 
 
 def _names(required_for, who: str) -> bool:

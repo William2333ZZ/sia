@@ -4,18 +4,23 @@
 candidate does one full Run on the way), the existing tests on the old Kernel and on the candidate, compared with
 each other (outside the sandbox: they start instances), and the candidate's new tests inside the outer box.
 A process a check leaves behind fails the candidate.
+
+`KERNEL` lists every check a Kernel change gets, by name; `begin` and `end` keep in the Run how each ended for its
+candidate, and `record_text` and `lists_text` show both to the approver.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
 
 from kernel import filelock, kernel_box, kernel_gate, kernel_line, survivors
-from kernel.records import brief
+from kernel.candidate_checks import ORDINARY, Check
+from kernel.records import brief, now
 
 
 SUITE = ("bin", "test")
@@ -37,6 +42,151 @@ def _read(path: Path) -> str:
             return f.read(LOG_TAIL_BYTES).decode("utf-8", errors="replace").strip()
     except OSError:
         return ""
+
+
+# ====================================================================== What a Kernel change is checked for, and how it went
+
+BEFORE = (  # before approval (kernel_flow._verify)
+    Check("ownership", "the same rule for the Kernel's side: a file of SIA's own part is refused", inside="gate"),
+    Check("gate", "the static gate: only files the Kernel Line may change, within its size and visibility limits"),
+    Check("tests_kept", "no existing test is gone, newly skipped, emptied or weakened; if one is, the approver decides"),
+    Check("core_review", "a second agent's review; only for a change that touches core files"),
+)
+AFTER = (  # after approval and before the swap (checks, and kernel_flow._remote_gate)
+    Check("roundtrip", "the old Kernel, the candidate and the old Kernel again each do one Run in the same home"),
+    Check("canary", "the candidate does one full Run", inside="roundtrip"),
+    Check("self_change", "the same task, done in each of those Runs before it installs", inside="roundtrip"),
+    Check("old_tests", "the rule tests and the existing tests related to the change, on the candidate"),
+    Check("structure", "the same scan, of the candidate's whole tree", inside="old_tests",
+          test="tests.test_boundaries.ModifiablePartBoundary."
+               "test_modifiable_code_never_imports_the_kernel_and_uses_only_the_standard_library"),
+    Check("own_tests", "the same command, on the copy of SIA's own part the candidate holds", inside="old_tests",
+          test="tests.test_seed_project.CheckCommand.test_command_runs_the_seeds_checks_without_the_kernel"),
+    Check("new_tests", "the related tests in tests/added/, in the outer sandbox; only when there are any"),
+    Check("leftovers", "no process that these checks started is still alive"),
+    Check("remote", "the remote checks the Kernel config requires; only when it names one"),
+)
+KERNEL = BEFORE + AFTER
+PASSED, FAILED, NOT_HERE = "passed", "failed", "not runnable here"
+RECORD = "kernel_checks"  # in the Run: one entry per check on its candidate
+LISTED = 10  # at most this many tests are named beside one reason; the Run's record has all of them
+
+
+def lacking(kernel: tuple[Check, ...]) -> list[str]:
+    """The checks an ordinary change gets that this list of a Kernel change's checks does not have."""
+    return [c.name for c in ORDINARY if c.name not in {x.name for x in kernel}]
+
+
+def _keep(a: dict, name: str, **fields) -> dict:
+    if name not in {c.name for c in KERNEL}:
+        raise ValueError(f"{name!r} is not in the list of a Kernel change's checks (kernel_checks.KERNEL): add it there")
+    rec = {"name": name, "fingerprint": a["kernel_line"].get("fingerprint", ""), **fields}
+    a[RECORD] = [r for r in a.get(RECORD) or [] if r["name"] != name] + [rec]
+    return rec
+
+
+def begin(a: dict, name: str) -> dict:
+    """Open the record of a check on this Run's candidate. Done again, it replaces the record from before; one that
+    end never closes was cut short."""
+    return _keep(a, name, start=now())
+
+
+def end(a: dict, rec: dict, why: str = "", outcome: str = "") -> None:
+    """Close it. why: the reason it failed, or with an outcome given, what to say about that outcome."""
+    rec.update(end=now(), outcome=outcome or (FAILED if why else PASSED), reason=brief(kernel_line.clean(why, False), 500))
+    for c in KERNEL:
+        if c.inside == rec["name"] and not c.test:
+            _keep(a, c.name, inside=c.inside)
+
+
+def _reason(row: dict) -> str:
+    """Why a test failed or was skipped, in one line: the last error its output names (a test that runs a command holds
+    the command's output, which ends in a count), else its last line."""
+    lines = str(row.get("detail") or "").strip().splitlines() or ["no reason given"]
+    said = next((x for x in reversed(lines) if re.match(r"[\w.]*(Error|Exception)\b", x)), lines[-1])
+    return brief(kernel_line.clean(said, False), 300)
+
+
+def _set_aside(row: dict, was: dict | None) -> str:
+    """Why this test tells nothing about the candidate in this check environment: the old Kernel fails or skips it here
+    too. Empty when it does tell."""
+    if was is None or "ok" in (row["status"], was["status"]) or (row["status"] == "skip") != (was["status"] == "skip"):
+        return ""
+    return f"{'skipped' if was['status'] == 'skip' else 'fails'} on the old Kernel too: {_reason(was)}"
+
+
+def _end_old_tests(a: dict, rec: dict, rows: list[dict], late: list[str], old_rows: list[dict] | None, part: tuple) -> None:
+    """The existing tests ran and nothing stops the candidate: close their record. What could not run here is named with
+    its reason, and only an ok counts as passed."""
+    was = {r["id"]: r for r in old_rows or []}
+    aside = sorted((why, r["id"]) for r in rows if (why := _set_aside(r, was.get(r["id"]))))
+    good = sum(r["status"] == "ok" for r in rows)
+    said = [f"{good} tests passed"]
+    if aside:
+        said.append(f"{len(aside)} could not run here and are not counted as passed")
+    if late:
+        said.append(f"{len(late)} were not reached in time and are not counted as passed")
+    if part:
+        said.append(f"only a part ran (kernel_line.suite_names: {', '.join(part)})")
+    end(a, rec, "; ".join(said), PASSED if good else NOT_HERE)
+    rec["not_here"] = [{"reason": why, "tests": [i for w, i in aside if w == why]} for why in dict(aside)]
+
+
+def _tests_inside(a: dict, rows: list[dict], late: list[str], old_rows: list[dict] | None, part: tuple) -> None:
+    """The record of each check that one of the existing tests does, from that test's own result."""
+    new, was = {r["id"]: r for r in rows}, {r["id"]: r for r in old_rows or []}
+    for c in KERNEL:
+        if not c.test:
+            continue
+        row, outcome, why = new.get(c.test), NOT_HERE, ""
+        if row is None:
+            why = "the test that does it " + (
+                "was not reached in time" if c.test in late else
+                f"is not among the part that ran (kernel_line.suite_names: {', '.join(part)})" if part else "did not run")
+        elif row["status"] == "ok":
+            outcome = PASSED
+        elif not (why := _set_aside(row, was.get(c.test))):
+            outcome, why = FAILED, _reason(row)
+        _keep(a, c.name, inside=c.inside, outcome=outcome, reason=why)
+
+
+def _line(c: Check, rec: dict | None, ended: bool) -> str:
+    if rec is None:
+        return "not run yet: its turn is after approval" if c in AFTER and not ended else "not run"
+    inside = f"inside {rec['inside']}" if "inside" in rec else ""
+    if inside and "outcome" not in rec:
+        return f"{inside}, with no result or times of its own"
+    if "outcome" not in rec:
+        return f"cut short: it started at {rec['start']} and has no result"
+    how = f"{rec['outcome']}, {inside}" if inside else f"{rec['outcome']} ({rec['start']} to {rec['end']})"
+    return "\n  ".join([how + (f": {rec['reason']}" if rec["reason"] else ""),
+                        *(f"{', '.join(x['tests'][:LISTED])}"
+                          + (f" and {len(x['tests']) - LISTED} more" if len(x["tests"]) > LISTED else "")
+                          + f": {x['reason']}" for x in rec.get("not_here") or [])])
+
+
+def record_text(a: dict, ended: bool) -> str:
+    """How each check ended for this Run's candidate, one line a check. ended: the Run has its result."""
+    if RECORD not in a:
+        return (f"Run {a['id']} has no record of single checks: its candidate never got as far as the checks, "
+                "or an older Kernel handled it.")
+    recs = {r["name"]: r for r in a[RECORD]}
+    return "\n".join([f"Checks on candidate {a['kernel_line'].get('fingerprint', '')[:12]} (Run {a['id']}):",
+                      *(f"- {c.name}: {_line(c, recs.get(c.name), ended)}" for c in KERNEL)])
+
+
+def lists_text() -> str:
+    """Both lists, and whether the Kernel change's has every check of the ordinary change's."""
+    both, gone = {c.name for c in ORDINARY}, lacking(KERNEL)
+    return "\n".join([
+        "What an ordinary change, to SIA's own part, is checked for:", *(f"- {c.name}: {c.what}" for c in ORDINARY), "",
+        "What a Kernel change is checked for (*: an ordinary change too):",
+        *(f"- {c.name}{'*' if c.name in both else ''}: {c.what}"
+          + (f" (inside {c.inside}{', by ' + c.test if c.test else ''})" if c.inside else "") for c in KERNEL), "",
+        f"NOT among the Kernel change's checks: {', '.join(gone)}." if gone else
+        f"All {len(ORDINARY)} checks of an ordinary change are among the Kernel change's, under the same names.",
+        "An ordinary change is also refused without a change note, and a Kernel change is not. The change note is asked "
+        "for at delivery; it is not one of these checks."])
 
 
 # ====================================================================== Checks after approval and before the swap
@@ -97,7 +247,15 @@ def checks(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, time_le
     box = Path(tempfile.mkdtemp(prefix=f"{a['id']}-kbox-", dir=work))
     try:
         left_behind: list[str] = []
-        return _left_verdict(_checks_in(k, a, base, cand, st, time_left, out, box, left_behind), left_behind)
+        a[RECORD] = [r for r in a.get(RECORD) or [] if r["name"] in {c.name for c in BEFORE}]  # a time before was cut short
+        leftovers = begin(a, "leftovers")
+        result = _checks_in(k, a, base, cand, st, time_left, out, box, left_behind)
+        if result[1]:  # the check it was in is the one that failed
+            for rec in [r for r in a[RECORD] if r is not leftovers and "start" in r and "end" not in r]:
+                end(a, rec, result[1])
+        if left_behind or result[0] == "finished":
+            end(a, leftovers, ", ".join(left_behind))
+        return _left_verdict(result, left_behind)
     finally:
         kernel_box.remove(out)
         kernel_box.remove(box)
@@ -166,6 +324,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
 
     # 1. There and back again: the old Kernel, the candidate, then the old Kernel again, each does one full Run (fake
     # agents, fake GitHub). Checked with the old Kernel's code.
+    rec = begin(a, "roundtrip")
     kind, tail, code = run("kernel-roundtrip", "old", "-m", "kernel.roundtrip_check", "--old", str(ws / "old"),
                            "--new", str(ws / "new"))
     stop = ended(kind, "there and back again")
@@ -173,9 +332,11 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         return stop
     if code != 0:
         return "finished", "there and back again failed: " + brief(tail, 800), {}
+    end(a, rec)
 
     # 2. The existing tests on the candidate: only those related to the change (kernel_line.pick_tests), and all must pass
     #    (with parallel runs, bin/test runs a failed group again on its own).
+    rec = begin(a, "old_tests")
     if not (ws / "mix" / SUITE[0] / SUITE[1]).is_file():
         return "finished", "this Kernel has no bin/test, so \"existing checks on the new Kernel\" cannot run", {}
     within = () if st.suite_names else ("--start-within", str(st.tests_start_within_seconds))
@@ -202,6 +363,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         if stop:
             return stop
         old_rows = result_rows(ws, "old.json")
+    _tests_inside(a, rows, late, old_rows, st.suite_names)
     broken, here = _broken_by_candidate(old_rows, rows)
     aside = f" ({len(here)} more fail on the old Kernel too in this check environment and were not counted)" if here else ""
     if broken:
@@ -212,6 +374,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         return "finished", ("the existing checks on the candidate failed: these were skipped on the candidate "
                             "(not on the old Kernel): " + ", ".join(skipped[:5])), {}
     a["kernel_line"].update(not_runnable_here=here, not_reached=late)
+    _end_old_tests(a, rec, rows, late, old_rows, st.suite_names)
     if late:
         k.record.event("kernel_checks_not_reached", a["id"], tests=late, ran=len(rows))
     if here:
@@ -221,6 +384,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     # 3. The candidate's new tests: they run in the outer sandbox. These files had no shape check; they are the least bound code in the candidate.
     added_count = 0
     if picked.boxed:
+        rec = begin(a, "new_tests")
         if not os.access(kernel_box.SANDBOX_EXEC, os.X_OK):
             return "finished", (f"this machine has no {kernel_box.SANDBOX_EXEC}, so the outer sandbox cannot start; "
                                 "new checks do not run outside the sandbox"), {}
@@ -246,6 +410,8 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
             return "finished", (f"the candidate's new checks failed: {why} (new checks run in the outer sandbox: "
                                 "they may only write a throwaway folder, have no network, "
                                 "and cannot start instances; checks that need these fail)"), {}
+        good = sum(r["status"] == "ok" for r in mine)
+        end(a, rec, f"{good} tests passed" + (f"; {len(mine) - good} installed earlier were skipped" if good < len(mine) else ""), PASSED)
     k.record.event("kernel_checks_passed", a["id"], ran=len(rows), added=added_count)
     return "finished", "", {"evidence": {"old_tests": old_tests, "new_tests": True, "canary": True, "roundtrip": True},
                             "counts": {"old_tests": len(rows), "new_tests": added_count}}
