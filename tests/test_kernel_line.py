@@ -434,6 +434,11 @@ class FileShape(Case):
         self.edit_query("\n\nX = '" + "&" * 20 + "'\n")
         self.assertEqual(self.gate(), [])
 
+    def test_letters_and_marks_that_show_as_nothing_are_written_out_too(self):
+        for c in "\u034f\u115f\u1160\u17b4\u180b\u2800\u3164\ufe0f\uffa0\U000e0101":
+            self.assertEqual(kernel_line.visible(f"a{c}b"), f"a{c.encode('unicode_escape').decode()}b")
+        self.assertEqual(kernel_line.visible("e\u0301 \u0e01\u0e34 \u4e2d\u6587"), "e\u0301 \u0e01\u0e34 \u4e2d\u6587", "a mark that can be seen stays")
+
     def test_text_shown_to_people_keeps_odd_characters_visible(self):
         shown = kernel_line.clean("a\x1b[31mb\u202ec\u200bd\x00e\tf\ng<h&i\r")
         self.assertEqual(shown, "a\\x1b[31mb\\u202ec\\u200bd\\x00e\tf\ng&lt;h&amp;i\\r")

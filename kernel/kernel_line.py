@@ -1449,10 +1449,14 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = F
     return problems
 
 
+# Letters, marks and signs by category, yet drawn as nothing: the grapheme joiner, Hangul fillers, two Khmer vowels, variation selectors, the Braille blank.
+_NO_INK = re.compile("[\\u034f\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u2800\\u3164\\ufe00-\\ufe0f\\uffa0\\U000e0100-\\U000e01ef]")
+
+
 def _unseen(c: str) -> bool:
     """Characters a person cannot see or tell apart, or that change display order: control characters, format characters (zero width, direction, BOM),
-    line separators, and spaces other than the plain space. Newline and tab do not count."""
-    return c not in "\n\t " and unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp", "Cs", "Co", "Cn")
+    line separators, spaces other than the plain space, and those drawn as nothing. Newline and tab do not count."""
+    return c not in "\n\t " and (unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp", "Cs", "Co", "Cn") or bool(_NO_INK.match(c)))
 
 
 def visible(text: str) -> str:
