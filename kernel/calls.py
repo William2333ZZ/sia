@@ -206,8 +206,7 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
     no reply at all, with a stop: no work was done that could be at fault. That is what the gateway says (a cap, a refused
     key), else Unavailable: HTTP 429 or 500 and above, no connection, or nothing within timeout seconds.
     It ends as refused, an ending `call` does not have, when the endpoint turned the request down as it is set up: any
-    other status of 300 and above (no such model, no such address, not paid for, not allowed, a redirect) but 413, which
-    is about the size of messages."""
+    other status of 300 and above (no such model, no such address, not paid for, not allowed, a redirect, too long)."""
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program)
     body = json.dumps({"model": model, "messages": messages}).encode()
     came, late, refused = [], [], False
@@ -249,7 +248,7 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         out = agents.chat_answer(code, said)
         if not out.ok and (stop := gw.ended_by() or (agents.Unavailable() if gw.refused else None)):
             out = dataclasses.replace(out, stop=stop, output=gw.hit_text or out.output)
-        elif code >= 300 and code != 413:
+        elif code >= 300:
             refused, out = True, dataclasses.replace(out, fix=f"Check {agents.endpoint_settings(gw.settings.section)}.")
     out = dataclasses.replace(out, model=model, tokens=dict(gw.tokens), output=out.output if out.ok else wiped(out.output))
     return out.stop.ending if out.stop else "refused" if refused else "ok" if out.ok else "error", out

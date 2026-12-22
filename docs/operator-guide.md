@@ -176,10 +176,14 @@ keeper's. You choose that model. Until `cursor.models.keeper` names one, `sia st
 config error, so a running `sia serve` keeps the config it last read and **the model goes on judging**. `sia status` then
 says the config is wrong, and SIA does not start with it.
 
-If the endpoint turns the request down (a mistyped model name, an unpaid account), no Order is judged and `sia status`
-says why. The keeper tries three times, waiting longer each time, then tells you in `sia inbox` and stops until there is
-something new, for example another Order. If the model wraps its answer in a code fence or prints its thinking,
-the answer is not plain JSON and every Order goes to you: choose another model.
+If the endpoint turns the request down (a mistyped model name, an unpaid account, a request too long for the model), no
+Order is judged and `sia status` says why. The keeper tries three times, waiting longer and sending fewer Orders each
+time (10, 3, then 1), then tells you in `sia inbox` and stops. It starts again, at the next interval, when you correct
+`cursor.models.keeper` or `cursor.base_url`, when another Order is waiting, or when you decide or close the first one
+waiting. It cannot see that you paid an account: after that, use one of these.
+
+If the model wraps its answer in a code fence or prints its thinking, the answer is not plain JSON and every Order goes
+to you: choose another model.
 
 ## Orders on GitHub
 

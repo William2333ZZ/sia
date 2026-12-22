@@ -505,7 +505,7 @@ class ComingBack(Asked, test_picking.Case):
                 self.assertEqual(self.verdicts(), [(n, "decline", "done") for n in ns])
 
     def test_a_corrected_setup_does_not_wait_for_the_backoff_of_the_wrong_one(self):
-        n, = self.waits(1, interval_minutes=30)
+        ns = self.waits(4, interval_minutes=30)
         self.endpoint = turned_down(404)
         self.round()
         f = self.home.kernel / "state" / "keeper.json"
@@ -514,11 +514,12 @@ class ComingBack(Asked, test_picking.Case):
         self.assertEqual(self.round(), [], "the wrong setup waits twice as long")
         self.set_up(models={"keeper": "judge-model-2"})
         self.round()
-        self.assertEqual(self.verdicts(), [(n, "decline", "done")])
+        self.assertEqual(self.verdicts(), [(n, "decline", "done") for n in ns], "nor is its request a smaller one")
 
     def test_a_request_too_long_shrinks_until_it_fits_and_the_one_order_that_never_fits_is_named(self):
         ns = self.waits(12)
-        self.home.gh.edit_body(5, "Done when: it is done. " + "long words " * 1500)
+        for n in (5, 9):
+            self.home.gh.edit_body(n, "Done when: it is done. " + "long words " * 1500)
 
         def only_so_much(body):
             orders = body["messages"][1]["content"].split("===== orders.md =====")[1].split("\n===== ")[0]
@@ -533,7 +534,11 @@ class ComingBack(Asked, test_picking.Case):
             self.assertIn(words, inbox)
         self.home.gh.close(5, "done by hand", not_planned=True)
         self.passes(12)
-        self.assertEqual([n for n, _, _ in self.verdicts()], [n for n in ns if n != 5], "the rest is judged with nothing new filed")
+        self.assertEqual([n for n, _, _ in self.verdicts()], [1, 2, 3, 4, 6, 7, 8], "more is judged with nothing new filed")
+        self.assertIn("#9, the only Order in the request", self.sia_ok("inbox"), "told of this one too, with the first unread")
+        self.home.gh.close(9, "done by hand", not_planned=True)
+        self.passes()
+        self.assertEqual([n for n, _, _ in self.verdicts()], [n for n in ns if n not in (5, 9)])
 
 
 class WhoJudged(Asked, test_picking.Case):

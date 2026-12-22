@@ -203,9 +203,11 @@ do is answer. The answer goes through the same checks, caps and records. This ha
 `cursor.models.keeper` names the model. `cursor.model` is never used for it, because a person chooses who judges in
 their place. An answer that is not whole plain JSON, in a reply that says nothing against it, sends every Order to a person. No
 answer at all (a refused key, HTTP 429 or 500 and above, no connection, the call timeout, a token cap) judges nothing,
-and a later round asks again. A request the endpoint turns down as it is set up (any other status of 300 and above but
-413, for example an unknown model) judges nothing either, and counts as a failed round: the wait doubles, and after
-three in a row (`MAX_FAILED_ROUNDS`) the keeper stops until there is something new and tells a person.
+and a later round asks again. A request the endpoint turns down as it is set up (any other status of 300 and above,
+for example an unknown model or a request too long for it) judges nothing either, and counts as a failed round: the wait
+doubles, the next request holds fewer Orders (`SHRINK`), and after three in a row (`MAX_FAILED_ROUNDS`) the keeper stops
+and tells a person. It starts again when the model's name or address is another one (`_setup`), when an Order it has not
+seen is waiting, or when the first one waiting is gone.
 What an endpoint or an instance says of a failure stays in this machine's records. The Orders on GitHub get the
 Kernel's own words and the status.
 Enforced by `kernel/keeper.py` (`person_only`, `grounded`, `_judge`), `kernel/calls.py` (`ask`), `kernel/agents.py`

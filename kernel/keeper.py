@@ -117,6 +117,8 @@ SCREENS = ("words", "agent")
 SCREEN_ANSWERS = ("mention", "request")
 MAX_HITS = 24              # with keeper.screen "agent", an Order whose word hits are more than this goes to a person
 MAX_ORDERS = 10            # Orders waiting for approval handed in per round at most; the rest next round
+# The same for a model the Kernel asks itself, after 0, 1 and 2 broken rounds in a row: a request can be too long for it.
+SHRINK = (MAX_ORDERS, 3, 1)
 # at most this many characters of one Order shown to the keeper; longer ones go to a person (what is locked must be
 # what it saw whole)
 ORDER_SHOWN = 20000
@@ -373,9 +375,11 @@ class Look:
 
     @property
     def things(self) -> list[str]:
-        """The things to look at, one name each. A pause carries its Runs' numbers: the same program paused again is a new thing."""
+        """The things to look at, one name each. A pause carries its Runs' numbers: the same program paused again is a new
+        thing. So is another Order at the head of those waiting: the one that was there may have held the others up."""
         return sorted([f"paused:{p}:{','.join(map(str, n))}" for p, n in self.paused.items()]
-                      + [f"resume:{a}" for a in self.resumable] + [f"order:{n}" for n in self.orders])
+                      + [f"resume:{a}" for a in self.resumable] + [f"order:{n}" for n in self.orders]
+                      + [f"order:first:{n}" for n in self.orders[:1]])
 
 
 def _resume_requests(k) -> set[str]:
@@ -448,6 +452,12 @@ def _judge(cfg) -> tuple[str | None, str]:
     limited = next((n for n in team.adapters if supply.program(n).limits_tools), None)
     named = ((n, model) for n, x in team.adapters.items() if (model := agents.asked_model(x, launcher.KEEPER)))
     return (limited, "") if limited else next(named, (None, ""))
+
+
+def _setup(cfg) -> str:
+    """The model the Kernel asks itself and its address, to tell a corrected setup from the one that failed; "" for an instance."""
+    name, model = _judge(cfg)
+    return f"{model} {agents.from_config(cfg.agent).adapters[name].settings.base_url}" if model else ""
 
 
 def cannot_run(k) -> str:
@@ -531,6 +541,9 @@ def _signal(running: dict, sig) -> bool:
 
 GONE = "This round's process exited unexpectedly (details in worker.log in the process record)"
 LEFT_OVER = "This round's record was left by an earlier dispatcher and its process is gone. The Kernel cleared the record"
+
+
+ANEW = {"seen": [], "failures": 0, "backoff_until": 0}  # the state's part that is about one judge (_setup)
 
 
 class Watch:
@@ -619,7 +632,9 @@ class Watch:
         if not just_idle and time.monotonic() < self.next_check:
             return ""
         self.next_check = time.monotonic() + CHECK_SECONDS
-        st, at = _load(k), time.time()
+        st, at, setup = _load(k), time.time(), _setup(cfg)
+        if setup != st.get("setup", ""):  # what the state holds of failures and things looked at is about another judge
+            st.update(ANEW)
         if at < st.get("backoff_until", 0) or at < st.get("last_started", 0) + s.interval_minutes * 60:
             return ""
         if k.stop_requested() or kernels_draining(k):
@@ -630,11 +645,11 @@ class Watch:
         seen = look(k, cfg, busy, orders=self._orders(s))
         if not set(seen.things) - set(st.get("seen") or []):
             return ""  # nothing to look at, or every thing was looked at last round
-        self._start(seen, busy)
+        self._start(seen, busy, setup)
         return "running"
 
     def _orders(self, s: Settings) -> tuple:
-        """Numbers of the Orders waiting for approval. Reads GitHub: at most once every ORDER_POLL_SECONDS; when it cannot, there are none for now."""
+        """Numbers of all the Orders waiting for approval. Reads GitHub: at most once every ORDER_POLL_SECONDS; when it cannot, there are none for now."""
         if s.order_tier == "off":
             return ()
         if self.orders_at is None or time.monotonic() - self.orders_at >= ORDER_POLL_SECONDS:
@@ -642,12 +657,12 @@ class Watch:
             try:
                 dm = _dm(self.k)
                 self.orders = tuple(o.number for o in waiting_orders(
-                    self.k, dm.open_items() if dm is not None else [], desks.sia(self.k).gh.list_issues()))
+                    self.k, dm.open_items() if dm is not None else [], desks.sia(self.k).gh.list_issues(), most=None))
             except ConfigError:
                 self.orders = ()
         return self.orders
 
-    def _start(self, seen: Look, busy) -> None:
+    def _start(self, seen: Look, busy, setup: str) -> None:
         k = self.k
         # The round's process waits for this lock as soon as it starts: start the process first, record it with its pid and start time in one go, then let go.
         # If the dispatcher dies in between, the state has no such round; the process notices and exits by itself
@@ -662,6 +677,8 @@ class Watch:
                 proc = subprocess.Popen([sys.executable, "-I", "-c", BOOT, str(REPO), str(k.home), round_id, given],
                                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
             born = born_at(proc.pid)
+            if setup != st.get("setup", ""):
+                st.update(ANEW, setup=setup)
             st.update(next=n + 1, last_started=time.time(),
                       running={"round": round_id, "started": now(), "started_at": time.time(), "things": seen.things,
                                "pid": proc.pid, "born": born})
@@ -758,7 +775,8 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
         try:
             reconcile_orders(k)  # first settle the verdicts the last round did not record an outcome for (the daily cap counts what was really approved)
             issues = desks.sia(k).gh.list_issues()
-            orders = tuple(waiting_orders(k, facts["items"], issues, s.screen))
+            most = SHRINK[min(_load(k).get("failures", 0), len(SHRINK) - 1)] if model else MAX_ORDERS
+            orders = tuple(waiting_orders(k, facts["items"], issues, s.screen, most))
             known = known_orders(k, issues, facts["attempts"])
         except ConfigError:
             orders = ()  # GitHub cannot be reached right now: no Order verdicts this round; next round looks again
@@ -795,8 +813,12 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     words = brief(f"{result.output}: {result.error}" if model and result.error else result.output, 200)
     if ending == "stopped":
         return "stopped", "It was stopped", extra
-    if ending == "refused":  # the setup is at fault, not the Orders: judge none, and let the failed round's backoff and limit hold
-        return "failed", f"The model's endpoint turned the request down ({words}); nothing was judged this round. {result.fix}", extra
+    if ending == "refused":  # the setup, or a request too long for the model: judge none, and let the failed round's backoff and limit hold
+        n = extra["alone"] = orders[0].number if len(orders) == 1 else None
+        long = (f"#{n}, the only Order in the request, is too long for the model: please decide it yourself" if n is not None else
+                "the request is too long for the model" + (": a later one holds fewer Orders" if orders else ""))
+        return "failed", (f"The model's endpoint turned the request down ({words}); nothing was judged this round. {result.fix} "
+                          f"If that is right, {long}"), extra
     if result.stop is not None:  # its plan, login or model service, not the round: nothing is judged, a later round looks
         until = step.hold(k, a, name, result)
         if isinstance(result.stop, agents.Quota):
@@ -855,7 +877,8 @@ def _end_round(k, round_id: str | None, outcome: str, why: str, extra: dict) -> 
         k.record.event("keeper_gave_up", None, round=round_id, failed_rounds=wrote[1], why=why)
     elif len(wrote) > 1:
         escalate(k, f"The keeper failed {wrote[1]} rounds in a row (the latest: {why}). It no longer looks at these things. Please look at "
-                    "`sia status` yourself; the process records are under runs/keeper/ in the Kernel storage.", "rounds-failed", round_id, by="kernel")
+                    "`sia status` yourself; the process records are under runs/keeper/ in the Kernel storage.",
+                 "rounds-failed" + (f":{extra['alone']}" if extra.get("alone") else ""), round_id, by="kernel")
 
 
 def _prune(parent: Path) -> None:
@@ -1424,8 +1447,8 @@ TOO_MANY_HITS = (f"The Kernel's word screen matched it in more than {MAX_HITS} p
                  "answer one by one")
 
 
-def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "words") -> list[Order]:
-    """Orders waiting for approval and not judged yet, lowest number first, at most MAX_ORDERS. Two kinds: proposed by
+def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "words", most: int | None = MAX_ORDERS) -> list[Order]:
+    """Orders waiting for approval and not judged yet, lowest number first, at most `most` (None: all). Two kinds: proposed by
     picking and waiting in the decision maker's inbox; opened directly in SIA's queue by someone and never approved.
     Other Orders Runs filed (RUN_MADE, or with a source the Kernel recorded) have their own approval paths; approving an
     Order that was approved or locked before is a person's call. Outside projects' own queues are not looked at (ADR-0027).
@@ -1452,7 +1475,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
         note = _picking_note(k, item) if item and not person else ""
         out.append(Order(n, issue["title"], issue["body"], item_digest(issue), item["number"] if item else None,
                          person, text, note, screen, hits))
-        if len(out) == MAX_ORDERS:
+        if len(out) == most:
             break
     return out
 
