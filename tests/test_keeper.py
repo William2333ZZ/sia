@@ -115,6 +115,25 @@ class OffAndIdle(Case):
         status = self.sia_ok("status")
         self.assertIn("Keeper: on mode", status)
         self.assertIn("no round yet", status)
+        self.assertNotIn("cannot run", status + self.sia_ok("keeper", "report"))
+
+    def test_with_no_program_that_can_be_limited_to_a_list_of_tools_it_runs_no_round_and_says_so(self):
+        """Live: every slot moved to such programs. The keeper stood still, and `sia status` said it was on."""
+        self.home.setup({1: FAILS}, parallel=2)
+        self.keep("on", proposes(act("unpause", "fake-codex")), orders="act")
+        f = self.home.kernel / "config.json"
+        cfg = json.loads(f.read_text())
+        cfg["agent"]["adapter"] = "fake-codex"
+        cfg["pause_after_failures"] = 1
+        f.write_text(json.dumps(cfg, ensure_ascii=False))
+        self.approve(1)
+        self.serve()
+        self.assertEqual(list(gates.failure_streak(self.kernel(), 1)), ["fake-codex"], "there is something to look at")
+        self.assertEqual((self.rounds(), self.launched()), ([], []))
+        for shown in (self.sia_ok("status"), self.sia_ok("keeper", "report")):
+            self.assertIn("the keeper cannot run: it needs a program that can be limited to a list of tools (Claude), and "
+                          "the Kernel config has only fake Codex", shown)
+            self.assertNotIn("Approving Orders:", shown)
 
     def test_a_wrong_config_is_off_and_says_how_to_fix_it(self):
         for spec, word in (({"mode": "yes"}, "keeper.mode"), ({"mode": "on", "speed": 1}, "unknown keys"),
@@ -1120,6 +1139,12 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         report = self.sia_ok("keeper", "report")
         self.assertIn("advise tier 1 (approve 1)", report)
         self.assertIn("Of the recorded-only verdicts: you later did the same 1 times", report)
+
+    def test_what_a_failed_instance_said_stays_in_this_machines_records(self):
+        n, = self.placed(("Add a --name flag", "Done when: hello --name x prints hi x."), behavior={"error": True}, orders="act")
+        self.serve()
+        self.assertRegex(self.rounds()[0]["why"], r"^The instance failed \(it said: .+\)$")
+        self.assertIn("Kernel: The keeper did not run this round: The instance failed.", self.said_on(n))
 
     def test_in_act_each_order_gets_exactly_one_verdict_carried_out_and_written_on_its_issue(self):
         ns = self.placed(("给 hello 命令加一个 --name 参数", "验收条件：hello --name x 输出 hi x。"),

@@ -50,6 +50,7 @@ from urllib.parse import urlsplit
 
 from kernel import claude_login, filelock, launcher, plan_usage, supply
 from kernel.limits import ConfigError
+from kernel.records import once, wiped
 
 FAKE_AGENT_SOURCE = Path(__file__).with_name("fake_agent.py")
 
@@ -71,7 +72,12 @@ class CallOutcome:
     quota: dict | None = None
     # What the Kernel needs to know without knowing the supplier (the adapter's outcome and calls.call set them):
     # what stopped a call that was not the work's fault, and the program's plan reading after the call.
-    stop: Quota | Login | Cap | None = None
+    stop: Quota | Login | Cap | Unavailable | None = None
+    # What a person can do about a failed call, in plain words, when its cause is known; "" when it is not.
+    fix: str = ""
+    # The program itself said what ended the call, and it was not its model service: the gateway's count of answers
+    # does not overrule it (Gateway.ended_by).
+    own_cause: bool = False
     reading: dict | None = None
     # What the program itself reported as the error (Claude Code's error result, a Codex or OpenCode error event),
     # never the agent's own words: the only text a stop is read from.
@@ -79,14 +85,17 @@ class CallOutcome:
     # How many of the agent's tool calls named a file of the pstack copy (claude_tool_calls_under); None when the
     # program's output does not show its tool calls.
     pstack_reads: int | None = None
+    # Why the pstack guide the prompt names could not be read in the call's sandbox (calls.closed_guide); "" when it was.
+    pstack_unreadable: str = ""
 
     def __post_init__(self) -> None:
         if self.ok and self.stop is not None:
             raise ValueError("a call that went through has no stop")
 
     def reads(self) -> dict:
-        """pstack_reads for the call's record; nothing when it was not counted."""
-        return {} if self.pstack_reads is None else {"pstack_reads": self.pstack_reads}
+        """What the call's record says of pstack: pstack_reads when they were counted, pstack_unreadable when it was."""
+        return {**({} if self.pstack_reads is None else {"pstack_reads": self.pstack_reads}),
+                **({"pstack_unreadable": self.pstack_unreadable} if self.pstack_unreadable else {})}
 
 
 @dataclass(frozen=True)
@@ -107,6 +116,13 @@ class Login:
 class Cap:
     """The model gateway's token cap for this call or this Run (ADR-0030) ended it: waiting does not help."""
     ending = "quota"
+
+
+@dataclass(frozen=True)
+class Unavailable:
+    """The program's model service did not serve it until the program gave up: carry on by itself, a limited number of
+    times (ADR-0033). It ends as "error", a word every Kernel this one may be rolled back to can read in a record."""
+    ending = "error"
 
 
 @dataclass(frozen=True)
@@ -139,7 +155,7 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
         elif ev.get("type") == "system" and ev.get("subtype") == "init" and not session:
             session = str(ev.get("session_id") or "")
     if final is None:
-        return CallOutcome(False, None, "The agent gave no result.", session)
+        return CallOutcome(False, None, f"The agent gave no result (it exited with code {exit_code}).", session)
     cost = final.get("total_cost_usd", 0)
     cost = cost if isinstance(cost, Decimal) else Decimal(str(cost or 0))
     ok = exit_code == 0 and not final.get("is_error", False)
@@ -196,11 +212,21 @@ class SessionLedger:
         return Charge(cost, note)
 
 
+# Where Codex words an HTTP status: "unexpected status 404 Not Found: ...", "HTTP error: 403", "client error (404 ...".
+CODEX_STATUS = re.compile(r"(?:\bstatus:? |\bHTTP error: |\bstatus (?:client|server) error \()(\d{3})\b")
+CODEX_RECONNECTING = re.compile(r"Reconnecting\.\.\. (\d+)/(\d+) \((.+)\)\Z", re.S)
+CODEX_CUT_OFF_FIX = ("If it keeps happening, check that this machine reaches the internet, and that the proxy the Kernel "
+                     "config's network names is running.")
+
+
 def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
     """Read the event stream of `codex exec --json`: thread.started gives the session id, the last agent_message is
     the answer, turn.completed carries usage, turn.failed / error mean failure. Codex does not charge in dollars: the
-    session's running cost counts as 0 ("unknown" when no session opened)."""
-    sid, answer, errors, usage, completed, failed = "", "", [], {}, False, False
+    session's running cost counts as 0 ("unknown" when no session opened).
+    A call was cut off from its service when it failed for the same reason as the last try to reconnect Codex allows
+    itself. HTTP 4xx is an answer, not an outage: a wrong model name, a request turned down. The first status in the
+    reason counts: what follows it is the server's own text."""
+    sid, answer, errors, usage, completed, failed, cut_off = "", "", [], {}, False, False, ""
     for line in stdout.splitlines():
         try:
             ev = json.loads(line)
@@ -212,6 +238,8 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
         if kind == "thread.started":
             sid = str(ev.get("thread_id") or "")
         elif kind == "item.completed" and isinstance(ev.get("item"), dict):
+            if ev["item"].get("type") != "error":
+                cut_off = ""  # it did something: it was connected again
             if ev["item"].get("type") == "agent_message":
                 answer = str(ev["item"].get("text") or "")
         elif kind == "turn.completed":
@@ -224,12 +252,17 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
             errors.append(str((ev.get("error") or {}).get("message") or ""))
         elif kind == "error":
             errors.append(str(ev.get("message") or ""))
+            if tried := CODEX_RECONNECTING.match(errors[-1]):
+                cut_off = tried[3] if tried[1] == tried[2] else ""
     ok = exit_code == 0 and completed and not failed
     error = errors[-1] if errors else ""  # Codex's own error events; the agent's message is not one
+    status = CODEX_STATUS.search(cut_off)
+    refused = status is not None and status[1].startswith("4")
+    stop = Unavailable() if not ok and cut_off and cut_off == error and not refused else None
     if not sid:
-        return CallOutcome(False, None, error or "Codex gave no result.", "", "", None, error=error)
+        return CallOutcome(False, None, error or "Codex gave no result.", "", "", None, stop=stop, error=error)
     output = answer if ok else (error or answer or "Codex gave no result.")
-    return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None, error=error)
+    return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None, stop=stop, error=error)
 
 
 def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
@@ -272,7 +305,8 @@ def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
     error = errors[-1] if errors else ""  # OpenCode's own error events
     if not sid:
         return CallOutcome(False, None, problem, tokens=tokens or None, error=error)
-    return CallOutcome(ok, Decimal("0"), answer if ok else problem, sid, tokens=tokens or None, error=error)
+    own_cause = not errors and reason in ("length", "content-filter")  # the model answered, and said so itself
+    return CallOutcome(ok, Decimal("0"), answer if ok else problem, sid, tokens=tokens or None, error=error, own_cause=own_cause)
 
 
 def _opencode_tokens(raw) -> dict:
@@ -307,10 +341,11 @@ LOGIN_FAILED = re.compile(
 def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOutcome:
     """out with the program's plan reading and tokens, and what the program itself says stopped a failed call: its
     plan quota (the reading says so, or its error report does; the reading's reset time is when to try again) or its
-    login. Only the program's error report counts (out.error): an agent that writes "quota" in its answer stops
-    nothing. The reading is bounded first (plan_usage.bounded): it may come from files the agent can write."""
+    login; else the stop the parser saw. Only the program's error report counts (out.error): an agent that writes
+    "quota" in its answer stops nothing. The reading is bounded first (plan_usage.bounded): it may come from files
+    the agent can write."""
     reading = plan_usage.bounded(reading)
-    stop = None
+    stop = out.stop
     if not out.ok and (plan_usage.exhausted(reading) or QUOTA_EXHAUSTED.search(out.error)):
         stop = Quota((reading or {}).get("resets_at"))
     elif not out.ok and LOGIN_FAILED.search(out.error):
@@ -349,7 +384,10 @@ def claude_tool_calls_under(stdout: str, root: Path) -> int:
 def codex_outcome(inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
     """Codex's output; its plan reading is in the session it wrote under its CODEX_HOME (#38)."""
     out = parse_codex_json(stdout, exit_code)
-    return _said(out, plan_usage.codex_reading(codex_home(inst), out.session_id), plan_usage.codex_tokens(out.usage))
+    out = _said(out, plan_usage.codex_reading(codex_home(inst), out.session_id), plan_usage.codex_tokens(out.usage))
+    if isinstance(out.stop, Unavailable):
+        out = dataclasses.replace(out, output=f"Its last try to reconnect failed: {out.output}.", fix=CODEX_CUT_OFF_FIX)
+    return out
 
 
 def opencode_outcome(stdout: str, exit_code: int) -> CallOutcome:
@@ -398,12 +436,12 @@ MCODE_FAILURE_MAX = 500  # characters of its reason kept in the record
 
 
 def mcode_failure(stderr: str) -> str:
-    """Why MiniMax Code says a call failed: the last line of its standard error when that line is its own report,
-    `mcode exec failed: <why>` (#929); else "". Only the last line counts: it is the program's last word as it exits,
-    after anything a command it ran may have printed."""
+    """Why MiniMax Code says a call failed, as it wrote it: the last line of its standard error when that line is its
+    own report, `mcode exec failed: <why>` (#929); else "". Only the last line counts: it is the program's last word as
+    it exits, after anything a command it ran may have printed."""
     lines = stderr.strip().splitlines()
     last = lines[-1].strip() if lines else ""
-    return last[len(MCODE_FAILED):].strip()[:MCODE_FAILURE_MAX] if last.startswith(MCODE_FAILED) else ""
+    return last[len(MCODE_FAILED):].strip() if last.startswith(MCODE_FAILED) else ""
 
 
 def mcode_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
@@ -413,7 +451,8 @@ def mcode_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
     Run can go on, so it is read as a login stop whatever the reason says."""
     out = parse_mcode_json(stdout, exit_code)
     if not out.ok and (why := mcode_failure(stderr)):
-        out = dataclasses.replace(out, output=f"{out.output} It said: {why}", error=why)
+        out = dataclasses.replace(out, output=f"{out.output} It said: {wiped(why, MCODE_FAILURE_MAX)}",
+                                  error=why[:MCODE_FAILURE_MAX])
     out = _said(out, None, out.tokens)
     if not out.ok and exit_code == 3 and out.stop is None:
         out = dataclasses.replace(out, stop=Login())
@@ -435,6 +474,32 @@ MCODE_PREAMBLE = ("(Kernel note: you are MiniMax Code; the instructions below we
                   "when your turn ends and nothing notifies you afterwards, so never end a turn while a subagent or a "
                   "command you started is still running in the background. Wait for it in this turn, then write what the "
                   "instructions ask you to write. " + _SKILLS_NOTE)
+
+
+# A program whose instances get a pstack copy of their own, and the folder under the instance's home it is written to.
+# The Kernel's copy opens in every sandbox, but the macOS sandbox does not let an instance look up the folders above it,
+# so a file reader that resolves a path before it opens it is refused there: Cursor's is (measured 2026-12-22 on
+# cursor-agent 2.0.21), MiniMax Code's has not been measured. Every folder above an instance's home can be looked up.
+# Claude Code and Codex open the path as it is and read the Kernel's copy, which no instance can change.
+CURSOR_PLUGIN_DIR = "pstack-0f15c51a"  # where cursor-agent finds the copy as a plugin too (cursor_plugin_files)
+OWN_PSTACK = {"cursor": f".grok/installed-plugins/{CURSOR_PLUGIN_DIR}", "mcode": "pstack"}
+
+
+def pstack_dir(inst: launcher.Instance) -> Path:
+    """The pstack folder this instance is told to read: what {pstack} in its prompt stands for (calls.with_paths)."""
+    own = OWN_PSTACK.get(inst.program)
+    return inst.home / own if own else launcher.PLUGINS["pstack"].copy
+
+
+def own_pstack_files(inst: launcher.Instance) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """Launch.files and Launch.executable that write the instance's own pstack copy (OWN_PSTACK): every file of the
+    Kernel's copy, and those it ships executable, which a skill runs by path. The home is wiped before each call, so each
+    launch writes them again. A .DS_Store Finder made in the copy is left out: it is not skill content and not text."""
+    copy, folder = launcher.PLUGINS["pstack"].copy, OWN_PSTACK[inst.program]
+    held = [(f"{folder}/{p.relative_to(copy).as_posix()}", p) for p in sorted(copy.rglob("*"))
+            if p.is_file() and p.name not in launcher.PLUGIN_COPY_IGNORED]
+    return (tuple((rel, p.read_text(encoding="utf-8")) for rel, p in held),
+            tuple(rel for rel, p in held if p.stat().st_mode & 0o111))
 
 
 def codex_prompt(prompt: str, resumed: bool, preamble: str = CODEX_PREAMBLE) -> str:
@@ -1113,9 +1178,11 @@ def mcode_argv(settings: Mcode, inst: launcher.Instance, resume_session: str | N
 
 
 def mcode_launch(inst: launcher.Instance, settings: Mcode, argv: list[str], prompt: str) -> launcher.Launch:
-    """MiniMax Code: SIA's own data directory (its login, which it refreshes there), the prompt on standard input."""
+    """MiniMax Code: SIA's own data directory (its login, which it refreshes there), its own pstack copy, the prompt on
+    standard input."""
+    files, executable = own_pstack_files(inst)
     return launcher.Launch(tuple(argv), env=(("MINIMAX_DATA_DIR", str(settings.data_dir)),), secret=MCODE_DATA,
-                           stdin=prompt)
+                           files=files, executable=executable, stdin=prompt)
 
 
 class McodeAdapter:
@@ -1153,19 +1220,20 @@ class McodeAdapter:
 # The table -m names, the model cursor.model defaults to, and the most turns one call may take.
 CURSOR_MODEL, CURSOR_MODEL_NAME, CURSOR_MAX_TURNS = "minimax-m4", "MiniMax-M4", 200
 CURSOR_MODEL_MAX = 128  # the longest cursor.model may be
-# The plugin cursor loads from its own GROK_HOME (cursor_plugin_files): launcher.PLUGINS[CURSOR_PLUGIN], staged under
-# the folder CURSOR_PLUGIN_DIR, which the registry and the config both name.
-CURSOR_PLUGIN, CURSOR_PLUGIN_DIR = "pstack", "pstack-0f15c51a"
+# The plugin cursor loads from its own GROK_HOME (cursor_plugin_files): launcher.PLUGINS[CURSOR_PLUGIN], in the folder
+# CURSOR_PLUGIN_DIR, which the registry names.
+CURSOR_PLUGIN = "pstack"
 CURSOR_PREAMBLE = ("(Kernel note: you are Cursor; the instructions below were written for Claude Code too. Where they mention "
                    "the Agent tool or subagents, do those steps yourself, one after another. The pstack plugin is "
                    "installed; read its poteto-mode guide at "
-                   f"{launcher.PLUGINS[CURSOR_PLUGIN].copy}/skills/poteto-mode/SKILL.md and work that way.)\n\n")
+                   "{pstack}/skills/poteto-mode/SKILL.md and work that way.)\n\n")  # calls.call fills in {pstack}
 
 
 @dataclass(frozen=True)
 class Cursor:
     """The Kernel config's "cursor": the endpoint and the key file only the Kernel's gateway uses, its token limits, the
-    model that endpoint is asked for, and the model each role asks for when cursor.models names one."""
+    model that endpoint is asked for, and the model each role asks for when cursor.models names one (the keeper's:
+    asked_model)."""
     section = "cursor"  # the section these settings are read from (the name the gateway's table keys it by)
     base_url: str
     key_file: Path
@@ -1188,7 +1256,7 @@ def _cursor_model_name(name, where: str) -> str:
 def cursor_settings(raw) -> Cursor:
     """Read the Kernel config's "cursor"; raise ConfigError when it is written wrong. Where the key file is and whether it
     can be read is for cursor_problem to check before work starts. cursor.models, when written, names the model of a role
-    (the roles MODELS knows); a role it leaves out uses cursor.model."""
+    (the roles MODELS knows); a role it leaves out uses cursor.model, except the keeper (asked_model)."""
     if not isinstance(raw, dict):
         raise ConfigError("SIA did not start: a seat uses Cursor, but the Kernel config has no \"cursor\" section. Write: "
                           "{\"base_url\": \"https://...\", \"key_file\": \"/absolute/path\", "
@@ -1220,6 +1288,12 @@ def cursor_model_for(settings: Cursor, role: str) -> str:
     return settings.models.get(role, settings.model)
 
 
+def asked_model(adapter: Adapter, role: str) -> str | None:
+    """The model the Kernel may ask itself for this role (calls.ask): the one cursor.models names, "" when it names none.
+    Never cursor.model: whoever judges for a person is named by one. None: this program's model cannot be asked so."""
+    return adapter.settings.models.get(role, "") if isinstance(adapter, CursorAdapter) else None
+
+
 def cursor_config(settings: Cursor, port: int, role: str = "") -> str:
     """The config.toml of the instance's own GROK_HOME: the model table -m names, whose model is the one this role asks
     for (cursor_model_for; the name the gateway passes on to the endpoint), and the plugin cursor loads
@@ -1231,25 +1305,16 @@ def cursor_config(settings: Cursor, port: int, role: str = "") -> str:
 
 
 def cursor_plugin_files(inst: launcher.Instance) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
-    """The pstack copy the Kernel holds, staged where cursor-agent finds plugins by itself, and which staged files stay
-    executable. The files are every file of the copy under .grok/installed-plugins/<folder>, then the registry.json that
-    names that folder a local plugin. The home is wiped before each call, so each launch stages it again; nothing is
-    downloaded and the copy is not changed. A file the copy ships executable (any of the three execute bits) is in the
-    second tuple, under the same staged path: a skill runs such a helper by its path. registry.json is written here and
-    has no such bit. Measured 2026-12-16 (grok 2.0.21): a staged copy is found, trusted and enabled without `cursor-agent
-    plugin install`, and a plugin the config does not enable is put on the disabled list. Claude Code gets the same
-    copy as --plugin-dir; cursor-agent has no such flag. A .DS_Store Finder made in the copy is left out: it is not
-    skill content and not text."""
+    """The instance's own pstack copy (own_pstack_files), written where cursor-agent finds plugins by itself, then the
+    registry.json that names its folder a local plugin. Nothing is downloaded. Measured 2026-12-16 (grok 2.0.21): the
+    copy is found, trusted and enabled without `cursor-agent plugin install`, and a plugin the config does not enable is
+    put on the disabled list. Claude Code gets the Kernel's copy as --plugin-dir; cursor-agent has no such flag."""
     plugin = launcher.PLUGINS[CURSOR_PLUGIN]
-    folder = f".grok/installed-plugins/{CURSOR_PLUGIN_DIR}"
-    held = tuple(p for p in sorted(plugin.copy.rglob("*"))
-                 if p.is_file() and p.name not in launcher.PLUGIN_COPY_IGNORED)
-    files = tuple((f"{folder}/{p.relative_to(plugin.copy).as_posix()}", p.read_text(encoding="utf-8")) for p in held)
-    executable = tuple(rel for (rel, _), p in zip(files, held) if p.stat().st_mode & 0o111)
+    files, executable = own_pstack_files(inst)
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     registry = {"version": 1, "repos": {CURSOR_PLUGIN_DIR: {
         "kind": {"type": "Local", "source_path": str(plugin.copy)}, "installed_at": now, "updated_at": now,
-        "path": str(inst.home / folder), "plugins": {plugin.name: {"version": plugin.version}}}}}
+        "path": str(pstack_dir(inst)), "plugins": {plugin.name: {"version": plugin.version}}}}}
     files = (*files, (".grok/installed-plugins/registry.json", json.dumps(registry, indent=2) + "\n"))
     return files, executable
 
@@ -1273,10 +1338,57 @@ def cursor_problem(settings: Cursor, sia_home: Path) -> str:
     return ""
 
 
-def cursor_outcome(stdout: str, exit_code: int) -> CallOutcome:
+CURSOR_REPORT = "Error: "
+CURSOR_REPORT_MAX = 500  # characters of its report kept in the record
+# How EGRESS_BOOT ends when it cannot listen on the call's port: cursor-agent never started.
+PORT_IN_USE = re.compile(r"OSError: \[Errno \d+\] Address already in use \(while attempting to bind on address "
+                         r"\('127\.0\.0\.1', (\d+)\)\)\Z")
+
+
+def endpoint_settings(section: str) -> str:
+    """What to look at when a relaying program's model endpoint turns it down, by the name of its config section."""
+    return f"{section}.base_url and the model names in the Kernel config's {section} section"
+
+
+def cursor_failure(stderr: str, started: bool, exit_code: int) -> tuple[str, str, bool]:
+    """Why a call with no result line failed, what a person can do, and whether that is a cause of the program's own
+    (CallOutcome.own_cause). cursor-agent prints no result line then: its reason is its last report on standard error,
+    `Error: <why>` on one line or `Error: ... {"message", "http_status"}`. Only a report that ends the text counts, so
+    what a command printed after one is not taken for the program's words."""
+    lines = stderr.strip().splitlines()
+    if not started and lines and (port := PORT_IN_USE.search(lines[-1])):
+        return (f"Cursor did not start: port {port[1]}, its way to the model gateway, was in use by another program on "
+                f"this machine.", f"Approve the Order again: a new Run takes another port. `lsof -nP -i :{port[1]}` shows who "
+                                  "uses this one.", True)
+    at = max((i for i, line in enumerate(lines) if line.startswith(CURSOR_REPORT)), default=None)
+    report = "" if at is None else "\n".join(lines[at:])[len(CURSOR_REPORT):]
+    said = report if at == len(lines) - 1 else ""
+    if not said and "{" in report:
+        try:
+            refused = json.loads(report[report.index("{"):])
+        except (ValueError, RecursionError):
+            refused = {}
+        if refused.get("message"):
+            status = refused.get("http_status")
+            return (f"Cursor said: {wiped(str(refused['message']), CURSOR_REPORT_MAX)}.",
+                    f"Check {endpoint_settings(Cursor.section)}.", isinstance(status, int) and status < 500)
+    if said == "max turns reached":
+        return (f"Cursor reached its cap of {CURSOR_MAX_TURNS} turns for one call before it finished.",
+                "What it wrote is kept in the workspace; the Kernel takes no result from it, because nothing says a call "
+                "that was cut off had finished its work. Split the Order into smaller ones.", True)
+    return (f"Cursor said: {wiped(said, CURSOR_REPORT_MAX)}." if said else
+            f"Cursor gave no result (it exited with code {exit_code})."), "Read its full output in this Run's process log.", False
+
+
+def cursor_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
     """cursor-agent's output: its result line, read as Claude Code's is. It reports neither dollars (total_cost_usd) nor the
-    model (modelUsage): the cost is unknown (None) and the model name stays empty. Its usage (camelCase) is this call's tokens."""
+    model (modelUsage): the cost is unknown (None) and the model name stays empty. Its usage (camelCase) is this call's tokens.
+    With no result line, why it failed is on standard error (cursor_failure): words for the record, never a stop, which
+    only the gateway decides for a program that relays (ADR-0035)."""
     out, usage = parse_claude_json(stdout, exit_code), {}
+    if out.session_total_usd is None:
+        why, fix, own = cursor_failure(stderr, bool(out.session_id), exit_code)
+        out = dataclasses.replace(out, output=why, fix=fix, own_cause=own)
     for line in stdout.splitlines():
         try:
             ev = json.loads(line)
@@ -1412,7 +1524,7 @@ class CursorAdapter:
                                stdin=cursor_prompt(prompt, bool(resume)))
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
-        return cursor_outcome(stdout, exit_code)
+        return cursor_outcome(stdout, exit_code, stderr)
 
     def unready(self, k) -> Unready | None:
         """Its program is where an instance can run it; its model key is where no instance can read it and the Kernel can."""
@@ -1754,6 +1866,36 @@ def usage_of(data) -> dict | None:
     return {"input": total_in - cached, "cache_read": cached, "cache_write": 0, "output": out, "reasoning": reasoning}
 
 
+def chat_answer(status: int, body: bytes) -> CallOutcome:
+    """What a Chat Completions reply says to a question asked with no tools (calls.ask). ok only for one text the
+    assistant finished by itself, in a reply that says nothing against it; else output is the Kernel's words for what was
+    wrong, and error the endpoint's own: those can name an account, an address or a path, so they stay in local records."""
+    try:
+        data = json.loads(body, object_pairs_hook=once)
+    except (ValueError, RecursionError):
+        data = None
+    data = data if isinstance(data, dict) else {}
+    error, choices = data.get("error"), data.get("choices")
+    choice = choices[0] if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict) else {}
+    message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+    end, said = choice.get("finish_reason"), error.get("message") if isinstance(error, dict) else error
+    if status != 200 or error:
+        why = f"HTTP {status}" + (" and an error" if status == 200 else "")
+    elif message.get("role") != "assistant":
+        why = "HTTP 200 and a reply that is not one whole answer"
+    elif message.get("refusal"):
+        why, said = "the model refused to answer", message["refusal"]
+    elif message.get("tool_calls") or message.get("function_call"):
+        why = "the model asked for a tool, and it was offered none"
+    elif end != "stop":
+        why, said = "the model's answer was cut off", f"finish_reason {end}"
+    elif not isinstance(message.get("content"), str) or not message["content"].strip():
+        why = "the model's answer is empty"
+    else:
+        return CallOutcome(True, None, message["content"])
+    return CallOutcome(False, None, why, error=wiped(str(said or ""), CURSOR_REPORT_MAX))
+
+
 def spent(t: dict) -> int:
     """How many tokens one usage holds in all (reasoning is already in the output)."""
     return t["input"] + t["cache_read"] + t["cache_write"] + t["output"]
@@ -1809,6 +1951,13 @@ class _Scrub:
         return data[:len(data) - n]
 
 
+def keyless(key: str, body: bytes) -> bytes:
+    """body, a whole reply in JSON, without the key however JSON spells it, also in JSON inside one of its strings: as it
+    is, with escaped slashes, or in \\u escapes. _Scrub finds only the first."""
+    spelled = "".join(rf"(?:\\*{re.escape(c)}|\\+u(?i:{ord(c):04x}))" for c in key)
+    return re.sub(rf"(?<!\\){spelled}".encode(), b"[key]", body)
+
+
 @dataclass
 class Reply:
     status: int
@@ -1840,6 +1989,8 @@ class Gateway:
         # Upstream 429s in this call; the streak since the last success and when it began; once they read as the
         # quota used up (_heard), when to try again. hit_text then says why the call ended.
         self.refused, self.streak, self.streak_at, self.refused_until = 0, 0, 0.0, None
+        # Answers of 500 and up, or no connection at all, since the service last answered anything else; and the last one.
+        self.unserved, self.unserved_last = 0, ""
         self.closed, self.server = False, None
         self._lock, self._idle = threading.Lock(), threading.Condition()
         self._busy, self._conns = 0, set()
@@ -1859,6 +2010,9 @@ class Gateway:
         except Exception as e:  # noqa: BLE001 - say only which kind, never its words
             if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError)):
                 self._charge(_estimate(len(body), 0))  # already sent, so it may be billed: count more, not less
+            if not self.closed:  # closed: the Kernel cut this connection itself
+                with self._lock:
+                    self.unserved, self.unserved_last = self.unserved + 1, f"could not be reached ({type(e).__name__})"
             return _refusal(502, f"Cannot reach the model gateway ({type(e).__name__})")
         got = {k.lower(): v for k, v in got.items()}
         if 300 <= status < 400 or got.get("content-encoding", "identity").lower() != "identity":
@@ -1891,6 +2045,7 @@ class Gateway:
         REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up: the call ends (cut) and the Run
         waits until refused_until. Only the status, the count and that time are kept."""
         with self._lock:
+            self.unserved, self.unserved_last = (self.unserved + 1, f"answered HTTP {status}") if status >= 500 else (0, "")
             if status < 300:
                 self.streak = 0
             if status == 401 and not self.hit:  # the key was refused: a login problem, nothing more goes upstream (ADR-0042)
@@ -1941,16 +2096,28 @@ class Gateway:
         The upstream refusing for quota ends it at once: OpenCode would only retry."""
         return self.refused_until is not None or (bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS)
 
-    def ended_by(self) -> Quota | Cap | Login | None:
+    def ended_by(self) -> Quota | Cap | Login | Unavailable | None:
         """What of the gateway's stops the call: its cap for the call or the Run, its daily cap (try again tomorrow), the
-        upstream's quota refusal (try again when it said), or a refused model key (a login problem). hit_text says which."""
+        upstream's quota refusal (try again when it said), or a refused model key (a login problem): hit_text says which.
+        Else a service that was not there for the program's last request: not_served says so. That one cuts nothing: the
+        program retries for as long as it does, and it counts only when the call then failed and the program named no
+        cause of its own. A request the agent makes itself (curl to this port) cannot be told from the program's: both
+        come through one port, with a key and a model name the agent can read."""
         if self.hit in ("per_call", "per_run"):
             return Cap()
         if self.hit == "login":
             return Login()
         if self.hit:
             return Quota(tomorrow())
-        return Quota(self.refused_until) if self.refused_until is not None else None
+        if self.refused_until is not None:
+            return Quota(self.refused_until)
+        return Unavailable() if self.unserved else None
+
+    def not_served(self, out: CallOutcome) -> CallOutcome:
+        """out, a failed call, with ended_by's Unavailable as its stop: what the service did, then the program's words."""
+        times = f"{self.unserved} times in a row" if self.unserved > 1 else "once, and the program gave up"
+        return dataclasses.replace(out, stop=Unavailable(), output=f"Its endpoint {self.unserved_last} {times}. {out.output}",
+                                   fix=f"If it keeps happening, check {endpoint_settings(self.settings.section)}.")
 
     # ---- the socket side
 
@@ -1966,10 +2133,9 @@ class Gateway:
     def stop(self) -> None:
         """Stop passing requests on, and wait until the ones in flight are booked."""
         self.closed = True
-        if self.server is None:
-            return
-        self.server.shutdown()
-        self.server.server_close()
+        if self.server is not None:  # none when the Kernel itself asks (calls.ask)
+            self.server.shutdown()
+            self.server.server_close()
         for conn in list(self._conns):
             try:
                 conn.sock.shutdown(socket.SHUT_RDWR)

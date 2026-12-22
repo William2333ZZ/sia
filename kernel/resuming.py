@@ -40,9 +40,9 @@ def person_reason(reason) -> bool:
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
 #   they wait for a condition, not a fix, and nothing here changes when or how.
-# crash / service / github: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
+# crash / service / github / model: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
 WAITS = ("plan", "seat", "login")
-COUNTED = ("crash", "service", "github")
+COUNTED = ("crash", "service", "github", "model")
 CAUSE_PLAIN = {
     "answered": "everything it waited for is answered",
     "plan": "waiting for the plan usage to reset",
@@ -51,6 +51,7 @@ CAUSE_PLAIN = {
     "crash": "SIA's Kernel process exited by accident",
     "service": "the system ended the dispatcher (service restart, shutdown)",
     "github": "GitHub cannot be reached",
+    "model": "its model service was not available",
 }
 PERSON_PLAIN = ("the decision-maker stopped it (`sia stop`, or Ctrl-C or closing the terminal of `sia serve`). "
                 "A person decides whether to carry on: `sia resume` or `sia abandon`")
@@ -107,6 +108,7 @@ class Now:
     settings: Settings = Settings()
     can_start: bool = False                  # the dispatcher checked this round that a new worker would come up
     closed: frozenset = frozenset()          # programs a dispatch gate holds (ADR-0021)
+    failing: frozenset = frozenset()         # those of closed held for failing in a row
     asked: frozenset = frozenset()           # Runs with open decision-maker items
     holding: frozenset = frozenset()         # Kernel Line Runs held for an approval or the guard (ADR-0023)
     person: frozenset = frozenset()          # Runs a person stopped with `sia stop` after they last started
@@ -160,10 +162,12 @@ def decide(a: dict, now: Now) -> Verdict:
     if now.halted:
         return Verdict("later", kind, f"{plain}; the guard is in its \"stopped\" state (someone used the emergency stop). "
                                       "It does not carry on by itself until that is lifted")
-    held = sorted(p for p in (a.get("programs") or {}).values() if p in now.closed)
+    # A Run its model service stopped goes on past the failure gate: such stops close it, and only a success opens it.
+    closed = now.closed - now.failing if kind == "model" else now.closed
+    held = sorted(p for p in (a.get("programs") or {}).values() if p in closed)
     if held:
         return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
-    done = [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
+    done = counted(a)
     if len(done) >= s.max_per_run:
         return Verdict("person", kind, f"{plain}; the Kernel has resumed it {len(done)} times by itself. Stopped again, it goes to a person: "
                                        "`sia resume` or `sia abandon`", used_up=True)
@@ -179,6 +183,11 @@ def decide(a: dict, now: Now) -> Verdict:
     if not now.can_start:
         return Verdict("later", kind, f"{plain}; it carries on once the dispatcher has checked it can start a new supervisor (login, config)")
     return Verdict("now", kind, plain)
+
+
+def counted(a: dict) -> list[dict]:
+    """The Run's automatic resumes that count toward its cap."""
+    return [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
 
 
 def probe_key(a: dict) -> str:
@@ -231,8 +240,7 @@ def ended_by_guard(k, a: dict) -> bool:
 class History:
     """What the event log says about stops: read whole the first time, then only what was appended."""
 
-    MARKS = (b'"attempt_started"', b'"attempt_resumed"', b'"stop_requested"', b'"guard_rolled_back"',
-             b'"self_resume_gave_up"')
+    MARKS = (b'"attempt_started"', b'"attempt_resumed"', b'"stop_requested"', b'"guard_rolled_back"')
 
     def __init__(self, k) -> None:
         self.file = k.record.events_file
@@ -243,7 +251,6 @@ class History:
         self.started: set[str] = set()           # Runs that have started at least once
         self.person: set[str] = set()            # a person stopped it (`sia stop`) after it last started
         self.rolled: set[str] = set()            # the guard rolled the Kernel back after it last started
-        self.told: set[tuple[str, int]] = set()  # (Run, resumes) already handed to a person
 
     def read(self) -> History:
         try:
@@ -278,8 +285,6 @@ class History:
             self.person.add(rid)
         elif kind == "guard_rolled_back":
             self.rolled |= self.started
-        elif kind == "self_resume_gave_up" and rid:
-            self.told.add((rid, e.get("resumes")))
 
     def stopped_by(self, runs) -> tuple[set[str], set[str]]:
         """(named by a `sia stop` after they last started, started before the last rollback) among these Runs.
@@ -295,7 +300,8 @@ def _now(k, history: History, paused: list[dict], asked, can_start: bool, closed
     s, _ = settings(k.config.raw())
     person, rolled = history.read().stopped_by([a["id"] for a in paused])
     holding = {a["id"] for a in paused if runs.is_waiting(a) and kernel_flow.holding(k, a)}
-    return Now(time.time(), s, can_start, frozenset(closed), frozenset(asked), frozenset(holding),
+    failing = frozenset(p for p in closed if closed[p].kind == "failures")
+    return Now(time.time(), s, can_start, frozenset(closed), failing, frozenset(asked), frozenset(holding),
                frozenset(person), frozenset(rolled), guard_halted(k), dict(github))
 
 
@@ -321,7 +327,7 @@ class Resumer:
 
     def verdicts(self, attempts: list[dict], busy, can_start: bool, closed) -> list[tuple[dict, Verdict]]:
         """This round's verdict, in Run order, for every Run nobody is working on that stopped for a cause this ADR
-        added (crash, service, github). Answered questions and plan, seat and login waits are not here: the
+        added (COUNTED). Answered questions and plan, seat and login waits are not here: the
         dispatcher's own loops carry those on, as before."""
         paused = [a for a in attempts if runs.is_stopped(a) and a.get("stop_kind") in COUNTED
                   and a["id"] not in busy]
@@ -371,22 +377,22 @@ class Resumer:
             return  # a person ended it a moment ago; its worker will see that and leave
         a.setdefault("self_resumed", []).append({"at": round(time.time(), 3), "cause": v.cause})
         k.runs.save(a)
-        count = sum(1 for x in a["self_resumed"] if x.get("cause") in COUNTED)
+        count = len(counted(a))
         k.record.event("self_resumed", attempt_id, cause=v.cause, count=count if v.cause in COUNTED else None,
                        why=v.why)
 
     def hand_over(self, a: dict, v: Verdict, dm) -> None:
-        """The Run stopped again with its automatic resumes used up: tell the person once."""
-        key = (a["id"], a.get("resumes", 0))
-        if key in self.history.told:
+        """The Run stopped again with its automatic resumes used up: write that on it and tell the person, once."""
+        if runs.given_up(a) or not runs.is_stopped(a := self.k.runs.get(a["id"])):
             return
-        self.history.told.add(key)
-        done = sum(1 for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED)
-        self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=key[1], count=done)
+        a["given_up"] = a.get("resumes", 0)
+        self.k.runs.save(a)
+        done = len(counted(a))
+        self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=a["given_up"], count=done)
         try:
             dm.report(f"Run {a['number']} stopped again ({CAUSE_PLAIN[v.cause]}). The Kernel has resumed it {done} times by itself, "
                       f"so it does not resume it this time. Read the reason, then run `sia resume {a['number']}` to carry on, "
-                      f"or `sia abandon {a['number']}` to abandon it.")
+                      f"or `sia abandon {a['number']}` to abandon it. Reason: {a.get('reason', '')}")
         except (ConfigError, OSError):
             pass  # the event above is the record; a broken channel must not stop the dispatcher
 
@@ -401,7 +407,7 @@ def status_line(k) -> str:
         return problem
     if not s.enabled:
         return ("Self-resume is off (self_resume.enabled is false in the Kernel config): Runs stopped because the Kernel process "
-                "exited by accident, the system ended it, or GitHub could not be reached all wait for your `sia resume`.")
+                "exited by accident, the system ended it, or GitHub or a model service could not be reached all wait for your `sia resume`.")
     attempts = k.runs.all()
     mine = [a for a in attempts if runs.is_stopped(a) and a.get("stop_kind") in (*COUNTED, "guard")]
     if not mine:

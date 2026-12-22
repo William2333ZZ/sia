@@ -29,7 +29,7 @@ from kernel import filelock, runs
 
 # State file format version. No change needed when only adding fields an old Kernel ignores; add one when an old Kernel can no longer read what is written.
 STATE_FORMAT = 1
-# The release this Kernel is. CHANGELOG.md's newest heading and the README's install tag say the same
+# The release this Kernel is. CHANGELOG.md's newest heading and the README's newest release say the same
 # (tests.test_release).
 VERSION = "0.1.0"
 RUNNING_ROOT = Path(os.path.realpath(Path(__file__).parent.parent))  # which tree this process's code comes from
@@ -96,6 +96,18 @@ def about() -> str:
         where = f"Kernel code at {RUNNING_ROOT}, outside the Kernel store"
     number = VERSION if tagged else f"{VERSION}+{commit[:8] if isinstance(commit, str) and commit else 'unreleased'}"
     return f"SIA {number} ({where})"
+
+
+def entry() -> Path:
+    """The bin/sia to name in a command a person will type: this code's own, or, for a copy in a home's Kernel store, the
+    one of the checkout that home takes its Kernels from. A stored copy can be the broken Kernel they have to leave."""
+    own = RUNNING_ROOT / "bin" / "sia"
+    try:
+        repo = json.loads((RUNNING_ROOT.parent / "current.json").read_text())["repo"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return own
+    theirs = Path(repo or RUNNING_ROOT) / "bin" / "sia"
+    return theirs if theirs.is_file() else own
 
 
 def _checkout() -> tuple[bool, str | None]:
@@ -465,7 +477,7 @@ def hand_over(argv: list[str]) -> None:
     pre.add_argument("--home", default=os.environ.get("SIA_HOME"))
     pre.add_argument("cmd", nargs="?")
     known, _ = pre.parse_known_args(argv)
-    if not known.home or known.cmd in ("switch-kernel", "-h", "--help") or (
+    if not known.home or known.cmd in ("switch-kernel", "demo", "-h", "--help") or (
             known.cmd is None and "--version" not in argv):
         return
     home = Path(known.home)
@@ -484,6 +496,10 @@ def hand_over(argv: list[str]) -> None:
     if known.cmd is None and version_of(target) is None:  # a Kernel before 0.1.0 has no --version: the entry answers
         print(f"{about()}\nThis home's current Kernel, {cur}, is older than 0.1.0 and has no version number.")
         sys.exit(0)
+    if known.cmd == "start" and not (target / "kernel" / "start.py").is_file():
+        print(f"This home's current Kernel, {cur}, is older than `sia start`. Switch the home to a newer Kernel first "
+              "(`sia switch-kernel <version>`), or use its own `sia doctor` and `sia project onboard`.")
+        sys.exit(runs.EXIT_REFUSED)
     sys.stdout.flush()
     sys.stderr.flush()
     os.execv(sys.executable, [sys.executable, str(target / "bin" / "sia"), *argv])

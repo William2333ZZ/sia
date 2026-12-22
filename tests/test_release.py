@@ -30,8 +30,7 @@ class Release(unittest.TestCase):
     def test_the_changelog_and_the_readme_name_the_kernels_version(self):
         newest = re.search(r"^## (\S+)", (REPO / "CHANGELOG.md").read_text(), re.M)
         self.assertEqual(newest and newest.group(1), kernels.VERSION)
-        self.assertIn(f"git clone --branch v{kernels.VERSION} https://github.com/William2333ZZ/sia.git",
-                      (REPO / "README.md").read_text())
+        self.assertIn(f"The newest release is `v{kernels.VERSION}`", (REPO / "README.md").read_text())
 
     def test_sia_version_says_it_without_a_home(self):
         out = subprocess.run([sys.executable, str(REPO / "bin" / "sia"), "--version"], capture_output=True, text=True,

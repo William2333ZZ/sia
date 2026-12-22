@@ -1,11 +1,92 @@
 # SIA
 
-SIA runs coding agents on your machine. You write an Order and approve it. One agent builds it in a sandbox, a
-second agent reviews it, and the Kernel runs the checks and merges the result. SIA improves its own code with
-the same loop.
+SIA runs coding agents on your machine. You write a request, called an Order, and approve it. One agent builds it
+in a sandbox, and a second agent reviews it. SIA then runs your project's checks itself, and merges the change only
+when they pass.
 
-SIA runs on macOS. Linux is experimental: it was built and unit-tested with Linux mocked and has not run on a
-real Linux machine. Some messages, mostly from SIA's own part, are still in Chinese; they are being translated.
+## Try it
+
+You need macOS ([Linux](#linux-experimental) is experimental), `git`, and Python 3.10 or newer from outside your home
+folder, such as Homebrew's. You need no account, no API key and no model.
+
+```bash
+git clone https://github.com/William2333ZZ/sia.git
+cd sia
+bin/sia demo
+```
+
+The demo takes about 10 seconds. It makes a small sample project in a new temporary folder, files one Order for it,
+and asks you to approve the Order. Then it runs the Order and prints each stage as it passes:
+
+```text
+  1. The implementer changed the code, in a sandbox.
+  2. The reviewer, a separate agent in its own sandbox, got that exact copy and passed it.
+  3. The Kernel ran the project's tests on the result, in a sandbox. They passed.
+  4. The Kernel merged it into main.
+```
+
+The two agents in the demo are scripted: they give fixed answers. The sandboxes, the checks and the merge are the
+ones that real work uses, and the Kernel is the part of SIA that runs them. At the end you see the merged change,
+where the files are, the command that removes them, and the command that starts real work.
+
+## Use it on your project
+
+Real work also needs [Claude Code](https://claude.com/claude-code) and a Claude subscription: Runs use your plan.
+Your project must be a git repository. In the same clone, name its folder:
+
+```bash
+bin/sia start ~/code/my-app
+```
+
+`sia start` says what each step does, and asks before it changes anything:
+
+1. It checks this machine: Python, the sandbox, `git` and Claude Code.
+2. It makes a home for SIA, `~/sia-home` unless you name another folder outside your git repositories. You set the two
+   caps of a Run: minutes, and dollars at public prices. The dollars are a backstop; what you spend is your plan's usage.
+3. Claude Code signs you in, in your browser, and makes a token for SIA's agents. SIA never sees your password, and
+   your own Claude Code login stays as it is.
+4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix. One check asks an agent for one word,
+   which uses a little of your plan.
+5. It asks for the command that tests your project, shows what it will do, connects the project, and tries the command
+   once in the sandbox. SIA works on its own copy and never writes in your folder.
+6. It prints the commands for your first Order. It runs none of them.
+
+Answer `n` to stop. It then prints the command that goes on from there and skips what is done. To do the steps one by
+one, see [Set up by hand](docs/operator-guide.md#set-up-by-hand).
+
+This page describes the code on `master`. The newest release is `v0.1.0`, which has neither `sia demo` nor
+`sia start`; [CHANGELOG.md](CHANGELOG.md) lists the releases.
+
+## Your first Order
+
+Write what you want in a file, `order.md`, in the clone: what to change, where, and what counts as done. The agents see
+only this text. Then, still in the clone:
+
+```bash
+export SIA_HOME="$HOME/sia-home"
+alias sia="python3 '$PWD/bin/sia'"
+sia order add --project my-app --title "Add a --version flag" --body-file order.md
+sia approve 1
+sia serve --until-idle
+git -C ~/code/my-app pull --no-rebase --no-edit "$SIA_HOME/kernel/state/projects/my-app/local.git" main
+```
+
+- The first two lines make `sia` a command in this terminal.
+- Nothing runs before `sia approve`. `sia serve` then does the work, and `sia status` says how it went.
+- SIA merges the change into its own copy, and only when your test command exits 0. The last line brings the result
+  into your folder.
+- To deliver to a GitHub repository instead, log in to `gh` and see
+  [Orders on GitHub](docs/operator-guide.md#orders-on-github). The repository must be private.
+
+## What makes SIA different
+
+- **It picks its own next work.** When its queue is empty, SIA can draft the next Orders toward its goal. This is
+  off until you turn it on, and you approve each Order unless you also turn on automatic approval.
+- **It changes its own code, behind checks.** Its orchestration and its prompts are code that Runs can change. The
+  Kernel tests every new version before SIA uses it, and agents cannot write the Kernel.
+- **It rolls back.** The Kernel keeps every version, and `sia rollback <version>` returns to any of them.
+
+Some messages, mostly from SIA's own part, are still in Chinese. They are being translated.
 
 ## Words
 
@@ -22,64 +103,6 @@ real Linux machine. Some messages, mostly from SIA's own part, are still in Chin
 | implementer, reviewer | The agent that makes the change, and the separate agent that judges it. |
 | keeper, guard | An optional agent the Kernel wakes for routine decisions; a small program that rolls back a new Kernel that fails to come up. |
 | owner | You. Only you edit the Kernel config and approve what needs a person. |
-
-## Install
-
-You need:
-
-- macOS. For Linux, read [Linux](#linux-experimental) first.
-- Python 3.10 or newer, installed outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot
-  read those. Homebrew's Python works. The `/usr/bin/python3` that ships with macOS is too old.
-- `git`. `gh`, logged in, only if your Orders or projects live on GitHub.
-- Claude Code. Runs use your Claude plan.
-
-```bash
-git clone --branch v0.1.0 https://github.com/William2333ZZ/sia.git
-cd sia
-export SIA_HOME="$HOME/sia-home"
-alias sia="python3 $PWD/bin/sia"
-sia init "$SIA_HOME" --usd 5 --minutes 60
-sia claude-login
-sia doctor
-```
-
-- `v0.1.0` is the newest release; [CHANGELOG.md](CHANGELOG.md) lists them. The clone is the Kernel your home
-  starts on, and SIA's own part starts from its first version, the seed.
-- `sia init` writes `$SIA_HOME/kernel/config.json` and nothing else: one seat, Claude Code as implementer and
-  reviewer, the local queue, pull requests left for you to merge, and the caps for each Run. `--minutes` caps a
-  Run's time. `--usd` is a backstop spend cap at public prices; your plan's usage is what you actually spend.
-  Add `--proxy http://HOST:PORT` if this machine reaches the internet only through an HTTP proxy.
-- `sia claude-login` gives agents a Claude login of their own, kept in the Kernel store; run it yourself, once.
-  Do not let them use your personal login: without this one they read your login keychain, which also holds your
-  GitHub login, so a misled agent could push or merge anywhere you can. SIA refuses Runs for projects until it
-  is stored. A home whose seats do not include Claude Code reads no keychain at all and needs no such login.
-- `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, Claude Code and disk space, then
-  makes one tiny call to check the agents' login. Each failure prints its fix. `--no-login-check` skips the call.
-
-## Your first Run
-
-Register a project folder that is a git repository, give it a check command, write the Order in `order.md`,
-and file it:
-
-```bash
-sia project onboard ~/code/my-app --check "python3 -m unittest" --dry-run
-sia project onboard ~/code/my-app --check "python3 -m unittest"
-sia order add --project my-app --title "Add a --version flag" --body-file order.md
-sia approve 1
-sia serve --until-idle
-sia status
-git -C ~/code/my-app pull "$SIA_HOME/kernel/state/projects/my-app/local.git" main
-```
-
-- `--dry-run` prints each step and how to undo it; the second command does it. The Kernel keeps the project in
-  a repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD.
-- The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. The merge
-  happens only when it exits 0.
-- In `order.md`, say what to change, where, and what counts as done. Agents see only this text.
-- When the Run ends, `sia status` says what happened. The last command brings the result into your folder;
-  until then SIA leaves your folder alone.
-- To deliver to a GitHub repository instead, switch to the GitHub queue (see the
-  [operator guide](docs/operator-guide.md#orders-on-github)) and onboard `<owner>/<repo>`. It must be private.
 
 ## Safety limits
 
@@ -112,7 +135,9 @@ sia --version
 
 - `switch-kernel` copies the release into the home and checks that it starts with your config; if it would not,
   nothing changes. Runs in progress finish on the Kernel they started on.
-- Leave the clone at its tag. It is the Kernel your home started on and the way back.
+- Switch only to a release newer than your clone. `v0.1.0` is older than this page.
+- Do not `git pull` in the clone instead. Until the first switch your home runs the clone's own code, so a pull would
+  change the Kernel without that check.
 
 To go back to the Kernel before:
 
@@ -136,7 +161,7 @@ clean home, has passed on macOS only. Codex does not run on Linux. Setup is in t
 
 | To | Read |
 |---|---|
-| Run SIA day to day: commands, config, GitHub, releases | [docs/operator-guide.md](docs/operator-guide.md) |
+| Run SIA day to day: set-up by hand, commands, config, GitHub, releases | [docs/operator-guide.md](docs/operator-guide.md) |
 | See what each release changed | [CHANGELOG.md](CHANGELOG.md) |
 | Give a project its own Line | [docs/build-your-own-line.md](docs/build-your-own-line.md) |
 | Know what the sandbox does and does not stop | [SECURITY.md](SECURITY.md) |

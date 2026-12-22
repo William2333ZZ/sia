@@ -92,7 +92,8 @@ class ARefusedKey(Case):
             other, self.sent = self.gateway(), []
             for _ in range(2):
                 self.ask(other, self.upstream(status))
-            self.assertEqual((other.ended_by(), len(self.sent)), (None, 2), status)
+            self.assertEqual((other.ended_by(), len(self.sent)),
+                             (agents.Unavailable() if status >= 500 else None, 2), status)
 
 
 class TheSettings(Case):

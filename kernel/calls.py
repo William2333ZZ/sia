@@ -6,19 +6,24 @@ came to through the program's adapter (agents.CallOutcome), so nothing here depe
 caller goes through it: `call_agent` for the implementer or the reviewer in one step of a Run, `run_triage` for the
 triage Agent (ADR-0022), kernel_flow for the core reviewer, keeper for a keeper round. call_agent and run_triage take
 their instance from `new_instance` and book their cost and call record on the Run through `spend`.
+
+`ask` puts one question to a model with no agent program at all: the keeper on a home with none it can limit (ADR-0026).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import http.client
+import json
 import os
 import shutil
+import threading
 import time
 from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, filelock, launcher, limits, plan_usage, runs, sandbox_run, supply, versions
-from kernel.records import brief, duration
+from kernel.records import brief, duration, wiped
 
 
 def spend(a: dict, cost: Decimal, call: dict) -> None:
@@ -112,15 +117,24 @@ class NotStarted(limits.ConfigError):
     """The adapter would not start the call: adapter.launch refused it (a skill copy changed during the Run, ...)."""
 
 
-# In any prompt, this word stands for the folder of the pstack copy the Kernel holds (launcher.PLUGINS), which every
-# sandbox reads. Agents never worked the path out for themselves (no pstack file read in a-0500..a-0551), so the
-# Kernel states it: a prompt says "Read {pstack}/skills/poteto-mode/worker.md" and the agent gets a path it can open.
+# In any prompt, this word stands for the pstack folder the agent's program can read (agents.pstack_dir). Agents never
+# worked the path out for themselves (no pstack file read in a-0500..a-0551), so the Kernel states it: a prompt says
+# "Read {pstack}/skills/poteto-mode/worker.md" and the agent gets a path it can open.
 PSTACK = "{pstack}"
 WORKER = f"Read {PSTACK}/skills/poteto-mode/worker.md before anything else."  # the first line of every kickoff (worker.md)
 
 
-def with_paths(prompt: str) -> str:
-    return prompt.replace(PSTACK, str(launcher.PLUGINS["pstack"].copy))
+def with_paths(prompt: str, inst: launcher.Instance) -> str:
+    return prompt.replace(PSTACK, str(agents.pstack_dir(inst)))
+
+
+def closed_guide(k, inst: launcher.Instance, launch: launcher.Launch) -> str:
+    """Why the pstack guide this agent is told to read could not be read in its sandbox, or "" when it was, or it is
+    told none. Checked before every call: agents carried on without the guide and only their own words said so."""
+    guides = agents.pstack_dir(inst) / "skills/poteto-mode"
+    if not any(str(guides) in text for text in (*launch.argv, launch.stdin or "")):
+        return ""
+    return launcher.unreadable(inst, launch, guides / "worker.md", (k.kernel_dir,))
 
 
 def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: str, budget: Decimal,
@@ -128,21 +142,27 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     """Run one agent call in the sandbox and say how it ended: (ending, outcome).
 
     The adapter describes the start (adapter.launch) of the prompt with {pstack} filled in (with_paths); the Kernel
-    marks it an agent call, prepares the instance for it, hands over the secret it names, serves the model gateway when
-    it relays, runs it, saves back a login the program refreshed into a file of its own (launcher.adopt_login), and
-    has the adapter read what it printed: its standard output and the tail of its standard error (adapter.outcome).
+    fills it in the note the adapter put before the prompt too, marks it an agent call, prepares the instance for it,
+    hands over the secret it names, serves the model gateway when it relays, runs it, saves back a login the program
+    refreshed into a file of its own (launcher.adopt_login), and has the adapter read what it printed: its standard
+    output and the tail of its standard error (adapter.outcome). A guide the prompt names and the sandbox closes is
+    recorded (closed_guide); the call goes on.
 
     ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
     quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
-    (outcome.stop), which is not the work's fault. A Kernel ending always stands: a stop the program reports on a
-    call the Kernel ended is dropped. The program's plan reading after the call is saved (#38), with the one before it
-    in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError when the model gateway could
-    not be set up."""
+    (outcome.stop), which is not the work's fault. A model service that was not there is such a stop too, and ends as
+    error (agents.Unavailable): ask outcome.stop, not the ending, whether to pause. A Kernel ending always stands: a
+    stop the program reports on a call the Kernel ended is dropped. The program's plan reading after the call is saved
+    (#38), with the one before it in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError
+    when the model gateway could not be set up."""
     try:
-        launch = dataclasses.replace(adapter.launch(inst, with_paths(prompt), budget, resume), agent=True)
+        launch = adapter.launch(inst, with_paths(prompt, inst), budget, resume)
     except limits.ConfigError as e:
         raise NotStarted(str(e)) from e
+    launch = dataclasses.replace(launch, agent=True, stdin=launch.stdin and with_paths(launch.stdin, inst))
     launcher.prepare_state(inst, (k.kernel_dir,), launch)
+    if closed := closed_guide(k, inst, launch):  # said, not stopped: the agent still has its Order
+        k.record.event("pstack_unreadable", a["id"], role=inst.role, program=inst.program, why=closed)
     before = plan_usage.latest(k.kernel_dir).get(inst.program)
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), adapter.name) if launch.relay else None
     kept: dict = {}
@@ -152,12 +172,17 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
         refused = {} if adopted == launcher.ADOPTED else {"why": adopted}  # or why nothing was moved (ADR-0017)
         k.record.event("login_" + ("refused" if refused else "refreshed"), a["id"], role=inst.role,
                        program=inst.program, **refused)
-    out = adapter.outcome(inst, stdout, code, kept.get("stderr", ""))
+    out = dataclasses.replace(adapter.outcome(inst, stdout, code, kept.get("stderr", "")), pstack_unreadable=closed)
     if gw is not None:  # the call went through the Kernel's model gateway: count what it counted, sub-agents included
         out = dataclasses.replace(out, tokens=dict(gw.tokens))
         ended = gw.ended_by()  # its token cap or the upstream's quota refusal (#715) ended the call: say that
         if ended and (kind == "quota" or (kind == "finished" and not out.ok)):
-            out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended)
+            if not isinstance(ended, agents.Unavailable):
+                out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended, fix="")
+            elif out.stop is None and not out.own_cause:  # what the program itself reported says more
+                out = gw.not_served(out)
+    if not out.ok:  # these words go into the Run's reason and the event log
+        out = dataclasses.replace(out, output=wiped(out.output, 8_000))
     if out.stop is not None and kind not in ("finished", "quota"):
         # The Kernel ended the call (stopped, out of time, past its timeout): that is how it ended. What the program
         # said on its way out does not turn it into a pause.
@@ -169,6 +194,64 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     if out.stop is not None:
         return out.stop.ending, out
     return ("ok" if out.ok else "error") if kind == "finished" else kind, out
+
+
+def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
+        timeout: float) -> tuple[str, agents.CallOutcome]:
+    """Put messages to model in one request through program's model gateway: (ending, outcome), as `call` says them.
+
+    No agent program, process, sandbox or tool: all the model can do is answer. The gateway puts in the key and counts
+    the tokens against the program's caps. The caller names the model: there is no default here. The reply is kept in
+    the process log, without the key. A reply that is no whole plain text ends as error (agents.chat_answer), and so does
+    no reply at all, with a stop: no work was done that could be at fault. That is what the gateway says (a cap, a refused
+    key), else Unavailable: HTTP 429 or 500 and above, no connection, or nothing within timeout seconds.
+    It ends as refused, an ending `call` does not have, when the endpoint turned the request down as it is set up: any
+    other status of 300 and above (no such model, no such address, not paid for, not allowed, a redirect, too long)."""
+    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program)
+    body = json.dumps({"model": model, "messages": messages}).encode()
+    came, late, refused = [], [], False
+
+    def send() -> None:
+        gw.serving(1)
+        try:
+            reply = gw.handle("POST", "/chat/completions", body, gw.upstream)
+            try:
+                came.append((reply.status, b"".join(reply.chunks)))
+            finally:
+                reply.done()
+        except TimeoutError:
+            late.append(True)
+        except (OSError, http.client.HTTPException):
+            pass  # the connection was lost inside the reply: nothing came
+        finally:
+            gw.serving(-1)
+    asking = threading.Thread(target=send, daemon=True)
+    asking.start()
+    deadline = time.monotonic() + timeout
+    while asking.is_alive() and not k.stop_requested() and time.monotonic() < deadline:
+        asking.join(sandbox_run.POLL_SECONDS)
+    cut = asking.is_alive()
+    gw.stop()  # ends a request still out, and waits until its tokens are booked
+    if gw.refused:
+        k.record.event("gateway_refused", a["id"], http_status=429, count=gw.refused, until=gw.refused_until)
+    if cut and k.stop_requested():
+        return "stopped", agents.CallOutcome(False, None, "", model=model, tokens=dict(gw.tokens))
+    if cut or late:
+        out = agents.CallOutcome(False, None, "it did not answer in time", stop=agents.Unavailable())
+    elif not came:
+        out = agents.CallOutcome(False, None, "the connection was lost inside the model's answer")
+    else:
+        (code, said), log = came[0], Path(a["log_dir"])
+        said = agents.keyless(gw.key, said)
+        log.mkdir(parents=True, exist_ok=True)
+        (log / f"001-{role}.out").write_bytes(said)
+        out = agents.chat_answer(code, said)
+        if not out.ok and (stop := gw.ended_by() or (agents.Unavailable() if gw.refused else None)):
+            out = dataclasses.replace(out, stop=stop, output=gw.hit_text or out.output)
+        elif code >= 300:
+            refused, out = True, dataclasses.replace(out, fix=f"Check {agents.endpoint_settings(gw.settings.section)}.")
+    out = dataclasses.replace(out, model=model, tokens=dict(gw.tokens), output=out.output if out.ok else wiped(out.output))
+    return out.stop.ending if out.stop else "refused" if refused else "ok" if out.ok else "error", out
 
 
 def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str]:

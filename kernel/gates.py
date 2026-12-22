@@ -5,6 +5,9 @@ Kept per program (one Line, one program: Claude Code, Codex); one program paused
 - Failed in a row (kind "failures"): the last N Runs this program ended (Kernel config pause_after_failures,
   default 5) all failed (a refused candidate counts). Runs the decision maker abandoned, and Runs that succeeded with
   no candidate to swap in, do not count and do not break the count.
+  A Run paused because its model service was not there counts too, once however often it tries again, until it ends:
+  an outage must not run through the whole queue. This gate does not hold such Runs back (kernel/resuming.py): each
+  tries again a few times by itself, and the first that succeeds breaks the count, which reopens dispatch.
   Nor does a Kernel Line Run whose candidate the approver or the static gate refused (#780).
   The decision maker runs `sia unpause` to reopen it; the count starts over after that.
 - Plan limit hit (kind "quota"): a call reports its plan usage used up or rate limited. That Run is treated as
@@ -42,6 +45,7 @@ class Gate:
     recover: str          # plain words: how it reopens
     until: float | None   # reopens by itself at this time; None means it waits for the decision maker
     what: str = ""        # what is paused; empty means "new work for this program"
+    outage: bool = False  # "failures" only: open but for the Runs whose model service was not there
 
 
 def _file(k):
@@ -102,8 +106,9 @@ def announce(k, closed: dict) -> tuple[list[Gate], list[str]]:
     return new, reopened
 
 
-def ended_runs(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], set[str]]:
-    """End events in the delivery record in order, and the Runs whose version was swapped in.
+def ended_runs(k, unpaused: dict[str, int] | None = None, unserved: bool = False) -> tuple[list[dict], set[str]]:
+    """End events in the delivery record in order, and the Runs whose version was swapped in. With unserved, the
+    pauses for a model service that was not there are among them.
 
     With unpaused given, also fill in {program: how many end events came before its last reopening}: entries of
     ended with a lower index were all recorded before that reopening."""
@@ -111,7 +116,7 @@ def ended_runs(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], s
     f = k.kernel_dir / "records" / "events.jsonl"
     if not f.is_file():
         return ended, installed
-    kinds = ('"attempt_ended"', '"version_installed"', '"dispatch_unpaused"')
+    kinds = ('"attempt_ended"', '"version_installed"', '"dispatch_unpaused"', *(('"attempt_paused"',) if unserved else ()))
     for line in f.read_text(errors="replace").splitlines():
         if not any(kind in line for kind in kinds):
             continue
@@ -119,7 +124,8 @@ def ended_runs(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], s
             e = json.loads(line)
         except ValueError:
             continue
-        if e.get("event") == "attempt_ended":
+        if e.get("event") == "attempt_ended" or (
+                unserved and e.get("event") == "attempt_paused" and e.get("stop_kind") == "model"):
             ended.append(e)
         elif e.get("event") == "version_installed":
             installed.add(e.get("attempt"))
@@ -128,13 +134,15 @@ def ended_runs(k, unpaused: dict[str, int] | None = None) -> tuple[list[dict], s
     return ended, installed
 
 
-def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, list[int]]:
-    """{program: numbers of the Runs that failed in a row}, listing only programs whose last n counted Runs all failed."""
+def failure_streak(k, n: int, attempts: list[dict] | None = None, unserved: bool = True) -> dict[str, list[int]]:
+    """{program: numbers of the Runs that failed in a row}, listing only programs whose last n counted Runs all failed
+    or, with unserved, are paused because their model service was not there. A Run counts by the last of these it
+    recorded."""
     attempts = k.runs.all() if attempts is None else attempts
     by_id = {a["id"]: a for a in attempts}
     unpaused: dict[str, int] = {}
-    ended, installed = ended_runs(k, unpaused)
-    runs: dict[str, list[tuple[bool, int]]] = {}
+    ended, installed = ended_runs(k, unpaused, unserved)
+    runs: dict[str, dict[str, tuple[bool, int]]] = {}
     for i, e in enumerate(ended):
         a = by_id.get(e.get("attempt"))
         program = ((a or {}).get("programs") or {}).get("implementer")
@@ -143,19 +151,20 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None) -> dict[str, l
         # Only the dispatch_unpaused event counts as the unpause, not gates.json's time (#775, see clear).
         if not program or i < unpaused.get(program, 0):
             continue
-        status = e.get("status")
-        if status == "failed" and not e.get("refused_by"):
-            runs.setdefault(program, []).append((False, a["number"]))
+        status, seq = e.get("status"), runs.setdefault(program, {})
+        seq.pop(a["id"], None)
+        if status in ("failed", "stopped") and not e.get("refused_by"):
+            seq[a["id"]] = (False, a["number"])
         elif status == "succeeded" and (a["id"] in installed or (a.get("project") or {}).get("pr")):
             # A new version swapped in, or an external project's Run delivered its pull request, merged or left open
             # for a person (ADR-0025, merge_projects): both count as success
-            runs.setdefault(program, []).append((True, a["number"]))
+            seq[a["id"]] = (True, a["number"])
         # Abandoned, or succeeded with no candidate: does not count.
         # Nor a failed Run whose candidate a review refused (refused_by: the Kernel Line's approver or static gate):
         # that is the review working, not the program failing (#780).
     out = {}
     for program, seq in runs.items():
-        last = seq[-n:]
+        last = list(seq.values())[-n:]
         if len(last) >= n and not any(ok for ok, _ in last):
             out[program] = [num for _, num in last]
     return out
@@ -225,11 +234,14 @@ def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
         out[program] = Gate(program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)",
                             f"It reopens by itself at about {_when(until)}, and work that stopped for it carries on then", until)
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
-    for program, numbers in failure_streak(k, n).items():
+    failing = failure_streak(k, n)
+    without_outages = failure_streak(k, n, unserved=False) if failing else {}
+    for program, numbers in failing.items():
         out.setdefault(program, Gate(
             program, "failures",
-            f"the last {n} Runs with {supply.program(program).plain} (Runs {', '.join(map(str, numbers))}) all failed",
-            "Read the reasons, then run `sia unpause` to reopen dispatch", None))
+            f"the last {n} Runs with {supply.program(program).plain} (Runs {', '.join(map(str, numbers))}) all failed "
+            "or stopped without their model service",
+            "Read the reasons, then run `sia unpause` to reopen dispatch", None, outage=program not in without_outages))
     if picking_gate is not None:
         out[picking_gate.program] = picking_gate
     return out

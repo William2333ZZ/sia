@@ -655,7 +655,10 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
             "but the agent in the Kernel config has only one program. "
             "The Kernel will not fall back to the same program: decision maker, add a seat of another "
             "program (for example Codex) in agent.slots, log in, then `sia resume`"))
-    blocked = (login_check.broken(k).get(name) and "its login is broken") or (name in gates.paused(k, cfg, None) and "its dispatch is paused") \
+    # A gate only an outage closed does not hold the review: a Run the outage stopped goes on past it (ADR-0033), and
+    # asking is how the Kernel learns whether the service is back.
+    gate = gates.paused(k, cfg, None).get(name)
+    blocked = (login_check.broken(k).get(name) and "its login is broken") or (gate and not gate.outage and "its dispatch is paused") \
         or ((unready := team.adapters[name].unready(k)) and f"it cannot start now: {unready.why}")
     if blocked:
         return landing.Parked(runs.Paused.stopped(
@@ -703,7 +706,8 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
             ending, result, answer = _ask_reviewer(k, a, cfg, team.adapters[name], ws, time_left)
             if ending in ("stopped", "time_limit"):
                 return stop(ending)
-            if ending in ("quota", "login"):  # the reviewer's plan or login, not the candidate: wait, review it later
+            if result is not None and result.stop is not None:
+                # the reviewer's plan, login or model service, not the candidate: wait, review it later
                 return park(step.supplier_pause(k, a, "core reviewer", name, result))
             scored = core_review.score(answer, core, trap)
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,

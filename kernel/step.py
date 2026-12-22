@@ -30,6 +30,7 @@ Ending = runs.Paused | runs.Finished
 # workflow might not (kernel_flow: the static gate refusing the builder's handoffs MAX_HANDOFF_REFUSALS times in a row).
 ENDED_BY_LINE = "ended_by_line"
 
+SAID_MAX = 300  # characters of what a failed call said in a Run's reason, when the Kernel knows the cause
 MONEY_REASON = ("This Run reached its cost limit (a backstop: Kernel config per_attempt_usd, at public prices; you do not pay "
                 "by it). The Kernel stopped all agents and kept the workspace. To carry on, raise per_attempt_usd, then run `sia resume`.")
 
@@ -142,8 +143,8 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
         k.record.event("github_unavailable", a["id"], error=brief(str(e), 300))
         # When GitHub answers again, the dispatcher carries it on by itself (ADR-0033)
         return runs.Paused.for_github(f"GitHub cannot be reached for now. The Kernel retried a few times while checking "
-                                      f"the Order, without success ({brief(str(e), 200)}). The workspace is kept. Once the "
-                                      "network is back, the running SIA carries on by itself; if SIA is not running, use `sia resume`.")
+                                      f"the Order, without success ({brief(str(e), 200)}). The workspace is kept. "
+                                      + goes_on(k, "once the network is back"))
     if refusal:
         return runs.Finished.failed(refusal)
     if _needs_a_seat(k, a, cfg):
@@ -156,8 +157,7 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
         if held.until:  # a window reached its limit: stop and wait for the reset, carry on then (not a failure; the approval stays)
             return runs.Paused.for_plan(pprog, held.until, f"{held.why} This work did not go wrong: the Kernel stopped to "
                                                            "wait for the plan usage to reset, keeping the workspace and the "
-                                                           "approval. The running SIA carries on by itself at that time; "
-                                                           "if SIA is not running, use `sia resume`.")
+                                                           f"approval. {goes_on(k, 'at that time')}")
         return runs.Paused.limit_reached(f"{held.why} The Kernel stopped and kept the workspace. To carry on, {held.fix}, then run `sia resume`.")
     return budget
 
@@ -193,8 +193,9 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
         # one turn (#15, measured; ADR-0012). The Kernel books it as it is, counts the excess toward the limit, and records it apart.
         k.record.event("call_over_budget", a["id"], role=role, max_budget_usd=str(budget),
                        cost_usd=str(cost))
-    if ending not in ("stopped", "time_limit", "quota", "login"):
-        # A call that a stop or the time limit cut off is only booked, not passed to the Workflow; on resume this step is redone.
+    if result.stop is None and ending not in ("stopped", "time_limit"):
+        # A call that a stop or the time limit cut off (result.stop: its plan, login, cap or model service) is only
+        # booked, not passed to the Workflow; on resume this step is redone.
         entry = {"step": nxt.get("step", ""), "role": role, "ok": ending == "ok",
                  "output": result.output, "skill": workflow_host.skill_of(prompt) or nxt.get("_skill", ""), **station}
         entry.update(workflow_host.after_call(k, a, role, ending, result.session_id, inst_dir))
@@ -213,21 +214,32 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
         return runs.Paused.stopped()
     if ending == "time_limit":
         return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
-    if ending in ("quota", "login"):
+    if result.stop is not None:
         return supplier_pause(k, a, _role(role), program, result)
     if money_left() < 0:
         return runs.Paused.limit_reached(MONEY_REASON)
     if ending == "timeout":
-        return runs.Finished.failed(f"{OUTCOME_PLAIN['timeout']}: a call of the {_role(role)} ran past the single-call timeout "
-                                    f"({duration(cfg.call_timeout_seconds)}) without ending, so it counts as failed.")
+        return runs.Finished.failed(f"{OUTCOME_PLAIN['timeout']}: a call of the {_who(role, program)} ran past the single-call timeout "
+                                    f"({duration(cfg.call_timeout_seconds)}) without ending, so it counts as failed. This Run's "
+                                    "process log shows what it was doing; if the work was too much for one call, split the Order "
+                                    "into smaller ones.")
     if ending == "error":
-        return runs.Finished.failed(f"The {_role(role)} reported an error, so this Run ends as failed. Its last words: {brief(result.output)}")
+        said = f"{brief(result.output, SAID_MAX)} {result.fix}" if result.fix else f"Its last words: {brief(result.output)}"
+        return runs.Finished.failed(f"The {_who(role, program)} reported an error, so this Run ends as failed. {said}")
     return None
 
 
+def goes_on(k, when: str, by_itself: str = "") -> str:
+    """Who carries a paused Run on, for its reason. Only a parallel `sia serve` does it by itself (ADR-0033); a serial
+    one stops at the pause. by_itself: when the parallel one does, if not `when`."""
+    if k.config.raw().get("parallel_attempts", 1) in (None, 1):
+        return f"SIA works on one Run at a time here and has stopped: use `sia resume` {when}."
+    return f"The running SIA carries on by itself {by_itself or when}; if SIA is not running, use `sia resume`."
+
+
 def supplier_pause(k, a: dict, who: str, program: str, result) -> runs.Paused:
-    """How a Run pauses when the program stopped the call (result.stop; the ending is quota or login), never failing
-    it. who: the caller's role, as a person reads it."""
+    """How a Run pauses when something other than the work stopped the call (result.stop), never failing it. who: the
+    caller's role, as a person reads it."""
     if isinstance(result.stop, agents.Cap):
         # This call's or this Run's token cap (ADR-0030): waiting does not help and it must not hold back other Runs, so it is not a used-up plan.
         return runs.Paused.limit_reached(f"{result.output} The Kernel stopped and kept the workspace. To carry on, "
@@ -240,17 +252,21 @@ def supplier_pause(k, a: dict, who: str, program: str, result) -> runs.Paused:
             supply.program(program).family, until,
             f"The plan usage of {supply.program(program).plain}, used by the {who}, is used up (it said: {brief(result.output, 120)}). "
             "This work did not go wrong: the Kernel stopped to wait for the reset "
-            f"(at about {plan_usage.when(until).strip()}), keeping the workspace and the approval. The running SIA carries "
-            "on by itself at that time; if SIA is not running, use `sia resume`. Meanwhile it gets no new work; the other "
-            "program goes on.")
+            f"(at about {plan_usage.when(until).strip()}), keeping the workspace and the approval. "
+            f"{goes_on(k, 'at that time')} Meanwhile it gets no new work; the other program goes on.")
+    if isinstance(result.stop, agents.Unavailable):
+        return runs.Paused.for_model(
+            f"The model service of {supply.program(program).plain}, used by the {who}, was not available. "
+            f"{brief(result.output, SAID_MAX)} This work did not go wrong: the Kernel stopped and kept the workspace and "
+            f"the approval. {goes_on(k, 'once the service is back', 'a limited number of times')} {result.fix}")
     # A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused.
     # A program whose login is its gateway settings says how to fix that; the others say how to log in again.
     fix = agents.relay_login(k, program, "fix")
     return runs.Paused.for_login(
         f"The login of {supply.program(program).plain}, used by the {who}, has a problem (it said: {brief(result.output, 160)}). "
         "This work did not go wrong: the Kernel treated it as stopped and kept the workspace and the approval. "
-        f"{fix if fix is not None else login_check.what_to_do(k, program)} Once the login is fixed, the running SIA "
-        "carries on by itself; if SIA is not running, use `sia resume`.")
+        f"{fix if fix is not None else login_check.what_to_do(k, program)} "
+        f"{goes_on(k, 'once the login is fixed')}")
 
 
 def hold(k, a: dict, program: str, result) -> float | None:
@@ -259,7 +275,8 @@ def hold(k, a: dict, program: str, result) -> float | None:
     works again (login_check), except a program whose login is its gateway settings (agents.relay_login). It has no
     login the check can pass or fail, so recording it broken would let the next check report the login recovered; new
     work stops at its own adapter instead (config.startable, Adapter.unready). A gateway cap holds nothing: it is this
-    call's or this Run's. Any other stop is refused, so a new kind cannot pass for one of these."""
+    call's or this Run's. Nor does a model service that was not there: nothing says when it is back, and each Run tries
+    again a limited number of times (ADR-0033). Any other stop is refused, so a new kind cannot pass for one of these."""
     if isinstance(result.stop, agents.Quota):
         until = result.stop.until or time.time() + plan_usage.RETRY_SECONDS
         gates.mark_exhausted(k, program, a, result.output, until)
@@ -268,7 +285,7 @@ def hold(k, a: dict, program: str, result) -> float | None:
         if agents.relay_login(k, program, "fix") is None:
             login_check.mark_broken(k, program, a, result.output)
         return None
-    if isinstance(result.stop, agents.Cap):
+    if isinstance(result.stop, (agents.Cap, agents.Unavailable)):
         return None
     raise TypeError(f"not a stop the Kernel knows: {result.stop!r}")
 
@@ -300,3 +317,8 @@ def _reserve(k, a: dict, money_left) -> Decimal:
 
 def _role(role: str) -> str:
     return ROLE_PLAIN.get(role, role)
+
+
+def _who(role: str, program: str) -> str:
+    """The role and the program that did it, as a person reads them. An old Run's record names no program."""
+    return f"{_role(role)} ({supply.program(program).plain})" if program else _role(role)

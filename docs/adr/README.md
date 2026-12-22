@@ -143,8 +143,11 @@ People see calls, time, tokens and plan windows, never dollars. Each Run is capp
 `pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`, and while its plan's quota is used
 up, until the reset.
 The owner pays for a plan, not by the token, and normal work should never meet a gate.
-The failure-streak gate pauses new dispatch only. A used-up quota also pauses a running Run before its next
-call to that program, until the reset. `total_usd` and `stop_at_percent` are ignored.
+A Run paused because its model service was not there (ADR-0033) counts like a failed one, once however often it tries,
+so an outage does not run through the queue.
+The failure-streak gate pauses new dispatch only. A Run that succeeds breaks the streak and reopens it too. A
+used-up quota also pauses a running Run before its next call to that program, until the reset. `total_usd` and
+`stop_at_percent` are ignored.
 Enforced by `kernel/limits.py`, `kernel/gates.py`, `kernel/plan_usage.py`, `tests/test_gates.py` and
 `tests/test_plan_usage.py`.
 
@@ -193,7 +196,22 @@ Routine care should not need a person on watch.
 The Kernel decides first which Orders only a person may approve, each verdict must cite evidence the Kernel finds
 in the materials, and the keeper never touches project or Kernel Line work. Its policy is the Kernel file
 `kernel/keeper_policy.md`.
-Enforced by `kernel/keeper.py` (`person_only`, `grounded`) and `tests/test_keeper.py`.
+Amended 2026-12-22: the keeper runs as an agent only on a program that can be limited to a list of tools, and
+`cursor-agent` cannot be. On a home with no such program the Kernel puts the same policy and records to a model
+itself, in one request through the gateway it has for Cursor, with no tools and no process: the most that model can
+do is answer. The answer goes through the same checks, caps and records. This happens only when
+`cursor.models.keeper` names the model. `cursor.model` is never used for it, because a person chooses who judges in
+their place. An answer that is not whole plain JSON, in a reply that says nothing against it, sends every Order to a person. No
+answer at all (a refused key, HTTP 429 or 500 and above, no connection, the call timeout, a token cap) judges nothing,
+and a later round asks again. A request the endpoint turns down as it is set up (any other status of 300 and above,
+for example an unknown model or a request too long for it) judges nothing either, and counts as a failed round: the wait
+doubles, the next request holds fewer Orders (`SHRINK`), and after three in a row (`MAX_FAILED_ROUNDS`) the keeper stops
+and tells a person. It starts again when the model's name or address is another one (`_setup`), when an Order it has not
+seen is waiting, or when the first one waiting is gone.
+What an endpoint or an instance says of a failure stays in this machine's records. The Orders on GitHub get the
+Kernel's own words and the status.
+Enforced by `kernel/keeper.py` (`person_only`, `grounded`, `_judge`), `kernel/calls.py` (`ask`), `kernel/agents.py`
+(`asked_model`, `chat_answer`), `tests/test_keeper.py` and `tests/test_keeper_asks.py`.
 
 ## ADR-0027. Agencies, desks and seats
 
@@ -226,11 +244,24 @@ Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 ## ADR-0033. A stopped Run carries on by itself
 
-In a parallel `sia serve`, a Run stopped by a crash, by the service manager, or by GitHub not answering resumes
-by itself, at most `self_resume.max_per_run` (3) times, with growing waits.
+In a parallel `sia serve`, a Run stopped by a crash, by the service manager, by GitHub not answering, or by an agent
+program's model service not being there resumes by itself, at most `self_resume.max_per_run` (3) times, with growing
+waits.
+The model service was not there (`agents.Unavailable`) when a call failed and upstream answered the program's last
+request with HTTP 500 or above or could not be reached, or when Codex failed for the reason of its own last try to
+reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use, a 4xx)
+comes first: the gateway cannot tell a request the agent made itself from the program's. The call's recorded outcome
+stays `error`, because a Kernel this one is rolled back to knows no new word there.
+Such a Run goes on while the failure-streak gate (ADR-0021) holds its program, as a Run waiting for its plan does:
+otherwise each would wait for the other. The core review (ADR-0023) likewise asks its program when only such pauses
+closed that gate. A serial `sia serve` stops at any of these pauses, and the reason says to run
+`sia resume`.
+A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
+cap the Kernel tells a person once, and picking no longer waits on that Run. Picking does not wait either on a stopped
+Run that needs a program no slot in the config uses.
 Unattended work should survive a restart.
 A stop by a person or by the guard, a limit, or a pending approval always waits for a person.
-Enforced by `kernel/resuming.py` and `tests/test_self_resume.py`.
+Enforced by `kernel/resuming.py`, `tests/test_self_resume.py` and `tests/test_failed_calls.py`.
 
 ## ADR-0034. The Order screen flags requests, not mentions
 
@@ -262,9 +293,12 @@ Enforced by `tests/test_trusted_authors.py` and `tests/test_boundaries.py`.
 
 ## ADR-0037. Structure before shorter prompts
 
-The Kernel hands every agent the path of its pstack copy, gives each role a fixed tool list
-(`launcher.TOOLS_BY_ROLE`), runs the Kernel Line gate when an implementer hands work back, and `bin/test` refuses
-the whole suite inside an agent's sandbox (`SIA_AGENT`).
+The Kernel hands every agent the path of a pstack copy its program can read (`agents.pstack_dir`), gives each role a
+fixed tool list (`launcher.TOOLS_BY_ROLE`), runs the Kernel Line gate when an implementer hands work back, and
+`bin/test` refuses the whole suite inside an agent's sandbox (`SIA_AGENT`).
+Before each call that names the pstack guide, one command in that call's sandbox reads it (`calls.closed_guide`, about
+30 ms). When the sandbox closes it, the call goes on, and the Kernel records `pstack_unreadable` with the reason in
+`events.jsonl` and a WARNING in the Run's delivery record. The check cannot see a limit the program sets on itself.
 Prompts can only shrink once what they enforced is enforced elsewhere.
 A rule moves out of a prompt only after a check holds it.
 Enforced by `tests/test_prompt_prereqs.py`.
@@ -362,7 +396,7 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   gateway (ADR-0030, ADR-0042), which reads the key from the file `cursor.key_file` names and puts it into the request
   itself. `cursor.models` may name a model of its own for each role the Kernel knows (`implementer`, `reviewer`,
   `triage`, `keeper`). A call in a role named there asks for that model, and a role left out falls back to
-  `cursor.model` (MiniMax-M4 when that is left out too). The name goes into the instance's `config.toml` as it is and
+  `cursor.model` (MiniMax-M4 when that is left out too), except the keeper, which then does not run (ADR-0026). The name goes into the instance's `config.toml` as it is and
   is what the endpoint is asked for; the table it is written under is still `[model.minimax-m4]`, and `-m` still names
   `minimax-m4`. Measured on 2026-12-16 against a talkweb OpenAI-compatible endpoint:
   `MiniMax-M4` was not found there (HTTP 404, `model_not_found`), and a cursor call and then a resumed session succeeded
@@ -378,7 +412,13 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   that names the folder a local plugin, and enables it in the `config.toml` (`[plugins] enabled = ["pstack"]`). Claude
   Code gets the same copy with `--plugin-dir` on its command line. It is the copy `launcher.verify_plugin_copies()`
   checks before every launch, nothing is downloaded, and no sandbox rule is added because the staged files are
-  in the instance's own home. The vendor copy itself stays readable through the existing READ_ALLOWLIST (ADR-0006).
+  in the instance's own home. The vendor copy itself stays readable through the existing READ_ALLOWLIST (ADR-0006),
+  but Cursor's file reader cannot open it: the reader first looks up every folder above a file, and the sandbox closes
+  the folders above that copy. In the live records of 16 to 22 December it refused all 225 such reads ("Permission
+  denied"), while shell commands in the same calls read the file. So `{pstack}` in a Cursor prompt, `CURSOR_PREAMBLE`
+  included, names the staged copy (`agents.OWN_PSTACK`), and no sandbox rule changes. MiniMax Code gets a copy in its
+  home in the same way; its reader has not been measured. Claude Code and Codex read the vendor copy.
+  `tests/test_live_cursor.py` runs the installed cursor-agent's own reader against this, without a model.
   Measured on 2026-12-16: a staged copy was found, trusted and enabled with 60 skills (among them
   `poteto-mode`, `architect` and `unslop`) without `cursor-agent plugin install`, while a plugin the config does not
   enable is put on the disabled list and its skills do not load;
@@ -390,16 +430,20 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   `poteto-mode` guide (no `_SKILLS_NOTE`); a resumed session gets no prefix again but is still cleaned. Other programs
   keep `mattpocock-skills` as before.
 - it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and `plan_limits.cursor` and the
-  token limits in `cursor.limits` (per call, per Run, per day) do. The reasons it writes on standard error are not read:
-  a failure is recorded by status and exit code. An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
-  person fixes by repairing the key file or the endpoint;
+  token limits in `cursor.limits` (per call, per Run, per day) do. A call that fails prints no result line. Its reason is
+  its last report on standard error (`agents.cursor_failure`), which goes into the record and never pauses the Run: the
+  gateway alone decides that. An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
+  person fixes by repairing the key file or the endpoint. A call that ends at its turn cap (`CURSOR_MAX_TURNS`) stays a
+  failure even when `.sia/result.json` is there, because that file does not say the work is done. In the live records up
+  to 22 December, of the calls that ended well, 285 of 1564 Claude Code implementers and 28 of 69 Cursor reviewers wrote
+  it again after they first wrote it, and 38 of those implementers changed code after it;
 - its `-p` starts a background service in its own `GROK_HOME` that listens on a unix socket there, so a relay launch of
   cursor alone gets one more sandbox rule, for that folder. Neither of the others needs one.
 
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
 Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,
-`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `CursorAdapter`, `GATEWAY_SETTINGS`,
+`cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `OWN_PSTACK`, `CursorAdapter`, `GATEWAY_SETTINGS`,
 `cursor_prompt`, `CURSOR_PREAMBLE`),
 `kernel/launcher.py` (`LAUNCH_ENV`, `_launch_rules`, `PLUGINS`, `verify_plugin_copies`), `kernel/plan_usage.py`
-(`load_limits`), `tests/added/test_cursor.py` and `tests/test_startable.py`.
+(`load_limits`), `tests/added/test_cursor.py`, `tests/test_prompt_prereqs.py` and `tests/test_startable.py`.

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -80,6 +81,40 @@ def usd(amount) -> str:
 def duration(seconds: float) -> str:
     s = int(round(seconds))
     return f"{s // 60} min {s % 60} s" if s >= 60 else f"{s} s"
+
+
+class KeyTwice(ValueError):
+    """A JSON object names the same key twice."""
+
+
+def once(pairs: list) -> dict:
+    """A JSON object whose keys all differ (json's object_pairs_hook). With a key written twice, which copy counts is up
+    to the reader (Python's json keeps the last), so an answer could say one thing and be read as another."""
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) < len(keys):
+        raise KeyTwice(next(key for key in keys if keys.count(key) > 1))
+    return dict(pairs)
+
+
+# What looks like a key or a login in words a program printed. Wiped before those words reach a record or an agent.
+_SECRET = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
+    r"|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_\w{16,}|\bAKIA[0-9A-Z]{12,}"
+    r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}|(?i:\bbearer\s+)[A-Za-z0-9._~+/-]{12,}"
+    r"|(?i:\bauthorization[\"']?\s*[:=]\s*[\"']?basic\s+)(?=[a-z/+]*[A-Z0-9=])[A-Za-z0-9+/=]{4,}"
+    r"|(?<=://)[^\s/:@?#]+:[^\s/@?#]+(?=@)"  # user:password@ in a URL
+    r"|(?i:(?:api[_-]?key|secret|token|passw(?:or)?d)[\"']?\s*[:=]\s*[\"']?)[^\s\"']{6,}", re.S)
+
+
+def wiped(text: str, limit: int | None = None) -> str:
+    """text with every string that looks like a key or a login taken out, and this machine's home folder, which names
+    its owner, written ~. Then cut to limit characters: in that order, so no half of a key is left at the cut."""
+    if limit is not None:  # the patterns are slow on a very long word; a key cut here ends far past the limit
+        text = text[:limit + 16_000]
+    text = _SECRET.sub("[looks like a key, wiped]", text)
+    if len(home := os.path.expanduser("~")) > 1:
+        text = re.sub(re.escape(home) + r"(?![\w-]|\.\w)", "~", text)
+    return text[:limit]
 
 
 def brief(text: str, limit: int = 200) -> str:
@@ -205,6 +240,10 @@ def attempt_text(a: dict) -> str:
         counted = [c["pstack_reads"] for c in a["calls"] if isinstance(c.get("pstack_reads"), int)]
         if counted:  # calls of programs whose tool calls the Kernel reads (agents.claude_tool_calls_under)
             lines.append(f"- agent tool calls that named a pstack file: {sum(counted)}")
+        closed = [c["pstack_unreadable"] for c in a["calls"] if c.get("pstack_unreadable")]
+        if closed:
+            lines.append(f"- WARNING: agent calls that could not be shown to read the pstack guide they were told to: "
+                         f"{len(closed)} ({closed[-1]})")
         lines.append(f"- Agents were called {len(a['calls'])} times:")
         by_program = program_usage(a)
         for i, c in enumerate(a["calls"], 1):

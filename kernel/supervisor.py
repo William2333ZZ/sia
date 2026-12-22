@@ -163,6 +163,15 @@ class Kernel:
             ok, text = order_ops.approve(self, numbers)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
+        if ok:
+            try:
+                dm = workflow_host.decision_maker(self)
+                gone = [i for name, n in map(desks.parse, numbers) if name == desks.SIA for i in picking.settle_items(dm, n)]
+            except limits.ConfigError:
+                gone = []  # approved even with a broken decision-maker channel; no channel means no inbox items
+            if gone:
+                text += (f"\nInbox item{'s' if len(gone) > 1 else ''} {', '.join(map(str, gone))} asked about it and "
+                         f"{'are' if len(gone) > 1 else 'is'} settled.")
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def inbox(self) -> tuple[int, str]:
@@ -330,9 +339,15 @@ class Kernel:
                 # In parallel the run lock is not taken: other Runs go on, and the answer only changes the decision maker's inbox (which has its own lock).
                 self.lock(busy="Not recorded: SIA is running. Wait for it to stop, then answer.")
             dm = workflow_host.decision_maker(self)
-            reply = dm.reply(number, kind, text)
+            item = next((i for i in dm.open_items() if i["number"] == number), None)
+            asker = next((a for a in self.runs.all() if item and a["id"] == item.get("attempt")), None)
+            labels = self._refuse_if_lost(dm, item, asker, kind) if asker else None
+            reply = dm.reply(number, kind, text, labels)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
+        if asker and runs.is_pending(asker) and not runs.is_waiting(asker):
+            reply += (f"\nRun {asker['number']}, which asked, is stopped part-way; the answer takes effect once it goes on. "
+                      f"If it does not go on by itself, use `sia resume {asker['number']}`.")
         waiting = [a for a in self.runs.all() if runs.is_waiting(a)]
         if len(waiting) > 1:  # in parallel: about the Run this item came from
             mine = [a for a in waiting if not dm.open_items(a["id"])]
@@ -346,6 +361,42 @@ class Kernel:
         elif left:
             reply += f"\nRun {waiting[0]['number']} still waits for {len(left)} items (see `sia inbox`)."
         return runs.EXIT_OK, reply
+
+    def _refuse_if_lost(self, dm, item: dict, asker: dict, kind: str) -> list[str] | None:
+        """An answer that would change nothing is refused before it is recorded, saying what to do instead. Returns the
+        labels now on the Order asked about; None when there is none, or GitHub does not answer."""
+        number, order, desk = item["number"], picking.order_asked(item), desks.Desk(self, retry=False)
+        if order and picking.approved_since(desk, order, item["asked_at"]):
+            picking.settle_items(dm, order)
+            raise runs.Refused(f"Not recorded: #{order} was approved itself after item {number} asked, so the item needs no answer and has "
+                               "left the inbox." + (f" If it failed since, `sia approve {order}` has it done again." if kind == "accept" else " To stop the Order, close it on GitHub before work starts; "
+                                                    "once started, use `sia stop` or `sia abandon`."))
+        if not runs.unfinished(asker) and not any(picking.reads_answer(asker, i["key"]) for i in dm.copies(item)):
+            closed = asker.get("kind") != picking.KIND  # a round is asked about after its end too, so its record may only be behind
+            if closed:
+                dm.withdraw(asker["id"], number)
+            raise runs.Refused(
+                f"Not recorded: Run {asker['number']}, which asked, is over and nothing reads the answer to item {number}"
+                + (" any more, so the item is closed. " if closed else ". ")
+                + (f"Decide on Order #{order} itself: `sia approve {order}` has it done; closing it on GitHub turns it down."
+                   if order else "If it still matters, say it in a new Order."))
+        if order is None:
+            return None
+        try:
+            issue = desk.gh.get_issue(order)
+        except limits.ConfigError:
+            return None  # GitHub does not answer now: the answer is recorded, and the dispatcher checks when it carries it out
+        if kind == "accept":
+            if issue and issue["state"] != "open":
+                picking.settle_items(dm, order)
+                raise runs.Refused(f"Not recorded: #{order} is closed, so item {number} needs no answer and has left the inbox. To have the "
+                                   f"Order done, reopen it on GitHub, then `sia approve {order}`.")
+            if why := order_ops.why_not_approvable(desk, order, issue):
+                raise runs.Refused(f"Not recorded: {why} `sia reject {number} \"reason\"` clears the item.")
+            if picking.edited(item, issue):
+                raise runs.Refused(f"Not recorded: the title or body of #{order} is not what item {number} shows. Read it on GitHub: "
+                                   f"`sia approve {order}` approves it as it is now; `sia reject {number} \"reason\"` turns it down.")
+        return sorted(issue["labels"]) if issue else None
 
     def preflight(self, cfg: limits.KernelConfig) -> None:
         self.runs.recover()
@@ -397,16 +448,16 @@ class Kernel:
         except runs.Refused as e:
             return runs.EXIT_REFUSED, str(e)
         self.record.event("abandon_requested", a["id"])
-        was_waiting = runs.is_waiting(a)
         # Record it as abandoned first, then withdraw the inbox items: in parallel the dispatcher would carry it on on
         # seeing "all inbox items answered" (ADR-0016).
         publish.closed(self, a, "The decision maker abandoned this Run (`sia abandon`).")
         self.runs.end_segment(a, runs.Finished.abandoned("The decision maker chose to abandon this Run. The workspace is kept as it is, nothing deleted."))
-        if was_waiting:
-            try:
-                workflow_host.decision_maker(self).withdraw(a["id"])
-            except limits.ConfigError:
-                pass  # abandon even with a broken decision-maker channel; no channel means no inbox items
+        if a.get("kind") == picking.KIND:  # what a picking round asked still counts (picking.catch_up)
+            return runs.EXIT_OK, attempt_text(a) + picking.still_asked(a)
+        try:
+            workflow_host.decision_maker(self).withdraw(a["id"])
+        except limits.ConfigError:
+            pass  # abandon even with a broken decision-maker channel; no channel means no inbox items
         return runs.EXIT_OK, attempt_text(a)
 
     def stop(self) -> tuple[int, str]:
@@ -562,8 +613,10 @@ class Kernel:
             state, src = order_queue.source_state(self, int(n), item, filed)
             (held if state == "waiting" else queued).append((int(n), src))
         line = f"Slots: {busy} busy of {parallel}."
+        team = None
         try:
-            line += seats.status_line(agents.from_config(cfg.agent), projects.registry(self.config.raw())[0])
+            team = agents.from_config(cfg.agent)
+            line += seats.status_line(team, projects.registry(self.config.raw())[0])
         except limits.ConfigError:
             pass
         if queued:
@@ -572,13 +625,34 @@ class Kernel:
             line += " No Orders are queued."
         if held:  # follow-up Orders: dispatched after the Run that proposed them is swapped in (#100)
             line += " Waiting for their source Run to be swapped in: " + ", ".join(f"#{n} (waits for Run {src['number']})" for n, src in held) + "."
+        waiting = bool(queued or held)
         for desk in desks.own_queues(self):  # projects' own queues (ADR-0027)
             doing = desks.on(desk, [a for a in attempts if runs.unfinished(a)])
             mine = [desk.show(n) for n, rec in sorted((int(x), r) for x, r in desk.items.load().items())
                     if rec.get("approved") and n not in doing]
             line += f"\n{desk.name}'s queue ({desk.repo}): " + (f"approved and queued, {len(mine)}: " + ", ".join(mine) if mine
                                                              else "nothing queued") + "."
+            waiting = waiting or bool(mine)
+        if team is not None and not busy and not waiting:
+            line += f"\nNothing is running: {self._why_idle(cfg, team, attempts)}."
         return line
+
+    def _why_idle(self, cfg, team, attempts: list[dict]) -> str:
+        """Why every slot is free while nothing is queued: what the dispatcher would stop at first."""
+        if not self.run_lock_held():
+            return "SIA is not running (`sia serve` starts it)"
+        try:
+            self.config.startable(self)
+        except limits.ConfigError as e:
+            return str(e).rstrip(".")
+        names = ", ".join(supply.program(p).plain for p in sorted(login_check.broken(self)))
+        if names:
+            return f"the login of {names} does not work"
+        closed = {p: g for p, g in gates.paused(self, cfg, None).items() if p in team.programs}
+        room = seats.room(self, cfg, team, (), ())
+        if closed and (not room.can_start(closed) or room.new_seat(seats.SIA, closed) is None):
+            return "no seat can take new work: " + "; ".join(g.why for g in closed.values())
+        return picking.why_idle(self, attempts) or "picking starts a round once SIA has read the Orders on GitHub"
 
     # ------------------------------------------------------------ running a Run
 

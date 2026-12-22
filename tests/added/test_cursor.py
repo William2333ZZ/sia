@@ -79,9 +79,9 @@ class Reading(unittest.TestCase):
 
     def test_no_result_line_and_what_it_does_not_report(self):
         for lines in ((), (init(),), (init(), "Error: Internal error: {}", "Hooks loaded with 1 error.")):
-            r = outcome(*lines, code=1)  # why it failed is on standard error, which the Kernel does not read
+            r = outcome(*lines, code=1)  # why it failed is on standard error (tests/test_failed_calls.py)
             self.assertEqual((r.ok, r.output, r.session_id, r.tokens, r.session_total_usd, r.stop),
-                             (False, "The agent gave no result.", SID if lines else "", None, None, None))
+                             (False, "Cursor gave no result (it exited with code 1).", SID if lines else "", None, None, None))
         for fields in ({"usage": {}}, {"usage": {"inputTokens": "many"}}, {"usage": None}):
             self.assertEqual(outcome(init(), result(**fields)).tokens, None, fields)
         r = outcome(init(), result(result="first"), "not JSON", "[1]", result(result="last"))
