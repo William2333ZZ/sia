@@ -1187,12 +1187,12 @@ class WaitingOnRunsInProgress(Case):
         self.assertIn("SIA paused picking its own work", self.status())
         self.assertEqual(self.home.picking_runs()[0]["picking"]["waiting_ignored"], ["a-0099"])
 
-    def stop(self, run: str, resumed: int) -> None:
-        """This Run crashed again after so many automatic resumes, the last one just now."""
+    def stop(self, run: str, resumed: int = 0, **changes) -> None:
+        """This Run stopped; by default it crashed again after so many automatic resumes, the last one just now."""
         f = self.home.kernel / "state" / "attempts" / f"{run}.json"
         a = json.loads(f.read_text())
-        a.update(status="stopped", stop_kind="crash", reason="its supervisor could not start", supervisor_pid=None,
-                 self_resumed=[{"at": time.time(), "cause": "crash"}] * resumed)
+        a.update({"status": "stopped", "stop_kind": "crash", "reason": "its supervisor could not start", "supervisor_pid": None,
+                  "self_resumed": [{"at": time.time(), "cause": "crash"}] * resumed, **changes})
         f.write_text(json.dumps(a, ensure_ascii=False))
 
     def test_a_run_the_kernel_gave_up_on_does_not_hold_picking_back(self):
@@ -1211,6 +1211,21 @@ class WaitingOnRunsInProgress(Case):
         self.assertEqual([r.get("waiting_ignored") for r in rounds], [[], ["a-0001"], ["a-0001"]])
         planning = Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning"
         self.assertIn("do not wait on it", (planning / "in-progress.md").read_text())
+
+    def test_a_plan_wait_holds_picking_back_only_while_the_config_has_the_programs_of_the_run(self):
+        """Live a-0632 again: it waited five days for a program that no slot used any more. At the reset it could not start."""
+        self.setup_busy(["a-0001"])
+        self.serve(expect=3)
+        reset = time.time() + 5 * 86400
+        self.stop("a-0001", stop_kind="plan", plan_wait={"program": "fake", "until": reset})
+        self.serve(expect=3)
+        self.assertEqual(len(self.home.picking_runs()), 1, "its program comes back: picking waits")
+        self.stop("a-0001", stop_kind="plan", plan_wait={"program": "fake-codex", "until": reset},
+                  programs={"implementer": "fake-codex", "reviewer": "fake-codex"})
+        self.serve(expect=3)
+        self.assertEqual([a["picking"]["waiting_on"] for a in self.home.picking_runs()], [["a-0001"], [], []])
+        planning = Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning"
+        self.assertIn("It needs fake Codex, which no slot in the Kernel config uses now, so do not wait on it", (planning / "in-progress.md").read_text())
 
     def test_one_picking_round_given_up_is_replaced_and_a_second_waits_for_a_person(self):
         self.home.setup_picking(picker(), {"max_empty_rounds": 1})
