@@ -173,6 +173,18 @@ class CtrlC(Case):
                 self.nothing_is_left()
 
 
+class ClosedOutput(Case):
+    def test_when_nobody_reads_on_it_stops_its_kernel_and_leaves_nothing(self):
+        p = self.start("demo", "--yes")
+        seen = ""
+        while "Approved (--yes)." not in seen:
+            self.assertTrue(select.select([p.stdout], [], [], 60)[0], seen)
+            seen += os.read(p.stdout.fileno(), 65536).decode()
+        p.stdout.close()  # what `sia demo --yes | head` does
+        self.assertEqual(p.wait(60), runs.EXIT_PAUSED)
+        self.nothing_is_left()
+
+
 class TheirHome(Case):
     def test_a_home_that_is_named_is_refused_and_left_alone(self):
         kernels = self.theirs / "sia" / "kernel" / "kernels"  # a home with a Kernel of its own, which commands go to

@@ -124,6 +124,9 @@ def main(argv: list[str]) -> int:
     except KeyboardInterrupt:
         say("", "Stopped.")
         return runs.EXIT_PAUSED
+    except BrokenPipeError:  # nobody reads on, as in `sia demo | head`: what is left to say goes nowhere
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return runs.EXIT_PAUSED
     except Failed:
         keep = True
         say("", f"The demo did not finish. The end of {root / 'demo.log'}:", "",
@@ -210,6 +213,7 @@ def _run(root: Path, *argv: str, meanwhile=lambda: None) -> None:
     """One command, its output in demo.log. It runs in a session of its own, so Ctrl-C reaches only the demo, which
     passes it on once and waits: the Kernel then stops its agents as `sia stop` does."""
     asked: list[float] = []
+    p = None
     before = signal.signal(signal.SIGINT, lambda *_: asked.append(time.monotonic()))
     try:
         with open(root / "demo.log", "a") as log:
@@ -226,6 +230,13 @@ def _run(root: Path, *argv: str, meanwhile=lambda: None) -> None:
                 p.kill()
             time.sleep(0.05)
     finally:
+        if p and p.poll() is None:  # meanwhile() raised: the command does not outlive its folder
+            p.send_signal(signal.SIGINT)
+            try:
+                p.wait(STOP_SECONDS)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
         signal.signal(signal.SIGINT, before)
     if asked:
         raise KeyboardInterrupt
