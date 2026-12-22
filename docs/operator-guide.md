@@ -34,7 +34,9 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
   repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD. That
   copy does not follow your folder. When the two differ, `sia start <your folder>` and `sia project onboard` say so and
-  print the two `git` commands that bring them together.
+  print the two `git` commands that bring them together. A second folder with the same name whose history parted from
+  the copy can be the same project or another one: `sia start` asks, and `sia project onboard` refuses and says how to
+  go on in both cases.
 - The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. It sees only the
   files that git holds: no `node_modules`, no virtual environment, no program from your home folder. The merge
   happens only when it exits 0.

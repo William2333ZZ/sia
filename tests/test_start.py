@@ -48,6 +48,7 @@ else:
 """
 WHERE, MINUTES, DOLLARS, SIGN_IN, CODE = "Where?", "Minutes", "Dollars", "Sign in now?", "paste the code"
 FOLDER, NAME, TEST, CONNECT = "Which folder?", "A short name", "Which command", "Connect it?"
+SAME = "Is it the same project?"
 QUESTIONS = (WHERE, MINUTES, DOLLARS, SIGN_IN, CODE, FOLDER, TEST, CONNECT)
 
 
@@ -393,11 +394,33 @@ class AnExistingHome(Case):
                 self.assertRegex(out, "(?s)SIA's copy.* {}.*{}".format(*(x[:12] for x in heads)))
                 self.assertEqual("commit first" in out, not connected)
                 both = re.search(r"bring the two together:\n((?:      git .+\n)+)", out).group(1)
+                push = subprocess.run(["sh", "-c", both.splitlines()[1]], env=self.env, capture_output=True, text=True)
+                if connected:  # SIA's copy has work that was not pulled yet
+                    self.assertIn("rejected", push.stderr)
+                    self.assertEqual(self.git(copy, "rev-parse", "main"), heads[0])
                 subprocess.run(["sh", "-ec", both], env=self.env, check=True, capture_output=True)
                 self.assertEqual(self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD"))
                 self.assertTrue((self.app / "of-sia.txt").is_file())
         code, out = self.start("start", str(self.app))
         self.assertNotIn("bring the two together", out)
+
+    def test_whether_a_folder_that_parted_from_the_copy_is_the_same_project_is_asked(self):
+        theirs = self.person / "from one template/my app"
+        self.git(self.person, "clone", "-q", str(self.app), str(theirs))
+        self.commit(self.app, "ours.txt")
+        self.start("start", str(self.app), answers=self.answered(WHERE, MINUTES, DOLLARS, SIGN_IN, CODE, TEST, CONNECT))
+        self.commit(theirs, "theirs.txt")
+        before = self.raw()
+        code, out = self.start("start", str(theirs), answers=[(SAME, "maybe"), ("Answer y or n", "n"), (NAME, "n")])
+        self.assertEqual((code, self.raw()), (runs.EXIT_PAUSED, before), out)
+        self.assertRegex(out, r"SIA already has a project named my-app, whose history parted from this folder's")
+        self.assertNotIn("bring the two together", out)
+        code, out = self.start("start", str(theirs), answers=[(SAME, "y")])
+        self.assertEqual((code, self.raw()), (runs.EXIT_OK, before), out)
+        self.assertRegex(out, r"bring the two together:\n      git .+ pull .+\n      git .+ push .+\n")
+        code, out = self.start("start", str(theirs), answers=[
+            (SAME, "n"), (NAME, "my app"), (SAME, "n"), (NAME, "theirs"), *self.answered(TEST, CONNECT)])
+        self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app", "theirs"]), out)
 
     def test_a_name_that_a_github_project_has_is_asked_about_until_one_is_free(self):
         self.start("start", str(self.app), answers=self.answered(WHERE, MINUTES, DOLLARS, SIGN_IN, CODE, TEST, CONNECT))

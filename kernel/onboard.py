@@ -40,6 +40,14 @@ class NeedsName(Refused):
     """The folder's own name does not do for the project: nothing in it can be used, or another project has it."""
 
 
+class NeedsSame(Refused):
+    """The folder and SIA's copy of a project of that name parted: only the person knows whether they are one project."""
+
+    def __init__(self, parted: str, by_hand: str) -> None:
+        super().__init__(f"{parted}. {by_hand}")
+        self.parted = parted
+
+
 class NeedsCheck(Refused):
     """The project is not registered yet, and no check command was given for it."""
 
@@ -99,9 +107,9 @@ def connect(k, plan: Plan) -> tuple[int, str]:
 # ====================================================================== look
 
 def look(k, target: str, name: str | None = None, check: str | None = None, branch: str | None = None,
-         queue: str | None = None, seats: int | None = None, line: str | None = None) -> Plan:
+         queue: str | None = None, seats: int | None = None, line: str | None = None, same: bool = False) -> Plan:
     """What connecting target would change, changing nothing. Refused when it cannot be done (NeedsName and
-    NeedsCheck: until a name or the check command is given)."""
+    NeedsCheck: until a name or the check command is given; NeedsSame: until the person said it is the same project)."""
     raw = k.config.raw()
     reg, problem = projects.registry(raw)
     if problem:
@@ -149,7 +157,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     reach, refs = _reach(k, plan)
     seats_step = _seats(k, raw, candidate, plan, seats)
     label = [] if local or plan.p.own_queue else [_label(k, plan)]
-    plan.steps = [reach, *_seed_step(k, plan, refs), *install[1:], _register(plan, before),
+    plan.steps = [reach, *_seed_step(k, plan, refs, same), *install[1:], _register(plan, before),
                   _queue(plan, before), _line_step(k, plan), seats_step, *label]
     plan.first_order = _first_order(raw, plan.p, local, plan.p.line or projects.line_of(k, None),
                                     plan.package is not None)
@@ -208,7 +216,7 @@ def head_of(folder: Path) -> str:
     return head
 
 
-def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
+def _seed_step(k, plan: Plan, refs: dict, same: bool) -> list[Step]:
     """A local queue's project given as a directory: its HEAD becomes the target branch, while that branch is not there."""
     if plan.seed is None:
         return []
@@ -221,17 +229,23 @@ def _seed_step(k, plan: Plan, refs: dict) -> list[Step]:
             raise Refused(f"{p.repo}: {problem}. If the branch name is wrong, run it again with --branch")
         plan.seed_commit = mine
         return [Step(at_head, True, f"Undo: by hand, delete that copy, {copy}")]
-    if there != mine and not project_tree.shares_history(k, p, src, mine, there):
+    related = "one" if there == mine else project_tree.history(k, p, src, mine, there)
+    if not related:
         raise NeedsName(f"{p.repo} is registered as project {p.name} already, but {src} shares no history with its repo and looks like another project: "
                         "give it another name with --name")
+    pull = f"git -C {shlex.quote(str(src))} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}"
+    if related == "parted" and not same and not project_tree.started_from(k, p, src):
+        raise NeedsSame(f"SIA already has a project named {p.name}, whose history parted from this folder's: both start from "
+                        "the same commits, and each has some that the other lacks",
+                        f"If it is the same project, bring SIA's copy in first with `{pull}`, then run this again. If it "
+                        "is another project, give it another name with --name")
     plan.seed = None
     if there == mine:
         return [Step(at_head)]
-    git = f"git -C {shlex.quote(str(src))}"
     return [Step(f"SIA's copy of the project is at commit {there[:12]}, and {src} is at {mine[:12]}. Orders start from "
                  "SIA's copy, and it was left as it is. To bring the two together:\n"
-                 f"    {git} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}\n"
-                 f"    {git} push {shlex.quote(str(copy))} HEAD:{p.branch}", note=True)]
+                 f"    {pull}\n"
+                 f"    git -C {shlex.quote(str(src))} push {shlex.quote(str(copy))} HEAD:{p.branch}", note=True)]
 
 
 def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:

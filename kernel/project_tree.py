@@ -209,24 +209,34 @@ def seed_branch(k, p: Project, src: Path, commit: str) -> None:
     repo = Path(gh.git_remote()[0])
     git(repo, "fetch", "-q", "--no-tags", str(src), commit)
     git(repo, "update-ref", f"refs/heads/{p.branch}", commit, "")
+    git(repo, "config", SOURCE, str(src))
 
 
-def shares_history(k, p: Project, src: Path, head: str, tip: str) -> bool:
-    """Is the directory src (HEAD at head) the same project as p's branch in the Kernel's local repo (at tip)?
-    Yes when the two commits have a common ancestor, as far as the two repositories know it."""
+SOURCE = "sia.source"  # in the config of the Kernel's local repo: the directory it started from (seed_branch)
+
+
+def started_from(k, p: Project, src: Path) -> bool:
+    """Whether the Kernel's local repo of p started from the directory src. No for one made before this was kept."""
+    return git(local_copy(k, p.name), "config", "--get", SOURCE, ok=(0, 1))[1].decode(errors="surrogateescape") == f"{src}\n"
+
+
+def history(k, p: Project, src: Path, head: str, tip: str) -> str:
+    """How the directory src (HEAD at head) and p's branch in the Kernel's local repo (at tip) are related, as far as the
+    two repositories know: "one" when one commit comes from the other; "parted" when both only start from the same ones,
+    as one project does whose two copies went on, and two projects made from one template; "" when they share none."""
     remote = channel(k, p).look_remote()
     own = src / ".git" if (src / ".git").exists() else src
     asks = [(own, tip, head)] + ([(Path(remote[0]), head, tip)] if remote else [])  # (repository, older, newer)
     if any(git(repo, "merge-base", "--is-ancestor", older, newer, ok=(0, 1, 128))[0] == 0
            for repo, older, newer in asks):
-        return True
-    # Both went on since: neither repository has the other's commit, so an empty one that reads the objects of both says.
+        return "one"
+    # Neither repository need have the other's commit, so an empty one that reads the objects of both says.
     with tempfile.TemporaryDirectory(prefix="sia-both-") as tmp:
         both = Path(tmp)
         git(both, "init", "-q", "--bare")
         objects = {git(repo, "rev-parse", "--git-path", "objects") for repo, _, _ in asks}
         (both / "objects" / "info" / "alternates").write_text("".join(objects))
-        return git(both, "merge-base", head, tip, ok=(0, 1, 128))[0] == 0
+        return "parted" if git(both, "merge-base", head, tip, ok=(0, 1, 128))[0] == 0 else ""
 
 
 def reachable(k, a: dict) -> bool:

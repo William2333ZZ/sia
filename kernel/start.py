@@ -234,11 +234,16 @@ class Guide:
                 f'  {doctor.sia(self.home, "project", "onboard", str(self.folder))} --check "<test command>"')
 
     def look(self, k, about: list[str]) -> onboard.Plan:
-        """The plan for the folder, with the name and the test command asked for only when they are missing."""
-        name = check = None
+        """The plan for the folder, with what only the person knows asked for when it is missing."""
+        name, check, same = None, None, False
         while True:
             try:
-                return onboard.look(k, str(self.folder), name, check)
+                return onboard.look(k, str(self.folder), name, check, same=same)
+            except onboard.NeedsSame as e:
+                say("", f"  {e.parted}.")
+                same = ask("  Is it the same project? [y/n: n asks for another name] ", _yes, no="")
+                if not same:
+                    name = ask("  A short name for this project: ", _name)
             except onboard.NeedsName as e:
                 say("", f"  {e}.")
                 name = ask("  A short name for this project: ", _name)
@@ -290,7 +295,8 @@ class Guide:
 # ---------------------------------------------------------------- questions
 
 def ask(question: str, parse, default: str = "", no: str = "Stopped."):
-    """The person's answer as parse gives it, asked again while parse raises ValueError. "n" ends the guide with no."""
+    """The person's answer as parse gives it, asked again while parse raises ValueError. "n" ends the guide with no; when
+    that is empty, parse gets it."""
     while True:
         if not sys.stdin.isatty():
             raise Stopped(runs.EXIT_PAUSED, "The next step asks a question, and here is no terminal to ask in.")
@@ -298,7 +304,7 @@ def ask(question: str, parse, default: str = "", no: str = "Stopped."):
             answer = input(question).strip() or default
         except EOFError:  # Ctrl-D
             raise KeyboardInterrupt from None
-        if answer.lower() in ("n", "no"):
+        if no and answer.lower() in ("n", "no"):
             raise Stopped(runs.EXIT_PAUSED, no)
         try:
             return parse(answer)
@@ -308,10 +314,13 @@ def ask(question: str, parse, default: str = "", no: str = "Stopped."):
 
 def agree(question: str, no: str) -> None:
     """Go on only after a yes."""
-    def yes(answer: str) -> None:
-        if answer.lower() not in ("y", "yes"):
-            raise ValueError("Answer y or n.")
-    ask(question, yes, no=no)
+    ask(question, _yes, no=no)
+
+
+def _yes(answer: str) -> bool:
+    if answer.lower() not in ("y", "yes", "n", "no"):
+        raise ValueError("Answer y or n.")
+    return answer.lower() in ("y", "yes")
 
 
 def typed(text: str) -> str:
