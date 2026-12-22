@@ -193,7 +193,15 @@ Routine care should not need a person on watch.
 The Kernel decides first which Orders only a person may approve, each verdict must cite evidence the Kernel finds
 in the materials, and the keeper never touches project or Kernel Line work. Its policy is the Kernel file
 `kernel/keeper_policy.md`.
-Enforced by `kernel/keeper.py` (`person_only`, `grounded`) and `tests/test_keeper.py`.
+Amended 2026-12-22: the keeper runs as an agent only on a program that can be limited to a list of tools, and
+`cursor-agent` cannot be. On a home with no such program the Kernel puts the same policy and records to a model
+itself, in one request through the gateway it has for Cursor, with no tools and no process: the most that model can
+do is answer. The answer goes through the same checks, caps and records. This happens only when
+`cursor.models.keeper` names the model. `cursor.model` is never used for it, because a person chooses who judges in
+their place. An answer that is not whole plain JSON sends every Order to a person. No answer at all (a refused key,
+HTTP 429 or 500 and above, no connection, the call timeout, a token cap) judges nothing, and a later round asks again.
+Enforced by `kernel/keeper.py` (`person_only`, `grounded`, `_judge`), `kernel/calls.py` (`ask`), `kernel/agents.py`
+(`asked_model`, `chat_answer`), `tests/test_keeper.py` and `tests/test_keeper_asks.py`.
 
 ## ADR-0027. Agencies, desks and seats
 
@@ -373,7 +381,7 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   gateway (ADR-0030, ADR-0042), which reads the key from the file `cursor.key_file` names and puts it into the request
   itself. `cursor.models` may name a model of its own for each role the Kernel knows (`implementer`, `reviewer`,
   `triage`, `keeper`). A call in a role named there asks for that model, and a role left out falls back to
-  `cursor.model` (MiniMax-M4 when that is left out too). The name goes into the instance's `config.toml` as it is and
+  `cursor.model` (MiniMax-M4 when that is left out too), except the keeper, which then does not run (ADR-0026). The name goes into the instance's `config.toml` as it is and
   is what the endpoint is asked for; the table it is written under is still `[model.minimax-m4]`, and `-m` still names
   `minimax-m4`. Measured on 2026-12-16 against a talkweb OpenAI-compatible endpoint:
   `MiniMax-M4` was not found there (HTTP 404, `model_not_found`), and a cursor call and then a resumed session succeeded
