@@ -95,7 +95,7 @@ class FakeDecisionMaker(_Channel):
     def open_items(self, attempt: str | None = None) -> list[dict]:
         return []
 
-    def withdraw(self, attempt: str) -> None:
+    def withdraw(self, attempt: str, number: int | None = None) -> None:
         pass  # the fake decision maker answers on the spot: no inbox item to withdraw
 
     def inbox_text(self) -> str:
@@ -159,14 +159,20 @@ class CommandLineDecisionMaker(_Channel):
         return [i for i in self._load()["items"]
                 if i["status"] == "open" and (attempt is None or i.get("attempt") == attempt)]
 
-    def withdraw(self, attempt: str) -> None:
-        """The Run was abandoned: its unanswered inbox items are withdrawn. They are no longer shown and can no longer be answered."""
-        with filelock.hold(self.lock_file):
-            self._withdraw(attempt)
+    def copies(self, item: dict) -> list[dict]:
+        """The open items that ask the decision maker the same as this one, itself included."""
+        return _copies(self._load(), item)
 
-    def _withdraw(self, attempt: str) -> None:
+    def withdraw(self, attempt: str, number: int | None = None) -> None:
+        """Nothing reads the answers any more: this Run's unanswered inbox items (or only this one) are withdrawn. They
+        are no longer shown and can no longer be answered."""
+        with filelock.hold(self.lock_file):
+            self._withdraw(attempt, number)
+
+    def _withdraw(self, attempt: str, number: int | None) -> None:
         data = self._load()
-        gone = [i for i in data["items"] if i["status"] == "open" and i.get("attempt") == attempt]
+        gone = [i for i in data["items"] if i["status"] == "open" and i.get("attempt") == attempt
+                and number in (None, i["number"])]
         if not gone:
             return
         for i in gone:
@@ -208,16 +214,24 @@ class CommandLineDecisionMaker(_Channel):
             right = "sia answer" if item["kind"] == "question" else "sia accept or sia reject"
             raise ConfigError(f"Not recorded: item {number} is {'a question' if item['kind'] == 'question' else 'an approval request'}. "
                               f"Use {right}.")
-        item.update(status="answered", answered_at=now())
-        if kind == "answer":
-            item["answer"] = text
-        else:
-            item.update(approved=kind == "accept", note=text)
+        # The Kernel reads one copy of a request asked twice, and a person cannot tell which: all of them get the answer.
+        same = _copies(data, item)
+        for i in same:
+            i.update(status="answered", answered_at=now(),
+                     **({"answer": text} if kind == "answer" else {"approved": kind == "accept", "note": text}))
         self._write(data)
-        self._log(kind=f"{item['kind']}_answered", number=number, reply=kind, text=text)
-        if kind == "answer":
-            return f"Item {number} answered."
-        return f"Item {number} {'approved' if kind == 'accept' else 'not approved'}."
+        others = [i["number"] for i in same if i is not item]
+        self._log(kind=f"{item['kind']}_answered", number=number, reply=kind, text=text,
+                  **({"copies": others} if others else {}))
+        said = {"answer": "answered", "accept": "approved", "reject": "not approved"}[kind]
+        return f"Item {number} {said}." + "".join(f" Item {n} asked the same, so it gets the same answer." for n in others)
+
+
+def _copies(data: dict, item: dict) -> list[dict]:
+    """The open items with the same words from the same Run, `item` included. An item answered earlier is not one: a
+    Run may ask the same again after a no, and that is a new request."""
+    same = ("attempt", "kind", "what", "content", "question")
+    return [i for i in data["items"] if i["status"] == "open" and all(i.get(f) == item.get(f) for f in same)]
 
 
 def _headline(item: dict) -> str:

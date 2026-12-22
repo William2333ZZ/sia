@@ -181,6 +181,25 @@ def _results(a: dict) -> list[dict]:
     return (a.get("picking") or {}).get("results") or []
 
 
+def _asked(a: dict) -> bool:
+    """This round is over and had begun to put its drafts and questions to the decision maker, so the answers count. It
+    need not have taken every draft (`settled`): GitHub can drop out at both tries, and a person can abandon it. Each
+    Order it did ask about was judged and opened first."""
+    return runs.is_finished(a) and "results" in (a.get("picking") or {})
+
+
+def _questions(a: dict) -> list[dict]:
+    """What this round asked the decision maker in words. Not the repeats of an earlier round's, and not one cut off
+    before it got its inbox id: that one is still to be asked."""
+    return [n for n in (a.get("picking") or {}).get("asks") or [] if n.get("key") and not n.get("repeat")]
+
+
+def reads_answer(a: dict, key: str) -> bool:
+    """This round's records name the inbox item, so its answer is carried out (catch_up) or handed to the next round."""
+    p = a.get("picking") or {}
+    return any(x.get("key") == key for x in [*_results(a), *(p.get("asks") or []), *(p.get(DONE_BY) or [])])
+
+
 def _picked(attempts: list[dict]) -> dict[int, dict]:
     """{Order number: the record picking kept for it}: the Orders all picking rounds filed."""
     return {r["issue"]: r for a in _rounds(attempts) for r in _results(a) if r.get("issue")}
@@ -431,10 +450,10 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     (out / "in-progress.md").write_text("\n".join(lines) + "\n")
 
     # Words left by earlier rounds: the last round's "next time" items, and the "needs the Kernel" items with the decision maker's answers.
-    rounds = [x for x in _rounds(attempts) if (x.get("picking") or {}).get("settled")]
+    rounds = [x for x in _rounds(attempts) if _asked(x)]
+    last = next((x for x in reversed(rounds) if x["picking"].get("settled")), None)
     lines = ["# The last picking round's next_time notes", ""]
-    last = (rounds[-1]["picking"].get("next_time") or []) if rounds else []
-    lines += [f"- {n}" for n in last] or [NONE]
+    lines += [f"- {n}" for n in (last["picking"].get("next_time") or [] if last else [])] or [NONE]
     lines += ["", "# The decision-maker's answers to drafts picking proposed (newest first)", ""]
     verdicts = [(x, r) for x in reversed(rounds) for r in _results(x) if r.get("outcome") in ("approved", "rejected", "waiting")]
     for x, r in verdicts[:MAX_LISTED]:
@@ -443,7 +462,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
         lines.append(NONE)
     lines += ["", "# What picking passed to the decision-maker (needs_kernel, needs_decision, needs_backfill) and the "
               "answers (newest first)", ""]
-    asks = [(x, n) for x in reversed(rounds) for n in x["picking"].get("asks") or [] if not n.get("repeat")]
+    asks = [(x, n) for x in reversed(rounds) for n in _questions(x)]
     asked_owner = _goal_records(attempts, goal_repo)[0] if goal_repo else {}
     for x, n in asks[:MAX_LISTED]:
         answer = n.get("answer")
@@ -461,7 +480,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
         lines.append(NONE)
     lines += ["", "# done_by claims and what the Kernel did (newest first; a failed check only from the last round)", ""]
     claims = [(x, r) for x in reversed(rounds) for r in x["picking"].get(DONE_BY) or []
-              if r.get("outcome") in SETTLED or r.get("outcome") == "refused" and x is rounds[-1]]
+              if r.get("outcome") in SETTLED or r.get("outcome") == "refused" and x is last]
     for x, r in claims[:MAX_LISTED]:
         lines.append(f"- Run {x['number']} said #{r['issue']} was done by #{r['by']}: {DONE_BY_PLAIN[r['outcome']]}"
                      + (f". The Kernel's reason: {r['why']}" if r.get("why") else "")
@@ -762,7 +781,9 @@ def _op_intake(k, a: dict, op: dict):
     gh = desk.gh
     p = a.setdefault("picking", {})
     drafts = once("drafts", lambda: _read_drafts(Path(a["workspace"]) / "review", s.max_drafts))
-    results = p["results"] = [{"draft": d["name"]} for d in drafts]
+    # What an earlier try of this step asked stays on record, in case this try ends before it gets there.
+    before = p.get("results") or [{} for _ in drafts]
+    results = p["results"] = [{**was, "draft": d["name"]} for was, d in zip(before, drafts)]
 
     # Words besides drafts. The kinds the decision maker must decide go to the inbox as they are: no Order made, and this Run does not stop for the answer.
     notes, p["notes_problem"] = once("notes", lambda: _read_notes(Path(a["workspace"]) / "review"))
@@ -770,7 +791,7 @@ def _op_intake(k, a: dict, op: dict):
     p["asks"] = [dict(n) for n in notes["asks"]]
     _done_by(k, a, desk, dm, notes.get(DONE_BY, []), once)
     asked = {(n["kind"], n["id"]): n for x in _rounds(k.runs.all()) if x["id"] != a["id"]
-             for n in (x.get("picking") or {}).get("asks") or [] if not n.get("repeat")}
+             for n in _questions(x)}
     for i, n in enumerate(p["asks"]):
         before = asked.get((n["kind"], n["id"]))
         if before:  # raised before as it is: not recorded again in the decision maker's inbox
@@ -1068,14 +1089,13 @@ def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str) -> None:
 
 def catch_up(k, desk, dm) -> int:
     """The dispatcher asks every round: drafts an earlier picking left in the decision maker's inbox, if answered, are
-    carried out (approved ones locked and dispatched; rejected ones closed). The picking Run ended long ago; this only
-    changes that draft's outcome in its record. Returns how many were done."""
+    carried out (approved ones locked and dispatched; rejected ones closed). The picking Run is over, however it ended
+    (_asked); this only changes that draft's outcome in its record. Returns how many were done."""
     done = 0
     for a in _rounds(k.runs.all()):
-        p = a.get("picking") or {}
-        if not (runs.is_succeeded(a) or runs.is_failed(a)) or not p.get("settled"):
+        if not _asked(a):
             continue
-        changed = False
+        p, changed = a["picking"], False
         for r in _results(a):
             if r.get("outcome") != "waiting" or not r.get("key"):
                 continue
