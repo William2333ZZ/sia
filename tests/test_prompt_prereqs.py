@@ -118,7 +118,7 @@ class EveryRoleGetsAReadablePstackPath(Case):
 # input, then reads it with two plain commands. realpath looks up every folder above the file, as Cursor's file reader does
 # before it opens one (measured on the live records and on cursor-agent 2.0.21, 2026-12-22); cat opens the path as it is.
 READER = """#!/bin/sh
-told=$(/usr/bin/sed -n 's/.*Read \\([^ ]*worker[.]md\\) before.*/\\1/p')
+told=$(/usr/bin/tee prompt.txt | /usr/bin/sed -n 's/.*Read \\([^ ]*worker[.]md\\) before.*/\\1/p')
 /bin/realpath "$told" > resolved.txt 2>&1
 /bin/cat "$told" > opened.txt 2>&1
 """
@@ -161,7 +161,7 @@ class TheProgramReadsTheGuideItIsTold(Case):
                     resolved, opened = self.told(program, role)
                     self.assertNotIn("not permitted", resolved)
                     self.assertEqual(opened, guide)
-
+                    self.assertNotIn(calls.PSTACK, (self.inst.write_zone / "prompt.txt").read_text())
 
     def test_a_guide_the_program_cannot_reach_is_said_in_the_record_and_the_call_goes_on(self):
         self.told("cursor", "reviewer")
