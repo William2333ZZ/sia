@@ -149,6 +149,9 @@ class CursorCall(unittest.TestCase):
         self.upstream, self.stderr = [200], NOTE + "Error: max turns reached\n"
         self.failed(f"{agents.CURSOR_MAX_TURNS} turns", "workspace", "smaller")
 
+    def test_a_call_past_its_timeout_says_what_a_person_can_do(self):
+        self.failed("timed out", "process log", "smaller", process=lambda launch, gw, keep: ("timeout", "", -9))
+
     def test_a_port_in_use_is_named(self):
         def boots(launch, gw, keep):
             """The real boot in front of cursor-agent, on a port another program listens on."""

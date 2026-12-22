@@ -221,7 +221,9 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
         return runs.Paused.limit_reached(MONEY_REASON)
     if ending == "timeout":
         return runs.Finished.failed(f"{OUTCOME_PLAIN['timeout']}: a call of the {_who(role, program)} ran past the single-call timeout "
-                                    f"({duration(cfg.call_timeout_seconds)}) without ending, so it counts as failed.")
+                                    f"({duration(cfg.call_timeout_seconds)}) without ending, so it counts as failed. This Run's "
+                                    "process log shows what it was doing; if the work was too much for one call, split the Order "
+                                    "into smaller ones.")
     if ending == "error":
         said = f"{brief(result.output, SAID_MAX)} {result.fix}" if result.fix else f"Its last words: {brief(result.output)}"
         return runs.Finished.failed(f"The {_who(role, program)} reported an error, so this Run ends as failed. {said}")
