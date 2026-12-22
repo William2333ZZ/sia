@@ -163,8 +163,8 @@ def decide(a: dict, now: Now) -> Verdict:
     held = sorted(p for p in (a.get("programs") or {}).values() if p in now.closed)
     if held:
         return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
-    done = [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
-    if len(done) >= s.max_per_run:
+    done = counted(a)
+    if given_up(a, s):
         return Verdict("person", kind, f"{plain}; the Kernel has resumed it {len(done)} times by itself. Stopped again, it goes to a person: "
                                        "`sia resume` or `sia abandon`", used_up=True)
     due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done else 0.0
@@ -179,6 +179,16 @@ def decide(a: dict, now: Now) -> Verdict:
     if not now.can_start:
         return Verdict("later", kind, f"{plain}; it carries on once the dispatcher has checked it can start a new supervisor (login, config)")
     return Verdict("now", kind, plain)
+
+
+def counted(a: dict) -> list[dict]:
+    """The Run's automatic resumes that count toward its cap."""
+    return [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
+
+
+def given_up(a: dict, s: Settings) -> bool:
+    """The Run stopped again with its automatic resumes used up: only a person carries it on or abandons it."""
+    return runs.is_stopped(a) and a.get("stop_kind") in COUNTED and len(counted(a)) >= s.max_per_run
 
 
 def probe_key(a: dict) -> str:
@@ -371,7 +381,7 @@ class Resumer:
             return  # a person ended it a moment ago; its worker will see that and leave
         a.setdefault("self_resumed", []).append({"at": round(time.time(), 3), "cause": v.cause})
         k.runs.save(a)
-        count = sum(1 for x in a["self_resumed"] if x.get("cause") in COUNTED)
+        count = len(counted(a))
         k.record.event("self_resumed", attempt_id, cause=v.cause, count=count if v.cause in COUNTED else None,
                        why=v.why)
 
@@ -381,12 +391,12 @@ class Resumer:
         if key in self.history.told:
             return
         self.history.told.add(key)
-        done = sum(1 for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED)
+        done = len(counted(a))
         self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=key[1], count=done)
         try:
             dm.report(f"Run {a['number']} stopped again ({CAUSE_PLAIN[v.cause]}). The Kernel has resumed it {done} times by itself, "
                       f"so it does not resume it this time. Read the reason, then run `sia resume {a['number']}` to carry on, "
-                      f"or `sia abandon {a['number']}` to abandon it.")
+                      f"or `sia abandon {a['number']}` to abandon it. Reason: {a.get('reason', '')}")
         except (ConfigError, OSError):
             pass  # the event above is the record; a broken channel must not stop the dispatcher
 

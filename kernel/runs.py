@@ -248,6 +248,7 @@ class RunStore:
         status, reason, paused = ending.status, ending.reason, isinstance(ending, Paused)
         if paused and ending.stop_kind:
             a["stop_kind"] = ending.stop_kind
+            a.pop("plan_wait", None)  # one left when a Run paused for its plan could not start again
             if ending.plan_wait is not None:
                 a["plan_wait"] = dict(ending.plan_wait)
         # With more segments to come this process goes on (the version flow): record it, so other processes see it is alive.

@@ -12,7 +12,8 @@ work one Run at a time as before (kernel/dispatch.serve, kernel/supervisor.Kerne
   same Run, the same session).
 - Whether and when a Run stopped because the Kernel process was gone, the system ended it, or GitHub could not be
   reached carries on by itself is decided only by kernel/resuming.decide (ADR-0033); this code follows it. Runs
-  waiting for plan usage, a seat or a login are carried on by their own loops below, as before.
+  waiting for plan usage, a seat or a login are carried on by their own loops below, as before. Whatever a Run waited
+  for, a supervisor that dies before it takes the Run over makes it a crash (_never_taken_over), which decide caps.
 - One stop stops everything: every supervisor watches the same stop switch, and the dispatcher clears the switch only
   after they have all stopped.
 - The version swap queue, merges and the shared reservation of the total limit are in kernel/version_flow.py and
@@ -36,7 +37,7 @@ from typing import Any
 
 from kernel import (agents, desks, dispatch, filelock, gates, keeper, kernel_flow, kernels, landing, limits,
                     login_check, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
-from kernel.records import attempt_text
+from kernel.records import attempt_text, brief
 
 REPO = Path(__file__).resolve().parent.parent
 WORKER_BOOT = ("import sys; sys.path.insert(0, sys.argv[1]); from kernel import parallel; "
@@ -169,6 +170,7 @@ class Pool:
     adopted: dict[str, int]
     touched: list[str]
     workers: dict[str, subprocess.Popen] = field(default_factory=dict)
+    paused_at: dict[str, int] = field(default_factory=dict)  # for each of workers sent to a paused Run: that Run's resumes then
     team: Any = None
     room: Any = None  # this round's seats
     stopping: bool = False
@@ -237,7 +239,7 @@ class Pool:
             if proc.poll() is not None:
                 del self.workers[attempt_id]
                 self.next_look = 0.0  # a slot freed up: look for the next Order at once
-                _never_taken_over(k, attempt_id)
+                _never_taken_over(k, attempt_id, self.paused_at.pop(attempt_id, None))
         for attempt_id, pid in list(self.adopted.items()):
             # A slot is free only once its supervisor exits: after the Run is recorded "done" it still wraps up the
             # Order (closes the issue), and letting go early would dispatch the same Order again.
@@ -387,6 +389,8 @@ class Pool:
         if sat:
             if verdict is not None:
                 self.resumer.note(attempt_id, verdict)  # noted only once seated: one that did not sit uses up no try
+            if action == "resume":
+                self.paused_at[attempt_id] = self.k.runs.get(attempt_id)["resumes"]
             self.workers[attempt_id] = _spawn(self.k, attempt_id, action, token)
             self.touched.append(attempt_id)
         return sat
@@ -668,13 +672,31 @@ class InUse:
         k.config.note_read()
 
 
-def _never_taken_over(k, attempt_id: str) -> None:
-    """The supervisor exited before it took over (say, the config broke meanwhile): wrapped up as stopped, workspace kept."""
+def _never_taken_over(k, attempt_id: str, resumes: int | None = None) -> None:
+    """The supervisor exited before it took over (say, the Run's own Kernel cannot read the config): recorded as a
+    crash with the last thing it said, workspace kept. A new Run then still has this dispatcher's process id. A paused
+    one still counts `resumes`, what it had when the supervisor was sent to it (None: it was not paused then)."""
     a = k.runs.get(attempt_id)
-    if runs.is_running(a) and a.get("supervisor_pid") == os.getpid():
-        # Carries on by itself, with a cap on the count (ADR-0033): if what stops it from starting does not pass, it goes to a person after a few tries
-        k.runs.end_segment(a, runs.Paused.crashed("This Run's supervisor could not start, so the Kernel treated it as "
-                                                  "stopped. See the worker log in the process log."))
+    if not (a.get("supervisor_pid") == os.getpid() if runs.is_running(a)
+            else runs.is_pending(a) and a["resumes"] == resumes):
+        return
+    # Written now, because resuming.ended_by_guard goes by when the record was last written: a Run paused since before
+    # the guard's last stop was not ended by it.
+    k.runs.save(a)
+    said = _last_words(k, attempt_id)
+    # Carries on by itself, with a cap on the count (ADR-0033): if what stops it from starting does not pass, it goes to a person after a few tries
+    k.runs.end_segment(a, runs.Paused.crashed("This Run's supervisor could not start, so the Kernel treated it as stopped. "
+                                              + (f"It said last: {said}" if said else "See the worker log in the process log.")))
+
+
+def _last_words(k, attempt_id: str) -> str:
+    """The last line the Run's latest supervisor wrote: the error, when it died of one."""
+    logs = (k.runs_dir / attempt_id).glob("worker-*.log")
+    try:
+        text = max(logs, key=lambda f: f.stat().st_mtime_ns).read_text(errors="replace")
+    except (OSError, ValueError):
+        return ""
+    return brief(next((x for x in reversed(text.splitlines()) if x.strip()), ""), 300)
 
 
 def _wait_for_a_seat(k, attempt_id: str) -> bool:
