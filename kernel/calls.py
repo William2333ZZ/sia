@@ -177,7 +177,7 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
             elif out.stop is None and not out.own_cause:  # what the program itself reported says more
                 out = gw.not_served(out)
     if not out.ok:  # these words go into the Run's reason and the event log
-        out = dataclasses.replace(out, output=wiped(out.output))
+        out = dataclasses.replace(out, output=wiped(out.output, 8_000))
     if out.stop is not None and kind not in ("finished", "quota"):
         # The Kernel ended the call (stopped, out of time, past its timeout): that is how it ended. What the program
         # said on its way out does not turn it into a pause.

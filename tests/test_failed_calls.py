@@ -221,6 +221,25 @@ class Wiped(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(records.wiped(text), want)
 
+    def test_a_long_text_takes_no_time(self):
+        for unit in ("eyJ-", "eyJ_a-", "eyJaaaaaaaa.", "eyJaaaaaaaa-eyJ-", "://a:b", "token ", "bearer ", "sk-", "-----BEGIN A"):
+            with self.subTest(unit):
+                began = time.monotonic()
+                records.wiped(unit * (1024 * 1024 // len(unit)), 8_000)
+                self.assertLess(time.monotonic() - began, 0.5)
+
+    def test_a_web_token_is_taken_out_wherever_it_starts(self):
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJlbWFpbCI6ImJvYkBleGFtcGxlLmNvbSJ9.c2lnbmF0dXJl"
+        for before in ("", "t=", "'", "session-", "a-b-"):
+            with self.subTest(before):
+                self.assertNotIn("eyJ", records.wiped(f"said {before}{jwt} then stopped"))
+        key = "ghp_" + "a1" * 10
+        for joined in (f"{key}-{jwt}", f"x-{key}-{jwt}", f"{jwt} {key}"):
+            with self.subTest(joined):
+                left = records.wiped(joined)
+                self.assertNotIn(key, left)
+                self.assertNotIn("eyJ", left)
+
     def test_ordinary_text_is_left_alone(self):
         for text in ("connect to http://127.0.0.1:7890/x?mail=a@b.example failed", "see https://github.com/@octocat at 10:30",
                      "basic authentication is off", "Authorization: Basic authentication is not supported", f"{Path.home()}-old/x"):
@@ -256,8 +275,17 @@ class CodexWords(unittest.TestCase):
             self.assertIsNone(self.stop(*tries(1, 5, why), {"type": "turn.failed", "error": {"message": why}}), why)
         for why in ("The requested content was refused: invalid_prompt", "Codex ran out of room in the model's context window"):
             self.assertIsNone(self.stop(*tries(1, 5), {"type": "turn.failed", "error": {"message": why}}), why)
-        why = "unexpected status 503 Service Unavailable"
-        self.assertEqual(self.stop(*tries(1, 5, why), {"type": "turn.failed", "error": {"message": why}}), agents.Unavailable())
+
+    def test_only_a_status_the_program_writes_makes_it_a_refusal(self):
+        def stop(why):
+            return self.stop(*tries(1, 5, why), {"type": "turn.failed", "error": {"message": why}})
+        for why in ("unexpected status 503 Service Unavailable", "error sending request for url (https://chatgpt.com:443/x)",
+                    "stream disconnected after 450 ms", "timed out, request id: 8f-404-a1",
+                    "unexpected status 502 Bad Gateway: the origin answered with status 404"):
+            self.assertEqual(stop(why), agents.Unavailable(), why)
+        for why in ("exceeded retry limit, last status: 429 Too Many Requests, request id: 7", "HTTP error: 403 Forbidden",
+                    "HTTP status client error (404 Not Found) for url (https://chatgpt.com/x)"):
+            self.assertIsNone(stop(why), why)
 
 
 class CarriesOn(CodexCase):
