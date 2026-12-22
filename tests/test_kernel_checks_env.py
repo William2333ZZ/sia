@@ -145,15 +145,33 @@ class EveryTestAskedForGivesAResult(unittest.TestCase):
                               ("tests.test_zz_blocked", "tests.test_zz_b"))
         self.assertIn("tests.test_zz_blocked.Zz.test_one", why)
 
-    def test_what_gives_no_result_on_the_old_kernel_either_is_set_aside_and_named(self):
-        both = {"tests/test_zz_class.py": HEAD + case("Zz", up="raise ValueError('no login here')"),
-                "tests/test_zz_skip.py": HEAD + case("Zz", up="raise unittest.SkipTest('no login here')"),
-                "tests/test_zz_import.py": "import no_such_module\n" + HEAD + case("Zz")}
-        good = {"tests/test_zz_b.py": HEAD + case("Zz")}
-        for these in (both, {"tests/test_zz_import.py": both["tests/test_zz_import.py"]}):  # alone, bin/test finds no test there
-            why, line = self.checked({**good, **these}, {}, ("tests.test_zz_b", *(f"tests.{Path(r).stem}" for r in these)))
+    GOOD = {"tests/test_zz_b.py": HEAD + case("Zz")}
+    # On both Kernels alike, no result: bin/test ends with exit code 1 for the first two and 0 for the last.
+    NO_RESULT = {"tests/test_zz_class.py": HEAD + case("Zz", up="raise ValueError('no login here')"),
+                 "tests/test_zz_skip.py": HEAD + case("Zz", up="raise unittest.SkipTest('no login here')"),
+                 "tests/test_zz_import.py": "import no_such_module\n" + HEAD + case("Zz")}
+
+    def test_what_gives_no_result_on_the_old_kernel_either_is_named_where_the_exit_code_never_stopped_it(self):
+        imports = {"tests/test_zz_import.py": self.NO_RESULT["tests/test_zz_import.py"]}
+        for these in ({**self.BLOCKED, **self.NO_RESULT}, imports):  # a test that cannot run here explains the exit code; exit code 0
+            why, line = self.checked({**self.GOOD, **these}, {}, ("tests.test_zz_b", *(f"tests.{Path(r).stem}" for r in these)))
             self.assertEqual(why, "")
             self.assertEqual(line["not_runnable_here"], sorted(f"tests.{Path(r).stem}.Zz.test_one" for r in these))
+
+    def test_a_bad_exit_code_no_failed_test_explains_is_refused_whatever_the_old_kernel_does(self):
+        for rel in ("tests/test_zz_class.py", "tests/test_zz_skip.py"):
+            with self.subTest(rel):
+                why, _ = self.checked({**self.GOOD, rel: self.NO_RESULT[rel]}, {}, ("tests.test_zz_b", f"tests.{Path(rel).stem}"))
+                self.assertIn("did not finish normally", why)
+
+    def test_a_failed_test_is_compared_without_the_tests_that_gave_no_result(self):
+        """On the old Kernel Aa's fixture breaks and leaves BUSY behind, which fails Bb there, but only when both are run."""
+        def module(body: str) -> dict:
+            return {"tests/test_zz_two.py": HEAD + "BUSY = []\n\n\ndef setUpModule():\n    pass\n\n\n"
+                    + case("Aa", up="BUSY.append(1); raise ValueError('x')") + "\n\n" + case("Bb", body=body)}
+        why, _ = self.checked({**self.GOOD, **module("self.assertFalse(BUSY)")}, module("self.fail('broken')"),
+                              ("tests.test_zz_b", "tests.test_zz_two"))
+        self.assertIn("tests.test_zz_two.Bb.test_one", why)
 
     def test_what_the_time_budget_or_suite_names_leave_out_is_not_missing(self):
         def run(k_, command, cwd, log, *rest):

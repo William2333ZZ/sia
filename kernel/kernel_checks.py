@@ -304,12 +304,16 @@ def _tests_of(root: Path) -> set[str] | None:
         return None
 
 
-def _no_result_there_either(base: Path, old_rows: list[dict] | None, silent: list[str]) -> list[str]:
-    """Of the tests that gave no result on the candidate, those the old Kernel has and, asked the same way, gives none
+def _no_result_there_either(base: Path, gave: list[dict] | None, silent: list[str]) -> list[str]:
+    """Of the tests that gave no result on the candidate, those the old Kernel has and, asked for them (gave), gives none
     for: they cannot run in this environment. The others are the candidate's fault."""
-    if not silent or old_rows is None:
+    if gave is None:
         return []
-    return sorted(((_tests_of(base) or set()) & set(silent)) - {r["id"] for r in old_rows})
+    return sorted(((_tests_of(base) or set()) & set(silent)) - {r["id"] for r in gave})
+
+
+def _first(tests: list[str]) -> str:
+    return ", ".join(tests[:5]) + (f" and more, {len(tests)} in all" if len(tests) > 5 else "")
 # One path per line: the candidate's files the copy the existing checks run in holds back (tests/added/*.py, which run
 # only in the outer sandbox). A check about which files exist reads it, so it means the same there as in the repository.
 HELD_BACK_ENV = "SIA_KCHECK_HELD_BACK"
@@ -448,23 +452,32 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     bad = sorted(r["id"] for r in rows if r["status"] not in ("ok", "skip"))
     asked = {t for t in held for name in suite if t == name or t.startswith(name + ".")}
     silent = sorted(asked - {r["id"] for r in rows} - set(late))  # asked for, and no result
-    if not rows or (code != 0 and not bad and not silent):
-        return "finished", f"the existing checks on the candidate failed: the check did not finish normally: {brief(tail, 400)}", {}
-    # The items that failed, were skipped or gave no result run on the old Kernel in the same environment, for comparison. Three uses:
+    if not rows or (code != 0 and not bad):  # refused whatever the old Kernel does: no failed test explains the exit code
+        return "finished", ("the existing checks on the candidate failed: the check did not finish normally: "
+                            + (f"these gave no result: {_first(silent)}; its last lines: " if silent else "") + brief(tail, 400)), {}
+    # The failed and skipped items run on the old Kernel in the same environment, for comparison. Two uses:
     # 1. What is not skipped on the old Kernel may not be skipped on the candidate: without comparing, skipping a check on the candidate would switch it off.
     # 2. Items the old Kernel itself fails in this environment (throwaway home, no login) are not the candidate's
     # fault (a-0353: 8 items in the full run need a real login).
     #    These get an event of their own and go in the result: this step does not really check them, so they must run elsewhere with a login (ADR-0023).
-    # 3. An item that gave no result on the candidate gives none there either, or the candidate broke it.
-    unsure, old_rows = {r["id"] for r in rows if r["status"] != "ok"} | set(silent), None
+    unsure, old_rows = [r for r in rows if r["status"] != "ok"], None
     if unsure:
         kind, tail, _ = run("kernel-suite-baseline", "old", "bin/test", "--json", str(ws / "old.json"),
-                            *sorted(unsure))
+                            *sorted({r["id"] for r in unsure}))
         stop = ended(kind, "the existing checks on the old Kernel (the base)")
         if stop:
             return stop
-        old_rows = result_rows(ws, "old.json") if (ws / "old.json").exists() or NONE_FOUND not in tail else []
-    mute = _no_result_there_either(base, old_rows, silent)
+        old_rows = result_rows(ws, "old.json")
+    # The items that gave no result are asked of the old Kernel after that and apart: run beside a failed item, they
+    # could make it fail there too and so excuse it.
+    mute: list[str] = []
+    if silent:
+        kind, tail, _ = run("kernel-suite-no-result", "old", "bin/test", "--json", str(ws / "silent.json"), *silent)
+        stop = ended(kind, "the existing checks on the old Kernel (the base)")
+        if stop:
+            return stop
+        gave = result_rows(ws, "silent.json") if (ws / "silent.json").exists() or NONE_FOUND not in tail else []
+        mute = _no_result_there_either(base, gave, silent)
     lost = sorted(set(silent) - set(mute))
     set_aside = _set_aside(rows, old_rows, mute)
     _tests_inside(a, rows, lost, late, set_aside, st.suite_names)
@@ -472,12 +485,10 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
     here = sorted(here + mute)
     aside = f" ({len(here)} more fail on the old Kernel too in this check environment and were not counted)" if here else ""
     if broken:
-        return "finished", ("the existing checks on the candidate failed: these did not pass: " + ", ".join(broken[:5])
-                            + (f" and more, {len(broken)} in all" if len(broken) > 5 else "") + aside), {}
+        return "finished", f"the existing checks on the candidate failed: these did not pass: {_first(broken)}{aside}", {}
     if lost:
         return "finished", ("the existing checks on the candidate failed: these gave no result, and do on the old Kernel or "
-                            "are not in it: " + ", ".join(lost[:5])
-                            + (f" and more, {len(lost)} in all" if len(lost) > 5 else "") + aside), {}
+                            f"are not in it: {_first(lost)}{aside}"), {}
     skipped = _newly_skipped(old_rows, rows)
     if skipped:
         return "finished", ("the existing checks on the candidate failed: these were skipped on the candidate "
