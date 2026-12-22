@@ -19,6 +19,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from kernel import agents, launcher, survivors
 
@@ -131,7 +132,8 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, std
     with launcher.serving_egress(inst, launch) as relay:  # before the token's pipe: a relay that fails leaves none open
         handed, fds = launcher.handed_over(inst, launch, k.kernel_dir)  # a token goes in a pipe, never in the env
         env.update(handed)
-        kind, code = _watched(k, a, inst, launch, stdin, timeout, time_left, env, fds, out_file)
+        with open(out_file, "wb") as out, open(out_file.with_suffix(".err"), "wb") as err:
+            kind, code = _watched(k, a, inst, launch, stdin, timeout, time_left, env, fds, out, err)
     if relay is not None and relay.refused:  # how many connections it refused; nothing they asked for or said
         k.record.event("egress_refused", a["id"], count=relay.refused)
     if keep is not None:
@@ -142,66 +144,65 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, std
 
 
 def _watched(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str | None, timeout: float,
-             time_left, env: dict, fds: tuple[int, ...], out_file: Path) -> tuple[str, int]:
-    """Start the process, copy its output into the record as it comes, and end it at the stop switch, the time limit
-    or the timeout: (its ending, its exit code)."""
-    with open(out_file, "wb") as out, open(out_file.with_suffix(".err"), "wb") as err:
+             time_left, env: dict, fds: tuple[int, ...], out, err) -> tuple[str, int]:
+    """Start the process, copy its output into the record (the open files out and err) as it comes, and end it at the
+    stop switch, the time limit or the timeout: (its ending, its exit code)."""
+    try:
+        proc = subprocess.Popen(
+            launcher.sandboxed_argv(inst, list(launch.argv), (k.kernel_dir,), launch=launch), env=env, pass_fds=fds,
+            cwd=str(inst.write_zone), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    finally:
+        for fd in fds:
+            os.close(fd)
+    # The Kernel copies output through a pipe into the record file and never hands the file itself to the sandboxed
+    # process: the record lives in the Kernel folder, which the sandbox may not touch, not even with fstat. node calls
+    # fstat on stdout at start and crashes when it fails (Run 277, project check `npm test`, exit code -6).
+    quit = threading.Event()
+    pumps = [threading.Thread(target=_pump, args=(src, dst, quit), daemon=True)
+             for src, dst in ((proc.stdout, out), (proc.stderr, err))]
+    for t in pumps:
+        t.start()
+    a["agent_pgid"] = proc.pid
+    k.runs.save(a)
+    if stdin is not None and launcher.SYSTEM == "linux":
+        pumps.append(threading.Thread(target=_feed, args=(proc.stdin, stdin.encode(), quit), daemon=True))
+        pumps[-1].start()
+    elif stdin is not None:
         try:
-            proc = subprocess.Popen(
-                launcher.sandboxed_argv(inst, list(launch.argv), (k.kernel_dir,), launch=launch), env=env, pass_fds=fds,
-                cwd=str(inst.write_zone), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        finally:
-            for fd in fds:
-                os.close(fd)
-        # The Kernel copies output through a pipe into the record file and never hands the file itself to the sandboxed
-        # process: the record lives in the Kernel folder, which the sandbox may not touch, not even with fstat. node calls
-        # fstat on stdout at start and crashes when it fails (Run 277, project check `npm test`, exit code -6).
-        quit = threading.Event()
-        pumps = [threading.Thread(target=_pump, args=(src, dst, quit), daemon=True)
-                 for src, dst in ((proc.stdout, out), (proc.stderr, err))]
-        for t in pumps:
-            t.start()
-        a["agent_pgid"] = proc.pid
-        k.runs.save(a)
-        if stdin is not None and launcher.SYSTEM == "linux":
-            pumps.append(threading.Thread(target=_feed, args=(proc.stdin, stdin.encode(), quit), daemon=True))
-            pumps[-1].start()
-        elif stdin is not None:
-            try:
-                proc.stdin.write(stdin.encode())
-                proc.stdin.close()
-            except BrokenPipeError:
-                pass
-        deadline = time.monotonic() + timeout
-        kind = "finished"
-        while proc.poll() is None:
-            if k.stop_requested():
-                kind = "stopped"
-            elif time_left() <= 0:
-                kind = "time_limit"
-            elif time.monotonic() >= deadline:
-                kind = "timeout"
-            if kind != "finished":
-                _end(proc)
-                break
-            time.sleep(POLL_SECONDS)
-        # The agent ended by itself; the child processes it started may not stay either, or it could keep changing
-        # the work copy after review.
-        kill_group(proc.pid, signal.SIGKILL)
-        k.clear(a, inst.attempt_dir)
-        # With the process group gone, the pipes reach their end at once; close the record file after copying ends.
-        # Both streams share one deadline: when a descendant started a new session, escaped the process group and still
-        # holds a pipe, no wrap-up may wait longer, let alone past the stop deadline. At the deadline the Kernel closes
-        # its end; the copying thread ends, and an escaped descendant that writes again gets EPIPE.
-        deadline = time.monotonic() + PUMP_JOIN_SECONDS
-        for t in pumps:
-            t.join(max(0.0, deadline - time.monotonic()))
-        quit.set()
-        for t in pumps:
-            t.join()  # once quit is set, at most one more polling interval
-        for pipe in (proc.stdout, proc.stderr):
-            pipe.close()
+            proc.stdin.write(stdin.encode())
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+    deadline = time.monotonic() + timeout
+    kind = "finished"
+    while proc.poll() is None:
+        if k.stop_requested():
+            kind = "stopped"
+        elif time_left() <= 0:
+            kind = "time_limit"
+        elif time.monotonic() >= deadline:
+            kind = "timeout"
+        if kind != "finished":
+            _end(proc)
+            break
+        time.sleep(POLL_SECONDS)
+    # The agent ended by itself; the child processes it started may not stay either, or it could keep changing
+    # the work copy after review.
+    kill_group(proc.pid, signal.SIGKILL)
+    k.clear(a, inst.attempt_dir)
+    # With the process group gone, the pipes reach their end at once; close the record file after copying ends.
+    # Both streams share one deadline: when a descendant started a new session, escaped the process group and still
+    # holds a pipe, no wrap-up may wait longer, let alone past the stop deadline. At the deadline the Kernel closes
+    # its end; the copying thread ends, and an escaped descendant that writes again gets EPIPE.
+    deadline = time.monotonic() + PUMP_JOIN_SECONDS
+    for t in pumps:
+        t.join(max(0.0, deadline - time.monotonic()))
+    quit.set()
+    for t in pumps:
+        t.join()  # once quit is set, at most one more polling interval
+    for pipe in (proc.stdout, proc.stderr):
+        pipe.close()
     a["agent_pgid"] = None
     k.runs.save(a)
     return kind, proc.returncode
@@ -217,22 +218,36 @@ def _end(proc: subprocess.Popen) -> None:
     proc.wait()
 
 
+class _Tail:
+    """What is left of an output nobody keeps: its last STDERR_TAIL bytes, however much came."""
+    kept = b""
+
+    def write(self, chunk: bytes) -> None:
+        self.kept = (self.kept + chunk)[-STDERR_TAIL:]
+
+    def flush(self) -> None:
+        pass
+
+
 def try_once(k, command: tuple[str, ...], put, timeout: float) -> tuple[int | None, str]:
-    """A project's check command, run as a Run's checks run it (candidate_checks.run) but for no Run: no record, and
-    nothing left behind. put(folder) lays the files out there. Return (exit code, what it printed); no code when it was
-    not done in timeout seconds."""
+    """A project's check command, run as a Run's checks run it (candidate_checks.run) and ended by the same code, but for
+    no Run: no record, no stop switch, and nothing left behind. put(folder) lays the files out there. Return (exit code,
+    the end of what it printed); no code when it was not done in timeout seconds."""
     site = k.home / "run" / "try-once"
     shutil.rmtree(site, ignore_errors=True)
     inst = launcher.Instance("implementer", site / "ws", site / "state", keychain=k.keychain, read=k.sandbox_read)
+    launch = launcher.Launch(("/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *command))
+    no_run = SimpleNamespace(kernel_dir=k.kernel_dir, stop_requested=lambda: False,
+                             runs=SimpleNamespace(save=lambda a: None), clear=lambda a, ws: survivors.clear(ws))
+    a, out = {}, _Tail()
     try:
         put(inst.write_zone)
         (inst.attempt_dir / "review").mkdir()
-        launcher.prepare_state(inst, (k.kernel_dir,))
-        p = launcher.run_sandboxed(inst, ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *command], (k.kernel_dir,),
-                                   timeout=timeout)
-        return p.returncode, p.stdout
-    except subprocess.TimeoutExpired:
-        return None, ""
+        launcher.prepare_state(inst)
+        kind, code = _watched(no_run, a, inst, launch, None, timeout, lambda: timeout, launcher.build_env(inst, launch),
+                              (), out, _Tail())
+        return code if kind == "finished" else None, out.kept.decode("utf-8", "replace")
     finally:
+        kill_group(a.get("agent_pgid"), signal.SIGKILL)  # Ctrl-C came while it ran
         survivors.clear(inst.attempt_dir)
         shutil.rmtree(site, ignore_errors=True)

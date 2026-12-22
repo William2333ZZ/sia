@@ -13,6 +13,7 @@ import errno
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unicodedata
@@ -216,8 +217,23 @@ SOURCE = "sia.source"  # in the config of the Kernel's local repo: the directory
 
 
 def started_from(k, p: Project, src: Path) -> bool:
-    """Whether the Kernel's local repo of p started from the directory src. No for one made before this was kept."""
-    return git(local_copy(k, p.name), "config", "--get", SOURCE, ok=(0, 1))[1].decode(errors="surrogateescape") == f"{src}\n"
+    """Whether the Kernel's local repo of p started from the directory src. No for one that is not there, or was made
+    before this was kept."""
+    said = git(local_copy(k, p.name), "config", "--get", SOURCE, ok=(0, 1, 128))[1]
+    return said.decode(errors="surrogateescape") == f"{src}\n"
+
+
+def ignored(top: Path, folder: Path) -> bool:
+    """Whether the git repository at top ignores the whole of folder, which need not be there yet. Which rules hold depends
+    on whether a path is a folder on the disk, so git is asked in a work tree that has it, and the same .gitignore files."""
+    below = folder.relative_to(top)
+    with tempfile.TemporaryDirectory(prefix="sia-ignored-") as tmp:
+        (Path(tmp) / below).mkdir(parents=True, exist_ok=True)
+        for rules in (d / ".gitignore" for d in below.parents):
+            if (top / rules).is_file():
+                shutil.copyfile(top / rules, Path(tmp) / rules)
+        return git(top / ".git", "check-ignore", "-q", "--", str(below), cwd=Path(tmp), work_tree=Path(tmp),
+                   ok=(0, 1, 128))[0] == 0
 
 
 def history(k, p: Project, src: Path, head: str, tip: str) -> str:

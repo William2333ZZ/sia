@@ -206,12 +206,11 @@ class Guide:
             say(*about)
             about = []
             self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(typed(x)))))
-        self.alone = f'{doctor.sia(self.home, "project", "onboard", str(self.folder))} --check "<test command>"'
         try:
             plan = self.look(k, about)
         except onboard.Refused as e:
             raise Stopped(runs.EXIT_REFUSED, f"Not connected: {e}.") from None
-        self.project = plan.p
+        self.project, self.alone = plan.p, self.by_hand(plan.p.name)
         notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note]
         if not plan.changes:
             return say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes)
@@ -231,12 +230,18 @@ class Guide:
         say(*doctor.shown([tried]))
         if not tried.ok:
             say("  SIA merges nothing into its copy until this passes there. To register another command:",
-                f'  {doctor.sia(self.home, "project", "onboard", str(self.folder))} --check "<test command>"')
+                f"  {self.alone}")
+
+    def by_hand(self, name: str | None) -> str:
+        """The command that connects the folder, or gives it another test command."""
+        named = ["--name", name] if name and name != onboard.slug(self.folder.name) else []
+        return f'{doctor.sia(self.home, "project", "onboard", str(self.folder), *named)} --check "<test command>"'
 
     def look(self, k, about: list[str]) -> onboard.Plan:
         """The plan for the folder, with what only the person knows asked for when it is missing."""
         name, check, same = None, None, False
         while True:
+            self.alone = self.by_hand(name)
             try:
                 return onboard.look(k, str(self.folder), name, check, same=same)
             except onboard.NeedsSame as e:

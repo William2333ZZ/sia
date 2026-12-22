@@ -1,7 +1,8 @@
 """`sia start`: a stranger answers its questions and has their own project on SIA; stopped anywhere, the command it
 prints carries on from there; an existing home, their folder and their logins stay as they were.
 
-It runs as a person runs it, in a terminal of its own (tests/at_terminal.py), with a new HOME whose path has a space.
+It runs as a person runs it, in a terminal of its own (tests/at_terminal.py), with a new HOME whose path has a space
+and letters outside ASCII.
 Stand-ins, never the real thing: a `claude` that prints a made-up token for `setup-token`, a gh account, and, for
 doctor's live login check, the words in CHECK_SAYS ("" passes). The first Order runs on the fake agent.
 
@@ -18,10 +19,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 
-from kernel import demo, runs
+from kernel import demo, doctor, runs, sandbox_run
+from kernel.supervisor import Kernel
 from tests import at_terminal
 
 REPO = Path(__file__).resolve().parent.parent
@@ -60,7 +63,7 @@ class Case(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.person = Path(os.path.realpath(tmp.name)) / "some one"
+        self.person = Path(os.path.realpath(tmp.name)) / "some oné 家"  # as in every command it prints and every sandbox
         self.home = self.person / "sia-home"
         self.claude = self.person / ".local" / "bin" / "claude"
         self.claude.parent.mkdir(parents=True)
@@ -203,6 +206,22 @@ class FromNothing(Case):
         subprocess.run([*SIA, *(w.replace("<test command>", "python3 -m unittest") for w in change)], env=self.env,
                        check=True, capture_output=True)
         self.assertEqual(self.raw()["projects"]["my-app"]["check"], ["python3", "-m", "unittest"])
+
+    def test_a_test_command_is_judged_as_a_run_judges_it_and_its_output_takes_no_room(self):
+        k = Kernel(doctor.make_home(self.home, 5, 60, None).parent.parent)
+        def tried(*command: str, seconds: float) -> tuple[int | None, str]:
+            return sandbox_run.try_once(k, command, lambda folder: folder.mkdir(parents=True), seconds)
+        # A child that outlives the command and keeps its output open: only the command's own end counts.
+        self.assertEqual(tried("sh", "-c", "sleep 77 & echo done; exit 0", seconds=8), (0, "done\n"))
+        self.assertEqual(tried("sh", "-c", "echo out; echo err >&2; exit 3", seconds=8), (3, "out\nerr\n"))
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        code, out = tried("yes", "no end", seconds=0.3)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 4 * 1024 * 1024)
+        self.assertIsNone(code)
+        self.assertIn("no end\nno end\n", out)
+        self.assertLessEqual(len(out), sandbox_run.STDERR_TAIL)
+        self.assertEqual(list((self.home / "run").glob("*")), [])
 
     def test_ctrl_c_ends_only_the_try_of_a_test_command_that_does_not_end(self):
         code, out = self.start("start", str(self.app), answers=[
@@ -449,13 +468,21 @@ class AnExistingHome(Case):
         code, out = self.start("start", "third/site", answers=[(NAME, "Third Site"), *self.answered(TEST, CONNECT)])
         self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app", "site", "third-site"]), out)
         self.assertIn("sia order add --project third-site", out)
+        self.assertIn("Already on SIA, as third-site", self.start("start", "third/site")[1])
 
     def test_a_folder_name_no_project_can_have_is_asked_about(self):
         folder = self.project("\u00e9\u00e8")
         code, out = self.start("start", str(folder), answers=[
             *self.answered(WHERE, MINUTES, DOLLARS, SIGN_IN, CODE), (NAME, "\u00e9"), ("Use a to z", "accents"),
-            *self.answered(TEST, CONNECT)])
+            (TEST, "false"), (CONNECT, "y")])
         self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["accents"]), out)
+        change = self.printed(out, "another command")
+        subprocess.run([*SIA, *(w.replace("<test command>", "true") for w in change)], env=self.env, check=True,
+                       capture_output=True)
+        self.assertEqual({x: y["check"] for x, y in self.raw()["projects"].items()}, {"accents": ["true"]})
+        code, out = self.start("start", str(folder))  # connected, so its name is known
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertIn("Already on SIA, as accents", out)
 
     def test_a_home_whose_orders_are_on_github_is_told_the_command_for_a_repository(self):
         self.start(answers=[*self.answered(WHERE, MINUTES, DOLLARS, SIGN_IN, CODE), (FOLDER, "n")])

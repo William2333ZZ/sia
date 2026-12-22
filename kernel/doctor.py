@@ -342,7 +342,8 @@ def no_new_home(home: Path) -> str:
     kernel_dir = home / "kernel"
     if (kernel_dir / "config.json").exists():
         return f"{home} already has a Kernel ({kernel_dir}); nothing was written."
-    if top := next((p for p in (home, *home.parents) if (p / ".git").exists()), None):
+    top = next((p for p in (home, *home.parents) if (p / ".git").exists()), None)
+    if top and not project_tree.ignored(top, home):
         return (f"{home} is inside the git repository {top}. SIA keeps a login in its home, and git could pick it up "
                 "there. Name a folder outside it.")
     if kernel_dir.exists():

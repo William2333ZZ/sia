@@ -122,6 +122,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
         if not local:
             raise Refused("This SIA's Orders are on GitHub: write the project's owner/repo on GitHub, not a local directory")
         seed = Path(target).resolve()
+        name = name or _name_of(k, reg, seed)
         repo = f"local/{name or slug(seed.name)}"  # a local repo's name is only a label: it follows the project
     else:
         raise Refused(f"{brief(target, 80) or '(not written)'} is neither owner/repo nor a directory")
@@ -167,6 +168,12 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
 def slug(text: str) -> str:
     """A project name made from a repo or directory name: lower case, letters, digits and hyphens, at most 40."""
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].rstrip("-")
+
+
+def _name_of(k, reg: dict, src: Path) -> str | None:
+    """The project whose copy started from the directory src, when that says it: its name can be another than src's."""
+    there = [x for x, p in reg.items() if p.repo == f"local/{x}" and project_tree.started_from(k, p, src)]
+    return there[0] if len(there) == 1 else None
 
 
 def _registered(reg: dict, repo: str, name: str | None, branch: str | None):
