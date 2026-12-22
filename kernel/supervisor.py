@@ -597,7 +597,7 @@ class Kernel:
         room = seats.room(self, cfg, team, (), ())
         if closed and (not room.can_start(closed) or room.new_seat(seats.SIA, closed) is None):
             return "no seat can take new work: " + "; ".join(g.why for g in closed.values())
-        return picking.why_idle(self, attempts) or "picking starts a round when SIA next looks for work"
+        return picking.why_idle(self, attempts) or "picking starts a round once SIA has read the Orders on GitHub"
 
     # ------------------------------------------------------------ running a Run
 
