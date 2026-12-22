@@ -1,41 +1,49 @@
 # SIA
 
-SIA runs coding agents on your machine. You write an Order and approve it. One agent builds it in a sandbox, a
-second agent reviews it, and the Kernel runs the checks and merges the result. SIA improves its own code with
-the same loop.
+SIA runs coding agents on your machine. You write a request, called an Order, and approve it. One agent builds it
+in a sandbox, and a second agent reviews it. SIA then runs your project's checks itself, and merges the change only
+when they pass.
 
-SIA runs on macOS. Linux is experimental: it was built and unit-tested with Linux mocked and has not run on a
-real Linux machine. Some messages, mostly from SIA's own part, are still in Chinese; they are being translated.
+## Try it
 
-## Words
+You need macOS, `git`, and Python 3.10 or newer from outside your home folder, such as Homebrew's. You need no
+account, no API key and no model.
 
-| Word | Meaning |
-|---|---|
-| Kernel | The protected base: dispatch, sandboxes, limits, records, checks, merges, rollback. Agents cannot write it. |
-| SIA's own part | Everything else, mainly `sia/`: the orchestration and prompts. Runs change it; the Kernel keeps each accepted change as a numbered version. |
-| Order | One request: an entry in the local queue or a GitHub issue. Nothing runs until you approve it, and approval locks its text. |
-| Run | One pass of one Order, from the first agent call to merged or failed. |
-| Line | How an Order becomes a result: Stations joined by a Workflow. Each project can have its own. |
-| Station, Workflow | One reusable step with its pass criteria; the order of Stations and where a failed review sends work back. |
-| Agency | One body of work with its own queue: SIA itself, or a project you register. |
-| seat | Room for one Run at a time. `parallel_attempts` sets how many. |
-| implementer, reviewer | The agent that makes the change, and the separate agent that judges it. |
-| keeper, guard | An optional agent the Kernel wakes for routine decisions; a small program that rolls back a new Kernel that fails to come up. |
-| owner | You. Only you edit the Kernel config and approve what needs a person. |
+```bash
+git clone https://github.com/William2333ZZ/sia.git
+cd sia
+bin/sia demo
+```
+
+The demo takes about 10 seconds. It makes a small sample project in a new temporary folder, files one Order for it,
+and asks you to approve the Order. Then it runs the Order and prints each stage as it passes:
+
+```text
+  1. The implementer changed the code, in a sandbox.
+  2. The reviewer, a separate agent in its own sandbox, got that exact copy and passed it.
+  3. The Kernel ran the project's tests on the result, in a sandbox. They passed.
+  4. The Kernel merged it into main.
+```
+
+The two agents in the demo are scripted: they give fixed answers. The sandboxes, the checks and the merge are the
+ones that real work uses, and the Kernel is the part of SIA that runs them. At the end you see the merged change,
+where the files are, the command that removes them, and the command that starts real work.
+
+## What makes SIA different
+
+- **It picks its own next work.** When its queue is empty, SIA can draft the next Orders toward its goal. This is
+  off until you turn it on, and you approve each Order unless you also turn on automatic approval.
+- **It changes its own code, behind checks.** Its orchestration and its prompts are code that Runs can change. The
+  Kernel tests every new version before SIA uses it, and agents cannot write the Kernel.
+- **It rolls back.** The Kernel keeps every version, and `sia rollback <version>` returns to any of them.
 
 ## Install
 
-You need:
-
-- macOS. For Linux, read [Linux](#linux-experimental) first.
-- Python 3.10 or newer, installed outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot
-  read those. Homebrew's Python works. The `/usr/bin/python3` that ships with macOS is too old.
-- `git`. `gh`, logged in, only if your Orders or projects live on GitHub.
-- Claude Code. Runs use your Claude plan.
+Real work also needs Claude Code, and Runs use your Claude plan. It needs `gh`, logged in, only if your Orders or
+projects live on GitHub. In the clone from [Try it](#try-it):
 
 ```bash
-git clone --branch v0.1.0 https://github.com/William2333ZZ/sia.git
-cd sia
+git checkout v0.1.0
 export SIA_HOME="$HOME/sia-home"
 alias sia="python3 $PWD/bin/sia"
 sia init "$SIA_HOME" --usd 5 --minutes 60
@@ -55,6 +63,11 @@ sia doctor
   is stored. A home whose seats do not include Claude Code reads no keychain at all and needs no such login.
 - `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, Claude Code and disk space, then
   makes one tiny call to check the agents' login. Each failure prints its fix. `--no-login-check` skips the call.
+- Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
+  `/usr/bin/python3` that ships with macOS is too old.
+- SIA runs on macOS. Linux is experimental: it was built and unit-tested with Linux mocked and has not run on a real
+  Linux machine (see [Linux](#linux-experimental)). Some messages, mostly from SIA's own part, are still in Chinese.
+  They are being translated.
 
 ## Your first Run
 
@@ -62,17 +75,15 @@ Register a project folder that is a git repository, give it a check command, wri
 and file it:
 
 ```bash
-sia project onboard ~/code/my-app --check "python3 -m unittest" --dry-run
 sia project onboard ~/code/my-app --check "python3 -m unittest"
 sia order add --project my-app --title "Add a --version flag" --body-file order.md
 sia approve 1
 sia serve --until-idle
-sia status
 git -C ~/code/my-app pull "$SIA_HOME/kernel/state/projects/my-app/local.git" main
 ```
 
-- `--dry-run` prints each step and how to undo it; the second command does it. The Kernel keeps the project in
-  a repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD.
+- `project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
+  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD.
 - The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. The merge
   happens only when it exits 0.
 - In `order.md`, say what to change, where, and what counts as done. Agents see only this text.
@@ -80,6 +91,22 @@ git -C ~/code/my-app pull "$SIA_HOME/kernel/state/projects/my-app/local.git" mai
   until then SIA leaves your folder alone.
 - To deliver to a GitHub repository instead, switch to the GitHub queue (see the
   [operator guide](docs/operator-guide.md#orders-on-github)) and onboard `<owner>/<repo>`. It must be private.
+
+## Words
+
+| Word | Meaning |
+|---|---|
+| Kernel | The protected base: dispatch, sandboxes, limits, records, checks, merges, rollback. Agents cannot write it. |
+| SIA's own part | Everything else, mainly `sia/`: the orchestration and prompts. Runs change it; the Kernel keeps each accepted change as a numbered version. |
+| Order | One request: an entry in the local queue or a GitHub issue. Nothing runs until you approve it, and approval locks its text. |
+| Run | One pass of one Order, from the first agent call to merged or failed. |
+| Line | How an Order becomes a result: Stations joined by a Workflow. Each project can have its own. |
+| Station, Workflow | One reusable step with its pass criteria; the order of Stations and where a failed review sends work back. |
+| Agency | One body of work with its own queue: SIA itself, or a project you register. |
+| seat | Room for one Run at a time. `parallel_attempts` sets how many. |
+| implementer, reviewer | The agent that makes the change, and the separate agent that judges it. |
+| keeper, guard | An optional agent the Kernel wakes for routine decisions; a small program that rolls back a new Kernel that fails to come up. |
+| owner | You. Only you edit the Kernel config and approve what needs a person. |
 
 ## Safety limits
 

@@ -8,6 +8,7 @@ Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
 
 | Command | What it does |
 |---|---|
+| `demo [--yes]` | One Order from request to merged result, with scripted agents, in a new temporary folder; takes no `--home` |
 | `status` | Runs, the queue, paused programs, projects and plan usage, in plain words |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item, then `resume` |
@@ -180,7 +181,7 @@ A Kernel older than 0.1.0 ignores `merge_projects`, so switching back to one mer
 ## Releases
 
 A release is a tag `v<version>` on `master`. `VERSION` in `kernel/kernels.py`, the newest heading of
-[CHANGELOG.md](../CHANGELOG.md) and the README's clone tag name the same number; `tests.test_release` checks it.
+[CHANGELOG.md](../CHANGELOG.md) and the tag the README checks out name the same number; `tests.test_release` checks it.
 To cut one:
 
 1. Bump the three, with a CHANGELOG entry of a few lines.
