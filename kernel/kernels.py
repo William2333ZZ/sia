@@ -465,7 +465,7 @@ def hand_over(argv: list[str]) -> None:
     pre.add_argument("--home", default=os.environ.get("SIA_HOME"))
     pre.add_argument("cmd", nargs="?")
     known, _ = pre.parse_known_args(argv)
-    if not known.home or known.cmd in ("switch-kernel", "-h", "--help") or (
+    if not known.home or known.cmd in ("switch-kernel", "demo", "-h", "--help") or (
             known.cmd is None and "--version" not in argv):
         return
     home = Path(known.home)

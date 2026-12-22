@@ -153,6 +153,7 @@ FROZEN = (
     "kernel/triage.py",
     "kernel/cli.py",
     "kernel/doctor.py",  # sia init and sia doctor: the first config of a home, and the checks of a machine
+    "kernel/demo.py",  # sia demo: a throwaway home with the scripted agent
     "kernel/__main__.py",
     "kernel/__init__.py",
     "kernel/records.py",
@@ -173,16 +174,17 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 63 of the 69 .py files under kernel/ are in the base (including the 9 credentials files below). The only
+# Size now: 64 of the 71 .py files under kernel/ are in the base (including the 9 credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
-# doctor.py (only kernel/cli.py imports it; listed with the gate, as the entry is).
+# doctor.py and demo.py (only kernel/cli.py imports them; listed with the gate, as the entry is).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
     "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",
     "kernel/__init__.py", "bin/", ".github/",
     "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
+    "kernel/demo.py",  # sia demo: the same
     # Reached through imports:
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
     "kernel/gates.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",

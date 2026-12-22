@@ -47,6 +47,8 @@ PROCESS_STARTERS = {
     "kernel/keeper.py": "opens a process of the Kernel's own for each round of the keeper (ADR-0026), which starts instances "
                         "through calls.call "
                         "and launcher's sandbox; it takes no slot",
+    "kernel/demo.py": "when a person runs `sia demo`: git on the sample project it just wrote, and bin/sia on the home it just "
+                      "made, both in its own new folder",
     "kernel/merge.py": "runs git merge-file only on files the Kernel wrote, in a temporary directory the Kernel made (ADR-0016)",
     "kernel/fake_agent.py": "the fake agent for tests, which itself runs in the sandbox",
     "kernel/github_channel.py": "runs the logged-in gh of this machine outside the sandbox, only on the one repo the Kernel config "
@@ -288,8 +290,9 @@ LAYERS = {
     "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ()),
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo")),
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
+    "demo": (6, ("doctor",)),  # not in the table: `sia demo`
     "__main__": (6, ("cli",)),  # not in the table: python3 -m kernel
     "roundtrip_check": (6, ()),  # not in the table: a program of its own (python3 -m kernel.roundtrip_check)
 }
@@ -435,6 +438,7 @@ SUPPLIER_MODULES = {
 # decision about who works:
 SUPPLIER_LEAKS = {
     "kernel/cli.py": 6,          # the `sia claude-login` and `sia mcode-login` commands a person types
+    "kernel/demo.py": 1,         # the scripted agent the demo runs, by its name in the Kernel config
     "kernel/core_review.py": 3,  # the test modules each core area's review runs (tests.test_claude_login, test_codex)
     "kernel/kernel_flow.py": 1,  # "for example Codex": an example of another family, in the words a person reads
     "kernel/kernel_line.py": 3,  # the path kernel/claude_login.py in the protected lists
