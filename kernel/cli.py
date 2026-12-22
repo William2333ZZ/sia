@@ -1,5 +1,6 @@
 """SIA command line (the Kernel part): start a Run, stop it, resume, abandon, read the delivery record.
 
+    sia demo  Try SIA: scripted agents take one Order to a merged result in a folder of its own (no --home)
     sia --home <home> run "<request>"  Start a Run; returns when it finishes (or stops)
     sia --home <home> stop  Stop the Run in progress (run it from another terminal)
     sia --home <home> resume [N]  Resume a Run stopped partway (still the same Run; its usage adds up)
@@ -43,7 +44,7 @@ import argparse
 import os
 
 from kernel import claude_login, desks, keeper, kernel_flow, kernels, launcher, own_commands, publish, version_flow
-from kernel import doctor, login_check, runs, service, sia_switch
+from kernel import demo, doctor, login_check, runs, service, sia_switch
 from kernel.supervisor import Kernel
 
 
@@ -100,6 +101,8 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[:1] == ["init"]:  # a new home: no --home yet, and no Kernel in force to hand over to
         return doctor.init(argv[1:])
+    if argv[:1] == ["demo"]:  # it makes a home of its own, whatever SIA_HOME says
+        return demo.main(argv[1:])
     kernels.hand_over(argv)  # when this entry is not the current Kernel, the current Kernel runs the whole command (no return)
     if any(_cut_in_half(arg) for arg in argv):
         print(HALF_CHARACTER, flush=True)
@@ -112,6 +115,8 @@ def main(argv: list[str]) -> int:
                    help="the release of the Kernel this home runs, and which Kernel it is")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="make a new home: sia init <home> --usd N --minutes N [--proxy URL] (sia init --help)")
+    demo.options(sub.add_parser("demo", help="try SIA: one Order from request to merged result, with scripted agents, in "
+                                             "a folder of its own (no home, account, key or model)"))
     sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(
         "--no-login-check", action="store_true", help="leave out the agent programs' live login check (a tiny call)")
     sub.add_parser("run", help="start a Run").add_argument("request", help="the improvement request, in one sentence")
@@ -208,6 +213,9 @@ def main(argv: list[str]) -> int:
     if handed is not None:
         return handed
     args = p.parse_args(argv)
+    if args.cmd == "demo":  # reached only with --home: the home named is left alone
+        print(demo.FORM, flush=True)
+        return runs.EXIT_REFUSED
     kernels.ARGV[:] = argv  # on a Kernel switch the dispatcher restarts from the new Kernel with the same command line (#88)
     kernel = Kernel(args.home)
     kernel.config.read_machine()  # the Kernel's own gh and git: found and sent out as the config says

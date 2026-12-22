@@ -250,6 +250,15 @@ CHECKLIST = {
                  "Can anything doctor prints hold a token or a password (a proxy URL is checked before it is shown)?"),
         "tests": ("tests.test_doctor", "tests.test_oldest_python"),
     },
+    "kernel/demo.py": {
+        "prevents": "`sia demo` works only in a new folder of its own, with the scripted agent: it reaches no SIA home, "
+                    "login or network, and the person approves its one Order (or says --yes).",
+        "asks": ("Do its processes still get only PATH from the shell, an empty HOME, and no SIA_HOME?",
+                 "Is AGENT still a test program (supply.Program.fake) whose instances get no keychain, and is it still "
+                 "written into no config but the demo's own?",
+                 "Does Ctrl-C still stop the Kernel first and then remove the folder?"),
+        "tests": ("tests.test_demo",),
+    },
     "kernel/own_commands.py": {
         "prevents": "Commands SIA writes itself run only in the sandbox and get only read-only query data.",
         "asks": ("Do these commands still run in the sandbox? Does the data handed to them now include places in "

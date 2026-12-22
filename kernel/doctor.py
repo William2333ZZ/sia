@@ -41,9 +41,7 @@ def check(k, login: bool = True) -> tuple[int, str]:
     programs' live login check runs last, only when every other check passed; login=False leaves it out."""
     raw = k.config.raw() if k.config.real.is_file() else None
     programs = _programs(k, raw)
-    checks = [_python(), *_sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
-                                                        "package manager's git."),
-              *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *_shell_proxy(), *programs[1:],
+    checks = [*machine(), *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *_shell_proxy(), *programs[1:],
               _disk(k.home)]
     if raw is not None and programs[1:]:
         if not login:
@@ -52,15 +50,27 @@ def check(k, login: bool = True) -> tuple[int, str]:
             checks.append(Check(None, "the agent programs' login is checked once the checks above pass"))
         else:
             checks += _logins(k, raw)
-    lines = [f"sia doctor: this machine, and the SIA home {k.home}", f"  {kernels.about()}", ""]
-    for c in checks:
-        lines.append(f"  {'ok  ' if c.ok else 'FAIL' if c.ok is False else 'note'}  {c.says}")
-        if c.fix and not c.ok:
-            lines += [f"        fix: {line}" for line in c.fix.splitlines()]
     failed = sum(c.ok is False for c in checks)
-    lines += ["", f"{failed} required check(s) failed: fix them and run `sia doctor` again." if failed
-              else "Nothing required is missing."]
-    return (1 if failed else 0), "\n".join(lines)
+    return (1 if failed else 0), "\n".join([
+        f"sia doctor: this machine, and the SIA home {k.home}", f"  {kernels.about()}", "", *shown(checks), "",
+        f"{failed} required check(s) failed: fix them and run `sia doctor` again." if failed
+        else "Nothing required is missing."])
+
+
+def machine() -> list[Check]:
+    """What any Run needs of this machine, whatever the home: Python, the sandbox, git. `sia demo` asks the same."""
+    return [_python(), *_sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
+                                                       "package manager's git.")]
+
+
+def shown(checks: list[Check]) -> list[str]:
+    """The checks as a person reads them, each one that is not ok with its fix."""
+    out = []
+    for c in checks:
+        out.append(f"  {'ok  ' if c.ok else 'FAIL' if c.ok is False else 'note'}  {c.says}")
+        if c.fix and not c.ok:
+            out += [f"        fix: {line}" for line in c.fix.splitlines()]
+    return out
 
 
 def _python() -> Check:
