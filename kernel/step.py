@@ -143,8 +143,8 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
         k.record.event("github_unavailable", a["id"], error=brief(str(e), 300))
         # When GitHub answers again, the dispatcher carries it on by itself (ADR-0033)
         return runs.Paused.for_github(f"GitHub cannot be reached for now. The Kernel retried a few times while checking "
-                                      f"the Order, without success ({brief(str(e), 200)}). The workspace is kept. Once the "
-                                      "network is back, the running SIA carries on by itself; if SIA is not running, use `sia resume`.")
+                                      f"the Order, without success ({brief(str(e), 200)}). The workspace is kept. "
+                                      + goes_on(k, "once the network is back"))
     if refusal:
         return runs.Finished.failed(refusal)
     if _needs_a_seat(k, a, cfg):
@@ -157,8 +157,7 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
         if held.until:  # a window reached its limit: stop and wait for the reset, carry on then (not a failure; the approval stays)
             return runs.Paused.for_plan(pprog, held.until, f"{held.why} This work did not go wrong: the Kernel stopped to "
                                                            "wait for the plan usage to reset, keeping the workspace and the "
-                                                           "approval. The running SIA carries on by itself at that time; "
-                                                           "if SIA is not running, use `sia resume`.")
+                                                           f"approval. {goes_on(k, 'at that time')}")
         return runs.Paused.limit_reached(f"{held.why} The Kernel stopped and kept the workspace. To carry on, {held.fix}, then run `sia resume`.")
     return budget
 
@@ -230,6 +229,14 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
     return None
 
 
+def goes_on(k, when: str, by_itself: str = "") -> str:
+    """Who carries a paused Run on, for its reason. Only a parallel `sia serve` does it by itself (ADR-0033); a serial
+    one stops at the pause. by_itself: when the parallel one does, if not `when`."""
+    if k.config.raw().get("parallel_attempts", 1) in (None, 1):
+        return f"SIA works on one Run at a time here and has stopped: use `sia resume` {when}."
+    return f"The running SIA carries on by itself {by_itself or when}; if SIA is not running, use `sia resume`."
+
+
 def supplier_pause(k, a: dict, who: str, program: str, result) -> runs.Paused:
     """How a Run pauses when something other than the work stopped the call (result.stop), never failing it. who: the
     caller's role, as a person reads it."""
@@ -245,23 +252,21 @@ def supplier_pause(k, a: dict, who: str, program: str, result) -> runs.Paused:
             supply.program(program).family, until,
             f"The plan usage of {supply.program(program).plain}, used by the {who}, is used up (it said: {brief(result.output, 120)}). "
             "This work did not go wrong: the Kernel stopped to wait for the reset "
-            f"(at about {plan_usage.when(until).strip()}), keeping the workspace and the approval. The running SIA carries "
-            "on by itself at that time; if SIA is not running, use `sia resume`. Meanwhile it gets no new work; the other "
-            "program goes on.")
+            f"(at about {plan_usage.when(until).strip()}), keeping the workspace and the approval. "
+            f"{goes_on(k, 'at that time')} Meanwhile it gets no new work; the other program goes on.")
     if isinstance(result.stop, agents.Unavailable):
         return runs.Paused.for_model(
             f"The model service of {supply.program(program).plain}, used by the {who}, was not available. "
             f"{brief(result.output, SAID_MAX)} This work did not go wrong: the Kernel stopped and kept the workspace and "
-            "the approval. The running SIA carries on by itself, a limited number of times; if SIA is not running, use "
-            f"`sia resume`. {result.fix}")
+            f"the approval. {goes_on(k, 'once the service is back', 'a limited number of times')} {result.fix}")
     # A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused.
     # A program whose login is its gateway settings says how to fix that; the others say how to log in again.
     fix = agents.relay_login(k, program, "fix")
     return runs.Paused.for_login(
         f"The login of {supply.program(program).plain}, used by the {who}, has a problem (it said: {brief(result.output, 160)}). "
         "This work did not go wrong: the Kernel treated it as stopped and kept the workspace and the approval. "
-        f"{fix if fix is not None else login_check.what_to_do(k, program)} Once the login is fixed, the running SIA "
-        "carries on by itself; if SIA is not running, use `sia resume`.")
+        f"{fix if fix is not None else login_check.what_to_do(k, program)} "
+        f"{goes_on(k, 'once the login is fixed')}")
 
 
 def hold(k, a: dict, program: str, result) -> float | None:

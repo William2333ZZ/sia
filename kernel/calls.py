@@ -179,7 +179,7 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
         if ended and (kind == "quota" or (kind == "finished" and not out.ok)):
             if not isinstance(ended, agents.Unavailable):
                 out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended, fix="")
-            elif out.stop is None:  # what the program itself reported (its quota, its login) says more
+            elif out.stop is None and not out.own_cause:  # what the program itself reported says more
                 out = gw.not_served(out)
     if not out.ok:  # these words go into the Run's reason and the event log
         out = dataclasses.replace(out, output=wiped(out.output))
