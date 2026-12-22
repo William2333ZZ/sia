@@ -226,14 +226,19 @@ Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 ## ADR-0033. A stopped Run carries on by itself
 
-In a parallel `sia serve`, a Run stopped by a crash, by the service manager, or by GitHub not answering resumes
-by itself, at most `self_resume.max_per_run` (3) times, with growing waits.
+In a parallel `sia serve`, a Run stopped by a crash, by the service manager, by GitHub not answering, or by an agent
+program's model service not being there resumes by itself, at most `self_resume.max_per_run` (3) times, with growing
+waits.
+The model service was not there (`agents.Unavailable`) when a call failed and upstream answered the program's last
+request with HTTP 500 or above or could not be reached, or when Codex used up its own tries to reconnect. The status
+and the program's own count say so, never free text. The call's recorded outcome stays `error`, because a Kernel this one
+is rolled back to knows no new word there.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
 cap the Kernel tells a person once, and picking no longer waits on that Run. Picking does not wait either on a stopped
 Run that needs a program no slot in the config uses.
 Unattended work should survive a restart.
 A stop by a person or by the guard, a limit, or a pending approval always waits for a person.
-Enforced by `kernel/resuming.py` and `tests/test_self_resume.py`.
+Enforced by `kernel/resuming.py`, `tests/test_self_resume.py` and `tests/test_failed_calls.py`.
 
 ## ADR-0034. The Order screen flags requests, not mentions
 
@@ -402,9 +407,13 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   `poteto-mode` guide (no `_SKILLS_NOTE`); a resumed session gets no prefix again but is still cleaned. Other programs
   keep `mattpocock-skills` as before.
 - it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and `plan_limits.cursor` and the
-  token limits in `cursor.limits` (per call, per Run, per day) do. The reasons it writes on standard error are not read:
-  a failure is recorded by status and exit code. An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
-  person fixes by repairing the key file or the endpoint;
+  token limits in `cursor.limits` (per call, per Run, per day) do. A call that fails prints no result line. Its reason is
+  its last report on standard error (`agents.cursor_failure`), which goes into the record and never pauses the Run: the
+  gateway alone decides that. An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
+  person fixes by repairing the key file or the endpoint. A call that ends at its turn cap (`CURSOR_MAX_TURNS`) stays a
+  failure even when `.sia/result.json` is there, because that file does not say the work is done. In the live records up
+  to 22 December, of the calls that ended well, 285 of 1564 Claude Code implementers and 28 of 69 Cursor reviewers wrote
+  it again after they first wrote it, and 38 of those implementers changed code after it;
 - its `-p` starts a background service in its own `GROK_HOME` that listens on a unix socket there, so a relay launch of
   cursor alone gets one more sandbox rule, for that folder. Neither of the others needs one.
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -80,6 +81,19 @@ def usd(amount) -> str:
 def duration(seconds: float) -> str:
     s = int(round(seconds))
     return f"{s // 60} min {s % 60} s" if s >= 60 else f"{s} s"
+
+
+# What looks like a key in words a program printed. Wiped before those words reach a record or an agent.
+_SECRET = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
+    r"|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_\w{16,}|\bAKIA[0-9A-Z]{12,}"
+    r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}|(?i:\bbearer\s+)[A-Za-z0-9._~+/-]{12,}"
+    r"|(?i:(?:api[_-]?key|secret|token|passw(?:or)?d)[\"']?\s*[:=]\s*[\"']?)[^\s\"']{6,}", re.S)
+
+
+def wiped(text: str) -> str:
+    """text with every string that looks like a key taken out."""
+    return _SECRET.sub("[looks like a key, wiped]", text)
 
 
 def brief(text: str, limit: int = 200) -> str:

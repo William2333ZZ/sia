@@ -71,7 +71,9 @@ class CallOutcome:
     quota: dict | None = None
     # What the Kernel needs to know without knowing the supplier (the adapter's outcome and calls.call set them):
     # what stopped a call that was not the work's fault, and the program's plan reading after the call.
-    stop: Quota | Login | Cap | None = None
+    stop: Quota | Login | Cap | Unavailable | None = None
+    # What a person can do about a failed call, in plain words, when its cause is known; "" when it is not.
+    fix: str = ""
     reading: dict | None = None
     # What the program itself reported as the error (Claude Code's error result, a Codex or OpenCode error event),
     # never the agent's own words: the only text a stop is read from.
@@ -113,6 +115,13 @@ class Cap:
 
 
 @dataclass(frozen=True)
+class Unavailable:
+    """The program's model service did not serve it until the program gave up: carry on by itself, a limited number of
+    times (ADR-0033). It ends as "error", a word every Kernel this one may be rolled back to can read in a record."""
+    ending = "error"
+
+
+@dataclass(frozen=True)
 class Unready:
     """Why a program cannot start now, the same for every supplier (Adapter.unready, Adapter.capped): what stops it, in
     plain words; what a person does about it ("" when only waiting helps); until when it lasts, when it ends by itself
@@ -142,7 +151,7 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
         elif ev.get("type") == "system" and ev.get("subtype") == "init" and not session:
             session = str(ev.get("session_id") or "")
     if final is None:
-        return CallOutcome(False, None, "The agent gave no result.", session)
+        return CallOutcome(False, None, f"The agent gave no result (it exited with code {exit_code}).", session)
     cost = final.get("total_cost_usd", 0)
     cost = cost if isinstance(cost, Decimal) else Decimal(str(cost or 0))
     ok = exit_code == 0 and not final.get("is_error", False)
@@ -199,11 +208,17 @@ class SessionLedger:
         return Charge(cost, note)
 
 
+CODEX_RECONNECTING = re.compile(r"Reconnecting\.\.\. (\d+)/(\d+)\b")
+CODEX_CUT_OFF_FIX = ("If it keeps happening, check that this machine reaches the internet, and that the proxy the Kernel "
+                     "config's network names is running.")
+
+
 def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
     """Read the event stream of `codex exec --json`: thread.started gives the session id, the last agent_message is
     the answer, turn.completed carries usage, turn.failed / error mean failure. Codex does not charge in dollars: the
-    session's running cost counts as 0 ("unknown" when no session opened)."""
-    sid, answer, errors, usage, completed, failed = "", "", [], {}, False, False
+    session's running cost counts as 0 ("unknown" when no session opened).
+    A failed call whose last try to reconnect was the last one Codex allows itself was cut off from its service."""
+    sid, answer, errors, usage, completed, failed, cut_off = "", "", [], {}, False, False, False
     for line in stdout.splitlines():
         try:
             ev = json.loads(line)
@@ -215,6 +230,7 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
         if kind == "thread.started":
             sid = str(ev.get("thread_id") or "")
         elif kind == "item.completed" and isinstance(ev.get("item"), dict):
+            cut_off = cut_off and ev["item"].get("type") == "error"  # anything else it did: it was connected again
             if ev["item"].get("type") == "agent_message":
                 answer = str(ev["item"].get("text") or "")
         elif kind == "turn.completed":
@@ -227,12 +243,15 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
             errors.append(str((ev.get("error") or {}).get("message") or ""))
         elif kind == "error":
             errors.append(str(ev.get("message") or ""))
+            if tried := CODEX_RECONNECTING.match(errors[-1]):
+                cut_off = tried[1] == tried[2]
     ok = exit_code == 0 and completed and not failed
     error = errors[-1] if errors else ""  # Codex's own error events; the agent's message is not one
+    stop = Unavailable() if cut_off and not ok else None
     if not sid:
-        return CallOutcome(False, None, error or "Codex gave no result.", "", "", None, error=error)
+        return CallOutcome(False, None, error or "Codex gave no result.", "", "", None, stop=stop, error=error)
     output = answer if ok else (error or answer or "Codex gave no result.")
-    return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None, error=error)
+    return CallOutcome(ok, Decimal("0"), output, sid, "", usage or None, stop=stop, error=error)
 
 
 def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
@@ -310,10 +329,11 @@ LOGIN_FAILED = re.compile(
 def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOutcome:
     """out with the program's plan reading and tokens, and what the program itself says stopped a failed call: its
     plan quota (the reading says so, or its error report does; the reading's reset time is when to try again) or its
-    login. Only the program's error report counts (out.error): an agent that writes "quota" in its answer stops
-    nothing. The reading is bounded first (plan_usage.bounded): it may come from files the agent can write."""
+    login; else the stop the parser saw. Only the program's error report counts (out.error): an agent that writes
+    "quota" in its answer stops nothing. The reading is bounded first (plan_usage.bounded): it may come from files
+    the agent can write."""
     reading = plan_usage.bounded(reading)
-    stop = None
+    stop = out.stop
     if not out.ok and (plan_usage.exhausted(reading) or QUOTA_EXHAUSTED.search(out.error)):
         stop = Quota((reading or {}).get("resets_at"))
     elif not out.ok and LOGIN_FAILED.search(out.error):
@@ -352,7 +372,10 @@ def claude_tool_calls_under(stdout: str, root: Path) -> int:
 def codex_outcome(inst: launcher.Instance, stdout: str, exit_code: int) -> CallOutcome:
     """Codex's output; its plan reading is in the session it wrote under its CODEX_HOME (#38)."""
     out = parse_codex_json(stdout, exit_code)
-    return _said(out, plan_usage.codex_reading(codex_home(inst), out.session_id), plan_usage.codex_tokens(out.usage))
+    out = _said(out, plan_usage.codex_reading(codex_home(inst), out.session_id), plan_usage.codex_tokens(out.usage))
+    if isinstance(out.stop, Unavailable):
+        out = dataclasses.replace(out, output=f"Its last try to reconnect failed: {out.output}.", fix=CODEX_CUT_OFF_FIX)
+    return out
 
 
 def opencode_outcome(stdout: str, exit_code: int) -> CallOutcome:
@@ -1295,10 +1318,55 @@ def cursor_problem(settings: Cursor, sia_home: Path) -> str:
     return ""
 
 
-def cursor_outcome(stdout: str, exit_code: int) -> CallOutcome:
+CURSOR_REPORT = "Error: "
+CURSOR_REPORT_MAX = 500  # characters of its report kept in the record
+# How EGRESS_BOOT ends when it cannot listen on the call's port: cursor-agent never started.
+PORT_IN_USE = re.compile(r"OSError: \[Errno \d+\] Address already in use \(while attempting to bind on address "
+                         r"\('127\.0\.0\.1', (\d+)\)\)\Z")
+
+
+def endpoint_settings(section: str) -> str:
+    """What to look at when a relaying program's model endpoint turns it down, by the name of its config section."""
+    return f"{section}.base_url and the model names in the Kernel config's {section} section"
+
+
+def cursor_failure(stderr: str, started: bool, exit_code: int) -> tuple[str, str]:
+    """Why a call with no result line failed, and what a person can do. cursor-agent prints no result line then: its
+    reason is its last report on standard error, `Error: <why>` on one line or `Error: ... {"message", "http_status"}`.
+    Only a report that ends the text counts, so what a command printed after one is not taken for the program's words."""
+    lines = stderr.strip().splitlines()
+    if not started and lines and (port := PORT_IN_USE.search(lines[-1])):
+        return (f"Cursor did not start: port {port[1]}, its way to the model gateway, was in use by another program on "
+                f"this machine.", f"Approve the Order again: a new Run takes another port. `lsof -nP -i :{port[1]}` shows who "
+                                  "uses this one.")
+    at = max((i for i, line in enumerate(lines) if line.startswith(CURSOR_REPORT)), default=None)
+    report = "" if at is None else "\n".join(lines[at:])[len(CURSOR_REPORT):]
+    said = report if at == len(lines) - 1 else ""
+    if not said and "{" in report:
+        try:
+            refused = json.loads(report[report.index("{"):])
+        except (ValueError, RecursionError):
+            refused = {}
+        if refused.get("message"):
+            return (f"Cursor said: {str(refused['message'])[:CURSOR_REPORT_MAX]}.",
+                    f"Check {endpoint_settings(Cursor.section)}.")
+    if said == "max turns reached":
+        return (f"Cursor reached its cap of {CURSOR_MAX_TURNS} turns for one call before it finished.",
+                "What it wrote is kept in the workspace; the Kernel takes no result from it, because nothing says a call "
+                "that was cut off had finished its work. Split the Order into smaller ones.")
+    return (f"Cursor said: {said[:CURSOR_REPORT_MAX]}." if said else
+            f"Cursor gave no result (it exited with code {exit_code})."), "Read its full output in this Run's process log."
+
+
+def cursor_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
     """cursor-agent's output: its result line, read as Claude Code's is. It reports neither dollars (total_cost_usd) nor the
-    model (modelUsage): the cost is unknown (None) and the model name stays empty. Its usage (camelCase) is this call's tokens."""
+    model (modelUsage): the cost is unknown (None) and the model name stays empty. Its usage (camelCase) is this call's tokens.
+    With no result line, why it failed is on standard error (cursor_failure): words for the record, never a stop, which
+    only the gateway decides for a program that relays (ADR-0035)."""
     out, usage = parse_claude_json(stdout, exit_code), {}
+    if out.session_total_usd is None:
+        why, fix = cursor_failure(stderr, bool(out.session_id), exit_code)
+        out = dataclasses.replace(out, output=why, fix=fix)
     for line in stdout.splitlines():
         try:
             ev = json.loads(line)
@@ -1434,7 +1502,7 @@ class CursorAdapter:
                                stdin=cursor_prompt(prompt, bool(resume)))
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
-        return cursor_outcome(stdout, exit_code)
+        return cursor_outcome(stdout, exit_code, stderr)
 
     def unready(self, k) -> Unready | None:
         """Its program is where an instance can run it; its model key is where no instance can read it and the Kernel can."""
@@ -1862,6 +1930,8 @@ class Gateway:
         # Upstream 429s in this call; the streak since the last success and when it began; once they read as the
         # quota used up (_heard), when to try again. hit_text then says why the call ended.
         self.refused, self.streak, self.streak_at, self.refused_until = 0, 0, 0.0, None
+        # Answers of 500 and up, or no connection at all, since the service last answered anything else; and the last one.
+        self.unserved, self.unserved_last = 0, ""
         self.closed, self.server = False, None
         self._lock, self._idle = threading.Lock(), threading.Condition()
         self._busy, self._conns = 0, set()
@@ -1881,6 +1951,9 @@ class Gateway:
         except Exception as e:  # noqa: BLE001 - say only which kind, never its words
             if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError)):
                 self._charge(_estimate(len(body), 0))  # already sent, so it may be billed: count more, not less
+            if not self.closed:  # closed: the Kernel cut this connection itself
+                with self._lock:
+                    self.unserved, self.unserved_last = self.unserved + 1, f"could not be reached ({type(e).__name__})"
             return _refusal(502, f"Cannot reach the model gateway ({type(e).__name__})")
         got = {k.lower(): v for k, v in got.items()}
         if 300 <= status < 400 or got.get("content-encoding", "identity").lower() != "identity":
@@ -1913,6 +1986,7 @@ class Gateway:
         REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up: the call ends (cut) and the Run
         waits until refused_until. Only the status, the count and that time are kept."""
         with self._lock:
+            self.unserved, self.unserved_last = (self.unserved + 1, f"answered HTTP {status}") if status >= 500 else (0, "")
             if status < 300:
                 self.streak = 0
             if status == 401 and not self.hit:  # the key was refused: a login problem, nothing more goes upstream (ADR-0042)
@@ -1963,16 +2037,26 @@ class Gateway:
         The upstream refusing for quota ends it at once: OpenCode would only retry."""
         return self.refused_until is not None or (bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS)
 
-    def ended_by(self) -> Quota | Cap | Login | None:
+    def ended_by(self) -> Quota | Cap | Login | Unavailable | None:
         """What of the gateway's stops the call: its cap for the call or the Run, its daily cap (try again tomorrow), the
-        upstream's quota refusal (try again when it said), or a refused model key (a login problem). hit_text says which."""
+        upstream's quota refusal (try again when it said), or a refused model key (a login problem): hit_text says which.
+        Else a service that was not there for the program's last request: not_served says so. That one cuts nothing: the
+        program retries for as long as it does, and it counts only when the call then failed."""
         if self.hit in ("per_call", "per_run"):
             return Cap()
         if self.hit == "login":
             return Login()
         if self.hit:
             return Quota(tomorrow())
-        return Quota(self.refused_until) if self.refused_until is not None else None
+        if self.refused_until is not None:
+            return Quota(self.refused_until)
+        return Unavailable() if self.unserved else None
+
+    def not_served(self, out: CallOutcome) -> CallOutcome:
+        """out, a failed call, with ended_by's Unavailable as its stop: what the service did, then the program's words."""
+        times = f"{self.unserved} times in a row" if self.unserved > 1 else "once, and the program gave up"
+        return dataclasses.replace(out, stop=Unavailable(), output=f"Its endpoint {self.unserved_last} {times}. {out.output}",
+                                   fix=f"If it keeps happening, check {endpoint_settings(self.settings.section)}.")
 
     # ---- the socket side
 

@@ -18,7 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import agents, filelock, launcher, limits, plan_usage, runs, sandbox_run, supply, versions
-from kernel.records import brief, duration
+from kernel.records import brief, duration, wiped
 
 
 def spend(a: dict, cost: Decimal, call: dict) -> None:
@@ -145,10 +145,11 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
 
     ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
     quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
-    (outcome.stop), which is not the work's fault. A Kernel ending always stands: a stop the program reports on a
-    call the Kernel ended is dropped. The program's plan reading after the call is saved (#38), with the one before it
-    in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError when the model gateway could
-    not be set up."""
+    (outcome.stop), which is not the work's fault. A model service that was not there is such a stop too, and ends as
+    error (agents.Unavailable): ask outcome.stop, not the ending, whether to pause. A Kernel ending always stands: a
+    stop the program reports on a call the Kernel ended is dropped. The program's plan reading after the call is saved
+    (#38), with the one before it in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError
+    when the model gateway could not be set up."""
     try:
         launch = adapter.launch(inst, with_paths(prompt, inst), budget, resume)
     except limits.ConfigError as e:
@@ -171,7 +172,12 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
         out = dataclasses.replace(out, tokens=dict(gw.tokens))
         ended = gw.ended_by()  # its token cap or the upstream's quota refusal (#715) ended the call: say that
         if ended and (kind == "quota" or (kind == "finished" and not out.ok)):
-            out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended)
+            if not isinstance(ended, agents.Unavailable):
+                out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended, fix="")
+            elif out.stop is None:  # what the program itself reported (its quota, its login) says more
+                out = gw.not_served(out)
+    if not out.ok:  # these words go into the Run's reason and the event log
+        out = dataclasses.replace(out, output=wiped(out.output))
     if out.stop is not None and kind not in ("finished", "quota"):
         # The Kernel ended the call (stopped, out of time, past its timeout): that is how it ended. What the program
         # said on its way out does not turn it into a pause.

@@ -138,6 +138,11 @@ class CursorCall(unittest.TestCase):
                 self.stderr = api_error("API error (status 404 Not Found): model_not_found: some-model", 404)
                 self.failed("model_not_found: some-model", "Kernel config's cursor section")
 
+    def test_a_used_up_quota_the_program_reports_waits_for_its_reset_whatever_the_service_last_answered(self):
+        self.printed = [INIT, {"type": "result", "is_error": True, "result": "You've hit your usage limit.", "session_id": SID}]
+        self.upstream = [503]
+        self.assertEqual(self.end().stop_kind, "plan")
+
     def test_a_call_cut_off_at_its_turn_cap_says_so_and_its_handoff_is_not_taken(self):
         result = Path(self.a["workspace"]) / "impl" / ".sia" / "result.json"
         result.write_text('{"handoff": "review"}\n')  # a-0657 wrote it two tool calls before the cap
@@ -217,7 +222,7 @@ class CarriesOn(CodexCase):
         self.assertEqual((a["status"], a["stop_kind"], len(a["calls"])), ("stopped", "model", 4), a["reason"])
         self.assertIn("The model service of fake Codex", a["reason"])
         self.assertEqual(len(self.home.events("self_resume_gave_up")), 1)
-        self.assertIn("The Kernel has resumed it 3 times", self.home.sia("status").stdout)
+        self.assertIn("the Kernel has resumed it 3 times by itself", self.home.sia("status").stdout)
 
 
 if __name__ == "__main__":

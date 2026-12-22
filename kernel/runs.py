@@ -84,6 +84,11 @@ class Paused:
         return cls("stopped", reason, "github")
 
     @classmethod
+    def for_model(cls, reason: str) -> Paused:
+        """An agent program's model service was not there: carried on by itself, a limited number of times (ADR-0033)."""
+        return cls("stopped", reason, "model")
+
+    @classmethod
     def crashed(cls, reason: str) -> Paused:
         """The process driving the Run is gone: carried on by itself, a limited number of times (ADR-0033)."""
         return cls("stopped", reason, "crash")
