@@ -620,11 +620,21 @@ class SameRules(Asked, test_picking.Case):
         self.assertTrue(self.sent, "the model was asked")
         self.assertEqual({r["model"] for r in self.rounds()}, {JUDGE})
 
-    test_caps = test_keeper.PlacedOrders.test_act_caps_approvals_per_round_and_per_day_and_status_shows_todays_counts
-    test_only_a_person = test_keeper.PlacedOrders.test_what_the_kernel_classes_as_a_persons_stays_with_a_person_whatever_the_agent_says
-    test_verdicts = test_keeper.PlacedOrders.test_in_act_each_order_gets_exactly_one_verdict_carried_out_and_written_on_its_issue
-    test_claims = test_keeper.PlacedOrders.test_text_in_an_order_cannot_widen_its_own_approval
-    test_screen = test_screen_agent.Serve.test_mentions_are_judged_requests_and_forgeries_go_to_a_person_and_people_can_audit_it
+    # Written as methods: the Kernel Line counts only those, and a test it does not count could be deleted unseen.
+    def test_caps(self):
+        test_keeper.PlacedOrders.test_act_caps_approvals_per_round_and_per_day_and_status_shows_todays_counts(self)
+
+    def test_only_a_person(self):
+        test_keeper.PlacedOrders.test_what_the_kernel_classes_as_a_persons_stays_with_a_person_whatever_the_agent_says(self)
+
+    def test_verdicts(self):
+        test_keeper.PlacedOrders.test_in_act_each_order_gets_exactly_one_verdict_carried_out_and_written_on_its_issue(self)
+
+    def test_claims(self):
+        test_keeper.PlacedOrders.test_text_in_an_order_cannot_widen_its_own_approval(self)
+
+    def test_screen(self):
+        test_screen_agent.Serve.test_mentions_are_judged_requests_and_forgeries_go_to_a_person_and_people_can_audit_it(self)
 
 
 if __name__ == "__main__":
