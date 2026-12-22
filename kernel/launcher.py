@@ -30,7 +30,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -1797,6 +1797,31 @@ def run_sandboxed(inst: Instance, argv: list[str], protected: tuple[Path, ...] =
             sandboxed_argv(inst, argv, protected, cwd, launch), env=build_env(inst, launch),
             cwd=str(cwd or inst.write_zone), capture_output=True, text=True, timeout=timeout, **given,
         )
+
+
+# Run in the sandbox on one file: read its first byte, after resolving its path (every folder above it is looked up)
+# when a second argument says so. Exit 0, or why not on standard error.
+READ_CHECK = ("import os, sys\n"
+              "try:\n"
+              "    if sys.argv[2:]:\n"
+              "        os.path.realpath(sys.argv[1], strict=True)\n"
+              "    open(sys.argv[1], 'rb').read(1)\n"
+              "except OSError as e:\n"
+              "    sys.exit(f'{e.strerror}: {e.filename}')\n")
+READ_CHECK_SECONDS = 10
+
+
+def unreadable(inst: Instance, launch: Launch, file: Path, protected: tuple[Path, ...] = ()) -> str:
+    """Why the program of this launch cannot read file in its sandbox, or "" when it can: one short command under the
+    same rules (about 30 ms) opens the file, and resolves its path first unless the program is known to open paths as
+    they are (supply.Program.opens_paths). It cannot tell what limits the program sets on itself."""
+    first = () if supply.program(inst.program).opens_paths else ("resolve",)
+    try:
+        p = run_sandboxed(inst, [sys.executable, "-I", "-S", "-c", READ_CHECK, str(file), *first], protected,
+                          timeout=READ_CHECK_SECONDS, launch=replace(launch, stdin=None, egress=False))
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"the check did not run ({type(e).__name__})"
+    return "" if p.returncode == 0 else (p.stderr.strip().splitlines() or [f"exit code {p.returncode}"])[-1][:300]
 
 
 # ---------------------------------------------------------------- the one call out for remote checks (ADR-0030 section 5)

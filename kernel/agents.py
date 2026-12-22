@@ -79,14 +79,17 @@ class CallOutcome:
     # How many of the agent's tool calls named a file of the pstack copy (claude_tool_calls_under); None when the
     # program's output does not show its tool calls.
     pstack_reads: int | None = None
+    # Why the pstack guide the prompt names could not be read in the call's sandbox (calls.closed_guide); "" when it was.
+    pstack_unreadable: str = ""
 
     def __post_init__(self) -> None:
         if self.ok and self.stop is not None:
             raise ValueError("a call that went through has no stop")
 
     def reads(self) -> dict:
-        """pstack_reads for the call's record; nothing when it was not counted."""
-        return {} if self.pstack_reads is None else {"pstack_reads": self.pstack_reads}
+        """What the call's record says of pstack: pstack_reads when they were counted, pstack_unreadable when it was."""
+        return {**({} if self.pstack_reads is None else {"pstack_reads": self.pstack_reads}),
+                **({"pstack_unreadable": self.pstack_unreadable} if self.pstack_unreadable else {})}
 
 
 @dataclass(frozen=True)

@@ -30,6 +30,9 @@ class Program:
     # places its own installer puts it ("~" is the home folder). Empty for a program whose config names its binary.
     command: str = ""
     known: tuple[str, ...] = ()
+    # Its file reader opens a path as it is: the live records show it reading a file whose parent folders the sandbox
+    # closes. Unknown or not so (Cursor's resolves the path first): a file it is told to read must also resolve.
+    opens_paths: bool = False
     login: str = ""  # the `sia` command that stores SIA's own login for it, if there is one
     install: str = ""  # how a person installs it where `known` looks first
     # Linux: the hosts its instances may reach through the Kernel's egress relay (kernel/egress.py, ADR-0039), by name,
@@ -40,9 +43,11 @@ class Program:
 YES, EXPERIMENTAL, NO = "yes", "experimental", "no"  # Program.linux
 _CLAUDE = Program("claude-code", "claude-code", "Claude Code", "Claude", True, linux=EXPERIMENTAL, limits_tools=True,
                   command="claude", known=("~/.local/bin/claude",), login="claude-login",  # the native installer's
+                  opens_paths=True,
                   install="curl -fsSL https://claude.ai/install.sh | bash",
                   egress=("api.anthropic.com",))  # the Claude API; its sign-in hosts are used outside the sandbox
 _CODEX = Program("codex", "codex", "Codex", "Codex", False, linux=NO, limits_tools=False, command="codex",
+                 opens_paths=True,
                  known=("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",))
 _OPENCODE = Program("opencode", "opencode", "OpenCode", "OpenCode", False, linux=YES, limits_tools=False,
                     settings="opencode")

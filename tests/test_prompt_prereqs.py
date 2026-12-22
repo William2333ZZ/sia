@@ -87,6 +87,12 @@ class Case(unittest.TestCase):
         recorded = (self.inst.write_zone / ".sia" / "fake-calls.jsonl").read_text().splitlines()
         return ending, out, json.loads(recorded[-1])
 
+    def said(self) -> list[dict]:
+        """The Kernel's records that an agent was told to read a guide its sandbox closes."""
+        log = self.k.record.events_file
+        events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [e for e in events if e["event"] == "pstack_unreadable"]
+
 
 class EveryRoleGetsAReadablePstackPath(Case):
     """Builder (implementer), reviewer (picking runs as one), triage (core review runs as one) and keeper."""
@@ -143,8 +149,8 @@ class TheProgramReadsTheGuideItIsTold(Case):
     def told(self, program: str, role: str) -> tuple[str, str]:
         """One sandboxed call: what realpath and cat said about the path the prompt named."""
         self.inst = calls.new_instance(self.k, self.a, role, program)
-        calls.call(self.k, self.a, self.adapters[program], self.inst, calls.WORKER, Decimal("1"),
-                   types.SimpleNamespace(call_timeout_seconds=60), lambda: 60.0)
+        _, self.outcome = calls.call(self.k, self.a, self.adapters[program], self.inst, calls.WORKER, Decimal("1"),
+                                     types.SimpleNamespace(call_timeout_seconds=60), lambda: 60.0)
         return tuple((self.inst.write_zone / f"{name}.txt").read_text() for name in ("resolved", "opened"))
 
     def test_in_every_role_the_path_resolves_and_opens(self):
@@ -155,6 +161,42 @@ class TheProgramReadsTheGuideItIsTold(Case):
                     resolved, opened = self.told(program, role)
                     self.assertNotIn("not permitted", resolved)
                     self.assertEqual(opened, guide)
+
+
+    def test_a_guide_the_program_cannot_reach_is_said_in_the_record_and_the_call_goes_on(self):
+        self.told("cursor", "reviewer")
+        self.assertEqual(self.said(), [])
+        with mock.patch.object(agents, "pstack_dir", lambda inst: PSTACK):  # told the Kernel's copy, as it once was
+            for role in ("implementer", "reviewer", launcher.TRIAGE):
+                with self.subTest(role=role):
+                    _, opened = self.told("cursor", role)
+                    self.assertIn("You are working for the operator", opened)  # it opens: only the way there is closed
+                    said = self.said()[-1]
+                    self.assertEqual((said["role"], said["program"]), (role, "cursor"))
+                    self.assertIn("Operation not permitted", said["why"])
+                    self.assertEqual(self.outcome.reads(), {"pstack_unreadable": said["why"]})
+
+
+class AGuideTheSandboxCloses(Case):
+    """The check before each call, for a program that opens paths as they are (the fake Claude Code)."""
+
+    def test_it_is_said_only_when_the_prompt_names_the_guide_and_the_sandbox_closes_it(self):
+        told, untold = f"[x] {calls.WORKER}", "[x] Do the work."
+        for role in ("implementer", "reviewer", launcher.TRIAGE, launcher.KEEPER):
+            self.call(role, {}, told)
+        self.assertEqual(self.said(), [])
+        if launcher.SYSTEM != "darwin":
+            return  # Linux mounts the copies one by one: there is no read rule to take away
+        without = tuple(e for e in launcher.READ_ALLOWLIST if e["path"] != str(PSTACK))
+        with mock.patch.object(launcher, "READ_ALLOWLIST", without):
+            self.call("reviewer", {}, untold)
+            self.assertEqual(self.said(), [])
+            ending, out, _ = self.call("reviewer", {}, told)
+        self.assertEqual(ending, "ok")  # said, not stopped
+        (said,) = self.said()
+        self.assertEqual((said["attempt"], said["role"], said["program"]), ("a-0001", "reviewer", "claude-code"))
+        self.assertIn(f"Operation not permitted: {PSTACK}/skills/poteto-mode/worker.md", said["why"])
+        self.assertEqual(out.reads()["pstack_unreadable"], said["why"])
 
 
 # Run inside the sandbox: try to change the user settings Claude Code reads in the instance's home, every way there is,
@@ -296,6 +338,12 @@ class PstackReadsAreCounted(unittest.TestCase):
         with mock.patch.object(records, "usage_lines", lambda a: []):
             text = records.attempt_text(a)
         self.assertIn("agent tool calls that named a pstack file: 3", text)
+        self.assertNotIn("WARNING", text)
+        a["calls"][1]["pstack_unreadable"] = "Operation not permitted: /x"
+        with mock.patch.object(records, "usage_lines", lambda a: []):
+            text = records.attempt_text(a)
+        self.assertIn("- WARNING: agent calls that could not be shown to read the pstack guide they were told to: 1 "
+                      "(Operation not permitted: /x)", text)
 
 
 class TriageAndCoreReviewRunNothing(unittest.TestCase):
