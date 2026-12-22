@@ -66,6 +66,19 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 
 Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.
 
+A yes covers what the item shows. An item that approves Orders holds each one's title and whole text, and an Order that
+changed since is not locked: you are asked again, with the text it has now. Characters you could not see are written
+out, such as `\u202e`, in the inbox only: the record keeps the text as it was asked.
+
+A program reads `sia inbox --json`, never the printed inbox, where an agent's question can look like another item.
+It is one object with four lists, each made from the Kernel's records:
+
+- `items` wait for you: `number`, `kind` (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`,
+  `text` as it was asked, and `triage`, the triage agent's suggestion.
+- `decided`: what the triage agent decided itself, the latest 10.
+- `handed_up`: what the keeper, or the Kernel, wants you to look at.
+- `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
+
 ## Keep it running
 
 - `sia service install` has launchd (macOS) or systemd (Linux) start `sia serve` and restart it after a crash or

@@ -329,7 +329,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/login_check.py", "agents"): "L2 -> L2, same layer: _check_claude, _blocked_text",
     ("kernel/login_check.py", "claude_login"): "L2 -> L2, same layer: what_to_do, _check_claude",
     ("kernel/login_check.py", "launcher"): "L2 -> L2, same layer: what_to_do, _check_claude, _check_codex",
-    ("kernel/order_ops.py", "keeper"): "L3 -> L5, local import (cycle): approve_and_lock, op_suggest_label",
+    ("kernel/order_ops.py", "keeper"): "L3 -> L5, local import (cycle): approve_and_lock, _approve_as_shown",
     ("kernel/order_ops.py", "projects"): "L3 -> L4, local import (cycle): _own_project",
     ("kernel/order_ops.py", "triage"): "L3 -> L5, upward: op_suggest_label.ask",
     ("kernel/order_ops.py", "workflow_host"):
@@ -397,7 +397,7 @@ LOCAL_IMPORTS = {
     ("kernel/limits.py", "_plan_limits", "plan_usage"): "plan_usage -> limits",
     ("kernel/order_ops.py", "_own_project", "projects"): "projects -> project_queues -> order_queue -> order_ops",
     ("kernel/order_ops.py", "approve_and_lock", "keeper"): "keeper -> order_ops",
-    ("kernel/order_ops.py", "op_suggest_label", "keeper"): "keeper -> order_ops",
+    ("kernel/order_ops.py", "_approve_as_shown", "keeper"): "keeper -> order_ops",
     ("kernel/parallel.py", "Pool.stop", "supervisor"): "supervisor -> parallel",
     ("kernel/parallel.py", "worker_main", "supervisor"): "supervisor -> parallel",
     ("kernel/picking.py", "_apply_verdict", "keeper"): "keeper -> picking",

@@ -272,6 +272,9 @@ class Unpause(Case):
         inbox = self.sia_ok("inbox")
         self.assertIn("[keeper 1]", inbox)
         self.assertIn("sia unpause", inbox)
+        [up] = json.loads(self.sia_ok("inbox", "--json"))["handed_up"]
+        self.assertEqual((up["number"], up["by"]), (1, "kernel"))
+        self.assertIn(up["text"], inbox)
         self.assertIn("1 matters the keeper escalated that you have not read", self.sia_ok("status"))
         self.assertEqual(len(self.rounds()), 2, "no third round for the same batch")
         self.sia_ok("keeper", "read", "1")

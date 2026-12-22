@@ -65,6 +65,9 @@ class On(Case):
                       "effect directly", status)
         self.assertIn("[triage 1] front#2 approve", status)
         self.assertIn("[triage 1] front#2 批准", self.inbox())
+        box = json.loads(self.home.sia("inbox", "--json").stdout)
+        self.assertEqual((box["items"], [(d["number"], d["order"], d["decision"], d["run"]) for d in box["decided"]]),
+                         ([], [(1, "front#2", rec["proposal"]["decision_text"], rec["attempt"])]))
         stats = self.home.sia("triage").stdout
         self.assertIn("outside projects' (projects, now in on mode)", stats)
 
@@ -214,7 +217,7 @@ class EditedWhileTriageRuns(TriageCase):
         self.assertNotIn("ready-for-agent", self.home.gh.get_issue(2)["labels"])
         [e] = [e for e in self.home.events() if e["event"] == "order_changed_after_screening"]
         self.assertEqual(e["issue"], 2)
-        self.assertIn("changed after the triage agent read it", self.inbox())
+        self.assertIn("changed after its approval was asked for", self.inbox())
         # Approved by a person who saw the current copy: locked as usual.
         self.assertEqual(self.home.sia("accept", str(self.open_number()), "fine").returncode, 0)
         self.home.sia("serve", "--until-idle", timeout=300)
@@ -275,6 +278,7 @@ class NotOn(Case):
         [rec] = self.records()
         self.assertIsNone(rec.get("final"))
         self.assertEqual(rec["ref"], "front#2")
+        self.assertEqual([i["order"] for i in json.loads(self.home.sia("inbox", "--json").stdout)["items"]], ["front#2"])
         self.assertFalse(self.front_items().get("2", {}).get("approved"))
         self.assertIn("suggestions only", self.home.sia("status").stdout)
         self.triage(ON, answers())  # switched to on while waiting for a person: this one is still a person's

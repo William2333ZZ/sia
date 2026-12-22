@@ -1449,15 +1449,18 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = F
     return problems
 
 
+# Letters, marks and signs by category, yet drawn as nothing: the grapheme joiner, Hangul fillers, two Khmer vowels, variation selectors, the Braille blank.
+_NO_INK = re.compile("[\\u034f\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u2800\\u3164\\ufe00-\\ufe0f\\uffa0\\U000e0100-\\U000e01ef]")
+
+
 def _unseen(c: str) -> bool:
     """Characters a person cannot see or tell apart, or that change display order: control characters, format characters (zero width, direction, BOM),
-    line separators, and spaces other than the plain space. Newline and tab do not count."""
-    return c not in "\n\t " and unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp", "Cs", "Co", "Cn")
+    line separators, spaces other than the plain space, and those drawn as nothing. Newline and tab do not count."""
+    return c not in "\n\t " and (unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp", "Cs", "Co", "Cn") or bool(_NO_INK.match(c)))
 
 
-def clean(text: str, tabs_and_newlines: bool = True) -> str:
-    """Text an instance wrote passes here before it goes where a person reads it (summary, PR, refusal reason). Invisible characters are not dropped but written
-    in a visible form (\\x1b, \\u202e, \\r). & and < are escaped (so HTML and comment markers do nothing). Newlines and tabs may stay."""
+def visible(text: str) -> str:
+    """The text with its invisible characters not dropped but written in a visible form (\\x1b, \\u202e, \\r). Newlines and tabs stay."""
     out = []
     for c in str(text):
         if c == "\r":
@@ -1466,7 +1469,13 @@ def clean(text: str, tabs_and_newlines: bool = True) -> str:
             out.append(f"\\x{ord(c):02x}" if ord(c) < 256 else f"\\u{ord(c):04x}" if ord(c) < 65536 else f"\\U{ord(c):08x}")
         else:
             out.append(c)
-    text = "".join(out)
+    return "".join(out)
+
+
+def clean(text: str, tabs_and_newlines: bool = True) -> str:
+    """Text an instance wrote passes here before it goes where a person reads it (summary, PR, refusal reason). Invisible characters are written in a
+    visible form (visible). & and < are escaped (so HTML and comment markers do nothing). Newlines and tabs may stay."""
+    text = visible(text)
     if not tabs_and_newlines:
         text = " ".join(text.split())
     return text.replace("&", "&amp;").replace("<", "&lt;")
