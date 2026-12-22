@@ -37,11 +37,12 @@ class Check:
     fix: str = ""
 
 
-def sia(home: Path | None = None) -> str:
-    """The command that runs this SIA (on that home), to paste into a shell. It says `python3` when that is the
-    Python running now, else that Python's own path."""
+def sia(home: Path | None = None, *words: str) -> str:
+    """The command line that runs this SIA (on that home, with those words), quoted to paste into a shell. It says
+    `python3` when that is the Python running now, else that Python's own path."""
     same = os.path.realpath(shutil.which("python3") or "") == os.path.realpath(sys.executable)
-    return shlex.join(["python3" if same else sys.executable, str(ENTRY), *(["--home", str(home)] if home else [])])
+    return shlex.join(["python3" if same else sys.executable, str(ENTRY), *(["--home", str(home)] if home else []),
+                       *words])
 
 
 def check(k, login: bool = True) -> tuple[int, str]:
@@ -129,13 +130,14 @@ def _gh(raw: dict | None) -> list[Check]:
     queue = (raw or {}).get("github") if isinstance((raw or {}).get("github"), dict) else None
     required = bool(queue) and queue.get("kind") != "local"
     found, login, why = github_channel.gh_account()
-    installed = _tool(found.name, required, "Install it (https://cli.github.com; `brew install gh`), then "
-                                            "`gh auth login`.", found)
-    if not installed.ok:
-        return [installed]
+    only = "" if required else "Only Orders or projects on GitHub need it. "
+    there = _tool(found.name, required, f"{only}Install it (https://cli.github.com; `brew install gh`), then "
+                                        "`gh auth login`.", found)
+    if not there.ok:
+        return [there]
     if why:
-        return [installed, Check(False if required else None, why, "Log in: `gh auth login`.")]
-    return [installed, Check(True, f"gh is logged in as {login}")]
+        return [there, Check(False if required else None, why, f"{only}Log in: `gh auth login`.")]
+    return [there, Check(True, f"gh is logged in as {login}")]
 
 
 def _home(k, raw: dict | None, installed: bool) -> list[Check]:
@@ -148,7 +150,7 @@ def _home(k, raw: dict | None, installed: bool) -> list[Check]:
                  f"Choose a home you can write, or fix the permissions of {place}.")]
     if raw is None:
         out.append(Check(False, f"no Kernel config at {k.config.real}",
-                         f"Make one: {sia()} init {shlex.quote(str(k.home))} --usd 5 --minutes 60"))
+                         f"Make one: {sia(None, 'init', str(k.home))} --usd 5 --minutes 60"))
         return out
     try:
         if installed:
@@ -309,7 +311,10 @@ def make_home(home: Path, usd: int | float, minutes: int | float, proxy: str | N
     kernel_dir = home / "kernel"
     if kernel_dir.exists():
         raise limits.ConfigError(f"{home} already has a Kernel ({kernel_dir}); nothing was written.")
-    checked_proxy(proxy)
+    try:
+        launcher.checked_network({"proxy": proxy})
+    except limits.ConfigError as e:
+        raise limits.ConfigError(f"--proxy: {limits.refusal_reason(e)}") from None
     first = supply.program(supply.FIRST)
     raw = {"limits": {"per_attempt_usd": usd, "per_attempt_minutes": minutes},
            "agent": {"slots": [{"implementer": first.name, "reviewer": first.name}]},
@@ -323,15 +328,6 @@ def make_home(home: Path, usd: int | float, minutes: int | float, proxy: str | N
     file.write_text(json.dumps(raw, indent=2) + "\n")
     config.check(file)  # what serve reads: a mistake here is a bug in this function
     return file
-
-
-def checked_proxy(url: str | None) -> str | None:
-    """The proxy a new home may name: http://HOST:PORT, or None to connect directly. ConfigError for anything else."""
-    try:
-        launcher.checked_network({"proxy": url})
-    except limits.ConfigError as e:
-        raise limits.ConfigError(f"--proxy: {limits.refusal_reason(e)}") from None
-    return url
 
 
 def init(argv: list[str]) -> int:

@@ -159,18 +159,39 @@ def _check_mcode(k) -> str:
     return agents.mcode_problem(settings, k.home)
 
 
-def claude_sign_in(k) -> tuple[int, str]:
-    """`sia claude-login`: the user runs it once in a terminal (kernel/claude_login.py), on the network the Kernel
-    config names. A config that names none is refused before anything runs."""
+def before_sign_in(k) -> str:
+    """What a person should know before `sia claude-login`, when this home's agents need that login and none is stored:
+    why, what happens on this machine and what it costs. "" when there is nothing to do."""
+    try:
+        team = agents.from_config(k.config.checked().agent)
+    except ConfigError:
+        return ""  # `sia doctor` says what is wrong with the config
+    if claude_login.has_token(k.kernel_dir) or not supply.needs_keychain(team.programs):
+        return ""
+    return f"""\
+The agents need a Claude login of SIA's own. Without it, on macOS, they would read your keychain, which also holds
+your GitHub login, so SIA starts no work on a project until it is stored.
+Claude Code does the sign-in, here in this terminal. It shows a web address, and you sign in there with your Claude
+subscription account. SIA never sees your password and asks for no key.
+Claude Code then makes a token. SIA keeps it in {claude_login.token_file(k.kernel_dir).parent},
+which only you can read, and never shows it. Your own Claude Code login stays as it is.
+Signing in uses none of your plan. Runs do."""
+
+
+def sign_in(k, command: str) -> tuple[int, str]:
+    """`sia claude-login` (kernel/claude_login.py) or `sia mcode-login`: the user runs it once in a terminal. It goes
+    out on the network the Kernel config names; a config that names none is refused before anything runs."""
     if unread := k.config.read_machine(required=True):
         return 2, unread
+    if command == supply.program("mcode").login:
+        return _mcode_sign_in(k)
     return claude_login.run(k.kernel_dir, launcher.find("claude-code"), launcher.outside_env())
 
 
-def sign_in(k) -> tuple[int, str]:
-    """`sia mcode-login`: the user runs it once in a terminal. It makes SIA's own MiniMax Code data directory
-    (the one the Kernel config's mcode section names) and runs the CLI's own login there, in the user's terminal: the
-    address and the code it prints are shown as usual and the browser does the rest. It reads and writes nothing else."""
+def _mcode_sign_in(k) -> tuple[int, str]:
+    """`sia mcode-login`: it makes SIA's own MiniMax Code data directory (the one the Kernel config's mcode section
+    names) and runs the CLI's own login there, in the user's terminal: the address and the code it prints are shown as
+    usual and the browser does the rest. It reads and writes nothing else."""
     try:
         settings = agents.mcode_settings(k.config.raw().get("mcode"))
     except ConfigError as e:
