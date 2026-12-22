@@ -26,6 +26,12 @@
    "没跑什么",
    "退回几次"
   ],
+  "aliases": {
+   "What changed": "改了什么",
+   "What ran": "跑了什么",
+   "What did not run": "没跑什么",
+   "Returns": "退回几次"
+  },
   "template": "## 改了什么\n一句大白话说明这一版改了什么（sia versions 会取这一句），需要的话再往下展开。\n\n## 跑了什么\n逐条写实际跑过的检查和结果，例如：python3 -m unittest discover -s sia -t .：通过。\n\n## 没跑什么\n逐条写没跑的检查和原因；确实都跑了就写“无：……”，不能留空。\n\n## 退回几次\n一个数字：把关方判不通过、退回给动手方的次数，例如 0。\n",
   "number_section": "退回几次",
   "skipped_section": "没跑什么",
