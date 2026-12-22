@@ -40,9 +40,10 @@ file, so the record keeps its own file. The other decisions in force are in [REA
   merges the pull request and switches the Kernel.
 - Each check has one name: `candidate_checks.ORDINARY` lists what an ordinary change is checked for, and
   `kernel_checks.KERNEL` what a Kernel change is, every ordinary one included. The Run keeps how each ended for its
-  candidate, and `sia kernel-pending` shows it, before approval and, given the Run, after the Run has ended. What
-  could not run in the check environment is named with its reason and is never a pass. A check that is only a part of
-  a larger one is recorded as that.
+  candidate, saved as each starts and ends, and `sia kernel-pending` shows it, before approval and, given the Run,
+  after the Run has ended. A check ends as passed, failed, incomplete (every test that ran passed, some did not run),
+  not runnable here or not run; only the first is a pass, and the others say why. A check that is only a part of a
+  larger one is recorded as that, and the list says where the candidate's own copy is the judge.
 - With `kernel_line.require_guard` (default true) nothing is switched in unless the guard is ticking. In the
   trial period the guard rolls back to the last good Kernel if the dispatcher is not up 180 seconds after the
   switch, or its heartbeat is 600 seconds old on two ticks. A rollback closes the Line and bans the fingerprint
