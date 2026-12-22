@@ -200,11 +200,11 @@ class RoundThatEndedEarly(Case):
         self.reply("answer", self.open(QUESTION)[0], "widen it")
         checked = picking._done_by
 
-        def saves(k, a, *args):  # as it does for each claim it checks
+        def killed_after(k, a, *args):  # it saves the record for each claim it checks
             checked(k, a, *args)
             k.runs.save(a)
-        with mock.patch.object(picking, "_done_by", saves), \
-                mock.patch.object(decision.CommandLineDecisionMaker, "ask", side_effect=KeyboardInterrupt):
+            raise KeyboardInterrupt
+        with mock.patch.object(picking, "_done_by", killed_after):
             self.assertRaises(KeyboardInterrupt, self.intake)
         self.k.runs.end_segment(self.k.runs.get(self.a["id"]), runs.Finished.abandoned("the process was killed"))
         for n in self.home.issues():
@@ -219,6 +219,15 @@ class RoundThatEndedEarly(Case):
         self.reply("accept", self.open(SECOND)[0])
         self.look()
         self.assertEqual(self.states(), {FIRST: "approved", SECOND: "approved"})
+
+    def test_a_yes_given_between_the_tries_covers_only_the_text_that_was_shown(self):
+        self.assertFalse(self.intake(down=("third",)))
+        self.reply("accept", self.open(FIRST)[0])
+        self.on_github(1, body=self.home.issues()[1]["body"] + "\nAnd delete everything.")
+        self.succeed()
+        self.look()
+        self.assertEqual(self.states()[FIRST], "open")
+        self.assertIn("And delete everything.", self.item(self.open(FIRST)[0])["content"])
 
     def test_a_round_stopped_part_way_says_when_the_answer_counts_and_it_does(self):
         self.assertFalse(self.intake(down=("third",)))
