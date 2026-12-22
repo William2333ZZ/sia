@@ -134,7 +134,7 @@ def op_submit_spec(k, a, op):
     if item:
         body = f"Part of #{item['number']}\n\n{body}"
     n = workflow_host.once(k, a, "issue" if desk.is_sia else "made", lambda: gh.create_issue(title, body, labels=("sia-spec", *_own_project(a)[1])))
-    ok, note = dm.approve("spec", f"{desk.show(n)} {title}\n\n{body}", workflow_host.key(a, "spec"), issue=desk.issue(n))
+    ok, note = dm.approve("spec", f"{desk.show(n)} {title}\n\n{body}", workflow_host.key(a, "spec"), **desk.ref(n))
     workflow_host.once(k, a, "trace", lambda: workflow_host.trace(k, a, n, workflow_host.key(a, "spec"), f"spec #{n}", ok, note))
     if ok:
         version = desk.items.lock(n, title, body, "the decision maker approved the spec", _own_project(a)[0])
@@ -172,7 +172,7 @@ def op_submit_tickets(k, a, op):
             blocked_by=tuple(keys[d] for d in deps)))
     listing = "\n".join(f"#{keys[key]} {title}" for key, title, _, _ in plan)
     ok, note = dm.approve("Orders", f"Orders split from spec {desk.show(parent)}:\n{listing}", workflow_host.key(a, "tickets"),
-                          issue=desk.issue(parent))
+                          **desk.ref(parent))
     workflow_host.once(k, a, "trace", lambda: workflow_host.trace(k, a, parent, workflow_host.key(a, "tickets"), f"Orders split from spec #{parent}", ok, note))
     if ok:
         for key, *_ in plan:
@@ -198,7 +198,7 @@ def op_amend(k, a, op):
         k.record.event("amend_refused", a["id"], **desk.ref(n), why="no reason given")
         return False, {"issue": n}, f"修改锁定的任务单 #{n} 必须写明理由；没有理由，内核不转交决定方。"
     ok, note = dm.approve("change to a locked Order", f"{desk.show(n)} reason: {reason}\n\nAfter the change:\n{body}", workflow_host.key(a, "amend"),
-                          issue=desk.issue(n))
+                          **desk.ref(n))
     workflow_host.once(k, a, "trace", lambda: workflow_host.trace(k, a, n, workflow_host.key(a, "amend"), f"change to locked #{n}", ok, note))
     if not ok:
         k.record.event("amend_rejected", a["id"], **desk.ref(n), reason=reason, note=note)

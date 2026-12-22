@@ -525,7 +525,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
     def approve(self, what: str, content: str, key: str, attempt: dict | None = None,
                 issue: int | None = None, escalate: str = "", screen: str = "",
                 matter: str = "", open_items: dict | None = None, ref: str = "") -> tuple[bool, str]:
-        fields = {"what": what, "content": content, "attempt": key.split(":")[0], "issue": issue}
+        fields = {"what": what, "content": content, "attempt": key.split(":")[0], "issue": issue, **({"ref": ref} if ref else {})}
         # Only the reviewer's ready-for-agent suggestion. Picking drafts (picking.APPROVAL_WHAT), specs and locked
         # Orders go to the inbox only, as before.
         if what == LABEL_APPROVAL and attempt is not None and self.modes["labels"] in ("shadow", "on") \
@@ -573,7 +573,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
                 lines.append(f"  -> {i['triage_note']}")
             lines += ([f"Answer: sia answer {i['number']} \"your answer\""] if i["kind"] == "question" else
                       [f"Approve: sia accept {i['number']} [\"note\"]; reject: sia reject {i['number']} \"reason\""]) + [""]
-        auto = [r for r in self.records() if (r.get("final") or {}).get("by") == "triage" and not r.get("overruled")]
+        auto = self._decided()
         if auto:
             lines += ["", f"Decided directly by the triage agent (the latest {min(len(auto), 10)}; if you disagree, "
                           "change it: sia overrule <number> \"reason\"):"]
@@ -582,6 +582,16 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
                              f"{brief(r['matter'].splitlines()[0] if r['matter'] else '', 80)}"
                              f" (Run {r['attempt']}; {r['proposal']['rule']})")
         return "\n".join(lines).rstrip()
+
+    def _decided(self) -> list[dict]:
+        """The matters the triage agent decided itself and nobody overruled."""
+        return [r for r in self.records() if (r.get("final") or {}).get("by") == "triage" and not r.get("overruled")]
+
+    def inbox_records(self, order_of) -> dict:
+        return {**super().inbox_records(order_of), "decided": [
+            {"number": r["number"], "order": issue_text(r) or None, "run": r["attempt"], "decision": r["proposal"]["decision_text"],
+             "about": brief(r["matter"].splitlines()[0] if r["matter"] else "", 80), "rule": r["proposal"]["rule"]}
+            for r in self._decided()[-10:]]}
 
     def stats_text(self) -> str:
         recs = self.records()

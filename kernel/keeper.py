@@ -334,8 +334,7 @@ def waved_text(k) -> str:
     """The part of `sia inbox` that shows what the keeper approved past word screen hits (keeper.screen "agent",
     ADR-0040): the latest 10 such Orders, each hit's category and the sentence it judged a mention, and how to undo
     one. Nothing when there are none."""
-    let = [e for e in _events(k, ("order_verdict",)) if e.get("verdict") == "approve" and e.get("outcome") == "done"
-           and e.get("screen")]
+    let = _waved(k)
     if not let:
         return ""
     lines = [f"Orders the keeper approved past word screen hits (keeper.screen agent; {len(let)} in all, the latest "
@@ -346,6 +345,20 @@ def waved_text(k) -> str:
         lines += [f"  {order_drafts.KIND_EN.get(r.get('category'), '?')}: {said(r.get('sentence', ''), 160)}"
                   for r in e["screen"]]
     return "\n".join(lines)
+
+
+def _waved(k) -> list[dict]:
+    return [e for e in _events(k, ("order_verdict",)) if e.get("verdict") == "approve" and e.get("outcome") == "done"
+            and e.get("screen")]
+
+
+def inbox_records(k) -> dict:
+    """What inbox_text and waved_text print, for a program (`sia inbox --json`)."""
+    return {"handed_up": [{"number": x["number"], "at": x.get("at", ""), "by": KIND if x.get("by") == KIND else "kernel",
+                           "text": clean(x["text"], 1000)} for x in open_escalations(k)],
+            "approved_past_screen": [{"order": f"#{e.get('target')}", "title": clean(e.get("title", ""), 80), "hits": [
+                {"kind": order_drafts.KIND_EN.get(r.get("category"), "?"), "text": clean(r.get("sentence", ""), 160)}
+                for r in e["screen"]]} for e in _waved(k)[-10:]]}
 
 
 def mark_read(k, which: str) -> tuple[int, str]:

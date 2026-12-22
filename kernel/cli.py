@@ -29,7 +29,7 @@
 
 Your inbox (when the Kernel config has "decision_maker": {"kind": "cli"}; when an instance asks a question or needs
 your approval, the Run stops at "waiting for the decision maker", and the clock and plan usage stop too):
-    sia --home <home> inbox  See every item waiting for your answer or approval
+    sia --home <home> inbox [--json]  See every item waiting for your answer or approval (--json: for a program)
     sia --home <home> answer <item> "<answer>"  Answer a question
     sia --home <home> accept <item> ["<note>"]  Approve
     sia --home <home> reject <item> "<reason>"  Reject (write the reason; SIA changes the work to match)
@@ -138,7 +138,8 @@ def main(argv: list[str]) -> int:
     sub.add_parser("approve", help="you approve and lock Orders").add_argument(
         "numbers", nargs="+", type=_order, help="SIA's number, for example 541; for a project's own queue, write my-app#3")
     sub.add_parser("rollback", help="roll back to any old version").add_argument("version", help="the version number, for example 1")
-    sub.add_parser("inbox", help="see the items waiting for your answer or approval")
+    ib = sub.add_parser("inbox", help="see the items waiting for your answer or approval")
+    ib.add_argument("--json", action="store_true", help="the same for a program: read this, never the printed text")
     sub.add_parser("unpause", help="resume dispatch after it paused for repeated failures; read the reason first")
     sub.add_parser("service", help="the always-on service (ADR-0031): install has the system's service manager start and watch serve, "
                                    "uninstall removes it, status shows how it is now").add_argument(
@@ -271,6 +272,8 @@ def main(argv: list[str]) -> int:
         code, report = kernel.overrule(args.number, args.text)
     elif args.cmd in ("answer", "accept", "reject"):
         code, report = kernel.reply(args.number, args.cmd, args.text)
+    elif args.cmd == "inbox":
+        code, report = kernel.inbox(args.json)
     else:
         # `sia stop`: with the guard installed, leave the "stopped" mark first and then stop, so the guard does not take
         # the stop for a crash and roll back or restart. This order is cautious: if stop fails, the mark stays. Say so then.

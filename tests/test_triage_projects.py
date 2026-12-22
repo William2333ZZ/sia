@@ -65,6 +65,9 @@ class On(Case):
                       "effect directly", status)
         self.assertIn("[triage 1] front#2 approve", status)
         self.assertIn("[triage 1] front#2 批准", self.inbox())
+        box = json.loads(self.home.sia("inbox", "--json").stdout)
+        self.assertEqual((box["items"], [(d["number"], d["order"], d["decision"], d["run"]) for d in box["decided"]]),
+                         ([], [(1, "front#2", rec["proposal"]["decision_text"], rec["attempt"])]))
         stats = self.home.sia("triage").stdout
         self.assertIn("outside projects' (projects, now in on mode)", stats)
 
@@ -275,6 +278,7 @@ class NotOn(Case):
         [rec] = self.records()
         self.assertIsNone(rec.get("final"))
         self.assertEqual(rec["ref"], "front#2")
+        self.assertEqual([i["order"] for i in json.loads(self.home.sia("inbox", "--json").stdout)["items"]], ["front#2"])
         self.assertFalse(self.front_items().get("2", {}).get("approved"))
         self.assertIn("suggestions only", self.home.sia("status").stdout)
         self.triage(ON, answers())  # switched to on while waiting for a person: this one is still a person's

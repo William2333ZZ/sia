@@ -343,6 +343,8 @@ class Serve(OrderMixin, test_picking.Case):
         self.assertIn("money or accounts: \u300c", section)
         self.assertNotIn("#2 ", section)
         self.assertNotIn("#4 ", section, "an Order with no hits is not listed")
+        [past] = json.loads(self.sia_ok("inbox", "--json"))["approved_past_screen"]
+        self.assertEqual((past["order"], [h["kind"] for h in past["hits"]]), ("#1", ["money or accounts"] * len(record["screen"])))
         self.assertEqual(self.home.approved() & {2, 3}, set())
         self.assertIn("Screen:", self.kickoff())
 

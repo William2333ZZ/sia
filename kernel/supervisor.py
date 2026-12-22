@@ -33,6 +33,7 @@ Home layout (<home>):
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import signal
 import time
@@ -174,15 +175,26 @@ class Kernel:
                          f"{'are' if len(gone) > 1 else 'is'} settled.")
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
-    def inbox(self) -> tuple[int, str]:
-        """The decision maker's inbox: every item waiting for an answer or approval."""
+    def inbox(self, as_json: bool = False) -> tuple[int, str]:
+        """The decision maker's inbox: every item waiting for an answer or approval. as_json: the same, for a program."""
         try:
-            text = workflow_host.decision_maker(self).inbox_text()
+            dm = workflow_host.decision_maker(self)
+            if as_json:
+                return runs.EXIT_OK, json.dumps({**dm.inbox_records(self._order_asked_about), **keeper.inbox_records(self)})
+            text = dm.inbox_text()
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
         held = keeper.inbox_text(self)  # what the keeper handed up and no one has looked at yet (ADR-0026)
         waved = keeper.waved_text(self)  # what it approved past word screen hits (ADR-0040)
         return runs.EXIT_OK, "\n\n".join(x for x in (text, held, waved) if x)
+
+    def _order_asked_about(self, item: dict) -> str | None:
+        """The Order an inbox item is about, as a person writes it (#5, my-app#3): the one it asks to approve, or for a
+        question the one its Run works on."""
+        if item["kind"] == "question":
+            return next((desks.show(a) for a in self.runs.all() if a["id"] == item.get("attempt")), "") or None
+        n = item.get("issue") or picking.order_asked(item)
+        return f"#{n}" if n else item.get("ref")
 
     def triage(self) -> tuple[int, str]:
         """The decision maker's `sia triage`: the triage agent's running agreement rate with you, and the list of differences (ADR-0022)."""

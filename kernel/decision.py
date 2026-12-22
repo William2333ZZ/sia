@@ -101,6 +101,9 @@ class FakeDecisionMaker(_Channel):
     def inbox_text(self) -> str:
         return "The fake decision maker is in use (Kernel config \"decision_maker\": {\"kind\": \"fake\"}). It answers on the spot: there are no inbox items."
 
+    def inbox_records(self, order_of) -> dict:
+        return {"items": [], "decided": []}
+
     def item(self, key: str) -> dict | None:
         return None  # it has no inbox
 
@@ -148,9 +151,9 @@ class CommandLineDecisionMaker(_Channel):
                                                 "attempt": key.split(":")[0]})
         return item["answer"]
 
-    def approve(self, what: str, content: str, key: str, issue: int | None = None, **_) -> tuple[bool, str]:
+    def approve(self, what: str, content: str, key: str, issue: int | None = None, ref: str = "", **_) -> tuple[bool, str]:
         item = self._settled(key, "approval", {"what": what, "content": content, "attempt": key.split(":")[0],
-                                               "issue": issue})
+                                               "issue": issue, **({"ref": ref} if ref else {})})
         return bool(item["approved"]), item.get("note", "")
 
     def decided_by(self, key: str) -> str | None:
@@ -201,6 +204,14 @@ class CommandLineDecisionMaker(_Channel):
                           i["content"],
                           f"Approve: sia accept {i['number']} [\"note\"]; reject: sia reject {i['number']} \"reason\"", ""]
         return "\n".join(lines).rstrip()
+
+    def inbox_records(self, order_of) -> dict:
+        """What inbox_text prints, for a program: each part of an item on its own, so that nothing an agent wrote in one
+        can pass for another item. order_of(item) names the Order it is about, or None."""
+        return {"items": [{"number": i["number"], "kind": i["kind"], "run": i.get("attempt"), "order": order_of(i),
+                           "about": i.get("what") or i.get("context", ""), "text": i.get("question") or i.get("content", ""),
+                           "triage": i.get("triage_note", "")} for i in self.open_items()],
+                "decided": []}
 
     def reply(self, number: int, kind: str, text: str, labels: list[str] | None = None) -> str:
         """The decision maker's reply. kind: answer (answer a question), accept / reject (approve / do not approve).
