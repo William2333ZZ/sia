@@ -84,6 +84,11 @@ class Paused:
         return cls("stopped", reason, "github")
 
     @classmethod
+    def for_model(cls, reason: str) -> Paused:
+        """An agent program's model service was not there: carried on by itself, a limited number of times (ADR-0033)."""
+        return cls("stopped", reason, "model")
+
+    @classmethod
     def crashed(cls, reason: str) -> Paused:
         """The process driving the Run is gone: carried on by itself, a limited number of times (ADR-0033)."""
         return cls("stopped", reason, "crash")
@@ -273,6 +278,8 @@ class RunStore:
         self.save(a)
         kind = "attempt_paused" if paused else ("segment_ended" if more else "attempt_ended")
         cause = {"refused_by": ending.refused_by} if not paused and ending.refused_by else {}
+        if status == "stopped" and a.get("stop_kind"):
+            cause = {"stop_kind": a["stop_kind"]}  # the failure pause counts the stops for a model service (gates.failure_streak)
         self.k.record.event(kind, a["id"], status=status, reason=reason, phase=a.get("phase"),
                             spent_usd=a["spent_usd"], active_seconds=round(a["active_seconds"], 2), **cause)
         self.k.record.write_summary(self.all())

@@ -272,6 +272,14 @@ class ReviewerStopped(Case):
         self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), a["reason"])
         self.assertEqual([r["outcome"] for r in self.records()], ["pass"])
 
+    def test_a_reviewer_whose_model_service_is_down_parks_the_run_and_refuses_no_tree(self):
+        self.begin({"unserved": True})
+        self.serve()
+        a = self.run_()
+        self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "model"), a["reason"])
+        self.assertIn("The model service of fake Codex, used by the core reviewer", a["reason"])
+        self.assertEqual((self.records(), self.waiting()), ([], []), "no review is recorded: the tree is not refused")
+
 
 class Waits(Case):
     def test_without_another_family_the_candidate_waits_and_nobody_of_the_same_family_reviews_it(self):
