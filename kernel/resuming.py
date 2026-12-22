@@ -108,6 +108,7 @@ class Now:
     settings: Settings = Settings()
     can_start: bool = False                  # the dispatcher checked this round that a new worker would come up
     closed: frozenset = frozenset()          # programs a dispatch gate holds (ADR-0021)
+    failing: frozenset = frozenset()         # those of closed held for failing in a row
     asked: frozenset = frozenset()           # Runs with open decision-maker items
     holding: frozenset = frozenset()         # Kernel Line Runs held for an approval or the guard (ADR-0023)
     person: frozenset = frozenset()          # Runs a person stopped with `sia stop` after they last started
@@ -161,7 +162,9 @@ def decide(a: dict, now: Now) -> Verdict:
     if now.halted:
         return Verdict("later", kind, f"{plain}; the guard is in its \"stopped\" state (someone used the emergency stop). "
                                       "It does not carry on by itself until that is lifted")
-    held = sorted(p for p in (a.get("programs") or {}).values() if p in now.closed)
+    # A Run its model service stopped goes on past the failure gate: such stops close it, and only a success opens it.
+    closed = now.closed - now.failing if kind == "model" else now.closed
+    held = sorted(p for p in (a.get("programs") or {}).values() if p in closed)
     if held:
         return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
     done = counted(a)
@@ -297,7 +300,8 @@ def _now(k, history: History, paused: list[dict], asked, can_start: bool, closed
     s, _ = settings(k.config.raw())
     person, rolled = history.read().stopped_by([a["id"] for a in paused])
     holding = {a["id"] for a in paused if runs.is_waiting(a) and kernel_flow.holding(k, a)}
-    return Now(time.time(), s, can_start, frozenset(closed), frozenset(asked), frozenset(holding),
+    failing = frozenset(p for p in closed if closed[p].kind == "failures")
+    return Now(time.time(), s, can_start, frozenset(closed), failing, frozenset(asked), frozenset(holding),
                frozenset(person), frozenset(rolled), guard_halted(k), dict(github))
 
 

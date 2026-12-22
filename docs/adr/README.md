@@ -143,8 +143,11 @@ People see calls, time, tokens and plan windows, never dollars. Each Run is capp
 `pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`, and while its plan's quota is used
 up, until the reset.
 The owner pays for a plan, not by the token, and normal work should never meet a gate.
-The failure-streak gate pauses new dispatch only. A used-up quota also pauses a running Run before its next
-call to that program, until the reset. `total_usd` and `stop_at_percent` are ignored.
+A Run paused because its model service was not there (ADR-0033) counts like a failed one, once however often it tries,
+so an outage does not run through the queue.
+The failure-streak gate pauses new dispatch only. A Run that succeeds breaks the streak and reopens it too. A
+used-up quota also pauses a running Run before its next call to that program, until the reset. `total_usd` and
+`stop_at_percent` are ignored.
 Enforced by `kernel/limits.py`, `kernel/gates.py`, `kernel/plan_usage.py`, `tests/test_gates.py` and
 `tests/test_plan_usage.py`.
 
@@ -230,9 +233,13 @@ In a parallel `sia serve`, a Run stopped by a crash, by the service manager, by 
 program's model service not being there resumes by itself, at most `self_resume.max_per_run` (3) times, with growing
 waits.
 The model service was not there (`agents.Unavailable`) when a call failed and upstream answered the program's last
-request with HTTP 500 or above or could not be reached, or when Codex used up its own tries to reconnect. The status
-and the program's own count say so, never free text. The call's recorded outcome stays `error`, because a Kernel this one
-is rolled back to knows no new word there.
+request with HTTP 500 or above or could not be reached, or when Codex failed for the reason of its own last try to
+reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use, a 4xx)
+comes first: the gateway cannot tell a request the agent made itself from the program's. The call's recorded outcome
+stays `error`, because a Kernel this one is rolled back to knows no new word there.
+Such a Run goes on while the failure-streak gate (ADR-0021) holds its program, as a Run waiting for its plan does:
+otherwise each would wait for the other. A serial `sia serve` stops at any of these pauses, and the reason says to run
+`sia resume`.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
 cap the Kernel tells a person once, and picking no longer waits on that Run. Picking does not wait either on a stopped
 Run that needs a program no slot in the config uses.

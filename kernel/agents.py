@@ -50,6 +50,7 @@ from urllib.parse import urlsplit
 
 from kernel import claude_login, filelock, launcher, plan_usage, supply
 from kernel.limits import ConfigError
+from kernel.records import wiped
 
 FAKE_AGENT_SOURCE = Path(__file__).with_name("fake_agent.py")
 
@@ -74,6 +75,9 @@ class CallOutcome:
     stop: Quota | Login | Cap | Unavailable | None = None
     # What a person can do about a failed call, in plain words, when its cause is known; "" when it is not.
     fix: str = ""
+    # The program itself said what ended the call, and it was not its model service: the gateway's count of answers
+    # does not overrule it (Gateway.ended_by).
+    own_cause: bool = False
     reading: dict | None = None
     # What the program itself reported as the error (Claude Code's error result, a Codex or OpenCode error event),
     # never the agent's own words: the only text a stop is read from.
@@ -208,7 +212,7 @@ class SessionLedger:
         return Charge(cost, note)
 
 
-CODEX_RECONNECTING = re.compile(r"Reconnecting\.\.\. (\d+)/(\d+)\b")
+CODEX_RECONNECTING = re.compile(r"Reconnecting\.\.\. (\d+)/(\d+) \((.+)\)\Z", re.S)
 CODEX_CUT_OFF_FIX = ("If it keeps happening, check that this machine reaches the internet, and that the proxy the Kernel "
                      "config's network names is running.")
 
@@ -217,8 +221,9 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
     """Read the event stream of `codex exec --json`: thread.started gives the session id, the last agent_message is
     the answer, turn.completed carries usage, turn.failed / error mean failure. Codex does not charge in dollars: the
     session's running cost counts as 0 ("unknown" when no session opened).
-    A failed call whose last try to reconnect was the last one Codex allows itself was cut off from its service."""
-    sid, answer, errors, usage, completed, failed, cut_off = "", "", [], {}, False, False, False
+    A call was cut off from its service when it failed for the same reason as the last try to reconnect Codex allows
+    itself. HTTP 4xx is an answer, not an outage: a wrong model name, a request turned down."""
+    sid, answer, errors, usage, completed, failed, cut_off = "", "", [], {}, False, False, ""
     for line in stdout.splitlines():
         try:
             ev = json.loads(line)
@@ -230,7 +235,8 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
         if kind == "thread.started":
             sid = str(ev.get("thread_id") or "")
         elif kind == "item.completed" and isinstance(ev.get("item"), dict):
-            cut_off = cut_off and ev["item"].get("type") == "error"  # anything else it did: it was connected again
+            if ev["item"].get("type") != "error":
+                cut_off = ""  # it did something: it was connected again
             if ev["item"].get("type") == "agent_message":
                 answer = str(ev["item"].get("text") or "")
         elif kind == "turn.completed":
@@ -244,10 +250,10 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
         elif kind == "error":
             errors.append(str(ev.get("message") or ""))
             if tried := CODEX_RECONNECTING.match(errors[-1]):
-                cut_off = tried[1] == tried[2]
+                cut_off = tried[3] if tried[1] == tried[2] else ""
     ok = exit_code == 0 and completed and not failed
     error = errors[-1] if errors else ""  # Codex's own error events; the agent's message is not one
-    stop = Unavailable() if cut_off and not ok else None
+    stop = Unavailable() if not ok and cut_off and cut_off == error and not re.search(r"\b4\d\d\b", cut_off) else None
     if not sid:
         return CallOutcome(False, None, error or "Codex gave no result.", "", "", None, stop=stop, error=error)
     output = answer if ok else (error or answer or "Codex gave no result.")
@@ -424,12 +430,12 @@ MCODE_FAILURE_MAX = 500  # characters of its reason kept in the record
 
 
 def mcode_failure(stderr: str) -> str:
-    """Why MiniMax Code says a call failed: the last line of its standard error when that line is its own report,
-    `mcode exec failed: <why>` (#929); else "". Only the last line counts: it is the program's last word as it exits,
-    after anything a command it ran may have printed."""
+    """Why MiniMax Code says a call failed, as it wrote it: the last line of its standard error when that line is its
+    own report, `mcode exec failed: <why>` (#929); else "". Only the last line counts: it is the program's last word as
+    it exits, after anything a command it ran may have printed."""
     lines = stderr.strip().splitlines()
     last = lines[-1].strip() if lines else ""
-    return last[len(MCODE_FAILED):].strip()[:MCODE_FAILURE_MAX] if last.startswith(MCODE_FAILED) else ""
+    return last[len(MCODE_FAILED):].strip() if last.startswith(MCODE_FAILED) else ""
 
 
 def mcode_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
@@ -439,7 +445,8 @@ def mcode_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
     Run can go on, so it is read as a login stop whatever the reason says."""
     out = parse_mcode_json(stdout, exit_code)
     if not out.ok and (why := mcode_failure(stderr)):
-        out = dataclasses.replace(out, output=f"{out.output} It said: {why}", error=why)
+        out = dataclasses.replace(out, output=f"{out.output} It said: {wiped(why, MCODE_FAILURE_MAX)}",
+                                  error=why[:MCODE_FAILURE_MAX])
     out = _said(out, None, out.tokens)
     if not out.ok and exit_code == 3 and out.stop is None:
         out = dataclasses.replace(out, stop=Login())
@@ -1330,15 +1337,16 @@ def endpoint_settings(section: str) -> str:
     return f"{section}.base_url and the model names in the Kernel config's {section} section"
 
 
-def cursor_failure(stderr: str, started: bool, exit_code: int) -> tuple[str, str]:
-    """Why a call with no result line failed, and what a person can do. cursor-agent prints no result line then: its
-    reason is its last report on standard error, `Error: <why>` on one line or `Error: ... {"message", "http_status"}`.
-    Only a report that ends the text counts, so what a command printed after one is not taken for the program's words."""
+def cursor_failure(stderr: str, started: bool, exit_code: int) -> tuple[str, str, bool]:
+    """Why a call with no result line failed, what a person can do, and whether that is a cause of the program's own
+    (CallOutcome.own_cause). cursor-agent prints no result line then: its reason is its last report on standard error,
+    `Error: <why>` on one line or `Error: ... {"message", "http_status"}`. Only a report that ends the text counts, so
+    what a command printed after one is not taken for the program's words."""
     lines = stderr.strip().splitlines()
     if not started and lines and (port := PORT_IN_USE.search(lines[-1])):
         return (f"Cursor did not start: port {port[1]}, its way to the model gateway, was in use by another program on "
                 f"this machine.", f"Approve the Order again: a new Run takes another port. `lsof -nP -i :{port[1]}` shows who "
-                                  "uses this one.")
+                                  "uses this one.", True)
     at = max((i for i, line in enumerate(lines) if line.startswith(CURSOR_REPORT)), default=None)
     report = "" if at is None else "\n".join(lines[at:])[len(CURSOR_REPORT):]
     said = report if at == len(lines) - 1 else ""
@@ -1348,14 +1356,15 @@ def cursor_failure(stderr: str, started: bool, exit_code: int) -> tuple[str, str
         except (ValueError, RecursionError):
             refused = {}
         if refused.get("message"):
-            return (f"Cursor said: {str(refused['message'])[:CURSOR_REPORT_MAX]}.",
-                    f"Check {endpoint_settings(Cursor.section)}.")
+            status = refused.get("http_status")
+            return (f"Cursor said: {wiped(str(refused['message']), CURSOR_REPORT_MAX)}.",
+                    f"Check {endpoint_settings(Cursor.section)}.", isinstance(status, int) and status < 500)
     if said == "max turns reached":
         return (f"Cursor reached its cap of {CURSOR_MAX_TURNS} turns for one call before it finished.",
                 "What it wrote is kept in the workspace; the Kernel takes no result from it, because nothing says a call "
-                "that was cut off had finished its work. Split the Order into smaller ones.")
-    return (f"Cursor said: {said[:CURSOR_REPORT_MAX]}." if said else
-            f"Cursor gave no result (it exited with code {exit_code})."), "Read its full output in this Run's process log."
+                "that was cut off had finished its work. Split the Order into smaller ones.", True)
+    return (f"Cursor said: {wiped(said, CURSOR_REPORT_MAX)}." if said else
+            f"Cursor gave no result (it exited with code {exit_code})."), "Read its full output in this Run's process log.", False
 
 
 def cursor_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
@@ -1365,8 +1374,8 @@ def cursor_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome
     only the gateway decides for a program that relays (ADR-0035)."""
     out, usage = parse_claude_json(stdout, exit_code), {}
     if out.session_total_usd is None:
-        why, fix = cursor_failure(stderr, bool(out.session_id), exit_code)
-        out = dataclasses.replace(out, output=why, fix=fix)
+        why, fix, own = cursor_failure(stderr, bool(out.session_id), exit_code)
+        out = dataclasses.replace(out, output=why, fix=fix, own_cause=own)
     for line in stdout.splitlines():
         try:
             ev = json.loads(line)
@@ -2041,7 +2050,9 @@ class Gateway:
         """What of the gateway's stops the call: its cap for the call or the Run, its daily cap (try again tomorrow), the
         upstream's quota refusal (try again when it said), or a refused model key (a login problem): hit_text says which.
         Else a service that was not there for the program's last request: not_served says so. That one cuts nothing: the
-        program retries for as long as it does, and it counts only when the call then failed."""
+        program retries for as long as it does, and it counts only when the call then failed and the program named no
+        cause of its own. A request the agent makes itself (curl to this port) cannot be told from the program's: both
+        come through one port, with a key and a model name the agent can read."""
         if self.hit in ("per_call", "per_run"):
             return Cap()
         if self.hit == "login":
