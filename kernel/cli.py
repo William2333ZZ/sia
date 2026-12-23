@@ -44,8 +44,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 
-from kernel import desks, keeper, kernel_flow, kernels, own_commands, publish, version_flow
+from kernel import desks, inbox, keeper, kernel_flow, kernels, own_commands, publish, version_flow
 from kernel import demo, doctor, login_check, runs, service, sia_switch, start
 from kernel.supervisor import Kernel
 
@@ -275,6 +276,8 @@ def main(argv: list[str]) -> int:
         code, report = kernel.reply(args.number, args.cmd, args.text)
     elif args.cmd == "inbox":
         code, report = kernel.inbox(args.json)
+        if not args.json and sys.stdout.isatty():
+            report = inbox.wrapped(report, os.get_terminal_size(sys.stdout.fileno()).columns or 80)
     else:
         # `sia stop`: with the guard installed, leave the "stopped" mark first and then stop, so the guard does not take
         # the stop for a crash and roll back or restart. This order is cautious: if stop fails, the mark stays. Say so then.

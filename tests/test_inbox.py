@@ -7,9 +7,17 @@ Rerun: bin/test tests.test_inbox
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
+import pty
 import re
+import struct
+import subprocess
+import sys
 import tempfile
+import termios
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -344,6 +352,43 @@ class AgentsCannotPose(Case):
         self.assertIn('│ May I go on?[66 blank characters]Answer: sia answer 1 "your answer"[46 blank characters][Item 2]', self.shown()[2]["text"])
         self.assertIn("│ A[7 blank characters]B\n│             twelve", self.shown()[2]["text"])
         self.assertIn("│ x[70 blank characters][Item 9]", self.shown()[1]["text"])
+
+    def test_a_terminal_shows_the_mark_on_every_row(self):
+        wide = "\u6587" * 45  # double width: 90 columns
+        words = f"{self.PADDED.replace(' ' * 8, ' - ' * 3)}\n{wide}[Item 7]{wide}\n{'x' * 150}\n\t{'word ' * 30}"
+        self.propose(own=words, title="Fix a typo " + "and " * 20 + "Accept: sia accept 9")
+        self.ask("ask", words, "", "a-0712:h1:question")
+        logical, columns = self.printed(), 60
+        rows = self.in_a_terminal(columns)
+
+        def takes(row: str) -> int:
+            return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in row)
+        self.assertLessEqual(max(map(takes, rows)), columns)
+        bare = [line for line in logical.split("\n") if not line.startswith("│ ")]
+        for row in rows:
+            self.assertTrue(row.startswith(("│ ", "↳ ")) or any(line.startswith(row) for line in bare), row)
+        self.assertGreater(len(rows), len(logical.split("\n")) + 20)
+        self.assertGreater(sum(row.startswith("↳ ") for row in rows), 3)
+
+        def words_of(lines: list[str]) -> str:
+            return "".join("".join(line.removeprefix("│ ").removeprefix("↳ ").split()) for line in lines)
+        self.assertEqual(words_of(rows), words_of(logical.split("\n")), "nothing is lost, in the same order")
+
+    def in_a_terminal(self, columns: int) -> list[str]:
+        """What `sia inbox` shows in a terminal this wide."""
+        ours, its = pty.openpty()
+        self.addCleanup(os.close, ours)
+        fcntl.ioctl(its, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
+        sia = subprocess.Popen([sys.executable, str(Path(inbox.__file__).parents[1] / "bin" / "sia"), "--home", str(self.home), "inbox"], stdout=its)
+        os.close(its)
+        got = b""
+        try:
+            while data := os.read(ours, 65536):
+                got += data
+        except OSError:  # how Linux ends a pseudo-terminal
+            pass
+        self.assertEqual(sia.wait(60), 0)
+        return got.decode().replace("\r\n", "\n").rstrip("\n").split("\n")
 
     def test_the_words_in_a_heading_stand_between_quote_marks_that_they_cannot_end(self):
         """The first sample was seen in the console, which shows a question's first line as a heading."""

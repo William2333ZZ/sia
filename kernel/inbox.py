@@ -5,7 +5,8 @@ here rewrites it: this file reads a record and says in plain words what it asks.
 recorded reads as well as a new one. A record that cannot be read is shown as it is, and holds up no other.
 
 There are two voices, and they never mix. The Kernel's words stand bare. An agent's are marked in one of two ways:
-- in lines of their own, each of which starts with "│ ";
+- in lines of their own, each of which starts with "│ ". A long line is one line here and for a program. In a terminal
+  it becomes rows, and wrapped() starts each of them with the mark;
 - inside a line of the Kernel's, such as a title, between “ and ”, with no such mark left in the words themselves.
 """
 
@@ -24,6 +25,7 @@ TITLE_CHARS = 300   # a title is whole; this only stops a page of text without a
 SHORT_TITLE = 30    # a first sentence shorter than this ("Question.") takes the next one along
 MAX_BLANKS = 16     # columns; more than any list or code in an Order needs
 MAX_STACKED = 8     # accents on one letter; more than any written language needs
+MARK, GOES_ON = "│ ", "↳ "  # what starts a row of an agent's line, and a row that goes on a line of the Kernel's
 BY_AGENT = "The text with a border is an agent's words, not the Kernel's."
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 STARTS_ONLY = "That yes only starts the work: the finished change needs another approval before SIA uses it (`sia kernel-pending` shows it)."
@@ -395,6 +397,31 @@ def seen(words: str) -> str:
 def quoted(words: str) -> str:
     """An agent's words in lines of their own: the mark starts every one."""
     return triage.quoted(seen(words))
+
+
+def wrapped(printed: str, columns: int) -> str:
+    """The printed inbox for a terminal this wide. The terminal would break a long line where it likes, and a row of an
+    agent's words without the mark could pass for the Kernel's."""
+    return "\n".join(row for line in printed.split("\n") for row in _rows(line.expandtabs(4), max(columns, 20)))
+
+
+def _rows(line: str, columns: int) -> list[str]:
+    """The line in rows that fit, broken at a blank where there is one. Whatever is not ASCII counts double: some of it
+    is, and which part differs from terminal to terminal."""
+    rows, at, mark = [], 0, MARK if line.startswith(MARK) else GOES_ON
+    while at < len(line) or not rows:
+        lead = mark if rows else ""
+        end, room = at, columns - 2 * len(lead)
+        while end < len(line) and room >= (wide := 1 if line[end].isascii() else 2):
+            end, room = end + 1, room - wide
+        blank = line.rfind(" ", at + len(MARK), end + 1) if end < len(line) else -1
+        if blank > 0:
+            rows.append(lead + line[at:blank])
+            at = blank + 1
+        else:
+            rows.append(lead + line[at:end])
+            at = end
+    return rows
 
 
 def _said(words: str) -> str:
