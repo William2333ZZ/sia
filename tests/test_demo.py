@@ -114,6 +114,7 @@ class Completes(Case):
         self.assertNotIn(self.env["HTTPS_PROXY"].encode(), written)
         events = [json.loads(x)["event"] for x in (root / "sia-home/kernel/records/events.jsonl").read_text().splitlines()]
         self.assertLess(events.index("item_approved"), events.index("call_started"))
+        self.assertNotIn("WARNING", (root / "sia-home/kernel/records/summary.md").read_text())  # the first record a new user reads
 
         remove = re.search(r"^Remove it: +(rm -rf .+)$", out, re.M).group(1)
         subprocess.run(shlex.split(remove), check=True)
